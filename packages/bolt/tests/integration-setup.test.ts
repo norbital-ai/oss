@@ -124,7 +124,7 @@ const button = (target: HTMLElement, text: string) => {
 	return found;
 };
 
-it('retains a refused import edit and never reports it as saved after another request succeeds', async () => {
+it('keeps connected view focused on connection details and test actions without duplicating Import start', async () => {
 	const status: InstanceStatus = {
 		instance: 'erp',
 		integration: 'erp',
@@ -142,30 +142,12 @@ it('retains a refused import edit and never reports it as saved after another re
 	};
 	const f = fixture({
 		status: () => Effect.succeed(status),
-		import_start: () =>
-			Effect.fail(new ActRefused({ code: 'refused', message: 'Import start could not be saved.' })),
 		test: () => Effect.succeed(status)
 	});
 	const target = await show(f.client, f.ready);
-	required(target.querySelector<HTMLButtonElement>('[role=combobox][aria-label="Import start"]')).click();
-	await settle();
-	required(document.querySelector<HTMLButtonElement>('[role=option][data-value=since] button')).click();
-	await settle();
-	const date = required(target.querySelector<HTMLInputElement>('input[name=import-start-date]'));
-	date.value = '2026-10-21';
-	date.dispatchEvent(new Event('input', { bubbles: true }));
-	await settle();
-	required(target.querySelector<HTMLFormElement>('[data-import-start-form]')).requestSubmit();
-	await vi.waitFor(() =>
-		expect(target.querySelector('[data-connection-error]')?.textContent).toContain(
-			'could not be saved'
-		)
-	);
-	expect(date.value).toBe('2026-10-21');
+	expect(target.querySelector('[data-import-start-form]')).toBeNull();
 	button(target, 'Test connection').click();
-	await vi.waitFor(() => expect(target.querySelector('[data-connection-error]')).toBeNull());
-	expect(target.textContent).not.toContain('Import start updated');
-	expect(button(target, 'Apply import start').disabled).toBe(false);
+	await vi.waitFor(() => expect(target.textContent).toContain('Test passed'));
 });
 
 it('unsubscribes its stream on unmount and draws nothing a late read answers', async () => {

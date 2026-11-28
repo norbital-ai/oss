@@ -114,6 +114,8 @@ export const TaskStart = Schema.Struct({
 	/** The conversation's title: three to five words. */
 	description: Schema.String,
 	prompt: Schema.String,
+	/** Optional steering key: steers an active task worker for this key in place instead of spawning a parallel worker. */
+	key: Schema.optionalKey(Schema.NonEmptyString),
 	/** Stored file references the task's first message carries (a feedback's, as the shell sent them). */
 	files: Schema.optionalKey(Schema.Array(Schema.Json))
 });
@@ -264,8 +266,13 @@ export type LinkHost = {
 	readonly database: HostTenantDb;
 	/** As `Facilities.keys`: the sealed credentials open through it. */
 	readonly keys: KeysPort;
-	/** As `HostPorts.public_url`: every webhook URL and the OAuth callback are under it. */
+	/** As `HostPorts.public_url`: every webhook URL and the default OAuth callback are under it. */
 	readonly public_url: string;
+	/**
+	 * Optional host-shared OAuth callback (`<platformOrigin>/hooks/oauth/callback`) for multi-tenant hosts
+	 * whose workspaces live on dynamic subdomains. Embeds `tenant` in OAuth `state` so one registered URI serves all workspaces.
+	 */
+	readonly oauth_callback?: { readonly url: string; readonly tenant: string };
 	readonly providers: readonly Provider[];
 	/** The host's OAuth clients (Google), signing in every definition that names none of its own. */
 	readonly oauth?: Partial<Record<OAuthVendor, OAuthClient>>;

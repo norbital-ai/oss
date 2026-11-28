@@ -2,7 +2,7 @@
 // (providers' `drivers()`, which every host uses) registers these. Facility adapters belong to the host that writes them.
 import type { ProviderDef } from './abi.ts';
 export { to_drivers } from './abi.ts';
-import { baileys } from './baileys/index.ts';
+import { baileys, baileysCode } from './baileys/index.ts';
 import { twilioWhatsapp } from './twilio/whatsapp.ts';
 import { telegram } from './telegram/index.ts';
 import { slack } from './slack/index.ts';
@@ -16,6 +16,7 @@ import { chatProviders } from './chat/index.ts';
 export function default_providers(): readonly ProviderDef[] {
 	return [
 		baileys(),
+		baileysCode(),
 		twilioWhatsapp(),
 		telegram(),
 		slack(),

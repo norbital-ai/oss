@@ -153,42 +153,54 @@ export function baileys(o: BaileysOptions = {}): ProviderDef {
 		driver: 'whatsapp',
 		personal: true,
 		id: 'baileys',
-		name: 'WhatsApp',
+		name: { en: 'WhatsApp (QR code)', zh: 'WhatsApp（二维码）' },
 		icon: 'simple-icons:whatsapp',
-		description: { en: 'Sync messages from your phone', zh: '同步手机中的消息' },
+		description: {
+			en: 'Scan a QR code from Linked devices on your phone',
+			zh: '在手机“已关联的设备”中扫描二维码'
+		},
 		import_start: { kind: 'timestamp', precision: 'second' },
-		label: { en: 'Unofficial (WhatsApp Web)', zh: '非官方（WhatsApp 网页版）' },
+		label: { en: 'QR code', zh: '二维码' },
 		setup: {
 			kind: 'qr',
-			steps: [
-				{
-					text: {
-						en: 'Use a WhatsApp account for this integration only: linking it here is how WhatsApp Web works, and WhatsApp may restrict accounts it sees automating.',
-						zh: '请为此集成单独使用一个 WhatsApp 账号：在此关联即 WhatsApp 网页版的工作方式，WhatsApp 可能限制其判定为自动化的账号。'
-					}
-				},
-				{
-					text: {
-						en: 'On the phone: WhatsApp → Settings → Linked devices → Link a device, then scan the QR shown here.',
-						zh: '在手机上：WhatsApp → 设置 → 已关联的设备 → 关联新设备，然后扫描此处显示的二维码。'
-					}
-				}
-			],
+			steps: []
+		},
+		// a message to the connected account itself: "Message yourself" on the phone
+		test: {},
+		open: (ctx) => link(ctx, o, false)
+	};
+}
+
+export function baileysCode(o: BaileysOptions = {}): ProviderDef {
+	return {
+		_tag: 'ProviderDef',
+		driver: 'whatsapp',
+		personal: true,
+		id: 'baileys-code',
+		name: { en: 'WhatsApp (Phone number)', zh: 'WhatsApp（手机号配对）' },
+		icon: 'simple-icons:whatsapp',
+		description: {
+			en: 'Link with your phone number and an 8-digit pairing code',
+			zh: '使用手机号码和 8 位配对码关联设备'
+		},
+		import_start: { kind: 'timestamp', precision: 'second' },
+		label: { en: 'Pairing code', zh: '配对码' },
+		setup: {
+			kind: 'code',
+			steps: [],
 			fields: [
 				{
 					name: 'phone',
 					label: { en: 'Phone number', zh: '手机号码' },
-					optional: true,
 					hint: {
-						en: 'Digits, country code first — to pair with a code instead of the QR',
-						zh: '仅数字，国家代码在前——用代码代替二维码配对'
+						en: 'Digits with country code, e.g. 6591234567',
+						zh: '含国家代码的纯数字，例如 6591234567'
 					}
 				}
 			]
 		},
-		// a message to the connected account itself: "Message yourself" on the phone
 		test: {},
-		open: (ctx) => link(ctx, o)
+		open: (ctx) => link(ctx, o, true)
 	};
 }
 
@@ -446,7 +458,11 @@ const keyStore = Effect.fn('WhatsApp.keyStore')(function* (
 	};
 });
 
-const link = Effect.fn('WhatsApp.open')(function* (ctx: DriverOpen, options: BaileysOptions) {
+const link = Effect.fn('WhatsApp.open')(function* (
+	ctx: DriverOpen,
+	options: BaileysOptions,
+	requirePhone = false
+) {
 	type Opened = Awaited<ReturnType<WaOpen>>;
 	const open = options.open ?? baileysSocket,
 		firstSyncs = yield* FirstSyncs,
@@ -509,6 +525,11 @@ const link = Effect.fn('WhatsApp.open')(function* (ctx: DriverOpen, options: Bai
 	const sent = yield* Cache.make({
 		capacity: 2000,
 		lookup: (_key: string) => Effect.succeed<unknown>(undefined),
+		timeToLive: '24 hours'
+	});
+	const boltSent = yield* Cache.make({
+		capacity: 2000,
+		lookup: (_key: string) => Effect.succeed(false),
 		timeToLive: '24 hours'
 	});
 	const retries = yield* Cache.make({
@@ -656,10 +677,12 @@ const link = Effect.fn('WhatsApp.open')(function* (ctx: DriverOpen, options: Bai
 	const wire = (got: Opened, raw: unknown, live: boolean) =>
 		Effect.gen(function* () {
 			const found = whatsappMessage(raw, got.socket.user?.id, {
-				includeSent: ctx.personal,
 				...(lid === undefined ? {} : { lid })
 			});
 			if (found === null) return null;
+			// Suppress echoes of messages Bolt itself sent through this link; human-sent fromMe messages flow as outbound.
+			if (found['direction'] === 'outbound' && (yield* Cache.has(boltSent, String(found['id']))))
+				return null;
 			const sent_at = str(found['sent_at']);
 			if (
 				ctx.import_start?.kind === 'since' &&
@@ -1138,7 +1161,10 @@ const link = Effect.fn('WhatsApp.open')(function* (ctx: DriverOpen, options: Bai
 				const phone = Predicate.isObject(input)
 					? str(input['phone'])?.replace(/\D/g, '')
 					: undefined;
-				if (phone !== undefined && phone !== null && !/^\d{6,15}$/.test(phone))
+				if (
+					(requirePhone && (phone === undefined || phone === null || !/^\d{6,15}$/.test(phone))) ||
+					(!requirePhone && phone !== undefined && phone !== null && !/^\d{6,15}$/.test(phone))
+				)
 					return yield* Effect.fail(
 						new PairingInvalid({ message: 'a pairing phone is digits, country code first' })
 					);
@@ -1194,28 +1220,34 @@ const link = Effect.fn('WhatsApp.open')(function* (ctx: DriverOpen, options: Bai
 					});
 				// No `idempotent_sends`: a stable id keeps receipts on one message, but nothing in Baileys or any published
 				// source shows WhatsApp dropping a repeat of it, so a send that timed out stays `uncertain`.
-				const jid = jidOf(outbound.to),
-					id = yield* remember(
-						yield* hostCall('send WhatsApp message', () =>
-							socket.sendMessage(
-								jid,
-								{ text: outbound.text },
-								{ messageId: messageIdOf(outbound.id, 0) }
-							)
-						)
-					);
-				for (const [index, file] of files.entries())
-					yield* remember(
+				const jid = jidOf(outbound.to);
+				const primaryId = messageIdOf(outbound.id, 0);
+				yield* Cache.set(boltSent, primaryId, true);
+				yield* hostCall('store outbound WhatsApp reference', () =>
+					ctx.emit({ kind: 'outbound_ref', message: outbound.id, provider_id: primaryId })
+				);
+				const id = yield* remember(
+					yield* hostCall('send WhatsApp message', () =>
+						socket.sendMessage(jid, { text: outbound.text }, { messageId: primaryId })
+					)
+				);
+				if (typeof id === 'string') yield* Cache.set(boltSent, id, true);
+				for (const [index, file] of files.entries()) {
+					const partId = messageIdOf(outbound.id, index + 1);
+					yield* Cache.set(boltSent, partId, true);
+					const sentPart = yield* remember(
 						yield* hostCall('send WhatsApp attachment', () =>
 							socket.sendMessage(
 								jid,
 								file.mime.startsWith('image/')
 									? { image: Buffer.from(file.bytes), mimetype: file.mime }
 									: { document: Buffer.from(file.bytes), mimetype: file.mime, fileName: file.name },
-								{ messageId: messageIdOf(outbound.id, index + 1) }
+								{ messageId: partId }
 							)
 						)
 					);
+					if (typeof sentPart === 'string') yield* Cache.set(boltSent, sentPart, true);
+				}
 				if (typeof id !== 'string')
 					return yield* Effect.fail(
 						new ProviderUnavailable({ message: 'WhatsApp returned no message id' })
@@ -1331,18 +1363,13 @@ export function baileysGroupReceipt(
 		: { provider_id: id, report: { kind, at: new Date(now).toISOString(), provider: 'baileys' } };
 }
 
-/** One Baileys `WAMessage` (read structurally) → the wire message, or `null` (our own echo, a receipt, an empty message). */
+/** One Baileys `WAMessage` (read structurally) → the 2-way wire message, or `null` (a receipt or empty message). */
 export function whatsappMessage(
 	msg: unknown,
 	self: string | undefined,
-	options: { lid?: string; includeSent?: boolean } = {}
+	options: { lid?: string } = {}
 ): Obj | null {
-	if (
-		!Predicate.isObject(msg) ||
-		!Predicate.isObject(msg['key']) ||
-		(msg['key']['fromMe'] === true && options.includeSent !== true)
-	)
-		return null;
+	if (!Predicate.isObject(msg) || !Predicate.isObject(msg['key'])) return null;
 	const key = msg['key'],
 		jid = str(key['remoteJid']),
 		id = str(key['id']),
@@ -1370,9 +1397,7 @@ export function whatsappMessage(
 		from,
 		group,
 		attachments: [],
-		...(options.includeSent === true
-			? { direction: key['fromMe'] === true ? 'outbound' : 'inbound' }
-			: {})
+		direction: key['fromMe'] === true ? 'outbound' : 'inbound'
 	};
 	// a sender's revoke tombstones the message (sparse: the engine tombstones or holds the id); an edit converges its
 	// text (the target id is the edited message's)
@@ -1391,9 +1416,7 @@ export function whatsappMessage(
 			invocation: 'ambient'
 		};
 	}
-	const text =
-		whatsappText(content) ||
-		(options.includeSent === true ? whatsappMediaDescription(content) : '');
+	const text = whatsappText(content) || whatsappMediaDescription(content);
 	const context = [
 		content['extendedTextMessage'],
 		content['imageMessage'],

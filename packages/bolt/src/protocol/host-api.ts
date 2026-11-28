@@ -797,6 +797,7 @@ const links = Effect.fn('bolt.hostApi.links')(function* (host: LinkHost) {
 				providers: host.providers,
 				credentials: through,
 				public_url: host.public_url,
+				...(host.oauth_callback === undefined ? {} : { oauth_callback: host.oauth_callback }),
 				secrets,
 				oauth: host.oauth,
 				fetch: host.fetch,
@@ -849,7 +850,8 @@ const links = Effect.fn('bolt.hostApi.links')(function* (host: LinkHost) {
 						base !== '' && incoming.pathname.startsWith(base + '/')
 							? incoming.pathname.slice(base.length)
 							: incoming.pathname;
-					if (path === OAUTH_CALLBACK) return yield* manager.callback(request);
+					if (path === OAUTH_CALLBACK || incoming.pathname === OAUTH_CALLBACK)
+						return yield* manager.callback(request);
 					if (!path.startsWith(HOOKS)) return null;
 					const instance = yield* Effect.try({
 						try: () => decodeURIComponent(path.slice(HOOKS.length).split('/')[0] ?? ''),

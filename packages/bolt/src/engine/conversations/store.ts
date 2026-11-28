@@ -11,6 +11,8 @@ import { capturePiece } from '../db/captured.ts';
 import { sha256_hex } from '@norbital-ai/store';
 import type { As, MessageRow } from '../agent/schema.ts';
 import { lockedHead } from '../queue.ts';
+import { DRAIN_KEY_PREFIX } from '../runs/queue.ts';
+import { runPiece } from '../runs/rows.ts';
 
 /** A `sys_message` row as the piece builder writes it. */
 type MessageInsert = {
@@ -28,8 +30,28 @@ type MessageInsert = {
 	readonly supersedes?: string | null | undefined;
 };
 
-/** The platform run an ingest queues for a new live message an envoy may answer. */
-export const ADMIT = 'envoys.admit';
+/** The unified platform run that buffers, classifies, and dispatches channel messages per conversation. */
+export const CHANNEL_TRIAGE = 'channel.triage';
+/** Coalescing drain key for a conversation's channel triage run (released on claim). */
+export const triageKey = (conversation: string): string =>
+	`${DRAIN_KEY_PREFIX}${CHANNEL_TRIAGE}:${conversation}`;
+/** Max burst hold for visibly partial chat messages (ms). */
+export const CHANNEL_HOLD_MAX_MS = 3000;
+/** Presence typing extension increment (ms), capped by `CHANNEL_HOLD_MAX_MS`. */
+export const CHANNEL_TYPING_MS = 1000;
+
+/**
+ * Extends an active held `channel.triage` run when a sender is still typing, never earlier than its
+ * current `due_at` and never past `first + CHANNEL_HOLD_MAX_MS`. Returns piece alias `held`.
+ */
+export const extendTriageHold = (chain: Chain, conversationSql: string, nowParam: string) =>
+	runPiece(
+		chain,
+		'held',
+		`UPDATE sys_run SET due_at = greatest(due_at, least(${nowParam}::timestamptz + interval '${CHANNEL_TYPING_MS} milliseconds', (input->>'first')::timestamptz + interval '${CHANNEL_HOLD_MAX_MS} milliseconds'))
+		WHERE automation = '${CHANNEL_TRIAGE}' AND state = 'queued' AND input->>'conversation' = (${conversationSql})::text AND input ? 'first'`,
+		{ returning: 'due_at' }
+	);
 
 /** Stable ids: a redelivery of the same provider message is the same row (deduplicated by `(instance, provider_id)`). */
 export const stableId = (...parts: readonly string[]): string => {

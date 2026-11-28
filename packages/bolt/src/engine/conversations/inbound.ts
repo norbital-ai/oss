@@ -28,6 +28,7 @@ export const InboundMessage = Schema.Struct({
 	reply_to: tolerant(Schema.NonEmptyString),
 	group: tolerant(Schema.Boolean),
 	deleted: tolerant(Schema.Boolean),
+	direction: tolerant(Schema.Literals(['inbound', 'outbound'])),
 	version: tolerant(Schema.NonEmptyString),
 	invocation: tolerant(Schema.Literals(['direct', 'mention', 'reply', 'ambient'])),
 	title: tolerant(Schema.NonEmptyString),
@@ -46,6 +47,7 @@ const Normalized = Schema.Struct({
 	text: Schema.String,
 	reply_to: Schema.NullOr(Schema.String),
 	group: Schema.Boolean,
+	direction: Schema.Literals(['inbound', 'outbound']),
 	invocation: Schema.Literals(['direct', 'mention', 'reply', 'ambient']),
 	version: Schema.String,
 	deleted: Schema.Boolean,
@@ -91,6 +93,7 @@ export function normalizeInbound(
 			text: '',
 			reply_to: null,
 			group: false,
+			direction: raw.direction ?? 'inbound',
 			invocation: 'ambient',
 			version: sent_at ?? now,
 			deleted: true,
@@ -109,8 +112,10 @@ export function normalizeInbound(
 			name: person.name ?? null
 		}))
 	);
+	const direction = raw.direction ?? 'inbound';
 	const facts = {
 		...(participants === undefined ? {} : { participants }),
+		direction,
 		sent_at,
 		source_at: sourceInstant(raw.source_at),
 		version: iso(raw.version) ?? sent_at,

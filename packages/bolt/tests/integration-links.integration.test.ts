@@ -1286,6 +1286,74 @@ layer(Layer.effect(Fixture, open(manifest, calDrivers)), LIVE)('integration link
 					})
 				)
 		);
+
+		it.effect(
+			'routes multi-tenant OAuth through a shared platform callback URL with a tenant-suffixed state',
+			() =>
+				Effect.scoped(
+					Effect.gen(function* () {
+						const { context, store } = yield* Fixture;
+						const callbacks: string[] = [];
+						let state = '';
+						const SHARED_REDIRECT = 'https://platform.example/hooks/oauth/callback';
+						const mailbox: Provider = {
+							driver: 'email',
+							id: 'google',
+							label: 'Gmail',
+							setup: { kind: 'oauth', steps: [{ text: 'Register redirect URI', copy: 'redirect_url' }] },
+							async open(ctx) {
+								expect(ctx.redirect_url).toBe(SHARED_REDIRECT);
+								return {
+									async pair() {
+										state = await ctx.state();
+										ctx.pairing({
+											kind: 'oauth',
+											value: `https://accounts.example/oauth?redirect_uri=${encodeURIComponent(ctx.redirect_url)}&state=${encodeURIComponent(state)}`,
+											label: 'Sign in with Google'
+										});
+										await ctx.status({ state: 'pairing' });
+									},
+									async webhook(req) {
+										callbacks.push(req.url);
+										await ctx.credentials.write(new Map([['token', { access: 'a', exp: 1 }]]));
+										await ctx.status({ state: 'connected', account: 'desk@acme.example' });
+										return new Response('ok');
+									},
+									async close() {}
+								};
+							}
+						};
+						const links = yield* integration_links({
+							providers: [mailbox],
+							enter: (effect) => effect.pipe(Effect.provide(context)),
+							admit: (effect) => effect.pipe(Effect.provide(context)),
+							credentials: store,
+							public_url: PUBLIC,
+							oauth_callback: { url: SHARED_REDIRECT, tenant: 'acme-tenant' },
+							tcp: loopback_tcp_port,
+							log: () => {}
+						}).pipe(Effect.provide(NodeCrypto.layer));
+						expect(present(yield* links.state('mail')).about).toEqual({
+							redirect_url: SHARED_REDIRECT
+						});
+						yield* links.pair('mail', {});
+						expect(state).toMatch(/^[\w-]{36}\.mail\.acme-tenant$/);
+						// Wrong tenant suffix or missing tenant suffix is refused
+						for (const bad of [state.replace('.acme-tenant', '.other-tenant'), state.replace('.acme-tenant', '')])
+							expect(
+								(yield* links.callback(new Request(`${SHARED_REDIRECT}?code=c&state=${encodeURIComponent(bad)}`))).status
+							).toBe(400);
+						const callback = `${SHARED_REDIRECT}?code=c&state=${encodeURIComponent(state)}`;
+						expect((yield* links.callback(new Request(callback))).status).toBe(200);
+						expect(callbacks).toEqual([callback]);
+						expect(yield* links.state('mail')).toMatchObject({
+							state: 'connected',
+							account: 'desk@acme.example'
+						});
+						yield* links.close;
+					})
+				)
+		);
 	});
 
 	describe('source import boundaries', () => {

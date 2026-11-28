@@ -229,8 +229,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	Audience: '受众',
 	'Choose policies': '选择策略',
 	'An envoy with no policy answers nobody.': '没有策略的使者不会回复任何人。',
-	'Group messages': '群组消息',
-	Delegation: '委派',
 	'Direct messages': '私信',
 	Manage: '管理',
 	Paused: '已暂停',
@@ -332,8 +330,12 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Automatically dispatch alerts for the enabled triggers below.': '在以下启用的触发条件满足时自动发送告警。',
 	'Receive notifications in administrator Inbox and by email when workspace automations, integrations, or monthly AI spend need attention.':
 		'当工作区自动化、集成或月度 AI 支出需要关注时，通过管理员收件箱和电子邮件接收通知。',
+	Metrics: '指标',
+	Activity: '活动',
 	'Logs, audit, runs, AI transcripts, people and alerts across the workspace.':
 		'查看工作区的日志、审计、运行记录、AI 对话、成员和告警。',
+	'Metrics, activity, logs, audit, runs, AI transcripts, people and alerts across the workspace.':
+		'查看工作区的指标、活动、日志、审计、运行记录、AI 对话、成员和告警。',
 	'Send test alert': '发送测试告警',
 	'Save alert settings': '保存告警设置',
 	'Workspace alert settings saved.': '已保存工作区告警设置。',
@@ -411,10 +413,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Provider import position': '服务商导入位置',
 	'Changes affect future imports. Previously imported messages stay in the workspace.':
 		'更改会影响之后的导入。已导入的消息仍会保留在工作区中。',
-	'Apply import start': '应用导入起点',
-	'Applying…': '正在应用…',
-	'Import start updated': '导入起点已更新',
-	'Choose another provider': '选择其他服务商',
 	'The code appears when the provider publishes it.': '服务商发布代码后会显示在这里。',
 	'Sign in with Microsoft': '使用 Microsoft 登录',
 	'Sign in with Google': '使用 Google 登录',
@@ -1028,7 +1026,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'New connection': '新建连接',
 	'Choose integration': '选择集成',
 	Instructions: '工作指示',
-	'Smart message handling': '智能消息处理',
 	'Back to envoys': '返回使者列表',
 	Teams: '团队',
 	'A team holds the policies its members act under. A parent scopes data and lends no policy.':
@@ -1173,10 +1170,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'No groups found yet. Pair the channel, send a message in a group, or add a group ID below.':
 		'尚未发现群组。请先配对渠道、在群组中发送消息，或在下方手动添加群组 ID。',
 	'Add group ID manually…': '手动添加群组 ID…',
-	'Group trigger on this channel': '此渠道的群组触发方式',
-	'Inherit envoy default': '继承使者默认设置',
-	'Mention or reply': '提及或回复',
-	'All messages': '所有消息',
 	'name@company.com or @company.com': 'name@company.com 或 @company.com',
 	'+65 9123 4567': '+65 9123 4567',
 	'@username': '@username',
@@ -1190,25 +1183,34 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'1 group': '1 个群组',
 	'Saving…': '正在保存…',
 	Add: '添加',
-	Classifier: '分类器',
-	'Smart classifier': '智能分类器',
-	Smart: '智能',
-	'Pass all': '全部放行',
-	'Classifier instructions': '分类规则',
-	'Uses a 30-message conversation window to drop unrelated noise and detect workspace updates.':
-		'基于最近 30 条对话窗口过滤无关消息，并识别需要更新工作区的内容。',
-	'Passes every message within your listening scope without semantic filtering.':
-		'直接放行监听范围内的所有消息，不进行语义过滤。',
-	'Stores messages for on-demand assistant lookups without running background automations.':
-		'仅保存消息供助手按需查询，暂停后台自动触发。',
-	'Optional: describe what to ignore or keep (e.g. ignore personal chatter; capture project updates, orders, and defects).':
-		'可选：说明要忽略或保留的内容（例如忽略私人闲聊，保留项目进度、订单和问题反馈）。',
-	'Connected automations': '关联自动化',
-	'Choose which reactive automations trigger when messages arrive on this connection.':
-		'选择此连接收到消息时触发哪些响应式自动化。',
+	'Auto-processing': '自动处理',
+	'Auto-process messages': '自动处理消息',
+	Guidance: '引导说明',
+	'Automatically buffers bursts, filters noise, and updates workspace records.':
+		'自动缓冲连续消息、过滤无关内容并更新工作区记录。',
+	'Stores messages in history only without background processing.':
+		'仅保存消息记录，不运行后台处理。',
+	'Optional: describe what to keep or ignore (e.g. keep project updates, orders, and defects; ignore personal chatter).':
+		'可选：说明要保留或忽略的内容（例如保留项目进度、订单和问题反馈，忽略私人闲聊）。',
+	'Choose how to connect': '选择连接方式',
+	'Choose another method': '换一种方式',
+	'Provider console': '服务商控制台',
+	'Opening sign-in…': '正在打开登录窗口…',
+	'Generating pairing code…': '正在生成配对码…',
+	'Click Connect below to generate a QR code to scan with your phone.':
+		'点击下方“连接”生成二维码，使用手机扫描完成关联。',
+	'On your phone, open Linked devices → Link a device and scan this QR code.':
+		'在手机上打开“已关联的设备”→“关联新设备”，然后扫描此二维码。',
+	'On your phone, open Linked devices → Link with phone number and enter this code.':
+		'在手机上打开“已关联的设备”→“改用手机号码关联”，然后输入此配对码。',
+	'Changes apply to future imports starting at midnight in this time zone.':
+		'更改将应用于该时区午夜起的新导入消息。',
+	'Changes apply to future imports starting from when you save.':
+		'更改将应用于保存时间起的新导入消息。',
+	'No messages yet': '暂无消息',
+	'Messages and delivery events on this connection will appear here.':
+		'此连接的消息与投递记录会显示在这里。',
 	History: '记录',
-	'Messages and delivery history on this connection, newest first.':
-		'此连接的消息与投递记录，按最新时间排序。',
 	'Shown in the sidebar and page titles. Leave blank to use the workspace handle.':
 		'显示在侧边栏和页面标题中。留空则使用工作区标识。',
 	'Default mark': '默认标识',

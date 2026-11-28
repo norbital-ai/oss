@@ -507,6 +507,11 @@
 			(current.kind === 'page' &&
 				config.manifest.apps[current.app]?.pages[current.page]?.portal === true)
 	);
+	// Colony's realm Command Center embeds `/command-center?embed=command-center` inside its tunnel sidesheet:
+	// hide the outer sidebar and duplicate top banner while keeping Norbius, record sheets and toasts active.
+	const embeddedCommandCenter = $derived(
+		current.kind === 'command_center' && url.searchParams.get('embed') === 'command-center'
+	);
 	const publicApp = $derived(
 		current.kind === 'page' && is_open_route(config.manifest, current) ? current.app : undefined
 	);
@@ -653,8 +658,9 @@
 			boot = result.success;
 			refreshed = null;
 			bolt = client;
-			environment = result.success.surfaces.inbox
-				? yield* deviceSession(client.device, {
+			environment =
+				result.success.surfaces.inbox && !embeddedCommandCenter
+					? yield* deviceSession(client.device, {
 						inbox: client.observe({ read: { m: 'inbox', a: [] } }, NoticesReadAnswer),
 						vapid: result.success.push,
 						navigate,
@@ -1174,7 +1180,14 @@
 				{t}
 				tabs={commandTabs}
 				tab={current.tab}
-				on_tab={(x) => navigate(`/command-center/${x}`)}
+				on_tab={(x) =>
+					navigate(
+						embeddedCommandCenter
+							? `/command-center/${x}?embed=command-center`
+							: `/command-center/${x}`
+					)
+				}
+				embedded={embeddedCommandCenter}
 				admin={boot.admin}
 				startable={boot.startable}
 				run={url.searchParams.get('run')}
@@ -1231,6 +1244,7 @@
 	style="--shell-sidebar-width: {boot !== null &&
 	boot.visitor === null &&
 	!portal &&
+	!embeddedCommandCenter &&
 	!narrow.current &&
 	failure === null
 		? expanded.current
@@ -1408,7 +1422,7 @@
 		<!-- relative: an out-of-flow descendant without a positioned ancestor (an sr-only label deep in a scroll port) is
 		     clipped here instead of growing the document past the viewport -->
 		<div class="relative flex h-dvh min-h-0 overflow-clip">
-			{#if !narrow.current}
+			{#if !narrow.current && !embeddedCommandCenter}
 				<!-- Sidebar: 16rem, or a 3rem icon rail; the rail on its edge toggles it (⌘B) -->
 				<aside
 					class="group relative shrink-0 border-r transition-[width] duration-200 ease-linear"
@@ -1430,7 +1444,7 @@
 				</aside>
 			{/if}
 			<main class="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip bg-background">
-				{#if narrow.current}
+				{#if narrow.current && !embeddedCommandCenter}
 					<!-- the phone's one top bar: navigation, the open app's identity over its banner, the bell, Norbius, then the page's scope -->
 					<div class="shrink-0">
 						<AppHeader
@@ -1517,7 +1531,7 @@
 					{@render content()}
 				</Stack>
 			</main>
-			{#if narrow.current}
+			{#if narrow.current && !embeddedCommandCenter}
 				<Drawer bind:open={navOpen} path={url.pathname + url.search} title={boot.workspace.name}
 					>{@render navigation(true)}</Drawer
 				>

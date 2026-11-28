@@ -151,19 +151,22 @@ describe('Photon', () => {
 			expect((yield* required(h.link.webhook)(webhook(body, sign(body)))).status).toBe(500);
 		})
 	);
-	it.live('stores neither its own, a reaction, a rename, another platform nor another event', () =>
+	it.live('captures outbound messages with direction outbound and ignores reactions, renames, other platforms and other events', () =>
 		Effect.gen(function* () {
 			seam(line());
 			const h = yield* connected(photon, settings);
+			const outBody = delivery({ id: 'guid-out', direction: 'outbound' });
+			expect((yield* required(h.link.webhook)(webhook(outBody, sign(outBody)))).status).toBe(200);
+			expect(h.events).toHaveLength(1);
+			expect(h.events[0]).toMatchObject({ messages: [{ id: 'guid-out', direction: 'outbound' }] });
 			for (const body of [
-				delivery({ direction: 'outbound' }),
 				delivery({ content: { type: 'reaction', emoji: '👍', target: { id: 'guid0' } } }),
 				delivery({ content: { type: 'rename', displayName: 'Crew' } }),
 				delivery({ platform: 'WhatsApp' }),
 				JSON.stringify({ ...JSON.parse(delivery()), event: 'other' })
 			])
 				expect((yield* required(h.link.webhook)(webhook(body, sign(body)))).status).toBe(200);
-			expect(h.events).toEqual([]);
+			expect(h.events).toHaveLength(1);
 		})
 	);
 	it.live('a group reply to our message invokes; any other group message is ambient', () =>
@@ -310,7 +313,7 @@ describe('Photon', () => {
 			expect(remote.client.events.catchUp).toHaveBeenCalledWith(undefined);
 		})
 	);
-	it.live('the log gives what a webhook missed, edits and unsends, and none of its own', () =>
+	it.live('the log gives what a webhook missed, the account’s own sends as outbound, edits and unsends', () =>
 		Effect.gen(function* () {
 			const remote = line(),
 				edited = new Date('2026-01-03T00:00:00.000Z'),
@@ -369,6 +372,7 @@ describe('Photon', () => {
 					reply_to: 'm0',
 					files: [{ name: 'a.png', mime: 'image/png', bytes: 3 }]
 				},
+				{ id: 'mine', direction: 'outbound' },
 				{
 					id: 'm2',
 					thread: group,
@@ -376,9 +380,10 @@ describe('Photon', () => {
 					version: edited.toISOString(),
 					from: { handle: person }
 				},
-				{ id: 'm3', thread: group, deleted: true, sent_at: unsent.toISOString() }
+				{ id: 'm3', thread: group, deleted: true, sent_at: unsent.toISOString() },
+				{ id: 'm4', thread: group, deleted: true }
 			]);
-			expect(answer?.messages).toHaveLength(3);
+			expect(answer?.messages).toHaveLength(5);
 		})
 	);
 	it.live('a mention of its own line is a mention', () =>

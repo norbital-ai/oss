@@ -160,8 +160,17 @@ Effect.gen(function* () {
 	yield* ctx.request(whatsapp, { method: 'GET', path: 'x', output: { kind: 'json' } });
 });
 
-// @ts-expect-error there are no source connection slots
+// @ts-expect-error connections is an explicit array of { type, title, description }
 workspace({ tz: 'UTC', locale: 'en', connections: { mail: { integration: 'emial' } } });
+// @ts-expect-error bare string connection entries are rejected; title and description are required
+workspace({ tz: 'UTC', locale: 'en', connections: ['email'] });
+// @ts-expect-error title and description are required on each connection
+workspace({ tz: 'UTC', locale: 'en', connections: [{ type: 'email' }] });
+workspace({
+	tz: 'UTC',
+	locale: 'en',
+	connections: [{ type: 'email', title: 'Support inbox', description: 'Receives support emails.' }]
+});
 integration('support_mail', {
 	description: 'x',
 	driver: 'email',

@@ -356,7 +356,7 @@ describe('durable admission', () => {
 					expect(t.count.writes).toBe(1);
 					const admissions = (state: string) =>
 						t.db.value(Schema.Number, {
-							text: `SELECT count(*)::int FROM sys_run WHERE automation = 'envoys.admit' AND state LIKE $1`,
+							text: `SELECT count(*)::int FROM sys_run WHERE automation = 'channel.triage' AND state LIKE $1`,
 							params: [state]
 						});
 					expect(yield* admissions('queued')).toBe(1);

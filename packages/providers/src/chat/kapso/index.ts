@@ -127,15 +127,16 @@ const parse = (
 	conversation: Conversation | undefined,
 	download: (id: string) => Promise<Uint8Array>
 ): Incoming | null => {
-	const from = raw.from ?? conversation?.phone_number?.replace(/\D/g, '');
-	if (from === undefined || raw.type === 'reaction' || raw.kapso?.direction === 'outbound')
-		return null;
+	const outbound = raw.kapso?.direction === 'outbound';
+	const peer = conversation?.phone_number?.replace(/\D/g, '') ?? raw.from;
+	const from = raw.from ?? peer;
+	if (from === undefined || peer === undefined || raw.type === 'reaction') return null;
 	const seconds = Number(raw.timestamp),
 		data = raw.kapso?.media_data ?? raw.kapso?.mediaData,
 		bytes = data?.byte_size ?? data?.byteSize;
 	return {
 		id: raw.id,
-		thread: from,
+		thread: peer,
 		sent_at: new Date(Number.isFinite(seconds) ? seconds * 1000 : raw.timestamp).toISOString(),
 		from: {
 			handle: from,
@@ -147,6 +148,7 @@ const parse = (
 				null
 		},
 		text: textOf(raw),
+		direction: outbound ? 'outbound' : 'inbound',
 		reply_to: raw.context?.id ?? null,
 		files: KINDS.flatMap((kind): IncomingFile[] => {
 			const media = raw[kind],
@@ -266,7 +268,6 @@ export const kapso: ChatPlatform = {
 				let after = '';
 				for (let page = 0; page < HISTORY_PAGES; page++) {
 					const query = new URLSearchParams({
-						direction: 'inbound',
 						since,
 						limit: String(PAGE),
 						fields: FIELDS,

@@ -72,14 +72,19 @@ describe('WhatsApp (Baileys) messages', () => {
 		message,
 		...extra
 	});
-	it('a personal account includes what it sent, as outbound', () => {
+	it('includes sent messages as outbound and inbound messages as inbound', () => {
 		expect(
 			whatsappMessage(
 				wa({ remoteJid: '659@s.whatsapp.net', fromMe: true }, { conversation: 'sent quote' }),
-				self,
-				{ includeSent: true }
+				self
 			)
 		).toMatchObject({ direction: 'outbound', text: 'sent quote' });
+		expect(
+			whatsappMessage(
+				wa({ remoteJid: '659@s.whatsapp.net', fromMe: false }, { conversation: 'hi' }),
+				self
+			)
+		).toMatchObject({ direction: 'inbound', text: 'hi' });
 	});
 	it('keeps attachment-only messages and uses the supplied phone identity instead of an opaque LID', () => {
 		expect(
@@ -88,21 +93,14 @@ describe('WhatsApp (Baileys) messages', () => {
 					{ remoteJid: 'opaque@lid', remoteJidAlt: '6591009037@s.whatsapp.net' },
 					{ documentMessage: { fileName: 'scope.pdf' } }
 				),
-				self,
-				{ includeSent: true }
+				self
 			)
 		).toMatchObject({
 			from: { handle: '6591009037@s.whatsapp.net' },
 			text: '[Document: scope.pdf]'
 		});
 	});
-	it('our own echo and empty messages are not messages', () => {
-		expect(
-			whatsappMessage(
-				wa({ remoteJid: '659@s.whatsapp.net', fromMe: true }, { conversation: 'x' }),
-				self
-			)
-		).toBeNull();
+	it('empty messages are not messages', () => {
 		expect(whatsappMessage({ key: { id: 'M1', remoteJid: 'x' } }, self)).toBeNull();
 	});
 	it('a group message names its participant; a mention of our number or a quote of our message addresses us', () => {
@@ -287,6 +285,29 @@ describe('the WhatsApp Web link', () => {
 			yield* f.socket(1);
 			expect(required(f.opened[0]).ended).toBe(true);
 			required(f.opened[1]).ev.emit('connection.update', { qr: 'QR2' });
+			yield* until(() => h.pairing?.kind === 'code');
+			expect(h.pairing).toEqual({ kind: 'code', value: 'ABCD-1234' });
+			yield* h.link.close ?? Effect.void;
+		})
+	);
+	it.live('polymorphic baileys (QR, no fields) vs baileys-code (pairing code, required phone)', () =>
+		Effect.gen(function* () {
+			const f = fake();
+			expect(f.provider.id).toBe('baileys');
+			expect(f.provider.setup).toEqual({ kind: 'qr', steps: [] });
+			expect(f.codeProvider.id).toBe('baileys-code');
+			expect(f.codeProvider.setup.kind).toBe('code');
+			expect(f.codeProvider.setup.steps).toEqual([]);
+			expect(f.codeProvider.setup.fields?.map((field) => ({ name: field.name, optional: field.optional }))).toEqual([
+				{ name: 'phone', optional: undefined }
+			]);
+			const h = yield* host(f.codeProvider, fakeFetch([]), {});
+			expect(yield* Effect.flip(required(h.link.pair)({}))).toMatchObject({
+				message: expect.stringMatching(/digits, country code first/)
+			});
+			yield* required(h.link.pair)({ phone: '+65 8000 0000' });
+			yield* f.socket(0);
+			required(f.opened[0]).ev.emit('connection.update', { qr: 'QR-FOR-CODE' });
 			yield* until(() => h.pairing?.kind === 'code');
 			expect(h.pairing).toEqual({ kind: 'code', value: 'ABCD-1234' });
 			yield* h.link.close ?? Effect.void;

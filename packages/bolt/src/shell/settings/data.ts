@@ -136,6 +136,7 @@ export type Settings = {
 	integrations: {
 		name: string;
 		driver: string;
+		title?: string;
 		description: string;
 		scope?: IntegrationScope;
 		custom?: boolean;
@@ -235,7 +236,7 @@ export const settings = Effect.fn('shell.settings')(function* (
 	const status = secrets === undefined ? null : yield* secrets.status('workspace');
 	const runtimeEnvoys = yield* decode(EnvoyRow, envoys?.rows ?? []);
 	const runtimeChannels = yield* decode(EnvoyChannelRow, envoyChannels?.rows ?? []);
-	const declaredWorkspace = new Set(m.workspace.connections ?? []);
+	const declaredWorkspace = new Map((m.workspace.connections ?? []).map((c) => [c.type, c]));
 	const graph = yield* teamGraph(h.db);
 	return {
 		members: yield* decode(Member, users?.rows ?? []),
@@ -303,13 +304,15 @@ export const settings = Effect.fn('shell.settings')(function* (
 			.sort(([a], [b]) => a.localeCompare(b))
 			.map(([name, d]) => {
 				const custom = !Object.hasOwn(SYSTEM.integrations, name);
+				const declaredEntry = declaredWorkspace.get(name);
 				return {
 					name,
 					driver: driver_name(d),
-					description: d.description,
+					...(declaredEntry === undefined ? {} : { title: declaredEntry.title }),
+					description: declaredEntry?.description ?? d.description,
 					scope: scope_of(d),
 					custom,
-					declared: allows_workspace(d) && (custom || declaredWorkspace.has(name)),
+					declared: allows_workspace(d) && (custom || declaredEntry !== undefined),
 					conversation: conversational(d),
 					personal: allows_personal(d),
 					sends:

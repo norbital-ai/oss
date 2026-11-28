@@ -63,7 +63,6 @@
 	type Envoy = Settings['envoys'][number];
 	type Instance = Settings['instances'][number];
 	type Binding = Settings['envoy_channels'][number];
-	type GroupTrigger = 'disabled' | 'mention_or_reply' | 'all' | null;
 
 	const offers = observe_once(() =>
 		api.integration_offers().pipe(Effect.map((all) => all.filter((o) => o.conversation)))
@@ -227,11 +226,7 @@
 	);
 
 	// Per-binding listening scope draft state inside Manage envoy → Channels & scope.
-	type ScopeDraft = {
-		readonly scope: ListeningScope | null;
-		readonly group_messages: GroupTrigger;
-	};
-	let scopeDrafts = $state<Record<string, ScopeDraft>>({});
+	let scopeDrafts = $state<Record<string, ListeningScope | null>>({});
 	let savingBinding = $state<string | null>(null);
 
 	watch(
@@ -241,32 +236,19 @@
 		}
 	);
 
-	const storedDraftOf = (binding: Binding): ScopeDraft => ({
-		scope: listeningScopeOf(binding.scope),
-		group_messages: binding.group_messages
-	});
+	const storedScopeOf = (binding: Binding): ListeningScope | null =>
+		listeningScopeOf(binding.scope);
 
-	const currentDraftOf = (binding: Binding): ScopeDraft =>
-		scopeDrafts[binding.id] ?? storedDraftOf(binding);
+	const currentScopeOf = (binding: Binding): ListeningScope | null =>
+		binding.id in scopeDrafts ? (scopeDrafts[binding.id] ?? null) : storedScopeOf(binding);
 
 	const isDraftDirty = (binding: Binding): boolean => {
-		const draft = scopeDrafts[binding.id];
-		if (draft === undefined) return false;
-		const base = storedDraftOf(binding);
-		return (
-			draft.group_messages !== base.group_messages ||
-			JSON.stringify(draft.scope) !== JSON.stringify(base.scope)
-		);
+		if (!(binding.id in scopeDrafts)) return false;
+		return JSON.stringify(scopeDrafts[binding.id]) !== JSON.stringify(storedScopeOf(binding));
 	};
 
 	const setDraftScope = (binding: Binding, scope: ListeningScope | null) => {
-		const cur = currentDraftOf(binding);
-		scopeDrafts = { ...scopeDrafts, [binding.id]: { ...cur, scope } };
-	};
-
-	const setDraftGroupMessages = (binding: Binding, group_messages: GroupTrigger) => {
-		const cur = currentDraftOf(binding);
-		scopeDrafts = { ...scopeDrafts, [binding.id]: { ...cur, group_messages } };
+		scopeDrafts = { ...scopeDrafts, [binding.id]: scope };
 	};
 
 	const resetDraft = (binding: Binding) => {
@@ -277,7 +259,7 @@
 
 	const saveBindingScope = (binding: Binding) => {
 		if (savingBinding !== null) return;
-		const draft = currentDraftOf(binding);
+		const scope = currentScopeOf(binding);
 		savingBinding = binding.id;
 		fork(
 			bolt
@@ -285,10 +267,7 @@
 					'sys_envoy_channel.update': [
 						{
 							target: { id: binding.id, revision: binding.revision },
-							set: {
-								scope: draft.scope,
-								group_messages: draft.group_messages
-							}
+							set: { scope }
 						}
 					]
 				})
@@ -565,9 +544,7 @@
 			icon="link"
 			title={t('Envoys')}
 			hint={t('Each envoy answers on its channel. Create one, then pair its provider.')}
-		>
-			<Button onclick={openCreate}>{t('New envoy')}</Button>
-		</EmptyState>
+		/>
 	{:else}
 		<Grid minimum="card" gap="md">
 			{#each settings.envoys as envoy (envoy.id)}
@@ -903,7 +880,7 @@
 							{@const connected = stored?.state === 'connected'}
 							{@const peers = peerNamesOn(binding.integration, envoy.id)}
 							{@const claims = peerClaimsFor(binding)}
-							{@const draft = currentDraftOf(binding)}
+							{@const draftScope = currentScopeOf(binding)}
 							{@const dirty = isDraftDirty(binding)}
 							<div
 								class="flex flex-col gap-4 rounded-control border border-border bg-card p-4"
@@ -976,13 +953,11 @@
 									{driver}
 									instance={binding.integration}
 									client={api.integration(binding.integration)}
-									value={draft.scope}
+									value={draftScope}
 									on_change={(next) => setDraftScope(binding, next)}
 									teams={settings.teams}
 									members={memberChoices}
 									audience={envoy.audience}
-									group_messages={draft.group_messages}
-									on_group_messages_change={(next) => setDraftGroupMessages(binding, next)}
 									claimed_groups={claims.claimedGroups}
 									claimed_all_groups_by={claims.claimedAllGroupsBy}
 									claimed_all_dms_by={claims.claimedAllDmsBy}

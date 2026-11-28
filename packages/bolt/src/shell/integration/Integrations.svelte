@@ -1,9 +1,10 @@
 <!-- The administrator's workspace connections or envoy channels, using the shared plugin-card FSM and admin detail tabs. -->
 <script lang="ts">
 	import { fork, observe_once } from '@norbital-ai/ui/effect';
-	import { Effect } from 'effect';
+	import { Effect, Option, Schema } from 'effect';
 	import type { Snippet } from 'svelte';
 	import type { Value } from '@norbital-ai/store/kind';
+	import { ImportStart as ImportStartSchema, type ImportStartInput } from '@norbital-ai/host-api';
 	import { create_radio_group, watch } from '@norbital-ai/ui/behaviors';
 	import {
 		Badge,
@@ -27,7 +28,9 @@
 	import ClassifierEditor from './ClassifierEditor.svelte';
 	import ConfigurationFields from './ConfigurationFields.svelte';
 	import ConnectionHistory from './ConnectionHistory.svelte';
+	import ImportStart from './ImportStart.svelte';
 	import ListeningScopeEditor from './ListeningScopeEditor.svelte';
+	import { importStartDraft, toImportStart } from './import-start.ts';
 	import { classifierConfigOf, listeningScopeOf } from '../../engine/integrations/scope.ts';
 	import { humanise_word } from '../i18n.ts';
 	import {
@@ -117,8 +120,19 @@
 		const u = settings.members.find((x) => x['id'] === id);
 		return str(u?.['name']) || str(u?.['email']) || str(id);
 	};
+	const defTitle = (def: Definition) =>
+		def.title ?? (def.custom === true ? t(humanise_word(def.name)) : driverLabel(def.driver));
 	const hasRequiredConfig = (def: Definition) =>
 		Object.values(def.configuration).some((field) => field.optional !== true && field.default === undefined);
+	let importDrafts = $state<Record<string, ImportStartInput>>({});
+	const clearImportDraft = (id: string) => {
+		if (importDrafts[id] === undefined) return;
+		const next = { ...importDrafts };
+		delete next[id];
+		importDrafts = next;
+	};
+	const decodeStoredImportStart = (raw: unknown) =>
+		Option.getOrNull(Schema.decodeUnknownOption(ImportStartSchema)(raw));
 
 	// ── the open instance: its detail view, and creation sheet ──
 	let open = $state<string | null>(null);
@@ -202,7 +216,7 @@
 				'sys_integration.create': [
 					{
 						integration: def.name,
-						name: def.custom === true ? t(humanise_word(def.name)) : driverLabel(def.driver)
+						name: defTitle(def)
 					}
 				]
 			});
@@ -462,7 +476,7 @@
 								{@const offer = offerOf(def.name)}
 								<IntegrationCard
 									driver={def.driver}
-									name={def.custom === true ? t(humanise_word(def.name)) : driverLabel(def.driver)}
+									name={defTitle(def)}
 									description={def.description}
 									providers={offer?.workspace ?? []}
 									providers_ready={!offers.loading}
@@ -514,9 +528,8 @@
 				? newConnectionFooter
 				: undefined}
 		>
-			<div class="flex min-h-0 flex-1 flex-col" data-connection-create>
-				<Stack gap="md" class="min-h-0 flex-1">
-					{#if new_definition === undefined}
+			<div class="flex min-h-0 flex-1 flex-col gap-4" data-connection-create>
+				{#if new_definition === undefined}
 						<p class="text-meta">
 							{t('Choose an integration, name the account, then pair its provider.')}
 						</p>
@@ -542,7 +555,7 @@
 									<span class="min-w-0 flex-1">
 										<span class="flex items-center justify-between gap-2">
 											<span class="truncate text-sm font-medium text-foreground">
-												{item.custom === true ? t(humanise_word(item.name)) : driverLabel(item.driver)}
+												{defTitle(item)}
 											</span>
 											{#if active}
 												<Icon name="lucide:check" class="size-4 shrink-0 text-foreground" />
@@ -563,7 +576,7 @@
 									<Icon name={driverIcon(new_definition.driver)} class="size-4" />
 								</span>
 								<span class="truncate text-sm font-medium text-foreground">
-									{new_definition.custom === true ? t(humanise_word(new_definition.name)) : driverLabel(new_definition.driver)}
+									{defTitle(new_definition)}
 								</span>
 							</Inline>
 							<Button
@@ -592,7 +605,7 @@
 										mode="create"
 										values={{
 											integration: new_definition.name,
-											name: new_definition.custom === true ? t(humanise_word(new_definition.name)) : driverLabel(new_definition.driver)
+											name: defTitle(new_definition)
 										}}
 										submit={t('Create connection')}
 										on_outcome={(outcome) => {
@@ -625,7 +638,6 @@
 							{/await}
 						{/key}
 					{/if}
-				</Stack>
 			</div>
 		</Sheet>
 	{:else}
@@ -858,6 +870,28 @@
 					</div>
 				{/snippet}
 				{#snippet settingsTab()}
+					{@const offer = offerOf(i.integration)}
+					{@const providerPool = i.owner === null ? (offer?.workspace ?? []) : (offer?.personal ?? [])}
+					{@const importProvider = providerPool.find((p) => p.import_start !== undefined)}
+					{#snippet importStartEditor(field: FieldEditor)}
+						{#if importProvider !== undefined}
+							{@const stored = decodeStoredImportStart(field.value)}
+							<ImportStart
+								provider={importProvider}
+								heading={false}
+								value={importDrafts[i.id] ?? importStartDraft(stored, importProvider)}
+								on_change={(next) => {
+									importDrafts = { ...importDrafts, [i.id]: next };
+									const resolved = toImportStart(next, importProvider);
+									if (resolved !== null)
+										field.on_change(resolved.kind === 'all' ? null : resolved);
+								}}
+								busy={field.disabled}
+								{t}
+								{locale}
+							/>
+						{/if}
+					{/snippet}
 					{#snippet configurationEditor(field: FieldEditor)}
 						<ConfigurationFields
 							{ctx}
@@ -885,7 +919,6 @@
 						<ClassifierEditor
 							value={classifierConfigOf(field.value)}
 							on_change={(next) => field.on_change(next)}
-							automations={offerOf(i.integration)?.automations ?? []}
 							disabled={field.disabled}
 							{t}
 						/>
@@ -905,10 +938,22 @@
 							mode="update"
 							id={i.id}
 							submit={t('Save')}
-							on_outcome={() => fork(reload())}
+							on_outcome={(outcome) => {
+								if (outcome.kind === 'committed') clearImportDraft(i.id);
+								fork(reload());
+							}}
+							on_reset={() => clearImportDraft(i.id)}
 						>
 							<Field {ctx} name="name" label={t('Name')} />
 							<Field {ctx} name="active" label={t('Active')} />
+							{#if importProvider !== undefined}
+								<Field
+									{ctx}
+									name="import_start"
+									label={t('Import start')}
+									editor={importStartEditor}
+								/>
+							{/if}
 							{#if Object.keys(d?.configuration ?? {}).length > 0}
 								<Field
 									{ctx}
@@ -919,7 +964,7 @@
 							{/if}
 							{#if d?.conversation === true}
 								<Field {ctx} name="listen" label={t('Listening scope')} editor={listenEditor} />
-								<Field {ctx} name="classifier" label={t('Classifier')} editor={classifierEditor} />
+								<Field {ctx} name="classifier" label={t('Auto-processing')} editor={classifierEditor} />
 							{/if}
 						</Form>
 					</Stack>
@@ -948,7 +993,7 @@
 							},
 							{
 								name: 'settings',
-								title: t('Configuration'),
+								title: t('Settings'),
 								icon: 'lucide:settings-2',
 								body: settingsTab,
 								keep_alive: true
@@ -971,7 +1016,7 @@
 								? [
 										{
 											name: 'messages',
-											title: t('Messages'),
+											title: t('History'),
 											icon: 'lucide:messages-square',
 											body: messagesTab,
 											keep_alive: true as const

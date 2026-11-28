@@ -1,9 +1,9 @@
 <!--
-	The workspace's command center: host-agnostic operations shipped with every Bolt workspace (untethered or tethered),
-	one tab each (a deep link `/command-center/<tab>`). Logs reads Bolt's own `Logs` port directly; Audit is the audit
-	trail; Queue lists every automation run; AI lists workspace conversations, readable envoy threads and automation
-	transcripts; People manages members and invitations. Host-supplied authoring, improvements, activity, telemetry and
-	bundle analysis belong to Workspace Studio, never here.
+	The workspace's command center: operations across the workspace, one tab each (a deep link `/command-center/<tab>`).
+	Metrics (`telemetry`) and Activity (`activity`) read the host's `StudioPort.inspect` when served (e.g. Colony);
+	Logs reads Bolt's own `Logs` port directly; Audit is the audit trail; Queue lists every automation run; AI lists
+	workspace conversations, readable envoy threads and automation transcripts; People manages members and invitations;
+	Alerts configures workspace alert notifications.
 -->
 <script lang="ts">
 	import { date_time } from '../i18n.ts';
@@ -16,8 +16,13 @@
 		Table,
 		TableSkeleton,
 		Tabs,
-		type UiContext
+		WorkspaceOperations,
+		type UiContext,
+		type WorkspaceOperationsData,
+		type WorkspaceRange,
+		type WorkspaceScope
 	} from '@norbital-ai/ui';
+	import { watch } from '@norbital-ai/ui/behaviors';
 	import { fork, observe, observe_once } from '@norbital-ai/ui/effect';
 	import { AppHeader, Stack } from '@norbital-ai/ui/layout';
 	import { MediaQuery } from 'svelte/reactivity';
@@ -48,7 +53,8 @@
 		on_conversation,
 		configuration = null,
 		automation = null,
-		on_automation_close = () => {}
+		on_automation_close = () => {},
+		embedded = false
 	}: {
 		ctx: UiContext;
 		api: ShellApi;
@@ -66,11 +72,34 @@
 		configuration?: SystemUiIntent | null;
 		automation?: string | null;
 		on_automation_close?: () => void;
+		/** Omits the outer page banner when framed inside Colony's realm Command Center sidesheet. */
+		embedded?: boolean;
 	} = $props();
 	const narrow = new MediaQuery('max-width: 47.999rem');
 	const active = $derived(
 		tab !== undefined && tabs.includes(tab) ? tab : (tabs[0] ?? 'automations')
 	);
+
+	// Workspace metrics (Telemetry) & Activity read the host's curated `StudioPort.inspect` endpoint.
+	let range = $state<WorkspaceRange>('7d');
+	const inspectingView = $derived(
+		active === 'telemetry' || active === 'activity' ? active : null
+	);
+	const inspection = observe_once(() =>
+		inspectingView !== null
+			? api.studio_inspect({ range, view: inspectingView })
+			: null
+	);
+	let shown = $state<{ view: 'telemetry' | 'activity'; data: WorkspaceOperationsData } | null>(null);
+	watch(
+		() => ({ view: inspectingView, next: inspection.current }),
+		({ view, next }) => {
+			if (view !== null && next !== undefined) shown = { view, data: next };
+		}
+	);
+	function handleOperationsScope(next: WorkspaceScope) {
+		if (next.range !== undefined) range = next.range;
+	}
 
 	// Runtime logs read Bolt's own `/__bolt/shell/logs` endpoint directly — works identically untethered or tethered.
 	let runFilter = $state<string | null>(null);
@@ -142,6 +171,8 @@
 		}))
 	);
 	const TITLES: { readonly [k in CommandCenterTab]: string } = {
+		telemetry: 'Metrics',
+		activity: 'Activity',
 		logs: 'Logs',
 		audit: 'Audit',
 		automations: 'Queue',
@@ -150,6 +181,8 @@
 		alerts: 'Alerts'
 	};
 	const ICONS: { readonly [k in CommandCenterTab]: string } = {
+		telemetry: 'lucide:activity',
+		activity: 'lucide:mouse-pointer-click',
 		logs: 'lucide:scroll-text',
 		audit: 'concept:access',
 		automations: 'concept:automations',
@@ -230,7 +263,25 @@
 {/snippet}
 {#snippet body()}
 	<div class="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 pb-4">
-		{#if active === 'logs'}
+		{#if active === 'telemetry' || active === 'activity'}
+			{#if inspection.error !== undefined}
+				<p role="alert" class="text-xs text-destructive">{inspection.error.message}</p>
+			{/if}
+			{#if shown !== null && shown.view === active}
+				<WorkspaceOperations
+					{ctx}
+					data={shown.data}
+					{range}
+					view={active}
+					views={[active]}
+					busy={inspection.loading}
+					on_change={handleOperationsScope}
+					{t}
+				/>
+			{:else if inspection.error === undefined}
+				<TableSkeleton />
+			{/if}
+		{:else if active === 'logs'}
 			{@render logsView()}
 		{:else if active === 'audit'}
 			<Audit {ctx} {api} {t} locale={bolt.locale} catalog={bolt.catalog} {admin} />
@@ -256,13 +307,13 @@
 {/snippet}
 
 <Stack gap="none" size="fill" class="bg-background">
-	<!-- a phone's top bar already names the page -->
-	{#if !narrow.current}
+	<!-- a phone's top bar or Colony's tunnel sheet header already names the view -->
+	{#if !narrow.current && !embedded}
 		<AppHeader
 			src={banner}
 			icon="lucide:radar"
 			title={t('Command center')}
-			description={t('Logs, audit, runs, AI transcripts, people and alerts across the workspace.')}
+			description={t('Metrics, activity, logs, audit, runs, AI transcripts, people and alerts across the workspace.')}
 		/>
 	{/if}
 	<Tabs
@@ -272,7 +323,7 @@
 			const picked = tabs.find((x) => x === next);
 			if (picked !== undefined) on_tab(picked);
 		}}
-		class="mt-4 min-h-0 flex-1 gap-3"
+		class={embedded ? 'mt-3 min-h-0 flex-1 gap-3' : 'mt-4 min-h-0 flex-1 gap-3'}
 		tabs={tabs.map((name) => ({ name, title: t(TITLES[name]), icon: ICONS[name], body }))}
 	/>
 </Stack>

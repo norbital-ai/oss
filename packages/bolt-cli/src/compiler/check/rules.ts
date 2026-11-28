@@ -728,14 +728,37 @@ function policyRules({ m, bodies, at }: RuleContext): void {
 	}
 	for (const p of Object.keys(m.workspace.limits ?? {}))
 		if (m.policies[p] === undefined) at('access/limit', 'workspace', '', `limits names '${p}', which is not a policy`);
-	for (const integration of m.workspace.connections ?? []) {
-		const def = definition(m, integration);
+	const seenConnections = new Set<string>();
+	for (const entry of m.workspace.connections ?? []) {
+		const def = definition(m, entry.type);
 		if (def === undefined || !allows_workspace(def))
 			at(
 				'access/workspace-connection',
 				'workspace',
 				'',
-				`'${integration}' is not a workspace-capable integration`
+				`'${entry.type}' is not a workspace-capable integration`
+			);
+		if (seenConnections.has(entry.type))
+			at(
+				'access/workspace-connection',
+				'workspace',
+				'',
+				`connection '${entry.type}' is declared more than once`
+			);
+		seenConnections.add(entry.type);
+		if (entry.title.trim() === '')
+			at(
+				'access/workspace-connection',
+				'workspace',
+				'',
+				`connection '${entry.type}' must declare a non-empty title`
+			);
+		if (entry.description.trim() === '')
+			at(
+				'access/workspace-connection',
+				'workspace',
+				'',
+				`connection '${entry.type}' must declare a non-empty description`
 			);
 	}
 }

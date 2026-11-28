@@ -15,7 +15,23 @@ const TEAMS = { sales: { name: 'Sales', policies: ['rep'] } };
 
 const manifest = Result.getOrThrow(
 	decode_projected_manifest({
-		workspace: { tz: 'UTC', locale: 'en', apps: ['sales'], connections: ['whatsapp', 'email'] },
+		workspace: {
+			tz: 'UTC',
+			locale: 'en',
+			apps: ['sales'],
+			connections: [
+				{
+					type: 'whatsapp',
+					title: 'Sales WhatsApp',
+					description: 'Syncs customer WhatsApp chats.'
+				},
+				{
+					type: 'email',
+					title: 'Sales Inbox',
+					description: 'Syncs customer emails.'
+				}
+			]
+		},
 		models: {
 			openings: {
 				description: 'Roles',

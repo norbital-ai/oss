@@ -97,6 +97,8 @@ export type LinksHost = {
 	) => Effect.Effect<A, E | EngineError>;
 	readonly credentials: Credentials;
 	readonly public_url: string;
+	/** Optional host-shared OAuth callback for multi-tenant subdomain hosts (`<platformOrigin>/hooks/oauth/callback`). */
+	readonly oauth_callback?: { readonly url: string; readonly tenant: string } | undefined;
 	readonly secrets?: Readonly<Record<string, string>> | undefined;
 	/** The host's own OAuth clients, used where a definition sets none of its own (a tenant need not register an app). */
 	readonly oauth?: Partial<Record<OAuthVendor, OAuthClient>> | undefined;
@@ -369,7 +371,7 @@ export const integration_links = (
 					...(providers.some((provider) =>
 						provider.setup.steps.some((step) => step.copy === 'redirect_url')
 					)
-						? { redirect_url: under(h.public_url, OAUTH_CALLBACK) }
+						? { redirect_url: h.oauth_callback?.url ?? under(h.public_url, OAUTH_CALLBACK) }
 						: {})
 				}
 			};
@@ -744,10 +746,15 @@ export const integration_links = (
 						configuration: o.row.configuration,
 						import_start,
 						webhook_url: webhook_url(h.public_url, instance),
-						redirect_url: under(h.public_url, OAUTH_CALLBACK),
+						redirect_url: h.oauth_callback?.url ?? under(h.public_url, OAUTH_CALLBACK),
 						signal,
-						// each state() call is a fresh secure nonce
-						state: () => Promise.resolve(`${globalThis.crypto.randomUUID()}.${instance}`),
+						// each state() call is a fresh secure nonce; multi-tenant hosts append `.tenant` for platform callback routing
+						state: () =>
+							Promise.resolve(
+								h.oauth_callback === undefined
+									? `${globalThis.crypto.randomUUID()}.${instance}`
+									: `${globalThis.crypto.randomUUID()}.${instance}.${h.oauth_callback.tenant}`
+							),
 						oauth_client: (vendor) =>
 							Promise.resolve(oauth_client_of(o.definition, h.secrets, h.oauth, vendor)),
 						fetch: (input, init) =>
@@ -1118,30 +1125,25 @@ export const integration_links = (
 			state,
 			offers: h.enter(
 				Effect.map(Manifest, (manifest) => {
-					const declaredConnections = new Set(manifest.workspace.connections ?? []);
-					const channelAutomations = Object.entries(manifest.automations)
-						.filter(([, spec]) =>
-							(spec.on ?? []).some((trigger) => 'model' in trigger && trigger.model === 'sys_message')
-						)
-						.map(([name, spec]) => ({ name, description: spec.description }))
-						.sort((a, b) => a.name.localeCompare(b.name));
+					const declaredConnections = new Map(
+						(manifest.workspace.connections ?? []).map((entry) => [entry.type, entry])
+					);
 					return Object.entries({ ...SYSTEM.integrations, ...manifest.integrations }).map(
 						([integration, definition]): IntegrationOffer => {
 							const custom = !Object.hasOwn(SYSTEM.integrations, integration);
+							const declaredEntry = declaredConnections.get(integration);
 							const isConversation = conversational(definition);
 							return {
 								integration,
 								driver: driver_name(definition),
-								description: definition.description,
+								...(declaredEntry === undefined ? {} : { title: declaredEntry.title }),
+								description: declaredEntry?.description ?? definition.description,
 								scope: scope_of(definition),
 								custom,
 								declared:
-									allows_workspace(definition) && (custom || declaredConnections.has(integration)),
+									allows_workspace(definition) && (custom || declaredEntry !== undefined),
 								configuration: definition.configuration ?? {},
 								conversation: isConversation,
-								...(isConversation && channelAutomations.length > 0
-									? { automations: channelAutomations }
-									: {}),
 								personal: allows_personal(definition) ? offered(definition, true) : [],
 								workspace: allows_workspace(definition) ? offered(definition, false) : []
 							};
@@ -1545,9 +1547,16 @@ export const integration_links = (
 				),
 			webhook,
 			callback: (request) => {
-				const state = new URL(request.url).searchParams.get('state') ?? '',
-					dot = state.indexOf('.');
-				const held = dot < 0 ? undefined : live.get(state.slice(dot + 1));
+				const rawState = new URL(request.url).searchParams.get('state') ?? '';
+				let stripped = rawState;
+				if (h.oauth_callback !== undefined) {
+					const suffix = `.${h.oauth_callback.tenant}`;
+					if (!rawState.endsWith(suffix))
+						return Effect.succeed(new Response(EXPIRED, { status: 400 }));
+					stripped = rawState.slice(0, -suffix.length);
+				}
+				const dot = stripped.indexOf('.');
+				const held = dot < 0 ? undefined : live.get(stripped.slice(dot + 1));
 				return held === undefined || held.replaced
 					? Effect.succeed(new Response(EXPIRED, { status: 400 }))
 					: webhook(held.instance, request);

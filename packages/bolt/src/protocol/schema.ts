@@ -843,6 +843,8 @@ export const ownRefusal = (callable: RefusableCall, input: unknown): string => {
 export const IntegrationOffer = Schema.Struct({
 	integration: Schema.String,
 	driver: Driver,
+	/** Explicit display title declared in `+workspace.ts` `connections` for built-in workspace connections. */
+	title: Schema.optionalKey(Schema.String),
 	description: Schema.String,
 	/** Where instances may be created (`'workspace'`, `'personal'`, or `'both'`). */
 	scope: Schema.optionalKey(IntegrationScope),
@@ -854,10 +856,6 @@ export const IntegrationOffer = Schema.Struct({
 	configuration: Schema.optionalKey(Schema.Record(Schema.String, KindSchema)),
 	/** It carries a conversation, so an envoy can answer on it. */
 	conversation: Schema.Boolean,
-	/** Reactive workspace automations triggered by messages on this channel (`on: sys_message`). */
-	automations: Schema.optionalKey(
-		Schema.Array(Schema.Struct({ name: Schema.String, description: Schema.String }))
-	),
 	personal: listOf(ProviderChoice),
 	workspace: listOf(ProviderChoice)
 });

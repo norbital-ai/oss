@@ -471,13 +471,14 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 								Schema.Struct({
 									description: Schema.String,
 									prompt: Schema.String,
+									key: Schema.optionalKey(Schema.NonEmptyString),
 									files: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String })))
 								})
 							)(call.args[0]);
 							if (Option.isNone(request))
 								return {
 									ok: false,
-									error: { kind: 'invalid', message: 'task takes { description, prompt, files? }' }
+									error: { kind: 'invalid', message: 'task takes { description, prompt, key?, files? }' }
 								};
 							let taskFiles: readonly Json[] | undefined;
 							const givenFiles = request.value.files ?? [];
@@ -528,6 +529,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 								.task({
 									description: request.value.description,
 									prompt: request.value.prompt,
+									...(request.value.key === undefined ? {} : { key: request.value.key }),
 									...(taskFiles === undefined ? {} : { files: taskFiles }),
 									run: `${run.id}:${key.slice(key.indexOf(':') + 1)}`,
 									policies: authority.policies

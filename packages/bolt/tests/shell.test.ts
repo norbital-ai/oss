@@ -936,11 +936,13 @@ describe('preview environments drop the meta tools', () => {
 		expect(model.utilities).toEqual([]);
 		expect(command_center_tabs(surfaces(m, auth.actor, true, true, true), true, true)).toEqual([]);
 	});
-	it('the command center is host-agnostic and follows the viewer regardless of Studio', () => {
+	it('the command center includes host metrics & activity when Studio is served, and keeps host-agnostic tabs untethered', () => {
 		const admin = member([], {}, true).actor,
 			staff = member([]).actor;
-		// tethered or untethered: identical host-agnostic tabs; host inspection belongs to Workspace Studio
+		// tethered (Studio served): includes telemetry (Metrics) & activity alongside logs, audit, queue, AI, people, alerts
 		expect(command_center_tabs(surfaces(m, admin, true, true), true, false)).toEqual([
+			'telemetry',
+			'activity',
 			'logs',
 			'audit',
 			'automations',
@@ -948,6 +950,7 @@ describe('preview environments drop the meta tools', () => {
 			'people',
 			'alerts'
 		]);
+		// untethered (no Studio host): host-agnostic tabs only
 		expect(command_center_tabs(surfaces(m, admin, true), true, false)).toEqual([
 			'logs',
 			'audit',

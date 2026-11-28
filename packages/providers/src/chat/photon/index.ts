@@ -136,10 +136,11 @@ export const photon: ChatPlatform = {
 			return new Uint8Array(Buffer.concat(chunks));
 		};
 		const change = (event: Logged, line: Line): Incoming | null => {
-			if (event.type === 'catchup.complete' || event.isFromMe) return null;
+			if (event.type === 'catchup.complete') return null;
 			const base = {
 				thread: threadOf(event.chatGuid, line.phone),
 				group: isGroup(event.chatGuid),
+				direction: event.isFromMe ? ('outbound' as const) : ('inbound' as const),
 				from: { handle: event.actor?.address ?? '', name: null }
 			};
 			if (event.type === 'message.unsent')
@@ -162,17 +163,17 @@ export const photon: ChatPlatform = {
 			// `occurredAt` is the webhook's timestamp, so a message replayed after its delivery reads the same
 			const { message } = event,
 				{ content } = message;
-			if (message.isFromMe || message.reaction !== undefined || message.itemType !== 'normal')
-				return null;
+			if (message.reaction !== undefined || message.itemType !== 'normal') return null;
 			return {
 				...base,
+				direction: message.isFromMe ? ('outbound' as const) : ('inbound' as const),
 				id: message.guid,
 				sent_at: event.occurredAt.toISOString(),
 				from: { handle: message.sender?.address ?? '', name: null },
 				text: content.text?.replace(OBJECT, '').trim() ?? '',
 				title: message.groupTitle ?? null,
 				reply_to: message.replyTargetGuid ?? message.threadOriginatorGuid ?? null,
-				mentioned: content.mentions.some((mention) => mention.address === line.phone),
+				mentioned: !message.isFromMe && content.mentions.some((mention) => mention.address === line.phone),
 				files: content.attachments.map((file): IncomingFile => ({
 					name: file.fileName,
 					mime: file.mimeType,
@@ -204,7 +205,7 @@ export const photon: ChatPlatform = {
 				if (event !== 'messages') return nothing();
 				const message = await Schema.decodeUnknownPromise(Message)(raw);
 				const platform = message.platform ?? message.space.platform;
-				if (message.direction === 'outbound') return nothing();
+				const outbound = message.direction === 'outbound';
 				if (platform !== undefined && platform !== 'iMessage') return nothing();
 				const parts = leaves(message.content),
 					text = parts
@@ -227,9 +228,11 @@ export const photon: ChatPlatform = {
 							sent_at: message.timestamp ?? new Date(Number(at) * 1000).toISOString(),
 							from: { handle: message.sender?.id ?? '', name: null },
 							text,
+							direction: outbound ? 'outbound' : 'inbound',
 							group: isGroup(chat),
 							reply_to,
 							replied_to:
+								!outbound &&
 								isGroup(chat) &&
 								reply_to !== null &&
 								(await line.client.messages.get(reply_to).then(

@@ -30,10 +30,4 @@
 			on_change={field.on_change} disabled={field.disabled} />
 	{/snippet}
 </Field>
-<div class="grid gap-3 sm:grid-cols-2">
-	<Field {ctx} name="group_messages" label={t('Group messages')} />
-	<Field {ctx} name="delegation" label={t('Delegation')} />
-	<Field {ctx} name="dm" label={t('Direct messages')} />
-	<Field {ctx} name="triage" label={t('Smart message handling')} />
-</div>
 {#if active}<Field {ctx} name="active" label={t('Active')} />{/if}

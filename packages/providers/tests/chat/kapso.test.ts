@@ -104,12 +104,17 @@ describe('Kapso', () => {
 			});
 		})
 	);
-	it.live('stores neither its own, a reaction, another number, nor another event', () =>
+	it.live('stores outbound messages with direction outbound and ignores reactions, other numbers, and other events', () =>
 		Effect.gen(function* () {
 			yield* platformApi(answer);
 			const h = yield* connected(kapso, settings);
+			const outboundBody = JSON.stringify(event({ id: 'wamid.out', kapso: { direction: 'outbound' } }));
+			expect((yield* required(h.link.webhook)(webhook(outboundBody, sign(outboundBody)))).status).toBe(200);
+			expect(h.events).toHaveLength(1);
+			expect(h.events[0]).toMatchObject({
+				messages: [{ id: 'wamid.out', direction: 'outbound' }]
+			});
 			for (const body of [
-				JSON.stringify(event({ kapso: { direction: 'outbound' } })),
 				JSON.stringify(event({ type: 'reaction' })),
 				JSON.stringify({ ...event(), phone_number_id: '2002' })
 			])
@@ -118,7 +123,7 @@ describe('Kapso', () => {
 			yield* required(h.link.webhook)(
 				webhook(sent, { ...sign(sent), 'x-webhook-event': 'whatsapp.message.sent' })
 			);
-			expect(h.events).toEqual([]);
+			expect(h.events).toHaveLength(1);
 		})
 	);
 	it.live('reads a caption, a location and a button as its text', () =>
@@ -248,7 +253,6 @@ describe('Kapso', () => {
 			expect(read?.complete).toBe(true);
 			expect(read?.messages.map((one) => one.id)).toEqual(['a0', 'b0']);
 			expect(Object.fromEntries(new URL(api.calls.at(-1)?.url ?? '').searchParams)).toEqual({
-				direction: 'inbound',
 				since: '2026-01-01T00:00:00.000Z',
 				limit: '100',
 				fields: 'kapso(direction,media_data,contact_name)',

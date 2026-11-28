@@ -242,15 +242,16 @@ describe('the mailbox link (password)', () => {
 				);
 				imap.deliver(dsn('failed', '5.1.1', '550 5.1.1 unknown user'));
 				imap.deliver(
-					mail('From: desk@acme.example\nSubject: our own copy\nMessage-ID: <self@acme.example>')
+					mail('From: desk@acme.example\nTo: carol@else.example\nSubject: our own copy\nMessage-ID: <self@acme.example>')
 				);
-				yield* until(() => h.events.length >= 2);
-				expect(h.events).toHaveLength(2);
+				yield* until(() => h.events.length >= 3);
+				expect(h.events).toHaveLength(3);
 				expect(h.events[0]).toMatchObject({
 					kind: 'messages',
 					messages: [
 						{
 							id: '<c2@else.example>',
+							direction: 'inbound',
 							text: 'yes\n',
 							headers: { 'in-reply-to': '<m-1@acme.example>' }
 						}
@@ -260,6 +261,10 @@ describe('the mailbox link (password)', () => {
 					kind: 'delivery',
 					provider_id: '<m-1@acme.example>',
 					report: { kind: 'bounced', code: '550 5.1.1', provider: 'imap', permanent: true }
+				});
+				expect(h.events[2]).toMatchObject({
+					kind: 'messages',
+					messages: [{ id: '<self@acme.example>', direction: 'outbound' }]
 				});
 				yield* until(() => cursorOf(h)?.uid === 4);
 			})

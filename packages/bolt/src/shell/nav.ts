@@ -527,11 +527,19 @@ export const page_chunk_key = (r: Route): string | null =>
 const SETTINGS_TABS = ['organization', 'integrations', 'secrets'] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 /**
- * The command center's tabs, each a deep link `/command-center/<tab>`: host-agnostic workspace operations shipped with
- * every Bolt workspace (untethered or tethered) — runtime logs, the audit trail, automation runs, AI transcripts,
- * people and alerts. Host-owned authoring, improvements, activity, telemetry and bundle analysis belong to Workspace Studio.
+ * The command center's tabs, each a deep link `/command-center/<tab>`: workspace telemetry & activity (when the host
+ * provides `StudioPort.inspect`), runtime logs, the audit trail, automation runs, AI transcripts, people and alerts.
  */
-const COMMAND_CENTER_TABS = ['logs', 'audit', 'automations', 'inference', 'people', 'alerts'] as const;
+const COMMAND_CENTER_TABS = [
+	'telemetry',
+	'activity',
+	'logs',
+	'audit',
+	'automations',
+	'inference',
+	'people',
+	'alerts'
+] as const;
 export type CommandCenterTab = (typeof COMMAND_CENTER_TABS)[number];
 const named = <T extends string>(tabs: readonly T[], value: string | undefined): T | undefined =>
 	tabs.find((t) => t === value);
@@ -550,9 +558,9 @@ export function preview_route(r: Route, preview: boolean): Route {
 }
 
 /**
- * The command center tabs a viewer gets, in order — independent of whether a host serves Studio: runtime logs, the
- * audit trail, inference transcripts (with Norbius) and People are an administrator's; automation runs are every staff
- * member's. Empty: no command center.
+ * The command center tabs a viewer gets, in order: Telemetry and Activity appear for administrators on a host that
+ * serves workspace inspection (`s.studio`); Logs, Audit, AI transcripts (with Norbius), People and Alerts are an
+ * administrator's; automation runs are every staff member's. Empty: no command center.
  */
 export function command_center_tabs(
 	s: Surfaces,
@@ -564,11 +572,13 @@ export function command_center_tabs(
 	return COMMAND_CENTER_TABS.filter((tab) =>
 		tab === 'automations'
 			? true
-			: tab === 'inference'
-				? lead && s.agent
-				: tab === 'people'
-					? lead && !preview
-					: lead
+			: tab === 'telemetry' || tab === 'activity'
+				? lead && s.studio
+				: tab === 'inference'
+					? lead && s.agent
+					: tab === 'people'
+						? lead && !preview
+						: lead
 	);
 }
 

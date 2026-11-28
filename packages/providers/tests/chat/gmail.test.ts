@@ -244,6 +244,7 @@ describe('Gmail', () => {
 						}),
 					{
 						sent: () => stored('sent', m1, ['SENT', 'INBOX']),
+						draft: () => stored('draft', m1, ['DRAFT']),
 						spam: () => stored('spam', m1, ['SPAM']),
 						both: () => stored('both', m1)
 					}
@@ -251,8 +252,11 @@ describe('Gmail', () => {
 			);
 			const connection = yield* open();
 			const { messages } = yield* changes(connection, '100');
-			expect(messages).toMatchObject([{ id: 'both', deleted: true }]);
-			expect(messages).toHaveLength(1);
+			expect(messages).toMatchObject([
+				{ id: 'sent', direction: 'outbound' },
+				{ id: 'both', deleted: true }
+			]);
+			expect(messages).toHaveLength(2);
 		})
 	);
 	it.live('an HTML mail reads as its text', () =>

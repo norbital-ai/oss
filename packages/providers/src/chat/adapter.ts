@@ -24,7 +24,7 @@ export type Incoming = Pick<ChatMessage, 'id' | 'thread' | 'sent_at' | 'from' | 
 	Partial<
 		Pick<
 			ChatMessage,
-			'group' | 'mentioned' | 'replied_to' | 'reply_to' | 'title' | 'version' | 'deleted'
+			'group' | 'mentioned' | 'replied_to' | 'reply_to' | 'title' | 'version' | 'deleted' | 'direction'
 		>
 	> & { readonly files?: readonly IncomingFile[] };
 /**

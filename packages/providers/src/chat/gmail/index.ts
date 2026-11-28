@@ -57,15 +57,18 @@ const incoming = (
 	bytes: (index: number) => Promise<Uint8Array>
 ): Incoming => {
 	const [sender] = mailboxes(mail.from === undefined ? [] : [mail.from]),
-		to = addresses(mail.to);
+		to = addresses(mail.to),
+		outbound =
+			message.labelIds?.includes('SENT') === true || sender?.address.toLowerCase() === account;
 	return {
 		id: message.id,
 		thread: message.threadId,
 		sent_at: new Date(Number(message.internalDate)).toISOString(),
 		from: { handle: sender?.address.toLowerCase() ?? 'unknown', name: sender?.name || null },
 		text: (mail.text || (mail.html ?? '').replace(TAGS, '')).trim(),
+		direction: outbound ? 'outbound' : 'inbound',
 		group: [...to, ...addresses(mail.cc)].some((one) => one !== account),
-		mentioned: to.includes(account),
+		mentioned: !outbound && to.includes(account),
 		reply_to: mail.inReplyTo ?? null,
 		...(mail.subject ? { title: mail.subject } : {}),
 		files: mail.attachments.map((file, index) => ({
@@ -218,7 +221,12 @@ export const gmail: ChatPlatform = {
 				const messages: Incoming[] = [];
 				for (const id of added) {
 					const message = gone.has(id) ? null : await read(id).catch(absent);
-					if (!message?.labelIds?.includes('INBOX') || message.labelIds.includes('SENT')) continue;
+					if (
+						message === null ||
+						message.labelIds?.includes('DRAFT') ||
+						(!message.labelIds?.includes('INBOX') && !message.labelIds?.includes('SENT'))
+					)
+						continue;
 					// a mail that cannot be parsed must not hold the cursor back for good
 					const mail = await parsed(message).catch(() => null);
 					if (mail !== null) messages.push(incoming(message, mail, account, attachment(id)));

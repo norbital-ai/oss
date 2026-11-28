@@ -2,16 +2,24 @@
 	@component Reusable plugin-style connection grid driven by Bolt's shared connection FSM.
 	Supports `scope="personal"` (member-owned accounts, defaulting to `ctx.personal_connections`) and
 	`scope="workspace"` (declared workspace accounts, `owner = null`).
-	Handles querying `sys_integration`, `integration_offers()`, install/uninstall/resume, and inline `configuration`,
-	conversation `listen` (listening scope), `classifier` (`ClassifierEditor`) editing and a conversation History tab
-	(`ConnectionHistory`) inside each card's Manage Sheet.
+	Handles querying `sys_integration`, `integration_offers()`, install/uninstall/resume, and full-height
+	Connection / Settings (Import start, Configuration, Listening scope, Classifier) / History tabs inside each card's Sheet.
 -->
 <script lang="ts">
-	import { Effect, Schema } from 'effect';
+	import { Effect, Option, Schema } from 'effect';
 	import type { Snippet } from 'svelte';
 	import { observe_once } from '@norbital-ai/ui/effect';
-	import { Alert, EmptyState, Field, Form, Spinner, Tabs, type UiContext } from '@norbital-ai/ui';
-	import { Grid, Inline, Stack } from '@norbital-ai/ui/layout';
+	import {
+		Alert,
+		Button,
+		EmptyState,
+		Field,
+		Form,
+		Spinner,
+		type UiContext
+	} from '@norbital-ai/ui';
+	import { Grid, Inline, Scroll, Stack } from '@norbital-ai/ui/layout';
+	import { ImportStart as ImportStartSchema, type ImportStartInput } from '@norbital-ai/host-api';
 	import type { PersonalIntegrationName, WorkspaceIntegrationName } from '../decl/names.ts';
 	import { classifierConfigOf, listeningScopeOf } from '../engine/integrations/scope.ts';
 	import type { ShellBolt } from '../shell/runtime.ts';
@@ -19,9 +27,11 @@
 	import ClassifierEditor from '../shell/integration/ClassifierEditor.svelte';
 	import ConfigurationFields from '../shell/integration/ConfigurationFields.svelte';
 	import ConnectionHistory from '../shell/integration/ConnectionHistory.svelte';
+	import ImportStart from '../shell/integration/ImportStart.svelte';
 	import ListeningScopeEditor from '../shell/integration/ListeningScopeEditor.svelte';
+	import { importStartDraft, toImportStart } from '../shell/integration/import-start.ts';
 	import { SHELL_ZH, humanise_word } from '../shell/i18n.ts';
-	import { driverIcon, driverLabel } from '../shell/integration/setup.ts';
+	import { driverIcon, driverLabel, type IntegrationSetupProps } from '../shell/integration/setup.ts';
 
 	type ConnectionsContext = UiContext &
 		Pick<
@@ -47,7 +57,7 @@
 					>
 			  >
 			| undefined;
-		/** Optional extra settings rendered inside a connection's Manage Sheet (`close` closes the card Sheet before opening another). */
+		/** Optional extra settings rendered inside a connection's Settings tab (`close` closes the card Sheet before opening another). */
 		manage?:
 			| Snippet<[{ integration: string; instance: string; close: () => void }]>
 			| undefined;
@@ -110,7 +120,17 @@
 							scope === 'personal' && me !== null
 								? { owner: { eq: me } }
 								: { owner: { is_null: true } },
-						fields: ['name', 'integration', 'owner', 'active', 'status', 'listen', 'classifier', 'revision'],
+						fields: [
+							'name',
+							'integration',
+							'owner',
+							'active',
+							'status',
+							'import_start',
+							'listen',
+							'classifier',
+							'revision'
+						],
 						order_by: 'name',
 						limit: 100
 					}
@@ -161,6 +181,7 @@
 		owner: Schema.NullOr(Schema.String),
 		active: Schema.Boolean,
 		status: Schema.NullOr(Schema.Json),
+		import_start: Schema.NullOr(Schema.Json),
 		listen: Schema.NullOr(Schema.Json),
 		classifier: Schema.NullOr(Schema.Json),
 		revision: Schema.Number
@@ -199,6 +220,7 @@
 		if (override !== undefined && override !== '') return override;
 		if (fallback !== undefined && fallback !== '') return fallback;
 		const offer = offerOf(integration);
+		if (offer?.title !== undefined && offer.title !== '') return offer.title;
 		if (offer !== undefined && offer.custom !== true) return driverLabel(offer.driver);
 		return humanise_word(integration);
 	};
@@ -278,19 +300,77 @@
 				Effect.mapError((cause) => ({ message: cause.message }))
 			);
 	};
+
+	/** Keeps in-progress Import start edits (e.g. partial date/timezone) without snapping back before valid. */
+	let importDrafts = $state<Record<string, ImportStartInput>>({});
+	const clearImportDraft = (id: string) => {
+		if (importDrafts[id] === undefined) return;
+		const next = { ...importDrafts };
+		delete next[id];
+		importDrafts = next;
+	};
+	const decodeStoredImportStart = (raw: unknown) =>
+		Option.getOrNull(Schema.decodeUnknownOption(ImportStartSchema)(raw));
 </script>
 
-{#snippet configAndManage(account: AccountRow, close: () => void)}
+{#snippet settingsTab(
+	account: AccountRow,
+	source: IntegrationSetupProps,
+	close: () => void,
+	onUninstall?: () => void
+)}
 	{@const offer = offerOf(account.integration)}
 	{@const configFields = offer?.configuration ?? {}}
 	{@const canEdit = canUpdate && (scope === 'personal' || admin)}
 	{@const hasConfig = Object.keys(configFields).length > 0 && canEdit}
 	{@const isConversation = offer?.conversation === true}
 	{@const hasListen = isConversation && canEdit}
-	{#snippet settingsPane()}
-		<Stack gap="md">
-			{#if hasConfig || hasListen}
-				<Form {ctx} of="sys_integration" mode="update" id={account.id} size="content" submit={t('Save')}>
+	{@const pool =
+		source.status?.providers && source.status.providers.length > 0
+			? source.status.providers
+			: scope === 'personal'
+				? (offer?.personal ?? [])
+				: (offer?.workspace ?? [])}
+	{@const importProvider =
+		pool.find((p) => p.id === source.status?.provider && p.import_start !== undefined) ??
+		pool.find((p) => p.import_start !== undefined)}
+	{@const hasImportStart = importProvider !== undefined && canEdit}
+	{#if hasImportStart || hasConfig || hasListen}
+		<Form
+			{ctx}
+			of="sys_integration"
+			mode="update"
+			id={account.id}
+			size="fill"
+			submit={t('Save')}
+			on_outcome={(outcome) => {
+				if (outcome.kind === 'committed') clearImportDraft(account.id);
+			}}
+			on_reset={() => clearImportDraft(account.id)}
+		>
+			{#snippet children()}
+				<Stack gap="lg">
+					{#if hasImportStart && importProvider !== undefined}
+						<Field {ctx} name="import_start" label={t('Import start')}>
+							{#snippet editor(field)}
+								{@const stored = decodeStoredImportStart(field.value)}
+								<ImportStart
+									provider={importProvider}
+									heading={false}
+									value={importDrafts[account.id] ?? importStartDraft(stored, importProvider)}
+									on_change={(next) => {
+										importDrafts = { ...importDrafts, [account.id]: next };
+										const resolved = toImportStart(next, importProvider);
+										if (resolved !== null)
+											field.on_change(resolved.kind === 'all' ? null : resolved);
+									}}
+									busy={field.disabled}
+									{t}
+									locale={ctx.locale}
+								/>
+							{/snippet}
+						</Field>
+					{/if}
 					{#if hasConfig}
 						<Field {ctx} name="configuration" label={t('Configuration')}>
 							{#snippet editor(field)}
@@ -321,61 +401,56 @@
 								/>
 							{/snippet}
 						</Field>
-						<Field {ctx} name="classifier" label={t('Classifier')}>
+						<Field {ctx} name="classifier" label={t('Auto-processing')}>
 							{#snippet editor(field)}
 								<ClassifierEditor
 									value={classifierConfigOf(field.value)}
 									on_change={(next) => field.on_change(next)}
-									automations={offer?.automations ?? []}
 									disabled={field.disabled}
 									{t}
 								/>
 							{/snippet}
 						</Field>
 					{/if}
-				</Form>
-			{/if}
-			{#if manage !== undefined}
-				<div class={hasConfig || hasListen ? 'border-t border-border pt-4' : undefined}>
-					{@render manage({ integration: account.integration, instance: account.id, close })}
-				</div>
-			{/if}
-		</Stack>
-	{/snippet}
-	{#if isConversation}
-		{#snippet historyPane()}
-			{@const client = ctx.integration(account.id)}
-			<ConnectionHistory
-				{ctx}
-				driver={offer?.driver ?? account.integration}
-				instance={account.id}
-				load={(before) => client.messages(before)}
-				locale={ctx.locale}
-				{t}
-			/>
-		{/snippet}
-		<Tabs
-			orientation="horizontal"
-			tabs={[
-				{
-					name: 'settings',
-					title: t('Settings'),
-					icon: 'lucide:settings-2',
-					body: settingsPane,
-					keep_alive: true
-				},
-				{
-					name: 'history',
-					title: t('History'),
-					icon: 'lucide:messages-square',
-					body: historyPane,
-					keep_alive: true
-				}
-			]}
-		/>
-	{:else}
-		{@render settingsPane()}
+					{#if manage !== undefined}
+						<div class="border-t border-border pt-4">
+							{@render manage({ integration: account.integration, instance: account.id, close })}
+						</div>
+					{/if}
+				</Stack>
+			{/snippet}
+			{#snippet actions()}
+				{#if onUninstall !== undefined}
+					<Button
+						type="button"
+						variant="ghost"
+						class="mr-auto text-destructive"
+						data-uninstall
+						onclick={onUninstall}
+					>
+						{t('Uninstall')}
+					</Button>
+				{/if}
+			{/snippet}
+		</Form>
+	{:else if manage !== undefined}
+		<Scroll name={`connection-settings-${account.id}`} size="fill" layout="stack" gap="md">
+			{@render manage({ integration: account.integration, instance: account.id, close })}
+		</Scroll>
 	{/if}
+{/snippet}
+
+{#snippet historyTab(account: AccountRow)}
+	{@const offer = offerOf(account.integration)}
+	{@const client = ctx.integration(account.id)}
+	<ConnectionHistory
+		{ctx}
+		driver={offer?.driver ?? account.integration}
+		instance={account.id}
+		load={(before) => client.messages(before)}
+		locale={ctx.locale}
+		{t}
+	/>
 {/snippet}
 
 <Stack gap="md" data-connections={scope}>
@@ -408,10 +483,17 @@
 					{@const account = rows.find((row) => row.integration === kind) ?? null}
 					{@const offer = offerOf(kind)}
 					{@const hasConfig = Object.keys(offer?.configuration ?? {}).length > 0 && canUpdate}
-					{@const hasListen = offer?.conversation === true && canUpdate}
-					{#snippet personalManage({ close }: { close: () => void })}
+					{@const isConversation = offer?.conversation === true}
+					{@const hasImportStart = (offer?.personal ?? []).some((p) => p.import_start !== undefined) && canUpdate}
+					{@const hasSettings = account !== null && (hasConfig || (isConversation && canUpdate) || hasImportStart || manage !== undefined)}
+					{#snippet personalSettings({ source, close, uninstall: onUninstall }: { source: IntegrationSetupProps; close: () => void; uninstall?: () => void })}
 						{#if account !== null}
-							{@render configAndManage(account, close)}
+							{@render settingsTab(account, source, close, onUninstall)}
+						{/if}
+					{/snippet}
+					{#snippet personalHistory()}
+						{#if account !== null}
+							{@render historyTab(account)}
 						{/if}
 					{/snippet}
 					<IntegrationCard
@@ -429,9 +511,8 @@
 						create={me !== null && canCreate ? () => install(kind, me) : undefined}
 						on_delete={account !== null && canDelete ? () => uninstall(account) : undefined}
 						on_resume={account !== null && canUpdate ? () => resume(account) : undefined}
-						manage={account !== null && (hasConfig || hasListen || manage !== undefined)
-							? personalManage
-							: undefined}
+						settings={hasSettings ? personalSettings : undefined}
+						history={account !== null && isConversation ? personalHistory : undefined}
 						readonly={me === null || (!canCreate && !canUpdate)}
 						locale={ctx.locale}
 						{t}
@@ -452,11 +533,16 @@
 				{@const existing = rows.filter((row) => row.integration === kind)}
 				{@const offer = offerOf(kind)}
 				{@const hasConfig = Object.keys(offer?.configuration ?? {}).length > 0 && admin && canUpdate}
-				{@const hasListen = offer?.conversation === true && admin && canUpdate}
+				{@const isConversation = offer?.conversation === true}
+				{@const hasImportStart = (offer?.workspace ?? []).some((p) => p.import_start !== undefined) && admin && canUpdate}
+				{@const hasSettings = hasConfig || (isConversation && admin && canUpdate) || hasImportStart || manage !== undefined}
 				{#if existing.length > 0}
 					{#each existing as account (account.id)}
-						{#snippet workspaceManage({ close }: { close: () => void })}
-							{@render configAndManage(account, close)}
+						{#snippet workspaceSettings({ source, close, uninstall: onUninstall }: { source: IntegrationSetupProps; close: () => void; uninstall?: () => void })}
+							{@render settingsTab(account, source, close, onUninstall)}
+						{/snippet}
+						{#snippet workspaceHistory()}
+							{@render historyTab(account)}
 						{/snippet}
 						<IntegrationCard
 							driver={offer?.driver ?? kind}
@@ -470,7 +556,8 @@
 							setup={setupEntryOf(kind)}
 							on_delete={admin && canDelete ? () => uninstall(account) : undefined}
 							on_resume={admin && canUpdate ? () => resume(account) : undefined}
-							manage={hasConfig || hasListen || manage !== undefined ? workspaceManage : undefined}
+							settings={hasSettings ? workspaceSettings : undefined}
+							history={isConversation ? workspaceHistory : undefined}
 							readonly={!admin}
 							locale={ctx.locale}
 							{t}

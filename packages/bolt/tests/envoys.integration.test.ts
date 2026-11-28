@@ -20,7 +20,7 @@ import type { EngineManifest } from '../src/engine/manifest.ts';
 import { NOTICES } from '../src/engine/envoys/index.ts';
 import { simulatedProviders, startSimulator } from '../../providers/src/simulator/index.ts';
 import { hookServer, host } from '../../providers/tests/kit.ts';
-import { TestWorkspace, type Kit, type WorkspaceServices, respond_system_1 } from '../../bolt-cli/src/test/index.ts';
+import { TestWorkspace, type Kit, type WorkspaceServices } from '../../bolt-cli/src/test/index.ts';
 import { teams_sql } from './support/teams.ts';
 
 const TEAMS = { 't-con': { name: 'Contractors', policies: ['contractor'] } };
@@ -136,7 +136,7 @@ function scriptedAi(sent: (instance: string) => string[]) {
 	const text = (c: Json) =>
 		typeof c === 'string' ? c : String(Predicate.isObject(c) ? (c['text'] ?? '') : '');
 	const layer = Layer.succeed(Ai, {
-		ask: respond_system_1,
+		ask: Ai.noSystem1,
 		maxChoices: undefined,
 		models: ['default'],
 		deciders: Effect.succeed({ models: [], default: '' }),
@@ -406,7 +406,7 @@ layer(
 					invocation: 'mention'
 				});
 				expect(steps()).toBe(before);
-				expect((yield* rows('group chatter'))[0]).toMatchObject({ role: null, addressed: null });
+				expect((yield* rows('group chatter'))[0]).toMatchObject({ role: null, addressed: false });
 				// 2 turns an hour for the whole desk: 777's was the first
 				yield* say('sales_tg', '91', 'hello 1');
 				yield* say('sales_tg', '92', 'hello 2');

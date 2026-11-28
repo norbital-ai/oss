@@ -94,6 +94,7 @@ import {
 import type { Validators } from './tools.ts';
 import { makeTurnRunner } from './turn.ts';
 import { makeAuthorityResolver, makeWorkspaceSkills } from './turn-context.ts';
+import { keyedSerial } from './throttle.ts';
 import { TURN_RUN, TurnHandlers } from './turns.ts';
 
 export { infer_facility } from './ai.ts';
@@ -144,6 +145,7 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 	/** The ingests this engine runs (`ToolContext.reading`) and its raw-schema validators: the engine's, never the process's. */
 	const reading = new Set<string>();
 	const validators: Validators = new WeakMap();
+	const { serial: serialTask } = yield* keyedSerial();
 
 	/** Runs a conversation once its running turn (if any) ends, so an input that landed as it finished is not left queued. */
 	const kick = (id: string): Effect.Effect<void> =>
@@ -314,39 +316,91 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 			return true;
 		}),
 		task: Effect.fn('Agents.task')(function* (o: SystemTask) {
-			// one conversation per run: a repeated start answers it and starts nothing
-			const id = stableId(TASK, o.run);
-			const existing = yield* e.db.rows(
-				Schema.Struct({ id: Schema.String }),
-				sql('SELECT id FROM sys_conversation WHERE id = $1', id)
-			);
-			if (existing.length > 0) return id;
 			const settings = yield* agentSettings(e.db);
-			// an administrator may turn either kind off: the host's own (no policies named) or an automation's
-			if (!(o.policies === undefined ? settings.system.improve : settings.system.automations))
-				return yield* BoltError.make(
-					'forbidden',
-					'admission',
-					o.policies === undefined
-						? 'An administrator has not turned automatic improvement on.'
-						: 'An administrator has turned off agents that automations start.'
+			const resolvedPolicies = [...(o.policies ?? settings.system.policies)];
+			const taskThread =
+				o.key === undefined
+					? null
+					: `task:${o.key}:${sha256_hex(JSON.stringify([...resolvedPolicies].sort())).slice(0, 12)}`;
+			const execute = Effect.gen(function* () {
+				// Run-level idempotency: a retried call site answers the same conversation without posting again.
+				const id = stableId(TASK, o.run);
+				const existing = yield* e.db.rows(
+					Schema.Struct({ id: Schema.String }),
+					taskThread === null
+						? sql('SELECT id FROM sys_conversation WHERE id = $1', id)
+						: sql(
+								`SELECT m.conversation AS id FROM sys_message m
+								 JOIN sys_conversation c ON c.id = m.conversation
+								 WHERE c.kind = $1 AND m."as"->>'run' = $2 LIMIT 1`,
+								TASK,
+								o.run
+							)
 				);
-			if ((yield* overTaskLimit(e.db, settings, null)) !== null)
-				return yield* BoltError.make(
-					'forbidden',
-					'admission',
-					"The workspace's monthly spending limit for system agents is reached."
-				);
-			yield* store.start({ id, kind: TASK, title: o.description.slice(0, 80) });
-			yield* queue.post({
-				conversation: id,
-				as: { policies: o.policies ?? settings.system.policies, run: o.run },
-				text: o.prompt,
-				author: 'system',
-				files: o.files
+				if (existing[0] !== undefined) return existing[0].id;
+				// an administrator may turn either kind off: the host's own (no policies named) or an automation's
+				if (!(o.policies === undefined ? settings.system.improve : settings.system.automations))
+					return yield* BoltError.make(
+						'forbidden',
+						'admission',
+						o.policies === undefined
+							? 'An administrator has not turned automatic improvement on.'
+							: 'An administrator has turned off agents that automations start.'
+					);
+				if ((yield* overTaskLimit(e.db, settings, null)) !== null)
+					return yield* BoltError.make(
+						'forbidden',
+						'admission',
+						"The workspace's monthly spending limit for system agents is reached."
+					);
+				// Keyed worker steering: reuse the active worker for this key+policy set instead of spawning a parallel agent.
+				if (taskThread !== null) {
+					const active = yield* e.db.rows(
+						Schema.Struct({ id: Schema.String }),
+						sql(
+							`SELECT c.id FROM sys_conversation c
+							 WHERE c.kind = $1 AND c.integration IS NULL AND c.thread = $2
+							   AND (
+							     c.status = 'running'
+							     OR EXISTS (
+							       SELECT 1 FROM sys_message m
+							       WHERE m.conversation = c.id AND m.state IN ('queued', 'pending', 'streaming', 'running')
+							     )
+							   )
+							 ORDER BY c.updated_at DESC LIMIT 1`,
+							TASK,
+							taskThread
+						)
+					);
+					if (active[0] !== undefined) {
+						yield* queue.post({
+							conversation: active[0].id,
+							as: { policies: resolvedPolicies, run: o.run },
+							text: o.prompt,
+							author: 'system',
+							files: o.files
+						});
+						yield* FiberSet.run(detached, kick(active[0].id));
+						return active[0].id;
+					}
+				}
+				yield* store.start({
+					id,
+					kind: TASK,
+					...(taskThread === null ? {} : { thread: taskThread }),
+					title: o.description.slice(0, 80)
+				});
+				yield* queue.post({
+					conversation: id,
+					as: { policies: resolvedPolicies, run: o.run },
+					text: o.prompt,
+					author: 'system',
+					files: o.files
+				});
+				yield* FiberSet.run(detached, kick(id));
+				return id;
 			});
-			yield* FiberSet.run(detached, kick(id));
-			return id;
+			return taskThread === null ? yield* execute : yield* serialTask(taskThread)(execute);
 		}),
 		gaveUp: lifecycle.gaveUp,
 		park: stepping.park,

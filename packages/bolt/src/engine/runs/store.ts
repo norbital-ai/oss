@@ -127,7 +127,7 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 					WHERE r.n <= ${room(c, 'r')} FOR UPDATE OF q SKIP LOCKED)
 				UPDATE sys_run q SET state = 'running', attempts = q.attempts + 1, started_at = ${due}::timestamptz,
 					run_key = coalesce(q.key, q.run_key),
-					key = CASE WHEN q.automation IN (SELECT jsonb_array_elements_text(${authored}::jsonb)) OR q.key = '${DRAIN_KEY_PREFIX}' || q.automation THEN NULL ELSE q.key END
+					key = CASE WHEN q.automation IN (SELECT jsonb_array_elements_text(${authored}::jsonb)) OR starts_with(q.key, '${DRAIN_KEY_PREFIX}') THEN NULL ELSE q.key END
 				WHERE q.id IN (SELECT id FROM queue_head) AND q.state IN ('queued', 'waiting')`,
 				{ returning: 'q.*' }
 			);

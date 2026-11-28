@@ -19,7 +19,6 @@
 	} from '../../engine/integrations/scope.ts';
 
 	type Mode = 'all' | 'selected' | 'off';
-	type GroupTrigger = 'disabled' | 'mention_or_reply' | 'all' | null;
 
 	let {
 		driver,
@@ -30,8 +29,6 @@
 		teams = [],
 		members = [],
 		audience,
-		group_messages,
-		on_group_messages_change,
 		claimed_groups,
 		claimed_all_groups_by = [],
 		claimed_all_dms_by = [],
@@ -51,8 +48,6 @@
 			readonly phone: string | null;
 		}[];
 		audience?: 'private' | 'public' | undefined;
-		group_messages?: GroupTrigger | undefined;
-		on_group_messages_change?: ((next: GroupTrigger) => void) | undefined;
 		/** Map of group thread id → other envoy names claiming that group on the same shared channel. */
 		claimed_groups?: ReadonlyMap<string, readonly string[]> | undefined;
 		claimed_all_groups_by?: readonly string[] | undefined;
@@ -209,7 +204,7 @@
 				{disabled}
 				data-scope-option={`${attr}:${mode}`}
 				class="rounded-badge px-2.5 py-1 text-xs font-medium transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 {active
-					? 'bg-background text-foreground shadow-2xs ring-1 ring-border'
+					? 'bg-background text-foreground ring-1 ring-border'
 					: 'text-muted-foreground hover:text-foreground'}"
 				onclick={() => onPick(mode)}
 			>
@@ -484,28 +479,6 @@
 						</Button>
 					</div>
 				</Stack>
-			{/if}
-
-			{#if on_group_messages_change !== undefined && groupMode !== 'off'}
-				<label class="flex flex-col gap-1">
-					<span class="text-label">{t('Group trigger on this channel')}</span>
-					<Combobox
-						{disabled}
-						aria-label={t('Group trigger on this channel')}
-						value={group_messages ?? '__inherit__'}
-						options={[
-							{ value: '__inherit__', label: t('Inherit envoy default') },
-							{ value: 'mention_or_reply', label: t('Mention or reply') },
-							{ value: 'all', label: t('All messages') },
-							{ value: 'disabled', label: t('Disabled') }
-						]}
-						on_change={(next) => {
-							on_group_messages_change(
-								next === 'mention_or_reply' || next === 'all' || next === 'disabled' ? next : null
-							);
-						}}
-					/>
-				</label>
 			{/if}
 		</Stack>
 	{/if}

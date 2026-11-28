@@ -8,7 +8,7 @@ import { required } from './support/required.ts';
 import './setup-happy-dom.js';
 import { Effect, Layer, ManagedRuntime, Stream } from 'effect';
 import { mount_edge } from '@norbital-ai/ui/effect';
-import { flushSync, mount, tick, unmount } from 'svelte';
+import { createRawSnippet, flushSync, mount, tick, unmount, type Snippet } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from '@effect/vitest';
 import type { Json } from '../src/decl/values.ts';
 import type { InstanceStatus, ProviderChoice } from '@norbital-ai/host-api';
@@ -56,6 +56,7 @@ function show(props: {
 	connection?: Partial<InstanceStatus>;
 	presentation?: 'sheet' | 'inline';
 	withDelete?: boolean;
+	withTabs?: boolean;
 }) {
 	const calls: string[] = [];
 	const paired: Json[] = [];
@@ -92,6 +93,17 @@ function show(props: {
 		messages: () => Effect.succeed([]),
 		watch: () => Stream.never
 	});
+	const settingsSnippet: Snippet<[{ source: unknown; close: () => void; uninstall?: () => void }]> | undefined =
+		props.withTabs
+			? createRawSnippet(() => ({
+					render: () => `<div data-test-settings>Settings body</div>`
+				}))
+			: undefined;
+	const historySnippet: Snippet<[{ close: () => void }]> | undefined = props.withTabs
+		? createRawSnippet(() => ({
+				render: () => `<div data-test-history>Empty history</div>`
+			}))
+		: undefined;
 	const target = document.body.appendChild(document.createElement('div'));
 	const v = mount(IntegrationCard, {
 		target,
@@ -102,6 +114,8 @@ function show(props: {
 			instance: props.instance ?? null,
 			client,
 			presentation: props.presentation ?? 'sheet',
+			...(settingsSnippet === undefined ? {} : { settings: settingsSnippet }),
+			...(historySnippet === undefined ? {} : { history: historySnippet }),
 			create: () =>
 				Effect.sync(() => {
 					calls.push('create');
@@ -314,4 +328,48 @@ it('Uninstall confirms in-app and deletes the record, returning to Not yet insta
 		document.querySelector<HTMLElement>('[data-confirm-dialog][data-state=open] [data-confirm-accept]')
 	).click();
 	await vi.waitFor(() => expect(calls).toEqual(['delete']));
+});
+
+it('opens Connection on Connect, Settings on Manage, and pins the sheet footer to Connection only', async () => {
+	const { el } = show({
+		providers: [GOOGLE, PASSWORD],
+		instance: { id: 'mine', status: { state: 'unpaired' } },
+		connection: { state: 'unpaired', stored: false },
+		withDelete: true,
+		withTabs: true
+	});
+	await settle();
+
+	// Connect opens the Connection tab with the Sheet footer visible
+	cta(el).click();
+	await settle();
+	const tab = (name: string) =>
+		required(
+			[...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+				(button) => button.textContent?.trim() === name
+			)
+		);
+	expect(tab('Connection').getAttribute('aria-selected')).toBe('true');
+	expect(tab('Settings').getAttribute('aria-selected')).toBe('false');
+	expect(tab('History').getAttribute('aria-selected')).toBe('false');
+	expect(document.querySelector('[data-sheet-footer]')).not.toBeNull();
+
+	// Switching to Settings hides the Connection footer so the Settings form owns its own Save bar
+	tab('Settings').click();
+	await settle();
+	expect(tab('Settings').getAttribute('aria-selected')).toBe('true');
+	expect(document.querySelector('[data-test-settings]')).not.toBeNull();
+	expect(document.querySelector('[data-sheet-footer]')).toBeNull();
+
+	// Switching to History keeps the tablist intact with no Connection footer
+	tab('History').click();
+	await settle();
+	expect(tab('History').getAttribute('aria-selected')).toBe('true');
+	expect(document.querySelector('[data-test-history]')).not.toBeNull();
+	expect(document.querySelector('[data-sheet-footer]')).toBeNull();
+
+	// Clicking Manage directly opens the Settings tab
+	required(el.querySelector<HTMLButtonElement>('[data-manage]')).click();
+	await settle();
+	expect(tab('Settings').getAttribute('aria-selected')).toBe('true');
 });

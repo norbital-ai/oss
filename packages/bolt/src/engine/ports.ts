@@ -641,7 +641,8 @@ export class Ai extends Context.Service<
 		) => Effect.Effect<readonly (readonly number[])[], PortFailure>;
 	}
 >()('bolt/Ai') {
-	private static readonly noSystem1: Ai['Service']['ask'] = () => turnedOff('ai');
+	/** The `ask` of a host that binds no System 1 (tests bind it to exercise deterministic paths). */
+	static readonly noSystem1: Ai['Service']['ask'] = () => turnedOff('ai');
 	/** Whether the host bound a decision function; provider failures do not change capability presence. */
 	static hasSystem1(service: Ai['Service']): boolean {
 		return service.ask !== Ai.noSystem1;

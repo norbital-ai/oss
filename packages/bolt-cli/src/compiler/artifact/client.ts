@@ -257,16 +257,15 @@ export const clientDevServer = Effect.fn('bolt.clientDevServer')(function* (
 						include: [...PREBUNDLED, '@norbital-ai/ui > qrcode'],
 						// the platform's packages in one chunk, not dozens, each entry a facade over it; other packages split as
 						// imported (a lazy editor or map stays lazy). Strict order: a module in it runs when imported, not when the
-						// chunk loads (`svelte/internal` throws when run)
+						// chunk loads (`svelte/internal` throws when run). Effect is its own chunk, listed first so the platform chunk
+						// does not pull it in: that chunk carries Vite's HMR client, which throws in a Web Worker that imports Effect
 						rolldownOptions: {
 							output: {
 								strictExecutionOrder: true,
 								codeSplitting: {
 									groups: [
-										{
-											name: 'platform',
-											test: /node_modules\/(?:svelte|effect|@norbital-ai|esm-env|clsx)\//
-										}
+										{ name: 'effect', test: /node_modules\/effect\// },
+										{ name: 'platform', test: /node_modules\/(?:svelte|@norbital-ai|esm-env|clsx)\// }
 									]
 								}
 							}

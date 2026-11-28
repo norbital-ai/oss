@@ -26,6 +26,8 @@ export type ChatMessage = {
 	readonly version?: string;
 	/** The sender revoked it. */
 	readonly deleted?: boolean;
+	/** Message direction: `'outbound'` for human-sent messages from the connected account, `'inbound'` (default) otherwise. */
+	readonly direction?: 'inbound' | 'outbound';
 };
 export type Invocation = 'direct' | 'mention' | 'reply' | 'ambient';
 

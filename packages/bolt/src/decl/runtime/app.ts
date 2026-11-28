@@ -88,8 +88,12 @@ type WorkspaceBase = {
 	 * changes on the next request. Bundles optionally join assignments (member, role, until) to levels (role, team).
 	 */
 	memberships?: Memberships<string>;
-	/** Built-in workspace integrations offered under Settings → Integrations → Connections (custom `src/integration/*` are listed automatically). */
-	connections?: readonly string[];
+	/** Built-in workspace integrations offered under Settings → Integrations → Connections (custom `src/integration/*` are listed automatically); each entry must state its explicit `title` and `description`. */
+	connections?: readonly {
+		readonly type: string;
+		readonly title: string;
+		readonly description: string;
+	}[];
 	/** Rate limits per policy, applied to every caller holding it. */
 	limits?: { readonly [policy: string]: { readonly [key: string]: unknown } };
 };
@@ -146,8 +150,12 @@ type WorkspaceFor = {
 	/** Self sign-up by a proven email or mobile number; the build checks `party.match` names text fields. */
 	signup?: SignupFor;
 	memberships?: Memberships<ModelName>;
-	/** Built-in workspace integrations offered under Settings → Integrations → Connections (custom `src/integration/*` are listed automatically). */
-	connections?: readonly WorkspaceIntegrationName[];
+	/** Built-in workspace integrations offered under Settings → Integrations → Connections (custom `src/integration/*` are listed automatically); `title` and `description` are required so users always see what each connection is for. */
+	connections?: readonly {
+		readonly type: WorkspaceIntegrationName;
+		readonly title: string;
+		readonly description: string;
+	}[];
 	/**
 	 * Rate limits per policy: what a caller holding that policy may send. Undeclared keys take the defaults (`LimitKey`).
 	 * @example limits: { field_ops_contractor: { act: '600/min', read: '600/min', agent: '100/h' } }
@@ -204,7 +212,15 @@ export type LimitKey = 'act' | 'read' | 'agent' | 'register' | 'upload' | 'conve
  * @param spec Workspace settings; integration accounts and credentials are created at runtime.
  * @returns The typed declaration unchanged. Compilation validates its references against this workspace's names.
  * @example
- * export default workspace({ tz: 'Asia/Singapore', locale: 'en-SG', apps: ['crm'], connections: ['whatsapp', 'email'] });
+ * export default workspace({
+ *   tz: 'Asia/Singapore',
+ *   locale: 'en-SG',
+ *   apps: ['crm'],
+ *   connections: [
+ *     { type: 'whatsapp', title: 'Sales WhatsApp', description: 'Syncs customer chats for deal tracking.' },
+ *     { type: 'email', title: 'Sales Inbox', description: 'Syncs customer emails and attachments.' }
+ *   ]
+ * });
  * @example
  * export default workspace({
  *   tz: 'Asia/Singapore', locale: 'en-SG',

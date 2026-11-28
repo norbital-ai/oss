@@ -415,7 +415,7 @@ describe('delivery status', () => {
 			yield* f.deliver();
 			let refuse = true, intercepted = 0;
 			const db = TenantDb.typed({ ...f.t.db, write: (statement, lock) => {
-				if (refuse && statement.text.includes('envoys.admit')) {
+				if (refuse && statement.text.includes('channel.triage')) {
 					intercepted++;
 					return Effect.fail(new DbError({ sqlstate: '40001', message: 'injected inbound admission failure' }));
 				}
@@ -433,14 +433,14 @@ describe('delivery status', () => {
 			expect(yield* f.rows(`SELECT status FROM sys_message WHERE id='${outbound}'`)).toEqual([{ status: 'sent' }]);
 			expect(yield* f.rows("SELECT id FROM sys_message WHERE provider_id='<atomic-reply@acme.com>'")).toEqual([]);
 			expect(yield* f.rows("SELECT id FROM sys_inbox WHERE instance='atomic_mail'")).toEqual([]);
-			expect(yield* f.rows(`SELECT id FROM sys_run r WHERE automation='envoys.admit' AND ${f.fresh('sys_run', 'r')}`)).toEqual([]);
+			expect(yield* f.rows(`SELECT id FROM sys_run r WHERE automation='channel.triage' AND ${f.fresh('sys_run', 'r')}`)).toEqual([]);
 			refuse = false;
 			yield* receiver.receive('atomic_mail', event);
 			yield* receiver.receive('atomic_mail', event);
 			expect(yield* f.rows(`SELECT status FROM sys_message WHERE id='${outbound}'`)).toEqual([{ status: 'replied' }]);
 			expect(yield* f.rows("SELECT id FROM sys_message WHERE provider_id='<atomic-reply@acme.com>'")).toHaveLength(1);
 			expect(yield* f.rows("SELECT id FROM sys_inbox WHERE instance='atomic_mail'")).toHaveLength(1);
-			expect(yield* f.rows(`SELECT id FROM sys_run r WHERE automation='envoys.admit' AND ${f.fresh('sys_run', 'r')}`)).toHaveLength(1);
+			expect(yield* f.rows(`SELECT id FROM sys_run r WHERE automation='channel.triage' AND ${f.fresh('sys_run', 'r')}`)).toHaveLength(1);
 		}))
 	);
 	it.live('persists a provider reference before I/O and preserves an early reply across a later send acknowledgement', () =>
@@ -1097,7 +1097,7 @@ describe('repair (a webhook is a hint)', () => {
 		);
 	const admissions = (f: F) =>
 		f.rows(
-			`SELECT r.input->>'message' AS message FROM sys_run r WHERE r.automation = 'envoys.admit' AND ${f.fresh('sys_run', 'r')}`
+			`SELECT r.id, r.input->>'conversation' AS conversation FROM sys_run r WHERE r.automation = 'channel.triage' AND ${f.fresh('sys_run', 'r')}`
 		);
 
 	it.live(
@@ -1197,7 +1197,7 @@ describe('repair (a webhook is a hint)', () => {
 						since = ago(f, 7 * DAY);
 					yield* t.receive('envoy_wa', seen(thread, 'R3-known', ago(f, 3 * HOUR)));
 					yield* t.receive('envoy_wa', seen(thread, 'R3-dropped', ago(f, 3 * HOUR)));
-					const before = (yield* admissions(f)).map((r) => r['message']);
+					const before = new Set((yield* admissions(f)).map((r) => String(r['id'])));
 					yield* f.conversations.repair('envoy_wa', thread, since, {
 						complete: true,
 						messages: [
@@ -1215,12 +1215,13 @@ describe('repair (a webhook is a hint)', () => {
 						['R3-known', 'live'],
 						['R3-old', 'sync']
 					]);
-					// sys_run rows carry no order: the admission the repair added is the one not there before
-					const added = (yield* admissions(f)).map((r) => r['message']).filter((m) => !before.includes(m));
-					expect(added).toEqual(
-						yield* f.rows(
-							`SELECT m.id FROM sys_message m WHERE m.provider_id = 'R3-fresh' AND m.integration = 'envoy_wa'`
-						).pipe(Effect.map((rows) => rows.map((r) => r['id'])))
+					// Only the single recent repaired message (`R3-fresh`) queues a new `channel.triage` run for this conversation.
+					const added = (yield* admissions(f)).filter((r) => !before.has(String(r['id'])));
+					expect(added).toHaveLength(1);
+					expect(added[0]?.['conversation']).toBe(
+						(yield* f.rows(
+							`SELECT m.conversation FROM sys_message m WHERE m.provider_id = 'R3-fresh' AND m.integration = 'envoy_wa'`
+						))[0]?.['conversation']
 					);
 				})
 			)

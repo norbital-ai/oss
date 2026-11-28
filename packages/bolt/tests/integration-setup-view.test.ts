@@ -50,11 +50,21 @@ const OFFICIAL: ProviderChoice = {
 };
 const LINKED: ProviderChoice = {
 	id: 'linked',
-	label: 'Linked device',
+	label: 'QR code',
+	name: 'Linked device (QR)',
 	setup: {
 		kind: 'qr',
-		steps: [{ text: 'Open the app' }],
-		fields: [{ name: 'phone', label: 'Phone', optional: true }]
+		steps: []
+	}
+};
+const LINKED_CODE: ProviderChoice = {
+	id: 'linked-code',
+	label: 'Pairing code',
+	name: 'Linked device (Phone)',
+	setup: {
+		kind: 'code',
+		steps: [],
+		fields: [{ name: 'phone', label: 'Phone number' }]
 	}
 };
 const HOOK = 'https://host.example/acme/hooks/integration/support';
@@ -64,7 +74,7 @@ const base = (more: Partial<InstanceStatus> = {}): InstanceStatus => ({
 	driver: 'whatsapp',
 	state: 'unpaired',
 	stored: false,
-	providers: [OFFICIAL, LINKED],
+	providers: [OFFICIAL, LINKED, LINKED_CODE],
 	about: { webhook_url: HOOK },
 	...more
 });
@@ -130,7 +140,7 @@ const type = (input: HTMLInputElement, value: string) => {
 	input.dispatchEvent(new Event('input', { bubbles: true }));
 };
 
-it('collects an import date on the standalone pairing view only when explicitly selected', async () => {
+it('omits prose instruction walls and Import start from the pairing view, keeping actionable webhook facts and OAuth sign-in', async () => {
 	vi.spyOn(window, 'open').mockReturnValue(null);
 	const { el, paired, waitPair } = show({
 		connection: base({
@@ -139,7 +149,7 @@ it('collects an import date on the standalone pairing view only when explicitly 
 					id: 'google',
 					label: 'Gmail',
 					import_start: { kind: 'timestamp' },
-					setup: { kind: 'oauth', steps: [] }
+					setup: { kind: 'oauth', steps: [{ text: 'Do not dump prose steps here.' }] }
 				}
 			],
 			import_start: null
@@ -147,18 +157,11 @@ it('collects an import date on the standalone pairing view only when explicitly 
 	});
 	await settle();
 	expect(paired).toEqual([]);
-	required(el.querySelector<HTMLButtonElement>('[role=combobox][aria-label="Import start"]')).click();
-	await settle();
-	required(document.querySelector<HTMLButtonElement>('[role=option][data-value=since] button')).click();
-	await settle();
-	type(required(el.querySelector<HTMLInputElement>('input[name=import-start-date]')), '2026-10-21');
-	type(required(el.querySelector<HTMLInputElement>('input[name=import-start-zone]')), 'Asia/Singapore');
-	await settle();
+	expect(el.querySelector('[data-import-start]')).toBeNull();
+	expect(el.querySelector('[data-setup-steps]')).toBeNull();
 	required(button(el, 'Gmail')).click();
 	await waitPair();
-	expect(paired).toEqual([
-		{ import_start: { kind: 'since', date: '2026-10-21', zone: 'Asia/Singapore' } }
-	]);
+	expect(paired).toEqual([{}]);
 });
 
 it('sends the form’s fields with the chosen provider, and shows the host’s refusal verbatim', async () => {
@@ -209,17 +212,15 @@ it('sends a single provider’s fields alone, with no provider key', async () =>
 	expect(paired).toEqual([{ token: '123:AA' }]);
 });
 
-it('draws the QR, then the code, the provider publishes while pairing; an optional field left empty is not sent', async () => {
+it('pairs QR without any phone field, and pairs code with a required phone field polymorphically', async () => {
 	const { el, paired, state, waitPair } = show({ connection: base({ provider: 'linked' }) });
 	await settle();
-	expect(required(el.querySelector<HTMLInputElement>('[data-setup-form] input[name=phone]')).required).toBe(
-		false
-	);
-	// the optional mark is its own word: "Phone (optional)", never "Phone(optional)"
-	expect(
-		required(el.querySelector('[data-setup-form] .text-label')).textContent?.replace(/\s+/g, ' ').trim()
-	).toBe('Phone (optional)');
-	required(el.querySelector<HTMLFormElement>('[data-setup-form]')).requestSubmit();
+	expect(el.querySelector('input[name=phone]')).toBeNull();
+	required(
+		[...el.querySelectorAll<HTMLButtonElement>('button')].find(
+			(button) => button.textContent?.trim() === 'Connect'
+		)
+	).click();
 	await waitPair();
 	await settle();
 	expect(paired).toEqual([{ provider: 'linked' }]);
@@ -230,16 +231,23 @@ it('draws the QR, then the code, the provider publishes while pairing; an option
 	});
 	await settle();
 	expect(el.querySelector('[data-pairing=qr]')).not.toBeNull();
-	// the QR is the way in; the phone number for a code instead stays one click away
-	expect(el.querySelector('[data-setup-view=pair] > [data-setup-form]')).toBeNull();
-	expect(el.querySelector('[data-pairing-alternative] input[name=phone]')).not.toBeNull();
-	state.connection = base({
-		provider: 'linked',
+	expect(el.querySelector('[data-pairing-alternative]')).toBeNull();
+
+	const codeView = show({ connection: base({ provider: 'linked-code' }) });
+	await settle();
+	const phoneInput = required(codeView.el.querySelector<HTMLInputElement>('[data-setup-form] input[name=phone]'));
+	expect(phoneInput.required).toBe(true);
+	type(phoneInput, '6591234567');
+	required(codeView.el.querySelector<HTMLFormElement>('[data-setup-form]')).requestSubmit();
+	await codeView.waitPair();
+	expect(codeView.paired).toEqual([{ provider: 'linked-code', phone: '6591234567' }]);
+	codeView.state.connection = base({
+		provider: 'linked-code',
 		state: 'pairing',
 		pairing: { kind: 'code', value: 'ABCD-1234' }
 	});
 	await settle();
-	expect(required(el.querySelector('[data-pairing=code] code')).textContent).toBe('ABCD-1234');
+	expect(required(codeView.el.querySelector('[data-pairing=code] code')).textContent).toBe('ABCD-1234');
 });
 
 it('draws a definition with the workspace’s own file in place of the generic views, loading it once', async () => {

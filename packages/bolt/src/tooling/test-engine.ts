@@ -117,6 +117,7 @@ import { duration } from '../engine/runs/time.ts';
 import {
 	Activation,
 	Callables,
+	ChannelTriage,
 	Conversations,
 	Envoys,
 	HostIdentity,
@@ -1287,6 +1288,7 @@ export const test_engine = <P extends TestPorts = never>(
 				live = Context.get(engineContext, Live),
 				runHandlers = Context.get(engineContext, RunHandlers),
 				envoys = Context.get(engineContext, Envoys),
+				channelTriage = Context.get(engineContext, ChannelTriage),
 				throttle = Context.get(engineContext, SmartThrottle),
 				integration = Context.get(engineContext, Conversations),
 				syncs = Context.get(engineContext, Syncs);
@@ -1764,6 +1766,8 @@ export const test_engine = <P extends TestPorts = never>(
 							yield* runs.tick;
 							yield* quiet;
 							yield* throttle.settled;
+							yield* channelTriage.settled;
+							yield* envoys.settled;
 							// due as a claim sees it: a run behind a running one (a crashed one included) waits for its lease
 							const due = yield* runs.next;
 							if (due === null || Date.parse(due) > Date.parse(now))
@@ -1793,7 +1797,10 @@ export const test_engine = <P extends TestPorts = never>(
 				settled: () =>
 					Effect.andThen(
 						quiet,
-						Effect.andThen(throttle.settled, Effect.andThen(envoys.settled, host.settled))
+						Effect.andThen(
+							throttle.settled,
+							Effect.andThen(channelTriage.settled, Effect.andThen(envoys.settled, host.settled))
+						)
 					).pipe(Effect.provide(hostContext)),
 				receive: (instance, messages, opts = {}) =>
 					Effect.gen(function* () {
@@ -1815,6 +1822,7 @@ export const test_engine = <P extends TestPorts = never>(
 							});
 						yield* runs.tick;
 						yield* envoys.settled;
+						yield* channelTriage.decided;
 						yield* throttle.decided;
 					}).pipe(Effect.provide(hostContext)),
 				event: (instance, event) =>
@@ -1822,6 +1830,7 @@ export const test_engine = <P extends TestPorts = never>(
 						yield* integration.receive(instance, event);
 						yield* runs.tick;
 						yield* envoys.settled;
+						yield* channelTriage.decided;
 						yield* throttle.decided;
 					}).pipe(Effect.provide(hostContext)),
 				handle,

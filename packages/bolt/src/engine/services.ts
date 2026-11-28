@@ -29,6 +29,7 @@ import type {
 	Unavailable
 } from '@norbital-ai/host-api';
 import type { Frame, PageResult } from '../protocol/schema.ts';
+import type { HandleKind } from '../decl/runtime/integration.ts';
 import type { EffectEvent } from '../protocol/effect-events.ts';
 import type { ReadIR } from '../protocol/reads.ts';
 import { LIMITS } from './contracts.ts';
@@ -533,18 +534,60 @@ export class Conversations extends Context.Service<Conversations, ConversationsS
 	'bolt/Conversations'
 ) {}
 
+export type EnvoyBatchRow = {
+	readonly id: string;
+	readonly sender: string;
+	readonly sender_name: string | null;
+	readonly text: string;
+	readonly invocation: string;
+	readonly subject: string | null;
+	/** The sender's handle can be believed: a platform's own account, or mail its receiving server vouched for. */
+	readonly proven: boolean;
+	/** Whether the row explicitly addressed the envoy (DM, email, mention/reply, named, or group='all'). */
+	readonly addressed: boolean;
+};
+export type EnvoyBatch = {
+	readonly conversation: string;
+	readonly instance: string;
+	readonly thread: string;
+	readonly group: boolean;
+	readonly email: boolean;
+	readonly handle: HandleKind | null;
+	readonly label: string;
+	readonly envoy: string;
+	readonly spec: import('./envoys/spec.ts').EnvoySpec;
+	readonly rows: readonly EnvoyBatchRow[];
+};
+export type EnvoyOutcome = 'queued' | 'ambient' | 'unregistered' | 'rate_limited';
 export type EnvoysShape = {
-	/** The admission run of one inbound message. */
-	readonly admit: (input: Json) => Effect.Effect<Json, EngineError>;
+	/** Admits a triaged batch of live inbound messages into an envoy conversation (audience + rate limits + queuing). */
+	readonly admitMessages: (batch: EnvoyBatch) => Effect.Effect<
+		{ readonly queued: boolean; readonly outcomes: readonly EnvoyOutcome[] },
+		EngineError
+	>;
 	readonly drain: (
 		conversation: string
 	) => Effect.Effect<{ readonly ran: boolean; readonly sent: number }, EngineError>;
-	/** Every envoy turn started so far has finished and shipped its replies (`FiberSet.awaitEmpty`). */
+	/** Starts a background drain for `conversation`, tracked in `settled`. */
+	readonly kick: (conversation: string) => Effect.Effect<void>;
+	/** Every envoy turn started via `kick` has finished and shipped its replies (`FiberSet.awaitEmpty`). */
+	readonly settled: Effect.Effect<void>;
+};
+export class Envoys extends Context.Service<Envoys, EnvoysShape>()('bolt/Envoys') {}
+
+export type ChannelTriageShape = {
+	/** Releases a held channel burst immediately without waiting for its timer. */
+	readonly release: (conversation: string) => Effect.Effect<void, EngineError>;
+	/** Every in-flight channel triage decision has finished. */
+	readonly decided: Effect.Effect<void>;
+	/** Every channel triage decision and the envoy turns it dispatched have finished. */
 	readonly settled: Effect.Effect<void>;
 	readonly handlers: { readonly [name: string]: RunHandler };
 	readonly retries: { readonly [name: string]: RetrySpec };
 };
-export class Envoys extends Context.Service<Envoys, EnvoysShape>()('bolt/Envoys') {}
+export class ChannelTriage extends Context.Service<ChannelTriage, ChannelTriageShape>()(
+	'bolt/ChannelTriage'
+) {}
 
 /** Who runs a conversation's turn: the in-app agent, or the envoy on its instance. */
 export type TurnVia = 'Agent' | 'Envoy';
@@ -576,6 +619,7 @@ export type AgentsShape = {
 		readonly owner?: string | null | undefined;
 		readonly envoy?: string | null | undefined;
 		readonly integration?: string | null | undefined;
+		readonly thread?: string | null | undefined;
 		readonly parent?: string | null | undefined;
 		readonly title?: string | null | undefined;
 		readonly model?: string | undefined;

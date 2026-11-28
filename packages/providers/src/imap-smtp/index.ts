@@ -586,17 +586,14 @@ const open = Effect.fn('Mailbox.open')(function* (
 	// INTERNALDATE is the source checkpoint; Date headers and ingestion time cannot admit old history.
 	const beforeImport = (receivedAt: string | undefined) =>
 		after !== undefined && (receivedAt === undefined || Date.parse(receivedAt) < Date.parse(after));
-	/** A mail as the engine stores it, or `null` for this mailbox's own copy of what it sent. */
+	/** Every mail in the folder carries its direction; Bolt's own SMTP sends dedupe at the engine via `outbound_ref`. */
 	const wireOf = (
 		mailbox: Mailbox,
 		read: Extract<Read, { kind: 'mail' }>,
 		at: string | undefined
 	) => {
-		if (read.from === mailbox.address && !personal) return null;
 		const message = { ...read.message, ...(at === undefined ? {} : { source_at: at }) };
-		return personal
-			? { ...message, direction: read.from === mailbox.address ? 'outbound' : 'inbound' }
-			: message;
+		return { ...message, direction: read.from === mailbox.address ? 'outbound' : 'inbound' };
 	};
 	const deliver = (
 		mailbox: Mailbox,

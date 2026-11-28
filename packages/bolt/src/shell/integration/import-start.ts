@@ -1,3 +1,4 @@
+import { DateTime, Option } from 'effect';
 import type { ImportStart, ImportStartInput, ProviderChoice } from '@norbital-ai/host-api';
 
 const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -60,6 +61,43 @@ export const validImportStart = (input: ImportStartInput, provider: ProviderChoi
 		);
 	} catch {
 		return false;
+	}
+};
+
+/** Resolves an editable `ImportStartInput` into the durable `ImportStart` stored on `sys_integration.import_start`. */
+export const toImportStart = (
+	input: ImportStartInput,
+	provider: ProviderChoice,
+	now = Date.now()
+): ImportStart | null => {
+	if (!validImportStart(input, provider)) return null;
+	if (input.kind === 'all') return { kind: 'all' };
+	if (input.kind === 'native')
+		return {
+			kind: 'native',
+			provider: input.provider,
+			values: input.values,
+			selected_at: new Date(now).toISOString()
+		};
+	const namedZone = Option.getOrUndefined(DateTime.zoneMakeNamed(input.zone));
+	if (namedZone === undefined) return null;
+	if (input.kind === 'now') {
+		const ms =
+			provider.import_start?.kind === 'timestamp' && provider.import_start.precision === 'second'
+				? Math.floor(now / 1000) * 1000
+				: now;
+		return { kind: 'since', at: new Date(ms).toISOString(), zone: input.zone, origin: 'now' };
+	}
+	try {
+		const at = DateTime.makeZonedUnsafe(`${input.date}T00:00:00`, {
+			timeZone: namedZone,
+			adjustForTimeZone: true,
+			disambiguation: 'compatible'
+		});
+		if (DateTime.formatIsoDate(at) !== input.date) return null;
+		return { kind: 'since', at: DateTime.formatIso(at), zone: input.zone, origin: 'date' };
+	} catch {
+		return null;
 	}
 };
 

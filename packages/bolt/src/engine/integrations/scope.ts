@@ -256,18 +256,13 @@ export const scopeNeedsDirectory = (scope: ListeningScope | null | undefined): b
 	scope?.dm?.mode === 'selected' &&
 	((scope.dm.teams?.length ?? 0) > 0 || (scope.dm.members?.length ?? 0) > 0);
 
-// ── runtime channel classifier & automation control (`sys_integration.classifier`) ──
-
-export const ClassifierMode = Schema.Literals(['smart', 'all', 'off']);
-export type ClassifierMode = typeof ClassifierMode.Type;
+// ── runtime channel auto-processing & guidance (`sys_integration.classifier`) ──
 
 export const ClassifierConfig = Schema.Struct({
-	/** `'smart'` (default): 30-message windowed Sys 1 classifier; `'all'`: pass all (deterministic scope only); `'off'`: store only, pause background triggers. */
-	mode: ClassifierMode,
-	/** Optional runtime verbal rules steering what to drop vs keep/classify (read by Envoys and reactive automations). */
-	instructions: Schema.optionalKey(Schema.String),
-	/** Reactive automations explicitly disabled on this connection (all matching automations are enabled by default). */
-	disabled_automations: Schema.optionalKey(Schema.Array(Schema.String))
+	/** Whether captured messages flow through automatic buffering, classification and processing (`true` by default; `false` stores history only). */
+	enabled: Schema.Boolean,
+	/** Optional guidance steering what to keep or ignore during classification. */
+	guidance: Schema.optionalKey(Schema.String)
 });
 export type ClassifierConfig = typeof ClassifierConfig.Type;
 
@@ -285,14 +280,9 @@ export const normalizeClassifierConfig = (
 	config: ClassifierConfig | null | undefined
 ): ClassifierConfig | null => {
 	if (config === null || config === undefined) return null;
-	const instructions = config.instructions?.trim() ?? '';
-	const disabled = uniq(config.disabled_automations).sort();
-	if (config.mode === 'smart' && instructions === '' && disabled.length === 0) return null;
-	return {
-		mode: config.mode,
-		...(instructions !== '' ? { instructions } : {}),
-		...(disabled.length > 0 ? { disabled_automations: disabled } : {})
-	};
+	if (!config.enabled) return { enabled: false };
+	const guidance = config.guidance?.trim() ?? '';
+	return guidance === '' ? null : { enabled: true, guidance };
 };
 
 export const decodeClassifierConfigStrict = (
@@ -302,16 +292,21 @@ export const decodeClassifierConfigStrict = (
 	const decoded = Schema.decodeUnknownOption(ClassifierConfig)(value, { onExcessProperty: 'error' });
 	if (Option.isNone(decoded))
 		return {
-			problem:
-				"Choose a valid classifier configuration ({ mode: 'smart' | 'all' | 'off', instructions?, disabled_automations? })."
+			problem: 'Choose a valid auto-processing configuration ({ enabled: boolean, guidance?: string }).'
 		};
 	return { value: normalizeClassifierConfig(decoded.value) };
 };
 
-/** Whether a connection's classifier config permits `automation` to trigger on its messages. */
-export const connectionAllowsAutomation = (
-	classifier: ClassifierConfig | null | undefined,
-	automation: string
-): boolean =>
-	classifier?.mode !== 'off' &&
-	!(classifier?.disabled_automations?.includes(automation) ?? false);
+/** Whether a connection automatically buffers, classifies and processes captured messages (default `true`). */
+export const classifierEnabled = (
+	classifier: ClassifierConfig | null | undefined
+): boolean => classifier?.enabled !== false;
+
+/** Trimmed optional guidance text for a connection's classifier, or `undefined` when empty/disabled. */
+export const classifierGuidance = (
+	classifier: ClassifierConfig | null | undefined
+): string | undefined => {
+	if (!classifierEnabled(classifier)) return undefined;
+	const text = classifier?.guidance?.trim();
+	return text !== undefined && text !== '' ? text : undefined;
+};

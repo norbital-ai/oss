@@ -1,8 +1,7 @@
 <!--
-	Pairing an instance, drawn from the provider's own `SetupDescription`: which provider (when the driver has several),
-	what to do where, the webhook URL to paste into the provider, then the fields and Connect — or the QR or code the
-	provider publishes while it pairs (its fields one click away), or its OAuth sign-in in the window the click reserved. Bolt names no provider here: a different provider is
-	different data, so a different screen. Secrets are masked and cleared once sent; nothing stored is shown back.
+	Pairing an instance, drawn polymorphically from each provider's `SetupDescription`: provider chooser (when a driver
+	offers several methods), copyable host endpoints (`webhook_url`, `redirect_url`) when required, then the chosen
+	method's own fields, QR, pairing code, or OAuth sign-in. Secrets are masked and cleared once sent.
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
@@ -12,12 +11,10 @@
 	import { Badge, Button, Combobox, confirm_action, Icon, Input, Qr, Spinner } from '@norbital-ai/ui';
 	import { Cluster, Stack } from '@norbital-ai/ui/layout';
 	import type { Json } from '../../decl/values.ts';
-	import type { ImportStartInput, SetupField } from '@norbital-ai/host-api';
-	import { watch } from '@norbital-ai/ui/behaviors';
+	import type { ProviderChoice, SetupField } from '@norbital-ai/host-api';
 	import Facts from './Facts.svelte';
-	import ImportStart from './ImportStart.svelte';
-	import { importStartDraft, validImportStart } from './import-start.ts';
 	import { aboutOf, driverIcon, reserveSignIn, sayOf, signInTo, type IntegrationSetupProps } from './setup.ts';
+	import { watch } from '@norbital-ai/ui/behaviors';
 
 	let {
 		status,
@@ -63,34 +60,23 @@
 			(p) => p.id === (picked ?? c?.provider ?? (providers.length === 1 ? providers[0]?.id : null))
 		)
 	);
-	let boundary = $state<ImportStartInput | undefined>(undefined);
-	const draft = $derived(
-		choice === undefined ? undefined : (boundary ?? importStartDraft(c?.import_start, choice))
-	);
-	const valid = $derived(
-		choice === undefined || draft === undefined || validImportStart(draft, choice)
-	);
-	watch(
-		() => choice?.id,
-		() => {
-			boundary = undefined;
-		}
-	);
-	watch(
-		() => JSON.stringify(c?.import_start ?? null),
-		(current, previous) => {
-			if (previous !== undefined && current !== previous) boundary = undefined;
-		}
-	);
-	const webhook_url = $derived.by(() => {
-		const u = aboutOf(c)['webhook_url'];
-		return typeof u === 'string' ? u : null;
-	});
-	/** A value a step says to paste into the provider: the webhook URL, or the OAuth redirect URI. */
 	const copied = (k: string): string | null => {
 		const u = aboutOf(c)[k];
 		return typeof u === 'string' ? u : null;
 	};
+	const endpointFacts = $derived.by((): (readonly [string, Json])[] => {
+		if (choice === undefined) return [];
+		const out: (readonly [string, Json])[] = [];
+		const wantsWebhook =
+			choice.setup.webhook === true || choice.setup.steps.some((s) => s.copy === 'webhook_url');
+		const wantsRedirect = choice.setup.steps.some((s) => s.copy === 'redirect_url');
+		const webhook = copied('webhook_url');
+		const redirect = copied('redirect_url');
+		if (wantsWebhook && webhook !== null) out.push(['webhook_url', webhook]);
+		if (wantsRedirect && redirect !== null) out.push(['redirect_url', redirect]);
+		return out;
+	});
+	const consoleLink = $derived(choice?.setup.steps.find((s) => s.href !== undefined)?.href ?? null);
 	const pairing = $derived(c?.pairing ?? null);
 	const shown = $derived(
 		c?.state !== 'error' &&
@@ -100,7 +86,6 @@
 			? pairing
 			: null
 	);
-	// the code's own deadline, counted down; past it the code is refused, so the page offers a fresh one
 	let now = $state(Date.now());
 	const expiresAt = $derived(shown?.expires_at === undefined ? null : Date.parse(shown.expires_at));
 	watch(
@@ -121,30 +106,30 @@
 			? pairing.value
 			: null
 	);
-	/** The provider's sign-in in a popup (a click, so no blocker stops it); this page follows the instance's stream. */
 	function popup(url: string): void {
 		if (window.open(url, 'bolt-oauth', 'popup,width=520,height=720') === null)
 			window.location.assign(url);
 	}
-	// the click that started this pairing reserved the sign-in window: it follows the provider's URL as soon as it arrives
 	watch(
 		() => signIn,
 		(url) => {
 			if (url !== null) signInTo(url);
 		}
 	);
-	/** Starts a pairing that takes nothing (a sign-in, a QR): the provider then publishes what to show. */
-	function start(): void {
-		if (choice === undefined || !valid) return;
-		if (choice.setup.kind === 'oauth') reserveSignIn();
-		fork(
-			pair({
-				...(providers.length > 1 ? { provider: choice.id } : {}),
-				...(choice.import_start !== undefined && boundary !== undefined
-					? { import_start: boundary }
-					: {})
-			})
-		);
+	/** Starts pairing for `target` (defaults to `choice`). */
+	function startFor(target: ProviderChoice | undefined = choice): void {
+		if (target === undefined) return;
+		if (target.setup.kind === 'oauth') reserveSignIn();
+		fork(pair(providers.length > 1 ? { provider: target.id } : {}));
+	}
+	const start = () => startFor(choice);
+	function pickProvider(p: ProviderChoice): void {
+		picked = p.id;
+		values = {};
+		const hasFields = (p.setup.fields ?? []).length > 0;
+		if (!hasFields && (p.setup.kind === 'qr' || p.setup.kind === 'oauth')) {
+			startFor(p);
+		}
 	}
 	const waiting = $derived(c?.state === 'pairing' || c?.state === 'connecting');
 	// a provider asking mid-pairing (`form`, or a single `credential`) outranks the description's own fields
@@ -159,9 +144,8 @@
 
 	function submit(e: SubmitEvent): void {
 		e.preventDefault();
-		if (choice === undefined || !valid) return;
+		if (choice === undefined) return;
 		const input: { [k: string]: Json } = providers.length > 1 ? { provider: choice.id } : {};
-		if (choice.import_start !== undefined && boundary !== undefined) input.import_start = boundary;
 		for (const f of fields) {
 			const v = (values[f.name] ?? '').trim();
 			if (v !== '') input[f.name] = v;
@@ -191,7 +175,7 @@
 		<Cluster gap="sm" align="center">
 			{#if providers.length > 1 && c?.stored !== true && shown === null && signIn === null && !waiting}
 				<Button variant="ghost" disabled={busy} onclick={() => (picked = '')}>
-					{t('Choose another provider')}
+					{t('Choose another method')}
 				</Button>
 			{/if}
 			{#if cancel !== undefined}
@@ -221,18 +205,26 @@
 				</Button>
 			{:else if choice.setup.kind === 'oauth' && !waiting}
 				<Button
-					disabled={busy || !valid}
+					disabled={busy}
 					onclick={start}
 					data-sign-in
 					data-connect={retry ? '' : undefined}
 				>
 					{retry ? t('Try again') : say(choice.label)}
 				</Button>
+			{:else if choice.setup.kind === 'qr' && fields.length === 0 && !waiting}
+				<Button
+					disabled={busy}
+					onclick={start}
+					data-connect={retry ? '' : undefined}
+				>
+					{busy ? t('Connecting…') : retry ? t('Try again') : t('Connect')}
+				</Button>
 			{:else if !waiting && choice.setup.kind !== 'none'}
 				<Button
 					type="submit"
 					form={formId}
-					disabled={busy || !valid}
+					disabled={busy}
 					data-connect={retry ? '' : undefined}
 				>
 					{busy ? t('Connecting…') : retry ? t('Try again') : t('Connect')}
@@ -256,7 +248,6 @@
 						>{/if}</span
 				>
 				{#if f.options !== undefined}
-					<!-- a choice: the first option is the default, so an untouched control sends nothing -->
 					<Combobox
 						aria-label={say(f.label)}
 						value={values[f.name] ?? f.options[0]?.value ?? null}
@@ -280,7 +271,7 @@
 		{/each}
 		{#if inlineSubmit}
 			<Cluster gap="sm">
-				<Button type="submit" disabled={busy || !valid} data-connect={retry ? '' : undefined}
+				<Button type="submit" disabled={busy} data-connect={retry ? '' : undefined}
 					>{busy ? t('Connecting…') : retry ? t('Try again') : t('Connect')}</Button
 				>
 				{#if cancel !== undefined}<Button variant="ghost" disabled={busy} onclick={cancel}
@@ -298,10 +289,7 @@
 		</div>
 	{:else if c !== null && choice === undefined && c.state !== 'connecting'}
 		<Stack gap="md" data-provider-choice>
-			<Stack gap="xs">
-				<p class="text-sm font-medium text-foreground">{t('Choose how this integration connects')}</p>
-				<p class="text-meta">{t('Select a provider to configure credentials or pair an account.')}</p>
-			</Stack>
+			<p class="text-sm font-medium text-foreground">{t('Choose how to connect')}</p>
 			<Stack gap="sm">
 				{#if providers.length > MANY}
 					<Input
@@ -319,10 +307,7 @@
 						data-provider={p.id}
 						disabled={p.available === false}
 						title={p.available === false ? t('Not available on this host') : undefined}
-						onclick={() => {
-							picked = p.id;
-							values = {};
-						}}
+						onclick={() => pickProvider(p)}
 					>
 						<span class="grid size-10 shrink-0 place-items-center rounded-control border border-border bg-background">
 							<Icon name={p.icon ?? driverIcon(c.driver)} class="size-5" />
@@ -349,7 +334,7 @@
 			</Stack>
 		</Stack>
 	{:else if choice !== undefined && c?.state !== 'connecting'}
-		{#if providers.length > 1}
+		{#if providers.length > 1 || consoleLink !== null}
 			<Cluster gap="sm" justify="between" align="center" class="rounded-control border border-border bg-surface-subtle px-3.5 py-2.5">
 				<span class="flex min-w-0 items-center gap-2.5">
 					<span class="grid size-7 shrink-0 place-items-center rounded-control border border-border bg-background">
@@ -362,49 +347,28 @@
 						<Badge variant="outline">{say(choice.label)}</Badge>
 					{/if}
 				</span>
-				{#if on_footer === undefined}
-					<Button variant="ghost" disabled={busy || c?.stored === true} onclick={() => (picked = '')}
-						>{t('Choose another provider')}</Button
-					>
-				{/if}
+				<Cluster gap="xs" align="center">
+					{#if consoleLink !== null}
+						<Button
+							variant="ghost"
+							href={consoleLink}
+							target="_blank"
+							rel="noopener noreferrer"
+						>
+							{t('Provider console')}
+							<Icon name="lucide:external-link" class="size-3.5" />
+						</Button>
+					{/if}
+					{#if providers.length > 1 && on_footer === undefined}
+						<Button variant="ghost" disabled={busy || c?.stored === true} onclick={() => (picked = '')}>
+							{t('Choose another method')}
+						</Button>
+					{/if}
+				</Cluster>
 			</Cluster>
 		{/if}
-		{#if choice.import_start !== undefined && draft !== undefined && !waiting && shown === null && signIn === null}
-			<ImportStart
-				provider={choice}
-				value={draft}
-				on_change={(value) => (boundary = value)}
-				{busy}
-				{t}
-				{locale}
-			/>
-		{/if}
-		{#if choice.setup.steps.length > 0}
-			<ol class="flex list-decimal flex-col gap-2 pl-5 text-sm" data-setup-steps>
-				{#each choice.setup.steps as step, i (i)}
-					<li class="min-w-0">
-						<span>{say(step.text)}</span>
-						{#if step.href !== undefined}
-							<a
-								class="ml-1 text-brand underline-offset-2 hover:underline"
-								href={step.href}
-								target="_blank"
-								rel="noopener noreferrer">{t('Open')}</a
-							>
-						{/if}
-						{#if step.copy !== undefined && copied(step.copy) !== null}
-							<Input
-								readonly
-								value={copied(step.copy)}
-								class="mt-1 font-mono text-xs wrap-anywhere"
-							/>
-						{/if}
-					</li>
-				{/each}
-			</ol>
-		{/if}
-		{#if choice.setup.webhook === true && webhook_url !== null && !choice.setup.steps.some((s) => s.copy === 'webhook_url')}
-			<Facts facts={[['webhook_url', webhook_url]]} {t} />
+		{#if endpointFacts.length > 0}
+			<Facts facts={endpointFacts} {t} />
 		{/if}
 		{#if choice.setup.kind === 'none'}
 			<Facts facts={Object.entries(aboutOf(c)).filter(([k]) => k !== 'webhook_url')} {t} />
@@ -428,14 +392,14 @@
 						class="rounded-md bg-white p-2.5 shadow-xs"
 					/>
 					<p class="max-w-sm text-center text-meta">
-						{t('Scan this with the app on the phone this instance should answer as.')}
+						{t('On your phone, open Linked devices → Link a device and scan this QR code.')}
 					</p>
 				{:else}
 					<code class="rounded-md border border-border bg-muted px-4 py-2.5 font-mono text-xl tracking-widest"
 						>{shown.value}</code
 					>
 					<p class="max-w-sm text-center text-meta">
-						{t('Enter this code in the app on the phone this instance should answer as.')}
+						{t('On your phone, open Linked devices → Link with phone number and enter this code.')}
 					</p>
 				{/if}
 				{#if left !== null && left > 0}<p class="text-meta tabular-nums" data-pairing-expiry>
@@ -450,13 +414,6 @@
 					>
 				{/if}
 			</div>
-			{#if (choice.setup.kind === 'qr' || choice.setup.kind === 'code') && (choice.setup.fields ?? []).length > 0}
-				<!-- the QR is the way in; its fields (a phone number, for a code instead) stay one click away -->
-				<details class="rounded-control border border-border bg-surface-subtle px-3.5 py-2.5 text-sm" data-pairing-alternative>
-					<summary class="cursor-pointer text-meta">{t('Use a phone number instead')}</summary>
-					<div class="pt-3">{@render form(true)}</div>
-				</details>
-			{/if}
 		{:else if signIn !== null}
 			<div class="flex flex-1 flex-col items-center justify-center gap-3 py-8 text-center" data-pairing="oauth">
 				{#if on_footer === undefined}
@@ -480,15 +437,15 @@
 				<Spinner class="size-5 text-muted-foreground" />
 				<p class="max-w-sm text-meta">
 					{choice.setup.kind === 'oauth'
-						? t('Opening the sign-in…')
-						: t('The code appears when the provider publishes it.')}
+						? t('Opening sign-in…')
+						: t('Generating pairing code…')}
 				</p>
 			</div>
 		{:else if choice.setup.kind === 'oauth'}
 			{#if on_footer === undefined}
 				<Cluster gap="sm">
 					<Button
-						disabled={busy || !valid}
+						disabled={busy}
 						onclick={start}
 						data-sign-in
 						data-connect={retry ? '' : undefined}>{retry ? t('Try again') : say(choice.label)}</Button
@@ -501,6 +458,24 @@
 				<div class="flex flex-1 flex-col items-center justify-center gap-2 py-8 text-center">
 					<p class="max-w-sm text-meta">
 						{t('Continue below to sign in and authorize this account.')}
+					</p>
+				</div>
+			{/if}
+		{:else if choice.setup.kind === 'qr' && fields.length === 0}
+			{#if on_footer === undefined}
+				<Cluster gap="sm">
+					<Button disabled={busy} onclick={start} data-connect={retry ? '' : undefined}>
+						{busy ? t('Connecting…') : retry ? t('Try again') : t('Connect')}
+					</Button>
+					{#if cancel !== undefined}
+						<Button variant="ghost" disabled={busy} onclick={cancel}>{t('Cancel')}</Button>
+					{/if}
+				</Cluster>
+			{:else}
+				<div class="flex flex-1 flex-col items-center justify-center gap-2 py-8 text-center">
+					<Icon name={choice.icon ?? driverIcon(c?.driver ?? '')} class="size-7 text-muted-foreground" />
+					<p class="max-w-sm text-meta">
+						{t('Click Connect below to generate a QR code to scan with your phone.')}
 					</p>
 				</div>
 			{/if}

@@ -106,7 +106,7 @@
 {/if}
 
 {#snippet standard()}
-	<Stack gap="md" class="min-h-0 flex-1">
+	<div class="flex min-h-0 min-w-0 flex-1 flex-col gap-4">
 		{#if controls}
 			<Inline gap="md" data-connection-progress={connecting ? '' : undefined}>
 				{#if connecting}
@@ -184,7 +184,6 @@
 				{error}
 				{unpair}
 				{test}
-				{import_start}
 				reconnect={() => (again = true)}
 				{t}
 				{locale}
@@ -204,5 +203,5 @@
 				{on_footer}
 			/>
 		{/if}
-	</Stack>
+	</div>
 {/snippet}

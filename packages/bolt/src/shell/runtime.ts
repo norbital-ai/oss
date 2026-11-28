@@ -47,7 +47,14 @@ import {
 import { browserTransport } from '../protocol/client.ts';
 import { ProtocolFailed, TransportFailed } from '../decl/errors/browser.ts';
 import { ActReply, WireError, type PageResult } from '../protocol/schema.ts';
-import { AuditPage, AuditRecord, SentFeedback, StudioView, uuidv7 } from '@norbital-ai/host-api';
+import {
+	AuditPage,
+	AuditRecord,
+	SentFeedback,
+	StudioInspection,
+	StudioView,
+	uuidv7
+} from '@norbital-ai/host-api';
 import { based, base, href, SHELL, VISITOR_APP, type ShellBoot } from './nav.ts';
 
 /** Recheck the served client after any reconnect, including a browser that missed the cutover's close frame. */
@@ -324,6 +331,15 @@ export function shell_api(
 		studio: () => call(StudioView, 'GET', `${SHELL}/studio`),
 		studio_run: (op: import('@norbital-ai/host-api').StudioOp) =>
 			call(StudioView, 'POST', `${SHELL}/studio`, { op }),
+		studio_inspect: (input) => {
+			const query = new URLSearchParams({ range: input.range });
+			if (input.view) query.set('view', input.view);
+			if (input.build) query.set('build', input.build);
+			if (input.run) query.set('run', input.run);
+			if (input.level) query.set('level', input.level);
+			if (input.text) query.set('text', input.text);
+			return call(StudioInspection, 'GET', `${SHELL}/studio/inspect?${query}`);
+		},
 		/** A permissions preview (member id or `{ team }`), explicit impersonation, or `null` to return. */
 		preview: (target: string | { team: string } | { user: string; impersonate: true } | null) =>
 			done(

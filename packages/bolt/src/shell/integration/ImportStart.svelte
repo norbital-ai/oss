@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Combobox, Input } from '@norbital-ai/ui';
+	import { Grid, Stack } from '@norbital-ai/ui/layout';
 	import type { ImportStartInput, ProviderChoice } from '@norbital-ai/host-api';
 	import { importDate } from './import-start.ts';
 	import { sayOf } from './setup.ts';
@@ -8,6 +9,7 @@
 		provider,
 		value,
 		on_change,
+		heading = true,
 		busy = false,
 		t,
 		locale
@@ -15,6 +17,8 @@
 		provider: ProviderChoice;
 		value: ImportStartInput;
 		on_change: (value: ImportStartInput) => void;
+		/** When nested inside a `<Field label="Import start">`, set `false` to avoid repeating the label. */
+		heading?: boolean;
 		busy?: boolean;
 		t: (key: string) => string;
 		locale?: string | undefined;
@@ -33,7 +37,7 @@
 			try {
 				date = importDate(new Date().toISOString(), timeZone);
 			} catch {
-				/* The zone stays editable; Connect waits for a valid one. */
+				/* Keep editable until valid. */
 			}
 			on_change({ kind, date: value.kind === 'since' ? value.date : date, zone: timeZone });
 		}
@@ -46,89 +50,85 @@
 
 {#if provider.import_start !== undefined}
 	<fieldset class="flex min-w-0 flex-col gap-3" disabled={busy} data-import-start>
-		<legend class="mb-2 text-sm font-medium">{t('Import start')}</legend>
+		{#if heading}
+			<legend class="mb-2 text-sm font-medium">{t('Import start')}</legend>
+		{/if}
 		{#if provider.import_start.kind === 'timestamp'}
-			<Combobox
-				aria-label={t('Import start')}
-				disabled={busy}
-				value={value.kind}
-				on_change={choose}
-				options={[
-					{ value: 'now', label: t('From now') },
-					{ value: 'since', label: t('Since a chosen date') },
-					{ value: 'all', label: t('All available history') }
-				]}
-			/>
-			{#if value.kind === 'since'}
-				<label class="flex flex-col gap-1 text-sm">
-					<span class="text-label">{t('Start date')}</span>
-					<Input
-						type="date"
-						name="import-start-date"
-						required
-						value={value.date}
-						oninput={(event) =>
-							value.kind === 'since' && on_change({ ...value, date: event.currentTarget.value })}
-					/>
-				</label>
-			{/if}
-			{#if value.kind === 'since' || value.kind === 'now'}
-				<label class="flex flex-col gap-1 text-sm">
-					<span class="text-label">{t('Time zone')}</span>
-					<Input
-						name="import-start-zone"
-						required
-						value={timeZone}
-						oninput={(event) =>
-							(value.kind === 'since' || value.kind === 'now') &&
-							on_change({ ...value, zone: event.currentTarget.value })}
-					/>
-				</label>
-				<p class="text-meta">
-					{value.kind === 'since'
-						? t('The chosen date starts at midnight in this IANA time zone.')
-						: provider.import_start.precision === 'second'
-							? t('The import start is saved when you connect or apply.')
-							: t('The host saves the current instant when you connect or apply.')}
-				</p>
-				{#if value.kind === 'now' && provider.import_start.precision === 'second'}
-					<p class="text-meta" data-import-start-precision>
-						{t(
-							'This source timestamps messages to the second; the whole starting second is included.'
-						)}
+			<Stack gap="sm">
+				<Combobox
+					aria-label={t('Import start')}
+					disabled={busy}
+					value={value.kind}
+					on_change={choose}
+					options={[
+						{ value: 'now', label: t('From now') },
+						{ value: 'since', label: t('Since a chosen date') },
+						{ value: 'all', label: t('All available history') }
+					]}
+				/>
+				{#if value.kind === 'since' || value.kind === 'now'}
+					<Grid minimum="compact" gap="sm">
+						{#if value.kind === 'since'}
+							<label class="flex flex-col gap-1 text-sm">
+								<span class="text-label">{t('Start date')}</span>
+								<Input
+									type="date"
+									name="import-start-date"
+									required
+									value={value.date}
+									oninput={(event) =>
+										value.kind === 'since' && on_change({ ...value, date: event.currentTarget.value })}
+								/>
+							</label>
+						{/if}
+						<label class="flex flex-col gap-1 text-sm">
+							<span class="text-label">{t('Time zone')}</span>
+							<Input
+								name="import-start-zone"
+								required
+								value={timeZone}
+								oninput={(event) =>
+									(value.kind === 'since' || value.kind === 'now') &&
+									on_change({ ...value, zone: event.currentTarget.value })}
+							/>
+						</label>
+					</Grid>
+					<p class="text-meta">
+						{value.kind === 'since'
+							? t('Changes apply to future imports starting at midnight in this time zone.')
+							: t('Changes apply to future imports starting from when you save.')}
 					</p>
 				{/if}
-				<p class="text-meta">
-					{t('Messages without a source timestamp are skipped while an import start is set.')}
-				</p>
-			{/if}
+			</Stack>
 		{:else if value.kind === 'native'}
-			{#each provider.import_start.fields as field (field.name)}
-				<label class="flex flex-col gap-1 text-sm">
-					<span class="text-label">{say(field.label)}</span>
-					{#if field.options !== undefined}
-						<Combobox
-							disabled={busy}
-							aria-label={say(field.label)}
-							value={value.values[field.name] ?? field.options[0]?.value ?? null}
-							on_change={(selected) => selected !== null && native(field.name, selected)}
-							options={field.options.map((option) => ({
-								value: option.value,
-								label: say(option.label)
-							}))}
-						/>
-					{:else}
-						<Input
-							name={field.name}
-							type={field.secret === true ? 'password' : 'text'}
-							required={field.optional !== true}
-							value={value.values[field.name] ?? ''}
-							oninput={(event) => native(field.name, event.currentTarget.value)}
-						/>
-					{/if}
-					{#if field.hint !== undefined}<span class="text-meta">{say(field.hint)}</span>{/if}
-				</label>
-			{/each}
+			<Grid minimum="compact" gap="sm">
+				{#each provider.import_start.fields as field (field.name)}
+					<label class="flex flex-col gap-1 text-sm">
+						<span class="text-label">{say(field.label)}</span>
+						{#if field.options !== undefined}
+							<Combobox
+								disabled={busy}
+								aria-label={say(field.label)}
+								value={value.values[field.name] ?? field.options[0]?.value ?? null}
+								on_change={(selected) => selected !== null && native(field.name, selected)}
+								options={field.options.map((option) => ({
+									value: option.value,
+									label: say(option.label)
+								}))}
+							/>
+						{:else}
+							<Input
+								name={field.name}
+								type={field.secret === true ? 'password' : 'text'}
+								required={field.optional !== true}
+								value={value.values[field.name] ?? ''}
+								oninput={(event) => native(field.name, event.currentTarget.value)}
+							/>
+						{/if}
+						{#if field.hint !== undefined}<span class="text-meta">{say(field.hint)}</span>{/if}
+					</label>
+				{/each}
+			</Grid>
 		{/if}
 	</fieldset>
 {/if}

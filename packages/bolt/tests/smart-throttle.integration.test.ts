@@ -21,7 +21,7 @@ import {
 } from 'effect';
 import { Ai } from '../src/engine/ports.ts';
 import { type DecisionRequest, type DecisionResult, Port } from '@norbital-ai/host-api';
-import { Agents } from '../src/engine/services.ts';
+import { Agents, ChannelTriage } from '../src/engine/services.ts';
 import { decode_projected_manifest } from '../src/engine/manifest.ts';
 import type { Json } from '../src/decl/values.ts';
 import { HOLD_MAX_MS, SmartThrottle, TAKEOVER_MS } from '../src/engine/agent/throttle.ts';
@@ -228,6 +228,7 @@ let t: Kit,
 	workspace: Context.Context<TestWorkspace | WorkspaceServices>,
 	port: ReturnType<typeof decider>,
 	throttle: SmartThrottle['Service'],
+	channelTriage: ChannelTriage['Service'],
 	agents: Agents['Service'];
 const ADA = 'u-ada',
 	CAL = 'u-cal';
@@ -265,6 +266,7 @@ const shared = Effect.runSync(
 			workspace = context;
 			t = Context.get(context, TestWorkspace);
 			throttle = Context.get(context, SmartThrottle);
+			channelTriage = Context.get(context, ChannelTriage);
 			agents = Context.get(context, Agents);
 			yield* t.db.write({ text: teams_sql(TEAMS), params: [] });
 			yield* t.db.write({
@@ -324,15 +326,15 @@ const row = (body: string) =>
 	);
 const queued = () =>
 	q(
-		`SELECT input, due_at::text AS due FROM sys_run WHERE automation = 'agent.triage' AND state = 'queued'`
+		`SELECT input, due_at::text AS due FROM sys_run WHERE automation IN ('agent.triage', 'channel.triage') AND state = 'queued'`
 	);
 const until = (seconds: number) =>
 	new Date(Date.parse(t.clock.now()) + seconds * 1000).toISOString();
-/** Nothing is ever left waiting on a decision that will not come: every pending row has a queued run. */
+/** Nothing is ever left waiting on a decision that will not come: every pending row has a queued or running triage run. */
 const covered = () =>
 	q(
-		`SELECT m.id FROM sys_message m WHERE m.state = 'pending' AND NOT EXISTS (SELECT 1 FROM sys_run r WHERE r.automation = 'agent.triage'
-		AND r.state = 'queued' AND r.input->>'conversation' = m.conversation)`
+		`SELECT m.id FROM sys_message m WHERE m.state = 'pending' AND NOT EXISTS (SELECT 1 FROM sys_run r WHERE r.automation IN ('agent.triage', 'channel.triage')
+		AND r.state IN ('queued', 'running') AND r.input->>'conversation' = m.conversation)`
 	).pipe(Effect.map((rows) => expect(rows).toEqual([])));
 /** Across every case: no decider `pending` holds a row an earlier decision admitted or ignored, and no pending row is delivered or ambient. */
 const neverTwice = () =>
@@ -576,14 +578,13 @@ describe('never wedged', () => {
 			const conversation = String(conv?.['id']);
 			const id = globalThis.crypto.randomUUID();
 			yield* t.db.write({
-				text: `INSERT INTO sys_message (id, conversation, role, content, text, state, mode, "as")
-				SELECT $1, $2, 'user', jsonb_build_object('text', $3::text), $3, 'pending', 'agent', "as" FROM sys_message
-				WHERE conversation = $2 AND "as" IS NOT NULL ORDER BY seq LIMIT 1 RETURNING id`,
-				params: [id, conversation, body]
+				text: `INSERT INTO sys_message (id, conversation, integration, direction, origin, sender, text, preview, state)
+				VALUES ($1, $2, 'field_wa', 'inbound', 'live', $3, $4, $4, 'pending') RETURNING id`,
+				params: [id, conversation, DM, body]
 			});
 			yield* t.db.write({
 				text: `INSERT INTO sys_run (id, automation, input, due_at, cause, depth, state, attempts)
-				VALUES (gen_random_uuid()::text, 'agent.triage', jsonb_build_object('conversation', $1::text), $2::timestamptz, 'schedule', 0, 'queued', 0) RETURNING id`,
+				VALUES (gen_random_uuid()::text, 'channel.triage', jsonb_build_object('conversation', $1::text), $2::timestamptz, 'schedule', 0, 'queued', 0) RETURNING id`,
 				params: [conversation, until(TAKEOVER_MS / 1000)]
 			});
 			yield* covered();
@@ -617,8 +618,6 @@ describe('never wedged', () => {
 			});
 			yield* t.settled();
 			yield* covered();
-			expect(yield* row('lost twice')).toMatchObject({ state: 'queued' });
-			yield* inWorkspace(agents.drain(conversation));
 			expect((yield* row('lost twice'))['delivered_turn']).not.toBeNull();
 		})
 	);
@@ -647,7 +646,7 @@ describe('never wedged', () => {
 			yield* say(DM, 'held then flushed');
 			yield* inWorkspace(
 				q(`SELECT id FROM sys_conversation WHERE thread = $1`, DM).pipe(
-					Effect.flatMap(([c]) => throttle.release(String(c?.['id'])))
+					Effect.flatMap(([c]) => channelTriage.release(String(c?.['id'])))
 				)
 			);
 			t.clock.advance('1s');
@@ -657,12 +656,12 @@ describe('never wedged', () => {
 			expect(port.inputs).toHaveLength(1);
 		})
 	);
-	it.live('channel classifier instructions reach System 1 and mode all disables group semantic drop', () =>
+	it.live('channel classifier guidance reaches System 1 and auto-process off suppresses triage', () =>
 		Effect.gen(function* () {
 			yield* open();
 			yield* t.db.write({
 				text: `UPDATE sys_integration SET classifier = $1::jsonb WHERE id = 'field_wa'`,
-				params: [{ mode: 'smart', instructions: 'Escalate urgent roof leaks immediately.' }]
+				params: [{ enabled: true, guidance: 'Escalate urgent roof leaks immediately.' }]
 			});
 			port.script = ['ignore'];
 			yield* say(CAL_WA, 'passing group chatter', group(91));
@@ -672,15 +671,17 @@ describe('never wedged', () => {
 
 			yield* t.db.write({
 				text: `UPDATE sys_integration SET classifier = $1::jsonb WHERE id = 'field_wa'`,
-				params: [{ mode: 'all', instructions: 'Pass every group message.' }]
+				params: [{ enabled: false }]
 			});
 			fresh();
 			port.script = ['respond'];
-			yield* say(CAL_WA, 'every group line passes', group(92));
+			yield* say(CAL_WA, 'stored silently while auto-process off', group(92));
 			yield* t.settled();
-			expect(port.inputs[0]?.channel_classifier).toBe('Pass every group message.');
-			expect(port.inputs[0]?.asked).not.toContain('m0');
-			expect((yield* row('every group line passes'))['delivered_turn']).not.toBeNull();
+			expect(port.inputs).toHaveLength(0);
+			expect(yield* row('stored silently while auto-process off')).toMatchObject({
+				addressed: false,
+				delivered_turn: null
+			});
 
 			yield* t.db.write({
 				text: `UPDATE sys_integration SET classifier = NULL WHERE id = 'field_wa'`,

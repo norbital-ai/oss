@@ -33,7 +33,7 @@ import { BoltError } from '../../protocol/errors.ts';
 import type { AgentEngine } from '../agent/index.ts';
 import { conversationOf, definitionOf } from '../integrations/instances.ts';
 import {
-	connectionAllowsAutomation,
+	classifierEnabled,
 	decodeClassifierConfig,
 	decodeListeningScope,
 	emailRecipientsOf,
@@ -49,21 +49,22 @@ import { NOTICE_DELIVER } from '../notifications/queue.ts';
 import { inboxPiece } from '../sync/hint.ts';
 import { canonical } from '@norbital-ai/store';
 import { Chain } from '../write/sql.ts';
-import { heldLonger } from '../agent/throttle.ts';
 import { InboundMessage, normalizeInbound, type Inbound } from './inbound.ts';
 import { permitsImport } from '../integrations/import-start.ts';
 import { prepareSend, sendPiece } from './outbound.ts';
 import { is_auto_reply, is_reported } from './status.ts';
 import { delivery_piece } from '../integrations/outbound.ts';
 import {
-	ADMIT,
+	CHANNEL_TRIAGE,
 	conversationId,
+	extendTriageHold,
 	messageId,
 	preview,
 	providerThread,
 	SENDER,
 	senderThread,
 	stableId,
+	triageKey,
 	msg as messagePiece
 } from './store.ts';
 type ConversationsConfig = {
@@ -217,17 +218,17 @@ export function conversations(cfg: ConversationsConfig) {
 	});
 	/**
 	 * The runs a changed message queues in its own statement: the definition's sync inbox (its edits and recalls
-	 * too) and, for a new live message (`admit`), its admission while the instance is active, has an envoy and no owner.
+	 * too), one coalescing `channel.triage` run per conversation when auto-processing is enabled (for both workspace
+	 * `sys_message` create listeners and active envoys), and any non-create (`update`/`delete`) message listeners.
 	 */
 	function queue(
 		c: Chain,
 		inst: Instance,
 		msg: string,
 		id: string,
+		conv: string | null,
 		version: string,
-		admit: {
-			mentions: readonly string[];
-		} | null,
+		liveEnvoyCandidate: boolean,
 		now: string,
 		deleted = false
 	): void {
@@ -241,30 +242,39 @@ export function conversations(cfg: ConversationsConfig) {
 			jsonb_build_object('kind', 'message', 'id', ${c.p(id)}::text) AS body WHERE EXISTS (SELECT 1 FROM ${msg})`,
 			now
 		);
-		if (admit !== null)
-			enqueue(
-				c,
-				{
-					select: `SELECT '${ADMIT}'::text AS automation, ${c.p({ message: id, mentions: admit.mentions })}::jsonb AS input,
-                ${c.p(now)}::timestamptz AS due_at, ${c.p(JSON.stringify([ADMIT, id]))}::text AS key, 'provider'::text AS cause, 0 AS depth
-                WHERE EXISTS (SELECT 1 FROM ${msg} WHERE inserted)
-                AND EXISTS (
+		if (!classifierEnabled(inst.classifier)) return;
+		const messageListeners = triggers_of(m).writes.filter((w) => w.model === 'sys_message');
+		const hasCreateListeners = messageListeners.some((w) => w.verbs.includes('create'));
+		if (!deleted && conv !== null && (hasCreateListeners || liveEnvoyCandidate)) {
+			const envoyCheck = hasCreateListeners
+				? 'true'
+				: `EXISTS (
 					SELECT 1 FROM sys_integration i
 					JOIN sys_envoy_channel ec ON ec.integration = i.id AND ec.active
 					JOIN sys_envoy e ON e.id = ec.envoy AND e.active
 					WHERE i.id = ${c.p(inst.id)} AND i.active AND i.owner IS NULL
-				)`
+				)`;
+			enqueue(
+				c,
+				{
+					select: `SELECT '${CHANNEL_TRIAGE}'::text AS automation,
+					 jsonb_build_object('conversation', ${c.p(conv)}::text) AS input,
+					 ${c.p(now)}::timestamptz AS due_at,
+					 ${c.p(triageKey(conv))}::text AS key,
+					 'provider'::text AS cause, 0 AS depth
+					 WHERE EXISTS (SELECT 1 FROM ${msg} WHERE inserted) AND ${envoyCheck}`
 				},
 				{ conflict: 'keep' }
 			);
-		// Reactive automations listening to `sys_message`: enqueued in the same statement when permitted by the connection's classifier config.
-		const listening = triggers_of(m).writes.filter(
-			(w) => w.model === 'sys_message' && connectionAllowsAutomation(inst.classifier, w.automation)
-		);
-		if (listening.length > 0)
+		}
+		// Non-create reactive listeners (`update` / `delete`) continue to trigger directly on edits or revokes.
+		const nonCreate = messageListeners
+			.map((w) => ({ ...w, verbs: w.verbs.filter((v) => v !== 'create') }))
+			.filter((w) => w.verbs.length > 0);
+		if (nonCreate.length > 0)
 			queue_events(
 				c,
-				listening,
+				nonCreate,
 				`${c.p(now)}::timestamptz`,
 				`(SELECT 'sys_message'::text AS c, ${c.p(id)}::text AS id, CASE WHEN inserted THEN 'create'::text WHEN ${deleted ? 'true' : 'false'} THEN 'delete'::text ELSE 'update'::text END AS op FROM ${msg})`,
 				0
@@ -299,19 +309,42 @@ export function conversations(cfg: ConversationsConfig) {
 			});
 			return null;
 		}
+		// Airtight anti-loop: echoes of Bolt's own sends (`origin IS NULL`) already exist by `(integration, provider_id)`.
+		const boltEcho = yield* db.one(Schema.Struct({ id: Schema.String }), {
+			text: `SELECT id FROM sys_message WHERE integration = $1 AND provider_id = $2 AND origin IS NULL LIMIT 1`,
+			params: [inst.id, normalized.id]
+		});
+		if (Option.isSome(boltEcho)) return null;
+
 		let linkedOpen = false;
 		if (inst.kind === 'email' && !normalized.deleted && normalized.references.length > 0) {
 			// Provider ids are registered before sending; a fast reply may precede its acknowledgement.
+			const peerAddresses =
+				normalized.direction === 'outbound'
+					? emailRecipientsOf(normalized.email)
+					: [normalized.sender];
 			const linked = yield* db.one(Schema.Struct({ thread: Schema.String }), {
 				text: `SELECT c.thread FROM jsonb_array_elements_text($2::jsonb) WITH ORDINALITY AS ref(id, position)
 				JOIN sys_message sent ON sent.integration = $1 AND sent.provider_id = ref.id
 				JOIN sys_conversation c ON c.id = sent.conversation
-				WHERE sent.direction = 'outbound' AND sent.deleted_at IS NULL
-				AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(coalesce(sent.message->'to', '[]'::jsonb)
-					|| coalesce(sent.message->'cc', '[]'::jsonb) || coalesce(sent.message->'bcc', '[]'::jsonb)) recipient(address)
-					WHERE lower(recipient.address) = lower($3))
+				WHERE sent.deleted_at IS NULL
+				AND (
+					(sent.direction = 'outbound' AND EXISTS (
+						SELECT 1 FROM jsonb_array_elements_text(
+							coalesce(sent.message->'to', '[]'::jsonb) || coalesce(sent.message->'cc', '[]'::jsonb) || coalesce(sent.message->'bcc', '[]'::jsonb)
+							|| coalesce(sent.email->'to', '[]'::jsonb) || coalesce(sent.email->'cc', '[]'::jsonb) || coalesce(sent.email->'bcc', '[]'::jsonb)
+						) recipient(address)
+						WHERE lower(recipient.address) = ANY(SELECT lower(v) FROM jsonb_array_elements_text($3::jsonb) v)
+					))
+					OR (sent.direction = 'inbound' AND $4 = 'outbound' AND lower(coalesce(sent.sender, '')) = ANY(SELECT lower(v) FROM jsonb_array_elements_text($3::jsonb) v))
+				)
 				ORDER BY ref.position, sent.seq DESC LIMIT 1`,
-				params: [inst.id, JSON.stringify(normalized.references), normalized.sender]
+				params: [
+					inst.id,
+					JSON.stringify(normalized.references),
+					JSON.stringify(peerAddresses),
+					normalized.direction
+				]
 			});
 			if (Option.isSome(linked)) {
 				normalized = { ...normalized, thread: linked.value.thread };
@@ -325,25 +358,34 @@ export function conversations(cfg: ConversationsConfig) {
 			inst.owner === null &&
 			normalized.thread !== '' &&
 			!linkedOpen
-		)
+		) {
+			const peer =
+				normalized.direction === 'outbound'
+					? (emailRecipientsOf(normalized.email)[0] ?? normalized.sender)
+					: normalized.sender;
 			normalized = {
 				...normalized,
 				thread: senderThread(
 					normalized.thread,
-					normalized.sender,
-					normalized.email?.['authenticated'] === true
+					peer,
+					normalized.direction === 'outbound' || normalized.email?.['authenticated'] === true
 				)
 			};
+		}
 		const inbound = normalized;
-		const seenThread = inst.kind === 'email' ? inbound.sender : inbound.thread;
+		const isOutbound = inbound.direction === 'outbound';
+		const seenThread =
+			inst.kind === 'email'
+				? isOutbound
+					? (emailRecipientsOf(inbound.email)[0] ?? inbound.sender)
+					: inbound.sender
+				: inbound.thread;
 		const seenKind = inbound.group ? 'group' : 'dm';
 		const seenTitle = inbound.group ? inbound.title : inbound.sender_name;
 		if (!inbound.deleted && inst.listen !== null) {
-			const personalOutbound =
-				inst.owner !== null && Predicate.isObject(message) && message['direction'] === 'outbound';
 			const peerHandles = inbound.group
 				? []
-				: personalOutbound
+				: isOutbound
 					? inst.kind === 'email'
 						? emailRecipientsOf(inbound.email)
 						: [inbound.thread]
@@ -442,7 +484,7 @@ export function conversations(cfg: ConversationsConfig) {
 				WHERE EXISTS (SELECT 1 FROM source) AND NOT EXISTS (SELECT 1 FROM sys_message WHERE id = ${c.p(id)}) ON CONFLICT (id) DO NOTHING`,
 						'id'
 					);
-					queue(c, inst, 'msg', id, inbound.version, null, now, true);
+					queue(c, inst, 'msg', id, null, inbound.version, false, now, true);
 					const row = yield* nativeCommit(write, cfg.engine.live.publish, c, Queued,
 						`EXISTS (SELECT 1 FROM source) AS admitted, ${next_due(c)}::text AS next_due`);
 					if (!row.admitted)
@@ -465,7 +507,7 @@ export function conversations(cfg: ConversationsConfig) {
 				}
 				c.cte('previous', `SELECT version FROM sys_message WHERE id = ${c.p(id)}`);
 				// a group's name follows the provider's latest (a renamed group), never erased by a message that does not carry it;
-				// `envoy` is stamped when the instance has one sole active envoy binding (shared channels resolve per message on admission)
+				// `envoy` is stamped when the instance has one sole active envoy binding (shared channels resolve per message on triage)
 				// a received file is one of the conversation's inputs, naming its message, once: a redelivery or an edit adds none
 				const inputs = stored.map((ref) =>
 					Predicate.isObject(ref) ? { ...ref, message: id } : ref
@@ -485,20 +527,19 @@ export function conversations(cfg: ConversationsConfig) {
 					{ returning: 'id, inputs' }
 				);
 				const text = inbound.deleted ? '' : inbound.text;
-				// a personal account's own sent message is imported as outbound; it is history, never a send
-				const direction =
-					personal && Predicate.isObject(message) && message['direction'] === 'outbound'
-						? 'outbound'
-						: 'inbound';
+				const direction = inbound.direction;
+				const initialAddressed = classifierEnabled(inst.classifier) ? 'NULL' : 'false';
 				c.cte(
 					'msg',
 					`SELECT * FROM ${messagePiece(
 						c,
 						`INSERT INTO sys_message (id, conversation, integration, direction, origin, provider_id, version, sender, sender_name, sent_at, source_at, invocation,
-			preview, text, email, reply_to, deleted_at, created_at)
+			preview, text, email, reply_to, addressed, deleted_at, created_at)
 		SELECT ${c.p(id)}, ${c.p(conv)}, ${c.p(inst.id)}, ${c.p(direction)}, ${c.p(origin)}, ${c.p(inbound.id)}, ${c.p(inbound.version)},
 			${c.p(inbound.sender)}, ${c.p(inbound.sender_name)}, ${c.p(inbound.sent_at)}::timestamptz, ${c.p(inbound.source_at)}::timestamptz, ${c.p(inbound.invocation)}, ${c.p(preview(text))}, ${c.p(text)},
-			${c.p(inbound.email)}::jsonb, ${c.p(inbound.reply_to)}, ${inbound.deleted ? `${c.p(now)}::timestamptz` : 'NULL'}, ${c.p(now)}::timestamptz WHERE EXISTS (SELECT 1 FROM source)
+			${c.p(inbound.email)}::jsonb, ${c.p(inbound.reply_to)}, ${initialAddressed}, ${inbound.deleted ? `${c.p(now)}::timestamptz` : 'NULL'}, ${c.p(now)}::timestamptz
+		WHERE EXISTS (SELECT 1 FROM source)
+		AND NOT EXISTS (SELECT 1 FROM sys_message WHERE integration = ${c.p(inst.id)} AND provider_id = ${c.p(inbound.id)} AND origin IS NULL)
 		ON CONFLICT (id) DO UPDATE SET ${
 			inbound.deleted
 				? `deleted_at = excluded.deleted_at, ${TOMBSTONE} WHERE sys_message.deleted_at IS NULL`
@@ -519,9 +560,9 @@ export function conversations(cfg: ConversationsConfig) {
 					'changed',
 					`SELECT * FROM msg WHERE inserted OR ${inbound.deleted ? 'true' : 'false'} OR EXISTS (SELECT 1 FROM previous WHERE version < ${c.p(inbound.version)})`
 				);
-				const live = origin === 'live' && !inbound.deleted && direction === 'inbound';
+				const liveEnvoyCandidate = origin === 'live' && !inbound.deleted && direction === 'inbound' && !personal;
 				const mail = inbound.email;
-				if (!personal && !inbound.deleted && (mail !== null ? inbound.references.length > 0 : inbound.reply_to !== null)) {
+				if (!personal && !inbound.deleted && direction === 'inbound' && (mail !== null ? inbound.references.length > 0 : inbound.reply_to !== null)) {
 					const refs = mail !== null ? [...inbound.references, providerThread(inbound.thread)] : [inbound.reply_to];
 					const headers = mail !== null && Predicate.isObject(mail['headers'])
 						? Object.fromEntries(Object.entries(mail['headers']).map(([key, value]) => [key, String(value)])) : {};
@@ -545,8 +586,9 @@ export function conversations(cfg: ConversationsConfig) {
 					inst,
 					'changed',
 					id,
+					conv,
 					inbound.version,
-					live ? { mentions: inbound.mentions } : null,
+					liveEnvoyCandidate,
 					now,
 					inbound.deleted
 				);
@@ -621,13 +663,13 @@ export function conversations(cfg: ConversationsConfig) {
 			return yield* Effect.fail(source_changed('clear'));
 		yield* announce(row.next_due);
 	});
-	/** The sender is still typing: the thread's held burst is decided later, within its cap (`heldLonger`). */
+	/** The sender is still typing: the thread's held burst is decided later, within its cap (`extendTriageHold`). */
 	const stillTyping = Effect.fn('Conversations.stillTyping')(function* (
 		instance: string,
 		thread: string
 	) {
 		const chain = new Chain();
-		heldLonger(
+		extendTriageHold(
 			chain,
 			`(SELECT id FROM sys_conversation WHERE integration = ${chain.p(instance)} AND thread = ${chain.p(thread)})`,
 			chain.p(yield* clock)

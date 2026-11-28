@@ -199,12 +199,13 @@ export const makeAgentStore = (deps: StoreDeps) => {
 		const id = o.id ?? uuidv7();
 		yield* convChanged(
 			sql(
-				`INSERT INTO sys_conversation AS c (id, title, owner, envoy, integration, parent, model, kind) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+				`INSERT INTO sys_conversation AS c (id, title, owner, envoy, integration, thread, parent, model, kind) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 				id,
 				o.title ?? null,
 				o.owner ?? null,
 				o.envoy ?? null,
 				o.integration ?? null,
+				o.thread ?? null,
 				o.parent ?? null,
 				o.model ?? DEFAULT_MODEL,
 				o.kind ?? null

@@ -2,16 +2,16 @@
 	@component One connection as a plugin-style card driven by the shared connection FSM:
 	icon + title + status badge (Not yet installed → Not connected → Connecting/Pairing → Connected / Disconnected / Error)
 	+ concise description + a single primary CTA whose label and action follow the current state, plus a Manage/Settings
-	action for installed records. Pairing and management open cleanly in a Sheet (or inline inside Settings detail tabs)
-	so raw provider forms never spill onto the main card grid.
+	action for installed records. Pairing, settings, and message history open cleanly inside a full-height tabbed Sheet
+	(or inline inside Settings detail tabs) with zero layout shift between tabs.
 -->
 <script lang="ts">
 	import { Effect } from 'effect';
 	import type { ComponentProps, Snippet } from 'svelte';
 	import { fork } from '@norbital-ai/ui/effect';
 	import { watch } from '@norbital-ai/ui/behaviors';
-	import { Button, confirm_action, Icon, Sheet } from '@norbital-ai/ui';
-	import { Cluster, Inline, Stack, Surface } from '@norbital-ai/ui/layout';
+	import { Button, confirm_action, Icon, Sheet, Tabs } from '@norbital-ai/ui';
+	import { Cluster, Inline, Scroll, Stack, Surface } from '@norbital-ai/ui/layout';
 	import type { Json } from '../decl/values.ts';
 	import type { InstanceState, InstanceStatus, ProviderChoice } from '@norbital-ai/host-api';
 	import IntegrationSetup from './IntegrationSetup.svelte';
@@ -49,6 +49,8 @@
 		on_resume,
 		on_manage,
 		manage,
+		settings,
+		history,
 		meta,
 		presentation = 'sheet',
 		t: customT,
@@ -85,8 +87,14 @@
 		on_resume?: (() => Effect.Effect<void, { readonly message: string }>) | undefined;
 		/** Custom Manage handler (e.g. opening Settings' multi-tab management view). */
 		on_manage?: (() => void) | undefined;
-		/** Optional extra configuration UI rendered inside the Manage Sheet (`close` closes the card's Sheet cleanly). */
+		/** Optional extra configuration UI rendered inside the Settings tab (`close` closes the card's Sheet cleanly). */
 		manage?: Snippet<[{ close: () => void }]> | undefined;
+		/** Optional full-height Settings tab body inside the Sheet. */
+		settings?:
+			| Snippet<[{ source: IntegrationSetupProps; close: () => void; uninstall?: () => void }]>
+			| undefined;
+		/** Optional full-height History tab body inside the Sheet. */
+		history?: Snippet<[{ close: () => void }]> | undefined;
 		/** Optional metadata strip rendered inside the card body (e.g. envoy audience & policies). */
 		meta?: Snippet | undefined;
 		/** Where setup and management open: `'sheet'` (default) or `'inline'`. */
@@ -124,7 +132,6 @@
 
 	const say = $derived(sayOf(t, locale));
 	let made = $state<string | null>(null);
-	// Clear optimistic local `made` id once the parent prop catches up or removes the row.
 	watch(
 		() => instance?.id ?? null,
 		(currentId, previousId) => {
@@ -137,11 +144,16 @@
 	const storedStatus = $derived(decodeStoredStatus(instance?.status));
 
 	let panel = $state<'pair' | 'manage' | null>(null);
+	let sheetTab = $state<'connection' | 'settings' | 'history'>('connection');
 	let setupFooter = $state<Snippet | null>(null);
 	let busy = $state(false);
 	let error = $state<string | null>(null);
 	let pairedNow = $state(false);
 	let disconnectedLocally = $state(false);
+
+	const hasSettingsTab = $derived(settings !== undefined || manage !== undefined);
+	const hasHistoryTab = $derived(history !== undefined);
+	const hasSheetTabs = $derived(hasSettingsTab || hasHistoryTab);
 
 	watch(
 		() => panel,
@@ -207,6 +219,7 @@
 							if (createdId !== null) {
 								made = createdId;
 								disconnectedLocally = false;
+								sheetTab = 'connection';
 								panel = 'pair';
 							}
 						})
@@ -225,11 +238,11 @@
 		error = null;
 		pairedNow = false;
 		disconnectedLocally = false;
+		sheetTab = 'connection';
 		panel = 'pair';
-		// Only auto-start one-click OAuth when there is a single OAuth provider with no import boundary to choose.
 		const offered = effectiveProviders.filter((p) => p.available !== false);
 		const sole = effectiveProviders.length === 1 ? offered[0] : undefined;
-		if (sole !== undefined && sole.setup.kind === 'oauth' && sole.import_start === undefined) {
+		if (sole !== undefined && sole.setup.kind === 'oauth') {
 			reserveSignIn();
 			fork(
 				settle(
@@ -317,7 +330,12 @@
 			on_manage();
 			return;
 		}
-		panel = panel === 'manage' ? null : 'manage';
+		if (panel === 'manage') {
+			panel = null;
+		} else {
+			sheetTab = hasSettingsTab ? 'settings' : 'connection';
+			panel = 'manage';
+		}
 	}
 
 	function closePanel(): void {
@@ -340,6 +358,7 @@
 				startConnect(effectiveProviders, source);
 				break;
 			case 'continue':
+				sheetTab = 'connection';
 				panel = 'pair';
 				break;
 			case 'cancel':
@@ -468,7 +487,7 @@
 
 		<div class="flex items-center justify-between gap-2 border-t border-border/60 pt-3">
 			<div class="flex min-w-0 items-center gap-1">
-				{#if id !== null && (!readonly || on_manage !== undefined || manage !== undefined)}
+				{#if id !== null && (on_manage !== undefined || hasSheetTabs || (presentation === 'inline' && on_delete !== undefined && !readonly))}
 					<Button
 						variant="ghost"
 						size="icon"
@@ -527,12 +546,14 @@
 	</Surface>
 
 	{#if presentation === 'sheet' && source !== null}
+		{@const onConnectionTab = !hasSheetTabs || sheetTab === 'connection'}
 		{@const hasCardActions =
 			!readonly &&
 			(snapshot.phase === 'connecting' ||
 				snapshot.phase === 'connected' ||
 				on_delete !== undefined)}
-		{@const hasFooter = panel !== null && (hasCardActions || setupFooter !== null)}
+		{@const hasFooter = panel !== null && onConnectionTab && (hasCardActions || setupFooter !== null)}
+		{@const canUninstall = on_delete !== undefined && !readonly}
 		{#snippet sheetFooter()}
 			<Cluster gap="sm" align="center">
 				{#if !readonly}
@@ -573,6 +594,46 @@
 				{@render setupFooter()}
 			{/if}
 		{/snippet}
+		{#snippet connectionTabBody()}
+			<Scroll name={`connection-setup-${driver}`} size="fill" layout="stack" gap="md">
+				<div class="flex min-h-full min-w-0 flex-1 flex-col gap-4">
+					{#if snapshot.phase === 'connected' && snapshot.account !== null && snapshot.account !== ''}
+						<p class="text-sm text-muted-foreground">
+							{t('Connected as {as}').replace('{as}', snapshot.account)}
+						</p>
+					{/if}
+					<Setup
+						{...source}
+						{setup}
+						error={error ?? source.error}
+						controls={false}
+						on_footer={(snippet) => (setupFooter = snippet)}
+					/>
+				</div>
+			</Scroll>
+		{/snippet}
+		{#snippet settingsTabBody()}
+			{#if settings !== undefined}
+				<div class="flex h-full min-h-0 min-w-0 flex-col">
+					{@render settings({
+						source,
+						close: closePanel,
+						...(canUninstall ? { uninstall: () => uninstallConnection(displayName) } : {})
+					})}
+				</div>
+			{:else if manage !== undefined}
+				<Scroll name={`connection-manage-${driver}`} size="fill" layout="stack" gap="md">
+					{@render manage({ close: closePanel })}
+				</Scroll>
+			{/if}
+		{/snippet}
+		{#snippet historyTabBody()}
+			{#if history !== undefined}
+				<div class="flex h-full min-h-0 min-w-0 flex-col">
+					{@render history({ close: closePanel })}
+				</div>
+			{/if}
+		{/snippet}
 		<Sheet
 			open={panel !== null}
 			on_open_change={(open) => {
@@ -593,27 +654,50 @@
 			{/snippet}
 
 			{#if panel !== null}
-				<Stack gap="lg" class="min-h-0 min-w-0 flex-1" data-connector-panel={panel}>
-					{#if snapshot.phase === 'connected' && snapshot.account !== null && snapshot.account !== ''}
-						<p class="text-sm text-muted-foreground">
-							{t('Connected as {as}').replace('{as}', snapshot.account)}
-						</p>
+				<div class="flex min-h-0 min-w-0 flex-1 flex-col" data-connector-panel={panel}>
+					{#if hasSheetTabs}
+						<Tabs
+							orientation="horizontal"
+							value={sheetTab}
+							on_value_change={(next) => {
+								if (next === 'connection' || next === 'settings' || next === 'history') sheetTab = next;
+							}}
+							tabs={[
+								{
+									name: 'connection',
+									title: t('Connection'),
+									icon: 'concept:integrations',
+									body: connectionTabBody,
+									keep_alive: true
+								},
+								...(hasSettingsTab
+									? [
+											{
+												name: 'settings',
+												title: t('Settings'),
+												icon: 'lucide:settings-2',
+												body: settingsTabBody,
+												keep_alive: true as const
+											}
+										]
+									: []),
+								...(hasHistoryTab
+									? [
+											{
+												name: 'history',
+												title: t('History'),
+												icon: 'lucide:messages-square',
+												body: historyTabBody,
+												keep_alive: true as const
+											}
+										]
+									: [])
+							]}
+						/>
+					{:else}
+						{@render connectionTabBody()}
 					{/if}
-
-					<Setup
-						{...source}
-						{setup}
-						error={error ?? source.error}
-						controls={false}
-						on_footer={(snippet) => (setupFooter = snippet)}
-					/>
-
-					{#if manage !== undefined}
-						<div class="border-t border-border pt-4">
-							{@render manage({ close: closePanel })}
-						</div>
-					{/if}
-				</Stack>
+				</div>
 			{/if}
 		</Sheet>
 	{/if}

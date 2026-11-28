@@ -169,8 +169,16 @@ const Workspace = Schema.Struct({
 		model: Schema.String,
 		bundles: Schema.optionalKey(Schema.Struct({ assignments: Schema.String, levels: Schema.String }))
 	})),
-	/** Built-in workspace integrations declared for Settings → Integrations → Connections. */
-	connections: Schema.optionalKey(Schema.Array(Schema.String)),
+	/** Built-in workspace integrations declared for Settings → Integrations → Connections with explicit title and description. */
+	connections: Schema.optionalKey(
+		Schema.Array(
+			Schema.Struct({
+				type: Schema.NonEmptyString,
+				title: Schema.NonEmptyString,
+				description: Schema.NonEmptyString
+			})
+		)
+	),
 	/** Rate limits by policy: what a caller holding that policy may send. */
 	limits: Schema.optionalKey(Schema.Record(Schema.String, PolicyLimits))
 });

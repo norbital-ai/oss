@@ -17,6 +17,8 @@ import {
 	type LogQuery,
 	type LogRow,
 	type SentFeedback,
+	type StudioInspectInput,
+	type StudioInspection,
 	type StudioOp,
 	type StudioView
 } from '@norbital-ai/host-api';
@@ -352,6 +354,7 @@ export const SettingsAnswer: Schema.Decoder<Settings> = Schema.Struct({
 			Schema.Struct({
 				name: Schema.String,
 				driver: Driver,
+				title: Schema.optionalKey(Schema.String),
 				description: Schema.String,
 				scope: Schema.optionalKey(IntegrationScope),
 				custom: Schema.optionalKey(Schema.Boolean),
@@ -533,6 +536,8 @@ export type ShellApi = {
 	audit_detail(id: string): Call<AuditRecord | null>;
 	studio(): Call<StudioView>;
 	studio_run(op: StudioOp): Call<StudioView>;
+	/** Host-provided workspace metrics, telemetry and activity (`GET /__bolt/shell/studio/inspect`). */
+	studio_inspect(input: StudioInspectInput): Call<StudioInspection>;
 	/** A member id, `{ team }`, or `null` to end the preview. */
 	preview(target: string | { team: string } | { user: string; impersonate: true } | null): Call<void>;
 	/** `access.explain`: the caller's own Authority, or (administrators) a member's or team's. */

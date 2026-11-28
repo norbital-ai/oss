@@ -1321,6 +1321,45 @@ describe('bolt check', () => {
 		]);
 	});
 
+	it('enforces explicit non-empty title, description, valid type, and uniqueness on workspace.connections', () => {
+		const valid: EngineManifest = {
+			...emptyManifest,
+			workspace: {
+				...emptyManifest.workspace,
+				connections: [
+					{
+						type: 'email',
+						title: 'Supplier Inbox',
+						description: 'Receives supplier change notices.'
+					}
+				]
+			}
+		};
+		const run = (m: EngineManifest) =>
+			checkRules(m, { automations: [] }, (role, name) => name || role).filter(
+				(f) => f.code === 'access/workspace-connection'
+			);
+		expect(run(valid)).toEqual([]);
+		expect(
+			run({
+				...valid,
+				workspace: {
+					...valid.workspace,
+					connections: [
+						{ type: 'email', title: '   ', description: 'Valid desc' },
+						{ type: 'email', title: 'Dup', description: '' },
+						{ type: 'ghost', title: 'Ghost', description: 'Unknown' }
+					]
+				}
+			}).map((f) => f.message)
+		).toEqual([
+			"workspace: connection 'email' must declare a non-empty title",
+			"workspace: connection 'email' is declared more than once",
+			"workspace: connection 'email' must declare a non-empty description",
+			"workspace: 'ghost' is not a workspace-capable integration"
+		]);
+	});
+
 	it('grades evaluation CPU at reference speed: a thread slowed by load is not over budget', () => {
 		// unloaded: the reference ran at speed, the module's CPU stands
 		expect(evaluationCpuMs(80, 7)).toBe(80);

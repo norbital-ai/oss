@@ -687,6 +687,12 @@ export type Ai<Tools> = {
 		task(request: {
 			description: string;
 			prompt: string;
+			/**
+			 * Optional worker key (e.g. `'intake'`). When a system agent for this key and policy set is already active,
+			 * the prompt and files steer that running worker in place instead of spawning a parallel agent. Once idle,
+			 * the next call starts a fresh conversation.
+			 */
+			key?: string;
 			/** Stored workspace files attached to the task conversation for the system agent to read. */
 			files?: readonly FileRef[];
 		}): Eff<{ conversation: string }, Failure>;

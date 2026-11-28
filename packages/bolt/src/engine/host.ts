@@ -8,6 +8,7 @@ import {
 	Automations,
 	Approvals,
 	Callables,
+	ChannelTriage,
 	Conversations,
 	Deadlines,
 	Decisions,
@@ -61,6 +62,7 @@ import { DeadlinesLive } from './runs/deadlines.ts';
 import { RunHandlersLive, RunsLive, WakeLive } from './runs/index.ts';
 import { AutomationsLive } from './runs/invoke.ts';
 import { ConversationsLive } from './conversations/index.ts';
+import { ChannelTriageLive } from './conversations/triage.ts';
 import { EnvoysLive } from './envoys/index.ts';
 import { TurnHandlers, TurnsLive } from './agent/turns.ts';
 import { MessageQueue } from './agent/queue.ts';
@@ -90,6 +92,7 @@ export type EngineServices =
 	| Deadlines
 	| Wake
 	| Conversations
+	| ChannelTriage
 	| Envoys
 	| Turns
 	| Agents
@@ -207,8 +210,9 @@ export function EngineLive(
 	const throttle = SmartThrottleLive.pipe(Layer.provideMerge(conversations));
 	const agents = AgentsLive.pipe(Layer.provideMerge(throttle));
 	const envoys = EnvoysLive.pipe(Layer.provideMerge(agents));
+	const channelTriage = ChannelTriageLive.pipe(Layer.provideMerge(envoys));
 	return RunsLive.pipe(
-		Layer.provideMerge(envoys),
+		Layer.provideMerge(channelTriage),
 		Layer.provideMerge(secrets),
 		Layer.provide(config)
 	);
