@@ -114,6 +114,24 @@ it('filters tenant controls and metrics using the member’s actual grants', () 
 		],
 		catalog: { entry: { label: [], fields: {} } }
 	};
+	const hrNav: typeof access.nav = [{
+		kind: 'group', name: 'hr_controller', title: 'HR Controller', icon: 'users', href: '/app/hr_controller',
+		children: [{
+			kind: 'app', name: 'hr_controller/dashboard', title: 'app.dashboard', description: '', icon: 'chart',
+			href: '/app/hr_controller/dashboard',
+			pages: [{ name: 'dashboard', title: 'page.dashboard', href: '/app/hr_controller/dashboard' }]
+		}]
+	}];
+	const dashboard = tourTargets({ ...access, nav: hrNav }, false, (key) =>
+		key === 'app.dashboard' || key === 'page.dashboard' ? 'Dashboard' : key
+	);
+	const outline = verifiedOutline([], dashboard, 'en', 'Show me workspace metrics', '/');
+	expect(outline?.alternative).toBe('HR Controller / Dashboard');
+	expect(outline?.steps.map((step) => step.id)).toEqual([
+		'nav:hr_controller', 'nav:hr_controller/dashboard', 'page:/app/hr_controller/dashboard'
+	]);
+	expect(alternativeDestination(tourTargets(access), '/')?.label).toBe('Time / Work');
+
 	const ids = (b: typeof access) => tourTargets(b).map((t) => t.id);
 	expect(ids(access)).toContain('page:/app/time');
 	expect(ids(access)).not.toContain('page:/app/time#import');

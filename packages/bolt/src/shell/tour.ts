@@ -110,7 +110,9 @@ export function tourTargets(
 				if (page.portal || !/^\/app\/[\w/-]+$/.test(page.href)) continue;
 				targets.push({
 					id: 'page:' + page.href,
-					label: [...labels, translate(node.title), translate(page.title)].join(' / '),
+					label: [...labels, item.label, translate(page.title)]
+						.filter((label, index, trail) => label !== trail[index - 1])
+						.join(' / '),
 					path: page.href,
 					parent: id
 				});
