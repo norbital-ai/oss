@@ -318,15 +318,23 @@ const VIEWS: { readonly [tool: string]: (a: Args) => StepView } = {
 		code: { text: str(a['markdown']), language: 'plaintext' }
 	}),
 	page: (a) => ({
-		icon: typeof a['path'] === 'string' ? 'lucide:arrow-up-right' : 'lucide:mouse-pointer-click',
+		icon:
+			typeof a['path'] === 'string'
+				? 'lucide:arrow-up-right'
+				: typeof a['tour'] === 'string'
+					? 'lucide:compass'
+					: 'lucide:mouse-pointer-click',
 		verb:
 			typeof a['path'] === 'string'
 				? 'Opened a page'
-				: typeof a['highlight'] === 'string'
-					? 'Pointed at'
-					: 'Used your page',
+				: typeof a['tour'] === 'string'
+					? 'Started a walkthrough'
+					: typeof a['highlight'] === 'string'
+						? 'Pointed at'
+						: 'Used your page',
 		target:
 			str(a['path']) ||
+			str(a['tour']) ||
 			str(a['click']) ||
 			str(a['highlight']) ||
 			str(obj(a['type'])['label']) ||
@@ -476,8 +484,15 @@ export const failedVerbs = (steps: readonly AgentRow[]): string[] =>
 	);
 
 /** What a running step is doing, in the person's words (`HostTool.view`'s `doing`): the group's line while it runs. */
-export const doingOf = (steps: readonly AgentRow[]): string =>
-	steps.findLast((s) => s.tool?.running === true)?.tool?.view?.doing ?? 'Working…';
+/** A running group's folded line: the running call's own words, else its latest step's, so it says what it is doing. */
+export const doingOf = (steps: readonly AgentRow[], t: (key: string) => string): string => {
+	const running = steps.findLast((s) => s.tool?.running === true)?.tool?.view?.doing;
+	if (running !== undefined) return t(running);
+	const last = steps.findLast((s) => s.tool !== undefined)?.tool;
+	if (last === undefined) return t('Working…');
+	const v = stepView(last.name, stepArgs(last.args), last.view);
+	return [t(v.verb), v.target].filter((part) => part !== '').join(' ');
+};
 
 /** What a Studio result shows in one line, in a person's words: "Draft · Rename title · 390×844 · 23:05" (never an id). */
 export function captionOf(

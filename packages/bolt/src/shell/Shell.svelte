@@ -868,6 +868,8 @@
 	let tourScope = $state<{ open: boolean } | null>(null);
 	let tourNav = $state(false);
 	let tourToolbar = $state<{ key: string | null } | null>(null);
+	/** The mounted walkthrough, which Norbius starts with a person's goal; absent where no tour is offered. */
+	let tour = $state<{ begin(goal: string): void } | null>(null);
 	function presentTour(target: TourTarget | null, finish = false) {
 		if (finish) {
 			// Release controlled menus without closing the destination the user just learned.
@@ -1026,6 +1028,11 @@
 			navigate,
 			open_external: (href) => fork(open_external(device, href)),
 			closePanel: () => agent.close(),
+			tour: (goal) => {
+				if (tour === null) return false;
+				tour.begin(goal);
+				return true;
+			},
 			t
 		})
 	);
@@ -1555,11 +1562,13 @@
 				{/if}
 				{#if !billingPaused && !embeddedCommandCenter && canTour(boot) && sync !== 'closed'}
 					<Tour
+						bind:this={tour}
 						{api}
 						{locale}
 						{t}
 						path={url.pathname + url.search + url.hash}
 						present={presentTour}
+						home={current.kind === 'home'}
 					/>
 				{/if}
 				<Stack gap="none" size="fill" class="pb-[env(safe-area-inset-bottom)] md:pb-0">

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { tick, onDestroy } from 'svelte';
 	import { run } from '@norbital-ai/ui/effect';
-	import { Button } from '@norbital-ai/ui';
+	import { Button, Icon } from '@norbital-ai/ui';
 	import type { ShellApi } from './api-types.ts';
 	import type { TourPlan, TourTarget } from './tour.ts';
 	import { resolveLandmark, uncovered } from './tour-dom.ts';
@@ -11,13 +11,16 @@
 		locale,
 		t,
 		path,
-		present
+		present,
+		home = false
 	}: {
 		api: ShellApi;
 		locale: string;
 		t: (key: string) => string;
 		path: string;
 		present: (target: TourTarget | null, finish?: boolean) => void;
+		/** The workspace's home: the launcher stands in the middle, where a newcomer starts. */
+		home?: boolean;
 	} = $props();
 	const cn = $derived(locale.startsWith('zh'));
 	const tab = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
@@ -36,7 +39,7 @@
 	let target = $state<HTMLElement | null>(null),
 		rect = $state<DOMRect | null>(null);
 	let overlay = $state<HTMLElement>(),
-		launcher: HTMLButtonElement,
+		launcher = $state<HTMLButtonElement | null>(null),
 		endButton = $state<HTMLButtonElement>();
 	let frame = 0,
 		down: HTMLElement | null = null,
@@ -206,6 +209,11 @@
 			if (mine === serial) busy = false;
 		}
 	}
+	/** Norbius hands the tab a person's goal: the same walkthrough the launcher opens, planned and checked here. */
+	export function begin(request: string) {
+		goal = request;
+		void prepare();
+	}
 	async function move(direction: 'back' | 'next') {
 		if (busy || !plan) return;
 		const mine = ++serial,
@@ -315,18 +323,20 @@
 	}}
 />
 <svelte:window onkeydowncapture={keyboard} />
-<div class="flex shrink-0 justify-end px-3 pt-1">
-	<button
-		type="button"
-		bind:this={launcher}
-		class="rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-muted focus-visible:ring-2"
+<div class="flex shrink-0 px-3 {home ? 'justify-center pt-6' : 'justify-end pt-1'}">
+	<Button
+		bind:ref={launcher}
+		variant={home ? 'default' : 'ghost'}
+		size={home ? 'lg' : 'default'}
+		class={home ? 'rounded-full shadow-sm' : 'text-primary'}
 		onclick={() => {
 			goal = '';
 			void prepare();
 		}}
+		data-tour-launcher
 	>
-		{cn ? '带我逛逛' : 'Show me around'}
-	</button>
+		<Icon name="lucide:compass" class="size-4" />{cn ? '带我逛逛' : 'Show me around'}
+	</Button>
 </div>
 {#if open}
 	<div

@@ -871,6 +871,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Tried it on the preview': '已在预览中试运行',
 	'Checked the connection': '已检查连接',
 	'Pointed at': '已指向',
+	'Started a walkthrough': '开始了导览',
 	'Trying it on the preview…': '正在预览中试运行…',
 	'Opening workspace…': '正在打开工作区…',
 	'Role: {role}': '角色：{role}',

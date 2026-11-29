@@ -316,7 +316,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 		add(
 			pageTool,
 			function* (given) {
-				const { path, configure: asked, click, type, control, scroll, go, highlight, preview } = given;
+				const { path, configure: asked, click, type, control, scroll, go, highlight, preview, tour } = given;
 				if (preview !== undefined) {
 					if (!(/^https?:\/\//.test(preview) && URL.canParse(preview)))
 						return err('preview is a preview URL (https://…)');
@@ -351,12 +351,13 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 					if (held !== undefined) return held;
 					return ok({ navigation: target, requested: true });
 				}
-				if ([click, scroll, go, type, control, highlight].every((v) => v === undefined))
-					return err('give path, click, type, control, scroll, go, highlight or preview');
+				if ([click, scroll, go, type, control, highlight, tour].every((v) => v === undefined))
+					return err('give path, click, type, control, scroll, go, highlight, tour or preview');
 				const held = hold('page', given, 'control their open tab');
 				if (held !== undefined) return held;
 				return ok({
 					page: {
+						...(tour === undefined ? {} : { tour }),
 						...(click === undefined ? {} : { click }),
 						...(scroll === undefined ? {} : { scroll }),
 						...(go === undefined ? {} : { go }),

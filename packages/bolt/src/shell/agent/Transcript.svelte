@@ -510,7 +510,7 @@
 											class="flex min-h-8 w-full pointer-coarse:min-h-11 cursor-pointer list-none items-center gap-1.5 rounded-md py-1 text-left text-xs text-muted-foreground hover:bg-muted/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&::-webkit-details-marker]:hidden"
 											data-working={working || undefined}
 										>
-											{#if working}<span class="agent-shimmer">{t(doingOf(item.steps))}</span
+											{#if working}<span class="agent-shimmer min-w-0 truncate">{doingOf(item.steps, t)}</span
 												>{:else}<span class="shrink-0">{t('Worked for')} {took ?? ''}</span
 												>{/if}
 											<span class="shrink-0">· {`${calls} ${t(calls === 1 ? 'step' : 'steps')}`}</span>

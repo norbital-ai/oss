@@ -186,3 +186,36 @@ it('offers the alternative by name and waits for the member to choose it', async
 		await f.cleanup();
 	}
 });
+
+it('Norbius starts the same walkthrough with the person’s goal', async () => {
+	await page.viewport(1100, 780);
+	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
+	const container = document.body.appendChild(document.createElement('div'));
+	const goals: string[] = [];
+	const api = shell_api(async () => Response.json(null));
+	const view = mount(Tour, {
+		target: container,
+		props: {
+			locale: 'en',
+			path: '/',
+			t: (k: string) => k,
+			present: () => {},
+			api: {
+				...api,
+				tourPlan: (input: { readonly goal: string }) => {
+					goals.push(input.goal);
+					return Effect.succeed({ session: 'agent', checks: [], steps: [{ id: 'more', caption: 'Open More' }] });
+				}
+			}
+		}
+	});
+	try {
+		view.begin('Where do I enter trials?');
+		await expect.element(page.getByRole('button', { name: 'Start' })).toBeVisible();
+		expect(goals).toEqual(['Where do I enter trials?']);
+	} finally {
+		await unmount(view);
+		container.remove();
+		await dispose();
+	}
+});

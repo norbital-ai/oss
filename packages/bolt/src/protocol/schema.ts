@@ -25,6 +25,8 @@ export type AgentQuestion = typeof AgentQuestion.Type;
 /** A closed action in the person's active tab: click visible text, drive a registered UI control, type, scroll, or go back/forward. */
 export const PageAction = Schema.Struct({
 	click: Schema.optionalKey(Schema.String),
+	/** A walkthrough toward the person's goal, planned by their tab from the controls they may use. */
+	tour: Schema.optionalKey(Schema.String),
 	scroll: Schema.optionalKey(Schema.Finite),
 	go: Schema.optionalKey(Schema.Literals(['back', 'forward'])),
 	highlight: Schema.optionalKey(Schema.String),

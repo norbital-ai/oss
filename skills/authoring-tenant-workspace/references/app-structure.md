@@ -58,6 +58,12 @@ A model page is its view: no heading card, paragraph or button row above it.
 - **Standard `<Table>` for tabular data:** render lists, review matrices and inline-edited datasets with `<Table>` rather than raw HTML `<table>` or bespoke search bars. For local-array tables that need search, filter, sort, column controls or export, omit `controlled` (disables search/filter/sort) and `embedded` (hides `ViewToolbar`), wrap in `<Bound size="viewport">` inside `<Scroll>`, place lightweight scope switches in `toolbar.controls` and batch controls in `toolbar.trailing`, and use `cell` snippets for inline edits.
 - Model tables read displayed fields, labels and currency dependencies (opening a record reads the full view; custom cells and row actions keep the light row contract). Rows are one line; headers pin, hide and move (no sort). `Board` lanes load infinitely: pass static `lanes` when the values are known, keep cards to 1–2 lines (`card` snippet), `select={false}` when a `Table` already owns bulk selection, no page-level `ctx.query` repeating its scope.
 
+## Walkthrough landmarks
+
+1. A walkthrough (**Show me around**, or Norbius's `tour`) spotlights only sidebar items, page titles and declared landmarks. Each page declares `landmarks` for the controls a newcomer needs: its board or table, create, import, and any selection the page needs first.
+2. `label` is a message key naming the control and what it leads to, in the person's words. `model` and `access` hide a landmark from anyone who cannot use it. `scope: true` marks a selection the page needs first. `toolbar` names the view whose actions menu holds the control.
+3. The owning component anchors each key once with `{@attach ctx.ui.landmarks?.anchor('<key>')}` on one visible element with a box, never `display: contents`. A key that isn't mounted, or is mounted twice, is skipped.
+
 ## Rows and linked views
 
 - A row click opens that row's record by default. Cells hold no links or buttons; per-row operations are `actions`.

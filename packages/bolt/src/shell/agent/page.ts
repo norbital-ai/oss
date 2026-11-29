@@ -203,12 +203,14 @@ export function fillField(field: HTMLElement, value: string, submit: boolean): v
 }
 
 /** The active tab's page-action dispatcher; the shell supplies current eligibility and navigation. */
-export function clientPageAction({ api, eligible, navigate, open_external, closePanel, t }: {
+export function clientPageAction({ api, eligible, navigate, open_external, closePanel, tour, t }: {
 	api: Pick<ShellApi['agent'], 'page_result' | 'claim_page_action'>;
 	eligible(): boolean;
 	navigate(href: string): void;
 	open_external(href: string): void;
 	closePanel(): void;
+	/** Starts the shell's walkthrough toward a goal; false where this page offers none. */
+	tour(goal: string): boolean;
 	t(key: string): string;
 }): ClientPageAction {
 	/** The active tab's claim on a page action: the server lets exactly one tab own it, across windows and devices. */
@@ -286,6 +288,16 @@ export function clientPageAction({ api, eligible, navigate, open_external, close
 					);
 					return;
 				}
+				if (action.tour !== undefined) {
+					// the walkthrough plans from what this person may use and checks each control as they reach it
+					if (!tour(action.tour)) {
+						ack({ ok: false, note: 'No walkthrough is offered on this page.' });
+						return;
+					}
+					closePanel();
+					ack({ ok: true, note: 'Started a walkthrough; the person steps through it.' });
+					return;
+				}
 				if (action.highlight !== undefined) {
 					const target = pageMark(action.highlight);
 					if (target === null) {
@@ -359,8 +371,8 @@ export function clientPageAction({ api, eligible, navigate, open_external, close
 					ack({ ok: false, note: `No visible control “${action.click}”.` });
 					return;
 				}
-				// a board card is a record opener, not a mutation: it is the card the person sees.
-				if (control.matches('[data-board-card]')) {
+				// a board card opens a record and a tab shows a section: neither changes anything, so neither asks
+				if (control.matches('[data-board-card], [role="tab"]')) {
 					control.click();
 					ack({ ok: true, note: `Opened “${pageLabel(control)}”.` });
 					return;

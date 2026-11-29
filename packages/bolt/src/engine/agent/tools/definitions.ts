@@ -80,9 +80,10 @@ export const pageTool = defineTool('page', {
 	policy: { audiences: ['staff'], child: false, scripts: false },
 	behavior: { page: true },
 	description:
-		"Control the person's live workspace tab (NOT the headless browser fleet): navigate to a /app/… Pages path, open native configure setup, click/highlight text, type by label, invoke a registered UI control action, scroll, go back/forward, or open a preview URL. Pending until the tab reports. Approvals, passwords and files are the person's.",
+		"Control the person's live tab (NOT the headless browser fleet): go to a /app/… page path, open configure setup, click/highlight text, type by label, run a registered control action, scroll, go back/forward, open a preview URL, or tour: spotlight the way to their goal when asked to show. Pending until the tab reports. Approvals, passwords and files are the person's.",
 	parameters: Schema.Struct({
 		path: Schema.optionalKey(Schema.String),
+		tour: Schema.optionalKey(Schema.NonEmptyString),
 		configure: Schema.optionalKey(
 			Schema.Struct({ capability: Schema.String, record: Schema.optionalKey(Schema.String) })
 		),

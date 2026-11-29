@@ -241,14 +241,21 @@ describe('source edits on the panel', () => {
 		// a host cannot restyle a native tool
 		expect(stepView('workspace_read', { path: 'a.ts' }, view).verb).toBe('Read source');
 		const running = (tool: NonNullable<AgentRow['tool']>) => row(1, { role: 'tool', tool });
+		const same = (key: string) => key;
 		expect(
-			doingOf([
-				running({ name: 'workspace_commit', behavior: {}, failed: false, running: true, view })
-			])
+			doingOf(
+				[running({ name: 'workspace_commit', behavior: {}, failed: false, running: true, view })],
+				same
+			)
 		).toBe('Committing…');
+		// between calls, a folded group still says what it did last, never only that it is working
 		expect(
-			doingOf([running({ name: 'workspace_commit', behavior: {}, failed: false, running: true })])
-		).toBe('Working…');
+			doingOf(
+				[running({ name: 'workspace_read', behavior: {}, failed: false, args: '{"path":"a.ts"}' })],
+				same
+			)
+		).toBe('Read source a.ts');
+		expect(doingOf([row(1, { role: 'assistant', reasoning: 'thinking' })], same)).toBe('Working…');
 	});
 	it('names each agent tool by its own name and input', () => {
 		expect(stepView('read_file', { id: 'f1', crops: [[0, 0, 1, 1]] })).toMatchObject({

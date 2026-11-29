@@ -171,6 +171,7 @@ describe('the current-tab page bridge', () => {
 			navigate: () => {},
 			open_external: () => {},
 			closePanel: () => {},
+			tour: () => false,
 			t: (key) => key
 		});
 		const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
@@ -186,6 +187,49 @@ describe('the current-tab page bridge', () => {
 		} finally {
 			stopA();
 			stopB();
+			await dispose();
+		}
+	});
+	it('Norbius starts the walkthrough toward a goal, and opens a tab without asking', async () => {
+		document.body.innerHTML = '<main><div role="tablist"><button role="tab">Trials</button></div></main>';
+		let shown = false;
+		document.querySelector('[role="tab"]')?.addEventListener('click', () => (shown = true));
+		const goals: string[] = [];
+		let closed = 0;
+		const reported: { step: string; ok: boolean; note?: string }[] = [];
+		const both = Promise.withResolvers<void>();
+		const bridge = clientPageAction({
+			api: {
+				claim_page_action: () =>
+					Effect.succeed({ kind: 'committed' as const, output: { claimed: true }, records: [] }),
+				page_result: (step, result) =>
+					Effect.sync(() => {
+						reported.push({ step, ok: result.ok, ...(result.note !== undefined ? { note: result.note } : {}) });
+						if (reported.length === 2) both.resolve();
+						return { kind: 'committed' as const, output: null, records: [] };
+					})
+			},
+			eligible: () => true,
+			navigate: () => {},
+			open_external: () => {},
+			closePanel: () => void closed++,
+			tour: (goal) => {
+				goals.push(goal);
+				return true;
+			},
+			t: (key) => key
+		});
+		const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
+		try {
+			bridge.run({ tour: 'Where do I enter trials?' }, 'c1', 'step-1');
+			bridge.run({ click: 'Trials' }, 'c1', 'step-2');
+			await both.promise;
+			expect(goals).toEqual(['Where do I enter trials?']);
+			expect(closed).toBe(1);
+			expect(shown).toBe(true);
+			expect(document.querySelector('[role="dialog"]')).toBeNull();
+			expect(reported.map((r) => [r.step, r.ok])).toEqual([['step-1', true], ['step-2', true]]);
+		} finally {
 			await dispose();
 		}
 	});
@@ -214,6 +258,7 @@ describe('the current-tab page bridge', () => {
 			navigate: () => {},
 			open_external: () => {},
 			closePanel: () => {},
+			tour: () => false,
 			t: (key) => key
 		});
 		const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
