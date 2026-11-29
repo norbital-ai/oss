@@ -29,3 +29,35 @@ it('a workspace_list_dir step shows the tree itself, with no tabs', async () => 
 	await unmount(view);
 	host.remove();
 });
+
+it('a step that opened a page offers it again on its own line, without unfolding the step', async () => {
+	const step: AgentRow = {
+		id: 'opened',
+		seq: 1,
+		role: 'tool',
+		text: '',
+		state: null,
+		tag: null,
+		tool: {
+			behavior: { page: true },
+			name: 'page',
+			failed: false,
+			args: '{"path":"/app/color_matching/board"}',
+			navigation: '/app/color_matching/board'
+		}
+	};
+	const host = document.body.appendChild(document.createElement('div'));
+	const went: string[] = [];
+	const opened = new SvelteSet<string>();
+	const view = mount(Steps, {
+		target: host,
+		props: { ctx: { ui: { kinds: {} } }, steps: [step], t: (key: string) => key, opened, open_page: (path: string) => went.push(path) }
+	});
+	await tick();
+	host.querySelector<HTMLButtonElement>('[data-open-page]')?.click();
+	await tick();
+	expect(went).toEqual(['/app/color_matching/board']);
+	expect(opened.has('opened')).toBe(false);
+	await unmount(view);
+	host.remove();
+});

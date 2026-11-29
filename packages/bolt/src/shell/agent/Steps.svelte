@@ -17,7 +17,8 @@
 		t,
 		activity = false,
 		file_href,
-		opened = new SvelteSet<string>()
+		opened = new SvelteSet<string>(),
+		open_page
 	}: {
 		ctx: UiContext;
 		steps: readonly AgentRow[];
@@ -26,6 +27,8 @@
 		file_href?: (id: string) => string;
 		/** The steps a reader opened: only those render their tabs. The panel's own, so a regrouped run keeps them open. */
 		opened?: SvelteSet<string>;
+		/** Takes the person's tab to a page a step opened: offered on that step's line, again later. */
+		open_page?: ((path: string) => void) | undefined;
 	} = $props();
 
 	const viewOf = (s: AgentRow): StepView =>
@@ -98,6 +101,19 @@
 								title={found || v.target}
 								data-step-found={found !== '' || undefined}>{found || v.target}</span
 							>{/if}
+						{#if open_page !== undefined && tool?.navigation !== undefined}
+							{@const go = open_page}
+							{@const path = tool.navigation}
+							<button
+								type="button"
+								class="shrink-0 rounded-sm px-1 text-foreground underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+								onclick={(event) => {
+									event.preventDefault();
+									go(path);
+								}}
+								data-open-page>{t('Open page')}</button
+							>
+						{/if}
 					{/if}
 					{#if tool?.ms !== undefined && tool.ms >= 100}<span
 							class="ml-auto shrink-0 tabular-nums opacity-70">{seconds(tool.ms)}</span

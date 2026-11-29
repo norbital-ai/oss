@@ -226,7 +226,7 @@ export function clientPageAction({ api, eligible, navigate, open_external, close
 		},
 		run(action, _conversation, step) {
 			const ack = (result: PageResult) => answerPage(step, result);
-			// a hidden or ineligible tab stays silent: a second tab must never overwrite the acting tab's result
+			// an ineligible tab stays silent: a second tab must never overwrite the acting tab's result
 			if (!eligible()) return;
 			const act = () => {
 				if (action.control !== undefined) {
@@ -419,11 +419,20 @@ export function clientPageAction({ api, eligible, navigate, open_external, close
 					)
 				);
 			};
-			void run(api.claim_page_action(step))
-				.then((answer) => {
-					if (answer.kind === 'committed' && claimedBy(answer.output)) act();
-				})
-				.catch(() => {});
+			const claim = () =>
+				void run(api.claim_page_action(step))
+					.then((answer) => {
+						if (answer.kind === 'committed' && claimedBy(answer.output)) act();
+					})
+					.catch(() => {});
+			// a hidden tab claims once the person looks at it again, unless a visible tab took the step first
+			if (document.visibilityState === 'visible') return claim();
+			const shown = () => {
+				if (document.visibilityState !== 'visible') return;
+				document.removeEventListener('visibilitychange', shown);
+				claim();
+			};
+			document.addEventListener('visibilitychange', shown);
 		}
 	};
 }

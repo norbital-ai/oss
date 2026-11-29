@@ -9,7 +9,6 @@
 	import type { LogRow } from '@norbital-ai/host-api';
 	import type { ShellApi } from '../api-types.ts';
 	import { everySecond } from '../seconds.ts';
-	import { based } from '../nav.ts';
 	import { date_time } from '../i18n.ts';
 	import { CLIENT_NAVIGATION, type ClientNavigation } from './navigation.ts';
 	import { getContext, untrack } from 'svelte';
@@ -24,7 +23,7 @@
 	import { decision_of, type Decided } from './decisions.ts';
 	import { AgentPanelFailed, refused } from './actions.ts';
 	import { checkpointSections, contextView, doingOf, failedVerbs, modelDividers, revisable, waiting_question } from './view.ts';
-	let { ctx, api, t, zone, admin, conversation, rows, status, sent, thread, automation, read_only = false, plan, before,
+	let { ctx, api, t, zone, admin, conversation, rows, direct, status, sent, thread, automation, read_only = false, plan, before,
 		loading_older, load_older, port = $bindable(null), pinned = $bindable(true), latest,
 		load_failed, on_retry, decision_frame, dispatch, on_error, file_href, model_label,
 		on_revise, revision_pending, on_restart, restart }: {
@@ -35,6 +34,8 @@
 		admin: boolean;
 		conversation: string | null;
 		rows: AgentRow[];
+		/** Queued messages sent while no turn ran: they start the next one, so they read here, never in the steering queue. */
+		direct: ReadonlySet<string>;
 		status: AgentConversation['status'];
 		sent: string | null;
 		thread: boolean;
@@ -86,14 +87,6 @@
 		);
 	}
 	const lastPending = $derived(rows.findLast((r) => r.state === 'pending')?.id);
-	const lastReply = $derived(rows.findLastIndex((r) => r.role === 'assistant'));
-	/** A triaged row's state, derived from the engine's markers and the turn's status; no label once it settles. */
-	function triageLabel(row: AgentRow, i: number): string | null {
-		if (row.state === 'pending') return t('reading…');
-		return status === 'running' && row.state === 'consumed' && i > lastReply
-			? t('responding')
-			: null;
-	}
 	function respond_now(): void {
 		if (conversation === null) return;
 		dispatch(
@@ -152,19 +145,6 @@
 	});
 	/** A cut reply the turn did not continue (stopped, or its process died) is interrupted. */
 	const interrupted = (r: AgentRow) => r.tag === 'cut' && status !== 'running';
-	// a running turn with no text yet counts its seconds
-	let since = $state<number | null>(null),
-		now = $state(Date.now());
-	watch(
-		() => status,
-		(s) => {
-			if (s !== 'running') return void (since = null);
-			since = now = Date.now();
-			return everySecond((at) => (now = at));
-		}
-	);
-	const thinking = $derived(since === null ? 0 : Math.max(0, Math.floor((now - since) / 1000)));
-
 	// Detached, the reader keeps their place: the bottom-origin port holds its distance from the tail, so whatever arrives
 	// or grows below (a reply, its stream, a row's measured height) would push the rows in view up. The first row in view holds.
 	let held: { readonly el: Element; readonly top: number } | null = null;
@@ -186,21 +166,11 @@
 		void rows;
 		untrack(restore);
 	});
+	// a resize is observed after layout and before paint: the place holds in the same frame, never a frame late
 	const keep_place = (list: HTMLElement) => {
-		let frame = 0;
-		const schedule = () => {
-			if (frame === 0)
-				frame = requestAnimationFrame(() => {
-					frame = 0;
-					restore();
-				});
-		};
-		const observer = new ResizeObserver(schedule);
+		const observer = new ResizeObserver(restore);
 		observer.observe(list);
-		return () => {
-			cancelAnimationFrame(frame);
-			observer.disconnect();
-		};
+		return () => observer.disconnect();
 	};
 
 	function scrolled(): void {
@@ -216,7 +186,7 @@
 		(r.role === 'user' &&
 			r.report === undefined &&
 			r.text !== '/compact' &&
-			(r.state !== 'queued' || thread) &&
+			(r.state !== 'queued' || thread || direct.has(r.id)) &&
 			r.state !== 'scheduled' &&
 			(!!r.text || (r.files?.length ?? 0) > 0)) ||
 		((r.state === 'confirm' || r.state === 'approved') && r.call !== undefined) ||
@@ -232,7 +202,7 @@
 	// Messages not for the agent (triage's `ignore`, or chatter) fold into one quiet block that carries its decision, so the
 	// transcript stays message → work → reply, turn by turn.
 	type Item =
-		| { row: AgentRow; index: number }
+		| { row: AgentRow }
 		| { steps: [AgentRow, ...AgentRow[]] }
 		| { decision: Decided; awaiting: boolean }
 		| { ignored: [AgentRow, ...AgentRow[]]; decision?: Decided };
@@ -266,7 +236,7 @@
 			if (aside && shown(row)) {
 				if (last !== undefined && 'ignored' in last) last.ignored.push(row);
 				else out.push({ ignored: [row] });
-			} else if (row.tool === undefined && shown(row)) out.push({ row, index });
+			} else if (row.tool === undefined && shown(row)) out.push({ row });
 			const x = decided.get(row.id),
 				block = out.at(-1);
 			if (x === undefined || closes.get(x.event.id) !== row.id) return out;
@@ -325,47 +295,31 @@
 		);
 		return new Intl.DurationFormat(undefined, { style: 'narrow' }).format({ days, hours, minutes, seconds });
 	}
-	// Between steps show the whole run's elapsed time, not a claim about the current model wait. A steps group that already
-	// says it is working is that line: do not repeat it below.
-	const workingGroup = $derived(
-		status === 'running' &&
-			items.some(
-				(item, index) => 'steps' in item && (index === items.length - 1 || item.steps.some(active))
-			)
+	// A sent message with nothing after it yet: one working line, the height of the step group that takes its place, so
+	// the transcript only grows while a turn runs. A message the throttle is still reading says so itself.
+	const quiet = $derived.by(() => {
+		const last = items.at(-1);
+		if (last === undefined || !('row' in last) || last.row.role !== 'user' || last.row.state === 'pending')
+			return false;
+		return status === 'running' || last.row.state === 'queued' || last.row.id.startsWith('local:');
+	});
+	let since = $state<number | null>(null),
+		now = $state(Date.now());
+	watch(
+		() => quiet,
+		(q) => {
+			if (!q) return void (since = null);
+			since = now = Date.now();
+			return everySecond((at) => (now = at));
+		}
 	);
-	const quiet = $derived(
-		status === 'running' &&
-			!workingGroup &&
-			!rows.some((r) => r.state === 'streaming' || r.state === 'running')
-	);
-	/** The "Open page" row's link is the URL the person shares, not the logical path it shows. */
-	let copiedNavigation = $state<string | null>(null);
-	const navClipboard = create_clipboard({ text: '' });
-	function copyNavigation(path: string): void {
-		const url = new URL(based(path), location.href).href;
-		dispatch(
-			Effect.tryPromise({
-				try: async () => {
-					const ok = await navClipboard.copy(url);
-					if (!ok) throw new Error('copy failed');
-				},
-				catch: (cause) =>
-					new AgentPanelFailed({ message: t('The link could not be copied.'), cause })
-			}).pipe(
-				Effect.tap(() =>
-					Effect.sync(() => {
-						copiedNavigation = path;
-					})
-				),
-				Effect.andThen(Effect.sleep('1500 millis')),
-				Effect.ensuring(
-					Effect.sync(() => {
-						if (copiedNavigation === path) copiedNavigation = null;
-					})
-				)
-			)
-		);
-	}
+	const thinking = $derived(since === null ? 0 : Math.max(0, Math.floor((now - since) / 1000)));
+	const open_page = $derived.by(() => {
+		const id = conversation;
+		return writable && clientNavigation !== undefined && id !== null
+			? (path: string) => clientNavigation.open(path, id)
+			: undefined;
+	});
 	/** A sent message's text, copied from the actions under it. */
 	let copiedMessage = $state<string | null>(null);
 	const msgClipboard = create_clipboard({ text: '' });
@@ -523,7 +477,8 @@
 						{#each turns.slice(items) as item, j (itemKey(turns.start + j))}
 							{@const at = turns.start + j}
 							{#if 'steps' in item}
-								<!-- the work between two messages: one quiet line, open while it runs, each step opening to its input and result -->
+								<!-- the work between two messages: one quiet line saying what it is doing, folded until the reader opens it (so
+								     the transcript never jumps), each step opening to its input and result -->
 								{@const working =
 									status === 'running' && (at === items.length - 1 || item.steps.some(active))}
 								{@const took = worked(item.steps)}
@@ -531,7 +486,7 @@
 								<!-- what it did: its reasoning opens with the steps but is no step of its own -->
 								{@const calls = item.steps.filter((step) => step.tool !== undefined).length}
 								{@const key = itemKey(at)}
-								{@const open = folded.get(key) ?? working}
+								{@const open = folded.get(key) ?? false}
 								{@const deliverables = item.steps.flatMap((st) =>
 									st.tool?.name === 'browser' || st.tool?.studio === 'preview'
 										? []
@@ -574,43 +529,13 @@
 												class="ml-auto size-3.5 shrink-0 transition-transform group-open/work:rotate-90 motion-reduce:transition-none"
 											/>
 										</summary>
-										<Steps {ctx} steps={item.steps} {t} {file_href} opened={expanded} />
+										<Steps {ctx} steps={item.steps} {t} {file_href} opened={expanded} {open_page} />
 									</details>
 									{#each item.steps.filter((step) => !read_only && approval_cards.has(step.id)) as st (st.id)}
 										<!-- a live change the host holds for the person: at the call that asked for it -->
 										<div class="my-2">
 											{#key st.tool?.approval}<StudioApproval {api} step={st} {t} {zone} />{/key}
 										</div>
-									{/each}
-									{#each item.steps as st (st.id)}
-										{#if writable && st.tool?.navigation !== undefined && clientNavigation !== undefined && conversation !== null}
-											{@const path = st.tool.navigation}
-											{@const id = conversation}
-											<div class="group/nav relative my-2">
-												<Button
-													variant="outline"
-													class="w-full justify-start gap-2 pr-10"
-													onclick={() => clientNavigation.open(path, id)}
-												>
-													<Icon name="lucide:arrow-up-right" class="size-4" />
-													<span>{t('Open page')}</span><span
-														class="ml-auto truncate text-xs text-muted-foreground">{path}</span
-													>
-												</Button>
-												<button
-													type="button"
-													class="absolute top-1/2 right-2 grid size-6 -translate-y-1/2 place-items-center rounded-sm text-muted-foreground opacity-0 transition-opacity group-hover/nav:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [@media(hover:none)]:opacity-100"
-													aria-label={t('Copy')}
-													title={t('Copy')}
-													onclick={() => copyNavigation(path)}
-												>
-													<Icon
-														name={copiedNavigation === path ? 'lucide:check' : 'lucide:copy'}
-														class="size-3.5"
-													/>
-												</button>
-											</div>
-										{/if}
 									{/each}
 									{#if deliverables.length > 0}
 										<!-- deliverable documents/downloads stay outside the fold; browser/preview screenshots live inside their step -->
@@ -678,9 +603,8 @@
 									{#if expanded.has(event.id)}<Decisions decision={item.decision} {t} />{/if}
 								</li>
 							{:else}
-								{@const { row, index } = item}
+								{@const { row } = item}
 								{#if row.role === 'user'}
-									{@const label = triageLabel(row, index)}
 									<!-- the bubble holds the message alone; its time and actions sit under it, as a chat reads -->
 									<li
 										{@attach turns.measure(itemKey(at))}
@@ -711,11 +635,21 @@
 												row
 											)}
 										</div>
-										{#if !thread && row.state === 'consumed'}
-											<div
-												class="flex items-center gap-0.5 text-xs text-muted-foreground"
-												data-message-actions
-											>
+										<!-- one line of one height whatever the message's state: sending, read by the throttle, or sent -->
+										<div
+											class="flex h-7 items-center gap-0.5 text-xs text-muted-foreground pointer-coarse:h-11"
+											data-message-actions
+										>
+											{#if row.state === 'pending'}
+												<span data-triage="waiting" data-role={row.id === lastPending ? 'waiting' : undefined}
+													>{t('reading…')}</span
+												>
+												{#if writable && row.id === lastPending}<Button
+														variant="ghost"
+														class="h-6 px-1.5 text-xs"
+														onclick={respond_now}>{t('Respond now')}</Button
+													>{/if}
+											{:else if row.state === 'consumed'}
 												{#if row.at !== undefined}<time
 														class="mr-1"
 														datetime={row.at}
@@ -723,7 +657,7 @@
 													>{/if}
 												{#if superseded(row)}<span class="mr-1 text-muted-foreground">{t('Replaced by an edit')}</span>
 												{:else if row.supersedes !== undefined}<span class="mr-1 text-muted-foreground">{t('Edited')}</span>{/if}
-												{#if (row.text ?? '') !== ''}<Button
+												{#if !thread && (row.text ?? '') !== ''}<Button
 														variant="ghost"
 														size="icon"
 														class="size-6"
@@ -750,22 +684,9 @@
 													disabled={restart.pending || revision_pending}
 													onclick={() => on_restart(row)}
 												><Icon name={restart.pending && restart.from === row.id ? 'lucide:loader-circle' : 'lucide:git-branch'} class="size-3.5 {restart.pending && restart.from === row.id ? 'animate-spin motion-reduce:animate-none' : ''}" /></Button>{/if}
-											</div>
-										{/if}
+											{/if}
+										</div>
 										{#if restart.from === row.id && restart.error !== null}<p role="alert" class="max-w-full text-xs text-destructive">{restart.error}</p>{/if}
-										{#if label !== null}
-											<span
-												class="mt-1 flex items-center justify-between gap-2 text-xs text-muted-foreground"
-												data-triage={row.state === 'pending' ? 'waiting' : 'responding'}
-												data-role={row.id === lastPending ? 'waiting' : undefined}
-											>
-												<span>{label}</span>
-												{#if writable && row.id === lastPending}<Button
-														variant="ghost"
-														onclick={respond_now}>{t('Respond now')}</Button
-													>{/if}
-											</span>
-										{/if}
 									</li>
 								{:else if !writable && row.call}
 									<li class="rounded-md border border-border/70 bg-background p-3" {@attach turns.measure(itemKey(at))}>
@@ -910,7 +831,7 @@
 						{/each}
 						{#if turns.after > 0}<li aria-hidden="true" data-spacer style="height:{turns.after}px"></li>{/if}
 						{#if quiet}
-							<li class="text-xs text-muted-foreground" data-role="thinking" data-thinking>
+							<li class="flex min-h-8 items-center gap-1.5 py-1 text-xs text-muted-foreground pointer-coarse:min-h-11" data-role="thinking" data-thinking>
 								<span class="agent-shimmer">{t('Working…')}</span>
 								<span class="tabular-nums">{thinking}s</span>
 							</li>

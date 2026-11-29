@@ -531,6 +531,7 @@
 		outbox.add({
 			id: local,
 			seq: Number.MAX_SAFE_INTEGER,
+			after: live.at(-1)?.seq ?? 0,
 			role: 'user',
 			text: about + text,
 			state: schedule !== undefined ? 'scheduled' : status === 'running' ? 'queued' : null,
@@ -825,7 +826,7 @@
 
 	// the queue: messages posted while a turn runs wait here until the step ends and the next takes them
 	const queued = $derived(
-		rows.filter((r) => r.role === 'user' && r.state === 'queued' && r.report === undefined)
+		rows.filter((r) => r.role === 'user' && r.state === 'queued' && r.report === undefined && !outbox.direct.has(r.id))
 	);
 	let revising = $state<AgentRow | null>(initial_draft?.revising ?? null);
 	function save_draft(): void {
@@ -1168,7 +1169,7 @@
 	<Inline gap="sm" class="w-full min-w-0" data-agent-head>
 		<!-- the mark says the conversation's state; while a turn runs it is the accretion disc. In the shell's sheet the slot is
 		     the header's leading action on a phone, so the name starts where the top bar's title does -->
-		<span class="grid shrink-0 place-items-center {toSheet === undefined ? '' : 'max-md:size-11'}">
+		<span class="grid size-5 shrink-0 place-items-center {toSheet === undefined ? '' : 'max-md:size-11'}">
 			{#if orb === 'working'}<AccretionDisc
 					size={20}
 					label={t(ORB.working.label)}
@@ -1319,6 +1320,7 @@
 						{admin}
 						{conversation}
 						{rows}
+						direct={outbox.direct}
 						{status}
 						{sent}
 						{thread}

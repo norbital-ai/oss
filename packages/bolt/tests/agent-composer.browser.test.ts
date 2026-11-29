@@ -10,6 +10,7 @@ import Agent from '../src/shell/agent/Agent.svelte';
 import { create_bolt } from '../src/page/bolt.ts';
 import { QBody, type AgentConversation, type AgentRow } from '../src/protocol/schema.ts';
 import { shell_api } from '../src/shell/runtime.ts';
+import { message_outbox } from '../src/shell/agent/outbox.svelte.ts';
 import './support/shell.css';
 
 type Act = { readonly callable: string; readonly input: { readonly [key: string]: unknown } };
@@ -68,12 +69,8 @@ const fake = (host: Host): typeof globalThis.fetch => {
 					seq,
 					role: 'user',
 					text: String(act.input['text']),
-					state:
-						schedule !== undefined
-							? 'scheduled'
-							: host.status === 'running'
-								? 'queued'
-								: 'consumed',
+					// the engine stores every message queued; the turn consumes it
+					state: schedule !== undefined ? 'scheduled' : 'queued',
 					tag: typeof schedule === 'string' ? 'scheduled' : null,
 					...(typeof act.input['question'] === 'string' ? { answer_to: act.input['question'] } : {}),
 					...(typeof schedule === 'string' && schedule !== 'finish' ? { due: schedule } : {})
@@ -210,6 +207,44 @@ it('a message sent during a turn goes straight to the queue, never held back', a
 		await expect.poll(() => list('queue')).toBeNull();
 		await expect.element(page.getByText('steer this')).toBeVisible();
 	});
+});
+
+it('a message sent while nothing runs stays where it was sent, one working line under it, never through the queue', async () => {
+	await withPanel({}, async (host, { target, refresh }) => {
+		const bubble = () => target.querySelector<HTMLElement>('[data-role="user"]');
+		await message().fill('where do trials go?');
+		await userEvent.keyboard('{Enter}');
+		await expect.element(page.getByText('where do trials go?')).toBeVisible();
+		const height = bubble()?.getBoundingClientRect().height;
+		await expect.poll(() => host.rows[0]?.state).toBe('queued');
+		await refresh();
+		await expect.poll(() => bubble()?.textContent).toContain('where do trials go?');
+		expect(list('queue')).toBeNull();
+		expect(target.querySelectorAll('[data-thinking]')).toHaveLength(1);
+		// the turn takes it: the message keeps its place and its height, gaining its time and actions in the same line
+		host.status = 'running';
+		host.rows = host.rows.map((row) => ({ ...row, state: 'consumed', at: new Date().toISOString() }));
+		await refresh();
+		await expect.element(page.getByRole('button', { name: 'Edit message', exact: true })).toBeVisible();
+		expect(list('queue')).toBeNull();
+		expect(target.querySelectorAll('[data-role="user"]')).toHaveLength(1);
+		expect(bubble()?.getBoundingClientRect().height).toBe(height);
+		expect(target.querySelectorAll('[data-thinking]')).toHaveLength(1);
+	});
+});
+
+it('a stored message that arrives before its post answers replaces its optimistic row, never beside it', () => {
+	const outbox = message_outbox();
+	const earlier: AgentRow = { id: 'earlier', seq: 4, role: 'user', text: 'same words', state: 'consumed', tag: null };
+	outbox.add({ id: 'local:1', seq: Number.MAX_SAFE_INTEGER, after: 4, role: 'user', text: 'same words', state: null, tag: null });
+	outbox.arrived([earlier]);
+	expect(outbox.rows).toHaveLength(1);
+	const stored: AgentRow = { id: 'stored-5', seq: 5, role: 'user', text: 'same words', state: 'queued', tag: null };
+	outbox.arrived([earlier, stored]);
+	expect(outbox.rows).toEqual([]);
+	expect(outbox.direct.has('stored-5')).toBe(true);
+	expect(outbox.acknowledge('local:1', 'stored-5', [earlier, stored])).toBe(false);
+	expect(outbox.rows).toEqual([]);
 });
 
 it('cancels an optimistic queue row before its post answers and dequeues the actual stored message', async () => {

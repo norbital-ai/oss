@@ -736,7 +736,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'its envoy': '其使者',
 	'Read only': '只读',
 	'The outcome is unknown; refresh to see it.': '结果未知；请刷新查看。',
-	'The link could not be copied.': '无法复制链接。',
 	'The page {page} could not be loaded:': '页面 {page} 无法加载：',
 	'The page could not be rendered.': '页面无法渲染。',
 	'The request failed.': '请求失败。',

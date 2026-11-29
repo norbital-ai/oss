@@ -1022,7 +1022,7 @@
 		CLIENT_PAGE_ACTION,
 		clientPageAction({
 			api: api.agent,
-			eligible: () => navigationBoot() !== null && document.visibilityState === 'visible',
+			eligible: () => navigationBoot() !== null,
 			navigate,
 			open_external: (href) => fork(open_external(device, href)),
 			closePanel: () => agent.close(),

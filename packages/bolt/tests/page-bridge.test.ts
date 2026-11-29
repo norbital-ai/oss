@@ -189,6 +189,47 @@ describe('the current-tab page bridge', () => {
 			await dispose();
 		}
 	});
+	it('a step that reaches a hidden tab runs when the person looks at it again', async () => {
+		document.body.innerHTML = '<main><div data-board-card="p1">HF22-349-NH</div></main>';
+		let opened = false;
+		document.querySelector('[data-board-card]')?.addEventListener('click', () => (opened = true));
+		let visibility: DocumentVisibilityState = 'hidden';
+		Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+		const claims: string[] = [];
+		const reported = Promise.withResolvers<{ step: string; ok: boolean }>();
+		const bridge = clientPageAction({
+			api: {
+				// the call itself is the claim: a tab that claims does so at once
+				claim_page_action: (step) => {
+					claims.push(step);
+					return Effect.succeed({ kind: 'committed' as const, output: { claimed: true }, records: [] });
+				},
+				page_result: (step, result) =>
+					Effect.sync(() => {
+						reported.resolve({ step, ok: result.ok });
+						return { kind: 'committed' as const, output: null, records: [] };
+					})
+			},
+			eligible: () => true,
+			navigate: () => {},
+			open_external: () => {},
+			closePanel: () => {},
+			t: (key) => key
+		});
+		const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
+		try {
+			bridge.run({ click: 'HF22-349-NH' }, 'c1', 'step-1');
+			expect(claims).toEqual([]);
+			visibility = 'visible';
+			document.dispatchEvent(new Event('visibilitychange'));
+			expect(await reported.promise).toEqual({ step: 'step-1', ok: true });
+			expect(claims).toEqual(['step-1']);
+			expect(opened).toBe(true);
+		} finally {
+			Reflect.deleteProperty(document, 'visibilityState');
+			await dispose();
+		}
+	});
 });
 
 effect_it.effect('a fleet snapshot exposes an awaited refresh bridge and removes it on teardown', () =>
