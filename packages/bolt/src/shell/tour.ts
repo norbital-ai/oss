@@ -246,7 +246,8 @@ export function preflight(
 			const label = locale.toLowerCase().startsWith('zh') ? SHELL_ZH[t.label] ?? t.label : t.label;
 			return namesLink(goal, label) && namesLink(last.caption, label);
 		});
-		if (links.length === 1 && !append(links[0]!.id, links[0]!.label, new Set())) return null;
+		const [link] = links;
+		if (links.length === 1 && link && !append(link.id, link.label, new Set())) return null;
 	}
 	return steps;
 }

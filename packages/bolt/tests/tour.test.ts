@@ -49,8 +49,9 @@ it('finishes a menu reveal on the link named in the goal and the caption', () =>
 	expect(preflight(reply, menu, 'en', goal)?.map((s) => s.id)).toEqual(['more', 'link:organization']);
 	expect(preflight(reply, menu.slice(0, 1), 'en', goal)).toEqual(reply);
 	expect(preflight(reply, menu, 'en', 'Show me More')).toEqual(reply);
-	const both = [{ id: 'more', caption: 'More has Organization and Integrations.' }];
-	expect(preflight(both, menu, 'en', both[0]!.caption)).toEqual(both);
+	const bothLabels = 'More has Organization and Integrations.';
+	const both = [{ id: 'more', caption: bothLabels }];
+	expect(preflight(both, menu, 'en', bothLabels)).toEqual(both);
 });
 
 it('rejects revoked acknowledgements, old revisions, expired sessions and unknown operations', () => {
