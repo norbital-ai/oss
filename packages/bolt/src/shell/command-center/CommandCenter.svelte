@@ -6,7 +6,7 @@
 	Alerts configures workspace alert notifications.
 -->
 <script lang="ts">
-	import { tourAnchor } from '../tour-dom.ts';
+	import { primaryTabAnchor, tourAnchor } from '../tour-dom.ts';
 	import { date_time } from '../i18n.ts';
 	import {
 		Badge,
@@ -317,7 +317,7 @@
 			description={t('Metrics, activity, logs, audit, runs, AI transcripts, people and alerts across the workspace.')}
 		/>
 	{/if}
-	<div class="contents" {@attach tourAnchor('command-center', '[role="tablist"]')} {@attach tourAnchor('metrics', '[role="tab"][id$="-tab-telemetry"][aria-selected="true"]')}>
+	<div class="contents" {@attach primaryTabAnchor('command-center')} {@attach tourAnchor('metrics', '[role="tab"][id$="-tab-telemetry"][aria-selected="true"]')}>
 	<Tabs
 		value={active}
 		level={1}

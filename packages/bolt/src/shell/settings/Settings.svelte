@@ -1,6 +1,6 @@
 <!-- Settings: the organization, its integrations (envoys, API keys, MCP servers) and its secrets. -->
 <script lang="ts">
-	import { tourAnchor } from '../tour-dom.ts';
+	import { primaryTabAnchor, tourAnchor } from '../tour-dom.ts';
 	import { observe, fork } from '@norbital-ai/ui/effect';
 	import { Effect, Option, Queue, Schema, Stream } from 'effect';
 	import { Cluster, Scroll } from '@norbital-ai/ui/layout';
@@ -1000,7 +1000,7 @@
 				{/snippet}
 			</Table>
 		{/snippet}
-		<div class="contents" {@attach tourAnchor('integrations', '[role="tablist"]')} {@attach tourAnchor('shared', '[role="tab"][id$="-tab-connections"]')}>
+		<div class="contents" {@attach primaryTabAnchor('integrations')} {@attach tourAnchor('shared', '[role="tab"][id$="-tab-connections"]')}>
 		<Tabs
 			class="min-h-0 flex-1"
 			value={integrationTab ?? (hasConnections ? 'connections' : 'envoys')}

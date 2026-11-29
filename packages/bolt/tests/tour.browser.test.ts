@@ -6,11 +6,30 @@ import { mount, unmount } from 'svelte';
 import NavigationTour from './support/tour-navigation.svelte';
 import type { TourTarget } from '../src/shell/tour.ts';
 import Tour from '../src/shell/Tour.svelte';
-import { tourAnchor } from '../src/shell/tour-dom.ts';
+import { primaryTabAnchor, resolveLandmark, tourAnchor } from '../src/shell/tour-dom.ts';
 import { shell_api } from '../src/shell/runtime.ts';
 import type { TourMove } from '../src/shell/tour.ts';
 import { ShellError } from '../src/shell/api-types.ts';
 import './support/shell.css';
+
+it('keeps the primary tab targeted when its page mounts nested metrics tabs', () => {
+	const root = document.createElement('div');
+	root.innerHTML = `
+		<div role="tablist" data-tabs-variant="default"><button role="tab" aria-selected="true">Metrics</button></div>
+		<section role="tabpanel"><div role="tablist" data-tabs-variant="underline">
+			<button role="tab" aria-selected="true">Runtime</button>
+		</div></section>`;
+	document.body.append(root);
+	const unregister = primaryTabAnchor('command-center')(root);
+	try {
+		expect(resolveLandmark('command-center')?.textContent).toBe('Metrics');
+		root.querySelector('[aria-selected]')?.setAttribute('aria-selected', 'false');
+		expect(resolveLandmark('command-center')).toBeNull();
+	} finally {
+		unregister?.();
+		root.remove();
+	}
+});
 
 async function setup(mounted: boolean) {
 	await page.viewport(1100, 780);

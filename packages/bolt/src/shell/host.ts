@@ -1297,7 +1297,7 @@ const makeShell = Effect.gen(function* () {
 				if (!budget.ok) return rateLimitedResponse(budget.retryAfter);
 				const agents = yield* Effect.serviceOption(Agents);
 				if (Option.isNone(agents)) return refused('unavailable', 'Norbius is unavailable.', 503);
-				const targets = catalogue.map(({ id, label }) => ({ id, label }));
+				const targets = catalogue.map(({ id, label, parent }) => ({ id, label, parent }));
 				const prompt = JSON.stringify({
 					brief: m.agent.internal?.slice(0, 4000),
 					goal: input.goal,
