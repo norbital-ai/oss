@@ -324,6 +324,12 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 					if (held !== undefined) return held;
 					return ok({ preview });
 				}
+				// a walkthrough plans its own route from where the person is: it outranks a path sent beside it
+				if (tour !== undefined) {
+					const held = hold('page', given, 'control their open tab');
+					if (held !== undefined) return held;
+					return ok({ page: { tour }, requested: true });
+				}
 				if (path !== undefined) {
 					if (!allowed.includes(path))
 						return err(`No page ${path}. Pages: ${allowed.join(', ')}`);
@@ -351,13 +357,12 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 					if (held !== undefined) return held;
 					return ok({ navigation: target, requested: true });
 				}
-				if ([click, scroll, go, type, control, highlight, tour].every((v) => v === undefined))
+				if ([click, scroll, go, type, control, highlight].every((v) => v === undefined))
 					return err('give path, click, type, control, scroll, go, highlight, tour or preview');
 				const held = hold('page', given, 'control their open tab');
 				if (held !== undefined) return held;
 				return ok({
 					page: {
-						...(tour === undefined ? {} : { tour }),
 						...(click === undefined ? {} : { click }),
 						...(scroll === undefined ? {} : { scroll }),
 						...(go === undefined ? {} : { go }),

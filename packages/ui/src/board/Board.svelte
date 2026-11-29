@@ -670,6 +670,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 											class="-my-1.5 -mr-1.5 opacity-0 transition-opacity group-hover/lane:opacity-100 group-focus-within/lane:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100"
 											hint={msg(bolt, 'board.expand', { lane: lane.label })}
 											aria-label={msg(bolt, 'board.expand', { lane: lane.label })}
+											aria-haspopup="dialog"
 											onclick={(e) => {
 												opener = e.currentTarget;
 												expanded = laneKey;

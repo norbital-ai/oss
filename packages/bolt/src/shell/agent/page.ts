@@ -372,8 +372,8 @@ export function clientPageAction({ api, eligible, navigate, open_external, close
 					ack({ ok: false, note: `No visible control “${action.click}”.` });
 					return;
 				}
-				// a board card opens a record and a tab shows a section: neither changes anything, so neither asks
-				if (control.matches('[data-board-card], [role="tab"]')) {
+				// opening a record, a section, a menu or a dialog changes nothing, so it never asks; what changes data inside asks
+				if (control.matches('[data-board-card], [role="tab"], [aria-haspopup], [aria-expanded]')) {
 					control.click();
 					ack({ ok: true, note: `Opened “${pageLabel(control)}”.` });
 					return;
