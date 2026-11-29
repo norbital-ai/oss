@@ -289,7 +289,8 @@ export function clientPageAction({ api, eligible, navigate, open_external, close
 					return;
 				}
 				if (action.tour !== undefined) {
-					// the walkthrough plans from what this person may use and checks each control as they reach it
+					// the walkthrough plans from what this person may use and checks each control as they reach it; it starts
+					// once the panel's close has moved the address
 					if (!tour(action.tour)) {
 						ack({ ok: false, note: 'No walkthrough is offered on this page.' });
 						return;

@@ -1030,7 +1030,9 @@
 			closePanel: () => agent.close(),
 			tour: (goal) => {
 				if (tour === null) return false;
-				tour.begin(goal);
+				const walkthrough = tour;
+				// the closing panel moves the address first; the walkthrough checks its route against the settled one
+				void tick().then(() => walkthrough.begin(goal));
 				return true;
 			},
 			t
