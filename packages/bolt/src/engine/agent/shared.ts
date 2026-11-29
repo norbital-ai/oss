@@ -156,6 +156,8 @@ export const TurnInput = Schema.Struct({ conversation: Schema.String });
 export const AGENT_LIMITS = {
 	/** Checkpoints in a row with no model step between them: compaction that frees nothing stops here. */
 	compactions: 3,
+	/** Steps a turn asks again after the provider went silent or dropped its stream, before it fails. */
+	stalls: 3,
 	/** Compact at 80% of the window, leaving room for the reply and a compaction that itself fits. */
 	compactAt: 0.8,
 	window: 200000,
@@ -247,7 +249,9 @@ export type TurnState = {
 	failing: number;
 	checks: Map<string, CheckProgress>;
 	lastError: string;
-	cutTools: number;
+	/** Steps of this turn the provider stalled on (silent or dropped), asked again. */
+	stalls: number;
+	nudgedCut: boolean;
 	compactions: number;
 	compactFailed: boolean;
 	lastInput: number;

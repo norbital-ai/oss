@@ -77,6 +77,9 @@ class ModelIdle extends FacilityFailure {
 }
 export const isFacilityError = (v: unknown): v is FacilityFailure | Unavailable =>
 	v instanceof FacilityFailure || v instanceof Unavailable;
+/** A provider that went silent or dropped its stream (no HTTP status): asking again may answer. */
+export const stalled = (e: FacilityFailure | Unavailable): boolean =>
+	e instanceof FacilityFailure && (e.kind === 'timeout' || (e.kind === 'upstream' && e.status === undefined));
 /** A provider's refusal of the prompt's size triggers compaction. */
 export const overflow = (e: FacilityFailure | Unavailable): boolean =>
 	e instanceof FacilityFailure &&

@@ -10,7 +10,7 @@ import type { makeParking } from '../parking.ts';
 import { type Logs, Mcp, RunUnits } from '../ports.ts';
 import { leaseUntil } from '../queue.ts';
 import { Chain } from '../write/sql.ts';
-import { isFacilityError, modelCall, overflow } from './ai.ts';
+import { isFacilityError, modelCall, overflow, stalled } from './ai.ts';
 import {
 	envoyName,
 	pageNote,
@@ -206,7 +206,8 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 			failing: 0,
 			checks: new Map(),
 			lastError: '',
-			cutTools: 0,
+			stalls: 0,
+			nudgedCut: false,
 			compactions: 0,
 			compactFailed: false,
 			lastInput: 0,
@@ -565,9 +566,13 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 					(yield* io.compact(conv, rows, current.inputs, 'automatic', prefix, true))
 				)
 					return false;
-				if (/still writing a tool call/.test(r.message) && !current.cutTools++) {
-					// once per turn: ask for smaller calls
-					yield* io.appendNote(NUDGE.cutTool);
+				// a congested provider went silent or dropped the stream: ask again a few times before the turn fails, the
+				// first silent tool call with a request for smaller calls
+				if (stalled(r) && current.stalls++ < AGENT_LIMITS.stalls) {
+					if (/still writing a tool call/.test(r.message) && !current.nudgedCut) {
+						current.nudgedCut = true;
+						yield* io.appendNote(NUDGE.cutTool);
+					}
 					return false;
 				}
 				// a provider's context refusal is not a service outage: name the one action that fixes it
