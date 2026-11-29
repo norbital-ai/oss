@@ -20,17 +20,17 @@ it('validates the entire outline, including later references and closed-menu pre
 		preflight([...proposed, { id: 'missing', caption: 'A missing control' }], choices)
 	).toBeNull();
 	expect(preflight(proposed, choices.slice(1))).toBeNull();
-	expect(preflight(proposed, [...choices, choices[1]!])).toBeNull();
+	expect(preflight(proposed, choices.concat(choices.slice(1)))).toBeNull();
 	expect(preflight([{ ...proposed[0], operation: 'click' }], choices)).toBeNull();
 	expect(preflight([{ ...proposed[0], selector: '#new-envoy' }], choices)).toBeNull();
-	const steps = preflight(proposed, choices)!;
+	const steps = preflight(proposed, choices) ?? [];
 	expect(steps.map((s) => s.id)).toEqual(['more', 'envoys']);
 	expect(initialChecks(steps, choices, '/')).toEqual([{ id: 'more', sidebar: true }]);
 });
 
 it('rejects revoked acknowledgements, old revisions, expired sessions and unknown operations', () => {
 	const tours = new TourSessions();
-	tours.start('session', 'member', 'tab', preflight(proposed, choices)!, 10, '/');
+	tours.start('session', 'member', 'tab', preflight(proposed, choices) ?? [], 10, '/');
 	const m = { session: 'session', tab: 'tab', path: '/', revision: 0, direction: 'next' } as const;
 	expect(tours.move('member', m, choices, 11)?.target?.id).toBe('more');
 	expect(tours.move('member', { ...m, revision: 1, direction: 'ack' }, [], 12)).toBeNull();

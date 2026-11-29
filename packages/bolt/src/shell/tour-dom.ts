@@ -31,7 +31,7 @@ export function resolveLandmark(id: string): HTMLElement | null {
 				el.getBoundingClientRect().width > 0 &&
 				el.getBoundingClientRect().height > 0
 		);
-	return matches.length === 1 ? matches[0]! : null;
+	return matches.length === 1 ? (matches[0] ?? null) : null;
 }
 export function uncovered(el: HTMLElement) {
 	const r = el.getBoundingClientRect(),
