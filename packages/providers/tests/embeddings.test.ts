@@ -9,6 +9,7 @@ import { TestClock } from 'effect/testing';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { ProviderUnavailable } from '../src/errors.ts';
 import { ai_modality_refusals, open_ai_embeddings } from '../src/openrouter/embeddings.ts';
+import { ai_models, models } from '../src/openrouter/models.ts';
 import { open_router_chat } from '../src/openrouter/chat.ts';
 
 type Seen = { url: string; body: unknown; authorization: string | undefined };
@@ -300,3 +301,77 @@ describe('ai_modality_refusals', () => {
 		})
 	);
 });
+
+it.effect(
+	"reads OpenRouter's cancelling providers from its page and counts an agent model stoppable only when one serves it",
+	() =>
+		Effect.gen(function* () {
+			const agent = (id: string) => ({
+				id,
+				context_length: 1000,
+				architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] },
+				supported_parameters: ['tools', 'tool_choice']
+			});
+			const endpoints = (...tags: string[]) => json({ data: { endpoints: tags.map((tag) => ({ tag })) } });
+			// the page's own shape: names in an accordion, several to a bullet, some OpenRouter no longer lists
+			const page = [
+				'> [accordion] Provider Support',
+				'>',
+				'> **Supported**',
+				'>',
+				'> * OpenAI, Azure, Anthropic',
+				'> * Lepton, DeepInfra, AionLabs',
+				'>',
+				'> **Not Currently Supported**',
+				'>',
+				'> * Google, Mistral'
+			].join('\n');
+			const reading = (pageAnswer: () => Response) =>
+				fake((s) => {
+					const url = new URL(s.url);
+					if (url.pathname === '/docs/api_reference/streaming.md') return pageAnswer();
+					if (url.pathname === '/api/v1/providers')
+						return json({
+							data: [
+								{ name: 'OpenAI', slug: 'openai' },
+								{ name: 'DeepInfra', slug: 'deepinfra' },
+								{ name: 'AionLabs', slug: 'aion-labs' },
+								{ name: 'Google Vertex', slug: 'google-vertex' },
+								{ name: 'Mistral', slug: 'mistral' }
+							]
+						});
+					if (url.pathname === '/api/v1/models')
+						return json({
+							data: [agent('v/cancels'), agent('v/finishes'), agent('v/unread'), { id: 'v/plain' }]
+						});
+					if (url.pathname === '/api/v1/embeddings/models') return json({ data: [] });
+					if (url.pathname === '/api/v1/models/v/cancels/endpoints')
+						return endpoints('google-vertex', 'deepinfra/fp8');
+					if (url.pathname === '/api/v1/models/v/finishes/endpoints')
+						return endpoints('google-vertex', 'mistral');
+					return json({ error: 'down' }, 503);
+				});
+			const endpoint = { base_url: 'https://openrouter.ai/api/v1' };
+			const http = reading(() => new Response(page, { headers: { 'content-type': 'text/markdown' } }));
+			const catalogue = yield* models(endpoint).pipe(http.provide);
+			expect(catalogue.cancellable).toEqual(['openai', 'deepinfra', 'aion-labs']);
+			expect([...catalogue.stoppable]).toEqual(['v/cancels']);
+			expect(catalogue.unread).toBe(false);
+			expect(ai_models(catalogue).sys_2.map((model) => model.id)).toEqual(['v/cancels']);
+			// only agent-capable models are looked up
+			expect(http.seen.some((s) => s.url.includes('/v/plain/'))).toBe(false);
+			// an unreadable page cancels nothing: no model is stoppable and the listing is retried as unread
+			const down = yield* models(endpoint).pipe(reading(() => new Response('gone', { status: 404 })).provide);
+			expect(down.cancellable).toEqual([]);
+			expect(down.stoppable.size).toBe(0);
+			expect(down.unread).toBe(true);
+			// off OpenRouter there is no provider to choose: every agent-capable model stays, nothing more is read
+			const other = fake((s) =>
+				json({ data: s.url.endsWith('/embeddings/models') ? [] : [agent('v/local')] })
+			);
+			expect([...(yield* models({ base_url: 'https://ai.example/v1' }).pipe(other.provide)).stoppable]).toEqual([
+				'v/local'
+			]);
+			expect(other.seen).toHaveLength(2);
+		})
+);

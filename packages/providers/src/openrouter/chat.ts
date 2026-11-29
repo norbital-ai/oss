@@ -12,7 +12,7 @@ type DeepSeekRouting = {
 	};
 };
 
-const is_open_router = (endpoint: string): boolean => {
+export const is_open_router = (endpoint: string): boolean => {
 	try {
 		const host = new URL(endpoint).hostname.toLowerCase();
 		return host === 'openrouter.ai' || host.endsWith('.openrouter.ai');

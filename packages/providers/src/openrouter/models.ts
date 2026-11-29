@@ -1,6 +1,8 @@
 import { Effect, Option, Schema } from 'effect';
+import { HttpClient, HttpClientResponse } from 'effect/http';
 import type { AiModel } from '@norbital-ai/host-api';
 import { jsonApi } from '../transport.ts';
+import { is_open_router } from './chat.ts';
 import type { Endpoint } from './embeddings.ts';
 
 export const Model = Schema.Struct({
@@ -28,10 +30,70 @@ export type ModelCatalogue = {
 	readonly chat: readonly Model[];
 	readonly embeddings: readonly Model[];
 	readonly unread: boolean;
+	/** The routing slugs of the providers that stop, and stop billing, when a stream is cancelled; empty off OpenRouter. */
+	readonly cancellable: readonly string[];
+	/** The agent-capable chat models a `cancellable` provider serves; every agent-capable one off OpenRouter. */
+	readonly stoppable: ReadonlySet<string>;
 };
 const Listing = Schema.Struct({ data: Schema.Array(Model) });
+const Endpoints = Schema.Struct({
+	data: Schema.Struct({
+		endpoints: Schema.Array(Schema.Struct({ tag: Schema.optionalKey(Schema.String) }))
+	})
+});
+const Providers = Schema.Struct({
+	data: Schema.Array(Schema.Struct({ name: Schema.String, slug: Schema.String }))
+});
+/** OpenRouter publishes which providers cancel nowhere but this page: no routing filter or listing carries it. */
+const CANCELLATION_PAGE = 'https://openrouter.ai/docs/api_reference/streaming.md';
 
-/** Both provider lists are read once; an unavailable listing remains explicit for the modality check. */
+/**
+ * The page's "Supported" names, as the routing slugs of the providers OpenRouter lists, matched by name or slug on
+ * letters and digits. A name OpenRouter no longer lists is dropped; a page without the heading yields none.
+ */
+export const cancellable_providers = (
+	page: string,
+	providers: readonly { readonly name: string; readonly slug: string }[]
+): readonly string[] => {
+	const start = page.indexOf('**Supported**'),
+		end = page.indexOf('**Not Currently Supported**', start);
+	if (start < 0 || end < 0) return [];
+	const key = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
+	const names = new Set(
+		page
+			.slice(start, end)
+			.split('\n')
+			.flatMap((line) => /^[>\s]*\*\s+(.+)$/.exec(line)?.[1]?.split(',').map(key) ?? [])
+			.filter((name) => name !== '')
+	);
+	return providers
+		.filter((provider) => names.has(key(provider.name)) || names.has(key(provider.slug)))
+		.map((provider) => provider.slug);
+};
+
+const usable = (model: Model) => {
+	const input = model.architecture?.input_modalities ?? [];
+	return (
+		!/:(free|batch)$/.test(model.id) &&
+		input.includes('text') &&
+		input.includes('image') &&
+		(model.architecture?.output_modalities ?? []).includes('text')
+	);
+};
+const takes = (model: Model, ...parameters: readonly string[]) =>
+	parameters.every((p) => (model.supported_parameters ?? []).includes(p));
+const agentic = (model: Model) =>
+	usable(model) &&
+	takes(model, 'tools', 'tool_choice') &&
+	model.context_length !== undefined &&
+	Number.isSafeInteger(model.context_length) &&
+	model.context_length > 0;
+
+/**
+ * Both provider lists are read once; an unavailable listing remains explicit for the modality check. On OpenRouter the
+ * providers that cancel are read from its page, and each agent-capable model's endpoints against them: a model whose
+ * endpoints do not answer is not stoppable, and an unreadable page leaves none stoppable and the listing unread.
+ */
 export const models = Effect.fn('OpenRouter.models')(function* (endpoint: Endpoint) {
 	const call = jsonApi(
 		endpoint.base_url,
@@ -43,14 +105,55 @@ export const models = Effect.fn('OpenRouter.models')(function* (endpoint: Endpoi
 		),
 		{ concurrency: 'unbounded' }
 	);
+	const listed = chat !== undefined && Option.isSome(chat) ? chat.value.data : [];
+	const openRouter = is_open_router(endpoint.base_url);
+	const [providers, page] = openRouter
+		? yield* Effect.all(
+				[
+					call(Providers, 'GET', '/providers').pipe(Effect.timeout('10 seconds'), Effect.option),
+					HttpClient.get(CANCELLATION_PAGE).pipe(
+						Effect.flatMap(HttpClientResponse.filterStatusOk),
+						Effect.flatMap((response) => response.text),
+						Effect.timeout('10 seconds'),
+						Effect.option
+					)
+				] as const,
+				{ concurrency: 'unbounded' }
+			)
+		: [Option.none(), Option.none()];
+	const cancellable =
+		Option.isSome(providers) && Option.isSome(page)
+			? cancellable_providers(page.value, providers.value.data)
+			: [];
+	const serves = new Set(cancellable);
+	const stoppable = openRouter
+		? yield* Effect.forEach(
+				serves.size === 0 ? [] : listed.filter(agentic),
+				(model) =>
+					call(Endpoints, 'GET', `/models/${model.id}/endpoints`).pipe(
+						Effect.timeout('10 seconds'),
+						Effect.option,
+						Effect.map((read) =>
+							Option.isSome(read) &&
+							read.value.data.endpoints.some((e) => serves.has(e.tag?.split('/')[0] ?? ''))
+								? [model.id]
+								: []
+						)
+					),
+				{ concurrency: 16 }
+			)
+		: [listed.filter(agentic).map((model) => model.id)];
 	return {
-		chat: chat !== undefined && Option.isSome(chat) ? chat.value.data : [],
+		chat: listed,
 		embeddings: embeddings !== undefined && Option.isSome(embeddings) ? embeddings.value.data : [],
 		unread:
 			chat === undefined ||
 			embeddings === undefined ||
 			Option.isNone(chat) ||
-			Option.isNone(embeddings)
+			Option.isNone(embeddings) ||
+			(openRouter && serves.size === 0),
+		cancellable,
+		stoppable: new Set(stoppable.flat())
 	} satisfies ModelCatalogue;
 });
 
@@ -83,32 +186,16 @@ const listed = (model: Model): AiModel => {
 	};
 };
 /**
- * What a listing can run, by system: `sys_2` (the agent) takes text and images, answers text, calls tools and has a known
- * window; `sys_1` (structured decisions) takes text and images and answers to a JSON schema. A model whose listing
- * reports none of that is not offered; nor are `:free` variants (their prompts may be logged) or `:batch` ones (no stream).
+ * What a listing can run, by system: `sys_2` (the agent) takes text and images, answers text, calls tools, has a known
+ * window and is served by a provider that stops when its reply is stopped; `sys_1` (structured decisions) takes text and
+ * images and answers to a JSON schema. A model whose listing reports none of that is not offered; nor are `:free`
+ * variants (their prompts may be logged) or `:batch` ones (no stream).
  */
-export const ai_models = (catalogue: ModelCatalogue) => {
-	const usable = catalogue.chat.filter((model) => {
-		const input = model.architecture?.input_modalities ?? [];
-		return (
-			!/:(free|batch)$/.test(model.id) &&
-			input.includes('text') &&
-			input.includes('image') &&
-			(model.architecture?.output_modalities ?? []).includes('text')
-		);
-	});
-	const takes = (model: Model, ...parameters: readonly string[]) =>
-		parameters.every((p) => (model.supported_parameters ?? []).includes(p));
-	return {
-		sys_1: usable.filter((model) => takes(model, 'structured_outputs')).map(listed),
-		sys_2: usable
-			.filter(
-				(model) =>
-					takes(model, 'tools', 'tool_choice') &&
-					model.context_length !== undefined &&
-					Number.isSafeInteger(model.context_length) &&
-					model.context_length > 0
-			)
-			.map(listed)
-	};
-};
+export const ai_models = (catalogue: ModelCatalogue) => ({
+	sys_1: catalogue.chat
+		.filter((model) => usable(model) && takes(model, 'structured_outputs'))
+		.map(listed),
+	sys_2: catalogue.chat
+		.filter((model) => agentic(model) && catalogue.stoppable.has(model.id))
+		.map(listed)
+});

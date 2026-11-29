@@ -256,6 +256,48 @@ describe('open_ai_chat', () => {
 			})
 	);
 	it.effect(
+		'a caller who stops before the headers pays the prompt at its listed price; a header deadline pays nothing',
+		() =>
+			Effect.gen(function* () {
+				const run = yield* FiberSet.makeRuntimePromise();
+				const metered: { cost: number; id: string }[] = [];
+				const silent = () => {
+					const started = Deferred.makeUnsafe<void>();
+					const f: typeof fetch = (_input, options) =>
+						run(Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)), {
+							...(options?.signal == null ? {} : { signal: options.signal })
+						});
+					const infer = open_ai_chat(
+						{
+							endpoint: 'https://llm.test/v1',
+							models: { default: 'frontier-x' },
+							price: () => ({ input: 10, output: 30 }),
+							meter: (cost, id) => {
+								metered.push({ cost, id });
+							}
+						},
+						{ fetch: f }
+					);
+					return { started, infer };
+				};
+				const stopped = silent();
+				const fiber = yield* collect(stopped.infer).pipe(Effect.forkChild);
+				yield* Deferred.await(stopped.started);
+				yield* Fiber.interrupt(fiber);
+				expect(metered).toHaveLength(1);
+				expect(metered[0]?.id).toMatch(/^chat_/);
+				// the prompt alone: a few dozen estimated tokens at 10 per million, no output
+				expect(metered[0]?.cost).toBeGreaterThan(0);
+				expect(metered[0]?.cost).toBeLessThan(0.001);
+				const stalled = silent();
+				const pending = yield* collect(stalled.infer).pipe(Effect.flip, Effect.forkChild);
+				yield* Deferred.await(stalled.started);
+				yield* TestClock.adjust(60_000);
+				expect(yield* Fiber.join(pending)).toMatchObject({ kind: 'upstream' });
+				expect(metered).toHaveLength(1);
+			})
+	);
+	it.effect(
 		'reconciles exact OpenRouter generation cost on stream abort and falls back cleanly on error or timeout',
 		() =>
 			Effect.gen(function* () {
@@ -1178,7 +1220,7 @@ describe('what a provider lists and charges', () => {
 			expect('cost' in (yield* collect(open_ai_chat(config, { fetch: usage().f }))).response.usage).toBe(false);
 		})
 	);
-	it('lists what each system can run, priced per million tokens, never a free or batch variant', () => {
+	it('lists what each system can run, priced per million tokens, never a free, batch or unstoppable variant', () => {
 		const model = (id: string, parameters: string[], input = ['text', 'image']) => ({
 			id,
 			name: `Acme: ${id}`,
@@ -1193,14 +1235,18 @@ describe('what a provider lists and charges', () => {
 				model('a/decider', ['structured_outputs']),
 				model('a/agent:free', ['tools', 'tool_choice']),
 				model('a/agent:batch', ['tools', 'tool_choice']),
-				model('a/text', ['tools', 'tool_choice'], ['text'])
+				model('a/text', ['tools', 'tool_choice'], ['text']),
+				model('a/unstoppable', ['tools', 'tool_choice', 'structured_outputs'])
 			],
 			embeddings: [],
-			unread: false
+			unread: false,
+			cancellable: ['deepinfra'],
+			stoppable: new Set(['a/agent', 'a/agent:free', 'a/text'])
 		});
 		expect(listed.sys_2).toEqual([
 			{ id: 'a/agent', label: 'a/agent', provider: 'Acme', context: 1000, price: { input: 2, output: 10 } }
 		]);
-		expect(listed.sys_1.map((m) => m.id)).toEqual(['a/agent', 'a/decider']);
+		// a decision is not a stream anyone stops: System 1 keeps a model no cancellable provider serves
+		expect(listed.sys_1.map((m) => m.id)).toEqual(['a/agent', 'a/decider', 'a/unstoppable']);
 	});
 });

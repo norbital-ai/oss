@@ -175,7 +175,13 @@ export const host: (
 		sys2 = config.providers.AI_SYS_2,
 		embed = config.providers.AI_EMBED;
 	// the sys_2 endpoint's listing: what members may pick, what each model costs and takes
-	let listing: ModelCatalogue = { chat: [], embeddings: [], unread: true };
+	let listing: ModelCatalogue = {
+		chat: [],
+		embeddings: [],
+		unread: true,
+		cancellable: [],
+		stoppable: new Set()
+	};
 	if (sys2 !== undefined) {
 		listing = yield* models({ base_url: endpoint(sys2).endpoint, api_key: sys2.credential });
 		const priced = new Set(
