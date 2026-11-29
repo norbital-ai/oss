@@ -38,6 +38,21 @@ it('describes shell menu links from the actual control, even when the model inve
 	expect(preflight(reply, menu, 'zh-CN')?.at(-1)?.caption).toBe('此链接打开「组织」。');
 });
 
+it('finishes a menu reveal on the link named in the goal and the caption', () => {
+	const menu = [
+		{ id: 'more', label: 'More' },
+		{ id: 'link:organization', label: 'Organization', menu: 'more', parent: 'more' },
+		{ id: 'link:integrations', label: 'Integrations', menu: 'more', parent: 'more' }
+	] satisfies TourTarget[];
+	const reply = [{ id: 'more', caption: 'Open More to reveal the Organization link.' }];
+	const goal = 'Show me the Organization link in More and leave it open.';
+	expect(preflight(reply, menu, 'en', goal)?.map((s) => s.id)).toEqual(['more', 'link:organization']);
+	expect(preflight(reply, menu.slice(0, 1), 'en', goal)).toEqual(reply);
+	expect(preflight(reply, menu, 'en', 'Show me More')).toEqual(reply);
+	const both = [{ id: 'more', caption: 'More has Organization and Integrations.' }];
+	expect(preflight(both, menu, 'en', both[0]!.caption)).toEqual(both);
+});
+
 it('rejects revoked acknowledgements, old revisions, expired sessions and unknown operations', () => {
 	const tours = new TourSessions();
 	tours.start('session', 'member', 'tab', preflight(proposed, choices) ?? [], 10, '/');

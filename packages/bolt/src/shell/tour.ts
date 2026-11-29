@@ -196,7 +196,8 @@ export const TourPosition = Schema.Struct({
 export function preflight(
 	proposal: unknown,
 	catalogue: readonly TourTarget[],
-	locale = 'en'
+	locale = 'en',
+	goal = ''
 ): TourStep[] | null {
 	if (!Array.isArray(proposal) || !proposal.length || proposal.length > 12) return null;
 	const steps: TourStep[] = [];
@@ -233,6 +234,19 @@ export function preflight(
 			!append(p.id, p.caption.trim(), new Set())
 		)
 			return null;
+	}
+	// A plan that promises a particular link can end one step early on its opener.
+	// Only reveal a uniquely named child already available to this member.
+	const last = steps.at(-1);
+	if (last && (last.id === 'more' || last.id === 'account') && goal) {
+		const namesLink = (text: string, label: string) =>
+			text.toLowerCase().includes(label.toLowerCase());
+		const links = catalogue.filter((t) => {
+			if (t.menu !== last.id || t.parent !== last.id) return false;
+			const label = locale.toLowerCase().startsWith('zh') ? SHELL_ZH[t.label] ?? t.label : t.label;
+			return namesLink(goal, label) && namesLink(last.caption, label);
+		});
+		if (links.length === 1 && !append(links[0]!.id, links[0]!.label, new Set())) return null;
 	}
 	return steps;
 }
