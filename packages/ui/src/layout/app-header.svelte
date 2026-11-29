@@ -30,6 +30,7 @@
 		actions?: Snippet | undefined;
 		/** The phone's top bar: one line, the banner behind it, the description behind an info button, the actions in a popover. */
 		compact?: boolean;
+		/** Opens or closes the compact page scope during a walkthrough. Clear it to return control to the user. */
 		scope_reveal?: { open: boolean } | null;
 		/** The accessible name of the compact actions button. */
 		actions_label?: string;

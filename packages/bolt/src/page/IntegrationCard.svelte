@@ -61,8 +61,9 @@
 		on_state_change,
 		readonly = false
 	}: {
-		/** The integration definition's driver: its brand name and icon are the card's defaults. */
+		/** Stable walkthrough target for this connection when its setup is available. */
 		tourId?: string;
+		/** The integration driver supplies the card’s default brand name and icon. */
 		driver: string;
 		/** Card title; defaults to the primary provider or driver brand name. */
 		name?: string | undefined;
