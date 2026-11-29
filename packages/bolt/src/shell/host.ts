@@ -128,7 +128,7 @@ import {
 	VISITOR_APP,
 	type ShellBoot
 } from './nav.ts';
-import { TourMove, TourSessions, alternativeDestination, initialChecks, preflight, tourTargets } from './tour.ts';
+import { TourMove, TourSessions, initialChecks, verifiedOutline, tourTargets } from './tour.ts';
 import { readLog, runLog } from '../engine/guest/telemetry.ts';
 import { WorkspaceAlerts, WorkspaceAlertsService } from '../engine/alerts.ts';
 import { Audit } from '../engine/audit.ts';
@@ -1313,23 +1313,17 @@ const makeShell = Effect.gen(function* () {
 					proposal = null;
 				}
 				const fresh = (yield* guideSurface(auth.actor.id)).catalogue;
-				const alternative = Array.isArray(proposal) && proposal.length === 0
-					? alternativeDestination(fresh, input.page)
-					: undefined;
-				const steps = preflight(
-					alternative ? [{ id: alternative.id, caption: alternative.label }] : proposal,
-					fresh, input.locale, input.goal
-				);
-				if (!steps) {
+				const outline = verifiedOutline(proposal, fresh, input.locale, input.goal, input.page);
+				if (!outline) {
 					yield* Effect.logInfo('tour.preflight.refused');
 					return refused('invalid', 'No verified route to that goal is available.', 422);
 				}
 				const session = yield* newId;
 				if (
-					!tours.start(session, owner, input.tab, steps, yield* Clock.currentTimeMillis, input.page)
+					!tours.start(session, owner, input.tab, outline.steps, yield* Clock.currentTimeMillis, input.page)
 				)
 					return refused('unavailable', 'Too many active tours.', 503);
-				return json({ value: { session, steps, ...(alternative ? { alternative: alternative.label } : {}), checks: initialChecks(steps, fresh, input.page) } });
+				return json({ value: { session, ...outline, checks: initialChecks(outline.steps, fresh, input.page) } });
 			}
 			case 'GET /inbox':
 				return s.inbox

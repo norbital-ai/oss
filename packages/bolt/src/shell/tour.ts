@@ -158,6 +158,17 @@ export function alternativeDestination(catalogue: readonly TourTarget[], page: s
 	return pages.find((t) => t.path !== page) ?? pages[0] ?? catalogue.find((t) => t.id === 'my-connections');
 }
 
+/** Some product names are unambiguous even when the viewer's catalogue omits the corresponding control. */
+function unavailableShellGoal(goal: string, catalogue: readonly TourTarget[]): boolean {
+	const requests: readonly [RegExp, string][] = [
+		[/\bworkspace metrics\b|工作区指标/i, 'metrics'],
+		[/\bcommand cent(?:er|re)\b|指挥中心/i, 'command-center'],
+		[/\b(?:new envoy|create an? envoy)\b|新建使者|创建使者/i, 'envoys'],
+		[/\bworkspace studio\b|工作区工作室/i, 'studio']
+	];
+	return requests.some(([name, id]) => name.test(goal) && !catalogue.some((target) => target.id === id));
+}
+
 export const TourPlan = Schema.Struct({
 	alternative: Schema.optionalKey(Schema.String),
 	session: Schema.String,
@@ -257,6 +268,20 @@ export function preflight(
 		if (links.length === 1 && link && !append(link.id, link.label, new Set())) return null;
 	}
 	return steps;
+}
+
+/** Admit the whole reply before deciding whether a reachable destination needs separate consent. */
+export function verifiedOutline(proposal: unknown, catalogue: readonly TourTarget[], locale: string, goal: string, page: string) {
+	const empty = Array.isArray(proposal) && proposal.length === 0;
+	if (!empty) {
+		const steps = preflight(proposal, catalogue, locale, goal);
+		if (!steps) return null;
+		if (!unavailableShellGoal(goal, catalogue)) return { steps };
+	}
+	const alternative = alternativeDestination(catalogue, page);
+	if (!alternative) return null;
+	const steps = preflight([{ id: alternative.id, caption: alternative.label }], catalogue, locale);
+	return steps ? { steps, alternative: alternative.label } : null;
 }
 
 /** Scoped to one active workspace release. Each async reveal must acknowledge under fresh grants. */

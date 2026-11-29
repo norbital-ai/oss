@@ -2,6 +2,7 @@ import { expect, it } from '@effect/vitest';
 import { Schema } from 'effect';
 import {
 	alternativeDestination,
+	verifiedOutline,
 	initialChecks,
 	preflight,
 	TourMove,
@@ -139,4 +140,16 @@ it('suggests only an available page, without requiring a selected record or a wr
 	];
 	expect(alternativeDestination(targets, '/app/hr/work')?.label).toBe('People');
 	expect(alternativeDestination(targets.slice(0, 1), '/')).toBeUndefined();
+});
+
+it('recognizes an explicitly requested unavailable shell control even when the model suggests an eligible dashboard', () => {
+	const dashboard = { id: 'page:/app/hr_controller/dashboard', label: 'HR dashboard', path: '/app/hr_controller/dashboard' };
+	const suggested = [{ id: dashboard.id, caption: 'Here are your workforce metrics.' }];
+	const ask = (goal: string, proposal: unknown = suggested) => verifiedOutline(proposal, [dashboard], 'en', goal, '/');
+	const denied = 'Show me the administrator workspace metrics in Command center.';
+	expect(ask(denied)).toEqual({ alternative: dashboard.label, steps: [{ id: dashboard.id, caption: dashboard.label }] });
+	expect(ask('查看工作区指标')?.alternative).toBe(dashboard.label);
+	expect(ask('Show attendance metrics on the HR dashboard')).toEqual({ steps: suggested });
+	expect(ask(denied, [...suggested, { id: 'missing', caption: 'Invalid target' }])).toBeNull();
+	expect(ask(denied, [])?.alternative).toBe(dashboard.label);
 });
