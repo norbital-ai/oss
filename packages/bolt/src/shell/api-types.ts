@@ -166,11 +166,13 @@ export const KeyRow = Schema.Struct({
 	last_used_at: NullableString
 });
 export type KeyRow = typeof KeyRow.Type;
+import { PageLandmarks } from '../decl/runtime/app.ts';
 const NavPageAnswer = Schema.Struct({
 	name: Schema.String,
 	title: Schema.String,
 	icon: Optional,
 	section: Optional,
+	landmarks: Schema.optionalKey(PageLandmarks),
 	portal: True,
 	href: Schema.String
 });
@@ -489,7 +491,15 @@ export const InboxReadAnswer = Schema.Struct({
 });
 
 /** The shell routes over one `fetch`, as Effects. */
+import { TourPlan, TourMove, TourPosition } from './tour.ts';
 export type ShellApi = {
+	tourPlan(input: {
+		goal: string;
+		page: string;
+		locale: string;
+		tab: string;
+	}): Call<typeof TourPlan.Type>;
+	tourMove(input: typeof TourMove.Type): Call<typeof TourPosition.Type>;
 	/** The page's boot (`app` for a visitor page, `kiosk` for a kiosk); its `contract` is what later acts name. */
 	boot(app?: string, kiosk?: string): Call<ShellBoot>;
 	/** Lightweight release/notice check (`GET /__bolt/shell/meta`) without re-sending static schema catalogs. */

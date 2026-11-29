@@ -238,6 +238,17 @@ export function workspace<const S extends WorkspaceBase>(
 	return spec;
 }
 
+/** Semantic page controls. The owning component still decides whether each control is mounted and enabled. */
+export const PageLandmarks = Schema.Record(
+	Schema.String,
+	Schema.Struct({
+		label: Schema.String,
+		model: Schema.String,
+		access: Schema.Literals(['read', 'create', 'update', 'upsert']),
+		scope: Schema.optionalKey(Schema.Literal(true)),
+		toolbar: Schema.optionalKey(Schema.String)
+	})
+);
 const appContent = {
 	title: Schema.String,
 	description: Schema.String,
@@ -257,6 +268,7 @@ const appContent = {
 			title: Schema.String,
 			icon: Schema.optionalKey(Schema.String),
 			section: Schema.optionalKey(Schema.String),
+			landmarks: Schema.optionalKey(PageLandmarks),
 			portal: Schema.optionalKey(Schema.Literal(true))
 		})
 	)

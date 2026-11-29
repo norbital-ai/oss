@@ -128,6 +128,7 @@ import {
 	VISITOR_APP,
 	type ShellBoot
 } from './nav.ts';
+import { TourMove, TourSessions, initialChecks, preflight, tourTargets } from './tour.ts';
 import { readLog, runLog } from '../engine/guest/telemetry.ts';
 import { WorkspaceAlerts, WorkspaceAlertsService } from '../engine/alerts.ts';
 import { Audit } from '../engine/audit.ts';
@@ -389,6 +390,7 @@ const bootFor = (
 			contract: client_contract(manifest)
 		};
 	});
+
 const makeShell = Effect.gen(function* () {
 	const c = yield* ShellConfig,
 		h = yield* HostIdentity,
@@ -454,6 +456,7 @@ const makeShell = Effect.gen(function* () {
 	const credentialNames: ReadonlySet<string> = new Set(Object.values(names));
 	const crypto = yield* Crypto.Crypto;
 	const newId = uuid(crypto);
+	const tours = new TourSessions();
 	const cookie = (name: string, value: string, maxAge: number | null) =>
 		`${name}=${encodeURIComponent(value)}; Path=${base_path(c.public_url) || '/'}; HttpOnly; ${cookie_site(secure)}${maxAge === null ? '' : `; Max-Age=${maxAge}`}`;
 	const publicApp = (name: string | null): string | null =>
@@ -1193,6 +1196,31 @@ const makeShell = Effect.gen(function* () {
 				)
 			);
 	});
+	// A tour may span a membership change on another host. Re-read the actor before
+	// planning, after inference, on each advance and before acknowledging its render.
+	const guideSurface = Effect.fn('shell.guideSurface')(function* (member: string) {
+		const current = yield* new Authorities(m, release).member(h.db, h.publication, member);
+		if (!current || c.ai === false || c.live !== undefined) return { current, catalogue: [] };
+		const workspace = shellWorkspace();
+		const available = yield* memberNav(current);
+		const catalogue = tourTargets(
+			{
+				workspace,
+				actor: current.actor,
+				admin: current.admin,
+				preview: null,
+				visitor: null,
+				nav: available,
+				personal_connections: personalConnectionsFor(m, current, false),
+				surfaces: surfaces(m, current.actor, current.admin, c.studio !== undefined, false),
+				catalog: yield* exposure(m, current)
+			},
+			(m.workspace.connections?.length ?? 0) > 0 ||
+				Object.values(m.integrations).some((def) => scope_of(def) !== 'personal'),
+			(key) => m.messages?.[key] ?? key
+		);
+		return { current, catalogue };
+	});
 	const shell = Effect.fn('shell.shell')(function* (
 		request: HttpServerRequest.HttpServerRequest,
 		path: string,
@@ -1214,6 +1242,89 @@ const makeShell = Effect.gen(function* () {
 		const url = requestUrl(request);
 		const s = surfaces(m, auth.actor, auth.admin, c.studio !== undefined, c.live !== undefined);
 		switch (`${request.method} ${path.slice(SHELL.length)}`) {
+			case 'POST /tour/plan':
+			case 'POST /tour/move': {
+				if (
+					x.preview ||
+					auth.agent ||
+					auth.kiosk ||
+					auth.render ||
+					!x.token ||
+					getHeader(request, VISITOR_APP) ||
+					getHeader(request, HEADERS.kiosk)
+				)
+					return refused('forbidden', 'A tour requires a signed-in workspace tab.', 403);
+				const { current, catalogue } = yield* guideSurface(auth.actor.id);
+				const now = yield* Clock.currentTimeMillis;
+				const owner = sha256_hex(JSON.stringify([auth.actor.id, x.token]));
+				if (path.endsWith('/move')) {
+					const move = yield* requestBody(request, TourMove);
+					const position = tours.move(owner, move, catalogue, now);
+					if (!position) yield* Effect.logInfo('tour.step.refused');
+					else if (move.direction === 'end' && move.outcome)
+						yield* Effect.logInfo('tour.' + move.outcome);
+					return position
+						? json({ value: position })
+						: refused('forbidden', 'This step is no longer available.', 403);
+				}
+				if (!current || !catalogue.length)
+					return refused('forbidden', 'The tour is unavailable for this session.', 403);
+				const input = yield* requestBody(
+					request,
+					Schema.Struct({
+						goal: Schema.String,
+						locale: Schema.String,
+						tab: Schema.String,
+						page: Schema.String
+					})
+				);
+				if (
+					!input.goal.trim() ||
+					input.goal.length > 600 ||
+					input.tab.length > 80 ||
+					!input.tab ||
+					input.page.length > 400 ||
+					input.locale.length > 40
+				)
+					return refused('invalid', 'Invalid tour request.', 400);
+				const budget = yield* rateLimits.charge(
+					charges_for(current, ['agent'], {
+						actor: auth.actor.id,
+						ip: yield* rateLimits.ipBucket(Option.getOrElse(request.remoteAddress, () => '0.0.0.0'))
+					}),
+					now
+				);
+				if (!budget.ok) return rateLimitedResponse(budget.retryAfter);
+				const agents = yield* Effect.serviceOption(Agents);
+				if (Option.isNone(agents)) return refused('unavailable', 'Norbius is unavailable.', 503);
+				const targets = catalogue.map(({ id, label }) => ({ id, label }));
+				const prompt = JSON.stringify({
+					brief: m.agent.internal?.slice(0, 4000),
+					goal: input.goal,
+					locale: input.locale,
+					current: catalogue.find((t) => t.path === input.page)?.id ?? null,
+					targets
+				});
+				const reply = yield* agents.value.guide(prompt, auth.actor.id, current.policies);
+				let proposal: unknown;
+				try {
+					proposal = JSON.parse(reply).steps;
+				} catch {
+					proposal = null;
+				}
+				const fresh = (yield* guideSurface(auth.actor.id)).catalogue;
+				const steps = preflight(proposal, fresh);
+				if (!steps) {
+					yield* Effect.logInfo('tour.preflight.refused');
+					return refused('invalid', 'No verified route to that goal is available.', 422);
+				}
+				const session = yield* newId;
+				if (
+					!tours.start(session, owner, input.tab, steps, yield* Clock.currentTimeMillis, input.page)
+				)
+					return refused('unavailable', 'Too many active tours.', 503);
+				return json({ value: { session, steps, checks: initialChecks(steps, fresh, input.page) } });
+			}
 			case 'GET /inbox':
 				return s.inbox
 					? json({ value: yield* inbox(h.db, auth) })

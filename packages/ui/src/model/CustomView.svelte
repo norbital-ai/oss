@@ -84,7 +84,9 @@ sort popover over the page's own rows, the actions menu and the page's scope con
 </script>
 
 {#snippet bar()}
-	<ViewToolbar {ctx}
+	<ViewToolbar
+		{ctx}
+		viewKey={key}
 		config={toolbar}
 		{model}
 		{view}

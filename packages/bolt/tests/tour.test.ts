@@ -1,0 +1,105 @@
+import { expect, it } from '@effect/vitest';
+import { Schema } from 'effect';
+import {
+	initialChecks,
+	preflight,
+	TourMove,
+	TourSessions,
+	tourTargets,
+	type TourTarget
+} from '../src/shell/tour.ts';
+
+const choices = [
+	{ id: 'more', label: 'More' },
+	{ id: 'envoys', label: 'Envoys', parent: 'more', path: '/settings/integrations', panel: 'envoys' }
+] satisfies TourTarget[];
+const proposed = [{ id: 'envoys', caption: 'Review the available envoys.' }];
+
+it('validates the entire outline, including later references and closed-menu prerequisites', () => {
+	expect(
+		preflight([...proposed, { id: 'missing', caption: 'A missing control' }], choices)
+	).toBeNull();
+	expect(preflight(proposed, choices.slice(1))).toBeNull();
+	expect(preflight(proposed, [...choices, choices[1]!])).toBeNull();
+	expect(preflight([{ ...proposed[0], operation: 'click' }], choices)).toBeNull();
+	expect(preflight([{ ...proposed[0], selector: '#new-envoy' }], choices)).toBeNull();
+	const steps = preflight(proposed, choices)!;
+	expect(steps.map((s) => s.id)).toEqual(['more', 'envoys']);
+	expect(initialChecks(steps, choices, '/')).toEqual([{ id: 'more', sidebar: true }]);
+});
+
+it('rejects revoked acknowledgements, old revisions, expired sessions and unknown operations', () => {
+	const tours = new TourSessions();
+	tours.start('session', 'member', 'tab', preflight(proposed, choices)!, 10, '/');
+	const m = { session: 'session', tab: 'tab', path: '/', revision: 0, direction: 'next' } as const;
+	expect(tours.move('member', m, choices, 11)?.target?.id).toBe('more');
+	expect(tours.move('member', { ...m, revision: 1, direction: 'ack' }, [], 12)).toBeNull();
+	expect(tours.move('member', m, choices, 13)).toBeNull();
+	expect(
+		tours.move('member', { ...m, revision: 1, direction: 'ack' }, choices, 1_000_000)
+	).toBeNull();
+	expect(Schema.is(TourMove)({ ...m, direction: 'submit' })).toBe(false);
+});
+
+it('filters tenant controls and metrics using the member’s actual grants', () => {
+	const access: Parameters<typeof tourTargets>[0] = {
+		actor: {
+			kind: 'member',
+			id: 'u',
+			admin: false,
+			email: null,
+			phone: null,
+			external: false,
+			teams: [],
+			team_path: [],
+			party: null
+		},
+		workspace: { name: 'Fixture', locale: 'en', tz: 'UTC' },
+		preview: null,
+		visitor: null,
+		admin: false,
+		surfaces: { agent: true, runs: true, studio: false, settings: false, inbox: true },
+		nav: [
+			{
+				kind: 'app',
+				icon: 'clock',
+				name: 'time',
+				title: 'Time',
+				description: 'Time tracking',
+				href: '/app/time',
+				pages: [
+					{
+						name: 'time',
+						title: 'Work',
+						href: '/app/time',
+						landmarks: {
+							import: {
+								label: 'Import spreadsheet',
+								model: 'entry',
+								access: 'upsert',
+								toolbar: 'roster'
+							}
+						}
+					}
+				]
+			}
+		],
+		catalog: { entry: { label: [], fields: {} } }
+	};
+	const ids = (b: typeof access) => tourTargets(b).map((t) => t.id);
+	expect(ids(access)).toContain('page:/app/time');
+	expect(ids(access)).not.toContain('page:/app/time#import');
+	expect(ids(access)).not.toContain('metrics');
+	expect(ids(access)).not.toContain('envoys');
+	expect(
+		ids({ ...access, admin: true, surfaces: { ...access.surfaces, settings: true, studio: true } })
+	).toContain('metrics');
+	expect(
+		ids({
+			...access,
+			catalog: {
+				entry: { label: [], fields: {}, create: { columns: [] }, update: { columns: [] } }
+			}
+		})
+	).toContain('page:/app/time#import');
+});

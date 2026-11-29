@@ -6,6 +6,7 @@
 	(or inline inside Settings detail tabs) with zero layout shift between tabs.
 -->
 <script lang="ts">
+	import { tourAnchor } from '../shell/tour-dom.ts';
 	import { Effect } from 'effect';
 	import type { ComponentProps, Snippet } from 'svelte';
 	import { fork } from '@norbital-ai/ui/effect';
@@ -36,6 +37,7 @@
 	} from '../shell/integration/setup.ts';
 
 	let {
+		tourId,
 		driver,
 		name,
 		icon,
@@ -60,6 +62,7 @@
 		readonly = false
 	}: {
 		/** The integration definition's driver: its brand name and icon are the card's defaults. */
+		tourId?: string;
 		driver: string;
 		/** Card title; defaults to the primary provider or driver brand name. */
 		name?: string | undefined;
@@ -451,7 +454,16 @@
 						<Icon name={displayIcon} class="size-5" />
 					</span>
 					<div class="min-w-0">
-						<p class="truncate text-sm font-medium text-foreground">{displayName}</p>
+						<p
+							{@attach tourAnchor(
+								providers_ready && (available || instance !== null) && !readonly
+									? tourId
+									: undefined
+							)}
+							class="truncate text-sm font-medium text-foreground"
+						>
+							{displayName}
+						</p>
 						{#if snapshot.phase === 'connected' && snapshot.account !== null && snapshot.account !== ''}
 							<p class="truncate text-meta" data-connection-success={pairedNow ? '' : undefined}>
 								{snapshot.account}

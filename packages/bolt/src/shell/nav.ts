@@ -22,6 +22,7 @@ export type NavPage = {
 	title: string;
 	icon?: string;
 	section?: string;
+	landmarks?: AppSpec['pages'][string]['landmarks'];
 	portal?: true;
 	href: string;
 };

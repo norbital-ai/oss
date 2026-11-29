@@ -50,6 +50,8 @@
 	export type ToolbarItem<R = Row> = {
 		/** An Iconify id (`lucide:upload`). */
 		icon: string;
+		/** Stable semantic reference for the native control. */
+		landmark?: string;
 		/** The item's label. */
 		name: string;
 		/** One line under the name. */
@@ -179,6 +181,7 @@
 
 	let {
 		ctx,
+		viewKey,
 		config = {},
 		model,
 		view,
@@ -196,6 +199,7 @@
 		on_probe
 	}: {
 		ctx: UiContext;
+		viewKey?: string;
 		config?: Toolbar<R> | undefined;
 		/** The model the defaults come from; `''` for a source without one. */
 		model: string;
@@ -463,6 +467,7 @@
 	// Every menu row carries its words and handler; bulk update opens its native editor inline.
 	type Entry = {
 		key: string;
+		landmark?: string;
 		group: Group;
 		glyph: GlyphName;
 		icon?: string;
@@ -484,6 +489,7 @@
 		return [
 			...items.map((item): Entry => ({
 				key: `item:${item.name}`,
+				...(item.landmark ? { landmark: item.landmark } : {}),
 				group: 'actions',
 				glyph: 'play',
 				icon: item.icon,
@@ -627,6 +633,12 @@
 
 	let searchOpen = $state(false),
 		menuOpen = $state(false);
+	watch(
+		() => ctx.ui.landmarks?.activeToolbar,
+		(intent) => {
+			if (viewKey && intent) menuOpen = intent.key === viewKey;
+		}
+	);
 	// the icon reads as on while a search holds the view
 	const searching = $derived(text !== '' || index !== null);
 	let pickers = $state<{ [sync: string]: HTMLInputElement | undefined }>({});
@@ -1075,6 +1087,7 @@
 		<Button
 			variant={e.danger ? 'destructive' : open ? 'secondary' : 'outline'}
 			class="shrink-0 px-2.5"
+			{@attach ctx.ui.landmarks?.anchor(e.landmark)}
 			aria-label={e.text}
 			aria-expanded={e.form === undefined ? undefined : open}
 			aria-busy={st?.state === 'pending'}
@@ -1342,6 +1355,7 @@
 								hint={msg(words, 'view.actions')}
 								aria-label={msg(words, 'view.actions')}
 								aria-busy={pending}
+								{@attach ctx.ui.landmarks?.anchor(viewKey ? viewKey + ':actions' : undefined)}
 								data-view-actions
 							>
 								{#if pending}<Spinner label={msg(words, 'view.running')} />{:else}<Glyph
@@ -1354,6 +1368,9 @@
 					<Popover.Content
 						align="start"
 						class="flex max-h-[min(70dvh,36rem)] w-[min(26rem,calc(100vw-1rem))] flex-col overflow-y-auto p-1.5"
+						interact_outside_behavior={viewKey && ctx.ui.landmarks?.activeToolbar?.key === viewKey
+							? 'ignore'
+							: 'close'}
 						data-view-menu
 					>
 						{#each groups as grp, gi (grp.g)}

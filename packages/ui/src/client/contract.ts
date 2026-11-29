@@ -201,7 +201,14 @@ export type RowApproval = {
  * one); `ui.kinds` is what kind editors learn from the host.
  */
 export type UiContext = {
-	readonly ui: { readonly bolt?: ViewBolt | undefined; readonly kinds: KindsHost };
+	readonly ui: {
+		readonly landmarks?: {
+			readonly activeToolbar: { key: string | null } | null;
+			anchor(key?: string): (element: Element) => void | (() => void);
+		};
+		readonly bolt?: ViewBolt | undefined;
+		readonly kinds: KindsHost;
+	};
 };
 /** One live or completed step recorded while `filter.describe` builds a filter. */
 export type DescribeStep = {

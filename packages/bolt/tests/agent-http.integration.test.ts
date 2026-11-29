@@ -100,6 +100,19 @@ const build = Effect.gen(function* () {
 			Stream.unwrap(
 				Effect.sync(() => {
 					const last = req.messages.at(-1)?.content;
+					if (req.system?.startsWith('You are Norbius guiding')) {
+						expect(req.tools ?? []).toHaveLength(0);
+						const id =
+							typeof last === 'string' && last.includes('missing landmark')
+								? 'missing-target'
+								: 'organization';
+						return Stream.fromIterable<AiEvent>([
+							{
+								_tag: 'Response',
+								response: reply(JSON.stringify({ steps: [{ id, caption: 'Workspace identity' }] }))
+							}
+						]);
+					}
 					const verifying = typeof last === 'string' && last.startsWith('Verify the plan below');
 					answers.push(verifying ? 'verdict' : 'turn');
 					return Stream.fromIterable<AiEvent>([
@@ -190,6 +203,75 @@ afterAll(() => Effect.runPromise(Scope.close(fileScope, Exit.void)));
 const setup = Effect.runSync(Effect.cached(build.pipe(Scope.provide(fileScope))));
 
 describe('conversation controls over /__bolt/act', () => {
+	it.live(
+		'preflights every spotlight and refuses Next over HTTP after administrator access is revoked',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const { t, call } = yield* setup;
+					const root = '/__bolt/shell/tour/';
+					const input = {
+						tab: 'onboarding-tab',
+						locale: 'en',
+						page: '/',
+						goal: 'missing landmark'
+					};
+					expect((yield* call('adm', 'POST', root + 'plan', input)).status).toBe(422);
+					const planned = yield* call('adm', 'POST', root + 'plan', {
+						...input,
+						goal: 'Workspace identity'
+					});
+					expect(planned.status).toBe(200);
+					const plan = yield* Effect.promise(() => planned.json());
+					expect(plan.value.steps.map((s: { id: string }) => s.id)).toEqual([
+						'more',
+						'link:organization',
+						'organization'
+					]);
+					const move = {
+						tab: input.tab,
+						path: '/',
+						session: plan.value.session,
+						revision: 0,
+						direction: 'next'
+					};
+					expect((yield* call('ann', 'POST', root + 'move', move)).status).toBe(403);
+					expect(
+						(yield* call('adm', 'POST', root + 'move', { ...move, path: '/connections' })).status
+					).toBe(403);
+					expect(
+						(yield* call('adm', 'POST', root + 'move', { ...move, tab: 'other-tab' })).status
+					).toBe(403);
+					expect((yield* call('adm', 'POST', root + 'move', move)).status).toBe(200);
+					expect((yield* call('adm', 'POST', root + 'move', move)).status).toBe(403);
+					expect(
+						(yield* call('adm', 'POST', root + 'move', { ...move, revision: 1, direction: 'ack' }))
+							.status
+					).toBe(200);
+					yield* t.db.write({
+						text: 'UPDATE sys_user SET admin = false WHERE id = $1',
+						params: ['adm']
+					});
+					try {
+						const blocked = yield* call('adm', 'POST', root + 'move', { ...move, revision: 2 });
+						expect(blocked.status).toBe(403);
+						expect(yield* Effect.promise(() => blocked.json())).not.toHaveProperty('value');
+					} finally {
+						yield* t.db.write({
+							text: 'UPDATE sys_user SET admin = true WHERE id = $1',
+							params: ['adm']
+						});
+					}
+					expect(
+						(yield* call('adm', 'POST', root + 'move', { ...move, revision: 2, direction: 'end' }))
+							.status
+					).toBe(200);
+					expect((yield* call('adm', 'POST', root + 'move', { ...move, revision: 2 })).status).toBe(
+						403
+					);
+				})
+			)
+	);
 	it.live('native conversation deletion is not mistaken for a generated model write', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const { agent, act } = yield* setup;

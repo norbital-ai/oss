@@ -55,6 +55,7 @@ import {
 	StudioView,
 	uuidv7
 } from '@norbital-ai/host-api';
+import { TourPlan, TourPosition } from './tour.ts';
 import { based, base, href, SHELL, VISITOR_APP, type ShellBoot } from './nav.ts';
 
 /** Recheck the served client after any reconnect, including a browser that missed the cutover's close frame. */
@@ -215,6 +216,8 @@ export function shell_api(
 			return reply.outcome;
 		});
 	return {
+		tourPlan: (input) => call(TourPlan, 'POST', `${SHELL}/tour/plan`, input),
+		tourMove: (input) => call(TourPosition, 'POST', `${SHELL}/tour/move`, { ...input }),
 		boot: (app?: string, kiosk?: string) =>
 			call(
 				ShellBootAnswer,

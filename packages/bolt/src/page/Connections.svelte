@@ -498,6 +498,7 @@
 					{/snippet}
 					<IntegrationCard
 						driver={offer?.driver ?? kind}
+						tourId={'personal:' + kind}
 						name={displayNameOf(kind, account?.name)}
 						icon={displayIconOf(kind)}
 						description={displayDescOf(kind)}

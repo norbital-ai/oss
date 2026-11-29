@@ -30,6 +30,7 @@
 		actions?: Snippet | undefined;
 		/** The phone's top bar: one line, the banner behind it, the description behind an info button, the actions in a popover. */
 		compact?: boolean;
+		scope_reveal?: { open: boolean } | null;
 		/** The accessible name of the compact actions button. */
 		actions_label?: string;
 		/** Shell controls before the identity (the navigation button). Compact only. */
@@ -60,6 +61,7 @@
 		description = null,
 		actions,
 		compact = false,
+		scope_reveal,
 		actions_label = 'Page scope',
 		leading,
 		trailing,
@@ -67,6 +69,10 @@
 	}: AppHeaderProps = $props();
 
 	// the copy sits on the dark scrim on the desktop hero always, on the phone's bar only over a banner
+	let scopeOpen = $state(false);
+	$effect(() => {
+		if (scope_reveal) scopeOpen = scope_reveal.open;
+	});
 	const scrim = $derived(!compact || src != null);
 	// dark tokens for controls on the scrim. `text-foreground` too: a control that sets no colour (a picker's
 	// value, an input's text) inherits the page's computed dark text, not the scope's token
@@ -188,7 +194,7 @@
 			{#if leading}<Inline gap="none" class={cn(onScrim)}>{@render leading()}</Inline>{/if}
 			<Inline gap="xs" size="fill" class="min-w-24">{@render identity()}</Inline>
 			{#if actions}
-				<Popover.Root>
+				<Popover.Root bind:open={scopeOpen}>
 					<Popover.Trigger
 						aria-label={actions_label}
 						class={cn(
@@ -199,7 +205,11 @@
 					>
 						<Icon name="lucide:sliders-horizontal" class="size-4" />
 					</Popover.Trigger>
-					<Popover.Content align="end" class="w-[min(20rem,calc(100vw-1rem))] p-2">
+					<Popover.Content
+						interact_outside_behavior={scope_reveal?.open ? 'ignore' : 'close'}
+						align="end"
+						class="w-[min(20rem,calc(100vw-1rem))] p-2"
+					>
 						<div
 							{@attach (node) => {
 								if (tools === null || shelf === null) return;

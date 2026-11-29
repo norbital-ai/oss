@@ -4,6 +4,7 @@
 	(DMs by team/member/handle and groups/channels).
 -->
 <script lang="ts">
+	import { tourAnchor } from '../tour-dom.ts';
 	import { Effect } from 'effect';
 	import type { Snippet } from 'svelte';
 	import { create_radio_group, watch } from '@norbital-ai/ui/behaviors';
@@ -529,7 +530,7 @@
 				{t('Each envoy answers on its channel. Create one, then pair its provider.')}
 			</p>
 		</Stack>
-		<Button onclick={openCreate} data-new-envoy>
+		<Button {@attach tourAnchor('envoys')} onclick={openCreate} data-new-envoy>
 			<Icon name="lucide:plus" class="size-4" />{t('New envoy')}
 		</Button>
 	</div>

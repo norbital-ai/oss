@@ -102,6 +102,9 @@
 	import { CLIENT_PAGE_ACTION } from './agent/navigation.ts';
 	import { clientPageAction } from './agent/page.ts';
 	import { clientNavigationPath, systemUiIntent } from '../protocol/system-ui.ts';
+	import Tour from './Tour.svelte';
+	import { canTour, type TourTarget } from './tour.ts';
+	import { tourAnchor } from './tour-dom.ts';
 	import Nav from './Nav.svelte';
 	import Home from './Home.svelte';
 	import Bell from './Bell.svelte';
@@ -430,6 +433,14 @@
 	// view client, and the generated forms' and record views' kinds: the caller's exposure from the boot, pickers paging
 	// through `bolt.read`
 	const ui: UiContext['ui'] = {
+		landmarks: {
+			get activeToolbar() {
+				return tourToolbar;
+			},
+			anchor(key) {
+				return tourAnchor(key ? 'page:' + url.pathname + '#' + key : undefined);
+			}
+		},
 		get bolt() {
 			return bolt === null || boot === null ? undefined : viewContext();
 		},
@@ -848,6 +859,36 @@
 	// the sidebar on wide screens; on narrow ones ui's Drawer, which closes once its user navigates (owner rule)
 	const expanded = new PersistedState('workspace-shell.sidebar-expanded', true);
 	let navOpen = $state(false);
+	let tourMenu = $state<{ open: 'more' | 'account' | null; groups?: readonly string[] } | null>(
+		null
+	);
+	let tourPanel = $state<{ panel: 'envoys' | 'connections' } | null>(null);
+	let tourScope = $state<{ open: boolean } | null>(null);
+	let tourNav = $state(false);
+	let tourToolbar = $state<{ key: string | null } | null>(null);
+	function presentTour(target: TourTarget | null, finish = false) {
+		if (finish) {
+			// Release controlled menus without closing the destination the user just learned.
+			if (tourNav && !narrow.current) expanded.current = true;
+			tourNav = false;
+			tourMenu = null;
+			tourPanel = null;
+			tourScope = null;
+			tourToolbar = null;
+			return;
+		}
+		tourNav =
+			!!target &&
+			!target.path &&
+			(!!target.groups || !!target.menu || target.id === 'more' || target.id === 'account');
+		if (narrow.current) navOpen = tourNav;
+		tourMenu = { open: target?.menu ?? null, ...(target?.groups ? { groups: target.groups } : {}) };
+		tourToolbar = { key: target?.toolbar ?? null };
+		tourScope = { open: target?.scope === true };
+		tourPanel = target?.panel ? { panel: target.panel } : null;
+		if (target?.path && (url.pathname !== target.path || url.search || url.hash))
+			navigate(target.path);
+	}
 	/** What waits on the viewer, as the inbox last counted it (boot's count until then). */
 	let waiting = $state<number | null>(null);
 	const model = $derived(
@@ -1057,7 +1098,9 @@
 	{:else if current.kind === 'page' || current.kind === 'kiosk'}
 		<!-- the open app's banner and its pages as tabs; on a phone the shell's top bar carries the banner, except a visitor's -->
 		{#if hero !== null && (!narrow.current || boot?.visitor !== null)}
-			<AppHeader {...hero} compact={narrow.current} actions_label={t('Page scope')} />
+			<div class="contents" {@attach tourAnchor('page:' + url.pathname, 'h1')}>
+				<AppHeader {...hero} compact={narrow.current} actions_label={t('Page scope')} />
+			</div>
 		{/if}
 		{#if strip !== null}
 			<div class={cn(INSET_X_CLASS, 'flex shrink-0 flex-col gap-1 pt-3')}>
@@ -1147,6 +1190,7 @@
 			{@render openingFeature()}
 		{:then { default: Settings }}
 			<Settings
+				{tourPanel}
 				ctx={pageContext()}
 				{configuration}
 				{api}
@@ -1200,6 +1244,7 @@
 			{@render failedFeature()}
 		{/await}
 	{:else if current.kind === 'studio' && boot?.surfaces.studio}
+		<div class="contents" {@attach tourAnchor('studio', '[role="tab"][id$="-tab-workbench"]')}>
 		<StudioSlot
 			bundle={boot.studio_bundle === undefined ? undefined : based(boot.studio_bundle)}
 			props={{
@@ -1224,6 +1269,7 @@
 					: null
 			}}
 		/>
+		</div>
 	{:else}
 		<Center><p>{t('Not found or no access')}</p></Center>
 	{/if}
@@ -1349,6 +1395,7 @@
 		{#snippet navigation(open: boolean)}
 			{#if model !== null}
 				<Nav
+					{tourMenu}
 					pinned={device.pinned === true || previewEnv}
 					app_only={previewEnv}
 					{model}
@@ -1426,10 +1473,10 @@
 				<!-- Sidebar: 16rem, or a 3rem icon rail; the rail on its edge toggles it (⌘B) -->
 				<aside
 					class="group relative shrink-0 border-r transition-[width] duration-200 ease-linear"
-					data-state={expanded.current ? 'expanded' : 'collapsed'}
-					style="width: {expanded.current ? '16rem' : '3rem'}"
+					data-state={expanded.current || tourNav ? 'expanded' : 'collapsed'}
+					style="width: {expanded.current || tourNav ? '16rem' : '3rem'}"
 				>
-					{@render navigation(expanded.current)}
+					{@render navigation(expanded.current || tourNav)}
 					<button
 						type="button"
 						tabindex={-1}
@@ -1446,8 +1493,12 @@
 			<main class="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip bg-background">
 				{#if narrow.current && !embeddedCommandCenter}
 					<!-- the phone's one top bar: navigation, the open app's identity over its banner, the bell, Norbius, then the page's scope -->
-					<div class="shrink-0">
+					<div
+						class="shrink-0"
+						{@attach tourAnchor(current.kind === 'page' ? 'page:' + url.pathname : undefined, 'h1')}
+					>
 						<AppHeader
+							scope_reveal={tourScope}
 							compact
 							src={hero?.src ?? null}
 							icon={hero?.icon ?? null}
@@ -1493,6 +1544,15 @@
 							{/snippet}
 						</AppHeader>
 					</div>
+				{/if}
+				{#if !embeddedCommandCenter && canTour(boot) && sync !== 'closed'}
+					<Tour
+						{api}
+						{locale}
+						{t}
+						path={url.pathname + url.search + url.hash}
+						present={presentTour}
+					/>
 				{/if}
 				<Stack gap="none" size="fill" class="pb-[env(safe-area-inset-bottom)] md:pb-0">
 					{#if sync === 'closed'}

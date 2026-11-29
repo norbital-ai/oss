@@ -712,6 +712,12 @@ export type AgentsShape = {
 		about: { readonly model: string; readonly id: string } | null
 	) => Effect.Effect<void, EngineError>;
 	readonly mark_read: (id: string, member: string) => Effect.Effect<void, EngineError>;
+	/** Static, tool-free planning from the member’s eligible controls. */
+	readonly guide: (
+		input: string,
+		member: string,
+		policies: readonly string[]
+	) => Effect.Effect<string, EngineError>;
 	/** The active tab wrote back whether it performed a page action: the tool step's durable result. */
 	readonly page_result: (messageId: string, result: PageResult) => Effect.Effect<void, EngineError>;
 	/** The first tab to claim a page action owns it; every other tab sees false and stays silent. */

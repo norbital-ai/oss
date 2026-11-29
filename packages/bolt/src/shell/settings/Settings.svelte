@@ -1,5 +1,6 @@
 <!-- Settings: the organization, its integrations (envoys, API keys, MCP servers) and its secrets. -->
 <script lang="ts">
+	import { tourAnchor } from '../tour-dom.ts';
 	import { observe, fork } from '@norbital-ai/ui/effect';
 	import { Effect, Option, Queue, Schema, Stream } from 'effect';
 	import { Cluster, Scroll } from '@norbital-ai/ui/layout';
@@ -53,6 +54,7 @@
 		workspace,
 		read_catalog,
 		integration_setups,
+		tourPanel = null,
 		configuration = null
 	}: {
 		ctx: UiContext;
@@ -64,6 +66,7 @@
 		read_catalog: ShellBoot['read_catalog'];
 		/** The definitions' own setup components (`integration/<name>/+integration.svelte`); the generic setup otherwise. */
 		integration_setups?: { readonly [integration: string]: IntegrationSetupEntry } | undefined;
+		tourPanel?: { panel: 'envoys' | 'connections' } | null;
 		configuration?: SystemUiIntent | null;
 	} = $props();
 
@@ -303,6 +306,12 @@
 	const hasWorkspaceModel = $derived(bolt.catalog['sys_workspace'] !== undefined);
 	let secretValue = $state('');
 	let integrationTab = $state<string | undefined>(undefined);
+	watch(
+		() => tourPanel,
+		(intent) => {
+			if (intent) integrationTab = intent.panel;
+		}
+	);
 	let configured = $state<string | null>(null);
 	watch([() => configuration, () => s], ([intent, settings]) => {
 		if (intent === null || settings === null || configured === intent.key) return;
@@ -893,6 +902,7 @@
 				{@render save()}
 			</form>
 		{/snippet}
+		<div class="contents" {@attach tourAnchor('organization', '[role="tab"][id$="-tab-workspace"]')}>
 		<Tabs
 			class="min-h-0 flex-1"
 			tabs={[
@@ -907,6 +917,7 @@
 				{ name: 'teams', title: t('Teams'), icon: 'lucide:users', body: teamsTab }
 			]}
 		/>
+		</div>
 	{:else if tab === 'integrations'}
 		{#snippet connectionsTab()}
 			<Integrations {ctx}
@@ -989,6 +1000,7 @@
 				{/snippet}
 			</Table>
 		{/snippet}
+		<div class="contents" {@attach tourAnchor('integrations', '[role="tablist"]')} {@attach tourAnchor('shared', '[role="tab"][id$="-tab-connections"]')}>
 		<Tabs
 			class="min-h-0 flex-1"
 			value={integrationTab ?? (hasConnections ? 'connections' : 'envoys')}
@@ -1010,6 +1022,7 @@
 				{ name: 'mcp', title: t('MCP servers'), icon: 'lucide:server', body: mcpTab }
 			]}
 		/>
+		</div>
 	{:else if tab === 'secrets'}
 		<Table {ctx}
 			of={secrets}

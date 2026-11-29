@@ -5,6 +5,7 @@
 	feedback (where the host takes it), team preview and sign-out. Collapsed (`expanded` false) it is a 3rem icon rail with tooltips.
 -->
 <script lang="ts">
+	import { tourAnchor } from './tour-dom.ts';
 	import { fork } from '@norbital-ai/ui/effect';
 	import { Effect } from 'effect';
 	import type { Snippet } from 'svelte';
@@ -49,6 +50,7 @@
 		chimes = true,
 		awaiting = null,
 		on_connections,
+		tourMenu = null,
 		on_sounds,
 		on_feedback,
 		sync = 'idle',
@@ -67,6 +69,7 @@
 		/** A shell bound to this workspace (an app): its identity shows without a way to another workspace. */
 		pinned?: boolean;
 		/** A workspace preview contains application navigation only, without account controls. */
+		tourMenu?: { open: 'account' | 'more' | null; groups?: readonly string[] } | null;
 		app_only?: boolean;
 		expanded?: boolean;
 		mobile?: boolean;
@@ -203,6 +206,15 @@
 		moreOpen = $state(false),
 		langOpen = $state(false);
 	let teams = $state<Promise<readonly { id: string; name: string }[]> | null>(null);
+	watch(
+		() => tourMenu,
+		(intent) => {
+			if (!intent) return;
+			for (const key of intent.groups ?? []) open[key] = true;
+			menuOpen = intent.open === 'account';
+			moreOpen = intent.open === 'more';
+		}
+	);
 	let signingOut = $state(false);
 	function sign_out(): void {
 		signingOut = true;
@@ -278,11 +290,17 @@
 	<Tooltip {side} {text} {disabled} {trigger} />
 {/snippet}
 
-{#snippet itemControl(item: NavItem, nested: boolean, props: Record<string, unknown>)}
+{#snippet itemControl(
+	item: NavItem,
+	nested: boolean,
+	props: Record<string, unknown>,
+	utility: boolean
+)}
 	{@const disclosure = (nested || expanded) && item.children !== undefined}
 	<svelte:element
 		this={disclosure ? 'button' : 'a'}
 		{...props}
+		{@attach tourAnchor((utility ? 'link:' : 'nav:') + item.key)}
 		type={disclosure ? 'button' : undefined}
 		href={disclosure ? undefined : based(item.href)}
 		aria-current={!disclosure && item.active ? 'page' : undefined}
@@ -331,13 +349,13 @@
 	</svelte:element>
 {/snippet}
 
-{#snippet branch(item: NavItem, nested = false)}
+{#snippet branch(item: NavItem, nested = false, utility = false)}
 	<li class={nested ? undefined : 'relative'}>
 		{#if nested}
-			{@render itemControl(item, true, {})}
+			{@render itemControl(item, true, {}, utility)}
 		{:else}
 			{#snippet link({ props }: { props: Record<string, unknown> })}
-				{@render itemControl(item, false, props)}
+				{@render itemControl(item, false, props, utility)}
 			{/snippet}
 			{@render tip(
 				item.href === NORBIUS ? withKey(item.label, 'K') : item.label,
@@ -350,7 +368,7 @@
 			<Stack as="ul" gap="xs" class={nested
 				? 'mr-0 ml-4 border-l border-sidebar-border py-0.5 pr-0 pl-2'
 				: 'mr-0 ml-5 border-l border-sidebar-border py-0.5 pr-0 pl-2'}>
-				{#each item.children as child (child.key)}{@render branch(child, true)}{/each}
+				{#each item.children as child (child.key)}{@render branch(child, true, utility)}{/each}
 			</Stack>
 		{/if}
 	</li>
@@ -588,6 +606,7 @@
 					<button
 						{...props}
 						type="button"
+						{@attach tourAnchor('more')}
 						aria-label={t('More')}
 						data-active={model.utilities.some((u) => u.active) ? 'true' : undefined}
 						class={cn(TOOL, 'grid place-items-center data-[active=true]:bg-sidebar-accent')}
@@ -597,6 +616,7 @@
 				{/snippet}
 			</Popover.Trigger>
 			<Popover.Content
+				interact_outside_behavior={tourMenu?.open === 'more' ? 'ignore' : 'close'}
 				side={expanded ? 'top' : 'right'}
 				align={expanded ? 'end' : 'start'}
 				side_offset={8}
@@ -607,7 +627,11 @@
 						<div>
 							<p class="px-1.5 pb-1 text-overline">{group.label}</p>
 							<Stack as="ul" gap="xs"
-								>{#each group.children ?? [group] as item (item.key)}{@render branch(item, true)}{/each}</Stack
+								>{#each group.children ?? [group] as item (item.key)}{@render branch(
+										item,
+										true,
+										true
+									)}{/each}</Stack
 							>
 						</div>
 					{/each}
@@ -631,6 +655,7 @@
 					{...props}
 					type="button"
 					aria-label={t('Open account menu')}
+					{@attach tourAnchor('account')}
 					data-testid="workspace-account"
 					class={cn(
 						'flex w-full min-w-0 items-center gap-2 overflow-visible rounded-md text-left text-xs outline-hidden hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-accent',
@@ -654,6 +679,7 @@
 			{/snippet}
 		</Popover.Trigger>
 		<Popover.Content
+			interact_outside_behavior={tourMenu?.open === 'account' ? 'ignore' : 'close'}
 			side={expanded ? 'top' : 'right'}
 			align={expanded ? 'center' : 'start'}
 			side_offset={8}
@@ -756,6 +782,7 @@
 					variant="ghost"
 					class="h-9 w-full justify-start px-2 text-xs font-normal"
 					aria-label={t('My connections')}
+					{@attach tourAnchor('my-connections')}
 					data-testid="workspace-my-connections"
 					onclick={() => {
 						menuOpen = false;
