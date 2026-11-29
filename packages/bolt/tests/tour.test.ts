@@ -28,6 +28,16 @@ it('validates the entire outline, including later references and closed-menu pre
 	expect(initialChecks(steps, choices, '/')).toEqual([{ id: 'more', sidebar: true }]);
 });
 
+it('describes shell menu links from the actual control, even when the model invents a submenu', () => {
+	const menu = [
+		{ id: 'more', label: 'More' },
+		{ id: 'link:organization', label: 'Organization', menu: 'more', parent: 'more' }
+	] satisfies TourTarget[];
+	const reply = [{ id: 'link:organization', caption: 'Expand the Organization submenu.' }];
+	expect(preflight(reply, menu)?.at(-1)?.caption).toBe('This link opens Organization.');
+	expect(preflight(reply, menu, 'zh-CN')?.at(-1)?.caption).toBe('此链接打开「组织」。');
+});
+
 it('rejects revoked acknowledgements, old revisions, expired sessions and unknown operations', () => {
 	const tours = new TourSessions();
 	tours.start('session', 'member', 'tab', preflight(proposed, choices) ?? [], 10, '/');

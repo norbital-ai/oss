@@ -1313,7 +1313,7 @@ const makeShell = Effect.gen(function* () {
 					proposal = null;
 				}
 				const fresh = (yield* guideSurface(auth.actor.id)).catalogue;
-				const steps = preflight(proposal, fresh);
+				const steps = preflight(proposal, fresh, input.locale);
 				if (!steps) {
 					yield* Effect.logInfo('tour.preflight.refused');
 					return refused('invalid', 'No verified route to that goal is available.', 422);

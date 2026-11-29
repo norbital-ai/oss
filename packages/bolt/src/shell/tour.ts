@@ -1,4 +1,5 @@
 import { Schema } from 'effect';
+import { SHELL_ZH } from './i18n.ts';
 import { command_center_tabs, type NavNode, type ShellBoot } from './nav.ts';
 
 export type TourMenu = 'more' | 'account';
@@ -192,7 +193,11 @@ export const TourPosition = Schema.Struct({
 });
 
 /** Check the complete model reply before accepting any of it. Insert the trusted reveal prerequisites. */
-export function preflight(proposal: unknown, catalogue: readonly TourTarget[]): TourStep[] | null {
+export function preflight(
+	proposal: unknown,
+	catalogue: readonly TourTarget[],
+	locale = 'en'
+): TourStep[] | null {
 	if (!Array.isArray(proposal) || !proposal.length || proposal.length > 12) return null;
 	const steps: TourStep[] = [];
 	const append = (id: string, caption: string, visiting: Set<string>): boolean => {
@@ -206,6 +211,13 @@ export function preflight(proposal: unknown, catalogue: readonly TourTarget[]): 
 			!append(t.parent, catalogue.find((x) => x.id === t.parent)?.label ?? '', visiting)
 		)
 			return false;
+		// A shell menu link navigates. Its caption must agree with the real control in both the outline and the player.
+		if (t.menu === 'more' && id.startsWith('link:')) {
+			const language = locale.toLowerCase().split('-')[0];
+			if (language === 'zh') caption = `此链接打开「${SHELL_ZH[t.label] ?? t.label}」。`;
+			else if (language === 'en') caption = `This link opens ${t.label}.`;
+			else caption = t.label;
+		}
 		steps.push({ id, caption });
 		return steps.length <= 20;
 	};
