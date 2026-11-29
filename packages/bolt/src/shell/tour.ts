@@ -152,7 +152,14 @@ export function tourTargets(
 
 export const TourStep = Schema.Struct({ id: Schema.String, caption: Schema.String });
 export type TourStep = typeof TourStep.Type;
+/** Suggest an accessible page whose landmarks do not require a selected record or a configured integration. */
+export function alternativeDestination(catalogue: readonly TourTarget[], page: string) {
+	const pages = catalogue.filter((t) => t.id.startsWith('page:') && !t.id.includes('#') && t.path);
+	return pages.find((t) => t.path !== page) ?? pages[0] ?? catalogue.find((t) => t.id === 'my-connections');
+}
+
 export const TourPlan = Schema.Struct({
+	alternative: Schema.optionalKey(Schema.String),
 	session: Schema.String,
 	steps: Schema.Array(TourStep),
 	// The host identifies controls which should already exist on the initiating screen.

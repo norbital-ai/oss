@@ -1,6 +1,7 @@
 import { expect, it } from '@effect/vitest';
 import { Schema } from 'effect';
 import {
+	alternativeDestination,
 	initialChecks,
 	preflight,
 	TourMove,
@@ -128,4 +129,14 @@ it('filters tenant controls and metrics using the member’s actual grants', () 
 			}
 		})
 	).toContain('page:/app/time#import');
+});
+
+it('suggests only an available page, without requiring a selected record or a write', () => {
+	const targets = [
+		{ id: 'page:/app/hr/work#import', label: 'Import', path: '/app/hr/work' },
+		{ id: 'page:/app/hr/work', label: 'Work', path: '/app/hr/work' },
+		{ id: 'page:/app/hr/people', label: 'People', path: '/app/hr/people' }
+	];
+	expect(alternativeDestination(targets, '/app/hr/work')?.label).toBe('People');
+	expect(alternativeDestination(targets.slice(0, 1), '/')).toBeUndefined();
 });

@@ -139,13 +139,19 @@
 					return;
 				}
 				recheckTimer = window.setTimeout(check, 15000);
-			} catch {
-				if (mine === serial) paused();
+			} catch (cause) {
+				if (mine === serial) {
+					if (billingPause(cause)) stop();
+					else paused();
+				}
 			}
 		};
 		target = element;
 		recheckTimer = window.setTimeout(check, 15000);
 		measure();
+	}
+	function billingPause(cause: unknown) {
+		return typeof cause === 'object' && cause !== null && 'status' in cause && cause.status === 402;
 	}
 	async function prepare() {
 		const mine = ++serial;
@@ -190,7 +196,8 @@
 				paused();
 				return;
 			}
-		} catch {
+		} catch (cause) {
+			if (mine === serial && billingPause(cause)) { stop(); return; }
 			if (mine === serial)
 				error = cn
 					? '找不到可用的路线。请尝试其他目标。'
@@ -230,11 +237,16 @@
 				el = null;
 			} while (performance.now() < deadline);
 			if (!el || path !== expectedPath) {
-				paused(
+				// A tenant can mark visible setup instructions for an empty page. Text stays in this tab.
+				const prerequisite = path === expectedPath && dest.path === pathname()
+					? Array.from(document.querySelectorAll<HTMLElement>('[data-tour-prerequisite]'))
+						.find((note) => note.checkVisibility() && note.getClientRects().length)?.innerText.trim().slice(0, 400)
+					: undefined;
+				paused(prerequisite || (
 					cn
 						? '此控件尚未就绪。请先完成页面上的必要选择，然后重新规划。'
 						: 'This control is unavailable here. Finish any required selections on the page, then plan again.'
-				);
+				));
 				return;
 			}
 			const ack = await run(
@@ -249,8 +261,11 @@
 			index = ack.index;
 			watchTarget(dest.id, el);
 			endButton?.focus({ preventScroll: true });
-		} catch {
-			if (mine === serial) paused();
+		} catch (cause) {
+			if (mine === serial) {
+				if (billingPause(cause)) stop();
+				else paused();
+			}
 		} finally {
 			if (mine === serial) busy = false;
 		}
@@ -371,7 +386,9 @@
 				{:else if plan && index >= 0}{index + 1} / {plan.steps.length} · {t(
 						plan.steps[index]?.caption ?? ''
 					)}
-				{:else if plan}<p class="mb-2 text-xs text-muted-foreground">
+				{:else if plan}{#if plan.alternative}<p class="mb-2">{cn
+						? '当前无法为这个目标提供导览。你可以改为查看以下页面。'
+						: 'A guide to that goal is unavailable here. You can explore this page instead.'}</p>{/if}<p class="mb-2 text-xs text-muted-foreground">
 						{cn
 							? '每一步都会在目标页面重新检查。'
 							: 'Each control is checked again when you reach it.'}
@@ -414,7 +431,9 @@
 						>{/if}
 					{#if index < plan.steps.length - 1}
 						<Button disabled={busy} onclick={() => void move('next')}
-							>{index < 0 ? (cn ? '开始' : 'Start') : cn ? '下一步' : 'Next'}</Button
+							>{index < 0 && plan.alternative
+								? (cn ? '带我查看：' : 'Show me ') + t(plan.alternative)
+								: index < 0 ? (cn ? '开始' : 'Start') : cn ? '下一步' : 'Next'}</Button
 						>
 					{:else}<Button disabled={busy} onclick={() => stop(true, true)}>{cn ? '完成' : 'Finish'}</Button
 						>{/if}

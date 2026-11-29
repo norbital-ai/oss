@@ -31,7 +31,7 @@ it('keeps the primary tab targeted when its page mounts nested metrics tabs', ()
 	}
 });
 
-async function setup(mounted: boolean) {
+async function setup(mounted: boolean, alternative?: string) {
 	await page.viewport(1100, 780);
 	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
 	const container = document.createElement('div');
@@ -57,6 +57,7 @@ async function setup(mounted: boolean) {
 				tourPlan: () =>
 					Effect.succeed({
 						session: 'test',
+						...(alternative ? { alternative } : {}),
 						checks: [{ id: 'more', sidebar: true }],
 						steps: [
 							{ id: 'more', caption: 'Open More' },
@@ -171,3 +172,17 @@ it.each([390, 1100])(
 		}
 	}
 );
+
+it('offers the alternative by name and waits for the member to choose it', async () => {
+	const f = await setup(true, 'Work');
+	try {
+		await page.getByRole('button', { name: 'Show me around' }).click();
+		await expect.element(page.getByRole('button', { name: 'Show me Work' })).toBeVisible();
+		expect(f.moves).not.toContain('next');
+		await expect.element(page.getByRole('button', { name: 'Start' })).not.toBeInTheDocument();
+		await page.getByRole('button', { name: 'Show me Work' }).click();
+		await expect.element(page.getByText('1 / 2 · Open More')).toBeVisible();
+	} finally {
+		await f.cleanup();
+	}
+});

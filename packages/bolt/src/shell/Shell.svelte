@@ -118,7 +118,9 @@
 	let { config }: { config: ShellMountConfig } = $props();
 
 	// svelte-ignore state_referenced_locally
+	let billingPaused = $state(false);
 	const api = shell_api(config.fetch, {
+		billing_paused: () => { billingPaused = true; },
 		after_mutation: () =>
 			page_live_mode() === 'snapshot' && bolt !== null ? bolt.refresh() : Effect.void
 	});
@@ -1323,13 +1325,13 @@
 			<AccessCard
 				eyebrow={t('Opening')}
 				name={workspace?.name ?? config.workspace_name}
-				title={t('Unable to open the workspace')}
+				title={billingPaused ? (locale.startsWith('zh') ? '工作区因账单问题已暂停' : 'Workspace paused for billing') : t('Unable to open the workspace')}
 				description={t(failure.message)}
 				hint={`${failure.status === 0 ? t('Connection error') : `HTTP ${failure.status}`} · ${failure.code}`}
 			>
 				<span class="sr-only" role="alert">{t(failure.message)}</span>
 				<Button class="access-action w-full" onclick={() => location.reload()}
-					>{t('Try again')}</Button
+					>{billingPaused ? (locale.startsWith('zh') ? '查看恢复步骤' : 'View recovery steps') : t('Try again')}</Button
 				>
 			</AccessCard>
 		</Access>
@@ -1545,7 +1547,13 @@
 						</AppHeader>
 					</div>
 				{/if}
-				{#if !embeddedCommandCenter && canTour(boot) && sync !== 'closed'}
+				{#if billingPaused}
+					<div role="alert" class="flex flex-wrap items-center justify-between gap-2 border-b bg-muted px-4 py-2 text-sm">
+						<span>{locale.startsWith('zh') ? '工作区因账单问题已暂停。' : 'Workspace access is paused for billing.'}</span>
+						<Button variant="outline" onclick={() => location.reload()}>{locale.startsWith('zh') ? '查看恢复步骤' : 'View recovery steps'}</Button>
+					</div>
+				{/if}
+				{#if !billingPaused && !embeddedCommandCenter && canTour(boot) && sync !== 'closed'}
 					<Tour
 						{api}
 						{locale}

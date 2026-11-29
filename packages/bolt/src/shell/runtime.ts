@@ -110,6 +110,7 @@ export function shell_api(
 	f: typeof fetch = (input, init) => fetch(input, init),
 	options: {
 		readonly base?: string;
+		readonly billing_paused?: () => void;
 		/** Refresh the owning snapshot client after a successful native mutation. */
 		readonly after_mutation?: () => Effect.Effect<void, { readonly message: string }>;
 	} = {}
@@ -138,6 +139,7 @@ export function shell_api(
 	});
 	const wireError = (body: Json, status: number): ShellError => {
 		const refused = Schema.decodeUnknownOption(failureSchema)(body);
+		if (status === 402 && Option.getOrUndefined(refused)?.error.code === 'paymentRequired') options.billing_paused?.();
 		return Option.isNone(refused) || (status >= 500 && refused.value.error.code === 'internal')
 			? requestFailure(status, Option.getOrUndefined(refused)?.error.workspace)
 			: refused.value.error.code === 'rate_limited'
