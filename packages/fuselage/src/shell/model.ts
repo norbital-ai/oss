@@ -94,10 +94,14 @@ export function workspace_landing(
 ): string | null {
 	if (landing === undefined) return null;
 	const leaves = (items: readonly NavItem[]): NavItem[] =>
-		items.flatMap((item) => item.children === undefined ? [item] : leaves(item.children));
-	const apps = leaves(model.sections.find((section) => section.key === 'applications')?.items ?? []);
-	return apps.find((app) => app.key === landing.app)?.href ??
-		(landing.single_app && !admin && apps.length === 1 ? apps[0]?.href ?? null : null);
+		items.flatMap((item) => (item.children === undefined ? [item] : leaves(item.children)));
+	const apps = leaves(
+		model.sections.find((section) => section.key === 'applications')?.items ?? []
+	);
+	return (
+		apps.find((app) => app.key === landing.app)?.href ??
+		(landing.single_app && !admin && apps.length === 1 ? (apps[0]?.href ?? null) : null)
+	);
 }
 
 /** The tree without its portal pages: an app left with none drops, and a group left with no child. */
@@ -171,51 +175,62 @@ export function navigation_model(boot: ShellBoot, path: string, t: Translate): N
 	];
 	const group = (key: string, label: string, children: NavItem[]): NavItem[] => {
 		const first = children[0];
-		return first === undefined ? [] : [{
-			key,
-			label: t(label),
-			icon: null,
-			href: first.href,
-			active: children.some((c) => c.active),
-			children
-		}];
+		return first === undefined
+			? []
+			: [
+					{
+						key,
+						label: t(label),
+						icon: null,
+						href: first.href,
+						active: children.some((c) => c.active),
+						children
+					}
+				];
 	};
 	const preview = boot.workspace.live !== undefined;
-	const utilities = preview ? [] : [
-		...group(
-			'settings',
-			'Settings',
-			boot.admin && s.settings
-				? [
-						leaf('organization', 'Organization', 'concept:workspace', '/settings/organization'),
-						leaf('integrations', 'Integrations', 'concept:integrations', '/settings/integrations'),
-						leaf('secrets', 'Secrets', 'lucide:key-round', '/settings/secrets')
-					]
-				: []
-		),
-		...group('system', 'System', [
-			...(command_center_tabs(s, boot.admin, preview).length > 0
-				? [leaf('command-center', 'Command center', 'lucide:radar', '/command-center')]
-				: []),
-			...(s.studio
-				? boot.host_surfaces !== undefined && boot.host_surfaces.length > 0
-					? boot.host_surfaces.map((hs) => leaf(hs.key, hs.label, hs.icon, `/${hs.segment}`))
-					: [leaf('studio', 'Workspace Studio', 'concept:studio', '/studio')]
-				: [])
-		]),
-		...group(
-			'portals',
-			'Portals',
-			boot.nav
-				.flatMap(portalPages)
-				.map((p) => leaf(`${p.app}/${p.name}`, p.title, p.icon ?? 'lucide:app-window', p.href))
-		),
-		...group(
-			'kiosks',
-			'Kiosks',
-			boot.kiosks.map((k) => leaf(k.name, k.title, k.icon ?? 'lucide:app-window', k.href))
-		)
-	];
+	const utilities = preview
+		? []
+		: [
+				...group(
+					'settings',
+					'Settings',
+					boot.admin && s.settings
+						? [
+								leaf('organization', 'Organization', 'concept:workspace', '/settings/organization'),
+								leaf(
+									'integrations',
+									'Integrations',
+									'concept:integrations',
+									'/settings/integrations'
+								),
+								leaf('secrets', 'Secrets', 'lucide:key-round', '/settings/secrets')
+							]
+						: []
+				),
+				...group('system', 'System', [
+					...(command_center_tabs(s, boot.admin, preview).length > 0
+						? [leaf('command-center', 'Command center', 'lucide:radar', '/command-center')]
+						: []),
+					...(s.studio
+						? boot.host_surfaces !== undefined && boot.host_surfaces.length > 0
+							? boot.host_surfaces.map((hs) => leaf(hs.key, hs.label, hs.icon, `/${hs.segment}`))
+							: [leaf('studio', 'Foundry', 'concept:studio', '/studio')]
+						: [])
+				]),
+				...group(
+					'portals',
+					'Portals',
+					boot.nav
+						.flatMap(portalPages)
+						.map((p) => leaf(`${p.app}/${p.name}`, p.title, p.icon ?? 'lucide:app-window', p.href))
+				),
+				...group(
+					'kiosks',
+					'Kiosks',
+					boot.kiosks.map((k) => leaf(k.name, k.title, k.icon ?? 'lucide:app-window', k.href))
+				)
+			];
 	return {
 		workspace: {
 			handle: boot.workspace.handle ?? null,

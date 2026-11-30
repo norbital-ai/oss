@@ -31,7 +31,10 @@ const bundle = moduleUrl(`export const mount_studio = (target, props) => {
 		unmount: async () => { document.body.dataset.studioUnmounted = 'yes'; }
 	};
 };`);
-const withSlot = async (url: string | undefined, check: (state: { props: StudioProps }) => Promise<void>) => {
+const withSlot = async (
+	url: string | undefined,
+	check: (state: { props: StudioProps }) => Promise<void>
+) => {
 	const target = document.body.appendChild(document.createElement('div'));
 	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
 	const state = reactive({ bundle: url, props });
@@ -58,14 +61,14 @@ it('mounts the bundle, carries a moved URL in, and unmounts on leave', async () 
 
 it('says so when the host serves no bundle, or one that cannot be used', async () => {
 	await withSlot(undefined, async () => {
-		await expect.element(page.getByText('Workspace Studio could not be loaded.')).toBeVisible();
+		await expect.element(page.getByText('Foundry could not be loaded.')).toBeVisible();
 	});
 	await withSlot(moduleUrl('export const nothing = 1;'), async () => {
-		await expect.element(page.getByText('Workspace Studio could not be loaded.')).toBeVisible();
+		await expect.element(page.getByText('Foundry could not be loaded.')).toBeVisible();
 	});
 	const gone = moduleUrl('');
 	URL.revokeObjectURL(gone);
 	await withSlot(gone, async () => {
-		await expect.element(page.getByText('Workspace Studio could not be loaded.')).toBeVisible();
+		await expect.element(page.getByText('Foundry could not be loaded.')).toBeVisible();
 	});
 });

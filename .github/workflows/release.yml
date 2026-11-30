@@ -111,8 +111,11 @@ jobs:
 
           published=0
           skipped=0
+          to_publish=()
           mapfile -t packages < <(node --input-type=module -e \
             "import { publicPackageDirectories } from './scripts/lib/package-release.ts'; console.log(publicPackageDirectories.join('\\n'))")
+          # Pass 1: verify every package before publishing any, so a changed package at an occupied
+          # version never leaves the registry with a half-published set.
           for package in "${packages[@]}"; do
             name="$(node -p "require('./packages/$package/package.json').name")"
             version="$(node -p "require('./packages/$package/package.json').version")"
@@ -120,13 +123,19 @@ jobs:
             if [ -n "$published_integrity" ]; then
               packed_integrity="$(node -p "require('./dist/package-release.json').entries.find((entry) => entry.name === '$name').integrity")"
               if [ "$published_integrity" != "$packed_integrity" ]; then
-                echo "::error::$name@$version is published with different bytes; give the changed package a new version"
+                echo "::error::$name@$version is published with different bytes; give the changed package a new version (and any workspace dependents)"
                 exit 1
               fi
               echo "skip    $name@$version is already published with these bytes"
               skipped=$((skipped + 1))
               continue
             fi
+            to_publish+=("$package")
+          done
+          # Pass 2: publish all verified fresh packages.
+          for package in "${to_publish[@]}"; do
+            name="$(node -p "require('./packages/$package/package.json').name")"
+            version="$(node -p "require('./packages/$package/package.json').version")"
             echo "publish $name@$version"
             npm publish "dist/package-archives/$package.tgz" \
               --access public \

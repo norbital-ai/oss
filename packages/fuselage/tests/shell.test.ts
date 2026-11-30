@@ -7,7 +7,13 @@ import { Context, Effect, Fiber, Layer, ManagedRuntime, Option, Result, Schema }
 import { TestClock } from 'effect/testing';
 import { mount_edge } from '@norbital-ai/ui/effect';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
-import { DbError, StudioOp, studio_view, suggest_message, type StudioState } from '@norbital-ai/host-api';
+import {
+	DbError,
+	StudioOp,
+	studio_view,
+	suggest_message,
+	type StudioState
+} from '@norbital-ai/host-api';
 import { Files, Images } from '../src/engine/ports.ts';
 import { images_port } from '@norbital-ai/host-api/node';
 import { manifest as baseManifest } from './engine-fixture.ts';
@@ -33,7 +39,14 @@ import {
 } from '../src/shell/nav.ts';
 import { challenge_queue, kiosk_fetch, visitor_fetch, shell_api } from '../src/shell/runtime.ts';
 import { FuselageRoutes } from '../src/protocol/http.ts';
-import { active_app, media, navigation_model, workspace_landing, type NavModel, type NavItem } from '../src/shell/model.ts';
+import {
+	active_app,
+	media,
+	navigation_model,
+	workspace_landing,
+	type NavModel,
+	type NavItem
+} from '../src/shell/model.ts';
 import { file_attachments } from '../src/engine/agent/attachments.ts';
 import { decode_manifest, type EngineManifest } from '../src/engine/manifest.ts';
 /** The Node host's image port, as the agent's attachments read through it. */
@@ -485,7 +498,10 @@ describe('exposure (the boot catalog ui reads)', () => {
 				};
 				expect((yield* exposure(source, auth))['jobs']?.syncs).toBeUndefined();
 				expect(
-					(yield* exposure(source, { ...auth, capabilities: { ...auth.capabilities, syncs: ['jobs.jobs'] } }))['jobs']?.syncs
+					(yield* exposure(source, {
+						...auth,
+						capabilities: { ...auth.capabilities, syncs: ['jobs.jobs'] }
+					}))['jobs']?.syncs
 				).toEqual({
 					jobs: { kind: 'remote', with: 'operations' }
 				});
@@ -784,17 +800,26 @@ describe('exposure (the boot catalog ui reads)', () => {
 
 describe('member workspace landing', () => {
 	const item = (key: string, children?: readonly NavItem[]): NavItem => ({
-		key, href: '/app/' + key, label: key, icon: null, active: false, ...(children ? { children } : {})
+		key,
+		href: '/app/' + key,
+		label: key,
+		icon: null,
+		active: false,
+		...(children ? { children } : {})
 	});
 	const model = (...apps: NavItem[]): NavModel => ({
 		workspace: { handle: null, name: 'Workspace', logo: null, others: [] },
-		user: { name: 'Staff', email: '', role: '' }, utilities: [],
+		user: { name: 'Staff', email: '', role: '' },
+		utilities: [],
 		sections: [{ key: 'applications', label: 'Applications', items: apps }]
 	});
 	const settings = { app: 'people', single_app: true } as const;
-	const sales = item('sales'), people = item('people');
+	const sales = item('sales'),
+		people = item('people');
 	it('uses the granted preferred app even in a group', () => {
-		expect(workspace_landing(model(sales, item('operations', [people])), settings, false)).toBe('/app/people');
+		expect(workspace_landing(model(sales, item('operations', [people])), settings, false)).toBe(
+			'/app/people'
+		);
 	});
 	it('opens a sole accessible module only for non-admins who have opted in', () => {
 		expect(workspace_landing(model(sales), settings, false)).toBe('/app/sales');
@@ -895,7 +920,16 @@ describe('preview environments drop the meta tools', () => {
 	});
 	it('every workspace route returns to the apps launcher while application routes stay', () => {
 		expect(
-			['/studio', '/studio/changes', '/command-center/people', '/settings/integrations', '/inbox', '/settings/organization', '/command-center/automations', '/settings/secrets'].map(at)
+			[
+				'/studio',
+				'/studio/changes',
+				'/command-center/people',
+				'/settings/integrations',
+				'/inbox',
+				'/settings/organization',
+				'/command-center/automations',
+				'/settings/secrets'
+			].map(at)
 		).toEqual(Array.from({ length: 8 }, () => ({ kind: 'home' })));
 		expect(at('/app/sales/quotes')).toEqual({ kind: 'page', app: 'sales', page: 'quotes' });
 		expect(preview_route({ kind: 'studio', surface: 'studio', path: '' }, false)).toEqual({
@@ -936,7 +970,7 @@ describe('preview environments drop the meta tools', () => {
 			'items' in x ? x.items.map((i) => i.key) : [x.key, ...(x.children ?? []).map((c) => c.key)]
 		);
 		expect(keys).not.toEqual(expect.arrayContaining(['approvals', 'command-center', 'settings']));
-		expect(model.sections.map(section => section.key)).toEqual(['applications']);
+		expect(model.sections.map((section) => section.key)).toEqual(['applications']);
 		expect(model.utilities).toEqual([]);
 		expect(command_center_tabs(surfaces(m, auth.actor, true, true, true), true, true)).toEqual([]);
 	});
@@ -1028,8 +1062,13 @@ describe('routes and hrefs', () => {
 		]);
 		// host-declared surfaces route generically with opaque sub-paths
 		const hostSurfaces = [
-			{ key: 'improvements', label: 'Improvements', icon: 'lucide:wrench', segment: 'improvements' },
-			{ key: 'studio', label: 'Workspace Studio', icon: 'concept:studio', segment: 'studio' }
+			{
+				key: 'improvements',
+				label: 'Improvements',
+				icon: 'lucide:wrench',
+				segment: 'improvements'
+			},
+			{ key: 'studio', label: 'Foundry', icon: 'concept:studio', segment: 'studio' }
 		];
 		expect([
 			route(m, new URL('https://x.test/improvements'), hostSurfaces),
@@ -1115,7 +1154,10 @@ describe('visitor fetch', () => {
 				try: async () => {
 					const seen: { url: string; kiosk: string | null }[] = [];
 					const f: typeof fetch = async (input, init = {}) => {
-						seen.push({ url: String(input), kiosk: new Headers(init.headers).get('Fuselage-Kiosk') });
+						seen.push({
+							url: String(input),
+							kiosk: new Headers(init.headers).get('Fuselage-Kiosk')
+						});
 						return new Response('{}');
 					};
 					let at: string | null = 'lobby';
@@ -1160,7 +1202,10 @@ describe('visitor fetch', () => {
 		// there is no single-model form: a model name and its arguments are no request
 		expect(admits(visitor, { m: 'query', a: ['openings', {}] })).toBe(false);
 		expect(
-			FuselageRoutes['POST /__fuselage/live'].admits(visitor, { m: 'aggregate', a: ['openings', {}] })
+			FuselageRoutes['POST /__fuselage/live'].admits(visitor, {
+				m: 'aggregate',
+				a: ['openings', {}]
+			})
 		).toBe(false);
 		expect(
 			FuselageRoutes['POST /__fuselage/live'].admits(visitor, {
@@ -1170,7 +1215,10 @@ describe('visitor fetch', () => {
 		).toBe(false);
 		expect(FuselageRoutes['POST /__fuselage/live'].admits(visitor, undefined)).toBe(false);
 		expect(
-			FuselageRoutes['POST /__fuselage/live'].admits(member([]), { m: 'query', a: [{ orders: {} }] })
+			FuselageRoutes['POST /__fuselage/live'].admits(member([]), {
+				m: 'query',
+				a: [{ orders: {} }]
+			})
 		).toBe(true);
 	});
 });
@@ -1232,8 +1280,12 @@ describe('sidebar model', () => {
 	) => (items ?? []).map((i) => [i.key, (i.children ?? []).map((c) => c.key)]);
 	it('non-admin navigation has no Settings group even with a stale surface flag', () => {
 		const boot = bootOf(member(['sales']));
-		const model = navigation_model({ ...boot, surfaces: { ...boot.surfaces, settings: true } }, '/', key => key);
-		expect(model.utilities.map(item => item.key)).not.toContain('settings');
+		const model = navigation_model(
+			{ ...boot, surfaces: { ...boot.surfaces, settings: true } },
+			'/',
+			(key) => key
+		);
+		expect(model.utilities.map((item) => item.key)).not.toContain('settings');
 	});
 	it("an app's page at its folder's own address is not open beside the sibling below it", () => {
 		const pages = [
@@ -1303,7 +1355,9 @@ describe('sidebar model', () => {
 			page: 'clock'
 		});
 		expect(route(m, new URL('http://x/kiosk/nope/clock'))).toEqual({ kind: 'not_found' });
-		expect(frame_policy(m, '/kiosk/lobby/welcome')).toBe("frame-ancestors 'self'; img-src 'self' data: blob:");
+		expect(frame_policy(m, '/kiosk/lobby/welcome')).toBe(
+			"frame-ancestors 'self'; img-src 'self' data: blob:"
+		);
 		expect(is_open_route(m, { kind: 'kiosk', kiosk: 'lobby', page: 'welcome' })).toBe(true);
 		expect(is_open_route(m, { kind: 'kiosk', kiosk: 'clock', page: 'clock' })).toBe(false);
 		expect(
@@ -1660,14 +1714,20 @@ describe('embedding', () => {
 		expect(frame_policy(embedded, '/kiosk/lobby/welcome')).toBe(
 			`frame-ancestors 'self' ${partner}; img-src 'self' data: blob:`
 		);
-		expect(frame_policy(m, '/app/hr/kiosk/clock')).toBe("frame-ancestors 'self'; img-src 'self' data: blob:");
-		expect(frame_policy(m, '/kiosk/lobby/welcome')).toBe("frame-ancestors 'self'; img-src 'self' data: blob:");
+		expect(frame_policy(m, '/app/hr/kiosk/clock')).toBe(
+			"frame-ancestors 'self'; img-src 'self' data: blob:"
+		);
+		expect(frame_policy(m, '/kiosk/lobby/welcome')).toBe(
+			"frame-ancestors 'self'; img-src 'self' data: blob:"
+		);
 	});
 	it('a workspace document loads no remote image: a fetch on render would leak what text put in its URL', () => {
 		expect(frame_policy(embedded, '/app/sales/deals')).toMatch(/; img-src 'self' data: blob:$/);
 	});
 	it('every other page, and a route that is none, is framed by the workspace alone', () => {
-		expect(frame_policy(embedded, '/app/sales/deals')).toBe("frame-ancestors 'self'; img-src 'self' data: blob:");
+		expect(frame_policy(embedded, '/app/sales/deals')).toBe(
+			"frame-ancestors 'self'; img-src 'self' data: blob:"
+		);
 		expect(frame_policy(m, '/sign-in')).toBe("frame-ancestors 'self'; img-src 'self' data: blob:");
 		expect(frame_policy(m, '/nowhere')).toBe("frame-ancestors 'self'; img-src 'self' data: blob:");
 	});

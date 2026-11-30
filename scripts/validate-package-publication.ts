@@ -2,12 +2,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
-import { Console, Effect, FileSystem, Predicate, type PlatformError } from 'effect';
+import { Console, Effect, FileSystem, Predicate, Schema, type PlatformError } from 'effect';
 import { assertDeclarationEmit } from './lib/declaration-emit.ts';
-import {
-	inspectPackageArchive,
-	unexportedSpecifiers
-} from './lib/package-archive.ts';
+import { inspectPackageArchive, unexportedSpecifiers } from './lib/package-archive.ts';
 import {
 	publicPackageDirectories,
 	readManifest,
@@ -35,8 +32,7 @@ export const copyWorkspace = Effect.fn('Publication.copyWorkspace')(function* (
 	const fs = yield* FileSystem.FileSystem;
 	yield* fs.makeDirectory(destination, { recursive: true });
 	for (const name of yield* fs.readDirectory(source)) {
-		if (excluded.has(name) || name.startsWith('build.staging'))
-			continue;
+		if (excluded.has(name) || name.startsWith('build.staging')) continue;
 		const from = path.join(source, name);
 		const to = path.join(destination, name);
 		// FileSystem.stat follows links; preserve a link rather than copying an external tree.
@@ -152,7 +148,10 @@ const consumeArchives = Effect.fn('Publication.consume')(function* (
 	const fs = yield* FileSystem.FileSystem;
 	const scratch = path.join(tmpdir(), 'norbital-scratch');
 	yield* fs.makeDirectory(scratch, { recursive: true });
-	const consumer = yield* fs.makeTempDirectoryScoped({ directory: scratch, prefix: 'package-consumer-' });
+	const consumer = yield* fs.makeTempDirectoryScoped({
+		directory: scratch,
+		prefix: 'package-consumer-'
+	});
 	for (let at = path.dirname(consumer); ; at = path.dirname(at)) {
 		if (yield* fs.exists(path.join(at, 'node_modules')))
 			return yield* new PublicationFailed({
@@ -168,9 +167,12 @@ const consumeArchives = Effect.fn('Publication.consume')(function* (
 	const effect = archives.flatMap(({ manifest }) => manifest.dependencies?.['effect'] ?? []).at(0);
 	if (effect === undefined)
 		return yield* new PublicationFailed({ message: 'No packed package depends on effect.' });
-	const family = ['effect', '@effect/platform-node', '@effect/platform-node-shared', '@effect/vitest'].map(
-		(name) => [name, effect] as const
-	);
+	const family = [
+		'effect',
+		'@effect/platform-node',
+		'@effect/platform-node-shared',
+		'@effect/vitest'
+	].map((name) => [name, effect] as const);
 	// a packed dependency on another first-party package resolves to its archive, never the registry
 	yield* fs.writeFileString(
 		path.join(consumer, 'package.json'),
@@ -185,7 +187,12 @@ const consumeArchives = Effect.fn('Publication.consume')(function* (
 	yield* capture('bun', ['install', '--ignore-scripts'], consumer);
 	yield* capture(
 		'node',
-		['--input-type=module', '-e', PROBE, JSON.stringify(archives.flatMap(({ manifest }) => entriesOf(manifest)))],
+		[
+			'--input-type=module',
+			'-e',
+			PROBE,
+			JSON.stringify(archives.flatMap(({ manifest }) => entriesOf(manifest)))
+		],
 		consumer
 	);
 	yield* capture(path.join(consumer, 'node_modules', '.bin', 'fuselage'), ['--help'], consumer);
@@ -194,7 +201,35 @@ export const validatePackagePublication = Effect.scoped(
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
 		const license = yield* fs.readFileString(path.join(repositoryRoot, 'LICENSE'));
-		yield* readPublicPackageEntries(repositoryRoot);
+		const entries = yield* readPublicPackageEntries(repositoryRoot);
+		const expectedVersions = new Map<string, string>(
+			entries.map((entry) => [entry.name, entry.version])
+		);
+		// Guard against stale workspace versions in oss/bun.lock: `bun pm pack` resolves `workspace:*` from bun.lock,
+		// so a drifted lockfile silently packs older sibling versions into published tarballs.
+		const OssBunLock = Schema.Struct({
+			workspaces: Schema.optionalKey(
+				Schema.Record(
+					Schema.String,
+					Schema.Struct({
+						name: Schema.optionalKey(Schema.String),
+						version: Schema.optionalKey(Schema.String)
+					})
+				)
+			)
+		});
+		const lockText = yield* fs.readFileString(path.join(repositoryRoot, 'bun.lock'));
+		const lockJson = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(OssBunLock))(
+			lockText.replace(/,(\s*[}\]])/g, '$1')
+		).pipe(Effect.mapError((error) => new PublicationFailed({ message: String(error) })));
+		for (const directory of publicPackageDirectories) {
+			const expected = entries.find((entry) => entry.directory === directory);
+			const locked = lockJson.workspaces?.[`packages/${directory}`];
+			if (expected !== undefined && locked?.version !== expected.version)
+				return yield* new PublicationFailed({
+					message: `oss/bun.lock has packages/${directory} at ${locked?.version ?? 'missing'}, expected ${expected.version}. Run \`bun install --lockfile-only --ignore-scripts\` in oss/.`
+				});
+		}
 		yield* assertSpecifiersExported();
 		const output = yield* fs.makeTempDirectoryScoped({
 			directory: yield* scratchRoot(),
@@ -216,7 +251,17 @@ export const validatePackagePublication = Effect.scoped(
 				yield* fs.remove(path.join(packageDirectory, 'build'), { recursive: true, force: true });
 			}
 			const archive = yield* packInto(packageDirectory, path.join(output, 'archives', directory));
-			const inspected = yield* inspectPackageArchive(archive, { directory, repositoryLicense: license });
+			const inspected = yield* inspectPackageArchive(archive, {
+				directory,
+				repositoryLicense: license
+			});
+			for (const [dep, ver] of Object.entries(inspected.manifest.dependencies ?? {})) {
+				const sibling = expectedVersions.get(dep);
+				if (sibling !== undefined && ver !== sibling)
+					return yield* new PublicationFailed({
+						message: `${inspected.manifest.name ?? directory} packed ${dep}@${ver}, expected sibling version ${sibling}.`
+					});
+			}
 			if (manifest.scripts?.build) yield* assertArchiveDeclarations(archive, directory, output);
 			archives.push({ archive, manifest: inspected.manifest });
 		}

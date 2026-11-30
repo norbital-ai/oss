@@ -1,6 +1,6 @@
 {
 	"name": "@norbital-ai/oss",
-	"version": "0.0.3",
+	"version": "0.0.4",
 	"private": true,
 	"type": "module",
 	"packageManager": "bun@1.4.1",
@@ -24,6 +24,7 @@
 	},
 	"scripts": {
 		"build": "turbo build --concurrency=1",
+		"bump": "node scripts/bump.ts",
 		"check": "bun run packages:build && bun run lint && bun run types:compat && bun run test && bun run build && bun run publication:check",
 		"format": "prettier --write .",
 		"format:check": "prettier --check .",

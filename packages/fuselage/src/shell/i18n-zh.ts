@@ -16,7 +16,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'No policies': '无策略',
 	'Auto-arrange': '自动排列',
 	'Auto-refresh': '自动刷新',
-	'Workspace Studio could not be loaded.': '无法加载工作区 Studio。',
+	'Foundry could not be loaded.': '无法加载 Foundry。',
 	'Reload the page. If it keeps happening, the host is not serving Studio.':
 		'请重新加载页面。如果问题持续出现，说明主机没有提供 Studio。',
 	Page: '页面',
@@ -682,7 +682,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	Close: '关闭',
 	Workspace: '工作区',
 	Warnings: '警告',
-	'Workspace Studio': '工作区 Studio',
+	Foundry: 'Foundry',
 	'Workspace navigation': '工作区导航',
 	'You are invited to this workspace as': '您受邀以以下身份加入此工作区：',
 	'Secure access': '安全访问',

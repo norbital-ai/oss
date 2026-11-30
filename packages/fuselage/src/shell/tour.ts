@@ -75,7 +75,7 @@ export function tourTargets(
 			parent: 'command-center'
 		});
 	}
-	if (b.surfaces.studio) utility('studio', 'Workspace Studio', '/studio');
+	if (b.surfaces.studio) utility('studio', 'Foundry', '/studio');
 	if (b.personal_connections?.length) {
 		targets.push(
 			{ id: 'account', label: 'Open account menu' },

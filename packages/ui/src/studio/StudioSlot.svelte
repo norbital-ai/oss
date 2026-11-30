@@ -44,26 +44,26 @@
 		}
 		loading = true;
 		return Effect.acquireRelease(open(path, target), (view) =>
-					Effect.promise(() => view.unmount()).pipe(
-						Effect.ensuring(
-							Effect.sync(() => {
-								mounted = undefined;
-							})
-						)
+			Effect.promise(() => view.unmount()).pipe(
+				Effect.ensuring(
+					Effect.sync(() => {
+						mounted = undefined;
+					})
+				)
+			)
+		).pipe(
+			Effect.andThen(Effect.never),
+			Effect.catch((cause) =>
+				Effect.logWarning(cause).pipe(
+					Effect.andThen(
+						Effect.sync(() => {
+							loading = false;
+							failed = true;
+						})
 					)
-				).pipe(
-					Effect.andThen(Effect.never),
-					Effect.catch((cause) =>
-						Effect.logWarning(cause).pipe(
-							Effect.andThen(
-								Effect.sync(() => {
-									loading = false;
-									failed = true;
-								})
-							)
-						)
-					)
-				);
+				)
+			)
+		);
 	});
 	watch(
 		() => props,
@@ -75,7 +75,7 @@
 	<EmptyState
 		size="fill"
 		tone="danger"
-		title={props.t('Workspace Studio could not be loaded.')}
+		title={props.t('Foundry could not be loaded.')}
 		hint={props.t('Reload the page. If it keeps happening, the host is not serving Studio.')}
 	/>
 {:else}
