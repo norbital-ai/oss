@@ -3,7 +3,7 @@
 	a confirmation card for a held call, and the running turn's text as it streams. Posting answers at once; the turn
 	runs after it, and everything it writes (the reply growing flush by flush, each tool call running then finished) is
 	rows of the conversation's live transcript, patched in over the page's one live stream; the conversation list, each
-	one's status and plan are a live read too. Nothing polls and there is no second stream. Enter sends (under a coarse
+	one's status and plan are a live read too. These reads share one stream. Enter sends (under a coarse
 	pointer it is a new line and the Send button sends), Shift+Enter is a new line, Cmd/Ctrl+Enter sends now; the timer beside send schedules the message for a time or for when the agent finishes,
 	and what is scheduled lists above the composer (edit, remove). With triage each triaged row carries its state: "reading…"
 	while pending (with respond-now), "responding" once admitted and its turn runs; every message that came in is
@@ -32,7 +32,7 @@
 -->
 <script lang="ts">
 	import { attach as attachEffect, observe as liveEdge, fork } from '@norbital-ai/ui/effect';
-	import { Deferred, Effect, FiberSet, Predicate, Schema, Stream } from 'effect';
+	import { Deferred, Effect, FiberSet, Predicate, Queue, Schema, Stream } from 'effect';
 	import { getContext, tick, untrack, type Snippet } from 'svelte';
 	import { readPreference, writePreference } from '../preferences.ts';
 	import { humanise, date_time, BRIEF_TIMESTAMP } from '../i18n.ts';
@@ -1003,57 +1003,71 @@
 		seenPreview = $state<string | null>(null);
 	const recordedPreview = $derived(previewsOf(rows).at(-1) ?? null);
 	const hasTestStep = $derived(rows.some((row) => row.tool?.behavior.progress_check === true));
-	let previewStudio = $state<StudioView | null>(null);
+	let studioView = $state.raw<StudioView | undefined>(undefined);
 	const shownPreview = $derived(
 		recordedPreview === null
 			? null
-			: previewStudio === null
+			: studioView === undefined
 				? recordedPreview
-				: currentPreview(recordedPreview, previewStudio)
+				: currentPreview(recordedPreview, studioView)
 	);
 	const showingPreview = $derived(previewing && (shownPreview !== null || hasTestStep) && !thread);
 	// The host is usually a 40rem sheet; keep the transcript intact beneath its session view.
 	const railOverlay = $derived(panelRemWidth < 64);
 	const previewOverlay = $derived(panelRemWidth < 88);
-	watch(
-		() => (showingPreview ? (recordedPreview?.key ?? 'tests') : undefined),
-		(key) => {
-			previewStudio = null;
-			if (key === undefined) return;
-			dispatch(
-				api.studio().pipe(
-					Effect.tap((state) =>
-						Effect.sync(() => {
-							if ((recordedPreview?.key ?? 'tests') === key && showingPreview)
-								previewStudio = state;
-						})
-					),
-					// Hosts without Studio keep the recorded preview.
-					Effect.catch(() => Effect.void),
-					Effect.asVoid
-				)
+	const approvalIds = $derived(
+		read_only ? '' : rows.flatMap((row) => row.tool?.approval ?? []).join(',')
+	);
+	const previewKey = $derived(
+		previewing && !thread ? recordedPreview?.key ?? (hasTestStep ? 'tests' : undefined) : undefined
+	);
+	const studioNeeded = $derived(previewKey !== undefined || approvalIds !== '');
+	let requestStudioRefresh: (() => void) | undefined;
+	watch([() => approvalIds, () => previewKey], () => requestStudioRefresh?.());
+	const studioEvents = attachEffect(() => {
+		if (!studioNeeded)
+			return Effect.sync(() => {
+				studioView = undefined;
+			});
+		const url = based(`${SHELL}/studio/events`);
+		const read = api.studio().pipe(
+			Effect.match({
+				onSuccess: (state) => {
+					studioView = state;
+				},
+				onFailure: (error) => {
+					if (error.status === 401 || error.status === 403) studioView = undefined;
+				}
+			})
+		);
+		if (typeof EventSource === 'undefined') return read;
+		return Effect.gen(function* () {
+			// One current snapshot read and, during a burst, at most one refresh waiting behind it.
+			const refresh = yield* Queue.sliding<void>(1);
+			const signal = () => void Queue.offerUnsafe(refresh, undefined);
+			requestStudioRefresh = signal;
+			yield* Effect.addFinalizer(() =>
+				Effect.sync(() => {
+					if (requestStudioRefresh === signal) requestStudioRefresh = undefined;
+				})
 			);
-		}
-	);
-	const previewEvents = attachEffect(() =>
-		typeof EventSource === 'undefined'
-			? Effect.void
-			: studio_events(based(`${SHELL}/studio/events`)).pipe(
-					Stream.runForEach((frame) =>
-						frame.kind === 'tests' || frame.kind === 'source' || frame.kind === 'change'
-							? api.studio().pipe(
-									Effect.tap((state) =>
-										Effect.sync(() => {
-											previewStudio = state;
-										})
-									),
-									Effect.asVoid
-								)
-							: Effect.void
-					),
-					Effect.catch(() => Effect.void)
-				)
-	);
+			signal();
+			yield* Effect.all(
+				[
+					Stream.runForEach(Stream.fromQueue(refresh), () => read),
+					studio_events(url, signal).pipe(
+						Stream.runForEach((frame) =>
+							frame.kind === 'tests' || frame.kind === 'source' || frame.kind === 'change'
+								? Effect.sync(signal)
+								: Effect.void
+						),
+						Effect.catch(() => Effect.void)
+					)
+				],
+				{ concurrency: 'unbounded', discard: true }
+			);
+		});
+	});
 	watch(
 		() => (showingPreview ? (shownPreview?.key ?? null) : null),
 		(key) => {
@@ -1262,12 +1276,11 @@
 		class="absolute inset-y-0 right-0 z-30 flex w-full min-w-0 flex-col overflow-hidden border-l border-border bg-background @min-[88rem]:relative @min-[88rem]:w-[56rem] @min-[88rem]:shrink-0"
 		aria-label={t('Preview')}
 		data-agent-preview={shownPreview?.url ?? 'tests'}
-		{@attach previewEvents}
 	>
 		<!-- the bundle is the frame's version: another bundle (or a rebuild) reloads it, the same one never does -->
 		<PreviewFrame
 			src={shownPreview?.url ?? null}
-			tests={previewStudio?.tests}
+			tests={studioView?.tests}
 			version={shownPreview?.key}
 			title={t('Preview')}
 			label={shownPreview?.about?.['message']}
@@ -1287,6 +1300,7 @@
 	share one responsive conversation column -->
 <div
 	{@attach lifetime}
+	{@attach studioEvents}
 	class="-m-4 flex h-[calc(100%+2rem)] min-h-0 flex-col bg-card"
 	style:background-color="var(--card)"
 	data-agent-panel
@@ -1315,6 +1329,7 @@
 					<Transcript
 						{ctx}
 						{api}
+						studio={studioView}
 						{t}
 						{zone}
 						{admin}

@@ -412,10 +412,10 @@ export class StudioStreamFailed extends Schema.TaggedError<StudioStreamFailed>()
 }) {}
 /**
  * Studio's server-sent frames at `url` (the shell's `/__fuselage/shell/studio/events` under the workspace or a host's
- * endpoint) as a stream; the event source closes with the stream. An undecodable event or a dropped connection fails it
- * with `StudioStreamFailed`.
+ * endpoint) as a stream; the event source closes with the stream. On each open, including automatic reconnects,
+ * `onOpen` can refresh a snapshot to cover frames missed while disconnected. An invalid frame fails the stream.
  */
-export const studio_events = (url: string) =>
+export const studio_events = (url: string, onOpen?: () => void) =>
 	Stream.callback<StudioFrame, StudioStreamFailed>((queue) =>
 		Effect.acquireRelease(
 			Effect.try({
@@ -426,6 +426,7 @@ export const studio_events = (url: string) =>
 		).pipe(
 			Effect.tap((source) =>
 				Effect.sync(() => {
+					if (onOpen !== undefined) source.onopen = onOpen;
 					source.onmessage = (event: MessageEvent<unknown>) => {
 						const decoded = Schema.decodeUnknownResult(Schema.fromJsonString(StudioFrame))(event.data);
 						if (decoded._tag === 'Success') Queue.offerUnsafe(queue, decoded.success);

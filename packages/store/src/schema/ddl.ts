@@ -1631,10 +1631,8 @@ const record_labelObjects = Effect.fnUntraced(function* (t: Table, tz: string) {
 	);
 	const input = `SELECT jsonb_build_object(${values.join(', ')}) AS j FROM (SELECT ${args.length === 0 ? '1 AS unused' : args.join(', ')}) label_inputs`;
 	const read = (path: string) => `(label_row.j #> ARRAY[${path.split('.').map(lit).join(', ')}])`;
-	const text = (fenced: boolean) => label_text_sql(program.sql(read, fenced), `(${input}) label_row`, fenced);
-	// The name versions what the label means (its unfenced text, as before fencing); the fenced body only plans it.
-	const name = `fus_record_label_${t.model.slice(0, 22)}_${hash8(canonical([text(false), types]))}`;
-	const body = text(true);
+	const body = label_text_sql(program.sql(read, true), `(${input}) label_row`, true);
+	const name = `fus_record_label_${t.model.slice(0, 22)}_${hash8(canonical([body, types]))}`;
 	let delimiter = '$record_label$';
 	while (body.includes(delimiter)) delimiter = `${delimiter.slice(0, -1)}_$`;
 	const definition: SchemaObject = {

@@ -1,10 +1,6 @@
 // Native audit function SQL; the cell build packs these exact bytes.
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
 export const AUDIT_FUNCTIONS: readonly string[] = [
-	// An engine write statement sets `fuselage.write` to its own statement_timestamp(): its rows' history and erasure
-	// columns come from the statement itself, so the row trigger stays for raw SQL alone.
-	'drop function if exists fus_audit_mark() cascade',
-	'drop function if exists fus_write_context()',
 	// Store discovers this host provider by its exact signature; only an erase statement's own anonymised fields relax edit locks.
 	`create or replace function store_anonymise_fields(table_name text, record_id text) returns jsonb language plpgsql volatile as $fus_audit$
 declare fields jsonb;

@@ -7,8 +7,17 @@ queued conversion requests before the converter runs. Fuselage's `ctx.convert.do
 (`documentConverter` in `@norbital-ai/fuselage/engine`).
 
 ```bash
-docker run -d -p 8090:8080 -e CONVERT_API_KEYS=my-key -v convert-data:/var/lib/convert ghcr.io/norbital-ai/convert
+image=ghcr.io/norbital-ai/convert:latest
+docker pull "$image"
+docker run --rm --user 1000:1000 --read-only --tmpfs /tmp:mode=1777 -e HOME=/tmp \
+  -v convert-packages:/packages --entrypoint /bin/sh "$image" /opt/system-graph.sh
+docker run -d -p 8090:8080 -e CONVERT_API_KEYS=my-key -v convert-data:/var/lib/convert \
+  -v convert-packages:/packages:ro "$image"
 ```
+
+Run the installer with the runtime's image before first start and after an image upgrade. It installs the locked
+production dependencies once per image graph, hard-linked from Bun's cache in the `convert-packages` volume.
+Compose runs the same installer before starting its replicas. Norbital hosts mount their shared package store in its place.
 
 ## API
 
@@ -32,6 +41,7 @@ replica is free converts it. If the stream drops, the job carries on: resume wit
 | `POST /v1/ingest`         | `{ name, mime, bytes, options? }` (base64) → the event stream; `event: result` is the ingest below  |
 
 `POST /v1/jobs` also takes `{ op: 'ingest', name, mime, bytes }` (`202`; the result route answers the ingest as JSON).
+Job reads, including the events endpoint, return `404` if the job is missing or belongs to another key.
 
 ## Ingest
 

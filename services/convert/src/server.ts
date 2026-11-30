@@ -222,7 +222,7 @@ export function service(o: Options) {
 	const worker = `${hostname()}:${process.pid}:${Math.random().toString(36).slice(2, 8)}`;
 	let active = 0,
 		stopping = false;
-	/** Watchers on this replica, woken when a job it runs changes; the 250 ms poll covers the other replicas' jobs. */
+	/** Local work wakes these streams immediately. WATCH_MS bounds the delay for writes from other SQLite replicas. */
 	const watchers = new Set<() => void>();
 	const changed = () => watchers.forEach((w) => w());
 
@@ -605,9 +605,9 @@ export function service(o: Options) {
 				if (req.method !== 'GET' || !m) return send(res, 404, { error: 'No such route.' });
 				const id = m[1]!,
 					part = m[2];
-				if (part === '/events') return watch(req, res, who, id, url.searchParams.has('result'));
 				const job = queue.get(who, id);
 				if (!job) return send(res, 404, { error: 'No such job.' });
+				if (part === '/events') return watch(req, res, who, id, url.searchParams.has('result'));
 				if (part === undefined) return send(res, 200, job);
 				const out = queue.result(who, id);
 				if (!out) return send(res, 409, { error: `The job is ${job.state}.`, job });

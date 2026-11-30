@@ -6,7 +6,7 @@
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import { create_clipboard, watch } from '@norbital-ai/ui/behaviors';
 	import type { AgentConversation, AgentRow } from '../../protocol/wire.ts';
-	import type { LogRow } from '@norbital-ai/host-api';
+	import type { LogRow, StudioView } from '@norbital-ai/host-api';
 	import type { ShellApi } from '../api-types.ts';
 	import { everySecond } from '../seconds.ts';
 	import { date_time } from '../i18n.ts';
@@ -23,12 +23,13 @@
 	import { decision_of, type Decided } from './decisions.ts';
 	import { AgentPanelFailed, refused } from './actions.ts';
 	import { checkpointSections, contextView, doingOf, failedVerbs, modelDividers, revisable, waiting_question } from './view.ts';
-	let { ctx, api, t, zone, admin, conversation, rows, direct, status, sent, thread, automation, read_only = false, plan, before,
+	let { ctx, api, studio, t, zone, admin, conversation, rows, direct, status, sent, thread, automation, read_only = false, plan, before,
 		loading_older, load_older, port = $bindable(null), pinned = $bindable(true), latest,
 		load_failed, on_retry, decision_frame, dispatch, on_error, file_href, model_label,
 		on_revise, revision_pending, on_restart, restart }: {
 		ctx: UiContext;
 		api: ShellApi;
+		studio: StudioView | undefined;
 		t: (key: string) => string;
 		zone: string | undefined;
 		admin: boolean;
@@ -534,7 +535,7 @@
 									{#each item.steps.filter((step) => !read_only && approval_cards.has(step.id)) as st (st.id)}
 										<!-- a live change the host holds for the person: at the call that asked for it -->
 										<div class="my-2">
-											{#key st.tool?.approval}<StudioApproval {api} step={st} {t} {zone} />{/key}
+										{#key st.tool?.approval}<StudioApproval {api} {studio} step={st} {t} {zone} />{/key}
 										</div>
 									{/each}
 									{#if deliverables.length > 0}

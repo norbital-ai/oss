@@ -1,14 +1,36 @@
 # Norbital Convert on one host: N replicas on one volume share one durable queue. Scale with `--scale convert=N`
 # (or deploy.replicas); callers on the network reach any replica as http://convert:8080 and the queue spreads the work.
+# The image carries no dependencies: `graph` installs them once into the `packages` volume (system-graph.sh) before
+# any replica starts, and each replica reads them there.
 services:
-  convert:
-    image: ghcr.io/norbital-ai/convert:${CONVERT_VERSION:-latest}
+  graph:
+    image: &convert-image ghcr.io/norbital-ai/convert:${CONVERT_VERSION:-latest}
     build: .
+    entrypoint: [/bin/sh, /opt/system-graph.sh]
+    environment:
+      HOME: /tmp
+      DO_NOT_TRACK: '1'
+    user: '1000:1000'
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    volumes:
+      - packages:/packages
+    restart: 'no'
+  convert:
+    image: *convert-image
+    pull_policy: never # use the exact image pulled or built for graph
+    depends_on:
+      graph:
+        condition: service_completed_successfully
     environment:
       CONVERT_API_KEYS: ${CONVERT_API_KEYS:?comma-separated API keys}
       CONVERT_CONCURRENCY: ${CONVERT_CONCURRENCY:-2}
     volumes:
       - convert-data:/var/lib/convert
+      - packages:/packages:ro
     deploy:
       replicas: 2
       resources:
@@ -18,3 +40,4 @@ services:
     restart: unless-stopped
 volumes:
   convert-data:
+  packages:

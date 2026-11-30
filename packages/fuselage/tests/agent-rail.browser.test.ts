@@ -2,6 +2,7 @@
 import { expect, it } from '@effect/vitest';
 import { Effect, Layer, ManagedRuntime, Schema } from 'effect';
 import { mount_edge } from '@norbital-ai/ui/effect';
+import type { StudioChangeSet, StudioView } from '@norbital-ai/host-api';
 import { page, userEvent } from 'vitest/browser';
 import { vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
@@ -38,7 +39,7 @@ const row = (id: string, seq: number, text: string): AgentRow => ({
 	state: null,
 	tag: null
 });
-const fixture = (preview = false) => {
+const fixture = (preview = false, studio?: () => StudioView) => {
 	const at = new Date(Date.now() - 178_000).toISOString();
 	const conversation: AgentConversation = {
 		id: 'rail-root',
@@ -135,9 +136,19 @@ const fixture = (preview = false) => {
 				about: { commit: 'preview-version' }
 			}
 		});
+	if (studio !== undefined)
+		rows.push({
+			...row('approve-merge', 15, ''),
+			role: 'tool',
+			tag: 'confirm',
+			state: 'confirm',
+			tool: { behavior: {}, name: 'workspace_merge', failed: false, approval: 'ask', studio: 'merge' }
+		});
 	const fetch: typeof globalThis.fetch = async (input, init) => {
 		const request = new Request(input, init);
-		if (new URL(request.url).pathname.endsWith('/models'))
+		const pathname = new URL(request.url).pathname;
+		if (studio !== undefined && pathname.endsWith('/studio')) return Response.json({ value: studio() });
+		if (pathname.endsWith('/models'))
 			return Response.json({
 				value: { models: [{ id: 'default', label: 'Default' }], default: 'default', mcp: [] }
 			});
@@ -212,7 +223,8 @@ const settleMotion = async (target: HTMLElement) => {
 const withComposer = async (
 	sheet: boolean,
 	check: (target: HTMLElement) => Promise<void>,
-	preview = false
+	preview = false,
+	studio?: () => StudioView
 ) => {
 	const previous = {
 		width: innerWidth,
@@ -229,7 +241,7 @@ const withComposer = async (
 		await runtime.runPromise(
 			Effect.scoped(
 				Effect.gen(function* () {
-					const fetch = fixture(preview);
+					const fetch = fixture(preview, studio);
 					const client = yield* create_fuselage({
 						actor: null,
 						policies: [],
@@ -460,6 +472,53 @@ it('Preview opens as a separate panel, Session stays separate, and Escape restor
 	);
 });
 
+it('one Studio stream serves approval and preview and restores the merge outcome on reconnect', async () => {
+	const sources: Source[] = [];
+	class Source {
+		onopen: (() => void) | null = null;
+		closed = false;
+		readonly url: string;
+		constructor(url: string) {
+			this.url = url;
+			sources.push(this);
+		}
+		close() {
+			this.closed = true;
+		}
+	}
+	const at = '2026-11-06T00:00:00Z';
+	const change: StudioChangeSet = {
+		id: '1', title: 'New notes', state: 'open', opened_by: 'ana', contributors: ['ana'],
+		branch: 'change/1', base: 'base', head: 'head', commits: ['New notes'], behind: 0,
+		preview: null, log: [], created_at: at, updated_at: at
+	};
+	let view: StudioView = {
+		commit: 'head', files: {}, changes: [], sections: null, log: [], preview: null, releases: [],
+		change_sets: [change],
+		approvals: [{ id: 'ask', requestor: 'ana', conversation: 'rail-root', op: { op: 'change.merge', id: '1' }, at }]
+	};
+	const snapshot = () => view;
+	vi.stubGlobal('EventSource', Source);
+	try {
+		await withComposer(false, async () => {
+			await page.getByRole('button', { name: 'Merge', exact: true }).click();
+			await expect.element(page.getByText('Applying changes… You can keep using the app.')).toBeVisible();
+			await page.getByRole('button', { name: 'New preview', exact: true }).click();
+			await expect.element(page.getByRole('complementary', { name: 'Preview', exact: true })).toBeVisible();
+			expect(sources.map((source) => source.url)).toEqual(['/__fuselage/shell/studio/events']);
+			const source = sources[0];
+			if (source === undefined) throw new Error('Missing Studio subscription');
+			await page.getByRole('button', { name: 'Close preview', exact: true }).click();
+			view = { ...view, change_sets: [{ ...change, state: 'merged' }], approvals: [] };
+			// A merge can finish while the connection is down. The browser's re-open must repair the missed frame.
+			source.onopen?.();
+			await expect.element(page.getByText('Changes applied.', { exact: true })).toBeVisible();
+		}, true, snapshot);
+		expect(sources[0]?.closed).toBe(true);
+	} finally {
+		vi.unstubAllGlobals();
+	}
+});
 
 it('shows compact attachment cards with independent preview and download controls', async () => {
 	await withComposer(false, async (target) => {

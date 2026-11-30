@@ -43,6 +43,70 @@ const failure = (error: unknown) =>
 		kind: 'upstream',
 		message: error instanceof Error ? error.message : 'the converter failed'
 	});
+const WireJob = Schema.fromJsonString(Job);
+const completed = (seen: Seen<unknown>, withResult: boolean) =>
+	seen.job?.state === 'failed' ||
+	(withResult ? seen.result !== undefined : seen.job?.state === 'succeeded');
+
+const readEvents = <A>(response: Response, seen: Seen<A>, Result?: Schema.Decoder<A>) =>
+	Effect.gen(function* () {
+		const body = response.body;
+		if (!response.ok || body === null) {
+			yield* Port.attempt('convert', () => body?.cancel() ?? Promise.resolve()).pipe(Effect.ignore);
+			return yield* new FacilityFailure({
+				kind: 'upstream',
+				message: `the converter answered ${response.status}`,
+				status: response.status
+			});
+		}
+		const result = Result === undefined ? undefined : Schema.fromJsonString(Result);
+		yield* Stream.fromReadableStream({ evaluate: () => body, onError: failure }).pipe(
+			Stream.decodeText(),
+			Stream.pipeThroughChannel(Sse.decode()),
+			Stream.mapError(failure),
+			Stream.runForEachWhile((event) =>
+				Effect.gen(function* () {
+					if (event.event === 'job')
+						seen.job = yield* Schema.decodeUnknownEffect(WireJob)(event.data);
+					else if (event.event === 'result' && result !== undefined)
+						seen.result = yield* Schema.decodeUnknownEffect(result)(event.data);
+					return !completed(seen, result !== undefined);
+				}).pipe(Effect.mapError(failure))
+			)
+		);
+	});
+
+/** A disconnected stream can resume the known job without submitting it again. */
+const resumeEvents = <A>(
+	config: DocumentConverterConfig,
+	seen: Seen<A>,
+	Result?: Schema.Decoder<A>
+) =>
+	Effect.gen(function* () {
+		if (completed(seen, Result !== undefined)) return;
+		const job = seen.job;
+		if (job === undefined) return yield* failure(new Error('the converter returned no job'));
+		const url = `${config.url.replace(/\/$/, '')}/v1/jobs/${job.id}/events${Result === undefined ? '' : '?result'}`;
+		yield* Port.attempt('convert', (signal) =>
+			(config.fetch ?? fetch)(url, { headers: { authorization: `Bearer ${config.key}` }, signal })
+		).pipe(
+			Effect.flatMap((response) => readEvents(response, seen, Result)),
+			Effect.catch((error) => {
+				const status = error._tag === 'FacilityFailure' ? error.status : undefined;
+				return status !== undefined &&
+					status >= 400 &&
+					status < 500 &&
+					status !== 408 &&
+					status !== 429
+					? Effect.fail(error)
+					: Effect.logWarning(error);
+			}),
+			Effect.repeat({
+				schedule: Schedule.spaced('250 millis'),
+				until: () => completed(seen, Result !== undefined)
+			})
+		);
+	});
 
 /**
  * One Convert job over its SSE route: `job` events, then `result` decoded by `Result`. A stream cut after the job's first
@@ -59,33 +123,6 @@ const submit = <A>(
 		const fetcher = config.fetch ?? fetch,
 			base = config.url.replace(/\/$/, ''),
 			headers = { authorization: `Bearer ${config.key}` };
-		const read = (response: Response, seen: Seen<A>) =>
-			Effect.gen(function* () {
-				if (!response.ok || response.body === null)
-					return yield* Effect.fail(
-						failure(new Error(`the converter answered ${response.status}`))
-					);
-				yield* Stream.fromReadableStream({
-					evaluate: () => response.body ?? new ReadableStream(),
-					onError: failure
-				}).pipe(
-					Stream.decodeText(),
-					Stream.pipeThroughChannel(Sse.decode()),
-					Stream.mapError(failure),
-					Stream.runForEach((event) =>
-						Effect.gen(function* () {
-							if (event.event === 'job')
-								seen.job = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Job))(
-									event.data
-								).pipe(Effect.mapError(failure));
-							else if (event.event === 'result')
-								seen.result = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Result))(
-									event.data
-								).pipe(Effect.mapError(failure));
-						})
-					)
-				);
-			});
 		const seen: Seen<A> = {};
 		let unsupported: string | undefined, unavailable: string | undefined;
 		yield* Port.attempt('convert', (signal) =>
@@ -106,7 +143,7 @@ const submit = <A>(
 								else unavailable = refusal.message;
 							})
 						)
-					: read(response, seen)
+					: readEvents(response, seen, Result)
 			),
 			Effect.catch((error) =>
 				seen.job === undefined ? Effect.fail(error) : Effect.logWarning(error)
@@ -114,28 +151,7 @@ const submit = <A>(
 		);
 		if (unsupported !== undefined) return { unsupported };
 		if (unavailable !== undefined) return { unavailable };
-		if (seen.job === undefined && seen.result === undefined)
-			return yield* Effect.fail(failure(new Error('the converter returned no job')));
-		yield* Effect.gen(function* () {
-			if (seen.result !== undefined || seen.job?.state === 'failed') return;
-			const job = seen.job;
-			if (job === undefined)
-				return yield* Effect.fail(failure(new Error('the converter returned no job')));
-			const again: Seen<A> = {};
-			yield* Port.attempt('convert', (signal) =>
-				fetcher(`${base}/v1/jobs/${job.id}/events?result`, { headers, signal })
-			).pipe(
-				Effect.flatMap((response) => read(response, again)),
-				Effect.catch((error) => Effect.logWarning(error))
-			);
-			if (again.job !== undefined) seen.job = again.job;
-			if (again.result !== undefined) seen.result = again.result;
-		}).pipe(
-			Effect.repeat({
-				schedule: Schedule.spaced('250 millis'),
-				until: () => seen.result !== undefined || seen.job?.state === 'failed'
-			})
-		);
+		yield* resumeEvents(config, seen, Result);
 		return seen.result === undefined
 			? yield* Effect.fail(failure(new Error(seen.job?.error ?? 'the conversion failed')))
 			: { result: seen.result };
@@ -205,13 +221,10 @@ export function document_converter(config: DocumentConverterConfig): DocumentCon
 
 const WireIngest = ingest_answer(Schema.Uint8ArrayFromBase64);
 const WireResult = Schema.fromJsonString(WireIngest);
-const settled = (job: typeof Job.Type) => job.state === 'succeeded' || job.state === 'failed';
 
-/** How often a waiting ingest asks after its job: at once for a short read, rarely in a long queue. */
-const POLL = { firstMs: 100, growth: 1.5, lastMs: 5000 };
 /**
- * One ingest over Convert's job routes: a long document's answer is far past what one SSE event may hold, so it is
- * fetched whole once the job ends. A 415 answers `{ unsupported }`, a 503 `{ unavailable }`.
+ * Follow job progress over SSE, then fetch the result separately since it may exceed one event. A 415 answers
+ * `{ unsupported }`, a 503 `{ unavailable }`.
  */
 const ingestJob = (
 	config: DocumentConverterConfig,
@@ -289,22 +302,12 @@ const ingestJob = (
 		}
 		yield* answered(posted);
 		const started = yield* job(posted);
-		// a queue under a burst answers in its time: every job asking four times a second would be the burst
-		let ended = started;
-		for (
-			let wait = POLL.firstMs;
-			!settled(ended);
-			wait = Math.min(wait * POLL.growth, POLL.lastMs)
-		) {
-			yield* Effect.sleep(wait);
-			ended = yield* Port.attempt('convert', (signal) =>
-				fetcher(`${base}/v1/jobs/${started.id}`, { headers, signal })
-			).pipe(Effect.tap(answered), Effect.flatMap(job));
-		}
-		if (ended.state === 'failed')
-			return yield* Effect.fail(failure(new Error(ended.error ?? 'the conversion failed')));
+		const seen: Seen<never> = { job: started };
+		yield* resumeEvents(config, seen);
+		if (seen.job?.state === 'failed')
+			return yield* Effect.fail(failure(new Error(seen.job.error ?? 'the conversion failed')));
 		const done = yield* Port.attempt('convert', (signal) =>
-			fetcher(`${base}/v1/jobs/${ended.id}/result`, { headers, signal })
+			fetcher(`${base}/v1/jobs/${started.id}/result`, { headers, signal })
 		);
 		yield* answered(done);
 		const text = yield* Effect.tryPromise({ try: () => done.text(), catch: failure });
@@ -336,7 +339,8 @@ export function document_ingester(
 							answer
 						): Effect.Effect<
 							Ingested | { readonly unsupported: string },
-							FacilityFailure | { readonly kind: 'unavailable'; readonly facility: string; readonly reason: string }
+							| FacilityFailure
+							| { readonly kind: 'unavailable'; readonly facility: string; readonly reason: string }
 						> =>
 							'result' in answer
 								? Effect.succeed(answer.result)

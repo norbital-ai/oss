@@ -4,21 +4,23 @@
 -->
 <script lang="ts">
 	import { Effect, Option, Schema } from 'effect';
-	import { fork, observe_once } from '@norbital-ai/ui/effect';
+	import { fork } from '@norbital-ai/ui/effect';
 	import { Alert, Button, Icon, PreviewFrame } from '@norbital-ai/ui';
 	import { Inline, Scroll } from '@norbital-ai/ui/layout';
-	import { impact_lines, step_name } from '@norbital-ai/host-api';
+	import { impact_lines, step_name, type StudioChangeSet, type StudioView } from '@norbital-ai/host-api';
 	import type { AgentRow } from '../../protocol/wire.ts';
 	import type { ShellApi } from '../api-types.ts';
 	import { date_time } from '../i18n.ts';
 
 	let {
 		api,
+		studio,
 		step,
 		t,
 		zone
 	}: {
 		api: ShellApi;
+		studio: StudioView | undefined;
 		step: AgentRow;
 		zone?: string | undefined;
 		t: (key: string) => string;
@@ -72,14 +74,15 @@
 	const resultCommit = $derived(
 		parsedResult?.approval?.head ?? parsedResult?.commit ?? parsedArgs?.commit
 	);
-	const studio = observe_once(() => api.studio());
-	const held = $derived(studio.current?.approvals?.find((one) => one.id === id));
-	const isMerge = $derived(held?.op.op === 'change.merge' || step.tool?.studio === 'merge');
+	const held = $derived(studio?.approvals?.find((one) => one.id === id));
+	let approvedChangeId = $state<string>();
+	const isMerge = $derived(held?.op.op === 'change.merge' || approvedChangeId !== undefined || step.tool?.studio === 'merge');
 	const matchedChange = $derived.by(() => {
-		const sets = studio.current?.change_sets;
+		const sets = studio?.change_sets;
 		if (sets === undefined) return undefined;
 		const op = held?.op;
 		if (op?.op === 'change.merge') return sets.find((c) => c.id === op.id);
+		if (approvedChangeId !== undefined) return sets.find((c) => c.id === approvedChangeId);
 		if (resultChangeId !== undefined) return sets.find((c) => c.id === resultChangeId);
 		if (resultCommit !== undefined && step.tool?.studio === 'merge')
 			return sets.find((c) => c.head.startsWith(resultCommit) || c.merge?.head.startsWith(resultCommit));
@@ -88,6 +91,7 @@
 	const change = $derived(held?.op.op === 'change.merge' ? matchedChange : undefined);
 	const preview = $derived(change?.preview);
 	let previewing = $state(false);
+	let requestedPreview = $state.raw<StudioChangeSet['preview']>(null);
 	const showPreview = Effect.fn('StudioApproval.preview')(function* () {
 		const request = held;
 		if (request?.op.op !== 'change.merge' || busy) return;
@@ -95,14 +99,15 @@
 		busy = true;
 		failed = null;
 		yield* Effect.gen(function* () {
-			if (preview?.url == null || preview.stale || preview.shelved) {
-				yield* api.studio_run({ op: 'preview', id: changeId });
-				yield* studio.refetch();
-			}
-			if (change?.preview?.url == null || change.preview.stale || change.preview.commit !== request.head) {
+			const found = preview?.url != null && !preview.stale && !preview.shelved
+				? preview
+				: (yield* api.studio_run({ op: 'preview', id: changeId }))
+						.change_sets?.find((c) => c.id === changeId)?.preview;
+			if (found?.url == null || found.stale || found.shelved || found.commit !== request.head) {
 				failed = t('This request has no current preview. Ask for a new merge request.');
 				return;
 			}
+			requestedPreview = found;
 			previewing = true;
 		}).pipe(Effect.catch((cause) => Effect.sync(() => { failed = cause.message; })),
 			Effect.ensuring(Effect.sync(() => { busy = false; })));
@@ -112,20 +117,20 @@
 		date_time(at, undefined, zone === undefined ? {} : { timeZone: zone });
 	const draft = $derived(
 		held?.op.op === 'change.merge' && held.head !== undefined
-			? studio.current?.builds?.find((b) => b.commit === held.head)?.message
+			? studio?.builds?.find((b) => b.commit === held.head)?.message
 			: undefined
 	);
 	// what its migrations did on a fresh copy of live: the rows, the downtime, what a rollback would lose
 	const impact = $derived.by(() => {
 		const op = held?.op;
 		return op?.op === 'change.merge'
-			? studio.current?.change_sets?.find((c) => c.id === op.id)?.preview?.impact
+			? studio?.change_sets?.find((c) => c.id === op.id)?.preview?.impact
 			: undefined;
 	});
 	const checkpoint = $derived.by(() => {
 		const op = held?.op;
 		return op?.op === 'rollback'
-			? studio.current?.releases.find((r) => r.commit === op.commit)
+			? studio?.releases.find((r) => r.commit === op.commit)
 			: undefined;
 	});
 	const short_summary = $derived(summary === undefined || summary === null ? '' : summary.length <= 240 ? summary : `${summary.slice(0, 240).replace(/\s+\S*$/, '')}…`);
@@ -133,35 +138,20 @@
 	const impact_details = $derived(impact === undefined ? [] : impact_lines(impact, t));
 	const data_details = $derived([...new Set(impact === undefined ? destructive.map(step_name) : impact_details.slice(0, -2))]);
 	let decided = $state<'approved' | 'rejected' | null>(null);
-	/** How the approved merge ended: the card follows it, at most ten minutes, through its switch-over. */
+	/** Keep the outcome once this approval's live switch-over settles. */
 	let ended = $state<{ readonly error?: string } | null>(null);
-	let following = false;
-	const follow = Effect.fn('StudioApproval.follow')(function* (changeId: string) {
-		following = true;
-		for (let tries = 0; tries < 300 && ended === null; tries++) {
-			yield* Effect.sleep('2 seconds');
-			const view = yield* Effect.orElseSucceed(api.studio(), () => null),
-				found = view?.change_sets?.find((c) => c.id === changeId);
-			if (found?.state === 'merged') ended = {};
-			else if (found?.merge?.state === 'failed')
-				ended = { error: found.merge.error ?? t('the merge did not reach live') };
-		}
-	});
-	// On reload after approval, keep showing live merge progress/outcome from studio.change_sets instead of vanishing.
-	$effect(() => {
-		if (studio.current === undefined || held !== undefined || decided !== null || !isMerge) return;
-		const found = matchedChange;
-		if (found === undefined) return;
-		if (found.state === 'merged') {
-			decided = 'approved';
-			ended = {};
-		} else if (found.merge?.state === 'failed') {
-			decided = 'approved';
+	const settle = (found: StudioChangeSet | undefined) => {
+		if (found?.state === 'merged') ended = {};
+		else if (found?.merge?.state === 'failed')
 			ended = { error: found.merge.error ?? t('the merge did not reach live') };
-		} else if (found.merge !== undefined) {
+	};
+	// The same Studio view serves a new approval, an already-running merge and its eventual result.
+	$effect(() => {
+		if (ended !== null || !isMerge) return;
+		if (decided === null && !busy && held === undefined &&
+			(matchedChange?.merge !== undefined || matchedChange?.state === 'merged'))
 			decided = 'approved';
-			if (!following) fork(follow(found.id));
-		}
+		if (decided === 'approved') settle(matchedChange);
 	});
 	let busy = $state(false);
 	let failed = $state<string | null>(null);
@@ -176,19 +166,18 @@
 					onFailure: (cause) => {
 						failed = cause.message;
 					},
-					onSuccess: () => {
+					onSuccess: (view) => {
 						decided = kind;
+						if (kind === 'approved' && op?.op === 'change.merge') {
+							approvedChangeId = op.id;
+							settle(view.change_sets?.find((change) => change.id === op.id));
+						}
 					}
 				}),
 				Effect.ensuring(
 					Effect.sync(() => {
 						busy = false;
 					})
-				),
-				Effect.andThen(
-					Effect.suspend(() =>
-						decided === 'approved' && op?.op === 'change.merge' ? follow(op.id) : Effect.void
-					)
 				)
 			);
 		});
@@ -277,7 +266,7 @@
 	</section>
 {/if}
 
-{#if previewing && preview?.url != null}
-	<PreviewFrame src={preview.url} version={preview.artifact} label={change?.title}
+{#if previewing && held !== undefined && requestedPreview?.url != null}
+	<PreviewFrame src={requestedPreview.url} version={requestedPreview.artifact} label={change?.title}
 		{t} bind:expanded={previewing} on_close={() => (previewing = false)} />
 {/if}

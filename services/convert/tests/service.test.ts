@@ -255,6 +255,9 @@ test('another key cannot see the job', async () => {
 	const s = await start({ convert: echo });
 	const { id } = job(await (await s.submit({ from: 'markdown', to: 'html', source: 'x' })).json());
 	assert.equal((await s.call(`/v1/jobs/${id}`, { key: 'k2' })).status, 404);
+	const events = await s.call(`/v1/jobs/${id}/events?result`, { key: 'k2' });
+	assert.equal(events.status, 404);
+	assert.deepEqual(await events.json(), { error: 'No such job.' });
 	assert.equal((await s.call(`/v1/jobs/${id}/result`, { key: 'k2' })).status, 404);
 });
 

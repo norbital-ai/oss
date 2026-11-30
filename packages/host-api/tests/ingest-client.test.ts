@@ -4,7 +4,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { afterAll, beforeAll } from 'vitest';
 import { describe, expect, it } from '@effect/vitest';
-import { document_ingester } from '../src/convert.ts';
+import { Effect } from 'effect';
+import { document_converter, document_ingester } from '../src/convert.ts';
 
 const result = {
 	kind: 'document',
@@ -48,17 +49,23 @@ const answers: { readonly [job: string]: unknown } = {
 	j1: result,
 	j2: audio,
 	j3: sheet,
-	j9: result
+	j9: result,
+	j10: result
 };
 const jobs: { readonly [file: string]: string } = {
 	'rates.xlsx': 'j3',
 	'meeting.m4a': 'j2',
-	'cut.pdf': 'j9'
+	'cut.pdf': 'j9',
+	'dropped.pdf': 'j10',
+	'failed.pdf': 'j11',
+	'missing.pdf': 'j12'
 };
 const json = (res: ServerResponse, status: number, body: unknown) => {
 	res.writeHead(status, { 'content-type': 'application/json' });
 	res.end(JSON.stringify(body));
 };
+const jobEvent = (id: string, state: string, error: string | null = null) =>
+	`event: job\ndata: ${JSON.stringify({ id, state, error })}\n\n`;
 const server = createServer((req: IncomingMessage, res: ServerResponse) => {
 	const chunks: Buffer[] = [];
 	req.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -82,10 +89,36 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
 			});
 		else if (at.pathname === '/v1/ingest/raw') {
 			const id = jobs[name ?? ''] ?? 'j1';
-			json(res, 202, { id, state: id === 'j9' ? 'running' : 'succeeded', error: null });
-		} else if (at.pathname.endsWith('/result'))
+			json(res, 202, {
+				id,
+				state: ['j1', 'j2', 'j3'].includes(id) ? 'succeeded' : 'running',
+				error: null
+			});
+		} else if (at.pathname === '/v1/convert') {
+			res.writeHead(200, { 'content-type': 'text/event-stream' });
+			res.end(jobEvent('j13', 'running'));
+		} else if (at.pathname === '/v1/jobs/j12/events') {
+			json(res, 404, { error: 'No such job.' });
+		} else if (at.pathname.endsWith('/events')) {
+			const id = at.pathname.split('/')[3] ?? '';
+			res.writeHead(200, { 'content-type': 'text/event-stream' });
+			if (id === 'j13') {
+				res.write(jobEvent(id, 'succeeded'));
+				res.end('event: result\ndata: {"bytes":"AQID"}\n\n');
+			} else {
+				const first = seen.filter((one) => one.path === at.pathname).length === 1;
+				res.write(jobEvent(id, 'running'));
+				res.end(
+					id === 'j10' && first
+						? ''
+						: id === 'j11'
+							? jobEvent(id, 'failed', 'could not read the file')
+							: jobEvent(id, 'succeeded')
+				);
+			}
+		} else if (at.pathname.endsWith('/result')) {
 			json(res, 200, answers[at.pathname.split('/')[3] ?? '']);
-		else json(res, 200, { id: at.pathname.split('/')[3], state: 'succeeded', error: null });
+		} else json(res, 404, { error: 'No such route.' });
 	});
 });
 let url = '';
@@ -162,7 +195,7 @@ describe('document_ingester', () => {
 		expect(seen[1]?.body.byteLength).toBe(0);
 		expect(seen[1]?.path).toContain('sha256=def');
 	});
-	it('polls a job still running, then fetches its result', async () => {
+	it('follows a running job on SSE and fetches its result separately', async () => {
 		seen.length = 0;
 		const got = await document_ingester({ url, key: 'k' }).ingest(
 			file('cut.pdf'),
@@ -172,9 +205,65 @@ describe('document_ingester', () => {
 		expect('kind' in got && got.kind === 'document' && got.html).toBe(result.html);
 		expect(seen.map((one) => one.path.split('?')[0])).toEqual([
 			'/v1/ingest/raw',
-			'/v1/jobs/j9',
+			'/v1/jobs/j9/events',
 			'/v1/jobs/j9/result'
 		]);
+		expect(seen[1]?.path).toBe('/v1/jobs/j9/events');
+		expect(seen[1]?.auth).toBe('Bearer k');
+	});
+	it('resumes a dropped stream without reposting the file', async () => {
+		seen.length = 0;
+		const got = await document_ingester({ url, key: 'k' }).ingest(
+			file('dropped.pdf'),
+			{},
+			new AbortController().signal
+		);
+		expect('kind' in got && got.kind === 'document' && got.html).toBe(result.html);
+		expect(seen.slice(1).map((one) => one.path)).toEqual([
+			'/v1/jobs/j10/events',
+			'/v1/jobs/j10/events',
+			'/v1/jobs/j10/result'
+		]);
+	});
+	it('returns a failed job or a permanent watch refusal without fetching a result', async () => {
+		for (const { name, id, message } of [
+			{ name: 'failed.pdf', id: 'j11', message: 'could not read the file' },
+			{ name: 'missing.pdf', id: 'j12', message: 'the converter answered 404' }
+		]) {
+			seen.length = 0;
+			await expect(
+				document_ingester({ url, key: 'k' }).ingest(file(name), {}, new AbortController().signal)
+			).rejects.toMatchObject({ kind: 'upstream', message });
+			expect(seen.slice(1).map((one) => one.path)).toEqual([`/v1/jobs/${id}/events`]);
+		}
+	});
+	it('cancels the event body when the caller aborts', async () => {
+		const reading = Promise.withResolvers<void>();
+		const closed = Promise.withResolvers<void>();
+		const controller = new AbortController();
+		const ingest = document_ingester({
+			url,
+			key: 'k',
+			fetch: (input, options) =>
+				String(input).endsWith('/events')
+					? Promise.resolve(
+							new Response(
+								new ReadableStream<Uint8Array>(
+									{ pull: () => reading.resolve(), cancel: () => closed.resolve() },
+									{ highWaterMark: 0 }
+								),
+								{ headers: { 'content-type': 'text/event-stream' } }
+							)
+						)
+					: fetch(input, options)
+		});
+		const rejected = expect(
+			ingest.ingest(file('cut.pdf'), {}, controller.signal)
+		).rejects.toBeDefined();
+		await reading.promise;
+		controller.abort();
+		await rejected;
+		await closed.promise;
 	});
 	it('answers a 415 as unsupported', async () => {
 		expect(
@@ -242,4 +331,13 @@ describe('document_ingester', () => {
 			reason: 'this converter has no transcription model'
 		});
 	});
+});
+
+it('resumes a document conversion with its result in the event stream', async () => {
+	seen.length = 0;
+	const got = await Effect.runPromise(
+		document_converter({ url, key: 'k' }).convert({ markdown: '# Cover' }, 'pdf', {})
+	);
+	expect(got).toEqual(new Uint8Array([1, 2, 3]));
+	expect(seen.map((one) => one.path)).toEqual(['/v1/convert', '/v1/jobs/j13/events?result']);
 });

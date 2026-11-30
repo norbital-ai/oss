@@ -691,8 +691,6 @@ export const physical_hash = (lines: readonly string[]): string =>
 	sha256_hex(canonical([...new Set(lines)].sort()));
 
 export type PhysicalDefinitions = Readonly<Record<string, readonly string[]>>;
-const PhysicalDefinitions = /*#__PURE__*/ (() =>
-	Schema.Record(Schema.String, Schema.Array(Schema.String)))();
 const IndexedDefinitions = /*#__PURE__*/ (() =>
 	Schema.Struct({
 		format: Schema.Literal(1),
@@ -707,15 +705,8 @@ const PackedDefinitions = /*#__PURE__*/ (() =>
 	}))();
 const decodeDefinitions = /*#__PURE__*/ (() =>
 	Schema.decodeUnknownEffect(
-		Schema.fromJsonString(
-			Schema.Union([IndexedDefinitions, PackedDefinitions, PhysicalDefinitions])
-		)
+		Schema.fromJsonString(Schema.Union([IndexedDefinitions, PackedDefinitions]))
 	))();
-const indexedDefinitions = (
-	file:
-		typeof IndexedDefinitions.Type | typeof PackedDefinitions.Type | typeof PhysicalDefinitions.Type
-): file is typeof IndexedDefinitions.Type | typeof PackedDefinitions.Type =>
-	file['format'] === 1 || file['format'] === 2;
 
 /** Every exact native definition is stored once, even when many historical prefixes share it. */
 export function physical_definitions_of(definitions: PhysicalDefinitions): string {
@@ -747,13 +738,12 @@ export function physical_definitions_of(definitions: PhysicalDefinitions): strin
 	return `${JSON.stringify({ format, lines: packed, prefixes }, null, '\t')}\n`;
 }
 
-/** Decode committed proofs, including existing unindexed histories; hashes still cover the expanded definitions. */
+/** Decode committed proofs; hashes still cover the expanded definitions. */
 export const read_physical_definitions = (text: string): Fx<PhysicalDefinitions> =>
 	Effect.gen(function* () {
 		const file = yield* decodeDefinitions(text).pipe(
 			Effect.mapError((cause) => StoreError.of('migration_changed', 'decode', cause.message))
 		);
-		if (!indexedDefinitions(file)) return file;
 		const expanded = yield* Effect.forEach(file.lines, (line) =>
 			typeof line === 'string'
 				? Effect.succeed(line)

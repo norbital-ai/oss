@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import {
 	canonical,
 	checksum_of,
+	physical_definitions_of,
 	sha256_hex,
 	APPLIED,
 	AppliedRow,
@@ -102,7 +103,7 @@ export const generatedMigrations = Effect.fn('TestDb.generatedMigrations')(funct
 				);
 				yield* fs.writeFileString(
 					join(migrations, 'physical.json'),
-					JSON.stringify(previous.physical)
+					physical_definitions_of(previous.physical)
 				);
 			}
 			yield* prepare_migrations(root, slice, 'generate', options);

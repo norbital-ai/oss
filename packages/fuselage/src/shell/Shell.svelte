@@ -1643,6 +1643,7 @@
 						{locale}
 						{t}
 						path={url.pathname + url.search + url.hash}
+						{sync}
 						present={presentTour}
 						admin={boot.admin}
 						on_build={boot.admin && boot.surfaces.studio && boot.surfaces.agent

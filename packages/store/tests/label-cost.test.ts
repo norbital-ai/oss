@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
+import { canonical, sha256_hex } from '../src/hash.ts';
 import { build, schema, schema_snapshot, store, table } from '../src/index.ts';
 import { database, run, script } from './support.ts';
 
@@ -47,6 +48,10 @@ describe('record label cost', () => {
 					// plan shape: every `+` of the stored label reads its operands from one fenced row
 					const fn = statements.find((s) => s.includes('fus_record_label_line_')) ?? '';
 					expect(fn.match(/AS right_value OFFSET 0\)/g)).toHaveLength(4);
+					// the name versions the installed (fenced) body and its argument types
+					const [, hash = '', types = '', body = ''] =
+						/"fus_record_label_line_([0-9a-f]{8})"\(([^)]*)\)[^$]*\$record_label\$([\s\S]*)\$record_label\$/.exec(fn) ?? [];
+					expect(hash).toBe(sha256_hex(canonical([body, types.split(', ')])).slice(0, 8));
 
 					yield* script(pg, "insert into facility (id, name) values ('f1', 'Harbour'), ('f2', 'Meridian')");
 					const [, insert] = yield* ms(

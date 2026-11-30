@@ -1,9 +1,11 @@
 <script lang="ts">
 	import { tick, onDestroy } from 'svelte';
 	import { run } from '@norbital-ai/ui/effect';
+	import { watch } from '@norbital-ai/ui/behaviors';
 	import { Button, Timeline, type TimelineEntry } from '@norbital-ai/ui';
+	import type { SyncStatus } from '../page/fuselage.ts';
 	import type { ShellApi } from './api-types.ts';
-	import type { TourPlan, TourTarget } from './tour.ts';
+	import { TOUR_SESSION_TTL_MS, type TourPlan, type TourTarget } from './tour.ts';
 	import { resolveLandmark, uncovered } from './tour-dom.ts';
 
 	let {
@@ -11,6 +13,7 @@
 		locale,
 		t,
 		path,
+		sync = 'idle',
 		present,
 		admin,
 		on_build,
@@ -20,6 +23,7 @@
 		locale: string;
 		t: (key: string) => string;
 		path: string;
+		sync?: SyncStatus;
 		present: (target: TourTarget | null, finish?: boolean) => void;
 		/** Whether the member administers the workspace: a missing capability is theirs to build, else to ask for. */
 		admin: boolean;
@@ -41,6 +45,7 @@
 	let plan = $state<typeof TourPlan.Type | null>(null);
 	let revision = 0,
 		serial = 0,
+		expires = 0,
 		index = $state(-1);
 	let error = $state(''),
 		expectedPath: string | null = null;
@@ -54,7 +59,7 @@
 		backdropDown = false,
 		dismissOnClick = false;
 	const pathname = () => path.split(/[?#]/)[0] ?? '/';
-	let recheckTimer: number | undefined;
+	let recheck: (() => void) | null = null;
 	const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 	const unavailable = () =>
 		cn
@@ -62,7 +67,7 @@
 			: 'This step could not be verified. Plan again from here.';
 	function clear() {
 		cancelAnimationFrame(frame);
-		clearTimeout(recheckTimer);
+		recheck = null;
 		target = null;
 		rect = null;
 		down = null;
@@ -114,16 +119,28 @@
 		busy = false;
 		error = message;
 	}
-	$effect(() => {
-		const current = path;
-		if (open && expectedPath !== null && current !== expectedPath) paused();
-	});
+	watch(
+		() => path,
+		(current) => {
+			if (open && expectedPath !== null && current !== expectedPath) paused();
+			else recheck?.();
+		},
+		{ lazy: true }
+	);
+	// Changes to the member's grants close the live link, whose next hello admits the new authority.
+	watch(
+		() => sync,
+		(state) => {
+			if (state === 'live') recheck?.();
+		},
+		{ lazy: true }
+	);
 	onDestroy(() => {
 		if (open) stop(false);
 	});
 	function watchTarget(id: string, element: HTMLElement) {
 		const measure = () => {
-			if (resolveLandmark(id) !== element || !uncovered(element)) {
+			if (performance.now() >= expires || resolveLandmark(id) !== element || !uncovered(element)) {
 				paused();
 				return;
 			}
@@ -139,8 +156,15 @@
 			frame = requestAnimationFrame(measure);
 		};
 		const mine = serial;
+		let checking = false;
+		let pending = false;
 		const check = async () => {
 			if (mine !== serial || plan?.outcome !== 'route') return;
+			if (checking) {
+				pending = true;
+				return;
+			}
+			checking = true;
 			try {
 				const answer = await run(
 					api.tourMove({
@@ -151,21 +175,22 @@
 						direction: 'check'
 					})
 				);
-				if (mine !== serial) return;
-				if (answer.target?.id !== id) {
-					paused();
-					return;
-				}
-				recheckTimer = window.setTimeout(check, 15000);
+				if (mine === serial && answer.target?.id !== id) paused();
 			} catch (cause) {
 				if (mine === serial) {
 					if (billingPause(cause)) stop();
 					else paused();
 				}
+			} finally {
+				checking = false;
+				if (pending && mine === serial) {
+					pending = false;
+					void check();
+				}
 			}
 		};
 		target = element;
-		recheckTimer = window.setTimeout(check, 15000);
+		recheck = () => void check();
 		measure();
 	}
 	function billingPause(cause: unknown) {
@@ -205,6 +230,7 @@
 				return;
 			}
 			plan = response;
+			expires = performance.now() + TOUR_SESSION_TTL_MS;
 			// Desktop chrome is already mounted. Hidden future menus and routes are checked after their reveal.
 			if (
 				response.outcome === 'route' &&
@@ -397,10 +423,17 @@
 
 <svelte:document
 	onvisibilitychange={() => {
-		if (open && document.hidden) stop(false);
+		if (document.hidden) {
+			if (open) stop(false);
+		} else recheck?.();
 	}}
 />
-<svelte:window onkeydowncapture={keyboard} />
+<svelte:window
+	onkeydowncapture={keyboard}
+	onpageshow={(event) => {
+		if (event.persisted) recheck?.();
+	}}
+/>
 {#if open}
 	<div
 		popover="manual"

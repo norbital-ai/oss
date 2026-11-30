@@ -37,6 +37,7 @@ export type SimulatedChatMessage = typeof SimulatedChatMessage.Type;
 type Chat = { url: string; secret: string; readonly history: SimulatedChatMessage[] };
 
 const BODY_BYTES = 1_048_576;
+const REPLY_MS = 60_000;
 const digits = (value: unknown) => String(value).replace(/\D/g, '');
 const named = (value: unknown, fallback: string) => (typeof value === 'string' ? value : fallback);
 const send = (res: ServerResponse, status: number, body: unknown) => {
@@ -72,20 +73,20 @@ input,select,button{font:inherit;padding:8px}#text{flex:1;min-width:200px}
 <label><input id="drop" type="checkbox"> Drop the delivery (chat)</label></form>
 <script>
 const log=document.getElementById('log'),to=document.getElementById('to');
-const refresh=async()=>{const s=await(await fetch('/state')).json();
+const refresh=s=>{
 const kept=to.value;to.replaceChildren(...s.accounts.map(a=>new Option(a.channel+' '+a.account,a.channel+'|'+a.account)));
 if(kept)to.value=kept;
 log.replaceChildren(...s.messages.map(m=>{const d=document.createElement('div');d.className='m '+m.direction;
 const c=document.createElement('small');c.textContent=m.channel+' · '+m.peer;
 if(m.id){const x=document.createElement('button');x.className='x';x.textContent='×';x.title='Delete, with no event';
 x.onclick=async()=>{await fetch('/chat/delete',{method:'POST',headers:{'content-type':'application/json'},
-body:JSON.stringify({account:m.account,id:m.id})});refresh()};c.append(x)}
+body:JSON.stringify({account:m.account,id:m.id})})};c.append(x)}
 d.append(c,m.text);return d}));
 log.scrollTop=log.scrollHeight};
 document.getElementById('f').onsubmit=async e=>{e.preventDefault();const [channel,account]=to.value.split('|');
 const t=document.getElementById('text');await fetch('/inbound',{method:'POST',headers:{'content-type':'application/json'},
-body:JSON.stringify({channel,account,from:document.getElementById('from').value,text:t.value,drop:document.getElementById('drop').checked})});t.value='';refresh()};
-refresh();setInterval(refresh,1000);
+body:JSON.stringify({channel,account,from:document.getElementById('from').value,text:t.value,drop:document.getElementById('drop').checked})});t.value=''};
+new EventSource('/state?stream=1').onmessage=e=>refresh(JSON.parse(e.data));
 </script>`;
 
 /** Listens on loopback at `port` (0 picks one); `url` is what a host's `simulatedProviders` connect to. */
@@ -93,11 +94,55 @@ export async function startSimulator(port = 0) {
 	const streams = new Map<string, Set<ServerResponse>>(),
 		bots = new Map<string, Bot>(),
 		chats = new Map<string, Chat>(),
-		log: SimulatedMessage[] = [];
+		log: SimulatedMessage[] = [],
+		stateStreams = new Set<ServerResponse>(),
+		replyListeners = new Map<string, (text: string) => void>();
 	let sent = 0;
-	const record = (message: Omit<SimulatedMessage, 'seq' | 'at'>) =>
-		log.push({ ...message, seq: log.length + 1, at: new Date().toISOString() });
 	const botId = (token: string) => token.split(':')[0] ?? token;
+	const state = () => ({
+		accounts: [
+			...[...streams]
+				.filter(([, open]) => open.size > 0)
+				.map(([account]) => ({ channel: 'whatsapp', account })),
+			...[...bots.values()]
+				.filter((bot) => bot.url !== undefined)
+				.map((bot) => ({ channel: 'telegram', account: botId(bot.token) })),
+			...[...chats.keys()].map((account) => ({ channel: 'chat', account }))
+		],
+		messages: log
+	});
+	const stateFrame = () => `data: ${JSON.stringify(state())}\n\n`;
+	const changed = () => {
+		if (stateStreams.size === 0) return;
+		const frame = stateFrame();
+		for (const stream of stateStreams) {
+			// A slow test client can reconnect to the latest complete state.
+			if (stream.writableNeedDrain) stream.destroy();
+			else stream.write(frame);
+		}
+	};
+	const replyKey = (channel: SimulatedMessage['channel'], account: string, peer: string) =>
+		JSON.stringify([channel, account, peer]);
+	const record = (message: Omit<SimulatedMessage, 'seq' | 'at'>) => {
+		const entry = { ...message, seq: log.length + 1, at: new Date().toISOString() };
+		log.push(entry);
+		if (entry.direction === 'out')
+			replyListeners.get(replyKey(entry.channel, entry.account, entry.peer))?.(entry.text);
+		changed();
+		return entry.seq;
+	};
+	const replyTo = (channel: SimulatedMessage['channel'], account: string, peer: string) => {
+		const key = replyKey(channel, account, peer);
+		if (replyListeners.has(key)) return undefined;
+		const { promise, resolve } = Promise.withResolvers<string[]>();
+		const listen = (text: string) => finish([text]);
+		const finish = (replies: string[]) => {
+			if (replyListeners.get(key) === listen) replyListeners.delete(key);
+			resolve(replies);
+		};
+		replyListeners.set(key, listen);
+		return { promise, close: () => finish([]) };
+	};
 	const whatsappIn = ({ account, from, name, text }: Json) => {
 		const open = streams.get(named(account, ''));
 		if (open === undefined || open.size === 0) return false;
@@ -167,13 +212,19 @@ export async function startSimulator(port = 0) {
 		bots.set(token, bot);
 		switch (method) {
 			case 'getMe':
-				return { id: Number(botId(token)), is_bot: true, username: `simulated_${botId(token)}_bot` };
+				return {
+					id: Number(botId(token)),
+					is_bot: true,
+					username: `simulated_${botId(token)}_bot`
+				};
 			case 'setWebhook':
 				bot.url = named(body['url'], '');
 				bot.secret = named(body['secret_token'], '');
+				changed();
 				return true;
 			case 'deleteWebhook':
 				delete bot.url;
+				changed();
 				return true;
 			case 'sendChatAction':
 				return true;
@@ -200,19 +251,14 @@ export async function startSimulator(port = 0) {
 				return res.end(PAGE);
 			}
 			if (req.method === 'GET' && path === '/healthz') return send(res, 200, { ok: true });
-			if (req.method === 'GET' && path === '/state')
-				return send(res, 200, {
-					accounts: [
-						...[...streams]
-							.filter(([, open]) => open.size > 0)
-							.map(([account]) => ({ channel: 'whatsapp', account })),
-						...[...bots.values()]
-							.filter((bot) => bot.url !== undefined)
-							.map((bot) => ({ channel: 'telegram', account: botId(bot.token) })),
-						...[...chats.keys()].map((account) => ({ channel: 'chat', account }))
-					],
-					messages: log
-				});
+			if (req.method === 'GET' && path === '/state') {
+				if (url.searchParams.get('stream') !== '1') return send(res, 200, state());
+				res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
+				stateStreams.add(res);
+				res.on('close', () => stateStreams.delete(res));
+				res.write(stateFrame());
+				return;
+			}
 			if (req.method === 'GET' && path === '/chat/history') {
 				const since = Date.parse(url.searchParams.get('since') ?? ''),
 					thread = url.searchParams.get('thread');
@@ -229,7 +275,11 @@ export async function startSimulator(port = 0) {
 				open.add(res);
 				res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
 				res.write(': open\n\n');
-				req.on('close', () => open.delete(res));
+				changed();
+				res.on('close', () => {
+					open.delete(res);
+					changed();
+				});
 				return;
 			}
 			const bot = /^\/bot([^/]+)\/(\w+)$/.exec(path);
@@ -269,6 +319,7 @@ export async function startSimulator(port = 0) {
 					secret: named(body['secret'], ''),
 					history: known?.history ?? []
 				});
+				changed();
 				return send(res, 200, { account });
 			}
 			if (path === '/chat/send') {
@@ -287,7 +338,10 @@ export async function startSimulator(port = 0) {
 					at = history.findIndex((one) => one.id === body['id']);
 				if (at >= 0) history.splice(at, 1);
 				const entry = log.find((one) => one.id === body['id']);
-				if (entry !== undefined) log.splice(log.indexOf(entry), 1);
+				if (entry !== undefined) {
+					log.splice(log.indexOf(entry), 1);
+					changed();
+				}
 				return send(res, 200, { deleted: at >= 0 });
 			}
 			if (path === '/inbound') {
@@ -295,22 +349,43 @@ export async function startSimulator(port = 0) {
 						body['channel'] === 'telegram' || body['channel'] === 'chat'
 							? body['channel']
 							: 'whatsapp',
-					id = channel === 'chat' ? await chatIn(body) : undefined,
-					delivered =
-						channel === 'chat'
-							? id !== null
-							: await (channel === 'telegram' ? telegramIn(body) : whatsappIn(body));
-				if (!delivered)
-					return send(res, 409, { error: `Nothing is connected to that ${channel} account.` });
-				record({
-					channel,
-					account: named(body['account'], ''),
-					direction: 'in',
-					peer: digits(body['from']),
-					text: named(body['text'], ''),
-					...(typeof id === 'string' ? { id } : {})
-				});
-				return send(res, 200, { seq: log.length, ...(typeof id === 'string' ? { id } : {}) });
+					account = named(body['account'], ''),
+					peer = digits(body['from']),
+					wait = body['wait_for_reply'] === true,
+					reply = wait ? replyTo(channel, account, peer) : undefined;
+				if (wait && reply === undefined)
+					return send(res, 409, { error: 'A reply is already pending for this customer.' });
+				if (reply !== undefined) res.once('close', reply.close);
+				let timer: ReturnType<typeof setTimeout> | undefined;
+				try {
+					const id = channel === 'chat' ? await chatIn(body) : undefined,
+						delivered =
+							channel === 'chat'
+								? id !== null
+								: await (channel === 'telegram' ? telegramIn(body) : whatsappIn(body));
+					if (!delivered)
+						return send(res, 409, { error: `Nothing is connected to that ${channel} account.` });
+					const found = typeof id === 'string' ? { id } : {};
+					const seq = record({
+						channel,
+						account,
+						direction: 'in',
+						peer,
+						text: named(body['text'], ''),
+						...found
+					});
+					if (reply === undefined) return send(res, 200, { seq, ...found });
+					timer = setTimeout(reply.close, REPLY_MS);
+					const replies = await reply.promise;
+					if (!res.destroyed) send(res, 200, { seq, ...found, replies });
+					return;
+				} finally {
+					clearTimeout(timer);
+					if (reply !== undefined) {
+						res.off('close', reply.close);
+						reply.close();
+					}
+				}
 			}
 			return send(res, 404, { error: 'no such route' });
 		})().catch((error: unknown) => {

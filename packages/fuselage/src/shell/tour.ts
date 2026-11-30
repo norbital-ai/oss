@@ -307,6 +307,9 @@ export function verifiedOutline(
 	return steps ? { outcome, note: message, steps } : null;
 }
 
+/** A tour's session is held from planning until it is ended or expires. */
+export const TOUR_SESSION_TTL_MS = 900_000;
+
 /** Scoped to one active workspace release. Each async reveal must acknowledge under fresh grants. */
 export class TourSessions {
 	private readonly sessions = new Map<
@@ -333,7 +336,7 @@ export class TourSessions {
 			index: -1,
 			revision: 0,
 			pending: false,
-			expires: now + 900_000
+			expires: now + TOUR_SESSION_TTL_MS
 		});
 		return true;
 	}

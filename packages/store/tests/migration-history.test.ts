@@ -276,7 +276,7 @@ describe('replay proofs and planning status', () => {
 				expect(yield* read_physical_definitions(physical_definitions_of(definitions))).toEqual(
 					definitions
 				);
-				expect(yield* read_physical_definitions(JSON.stringify(definitions))).toEqual(definitions);
+				expect(yield* failure(read_physical_definitions(JSON.stringify(definitions)))).not.toBe('ok');
 				expect(
 					yield* failure(
 						read_physical_definitions(JSON.stringify({ format: 1, lines: [], prefixes: { '': [0] } }))

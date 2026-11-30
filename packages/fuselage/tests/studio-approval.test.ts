@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 import './setup-happy-dom.ts';
 import { expect, it, vi } from '@effect/vitest';
-import { Effect, Layer, ManagedRuntime } from 'effect';
-import { TestClock } from 'effect/testing';
+import { Layer, ManagedRuntime } from 'effect';
 import { mount_edge } from '@norbital-ai/ui/effect';
 import { mount, tick, unmount } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
 import StudioApproval from '../src/shell/agent/StudioApproval.svelte';
 import { shell_api } from '../src/shell/runtime.ts';
 import type { StudioView } from '@norbital-ai/host-api';
@@ -83,7 +83,8 @@ it('discloses with icon summaries, warns in an alert and lists the merge facts',
 		props: {
 			t: (key: string) => key,
 			step,
-			api: { ...shell_api(async () => Response.json({ value: null })), studio: () => Effect.succeed(studio) }
+			studio,
+			api: shell_api(async () => Response.json({ value: null }))
 		}
 	});
 	try {
@@ -112,15 +113,14 @@ it('discloses with icon summaries, warns in an alert and lists the merge facts',
 
 it('keeps showing live merge progress and outcome on mount after the approval was already decided', async () => {
 	const target = document.body.appendChild(document.createElement('div'));
-	const runtime = ManagedRuntime.make(TestClock.layer());
-	const dispose = mount_edge(runtime);
+	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
 	const change = studio.change_sets?.[0];
 	if (change === undefined) throw new Error('Missing change_set fixture');
-	let current: StudioView = {
+	const views = new SvelteMap<string, StudioView>([['current', {
 		...studio,
 		approvals: [],
 		change_sets: [{ ...change, merge: { state: 'running', at: '2026-11-06T00:00:01Z', head: 'head' } }]
-	};
+	}]]);
 	const resumedStep: AgentRow = {
 		...step,
 		tool: {
@@ -138,15 +138,15 @@ it('keeps showing live merge progress and outcome on mount after the approval wa
 		props: {
 			t: (key: string) => key,
 			step: resumedStep,
-			api: { ...shell_api(async () => Response.json({ value: null })), studio: () => Effect.sync(() => current) }
+			get studio() { return views.get('current'); },
+			api: shell_api(async () => Response.json({ value: null }))
 		}
 	});
 	try {
 		await vi.waitFor(() =>
 			expect(target.textContent).toContain('Applying changes… You can keep using the app.')
 		);
-		current = { ...studio, approvals: [], change_sets: [{ ...change, state: 'merged' }] };
-		await runtime.runPromise(TestClock.adjust('2 seconds'));
+		views.set('current', { ...studio, approvals: [], change_sets: [{ ...change, state: 'merged' }] });
 		await vi.waitFor(() => expect(target.textContent).toContain('Changes applied.'));
 	} finally {
 		await unmount(card);
@@ -177,19 +177,14 @@ it('shows failed merge status on mount and hides the card when the change has no
 		props: {
 			t: (key: string) => key,
 			step: resumedStep,
-			api: {
-				...shell_api(async () => Response.json({ value: null })),
-				studio: () =>
-					Effect.succeed({
-						...studio,
-						approvals: [],
-						change_sets: [
-							{
-								...change,
-								merge: { state: 'failed', at: '2026-11-06T00:00:01Z', head: 'head', error: 'Tests failed' }
-							}
-						]
-					})
+			api: shell_api(async () => Response.json({ value: null })),
+			studio: {
+				...studio,
+				approvals: [],
+				change_sets: [{
+					...change,
+					merge: { state: 'failed', at: '2026-11-06T00:00:01Z', head: 'head', error: 'Tests failed' }
+				}]
 			}
 		}
 	});
@@ -208,10 +203,8 @@ it('shows failed merge status on mount and hides the card when the change has no
 		props: {
 			t: (key: string) => key,
 			step: resumedStep,
-			api: {
-				...shell_api(async () => Response.json({ value: null })),
-				studio: () => Effect.succeed({ ...studio, approvals: [], change_sets: [change] })
-			}
+			api: shell_api(async () => Response.json({ value: null })),
+			studio: { ...studio, approvals: [], change_sets: [change] }
 		}
 	});
 	try {

@@ -1,13 +1,24 @@
 # Norbital Convert behind a Node 26 server: pandoc + Typst (from the pandoc/typst image) write; MuPDF and Poppler read PDFs,
 # office_oxide and LibreOffice documents and slides, Calamine sheets. Ubuntu 26.04: its Poppler and MuPDF are current.
 FROM node:26-bookworm-slim AS node
+FROM oven/bun:1.4.1-slim AS bun
 
-# bun installs; Node runs
+# bun installs; Node runs. This install serves the build (Chromium's version, the test image), never the runtime.
 FROM node AS dependencies
-COPY --from=oven/bun:1.4.1-slim /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app
 COPY package.json bun.lock bunfig.toml ./
 RUN bun install --production --frozen-lockfile --ignore-scripts
+
+# The system graph's install inputs and their digest, with the procedure that installs them: a change to either is a
+# new graph (`system-graph.sh`).
+FROM node AS system-graph
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+COPY package.json bun.lock bunfig.toml /opt/system/convert/
+COPY system-graph.sh /opt/system-graph.sh
+RUN cd /opt/system/convert \
+	&& { uname -m; bun --version; sha256sum /opt/system-graph.sh package.json bun.lock bunfig.toml; } \
+		| sha256sum | cut -c1-16 >.digest
 
 # pandoc's reference.docx with an A4 portrait section and the PDF's 1.25 in margins: pandoc's own has no page size.
 FROM pandoc/typst:3.9-ubuntu AS a4
@@ -41,19 +52,25 @@ FROM ubuntu:26.04 AS runtime
 # One CJK family (Noto Sans CJK, regular and bold) so Chinese in a PDF is not empty boxes; the Serif files go.
 # ffmpeg normalises audio for transcription, and ffprobe finds a video track. MuPDF and Poppler read PDFs.
 # Chromium's headless shell links ATK and its AT-SPI bridge, AT-SPI and two X extensions the rest does not bring.
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends tini fonts-noto-cjk fonts-dejavu-core ffmpeg \
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends tini util-linux fonts-noto-cjk fonts-dejavu-core ffmpeg \
 		poppler-utils poppler-data mupdf-tools libreoffice-writer-nogui libreoffice-calc-nogui libreoffice-impress-nogui \
 		ca-certificates liblua5.4-0 libgmp10 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libxcomposite1 libxdamage1 \
 	&& rm -rf /var/lib/apt/lists/* /usr/share/fonts/opentype/noto/NotoSerifCJK-* \
 	&& groupadd -r -g 10001 convert && useradd -r -u 10001 -g convert convert \
-	&& mkdir -p /var/lib/convert && chown convert:convert /var/lib/convert
+	&& mkdir -p /var/lib/convert && chown convert:convert /var/lib/convert \
+	&& mkdir /packages && chown 1000:1000 /packages
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 COPY --from=a4 /usr/local/bin/pandoc /usr/local/bin/typst /usr/local/bin/
 COPY --from=office-oxide office-oxide /usr/local/bin/
 COPY --from=chromium /opt/chromium /opt/chromium
 WORKDIR /app
 COPY package.json ./
-COPY --from=dependencies /app/node_modules ./node_modules
+# No dependencies in the image: `node_modules` links to this image's graph in the package store at /packages (an empty
+# directory owned by uid 1000, so a fresh named volume is the installer's), which `system-graph.sh` installs first.
+COPY --from=system-graph /opt/system /opt/system
+COPY --from=system-graph --chmod=0555 /opt/system-graph.sh /opt/system-graph.sh
+RUN ln -s "/packages/system/convert/$(cat /opt/system/convert/.digest)/node_modules" node_modules
 COPY src ./src
 COPY --from=a4 /a4/a4.docx ./src/a4.docx
 # No OCR package and no OCR language data or model on disk (the published binding has OCR code compiled in; the
@@ -76,7 +93,8 @@ RUN bun install --frozen-lockfile --ignore-scripts
 
 FROM runtime AS test
 USER root
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends poppler-utils unzip && rm -rf /var/lib/apt/lists/*
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends poppler-utils unzip && rm -rf /var/lib/apt/lists/* \
+	&& rm node_modules
 COPY --from=test-dependencies /app/node_modules ./node_modules
 COPY tests ./tests
 COPY tsconfig.json ./

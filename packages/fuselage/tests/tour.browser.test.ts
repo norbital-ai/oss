@@ -3,7 +3,9 @@ import { Effect, Layer, ManagedRuntime } from 'effect';
 import { mount_edge } from '@norbital-ai/ui/effect';
 import { page } from 'vitest/browser';
 import { flushSync, mount, unmount } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
 import NavigationTour from './support/tour-navigation.svelte';
+import type { SyncStatus } from '../src/page/fuselage.ts';
 import type { TourTarget } from '../src/shell/tour.ts';
 import Tour from '../src/shell/Tour.svelte';
 import { primaryTabAnchor, resolveLandmark, tourAnchor } from '../src/shell/tour-dom.ts';
@@ -50,11 +52,16 @@ async function setup(
 	const remove = mounted ? tourAnchor('more')(button) : undefined;
 	const api = shell_api(async () => Response.json(null));
 	const moves: string[] = [];
+	const link = new SvelteMap<string, SyncStatus>([['status', 'live']]);
+	let revoked = false;
 	const view = mount(Tour, {
 		target: container,
 		props: {
 			locale: 'en',
 			path: '/',
+			get sync() {
+				return link.get('status') ?? 'idle';
+			},
 			t: (k: string) => k,
 			present,
 			admin: member.admin ?? false,
@@ -78,13 +85,13 @@ async function setup(
 					),
 				tourMove: (m: typeof TourMove.Type) => {
 					moves.push(m.direction);
-					if (m.direction === 'next' && m.revision === 2)
+					if ((m.direction === 'next' && m.revision === 2) || (m.direction === 'check' && revoked))
 						return Effect.fail(
 							new ShellError({ status: 403, code: 'forbidden', message: 'Access changed' })
 						);
 					return Effect.succeed({
 						index: 0,
-						revision: m.revision + 1,
+						revision: m.direction === 'check' ? m.revision : m.revision + 1,
 						target: { id: 'more', label: 'More' }
 					});
 				}
@@ -95,6 +102,10 @@ async function setup(
 		write,
 		present,
 		moves,
+		sync: (status: SyncStatus) => flushSync(() => link.set('status', status)),
+		revoke: () => {
+			revoked = true;
+		},
 		start: () => view.start(),
 		ask: async (goal: string) => {
 			view.start();
@@ -138,6 +149,29 @@ it('pauses on a denied Next and never activates the highlighted control', async 
 			.toBeVisible();
 		expect(f.write).not.toHaveBeenCalled();
 		expect(f.present.mock.calls.filter(([t]) => t).map(([t]) => t.id)).toEqual(['more']);
+		expect(document.querySelector('[data-tour-overlay] .spot')).toBeNull();
+	} finally {
+		await f.cleanup();
+	}
+});
+
+it('revalidates the displayed step when the live connection returns and the tab becomes visible', async () => {
+	const f = await setup(true);
+	try {
+		await f.ask('Show me the organization settings');
+		await page.getByRole('button', { name: 'Start' }).click();
+		await expect.element(page.getByText('Step 1 of 2')).toBeVisible();
+		expect(f.moves).toEqual(['next', 'ack']);
+		f.sync('connecting');
+		expect(f.moves).toEqual(['next', 'ack']);
+		f.sync('live');
+		await expect.poll(() => f.moves).toEqual(['next', 'ack', 'check']);
+		f.revoke();
+		document.dispatchEvent(new Event('visibilitychange'));
+		await expect
+			.element(page.getByText('This step could not be verified.', { exact: false }))
+			.toBeVisible();
+		expect(f.moves).toEqual(['next', 'ack', 'check', 'check', 'end']);
 		expect(document.querySelector('[data-tour-overlay] .spot')).toBeNull();
 	} finally {
 		await f.cleanup();

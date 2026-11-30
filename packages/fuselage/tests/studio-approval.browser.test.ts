@@ -5,6 +5,7 @@ import { TestClock } from 'effect/testing';
 import { mount_edge } from '@norbital-ai/ui/effect';
 import { page, userEvent } from 'vitest/browser';
 import { mount, unmount } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
 import StudioApproval from '../src/shell/agent/StudioApproval.svelte';
 import { shell_api } from '../src/shell/runtime.ts';
 import type { StudioChangeSet, StudioOp, StudioView } from '@norbital-ai/host-api';
@@ -63,23 +64,27 @@ const decided = async (after: StudioChangeSet, words: string) => {
 	document.body.replaceChildren(target);
 	const runtime = ManagedRuntime.make(TestClock.layer());
 	const dispose = mount_edge(runtime);
-	let answer = view(open, held);
+	const views = new SvelteMap([['current', view(open, held)]]);
+	const applying = view({
+		...open,
+		merge: { state: 'running', at: '2026-11-06T00:00:01Z', head: 'head' }
+	});
 	const shown = mount(StudioApproval, {
 		target,
 		props: {
 			t: (key: string) => key,
 			step,
+			get studio() { return views.get('current'); },
 			api: {
 				...shell_api(async () => Response.json({ value: null })),
-				studio: () => Effect.succeed(answer),
-				studio_run: () => Effect.sync(() => ((answer = view(after)), answer))
+				studio_run: () => Effect.succeed(applying)
 			}
 		}
 	});
 	try {
 		await page.getByRole('button', { name: 'Merge', exact: true }).click();
 		await expect.element(page.getByText('Applying changes… You can keep using the app.')).toBeVisible();
-		await runtime.runPromise(TestClock.adjust('2 seconds'));
+		views.set('current', view(after));
 		await expect.poll(() => target.textContent).toContain(words);
 	} finally {
 		await unmount(shown);
@@ -107,8 +112,8 @@ it('offers Preview, Merge and Deny, and previewing does not decide the request',
 	const change = { ...open, preview: { url: 'about:blank', commit: 'head', artifact: 'bundle', stale: false } };
 	const shown = mount(StudioApproval, { target, props: {
 		t: (key: string) => key, step,
+		studio: view(change, held),
 		api: { ...shell_api(async () => Response.json({ value: null })),
-			studio: () => Effect.succeed(view(change, held)),
 			studio_run: (op: StudioOp) => Effect.sync(() => { requests.push(op); return view(change, held); })
 		}
 	} });
@@ -144,8 +149,8 @@ it('discloses long data changes inside a bounded card while keeping its decision
 	const shown = mount(StudioApproval, { target, props: {
 		t: (key: string) => key,
 		step: { ...step, tool: { behavior: {}, name: 'workspace_merge', failed: false, approval: 'ask', studio: 'merge', args: JSON.stringify({ summary }) } },
+		studio: view(open, [{ ...approval, destructive }]),
 		api: { ...shell_api(async () => Response.json({ value: null })),
-			studio: () => Effect.succeed(view(open, [{ ...approval, destructive }])),
 			studio_run: (op: unknown) => Effect.sync(() => { requests.push(op); return view(open); })
 		}
 	} });
