@@ -376,7 +376,7 @@ it('the Assistant tab sets what system agents may read and spend, and saves it w
 							models: [],
 							system1: null,
 							system2: null,
-							system: { improve: false, automations: true, policies: ['reader'], monthly: 5, task: null }
+							system: { automations: true, monthly: 5, task: null }
 						},
 						spent: 0,
 						policies: ['reader', 'rep']
@@ -410,7 +410,7 @@ it('the Assistant tab sets what system agents may read and spend, and saves it w
 		// what the administrator set is shown, and a change is saved with the other limits in one write
 		await expect.element(page.getByLabelText('Monthly limit for system agents (USD)')).toHaveValue(5);
 		await page.getByLabelText('Limit for one piece of work (USD)').fill('0.5');
-		await page.getByLabelText(/Improve automatically/).click();
+		await page.getByLabelText(/Let automations start agents/).click();
 		await page.getByRole('button', { name: 'Save', exact: true }).click();
 		await expect.poll(() => writes).toEqual([
 			{
@@ -422,7 +422,7 @@ it('the Assistant tab sets what system agents may read and spend, and saves it w
 					models: [],
 					system1: null,
 					system2: null,
-					system: { improve: true, automations: true, policies: ['reader'], monthly: 5, task: 0.5 }
+					system: { automations: false, monthly: 5, task: 0.5 }
 				}
 			}
 		]);
