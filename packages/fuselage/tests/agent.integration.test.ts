@@ -3147,36 +3147,37 @@ describe('system agent tasks', () => {
 					system2: null,
 					system: SYSTEM_AGENTS
 				};
-				yield* saveAgentSettings(t.db, {
-					...settings,
-					system: { ...SYSTEM_AGENTS, improve: true, policies: ['reader'] }
-				});
 				const conversation = yield* agent.task({
 					run: 'host-1',
 					description: 'Look around',
-					prompt: 'Read the quotes.'
+					prompt: 'Read the quotes.',
+					policies: ['reader'],
+					host: true
 				});
 				yield* Queue.take(heard);
 				const [task] = yield* agent.transcript(conversation);
 				expect(required(task).as).toEqual({ policies: ['reader'], run: 'host-1' });
-				yield* saveAgentSettings(t.db, {
-					...settings,
-					system: { ...SYSTEM_AGENTS, improve: true, monthly: 0 }
-				});
 				expect(
 					yield* Effect.result(
-						agent.task({ run: 'host-2', description: 'Refused', prompt: 'Never runs.' })
+						agent.task({
+							run: 'host-2',
+							description: 'Refused',
+							prompt: 'Never runs.',
+							policies: [],
+							limits: { monthly: 0, task: 1 },
+							host: true
+						})
 					)
 				).toMatchObject({ _tag: 'Failure', failure: { _tag: 'FuselageError', code: 'forbidden' } });
-				yield* saveAgentSettings(t.db, { ...settings, system: { ...SYSTEM_AGENTS, improve: false } });
-				// off: the host starts none, and says why
+				yield* saveAgentSettings(t.db, { ...settings, system: { ...SYSTEM_AGENTS, automations: false } });
+				// off: automations start no system task, and say why
 				expect(
 					yield* Effect.result(
-						agent.task({ run: 'host-3', description: 'Refused', prompt: 'Never runs.' })
+						agent.task({ run: 'auto-3', description: 'Refused', prompt: 'Never runs.', policies: ['reader'] })
 					)
 				).toMatchObject({
 					_tag: 'Failure',
-					failure: { message: 'An administrator has not turned automatic improvement on.' }
+					failure: { message: 'An administrator has turned off agents that automations start.' }
 				});
 			})
 		)

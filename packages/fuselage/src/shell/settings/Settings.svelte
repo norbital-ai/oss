@@ -347,9 +347,7 @@
 			system1: string | null;
 			system2: string | null;
 			system: {
-				improve: boolean;
 				automations: boolean;
-				policies: readonly string[];
 				monthly: string;
 				task: string;
 			};
@@ -379,9 +377,7 @@
 			system1: admin.settings.system1,
 			system2: admin.settings.system2,
 			system: {
-				improve: admin.settings.system.improve,
 				automations: admin.settings.system.automations,
-				policies: admin.settings.system.policies,
 				monthly: admin.settings.system.monthly?.toString() ?? '',
 				task: admin.settings.system.task?.toString() ?? ''
 			}
@@ -421,9 +417,7 @@
 			system1: a.system1,
 			system2: a.system2,
 			system: {
-				improve: a.system.improve,
 				automations: a.system.automations,
-				policies: a.system.policies,
 				monthly: limit(a.system.monthly),
 				task: limit(a.system.task)
 			}
@@ -817,34 +811,7 @@
 										></span
 									>
 								</label>
-								{#if workspace.feedback === true}
-									<label class="flex items-start gap-2">
-										<Checkbox bind:checked={a.system.improve} />
-										<span
-											>{t('Improve automatically')}<span class="block text-meta"
-												>{t(
-													'An agent works on feedback and on automations that keep failing, and leaves its commits for an administrator to merge.'
-												)}</span
-											></span
-										>
-									</label>
-									{#if a.system.improve}
-										<label class="flex flex-col gap-1">
-											<span class="text-muted-foreground"
-												>{t('What automatic improvement may read')}</span
-											>
-											<Combobox
-												multiple
-												aria-label={t('What automatic improvement may read')}
-												placeholder={t('No records: source only')}
-												options={policyNames.map((policy) => ({ value: policy, label: policy }))}
-												value={a.system.policies}
-												on_change={(policies) => (a.system.policies = policies)}
-											/>
-										</label>
-									{/if}
-								{/if}
-								{#if a.system.automations || (workspace.feedback === true && a.system.improve)}
+								{#if a.system.automations}
 									<div class="grid gap-3 pt-1 sm:grid-cols-2">
 										{#each [['monthly', 'Monthly limit for system agents (USD)'], ['task', 'Limit for one piece of work (USD)']] as const as [key, label] (key)}
 											<label class="flex flex-col gap-1">

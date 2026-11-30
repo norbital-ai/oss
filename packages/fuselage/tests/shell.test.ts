@@ -898,7 +898,11 @@ describe('preview environments drop the meta tools', () => {
 			['/studio', '/studio/changes', '/command-center/people', '/settings/integrations', '/inbox', '/settings/organization', '/command-center/automations', '/settings/secrets'].map(at)
 		).toEqual(Array.from({ length: 8 }, () => ({ kind: 'home' })));
 		expect(at('/app/sales/quotes')).toEqual({ kind: 'page', app: 'sales', page: 'quotes' });
-		expect(preview_route({ kind: 'studio' }, false)).toEqual({ kind: 'studio' });
+		expect(preview_route({ kind: 'studio', surface: 'studio', path: '' }, false)).toEqual({
+			kind: 'studio',
+			surface: 'studio',
+			path: ''
+		});
 	});
 	it('the sidebar contains only application modules and no utility groups', () => {
 		const auth = member(['sales'], {}, true);
@@ -999,11 +1003,10 @@ describe('routes and hrefs', () => {
 			at('/settings/bogus'),
 			at('/settings/people'),
 			at('/settings/secrets/x'),
-			at('/studio/workbench'),
 			at('/sign-in/x'),
 			at('/invite/abc/x'),
 			at('/inbox/')
-		]).toEqual(Array.from({ length: 8 }, () => ({ kind: 'not_found' })));
+		]).toEqual(Array.from({ length: 7 }, () => ({ kind: 'not_found' })));
 		// each command center tab is a stable deep link
 		expect([
 			at('/command-center'),
@@ -1018,26 +1021,22 @@ describe('routes and hrefs', () => {
 			{ kind: 'not_found' },
 			{ kind: 'not_found' }
 		]);
-		expect([at('/studio'), at('/studio/x')]).toEqual([{ kind: 'studio' }, { kind: 'not_found' }]);
-		// each Studio tab is a stable deep link (authoring + host operational tabs)
+		expect([at('/studio'), at('/studio/live'), at('/studio/changes/1')]).toEqual([
+			{ kind: 'studio', surface: 'studio', path: '' },
+			{ kind: 'studio', surface: 'studio', path: 'live' },
+			{ kind: 'studio', surface: 'studio', path: 'changes/1' }
+		]);
+		// host-declared surfaces route generically with opaque sub-paths
+		const hostSurfaces = [
+			{ key: 'improvements', label: 'Improvements', icon: 'lucide:wrench', segment: 'improvements' },
+			{ key: 'studio', label: 'Workspace Studio', icon: 'concept:studio', segment: 'studio' }
+		];
 		expect([
-			at('/studio/changes'),
-			at('/studio/versions'),
-			at('/studio/improvements'),
-			at('/studio/activity'),
-			at('/studio/telemetry'),
-			at('/studio/bundle'),
-			at('/studio/live'),
-			at('/studio/changes/1')
+			route(m, new URL('https://x.test/improvements'), hostSurfaces),
+			route(m, new URL('https://x.test/improvements/reviews/14'), hostSurfaces)
 		]).toEqual([
-			{ kind: 'studio', tab: 'changes' },
-			{ kind: 'studio', tab: 'versions' },
-			{ kind: 'studio', tab: 'improvements' },
-			{ kind: 'studio', tab: 'activity' },
-			{ kind: 'studio', tab: 'telemetry' },
-			{ kind: 'studio', tab: 'bundle' },
-			{ kind: 'not_found' },
-			{ kind: 'not_found' }
+			{ kind: 'studio', surface: 'improvements', path: '' },
+			{ kind: 'studio', surface: 'improvements', path: 'reviews/14' }
 		]);
 		expect(at('/invite/abc')).toEqual({ kind: 'invite', id: 'abc' });
 		expect(at('/sign-in?next=/app/sales')).toEqual({ kind: 'sign_in', next: '/app/sales' });

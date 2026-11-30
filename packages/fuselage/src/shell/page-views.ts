@@ -23,8 +23,10 @@ export const route_pattern = (r: Route): string => {
 			return `/settings/${r.tab}`;
 		case 'command_center':
 			return `/command-center${r.tab === undefined ? '' : `/${r.tab}`}`;
-		case 'studio':
-			return `/studio${r.tab === undefined ? '' : `/${r.tab}`}`;
+		case 'studio': {
+			const head = r.path.split('/')[0];
+			return `/${r.surface}${head === undefined || head === '' ? '' : `/${head}`}`;
+		}
 		case 'sign_in':
 			return '/sign-in';
 		case 'invite':

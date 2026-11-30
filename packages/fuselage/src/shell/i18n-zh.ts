@@ -413,14 +413,10 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Limit for one piece of work (USD)': '单项工作上限（美元）',
 	"Agents that work with no person attending. They never merge, control a page or do anything that needs a person's confirmation.":
 		'无人值守的智能体。它们绝不会合并、控制页面，也不会执行任何需要人确认的操作。',
-	'Improve automatically': '自动改进',
-	'An agent works on feedback and on automations that keep failing, and leaves its commits for an administrator to merge.':
-		'智能体处理反馈和反复失败的自动化，并留下提交，由管理员合并。',
 	'Let automations start agents': '允许自动化启动智能体',
 	'An automation may hand work to an agent, under its own policies.':
 		'自动化可以按自身策略把工作交给智能体。',
-	'What automatic improvement may read': '自动改进可以读取的内容',
-	'No records: source only': '不读取记录：仅源代码',
+	Improvements: '改进看板',
 	Feedback: '反馈',
 	"What you send goes to your workspace's administrators.": '你发送的内容会交给工作区的管理员。',
 	'They read it, and an assistant may help prepare a fix.':

@@ -9,8 +9,7 @@ export type WorkspaceView =
 	| 'telemetry'
 	| 'logs'
 	| 'users'
-	| 'activity'
-	| 'improvements';
+	| 'activity';
 /** The monitoring view, time window and optional build or run selection. */
 export type WorkspaceScope = Readonly<{
 	view?: WorkspaceView;
@@ -159,20 +158,6 @@ export type WorkspaceOperationsData = Readonly<{
 			steps: number;
 			tool_errors: number;
 			cost: number;
-		}>[];
-	}> | null;
-	/** The improvement threads; `null`: the host does not serve them, or they were not asked for. */
-	improvements: Readonly<{
-		threads: readonly Readonly<{
-			id: string;
-			kind: 'feedback' | 'request' | 'failure';
-			status: string;
-			title: string;
-			seen: number;
-			updated_at: string;
-			last: string | null;
-			change: string | null;
-			conversation: string | null;
 		}>[];
 	}> | null;
 }>;

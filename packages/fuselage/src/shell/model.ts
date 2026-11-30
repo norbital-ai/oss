@@ -197,7 +197,11 @@ export function navigation_model(boot: ShellBoot, path: string, t: Translate): N
 			...(command_center_tabs(s, boot.admin, preview).length > 0
 				? [leaf('command-center', 'Command center', 'lucide:radar', '/command-center')]
 				: []),
-			...(s.studio ? [leaf('studio', 'Workspace Studio', 'concept:studio', '/studio')] : [])
+			...(s.studio
+				? boot.host_surfaces !== undefined && boot.host_surfaces.length > 0
+					? boot.host_surfaces.map((hs) => leaf(hs.key, hs.label, hs.icon, `/${hs.segment}`))
+					: [leaf('studio', 'Workspace Studio', 'concept:studio', '/studio')]
+				: [])
 		]),
 		...group(
 			'portals',

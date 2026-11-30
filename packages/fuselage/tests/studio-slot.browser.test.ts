@@ -14,8 +14,9 @@ const props: StudioProps = {
 	t: (key) => key,
 	locale: 'en',
 	ui_text: {},
-	tab: 'workbench',
-	on_tab: () => {},
+	surface: 'studio',
+	path: '',
+	on_navigate: () => {},
 	file: null,
 	on_file: () => {},
 	admin: true,
@@ -24,9 +25,9 @@ const props: StudioProps = {
 const moduleUrl = (source: string) =>
 	URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
 const bundle = moduleUrl(`export const mount_studio = (target, props) => {
-	target.textContent = 'tab ' + props.tab;
+	target.textContent = 'route ' + props.surface + ':' + props.path;
 	return {
-		update: (next) => { target.textContent = 'tab ' + next.tab; },
+		update: (next) => { target.textContent = 'route ' + next.surface + ':' + next.path; },
 		unmount: async () => { document.body.dataset.studioUnmounted = 'yes'; }
 	};
 };`);
@@ -47,10 +48,10 @@ const withSlot = async (url: string | undefined, check: (state: { props: StudioP
 it('mounts the bundle, carries a moved URL in, and unmounts on leave', async () => {
 	delete document.body.dataset.studioUnmounted;
 	await withSlot(bundle, async (state) => {
-		await expect.element(page.getByText('tab workbench')).toBeInTheDocument();
-		state.props = { ...props, tab: 'versions' };
+		await expect.element(page.getByText('route studio:')).toBeInTheDocument();
+		state.props = { ...props, surface: 'improvements', path: 'reviews/14' };
 		await tick();
-		await expect.element(page.getByText('tab versions')).toBeInTheDocument();
+		await expect.element(page.getByText('route improvements:reviews/14')).toBeInTheDocument();
 	});
 	await expect.poll(() => document.body.dataset.studioUnmounted).toBe('yes');
 });

@@ -863,8 +863,9 @@ const makeShell = Effect.gen(function* () {
 		const noticePort = c.notice;
 		const workspacePort = c.workspaces;
 		const bundlePort = c.studio?.bundle?.bind(c.studio);
+		const surfacesPort = c.studio?.surfaces?.bind(c.studio);
 		// none waits on another: the member's name, the workspace's, the active envoys and the inbox are one trip
-		const [[users, envoys, ...inboxRows], notice, workspaces, studio_bundle] =
+		const [[users, envoys, ...inboxRows], notice, workspaces, studio_bundle, host_surfaces] =
 			yield* Effect.all(
 				[
 					db.read([
@@ -880,7 +881,8 @@ const makeShell = Effect.gen(function* () {
 					x.preview === null && workspacePort !== undefined
 						? hostCall(() => workspacePort(auth))
 						: Effect.succeed([]),
-					s.studio && bundlePort !== undefined ? hostCall(() => bundlePort()) : Effect.succeed(null)
+					s.studio && bundlePort !== undefined ? hostCall(() => bundlePort()) : Effect.succeed(null),
+					s.studio && surfacesPort !== undefined ? hostCall(() => surfacesPort(auth)) : Effect.succeed([])
 				],
 				{ concurrency: 'unbounded' }
 			);
@@ -908,6 +910,7 @@ const makeShell = Effect.gen(function* () {
 			...(notice === null ? {} : { notice }),
 			...(c.client === undefined ? {} : { client: c.client }),
 			...(studio_bundle === null ? {} : { studio_bundle }),
+			...(host_surfaces.length === 0 ? {} : { host_surfaces }),
 			...(workspaces.length === 0 ? {} : { workspaces }),
 			envoys: Object.fromEntries(runtimeEnvoys.map(({ id, name }) => [id, name]))
 		};
@@ -1713,6 +1716,29 @@ const makeShell = Effect.gen(function* () {
 				const { key: _key, ...explained } = a;
 				return json({ value: explained });
 			}
+		}
+		const suffix = path.slice(SHELL.length);
+		if (suffix === '/studio/ext' || suffix.startsWith('/studio/ext/')) {
+			const handleExt = c.studio?.handle?.bind(c.studio);
+			if (!s.studio || !auth.admin || handleExt === undefined)
+				return refused(
+					'forbidden',
+					'Host extensions are for administrators on a host that serves them.',
+					403
+				);
+			const body =
+				request.method === 'GET' || request.method === 'HEAD' || request.method === 'DELETE'
+					? undefined
+					: yield* request.json.pipe(Effect.catch(() => Effect.succeed(undefined)));
+			const answered = yield* hostCall(() =>
+				handleExt(auth, {
+					method: request.method,
+					path: suffix.slice('/studio/ext'.length) || '/',
+					query: url.search.startsWith('?') ? url.search.slice(1) : url.search,
+					...(body === undefined ? {} : { body })
+				})
+			);
+			return json(answered.body, answered.status);
 		}
 		return null;
 	});

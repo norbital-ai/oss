@@ -342,6 +342,7 @@ export const StudioOp = Schema.Union([
 		summary: Schema.optionalKey(truncated(MERGE_SUMMARY))
 	}),
 	Schema.Struct({ op: Schema.Literal('change.unschedule'), id: nonempty }),
+	Schema.Struct({ op: Schema.Literal('change.discard'), id: nonempty }),
 	Schema.Struct({ op: Schema.Literal('change.rebase') }),
 	Schema.Struct({
 		op: Schema.Literal('change.revert'),
@@ -389,7 +390,8 @@ export type StudioFrame =
 	| { kind: 'log'; line: StudioLogLine }
 	| { kind: 'source'; commit: string }
 	| { kind: 'change'; id: string }
-	| { kind: 'phase'; phase: StudioPhase; state: PhaseState };
+	| { kind: 'phase'; phase: StudioPhase; state: PhaseState }
+	| { kind: 'host'; topic: string; id?: string };
 const LogLine: Schema.Decoder<StudioLogLine> = Schema.Struct({
 	at: Schema.String,
 	level: Schema.Literals(['info', 'warn', 'error']),
@@ -404,6 +406,11 @@ export const StudioFrame: Schema.Decoder<StudioFrame> = Schema.Union([
 		kind: Schema.Literal('phase'),
 		phase: Schema.Literals(STUDIO_PHASES),
 		state: Schema.Literals(['running', 'done', 'failed'])
+	}),
+	Schema.Struct({
+		kind: Schema.Literal('host'),
+		topic: Schema.String,
+		id: Schema.optionalKey(Schema.String)
 	})
 ]);
 /** Studio's event stream ended: an undecodable event or a dropped connection. */
@@ -440,18 +447,27 @@ export const studio_events = (url: string, onOpen?: () => void) =>
 			)
 		)
 	);
-/** Studio's tabs, each a stable deep link `/studio/<tab>`; `/studio` is the workbench. */
-export const STUDIO_TABS = [
-	'workbench',
-	'changes',
-	'versions',
-	'improvements',
-	'activity',
-	'telemetry',
-	'bundle'
-] as const;
-/** One of `STUDIO_TABS`. */
-export type StudioTab = (typeof STUDIO_TABS)[number];
+/** A host-declared surface mounted into the workspace shell's System navigation (served by the host's Studio bundle). */
+export const HostSurface = Schema.Struct({
+	key: Schema.NonEmptyString,
+	label: Schema.NonEmptyString,
+	icon: Schema.NonEmptyString,
+	/** Top-level URL segment under the workspace (e.g. `improvements`, `studio`). */
+	segment: Schema.NonEmptyString
+});
+export type HostSurface = typeof HostSurface.Type;
+/** An authenticated host-extension request forwarded by the shell at `/__fuselage/shell/studio/ext/*`. */
+export type StudioExtRequest = {
+	readonly method: string;
+	readonly path: string;
+	readonly query: string;
+	readonly body?: unknown;
+};
+/** JSON response returned by `StudioPort.handle`. */
+export type StudioExtResponse = {
+	readonly status: number;
+	readonly body: unknown;
+};
 /** Called for a staff member (`inspect` requires an administrator); the host decides what each may do, a refusal rejects with an encoded `HostFailure`. */
 export type StudioPort = {
 	state(auth: Authority): Promise<StudioState>;
@@ -460,10 +476,14 @@ export type StudioPort = {
 	file(auth: Authority, commit: string, path: string): Promise<StudioFile | null>;
 	/** This workspace's frames as they happen, never another's; answers the unsubscribe. Absent → no live stream. */
 	watch?(auth: Authority, send: (frame: StudioFrame) => void): () => void;
-	/** Curated operational diagnostics shared between Workspace Studio and the host's operator console. */
+	/** Curated operational diagnostics shared between Command Center and the host's operator console. */
 	inspect(auth: Authority, input: StudioInspectInput): Promise<StudioInspection>;
 	/** Where this host serves Studio's browser bundle, under the workspace; `null`: it has none to serve. */
 	bundle?(): Promise<string | null>;
+	/** Host-declared sidebar surfaces served by `bundle`; absent defaults to Workspace Studio at `/studio`. */
+	surfaces?(auth: Authority): Promise<readonly HostSurface[]>;
+	/** Host-private HTTP handler for `/__fuselage/shell/studio/ext/*` (authenticated as `auth`). */
+	handle?(auth: Authority, request: StudioExtRequest): Promise<StudioExtResponse>;
 };
 
 const boundedText = Schema.String.check(Schema.isMaxLength(200));
@@ -472,7 +492,7 @@ export const StudioInspectInput = Schema.Struct({
 	range: Schema.Literals(['24h', '7d', '30d']),
 	/** The pane the reader is looking at: when supplied, the host may scope reads to that pane; omitted reads the full snapshot. */
 	view: Schema.optionalKey(
-		Schema.Literals(['bundle', 'telemetry', 'logs', 'users', 'activity', 'improvements'])
+		Schema.Literals(['bundle', 'telemetry', 'logs', 'users', 'activity'])
 	),
 	build: Schema.optionalKey(Schema.NullOr(Schema.String.check(Schema.isMaxLength(64)))),
 	run: Schema.optionalKey(Schema.NullOr(boundedText)),
@@ -712,30 +732,6 @@ export const StudioInspection = Schema.Struct({
 					steps: count,
 					tool_errors: count,
 					cost: count
-				})
-			)
-		})
-	),
-	/**
-	 * The workspace's improvement threads, most recently changed first. `kind`: what raised it (a person's feedback or
-	 * request, or an automation that keeps failing); `seen`: how many times its signal arrived; `last`: its newest
-	 * timeline entry as one plain line (`null`: no entry); `change`: the commits its agent left for an administrator to
-	 * merge (`null`: none yet); `conversation`: its system agent's conversation (`null`: no agent started). `null`: the
-	 * host does not serve this view, or it was not the one asked for.
-	 */
-	improvements: Schema.NullOr(
-		Schema.Struct({
-			threads: Schema.Array(
-				Schema.Struct({
-					id: Schema.String,
-					kind: Schema.Literals(['feedback', 'request', 'failure']),
-					status: Schema.String,
-					title: Schema.String,
-					seen: count,
-					updated_at: Schema.String,
-					last: Schema.NullOr(Schema.String.check(Schema.isMaxLength(300))),
-					change: Schema.NullOr(Schema.String),
-					conversation: Schema.NullOr(Schema.String)
 				})
 			)
 		})

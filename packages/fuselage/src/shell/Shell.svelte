@@ -494,7 +494,9 @@
 
 	// A preview contains application modules only, without workspace or account controls.
 	const previewEnv = $derived(boot?.workspace.live !== undefined);
-	const current = $derived(preview_route(route(config.manifest, url), previewEnv));
+	const current = $derived(
+		preview_route(route(config.manifest, url, boot?.host_surfaces), previewEnv)
+	);
 	// a member's page views, for a host that takes them (never a preview's: they would read as the previewed member's)
 	// svelte-ignore state_referenced_locally
 	const views = page_views(config.fetch);
@@ -565,7 +567,7 @@
 	function navigate(href: string, replace = false): void {
 		const next = new URL(href, url);
 		if (next.origin !== location.origin) return void fork(open_external(device, next.href));
-		const destination = route(config.manifest, next);
+		const destination = route(config.manifest, next, boot?.host_surfaces);
 		const chunk = page_chunk_key(destination);
 		const publicKey = chunk === null ? null : destination.kind === 'page' ? `app/${chunk}` : chunk;
 		if (publicKey !== null && config.public_routes?.includes(publicKey)) {
@@ -683,7 +685,7 @@
 				...(challenge === null ? {} : { challenge }),
 				agent,
 				kiosk: () => {
-					const next = route(config.manifest, url);
+					const next = route(config.manifest, url, boot?.host_surfaces);
 					return next.kind === 'kiosk' ? next.kiosk : null;
 				},
 				...(config.fetch === undefined ? {} : { fetch: config.fetch }),
@@ -1312,7 +1314,7 @@
 			{@render failedFeature()}
 		{/await}
 	{:else if current.kind === 'studio' && boot?.surfaces.studio}
-		<div class="contents" {@attach tourAnchor('studio', '[role="tab"][id$="-tab-workbench"]')}>
+		<div class="contents" {@attach tourAnchor('studio', '[role="tab"][id$="-tab-sandbox"]')}>
 		<StudioSlot
 			bundle={boot.studio_bundle === undefined ? undefined : based(boot.studio_bundle)}
 			props={{
@@ -1327,8 +1329,9 @@
 					navigate(next.href);
 				},
 				admin: boot.admin,
-				tab: current.tab ?? 'workbench',
-				on_tab: (x) => navigate(x === 'workbench' ? '/studio' : `/studio/${x}`),
+				surface: current.surface,
+				path: current.path,
+				on_navigate: (href) => navigate(href),
 				on_ask: boot.surfaces.agent
 					? (prompt) => agent.open({ prompt, send: crypto.randomUUID() })
 					: null,

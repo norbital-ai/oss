@@ -48,42 +48,14 @@ const data: WorkspaceOperationsData = {
 			{ audience: 'staff', turns: 9, failed: 1, steps: 40, tool_errors: 2, cost: 0.1234 },
 			{ audience: 'system', turns: 2, failed: 0, steps: 18, tool_errors: 0, cost: 0.05 }
 		]
-	},
-	improvements: {
-		threads: [
-			{
-				id: 't1',
-				kind: 'feedback',
-				status: 'blocked',
-				title: 'Dates show a day early',
-				seen: 1,
-				updated_at: '2026-11-25T07:00:00.000Z',
-				last: 'question: Which timezone should the report use?',
-				change: null,
-				conversation: 'c1'
-			},
-			{
-				id: 't2',
-				kind: 'failure',
-				status: 'open',
-				title: 'Automation payroll keeps failing',
-				seen: 3,
-				updated_at: '2026-11-25T08:00:00.000Z',
-				last: null,
-				change: null,
-				conversation: null
-			}
-		]
 	}
 };
 
 const shown = async (
-	view: 'activity' | 'improvements' | 'telemetry',
-	check: () => Promise<void>,
-	on_conversation?: (id: string) => void
+	view: 'activity' | 'telemetry',
+	check: () => Promise<void>
 ) => {
 	document.body.replaceChildren();
-	// the board's toolbar forks its work on the page's edge
 	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
 	const target = document.createElement('div');
 	target.style.height = '680px';
@@ -98,8 +70,7 @@ const shown = async (
 			range: '7d',
 			view,
 			views: [view],
-			on_change: () => undefined,
-			...(on_conversation === undefined ? {} : { on_conversation })
+			on_change: () => undefined
 		}
 	});
 	try {
@@ -136,31 +107,6 @@ it('Activity renders Pages and Assistant activity inside bounded tables ordered 
 			await page.viewport(previous.width, previous.height);
 		}
 	}));
-
-it('Improvements uses the inbuilt Kanban board chrome, and a card opens its agent conversation', () => {
-	const opened: string[] = [];
-	return shown(
-		'improvements',
-		async () => {
-			expect(document.querySelector('[data-view="board"]')).not.toBeNull();
-			const waiting = page.getByRole('region', { name: 'Needs your answer' });
-			await expect.element(waiting.getByText('Dates show a day early')).toBeInTheDocument();
-			await expect
-				.element(waiting.getByText('question: Which timezone should the report use?'))
-				.toBeInTheDocument();
-			const open = page.getByRole('region', { name: 'Open' });
-			await expect.element(open.getByText('Automation payroll keeps failing')).toBeInTheDocument();
-			// no agent started on it: card itself is not a clickable button (only the lane header expand button exists)
-			expect(open.getByRole('button', { name: /Automation payroll keeps failing/ }).elements()).toHaveLength(0);
-			await expect
-				.element(page.getByRole('region', { name: 'Agent working' }).getByText('Nothing here'))
-				.toBeInTheDocument();
-			await waiting.getByRole('button', { name: /Dates show a day early/ }).click();
-			expect(opened).toEqual(['c1']);
-		},
-		(id) => opened.push(id)
-	);
-});
 
 it('Telemetry splits KPI charts into Runtime, AI, Storage and Schedules tabs', () =>
 	shown('telemetry', async () => {

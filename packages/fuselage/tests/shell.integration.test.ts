@@ -200,8 +200,7 @@ const studio: StudioPort = {
 				run: input.run ?? '',
 				build: input.build ?? null
 			},
-			activity: null,
-			improvements: null
+			activity: null
 		};
 	}
 };

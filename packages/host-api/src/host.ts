@@ -117,7 +117,16 @@ export const TaskStart = Schema.Struct({
 	/** Optional steering key: steers an active task worker for this key in place instead of spawning a parallel worker. */
 	key: Schema.optionalKey(Schema.NonEmptyString),
 	/** Stored file references the task's first message carries (a feedback's, as the shell sent them). */
-	files: Schema.optionalKey(Schema.Array(Schema.Json))
+	files: Schema.optionalKey(Schema.Array(Schema.Json)),
+	/** Optional policies granted to a host-started system task (empty array = source only, no workspace records). */
+	policies: Schema.optionalKey(Schema.Array(Schema.String)),
+	/** Optional host-managed USD spending caps for this task (overrides workspace defaults when supplied). */
+	limits: Schema.optionalKey(
+		Schema.Struct({
+			monthly: Schema.NullOr(Schema.Number),
+			task: Schema.NullOr(Schema.Number)
+		})
+	)
 });
 export type TaskStart = typeof TaskStart.Type;
 /** How a task ended: `completed` with its last words, `question` when they ask its starter, `error` or `cancelled`. */
@@ -171,8 +180,6 @@ export type AgentPorts = {
 		| ((a: Authority, subject: ToolSubject) => Promise<readonly HostTool[]>);
 	/** A system agent's task ended (`ActiveWorkspace.task`, `ctx.ai.sys_2.task`): told once, whatever ended it. */
 	readonly task_ended?: (end: TaskEnd) => Promise<void>;
-	/** An administrator turned the host's own tasks on (`ActiveWorkspace.task` was refused until now): it may start what waits. */
-	readonly tasks_enabled?: () => Promise<void>;
 	/** Host skills merged into `skill` on in-app staff turns: the platform authoring skill, the person's own skills. */
 	readonly skills?: (a: Authority) => Promise<{ readonly [name: string]: HostSkill }>;
 	/** Reject pending host tool approvals from the previous turn; return only IDs actually rejected. */
@@ -337,11 +344,13 @@ export type ActiveWorkspace = {
 	 */
 	notify(note: { readonly conversation: string; readonly text: string; readonly id: string }, options: Signal): Promise<boolean>;
 	/**
-	 * Starts a system agent on `task` under the policies the workspace's administrator set for host tasks, and answers
+	 * Starts a system agent on `task` under the host-supplied `policies` and `limits`, and answers
 	 * its conversation. Once per `run`: a repeat answers the same conversation and starts nothing. Refused at the
-	 * workspace's system spending limit. Its end is told through `AgentPorts.task_ended`.
+	 * spending limit. Its end is told through `AgentPorts.task_ended`.
 	 */
 	task(task: TaskStart, options: Signal): Promise<string>;
+	/** Stops a running system task's conversation immediately. */
+	stopTask?(conversation: string, options: Signal): Promise<void>;
 	readonly identity: {
 		/** The caller's authority from the request's session, or `null`. */
 		authority(request: Request, options: Signal): Promise<Authority | null>;

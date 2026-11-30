@@ -317,7 +317,7 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 		}),
 		task: Effect.fn('Agents.task')(function* (o: SystemTask) {
 			const settings = yield* agentSettings(e.db);
-			const resolvedPolicies = [...(o.policies ?? settings.system.policies)];
+			const resolvedPolicies = [...(o.policies ?? [])];
 			const taskThread =
 				o.key === undefined
 					? null
@@ -338,16 +338,14 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 							)
 				);
 				if (existing[0] !== undefined) return existing[0].id;
-				// an administrator may turn either kind off: the host's own (no policies named) or an automation's
-				if (!(o.policies === undefined ? settings.system.improve : settings.system.automations))
+				// Automation-started tasks check the workspace's automation switch; host-started tasks are gated by the host.
+				if (o.host !== true && !settings.system.automations)
 					return yield* FuselageError.make(
 						'forbidden',
 						'admission',
-						o.policies === undefined
-							? 'An administrator has not turned automatic improvement on.'
-							: 'An administrator has turned off agents that automations start.'
+						'An administrator has turned off agents that automations start.'
 					);
-				if ((yield* overTaskLimit(e.db, settings, null)) !== null)
+				if ((yield* overTaskLimit(e.db, settings, null, 0, o.limits)) !== null)
 					return yield* FuselageError.make(
 						'forbidden',
 						'admission',

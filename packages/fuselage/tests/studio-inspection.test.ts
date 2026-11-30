@@ -36,8 +36,7 @@ const inspection: StudioInspection = {
 		build: null
 	},
 	filters: { level: null, text: '', run: '', build: null },
-	activity: null,
-	improvements: null
+	activity: null
 };
 
 describe('Studio operational inspection boundary', () => {

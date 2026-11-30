@@ -1,7 +1,7 @@
 <!--
 @component
-A workspace's operations panel: bundle, telemetry, logs, users, activity and improvements views over data its owner reads
-for the chosen scope. Every view stays bounded inside its viewport so tables, boards and grids scroll internally.
+A workspace's operations panel: bundle, telemetry, logs, users and activity views over data its owner reads
+for the chosen scope. Every view stays bounded inside its viewport so tables and grids scroll internally.
 -->
 <script lang="ts" module>
 	import type { UiContext } from '../client/contract.js';
@@ -36,18 +36,15 @@ for the chosen scope. Every view stays bounded inside its viewport so tables, bo
 		release?: string | null;
 		/** Trailing controls on the Logs header line (an Auto-refresh toggle). */
 		actions?: Snippet;
-		/** Opens an improvement thread's agent conversation; without it, the board's cards do not open. */
-		on_conversation?: (id: string) => void;
 	};
 </script>
 
 <script lang="ts">
-	import Badge, { type BadgeVariant } from '../primitives/badge/badge.svelte';
+	import Badge from '../primitives/badge/badge.svelte';
 	import Button from '../primitives/button/button.svelte';
 	import Combobox from '../primitives/combobox/combobox.svelte';
 	import Icon from '../primitives/icon/icon-wrapper.svelte';
 	import Tabs from '../primitives/tabs/tabs.svelte';
-	import LocalBoard from '../board/LocalBoard.svelte';
 	import Table from '../table/Table.svelte';
 	import Scroll from '../layout/scroll.svelte';
 	import EmptyState from '../primitives/empty-state/EmptyState.svelte';
@@ -65,8 +62,7 @@ for the chosen scope. Every view stays bounded inside its viewport so tables, bo
 		on_change,
 		t = (key) => key,
 		release = $bindable(),
-		actions,
-		on_conversation
+		actions
 	}: WorkspaceOperationsProps = $props();
 	let runSearch = $state('');
 	let telemetryGroup = $state<string | undefined>(undefined);
@@ -154,10 +150,9 @@ for the chosen scope. Every view stays bounded inside its viewport so tables, bo
 		telemetry: { title: 'Telemetry', icon: 'lucide:activity' },
 		logs: { title: 'Runtime & runs', icon: 'lucide:scroll-text' },
 		users: { title: 'Users', icon: 'lucide:users' },
-		activity: { title: 'Activity', icon: 'lucide:mouse-pointer-click' },
-		improvements: { title: 'Improvements', icon: 'lucide:wrench' }
+		activity: { title: 'Activity', icon: 'lucide:mouse-pointer-click' }
 	} as const;
-	const BODIES = { bundle, telemetry, logs: runtime, users, activity, improvements };
+	const BODIES = { bundle, telemetry, logs: runtime, users, activity };
 	const pageRows = $derived(
 		[...(data.activity?.pages ?? [])]
 			.sort((a, b) => b.views - a.views)
@@ -194,46 +189,6 @@ for the chosen scope. Every view stays bounded inside its viewport so tables, bo
 			tool_errors: row.tool_errors,
 			cost: cost(row.cost)
 		}))
-	);
-	const THREAD_STATUS: {
-		readonly [status: string]: { label: string; variant: BadgeVariant; lane: string };
-	} = {
-		open: { label: 'Open', variant: 'outline', lane: 'open' },
-		working: { label: 'Agent working', variant: 'info', lane: 'working' },
-		blocked: { label: 'Needs your answer', variant: 'warning', lane: 'blocked' },
-		ready: { label: 'Ready to merge', variant: 'success', lane: 'ready' },
-		merged: { label: 'Merged', variant: 'brand', lane: 'done' },
-		platform: { label: 'Platform fault', variant: 'outline', lane: 'done' },
-		dismissed: { label: 'Dismissed', variant: 'outline', lane: 'done' }
-	};
-	// the board's lanes, in the order a thread moves; `working` is what an agent is on now
-	const LANES = [
-		{ value: 'open', label: 'Open', dot: 'bg-muted-foreground/60' },
-		{
-			value: 'working',
-			label: 'Agent working',
-			dot: 'bg-info animate-pulse motion-reduce:animate-none'
-		},
-		{ value: 'blocked', label: 'Needs your answer', dot: 'bg-warning' },
-		{ value: 'ready', label: 'Ready to merge', dot: 'bg-success' },
-		{ value: 'done', label: 'Closed', dot: 'bg-muted-foreground/30' }
-	] as const;
-	const boardLanes = $derived(
-		LANES.map((lane) => ({ value: lane.value, label: t(lane.label), dot: lane.dot }))
-	);
-	const KIND = { feedback: 'Feedback', request: 'Request', failure: 'Failing automation' } as const;
-	const threadRows = $derived(
-		(data.improvements?.threads ?? []).map((thread) => {
-			const status = THREAD_STATUS[thread.status];
-			return {
-				...thread,
-				kind: t(KIND[thread.kind]),
-				status: t(status?.label ?? thread.status),
-				variant: status?.variant ?? 'outline',
-				lane: status?.lane ?? 'open',
-				updated: when(thread.updated_at)
-			};
-		})
 	);
 
 	// Group telemetry KPI charts into focused domain tabs so operators never scroll a wall of 18+ charts.
@@ -445,59 +400,6 @@ for the chosen scope. Every view stays bounded inside its viewport so tables, bo
 					</section>
 				{/if}
 			{/if}
-		</div>
-	{/if}
-{/snippet}
-{#snippet improvements()}
-	{#if data.improvements === null}{@render unserved()}{:else}
-		<div class="flex h-full min-h-0 flex-1 flex-col gap-2" data-improvement-board>
-			<div class="flex min-h-0 flex-1 flex-col">
-				<LocalBoard
-					{ctx}
-					of={threadRows}
-					by="lane"
-					lanes={boardLanes}
-					columns={5}
-					fields={[
-						{ field: 'title', label: t('Subject') },
-						{ field: 'kind', label: t('Source') },
-						{ field: 'status', label: t('Status') },
-						{ field: 'last', label: t('Latest') }
-					]}
-					key="improvements"
-					toolbar={{
-						title: t('Improvements'),
-						description: t(
-							'Feedback, requests and automations that keep failing. Turn automatic improvement on or off in Settings → Organization → Assistant.'
-						)
-					}}
-					can_open={(row) => row.conversation !== null && on_conversation !== undefined}
-					on_open={(row) => {
-						if (row.conversation !== null) on_conversation?.(row.conversation);
-					}}
-				>
-					{#snippet card({ row, lane })}
-						<div class="contents" data-improvement={row.id}>
-							<span class="flex items-center justify-between gap-2">
-								<Badge variant="outline">{row.kind}</Badge>
-								{#if row.change !== null}<span class="text-xs text-muted-foreground tabular-nums"
-										>!{row.change}</span
-									>{/if}
-							</span>
-							<span class="line-clamp-2 font-medium">{row.title}</span>
-							{#if row.last !== null}<span class="text-meta line-clamp-2">{row.last}</span>{/if}
-							<span class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-								{#if lane.value === 'done'}<Badge variant={row.variant}>{row.status}</Badge>{/if}
-								<span class="tabular-nums">{t('Reported')} {row.seen}×</span>
-								<span>{row.updated}</span>
-							</span>
-						</div>
-					{/snippet}
-				</LocalBoard>
-			</div>
-			<p class="text-meta shrink-0">
-				{t('Reply to one or dismiss it by asking Norbius. Merge ready commits in Studio.')}
-			</p>
 		</div>
 	{/if}
 {/snippet}

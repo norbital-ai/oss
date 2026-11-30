@@ -11,6 +11,7 @@ import type { Json } from '../decl/values.ts';
 import {
 	AiCatalogSchema,
 	AiModelSchema,
+	HostSurface,
 	type AuditPage,
 	type AuditQuery,
 	type AuditRecord,
@@ -222,6 +223,7 @@ export const ShellBootAnswer: Schema.Decoder<ShellBoot> = Schema.Struct({
 	),
 	client: Schema.optionalKey(Schema.String),
 	studio_bundle: Schema.optionalKey(Schema.String),
+	host_surfaces: Schema.optionalKey(Schema.Array(HostSurface)),
 	notice: Schema.optionalKey(ShellNoticeSchema),
 	workspaces: Schema.optionalKey(
 		Schema.Array(Schema.Struct({ handle: Schema.String, name: Schema.String, href: Schema.String }))

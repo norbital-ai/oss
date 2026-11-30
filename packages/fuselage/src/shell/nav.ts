@@ -10,7 +10,7 @@ import { automation_fields } from '../decl/runtime/automation-input.ts';
 import type { ManifestItem } from './finder/manifest.ts';
 import type { ReadCatalog } from '../protocol/read-answer.ts';
 import type { OperationOutputs } from '../protocol/output-contract.ts';
-import { STUDIO_TABS, type ShellNotice, type StudioTab, type WorkspaceLink } from '@norbital-ai/host-api';
+import type { HostSurface, ShellNotice, WorkspaceLink } from '@norbital-ai/host-api';
 
 type AppSpec = EngineManifest['apps'][string];
 /** Browser route metadata; agent availability comes from the authorized boot surfaces. */
@@ -200,6 +200,8 @@ export type ShellBoot = {
 	client?: string;
 	/** Where this host serves Studio's bundle (`StudioPort.bundle`), under the workspace; absent: it serves none. */
 	studio_bundle?: string;
+	/** Host-declared sidebar surfaces served by `studio_bundle` (`StudioPort.surfaces`). */
+	host_surfaces?: readonly HostSurface[];
 	/** The member's other workspaces (`ShellHost.workspaces`): the switcher's options. */
 	workspaces?: readonly WorkspaceLink[];
 	nav: NavNode[];
@@ -516,7 +518,7 @@ export type Route =
 	| { kind: 'connections' }
 	| { kind: 'settings'; tab: SettingsTab }
 	| { kind: 'command_center'; tab?: CommandCenterTab }
-	| { kind: 'studio'; tab?: StudioTab }
+	| { kind: 'studio'; surface: string; path: string }
 	| { kind: 'sign_in'; next?: string }
 	| { kind: 'invite'; id: string }
 	| { kind: 'not_found' };
@@ -587,7 +589,11 @@ export function command_center_tabs(
  * The route a URL names, at its one canonical spelling only: any other is `not_found` (the server already redirects
  * doubled and trailing slashes). An app name is a folder path, so the longest declared app prefix wins.
  */
-export function route(m: ShellManifest, url: URL): Route {
+export function route(
+	m: ShellManifest,
+	url: URL,
+	hostSurfaces?: readonly HostSurface[]
+): Route {
 	const seg = url.pathname.split('/').slice(1).map(decodeURIComponent);
 	if (seg[0] === 'kiosk') {
 		for (let n = seg.length; n > 1; n--) {
@@ -599,6 +605,10 @@ export function route(m: ShellManifest, url: URL): Route {
 			return { kind: 'kiosk', kiosk, page };
 		}
 		return { kind: 'not_found' };
+	}
+	const hostSurface = hostSurfaces?.find((s) => s.segment === seg[0]);
+	if (hostSurface !== undefined) {
+		return { kind: 'studio', surface: hostSurface.key, path: seg.slice(1).join('/') };
 	}
 	switch (seg[0]) {
 		case '':
@@ -621,12 +631,7 @@ export function route(m: ShellManifest, url: URL): Route {
 				: { kind: 'not_found' };
 		}
 		case 'studio': {
-			// `/studio` is the workbench; `/studio/workbench` is not another spelling of it
-			if (seg.length === 1) return { kind: 'studio' };
-			const tab = named(STUDIO_TABS, seg[1]);
-			return seg.length === 2 && tab !== undefined && tab !== 'workbench'
-				? { kind: 'studio', tab }
-				: { kind: 'not_found' };
+			return { kind: 'studio', surface: 'studio', path: seg.slice(1).join('/') };
 		}
 		case 'sign-in': {
 			if (seg.length > 1) return { kind: 'not_found' };

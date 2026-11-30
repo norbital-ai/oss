@@ -13,19 +13,18 @@ import { TASK } from './schema.ts';
 export const AGENT_KEY = 'agent';
 const Usd = Schema.Number.check(Schema.isGreaterThanOrEqualTo(0));
 /**
- * Until an administrator says otherwise: the host starts no system agent, an automation may, one the host starts reads
- * no record, and their spend stops at 10 USD a month and 1 USD each.
+ * Until an administrator says otherwise: automations may start system agents, and their spend stops at 10 USD a month
+ * and 1 USD each.
  */
-export const SYSTEM_AGENTS = { improve: false, automations: true, policies: [], monthly: 10, task: 1 };
+export const SYSTEM_AGENTS = { automations: true, monthly: 10, task: 1 };
 const ModelPick = Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null)));
 /**
  * Monthly caps in USD: `monthly` the workspace's spend this calendar month, `member` each member's by default, `policies`
  * each member's by a policy they hold (the most generous of theirs wins over the default); `models` the allowed ids
  * (empty: every model the provider lists); `system1` the model decisions and `fast` run on, `system2` the one `default`
  * runs on, `strong` an optional override for the `strong` class (null/absent: falls back to `system2`, then the host's own).
- * `system`: system agents, which work with no person attending. `improve` lets the host start them (its automatic
- * improvement); `automations` lets an automation start them (`ctx.ai.sys_2.task`). `policies` is what one the host
- * starts holds (none: it reads no record); `monthly` caps their spend this calendar month and `task` one's whole spend.
+ * `system`: automation-started system agents (`ctx.ai.sys_2.task`), which work with no person attending. `automations`
+ * lets an automation start them; `monthly` caps their spend this calendar month and `task` one's whole spend.
  */
 export const AgentSettings = Schema.Struct({
 	monthly: Schema.NullOr(Usd),
@@ -38,9 +37,7 @@ export const AgentSettings = Schema.Struct({
 	system2: ModelPick,
 	strong: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	system: Schema.Struct({
-		improve: Schema.Boolean,
 		automations: Schema.Boolean,
-		policies: Schema.Array(Schema.String),
 		monthly: Schema.NullOr(Usd),
 		task: Schema.NullOr(Usd)
 	}).pipe(Schema.withDecodingDefaultKey(Effect.succeed(SYSTEM_AGENTS)))
@@ -166,9 +163,11 @@ export const overTaskLimit = Effect.fn('Agents.overTaskLimit')(function* (
 	db: TenantDbShape,
 	s: AgentSettings,
 	task: string | null,
-	inFlightUsd: number = 0
+	inFlightUsd: number = 0,
+	limits?: Readonly<{ monthly: number | null; task: number | null }>
 ) {
-	const { monthly, task: each } = s.system;
+	const monthly = limits === undefined ? s.system.monthly : limits.monthly;
+	const each = limits === undefined ? s.system.task : limits.task;
 	if (monthly !== null && (yield* tasksSpent(db, null)) + inFlightUsd >= monthly) return 'monthly' as const;
 	if (each !== null && task !== null && (yield* tasksSpent(db, task)) + inFlightUsd >= each)
 		return 'task' as const;

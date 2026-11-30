@@ -601,8 +601,8 @@ export type TurnsShape = {
 	/** `Agents.task`, for the runs below it (`ctx.ai.sys_2.task`). */
 	readonly task: (task: SystemTask) => Effect.Effect<string, EngineError>;
 };
-/** A task as the engine starts it: an automation's declared `policies`; none, the ones the administrator set for the host's tasks. */
-export type SystemTask = TaskStart & { readonly policies?: readonly string[] | undefined };
+/** A task as the engine starts it: automation-started (`ctx.ai.sys_2.task`) or host-started (`host: true`, `ActiveWorkspace.task`). */
+export type SystemTask = TaskStart & { readonly host?: true | undefined };
 export class Turns extends Context.Service<Turns, TurnsShape>()('fuselage/Turns') {}
 
 // ── agents ──

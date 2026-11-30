@@ -2,18 +2,21 @@
 // one self-contained ES module (Fuselage's `ShellBoot.studio_bundle`) with its own Svelte, ui and Effect, sharing no module
 // with the page, so all that crosses is plain values.
 import { Predicate } from 'effect';
-import type { StudioTab } from '@norbital-ai/host-api';
 import type { UiTextKey } from '../primitives/index.js';
 
-/** The plain values the shell hands a host's Studio bundle: copy, locale, the open tab and file, and navigation callbacks. */
+/** The plain values the shell hands a host's bundle: copy, locale, active surface/sub-path, and navigation callbacks. */
 export type StudioProps = {
 	/** The shell's copy: the workspace's messages, then the framework's. A key it lacks comes back unchanged. */
 	readonly t: (key: string) => string;
 	readonly locale: string;
 	/** ui's chrome strings in that locale. */
 	readonly ui_text: { readonly [key in UiTextKey]?: string };
-	readonly tab: StudioTab;
-	readonly on_tab: (tab: StudioTab) => void;
+	/** Which host surface is open (`'studio'`, `'improvements'`, …). */
+	readonly surface: string;
+	/** Opaque sub-path under the surface (e.g. `''`, `'live'`, `'reviews/14'`). */
+	readonly path: string;
+	/** Navigates within the workspace shell (e.g. `'/studio'`, `'/improvements/reviews/14'`). */
+	readonly on_navigate: (href: string) => void;
 	/** The file the URL names. */
 	readonly file: string | null;
 	readonly on_file: (path: string) => void;
