@@ -322,7 +322,7 @@ it.live('custom renderers retain precedence for false and empty string values', 
 					custom_fields: {
 						status: {
 							shape: typeof value === 'boolean' ? { kind: 'bool' } : { kind: 'text' },
-							renderer: Renderer
+							renderer: async () => ({ default: Renderer })
 						}
 					}
 				}
@@ -431,7 +431,7 @@ it.live(
 						privateRenderer: {
 							label: 'Rendered details',
 							shape: { kind: 'object', fields: { raw: { kind: 'text' } } },
-							renderer: Renderer
+							renderer: async () => ({ default: Renderer })
 						}
 					}
 				}
@@ -505,7 +505,7 @@ it.live(
 									kind: 'object',
 									fields: { public: { kind: 'text' }, secret: { kind: 'text', hidden: true } }
 								},
-								...(rendered ? { renderer: Renderer } : {})
+								...(rendered ? { renderer: async () => ({ default: Renderer }) } : {})
 							}
 						}
 					}

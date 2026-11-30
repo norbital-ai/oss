@@ -36,7 +36,7 @@ export const queryState = <T>(q: Reading<T> | null): ReadState<T> =>
 			: readState(q.current, undefined, q.loading);
 /**
  * `q`'s answer seen through `f` (a later page's own rows), keeping its wait and failure; `f`'s `undefined` is no answer
- * yet. `Q` is the reading itself, so a `bolt.query(…)` argument keeps its own answer type.
+ * yet. `Q` is the reading itself, so a `fuselage.query(…)` argument keeps its own answer type.
  */
 export function mapped<Q extends Reading<unknown>, B>(
 	q: Q,

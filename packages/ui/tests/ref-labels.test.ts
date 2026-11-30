@@ -33,7 +33,7 @@ for (const part of ['table', 'board'] as const)
 	it.live(`a ${part} labels an unlayered user relation`, () =>
 		browser(async () => {
 			const reads: { model: string; options: ReadOptions }[] = [];
-			const { bolt } = await viewFixture({
+			const { fuselage } = await viewFixture({
 				catalog,
 				read: (model, options) => {
 					reads.push({ model, options });
@@ -51,7 +51,7 @@ for (const part of ['table', 'board'] as const)
 			const app = mount(Harness, {
 				target,
 				props: {
-					bolt,
+					fuselage,
 					catalog,
 					...(part === 'table'
 						? { part, view: Table, props: { of: 'orders', columns: ['title', 'owner'], toolbar } }

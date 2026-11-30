@@ -3,7 +3,10 @@ import { createRawSnippet, flushSync, mount, tick, unmount } from 'svelte';
 import { expect, it } from 'vitest';
 import Tabs from '../src/primitives/tabs/tabs.svelte';
 import TabStrip from '../src/primitives/tabs/tab-strip.svelte';
-import { ui_messages_for, ui_text_for } from '../src/i18n.ts';
+import { ui_messages_for, ui_text_for, use_ui_zh } from '../src/i18n.ts';
+import * as uiZh from '../src/i18n-zh.ts';
+
+use_ui_zh(uiZh);
 
 it('owns primitive and model-view translations', () => {
 	expect(ui_text_for('zh-CN').propertyName).toBe('属性名称');

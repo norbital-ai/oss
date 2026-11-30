@@ -1,7 +1,7 @@
 # Distribution contracts
 
 Norbital OSS publishes two immutable resource types: exact public package archives for
-`@norbital-ai/app-shell`, `bolt`, `bolt-cli`, `bolt-server`, `providers`, `std`, `store`, and `ui`, plus the
+`@norbital-ai/app-shell`, `fuselage`, `fuselage-cli`, `fuselage-server`, `host-api`, `providers`, `store`, and `ui`, plus the
 Norbital Convert service image at `ghcr.io/norbital-ai/convert`.
 
 Template source is the other half of the distribution story, and it is published from the template
@@ -17,17 +17,17 @@ than storing or provisioning a duplicate.
 
 ## Three independent trains
 
-Bolt, templates, and tenants do not propagate into one another. They respect each other's APIs and
+Fuselage, templates, and tenants do not propagate into one another. They respect each other's APIs and
 move only when their own owner moves them.
 
 | Train        | Moves when                                                                                 |
 | ------------ | ------------------------------------------------------------------------------------------ |
-| **Bolt**     | a versioned change lands on `main` → publish the public package set, attested per archive. |
-| **Template** | a developer edits source and pushes. It pins its own bolt version until they bump it.      |
+| **Fuselage** | a versioned change lands on `main` → publish the public package set, attested per archive. |
+| **Template** | a developer edits source and pushes. It pins its own fuselage version until they bump it.  |
 | **Tenant**   | its owner says so. Forked from a template, managed independently.                          |
 
 The only coupling is **notification**: a tenant can be told its upstream template has a newer
-release, or that a newer `@norbital-ai/bolt` exists and may break it. Neither acts.
+release, or that a newer `@norbital-ai/fuselage` exists and may break it. Neither acts.
 
 ## Templates
 
@@ -35,7 +35,7 @@ Templates live in their own repositories —
 [`norbital-ai/templates`](https://github.com/norbital-ai/templates) (public, advertised on the
 website) and `norbital-ai/templates-private` (not advertised) — and each owns per-template lockfile
 resolution, offline-install verification, standalone validation and the one build per release
-(`bolt build` writes `.norbital/{bundle,source,seed}` and `release.json`; `bolt templates publish`
+(`fuselage build` writes `.norbital/{bundle,source,seed}` and `release.json`; `fuselage templates publish`
 packs them, named by digest, for the release store).
 
 A host serves a release only once `promote` names its bundle digest, so template directory names must be

@@ -28,7 +28,7 @@ Edits a saved native filter (`where` and `order_by`) of one model, apart from an
 	import type { DescribeStep, UiContext } from '../client/contract.js';
 	import { Effect } from 'effect';
 	import { watch } from '../behaviors/index.js';
-	import { bolt_of } from '../client/context.js';
+	import { fuselage_of } from '../client/context.js';
 	import { msg } from '../text/messages.js';
 	import FilterPanel from './FilterPanel.svelte';
 	import { fromWhere, rowsWhere } from './where.js';
@@ -39,7 +39,7 @@ Edits a saved native filter (`where` and `order_by`) of one model, apart from an
 	import type { Node } from './node.js';
 
 	let { ctx, model, value = {}, readonly = false, variables, on_change }: FilterEditorProps = $props();
-	const bolt = $derived(bolt_of(ctx));
+	const fuselage = $derived(fuselage_of(ctx));
 	const kinds = $derived(ctx.ui.kinds);
 	const catalog = $derived(savedFilterCatalog(kinds.catalog ?? {}));
 	const sortFields = $derived(sortable(catalog[model], true, catalog));
@@ -103,7 +103,7 @@ Edits a saved native filter (`where` and `order_by`) of one model, apart from an
 			unsupported = parsed === null;
 			notice =
 				parsed === null
-					? msg(bolt, 'view.unsupportedSaved'
+					? msg(fuselage, 'view.unsupportedSaved'
 						)
 					: null;
 			source = key;
@@ -124,10 +124,10 @@ Edits a saved native filter (`where` and `order_by`) of one model, apart from an
 	const loadOffers = () =>
 		Effect.suspend(() => {
 			const spec = offerSpec;
-			if (bolt.options === undefined || loaded === spec || loading === spec) return Effect.void;
+			if (fuselage.options === undefined || loaded === spec || loading === spec) return Effect.void;
 			loading = spec;
 			const request = ++generation;
-			return bolt.options(spec.model, spec.fields).pipe(
+			return fuselage.options(spec.model, spec.fields).pipe(
 				Effect.tap((result) =>
 					Effect.sync(() => {
 						if (request === generation) {
@@ -187,10 +187,10 @@ Edits a saved native filter (`where` and `order_by`) of one model, apart from an
 		},
 		describe(text: string) {
 			return Effect.suspend(() => {
-				if (readonly || bolt.describe === undefined || text.trim() === '')
+				if (readonly || fuselage.describe === undefined || text.trim() === '')
 					return Effect.succeed(false);
 				describeSteps = [];
-				return bolt
+				return fuselage
 					.describe(model, text.trim(), localFilterFields(model, catalog[model]), upsertStep)
 					.pipe(
 						Effect.map((result) => {
@@ -198,7 +198,7 @@ Edits a saved native filter (`where` and `order_by`) of one model, apart from an
 								describeSteps = result.steps;
 							const parsed = parse(result);
 							if (parsed === null) {
-								notice = msg(bolt, 'view.describeFailed');
+								notice = msg(fuselage, 'view.describeFailed');
 								return false;
 							}
 							rows = parsed.rows;
@@ -229,7 +229,7 @@ Edits a saved native filter (`where` and `order_by`) of one model, apart from an
 			2
 		)}{#if value.order_by !== undefined}{`\n${JSON.stringify(value.order_by, null, 2)}`}{/if}</pre>
 	{#if !readonly}<button type="button" class="text-sm underline" onclick={() => view.clear()}
-			>{msg(bolt, 'view.replaceSaved')}</button
+			>{msg(fuselage, 'view.replaceSaved')}</button
 		>{/if}
 {:else}
 	<FilterPanel {ctx} {view} {catalog} {model} sortable={sortFields} {variables} {readonly} expanded />

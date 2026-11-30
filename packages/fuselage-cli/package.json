@@ -1,0 +1,60 @@
+{
+	"name": "@norbital-ai/fuselage-cli",
+	"version": "0.0.1",
+	"description": "Fuselage's tooling: the compiler, the `fuselage` command (sync, check, build, test, dev, seed, platform, templates) and the test kit.",
+	"type": "module",
+	"sideEffects": false,
+	"license": "AGPL-3.0-only",
+	"exports": {
+		"./test": {
+			"types": "./build/test/index.d.ts",
+			"default": "./build/test/index.js"
+		}
+	},
+	"bin": {
+		"fuselage": "./build/cli/main.js"
+	},
+	"files": [
+		"build",
+		"package.json"
+	],
+	"scripts": {
+		"build": "node ../../scripts/build-package.ts tsc -p tsconfig.json --outDir {}",
+		"lint": "tsc -p tsconfig.json --noEmit && tsgo -p tests/tsconfig.json --noEmit",
+		"prepack": "bun run turbo run build --filter=@norbital-ai/fuselage-cli"
+	},
+	"dependencies": {
+		"@effect/platform-node": "catalog:",
+		"@effect/vitest": "catalog:",
+		"@electric-sql/pglite": "^0.6.1",
+		"@iconify-json/lucide": "1.2.161",
+		"@iconify/svelte": "catalog:",
+		"@norbital-ai/fuselage": "workspace:*",
+		"@norbital-ai/host-api": "workspace:*",
+		"@norbital-ai/store": "workspace:*",
+		"@norbital-ai/ui": "workspace:*",
+		"@sveltejs/vite-plugin-svelte": "^7.3.2",
+		"@tailwindcss/vite": "4.3.5",
+		"tailwindcss": "4.3.5",
+		"typescript": "catalog:",
+		"vite": "catalog:"
+	},
+	"peerDependencies": {
+		"effect": "catalog:",
+		"svelte": "^5.0.0"
+	},
+	"devDependencies": {
+		"@types/node": "^26.6.11",
+		"effect": "catalog:",
+		"svelte": "catalog:"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/norbital-ai/oss.git",
+		"directory": "packages/fuselage-cli"
+	},
+	"publishConfig": {
+		"access": "public",
+		"provenance": true
+	}
+}

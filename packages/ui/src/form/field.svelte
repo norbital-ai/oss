@@ -67,7 +67,7 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 	import Show from '../kinds/show.svelte';
 	import { use_form, use_record_controller, type FormState } from './form-state.svelte.js';
 	import { claimSectionField } from './section.svelte';
-	import { bolt_of } from '../client/context.js';
+	import { fuselage_of } from '../client/context.js';
 	import { use_field_label, use_field_help } from '../model/context.js';
 
 	let {
@@ -91,12 +91,12 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 	// svelte-ignore state_referenced_locally -- a field's name is fixed for its life
 	claimSectionField(name);
 	const t = ui_text();
-	const bolt = $derived(bolt_of(ctx));
+	const fuselage = $derived(fuselage_of(ctx));
 	const fieldLabel = use_field_label(() => ctx);
 	const field_help = use_field_help(() => ctx);
 	const errors = $derived(form?.field_errors);
 	const rawError = $derived(errors?.get(name));
-	const error = $derived(rawError === undefined ? undefined : bolt.t(rawError));
+	const error = $derived(rawError === undefined ? undefined : fuselage.t(rawError));
 	const field = $derived(form?.spec.fields.find((f) => f.name === name));
 	const exposure = $derived(
 		form?.spec.target.of === 'model' ? ctx.ui.kinds.catalog?.[form.spec.target.model] : undefined

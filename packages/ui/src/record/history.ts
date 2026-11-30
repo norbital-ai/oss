@@ -1,7 +1,7 @@
 import type { Json } from '@norbital-ai/store';
 import { input_schema, type Kind, type Value } from '@norbital-ai/store/kind';
 import { Result, Schema } from 'effect';
-import type { HistoryEntry, HistorySnapshot, ViewBolt } from '../client/contract.js';
+import type { HistoryEntry, HistorySnapshot, ViewFuselage } from '../client/contract.js';
 import { humanize, msg } from '../text/messages.js';
 /** A related model's records whose history joins the record's: those `where` selects, read through the viewer's scope. */
 export type RecordHistorySource = { of: string; where?: Json; fields?: readonly string[] };
@@ -44,7 +44,7 @@ export type Checkpoint = {
 	/** Whether the revision still projects into today's representation (its schema and values still fit). */
 	valid: boolean;
 };
-/** `bolt.history`'s answer as checkpoints, oldest first; bookkeeping fields are not changes. Revision 1 is the create. */
+/** `fuselage.history`'s answer as checkpoints, oldest first; bookkeeping fields are not changes. Revision 1 is the create. */
 export function checkpoints(history: readonly HistoryEntry[]): Checkpoint[] {
 	return history
 		.map((entry): Checkpoint => ({
@@ -62,19 +62,19 @@ export function checkpoints(history: readonly HistoryEntry[]): Checkpoint[] {
 		.sort((a, b) => a.revision - b.revision);
 }
 /** Why a restore (a record's, or a rejected approval's rollback) left a field as it is, in words. */
-export function skipText(bolt: Pick<ViewBolt, 't'>, reason: string): string {
+export function skipText(fuselage: Pick<ViewFuselage, 't'>, reason: string): string {
 	switch (reason) {
 		case 'deleted_target':
-			return msg(bolt, 'record.restoreSkip.deleted_target');
+			return msg(fuselage, 'record.restoreSkip.deleted_target');
 		case 'read_only':
-			return msg(bolt, 'record.restoreSkip.readOnly');
+			return msg(fuselage, 'record.restoreSkip.readOnly');
 		case 'no_grant':
-			return msg(bolt, 'record.restoreSkip.no_grant');
+			return msg(fuselage, 'record.restoreSkip.no_grant');
 		case 'state_locked':
-			return msg(bolt, 'record.restoreSkip.state_locked');
+			return msg(fuselage, 'record.restoreSkip.state_locked');
 		case 'definition_changed':
 		case 'incompatible':
-			return msg(bolt, 'record.restoreSkip.incompatible');
+			return msg(fuselage, 'record.restoreSkip.incompatible');
 		default:
 			return humanize(reason);
 	}

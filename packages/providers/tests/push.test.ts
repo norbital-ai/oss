@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from '@effect/vitest';
 import { Effect, Schema } from 'effect';
 import type { Sql } from '@norbital-ai/host-api';
 import type { PushMessage } from '../src/push.ts';
-import type webpush from 'web-push';
+import type { sendNotification } from 'web-push';
 import { apns, push, type ApnsRequest } from '../src/push.ts';
 
 const message: PushMessage = {
@@ -44,7 +44,7 @@ describe('durable inbox push transports', () => {
 		'sends the stable notice id and an offline delivery TTL without a page connection',
 		() =>
 			Effect.gen(function* () {
-				const send = vi.fn<typeof webpush.sendNotification>(async () => ({
+				const send = vi.fn<typeof sendNotification>(async () => ({
 					statusCode: 201,
 					body: '',
 					headers: { location: 'accepted' }
@@ -80,7 +80,7 @@ describe('durable inbox push transports', () => {
 	] as const)
 		it.effect(`keeps web push ${status} as ${kind} and forgets only gone endpoints`, () =>
 			Effect.gen(function* () {
-				const send = vi.fn<typeof webpush.sendNotification>(async () => {
+				const send = vi.fn<typeof sendNotification>(async () => {
 					throw Object.assign(new Error('push refused'), { statusCode: status });
 				});
 				const { db, statements } = database();
@@ -92,7 +92,7 @@ describe('durable inbox push transports', () => {
 				expect(statements).toHaveLength(status === 404 || status === 410 ? 1 : 0);
 				if (statements.length > 0)
 					expect(statements[0]).toEqual({
-						text: 'DELETE FROM bolt_push_subscriptions WHERE endpoint = $1',
+						text: 'DELETE FROM fus_push_subscriptions WHERE endpoint = $1',
 						params: [message.subscription.endpoint]
 					});
 			})
@@ -101,7 +101,7 @@ describe('durable inbox push transports', () => {
 		'keeps a network failure transient and an invalid subscription permanent without attempting it',
 		() =>
 			Effect.gen(function* () {
-				const send = vi.fn<typeof webpush.sendNotification>(async () => {
+				const send = vi.fn<typeof sendNotification>(async () => {
 					throw new Error('network down');
 				});
 				const { db } = database(),
@@ -120,7 +120,7 @@ describe('durable inbox push transports', () => {
 	);
 	it.effect('refuses a web push endpoint on a private or loopback address, at every send', () =>
 		Effect.gen(function* () {
-			const send = vi.fn<typeof webpush.sendNotification>(async () => ({
+			const send = vi.fn<typeof sendNotification>(async () => ({
 				statusCode: 201,
 				body: '',
 				headers: {}
@@ -187,7 +187,7 @@ describe('durable inbox push transports', () => {
 			}
 			expect(collapse).toHaveLength(64);
 			expect(statements).toEqual([
-				{ text: 'DELETE FROM bolt_push_subscriptions WHERE endpoint = $1', params: [token] }
+				{ text: 'DELETE FROM fus_push_subscriptions WHERE endpoint = $1', params: [token] }
 			]);
 			expect(yield* Effect.flip(apns(db, {}, request).send(notice))).toMatchObject({
 				_tag: 'Unavailable',

@@ -62,14 +62,14 @@ export const record_applied = (file: MigrationFile) => ({
 export const APPLIED = 'select name, checksum from store_migration order by name';
 
 /** Restricted non-superuser Postgres role used to execute workspace migration SQL. */
-export const MIGRATION_ROLE = 'bolt_migrator';
+export const MIGRATION_ROLE = 'fus_migrator';
 const LEDGER_LIST =
-	"'store_migration','bolt_schema','bolt_audit_receipt','bolt_history','bolt_approvals','bolt_rate'";
+	"'store_migration','fus_schema','fus_audit_receipt','fus_history','fus_approvals','fus_rate'";
 
 /**
- * Prepares the restricted `bolt_migrator` role idempotently: creates it (`NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE`),
+ * Prepares the restricted `fus_migrator` role idempotently: creates it (`NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE`),
  * transfers ownership of non-ledger workspace objects in `current_schema()` to it so `ALTER`/`DROP` on user tables
- * works cleanly, and revokes all privileges on host-owned system ledgers from `bolt_migrator` and `PUBLIC`.
+ * works cleanly, and revokes all privileges on host-owned system ledgers from `fus_migrator` and `PUBLIC`.
  */
 export const MIGRATION_ROLE_PREPARE = `do $$
 declare
@@ -133,15 +133,15 @@ begin
 			and c.relname in (${LEDGER_LIST})
 	loop
 		execute format('revoke all on table %I.%I from ${MIGRATION_ROLE}, public', schema_name, obj.relname);
-		if obj.relname = 'bolt_approvals' then
+		if obj.relname = 'fus_approvals' then
 			execute format('grant select, update on table %I.%I to ${MIGRATION_ROLE}', schema_name, obj.relname);
-		elsif obj.relname = 'bolt_history' then
+		elsif obj.relname = 'fus_history' then
 			execute format('grant select, insert on table %I.%I to ${MIGRATION_ROLE}', schema_name, obj.relname);
 		end if;
 	end loop;
 end $$`;
 
-/** Enters the restricted `bolt_migrator` role for the current transaction when the session has permission to set it. */
+/** Enters the restricted `fus_migrator` role for the current transaction when the session has permission to set it. */
 export const MIGRATION_ROLE_ENTER = `do $$
 begin
 	if exists (select 1 from pg_roles where rolname = '${MIGRATION_ROLE}')
@@ -478,12 +478,12 @@ const DANGEROUS_SQL_FUNCTIONS = new Set([
 	'pg_execute_server_program'
 ]);
 const PROTECTED_LEDGERS = new Set([
-	'bolt_audit_receipt',
-	'bolt_history',
-	'bolt_approvals',
-	'bolt_rate',
+	'fus_audit_receipt',
+	'fus_history',
+	'fus_approvals',
+	'fus_rate',
 	'store_migration',
-	'bolt_schema'
+	'fus_schema'
 ]);
 function changesHostBounds(tokens: readonly SqlToken[]): boolean {
 	for (const [index, token] of tokens.entries()) {

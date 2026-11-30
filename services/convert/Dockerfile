@@ -2,12 +2,12 @@
 # office_oxide and LibreOffice documents and slides, Calamine sheets. Ubuntu 26.04: its Poppler and MuPDF are current.
 FROM node:26-bookworm-slim AS node
 
+# bun installs; Node runs
 FROM node AS dependencies
-ARG PNPM_VERSION=11.22.0
-RUN npm install -g pnpm@${PNPM_VERSION} && npm cache clean --force
+COPY --from=oven/bun:1.4.1-slim /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app
-COPY package.json pnpm-lock.yaml ./
-RUN pnpm install --prod --frozen-lockfile --ignore-scripts
+COPY package.json bun.lock bunfig.toml ./
+RUN bun install --production --frozen-lockfile --ignore-scripts
 
 # pandoc's reference.docx with an A4 portrait section and the PDF's 1.25 in margins: pandoc's own has no page size.
 FROM pandoc/typst:3.9-ubuntu AS a4
@@ -72,7 +72,7 @@ ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "src/server.ts"]
 
 FROM dependencies AS test-dependencies
-RUN pnpm install --frozen-lockfile --ignore-scripts
+RUN bun install --frozen-lockfile --ignore-scripts
 
 FROM runtime AS test
 USER root

@@ -139,7 +139,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	import { open_record, remember_create, remembered_create } from './navigation.js';
 	import { provide_model } from '../model/context.js';
 	import { provideRecordView, representations } from './context.js';
-	import { bolt_of } from '../client/context.js';
+	import { fuselage_of } from '../client/context.js';
 	import { type RestorePreview } from './types.js';
 	import * as Dialog from '../primitives/dialog/index.js';
 	import Value from '../cell/Value.svelte';
@@ -205,7 +205,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	// never drops to its skeleton and back
 	const readOf = $derived(of),
 		readId = $derived(id);
-	const bolt = $derived(bolt_of(ctx));
+	const fuselage = $derived(fuselage_of(ctx));
 	const kinds = $derived(ctx.ui.kinds);
 	const formText = ui_text();
 	provide_model(() => of);
@@ -349,7 +349,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	// the tab strips around this record (a page's own tabs): an authored tab they already show is not repeated
 	const around = getContext<{ shown: readonly string[] } | undefined>(TAB_LEVEL);
 	const registry = representations();
-	// the representation's module loads on first use, so importing it (and `$bolt`) waits for a record to show
+	// the representation's module loads on first use, so importing it (and `$fuselage`) waits for a record to show
 	const Representation = $derived(
 		inside === readOf || children !== undefined
 			? undefined
@@ -360,7 +360,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	// A same-record representation shell inherits its owner's loaded row directly so its footer never flickers on mount.
 	const record = $derived(
 		!sameRecord && mode !== 'create' && readId !== undefined
-			? mapped(bolt.query(by_id(readOf, readId)), (answer) =>
+			? mapped(fuselage.query(by_id(readOf, readId)), (answer) =>
 					first_of(answer, readOf)
 				)
 			: null
@@ -370,7 +370,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	const live = $derived(
 		sameRecord && parent !== undefined ? parent.live : loaded.kind === 'ready' ? loaded.value : null
 	);
-	const complete = $derived(live === null ? null : bolt.project_record(readOf, live));
+	const complete = $derived(live === null ? null : fuselage.project_record(readOf, live));
 	// ── the scrubber (owner only): the revision the body shows, read as of that revision; null is live ──
 	let viewing = $state<number | null>(null);
 	let past = $state<StoredRecord | null>(null);
@@ -396,7 +396,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			}
 		};
 		fork(
-			bolt.history(of, id, { at: { revision: r }, view: true }).pipe(
+			fuselage.history(of, id, { at: { revision: r }, view: true }).pipe(
 				Effect.tap((value) =>
 					Effect.sync(() => {
 						if (n !== asked) return;
@@ -412,7 +412,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			() => {
 				if (n !== asked) return;
 				back();
-				historyError = msg(bolt, 'record.historyFailed'
+				historyError = msg(fuselage, 'record.historyFailed'
 				);
 			}
 		);
@@ -420,7 +420,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	// ── per-record restore: the viewed revision's own fields as a new latest revision, never a rollback ──
 	// the preview is read when the person asks for it, not on every scrub step (each one is an act)
 	const canRestore = $derived(
-		owner && viewing !== null && historical !== null && historical.incompatible.length === 0 && id !== undefined && bolt.restore !== undefined
+		owner && viewing !== null && historical !== null && historical.incompatible.length === 0 && id !== undefined && fuselage.restore !== undefined
 	);
 	let previewOf = $state<number | null>(null);
 	const restorable = observe_once(() => {
@@ -429,8 +429,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			previewOf !== null &&
 			previewOf === viewing &&
 			id !== undefined &&
-			bolt.restore
-			? bolt.restore.preview(of, id, previewOf)
+			fuselage.restore
+			? fuselage.restore.preview(of, id, previewOf)
 			: null;
 	});
 	const restoring = $derived(
@@ -441,7 +441,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	let confirming = $state(false);
 	let restorePending = $state(false);
 	function restore(p: RestorePreview) {
-		const client = bolt.restore;
+		const client = fuselage.restore;
 		if (client === undefined) return;
 		restorePending = true;
 		fork(
@@ -451,9 +451,9 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 						restorePending = false;
 						confirming = false;
 						notify(
-							bolt,
+							fuselage,
 							o,
-							msg(bolt, 'record.restored', { n: p.revision })
+							msg(fuselage, 'record.restored', { n: p.revision })
 						);
 						if (o.kind === 'pending_approval')
 							submitted = { model: of, record: id, request_id: o.request_id };
@@ -462,7 +462,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				),
 				Effect.ensuring(Effect.sync(() => { restorePending = false; }))
 			),
-			(error) => { historyError = bolt.t(error.message); }
+			(error) => { historyError = fuselage.t(error.message); }
 		);
 	}
 	// the revisions' details load on the scrubber's first hover or focus, and again once the record moves on
@@ -470,7 +470,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	const history = $derived.by<Effect.Effect<readonly Checkpoint[], Error> | null>(() => {
 		if (!wanted || id === undefined) return null;
 		void latest;
-		return bolt.history(of, id).pipe(Effect.map(checkpoints));
+		return fuselage.history(of, id).pipe(Effect.map(checkpoints));
 	});
 	const shownPast = $derived(owner ? past : (scrub?.past ?? null));
 	// a valid past revision projects into the representation; an invalid one renders only its captured data
@@ -512,13 +512,13 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		void held?.state;
 		void held?.step;
 		if (submittedId !== null)
-			return bolt.approvals
+			return fuselage.approvals
 				.get(submittedId)
 				.pipe(Effect.map((request) => (request === null ? [] : [request])));
 		if (mode !== 'create' && loaded.kind !== 'ready') return null;
 		return readId === undefined
 			? Effect.succeed([])
-			: bolt.approvals.list({ model: readOf, records: [readId], all: true });
+			: fuselage.approvals.list({ model: readOf, records: [readId], all: true });
 	});
 	// a reload (after a decision, a new revision) keeps this record's last answer on screen: the panel, its error and
 	// its form stay mounted until the next answer replaces them
@@ -603,7 +603,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		() => toEyebrow === undefined || !framed ? null : {
 			publish: toEyebrow,
 			text: decoration === undefined
-				? headerSnippet === undefined && eyebrow && heading ? singular(bolt, of) : null
+				? headerSnippet === undefined && eyebrow && heading ? singular(fuselage, of) : null
 				: decoration.eyebrow
 		},
 		(next) => {
@@ -616,7 +616,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		head,
 		foot,
 		get eyebrow() {
-			return headerSnippet === undefined && eyebrow && heading ? singular(bolt, of) : null;
+			return headerSnippet === undefined && eyebrow && heading ? singular(fuselage, of) : null;
 		},
 		get name() {
 			return sheetName;
@@ -677,8 +677,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	const lockReason = $derived(
 		lock ??
 			(modelLocked
-				? msg(bolt, 'record.locked')
-				: lockText(bolt, approvalOf(row)))
+				? msg(fuselage, 'record.locked')
+				: lockText(fuselage, approvalOf(row)))
 	);
 
 	let capabilityRequest = 0;
@@ -721,7 +721,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				spec,
 				live,
 				prefill,
-				(acts, options) => bolt.act(acts, options),
+				(acts, options) => fuselage.act(acts, options),
 				{
 					pending_approval: formText('pending_approval'),
 					conflict: formText('conflict'),
@@ -730,7 +730,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				},
 				(field) => locked(exposure?.fields ?? {}, live, exposure?.locks)(field),
 				undefined,
-				draftKey(bolt.actor, spec, prefill)
+				draftKey(fuselage.actor, spec, prefill)
 			);
 			localController.on_outcome(done);
 			if (mode !== 'create' && (mode !== 'edit' || spec.readonly || modelLocked)) {
@@ -747,7 +747,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			current.spec = spec;
 			if (live !== null) current.refresh(live, autoSaveDelay !== null);
 		}
-		if (mode === 'create' || id === undefined || bolt.record_capabilities === undefined) return;
+		if (mode === 'create' || id === undefined || fuselage.record_capabilities === undefined) return;
 		const target = localController;
 		if (target === null) return;
 		const revision = live?.['revision'];
@@ -771,7 +771,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		target.expect_capabilities(created);
 		permissionError = null;
 		fork(
-			bolt.record_capabilities(of, id).pipe(
+			fuselage.record_capabilities(of, id).pipe(
 				Effect.tap((value) =>
 					Effect.sync(() => {
 						if (request !== capabilityRequest || target !== localController) return;
@@ -810,7 +810,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			),
 			() => {
 				if (request === capabilityRequest && target === localController)
-					permissionError = msg(bolt, 'record.permissionsFailed'
+					permissionError = msg(fuselage, 'record.permissionsFailed'
 					);
 			}
 		);
@@ -1016,7 +1016,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 
 	function done(o: Outcome) {
 		const auto = latchedAutoSave || (autoSaveDelay !== null && mode !== 'create');
-		if (!auto || o.kind === 'pending_approval') notify(bolt, o);
+		if (!auto || o.kind === 'pending_approval') notify(fuselage, o);
 		if (o.kind !== 'committed' && o.kind !== 'pending_approval') return;
 		// the created record is this model's; an act's other writes (a transform's side rows) come first or last
 		const mine = o.records.find((r) => r.model === of);
@@ -1048,7 +1048,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	const related = $derived(
 		mode !== 'create' && id !== undefined && labelled.length > 0
 			? mapped(
-					bolt.query(
+					fuselage.query(
 						request_json(
 							listRequest(kinds.catalog, of, { where: { id: { eq: id } }, limit: 1 }, [], labelled)
 						)
@@ -1078,10 +1078,10 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 					{ ...row, ...Object.fromEntries(labelled.map((f) => [f, refs[f]?.text ?? null])) },
 					fs,
 					{
-						locale: kinds.locale ?? bolt.locale,
+						locale: kinds.locale ?? fuselage.locale,
 						zone: kinds.zone,
 						currency: kinds.currency,
-						t: (k) => bolt.t(k),
+						t: (k) => fuselage.t(k),
 						model: of
 					}
 				);
@@ -1102,13 +1102,13 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	const titled = $derived(
 		heading ||
 			(mode === 'create'
-				? msg(bolt, 'record.new', { what: lowerLead(singular(bolt, of)) })
-				: label(bolt, of))
+				? msg(fuselage, 'record.new', { what: lowerLead(singular(fuselage, of)) })
+				: label(fuselage, of))
 	);
 	// the sheet's accessible name is the heading this frame claims; while the record loads, or before its representation
 	// claims the header, the owner names it with the model noun
 	const sheetName = $derived(
-		mode === 'create' || loaded.kind === 'ready' ? titled : singular(bolt, of)
+		mode === 'create' || loaded.kind === 'ready' ? titled : singular(fuselage, of)
 	);
 	changes(
 		() => aroundName === undefined || nested || !(framed || owner) ? null : {
@@ -1131,7 +1131,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	const tabItems = $derived<TabItem[]>([
 		{
 			name: 'ui',
-			title: msg(bolt, 'record.tab.record'),
+			title: msg(fuselage, 'record.tab.record'),
 			icon: 'lucide:file-text',
 			body,
 			keep_alive: true
@@ -1141,7 +1141,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			? [
 					{
 						name: 'runs',
-						title: msg(bolt, 'record.tab.runs'),
+						title: msg(fuselage, 'record.tab.runs'),
 						icon: 'lucide:play',
 						body: runsTab
 					}
@@ -1159,7 +1159,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				{@render headerSnippet()}
 				{#if openState !== null}
 					{@const changes = openState === 'ChangesRequested'}
-					{@const full = changes ? msg(bolt, 'approval.status.ChangesRequested') : lockReason}
+					{@const full = changes ? msg(fuselage, 'approval.status.ChangesRequested') : lockReason}
 					<Tooltip text={full}>
 						{#snippet trigger({ props })}
 							<Badge
@@ -1170,7 +1170,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 								role="status"
 								aria-label={full}
 								data-view="approval-badge"
-								>{changes ? msg(bolt, 'approval.status.ChangesRequested') : msg(bolt, 'record.pending')}</Badge
+								>{changes ? msg(fuselage, 'approval.status.ChangesRequested') : msg(fuselage, 'record.pending')}</Badge
 							>
 						{/snippet}
 					</Tooltip>
@@ -1182,7 +1182,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	{:else}
 		<div class="flex min-w-0 flex-col" data-record-head>
 			{#if eyebrow && heading && toEyebrow === undefined}<span
-					class="text-micro text-muted-foreground truncate leading-4">{singular(bolt, of)}</span
+					class="text-micro text-muted-foreground truncate leading-4">{singular(fuselage, of)}</span
 				>{/if}
 			<div class="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap">
 				<div class="mr-auto flex min-w-0 flex-col gap-0.5">
@@ -1195,7 +1195,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 							>{/if}
 						{#if openState !== null}
 							{@const changes = openState === 'ChangesRequested'}
-							{@const full = changes ? msg(bolt, 'approval.status.ChangesRequested') : lockReason}
+							{@const full = changes ? msg(fuselage, 'approval.status.ChangesRequested') : lockReason}
 							<Tooltip text={full}>
 								{#snippet trigger({ props })}
 									<Badge
@@ -1206,7 +1206,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 										role="status"
 										aria-label={full}
 										data-view="approval-badge"
-										>{changes ? msg(bolt, 'approval.status.ChangesRequested') : msg(bolt, 'record.pending')}</Badge
+										>{changes ? msg(fuselage, 'approval.status.ChangesRequested') : msg(fuselage, 'record.pending')}</Badge
 									>
 								{/snippet}
 							</Tooltip>
@@ -1241,17 +1241,17 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		{:else if status === 'invalid'}
 			<span class="inline-flex min-w-0 items-center gap-1.5 text-destructive">
 				<Icon icon="lucide:circle-alert" class="size-3.5 shrink-0" />
-				<span class="truncate">{msg(bolt, 'record.fixErrorsToSave')}</span>
+				<span class="truncate">{msg(fuselage, 'record.fixErrorsToSave')}</span>
 			</span>
 		{:else if status === 'error'}
 			<span class="inline-flex min-w-0 items-center gap-1.5 text-destructive">
 				<Icon icon="lucide:triangle-alert" class="size-3.5 shrink-0" />
-				<span class="truncate">{noticeText ?? msg(bolt, 'record.autoSaveFailed')}</span>
+				<span class="truncate">{noticeText ?? msg(fuselage, 'record.autoSaveFailed')}</span>
 			</span>
 		{:else}
 			<Icon icon="lucide:check" class="size-3.5 shrink-0 text-tone-success-text" />
 			<span class="truncate"
-				>{msg(bolt, status === 'saved' ? 'record.saved' : 'record.allChangesSaved')}</span
+				>{msg(fuselage, status === 'saved' ? 'record.saved' : 'record.allChangesSaved')}</span
 			>
 		{/if}
 	</span>
@@ -1291,7 +1291,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		<div class="mr-auto flex min-w-0 items-center">
 			{@render autoSaveIndicator(
 				autoSaveState.status,
-				draft.notice ? bolt.t(draft.notice.text) : null
+				draft.notice ? fuselage.t(draft.notice.text) : null
 			)}
 		</div>
 	{:else}
@@ -1299,7 +1299,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			{#if !autoEdit && inEdit && draft?.dirty && !draft.pending}{formText('unsaved')}
 			{:else if typeof footer === 'string'}{footer}
 			{:else if footer}{@render footer()}
-			{:else if openRequest?.status === 'ChangesRequested' && openRequest.mine}{msg(bolt, 'approval.resubmitOnSave')}{/if}
+			{:else if openRequest?.status === 'ChangesRequested' && openRequest.mine}{msg(fuselage, 'approval.resubmitOnSave')}{/if}
 		</span>
 	{/if}
 	{@render footer_actions?.()}
@@ -1315,7 +1315,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		{#if footer !== undefined}
 			{@render autoSaveIndicator(
 				autoSaveState.status,
-				draft.notice ? bolt.t(draft.notice.text) : null
+				draft.notice ? fuselage.t(draft.notice.text) : null
 			)}
 		{/if}
 		{#if autoSaveState.status === 'error'}
@@ -1327,20 +1327,20 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		<Button
 			variant="outline"
 			class="min-w-[4.25rem] justify-center"
-			onclick={() => draft?.edit()}>{msg(bolt, 'record.edit')}</Button
+			onclick={() => draft?.edit()}>{msg(fuselage, 'record.edit')}</Button
 		>
 	{:else if inEdit && draft !== null}
 		{@const saving = draft.pending
 			? formText('saving')
 			: draft.resubmitting
-				? msg(bolt, 'record.resubmit')
+				? msg(fuselage, 'record.resubmit')
 				: draft.requesting_approval
-					? msg(bolt, 'record.requestApproval')
+					? msg(fuselage, 'record.requestApproval')
 					: formText('save')}
 		<div
 			class="inline-flex shrink-0 items-center gap-2"
 			role="group"
-			aria-label={msg(bolt, 'record.editing')}
+			aria-label={msg(fuselage, 'record.editing')}
 		>
 			<Button
 				variant="ghost"
@@ -1363,7 +1363,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 					);
 				}}
 			>
-				<Icon icon="lucide:undo-2" class="size-3.5" />{msg(bolt, 'record.cancel')}
+				<Icon icon="lucide:undo-2" class="size-3.5" />{msg(fuselage, 'record.cancel')}
 			</Button>
 			<Button
 				disabled={!draft.can_save || !draft.dirty || formDisabled}
@@ -1380,7 +1380,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			</Button>
 			<Button disabled={!draft.can_save || formDisabled} onclick={() => fork(draft.submit())} data-record-save>
 				{#if draft.pending}<Icon icon="lucide:loader-circle" class="size-3.5 animate-spin" />{formText('saving')}
-				{:else if draft.resubmitting}{msg(bolt, 'record.resubmit')}
+				{:else if draft.resubmitting}{msg(fuselage, 'record.resubmit')}
 				{:else if draft.requesting_approval}{formText('requestApproval')}
 				{:else}{formEntries.find((entry) => entry.writable && entry.label !== undefined)?.label ?? formText('create')}{/if}
 			</Button>
@@ -1418,7 +1418,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			record={shown}
 			values={{}}
 			model_fields={exposure.fields}
-			act={(acts, options) => bolt.act(acts, options)}
+			act={(acts, options) => fuselage.act(acts, options)}
 			{validate}
 			{...fields.length > 0 ? { fields } : {}}
 			{sections}
@@ -1451,7 +1451,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 
 {#snippet approval()}
 	{#if requests.error}<Alert variant="destructive" role="alert"
-			>{msg(bolt, 'approval.loadFailed')}</Alert
+			>{msg(fuselage, 'approval.loadFailed')}</Alert
 		>{/if}
 	{#if (requests.current?.length ?? 0) > 0}<ApprovalPanel {ctx}
 			requests={requests.current ?? []}
@@ -1462,8 +1462,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	{:else if !requests.loading}<EmptyState
 			icon="shield"
 			read="empty"
-			title={msg(bolt, 'record.no_approval')}
-			hint={msg(bolt, 'record.noApprovalHint'
+			title={msg(fuselage, 'record.no_approval')}
+			hint={msg(fuselage, 'record.noApprovalHint'
 			)}
 		/>{/if}
 {/snippet}
@@ -1496,22 +1496,22 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	>
 		<Glyph name="history" class="size-3.5 shrink-0" />
 		<span class="truncate"
-			>{msg(bolt, 'record.viewingRevision', {
+			>{msg(fuselage, 'record.viewingRevision', {
 				n: String(revision),
 				when: format({ kind: 'instant' }, String(historical?.at ?? ''), {
-					locale: bolt.locale,
+					locale: fuselage.locale,
 					zone: kinds.zone
 				})
 			})}</span
 		>
 		{#if historical !== null && historical.incompatible.length > 0}<Badge variant="warning"
-				>{msg(bolt, 'record.historyInvalid')}</Badge
+				>{msg(fuselage, 'record.historyInvalid')}</Badge
 			>{/if}
 		<button
 			type="button"
 			class="hover:bg-brand/15 focus-visible:ring-ring/40 shrink-0 rounded-full px-2 py-0.5 font-medium focus-visible:ring-2 focus-visible:outline-none"
 			data-record-back
-			onclick={() => pick(null)}>{msg(bolt, 'record.backToCurrent')}</button
+			onclick={() => pick(null)}>{msg(fuselage, 'record.backToCurrent')}</button
 		>
 		{#if canRestore}<button
 				type="button"
@@ -1520,7 +1520,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				onclick={() => {
 					previewOf = viewing;
 					confirming = true;
-				}}>{msg(bolt, 'record.restore')}</button
+				}}>{msg(fuselage, 'record.restore')}</button
 			>{/if}
 	</div>
 	{#if restoring !== null}{@render restoreDialog(restoring)}{/if}
@@ -1528,12 +1528,12 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 
 {#snippet historicalRecord(snapshot: HistorySnapshot)}
 	{#if snapshot.incompatible.length > 0}<Alert data-history-invalid
-			>{msg(bolt, 'record.historyInvalidRaw'
+			>{msg(fuselage, 'record.historyInvalidRaw'
 			)}</Alert
 		>{/if}
 	<section
 		class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2"
-		aria-label={msg(bolt, 'record.historicalRecord')}
+		aria-label={msg(fuselage, 'record.historicalRecord')}
 		data-history-schema={snapshot.schema_version}
 	>
 		{#each historicalFields(snapshot) as [field, value] (field)}
@@ -1546,7 +1546,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 					{#if snapshot.incompatible.includes(field)}<Badge
 							variant="warning"
 							data-history-incompatible={field}
-							>{msg(bolt, 'record.historyUncompatible')}</Badge
+							>{msg(fuselage, 'record.historyUncompatible')}</Badge
 						>{/if}
 				</div>
 				<Value {ctx}
@@ -1567,17 +1567,17 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		<Dialog.Content class="max-w-lg" data-restore-preview={p.revision}>
 			<Dialog.Header>
 				<Dialog.Title
-					>{msg(bolt, 'record.restoreTitle', {
+					>{msg(fuselage, 'record.restoreTitle', {
 						n: p.revision
 					})}</Dialog.Title
 				>
 				<Dialog.Description
-					>{msg(bolt, 'record.restoreHint'
+					>{msg(fuselage, 'record.restoreHint'
 					)}</Dialog.Description
 				>
 			</Dialog.Header>
 			{#if p.changes.length === 0}<p class="text-muted-foreground text-sm" data-restore-nothing>
-					{msg(bolt, 'record.restoreNothing'
+					{msg(fuselage, 'record.restoreNothing'
 					)}
 				</p>{/if}
 			<ul class="flex flex-col gap-2 text-sm" data-restore-changes>
@@ -1585,7 +1585,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 						class="grid grid-cols-[8rem_1fr] items-baseline gap-2"
 						data-restore-field={c.field}
 					>
-						<span class="text-muted-foreground truncate">{label(bolt, of, c.field)}</span>
+						<span class="text-muted-foreground truncate">{label(fuselage, of, c.field)}</span>
 						<span class="flex min-w-0 flex-wrap items-baseline gap-1.5">
 							<span class="text-muted-foreground line-through"
 								><Value {ctx}
@@ -1598,14 +1598,14 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 							<Glyph name="right" class="size-3 shrink-0" />
 							<Value {ctx} value={c.restored} kind={exposure?.fields[c.field]} name={c.field} dense />
 							{#if c.approval}<Badge variant="warning"
-									>{msg(bolt, 'record.restoreApproval')}</Badge
+									>{msg(fuselage, 'record.restoreApproval')}</Badge
 								>{/if}
 						</span>
 					</li>{/each}
 			</ul>
 			{#if p.skipped.length > 0}
 				<p class="text-muted-foreground text-xs font-medium">
-					{msg(bolt, 'record.restoreSkipped')}
+					{msg(fuselage, 'record.restoreSkipped')}
 				</p>
 				<ul class="flex flex-col gap-1 text-xs" data-restore-skipped>
 					{#each p.skipped as c (c.field)}<li
@@ -1613,24 +1613,24 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 							data-restore-skip={c.field}
 							data-reason={c.reason}
 						>
-							<span class="text-muted-foreground truncate">{label(bolt, of, c.field)}</span>
+							<span class="text-muted-foreground truncate">{label(fuselage, of, c.field)}</span>
 							<span class="flex min-w-0 flex-wrap items-center gap-2">
 								{#if c.reason === 'incompatible' || c.reason === 'definition_changed'}<Badge
-										variant="warning">{skipText(bolt, c.reason)}</Badge
+										variant="warning">{skipText(fuselage, c.reason)}</Badge
 									><Value {ctx} value={c.restored} dense />
-								{:else}{skipText(bolt, c.reason)}{/if}
+								{:else}{skipText(fuselage, c.reason)}{/if}
 							</span>
 						</li>{/each}
 				</ul>
 			{/if}
 			<Dialog.Footer>
 				<Button variant="ghost" onclick={() => (confirming = false)}
-					>{msg(bolt, 'record.cancel')}</Button
+					>{msg(fuselage, 'record.cancel')}</Button
 				>
 				{#if p.changes.length > 0}<Button
 						disabled={restorePending}
 						data-restore-confirm
-						onclick={() => restore(p)}>{msg(bolt, 'record.restore')}</Button
+						onclick={() => restore(p)}>{msg(fuselage, 'record.restore')}</Button
 					>{/if}
 			</Dialog.Footer>
 		</Dialog.Content>
@@ -1643,7 +1643,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		class="flex flex-col gap-4"
 		role="status"
 		aria-busy="true"
-		aria-label={msg(bolt, 'view.loading')}
+		aria-label={msg(fuselage, 'view.loading')}
 		data-read="loading"
 	>
 		<div class="bg-muted h-5 w-48 animate-pulse rounded motion-reduce:animate-none"></div>
@@ -1673,7 +1673,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	<div class="flex flex-col gap-3">
 		{#each runs as r (r.automation)}<RunsFor {...r} />{/each}
 		{#if noRuns}<p class="text-muted-foreground text-sm" data-read="empty">
-				{msg(bolt, 'run.none')}
+				{msg(fuselage, 'run.none')}
 			</p>{/if}
 	</div>
 {/snippet}
@@ -1683,11 +1683,11 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		{@render approval()}
 	{:else if mode !== 'create' && live === null && requests.loading}
 		{@render skeleton()}
-	{:else if shownPast === null && controller?.capabilities === null && bolt.record_capabilities !== undefined}
+	{:else if shownPast === null && controller?.capabilities === null && fuselage.record_capabilities !== undefined}
 		<EmptyState
 			icon="lock"
 			read="not_found"
-			title={msg(bolt, 'record.not_found')}
+			title={msg(fuselage, 'record.not_found')}
 		/>
 	{:else if (mode === 'create' || live !== null) && controller === null && exposure !== undefined}
 		{@render skeleton()}
@@ -1698,7 +1698,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				{#key shownPast}<R view={readyView} {ctx} />{/key}
 			{/each}
 		{:catch e}{@render failure(
-				msg(bolt, 'record.viewFailed', {
+				msg(fuselage, 'record.viewFailed', {
 					model: of,
 					cause: e instanceof Error ? e.message : String(e)
 				})
@@ -1709,7 +1709,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		<EmptyState
 			icon="lock"
 			read="not_found"
-			title={msg(bolt, 'record.not_found')}
+			title={msg(fuselage, 'record.not_found')}
 		/>
 	{:else if loaded.kind === 'error'}
 		{@render failure(loaded.message)}

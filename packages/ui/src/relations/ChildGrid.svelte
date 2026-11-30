@@ -45,7 +45,7 @@ A related-record grid with explicit child operations, original revisions and par
 	import { Button } from '../primitives/button/index.js';
 	import { confirm_action } from '../primitives/dialog/confirm.js';
 	import Picker from '../kinds/picker.svelte';
-	import { bolt_of } from '../client/context.js';
+	import { fuselage_of } from '../client/context.js';
 	import { type Outcome } from '../client/contract.js';
 	import { actOutcome } from '../actions/outcome.js';
 	import { and } from '../filter/scope.js';
@@ -66,7 +66,7 @@ A related-record grid with explicit child operations, original revisions and par
 		columns,
 		where
 	}: ChildGridProps = $props();
-	const bolt = $derived(bolt_of(ctx)),
+	const fuselage = $derived(fuselage_of(ctx)),
 		kinds = $derived(ctx.ui.kinds);
 	const contract = $derived(owner?.spec.children?.[relation]);
 	const identity = $derived(contract ?? kinds.catalog?.[of]?.children?.[relation]);
@@ -125,7 +125,7 @@ A related-record grid with explicit child operations, original revisions and par
 		id === undefined || identity === undefined
 			? null
 			: mapped(
-					bolt.query(
+					fuselage.query(
 						request_json({
 							[model]: {
 								where: and(where, { [identity.parent]: id }),
@@ -171,10 +171,10 @@ A related-record grid with explicit child operations, original revisions and par
 	let linkBusy = $state(false);
 	let active = true;
 	const text = $derived({
-		pending_approval: msg(bolt, 'form.pending_approval'),
-		conflict: msg(bolt, 'form.conflict'),
-		unknown: msg(bolt, 'form.unknown'),
-		running: msg(bolt, 'form.running')
+		pending_approval: msg(fuselage, 'form.pending_approval'),
+		conflict: msg(fuselage, 'form.conflict'),
+		unknown: msg(fuselage, 'form.unknown'),
+		running: msg(fuselage, 'form.running')
 	});
 	onDestroy(() => {
 		active = false;
@@ -273,7 +273,7 @@ A related-record grid with explicit child operations, original revisions and par
 						spec,
 						created ? null : row,
 						created ? { ...inherited, ...row } : {},
-						(acts, options) => bolt.act(acts, options),
+						(acts, options) => fuselage.act(acts, options),
 						text,
 						(field) => locked(exposure?.fields ?? {}, row, exposure?.locks)(field),
 						undefined,
@@ -283,7 +283,7 @@ A related-record grid with explicit child operations, original revisions and par
 						spec,
 						created ? null : row,
 						created ? { ...inherited, ...row } : {},
-						(acts, options) => bolt.act(acts, options),
+						(acts, options) => fuselage.act(acts, options),
 						text,
 						(field) => locked(exposure?.fields ?? {}, row, exposure?.locks)(field)
 					);
@@ -315,11 +315,11 @@ A related-record grid with explicit child operations, original revisions and par
 			? { model: of, id: owner.spec.target.id, relation, revision: owner.revision }
 			: undefined;
 	function permissions(entry: Draft, row: Row): void {
-		if (bolt.record_capabilities === undefined) return;
+		if (fuselage.record_capabilities === undefined) return;
 		const request = ++entry.request;
 		entry.form.expect_capabilities();
 		fork(
-			bolt.record_capabilities(model, row.id, parentContext()).pipe(
+			fuselage.record_capabilities(model, row.id, parentContext()).pipe(
 				Effect.tap((value) =>
 					Effect.sync(() => {
 						if (request !== entry.request) return;
@@ -336,7 +336,7 @@ A related-record grid with explicit child operations, original revisions and par
 			),
 			() => {
 				if (request === entry.request)
-					notice = msg(bolt, 'record.permissionsFailed');
+					notice = msg(fuselage, 'record.permissionsFailed');
 			}
 		);
 	}
@@ -452,7 +452,7 @@ A related-record grid with explicit child operations, original revisions and par
 					const valid = yield* Effect.forEach(
 						[...drafts.values()],
 						(entry) => {
-							if (entry.removed !== undefined && bolt.record_capabilities !== undefined) {
+							if (entry.removed !== undefined && fuselage.record_capabilities !== undefined) {
 								const capability =
 									entry.removed === 'delete'
 										? entry.form.capabilities?.delete
@@ -467,7 +467,7 @@ A related-record grid with explicit child operations, original revisions and par
 					);
 					owner.queue_children(relation, commands());
 					if (valid.some((value) => !value))
-						notice = msg(bolt, 'child.reviewDraft');
+						notice = msg(fuselage, 'child.reviewDraft');
 					return valid.every(Boolean);
 				})
 			)
@@ -517,7 +517,7 @@ A related-record grid with explicit child operations, original revisions and par
 		entry.form.pending = true;
 		fork(
 			actOutcome(
-				bolt.act(
+				fuselage.act(
 					{ [`${model}.${action === 'delete' ? 'delete' : 'update'}`]: action === 'delete'
 						? [{ target: { id: key, revision: entry.form.revision } }]
 						: [{ target: { id: key, revision: entry.form.revision }, set: { [identity.parent]: null } }] }
@@ -543,7 +543,7 @@ A related-record grid with explicit child operations, original revisions and par
 			),
 			(error) => {
 				noticeError = true;
-				notice = bolt.t(error.message);
+				notice = fuselage.t(error.message);
 			}
 		);
 	}
@@ -560,16 +560,16 @@ A related-record grid with explicit child operations, original revisions and par
 		linkBusy = true;
 		fork(
 			Effect.gen(function* () {
-				const row = first_of(yield* bolt.query(by_id(model, selected)), model);
+				const row = first_of(yield* fuselage.query(by_id(model, selected)), model);
 				if (!active) return;
 				if (row === null || typeof row['revision'] !== 'number') {
-					notice = msg(bolt, 'record.not_found');
+					notice = msg(fuselage, 'record.not_found');
 					return;
 				}
 				const capabilities =
-					bolt.record_capabilities === undefined
+					fuselage.record_capabilities === undefined
 						? undefined
-						: yield* bolt.record_capabilities(model, selected, parentContext());
+						: yield* fuselage.record_capabilities(model, selected, parentContext());
 				if (!active) return;
 				if (
 					capabilities !== undefined &&
@@ -583,11 +583,11 @@ A related-record grid with explicit child operations, original revisions and par
 				}
 				const writable = capabilities?.fields[identity.parent];
 				if (capabilities !== undefined && !writable?.writable && !writable?.proposal) {
-					notice = msg(bolt, 'record.noAccess');
+					notice = msg(fuselage, 'record.noAccess');
 					return;
 				}
 				if (row[identity.parent] != null) {
-					notice = msg(bolt, 'child.alreadyLinked');
+					notice = msg(fuselage, 'child.alreadyLinked');
 					return;
 				}
 				if (save === 'parent' && owner !== null && owner !== undefined) {
@@ -621,7 +621,7 @@ A related-record grid with explicit child operations, original revisions and par
 				} else {
 					if (id === undefined) return;
 					const outcome = yield* actOutcome(
-						bolt.act({ [`${model}.update`]: [{ target: row, set: { [identity.parent]: id } }] })
+						fuselage.act({ [`${model}.update`]: [{ target: row, set: { [identity.parent]: id } }] })
 					);
 					if (outcome.kind !== 'committed' && outcome.kind !== 'pending_approval')
 						notice =
@@ -636,7 +636,7 @@ A related-record grid with explicit child operations, original revisions and par
 				Effect.catch((error) =>
 					Effect.sync(() => {
 						noticeError = true;
-						notice = bolt.t(error.message);
+						notice = fuselage.t(error.message);
 					})
 				),
 				Effect.ensuring(
@@ -660,7 +660,7 @@ A related-record grid with explicit child operations, original revisions and par
 			readonly={!editing}
 			disabled={save === 'parent' && owner?.pending === true}
 			pending_permissions={!entry.created &&
-				bolt.record_capabilities !== undefined &&
+				fuselage.record_capabilities !== undefined &&
 				entry.form.capabilities === undefined}
 		/>{/if}
 {/snippet}
@@ -673,12 +673,12 @@ A related-record grid with explicit child operations, original revisions and par
 				{#if entry.created || (strategy.delete && permits(entry.form.capabilities?.delete))}<Button
 						variant="ghost"
 						disabled={entry.form.pending || owner?.pending === true}
-						onclick={() => remove(key, 'delete')}>{msg(bolt, 'child.delete')}</Button
+						onclick={() => remove(key, 'delete')}>{msg(fuselage, 'child.delete')}</Button
 					>{/if}
 				{#if !identity?.owned && strategy.unlink && permits(entry.form.capabilities?.fields[identity?.parent ?? ''])}<Button
 						variant="ghost"
 						disabled={entry.form.pending || owner?.pending === true}
-						onclick={() => remove(key, 'unlink')}>{msg(bolt, 'child.unlink')}</Button
+						onclick={() => remove(key, 'unlink')}>{msg(fuselage, 'child.unlink')}</Button
 					>{/if}
 			{/if}
 		</div>
@@ -703,16 +703,16 @@ A related-record grid with explicit child operations, original revisions and par
 			variant="ghost"
 			size="icon"
 			aria-label={action === 'delete'
-				? msg(bolt, 'child.delete')
-				: msg(bolt, 'child.unlink')}
+				? msg(fuselage, 'child.delete')
+				: msg(fuselage, 'child.unlink')}
 			disabled={entry.form.pending || owner?.pending === true}
 			onclick={() => remove(row.id, action)}
 		>
 			<Icon icon="lucide:x" class="size-3.5" aria-hidden="true" />
 			<span class="sr-only"
 				>{action === 'delete'
-					? msg(bolt, 'child.delete')
-					: msg(bolt, 'child.unlink')}</span
+					? msg(fuselage, 'child.delete')
+					: msg(fuselage, 'child.unlink')}</span
 			>
 		</Button>
 	{/if}
@@ -734,7 +734,7 @@ A related-record grid with explicit child operations, original revisions and par
 				? [
 						{
 							field: '__operations',
-							label: msg(bolt, 'child.actions'),
+							label: msg(fuselage, 'child.actions'),
 							cell: operations
 						}
 					]
@@ -746,7 +746,7 @@ A related-record grid with explicit child operations, original revisions and par
 <section class="grid min-w-0 gap-3" data-child-grid={relation} data-save-scope={save}>
 	<div class="flex flex-wrap items-center justify-between gap-2">
 		<h3 class="font-medium">
-			{label(bolt, of, relation)}
+			{label(fuselage, of, relation)}
 		</h3>
 		{#if save === 'independent' && !scope?.historical}<Button
 				variant="outline"
@@ -760,9 +760,9 @@ A related-record grid with explicit child operations, original revisions and par
 						return toggle();
 					fork(
 						confirm_action({
-							title: msg(bolt, 'form.discardDraft'),
-							confirm_label: msg(bolt, 'form.discard'),
-							cancel_label: msg(bolt, 'record.cancel'),
+							title: msg(fuselage, 'form.discardDraft'),
+							confirm_label: msg(fuselage, 'form.discard'),
+							cancel_label: msg(fuselage, 'record.cancel'),
 							destructive: true
 						}).pipe(
 							Effect.tap((confirmed) =>
@@ -774,12 +774,12 @@ A related-record grid with explicit child operations, original revisions and par
 					);
 				}}
 				>{independentEdit
-					? msg(bolt, 'record.cancel')
-					: msg(bolt, 'record.edit')}</Button
+					? msg(fuselage, 'record.cancel')
+					: msg(fuselage, 'record.edit')}</Button
 			>{/if}
 	</div>
 	{#if identity === undefined}<p class="text-meta">
-			{msg(bolt, 'child.unavailable')}
+			{msg(fuselage, 'child.unavailable')}
 		</p>
 	{:else}
 		{#if id !== undefined}<ReadGate {ctx} state={loaded} what={model}>{@render table()}</ReadGate
@@ -791,14 +791,14 @@ A related-record grid with explicit child operations, original revisions and par
 					onclick={add}
 				>
 					<Icon icon="lucide:plus" class="size-3.5" aria-hidden="true" />
-					{msg(bolt, 'child.add')}
+					{msg(fuselage, 'child.add')}
 				</Button>
 			</div>{/if}
 		{#if loaded.kind === 'ready' && loaded.value.next !== null}<Button
 				variant="outline"
 				onclick={() => {
 					if (loaded.kind === 'ready' && loaded.value.next !== null) after = loaded.value.next;
-				}}>{msg(bolt, 'child.next')}</Button
+				}}>{msg(fuselage, 'child.next')}</Button
 			>{/if}
 		{#if editing && !identity.owned && strategy.link && (id !== undefined || (save === 'parent' && owner?.mode === 'create'))}<div
 				class="flex items-center gap-2"
@@ -813,7 +813,7 @@ A related-record grid with explicit child operations, original revisions and par
 				/><Button
 					variant="outline"
 					disabled={typeof link !== 'string' || linkBusy || owner?.pending === true}
-					onclick={linkRow}>{msg(bolt, 'child.link')}</Button
+					onclick={linkRow}>{msg(fuselage, 'child.link')}</Button
 				>
 			</div>{/if}
 	{/if}
@@ -824,19 +824,19 @@ A related-record grid with explicit child operations, original revisions and par
 			<Button
 				disabled={edited.length === 0 || edited.some((entry) => !entry.form.can_save)}
 				onclick={() => fork(Effect.forEach(edited, (entry) => entry.form.submit(), { discard: true }))}
-				>{msg(bolt, 'record.save')}</Button
+				>{msg(fuselage, 'record.save')}</Button
 			>
 		</div>
 	{/if}
 	{#if save === 'parent'}
 		{#each links as operation}{#if operation.action !== 'create'}<p class="text-meta" role="status">
-					{msg(bolt, 'child.linkPending', {
-						record: linkedLabels.get(operation.id) ?? msg(bolt, 'child.record')
+					{msg(fuselage, 'child.linkPending', {
+						record: linkedLabels.get(operation.id) ?? msg(fuselage, 'child.record')
 					})}
 				</p>{/if}{/each}
 		{#each [...drafts] as [key, entry]}{#if entry.removed}<p class="text-meta" role="status">
 					{catalogText(
-						bolt,
+						fuselage,
 						entry.removed === 'delete' ? 'child.deletePending' : 'child.unlinkPending',
 						entry.removed === 'delete'
 							? 'A row will be deleted when the parent saves.'
@@ -852,9 +852,9 @@ A related-record grid with explicit child operations, original revisions and par
 		</p>{/if}
 	{#if scope?.historical}<p class="text-meta">
 			{dirty
-				? msg(bolt, 'child.retainedDrafts'
+				? msg(fuselage, 'child.retainedDrafts'
 					)
-				: msg(bolt, 'child.currentRows'
+				: msg(fuselage, 'child.currentRows'
 					)}
 		</p>{/if}
 </section>

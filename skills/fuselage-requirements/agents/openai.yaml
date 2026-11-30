@@ -1,0 +1,4 @@
+interface:
+  display_name: "Fuselage Requirements"
+  short_description: "Turn a vague business requirement into a concrete build plan"
+  default_prompt: "Use $fuselage-requirements to turn this business requirement into a concrete plan."

@@ -53,7 +53,7 @@
 		on_change(next: Node): void;
 		on_remove(): void;
 	} = $props();
-	const bolt = $derived(words_of(ctx));
+	const fuselage = $derived(words_of(ctx));
 	let expanded = $state(true);
 	let operandOpen = $state(false);
 	const scopeId = $props.id();
@@ -66,12 +66,12 @@
 	});
 	const quantLabel = (q: Quant) =>
 		q === 'some'
-			? msg(bolt, 'view.scope.some')
+			? msg(fuselage, 'view.scope.some')
 			: q === 'none'
-				? msg(bolt, 'view.scope.none')
+				? msg(fuselage, 'view.scope.none')
 				: q === 'every'
-					? msg(bolt, 'view.scope.every')
-					: catalogText(bolt, `view.q.${q}`, QUANT_LABEL[q]);
+					? msg(fuselage, 'view.scope.every')
+					: catalogText(fuselage, `view.q.${q}`, QUANT_LABEL[q]);
 
 	const NO_VALUE: readonly Op[] = ['is_null', 'not_null', 'is_empty', 'not_empty'];
 	const OPERAND_LABEL = { lit: 'a value', var: 'a variable', field: 'a field' } as const;
@@ -174,7 +174,7 @@
 	<button
 		type="button"
 		class="filter-remove text-muted-foreground hover:bg-muted hover:text-foreground ml-auto grid size-8 shrink-0 place-items-center rounded-sm"
-		aria-label={msg(bolt, 'view.removeRow')}
+		aria-label={msg(fuselage, 'view.removeRow')}
 		data-remove
 		onclick={on_remove}
 	>
@@ -195,8 +195,8 @@
 		{...scopeDisclosure.trigger_attrs()}
 		class="scope-toggle"
 		aria-label={expanded
-			? msg(bolt, 'view.hideConditions')
-			: msg(bolt, 'view.showConditions')}
+			? msg(fuselage, 'view.hideConditions')
+			: msg(fuselage, 'view.showConditions')}
 		data-scope-toggle
 	>
 		<svg
@@ -267,8 +267,8 @@
 				variant="ghost"
 				class="w-auto"
 				options={[
-					{ value: 'true', label: msg(bolt, 'view.yes') },
-					{ value: 'false', label: msg(bolt, 'view.no') }
+					{ value: 'true', label: msg(fuselage, 'view.yes') },
+					{ value: 'false', label: msg(fuselage, 'view.no') }
 				]}
 				value={value === null ? null : value === true ? 'true' : 'false'}
 				on_change={(b) => set(b === null ? null : b === 'true')}
@@ -295,7 +295,7 @@
 	<section
 		class="filter-scope"
 		role="group"
-		aria-label={msg(bolt, 'view.group')}
+		aria-label={msg(fuselage, 'view.group')}
 		data-group={g.join}
 	>
 		<div class="scope-header">
@@ -304,13 +304,13 @@
 				<Combobox
 					variant="ghost"
 					class="w-auto"
-					aria-label={msg(bolt, 'view.join')}
+					aria-label={msg(fuselage, 'view.join')}
 					value={`${g.not ? 'not-' : ''}${g.join}`}
 					options={[
-						{ value: 'and', label: msg(bolt, 'view.all') },
-						{ value: 'or', label: msg(bolt, 'view.any') },
-						{ value: 'not-and', label: msg(bolt, 'view.notAll') },
-						{ value: 'not-or', label: msg(bolt, 'view.none') }
+						{ value: 'and', label: msg(fuselage, 'view.all') },
+						{ value: 'or', label: msg(fuselage, 'view.any') },
+						{ value: 'not-and', label: msg(fuselage, 'view.notAll') },
+						{ value: 'not-or', label: msg(fuselage, 'view.none') }
 					]}
 					on_change={(v) => {
 						if (v !== null)
@@ -322,7 +322,7 @@
 							});
 					}}
 				/>
-				<span class="scope-tail">{msg(bolt, 'view.theseConditions')}</span>
+				<span class="scope-tail">{msg(fuselage, 'view.theseConditions')}</span>
 			</div>
 			<div class="scope-actions">{@render addScope(g)}{@render remove()}</div>
 		</div>
@@ -378,7 +378,7 @@
 	<section
 		class="filter-scope"
 		role="group"
-		aria-label={msg(bolt, 'view.relatedScope')}
+		aria-label={msg(fuselage, 'view.relatedScope')}
 		data-many={m.rel}
 	>
 		<div class="scope-header">
@@ -387,7 +387,7 @@
 				<Combobox
 					variant="ghost"
 					class="w-auto"
-					aria-label={msg(bolt, 'view.quantifier')}
+					aria-label={msg(fuselage, 'view.quantifier')}
 					value={m.q}
 					options={quantOptions.map((q) => ({
 						value: q,
@@ -401,7 +401,7 @@
 					<Combobox
 						variant="ghost"
 						class="w-auto"
-						aria-label={msg(bolt, 'view.of')}
+						aria-label={msg(fuselage, 'view.of')}
 						value={m.field ?? null}
 						on_change={(f) => {
 							if (f !== null) {
@@ -417,11 +417,11 @@
 						options={ofOptions}
 					/>
 				{/if}
-				{#if agg && m.q !== 'count'}<span class="scope-tail">{msg(bolt, 'view.inScope')}</span
+				{#if agg && m.q !== 'count'}<span class="scope-tail">{msg(fuselage, 'view.inScope')}</span
 					>{/if}
 				<FieldPicker {ctx} {catalog} {model} {offers} {prefix} value={m.rel} many={top} on_pick={picked} />
 				{#if !agg && m.of.length > 0}<span class="scope-tail" data-many-heading
-						>{msg(bolt, 'view.scope.matches')}</span
+						>{msg(fuselage, 'view.scope.matches')}</span
 					>{/if}
 				{#if agg}
 					{@const aggregateKind =
@@ -429,7 +429,7 @@
 					<Combobox
 						variant="ghost"
 						class="w-auto"
-						aria-label={msg(bolt, 'view.compare')}
+						aria-label={msg(fuselage, 'view.compare')}
 						value={m.op ?? null}
 						on_change={(op) => {
 							if (op !== null) on_change({ ...m, op: op as Cmp });
@@ -452,7 +452,7 @@
 							min={m.q === 'count' ? 0 : undefined}
 							step={m.q === 'count' ? 1 : 'any'}
 							value={m.n ?? ''}
-							aria-label={msg(bolt, 'view.number')}
+							aria-label={msg(fuselage, 'view.number')}
 							oninput={(e) =>
 								on_change({
 									...m,
@@ -477,7 +477,7 @@
 	{@const at = offersFor(offers, prefix, node.path)}
 	<div class="condition-controls" data-cond={node.path}>
 		<div class="flex min-w-0 flex-col gap-1">
-			<span class="text-muted-foreground sr-only text-xs">{msg(bolt, 'view.field')}</span>
+			<span class="text-muted-foreground sr-only text-xs">{msg(fuselage, 'view.field')}</span>
 			<FieldPicker {ctx}
 				{catalog}
 				{model}
@@ -495,18 +495,18 @@
 			)}
 			<div class="flex flex-col gap-1">
 				<span class="text-muted-foreground sr-only text-xs"
-					>{msg(bolt, 'view.operator')}</span
+					>{msg(fuselage, 'view.operator')}</span
 				>
 				<Combobox
 					variant="ghost"
 					class="w-auto"
-					aria-label={msg(bolt, 'view.operator')}
+					aria-label={msg(fuselage, 'view.operator')}
 					value={c.op}
 					on_change={(op) => {
 						if (op !== null)
 							commit(selectOperator(catalog, model, c, op, offers, prefix, variables));
 					}}
-					placeholder={msg(bolt, 'view.operator')}
+					placeholder={msg(fuselage, 'view.operator')}
 					options={[
 						...operatorsFor(offers, prefix, c.path, r).map((o) => ({
 							value: o.op,
@@ -516,12 +516,12 @@
 							? [
 									{
 										value: 'during' as const,
-										label: msg(bolt, 'view.during')
+										label: msg(fuselage, 'view.during')
 									}
 								]
 							: []),
 						...(c.op === 'near' && !at.some((o) => o.op === 'near')
-							? [{ value: 'near' as const, label: msg(bolt, 'view.near') }]
+							? [{ value: 'near' as const, label: msg(fuselage, 'view.near') }]
 							: [])
 					]}
 				/>
@@ -534,7 +534,7 @@
 					type="number"
 					min="0.1"
 					step="0.1"
-					aria-label={msg(bolt, 'view.radius')}
+					aria-label={msg(fuselage, 'view.radius')}
 					value={m / 1000}
 					oninput={(e) => {
 						const km = Number(e.currentTarget.value);
@@ -542,7 +542,7 @@
 					}}
 				/>
 				<span class="text-muted-foreground text-sm" data-near
-					>{msg(bolt, 'view.kmOf')}
+					>{msg(fuselage, 'view.kmOf')}
 					{p.lat.toFixed(4)}, {p.lng.toFixed(4)}
 					<span class="sr-only">({radiusText(m)})</span></span
 				>
@@ -552,7 +552,7 @@
 				{@const named = variableOf(c.arg)}
 				<div class="flex min-w-0 flex-col gap-1">
 					<span class="text-muted-foreground sr-only text-xs"
-						>{msg(bolt, 'view.value')}</span
+						>{msg(fuselage, 'view.value')}</span
 					>
 					<!-- svelte-ignore a11y_no_static_element_interactions: it only listens for the `@` its controls receive -->
 					<div
@@ -571,7 +571,7 @@
 								aria-expanded="true"
 								aria-controls={varListbox.id}
 								aria-activedescendant={varListbox.active_id}
-								aria-label={msg(bolt, 'view.variable')}
+								aria-label={msg(fuselage, 'view.variable')}
 								data-variable-input
 								value={`@${variable}`}
 								{@attach (el) => el.focus()}
@@ -651,7 +651,7 @@
 									min_height="1.75rem"
 									invalid={error !== undefined}
 									value={draft}
-									aria-label={msg(bolt, 'view.expression')}
+									aria-label={msg(fuselage, 'view.expression')}
 									on_change={(next) => {
 										draft = next;
 										if (varError(r, c.op, next, variables) === undefined)
@@ -665,7 +665,7 @@
 							<button
 								type="button"
 								class="text-muted-foreground text-sm"
-								onclick={() => (draft = null)}>{msg(bolt, 'view.done')}</button
+								onclick={() => (draft = null)}>{msg(fuselage, 'view.done')}</button
 							>
 						{:else if named !== undefined && c.arg !== null && 'var' in c.arg}
 							{@const text = c.arg.var}
@@ -675,12 +675,12 @@
 								><button
 									type="button"
 									class="font-mono"
-									aria-label={msg(bolt, 'view.editVariable')}
+									aria-label={msg(fuselage, 'view.editVariable')}
 									onclick={() => (draft = text)}>@{named}</button
 								>
 								<button
 									type="button"
-									aria-label={msg(bolt, 'view.removeValue')}
+									aria-label={msg(fuselage, 'view.removeValue')}
 									onclick={() => setArg(null)}>×</button
 								></span
 							>
@@ -691,7 +691,7 @@
 							<Combobox
 								variant="ghost"
 								class="w-auto"
-								aria-label={msg(bolt, 'view.period')}
+								aria-label={msg(fuselage, 'view.period')}
 								value={c.arg !== null && 'range' in c.arg ? JSON.stringify(c.arg.range) : null}
 								display={c.arg !== null && 'range' in c.arg
 									? (c.arg.label ??
@@ -718,7 +718,7 @@
 							<Combobox
 								variant="ghost"
 								class="w-auto"
-								aria-label={msg(bolt, 'view.field')}
+								aria-label={msg(fuselage, 'view.field')}
 								value={c.arg.field}
 								on_change={(f) => {
 									if (f !== null) setArg({ _tag: 'field', field: f });
@@ -732,7 +732,7 @@
 							<input
 								class={cn(CONTROL, 'w-48')}
 								type="text"
-								aria-label={msg(bolt, 'view.text')}
+								aria-label={msg(fuselage, 'view.text')}
 								value={c.arg !== null && 'lit' in c.arg ? String(c.arg.lit ?? '') : ''}
 								oninput={(e) =>
 									setArg(
@@ -758,7 +758,7 @@
 											>{String(item)}
 											<button
 												type="button"
-												aria-label={msg(bolt, 'view.removeValue')}
+												aria-label={msg(fuselage, 'view.removeValue')}
 												onclick={() => setList(list.filter((_, j) => j !== i))}>×</button
 											></span
 										>
@@ -792,8 +792,8 @@
 								{...props}
 								type="button"
 								class="rule-more text-muted-foreground hover:bg-muted grid place-items-center rounded-sm"
-								aria-label={msg(bolt, 'view.operand')}
-								title={msg(bolt, 'view.operand')}
+								aria-label={msg(fuselage, 'view.operand')}
+								title={msg(fuselage, 'view.operand')}
 								data-compare-with
 							>
 								<svg viewBox="0 0 24 24" class="size-3.5" fill="currentColor" aria-hidden="true"
@@ -809,12 +809,12 @@
 					<Popover.Content
 						align="end"
 						class="w-48 p-2"
-						aria-label={msg(bolt, 'view.operand')}
+						aria-label={msg(fuselage, 'view.operand')}
 					>
 						<Combobox
 							variant="ghost"
 							class="w-auto"
-							aria-label={msg(bolt, 'view.operand')}
+							aria-label={msg(fuselage, 'view.operand')}
 							value={argKind(c.arg)}
 							on_change={async (o) => {
 								operandOpen = false;
@@ -830,11 +830,11 @@
 								label:
 									o === 'lit'
 										? catalogText(
-												bolt,
+												fuselage,
 												`view.operand.${lit}`,
 												lit === 'record' ? 'a record' : lit === 'date' ? 'a date' : 'a value'
 											)
-										: catalogText(bolt, `view.operand.${o}`, OPERAND_LABEL[o])
+										: catalogText(fuselage, `view.operand.${o}`, OPERAND_LABEL[o])
 							}))}
 						/>
 					</Popover.Content>

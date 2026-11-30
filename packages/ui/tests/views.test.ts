@@ -22,7 +22,7 @@ import { jsonRecord, viewFixture } from './view-fixture.ts';
 import type { KindsHost } from '../src/kinds/context.ts';
 import type { Json } from '@norbital-ai/store';
 
-const bolt = { t: (k: string) => k };
+const fuselage = { t: (k: string) => k };
 
 it('reads own nested CEL label dependencies and uses each target’s own label for references', () => {
 	const cat: NonNullable<KindsHost['catalog']> = {
@@ -108,7 +108,7 @@ it.effect('table cursor and search round-trip through the URL', () =>
 it.live('a later page stays live through Query state; a restored cursor reads once', () =>
 	Effect.gen(function* () {
 		const lived: Json[] = [];
-		const { bolt } = yield* browser(() =>
+		const { fuselage } = yield* browser(() =>
 			viewFixture({
 				catalog: { c: { label: [], fields: {}, audit: false } },
 				read: (_model, options) =>
@@ -141,7 +141,7 @@ it.live('a later page stays live through Query state; a restored cursor reads on
 		}>({
 			of: 'c',
 			read: (limit: number, after?: string) =>
-				bolt.query({ c: after === undefined ? { limit } : { limit, after } }),
+				fuselage.query({ c: after === undefined ? { limit } : { limit, after } }),
 			index: 0,
 			after: null
 		});
@@ -170,14 +170,14 @@ it.live('a later page stays live through Query state; a restored cursor reads on
 
 it.effect('range and count', () =>
 	Effect.sync(() => {
-		assert.equal(rangeText(bolt, 25, 25, 312), 'rows 26–50 of 312');
-		assert.equal(rangeText(bolt, 0, 0, null), 'No rows');
-		assert.equal(rangeText(bolt, 0, 1, 0), 'rows 1–1'); // a live row ahead of the 30 s count
+		assert.equal(rangeText(fuselage, 25, 25, 312), 'rows 26–50 of 312');
+		assert.equal(rangeText(fuselage, 0, 0, null), 'No rows');
+		assert.equal(rangeText(fuselage, 0, 1, 0), 'rows 1–1'); // a live row ahead of the 30 s count
 		assert.equal(
 			msg({ t: (k) => (k === 'ui.table.next' ? 'Suivant' : k) }, 'table.next'),
 			'Suivant'
 		);
-		assert.equal(label(bolt, 'leave_entries', 'start_part'), 'Start part');
+		assert.equal(label(fuselage, 'leave_entries', 'start_part'), 'Start part');
 	})
 );
 

@@ -5,7 +5,7 @@ one-line tooltip: who asked, where it stands, whom it waits on. Its container is
 -->
 <script lang="ts">
 	import type { UiContext } from '../client/contract.js';
-	import { bolt_of } from '../client/context.js';
+	import { fuselage_of } from '../client/context.js';
 	import { approvalOf, approvalText } from './row.js';
 	let {
 		ctx,
@@ -16,9 +16,9 @@ one-line tooltip: who asked, where it stands, whom it waits on. Its container is
 		/** The row or card as read, its `$approval` included. */
 		row: unknown;
 	} = $props();
-	const bolt = $derived(bolt_of(ctx));
+	const fuselage = $derived(fuselage_of(ctx));
 	const a = $derived(approvalOf(row));
-	const text = $derived(a === null ? '' : approvalText(bolt, a));
+	const text = $derived(a === null ? '' : approvalText(fuselage, a));
 </script>
 
 {#if a !== null}<span

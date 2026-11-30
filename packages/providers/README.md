@@ -1,6 +1,6 @@
 # `@norbital-ai/providers`
 
-Bolt's built-in integration drivers. Workspaces name drivers; a host registers these providers at the
+Fuselage's built-in integration drivers. Workspaces name drivers; a host registers these providers at the
 host boundary. Shared delivery drivers live here too; generic Node execution ports live in
 `@norbital-ai/host-api/node`. Each host composes these into its facilities.
 

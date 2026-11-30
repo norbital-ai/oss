@@ -870,7 +870,7 @@ describe('open_ai_chat', () => {
 			})
 	);
 	it.effect(
-		"reasoning streams and comes back verbatim, an earlier turn's too; a switched call id is refused (L-BOLT-412, L-BOLT-432)",
+		"reasoning streams and comes back verbatim, an earlier turn's too; a switched call id is refused (L-FUSELAGE-412, L-FUSELAGE-432)",
 		() =>
 			Effect.gen(function* () {
 				const { f, seen } = capture(() =>

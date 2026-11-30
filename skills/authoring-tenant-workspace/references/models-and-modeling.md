@@ -1,6 +1,6 @@
 # Models and modeling
 
-Every field is required unless `optional: true`. Exact shape: `import('@norbital-ai/bolt').ModelLiteral`, `Kind`.
+Every field is required unless `optional: true`. Exact shape: `import('@norbital-ai/fuselage').ModelLiteral`, `Kind`.
 
 ## Field kinds
 

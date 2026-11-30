@@ -77,7 +77,7 @@ async function fixture(cat: NonNullable<KindsHost['catalog']> = catalog) {
 		moves: {},
 		proposal_moves: {}
 	});
-	const { bolt, script } = await viewFixture({
+	const { fuselage, script } = await viewFixture({
 		catalog: cat,
 		get: (_c, id) => ({ id, revision: 3, title: 'Job' }),
 		history: () => [],
@@ -115,7 +115,7 @@ async function fixture(cat: NonNullable<KindsHost['catalog']> = catalog) {
 			};
 		}
 	});
-	return { bolt, script, capabilities, acts, reads };
+	return { fuselage, script, capabilities, acts, reads };
 }
 const button = (target: ParentNode, text: string) =>
 	[...target.querySelectorAll<HTMLButtonElement>('button')].find(
@@ -125,11 +125,11 @@ it.live(
 	'nested rows save explicit changed operations with original revisions across pagination',
 	() =>
 		Effect.gen(function* () {
-			const { bolt, script, capabilities, acts, reads } = yield* browser(fixture);
+			const { fuselage, script, capabilities, acts, reads } = yield* browser(fixture);
 			const target = document.body.appendChild(document.createElement('div'));
 			const app = mount(Harness, {
 				target,
-				props: { bolt, catalog, part: 'record', view: RecordShell, props: { of: 'jobs', id: 'j1' } }
+				props: { fuselage, catalog, part: 'record', view: RecordShell, props: { of: 'jobs', id: 'j1' } }
 			});
 			try {
 				yield* browser(() => settle());
@@ -179,12 +179,12 @@ it.live(
 	'independent row drafts guard unloading until Cancel, and save their own native update, leaving the parent untouched',
 	() =>
 		Effect.gen(function* () {
-			const { bolt, script, capabilities, acts } = yield* browser(fixture);
+			const { fuselage, script, capabilities, acts } = yield* browser(fixture);
 			const target = document.body.appendChild(document.createElement('div'));
 			const app = mount(Harness, {
 				target,
 				props: {
-					bolt,
+					fuselage,
 					catalog,
 					part: 'child',
 					view: ChildGrid,
@@ -233,12 +233,12 @@ it.live(
 
 it.live('a grid on its own, outside any record, edits through the child model: it has its own Edit', () =>
 	Effect.gen(function* () {
-		const { bolt } = yield* browser(fixture);
+		const { fuselage } = yield* browser(fixture);
 		const target = document.body.appendChild(document.createElement('div'));
 		const app = mount(Harness, {
 			target,
 			props: {
-				bolt,
+				fuselage,
 				catalog,
 				part: 'child',
 				view: ChildGrid,
@@ -260,7 +260,7 @@ it.live(
 	'parent-only row editing requests native capabilities through its original parent revision',
 	() =>
 		Effect.gen(function* () {
-			const { bolt, script, capabilities, acts } = yield* browser(fixture);
+			const { fuselage, script, capabilities, acts } = yield* browser(fixture);
 			const contexts: (RecordParentContext | undefined)[] = [];
 			let parentRevision = 3;
 			const act = script.act;
@@ -297,7 +297,7 @@ it.live(
 			const app = mount(Harness, {
 				target,
 				props: {
-					bolt,
+					fuselage,
 					catalog: nested,
 					part: 'record',
 					view: RecordShell,
@@ -339,11 +339,11 @@ it.live(
 	'parent Cancel resets child drafts and operations; create and delete stay explicit, and unloaded children never become deletions',
 	() =>
 		Effect.gen(function* () {
-			const { bolt, acts } = yield* browser(fixture);
+			const { fuselage, acts } = yield* browser(fixture);
 			const target = document.body.appendChild(document.createElement('div'));
 			const app = mount(Harness, {
 				target,
-				props: { bolt, catalog, part: 'record', view: RecordShell, props: { of: 'jobs', id: 'j1' } }
+				props: { fuselage, catalog, part: 'record', view: RecordShell, props: { of: 'jobs', id: 'j1' } }
 			});
 			const deleteAndAdd = Effect.gen(function* () {
 				required(button(target, 'Edit')).click();
@@ -401,7 +401,7 @@ it.live('link and unlink send explicit IDs and both original snapshots', () =>
 				update: { columns: ['amount', 'job'] }
 			}
 		};
-		const { bolt, script, capabilities, acts } = yield* browser(() => fixture(shown));
+		const { fuselage, script, capabilities, acts } = yield* browser(() => fixture(shown));
 		const originalRead = script.read,
 			originalGet = script.get,
 			originalCapabilities = capabilities;
@@ -425,7 +425,7 @@ it.live('link and unlink send explicit IDs and both original snapshots', () =>
 		const app = mount(Harness, {
 			target,
 			props: {
-				bolt,
+				fuselage,
 				catalog: shown,
 				part: 'record',
 				view: RecordShell,
@@ -490,7 +490,7 @@ it.effect('requests companion currency fields for money columns and formats them
 				delete: true
 			}
 		} satisfies NonNullable<KindsHost['catalog']>;
-		const { bolt, script, reads, capabilities: origCaps } = yield* browser(() => fixture(moneyCatalog));
+		const { fuselage, script, reads, capabilities: origCaps } = yield* browser(() => fixture(moneyCatalog));
 		script.capabilities = (model, id) => {
 			const c = origCaps(model, id);
 			return model === 'lines'
@@ -517,7 +517,7 @@ it.effect('requests companion currency fields for money columns and formats them
 		const app = mount(Harness, {
 			target,
 			props: {
-				bolt,
+				fuselage,
 				catalog: moneyCatalog,
 				part: 'child',
 				view: ChildGrid,

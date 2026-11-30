@@ -31,10 +31,8 @@
 		custom_anchor,
 		on_open_auto_focus,
 		on_close_auto_focus = (e) => e.preventDefault(),
-		trap_focus: _trapFocus,
 		on_interact_outside,
 		interact_outside_behavior = 'close',
-		on_focus_outside: _onFocusOutside,
 		on_escape_keydown,
 		escape_keydown_behavior = 'close',
 		force_mount = false,
@@ -71,14 +69,10 @@
 		on_open_auto_focus?: (event: Event) => void;
 		/** Hook before closing focus restoration. */
 		on_close_auto_focus?: (event: Event) => void;
-		/** Unused kept for ergonomic parity. */
-		trap_focus?: boolean;
 		/** Called on outside pointer interaction. */
 		on_interact_outside?: (event: Event) => void;
 		/** Outside interaction mode. */
 		interact_outside_behavior?: 'close' | 'ignore' | 'defer-otherwise-close' | 'defer-otherwise-ignore';
-		/** Focus outside hook. */
-		on_focus_outside?: (event: FocusEvent) => void;
 		/** Escape keydown hook. */
 		on_escape_keydown?: (event: KeyboardEvent) => void;
 		/** Escape key behavior. */

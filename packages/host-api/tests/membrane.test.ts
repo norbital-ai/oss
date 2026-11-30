@@ -146,7 +146,7 @@ describe('the membrane', () => {
 			const { toCell } = pair();
 			const controller = new AbortController();
 			const request = toCell(
-				new Request('https://acme.example/acme/__bolt/q?x=1', {
+				new Request('https://acme.example/acme/__fuselage/q?x=1', {
 					method: 'POST',
 					headers: { 'content-type': 'application/json', cookie: 'a=b' },
 					body: JSON.stringify({ reads: [] }),
@@ -156,7 +156,7 @@ describe('the membrane', () => {
 			if (!(request instanceof Request))
 				return expect.unreachable('a request crosses as a request');
 			expect(request.method).toBe('POST');
-			expect(request.url).toBe('https://acme.example/acme/__bolt/q?x=1');
+			expect(request.url).toBe('https://acme.example/acme/__fuselage/q?x=1');
 			expect(request.headers.get('cookie')).toBe('a=b');
 			await expect(request.json()).resolves.toEqual({ reads: [] });
 			controller.abort();

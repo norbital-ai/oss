@@ -1,7 +1,7 @@
 import { connect } from 'node:http2';
 import { Agent } from 'node:https';
 import { createHash, createPrivateKey, sign } from 'node:crypto';
-import webpush from 'web-push';
+import { sendNotification } from 'web-push';
 import { Clock, Effect, Option, Schema } from 'effect';
 import { Port, type PortFailure, type Rows, type Sql } from '@norbital-ai/host-api';
 import { pinned_lookup, public_addresses } from '@norbital-ai/host-api/node';
@@ -56,14 +56,14 @@ class PushFailure extends Schema.TaggedError<PushFailure>()('PushFailure', {
 }) {}
 const forget = <E>(db: Db<E>, endpoint: string) =>
 	db
-		.write({ text: 'DELETE FROM bolt_push_subscriptions WHERE endpoint = $1', params: [endpoint] })
+		.write({ text: 'DELETE FROM fus_push_subscriptions WHERE endpoint = $1', params: [endpoint] })
 		.pipe(Effect.mapError(Port.failure('push')));
 /** Web Push delivery through a guarded transport, removing expired subscriptions. */
 export function push<E>(
 	db: Db<E>,
 	vapid: { public_key: string; private_key: string },
 	subject: string,
-	send: typeof webpush.sendNotification = webpush.sendNotification.bind(webpush),
+	send: typeof sendNotification = sendNotification,
 	resolve?: Parameters<typeof public_addresses>[1]
 ): PushSender {
 	const vapidDetails = { subject, publicKey: vapid.public_key, privateKey: vapid.private_key };

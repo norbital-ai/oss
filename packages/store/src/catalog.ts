@@ -4,7 +4,7 @@
 // Physical naming, shared with the DDL: a model's table is its name, a field's column is its name, a relation's FK
 // column is its field name, and each arm of a polymorphic relation is its own column `<fk>__<arm>`. A `period` is a
 // `daterange` (`[from, to+1)`) or `tstzrange`; a `point` is a Postgres `point` (x = lng, y = lat); a list field is
-// `text[]`; the lexical search document is the generated `bolt_search` tsvector ('simple').
+// `text[]`; the lexical search document is the generated `fus_search` tsvector ('simple').
 import { Effect, Schema } from 'effect';
 import * as ReadonlyArray from 'effect/Array';
 import { StoreError } from './errors.ts';
@@ -71,7 +71,7 @@ export type ModelInfo = {
 	};
 	/** A live polymorphic reference to another row's indexed identifier; never a copied label. */
 	label_link?: LabelLink;
-	/** `search.semantic`: the platform embedding `bolt_embedding`, the model class that fills it, and its width. */
+	/** `search.semantic`: the platform embedding `fus_embedding`, the model class that fills it, and its width. */
 	semantic?: { model: string; dim: number; fields: readonly string[] };
 	indexes: { readonly [name: string]: IndexInfo };
 };
@@ -114,10 +114,10 @@ export type Catalog = {
 	outputs: ReadonlyMap<string, ReadonlyMap<string, OutputInfo>>;
 };
 
-export const SEARCH_COLUMN = 'bolt_search';
-export const RECORD_LABEL_COLUMN = 'bolt_record_label';
+export const SEARCH_COLUMN = 'fus_search';
+export const RECORD_LABEL_COLUMN = 'fus_record_label';
 /** The platform embedding `search.semantic` keeps, and the probe name that reads it. */
-export const EMBEDDING_COLUMN = 'bolt_embedding',
+export const EMBEDDING_COLUMN = 'fus_embedding',
 	SEMANTIC = '$semantic';
 /** The hidden vector column maintained by a host's custom search index. */
 export const index_column = (index: string): string => `$idx_${index}`;

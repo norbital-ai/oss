@@ -1,4 +1,4 @@
-// A host for one link, as bolt's `integration_links` would be: a fake fetch that records every call and answers from a
+// A host for one link, as fuselage's `integration_links` would be: a fake fetch that records every call and answers from a
 // route table, the instance's credentials (each write recorded and applied), emitted events, reported statuses and pairings.
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -87,7 +87,7 @@ export function fakeFetch(routes: Route[]): typeof fetch & { calls: Call[] } {
 }
 
 export const HOOK = 'https://ws.example/acme/hooks/integration/desk';
-/** The host's one OAuth callback; a state the kit mints names the instance, as bolt's links manager's does. */
+/** The host's one OAuth callback; a state the kit mints names the instance, as fuselage's links manager's does. */
 export const REDIRECT = 'https://ws.example/acme/hooks/oauth/callback';
 export type HostOptions = {
 	webhook_url?: string;
@@ -248,9 +248,11 @@ export const until = (ok: () => boolean) =>
 		while (!ok()) yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 	});
 /** The messages an event carries (`[]` for any other event). */
-export const messagesOf = (events: readonly DriverEvent[]) =>
+export const messagesOf = (
+	events: readonly DriverEvent[]
+): Extract<DriverEvent, { kind: 'messages' }>['messages'][number][] =>
 	events.flatMap((e) => (e.kind === 'messages' ? e.messages : []));
-/** A file bolt read for a send; `url` answers a signed link unless `link` is `null` (a host that serves none). */
+/** A file fuselage read for a send; `url` answers a signed link unless `link` is `null` (a host that serves none). */
 export const file = (
 	name: string,
 	mime: string,

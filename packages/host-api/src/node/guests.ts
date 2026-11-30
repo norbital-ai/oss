@@ -142,7 +142,7 @@ const BOOTSTRAP = new vm.Script(
 		pendingResult = _apply(fn, undefined, args);
 		hasPendingResult = true;
 	}
-	_defineProperty(globalThis, _symbolFor('norbital.bolt.turn'), {
+	_defineProperty(globalThis, _symbolFor('norbital.fuselage.turn'), {
 		value: runTurn,
 		writable: false,
 		enumerable: false,
@@ -172,10 +172,10 @@ const BOOTSTRAP = new vm.Script(
 		}
 	};
 })()`,
-	{ filename: 'bolt:bootstrap' }
+	{ filename: 'fuselage:bootstrap' }
 );
-const RUN = new vm.Script("globalThis[Symbol.for('norbital.bolt.turn')]()", {
-	filename: 'bolt:turn'
+const RUN = new vm.Script("globalThis[Symbol.for('norbital.fuselage.turn')]()", {
+	filename: 'fuselage:turn'
 });
 /** Compiled scripts keyed by SHA-256 of source text, bounded LRU so multi-MB source strings are not retained as keys. */
 const SCRIPTS_CAP = 64;
@@ -221,7 +221,7 @@ const guestContext = (prelude: string, hooks: GuestHooks) => {
 	const [say, random, digestOf, asset] = hooks;
 	const make = compiled(
 		prelude,
-		'bolt:prelude',
+		'fuselage:prelude',
 		() => `(function ($0, $1, $2, $3) {\n${prelude}\n})`
 	);
 	const factory = decodeCallback(make.runInContext(context));
@@ -305,7 +305,7 @@ type Session = {
 };
 
 /**
- * A host's guest sessions as `node:vm` contexts in this process: bolt-server's and `bolt dev`'s runner, and the test
+ * A host's guest sessions as `node:vm` contexts in this process: fuselage-server's and `fuselage dev`'s runner, and the test
  * kit's. Each call runs under a timeout of what is left of the session's CPU budget. A vm context shares the host's heap
  * and is no security boundary: it caps no guest memory and runs operator-trusted code only; a multi-tenant host brings
  * native isolates.
@@ -405,7 +405,7 @@ export const node_guests = (options: NodeGuestsOptions = {}): GuestIsolatesPort 
 				const exported = module.runInContext(opened.context, {
 					timeout: Math.max(1, Math.ceil(timeoutMs))
 				});
-				Reflect.set(opened.context, '__boltGuest', exported);
+				Reflect.set(opened.context, '__fuselageGuest', exported);
 				opened.api = api;
 			});
 			return id;

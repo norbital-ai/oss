@@ -13,7 +13,7 @@ concurrency:
 permissions:
   contents: read
 
-# The live resource benchmark (packages/bolt/bench), on a runner of its own so no other job's load reaches its timings.
+# The live resource benchmark (packages/fuselage/bench), on a runner of its own so no other job's load reaches its timings.
 # CPU and latency are judged in reference units against bench/budget.json; counts and bytes against their ceilings.
 jobs:
   resources:
@@ -23,21 +23,28 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.1
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: 26
-          cache: pnpm
+
+      - name: Cache Bun packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
+        run: bun install --frozen-lockfile --ignore-scripts
 
-      # the benchmark runs Bolt and its test kit from source: their builds generate the source files they import
+      # the benchmark runs Fuselage and its test kit from source: their builds generate the source files they import
       - name: Build packages
-        run: pnpm exec turbo run build --filter='@norbital-ai/bolt-cli...' --concurrency=1
+        run: bunx turbo run build --filter='@norbital-ai/fuselage-cli...' --concurrency=1
 
       - name: Benchmark
-        run: pnpm --dir packages/bolt bench:resources
+        run: bun run --cwd packages/fuselage bench:resources

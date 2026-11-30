@@ -10,15 +10,15 @@ import { AppShellFailure, probe, stream } from './process.ts';
  * against. `init` writes them into the app's `package.json`; Capacitor's CLI discovers the plugins from there.
  */
 export const NATIVE_PACKAGES = {
-	'@capacitor/cli': '8.5.2',
-	'@capacitor/core': '8.5.2',
-	'@capacitor/ios': '8.5.2',
-	'@capacitor/android': '8.5.2',
+	'@capacitor/cli': '8.6.3',
+	'@capacitor/core': '8.6.3',
+	'@capacitor/ios': '8.6.3',
+	'@capacitor/android': '8.6.3',
 	'@capacitor/app': '8.1.2',
-	'@capacitor/browser': '8.0.3',
+	'@capacitor/browser': '8.0.5',
 	'@capacitor/keyboard': '8.0.6',
 	'@capacitor/local-notifications': '8.3.1',
-	'@capacitor-community/background-geolocation': '1.2.26'
+	'@capacitor-community/background-geolocation': '1.3.2'
 } as const;
 
 /** The debug build's copy of `android.debug_ca`, a raw resource. */
@@ -311,7 +311,7 @@ const capacitorCli = Effect.fn('AppShell.capacitorCli')(function* (appDir: strin
 			),
 		catch: () =>
 			new AppShellFailure({
-				message: `@capacitor/cli is not installed in ${appDir}; run \`pnpm install\` there.`
+				message: `@capacitor/cli is not installed in ${appDir}; run \`bun install\` there.`
 			})
 	});
 });

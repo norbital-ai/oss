@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // The prelude's host hooks and the guest module as a classic script: what every guest runner serves (`GuestIsolatesPort`)
-// and `bolt check`'s declaration evaluation reuse. Bolt runs no guest itself: each host owns its runner as
-// `HostPorts.guests` (`@norbital-ai/host-api/node`'s `node_guests`, which bolt-server and `bolt dev` use; Colony's isolated-vm).
+// and `fuselage check`'s declaration evaluation reuse. Fuselage runs no guest itself: each host owns its runner as
+// `HostPorts.guests` (`@norbital-ai/host-api/node`'s `node_guests`, which fuselage-server and `fuselage dev` use; Colony's isolated-vm).
 import { Buffer } from 'node:buffer';
 import { createCipheriv, createHash } from 'node:crypto';
 import { parseSync } from 'rolldown/utils';
@@ -137,8 +137,8 @@ export const module_script = (source: string, imports: (node: ImportDeclaration)
 				edits.push([node.start, d.start, '']);
 				exported.push(['default', d.id.name]);
 			} else {
-				edits.push([node.start, d.start, 'var __bolt_default='], [node.end, node.end, ';']);
-				exported.push(['default', '__bolt_default']);
+				edits.push([node.start, d.start, 'var __fuselage_default='], [node.end, node.end, ';']);
+				exported.push(['default', '__fuselage_default']);
 			}
 		} else if (node.type === 'ExportNamedDeclaration') {
 			if (node.source !== null)

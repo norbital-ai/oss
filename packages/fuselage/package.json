@@ -1,0 +1,105 @@
+{
+	"name": "@norbital-ai/fuselage",
+	"version": "0.0.1",
+	"description": "Fuselage: the business OS framework \u2014 declarations, page SDK, protocol and the engine hosts run.",
+	"type": "module",
+	"sideEffects": [
+		"**/*.css"
+	],
+	"license": "AGPL-3.0-only",
+	"exports": {
+		".": {
+			"types": "./build/index.d.ts",
+			"default": "./build/index.js"
+		},
+		"./errors": {
+			"types": "./build/decl/errors.d.ts",
+			"default": "./build/decl/errors.js"
+		},
+		"./page": {
+			"types": "./build/page/index.d.ts",
+			"svelte": "./build/page/index.js",
+			"default": "./build/page/index.js"
+		},
+		"./engine": {
+			"types": "./build/engine/index.d.ts",
+			"default": "./build/engine/index.js"
+		},
+		"./artifact": {
+			"types": "./build/engine/artifact/index.d.ts",
+			"default": "./build/engine/artifact/index.js"
+		},
+		"./protocol": {
+			"types": "./build/protocol/index.d.ts",
+			"default": "./build/protocol/index.js"
+		},
+		"./host-api": {
+			"types": "./build/host-api.d.ts",
+			"default": "./build/host-api.js"
+		},
+		"./docs": {
+			"types": "./build/docs/index.d.ts",
+			"default": "./build/docs/index.js"
+		},
+		"./tooling": {
+			"types": "./build/tooling/index.d.ts",
+			"default": "./build/tooling/index.js"
+		}
+	},
+	"files": [
+		"build",
+		"toolchain.json",
+		"package.json"
+	],
+	"scripts": {
+		"build": "node scripts/agent-skills.ts && node scripts/system-names.ts && node ../../scripts/build-package.ts svelte-package -i src -o {} --tsconfig tsconfig.json --then node scripts/docs.ts --then node scripts/cell-bundle.ts",
+		"bench:resources": "node --expose-gc bench/run.ts --budget=bench/budget.json",
+		"lint": "node scripts/agent-skills.ts && node scripts/system-names.ts && svelte-check --tsconfig ./tsconfig.json && tsgo -p tests/tsconfig.json --noEmit",
+		"types:compat": "node scripts/agent-skills.ts && node scripts/system-names.ts && tsc -p tests/tsconfig.json --noEmit",
+		"prepack": "bun run turbo run build --filter=@norbital-ai/fuselage"
+	},
+	"dependencies": {
+		"@cfworker/json-schema": "4.1.7",
+		"@effect/platform-node": "catalog:",
+		"@electric-sql/pglite": "^0.6.1",
+		"@iconify/svelte": "catalog:",
+		"@jridgewell/trace-mapping": "^0.3.31",
+		"@norbital-ai/host-api": "workspace:*",
+		"@norbital-ai/store": "workspace:*",
+		"@norbital-ai/ui": "workspace:*",
+		"@xyflow/svelte": "2.0.3",
+		"fflate": "0.8.3",
+		"tailwindcss": "4.3.5",
+		"typescript": "catalog:"
+	},
+	"peerDependencies": {
+		"effect": "catalog:",
+		"svelte": "^5.0.0"
+	},
+	"devDependencies": {
+		"@iconify-json/lucide": "1.2.161",
+		"@iconify-json/vscode-icons": "1.2.101",
+		"@sveltejs/package": "^3.0.3",
+		"@sveltejs/vite-plugin-svelte": "^7.3.2",
+		"@tailwindcss/vite": "4.3.5",
+		"@types/node": "^26.6.11",
+		"@types/pg": "^8.23.1",
+		"effect": "catalog:",
+		"fast-png": "8.0.0",
+		"jpeg-js": "0.4.4",
+		"pg": "^8.23.1",
+		"rolldown": "1.3.4",
+		"svelte": "catalog:",
+		"svelte-check": "^4.7.8",
+		"vite": "catalog:"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/norbital-ai/oss.git",
+		"directory": "packages/fuselage"
+	},
+	"publishConfig": {
+		"access": "public",
+		"provenance": true
+	}
+}

@@ -4,17 +4,36 @@
 // makes the same clients, renews their token and closes them. Tokens and gRPC go around `host.fetch`.
 import { parse as parseJson } from '../http.ts';
 import { Predicate, Schema } from 'effect';
-import type { imessage } from '@spectrum-ts/imessage';
+import type { CatchUpEvent, GrpcAdvancedIMessage } from '@photon-ai/advanced-imessage';
+import type { Store } from '@spectrum-ts/core';
 import type { ChatConnection, ChatPlatform, Incoming, IncomingFile } from '../adapter.ts';
 import { nothing, PlatformError, Unverified } from '../adapter.ts';
 import { fresh, hmac, signed } from '../verify.ts';
 
-type Lines = Awaited<
-	ReturnType<ReturnType<typeof imessage.config>['__def']['lifecycle']['createClient']>
->;
-type Line = Lines[number];
-type Logged =
-	ReturnType<Line['client']['events']['catchUp']> extends AsyncIterable<infer A> ? A : never;
+/** One iMessage number of the project and its gRPC client: what the platform's `createClient` makes. */
+type Line = { readonly phone: string; readonly client: GrpcAdvancedIMessage };
+type Lines = readonly Line[];
+type Logged = CatchUpEvent;
+/**
+ * The iMessage platform's own lifecycle, which makes, renews and closes the clients. Spectrum's platform types collapse
+ * under `exactOptionalPropertyTypes`, so the platform is read through the part of it this provider calls.
+ */
+type IMessagePlatform = {
+	config(config: object): {
+		readonly __definition: {
+			readonly lifecycle: {
+				createClient(context: {
+					config: object;
+					projectConfig: undefined;
+					projectId: string;
+					projectSecret: string;
+					store: Store;
+				}): Promise<Lines>;
+				destroyClient?(context: { client: Lines; store: Store }): Promise<void>;
+			};
+		};
+	};
+};
 type Content = {
 	readonly type: string;
 	readonly text?: string;
@@ -81,6 +100,28 @@ const refused = (error: Error): never => {
 		? new PlatformError(error.message, 400)
 		: error;
 };
+/** The platform store `createClient` is handed: iMessage keeps nothing in it, so a connection's own map serves. */
+const memoryStore = (): Store => {
+	const held = new Map<string, unknown>();
+	const typed = <A>(key: string, is: (value: unknown) => value is A) => {
+		const value = held.get(key);
+		return is(value) ? value : undefined;
+	};
+	return {
+		array: <T>(key: string) => typed<T[]>(key, Array.isArray),
+		bool: (key) => typed(key, Predicate.isBoolean),
+		clear: () => held.clear(),
+		delete: (key) => held.delete(key),
+		get: (key) => held.get(key),
+		has: (key) => held.has(key),
+		keys: () => [...held.keys()],
+		number: (key) => typed(key, Predicate.isNumber),
+		object: <T>(key: string) =>
+			typed<T>(key, (value): value is T => Predicate.isObject(value) && !Array.isArray(value)),
+		set: (key, value) => void held.set(key, value),
+		string: (key) => typed(key, Predicate.isString)
+	};
+};
 /** The server no longer holds this place in its log: the SDK's `ValidationError`, by its gRPC status. */
 const lostCursor = (error: unknown) =>
 	Predicate.hasProperty(error, 'grpcCode') && (error.grpcCode === 3 || error.grpcCode === 9);
@@ -98,12 +139,19 @@ export const photon: ChatPlatform = {
 		{ name: 'webhookSecret', label: { en: 'Webhook secret', zh: 'Webhook 密钥' }, secret: true }
 	],
 	async connect({ projectId = '', projectSecret = '', webhookSecret = '' }) {
-		const { imessage } = await import('@spectrum-ts/imessage');
-		const { lifecycle } = imessage.config().__definition;
-		const lines: Lines = await lifecycle.createClient({ config: {}, projectId, projectSecret });
+		const platform: IMessagePlatform = (await import('@spectrum-ts/imessage')).imessage;
+		const { lifecycle } = platform.config({}).__definition;
+		const store = memoryStore();
+		const lines: Lines = await lifecycle.createClient({
+			config: {},
+			projectConfig: undefined,
+			projectId,
+			projectSecret,
+			store
+		});
 		const [first] = lines;
 		if (first === undefined) {
-			await lifecycle.destroyClient?.({ client: lines });
+			await lifecycle.destroyClient?.({ client: lines, store });
 			throw new Error('this Photon project has no iMessage line');
 		}
 		const streams = new Set<{ close(): Promise<void> }>();
@@ -173,7 +221,8 @@ export const photon: ChatPlatform = {
 				text: content.text?.replace(OBJECT, '').trim() ?? '',
 				title: message.groupTitle ?? null,
 				reply_to: message.replyTargetGuid ?? message.threadOriginatorGuid ?? null,
-				mentioned: !message.isFromMe && content.mentions.some((mention) => mention.address === line.phone),
+				mentioned:
+					!message.isFromMe && content.mentions.some((mention) => mention.address === line.phone),
 				files: content.attachments.map((file): IncomingFile => ({
 					name: file.fileName,
 					mime: file.mimeType,
@@ -289,7 +338,7 @@ export const photon: ChatPlatform = {
 			async close() {
 				closing = true;
 				await Promise.allSettled([...streams].map((stream) => stream.close()));
-				await lifecycle.destroyClient?.({ client: lines });
+				await lifecycle.destroyClient?.({ client: lines, store });
 			}
 		};
 		return connection;

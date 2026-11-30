@@ -5,21 +5,21 @@
 	"description": "Markdown or HTML to pdf, docx, pptx, odt, epub or html, and any supported file to clean HTML or typed JSON (ingest, audio transcribed), over HTTP: API keys, a durable shared queue, pandoc, Typst, pdf.js, Kreuzberg and ffmpeg.",
 	"license": "AGPL-3.0-only",
 	"type": "module",
-	"packageManager": "pnpm@11.22.0",
+	"packageManager": "bun@1.4.1",
 	"engines": {
 		"node": ">=26.13.1"
 	},
 	"dependencies": {
 		"calamine-node": "0.2.0",
-		"effect": "4.0.6",
+		"effect": "4.1.7",
 		"officecrypto-tool": "0.0.19",
-		"parse5": "8.0.0",
-		"playwright-core": "1.61.1"
+		"parse5": "8.1.1",
+		"playwright-core": "1.65.1"
 	},
 	"devDependencies": {
-		"@effect/vitest": "4.0.6",
-		"vite": "8.2.2",
-		"vitest": "5.0.5"
+		"@effect/vitest": "4.1.7",
+		"vite": "8.4.0",
+		"vitest": "5.1.2"
 	},
 	"scripts": {
 		"start": "node src/server.ts",

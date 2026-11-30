@@ -10,9 +10,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# No `packages: read`. Every `@norbital-ai/*` dependency in this workspace resolves to
-# `workspace:* -> link:`, and no other dependency is scoped to a private registry, so nothing here
-# ever authenticates against one. Publishing lives in release.yml, which holds that permission
+# No `packages: read`. Every `@norbital-ai/*` dependency in this workspace resolves to a
+# workspace link, and no other dependency is scoped to a private registry, so nothing here ever
+# authenticates against one. Publishing lives in release.yml, which holds that permission
 # alone.
 permissions:
   contents: read
@@ -25,38 +25,46 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.1
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: 26
-          cache: pnpm
+
+      - name: Cache Bun packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock', 'services/convert/bun.lock') }}
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
+        run: bun install --frozen-lockfile --ignore-scripts
 
-      # Bolt's HTTP contract test starts Convert in process; it owns a separate frozen dependency graph.
+      # Fuselage's HTTP contract test starts Convert in process; it owns a separate frozen dependency graph.
       - name: Install Convert test dependencies
-        run: pnpm --dir services/convert install --ignore-workspace --frozen-lockfile --ignore-scripts
+        working-directory: services/convert
+        run: bun install --frozen-lockfile --ignore-scripts
 
       # Public and private templates have their own repositories and CI; this repository gates the
-      # publishable package graph plus the one oss suite (`pnpm test`). Each phase is its own step so a
+      # publishable package graph plus the one oss suite (`bun run test`). Each phase is its own step so a
       # stalled phase names itself in the run summary instead of disappearing inside one long step.
       - name: Build packages
-        run: pnpm exec turbo run build
+        run: bunx turbo run build
 
-      # The complete lint: every package's own lint, then the test lint and the type-assertion lint (bolt-cli's
+      # The complete lint: every package's own lint, then the test lint and the type-assertion lint (fuselage-cli's
       # `test/lint.ts`) over packages and scripts. Turbo's lint alone skips the last two.
       - name: Lint
-        run: pnpm lint
+        run: bun run lint
 
       - name: Types compatibility
-        run: pnpm types:compat
+        run: bun run types:compat
 
       - name: Check packed archives
-        run: pnpm publication:check
+        run: bun run publication:check
 
   # The suite is sharded across four runners, each on every core it has. Each shard is a quarter of the suite,
   # has its own log, and must finish inside the test budget.
@@ -71,22 +79,30 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.1
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: 26
-          cache: pnpm
+
+      - name: Cache Bun packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock', 'services/convert/bun.lock') }}
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
+        run: bun install --frozen-lockfile --ignore-scripts
 
       - name: Install Convert test dependencies
-        run: pnpm --dir services/convert install --ignore-workspace --frozen-lockfile --ignore-scripts
+        working-directory: services/convert
+        run: bun install --frozen-lockfile --ignore-scripts
 
-      # Bolt's Vitest browser project (https://vitest.dev/guide/browser/) needs Playwright Chromium.
+      # Fuselage's Vitest browser project (https://vitest.dev/guide/browser/) needs Playwright Chromium.
       # Without the browser those tests fail as "Executable doesn't exist", which is a runner
       # gap rather than a driver verdict; a skip would make the suite green without the proof.
       # The binary is cached by Playwright version and downloaded from Playwright's own host. No
@@ -97,16 +113,16 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('bun.lock') }}
 
       - name: Install Playwright Chromium
         if: steps.playwright.outputs.cache-hit != 'true'
-        run: pnpm exec playwright install chromium
+        run: bunx playwright install chromium
 
-      # A fresh test runner has no package build outputs; bolt's source imports sibling packages.
+      # A fresh test runner has no package build outputs; fuselage's source imports sibling packages.
       - name: Build packages
-        run: pnpm exec turbo run build
+        run: bunx turbo run build
 
       - name: Test shard ${{ matrix.shard }}
         timeout-minutes: 4
-        run: pnpm test --shard=${{ matrix.shard }}/4
+        run: bun run test --shard=${{ matrix.shard }}/4

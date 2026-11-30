@@ -28,7 +28,7 @@ const store = (): NonceStore & { seen: Set<string> } => {
 	};
 };
 const request = (headers: { readonly [h: string]: string }) =>
-	new Request('https://acme.example/__bolt/ops', { method: 'POST', headers, body });
+	new Request('https://acme.example/__fuselage/ops', { method: 'POST', headers, body });
 /** The refusal reason, or the operation name. */
 const outcome = (headers: { readonly [h: string]: string }, nonces: NonceStore, signed = body) =>
 	verify_op(key, request(headers), signed, nonces).pipe(

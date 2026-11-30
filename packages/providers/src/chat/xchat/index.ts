@@ -20,7 +20,13 @@ const EVENT_FIELDS =
 	'conversation_id,conversation_token,created_at,encoded_event,id,sender_id,message_event_signature';
 const SIGNING_FIELDS =
 	'public_key_version,public_key,signing_public_key,identity_public_key_signature';
-const MessageIds = Schema.decodeUnknownOption(Schema.Array(Schema.String));
+/** What a reply carries of the message it answers: who wrote it and its sequence id. */
+const ReplyPreview = Schema.decodeUnknownOption(
+	Schema.Struct({
+		senderId: Schema.optionalKey(Schema.String),
+		replyingToMessageSequenceId: Schema.optionalKey(Schema.String)
+	})
+);
 const PublicKey = Schema.Struct({
 	public_key_version: Schema.optionalKey(Schema.String),
 	version: Schema.optionalKey(Schema.String),
@@ -137,8 +143,8 @@ export const xchat: ChatPlatform = {
 			undefined
 		);
 		const version = own === undefined ? undefined : versionOf(own),
-			config = own?.juicebox_config?.key_store_token_map_json;
-		if (version === undefined || config === undefined)
+			juicebox = own?.juicebox_config;
+		if (version === undefined || juicebox?.key_store_token_map_json === undefined)
 			throw new PlatformError('this account has no XChat keys registered', 400);
 		const tokens = new Map(
 			own?.juicebox_config?.token_map?.map((realm) => [realm.key, realm.value.token])
@@ -146,7 +152,8 @@ export const xchat: ChatPlatform = {
 		const { createChat } = await import('@xdevplatform/chat-xdk');
 		const crypto: ChatWithJuicebox = await oneAtATime(async () => {
 			const chat = await createChat({
-				juiceboxConfig: config,
+				// X's own `juicebox_config`, as its API answers it: the SDK keeps the realm keys it names
+				juiceboxConfig: JSON.stringify(juicebox),
 				getAuthToken: async (realm) => {
 					const token = tokens.get(realm);
 					if (token === undefined) throw new Error(`no Juicebox token for realm ${realm}`);
@@ -159,7 +166,7 @@ export const xchat: ChatPlatform = {
 			});
 			return chat;
 		});
-		crypto.setIdentity(me, version);
+		crypto.setIdentity({ userId: me, signingKeyVersion: version });
 
 		const signers = async (users: readonly string[]) =>
 			(
@@ -209,13 +216,22 @@ export const xchat: ChatPlatform = {
 		/** Decrypted and its signature proved, or null: an event neither can be done for is not to be believed. */
 		const open = (encoded: string, keys: ConversationKeyMap, signing: SigningKeyEntry[]) => {
 			try {
-				return crypto.decryptEvent(encoded, keys, signing);
+				return crypto.decryptEvent({
+					eventB64: encoded,
+					conversationKeys: keys,
+					signingKeys: signing
+				});
 			} catch {
 				return null;
 			}
 		};
 		const named = new RegExp(`(?<![A-Za-z0-9_.])@${account.username ?? me}(?![A-Za-z0-9_])`, 'i');
-		const parse = (event: Event, thread: string, keys: ConversationKeyMap): readonly Incoming[] => {
+		const parse = (
+			event: Event,
+			encoded: string,
+			thread: string,
+			keys: ConversationKeyMap
+		): readonly Incoming[] => {
 			const sender = event.senderId ?? '';
 			if (sender === me) return [];
 			const sent_at = new Date(event.createdAtMsec ?? 0).toISOString();
@@ -225,27 +241,25 @@ export const xchat: ChatPlatform = {
 				from: { handle: sender, name: null },
 				group: thread.startsWith('g')
 			};
-			if (event.type === 'messageDeleted') {
-				const ids = MessageIds(event['messageIds']);
-				return event['deleteForAll'] === true && ids._tag === 'Some'
-					? ids.value.map((id) => ({ ...base, id, text: '', deleted: true }))
+			if (event.type === 'messageDeleted')
+				return event['deleteForAll'] === true
+					? (event.sequenceIds ?? []).map((id) => ({ ...base, id, text: '', deleted: true }))
 					: [];
-			}
 			if (event.type !== 'message') return [];
 			const content = event.content ?? {};
-			if (content['content_type'] === 'edit')
-				return [
-					{
-						...base,
-						id: String(content['target_message_id']),
-						text: String(content['new_text'] ?? ''),
-						version: sent_at
-					}
-				];
-			const key = keys[event.keyVersion ?? ''],
-				text = content.text ?? '',
-				preview: { senderId?: string; replyingToMessageSequenceId?: string } | undefined =
-					content['replying_to_preview'] ?? undefined;
+			if (content.contentType === 'edit')
+				return content.targetMessageSequenceId === undefined
+					? []
+					: [
+							{
+								...base,
+								id: content.targetMessageSequenceId,
+								text: content.updatedText ?? '',
+								version: sent_at
+							}
+						];
+			const text = content.text ?? '',
+				preview = ReplyPreview(content.replyingToPreview);
 			const files = (event.attachments ?? []).flatMap(
 				({ mediaHashKey, mediaType, filename, filesizeBytes }) =>
 					mediaHashKey === undefined
@@ -256,12 +270,16 @@ export const xchat: ChatPlatform = {
 									mime: mimeOf(mediaType ?? ''),
 									...(typeof filesizeBytes === 'number' ? { bytes: filesizeBytes } : {}),
 									fetch: async () => {
-										if (key === undefined) throw new Error('no key for this file');
 										const bytes = await api.raw(
 											'GET',
 											`/2/chat/media/${dashed(thread)}/${encodeURIComponent(mediaHashKey)}`
 										);
-										return crypto.decryptStream(new Uint8Array(await bytes.arrayBuffer()), key);
+										return crypto.decryptFile({
+											encrypted: new Uint8Array(await bytes.arrayBuffer()),
+											eventB64: encoded,
+											mediaHashKey,
+											conversationKeys: keys
+										});
 									}
 								}
 							]
@@ -274,8 +292,12 @@ export const xchat: ChatPlatform = {
 					id: event.sequenceId ?? event.id ?? '',
 					text,
 					mentioned: named.test(text),
-					replied_to: preview?.senderId === me && event.replyPreviewValidation !== 'invalid',
-					reply_to: preview?.replyingToMessageSequenceId ?? null,
+					replied_to:
+						preview._tag === 'Some' &&
+						preview.value.senderId === me &&
+						event.replyPreviewValidation !== 'invalid',
+					reply_to:
+						preview._tag === 'Some' ? (preview.value.replyingToMessageSequenceId ?? null) : null,
 					files
 				}
 			];
@@ -307,14 +329,14 @@ export const xchat: ChatPlatform = {
 			};
 			const event = open(encoded, keys, await signers([sender, me]));
 			if (event === null) throw new Error('an XChat event could not be decrypted and verified');
-			return parse(event, thread, keys);
+			return parse(event, encoded, thread, keys);
 		};
 		/** A disappearing conversation's time, from the last thing the other side wrote. */
 		const ttlOf = async (rows: readonly Row[], keys: ConversationKeyMap) => {
 			for (const { sender_id: sender, encoded_event: encoded } of rows) {
 				if (sender === undefined || sender === me || encoded === undefined) continue;
 				const event = open(encoded, keys, await signers([sender, me]));
-				if (event?.content?.['content_type'] === 'text') return Number(event['ttlMsec']) || null;
+				if (event?.content?.contentType === 'text') return Number(event['ttlMsec']) || null;
 			}
 			return null;
 		};
@@ -349,8 +371,8 @@ export const xchat: ChatPlatform = {
 				});
 				await api.raw('POST', `/2/chat/conversations/${pathOf(thread, me)}/messages`, {
 					message_id: payload.messageId,
-					encoded_message_create_event: payload.encryptedContent,
-					encoded_message_event_signature: payload.encodedEventSignature,
+					encoded_message_create_event: payload.encodedMessageCreateEvent,
+					encoded_message_event_signature: payload.encodedMessageEventSignature,
 					...(token === undefined ? {} : { conversation_token: token })
 				});
 				return { id: payload.messageId };
@@ -367,9 +389,10 @@ export const xchat: ChatPlatform = {
 					const signing = await signers([me, ...rows.flatMap((row) => row.sender_id ?? [])]);
 					for (const row of rows) {
 						if (Date.parse(row.created_at ?? '') < from) continue;
-						const event = open(row.encoded_event ?? '', keys.keys, signing);
+						const encoded = row.encoded_event ?? '',
+							event = open(encoded, keys.keys, signing);
 						if (event === null) whole = false;
-						else messages.push(...parse(event, thread, keys.keys));
+						else messages.push(...parse(event, encoded, thread, keys.keys));
 					}
 					token = next;
 					if (token === undefined || rows.some((row) => Date.parse(row.created_at ?? '') < from))

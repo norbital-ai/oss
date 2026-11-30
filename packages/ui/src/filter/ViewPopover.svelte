@@ -24,7 +24,7 @@
 		author?: Json;
 		sortable: readonly string[];
 	} = $props();
-	const bolt = $derived(words_of(ctx));
+	const fuselage = $derived(words_of(ctx));
 	let open = $state(false);
 	const count = $derived(view.rows.filter(complete).length + view.order.length);
 </script>
@@ -32,7 +32,7 @@
 <ToolbarFilter
 	bind:open
 	{count}
-	label={msg(bolt, 'view.filterSort')}
+	label={msg(fuselage, 'view.filterSort')}
 	panel_class="w-[min(46rem,calc(100vw-2rem))]"
 >
 	<FilterPanel {ctx} {view} {catalog} {model} {author} {sortable} active={open} />

@@ -1,6 +1,6 @@
 # `@norbital-ai/host-api`
 
-The versioned contract between a host and a Bolt release. A host (Colony, `bolt-server`, or a third-party host) depends on this package rather than Bolt's engine; a release's Bolt depends on it and answers it.
+The versioned contract between a host and a Fuselage release. A host (Colony, `fuselage-server`, or a third-party host) depends on this package rather than Fuselage's engine; a release's Fuselage depends on it and answers it.
 
 Entries:
 

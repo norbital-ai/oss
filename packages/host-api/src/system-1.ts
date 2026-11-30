@@ -408,7 +408,7 @@ export function decisions_system_1(config: DecisionsApiConfig, options: HttpOpti
 						if (config.format === 'openai')
 							return openAiDecisionRequest(request, model, media);
 						const assets = Object.fromEntries(media.images.map((image, n) => [
-							`bolt-image-${n + 1}-${globalThis.crypto.randomUUID()}`,
+							`fuselage-image-${n + 1}-${globalThis.crypto.randomUUID()}`,
 							{
 								type: 'image',
 								format: image.image_url.url.startsWith('data:image/png;') ? 'png' : 'jpeg',

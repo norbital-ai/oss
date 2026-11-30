@@ -1,0 +1,3184 @@
+import { required } from './support/required.ts';
+import { with_accounts } from './support/accounts.ts';
+import { with_envoys } from './support/envoys.ts';
+// Native agent turns over scoped PGlite workspaces, provider streams and a local MCP ABI fixture.
+import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { describe, expect, it } from '@effect/vitest';
+import { afterAll } from 'vitest';
+import {
+	Context,
+	Deferred,
+	Effect,
+	Exit,
+	Fiber,
+	FiberSet,
+	Layer,
+	Option,
+	Predicate,
+	Queue,
+	Result,
+	Schema,
+	Scope,
+	Stream
+} from 'effect';
+import type { Json } from '../src/decl/values.ts';
+import { mcpServers, mcpSessions } from '../src/engine/agent/mcp.ts';
+import {
+	type AiRequest,
+	type AiResponse,
+	type HostSkill,
+	type HostTool,
+	type Ingested,
+	Port,
+	type PortFailure,
+	type ToolBehavior,
+	type WorkspaceNote
+} from '@norbital-ai/host-api';
+import { AGENT_LIMITS, callKey, FIXED, type AgentHostConfig } from '../src/engine/agent/index.ts';
+import { conversationRow, transcriptRow } from '../src/engine/agent/schema.ts';
+import { saveAgentSettings, SYSTEM_AGENTS } from '../src/engine/agent/settings.ts';
+import { BOUNDS, COMPACT_FORMAT, STATE_NOTE } from '../src/engine/agent/context.ts';
+import { requestEvidence } from '../src/engine/agent/request.ts';
+import type { MessageRow } from '../src/engine/agent/schema.ts';
+import { Authorities } from '../src/engine/identity/actor.ts';
+import type { EngineManifest } from '../src/engine/manifest.ts';
+import { Ai, Convert, Files, Mcp, RunUnits } from '../src/engine/ports.ts';
+import type { AiEvent, TaskEnd } from '@norbital-ai/host-api';
+import { open_ai_chat } from '../../providers/src/openai/index.ts';
+import { loopback_mcp_port } from '@norbital-ai/host-api/node';
+import { Agents, Live, RunHandlers } from '../src/engine/services.ts';
+import { TenantDb } from '../src/engine/db/tenant-db.ts';
+import { announce } from '../src/engine/notifications/notify.ts';
+import { AgentConversation, AgentRow, type Frame } from '../src/protocol/schema.ts';
+import {
+	KitInvalid,
+	TestWorkspace,
+	respond_system_1,
+	type Kit
+} from '../../fuselage-cli/src/test/effect.ts';
+import { program } from '../../fuselage-cli/src/test/guest.ts';
+import { teams_sql } from './support/teams.ts';
+
+const TEAMS = { rep: { policies: ['rep'] }, reader: { policies: ['reader'] }, narrow: { policies: ['narrow'] } };
+
+const runtime_accounts = [
+	{ id: 'desk', integration: 'whatsapp' },
+	{ id: 'field', integration: 'whatsapp' }
+] as const;
+
+const manifest: EngineManifest = {
+	needs: [],
+	workspace: { tz: 'UTC', locale: 'en', agent: { triage: false } }, // not a triage test
+	models: {
+		quotes: {
+			description: 'A quote',
+			record_label: 'record.title',
+			fields: {
+				title: { kind: 'text' },
+				region: { kind: 'enum', values: ['north', 'south'], default: 'north' }
+			}
+		}
+	},
+	relationships: {},
+	exposures: {
+		quotes: {
+			outputs: {
+				default: { quotes: { fields: 'all' } },
+				titles: { quotes: { fields: ['title'] } }
+			},
+			create: { columns: { quotes: ['title', 'region'] } },
+			update: { columns: { quotes: ['title', 'region'] } },
+			delete: {}
+		}
+	},
+	policies: {
+		narrow: {
+			description: 'Titles only',
+			grants: { quotes: { outputs: { titles: {} } } }
+		},
+		rep: {
+			description: 'Rep',
+			grants: { quotes: { outputs: { default: {} }, create: {}, update: {} } },
+			capabilities: { mcp: ['hq'], automations: ['quotes_mark'] }
+		},
+		reader: { description: 'Reads quotes', grants: { quotes: { outputs: { default: {} } } } }
+	},
+
+	mcp: {
+		hq: { description: 'HQ tools', url: 'HQ_URL', auth: { bearer: 'HQ_TOKEN' } },
+		down: { description: 'Gone', url: 'DOWN_URL' }
+	},
+	agent: {
+		internal: 'Staff brief.',
+		external: 'Customer brief.',
+		skills: {
+			pricing: {
+				text: '---\ndescription: How we price\n---\n## Discounts\nTen percent.\n## Rounding\nUp.',
+				digest: '',
+				files: ['SKILL.md']
+			}
+		}
+	},
+	integrations: {},
+	automations: {
+		quotes_mark: {
+			description: 'Mark a quote',
+			input: { title: { kind: 'text' } },
+			output: { kind: 'text' },
+			policies: ['rep'],
+			agent: 'confirm'
+		},
+		quotes_tally: {
+			description: 'Tally quotes by title',
+			input: { title: { kind: 'text' }, fail: { kind: 'bool', optional: true } },
+			output: { kind: 'text' },
+			policies: ['rep']
+		}
+	},
+	
+	apps: {},
+	custom_fields: {}
+};
+const salesDeskEnvoy = '0199a000-0000-7000-8000-0000000000e1';
+const fieldEnvoy = '0199a000-0000-7000-8000-0000000000e2';
+const runtimeEnvoys = [
+	{
+		id: salesDeskEnvoy,
+		accounts: ['desk'],
+		audience: 'public',
+		name: 'Norbius',
+		policies: ['reader'],
+		triage: false,
+		group_messages: 'disabled',
+		delegation: 'enabled',
+		task: 'Answer questions about quotes.'
+	},
+	{
+		id: fieldEnvoy,
+		accounts: ['field'],
+		audience: 'private',
+		name: 'Norbius',
+		policies: ['reader'],
+		triage: false,
+		group_messages: 'mention_or_reply',
+		delegation: 'disabled',
+		task: 'Keep quotes up to date.'
+	}
+] as const;
+
+const guest = program(`export default { automation: { quotes_mark: { body: function* (input, ctx) {
+	return (yield* ctx.act({ 'quotes.create': [{ title: input.title }] })).records[0].id;
+} }, quotes_tally: { body: function* (input) {
+	if (input.fail) throw new Error('no tally for ' + input.title);
+	return input.title;
+} } } };`);
+
+// Each cassette step is a native provider stream, pulled once by the real Ai service.
+type Step = Ai['Service']['infer'];
+const answer = (response: AiResponse): Stream.Stream<AiEvent, PortFailure> =>
+	Stream.succeed({ _tag: 'Response', response });
+const say =
+	(text: string, input = 10): Step =>
+	() =>
+		answer({ content: text, tool_calls: [], finish: 'stop', usage: { input, output: 5 } });
+const use =
+	(name: string, input: Json, id: string = randomUUID(), used = 10): Step =>
+	() =>
+		answer({
+			content: '',
+			tool_calls: [{ id, name, input }],
+			finish: 'tool',
+			usage: { input: used, output: 5 }
+		});
+type Catalog = Effect.Success<Ai['Service']['catalog']>;
+const CATALOG: Catalog = { models: [{ id: 'default', label: 'Default' }], default: 'default' };
+/** The provider's script: `arm` replaces its steps and catalogue and clears its requests for the next test. */
+const cassette = (steps: readonly Step[] = []) => {
+	const requests: AiRequest[] = [];
+	const script = { steps, catalog: CATALOG, index: 0 };
+	const port: Ai['Service'] = {
+		ask: respond_system_1,
+		maxChoices: undefined,
+		models: ['default'],
+		deciders: Effect.succeed({ models: [], default: '' }),
+		catalog: Effect.sync(() => script.catalog),
+		embed: () => Port.unavailable('ai.embed'),
+		infer: (request) =>
+			Stream.unwrap(
+				Effect.sync(() => {
+					requests.push(request);
+					const step = script.steps[script.index++];
+					return step === undefined
+						? Stream.fail(Port.failure('ai')(new Error('cassette exhausted')))
+						: step(request);
+				})
+			)
+	};
+	const arm = (steps: readonly Step[], catalog = CATALOG) => {
+		Object.assign(script, { steps, catalog, index: 0 });
+		requests.length = 0;
+	};
+	return { port, requests, arm, layer: Layer.succeed(Ai, port) };
+};
+const toolNames = (request: AiRequest | undefined) =>
+	(request?.tools ?? []).map((tool) => tool.name);
+/** Every catalogue note a request carries, oldest first: the conversation's start, then each merge's changes. */
+const catalogueNotes = (request: AiRequest | undefined) =>
+	(request?.messages ?? []).flatMap((message) =>
+		typeof message.content === 'string' && /^\[note\]\n\[Catalogue/.test(message.content) ? [message.content] : []
+	);
+const toolResults = (request: AiRequest) =>
+	request.messages
+		.filter((message) => message.role === 'tool')
+		.map(
+			(message) =>
+				Schema.decodeUnknownSync(Schema.Struct({ result: Schema.Json }))(message.content).result
+		);
+
+// The local Node HTTP server is an explicit ABI edge; its lifetime and callback fibers are scope-owned.
+const mcpFixture = Effect.gen(function* () {
+	const calls: Json[] = [];
+	const started = yield* Deferred.make<void>(),
+		release = yield* Deferred.make<void>(),
+		closed = yield* Deferred.make<void>();
+	const run = yield* FiberSet.makeRuntimePromise();
+	const server = createServer(async (request, response) => {
+		if (request.headers.authorization !== 'Bearer s3cret') {
+			response.writeHead(401).end();
+			return;
+		}
+		if (request.method !== 'POST') {
+			response.writeHead(405).end();
+			return;
+		}
+		let body = '';
+		for await (const part of request) body += String(part);
+		const message = Schema.decodeUnknownSync(
+			Schema.fromJsonString(
+				Schema.Struct({
+					id: Schema.optionalKey(Schema.Number),
+					method: Schema.String,
+					params: Schema.optionalKey(
+						Schema.Struct({
+							protocolVersion: Schema.optionalKey(Schema.String),
+							name: Schema.optionalKey(Schema.String),
+							arguments: Schema.optionalKey(
+								Schema.Struct({ text: Schema.optionalKey(Schema.String) })
+							)
+						})
+					)
+				})
+			)
+		)(body);
+		if (message.id === undefined) {
+			response.writeHead(202).end();
+			return;
+		}
+		if (
+			message.method === 'tools/call' &&
+			message.params?.arguments?.text === 'hold-native-close'
+		) {
+			response.on('close', () => {
+				void run(Deferred.succeed(closed, undefined));
+			});
+			await run(Deferred.succeed(started, undefined));
+			await run(Deferred.await(release));
+		}
+		const result =
+			message.method === 'initialize'
+				? {
+						protocolVersion: message.params?.protocolVersion,
+						capabilities: { tools: {} },
+						serverInfo: { name: 'hq', version: '1' }
+					}
+				: message.method === 'tools/list'
+					? {
+							tools: [
+								{
+									name: 'echo',
+									description: 'Echo text',
+									inputSchema: { type: 'object', properties: { text: { type: 'string' } } }
+								}
+							]
+						}
+					: message.method === 'tools/call'
+						? (calls.push(Schema.decodeUnknownSync(Schema.Json)(message.params)),
+							{ content: [{ type: 'text', text: `echo: ${message.params?.arguments?.text}` }] })
+						: undefined;
+		response
+			.writeHead(200, { 'content-type': 'application/json' })
+			.end(
+				JSON.stringify(
+					result === undefined
+						? { jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'no such method' } }
+						: { jsonrpc: '2.0', id: message.id, result }
+				)
+			);
+	});
+	yield* Effect.acquireRelease(
+		Effect.tryPromise({
+			try: () => new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve)),
+			catch: (error) => new KitInvalid({ message: String(error) })
+		}),
+		() =>
+			Effect.gen(function* () {
+				yield* Deferred.succeed(release, undefined);
+				server.closeAllConnections();
+				yield* Effect.promise(() => new Promise<void>((resolve) => server.close(() => resolve())));
+			})
+	);
+	const address = server.address();
+	if (address === null || typeof address === 'string')
+		return yield* Effect.fail(new KitInvalid({ message: 'the MCP fixture has no TCP address' }));
+	return { url: `http://127.0.0.1:${address.port}/mcp`, calls, started, release, closed };
+});
+
+it.live('SDK close aborts an already-running MCP request without a second drain owner', () =>
+	Effect.scoped(
+		Effect.gen(function* () {
+			const { hq } = yield* shared;
+			const scope = yield* Scope.make();
+			yield* Effect.addFinalizer((exit) => Scope.close(scope, exit));
+			const mcp = Mcp.fromAbi(yield* loopback_mcp_port);
+			const sessions = yield* mcpSessions(manifest, {
+				secret: (name) => Effect.succeed(name === 'HQ_URL' ? hq.url : 's3cret')
+			}).pipe(Scope.provide(scope), Effect.provide(mcp));
+			const call = yield* Effect.forkChild(
+				sessions.call('hq', 'echo', { text: 'hold-native-close' }).pipe(Effect.result)
+			);
+			yield* Deferred.await(hq.started).pipe(Effect.timeout('5 seconds'));
+			yield* Scope.close(scope, Exit.void);
+			const result = yield* Fiber.join(call);
+			expect(Result.isFailure(result)).toBe(true);
+			if (Result.isFailure(result))
+				expect(result.failure).toMatchObject({
+					kind: 'upstream',
+					message: expect.stringContaining('Connection closed')
+				});
+			yield* Deferred.await(hq.closed).pipe(Effect.timeout('5 seconds'));
+			expect(yield* Effect.flip(sessions.call('hq', 'echo', {}))).toMatchObject({
+				_tag: 'Unavailable'
+			});
+			yield* Deferred.succeed(hq.release, undefined);
+		})
+	)
+);
+
+/** What the fake ingest port answers for every document, once `ingestGate` opens. */
+let ingestGate: Promise<void> = Promise.resolve();
+const TENDER: Ingested = {
+	kind: 'document',
+	html: [
+		'<h1>Cover</h1>',
+		'<p>Tender for site works</p>',
+		'<h2>Pricing</h2>',
+		'<table>',
+		'<tr><td>Lot</td><td>Rate</td></tr>',
+		'<tr><td>7</td><td>12.50</td></tr>',
+		'</table>',
+		'<p><img src="image-1.png" alt="site plan"></p>',
+		'<p>End</p>'
+	].join('\n'),
+	images: [{ name: 'image-1.png', mime: 'image/png', bytes: new Uint8Array([0x89, 0x50]) }],
+	meta: { stats: { pages: 2, bytes: 100, cpuMs: 40, wallMs: 90 } }
+};
+const build = (
+	ai: ReturnType<typeof cassette>,
+	host: Pick<
+		AgentHostConfig,
+		'host_tools' | 'host_inline_ms' | 'on_turn_start' | 'events' | 'skills' | 'task_ended'
+	> = {}
+) =>
+	Effect.gen(function* () {
+		const hq = yield* mcpFixture;
+		const values: Record<string, string> = {
+			HQ_URL: hq.url,
+			HQ_TOKEN: 's3cret',
+			DOWN_URL: 'http://127.0.0.1:1/mcp'
+		};
+		const context = yield* Layer.build(
+			with_envoys(
+				with_accounts(TestWorkspace.layer({
+					manifest,
+					guest: yield* guest,
+					ports: Layer.merge(
+						ai.layer,
+						// the host's ingest port (Norbital Convert): every document here is the tender
+						Convert.fromAbi({
+							targets: [],
+							convert: () => Promise.reject(new Error('This host only ingests.')),
+							ingest: async () => {
+								await ingestGate;
+								return TENDER;
+							}
+						})
+					),
+					// the host clock starts at the wall clock, as a turn drained from a live test reads it
+					now: new Date().toISOString(),
+					host: { agent: { ...host, mcp: { secret: (name) => Effect.succeed(values[name]) } } }
+				}), runtime_accounts),
+				runtimeEnvoys
+			)
+		);
+		const t = Context.get(context, TestWorkspace),
+			agent = Context.get(context, Agents),
+			live = Context.get(context, Live);
+		yield* t.db.write({ text: teams_sql(TEAMS), params: [] });
+		const user = (
+			name: string,
+			options: { admin?: boolean; team?: 'rep' | 'reader' | 'narrow'; external?: boolean } = {}
+		) =>
+			Effect.gen(function* () {
+				const id = randomUUID();
+				yield* t.db.write({
+					text: 'INSERT INTO sys_user (id, email, name, admin, kind, team) VALUES ($1,$2,$3,$4,$5,$6)',
+					params: [
+						id,
+						`${name}.${id}@x.test`,
+						name,
+						options.admin ?? false,
+						options.external ? 'external' : 'staff',
+						options.team ?? null
+					]
+				});
+				return id;
+			});
+		const authority = (id: string) =>
+			Effect.gen(function* () {
+				const resolved = yield* new Authorities(manifest, 'test').member(t.db, 'bootstrap', id);
+				if (resolved === null)
+					return yield* Effect.fail(new KitInvalid({ message: `fixture member ${id} is absent` }));
+				return resolved;
+			});
+		const observe = (member: string, conversation: string) =>
+			Effect.gen(function* () {
+				const frames: Frame[] = [],
+					hello = yield* Deferred.make<string>();
+				const received = yield* Effect.acquireRelease(Queue.unbounded<Frame>(), Queue.shutdown);
+				yield* live.connect(yield* authority(member)).pipe(
+					Stream.runForEach((frame) =>
+						Effect.gen(function* () {
+							frames.push(frame);
+							yield* Queue.offer(received, frame);
+							if (frame.t === 'hello') yield* Deferred.succeed(hello, frame.conn);
+						})
+					),
+					Effect.forkScoped
+				);
+				const connection = yield* Deferred.await(hello);
+				yield* live.register(connection, 'messages', {
+					read: { kind: 'transcript', model: 'sys_message', conversation, thread: false }
+				});
+				yield* live.register(connection, 'conversations', {
+					read: { kind: 'conversations', model: 'sys_conversation', member }
+				});
+				const rows = <A>(schema: Schema.Decoder<A>, view: string) =>
+					frames.flatMap((frame) =>
+						frame.t === 'delta' && frame.view === view
+							? frame.ops.flatMap((op) =>
+									op.op === 'upsert' ? [Schema.decodeUnknownSync(schema)(op.row)] : []
+								)
+							: []
+					);
+				const settled = Effect.gen(function* () {
+					yield* live.settled;
+					const version = yield* live.v;
+					while (!frames.some((frame) => frame.t === 'v' && frame.v >= version))
+						yield* Queue.take(received);
+				});
+				return {
+					messages: () => rows(AgentRow, 'messages'),
+					conversations: () => rows(AgentConversation, 'conversations'),
+					settled
+				};
+			});
+		return { t, ai, agent, user, authority, observe, hq, context };
+	});
+// One workspace for the file, its provider script armed per test: rows of other tests stay, so reads name their own.
+const fileScope = Effect.runSync(Scope.make());
+afterAll(() => Effect.runPromise(Scope.close(fileScope, Exit.void)));
+const sharedAi = cassette();
+const shared = Effect.runSync(Effect.cached(build(sharedAi).pipe(Scope.provide(fileScope))));
+const setup = (steps: readonly Step[], catalog?: Catalog) =>
+	Effect.map(shared, (fixture) => {
+		sharedAi.arm(steps, catalog);
+		return fixture;
+	});
+// A second workspace for the tests of host tools, whose list is fixed when the workspace is built: each test scripts
+// the answers of the tools it calls; an unscripted one answers `{ ok: true }`.
+const hostAi = cassette();
+const hostAnswers = new Map<string, (input: Json) => Json>();
+const scripted = (name: string, behavior: ToolBehavior = {}): HostTool => ({
+	name,
+	description: `Fixture ${name}`,
+	behavior,
+	input: { type: 'object', additionalProperties: true },
+	read_only: true,
+	call: async (input) => hostAnswers.get(name)?.(input) ?? { ok: true }
+});
+const plans: HostTool = {
+	name: 'plans',
+	description: 'Reads a plan.',
+	input: { type: 'object' },
+	behavior: { data: true },
+	read_only: true,
+	call: async () => ({ plan: 'Current plan' })
+};
+const stamped: Json[] = [];
+const stamp: HostTool = {
+	name: 'stamp',
+	description: 'Stamps a message.',
+	input: { type: 'object' },
+	behavior: {},
+	confirm: () => true,
+	view: () => ({ icon: 'lucide:stamp', verb: 'Stamped', target: 'Add notes', doing: 'Stamping…' }),
+	call: async (input) => {
+		stamped.push(input);
+		return { ok: true, stamped: true };
+	}
+};
+const hosted = Effect.runSync(
+	Effect.cached(
+		build(hostAi, {
+			host_tools: [
+				plans,
+				stamp,
+				scripted('fixture_read', { data: true }),
+				scripted('fixture_edit'),
+				scripted('workspace_write'),
+				scripted('workspace_test', { progress_check: true }),
+				scripted('workspace_diagnose', { progress_check: true, diagnostics: true })
+			]
+		}).pipe(Scope.provide(fileScope))
+	)
+);
+const setupHost = (steps: readonly Step[], answers: Readonly<Record<string, (input: Json) => Json>> = {}) =>
+	Effect.map(hosted, (fixture) => {
+		hostAi.arm(steps);
+		hostAnswers.clear();
+		for (const [name, answer] of Object.entries(answers)) hostAnswers.set(name, answer);
+		stamped.length = 0;
+		return fixture;
+	});
+const quotes = (t: Kit, title: string) =>
+	t.db.rows(Schema.Struct({ title: Schema.String, created_by: Schema.NullOr(Schema.String) }), {
+		text: 'SELECT title, created_by FROM quotes WHERE title = $1',
+		params: [title]
+	});
+
+describe('in-app turns', () => {
+	it.live('the invite tool holds native invitations for the administrator and confirms once', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { agent, user, authority, t } = yield* setup([
+					use('invite', { members: [{ email: 'invited-by-norbius@example.test', team: 'rep' }] }),
+					say('Invitation created.')
+				]);
+				const ann = yield* user('invite-admin', { admin: true });
+				const bob = yield* user('invite-other', { admin: true });
+				const c = yield* agent.start({ owner: ann });
+				yield* agent.post({
+						conversation: c,
+						as: { member: ann },
+						text: 'Invite this member to the rep team'
+					});
+				yield* agent.drain(c);
+				const held = (yield* agent.transcript(c)).find((row) => row.state === 'confirm');
+				if (held === undefined) throw new Error('Expected invitation approval');
+				const invitations = t.db.rows(
+						Schema.Struct({ email: Schema.String, invited_by: Schema.String }),
+						{
+							text: 'SELECT email, invited_by FROM sys_invitation WHERE email = $1',
+							params: ['invited-by-norbius@example.test']
+						}
+					);
+				expect(yield* invitations).toEqual([]);
+				expect(
+						yield* agent
+							.confirm(held.id, true, { ...(yield* authority(ann)), agent: { conversation: c } })
+							.pipe(Effect.flip)
+					).toMatchObject({ _tag: 'AgentRefusal' });
+				expect(
+						yield* agent.confirm(held.id, true, yield* authority(bob)).pipe(Effect.flip)
+					).toMatchObject({ _tag: 'AgentRefusal' });
+				yield* agent.confirm(held.id, true, yield* authority(ann));
+				expect(yield* invitations).toEqual([
+						{ email: 'invited-by-norbius@example.test', invited_by: ann }
+					]);
+				expect(
+						yield* agent.confirm(held.id, true, yield* authority(ann)).pipe(Effect.flip)
+					).toMatchObject({ _tag: 'AgentRefusal' });
+				expect(yield* invitations).toHaveLength(1);
+			})
+		)
+	);
+	for (const fail of [false, true])
+		it.live(
+			`a confirmed compound act ${fail ? 'rolls back every entry on failure' : 'commits and reads back both entries'}`,
+			() =>
+				Effect.scoped(
+					Effect.gen(function* () {
+						const id = randomUUID(),
+							existing = randomUUID(),
+							title = `Atomic ${id}`;
+						const { agent, user, authority, t, ai } = yield* setup([
+							use('act', {
+								acts: {
+									'quotes.create': [{ id, title }],
+									'quotes.update': [
+										{
+											target: { id: fail ? randomUUID() : existing, revision: 1 },
+											set: { region: 'south' }
+										}
+									]
+								}
+							}),
+							say('Result checked.')
+						]);
+						yield* t.db.write({
+							text: 'INSERT INTO quotes (id, title, region) VALUES ($1, $2, $3)',
+							params: [existing, `${title} existing`, 'north']
+						});
+						const member = yield* user(`atomic-${id}`, { admin: true });
+						const conversation = yield* agent.start({ owner: member });
+						yield* agent.post({
+							conversation,
+							as: { member },
+							text: 'Apply both changes together'
+						});
+						yield* agent.drain(conversation);
+						const held = required(
+							(yield* agent.transcript(conversation)).find((row) => row.state === 'confirm')
+						);
+						expect(yield* quotes(t, title)).toEqual([]);
+						yield* agent.confirm(held.id, true, yield* authority(member));
+						const stored = yield* t.db.rows(
+							Schema.Struct({ title: Schema.String, region: Schema.String }),
+							{
+								text: 'SELECT title, region FROM quotes WHERE id = $1',
+								params: [id]
+							}
+						);
+						expect(stored).toEqual(fail ? [] : [{ title, region: 'north' }]);
+						expect(
+							yield* t.db.rows(Schema.Struct({ region: Schema.String }), {
+								text: 'SELECT region FROM quotes WHERE id = $1',
+								params: [existing]
+							})
+						).toEqual([{ region: fail ? 'north' : 'south' }]);
+						const result = toolResults(required(ai.requests[1])).at(-1);
+						if (!fail)
+							expect(result).toMatchObject({
+								kind: 'committed',
+								stored: {
+									quotes: {
+										rows: expect.arrayContaining([
+											expect.objectContaining({ id, title, region: 'north' }),
+											expect.objectContaining({
+												id: existing,
+												title: `${title} existing`,
+												region: 'south'
+											})
+										])
+									}
+								}
+							});
+						else expect(result).not.toMatchObject({ kind: 'committed' });
+					})
+				)
+		);
+	it.live(
+		'connect holds a pairing card and resumes the turn once the connection is connected',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const { agent, user, authority, t } = yield* setup([
+					use('connect', { integration: 'github', owner: 'workspace', name: 'Org GitHub' }),
+					say('GitHub is connected.')
+				]);
+					const ann = yield* user('connect-admin', { admin: true });
+					const c = yield* agent.start({ owner: ann });
+					yield* agent.post({
+						conversation: c,
+						as: { member: ann },
+						text: 'Read our private repository'
+					});
+					yield* agent.drain(c);
+					const held = (yield* agent.transcript(c)).find((row) => row.state === 'confirm');
+					if (held === undefined || held.meta?.tag !== 'confirm') throw new Error('Expected a connect card');
+					const input = Schema.decodeUnknownSync(Schema.Struct({ instance: Schema.String, integration: Schema.Literal('github') }))(
+					held.meta.call.input
+				);
+					// the host pairs it (the person's credential goes to the sealed store, never here)
+					yield* t.db.write({
+					text: `UPDATE sys_integration SET status = '{"state":"connected"}'::jsonb WHERE id = $1`,
+					params: [input.instance]
+				});
+					yield* agent.confirm(held.id, true, yield* authority(ann));
+					const rows = yield* agent.transcript(c);
+					expect(rows.find((row) => row.id === held.id)?.content).toMatchObject({
+						result: {
+							instance: input.instance,
+							integration: 'github',
+							owner: 'workspace',
+							state: 'connected'
+						}
+					});
+					expect(rows.at(-1)).toMatchObject({ role: 'assistant', text: 'GitHub is connected.' });
+					expect(JSON.stringify(rows)).not.toMatch(/"(credential|token)"/);
+				})
+			)
+	);
+	it.live(
+		'host approvals expire once at the next turn and disappear from the live transcript',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const ai = cassette();
+					ai.arm([
+						use('request_publish', {}),
+						say('Waiting for approval.'),
+						say('Previous request rejected.')
+					]);
+					const pending = new Set<string>();
+					let starts = 0;
+					const { agent, user } = yield* build(ai, {
+						on_turn_start: async () => {
+							starts++;
+							const ids = [...pending];
+							pending.clear();
+							return ids;
+						},
+						host_tools: [
+							{
+								name: 'request_publish',
+								description: 'Fixture publish request',
+		behavior: {},
+								input: { type: 'object', properties: {}, additionalProperties: false },
+								read_only: true,
+								call: async () => {
+									pending.add('request');
+									return { approval: { id: 'request' } };
+								}
+							}
+						]
+					});
+					const ann = yield* user('host-approval', { admin: true });
+					const c = yield* agent.start({ owner: ann });
+					yield* agent.post({ conversation: c, as: { member: ann }, text: 'Publish' });
+					yield* agent.drain(c);
+					const held = (yield* agent.transcript(c)).find(
+						(row) => transcriptRow(row, true, false)?.tool?.approval === 'request'
+					);
+					if (held === undefined) throw new Error('Expected a host approval');
+					yield* agent.post({ conversation: c, as: { member: ann }, text: 'Start a new turn' });
+					yield* agent.drain(c);
+					expect(starts).toBe(2);
+					expect(pending.size).toBe(0);
+					const settled = (yield* agent.transcript(c)).find((row) => row.id === held.id);
+					if (settled === undefined) throw new Error('Missing settled tool');
+					// the call's own result stays as it was answered; the expiry is recorded beside it
+					expect(settled).toMatchObject({
+						content: {
+							result: { approval: { id: 'request' } },
+							approval_result: { declined: true }
+						}
+					});
+					expect(transcriptRow(settled, true, false)?.tool?.approval).toBeUndefined();
+				})
+			)
+	);
+	it.live(
+		'a background job or sub-agent completion does not auto-reject a pending Studio approval; host notice wakes it',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const ai = cassette();
+					ai.arm([
+						use('workspace_slow', {}),
+						use('request_publish', {}),
+						say('Sub-agent and job noted.'),
+						say('Merge finished and job reported.')
+					]);
+					const pending = new Set<string>();
+					let starts = 0;
+					const { agent, user, t } = yield* build(ai, {
+						host_inline_ms: 200,
+						on_turn_start: async () => {
+							starts++;
+							const ids = [...pending];
+							pending.clear();
+							return ids;
+						},
+						host_tools: [
+							{
+								name: 'workspace_slow',
+								description: 'Slow background job',
+								behavior: {},
+								input: { type: 'object', properties: {}, additionalProperties: false },
+								read_only: true,
+								call: (_input, _ctx, signal) =>
+									new Promise((resolve) => {
+										if (signal.aborted) {
+											resolve({ aborted: true });
+											return;
+										}
+										signal.addEventListener(
+											'abort',
+											() => {
+												resolve({ aborted: true });
+											},
+											{ once: true }
+										);
+									})
+							},
+							{
+								name: 'request_publish',
+								description: 'Fixture Studio approval request',
+								behavior: {},
+								input: { type: 'object', properties: {}, additionalProperties: false },
+								read_only: true,
+								call: async () => {
+									pending.add('merge-ask');
+									return { approval: { id: 'merge-ask' } };
+								}
+							}
+						]
+					});
+					const ann = yield* user('studio-approval-hold', { admin: true });
+					const c = yield* agent.start({ owner: ann });
+					yield* agent.post({ conversation: c, as: { member: ann }, text: 'Run and publish' });
+					yield* agent.drain(c);
+					// When the turn paused on request_publish, workspace_slow's interruption queued a late system job note
+					// and kicked drain(c). That wake must hold without calling on_turn_start or rejecting merge-ask.
+					yield* Effect.sleep('40 millis');
+					expect(starts).toBe(1);
+					expect(pending.has('merge-ask')).toBe(true);
+					// A queued sub-agent report must also hold without rejecting the pending Studio approval.
+					yield* t.db.write({
+						text: `INSERT INTO sys_message (id, conversation, seq, role, content, text, preview, state, mode, "as", author, meta)
+							VALUES (uuidv7()::text, $1, (SELECT coalesce(max(seq), 0) + 1 FROM sys_message WHERE conversation = $1), 'user', '{"text":"sub-agent done"}'::jsonb, 'sub-agent done', 'sub-agent done', 'queued', 'agent', $2::jsonb, 'sub-agent', '{"tag":"report","conversation":"child-1"}'::jsonb)`,
+						params: [c, JSON.stringify({ member: ann })]
+					});
+					const heldDrain = yield* agent.drain(c);
+					expect(heldDrain.ran).toBe(false);
+					expect(starts).toBe(1);
+					expect(pending.has('merge-ask')).toBe(true);
+					const held = (yield* agent.transcript(c)).find(
+						(row) => transcriptRow(row, true, false)?.tool?.approval === 'merge-ask'
+					);
+					expect(held).toBeDefined();
+					// Once the host records the person's decision via notify, the conversation wakes cleanly.
+					pending.delete('merge-ask');
+					yield* agent.notify({
+						conversation: c,
+						id: 'approval-merge-ask',
+						text: 'The merge was approved and is live.'
+					});
+					while ((yield* agent.conversation(c)).status !== 'idle' || !(yield* agent.transcript(c)).some((r) => r.role === 'assistant' && r.text === 'Merge finished and job reported.'))
+						yield* Effect.sleep('10 millis');
+					expect((yield* agent.transcript(c)).at(-1)).toMatchObject({
+						role: 'assistant',
+						text: 'Merge finished and job reported.'
+					});
+				})
+			)
+	);
+	it.live(
+		'alternating an unrelated successful read with a failing tool call still trips the repeat-failure guard',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					let editCalls = 0;
+					const { agent, user } = yield* setupHost(
+						[
+							use('fixture_edit', { path: 'a.ts' }),
+							use('fixture_read', { path: 'a.ts' }),
+							use('fixture_edit', { path: 'a.ts' }),
+							use('fixture_read', { path: 'a.ts' }),
+							use('fixture_edit', { path: 'a.ts' }),
+							use('fixture_read', { path: 'a.ts' }),
+							use('fixture_edit', { path: 'a.ts' }),
+							say('Stopped retrying the same edit.')
+						],
+						{
+							fixture_edit: () => {
+								editCalls++;
+								return { error: 'old_string not found' };
+							}
+						}
+					);
+					const ann = yield* user('repeat-failure-guard', { admin: true });
+					const c = yield* agent.start({ owner: ann });
+					yield* agent.post({ conversation: c, as: { member: ann }, text: 'Edit a.ts' });
+					yield* agent.drain(c);
+					expect(editCalls).toBe(3);
+					const skipped = (yield* agent.transcript(c)).find(
+						(row) =>
+							row.role === 'tool' &&
+							row.content.name === 'fixture_edit' &&
+							JSON.stringify(row.content.result).includes('already failed several times')
+					);
+					expect(skipped).toBeDefined();
+				})
+			)
+	);
+	it.live(
+		'a passing workspace_diagnose does not reset workspace_test red-check loop guard',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					let testRuns = 0;
+					const { agent, user } = yield* setupHost(
+						Array.from({ length: 7 }, () => [
+							use('workspace_test', {}),
+							use('workspace_diagnose', {})
+						]).flat(),
+						{
+							workspace_test: () => ({ failing: 2, tests: { failed: 2 }, round: ++testRuns }),
+							workspace_diagnose: () => ({ failing: 0, ok: true })
+						}
+					);
+					const ann = yield* user('scoped-red-checks', { admin: true });
+					const c = yield* agent.start({ owner: ann });
+					yield* agent.post({ conversation: c, as: { member: ann }, text: 'Fix failing tests' });
+					yield* agent.drain(c);
+					expect(testRuns).toBe(6);
+					expect((yield* agent.transcript(c)).at(-1)?.text).toContain('the checks kept failing');
+				})
+			)
+	);
+	it.live('a background tool answers at once and its result arrives as a system message', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const ai = cassette();
+				ai.arm([use('workspace_test', {}), say('Tests are running.'), say('They failed: fixing.')]);
+				const finish = yield* Deferred.make<void>();
+				const { agent, user } = yield* build(ai, {
+					// the call goes to the background after this wait, not the 30 s default
+					host_inline_ms: 10,
+					host_tools: [
+						{
+							name: 'workspace_test',
+							description: 'Fixture tests',
+		behavior: {},
+							input: { type: 'object', properties: {}, additionalProperties: false },
+							read_only: true,
+							call: async () => {
+								await Effect.runPromise(Deferred.await(finish));
+								return { tests: { failed: 1 }, error: '1 failing: adds up' };
+							}
+						}
+					]
+				});
+				const ann = yield* user('background', { admin: true });
+				const c = yield* agent.start({ owner: ann });
+				yield* agent.post({ conversation: c, as: { member: ann }, text: 'Run them' });
+				const turn = yield* Effect.forkChild(agent.drain(c));
+				while (!(yield* agent.transcript(c)).some((r) => r.role === 'tool' && r.state === null))
+					yield* Effect.sleep('5 millis');
+				const step = (yield* agent.transcript(c)).find((r) => r.role === 'tool');
+				expect(JSON.stringify(step?.content)).toContain('Still running');
+				yield* Deferred.succeed(finish, undefined);
+				yield* Fiber.join(turn);
+				const alert = (yield* agent.transcript(c)).find((r) =>
+					r.text?.includes('finished] workspace_test')
+				);
+				expect(alert).toMatchObject({ role: 'system' });
+				// the result itself, not a pointer to it; and red tests are the agent's to fix
+				expect(alert?.text).toContain('1 failing: adds up');
+				expect(alert?.text).not.toContain('tell the person');
+			})
+		)
+	);
+	it.live('a refused read names everything wrong with it at once', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { agent, user, ai } = yield* setup([
+					use('read', { request: { quotes: { fields: ['title', 'nope', 'nada'] } } }),
+					use('read', {
+						request: {
+							quotes: { search: 'a', aggregate: { count: true } },
+							sys_user: { fields: ['nope'] }
+						}
+					}),
+					say('Done.')
+				]);
+				const ann = yield* user('refused', { admin: true });
+				const c = yield* agent.start({ owner: ann });
+				yield* agent.post({ conversation: c, as: { member: ann }, text: 'Read them' });
+				yield* agent.drain(c);
+				const [fields, roots] = [
+					toolResults(required(ai.requests[1]))[0],
+					toolResults(required(ai.requests[2]))[1]
+				];
+				expect(JSON.stringify(fields)).toContain("no readable fields 'nope', 'nada'");
+				expect(JSON.stringify(roots)).toContain('search cannot be combined with aggregate');
+				expect(JSON.stringify(roots)).toContain("no readable field 'nope'");
+			})
+		)
+	);
+	it.live('each step has a CPU budget of its own, so a long turn is not one long run', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { agent, user } = yield* setupHost([
+					use('fixture_read', { path: 'a' }),
+					use('fixture_read', { path: 'b' }),
+					say('Done.')
+				]);
+				const ann = yield* user('steps', { admin: true });
+				const c = yield* agent.start({ owner: ann });
+				yield* agent.post({ conversation: c, as: { member: ann }, text: 'Read two files' });
+				let units = 0;
+				yield* agent
+					.drain(c)
+					.pipe(Effect.provideService(RunUnits, { next: () => Effect.sync(() => void units++) }));
+				expect(units).toBeGreaterThanOrEqual(3);
+			})
+		)
+	);
+	it.live('edit and test rounds that stay red are stopped, with no coaching note first', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				let validations = 0;
+				const { agent, user } = yield* setupHost(
+					Array.from({ length: 8 }, (_, n) => [
+						use('workspace_write', { path: 'tests/a.test.ts', content: `round ${n}` }),
+						use('workspace_diagnose', { only: 'tests' })
+					]).flat(),
+					{
+						workspace_write: () => ({ saved: ['tests/a.test.ts'] }),
+						workspace_diagnose: () => ({ error: 'A test failed.', rounds: ++validations })
+					}
+				);
+				const ann = yield* user('red-rounds', { admin: true });
+				const c = yield* agent.start({ owner: ann });
+				yield* agent.post({ conversation: c, as: { member: ann }, text: 'Add the test' });
+				yield* agent.drain(c);
+				const rows = yield* agent.transcript(c);
+				expect(validations).toBe(5);
+				// no coaching note between the rounds: only the conversation's catalogue
+				expect(rows.filter((r) => r.role === 'system' && !(r.meta?.tag === 'note' && r.meta.catalogue !== undefined))).toEqual([]);
+				expect(rows.at(-1)?.text).toContain('the checks kept failing');
+			})
+		)
+	);
+	it.live('asks the person and ends the turn instead of guessing', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { agent, user } = yield* setup([
+					use('ask', {
+						question: 'Which pages should this workspace have?',
+						options: ['Dashboard + Reports', 'Something else']
+					})
+				]);
+				const ann = yield* user('asks', { admin: true });
+				const c = yield* agent.start({ owner: ann });
+				yield* agent.post({ conversation: c, as: { member: ann }, text: 'Build the portfolio' });
+				yield* agent.drain(c);
+				const rows = yield* agent.transcript(c);
+				const last = rows.filter((row) => row.role === 'assistant').at(-1);
+				expect(last?.meta).toMatchObject({ tag: 'reply', asked: true });
+				expect(last?.meta).toMatchObject({
+					question: {
+						question: 'Which pages should this workspace have?',
+						options: ['Dashboard + Reports', 'Something else']
+					}
+				});
+				// channels receive the question in plain words; the shell keeps its choices as controls
+				expect(last?.text).toBe('Which pages should this workspace have?\n\n1. Dashboard + Reports\n\n2. Something else');
+				expect(
+					rows.some(
+						(row) => row.role === 'tool' && JSON.stringify(row.content).includes('"name":"ask"')
+					)
+				).toBe(true);
+			})
+		)
+	);
+	it.live('red checks whose failures keep falling are never stopped', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				let validations = 0;
+				const { agent, user } = yield* setupHost(
+					Array.from({ length: 8 }, (_, n) => [
+						use('workspace_write', { path: 'src/a.ts', content: `round ${n}` }),
+						use('workspace_diagnose', {})
+					]).flat(),
+					{
+						workspace_write: () => ({ saved: ['src/a.ts'] }),
+						// 65, 60, 55 … still red each round, each a new low
+						workspace_diagnose: () => ({
+							failing: 65 - 5 * validations++,
+							types: { total: 65 - 5 * (validations - 1), diagnostics: [] }
+						})
+					}
+				);
+				const ann = yield* user('falling-rounds', { admin: true });
+				const c = yield* agent.start({ owner: ann });
+				yield* agent.post({ conversation: c, as: { member: ann }, text: 'Fix the types' });
+				yield* agent.drain(c);
+				const rows = yield* agent.transcript(c);
+				expect(validations).toBe(8);
+				expect(rows.some((r) => r.text?.includes('the checks kept failing'))).toBe(false);
+			})
+		)
+	);
+	it.live(
+		'an in-app conversation hears each workspace event once at its next step, and the inbox once per member',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const ai = cassette();
+					ai.arm([say('Noted.'), say('Still here.'), say('Noted again.')]);
+					const published: WorkspaceNote[] = [];
+					const { agent, user, t, context } = yield* build(ai, {
+						events: async (since) => published.filter((e) => Date.parse(e.at) > Date.parse(since))
+					});
+					const ann = yield* user('events', { admin: true });
+					const c = yield* agent.start({ owner: ann });
+					yield* agent.post({ conversation: c, as: { member: ann }, text: 'Hello' });
+					const merged = {
+						id: 'merged-1',
+						at: new Date(Date.now() + 1_000).toISOString(),
+						title: 'Ann merged change !3 "Ping"'
+					};
+					published.push(merged);
+					yield* agent.drain(c);
+					yield* agent.post({ conversation: c, as: { member: ann }, text: 'Again' });
+					yield* agent.drain(c);
+					const heard = (yield* agent.transcript(c)).filter((row) => row.meta?.tag === 'event');
+					expect(heard.map((row) => row.text)).toEqual([
+						`Workspace event (${merged.at}): ${merged.title}`
+					]);
+					// the first step's request carries it; the next turn's step hears nothing new
+					expect(JSON.stringify(ai.requests[0])).toContain('Workspace event (');
+					const later = {
+						id: 'maintenance-1',
+						at: new Date(Date.now() + 2_000).toISOString(),
+						title: 'Maintenance at 2026-11-05 03:00 UTC',
+						body: 'The workspace may pause briefly.'
+					};
+					published.push(later);
+					yield* agent.post({ conversation: c, as: { member: ann }, text: 'Once more' });
+					yield* agent.drain(c);
+					expect(
+						(yield* agent.transcript(c))
+							.filter((row) => row.meta?.tag === 'event')
+							.map((row) => row.meta?.tag === 'event' && row.meta.at)
+					).toEqual([merged.at, later.at]);
+					const ben = yield* user('events-reader');
+					yield* announce(published).pipe(Effect.provide(context));
+					yield* announce(published).pipe(Effect.provide(context));
+					const notices = yield* t.db.rows(
+						Schema.Struct({ member: Schema.String, title: Schema.String }),
+						{
+							text: `SELECT member, title FROM sys_notification WHERE once LIKE 'event:%' AND member IN ($1, $2) ORDER BY at, member`,
+							params: [ann, ben]
+						}
+					);
+					expect(notices).toHaveLength(4);
+					expect(new Set(notices.map((n) => n.member))).toEqual(new Set([ann, ben]));
+				})
+			)
+	);
+	it.live('a write of no rows answers the agent, never a confirmation card', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { agent, user } = yield* setup([
+					use('invite', { members: [] }),
+					say('Nothing to do.')
+				]);
+				const ann = yield* user('empty-act', { admin: true });
+				const c = yield* agent.start({ owner: ann });
+				yield* agent.post({ conversation: c, as: { member: ann }, text: 'Invite nobody' });
+				yield* agent.drain(c);
+				const rows = yield* agent.transcript(c);
+				expect(rows.some((row) => row.state === 'confirm')).toBe(false);
+				expect(rows.at(-1)).toMatchObject({ role: 'assistant', text: 'Nothing to do.' });
+			})
+		)
+	);
+	it.live('a new turn rejects an unanswered tool confirmation and refuses a late approval', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { agent, user, authority, t } = yield* setup([
+					use('run', { automation: 'quotes_mark', input: { title: 'Never created' } }),
+					say('Understood, cancelled.')
+				]);
+				const ann = yield* user('new-turn', { team: 'rep' });
+				const c = yield* agent.start({ owner: ann });
+				yield* agent.post({ conversation: c, as: { member: ann }, text: 'Mark this quote' });
+				yield* agent.drain(c);
+				const held = (yield* agent.transcript(c)).find((row) => row.state === 'confirm');
+				if (held === undefined) throw new Error('Expected a confirmation');
+				yield* agent.post({ conversation: c, as: { member: ann }, text: 'Start over' });
+				yield* agent.drain(c);
+				expect((yield* agent.transcript(c)).find((row) => row.id === held.id)).toMatchObject({
+					state: null,
+					content: { result: { declined: true, reason: 'A new turn started before approval.' } }
+				});
+				expect(
+						yield* agent.confirm(held.id, true, yield* authority(ann)).pipe(Effect.flip)
+					).toMatchObject({ _tag: 'AgentRefusal' });
+				expect(yield* quotes(t, 'Never created')).toEqual([]);
+			})
+		)
+	);
+	it.live('cards of one step wait for every answer before the turn resumes', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const invite = (email: string) => ({
+					id: randomUUID(),
+					name: 'invite',
+					input: { members: [{ email, team: 'rep' }] }
+				});
+				const both: Step = () =>
+					answer({
+						content: '',
+						tool_calls: [invite('first-card@example.test'), invite('second-card@example.test')],
+						finish: 'tool',
+						usage: { input: 10, output: 5 }
+					});
+				const { agent, user, authority, t } = yield* setup([both, say('Both invited.')]);
+				const ann = yield* user('two-cards', { admin: true });
+				const c = yield* agent.start({ owner: ann });
+				yield* agent.post({ conversation: c, as: { member: ann }, text: 'Invite both' });
+				yield* agent.drain(c);
+				const [first, second] = (yield* agent.transcript(c)).filter((row) => row.state === 'confirm');
+				if (first === undefined || second === undefined) throw new Error('Expected two confirmations');
+				yield* agent.confirm(first.id, true, yield* authority(ann));
+				// a wake that is not the person's own message leaves the waiting card alone
+				yield* agent.drain(c);
+				expect((yield* agent.transcript(c)).find((row) => row.id === second.id)?.state).toBe('confirm');
+				yield* agent.confirm(second.id, true, yield* authority(ann));
+				const invited = yield* t.db.rows(Schema.Struct({ email: Schema.String }), {
+					text: `SELECT email FROM sys_invitation WHERE email LIKE '%-card@example.test' ORDER BY email`,
+					params: []
+				});
+				expect(invited.map((row) => row.email)).toEqual(['first-card@example.test', 'second-card@example.test']);
+				expect((yield* agent.transcript(c)).at(-1)).toMatchObject({ role: 'assistant', text: 'Both invited.' });
+			})
+		)
+	);
+	it.live('acts as the member, records tool rows, and ends on a reply carrying its receipts', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const fixture = yield* setup([
+					use('act', { acts: { 'quotes.create': [{ title: 'Desk' }] } }),
+					say('Created the Desk quote.')
+				]);
+				return yield* Effect.gen(function* () {
+						const { t, ai, agent, user, observe } = fixture;
+						const ann = yield* user('ann', { team: 'rep' });
+						const c = yield* agent.start({ owner: ann });
+						const published = yield* observe(ann, c);
+						yield* agent.post({
+							conversation: c,
+							as: { member: ann },
+							text: 'Make a quote for a desk',
+							author: 'Ann'
+						});
+						const { reply } = yield* agent.drain(c);
+						expect(yield* quotes(t, 'Desk')).toEqual([{ title: 'Desk', created_by: ann }]);
+						expect(reply?.text).toBe('Created the Desk quote.');
+						expect(reply?.meta).toMatchObject({
+							tag: 'reply',
+							receipts: [{ outcome: 'committed', callable: 'quotes.create' }]
+						});
+						expect(required(ai.requests[0]).messages[0]).toEqual({
+							role: 'user',
+							content: '[Ann] Make a quote for a desk'
+						});
+						expect(required(ai.requests[0]).system).toContain('Staff brief.');
+						expect(required(ai.requests[0]).system).not.toContain('Customer brief.');
+						expect(toolResults(required(ai.requests[1]))[0]).toMatchObject({ kind: 'committed' });
+						// the conversation's status reaches the live lane as the turn runs and settles
+						yield* published.settled;
+						expect(
+							published
+								.conversations()
+								.map((row) => row.status)
+								.slice(-2)
+						).toEqual(['running', 'idle']);
+						// the tool call was a `running` row, then the same row finished (each write published as written)
+						const tool = published.messages().filter((row) => row.role === 'tool');
+						expect(tool.map((row) => row.state)).toEqual(['running', null]);
+						expect(new Set(tool.map((x) => x.id)).size).toBe(1);
+						expect(required(tool.at(-1)).tool).toMatchObject({
+							name: 'act',
+							args: expect.stringContaining('quotes.create'),
+							ms: expect.any(Number)
+						});
+						expect((yield* agent.conversation(c)).status).toBe('idle');
+					}).pipe(Effect.provide(fixture.context));
+			})
+		)
+	);
+
+	it.live(
+		'task runs a sub-agent in the background; its report wakes the idle parent, which reads what it wrote',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const gate = yield* Deferred.make<void>();
+					const texts = (request: AiRequest) =>
+						request.messages.flatMap((message) =>
+							typeof message.content === 'string' ? [message.content] : []
+						);
+					// one script for both: the sub-agent has no `task`, and waits on the gate until the parent's turn ended
+					const route: Step = (request) => {
+						const seen = JSON.stringify(request.messages);
+						if (!toolNames(request).includes('task'))
+							return seen.includes('Task lamp')
+								? request.messages.some((message) => message.role === 'tool')
+									? say('Checked the Task lamp quotes.')(request)
+									: Stream.unwrap(
+											Deferred.await(gate).pipe(
+												Effect.as(
+													use('read', { request: { quotes: { fields: ['title'], limit: 5 } } })(
+														request
+													)
+												)
+											)
+										)
+								: say('Unexpected.')(request);
+						const report = texts(request)
+							.map((text) => /<task id="([^"]+)" state="completed">/.exec(text))
+							.find((m) => m !== null);
+						if (report === undefined)
+						return seen.includes('Background task started')
+							? say('Launched.')(request)
+							: use('task', {
+									description: 'Check lamp quotes',
+									prompt: 'Read quotes for Task lamp.',
+									subagent_type: 'general'
+								})(request);
+						return seen.includes('"writes"')
+						? say('The lamp quote check finished.')(request)
+						: use('task', { action: 'read', task_id: required(report[1]) })(request);
+					};
+					const fixture = yield* setup(Array.from({ length: 8 }, () => route));
+					const { ai, agent, user } = fixture;
+					const { c, task } = yield* Effect.gen(function* () {
+						const ann = yield* user('ann', { team: 'rep' });
+						const c = yield* agent.start({ owner: ann });
+						yield* agent.post({
+							conversation: c,
+							as: { member: ann },
+							text: 'Have a sub-agent check lamp quotes'
+						});
+						// the parent's turn ends while its task still works
+						expect((yield* agent.drain(c)).reply?.text).toBe('Launched.');
+						const started = (yield* agent.transcript(c)).find((r) => r.role === 'tool');
+						const result = started?.content.result;
+						const task =
+							typeof result === 'string'
+								? /^<task id="([^"]+)" state="running">/.exec(result)?.[1]
+								: undefined;
+						expect(task).toBeDefined();
+						expect((yield* agent.conversation(required(task))).status).toBe('running');
+						return { c, task: required(task) };
+					}).pipe(Effect.provide(fixture.context));
+					yield* Deferred.succeed(gate, undefined);
+					// its report wakes the idle parent, which reads the task and answers
+					while (!(yield* agent.transcript(c)).some((r) => r.text === 'The lamp quote check finished.')) yield* Effect.sleep('10 millis');
+					yield* Effect.gen(function* () {
+						// subagent never receives approval-gated tools like `act`
+						const childReq = ai.requests.find((r) => texts(r).join('\n').includes('Task lamp'));
+						expect(toolNames(required(childReq))).not.toContain('act');
+						expect((yield* agent.transcript(c)).find((r) => r.meta?.tag === 'report')).toMatchObject({
+						role: 'user',
+						text: `<task id="${task}" state="completed">\n<summary>Background task completed: Check lamp quotes</summary>\n<task_result>\nChecked the Task lamp quotes.\n</task_result>\n</task>`
+					});
+						expect(toolResults(required(ai.requests.at(-1))).at(-1)).toMatchObject({
+						status: 'idle',
+						records: [],
+						writes: [],
+						source: []
+					});
+					}).pipe(Effect.provide(fixture.context));
+				})
+			)
+	);
+
+	it.live(
+		"lists only the MCP servers the actor's capabilities name, every skill to everyone, and calls the MCP tool once the person approves it",
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const fixture = yield* setup([
+						use('hq__echo', { text: 'hi' }),
+						say('HQ said hi.'),
+						say('Nothing to add.')
+					]);
+					return yield* Effect.gen(function* () {
+						const { ai, agent, user, authority, hq } = fixture;
+						const ann = yield* user('ann', { team: 'rep' });
+						const bob = yield* user('bob', { team: 'reader' });
+						const c = yield* agent.start({ owner: ann });
+						yield* agent.post({ conversation: c, as: { member: ann }, text: 'ask hq' });
+						yield* agent.drain(c);
+						expect(toolNames(ai.requests[0])).toEqual(
+							expect.arrayContaining([
+								'read',
+								'act',
+								'skill',
+								'run_tool',
+								'task',
+								'hq__echo'
+							])
+						);
+						expect(toolNames(ai.requests[0])).not.toContain('task_read');
+						expect(toolNames(ai.requests[0])).not.toContain('task_stop');
+						const listed = toolNames;
+						// an unreachable server is unavailable, never a failed turn
+						expect(listed(ai.requests[0]).some((name) => name.startsWith('down__'))).toBe(false);
+						// an MCP call holds for the person's card; nothing reaches the server before they approve
+						const held = (yield* agent.transcript(c)).find((row) => row.state === 'confirm');
+						if (held === undefined) throw new Error('Expected an MCP confirmation card');
+						expect(hq.calls).not.toContainEqual({ name: 'echo', arguments: { text: 'hi' } });
+						yield* agent.confirm(held.id, true, yield* authority(ann));
+						// approval executes the stored MCP call directly without a second model echo round-trip
+						expect(toolResults(required(ai.requests[1])).at(-1)).toMatchObject({
+							content: [{ type: 'text', text: 'echo: hi' }]
+						});
+						const echo = JSON.stringify({ name: 'echo', arguments: { text: 'hi' } });
+						expect(hq.calls.filter((call) => JSON.stringify(call) === echo)).toHaveLength(1);
+						const d = yield* agent.start({ owner: bob });
+						yield* agent.post({ conversation: d, as: { member: bob }, text: 'anything?' });
+						yield* agent.drain(d);
+						const names = toolNames(ai.requests[2]);
+						// a skill is procedure, not authority: every actor may load every workspace skill
+						expect(names).toContain('skill');
+						expect(catalogueNotes(ai.requests[2]).join('\n')).toContain('- pricing — ');
+						expect(ai.requests[2]?.system).not.toContain('pricing');
+						expect(listed(ai.requests[2]).some((name) => name.startsWith('hq__'))).toBe(false);
+						expect(listed(ai.requests[0])).toContain('hq__echo');
+						expect({ mcp: mcpServers(manifest, yield* authority(ann)) }).toMatchObject({
+							mcp: [{ name: 'hq' }]
+						});
+					}).pipe(Effect.provide(fixture.context));
+				})
+			)
+	);
+
+	it.live(
+		"compacts past 90% of the catalogue's default model's window; the next call starts from the checkpoint",
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const fixture = yield* setup(
+						[
+							use('history', { query: 'x' }, 'd1', 95),
+							say('| Section | Summary |\n|---|---|\n| Goal | g |'),
+							say('Done.')
+						],
+						{
+							models: [{ id: 'vendor/small', label: 'Small', context: 100 }],
+							default: 'vendor/small'
+						}
+					);
+					return yield* Effect.gen(function* () {
+						const { ai, agent, user } = fixture;
+						const root = yield* user('root', { admin: true });
+						const c = yield* agent.start({ owner: root });
+						yield* agent.post({ conversation: c, as: { member: root }, text: 'go' });
+						yield* agent.drain(c);
+						// the checkpoint is asked on the step's own prefix: its system and tools, the instruction last
+						expect(required(ai.requests[1]).system).toBe(required(ai.requests[0]).system);
+						expect(required(ai.requests[1]).tools).toEqual(required(ai.requests[0]).tools);
+						expect(required(ai.requests[1]).messages.at(-1)).toEqual({
+							role: 'user',
+							content: COMPACT_FORMAT
+						});
+						const after = required(ai.requests[2]).messages.map((x) => JSON.stringify(x.content));
+						expect(after.some((x) => x.includes('context checkpoint'))).toBe(true);
+						expect(after.some((x) => x.includes('d1'))).toBe(false);
+						expect(after.some((x) => x.includes('go'))).toBe(true);
+					}).pipe(Effect.provide(fixture.context));
+				})
+			)
+	);
+
+	it.live(
+		"every step opens with the step before it, whole: the provider's cached prefix holds",
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const fixture = yield* setup([
+						use('history', { query: 'x' }, 'd1', 10),
+						use('history', { query: 'y' }, 'd2', 20),
+						use('history', { query: 'z' }, 'd3', 30),
+						say('Done.')
+					]);
+					return yield* Effect.gen(function* () {
+						const { ai, agent, user } = fixture;
+						const root = yield* user('root', { admin: true });
+						const c = yield* agent.start({ owner: root });
+						yield* agent.post({ conversation: c, as: { member: root }, text: 'go' });
+						yield* agent.drain(c);
+						expect(ai.requests).toHaveLength(4);
+						// the state note closes each step's context; all before it never changes once sent
+						const sent = ai.requests.map((request) =>
+							request.messages
+								.filter((m) => !(typeof m.content === 'string' && m.content.startsWith(STATE_NOTE)))
+								.map((m) => JSON.stringify(m))
+						);
+						let before: readonly string[] | undefined;
+						for (const later of sent) {
+							if (before !== undefined) {
+								expect(later.length).toBeGreaterThan(before.length);
+								expect(later.slice(0, before.length)).toEqual(before);
+							}
+							before = later;
+						}
+					}).pipe(Effect.provide(fixture.context));
+				})
+			)
+	);
+
+	it.live('a large model window is used as the model provides it, without a smaller host cap', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const fixture = yield* setup(
+					[
+						use('history', { query: 'x' }, 'd1', 200_000),
+						say('| Section | Summary |\n|---|---|\n| Goal | g |'),
+						say('Done.')
+					],
+					{
+						models: [{ id: 'vendor/large', label: 'Large', context: 1_000_000 }],
+						default: 'vendor/large'
+					}
+				);
+				return yield* Effect.gen(function* () {
+					const { ai, agent, user } = fixture;
+					const root = yield* user('root', { admin: true });
+					const c = yield* agent.start({ owner: root });
+					yield* agent.post({ conversation: c, as: { member: root }, text: 'go' });
+					yield* agent.drain(c);
+					// 200k is 20% of a 1M window: no checkpoint is forced
+					expect(required(ai.requests[1]).messages.at(-1)).not.toEqual({
+						role: 'user',
+						content: COMPACT_FORMAT
+					});
+					const after = required(ai.requests[1]).messages.map((x) => JSON.stringify(x.content));
+					expect(after.some((x) => x.includes('context checkpoint'))).toBe(false);
+				}).pipe(Effect.provide(fixture.context));
+			})
+		)
+	);
+
+	it.live(
+		'an external member without an external brief has no agent; a staff brief never reaches them',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const fixture = yield* setup([say('hi')]);
+					return yield* Effect.gen(function* () {
+						const { ai, agent, user } = fixture;
+						const cus = yield* user('cus', { external: true, team: 'reader' });
+						const c = yield* agent.start({ owner: cus });
+						yield* agent.post({ conversation: c, as: { member: cus }, text: 'hello' });
+						yield* agent.drain(c);
+						expect(required(ai.requests[0]).system).toContain('Customer brief.');
+						expect(required(ai.requests[0]).system).not.toContain('Staff brief.');
+						expect(toolNames(ai.requests[0])).not.toContain('workspace_read');
+					}).pipe(Effect.provide(fixture.context));
+				})
+			)
+	);
+});
+
+/** An envoy sender's `as`: the envoy, the instance it arrived on, the linked member if any, and whether it is a DM. */
+const envoyAs = (name: string, sender: string, member: string | null, dm: boolean) => ({
+	envoy: { name, instance: name === fieldEnvoy ? 'field' : 'desk', sender, member, dm }
+});
+
+describe('envoy conversations', () => {
+	it.live('read_messages separates created time from confirmed send evidence before pairing', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const fixture = yield* setup([
+					use('read_messages', {}, 'delivery-evidence'),
+					say('I checked the delivery evidence.')
+				]);
+				return yield* Effect.gen(function* () {
+					const { t, agent } = fixture;
+					expect(
+						yield* t.db.value(Schema.Null, {
+							text: 'SELECT status FROM sys_integration WHERE id = $1',
+							params: ['desk']
+						})
+					).toBeNull();
+					const sentBefore = t.fakes.links.sent.length;
+					const c = yield* agent.start({ envoy: salesDeskEnvoy, integration: 'desk' });
+					const now = Date.parse(t.clock.now());
+					const created = new Date(now - 300_000).toISOString();
+					const accepted = new Date(now - 240_000).toISOString();
+					const samples = [
+						{ text: 'legacy queued', status: 'queued', direction: 'outbound', confirmed: false },
+						{ text: 'legacy failed', status: 'failed', direction: 'outbound', confirmed: false },
+						{
+							text: 'uncertain submission',
+							status: 'uncertain',
+							direction: 'outbound',
+							confirmed: false
+						},
+						{ text: 'accepted submission', status: 'sent', direction: 'outbound', confirmed: true },
+						{
+							text: 'delivered submission',
+							status: 'delivered',
+							direction: 'outbound',
+							confirmed: true
+						},
+						{
+							text: 'replied submission',
+							status: 'replied',
+							direction: 'outbound',
+							confirmed: true
+						},
+						{
+							text: 'incoming without authored time',
+							status: null,
+							direction: 'inbound',
+							confirmed: false
+						}
+					] as const;
+					for (const sample of samples)
+						yield* t.db.write({
+							text: `INSERT INTO sys_message (id, conversation, integration, content, text, direction, status, created_at, sent_at, provider_id)
+								VALUES ($1, $2, 'desk', $3::jsonb, $4, $5, $6, $7::timestamptz, $8::timestamptz, $9)`,
+							params: [
+								randomUUID(),
+								c,
+								{ text: sample.text },
+								sample.text,
+								sample.direction,
+								sample.status,
+								created,
+								sample.direction === 'outbound' ? accepted : null,
+								sample.status === 'queued' ? 'registered-before-submission' : null
+							]
+						});
+					yield* agent.post({
+						conversation: c,
+						as: envoyAs(salesDeskEnvoy, 'reader', null, true),
+						text: 'Inspect delivery evidence.'
+					});
+					yield* agent.drain(c);
+					const tool = (yield* agent.transcript(c)).find((row) =>
+						row.role === 'tool' && row.content.id === 'delivery-evidence'
+					);
+					if (tool?.role !== 'tool') throw new KitInvalid({ message: 'Missing delivery evidence tool result' });
+					const result = yield* Schema.decodeUnknownEffect(Schema.Struct({
+						messages: Schema.Array(Schema.Struct({
+							text: Schema.NullOr(Schema.String),
+							status: Schema.NullOr(Schema.String),
+							created: Schema.NullOr(Schema.String),
+							sent: Schema.NullOr(Schema.String)
+						}))
+					}))(tool.content.result);
+					for (const sample of samples) {
+						const projected = result.messages.find((row) => row.text === sample.text);
+						if (projected === undefined || projected.created === null)
+							throw new KitInvalid({ message: `Missing created evidence for ${sample.text}` });
+						expect(projected.status).toBe(sample.status);
+						expect(Date.parse(projected.created)).toBe(Date.parse(created));
+						if (sample.confirmed) {
+							if (projected.sent === null) throw new KitInvalid({ message: `Missing acceptance evidence for ${sample.text}` });
+							expect(Date.parse(projected.sent)).toBe(Date.parse(accepted));
+						} else expect(projected.sent).toBeNull();
+					}
+					expect(
+						yield* t.db.rows(Schema.Struct({ text: Schema.String, stamped: Schema.Boolean }), {
+							text: `SELECT text, sent_at IS NOT NULL AS stamped FROM sys_message WHERE conversation = $1 AND text = 'legacy queued'`,
+							params: [c]
+						})
+					).toEqual([{ text: 'legacy queued', stamped: true }]);
+					expect(t.fakes.links.sent).toHaveLength(sentBefore);
+				}).pipe(Effect.provide(fixture.context));
+			})
+		)
+	);
+
+	it.live(
+		'a failed turn sends a public sender the fixed reply, never the internal error, and writes an error event',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const fixture = yield* setup([
+						() =>
+							Stream.fail(
+								Port.failure('ai')({
+									kind: 'upstream',
+									message: 'provider key sk-123 rejected',
+									status: 401
+								})
+							)
+					]);
+					return yield* Effect.gen(function* () {
+						const { t, agent } = fixture;
+						const c = yield* agent.start({ envoy: salesDeskEnvoy, integration: 'desk' });
+						yield* agent.post({
+							conversation: c,
+							as: envoyAs(salesDeskEnvoy, 'x', null, true),
+							text: 'hi'
+						});
+						const { reply } = yield* agent.drain(c);
+						expect(reply?.text).toBe(FIXED.failed);
+						expect(JSON.stringify(reply)).not.toContain('sk-123');
+						expect(
+							t.fakes.logs
+								.filter((r) => r.conversation === c && r.event === 'agent.failed')
+								.map((r) => r.severity)
+						).toEqual(['error']);
+						const trace = t.fakes.logs.filter(
+							(r) => r.conversation === c && r.event.startsWith('ai.request')
+						);
+						expect(trace.map((r) => r.event)).toEqual(['ai.request', 'ai.request.finished']);
+						expect(trace[1]?.attributes).toMatchObject({ status: 'failed', finish: null });
+						for (const event of [
+							...trace,
+							...t.fakes.logs.filter((r) => r.conversation === c && r.event === 'agent.failed')
+						])
+							expect(event).toMatchObject({
+								invocation: reply?.turn,
+								turn: reply?.turn,
+								run: null
+							});
+						expect(JSON.stringify(trace)).not.toContain('sk-123');
+					}).pipe(Effect.provide(fixture.context));
+				})
+			)
+	);
+
+	it.live('stop cancels queued input and ends the turn; resume runs again', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const fixture = yield* setup([say('late')]);
+				return yield* Effect.gen(function* () {
+					const { agent, user, ai } = fixture;
+					const root = yield* user('root', { admin: true });
+					const c = yield* agent.start({ owner: root });
+					yield* agent.post({ conversation: c, as: { member: root }, text: 'one' });
+					yield* agent.stop(c);
+					expect((yield* agent.drain(c)).ran).toBe(false);
+					expect(required((yield* agent.transcript(c))[0]).state).toBe('cancelled');
+					yield* agent.post({ conversation: c, as: { member: root }, text: 'two' });
+					expect((yield* agent.resume(c)).reply?.text).toBe('late');
+					expect(ai.requests).toHaveLength(1);
+				}).pipe(Effect.provide(fixture.context));
+			})
+		)
+	);
+	it.live('a stale Resume cannot reset a turn already restarted by a follow-up', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const started = yield* Deferred.make<void>();
+				const release = yield* Deferred.make<void>();
+				const fixture = yield* setup([
+					(request) =>
+						Stream.unwrap(
+							Deferred.succeed(started, undefined).pipe(
+								Effect.andThen(Deferred.await(release)),
+								Effect.as(say('Continued.')(request))
+							)
+						)
+				]);
+				return yield* Effect.gen(function* () {
+					const { agent, user, ai } = fixture;
+					const root = yield* user('root', { admin: true });
+					const c = yield* agent.start({ owner: root });
+					yield* agent.post({ conversation: c, as: { member: root }, text: 'Continue.' });
+					const turn = yield* Effect.forkChild(agent.drain(c));
+					yield* Deferred.await(started);
+					expect((yield* agent.resume(c)).ran).toBe(false);
+					expect((yield* agent.conversation(c)).status).toBe('running');
+					yield* Deferred.succeed(release, undefined);
+					expect((yield* Fiber.join(turn)).reply?.text).toBe('Continued.');
+					expect(ai.requests).toHaveLength(1);
+				}).pipe(Effect.provide(fixture.context));
+			})
+		)
+	);
+});
+
+describe('durable turns', () => {
+	it.live('a native turn refuses malformed input before any database or model work', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const fixture = yield* setup([]);
+				return yield* Effect.gen(function* () {
+					const { t, ai } = fixture;
+					const handler = yield* (yield* RunHandlers).handler('agent.turn');
+					if (Option.isNone(handler)) throw new Error('The native agent turn handler is missing.');
+					const inputs: readonly Json[] = [
+						null,
+						[],
+						{},
+						{ conversation: 1 },
+						{ conversation: 'c', extra: true }
+					];
+					t.count.reset();
+					for (const input of inputs)
+					expect(yield* Effect.flip(handler.value(input, { id: 'malformed-turn-input', starter: null }))).toMatchObject({ _tag: 'FuselageError', code: 'invalid_input' });
+					expect(t.count.reads).toBe(0);
+					expect(t.count.writes).toBe(0);
+					expect(ai.requests).toHaveLength(0);
+				}).pipe(Effect.provide(fixture.context));
+			})
+		)
+	);
+	it.live(
+		'a dropped chat turn reruns from its saved turns: the next model call sees the whole history',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const fixture = yield* setup([say('first answer'), say('second answer')]);
+					return yield* Effect.gen(function* () {
+						const { t, ai, agent, user } = fixture;
+						const root = yield* user('root', { admin: true });
+						const c = yield* agent.start({ owner: root });
+						yield* agent.post({ conversation: c, as: { member: root }, text: 'first question' });
+						expect((yield* agent.drain(c)).reply?.text).toBe('first answer');
+						yield* agent.post({ conversation: c, as: { member: root }, text: 'second question' });
+						// the process that claimed the second turn died before its model call
+						yield* t.db.write({
+							text: `WITH c AS (UPDATE sys_conversation SET status = 'running', lease_until = $2::timestamptz - interval '1 second' WHERE id = $1 RETURNING id)
+				INSERT INTO sys_run (id, automation, input, due_at, cause, depth) VALUES (gen_random_uuid()::text, 'agent.turn', jsonb_build_object('conversation', $1::text), $2::timestamptz, 'schedule', 0)`,
+							params: [c, t.clock.now()]
+						});
+						yield* t.run_due();
+						expect(ai.requests).toHaveLength(2);
+						const history = JSON.stringify(required(ai.requests[1]).messages);
+						const at = ['first question', 'first answer', 'second question'].map((text) =>
+							history.indexOf(text)
+						);
+						expect(at.every((i) => i >= 0)).toBe(true);
+						expect(at).toEqual(at.toSorted((a, b) => a - b));
+						expect((yield* agent.transcript(c)).at(-1)).toMatchObject({
+							role: 'assistant',
+							text: 'second answer'
+						});
+					}).pipe(Effect.provide(fixture.context));
+				})
+			)
+	);
+	it.live(
+		'a turn interrupted in a live process (a cutover) lapses its lease and makes its takeover due now',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const started = yield* Deferred.make<void>();
+					const fixture = yield* setup([]);
+					return yield* Effect.gen(function* () {
+						const { t, user } = fixture;
+						const root = yield* user('root', { admin: true });
+						// a second engine over the same database, its scope closed mid-turn as a cutover closes the old one
+						const engine = yield* Scope.make();
+						const old = yield* Layer.build(
+							TestWorkspace.layer({
+								manifest,
+								guest: yield* guest,
+								ports: cassette([
+									() =>
+										Stream.unwrap(
+											Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never))
+										)
+								]).layer,
+								now: new Date().toISOString(),
+								db: Layer.succeed(TenantDb, Context.get(fixture.context, TenantDb))
+							})
+						).pipe(Scope.provide(engine));
+						const agent = Context.get(old, Agents);
+						const c = yield* agent.start({ owner: root });
+						yield* agent.post({ conversation: c, as: { member: root }, text: 'Slow question' });
+						yield* Effect.forkChild(agent.drain(c));
+						yield* Deferred.await(started);
+						yield* Scope.close(engine, Exit.void);
+						const [state] = yield* t.db.rows(
+							Schema.Struct({ lease: Schema.Boolean, due: Schema.Boolean }),
+							{
+								// without the release both stand a lease (60 s) ahead
+								text: `SELECT c.lease_until <= $2::timestamptz + interval '5 seconds' AS lease,
+									(SELECT bool_and(due_at <= $2::timestamptz + interval '5 seconds') FROM sys_run WHERE automation = 'agent.turn' AND state = 'queued' AND input->>'conversation' = $1) AS due
+									FROM sys_conversation c WHERE c.id = $1`,
+								params: [c, new Date().toISOString()]
+							}
+						);
+						expect(state).toEqual({ lease: true, due: true });
+						yield* fixture.agent.stop(c);
+					}).pipe(Effect.provide(fixture.context));
+				})
+			)
+	);
+	it.live('a planned close lets the step finish, holds the turn, and the next engine answers', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const started = yield* Deferred.make<void>(),
+					finish = yield* Deferred.make<void>(),
+					parked = yield* Deferred.make<void>();
+				const fixture = yield* setup([say('Two quotes.')]);
+				return yield* Effect.gen(function* () {
+					const { t, ai, user } = fixture;
+					const root = yield* user('root', { admin: true });
+					const engine = yield* Scope.make();
+					const reading = use('read', { request: { quotes: {} } });
+					const slow: Step = (request) =>
+						Stream.unwrap(
+							Deferred.succeed(started, undefined).pipe(
+								Effect.andThen(Deferred.await(finish)),
+								Effect.as(reading(request))
+							)
+						);
+					const script = cassette([slow, say('Never reached.')]);
+					const old = yield* Layer.build(
+						TestWorkspace.layer({
+							manifest,
+							guest: yield* guest,
+							ports: script.layer,
+							now: new Date().toISOString(),
+							db: Layer.succeed(TenantDb, Context.get(fixture.context, TenantDb))
+						})
+					).pipe(Scope.provide(engine));
+					const agent = Context.get(old, Agents);
+					const c = yield* agent.start({ owner: root });
+					yield* agent.post({ conversation: c, as: { member: root }, text: 'How many quotes?' });
+					yield* Effect.forkChild(agent.drain(c));
+					yield* Deferred.await(started);
+					yield* agent.park.pipe(
+						Effect.andThen(Deferred.succeed(parked, undefined)),
+						Effect.forkChild
+					);
+					yield* Effect.yieldNow;
+					// the model call in flight is the step: the park waits for it
+					expect(yield* Deferred.isDone(parked)).toBe(false);
+					yield* Deferred.succeed(finish, undefined);
+					yield* Deferred.await(parked);
+					const held = yield* agent.transcript(c);
+					expect(held.filter((row) => row.role === 'tool')).toHaveLength(1);
+					expect(held.some((row) => row.meta?.tag === 'reply')).toBe(false);
+					expect(script.requests).toHaveLength(1);
+					yield* Scope.close(engine, Exit.void);
+					t.clock.set(new Date().toISOString());
+					yield* t.run_due();
+					expect(ai.requests).toHaveLength(1);
+					const rows = yield* fixture.agent.transcript(c);
+					expect(rows.at(-1)).toMatchObject({ role: 'assistant', text: 'Two quotes.' });
+					// nothing was cut: no step reads as interrupted
+					expect(rows.filter((row) => row.meta?.tag === 'cut')).toEqual([]);
+				}).pipe(Effect.provide(fixture.context));
+			})
+		)
+	);
+	it.live(
+		'a turn cut mid-work is resumed with the open request named last, and ends with the answer',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const fixture = yield* setup([
+						use('read', { request: { quotes: {} } }),
+						say('interim'),
+						say('Two quotes.')
+					]);
+					return yield* Effect.gen(function* () {
+						const { t, ai, agent, user } = fixture;
+						const root = yield* user('root', { admin: true });
+						const c = yield* agent.start({ owner: root });
+						yield* agent.post({ conversation: c, as: { member: root }, text: 'How many quotes?' });
+						yield* agent.drain(c);
+						// the process died while its step was still streaming: the reply row is left as a cut
+						yield* t.db.write({
+							text: `WITH m AS (UPDATE sys_message SET text = '', content = '{"text":"","toolCalls":[]}'::jsonb, meta = '{"tag":"cut"}'::jsonb
+								WHERE id = (SELECT id FROM sys_message WHERE conversation = $1 ORDER BY seq DESC LIMIT 1) RETURNING id),
+							c AS (UPDATE sys_conversation SET status = 'running', lease_until = $2::timestamptz - interval '1 second' WHERE id = $1 RETURNING id)
+							INSERT INTO sys_run (id, automation, input, due_at, cause, depth) VALUES (gen_random_uuid()::text, 'agent.turn', jsonb_build_object('conversation', $1::text), $2::timestamptz, 'schedule', 0)`,
+							params: [c, t.clock.now()]
+						});
+						yield* t.run_due();
+						expect(ai.requests).toHaveLength(3);
+						const closing = required(ai.requests[2])
+							.messages.filter((message) => message.role === 'user')
+							.map((message) => JSON.stringify(message.content));
+						// the resumed step's last word before the state note is the open request, not the model's own cut row
+						expect(closing.at(-2)).toContain('has resumed');
+						expect(closing.at(-2)).toContain('How many quotes?');
+						expect(required(ai.requests[2]).messages.at(-1)?.role).toBe('user');
+						expect((yield* agent.transcript(c)).at(-1)).toMatchObject({
+							role: 'assistant',
+							text: 'Two quotes.'
+						});
+					}).pipe(Effect.provide(fixture.context));
+				})
+			)
+	);
+	it.live('a resumed step does not repeat a call the dead generation left running', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const input = { request: { quotes: {} } };
+				const fixture = yield* setup([]);
+				return yield* Effect.gen(function* () {
+					const { t, ai, agent, user } = fixture;
+					const root = yield* user('root', { admin: true });
+					const c = yield* agent.start({ owner: root });
+					// the dead generation consumed the request and ran the call, then died before its result was recorded
+					yield* t.db.write({
+						text: `INSERT INTO sys_message (id, conversation, role, content, text, seq, state, mode, "as")
+							VALUES
+								('dead-question', $1, 'user', '{"text":"How many quotes?"}'::jsonb, 'How many quotes?', 1, 'consumed', 'agent', $3::jsonb),
+								('dead-assistant', $1, 'assistant', jsonb_build_object('text','', 'toolCalls', jsonb_build_array(jsonb_build_object('id','dead-call','name','read','input',$2::jsonb))), '', 2, NULL, NULL, NULL),
+								('dead-call', $1, 'tool', jsonb_build_object('id', 'dead-call', 'assistant', 'dead-assistant', 'name', 'read', 'behavior', '{}'::jsonb, 'args', $4::text), '', 3, 'running', NULL, NULL)`,
+						// args is the call's input as the engine serialized it: its own text parameter, never a jsonb's rendering
+						params: [
+							c,
+							JSON.stringify(input),
+							JSON.stringify({ member: root }),
+							JSON.stringify(input)
+						]
+					});
+					yield* t.db.write({
+						text: `UPDATE sys_conversation SET status = 'running', lease_until = $2::timestamptz - interval '1 second' WHERE id = $1`,
+						params: [c, t.clock.now()]
+					});
+					yield* t.db.write({
+						text: `INSERT INTO sys_run (id, automation, input, due_at, cause, depth)
+							VALUES (gen_random_uuid()::text, 'agent.turn', jsonb_build_object('conversation', $1::text), $2::timestamptz, 'schedule', 0)`,
+						params: [c, t.clock.now()]
+					});
+					// the resumed step repeats the same call, then answers
+					const call = randomUUID();
+					fixture.ai.arm([use('read', input, call), say('Two quotes.')]);
+					yield* t.run_due();
+					const rows = yield* agent.transcript(c);
+					const tool = rows.filter((row) => row.role === 'tool');
+					// the call is on the transcript twice: the one that may have landed, and the one not run again
+					expect(tool).toHaveLength(2);
+					expect(tool[1]?.content).toMatchObject({
+						id: call,
+						name: 'read',
+						result: { error: expect.stringContaining('may have taken effect') }
+					});
+					// two steps: the resumed one (its call skipped) and the answer
+					expect(ai.requests).toHaveLength(2);
+				}).pipe(Effect.provide(fixture.context));
+			})
+		)
+	);
+});
+
+// An administrator in no team; the form names a person. The schema is in the prompt and the directory is one read
+// away, so the agent neither describes each model nor searches the source for a name.
+describe('a replayed ingest takes its fewest calls', () => {
+	it.live(
+		"an administrator's first step reads the people and records it needs in one call, from the schema in its prompt",
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const fixture = yield* setup([
+						use('read', {
+							request: {
+								sys_user: { where: { name: { like: '%Poa%' } }, fields: ['id', 'name', 'team'] },
+								quotes: { where: { title: { like: 'Dyson%' } }, fields: ['id', 'title', 'region'] }
+							}
+						}),
+						use('act', { acts: { 'quotes.create': [{ title: 'Dyson P8-321-NH' }] } }),
+						say('Opened the Dyson enquiry; Poa is the sales person on the form.')
+					]);
+					return yield* Effect.gen(function* () {
+						const { ai, agent, user } = fixture;
+						const root = yield* user('root', { admin: true }),
+							poa = yield* user('Poa', { team: 'rep' });
+						const c = yield* agent.start({ owner: root });
+						yield* agent.post({
+							conversation: c,
+							as: { member: root },
+							text: 'Set up the Dyson form; the sales person is Poa.'
+						});
+						yield* agent.drain(c);
+						expect(ai.requests).toHaveLength(3);
+						// the catalogue note gives each readable model with its fields: no describe step first
+						const note = catalogueNotes(ai.requests[0]).join('\n');
+						expect(note).toMatch(/- sys_user\(/);
+						expect(note).toMatch(/- quotes\(.*title: text/);
+						expect(toolResults(required(ai.requests[1]))[0]).toMatchObject({
+							sys_user: { rows: [{ id: poa, name: 'Poa', team: 'rep' }] },
+							quotes: { rows: [] }
+						});
+						expect(toolResults(required(ai.requests[2])).at(-1)).toMatchObject({
+							kind: 'committed'
+						});
+					}).pipe(Effect.provide(fixture.context));
+				})
+			)
+	);
+});
+// An automation the agent starts is a job, like an ingest: `act` answers at once with { job, run }; the run's end steers
+// the next step once (`RunEnds`, never a poll), wakes the conversation after the turn, and `wait` collects it instead.
+describe('an agent-started automation run is a job', () => {
+	/** The conversation's turn replies, read between macrotasks until there are `n` (the kit's clock does not run). */
+	const replies = (t: Kit, c: string, n: number) =>
+		Effect.gen(function* () {
+			const read = t.db.rows(Schema.Struct({ text: Schema.NullOr(Schema.String) }), {
+				text: `SELECT text FROM sys_message WHERE conversation = $1 AND role = 'assistant' AND meta->>'tag' = 'reply' ORDER BY seq`,
+				params: [c]
+			});
+			let got = yield* read;
+			for (let i = 0; got.length < n && i < 20_000; i++) {
+				yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)));
+				got = yield* read;
+			}
+			return got;
+		});
+	const notes = (r: AiRequest | undefined) =>
+		(r?.messages ?? []).flatMap((m) =>
+			typeof m.content === 'string' && m.content.includes('[job ') ? [m.content] : []
+		);
+	const started = (fail: boolean) =>
+		Effect.gen(function* () {
+			const fixture = yield* setup([
+				use('run', { automation: 'quotes_tally', input: { title: 'Desk', fail } }),
+				say('Started the tally.')
+			]);
+			const { agent, user, ai, authority } = fixture;
+			const root = yield* user('root', { admin: true });
+			const c = yield* agent.start({ owner: root });
+			yield* agent.post({ conversation: c, as: { member: root }, text: 'Tally the desk quotes.' });
+			// the agent never starts an automation unconfirmed: the turn stops at the person's card
+			yield* agent.drain(c);
+			const held = (yield* agent.transcript(c)).find((row) => row.state === 'confirm');
+			if (held === undefined) throw new KitInvalid({ message: 'Expected the start to wait for confirmation' });
+			const { reply } = yield* agent.confirm(held.id, true, yield* authority(root));
+			expect(reply?.text).toBe('Started the tally.');
+			const answer = toolResults(required(ai.requests[1]))[0];
+			expect(answer).toMatchObject({
+				job: expect.any(String),
+				run: expect.any(String),
+				note: expect.stringContaining('Its end arrives by itself')
+			});
+			const { job, run } = Schema.decodeUnknownSync(
+				Schema.Struct({ job: Schema.String, run: Schema.String })
+			)(answer);
+			// the start was confirmed outside any turn: its job is the run, which `wait` finds from every later turn
+			expect(job).toBe(run);
+			return { fixture, c, job, run };
+		});
+	it.live(
+		'returns a job at once; its end after the turn wakes the conversation with one line',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const { fixture, c, job, run } = yield* started(false);
+					return yield* Effect.gen(function* () {
+						const { t, ai } = fixture;
+						// the run has not run: the turn ended with it queued
+						expect(notes(ai.requests[1])).toEqual([]);
+						sharedAi.arm([say('The tally is in.')]);
+						// the act stamped its run at the wall clock; the shared kit's clock started with the file
+						t.clock.set(new Date().toISOString());
+						yield* t.run_due();
+						const got = yield* replies(t, c, 2);
+						expect(got.at(-1)?.text).toBe('The tally is in.');
+						expect(ai.requests).toHaveLength(1);
+						expect(notes(ai.requests[0])).toEqual([
+							`[note]\n[job ${job} done] automation quotes_tally run ${run} → succeeded: "Desk"`
+						]);
+					}).pipe(Effect.provide(fixture.context));
+				})
+			)
+	);
+	it.live('a failed run reports failed', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { fixture, c, job } = yield* started(true);
+				return yield* Effect.gen(function* () {
+					const { t, ai } = fixture;
+					sharedAi.arm([say('The tally failed.')]);
+					// the act stamped its run at the wall clock; the shared kit's clock started with the file
+					t.clock.set(new Date().toISOString());
+					yield* t.run_due();
+					yield* replies(t, c, 2);
+					expect(notes(ai.requests[0])).toEqual([
+						expect.stringMatching(
+							new RegExp(
+								`^\\[note\\]\\n\\[job ${job} failed\\] automation quotes_tally: .*no tally for Desk.*$`
+							)
+						)
+					]);
+				}).pipe(Effect.provide(fixture.context));
+			})
+		)
+	);
+});
+// A replayed tender ingest: read_file parses past its inline wall as a job, the turn ends, the job's end wakes
+// the conversation with its steering message once, and the agent reads a window, files the line and reads it back.
+describe('a replayed ingest: job, steering message, windows, act, read-back', () => {
+	it.live(
+		'the finished job wakes the conversation once; the model reads windows, never a raw PDF',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const ai = cassette();
+					const fixture = yield* build(ai, { host_inline_ms: 1 });
+					return yield* Effect.gen(function* () {
+						const { agent, user, t } = fixture;
+						const root = yield* user('root', { admin: true });
+						const files = yield* Files;
+						const bytes = new TextEncoder().encode(`%PDF-1.7 tender ${randomUUID()}`);
+						const blob = yield* files.put(bytes, { name: 'tender.pdf', mime: 'application/pdf' });
+						const file = { id: randomUUID(), name: 'tender.pdf', mime: 'application/pdf' };
+						yield* t.db.write({
+							text: `INSERT INTO sys_file (id, name, mime, size, key, sha256, field, created_by, created_at) VALUES ($1,$2,$3,$4,$5,$6,'sys_conversation.inputs',$7,now())`,
+							params: [file.id, file.name, file.mime, bytes.byteLength, blob.key, blob.sha256, root]
+						});
+						let open = () => {};
+						ingestGate = new Promise<void>((resolve) => (open = resolve));
+						ai.arm([
+							use('read_file', { id: file.id }),
+							say('Reading the tender; I file its lines when it is read.'),
+							// the wake-up turn, opened by the job's message
+							use('read_file', { id: 'o1', offset: 5, limit: 2 }),
+							use('act', { acts: { 'quotes.create': [{ title: 'Lot 7 at 12.50' }] } }),
+							use('read', {
+								request: { quotes: { where: { title: { eq: 'Lot 7 at 12.50' } } } }
+							}),
+							say('Filed Lot 7 at 12.50 and read it back against the table.')
+						]);
+						const c = yield* agent.start({ owner: root });
+						yield* agent.post({
+							conversation: c,
+							as: { member: root },
+							text: 'File the pricing lines of this tender.',
+							files: [file]
+						});
+						const turn = yield* Effect.forkChild(agent.drain(c));
+						// the parse holds at its gate: the kit's clock passes the inline wall
+						for (let n = 0; ai.requests.length < 2 && n < 20_000; n++) {
+							t.clock.advance('1s');
+							yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)));
+						}
+						const { reply } = yield* Fiber.join(turn);
+						expect(reply?.text).toBe('Reading the tender; I file its lines when it is read.');
+						expect(toolResults(required(ai.requests[1]))[0]).toEqual({
+							reading: 'tender.pdf',
+							job: expect.any(String),
+							note: expect.stringContaining('wait { jobs:')
+						});
+						open();
+						// the job's end queues its message and kicks the conversation: a turn runs on it
+						// the kit's clock does not run: the woken turn's reply row is the event, read between macrotasks
+						const replies = t.db.rows(Schema.Struct({ text: Schema.NullOr(Schema.String) }), {
+							text: `SELECT text FROM sys_message WHERE conversation = $1 AND role = 'assistant' AND meta->>'tag' = 'reply' ORDER BY seq`,
+							params: [c]
+						});
+						let got = yield* replies;
+						for (let n = 0; got.length < 2 && n < 20_000; n++) {
+							yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)));
+							got = yield* replies;
+						}
+						expect(got.at(-1)?.text).toBe(
+							'Filed Lot 7 at 12.50 and read it back against the table.'
+						);
+						expect(ai.requests).toHaveLength(6);
+						const steering = (r: AiRequest) =>
+							r.messages.filter(
+								(m) => typeof m.content === 'string' && m.content.includes('] ingest of tender.pdf')
+							);
+						expect(steering(required(ai.requests[2]))).toEqual([
+							{
+								role: 'user',
+								content: expect.stringMatching(
+									/^\[note\]\n\[job \w+ done\] ingest of tender\.pdf: read_file \{ id: o1 \} "tender\.pdf \(ingested\)"\n {2}9 lines · 1 images · 1 tables\n {2}Map: L1–9 Cover \(Pricing L3–9\)$/
+								)
+							}
+						]);
+						// sent exactly once: later steps carry it as history, never a second copy
+						expect(steering(required(ai.requests[5]))).toHaveLength(1);
+						// a window inside the table widens to the whole table
+						expect(toolResults(required(ai.requests[3])).at(-1)).toEqual(
+							[
+								'Read tender.pdf (ingested) (o1), lines 4-7 of 9',
+								'4: <table>',
+								'5: <tr><td>Lot</td><td>Rate</td></tr>',
+								'6: <tr><td>7</td><td>12.50</td></tr>',
+								'7: </table>',
+								'[Output truncated. Continue reading with offset: 8]'
+							].join('\n')
+						);
+						expect(yield* quotes(t, 'Lot 7 at 12.50')).toEqual([
+							{ title: 'Lot 7 at 12.50', created_by: root }
+						]);
+						expect(JSON.stringify(toolResults(required(ai.requests[5])).at(-1))).toContain('Lot 7 at 12.50');
+						for (const r of ai.requests)
+							expect((r.files ?? []).every((f) => f.mime !== 'application/pdf')).toBe(true);
+					}).pipe(Effect.provide(fixture.context));
+				})
+			)
+	);
+});
+describe('the host tool catalogue', () => {
+	it.live('lists a host tool in the fixed tool list, called by its own name', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { agent, user, ai, context } = yield* setupHost([use('plans', {}), say('Done.')]);
+			return yield* Effect.gen(function* () {
+				const root = yield* user('root', { admin: true });
+				const c = yield* agent.start({ owner: root });
+				yield* agent.post({ conversation: c, as: { member: root }, text: 'A plan?' });
+				yield* agent.drain(c);
+				const [request, called] = ai.requests;
+				if (request === undefined || called === undefined) throw new Error('The native host script needs two model steps.');
+				expect(request.tools).toContainEqual(expect.objectContaining({ name: 'plans', description: 'Reads a plan.' }));
+				expect(called.tools).toEqual(request.tools);
+				expect(catalogueNotes(request).join('\n')).not.toContain('plans');
+				expect(toolResults(called)).toContainEqual({ plan: 'Current plan' });
+				expect(ai.requests).toHaveLength(2);
+			}).pipe(Effect.provide(context));
+		}))
+	);
+	it.live('a confirmed host call executes directly on approval without model echo and keeps its view', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { agent, user, authority, ai, context } = yield* setupHost([
+				use('stamp', { message: 'Add notes' }),
+				say('Done.')
+			]);
+			return yield* Effect.gen(function* () {
+				const root = yield* user('root', { admin: true });
+				const c = yield* agent.start({ owner: root });
+				yield* agent.post({ conversation: c, as: { member: root }, text: 'Stamp it.' });
+				yield* agent.drain(c);
+				const held = (yield* agent.transcript(c)).find((row) => row.state === 'confirm');
+				if (held === undefined) throw new Error('Expected the stamp to wait for confirmation');
+				expect(stamped).toEqual([]);
+				yield* agent.confirm(held.id, true, yield* authority(root));
+				// direct execution: host tool ran once with stored args and model got real result on request #2
+				expect(stamped).toEqual([{ message: 'Add notes' }]);
+				expect(ai.requests).toHaveLength(2);
+				expect(toolResults(required(ai.requests[1])).at(-1)).toEqual({ ok: true, stamped: true });
+				const settled = (yield* agent.transcript(c)).find((row) => row.id === held.id);
+				expect(settled?.state).toBeNull();
+				// the panel reads the settled card's step line from its stored view, as it reads a call's that needed no card
+				expect(settled?.content).toMatchObject({
+					view: { icon: 'lucide:stamp', verb: 'Stamped', target: 'Add notes', doing: 'Stamping…' },
+					result: { ok: true, stamped: true }
+				});
+			}).pipe(Effect.provide(context));
+		}))
+	);
+	it.live('declining a held host call does not execute it and resumes with declined result', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { agent, user, authority, ai, context } = yield* setupHost([
+				use('stamp', { message: 'Skip me' }),
+				say('Understood.')
+			]);
+			return yield* Effect.gen(function* () {
+				const root = yield* user('root-decline', { admin: true });
+				const c = yield* agent.start({ owner: root });
+				yield* agent.post({ conversation: c, as: { member: root }, text: 'Stamp it.' });
+				yield* agent.drain(c);
+				const held = (yield* agent.transcript(c)).find((row) => row.state === 'confirm');
+				if (held === undefined) throw new Error('Expected confirmation');
+				yield* agent.confirm(held.id, false, yield* authority(root));
+				expect(stamped).toEqual([]);
+				expect(ai.requests).toHaveLength(2);
+				expect(toolResults(required(ai.requests[1])).at(-1)).toEqual({ declined: true });
+			}).pipe(Effect.provide(context));
+		}))
+	);
+	it.live('approving page control executes the stored page action directly and grants subsequent page actions', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { agent, user, authority, ai, context } = yield* setup([
+				use('page', { preview: 'https://preview.example.test/v1' }),
+				use('page', { preview: 'https://preview.example.test/v2' }),
+				say('Opened both.')
+			]);
+			return yield* Effect.gen(function* () {
+				const root = yield* user('root-page', { admin: true });
+				const c = yield* agent.start({ owner: root });
+				yield* agent.post({ conversation: c, as: { member: root }, text: 'Open previews.' });
+				yield* agent.drain(c);
+				const held = (yield* agent.transcript(c)).find((row) => row.state === 'confirm');
+				if (held === undefined) throw new Error('Expected page confirmation');
+				yield* agent.confirm(held.id, true, yield* authority(root));
+				// First page call executed directly on approval (no echo), and second ran immediately without a second card
+				expect(ai.requests).toHaveLength(3);
+				expect(toolResults(required(ai.requests[1])).at(-1)).toEqual({
+					preview: 'https://preview.example.test/v1'
+				});
+				expect(toolResults(required(ai.requests[2])).at(-1)).toEqual({
+					preview: 'https://preview.example.test/v2'
+				});
+				const settled = (yield* agent.transcript(c)).find((row) => row.id === held.id);
+				expect(settled?.content).toMatchObject({
+					behavior: { page: true },
+					result: { preview: 'https://preview.example.test/v1' }
+				});
+			}).pipe(Effect.provide(context));
+		}))
+	);
+	it.live('a host tool called through run_tool is told to call it by name', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { agent, user, ai, context } = yield* setupHost([
+				use('run_tool', { name: 'plans', input: {} }),
+				say('Done.')
+			]);
+			return yield* Effect.gen(function* () {
+				const root = yield* user('root', { admin: true });
+				const c = yield* agent.start({ owner: root });
+				yield* agent.post({ conversation: c, as: { member: root }, text: 'A plan?' });
+				yield* agent.drain(c);
+				expect(toolResults(required(ai.requests[1]))).toContainEqual({
+					error: "'plans' is in your tool list: call it by its own name."
+				});
+			}).pipe(Effect.provide(context));
+		}))
+	);
+});
+
+describe('a tool answer with binary text', () => {
+	it.live('stays in the transcript: PostgreSQL holds no NUL, and the turn goes on', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const fixture = yield* setup([
+					use('run_js', { code: "return 'AC1021\\0\\0';" }),
+					say('Read.')
+				]);
+				return yield* Effect.gen(function* () {
+					const { agent, user } = fixture;
+					const root = yield* user('root', { admin: true });
+					const c = yield* agent.start({ owner: root });
+					yield* agent.post({ conversation: c, as: { member: root }, text: 'Its header?' });
+					yield* agent.drain(c);
+					expect(JSON.stringify(fixture.ai.requests[1]?.messages)).toContain('AC1021\ufffd');
+				}).pipe(Effect.provide(fixture.context));
+			})
+		)
+	);
+});
+
+describe('a tool answer that stops short says so in itself', () => {
+	it.live('a read page carries its next cursor in its own answer; no note repeats it', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const titles = ['Paged one', 'Paged two', 'Paged three'];
+				const fixture = yield* setup([
+					use('act', { acts: { 'quotes.create': titles.map((title) => ({ title })) } }),
+					use('read', {
+						request: { quotes: { where: { title: { like: 'Paged %' } }, limit: 2 } }
+					}),
+					say('Three.')
+				]);
+				return yield* Effect.gen(function* () {
+					const { ai, agent, user, authority } = fixture;
+					const root = yield* user('root', { admin: true });
+					const c = yield* agent.start({ owner: root });
+					yield* agent.post({ conversation: c, as: { member: root }, text: 'Paged quotes?' });
+					yield* agent.drain(c);
+					// a multi-row write waits for the person's card
+					const held = (yield* agent.transcript(c)).find((row) => row.state === 'confirm');
+					if (held === undefined) throw new Error('Expected the write to wait for confirmation');
+					yield* agent.confirm(held.id, true, yield* authority(root));
+					expect(toolResults(required(ai.requests[2])).at(-1)).toMatchObject({
+						quotes: { total: 3, next: expect.any(String) }
+					});
+					expect(JSON.stringify(ai.requests[2]?.messages)).not.toContain('stopped short');
+				}).pipe(Effect.provide(fixture.context));
+			})
+		)
+	);
+	it.live('a result past the bound says so in itself, naming read_output with its call id', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const fixture = yield* setup([
+					use('act', {
+						acts: { 'quotes.create': [{ title: `Long ${'x'.repeat(BOUNDS.cellBytes + 1_000)}` }] }
+					}),
+					use(
+						'read',
+						{ request: { quotes: { where: { title: { like: 'Long %' } } } } },
+						'long-read'
+					),
+					say('One.')
+				]);
+				return yield* Effect.gen(function* () {
+					const { ai, agent, user } = fixture;
+					const root = yield* user('root', { admin: true });
+					const c = yield* agent.start({ owner: root });
+					yield* agent.post({ conversation: c, as: { member: root }, text: 'Long quotes?' });
+					yield* agent.drain(c);
+					expect(JSON.stringify(toolResults(required(ai.requests[2])).at(-1))).toContain('read_output');
+					expect(JSON.stringify(ai.requests[2]?.messages)).not.toContain('too large and you saw');
+				}).pipe(Effect.provide(fixture.context));
+			})
+		)
+	);
+	it.live(
+		'read_output with an unknown call falls back to the latest clipped result, with a note',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const fixture = yield* setup([
+						use('act', {
+							acts: { 'quotes.create': [{ title: `Long ${'x'.repeat(BOUNDS.cellBytes + 1_000)}` }] }
+						}),
+						use(
+						'read',
+						{ request: { quotes: { where: { title: { like: 'Long %' } } } } },
+						'long-read'
+					),
+						use('read_output', { call: 'not-a-call', offset: 0 }, 'read-more'),
+						say('One.')
+					]);
+					return yield* Effect.gen(function* () {
+						const { ai, agent, user } = fixture;
+						const root = yield* user('root', { admin: true });
+						const c = yield* agent.start({ owner: root });
+						yield* agent.post({ conversation: c, as: { member: root }, text: 'Long quotes?' });
+						yield* agent.drain(c);
+						expect(toolResults(required(ai.requests[3])).at(-1)).toMatchObject({
+							note: expect.stringContaining('this is the latest clipped result')
+						});
+					}).pipe(Effect.provide(fixture.context));
+				})
+			)
+	);
+	it.live('a call that failed repeatedly runs again after another call worked', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const bad = { request: { nope: { limit: 1 } } };
+				const fixture = yield* setup([
+					use('read', bad, 'bad-1'),
+					use('read', bad, 'bad-2'),
+					use('read', bad, 'bad-3'),
+					use('read', { request: { quotes: { limit: 1 } } }, 'good'),
+					use('read', bad, 'bad-4'),
+					say('One.')
+				]);
+				return yield* Effect.gen(function* () {
+					const { ai, agent, user } = fixture;
+					const root = yield* user('root', { admin: true });
+					const c = yield* agent.start({ owner: root });
+					yield* agent.post({ conversation: c, as: { member: root }, text: 'Quotes?' });
+					yield* agent.drain(c);
+					const last = Schema.decodeUnknownSync(Schema.Struct({ error: Schema.String }))(toolResults(required(ai.requests[5])).at(-1));
+					expect(last.error).toBeDefined();
+					expect(last.error).not.toContain('Not run');
+				}).pipe(Effect.provide(fixture.context));
+			})
+		)
+	);
+	it('the repeat guards compare the normalised call: invisible characters, compatibility forms and key order aside', () => {
+		const call = callKey('read', { quotes: { fields: ['title'], limit: 5 } });
+		expect(callKey('read', { quotes: { limit: 5, fields: ['ti\u200btle'] } })).toBe(call);
+		expect(callKey('read', { 'quo\u2060tes': { fields: ['\ufeffti\u00adtle'], limit: 5 } })).toBe(
+			call
+		);
+		expect(callKey('read', { quotes: { fields: ['ｔｉｔｌｅ'], limit: 5 } })).toBe(call);
+		expect(callKey('read', { quotes: { fields: ['title'], limit: 6 } })).not.toBe(call);
+		expect(callKey('act', { quotes: { fields: ['title'], limit: 5 } })).not.toBe(call);
+	});
+});
+
+describe('a turn never settles silently', () => {
+	const visible = (rows: readonly MessageRow[]) =>
+		rows.filter(
+			(r) =>
+				r.role === 'assistant' &&
+				(r.text ?? '').trim() !== '' &&
+				r.content !== null &&
+				(!Predicate.isObject(r.content) ||
+					!Array.isArray(r.content.toolCalls) ||
+					r.content.toolCalls.length === 0)
+		);
+
+	it.live(
+		'a tool call whose arguments did not parse is answered with the parse error and the turn goes on',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const garbled: Step = () =>
+						answer({
+							content: '',
+							tool_calls: [
+								{
+									id: 'g1',
+									name: 'read',
+									input: {},
+									invalid: 'Expected double-quoted property name in JSON at position 12'
+								}
+							],
+							finish: 'tool',
+							usage: { input: 1, output: 1 }
+						});
+					const fixture = yield* setup([garbled, say('Fixed it.')]);
+					return yield* Effect.gen(function* () {
+						const { ai, agent, user } = fixture;
+						const root = yield* user('root', { admin: true });
+						const c = yield* agent.start({ owner: root });
+						yield* agent.post({ conversation: c, as: { member: root }, text: 'How many quotes?' });
+						yield* agent.drain(c);
+						expect(toolResults(required(ai.requests[1]))[0]).toEqual({
+							error: expect.stringContaining('not valid JSON (Expected double-quoted')
+						});
+						expect(visible(yield* agent.transcript(c))).toEqual([
+							expect.objectContaining({ text: 'Fixed it.' })
+						]);
+					}).pipe(Effect.provide(fixture.context));
+				})
+			)
+	);
+});
+
+describe('metering', () => {
+	const events = (t: Kit, conversation: string) =>
+		Effect.sync(() =>
+			t.fakes.logs
+				.filter((r) => r.event === 'ai.call' && r.conversation === conversation)
+				.map(({ severity, attributes }) => ({ severity, attributes }))
+		);
+	it.live(
+		'every provider call is one observation: a charge above the $5 gauge is flagged and the turn goes on; a missing charge is marked for attention; the reply names its model',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const pricey: Step = () => {
+						expect(fixture.t.fakes.logs.some((row) => row.event === 'ai.request')).toBe(true);
+						return answer({
+							content: '',
+							tool_calls: [{ id: 'd1', name: 'history', input: { query: 'x' } }],
+							finish: 'tool',
+							usage: { input: 3, output: 1, cost: 6, call: 'gen-1' }
+						});
+					};
+					const unpriced: Step = () =>
+						answer({
+							content: 'Done.',
+							tool_calls: [],
+							finish: 'stop',
+							usage: { input: 3, output: 1 }
+						});
+					const fixture = yield* setup([pricey, unpriced]);
+					return yield* Effect.gen(function* () {
+						const { t, agent, user, ai } = fixture;
+						const root = yield* user('root', { admin: true });
+						const c = yield* agent.start({ owner: root });
+						yield* agent.post({ conversation: c, as: { member: root }, text: 'go' });
+						const { reply } = yield* agent.drain(c);
+						expect(reply?.text).toBe('Done.');
+						expect(ai.requests).toHaveLength(2);
+						expect(ai.requests.every((request) => request.purpose === 'chat')).toBe(true);
+						expect(reply?.meta).toMatchObject({ usage: { calls: 2, cost: 6, model: 'default' } });
+						const trace = t.fakes.logs.filter(
+							(row) => row.conversation === c && row.event.startsWith('ai.request')
+						);
+						expect(trace.map((row) => row.event)).toEqual([
+							'ai.request',
+							'ai.request.finished',
+							'ai.request',
+							'ai.request.finished'
+						]);
+						for (const event of t.fakes.logs.filter(
+							(row) =>
+								row.conversation === c &&
+								(row.event.startsWith('ai.request') || row.event === 'ai.call')
+						))
+							expect(event).toMatchObject({
+								invocation: reply?.turn,
+								turn: reply?.turn,
+								run: null
+							});
+						const calls = yield* events(t, c);
+						const requestOf = Schema.decodeUnknownSync(Schema.Struct({ request: Schema.String }));
+						for (const [index, request] of ai.requests.entries()) {
+							const prepared = trace[index * 2]?.attributes;
+							expect(prepared).toMatchObject({
+								phase: 'prepared',
+								evidence: requestEvidence(request)
+							});
+							expect(trace[index * 2 + 1]?.attributes).toMatchObject({
+								request: requestOf(prepared).request,
+								status: 'answered',
+								finish: index === 0 ? 'tool' : 'stop'
+							});
+							expect(requestOf(calls[index]?.attributes).request).toBe(requestOf(prepared).request);
+						}
+						expect(requestOf(trace[0]?.attributes).request).not.toBe(
+							requestOf(trace[2]?.attributes).request
+						);
+						expect(JSON.stringify(trace)).not.toContain('Staff brief.');
+						// the request's size in characters, per part
+						const prompt = {
+							system: expect.any(Number),
+							messages: expect.any(Number),
+							tools: expect.any(Number)
+						};
+						const memory = {
+							rssMiB: expect.any(Number),
+							heapUsedMiB: expect.any(Number),
+							heapTotalMiB: expect.any(Number),
+							externalMiB: expect.any(Number)
+						};
+						expect(yield* events(t, c)).toEqual([
+							{
+								severity: 'warn',
+								attributes: {
+									category: 'chat',
+									request: expect.any(String),
+									call: 'gen-1',
+									model: 'default',
+									input: 3,
+									output: 1,
+									cost: 6,
+									cached: null,
+									reasoning: null,
+									prompt,
+									settlement: 'pending',
+									gauge: 5,
+									...memory
+								}
+							},
+							{
+								severity: 'warn',
+								attributes: {
+									category: 'chat',
+									request: expect.any(String),
+									call: null,
+									model: 'default',
+									input: 3,
+									output: 1,
+									cost: null,
+									cached: null,
+									reasoning: null,
+									prompt,
+									settlement: 'attention',
+									...memory
+								}
+							}
+						]);
+					}).pipe(Effect.provide(fixture.context));
+				})
+			)
+	);
+});
+
+describe('a conversation keeps its prefix, its steps and its verifier bounded', () => {
+	it.live(
+		'a merge never wakes an idle conversation; its next turn hears only what changed, under the same tools',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const ai = cassette();
+					let skills: Record<string, HostSkill> = {};
+					const { t, agent, user, context } = yield* build(ai, { skills: async () => skills });
+					return yield* Effect.gen(function* () {
+						const ann = yield* user('merge', { admin: true });
+						ai.arm([say('One.'), say('Two.'), say('Three.'), say('Four.')]);
+						const conversations: string[] = [];
+						for (const n of [1, 2, 3]) {
+					const c = yield* agent.start({ owner: ann });
+					yield* agent.post({ conversation: c, as: { member: ann }, text: `hi ${n}` });
+					yield* agent.drain(c);
+					conversations.push(c);
+				}
+						expect(ai.requests).toHaveLength(3);
+						// the merge: a skill lands while all three are idle, and no model is called for it
+						skills = {
+							quoting: {
+								text: '---\ndescription: How we quote\n---\nbody',
+								digest: '',
+								files: ['SKILL.md'],
+								read: async () => new Uint8Array()
+							}
+						};
+						// time passes and every due timer and wake runs: still no call
+						t.clock.advance('60s');
+						yield* t.settled();
+						expect(ai.requests).toHaveLength(3);
+						const first = required(conversations[0]);
+						yield* agent.post({ conversation: first, as: { member: ann }, text: 'again' });
+						yield* agent.drain(first);
+						const before = required(ai.requests[0]),
+					after = required(ai.requests[3]);
+						// the tool list and system prompt are the conversation's, unchanged by the merge
+						expect(after.tools).toEqual(before.tools);
+						expect(after.system).toBe(before.system);
+						// one appended note of what changed, before the new message's step closes
+						expect(catalogueNotes(after).at(-1)).toBe(
+					'[note]\n[Catalogue changed by a merge]\nSkills (skill reads one or several via requests):\n- quoting — How we quote'
+				);
+						// everything the first step sent but its closing note is the same bytes now
+						expect(after.messages.slice(0, before.messages.length - 1)).toEqual(before.messages.slice(0, -1));
+						expect(ai.requests).toHaveLength(4);
+					}).pipe(Effect.provide(context));
+				})
+			)
+	);
+	it.live('a turn of distinct successful calls stops at the step cap', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { agent, user, ai, context } = yield* setupHost(
+				Array.from({ length: AGENT_LIMITS.steps + 5 }, (_, n) => use('fixture_read', { n }))
+			);
+			return yield* Effect.gen(function* () {
+				const ann = yield* user('steps-cap', { admin: true });
+				const c = yield* agent.start({ owner: ann });
+				yield* agent.post({ conversation: c, as: { member: ann }, text: 'Read on' });
+				yield* agent.drain(c);
+				expect(ai.requests).toHaveLength(AGENT_LIMITS.steps);
+				const last = (yield* agent.transcript(c)).at(-1);
+				expect(last?.meta).toMatchObject({ tag: 'failed', code: 'stepCap' });
+				expect(last?.text).toBe(FIXED.steps);
+			}).pipe(Effect.provide(context));
+		}))
+	);
+	it.live(
+		"an executed plan receives one correction and a final verdict on the corrected work",
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const { t, agent, user, ai, context } = yield* setup([
+						say('Done.'),
+						say('{"complete":false,"gaps":["No test was added."]}'),
+						say('Added the test.'),
+						say('{"complete":false,"gaps":["No test output was supplied."]}')
+					]);
+					return yield* Effect.gen(function* () {
+						const ann = yield* user('verify-once', { admin: true });
+						const c = yield* agent.start({ owner: ann });
+						yield* t.db.write({
+					text: `UPDATE sys_conversation SET plan = '{"revision":1,"body":"1. Add a test","status":"active","checkpoint":0,"verdicts":0}'::jsonb WHERE id = $1`,
+					params: [c]
+				});
+						yield* agent.post({ conversation: c, as: { member: ann }, text: 'Execute the plan.' });
+						yield* agent.drain(c);
+						// A second failed verdict is retained without scheduling another correction.
+						expect(ai.requests).toHaveLength(4);
+						const [step, verifier] = [required(ai.requests[0]), required(ai.requests[1])];
+						expect(verifier.system).toBe(step.system);
+						expect(verifier.tools).toEqual(step.tools);
+						expect(String(verifier.messages.at(-1)?.content)).toMatch(/^Verify the plan below/);
+						expect((yield* agent.conversation(c)).plan).toMatchObject({
+							status: 'active',
+							verdicts: 2
+						});
+					}).pipe(Effect.provide(context));
+				})
+			)
+	);
+	it.live('the owner deletes a conversation for good, with its messages; no one else may', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { t, agent, user, authority, context } = yield* setup([say('Hi.')]);
+				return yield* Effect.gen(function* () {
+					const ann = yield* user('deleter', { admin: true }),
+					bob = yield* user('other', { admin: true });
+					const c = yield* agent.start({ owner: ann });
+					yield* agent.post({ conversation: c, as: { member: ann }, text: 'hello' });
+					yield* agent.drain(c);
+					expect(yield* Effect.flip(agent.remove(c, yield* authority(bob)))).toMatchObject({
+						_tag: 'AgentRefusal'
+					});
+					yield* agent.remove(c, yield* authority(ann));
+					expect(yield* Effect.flip(agent.conversation(c))).toMatchObject({ _tag: 'AgentRefusal' });
+					const left = yield* t.db.rows(Schema.Struct({ n: Schema.Number }), {
+					text: 'SELECT count(*)::int AS n FROM sys_message WHERE conversation = $1',
+					params: [c]
+				});
+					expect(left).toEqual([{ n: 0 }]);
+				}).pipe(Effect.provide(context));
+			})
+		)
+	);
+});
+describe('nothing started in the background ends silently', () => {
+	const jobLines = (agent: Agents['Service'], c: string) =>
+		Effect.map(agent.transcript(c), (rows) => rows.flatMap((r) => (r.role === 'system' && r.text?.startsWith('[job ') ? [r.text] : [])));
+	it.live(
+		'a job its host died with is reported once, as died, when the next generation starts',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const ai = cassette();
+					ai.arm([use('slow_check', {}), say('Checking.')]);
+					const { t, agent, user, context } = yield* build(ai, {
+						host_inline_ms: 10,
+						host_tools: [
+							{
+					name: 'slow_check',
+					description: 'Never ends',
+					behavior: {},
+					input: { type: 'object', properties: {}, additionalProperties: false },
+					read_only: true,
+					call: () => new Promise<Json>(() => {})
+				}
+						]
+					});
+					const { c, turn } = yield* Effect.gen(function* () {
+				const ann = yield* user('job-host', { admin: true });
+				const c = yield* agent.start({ owner: ann });
+				yield* agent.post({ conversation: c, as: { member: ann }, text: 'Check it' });
+				return { c, turn: yield* Effect.forkChild(agent.drain(c)) };
+			}).pipe(Effect.provide(context));
+					const open = t.db.value(Schema.Number, {
+				text: `SELECT count(*)::int FROM sys_message WHERE conversation IS NULL AND state = 'job' AND content->>'conversation' = $1`,
+				params: [c]
+			});
+					while ((yield* open) === 0) yield* Effect.sleep('5 millis');
+					// the next generation over the same database starts as if this host had died: its first statement reports the job
+					const next = yield* Layer.build(TestWorkspace.layer({
+				manifest,
+				guest: yield* guest,
+				ports: cassette().layer,
+				now: new Date().toISOString(),
+				db: Layer.succeed(TenantDb, Context.get(context, TenantDb))
+			}));
+					yield* Context.get(next, Agents).conversation(c);
+					while ((yield* jobLines(agent, c)).length === 0) yield* Effect.sleep('5 millis');
+					expect(yield* open).toBe(0);
+					// the old host's own end of the job (its turn cut short) finds it reported and says nothing more
+					yield* Fiber.interrupt(turn);
+					const lines = yield* jobLines(agent, c);
+					expect(lines).toHaveLength(1);
+					expect(lines[0]).toMatch(/^\[job \w+ died\] slow_check: its host stopped before it finished$/);
+				})
+			)
+	);
+	it.live("the host's note reaches the conversation once per id, across repeats", () =>
+		Effect.scoped(Effect.gen(function* () {
+			const fixture = yield* setup([say('Seen.')]);
+			return yield* Effect.gen(function* () {
+				const { agent, user } = fixture;
+				const root = yield* user('notice-root', { admin: true });
+				const c = yield* agent.start({ owner: root });
+				const note = { conversation: c, text: '[job h1 done] studio_build: built', id: 'h1' };
+				expect(yield* agent.notify(note)).toBe(true);
+				expect(yield* agent.notify(note)).toBe(false);
+				expect((yield* agent.transcript(c)).filter((r) => r.text === note.text)).toHaveLength(1);
+				expect(yield* Effect.flip(agent.notify({ ...note, conversation: randomUUID() }))).toMatchObject({ _tag: 'AgentRefusal' });
+			}).pipe(Effect.provide(fixture.context));
+		}))
+	);
+	it.live(
+		'a turn whose run loses its third lease while the host runs is released and reported at once',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const fixture = yield* setup([]);
+					return yield* Effect.gen(function* () {
+						const { t, agent, user } = fixture;
+						const root = yield* user('lease-root', { admin: true });
+						const c = yield* agent.start({ owner: root });
+						// the host that claimed the turn died; its run has lost three leases and its lease runs out again
+						yield* t.db.write({
+					text: `WITH c AS (UPDATE sys_conversation SET status = 'running', lease_until = $2::timestamptz - interval '1 minute' WHERE id = $1 RETURNING id)
+						INSERT INTO sys_run (id, automation, input, due_at, cause, depth, state, leases, attempts, started_at)
+						VALUES (gen_random_uuid()::text, 'agent.turn', jsonb_build_object('conversation', $1::text), $2::timestamptz, 'schedule', 0, 'running', 3, 3, $2::timestamptz - interval '31 minutes')`,
+					params: [c, t.clock.now()]
+				});
+						const failed = Effect.map(agent.transcript(c), (rows) => rows.filter((r) => r.meta?.tag === 'failed'));
+						yield* t.run_due();
+						// the kit's clock stands still: yield the event loop until the run-end subscriber has written
+						const tick = Effect.promise(() => new Promise<void>((done) => setTimeout(done, 0)));
+						while ((yield* failed).length === 0) yield* tick;
+						yield* t.run_due();
+						for (let i = 0; i < 20; i++) yield* tick;
+						expect(yield* failed).toMatchObject([
+							{ role: 'assistant', text: FIXED.broke, meta: { code: 'gaveUp' } }
+						]);
+						expect((yield* agent.conversation(c)).status).toBe('idle');
+					}).pipe(Effect.provide(fixture.context));
+				})
+			)
+	);
+	it.live(
+		'task stop reaches a sub-agent turn another generation runs: one cancelled report, and it ends at its next step',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const started = yield* Deferred.make<void>(),
+				gate = yield* Deferred.make<void>();
+					const fixture = yield* setup([say('Noted.')]);
+					return yield* Effect.gen(function* () {
+						const { agent, user } = fixture;
+						const root = yield* user('stop-root', { admin: true });
+						const parent = yield* agent.start({ owner: root });
+						const child = yield* agent.start({ owner: root, parent, title: 'Slow work' });
+						yield* agent.post({
+							conversation: child,
+							as: { member: root },
+							text: 'Do the slow work'
+						});
+						// another generation over the same database runs the child's turn; its model answers only after the stop
+						const other = cassette([
+					(request) => Stream.unwrap(Deferred.succeed(started, undefined).pipe(
+						Effect.andThen(Deferred.await(gate)),
+						Effect.as(use('read', { request: { quotes: { fields: ['title'] } } })(request))
+					)),
+					say('Should not be asked.')
+				]);
+						const engine = yield* Scope.make();
+						const old = yield* Layer.build(TestWorkspace.layer({
+					manifest,
+					guest: yield* guest,
+					ports: other.layer,
+					now: new Date().toISOString(),
+					db: Layer.succeed(TenantDb, Context.get(fixture.context, TenantDb))
+				})).pipe(Scope.provide(engine));
+						const turn = yield* Effect.forkChild(Context.get(old, Agents).drain(child));
+						yield* Deferred.await(started);
+						yield* agent.stop(child);
+						const reports = Effect.map(agent.transcript(parent), (rows) => rows.filter((r) => r.meta?.tag === 'report'));
+						expect((yield* reports).map((r) => r.text)).toEqual([
+					`<task id="${child}" state="cancelled">\n<summary>Background task cancelled: Slow work</summary>\n<task_result>\n\n</task_result>\n</task>`
+				]);
+						yield* Deferred.succeed(gate, undefined);
+						yield* Fiber.join(turn);
+						expect(other.requests).toHaveLength(1);
+						expect((yield* agent.conversation(child)).status).toBe('stopped');
+						expect(yield* reports).toHaveLength(1);
+						yield* Scope.close(engine, Exit.void);
+					}).pipe(Effect.provide(fixture.context));
+				})
+			)
+	);
+});
+
+describe('system agent tasks', () => {
+	// its own workspace: the host hears each task's end
+	const taskAi = cassette();
+	const ends: TaskEnd[] = [];
+	const heard = Effect.runSync(Queue.unbounded<TaskEnd>());
+	const tasks = Effect.runSync(
+		Effect.cached(
+			build(taskAi, {
+				task_ended: async (end) => {
+					ends.push(end);
+					Queue.offerUnsafe(heard, end);
+				},
+				// what a host offers: one tool to its task, one to every member, one only by policy
+				host_tools: async (authority) =>
+					(authority.actor.kind === 'system' ? ['task_report'] : ['send_feedback', 'by_policy']).map(
+						(name): HostTool => ({
+							name,
+							description: `Fixture ${name}`,
+							input: { type: 'object', properties: {} },
+							behavior: {},
+							...(name === 'send_feedback' ? { everyone: true as const } : {}),
+							call: async () => ({ called: name })
+						})
+					)
+			}).pipe(Scope.provide(fileScope))
+		)
+	);
+	const armed = (steps: readonly Step[]) =>
+		Effect.map(tasks, (fixture) => {
+			taskAi.arm(steps);
+			return fixture;
+		});
+
+	it.live('runs as the system under its policies, is refused what needs a person, and reports its end once', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { agent, t } = yield* armed([
+					use('run', { automation: 'quotes_mark', input: { title: 'held' } }, 'start'),
+					use('act', { acts: { 'quotes.create': [{ title: 'by the system agent' }] } }, 'write'),
+					say('Filed one quote.')
+				]);
+				const conversation = yield* agent.task({
+					run: 'audit-1',
+					description: 'Audit quotes',
+					prompt: 'File what you find.',
+					policies: ['rep']
+				});
+				const end = yield* Queue.take(heard);
+				expect(end).toEqual({
+					run: 'audit-1',
+					conversation,
+					state: 'completed',
+					text: 'Filed one quote.'
+				});
+				expect((yield* agent.conversation(conversation)).kind).toBe('task');
+				// an administrator's session list decodes it like any other conversation
+				expect(Schema.is(AgentConversation.fields.kind)('task')).toBe(true);
+				expect(
+					conversationRow({ id: conversation, updated_at: '2026-01-01T00:00:00Z', status: 'idle', model: 'm', kind: 'task' })
+						.kind
+				).toBe('task');
+				// no person attends: no page control, no plan card, and the automation start is refused in words
+				const [first, second] = taskAi.requests;
+				for (const waits of ['page', 'update_plan', 'run', 'ask', 'decide', 'invite', 'sync'])
+					expect(toolNames(first)).not.toContain(waits);
+				// it holds what its host offered it, though no policy names the tool
+				expect(toolNames(first)).toContain('task_report');
+				// `run` is not in its list: the call answers that there is no such tool
+				expect(JSON.stringify(toolResults(required(second))[0])).toMatch(/run/);
+				// a write its policies grant goes through as the system
+				expect(yield* quotes(t, 'by the system agent')).toHaveLength(1);
+				expect(yield* quotes(t, 'held')).toHaveLength(0);
+				// once per run: a repeated start answers the same conversation and asks the model nothing
+				const asked = taskAi.requests.length;
+				expect(yield* agent.task({ run: 'audit-1', description: 'Audit quotes', prompt: 'Again.' })).toBe(
+					conversation
+				);
+				expect(taskAi.requests).toHaveLength(asked);
+				expect(ends).toHaveLength(1);
+				// a member with no policy naming a host tool still holds the one the host offers everyone
+				const { user } = yield* tasks,
+					bob = yield* user('feedback-member', { team: 'reader' });
+				taskAi.arm([say('Hello.')]);
+				const chat = yield* agent.start({ owner: bob });
+				yield* agent.post({ conversation: chat, as: { member: bob }, text: 'Hi' });
+				yield* agent.drain(chat);
+				expect(toolNames(taskAi.requests[0])).toContain('send_feedback');
+				expect(toolNames(taskAi.requests[0])).not.toContain('by_policy');
+			})
+		)
+	);
+
+	it.live("a host's task holds the policies the administrator set, and none starts past the monthly limit", () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { agent, t } = yield* armed([say('Nothing to do.')]);
+				const settings = {
+					monthly: null,
+					member: null,
+					policies: {},
+					models: [],
+					system1: null,
+					system2: null,
+					system: SYSTEM_AGENTS
+				};
+				yield* saveAgentSettings(t.db, {
+					...settings,
+					system: { ...SYSTEM_AGENTS, improve: true, policies: ['reader'] }
+				});
+				const conversation = yield* agent.task({
+					run: 'host-1',
+					description: 'Look around',
+					prompt: 'Read the quotes.'
+				});
+				yield* Queue.take(heard);
+				const [task] = yield* agent.transcript(conversation);
+				expect(required(task).as).toEqual({ policies: ['reader'], run: 'host-1' });
+				yield* saveAgentSettings(t.db, {
+					...settings,
+					system: { ...SYSTEM_AGENTS, improve: true, monthly: 0 }
+				});
+				expect(
+					yield* Effect.result(
+						agent.task({ run: 'host-2', description: 'Refused', prompt: 'Never runs.' })
+					)
+				).toMatchObject({ _tag: 'Failure', failure: { _tag: 'FuselageError', code: 'forbidden' } });
+				yield* saveAgentSettings(t.db, { ...settings, system: { ...SYSTEM_AGENTS, improve: false } });
+				// off: the host starts none, and says why
+				expect(
+					yield* Effect.result(
+						agent.task({ run: 'host-3', description: 'Refused', prompt: 'Never runs.' })
+					)
+				).toMatchObject({
+					_tag: 'Failure',
+					failure: { message: 'An administrator has not turned automatic improvement on.' }
+				});
+			})
+		)
+	);
+});

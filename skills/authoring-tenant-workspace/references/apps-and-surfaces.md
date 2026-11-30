@@ -1,6 +1,6 @@
 # Apps and surfaces
 
-Exact shapes: `Parameters<typeof import('@norbital-ai/bolt').workspace>[0]`, `app`, `group`.
+Exact shapes: `Parameters<typeof import('@norbital-ai/fuselage').workspace>[0]`, `app`, `group`.
 
 ## Workspace, secrets & theme
 

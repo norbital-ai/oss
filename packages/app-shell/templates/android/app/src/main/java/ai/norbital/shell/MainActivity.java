@@ -26,7 +26,7 @@ public class MainActivity extends BridgeActivity {
     static final String EXTRA_PATH = "ai.norbital.shell.path";
     /** Intent extra naming the notices stream the notice came from; its origin is the one the path opens on. */
     static final String EXTRA_SOURCE = "ai.norbital.shell.source";
-    /** While the app is on screen the Bolt shell raises notices itself; the notices service stays quiet. */
+    /** While the app is on screen the Fuselage shell raises notices itself; the notices service stays quiet. */
     static volatile boolean visible = false;
 
     private Origins origins;

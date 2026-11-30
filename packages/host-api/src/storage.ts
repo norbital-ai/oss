@@ -3,12 +3,12 @@
 // database cannot load (or is not worth booting), so these reads use the branch's durable storage through this one
 // adapter. The contract is exactly these durable fields:
 //
-// - `bolt_schema`: one row; `slice -> 'tables' -> <table>` is the applied schema's store `TableSpec` of each table below.
+// - `fus_schema`: one row; `slice -> 'tables' -> <table>` is the applied schema's store `TableSpec` of each table below.
 // - `sys_user`, keyed `text`: `name` text; `email` and `phone` optional text; `active` and `admin` bool;
 //   `phone_key` computed text, `phone`'s digits (`regex_replace(phone, '\D', '')`).
 // - `sys_integration`, keyed `text`: `active` bool.
-// - `bolt_credential`: `instance`, the `sys_integration` id each sealed credential belongs to (an engine table every
-//   schema apply re-asserts with the `bolt_schema` row).
+// - `fus_credential`: `instance`, the `sys_integration` id each sealed credential belongs to (an engine table every
+//   schema apply re-asserts with the `fus_schema` row).
 //
 // Every read admits the branch first, in the same snapshot as its rows: the applied slice must declare these fields as
 // written here. Another layout, a missing table or column, or no applied schema refuses `UnknownStorage`; nothing is
@@ -73,7 +73,7 @@ const admitted = (
 ): Effect.Effect<readonly Rows[], DbError | UnknownStorage> =>
 	db
 		.read([
-			{ text: "SELECT slice -> 'tables' -> $1::text AS layout FROM bolt_schema", params: [table] },
+			{ text: "SELECT slice -> 'tables' -> $1::text AS layout FROM fus_schema", params: [table] },
 			...statements
 		])
 		.pipe(
@@ -126,7 +126,7 @@ export const branch_storage = (db: RawDb) => {
 		/** Whether an active instance holds credentials: the links a host reopens. */
 		paired: admitted(db, 'sys_integration', Instances, [
 			{
-				text: 'SELECT EXISTS (SELECT 1 FROM sys_integration i WHERE i.active AND EXISTS (SELECT 1 FROM bolt_credential c WHERE c.instance = i.id)) AS paired',
+				text: 'SELECT EXISTS (SELECT 1 FROM sys_integration i WHERE i.active AND EXISTS (SELECT 1 FROM fus_credential c WHERE c.instance = i.id)) AS paired',
 				params: []
 			}
 		]).pipe(

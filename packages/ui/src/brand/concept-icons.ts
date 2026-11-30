@@ -1,9 +1,9 @@
-// Bolt's concept icons (brand): one line glyph per concept the product teaches, on a 24px grid at stroke 2. `base` is
+// Fuselage's concept icons (brand): one line glyph per concept the product teaches, on a 24px grid at stroke 2. `base` is
 // drawn in the current colour, `accent` in the brand accent (`--product-icon-accent`), so each glyph
 // carries exactly one accented stroke and follows the theme through the token.
 
 /**
- * A Bolt concept: the `workspace`; the five stages (`model`, `access`, `automation`, `interface`, `studio`); the
+ * A Fuselage concept: the `workspace`; the five stages (`model`, `access`, `automation`, `interface`, `studio`); the
  * building blocks within them (`models` … `releases`); and the docs' own entries (`quick-start`, `examples`, `api`).
  */
 export type ConceptName = keyof typeof CONCEPT_ICONS;

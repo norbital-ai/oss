@@ -25,7 +25,7 @@ reason and confirm.
 	import * as Popover from '../primitives/popover/index.js';
 	import Glyph, { type GlyphName } from '../primitives/icon/Glyph.svelte';
 	import { format } from '../kinds/kind.js';
-	import { bolt_of } from '../client/context.js';
+	import { fuselage_of } from '../client/context.js';
 	import { label, msg, catalogText } from '../text/messages.js';
 	import { skipText } from '../record/history.js';
 	import { approvalStatus, moveText } from './row.js';
@@ -33,7 +33,7 @@ reason and confirm.
 	import type { TimelineEntry } from '../timeline/timeline.js';
 
 	let { ctx, requests, on_outcome }: ApprovalPanelProps = $props();
-	const bolt = $derived(bolt_of(ctx));
+	const fuselage = $derived(fuselage_of(ctx));
 	const kinds = $derived(ctx.ui.kinds);
 	const ids = $props.id();
 	type Entry = ApprovalView['log'][number];
@@ -46,7 +46,7 @@ reason and confirm.
 		entries: readonly Entry[];
 	};
 
-	const locale = $derived(kinds.locale ?? bolt.locale);
+	const locale = $derived(kinds.locale ?? fuselage.locale);
 	const at = (value: string) => format({ kind: 'instant' }, value, { locale, zone: kinds.zone });
 	const day = (value: string) =>
 		new Intl.DateTimeFormat(locale, {
@@ -82,7 +82,7 @@ reason and confirm.
 		withdrawn: 'Withdrawn',
 		later: 'Later'
 	};
-	const lookText = (look: Look) => catalogText(bolt, `approval.look.${look}`, LOOK_TEXT[look]);
+	const lookText = (look: Look) => catalogText(fuselage, `approval.look.${look}`, LOOK_TEXT[look]);
 
 	function nodes(v: ApprovalView): Node[] {
 		const request = v.log.find((e) => e.move === 'request');
@@ -90,7 +90,7 @@ reason and confirm.
 		return [
 			{
 				key: 'request',
-				label: msg(bolt, 'approval.move.request'),
+				label: msg(fuselage, 'approval.move.request'),
 				caption: `${who(request?.by ?? v.requestor)} · ${day(request?.at ?? v.at)}`,
 				look: 'done',
 				entries: request === undefined ? [] : [request]
@@ -119,7 +119,7 @@ reason and confirm.
 							: last === undefined
 								? ''
 								: look === 'withdrawn'
-									? `${msg(bolt, 'approval.withdrawnBy', { who: who(last.by) })} · ${day(last.at)}`
+									? `${msg(fuselage, 'approval.withdrawnBy', { who: who(last.by) })} · ${day(last.at)}`
 									: `${who(last.by)} · ${day(last.at)}`,
 					look,
 					entries
@@ -138,22 +138,22 @@ reason and confirm.
 	const glyph = (look: Look): GlyphName | null =>
 		look === 'done' ? 'check' : look === 'changes' ? 'alert' : look === 'rejected' ? 'x' : null;
 	const changedText = (v: ApprovalView, e: Entry) =>
-		(e.changed ?? []).map((f) => label(bolt, v.model, f)).join(', ');
+		(e.changed ?? []).map((f) => label(fuselage, v.model, f)).join(', ');
 	/** One move as a timeline entry: what · who · when, its reason quoted, what it changed or rolled back below. */
 	const entryOf = (v: ApprovalView, e: Entry, k: number): TimelineEntry => ({
 		key: `${k}`,
 		action: e.move,
-		line: [moveText(bolt, e.move), who(e.by), at(e.at)],
+		line: [moveText(fuselage, e.move), who(e.by), at(e.at)],
 		quote: e.reason,
 		notes: [
 			...(e.move === 'resubmit' && changedText(v, e) !== ''
-				? [{ kind: 'changed', text: msg(bolt, 'approval.changed', { fields: changedText(v, e) }) }]
+				? [{ kind: 'changed', text: msg(fuselage, 'approval.changed', { fields: changedText(v, e) }) }]
 				: []),
 			...(e.rolled_back !== undefined && e.rolled_back.length > 0
 				? [{
 						kind: 'rolled-back',
-						text: `${msg(bolt, 'approval.rolled_back')}: ${e.rolled_back
-							.map((r) => `${label(bolt, r.model)} ${catalogText(bolt, `approval.action.${r.action}`, r.action)}`)
+						text: `${msg(fuselage, 'approval.rolled_back')}: ${e.rolled_back
+							.map((r) => `${label(fuselage, r.model)} ${catalogText(fuselage, `approval.action.${r.action}`, r.action)}`)
 							.join(', ')}`
 					}]
 				: []),
@@ -161,8 +161,8 @@ reason and confirm.
 				? [{
 						kind: 'skipped',
 						warn: true,
-						text: `${msg(bolt, 'approval.skipped')}: ${e.skipped
-							.map((x) => `${label(bolt, x.model, x.field)} (${skipText(bolt, x.reason)})`)
+						text: `${msg(fuselage, 'approval.skipped')}: ${e.skipped
+							.map((x) => `${label(fuselage, x.model, x.field)} (${skipText(fuselage, x.reason)})`)
 							.join(', ')}`
 					}]
 				: [])
@@ -182,7 +182,7 @@ reason and confirm.
 		{#if requests.length > 1}
 			<div class="flex flex-wrap items-center gap-2">
 				<label for={`${ids}-scope`} class="text-label"
-					>{msg(bolt, 'approval.request')}</label
+					>{msg(fuselage, 'approval.request')}</label
 				>
 				<select
 					id={`${ids}-scope`}
@@ -194,7 +194,7 @@ reason and confirm.
 					data-view="approval-scope"
 				>
 					{#each [...ordered.entries()].reverse() as [i, r] (r.id)}<option value={r.id}
-							>#{i + 1} · {approvalStatus(bolt, r.status)} · {day(r.at)}</option
+							>#{i + 1} · {approvalStatus(fuselage, r.status)} · {day(r.at)}</option
 						>{/each}
 				</select>
 			</div>
@@ -254,7 +254,6 @@ reason and confirm.
 									/>{/if}{/if}
 						</Popover.Trigger>
 						<Popover.Content
-							trap_focus={false}
 							on_open_auto_focus={(e) => e.preventDefault()}
 							class="flex w-72 max-w-[calc(100vw-2rem)] flex-col gap-2 p-3"
 							data-view="approval-step-log"
@@ -262,7 +261,7 @@ reason and confirm.
 							<p class="text-sm font-semibold">{node.label}</p>
 							{#if node.entries.length === 0}<p class="text-meta">
 									{node.look === 'active'
-										? msg(bolt, 'approval.noDecision')
+										? msg(fuselage, 'approval.noDecision')
 										: lookText(node.look)}
 								</p>
 							{:else}<Timeline entries={node.entries.map((e, k) => entryOf(v, e, k))} />{/if}
@@ -279,8 +278,8 @@ reason and confirm.
 		{#if v.log.length > 1}
 			<!-- every round in order (requested, changes asked and why, resubmitted, …), not only the current step's -->
 			<section class="flex flex-col gap-2" data-view="approval-history">
-				<p class="text-label">{msg(bolt, 'approval.history')}</p>
-				<Timeline entries={v.log.map((e, k) => entryOf(v, e, k))} label={msg(bolt, 'approval.history')} />
+				<p class="text-label">{msg(fuselage, 'approval.history')}</p>
+				<Timeline entries={v.log.map((e, k) => entryOf(v, e, k))} label={msg(fuselage, 'approval.history')} />
 			</section>
 		{/if}
 
@@ -288,7 +287,7 @@ reason and confirm.
 			<!-- where a request with no history stands; once it has one, its last entry says so and why -->
 			{@const last = [...v.log].reverse().find((e) => DECISIVE.has(e.move))}
 			<div class="flex flex-col gap-0.5" role="status" data-view="approval-outcome">
-				<p class="font-medium">{approvalStatus(bolt, v.status)}{last === undefined ? '' : ` · ${who(last.by)}`}</p>
+				<p class="font-medium">{approvalStatus(fuselage, v.status)}{last === undefined ? '' : ` · ${who(last.by)}`}</p>
 				{#if last?.reason}<p class="text-caption whitespace-pre-wrap wrap-anywhere" data-reason>
 						“{last.reason}”
 					</p>{/if}
@@ -296,7 +295,7 @@ reason and confirm.
 		{/if}
 
 		{#if v.stalled}<p class="text-caption text-destructive" role="status" data-view="approval-stalled">
-				{msg(bolt, 'approval.stalled')}
+				{msg(fuselage, 'approval.stalled')}
 			</p>{/if}
 
 		{#if v.status === 'ChangesRequested' && v.mine}<p
@@ -304,7 +303,7 @@ reason and confirm.
 				role="status"
 				data-view="approval-resubmit"
 			>
-				{msg(bolt, 'approval.resubmitOnSave')}
+				{msg(fuselage, 'approval.resubmitOnSave')}
 			</p>{/if}
 
 		<ApprovalControls {ctx} request={v} {on_outcome} />

@@ -1,0 +1,22 @@
+{
+	"extends": "../tsconfig.json",
+	"compilerOptions": {
+		"noEmit": true,
+		"declaration": false,
+		"rootDir": "../../..",
+		"types": ["node", "vitest/globals", "vite/client"],
+		// Fuselage's source, as the suite's Vite aliases it (`vitest.config.ts`): one copy of every Fuselage module
+		"paths": {
+			"@norbital-ai/fuselage": ["../../fuselage/src/index.ts"],
+			"@norbital-ai/fuselage/artifact": ["../../fuselage/src/engine/artifact/index.ts"],
+			"@norbital-ai/fuselage/engine": ["../../fuselage/src/engine/index.ts"],
+			"@norbital-ai/fuselage/errors": ["../../fuselage/src/decl/errors.ts"],
+			"@norbital-ai/fuselage/host-api": ["../../fuselage/src/host-api.ts"],
+			"@norbital-ai/fuselage/protocol": ["../../fuselage/src/protocol/index.ts"],
+			"@norbital-ai/fuselage/tooling": ["../../fuselage/src/tooling/index.ts"]
+		}
+	},
+	// the literal names Fuselage's type corpus registers, which the kit's typed callers read
+	"include": ["./**/*.ts", "../src/**/*.ts", "../../fuselage/tests/types/registry.ts"],
+	"exclude": []
+}

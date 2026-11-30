@@ -45,8 +45,8 @@ const rows = yield * execute(statement.sql);
 const page = yield * statement.decode(rows);
 ```
 
-This is the standalone store's own read form over a whole schema. Bolt never sends it: its one read is a read
-request (`query({ person: { … }, 'person.company': { fields: ['name'] } })`), which Bolt lowers to this IR with the
+This is the standalone store's own read form over a whole schema. Fuselage never sends it: its one read is a read
+request (`query({ person: { … }, 'person.company': { fields: ['name'] } })`), which Fuselage lowers to this IR with the
 catalog's read layers of the output the root names. A scoped read (a `Scope`) nests only that output's layers, each
 scoped by its root's arms for that output and path (`Scope.rows(path, output)`); a `where` may still cross any relation
 into a model the reader reads, through that model's own access point.
@@ -123,7 +123,7 @@ indexes and immutable programs. `log_statements` compiles scoped append/search/d
 operations. Identical retries succeed; changed content under one id refuses the entire append. Scoped logs keep
 durable retirement tombstones and protect maintenance with a private backend/transaction capability.
 
-Hosts keep these payloads in a separate database. Bolt supplies its audit envelope through `audit_log_spec`;
+Hosts keep these payloads in a separate database. Fuselage supplies its audit envelope through `audit_log_spec`;
 both standalone adapters and managed hosts use Store's compiled operations. Retention follows native wall-clock
 recording time, independently of an event's occurrence time.
 
@@ -156,7 +156,7 @@ At application time `pending` validates the lock and the database's applied pref
 and `record_applied(file)` in one transaction. Once applied, a file's text is immutable; subsequent changes belong in
 the next file. Store supplies the format and SQL; the host owns scratch databases, file I/O and execution.
 
-Bolt's `bolt build` creates or extends the workspace's `migrations/` directory and verifies it. `bolt check` verifies
+Fuselage's `fuselage build` creates or extends the workspace's `migrations/` directory and verifies it. `fuselage check` verifies
 an existing history. The artifact includes the verified files in its digest. A host applies those files before
 activation. A host's control store uses the same declarations and file format with its own native connections.
 
@@ -177,7 +177,7 @@ prefix and checks the actual prefix before and after applying each file. `migrat
 and physical-definition checks for the host's prepared atomic batch. Concurrent schema observation also needs
 the host's migration lock; filtering malformed catalog rows would conceal drift. `INTROSPECT` includes noninternal triggers
 and function overload identities; extension-owned implementation definitions are excluded, with extension names
-retained. These proofs assume the same schema namespace used by scratch replay (Bolt uses `public`).
+retained. These proofs assume the same schema namespace used by scratch replay (Fuselage uses `public`).
 `physical_definitions_of` serializes shared native definitions once across prefixes, compressing large definitions
 in the version 2 format while leaving ordinary definitions readable. `read_physical_definitions` expands packed,
 version 1 indexed and existing unindexed proofs. Prefix hashes still cover the
@@ -186,7 +186,7 @@ exact expanded definitions. Invalid references and changed definitions are refus
 A safe widening from integer to bigint or numeric uses `ALTER COLUMN TYPE` and preserves rows. Other unsupported
 or narrowing changes retain explicit destructive/manual handling. Statement risk metadata exposes exclusive locks,
 blocked writes, validation scans, index rebuilds and possible rewrites. Ordinary indexes and per-file atomic DDL
-cannot promise zero downtime. Bolt bounds lock waits to five seconds and rolls back on refusal; retry after removing
+cannot promise zero downtime. Fuselage bounds lock waits to five seconds and rolls back on refusal; retry after removing
 the blocker. `CONCURRENTLY` index operations and transaction-control statements are refused inside atomic files.
 For larger changes, use expand/backfill/contract releases; externally coordinated online index creation is outside
 this atomic file workflow.
@@ -196,20 +196,20 @@ baseline replays against the same physical schema, retains the original SQL and 
 `pending`. A fresh ledger chooses the longest verified baseline. A partially or fully migrated original history
 continues its exact original suffix; an older baseline continues the suffix after its own cutoff. No applied ledger
 record is rewritten. Data transformations, row-creating histories, and unproved sequence operations cannot be
-replaced by a schema-only baseline. Bolt exposes this as `bolt build --squash=<name>` and commits retained originals
+replaced by a schema-only baseline. Fuselage exposes this as `fuselage build --squash=<name>` and commits retained originals
 under `migrations/archive/`, alternatives under `migrations/squashes/`, and their receipts in the same lock.
 
 The focused acceptance coverage is kept with its owner:
 
-| Behavior                                                               | Edge case coverage                                                             |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| Related entities, locality, one statement and indexed lookup plans     | `tests/read.test.ts`, `tests/explain.test.ts`                                  |
-| Cascade, restrict, optional set-null and audited stale revisions       | `tests/delete.test.ts`                                                         |
-| Initial states, transition/edit guards and atomic refusal              | `tests/state.test.ts`, `tests/schema-validation.test.ts`                       |
-| Direct SQL constraints, immutable keys, state and audit rules          | `tests/native-invariants.test.ts`                                              |
-| Persisted JSON structures and codec null/default/union parity          | `tests/json-invariants.test.ts`                                                |
-| Literal projections, paths, references, aggregates and rejected inputs | `tests/types.test.ts`, `tests/value-types.test.ts`                             |
-| Preserved rows on safe widening and operational risks                  | `tests/planning.test.ts`                                                       |
-| Edited SQL/source mismatch and live drift refusal                      | Bolt `tests/migrations.integration.test.ts`                                    |
-| Immutable squash receipts, partial histories and repeated squashes     | `tests/migration-history.test.ts`, Bolt `tests/migrations.integration.test.ts` |
-| Native PostgreSQL parameter parity for JSON, arrays and relations      | Deployed Neon acceptance (not a local suite)                                   |
+| Behavior                                                               | Edge case coverage                                                                 |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Related entities, locality, one statement and indexed lookup plans     | `tests/read.test.ts`, `tests/explain.test.ts`                                      |
+| Cascade, restrict, optional set-null and audited stale revisions       | `tests/delete.test.ts`                                                             |
+| Initial states, transition/edit guards and atomic refusal              | `tests/state.test.ts`, `tests/schema-validation.test.ts`                           |
+| Direct SQL constraints, immutable keys, state and audit rules          | `tests/native-invariants.test.ts`                                                  |
+| Persisted JSON structures and codec null/default/union parity          | `tests/json-invariants.test.ts`                                                    |
+| Literal projections, paths, references, aggregates and rejected inputs | `tests/types.test.ts`, `tests/value-types.test.ts`                                 |
+| Preserved rows on safe widening and operational risks                  | `tests/planning.test.ts`                                                           |
+| Edited SQL/source mismatch and live drift refusal                      | Fuselage `tests/migrations.integration.test.ts`                                    |
+| Immutable squash receipts, partial histories and repeated squashes     | `tests/migration-history.test.ts`, Fuselage `tests/migrations.integration.test.ts` |
+| Native PostgreSQL parameter parity for JSON, arrays and relations      | Deployed Neon acceptance (not a local suite)                                       |

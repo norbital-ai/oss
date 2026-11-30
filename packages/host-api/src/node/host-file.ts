@@ -1,5 +1,5 @@
 // A host file (`norbital.host.ts`): operator code that default-exports a host's `Facilities` and optionally its `serving`
-// parts (bolt-server, `bolt dev --host`). It is executable input: its records are validated as it loads, and each
+// parts (fuselage-server, `fuselage dev --host`). It is executable input: its records are validated as it loads, and each
 // callback's answer when it returns.
 import { pathToFileURL } from 'node:url';
 import { Effect, FileSystem, Option, Path, Schema } from 'effect';

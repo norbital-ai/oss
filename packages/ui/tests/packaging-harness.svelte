@@ -2,7 +2,7 @@
 	import type { UiContext } from '../src/client/contract.js';
 	import type { ComponentProps } from 'svelte';
 	import type { KindsHost } from '../src/kinds/context.js';
-	import type { ViewBolt } from '../src/client/contract.js';
+	import type { ViewFuselage } from '../src/client/contract.js';
 	import NativeTable, { type TableSource } from '../src/table/Table.svelte';
 	const Table = NativeTable<TableSource>;
 	export type PackagingPart =
@@ -12,7 +12,7 @@
 		| { part: 'record'; props: Omit<ComponentProps<typeof RecordShell>, 'ctx'> }
 		| { part: 'controls'; props: Omit<ComponentProps<typeof Controls>, 'ctx'> };
 	export type PackagingHarnessProps = PackagingPart & {
-		bolt: ViewBolt;
+		fuselage: ViewFuselage;
 		catalog: NonNullable<KindsHost['catalog']>;
 		customFields?: KindsHost['custom_fields'];
 		representations?: Parameters<typeof provide_representations>[0];
@@ -20,7 +20,7 @@
 </script>
 
 <script lang="ts">
-	// Mounts one kit part under a scripted `bolt`, catalog, custom fields and representation registry.
+	// Mounts one kit part under a scripted `fuselage`, catalog, custom fields and representation registry.
 	import { Layer, ManagedRuntime } from 'effect';
 	import { onDestroy } from 'svelte';
 	import { mount_edge } from '../src/effect/index.js';
@@ -33,14 +33,14 @@
 	let fixture: PackagingHarnessProps = $props();
 	onDestroy(mount_edge(ManagedRuntime.make(Layer.empty)));
 	// svelte-ignore state_referenced_locally
-	const ctx: UiContext = { ui: { bolt: fixture.bolt, kinds: {
+	const ctx: UiContext = { ui: { fuselage: fixture.fuselage, kinds: {
 		get catalog() {
 			return fixture.catalog;
 		},
 		get custom_fields() {
 			return fixture.customFields;
 		},
-		query: (request) => fixture.bolt.query(request)
+		query: (request) => fixture.fuselage.query(request)
 	} } };
 	// svelte-ignore state_referenced_locally
 	provide_representations(fixture.representations ?? {});

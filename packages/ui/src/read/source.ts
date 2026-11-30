@@ -1,4 +1,4 @@
-// A view's source: a native read (`bolt.aggregate` by buckets, a declared query) or a local array.
+// A view's source: a native read (`fuselage.aggregate` by buckets, a declared query) or a local array.
 import type { Query } from '../client/contract.js';
 import type { Page, Values } from '../model/types.js';
 import { queryState, type ReadState } from './state.js';

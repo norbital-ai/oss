@@ -1,20 +1,20 @@
 // host-op: the one signed-host-operation scheme for hosts and their operator CLIs. A MAC
 // (HMAC-SHA256, base64url) over the newline-joined `v1 · scope · host · op · ts · nonce · sha256(body)`, carried in the
-// `bolt-op-*` headers. A request older or newer than five minutes, one for another scope, host or operation, a bad MAC
+// `fuselage-op-*` headers. A request older or newer than five minutes, one for another scope, host or operation, a bad MAC
 // and a replayed nonce are refused before the body is read as an operation. Nonces are durable: the host's `NonceStore`.
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Clock, Effect, Schema } from 'effect';
 
 /** The request headers a signed operation travels in: its name, timestamp (epoch ms), nonce and MAC. */
 export const OP_HEADERS = {
-	op: 'bolt-op-name',
-	ts: 'bolt-op-ts',
-	nonce: 'bolt-op-nonce',
-	mac: 'bolt-op-mac'
+	op: 'fuselage-op-name',
+	ts: 'fuselage-op-ts',
+	nonce: 'fuselage-op-nonce',
+	mac: 'fuselage-op-mac'
 } as const;
 /** How far a signature's timestamp may be from the verifier's clock, either way. */
 export const OP_WINDOW_MS = 5 * 60_000;
-/** The secret and the scope it signs for: a workspace handle (bolt-server) or a platform deployment environment. */
+/** The secret and the scope it signs for: a workspace handle (fuselage-server) or a platform deployment environment. */
 export type OpKey = { readonly secret: string | Uint8Array; readonly scope: string };
 /**
  * Where a host keeps the nonces it has accepted. `claim` succeeds with `true` the first time a nonce is offered and

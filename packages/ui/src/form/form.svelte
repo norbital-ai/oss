@@ -103,7 +103,7 @@ approval control and repeat no declared default.
 	import Alert from '../primitives/alert/alert.svelte';
 	import { ui_text } from '../primitives/utils.js';
 	import { provide_model, provide_field_text } from '../model/context.js';
-	import { bolt_of } from '../client/context.js';
+	import { fuselage_of } from '../client/context.js';
 	import { use_record_view } from '../record/context.js';
 	import { formSpec } from './draft.js';
 	import FormBody from './form-body.svelte';
@@ -131,7 +131,7 @@ approval control and repeat no declared default.
 		acts,
 		size
 	}: FormProps<S> = $props();
-	const bolt = $derived(bolt_of(ctx));
+	const fuselage = $derived(fuselage_of(ctx));
 	const host = $derived(ctx.ui.kinds);
 	const t = ui_text();
 	const model = $derived(typeof of === 'string' ? of : '');
@@ -165,7 +165,7 @@ approval control and repeat no declared default.
 	const act = (
 		batch: Readonly<Record<string, Value>>,
 		options?: { key?: string }
-	) => bolt.act(batch, options);
+	) => fuselage.act(batch, options);
 
 	// an update needs its row: the page's, else the record shell's shown one (the scrubbed revision while one is picked),
 	// else one read; a stale link shows "Not found or no access"
@@ -185,7 +185,7 @@ approval control and repeat no declared default.
 	const fetchedRow = $derived(
 		directRow !== undefined || id === undefined
 			? null
-			: bolt.query(by_id(model, id)).pipe(
+			: fuselage.query(by_id(model, id)).pipe(
 					Effect.map((answer): Row | null => first_of(answer, model)),
 					Effect.catch(() => Effect.succeed(null))
 				)
@@ -217,7 +217,7 @@ approval control and repeat no declared default.
 			: Effect.forEach(
 					parents,
 					(parent) =>
-						bolt.query(by_id(parent.of, parent.id, parent.fields)).pipe(
+						fuselage.query(by_id(parent.of, parent.id, parent.fields)).pipe(
 							Effect.map((answer) => first_of(answer, parent.of)),
 							Effect.map((record) =>
 								Object.fromEntries(

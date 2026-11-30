@@ -149,7 +149,7 @@ export interface ConvertPort {
  * The host's headless browser printing one workspace page to PDF (`ctx.convert.record`). `path` is under the
  * workspace's public URL (`/?record=<model>/<id>&print`); every request the page makes carries the header
  * `authorization: <authorization>` (a render grant, valid only while this call runs). The host loads the page with
- * print media, waits until `<html data-bolt-print="ready">` (or `"failed"`, a refusal: answer it as an error), and
+ * print media, waits until `<html data-fuselage-print="ready">` (or `"failed"`, a refusal: answer it as an error), and
  * answers `page.pdf()` with its CSS page size and backgrounds.
  */
 export interface RenderPort {
@@ -211,7 +211,7 @@ export function six_digits(): string {
 	}
 }
 /**
- * A local host's phone verifier: its own code, printed by `log` as `(sign-in code 123456)` (bolt dev, a local host,
+ * A local host's phone verifier: its own code, printed by `log` as `(sign-in code 123456)` (fuselage dev, a local host,
  * tests). `fixed` is `123456`.
  */
 export function logged_phone(log: (line: string) => void, fixed = false): PhoneVerifier {
@@ -246,7 +246,7 @@ export interface DeadlinesPort {
 }
 /**
  * The tenant's secrets key, held by the host: AES-256-GCM envelopes (`iv ‖ tag ‖ ciphertext`) bound to `aad`
- * (`bolt\0<owner>\0<name>`), so a copied envelope never opens under another owner or name. `open` answers `null` for
+ * (`fuselage\0<owner>\0<name>`), so a copied envelope never opens under another owner or name. `open` answers `null` for
  * an envelope that does not open under this key and `aad`.
  */
 export interface KeysPort {
@@ -368,7 +368,7 @@ type Optional<T> = T | Off;
  * Everything a host supplies to run a bundle.
  *
  * Without a host file, Colony supplies them all (tethered, the default). A workspace's `norbital.host.ts`, or the file
- * `bolt dev --host=<file>` names, serves it untethered (`bolt dev`, bolt-server): its default export is this record
+ * `fuselage dev --host=<file>` names, serves it untethered (`fuselage dev`, fuselage-server): its default export is this record
  * (`satisfies Facilities`), and an optional `serving` export adds the parts served around it ({@link Serving}). The
  * host file never enters the release's source. Every key is required: `off` is the only way to leave an optional
  * member out, and `mail` has none. Activation refuses a bundle whose recorded needs name a member left `off`, naming

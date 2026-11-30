@@ -152,7 +152,7 @@ describe('reading the watched folder', () => {
 			})
 	);
 	it.effect(
-		'anything else is inbound mail with its headers (an auto-reply included: bolt tells it from a person)',
+		'anything else is inbound mail with its headers (an auto-reply included: fuselage tells it from a person)',
 		() =>
 			Effect.gen(function* () {
 				const r = yield* readMail(
@@ -433,7 +433,7 @@ describe('the mailbox link (password)', () => {
 	);
 
 	it.live(
-		'attaches what bolt read for the message: each file its own MIME part with its name and content type',
+		'attaches what fuselage read for the message: each file its own MIME part with its name and content type',
 		() =>
 			Effect.gen(function* () {
 				const { h, input, smtp } = yield* setup();

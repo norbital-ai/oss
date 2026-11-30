@@ -1,0 +1,657 @@
+<script lang="ts">
+	import { tick, onDestroy } from 'svelte';
+	import { run } from '@norbital-ai/ui/effect';
+	import { Button, Timeline, type TimelineEntry } from '@norbital-ai/ui';
+	import type { ShellApi } from './api-types.ts';
+	import type { TourPlan, TourTarget } from './tour.ts';
+	import { resolveLandmark, uncovered } from './tour-dom.ts';
+
+	let {
+		api,
+		locale,
+		t,
+		path,
+		present,
+		admin,
+		on_build,
+		on_feedback
+	}: {
+		api: ShellApi;
+		locale: string;
+		t: (key: string) => string;
+		path: string;
+		present: (target: TourTarget | null, finish?: boolean) => void;
+		/** Whether the member administers the workspace: a missing capability is theirs to build, else to ask for. */
+		admin: boolean;
+		/** Hands a goal no route reaches to Norbius as a build request; absent where the member cannot build. */
+		on_build: ((goal: string) => void) | null;
+		/** Opens Feedback for the workspace's administrators with the goal as its draft; absent where the host takes none. */
+		on_feedback: ((draft: string) => void) | null;
+	} = $props();
+	const cn = $derived(locale.startsWith('zh'));
+	const tab = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+		byte.toString(16).padStart(2, '0')
+	).join('');
+	let replanning = false;
+	let open = $state(false),
+		busy = $state(false),
+		goal = $state(''),
+		/** The goal as planned: the tunnel shows it instead of asking again. */
+		asked = $state('');
+	let plan = $state<typeof TourPlan.Type | null>(null);
+	let revision = 0,
+		serial = 0,
+		index = $state(-1);
+	let error = $state(''),
+		expectedPath: string | null = null;
+	let target = $state<HTMLElement | null>(null),
+		rect = $state<DOMRect | null>(null);
+	let overlay = $state<HTMLElement>(),
+		launcher: HTMLElement | null = null,
+		endButton = $state<HTMLButtonElement>();
+	let frame = 0,
+		down: HTMLElement | null = null,
+		backdropDown = false,
+		dismissOnClick = false;
+	const pathname = () => path.split(/[?#]/)[0] ?? '/';
+	let recheckTimer: number | undefined;
+	const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+	const unavailable = () =>
+		cn
+			? '此步骤已无法验证。请重新规划路线。'
+			: 'This step could not be verified. Plan again from here.';
+	function clear() {
+		cancelAnimationFrame(frame);
+		clearTimeout(recheckTimer);
+		target = null;
+		rect = null;
+		down = null;
+		backdropDown = false;
+		dismissOnClick = false;
+	}
+	function discard(outcome?: 'unavailable' | 'recovered' | 'finished') {
+		const session = plan?.outcome === 'route' ? plan.session : undefined;
+		if (session)
+			void run(
+				api.tourMove({
+					session,
+					tab,
+					revision,
+					path: pathname(),
+					direction: 'end',
+					...(outcome ? { outcome } : {})
+				})
+			).catch(() => {});
+		plan = null;
+		index = -1;
+		revision = 0;
+	}
+	function stop(restore = true, finish = false) {
+		const destination = finish ? target : null;
+		serial++;
+		clear();
+		discard(finish ? (replanning ? 'recovered' : 'finished') : undefined);
+		replanning = false;
+		present(null, finish);
+		open = false;
+		busy = false;
+		expectedPath = null;
+		if (restore) {
+			void tick().then(() => {
+				if (open) return;
+				if (destination?.isConnected) destination.focus({ preventScroll: true });
+				if (document.activeElement !== destination || !destination) launcher?.focus();
+			});
+		}
+	}
+	function paused(message = unavailable()) {
+		serial++;
+		clear();
+		discard('unavailable');
+		replanning = true;
+		present(null);
+		expectedPath = null;
+		busy = false;
+		error = message;
+	}
+	$effect(() => {
+		const current = path;
+		if (open && expectedPath !== null && current !== expectedPath) paused();
+	});
+	onDestroy(() => {
+		if (open) stop(false);
+	});
+	function watchTarget(id: string, element: HTMLElement) {
+		const measure = () => {
+			if (resolveLandmark(id) !== element || !uncovered(element)) {
+				paused();
+				return;
+			}
+			const r = element.getBoundingClientRect();
+			if (
+				!rect ||
+				r.x !== rect.x ||
+				r.y !== rect.y ||
+				r.width !== rect.width ||
+				r.height !== rect.height
+			)
+				rect = r;
+			frame = requestAnimationFrame(measure);
+		};
+		const mine = serial;
+		const check = async () => {
+			if (mine !== serial || plan?.outcome !== 'route') return;
+			try {
+				const answer = await run(
+					api.tourMove({
+						session: plan.session,
+						tab,
+						revision,
+						path: pathname(),
+						direction: 'check'
+					})
+				);
+				if (mine !== serial) return;
+				if (answer.target?.id !== id) {
+					paused();
+					return;
+				}
+				recheckTimer = window.setTimeout(check, 15000);
+			} catch (cause) {
+				if (mine === serial) {
+					if (billingPause(cause)) stop();
+					else paused();
+				}
+			}
+		};
+		target = element;
+		recheckTimer = window.setTimeout(check, 15000);
+		measure();
+	}
+	function billingPause(cause: unknown) {
+		return typeof cause === 'object' && cause !== null && 'status' in cause && cause.status === 402;
+	}
+	async function prepare() {
+		const mine = ++serial;
+		clear();
+		discard();
+		present(null);
+		open = true;
+		busy = true;
+		error = '';
+		expectedPath = path;
+		await tick();
+		overlay?.showPopover?.();
+		endButton?.focus();
+		const request =
+			goal.trim() ||
+			(cn
+				? '带我熟悉工作区，并找到第一个有用的操作。'
+				: 'Show me what is in my workspace and one useful first action.');
+		asked = goal.trim();
+		try {
+			const response = await run(api.tourPlan({ tab, locale, page: pathname(), goal: request }));
+			if (mine !== serial) {
+				if (response.outcome === 'route')
+					void run(
+						api.tourMove({
+							session: response.session,
+							tab,
+							revision: 0,
+							path: pathname(),
+							direction: 'end'
+						})
+					).catch(() => {});
+				return;
+			}
+			plan = response;
+			// Desktop chrome is already mounted. Hidden future menus and routes are checked after their reveal.
+			if (
+				response.outcome === 'route' &&
+				response.checks.some(
+					(check) =>
+						(!check.sidebar || matchMedia('(min-width:48rem)').matches) &&
+						!resolveLandmark(check.id)
+				)
+			) {
+				paused();
+				return;
+			}
+		} catch (cause) {
+			if (mine === serial && billingPause(cause)) {
+				stop();
+				return;
+			}
+			if (mine === serial)
+				error = cn
+					? '找不到可用的路线。请尝试其他目标。'
+					: 'Norbius could not prepare an available route. Try another goal.';
+		} finally {
+			if (mine === serial) busy = false;
+		}
+	}
+	/** The shell's launcher (beside the bell, and on the home page) opens the walkthrough at its question; focus returns to it. */
+	export function start() {
+		launcher = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		again();
+		open = true;
+		void tick().then(() => {
+			overlay?.showPopover?.();
+			document.getElementById('tour-goal')?.focus();
+		});
+	}
+	/** Norbius hands the tab a person's goal: the same walkthrough the launcher opens, planned and checked here. */
+	export function begin(request: string) {
+		goal = request;
+		void prepare();
+	}
+	/** Back to the first step of the tunnel: a new goal, nothing of the last plan kept. */
+	function again() {
+		serial++;
+		clear();
+		discard();
+		replanning = false;
+		present(null);
+		expectedPath = path;
+		busy = false;
+		error = '';
+		goal = '';
+		asked = '';
+	}
+	/** The same goal planned again from where the member is now. */
+	function retry() {
+		goal = asked;
+		void prepare();
+	}
+	/** Ends the walkthrough and hands its goal on: to Norbius to build, or to the administrators as feedback. */
+	function handoff(to: (goal: string) => void) {
+		const request = asked;
+		stop(false);
+		to(request);
+	}
+	const entries = $derived<TimelineEntry[]>(
+		(plan?.outcome === 'route' ? plan.steps : []).map((step, i) => ({
+			key: step.id,
+			title: t(step.caption),
+			...(index < 0
+				? { action: 'step' as const }
+				: i < index
+					? { icon: 'lucide:check', tone: 'success' as const }
+					: i === index
+						? { status: 'active' as const, current: true }
+						: { status: 'future' as const })
+		}))
+	);
+	async function move(direction: 'back' | 'next') {
+		if (busy || plan?.outcome !== 'route') return;
+		const mine = ++serial,
+			route = plan,
+			session = route.session;
+		busy = true;
+		clear();
+		try {
+			const result = await run(
+				api.tourMove({ session, tab, revision, path: pathname(), direction })
+			);
+			if (mine !== serial) return;
+			const dest = result.target;
+			if (
+				!dest ||
+				path !== expectedPath ||
+				plan !== route ||
+				route.steps[result.index]?.id !== dest.id
+			) {
+				paused();
+				return;
+			}
+			revision = result.revision;
+			expectedPath = dest.path ?? path;
+			present(dest);
+			await tick();
+			const deadline = performance.now() + 3000;
+			let el: HTMLElement | null = null;
+			do {
+				await nextFrame();
+				if (mine !== serial) return;
+				el = resolveLandmark(dest.id);
+				el?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+				if (el && uncovered(el)) break;
+				el = null;
+			} while (performance.now() < deadline);
+			if (!el || path !== expectedPath) {
+				// A tenant can mark visible setup instructions for an empty page. Text stays in this tab.
+				const prerequisite =
+					path === expectedPath && dest.path === pathname()
+						? Array.from(document.querySelectorAll<HTMLElement>('[data-tour-prerequisite]'))
+								.find((note) => note.checkVisibility() && note.getClientRects().length)
+								?.innerText.trim()
+								.slice(0, 400)
+						: undefined;
+				paused(
+					prerequisite ||
+						(cn
+							? '此控件尚未就绪。请先完成页面上的必要选择，然后重新规划。'
+							: 'This control is unavailable here. Finish any required selections on the page, then plan again.')
+				);
+				return;
+			}
+			const ack = await run(
+				api.tourMove({ session, tab, revision, path: pathname(), direction: 'ack' })
+			);
+			if (mine !== serial) return;
+			if (ack.target?.id !== dest.id || ack.index !== result.index || path !== expectedPath) {
+				paused();
+				return;
+			}
+			revision = ack.revision;
+			index = ack.index;
+			watchTarget(dest.id, el);
+			endButton?.focus({ preventScroll: true });
+		} catch (cause) {
+			if (mine === serial) {
+				if (billingPause(cause)) stop();
+				else paused();
+			}
+		} finally {
+			if (mine === serial) busy = false;
+		}
+	}
+	function inCutout(e: PointerEvent) {
+		if (!rect || !target || !uncovered(target)) return false;
+		const r = target.getBoundingClientRect();
+		return (
+			e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom
+		);
+	}
+	function pick(e: PointerEvent) {
+		const same = down && down === target && inCutout(e);
+		down = null;
+		if (same && plan?.outcome === 'route' && index < plan.steps.length - 1) void move('next');
+		else dismissOnClick = backdropDown && !inCutout(e);
+	}
+	function keyboard(e: KeyboardEvent) {
+		if (!open) return;
+		if (e.key === 'Escape') {
+			e.preventDefault();
+			e.stopImmediatePropagation();
+			stop();
+		}
+		if (overlay && !overlay.contains(document.activeElement) && e.key !== 'Tab') {
+			e.preventDefault();
+			e.stopImmediatePropagation();
+			endButton?.focus();
+			return;
+		}
+		if (e.key === 'Tab' && overlay) {
+			const inputs = Array.from(
+				overlay.querySelectorAll<HTMLElement>('button:enabled,input:enabled')
+			);
+			const edge = e.shiftKey ? inputs[0] : inputs.at(-1);
+			if (!overlay.contains(document.activeElement) || document.activeElement === edge) {
+				e.preventDefault();
+				(e.shiftKey ? inputs.at(-1) : inputs[0])?.focus();
+			}
+		}
+	}
+</script>
+
+<svelte:document
+	onvisibilitychange={() => {
+		if (open && document.hidden) stop(false);
+	}}
+/>
+<svelte:window onkeydowncapture={keyboard} />
+{#if open}
+	<div
+		popover="manual"
+		bind:this={overlay}
+		data-tour-overlay
+		class="tour-overlay"
+		role="dialog"
+		aria-modal="true"
+		aria-label={cn ? 'Norbius 导览' : 'Norbius walkthrough'}
+	>
+		<div
+			aria-hidden="true"
+			class="shield"
+			class:dim={!rect}
+			onpointerdown={(e) => {
+				down = inCutout(e) ? target : null;
+				backdropDown = !down;
+				dismissOnClick = false;
+			}}
+			onpointercancel={() => {
+				down = null;
+				backdropDown = false;
+				dismissOnClick = false;
+			}}
+			onpointerup={pick}
+			onclick={(e) => {
+				e.stopPropagation();
+				e.preventDefault();
+				if (dismissOnClick) stop();
+			}}
+		></div>
+		{#if rect}
+			<div
+				class="spot"
+				style:left={rect.left + 'px'}
+				style:top={rect.top + 'px'}
+				style:width={rect.width + 'px'}
+				style:height={rect.height + 'px'}
+			></div>
+		{/if}
+		<section
+			class="panel rounded-lg border bg-background p-4 text-foreground shadow-lg"
+			class:above={rect && rect.y + rect.height / 2 > innerHeight / 2}
+		>
+			<div class="flex items-center justify-between gap-4">
+				<strong>Norbius</strong>
+				<button
+					bind:this={endButton}
+					class="rounded px-2 py-1 text-sm focus-visible:ring-2"
+					onclick={() => stop()}
+				>
+					{cn ? '结束' : 'End'}
+				</button>
+			</div>
+			{#if asked && (busy || plan || error)}<p
+					class="mt-1 text-xs text-muted-foreground"
+					data-tour-goal
+				>
+					{cn ? '目标：' : 'Goal: '}{asked}
+				</p>{/if}
+			<div aria-live="polite" class="mt-3 text-sm">
+				{#if busy && !plan}
+					<p>{cn ? '正在规划路线…' : 'Planning a route…'}</p>
+				{:else if error}
+					<p data-tour-problem>{error}</p>
+					<div class="mt-3 flex justify-end gap-2">
+						<Button variant="outline" onclick={again}>
+							{cn ? '换个问题' : 'Ask something else'}
+						</Button>
+						{#if asked}<Button onclick={retry}>{cn ? '重新规划' : 'Plan again'}</Button>{/if}
+					</div>
+				{:else if !plan}
+					<form
+						class="flex flex-col gap-2"
+						onsubmit={(e) => {
+							e.preventDefault();
+							void prepare();
+						}}
+					>
+						<label class="font-medium" for="tour-goal">
+							{cn ? '你想做什么？' : 'What would you like to do?'}
+						</label>
+						<input
+							id="tour-goal"
+							class="min-w-0 rounded border px-2 py-1.5 text-sm"
+							placeholder={cn ? '例如：为员工提交报销' : 'For example: record a claim for someone'}
+							bind:value={goal}
+							maxlength={600}
+						/>
+						<div class="flex justify-end gap-2">
+							<Button
+								variant="ghost"
+								disabled={busy}
+								onclick={() => {
+									goal = '';
+									void prepare();
+								}}
+							>
+								{cn ? '随便看看' : 'Just show me around'}
+							</Button>
+							<Button type="submit" disabled={busy || !goal.trim()}>{cn ? '规划' : 'Plan'}</Button>
+						</div>
+					</form>
+				{:else if plan.outcome !== 'route'}
+					{@const build = plan.outcome === 'missing' && admin ? on_build : null}
+					{@const feedback = plan.outcome === 'missing' && !build ? on_feedback : null}
+					<div data-tour-outcome={plan.outcome}>
+						<p class="font-medium">
+							{plan.outcome === 'gibberish'
+								? cn
+									? 'Norbius 无法帮助完成这个请求。'
+									: 'Norbius can’t help with that.'
+								: cn
+									? '此工作区尚不支持这个操作。'
+									: 'This workspace can’t do that yet.'}
+						</p>
+						{#if plan.message}<p class="mt-1 text-muted-foreground">{plan.message}</p>{/if}
+						{#if build}
+							<p class="mt-2 text-muted-foreground">
+								{cn
+									? '作为管理员，你可以让 Norbius 在工作区中构建它。'
+									: 'As an administrator, you can have Norbius build it into the workspace.'}
+							</p>
+						{:else if feedback}
+							<p class="mt-2 text-muted-foreground">
+								{admin
+									? cn
+										? '把它作为反馈发送。'
+										: 'Send it as feedback.'
+									: cn
+										? '把它作为反馈发送给工作区管理员。'
+										: 'Ask your workspace administrators for it as feedback.'}
+							</p>
+						{:else if plan.outcome === 'missing' && !admin}
+							<p class="mt-2 text-muted-foreground">
+								{cn ? '请联系工作区管理员。' : 'Ask your workspace administrator for it.'}
+							</p>
+						{/if}
+					</div>
+					<div class="mt-3 flex justify-end gap-2">
+						<Button variant="outline" onclick={again}>
+							{cn ? '换个问题' : 'Ask something else'}
+						</Button>
+						{#if build}
+							<Button onclick={() => handoff(build)}>
+								{cn ? '让 Norbius 构建' : 'Build it with Norbius'}
+							</Button>
+						{:else if feedback}
+							<Button onclick={() => handoff(feedback)}>
+								{admin
+									? cn
+										? '发送反馈'
+										: 'Send feedback'
+									: cn
+										? '告诉管理员'
+										: 'Ask your administrator'}
+							</Button>
+						{/if}
+					</div>
+				{:else}
+					{#if plan.note && index < 0}
+						<div class="mb-3 rounded-md border bg-muted/50 p-2" data-tour-note>
+							<p class="font-medium">
+								{cn ? '没有直接完成此目标的方法。' : 'There’s no direct way to do this here.'}
+							</p>
+							<p class="mt-1 text-muted-foreground">{plan.note}</p>
+						</div>
+					{/if}
+					{#if index < 0}<p class="mb-2 text-xs text-muted-foreground">
+							{cn
+								? `共 ${plan.steps.length} 步，每一步都会在到达时重新检查。`
+								: `${plan.steps.length} ${plan.steps.length === 1 ? 'step' : 'steps'}, each checked again when you reach it.`}
+						</p>{:else}<p class="mb-2 text-xs text-muted-foreground">
+							{cn
+								? `第 ${index + 1} / ${plan.steps.length} 步`
+								: `Step ${index + 1} of ${plan.steps.length}`}
+						</p>{/if}
+					<div class="max-h-52 overflow-y-auto pr-1">
+						<Timeline {entries} label={cn ? '路线' : 'Route'} />
+					</div>
+					{#if index === plan.steps.length - 1 && !busy}<p
+							class="mt-2 text-xs text-muted-foreground"
+						>
+							{cn
+								? '结束导览后，你可以自行操作此控件。'
+								: 'Finish the tour to use this control yourself.'}
+						</p>{/if}
+					<div class="mt-3 flex justify-end gap-2">
+						{#if index < 0}<Button variant="outline" disabled={busy} onclick={again}>
+								{cn ? '换个问题' : 'Ask something else'}
+							</Button>{/if}
+						{#if index > 0}<Button
+								variant="outline"
+								disabled={busy}
+								onclick={() => void move('back')}
+							>
+								{cn ? '上一步' : 'Back'}
+							</Button>{/if}
+						{#if index < plan.steps.length - 1}
+							<Button disabled={busy} onclick={() => void move('next')}>
+								{index < 0 ? (cn ? '开始' : 'Start') : cn ? '下一步' : 'Next'}
+							</Button>
+						{:else}<Button disabled={busy} onclick={() => stop(true, true)}>
+								{cn ? '完成' : 'Finish'}
+							</Button>{/if}
+					</div>
+				{/if}
+			</div>
+		</section>
+	</div>
+{/if}
+
+<style>
+	.tour-overlay {
+		position: fixed;
+		inset: 0;
+		padding: 0;
+		margin: 0;
+		border: 0;
+		width: 100%;
+		height: 100%;
+		max-width: none;
+		max-height: none;
+		background: transparent;
+		overflow: hidden;
+	}
+	.shield {
+		position: absolute;
+		inset: 0;
+		touch-action: none;
+	}
+	.dim {
+		background: rgb(0 0 0 / 0.55);
+	}
+	.spot {
+		position: absolute;
+		pointer-events: none;
+		border-radius: 0.35rem;
+		outline: 2px solid white;
+		box-shadow: 0 0 0 200vmax rgb(0 0 0 / 0.62);
+	}
+	.panel {
+		position: absolute;
+		inset-inline-end: max(0.75rem, env(safe-area-inset-right));
+		bottom: max(0.75rem, env(safe-area-inset-bottom));
+		width: min(23rem, calc(100% - 1.5rem));
+		max-height: 48dvh;
+		overflow: auto;
+	}
+	.panel.above {
+		bottom: auto;
+		top: max(0.75rem, env(safe-area-inset-top));
+	}
+</style>

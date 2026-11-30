@@ -50,12 +50,6 @@ export function logPreview(message: string): readonly LogToken[] {
 	];
 }
 
-/** Within `slack` px of the bottom: the view follows the tail. */
-export const atBottom = (
-	p: { scrollTop: number; clientHeight: number; scrollHeight: number },
-	slack = 8
-): boolean => p.scrollHeight - p.scrollTop - p.clientHeight <= slack;
-
 /** Whether scrolling here asks for the next older page. */
 export const wantsOlder = (
 	scrollTop: number,

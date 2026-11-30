@@ -92,7 +92,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 	import { onDestroy } from 'svelte';
 	import { tone } from '../kinds/kind.js';
 	import { provide_model, use_enum_text } from '../model/context.js';
-	import { bolt_of } from '../client/context.js';
+	import { fuselage_of } from '../client/context.js';
 	import { orderOf, sortable } from '../filter/order.js';
 	import { actOutcome, notify } from '../actions/outcome.js';
 	import { toast } from '../toast/toast.svelte.js';
@@ -128,7 +128,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 		toolbar = {},
 		key
 	}: BoardProps<C> = $props();
-	const bolt = $derived(bolt_of(ctx));
+	const fuselage = $derived(fuselage_of(ctx));
 	const kinds = $derived(ctx.ui.kinds);
 	provide_model(() => of);
 	const words = use_enum_text(() => ctx);
@@ -136,7 +136,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 	const laneText = (v: import('@norbital-ai/store/kind').Value) =>
 		typeof v === 'string' && ['enum', 'state'].includes(kinds.catalog?.[of]?.fields[by]?.kind ?? '')
 			? words(v, by)
-			: show(v, bolt.locale);
+			: show(v, fuselage.locale);
 	const catalog = $derived(kinds.catalog ?? {});
 	const selectable = $derived(selectionEnabled(toolbar, catalog[of]));
 	const view = viewState(() => ctx, {
@@ -217,9 +217,9 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 	const fields = $derived(typeof card === 'function' ? [] : card);
 	const exporter = $derived({
 		fields,
-		labels: fields.map((f) => label(bolt, of, f)),
+		labels: fields.map((f) => label(fuselage, of, f)),
 		read: () =>
-			bolt
+			fuselage
 				.query(
 					request_json(
 						listRequest(
@@ -245,7 +245,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 			where = scope;
 		const read = () => {
 			const revision = countsRevision;
-			return bolt
+			return fuselage
 				.aggregate(model, {
 					by: [field],
 					count: true,
@@ -323,7 +323,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 			kind: 'ready',
 			value: list.map((lane) => ({
 				...lane,
-				label: lane.label || laneText(lane.value) || msg(bolt, 'board.none'),
+				label: lane.label || laneText(lane.value) || msg(fuselage, 'board.none'),
 				count: !countsReady || countsInvalid ? null : (counts.get(JSON.stringify(lane.value)) ?? 0)
 			}))
 		};
@@ -357,7 +357,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 		selectionNotice = '';
 		fork(
 			// ids only: a plain read, not a model view (which reads every list field)
-			bolt
+			fuselage
 				.query(
 					request_json({
 						[of]: {
@@ -457,14 +457,14 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 		const target = [...loaded.values()].flatMap((page) => page.rows).find((row) => row.id === id);
 		if (target === undefined) return;
 		fork(
-			actOutcome(bolt.act({ [`${of}.update`]: [{ target, set: { [by]: lane } }] })).pipe(
+			actOutcome(fuselage.act({ [`${of}.update`]: [{ target, set: { [by]: lane } }] })).pipe(
 				Effect.tap((outcome) =>
 					Effect.sync(() => {
-						if (outcome.kind !== 'committed') notify(bolt, outcome);
+						if (outcome.kind !== 'committed') notify(fuselage, outcome);
 					})
 				)
 			),
-			(error) => toast.error(bolt.t(error.message))
+			(error) => toast.error(fuselage.t(error.message))
 		);
 	};
 	const autoScroll = create_auto_scroll({ edge: 80, speed: 24 });
@@ -473,7 +473,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 		event.preventDefault();
 		autoScroll.stop();
 		dragEnd();
-		const id = event.dataTransfer?.getData('text/x-bolt-id');
+		const id = event.dataTransfer?.getData('text/x-fuselage-id');
 		if (id) move(id, lane);
 	}
 	// a lane's dot: a state or enum value's tone (the badge's colour); a relation's lanes have none
@@ -495,7 +495,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 		register_control({
 			id: `board:${key ?? of}`,
 			kind: 'board',
-			label: label(bolt, of),
+			label: label(fuselage, of),
 			state: () => ({
 				lanes:
 					found.kind === 'ready'
@@ -549,7 +549,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 			data-selection
 		>
 			<span class="font-medium text-foreground" aria-live="polite" data-selected-count
-				>{msg(bolt, 'table.selected', { n: selected.size })}</span
+				>{msg(fuselage, 'table.selected', { n: selected.size })}</span
 			>
 			{#if loadedAll && (matching === null || matching > selected.size)}
 				<Button
@@ -561,12 +561,12 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 					data-select-matching
 				>
 					{matching === null
-						? msg(bolt, 'table.selectAll')
-						: msg(bolt, 'table.selectMatching', { n: matching })}
+						? msg(fuselage, 'table.selectAll')
+						: msg(fuselage, 'table.selectMatching', { n: matching })}
 				</Button>
 			{/if}
 			<Button variant="link" class="h-auto px-0 text-xs" onclick={clearSelection} data-select-clear
-				>{msg(bolt, 'table.clearSelection')}</Button
+				>{msg(fuselage, 'table.clearSelection')}</Button
 			>
 		</div>
 		{#if selectionNotice}<p role="alert" class="text-destructive text-xs" data-select-error>
@@ -574,7 +574,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 			</p>{/if}
 	{/if}
 	{#key laneStructure}
-		<ReadGate {ctx} state={found} what={label(bolt, of)}>
+		<ReadGate {ctx} state={found} what={label(fuselage, of)}>
 			{#snippet skeleton()}
 				<div class="flex gap-3 overflow-hidden pb-2">
 					{#each [3, 2, 4] as n, i (i)}
@@ -593,7 +593,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 				{#if list.length === 0}
 					<EmptyState
 						variant="card"
-						title={msg(bolt, 'table.empty', { what: lowerLead(label(bolt, of)) })}
+						title={msg(fuselage, 'table.empty', { what: lowerLead(label(fuselage, of)) })}
 					/>
 				{:else}
 					<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -657,7 +657,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 												checked={picked.all}
 												indeterminate={picked.some && !picked.all}
 												disabled={picked.empty}
-												aria-label={msg(bolt, 'board.selectLane', {
+												aria-label={msg(fuselage, 'board.selectLane', {
 													lane: lane.label
 												})}
 												on_checked_change={(on) => toggleLane(laneKey, on)}
@@ -668,8 +668,8 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 											size="icon"
 											variant="ghost"
 											class="-my-1.5 -mr-1.5 opacity-0 transition-opacity group-hover/lane:opacity-100 group-focus-within/lane:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100"
-											hint={msg(bolt, 'board.expand', { lane: lane.label })}
-											aria-label={msg(bolt, 'board.expand', { lane: lane.label })}
+											hint={msg(fuselage, 'board.expand', { lane: lane.label })}
+											aria-label={msg(fuselage, 'board.expand', { lane: lane.label })}
 											aria-haspopup="dialog"
 											onclick={(e) => {
 												opener = e.currentTarget;

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Fuselage Feasibility"
+  short_description: "Decide whether a business function can be built on Norbital"
+  default_prompt: "Use $fuselage-feasibility to check whether this business function can be built on Norbital."

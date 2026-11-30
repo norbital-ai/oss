@@ -6,7 +6,7 @@
 	import { Debounced, watch } from '../behaviors/index.js';
 	import type { ModelKey, RowOf } from '../model/types.js';
 	import type { Json } from '../client/contract.js';
-	import { bolt_of } from '../client/context.js';
+	import { fuselage_of } from '../client/context.js';
 	import * as Dialog from '../primitives/dialog/index.js';
 	import { and } from '../filter/scope.js';
 	import { orderOf, sortable } from '../filter/order.js';
@@ -53,7 +53,7 @@
 		on_change: () => void;
 		on_open: (id: string) => void;
 	} = $props();
-	const bolt = $derived(bolt_of(ctx));
+	const fuselage = $derived(fuselage_of(ctx));
 	const kinds = $derived(ctx.ui.kinds);
 	const catalog = $derived(kinds.catalog ?? {});
 	const key = untrack(() => `${view_key}.lane`);
@@ -94,7 +94,7 @@
 		<div class="flex shrink-0 items-center gap-1" data-lane-toolbar>
 			{#if (catalog[of]?.search?.length ?? 0) > 0}<ToolbarSearch
 					bind:value={q}
-					label={msg(bolt, 'table.search')}
+					label={msg(fuselage, 'table.search')}
 				/>{/if}
 			<ViewPopover {ctx}
 				{view}

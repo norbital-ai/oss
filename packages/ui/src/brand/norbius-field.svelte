@@ -1,5 +1,5 @@
 <!--
-	`NorbiusField`: the access pages' backdrop (Bolt's sign-in and a host's workspace picker), the Norbius band at page scale. The agent mark's own Möbius band
+	`NorbiusField`: the access pages' backdrop (Fuselage's sign-in and a host's workspace picker), the Norbius band at page scale. The agent mark's own Möbius band
 	(`norbiusStripGeometry`, ready) in the mark's own dot vocabulary — round, opaque-looking dots on an open lattice, near ones larger and full ink, far ones
 	small and faint, z-sorted — just bigger and denser. Its own canvas runner: the icon's runner caps dots at ~1.2 px for a 24–96 px box.
 	Pauses in a hidden tab; one still frame under reduced motion.

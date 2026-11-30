@@ -189,7 +189,7 @@ function shapedKind(schema: JsonSchemaObject): Kind | undefined {
 /**
  * The datatype a schema names explicitly: `format: '<datatype>'` on any schema (JSON Schema's own annotation for a
  * value's semantic type). A period's end names pick its kind (`start`/`end`: an instant period); on a string,
- * `format: 'duration'` stays JSON Schema's ISO 8601 duration. `bolt check` holds a named shape to the datatype's.
+ * `format: 'duration'` stays JSON Schema's ISO 8601 duration. `fuselage check` holds a named shape to the datatype's.
  */
 function namedKind(schema: JsonSchemaObject): Kind | undefined {
 	const named = DATATYPE_SHAPES.filter((shape) => shape.name === schema.format);
@@ -202,7 +202,7 @@ function namedKind(schema: JsonSchemaObject): Kind | undefined {
  * explicitly (`format: '<datatype>'`, or `x-norbital.datatype` for a custom one) or implicitly by an exact shape
  * (`DATATYPE_SHAPES`); explicit wins. An exact shape matches required keys, key set and types (`{from,to}` dates,
  * `{start,end}` instants, `{lat,lng}` numbers); a near-miss stays an ordinary object, while an explicit name whose
- * shape mismatches fails `bolt check` on a seeded schema. A string `duration` keeps JSON Schema's ISO meaning.
+ * shape mismatches fails `fuselage check` on a seeded schema. A string `duration` keeps JSON Schema's ISO meaning.
  */
 export function json_schema_kind(schema: JsonSchema): Kind {
 	if (typeof schema === 'boolean') return { kind: 'json' };

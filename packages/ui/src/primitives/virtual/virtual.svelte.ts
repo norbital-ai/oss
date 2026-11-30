@@ -1,5 +1,5 @@
 // One headless 1D & 2D windowing engine for every long list, table, board, timeline, log, combobox,
-// transcript and calendar matrix in `@norbital-ai/ui` and `@norbital-ai/bolt`.
+// transcript and calendar matrix in `@norbital-ai/ui` and `@norbital-ai/fuselage`.
 //
 // Supports both an O(1) fixed-size fast path (`size`, zero ResizeObserver overhead) and an O(log N)
 // Fenwick-tree variable-size path (`estimate`, cached by key with optional fixed `gap` to skip

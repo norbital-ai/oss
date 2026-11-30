@@ -43,7 +43,7 @@ public class NorbitalShellPlugin extends Plugin {
         call.resolve();
     }
 
-    /** Holds a home origin's `/__bolt/notices` open in a foreground service with the WebView's session cookies. */
+    /** Holds a home origin's `/__fuselage/notices` open in a foreground service with the WebView's session cookies. */
     @PluginMethod
     public void startNotices(PluginCall call) {
         Origins origins = Origins.from(getConfig());

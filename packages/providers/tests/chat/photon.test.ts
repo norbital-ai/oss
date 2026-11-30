@@ -14,7 +14,24 @@ const settings = { projectId: 'p1', projectSecret: 'secret', webhookSecret: 'hoo
 	direct = `any;-;${person}`,
 	group = 'iMessage;+;chat1',
 	at = '2026-01-02T03:04:05.000Z';
-const { lifecycle } = imessage.config().__definition;
+/**
+ * The platform's lifecycle the provider calls, read the way it reads it: Spectrum's own platform types collapse under
+ * `exactOptionalPropertyTypes`. Its clients are this suite's fakes, or the real ones the last tests keep.
+ */
+const platform: {
+	config(config: object): {
+		readonly __definition: {
+			readonly lifecycle: {
+				createClient(
+					context: object
+				): Promise<
+					readonly { client: { chats: { setTyping(chat: string, on: boolean): Promise<void> } } }[]
+				>;
+			};
+		};
+	};
+} = imessage;
+const { lifecycle } = platform.config({}).__definition;
 
 /** An SDK stream: `close` ends an iteration quietly, as `TypedEventStream` does. */
 const stream = <A>(events: readonly A[], hang = false) => {
@@ -151,23 +168,27 @@ describe('Photon', () => {
 			expect((yield* required(h.link.webhook)(webhook(body, sign(body)))).status).toBe(500);
 		})
 	);
-	it.live('captures outbound messages with direction outbound and ignores reactions, renames, other platforms and other events', () =>
-		Effect.gen(function* () {
-			seam(line());
-			const h = yield* connected(photon, settings);
-			const outBody = delivery({ id: 'guid-out', direction: 'outbound' });
-			expect((yield* required(h.link.webhook)(webhook(outBody, sign(outBody)))).status).toBe(200);
-			expect(h.events).toHaveLength(1);
-			expect(h.events[0]).toMatchObject({ messages: [{ id: 'guid-out', direction: 'outbound' }] });
-			for (const body of [
-				delivery({ content: { type: 'reaction', emoji: '👍', target: { id: 'guid0' } } }),
-				delivery({ content: { type: 'rename', displayName: 'Crew' } }),
-				delivery({ platform: 'WhatsApp' }),
-				JSON.stringify({ ...JSON.parse(delivery()), event: 'other' })
-			])
-				expect((yield* required(h.link.webhook)(webhook(body, sign(body)))).status).toBe(200);
-			expect(h.events).toHaveLength(1);
-		})
+	it.live(
+		'captures outbound messages with direction outbound and ignores reactions, renames, other platforms and other events',
+		() =>
+			Effect.gen(function* () {
+				seam(line());
+				const h = yield* connected(photon, settings);
+				const outBody = delivery({ id: 'guid-out', direction: 'outbound' });
+				expect((yield* required(h.link.webhook)(webhook(outBody, sign(outBody)))).status).toBe(200);
+				expect(h.events).toHaveLength(1);
+				expect(h.events[0]).toMatchObject({
+					messages: [{ id: 'guid-out', direction: 'outbound' }]
+				});
+				for (const body of [
+					delivery({ content: { type: 'reaction', emoji: '👍', target: { id: 'guid0' } } }),
+					delivery({ content: { type: 'rename', displayName: 'Crew' } }),
+					delivery({ platform: 'WhatsApp' }),
+					JSON.stringify({ ...JSON.parse(delivery()), event: 'other' })
+				])
+					expect((yield* required(h.link.webhook)(webhook(body, sign(body)))).status).toBe(200);
+				expect(h.events).toHaveLength(1);
+			})
 	);
 	it.live('a group reply to our message invokes; any other group message is ambient', () =>
 		Effect.gen(function* () {
@@ -313,78 +334,80 @@ describe('Photon', () => {
 			expect(remote.client.events.catchUp).toHaveBeenCalledWith(undefined);
 		})
 	);
-	it.live('the log gives what a webhook missed, the account’s own sends as outbound, edits and unsends', () =>
-		Effect.gen(function* () {
-			const remote = line(),
-				edited = new Date('2026-01-03T00:00:00.000Z'),
-				unsent = new Date('2026-01-04T00:00:00.000Z'),
-				context = { chatGuid: group, isFromMe: false, actor: { address: person } };
-			remote.client.events.catchUp.mockImplementation(() =>
-				stream([
-					received('m1', group, {
-						groupTitle: 'Crew',
-						replyTargetGuid: 'm0',
-						content: {
-							text: '￼Look',
-							mentions: [],
-							attachments: [
-								{ guid: 'att1', fileName: 'a.png', mimeType: 'image/png', totalBytes: 3 }
-							]
-						}
-					}),
-					received('mine', direct, { isFromMe: true }),
-					received('tap', direct, { reaction: { kind: 'love' } }),
-					received('rename', group, { itemType: 'groupNameChange' }),
+	it.live(
+		'the log gives what a webhook missed, the account’s own sends as outbound, edits and unsends',
+		() =>
+			Effect.gen(function* () {
+				const remote = line(),
+					edited = new Date('2026-01-03T00:00:00.000Z'),
+					unsent = new Date('2026-01-04T00:00:00.000Z'),
+					context = { chatGuid: group, isFromMe: false, actor: { address: person } };
+				remote.client.events.catchUp.mockImplementation(() =>
+					stream([
+						received('m1', group, {
+							groupTitle: 'Crew',
+							replyTargetGuid: 'm0',
+							content: {
+								text: '￼Look',
+								mentions: [],
+								attachments: [
+									{ guid: 'att1', fileName: 'a.png', mimeType: 'image/png', totalBytes: 3 }
+								]
+							}
+						}),
+						received('mine', direct, { isFromMe: true }),
+						received('tap', direct, { reaction: { kind: 'love' } }),
+						received('rename', group, { itemType: 'groupNameChange' }),
+						{
+							...context,
+							type: 'message.edited',
+							messageGuid: 'm2',
+							content: { text: 'Fixed' },
+							editedAt: edited
+						},
+						{ ...context, type: 'message.unsent', messageGuid: 'm3', retractedAt: unsent },
+						{
+							...context,
+							isFromMe: true,
+							type: 'message.unsent',
+							messageGuid: 'm4',
+							retractedAt: unsent
+						},
+						{ ...context, type: 'message.read', messageGuid: 'm2', readAt: unsent },
+						{ ...context, type: 'chat.markedRead' },
+						complete(12)
+					])
+				);
+				seam(remote);
+				const connection = yield* open();
+				const answer = yield* Effect.promise(async () => connection.changes?.('{"shared":7}'));
+				expect(remote.client.events.catchUp).toHaveBeenCalledWith(7);
+				expect(answer?.cursor).toBe('{"shared":12}');
+				expect(answer?.gap).toBeUndefined();
+				expect(answer?.messages).toMatchObject([
 					{
-						...context,
-						type: 'message.edited',
-						messageGuid: 'm2',
-						content: { text: 'Fixed' },
-						editedAt: edited
+						id: 'm1',
+						thread: group,
+						sent_at: at,
+						group: true,
+						title: 'Crew',
+						text: 'Look',
+						reply_to: 'm0',
+						files: [{ name: 'a.png', mime: 'image/png', bytes: 3 }]
 					},
-					{ ...context, type: 'message.unsent', messageGuid: 'm3', retractedAt: unsent },
+					{ id: 'mine', direction: 'outbound' },
 					{
-						...context,
-						isFromMe: true,
-						type: 'message.unsent',
-						messageGuid: 'm4',
-						retractedAt: unsent
+						id: 'm2',
+						thread: group,
+						text: 'Fixed',
+						version: edited.toISOString(),
+						from: { handle: person }
 					},
-					{ ...context, type: 'message.read', messageGuid: 'm2', readAt: unsent },
-					{ ...context, type: 'chat.markedRead' },
-					complete(12)
-				])
-			);
-			seam(remote);
-			const connection = yield* open();
-			const answer = yield* Effect.promise(async () => connection.changes?.('{"shared":7}'));
-			expect(remote.client.events.catchUp).toHaveBeenCalledWith(7);
-			expect(answer?.cursor).toBe('{"shared":12}');
-			expect(answer?.gap).toBeUndefined();
-			expect(answer?.messages).toMatchObject([
-				{
-					id: 'm1',
-					thread: group,
-					sent_at: at,
-					group: true,
-					title: 'Crew',
-					text: 'Look',
-					reply_to: 'm0',
-					files: [{ name: 'a.png', mime: 'image/png', bytes: 3 }]
-				},
-				{ id: 'mine', direction: 'outbound' },
-				{
-					id: 'm2',
-					thread: group,
-					text: 'Fixed',
-					version: edited.toISOString(),
-					from: { handle: person }
-				},
-				{ id: 'm3', thread: group, deleted: true, sent_at: unsent.toISOString() },
-				{ id: 'm4', thread: group, deleted: true }
-			]);
-			expect(answer?.messages).toHaveLength(5);
-		})
+					{ id: 'm3', thread: group, deleted: true, sent_at: unsent.toISOString() },
+					{ id: 'm4', thread: group, deleted: true }
+				]);
+				expect(answer?.messages).toHaveLength(5);
+			})
 	);
 	it.live('a mention of its own line is a mention', () =>
 		Effect.gen(function* () {
@@ -532,7 +555,8 @@ describe('Photon', () => {
 					(error: Error) => error.message
 				)
 			);
-			expect(shut).toMatch(/shut ?down/i);
+			// a closed channel refuses the call (the SDK says shut down or aborted, by version)
+			expect(shut).toMatch(/shut ?down|aborted/i);
 		})
 	);
 });

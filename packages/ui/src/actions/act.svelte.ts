@@ -1,6 +1,6 @@
 import { Effect, Predicate } from 'effect';
 import type { ActFailure, UiContext } from '../client/contract.js';
-import { bolt_of } from '../client/context.js';
+import { fuselage_of } from '../client/context.js';
 import { fork } from '../effect/index.js';
 import { notify } from './outcome.js';
 
@@ -30,7 +30,7 @@ export function use_act(ctx: UiContext) {
 			options: { readonly saved?: string; readonly then?: (success: A) => void } = {}
 		): void {
 			if (pending) return;
-			const bolt = bolt_of(ctx);
+			const fuselage = fuselage_of(ctx);
 			const queued = Predicate.hasProperty(effect, 'mode') && effect.mode === 'job';
 			pending = true;
 			fork(
@@ -38,14 +38,14 @@ export function use_act(ctx: UiContext) {
 					Effect.tap((success) =>
 						Effect.sync(() => {
 							notify(
-								bolt,
+								fuselage,
 								held(success) ? success : queued ? { kind: 'running' } : { kind: 'committed' },
 								options.saved
 							);
 							options.then?.(success);
 						})
 					),
-					Effect.catch((error: E) => Effect.sync(() => notify(bolt, failed(error)))),
+					Effect.catch((error: E) => Effect.sync(() => notify(fuselage, failed(error)))),
 					Effect.ensuring(
 						Effect.sync(() => {
 							pending = false;

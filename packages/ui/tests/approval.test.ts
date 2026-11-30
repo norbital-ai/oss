@@ -73,7 +73,7 @@ const panel = (
 ) =>
 	Effect.gen(function* () {
 		const outcomes: Outcome[] = [];
-		const { bolt } = yield* browser(() =>
+		const { fuselage } = yield* browser(() =>
 			viewFixture({
 				act: (body, key) => {
 					const { callable, input } = single_act(body);
@@ -86,7 +86,7 @@ const panel = (
 		const app = mount(Harness, {
 			target,
 			props: {
-				bolt,
+				fuselage,
 				catalog: {},
 				part: 'approval',
 				view: ApprovalPanel,

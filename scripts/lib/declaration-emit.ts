@@ -167,7 +167,7 @@ export const assertDeclarationEmit = Effect.fn('Publication.assertDeclarationEmi
 			`${label} emits \`any\` in ${findings.length} declaration position(s).`,
 			'A type that should have been inferred resolved to `any`, which usually means a workspace',
 			'dependency had no `build/` while this package compiled. Build dependencies first',
-			'(`pnpm packages:build`, or any turbo task, which orders `^build`) and rebuild.',
+			'(`bun run packages:build`, or any turbo task, which orders `^build`) and rebuild.',
 			...shown.map(({ file, line, text }) => `  ${file}:${line}: ${text}`),
 			...(remainder > 0 ? [`  …and ${remainder} more.`] : [])
 		].join('\n')

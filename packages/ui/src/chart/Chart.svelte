@@ -48,7 +48,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 
 <script lang="ts">
 	import { curveStepAfter } from 'd3-shape';
-	import { bolt_of } from '../client/context.js';
+	import { fuselage_of } from '../client/context.js';
 	import { humanize, msg } from '../text/messages.js';
 	import { series } from './series.js';
 	import ReadGate from '../read/ReadGate.svelte';
@@ -67,7 +67,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 		stack = false,
 		title
 	}: ChartProps = $props();
-	const bolt = $derived(bolt_of(ctx));
+	const fuselage = $derived(fuselage_of(ctx));
 	// Bottom holds the x tick labels (32) and the legend beneath them (32).
 	const numericPadding = { top: 12, right: 16, bottom: 64, left: 64 };
 	// Band/point x scales show every category by default; thin them to one label per 80px like layerchart's continuous axes.
@@ -117,7 +117,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 					code: 'invalid',
 					message: `Chart of a model: y '${unmeasured}' names a measure, 'count' or '<sum|avg|min|max>.<field>' (e.g. 'sum.amount')`
 				}
-			: sourceState(typeof of === 'string' ? bolt.aggregate(of, measures(x, ys, where)) : of)
+			: sourceState(typeof of === 'string' ? fuselage.aggregate(of, measures(x, ys, where)) : of)
 	);
 	const loadPlots = () => import('./plots.js');
 	const COLORS = [
@@ -139,13 +139,13 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 
 <figure class="flex h-full min-h-72 min-w-0 flex-1 flex-col gap-2" data-view="chart">
 	{#if title}<figcaption class="text-sm font-semibold">{title}</figcaption>{/if}
-	<ReadGate {ctx} state={read} what={title ?? msg(bolt, 'chart.data')}>
+	<ReadGate {ctx} state={read} what={title ?? msg(fuselage, 'chart.data')}>
 		{#snippet children(value)}
 			{@const data = series(
 				value,
 				x,
 				ys,
-				typeof of === 'string' ? { t: (key: string) => bolt.t(key), model: of, field: x } : {}
+				typeof of === 'string' ? { t: (key: string) => fuselage.t(key), model: of, field: x } : {}
 			)}
 			{@const first_y = ys[0]}
 			{#if data.length === 0}
@@ -153,7 +153,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 					class="text-muted-foreground rounded-md border border-dashed p-4 text-sm"
 					data-read="empty"
 				>
-					{msg(bolt, 'chart.empty')}
+					{msg(fuselage, 'chart.empty')}
 				</p>
 			{:else}
 				{#await loadPlots()}
@@ -235,7 +235,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 					{/if}
 				{:catch}
 					<p class="text-muted-foreground rounded-md border border-dashed p-4 text-sm" role="alert">
-						{msg(bolt, 'chart.unavailable')}
+						{msg(fuselage, 'chart.unavailable')}
 					</p>
 				{/await}
 			{/if}

@@ -6,7 +6,6 @@ import { Console, Effect, FileSystem, Predicate, type PlatformError } from 'effe
 import { assertDeclarationEmit } from './lib/declaration-emit.ts';
 import {
 	inspectPackageArchive,
-	packedArchiveFilename,
 	unexportedSpecifiers
 } from './lib/package-archive.ts';
 import {
@@ -16,7 +15,7 @@ import {
 	type Manifest
 } from './lib/package-release.ts';
 import { scratchRoot } from './lib/scratch.ts';
-import { capture } from './lib/process.ts';
+import { capture, packInto } from './lib/process.ts';
 import { PublicationFailed } from './lib/error.ts';
 import { ScriptLive } from './runtime.ts';
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -145,7 +144,7 @@ if (failed.length > 0) {
 /**
  * The packed archives as a consumer receives them: installed together in a clean graph under the OS temporary
  * directory (no workspace, no parent `node_modules`, only these archives for `@norbital-ai/*` and the registry for
- * third-party packages), then every public export imported and the `bolt` CLI run.
+ * third-party packages), then every public export imported and the `fuselage` CLI run.
  */
 const consumeArchives = Effect.fn('Publication.consume')(function* (
 	archives: ReadonlyArray<{ readonly archive: string; readonly manifest: Manifest }>
@@ -164,10 +163,6 @@ const consumeArchives = Effect.fn('Publication.consume')(function* (
 	const packed = archives.flatMap(({ archive, manifest }) =>
 		manifest.name === undefined ? [] : [[manifest.name, `file:${archive}`] as const]
 	);
-	yield* fs.writeFileString(
-		path.join(consumer, 'package.json'),
-		JSON.stringify({ name: 'package-consumer', private: true, type: 'module', dependencies: Object.fromEntries(packed) })
-	);
 	// every consumer holds the Effect family on the packages' one release line, as templates and hosts do: platform-node
 	// asks for `^`, which a later 4.x satisfies
 	const effect = archives.flatMap(({ manifest }) => manifest.dependencies?.['effect'] ?? []).at(0);
@@ -178,16 +173,22 @@ const consumeArchives = Effect.fn('Publication.consume')(function* (
 	);
 	// a packed dependency on another first-party package resolves to its archive, never the registry
 	yield* fs.writeFileString(
-		path.join(consumer, 'pnpm-workspace.yaml'),
-		`overrides:\n${[...packed, ...family].map(([name, spec]) => `  ${JSON.stringify(name)}: ${JSON.stringify(spec)}\n`).join('')}`
+		path.join(consumer, 'package.json'),
+		JSON.stringify({
+			name: 'package-consumer',
+			private: true,
+			type: 'module',
+			dependencies: Object.fromEntries(packed),
+			overrides: Object.fromEntries([...packed, ...family])
+		})
 	);
-	yield* capture('pnpm', ['install', '--prefer-offline', '--ignore-scripts'], consumer);
+	yield* capture('bun', ['install', '--ignore-scripts'], consumer);
 	yield* capture(
 		'node',
 		['--input-type=module', '-e', PROBE, JSON.stringify(archives.flatMap(({ manifest }) => entriesOf(manifest)))],
 		consumer
 	);
-	yield* capture(path.join(consumer, 'node_modules', '.bin', 'bolt'), ['--help'], consumer);
+	yield* capture(path.join(consumer, 'node_modules', '.bin', 'fuselage'), ['--help'], consumer);
 });
 export const validatePackagePublication = Effect.scoped(
 	Effect.gen(function* () {
@@ -202,33 +203,19 @@ export const validatePackagePublication = Effect.scoped(
 		const workspace = path.join(output, 'workspace');
 		const archives: Array<{ archive: string; manifest: Manifest }> = [];
 		yield* copyWorkspace(repositoryRoot, workspace);
-		// The frozen lockfile pins every resolution; the scratch copy may sit on another filesystem whose
-		// pnpm store is empty (a CI runner's tmpdir), so tarballs it lacks are fetched, never re-resolved.
-		yield* capture(
-			'pnpm',
-			['install', '--frozen-lockfile', '--prefer-offline', '--ignore-scripts'],
-			workspace
-		);
+		// The frozen lockfile pins every resolution: tarballs the cache lacks are fetched, never re-resolved.
+		yield* capture('bun', ['install', '--frozen-lockfile', '--ignore-scripts'], workspace);
 		for (const directory of publicPackageDirectories) {
 			const packageDirectory = path.join(workspace, 'packages', directory);
 			const manifest = yield* readManifest(path.join(packageDirectory, 'package.json'));
 			if (manifest.scripts?.build) {
-				if (manifest.scripts.prepack !== `pnpm exec turbo run build --filter=${manifest.name}`)
+				if (manifest.scripts.prepack !== `bun run turbo run build --filter=${manifest.name}`)
 					return yield* new PublicationFailed({
 						message: `${manifest.name} must build through turbo during prepack.`
 					});
 				yield* fs.remove(path.join(packageDirectory, 'build'), { recursive: true, force: true });
 			}
-			const packOutput = yield* capture(
-				'pnpm',
-				['pack', '--json', '--pack-destination', output],
-				packageDirectory
-			);
-			const reported = yield* Effect.try({
-				try: () => packedArchiveFilename(packOutput, `pnpm pack for packages/${directory}`),
-				catch: PublicationFailed.from
-			});
-			const archive = path.isAbsolute(reported) ? reported : path.resolve(output, reported);
+			const archive = yield* packInto(packageDirectory, path.join(output, 'archives', directory));
 			const inspected = yield* inspectPackageArchive(archive, { directory, repositoryLicense: license });
 			if (manifest.scripts?.build) yield* assertArchiveDeclarations(archive, directory, output);
 			archives.push({ archive, manifest: inspected.manifest });

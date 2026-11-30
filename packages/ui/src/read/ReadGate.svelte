@@ -3,7 +3,7 @@
 	// Every view's non-ready states in one place: loading, "No access to <label>" (never an empty list) and a named error.
 	import type { Snippet } from 'svelte';
 	import Alert from '../primitives/alert/alert.svelte';
-	import { bolt_of } from '../client/context.js';
+	import { fuselage_of } from '../client/context.js';
 	import EmptyState from '../primitives/empty-state/EmptyState.svelte';
 	import Glyph from '../primitives/icon/Glyph.svelte';
 	import TableSkeleton from './TableSkeleton.svelte';
@@ -28,7 +28,7 @@
 		/** Replaces the default loading skeleton (rows of a table) with the view's own shape (a board's cards). */
 		skeleton?: Snippet;
 	} = $props();
-	const bolt = $derived(bolt_of(ctx));
+	const fuselage = $derived(fuselage_of(ctx));
 </script>
 
 {#if state.kind === 'ready'}
@@ -38,7 +38,7 @@
 	<div
 		role="status"
 		aria-busy="true"
-		aria-label={msg(bolt, 'view.loading')}
+		aria-label={msg(fuselage, 'view.loading')}
 		data-read="loading"
 	>
 		{#if skeleton}{@render skeleton()}
@@ -51,17 +51,17 @@
 		icon="lock"
 		read="noAccess"
 		variant="card"
-		title={msg(bolt, 'view.noAccess', { what })}
+		title={msg(fuselage, 'view.noAccess', { what })}
 	/>
 {:else if state.kind === 'error'}
 	<Alert variant="destructive" data-read="error">
 		<Glyph name="alert" class="size-4" />
 		<div class="flex flex-col gap-1 text-sm">
 			<p class="font-medium">
-				{msg(bolt, 'view.errorTitle', { what })}
+				{msg(fuselage, 'view.errorTitle', { what })}
 			</p>
 			<p class="break-words opacity-90">
-				{msg(bolt, 'view.error', {
+				{msg(fuselage, 'view.error', {
 					what,
 					code: state.code,
 					message: state.message

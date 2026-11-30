@@ -1,7 +1,7 @@
 # @norbital-ai/app-shell
 
-A native iOS and Android shell for Bolt workspaces, branded from one `norbital.app.ts`, built and uploaded by the
-`norbital-app` CLI. Host-agnostic: it points at any host (a Norbital platform origin or a self-hosted `bolt-server`)
+A native iOS and Android shell for Fuselage workspaces, branded from one `norbital.app.ts`, built and uploaded by the
+`norbital-app` CLI. Host-agnostic: it points at any host (a Norbital platform origin or a self-hosted `fuselage-server`)
 and nothing server-side injects code into it.
 
 ```ts
@@ -38,12 +38,12 @@ export default define_app({
 | `allow_navigation` | Optional. Extra HTTPS hosts (`*.` for subdomains) that stay in the WebView; they never receive the runtime. |
 
 **Pinned** (`workspace` set): the app opens `workspace` and is home on that workspace's origin only. The runtime sets
-`bolt_device.pinned: true`, so the Bolt shell hides its workspace switcher and the platform link.
+`fuselage_device.pinned: true`, so the Fuselage shell hides its workspace switcher and the platform link.
 
 **Unpinned** (`workspace` unset): the app opens `start`, else `host`, and is home on the host origin and every subdomain of the
 host's hostname, on the same scheme and port. On a Norbital platform the host's root answers with workspace selection
-and every workspace (`<handle>.<workspace-domain>`) is a subdomain, so the Bolt shell's own switcher moves between them
-inside the app; `bolt_device.pinned` is absent. A self-hosted `bolt-server` serves its one workspace at its root.
+and every workspace (`<handle>.<workspace-domain>`) is a subdomain, so the Fuselage shell's own switcher moves between them
+inside the app; `fuselage_device.pinned` is absent. A self-hosted `fuselage-server` serves its one workspace at its root.
 
 Only home documents receive the device runtime and the native bridge; a store build (`build`, `upload`) needs an
 `https` host and, when set, an `https` workspace.
@@ -73,8 +73,8 @@ Credentials come from the environment:
 ## Device runtime
 
 The shell injects `build/runtime/norbital-shell.js` at document start into home-origin pages (iOS
-`WKUserScript`, Android `WebViewCompat.addDocumentStartJavaScript`). It installs `window.bolt_device_ready`
-synchronously and then `window.bolt_device`:
+`WKUserScript`, Android `WebViewCompat.addDocumentStartJavaScript`). It installs `window.fuselage_device_ready`
+synchronously and then `window.fuselage_device`:
 
 - `platform: 'ios' | 'android'`
 - `pinned: true` when the app is pinned to a `workspace`; absent when unpinned
@@ -86,7 +86,7 @@ synchronously and then `window.bolt_device`:
 - `notices?` (Android, notifications): `start({ url })`, `stop()` — the background notice stream
 - `navigation: { open_external(url) }`
 
-It never polls; the Bolt shell drives `notifications.show` from its live lane.
+It never polls; the Fuselage shell drives `notifications.show` from its live lane.
 
 ## Native plugin `NorbitalShell`
 

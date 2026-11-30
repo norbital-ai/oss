@@ -1,6 +1,6 @@
 <!--
 @component
-An icon by Iconify name (`lucide:users`), or a Bolt concept's own icon (`concept:approvals`).
+An icon by Iconify name (`lucide:users`), or a Fuselage concept's own icon (`concept:approvals`).
 -->
 <script lang="ts">
 	import Icon from '@iconify/svelte';

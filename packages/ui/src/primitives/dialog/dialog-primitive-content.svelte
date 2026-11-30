@@ -17,9 +17,7 @@
 		on_escape_keydown,
 		escape_keydown_behavior = 'close',
 		force_mount = false,
-		prevent_overflow_text_selection: _preventOverflow,
 		prevent_scroll = true,
-		restore_scroll_delay: _restoreScrollDelay,
 		child,
 		children,
 		...rest
@@ -42,12 +40,8 @@
 		escape_keydown_behavior?: 'close' | 'ignore' | 'defer-otherwise-close' | 'defer-otherwise-ignore';
 		/** Keep element mounted while closed. */
 		force_mount?: boolean;
-		/** Kept for API ergonomics. */
-		prevent_overflow_text_selection?: boolean;
 		/** Ref-counted body scroll lock while open (default `true`). */
 		prevent_scroll?: boolean;
-		/** Optional scroll restore delay in ms. */
-		restore_scroll_delay?: number | null;
 		/** Optional render delegation snippet receiving dialog content props. */
 		child?: Snippet<[{ props: Record<string, unknown> }]>;
 		/** Dialog body content. */

@@ -6,7 +6,7 @@ import { Deferred, Effect } from 'effect';
 import type { Json } from '@norbital-ai/store';
 import type { Value } from '@norbital-ai/store/kind';
 import type { KindsHost } from '../src/kinds/context.ts';
-import type { Outcome } from '../../bolt/build/protocol/schema.js';
+import type { Outcome } from '../../fuselage/build/protocol/schema.js';
 import type { Links } from '../src/model/BulkRelation.svelte';
 import {
 	editableFields,
@@ -70,7 +70,7 @@ async function show(
 	const values: Readonly<Record<string, Value>> = of === 'orders'
 		? { status: 'draft', about: null }
 		: { enabled: true, count: 8, amount: '1.000', note: null, locked: 'L', secret: 'S', state: 'open' };
-	const { bolt } = await viewFixture({
+	const { fuselage } = await viewFixture({
 		catalog: cat,
 		read: () => ({
 			rows: ['job-a', 'job-b'].map((id, index) => ({ id, revision: index + 1, name: index === 0 ? 'A' : 'B', ...values })),
@@ -83,7 +83,7 @@ async function show(
 	const app = mount(Harness, {
 		target,
 		props: {
-			bolt,
+			fuselage,
 			catalog: cat,
 			part: 'table',
 			view: Table,
@@ -384,7 +384,7 @@ it.live('an existing-child read failure keeps bulk commands unchanged and a retr
 	Effect.gen(function* () {
 		let unavailable = true;
 		const changes: Links[] = [];
-		const { bolt } = yield* browser(() => viewFixture({
+		const { fuselage } = yield* browser(() => viewFixture({
 			catalog: orders,
 			read: () => ({ rows: [{ id: 'free', revision: 11, sku: 'X-1' }], next: null, total: 1 }),
 			get: () => unavailable
@@ -399,7 +399,7 @@ it.live('an existing-child read failure keeps bulk commands unchanged and a retr
 			const app = mount(Harness, {
 				target,
 				props: {
-					bolt,
+					fuselage,
 					catalog: orders,
 					part: 'bulk-relation',
 					view: BulkRelation,

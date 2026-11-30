@@ -21,7 +21,7 @@ export const use_model_key = (): string | undefined =>
 export function use_enum_text(ctx: () => UiContext): (value: string, field?: string) => string {
 	const of = getContext<(() => string) | undefined>(MODEL);
 	return (value, field) => {
-		const client = ctx().ui.bolt;
+		const client = ctx().ui.fuselage;
 		return enum_text(value, {
 			...(client === undefined ? {} : { t: (k: string) => client.t(k) }),
 			...(of === undefined ? {} : { model: of() }),
@@ -35,7 +35,7 @@ export function use_field_label(ctx: () => UiContext): (field: string, declared?
 		prefix = getContext<(() => string) | undefined>(FIELD_TEXT);
 	return (field, declared) => {
 		const key = `${prefix?.() ?? `models.${of?.() ?? ''}`}.fields.${field}`;
-		const text = ctx().ui.bolt?.t(key) ?? key;
+		const text = ctx().ui.fuselage?.t(key) ?? key;
 		return text !== key ? text : label({ t: (k) => k }, of?.() ?? '', field, declared);
 	};
 }
@@ -47,7 +47,7 @@ export function use_field_help(
 		prefix = getContext<(() => string) | undefined>(FIELD_TEXT);
 	return (field, declared) => {
 		const key = `${prefix?.() ?? `models.${of?.() ?? ''}`}.help.${field}`;
-		const text = ctx().ui.bolt?.t(key) ?? key;
+		const text = ctx().ui.fuselage?.t(key) ?? key;
 		return text !== key ? text : declared;
 	};
 }

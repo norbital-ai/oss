@@ -63,7 +63,7 @@ const Fields = Schema.Struct({
 		Schema.Struct({ color: Hex, image: Schema.optionalKey(Schema.NonEmptyString) })
 	),
 	theme_color: Schema.optionalKey(Hex),
-	/** The server the app belongs to, as an origin: a Norbital platform origin or a self-hosted Bolt server. */
+	/** The server the app belongs to, as an origin: a Norbital platform origin or a self-hosted Fuselage server. */
 	host: Schema.String.check(Schema.makeFilter(hostProblem)),
 	/** The initial page, without pinning the app to its origin. Defaults to `workspace`, else `host`. */
 	start: Schema.optionalKey(

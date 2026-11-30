@@ -1,6 +1,6 @@
 <!--
 @component
-A Bolt concept's icon (`workspace`, `models`, `approvals` …): a line glyph in the current colour with one stroke in the
+A Fuselage concept's icon (`workspace`, `models`, `approvals` …): a line glyph in the current colour with one stroke in the
 brand accent. Set `--product-icon-accent` on an ancestor to repaint the accent (`currentColor` for a monochrome glyph).
 -->
 <script lang="ts">

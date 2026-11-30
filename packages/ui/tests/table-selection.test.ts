@@ -32,13 +32,13 @@ async function show(
 	on_open?: TableProps['on_open']
 ) {
 	const calls: Value[] = [];
-	const { bolt } = await viewFixture();
+	const { fuselage } = await viewFixture();
 	const target = document.createElement('div');
 	document.body.append(target);
 	const app = mount(Harness, {
 		target,
 		props: {
-			bolt,
+			fuselage,
 			catalog: {},
 			part: 'table',
 			view: Table,
@@ -136,7 +136,7 @@ it.live(
 				{ id: 'b', name: 'Beta' },
 				{ id: 'a', name: 'Alpha' }
 			];
-			const { bolt } = yield* browser(() => viewFixture());
+			const { fuselage } = yield* browser(() => viewFixture());
 			const footer = createRawSnippet(() => ({
 				render: () => '<span data-provided-footer>Previous page</span>'
 			}));
@@ -156,7 +156,7 @@ it.live(
 					const app = mount(Harness, {
 						target,
 						props: {
-							bolt,
+							fuselage,
 							catalog: {},
 							part: 'table',
 							view: Table,
@@ -211,7 +211,7 @@ const stock = {
 it.live('a read request source shows its root and reads exactly the request it was given', () =>
 	Effect.gen(function* () {
 		const calls: { model: string; options: ReadOptions }[] = [];
-		const { bolt } = yield* browser(() =>
+		const { fuselage } = yield* browser(() =>
 			viewFixture({
 				catalog: stock,
 				read: (model, options) => {
@@ -224,12 +224,12 @@ it.live('a read request source shows its root and reads exactly the request it w
 		const app = mount(Harness, {
 			target,
 			props: {
-				bolt,
+				fuselage,
 				catalog: stock,
 				part: 'table',
 				view: Table,
 				props: {
-					of: bolt.query({ stock: { where: { warehouse: { eq: 'main' } } } }),
+					of: fuselage.query({ stock: { where: { warehouse: { eq: 'main' } } } }),
 					columns: ['name'],
 					toolbar: { new: false }
 				}
@@ -296,5 +296,69 @@ it.live('a phone card is its title and three fields; the row opens the rest', ()
 			)
 		);
 		assert.ok(textOf(element<HTMLElement>(open, '[data-row-card]')).includes('Resin A'));
+	})
+);
+
+it.live('an author scope changed in place clears the selection its toolbar actions run over', () =>
+	Effect.gen(function* () {
+		const calls: Value[] = [];
+		const { fuselage } = yield* browser(() =>
+			viewFixture({
+				catalog: stock,
+				read: (_model, options) =>
+					JSON.stringify(options.where).includes('north')
+						? { rows: [{ id: 's2', revision: 1, name: 'Resin B' }], next: null }
+						: { rows: [{ id: 's1', revision: 1, name: 'Resin A' }], next: null }
+			})
+		);
+		const target = document.body.appendChild(document.createElement('div'));
+		const app = mount(Harness, {
+			target,
+			props: {
+				fuselage,
+				catalog: stock,
+				part: 'table',
+				view: Table,
+				props: {
+					of: 'stock',
+					columns: ['name'],
+					where: { warehouse: { eq: 'main' } },
+					toolbar: {
+						title: false,
+						search: false,
+						filter: false,
+						export: false,
+						new: false,
+						actions: [
+							{
+								icon: 'lucide:download',
+								name: 'Export selected',
+								requires_selection: true,
+								run: (ids) => void calls.push(ids)
+							}
+						]
+					}
+				}
+			}
+		});
+		mounted.push(async () => {
+			await unmount(app);
+			target.remove();
+		});
+		const shows = (name: string) =>
+			browser(() =>
+				vi.waitFor(async () => {
+					await settle();
+					assert.equal(textOf(target).includes(name), true);
+				})
+			);
+		yield* shows('Resin A');
+		element<HTMLInputElement>(target, 'tbody input[type=checkbox]').click();
+		yield* browser(() => settle());
+		app.setTableScope({ warehouse: { eq: 'north' } });
+		yield* shows('Resin B');
+		yield* browser(() => menu());
+		assert.equal(required(button('Export selected')).disabled, true);
+		assert.deepEqual(calls, []);
 	})
 );

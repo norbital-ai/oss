@@ -25,15 +25,15 @@ The latest runs of one automation matching `where`, newest first, each with its 
 <script lang="ts">
 	import { getContext } from 'svelte';
 	import { watch as on_change } from '../behaviors/index.js';
-	import { bolt_of } from '../client/context.js';
+	import { fuselage_of } from '../client/context.js';
 	import { watch } from '../read/live.svelte.js';
 	import { msg } from '../text/messages.js';
 	import ReadGate from '../read/ReadGate.svelte';
 	import RunStatus from './RunStatus.svelte';
 
 	let { ctx, automation, title, where, limit = 5 }: RunsForProps = $props();
-	const bolt = $derived(bolt_of(ctx));
-	const runs = $derived(bolt.runs);
+	const fuselage = $derived(fuselage_of(ctx));
+	const runs = $derived(fuselage.runs);
 	const live = watch(() =>
 		runs === undefined
 			? null
@@ -54,7 +54,7 @@ The latest runs of one automation matching `where`, newest first, each with its 
 			<div class="flex flex-col gap-2" data-view="runs">
 				{#each page.rows as r (r.id)}<RunStatus {ctx} {automation} {title} run={r} />{:else}
 					{#if group === undefined}<p class="text-muted-foreground text-sm" data-read="empty">
-							{msg(bolt, 'run.none')}
+							{msg(fuselage, 'run.none')}
 						</p>{/if}{/each}
 			</div>
 		{/snippet}

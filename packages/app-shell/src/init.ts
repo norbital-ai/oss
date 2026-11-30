@@ -18,7 +18,7 @@ export default define_app({
 	build: 1,
 	icon: './icon.png',
 	splash: { color: '#FFFFFF' },
-	// The server the app belongs to: a Norbital platform origin, or your self-hosted Bolt server.
+	// The server the app belongs to: a Norbital platform origin, or your self-hosted Fuselage server.
 	host: 'https://example.norbital.app',
 	// Optional: pin the app to one workspace page. Unset, members pick and switch workspaces in the app.
 	// workspace: 'https://t-abc.workspaces.example.norbital.app/apps/cleaner',
@@ -82,7 +82,7 @@ export const init = Effect.fn('AppShell.init')(
 				'Next:',
 				`  1. Put a 1024×1024 PNG app icon at ${path.join(appDir, 'icon.png')} (no transparency on iOS).`,
 				'  2. Set id, name, host (and optionally workspace) and ios.team_id in norbital.app.ts.',
-				'  3. Install (pnpm install), then `norbital-app doctor` and `norbital-app run --platform ios`.'
+				'  3. Install (bun install), then `norbital-app doctor` and `norbital-app run --platform ios`.'
 			].join('\n')
 		);
 	},

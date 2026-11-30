@@ -6,7 +6,7 @@ Preserve source behaviour, not legacy framework or infrastructure.
 
 1. Attached archive: `read_file { id }` / `{ id, path }`. Repo URL: `reference { repository, ref }` once, then `read_file` with the reference name. If `needs_connection`, open GitHub integration setup for a read-only Contents token and retry (never collect credentials in chat).
 2. Record revision/snapshot, follow routes to forms, rules, calculations and tests, and batch reads in `run_js` returning distinct paths, domain keys and short excerpts (use `workspace_grep { count: true }` for target totals).
-3. Maintain a coverage ledger mapping source path → Bolt implementation → test evidence → gaps across: models/relations, outputs/layers, guarded writes/approvals, pages, representations, automations, file/remote syncs, kinds/children, charts, teams, policies, tests and seed. Every skipped category needs a reason (`workspace_merge` refuses bare skips).
+3. Maintain a coverage ledger mapping source path → Fuselage implementation → test evidence → gaps across: models/relations, outputs/layers, guarded writes/approvals, pages, representations, automations, file/remote syncs, kinds/children, charts, teams, policies, tests and seed. Every skipped category needs a reason (`workspace_merge` refuses bare skips).
 
 ## Build & prove
 

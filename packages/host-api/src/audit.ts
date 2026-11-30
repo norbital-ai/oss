@@ -122,7 +122,7 @@ export type AuditPendingPage = typeof AuditPendingPage.Type;
 /**
  * The environment-bound host facility; callers cannot supply tenant or environment scope.
  *
- * A separate store from the control and tenant databases (`bolt_history` stays in the tenant for restore and
+ * A separate store from the control and tenant databases (`fus_history` stays in the tenant for restore and
  * rollback). Records expire 30 days after `recorded_at`; permanent tenant deletion purges them earlier, while a tenant
  * erase sanitizes history but leaves appended payloads until expiry. Workspace code has no append facility. The
  * stores share no atomic commit: an audited write's prepared intent is acknowledged before the tenant lease, and

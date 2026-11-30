@@ -3,8 +3,8 @@
 Markdown or HTML to **pdf, docx, pptx, odt, epub or html** over HTTP, and any supported file to **clean HTML or typed
 JSON plus its images** (ingest). One Docker image: pandoc writes every format,
 Typst typesets the PDFs, and a Node server puts API keys and a durable job queue in front. Effect Schema validates
-queued conversion requests before the converter runs. Bolt's `ctx.convert.document` makes the one-call request and resumes a dropped stream
-(`documentConverter` in `@norbital-ai/bolt/engine`).
+queued conversion requests before the converter runs. Fuselage's `ctx.convert.document` makes the one-call request and resumes a dropped stream
+(`documentConverter` in `@norbital-ai/fuselage/engine`).
 
 ```bash
 docker run -d -p 8090:8080 -e CONVERT_API_KEYS=my-key -v convert-data:/var/lib/convert ghcr.io/norbital-ai/convert
@@ -195,8 +195,8 @@ heap ceiling and a hard timeout, as an unprivileged user.
 ## Development
 
 ```bash
-pnpm install --ignore-workspace --frozen-lockfile
-pnpm test                                       # pandoc cases run where pandoc is on PATH
+bun install --frozen-lockfile
+bun run test                                     # pandoc cases run where pandoc is on PATH
 docker build --target test -t convert-test .
 docker run --rm convert-test                     # all cases run with pandoc and Typst
 ```

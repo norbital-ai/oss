@@ -1,6 +1,6 @@
 # `@norbital-ai/ui`
 
-Svelte views, field inputs, primitives, design tokens and layout primitives for Bolt workspaces.
+Svelte views, field inputs, primitives, design tokens and layout primitives for Fuselage workspaces.
 
 See the [UI package overview](./docs/README.md) for goals, layering, and styling boundaries.
 
@@ -18,7 +18,7 @@ holds the logo and favicons.
 </script>
 ```
 
-Import `@norbital-ai/ui/base.css` once at the application root. Bolt's generated client entry imports
+Import `@norbital-ai/ui/base.css` once at the application root. Fuselage's generated client entry imports
 it automatically, so tenant apps do not add a second base stylesheet or Tailwind integration.
 
 Do not import from `build/` or `src/` directly.
@@ -37,7 +37,7 @@ More; a `TabStrip` scrolls horizontally.
 **One control size.** Every form and toolbar control is the tab strip's compact size: a 2rem box
 with `px-2.5`, `text-xs` and a `size-3.5` icon (`CONTROL_SIZE` in `src/kinds/classes.ts`). That is
 every input (text, number, money, date, time, period, tags, file), a textarea's first line, every
-select or combobox (`Combobox`, `Picker`, `CountryPicker`, a place picker), filter chips and the
+select or combobox (`Combobox`, `Picker`, a place picker), filter chips and the
 toolbar search, and `Button` (`default` and `icon`; `lg` only for a lone call to action outside forms
 and toolbars, such as a kiosk). There are no other sizes: a caller sets a width, never a control's
 height, padding or font. On touch screens the minimum target is 32px, as a tab's.
@@ -61,7 +61,7 @@ datatype's control at one dispatch, `json_schema_kind`: explicitly by `format: '
 (`period`, `point`, `money`, `duration`, `currency`; `x-norbital.datatype` for a custom one), else
 implicitly when an object's shape is exactly a datatype's (`@norbital-ai/store`'s `DATATYPE_SHAPES`: a date or
 instant period, a point). A native kind in a list cell keeps its own editor and renderer; only a
-structure opens the cell popover. `bolt check`/`build` reject a seeded schema naming a datatype in
+structure opens the cell popover. `fuselage check`/`build` reject a seeded schema naming a datatype in
 another shape.
 
 **Popovers stay attached.** `align="start"`/`"end"` is a preference: content that does not fit on
@@ -71,8 +71,8 @@ side (it scrolls), so it never covers its own trigger.
 ## Development
 
 ```sh
-pnpm --filter @norbital-ai/ui build
-pnpm --filter @norbital-ai/ui lint
+bun run --filter @norbital-ai/ui build
+bun run --filter @norbital-ai/ui lint
 ```
 
 ## Filter composition

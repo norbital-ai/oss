@@ -63,7 +63,7 @@ const make = (loopback: boolean): Effect.Effect<McpPort, never, Scope.Scope> => 
 				}),
 			catch: Port.failure('mcp')
 		});
-		const client = new Client({ name: '@norbital-ai/bolt', version: '0.0.1' });
+		const client = new Client({ name: '@norbital-ai/fuselage', version: '0.0.1' });
 		yield* Port.attempt('mcp', (signal) => client.connect(transport, { signal })).pipe(
 			Effect.onExit((exit) => (Exit.isFailure(exit) ? close(client) : Effect.void))
 		);

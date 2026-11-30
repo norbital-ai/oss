@@ -9,11 +9,11 @@ import './dom.ts';
 import assert from 'node:assert/strict';
 import type { Value } from '@norbital-ai/store/kind';
 import type { KindsHost } from '../src/kinds/context.ts';
-import type { ViewBolt, Outcome, RunRow } from '../src/client/contract.ts';
+import type { ViewFuselage, Outcome, RunRow } from '../src/client/contract.ts';
 import type { Page } from '../src/model/types.ts';
 import type { TableSource, TableProps } from '../src/table/Table.svelte';
 import type { Toolbar, ToolbarItem } from '../src/model/ViewToolbar.svelte';
-import { ActRefused } from '../../bolt/build/decl/errors.js';
+import { ActRefused } from '../../fuselage/build/decl/errors.js';
 import { running_fibers } from '../src/effect/index.ts';
 import { it, afterEach } from '@effect/vitest';
 import { vi } from 'vitest';
@@ -37,7 +37,7 @@ afterEach(async () => {
 	toasts.splice(0);
 });
 
-async function fakeBolt(extra: Partial<ViewScript> = {}) {
+async function fakeFuselage(extra: Partial<ViewScript> = {}) {
 	const started: { automation: string; input: Value }[] = [];
 	const synced: { model: string; sync: string; input: Value }[] = [];
 	let serial = 0;
@@ -61,7 +61,7 @@ async function show({
 	catalog = {},
 	of = [{ id: 'a', name: 'Ada' }],
 	upload,
-	bolt: provided,
+	fuselage: provided,
 	context,
 	columns = ['name'],
 	csv = false
@@ -70,18 +70,18 @@ async function show({
 	catalog?: NonNullable<KindsHost['catalog']>;
 	of?: TableSource;
 	upload?: KindsHost['upload'];
-	bolt?: ViewBolt;
+	fuselage?: ViewFuselage;
 	context?: Exclude<Toolbar, false>['context'];
 	columns?: TableProps<TableSource>['columns'];
 	csv?: boolean;
 }) {
-	const bolt = provided ?? (await fakeBolt()).bolt;
+	const fuselage = provided ?? (await fakeFuselage()).fuselage;
 	const target = document.createElement('div');
 	document.body.append(target);
 	const app = mount(Harness, {
 		target,
 		props: {
-			bolt,
+			fuselage,
 			catalog,
 			...(upload === undefined ? {} : { upload }),
 			part: 'table',
@@ -184,8 +184,8 @@ it.live(
 						fields: { name: { kind: 'text' } }
 					}
 				};
-				const { bolt } = yield* browser(() =>
-					fakeBolt({
+				const { fuselage } = yield* browser(() =>
+					fakeFuselage({
 						catalog,
 						read: () => ({
 							rows: [{ id: 'j1', name: 'Record', account: { id: 'a1', name: 'Acme' } }],
@@ -194,7 +194,7 @@ it.live(
 					})
 				);
 				yield* browser(() =>
-					show({ bolt, of: 'jobs', columns: ['name', 'account'], csv: true, catalog })
+					show({ fuselage, of: 'jobs', columns: ['name', 'account'], csv: true, catalog })
 				);
 				yield* browser(open);
 				yield* browser(() => press('export'));
@@ -311,10 +311,10 @@ it.live(
 	'a handler returning a run handle shows the run and closes the menu; sync starts the declared model sync by name',
 	() =>
 		Effect.gen(function* () {
-			const { bolt, started, synced } = yield* browser(() => fakeBolt());
+			const { fuselage, started, synced } = yield* browser(() => fakeFuselage());
 			const target = yield* browser(() =>
 				show({
-					bolt,
+					fuselage,
 					of: 'appointments',
 					catalog: {
 						appointments: {
@@ -325,7 +325,7 @@ it.live(
 						}
 					},
 					actions: [
-						{ icon: 'lucide:refresh-cw', name: 'Refresh', run: () => bolt.run('refresh', {}) }
+						{ icon: 'lucide:refresh-cw', name: 'Refresh', run: () => fuselage.run('refresh', {}) }
 					]
 				})
 			);
@@ -343,7 +343,7 @@ it.live(
 
 it.live("a model's import and export file syncs are rows of their own, run through the menu", () =>
 	Effect.gen(function* () {
-		const { bolt, synced } = yield* browser(() => fakeBolt());
+		const { fuselage, synced } = yield* browser(() => fakeFuselage());
 		const catalog: NonNullable<KindsHost['catalog']> = {
 			jobs: {
 				record_label: 'record.name',
@@ -358,7 +358,7 @@ it.live("a model's import and export file syncs are rows of their own, run throu
 				uploads.push(field);
 				return { id: 'f1', name: file.name, mime: 'application/json' };
 			});
-		const target = yield* browser(() => show({ bolt, catalog, of: 'jobs', upload }));
+		const target = yield* browser(() => show({ fuselage, catalog, of: 'jobs', upload }));
 		yield* browser(() => open());
 		assert.ok(textOf(row('import:sheet')).includes('Import'));
 		assert.equal(
@@ -395,7 +395,7 @@ it.live(
 				rows.set(id, { id, automation: 'jobs.sync.sheet', ...row });
 				for (const notify of subs) notify();
 			};
-			const runs: NonNullable<ViewBolt['runs']> = (_automation, { where }) => {
+			const runs: NonNullable<ViewFuselage['runs']> = (_automation, { where }) => {
 				const id = Schema.decodeUnknownSync(Schema.String)(jsonRecord(jsonRecord(where).id).eq);
 				const page = (): Page<RunRow> => {
 					const row = rows.get(id);
@@ -424,10 +424,10 @@ it.live(
 					syncs: { sheet: { kind: 'file', import: true } }
 				}
 			};
-			const { bolt, synced } = yield* browser(() => fakeBolt({ runs, catalog }));
+			const { fuselage, synced } = yield* browser(() => fakeFuselage({ runs, catalog }));
 			const target = yield* browser(() =>
 				show({
-					bolt,
+					fuselage,
 					catalog,
 					of: 'jobs',
 					upload: (file) => Effect.succeed({ id: 'f1', name: file.name, mime: file.type })
@@ -488,7 +488,7 @@ it.live(
 it.live('an import whose findings refuse says nothing was imported and lists them', () =>
 	Effect.gen(function* () {
 		const rows = new Map<string, RunRow>();
-		const runs: NonNullable<ViewBolt['runs']> = (_automation, { where }) => {
+		const runs: NonNullable<ViewFuselage['runs']> = (_automation, { where }) => {
 			const id = Schema.decodeUnknownSync(Schema.String)(jsonRecord(jsonRecord(where).id).eq);
 			const row = rows.get(id);
 			return Stream.make({ rows: row === undefined ? [] : [row], next: null }).pipe(
@@ -512,10 +512,10 @@ it.live('an import whose findings refuse says nothing was imported and lists the
 				syncs: { sheet: { kind: 'file', import: true } }
 			}
 		};
-		const { bolt } = yield* browser(() => fakeBolt({ runs, catalog }));
+		const { fuselage } = yield* browser(() => fakeFuselage({ runs, catalog }));
 		const target = yield* browser(() =>
 			show({
-				bolt,
+				fuselage,
 				catalog,
 				of: 'jobs',
 				upload: (file) => Effect.succeed({ id: 'f1', name: file.name, mime: file.type })
@@ -547,7 +547,7 @@ it.live(
 	() =>
 		Effect.gen(function* () {
 			const { notify } = yield* browser(() => import('../src/actions/outcome.ts'));
-			const bolt = { t: (key: string) => (key === 'Refused' ? key : 'Localized') };
+			const fuselage = { t: (key: string) => (key === 'Refused' ? key : 'Localized') };
 			const outcomes: Outcome[] = [
 				{ kind: 'committed', output: null, records: [] },
 				{ kind: 'pending_approval', request_id: 'request', records: [] },
@@ -555,14 +555,14 @@ it.live(
 				{ kind: 'conflict', records: [] },
 				{ kind: 'unknown', invocation: 'retry-key' }
 			];
-			for (const outcome of outcomes) notify(bolt, outcome);
+			for (const outcome of outcomes) notify(fuselage, outcome);
 			assert.deepEqual(
 				toasts.map((t) => t.tone),
 				['success', 'info', 'error', 'error', 'warning']
 			);
 			assert.equal(required(toasts[0]).text, 'Localized');
 			assert.equal(required(toasts[2]).text, 'Refused');
-			notify(bolt, { kind: 'committed', output: null, records: [] }, 'Completed');
+			notify(fuselage, { kind: 'committed', output: null, records: [] }, 'Completed');
 			assert.equal(required(toasts.at(-1)).text, 'Completed');
 		})
 );
@@ -607,7 +607,7 @@ it.live(
 		Effect.gen(function* () {
 			const rows = new Map<string, RunRow>(),
 				subs = new Set<() => void>();
-			const runs: NonNullable<ViewBolt['runs']> = (_automation, { where }) => {
+			const runs: NonNullable<ViewFuselage['runs']> = (_automation, { where }) => {
 				const id = Schema.decodeUnknownSync(Schema.String)(jsonRecord(jsonRecord(where).id).eq);
 				return Stream.callback<Page<RunRow>>((queue) =>
 					Effect.gen(function* () {
@@ -627,10 +627,10 @@ it.live(
 			) {
 				clicks.push(this.download);
 			});
-			const { bolt, synced } = yield* browser(() => fakeBolt({ runs }));
+			const { fuselage, synced } = yield* browser(() => fakeFuselage({ runs }));
 			const target = yield* browser(() =>
 				show({
-					bolt,
+					fuselage,
 					catalog: {
 						jobs: {
 							record_label: 'record.name',

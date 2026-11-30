@@ -128,7 +128,7 @@ it.live('a model custom datatype keeps its authored renderer ahead of the fallba
 		const { target } = await show({
 			cell: true,
 			kind: { kind: 'custom', of: 'sign' },
-			host: { custom_fields: { sign: { shape: { kind: 'text' }, renderer: Renderer } } },
+			host: { custom_fields: { sign: { shape: { kind: 'text' }, renderer: async () => ({ default: Renderer }) } } },
 			initial: 'A. Tan'
 		});
 		assert.equal(target.querySelector('[data-renderer=show]')?.textContent, 'A. Tan');

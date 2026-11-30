@@ -18,7 +18,7 @@
  * interrupted build (SIGINT or SIGTERM, through `runMain`) kills the compiler, waits for it to
  * exit, and only then removes the staging directory, so no `build.staging-*` outlives its build.
  *
- * Steps that read the swapped-in `build/` (bolt's docs corpus and cell bundle) follow `--then`. The whole build holds
+ * Steps that read the swapped-in `build/` (fuselage's docs corpus and cell bundle) follow `--then`. The whole build holds
  * `.building` (this process's pid, created exclusively: a second build of the package waits for it), so the realm's
  * overlay never packs a build missing their output and two builds never swap over each other.
  *
@@ -93,9 +93,10 @@ const readManifest = Effect.fn('buildPackage.readManifest')(function* (file: str
 /**
  * Refuse to compile against a workspace dependency that has not been built.
  *
- * pnpm links a `workspace:` dependency as a symlink to the real package directory, so the check is
- * a `realpath` and a `readdir` per edge. A dependency with no `build` script has nothing to wait
- * for; one that has a build script but no output is the exact condition that poisons the emit.
+ * bun links a `workspace:` dependency as a symlink to the real package directory, found as Node finds it (the
+ * nearest `node_modules` up from the package), so the check is a `realpath` and a `readdir` per edge. A dependency
+ * with no `build` script has nothing to wait for; one that has a build script but no output is the exact condition
+ * that poisons the emit.
  */
 const assertDependenciesBuilt = Effect.fn('buildPackage.assertDependenciesBuilt')(function* (
 	packageRoot: string,
@@ -109,13 +110,15 @@ const assertDependenciesBuilt = Effect.fn('buildPackage.assertDependenciesBuilt'
 			.map(([name]) => name)
 	);
 	for (const name of [...names].sort()) {
-		const link = path.join(packageRoot, 'node_modules', name);
-		if (!(yield* fs.exists(link)))
-			return yield* new BuildFailed({
-				message:
-					`${manifest.name} declares ${name} but it is not installed. ` +
-					'Run `pnpm install` before building.'
-			});
+		let link = path.join(packageRoot, 'node_modules', name);
+		for (let dir = packageRoot; !(yield* fs.exists(link));) {
+			if (path.dirname(dir) === dir)
+				return yield* new BuildFailed({
+					message: `${manifest.name} declares ${name} but it is not installed. Run \`bun install\` before building.`
+				});
+			dir = path.dirname(dir);
+			link = path.join(dir, 'node_modules', name);
+		}
 		const dependencyRoot = yield* fs.realPath(link);
 		const dependency = yield* readManifest(path.join(dependencyRoot, 'package.json'));
 		if (!dependency.scripts?.build) continue;
@@ -131,7 +134,7 @@ const assertDependenciesBuilt = Effect.fn('buildPackage.assertDependenciesBuilt'
 				`${path.relative(packageRoot, dependencyOutput)}.\n` +
 				'Compiling anyway would resolve its exports to `any` and emit that as this ' +
 				"package's public types, with exit 0.\n" +
-				'Build dependencies first: `pnpm packages:build`.'
+				'Build dependencies first: `bun run packages:build`.'
 		});
 	}
 });

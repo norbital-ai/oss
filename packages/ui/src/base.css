@@ -1,7 +1,7 @@
 @import '@fontsource-variable/geist';
 @import '@fontsource-variable/geist-mono';
 @import 'tailwindcss' source(none);
-/* Every ui component; the bolt bundler adds `@source` for the shell and the workspace's own pages. */
+/* Every ui component; the fuselage bundler adds `@source` for the shell and the workspace's own pages. */
 @source './';
 @import 'tw-animate-css';
 @import './brand/access.css';

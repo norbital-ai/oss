@@ -4,7 +4,7 @@ import { Effect } from 'effect';
 import { it as test } from '@effect/vitest';
 import { vi } from 'vitest';
 import { element } from './elements.ts';
-import { scriptedBolt } from './scripted-bolt.ts';
+import { scriptedFuselage } from './scripted-fuselage.ts';
 const { flushSync, mount, tick, unmount } = await import('svelte');
 const { default: Harness } = await import('./view-harness.svelte');
 const { default: Picker } = await import('../src/kinds/picker.svelte');
@@ -123,11 +123,11 @@ test('readonly picker renders a relationship icon and opens the target record wh
 	const target = document.body.appendChild(document.createElement('div'));
 	const before = location.href;
 	history.replaceState(null, '', '/');
-	const { bolt, runtime } = await scriptedBolt({ answer: () => ({}) });
+	const { fuselage, runtime } = await scriptedFuselage({ answer: () => ({}) });
 	const app = mount(Harness, {
 		target,
 		props: {
-			bolt,
+			fuselage,
 			catalog: {
 				sys_user: { label: ['name'], record_label: 'record.name', fields: { name: { kind: 'text' } } },
 				companies: { label: ['name'], record_label: 'record.name', fields: { name: { kind: 'text' } } }

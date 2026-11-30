@@ -48,12 +48,12 @@ afterEach(async () => {
 	for (const close of mounted.splice(0).reverse()) await close();
 });
 async function show(record?: Record<string, string | boolean> & { id: string }) {
-	const { bolt } = await viewFixture({});
+	const { fuselage } = await viewFixture({});
 	const target = document.createElement('div');
 	document.body.append(target);
 	const app = mount(Harness, {
 		target,
-		props: { bolt, catalog, ...(record === undefined ? {} : { record }) }
+		props: { fuselage, catalog, ...(record === undefined ? {} : { record }) }
 	});
 	await settle();
 	mounted.push(async () => {

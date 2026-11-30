@@ -4,7 +4,7 @@ import { fork } from '../effect/index.js';
 import { SvelteMap } from 'svelte/reactivity';
 import type { ModelExposure } from '../kinds/context.js';
 import { by_id, first_of } from '../read/request.js';
-import type { ViewBolt } from '../client/contract.js';
+import type { ViewFuselage } from '../client/contract.js';
 import { label, msg } from '../text/messages.js';
 import { label_read } from '../relations/select.js';
 /**
@@ -12,7 +12,7 @@ import { label_read } from '../relations/select.js';
  * while it loads. Without a label use the id; a record the viewer cannot read says so.
  */
 export function record_labels(
-	client: () => Pick<ViewBolt, 'query' | 't' | 'locale'>,
+	client: () => Pick<ViewFuselage, 'query' | 't' | 'locale'>,
 	catalog: () => { readonly [c: string]: ModelExposure } | undefined
 ) {
 	const known = new SvelteMap<string, string>();
@@ -22,9 +22,9 @@ export function record_labels(
 		const hit = known.get(key);
 		if (hit !== undefined || asked.has(key)) return hit ?? '…';
 		asked.add(key);
-		const bolt = client();
+		const fuselage = client();
 		fork(
-			bolt
+			fuselage
 				.query(
 					catalog()?.[target]?.record_label !== undefined
 						? label_read(catalog(), target, { where: { id: { eq: id } }, limit: 1 })
@@ -37,14 +37,14 @@ export function record_labels(
 							known.set(
 								key,
 								recordText(catalog()?.[target], row ?? {}) ||
-									msg(bolt, 'view.unnamed', {
-										what: label(bolt, target).toLowerCase()
+									msg(fuselage, 'view.unnamed', {
+										what: label(fuselage, target).toLowerCase()
 									})
 							)
 						)
 					),
 					Effect.catch(() =>
-						Effect.sync(() => known.set(key, msg(bolt, 'view.unseen')))
+						Effect.sync(() => known.set(key, msg(fuselage, 'view.unseen')))
 					)
 				)
 		);

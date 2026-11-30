@@ -11,7 +11,7 @@
 	import Combobox from '../primitives/combobox/combobox.svelte';
 	import { cn } from '../primitives/utils.js';
 	import type { DescribeStep, Json } from '../client/contract.js';
-	import { bolt_of, optional_bolt_of, words_of } from '../client/context.js';
+	import { fuselage_of, optional_fuselage_of, words_of } from '../client/context.js';
 	import { fromWhere } from './where.js';
 	import { nodeParts, pathLabel, sortText, type Part } from './text.js';
 	import { ORDER_MAX_KEYS, type SortKey } from './order.js';
@@ -66,9 +66,9 @@
 		readonly?: boolean;
 		variables?: FilterVariables;
 	} = $props();
-	const bolt = $derived(words_of(ctx));
+	const fuselage = $derived(words_of(ctx));
 	const kinds = $derived(ctx.ui.kinds);
-	const named = record_labels(() => bolt_of(ctx), () => kinds.catalog ?? catalog);
+	const named = record_labels(() => fuselage_of(ctx), () => kinds.catalog ?? catalog);
 	let text = $state(''),
 		busy = $state(false),
 		applied = $state(false),
@@ -86,7 +86,7 @@
 	);
 	const blank: FilterRow = { t: 'cond', path: '', op: 'eq', arg: null };
 	// the badge counts what applies: an incomplete row (a field, no value yet) is not sent
-	const describes = $derived(optional_bolt_of(ctx)?.describe !== undefined);
+	const describes = $derived(optional_fuselage_of(ctx)?.describe !== undefined);
 	/** The catalogue's words for an operator on a path (the fallback is the machine operator). */
 	const opWords = (op: string, path: string) =>
 		view.offers.find((o) => o.op === op && pathOf(o.path).endsWith(path))?.opLabel ?? op;
@@ -97,7 +97,7 @@
 			? [{ role: 'value', text: JSON.stringify(author) }]
 			: rows.flatMap((n, i) => [
 					...(i === 0 ? [] : [{ role: 'join' as const, text: 'and' }]),
-					...nodeParts(catalog, model, n, humanize, named, opWords, bolt.locale)
+					...nodeParts(catalog, model, n, humanize, named, opWords, fuselage.locale)
 				]);
 	});
 	const setRow = (i: number, n: FilterRow) =>
@@ -152,15 +152,15 @@
 						if (event.key === 'Enter') describe(event);
 					}}
 					disabled={busy}
-					placeholder={msg(bolt, 'view.describe')}
-					aria-label={msg(bolt, 'view.describe')}
+					placeholder={msg(fuselage, 'view.describe')}
+					aria-label={msg(fuselage, 'view.describe')}
 				/>
 				<button
 					type="button"
 					onclick={() => describe()}
 					disabled={busy || text.trim() === ''}
 					class="bg-primary text-primary-foreground grid size-8 shrink-0 place-items-center rounded-md disabled:opacity-50"
-					aria-label={msg(bolt, 'view.apply')}
+					aria-label={msg(fuselage, 'view.apply')}
 				>
 					<Icon
 						icon={busy ? 'lucide:loader-circle' : 'lucide:arrow-right'}
@@ -169,7 +169,7 @@
 				</button>
 			</div>
 		{:else}<p class="flex-1 text-sm font-medium">
-				{msg(bolt, 'view.title')}
+				{msg(fuselage, 'view.title')}
 			</p>{/if}
 		{#if !readonly && view.rows.length + view.order.length > 0}
 			<button
@@ -179,7 +179,7 @@
 				onclick={() => {
 					applied = failed = showTimeline = false;
 					view.clear();
-				}}>{msg(bolt, 'view.clearAll')}</button
+				}}>{msg(fuselage, 'view.clearAll')}</button
 			>
 		{/if}
 	</header>
@@ -194,7 +194,7 @@
 					onclick={() => (showTimeline = !showTimeline)}
 				>
 					<Icon icon="lucide:loader-circle" class="size-3 shrink-0 animate-spin" />
-					<span>{currentStep?.label ?? msg(bolt, 'view.applying')}</span>
+					<span>{currentStep?.label ?? msg(fuselage, 'view.applying')}</span>
 					<Icon
 						icon="lucide:chevron-right"
 						class={cn('size-3 shrink-0 transition-transform', showTimeline && 'rotate-90')}
@@ -203,7 +203,7 @@
 			{:else}
 				<p class="text-muted-foreground inline-flex items-center gap-1.5 text-xs">
 					<Icon icon="lucide:loader-circle" class="size-3 shrink-0 animate-spin" />
-					<span>{msg(bolt, 'view.applying')}</span>
+					<span>{msg(fuselage, 'view.applying')}</span>
 				</p>
 			{/if}
 		</div>
@@ -218,7 +218,7 @@
 					data-view-progress
 					onclick={() => (showTimeline = !showTimeline)}
 				>
-					<span>{msg(bolt, 'view.applied')}</span>
+					<span>{msg(fuselage, 'view.applied')}</span>
 					<Icon
 						icon="lucide:chevron-right"
 						class={cn('size-3 shrink-0 transition-transform', showTimeline && 'rotate-90')}
@@ -227,7 +227,7 @@
 			</div>
 		{:else}
 			<p role="status" class="text-xs text-primary" data-view-applied>
-				{msg(bolt, 'view.applied')}
+				{msg(fuselage, 'view.applied')}
 			</p>
 		{/if}
 	{/if}
@@ -247,7 +247,7 @@
 					data-view-progress
 					onclick={() => (showTimeline = !showTimeline)}
 				>
-					<span>{msg(bolt, 'view.steps')} ({steps.length})</span>
+					<span>{msg(fuselage, 'view.steps')} ({steps.length})</span>
 					<Icon
 						icon="lucide:chevron-right"
 						class={cn('size-3 shrink-0 transition-transform', showTimeline && 'rotate-90')}
@@ -290,8 +290,8 @@
 	{#if authorParts !== null}
 		<p class="text-muted-foreground flex flex-wrap items-center gap-1.5 text-xs" data-author-where>
 			<Glyph name="lock" class="size-3 shrink-0" /><span class="shrink-0"
-				>{msg(bolt, 'view.always')}:<span class="sr-only"
-					>{msg(bolt, 'view.prefilter')}</span
+				>{msg(fuselage, 'view.always')}:<span class="sr-only"
+					>{msg(fuselage, 'view.prefilter')}</span
 				></span
 			>
 			<FilterSummary parts={authorParts} class="whitespace-normal break-words overflow-visible [&_[data-part=field]]:font-normal" />
@@ -307,14 +307,14 @@
 				icon="lucide:chevron-right"
 				class="size-3.5 transition-transform group-open:rotate-90"
 			/>
-			{msg(bolt, 'view.matchAll')}
+			{msg(fuselage, 'view.matchAll')}
 		</summary>
 		<div class="compact-controls mt-2 flex flex-col gap-2" data-view-builder>
 			<section class="flex flex-col gap-1.5" data-filter-rows>
 				{#each view.rows as n, i (i)}
 					{#if readonly}
 						<FilterSummary
-							parts={nodeParts(catalog, model, n, humanize, named, opWords, bolt.locale)}
+							parts={nodeParts(catalog, model, n, humanize, named, opWords, fuselage.locale)}
 							class="whitespace-normal break-words overflow-visible text-xs text-muted-foreground [&_[data-part=field]]:font-normal [&_[data-part=value]]:text-muted-foreground"
 						/>
 					{:else}
@@ -341,7 +341,7 @@
 			{#if sortable.length > 0 || view.order.length > 0}
 				<details class="border-t pt-2" data-sort-rows>
 					<summary class="text-muted-foreground cursor-pointer text-xs"
-						>{msg(bolt, 'view.sort')} ({view.order.length})</summary
+						>{msg(fuselage, 'view.sort')} ({view.order.length})</summary
 					>
 					<div class="mt-2 flex flex-col gap-1.5">
 						{#each view.order as k, i (k.field)}
@@ -353,7 +353,7 @@
 								{:else}
 									<Combobox
 										class="w-auto"
-										aria-label={msg(bolt, 'view.sortField')}
+										aria-label={msg(fuselage, 'view.sortField')}
 										value={k.field}
 										on_change={(f) => {
 											if (f !== null) setKey(i, { ...k, field: f });
@@ -367,14 +367,14 @@
 									/>
 									<Combobox
 										class="w-auto"
-										aria-label={msg(bolt, 'view.direction')}
+										aria-label={msg(fuselage, 'view.direction')}
 										value={k.dir}
 										on_change={(d) => {
 											if (d !== null) setKey(i, { ...k, dir: d });
 										}}
 										options={[
-											{ value: 'asc' as const, label: msg(bolt, 'view.asc') },
-											{ value: 'desc' as const, label: msg(bolt, 'view.desc') }
+											{ value: 'asc' as const, label: msg(fuselage, 'view.asc') },
+											{ value: 'desc' as const, label: msg(fuselage, 'view.desc') }
 										]}
 									/>
 								{/if}
@@ -383,21 +383,21 @@
 										type="button"
 										class="text-muted-foreground hover:bg-muted grid size-8 place-items-center rounded-sm disabled:opacity-40"
 										disabled={i === 0}
-										aria-label={msg(bolt, 'view.up')}
+										aria-label={msg(fuselage, 'view.up')}
 										onclick={() => move(i, -1)}>↑</button
 									>
 									<button
 										type="button"
 										class="text-muted-foreground hover:bg-muted grid size-8 place-items-center rounded-sm disabled:opacity-40"
 										disabled={i === view.order.length - 1}
-										aria-label={msg(bolt, 'view.down')}
+										aria-label={msg(fuselage, 'view.down')}
 										onclick={() => move(i, 1)}>↓</button
 									>
 									<span class="flex-1"></span>
 									<button
 										type="button"
 										class="text-muted-foreground hover:bg-muted grid size-8 place-items-center rounded-sm"
-										aria-label={msg(bolt, 'view.removeRow')}
+										aria-label={msg(fuselage, 'view.removeRow')}
 										data-remove
 										onclick={() => view.setOrder(view.order.filter((_, j) => j !== i))}>×</button
 									>
@@ -409,7 +409,7 @@
 								type="button"
 								class="text-muted-foreground hover:text-foreground self-start text-xs"
 								data-add-sort
-								onclick={addSort}>+ {msg(bolt, 'view.addSort')}</button
+								onclick={addSort}>+ {msg(fuselage, 'view.addSort')}</button
 							>
 						{/if}
 					</div>

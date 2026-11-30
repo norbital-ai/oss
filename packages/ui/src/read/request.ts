@@ -1,4 +1,4 @@
-// One read shape (a read request, the layer map `bolt.query` takes): what views build and how they take its answer apart.
+// One read shape (a read request, the layer map `fuselage.query` takes): what views build and how they take its answer apart.
 import { Predicate } from 'effect';
 import type { Json } from '@norbital-ai/store';
 import type { QueryAnswer, WireRead } from '../client/contract.js';
@@ -17,7 +17,7 @@ export type Layer = {
 };
 /** A read request as views build it: root and layer paths to their layers. */
 export type Request = { readonly [path: string]: Layer };
-/** A request as the wire JSON `bolt.query` takes, unset options dropped. */
+/** A request as the wire JSON `fuselage.query` takes, unset options dropped. */
 export function request_json(request: Request): { readonly [root: string]: { readonly [key: string]: Json } } {
 	const tree: Record<string, Record<string, Json>> = {};
 	const nodes = new Map<string, Record<string, Json>>();

@@ -3,14 +3,14 @@ name: norbital-platform
 description: How Norbital behaves at runtime - approvals, policies, history, audit, agent limits. Read before answering.
 license: MIT
 metadata:
-  package: '@norbital-ai/bolt'
+  package: '@norbital-ai/fuselage'
 ---
 
 # The Norbital platform
 
 This platform is in no model's training data: read the reference, then answer.
 
-A workspace is tenant source compiled by Bolt into a running app with an isolated Postgres database (scale-to-zero on Neon, monotonic UUIDv7 record IDs). Source declares shapes and behaviour. Runtime records hold member identities, integration instances, envoy rows and business catalogues. On Colony each author works in a worktree of the tenant's repository.
+A workspace is tenant source compiled by Fuselage into a running app with an isolated Postgres database (scale-to-zero on Neon, monotonic UUIDv7 record IDs). Source declares shapes and behaviour. Runtime records hold member identities, integration instances, envoy rows and business catalogues. On Colony each author works in a worktree of the tenant's repository.
 
 ## Routing
 
@@ -21,7 +21,7 @@ A workspace is tenant source compiled by Bolt into a running app with an isolate
 | What an agent can do, its tools, authority, native setup, honesty rules | `references/agent-capabilities.md` |
 | Where a change lives: source or runtime | `references/where-changes-live.md` |
 
-Authoring these files: `bolt-primer`, `authoring-tenant-workspace`.
+Authoring these files: `fuselage-primer`, `authoring-tenant-workspace`.
 
 ## Answering
 

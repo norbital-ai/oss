@@ -40,7 +40,7 @@
 		many?: boolean;
 		on_pick(path: string, many: boolean): void;
 	} = $props();
-	const bolt = $derived(words_of(ctx));
+	const fuselage = $derived(words_of(ctx));
 	let open = $state(false),
 		query = $state('');
 	let search = $state<HTMLInputElement | null>(null),
@@ -228,8 +228,8 @@
 					'flex h-auto min-h-8 w-36 max-w-full items-center justify-between gap-2 px-2 py-1 text-left'
 				)}
 				aria-label={shown
-					? `${msg(bolt, 'view.field')}: ${shown}`
-					: msg(bolt, 'view.field')}
+					? `${msg(fuselage, 'view.field')}: ${shown}`
+					: msg(fuselage, 'view.field')}
 				data-field-picker
 			>
 				<FieldIndicator {ctx} resolved={selected} many={selectedMany} nested={value.includes('.')} />
@@ -237,7 +237,7 @@
 					class={cn(
 						'min-w-0 flex-1 whitespace-normal break-words',
 						value === '' && 'text-muted-foreground font-normal'
-					)}>{shown || msg(bolt, 'view.field')}</span
+					)}>{shown || msg(fuselage, 'view.field')}</span
 				>
 				<svg
 					viewBox="0 0 24 24"
@@ -253,7 +253,7 @@
 	<Popover.Content
 		align="start"
 		class="flex w-64 flex-col gap-1 p-1"
-		aria-label={msg(bolt, 'view.field')}
+		aria-label={msg(fuselage, 'view.field')}
 		data-field-list
 		onkeydown={keydown}
 	>
@@ -266,7 +266,7 @@
 			aria-controls={lb.id}
 			aria-expanded="true"
 			aria-activedescendant={lb.active_id}
-			placeholder={msg(bolt, 'view.searchFields')}
+			placeholder={msg(fuselage, 'view.searchFields')}
 			bind:value={query}
 			oninput={() => {
 				const first = entries[0];
@@ -274,7 +274,7 @@
 			}}
 		/>
 		<p class="text-muted-foreground px-2 py-1 text-xs">
-			{msg(bolt, 'view.fieldHelp'
+			{msg(fuselage, 'view.fieldHelp'
 			)}
 		</p>
 		<ul bind:this={list} id={lb.id} class="max-h-64 overflow-auto" role="listbox">
@@ -307,7 +307,7 @@
 						/>
 						<span class="min-w-0 flex-1 truncate">{e.label}</span>{#if e.many}{' '}<span
 								class="text-muted-foreground text-xs"
-								>{msg(bolt, 'view.related')}</span
+								>{msg(fuselage, 'view.related')}</span
 							>{/if}
 					</button>
 					{#if e.open !== undefined}
@@ -315,7 +315,7 @@
 							type="button"
 							class="text-muted-foreground hover:bg-muted grid size-8 shrink-0 place-items-center rounded-sm"
 							data-expand={e.path}
-							aria-label={msg(bolt, 'view.expand', { field: e.label })}
+							aria-label={msg(fuselage, 'view.expand', { field: e.label })}
 							aria-expanded={e.open}
 							onclick={() =>
 								expanded.has(e.path) ? expanded.delete(e.path) : expanded.add(e.path)}
@@ -333,7 +333,7 @@
 				</li>
 			{:else}
 				<li class="text-muted-foreground px-2 py-1.5 text-xs">
-					{msg(bolt, 'view.noFields')}
+					{msg(fuselage, 'view.noFields')}
 				</li>
 			{/each}
 		</ul>

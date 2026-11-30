@@ -15,7 +15,7 @@
 	import Grid from '../layout/grid.svelte';
 	import RunStatus from '../runs/RunStatus.svelte';
 	import Section, { groupSections } from './section.svelte';
-	import { bolt_of } from '../client/context.js';
+	import { fuselage_of } from '../client/context.js';
 	import { msg } from '../text/messages.js';
 	import { FormState, provideForm, use_record_controller, type Act } from './form-state.svelte.js';
 	import { confirm_action } from '../primitives/dialog/confirm.js';
@@ -82,9 +82,9 @@
 	);
 	const readonly = $derived(controls.readonly);
 	const t = ui_text();
-	const bolt = $derived(bolt_of(ctx));
+	const fuselage = $derived(fuselage_of(ctx));
 	// svelte-ignore state_referenced_locally -- the key belongs to this mounted form
-	const storageKey = scope?.historical === true ? undefined : draftKey(bolt.actor, spec, values);
+	const storageKey = scope?.historical === true ? undefined : draftKey(fuselage.actor, spec, values);
 	// svelte-ignore state_referenced_locally -- a draft is built once per mount; a new row is a new form
 	const form =
 		matching && shared != null
@@ -101,7 +101,7 @@
 						running: t('running')
 					},
 					(field) => locked(model_fields, record, spec.locks)(field),
-					(automation, input) => bolt.run(automation, input),
+					(automation, input) => fuselage.run(automation, input),
 					storageKey
 				);
 	if (matching) untrack(() => form.prefill(values));
@@ -117,9 +117,9 @@
 		spec.target.of !== 'model' ||
 		spec.target.mode !== 'update' ||
 		spec.target.id === undefined ||
-		bolt.record_capabilities === undefined
+		fuselage.record_capabilities === undefined
 			? null
-			: bolt.record_capabilities(spec.target.model, spec.target.id)
+			: fuselage.record_capabilities(spec.target.model, spec.target.id)
 	);
 	watch(
 		() => [capabilities.current, capabilities.error, capabilities.loading] as const,
@@ -132,7 +132,7 @@
 			if (cause !== undefined) {
 				form.notice = {
 					tone: 'danger',
-					text: msg(bolt, 'record.permissionsFailed')
+					text: msg(fuselage, 'record.permissionsFailed')
 				};
 				return;
 			}
@@ -218,7 +218,7 @@
 	novalidate
 	aria-busy={form.pending}
 >
-	{#if !matching && asked !== true && !scope?.historical && update && bolt.record_capabilities !== undefined && form.capabilities === undefined && form.notice === null}
+	{#if !matching && asked !== true && !scope?.historical && update && fuselage.record_capabilities !== undefined && form.capabilities === undefined && form.notice === null}
 		<div role="status" aria-busy="true"><Spinner /></div>
 	{:else}
 		<div
@@ -258,7 +258,7 @@
 						variant={form.notice.tone === 'danger' ? 'destructive' : form.notice.tone}
 						role={form.notice.tone === 'danger' ? 'alert' : 'status'}
 					>
-						{bolt.t(form.notice.text)}
+						{fuselage.t(form.notice.text)}
 					</Alert>
 				{/if}
 				{#if form.run !== null}<RunStatus {ctx}
@@ -290,14 +290,14 @@
 						disabled={!form.can_save || controls.disabled || (update && !form.dirty)}
 					>
 						{#if form.pending}<Spinner class="size-4" />{spec.target.of === 'automation'
-								? msg(bolt, 'run.starting')
+								? msg(fuselage, 'run.starting')
 								: t('saving')}{:else}{form.resubmitting
-								? msg(bolt, 'record.resubmit')
+								? msg(fuselage, 'record.resubmit')
 								: form.requesting_approval
 									? t('requestApproval')
 									: (submit ??
 										(spec.target.of === 'automation'
-											? msg(bolt, 'run.start')
+											? msg(fuselage, 'run.start')
 											: !update
 												? t('create')
 												: t('save')))}{/if}

@@ -42,7 +42,7 @@ export const field = (
 			return Effect.fail(new PairingInvalid({ message: `${label} does not look right` }));
 		return Effect.succeed(v.trim());
 	});
-/** An attachment bolt read for a send, as a multipart file part. */
+/** An attachment fuselage read for a send, as a multipart file part. */
 export const blobOf = (a: OutboundAttachment): Blob =>
 	new Blob([a.bytes.slice()], { type: a.mime });
 /** A signed link to an attachment for a provider that fetches media itself; a host that serves none refuses the send for good. */

@@ -189,7 +189,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 	} from './structured-data.js';
 	import { use_form } from '../form/form-state.svelte.js';
 	import FieldControl, { useFieldPresentation } from '../form/field-control.svelte';
-	import { optional_bolt_of } from '../client/context.js';
+	import { optional_fuselage_of } from '../client/context.js';
 	import { clearSectionHeading, useSectionTitle } from '../form/section.svelte';
 
 	let {
@@ -218,12 +218,12 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 	}: StructuredDataProps = $props();
 	const uid = $props.id();
 	const form = use_form();
-	const bolt = $derived(optional_bolt_of(ctx));
+	const fuselage = $derived(optional_fuselage_of(ctx));
 	const presentation = useFieldPresentation();
 	const errors = $derived(ownErrors ?? form?.field_errors);
 	const errorFor = (name: string) => {
 		const error = errors?.get(name);
-		return error === undefined ? undefined : (bolt?.t(error) ?? error);
+		return error === undefined ? undefined : (fuselage?.t(error) ?? error);
 	};
 	const newRecord = $derived(create ?? form?.mode === 'create');
 	const controlId = $derived(id ?? uid);

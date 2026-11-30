@@ -1,0 +1,3 @@
+# Third-party releases younger than a day never resolve: a compromised publish has that long to be noticed.
+[install]
+minimumReleaseAge = 86400

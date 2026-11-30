@@ -1,7 +1,7 @@
 {
 	"name": "@norbital-ai/store",
-	"version": "0.0.21",
-	"description": "One typed data layer for Bolt workspaces and their hosts: schema declarations, the SQL each read, write and migration emits, and the decoders of its rows. It never connects to a database.",
+	"version": "0.0.1",
+	"description": "One typed data layer for Fuselage workspaces and their hosts: schema declarations, the SQL each read, write and migration emits, and the decoders of its rows. It never connects to a database.",
 	"type": "module",
 	"sideEffects": false,
 	"license": "AGPL-3.0-only",
@@ -66,7 +66,7 @@
 	},
 	"scripts": {
 		"build": "node ../../scripts/build-package.ts tsc -p tsconfig.json --outDir {}",
-		"prepack": "pnpm exec turbo run build --filter=@norbital-ai/store",
+		"prepack": "bun run turbo run build --filter=@norbital-ai/store",
 		"lint": "tsc -p tsconfig.json --noEmit && tsc -p tests/tsconfig.json --noEmit"
 	},
 	"dependencies": {
@@ -77,10 +77,10 @@
 		"effect": "catalog:"
 	},
 	"devDependencies": {
-		"@electric-sql/pglite": "^0.5.12",
-		"@types/node": "^26.6.5",
+		"@electric-sql/pglite": "^0.6.1",
+		"@types/node": "^26.6.11",
 		"effect": "catalog:",
-		"fast-check": "4.10.2",
+		"fast-check": "4.11.0",
 		"typescript": "catalog:"
 	}
 }

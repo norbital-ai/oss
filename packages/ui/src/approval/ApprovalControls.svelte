@@ -7,7 +7,7 @@ approval request. Shared by `ApprovalPanel` and `RecordShell`'s footer.
 	import { Effect } from 'effect';
 	import type { ApprovalView, Outcome, UiContext } from '../client/contract.js';
 	import { actOutcome, outcomeText } from '../actions/outcome.js';
-	import { bolt_of } from '../client/context.js';
+	import { fuselage_of } from '../client/context.js';
 	import { Button } from '../primitives/button/index.js';
 	import Textarea from '../primitives/textarea/textarea.svelte';
 	import { fork } from '../effect/index.js';
@@ -25,7 +25,7 @@ approval request. Shared by `ApprovalPanel` and `RecordShell`'s footer.
 		on_outcome?: (outcome: Outcome) => void;
 	} = $props();
 
-	const bolt = $derived(bolt_of(ctx));
+	const fuselage = $derived(fuselage_of(ctx));
 	const ids = $props.id();
 	type Move = ApprovalView['moves'][number];
 
@@ -39,7 +39,7 @@ approval request. Shared by `ApprovalPanel` and `RecordShell`'s footer.
 	const decisions = (v: ApprovalView) =>
 		DECISIONS.flatMap((d) => v.moves.filter((m) => m.decision === d));
 	const decisionText = (d: Move['decision']) =>
-		catalogText(bolt, `approval.decision.${d}`, DECISION_TEXT[d]);
+		catalogText(fuselage, `approval.decision.${d}`, DECISION_TEXT[d]);
 
 	let chosen = $state<{ request: string; move: Move } | null>(null);
 	let reason = $state('');
@@ -55,7 +55,7 @@ approval request. Shared by `ApprovalPanel` and `RecordShell`'s footer.
 		const note = reason.trim();
 		fork(
 			actOutcome(
-				bolt.approvals.decide(v.id, {
+				fuselage.approvals.decide(v.id, {
 					decision: move.decision,
 					...(note === '' ? {} : { reason: note })
 				})
@@ -64,7 +64,7 @@ approval request. Shared by `ApprovalPanel` and `RecordShell`'s footer.
 					Effect.sync(() => {
 						notice = {
 							request: v.id,
-							text: outcomeText(bolt, outcome),
+							text: outcomeText(fuselage, outcome),
 							failed:
 								outcome.kind !== 'committed' &&
 								outcome.kind !== 'pending_approval' &&
@@ -84,7 +84,7 @@ approval request. Shared by `ApprovalPanel` and `RecordShell`'s footer.
 				)
 			),
 			(error) => {
-				notice = { request: v.id, text: bolt.t(error.message), failed: true };
+				notice = { request: v.id, text: fuselage.t(error.message), failed: true };
 			}
 		);
 	}
@@ -127,8 +127,8 @@ approval request. Shared by `ApprovalPanel` and `RecordShell`'s footer.
 				>
 					<label for={`${ids}-reason`} class="text-label"
 						>{decisionText(decision.decision)} · {decision.reason === 'required'
-							? msg(bolt, 'approval.reasonRequired')
-							: msg(bolt, 'approval.reasonOptional')}</label
+							? msg(fuselage, 'approval.reasonRequired')
+							: msg(fuselage, 'approval.reasonOptional')}</label
 					>
 					<Textarea
 						id={`${ids}-reason`}
@@ -145,7 +145,7 @@ approval request. Shared by `ApprovalPanel` and `RecordShell`'s footer.
 							data-back
 							onclick={() => {
 								chosen = null;
-							}}>{msg(bolt, 'approval.back')}</Button
+							}}>{msg(fuselage, 'approval.back')}</Button
 						>
 						<Button
 							type="submit"

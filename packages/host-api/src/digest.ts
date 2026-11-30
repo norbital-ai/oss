@@ -1,4 +1,4 @@
-// A release's digest recipe: what `bolt build` records and a host checks before it serves an uploaded release.
+// A release's digest recipe: what `fuselage build` records and a host checks before it serves an uploaded release.
 import { sha256_hex } from '@norbital-ai/store';
 import { Effect, FileSystem, Path } from 'effect';
 

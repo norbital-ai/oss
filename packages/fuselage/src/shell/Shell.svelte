@@ -1,0 +1,1802 @@
+<!--
+	The workspace shell: boots the caller, routes the URL, and renders a page inside the sidebar shell, or
+	a visitor page with no chrome, or the sign-in and invitation pages. The shell creates the page context from the boot
+	before any page chunk loads.
+-->
+<script lang="ts">
+	import { page_live_mode } from '../page/fuselage.ts';
+	import { PersonalPreferences } from '../decl/preferences.ts';
+	import { ReadFailed } from '../decl/errors.ts';
+	import { view_client } from '../page/view-client.ts';
+	import { attach, fork, run } from '@norbital-ai/ui/effect';
+	import {
+		Effect,
+		Exit,
+		FiberHandle,
+		Option,
+		Queue,
+		Schema,
+		Scope,
+		Stream,
+		SubscriptionRef
+	} from 'effect';
+	import { updating } from '../protocol/client.ts';
+	import { flushSync, onMount, setContext, tick, type Component } from 'svelte';
+	import { create_shortcuts, PersistedState, watch } from '@norbital-ai/ui/behaviors';
+	import { MediaQuery, SvelteMap } from 'svelte/reactivity';
+	import {
+		AppHeader,
+		Bound,
+		Center,
+		Cover,
+		INSET_X_CLASS,
+		Inline,
+		Stack,
+		set_app_identity_slot,
+		type AppIdentitySlot
+	} from '@norbital-ai/ui/layout';
+	import {
+		Button,
+		Drawer,
+		Icon,
+		Sheet,
+		Spinner,
+		TAB_LEVEL,
+		TabStrip,
+		TableSkeleton,
+		Toaster,
+		toast,
+		cn,
+		open_record,
+		provide_representations,
+		set_ui_text,
+		StudioSlot,
+		type UiContext
+	} from '@norbital-ai/ui';
+	import { NorbiusStrip } from '@norbital-ai/ui/brand';
+	import type { ShellMountConfig } from './mount.ts';
+	import {
+		based,
+		command_center_tabs,
+		is_open_route,
+		logical,
+		has_nav_page, nav_apps,
+		navigation_paths,
+		page_chunk_key,
+		preview_route,
+		records_of,
+		route,
+		with_records,
+		type ShellBoot
+	} from './nav.ts';
+	import {
+		chosenLocale,
+		framework_text,
+		setLocale,
+		ui_text_with_overrides,
+		workspace_text
+	} from './i18n.ts';
+	import type { SyncStatus } from '../page/fuselage.ts';
+	import { active_app, media, navigation_model, workspace_landing, NORBIUS } from './model.ts';
+	import { applyTheme, storedTheme, storeTheme, type Theme } from './theme.ts';
+	import {
+		agent_panel,
+		challenge_queue,
+		shell_api,
+		shell_fuselage,
+		type AgentRequest,
+		type ShellFuselage,
+		page_context,
+		type ShellPageContext
+	} from './runtime.ts';
+	import { adopt_release, module_loaded } from './release-adoption.ts';
+	import { confirm_member } from './membership.ts';
+	import type { ShellError } from './api-types.ts';
+	import Access from './auth/Access.svelte';
+	import { AccessCard } from '@norbital-ai/ui/brand';
+	import SignIn from './auth/SignIn.svelte';
+	import Invite from './auth/Invite.svelte';
+	import Attention from './agent/Attention.svelte';
+	import Awaiting from './agent/Awaiting.svelte';
+	import Waiting from './inbox/Waiting.svelte';
+	import { awaitingAfter, type Awaiting as AwaitingKind } from './agent/chime.ts';
+	import { createSounds, SOUNDS, type SoundKind, type SoundStatus } from './sounds.ts';
+	import { CLIENT_NAVIGATION, type ClientNavigation } from './agent/navigation.ts';
+	import { CLIENT_PAGE_ACTION } from './agent/navigation.ts';
+	import { clientPageAction } from './agent/page.ts';
+	import { clientNavigationPath, systemUiIntent } from '../protocol/system-ui.ts';
+	import Tour from './Tour.svelte';
+	import { canTour, type TourTarget } from './tour.ts';
+	import { tourAnchor } from './tour-dom.ts';
+	import Nav from './Nav.svelte';
+	import Home from './Home.svelte';
+	import Bell from './Bell.svelte';
+	import { deviceAccess } from './device-access.ts';
+	import { resolve_device } from '../page/device.ts';
+	import { deviceSession, open_external } from './device-session.ts';
+	import { NoticesReadAnswer } from './api-types.ts';
+	import { page_views, route_pattern } from './page-views.ts';
+	import { readPreference } from './preferences.ts';
+
+	let { config }: { config: ShellMountConfig } = $props();
+
+	// svelte-ignore state_referenced_locally
+	let billingPaused = $state(false);
+	const api = shell_api(config.fetch, {
+		billing_paused: () => { billingPaused = true; },
+		after_mutation: () =>
+			page_live_mode() === 'snapshot' && fuselage !== null ? fuselage.refresh() : Effect.void
+	});
+	const agent = agent_panel();
+	// Studio's Take control: the person hands the preview back by steering this conversation, as themselves
+	const previewRelease = Schema.decodeUnknownOption(
+		Schema.Struct({
+			type: Schema.Literal('norbital:preview-release'),
+			id: Schema.optionalKey(Schema.Unknown)
+		})
+	);
+	onMount(() => {
+		const onMessage = (event: MessageEvent) => {
+			if (event.origin !== location.origin) return;
+			const decoded = previewRelease(event.data);
+			if (Option.isNone(decoded)) return;
+			const data = decoded.value;
+			const conversation = readPreference(agentMemory);
+			if (conversation === null) return;
+			fork(
+				api.agent
+					.post(
+						conversation,
+						`I took control of the Studio preview${typeof data.id === 'string' ? ` !${data.id}` : ''}. You no longer control it; open the preview with browser to take it back when I ask.`,
+						true
+					)
+					.pipe(
+						Effect.asVoid,
+						Effect.catch((error) => Effect.logWarning(error))
+					)
+			);
+		};
+		window.addEventListener('message', onMessage);
+		return () => window.removeEventListener('message', onMessage);
+	});
+
+	let challenge = $state<import('./runtime.ts').ChallengeQueue | null>(null);
+	// a print (`?record=…&print`, `ctx.convert.record`) shows the record alone, in the workspace's locale
+	const printing = new URL(location.href).searchParams.has('print');
+	// the framework's own copy in the viewer's locale (their choice, else the workspace's); the workspace's messages win
+	// svelte-ignore state_referenced_locally
+	const locale = printing
+		? config.manifest.workspace.locale
+		: chosenLocale(config.manifest.workspace.locale);
+	const framework = framework_text(locale);
+	// svelte-ignore state_referenced_locally
+	const workspace_messages = workspace_text(config.messages, config.locales, locale);
+	const t = (key: string) => workspace_messages[key] ?? framework[key] ?? key;
+	const ui_text = ui_text_with_overrides(locale, workspace_messages);
+	set_ui_text(ui_text);
+	// the appearance: the document applied the stored choice before paint; a change of choice or of the system's follows
+	let theme = $state<Theme>('system');
+	fork(
+		storedTheme.pipe(
+			Effect.tap((stored) =>
+				Effect.sync(() => {
+					theme = stored;
+				})
+			)
+		)
+	);
+	const systemDark = new MediaQuery('prefers-color-scheme: dark');
+	watch([() => theme, () => systemDark.current], ([x, dark]) => applyTheme(x, dark));
+	const dark = $derived(theme === 'dark' || (theme === 'system' && systemDark.current));
+	const chooseTheme = (x: Theme) => {
+		if (boot?.actor?.kind !== 'member' || fuselage === null) {
+			fork(storeTheme(x));
+			theme = x;
+			return;
+		}
+		fork(savePreferences({ appearance: x }), (error) => toast.error(t(error.message)));
+	};
+	// a language saving to the member's record reloads once it is saved: its painted row must not reload the page first
+	let savingLocale = false;
+	const chooseLocale = (value: string) => {
+		if (boot?.actor?.kind !== 'member' || fuselage === null) return fork(setLocale(value));
+		const picked = Schema.decodeUnknownOption(PersonalPreferences)({ locale: value });
+		if (Option.isNone(picked)) return;
+		savingLocale = true;
+		fork(
+			savePreferences(picked.value).pipe(
+				Effect.andThen(setLocale(value)),
+				Effect.ensuring(
+					Effect.sync(() => {
+						savingLocale = false;
+					})
+				)
+			),
+			(error) => toast.error(t(error.message))
+		);
+	};
+
+	/** The page's URL as the workspace names it: without the base path the host serves it under. */
+	const here = () => logical(location.href) ?? new URL(location.href);
+	let url = $state(here());
+	let boot = $state<ShellBoot | null>(null);
+	/** A later boot's answer for the host's sidebar notice, read again as a notice arrives (a maintenance scheduled). */
+	let refreshed = $state<Pick<ShellBoot, 'notice'> | null>(null);
+	const configuration = $derived(boot?.admin === true ? systemUiIntent(url) : null);
+	// a signed-out caller's boot is refused, but names the workspace the access pages show
+	let guest = $state<ShellBoot['workspace'] | null>(null);
+	let fuselage = $state.raw<ShellFuselage | null>(null);
+	const personalRead = $derived(
+		fuselage === null || boot?.actor?.kind !== 'member'
+			? null
+			: fuselage.native_query(
+					{
+						m: 'query',
+						a: [
+							{
+								sys_user: {
+									output: 'personal',
+									where: { id: { eq: boot.actor.id } },
+									fields: ['name', 'preferences', 'revision'],
+									limit: 1
+								},
+								sys_workspace: { fields: ['name'], limit: 1 }
+							}
+						]
+					},
+					Schema.Struct({
+						sys_user: Schema.Struct({
+							rows: Schema.Array(
+								Schema.Struct({
+									id: Schema.String,
+									revision: Schema.Number,
+									name: Schema.String,
+									preferences: PersonalPreferences
+								})
+							),
+							next: Schema.NullOr(Schema.String),
+							total: Schema.Number
+						}),
+						sys_workspace: Schema.Struct({
+							rows: Schema.Array(
+								Schema.Struct({ id: Schema.String, name: Schema.NullOr(Schema.String) })
+							),
+							next: Schema.NullOr(Schema.String),
+							total: Schema.Number
+						})
+					})
+				)
+	);
+	const personal = $derived(personalRead?.current?.sys_user.rows[0]);
+	const workspace = $derived(
+		boot === null
+			? guest
+			: {
+					...boot.workspace,
+					name: personalRead?.current?.sys_workspace.rows[0]?.name ?? boot.workspace.name
+				}
+	);
+	const languages = $derived(workspace?.languages ?? config.manifest.workspace.languages);
+	const viewerBoot = $derived(
+		boot === null
+			? null
+			: { ...boot, name: personal?.name ?? boot.name, workspace: workspace ?? boot.workspace }
+	);
+	const savePreferences = Effect.fn('Shell.savePreferences')(function* (
+		change: typeof PersonalPreferences.Type
+	) {
+		const client = fuselage,
+			query = personalRead;
+		if (client === null || query === null) return;
+		const row = query.current?.sys_user.rows[0] ?? (yield* query).sys_user.rows[0];
+		if (row === undefined)
+			return yield* new ReadFailed({
+				code: 'not_found',
+				message: 'Your personal settings could not be loaded.'
+			});
+		yield* client.act({
+			'sys_user.update': [
+				{
+					target: { id: row.id, revision: row.revision },
+					set: { preferences: { ...row.preferences, ...change } }
+				}
+			]
+		});
+	});
+	watch(
+		() => personal?.preferences,
+		(preferences) => {
+			if (preferences === undefined) return;
+			theme = preferences.appearance ?? 'system';
+			fork(storeTheme(theme));
+			const language = preferences.locale ?? config.manifest.workspace.locale;
+			if (!savingLocale && language !== locale) fork(setLocale(language));
+			chimes = preferences.sounds ?? true;
+			if (chimeStore !== null) chimeStore.current = chimes;
+		}
+	);
+	/** Norbius's last opened conversation, kept per workspace and member so a shared browser never crosses accounts. */
+	const agentMemory = $derived(
+		boot?.actor?.kind === 'member'
+			? `fuselage.agent.conversation:${boot.workspace.handle ?? boot.workspace.name}:${boot.actor.id}`
+			: undefined
+	);
+	let chimes = $state(true);
+	let soundsOpen = $state(false);
+	let feedbackOpen = $state(false);
+	/** What the Feedback dialog opens with: a walkthrough's goal this workspace cannot reach yet. */
+	let feedbackDraft = $state('');
+	let soundStatus = $state<SoundStatus>(
+		typeof AudioContext === 'undefined' ? 'unavailable' : 'needs-gesture'
+	);
+	const chimeKey = $derived(boot?.actor?.kind === 'member' ? `fuselage.sounds:${boot.actor.id}` : null);
+	const chimeStore = $derived(
+		chimeKey === null
+			? null
+			: new PersistedState<boolean>(chimeKey, true, {
+					serializer: {
+						serialize: (v) => (v ? 'on' : 'off'),
+						deserialize: (raw) => raw !== 'off'
+					}
+				})
+	);
+	watch(
+		() => chimeStore,
+		(store) => {
+			chimes = store !== null ? store.current : false;
+		}
+	);
+	const sounds = createSounds(
+		() => chimes,
+		(status) => {
+			soundStatus = status;
+		}
+	);
+	setContext(SOUNDS, sounds);
+	const chooseChimes = (enabled: boolean) => {
+		if (boot?.actor?.kind === 'member' && fuselage !== null) {
+			fork(savePreferences({ sounds: enabled }), (error) => toast.error(t(error.message)));
+			if (enabled) void sounds.test();
+			return;
+		}
+		chimes = enabled;
+		if (chimeStore !== null) chimeStore.current = enabled;
+		if (enabled) void sounds.test();
+	};
+	onMount(() => {
+		const unlock = () => {
+			void sounds.unlock();
+		};
+		window.addEventListener('click', unlock, true);
+		window.addEventListener('keydown', unlock, true);
+		return () => {
+			window.removeEventListener('click', unlock, true);
+			window.removeEventListener('keydown', unlock, true);
+			sounds.close();
+		};
+	});
+	// Memoize the shell's view and page contexts against `fuselage`/`boot` so URL and `?record=` stack
+	// updates never hand fresh object references to mounted pages or underlying record sheets.
+	const sharedViewContext = $derived(
+		fuselage === null || boot === null ? null : view_client(fuselage, boot.read_catalog, boot.catalog)
+	);
+	const viewContext = () => {
+		if (sharedViewContext === null) throw new Error('The workspace shell has not booted.');
+		return sharedViewContext;
+	};
+	let failure = $state<{ code: string; message: string; status: number } | null>(null);
+	let agentRequest = $state<AgentRequest | null>(null);
+	// Norbius is `?agent=<conversation>` (`new`: a new one) beside any `?record=` stack, as the record sheets are: opening
+	// it pushes the param, closing removes it, a switch of conversation replaces it; a reload, back, forward or a shared
+	// link reopens it on that conversation
+	function setSearchParam(
+		key: string,
+		value: string | null,
+		options: { replace?: boolean; pushUnchanged?: boolean } = {}
+	): void {
+		const next = here();
+		if (value === null) next.searchParams.delete(key);
+		else next.searchParams.set(key, value);
+		if (options.pushUnchanged || next.href !== here().href) navigate(next.href, options.replace);
+	}
+	agent.subscribe((r) => {
+		if (r === agentRequest) return; // the subscription's first call: the URL decides (below)
+		agentRequest = r;
+		const open = new URL(location.href).searchParams.get('agent');
+		if (r === null && open !== null) setSearchParam('agent', null);
+		else if (r !== null && open === null) setSearchParam('agent', r.conversation ?? 'new');
+	});
+	/** What Norbius left for the person while its panel was closed: the dot on its icon, cleared on opening it. */
+	let awaiting = $state<AwaitingKind | null>(null);
+	const ended = (kind: SoundKind) => {
+		if (agentRequest === null) awaiting = awaitingAfter(awaiting, kind);
+	};
+	watch(
+		() => agentRequest !== null,
+		(open) => {
+			if (open) awaiting = null;
+		}
+	);
+	const agentParam = $derived(url.searchParams.get('agent'));
+	watch(
+		() => agentParam,
+		(p) => {
+			if (p === null) return void (agentRequest !== null && agent.close());
+			const conversation = p === 'new' ? null : p;
+			// a panel that has not reported its conversation yet keeps the one it chose
+			if (
+				agentRequest === null ||
+				(agentRequest.conversation !== undefined && agentRequest.conversation !== conversation)
+			)
+				agent.open({ ...agentRequest, conversation });
+		}
+	);
+	/** The panel switched conversation: the URL follows without a history entry. */
+	function agentConversation(id: string | null): void {
+		if (agentRequest !== null) agentRequest = { ...agentRequest, conversation: id };
+		setSearchParam('agent', id ?? 'new', { replace: true });
+	}
+	// the `ui` every page context carries (`pageContext()`, the one ctx the shell hands any view or authored component): the
+	// view client, and the generated forms' and record views' kinds: the caller's exposure from the boot, pickers paging
+	// through `fuselage.read`
+	const ui: UiContext['ui'] = {
+		landmarks: {
+			get activeToolbar() {
+				return tourToolbar;
+			},
+			anchor(key) {
+				return tourAnchor(key ? 'page:' + url.pathname + '#' + key : undefined);
+			}
+		},
+		get fuselage() {
+			return fuselage === null || boot === null ? undefined : viewContext();
+		},
+		kinds: {
+			get catalog() {
+				return boot?.catalog;
+			},
+			get automations() {
+				return boot?.automations;
+			},
+			get locale() {
+				return locale;
+			},
+			get zone() {
+				return boot?.workspace.tz;
+			},
+			// a money field without its own currency reads in the workspace's
+			get currency() {
+				return config.manifest.workspace.currency;
+			},
+			query: (request) => viewContext().query(request),
+			// a generated form's file field: bytes to `<model>.<field>`, links to the stored file
+			upload: (file, target) =>
+				pageContext()
+					.upload(file, target)
+					.pipe(Effect.map((ref) => ({ id: ref.id, name: ref.name, mime: ref.mime }))),
+			file_url: (ref, options) => pageContext().file_url(ref, options),
+			get custom_fields() {
+				return config.custom_fields;
+			}
+		}
+	};
+	const sharedPageContext = $derived(fuselage === null ? null : page_context(fuselage, ui));
+	const pageContext = (): ShellPageContext => {
+		if (sharedPageContext === null) throw new Error('The workspace shell has not booted.');
+		return sharedPageContext;
+	};
+	// the record views of every `RecordShell` under the shell, the `?record=` sheet's and a page's alike
+	// a page's AppShell publishes its identity and actions here; the hero above the page renders them
+	const identity = $state<AppIdentitySlot>({ current: null });
+	set_app_identity_slot(identity);
+	// svelte-ignore state_referenced_locally
+	provide_representations(config.representations ?? {});
+
+	// A preview contains application modules only, without workspace or account controls.
+	const previewEnv = $derived(boot?.workspace.live !== undefined);
+	const current = $derived(preview_route(route(config.manifest, url), previewEnv));
+	// a member's page views, for a host that takes them (never a preview's: they would read as the previewed member's)
+	// svelte-ignore state_referenced_locally
+	const views = page_views(config.fetch);
+	onMount(() => views.close);
+	watch(
+		() =>
+			boot?.workspace.usage && boot.actor?.kind === 'member' && boot.preview === null
+				? route_pattern(current)
+				: null,
+		(pattern) => {
+			if (pattern !== null) views.view(pattern);
+		}
+	);
+	const commandTabs = $derived(
+		boot === null ? [] : command_center_tabs(boot.surfaces, boot.admin, previewEnv)
+	);
+	// the record-sheet stack: every `?record=`, the last on top
+	const records = $derived(records_of(url));
+	// a `portal: true` page or any kiosk page renders alone: no sidebar, banner, tabs, finder or agent; the way out is the URL bar
+	// the device access the open app declares (`requires`); its pages wait behind the wall until it is granted
+	const requires = $derived(
+		current.kind === 'page' ? (config.manifest.apps[current.app]?.requires ?? []) : []
+	);
+	const device = $derived(fuselage?.device ?? resolve_device(config.device));
+	const access = $derived(deviceAccess(device));
+	const portal = $derived(
+		current.kind === 'kiosk' ||
+			(current.kind === 'page' &&
+				config.manifest.apps[current.app]?.pages[current.page]?.portal === true)
+	);
+	// Colony's realm Command Center embeds `/command-center?embed=command-center` inside its tunnel sidesheet:
+	// hide the outer sidebar and duplicate top banner while keeping Norbius, record sheets and toasts active.
+	const embeddedCommandCenter = $derived(
+		current.kind === 'command_center' && url.searchParams.get('embed') === 'command-center'
+	);
+	const publicApp = $derived(
+		current.kind === 'page' && is_open_route(config.manifest, current) ? current.app : undefined
+	);
+	let firstPageReady = $state(false);
+	const initialPageMounted = attach(() =>
+		Effect.promise(tick).pipe(
+			Effect.tap(() =>
+				Effect.sync(() => {
+					firstPageReady = true;
+				})
+			)
+		)
+	);
+	watch(
+		() =>
+			failure !== null ||
+			(boot !== null &&
+				((current.kind !== 'page' && current.kind !== 'kiosk') ||
+					firstPageReady ||
+					pageKey === null ||
+					config.pages[pageKey] === undefined)) ||
+			current.kind === 'sign_in' ||
+			current.kind === 'invite',
+		(ready) => {
+			if (ready)
+				void (config.ready ?? Promise.resolve())
+					.then(tick)
+					.then(() => document.getElementById('fuselage-loading')?.remove());
+		}
+	);
+
+	/** `href` is a workspace URL (`/inbox`); the history entry carries the base path. */
+	function navigate(href: string, replace = false): void {
+		const next = new URL(href, url);
+		if (next.origin !== location.origin) return void fork(open_external(device, next.href));
+		const destination = route(config.manifest, next);
+		const chunk = page_chunk_key(destination);
+		const publicKey = chunk === null ? null : destination.kind === 'page' ? `app/${chunk}` : chunk;
+		if (publicKey !== null && config.public_routes?.includes(publicKey)) {
+			location.assign(`${based(next.pathname)}${next.search}${next.hash}`);
+			return;
+		}
+		history[replace ? 'replaceState' : 'pushState'](
+			null,
+			'',
+			`${based(next.pathname)}${next.search}${next.hash}`
+		);
+		url = next;
+	}
+	/** The command center's open automation run is `?run=<id>`, beside whatever the table keeps in the URL. */
+	function openRun(id: string | null): void {
+		setSearchParam('run', id, { pushUnchanged: true });
+	}
+	// in-app links are plain anchors; the shell keeps them in the page
+	function intercept(event: MouseEvent): void {
+		const a = event.target instanceof Element ? event.target.closest('a') : null;
+		// a link out of the workspace opens through the shell, when it has a way
+		if (
+			a !== null &&
+			a !== undefined &&
+			!event.defaultPrevented &&
+			event.button === 0 &&
+			device.navigation !== undefined &&
+			new URL(a.href, location.href).origin !== location.origin
+		) {
+			event.preventDefault();
+			fork(open_external(device, a.href));
+			return;
+		}
+		if (
+			a === null ||
+			a === undefined ||
+			event.defaultPrevented ||
+			event.button !== 0 ||
+			event.metaKey ||
+			event.ctrlKey ||
+			event.shiftKey ||
+			event.altKey ||
+			a.target ||
+			a.hasAttribute('download') ||
+			a.hasAttribute('data-sveltekit-reload')
+		)
+			return;
+		const next = logical(a.href);
+		if (next === null || next.pathname.startsWith('/__fuselage/')) return;
+		event.preventDefault();
+		navigate(next.href);
+	}
+
+	/**
+	 * The boot follows the audience, and a public page boots its visitor, so the audience changes as the reader moves. Boots
+	 * overlap, so each carries a ticket: a boot a later change superseded must commit nothing, or its `fuselage` would replace —
+	 * and close — the newer one, and its `boot` would describe a route the reader has left.
+	 */
+	let pageScope: Scope.Closeable | null = null;
+	/** A signed-in staff member's device environment (notices, push, the shell's notice service). */
+	let environment: { readonly sign_out: Effect.Effect<void> } | null = null;
+	let requestLoad: ((app: string | undefined, kiosk: string | null) => void) | null = null;
+	/**
+	 * The client graph this document runs: the host names it as it serves the document (`fuselage-client`), else the
+	 * first boot's selection does (a promote between serving and that boot can move past it); no later boot replaces it.
+	 */
+	let running: string | undefined =
+		document.querySelector('meta[name="fuselage-client"]')?.getAttribute('content') ?? undefined;
+	/** Asks the boot's release watcher to check again: the route's lazy module failed to load. */
+	let recheckRelease: (() => void) | null = null;
+	/** The member's page while their standing is asked again: hidden, never painted, until it is confirmed. */
+	let concealed = $state(false);
+	let requestDeny: ((error: ShellError) => void) | null = null;
+	/** A confirmed denial: the page, its client's rows and retained answers go, and the denial shows. */
+	const deny = (error: ShellError) =>
+		Effect.gen(function* () {
+			const closing = pageScope;
+			pageScope = null;
+			boot = null;
+			fuselage = null;
+			concealed = false;
+			failure = { code: error.code, message: error.message, status: error.status };
+			if (closing !== null) yield* Scope.close(closing, Exit.void);
+		});
+	const load = (app: string | undefined, kiosk: string | null) =>
+		Effect.gen(function* () {
+			const result = yield* Effect.result(api.boot(app, kiosk ?? undefined));
+			if (result._tag === 'Failure') {
+				// a failure that names no workspace keeps the one the last boot named
+				guest = result.failure.workspace ?? boot?.workspace ?? guest;
+				boot = null;
+				if (result.failure.status === 401 && !printing && !is_open_route(config.manifest, current))
+					navigate(`/sign-in?next=${encodeURIComponent(url.pathname + url.search)}`, true);
+				else if (
+					result.failure.status !== 401 ||
+					(current.kind !== 'sign_in' && current.kind !== 'invite')
+				)
+					failure = {
+						code: result.failure.code,
+						message: result.failure.message,
+						status: result.failure.status
+					};
+				return;
+			}
+			if (pageScope !== null) yield* Scope.close(pageScope, Exit.void);
+			const scope = yield* Scope.make();
+			pageScope = scope;
+			const client = yield* shell_fuselage(result.success, {
+				locale,
+				messages: { ...framework, ...workspace_messages },
+				...(config.integration_setups === undefined
+					? {}
+					: { integration_setups: config.integration_setups }),
+				...(config.device === undefined ? {} : { device: config.device }),
+				...(challenge === null ? {} : { challenge }),
+				agent,
+				kiosk: () => {
+					const next = route(config.manifest, url);
+					return next.kind === 'kiosk' ? next.kiosk : null;
+				},
+				...(config.fetch === undefined ? {} : { fetch: config.fetch }),
+				...(config.open_stream === undefined ? {} : { open_stream: config.open_stream })
+			}).pipe(Effect.provideService(Scope.Scope, scope));
+			// a preview shows only in Studio's or Norbius's frame (Norbius's own browser marks its view `?frame`);
+			// opened as a page of its own it goes to the live workspace's Studio, which frames it
+			const live = result.success.workspace.live;
+			if (live !== undefined && window.self === window.top && !url.searchParams.has('frame'))
+				return void location.replace(`${live.replace(/\/$/, '')}/studio`);
+			failure = null;
+			running ??= result.success.client;
+			boot = result.success;
+			refreshed = null;
+			fuselage = client;
+			environment =
+				result.success.surfaces.inbox && !embeddedCommandCenter
+					? yield* deviceSession(client.device, {
+						inbox: client.observe({ read: { m: 'inbox', a: [] } }, NoticesReadAnswer),
+						vapid: result.success.push,
+						navigate,
+						store: (body) => api.push(body)
+					}).pipe(Effect.provideService(Scope.Scope, scope))
+				: null;
+			yield* client.sync.pipe(
+				Stream.runForEach((state) =>
+					Effect.sync(() => {
+						sync = state;
+					})
+				),
+				Effect.forkIn(scope)
+			);
+			const wake = yield* Queue.sliding<void>(1);
+			recheckRelease = () => void Queue.offerUnsafe(wake, undefined);
+			yield* adopt_release({
+				states: client.sync,
+				wake: Stream.fromQueue(wake),
+				selected: api.meta(),
+				running,
+				failed: () => (pageKey !== null && unloadable.has(pageKey) ? pageKey : null),
+				reload: Effect.sync(() => location.reload())
+			}).pipe(Effect.forkIn(scope));
+			const member = result.success.actor;
+			if (member?.kind === 'member')
+				yield* confirm_member({
+					states: client.sync,
+					member: member.id,
+					authority: api
+						.boot(app, kiosk ?? undefined)
+						.pipe(Effect.map((now) => (now.actor?.kind === 'member' ? now.actor.id : null))),
+					conceal: (hidden) => {
+						concealed = hidden;
+						// before the page is frozen or painted again
+						flushSync();
+					},
+					deny: (error) => Effect.sync(() => requestDeny?.(error))
+				}).pipe(Effect.forkIn(scope));
+		}).pipe(
+			// a malformed host answer while booting is the same unexpected-response failure the shell API reports
+			Effect.catchTag('ProtocolFailed', () =>
+				Effect.sync(() => {
+					failure = {
+						code: 'protocol',
+						message: 'The server returned an unexpected response. Reload the page and try again.',
+						status: 200
+					};
+				})
+			)
+		);
+	const mountLifecycle = attach(() =>
+		Effect.gen(function* () {
+			challenge = yield* challenge_queue();
+			const submit = yield* FiberHandle.makeRuntime<never, never, void>();
+			requestLoad = (app, kiosk) => {
+				submit(load(app, kiosk));
+			};
+			requestDeny = (error) => {
+				submit(deny(error));
+			};
+			requestLoad(publicApp, kioskRoute);
+			yield* SubscriptionRef.changes(updating).pipe(
+				Stream.runForEach((n) =>
+					Effect.sync(() => {
+						waitingOutUpdate = n > 0;
+					})
+				),
+				Effect.forkScoped
+			);
+			yield* Effect.addFinalizer(() =>
+				Effect.gen(function* () {
+					requestLoad = null;
+					requestDeny = null;
+					if (pageScope !== null) yield* Scope.close(pageScope, Exit.void);
+					pageScope = null;
+				})
+			);
+			yield* Effect.never;
+		})
+	);
+	// the boot follows the audience: a public page boots its visitor, a kiosk its kiosk, everything else the session
+	const kioskRoute = $derived(current.kind === 'kiosk' ? current.kiosk : null);
+	// lazy: the mount's own load is the first; an eager run would boot twice, cancelling the first request
+	watch(
+		() => [publicApp, kioskRoute] as const,
+		([app, kiosk]) => requestLoad?.(app, kiosk),
+		{ lazy: true }
+	);
+
+	let lastNoticeRefreshAt = 0;
+	const NOTICE_REFRESH_COOLDOWN_MS = 30_000;
+	const refreshNotice = () => {
+		const now = Date.now();
+		if (now - lastNoticeRefreshAt < NOTICE_REFRESH_COOLDOWN_MS) return;
+		lastNoticeRefreshAt = now;
+		fork(
+			api.meta().pipe(
+				Effect.map((next) => {
+					refreshed = next;
+				})
+			),
+			() => {}
+		);
+	};
+
+	function pageOf(key: string): Promise<Component<{ ctx: ShellPageContext }>> | null {
+		const chunk = config.pages[key];
+		return chunk === undefined ? null : chunk().then((m) => m.default);
+	}
+	// keyed by a string: a query change (`?record=`) re-derives `current` but must not remount the page
+	// a member's page outside their nav (another audience's app, or one no policy names) is no access, not rendered
+	const pageKey = $derived(
+		fuselage === null ||
+			(current.kind === 'page' &&
+				boot?.visitor === null &&
+				!has_nav_page(viewerBoot?.nav ?? [], current.app, current.page))
+			? null
+			: page_chunk_key(current)
+	);
+	// a page chunk loads once: switching between an app's pages keeps its banner and tabs mounted, shows the page at once
+	// when it has loaded before, and keeps the previous page of the same app on screen until a new chunk arrives
+	const loaded = new SvelteMap<string, Component<{ ctx: ShellPageContext }>>();
+	const unloadable = new SvelteMap<string, unknown>();
+	const loading = new Set<string>();
+	const loadPage = (key: string) => {
+		if (unloadable.has(key)) return recheckRelease?.();
+		const chunk = loaded.has(key) || loading.has(key) ? null : pageOf(key);
+		if (chunk === null) return;
+		loading.add(key);
+		chunk.then(
+			(component) => {
+				loaded.set(key, component);
+				module_loaded(running, key);
+			},
+			(cause: unknown) => {
+				unloadable.set(key, cause);
+				recheckRelease?.();
+			}
+		);
+	};
+	watch(
+		() => pageKey,
+		(key) => {
+			if (key !== null) loadPage(key);
+		}
+	);
+	let held: { key: string; Page: Component<{ ctx: ShellPageContext }> } | undefined;
+	const Page = $derived.by(() => {
+		const ready = pageKey === null ? undefined : loaded.get(pageKey);
+		if (pageKey !== null && ready !== undefined) held = { key: pageKey, Page: ready };
+		const sameApp = held !== undefined && pageKey?.split('/')[0] === held.key.split('/')[0];
+		return ready ?? (sameApp ? held?.Page : undefined);
+	});
+
+	const pageIdentity = $derived(Page === undefined ? null : identity.current);
+
+	const sign_out = Effect.fn('Shell.sign_out')(function* () {
+		if (environment !== null) yield* environment.sign_out;
+		yield* Effect.result(api.sign_out());
+		location.assign(based('/sign-in'));
+	});
+	const endPreview = Effect.fn('Shell.endPreview')(function* () {
+		yield* Effect.result(api.preview(null));
+		location.reload();
+	});
+	// ⌘K (Ctrl+K) opens Norbius, or closes it when open; ⌘/ (Ctrl+/) opens the finder; ⌘B (Ctrl+B) folds the sidebar
+	let finding = $state(false);
+	let finderOpened = $state(false);
+	watch(
+		() => finding,
+		(open) => {
+			if (open) finderOpened = true;
+		}
+	);
+	watch(
+		() => url.searchParams.get('find'),
+		(scope) => {
+			if (scope !== null) finding = true;
+		}
+	);
+	create_shortcuts(() => [
+		{
+			keys: 'mod+/',
+			allow_in_input: true,
+			enabled: () => boot !== null && boot.visitor === null,
+			handler: () => {
+				finding = !finding;
+			}
+		},
+		{
+			keys: 'mod+b',
+			allow_in_input: true,
+			enabled: () => boot !== null && boot.visitor === null && !narrow.current,
+			handler: () => {
+				expanded.current = !expanded.current;
+			}
+		},
+		{
+			keys: 'mod+k',
+			allow_in_input: true,
+			enabled: () => boot !== null && boot.visitor === null && boot.surfaces.agent,
+			handler: () => {
+				if (agentRequest === null) agent.open();
+				else agent.close();
+			}
+		}
+	]);
+	// the live link's state; `closed` means a release closed it: it comes back, and another client is adopted once safe
+	let sync = $state<SyncStatus>('idle');
+	// a release cutover holds the host closed for seconds: requests wait it out, and one notice says why
+	let waitingOutUpdate = $state(false);
+	// the sidebar on wide screens; on narrow ones ui's Drawer, which closes once its user navigates (owner rule)
+	const expanded = new PersistedState('workspace-shell.sidebar-expanded', true);
+	let navOpen = $state(false);
+	let tourMenu = $state<{ open: 'more' | 'account' | null; groups?: readonly string[] } | null>(
+		null
+	);
+	let tourPanel = $state<{ panel: 'envoys' | 'connections' } | null>(null);
+	let tourScope = $state<{ open: boolean } | null>(null);
+	let tourNav = $state(false);
+	let tourToolbar = $state<{ key: string | null } | null>(null);
+	/** The mounted walkthrough, which Norbius starts with a person's goal; absent where no tour is offered. */
+	let tour = $state<{ begin(goal: string): void; start(): void } | null>(null);
+	function presentTour(target: TourTarget | null, finish = false) {
+		if (finish) {
+			// Release controlled menus without closing the destination the user just learned.
+			if (tourNav && !narrow.current) expanded.current = true;
+			tourNav = false;
+			tourMenu = null;
+			tourPanel = null;
+			tourScope = null;
+			tourToolbar = null;
+			return;
+		}
+		tourNav =
+			!!target &&
+			!target.path &&
+			(!!target.groups || !!target.menu || target.id === 'more' || target.id === 'account');
+		if (narrow.current) navOpen = tourNav;
+		tourMenu = { open: target?.menu ?? null, ...(target?.groups ? { groups: target.groups } : {}) };
+		tourToolbar = { key: target?.toolbar ?? null };
+		tourScope = { open: target?.scope === true };
+		tourPanel = target?.panel ? { panel: target.panel } : null;
+		if (target?.path && (url.pathname !== target.path || url.search || url.hash))
+			navigate(target.path);
+	}
+	/** What waits on the viewer, as the inbox last counted it (boot's count until then). */
+	let waiting = $state<number | null>(null);
+	const model = $derived(
+		viewerBoot === null
+			? null
+			: navigation_model(
+					waiting === null ? viewerBoot : { ...viewerBoot, inbox: waiting },
+					url.pathname,
+					t
+				)
+	);
+	const sessions = $derived(
+		boot?.visitor === null
+			? nav_apps(boot.nav).flatMap((name) =>
+					config.sessions?.[name] === undefined ? [] : [{ name, component: config.sessions[name] }]
+				)
+			: []
+	);
+	const app = $derived(model === null ? null : active_app(model));
+	// the open app's pages strip is tab level 1 (ui's `TAB_LEVEL` context): a page's own Tabs nest under it as level 2
+	const strip = $derived(
+		current.kind === 'page' && !portal && boot?.visitor === null ? (app?.pages ?? null) : null
+	);
+	const pageSections = $derived.by(() => {
+		if (!strip?.some((page) => page.section !== undefined)) return [];
+		const sections = new Map<string, { name: string; title: string; href: string }>();
+		for (const page of strip) {
+			const name = page.section ?? '';
+			if (!sections.has(name))
+				sections.set(name, { name, title: page.section ?? t('Pages'), href: based(page.href) });
+		}
+		return [...sections.values()];
+	});
+	const pageSection = $derived(strip?.find((page) => page.active)?.section ?? '');
+	const pageStrip = $derived(
+		pageSections.length === 0
+			? strip
+			: strip?.filter((page) => (page.section ?? '') === pageSection)
+	);
+	setContext(TAB_LEVEL, {
+		get level() {
+			return strip === null ? undefined : pageSections.length === 0 ? 1 : 2;
+		},
+		get shown() {
+			return pageStrip?.map((p) => p.label) ?? [];
+		}
+	});
+	const mobileTitle = $derived(
+		current.kind === 'connections'
+			? t('My connections')
+			: (pageIdentity?.title ??
+				app?.label ??
+				[...(model?.sections.flatMap((s) => s.items) ?? []), ...(model?.utilities ?? [])].find(
+					(i) => i.active
+				)?.label ??
+				boot?.workspace.name ??
+				'')
+	);
+	const mobileDescription = $derived(pageIdentity?.description ?? app?.description ?? null);
+	// the open app's identity (its AppShell's once published, the registry's until then): the desktop hero, the phone's bar
+	const hero = $derived(
+		(current.kind === 'page' || current.kind === 'kiosk') &&
+			!portal &&
+			(pageIdentity !== null || (app !== null && boot?.visitor === null))
+			? {
+					src:
+						pageIdentity?.banner === undefined || pageIdentity.banner === null
+							? (app?.thumbnail ?? null)
+							: media(pageIdentity.banner),
+					icon: pageIdentity?.icon ?? app?.icon ?? null,
+					title: pageIdentity?.title ?? app?.label ?? null,
+					description: pageIdentity?.description ?? app?.description ?? null,
+					actions: pageIdentity?.actions
+				}
+			: null
+	);
+	// an administrator's team preview from the account menu: the teams Settings lists
+	const teams = Effect.fn('Shell.teams')(function* () {
+		const r = yield* Effect.result(api.settings());
+		return r._tag === 'Success'
+			? r.success.teams.map((x) => ({ id: String(x['id']), name: String(x['name'] ?? x['id']) }))
+			: [];
+	});
+	const previewTeam = Effect.fn('Shell.previewTeam')(function* (team: string) {
+		yield* Effect.result(api.preview({ team }));
+		location.reload();
+	});
+	// the 48rem breakpoint base.css restates: below it the sidebar is a drawer
+	const narrow = new MediaQuery('max-width: 47.999rem');
+	const go = (href: string) => {
+		if (href !== NORBIUS) return navigate(href);
+		navOpen = false;
+		agent.open();
+	};
+	const navigationBoot = () =>
+		boot !== null && boot.actor?.kind === 'member' && !boot.actor.external && !previewEnv
+			? boot
+			: null;
+	setContext<ClientNavigation>(CLIENT_NAVIGATION, {
+		open(path, conversation) {
+			const allowed = navigationBoot();
+			if (
+				allowed === null ||
+				!clientNavigationPath(
+					path,
+					navigation_paths(
+						allowed.nav,
+						allowed.admin,
+						(allowed.personal_connections?.length ?? 0) > 0
+					),
+					allowed.admin
+				)
+			)
+				return;
+			const next = new URL(path, url);
+			next.searchParams.set('agent', conversation);
+			if (next.searchParams.has('setup')) {
+				next.searchParams.set('setupRequest', crypto.randomUUID());
+				// a native form is the point: the panel would sit exactly over its sheet
+				next.searchParams.delete('agent');
+			}
+			navigate(next.href);
+		}
+	});
+	// closing a sheet closes every sheet stacked on it
+	const closeRecord = (depth: number) => navigate(with_records(url, depth).href);
+
+	setContext(
+		CLIENT_PAGE_ACTION,
+		clientPageAction({
+			api: api.agent,
+			eligible: () => navigationBoot() !== null,
+			navigate,
+			open_external: (href) => fork(open_external(device, href)),
+			closePanel: () => agent.close(),
+			tour: (goal) => {
+				if (tour === null) return false;
+				const walkthrough = tour;
+				// the closing panel moves the address first; the walkthrough checks its route against the settled one
+				void tick().then(() => walkthrough.begin(goal));
+				return true;
+			},
+			t
+		})
+	);
+</script>
+
+<svelte:head
+	>{#if workspace !== null}<title>{workspace.name}</title>{/if}</svelte:head
+>
+
+{#if fuselage !== null}
+	{#key fuselage}
+		{#each sessions as session (session.name)}
+			{@const Session = session.component}
+			<Session ctx={pageContext()} />
+		{/each}
+	{/key}
+{/if}
+
+<span hidden {@attach mountLifecycle}></span>
+{#if waitingOutUpdate}
+	<Inline
+		role="status"
+		gap="sm"
+		class="fixed inset-x-0 bottom-4 z-50 mx-auto w-fit rounded-full border bg-background px-3 py-1.5 text-xs shadow-sm"
+	>
+		<Spinner class="size-3.5" />{t('Updating to a new version…')}
+	</Inline>
+{/if}
+
+<svelte:window onpopstate={() => (url = here())} />
+
+{#snippet openingFeature()}
+	<div
+		class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 sm:p-6"
+		role="status"
+		aria-busy="true"
+		aria-label={t('Loading…')}
+	>
+		<div class="flex items-center gap-3">
+			<div
+				class="bg-muted size-9 shrink-0 animate-pulse rounded-md motion-reduce:animate-none"
+			></div>
+			<div class="flex flex-1 flex-col gap-1.5">
+				<div class="bg-muted h-4 w-40 animate-pulse rounded motion-reduce:animate-none"></div>
+				<div
+					class="bg-muted h-3 w-72 max-w-full animate-pulse rounded motion-reduce:animate-none"
+				></div>
+			</div>
+		</div>
+		<TableSkeleton />
+	</div>
+{/snippet}
+
+{#snippet failedFeature()}
+	<Center><p role="alert">{t('The page could not be rendered.')}</p></Center>
+{/snippet}
+
+{#snippet content()}
+	{#if current.kind === 'home' && model !== null}
+		{@const landing = viewerBoot?.actor?.kind === 'member' && !viewerBoot.actor.external
+			? workspace_landing(model, config.manifest.workspace.landing, viewerBoot.admin) : null}
+		{#if landing !== null}
+			<span hidden {@attach () => navigate(landing + url.search + url.hash, true)}></span>
+		{:else}
+			<Home
+				{model}
+				{t}
+				on_navigate={navigate}
+				on_ask={boot?.surfaces.agent ? (prompt) => agent.open({ prompt }) : null}
+				on_tour={tour === null ? null : () => tour?.start()}
+			/>
+		{/if}
+	{:else if current.kind === 'page' || current.kind === 'kiosk'}
+		<!-- the open app's banner and its pages as tabs; on a phone the shell's top bar carries the banner, except a visitor's -->
+		{#if hero !== null && (!narrow.current || boot?.visitor !== null)}
+			<div class="contents" {@attach tourAnchor('page:' + url.pathname, 'h1')}>
+				<AppHeader {...hero} compact={narrow.current} actions_label={t('Page scope')} />
+			</div>
+		{/if}
+		{#if strip !== null}
+			<div class={cn(INSET_X_CLASS, 'flex shrink-0 flex-col gap-1 pt-3')}>
+				{#if pageSections.length > 0}
+					<TabStrip label={t('Sections')} level={1} value={pageSection} items={pageSections} />
+				{/if}
+				<TabStrip
+					label={t('Pages')}
+					level={pageSections.length === 0 ? 1 : 2}
+					value={strip.find((p) => p.active)?.key}
+					items={(pageStrip ?? []).map((p) => ({
+						name: p.key,
+						title: p.label,
+						href: based(p.href),
+						...(p.icon ? { icon: p.icon } : {})
+					}))}
+				/>
+			</div>
+		{/if}
+		{#if pageKey === null || config.pages[pageKey] === undefined}
+			<Center><p>{t('Not found or no access')}</p></Center>
+		{:else if unloadable.has(pageKey)}
+			{@const cause = unloadable.get(pageKey)}
+			<span hidden {@attach initialPageMounted}></span>
+			<!-- a page chunk that fails to load says which page and why -->
+			<Center
+				><p role="alert">
+					{t('The page {page} could not be loaded:').replace('{page}', pageKey)}
+					{cause instanceof Error ? cause.message : String(cause)}
+				</p></Center
+			>
+		{:else if Page === undefined}
+			<div
+				class="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"
+				role="status"
+				aria-busy="true"
+				aria-label={t('Loading…')}
+			>
+				<TableSkeleton />
+			</div>
+		{:else}
+			<span hidden {@attach initialPageMounted}></span>
+			<!-- a page sits inset from the sidebar; a page's own AppShell inset finds this owner and stays flush -->
+			<svelte:boundary>
+				{#if requires.length === 0}
+					<Bound size="fill" inset><Page ctx={pageContext()} /></Bound>
+				{:else}
+					{#await import('./DeviceWall.svelte')}
+						{@render openingFeature()}
+					{:then { default: DeviceWall }}
+						<DeviceWall {requires} {access} native={device.geolocation?.source === 'native'} {t}>
+							<Bound size="fill" inset><Page ctx={pageContext()} /></Bound>
+						</DeviceWall>
+					{:catch}
+						{@render failedFeature()}
+					{/await}
+				{/if}
+				{#snippet failed(error)}
+					<span hidden {@attach initialPageMounted}></span>
+					<Center
+						><p role="alert">
+							{t('The page could not be rendered.')}
+							{error instanceof Error ? error.message : String(error)}
+						</p></Center
+					>
+				{/snippet}
+			</svelte:boundary>
+		{/if}
+	{:else if current.kind === 'inbox' && boot?.surfaces.inbox && fuselage}
+		{#await import('./inbox/Inbox.svelte')}
+			{@render openingFeature()}
+		{:then { default: Inbox }}
+			<Inbox ctx={pageContext()} {fuselage} {t} on_count={(n) => (waiting = n)} />
+		{:catch}
+			{@render failedFeature()}
+		{/await}
+	{:else if current.kind === 'connections' && (boot?.personal_connections?.length ?? 0) > 0 && fuselage}
+		{#await import('./integration/PersonalConnections.svelte')}
+			{@render openingFeature()}
+		{:then { default: PersonalConnections }}
+			<PersonalConnections ctx={pageContext()} {t} />
+		{:catch}
+			{@render failedFeature()}
+		{/await}
+	{:else if current.kind === 'settings' && boot?.surfaces.settings && fuselage}
+		{#await import('./settings/Settings.svelte')}
+			{@render openingFeature()}
+		{:then { default: Settings }}
+			<Settings
+				{tourPanel}
+				ctx={pageContext()}
+				{configuration}
+				{api}
+				{fuselage}
+				{t}
+				tab={current.tab}
+				workspace={boot.workspace}
+				read_catalog={boot.read_catalog}
+				integration_setups={config.integration_setups}
+			/>
+		{:catch}
+			{@render failedFeature()}
+		{/await}
+	{:else if current.kind === 'command_center' && commandTabs.length > 0 && boot !== null && fuselage}
+		{#await import('./command-center/CommandCenter.svelte')}
+			{@render openingFeature()}
+		{:then { default: CommandCenter }}
+			<CommandCenter
+				ctx={pageContext()}
+				automation={url.searchParams.get('automation')}
+				on_automation_close={() => {
+					if (url.searchParams.has('automation')) {
+						const next = new URL(url);
+						next.searchParams.delete('automation');
+						navigate(next.href, true);
+					}
+				}}
+				{configuration}
+				{api}
+				{fuselage}
+				{t}
+				tabs={commandTabs}
+				tab={current.tab}
+				on_tab={(x) =>
+					navigate(
+						embeddedCommandCenter
+							? `/command-center/${x}?embed=command-center`
+							: `/command-center/${x}`
+					)
+				}
+				embedded={embeddedCommandCenter}
+				admin={boot.admin}
+				startable={boot.startable}
+				run={url.searchParams.get('run')}
+				on_run={openRun}
+				on_conversation={boot.surfaces.agent
+					? (conversation) => agent.open({ conversation })
+					: null}
+			/>
+		{:catch}
+			{@render failedFeature()}
+		{/await}
+	{:else if current.kind === 'studio' && boot?.surfaces.studio}
+		<div class="contents" {@attach tourAnchor('studio', '[role="tab"][id$="-tab-workbench"]')}>
+		<StudioSlot
+			bundle={boot.studio_bundle === undefined ? undefined : based(boot.studio_bundle)}
+			props={{
+				t,
+				locale,
+				ui_text,
+				file: url.searchParams.get('file'),
+				on_file: (path) => {
+					const next = new URL(url);
+					next.pathname = '/studio';
+					next.searchParams.set('file', path);
+					navigate(next.href);
+				},
+				admin: boot.admin,
+				tab: current.tab ?? 'workbench',
+				on_tab: (x) => navigate(x === 'workbench' ? '/studio' : `/studio/${x}`),
+				on_ask: boot.surfaces.agent
+					? (prompt) => agent.open({ prompt, send: crypto.randomUUID() })
+					: null,
+				on_conversation: boot.surfaces.agent
+					? (conversation) => agent.open({ conversation })
+					: null
+			}}
+		/>
+		</div>
+	{:else}
+		<Center><p>{t('Not found or no access')}</p></Center>
+	{/if}
+	{#if fuselage !== null && records.length > 0}
+		{#await import('./RecordSheet.svelte') then { default: RecordSheet }}
+			{#each records as r, i (`${i}:${r.model}/${r.id}`)}
+				<RecordSheet ctx={pageContext()} model={r.model} id={r.id} on_close={() => closeRecord(i)} />
+			{/each}
+		{/await}
+	{/if}
+{/snippet}
+
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+<!-- the sidebar's width, the left bound of a maximised or widened right sheet (0 where no sidebar shows) -->
+<div
+	class="contents"
+	class:invisible={concealed}
+	inert={concealed}
+	onclick={intercept}
+	style="--shell-sidebar-width: {boot !== null &&
+	boot.visitor === null &&
+	!portal &&
+	!embeddedCommandCenter &&
+	!narrow.current &&
+	failure === null
+		? expanded.current
+			? '16rem'
+			: '3rem'
+		: '0px'}"
+>
+	{#if printing}
+		{@const printed = records.at(-1)}
+		{#if failure !== null || printed === undefined}
+			<span hidden {@attach () => void (document.documentElement.dataset['fuselagePrint'] = 'failed')}
+			></span>
+		{:else if boot !== null && fuselage !== null}
+			{#await import('./RecordPrint.svelte') then { default: RecordPrint }}
+				<RecordPrint ctx={pageContext()} model={printed.model} id={printed.id} />
+			{/await}
+		{/if}
+	{:else if failure !== null}
+		<Access
+			{t}
+			environment={workspace?.environment}
+			{languages}
+			{locale}
+			on_locale={chooseLocale}
+			apex={device.pinned ? undefined : workspace?.apex}
+			recovery={workspace?.recovery}
+			{dark}
+			on_theme={() => chooseTheme(dark ? 'light' : 'dark')}
+		>
+			<AccessCard
+				eyebrow={t('Opening')}
+				name={workspace?.name ?? config.workspace_name}
+				title={billingPaused ? (locale.startsWith('zh') ? '工作区因账单问题已暂停' : 'Workspace paused for billing') : t('Unable to open the workspace')}
+				description={t(failure.message)}
+				hint={`${failure.status === 0 ? t('Connection error') : `HTTP ${failure.status}`} · ${failure.code}`}
+			>
+				<span class="sr-only" role="alert">{t(failure.message)}</span>
+				<Button class="access-action w-full" onclick={() => location.reload()}
+					>{billingPaused ? (locale.startsWith('zh') ? '查看恢复步骤' : 'View recovery steps') : t('Try again')}</Button
+				>
+			</AccessCard>
+		</Access>
+	{:else if current.kind === 'sign_in' || current.kind === 'invite'}
+		<Access
+			{t}
+			environment={workspace?.environment}
+			{languages}
+			{locale}
+			on_locale={chooseLocale}
+			apex={device.pinned ? undefined : workspace?.apex}
+			{dark}
+			on_theme={() => chooseTheme(dark ? 'light' : 'dark')}
+		>
+			{#if current.kind === 'sign_in'}
+				<SignIn
+					{api}
+					{t}
+					next={current.next ?? '/'}
+					workspace={workspace?.name ?? config.workspace_name}
+					handle={workspace?.handle}
+				/>
+			{:else}
+				<Invite
+					{api}
+					{t}
+					id={current.id}
+					signed_in={boot?.actor?.kind === 'member'}
+					workspace={workspace?.name ?? config.workspace_name}
+				/>
+			{/if}
+		</Access>
+	{:else if boot === null}
+		<div
+			class="grid min-h-dvh place-items-center bg-background p-6"
+			role="status"
+			aria-busy="true"
+			aria-label={t('Loading…')}
+		>
+			<Inline gap="sm" class="text-sm text-muted-foreground">
+				<Spinner class="size-4" /><span>{t('Loading…')}</span>
+			</Inline>
+		</div>
+	{:else if boot.visitor !== null}
+		<!-- a visitor page: only its own app, no switcher, inbox, agent, settings or runs -->
+		<Cover as="main" class="min-h-dvh pb-[env(safe-area-inset-bottom)]">
+			{@render content()}
+			{#if boot.visitor.site_key !== undefined && challenge !== null}
+				{@const siteKey = boot.visitor.site_key}
+				{#await import('./auth/Turnstile.svelte') then { default: Turnstile }}
+					<Turnstile site_key={siteKey} queue={challenge} />
+				{/await}
+			{/if}
+		</Cover>
+	{:else if portal}
+		<Toaster />
+		<div
+			class="relative h-dvh min-h-0 overflow-clip pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+		>
+			{@render content()}
+		</div>
+	{:else}
+		{#snippet navigation(open: boolean)}
+			{#if model !== null}
+				<Nav
+					{tourMenu}
+					pinned={device.pinned === true || previewEnv}
+					app_only={previewEnv}
+					{model}
+					expanded={open}
+					mobile={narrow.current}
+					{t}
+					environment={boot?.workspace.environment ?? null}
+					{languages}
+					{locale}
+					on_locale={chooseLocale}
+					{theme}
+					on_theme={chooseTheme}
+					{chimes}
+					{awaiting}
+					{...(boot?.personal_connections?.length ?? 0) > 0 &&
+					!previewEnv &&
+					boot?.actor?.kind === 'member' &&
+					!boot.actor.external
+						? {
+								on_connections: () => {
+									navOpen = false;
+									navigate('/connections');
+								}
+							}
+						: {}}
+					on_sounds={() => {
+						navOpen = false;
+						soundsOpen = true;
+					}}
+					{...boot?.actor?.kind === 'member' && boot.preview === null && boot.workspace.feedback
+						? {
+								on_feedback: () => {
+									navOpen = false;
+									feedbackDraft = '';
+									feedbackOpen = true;
+								}
+							}
+						: {}}
+					{sync}
+					previewing={boot?.preview !== null}
+					on_end_preview={() => fork(endPreview())}
+					{...boot?.admin && boot.surfaces.settings && boot.preview === null && !previewEnv
+						? {
+								load_teams: () => run(teams()),
+								on_preview_team: (team: string) => fork(previewTeam(team))
+							}
+						: {}}
+					on_search={() => {
+						navOpen = false;
+						finding = true;
+					}}
+					on_navigate={go}
+					on_sign_out={sign_out}
+					notice={(refreshed ?? boot)?.notice}
+					{...narrow.current ? {} : { on_toggle: () => (expanded.current = !expanded.current) }}
+				>
+					{#snippet bell(wide)}{@render tourLauncher(false)}{#if fuselage !== null && !narrow.current && boot?.surfaces.inbox}<Bell
+								{api}
+								{fuselage}
+								{t}
+								expanded={wide}
+								on_arrival={refreshNotice}
+								on_navigate={(href) => {
+									navOpen = false;
+									navigate(href);
+								}}
+							/>{/if}{/snippet}
+				</Nav>
+			{/if}
+		{/snippet}
+		<Toaster />
+		<!-- the walkthrough's launcher: an icon beside the bell, in the sidebar and in a phone's top bar -->
+		{#snippet tourLauncher(header: boolean)}{#if tour !== null}<button
+					type="button"
+					title={t('Show me around')}
+					aria-label={t('Show me around')}
+					data-tour-launcher
+					onclick={() => tour?.start()}
+					class={cn(
+						'grid size-8 place-items-center rounded-md p-0 hover:bg-accent',
+						header && 'size-11'
+					)}
+				><Icon name="lucide:compass" class="size-3.5 shrink-0" /></button
+				>{/if}{/snippet}
+		<!-- relative: an out-of-flow descendant without a positioned ancestor (an sr-only label deep in a scroll port) is
+		     clipped here instead of growing the document past the viewport -->
+		<div class="relative flex h-dvh min-h-0 overflow-clip">
+			{#if !narrow.current && !embeddedCommandCenter}
+				<!-- Sidebar: 16rem, or a 3rem icon rail; the rail on its edge toggles it (⌘B) -->
+				<aside
+					class="group relative shrink-0 border-r transition-[width] duration-200 ease-linear"
+					data-state={expanded.current || tourNav ? 'expanded' : 'collapsed'}
+					style="width: {expanded.current || tourNav ? '16rem' : '3rem'}"
+				>
+					{@render navigation(expanded.current || tourNav)}
+					<button
+						type="button"
+						tabindex={-1}
+						aria-label={t('Toggle sidebar')}
+						title={t('Toggle sidebar')}
+						onclick={() => (expanded.current = !expanded.current)}
+						class={cn(
+							'absolute inset-y-0 -right-2 z-20 w-4 after:absolute after:inset-y-0 after:left-[calc(50%-1px)] after:w-[2px] hover:after:bg-sidebar-border',
+							expanded.current ? 'cursor-w-resize' : 'cursor-e-resize'
+						)}
+					></button>
+				</aside>
+			{/if}
+			<main class="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip bg-background">
+				{#if narrow.current && !embeddedCommandCenter}
+					<!-- the phone's one top bar: navigation, the open app's identity over its banner, the bell, Norbius, then the page's scope -->
+					<div
+						class="shrink-0"
+						{@attach tourAnchor(current.kind === 'page' ? 'page:' + url.pathname : undefined, 'h1')}
+					>
+						<AppHeader
+							scope_reveal={tourScope}
+							compact
+							src={hero?.src ?? null}
+							icon={hero?.icon ?? null}
+							title={mobileTitle}
+							description={mobileDescription}
+							actions={hero?.actions}
+							actions_label={t('Page scope')}
+						>
+							{#snippet leading()}
+								<Button
+									variant="ghost"
+									size="icon"
+									class="size-11"
+									aria-label={t('Open navigation')}
+									onclick={() => (navOpen = true)}
+								>
+									<Icon name="lucide:panel-bottom" class="size-4" />
+								</Button>
+							{/snippet}
+							{#snippet trailing()}
+								{@render tourLauncher(true)}
+								{#if fuselage !== null && boot?.surfaces.inbox}<Bell
+										{api}
+										{fuselage}
+										{t}
+										expanded={false}
+										header
+										on_arrival={refreshNotice}
+										on_navigate={navigate}
+									/>{/if}
+								{#if boot?.surfaces.agent}
+									<Button
+										variant="ghost"
+										size="icon"
+										class="relative size-11"
+										aria-label={t('Norbius')}
+										aria-haspopup="dialog"
+										onclick={() => agent.open()}
+									>
+										<NorbiusStrip size={20} />
+										<Awaiting kind={awaiting} {t} />
+									</Button>
+								{/if}
+							{/snippet}
+						</AppHeader>
+					</div>
+				{/if}
+				{#if billingPaused}
+					<div role="alert" class="flex flex-wrap items-center justify-between gap-2 border-b bg-muted px-4 py-2 text-sm">
+						<span>{locale.startsWith('zh') ? '工作区因账单问题已暂停。' : 'Workspace access is paused for billing.'}</span>
+						<Button variant="outline" onclick={() => location.reload()}>{locale.startsWith('zh') ? '查看恢复步骤' : 'View recovery steps'}</Button>
+					</div>
+				{/if}
+				{#if !billingPaused && !embeddedCommandCenter && canTour(boot) && sync !== 'closed'}
+					<Tour
+						bind:this={tour}
+						{api}
+						{locale}
+						{t}
+						path={url.pathname + url.search + url.hash}
+						present={presentTour}
+						admin={boot.admin}
+						on_build={boot.admin && boot.surfaces.studio && boot.surfaces.agent
+							? (goal) =>
+									agent.open({
+										prompt: locale.startsWith('zh')
+											? `在工作区中构建：${goal}`
+											: `Build this into the workspace: ${goal}`
+									})
+							: null}
+						on_feedback={boot.actor?.kind === 'member' && boot.preview === null && boot.workspace.feedback
+							? (draft) => {
+									feedbackDraft = draft;
+									feedbackOpen = true;
+								}
+							: null}
+					/>
+				{/if}
+				<Stack gap="none" size="fill" class="pb-[env(safe-area-inset-bottom)] md:pb-0">
+					{#if sync === 'closed'}
+						<Inline role="alert" justify="between" class="bg-warning/15 px-4 py-2 text-xs">
+							<span
+								>{t('This workspace was updated. Reload to continue with the new version.')}</span
+							>
+							<Button variant="outline" onclick={() => location.reload()}>{t('Reload')}</Button>
+						</Inline>
+					{/if}
+					{#if boot.preview !== null}
+						<Inline role="status" justify="between" class="bg-warning/15 px-4 py-2 text-xs">
+							<span
+								>{'team' in boot.preview
+									? t(
+											'Previewing as the {team} team. Its grants apply; you are recorded as the previewer.'
+										).replace('{team}', boot.preview.name)
+									: boot.preview.impersonate
+										? t('Acting as {member}. Your admin identity is recorded.').replace(
+												'{member}',
+												boot.name ?? ''
+											)
+										: t(
+												'Previewing as another member. Their grants apply; you are recorded as the previewer.'
+											)}</span
+							>
+							<Button variant="outline" onclick={() => fork(endPreview())}
+								>{t(
+									'user' in boot.preview && boot.preview.impersonate
+										? 'Return to my account'
+										: 'End preview'
+								)}</Button
+							>
+						</Inline>
+					{/if}
+					{@render content()}
+				</Stack>
+			</main>
+			{#if narrow.current && !embeddedCommandCenter}
+				<Drawer bind:open={navOpen} path={url.pathname + url.search} title={boot.workspace.name}
+					>{@render navigation(true)}</Drawer
+				>
+			{/if}
+		</div>
+		{#if fuselage !== null && !previewEnv && (finding || finderOpened)}
+			{#await import('./finder/Finder.svelte') then { default: Finder }}
+				<Finder
+					bind:open={finding}
+					entries={boot.search}
+					initial_scope={url.searchParams.get('find')}
+					on_close={() => {
+						if (url.searchParams.has('find')) {
+							const next = new URL(url);
+							next.searchParams.delete('find');
+							navigate(next.href);
+						}
+					}}
+					nav={boot.nav}
+					catalog={boot.catalog}
+					read={(request) => viewContext().query(request)}
+					{t}
+					on_navigate={navigate}
+					on_open_record={(c, id) => open_record(c, id)}
+					on_ask={boot.surfaces.agent ? (prompt) => agent.open({ prompt }) : null}
+				/>
+			{/await}
+		{/if}
+		{#if boot.surfaces.inbox && fuselage !== null}
+			<Waiting {fuselage} on_count={(n) => (waiting = n)} />
+		{/if}
+		{#if boot.surfaces.agent && fuselage !== null}
+			<Attention {fuselage} active={agentRequest?.conversation ?? null} on_ended={ended} />
+			<!-- non-modal, as every side sheet: the page stays usable; only Esc or × closes it -->
+			<Sheet
+				open={agentRequest !== null}
+				class="[--sheet-w:68rem]"
+				title={t('Norbius')}
+				memory="norbius"
+				on_open_change={(open) => {
+					if (!open) agent.close();
+				}}
+			>
+				{#if agentRequest !== null && config.agent !== undefined}
+					{@const Agent = config.agent}
+					<Agent {fuselage} request={agentRequest} on_close={() => agent.close()} />
+				{:else if agentRequest !== null}
+					{#await import('./agent/Agent.svelte')}
+						{@render openingFeature()}
+					{:then { default: AgentPanel }}
+						<AgentPanel
+							ctx={pageContext()}
+							{api}
+							{fuselage}
+							read={(request) => viewContext().query(request)}
+							{t}
+							catalog={fuselage.catalog}
+							zone={fuselage.tz}
+							nav={boot.nav}
+							entries={boot.search}
+							request={agentRequest}
+							unconfigured={boot.ai_unconfigured === true}
+							admin={boot.admin}
+							envoys={boot.envoys}
+							on_conversation={agentConversation}
+							storage_key={agentMemory}
+						/>
+					{:catch}
+						{@render failedFeature()}
+					{/await}
+				{/if}
+			</Sheet>
+		{/if}
+		<Sheet open={soundsOpen} title={t('Sounds')} on_open_change={(open) => (soundsOpen = open)}>
+			{#if soundsOpen}
+				{#await import('./settings/Sounds.svelte') then { default: SoundSettings }}
+					<SoundSettings
+						enabled={chimes}
+						status={soundStatus}
+						on_change={chooseChimes}
+						on_test={() => {
+							void sounds.test();
+						}}
+						{t}
+					/>
+				{/await}
+			{/if}
+		</Sheet>
+		{#if feedbackOpen}
+			{#await import('./Feedback.svelte') then { default: Feedback }}
+				<Feedback
+					{api}
+					{t}
+					route={route_pattern(current)}
+					draft={feedbackDraft}
+					on_close={() => (feedbackOpen = false)}
+				/>
+			{/await}
+		{/if}
+	{/if}
+</div>

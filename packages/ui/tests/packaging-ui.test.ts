@@ -35,7 +35,7 @@ async function show(
 	props: PackagingPart &
 		Partial<Pick<PackagingHarnessProps, 'catalog' | 'customFields' | 'representations'>>
 ) {
-	const { bolt } = await viewFixture({
+	const { fuselage } = await viewFixture({
 		catalog: props.catalog ?? catalog,
 		read: () => ({ rows: [JOB], next: null }),
 		get: (_c, id) => (id === 'j1' ? JOB : null),
@@ -44,7 +44,7 @@ async function show(
 	});
 	const target = document.createElement('div');
 	document.body.append(target);
-	const app = mount(Harness, { target, props: { bolt, catalog, ...props } });
+	const app = mount(Harness, { target, props: { fuselage, catalog, ...props } });
 	flushSync();
 	for (let i = 0; i < 5; i++) {
 		await tick();
@@ -172,7 +172,7 @@ it.live('a custom field renderer receives the record row beside its value', () =
 	browser(async () => {
 		const v = await show({
 			part: 'show',
-			customFields: { sign: { shape: { kind: 'text' }, renderer: Renderer } },
+			customFields: { sign: { shape: { kind: 'text' }, renderer: async () => ({ default: Renderer }) } },
 			props: { kind: { kind: 'custom', of: 'sign' }, value: 'ok', name: 'sign', row: JOB }
 		});
 		assert.deepEqual(

@@ -79,7 +79,7 @@ async function show() {
 	const app = mount(Harness, {
 		target,
 		props: {
-			bolt: fixture.bolt,
+			fuselage: fixture.fuselage,
 			catalog,
 			part: 'board',
 			view: Board,

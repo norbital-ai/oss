@@ -17,7 +17,7 @@ import {
 	readPublicPackageEntries
 } from './lib/package-release.ts';
 import { PublicationFailed } from './lib/error.ts';
-import { capture } from './lib/process.ts';
+import { capture, packInto } from './lib/process.ts';
 import { scratchRoot } from './lib/scratch.ts';
 import { ScriptLive } from './runtime.ts';
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -213,20 +213,8 @@ const packWorkspacePackage = Effect.fn('Publication.packWorkspace')(function* (
 	const normalized = path.join(temporary, 'normalized');
 	for (const folder of [initial, unpacked, normalized])
 		yield* fs.makeDirectory(folder, { recursive: true });
-	const initialOutput = yield* capture(
-		'pnpm',
-		['pack', '--json', '--pack-destination', initial],
-		path.join(repositoryRoot, 'packages', directory)
-	);
-	const initialFilename = yield* Effect.try({
-		try: () => packedArchiveFilename(initialOutput, `pnpm pack for packages/${directory}`),
-		catch: PublicationFailed.from
-	});
-	yield* capture(
-		'tar',
-		['-xzf', resolveReportedArchive(initialFilename, initial), '-C', unpacked],
-		temporary
-	);
+	const initialArchive = yield* packInto(path.join(repositoryRoot, 'packages', directory), initial);
+	yield* capture('tar', ['-xzf', initialArchive, '-C', unpacked], temporary);
 	const packageRoot = path.join(unpacked, 'package');
 	yield* normalizePackedManifest(packageRoot);
 	const normalizedOutput = yield* capture(

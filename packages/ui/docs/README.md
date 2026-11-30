@@ -1,6 +1,6 @@
 # UI package
 
-`@norbital-ai/ui` is the shared visual system for Norbital interfaces and Bolt tenant apps.
+`@norbital-ai/ui` is the shared visual system for Norbital interfaces and Fuselage tenant apps.
 
 ## Goal
 
@@ -45,8 +45,8 @@ as an Effect with `yield*`.
 
 ```svelte
 <script lang="ts">
-	import type { Id } from '@norbital-ai/bolt';
-	import type { PageContext } from '@norbital-ai/bolt/page';
+	import type { Id } from '@norbital-ai/fuselage';
+	import type { PageContext } from '@norbital-ai/fuselage/page';
 	let { ctx, selected }: { ctx: PageContext; selected: Id<'orders'> | null } = $props();
 	const order = $derived(selected === null ? null : ctx.query({ orders: { where: { id: { eq: selected } }, limit: 1 } }));
 </script>

@@ -301,7 +301,7 @@ export type CronFired = { readonly ran: boolean; readonly until?: string };
 export type ActiveWorkspace = {
 	/**
 	 * The release's routes for this generation, the request as the workspace sees it (no host prefix): the shell host
-	 * (`/__bolt/session/*`, `/__bolt/shell*`, the PWA manifest), files, the data protocol and `/hooks/<path>` automation
+	 * (`/__fuselage/session/*`, `/__fuselage/shell*`, the PWA manifest), files, the data protocol and `/hooks/<path>` automation
 	 * webhooks; `null` when none is the release's. Event streams end when the generation closes.
 	 */
 	handle(request: Request, options: { readonly address: string }): Promise<Response | null>;
@@ -401,7 +401,7 @@ export type WorkspaceBranch = {
 			options: Signal & { readonly at: string; readonly files?: FilesPort }
 		): Promise<PackLoad>;
 		/**
-		 * Rows `bolt seed` sent, held only in memory, decoded here and loaded in steps like a pack; each of
+		 * Rows `fuselage seed` sent, held only in memory, decoded here and loaded in steps like a pack; each of
 		 * `assets` is read through `asset` into `files`.
 		 */
 		restore(
@@ -472,7 +472,7 @@ export type WorkspaceLinks = {
 	/** `/hooks/integration/<instance>…` and `/hooks/oauth/callback`, the request as the workspace sees it; `null` otherwise. */
 	hook(request: Request): Promise<Response | null>;
 	/**
-	 * `/__bolt/integrations/*` for a caller the current generation signs in (`LinkHost.enter`); `null` for another
+	 * `/__fuselage/integrations/*` for a caller the current generation signs in (`LinkHost.enter`); `null` for another
 	 * path.
 	 */
 	admin(request: Request): Promise<Response | null>;
@@ -536,7 +536,7 @@ export type HostApi = HostApiCore & {
 		carry(input: MigrationCarry, options: Signal): Promise<readonly CarriedMigration[]>;
 	};
 	/**
-	 * Applies the artifact's verified migration files (checksummed, one transaction each under the `bolt:schema`
+	 * Applies the artifact's verified migration files (checksummed, one transaction each under the `fuselage:schema`
 	 * advisory lock, ledger and receipt committed with the file) and activates the release. Refuses a bundle whose
 	 * recorded needs name a facility left `off`, live schema drift from the verified lock (even when every applied
 	 * checksum matches), and a database with no migration ledger: an existing schema is never adopted.

@@ -1,6 +1,6 @@
 <script lang="ts" module>
 	import type { UiContext } from '../src/client/contract.js';
-	import type { Outcome, ViewBolt } from '../src/client/contract.js';
+	import type { Outcome, ViewFuselage } from '../src/client/contract.js';
 	import type { KindsHost } from '../src/kinds/context.js';
 
 	export type FooterFixtureOptions = {
@@ -14,7 +14,7 @@
 		on_form_action(): void;
 	};
 	export type RecordFooterHarnessProps = {
-		bolt: ViewBolt;
+		fuselage: ViewFuselage;
 		catalog: NonNullable<KindsHost['catalog']>;
 		layout?: 'sheet' | 'page';
 		representation?: FooterFixtureOptions['representation'];
@@ -40,7 +40,7 @@
 	import Sheet from '../src/primitives/sheet/sheet.svelte';
 
 	let {
-		bolt,
+		fuselage,
 		catalog,
 		layout = 'sheet',
 		representation = 'decorated',
@@ -56,11 +56,11 @@
 		on_done
 	}: RecordFooterHarnessProps = $props();
 	onDestroy(mount_edge(ManagedRuntime.make(Layer.empty)));
-	const ctx: UiContext = { ui: { get bolt() { return bolt; }, kinds: {
+	const ctx: UiContext = { ui: { get fuselage() { return fuselage; }, kinds: {
 		get catalog() {
 			return catalog;
 		},
-		query: (request) => bolt.query(request)
+		query: (request) => fuselage.query(request)
 	} } };
 	setContext<FooterFixtureOptions>('test.record.footer', {
 		get representation() {

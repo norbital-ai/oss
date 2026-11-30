@@ -32,11 +32,11 @@ describe('lossless schema planning', () => {
 					});
 					yield* script(pg, migration.file.sql);
 					const result = yield* Effect.promise(() =>
-						pg.query<{ bolt_record_label: string }>(
-							`select bolt_record_label from people where bolt_search @@ plainto_tsquery('simple', '${expected}')`
+						pg.query<{ fus_record_label: string }>(
+							`select fus_record_label from people where fus_search @@ plainto_tsquery('simple', '${expected}')`
 						)
 					);
-					expect(result.rows).toEqual([{ bolt_record_label: expected }]);
+					expect(result.rows).toEqual([{ fus_record_label: expected }]);
 					current = yield* read_snapshot(migration.snapshot);
 				}
 				const removal = yield* generate(current, source(), { number, name: 'remove_identifier' });
@@ -47,7 +47,7 @@ describe('lossless schema planning', () => {
 				expect(remaining.rows).toEqual([{ name: 'Ada' }]);
 				const hidden = yield* Effect.promise(() =>
 					pg.query<{ column_name: string }>(
-						"select column_name from information_schema.columns where table_name='people' and column_name in ('bolt_record_label', 'bolt_search')"
+						"select column_name from information_schema.columns where table_name='people' and column_name in ('fus_record_label', 'fus_search')"
 					)
 				);
 				expect(hidden.rows).toEqual([]);
@@ -85,7 +85,7 @@ describe('lossless schema planning', () => {
 				);
 				const result = yield* Effect.promise(() =>
 					pg.query<{ title: string; record_label: string }>(
-						"select title, record_label from requests where bolt_search @@ plainto_tsquery('simple', 'travel')"
+						"select title, record_label from requests where fus_search @@ plainto_tsquery('simple', 'travel')"
 					)
 				);
 				expect(result.rows).toEqual([{ title: 'Original', record_label: 'Overnight travel' }]);

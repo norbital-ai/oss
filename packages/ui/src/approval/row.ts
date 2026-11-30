@@ -1,5 +1,5 @@
 // A read row's `$approval` (the host attaches it to every record an open approval request holds) and its one-line text.
-import type { ApprovalView, RowApproval, ViewBolt } from '../client/contract.js';
+import type { ApprovalView, RowApproval, ViewFuselage } from '../client/contract.js';
 import { msg, catalogText } from '../text/messages.js';
 import { Option, Schema } from 'effect';
 
@@ -29,37 +29,37 @@ const waiting = (a: RowApproval): string =>
 	a.state === 'Pending' ? (a.steps[a.step]?.name ?? '') : a.requested_by;
 
 /** "Requested by Ada · Pending step 1/2 · waiting on Controller review" (or "Changes requested · waiting on Ada"). */
-export function approvalText(bolt: Pick<ViewBolt, 't'>, a: RowApproval): string {
+export function approvalText(fuselage: Pick<ViewFuselage, 't'>, a: RowApproval): string {
 	const status =
 		a.state === 'Pending'
-			? msg(bolt, 'approval.pendingStep', {
+			? msg(fuselage, 'approval.pendingStep', {
 					k: a.step + 1,
 					n: a.steps.length
 				})
-			: msg(bolt, 'approval.status.ChangesRequested');
+			: msg(fuselage, 'approval.status.ChangesRequested');
 	return [
-		...(a.pending_delete === true ? [msg(bolt, 'table.pendingDelete')] : []),
-		msg(bolt, 'approval.requested_by', { who: a.requested_by }),
+		...(a.pending_delete === true ? [msg(fuselage, 'table.pendingDelete')] : []),
+		msg(fuselage, 'approval.requested_by', { who: a.requested_by }),
 		status,
-		msg(bolt, 'approval.waitingOn', { who: waiting(a) })
+		msg(fuselage, 'approval.waitingOn', { who: waiting(a) })
 	].join(' · ');
 }
 
 /** The lock's reason as the record shows it: who may change the record now. */
-export const lockText = (bolt: Pick<ViewBolt, 't'>, a: RowApproval | null): string =>
+export const lockText = (fuselage: Pick<ViewFuselage, 't'>, a: RowApproval | null): string =>
 	a === null
-		? msg(bolt, 'approval.locked')
+		? msg(fuselage, 'approval.locked')
 		: a.state === 'Pending'
-			? msg(bolt, 'approval.lockedStep', {
+			? msg(fuselage, 'approval.lockedStep', {
 					step: waiting(a)
 				})
-			: msg(bolt, 'approval.lockedBy', { who: waiting(a) });
+			: msg(fuselage, 'approval.lockedBy', { who: waiting(a) });
 
 /** A record the viewer may edit while its request asks for changes: saving it resubmits the request. */
 export const resubmits = (row: unknown): boolean => approvalOf(row)?.state === 'ChangesRequested';
 
 /** One status label for a request (the scope selector, the panel's head). */
-export function approvalStatus(bolt: Pick<ViewBolt, 't'>, status: string): string {
+export function approvalStatus(fuselage: Pick<ViewFuselage, 't'>, status: string): string {
 	const words: Readonly<Record<string, string>> = {
 		Pending: 'Pending',
 		ChangesRequested: 'Changes requested',
@@ -68,12 +68,12 @@ export function approvalStatus(bolt: Pick<ViewBolt, 't'>, status: string): strin
 		Superseded: 'Superseded',
 		Withdrawn: 'Withdrawn'
 	};
-	return catalogText(bolt, `approval.status.${status}`, words[status] ?? status);
+	return catalogText(fuselage, `approval.status.${status}`, words[status] ?? status);
 }
 
 /** Where a request stands in a record's history: "Waiting for approval" while pending, else its status in words. */
-export const historyStatus = (bolt: Pick<ViewBolt, 't'>, status: string): string =>
-	status === 'Pending' ? msg(bolt, 'approval.waiting') : approvalStatus(bolt, status);
+export const historyStatus = (fuselage: Pick<ViewFuselage, 't'>, status: string): string =>
+	status === 'Pending' ? msg(fuselage, 'approval.waiting') : approvalStatus(fuselage, status);
 
 const MOVE_TEXT: Readonly<Record<ApprovalView['log'][number]['move'], string>> = {
 	request: 'Requested',
@@ -85,5 +85,5 @@ const MOVE_TEXT: Readonly<Record<ApprovalView['log'][number]['move'], string>> =
 	withdraw: 'Withdrew'
 };
 /** One log entry's move in words ("Requested changes"). */
-export const moveText = (bolt: Pick<ViewBolt, 't'>, move: ApprovalView['log'][number]['move']): string =>
-	catalogText(bolt, `approval.move.${move}`, MOVE_TEXT[move]);
+export const moveText = (fuselage: Pick<ViewFuselage, 't'>, move: ApprovalView['log'][number]['move']): string =>
+	catalogText(fuselage, `approval.move.${move}`, MOVE_TEXT[move]);

@@ -1,5 +1,5 @@
 // The seam between a page and the host's Studio. Studio is no part of a workspace's build: a Studio host serves it as
-// one self-contained ES module (Bolt's `ShellBoot.studio_bundle`) with its own Svelte, ui and Effect, sharing no module
+// one self-contained ES module (Fuselage's `ShellBoot.studio_bundle`) with its own Svelte, ui and Effect, sharing no module
 // with the page, so all that crosses is plain values.
 import { Predicate } from 'effect';
 import type { StudioTab } from '@norbital-ai/host-api';

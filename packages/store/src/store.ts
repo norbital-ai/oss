@@ -1,6 +1,6 @@
 // `Store<S>`: the typed face of the store over one schema value. Every call is pure: it answers a `Statement` — the
 // SQL, its stable shape key, and the decoder of the rows it answers — and the caller executes it with its own
-// connection (Bolt's engine, a host's control store). A statement's rows decode once, by Effect Schema codecs built
+// connection (Fuselage's engine, a host's control store). A statement's rows decode once, by Effect Schema codecs built
 // from the declaration (the kind codecs: decimal text, dates, instants, periods, points, inline values), and the
 // decoded value is checked against that codec's own type side before it is handed back as `Row<S, T, Q>`.
 import { item_kind } from './lang/kind.ts';

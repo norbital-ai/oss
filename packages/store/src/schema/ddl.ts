@@ -121,7 +121,7 @@ const MINOR: Record<number, readonly string[]> = {
 const minorUnits = (code: string): number =>
 	Number(Object.entries(MINOR).find(([, cs]) => cs.includes(code))?.[0] ?? 2);
 /** The money minor-unit CHECK's helper; a schema with a field-named currency creates it. */
-export const MINOR_FN = `create or replace function bolt_minor_units(c text) returns int language sql immutable parallel safe as $$ select case ${Object.entries(
+export const MINOR_FN = `create or replace function fus_minor_units(c text) returns int language sql immutable parallel safe as $$ select case ${Object.entries(
 	MINOR
 )
 	.map(([n, cs]) => `when c in (${cs.map(lit).join(', ')}) then ${n}`)
@@ -345,9 +345,9 @@ const staticSql = Effect.fnUntraced(function* (
 	plain: boolean = false
 ) {
 	const pred = yield* where(t.catalog, t.model, sortedKeys(w));
-	const sample = col('__bolt_column__');
+	const sample = col('__fuselage_column__');
 	const row =
-		sample === q('__bolt_column__') ? '' : sample.slice(0, sample.indexOf(q('__bolt_column__')));
+		sample === q('__fuselage_column__') ? '' : sample.slice(0, sample.indexOf(q('__fuselage_column__')));
 	const fields = new Map(
 		[...(t.catalog.models.get(t.model)?.fields ?? [])].map(([name, field]) => [
 			name,
@@ -557,12 +557,12 @@ function text(a: Typed): string {
 }
 
 // ── the objects ──
-const SEARCH = 'bolt_search';
-const EMBEDDING = 'bolt_embedding';
+const SEARCH = 'fus_search';
+const EMBEDDING = 'fus_embedding';
 
 /**
  * Every object a schema holds, in a stable order with stable ids (each id names its definition), followed by `extra`:
- * objects a host keeps beside its tables (Bolt's engine tables), re-asserted with every plan.
+ * objects a host keeps beside its tables (Fuselage's engine tables), re-asserted with every plan.
  */
 export const objectsWithSearch = (
 	searchDefinitions: () => readonly { id: string; sql: string }[]
@@ -986,7 +986,7 @@ export const objectsWithSearch = (
 						const col = t.cols.get(f);
 						if (col === undefined)
 							return yield* fail(`${t.model}: search names unknown field '${f}'`);
-						return col.type.endsWith('[]') ? `bolt_search_join(${q(f)}::text[])` : `${q(f)}::text`;
+						return col.type.endsWith('[]') ? `fus_search_join(${q(f)}::text[])` : `${q(f)}::text`;
 					})
 				);
 				const deps = (yield* Effect.forEach(own, (f) => {
@@ -1004,7 +1004,7 @@ export const objectsWithSearch = (
 					deps: [SEARCH, ...deps],
 					derived: true,
 					create: [
-						`alter table ${T} add column ${SEARCH} tsvector generated always as (${doc.length === 0 ? "''::tsvector" : `bolt_search_document(${doc.map((d) => `coalesce(${d}, '')`).join(" || ' ' || ")})`}) stored`
+						`alter table ${T} add column ${SEARCH} tsvector generated always as (${doc.length === 0 ? "''::tsvector" : `fus_search_document(${doc.map((d) => `coalesce(${d}, '')`).join(" || ' ' || ")})`}) stored`
 					],
 					drop: `alter table ${T} drop column if exists ${SEARCH} cascade`
 				});
@@ -1282,9 +1282,9 @@ export const objectsWithSearch = (
 					drop: `drop index if exists ${q(back)}`
 				});
 			}
-		if (out.some((o) => o.create.some((c) => c.includes('bolt_minor_units('))))
+		if (out.some((o) => o.create.some((c) => c.includes('fus_minor_units('))))
 			push({
-				id: 'function:bolt_minor_units',
+				id: 'function:fus_minor_units',
 				rank: 'function',
 				table: '',
 				deps: [],
@@ -1492,7 +1492,7 @@ const kindCheck = (
 			const cur = k.currency ?? wsCurrency;
 			if (cur === null) break;
 			if (/^[A-Z]{3}$/.test(cur)) parts.push(`round(${C}, ${minorUnits(cur)}) = ${C}`);
-			else if (t.cols.has(cur)) parts.push(`round(${C}, bolt_minor_units(${q(cur)})) = ${C}`);
+			else if (t.cols.has(cur)) parts.push(`round(${C}, fus_minor_units(${q(cur)})) = ${C}`);
 			else return fail(`${t.model}: money currency '${cur}' is neither a code nor a field`);
 			break;
 		}
@@ -1582,7 +1582,7 @@ const rollupBackfill = Effect.fnUntraced(function* (
 
 /**
  * A pure SQL wrapper keeps CEL subqueries legal inside a generated column; its versioned name rebuilds stored values on
- * edits, and `create or replace` lets a Bolt release's runtime-functions migration re-plan an unchanged label.
+ * edits, and `create or replace` lets a Fuselage release's runtime-functions migration re-plan an unchanged label.
  */
 const record_labelObjects = Effect.fnUntraced(function* (t: Table, tz: string) {
 	if (t.spec.record_label === undefined) return undefined;
@@ -1633,7 +1633,7 @@ const record_labelObjects = Effect.fnUntraced(function* (t: Table, tz: string) {
 	const read = (path: string) => `(label_row.j #> ARRAY[${path.split('.').map(lit).join(', ')}])`;
 	const text = (fenced: boolean) => label_text_sql(program.sql(read, fenced), `(${input}) label_row`, fenced);
 	// The name versions what the label means (its unfenced text, as before fencing); the fenced body only plans it.
-	const name = `bolt_record_label_${t.model.slice(0, 22)}_${hash8(canonical([text(false), types]))}`;
+	const name = `fus_record_label_${t.model.slice(0, 22)}_${hash8(canonical([text(false), types]))}`;
 	const body = text(true);
 	let delimiter = '$record_label$';
 	while (body.includes(delimiter)) delimiter = `${delimiter.slice(0, -1)}_$`;

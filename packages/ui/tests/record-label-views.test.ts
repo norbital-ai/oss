@@ -29,7 +29,7 @@ for (const identifier of ['label', 'uuid'] as const)
 				const id = '0190f1e2-3c4d-7e8f-9a0b-1c2d3e4f5a6b';
 				const { record_label: _expression, label_paths: _paths, ...unlabelled } = catalog.jobs;
 				const metadata = identifier === 'label' ? catalog : { jobs: { ...unlabelled, label: [] } };
-				const { bolt } = await viewFixture({
+				const { fuselage } = await viewFixture({
 					catalog: metadata,
 					read: (_model, options) => {
 						reads.push(options);
@@ -58,7 +58,7 @@ for (const identifier of ['label', 'uuid'] as const)
 				const app = mount(Harness, {
 					target,
 					props: {
-						bolt,
+						fuselage,
 						catalog: metadata,
 						...(part === 'table'
 							? { part, view: Table, props: { of: 'jobs', columns: ['title'], toolbar } }

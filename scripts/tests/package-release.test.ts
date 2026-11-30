@@ -21,14 +21,15 @@ import {
 	resolvePublishedPackages,
 	resolveWorkspacePackages
 } from '../resolve-published-packages.ts';
+import { PRODUCT_PACKAGES } from '../../packages/host-api/src/first-party.ts';
 import { ScriptLive } from '../runtime.ts';
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const entries = [
 	{
-		name: '@norbital-ai/bolt',
+		name: '@norbital-ai/fuselage',
 		version: '0.0.1',
-		tarball: 'https://registry.example.test/bolt-a.tgz',
-		integrity: sha512Integrity(Buffer.from('bolt archive'))
+		tarball: 'https://registry.example.test/fuselage-a.tgz',
+		integrity: sha512Integrity(Buffer.from('fuselage archive'))
 	},
 	{
 		name: '@norbital-ai/ui',
@@ -57,7 +58,7 @@ describe('published package identity', () => {
 			}))
 		);
 		const changed = platformPackageKey([
-			{ ...entries[0], integrity: sha512Integrity(Buffer.from('replaced bolt archive')) },
+			{ ...entries[0], integrity: sha512Integrity(Buffer.from('replaced fuselage archive')) },
 			entries[1]
 		]);
 		assert.equal(original, moved);
@@ -68,11 +69,11 @@ describe('published package identity', () => {
 	});
 	it('reads a pack report after package lifecycle output', () => {
 		const output = [
-			'$ pnpm build',
+			'$ bun run build',
 			'src -> build',
-			JSON.stringify([{ filename: '/tmp/norbital-ai-bolt-0.0.1.tgz' }], null, 2)
+			JSON.stringify([{ filename: '/tmp/norbital-ai-fuselage-0.0.1.tgz' }], null, 2)
 		].join('\n');
-		assert.equal(packedArchiveFilename(output), '/tmp/norbital-ai-bolt-0.0.1.tgz');
+		assert.equal(packedArchiveFilename(output), '/tmp/norbital-ai-fuselage-0.0.1.tgz');
 	});
 	it('a selected packument version refuses missing dist.integrity', () => {
 		const missing = { dist: { tarball: 'https://registry.invalid/package.tgz' } };
@@ -123,10 +124,7 @@ layer(ScriptLive, { excludeTestServices: true })('release files and archives', (
 			for (const directory of publicPackageDirectories)
 				yield* manifest(directory, { name: `@norbital-ai/${directory}` });
 			yield* manifest('internal', { name: '@norbital-ai/internal', private: true });
-			assert.equal(
-				(yield* readPublicPackageEntries(root)).length,
-				publicPackageDirectories.length
-			);
+			assert.equal((yield* readPublicPackageEntries(root)).length, publicPackageDirectories.length);
 			yield* manifest('extra', { name: '@norbital-ai/extra' });
 			assert.match(
 				(yield* Effect.flip(readPublicPackageEntries(root))).message,
@@ -137,6 +135,46 @@ layer(ScriptLive, { excludeTestServices: true })('release files and archives', (
 			assert.match(
 				(yield* Effect.flip(readPublicPackageEntries(root))).message,
 				/Unexpected public package name in packages\/ui/
+			);
+		})
+	);
+	it.effect('keeps product packages on the release version and shared packages on their own', () =>
+		Effect.gen(function* () {
+			const fs = yield* FileSystem.FileSystem;
+			const root = yield* fs.makeTempDirectoryScoped({ prefix: 'norbital-version-lines-test-' });
+			const manifest = (directory: string, version: string, dependencies: object = {}) =>
+				Effect.gen(function* () {
+					yield* fs.makeDirectory(path.join(root, 'packages', directory), { recursive: true });
+					yield* fs.writeFileString(
+						path.join(root, 'packages', directory, 'package.json'),
+						JSON.stringify({ name: `@norbital-ai/${directory}`, version, dependencies })
+					);
+				});
+			const product = new Set<string>(PRODUCT_PACKAGES);
+			yield* fs.writeFileString(path.join(root, 'package.json'), '{"version":"0.0.1"}');
+			for (const directory of publicPackageDirectories)
+				yield* manifest(
+					directory,
+					product.has(`@norbital-ai/${directory}`) ? '0.0.1' : '0.0.22',
+					product.has(`@norbital-ai/${directory}`) ? { '@norbital-ai/ui': '0.0.22' } : {}
+				);
+			assert.deepEqual(
+				(yield* readPublicPackageEntries(root)).map(({ version }) => version).sort(),
+				publicPackageDirectories
+					.map((directory) => (product.has(`@norbital-ai/${directory}`) ? '0.0.1' : '0.0.22'))
+					.sort()
+			);
+			const [first] = PRODUCT_PACKAGES;
+			const directory = first.slice('@norbital-ai/'.length);
+			yield* manifest(directory, '0.0.1', { '@norbital-ai/ui': '0.0.21' });
+			assert.match(
+				(yield* Effect.flip(readPublicPackageEntries(root))).message,
+				/dependencies\.@norbital-ai\/ui is 0\.0\.21; @norbital-ai\/ui is 0\.0\.22/
+			);
+			yield* manifest(directory, '0.0.22');
+			assert.match(
+				(yield* Effect.flip(readPublicPackageEntries(root))).message,
+				/does not match the workspace release 0\.0\.1/
 			);
 		})
 	);

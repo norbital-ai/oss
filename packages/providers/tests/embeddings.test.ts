@@ -4,7 +4,7 @@ import { required } from './kit.ts';
 // metered; a model that does not take images refused unless its listing did not answer and the host tolerates that.
 import { describe, expect, it } from '@effect/vitest';
 import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
-import { Crypto, Effect, Fiber, Layer, PlatformError, Stream, Schema } from 'effect';
+import { Effect, Fiber, Layer, Stream, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { ProviderUnavailable } from '../src/errors.ts';
@@ -194,21 +194,8 @@ describe('open_ai_embeddings', () => {
 		})
 	);
 
-	it.effect('keeps vectors when a fallback billing id fails and retains provider ids', () =>
+	it.effect('meters under the provider id, else a fresh one', () =>
 		Effect.gen(function* () {
-			const crypto = yield* Crypto.Crypto.pipe(Effect.provide(NodeCrypto.layer));
-			const unavailable: Crypto.Crypto = {
-				...crypto,
-				randomUUIDv4: () =>
-					Effect.fail(
-						PlatformError.systemError({
-							_tag: 'Unknown',
-							module: 'Crypto',
-							method: 'randomUUIDv4',
-							description: 'secure random source unavailable'
-						})
-					)
-			};
 			let id: string | undefined;
 			const http = fake(() =>
 				json({
@@ -227,15 +214,12 @@ describe('open_ai_embeddings', () => {
 					})
 			});
 			const call = () =>
-				embed(['a'], 'default').pipe(
-					Effect.provideService(Crypto.Crypto, unavailable),
-					http.provide
-				);
+				embed(['a'], 'default').pipe(Effect.provide(NodeCrypto.layerSecureRandom), http.provide);
 			expect(yield* call()).toEqual([[1]]);
-			expect(metered).toEqual([]);
+			expect(metered[0]).toMatch(/^embed:[0-9a-f-]{36}$/);
 			id = 'provider-id';
 			expect(yield* call()).toEqual([[1]]);
-			expect(metered).toEqual(['provider-id']);
+			expect(metered[1]).toBe('provider-id');
 		})
 	);
 });

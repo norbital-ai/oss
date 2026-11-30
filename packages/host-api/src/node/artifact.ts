@@ -24,7 +24,7 @@ const real = (at: string) =>
 
 /**
  * The `ArtifactPort` over a release directory on disk, plus its seed packs at `../seed/<pack>/…` and the API reference
- * at `../docs/<file>` (`docs`: a Bolt build's `build/docs/`). Symlinks resolve here, and a path that resolves
+ * at `../docs/<file>` (`docs`: a Fuselage build's `build/docs/`). Symlinks resolve here, and a path that resolves
  * outside its root fails `invalid`.
  */
 export function artifact_port(release: string, docs: string): ArtifactPort {

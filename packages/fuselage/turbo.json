@@ -1,0 +1,14 @@
+{
+	"$schema": "https://turbo.build/schema.json",
+	"extends": ["//"],
+	"tasks": {
+		// the docs corpus compiles `oss/skills/` and fuselage-cli's source, for its test kit, guest runner and `fuselage` verbs (scripts/docs.ts)
+		"build": {
+			"inputs": [
+				"$TURBO_EXTENDS$",
+				"$TURBO_ROOT$/skills/**",
+				"$TURBO_ROOT$/packages/fuselage-cli/src/**"
+			]
+		}
+	}
+}

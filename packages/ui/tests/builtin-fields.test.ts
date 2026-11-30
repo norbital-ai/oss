@@ -45,7 +45,7 @@ async function show(props: PackagingPart & { customFields?: KindsHost['custom_fi
 	});
 	const target = document.createElement('div');
 	document.body.append(target);
-	const app = mount(Harness, { target, props: { bolt: client.bolt, catalog, ...props } });
+	const app = mount(Harness, { target, props: { fuselage: client.fuselage, catalog, ...props } });
 	mounted.push(async () => {
 		await unmount(app);
 		target.remove();
@@ -110,8 +110,8 @@ test('a sender or recipient handle reads per transport: a WhatsApp number JID as
 
 test('a workspace custom field renders through its renderer, and a host entry of a built-in name wins', async () => {
 	const customFields: NonNullable<KindsHost['custom_fields']> = {
-		sign: { shape: { kind: 'text' }, renderer: Renderer },
-		phone: { shape: { kind: 'text', format: 'phone' }, renderer: Renderer }
+		sign: { shape: { kind: 'text' }, renderer: async () => ({ default: Renderer }) },
+		phone: { shape: { kind: 'text', format: 'phone' }, renderer: async () => ({ default: Renderer }) }
 	};
 	const own = await show({
 		part: 'show',

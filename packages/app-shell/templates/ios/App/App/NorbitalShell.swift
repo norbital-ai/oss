@@ -189,7 +189,7 @@ class NorbitalShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProto
         }
     }
 
-    // An open app raises notices from the Bolt shell's live lane; a push arriving in the foreground stays silent.
+    // An open app raises notices from the Fuselage shell's live lane; a push arriving in the foreground stays silent.
     func willPresent(notification: UNNotification) -> UNNotificationPresentationOptions { [] }
 
     func didReceive(response: UNNotificationResponse) {

@@ -122,7 +122,7 @@ export function telegram(o: { readonly api?: string } = {}): ProviderDef {
 			let token: string | null = Option.isSome(stored) ? stored.value.token : null;
 			let bot: Bot = {};
 			const secret = (value: string) =>
-				createHash('sha256').update(`bolt-telegram\u0000${value}`).digest('hex');
+				createHash('sha256').update(`fuselage-telegram\u0000${value}`).digest('hex');
 			const call = <A>(
 				schema: Schema.Decoder<A>,
 				value: string,

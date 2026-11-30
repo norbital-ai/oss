@@ -1,8 +1,8 @@
 /**
  * The native Device runtime. The shell injects this bundle at document start into workspace pages (iOS
  * WKUserScript, Android WebViewCompat.addDocumentStartJavaScript) after Capacitor's bridge script, and it installs
- * `window.bolt_device` + `window.bolt_device_ready` before the workspace bundle runs. It never polls:
- * the Bolt shell drives `notifications.show` from its own live lane.
+ * `window.fuselage_device` + `window.fuselage_device_ready` before the workspace bundle runs. It never polls:
+ * the Fuselage shell drives `notifications.show` from its own live lane.
  */
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
@@ -90,7 +90,7 @@ const install = Effect.gen(function* () {
 	const platform = Capacitor.getPlatform();
 	if (platform !== 'ios' && platform !== 'android') return;
 	const run = yield* FiberSet.makeRuntimePromise();
-	const previous = Object.getOwnPropertyDescriptor(window, 'bolt_device');
+	const previous = Object.getOwnPropertyDescriptor(window, 'fuselage_device');
 
 	if (shell.location !== undefined) {
 		yield* installLocation(shell.location.background);
@@ -118,7 +118,7 @@ const install = Effect.gen(function* () {
 		Effect.map((value) => accessOf(value.display))
 	);
 
-	Object.defineProperty(window, 'bolt_device', {
+	Object.defineProperty(window, 'fuselage_device', {
 		value: Object.freeze({
 			platform,
 			// a pinned app (`norbital.app.ts` `workspace`) offers no other workspace; an unpinned one keeps the switcher
@@ -246,8 +246,8 @@ const install = Effect.gen(function* () {
 		);
 	yield* Effect.addFinalizer(() =>
 		Effect.sync(() => {
-			if (previous === undefined) Reflect.deleteProperty(window, 'bolt_device');
-			else Object.defineProperty(window, 'bolt_device', previous);
+			if (previous === undefined) Reflect.deleteProperty(window, 'fuselage_device');
+			else Object.defineProperty(window, 'fuselage_device', previous);
 		})
 	);
 });
@@ -261,7 +261,7 @@ const readyPromise = new Promise<void>((resolve, reject) => {
 	ready.resolve = resolve;
 	ready.reject = reject;
 });
-Object.defineProperty(window, 'bolt_device_ready', {
+Object.defineProperty(window, 'fuselage_device_ready', {
 	value: readyPromise,
 	configurable: true
 });

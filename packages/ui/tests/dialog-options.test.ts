@@ -35,7 +35,6 @@ it('dialog options retain native focus, outside-interaction and Escape behavior 
 		options: {
 			trap_focus: false,
 			prevent_scroll: false,
-			restore_scroll_delay: null,
 			interact_outside_behavior: 'ignore',
 			on_open_auto_focus: (event) => {
 				opened.push(event);

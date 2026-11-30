@@ -1,7 +1,7 @@
 // One mail from the watched mailbox, read: a delivery report — an RFC 3464 DSN (`multipart/report;
 // report-type=delivery-status`), or a legacy non-delivery report (qmail, older Exchange) a mailer daemon sends as prose —
-// becomes a delivery report on the sent message it names; anything else is an inbound mail on bolt's wire. Replies and
-// auto-replies are ordinary mail here: bolt tells them apart (RFC 3834).
+// becomes a delivery report on the sent message it names; anything else is an inbound mail on fuselage's wire. Replies and
+// auto-replies are ordinary mail here: fuselage tells them apart (RFC 3834).
 import PostalMime from 'postal-mime';
 import { Clock, Effect } from 'effect';
 import type { DeliveryReport } from '@norbital-ai/host-api';

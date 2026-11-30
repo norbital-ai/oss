@@ -78,12 +78,12 @@ Every `+<page>.page.svelte` renders inside one.
 <svelte:head>
 	<title>{title}</title>
 	<meta name="description" content={description} />
-	<meta name="bolt:icon" content={icon} />
+	<meta name="fuselage:icon" content={icon} />
 	{#if artwork != null}
-		<meta name="bolt:thumbnail" content={artwork} />
+		<meta name="fuselage:thumbnail" content={artwork} />
 	{/if}
 	{#if banner != null}
-		<meta name="bolt:banner" content={banner} />
+		<meta name="fuselage:banner" content={banner} />
 	{/if}
 </svelte:head>
 

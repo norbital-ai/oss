@@ -2,7 +2,7 @@
 	import type { UiContext } from '../src/client/contract.js';
 	import type { ComponentProps } from 'svelte';
 	import type { KindsHost } from '../src/kinds/context.js';
-	import type { ViewBolt } from '../src/client/contract.js';
+	import type { ViewFuselage } from '../src/client/contract.js';
 	import type { Values } from '../src/model/types.js';
 	import NativeTable, { type TableSource } from '../src/table/Table.svelte';
 	const Table = NativeTable<TableSource>;
@@ -15,13 +15,13 @@
 		| { part: 'custom'; props: Omit<CustomViewProps<Values>, 'ctx' | 'children'> }
 		| { part: 'markdown'; props?: Record<string, never> };
 	export type DefaultsHarnessProps = DefaultsPart & {
-		bolt: ViewBolt;
+		fuselage: ViewFuselage;
 		catalog: NonNullable<KindsHost['catalog']>;
 	};
 </script>
 
 <script lang="ts">
-	// Mounts one kit part under a scripted `bolt` and catalog, for the kit's default display.
+	// Mounts one kit part under a scripted `fuselage` and catalog, for the kit's default display.
 	import { Layer, ManagedRuntime } from 'effect';
 	import { onDestroy } from 'svelte';
 	import { mount_edge } from '../src/effect/index.js';
@@ -35,11 +35,11 @@
 	let fixture: DefaultsHarnessProps = $props();
 	onDestroy(mount_edge(ManagedRuntime.make(Layer.empty)));
 	// svelte-ignore state_referenced_locally
-	const ctx: UiContext = { ui: { bolt: fixture.bolt, kinds: {
+	const ctx: UiContext = { ui: { fuselage: fixture.fuselage, kinds: {
 		get catalog() {
 			return fixture.catalog;
 		},
-		query: (request) => fixture.bolt.query(request),
+		query: (request) => fixture.fuselage.query(request),
 		locale: 'en',
 		zone: 'UTC',
 		currency: 'SGD'

@@ -4,7 +4,7 @@ Composition and scroll ownership. Spacing: [padding-and-spacing.md](padding-and-
 
 ## Page & scroll ownership
 
-- Pages use Bolt page roles (no SvelteKit routes). Records open in a `Sheet` preserving page state.
+- Pages use Fuselage page roles (no SvelteKit routes). Records open in a `Sheet` preserving page state.
 - `AppShell` body is one region: `variant="page"` (one model surface, shell pads), `variant="full"` with `Tabs` (panel pads), or `variant="full"` with `<Scroll name size="fill" inset>` (`Scroll` pads).
 - **Scroll owners:** `Table`, `Board`, `Form`, `RecordShell`, `Sheet`, `Scroll size="fill"`. **Non-owners:** `Tabs`, `Chart`, cards.
 - **Scroll priority:** component-internal → named `Scroll` pane → `Sheet` → `AppShell` (last resort).

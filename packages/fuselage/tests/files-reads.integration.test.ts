@@ -1,0 +1,173 @@
+// `ctx.files.get` and `ctx.files.image`: the engine reads a stored file host-side, over real small files.
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { expect } from '@effect/vitest';
+import { Effect, Layer, Schema } from 'effect';
+import { program } from '../../fuselage-cli/src/test/guest.ts';
+import { act_reply, json, route_fixture } from './support/route-fixture.ts';
+import type { EngineManifest } from '../src/engine/manifest.ts';
+import { TestWorkspace, type WorkspaceServices } from '../../fuselage-cli/src/test/index.ts';
+import { uuidv7 } from '@norbital-ai/host-api';
+import { layer } from '../../fuselage-cli/src/test/effect.ts';
+
+const manifest = {
+	workspace: { tz: 'UTC', locale: 'en' },
+	models: {
+		docs: {
+			description: 'A document',
+			record_label: 'record.title',
+			fields: { title: { kind: 'text' }, file: { kind: 'file', accept: ['*/*'], max: '1MiB' } }
+		}
+	},
+	relationships: {},
+	exposures: {
+		docs: {
+			outputs: { default: { docs: { fields: 'all' } } },
+			create: { columns: { docs: ['title', 'file'] } }
+		}
+	},
+	integrations: {},
+	mcp: {},
+	apps: {},
+	custom_fields: {},
+	agent: { skills: {} },
+	policies: {
+		ops: {
+			description: 'Ops',
+			grants: { docs: { outputs: { default: {} } } },
+			capabilities: { automations: ['read'] }
+		}
+	},
+	automations: {
+		read: {
+			description: 'Reads a stored file',
+			policies: ['ops'],
+			input: { ref: { kind: 'json' }, how: { kind: 'text' } },
+			output: { kind: 'json' }
+		}
+	},
+	needs: []
+} satisfies EngineManifest;
+
+const guest = program(`import { Effect, Result } from 'effect';
+export default { automation: { read: { body: function* ({ ref, how }, ctx) {
+	if (how === 'jpeg') { const small = yield* ctx.files.image(ref, { jpeg: { max_edge: 40 } }); return { small, facts: yield* ctx.files.image(small) }; }
+	if (how === 'get') return new TextDecoder('utf-8', { fatal: true }).decode(yield* ctx.files.get(ref));
+	const result = yield* Effect.result(ctx.files.image(ref));
+	return Result.isSuccess(result) ? result.success : result.failure;
+} } } };`);
+
+const bytes = (name: string) =>
+	new Uint8Array(readFileSync(new URL(`./fixtures/files/${name}`, import.meta.url)));
+
+// One workspace for the file: each read stores its own file and reads back its own run.
+const read = (name: string, mime: string, how: string) =>
+	Effect.scoped(
+		Effect.gen(function* () {
+			const t = yield* TestWorkspace,
+				route = yield* route_fixture(yield* Effect.context<TestWorkspace | WorkspaceServices>()),
+				admin = (yield* t.as(t.admin)).authority;
+			const up = yield* Schema.decodeUnknownEffect(
+				Schema.Struct({
+					id: Schema.String,
+					name: Schema.String,
+					mime: Schema.String,
+					bytes: Schema.Number,
+					sha256: Schema.String
+				})
+			)(
+				yield* json(
+					yield* route.handle(
+						admin,
+						new Request('http://cell/__fuselage/files/docs.file', {
+							method: 'PUT',
+							headers: {
+								'content-type': mime,
+								'Idempotency-Key': randomUUID(),
+								'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}`
+							},
+							body: bytes(name)
+						})
+					)
+				)
+			);
+			yield* act_reply(route, admin, {
+				acts: { 'docs.create': [{ title: name, file: up }] },
+				issued_at: t.clock.now()
+			});
+			const id = uuidv7(Date.parse(t.clock.now()));
+			yield* act_reply(route, (yield* t.as(t.member(['ops']))).authority, {
+				callable: 'run',
+				input: { automation: 'read', input: { ref: up, how }, id },
+				issued_at: t.clock.now()
+			});
+			yield* t.run_due();
+			const [run] = yield* t.db.rows(
+				Schema.Struct({ state: Schema.String, output: Schema.Json, error: Schema.Json }),
+				{ text: 'SELECT state, output, error FROM sys_run WHERE id = $1', params: [id] }
+			);
+			expect(run).toMatchObject({ state: 'succeeded', error: null });
+			if (run === undefined) throw new Error('Missing file read run');
+			return run.output;
+		})
+	);
+const Pdq = Schema.Struct({ pdq: Schema.String });
+
+/** The suite's workspace runs on the real clock, as `it.live` would. */
+const LIVE = { excludeTestServices: true };
+layer(Layer.unwrap(Effect.map(guest, (g) => TestWorkspace.layer({ manifest, guest: g }))), LIVE)(
+	'ctx.files',
+	(it) => {
+		it.effect(
+			'image: JPEG facts and EXIF, PNG, HEIC near its JPEG, a derived JPEG, a non-image refused',
+			() =>
+				Effect.gen(function* () {
+					const jpeg = yield* read('photo.jpg', 'image/jpeg', 'image');
+					expect(jpeg).toEqual({
+						format: 'jpeg',
+						width: 80,
+						height: 60,
+						sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+						pdq: expect.stringMatching(/^[0-9a-f]{64}$/),
+						exif: {
+							taken_at: expect.stringMatching(/^2026-07-0[34]T/),
+							gps: { lat: expect.closeTo(1.2917, 3), lng: expect.closeTo(103.85, 3) },
+							software: 'Adobe Photoshop 25.0',
+							make: 'Acme',
+							model: 'Cam 1'
+						}
+					});
+					expect(yield* read('photo.png', 'image/png', 'image')).toMatchObject({
+						format: 'png',
+						width: 32,
+						height: 24,
+						exif: {}
+					});
+					const heic = yield* read('photo.heic', 'image/heic', 'image');
+					expect(heic).toMatchObject({ format: 'heic', width: 80, height: 60 });
+					const bits = (h: string) =>
+						[...h].map((d) => parseInt(d, 16).toString(2).padStart(4, '0')).join('');
+					const a = bits((yield* Schema.decodeUnknownEffect(Pdq)(heic)).pdq),
+						b = bits((yield* Schema.decodeUnknownEffect(Pdq)(jpeg)).pdq);
+					expect([...a].filter((x, i) => x !== b[i]).length).toBeLessThanOrEqual(31); // PDQ's near-duplicate threshold
+					const out = yield* Schema.decodeUnknownEffect(
+						Schema.Struct({ small: Schema.Json, facts: Schema.Json })
+					)(yield* read('photo.heic', 'image/heic', 'jpeg'));
+					expect(out.small).toMatchObject({ name: 'photo.jpg', mime: 'image/jpeg' });
+					expect(out.facts).toMatchObject({ format: 'jpeg', width: 40, height: 30 });
+					expect(yield* read('items.csv', 'text/csv', 'image')).toMatchObject({
+						kind: 'upstream',
+						message: expect.stringContaining('JPEG, PNG and HEIC')
+					});
+				})
+		);
+
+		it.effect('reads stored UTF-8 bytes', () =>
+			Effect.gen(function* () {
+				expect(yield* read('items.csv', 'text/csv', 'get')).toBe(
+					'name,qty\r\n"Bolt, M8",4\r\n"say ""hi""",2\r\n'
+				);
+			})
+		);
+	}
+);

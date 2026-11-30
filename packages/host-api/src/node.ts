@@ -1,5 +1,5 @@
 // `@norbital-ai/host-api/node`: the Node-only parts of the contract — signed host operations —
-// and the one Node implementation of the ports every host (Colony, bolt-server, bolt-cli) supplies.
+// and the one Node implementation of the ports every host (Colony, fuselage-server, fuselage-cli) supplies.
 // Nothing here enters the cell bundle.
 export {
 	OP_HEADERS,

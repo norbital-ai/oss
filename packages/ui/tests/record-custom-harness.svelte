@@ -5,12 +5,12 @@
 	import { mount_edge } from '../src/effect/index.js';
 	onDestroy(mount_edge(ManagedRuntime.make(Layer.empty)));
 	import { type ModelExposure } from '../src/kinds/context.js';
-	import { type ViewBolt } from '../src/client/contract.js';
+	import { type ViewFuselage } from '../src/client/contract.js';
 	import RecordShell from '../src/record/RecordShell.svelte';
 	import Form from '../src/form/form.svelte';
-	let { bolt, catalog, on_reset }: { bolt: ViewBolt; catalog: Record<string, ModelExposure>; on_reset?: () => void } = $props();
+	let { fuselage, catalog, on_reset }: { fuselage: ViewFuselage; catalog: Record<string, ModelExposure>; on_reset?: () => void } = $props();
 	// svelte-ignore state_referenced_locally
-	const ctx: UiContext = { ui: { bolt: bolt, kinds: {
+	const ctx: UiContext = { ui: { fuselage: fuselage, kinds: {
 		get catalog() {
 			return catalog;
 		}

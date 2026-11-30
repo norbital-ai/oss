@@ -13,7 +13,7 @@ revision returns to the live record.
 	import { observe_once } from '../effect/index.js';
 	import { format } from '../kinds/kind.js';
 	import type { RecordHistoryConfig } from './history.js';
-	import { bolt_of } from '../client/context.js';
+	import { fuselage_of } from '../client/context.js';
 	import * as Popover from '../primitives/popover/index.js';
 	import Glyph from '../primitives/icon/Glyph.svelte';
 	import Timeline from '../timeline/Timeline.svelte';
@@ -53,12 +53,12 @@ revision returns to the live record.
 		 * returns to the live record. */
 		onpick: (revision: number | null, at: string | null) => void;
 	} = $props();
-	const bolt = $derived(bolt_of(ctx));
+	const fuselage = $derived(fuselage_of(ctx));
 	const kinds = $derived(ctx.ui.kinds);
-	const clock = untrack(() => bolt.clock('minute'));
-	const relative = $derived(new Intl.RelativeTimeFormat(bolt.locale, { numeric: 'auto' }));
+	const clock = untrack(() => fuselage.clock('minute'));
+	const relative = $derived(new Intl.RelativeTimeFormat(fuselage.locale, { numeric: 'auto' }));
 	const stamp = (at: Checkpoint['at']) =>
-		format({ kind: 'instant' }, at, { locale: bolt.locale, zone: kinds.zone });
+		format({ kind: 'instant' }, at, { locale: fuselage.locale, zone: kinds.zone });
 	/** How long before the page's current instant a revision was written, in its largest whole unit. */
 	function ago(at: string): string {
 		const seconds = Math.round((Date.parse(at) - Date.parse(clock.now)) / 1000);
@@ -92,11 +92,11 @@ revision returns to the live record.
 		return out;
 	});
 	function who(actor: Checkpoint['actor']): Effect.Effect<string> {
-		if (actor === null) return Effect.succeed(msg(bolt, 'record.actor.unknown'));
+		if (actor === null) return Effect.succeed(msg(fuselage, 'record.actor.unknown'));
 		if (actor.kind !== 'member')
 			return Effect.succeed(
 				catalogText(
-					bolt,
+					fuselage,
 					`record.actor.${actor.kind}`,
 					actor.kind === 'system'
 						? 'Automation'
@@ -110,7 +110,7 @@ revision returns to the live record.
 		const known = names.get(actor.id) ?? approvalNames.get(actorKey(actor));
 		return known !== undefined
 			? Effect.succeed(known)
-			: bolt.query(by_id('sys_user', actor.id)).pipe(
+			: fuselage.query(by_id('sys_user', actor.id)).pipe(
 					Effect.map((answer) => {
 						const user = first_of(answer, 'sys_user');
 						return String(user?.['name'] ?? user?.['email'] ?? actor.id);
@@ -126,13 +126,13 @@ revision returns to the live record.
 
 	/** A revision's changed fields, at most three named. */
 	function changed(c: Checkpoint, model: string): string {
-		if (c.fields.length === 0) return msg(bolt, 'record.noVisibleChanges');
+		if (c.fields.length === 0) return msg(fuselage, 'record.noVisibleChanges');
 		const named = c.fields
 			.slice(0, 3)
-			.map((f) => label(bolt, model, f))
+			.map((f) => label(fuselage, model, f))
 			.join(', ');
 		return c.fields.length > 3
-			? msg(bolt, 'record.changedMore', { fields: named, more: c.fields.length - 3 })
+			? msg(fuselage, 'record.changedMore', { fields: named, more: c.fields.length - 3 })
 			: named;
 	}
 	const ACTION_TEXT = {
@@ -174,7 +174,7 @@ revision returns to the live record.
 						Effect.gen(function* () {
 							const records =
 								page_of(
-									yield* bolt.query(
+									yield* fuselage.query(
 										kinds.catalog?.[source.of]?.record_label !== undefined
 											? label_read(kinds.catalog, source.of, {
 													where: source.where,
@@ -187,10 +187,10 @@ revision returns to the live record.
 							const groups = yield* Effect.forEach(
 								records,
 								(row) =>
-									bolt.history(source.of, row.id).pipe(
+									fuselage.history(source.of, row.id).pipe(
 										Effect.map((answer) => {
 											const subject =
-												recordText(kinds.catalog?.[source.of], row) || label(bolt, source.of);
+												recordText(kinds.catalog?.[source.of], row) || label(fuselage, source.of);
 											return checkpoints(answer).map((checkpoint) => ({
 												key: `${source.of}:${row.id}:${checkpoint.revision}`,
 												of: source.of,
@@ -210,7 +210,7 @@ revision returns to the live record.
 			const list: Event[] = root.map((checkpoint) => ({
 				key: `${of}:${checkpoint.revision}`,
 				of,
-				subject: label(bolt, of),
+				subject: label(fuselage, of),
 				checkpoint: visible(checkpoint, of, config.fields),
 				own: true
 			}));
@@ -270,7 +270,7 @@ revision returns to the live record.
 							at: e.at,
 							action: e.move,
 							line: [
-								moveText(bolt, e.move),
+								moveText(fuselage, e.move),
 								e.by.name ?? e.by.ref.replace(/^[a-z]+:/i, ''),
 								stamp(e.at),
 								...(stepName === undefined ? [] : [stepName])
@@ -301,10 +301,10 @@ revision returns to the live record.
 				: 'future';
 			const look =
 				status === 'changes'
-					? catalogText(bolt, 'approval.look.changes', 'Changes requested')
+					? catalogText(fuselage, 'approval.look.changes', 'Changes requested')
 					: status === 'active'
-						? catalogText(bolt, 'approval.look.active', 'Waiting')
-						: catalogText(bolt, 'approval.look.later', 'Later');
+						? catalogText(fuselage, 'approval.look.active', 'Waiting')
+						: catalogText(fuselage, 'approval.look.later', 'Later');
 			const assignees = [
 				...step.teams.map((id) => openRequest.team_names[id] ?? id),
 				...step.users.map((id) => openRequest.user_names[id] ?? id)
@@ -332,9 +332,9 @@ revision returns to the live record.
 		const action = revisionAction(c, states(event.of));
 		const what =
 			action === 'restore'
-				? msg(bolt, 'record.restored_from', { n: c.restored_from ?? 0 })
-				: msg(bolt, ACTION_TEXT[action]);
-		const by = c.actor === null ? msg(bolt, 'record.actor.unknown') : (names.get(actorKey(c.actor)) ?? c.actor.id);
+				? msg(fuselage, 'record.restored_from', { n: c.restored_from ?? 0 })
+				: msg(fuselage, ACTION_TEXT[action]);
+		const by = c.actor === null ? msg(fuselage, 'record.actor.unknown') : (names.get(actorKey(c.actor)) ?? c.actor.id);
 		return {
 			key: event.key,
 			action,
@@ -346,13 +346,13 @@ revision returns to the live record.
 			],
 			notes: [
 				...(action === 'update' || action === 'move' ? [{ kind: 'fields', text: changed(c, event.of) }] : []),
-				...(c.approval?.state == null ? [] : [{ kind: 'approval', text: historyStatus(bolt, c.approval.state) }])
+				...(c.approval?.state == null ? [] : [{ kind: 'approval', text: historyStatus(fuselage, c.approval.state) }])
 			],
 			...(current
-				? { mark: { text: msg(bolt, 'record.current') } }
+				? { mark: { text: msg(fuselage, 'record.current') } }
 				: c.valid
 					? {}
-					: { mark: { text: msg(bolt, 'record.historyInvalid'), warn: true } }),
+					: { mark: { text: msg(fuselage, 'record.historyInvalid'), warn: true } }),
 			current,
 			...(event.own ? { onpick: () => pick(event) } : {}),
 			data: {
@@ -394,8 +394,8 @@ revision returns to the live record.
 >
 	<Popover.Trigger
 		class="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring/40 relative grid size-8 max-sm:size-11 shrink-0 place-items-center rounded-md outline-none focus-visible:ring-2"
-		aria-label={msg(bolt, 'record.history')}
-		title={msg(bolt, 'record.revisionOf', {
+		aria-label={msg(fuselage, 'record.history')}
+		title={msg(fuselage, 'record.revisionOf', {
 			n: viewing ?? latest,
 			total: latest
 		})}
@@ -413,13 +413,13 @@ revision returns to the live record.
 		data-record-timeline
 	>
 		<div class="flex items-center justify-between gap-2 border-b px-3 py-2">
-			<p class="text-sm font-medium">{msg(bolt, 'record.history')}</p>
+			<p class="text-sm font-medium">{msg(fuselage, 'record.history')}</p>
 			{#if viewing !== null}<button
 					type="button"
 					class="text-brand-text hover:bg-brand/10 focus-visible:ring-ring/40 rounded-md px-2 py-1 text-xs font-medium focus-visible:ring-2 focus-visible:outline-none"
 					data-record-history-current
 					onclick={() => onpick(null, null)}
-					>{msg(bolt, 'record.backToCurrent')}</button
+					>{msg(fuselage, 'record.backToCurrent')}</button
 				>{/if}
 		</div>
 		{#if open && history !== null}
@@ -427,21 +427,21 @@ revision returns to the live record.
 					role="status"
 					class="text-muted-foreground px-3 py-4 text-sm"
 				>
-					{msg(bolt, 'record.historyLoading')}
+					{msg(fuselage, 'record.historyLoading')}
 				</p>
 			{:else if rootHistory.error !== undefined || loaded.error !== undefined}<p
 					role="alert"
 					class="text-destructive px-3 py-4 text-sm"
 				>
-					{msg(bolt, 'record.noHistory')}
+					{msg(fuselage, 'record.noHistory')}
 				</p>
 			{:else}
 				{@const result = loaded.current ?? { list: [], partial: false, names: new Map() }}
 				<div class="max-h-96 overflow-y-auto px-3 py-3" data-record-history-events>
 					{#if result.partial}<p role="status" class="text-muted-foreground mb-2 text-xs">
-							{msg(bolt, 'record.historyPartial')}
+							{msg(fuselage, 'record.historyPartial')}
 						</p>{/if}
-					<Timeline entries={merged(result)} label={msg(bolt, 'record.history')} />
+					<Timeline entries={merged(result)} label={msg(fuselage, 'record.history')} />
 				</div>
 			{/if}
 		{/if}

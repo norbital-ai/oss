@@ -1,7 +1,8 @@
 // Embeddings on an OpenAI-compatible endpoint (OpenRouter, or any `/v1` that serves `/embeddings`), and the check
 // that every `sys_2` and embedding model a host binds takes images. The one implementation every host uses
 // as one shared provider implementation.
-import { Crypto, Duration, Effect, Schedule, Schema } from 'effect';
+import { Duration, Effect, Schedule, Schema } from 'effect';
+import { SecureRandom } from 'effect/crypto';
 import type { Json } from 'effect/Schema';
 import { ProviderUnavailable } from '../errors.ts';
 import { jsonApi } from '../transport.ts';
@@ -131,7 +132,7 @@ export const open_ai_embeddings = <E>(config: EmbeddingsConfig<E>) => {
 			const meter = config.meter;
 			if (meter !== undefined && Number.isFinite(cost) && cost > 0)
 				yield* Effect.gen(function* () {
-					const id = answer.id ?? `embed:${yield* (yield* Crypto.Crypto).randomUUIDv4()}`;
+					const id = answer.id ?? `embed:${yield* (yield* SecureRandom.SecureRandom).uuidV4()}`;
 					yield* meter(cost, id);
 				}).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
 			if (answer.data.length !== batch.length)

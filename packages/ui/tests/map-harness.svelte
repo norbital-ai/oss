@@ -3,11 +3,11 @@
 	import { Layer, ManagedRuntime } from 'effect';
 	import { onDestroy } from 'svelte';
 	import Map, { type MapOverlay } from '../src/map/Map.svelte';
-	import type { ViewBolt } from '../src/client/contract.ts';
+	import type { ViewFuselage } from '../src/client/contract.ts';
 	import { mount_edge } from '../src/effect/index.ts';
-	let { bolt, card = false }: { bolt: ViewBolt; card?: boolean } = $props();
+	let { fuselage, card = false }: { fuselage: ViewFuselage; card?: boolean } = $props();
 	onDestroy(mount_edge(ManagedRuntime.make(Layer.empty)));
-	const ctx: UiContext = { ui: { get bolt() { return bolt; }, kinds: { catalog: { places: {
+	const ctx: UiContext = { ui: { get fuselage() { return fuselage; }, kinds: { catalog: { places: {
 		record_label: 'record.name', label: ['name'],
 		fields: { name: { kind: 'text' }, position: { kind: 'point' }, stage: { kind: 'text' }, crew: { kind: 'number' }, note: { kind: 'text' } }
 	} } } } };

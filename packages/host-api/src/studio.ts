@@ -84,7 +84,7 @@ export const StudioFile = Schema.Union([
 export type StudioFile = typeof StudioFile.Type;
 /** One build log line: when, its level and its text. */
 export type StudioLogLine = { at: string; level: 'info' | 'warn' | 'error'; message: string };
-/** One diagnostic of the last build (`bolt build --json`'s `errors`); `severity` defaults to `error`. */
+/** One diagnostic of the last build (`fuselage build --json`'s `errors`); `severity` defaults to `error`. */
 export type StudioDiagnostic = CheckDiagnostic & { severity?: 'error' | 'warn' };
 /**
  * A Version: every merge or rollback live ran, newest first, restorable. `rollback` deploys one again as a new
@@ -228,7 +228,7 @@ export type StudioState = {
 	builds?: readonly StudioBuild[];
 	/** The viewer's own held requests: what the agent asked to change on live, awaiting their `approval.decide`. */
 	approvals?: readonly StudioApproval[];
-	/** The workspace's pinned `@norbital-ai/bolt` version beside the host's latest known release. */
+	/** The workspace's pinned `@norbital-ai/fuselage` version beside the host's latest known release. */
 	runtime?: { readonly current: string | null; readonly latest: string };
 };
 const nonempty = Schema.NonEmptyString;
@@ -316,7 +316,7 @@ export const StudioOp = Schema.Union([
 		op: Schema.Literal('preview'),
 		/** The explicit change; absent uses the viewer's selected change. */
 		id: Schema.optionalKey(nonempty),
-		/** Also squash the migration history's schema prefix into a baseline named this (`bolt build --squash`). */
+		/** Also squash the migration history's schema prefix into a baseline named this (`fuselage build --squash`). */
 		squash: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-z0-9_]{1,40}$/))),
 		/** Also run its migrations on a fresh copy of live, whose rows `impact` then reports: the fork can be older. */
 		fresh: Schema.optionalKey(Schema.Literal(true)),
@@ -411,7 +411,7 @@ export class StudioStreamFailed extends Schema.TaggedError<StudioStreamFailed>()
 	message: Schema.String
 }) {}
 /**
- * Studio's server-sent frames at `url` (the shell's `/__bolt/shell/studio/events` under the workspace or a host's
+ * Studio's server-sent frames at `url` (the shell's `/__fuselage/shell/studio/events` under the workspace or a host's
  * endpoint) as a stream; the event source closes with the stream. An undecodable event or a dropped connection fails it
  * with `StudioStreamFailed`.
  */

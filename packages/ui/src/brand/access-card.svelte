@@ -1,6 +1,6 @@
 <!--
 @component
-	`AccessCard`: the one access card inside `AccessFrame` — Bolt's sign-in, invitation and failure, and a host's
+	`AccessCard`: the one access card inside `AccessFrame` — Fuselage's sign-in, invitation and failure, and a host's
 	workspace picker, sign-up, switch, paywall and error pages. An overline and the workspace it names, the title and an
 	optional line under it, then the caller's field and one full-width primary action (with at most one text link under
 	it), then a hairline and one hint. Every string is the caller's, in its own locale.

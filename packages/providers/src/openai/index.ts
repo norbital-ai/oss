@@ -1,4 +1,4 @@
-// Hosts: `sys_2.infer` over any OpenAI-compatible `/chat/completions` endpoint (bolt-server's `openai` provider, another host's
+// Hosts: `sys_2.infer` over any OpenAI-compatible `/chat/completions` endpoint (fuselage-server's `openai` provider, another host's
 // OpenRouter). One call is one streamed completion: text deltas reach `onDelta` as they arrive, so the engine's 20 s idle wall
 // (`modelCall`) cuts a long generation into a continued step instead of a `timeout`; tool calls assemble from
 // their pieces and usage comes from the last chunk. A refusal rejects with the HTTP `status` (the engine spots context

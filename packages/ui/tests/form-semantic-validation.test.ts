@@ -49,7 +49,7 @@ const settle = async () => {
 };
 async function show(part: 'record' | 'create' | 'sheet') {
 	const acts: Json[] = [];
-	const { bolt } = await viewFixture({
+	const { fuselage } = await viewFixture({
 		catalog,
 		get: (c, id) =>
 			c === 'jobs' && id === 'j1' ? { id: 'j1', revision: 1, title: 'Paint' } : null,
@@ -63,7 +63,7 @@ async function show(part: 'record' | 'create' | 'sheet') {
 	let form: Form | undefined;
 	const app = mount(Harness, {
 		target,
-		props: { bolt, catalog, part, onForm: (f: Form) => (form = f) }
+		props: { fuselage, catalog, part, onForm: (f: Form) => (form = f) }
 	});
 	mounted.push(async () => {
 		await unmount(app);
@@ -182,7 +182,7 @@ it.live('a broken invariant disables the record header Save until the value is f
 it.live('submit sends nothing while an issue exists; unregister removes the rule', () =>
 	Effect.gen(function* () {
 		const acts: Json[] = [];
-		const { bolt } = yield* browser(() =>
+		const { fuselage } = yield* browser(() =>
 			viewFixture({
 				catalog,
 				act: (body) => {
@@ -192,7 +192,13 @@ it.live('submit sends nothing while an issue exists; unregister removes the rule
 				}
 			})
 		);
-		const form = new FormState(specOf('jobs', catalog.jobs, 'create'), null, {}, bolt.act, text);
+		const form = new FormState(
+			specOf('jobs', catalog.jobs, 'create'),
+			null,
+			{},
+			fuselage.act,
+			text
+		);
 		const unregister = form.add_validation(notBad(form));
 		form.set('title', 'bad');
 		assert.deepEqual(form.semantic_errors, [{ field: 'title', message: 'Title cannot be bad' }]);
@@ -220,7 +226,7 @@ it.live('submit sends nothing while an issue exists; unregister removes the rule
 it.live('untouched create fields hide initial semantic lint until touched or submitted', () =>
 	Effect.gen(function* () {
 		const acts: Json[] = [];
-		const { bolt } = yield* browser(() =>
+		const { fuselage } = yield* browser(() =>
 			viewFixture({
 				catalog,
 				act: (body) => {
@@ -234,7 +240,7 @@ it.live('untouched create fields hide initial semantic lint until touched or sub
 			specOf('jobs', catalog.jobs, 'create'),
 			null,
 			{ title: 'draft' },
-			bolt.act,
+			fuselage.act,
 			text
 		);
 		form.add_validation(() =>

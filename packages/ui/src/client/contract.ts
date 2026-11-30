@@ -1,4 +1,4 @@
-// The structural client boundary supplied by a host; UI has no Bolt package dependency.
+// The structural client boundary supplied by a host; UI has no Fuselage package dependency.
 import type { Effect, Stream } from 'effect';
 import type { Json } from '@norbital-ai/store';
 import type { Value, FileRef, FileUrlOptions, Kind } from '@norbital-ai/store/kind';
@@ -47,7 +47,7 @@ export type HistorySnapshot = {
 	readonly incompatible: readonly string[];
 };
 /**
- * A read (`query`, `aggregate`, `history`), as bolt's `Query<T>`: read in a component (`.current`, `.loading`, `.error`)
+ * A read (`query`, `aggregate`, `history`), as fuselage's `Query<T>`: read in a component (`.current`, `.loading`, `.error`)
  * it is live, subscribing on the first reactive read and unsubscribing 30 s after its last reader is destroyed; awaited
  * outside a reactive context it reads once; and it is an Effect to `yield*`. `read` is its wire form.
  */
@@ -197,7 +197,7 @@ export type RowApproval = {
 };
 /**
  * What every view, input and editor takes as its `ctx` prop: pass the page's `ctx` whole (`<Table {ctx} of="projects">`),
- * and a view hands it on to what it renders. `ui.bolt` is the view client (absent: controlled local views render without
+ * and a view hands it on to what it renders. `ui.fuselage` is the view client (absent: controlled local views render without
  * one); `ui.kinds` is what kind editors learn from the host.
  */
 export type UiContext = {
@@ -206,7 +206,7 @@ export type UiContext = {
 			readonly activeToolbar: { key: string | null } | null;
 			anchor(key?: string): (element: Element) => void | (() => void);
 		};
-		readonly bolt?: ViewBolt | undefined;
+		readonly fuselage?: ViewFuselage | undefined;
 		readonly kinds: KindsHost;
 	};
 };
@@ -218,10 +218,10 @@ export type DescribeStep = {
 	readonly status: 'running' | 'done' | 'error';
 };
 /**
- * The client a view reads and acts through, as a page context's `ui.bolt` carries it to the
+ * The client a view reads and acts through, as a page context's `ui.fuselage` carries it to the
  * views. Dynamic reads have fixed structural answers; model reads derive their row from the actual model input.
  */
-export type ViewBolt = {
+export type ViewFuselage = {
 	/** Re-reads mounted queries without a polling timer. */
 	refresh(): Effect.Effect<void, Error>;
 	/**

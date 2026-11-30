@@ -1,11 +1,11 @@
 ---
 name: authoring-tenant-workspace
-description: Index of Bolt authoring references - models, access, apps, themes, automations, integrations, UI, build.
+description: Index of Fuselage authoring references - models, access, apps, themes, automations, integrations, UI, build.
 ---
 
 # Authoring index
 
-Start with `bolt-primer`. Read one file under `references/` only when the task needs it. Exact API: `workspace_lang`.
+Start with `fuselage-primer`. Read one file under `references/` only when the task needs it. Exact API: `workspace_lang`.
 
 | Task                                                            | File                                    |
 | --------------------------------------------------------------- | --------------------------------------- |
@@ -26,7 +26,7 @@ Start with `bolt-primer`. Read one file under `references/` only when the task n
 | Padding, gaps, the app inset                                    | `padding-and-spacing.md`                |
 | Text roles, colour                                              | `typography.md`                         |
 | Entity scope, relation display, one home per model              | `controller-surfaces.md`                |
-| `bolt` verbs, generated files, seeds, migrations                | `generated-and-build.md`                |
+| `fuselage` verbs, generated files, seeds, migrations                | `generated-and-build.md`                |
 | Hosts, facilities, needs                                        | `hosts-and-facilities.md`               |
 | Message catalogs, raw-text rule                                 | `internationalization.md`               |
 | Template manifest, README, thumbnail                            | `template-repository.md`                |

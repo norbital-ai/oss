@@ -88,7 +88,7 @@ async function mounted(
 	rows: readonly { readonly [field: string]: import('@norbital-ai/store/kind').Value }[],
 	card = false
 ) {
-	const { bolt } = await viewFixture({
+	const { fuselage } = await viewFixture({
 		catalog,
 		read: () => ({
 			rows: rows.map((row) => ({ stage: '', crew: 0, note: '', revision: 1, ...row })),
@@ -96,7 +96,7 @@ async function mounted(
 		})
 	});
 	const target = document.body.appendChild(document.createElement('div'));
-	const app = mount(Harness, { target, props: { bolt, card } });
+	const app = mount(Harness, { target, props: { fuselage, card } });
 	await vi.waitFor(async () => {
 		flushSync();
 		await tick();

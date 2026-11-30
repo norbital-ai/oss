@@ -153,7 +153,7 @@
 	import { enum_text, initial, likeWhere, problems } from '../kinds/kind.js';
 	import { cn, ui_text } from '../primitives/utils.js';
 	import { offerContexts, open_record } from '../record/navigation.js';
-	import { bolt_of, words_of } from '../client/context.js';
+	import { fuselage_of, words_of } from '../client/context.js';
 	import { type Outcome, type ProtocolFailure, type RunHandle } from '../client/contract.js';
 	import { complete } from '../filter/node.js';
 	import { nodeParts, pathLabel, sortText } from '../filter/text.js';
@@ -224,7 +224,7 @@
 		on_probe?: (probe: { index: string; input: Json } | null) => void;
 	} = $props();
 	// a local source (a host's custom view) needs only words; the client is read when a model's action runs
-	const bolt = $derived(bolt_of(ctx));
+	const fuselage = $derived(fuselage_of(ctx));
 	const words = $derived(words_of(ctx));
 	const kinds = $derived(ctx.ui.kinds);
 	const cfg = $derived(config === false ? null : (config ?? {}));
@@ -511,7 +511,7 @@
 				}),
 				why: null,
 				button: msg(words, 'view.syncButton'),
-				act: () => bolt.sync_control(model, r.name, {})
+				act: () => fuselage.sync_control(model, r.name, {})
 			})),
 			...files.flatMap((f): Entry[] => [
 				...(f.import
@@ -535,7 +535,7 @@
 								hint: msg(words, 'view.templateHint'),
 								why: null,
 								button: msg(words, 'view.download'),
-								act: () => bolt.sync_control(model, f.name, { mode: 'template', ...scoped() })
+								act: () => fuselage.sync_control(model, f.name, { mode: 'template', ...scoped() })
 							} satisfies Entry
 						]
 					: []),
@@ -555,7 +555,7 @@
 					button: msg(words, 'view.download'),
 					act: () => {
 						const where = shown();
-						return bolt.sync_control(model, f.name, {
+						return fuselage.sync_control(model, f.name, {
 							mode: 'export',
 							to,
 							...scoped(),
@@ -695,7 +695,7 @@
 		notify(words, outcome, saved);
 		if (outcome.kind === 'committed')
 			for (const file of filesOf(outcome.output))
-				window.open(bolt.file_url(file), '_blank', 'noopener');
+				window.open(fuselage.file_url(file), '_blank', 'noopener');
 		if (ok(outcome)) on_settled?.();
 	};
 	const track = (handle: RunHandle) =>
@@ -784,9 +784,9 @@
 	type Finding = { at: number; field: string | null; message: string; severity: 'warn' | 'refuse' };
 	let imported = $state<{ sync: string; id: string } | null>(null);
 	const importRun = live(() =>
-		imported === null || bolt.runs === undefined
+		imported === null || fuselage.runs === undefined
 			? null
-			: bolt.runs(`${model}.sync.${imported.sync}`, {
+			: fuselage.runs(`${model}.sync.${imported.sync}`, {
 					where: { id: { eq: imported.id } },
 					limit: 1
 				})
@@ -864,8 +864,8 @@
 	/** What the page shows: the author's scope and the viewer's filter. */
 	const shown = () => and(and(author, hidden_author), view?.where);
 	function startImport(sync: string, file: string) {
-		const h = bolt.sync_control(model, sync, { mode: 'import', file, ...scoped() });
-		if (bolt.runs === undefined) return track(h); // no run reads here: RunStatus says so
+		const h = fuselage.sync_control(model, sync, { mode: 'import', file, ...scoped() });
+		if (fuselage.runs === undefined) return track(h); // no run reads here: RunStatus says so
 		return actOutcome(h).pipe(
 			Effect.map((outcome) => {
 				if (!ok(outcome)) return outcome;
@@ -904,7 +904,7 @@
 	function remove(): void {
 		const target = [...picked];
 		// a delete the viewer may only propose is held for approval, not done: the question says so
-		const verdict = bolt.delete_verdict;
+		const verdict = fuselage.delete_verdict;
 		const held =
 			verdict === undefined
 				? Effect.succeed(false)
@@ -934,11 +934,11 @@
 								() =>
 									// ponytail: one act per record, in order; batch when bulk deletes outgrow it
 									Effect.forEach(target, (id) =>
-										bolt.query(by_id(model, id, stamp)).pipe(Effect.flatMap((answer) => {
+										fuselage.query(by_id(model, id, stamp)).pipe(Effect.flatMap((answer) => {
 											const row = first_of(answer, model);
 											return row === null
 												? Effect.succeed<Outcome>({ kind: 'refused', code: 'not_found', message: msg(words, 'record.not_found') })
-												: actOutcome(bolt.act({ [`${model}.delete`]: [{ target: targetOf(row) }] }));
+												: actOutcome(fuselage.act({ [`${model}.delete`]: [{ target: targetOf(row) }] }));
 										}))
 									).pipe(
 										// some went: the view refreshes (and drops the selection) though the outcome is a refusal
@@ -985,12 +985,12 @@
 		const target = [...picked],
 			set = editSet;
 		perform('update', () =>
-			bolt.query(request_json({ [model]: { where: { id: { in: target } }, fields: stamp, limit: target.length } })).pipe(
+			fuselage.query(request_json({ [model]: { where: { id: { in: target } }, fields: stamp, limit: target.length } })).pipe(
 					Effect.flatMap((answer) => {
 						const rows = page_of(answer, model)?.rows ?? [];
 						return rows.length !== target.length
 							? Effect.succeed<Outcome>({ kind: 'refused', code: 'not_found', message: msg(words, 'record.not_found') })
-							: actOutcome(bolt.act({ [`${model}.update`]: rows.map((row) => ({ target: targetOf(row), set })) }));
+							: actOutcome(fuselage.act({ [`${model}.update`]: rows.map((row) => ({ target: targetOf(row), set })) }));
 					}),
 					Effect.tap((outcome) =>
 						Effect.sync(() => {
@@ -1029,7 +1029,7 @@
 			download_text_file({ name: `${model || 'rows'}.csv`, content: text });
 		});
 	}
-	const named = record_labels(() => bolt, () => kinds.catalog ?? catalog);
+	const named = record_labels(() => fuselage, () => kinds.catalog ?? catalog);
 	/** The catalogue's words for an operator on a path (the fallback is the machine operator). */
 	const opWords = (op: string, path: string) =>
 		view?.offers.find((o) => o.op === op && pathOf(o.path).endsWith(path))?.opLabel ?? op;

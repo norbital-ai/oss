@@ -6,8 +6,8 @@
 import { Effect, Schema } from 'effect';
 import { untrack } from 'svelte';
 import { watch } from '../behaviors/index.js';
-import type { DescribeStep, Json, UiContext, ViewBolt } from '../client/contract.js';
-import { optional_bolt_of } from '../client/context.js';
+import type { DescribeStep, Json, UiContext, ViewFuselage } from '../client/contract.js';
+import { optional_fuselage_of } from '../client/context.js';
 import { clauses, fromWhere, rowsWhere, toWhere } from './where.js';
 import { complete, type FilterClock, type Node } from './node.js';
 import { localFilterFields } from './local.js';
@@ -57,18 +57,18 @@ export function viewState(
 		enabled?: () => boolean;
 	}
 ) {
-	const bolt = optional_bolt_of(ctx());
-	const words: Pick<ViewBolt, 't'> = bolt ?? { t: (key) => key };
+	const fuselage = optional_fuselage_of(ctx());
+	const words: Pick<ViewFuselage, 't'> = fuselage ?? { t: (key) => key };
 	const DROPPED = () =>
 		msg(words, 'view.dropped');
-	const day = $derived(o.enabled?.() === false ? undefined : bolt?.clock('day'));
+	const day = $derived(o.enabled?.() === false ? undefined : fuselage?.clock('day'));
 	const zone = ctx().ui.kinds.zone ?? 'UTC';
 	const clock = (): FilterClock => {
 		if (day === undefined) throw new Error('A filtered view needs the shell clock.');
 		return { today: day.today, now: day.now, zone };
 	};
 
-	/** `bolt.decode` per top-level clause (it keeps or drops each top-level key; an `and` list is one key), or null when the
+	/** `fuselage.decode` per top-level clause (it keeps or drops each top-level key; an `and` list is one key), or null when the
 	 * client has none (a local array, a test host): the typed rows then are the check. A decoder that fails drops the
 	 * clause instead of letting an unchecked predicate reach the read. */
 	function decode(
@@ -78,9 +78,9 @@ export function viewState(
 		readonly order_by?: Json;
 		readonly dropped: readonly { path: string; message: string }[];
 	} | null {
-		if (bolt?.decode === undefined || c.startsWith('$')) return null;
+		if (fuselage?.decode === undefined || c.startsWith('$')) return null;
 		try {
-			return bolt.decode(c, q) ?? null;
+			return fuselage.decode(c, q) ?? null;
 		} catch (cause) {
 			return {
 				dropped: [
@@ -151,12 +151,12 @@ export function viewState(
 	function loadOffers(): Effect.Effect<void> {
 		return Effect.suspend(() => {
 			const spec = offerSpec;
-			if (bolt?.options === undefined || loaded === spec || loading === spec) return Effect.void;
+			if (fuselage?.options === undefined || loaded === spec || loading === spec) return Effect.void;
 			loading = spec;
 			loaded = null;
 			offers = [];
 			const request = ++generation;
-			return bolt.options(spec.model, spec.fields).pipe(
+			return fuselage.options(spec.model, spec.fields).pipe(
 				Effect.tap((result) =>
 					Effect.sync(() => {
 						if (request === generation && spec === offerSpec) {
@@ -179,7 +179,7 @@ export function viewState(
 		});
 	}
 
-	// what the read sends: the viewer's rows at the page's clock, each re-checked by `bolt.decode` when the client has it
+	// what the read sends: the viewer's rows at the page's clock, each re-checked by `fuselage.decode` when the client has it
 	//
 	const lowered = $derived.by(() => {
 		// no filter reads no clock
@@ -271,11 +271,11 @@ export function viewState(
 							: msg(words, 'view.describeFailed');
 					return false;
 				};
-				if (bolt?.describe === undefined || text.trim() === '') return Effect.succeed(false);
+				if (fuselage?.describe === undefined || text.trim() === '') return Effect.succeed(false);
 				const model = o.model();
 				describeError = null;
 				describeSteps = [];
-				return bolt
+				return fuselage
 					.describe(model, text.trim(), localFilterFields(model, o.catalog()[model]), upsertStep)
 					.pipe(
 						Effect.map((result) => {

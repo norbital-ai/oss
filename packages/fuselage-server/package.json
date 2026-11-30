@@ -1,0 +1,52 @@
+{
+	"name": "@norbital-ai/fuselage-server",
+	"version": "0.0.1",
+	"description": "An example untethered Fuselage host: one workspace artifact served on its own facility adapters.",
+	"type": "module",
+	"sideEffects": false,
+	"license": "AGPL-3.0-only",
+	"exports": {
+		"./host": {
+			"types": "./build/host.d.ts",
+			"default": "./build/host.js"
+		}
+	},
+	"bin": {
+		"fuselage-server": "./build/main.js"
+	},
+	"files": [
+		"build",
+		"example",
+		"package.json"
+	],
+	"scripts": {
+		"build": "node ../../scripts/build-package.ts tsc -p tsconfig.json --outDir {} --then cp -R src/audit/standalone src/audit/scoped build/audit/",
+		"lint": "tsc -p tsconfig.json --noEmit && tsc -p tests/tsconfig.json --noEmit",
+		"migrations:audit": "node --experimental-strip-types scripts/audit-migrations.ts",
+		"prepack": "bun run turbo run build --filter=@norbital-ai/fuselage-server"
+	},
+	"dependencies": {
+		"@effect/platform-node": "catalog:",
+		"@electric-sql/pglite": "^0.6.1",
+		"@norbital-ai/host-api": "workspace:*",
+		"@norbital-ai/providers": "workspace:*",
+		"@norbital-ai/store": "workspace:*",
+		"effect": "catalog:",
+		"pg": "^8.23.1",
+		"playwright": "1.65.1"
+	},
+	"devDependencies": {
+		"@types/node": "^26.6.11",
+		"@types/pg": "^8.23.1",
+		"typescript": "catalog:"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/norbital-ai/oss.git",
+		"directory": "packages/fuselage-server"
+	},
+	"publishConfig": {
+		"access": "public",
+		"provenance": true
+	}
+}

@@ -45,7 +45,7 @@ describe('record label cost', () => {
 					const statements = yield* build((yield* schema_snapshot(declaration)).schema);
 					yield* script(pg, `${statements.join(';\n')};`);
 					// plan shape: every `+` of the stored label reads its operands from one fenced row
-					const fn = statements.find((s) => s.includes('bolt_record_label_line_')) ?? '';
+					const fn = statements.find((s) => s.includes('fus_record_label_line_')) ?? '';
 					expect(fn.match(/AS right_value OFFSET 0\)/g)).toHaveLength(4);
 
 					yield* script(pg, "insert into facility (id, name) values ('f1', 'Harbour'), ('f2', 'Meridian')");
@@ -59,13 +59,13 @@ describe('record label cost', () => {
 						)
 					);
 					const labels = yield* Effect.promise(() =>
-						pg.query<{ bolt_record_label: string }>(
-							"select bolt_record_label from line where id in ('l1', 'l2') order by id"
+						pg.query<{ fus_record_label: string }>(
+							"select fus_record_label from line where id in ('l1', 'l2') order by id"
 						)
 					);
 					expect(labels.rows).toEqual([
-						{ bolt_record_label: 'if · USD 1' },
-						{ bolt_record_label: 'R2 · USD 2' }
+						{ fus_record_label: 'if · USD 1' },
+						{ fus_record_label: 'R2 · USD 2' }
 					]);
 					expect(insert).toBeLessThan(30_000);
 

@@ -1,9 +1,9 @@
 ---
 name: authoring-test-suites
-description: Choose, write and review Bolt tests that fail for a named production defect.
+description: Choose, write and review Fuselage tests that fail for a named production defect.
 license: MIT
 metadata:
-  package: '@norbital-ai/bolt'
+  package: '@norbital-ai/fuselage'
 ---
 
 # Authoring test suites
@@ -14,10 +14,10 @@ A test fails for a named production defect. Choose the smallest level that can o
 
 1. Name the mechanism and the edit that would break it.
 2. Pick the boundary: `references/coverage-rules.md`.
-3. Discover the kit: `keyof typeof import('@norbital-ai/bolt-cli/test')`, then its types through `workspace_lang`. Do not read `node_modules` or copy a remembered harness.
+3. Discover the kit: `keyof typeof import('@norbital-ai/fuselage-cli/test')`, then its types through `workspace_lang`. Do not read `node_modules` or copy a remembered harness.
 4. Use small synthetic fixtures from the template's `seed/test/` or inline rows.
 5. Include one valid operation and one relevant refusal; assert persisted state, and that a refusal left data unchanged.
-6. Run through `workspace_test` or `bolt test`. Trust the exit code and the tested source.
+6. Run through `workspace_test` or `fuselage test`. Trust the exit code and the tested source.
 7. Fix a failure's cause; never raise a timeout or weaken an assertion to reach green.
 
 ## Routing
@@ -31,7 +31,7 @@ A test fails for a named production defect. Choose the smallest level that can o
 
 ## Limits
 
-- One mechanism, once, in the package owning it. Templates do not retest Bolt; Bolt does not retest ui.
+- One mechanism, once, in the package owning it. Templates do not retest Fuselage; Fuselage does not retest ui.
 - A file costs about 2 s CPU; the realm about 60 s. A slow file is cut, never given a timeout.
 - No sleeps, spawns, builds or network beyond loopback in a test.
 - Probes are uncommitted scratch, deleted when done.

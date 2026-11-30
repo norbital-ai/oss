@@ -8,7 +8,7 @@ import type { KindsHost } from '../src/kinds/context.ts';
 import type { ToolbarItem } from '../src/model/ViewToolbar.svelte';
 import { browser, required, textOf, viewFixture, type ViewScript } from './view-fixture.ts';
 import { confirmDialog, element } from './elements.ts';
-import type { ReadReply } from './scripted-bolt.ts';
+import type { ReadReply } from './scripted-fuselage.ts';
 
 const { flushSync, mount, tick, unmount } = await import('svelte');
 const { default: Harness } = await import('./view-harness.svelte');
@@ -58,7 +58,7 @@ async function show({
 	readonly?: boolean;
 }) {
 	const acts: ReturnType<typeof single_act>[] = [];
-	const { bolt } = await viewFixture({
+	const { fuselage } = await viewFixture({
 		catalog,
 		get: (_model, id) =>
 			id === 'job-a'
@@ -86,7 +86,7 @@ async function show({
 	const app = mount(Harness, {
 		target,
 		props: {
-			bolt,
+			fuselage,
 			catalog,
 			...(readonly === undefined ? {} : { readonly }),
 			upload: (file: File) => Effect.succeed({ id: 'f1', name: file.name, mime: file.type }),

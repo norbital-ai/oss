@@ -79,7 +79,7 @@ describe('load_host', () => {
 			const dir = yield* fs.makeTempDirectoryScoped();
 			const throwing = path.join(dir, 'throwing.host.mjs'),
 				empty = path.join(dir, 'empty.host.mjs');
-			yield* fs.writeFileString(throwing, "throw new Error('BOLT_X is required');\n");
+			yield* fs.writeFileString(throwing, "throw new Error('FUSELAGE_X is required');\n");
 			yield* fs.writeFileString(empty, 'export default {};\n');
 			const failure = (file: string) =>
 				load_host(file).pipe(
@@ -88,7 +88,7 @@ describe('load_host', () => {
 					Effect.map((exit) => (Exit.isFailure(exit) ? String(exit.cause) : 'loaded'))
 				);
 			const thrown = yield* failure(throwing);
-			expect(thrown).toContain('could not load: BOLT_X is required');
+			expect(thrown).toContain('could not load: FUSELAGE_X is required');
 			expect(thrown).not.toContain('must default-export');
 			expect(yield* failure(empty)).toContain('must default-export its Facilities');
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))

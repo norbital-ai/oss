@@ -1,12 +1,7 @@
 name: Release packages
 
-# Runs after CI has passed on main, never beside it.
-#
-# This used to trigger on its own `push` filter and re-run `check:packages:ci` itself — the same
-# build, the same lint, the same nine-minute test suite CI was running at that moment on the same
-# commit. Two workflows proving one thing twice, in parallel, and a release that could not start
-# until it had re-derived a verdict that already existed. `workflow_run` consumes CI's verdict
-# instead: this job builds, packs, and publishes, and nothing else.
+# Runs after CI has passed on main, never beside it: `workflow_run` consumes CI's verdict, and this
+# job builds, packs, and publishes, and nothing else.
 on:
   workflow_run:
     workflows: [CI]
@@ -44,13 +39,14 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.1
 
       # No `registry-url`/`scope`. Those exist to write an npmrc holding `${NODE_AUTH_TOKEN}`, which
-      # pointed every pnpm process in the job at a credential none of them needed and could not
-      # expand — the `Failed to replace env in config` warnings. Only the publish step below talks to
-      # a registry, and it establishes its own credential for the length of that step.
+      # points every bun and npm process in the job at a credential none of them need. Only the
+      # publish step below needs one, and it establishes its own for the length of that step.
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
@@ -65,23 +61,22 @@ jobs:
           test "$(npm --version)" = "11.12.1"
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
+        run: bun install --frozen-lockfile --ignore-scripts
 
       - name: Build publishable packages
-        run: pnpm build
+        run: bun run build
 
       # The release-only gate: pack every public archive and inspect it — declaration emit,
-      # local-protocol removal, license, provenance metadata, and one coherent version across the
-      # set. CI proved the code works; this proves the tarball is publishable.
+      # local-protocol removal, license, provenance metadata, the product packages on the release
+      # version and every first-party pin exact. CI proved the code works; this proves the tarball is publishable.
       - name: Check packed archives
-        run: pnpm publication:check
+        run: bun run publication:check
 
-      # Skipped, not failed, when this version is already on the registry.
+      # Skipped, not failed, when this version is already on the registry with the same bytes; an
+      # occupied version with different bytes fails, so a changed package always gets a new version.
       #
-      # Most pushes to main do not bump the version — a test, a comment, a rename. Each one used to
-      # end in `409 Conflict - Cannot publish over existing version` and a red release, which is the
-      # shape of failure that teaches everyone to ignore a red release. The next one that meant
-      # something would have been ignored too.
+      # Most pushes to main do not bump a version, so an occupied version with the same bytes is
+      # the ordinary case and stays green.
       #
       # Checked per package rather than once, because the set must stay coherent: if a version is
       # only partly published, the remaining packages still publish and the set converges without
@@ -121,8 +116,14 @@ jobs:
           for package in "${packages[@]}"; do
             name="$(node -p "require('./packages/$package/package.json').name")"
             version="$(node -p "require('./packages/$package/package.json').version")"
-            if npm view "$name@$version" version --registry="$PACKAGE_REGISTRY_URL" >/dev/null 2>&1; then
-              echo "skip    $name@$version is already published"
+            published_integrity="$(npm view "$name@$version" dist.integrity --registry="$PACKAGE_REGISTRY_URL" 2>/dev/null || true)"
+            if [ -n "$published_integrity" ]; then
+              packed_integrity="$(node -p "require('./dist/package-release.json').entries.find((entry) => entry.name === '$name').integrity")"
+              if [ "$published_integrity" != "$packed_integrity" ]; then
+                echo "::error::$name@$version is published with different bytes; give the changed package a new version"
+                exit 1
+              fi
+              echo "skip    $name@$version is already published with these bytes"
               skipped=$((skipped + 1))
               continue
             fi

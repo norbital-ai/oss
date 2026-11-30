@@ -12,8 +12,8 @@
 //   { $obj: fields }            a data object that has one of these keys itself
 // No Node here: in a cell this runs over the cell's globals.
 import { Schema } from 'effect';
-/** A body's unread bytes where the cell's globals hold them (Bolt's `cell-globals.ts`, by this registry key). */
-const BODY_BYTES = Symbol.for('norbital.bolt.bodyBytes');
+/** A body's unread bytes where the cell's globals hold them (Fuselage's `cell-globals.ts`, by this registry key). */
+const BODY_BYTES = Symbol.for('norbital.fuselage.bodyBytes');
 const isObject = (value: unknown): value is object => typeof value === 'object' && value !== null;
 
 /** The kernel refuses a cell whose number differs from its own. */

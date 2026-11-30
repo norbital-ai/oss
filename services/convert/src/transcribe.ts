@@ -1,5 +1,5 @@
 // Audio to a diarised transcript through an audio-input chat model (OpenRouter's chat completions, `input_audio`), ported
-// from bolt-server's speech facility. ffmpeg normalises the recording to mono 16 kHz 32 kbps mp3; it is heard in 300 s
+// from fuselage-server's speech facility. ffmpeg normalises the recording to mono 16 kHz 32 kbps mp3; it is heard in 300 s
 // chunks overlapping by 15 s, one JSON-schema request each, the speakers so far in the prompt so labels carry, and the
 // overlaps merged. A video container is heard from its audio track.
 import { execFile } from 'node:child_process';

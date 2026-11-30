@@ -35,7 +35,7 @@ record, existing children to link, unlink or delete. Explicit commands only; its
 	import Picker from '../kinds/picker.svelte';
 	import Show from '../kinds/show.svelte';
 	import { initial } from '../kinds/kind.js';
-	import { bolt_of } from '../client/context.js';
+	import { fuselage_of } from '../client/context.js';
 	import { label, msg } from '../text/messages.js';
 	import { toast } from '../toast/toast.svelte.js';
 
@@ -63,15 +63,15 @@ record, existing children to link, unlink or delete. Explicit commands only; its
 		disabled?: boolean;
 	} = $props();
 	const kinds = $derived(ctx.ui.kinds),
-		bolt = $derived(bolt_of(ctx));
+		fuselage = $derived(fuselage_of(ctx));
 	const fields = $derived(childFields(kinds.catalog, child));
 	const ops = $derived(SINGLE.filter((op) => child[op] === true));
 	const opText = (op: (typeof SINGLE)[number]) =>
 		op === 'link'
-			? msg(bolt, 'child.link')
+			? msg(fuselage, 'child.link')
 			: op === 'unlink'
-				? msg(bolt, 'child.unlink')
-				: msg(bolt, 'child.delete');
+				? msg(fuselage, 'child.unlink')
+				: msg(fuselage, 'child.delete');
 	const at = (i: number, field: string) => `${name}.create.${i}.${field}`;
 </script>
 
@@ -80,7 +80,7 @@ record, existing children to link, unlink or delete. Explicit commands only; its
 		<div class="border-border grid min-w-0 gap-2 rounded-md border p-2" data-bulk-relation-new={i}>
 			{#each fields as field (field.name)}
 				<label class="text-sm font-medium" for={`${id}-${i}-${field.name}`}
-					>{field.kind.label ?? label(bolt, child.model, field.name)}</label
+					>{field.kind.label ?? label(fuselage, child.model, field.name)}</label
 				>
 				<Editor {ctx}
 					kind={field.kind}
@@ -99,7 +99,7 @@ record, existing children to link, unlink or delete. Explicit commands only; its
 				/>
 				{#if errors.get(at(i, field.name))}
 					<p role="alert" class="text-destructive text-xs">
-						{bolt.t(errors.get(at(i, field.name)) ?? '')}
+						{fuselage.t(errors.get(at(i, field.name)) ?? '')}
 					</p>
 				{/if}
 			{/each}
@@ -110,7 +110,7 @@ record, existing children to link, unlink or delete. Explicit commands only; its
 				{disabled}
 				onclick={() => on_change({ ...value, create: value.create.filter((_, j) => j !== i) })}
 			>
-				{msg(bolt, 'view.removeNew')}
+				{msg(fuselage, 'view.removeNew')}
 			</Button>
 		</div>
 	{/each}
@@ -130,13 +130,13 @@ record, existing children to link, unlink or delete. Explicit commands only; its
 					]
 				})}
 		>
-			{msg(bolt, 'view.addEach')}
+			{msg(fuselage, 'view.addEach')}
 		</Button>
 	{/if}
 	{#if parent_id === undefined}
 		{#if ops.length > 0}
 			<p class="text-meta">
-				{msg(bolt, 'view.relationOne'
+				{msg(fuselage, 'view.relationOne'
 				)}
 			</p>
 		{/if}
@@ -153,7 +153,7 @@ record, existing children to link, unlink or delete. Explicit commands only; its
 							{disabled}
 							onclick={() => on_change({ ...value, [op]: value[op].filter((x) => x !== chosen) })}
 						>
-							{msg(bolt, 'view.removeNew')}
+							{msg(fuselage, 'view.removeNew')}
 						</Button>
 					</div>
 				{/each}
@@ -164,14 +164,14 @@ record, existing children to link, unlink or delete. Explicit commands only; its
 						if (next === null || value[op].some((row) => row.id === next)) return;
 						// an audited child is linked at the revision it was read at
 						const stamp = kinds.catalog?.[child.model]?.audit === false ? [] : ['revision'];
-						fork(bolt.query(by_id(child.model, next, stamp)).pipe(
+						fork(fuselage.query(by_id(child.model, next, stamp)).pipe(
 							Effect.tap((answer) => Effect.sync(() => {
 								const row = first_of(answer, child.model);
 								if (row !== null && !value[op].some((chosen) => chosen.id === next))
 									on_change({ ...value, [op]: [...value[op], row] });
 							})),
 							Effect.catch((error) => Effect.sync(() => {
-								toast.error(bolt.t(error.message));
+								toast.error(fuselage.t(error.message));
 							}))
 						));
 					}}

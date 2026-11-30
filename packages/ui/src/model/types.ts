@@ -9,7 +9,7 @@ export type Page<T = Row> = { rows: readonly T[]; next: string | null; total?: n
 /** A native table page or a supplied row array. */
 export type SourceData<R extends Values> = Page<R> | readonly R[];
 /**
- * The workspace's names as its views see them. Empty here, so ui stays workspace-agnostic: `@norbital-ai/bolt` fills
+ * The workspace's names as its views see them. Empty here, so ui stays workspace-agnostic: `@norbital-ai/fuselage` fills
  * `names` from the workspace's generated index, and `of`, `columns`, `values`, `record` and ids are then checked per
  * model. Unfilled (a host, ui's own tests), any name and any row goes.
  */

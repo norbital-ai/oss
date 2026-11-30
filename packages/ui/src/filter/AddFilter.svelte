@@ -10,7 +10,7 @@
 		on_condition,
 		on_group
 	}: { ctx: UiContext; nested?: boolean; icon_only?: boolean; on_condition(): void; on_group(): void } = $props();
-	const bolt = $derived(words_of(ctx));
+	const fuselage = $derived(words_of(ctx));
 	let open = $state(false);
 </script>
 
@@ -21,17 +21,17 @@
 				{...props}
 				type="button"
 				class="text-muted-foreground hover:text-foreground inline-flex self-start items-center rounded-sm px-1 py-1 text-left text-xs focus-visible:outline focus-visible:outline-2"
-				aria-label={msg(bolt, 'view.addCondition')}
+				aria-label={msg(fuselage, 'view.addCondition')}
 				data-add-filter
 			>
-				+ <span class={icon_only ? 'sr-only' : undefined}>{msg(bolt, 'view.add')}</span>
+				+ <span class={icon_only ? 'sr-only' : undefined}>{msg(fuselage, 'view.add')}</span>
 			</button>
 		{/snippet}
 	</Popover.Trigger>
 	<Popover.Content
 		align="start"
 		class="flex w-52 flex-col gap-1 p-1"
-		aria-label={msg(bolt, 'view.addCondition')}
+		aria-label={msg(fuselage, 'view.addCondition')}
 	>
 		<button
 			type="button"
@@ -41,7 +41,7 @@
 			onclick={() => {
 				open = false;
 				on_condition();
-			}}>{msg(bolt, 'view.addCondition')}</button
+			}}>{msg(fuselage, 'view.addCondition')}</button
 		>
 		<button
 			type="button"
@@ -52,9 +52,9 @@
 				open = false;
 				on_group();
 			}}
-			>{msg(bolt, 'view.addSet')}<span
+			>{msg(fuselage, 'view.addSet')}<span
 				class="text-muted-foreground mt-0.5 block text-xs"
-				>{msg(bolt, 'view.addSetHelp')}</span
+				>{msg(fuselage, 'view.addSetHelp')}</span
 			></button
 		>
 	</Popover.Content>

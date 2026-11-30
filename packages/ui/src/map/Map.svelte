@@ -81,7 +81,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 	import { format_value as show, isPoint, recordText } from '../kinds/kind.js';
 	import { basemap } from './basemap.js';
 	import { open_record } from '../record/navigation.js';
-	import { bolt_of } from '../client/context.js';
+	import { fuselage_of } from '../client/context.js';
 	import { and } from '../filter/scope.js';
 	import { label as labelOf, msg } from '../text/messages.js';
 	import { listRequest, refOf, unref } from '../relations/select.js';
@@ -119,7 +119,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		labels = 'hover',
 		overlays = []
 	}: MapProps<C> = $props();
-	const bolt = $derived(bolt_of(ctx));
+	const fuselage = $derived(fuselage_of(ctx));
 	const host = $derived(ctx.ui.kinds);
 	const catalog = $derived(host.catalog ?? {});
 	const view = viewState(() => ctx, {
@@ -138,7 +138,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 	const page = $derived(
 		queryState(
 			mapped(
-				bolt.model_query(
+				fuselage.model_query(
 					of,
 					request_json(
 						listRequest(
@@ -242,7 +242,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		register_control({
 			id: `map:${of}`,
 			kind: 'map',
-			label: labelOf(bolt, of),
+			label: labelOf(fuselage, of),
 			state: () => ({
 				selected,
 				planning,
@@ -421,24 +421,24 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 							aria-pressed={planning}
 							data-map-plan-toggle
 						>
-							<Icon icon="lucide:route" class="size-4" />{msg(bolt, 'map.plan')}
+							<Icon icon="lucide:route" class="size-4" />{msg(fuselage, 'map.plan')}
 						</Button>
 						<Button
 							variant="outline"
 							size="icon"
-							hint={msg(bolt, 'map.fit')}
-							aria-label={msg(bolt, 'map.fit')}
+							hint={msg(fuselage, 'map.fit')}
+							aria-label={msg(fuselage, 'map.fit')}
 							onclick={fit}><Icon icon="lucide:scan" class="size-4" /></Button
 						>
 					</div>
 					{#if planning}
 						<section
 							class="w-72 max-w-full rounded-lg border bg-popover p-3 text-popover-foreground shadow-deep"
-							aria-label={msg(bolt, 'map.plan')}
+							aria-label={msg(fuselage, 'map.plan')}
 							data-map-plan
 						>
 							<p class="mb-3 text-xs leading-relaxed text-muted-foreground">
-								{msg(bolt, 'map.planHelp', { n: MAX_ROUTE_STOPS })}
+								{msg(fuselage, 'map.planHelp', { n: MAX_ROUTE_STOPS })}
 							</p>
 							<ol class="mb-3 flex max-h-48 flex-col gap-1 overflow-y-auto">
 								{#each stops as stop, i (stop.id)}
@@ -450,7 +450,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 											variant="ghost"
 											size="icon"
 											disabled={i === 0}
-											aria-label={msg(bolt, 'map.moveUp', { name: stop.text })}
+											aria-label={msg(fuselage, 'map.moveUp', { name: stop.text })}
 											onclick={() => moveStop(i, -1)}
 											><Icon icon="lucide:arrow-up" class="size-3.5" /></Button
 										>
@@ -458,14 +458,14 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 											variant="ghost"
 											size="icon"
 											disabled={i === stops.length - 1}
-											aria-label={msg(bolt, 'map.moveDown', { name: stop.text })}
+											aria-label={msg(fuselage, 'map.moveDown', { name: stop.text })}
 											onclick={() => moveStop(i, 1)}
 											><Icon icon="lucide:arrow-down" class="size-3.5" /></Button
 										>
 										<Button
 											variant="ghost"
 											size="icon"
-											aria-label={msg(bolt, 'map.removeStop', { name: stop.text })}
+											aria-label={msg(fuselage, 'map.removeStop', { name: stop.text })}
 											onclick={() => (stopIds = stopIds.filter((id) => id !== stop.id))}
 											><Icon icon="lucide:x" class="size-3.5" /></Button
 										>
@@ -475,8 +475,8 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 							<Combobox
 								value={null}
 								options={stopOptions}
-								placeholder={msg(bolt, 'map.addStop')}
-								aria-label={msg(bolt, 'map.addStop')}
+								placeholder={msg(fuselage, 'map.addStop')}
+								aria-label={msg(fuselage, 'map.addStop')}
 								disabled={stops.length >= MAX_ROUTE_STOPS}
 								on_change={(id) => {
 									if (id !== null) addStop(id);
@@ -490,7 +490,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 										target="_blank"
 										rel="noopener noreferrer"
 										data-map-directions
-										>{msg(bolt, 'map.directions')}<Icon
+										>{msg(fuselage, 'map.directions')}<Icon
 											icon="lucide:arrow-up-right"
 											class="size-3.5"
 										/></Button
@@ -498,7 +498,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 								{#if stops.length > 0}<Button
 										variant="ghost"
 										size="default"
-										onclick={() => (stopIds = [])}>{msg(bolt, 'map.clear')}</Button
+										onclick={() => (stopIds = [])}>{msg(fuselage, 'map.clear')}</Button
 									>{/if}
 							</div>
 						</section>
@@ -598,7 +598,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 											<span
 												class="rounded-badge inline-flex border items-center gap-1 px-1.5 py-0.5 text-xs"
 												data-map-chip={f}
-												><span class="text-muted-foreground">{labelOf(bolt, of, f)}</span
+												><span class="text-muted-foreground">{labelOf(fuselage, of, f)}</span
 												>{@render value(card.row, f)}</span
 											>
 										{/each}
@@ -616,7 +616,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 			</div>
 		</div>
 	{/snippet}
-	<ReadGate {ctx} state={page} what={labelOf(bolt, of)}>
+	<ReadGate {ctx} state={page} what={labelOf(fuselage, of)}>
 		{#snippet children(result)}
 			<div class="flex min-h-0 flex-1 flex-col gap-1" data-view="map">
 				{#if list}
@@ -662,16 +662,16 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 					{@render canvas()}
 				{/if}
 				{#if failed}<p class="text-muted-foreground text-xs">
-						{msg(bolt, 'map.tiles')}
+						{msg(fuselage, 'map.tiles')}
 					</p>{/if}
 				{#if points.length === 0}<p class="text-muted-foreground text-sm" data-read="empty">
-						{msg(bolt, 'map.empty')}
+						{msg(fuselage, 'map.empty')}
 					</p>{/if}
 				{#if failed && !list}<ul class="text-sm">
 						{#each points as p (p.id)}<li>{p.text || p.id}: {p.lat}, {p.lng}</li>{/each}
 					</ul>{/if}
 				{#if result.next !== null}<p class="text-muted-foreground text-xs">
-						{msg(bolt, 'map.limit', { n: limit })}
+						{msg(fuselage, 'map.limit', { n: limit })}
 					</p>{/if}
 			</div>
 		{/snippet}

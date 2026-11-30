@@ -1,10 +1,10 @@
 # Runners and harnesses
 
-Kit: `@norbital-ai/bolt-cli/test`; engine types: `@norbital-ai/bolt/engine`.
+Kit: `@norbital-ai/fuselage-cli/test`; engine types: `@norbital-ai/fuselage/engine`.
 
 ## Runners & time
 
-- Realm root: `bun run test [paths…]`; inside a template: `bolt test`; UI controls: `oss/packages/ui` happy-dom; Chromium tests: `oss/packages/bolt` browser mode. Never add `.svelte` mounts, browser launchers or custom pools to templates (native-memory suites use `pool: 'forks'`).
+- Realm root: `bun run test [paths…]`; inside a template: `fuselage test`; UI controls: `oss/packages/ui` happy-dom; Chromium tests: `oss/packages/fuselage` browser mode. Never add `.svelte` mounts, browser launchers or custom pools to templates (native-memory suites use `pool: 'forks'`).
 - `it.effect` uses `TestClock` (`TestClock.adjust`); `it.live` only for real loopback signals.
 
 ## `TestWorkspace.layer({ root })`

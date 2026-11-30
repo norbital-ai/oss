@@ -1,5 +1,5 @@
-// `@norbital-ai/host-api`: the contract between a host and a Bolt release. A host (Colony, bolt-server, a third
-// party's) depends on this package, never on Bolt's engine; a release's Bolt depends on it and answers it. It owns
+// `@norbital-ai/host-api`: the contract between a host and a Fuselage release. A host (Colony, fuselage-server, a third
+// party's) depends on this package, never on Fuselage's engine; a release's Fuselage depends on it and answers it. It owns
 // every type that crosses: the `HostApi` a release answers (`host.ts`), the facilities and ports a host supplies
 // (`facilities.ts`, `ai.ts`, `browser.ts`, `guest.ts`, `media.ts`, `integrations.ts`, `db.ts`, `logs.ts`, `audit.ts`),
 // the authority a host reads (`authority.ts`), what a host adds to the agent (`tools.ts`) and Studio's port
@@ -10,7 +10,7 @@
 //
 // Versioning: the protocol version is `HOST_API_VERSION`, one integer bumped on any change either side could misread.
 // The package version follows the oss release line for publication; what a host checks is the HOST_API number a
-// release reports (`HostApiCore.version`), which must equal its own (`supports`). Bolt package versions are independent.
+// release reports (`HostApiCore.version`), which must equal its own (`supports`). Fuselage package versions are independent.
 //
 // Node-only parts (signed host operations and the Node port implementations) are
 // `@norbital-ai/host-api/node`; everything here also runs inside a cell.

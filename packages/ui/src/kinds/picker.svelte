@@ -60,7 +60,7 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 	import { currencyOf, format, picker_read } from './kind.js';
 	import { by_id } from '../read/request.js';
 	import { label_read } from '../relations/select.js';
-	import { optional_bolt_of, withOutputs } from '../client/context.js';
+	import { optional_fuselage_of, withOutputs } from '../client/context.js';
 	import { open_record } from '../record/navigation.js';
 
 	let {
@@ -78,7 +78,7 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 		invalid = false
 	}: PickerProps<C> = $props();
 	const controls = use_controls();
-	const bolt = $derived(optional_bolt_of(ctx));
+	const fuselage = $derived(optional_fuselage_of(ctx));
 	const host = $derived(ctx.ui.kinds);
 	const target = $derived(host.catalog?.[of]);
 	const labels = $derived(label ?? target?.label ?? []);
@@ -171,7 +171,7 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 			of !== '' &&
 			readonlyText !== '' &&
 			current?.found !== false &&
-			bolt !== undefined
+			fuselage !== undefined
 	);
 </script>
 

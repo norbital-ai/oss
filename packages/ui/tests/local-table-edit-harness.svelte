@@ -5,7 +5,7 @@
 	import { mount_edge } from '../src/effect/index.js';
 	onDestroy(mount_edge(ManagedRuntime.make(Layer.empty)));
 	import Table from '../src/table/Table.svelte';
-	import { type ViewBolt } from '../src/client/contract.js';
+	import { type ViewFuselage } from '../src/client/contract.js';
 	import { type Row } from '../src/model/types.js';
 	type LocalRow = Row & { name: string; amount: number };
 	let {
@@ -18,7 +18,7 @@
 	const unavailable = (): never => {
 		throw new Error('Unexpected remote call in local table test');
 	};
-	const client: ViewBolt = {
+	const client: ViewFuselage = {
 		refresh: unavailable,
 		sync_control: unavailable,
 		query: unavailable,
@@ -36,7 +36,7 @@
 		locale: 'en',
 		t: (key) => key
 	};
-	const ctx: UiContext = { ui: { bolt: client, kinds: {} } };
+	const ctx: UiContext = { ui: { fuselage: client, kinds: {} } };
 </script>
 
 <Table {ctx}

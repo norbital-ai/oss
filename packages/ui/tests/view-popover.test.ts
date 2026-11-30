@@ -15,7 +15,7 @@ import { reactive } from './kit-state.svelte.js';
 import './dom.ts';
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
-import type { ViewBolt, Json } from '../src/client/contract.ts';
+import type { ViewFuselage, Json } from '../src/client/contract.ts';
 import type { Row } from '../src/model/types.ts';
 import type { Value } from '@norbital-ai/store/kind';
 import type { KindsHost } from '../src/kinds/context.ts';
@@ -91,7 +91,7 @@ const nodesOf = (...args: Parameters<typeof fromWhere>): Node[] => {
 	assert.ok(nodes);
 	return nodes;
 };
-type DescribedFilter = Effect.Success<ReturnType<NonNullable<ViewBolt['describe']>>>;
+type DescribedFilter = Effect.Success<ReturnType<NonNullable<ViewFuselage['describe']>>>;
 const cond = (path: string, op: Op, arg: RawArg | null = null): Extract<Node, { t: 'cond' }> => ({
 	t: 'cond',
 	path,
@@ -465,7 +465,7 @@ it.effect("a condition's operators are the catalogue's, else its kind's", () =>
 	})
 );
 
-// ── mounted views over a scripted bolt ──
+// ── mounted views over a scripted fuselage ──
 /** The condition catalogue the scripted host serves (`filter.options`), for the fixture catalog above. */
 const offers = (c: string): readonly Offer[] =>
 	c !== 'jobs'
@@ -715,7 +715,7 @@ it.live('filter metadata loads on opening, retries a failure on reopening, then 
 					part: 'table',
 					view: Table,
 					props: { of: 'jobs', columns: ['title'] },
-					bolt: s.bolt,
+					fuselage: s.fuselage,
 					catalog: catalog
 				},
 				'/'
@@ -747,7 +747,7 @@ it.live('Table: initial_filter seeds clearable rows, and a cleared choice surviv
 			initial_filter: { status: { eq: 'scheduled' } }
 		};
 		let v = yield* browser(() =>
-			show({ part: 'table', view: Table, props: props, bolt: s.bolt, catalog: catalog }, '/')
+			show({ part: 'table', view: Table, props: props, fuselage: s.fuselage, catalog: catalog }, '/')
 		);
 		assert.deepEqual(s.last().where, { status: { eq: 'scheduled' } });
 		element<HTMLElement>(document, '[data-view-trigger]').click();
@@ -763,7 +763,7 @@ it.live('Table: initial_filter seeds clearable rows, and a cleared choice surviv
 		assert.match(url, /jobs\.where=%7B%7D/);
 		yield* browser(v.done);
 		v = yield* browser(() =>
-			show({ part: 'table', view: Table, props: props, bolt: s.bolt, catalog: catalog }, url)
+			show({ part: 'table', view: Table, props: props, fuselage: s.fuselage, catalog: catalog }, url)
 		);
 		assert.equal(s.last().where, undefined);
 		yield* browser(v.done);
@@ -788,7 +788,7 @@ it.live(
 								or: [{ hours: { gt: 1 } }, { title: { eq: 'x' } }]
 							}
 						},
-						bolt: s.bolt,
+						fuselage: s.fuselage,
 						catalog
 					},
 					'/'
@@ -860,7 +860,7 @@ it.live(
 			const units: ('day' | 'hour' | 'minute' | undefined)[] = [];
 			const day = reactive({ today: '2026-01-02', now: '2026-01-02T03:04:05.000Z' });
 			const s = yield* browser(() => scripted());
-			s.bolt.clock = (unit) => {
+			s.fuselage.clock = (unit) => {
 				units.push(unit);
 				return day;
 			};
@@ -880,7 +880,7 @@ it.live(
 						part: 'table',
 						view: Table,
 						props: { of: 'jobs', columns: ['title', 'hours'] },
-						bolt: s.bolt,
+						fuselage: s.fuselage,
 						catalog
 					},
 					`/?jobs.where=${w}&jobs.order=hours:desc,meta:asc`
@@ -912,7 +912,7 @@ it.live(
 		Effect.gen(function* () {
 			const s = yield* browser(() => scripted());
 			const throwing = {
-				...s.bolt,
+				...s.fuselage,
 				decode: () => {
 					throw new Error('decode failed');
 				}
@@ -924,7 +924,7 @@ it.live(
 						part: 'table',
 						view: Table,
 						props: { of: 'jobs', columns: ['title'] },
-						bolt: throwing,
+						fuselage: throwing,
 						catalog
 					},
 					`/?jobs.where=${w}`
@@ -1123,7 +1123,7 @@ it.live(
 						part: 'board',
 						view: Board,
 						props: { of: 'jobs', by: 'status', card: ['title'], page_size: 1 },
-						bolt: s.bolt,
+						fuselage: s.fuselage,
 						catalog: catalog
 					},
 					'/'
@@ -1191,7 +1191,7 @@ it.live(
 						part: 'table',
 						view: Table,
 						props: { of: 'jobs', columns: ['title', 'hours'] },
-						bolt: s.bolt,
+						fuselage: s.fuselage,
 						catalog: cat
 					},
 					'/'
@@ -1319,7 +1319,7 @@ it.live(
 						part: 'table',
 						view: Table,
 						props: { of: 'jobs', columns: ['title', 'hours'] },
-						bolt: s.bolt,
+						fuselage: s.fuselage,
 						catalog: cat
 					},
 					'/'
@@ -1368,7 +1368,7 @@ it.live(
 						part: 'table',
 						view: Table,
 						props: { of: 'jobs', columns: ['title'] },
-						bolt: s.bolt,
+						fuselage: s.fuselage,
 						catalog
 					},
 					'/'
@@ -1476,7 +1476,7 @@ it.live(
 						part: 'table',
 						view: Table,
 						props: { of: 'jobs', columns: ['title', 'hours'], where: { status: { eq: 'done' } } },
-						bolt: s.bolt,
+						fuselage: s.fuselage,
 						catalog: catalog
 					},
 					'/'
@@ -1545,7 +1545,7 @@ it.live(
 						part: 'table',
 						view: Table,
 						props: { of: 'jobs', columns: ['title', 'hours'], where: { status: { eq: 'done' } } },
-						bolt: fresh.bolt,
+						fuselage: fresh.fuselage,
 						catalog
 					},
 					clearedUrl
@@ -1643,7 +1643,7 @@ function mountCountingBoard(s: Awaited<ReturnType<typeof changingBoard>>) {
 	const app = mount(Harness, {
 		target,
 		props: {
-			bolt: s.bolt,
+			fuselage: s.fuselage,
 			catalog,
 			part: 'board',
 			view: Board,
@@ -1769,7 +1769,7 @@ it.live(
 							columns: ['title'],
 							initial_filter: { window: { contains: '2026-10-29' } }
 						},
-						bolt: s.bolt,
+						fuselage: s.fuselage,
 						catalog: cat
 					},
 					'/'
@@ -1857,7 +1857,7 @@ it.effect(
 						part: 'table',
 						view: Table,
 						props: { of: 'jobs', columns: ['title', 'hours'] },
-						bolt: s.bolt,
+						fuselage: s.fuselage,
 						catalog
 					},
 					'/'

@@ -11,15 +11,15 @@
 	import FieldControl from '../src/form/field-control.svelte';
 	import Form from '../src/form/form.svelte';
 	import Section from '../src/form/section.svelte';
-	import { type ViewBolt } from '../src/client/contract.js';
+	import { type ViewFuselage } from '../src/client/contract.js';
 
-	let { bolt, catalog }: { bolt: ViewBolt; catalog: NonNullable<KindsHost['catalog']> } = $props();
+	let { fuselage, catalog }: { fuselage: ViewFuselage; catalog: NonNullable<KindsHost['catalog']> } = $props();
 	// svelte-ignore state_referenced_locally
-	const ctx: UiContext = { ui: { bolt: bolt, kinds: {
+	const ctx: UiContext = { ui: { fuselage: fuselage, kinds: {
 		get catalog() {
 			return catalog;
 		},
-		query: (request) => bolt.query(request),
+		query: (request) => fuselage.query(request),
 		locale: 'en',
 		zone: 'UTC',
 		currency: 'SGD'

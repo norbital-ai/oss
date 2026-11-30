@@ -1,13 +1,13 @@
 // Answers a host decodes: the release's descriptor header, what the release says about itself, and the identity
-// answers it acts on. Each is decoded with this package's Schemas, never with the host's own Bolt.
+// answers it acts on. Each is decoded with this package's Schemas, never with the host's own Fuselage.
 import { Schema } from 'effect';
 import { StudioManifest } from './studio.ts';
 
 /** The header of a release's `artifact.json` a host reads before any cell runs; the release's `verify` checks the rest. */
 export const ArtifactHeader = Schema.Struct({
-	/** The engine contract the release was built against: the pinned Bolt's `HostApi.contract`. */
+	/** The engine contract the release was built against: the pinned Fuselage's `HostApi.contract`. */
 	contract: Schema.String,
-	/** The `HOST_API_VERSION` that Bolt speaks: a host knows whether it serves the release without booting its cell. */
+	/** The `HOST_API_VERSION` that Fuselage speaks: a host knows whether it serves the release without booting its cell. */
 	host_api: Schema.Number,
 	/** The tenant handle (`norbital.template.json` `key`) and the display name. */
 	handle: Schema.String,
@@ -22,12 +22,14 @@ export const ArtifactHeader = Schema.Struct({
 			has_embeds: Schema.optionalKey(Schema.Boolean)
 		})
 	),
+	/** The client tree's digest, the graph a served document runs (`ShellMeta.client`). */
+	hashes: Schema.optionalKey(Schema.Struct({ client: Schema.String })),
 	/** The release digest: its descriptor and every tree it carries. */
 	hash: Schema.String
 });
 export type ArtifactHeader = typeof ArtifactHeader.Type;
 
-/** `describe`: what a release says about itself, decoded by its own Bolt from its manifest. */
+/** `describe`: what a release says about itself, decoded by its own Fuselage from its manifest. */
 export const ReleaseFacts = Schema.Struct({
 	/** The workspace's IANA time zone. */
 	zone: Schema.String,

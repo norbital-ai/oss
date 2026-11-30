@@ -6,8 +6,8 @@
 # Store serializes and verifies these migration proofs; retain the generator's bytes.
 **/migrations/snapshot.json
 **/migrations/physical.json
-packages/bolt/src/node/audit/**/snapshot.json
-packages/bolt/src/node/audit/**/physical.json
+packages/fuselage-server/src/audit/**/snapshot.json
+packages/fuselage-server/src/audit/**/physical.json
 
 # Tooling / CI
 .turbo/
@@ -19,10 +19,7 @@ packages/bolt/src/node/audit/**/physical.json
 
 # Dependencies & lockfiles
 **/node_modules/
-pnpm-lock.yaml
-pnpm-workspace.yaml
-**/package-lock.json
-**/yarn.lock
+bun.lock
 
 # Env
 .env

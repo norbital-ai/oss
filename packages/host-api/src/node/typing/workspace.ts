@@ -1,5 +1,5 @@
 /// <reference types="node" />
-// A workspace as TypeScript 7's API server (`tsc --api`, `@typescript/native`) reads it, for `bolt check` and for a
+// A workspace as TypeScript 7's API server (`tsc --api`, `@typescript/native`) reads it, for `fuselage check` and for a
 // host's language service: source arrives as data through the server's virtual filesystem (nothing is checked out or
 // written). Each workspace is a virtual root holding its text files, `.svelte` components as svelte2tsx shadows, and
 // `node_modules` mapped onto the host's package store at its canonical paths, so workspaces on the same packages share
@@ -158,7 +158,7 @@ export function filesystem(roots: ReadonlyMap<string, Held>) {
 		)
 	];
 	const inside = (path: string, root: string) => path === root || path.startsWith(`${root}/`);
-	/** Canonical pnpm dependencies remain readable; a package symlink cannot grant access outside node_modules. */
+	/** Canonical installed dependencies remain readable; a package symlink cannot grant access outside node_modules. */
 	const disk = (path: string): string | undefined => {
 		path = resolve(path);
 		const cached = canonical.get(path);
@@ -422,7 +422,7 @@ class TypeCheckError extends Schema.TaggedError<TypeCheckError>()('TypeCheckErro
 }) {}
 
 /** The whole program's diagnostics in a `tsc --api` process of its own, closed when it answers. */
-export const check_workspace = Effect.fn('bolt.check_workspace')(function* (
+export const check_workspace = Effect.fn('fuselage.check_workspace')(function* (
 	files: ReadonlyMap<string, string>,
 	modules: string | undefined,
 	options: { readonly timeout_ms?: number; readonly tsserver_path?: string } = {}

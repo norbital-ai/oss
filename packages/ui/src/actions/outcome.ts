@@ -6,24 +6,24 @@ import type {
 	Outcome,
 	OutcomeFeedback,
 	ProtocolFailure,
-	ViewBolt
+	ViewFuselage
 } from '../client/contract.js';
 import { msg } from '../text/messages.js';
 import { toast } from '../toast/toast.svelte.js';
-export function outcomeText<O extends OutcomeFeedback>(bolt: Pick<ViewBolt, 't'>, o: O): string {
+export function outcomeText<O extends OutcomeFeedback>(fuselage: Pick<ViewFuselage, 't'>, o: O): string {
 	switch (o.kind) {
 		case 'committed':
-			return msg(bolt, 'outcome.saved');
+			return msg(fuselage, 'outcome.saved');
 		case 'pending_approval':
-			return msg(bolt, 'outcome.pending');
+			return msg(fuselage, 'outcome.pending');
 		case 'refused':
-			return bolt.t(o.message);
+			return fuselage.t(o.message);
 		case 'conflict':
-			return msg(bolt, 'outcome.conflict');
+			return msg(fuselage, 'outcome.conflict');
 		case 'unknown':
-			return msg(bolt, 'outcome.unknown');
+			return msg(fuselage, 'outcome.unknown');
 		case 'running':
-			return msg(bolt, 'outcome.running');
+			return msg(fuselage, 'outcome.running');
 	}
 }
 /** Typed action failures as the form and toast presentation's settlement union. */
@@ -42,11 +42,11 @@ export const actOutcome = (action: Effect.Effect<ActSuccess, ActFailure>): Effec
 
 /** Toasts `o`; `saved` replaces the generic "Saved" (a delete says "Deleted"). */
 export function notify<O extends OutcomeFeedback>(
-	bolt: Pick<ViewBolt, 't'>,
+	fuselage: Pick<ViewFuselage, 't'>,
 	o: O,
 	saved?: string
 ): void {
-	const text = o.kind === 'committed' && saved !== undefined ? saved : outcomeText(bolt, o);
+	const text = o.kind === 'committed' && saved !== undefined ? saved : outcomeText(fuselage, o);
 	if (o.kind === 'committed') toast.success(text);
 	else if (o.kind === 'pending_approval' || o.kind === 'running') toast.info(text);
 	else if (o.kind === 'unknown') toast.warning(text);

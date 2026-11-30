@@ -7,7 +7,7 @@ import { it } from '@effect/vitest';
 import type { Json } from '@norbital-ai/store';
 import type { FormSpec } from '../src/form/draft.ts';
 import type { Outcome } from '../src/client/contract.ts';
-import type { Outcome as WireOutcome } from '../../bolt/build/protocol/schema.js';
+import type { Outcome as WireOutcome } from '../../fuselage/build/protocol/schema.js';
 
 const d = await import('../src/form/draft.ts');
 const { FormState } = await import('../src/form/form-state.svelte.ts');
@@ -50,7 +50,7 @@ const text = {
 
 it.live('a custom create form applies explicit presets over defaults once, preserving edits', () =>
 	Effect.gen(function* () {
-		const { bolt } = yield* browser(() => viewFixture());
+		const { fuselage } = yield* browser(() => viewFixture());
 		const spec = specOf(
 			'movements',
 			{
@@ -68,13 +68,13 @@ it.live('a custom create form applies explicit presets over defaults once, prese
 			},
 			'create'
 		);
-		const form = new FormState(spec, null, {}, bolt.act, text);
+		const form = new FormState(spec, null, {}, fuselage.act, text);
 		form.prefill({ activity: 'REVERSAL', original: 'original-1' });
 		assert.equal(form.get('activity'), 'REVERSAL');
 		assert.equal(form.get('original'), 'original-1');
 		form.prefill({ activity: 'ADJUSTMENT' });
 		assert.equal(form.get('activity'), 'REVERSAL');
-		const edited = new FormState(spec, null, {}, bolt.act, text);
+		const edited = new FormState(spec, null, {}, fuselage.act, text);
 		edited.set('activity', 'ADJUSTMENT');
 		edited.prefill({ activity: 'REVERSAL' });
 		assert.equal(edited.get('activity'), 'ADJUSTMENT');
@@ -90,7 +90,7 @@ it.live('a custom create form applies explicit presets over defaults once, prese
 it.live('reset starts a new create request after an unknown outcome', () =>
 	Effect.gen(function* () {
 		const keys: string[] = [];
-		const { bolt } = yield* browser(() =>
+		const { fuselage } = yield* browser(() =>
 			viewFixture({
 				act: (_body, key) => {
 					keys.push(key);
@@ -102,7 +102,7 @@ it.live('reset starts a new create request after an unknown outcome', () =>
 			specOf('quotes', exposure, 'create'),
 			null,
 			{ account: 'a1' },
-			bolt.act,
+			fuselage.act,
 			text
 		);
 		form.set('title', 'Paint');
@@ -166,7 +166,7 @@ it.effect('a create form is the create allowlist, relations as pickers', () =>
 it.live("a view's other writes ride the form's one act and alone enable its save", () =>
 	Effect.gen(function* () {
 		const sent: Json[] = [];
-		const { bolt } = yield* browser(() =>
+		const { fuselage } = yield* browser(() =>
 			viewFixture({
 				act: (body) => {
 					sent.push('acts' in body ? body.acts : null);
@@ -178,7 +178,7 @@ it.live("a view's other writes ride the form's one act and alone enable its save
 			specOf('quotes', exposure, 'update', 'q1'),
 			{ id: 'q1', title: 'A', total: '10.00', note: null, revision: 1 },
 			{},
-			bolt.act,
+			fuselage.act,
 			text
 		);
 		assert.equal(form.dirty, false);
@@ -266,7 +266,7 @@ it.live('an automation submit reports queue admission and retains its native run
 			const started = yield* Deferred.make<void>(),
 				admitted = yield* Deferred.make<void>();
 			const inputs: Json[] = [];
-			const { bolt } = yield* browser(() =>
+			const { fuselage } = yield* browser(() =>
 				viewFixture({
 					act: (body) => {
 						const { callable, input } = single_act(body);
@@ -304,11 +304,11 @@ it.live('an automation submit reports queue admission and retains its native run
 				{ target: 'q1', reason: 'Duplicate' },
 				(acts, options) => {
 					writes++;
-					return bolt.act(acts, options);
+					return fuselage.act(acts, options);
 				},
 				text,
 				undefined,
-				(automation, input) => bolt.run(automation, input)
+				(automation, input) => fuselage.run(automation, input)
 			);
 			const observed: Outcome[] = [];
 			form.on_outcome((outcome) => observed.push(outcome));
@@ -340,7 +340,7 @@ it.live(
 		Effect.gen(function* () {
 			let minted = 0;
 			const requests: { id: string; input: Json }[] = [];
-			const { bolt } = yield* browser(() =>
+			const { fuselage } = yield* browser(() =>
 				viewFixture({
 					uuid: () => `run-${++minted}`,
 					act: (body) => {
@@ -369,10 +369,10 @@ it.live(
 				specOf({ automation: 'close' }, undefined, 'create', undefined, automations.close),
 				null,
 				{ target: 'q1', reason: 'Duplicate' },
-				(acts, options) => bolt.act(acts, options),
+				(acts, options) => fuselage.act(acts, options),
 				text,
 				undefined,
-				(automation, input) => bolt.run(automation, input)
+				(automation, input) => fuselage.run(automation, input)
 			);
 			assert.equal((yield* form.submit())?.kind, 'unknown');
 			const first = form.run;
@@ -572,7 +572,7 @@ it.live(
 				const started = yield* Deferred.make<void>(),
 					upload = yield* Deferred.make<{ id: string; name: string; mime: string }>();
 				const calls: Json[] = [];
-				const { bolt } = yield* browser(() =>
+				const { fuselage } = yield* browser(() =>
 					viewFixture({
 						act: (body) => {
 							const { input } = single_act(body);
@@ -594,7 +594,7 @@ it.live(
 					},
 					'create'
 				);
-				const form = new FormState(spec, null, { title: 'Paint' }, bolt.act, text);
+				const form = new FormState(spec, null, { title: 'Paint' }, fuselage.act, text);
 				let validated = false;
 				form.before_submit(() =>
 					Effect.sync(() => {
@@ -627,28 +627,28 @@ it.live(
 
 it.live('a draft survives a reload keyed to the form, and each changed field says so', () =>
 	Effect.gen(function* () {
-		const { bolt } = yield* browser(() => viewFixture());
+		const { fuselage } = yield* browser(() => viewFixture());
 		localStorage.clear();
 		const spec = specOf('quotes', exposure, 'create');
 		const key = 'norbital.form:test:quotes:new';
-		const form = new FormState(spec, null, {}, bolt.act, text, undefined, undefined, key);
+		const form = new FormState(spec, null, {}, fuselage.act, text, undefined, undefined, key);
 		assert.equal(form.dirty, false);
 		form.set('title', 'Paint');
 		assert.equal(form.field_dirty('title'), true);
 		assert.equal(form.field_dirty('total'), false);
-		const restored = new FormState(spec, null, {}, bolt.act, text, undefined, undefined, key);
+		const restored = new FormState(spec, null, {}, fuselage.act, text, undefined, undefined, key);
 		assert.equal(restored.get('title'), 'Paint');
 		assert.equal(restored.field_dirty('title'), true);
 		const childKey = form.child_storage_key('lines', 'l1');
 		assert.ok(childKey);
-		const child = new FormState(spec, null, {}, bolt.act, text, undefined, undefined, childKey);
+		const child = new FormState(spec, null, {}, fuselage.act, text, undefined, undefined, childKey);
 		child.set('title', 'Unmounted child');
 		const unrelatedKey = `${key}-other`;
 		const unrelated = new FormState(
 			spec,
 			null,
 			{},
-			bolt.act,
+			fuselage.act,
 			text,
 			undefined,
 			undefined,
@@ -665,13 +665,13 @@ it.live('a draft survives a reload keyed to the form, and each changed field say
 
 it.live('refresh with merge updates untouched server-derived fields in edit mode without clobbering active edits or regressing revision', () =>
 	Effect.gen(function* () {
-		const { bolt } = yield* browser(() => viewFixture());
+		const { fuselage } = yield* browser(() => viewFixture());
 		const spec = specOf('quotes', exposure, 'update', 'q1');
 		const form = new FormState(
 			spec,
 			{ id: 'q1', revision: 4, title: 'Original', note: 'Old note', total: { amount: '10', currency: 'SGD' } },
 			{},
-			bolt.act,
+			fuselage.act,
 			text
 		);
 		assert.equal(form.mode, 'edit');

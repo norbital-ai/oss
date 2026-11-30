@@ -271,7 +271,7 @@ it.live('Table retains previous page rows without flashing to a skeleton while t
 		const app = mount(ViewHarness, {
 			target,
 			props: {
-				bolt: fixture.bolt,
+				fuselage: fixture.fuselage,
 				catalog,
 				part: 'table',
 				view: Table,
@@ -366,7 +366,7 @@ it.live('Board keeps existing lane cards mounted while growing its single live p
 		const app = mount(ViewHarness, {
 			target,
 			props: {
-				bolt: fixture.bolt,
+				fuselage: fixture.fuselage,
 				catalog,
 				part: 'board',
 				view: Board,

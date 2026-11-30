@@ -15,7 +15,7 @@
 	import * as Popover from '../primitives/popover/index.js';
 	import type { Values } from '../model/types.js';
 	import { open_record } from '../record/navigation.js';
-	import { optional_bolt_of } from '../client/context.js';
+	import { optional_fuselage_of } from '../client/context.js';
 	import Glyph from '../primitives/icon/Glyph.svelte';
 	import { filesOf } from './value.js';
 	import Overflow from './Overflow.svelte';
@@ -52,12 +52,12 @@
 		/** `false` in a row that opens its own record: a relation shows as text, so a tap never lands on the related record. */
 		link?: boolean;
 	} = $props();
-	const bolt = $derived(optional_bolt_of(ctx));
+	const fuselage = $derived(optional_fuselage_of(ctx));
 	const text = (
 		key: string,
 		fallback: string,
 		vars: { readonly [name: string]: string | number } = {}
-	) => (bolt === undefined ? fill(fallback, vars) : catalogText(bolt, key, fallback, vars));
+	) => (fuselage === undefined ? fill(fallback, vars) : catalogText(fuselage, key, fallback, vars));
 	const files = $derived(filesOf(value ?? null));
 	const host = $derived(ctx.ui.kinds);
 	const field = $derived(kind === undefined ? undefined : field_entry(kind, host));
@@ -154,7 +154,7 @@
 </script>
 
 {#snippet link(of: string, id: string, text: string, icon?: 'link' | 'links' | 'user')}
-	{#if !linked || bolt === undefined}<span
+	{#if !linked || fuselage === undefined}<span
 			class={icon === undefined
 				? 'max-w-full truncate'
 				: 'border-border/80 bg-muted/50 text-foreground inline-flex max-w-full min-w-0 items-center gap-1 rounded-badge border px-2 py-0.5 text-xs leading-4 font-medium align-middle'}
@@ -282,5 +282,5 @@
 {:else if dataEntries(value) !== undefined || Array.isArray(value)}
 	<StructuredData {ctx} {value} mode="view" {name} {row} />
 {:else}
-	{show(value, bolt?.locale ?? host.locale)}
+	{show(value, fuselage?.locale ?? host.locale)}
 {/if}

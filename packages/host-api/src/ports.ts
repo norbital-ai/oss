@@ -9,7 +9,7 @@ export type ArtifactStat = { readonly kind: 'file' | 'directory'; readonly size:
 /**
  * The release's files, read-only. Paths are posix and relative to the release directory (`artifact.json`,
  * `client/index.html`), with no `.`, empty, `\` or NUL segment; `..` only as `../seed/<pack>/…`, the build's seed packs
- * beside the release (`.norbital/bundle` + `.norbital/seed/<pack>`), or `../docs/<file>`, the API reference of the Bolt
+ * beside the release (`.norbital/bundle` + `.norbital/seed/<pack>`), or `../docs/<file>`, the API reference of the Fuselage
  * release it pins (`build/docs/<file>`, for the agent's `docs` tool). The host refuses any other path and resolves
  * symlinks itself, so a path never leaves those roots. `stat` answers `null` for nothing there; `list` answers every
  * file (never a directory) under `dir`, recursively, relative to `dir`, sorted.
@@ -19,7 +19,7 @@ export interface ArtifactPort {
 	list(dir: string, signal: AbortSignal): Promise<readonly string[]>;
 	stat(path: string, signal: AbortSignal): Promise<ArtifactStat | null>;
 }
-/** A built workspace: `bolt build`'s release, with source, format and digests verified by this release. */
+/** A built workspace: `fuselage build`'s release, with source, format and digests verified by this release. */
 export type Release = {
 	/** The host's release id (the artifact digest it records): authorities are compiled per release. */
 	readonly id: string;
@@ -27,7 +27,7 @@ export type Release = {
 	readonly artifact: ArtifactPort;
 };
 /**
- * What every release answers, whatever its Bolt: the version and contract a host admits it by, its cookies, and the
+ * What every release answers, whatever its Fuselage: the version and contract a host admits it by, its cookies, and the
  * static calls over a release. A release's full `HostApi` extends it.
  */
 export type HostApiCore = {
@@ -42,7 +42,7 @@ export type HostApiCore = {
 	cookie_site(secure: boolean): string;
 	/** Refuses an artifact this release did not build or whose files do not match their digests. */
 	verify(release: Release, options: Signal): Promise<void>;
-	/** What the release says about itself, decoded by its own Bolt (`ReleaseFacts`). */
+	/** What the release says about itself, decoded by its own Fuselage (`ReleaseFacts`). */
 	describe(release: Release, options: Signal): Promise<ReleaseFacts>;
 	/** The client page's content security policy for `path`: `frame-ancestors` and `img-src`. */
 	frame_policy(release: Release, path: string, options: Signal): Promise<string>;

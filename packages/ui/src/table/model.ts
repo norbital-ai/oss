@@ -2,7 +2,7 @@ import { format_value as show } from '../kinds/kind.js';
 import type { Fields, Kind } from '../kinds/kind.js';
 import type { ModelExposure } from '../kinds/context.js';
 import type { Values } from '../model/types.js';
-import type { ViewBolt } from '../client/contract.js';
+import type { ViewFuselage } from '../client/contract.js';
 import { fill, humanize, msg } from '../text/messages.js';
 import { valueAt } from '../cell/value.js';
 export type TableState = { after: string | null; q: string };
@@ -71,16 +71,16 @@ export const searchRows = <R extends Values>(
 };
 /** "rows 26–50 of 312"; the count may still be loading. */
 export function rangeText(
-	bolt: Pick<ViewBolt, 't'>,
+	fuselage: Pick<ViewFuselage, 't'>,
 	offset: number,
 	shown: number,
 	count: number | null
 ): string {
 	const from = shown === 0 ? 0 : offset + 1,
 		to = offset + shown;
-	if (shown === 0 && offset === 0) return msg(bolt, 'table.none');
+	if (shown === 0 && offset === 0) return msg(fuselage, 'table.none');
 	// the count is re-read at most every 30 s: a live page ahead of it shows the rows it has, not a stale total
 	return count === null || count < to
-		? msg(bolt, 'table.range', { from, to })
-		: msg(bolt, 'table.rangeOf', { from, to, count });
+		? msg(fuselage, 'table.range', { from, to })
+		: msg(fuselage, 'table.rangeOf', { from, to, count });
 }

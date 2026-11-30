@@ -190,7 +190,7 @@ const LinkStatusFields = {
 export const LinkStatus = Schema.Struct(LinkStatusFields);
 export type LinkStatus = typeof LinkStatus.Type;
 /**
- * One instance as the shell shows it (`GET`/`stream` of `/__bolt/integrations/<instance>`): its link's status and the
+ * One instance as the shell shows it (`GET`/`stream` of `/__fuselage/integrations/<instance>`): its link's status and the
  * host's choices. A malformed member is dropped; a malformed state, instance or driver refuses the whole answer.
  */
 export const InstanceStatus = Schema.Struct({

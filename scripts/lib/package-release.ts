@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { Effect, FileSystem, Schema } from 'effect';
-import { FIRST_PARTY_PACKAGES } from '../../packages/host-api/src/first-party.ts';
+import { FIRST_PARTY_PACKAGES, PRODUCT_PACKAGES } from '../../packages/host-api/src/first-party.ts';
 import { PublicationFailed } from './error.ts';
 const StringMap = Schema.Record(Schema.String, Schema.String);
 export const Manifest = Schema.StructWithRest(
@@ -52,6 +52,10 @@ export type PackageEntry = {
 	readonly version: string;
 	readonly integrity?: string | undefined;
 };
+/**
+ * The public set: the product packages at the workspace release version, every other package at its own version, and
+ * each first-party dependency a workspace link or the exact version its package declares.
+ */
 export const readPublicPackageEntries = Effect.fn('Publication.entries')(function* (
 	repositoryRoot: string
 ) {
@@ -60,7 +64,7 @@ export const readPublicPackageEntries = Effect.fn('Publication.entries')(functio
 		return yield* new PublicationFailed({
 			message: 'The workspace package.json has no release version.'
 		});
-	const entries = yield* Effect.forEach(
+	const manifests = yield* Effect.forEach(
 		publicPackageDirectories,
 		(directory) =>
 			Effect.gen(function* () {
@@ -75,30 +79,29 @@ export const readPublicPackageEntries = Effect.fn('Publication.entries')(functio
 					});
 				if (manifest.version === undefined || manifest.version === '')
 					return yield* new PublicationFailed({ message: `${manifest.name} has no version.` });
-				if (manifest.version !== releaseVersion)
+				if (
+					PRODUCT_PACKAGES.some((name) => name === manifest.name) &&
+					manifest.version !== releaseVersion
+				)
 					return yield* new PublicationFailed({
 						message: `${manifest.name}@${manifest.version} does not match the workspace release ${releaseVersion}.`
 					});
-				for (const section of [
-					'dependencies',
-					'peerDependencies',
-					'optionalDependencies'
-				] as const) {
-					for (const [name, range] of Object.entries(manifest[section] ?? {})) {
-						if (
-							name.startsWith('@norbital-ai/') &&
-							!range.startsWith('workspace:') &&
-							range !== releaseVersion
-						)
-							return yield* new PublicationFailed({
-								message: `${manifest.name} ${section}.${name} is ${range}; the release is ${releaseVersion}.`
-							});
-					}
-				}
-				return { name: manifest.name, version: manifest.version };
+				return { manifest, name: manifest.name, version: manifest.version };
 			}),
 		{ concurrency: 'unbounded' }
 	);
+	const versions = new Map(manifests.map(({ name, version }) => [name, version]));
+	for (const { manifest, name } of manifests)
+		for (const section of ['dependencies', 'peerDependencies', 'optionalDependencies'] as const)
+			for (const [dependency, range] of Object.entries(manifest[section] ?? {}))
+				if (
+					dependency.startsWith('@norbital-ai/') &&
+					!range.startsWith('workspace:') &&
+					range !== versions.get(dependency)
+				)
+					return yield* new PublicationFailed({
+						message: `${name} ${section}.${dependency} is ${range}; ${dependency} is ${versions.get(dependency) ?? 'not in the set'}.`
+					});
 	// a public package FIRST_PARTY_PACKAGES does not name would ship outside every host's and template's first-party set
 	const fs = yield* FileSystem.FileSystem;
 	for (const directory of yield* fs.readDirectory(path.join(repositoryRoot, 'packages'))) {
@@ -109,7 +112,9 @@ export const readPublicPackageEntries = Effect.fn('Publication.entries')(functio
 				message: `packages/${directory} is public but not in @norbital-ai/host-api FIRST_PARTY_PACKAGES.`
 			});
 	}
-	return entries.sort((left, right) => left.name.localeCompare(right.name));
+	return manifests
+		.map(({ name, version }) => ({ name, version }))
+		.sort((left, right) => left.name.localeCompare(right.name));
 });
 export function platformPackageKey(entries: ReadonlyArray<PackageEntry>): string {
 	const identity = entries

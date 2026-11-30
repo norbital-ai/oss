@@ -9,7 +9,7 @@ the limits are the trigger's hint); files dropped anywhere on the field upload t
 	import { Array as Arr } from 'effect';
 	import type { Value, KindOf } from './kind.js';
 
-	/** A `file` field: bytes go to the host first (`bolt.upload`, accept and max checked before), the draft holds refs. */
+	/** A `file` field: bytes go to the host first (`fuselage.upload`, accept and max checked before), the draft holds refs. */
 	export type FileInputProps = {
 		/** The page context (`ctx`), passed whole. */
 		ctx: UiContext;

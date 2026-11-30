@@ -163,7 +163,6 @@ A tooltip on hover or focus of its trigger, with a text or snippet body; where n
 			{align}
 			{avoid_collisions}
 			{collision_padding}
-			trap_focus={false}
 			on_open_auto_focus={(e: Event) => e.preventDefault()}
 			class={cn(
 				'max-w-[min(20rem,calc(100vw-1rem))] px-3 py-1.5 text-xs leading-snug text-pretty [overflow-wrap:anywhere]',

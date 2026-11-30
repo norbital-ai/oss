@@ -335,12 +335,12 @@ const searchLinks = Effect.fnUntraced(function* (
 					)
 	);
 	const references = yield* labelReferences(b, c, a, lv);
-	const query = references.length === 0 ? '' : `bolt_search_filter(${b.bind(text, 'text')})`;
+	const query = references.length === 0 ? '' : `fus_search_filter(${b.bind(text, 'text')})`;
 	return [
 		...relations.filter((x) => x !== 'false'),
 		...references.map(
 			(ref) =>
-				`EXISTS (SELECT 1 FROM ${ref.from} WHERE ${ref.where} AND ${ref.document} @@ ${query} AND bolt_search_document(${ref.label}) @@ ${query})`
+				`EXISTS (SELECT 1 FROM ${ref.from} WHERE ${ref.where} AND ${ref.document} @@ ${query} AND fus_search_document(${ref.label}) @@ ${query})`
 		)
 	];
 });
@@ -491,7 +491,7 @@ const labelReferences = Effect.fnUntraced(function* (
 				label,
 				document: model.record_label.stored
 					? `${x}.${q(SEARCH_COLUMN)}`
-					: `bolt_search_document(${label})`
+					: `fus_search_document(${label})`
 			});
 		}
 	}
@@ -536,10 +536,10 @@ const searchDoc = Effect.fnUntraced(function* (b: Build, c: ExposureInfo, a: str
 	for (const f of readable) {
 		const value = yield* col(b, c, a, f, lv);
 		parts.push(
-			`coalesce(${c.model.fields.get(f)?.pg.endsWith('[]') === true ? `bolt_search_join((${value})::text[])` : `(${value})::text`}, '')`
+			`coalesce(${c.model.fields.get(f)?.pg.endsWith('[]') === true ? `fus_search_join((${value})::text[])` : `(${value})::text`}, '')`
 		);
 	}
-	return parts.length === 0 ? "''::tsvector" : `bolt_search_document(${parts.join(" || ' ' || ")})`;
+	return parts.length === 0 ? "''::tsvector" : `fus_search_document(${parts.join(" || ' ' || ")})`;
 });
 const OPS = { eq: '=', ne: 'IS DISTINCT FROM', lt: '<', lte: '<=', gt: '>', gte: '>=' } as const;
 /** `Pred` → a boolean SQL expression over alias `a` of model `c`. */
@@ -645,7 +645,7 @@ export const pred: (b: Build, c: ExposureInfo, a: string, p: Pred, lv: Level) =>
 				return `(${x} <@ ${b.bind(`(${s.polygon.map((pt) => `(${pt.lng},${pt.lat})`).join(',')})`, 'polygon')})`;
 			}
 			case 'search': {
-				const own = `coalesce(${yield* searchDoc(b, c, a, lv)} @@ bolt_search_filter(${b.bind(p.text, 'text')}), false)`;
+				const own = `coalesce(${yield* searchDoc(b, c, a, lv)} @@ fus_search_filter(${b.bind(p.text, 'text')}), false)`;
 				const linked = yield* searchLinks(b, c, a, p.text, p.via ?? [], lv);
 				return linked.length === 0 ? own : `(${[own, ...linked].join(' OR ')})`;
 			}
@@ -1194,11 +1194,11 @@ export const compile = Effect.fn('Store.compile')(function* (
 			const cleanText = ir.search.replace(/^\/semantic\s+/, ''),
 				lDoc = yield* searchDoc(b, c, l, lv),
 				lTerm = b.bind(cleanText, 'text'),
-				lAny = `bolt_search_query(${lTerm}, false)`,
+				lAny = `fus_search_query(${lTerm}, false)`,
 				lLinked = yield* searchLinks(b, c, l, cleanText, [], lv),
 				lOwn = `coalesce(${lDoc} @@ ${lAny}, false)`,
 				lMatch = lLinked.length === 0 ? lOwn : `(${lOwn} OR ${lLinked.join(' OR ')})`,
-				lRank = `(coalesce(${lDoc} @@ bolt_search_query(${lTerm}, true), false)::int * 2 + coalesce(ts_rank('{1,1,1,1}', ${lDoc}, ${lAny}), 0) + 0.1 / (1 + length(${lDoc})))`,
+				lRank = `(coalesce(${lDoc} @@ fus_search_query(${lTerm}, true), false)::int * 2 + coalesce(ts_rank('{1,1,1,1}', ${lDoc}, ${lAny}), 0) + 0.1 / (1 + length(${lDoc})))`,
 				lWhere = conj(
 					yield* scope(b, c, l, lv),
 					ir.where === undefined ? null : yield* pred(b, c, l, ir.where, lv),
@@ -1227,11 +1227,11 @@ export const compile = Effect.fn('Store.compile')(function* (
 		}
 		const doc = yield* searchDoc(b, c, a, lv),
 			term = b.bind(ir.search, 'text');
-		const any = `bolt_search_query(${term}, false)`;
+		const any = `fus_search_query(${term}, false)`;
 		const linked = yield* searchLinks(b, c, a, ir.search, [], lv);
 		const own = `coalesce(${doc} @@ ${any}, false)`;
 		const match = linked.length === 0 ? own : `(${own} OR ${linked.join(' OR ')})`;
-		const rank = `(coalesce(${doc} @@ bolt_search_query(${term}, true), false)::int * 2 + coalesce(ts_rank('{1,1,1,1}', ${doc}, ${any}), 0) + 0.1 / (1 + length(${doc})))`;
+		const rank = `(coalesce(${doc} @@ fus_search_query(${term}, true), false)::int * 2 + coalesce(ts_rank('{1,1,1,1}', ${doc}, ${any}), 0) + 0.1 / (1 + length(${doc})))`;
 		search = match;
 		if (ir.order === undefined || ir.order.length === 0)
 			first = [{ expr: `(${rank}::float8)`, pg: 'float8', dir: 'desc' }];

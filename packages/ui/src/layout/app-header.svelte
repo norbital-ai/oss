@@ -10,11 +10,11 @@
 	/** The shared app banner, identity and scope controls used by workspace and host shells. */
 	interface AppHeaderProps {
 		/**
-		 * App banner image (`bolt:banner`). Decorative only — copy sits on the dark scrim.
+		 * App banner image (`fuselage:banner`). Decorative only — copy sits on the dark scrim.
 		 * Optional: without one the header keeps its base wash and stays legible.
 		 */
 		src?: string | null;
-		/** App icon (`bolt:icon`). Opaque chip so it stays readable on any banner. */
+		/** App icon (`fuselage:icon`). Opaque chip so it stays readable on any banner. */
 		icon?: string | null;
 		/** The app title, the page's one `h1`; truncated to one line. */
 		title?: string | null;

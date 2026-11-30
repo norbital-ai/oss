@@ -176,7 +176,7 @@ export const DeadlineTimer = {
 };
 
 /**
- * A single-process host's deadlines (bolt-server, `bolt dev`, a release's own port): each announced scope's earliest
+ * A single-process host's deadlines (fuselage-server, `fuselage dev`, a release's own port): each announced scope's earliest
  * deadline wakes it once, a due announcement during its wake pulses it, and a failed wake retries in a minute.
  */
 export const scope_deadlines = <E, R>(callbacks: {

@@ -7,25 +7,25 @@
 	import { type KindsHost } from '../src/kinds/context.js';
 	import Field from '../src/form/field.svelte';
 	import Form from '../src/form/form.svelte';
-	import { type ViewBolt } from '../src/client/contract.js';
+	import { type ViewFuselage } from '../src/client/contract.js';
 
 	let {
-		bolt,
+		fuselage,
 		catalog,
 		record
 	}: {
-		bolt: ViewBolt;
+		fuselage: ViewFuselage;
 		catalog: NonNullable<KindsHost['catalog']>;
 		/** Given, the form views this stored record instead of creating one. */
 		record?: Record<string, string | boolean> & { id: string };
 	} = $props();
 	onDestroy(mount_edge(ManagedRuntime.make(Layer.empty)));
 	// svelte-ignore state_referenced_locally
-	const ctx: UiContext = { ui: { bolt: bolt, kinds: {
+	const ctx: UiContext = { ui: { fuselage: fuselage, kinds: {
 		get catalog() {
 			return catalog;
 		},
-		query: (request) => bolt.query(request),
+		query: (request) => fuselage.query(request),
 		locale: 'en',
 		zone: 'UTC',
 		currency: 'SGD'

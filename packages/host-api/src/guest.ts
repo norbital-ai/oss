@@ -62,7 +62,7 @@ export type GuestAnswers = {
 /**
  * Guest isolates, made and metered by the host. `open` evaluates `prelude` as an `evalClosure` body with the hooks
  * `$0` say (lines buffered for the turn), `$1` random (from `seed`), `$2` digest (`crypto.subtle.digest`'s host half)
- * and `$3` asset (`program.assets` by sha256), then `program.source` as one module bound to `__boltGuest`; it answers
+ * and `$3` asset (`program.assets` by sha256), then `program.source` as one module bound to `__fuselageGuest`; it answers
  * an opaque session id. `start` and `give` run their prelude hook and then `take()`, `take` only `take()` (after a turn
  * whose timer ran): each call is one native slice, under a CPU slot the host takes for it. A session past its unit's
  * CPU budget or its memory ends and rejects with an encoded `HostFailure` of code `cpu_budget` or `memory`; an aborted

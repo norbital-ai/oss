@@ -2,7 +2,7 @@
 // system maps to exactly one icon. All icon consumers resolve through this
 // registry — never hardcode icon strings directly.
 //
-// References may point to Iconify or a Bolt concept's own icon (`concept:*`,
+// References may point to Iconify or a Fuselage concept's own icon (`concept:*`,
 // `@norbital-ai/ui/brand`'s `ConceptIcon`). Render them through `IconWrapper`
 // so product concepts never drift to a substitute glyph in another surface.
 

@@ -1,4 +1,4 @@
-// `@norbital-ai/providers`: Bolt's built-in integration drivers. Bolt and workspaces name only drivers; a host
+// `@norbital-ai/providers`: Fuselage's built-in integration drivers. Fuselage and workspaces name only drivers; a host
 // (providers' `drivers()`, which every host uses) registers these. Facility adapters belong to the host that writes them.
 import type { ProviderDef } from './abi.ts';
 export { to_drivers } from './abi.ts';

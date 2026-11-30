@@ -1,4 +1,4 @@
-// A single-process host's cron clock (bolt-server, `bolt dev`): a minute timer fires each cron whose latest slot is new
+// A single-process host's cron clock (fuselage-server, `fuselage dev`): a minute timer fires each cron whose latest slot is new
 // since the last tick. One run per id at a time; a slot that comes due while its id runs waits, and only the latest
 // waiting slot is kept. There is no watermark: a restart starts from now. A multi-host kernel runs its own clock, with
 // leases and watermarks. Crons arrive as a release answers them (`ActiveWorkspace.crons`), macros already expanded.

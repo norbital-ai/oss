@@ -2,7 +2,7 @@
 	// Each fixture passes the view component it mounts (`view`): a file loads only the components it uses.
 	import type { ComponentProps } from 'svelte';
 	import type { KindsHost } from '../src/kinds/context.js';
-	import type { UiContext, ViewBolt } from '../src/client/contract.js';
+	import type { UiContext, ViewFuselage } from '../src/client/contract.js';
 	import type NativeTable from '../src/table/Table.svelte';
 	import type { TableSource } from '../src/table/Table.svelte';
 	import type Board from '../src/board/Board.svelte';
@@ -36,13 +36,13 @@
 		/** Mounts the view inside a readonly form's controls (a viewed record). */
 		readonly?: boolean;
 	} & (
-		| (Extract<ViewPart, { part: 'point' | 'picker' }> & { bolt?: ViewBolt })
-		| (Exclude<ViewPart, { part: 'point' | 'picker' }> & { bolt: ViewBolt })
+		| (Extract<ViewPart, { part: 'point' | 'picker' }> & { fuselage?: ViewFuselage })
+		| (Exclude<ViewPart, { part: 'point' | 'picker' }> & { fuselage: ViewFuselage })
 	);
 </script>
 
 <script lang="ts">
-	// Mounts the fixture's view under a scripted `bolt` and catalog; a RecordShell inside a Sheet.
+	// Mounts the fixture's view under a scripted `fuselage` and catalog; a RecordShell inside a Sheet.
 	import { Layer, ManagedRuntime } from 'effect';
 	import { onDestroy } from 'svelte';
 	import { mount_edge } from '../src/effect/index.js';
@@ -54,8 +54,8 @@
 	onDestroy(mount_edge(ManagedRuntime.make(Layer.empty)));
 	provideControls(() => ({ readonly: fixture.readonly }));
 	// svelte-ignore state_referenced_locally
-	const client = fixture.bolt;
-	const ctx: UiContext = { ui: { bolt: client, kinds: {
+	const client = fixture.fuselage;
+	const ctx: UiContext = { ui: { fuselage: client, kinds: {
 		get catalog() {
 			return fixture.catalog;
 		},
@@ -72,8 +72,8 @@
 			return fixture.upload;
 		},
 		get query() {
-			const bolt = fixture.bolt;
-			return fixture.query ?? (bolt === undefined ? undefined : (request) => bolt.query(request));
+			const fuselage = fixture.fuselage;
+			return fixture.query ?? (fuselage === undefined ? undefined : (request) => fuselage.query(request));
 		}
 	} } };
 	let boardScope = $state<BoardProps['where']>(undefined);

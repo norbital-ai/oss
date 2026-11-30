@@ -694,9 +694,9 @@ describe('editable migration files', () => {
 				["COPY notes FROM PROGRAM 'id';", /COPY PROGRAM/],
 				['CREATE FUNCTION pwn() RETURNS void LANGUAGE sql SECURITY DEFINER AS $$ SELECT 1; $$;', /SECURITY DEFINER/],
 				['CREATE EXTENSION IF NOT EXISTS plpython3u;', /migration allowlist/],
-				['DELETE FROM bolt_history;', /protected system ledger/],
-				['TRUNCATE TABLE bolt_audit_receipt;', /protected system ledger/],
-				['UPDATE bolt_approvals SET state = \'approved\';', /protected system ledger/]
+				['DELETE FROM fus_history;', /protected system ledger/],
+				['TRUNCATE TABLE fus_audit_receipt;', /protected system ledger/],
+				['UPDATE fus_approvals SET state = \'approved\';', /protected system ledger/]
 			];
 			for (const [sql, pattern] of cases) {
 				const err = yield* failure(check_file({ name: '0002_hostile.sql', sql }));
@@ -710,7 +710,7 @@ describe('editable migration files', () => {
 		})
 	);
 
-	it.live('runs workspace migration SQL under non-superuser bolt_migrator role while blocking ledger tampering and superuser ops at the Postgres layer', () =>
+	it.live('runs workspace migration SQL under non-superuser fus_migrator role while blocking ledger tampering and superuser ops at the Postgres layer', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
 				const pg = yield* database;
@@ -718,14 +718,14 @@ describe('editable migration files', () => {
 					pg,
 					[
 						MIGRATIONS_TABLE,
-						'create table bolt_history (id text primary key, body text not null)',
-						"insert into bolt_history (id, body) values ('h1', 'immutable')",
+						'create table fus_history (id text primary key, body text not null)',
+						"insert into fus_history (id, body) values ('h1', 'immutable')",
 						'create table user_item (id text primary key, title text not null)',
 						"insert into user_item (id, title) values ('u1', 'alpha')"
 					].join(';\n')
 				);
 				yield* script(pg, MIGRATION_ROLE_PREPARE);
-				// User DDL & DML succeed inside bolt_migrator transaction
+				// User DDL & DML succeed inside fus_migrator transaction
 				yield* Effect.promise(() =>
 					pg.exec(`
 						begin;
@@ -741,7 +741,7 @@ describe('editable migration files', () => {
 					pg.query<{ code: string; who: string }>('select code, current_user as who from user_item')
 				);
 				expect(updated.rows[0]?.code).toBe('v2');
-				// Protected ledger DML and superuser operations are denied by Postgres itself under bolt_migrator
+				// Protected ledger DML and superuser operations are denied by Postgres itself under fus_migrator
 				const tryAsMigrator = (sql: string) =>
 					Effect.promise(() =>
 						pg
@@ -765,7 +765,7 @@ describe('editable migration files', () => {
 				});
 				expect(roleCheck).toEqual({ role: MIGRATION_ROLE, superuser: 'off' });
 				expect(yield* tryAsMigrator('delete from store_migration')).toMatch(/permission denied/i);
-				expect(yield* tryAsMigrator('delete from bolt_history')).toMatch(/permission denied/i);
+				expect(yield* tryAsMigrator('delete from fus_history')).toMatch(/permission denied/i);
 				expect(yield* tryAsMigrator("select pg_read_file('/etc/passwd')")).toMatch(/permission denied|must be superuser/i);
 				expect(yield* tryAsMigrator("copy user_item from program 'id'")).toMatch(/permission denied|must be superuser/i);
 			})

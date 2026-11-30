@@ -35,7 +35,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	import type { Kind } from '../kinds/kind.js';
 
 	type TableData<R extends Values> = SourceData<R>;
-	/** A table's source: a model name, a native `bolt.query` read request of one root, or a local row array. */
+	/** A table's source: a model name, a native `fuselage.query` read request of one root, or a local row array. */
 	export type TableSource<R extends Values = Values> = ViewSource<R>;
 	/** The row a source yields: the model's caller row, the read's rows, or the array's element. */
 	export type RowIn<S> = SourceRow<S>;
@@ -86,7 +86,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	export type TableProps<S = TableSource, R extends Values = RowIn<S>, K = ColumnsIn<S>> = {
 		/** The page context (`ctx`), passed whole. */
 		ctx: UiContext;
-		/** The rows: a model name (paged, filtered and sorted by the host, read in the viewer's output: `default` when held, else the first named output they hold), a `bolt.query` read, or a local array. */
+		/** The rows: a model name (paged, filtered and sorted by the host, read in the viewer's output: `default` when held, else the first named output they hold), a `fuselage.query` read, or a local array. */
 		of: S & TableSource<R & Partial<K>>;
 		/** The columns in order. Default: every field the model exposes to the viewer. */
 		columns?: readonly Col<R, K>[];
@@ -166,8 +166,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	import { KINDS } from '../kinds/registry.js';
 	import { open_record } from '../record/navigation.js';
 	import { provide_model } from '../model/context.js';
-	import { optional_bolt_of } from '../client/context.js';
-	import type { ViewBolt } from '../client/contract.js';
+	import { optional_fuselage_of } from '../client/context.js';
+	import type { ViewFuselage } from '../client/contract.js';
 	import EmptyState from '../primitives/empty-state/EmptyState.svelte';
 	import Glyph from '../primitives/icon/Glyph.svelte';
 	import ColumnMenu from './ColumnMenu.svelte';
@@ -226,14 +226,14 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		add,
 		remove
 	}: TableProps<S, RowIn<S>, ColumnsIn<S>> = $props();
-	const client = $derived(optional_bolt_of(ctx));
+	const client = $derived(optional_fuselage_of(ctx));
 	if (untrack(() => client === undefined && !localSource(of)))
-		throw new Error('A view needs the shell: pass the page ctx with its ui.bolt.');
+		throw new Error('A view needs the shell: pass the page ctx with its ui.fuselage.');
 	const host = () => {
 		if (client === undefined) throw new Error('A remote table needs the shell.');
 		return client;
 	};
-	const text: Pick<ViewBolt, 't'> = $derived(client ?? { t: (key) => key });
+	const text: Pick<ViewFuselage, 't'> = $derived(client ?? { t: (key) => key });
 	const kinds = $derived(ctx.ui.kinds);
 
 	type ReadRow = RowIn<S> & Partial<ColumnsIn<S>>;
@@ -403,12 +403,16 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	const LAYOUT = $derived(`ui.table.${urlKey}`);
 	const layoutStore = untrack(
 		() =>
-			new PersistedState<Layout>(LAYOUT, {}, {
-				serializer: {
-					serialize: (value) => JSON.stringify(value),
-					deserialize: (raw) => Result.getOrElse(decodeLayout(raw), (): Layout => ({}))
+			new PersistedState<Layout>(
+				LAYOUT,
+				{},
+				{
+					serializer: {
+						serialize: (value) => JSON.stringify(value),
+						deserialize: (raw) => Result.getOrElse(decodeLayout(raw), (): Layout => ({}))
+					}
 				}
-			})
+			)
 	);
 	const initialLayout: Layout = layoutStore.current;
 	let pinned = $state<string[]>(initialLayout.pinned ?? []);
@@ -454,16 +458,17 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		clearSelection();
 		win.reset();
 	};
-	// a new filter or sort starts from the first page
-	onChange_(
-		() => [vs.where, vs.order],
-		() => restart({}),
-		{ lazy: true }
-	);
-
 	// ── the page (cursor-only, live) ──
 	const scope = $derived(and(and(where, hidden_where), vs.where));
 	const order = $derived(vs.order.length > 0 ? orderOf(vs.order) : order_by);
+	// a new scope (the author's or the viewer's filter) or sort starts from the first page with nothing selected; by
+	// value, so an equal `where` re-created in place keeps both
+	const pageScope = $derived(JSON.stringify([scope, order]));
+	onChange_(
+		() => pageScope,
+		() => restart({}),
+		{ lazy: true }
+	);
 	/** The page's search: the declared index's `search`, else a `where` over the label fields. */
 	const searched = $derived(
 		indexed
@@ -980,7 +985,9 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	const fullText = (row: ReadRow, f: string) => {
 		const value = valueAt(presentRow(row), f);
 		if (identifierColumn(f, row)) return recordText(exposed, row) || show(value, client?.locale);
-		return refOf(presentRow(row), f)?.text ?? (structured(value) ? '' : show(value, client?.locale));
+		return (
+			refOf(presentRow(row), f)?.text ?? (structured(value) ? '' : show(value, client?.locale))
+		);
 	};
 	/** Plain cell text: its overflow can open a popover without swallowing a link or a control. */
 	const plainText = (row: ReadRow, f: string) => {
@@ -1048,10 +1055,12 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 			field: col.field
 		})}{:else if identifierColumn(col.field, row) && recordText(exposed, row)}<Overflow
 			text={recordText(exposed, row)}
-			expand="never"><span data-record-label>{recordText(exposed, row)}</span></Overflow
+			expand="never"
 		>
-	{:else if plainText(row, col.field)}<Overflow text={fullText(row, col.field)} expand="never"
-			><Value
+			<span data-record-label>{recordText(exposed, row)}</span>
+		</Overflow>
+	{:else if plainText(row, col.field)}<Overflow text={fullText(row, col.field)} expand="never">
+			<Value
 				{ctx}
 				value={valueAt(displayed, col.field)}
 				kind={kindOf(col.field)}
@@ -1060,8 +1069,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 				name={col.field}
 				dense
 				link={false}
-			/></Overflow
-		>{:else}<Value
+			/>
+		</Overflow>{:else}<Value
 			{ctx}
 			value={valueAt(displayed, col.field)}
 			kind={kindOf(col.field)}
@@ -1179,8 +1188,10 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 								onclick={() => {
 									vs.clear();
 									qText = '';
-								}}>{msg(text, 'view.clearAll')}</Button
+								}}
 							>
+								{msg(text, 'view.clearAll')}
+							</Button>
 						</EmptyState>
 					{:else}
 						<EmptyState
@@ -1191,8 +1202,9 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 							{#if canNew}<Button
 									onclick={() =>
 										typeof tb.new === 'function' ? tb.new() : open_record(model, 'new', contexts)}
-									><Glyph name="plus" />{msg(text, 'table.new')}</Button
-								>{/if}
+								>
+									<Glyph name="plus" />{msg(text, 'table.new')}
+								</Button>{/if}
 						</EmptyState>
 					{/if}
 				</div>
@@ -1222,14 +1234,14 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 							<thead class="bg-surface-table-header sticky top-0 z-20">
 								<tr>
 									{#if selectable}
-										<th class="bg-surface-table-header sticky left-0 z-10 w-8 px-2!"
-											><input
+										<th class="bg-surface-table-header sticky left-0 z-10 w-8 px-2!">
+											<input
 												type="checkbox"
 												aria-label={msg(text, 'table.selectAll')}
 												checked={pageAll(rows)}
 												onchange={(e) => togglePage(rows, e.currentTarget.checked)}
-											/></th
-										>
+											/>
+										</th>
 									{/if}
 									{#each ordered as c, ci (colOf(c).field)}
 										{@const f = colOf(c).field}
@@ -1301,9 +1313,13 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 								</tr>
 							</thead>
 							<tbody class={refreshing ? 'opacity-60 transition-opacity' : undefined}>
-								{#if win.on}<tr aria-hidden="true" {@attach win.anchor}
-										><td colspan={span} class="border-0! p-0! text-[0px] leading-none" style:height="{win.before}px"></td></tr
-									>{/if}
+								{#if win.on}<tr aria-hidden="true" {@attach win.anchor}>
+										<td
+											colspan={span}
+											class="border-0! p-0! text-[0px] leading-none"
+											style:height="{win.before}px"
+										></td>
+									</tr>{/if}
 								{#each win.slice(rows) as row, j (row['id'] ?? win.start + j)}
 									{@const i = win.start + j}
 									{@const key = rowKey(i)}
@@ -1349,8 +1365,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 																toggleRowCheck(row.id, !selected.has(row.id), true);
 															}
 														}}
-														onchange={(e) =>
-															toggleRowCheck(row.id, e.currentTarget.checked, false)}
+														onchange={(e) => toggleRowCheck(row.id, e.currentTarget.checked, false)}
 													/>{/if}
 											</td>
 										{/if}
@@ -1391,8 +1406,10 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 														{#if ci === 0 && held?.pending_delete === true}<Badge
 																variant="destructive"
 																class="mr-1.5 align-middle"
-																data-pending-delete-badge>{msg(text, 'table.pendingDelete')}</Badge
-															>{/if}
+																data-pending-delete-badge
+															>
+																{msg(text, 'table.pendingDelete')}
+															</Badge>{/if}
 														{@render cell(row, col)}
 													</div>
 												{/if}
@@ -1415,15 +1432,19 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 											</td>
 										{/if}
 										{#if actions.length > 0 || (kind === 'local' && on_change && remove)}
-											<td class={['bg-card z-[1]', ACTS_EDGE]} data-row-actions
-												><RowMenu {ctx} actions={rowMenu(row)} /></td
-											>
+											<td class={['bg-card z-[1]', ACTS_EDGE]} data-row-actions>
+												<RowMenu {ctx} actions={rowMenu(row)} />
+											</td>
 										{/if}
 									</tr>
 								{/each}
-								{#if win.on && win.after > 0}<tr aria-hidden="true"
-										><td colspan={span} class="border-0! p-0! text-[0px] leading-none" style:height="{win.after}px"></td></tr
-									>{/if}
+								{#if win.on && win.after > 0}<tr aria-hidden="true">
+										<td
+											colspan={span}
+											class="border-0! p-0! text-[0px] leading-none"
+											style:height="{win.after}px"
+										></td>
+									</tr>{/if}
 							</tbody>
 						</table>
 					</div>
@@ -1484,8 +1505,10 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 									on_open={() => open(row)}
 								>
 									{#snippet title()}{#if (exposed?.record_label !== undefined || typeof row['$label'] === 'string' || exposed?.label.length === 0) && lead?.cell === undefined && recordText(exposed, row)}<span
-												data-record-label>{recordText(exposed, row)}</span
-											>{:else if lead !== undefined}{@render cell(row, lead)}{/if}{/snippet}
+												data-record-label
+											>
+												{recordText(exposed, row)}
+											</span>{:else if lead !== undefined}{@render cell(row, lead)}{/if}{/snippet}
 									{#snippet value(field)}{@const c = fields.find(
 											(x) => x.field === field
 										)}{#if c}{@render cell(row, c)}{/if}{/snippet}

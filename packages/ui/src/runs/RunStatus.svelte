@@ -22,7 +22,7 @@ The live status of one automation run: queued, running with its progress, waitin
 
 <script lang="ts">
 	// One run, live: status, progress, the error code, and download links for the files it returned.
-	import { bolt_of } from '../client/context.js';
+	import { fuselage_of } from '../client/context.js';
 	import { watch } from '../read/live.svelte.js';
 	import { humanize, msg, catalogText } from '../text/messages.js';
 	import { progressOf, progressText, runFiles } from './facts.js';
@@ -30,9 +30,9 @@ The live status of one automation run: queued, running with its progress, waitin
 	import ReadGate from '../read/ReadGate.svelte';
 
 	let { ctx, automation, run, title, download = false }: RunStatusProps = $props();
-	const bolt = $derived(bolt_of(ctx));
+	const fuselage = $derived(fuselage_of(ctx));
 	const id = $derived(typeof run === 'string' ? run : run.id);
-	const runs = $derived(bolt.runs);
+	const runs = $derived(fuselage.runs);
 	const given = $derived(
 		typeof run !== 'string' && 'status' in run ? { rows: [run], next: null } : null
 	);
@@ -58,7 +58,7 @@ The live status of one automation run: queued, running with its progress, waitin
 
 {#if runs === undefined && given === null}
 	<p role="status" class="text-muted-foreground text-sm" data-run={id}>
-		{msg(bolt, 'run.unavailable', { id })}
+		{msg(fuselage, 'run.unavailable', { id })}
 	</p>
 {:else}
 	<ReadGate {ctx} {state} what={automation}>
@@ -66,7 +66,7 @@ The live status of one automation run: queued, running with its progress, waitin
 			{@const r = page.rows[0]}
 			{#if r === undefined}
 				<p role="status" class="text-muted-foreground text-sm" data-run={id}>
-					{msg(bolt, 'run.not_found', { id })}
+					{msg(fuselage, 'run.not_found', { id })}
 				</p>
 			{:else}
 				{@const p = progressOf(r)}
@@ -75,23 +75,23 @@ The live status of one automation run: queued, running with its progress, waitin
 					<div class="flex items-center gap-2">
 						<span class="font-medium"
 							>{title ??
-								(bolt.t(`automations.${automation}.label`) === `automations.${automation}.label`
+								(fuselage.t(`automations.${automation}.label`) === `automations.${automation}.label`
 									? humanize(automation.slice(automation.lastIndexOf('.') + 1))
-									: bolt.t(`automations.${automation}.label`))}</span
+									: fuselage.t(`automations.${automation}.label`))}</span
 						>
 						<span class="text-muted-foreground"
-							>{catalogText(bolt, `run.status.${r.status}`, r.status)}</span
+							>{catalogText(fuselage, `run.status.${r.status}`, r.status)}</span
 						>
 						{#if (r.attempt_count ?? 0) > 1}<span class="text-muted-foreground text-xs"
-								>{msg(bolt, 'run.attempt', { n: r.attempt_count ?? 0 })}</span
+								>{msg(fuselage, 'run.attempt', { n: r.attempt_count ?? 0 })}</span
 							>{/if}
 					</div>
 					{#if r.status === 'waiting'}<p class="text-muted-foreground text-xs">
 							{r.due_at === undefined || Number.isNaN(Date.parse(r.due_at))
-								? msg(bolt, 'run.waiting')
-								: msg(bolt, 'run.waitingUntil', {
+								? msg(fuselage, 'run.waiting')
+								: msg(fuselage, 'run.waitingUntil', {
 										at: format({ kind: 'instant' }, r.due_at, {
-											locale: bolt.locale,
+											locale: fuselage.locale,
 											zone: ctx.ui.kinds.zone
 										})
 									})}
@@ -105,8 +105,8 @@ The live status of one automation run: queued, running with its progress, waitin
 					{#each runFiles(r) as f (f.id)}
 						<a
 							class="text-primary text-xs underline-offset-4 hover:underline"
-							href={bolt.file_url(f)}
-							download={f.name}>{msg(bolt, 'run.download', { name: f.name })}</a
+							href={fuselage.file_url(f)}
+							download={f.name}>{msg(fuselage, 'run.download', { name: f.name })}</a
 						>
 					{/each}
 				</div>

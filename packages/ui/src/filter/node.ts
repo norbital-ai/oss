@@ -101,7 +101,7 @@ export const jsonObject = (v: Json | undefined): v is { readonly [key: string]: 
 	typeof v === 'object' && v !== null && !Array.isArray(v);
 
 // ── variables at the page's clock ──
-/** What a time variable resolves against: the page's `bolt.clock('day')` and the workspace zone. */
+/** What a time variable resolves against: the page's `fuselage.clock('day')` and the workspace zone. */
 export type FilterClock = { readonly today: string; readonly now: string; readonly zone: string };
 
 /** Whether a condition is complete (an incomplete row is shown but not sent). */

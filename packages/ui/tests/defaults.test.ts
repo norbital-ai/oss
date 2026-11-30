@@ -9,7 +9,7 @@ const messages = await import('../src/text/messages.ts');
 const relations = await import('../src/relations/select.ts');
 const csv = await import('../src/table/csv.ts');
 const d = await import('../src/form/draft.ts');
-import type { ViewBolt } from '../src/client/contract.ts';
+import type { ViewFuselage } from '../src/client/contract.ts';
 import type { Row, Page, Values } from '../src/model/types.ts';
 import type { Fields, Value } from '@norbital-ai/store/kind';
 import type { KindsHost } from '../src/kinds/context.ts';
@@ -223,8 +223,8 @@ async function fake(
 		aggregate?(): Values;
 		sync_control?: ViewScript['sync_control'];
 		catalog?: ViewScript['catalog'];
-		t?: ViewBolt['t'];
-		runs?: ViewBolt['runs'];
+		t?: ViewFuselage['t'];
+		runs?: ViewFuselage['runs'];
 	} = {}
 ) {
 	const reads: { c: string; o: ReadOptions }[] = [];
@@ -240,7 +240,7 @@ async function fake(
 		aggregate: () => extra.aggregate?.() ?? { count: rows.length },
 		history: () => []
 	});
-	return { bolt: client.bolt, reads };
+	return { fuselage: client.fuselage, reads };
 }
 const settle = async () => {
 	for (let i = 0; i < 5; i++) {
@@ -256,13 +256,13 @@ afterEach(async () => {
 });
 async function show(
 	part: DefaultsPart,
-	bolt: ViewBolt,
+	fuselage: ViewFuselage,
 	catalog: NonNullable<KindsHost['catalog']> = {}
 ) {
 	history.replaceState(null, '', '/');
 	const target = document.createElement('div');
 	document.body.append(target);
-	const app = mount(Harness, { target, props: { bolt, catalog, ...part } });
+	const app = mount(Harness, { target, props: { fuselage, catalog, ...part } });
 	mounted.push(async () => {
 		await unmount(app);
 		target.remove();
@@ -300,10 +300,10 @@ const ROW = {
 };
 
 test('Table: a row click opens its record; links, buttons and selected text do not; Enter opens a focused row', async () => {
-	const { bolt } = await fake([ROW]);
+	const { fuselage } = await fake([ROW]);
 	const t = await show(
 		{ part: 'table', props: { of: 'jobs', columns: ['title', 'kind'] } },
-		bolt,
+		fuselage,
 		jobs
 	);
 	const tr = element(t, '[data-table-wide] tbody tr:not([aria-hidden])');
@@ -326,10 +326,10 @@ test('Table: a row has no open button and no cell expand: the row itself opens',
 		get: () => 500
 	});
 	try {
-		const { bolt } = await fake([ROW]);
+		const { fuselage } = await fake([ROW]);
 		const t = await show(
 			{ part: 'table', props: { of: 'jobs', columns: ['title', 'kind'] } },
-			bolt,
+			fuselage,
 			jobs
 		);
 		const tr = element(t, '[data-table-wide] tbody tr:not([aria-hidden])');
@@ -341,10 +341,10 @@ test('Table: a row has no open button and no cell expand: the row itself opens',
 });
 
 test('Table inside a sheet: the row and the phone card still open their record (the sheet is no control of the row)', async () => {
-	const { bolt } = await fake([ROW]);
+	const { fuselage } = await fake([ROW]);
 	const t = await show(
 		{ part: 'table', props: { of: 'jobs', columns: ['title', 'kind'] } },
-		bolt,
+		fuselage,
 		jobs
 	);
 	t.setAttribute('role', 'dialog'); // a project's RecordShell sheet around its Trials table
@@ -354,7 +354,7 @@ test('Table inside a sheet: the row and the phone card still open their record (
 	phoneWidth();
 	const phone = await show(
 		{ part: 'table', props: { of: 'jobs', columns: ['title', 'kind'] } },
-		bolt,
+		fuselage,
 		jobs
 	);
 	phone.setAttribute('role', 'dialog');
@@ -370,13 +370,13 @@ test("Table: search falls back to the label fields; the empty text keeps the lab
 			fields: { title: { kind: 'text' } }
 		}
 	};
-	const { bolt, reads } = await fake([], {
+	const { fuselage, reads } = await fake([], {
 		catalog: cat,
 		t: (key) => (key === 'models.sow_documents.label' ? 'SOW documents' : key)
 	});
 	const t = await show(
 		{ part: 'table', props: { of: 'sow_documents', columns: ['title'] } },
-		bolt,
+		fuselage,
 		cat
 	);
 	assert.match(t.textContent ?? '', /No SOW documents yet/);
@@ -398,10 +398,10 @@ test("Table: search falls back to the label fields; the empty text keeps the lab
 });
 
 test('record sheet: an explicit title and subtitle still win', async () => {
-	const { bolt } = await fake([ROW]);
+	const { fuselage } = await fake([ROW]);
 	await show(
 		{ part: 'record', props: { of: 'jobs', id: 'j1', title: 'Custom', subtitle: 'Line' } },
-		bolt,
+		fuselage,
 		jobs
 	);
 	const head = element(document, '[role=dialog] [data-record-head]');
@@ -410,12 +410,12 @@ test('record sheet: an explicit title and subtitle still win', async () => {
 });
 
 test('a record in a final state: its state is read-only and there is no Save', async () => {
-	const { bolt } = await fake([]);
+	const { fuselage } = await fake([]);
 	const won = { ...ROW, status: 'won' };
 	const cat = { jobs: { ...jobs.jobs, update: { columns: ['status'] } } };
 	const t = await show(
 		{ part: 'form', props: { of: 'jobs', mode: 'update', id: 'j1', record: won } },
-		bolt,
+		fuselage,
 		cat
 	);
 	assert.ok(t.querySelector('[data-field=status][data-readonly]'));
@@ -427,7 +427,7 @@ test('select-all: the card list selects its page, then every matching row', asyn
 	phoneWidth();
 	const all = Array.from({ length: 30 }, (_, i) => ({ ...ROW, id: `j${i}`, title: `Job ${i}` }));
 	const reads: ReadOptions[] = [];
-	const { bolt } = await fake(all.slice(0, 25), {
+	const { fuselage } = await fake(all.slice(0, 25), {
 		read: (_c, o) => {
 			reads.push(o);
 			const rows = everyRow(o) ? all.map((r) => ({ id: r.id })) : all.slice(0, 25);
@@ -437,7 +437,7 @@ test('select-all: the card list selects its page, then every matching row', asyn
 	});
 	const t = await show(
 		{ part: 'table', props: { of: 'jobs', columns: ['title'], toolbar: { select: true } } },
-		bolt,
+		fuselage,
 		jobs
 	);
 	const card = element(t, '[data-table-card]');
@@ -475,7 +475,7 @@ test('select-all discards a matching result from before the search changed', asy
 	const requested = Promise.withResolvers<void>();
 	const oldSelection = Promise.withResolvers<Page>();
 	const result = { ...ROW, id: 'filtered', title: 'Filtered' };
-	const { bolt } = await fake([ROW], {
+	const { fuselage } = await fake([ROW], {
 		read: (_model, options) => {
 			if (everyRow(options)) {
 				requested.resolve();
@@ -488,7 +488,7 @@ test('select-all discards a matching result from before the search changed', asy
 	});
 	const target = await show(
 		{ part: 'table', props: { of: 'jobs', columns: ['title'], toolbar: { select: true } } },
-		bolt,
+		fuselage,
 		{ ...jobs, jobs: { ...jobs.jobs, search: ['title'] } }
 	);
 	element<HTMLInputElement>(target, '[data-select-page]').click();
@@ -511,7 +511,7 @@ test('select-all discards a matching result from before the search changed', asy
 
 test("CustomView with `model`: the menu offers that model's file sync, and the search stays on the view's own rows", async () => {
 	const synced: { model: string; sync: string; input: Value }[] = [];
-	const { bolt } = await fake([], {
+	const { fuselage } = await fake([], {
 		sync_control: ({ model, sync, input }) => {
 			synced.push({ model, sync, input });
 			return { kind: 'committed', output: null, records: [] };
@@ -530,7 +530,7 @@ test("CustomView with `model`: the menu offers that model's file sync, and the s
 		key: 'roster',
 		toolbar: { title: 'Roster', context: { site: 's1' } }
 	};
-	const t = await show({ part: 'custom', props: { ...props, model: 'jobs' } }, bolt, cat);
+	const t = await show({ part: 'custom', props: { ...props, model: 'jobs' } }, fuselage, cat);
 	element(t, '[data-view-actions]').click();
 	await settle();
 	const row = document.querySelector('[data-view-menu] [data-menu-item="export:sheet:xlsx"]');
@@ -551,7 +551,7 @@ test("CustomView with `model`: the menu offers that model's file sync, and the s
 		"it searches the roster's columns, not jobs' fields"
 	);
 	assert.equal(document.querySelector('[data-search-commands]'), null);
-	const plain = await show({ part: 'custom', props }, bolt, cat);
+	const plain = await show({ part: 'custom', props }, fuselage, cat);
 	assert.equal(
 		plain.querySelector('[data-view-actions]'),
 		null,
@@ -563,7 +563,7 @@ test('form reads keep the current draft when an older row resolves last', async 
 	const { reactive } = await import('./kinds-state.svelte.ts');
 	const pending = new Map<string, (row: Row) => void>();
 	const calls: string[] = [];
-	const { bolt } = await fake([], {
+	const { fuselage } = await fake([], {
 		get: (_c, id) => {
 			calls.push(id);
 			return new Promise<Row>((resolve) => {
@@ -572,7 +572,7 @@ test('form reads keep the current draft when an older row resolves last', async 
 		}
 	});
 	const state = reactive({
-		bolt,
+		fuselage,
 		catalog: jobs,
 		part: 'form' as const,
 		props: { of: 'jobs', id: 'a', fields: ['title'] }
@@ -616,7 +616,7 @@ test('form reads keep the current draft when an older row resolves last', async 
 
 test('form one-shot reads retain missing/error feedback and supplied rows avoid a read', async () => {
 	const calls: string[] = [];
-	const { bolt } = await fake([], {
+	const { fuselage } = await fake([], {
 		get: (_c, id) => {
 			calls.push(id);
 			return Response.json(
@@ -627,7 +627,7 @@ test('form one-shot reads retain missing/error feedback and supplied rows avoid 
 	});
 	const missing = await show(
 		{ part: 'form', props: { of: 'jobs', id: 'missing', fields: ['title'] } },
-		bolt,
+		fuselage,
 		jobs
 	);
 	assert.match(missing.textContent ?? '', /Not found|notFound/);
@@ -643,7 +643,7 @@ test('form one-shot reads retain missing/error feedback and supplied rows avoid 
 				fields: ['title']
 			}
 		},
-		bolt,
+		fuselage,
 		jobs
 	);
 	assert.equal(supplied.querySelector('input')?.value, 'Provided');

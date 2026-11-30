@@ -8,7 +8,7 @@ const dependencies = (name: string) =>
 		readFileSync(new URL(`../../packages/${name}/package.json`, import.meta.url), 'utf8')
 	).dependencies;
 it.each(['host-api', 'providers'])(
-	'%s has no transitive dependency on Bolt or its standalone host',
+	'%s has no transitive dependency on Fuselage or its standalone host',
 	(name) => {
 		const seen = new Set<string>();
 		const visit = (name: string) => {
@@ -17,9 +17,10 @@ it.each(['host-api', 'providers'])(
 			for (const dependency of Object.keys(dependencies(name)))
 				if (dependency.startsWith('@norbital-ai/')) {
 					const child = dependency.slice('@norbital-ai/'.length);
-					expect(['bolt', 'bolt-cli', 'bolt-server', 'ui'], `${name} → ${child}`).not.toContain(
-						child
-					);
+					expect(
+						['fuselage', 'fuselage-cli', 'fuselage-server', 'ui'],
+						`${name} → ${child}`
+					).not.toContain(child);
 					visit(child);
 				}
 		};
@@ -35,7 +36,7 @@ it('the compiler dependency closure does not include delivery providers', () => 
 			if (dependency.startsWith('@norbital-ai/')) visit(dependency.slice('@norbital-ai/'.length));
 		}
 	};
-	visit('bolt-cli');
+	visit('fuselage-cli');
 	for (const provider of ['@norbital-ai/providers', 'web-push', 'imapflow', 'nodemailer'])
 		expect(seen).not.toContain(provider);
 });

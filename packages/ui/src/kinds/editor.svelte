@@ -74,6 +74,7 @@ writes `{ model, id }`. Cleared text writes `null`.
 	import { provideControls, ui_text } from '../primitives/utils.js';
 	import { COUNTRY_CODES, flagOf } from '../primitives/country-picker/country-picker.svelte';
 	import { field_entry } from './builtin/index.js';
+	import { renderer_of } from './context.js';
 	import TimeInput from './time-input.svelte';
 	import { presentation } from './registry.js';
 	import { arcOf, isFile } from './kind.js';
@@ -236,29 +237,30 @@ writes `{ model, id }`. Cleared text writes `null`.
 	<!-- derived and state values are never typed: a state moves by its edges (an action or a board move) -->
 	<Show {ctx} {kind} {value} {name} {row} />
 {:else if field?.entry.renderer}
-	{@const Renderer = field.entry.renderer}
-	<Renderer
-		{ctx}
-		view={{
-			mode: 'edit',
-			name,
-			value: v,
-			row,
-			kind: field.kind,
-			disabled,
-			error: errors?.get(name),
-			on_change,
-			...(id === undefined ? {} : { id }),
-			...(address === undefined
-				? {}
-				: {
-						address: {
-							value: str(row[address] ?? null),
-							...(on_address === undefined ? {} : { on_change: on_address })
-						}
-					})
-		}}
-	/>
+	{#await renderer_of(field.entry.renderer) then Renderer}
+		<Renderer
+			{ctx}
+			view={{
+				mode: 'edit',
+				name,
+				value: v,
+				row,
+				kind: field.kind,
+				disabled,
+				error: errors?.get(name),
+				on_change,
+				...(id === undefined ? {} : { id }),
+				...(address === undefined
+					? {}
+					: {
+							address: {
+								value: str(row[address] ?? null),
+								...(on_address === undefined ? {} : { on_change: on_address })
+							}
+						})
+			}}
+		/>
+	{/await}
 {:else if plan.editor === 'bool'}
 	<Checkbox
 		{id}

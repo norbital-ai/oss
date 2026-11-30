@@ -1,0 +1,7 @@
+# Third-party releases younger than a day never resolve: a compromised publish has that long to be noticed.
+# Our own packages are exactly pinned, so they skip the gate by name.
+[install]
+# One layout everywhere: every package at its own node_modules root, as the templates and Colony install.
+linker = "hoisted"
+minimumReleaseAge = 86400
+minimumReleaseAgeExcludes = ["@norbital-ai/app-shell", "@norbital-ai/fuselage", "@norbital-ai/fuselage-cli", "@norbital-ai/fuselage-server", "@norbital-ai/host-api", "@norbital-ai/providers", "@norbital-ai/store", "@norbital-ai/ui"]

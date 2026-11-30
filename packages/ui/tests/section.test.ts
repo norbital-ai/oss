@@ -67,7 +67,7 @@ async function show(
 	act: ViewScript['act'] = committed
 ) {
 	const sent: [string, Json][] = [];
-	const { bolt } = await viewFixture({
+	const { fuselage } = await viewFixture({
 		catalog,
 		act: (body, key) => {
 			const { callable, input } = single_act(body);
@@ -77,7 +77,7 @@ async function show(
 	});
 	const target = document.createElement('div');
 	document.body.append(target);
-	const app = mount(Harness, { target, props: { bolt, catalog } });
+	const app = mount(Harness, { target, props: { fuselage, catalog } });
 	await settle();
 	mounted.push(async () => {
 		await unmount(app);
@@ -285,7 +285,7 @@ it.live(
 		Effect.gen(function* () {
 			const warn = vi.spyOn(console, 'warn');
 			const target = yield* browser(async () => {
-				const { bolt } = await viewFixture({
+				const { fuselage } = await viewFixture({
 		catalog,
 					get: (c) =>
 						c === 'jobs'
@@ -297,7 +297,7 @@ it.live(
 				const app = mount(RecordHarness, {
 					target,
 					props: {
-						bolt,
+						fuselage,
 						catalog,
 						part: 'record',
 						view: RecordShell,
@@ -399,7 +399,7 @@ it.live(
 				}
 			} satisfies NonNullable<KindsHost['catalog']>;
 			const target = yield* browser(async () => {
-				const { bolt } = await viewFixture({
+				const { fuselage } = await viewFixture({
 					catalog: narrowCatalog,
 					get: (c) => (c === 'jobs' ? { id: 'j1', revision: 1, title: 'Paint', code: 'J-1' } : null)
 				});
@@ -408,7 +408,7 @@ it.live(
 				const app = mount(RecordHarness, {
 					target,
 					props: {
-						bolt,
+						fuselage,
 						catalog: narrowCatalog,
 						part: 'record',
 						view: RecordShell,

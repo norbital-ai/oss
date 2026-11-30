@@ -11,7 +11,7 @@ const HARNESS_PRELUDE = `
 	globalThis.__bridges = [$0, $1, $2, $3];
 	return {
 		start() {
-			const out = globalThis.__boltGuest.run();
+			const out = globalThis.__fuselageGuest.run();
 			final = ['ok', JSON.stringify(out)];
 		},
 		take() {
@@ -104,9 +104,9 @@ describe('node_guests vm membrane hardening', () => {
 
 				// 4. Turn trampoline and globalThis probes
 				results.turnCtor = probe(() =>
-					globalThis[Symbol.for('norbital.bolt.turn')].constructor.constructor('return process')()
+					globalThis[Symbol.for('norbital.fuselage.turn')].constructor.constructor('return process')()
 				);
-				results.turnStringAbsent = !Object.getOwnPropertyNames(globalThis).includes('__norbital_bolt_turn__');
+				results.turnStringAbsent = !Object.getOwnPropertyNames(globalThis).includes('__norbital_fuselage_turn__');
 				results.globalCtor = probe(() => globalThis.constructor.constructor('return process')());
 
 				// 5. Prototype iterator tampering still allows legitimate bridge calls safely

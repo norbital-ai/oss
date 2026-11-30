@@ -52,6 +52,7 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 	import Icon from '@iconify/svelte';
 	import { cn, ui_text } from '../primitives/utils.js';
 	import { field_entry } from './builtin/index.js';
+	import { renderer_of } from './context.js';
 	import { arcOf, currencyOf, format, shownKind, value_object } from './kind.js';
 	import { KINDS } from './registry.js';
 	import Self from './show.svelte';
@@ -164,23 +165,22 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 			aria-hidden={false}
 		/>{/if}
 {:else if field?.entry.renderer}
-	{@const Renderer = field.entry.renderer}
 	{@const where = address === undefined ? null : (row[address] ?? null)}
 	<span {id} class={cn('min-w-0', readonly && 'text-sm', className)}
-		><Renderer
-			{ctx}
-			view={{
-				mode: 'show',
-				...(readonly ? {} : { dense: true as const }),
-				name,
-				value: v,
-				row,
-				kind: field.kind,
-				...(address === undefined
-					? {}
-					: { address: { value: typeof where === 'string' ? where : null } })
-			}}
-		/></span
+		>{#await renderer_of(field.entry.renderer) then Renderer}<Renderer
+				{ctx}
+				view={{
+					mode: 'show',
+					...(readonly ? {} : { dense: true as const }),
+					name,
+					value: v,
+					row,
+					kind: field.kind,
+					...(address === undefined
+						? {}
+						: { address: { value: typeof where === 'string' ? where : null } })
+				}}
+			/>{/await}</span
 	>
 {:else if shape !== undefined}
 	<div {id} class={cn('min-w-0', className)}>

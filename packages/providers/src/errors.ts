@@ -5,7 +5,7 @@ import { Schema } from 'effect';
 import type { FacilityFailure, Fenced } from '@norbital-ai/host-api';
 
 /**
- * The provider's API refused: `permanent` (a 4xx other than 429) fails a send at once, otherwise bolt retries it.
+ * The provider's API refused: `permanent` (a 4xx other than 429) fails a send at once, otherwise fuselage retries it.
  * `code` is the provider's own error code, else the HTTP status.
  */
 export class ProviderRefused extends Schema.TaggedError<ProviderRefused>()('ProviderRefused', {

@@ -1,4 +1,4 @@
-// What the kit's renderers and editors learn from the shell, once per page (`ctx.ui.kinds`, beside `ctx.ui.bolt`): the
+// What the kit's renderers and editors learn from the shell, once per page (`ctx.ui.kinds`, beside `ctx.ui.fuselage`): the
 // models' exposure, the workspace's custom fields, and the optional facilities the host has.
 // Every optional member absent is a working page: files show names, points search with the keyless geocoder.
 import { Effect, Result, Schema } from 'effect';
@@ -107,7 +107,7 @@ type ViewCommon<V> = {
 	id?: string;
 	address?: { value: string | null; on_change?(next: string | null): void };
 };
-/** What a kind's renderer receives (a built-in custom field's, structurally bolt's `CustomFieldView`): its value and, in
+/** What a kind's renderer receives (a built-in custom field's, structurally fuselage's `CustomFieldView`): its value and, in
  * `edit` mode, `on_change`, `disabled` and the field's error. */
 export type KindView<V = Value> =
 	| (ViewCommon<V> & { mode: 'show'; dense?: true })
@@ -117,11 +117,26 @@ export type KindView<V = Value> =
 			error?: string;
 			on_change(next: V | null): void;
 	  });
-/** A custom field as the ui renders it: its shape, label and optional renderer component; built-ins and tenant fields alike. */
+export type CustomFieldRenderer = Component<{ view: KindView; ctx: UiContext }>;
+/**
+ * A custom field as the ui renders it: its shape, label and optional renderer module; built-ins and tenant fields alike.
+ * The renderer loads on first use, so a page that shows none of a workspace's custom fields never downloads them.
+ */
 export type CustomFieldEntry = {
 	shape: Kind;
 	label?: string;
-	renderer?: Component<{ view: KindView; ctx: UiContext }>;
+	renderer?: () => Promise<{ default: CustomFieldRenderer }>;
+};
+const loadedRenderers = new WeakMap<NonNullable<CustomFieldEntry['renderer']>, CustomFieldRenderer>();
+/** The renderer once its module has loaded (so `{#await}` draws it in the same frame), else its load. */
+export const renderer_of = (load: NonNullable<CustomFieldEntry['renderer']>) =>
+	loadedRenderers.get(load) ??
+	load().then(({ default: renderer }) => (loadedRenderers.set(load, renderer), renderer));
+/** A renderer already in the bundle (the built-ins), as an entry's renderer: drawn in the first frame. */
+export const bundled_renderer = (renderer: CustomFieldRenderer) => {
+	const load = () => Promise.resolve({ default: renderer });
+	loadedRenderers.set(load, renderer);
+	return load;
 };
 /** The host's address search (and reverse lookup) a `PointInput` uses when present. */
 export type Geocoder = {
@@ -139,7 +154,7 @@ export type KindsHost = {
 	catalog?: { readonly [model: string]: ModelExposure } | undefined;
 	automations?: { readonly [automation: string]: AutomationExposure } | undefined;
 	custom_fields?: { readonly [name: string]: CustomFieldEntry } | undefined;
-	/** `bolt.upload`; without it a file field is read-only. */
+	/** `fuselage.upload`; without it a file field is read-only. */
 	upload?(
 		file: File,
 		field: string
@@ -150,7 +165,7 @@ export type KindsHost = {
 	file_url?(ref: FileRef, options?: FileUrlOptions): string;
 	/** The host's geocoder; without one, address search uses the keyless `photon_geocoder`. */
 	geocoder?: Geocoder;
-	/** The read a picker pages through: `bolt.query` of one read request, a page per root. Without it an `id` is typed. */
+	/** The read a picker pages through: `fuselage.query` of one read request, a page per root. Without it an `id` is typed. */
 	query?(request: { readonly [path: string]: Json }): Effect.Effect<
 		{
 			readonly [root: string]: {

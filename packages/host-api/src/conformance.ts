@@ -270,9 +270,9 @@ export const conformance = (input: {
 				await Effect.runPromise(
 					raw.transaction({
 						statements: [
-							{ text: 'CREATE TABLE bolt_schema (slice jsonb NOT NULL)', params: [] },
+							{ text: 'CREATE TABLE fus_schema (slice jsonb NOT NULL)', params: [] },
 							{
-								text: `INSERT INTO bolt_schema (slice) VALUES ('{"tables":{"sys_user":{"key":"uuid","fields":{}}}}')`,
+								text: `INSERT INTO fus_schema (slice) VALUES ('{"tables":{"sys_user":{"key":"uuid","fields":{}}}}')`,
 								params: []
 							},
 							{

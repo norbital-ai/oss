@@ -50,7 +50,7 @@ sort popover over the page's own rows, the actions menu and the page's scope con
 	import ViewToolbar from './ViewToolbar.svelte';
 
 	let { ctx, of, fields, key, toolbar = {}, children, empty, model = '' }: CustomViewProps<R> = $props();
-	const bolt = $derived(words_of(ctx));
+	const fuselage = $derived(words_of(ctx));
 	const LOCAL = '$local';
 	const names = $derived(fields.map((f) => (typeof f === 'string' ? f : f.field)));
 	const labelOf = (f: string) =>
@@ -106,16 +106,16 @@ sort popover over the page's own rows, the actions menu and the page's scope con
 		<EmptyState
 			variant="card"
 			icon="search"
-			title={msg(bolt, 'view.noMatch')}
-			hint={msg(bolt, 'table.noMatchHint')}
+			title={msg(fuselage, 'view.noMatch')}
+			hint={msg(fuselage, 'table.noMatchHint')}
 		>
 			<Button
 				variant="outline"
 				onclick={() => {
 					view.clear();
 					q = '';
-				}}>{msg(bolt, 'view.clearAll')}</Button
+				}}>{msg(fuselage, 'view.clearAll')}</Button
 			>
 		</EmptyState>
-	{:else}<EmptyState variant="card" title={msg(bolt, 'view.empty')} />{/if}
+	{:else}<EmptyState variant="card" title={msg(fuselage, 'view.empty')} />{/if}
 </Cover>

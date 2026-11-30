@@ -3,12 +3,12 @@ import { afterEach } from '@effect/vitest';
 import { Cause, Effect, Queue, Schema, Stream } from 'effect';
 import type { Json } from '@norbital-ai/store';
 import type { Value } from '@norbital-ai/store/kind';
-import type { ActBody, Outcome as WireOutcome } from '../../bolt/build/protocol/schema.js';
+import type { ActBody, Outcome as WireOutcome } from '../../fuselage/build/protocol/schema.js';
 import type { RecordCapabilities, RecordParentContext } from '../src/record/types.ts';
-import type { ViewBolt } from '../src/client/contract.ts';
+import type { ViewFuselage } from '../src/client/contract.ts';
 import { READ_LIMIT } from '../src/read/request.ts';
 import { committed } from './act-envelope.ts';
-import { read_catalog_of, scriptedBolt, type ReadReply, type Script } from './scripted-bolt.ts';
+import { read_catalog_of, scriptedFuselage, type ReadReply, type Script } from './scripted-fuselage.ts';
 
 export const required = <A>(value: A | null | undefined): A => {
 	assert.ok(value !== null && value !== undefined);
@@ -88,12 +88,12 @@ export type ViewScript = {
 	) => RecordCapabilities | null | Response | Promise<RecordCapabilities | null | Response>;
 	approval?: Script['approval'];
 	delete_verdict?: Script['delete_verdict'];
-	options?: NonNullable<ViewBolt['options']>;
-	describe?: NonNullable<ViewBolt['describe']>;
+	options?: NonNullable<ViewFuselage['options']>;
+	describe?: NonNullable<ViewFuselage['describe']>;
 	changes?: Script['changes'];
 	start?: Script['start'];
-	runs?: ViewBolt['runs'];
-	t?: ViewBolt['t'];
+	runs?: ViewFuselage['runs'];
+	t?: ViewFuselage['t'];
 	uuid?: () => string;
 };
 const strings = Schema.decodeUnknownSync(Schema.String);
@@ -204,7 +204,7 @@ export async function viewFixture(extra: Partial<ViewScript> = {}) {
 		}
 		return answer;
 	};
-	const fixture = await scriptedBolt({
+	const fixture = await scriptedFuselage({
 		answer: (read) => {
 			const [target, arg] = read.a;
 			switch (read.m) {
@@ -249,8 +249,8 @@ export async function viewFixture(extra: Partial<ViewScript> = {}) {
 		...(script.uuid === undefined ? {} : { uuid: script.uuid })
 	});
 	disposals.push(fixture.dispose);
-	const { record_capabilities: _capabilities, ...core } = fixture.bolt;
-	const bolt: ViewBolt = {
+	const { record_capabilities: _capabilities, ...core } = fixture.fuselage;
+	const fuselage: ViewFuselage = {
 		...core,
 		...(script.capabilities === undefined
 			? {}
@@ -260,11 +260,11 @@ export async function viewFixture(extra: Partial<ViewScript> = {}) {
 	};
 	return {
 		...fixture,
-		bolt,
+		fuselage,
 		script,
 		setCapabilities: (capabilities: NonNullable<ViewScript['capabilities']>) => {
 			script.capabilities = capabilities;
-			bolt.record_capabilities = fixture.client.record_capabilities;
+			fuselage.record_capabilities = fixture.client.record_capabilities;
 		}
 	};
 }

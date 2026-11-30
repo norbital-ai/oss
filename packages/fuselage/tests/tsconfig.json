@@ -1,0 +1,19 @@
+{
+	"extends": "../tsconfig.json",
+	"compilerOptions": {
+		"noEmit": true,
+		"types": ["node", "vitest/globals", "vite/client"],
+		// fuselage-cli's test kit and guest runner, which the suite imports from source, read this source
+		"paths": {
+			"@norbital-ai/fuselage": ["../src/index.ts"],
+			"@norbital-ai/fuselage/artifact": ["../src/engine/artifact/index.ts"],
+			"@norbital-ai/fuselage/engine": ["../src/engine/index.ts"],
+			"@norbital-ai/fuselage/errors": ["../src/decl/errors.ts"],
+			"@norbital-ai/fuselage/host-api": ["../src/host-api.ts"],
+			"@norbital-ai/fuselage/protocol": ["../src/protocol/index.ts"],
+			"@norbital-ai/fuselage/tooling": ["../src/tooling/index.ts"]
+		}
+	},
+	"include": ["./**/*.ts", "../bench/**/*.ts"],
+	"exclude": ["fixtures/**"]
+}

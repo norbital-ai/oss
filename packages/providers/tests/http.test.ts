@@ -402,7 +402,7 @@ describe('a token endpoint that fails, or a refresh that loses a race', () => {
 	);
 });
 describe('a read-only GitHub connection', () => {
-	// Bolt's built-in `github` definition (`src/system/integration/github`)
+	// Fuselage's built-in `github` definition (`src/system/integration/github`)
 	const github: IntegrationDefinition = {
 		description: 'GitHub',
 		driver: 'http',

@@ -1,4 +1,4 @@
-// The PGlite database adapter (bolt dev, the test kit, local hosts). In process, so a "round trip" is a call; there is no wire to bound.
+// The PGlite database adapter (fuselage dev, the test kit, local hosts). In process, so a "round trip" is a call; there is no wire to bound.
 // Every call is a complete SQL batch in one PGlite transaction, the only way to hold its connection exclusively.
 // The 20 s wall requests rollback between native statements. A running WASM statement cannot be forcibly cancelled;
 // interruption waits for its native transaction to settle before the database can be released.
@@ -92,7 +92,7 @@ const namedRunner = (
 				);
 				names.clear();
 			}
-			name = `bolt_${createHash('sha1').update(s.text).digest('hex')}`;
+			name = `fus_${createHash('sha1').update(s.text).digest('hex')}`;
 			await execProtocol(
 				Buffer.concat([serialize.parse({ name, text: s.text }), serialize.sync()]),
 				{

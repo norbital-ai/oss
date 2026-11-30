@@ -21,23 +21,20 @@
 				"!build/**",
 				"!src/system/index.ts",
 				"!src/system/names.ts",
-				"!.generated/**",
-				"!.norbital/dist/**",
-				"!.svelte-kit/**",
-				"!.vercel/**"
+				"!.svelte-kit/**"
 			],
-			"outputs": ["build/**", "src/system/index.ts", "src/system/names.ts", ".generated/**", ".norbital/dist/**", ".svelte-kit/**", ".vercel/**"]
+			"outputs": ["build/**", "src/system/index.ts", "src/system/names.ts", ".svelte-kit/**"]
 		},
 		"lint": {
 			"dependsOn": ["^build", "^lint"]
 		},
-		// UI's test fixtures exercise the built Bolt page client. This dependency is test-only.
+		// UI's test fixtures exercise the built Fuselage page client. This dependency is test-only.
 		"@norbital-ai/ui#lint": {
-			"dependsOn": ["^build", "^lint", "@norbital-ai/bolt#build"]
+			"dependsOn": ["^build", "^lint", "@norbital-ai/fuselage#build"]
 		},
-		// The server's conformance fixture compiles against the built Bolt package.
-		"@norbital-ai/bolt-server#lint": {
-			"dependsOn": ["^build", "^lint", "@norbital-ai/bolt#build"]
+		// The server's conformance fixture compiles against the built Fuselage package.
+		"@norbital-ai/fuselage-server#lint": {
+			"dependsOn": ["^build", "^lint", "@norbital-ai/fuselage#build"]
 		},
 		"types:compat": {
 			"dependsOn": ["^build"]

@@ -4,13 +4,13 @@ import { it } from '@effect/vitest';
 import { Schema } from 'effect';
 import { unexportedSpecifiers } from '../lib/package-archive.ts';
 import { Manifest } from '../lib/package-release.ts';
-it('flags a specifier naming an entry its package does not export (L-BOLT-1002)', () => {
+it('flags a specifier naming an entry its package does not export (L-FUSELAGE-1002)', () => {
 	const manifests = new Map<string, Pick<Manifest, 'exports'>>([
-		['@norbital-ai/bolt-server', { exports: { '.': { default: './build/index.js' } } }],
+		['@norbital-ai/fuselage-server', { exports: { '.': { default: './build/index.js' } } }],
 		['@norbital-ai/ui', { exports: { '.': {}, './layout': {}, './assets/*': './assets/*' } }]
 	]);
 	const sources: Array<[string, string]> = [
-		['a.ts', `createRequire(x).resolve('@norbital-ai/bolt-server/next')`],
+		['a.ts', `createRequire(x).resolve('@norbital-ai/fuselage-server/next')`],
 		[
 			'b.ts',
 			`import { Stack } from '@norbital-ai/ui/layout'; import logo from "@norbital-ai/ui/assets/logo.svg";`
@@ -22,93 +22,93 @@ it('flags a specifier naming an entry its package does not export (L-BOLT-1002)'
 		['d.ts', `import '@norbital-ai/ui/page-header';`]
 	];
 	assert.deepEqual(unexportedSpecifiers(sources, manifests), [
-		'a.ts: @norbital-ai/bolt-server/next',
+		'a.ts: @norbital-ai/fuselage-server/next',
 		'd.ts: @norbital-ai/ui/page-header'
 	]);
 });
 it('ignores service IDs and other data while retaining literal module import checks', () => {
 	const manifests = new Map<string, Pick<Manifest, 'exports'>>([
-		['@norbital-ai/bolt', { exports: { '.': {}, './declarations': {} } }]
+		['@norbital-ai/fuselage', { exports: { '.': {}, './declarations': {} } }]
 	]);
 	const sources: Array<[string, string]> = [
 		[
 			'identities.ts',
 			`
-			class TestWorkspace extends Context.Service<TestWorkspace, {}>()('@norbital-ai/bolt/test/TestWorkspace') {}
-			const ShellConfiguration = Context.Reference('@norbital-ai/bolt/ShellConfiguration', {});
-			const text = '@norbital-ai/bolt/plain-data';
-			object.resolve('@norbital-ai/bolt/data-resolution');
-			// import '@norbital-ai/bolt/comment';
-			import '@norbital-ai/bolt/declarations';
+			class TestWorkspace extends Context.Service<TestWorkspace, {}>()('@norbital-ai/fuselage/test/TestWorkspace') {}
+			const ShellConfiguration = Context.Reference('@norbital-ai/fuselage/ShellConfiguration', {});
+			const text = '@norbital-ai/fuselage/plain-data';
+			object.resolve('@norbital-ai/fuselage/data-resolution');
+			// import '@norbital-ai/fuselage/comment';
+			import '@norbital-ai/fuselage/declarations';
 		`
 		],
 		[
 			'imports.ts',
 			`
-			import '@norbital-ai/bolt/static';
-			export { x } from '@norbital-ai/bolt/export';
-			import old = require('@norbital-ai/bolt/import-equals');
-			type T = import('@norbital-ai/bolt/import-type').T;
-			import('@norbital-ai/bolt/dynamic', { with: { type: 'json' } });
-			require('@norbital-ai/bolt/require');
-			require.resolve('@norbital-ai/bolt/resolve');
-			createRequire(import.meta.url)('@norbital-ai/bolt/direct-require');
+			import '@norbital-ai/fuselage/static';
+			export { x } from '@norbital-ai/fuselage/export';
+			import old = require('@norbital-ai/fuselage/import-equals');
+			type T = import('@norbital-ai/fuselage/import-type').T;
+			import('@norbital-ai/fuselage/dynamic', { with: { type: 'json' } });
+			require('@norbital-ai/fuselage/require');
+			require.resolve('@norbital-ai/fuselage/resolve');
+			createRequire(import.meta.url)('@norbital-ai/fuselage/direct-require');
 			const local = createRequire(import.meta.url);
-			local('@norbital-ai/bolt/local-require');
-			local.resolve('@norbital-ai/bolt/local-resolve');
+			local('@norbital-ai/fuselage/local-require');
+			local.resolve('@norbital-ai/fuselage/local-resolve');
 			const { resolve: find } = createRequire(import.meta.url);
-			find('@norbital-ai/bolt/destructured-resolve');
+			find('@norbital-ai/fuselage/destructured-resolve');
 		`
 		],
 		[
 			'component.svelte',
 			`
-			<script lang="ts">import '@norbital-ai/bolt/svelte-script';</script>
-			<p>@norbital-ai/bolt/markup-data</p>
+			<script lang="ts">import '@norbital-ai/fuselage/svelte-script';</script>
+			<p>@norbital-ai/fuselage/markup-data</p>
 		`
 		]
 	];
 	assert.deepEqual(unexportedSpecifiers(sources, manifests), [
-		'imports.ts: @norbital-ai/bolt/static',
-		'imports.ts: @norbital-ai/bolt/export',
-		'imports.ts: @norbital-ai/bolt/import-equals',
-		'imports.ts: @norbital-ai/bolt/import-type',
-		'imports.ts: @norbital-ai/bolt/dynamic',
-		'imports.ts: @norbital-ai/bolt/require',
-		'imports.ts: @norbital-ai/bolt/resolve',
-		'imports.ts: @norbital-ai/bolt/direct-require',
-		'imports.ts: @norbital-ai/bolt/local-require',
-		'imports.ts: @norbital-ai/bolt/local-resolve',
-		'imports.ts: @norbital-ai/bolt/destructured-resolve',
-		'component.svelte: @norbital-ai/bolt/svelte-script'
+		'imports.ts: @norbital-ai/fuselage/static',
+		'imports.ts: @norbital-ai/fuselage/export',
+		'imports.ts: @norbital-ai/fuselage/import-equals',
+		'imports.ts: @norbital-ai/fuselage/import-type',
+		'imports.ts: @norbital-ai/fuselage/dynamic',
+		'imports.ts: @norbital-ai/fuselage/require',
+		'imports.ts: @norbital-ai/fuselage/resolve',
+		'imports.ts: @norbital-ai/fuselage/direct-require',
+		'imports.ts: @norbital-ai/fuselage/local-require',
+		'imports.ts: @norbital-ai/fuselage/local-resolve',
+		'imports.ts: @norbital-ai/fuselage/destructured-resolve',
+		'component.svelte: @norbital-ai/fuselage/svelte-script'
 	]);
 });
 
-it('keeps declarations and the CLI test kit on their current entries and refuses retired Bolt entries', () => {
+it('keeps declarations and the CLI test kit on their current entries and refuses retired Fuselage entries', () => {
 	const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Manifest));
 	const manifests = new Map<string, Pick<Manifest, 'exports'>>([
-		['@norbital-ai/bolt', decode(readFileSync(new URL('../../packages/bolt/package.json', import.meta.url), 'utf8'))],
-		['@norbital-ai/bolt-cli', decode(readFileSync(new URL('../../packages/bolt-cli/package.json', import.meta.url), 'utf8'))]
+		['@norbital-ai/fuselage', decode(readFileSync(new URL('../../packages/fuselage/package.json', import.meta.url), 'utf8'))],
+		['@norbital-ai/fuselage-cli', decode(readFileSync(new URL('../../packages/fuselage-cli/package.json', import.meta.url), 'utf8'))]
 	]);
 	const sources: Array<[string, string]> = [
 		['current.ts', `
-			import { model } from '@norbital-ai/bolt';
-			import { TestWorkspace } from '@norbital-ai/bolt-cli/test';
-			import { read_artifact } from '@norbital-ai/bolt/artifact';
+			import { model } from '@norbital-ai/fuselage';
+			import { TestWorkspace } from '@norbital-ai/fuselage-cli/test';
+			import { read_artifact } from '@norbital-ai/fuselage/artifact';
 		`],
 		['retired.ts', `
-			import '@norbital-ai/bolt/test';
-			import '@norbital-ai/bolt/cell';
-			import '@norbital-ai/bolt/protocol/cursor';
-			import '@norbital-ai/bolt/isolate-globals';
-			import '@norbital-ai/bolt/declarations';
+			import '@norbital-ai/fuselage/test';
+			import '@norbital-ai/fuselage/cell';
+			import '@norbital-ai/fuselage/protocol/cursor';
+			import '@norbital-ai/fuselage/isolate-globals';
+			import '@norbital-ai/fuselage/declarations';
 		`]
 	];
 	assert.deepEqual(unexportedSpecifiers(sources, manifests), [
-		'retired.ts: @norbital-ai/bolt/test',
-		'retired.ts: @norbital-ai/bolt/cell',
-		'retired.ts: @norbital-ai/bolt/protocol/cursor',
-		'retired.ts: @norbital-ai/bolt/isolate-globals',
-		'retired.ts: @norbital-ai/bolt/declarations'
+		'retired.ts: @norbital-ai/fuselage/test',
+		'retired.ts: @norbital-ai/fuselage/cell',
+		'retired.ts: @norbital-ai/fuselage/protocol/cursor',
+		'retired.ts: @norbital-ai/fuselage/isolate-globals',
+		'retired.ts: @norbital-ai/fuselage/declarations'
 	]);
 });

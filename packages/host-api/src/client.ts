@@ -3,8 +3,8 @@
 // adds it and its own wrapping (a base path, a bundle digest).
 import { Effect, FileSystem, Path, Result } from 'effect';
 
-/** Bolt's own routes: never a client file. */
-const BOLT = '/__bolt';
+/** Fuselage's own routes: never a client file. */
+const FUSELAGE = '/__fuselage';
 
 /** The content type of each file kind a client build and a workspace's assets carry; anything else is `application/octet-stream`. */
 export const MIME: { readonly [ext: string]: string } = {
@@ -56,7 +56,7 @@ const under = Effect.fn('HostApi.clientPath')(function* (root: string, path: str
  * everything else, the document first, revalidates.
  */
 export const client_page = Effect.fn('HostApi.client_page')(function* (dir: string, path: string) {
-	if (path === BOLT || path.startsWith(`${BOLT}/`)) return undefined;
+	if (path === FUSELAGE || path.startsWith(`${FUSELAGE}/`)) return undefined;
 	const fs = yield* FileSystem.FileSystem;
 	const { extname, join } = yield* Path.Path;
 	const client = join(dir, 'client'),

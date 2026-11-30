@@ -110,7 +110,7 @@ describe('read contract', () => {
 			expect(meaning).toMatchObject({ kind: 'similar', index: '$semantic' });
 			expect(
 				(yield* compile(cat, meaning, {}, { field: '$semantic', vector: [1, 2], take: 3 })).sql.text
-			).toContain('a0."bolt_embedding"');
+			).toContain('a0."fus_embedding"');
 		})
 	);
 
@@ -124,7 +124,7 @@ describe('read contract', () => {
 				{ field: '$semantic', vector: [1, 2], take: 0 }
 			);
 			expect(compiled.sql.text).toMatch(
-				/^WITH "\$vec" AS \(SELECT \w+\."id", \(\w+\."bolt_embedding" <=> \$\d+::vector\) AS d FROM "document" \w+ WHERE \w+\."bolt_embedding" IS NOT NULL ORDER BY \w+\."bolt_embedding" <=> \$\d+::vector LIMIT 100\)/
+				/^WITH "\$vec" AS \(SELECT \w+\."id", \(\w+\."fus_embedding" <=> \$\d+::vector\) AS d FROM "document" \w+ WHERE \w+\."fus_embedding" IS NOT NULL ORDER BY \w+\."fus_embedding" <=> \$\d+::vector LIMIT 100\)/
 			);
 			expect(compiled.sql.text).toContain('UNION ALL SELECT jsonb_build_object(\'$total\', count(*)) AS j FROM "$fused"');
 			const wider = yield* read(cat, 'document', { search: '/semantic needle', limit: 50 });
@@ -134,7 +134,7 @@ describe('read contract', () => {
 				{},
 				{ field: '$semantic', vector: [1, 2], take: 0 }
 			);
-			expect(widerSql.sql.text).toMatch(/ORDER BY \w+\."bolt_embedding" <=> \$\d+::vector LIMIT 200\)/);
+			expect(widerSql.sql.text).toMatch(/ORDER BY \w+\."fus_embedding" <=> \$\d+::vector LIMIT 200\)/);
 		})
 	);
 });

@@ -12,7 +12,7 @@ export default defineConfig({
 		testTimeout: 60_000,
 		hookTimeout: 60_000,
 		projects: [
-			'packages/{bolt,bolt-cli,bolt-server,store,ui}/vitest.config.ts',
+			'packages/{fuselage,fuselage-cli,fuselage-server,store,ui}/vitest.config.ts',
 			...['app-shell', 'host-api', 'providers'].map((name) => ({
 				extends: true,
 				test: { name, root: `packages/${name}`, include: ['tests/**/*.test.ts'] }

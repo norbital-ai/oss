@@ -1,7 +1,7 @@
 import { Predicate } from 'effect';
 import type { Json } from '@norbital-ai/store';
 import type { Value } from '@norbital-ai/store/kind';
-import type { UiContext, ViewBolt } from './contract.js';
+import type { UiContext, ViewFuselage } from './contract.js';
 import type { ModelExposure } from '../kinds/context.js';
 const withOutput = (layer: Json, output: string | undefined): Json =>
 	output !== undefined && Predicate.isObject(layer) && layer['output'] === undefined
@@ -22,13 +22,13 @@ export const withOutputs = (
 		})
 	);
 /** `ctx`'s view client, its reads in the caller's view outputs; controlled local views render without one. */
-export const optional_bolt_of = (ctx: UiContext): ViewBolt | undefined => {
-	const first = ctx.ui.bolt;
+export const optional_fuselage_of = (ctx: UiContext): ViewFuselage | undefined => {
+	const first = ctx.ui.fuselage;
 	if (first === undefined) return undefined;
 	// every member reads through the host's current client; `query` and `aggregate` gain the views' outputs
 	return new Proxy(first, {
 		get: (_target, key) => {
-			const target = ctx.ui.bolt ?? first,
+			const target = ctx.ui.fuselage ?? first,
 				catalog = ctx.ui.kinds.catalog;
 			if (key === 'query')
 				return (request: { readonly [path: string]: Json }) =>
@@ -42,11 +42,11 @@ export const optional_bolt_of = (ctx: UiContext): ViewBolt | undefined => {
 	});
 };
 /** `ctx`'s words and locale: the view client's, else the ui's English (a host's local view without a tenant client). */
-export const words_of = (ctx: UiContext): Pick<ViewBolt, 't' | 'locale'> =>
-	optional_bolt_of(ctx) ?? { t: (key) => key, locale: ctx.ui.kinds.locale ?? 'en' };
+export const words_of = (ctx: UiContext): Pick<ViewFuselage, 't' | 'locale'> =>
+	optional_fuselage_of(ctx) ?? { t: (key) => key, locale: ctx.ui.kinds.locale ?? 'en' };
 /** `ctx`'s view client for native reads, actions and translated text. */
-export function bolt_of(ctx: UiContext): ViewBolt {
-	const bolt = optional_bolt_of(ctx);
-	if (bolt === undefined) throw new Error('A view needs the shell: pass the page ctx with its ui.bolt.');
-	return bolt;
+export function fuselage_of(ctx: UiContext): ViewFuselage {
+	const fuselage = optional_fuselage_of(ctx);
+	if (fuselage === undefined) throw new Error('A view needs the shell: pass the page ctx with its ui.fuselage.');
+	return fuselage;
 }

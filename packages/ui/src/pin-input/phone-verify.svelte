@@ -1,7 +1,7 @@
 <!--
 @component
 A mobile number proven on the page: the number and "Send code" side by side; the six-digit code opens in a popover
-beneath them, and the sixth digit verifies. `session` sends and checks the code (a Bolt page passes `bolt.session`,
+beneath them, and the sixth digit verifies. `session` sends and checks the code (a Fuselage page passes `fuselage.session`,
 which signs the viewer in, signing a newcomer up where the workspace allows it, and reloads the page as them).
 -->
 <script lang="ts" module>
@@ -17,7 +17,7 @@ which signs the viewer in, signing a newcomer up where the workspace allows it, 
 	export interface PhoneVerifyProps {
 		/** The page context (`ctx`), passed whole. */
 		ctx: UiContext;
-		/** Sends the code and checks it; a Bolt page passes `bolt.session`. A failure's `message` shows under the field. */
+		/** Sends the code and checks it; a Fuselage page passes `fuselage.session`. A failure's `message` shows under the field. */
 		session: CodeSession;
 		/** The number's label; the kit's "Mobile number" by default. */
 		label?: string;

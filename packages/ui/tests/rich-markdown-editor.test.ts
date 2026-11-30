@@ -44,7 +44,8 @@ it('renders borderless without a static toolbar, supports autofocus and stores p
 	flushSync();
 	expect(target.querySelector('[role="toolbar"]')).toBeNull();
 	const content = target.querySelector('[contenteditable]');
-	expect(document.activeElement).toBe(content);
+	// the editor focuses itself once it has mounted, on a later tick than the element appears
+	await vi.waitFor(() => expect(document.activeElement).toBe(content));
 	const transfer = new DataTransfer();
 	transfer.items.add(
 		new File([new Uint8Array([137, 80, 78, 71])], 'site.png', { type: 'image/png' })

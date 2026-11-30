@@ -30,7 +30,7 @@ export const INDEX: { readonly [key: string]: { op: 'search' | 'similar'; label:
 };
 
 // ── the engine's condition catalogue: the builder renders exactly these, never a second operator table ──
-/** One step of an offered condition's nesting from the model root (bolt's `FilterStep`, structurally). */
+/** One step of an offered condition's nesting from the model root (fuselage's `FilterStep`, structurally). */
 export type FilterStep =
 	| { k: 'field'; name: string }
 	| { k: 'is'; rel: string }

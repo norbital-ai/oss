@@ -46,7 +46,7 @@
 	import { approvalOf, approvalText } from '../approval/row.js';
 	import { watch as watchSource } from '../behaviors/index.js';
 	import Value from '../cell/Value.svelte';
-	import { bolt_of } from '../client/context.js';
+	import { fuselage_of } from '../client/context.js';
 	import { observe_once } from '../effect/index.js';
 	import { recordText } from '../kinds/kind.js';
 	import { Button } from '../primitives/button/index.js';
@@ -83,14 +83,14 @@
 		moves
 	}: BoardLaneProps<C> = $props();
 
-	const bolt = $derived(bolt_of(ctx));
+	const fuselage = $derived(fuselage_of(ctx));
 	const kinds = $derived(ctx.ui.kinds);
 	/** A finger scrolls the lane: a card moves from its menu, not by a drag. */
 	const touch = new MediaQuery('pointer: coarse');
 	const open = (id: string) => (on_open ? on_open(id) : open_record(of, id));
 	const approvalTip = (row: unknown) => {
 		const held = approvalOf(row);
-		return held === null ? undefined : approvalText(bolt, held);
+		return held === null ? undefined : approvalText(fuselage, held);
 	};
 
 	const fields = $derived(typeof card === 'function' ? [] : card);
@@ -137,7 +137,7 @@
 		const limit = liveLimit;
 		return untrack(() =>
 			mapped(
-				bolt.model_query(
+				fuselage.model_query(
 					of,
 					request_json(
 						listRequest(
@@ -192,7 +192,7 @@
 		const scope = queryScope;
 		if (cursor === null) return null;
 		return untrack(() =>
-			bolt
+			fuselage
 				.model_query(
 					of,
 					request_json(
@@ -269,7 +269,7 @@
 
 	// One label wave for unexpanded relation fields across the lane.
 	const labelRequest = $derived(label_wave(kinds.catalog, of, fields, cards));
-	const labels = $derived(labelRequest === null ? null : bolt.query(labelRequest));
+	const labels = $derived(labelRequest === null ? null : fuselage.query(labelRequest));
 	const presented = $derived(
 		fields.length === 0
 			? null
@@ -402,7 +402,7 @@
 				e.preventDefault();
 				return;
 			}
-			e.dataTransfer?.setData('text/x-bolt-id', row.id);
+			e.dataTransfer?.setData('text/x-fuselage-id', row.id);
 		}}
 		onclick={(e) => {
 			// only a control inside the card counts: the sheet or the expanded lane it sits in is a dialog too
@@ -435,7 +435,7 @@
 			<Popover.Root>
 				<Popover.Trigger
 					class="text-muted-foreground absolute top-0.5 right-0.5 grid size-8 place-items-center rounded-sm [--hit-target:2rem]"
-					aria-label={msg(bolt, 'board.moveTo')}
+					aria-label={msg(fuselage, 'board.moveTo')}
 					data-card-move={row.id}><Glyph name="more" class="size-4" /></Popover.Trigger
 				>
 				<Popover.Content
@@ -457,7 +457,7 @@
 		{#if selectable}
 			<label class="absolute top-0 left-0 grid size-10 place-items-center max-sm:size-11">
 				<Checkbox
-					aria-label={msg(bolt, 'table.select')}
+					aria-label={msg(fuselage, 'table.select')}
 					checked={selected?.has(row.id) ?? false}
 					on_checked_change={(on) => on_select?.(row.id, on)}
 					data-select-row={row.id}
@@ -486,7 +486,7 @@
 {/snippet}
 
 <span hidden {@attach reportRows} {@attach measureGridParent}></span>
-<ReadGate {ctx} state={displayState} what={label(bolt, of)}>
+<ReadGate {ctx} state={displayState} what={label(fuselage, of)}>
 	{#snippet skeleton()}
 		<div class={grid ? 'col-span-full grid grid-cols-[repeat(auto-fill,minmax(min(16rem,100%),1fr))] gap-3' : 'flex flex-col gap-2'}>
 			{#each [0, 1, 2] as i (i)}
@@ -548,7 +548,7 @@
 				aria-busy={loadingMore || undefined}
 				onclick={load}
 				data-lane-more
-				{@attach nearEnd}>{msg(bolt, 'board.more')}</Button
+				{@attach nearEnd}>{msg(fuselage, 'board.more')}</Button
 			>
 		{/if}
 	{/snippet}

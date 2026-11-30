@@ -11,7 +11,7 @@ const entryState = (): { readonly [key: string]: unknown } => {
 	return Object.fromEntries(Object.entries(state).filter(([key]) => key !== CREATE));
 };
 /**
- * Opens the shell's record sheet: `?record=<model>/<id|new>`, the form the shell's `bolt.href` writes and reads,
+ * Opens the shell's record sheet: `?record=<model>/<id|new>`, the form the shell's `fuselage.href` writes and reads,
  * stacked on any sheet already open.
  * The sheet mounts outside the page, so `contexts` (the opener's `getAllContexts()`, taken at its init) carry the page's
  * scope into it: a create opened from a scoped page keeps its presets and narrowed pickers. They live in memory only.

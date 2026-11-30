@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { Schema } from 'effect';
-import type { ActBody, Outcome as WireOutcome, SyncControlBody } from '../../bolt/build/protocol/schema.js';
+import type { ActBody, Outcome as WireOutcome, SyncControlBody } from '../../fuselage/build/protocol/schema.js';
 import type { Json } from '@norbital-ai/store';
 
 /** These controls submit one operation; assert the native envelope before inspecting its values. */

@@ -7,7 +7,7 @@ import { value_object, type Value } from '../kinds/kind.js';
 import type { IdOf } from '../model/types.js';
 import type { RecordCapabilities, RecordRestriction } from '../record/types.js';
 import { actOutcome, automation_outcome } from '../actions/outcome.js';
-import type { AutomationHandle, Outcome, RunHandle, ViewBolt } from '../client/contract.js';
+import type { AutomationHandle, Outcome, RunHandle, ViewFuselage } from '../client/contract.js';
 import {
 	changed,
 	check,
@@ -30,7 +30,7 @@ const decodeDraftChildren = Schema.decodeUnknownOption(
 export const is_id = <C extends string>(value: unknown): value is IdOf<C> =>
 	typeof value === 'string' && value !== '';
 
-export type Act = ViewBolt['act'];
+export type Act = ViewFuselage['act'];
 let inLayoutUpdate = false;
 let layoutChanges: (() => void)[] = [];
 let layoutFrame: number | undefined;
@@ -119,7 +119,7 @@ export class FormState {
 	#key: string;
 	#revision = $state<number | undefined>(undefined);
 	#act: Act;
-	#start: ViewBolt['run'] | undefined;
+	#start: ViewFuselage['run'] | undefined;
 	#startAttempt:
 		{ readonly key: string; readonly input: string; readonly handle: AutomationHandle } | undefined;
 	#text: NoticeText;
@@ -157,7 +157,7 @@ export class FormState {
 		act: Act,
 		text: NoticeText,
 		locked: (field: string) => boolean = () => false,
-		start?: ViewBolt['run'],
+		start?: ViewFuselage['run'],
 		storageKey?: string
 	) {
 		this.spec = spec;

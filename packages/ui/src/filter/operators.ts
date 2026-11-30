@@ -26,7 +26,7 @@ export const litKind = (r: Extract<Resolved, { leaf: 'field' }>, op: Op): Kind =
 			? r.kind
 			: valueKind(r.kind);
 
-/** An operator's own words (bolt's), where the catalogue has none. */
+/** An operator's own words (fuselage's), where the catalogue has none. */
 export const OP_LABEL: { readonly [op in Op]: string } = {
 	eq: 'is',
 	ne: 'is not',
@@ -63,7 +63,7 @@ const DATE_WORDS: { readonly [op in Op]?: string } = {
 	contains: 'in force on'
 };
 
-/** An operator's fallback words on a resolved path: a date's or period's own ("after", "in force on"), else bolt's. */
+/** An operator's fallback words on a resolved path: a date's or period's own ("after", "in force on"), else fuselage's. */
 export const opWord = (op: Op, r: Resolved | null): string =>
 	(r?.leaf === 'field' && ['date', 'instant', 'period'].includes(r.kind.kind)
 		? DATE_WORDS[op]

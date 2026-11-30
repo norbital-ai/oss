@@ -27,19 +27,19 @@ const slice = (users: object) => ({
 	currency: null
 });
 const STORAGE = `
-	CREATE TABLE bolt_schema (one bool PRIMARY KEY DEFAULT true, fingerprint text NOT NULL, slice jsonb NOT NULL);
+	CREATE TABLE fus_schema (one bool PRIMARY KEY DEFAULT true, fingerprint text NOT NULL, slice jsonb NOT NULL);
 	CREATE TABLE sys_user (id text PRIMARY KEY, name text NOT NULL, email text, phone text,
 		active boolean NOT NULL DEFAULT true, admin boolean NOT NULL DEFAULT false,
 		phone_key text GENERATED ALWAYS AS (regexp_replace(phone, '\\D', '', 'g')) STORED);
 	CREATE TABLE sys_integration (id text PRIMARY KEY, active boolean NOT NULL);
-	CREATE TABLE bolt_credential (instance text NOT NULL, name text NOT NULL);
+	CREATE TABLE fus_credential (instance text NOT NULL, name text NOT NULL);
 	INSERT INTO sys_user (id, name, email, phone, active, admin) VALUES
 		('p-admin', 'Boss', 'Boss@people.test', NULL, true, true),
 		('p-email', 'Email', 'Match@people.test', '+65 1111 2222', true, false),
 		('p-phone', 'Phone', NULL, '+65 1234 5678', true, false),
 		('p-inactive', 'Inactive', 'old@people.test', NULL, false, true);
 	INSERT INTO sys_integration VALUES ('paired', true), ('paused', false);
-	INSERT INTO bolt_credential VALUES ('paused', 'creds');
+	INSERT INTO fus_credential VALUES ('paused', 'creds');
 `;
 /** A scoped PGlite branch holding the contract's storage, its applied slice declaring `users`. */
 const branch = (users: object = USERS) =>
@@ -48,7 +48,7 @@ const branch = (users: object = USERS) =>
 		yield* Effect.promise(() => pg.exec(STORAGE));
 		const db = PgliteDb.make(pg);
 		yield* db.write({
-			text: "INSERT INTO bolt_schema (fingerprint, slice) VALUES ('synthetic', $1::jsonb)",
+			text: "INSERT INTO fus_schema (fingerprint, slice) VALUES ('synthetic', $1::jsonb)",
 			params: [JSON.stringify(slice(users))]
 		});
 		return db;
@@ -96,7 +96,7 @@ layer(Pristine.layer)('recovery storage contract', (it) => {
 				const db = yield* branch();
 				const storage = branch_storage(db);
 				expect(yield* storage.paired).toBe(false);
-				yield* db.write({ text: "INSERT INTO bolt_credential VALUES ('paired', 'creds')", params: [] });
+				yield* db.write({ text: "INSERT INTO fus_credential VALUES ('paired', 'creds')", params: [] });
 				expect(yield* storage.paired).toBe(true);
 			}).pipe(Effect.scoped)
 		);

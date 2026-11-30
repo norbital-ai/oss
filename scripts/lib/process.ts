@@ -1,4 +1,5 @@
-import { Effect, Stream } from 'effect';
+import path from 'node:path';
+import { Effect, FileSystem, Stream } from 'effect';
 import { ChildProcess } from 'effect/process';
 import { ProcessEnvironment } from '../runtime.ts';
 import { PublicationFailed } from './error.ts';
@@ -32,3 +33,18 @@ export const capture = Effect.fn('Publication.capture')(
 			})
 		).pipe(Effect.mapError(PublicationFailed.from))
 );
+/** `bun pm pack` of one workspace package into an empty `destination`: the archive is the one file it leaves there. */
+export const packInto = Effect.fn('Publication.packInto')(function* (
+	packageDirectory: string,
+	destination: string
+) {
+	const fs = yield* FileSystem.FileSystem;
+	yield* fs.makeDirectory(destination, { recursive: true });
+	yield* capture('bun', ['pm', 'pack', '--destination', destination], packageDirectory);
+	const archives = (yield* fs.readDirectory(destination)).filter((name) => name.endsWith('.tgz'));
+	if (archives.length !== 1)
+		return yield* new PublicationFailed({
+			message: `bun pm pack left ${archives.length} archives for ${path.basename(packageDirectory)}`
+		});
+	return path.join(destination, archives[0] ?? '');
+});

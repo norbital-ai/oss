@@ -23,7 +23,7 @@ import type { Row } from '../src/model/types.ts';
 import type { KindsHost } from '../src/kinds/context.ts';
 import type { ViewPart } from './view-harness.svelte';
 import type { RecordFooterHarnessProps } from './record-footer-harness.svelte';
-import type { Outcome as WireOutcome } from '../../bolt/build/protocol/schema.js';
+import type { Outcome as WireOutcome } from '../../fuselage/build/protocol/schema.js';
 import { it, afterEach } from '@effect/vitest';
 import { vi } from 'vitest';
 const { flushSync, mount, tick, unmount } = await import('svelte');
@@ -212,12 +212,12 @@ const mounted: (() => Promise<void>)[] = [];
 
 it.live('the record heading evaluates the shared model CEL label', () =>
 	Effect.gen(function* () {
-		const { bolt } = yield* browser(() => fake(LIVE));
+		const { fuselage } = yield* browser(() => fake(LIVE));
 		const target = document.body.appendChild(document.createElement('div'));
 		const app = mount(Harness, {
 			target,
 			props: {
-				bolt,
+				fuselage,
 				catalog: {
 					jobs: {
 						...catalog.jobs,
@@ -246,12 +246,12 @@ it.live('the record heading evaluates the shared model CEL label', () =>
 );
 it.live("an authored title names the sheet instead of the record's label", () =>
 	Effect.gen(function* () {
-		const { bolt } = yield* browser(() => fake(LIVE));
+		const { fuselage } = yield* browser(() => fake(LIVE));
 		const target = document.body.appendChild(document.createElement('div'));
 		const app = mount(Harness, {
 			target,
 			props: {
-				bolt,
+				fuselage,
 				catalog,
 				part: 'record',
 				view: RecordShell,
@@ -288,7 +288,7 @@ async function show(
 	requests: readonly (Partial<ApprovalView> & { id: string })[] = [],
 	history?: ViewScript['history']
 ) {
-	const { bolt, script, setCapabilities, calls } = await fake(live, requests, shownCatalog);
+	const { fuselage, script, setCapabilities, calls } = await fake(live, requests, shownCatalog);
 	if (act !== undefined) script.act = act;
 	if (history !== undefined) script.history = history;
 	if (capabilities !== undefined) setCapabilities(capabilities);
@@ -297,7 +297,7 @@ async function show(
 	const app = mount(Harness, {
 		target,
 		props: {
-			bolt,
+			fuselage,
 			catalog: shownCatalog,
 			part: 'record',
 			view: RecordShell,
@@ -499,7 +499,7 @@ const deals = {
 } satisfies NonNullable<KindsHost['catalog']>;
 const DEAL = { id: 'd1', revision: 1, title: 'Build', kind: 'sow', channel: 'mail', client: 'c1' };
 async function mountDeal(fixture: Extract<ViewPart, { part: 'record' }>) {
-	const { bolt, script, calls } = await fake(DEAL, [], deals);
+	const { fuselage, script, calls } = await fake(DEAL, [], deals);
 	const get = script.get;
 	// a select naming the relation reads its target nested, as the engine does
 	script.get = (c, id, layers, options) =>
@@ -508,7 +508,7 @@ async function mountDeal(fixture: Extract<ViewPart, { part: 'record' }>) {
 			: get(c, id, layers, options);
 	const target = document.createElement('div');
 	document.body.append(target);
-	const app = mount(Harness, { target, props: { bolt, catalog: deals, ...fixture } });
+	const app = mount(Harness, { target, props: { fuselage, catalog: deals, ...fixture } });
 	await settle();
 	mounted.push(async () => {
 		await unmount(app);
@@ -572,7 +572,7 @@ it.live(
 					}
 				}
 			};
-			const { bolt, script, setCapabilities } = yield* browser(() => fake(current, [], rules));
+			const { fuselage, script, setCapabilities } = yield* browser(() => fake(current, [], rules));
 			const originalLiveGet = script.get;
 			script.get = (c, id, select, options) =>
 				c === 'jobs' && options?.as_of === undefined
@@ -591,7 +591,7 @@ it.live(
 			const app = mount(Harness, {
 				target,
 				props: {
-					bolt,
+					fuselage,
 					catalog: rules,
 					part: 'record',
 					view: RecordShell,
@@ -640,7 +640,7 @@ it.live('native history merges scoped related records and keeps its scrubber', (
 			...catalog,
 			activities: { record_label: 'record.title', label: ['title'], fields: { title: { kind: 'text' } } }
 		};
-		const { bolt, script, setCapabilities, calls } = yield* browser(() => fake(LIVE, [], related));
+		const { fuselage, script, setCapabilities, calls } = yield* browser(() => fake(LIVE, [], related));
 		let query: import('./view-fixture.ts').ReadOptions | undefined;
 		script.read = (c, o) => {
 			query = o;
@@ -680,7 +680,7 @@ it.live('native history merges scoped related records and keeps its scrubber', (
 		const app = mount(Harness, {
 			target,
 			props: {
-				bolt,
+				fuselage,
 				catalog: related,
 				part: 'record',
 				view: RecordShell,
@@ -787,10 +787,10 @@ it.live('an edit survives closing its record: it reopens as a draft, and Cancel 
 it.live('custom representation forms share the shell view/edit mode, draft and one save', () =>
 	Effect.gen(function* () {
 		const { default: Custom } = yield* browser(() => import('./record-custom-harness.svelte'));
-		const { bolt, script, setCapabilities, calls } = yield* browser(() => fake(LIVE));
+		const { fuselage, script, setCapabilities, calls } = yield* browser(() => fake(LIVE));
 		const target = document.body.appendChild(document.createElement('div'));
 		let resets = 0;
-		const app = mount(Custom, { target, props: { bolt, catalog, on_reset: () => { resets++; } } });
+		const app = mount(Custom, { target, props: { fuselage, catalog, on_reset: () => { resets++; } } });
 		mounted.push(async () => {
 			await unmount(app);
 			target.remove();
@@ -853,7 +853,7 @@ it.live(
 		Effect.gen(function* () {
 			let current = LIVE;
 			const readers = new Set<() => void>();
-			const { bolt, script, setCapabilities, calls } = yield* browser(() => fake(current));
+			const { fuselage, script, setCapabilities, calls } = yield* browser(() => fake(current));
 			const originalLiveGet = script.get;
 			script.get = (c, id, select, options) =>
 				c === 'jobs' && options?.as_of === undefined
@@ -871,7 +871,7 @@ it.live(
 			const target = document.body.appendChild(document.createElement('div'));
 			const app = mount(Harness, {
 				target,
-				props: { bolt, catalog, part: 'record', view: RecordShell, props: { of: 'jobs', id: 'j1' } }
+				props: { fuselage, catalog, part: 'record', view: RecordShell, props: { of: 'jobs', id: 'j1' } }
 			});
 			mounted.push(async () => {
 				await unmount(app);
@@ -992,7 +992,7 @@ it.live(
 			let current = LIVE;
 			const readers = new Set<() => void>();
 			const answers: ((answer: RecordCapabilities | null) => void)[] = [];
-			const { bolt, script, setCapabilities } = yield* browser(() => fake(current));
+			const { fuselage, script, setCapabilities } = yield* browser(() => fake(current));
 			setCapabilities(() => new Promise((resolve) => answers.push(resolve)));
 			const originalLiveGet = script.get;
 			script.get = (c, id, select, options) =>
@@ -1011,7 +1011,7 @@ it.live(
 			const target = document.body.appendChild(document.createElement('div'));
 			const app = mount(Harness, {
 				target,
-				props: { bolt, catalog, part: 'record', view: RecordShell, props: { of: 'jobs', id: 'j1' } }
+				props: { fuselage, catalog, part: 'record', view: RecordShell, props: { of: 'jobs', id: 'j1' } }
 			});
 			mounted.push(async () => {
 				await unmount(app);
@@ -1035,7 +1035,7 @@ it.live(
 
 it.live('a routed create settles pending approval and opens the record it committed', () =>
 	Effect.gen(function* () {
-		const { bolt, script } = yield* browser(() => fake(null, []));
+		const { fuselage, script } = yield* browser(() => fake(null, []));
 		const acts: string[] = [];
 		script.act = (body) => {
 			acts.push(single_act(body).callable);
@@ -1050,7 +1050,7 @@ it.live('a routed create settles pending approval and opens the record it commit
 		const app = mount(Harness, {
 			target,
 			props: {
-				bolt,
+				fuselage,
 				catalog: { jobs: { ...catalog.jobs, create: { columns: ['title'] } } },
 				part: 'record',
 				view: RecordShell,
@@ -1083,10 +1083,10 @@ const nativeFooter = (target: ParentNode) => {
 };
 async function showFooter(
 	fixture: Awaited<ReturnType<typeof fake>>,
-	props: Partial<Omit<RecordFooterHarnessProps, 'bolt'>> = {}
+	props: Partial<Omit<RecordFooterHarnessProps, 'fuselage'>> = {}
 ) {
 	const target = document.body.appendChild(document.createElement('div'));
-	const app = mount(FooterHarness, { target, props: { bolt: fixture.bolt, catalog, ...props } });
+	const app = mount(FooterHarness, { target, props: { fuselage: fixture.fuselage, catalog, ...props } });
 	mounted.push(async () => {
 		await unmount(app);
 		target.remove();
@@ -1477,7 +1477,7 @@ it.live('under approval: viewer without approval access sees only the footer sea
 		const noAccess = mount(Harness, {
 			target: container,
 			props: {
-				bolt: forbiddenFixture.bolt,
+				fuselage: forbiddenFixture.fuselage,
 				catalog: {},
 				part: 'record',
 				view: RecordShell,
@@ -1516,7 +1516,7 @@ it.live('a live push on the open record updates fields, the Under approval badge
 		const app = mount(Harness, {
 			target,
 			props: {
-				bolt: fixture.bolt,
+				fuselage: fixture.fuselage,
 				catalog,
 				part: 'record',
 				view: RecordShell,
@@ -1571,7 +1571,7 @@ it.live('auto_save opens a decorated record in edit mode, debounces saves, stays
 		const app = mount(FooterHarness, {
 			target,
 			props: {
-				bolt: fixture.bolt,
+				fuselage: fixture.fuselage,
 				catalog,
 				layout: 'sheet',
 				representation: 'decorated',
@@ -1639,7 +1639,7 @@ it.live('auto_save pauses after a save failure and exposes Retry in the footer w
 		const app = mount(FooterHarness, {
 			target,
 			props: {
-				bolt: fixture.bolt,
+				fuselage: fixture.fuselage,
 				catalog,
 				layout: 'sheet',
 				representation: 'decorated',
@@ -1719,7 +1719,7 @@ it.live('auto_save keeps inputs enabled during in-flight save, suppresses stale 
 			const app = mount(FooterHarness, {
 				target,
 				props: {
-					bolt: fixture.bolt,
+					fuselage: fixture.fuselage,
 					catalog,
 					layout: 'sheet',
 					representation: 'decorated',

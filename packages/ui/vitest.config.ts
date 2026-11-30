@@ -9,7 +9,7 @@ export default defineConfig({
 	plugins: [svelte({ compilerOptions: { experimental: { async: true } } })],
 	resolve: {
 		conditions: ['svelte', 'browser'],
-		// PageBolt's package import must use the same edge that the source harness mounts.
+		// PageFuselage's package import must use the same edge that the source harness mounts.
 		alias: [
 			{
 				find: /^@norbital-ai\/ui\/effect$/,

@@ -6,7 +6,7 @@
 	import { mount_edge } from '../src/effect/index.js';
 	onDestroy(mount_edge(ManagedRuntime.make(Layer.empty)));
 	import { type ModelExposure } from '../src/kinds/context.js';
-	import { type ViewBolt } from '../src/client/contract.js';
+	import { type ViewFuselage } from '../src/client/contract.js';
 	import RecordShell from '../src/record/RecordShell.svelte';
 	import Form from '../src/form/form.svelte';
 	import Field from '../src/form/field.svelte';
@@ -15,19 +15,19 @@
 	const validate = (values: Readonly<Record<string, unknown>>) =>
 		values['title'] === 'bad' ? [{ field: 'title', message: 'Title cannot be bad' }] : [];
 	let {
-		bolt,
+		fuselage,
 		catalog,
 		part,
 		onForm
 	}: {
-		bolt: ViewBolt;
+		fuselage: ViewFuselage;
 		catalog: Record<string, ModelExposure>;
 		part: 'record' | 'create' | 'sheet';
 		onForm(form: FormState): void;
 	} = $props();
 	let open = $state(true);
 	// svelte-ignore state_referenced_locally
-	const ctx: UiContext = { ui: { bolt: bolt, kinds: {
+	const ctx: UiContext = { ui: { fuselage: fuselage, kinds: {
 		get catalog() {
 			return catalog;
 		}

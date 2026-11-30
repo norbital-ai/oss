@@ -1,6 +1,6 @@
 /// <reference types="node" />
 // A release's cell on the kernel's side: HOST_API as a cell's `open` answers it (`cell_api`, every kernel's), and the
-// cell bundle (`build/cell.js`) evaluated in a `node:vm` context of this process (`vm_cell`, bolt-server's). A vm
+// cell bundle (`build/cell.js`) evaluated in a `node:vm` context of this process (`vm_cell`, fuselage-server's). A vm
 // context is no security boundary and meters nothing: it serves operator-trusted releases only; a multi-tenant kernel
 // evaluates the bundle in isolates it limits and meters (Colony: isolated-vm).
 import vm from 'node:vm';
@@ -64,12 +64,12 @@ const COPY = new vm.Script(
 	for (const key of Object.keys(v)) out[key] = copy(v[key]);
 	return out;
 })`,
-	{ filename: 'bolt:copy' }
+	{ filename: 'fuselage:copy' }
 );
 const callback = fn<(...args: readonly unknown[]) => unknown>();
 const decodeCallback = Schema.decodeUnknownSync(callback),
 	decodeAnswer = Schema.decodeUnknownSync(Answer);
-const BoltCell = Schema.Struct({
+const FuselageCell = Schema.Struct({
 	abi: Schema.Unknown,
 	open: fn<(kernel: Kernel) => unknown>()
 });
@@ -83,8 +83,8 @@ export type VmCell = { readonly api: HostApi; close(): void };
 export const vm_cell = (source: string, log: (error: boolean, line: string) => void): VmCell => {
 	const context = vm.createContext({});
 	const copy = decodeCallback(COPY.runInContext(context));
-	new vm.Script(source, { filename: 'bolt:cell' }).runInContext(context);
-	const cell = Schema.decodeUnknownSync(BoltCell)(vm.runInContext('globalThis.__bolt_cell', context));
+	new vm.Script(source, { filename: 'fuselage:cell' }).runInContext(context);
+	const cell = Schema.decodeUnknownSync(FuselageCell)(vm.runInContext('globalThis.__fuselage_cell', context));
 	if (cell.abi !== CELL_ABI_VERSION)
 		throw new Error(`The cell speaks ABI ${String(cell.abi)}; this kernel speaks ${CELL_ABI_VERSION}.`);
 	const timers = new Map<number, NodeJS.Timeout>();

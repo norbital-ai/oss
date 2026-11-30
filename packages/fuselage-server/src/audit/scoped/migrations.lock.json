@@ -1,0 +1,10 @@
+{
+	"snapshot": "8686adeb995737debbcb3f3a7f841dc7909c1586f533ba11a7ea79e0b02009fe",
+	"files": {
+		"0001_initial.sql": "b631b89d45c69f768c199353bbf680ad488a14afb71ae0eb0603812dcaf6ced9"
+	},
+	"physical": {
+		"": "fee0e64d50b1d606b3765746cbe07498c76fc3ffde6dd731ee7ac7b7ceb8da7c",
+		"0001_initial.sql": "8da6f061e4de4a6f715ad8449f3cb63ac8d25f9f4fc236fb2e2101288457c437"
+	}
+}

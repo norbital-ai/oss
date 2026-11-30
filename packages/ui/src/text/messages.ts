@@ -1,4 +1,4 @@
-import type { ViewBolt } from '../client/contract.js';
+import type { ViewFuselage } from '../client/contract.js';
 export const humanize = (name: string) =>
 	name
 		.replace(/[_.]+/g, ' ')
@@ -328,33 +328,33 @@ const MESSAGES = {
 };
 /** The UI's fixed messages share one fallback table. */
 export function msg(
-	bolt: Pick<ViewBolt, 't'>,
+	fuselage: Pick<ViewFuselage, 't'>,
 	key: keyof typeof MESSAGES,
 	vars: { readonly [n: string]: string | number } = {}
 ): string {
-	return catalogText(bolt, key, MESSAGES[key], vars);
+	return catalogText(fuselage, key, MESSAGES[key], vars);
 }
 /** The ui's own keys (`ui.*`) fall back to English outside a catalog. */
 export function catalogText(
-	bolt: Pick<ViewBolt, 't'>,
+	fuselage: Pick<ViewFuselage, 't'>,
 	key: string,
 	fallback: string,
 	vars: { readonly [n: string]: string | number } = {}
 ): string {
-	const s = bolt.t(`ui.${key}`, vars);
+	const s = fuselage.t(`ui.${key}`, vars);
 	return s === `ui.${key}` ? fill(fallback, vars) : s;
 }
 /**
  * A model's or field's label: the catalog key, else the field's `declared` label, else the humanized name; a FK names its target (`project_id` → `Project`).
  */
 export function label(
-	bolt: Pick<ViewBolt, 't'>,
+	fuselage: Pick<ViewFuselage, 't'>,
 	model: string,
 	field?: string,
 	declared?: string
 ): string {
 	const key = field === undefined ? `models.${model}.label` : `models.${model}.fields.${field}`;
-	const s = bolt.t(key);
+	const s = fuselage.t(key);
 	return s !== key
 		? s
 		: (declared ?? NATIVE_FIELDS[key] ?? humanize((field ?? model).replace(/_id$/, '')));
@@ -363,12 +363,12 @@ export function label(
 export const lowerLead = (s: string) =>
 	/^\p{Lu}\p{Ll}/u.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s;
 /** One record of a model: the catalog's `models.<c>.singular`, else its label made singular (`Categories` → `Category`). */
-export function singular(bolt: Pick<ViewBolt, 't'>, model: string): string {
+export function singular(fuselage: Pick<ViewFuselage, 't'>, model: string): string {
 	const key = `models.${model}.singular`,
-		s = bolt.t(key);
+		s = fuselage.t(key);
 	return s !== key
 		? s
-		: label(bolt, model)
+		: label(fuselage, model)
 				.replace(/ies$/, 'y')
 				.replace(/(ss|x|ch|sh)es$/, '$1')
 				.replace(/([^su])s$/, '$1');

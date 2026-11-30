@@ -4,7 +4,7 @@
 	import { provideForm, type FormState } from '../form/form-state.svelte.js';
 	import Spinner from '../primitives/spinner/spinner.svelte';
 	import { provide_model } from '../model/context.js';
-	import { bolt_of } from '../client/context.js';
+	import { fuselage_of } from '../client/context.js';
 	import { msg } from '../text/messages.js';
 	let {
 		ctx,
@@ -26,12 +26,12 @@
 	provide_model(() =>
 		form.spec.target.of === 'model' ? form.spec.target.model : ''
 	);
-	const bolt = $derived(bolt_of(ctx));
+	const fuselage = $derived(fuselage_of(ctx));
 </script>
 
 {#if pending_permissions}<span
 		role="status"
-		aria-label={msg(bolt, 'child.loadingPermissions')}
+		aria-label={msg(fuselage, 'child.loadingPermissions')}
 		><Spinner class="size-4" /></span
 	>
 {:else}<Field {ctx} {name} {readonly} {disabled} dense />{/if}

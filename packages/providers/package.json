@@ -1,7 +1,7 @@
 {
 	"name": "@norbital-ai/providers",
-	"version": "0.0.21",
-	"description": "Bolt's built-in integration drivers (WhatsApp via Web or Twilio, Telegram, Slack, Discord, WeChat, IMAP + SMTP mailboxes, Google Calendar), registered by a host.",
+	"version": "0.0.1",
+	"description": "Fuselage's built-in integration drivers (WhatsApp via Web or Twilio, Telegram, Slack, Discord, WeChat, IMAP + SMTP mailboxes, Google Calendar), registered by a host.",
 	"type": "module",
 	"sideEffects": false,
 	"license": "AGPL-3.0-only",
@@ -38,17 +38,17 @@
 	"scripts": {
 		"build": "node ../../scripts/build-package.ts tsc -p tsconfig.json --outDir {}",
 		"lint": "tsc -p tsconfig.json --noEmit && tsc -p tests/tsconfig.json --noEmit",
-		"prepack": "pnpm exec turbo run build --filter=@norbital-ai/providers"
+		"prepack": "bun run turbo run build --filter=@norbital-ai/providers"
 	},
 	"dependencies": {
 		"@norbital-ai/host-api": "workspace:*",
 		"@norbital-ai/store": "workspace:*",
 		"effect": "catalog:",
-		"imapflow": "2.9.1",
-		"mssql": "12.7.13",
-		"nodemailer": "10.2.1",
-		"postal-mime": "4.1.4",
-		"web-push": "^3.6.7"
+		"imapflow": "2.12.2",
+		"mssql": "12.8.3",
+		"nodemailer": "10.6.1",
+		"postal-mime": "4.2.1",
+		"web-push": "^4.0.0"
 	},
 	"optionalDependencies": {
 		"@whiskeysockets/baileys": "7.0.0-rc14"
@@ -56,29 +56,30 @@
 	"devDependencies": {
 		"@effect/platform-node": "catalog:",
 		"@effect/vitest": "catalog:",
-		"@getdial/sdk": "0.19.1",
-		"@googleapis/chat": "44.7.0",
-		"@larksuiteoapi/node-sdk": "1.76.0",
-		"@line/bot-sdk": "11.0.0",
-		"@linear/sdk": "76.0.0",
-		"@linqapp/sdk": "0.47.1",
-		"@liveblocks/node": "3.24.5",
-		"@microsoft/teams.api": "2.1.1",
-		"@microsoft/teams.apps": "2.1.1",
+		"@getdial/sdk": "0.46.1",
+		"@googleapis/chat": "51.4.1",
+		"@larksuiteoapi/node-sdk": "1.77.0",
+		"@line/bot-sdk": "11.4.0",
+		"@linear/sdk": "104.0.0",
+		"@linqapp/sdk": "0.86.5",
+		"@liveblocks/node": "3.25.2",
+		"@microsoft/teams.api": "2.2.1",
+		"@microsoft/teams.apps": "2.2.1",
 		"@octokit/rest": "22.0.1",
-		"@spectrum-ts/core": "10.0.0",
-		"@spectrum-ts/imessage": "10.0.0",
-		"@types/mssql": "12.3.0",
-		"@types/node": "^26.6.5",
+		"@photon-ai/advanced-imessage": "2.5.0",
+		"@spectrum-ts/core": "12.16.0",
+		"@spectrum-ts/imessage": "12.16.0",
+		"@types/mssql": "12.3.2",
+		"@types/node": "^26.6.11",
 		"@types/web-push": "^3.6.4",
-		"@xdevplatform/chat-xdk": "0.4.3",
-		"@xdevplatform/xdk": "0.6.6",
-		"google-auth-library": "10.5.0",
+		"@xdevplatform/chat-xdk": "0.7.7",
+		"@xdevplatform/xdk": "0.9.0",
+		"google-auth-library": "11.3.4",
 		"juicebox-sdk": "0.3.7",
-		"resend": "6.37.0",
-		"sendblue": "3.21.2",
+		"resend": "6.41.0",
+		"sendblue": "3.24.2",
 		"typescript": "catalog:",
-		"vitest": "5.0.5"
+		"vitest": "5.1.2"
 	},
 	"repository": {
 		"type": "git",

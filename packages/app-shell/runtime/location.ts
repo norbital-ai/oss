@@ -257,7 +257,7 @@ export const installLocation = (background: boolean) =>
 		);
 	});
 /**
- * Native HTTP is the Android fetch ABI for workspace writes (`/__bolt/act`): a locked phone suspends the WebView's
+ * Native HTTP is the Android fetch ABI for workspace writes (`/__fuselage/act`): a locked phone suspends the WebView's
  * network stack, so background location writes travel through Capacitor's native client.
  */
 export const installLocationTransport = Effect.gen(function* () {
@@ -272,7 +272,7 @@ export const installLocationTransport = Effect.gen(function* () {
 		)
 			return browserFetch.call(window, input, init);
 		const url = new URL(String(input), location.href);
-		if (url.origin !== location.origin || !url.pathname.endsWith('/__bolt/act'))
+		if (url.origin !== location.origin || !url.pathname.endsWith('/__fuselage/act'))
 			return browserFetch.call(window, input, init);
 		return run(
 			Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))(init.body).pipe(

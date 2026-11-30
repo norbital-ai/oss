@@ -527,7 +527,7 @@ const link = Effect.fn('WhatsApp.open')(function* (
 		lookup: (_key: string) => Effect.succeed<unknown>(undefined),
 		timeToLive: '24 hours'
 	});
-	const boltSent = yield* Cache.make({
+	const fuselageSent = yield* Cache.make({
 		capacity: 2000,
 		lookup: (_key: string) => Effect.succeed(false),
 		timeToLive: '24 hours'
@@ -680,8 +680,8 @@ const link = Effect.fn('WhatsApp.open')(function* (
 				...(lid === undefined ? {} : { lid })
 			});
 			if (found === null) return null;
-			// Suppress echoes of messages Bolt itself sent through this link; human-sent fromMe messages flow as outbound.
-			if (found['direction'] === 'outbound' && (yield* Cache.has(boltSent, String(found['id']))))
+			// Suppress echoes of messages Fuselage itself sent through this link; human-sent fromMe messages flow as outbound.
+			if (found['direction'] === 'outbound' && (yield* Cache.has(fuselageSent, String(found['id']))))
 				return null;
 			const sent_at = str(found['sent_at']);
 			if (
@@ -1222,7 +1222,7 @@ const link = Effect.fn('WhatsApp.open')(function* (
 				// source shows WhatsApp dropping a repeat of it, so a send that timed out stays `uncertain`.
 				const jid = jidOf(outbound.to);
 				const primaryId = messageIdOf(outbound.id, 0);
-				yield* Cache.set(boltSent, primaryId, true);
+				yield* Cache.set(fuselageSent, primaryId, true);
 				yield* hostCall('store outbound WhatsApp reference', () =>
 					ctx.emit({ kind: 'outbound_ref', message: outbound.id, provider_id: primaryId })
 				);
@@ -1231,10 +1231,10 @@ const link = Effect.fn('WhatsApp.open')(function* (
 						socket.sendMessage(jid, { text: outbound.text }, { messageId: primaryId })
 					)
 				);
-				if (typeof id === 'string') yield* Cache.set(boltSent, id, true);
+				if (typeof id === 'string') yield* Cache.set(fuselageSent, id, true);
 				for (const [index, file] of files.entries()) {
 					const partId = messageIdOf(outbound.id, index + 1);
-					yield* Cache.set(boltSent, partId, true);
+					yield* Cache.set(fuselageSent, partId, true);
 					const sentPart = yield* remember(
 						yield* hostCall('send WhatsApp attachment', () =>
 							socket.sendMessage(
@@ -1246,7 +1246,7 @@ const link = Effect.fn('WhatsApp.open')(function* (
 							)
 						)
 					);
-					if (typeof sentPart === 'string') yield* Cache.set(boltSent, sentPart, true);
+					if (typeof sentPart === 'string') yield* Cache.set(fuselageSent, sentPart, true);
 				}
 				if (typeof id !== 'string')
 					return yield* Effect.fail(
@@ -1632,7 +1632,7 @@ export const baileysSocket: WaOpen = async (c) => {
 		cachedGroupMetadata: c.cachedGroupMetadata,
 		msgRetryCounterCache: c.msgRetryCounterCache,
 		// WhatsApp terminates a 'Desktop' companion before the QR (2026-10); 'Chrome' still syncs full history
-		browser: c.personal ? b.Browsers.macOS('Chrome') : b.Browsers.ubuntu('Bolt'),
+		browser: c.personal ? b.Browsers.macOS('Chrome') : b.Browsers.ubuntu('Fuselage'),
 		// full history only when it is kept; otherwise Baileys' default filter (no FULL chunks) still bootstraps the
 		// LID mappings and the first app-state sync that the RECENT notification triggers
 		...(c.fullHistory

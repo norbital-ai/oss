@@ -708,7 +708,7 @@ const refOps = Effect.fnUntraced(function* (
 	return yield* fieldOps(info, f, v, path, depth);
 });
 
-/** In the browser (`bolt.decode`): each top-level condition and sort key is kept or dropped alone. */
+/** In the browser (`fuselage.decode`): each top-level condition and sort key is kept or dropped alone. */
 export const decode_view = /*#__PURE__*/ Effect.fnUntraced(function* (
 	cat: Catalog,
 	model: string,
@@ -943,7 +943,7 @@ export const select: (
 });
 
 /**
- * A literal's projection: `select`'s fields (and, Bolt's form, relations nested in it), and each relation `with` names
+ * A literal's projection: `select`'s fields (and, Fuselage's form, relations nested in it), and each relation `with` names
  * — `true` for its default projection, or its arm `{ select?, with?, where?, order_by?, limit | all }`.
  */
 const selection = (s: unknown, w: unknown): unknown => {

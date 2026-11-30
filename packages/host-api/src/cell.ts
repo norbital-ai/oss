@@ -1,5 +1,5 @@
 // The cell ABI: a release's HOST_API evaluated in an isolate of the host's (`build/cell.js`, defining
-// `globalThis.__bolt_cell`), reached only through membrane messages.
+// `globalThis.__fuselage_cell`), reached only through membrane messages.
 import type { Answer, Message } from './membrane.ts';
 
 /** The kernel's system calls, each a synchronous host function (`log` is fire and forget). */

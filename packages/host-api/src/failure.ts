@@ -1,8 +1,8 @@
-// What a Host API call rejects with, encoded, so a host decodes it whatever Bolt release raised it.
+// What a Host API call rejects with, encoded, so a host decodes it whatever Fuselage release raised it.
 import { Schema } from 'effect';
 
 /**
- * An engine answer: a `BoltError` the release raised. `code` and `phase` stay strings on the wire, since two
+ * An engine answer: a `FuselageError` the release raised. `code` and `phase` stay strings on the wire, since two
  * releases' sets may differ.
  */
 export const HostFailure = Schema.TaggedStruct('HostFailure', {

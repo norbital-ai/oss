@@ -40,11 +40,18 @@ vi.mock('@xdevplatform/chat-xdk', async (original) => {
 	};
 });
 
+/** A Juicebox realms config as X's `key_store_token_map_json` holds one; the realms themselves are the mock above. */
+const REALMS = JSON.stringify({
+	realms: [{ id: '0123456789abcdef0123456789abcdef', address: 'https://realm1.juicebox.test/' }],
+	register_threshold: 1,
+	recover_threshold: 1,
+	pin_hashing_mode: 'Standard2019'
+});
 const peer = async (id: string, version: string) => {
-	const chat = await createChat({ juiceboxConfig: '{}', getAuthToken: async () => '' });
+	const chat = await createChat({ juiceboxConfig: REALMS, getAuthToken: async () => '' });
 	const { publicKey } = chat.generateKeypairs();
 	await chat.setup('7391');
-	chat.setIdentity(id, version);
+	chat.setIdentity({ userId: id, signingKeyVersion: version });
 	return { chat, publicKey, version };
 };
 const bot = await peer('100', '1700000000000');
@@ -54,8 +61,8 @@ juicebox.secret = secret;
 const change = human.chat.prepareConversationKeyChange({
 	publicKeys: [bot, human].map((one, index) => ({
 		userId: index === 0 ? '100' : '200',
-		publicKey: one.publicKey.publicKey,
-		keyVersion: one.version
+		identityPublicKey: one.publicKey.publicKey,
+		publicKeyVersion: one.version
 	}))
 });
 const conversation = change.conversationId,
@@ -99,7 +106,10 @@ const event = (
 	]).toString('base64');
 const written = (
 	sequence: string,
-	payload: SendPayload,
+	payload: Pick<
+		SendPayload,
+		'messageId' | 'encodedMessageCreateEvent' | 'encodedMessageEventSignature'
+	>,
 	sender = '200',
 	conversationId = conversation
 ) =>
@@ -107,8 +117,11 @@ const written = (
 		sequence,
 		payload.messageId,
 		sender,
-		Buffer.concat([field(STRUCT, 1, Buffer.from(payload.encryptedContent, 'base64')), END]),
-		Buffer.from(payload.encodedEventSignature, 'base64'),
+		Buffer.concat([
+			field(STRUCT, 1, Buffer.from(payload.encodedMessageCreateEvent, 'base64')),
+			END
+		]),
+		Buffer.from(payload.encodedMessageEventSignature, 'base64'),
 		conversationId
 	);
 const keyEvent = event(
@@ -117,7 +130,11 @@ const keyEvent = event(
 	'200',
 	Buffer.from(change.actionSignatures[0]?.encodedMessageEventDetail ?? '', 'base64')
 );
-const sealed = { conversationId: conversation, conversationKey: key, conversationKeyVersion: keyVersion };
+const sealed = {
+	conversationId: conversation,
+	conversationKey: key,
+	conversationKeyVersion: keyVersion
+};
 const quoting = (text: string, conversationId = conversation) =>
 	human.chat.encryptReply({
 		...sealed,
@@ -155,7 +172,7 @@ const answering =
 							{
 								...keyRow(bot),
 								juicebox_config: {
-									key_store_token_map_json: '{}',
+									key_store_token_map_json: REALMS,
 									token_map: [{ key: 'realm1', value: { token: 'realm-token' } }]
 								}
 							}
@@ -216,12 +233,12 @@ describe('XChat', () => {
 	it.live('takes the conversation key a delivery carries when the API has none', () =>
 		Effect.gen(function* () {
 			yield* platformApi(
-				answering([], (call) =>
-					call.url.includes('/events') ? json({ data: [] }) : undefined
-				)
+				answering([], (call) => (call.url.includes('/events') ? json({ data: [] }) : undefined))
 			);
 			const h = yield* connected(xchat, settings);
-			const wrapped = change.participantKeys.find((one) => one.userId === '100')?.encryptedKey;
+			const wrapped = change.conversationParticipantKeys.find(
+				(one) => one.userId === '100'
+			)?.encryptedConversationKey;
 			const body = JSON.stringify({
 				data: {
 					event_type: 'chat.received',
@@ -257,16 +274,18 @@ describe('XChat', () => {
 				sequenceIds: ['11'],
 				deleteForAll: true
 			});
+			const [signed] = action.actionSignatures;
+			if (signed === undefined) throw new Error('the delete carries no signed action');
 			const gone = activity(
 				event(
 					'14',
-					action.messageId,
+					signed.messageId,
 					'200',
-					Buffer.from(action.encodedMessageEventDetail, 'base64'),
+					Buffer.from(signed.encodedMessageEventDetail, 'base64'),
 					Buffer.concat([
-						field(STRING, 1, string(action.signature)),
-						field(STRING, 2, string(action.publicKeyVersion)),
-						field(STRING, 3, string(action.signatureVersion)),
+						field(STRING, 1, string(signed.messageEventSignature.signature)),
+						field(STRING, 2, string(signed.messageEventSignature.publicKeyVersion)),
+						field(STRING, 3, string(signed.messageEventSignature.signatureVersion)),
 						END
 					])
 				)
@@ -314,33 +333,36 @@ describe('XChat', () => {
 	it.live('a file arrives decrypted', () =>
 		Effect.gen(function* () {
 			const bytes = new TextEncoder().encode('a real image');
-			const encrypted = human.chat.encryptStream(bytes, key);
+			// a file is sealed to the message that carries it
+			const payload = human.chat.encryptMessage({
+				...sealed,
+				text: '',
+				attachments: [
+					{
+						attachment_type: 'media',
+						media_hash_key: 'hash1',
+						width: 10,
+						height: 10,
+						filesize_bytes: bytes.length,
+						filename: 'photo.png',
+						media_type: 2
+					}
+				]
+			});
+			const encrypted = human.chat.encryptFile({
+				file: bytes,
+				eventB64: payload.eventB64,
+				mediaHashKey: 'hash1',
+				conversationKey: key,
+				conversationKeyVersion: keyVersion
+			});
 			yield* platformApi(
 				answering([], (call) =>
 					call.url.includes('/2/chat/media/') ? new Response(encrypted.slice()) : undefined
 				)
 			);
 			const h = yield* connected(xchat, settings);
-			const body = activity(
-				written(
-					'16',
-					human.chat.encryptMessage({
-						...sealed,
-						text: '',
-						attachments: [
-							{
-								attachment_type: 'media',
-								media_hash_key: 'hash1',
-								width: 10,
-								height: 10,
-								filesize_bytes: bytes.length,
-								filename: 'photo.png',
-								media_type: 2
-							}
-						]
-					})
-				)
-			);
+			const body = activity(written('16', payload));
 			yield* required(h.link.webhook)(webhook(body, sign(body)));
 			const stored = h.events[0];
 			expect(stored).toMatchObject({
@@ -379,10 +401,15 @@ describe('XChat', () => {
 					'18',
 					payload.messageId,
 					'200',
-					Buffer.concat([field(STRUCT, 1, Buffer.from(payload.encryptedContent, 'base64')), END])
+					Buffer.concat([
+						field(STRUCT, 1, Buffer.from(payload.encodedMessageCreateEvent, 'base64')),
+						END
+					])
 				)
 			);
-			const failure = yield* Effect.flip(required(h.link.webhook)(webhook(unsigned, sign(unsigned))));
+			const failure = yield* Effect.flip(
+				required(h.link.webhook)(webhook(unsigned, sign(unsigned)))
+			);
 			expect(failure.message).toContain('decrypted and verified');
 			expect(h.events).toEqual([]);
 		})
@@ -404,7 +431,8 @@ describe('XChat', () => {
 				own = activity('ignored', 'chat.received', '100'),
 				sent = activity('ignored', 'chat.sent'),
 				join = activity('ignored', 'chat.conversation_join');
-			for (const body of [own, sent, join]) yield* required(h.link.webhook)(webhook(body, sign(body)));
+			for (const body of [own, sent, join])
+				yield* required(h.link.webhook)(webhook(body, sign(body)));
 			expect(h.events).toEqual([]);
 		})
 	);
@@ -441,24 +469,23 @@ describe('XChat', () => {
 			const call = api.calls.at(-1),
 				body = JSON.parse(call?.body ?? '');
 			expect(call?.url).toBe('https://api.x.com/2/chat/conversations/200/messages');
-			expect(body).toMatchObject({ message_id: sent.provider_id, conversation_token: 'conv-token' });
+			expect(body).toMatchObject({
+				message_id: sent.provider_id,
+				conversation_token: 'conv-token'
+			});
 			expect(body.encoded_message_create_event).not.toContain('Hello');
-			const read = human.chat.decryptEvent(
-				written(
+			const read = human.chat.decryptEvent({
+				eventB64: written(
 					'21',
 					{
 						messageId: body.message_id,
-						encryptedContent: body.encoded_message_create_event,
-						encodedEventSignature: body.encoded_message_event_signature,
-						signature: '',
-						signatureInfo: { publicKeyVersion: bot.version, signatureVersion: '7' },
-						conversationKeyVersion: keyVersion,
-						shouldNotify: true
+						encodedMessageCreateEvent: body.encoded_message_create_event,
+						encodedMessageEventSignature: body.encoded_message_event_signature
 					},
 					'100'
 				),
-				{ [keyVersion]: key },
-				[
+				conversationKeys: { [keyVersion]: key },
+				signingKeys: [
 					{
 						userId: '100',
 						publicKeyVersion: bot.version,
@@ -467,7 +494,7 @@ describe('XChat', () => {
 						identityPublicKeySignature: bot.publicKey.identityPublicKeySignature
 					}
 				]
-			);
+			});
 			expect(read).toMatchObject({
 				senderId: '100',
 				verified: true,
@@ -482,7 +509,9 @@ describe('XChat', () => {
 				answering([], (call) => (call.url.includes('/events') ? json({ data: [] }) : undefined))
 			);
 			const h = yield* connected(xchat, settings);
-			const failure = yield* Effect.flip(required(h.link.send)({ to: conversation, text: 'hi' }, []));
+			const failure = yield* Effect.flip(
+				required(h.link.send)({ to: conversation, text: 'hi' }, [])
+			);
 			expect(failure.message).toContain('no conversation key');
 		})
 	);
@@ -538,7 +567,11 @@ describe('XChat', () => {
 						: call.url.includes('pagination_token=p2')
 							? json({
 									data: [
-										{ sender_id: '200', encoded_event: says('32', 'earlier'), created_at: inWindow },
+										{
+											sender_id: '200',
+											encoded_event: says('32', 'earlier'),
+											created_at: inWindow
+										},
 										{ sender_id: '200', encoded_event: says('31', 'too old'), created_at: old }
 									],
 									meta: { conversation_key_events: [keyEvent] }
@@ -575,7 +608,13 @@ describe('XChat', () => {
 	it.live('a window with an event that cannot be proved is not whole', () =>
 		Effect.gen(function* () {
 			yield* platformApi(
-				answering([{ sender_id: '200', encoded_event: 'not-an-event', created_at: '2026-10-01T10:00:00.000Z' }])
+				answering([
+					{
+						sender_id: '200',
+						encoded_event: 'not-an-event',
+						created_at: '2026-10-01T10:00:00.000Z'
+					}
+				])
 			);
 			const connection = yield* connect();
 			const read = yield* Effect.promise(() =>

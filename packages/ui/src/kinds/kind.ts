@@ -1,6 +1,6 @@
 import { item_kind } from '@norbital-ai/store/kind';
 import { Array as Arr } from 'effect';
-// Field kinds as the ui sees them: the literal a model or an input declares, structurally, so ui needs no bolt
+// Field kinds as the ui sees them: the literal a model or an input declares, structurally, so ui needs no fuselage
 // dependency. Pure functions only: display text, text parsing, advisory checks and empty values. The host decides; these
 // only keep a form from sending what decode would refuse, with the same messages.
 import { Predicate } from 'effect';

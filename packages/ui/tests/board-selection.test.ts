@@ -8,7 +8,7 @@ import type { Value } from '@norbital-ai/store/kind';
 import type { KindsHost } from '../src/kinds/context.ts';
 import type { BoardProps } from '../src/board/Board.svelte';
 import type { Row } from '../src/model/types.ts';
-import type { ViewBolt } from '../src/client/contract.ts';
+import type { ViewFuselage } from '../src/client/contract.ts';
 import type { ToolbarItem } from '../src/model/ViewToolbar.svelte';
 import { fromWhere } from '../src/filter/where.ts';
 import { matches } from '../src/filter/local.ts';
@@ -88,7 +88,7 @@ async function show({
 	input?: readonly Row[];
 	script?: Partial<ViewScript>;
 	toolbar?: BoardProps['toolbar'];
-	actions?: (bolt: ViewBolt) => readonly ToolbarItem[];
+	actions?: (fuselage: ViewFuselage) => readonly ToolbarItem[];
 	card?: BoardProps['card'];
 	lanes?: BoardProps['lanes'];
 	where?: BoardProps['where'];
@@ -133,7 +133,7 @@ async function show({
 	const app = mount(Harness, {
 		target,
 		props: {
-			bolt: fixture.bolt,
+			fuselage: fixture.fuselage,
 			catalog: exposure,
 			part: 'board',
 			view: Board,
@@ -155,7 +155,7 @@ async function show({
 								export: false,
 								new: false,
 								...toolbar,
-								...(actions === undefined ? {} : { actions: actions(fixture.bolt) })
+								...(actions === undefined ? {} : { actions: actions(fixture.fuselage) })
 							}
 			}
 		}
@@ -204,13 +204,13 @@ it.live(
 		Effect.gen(function* () {
 			const { target, acts } = yield* browser(() =>
 				show({
-					actions: (bolt) => [
+					actions: (fuselage) => [
 						{
 							icon: 'lucide:check',
 							name: 'Mark reviewed',
 							requires_selection: true,
 							run: (ids) =>
-								bolt.act({ 'jobs.update': ids.map((id) => ({ target: { id, revision: 1 }, set: { reviewed: true } })) })
+								fuselage.act({ 'jobs.update': ids.map((id) => ({ target: { id, revision: 1 }, set: { reviewed: true } })) })
 						}
 					]
 				})
