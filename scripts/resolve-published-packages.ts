@@ -208,7 +208,7 @@ const packWorkspacePackage = Effect.fn('Publication.packWorkspace')(function* (
 	temporary: string
 ) {
 	const fs = yield* FileSystem.FileSystem;
-	const initial = path.join(temporary, 'initial');
+	const initial = path.join(temporary, `initial-${directory}`);
 	const unpacked = path.join(temporary, `unpacked-${directory}`);
 	const normalized = path.join(temporary, 'normalized');
 	for (const folder of [initial, unpacked, normalized])
