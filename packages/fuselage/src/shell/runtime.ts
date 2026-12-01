@@ -221,12 +221,6 @@ export function shell_api(
 					return yield* Effect.fail(new ShellError(failure));
 				}
 				if (done !== undefined) return done;
-				if (response.body !== null) {
-					const plain = Schema.decodeUnknownOption(Schema.Struct({ value: TourPlan }))(
-						response.body
-					);
-					if (Option.isSome(plain)) return plain.value.value;
-				}
 				return yield* Effect.fail(
 					new ShellError({
 						code: 'protocol',

@@ -222,14 +222,32 @@ describe('conversation controls over /__fuselage/act', () => {
 						page: '/',
 						goal: 'missing landmark'
 					};
-					expect((yield* call('adm', 'POST', root + 'plan', input)).status).toBe(422);
+					const parseSse = (raw: string) =>
+						raw
+							.split(/\r?\n\r?\n/)
+							.flatMap((block) => {
+								const data = block
+									.split(/\r?\n/)
+									.filter((line) => line.startsWith('data:'))
+									.map((line) => line.slice(5).trimStart())
+									.join('\n');
+								return data ? [JSON.parse(data)] : [];
+							});
+					const rejected = yield* call('adm', 'POST', root + 'plan', input);
+					expect(rejected.status).toBe(200);
+					expect(rejected.headers.get('content-type')).toContain('text/event-stream');
+					const rejectedEvents = parseSse(yield* Effect.promise(() => rejected.text()));
+					expect(rejectedEvents.at(-1)).toMatchObject({ t: 'error', code: 'invalid', status: 422 });
 					const planned = yield* call('adm', 'POST', root + 'plan', {
 						...input,
 						goal: 'Workspace identity'
 					});
 					expect(planned.status).toBe(200);
-					const plan = yield* Effect.promise(() => planned.json());
-					expect(plan.value.steps.map((s: { id: string }) => s.id)).toEqual([
+					expect(planned.headers.get('content-type')).toContain('text/event-stream');
+					const plannedEvents = parseSse(yield* Effect.promise(() => planned.text()));
+					expect(plannedEvents.some((e) => e.t === 'step' && e.step?.id === 'surface')).toBe(true);
+					const plan = plannedEvents.find((e) => e.t === 'done');
+					expect(plan?.value.steps.map((s: { id: string }) => s.id)).toEqual([
 						'more',
 						'link:organization',
 						'organization'
