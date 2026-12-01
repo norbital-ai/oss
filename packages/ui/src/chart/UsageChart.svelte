@@ -146,13 +146,14 @@
 		last = $derived(lines[0]?.points.at(-1)?.at);
 	let hover = $state<number | null>(null);
 	const at = $derived(hover === null ? null : lines[0]?.points[hover]?.at);
+	const hoverFraction = $derived(hover === null || length <= 1 ? 0 : hover / (length - 1));
 	const scrubber = create_slider({
 		min: 0,
 		max: () => Math.max(0, length - 1),
 		step: 1,
 		value: () => hover ?? 0,
 		on_change: (index) => {
-			hover = index;
+			if (length > 0) hover = index;
 		},
 		control: { id: `usage-chart:${untrack(() => title)}`, label: untrack(() => title) }
 	});
@@ -177,17 +178,15 @@
 				{#if utilization !== null}{t('peakCapacity').replace(
 						'{n}',
 						String(Math.round(utilization * 100))
-					)} · {metric(primaryPeak)}{:else if aggregation === 'sum'}{t('total')} {metric(
-						primaryTotal
-					)}{:else if aggregation === 'latest'}{t('latest')} {metric(primaryLatest)}{:else}{t('peak')} {metric(
-						primaryPeak
-					)}{/if}
+					)} · {metric(primaryPeak)}{:else if aggregation === 'sum'}{t('total')}
+					{metric(primaryTotal)}{:else if aggregation === 'latest'}{t('latest')}
+					{metric(primaryLatest)}{:else}{t('peak')} {metric(primaryPeak)}{/if}
 			</span>
 		</div>
 		{#if description}<span class="text-meta leading-snug">{description}</span>{/if}
 	</figcaption>
 	<div
-		class="min-h-32 w-full flex-1 touch-pan-y outline-none focus-visible:ring-2 focus-visible:ring-ring"
+		class="relative min-h-32 w-full flex-1 touch-pan-y outline-none focus-visible:ring-2 focus-visible:ring-ring"
 		{@attach scrubber.track}
 		{...scrubber.thumb_attrs()}
 		aria-label={`${title} ${t('overTime')}`}
@@ -196,10 +195,37 @@
 		onpointerleave={() => (hover = null)}
 		onblur={() => (hover = null)}
 	>
+		{#if hover !== null && length > 0}
+			<!-- Beside the sample under the pointer, over the plot: reading a point never moves the chart. -->
+			<div
+				class="pointer-events-none absolute top-0 z-10 flex flex-col gap-0.5 rounded-md border border-border bg-popover px-2.5 py-1.5 text-xs tabular-nums shadow-md"
+				data-usage-chart-readout
+				style:left={hoverFraction <= 0.5 ? `calc(${hoverFraction * 100}% + 10px)` : undefined}
+				style:right={hoverFraction > 0.5 ? `calc(${(1 - hoverFraction) * 100}% + 10px)` : undefined}
+				style:max-width={`min(16rem, calc(${(hoverFraction <= 0.5 ? 1 - hoverFraction : hoverFraction) * 100}% - 12px))`}
+			>
+				{#if at != null}<span class="text-meta">{when(at)}</span>{/if}
+				{#each lines as line, i (line.label)}
+					<span class="flex items-center justify-between gap-3">
+						<span class="flex min-w-0 items-center gap-1.5">
+							<span
+								class="inline-block h-0.5 w-3 shrink-0"
+								style:background={COLORS[i % COLORS.length]}
+								style:opacity={line.bound ? 0.6 : 1}
+							></span>
+							<span class="truncate text-muted-foreground">{line.label}</span>
+						</span>
+						<span class="shrink-0 font-medium text-foreground">
+							{metric(line.points[hover]?.value ?? null)}
+						</span>
+					</span>
+				{/each}
+			</div>
+		{/if}
 		<svg
 			viewBox={`0 0 ${W} ${H}`}
 			preserveAspectRatio="none"
-			class="h-full min-h-32 w-full"
+			class="block h-full min-h-32 w-full"
 			aria-hidden="true"
 		>
 			<line x1="0" x2={W} y1={H} y2={H} class="stroke-border" vector-effect="non-scaling-stroke" />
@@ -227,11 +253,10 @@
 	</div>
 	<div class="text-meta flex flex-wrap justify-between gap-x-3 gap-y-1 tabular-nums">
 		<span>{first === undefined ? '' : when(first)}</span>
-		<span
-			>{#if aggregation === 'sum'}{t('peakPerStep')} {metric(primaryPeak)}{:else}{t('maximum')} {metric(
-					maximum
-				)}{/if}</span
-		>
+		<span>
+			{#if aggregation === 'sum'}{t('peakPerStep')} {metric(primaryPeak)}{:else}{t('maximum')}
+				{metric(maximum)}{/if}
+		</span>
 		<span>{last === undefined ? '' : when(last)}</span>
 	</div>
 	<ul class="flex flex-wrap gap-x-4 gap-y-1 text-xs">
@@ -242,13 +267,10 @@
 					style:background={COLORS[i % COLORS.length]}
 					style:opacity={line.bound ? 0.6 : 1}
 				></span>
-				<span>{line.label}</span>{#if hover !== null}<span class="tabular-nums"
-						>: {metric(line.points[hover]?.value ?? null)}</span
-					>{:else if lines.length > 1}<span class="text-meta tabular-nums"
-						>{metric(lineSummary(line))}</span
-					>{/if}
+				<span>{line.label}</span>{#if lines.length > 1}<span class="text-meta tabular-nums">
+						{metric(lineSummary(line))}
+					</span>{/if}
 			</li>
 		{/each}
-		{#if at != null}<li class="text-meta">{when(at)}</li>{/if}
 	</ul>
 </figure>
