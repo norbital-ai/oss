@@ -493,14 +493,17 @@ export const InboxReadAnswer = Schema.Struct({
 });
 
 /** The shell routes over one `fetch`, as Effects. */
-import { TourPlan, TourMove, TourPosition } from './tour.ts';
+import { TourPlan, TourMove, TourPosition, type TourPlanStep } from './tour.ts';
 export type ShellApi = {
-	tourPlan(input: {
-		goal: string;
-		page: string;
-		locale: string;
-		tab: string;
-	}): Call<typeof TourPlan.Type>;
+	tourPlan(
+		input: {
+			goal: string;
+			page: string;
+			locale: string;
+			tab: string;
+		},
+		onStep?: (step: TourPlanStep) => void
+	): Call<typeof TourPlan.Type>;
 	tourMove(input: typeof TourMove.Type): Call<typeof TourPosition.Type>;
 	/** The page's boot (`app` for a visitor page, `kiosk` for a kiosk); its `contract` is what later acts name. */
 	boot(app?: string, kiosk?: string): Call<ShellBoot>;

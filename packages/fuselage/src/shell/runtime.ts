@@ -55,7 +55,7 @@ import {
 	StudioView,
 	uuidv7
 } from '@norbital-ai/host-api';
-import { TourPlan, TourPosition } from './tour.ts';
+import { TourPlan, TourPlanStreamEvent, TourPosition } from './tour.ts';
 import { based, base, href, SHELL, VISITOR_APP, type ShellBoot } from './nav.ts';
 
 const requestFailure = (status: number, workspace?: typeof ShellWorkspace.Type): ShellError =>
@@ -194,7 +194,47 @@ export function shell_api(
 			return reply.outcome;
 		});
 	return {
-		tourPlan: (input) => call(TourPlan, 'POST', `${SHELL}/tour/plan`, input),
+		tourPlan: (input, onStep) =>
+			Effect.gen(function* () {
+				let done: typeof TourPlan.Type | undefined;
+				let failure: { code: string; message: string; status: number } | undefined;
+				const decodeEvent = Schema.decodeUnknownOption(Schema.fromJsonString(TourPlanStreamEvent));
+				const response = yield* transport
+					.requestSse(`${SHELL}/tour/plan`, input, (raw) => {
+						const event = decodeEvent(raw);
+						if (Option.isNone(event)) return;
+						if (event.value.t === 'step') onStep?.(event.value.step);
+						else if (event.value.t === 'done') done = event.value.value;
+						else
+							failure = {
+								code: event.value.code,
+								message: event.value.message,
+								status: event.value.status ?? 422
+							};
+					})
+					.pipe(Effect.mapError(transportError));
+				if (response.status >= 400)
+					return yield* Effect.fail(wireError(response.body, response.status));
+				if (failure !== undefined) {
+					if (failure.status === 402 && failure.code === 'paymentRequired')
+						options.billing_paused?.();
+					return yield* Effect.fail(new ShellError(failure));
+				}
+				if (done !== undefined) return done;
+				if (response.body !== null) {
+					const plain = Schema.decodeUnknownOption(Schema.Struct({ value: TourPlan }))(
+						response.body
+					);
+					if (Option.isSome(plain)) return plain.value.value;
+				}
+				return yield* Effect.fail(
+					new ShellError({
+						code: 'protocol',
+						message: 'The server returned an unexpected response.',
+						status: response.status
+					})
+				);
+			}),
 		tourMove: (input) => call(TourPosition, 'POST', `${SHELL}/tour/move`, { ...input }),
 		boot: (app?: string, kiosk?: string) =>
 			call(

@@ -1,6 +1,6 @@
 {
 	"name": "@norbital-ai/fuselage-cli",
-	"version": "0.0.5",
+	"version": "0.0.6",
 	"description": "Fuselage's tooling: the compiler, the `fuselage` command (sync, check, build, test, dev, seed, platform, templates) and the test kit.",
 	"type": "module",
 	"sideEffects": false,

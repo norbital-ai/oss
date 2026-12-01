@@ -715,7 +715,11 @@ export type AgentsShape = {
 	readonly guide: (
 		input: string,
 		member: string,
-		policies: readonly string[]
+		policies: readonly string[],
+		options?: {
+			readonly onDelta?: (text: string) => void;
+			readonly onReasoning?: (text: string) => void;
+		}
 	) => Effect.Effect<string, EngineError>;
 	/** The active tab wrote back whether it performed a page action: the tool step's durable result. */
 	readonly page_result: (messageId: string, result: PageResult) => Effect.Effect<void, EngineError>;

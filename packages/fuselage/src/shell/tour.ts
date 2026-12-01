@@ -186,6 +186,55 @@ export const TourPlan = Schema.Union([
 	Schema.Struct({ outcome: Schema.Literal('missing'), message: Schema.String }),
 	Schema.Struct({ outcome: Schema.Literal('gibberish'), message: Schema.String })
 ]);
+/** One live or completed progress step streamed while `POST /__fuselage/shell/tour/plan` runs. */
+export const TourPlanStepSchema = Schema.Struct({
+	id: Schema.String,
+	label: Schema.String,
+	detail: Schema.optionalKey(Schema.String),
+	status: Schema.Literals(['running', 'done', 'error'])
+});
+export type TourPlanStep = typeof TourPlanStepSchema.Type;
+/** One SSE event emitted by `POST /__fuselage/shell/tour/plan`. */
+export const TourPlanStreamEvent = Schema.Union([
+	Schema.Struct({ t: Schema.Literal('step'), step: TourPlanStepSchema }),
+	Schema.Struct({ t: Schema.Literal('done'), value: TourPlan }),
+	Schema.Struct({
+		t: Schema.Literal('error'),
+		code: Schema.String,
+		message: Schema.String,
+		status: Schema.optionalKey(Schema.Int)
+	})
+]);
+export type TourPlanStreamEvent = typeof TourPlanStreamEvent.Type;
+/**
+ * Verified target labels seen so far in a streaming JSON guide reply: only unique IDs present in this member's
+ * catalogue are echoed, so unverified model text never reaches the progress display.
+ */
+export function matchedStreamTargets(
+	partial: string,
+	catalogue: readonly TourTarget[],
+	locale = 'en'
+): string[] {
+	const zh = locale.toLowerCase().startsWith('zh');
+	const seen = new Set<string>();
+	const labels: string[] = [];
+	const pattern = /"id"\s*:\s*"((?:[^"\\]|\\.)*)"/g;
+	for (const match of partial.matchAll(pattern)) {
+		let id: unknown;
+		try {
+			id = JSON.parse(`"${match[1]}"`);
+		} catch {
+			continue;
+		}
+		if (typeof id !== 'string' || seen.has(id)) continue;
+		const matches = catalogue.filter((item) => item.id === id);
+		const target = matches[0];
+		if (matches.length !== 1 || !target) continue;
+		seen.add(id);
+		labels.push(zh ? (shell_zh()[target.label] ?? target.label) : target.label);
+	}
+	return labels;
+}
 export function initialChecks(steps: TourStep[], catalogue: TourTarget[], path: string) {
 	return steps.flatMap(({ id }) => {
 		const t = catalogue.find((item) => item.id === id);

@@ -2,10 +2,15 @@
 	import { tick, onDestroy } from 'svelte';
 	import { run } from '@norbital-ai/ui/effect';
 	import { watch } from '@norbital-ai/ui/behaviors';
-	import { Button, Timeline, type TimelineEntry } from '@norbital-ai/ui';
+	import { Button, Icon, Timeline, type TimelineEntry } from '@norbital-ai/ui';
 	import type { SyncStatus } from '../page/fuselage.ts';
 	import type { ShellApi } from './api-types.ts';
-	import { TOUR_SESSION_TTL_MS, type TourPlan, type TourTarget } from './tour.ts';
+	import {
+		TOUR_SESSION_TTL_MS,
+		type TourPlan,
+		type TourPlanStep,
+		type TourTarget
+	} from './tour.ts';
 	import { resolveLandmark, uncovered } from './tour-dom.ts';
 
 	let {
@@ -43,6 +48,16 @@
 		/** The goal as planned: the tunnel shows it instead of asking again. */
 		asked = $state('');
 	let plan = $state<typeof TourPlan.Type | null>(null);
+	let planSteps = $state<readonly TourPlanStep[]>([]),
+		showPlanSteps = $state(false);
+	const currentPlanStep = $derived(
+		planSteps.findLast((step) => step.status === 'running') ?? planSteps.at(-1)
+	);
+	const upsertPlanStep = (step: TourPlanStep) => {
+		const idx = planSteps.findIndex((item) => item.id === step.id);
+		planSteps =
+			idx >= 0 ? planSteps.map((item, i) => (i === idx ? step : item)) : [...planSteps, step];
+	};
 	let revision = 0,
 		serial = 0,
 		expires = 0,
@@ -100,6 +115,8 @@
 		present(null, finish);
 		open = false;
 		busy = false;
+		planSteps = [];
+		showPlanSteps = false;
 		expectedPath = null;
 		if (restore) {
 			void tick().then(() => {
@@ -203,6 +220,8 @@
 		present(null);
 		open = true;
 		busy = true;
+		planSteps = [];
+		showPlanSteps = true;
 		error = '';
 		expectedPath = path;
 		await tick();
@@ -215,7 +234,11 @@
 				: 'Show me what is in my workspace and one useful first action.');
 		asked = goal.trim();
 		try {
-			const response = await run(api.tourPlan({ tab, locale, page: pathname(), goal: request }));
+			const response = await run(
+				api.tourPlan({ tab, locale, page: pathname(), goal: request }, (step) => {
+					if (mine === serial) upsertPlanStep(step);
+				})
+			);
 			if (mine !== serial) {
 				if (response.outcome === 'route')
 					void run(
@@ -230,6 +253,7 @@
 				return;
 			}
 			plan = response;
+			showPlanSteps = false;
 			expires = performance.now() + TOUR_SESSION_TTL_MS;
 			// Desktop chrome is already mounted. Hidden future menus and routes are checked after their reveal.
 			if (
@@ -248,10 +272,12 @@
 				stop();
 				return;
 			}
-			if (mine === serial)
+			if (mine === serial) {
+				showPlanSteps = false;
 				error = cn
 					? '找不到可用的路线。请尝试其他目标。'
 					: 'Norbius could not prepare an available route. Try another goal.';
+			}
 		} finally {
 			if (mine === serial) busy = false;
 		}
@@ -280,6 +306,8 @@
 		present(null);
 		expectedPath = path;
 		busy = false;
+		planSteps = [];
+		showPlanSteps = false;
 		error = '';
 		goal = '';
 		asked = '';
@@ -434,6 +462,36 @@
 		if (event.persisted) recheck?.();
 	}}
 />
+{#snippet planTimeline()}
+	<ol
+		class="ml-1.5 flex flex-col gap-1.5 border-l border-border/70 pl-2.5 text-xs"
+		data-tour-plan-steps
+	>
+		{#each planSteps as step (step.id)}
+			<li class="flex items-start gap-1.5" data-step-status={step.status}>
+				{#if step.status === 'running'}
+					<Icon
+						name="lucide:loader-circle"
+						class="mt-0.5 size-3 shrink-0 animate-spin text-muted-foreground"
+					/>
+				{:else if step.status === 'error'}
+					<Icon name="lucide:circle-alert" class="mt-0.5 size-3 shrink-0 text-destructive" />
+				{:else}
+					<Icon name="lucide:check" class="mt-0.5 size-3 shrink-0 text-primary" />
+				{/if}
+				<div class="min-w-0 flex-1">
+					<span class={step.status === 'error' ? 'text-destructive' : 'text-foreground/90'}>
+						{step.label}
+					</span>
+					{#if step.detail}
+						<p class="text-micro mt-0.5 break-words text-muted-foreground">{step.detail}</p>
+					{/if}
+				</div>
+			</li>
+		{/each}
+	</ol>
+{/snippet}
+
 {#if open}
 	<div
 		popover="manual"
@@ -496,9 +554,58 @@
 				</p>{/if}
 			<div aria-live="polite" class="mt-3 text-sm">
 				{#if busy && !plan}
-					<p>{cn ? '正在规划路线…' : 'Planning a route…'}</p>
+					<div role="status" class="flex flex-col gap-2" data-tour-loading>
+						{#if planSteps.length > 0}
+							<button
+								type="button"
+								class="inline-flex w-fit cursor-pointer items-center gap-1.5 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
+								aria-expanded={showPlanSteps}
+								data-tour-progress
+								onclick={() => (showPlanSteps = !showPlanSteps)}
+							>
+								<Icon name="lucide:loader-circle" class="size-3.5 shrink-0 animate-spin" />
+								<span>{currentPlanStep?.label ?? (cn ? '正在规划路线…' : 'Planning a route…')}</span>
+								<Icon
+									name="lucide:chevron-right"
+									class={showPlanSteps
+										? 'size-3 shrink-0 rotate-90 transition-transform'
+										: 'size-3 shrink-0 transition-transform'}
+								/>
+							</button>
+							{#if showPlanSteps}
+								{@render planTimeline()}
+							{/if}
+						{:else}
+							<p class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+								<Icon name="lucide:loader-circle" class="size-3.5 shrink-0 animate-spin" />
+								<span>{cn ? '正在规划路线…' : 'Planning a route…'}</span>
+							</p>
+						{/if}
+					</div>
 				{:else if error}
-					<p data-tour-problem>{error}</p>
+					<div class="flex flex-col gap-2">
+						<p data-tour-problem>{error}</p>
+						{#if planSteps.length > 0}
+							<button
+								type="button"
+								class="inline-flex w-fit cursor-pointer items-center gap-1 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
+								aria-expanded={showPlanSteps}
+								data-tour-progress
+								onclick={() => (showPlanSteps = !showPlanSteps)}
+							>
+								<span>{cn ? `步骤 (${planSteps.length})` : `Steps (${planSteps.length})`}</span>
+								<Icon
+									name="lucide:chevron-right"
+									class={showPlanSteps
+										? 'size-3 shrink-0 rotate-90 transition-transform'
+										: 'size-3 shrink-0 transition-transform'}
+								/>
+							</button>
+							{#if showPlanSteps}
+								{@render planTimeline()}
+							{/if}
+						{/if}
+					</div>
 					<div class="mt-3 flex justify-end gap-2">
 						<Button variant="outline" onclick={again}>
 							{cn ? '换个问题' : 'Ask something else'}

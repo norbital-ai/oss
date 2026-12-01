@@ -1,12 +1,12 @@
 import { expect, it, vi } from '@effect/vitest';
-import { Effect, Layer, ManagedRuntime } from 'effect';
+import { Deferred, Effect, Layer, ManagedRuntime } from 'effect';
 import { mount_edge } from '@norbital-ai/ui/effect';
 import { page } from 'vitest/browser';
 import { flushSync, mount, unmount } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import NavigationTour from './support/tour-navigation.svelte';
 import type { SyncStatus } from '../src/page/fuselage.ts';
-import type { TourTarget } from '../src/shell/tour.ts';
+import type { TourPlan, TourPlanStep, TourTarget } from '../src/shell/tour.ts';
 import Tour from '../src/shell/Tour.svelte';
 import { primaryTabAnchor, resolveLandmark, tourAnchor } from '../src/shell/tour-dom.ts';
 import { shell_api } from '../src/shell/runtime.ts';
@@ -346,6 +346,66 @@ it('Norbius starts the same walkthrough with the person’s goal', async () => {
 		view.begin('Where do I enter trials?');
 		await expect.element(page.getByRole('button', { name: 'Start' })).toBeVisible();
 		expect(goals).toEqual(['Where do I enter trials?']);
+	} finally {
+		await unmount(view);
+		container.remove();
+		await dispose();
+	}
+});
+
+it('streams live planning steps while Norbius prepares a route and collapses them once ready', async () => {
+	await page.viewport(1100, 780);
+	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
+	const container = document.body.appendChild(document.createElement('div'));
+	const deferred = Deferred.makeUnsafe<typeof TourPlan.Type>();
+	let emitStep: ((step: TourPlanStep) => void) | undefined;
+	const api = shell_api(async () => Response.json(null));
+	const view = mount(Tour, {
+		target: container,
+		props: {
+			locale: 'en',
+			path: '/',
+			t: (k: string) => k,
+			present: () => {},
+			admin: false,
+			on_build: null,
+			on_feedback: null,
+			api: {
+				...api,
+				tourPlan: (_input: unknown, onStep?: (step: TourPlanStep) => void) => {
+					emitStep = onStep;
+					return Deferred.await(deferred);
+				}
+			}
+		}
+	});
+	try {
+		view.begin('Where do I edit pricing floors?');
+		await expect.element(page.getByText('Planning a route…')).toBeVisible();
+		emitStep?.({ id: 'surface', label: 'Checked 12 reachable destinations', status: 'done' });
+		emitStep?.({
+			id: 'draft',
+			label: 'Drafting walkthrough steps…',
+			detail: 'Pricing floors',
+			status: 'running'
+		});
+		await expect.element(page.getByText('Checked 12 reachable destinations')).toBeVisible();
+		await expect.element(page.getByText('Pricing floors')).toBeVisible();
+		// collapsing hides the detailed list while keeping the active status button visible
+		await page.getByRole('button', { name: 'Drafting walkthrough steps…' }).click();
+		expect(document.querySelector('[data-tour-plan-steps]')).toBeNull();
+		Deferred.doneUnsafe(
+			deferred,
+			Effect.succeed({
+				outcome: 'route',
+				note: '',
+				session: 'streamed',
+				checks: [],
+				steps: [{ id: 'more', caption: 'Open More' }]
+			})
+		);
+		await expect.element(page.getByRole('button', { name: 'Start' })).toBeVisible();
+		expect(document.querySelector('[data-tour-plan-steps]')).toBeNull();
 	} finally {
 		await unmount(view);
 		container.remove();

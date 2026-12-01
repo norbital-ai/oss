@@ -3,6 +3,7 @@ import { Schema } from 'effect';
 import {
 	verifiedOutline,
 	initialChecks,
+	matchedStreamTargets,
 	preflight,
 	TourMove,
 	TourSessions,
@@ -185,4 +186,16 @@ it('admits each of the three answers only in its own shape, and a named unavaila
 	expect(ask('x', { outcome: 'alternative', message: '', steps: [step] })).toBeNull();
 	expect(ask('x', { steps: [step] })).toBeNull();
 	expect(ask('x', null)).toBeNull();
+});
+
+it('extracts only verified unique destination labels from a streaming JSON reply', () => {
+	const catalogue: TourTarget[] = [
+		{ id: 'more', label: 'More' },
+		{ id: 'link:organization', label: 'Organization', menu: 'more', parent: 'more' },
+		{ id: 'page:/app/pricing', label: 'Pricing floors', path: '/app/pricing' }
+	];
+	const partial =
+		'{"outcome":"route","message":"","steps":[{"id":"more","caption":"Open"},{"id":"invented"},{"id":"link:organization"},{"id":"more"},{"id":"page:/app/pricing';
+	expect(matchedStreamTargets(partial, catalogue, 'en')).toEqual(['More', 'Organization']);
+	expect(matchedStreamTargets(partial, catalogue, 'zh-CN')).toEqual(['更多', '组织']);
 });

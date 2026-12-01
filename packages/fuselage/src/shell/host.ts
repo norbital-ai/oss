@@ -127,7 +127,16 @@ import {
 	VISITOR_APP,
 	type ShellBoot
 } from './nav.ts';
-import { TourMove, TourSessions, initialChecks, verifiedOutline, tourTargets } from './tour.ts';
+import {
+	TourMove,
+	TourSessions,
+	initialChecks,
+	matchedStreamTargets,
+	verifiedOutline,
+	tourTargets,
+	type TourPlanStep,
+	type TourPlanStreamEvent
+} from './tour.ts';
 import { readLog, runLog } from '../engine/guest/telemetry.ts';
 import { WorkspaceAlerts, WorkspaceAlertsService } from '../engine/alerts.ts';
 import { Audit } from '../engine/audit.ts';
@@ -1307,28 +1316,229 @@ const makeShell = Effect.gen(function* () {
 					current: catalogue.find((t) => t.path === input.page)?.id ?? null,
 					targets
 				});
-				const reply = yield* agents.value.guide(prompt, auth.actor.id, current.policies);
-				let parsed: unknown;
-				try {
-					parsed = JSON.parse(reply);
-				} catch {
-					parsed = null;
-				}
-				const fresh = (yield* guideSurface(auth.actor.id)).catalogue;
-				const outline = verifiedOutline(parsed, fresh, input.locale, input.goal);
-				if (!outline) {
-					yield* Effect.logInfo('tour.preflight.refused');
-					return refused('invalid', 'No verified route to that goal is available.', 422);
-				}
-				yield* Effect.logInfo('tour.' + outline.outcome);
-				// a goal with no route has nothing to walk: no session
-				if (outline.outcome !== 'route') return json({ value: outline });
-				const session = yield* newId;
-				if (
-					!tours.start(session, owner, input.tab, outline.steps, yield* Clock.currentTimeMillis, input.page)
-				)
-					return refused('unavailable', 'Too many active tours.', 503);
-				return json({ value: { session, ...outline, checks: initialChecks(outline.steps, fresh, input.page) } });
+				const actorId = auth.actor.id;
+				const zh = input.locale.toLowerCase().startsWith('zh');
+				const labelOf = (en: string, cnText: string) => (zh ? cnText : en);
+				const events = Stream.callback<TourPlanStreamEvent>((queue) =>
+					Effect.gen(function* () {
+						const emit = (step: TourPlanStep) => {
+							Queue.offerUnsafe(queue, { t: 'step', step });
+						};
+						emit({
+							id: 'surface',
+							label: labelOf(
+								`Checked ${catalogue.length} reachable ${catalogue.length === 1 ? 'destination' : 'destinations'}`,
+								`已检查 ${catalogue.length} 个可访问入口`
+							),
+							status: 'done'
+						});
+						emit({
+							id: 'plan',
+							label: labelOf('Understanding request…', '正在理解你的目标…'),
+							status: 'running'
+						});
+						let phase: 'plan' | 'reason' | 'draft' = 'plan';
+						let partial = '';
+						let lastMatched = '';
+						const replyResult = yield* Effect.result(
+							agents.value.guide(prompt, actorId, current.policies, {
+								onReasoning: () => {
+									if (phase === 'plan') {
+										phase = 'reason';
+										emit({
+											id: 'plan',
+											label: labelOf('Understood request', '已理解目标'),
+											status: 'done'
+										});
+										emit({
+											id: 'reason',
+											label: labelOf('Finding the best route…', '正在查找合适路线…'),
+											status: 'running'
+										});
+									}
+								},
+								onDelta: (chunk) => {
+									partial += chunk;
+									if (phase !== 'draft') {
+										if (phase === 'plan') {
+											emit({
+												id: 'plan',
+												label: labelOf('Understood request', '已理解目标'),
+												status: 'done'
+											});
+										} else {
+											emit({
+												id: 'reason',
+												label: labelOf('Found candidate route', '已找到候选路线'),
+												status: 'done'
+											});
+										}
+										phase = 'draft';
+										emit({
+											id: 'draft',
+											label: labelOf('Drafting walkthrough steps…', '正在生成引导步骤…'),
+											status: 'running'
+										});
+									}
+									const matched = matchedStreamTargets(partial, catalogue, input.locale);
+									const detail = matched.join(' · ');
+									if (detail !== '' && detail !== lastMatched) {
+										lastMatched = detail;
+										emit({
+											id: 'draft',
+											label: labelOf('Drafting walkthrough steps…', '正在生成引导步骤…'),
+											detail,
+											status: 'running'
+										});
+									}
+								}
+							})
+						);
+						if (Result.isFailure(replyResult)) {
+							const err = replyResult.failure;
+							emit({
+								id: phase,
+								label: labelOf('Could not plan route', '规划路线失败'),
+								status: 'error'
+							});
+							Queue.offerUnsafe(queue, {
+								t: 'error',
+								code: 'upstream',
+								message: err instanceof Error ? err.message : String(err),
+								status: 502
+							});
+							yield* Queue.end(queue);
+							return;
+						}
+						if (phase === 'plan') {
+							emit({
+								id: 'plan',
+								label: labelOf('Understood request', '已理解目标'),
+								status: 'done'
+							});
+						} else if (phase === 'reason') {
+							emit({
+								id: 'reason',
+								label: labelOf('Found candidate route', '已找到候选路线'),
+								status: 'done'
+							});
+						} else {
+							emit({
+								id: 'draft',
+								label: labelOf('Drafted walkthrough steps', '已生成引导步骤'),
+								...(lastMatched !== '' ? { detail: lastMatched } : {}),
+								status: 'done'
+							});
+						}
+						emit({
+							id: 'verify',
+							label: labelOf('Verifying permissions and route…', '正在校验权限与路线…'),
+							status: 'running'
+						});
+						let parsed: unknown;
+						try {
+							parsed = JSON.parse(replyResult.success);
+						} catch {
+							parsed = null;
+						}
+						const fresh = (yield* guideSurface(actorId)).catalogue;
+						const outline = verifiedOutline(parsed, fresh, input.locale, input.goal);
+						if (!outline) {
+							yield* Effect.logInfo('tour.preflight.refused');
+							emit({
+								id: 'verify',
+								label: labelOf('No verified route available', '未找到可验证的路线'),
+								status: 'error'
+							});
+							Queue.offerUnsafe(queue, {
+								t: 'error',
+								code: 'invalid',
+								message: 'No verified route to that goal is available.',
+								status: 422
+							});
+							yield* Queue.end(queue);
+							return;
+						}
+						yield* Effect.logInfo('tour.' + outline.outcome);
+						// a goal with no route has nothing to walk: no session
+						if (outline.outcome !== 'route') {
+							emit({
+								id: 'verify',
+								label:
+									outline.outcome === 'missing'
+										? labelOf('Checked workspace capabilities', '已检查工作区能力')
+										: labelOf('Checked request', '已检查请求'),
+								status: 'done'
+							});
+							Queue.offerUnsafe(queue, { t: 'done', value: outline });
+							yield* Queue.end(queue);
+							return;
+						}
+						const session = yield* newId;
+						if (
+							!tours.start(
+								session,
+								owner,
+								input.tab,
+								outline.steps,
+								yield* Clock.currentTimeMillis,
+								input.page
+							)
+						) {
+							emit({
+								id: 'verify',
+								label: labelOf('Too many active tours', '活动导览数量已达上限'),
+								status: 'error'
+							});
+							Queue.offerUnsafe(queue, {
+								t: 'error',
+								code: 'unavailable',
+								message: 'Too many active tours.',
+								status: 503
+							});
+							yield* Queue.end(queue);
+							return;
+						}
+						emit({
+							id: 'verify',
+							label: labelOf(
+								`Verified ${outline.steps.length} ${outline.steps.length === 1 ? 'step' : 'steps'}`,
+								`已验证 ${outline.steps.length} 个步骤`
+							),
+							status: 'done'
+						});
+						Queue.offerUnsafe(queue, {
+							t: 'done',
+							value: {
+								session,
+								...outline,
+								checks: initialChecks(outline.steps, fresh, input.page)
+							}
+						});
+						yield* Queue.end(queue);
+					}).pipe(
+						Effect.catch((err) =>
+							Effect.gen(function* () {
+								Queue.offerUnsafe(queue, {
+									t: 'step',
+									step: {
+										id: 'verify',
+										label: labelOf('Could not verify route', '路线校验失败'),
+										status: 'error'
+									}
+								});
+								Queue.offerUnsafe(queue, {
+									t: 'error',
+									code: 'internal',
+									message: err instanceof Error ? err.message : String(err),
+									status: 500
+								});
+								yield* Queue.end(queue);
+							})
+						)
+					)
+				);
+				return sseResponse(events);
 			}
 			case 'GET /inbox':
 				return s.inbox

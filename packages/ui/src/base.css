@@ -1464,6 +1464,36 @@ html {
 .dark .maplibregl-ctrl-attrib-button {
 	filter: invert(1);
 }
+/* InputGroup: strip the inner control's own frame so the group carries one border, radius and focus ring. */
+[data-slot='input-group-control'] > :is(input, button, [role='group']) {
+	height: 100%;
+	border-width: 0;
+	border-radius: 0;
+	box-shadow: none;
+}
+[data-slot='input-group-control'] > :is(input, button, [role='group']):not(:disabled) {
+	background-color: transparent;
+}
+[data-slot='input-group-control'] > button:not(:disabled):hover {
+	background-color: var(--color-surface-hover);
+}
+[data-slot='input-group-control'] > :is(input, button, [role='group']):focus-visible {
+	border-color: transparent;
+	box-shadow: none;
+	--tw-ring-shadow: 0 0 #0000;
+}
+[data-slot='input-group-control'] > [data-period-input] {
+	font-size: var(--text-xs);
+}
+/* Keep an InputGroup horizontal even when placed directly inside AppHeader's stacked compact popover. */
+[data-app-actions] > [data-slot='input-group'] {
+	flex-direction: row;
+	align-items: stretch;
+}
+[data-app-actions] > [data-slot='input-group'] > [data-slot='input-group-addon'] {
+	width: auto;
+}
+
 /* A route change cross-fades on the motion scale; the shell starts the transition, this times it. */
 ::view-transition-old(root),
 ::view-transition-new(root) {

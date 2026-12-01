@@ -46,7 +46,7 @@
     },
     "packages/fuselage": {
       "name": "@norbital-ai/fuselage",
-      "version": "0.0.5",
+      "version": "0.0.6",
       "dependencies": {
         "@cfworker/json-schema": "4.1.7",
         "@effect/platform-node": "catalog:",
@@ -85,7 +85,7 @@
     },
     "packages/fuselage-cli": {
       "name": "@norbital-ai/fuselage-cli",
-      "version": "0.0.5",
+      "version": "0.0.6",
       "bin": {
         "fuselage": "./build/cli/main.js",
       },
@@ -117,7 +117,7 @@
     },
     "packages/fuselage-server": {
       "name": "@norbital-ai/fuselage-server",
-      "version": "0.0.5",
+      "version": "0.0.6",
       "bin": {
         "fuselage-server": "./build/main.js",
       },
@@ -273,7 +273,7 @@
     },
     "packages/ui": {
       "name": "@norbital-ai/ui",
-      "version": "0.0.4",
+      "version": "0.0.5",
       "dependencies": {
         "@codemirror/lang-javascript": "^6.2.5",
         "@codemirror/lang-json": "^6.0.2",

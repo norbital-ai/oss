@@ -162,6 +162,8 @@ export {
 	Icon,
 	Image,
 	Input,
+	InputGroup,
+	type InputGroupProps,
 	Label,
 	Progress,
 	Qr,
