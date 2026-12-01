@@ -1049,4 +1049,33 @@ describe('durable model sync', () => {
 				})
 			)
 	);
+
+	it.live(
+		'enqueues an immediate readback run when a bidirectional write acknowledges $id without $version',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const f = yield* setupFor(manifest, source);
+					const queuedReads = () =>
+						f.t.db.rows(Schema.Struct({ automation: Schema.String, cause: Schema.String }), {
+							text: "SELECT automation, cause FROM sys_run WHERE automation = 'contacts.sync.crm' AND state = 'queued'",
+							params: []
+						});
+					// With $version: no automatic readback is queued.
+					yield* f.act('create', [{ name: 'Versioned Write' }]);
+					f.mode('ok');
+					yield* f.handler('sync.deliver');
+					expect(yield* queuedReads()).toEqual([]);
+
+					// Without $version (remote owns state to read back): enqueues one immediate readback run.
+					f.t.fakes.links.answer = (_instance, _input) =>
+						Effect.succeed({ status: 200, body: { $id: 'remote-no-version' } });
+					yield* f.act('create', [{ name: 'Unversioned Write' }]);
+					yield* f.handler('sync.deliver');
+					expect(yield* queuedReads()).toEqual([
+						{ automation: 'contacts.sync.crm', cause: 'provider' }
+					]);
+				})
+			)
+	);
 });

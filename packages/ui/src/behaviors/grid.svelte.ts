@@ -257,8 +257,13 @@ export type CellRangeBehavior = ReturnType<typeof create_cell_range>;
  * extension, Ctrl+Space column / Shift+Space row selection, TSV copy/paste and screen-reader announcements.
  */
 export function create_cell_range(options: CellRangeOptions) {
-	let internal = $state<CellRange | null>(null);
+	let internal = $state.raw<CellRange | null>(null);
 	let painting = $state(false);
+	let stopPaint: (() => void) | null = null;
+
+	$effect(() => () => {
+		stopPaint?.();
+	});
 
 	const range = $derived(options.range ? options.range() : internal);
 	const bounds = $derived(range === null ? null : cell_bounds(range));
@@ -342,13 +347,16 @@ export function create_cell_range(options: CellRangeOptions) {
 						extend(cell);
 						return;
 					}
+					stopPaint?.();
 					painting = true;
 					start(cell);
 					const up = () => {
+						stopPaint = null;
 						painting = false;
 						window.removeEventListener('pointerup', up);
 						window.removeEventListener('pointercancel', up);
 					};
+					stopPaint = up;
 					window.addEventListener('pointerup', up);
 					window.addEventListener('pointercancel', up);
 				},

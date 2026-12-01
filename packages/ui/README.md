@@ -68,6 +68,20 @@ another shape.
 that side of its trigger takes the other edge, and no popover grows taller than the room on its
 side (it scrolls), so it never covers its own trigger.
 
+**Table columns stay stable and remembered.** `Table` delegates column widths, ordering, pinning,
+visibility and page size to `create_table_columns` (`@norbital-ai/ui/behaviors`). Initial natural
+widths are captured once and locked to `table-layout: fixed` with a trailing filler column so
+virtualized vertical scrolling never shifts column widths, resizing works smoothly narrower or
+wider without stretching siblings, and column order and widths persist per table key in browser
+storage.
+
+**Compose behaviors, never hand-roll.** Every interactive UI pattern lives once in
+`@norbital-ai/ui/behaviors` (focus traps, LIFO dismiss, floating/popups, roving focus, typeahead,
+selection, virtualizer, drag/reorder/resize, table columns, numeric math, IME/RTL/locale helpers,
+debounce, reactive `PersistedState` and agent control registration). Built-in components and
+downstream apps compose these Svelte 5 runes primitives instead of duplicating DOM listeners or
+state machines at call sites.
+
 ## Development
 
 ```sh

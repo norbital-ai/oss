@@ -8,6 +8,7 @@ import {
 	bind_viewport,
 	check_direction,
 	check_pattern,
+	clamp,
 	color_scheme_of,
 	color_scheme_script,
 	contrast_ratio,
@@ -26,31 +27,55 @@ import {
 	create_panel_group,
 	create_password_input,
 	create_pointer_kind,
+	create_popup,
 	create_preview,
+	create_reorder,
+	create_table_columns,
 	create_timeline,
 	create_token_input,
 	create_trigger_menu,
 	create_velocity_tracker,
 	create_waterfall,
 	current_modality,
+	decimals_of,
 	format_color,
+	format_number,
+	format_number_range,
+	fraction_of,
 	fuzzy_score,
 	hsl_to_rgb,
 	hsv_to_rgb,
 	invoke_control,
+	is_composing,
 	is_focus_from_keyboard,
+	is_partial_number,
+	is_rtl,
 	keep_focus,
 	match_ranges,
 	match_segments,
+	max_on_grid,
 	mix_colors,
 	nearest_snap_point,
+	page_locale,
 	parse_color,
+	parse_number,
+	PersistedState,
 	pointer_kind_of,
 	rgb_to_hsl,
 	rgb_to_hsv,
+	round_to,
 	rubber_band,
+	scrub_to,
 	settle_draft,
-	step_spring
+	step_by,
+	step_from_key,
+	step_spring,
+	step_value,
+	supports_top_layer,
+	to_locale,
+	user_locale,
+	value_at,
+	wrap
 } from '../src/behaviors/index.ts';
 
 it('scores fuzzy text matches and extracts highlight ranges and segments', () => {
@@ -421,4 +446,108 @@ it('covers extra composite widgets, color math, cropper, waterfall, timeline and
 	bad.innerHTML = `<div role="dialog"></div>`;
 	expect(check_pattern(bad, 'dialog').length).toBe(1);
 	host.remove();
+});
+
+it('covers UI SDK platform, locale, IME, number math, create_popup, create_table_columns, reorder guards and reactive PersistedState', () => {
+	// IME, RTL, top-layer and locale normalization
+	expect(is_composing({ isComposing: true })).toBe(true);
+	expect(is_composing({ isComposing: false, keyCode: 229 })).toBe(true);
+	expect(is_composing({ isComposing: false, keyCode: 13 })).toBe(false);
+	expect(typeof supports_top_layer()).toBe('boolean');
+	expect(to_locale('en_US.UTF-8@posix')).toBe('en-US');
+	expect(to_locale('zh_CN')).toBe('zh-CN');
+	expect(to_locale('not a valid tag!!!')).toBeUndefined();
+	expect(user_locale() === undefined || typeof user_locale() === 'string').toBe(true);
+
+	const langHost = document.createElement('div');
+	langHost.setAttribute('lang', 'de_DE.UTF-8');
+	document.body.appendChild(langHost);
+	expect(page_locale(langHost)).toBe('de-DE');
+	expect(is_rtl(langHost)).toBe(false);
+	langHost.remove();
+
+	// Number helpers (`@ui-sdk/core/number` parity)
+	expect(clamp(15, 0, 10)).toBe(10);
+	expect(decimals_of(0.05)).toBe(2);
+	expect(decimals_of(1e-3)).toBe(3);
+	expect(round_to(0.1 + 0.2, 1)).toBe(0.3);
+	expect(wrap(12, 0, 10)).toBe(2);
+	expect(max_on_grid(0, 10, 3)).toBe(9);
+	expect(step_value(0.28, { min: 0, max: 1, step: 0.1 })).toBe(0.3);
+	expect(step_by(10, 1, { min: 0, max: 10, step: 1, loop: true })).toBe(0);
+	expect(scrub_to(10, 40, 10, { min: 0, max: 100, step: 5 })).toBe(30);
+	expect(fraction_of(25, 0, 100)).toBe(0.25);
+	expect(value_at(0.25, 0, 100, { step: 5 })).toBe(25);
+	expect(step_from_key({ key: 'ArrowUp', shiftKey: false }, { value: 5, min: 0, max: 10, step: 1 })).toBe(6);
+	expect(step_from_key({ key: 'ArrowRight', shiftKey: false }, { value: 5, min: 0, max: 10, step: 1, dir: 'rtl' })).toBe(4);
+	expect(step_from_key({ key: 'Home', shiftKey: false }, { value: 5, min: 0, max: 10 })).toBe(0);
+	expect(step_from_key({ key: 'End', shiftKey: false }, { value: 5, min: 0, max: 10 })).toBe(10);
+	expect(is_partial_number('-12.')).toBe(true);
+	expect(is_partial_number('abc')).toBe(false);
+	expect(parse_number('1,234.50', 'en-US')).toBe(1234.5);
+	expect(format_number(1234.5, 'en-US')).toBe('1,234.5');
+	expect(format_number_range(1, 5, 'en-US')).toContain('1');
+
+	localStorage.clear();
+	let activeKey = 'a';
+	const stop = in_root(() => {
+		// Reactive PersistedState switches keys lazily and preserves per-key values
+		const pref = new PersistedState<string>(() => `parity.pref.${activeKey}`, 'init');
+		expect(pref.current).toBe('init');
+		pref.current = 'alpha';
+		expect(localStorage.getItem('parity.pref.a')).toBe(JSON.stringify('alpha'));
+
+		// Unified create_popup
+		const popup = create_popup({ role: 'dialog', control: { id: 'parity-popup' } });
+		flushSync();
+		expect(popup.open).toBe(false);
+		expect(popup.trigger_attrs()['aria-haspopup']).toBe('dialog');
+		expect(invoke_control('parity-popup', 'open').ok).toBe(true);
+		flushSync();
+		expect(popup.open).toBe(true);
+		expect(popup.present).toBe(true);
+		popup.close_attrs().onclick();
+		flushSync();
+		expect(popup.open).toBe(false);
+
+		// create_reorder with can_drop and drop_edge
+		const reordered: string[][] = [];
+		const reorder = create_reorder({
+			items: () => ['p1', 'c1', 'c2'],
+			orientation: 'horizontal',
+			can_drop: (from, to) => (from === 'p1') === (to === 'p1'),
+			on_reorder: (_f, _t, next) => reordered.push([...next])
+		});
+		reorder.move_by('p1', 1); // blocked across pin boundary
+		expect(reordered).toEqual([]);
+		reorder.move_by('c2', -1); // allowed within unpinned group
+		expect(reordered).toEqual([['p1', 'c2', 'c1']]);
+
+		// create_table_columns owns persisted order, widths, pinning and O(1) left offsets
+		const cols = create_table_columns({
+			storage_key: () => 'ui.table.parity-cols',
+			columns: () => [
+				{ field: 'code', label: 'Code', width: 120 },
+				{ field: 'name', label: 'Name', width: 200 },
+				{ field: 'note', label: 'Note', width: 160 }
+			],
+			selectable: () => true
+		});
+		expect(cols.locked).toBe(true);
+		expect(cols.total_width).toBe(32 + 120 + 200 + 160);
+		expect(cols.left_of(0)).toBe(32);
+		expect(cols.left_of(1)).toBe(152);
+		cols.set_width('code', 180, true);
+		expect(cols.resolved_width('code')).toBe(180);
+		expect(cols.left_of(1)).toBe(212);
+		cols.move_by('note', -2);
+		expect(cols.order).toEqual(['note', 'code', 'name']);
+		const stored = JSON.parse(localStorage.getItem('ui.table.parity-cols') ?? '{}');
+		expect(stored.widths?.code).toBe(180);
+		expect(stored.order).toEqual(['note', 'code', 'name']);
+		cols.reset_width('code');
+		expect(cols.is_resized('code')).toBe(false);
+	});
+	stop();
+	localStorage.clear();
 });

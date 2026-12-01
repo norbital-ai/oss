@@ -2,6 +2,7 @@
 // Handles Escape (topmost layer only, outside IME composition) and optional outside pointer dismissal.
 import { untrack } from 'svelte';
 import type { Attachment } from 'svelte/attachments';
+import { is_composing } from './platform.svelte.js';
 
 /** Why a dismissible layer was closed (`'escape'` or `'outside'`). */
 export type DismissReason = 'escape' | 'outside';
@@ -25,7 +26,7 @@ export type DismissLayer = ReturnType<typeof create_dismiss>;
 
 type LayerEntry = { readonly id: symbol };
 
-let stack = $state<readonly LayerEntry[]>([]);
+let stack = $state.raw<readonly LayerEntry[]>([]);
 
 function pushLayer(entry: LayerEntry): void {
 	stack = [...stack.filter((item) => item.id !== entry.id), entry];
@@ -51,9 +52,10 @@ export function create_dismiss(options: DismissOptions) {
 		typeof options.escape === 'function' ? options.escape() : options.escape !== false;
 	const outsideEnabled = () =>
 		typeof options.outside === 'function' ? options.outside() : options.outside !== false;
+	const active = $derived(options.open() && (escapeEnabled() || outsideEnabled()));
 
 	$effect(() => {
-		if (!options.open() || (!escapeEnabled() && !outsideEnabled())) {
+		if (!active) {
 			untrack(() => popLayer(entry));
 			return;
 		}
@@ -61,7 +63,7 @@ export function create_dismiss(options: DismissOptions) {
 
 		const onKeydown = (event: KeyboardEvent) => {
 			if (!escapeEnabled()) return;
-			if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+			if (event.key !== 'Escape' || event.defaultPrevented || is_composing(event)) return;
 			if (stack.at(-1)?.id !== entry.id) return;
 			options.on_dismiss('escape', event);
 			if (!event.defaultPrevented) event.preventDefault();

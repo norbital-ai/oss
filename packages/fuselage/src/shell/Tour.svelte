@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { tick, onDestroy } from 'svelte';
+	import type { Attachment } from 'svelte/attachments';
 	import { run } from '@norbital-ai/ui/effect';
-	import { watch } from '@norbital-ai/ui/behaviors';
+	import { create_dismiss, create_focus_trap, watch } from '@norbital-ai/ui/behaviors';
 	import { Button, Icon, Timeline, type TimelineEntry } from '@norbital-ai/ui';
 	import type { SyncStatus } from '../page/fuselage.ts';
 	import type { ShellApi } from './api-types.ts';
@@ -29,7 +30,7 @@
 		t: (key: string) => string;
 		path: string;
 		sync?: SyncStatus;
-		present: (target: TourTarget | null, finish?: boolean) => void;
+		present: (target: TourTarget | null, finish?: boolean, navigateTo?: string) => void;
 		/** Whether the member administers the workspace: a missing capability is theirs to build, else to ask for. */
 		admin: boolean;
 		/** Hands a goal no route reaches to Norbius as a build request; absent where the member cannot build. */
@@ -47,8 +48,8 @@
 		goal = $state(''),
 		/** The goal as planned: the tunnel shows it instead of asking again. */
 		asked = $state('');
-	let plan = $state<typeof TourPlan.Type | null>(null);
-	let planSteps = $state<readonly TourPlanStep[]>([]),
+	let plan = $state.raw<typeof TourPlan.Type | null>(null);
+	let planSteps = $state.raw<readonly TourPlanStep[]>([]),
 		showPlanSteps = $state(false);
 	const currentPlanStep = $derived(
 		planSteps.findLast((step) => step.status === 'running') ?? planSteps.at(-1)
@@ -63,12 +64,14 @@
 		expires = 0,
 		index = $state(-1);
 	let error = $state(''),
-		expectedPath: string | null = null;
-	let target = $state<HTMLElement | null>(null),
-		rect = $state<DOMRect | null>(null);
-	let overlay = $state<HTMLElement>(),
+		expectedPath: string | null = null,
+		originPath = '';
+	let target: HTMLElement | null = null,
+		rect = $state.raw<DOMRect | null>(null),
+		panelAbove = $state(false);
+	let overlay: HTMLElement | undefined,
 		launcher: HTMLElement | null = null,
-		endButton = $state<HTMLButtonElement>();
+		endButton = $state.raw<HTMLButtonElement | undefined>(undefined);
 	let frame = 0,
 		down: HTMLElement | null = null,
 		backdropDown = false,
@@ -113,6 +116,7 @@
 		discard(finish ? (replanning ? 'recovered' : 'finished') : undefined);
 		replanning = false;
 		present(null, finish);
+		panelAbove = false;
 		open = false;
 		busy = false;
 		planSteps = [];
@@ -132,6 +136,7 @@
 		discard('unavailable');
 		replanning = true;
 		present(null);
+		panelAbove = false;
 		expectedPath = null;
 		busy = false;
 		error = message;
@@ -170,6 +175,8 @@
 				r.height !== rect.height
 			)
 				rect = r;
+			const above = r.y + r.height / 2 > innerHeight / 2;
+			if (above !== panelAbove) panelAbove = above;
 			frame = requestAnimationFrame(measure);
 		};
 		const mine = serial;
@@ -218,14 +225,15 @@
 		clear();
 		discard();
 		present(null);
+		panelAbove = false;
 		open = true;
 		busy = true;
 		planSteps = [];
 		showPlanSteps = true;
 		error = '';
 		expectedPath = path;
+		originPath = path;
 		await tick();
-		overlay?.showPopover?.();
 		endButton?.focus();
 		const request =
 			goal.trim() ||
@@ -288,7 +296,6 @@
 		again();
 		open = true;
 		void tick().then(() => {
-			overlay?.showPopover?.();
 			document.getElementById('tour-goal')?.focus();
 		});
 	}
@@ -304,7 +311,9 @@
 		discard();
 		replanning = false;
 		present(null);
+		panelAbove = false;
 		expectedPath = path;
+		originPath = path;
 		busy = false;
 		planSteps = [];
 		showPlanSteps = false;
@@ -336,7 +345,7 @@
 						: { status: 'future' as const })
 		}))
 	);
-	async function move(direction: 'back' | 'next') {
+	async function move(direction: 'back' | 'next' | 'repeat') {
 		if (busy || plan?.outcome !== 'route') return;
 		const mine = ++serial,
 			route = plan,
@@ -359,8 +368,16 @@
 				return;
 			}
 			revision = result.revision;
-			expectedPath = dest.path ?? path;
-			present(dest);
+			const originPathname = originPath.split(/[?#]/)[0] ?? '/';
+			const nextUrl =
+				dest.path ??
+				(result.path !== undefined
+					? result.path === originPathname
+						? originPath
+						: result.path
+					: path);
+			expectedPath = nextUrl;
+			present(dest, false, nextUrl !== path ? nextUrl : undefined);
 			await tick();
 			const deadline = performance.now() + 3000;
 			let el: HTMLElement | null = null;
@@ -423,30 +440,29 @@
 		if (same && plan?.outcome === 'route' && index < plan.steps.length - 1) void move('next');
 		else dismissOnClick = backdropDown && !inCutout(e);
 	}
-	function keyboard(e: KeyboardEvent) {
-		if (!open) return;
-		if (e.key === 'Escape') {
-			e.preventDefault();
-			e.stopImmediatePropagation();
-			stop();
-		}
-		if (overlay && !overlay.contains(document.activeElement) && e.key !== 'Tab') {
-			e.preventDefault();
-			e.stopImmediatePropagation();
-			endButton?.focus();
-			return;
-		}
-		if (e.key === 'Tab' && overlay) {
-			const inputs = Array.from(
-				overlay.querySelectorAll<HTMLElement>('button:enabled,input:enabled')
-			);
-			const edge = e.shiftKey ? inputs[0] : inputs.at(-1);
-			if (!overlay.contains(document.activeElement) || document.activeElement === edge) {
-				e.preventDefault();
-				(e.shiftKey ? inputs.at(-1) : inputs[0])?.focus();
-			}
-		}
-	}
+	const dismiss = create_dismiss({
+		open: () => open,
+		outside: false,
+		on_dismiss: () => stop()
+	});
+	const focusTrap = create_focus_trap({
+		active: () => open,
+		trap: true,
+		auto_focus: false,
+		restore_focus: false,
+		topmost: () => dismiss.topmost
+	});
+	const bindOverlay: Attachment<HTMLElement> = (el) => {
+		overlay = el;
+		el.showPopover?.();
+		const stopDismiss = dismiss.surface(el);
+		const stopTrap = focusTrap.container(el);
+		return () => {
+			stopTrap?.();
+			stopDismiss?.();
+			if (overlay === el) overlay = undefined;
+		};
+	};
 </script>
 
 <svelte:document
@@ -457,7 +473,6 @@
 	}}
 />
 <svelte:window
-	onkeydowncapture={keyboard}
 	onpageshow={(event) => {
 		if (event.persisted) recheck?.();
 	}}
@@ -484,7 +499,9 @@
 						{step.label}
 					</span>
 					{#if step.detail}
-						<p class="text-micro mt-0.5 break-words text-muted-foreground">{step.detail}</p>
+						<p class="text-micro mt-0.5 truncate text-muted-foreground" title={step.detail}>
+							{step.detail}
+						</p>
 					{/if}
 				</div>
 			</li>
@@ -495,7 +512,7 @@
 {#if open}
 	<div
 		popover="manual"
-		bind:this={overlay}
+		{@attach bindOverlay}
 		data-tour-overlay
 		class="tour-overlay"
 		role="dialog"
@@ -534,9 +551,9 @@
 		{/if}
 		<section
 			class="panel rounded-lg border bg-background p-4 text-foreground shadow-lg"
-			class:above={rect && rect.y + rect.height / 2 > innerHeight / 2}
+			class:above={panelAbove}
 		>
-			<div class="flex items-center justify-between gap-4">
+			<div class="flex shrink-0 items-center justify-between gap-4">
 				<strong>Norbius</strong>
 				<button
 					bind:this={endButton}
@@ -547,24 +564,27 @@
 				</button>
 			</div>
 			{#if asked && (busy || plan || error)}<p
-					class="mt-1 text-xs text-muted-foreground"
+					class="mt-1 h-4 shrink-0 truncate text-xs leading-4 text-muted-foreground"
+					title={asked}
 					data-tour-goal
 				>
 					{cn ? '目标：' : 'Goal: '}{asked}
 				</p>{/if}
-			<div aria-live="polite" class="mt-3 text-sm">
+			<div aria-live="polite" class="mt-3 flex min-h-0 flex-1 flex-col text-sm">
 				{#if busy && !plan}
-					<div role="status" class="flex flex-col gap-2" data-tour-loading>
+					<div role="status" class="flex min-h-0 flex-1 flex-col" data-tour-loading>
 						{#if planSteps.length > 0}
 							<button
 								type="button"
-								class="inline-flex w-fit cursor-pointer items-center gap-1.5 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
+								class="inline-flex h-5 w-fit max-w-full shrink-0 cursor-pointer items-center gap-1.5 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
 								aria-expanded={showPlanSteps}
 								data-tour-progress
 								onclick={() => (showPlanSteps = !showPlanSteps)}
 							>
 								<Icon name="lucide:loader-circle" class="size-3.5 shrink-0 animate-spin" />
-								<span>{currentPlanStep?.label ?? (cn ? '正在规划路线…' : 'Planning a route…')}</span>
+								<span class="truncate">
+									{currentPlanStep?.label ?? (cn ? '正在规划路线…' : 'Planning a route…')}
+								</span>
 								<Icon
 									name="lucide:chevron-right"
 									class={showPlanSteps
@@ -573,22 +593,24 @@
 								/>
 							</button>
 							{#if showPlanSteps}
-								{@render planTimeline()}
+								<div class="mt-2 min-h-0 flex-1 overflow-y-auto pr-1">
+									{@render planTimeline()}
+								</div>
 							{/if}
 						{:else}
-							<p class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+							<p class="inline-flex h-5 shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
 								<Icon name="lucide:loader-circle" class="size-3.5 shrink-0 animate-spin" />
-								<span>{cn ? '正在规划路线…' : 'Planning a route…'}</span>
+								<span class="truncate">{cn ? '正在规划路线…' : 'Planning a route…'}</span>
 							</p>
 						{/if}
 					</div>
 				{:else if error}
-					<div class="flex flex-col gap-2">
+					<div class="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1">
 						<p data-tour-problem>{error}</p>
 						{#if planSteps.length > 0}
 							<button
 								type="button"
-								class="inline-flex w-fit cursor-pointer items-center gap-1 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
+								class="inline-flex h-5 w-fit shrink-0 cursor-pointer items-center gap-1 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
 								aria-expanded={showPlanSteps}
 								data-tour-progress
 								onclick={() => (showPlanSteps = !showPlanSteps)}
@@ -606,7 +628,7 @@
 							{/if}
 						{/if}
 					</div>
-					<div class="mt-3 flex justify-end gap-2">
+					<div class="mt-3 flex shrink-0 justify-end gap-2">
 						<Button variant="outline" onclick={again}>
 							{cn ? '换个问题' : 'Ask something else'}
 						</Button>
@@ -614,7 +636,7 @@
 					</div>
 				{:else if !plan}
 					<form
-						class="flex flex-col gap-2"
+						class="flex min-h-0 flex-1 flex-col"
 						onsubmit={(e) => {
 							e.preventDefault();
 							void prepare();
@@ -625,12 +647,12 @@
 						</label>
 						<input
 							id="tour-goal"
-							class="min-w-0 rounded border px-2 py-1.5 text-sm"
+							class="mt-2 h-8 min-w-0 rounded-md border border-input bg-background px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
 							placeholder={cn ? '例如：为员工提交报销' : 'For example: record a claim for someone'}
 							bind:value={goal}
 							maxlength={600}
 						/>
-						<div class="flex justify-end gap-2">
+						<div class="mt-auto flex shrink-0 justify-end gap-2 pt-3">
 							<Button
 								variant="ghost"
 								disabled={busy}
@@ -641,13 +663,15 @@
 							>
 								{cn ? '随便看看' : 'Just show me around'}
 							</Button>
-							<Button type="submit" disabled={busy || !goal.trim()}>{cn ? '规划' : 'Plan'}</Button>
+							<Button class="min-w-18" type="submit" disabled={busy || !goal.trim()}>
+								{cn ? '规划' : 'Plan'}
+							</Button>
 						</div>
 					</form>
 				{:else if plan.outcome !== 'route'}
 					{@const build = plan.outcome === 'missing' && admin ? on_build : null}
 					{@const feedback = plan.outcome === 'missing' && !build ? on_feedback : null}
-					<div data-tour-outcome={plan.outcome}>
+					<div class="min-h-0 flex-1 overflow-y-auto pr-1" data-tour-outcome={plan.outcome}>
 						<p class="font-medium">
 							{plan.outcome === 'gibberish'
 								? cn
@@ -680,7 +704,7 @@
 							</p>
 						{/if}
 					</div>
-					<div class="mt-3 flex justify-end gap-2">
+					<div class="mt-3 flex shrink-0 justify-end gap-2">
 						<Button variant="outline" onclick={again}>
 							{cn ? '换个问题' : 'Ask something else'}
 						</Button>
@@ -701,51 +725,64 @@
 						{/if}
 					</div>
 				{:else}
-					{#if plan.note && index < 0}
-						<div class="mb-3 rounded-md border bg-muted/50 p-2" data-tour-note>
-							<p class="font-medium">
-								{cn ? '没有直接完成此目标的方法。' : 'There’s no direct way to do this here.'}
-							</p>
-							<p class="mt-1 text-muted-foreground">{plan.note}</p>
-						</div>
-					{/if}
-					{#if index < 0}<p class="mb-2 text-xs text-muted-foreground">
+					<p class="mb-2 h-4 shrink-0 truncate text-xs leading-4 text-muted-foreground tabular-nums">
+						{#if index < 0}
 							{cn
 								? `共 ${plan.steps.length} 步，每一步都会在到达时重新检查。`
 								: `${plan.steps.length} ${plan.steps.length === 1 ? 'step' : 'steps'}, each checked again when you reach it.`}
-						</p>{:else}<p class="mb-2 text-xs text-muted-foreground">
+						{:else}
 							{cn
 								? `第 ${index + 1} / ${plan.steps.length} 步`
 								: `Step ${index + 1} of ${plan.steps.length}`}
-						</p>{/if}
-					<div class="max-h-52 overflow-y-auto pr-1">
+						{/if}
+					</p>
+					<div class="min-h-0 flex-1 overflow-y-auto pr-1">
+						{#if plan.note && index < 0}
+							<div class="mb-3 rounded-md border bg-muted/50 p-2" data-tour-note>
+								<p class="font-medium">
+									{cn ? '没有直接完成此目标的方法。' : 'There’s no direct way to do this here.'}
+								</p>
+								<p class="mt-1 text-muted-foreground">{plan.note}</p>
+							</div>
+						{/if}
 						<Timeline {entries} label={cn ? '路线' : 'Route'} />
 					</div>
-					{#if index === plan.steps.length - 1 && !busy}<p
-							class="mt-2 text-xs text-muted-foreground"
-						>
+					<p class="mt-2 h-4 shrink-0 truncate text-xs leading-4 text-muted-foreground">
+						{#if index === plan.steps.length - 1}
 							{cn
 								? '结束导览后，你可以自行操作此控件。'
 								: 'Finish the tour to use this control yourself.'}
-						</p>{/if}
-					<div class="mt-3 flex justify-end gap-2">
+						{/if}
+					</p>
+					<div class="mt-3 flex shrink-0 justify-end gap-2">
 						{#if index < 0}<Button variant="outline" disabled={busy} onclick={again}>
 								{cn ? '换个问题' : 'Ask something else'}
 							</Button>{/if}
 						{#if index > 0}<Button
 								variant="outline"
+								class="min-w-18"
 								disabled={busy}
 								onclick={() => void move('back')}
 							>
 								{cn ? '上一步' : 'Back'}
 							</Button>{/if}
 						{#if index < plan.steps.length - 1}
-							<Button disabled={busy} onclick={() => void move('next')}>
+							<Button class="min-w-18" disabled={busy} onclick={() => void move('next')}>
 								{index < 0 ? (cn ? '开始' : 'Start') : cn ? '下一步' : 'Next'}
 							</Button>
-						{:else}<Button disabled={busy} onclick={() => stop(true, true)}>
+						{:else}
+							<Button
+								variant="outline"
+								class="min-w-18"
+								disabled={busy}
+								onclick={() => void move('repeat')}
+							>
+								{cn ? '再看一遍' : 'Repeat'}
+							</Button>
+							<Button class="min-w-18" disabled={busy} onclick={() => stop(true, true)}>
 								{cn ? '完成' : 'Finish'}
-							</Button>{/if}
+							</Button>
+						{/if}
 					</div>
 				{/if}
 			</div>
@@ -787,8 +824,10 @@
 		inset-inline-end: max(0.75rem, env(safe-area-inset-right));
 		bottom: max(0.75rem, env(safe-area-inset-bottom));
 		width: min(23rem, calc(100% - 1.5rem));
-		max-height: 48dvh;
-		overflow: auto;
+		height: min(18.5rem, 48dvh);
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
 	}
 	.panel.above {
 		bottom: auto;

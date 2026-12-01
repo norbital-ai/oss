@@ -70,13 +70,11 @@ export function create_panel_group(options: PanelGroupOptions) {
 		return defaults;
 	}
 
-	let sizes = $state<readonly number[]>(loadInitial());
+	let sizes = $state.raw<readonly number[]>(loadInitial());
 	let activeHandle = $state<number | null>(null);
-	let containerEl = $state<HTMLElement | null>(null);
+	let containerEl: HTMLElement | null = null;
 
-	function commit(next: readonly number[]): void {
-		sizes = next;
-		options.on_layout?.(next);
+	function persistSizes(next: readonly number[]): void {
 		if (options.storage_key !== undefined && typeof window !== 'undefined') {
 			try {
 				window.localStorage.setItem(options.storage_key, JSON.stringify(next));
@@ -86,11 +84,22 @@ export function create_panel_group(options: PanelGroupOptions) {
 		}
 	}
 
-	function resizePair(handleIndex: number, deltaPct: number): void {
+	function commit(next: readonly number[], persist = true): void {
+		sizes = next;
+		options.on_layout?.(next);
+		if (persist) persistSizes(next);
+	}
+
+	function resizePair(
+		handleIndex: number,
+		deltaPct: number,
+		base: readonly number[] = sizes,
+		persist = true
+	): void {
 		const leftSpec = options.panels[handleIndex];
 		const rightSpec = options.panels[handleIndex + 1];
-		const curLeft = sizes[handleIndex];
-		const curRight = sizes[handleIndex + 1];
+		const curLeft = base[handleIndex];
+		const curRight = base[handleIndex + 1];
 		if (leftSpec === undefined || rightSpec === undefined || curLeft === undefined || curRight === undefined) return;
 		const total = curLeft + curRight;
 		const leftMin = leftSpec.collapsible ? 0 : (leftSpec.min_size ?? 5);
@@ -115,10 +124,10 @@ export function create_panel_group(options: PanelGroupOptions) {
 			nextRight = 0;
 			nextLeft = total;
 		}
-		const updated = sizes.map((v, i) =>
+		const updated = base.map((v, i) =>
 			i === handleIndex ? Number(nextLeft.toFixed(2)) : i === handleIndex + 1 ? Number(nextRight.toFixed(2)) : v
 		);
-		commit(updated);
+		commit(updated, persist);
 	}
 
 	function reset(): void {
@@ -140,12 +149,12 @@ export function create_panel_group(options: PanelGroupOptions) {
 			on_move: (sample) => {
 				const deltaPx = horizontal ? sample.dx : sample.dy;
 				const deltaPct = (deltaPx / containerSpan) * 100;
-				sizes = startSizes;
-				resizePair(handleIndex, deltaPct);
+				resizePair(handleIndex, deltaPct, startSizes, false);
 			},
 			on_end: (_event, canceled) => {
 				activeHandle = null;
-				if (canceled) commit(startSizes);
+				if (canceled) commit(startSizes, true);
+				else persistSizes(sizes);
 			}
 		});
 	}

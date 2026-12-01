@@ -399,7 +399,10 @@ export function create_transfer(options: TransferOptions) {
 				on_move: (sample) => {
 					scroller.update(sample.x, sample.y);
 					const hit = hitTest(sample.x, sample.y, key);
-					if (hit !== null) move(key, hit.container, hit.index, false);
+					if (hit === null) return;
+					const cur = findContainer(draft?.lists ?? options.lists(), key);
+					if (cur !== null && cur.container === hit.container && cur.index === hit.index) return;
+					move(key, hit.container, hit.index, false);
 				},
 				on_end: (_event, canceled) => {
 					scroller.stop();
@@ -571,7 +574,9 @@ export function create_tree_reorder(options: TreeReorderOptions) {
 					return true;
 				},
 				on_move: (sample) => {
-					drop = hitTest(sample.y, id);
+					const next = hitTest(sample.y, id);
+					if (next?.target === drop?.target && next?.position === drop?.position) return;
+					drop = next;
 				},
 				on_end: (_event, canceled) => {
 					const place = drop;

@@ -26,9 +26,13 @@ bounded, scrollable popover holding it whole: `full` when given, else `text` as 
 		expand?: 'always' | 'never';
 	} = $props();
 	const t = ui_text();
-	let probe = $state<HTMLElement | null>(null);
+	let probe = $state.raw<HTMLElement | null>(null);
 	let overflow = $state(false);
 	$effect(() => {
+		if (expand === 'never') {
+			overflow = false;
+			return;
+		}
 		void text;
 		const el = probe;
 		if (el === null) return;

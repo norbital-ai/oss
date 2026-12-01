@@ -84,10 +84,15 @@ export default { page: { ${key(route)}: { body: attached(function* (input, ctx) 
 					root,
 					configFile: false,
 					logLevel: 'silent',
+					define: { 'process.env.NODE_ENV': JSON.stringify('production') },
 					resolve: {
 						alias: [{ find: /^@norbital-ai\/fuselage$/, replacement: join(FUSELAGE, `index${EXT}`) }]
 					},
-					ssr: { noExternal: true, resolve: { conditions: ['svelte', 'module', 'production'] } },
+					ssr: {
+						target: 'webworker',
+						noExternal: true,
+						resolve: { conditions: ['svelte', 'module', 'production'] }
+					},
 					plugins: [
 						{
 							name: 'fuselage:server-page',
@@ -188,6 +193,7 @@ export default { page: { ${key(route)}: { body: attached(function* (input, ctx) 
 						sourcemap: true,
 						rolldownOptions: {
 							platform: 'neutral',
+							transform: { define: { 'process.env.NODE_ENV': JSON.stringify('production') } },
 							input: ENTRY,
 							preserveEntrySignatures: 'strict',
 							// Svelte uses its SSR target, while the program runs in an ECMAScript guest without Node's require.

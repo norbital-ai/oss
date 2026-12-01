@@ -19,6 +19,15 @@ Do not map every prompt noun or UI tab to a model. Prefer in order:
 
 - Inline values born, edited, sealed and discarded with the parent (stable item keys, never array index, when items are referenced).
 
+## Data load & storage economy
+
+Storage and write load are first-class modeling criteria (per-tenant serverless PostgreSQL, native `sys_history` audit rows, and object storage). Store only what the business needs:
+
+- **Collapse high-frequency streams; never store raw telemetry or heartbeat logs.** Keep current state as a snapshot on the owning entity, roll path/series history into bounded compressed summaries (e.g. Ramer-Douglas-Peucker simplified tracks with rounded coordinates and a hard point cap) on the session/trip record, and store deduplicated incident/exception rows (`occurrence_count`, `ended_at`) instead of one row per sample. Leave raw high-volume archives in the upstream system of record.
+- **Suppress no-op and stationary writes.** Syncs and webhooks skip unchanged/stationary heartbeats (emit updates only on meaningful movement, state/threshold delta, or a bounded liveness window) so WAL, dead tuples, and `sys_history` stay small and idle databases sleep.
+- **Bound inline arrays, numeric precision, and file budgets.** Cap custom-field/JSON arrays, round noisy measurements to operational precision (e.g. 5-decimal GPS ≈ 1.1 m), and set tight per-field `file` `max` limits (`5MiB` for photos/receipts/PDFs; reserve `20MiB` for genuinely large engineering/media files).
+- **Never store speculative, raw-payload, or derivable data.** Derive KPIs, scorecards, and roll-ups on read (`computed`, `sum`/`count`, pure helpers); never dump raw webhook/API payloads or redundant snapshot columns onto rows.
+
 ## One fact, one owner
 
 Store every fact once, on the model whose lifecycle it belongs to; everything else reads it there. Before adding a field, name the record that agrees, measures or decides its value.

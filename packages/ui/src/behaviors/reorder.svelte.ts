@@ -5,8 +5,11 @@ import type { Attachment } from 'svelte/attachments';
 import { announce } from './announce.svelte.js';
 import { bind_drag, create_auto_scroll } from './drag.svelte.js';
 
-/** Axis for keyboard and pointer reordering (`'vertical'` or `'horizontal'`). */
-export type ReorderOrientation = 'vertical' | 'horizontal';
+/** Axis for keyboard and pointer reordering (`'vertical'`, `'horizontal'`, or `'grid'`). */
+export type ReorderOrientation = 'vertical' | 'horizontal' | 'grid';
+
+/** Which edge of a hovered drop target receives the dragged item (`'start'` or `'end'`). */
+export type ReorderDropEdge = 'start' | 'end';
 
 /** Options for `create_reorder`. */
 export type ReorderOptions = {
@@ -18,6 +21,10 @@ export type ReorderOptions = {
 	readonly orientation?: ReorderOrientation;
 	/** Disable reordering globally or for a specific key. */
 	readonly disabled?: boolean | ((key: string) => boolean);
+	/** Optional predicate restricting whether `from` may be dropped onto `to`. */
+	readonly can_drop?: (from: string, to: string) => boolean;
+	/** Optional CSS selector of child controls (e.g. buttons, resize handles) that suppress starting a drag. */
+	readonly ignore?: string;
 	/** Optional human-readable label per key for live announcements. */
 	readonly label?: (key: string) => string;
 };
@@ -42,12 +49,17 @@ export function move_item<T>(list: readonly T[], from: number, to: number): T[] 
 export function create_reorder(options: ReorderOptions) {
 	let dragging = $state<string | null>(null);
 	let over = $state<string | null>(null);
+	let suppressNativeDrag = false;
 	const itemEls = new Map<string, HTMLElement>();
 	const scroller = create_auto_scroll();
 
-	const horizontal = options.orientation === 'horizontal';
+	const orientation = options.orientation ?? 'vertical';
+	const horizontal = orientation === 'horizontal';
+	const grid = orientation === 'grid';
 	const isDisabled = (key: string) =>
 		typeof options.disabled === 'function' ? options.disabled(key) : (options.disabled ?? false);
+	const canDrop = (from: string, to: string) =>
+		from !== to && !isDisabled(to) && (options.can_drop?.(from, to) ?? true);
 	const labelOf = (key: string) => options.label?.(key) ?? key;
 
 	function commit(fromIndex: number, toIndex: number): void {
@@ -55,10 +67,10 @@ export function create_reorder(options: ReorderOptions) {
 		if (fromIndex < 0 || toIndex < 0 || fromIndex >= list.length || toIndex >= list.length) return;
 		if (fromIndex === toIndex) return;
 		const movedKey = list[fromIndex];
+		const targetKey = list[toIndex];
+		if (movedKey === undefined || targetKey === undefined || !canDrop(movedKey, targetKey)) return;
 		options.on_reorder(fromIndex, toIndex, move_item(list, fromIndex, toIndex));
-		if (movedKey !== undefined) {
-			announce(`Moved ${labelOf(movedKey)} to position ${toIndex + 1} of ${list.length}`);
-		}
+		announce(`Moved ${labelOf(movedKey)} to position ${toIndex + 1} of ${list.length}`);
 	}
 
 	function move_by(key: string, delta: number): void {
@@ -72,16 +84,27 @@ export function create_reorder(options: ReorderOptions) {
 
 	function hitKey(x: number, y: number, selfKey: string): string | null {
 		for (const key of options.items()) {
-			if (key === selfKey || isDisabled(key)) continue;
+			if (!canDrop(selfKey, key)) continue;
 			const el = itemEls.get(key);
 			if (el === undefined) continue;
 			const rect = el.getBoundingClientRect();
-			const inside = horizontal
-				? x >= rect.left && x <= rect.right
-				: y >= rect.top && y <= rect.bottom;
+			const inside = grid
+				? x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom
+				: horizontal
+					? x >= rect.left && x <= rect.right
+					: y >= rect.top && y <= rect.bottom;
 			if (inside) return key;
 		}
 		return null;
+	}
+
+	function drop_edge(key: string): ReorderDropEdge | null {
+		if (dragging === null || over !== key || !canDrop(dragging, key)) return null;
+		const list = options.items();
+		const from = list.indexOf(dragging);
+		const to = list.indexOf(key);
+		if (from < 0 || to < 0 || from === to) return null;
+		return from > to ? 'start' : 'end';
 	}
 
 	return {
@@ -91,6 +114,7 @@ export function create_reorder(options: ReorderOptions) {
 		get over() {
 			return over;
 		},
+		drop_edge,
 		move(fromIndex: number, toIndex: number) {
 			commit(fromIndex, toIndex);
 		},
@@ -99,7 +123,14 @@ export function create_reorder(options: ReorderOptions) {
 		item(key: string): Attachment<HTMLElement> {
 			const drag = bind_drag({
 				disabled: () => isDisabled(key),
-				on_start: () => {
+				on_start: (event) => {
+					if (
+						options.ignore !== undefined &&
+						event.target instanceof Element &&
+						event.target.closest(options.ignore) !== null
+					) {
+						return false;
+					}
 					dragging = key;
 					over = null;
 					announce(`Picked up ${labelOf(key)}`);
@@ -137,12 +168,20 @@ export function create_reorder(options: ReorderOptions) {
 			const off = isDisabled(key);
 			const prevKey = horizontal ? 'ArrowLeft' : 'ArrowUp';
 			const nextKey = horizontal ? 'ArrowRight' : 'ArrowDown';
+			const edge = drop_edge(key);
 			return {
 				draggable: !off,
 				'data-dragging': dragging === key ? '' : undefined,
-				'data-drop-target': over === key && dragging !== key ? '' : undefined,
+				'data-drop-target': edge !== null ? '' : undefined,
+				'data-drop-edge': edge ?? undefined,
+				onpointerdown: (event: PointerEvent) => {
+					suppressNativeDrag =
+						options.ignore !== undefined &&
+						event.target instanceof Element &&
+						event.target.closest(options.ignore) !== null;
+				},
 				ondragstart: (event: DragEvent) => {
-					if (off) {
+					if (off || suppressNativeDrag) {
 						event.preventDefault();
 						return;
 					}
@@ -153,34 +192,42 @@ export function create_reorder(options: ReorderOptions) {
 					}
 				},
 				ondragover: (event: DragEvent) => {
-					if (dragging === null || off) return;
+					if (dragging === null || off || !canDrop(dragging, key)) return;
 					event.preventDefault();
 					if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
 					if (over !== key) over = key;
 				},
-				ondragleave: () => {
+				ondragleave: (event: DragEvent) => {
+					if (
+						event.currentTarget instanceof Node &&
+						event.relatedTarget instanceof Node &&
+						event.currentTarget.contains(event.relatedTarget)
+					)
+						return;
 					if (over === key) over = null;
 				},
 				ondrop: (event: DragEvent) => {
-					if (dragging === null || off) return;
+					if (dragging === null || off || !canDrop(dragging, key)) return;
 					event.preventDefault();
 					const list = options.items();
 					const from = list.indexOf(dragging);
 					const to = list.indexOf(key);
 					dragging = null;
 					over = null;
+					suppressNativeDrag = false;
 					commit(from, to);
 				},
 				ondragend: () => {
 					dragging = null;
 					over = null;
+					suppressNativeDrag = false;
 				},
 				onkeydown: (event: KeyboardEvent) => {
 					if (off || !event.altKey) return;
-					if (event.key === prevKey) {
+					if (event.key === prevKey || (grid && event.key === 'ArrowLeft')) {
 						event.preventDefault();
 						move_by(key, -1);
-					} else if (event.key === nextKey) {
+					} else if (event.key === nextKey || (grid && event.key === 'ArrowRight')) {
 						event.preventDefault();
 						move_by(key, 1);
 					}

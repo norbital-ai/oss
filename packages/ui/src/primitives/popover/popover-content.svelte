@@ -103,16 +103,14 @@
 		outside: () =>
 			interact_outside_behavior !== 'ignore' &&
 			interact_outside_behavior !== 'defer-otherwise-ignore',
-		on_dismiss: (reason) => {
-			if (reason === 'escape' && on_escape_keydown) {
-				const ev = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
-				on_escape_keydown(ev);
-				if (ev.defaultPrevented) return;
+		on_dismiss: (reason, event) => {
+			if (reason === 'escape' && on_escape_keydown && event instanceof KeyboardEvent) {
+				on_escape_keydown(event);
+				if (event.defaultPrevented) return;
 			}
 			if (reason === 'outside' && on_interact_outside) {
-				const ev = new CustomEvent('popover.interactOutside', { cancelable: true });
-				on_interact_outside(ev);
-				if (ev.defaultPrevented) return;
+				on_interact_outside(event);
+				if (event.defaultPrevented) return;
 			}
 			popover?.set_open(false);
 		}

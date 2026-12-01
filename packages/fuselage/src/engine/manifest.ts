@@ -204,6 +204,7 @@ const AutomationData = Schema.Union([
 		...AutomationBase,
 		mode: Schema.optionalKey(Schema.Literal('job')),
 		on: Schema.optionalKey(Schema.Array(TriggerSpec)),
+		batch: Schema.optionalKey(DeclaredDuration),
 		retry: Schema.optionalKey(
 			Schema.Struct({
 				attempts: Schema.Literals([2, 3, 4, 5, 6, 7, 8]),
@@ -225,6 +226,7 @@ const AutomationData = Schema.Union([
 		...AutomationBase,
 		mode: Schema.Literal('call'),
 		on: Absent,
+		batch: Absent,
 		retry: Absent,
 		concurrency: Absent
 	})

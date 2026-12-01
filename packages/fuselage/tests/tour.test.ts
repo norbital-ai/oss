@@ -199,3 +199,122 @@ it('extracts only verified unique destination labels from a streaming JSON reply
 	expect(matchedStreamTargets(partial, catalogue, 'en')).toEqual(['More', 'Organization']);
 	expect(matchedStreamTargets(partial, catalogue, 'zh-CN')).toEqual(['更多', '组织']);
 });
+
+it('restores previous page paths on back and returns to the origin page on repeat under fresh grants', () => {
+	const tours = new TourSessions();
+	const steps = preflight(proposed, choices) ?? [];
+	tours.start('session', 'member', 'tab', steps, 10, '/app/dashboard');
+	// repeat before starting is refused
+	expect(
+		tours.move(
+			'member',
+			{ session: 'session', tab: 'tab', path: '/app/dashboard', revision: 0, direction: 'repeat' },
+			choices,
+			11
+		)
+	).toBeNull();
+	// step 0: stays on origin page
+	const s0 = tours.move(
+		'member',
+		{ session: 'session', tab: 'tab', path: '/app/dashboard', revision: 0, direction: 'next' },
+		choices,
+		12
+	);
+	expect(s0).toEqual({ index: 0, revision: 1, target: choices[0] });
+	expect(
+		tours.move(
+			'member',
+			{ session: 'session', tab: 'tab', path: '/app/dashboard', revision: 1, direction: 'ack' },
+			choices,
+			13
+		)?.revision
+	).toBe(2);
+	// step 1: navigates to /settings/integrations
+	const s1 = tours.move(
+		'member',
+		{ session: 'session', tab: 'tab', path: '/app/dashboard', revision: 2, direction: 'next' },
+		choices,
+		14
+	);
+	expect(s1).toEqual({
+		index: 1,
+		revision: 3,
+		path: '/settings/integrations',
+		target: choices[1]
+	});
+	expect(
+		tours.move(
+			'member',
+			{ session: 'session', tab: 'tab', path: '/settings/integrations', revision: 3, direction: 'ack' },
+			choices,
+			15
+		)?.revision
+	).toBe(4);
+	// back to step 0: restores /app/dashboard
+	const back = tours.move(
+		'member',
+		{ session: 'session', tab: 'tab', path: '/settings/integrations', revision: 4, direction: 'back' },
+		choices,
+		16
+	);
+	expect(back).toEqual({
+		index: 0,
+		revision: 5,
+		path: '/app/dashboard',
+		target: choices[0]
+	});
+	expect(
+		tours.move(
+			'member',
+			{ session: 'session', tab: 'tab', path: '/app/dashboard', revision: 5, direction: 'ack' },
+			choices,
+			17
+		)?.revision
+	).toBe(6);
+	// forward to step 1 again, then repeat back to step 0 on /app/dashboard
+	expect(
+		tours.move(
+			'member',
+			{ session: 'session', tab: 'tab', path: '/app/dashboard', revision: 6, direction: 'next' },
+			choices,
+			18
+		)?.revision
+	).toBe(7);
+	expect(
+		tours.move(
+			'member',
+			{ session: 'session', tab: 'tab', path: '/settings/integrations', revision: 7, direction: 'ack' },
+			choices,
+			19
+		)?.revision
+	).toBe(8);
+	// revoked catalogue refuses repeat
+	expect(
+		tours.move(
+			'member',
+			{ session: 'session', tab: 'tab', path: '/settings/integrations', revision: 8, direction: 'repeat' },
+			[],
+			20
+		)
+	).toBeNull();
+	const repeated = tours.move(
+		'member',
+		{ session: 'session', tab: 'tab', path: '/settings/integrations', revision: 8, direction: 'repeat' },
+		choices,
+		21
+	);
+	expect(repeated).toEqual({
+		index: 0,
+		revision: 9,
+		path: '/app/dashboard',
+		target: choices[0]
+	});
+	expect(
+		tours.move(
+			'member',
+			{ session: 'session', tab: 'tab', path: '/app/dashboard', revision: 9, direction: 'ack' },
+			choices,
+			22
+		)?.revision
+	).toBe(10);
+});

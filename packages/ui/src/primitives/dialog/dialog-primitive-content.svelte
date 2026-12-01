@@ -98,13 +98,16 @@
 		};
 	});
 
+	const attachKey = createAttachmentKey();
+	const attachNode = (el: HTMLElement) => {
+		attachedEl = el;
+		return () => {
+			if (attachedEl === el) attachedEl = null;
+		};
+	};
+
 	const childProps = $derived({
-		[createAttachmentKey()]: (el: HTMLElement) => {
-			attachedEl = el;
-			return () => {
-				if (attachedEl === el) attachedEl = null;
-			};
-		},
+		[attachKey]: attachNode,
 		role: dialog?.role ?? 'dialog',
 		'aria-modal': trap_focus ? ('true' as const) : undefined,
 		'aria-labelledby': dialog?.has_title ? dialog.title_id : undefined,

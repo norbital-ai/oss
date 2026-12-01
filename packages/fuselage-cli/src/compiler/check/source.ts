@@ -939,6 +939,8 @@ export function sourceRules(
 					if (/^ctx\.query(\.\w+)?$/.test(callee)) reads.push(n);
 					if (callee === 'ctx.wait' && !waits)
 						at('wait-job', n, 'ctx.wait waits in a job automation only: a call, an effect or another body has no run to wait in');
+					if (callee === 'ctx.wake' && !waits)
+						at('wake-job', n, 'ctx.wake wakes a job automation only: a call, an effect or another body has no run to wake');
 					if (callee === 'ctx.act' && retried && n.arguments.length === 1)
 						at('act-retry-key', n, 'a retried run repeats an act without a key: pass { key }');
 					const name = member(n.callee)?.name;

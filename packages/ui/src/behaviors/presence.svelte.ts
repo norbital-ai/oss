@@ -160,7 +160,7 @@ export function create_presence(options: PresenceOptions) {
 			return;
 		}
 
-		if (!present) {
+		if (!untrack(() => present)) {
 			phase = 'closed';
 			return;
 		}
@@ -184,6 +184,7 @@ export function create_presence(options: PresenceOptions) {
 				options.on_complete?.(false);
 			}
 		});
+		return () => stopPending();
 	});
 
 	const attach: Attachment<HTMLElement> = (el) => {

@@ -167,9 +167,8 @@ and goes full screen from its header.
 		finish();
 	}
 	// its width and full-screen state, as this browser last left a sheet of this name
-	// svelte-ignore state_referenced_locally
 	const saved = new PersistedState<{ width: number | null; full: boolean }>(
-		`ui.sheet.${memory ?? title ?? 'sheet'}`,
+		() => `ui.sheet.${memory ?? title ?? 'sheet'}`,
 		{ width: null, full: false }
 	);
 	let full = $state(saved.current.full === true);

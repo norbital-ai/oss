@@ -1,6 +1,7 @@
 // Anchor-relative floating positioning with automatic viewport flip, edge shift clamping,
 // virtual `{ x, y }` / `DOMRect` anchors, available-space CSS variables, scroll/resize tracking
 // and optional LIFO dismissal — powers Popover, Tooltip, Menu and CommandMenu directly.
+import { untrack } from 'svelte';
 import type { Attachment } from 'svelte/attachments';
 import { create_dismiss, type DismissReason } from './dismiss.svelte.js';
 
@@ -32,7 +33,7 @@ export type FloatingOptions = {
 	/** Whether the floating surface is open. */
 	readonly open: () => boolean;
 	/** Called when Escape or an outside pointer press dismisses the surface. */
-	readonly on_dismiss?: (reason: DismissReason) => void;
+	readonly on_dismiss?: (reason: DismissReason, event: KeyboardEvent | PointerEvent) => void;
 	/** Optional reactive anchor element or virtual anchor getter. */
 	readonly anchor?: () => FloatingAnchor | null;
 	/** Preferred side relative to the anchor (default `'bottom'`). */
@@ -115,8 +116,8 @@ function computeCoords(
  * `--available-height`/`--available-width` CSS variables and LIFO dismiss.
  */
 export function create_floating(options: FloatingOptions) {
-	let anchorRef = $state<FloatingAnchor | null>(null);
-	let contentEl = $state<HTMLElement | null>(null);
+	let anchorRef = $state.raw<FloatingAnchor | null>(null);
+	let contentEl = $state.raw<HTMLElement | null>(null);
 	let x = $state(0);
 	let y = $state(0);
 	let actualSide = $state<FloatingSide | null>(null);
@@ -147,7 +148,7 @@ export function create_floating(options: FloatingOptions) {
 
 	const dismiss = create_dismiss({
 		open: options.open,
-		on_dismiss: (reason) => options.on_dismiss?.(reason),
+		on_dismiss: (reason, event) => options.on_dismiss?.(reason, event),
 		escape: options.escape ?? true,
 		outside: options.outside ?? true,
 		ignore: () => {
@@ -237,16 +238,17 @@ export function create_floating(options: FloatingOptions) {
 		positioned = true;
 	}
 
+	// Listener lifecycle: tracks only open state and attached DOM nodes so option changes never churn observers.
 	$effect(() => {
 		const anchorNode = resolvedAnchor();
-		if (!options.open() || anchorNode === null || contentEl === null) {
+		const contentNode = contentEl;
+		if (!options.open() || anchorNode === null || contentNode === null) {
 			positioned = false;
 			x = 0;
 			y = 0;
 			actualSide = null;
 			return;
 		}
-		update();
 		let raf = 0;
 		const schedule = () => {
 			if (raf === 0 && typeof requestAnimationFrame === 'function') {
@@ -256,10 +258,9 @@ export function create_floating(options: FloatingOptions) {
 				});
 			}
 		};
-		schedule();
 		const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
 		if (isElement(anchorNode)) ro?.observe(anchorNode);
-		ro?.observe(contentEl);
+		ro?.observe(contentNode);
 		window.addEventListener('resize', schedule, { passive: true });
 		document.addEventListener('scroll', schedule, { capture: true, passive: true });
 		return () => {
@@ -268,6 +269,18 @@ export function create_floating(options: FloatingOptions) {
 			window.removeEventListener('resize', schedule);
 			document.removeEventListener('scroll', schedule, { capture: true });
 		};
+	});
+
+	// Geometry updates: reacts cleanly to placement props and open/node availability without tearing down observers.
+	$effect(() => {
+		if (!options.open() || resolvedAnchor() === null || contentEl === null) return;
+		preferredSide();
+		preferredAlign();
+		sideOffsetOf();
+		alignOffsetOf();
+		padOf();
+		flipOf();
+		untrack(update);
 	});
 
 	const anchor: Attachment<HTMLElement> = (el) => {
@@ -307,6 +320,12 @@ export function create_floating(options: FloatingOptions) {
 		},
 		get positioned() {
 			return positioned;
+		},
+		get topmost() {
+			return dismiss.topmost;
+		},
+		get depth() {
+			return dismiss.depth;
 		},
 		get style() {
 			const avail =

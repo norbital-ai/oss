@@ -192,40 +192,20 @@ export function sqlServerDatabase(options: { readonly connect?: SqlServerConnect
 						),
 						Effect.tapError(() => RcMap.invalidate(pools, credential))
 					);
-					const transaction =
-						request.transaction === undefined
-							? undefined
-							: yield* Effect.try({
-									try: () => new mssql.Transaction(pool),
-									catch: failure('Database transaction failed.')
-								});
-					let active = false;
-					// a pooled session would keep SERIALIZABLE after a failed transaction: its pool is not reused
+					const serializable = request.transaction === 'serializable';
+					let settled = !serializable;
+					// a pooled session would keep SERIALIZABLE after a failed or interrupted batch: its pool is not reused
 					yield* Effect.addFinalizer(() =>
-						!active || transaction === undefined
-							? Effect.void
-							: Effect.tryPromise({
-									try: () => transaction.rollback(),
-									catch: failure('Database rollback failed.')
-								}).pipe(
-									Effect.tapCause(Effect.logWarning),
-									Effect.ignore,
-									Effect.andThen(RcMap.invalidate(pools, credential))
-								)
+						settled ? Effect.void : RcMap.invalidate(pools, credential)
 					);
-					if (transaction !== undefined) {
-						yield* Effect.tryPromise({
-							try: () => transaction.begin(mssql.ISOLATION_LEVEL.SERIALIZABLE),
-							catch: failure('Database transaction failed.')
-						});
-						active = true;
-					}
+					const paramEntries = Object.entries(request.parameters);
+					const prefix = serializable && request.procedure !== undefined ? '__fus_p_' : '';
 					const query = yield* Effect.try({
 						try: () => {
-							const query = transaction?.request() ?? pool.request();
-							for (const [name, value] of Object.entries(request.parameters))
+							const query = pool.request();
+							for (const [name, value] of paramEntries)
 								query.input(
-									name,
+									`${prefix}${name}`,
 									typeof value === 'number'
 										? mssql.Float
 										: typeof value === 'boolean'
@@ -237,6 +217,32 @@ export function sqlServerDatabase(options: { readonly connect?: SqlServerConnect
 						},
 						catch: failure('Database parameters are invalid.')
 					});
+					const serializableBatch = serializable
+						? (() => {
+								const body =
+									request.procedure === undefined
+										? request.statement
+										: `EXEC ${request.procedure}${
+												paramEntries.length === 0
+													? ''
+													: ` ${paramEntries.map(([name]) => `@${name}=@${prefix}${name}`).join(', ')}`
+											}`;
+								return `SET XACT_ABORT ON;
+SET TRANSACTION ISOLATION LEVEL SERIALIZABLE;
+BEGIN TRY
+BEGIN TRANSACTION;
+${body};
+COMMIT TRANSACTION;
+SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+END TRY
+BEGIN CATCH
+IF XACT_STATE()<>0 ROLLBACK TRANSACTION;
+SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+DECLARE @__fus_m nvarchar(4000)=ERROR_MESSAGE(),@__fus_s int=ERROR_SEVERITY(),@__fus_t int=ERROR_STATE();
+RAISERROR(@__fus_m,@__fus_s,@__fus_t);
+END CATCH;`;
+							})()
+						: undefined;
 					const rows: DatabaseResult['rows'][number][] = [];
 					let size = new TextEncoder().encode('{"rows":[]}').byteLength;
 					let refusal: FacilityFailure | undefined,
@@ -289,28 +295,18 @@ export function sqlServerDatabase(options: { readonly connect?: SqlServerConnect
 					});
 					yield* Effect.tryPromise({
 						try: () =>
-							request.procedure === undefined
-								? query.query(request.statement)
-								: query.execute(request.procedure),
+							serializableBatch !== undefined
+								? query.query(serializableBatch)
+								: request.procedure === undefined
+									? query.query(request.statement)
+									: query.execute(request.procedure),
 						catch: (cause) => failure('Database request failed.')(refusal ?? cause)
 					}).pipe(Effect.onInterrupt(() => Effect.sync(cancel)));
 					if (refusal !== undefined)
 						return yield* Effect.fail(failure('Database request failed.')(refusal));
 					if (streamFailure !== undefined)
 						return yield* Effect.fail(failure('Database request failed.')(streamFailure));
-					if (transaction !== undefined) {
-						// the session returns to the pool: later requests read at the default level, not SERIALIZABLE
-						yield* Effect.tryPromise({
-							try: () =>
-								transaction.request().batch('SET TRANSACTION ISOLATION LEVEL READ COMMITTED'),
-							catch: failure('Database commit failed.')
-						});
-						yield* Effect.tryPromise({
-							try: () => transaction.commit(),
-							catch: failure('Database commit failed.')
-						});
-						active = false;
-					}
+					settled = true;
 					return { rows };
 				})
 			).pipe(

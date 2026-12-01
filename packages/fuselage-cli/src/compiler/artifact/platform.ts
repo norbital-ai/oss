@@ -364,6 +364,9 @@ export const platformConfig = Effect.fn('fuselage.platformConfig')(function* (
 			outDir: out,
 			emptyOutDir: true,
 			assetsDir: PLATFORM,
+			// Workspace pages import platform chunks as externals, so Vite's page preloader never sees
+			// per-chunk platform CSS sidecars (Map, Split, charts, editor). Emit one cached stylesheet.
+			cssCodeSplit: false,
 			sourcemap: false,
 			rolldownOptions: {
 				input: [...ENTRIES.map((path) => join(FUSELAGE, `${path}${EXT}`)), ...modules],

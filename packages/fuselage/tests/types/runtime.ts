@@ -298,8 +298,19 @@ automation({
 		const trigger = ctx.trigger;
 		if (trigger.kind === 'person')
 			void (trigger.actor satisfies Exclude<Actor, { kind: 'system' }>);
-		else void (trigger.cause satisfies 'cron' | 'webhook' | 'effect' | 'event' | 'schedule');
+		else void (trigger.cause satisfies 'cron' | 'webhook' | 'effect' | 'event' | 'schedule' | 'wake');
 		void (ctx.trigger.id satisfies Id<'sys_run'>);
+		// B2d reactive deadlines: ctx.wake, ctx.unschedule, schedule conflict/precision
+		yield* ctx.wake(ctx.now);
+		yield* ctx.wake(null);
+		yield* ctx.wake({ var: 'now + minutes(10)' }, { key: 'horizon', conflict: 'earliest' });
+		yield* ctx.wake(null, { key: 'horizon' });
+		// @ts-expect-error B2e wake rejects input on an automation that declares none
+		yield* ctx.wake(ctx.now, { input: { bad: true } });
+		yield* ctx.unschedule('nightly', 'horizon');
+		// @ts-expect-error B2f unschedule rejects unknown automation
+		yield* ctx.unschedule('nigthly', 'horizon');
+		yield* ctx.schedule('nightly', {}, { at: { var: 'now + minutes(5)' }, key: 'k', conflict: 'earliest', precision: 'exact' });
 		// @ts-expect-error B2b an approval role resolves only in a model effect's approval event
 		yield* ctx.notify({ title: 'x', to: ['requester'] });
 		// @ts-expect-error B2c server code starts runs only with schedule
@@ -565,3 +576,65 @@ automation({
 // @ts-expect-error rows inputs select readable models
 // prettier-ignore
 automation({ description: 'x', mode: 'call', policies: ['sales_rep'], input: { rows: { kind: 'rows', of: 'missing_model' } }, run: function* () {} });
+
+// ── reactive deadlines: top-level `batch`, narrowed `ctx.trigger`, typed `ctx.wake` input, no `wake`/`batch` on `mode: 'call'` ──
+automation({
+	description: 'Watch orders with batch window and typed wake input',
+	input: { order: { kind: 'ref', to: 'orders', optional: true } },
+	on: [
+		{ model: 'orders', verbs: ['create', 'update'] },
+		{ model: 'customers', verbs: ['update'] }
+	],
+	batch: '2s',
+	policies: ['sales_rep'],
+	run: function* (input, ctx) {
+		if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'event') {
+			is<Eq<typeof ctx.trigger.model, 'orders' | 'customers'>>();
+			if (ctx.trigger.model === 'orders') {
+				is<Eq<typeof ctx.trigger.records, readonly Id<'orders'>[]>>();
+				const first = ctx.trigger.records[0];
+				if (first !== undefined) {
+					yield* ctx.wake(ctx.now, { key: `order:${first}`, input: { order: first } });
+					// @ts-expect-error wake input field type must match declared input
+					yield* ctx.wake(ctx.now, { key: `order:${first}`, input: { order: 123 } });
+				}
+			}
+			void (ctx.trigger.overflow satisfies true | undefined);
+		}
+		if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'wake') {
+			is<Eq<typeof ctx.trigger.key, string | null>>();
+			is<Eq<typeof ctx.trigger.scheduled_at, Instant>>();
+			void input.order;
+		}
+		yield* ctx.wake(null);
+	}
+});
+automation({
+	description: 'Bad model in on trigger',
+	policies: ['sales_rep'],
+	on: [
+		// @ts-expect-error unknown model in on trigger
+		{ model: 'no_such_model', verbs: ['create'] }
+	],
+	run: function* () {}
+});
+automation({
+	description: 'Bad batch duration',
+	policies: ['sales_rep'],
+	on: [{ model: 'orders', verbs: ['create'] }],
+	// @ts-expect-error invalid batch duration
+	batch: '5x',
+	run: function* () {}
+});
+automation({
+	description: 'Call automation has no ctx.wake',
+	mode: 'call',
+	policies: ['sales_rep'],
+	run: function* (_, ctx) {
+		// @ts-expect-error ctx.wake is only available on job automations
+		void ctx.wake;
+	}
+});
+// @ts-expect-error batch is only available on job automations
+// prettier-ignore
+automation({ description: 'Call automation has no batch', mode: 'call', batch: '2s', policies: ['sales_rep'], run: function* () {} });

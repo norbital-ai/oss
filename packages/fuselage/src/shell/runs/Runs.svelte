@@ -111,11 +111,15 @@
 				: `${t('System')} · ${
 						trigger.cause === 'effect' || trigger.cause === 'event'
 							? `${trigger.model}.${trigger.verb}`
-							: trigger.cause === 'schedule'
-								? trigger.by === undefined
-									? t('schedule')
-									: automationName(trigger.by.automation)
-								: words(trigger.cause)
+							: trigger.cause === 'wake'
+								? trigger.key === null
+									? t('wake')
+									: `${t('wake')} · ${trigger.key}`
+								: trigger.cause === 'schedule'
+									? trigger.by === undefined
+										? t('schedule')
+										: automationName(trigger.by.automation)
+									: words(trigger.cause)
 					}`;
 	// the queue holds every run: an authored automation (a source handle never holds a dot), a model's effect or sync
 	// (`<model>.effect.<verb>`, `<model>.sync.<sync>`), else platform work named by its area (`fuselage.notify`, `agent.turn`)

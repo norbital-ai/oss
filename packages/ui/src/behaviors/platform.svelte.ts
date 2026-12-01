@@ -116,9 +116,60 @@ export function pointer_kind_of(): PointerKindState {
 	return { precision: coarse ? 'coarse' : 'fine', hover };
 }
 
+/**
+ * Whether a keyboard or input event belongs to an active IME composition (including Safari's
+ * `keyCode === 229` quirk where `isComposing` turns false on the confirming Enter).
+ */
+export function is_composing(event: { readonly isComposing?: boolean; readonly keyCode?: number }): boolean {
+	return event.isComposing === true || event.keyCode === 229;
+}
+
+/** Whether `el` lays out right-to-left according to its computed writing direction. */
+export function is_rtl(el: Element | null | undefined): boolean {
+	return (
+		el !== null &&
+		el !== undefined &&
+		typeof getComputedStyle === 'function' &&
+		getComputedStyle(el).direction === 'rtl'
+	);
+}
+
+/** Whether the browser supports the native top-layer Popover API (`popover` attribute / `showPopover`). */
+export function supports_top_layer(): boolean {
+	return (
+		typeof HTMLElement !== 'undefined' &&
+		typeof HTMLElement.prototype.showPopover === 'function'
+	);
+}
+
+/** Normalizes a BCP 47 or POSIX locale tag (e.g. `en_US.UTF-8@posix`) to an `Intl`-valid tag, or `undefined`. */
+export function to_locale(tag: string | null | undefined): string | undefined {
+	if (!tag) return undefined;
+	try {
+		const cleaned = tag.split(/[.@]/)[0]?.replaceAll('_', '-');
+		if (!cleaned) return undefined;
+		return Intl.getCanonicalLocales(cleaned)[0];
+	} catch {
+		return undefined;
+	}
+}
+
+/** Returns the browser user's preferred `Intl`-valid locale tag, or `undefined` on the server. */
+export function user_locale(): string | undefined {
+	if (typeof navigator === 'undefined') return undefined;
+	return to_locale(navigator.languages?.[0] ?? navigator.language);
+}
+
+/** Returns the nearest `[lang]` ancestor's `Intl`-valid locale (falling back to `user_locale()`). */
+export function page_locale(el?: Element | null): string | undefined {
+	if (typeof document === 'undefined') return undefined;
+	const lang = (el ?? document.documentElement)?.closest('[lang]')?.getAttribute('lang');
+	return to_locale(lang) ?? user_locale();
+}
+
 /** Reactive primary pointer precision (`coarse`/`fine`) and hover capability store. */
 export function create_pointer_kind() {
-	let state = $state<PointerKindState>(pointer_kind_of());
+	let state = $state.raw<PointerKindState>(pointer_kind_of());
 
 	$effect(() => {
 		if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -305,6 +356,10 @@ export function bind_drag_preview(options: DragPreviewOptions): Attachment<HTMLE
 	const ox = options.offset?.x ?? 12;
 	const oy = options.offset?.y ?? 12;
 	return (el) => {
+		el.style.position = 'fixed';
+		el.style.pointerEvents = 'none';
+		el.style.left = '0px';
+		el.style.top = '0px';
 		$effect(() => {
 			const pt = options.point();
 			if (pt === null) {
@@ -312,10 +367,6 @@ export function bind_drag_preview(options: DragPreviewOptions): Attachment<HTMLE
 				return;
 			}
 			el.hidden = false;
-			el.style.position = 'fixed';
-			el.style.pointerEvents = 'none';
-			el.style.left = '0px';
-			el.style.top = '0px';
 			el.style.transform = `translate3d(${Math.round(pt.x + ox)}px, ${Math.round(pt.y + oy)}px, 0)`;
 		});
 	};

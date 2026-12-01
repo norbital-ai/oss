@@ -9,10 +9,11 @@ Before writing any interactive Svelte handler in a tenant workspace, check this 
 | Never hand-roll | Use instead |
 | --- | --- |
 | Manual `ArrowUp`/`Down`/`Left`/`Right` tabindex or `querySelectorAll` focus loops | `create_roving_focus`, `create_toolbar`, `create_listbox`, `create_menu`, `create_tree`, `create_grid_focus` |
-| Manual `Escape` or outside-click listeners (`document.addEventListener`, `<svelte:window onkeydown>`) | `<Dialog.Root>`, `<Popover.Root>`, `<Sheet>`, or `create_dismiss` + `create_floating` + `portal` |
+| Manual `Escape` or outside-click listeners (`document.addEventListener`, `<svelte:window onkeydown>`) | `<Dialog.Root>`, `<Popover.Root>`, `<Sheet>`, or `create_popup` / `create_dismiss` + `create_floating` + `portal` |
 | Manual focus trap, background `inert`, or `document.body.style.overflow = 'hidden'` | `<Dialog.Root>` / `<Sheet>`, or `create_focus_trap`, `inert_outside`, `lock_scroll` |
 | Manual `role="switch"`, `role="radiogroup"`, `aria-pressed` toggle strips, `role="tablist"`, `role="menu"` | `<Checkbox>`, `<Tabs>` / `<TabStrip>`, or `create_switch`, `create_radio_group`, `create_toggle_group`, `create_checkbox_group`, `create_menu`, `create_menubar`, `create_navigation_menu` |
-| Manual `<input type="range">` or pointer scrubbers / split-pane drag handles | `create_slider`, `create_resize`, `create_resize_box`, `create_panel_group` |
+| Manual `<input type="range">` or pointer scrubbers / split-pane drag handles / numeric stepping | `create_slider`, `create_resize`, `create_resize_box`, `create_panel_group`, `step_from_key`, `step_value`, `parse_number` |
+| Manual table column resize/reorder/width-locking/persistence plumbing | `<Table>` or `create_table_columns` (with `create_reorder` `can_drop`/`ignore`/`drop_edge`) |
 | Manual `pointerdown`/`pointermove`/`pointerup` drag, reorder, Kanban transfer, or drawer swipe | `bind_drag`, `create_reorder`, `create_transfer`, `create_tree_reorder`, `create_auto_scroll`, `create_drawer`, `create_swipe_actions` |
 | Manual tag/chip inputs, `@`/`/` mention menus, file dropzones, password reveal, inline cell edit | `create_token_input`, `create_trigger_menu`, `create_file_dropzone`, `create_password_input`, `create_inline_edit` |
 | Manual `localStorage` / `sessionStorage` / cookie reads, `setTimeout` debounce, `navigator.clipboard` | `PersistedState`, `create_cookie_storage`, `Debounced`, `use_debounce`, `create_clipboard` |
@@ -58,7 +59,8 @@ Every built-in `@norbital-ai/ui` component runs on these Svelte-5 runes behavior
 | --- | --- | --- |
 | Single / multi / Shift-range selection | `create_selection` | `choose`, `toggle`, `extend`, `toggle_all`, `clear`, `selected`, `is_selected`, `{...sel.item_attrs(key)}` |
 | 2D spreadsheet grid focus, cell range & edit-in-place | `create_grid_focus`, `create_cell_range`, `create_inline_edit` | `cells_to_text`, `text_to_cells`, `cell_bounds`, `{@attach edit.input}`, `{...edit.input_attrs()}` |
-| Pointer drag, auto-scroll, preview, reorder & cross-list transfer | `bind_drag`, `bind_drag_preview`, `create_auto_scroll`, `create_reorder`, `move_item`, `create_transfer`, `create_tree_reorder`, `subtree_end` | `{@attach reorder.item(key)}` or `{...reorder.item_attrs(key)}`, `Alt+Arrow`, `create_transfer` across Kanban lanes |
+| Data-table column widths, locking, pinning, ordering & persistence | `create_table_columns` | `{@attach cols.header(f)}`, `{...cols.header_attrs(f)}`, `cols.locked`, `cols.resolved_width(f)`, `cols.left_of(i)`, `cols.drop_edge(f)` |
+| Pointer drag, auto-scroll, preview, reorder & cross-list transfer | `bind_drag`, `bind_drag_preview`, `create_auto_scroll`, `create_reorder`, `move_item`, `create_transfer`, `create_tree_reorder`, `subtree_end` | `{@attach reorder.item(key)}` or `{...reorder.item_attrs(key)}` (`ignore`, `can_drop`, `drop_edge`, `'grid'`), `Alt+Arrow`, `create_transfer` across Kanban lanes |
 | Split-pane / panel group / 2D box resize | `create_resize`, `create_resize_box`, `create_panel_group` | `{...resize.handle_attrs()}`, `{...panels.handle_attrs(i)}` (pointer capture + `Arrow`/`Shift+Arrow`/`Home`/`End`, collapsible panes) |
 | Numeric single / multi-thumb slider & scrubbers | `create_slider` | `{@attach slider.track}`, `{...slider.thumb_attrs(i)}`, `slider.percent`, vertical & RTL |
 | Physics drawers & gesture math | `create_drawer`, `rubber_band`, `create_velocity_tracker`, `nearest_snap_point`, `step_spring` | Snap-point bottom/side sheet gestures, velocity fling, rubber-band over-drag |
@@ -68,12 +70,14 @@ Every built-in `@norbital-ai/ui` component runs on these Svelte-5 runes behavior
 
 | Need | Behavior | Key wiring |
 | --- | --- | --- |
+| Unified anchored popup (disclosure + floating + dismiss + presence + focus trap) | `create_popup` | `{@attach popup.trigger}`, `{...popup.trigger_attrs()}`, `{@attach popup.content}`, `{...popup.content_attrs()}`, `{...popup.close_attrs()}` |
 | Custom anchored overlay & virtual cursor anchor | `create_floating`, `portal`, `set_portal_target`, `get_portal_target` | `{@attach floating.anchor}` or `anchor: { x, y }`, `{@attach floating.content}`, `style={floating.style}`, `--available-width` / `--available-height` |
 | LIFO Escape / outside-click & overlay stacking | `create_dismiss`, `create_overlay_stack` | `{@attach dismiss.surface}`, `dismiss.topmost`, `dismiss.depth`, nested z-index/backdrop coordination |
 | Modal focus trapping, background inert & scroll lock | `create_focus_trap`, `tabbable_elements`, `inert_outside`, `lock_scroll` | `{@attach trap.container}` (`modal`, `prevent_scroll`, `topmost`, `on_open_auto_focus`, `on_close_auto_focus`) |
 | Safe-polygon hover intent & exit presence | `create_hover_intent`, `bridge_between`, `reset_hover_group`, `create_presence` | Diagonal transit corridor + warm group; `data-starting-style` / `data-ending-style` |
 | Live-region announcements & focus recovery | `announce`, `prepare_announcements`, `set_announcer`, `create_focus_recovery`, `keep_focus` | Singleton polite/assertive announcer (exempt from `inert_outside`), `{@attach recovery.item(key)}` |
-| Viewport, soft-keyboard, pointer & modality detection | `bind_viewport`, `bind_avoid_keyboard`, `pointer_kind_of`, `create_pointer_kind`, `is_focus_from_keyboard`, `current_modality`, `color_scheme_of`, `create_color_scheme`, `color_scheme_script` | `--viewport-height`, `--keyboard-height`, `--keyboard-inset`, coarse vs fine pointer, keyboard vs pointer focus ring modality |
+| Viewport, soft-keyboard, pointer, IME, RTL & locale detection | `bind_viewport`, `bind_avoid_keyboard`, `pointer_kind_of`, `create_pointer_kind`, `is_focus_from_keyboard`, `current_modality`, `is_composing`, `is_rtl`, `supports_top_layer`, `to_locale`, `user_locale`, `page_locale`, `color_scheme_of`, `create_color_scheme`, `color_scheme_script` | `--viewport-height`, `--keyboard-height`, `--keyboard-inset`, coarse vs fine pointer, Safari IME `keyCode === 229` guard, BCP 47 / POSIX locale normalization |
+| Numeric stepping, scales, keyboard map & Intl parsing/formatting | `clamp`, `decimals_of`, `round_to`, `wrap`, `max_on_grid`, `step_value`, `step_by`, `scrub_to`, `fraction_of`, `value_at`, `step_from_key`, `is_partial_number`, `parse_number`, `format_number`, `format_number_range` | Shared math & keyboard map for sliders, spinbuttons, gauges and meters |
 | ARIA & RTL conformance checks (for tests) | `check_pattern`, `check_direction` | Assert WAI-ARIA roles/attributes (`listbox`, `menu`, `tabs`, `tree`, `grid`, `dialog`, `radiogroup`, `slider`, `toolbar`) |
 
 ### Headless form controls, color, shortcuts & reactive state

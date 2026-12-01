@@ -249,12 +249,14 @@ export const TourMove = Schema.Struct({
 	tab: Schema.String,
 	revision: Schema.Int,
 	path: Schema.String,
-	direction: Schema.Literals(['next', 'back', 'end', 'ack', 'check']),
+	direction: Schema.Literals(['next', 'back', 'repeat', 'end', 'ack', 'check']),
 	outcome: Schema.optionalKey(Schema.Literals(['unavailable', 'recovered', 'finished']))
 });
 export const TourPosition = Schema.Struct({
 	index: Schema.Int,
 	revision: Schema.Int,
+	/** The page path this step runs on when moving across pages (including returning via Back or Repeat). */
+	path: Schema.optionalKey(Schema.String),
 	target: Schema.NullOr(
 		Schema.Struct({
 			id: Schema.String,
@@ -367,6 +369,8 @@ export class TourSessions {
 			owner: string;
 			tab: string;
 			steps: TourStep[];
+			originPath: string;
+			stepPaths: string[];
 			index: number;
 			revision: number;
 			pending: boolean;
@@ -381,6 +385,8 @@ export class TourSessions {
 			owner,
 			tab,
 			steps,
+			originPath: path,
+			stepPaths: [],
 			path,
 			index: -1,
 			revision: 0,
@@ -403,18 +409,32 @@ export class TourSessions {
 		}
 		if (m.path !== s.path || m.revision !== s.revision || (m.direction === 'ack') !== s.pending)
 			return null;
+		if (m.direction === 'repeat' && s.index < 0) return null;
 		const index =
 			m.direction === 'ack' || m.direction === 'check'
 				? s.index
-				: s.index + (m.direction === 'next' ? 1 : -1);
+				: m.direction === 'repeat'
+					? 0
+					: s.index + (m.direction === 'next' ? 1 : -1);
 		const step = s.steps[index];
 		const target = step && catalogue.find((t) => t.id === step.id);
 		if (!target || catalogue.filter((t) => t.id === target.id).length !== 1) return null;
 		if (m.direction === 'check') return { index, revision: s.revision, target };
-		s.path = target.path ?? s.path;
+		const nextPath =
+			m.direction === 'ack'
+				? s.path
+				: m.direction === 'repeat'
+					? (target.path ?? s.originPath)
+					: m.direction === 'back'
+						? (target.path ?? s.stepPaths[index] ?? s.originPath)
+						: (target.path ?? s.path);
+		const movedPage = m.direction !== 'ack' && nextPath !== s.path;
+		s.path = nextPath;
+		if (m.direction === 'repeat') s.stepPaths = [nextPath];
+		else if (m.direction === 'next') s.stepPaths[index] = nextPath;
 		s.index = index;
 		s.revision++;
 		s.pending = m.direction !== 'ack';
-		return { index, revision: s.revision, target };
+		return { index, revision: s.revision, ...(movedPage ? { path: nextPath } : {}), target };
 	}
 }

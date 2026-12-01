@@ -1,5 +1,6 @@
 // Focus containment, restoration, modal `inert` background isolation and ref-counted scroll locking
 // for dialogs, drawers, command palettes and popovers.
+import { untrack } from 'svelte';
 import type { Attachment } from 'svelte/attachments';
 import { inert_outside, lock_scroll } from './modal.svelte.js';
 
@@ -55,7 +56,7 @@ const resolveFlag = (value: boolean | (() => boolean) | undefined, fallback: boo
  * attachment (`{@attach trap.container}`).
  */
 export function create_focus_trap(options: FocusTrapOptions) {
-	let containerEl = $state<HTMLElement | null>(null);
+	let containerEl = $state.raw<HTMLElement | null>(null);
 
 	$effect(() => {
 		if (!options.active() || containerEl === null) return;
@@ -65,15 +66,14 @@ export function create_focus_trap(options: FocusTrapOptions) {
 				? document.activeElement
 				: null;
 
-		const trapFocus = resolveFlag(options.trap, true);
-		const useModal = resolveFlag(options.modal, false);
-		const useScrollLock = resolveFlag(options.prevent_scroll, false);
+		const useModal = untrack(() => resolveFlag(options.modal, false));
+		const useScrollLock = untrack(() => resolveFlag(options.prevent_scroll, false));
 		const releaseScroll = useScrollLock ? lock_scroll(root.ownerDocument) : null;
 		const releaseInert = useModal ? inert_outside(root) : null;
 
-		if (resolveFlag(options.auto_focus, true)) {
+		if (untrack(() => resolveFlag(options.auto_focus, true))) {
 			const openEvent = new CustomEvent('focusTrap.openAutoFocus', { cancelable: true });
-			options.on_open_auto_focus?.(openEvent);
+			untrack(() => options.on_open_auto_focus?.(openEvent));
 			if (!openEvent.defaultPrevented && !root.contains(document.activeElement)) {
 				const first = tabbable_elements(root)[0] ?? root;
 				if (first === root && !root.hasAttribute('tabindex')) root.tabIndex = -1;
@@ -84,7 +84,7 @@ export function create_focus_trap(options: FocusTrapOptions) {
 		const isTop = () => options.topmost?.() ?? true;
 
 		const onKeydown = (event: KeyboardEvent) => {
-			if (!trapFocus || event.key !== 'Tab' || !isTop()) return;
+			if (!resolveFlag(options.trap, true) || event.key !== 'Tab' || !isTop()) return;
 			const items = tabbable_elements(root);
 			if (items.length === 0) {
 				event.preventDefault();
@@ -111,7 +111,7 @@ export function create_focus_trap(options: FocusTrapOptions) {
 			const target = event.target;
 			if (target instanceof Node && root.contains(target)) return;
 			options.on_focus_outside?.(event);
-			if (trapFocus && !event.defaultPrevented) {
+			if (resolveFlag(options.trap, true) && !event.defaultPrevented) {
 				const first = tabbable_elements(root)[0] ?? root;
 				first.focus({ preventScroll: true });
 			}
@@ -125,9 +125,9 @@ export function create_focus_trap(options: FocusTrapOptions) {
 			document.removeEventListener('focusin', onFocusin, true);
 			releaseInert?.();
 			releaseScroll?.();
-			if (resolveFlag(options.restore_focus, true)) {
+			if (untrack(() => resolveFlag(options.restore_focus, true))) {
 				const closeEvent = new CustomEvent('focusTrap.closeAutoFocus', { cancelable: true });
-				options.on_close_auto_focus?.(closeEvent);
+				untrack(() => options.on_close_auto_focus?.(closeEvent));
 				if (!closeEvent.defaultPrevented && previous !== null && previous.isConnected) {
 					previous.focus({ preventScroll: true });
 				}

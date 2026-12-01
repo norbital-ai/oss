@@ -284,6 +284,12 @@ export type AutomationExecution = {
 	/** A run that waited: its journal and what woke it (`sys_run.wait`). */
 	readonly wait?: Json;
 };
+export type StagedWake = {
+	readonly key: string | null;
+	readonly at: number | null;
+	readonly input: Json;
+	readonly conflict: 'replace' | 'earliest';
+};
 export type AutomationJob = {
 	/** Decoded effect event from the durable input; absent for automations. */
 	readonly event?: EffectEvent;
@@ -294,6 +300,10 @@ export type AutomationJob = {
 	readonly stop: () => void;
 	readonly dues: number[];
 	readonly warnings: string[];
+	/** Staged `ctx.wake` timer mutations, flushed atomically with `succeeded` settlement. */
+	readonly wakes: Map<string, StagedWake>;
+	/** Set when `ctx.unschedule` cancelled a queued run so deadlines re-settle. */
+	cancelled?: boolean;
 	/** Set by `ctx.wait`: the attempt ends and the run waits (`runs/wait.ts`); `due` is its deadline. */
 	waiting?: { readonly state: import('./runs/wait.ts').WaitState; readonly due: number | null };
 };
@@ -827,6 +837,20 @@ export type CrossCall =
 			readonly input: Json;
 			readonly at?: string | { readonly var: string } | undefined;
 			readonly key?: string | undefined;
+			readonly conflict?: 'replace' | 'earliest' | 'keep' | undefined;
+			readonly precision?: 'exact' | 'bucket' | undefined;
+	  }
+	| {
+			readonly _tag: 'unschedule';
+			readonly automation: string;
+			readonly key: string;
+	  }
+	| {
+			readonly _tag: 'wake';
+			readonly at: string | { readonly var: string } | null;
+			readonly key?: string | undefined;
+			readonly input?: Json | undefined;
+			readonly conflict?: 'replace' | 'earliest' | undefined;
 	  }
 	/** Attachments may carry the run's bytes (`TransientFile`), in `bins`. */
 	| ({ readonly _tag: 'notify'; readonly notices: Json } & Bins)

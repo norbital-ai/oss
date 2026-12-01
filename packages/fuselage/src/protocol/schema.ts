@@ -97,7 +97,14 @@ const SystemTrigger = [
 		cause: Schema.Literals(['effect', 'event']),
 		model: Schema.String,
 		verb: Schema.Literals(['create', 'update', 'delete']),
-		records: Schema.Array(Schema.String)
+		records: Schema.Array(Schema.String),
+		overflow: Schema.optionalKey(Schema.Literal(true))
+	}),
+	Schema.Struct({
+		kind: Schema.Literal('system'),
+		cause: Schema.Literal('wake'),
+		key: Schema.NullOr(Schema.String),
+		scheduled_at: Schema.String
 	}),
 	Schema.Struct({
 		kind: Schema.Literal('system'),

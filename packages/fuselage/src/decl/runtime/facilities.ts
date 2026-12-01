@@ -54,17 +54,17 @@ export type RunHandle<A = AutomationName> = { readonly id: Id<'sys_run'>; readon
 /** Where a run stands; `waiting`: at `ctx.wait`, holding no lane. */
 export type RunStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'stopped' | 'skipped';
 /**
- * Why a run started; `effect`: a model's `effect` after a committed write; `handoff`: an act that outlived the
- * person-wait, held by its run.
+ * Why a run started; `effect`: a model's `effect` after a committed write; `wake`: a durable timer staged by
+ * `ctx.wake`; `handoff`: an act that outlived the person-wait, held by its run.
  */
-export type RunCause = 'cron' | 'effect' | 'event' | 'schedule' | 'start' | 'retry' | 'handoff';
+export type RunCause = 'cron' | 'effect' | 'event' | 'schedule' | 'wake' | 'start' | 'retry' | 'handoff';
 /**
  * Who or what triggered an automation run (`sys_run.trigger`, `ctx.trigger`). It never grants authority: every run
  * executes as the reserved system identity holding its automation's `policies`. A `person` started it by hand (Run now,
  * the `start` callable, an envoy), `agent` set when Norbius started it in that conversation for them; else the `system`
  * did: a `cron`, a model `effect` after `verb` on `records`, an `event` (a committed `verb` on `model`'s `records` the
- * automation listens to), or a `schedule` from another run's code (`by`,
- * absent when a seed pack started the run).
+ * automation listens to), a `wake` from this automation's own `ctx.wake` timer, or a `schedule` from another run's code
+ * (`by`, absent when a seed pack started the run).
  */
 export type RunTrigger =
 	| {
@@ -81,14 +81,17 @@ export type RunTrigger =
 			readonly records: readonly string[];
 	  }
 	| EventTrigger
+	| WakeTrigger
 	| {
 			readonly kind: 'system';
 			readonly cause: 'schedule';
 			readonly by?: { readonly automation: string } & ({ readonly run: Id<'sys_run'> } | { readonly invocation: string });
 	  };
 /**
- * A committed `verb` on `model`'s `records` that an automation listens to (`on: [{ model, verbs }]`); in a listener's
- * body it narrows per declared listener, its records typed as that model's ids.
+ * A committed `verb` on `model`'s `records` that an automation listens to (`on: [{ model, verbs }]`); in a
+ * listener's body it narrows per declared listener, its records typed as that model's ids. When a `batch` window
+ * spans multiple models/verbs or exceeds `LIMITS.triggerRecords`, `overflow` is `true` and `records` is empty so
+ * the run queries current state directly.
  */
 export type EventTrigger<M extends string = ModelName, V extends 'create' | 'update' | 'delete' = 'create' | 'update' | 'delete'> = {
 	readonly kind: 'system';
@@ -96,6 +99,14 @@ export type EventTrigger<M extends string = ModelName, V extends 'create' | 'upd
 	readonly model: M;
 	readonly verb: V;
 	readonly records: readonly Id<M>[];
+	readonly overflow?: true;
+};
+/** A run woken by its own `ctx.wake(at, options?)` timer (`key` is `null` for the default horizon cursor). */
+export type WakeTrigger = {
+	readonly kind: 'system';
+	readonly cause: 'wake';
+	readonly key: string | null;
+	readonly scheduled_at: Instant;
 };
 /** A run's trigger as the run ledger shows it: a person by reference and display name. */
 export type RunTriggerView =
@@ -146,6 +157,15 @@ export type StartInput<A> = A extends AutomationName
 /** The result declared by an automation. */
 export type StartOutput<A> = A extends AutomationName ? OutputOf<AutomationSpecOf<A>> : never;
 type JobName = { [A in AutomationName]: AutomationSpecOf<A> extends { mode: 'call' } ? never : A }[AutomationName];
+/** Options for `ctx.schedule`: target instant, deduplication key, conflict resolution and timing precision. */
+export type ScheduleOptions = {
+	readonly at?: Instant | { readonly var: string };
+	readonly key?: string;
+	/** How to resolve an existing queued run with the same `key` (default `'replace'`). */
+	readonly conflict?: 'replace' | 'earliest' | 'keep';
+	/** `'exact'` fires at 1s resolution; `'bucket'` (default for distant schedules) rounds up to 5-minute host buckets. */
+	readonly precision?: 'exact' | 'bucket';
+};
 /**
  * `ctx.schedule`: the one way server code starts a run. It queues a job automation after the current write commits
  * (automations and model effects); the run executes as its own automation's `policies`, never the caller's, and needs
@@ -153,17 +173,77 @@ type JobName = { [A in AutomationName]: AutomationSpecOf<A> extends { mode: 'cal
  * minute). A run is one level deeper than its scheduler unless it is due at least 5 minutes ahead (a self-schedule then
  * keeps its depth); a write that would queue one past `LIMITS.writeDepth` (8) is refused. Follow its progress and
  * result in the run ledger (ui's `RunStatus`).
+ * @example
+ * yield* ctx.schedule('invoice_remind', { invoice: row.id }, {
+ * 	at: row.due_at,
+ * 	key: `invoice:${row.id}`,
+ * 	conflict: 'earliest',
+ * 	precision: 'exact'
+ * });
  */
 export interface Schedule {
 	/**
 	 * Due at once without `at`; `at` is an instant or a CEL time expression over `today` and `now`
-	 * (`{ var: 'today + days(1)' }`); with `key`, a queued run under the same key is replaced.
+	 * (`{ var: 'today + days(1)' }`); with `key`, a queued run under the same key is resolved by `conflict` (default `'replace'`).
 	 */
 	<const A extends string>(
 		automation: Is<A, JobName>,
 		input: StartInput<A>,
-		options?: { at?: Instant | { var: string }; key?: string }
+		options?: ScheduleOptions
 	): Eff<RunHandle<A>>;
+}
+/**
+ * `ctx.unschedule`: cancels a queued, unstarted run of `automation` identified by `key` (works for both `ctx.schedule`
+ * keys and `ctx.wake` scoped keys). Already-running attempts are never aborted.
+ * @example
+ * yield* ctx.unschedule('invoice_remind', `invoice:${row.id}`);
+ */
+export interface Unschedule {
+	<const A extends string>(automation: Is<A, JobName>, key: string): Eff<{ readonly cancelled: boolean }>;
+}
+/** An instant or CEL time expression (`{ var: 'now + minutes(10)' }`) passed to `ctx.wake`. */
+export type WakeAt = Instant | { readonly var: string };
+/** Options when cancelling a wakeup via `ctx.wake(null, options?)`. */
+export type WakeCancelOptions = { readonly key?: string };
+/** Options when staging a wakeup via `ctx.wake(at, options?)`: optional scope `key`, conflict mode and typed `input`. */
+export type WakeOptions<I = { readonly [key: string]: never }> = {
+	/** Omitted: this automation's single default horizon cursor. Provided: an independent keyed timer scoped to this automation. */
+	readonly key?: string;
+	/** Default `'replace'`. `'earliest'` keeps `min(existing.due_at, at)` so an earlier deadline is never pushed later. */
+	readonly conflict?: 'replace' | 'earliest';
+} & (keyof I extends never
+	? { readonly input?: never }
+	: {} extends I
+		? { readonly input?: I }
+		: { readonly input: I });
+/**
+ * `ctx.wake` (job automations only): stages an exact-precision wakeup timer (or cancellation when `at` is `null`) for
+ * THIS automation, committed atomically inside the run's `succeeded` settlement transaction. If the run fails, refuses
+ * or restarts mid-body, staged wakes are discarded; once settled, Postgres `sys_run` + `Deadlines` guarantee delivery
+ * across restarts and cell hibernation with zero polling.
+ *
+ * Two patterns:
+ * - **Horizon cursor** (omit `key`): maintain one self-replacing wakeup at the earliest upcoming deadline across records
+ *   (`yield* ctx.wake(nextDue ?? null)`). Pass `null` when nothing remains so the workspace sleeps completely idle.
+ * - **Keyed per-entity timers** (pass `key`): manage independent timers per record (`conflict: 'replace' | 'earliest'`),
+ *   cancelling one with `yield* ctx.wake(null, { key })` (or from another run via `ctx.unschedule(automation, key)`).
+ * @example
+ * // Horizon cursor: process everything due, then wake at the single earliest future deadline (or clear to idle)
+ * yield* ctx.wake(next.rows[0]?.due_at ?? null);
+ *
+ * // Keyed timer: arm or move one ticket's exact SLA deadline (never pushing an earlier deadline later)
+ * yield* ctx.wake(ticket.sla_due_at, { key: `ticket:${ticket.id}`, input: { ticket: ticket.id }, conflict: 'earliest' });
+ */
+export interface Wake<I = { readonly [key: string]: never }> {
+	(at: null, options?: WakeCancelOptions): Eff<void>;
+	(
+		at: WakeAt,
+		...args: {} extends I ? [options?: WakeOptions<I>] : [options: WakeOptions<I>]
+	): Eff<void>;
+	(
+		at: WakeAt | null,
+		...args: {} extends I ? [options?: WakeOptions<I>] : [options: WakeOptions<I>]
+	): Eff<void>;
 }
 
 // ── notices: one shape for `ctx.notify`, approval effects included ──

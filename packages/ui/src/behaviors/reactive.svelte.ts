@@ -110,14 +110,13 @@ watch.pre = watch_pre;
  * Reactive debounced value mirroring `getter()` after `wait` ms of inactivity.
  */
 export class Debounced<T> {
-	#box: { value: T };
+	#value: T;
 	#timer: ReturnType<typeof setTimeout> | undefined;
 	#wait: () => number;
 
 	constructor(getter: () => T, wait: number | (() => number) = 250) {
 		this.#wait = typeof wait === 'function' ? wait : () => wait;
-		const box = $state({ value: untrack(getter) });
-		this.#box = box;
+		this.#value = $state.raw(untrack(getter));
 		let initialized = false;
 		$effect(() => {
 			const next = getter();
@@ -128,7 +127,7 @@ export class Debounced<T> {
 			const delay = this.#wait();
 			if (this.#timer !== undefined) clearTimeout(this.#timer);
 			this.#timer = setTimeout(() => {
-				this.#box.value = next;
+				this.#value = next;
 				this.#timer = undefined;
 			}, delay);
 			return () => {
@@ -142,7 +141,7 @@ export class Debounced<T> {
 
 	/** The latest settled value. */
 	get current(): T {
-		return this.#box.value;
+		return this.#value;
 	}
 
 	/** Immediately sets the value and cancels any pending debounce timer. */
@@ -151,7 +150,7 @@ export class Debounced<T> {
 			clearTimeout(this.#timer);
 			this.#timer = undefined;
 		}
-		this.#box.value = value;
+		this.#value = value;
 	};
 
 	/** Cancels any pending scheduled update. */
@@ -215,15 +214,26 @@ export class PersistedState<T> {
 	#storage: 'local' | 'session';
 	#serialize: (value: T) => string;
 	#deserialize: (raw: string) => T;
-	#box: { value: T };
+	#value: T;
 
-	constructor(key: string, initialValue: T, options: PersistedStateOptions<T> = {}) {
-		this.#key = key;
+	constructor(key: string | (() => string), initialValue: T, options: PersistedStateOptions<T> = {}) {
+		const initialKey = typeof key === 'function' ? untrack(key) : key;
+		this.#key = initialKey;
 		this.#storage = options.storage ?? 'local';
 		this.#serialize = options.serializer?.serialize ?? JSON.stringify;
 		this.#deserialize = options.serializer?.deserialize ?? defaultDeserialize;
-		const box = $state({ value: this.#read(initialValue) });
-		this.#box = box;
+		this.#value = $state.raw(this.#read(initialValue));
+		if (typeof key === 'function') {
+			watch(
+				key,
+				(nextKey) => {
+					if (nextKey === this.#key) return;
+					this.#key = nextKey;
+					this.#value = this.#read(initialValue);
+				},
+				{ lazy: true }
+			);
+		}
 	}
 
 	#store(): Storage | null {
@@ -248,11 +258,11 @@ export class PersistedState<T> {
 
 	/** Current persisted value. */
 	get current(): T {
-		return this.#box.value;
+		return this.#value;
 	}
 
 	set current(value: T) {
-		this.#box.value = value;
+		this.#value = value;
 		const store = this.#store();
 		if (store === null) return;
 		try {

@@ -4,6 +4,7 @@
 	by any dismissal — and asks to be removed once its close settles.
 -->
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { Button } from '../button/index.js';
 	import { ui_text } from '../utils.js';
 	import Root from './dialog.svelte';
@@ -26,13 +27,24 @@
 	const t = ui_text();
 	let open = $state(true);
 	let answered = false;
+	let closeTimer: ReturnType<typeof setTimeout> | undefined;
+	const finishClose = () => {
+		if (closeTimer !== undefined) {
+			clearTimeout(closeTimer);
+			closeTimer = undefined;
+		}
+		on_closed();
+	};
 	const answer = (confirmed: boolean) => {
 		if (answered) return;
 		answered = true;
 		open = false;
 		on_answer(confirmed);
-		setTimeout(on_closed, 300);
+		closeTimer = setTimeout(finishClose, 300);
 	};
+	onDestroy(() => {
+		if (closeTimer !== undefined) clearTimeout(closeTimer);
+	});
 </script>
 
 <Root
@@ -42,7 +54,7 @@
 		if (!next) answer(false);
 	}}
 	on_open_change_complete={(next) => {
-		if (!next) on_closed();
+		if (!next) finishClose();
 	}}
 >
 	<!-- no focus restore on close: over an open sheet the two traps would hand focus back and forth -->

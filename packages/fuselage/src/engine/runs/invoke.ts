@@ -52,16 +52,16 @@ import { Activation, Automations, Callables, Facilities, Guest, Identity, Live, 
 
 import { Chain, GATED, makeReadGuards, noticeInsert } from '../write/sql.ts';
 import { chunked } from '../write/commit.ts';
-import { effectOf, enqueue, next_due } from './queue.ts';
+import { cancelKeyed, effectOf, enqueue, next_due } from './queue.ts';
 import { effectImages, loadInputRows } from './input.ts';
 import { journalEntry, journalFits, replayed, WaitOn, WaitState, Woke } from './wait.ts';
 import { isFacility } from '../guest/runner.ts';
 import { catalog_of } from '../access/pred.ts';
 import { viewOutput } from '../access/authority.ts';
 import * as ir from '../../protocol/reads.ts';
-import { BUCKET_MS, due_at, iso, materialize } from './time.ts';
+import { BUCKET_MS, iso, materialize, schedule_due_at } from './time.ts';
 type Starter = Holder;
-const EFFECTS = new Set(['act', 'schedule', 'notify', 'send', 'request', 'progress', 'wait']);
+const EFFECTS = new Set(['act', 'schedule', 'unschedule', 'wake', 'notify', 'send', 'request', 'progress', 'wait']);
 /** External host I/O facilities whose batch loops step their CPU unit per crossing (pure JS loops still hit 3 s). */
 const STEPPED_FACILITIES = new Set([
 	'ai.embed',
@@ -840,8 +840,9 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 								const depth = isSingleSelfContinuation ? run.depth : run.depth + 1;
 								if (depth > LIMITS.writeDepth)
 									return cross_failure('depth', `Runs chain at most ${LIMITS.writeDepth} deep.`);
-								const due = iso(due_at(now, at)),
-									runKey = call.key;
+								const due = iso(schedule_due_at(now, at, call.precision ?? 'bucket')),
+									runKey = call.key,
+									conflict = call.conflict ?? 'replace';
 								const value = yield* effect(
 									(c) => {
 										const queued = enqueue(
@@ -859,15 +860,85 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 													trigger: scheduledBy(m, run, job !== undefined)
 												}
 											],
-											{ when: GATED, conflict: 'replace' }
+											{ when: GATED, conflict }
 										);
 										c.cte('scheduled', `SELECT id FROM ${queued}`);
 									},
 									(c) =>
-										`jsonb_build_object('id', (SELECT id FROM scheduled), 'automation', ${c.p(call.automation)}::text)`
+										runKey !== undefined && conflict === 'keep'
+											? `jsonb_build_object('id', coalesce((SELECT id FROM scheduled), (SELECT id FROM sys_run WHERE automation = ${c.p(call.automation)} AND key = ${c.p(runKey)} AND state = 'queued' LIMIT 1)), 'automation', ${c.p(call.automation)}::text)`
+											: `jsonb_build_object('id', (SELECT id FROM scheduled), 'automation', ${c.p(call.automation)}::text)`
 								);
 								job?.dues.push(Date.parse(due));
 								return { ok: true, value };
+							}
+							case 'unschedule': {
+								const target = m.automations[call.automation];
+								if (target === undefined || target.mode === 'call')
+									return cross_failure('invalid_input', `no automation '${call.automation}'`);
+								const value = yield* effect(
+									(c) => {
+										const gone = cancelKeyed(c, call.automation, call.key, GATED);
+										c.cte('cancelled', `SELECT id FROM ${gone}`);
+									},
+									() => `jsonb_build_object('cancelled', EXISTS (SELECT 1 FROM cancelled))`
+								);
+								if (job !== undefined && Predicate.isObject(value) && value['cancelled'] === true)
+									job.cancelled = true;
+								return { ok: true, value };
+							}
+							case 'wake': {
+								if (job === undefined || modelEffect !== undefined)
+									return cross_failure('invalid_input', 'ctx.wake wakes a job automation only.');
+								const target = m.automations[run.automation];
+								if (target === undefined || target.mode === 'call')
+									return cross_failure('invalid_input', 'ctx.wake wakes a job automation only.');
+								const scopeKey = call.key ?? null;
+								const mapKey = scopeKey === null ? '' : `k:${scopeKey}`;
+								if (call.at === null) {
+									job.wakes.set(mapKey, { key: scopeKey, at: null, input: {}, conflict: 'replace' });
+									return { ok: true, value: null };
+								}
+								const when = call.at;
+								const at =
+									typeof when === 'string'
+										? Date.parse(when)
+										: Result.match(
+												Result.try(() => materialize(when, bindingsAt(now, m.workspace.tz))),
+												{
+													onSuccess: (v) => (typeof v === 'string' ? Date.parse(v) : Number.NaN),
+													onFailure: () => Number.NaN
+												}
+											);
+								if (!Number.isFinite(at))
+									return cross_failure('invalid_input', 'wake: at is not an instant');
+								let wakeInput: Json = {};
+								if (target.input !== undefined) {
+									const rawInput = call.input === undefined || call.input === null ? {} : call.input;
+									const decoded = decodeAutomationInput(
+										target.input,
+										withInputDefaults(target.input, rawInput, bindingsAt(now, m.workspace.tz))
+									);
+									if (decoded.problems.length > 0)
+										return cross_failure(
+											'invalid_input',
+											`wake: ${decoded.problems.map((p) => `${p.path}: ${p.message}`).join('; ')}`
+										);
+									wakeInput = decoded.value ?? {};
+								} else if (
+									call.input !== undefined &&
+									call.input !== null &&
+									(!Predicate.isObject(call.input) || Object.keys(call.input).length > 0)
+								) {
+									return cross_failure('invalid_input', 'wake: this automation takes no input');
+								}
+								job.wakes.set(mapKey, {
+									key: scopeKey,
+									at,
+									input: wakeInput,
+									conflict: call.conflict ?? 'replace'
+								});
+								return { ok: true, value: null };
 							}
 							case 'notify': {
 								const key = keyOf('notify', '', call.notices);

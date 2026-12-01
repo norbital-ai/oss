@@ -928,7 +928,7 @@
 	let tourToolbar = $state<{ key: string | null } | null>(null);
 	/** The mounted walkthrough, which Norbius starts with a person's goal; absent where no tour is offered. */
 	let tour = $state<{ begin(goal: string): void; start(): void } | null>(null);
-	function presentTour(target: TourTarget | null, finish = false) {
+	function presentTour(target: TourTarget | null, finish = false, navigateTo?: string) {
 		if (finish) {
 			// Release controlled menus without closing the destination the user just learned.
 			if (tourNav && !narrow.current) expanded.current = true;
@@ -948,8 +948,9 @@
 		tourToolbar = { key: target?.toolbar ?? null };
 		tourScope = { open: target?.scope === true };
 		tourPanel = target?.panel ? { panel: target.panel } : null;
-		if (target?.path && (url.pathname !== target.path || url.search || url.hash))
-			navigate(target.path);
+		const destination = target?.path ?? navigateTo;
+		if (destination && url.pathname + url.search + url.hash !== destination)
+			navigate(destination);
 	}
 	/** What waits on the viewer, as the inbox last counted it (boot's count until then). */
 	let waiting = $state<number | null>(null);

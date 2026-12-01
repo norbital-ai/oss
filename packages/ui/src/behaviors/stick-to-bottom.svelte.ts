@@ -42,28 +42,34 @@ export function create_stick_to_bottom(options: StickToBottomOptions = {}) {
 		viewportEl = el;
 		if (stuck) scroll_to_bottom('auto');
 
+		let raf = 0;
+		const schedule = () => {
+			if (!stuck || raf !== 0) return;
+			if (typeof requestAnimationFrame === 'function') {
+				raf = requestAnimationFrame(() => {
+					raf = 0;
+					if (stuck) scroll_to_bottom('auto');
+				});
+			} else {
+				scroll_to_bottom('auto');
+			}
+		};
+
 		const onScroll = () => {
 			stuck = measure();
 		};
 		el.addEventListener('scroll', onScroll, { passive: true });
 
 		const mo =
-			typeof MutationObserver === 'undefined'
-				? null
-				: new MutationObserver(() => {
-						if (stuck) scroll_to_bottom('auto');
-					});
+			typeof MutationObserver === 'undefined' ? null : new MutationObserver(schedule);
 		mo?.observe(el, { childList: true, subtree: true, characterData: true });
 
 		const ro =
-			typeof ResizeObserver === 'undefined'
-				? null
-				: new ResizeObserver(() => {
-						if (stuck) scroll_to_bottom('auto');
-					});
+			typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
 		ro?.observe(el);
 
 		return () => {
+			if (raf !== 0 && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf);
 			el.removeEventListener('scroll', onScroll);
 			mo?.disconnect();
 			ro?.disconnect();

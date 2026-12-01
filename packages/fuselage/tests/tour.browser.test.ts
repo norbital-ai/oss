@@ -6,7 +6,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import NavigationTour from './support/tour-navigation.svelte';
 import type { SyncStatus } from '../src/page/fuselage.ts';
-import type { TourPlan, TourPlanStep, TourTarget } from '../src/shell/tour.ts';
+import { TourSessions, type TourPlan, type TourPlanStep, type TourTarget } from '../src/shell/tour.ts';
 import Tour from '../src/shell/Tour.svelte';
 import { primaryTabAnchor, resolveLandmark, tourAnchor } from '../src/shell/tour-dom.ts';
 import { shell_api } from '../src/shell/runtime.ts';
@@ -382,6 +382,12 @@ it('streams live planning steps while Norbius prepares a route and collapses the
 	try {
 		view.begin('Where do I edit pricing floors?');
 		await expect.element(page.getByText('Planning a route…')).toBeVisible();
+		const panelBox = () => {
+			const rect = document.querySelector('[data-tour-overlay] .panel')?.getBoundingClientRect();
+			return rect ? { top: rect.top, left: rect.left, width: rect.width, height: rect.height } : null;
+		};
+		const initialBox = panelBox();
+		expect(initialBox).not.toBeNull();
 		emitStep?.({ id: 'surface', label: 'Checked 12 reachable destinations', status: 'done' });
 		emitStep?.({
 			id: 'draft',
@@ -391,9 +397,11 @@ it('streams live planning steps while Norbius prepares a route and collapses the
 		});
 		await expect.element(page.getByText('Checked 12 reachable destinations')).toBeVisible();
 		await expect.element(page.getByText('Pricing floors')).toBeVisible();
+		expect(panelBox()).toEqual(initialBox);
 		// collapsing hides the detailed list while keeping the active status button visible
 		await page.getByRole('button', { name: 'Drafting walkthrough steps…' }).click();
 		expect(document.querySelector('[data-tour-plan-steps]')).toBeNull();
+		expect(panelBox()).toEqual(initialBox);
 		Deferred.doneUnsafe(
 			deferred,
 			Effect.succeed({
@@ -406,9 +414,122 @@ it('streams live planning steps while Norbius prepares a route and collapses the
 		);
 		await expect.element(page.getByRole('button', { name: 'Start' })).toBeVisible();
 		expect(document.querySelector('[data-tour-plan-steps]')).toBeNull();
+		expect(panelBox()).toEqual(initialBox);
 	} finally {
 		await unmount(view);
 		container.remove();
+		await dispose();
+	}
+});
+
+it('repeats from the original page, restores previous pages on Back, and stays at the destination on Finish', async () => {
+	await page.viewport(1100, 780);
+	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
+	const container = document.createElement('div');
+	const moreBtn = document.createElement('button');
+	moreBtn.textContent = 'More';
+	moreBtn.style.cssText = 'position:fixed;left:40px;top:80px;width:90px;height:40px';
+	const settingsHeading = document.createElement('h1');
+	settingsHeading.textContent = 'Integrations';
+	settingsHeading.style.cssText = 'position:fixed;left:200px;top:80px;width:160px;height:40px';
+	document.body.replaceChildren(container, moreBtn, settingsHeading);
+	const removeMore = tourAnchor('more')(moreBtn);
+	const removeEnvoys = tourAnchor('envoys')(settingsHeading);
+	const targets: TourTarget[] = [
+		{ id: 'more', label: 'More' },
+		{ id: 'envoys', label: 'Envoys', parent: 'more', path: '/settings/integrations', panel: 'envoys' }
+	];
+	const sessions = new TourSessions();
+	const routeState = new SvelteMap<string, string>([['path', '/app/dashboard?tab=sales']]);
+	let planCalls = 0;
+	const api = shell_api(async () => Response.json(null));
+	const view = mount(Tour, {
+		target: container,
+		props: {
+			locale: 'en',
+			get path() {
+				return routeState.get('path') ?? '/';
+			},
+			t: (k: string) => k,
+			present: (target: TourTarget | null, finish = false, navigateTo?: string) => {
+				if (finish) return;
+				const dest = target?.path ?? navigateTo;
+				if (dest) flushSync(() => routeState.set('path', dest));
+			},
+			admin: true,
+			on_build: null,
+			on_feedback: null,
+			api: {
+				...api,
+				tourPlan: (input: { readonly tab: string; readonly page: string }) => {
+					planCalls++;
+					const steps = [
+						{ id: 'more', caption: 'Open More' },
+						{ id: 'envoys', caption: 'Manage Envoys' }
+					];
+					sessions.start('rep', 'member', input.tab, steps, Date.now(), input.page);
+					return Effect.succeed({
+						outcome: 'route' as const,
+						note: '',
+						session: 'rep',
+						checks: [{ id: 'more', sidebar: true }],
+						steps
+					});
+				},
+				tourMove: (m: typeof TourMove.Type) => {
+					const position = sessions.move('member', m, targets, Date.now());
+					return position
+						? Effect.succeed(position)
+						: Effect.fail(new ShellError({ status: 403, code: 'forbidden', message: 'Denied' }));
+				}
+			}
+		}
+	});
+	try {
+		view.begin('Show me envoys');
+		await expect.element(page.getByRole('button', { name: 'Start' })).toBeVisible();
+		const panelBox = () => {
+			const rect = document.querySelector('[data-tour-overlay] .panel')?.getBoundingClientRect();
+			return rect ? { top: rect.top, left: rect.left, width: rect.width, height: rect.height } : null;
+		};
+		const previewBox = panelBox();
+		expect(previewBox).not.toBeNull();
+		await page.getByRole('button', { name: 'Start' }).click();
+		await expect.element(page.getByText('Step 1 of 2')).toBeVisible();
+		expect(routeState.get('path')).toBe('/app/dashboard?tab=sales');
+		expect(panelBox()).toEqual(previewBox);
+		await page.getByRole('button', { name: 'Next' }).click();
+		await expect.element(page.getByText('Step 2 of 2')).toBeVisible();
+		expect(routeState.get('path')).toBe('/settings/integrations');
+		expect(panelBox()).toEqual(previewBox);
+		// Back returns to the starting page including query params
+		await page.getByRole('button', { name: 'Back' }).click();
+		await expect.element(page.getByText('Step 1 of 2')).toBeVisible();
+		expect(routeState.get('path')).toBe('/app/dashboard?tab=sales');
+		expect(panelBox()).toEqual(previewBox);
+		// Forward to last step, then Repeat replays from Step 1 back on the starting page without replanning
+		await page.getByRole('button', { name: 'Next' }).click();
+		await expect.element(page.getByText('Step 2 of 2')).toBeVisible();
+		await page.getByRole('button', { name: 'Repeat' }).click();
+		await expect.element(page.getByText('Step 1 of 2')).toBeVisible();
+		expect(routeState.get('path')).toBe('/app/dashboard?tab=sales');
+		expect(panelBox()).toEqual(previewBox);
+		expect(planCalls).toBe(1);
+		// Walk to the end and Finish: stays on /settings/integrations
+		await page.getByRole('button', { name: 'Next' }).click();
+		await expect.element(page.getByText('Step 2 of 2')).toBeVisible();
+		await page.getByRole('button', { name: 'Finish' }).click();
+		await expect
+			.element(page.getByRole('dialog', { name: 'Norbius walkthrough' }))
+			.not.toBeInTheDocument();
+		expect(routeState.get('path')).toBe('/settings/integrations');
+	} finally {
+		await unmount(view);
+		removeMore?.();
+		removeEnvoys?.();
+		container.remove();
+		moreBtn.remove();
+		settingsHeading.remove();
 		await dispose();
 	}
 });

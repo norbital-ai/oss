@@ -9,7 +9,7 @@ Start with `fuselage-primer`. Read one file under `references/` only when the ta
 
 | Task                                                            | File                                    |
 | --------------------------------------------------------------- | --------------------------------------- |
-| Entity boundaries, one fact one owner, runtime configuration    | `model-boundaries.md`                   |
+| Entity boundaries, data load & storage economy, one fact one owner, runtime config | `model-boundaries.md` |
 | Field kinds, relations, layers, locks, callbacks, search, syncs | `models-and-modeling.md`                |
 | Dates, instants, periods, zones                                 | `dates-and-time.md`                     |
 | Reads, atomic act maps, revisions, aggregates                   | `data-access.md`                        |

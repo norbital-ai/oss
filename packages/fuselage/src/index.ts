@@ -80,12 +80,21 @@ export type { LayerWhere, Where } from './decl/where.ts';
 export type { AutomationCtx, EffectCtx } from './decl/runtime/automation.ts';
 export type {
 	ApprovalRecipient,
+	EventTrigger,
 	ImageFacts,
 	Notice,
 	NoticeAttachment,
 	Notify,
 	Recipient,
-	StartInput
+	Schedule,
+	ScheduleOptions,
+	StartInput,
+	Unschedule,
+	Wake,
+	WakeAt,
+	WakeCancelOptions,
+	WakeOptions,
+	WakeTrigger
 } from './decl/runtime/facilities.ts';
 export type { Model, ModelLiteral, ModelLiteralInput } from './decl/model.ts';
 export type {

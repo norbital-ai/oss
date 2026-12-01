@@ -126,7 +126,7 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 	import { bind_findable, create_disclosure, PersistedState } from '../behaviors/index.js';
 	import { contentMotion } from './content-motion.js';
 	import Icon from '@iconify/svelte';
-	import { flushSync } from 'svelte';
+	import { flushSync, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import Tooltip from '../primitives/tooltip/tooltip.svelte';
 	import { cn, use_controls } from '../primitives/utils.js';
@@ -185,10 +185,10 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 	const titled = $derived(title !== undefined && !lone);
 	const resolvedIcon = $derived(icon ?? 'lucide:layout-list');
 	const canCollapse = $derived(titled && collapsible);
-	// svelte-ignore state_referenced_locally -- the key and default_open are fixed for the section's life
+	const sectionModelKey = use_model_key() ?? '';
 	const persistedOpen = new PersistedState<boolean>(
-		`norbital.section:${use_model_key() ?? ''}:${name ?? title ?? ''}`,
-		default_open,
+		() => `norbital.section:${sectionModelKey}:${name ?? title ?? ''}`,
+		untrack(() => default_open),
 		{
 			serializer: {
 				serialize: (v) => (v ? '1' : '0'),

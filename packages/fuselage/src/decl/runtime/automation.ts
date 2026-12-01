@@ -30,6 +30,8 @@ import type {
 	RunTrigger,
 	EventTrigger,
 	Schedule,
+	Unschedule,
+	Wake,
 	Send,
 	Web
 } from './facilities.ts';
@@ -75,67 +77,94 @@ type Max =
 	| 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 | 28 | 29 | 30 | 31 | 32
 	| 33 | 34 | 35 | 36 | 37 | 38 | 39 | 40 | 41 | 42 | 43 | 44 | 45 | 46 | 47 | 48
 	| 49 | 50 | 51 | 52 | 53 | 54 | 55 | 56 | 57 | 58 | 59 | 60 | 61 | 62 | 63 | 64;
-/**
- * `job` (the default) queues a durable run; `call` is the page RPC: a page's `run` executes it in the request and
- * answers its declared output (the one request/response path from a page to server code). Server code never starts a
- * call; it calls the same `src/lib` function directly.
- */
-type AutomationMode =
-	| { mode?: 'job' }
-	| { mode: 'call'; on?: never; retry?: never; concurrency?: never };
-/** An automation literal's data: what the manifest holds (the `run` body is not data). */
-export type AutomationSpec = AutomationMode & {
+/** Shared metadata on both `job` and `call` automations. */
+type AutomationSpecBase = {
 	description: string;
 	/** The typed input a start or schedule passes. */
 	input?: AutomationInputFields;
 	/** The typed result returned by a call or recorded on a job. */
 	output?: OutputKind;
 	/**
-	 * What starts it besides an explicit start; absent means started only. `{ cron }` fires on a schedule.
-	 * `{ model, verbs }` fires after a committed write of one of `verbs` to `model`, a template model or a system one
-	 * alike (`sys_user`: a sign-up, an accepted invitation, a team or handle change; `sys_invitation`: sent, resent,
-	 * accepted, revoked; `sys_integration`: a connection's status or health changed, so a notice needs no sweep). The run executes as the reserved system identity with `policies`, never the writer's
-	 * authority, so the follow-up needs nothing from the person who wrote. One committed statement queues one run per
-	 * automation and verb, in that statement (durable, never per row); `ctx.trigger` is
-	 * `{ kind: 'system', cause: 'event', model, verb, records }` with the written ids, and the body reads the rows it needs.
-	 * The run takes no input. A write held for approval emits when the approving decision commits it, with each held
-	 * record's net verb; a rejected or withdrawn one emits nothing. Every write a run makes, identity ones included,
-	 * chains one deeper; a write that would queue a run past depth 8 (`LIMITS.writeDepth`) is refused.
-	 * A model's own reaction to its writes stays its `effect`.
-	 * @example on: [{ model: 'sys_user', verbs: ['create', 'update'] }]
-	 */
-	on?: readonly Trigger[];
-	/**
 	 * The policies every run holds, whoever or whatever starts it: a run executes as the reserved system identity, and
 	 * who triggered it (`ctx.trigger`) never changes its authority.
 	 */
 	policies: NonEmpty<string>;
-	/**
-	 * Retries of a failed run, only for a transient failure: a refusal or a bug is final. `attempts` counts every run,
-	 * the first included, so `1` never retries. `backoff` (default `10s`) doubles each attempt, up to an hour, with jitter.
-	 */
-	retry?: { attempts: Attempts; backoff?: Duration };
-	/**
-	 * At most `max` runs of this automation at once (1 to 64); absent, one. The rest wait queued. A host runs as many
-	 * runs at once as the sum of its automations' `max`.
-	 */
-	concurrency?: { max: Max };
 	/** Whether the agent may start it: `confirm` (default; the person confirms each start) or `never`. */
 	agent?: AgentUse;
 };
-type AutomationFor<S, Body> = AutomationMode & {
-	description: string;
-	input?: S extends { input: infer I } ? ValidAutomationInputs<I> : AutomationInputFields;
-	output?: S extends { output: infer O } ? ValidOutput<O> : OutputKind;
-	on?: S extends { on: infer O extends readonly Trigger[] }
-		? { [I in keyof O]: ValidTrigger<O[I]> }
-		: never;
-	policies: NonEmpty<PolicyName>;
-	retry?: { attempts: Attempts; backoff?: Duration };
-	concurrency?: { max: Max };
-	agent?: AgentUse;
-	run: Body;
-};
+/**
+ * An automation literal's data: what the manifest holds (the `run` body is not data).
+ *
+ * `mode?: 'job'` (the default) queues a durable run and supports triggers (`on`), `batch`, `retry` and `concurrency`.
+ * `mode: 'call'` is the page RPC: a page's `run` executes it in the request and answers its declared output (the one
+ * request/response path from a page to server code). Server code never starts a call; it calls the same `src/lib`
+ * function directly.
+ */
+export type AutomationSpec =
+	| (AutomationSpecBase & {
+			mode?: 'job';
+			/**
+			 * What starts it besides an explicit start; absent means started only. `{ cron }` fires on a schedule.
+			 * `{ model, verbs }` fires after a committed write of one of `verbs` to `model`, a template model or a system one
+			 * alike (`sys_user`: a sign-up, an accepted invitation, a team or handle change; `sys_invitation`: sent, resent,
+			 * accepted, revoked; `sys_integration`: a connection's status or health changed, so a notice needs no sweep). The run executes as the reserved system identity with `policies`, never the writer's
+			 * authority, so the follow-up needs nothing from the person who wrote. One committed statement queues one run per
+			 * automation and verb, in that statement (durable, never per row); `ctx.trigger` is
+			 * `{ kind: 'system', cause: 'event', model, verb, records, overflow? }` with the written ids, and the body reads the rows it needs.
+			 * Add top-level `batch` (e.g. `batch: '2s'` or `batch: '0s'`) to collapse write bursts across statements into one queued run per automation.
+			 * The run takes no input. A write held for approval emits when the approving decision commits it, with each held
+			 * record's net verb; a rejected or withdrawn one emits nothing. Every write a run makes, identity ones included,
+			 * chains one deeper; a write that would queue a run past depth 8 (`LIMITS.writeDepth`) is refused.
+			 * A model's own reaction to its writes stays its `effect`.
+			 * @example on: [{ model: 'sys_user', verbs: ['create', 'update'] }]
+			 */
+			on?: readonly Trigger[];
+			/**
+			 * Fixed batch window for `{ model, verbs }` write triggers (e.g. `'2s'`, or `'0s'` for immediate queue deduplication).
+			 * The first write opens the window (`due_at = now + batch`); subsequent writes before it fires merge into that same
+			 * queued run without pushing `due_at` later (never starves). Deduped ids accumulate up to `LIMITS.triggerRecords`;
+			 * cross-model/verb bursts or overflow set `ctx.trigger.overflow = true` with empty `records`.
+			 */
+			batch?: Duration;
+			/**
+			 * Retries of a failed run, only for a transient failure: a refusal or a bug is final. `attempts` counts every run,
+			 * the first included, so `1` never retries. `backoff` (default `10s`) doubles each attempt, up to an hour, with jitter.
+			 */
+			retry?: { attempts: Attempts; backoff?: Duration };
+			/**
+			 * At most `max` runs of this automation at once (1 to 64); absent, one. The rest wait queued. A host runs as many
+			 * runs at once as the sum of its automations' `max`.
+			 */
+			concurrency?: { max: Max };
+	  })
+	| (AutomationSpecBase & {
+			mode: 'call';
+	  });
+type AutomationFor<S, Body> = S extends { mode: 'call' }
+	? {
+			mode: 'call';
+			description: string;
+			input?: S extends { input: infer I } ? ValidAutomationInputs<I> : AutomationInputFields;
+			output?: S extends { output: infer O } ? ValidOutput<O> : OutputKind;
+			policies: NonEmpty<PolicyName>;
+			agent?: AgentUse;
+			run: Body;
+	  }
+	: {
+			mode?: 'job';
+			description: string;
+			input?: S extends { input: infer I } ? ValidAutomationInputs<I> : AutomationInputFields;
+			output?: S extends { output: infer O } ? ValidOutput<O> : OutputKind;
+			on?: S extends { on: infer O extends readonly Trigger[] }
+				? { [I in keyof O]: ValidTrigger<O[I]> }
+				: never;
+			batch?: Duration;
+			policies: NonEmpty<PolicyName>;
+			retry?: { attempts: Attempts; backoff?: Duration };
+			concurrency?: { max: Max };
+			agent?: AgentUse;
+			run: Body;
+	  };
 
 // ── the run's input and ctx ──
 /** What `run` receives: the declared input (a cron run without one receives `{}`). */
@@ -143,6 +172,9 @@ export type RunInput<S> = Simplify<S extends { input: infer I } ? AutomationInpu
 /** What `run` returns: the declared output. */
 export type RunOutput<S> = S extends { output: infer O } ? ValueOf<O> : void;
 
+type WakeInputOf<S> = S extends { input: infer I extends AutomationInputFields }
+	? AutomationInputOf<I, false>
+	: { readonly [key: string]: never };
 /**
  * `run`'s ctx: reads (`ctx.query`), writes and schedules as its `policies`; the only place for I/O. A failed
  * `yield*` ends the body: `try`/`catch` never sees it (`fuselage check` refuses one), so recover with `Effect.catch` or
@@ -153,7 +185,7 @@ export type RunOutput<S> = S extends { output: infer O } ? ValueOf<O> : void;
  */
 export type AutomationCtx<S = AutomationSpec> = RunCtx<Extract<Actor, { kind: 'system' }>, true, Recipient> & {
 	readonly trigger: TriggerOf<S> & (S extends { mode: 'call' } ? {} : { readonly id: Id<'sys_run'> });
-} & (S extends { mode: 'call' } ? {} : { wait: Wait });
+} & (S extends { mode: 'call' } ? {} : { wait: Wait; wake: Wake<WakeInputOf<S>> });
 /** What woke a wait: its deadline `until` (`at`), a write on the waited model (`records`), or the approval's decision. */
 export type Woke<M extends string = never> =
 	| { readonly kind: 'time'; readonly at: Instant }
@@ -206,6 +238,7 @@ type RunCtx<A, Tools extends boolean, To> = Omit<Clock, 'actor'> &
 		/** Stops the current body with an authored refusal; `row` and `field` name the input list row and field. */
 		refuse: Refuse<{ field?: string; row?: number }>;
 		schedule: Schedule;
+		unschedule: Unschedule;
 		notify: Notify<To>;
 		send: Send;
 		request: Request;
@@ -246,21 +279,37 @@ export type EffectCtx<M = ModelName> = RunCtx<Actor, false, Recipient | Approval
 	/** Approval moves have no committed change list; their frozen data is carried here. */
 	readonly event: EffectEvent<M>;
 };
-type AutomationLiteral<
+type JobLiteral<
 	I extends AutomationInputFields,
 	O extends OutputKind | undefined,
-	M extends 'job' | 'call',
 	T extends readonly Trigger[] = readonly Trigger[]
-> = Omit<AutomationSpec, 'input' | 'output' | 'mode' | 'on'> & {
+> = Omit<Extract<AutomationSpec, { mode?: 'job' }>, 'input' | 'output' | 'on'> & {
 	input?: I;
 	output?: O;
-	mode?: M;
 	on?: T;
 	run: (
 		input: RunInput<{ input: I }>,
-		ctx: AutomationCtx<{ mode: M; on: T }>
+		ctx: AutomationCtx<{ mode: 'job'; on: T; input: I }>
 	) => BodyReturn<O extends OutputKind ? ValueOf<O> : void>;
 };
+type CallLiteral<
+	I extends AutomationInputFields,
+	O extends OutputKind | undefined
+> = Omit<Extract<AutomationSpec, { mode: 'call' }>, 'input' | 'output'> & {
+	input?: I;
+	output?: O;
+	run: (
+		input: RunInput<{ input: I }>,
+		ctx: AutomationCtx<{ mode: 'call'; input: I }>
+	) => BodyReturn<O extends OutputKind ? ValueOf<O> : void>;
+};
+type AutomationLiteral<
+	I extends AutomationInputFields,
+	O extends OutputKind | undefined,
+	T extends readonly Trigger[] = readonly Trigger[]
+> = JobLiteral<I, O, T> | CallLiteral<I, O>;
+type LiteralFor<S, I extends AutomationInputFields, O extends OutputKind | undefined, T extends readonly Trigger[]> =
+	S extends { mode: 'call' } ? CallLiteral<I, O> : JobLiteral<I, O, T>;
 /** The literal and the body the guest calls. The file supplies its name. */
 export type Automation<S> = {
 	readonly spec: S;
@@ -269,7 +318,7 @@ export type Automation<S> = {
 
 /**
  * `src/automation/+<a>.automation.ts`: a job on a trigger, or a call (a page's request/response), executed by
- * the reserved system identity with the declared `policies` (`ctx.trigger` records who started it), with typed `input` and `output`, retries and concurrency. `run` is a generator in the literal; `ctx` carries reads (`ctx.query`), `act`, files, AI and the other facilities.
+ * the reserved system identity with the declared `policies` (`ctx.trigger` records who started it), with typed `input` and `output`, retries and concurrency. `run` is a generator in the literal; `ctx` carries reads (`ctx.query`), `act`, `schedule`, `unschedule`, `wake` (exact self-wakeups on jobs, committed atomically on settle), `wait`, files, AI and the other facilities.
  * A person's permission to start a job does not grant the job that person's authority. Check `ctx.trigger`
  * explicitly when business rules depend on the starter. A retried run's `act` answers from its earlier commit;
  * `ctx.send` and external requests can repeat.
@@ -280,28 +329,31 @@ export type Automation<S> = {
  * @returns Declaration metadata with an attached run body; declaring it does not start a job.
  * @example
  * export default automation({
- * 	description: 'Daily sweep of lapsed quotes.',
- * 	on: [{ cron: '0 6 * * *' }],
+ * 	description: 'Recompute and fire exact quote-expiry notices with zero polling.',
+ * 	on: [{ model: 'quotes', verbs: ['create', 'update', 'delete'] }],
+ * 	batch: '2s',
  * 	policies: ['quote_watch'],
  * 	run: function* (_, ctx) {
- * 		const { quotes: lapsed } = yield* ctx.query({ quotes: { where: { valid_until: { lt: ctx.today } }, limit: 50 } });
- * 		yield* ctx.progress({ text: `${lapsed.rows.length} lapsed` });
+ * 		const { quotes: due } = yield* ctx.query({ quotes: { where: { valid_until: { lte: ctx.now } }, limit: 50 } });
+ * 		// ...notify due quotes...
+ * 		const { quotes: next } = yield* ctx.query({ quotes: { where: { valid_until: { gt: ctx.now } }, order_by: { valid_until: 'asc' }, limit: 1 } });
+ * 		yield* ctx.wake(next.rows[0]?.valid_until ?? null);
  * 	}
  * });
  */
 export function automation<
 	const I extends AutomationInputFields = {},
 	const O extends OutputKind | undefined = undefined,
-	const M extends 'job' | 'call' = 'job',
 	const T extends readonly Trigger[] = readonly [],
-	const S extends AutomationLiteral<I, O, M, T> = AutomationLiteral<I, O, M, T>
+	const S extends AutomationLiteral<I, O, T> = AutomationLiteral<I, O, T>
 >(
-	spec: { input?: I; output?: O; mode?: M; on?: T } & S &
+	spec: ({ mode?: 'job'; input?: I; output?: O; on?: T } | { mode: 'call'; input?: I; output?: O }) &
+		S &
 		NoInfer<
 			Checked<
-				AutomationLiteral<I, O, M, T>,
+				LiteralFor<S, I, O, T>,
 				S,
-				Exact<S, AutomationFor<S, AutomationLiteral<I, O, M, T>['run']>>
+				Exact<S, AutomationFor<S, LiteralFor<S, I, O, T>['run']>>
 			>
 		>
 ): Automation<S> {

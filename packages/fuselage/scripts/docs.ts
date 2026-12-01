@@ -44,7 +44,24 @@ const CONTRACT: { readonly [role: string]: { readonly [namespace: string]: reado
 	},
 	access: { fuselage: ['policy', 'StoredTree', 'ApprovalFlow', 'Verdict'] },
 	automation: {
-		fuselage: ['automation', 'AutomationCtx', 'EffectCtx', 'Notice', 'Notify', 'Recipient', 'ApprovalRecipient'],
+		fuselage: [
+			'automation',
+			'AutomationCtx',
+			'EffectCtx',
+			'EventTrigger',
+			'WakeTrigger',
+			'Wake',
+			'WakeAt',
+			'WakeCancelOptions',
+			'WakeOptions',
+			'Schedule',
+			'ScheduleOptions',
+			'Unschedule',
+			'Notice',
+			'Notify',
+			'Recipient',
+			'ApprovalRecipient'
+		],
 		'fuselage/errors': ['Refusal']
 	},
 	sync: { fuselage: ['sync', 'SyncCtx', 'SyncRow', 'Finding'] },
@@ -209,7 +226,30 @@ const CONTRACT: { readonly [role: string]: { readonly [namespace: string]: reado
 			'check_pattern',
 			'check_direction',
 			'virtual_list',
-			'virtual_grid'
+			'virtual_grid',
+			'is_composing',
+			'is_rtl',
+			'supports_top_layer',
+			'to_locale',
+			'user_locale',
+			'page_locale',
+			'clamp',
+			'decimals_of',
+			'round_to',
+			'wrap',
+			'max_on_grid',
+			'step_value',
+			'step_by',
+			'scrub_to',
+			'fraction_of',
+			'value_at',
+			'step_from_key',
+			'is_partial_number',
+			'parse_number',
+			'format_number',
+			'format_number_range',
+			'create_popup',
+			'create_table_columns'
 		]
 	},
 	representation: {
@@ -250,7 +290,26 @@ export default automation({
 });
 \`\`\`
 
-The default mode is a durable job. \`mode: 'call'\` returns its typed \`output\` in the request; a positive \`cache\` duration shares read-only answers. The agent starts it only after the person confirms each start; \`agent: 'never'\` keeps it from the agent. Jobs alone accept cron triggers and retries.
+The default mode is a durable job (\`mode?: 'job'\`). \`mode: 'call'\` is a synchronous page RPC returning its typed \`output\` in the request. The agent starts an automation only after the person confirms each start; \`agent: 'never'\` keeps it from the agent. Jobs alone accept \`on\`, \`batch\`, \`retry\`, \`concurrency\`, \`ctx.wait\`, and \`ctx.wake\`.
+
+For data-derived deadlines (SLA breaches, late attendance, overdue invoices, effective-date boundaries), never write a polling cron (\`*/5 * * * *\`). Combine write listeners, top-level \`batch\` (fixed tumbling window — never starves; \`'0s'\` for immediate queue deduplication), and \`ctx.wake(nextAt | null)\` (exact 1s precision, committed atomically on settle, zero runs when idle):
+
+\`\`\`ts
+export default automation({
+	description: 'Watch open deadlines with zero polling.',
+	on: [{ model: 'tickets', verbs: ['create', 'update', 'delete'] }],
+	batch: '2s',
+	policies: ['ops'],
+	run: function* (_, ctx) {
+		const { tickets: due } = yield* ctx.query({ tickets: { where: { due_at: { lte: ctx.now } }, limit: 200 } });
+		// ...act or notify on due rows...
+		const { tickets: next } = yield* ctx.query({
+			tickets: { where: { due_at: { gt: ctx.now } }, fields: ['due_at'], order_by: { due_at: 'asc' }, limit: 1 }
+		});
+		yield* ctx.wake(next.rows[0]?.due_at ?? null);
+	}
+});
+\`\`\`
 
 A model answers \`yield* ctx.ai.sys_2.infer({ system: '<role>', prompt: '<task>', output: { kind: 'object', fields: { <field>: { kind: 'text' } } } })\` with the \`output\`'s value (text when absent).
 
@@ -594,9 +653,30 @@ export const generateDocs = Effect.try({
 			);
 		}
 
-		const isObjectLike = (t: ts.Type) =>
+		const isObjectLike = (t: ts.Type): boolean =>
 			!!(t.flags & ts.TypeFlags.Object) ||
-			(t.isIntersection() && t.types.every((x) => !!(x.flags & ts.TypeFlags.Object)));
+			(t.isIntersection() && t.types.every(isObjectLike));
+		/** Merge first-party fields across object-like union branches (e.g. discriminated spec literals). */
+		function unionMembersOf(types: readonly ts.Type[], at: ts.Node): DocParam[] {
+			const merged = new Map<string, { param: DocParam; count: number; types: string[] }>();
+			for (const branch of types) {
+				for (const member of membersOf(branch, at)) {
+					const existing = merged.get(member.name);
+					if (existing === undefined) {
+						merged.set(member.name, { param: member, count: 1, types: [member.type] });
+					} else {
+						existing.count += 1;
+						if (!existing.types.includes(member.type)) existing.types.push(member.type);
+						if (member.optional) existing.param = { ...existing.param, optional: true };
+					}
+				}
+			}
+			return [...merged.values()].map(({ param, count, types: tsList }) => ({
+				...param,
+				type: clip(tsList.join(' | '), 400),
+				...(count < types.length ? { optional: true as const } : {})
+			}));
+		}
 		/** The first-party properties of a type, with their docs; at most 80. `expand`: an object-typed one lists its fields. */
 		function membersOf(type: ts.Type, at: ts.Node, expand = false): DocParam[] {
 			return checker
@@ -645,17 +725,22 @@ export const generateDocs = Effect.try({
 				const declaration = p.valueDeclaration;
 				const d =
 					declaration !== undefined && ts.isParameter(declaration) ? declaration : undefined;
-				// a declaration function's `spec: S & Checked<Base, S, …>` lists its constraint's fields: `Base` is the option shape
+				// a declaration function's `spec: S & Checked<Base, S, …>` (even distributed over a union) lists its constraint's fields: `Base` is the option shape
 				const declared = checker.getTypeOfSymbolAtLocation(p, at);
-				const tp = (declared.isIntersection() ? declared.types : [declared]).find(
-					(x) => !!(x.flags & ts.TypeFlags.TypeParameter)
-				);
+				const parts = declared.isUnion()
+					? declared.types.flatMap((t) => (t.isIntersection() ? t.types : [t]))
+					: declared.isIntersection()
+						? declared.types
+						: [declared];
+				const tp = parts.find((x) => !!(x.flags & ts.TypeFlags.TypeParameter));
 				const type =
 					tp === undefined ? declared : (checker.getBaseConstraintOfType(tp) ?? declared);
-				const fields =
-					isObjectLike(type) &&
-					checker.getSignaturesOfType(type, ts.SignatureKind.Call).length === 0
-						? membersOf(type, at)
+				const isPlainObject = (t: ts.Type) =>
+					isObjectLike(t) && checker.getSignaturesOfType(t, ts.SignatureKind.Call).length === 0;
+				const fields = isPlainObject(type)
+					? membersOf(type, at)
+					: type.isUnion() && type.types.length > 0 && type.types.every(isPlainObject)
+						? unionMembersOf(type.types, at)
 						: [];
 				const summary = tags.get(p.name) ?? '';
 				return {

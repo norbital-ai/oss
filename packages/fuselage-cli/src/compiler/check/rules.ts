@@ -19,7 +19,7 @@ import {
 	SYSTEM
 } from '@norbital-ai/fuselage/tooling';
 import { canonical } from '@norbital-ai/store';
-import { clock_default } from '@norbital-ai/store/vars';
+import { clock_default, duration_seconds } from '@norbital-ai/store/vars';
 import { label_expression, label_paths } from '@norbital-ai/store/label';
 
 export type Finding = { code: string; path: string; message: string; line?: number };
@@ -665,8 +665,10 @@ function automationRules({ m, bodies, at }: RuleContext): void {
 				name,
 				'declare its run body inline: automation({ …, run: function* (input, ctx) { … } })'
 			);
+		let hasWriteTrigger = false;
 		for (const on of a.on ?? []) {
 			if ('model' in on) {
+				hasWriteTrigger = true;
 				if ((m.models[on.model] ?? SYSTEM.models[on.model]) === undefined)
 					at('automation/write', 'automation', name, `on: there is no model '${on.model}'`);
 				continue;
@@ -674,6 +676,13 @@ function automationRules({ m, bodies, at }: RuleContext): void {
 			const parsed = parse_cron(on.cron, on.tz ?? m.workspace.tz);
 			if (Result.isFailure(parsed))
 				at('automation/cron', 'automation', name, `'${on.cron}': ${parsed.failure.message}`);
+		}
+		if (a.mode !== 'call' && a.batch !== undefined) {
+			const seconds = duration_seconds(a.batch, true);
+			if (seconds === undefined || seconds < 0)
+				at('automation/write', 'automation', name, `batch: '${a.batch}' must be a non-negative duration`);
+			if (!hasWriteTrigger)
+				at('automation/write', 'automation', name, `batch: requires at least one { model, verbs } write trigger in on`);
 		}
 	}
 }

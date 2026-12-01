@@ -1,6 +1,7 @@
 // Declarative keyboard shortcut bindings (`mod+k`, `shift+escape`, `g i` chord sequences, etc.).
 // Automatically skips editable inputs unless `allow_in_input: true`, plus `aria_keyshortcuts`
 // and OS-aware `format_shortcut` display helpers.
+import { is_composing } from './platform.svelte.js';
 
 /** One declarative keyboard shortcut binding for `create_shortcuts`. */
 export type ShortcutBinding = {
@@ -173,8 +174,13 @@ export function create_shortcuts(
 			}
 		};
 
+		const compiled = list.map((binding) => ({
+			binding,
+			steps: parseSequence(binding.keys)
+		}));
+
 		const listener = (raw: Event) => {
-			if (!(raw instanceof KeyboardEvent) || raw.defaultPrevented || raw.isComposing) return;
+			if (!(raw instanceof KeyboardEvent) || raw.defaultPrevented || is_composing(raw)) return;
 			const editable = isEditableTarget(raw.target);
 
 			// Continue active chord sequence if any.
@@ -201,12 +207,12 @@ export function create_shortcuts(
 			}
 
 			const chordStarts: { readonly binding: ShortcutBinding; readonly steps: readonly ParsedShortcut[] }[] = [];
-			for (const binding of list) {
+			for (const entry of compiled) {
+				const { binding, steps } = entry;
 				const on =
 					typeof binding.enabled === 'function' ? binding.enabled() : (binding.enabled ?? true);
 				if (!on) continue;
 				if (!binding.allow_in_input && editable) continue;
-				const steps = parseSequence(binding.keys);
 				const first = steps[0];
 				if (first === undefined || !matchesStep(raw, first)) continue;
 				if (steps.length === 1) {
@@ -214,7 +220,7 @@ export function create_shortcuts(
 					binding.handler(raw);
 					return;
 				}
-				chordStarts.push({ binding, steps });
+				chordStarts.push(entry);
 			}
 
 			if (chordStarts.length > 0) {

@@ -21,16 +21,17 @@ import type { EngineManifest } from '../manifest.ts';
 import type { makeParking } from '../parking.ts';
 import { Logs, RunUnits } from '../ports.ts';
 import { WorkspaceAlertsService } from '../alerts.ts';
-import { Automations, Identity, Live, Manifest, RunEnds, RunHandlers, type AutomationJob, type RunHandler } from '../services.ts';
+import { Automations, Deadlines, Identity, Live, Manifest, RunEnds, RunHandlers, type AutomationJob, type RunHandler } from '../services.ts';
 import { retryDelay } from '../queue.ts';
 import { Chain } from '../write/sql.ts';
 import type { RunAttempt } from './attempt.ts';
 import { effectImages, EffectInput } from './input.ts';
 import { QUEUED, type Ledger } from './ledger.ts';
 import { PRUNE, type makePruner } from './prune.ts';
-import { effectOf } from './queue.ts';
+import { effectOf, enqueue, wakeKey } from './queue.ts';
 import { runPiece, type Row } from './rows.ts';
-import { duration, due_at, iso } from './time.ts';
+import { duration, due_at, exact_due_at, iso } from './time.ts';
+import { LIMITS } from '../contracts.ts';
 import { waitJson } from './wait.ts';
 
 /**
@@ -43,7 +44,7 @@ export const retriable = (outcome: GuestOutcome): boolean =>
 		: outcome.kind === 'refused' && outcome.code === 'conflict';
 
 /** A model effect's run: the writer's authority (`sys_run.starter`), retried 3 times; it holds no policy of its own. */
-const EFFECT: Pick<AutomationSpec, 'description' | 'retry' | 'input' | 'output'> = {
+const EFFECT: Pick<Extract<AutomationSpec, { mode?: 'job' }>, 'description' | 'retry' | 'input' | 'output'> = {
 	description: 'A model effect.',
 	retry: { attempts: 3 }
 };
@@ -106,9 +107,11 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 	stopping: Set<string>,
 	prune: Effect.Success<ReturnType<typeof makePruner>>['prune']
 ) {
-	const m = yield* Manifest, db = yield* TenantDb, audit = yield* Audit, live = yield* Live;
+	const m = yield* Manifest, db = yield* TenantDb, audit = yield* Audit, live = yield* Live, deadlines = yield* Deadlines;
 	const identity = yield* Identity, automations = yield* Automations, registry = yield* RunHandlers, ends = yield* RunEnds, logs = yield* Logs;
 	const alerts = yield* Effect.serviceOption(WorkspaceAlertsService);
+	/** Per-key rapid-wake timestamps for the spin-loop breaker (`LIMITS.wakeSpin`). */
+	const wakeSpins = new Map<string, number[]>();
 	const interrupted = Effect.fn('Runs.interrupted')(function* (rows: readonly Row[], message: string) {
 			const c = new Chain();
 			runPiece(c, 'interrupted', `UPDATE sys_run s SET error = ${c.p({ code: 'interrupted', message })}::jsonb
@@ -131,7 +134,7 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 	})), work));
 	const settle = Effect.fn('Runs.settle')(function* (
 		rows: readonly Row[], head: Row, spec: ExecutionSpec | undefined,
-		outcome: GuestOutcome, now: number, warnings: readonly string[]
+		outcome: GuestOutcome, now: number, warnings: readonly string[], job?: AutomationJob
 	) {
 		const platformRetry = yield* registry.retry(head.automation),
 			policy = spec?.retry ?? Option.getOrUndefined(platformRetry);
@@ -178,9 +181,79 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 		// only this attempt settles its row: a stopped run, or one its lease handed to a later attempt, stays as it is
 		runPiece(c,
 			'done',
-			`UPDATE sys_run s SET state = ${c.p(state)}, output = ${c.p(outcome.kind === 'ok' ? JSON.stringify(outcome.output) : null)}::jsonb, error = ${c.p(error)}::jsonb, finished_at = ${state === 'queued' ? 'NULL' : `${c.p(iso(at))}::timestamptz`}, due_at = coalesce(${c.p(due === null ? null : iso(due))}::timestamptz, s.due_at), results = s.results || jsonb_build_array(${c.p(result)}::jsonb) WHERE s.state = 'running' AND ${attemptOf(c, rows)}`
+			`UPDATE sys_run s SET state = ${c.p(state)}, output = ${c.p(outcome.kind === 'ok' ? JSON.stringify(outcome.output) : null)}::jsonb, error = ${c.p(error)}::jsonb, finished_at = ${state === 'queued' ? 'NULL' : `${c.p(iso(at))}::timestamptz`}, due_at = coalesce(${c.p(due === null ? null : iso(due))}::timestamptz, s.due_at), results = s.results || jsonb_build_array(${c.p(result)}::jsonb) WHERE s.state = 'running' AND ${attemptOf(c, rows)}`,
+			{ returning: 's.id' }
 		);
-		const committed = yield* audited(
+		let wakeMinDue: number | null = null;
+		let needsSettle = job?.cancelled === true;
+		let spinClamped = false;
+		if (state === 'succeeded' && job !== undefined && job.wakes.size > 0) {
+			let idx = 0;
+			for (const w of job.wakes.values()) {
+				const fullKey = wakeKey(head.automation, w.key);
+				if (w.at === null) {
+					needsSettle = true;
+					runPiece(
+						c,
+						`wake_cancel_${idx++}`,
+						`DELETE FROM sys_run WHERE automation = ${c.p(head.automation)} AND key = ${c.p(fullKey)} AND state = 'queued' AND attempts = 0 AND EXISTS (SELECT 1 FROM done)`,
+						{ returning: 'id' }
+					);
+				} else {
+					let wakeDue = exact_due_at(at, w.at);
+					if (head.cause === 'wake' && wakeDue - at < LIMITS.wakeSpin.gapMs) {
+						const recent = (wakeSpins.get(fullKey) ?? []).filter(
+							(ts) => ts >= at - LIMITS.wakeSpin.windowMs
+						);
+						recent.push(at);
+						wakeSpins.set(fullKey, recent);
+						if (recent.length >= LIMITS.wakeSpin.limit) {
+							wakeDue = at + LIMITS.wakeSpin.backoffMs;
+							spinClamped = true;
+						}
+					} else {
+						wakeSpins.delete(fullKey);
+					}
+					enqueue(
+						c,
+						[
+							{
+								automation: head.automation,
+								input: w.input,
+								due_at: iso(wakeDue),
+								key: fullKey,
+								cause: 'wake',
+								depth: 0,
+								trigger: {
+									kind: 'system',
+									cause: 'wake',
+									key: w.key,
+									scheduled_at: iso(w.at)
+								}
+							}
+						],
+						{ when: 'EXISTS (SELECT 1 FROM done)', conflict: w.conflict }
+					);
+					wakeMinDue = wakeMinDue === null ? wakeDue : Math.min(wakeMinDue, wakeDue);
+				}
+			}
+		}
+		if (spinClamped) {
+			logs.write({
+				at: iso(at),
+				severity: 'warn',
+				event: 'wake.spin',
+				invocation: head.id,
+				run: head.id,
+				conversation: null,
+				turn: null,
+				attributes: {
+					automation: head.automation,
+					message: `Wake spin detected; backed off to ${LIMITS.wakeSpin.backoffMs / 1000}s.`
+				}
+			});
+		}
+		const settled = yield* audited(
 			db,
 			{
 				category: 'automation',
@@ -194,18 +267,31 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 				}
 			},
 			nativeCommit(db.write, live.publish, c, CapturedResult).pipe(
-				Effect.retry({ schedule: Schedule.exponential('1 second'), times: 4, while: is_transient }),
-				Effect.map((answer) => answer.captured.map((row) => row.id))
+				Effect.retry({ schedule: Schedule.exponential('1 second'), times: 4, while: is_transient })
 			)
 		).pipe(
 			Effect.provideService(Audit, audit),
 			// the row stays running: its lease hands it to a later attempt
 			Effect.catch((cause) => Effect.logError('A run did not settle; its lease will reclaim it.', { run: head.id, cause }).pipe(Effect.as(undefined)))
 		);
-		if (committed === undefined) return null;
+		if (settled === undefined) return null;
+		const committed = settled.captured.map((row) => row.id);
+		if (needsSettle) {
+			const nextQueued = yield* db
+				.value(Schema.NullOr(Schema.String), {
+					text: `SELECT min(due_at)::text FROM sys_run WHERE state = 'queued'`,
+					params: []
+				})
+				.pipe(Effect.catch(() => Effect.succeed(null)));
+			yield* deadlines.settle(nextQueued);
+		}
 		// a failed automation is a workspace log line: the host's own reactions (and an administrator) read it there
 		if (state === 'failed' && head.automation in m.automations) {
-			const message = (error?.message ?? '').slice(0, 500);
+			const baseMessage = (error?.message ?? '').slice(0, 500);
+			const message =
+				head.cause === 'wake'
+					? `[wake horizon stopped] ${baseMessage}`.slice(0, 500)
+					: baseMessage;
 			logs.write({
 				at: new Date(yield* Clock.currentTimeMillis).toISOString(),
 				severity: 'error',
@@ -231,7 +317,9 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 				ends,
 				committed
 			);
-		return due;
+		return due !== null && wakeMinDue !== null
+			? Math.min(due, wakeMinDue)
+			: (due ?? wakeMinDue);
 	});
 	/**
 	 * The attempt ended at `ctx.wait`: the run waits, holding no lane, until its deadline or a wake; one that was woken
@@ -268,6 +356,7 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 				spec = m.automations[head.automation] ?? (effect === undefined ? undefined : EFFECT),
 				dues: number[] = [],
 				warnings: string[] = [];
+			let activeJob: AutomationJob | undefined;
 			if (spec !== undefined) parking.enter(head.id);
 			let input: Json = head.input;
 			const decoded = spec?.input === undefined ? undefined : decodeAutomationInput(spec.input, input);
@@ -352,8 +441,10 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 					const job: AutomationJob = {
 						...(event === undefined ? {} : { event }),
 						ids: rows.map((row) => row.id), record: ledger.record, halt,
-						stopped: () => stopping.has(head.id), stop: () => stopping.add(head.id), dues, warnings
+						stopped: () => stopping.has(head.id), stop: () => stopping.add(head.id), dues, warnings,
+						wakes: new Map()
 					};
+					activeJob = job;
 					outcome = yield* automations.invoke(head, holder, input, job).pipe(Effect.ensuring(Effect.sync(() => halts.delete(head.id))));
 					if (job.waiting !== undefined) {
 						const due = yield* suspend(rows, job.waiting);
@@ -374,14 +465,16 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 				return dues;
 			}
 			if (!ledger.written()) {
-				// An authored cron that only read writes nothing, nor an idempotent handler's slot that wrote nothing.
+				// An authored cron that only read (and staged no wakeups) writes nothing, nor an idempotent handler's slot that wrote nothing.
+				const hasWakeWork = activeJob !== undefined && (activeJob.wakes.size > 0 || activeJob.cancelled === true);
 				const idle =
 					outcome.kind === 'ok' &&
+					!hasWakeWork &&
 					(spec !== undefined ||
 						(Predicate.isObject(outcome.output) && outcome.output['pages'] === 0));
 				if (idle || !(yield* ledger.record)) return dues;
 			}
-			const due = yield* settle(rows, head, spec, outcome, now, warnings);
+			const due = yield* settle(rows, head, spec, outcome, now, warnings, activeJob);
 			if (due !== null) dues.push(due);
 			return dues;
 		}, (effect, rows, _ledger?: Ledger) => effect.pipe(

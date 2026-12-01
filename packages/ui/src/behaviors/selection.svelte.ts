@@ -56,13 +56,24 @@ function rangeBetween(
  * click / Shift+click / Cmd+click handling automatically.
  */
 export function create_selection(options: SelectionOptions) {
-	let internal = $state<readonly string[]>(options.default_selected ?? []);
+	let internal = $state.raw<readonly string[]>(options.default_selected ?? []);
 	let anchor: Anchor | null = null;
 
 	const mode = $derived(typeof options.mode === 'function' ? options.mode() : (options.mode ?? 'single'));
 	const selected = $derived(options.selected ? options.selected() : internal);
 	const selectedSet = $derived(new Set(selected));
 	const selectable = (key: string) => options.selectable?.(key) ?? true;
+	const summary = $derived.by(() => {
+		const eligible = options.order().filter(selectable);
+		let selectedCount = 0;
+		for (const key of eligible) {
+			if (selectedSet.has(key)) selectedCount++;
+		}
+		return {
+			all: eligible.length > 0 && selectedCount === eligible.length,
+			some: selectedCount > 0 && selectedCount < eligible.length
+		};
+	});
 
 	function commit(next: readonly string[]): boolean {
 		if (sameKeys(selected, next)) return false;
@@ -140,13 +151,10 @@ export function create_selection(options: SelectionOptions) {
 			return selected.length;
 		},
 		get all_selected() {
-			const eligible = options.order().filter(selectable);
-			return eligible.length > 0 && eligible.every((k) => selectedSet.has(k));
+			return summary.all;
 		},
 		get some_selected() {
-			const eligible = options.order().filter(selectable);
-			const n = eligible.filter((k) => selectedSet.has(k)).length;
-			return n > 0 && n < eligible.length;
+			return summary.some;
 		},
 		is_selected(key: string): boolean {
 			return selectedSet.has(key);

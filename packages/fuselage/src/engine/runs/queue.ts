@@ -25,7 +25,7 @@ export function enqueue(
 	rows: readonly QueuedRun[] | { readonly select: string },
 	options: {
 		readonly when?: string | undefined;
-		readonly conflict?: 'replace' | 'keep' | 'earliest' | undefined;
+		readonly conflict?: 'replace' | 'keep' | 'earliest' | 'batch_event' | undefined;
 	} = {}
 ): string {
 	const names = pieces.get(c) ?? [];
@@ -39,11 +39,50 @@ export function enqueue(
 	const json = 'select' in rows ? 'to_jsonb(v)' : 'v.j';
 	const conflict =
 		options.conflict === 'replace' || options.conflict === 'earliest'
-			? `ON CONFLICT (key) DO UPDATE SET input = excluded.input, due_at = ${options.conflict === 'earliest' ? 'least(sys_run.due_at, excluded.due_at)' : 'excluded.due_at'}
+			? `ON CONFLICT (key) DO UPDATE SET input = excluded.input, due_at = ${options.conflict === 'earliest' ? 'least(sys_run.due_at, excluded.due_at)' : 'excluded.due_at'}, trigger = coalesce(excluded.trigger, sys_run.trigger)
 		WHERE sys_run.automation = excluded.automation AND sys_run.state = 'queued' AND sys_run.attempts = 0`
-			: options.conflict === 'keep'
-				? 'ON CONFLICT DO NOTHING'
-				: '';
+			: options.conflict === 'batch_event'
+				? `ON CONFLICT (key) DO UPDATE SET due_at = least(sys_run.due_at, excluded.due_at),
+		trigger = CASE
+			WHEN sys_run.trigger->>'model' = excluded.trigger->>'model'
+			 AND sys_run.trigger->>'verb' = excluded.trigger->>'verb'
+			 AND coalesce((sys_run.trigger->>'overflow')::boolean, false) IS NOT TRUE
+			 AND coalesce((excluded.trigger->>'overflow')::boolean, false) IS NOT TRUE
+			THEN (
+				SELECT CASE
+					WHEN count(*) > ${LIMITS.triggerRecords} THEN jsonb_build_object(
+						'kind', 'system', 'cause', 'event',
+						'model', excluded.trigger->>'model',
+						'verb', excluded.trigger->>'verb',
+						'records', '[]'::jsonb,
+						'overflow', true
+					)
+					ELSE jsonb_build_object(
+						'kind', 'system', 'cause', 'event',
+						'model', excluded.trigger->>'model',
+						'verb', excluded.trigger->>'verb',
+						'records', coalesce(jsonb_agg(r ORDER BY r), '[]'::jsonb)
+					)
+				END
+				FROM (
+					SELECT DISTINCT v AS r
+					FROM jsonb_array_elements_text(
+						coalesce(sys_run.trigger->'records', '[]'::jsonb) || coalesce(excluded.trigger->'records', '[]'::jsonb)
+					) AS v
+				) merged
+			)
+			ELSE jsonb_build_object(
+				'kind', 'system', 'cause', 'event',
+				'model', excluded.trigger->>'model',
+				'verb', excluded.trigger->>'verb',
+				'records', '[]'::jsonb,
+				'overflow', true
+			)
+		END
+		WHERE sys_run.automation = excluded.automation AND sys_run.state = 'queued' AND sys_run.attempts = 0`
+				: options.conflict === 'keep'
+					? 'ON CONFLICT DO NOTHING'
+					: '';
 	return runPiece(c,
 		name,
 		`INSERT INTO sys_run (id, automation, input, due_at, key, cause, depth, actor, starter, trigger, state, attempts, started_at, error, finished_at)
@@ -90,6 +129,23 @@ export const wakeApproval = (c: Chain, request: string, now: string): void =>
 		'up u', `r.wait->'on'->>'approval' = ${c.p(request)}`);
 /** Drain keys belong only to waiting work: claiming the run releases its key for the next pass. */
 export const DRAIN_KEY_PREFIX = 'fuselage.drain:';
+/** Wake timer keys belong to an automation's own `ctx.wake` timers (separate from event coalescing keys). */
+export const WAKE_KEY_PREFIX = 'fuselage.wake:';
+/** Batched write-event keys collapse burst writes for one automation into a single queued run. */
+export const EVENT_KEY_PREFIX = 'fuselage.event:';
+export const wakeKey = (automation: string, key: string | null): string =>
+	key === null ? `${WAKE_KEY_PREFIX}${automation}` : `${WAKE_KEY_PREFIX}${automation}:${key}`;
+export const eventKey = (automation: string): string => `${EVENT_KEY_PREFIX}${automation}`;
+/** Deletes an unstarted queued run by exact key or scoped `ctx.wake` key; never aborts a running attempt. */
+export function cancelKeyed(c: Chain, automation: string, key: string, when?: string): string {
+	const name = `cancel_${c.params.length}`;
+	return runPiece(
+		c,
+		name,
+		`DELETE FROM sys_run WHERE automation = ${c.p(automation)} AND key IN (${c.p(key)}, ${c.p(wakeKey(automation, key))}) AND state = 'queued' AND attempts = 0${when === undefined ? '' : ` AND ${when}`}`,
+		{ returning: 'id' }
+	);
+}
 const drains = new WeakMap<Chain, Map<string, string[]>>();
 /** One queued drain per operation, brought forward by earlier work. `due` and `when` are SQL expressions. */
 export const enqueueDrain = (c: Chain, automation: string, due: string, when?: string): string => {
@@ -120,7 +176,12 @@ type Triggers = {
 	/** Each automation listening to a model's committed writes (`on: [{ model, verbs }]`). */
 	writes: readonly WriteTrigger[];
 };
-export type WriteTrigger = { readonly automation: string; readonly model: string; readonly verbs: readonly string[] };
+export type WriteTrigger = {
+	readonly automation: string;
+	readonly model: string;
+	readonly verbs: readonly string[];
+	readonly batch?: string | undefined;
+};
 
 const cache = new WeakMap<EngineManifest, Triggers>();
 /** Every declared trigger, compiled once per manifest; the host's clock computes the crons' slots. */
@@ -131,9 +192,15 @@ export function triggers_of(m: EngineManifest): Triggers {
 		rests = new Map<string, number>(),
 		writes: WriteTrigger[] = [];
 	for (const [automation, spec] of Object.entries(m.automations)) {
+		const batch = spec.mode === 'call' ? undefined : spec.batch;
 		for (const x of spec.on ?? []) {
 			if ('model' in x) {
-				writes.push({ automation, model: x.model, verbs: x.verbs });
+				writes.push({
+					automation,
+					model: x.model,
+					verbs: x.verbs,
+					...(batch === undefined ? {} : { batch })
+				});
 				continue;
 			}
 			crons.push({ id: automation, cron: cronFields(x.cron), zone: x.tz ?? m.workspace.tz });
@@ -290,7 +357,10 @@ export function queue_effects(
 
 /**
  * One run per listening automation and verb for the rows `source` (`c`, `id`, `op`) committed, as the system identity
- * (no actor or starter: the executor holds the automation's policies). Past the write depth the write is refused.
+ * (no actor or starter: the executor holds the automation's policies). Automations with `batch` (`Duration`) collapse
+ * write bursts into one keyed run per automation over a fixed window (`least(existing, new)` so it never starves),
+ * merging distinct record ids up to `LIMITS.triggerRecords` (or setting `overflow: true` across multi-model/verb
+ * bursts). Past the write depth the write is refused.
  */
 export function queue_events(
 	c: Chain,
@@ -301,12 +371,52 @@ export function queue_events(
 	when?: string
 ): void {
 	if (writes.length === 0) return;
-	const selects = writes.map((w) => `SELECT ${c.p(w.automation)}::text AS automation,'{}'::jsonb AS input,${now} AS due_at,
+	const plain = writes.filter((w) => w.batch === undefined);
+	const batched = writes.filter((w) => w.batch !== undefined);
+	const plainSelects = plain.map(
+		(w) => `SELECT ${c.p(w.automation)}::text AS automation,'{}'::jsonb AS input,${now} AS due_at,
 	'event'::text AS cause,${c.p(depth)}::int AS depth,
 	jsonb_build_object('kind','system','cause','event','model',x.c,'verb',x.op,'records',jsonb_agg(x.id ORDER BY x.id)) AS trigger
-	FROM ${source} x WHERE x.c = ${c.p(w.model)} AND x.op = ANY(ARRAY[${w.verbs.map((v) => c.p(v)).join(',')}]::text[]) GROUP BY x.c,x.op`);
-	if (depth > LIMITS.writeDepth) refuseDeep(c, selects.join(' UNION ALL '), when ?? 'true');
-	else enqueue(c, { select: selects.join(' UNION ALL ') }, when === undefined ? {} : { when });
+	FROM ${source} x WHERE x.c = ${c.p(w.model)} AND x.op = ANY(ARRAY[${w.verbs.map((v) => c.p(v)).join(',')}]::text[]) GROUP BY x.c,x.op`
+	);
+	const byAutomation = new Map<string, WriteTrigger[]>();
+	for (const w of batched) {
+		const list = byAutomation.get(w.automation) ?? [];
+		list.push(w);
+		byAutomation.set(w.automation, list);
+	}
+	const batchedSelects = [...byAutomation.entries()].map(([automation, rules]) => {
+		const predicates = rules
+			.map(
+				(w) =>
+					`(x.c = ${c.p(w.model)} AND x.op = ANY(ARRAY[${w.verbs.map((v) => c.p(v)).join(',')}]::text[]))`
+			)
+			.join(' OR ');
+		const windowMs = rules[0]?.batch !== undefined ? duration(rules[0].batch) : 0;
+		const dueExpr =
+			windowMs > 0 ? `(${now} + interval '${windowMs} milliseconds')` : now;
+		return `SELECT ${c.p(automation)}::text AS automation,'{}'::jsonb AS input,${dueExpr} AS due_at,
+	${c.p(eventKey(automation))}::text AS key,'event'::text AS cause,${c.p(depth)}::int AS depth,
+	CASE
+		WHEN count(DISTINCT x.c) = 1 AND count(DISTINCT x.op) = 1 AND count(DISTINCT x.id) <= ${LIMITS.triggerRecords}
+		THEN jsonb_build_object('kind','system','cause','event','model',min(x.c),'verb',min(x.op),'records',jsonb_agg(DISTINCT x.id ORDER BY x.id))
+		ELSE jsonb_build_object('kind','system','cause','event','model',min(x.c),'verb',min(x.op),'records','[]'::jsonb,'overflow',true)
+	END AS trigger
+	FROM ${source} x WHERE (${predicates}) HAVING count(*) > 0`;
+	});
+	const allSelects = [...plainSelects, ...batchedSelects];
+	if (depth > LIMITS.writeDepth) {
+		refuseDeep(c, allSelects.join(' UNION ALL '), when ?? 'true');
+		return;
+	}
+	if (plainSelects.length > 0)
+		enqueue(c, { select: plainSelects.join(' UNION ALL ') }, when === undefined ? {} : { when });
+	if (batchedSelects.length > 0)
+		enqueue(
+			c,
+			{ select: batchedSelects.join(' UNION ALL ') },
+			{ ...(when === undefined ? {} : { when }), conflict: 'batch_event' }
+		);
 }
 
 /**

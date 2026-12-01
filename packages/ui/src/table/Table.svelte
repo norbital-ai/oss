@@ -7,17 +7,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 <script lang="ts" module>
 	import type { UiContext } from '../client/contract.js';
 	import type { Snippet } from 'svelte';
-	import { Effect, Result, Schema } from 'effect';
-	const Strings = Schema.mutable(Schema.Array(Schema.String));
-	const Layout = Schema.Struct({
-		pinned: Schema.optionalKey(Strings),
-		widths: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
-		size: Schema.optionalKey(Schema.Number),
-		order: Schema.optionalKey(Strings),
-		hidden: Schema.optionalKey(Strings)
-	});
-	interface Layout extends Schema.Schema.Type<typeof Layout> {}
-	const decodeLayout = Schema.decodeUnknownResult(Schema.fromJsonString(Layout));
+	import { Effect } from 'effect';
 	import type {
 		OrderByOf,
 		Row,
@@ -148,11 +138,10 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	import { getAllContexts, onDestroy, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import {
-		create_reorder,
 		create_selection,
 		create_swipe_actions,
+		create_table_columns,
 		Debounced,
-		PersistedState,
 		register_control,
 		watch as onChange_
 	} from '../behaviors/index.js';
@@ -322,8 +311,9 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 						exposed?.semantic === true ||
 						exposed?.indexes !== undefined)))
 	);
+	const colByField = $derived(new Map(columns.map((c) => [colOf(c).field, c])));
 	const kindOf = (f: string) => {
-		const column = columns.find((c) => colOf(c).field === f);
+		const column = colByField.get(f);
 		return (
 			(column === undefined ? undefined : colOf(column).kind) ?? kinds.catalog?.[model]?.fields[f]
 		);
@@ -338,7 +328,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	});
 	/** A number column reads right-aligned in tabular figures . */
 	const numeric = (f: string) => {
-		const column = columns.find((c) => colOf(c).field === f),
+		const column = colByField.get(f),
 			fieldKind = kindOf(f);
 		return (
 			(column !== undefined && colOf(column).align === 'end') ||
@@ -398,35 +388,24 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 			(typeof tb.new === 'function' || kinds.catalog?.[model]?.create !== undefined)
 	);
 
-	// ── the viewer's columns : order, widths, hidden and pinned columns, and the page size, kept per table in
-	// this browser ; pinned columns lead and stay put ──
-	const LAYOUT = $derived(`ui.table.${urlKey}`);
-	const layoutStore = untrack(
-		() =>
-			new PersistedState<Layout>(
-				LAYOUT,
-				{},
-				{
-					serializer: {
-						serialize: (value) => JSON.stringify(value),
-						deserialize: (raw) => Result.getOrElse(decodeLayout(raw), (): Layout => ({}))
-					}
-				}
-			)
-	);
-	const initialLayout: Layout = layoutStore.current;
-	let pinned = $state<string[]>(initialLayout.pinned ?? []);
-	let widths = $state<{ [f: string]: number }>(initialLayout.widths ?? {});
-	let arranged = $state<string[]>(initialLayout.order ?? []);
-	let hidden = $state<string[]>(initialLayout.hidden ?? []);
-	// the viewer's page size (the footer's select), kept with the layout; the author's `page_size` is the default
+	// ── the viewer's columns : order, widths, hidden and pinned columns, and the page size, managed by
+	// `create_table_columns` (persisted per table in this browser, with fixed-layout width locking) ──
 	const SIZES = [10, 25, 50, 100, 200] as const;
-	let size = $state<number>(
-		untrack(() => SIZES.find((n) => n === initialLayout.size) ?? page_size)
-	);
-	const keep = () => {
-		layoutStore.current = { pinned, widths, size, order: arranged, hidden };
-	};
+	const hasActions = $derived(actions.length > 0 || (kind === 'local' && !!on_change && !!remove));
+	const cols = create_table_columns({
+		storage_key: () => `ui.table.${urlKey}`,
+		columns: () =>
+			columns.map((c) => {
+				const def = colOf(c);
+				return { field: def.field, label: colLabel(c), width: def.width };
+			}),
+		sizes: SIZES,
+		default_size: () => page_size,
+		selectable: () => selectable,
+		has_actions: () => hasActions,
+		active: () => grid && shownRows.length > 0
+	});
+	const size = $derived(cols.size);
 	// ── view state in the URL ──
 	let st = $state<TableState>(
 		untrack(() =>
@@ -654,15 +633,31 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	};
 
 	// ── the count: the page read's `total` (every row the scope and search match); an index search has none ──
-	let lastTotal: number | null = null;
-	const count = $derived.by(() => {
-		if (kind !== 'model' || probe !== null) return null;
-		if (pageState.kind !== 'ready') return pageState.kind === 'loading' ? lastTotal : null;
-		const value = pageState.value;
-		const total = 'next' in value ? value.total : undefined;
-		lastTotal = total ?? null;
-		return lastTotal;
-	});
+	let lastTotal = $state<number | null>(null);
+	onChange_(
+		() => [sourceKey, kind, probe, pageState] as const,
+		([_src, k, p, s], prev) => {
+			if (prev !== undefined && prev[0] !== _src) lastTotal = null;
+			if (k !== 'model' || p !== null) {
+				lastTotal = null;
+			} else if (s.kind === 'ready') {
+				lastTotal = 'next' in s.value ? (s.value.total ?? null) : null;
+			} else if (s.kind !== 'loading') {
+				lastTotal = null;
+			}
+		}
+	);
+	const count = $derived(
+		kind !== 'model' || probe !== null
+			? null
+			: pageState.kind === 'ready'
+				? 'next' in pageState.value
+					? (pageState.value.total ?? null)
+					: null
+				: pageState.kind === 'loading'
+					? lastTotal
+					: null
+	);
 
 	// ── selection and row actions (the toolbar runs its own) ──
 	type SelectedId = Parameters<ToolbarItem<RowIn<S>>['run']>[0][number];
@@ -826,67 +821,27 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	);
 	const pages = $derived(count === null || !paged ? null : Math.max(1, Math.ceil(count / size)));
 	const setSize = (n: number) => {
-		size = n;
-		keep();
+		cols.set_size(n);
 		restart({});
 	};
 	const filtered = $derived(st.q !== '' || probe !== null || vs.rows.length > 0);
 
-	const togglePin = (f: string) => {
-		pinned = pinned.includes(f) ? pinned.filter((x) => x !== f) : [...pinned, f];
-		keep();
-	};
-	const toggleHidden = (f: string) => {
-		hidden = hidden.includes(f) ? hidden.filter((x) => x !== f) : [...hidden, f];
-		keep();
-	};
-	// the viewer's order over the authored columns (a column the author added since keeps its place at the end)
-	const rank = (f: string) => {
-		const i = arranged.indexOf(f);
-		return i < 0 ? arranged.length + fields.indexOf(f) : i;
-	};
-	const arrangedCols = $derived(
-		[...columns].sort((a, b) => rank(colOf(a).field) - rank(colOf(b).field))
-	);
 	const ordered = $derived(
-		[
-			...arrangedCols.filter((c) => pinned.includes(colOf(c).field)),
-			...arrangedCols.filter((c) => !pinned.includes(colOf(c).field))
-		].filter((c) => !hidden.includes(colOf(c).field))
+		cols.order.flatMap((field) => {
+			const c = colByField.get(field);
+			return c === undefined ? [] : [c];
+		})
 	);
-	const hiddenCols = $derived(columns.filter((c) => hidden.includes(colOf(c).field)));
-	const pinCount = $derived(ordered.filter((c) => pinned.includes(colOf(c).field)).length);
+	const cardCols = $derived(ordered.map(colOf).filter((c) => c.hide !== 'narrow'));
+	const hiddenCols = $derived(columns.filter((c) => cols.is_hidden(colOf(c).field)));
+	const pinCount = $derived(cols.pin_count);
 	const span = $derived(
 		ordered.length +
 			(selectable ? 1 : 0) +
+			(cols.locked ? 1 : 0) +
 			(row_trailing ? 1 : 0) +
-			(actions.length > 0 || (kind === 'local' && on_change && remove) ? 1 : 0)
+			(hasActions ? 1 : 0)
 	);
-	const colOrder = create_reorder({
-		items: () => ordered.map((c) => colOf(c).field),
-		orientation: 'horizontal',
-		label: (f) => {
-			const col = ordered.find((c) => colOf(c).field === f);
-			return col === undefined ? f : colLabel(col);
-		},
-		on_reorder: (_from, _to, next) => {
-			arranged = [...next, ...hidden];
-			keep();
-		}
-	});
-	// a pinned column's left edge: the checkbox, then each pinned column before it as rendered (measured)
-	let measured = $state<{ [f: string]: number }>({});
-	const measure = (f: string) => (el: HTMLElement) => {
-		const ro = new ResizeObserver(() => {
-			if (measured[f] !== el.offsetWidth) measured[f] = el.offsetWidth;
-		});
-		ro.observe(el);
-		return () => ro.disconnect();
-	};
-	const leftOf = (i: number) =>
-		(selectable ? 32 : 0) +
-		ordered.slice(0, i).reduce((n, c) => n + (measured[colOf(c).field] ?? 0), 0);
-	const widthOf = (c: Column) => widths[colOf(c).field] ?? colOf(c).width;
 	const sized = (w: number | undefined) =>
 		w === undefined ? undefined : `width:${w}px;min-width:${w}px;max-width:${w}px`;
 	$effect(() =>
@@ -1229,8 +1184,23 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 						data-table-wide
 					>
 						<table
-							class="w-max min-w-full border-separate border-spacing-0 text-xs [&_td]:h-9 [&_td]:border-b [&_tbody>tr:last-child>td]:border-b-0 dark:[&_tbody>tr:last-child>td]:border-b [&_td]:px-3 [&_td]:py-0 [&_td]:whitespace-nowrap dark:[&_td:not(:last-child)]:border-r [&_th]:h-9 [&_th]:border-b [&_th]:px-3 [&_th]:text-left [&_th]:text-xs [&_th]:text-muted-foreground dark:[&_th]:text-[13px] dark:[&_th]:text-foreground [&_th]:font-medium dark:[&_th:not(:last-child)]:border-r"
+							class={[
+								'min-w-full border-separate border-spacing-0 text-xs [&_td]:h-9 [&_td]:border-b [&_tbody>tr:last-child>td]:border-b-0 dark:[&_tbody>tr:last-child>td]:border-b [&_td]:px-3 [&_td]:py-0 [&_td]:whitespace-nowrap dark:[&_td:not(:last-child)]:border-r [&_th]:h-9 [&_th]:border-b [&_th]:px-3 [&_th]:text-left [&_th]:text-xs [&_th]:text-muted-foreground dark:[&_th]:text-[13px] dark:[&_th]:text-foreground [&_th]:font-medium dark:[&_th:not(:last-child)]:border-r',
+								cols.locked ? 'table-fixed' : 'w-max'
+							]}
+							style={cols.locked ? `width:${cols.total_width}px` : undefined}
 						>
+							{#if cols.locked}
+								<colgroup>
+									{#if selectable}<col style="width:32px" />{/if}
+									{#each ordered as c (colOf(c).field)}
+										<col style={`width:${cols.resolved_width(colOf(c).field)}px`} />
+									{/each}
+									<col data-table-filler />
+									{#if row_trailing}<col style="width:0px" />{/if}
+									{#if hasActions}<col style={`width:${cols.actions_width}px`} />{/if}
+								</colgroup>
+							{/if}
 							<thead class="bg-surface-table-header sticky top-0 z-20">
 								<tr>
 									{#if selectable}
@@ -1246,20 +1216,24 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 									{#each ordered as c, ci (colOf(c).field)}
 										{@const f = colOf(c).field}
 										{@const isPinned = ci < pinCount}
+										{@const dropEdge = cols.drop_edge(f)}
+										{@const colW = cols.locked ? cols.resolved_width(f) : cols.width_of(f)}
 										<!-- drag a header onto another to move it (the column menu moves it by keyboard); sorting is the toolbar's -->
 										<th
-											{...colOrder.item_attrs(f)}
+											{...cols.header_attrs(f)}
 											class={[
-												'group bg-surface-table-header relative',
+												'group bg-surface-table-header relative cursor-grab select-none active:cursor-grabbing data-[dragging]:opacity-45',
 												isPinned && 'sticky z-10',
 												isPinned && ci === pinCount - 1 && PIN_EDGE,
+												dropEdge === 'start' && 'shadow-[inset_2px_0_0_0_var(--color-brand)]',
+												dropEdge === 'end' && 'shadow-[inset_-2px_0_0_0_var(--color-brand)]',
 												numeric(f) && 'text-right'
 											]}
-											style={[sized(widthOf(c)), isPinned ? `left:${leftOf(ci)}px` : '']
+											style={[sized(colW), isPinned ? `left:${cols.left_of(ci)}px` : '']
 												.filter(Boolean)
 												.join(';') || undefined}
 											data-column={f}
-											{@attach measure(f)}
+											{@attach cols.header(f)}
 										>
 											<span
 												class={['flex min-w-0 items-center gap-1', numeric(f) && 'justify-end']}
@@ -1275,39 +1249,40 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 													field={f}
 													label={colLabel(c)}
 													pinned={isPinned}
-													first={ci === 0}
-													last={ci === ordered.length - 1}
+													first={isPinned ? ci === 0 : ci === pinCount}
+													last={isPinned ? ci === pinCount - 1 : ci === ordered.length - 1}
 													only={ordered.length === 1}
-													resized={widths[f] !== undefined}
+													resized={cols.is_resized(f)}
 													hidden={hiddenCols.map((h) => ({
 														field: colOf(h).field,
 														label: colLabel(h)
 													}))}
-													on_pin={() => togglePin(f)}
-													on_hide={() => toggleHidden(f)}
-													on_move={(by) => colOrder.move_by(f, by)}
-													on_reset_width={() => {
-														const { [f]: _, ...rest } = widths;
-														widths = rest;
-														keep();
-													}}
-													on_show={toggleHidden}
+													on_pin={() => cols.toggle_pin(f)}
+													on_hide={() => cols.toggle_hidden(f)}
+													on_move={(by) => cols.move_by(f, by)}
+													on_reset_width={() => cols.reset_width(f)}
+													on_show={(field) => cols.toggle_hidden(field)}
 												/>
 											</span>
 											<!-- the resize handle: drag the column's right edge or nudge with arrow keys -->
 											<ColumnResizeHandle
-												width={widths[f] ?? measured[f] ?? 120}
+												width={cols.measured_width(f)}
 												label={msg(text, 'table.resize')}
 												last={ci === ordered.length - 1}
-												on_change={(next) => {
-													widths = { ...widths, [f]: next };
-												}}
-												on_commit={keep}
+												on_change={(next) => cols.set_width(f, next)}
+												on_commit={(final) => cols.set_width(f, final, true)}
+												on_dragging={(active) => cols.set_resizing(f, active)}
 											/>
 										</th>
 									{/each}
+									{#if cols.locked}<th
+											aria-hidden="true"
+											data-table-filler
+											class="bg-surface-table-header border-r-0! p-0!"
+										></th>{/if}
 									{#if row_trailing}<th class="w-0 p-0!"></th>{/if}
-									{#if actions.length > 0 || (kind === 'local' && on_change && remove)}<th
+									{#if hasActions}<th
+											{@attach cols.actions_header}
 											class={['bg-surface-table-header z-10', ACTS_EDGE]}
 										></th>{/if}
 								</tr>
@@ -1341,7 +1316,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 										data-pending-delete={held?.pending_delete}
 										title={held === null ? undefined : approvalText(text, held)}
 										{@attach win.measure(winKey(i))}
-										{@attach row_trailing ? swipe.row(key) : () => {}}
+										{@attach row_trailing ? swipe.row(key) : undefined}
 										tabindex={opens ? 0 : undefined}
 										onclick={(e) => rowPress(e, row)}
 										onkeydown={(e) => {
@@ -1371,7 +1346,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 										{/if}
 										{#each ordered as c, ci (colOf(c).field)}
 											{@const col = colOf(c)}
-											{@const w = widthOf(c)}
+											{@const w = cols.locked ? cols.resolved_width(col.field) : cols.width_of(col.field)}
 											{@const isPinned = ci < pinCount}
 											<td
 												class={[
@@ -1382,7 +1357,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 													embedded && 'align-middle',
 													row_trailing && ci === ordered.length - 1 && 'pr-9!'
 												]}
-												style={[sized(w), isPinned ? `left:${leftOf(ci)}px` : '']
+												style={[sized(w), isPinned ? `left:${cols.left_of(ci)}px` : '']
 													.filter(Boolean)
 													.join(';') || undefined}
 											>
@@ -1399,7 +1374,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 													<div
 														class={[
 															'truncate [&_[data-enum-list]]:flex-nowrap',
-															!embedded && w === undefined && 'max-w-80'
+															!embedded && !cols.locked && w === undefined && 'max-w-80'
 														]}
 														title={col.cell ? undefined : fullText(row, col.field) || undefined}
 													>
@@ -1415,6 +1390,11 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 												{/if}
 											</td>
 										{/each}
+										{#if cols.locked}<td
+												aria-hidden="true"
+												data-table-filler
+												class="bg-card border-r-0! p-0!"
+											></td>{/if}
 										{#if row_trailing}
 											<td class="sticky right-0 z-[2] w-0 p-0!">
 												<div
@@ -1431,7 +1411,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 												</div>
 											</td>
 										{/if}
-										{#if actions.length > 0 || (kind === 'local' && on_change && remove)}
+										{#if hasActions}
 											<td class={['bg-card z-[1]', ACTS_EDGE]} data-row-actions>
 												<RowMenu {ctx} actions={rowMenu(row)} />
 											</td>
@@ -1465,7 +1445,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 						{#each win.slice(rows) as row, j (row['id'] ?? win.start + j)}
 							{@const i = win.start + j}
 							{@const key = rowKey(i)}
-							{@const [lead, ...rest] = ordered.map(colOf).filter((c) => c.hide !== 'narrow')}
+							{@const [lead, ...rest] = cardCols}
 							<!-- the card's title and three fields: a field repeating the title, or past the third, is the record's to show
 							     (a row with no record to open shows them all) -->
 							{@const fields = rest.filter((c) => row[c.field] !== recordText(exposed, row))}
@@ -1475,7 +1455,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 									recordRow(row) && selected.has(row.id) ? 'bg-accent/40' : 'hover:bg-muted/40',
 									row_class?.(row)
 								]}
-								{@attach row_trailing ? swipe.row(key) : () => {}}
+								{@attach row_trailing ? swipe.row(key) : undefined}
 								{@attach win.measure(winKey(i))}
 							>
 								<ApprovalAccent {ctx} {row} />

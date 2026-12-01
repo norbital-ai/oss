@@ -16,6 +16,8 @@ export type ResizeOptions = {
 	readonly on_change: (next: number) => void;
 	/** Called once when a pointer drag finishes. */
 	readonly on_commit?: (final: number) => void;
+	/** Called synchronously when pointer dragging starts (`true`) or ends (`false`). */
+	readonly on_dragging?: (dragging: boolean) => void;
 	/** Axis of drag movement (default `'horizontal'`). */
 	readonly axis?: 'horizontal' | 'vertical';
 	/** Invert drag delta (e.g. dragging a right-docked sheet's left edge leftward widens it). */
@@ -29,7 +31,7 @@ export type ResizeOptions = {
 	/** Keyboard Arrow nudge increment in pixels (default `24`). */
 	readonly step?: number;
 	/** Accessible label for the separator handle. */
-	readonly label?: string;
+	readonly label?: string | (() => string);
 };
 
 /** Return value of `create_resize`. */
@@ -40,6 +42,7 @@ export type Resize = ReturnType<typeof create_resize>;
  */
 export function create_resize(options: ResizeOptions) {
 	let dragging = $state(false);
+	let activeCleanup: (() => void) | null = null;
 	const axis = options.axis ?? 'horizontal';
 	const step = options.step ?? 24;
 	const sign = options.invert ? -1 : 1;
@@ -49,17 +52,26 @@ export function create_resize(options: ResizeOptions) {
 		typeof options.max === 'function' ? options.max() : (options.max ?? Number.POSITIVE_INFINITY);
 	const scaleOf = () =>
 		typeof options.scale === 'function' ? options.scale() : (options.scale ?? 1);
+	const labelOf = () => (typeof options.label === 'function' ? options.label() : options.label);
 	const clamp = (value: number) => Math.round(Math.min(Math.max(value, minOf()), maxOf()));
+
+	$effect(() => () => {
+		activeCleanup?.();
+	});
 
 	function onpointerdown(event: PointerEvent): void {
 		if (event.button !== 0) return;
 		event.preventDefault();
+		activeCleanup?.();
 		const target = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
 		const startCoord = axis === 'horizontal' ? event.clientX : event.clientY;
 		const startSize = options.value();
 		const zoom = Math.max(0.01, scaleOf());
+		const prevCursor = document.body.style.cursor;
+		const prevSelect = document.body.style.userSelect;
 		let latest = startSize;
 		dragging = true;
+		options.on_dragging?.(true);
 		try {
 			target?.setPointerCapture?.(event.pointerId);
 		} catch {
@@ -72,20 +84,25 @@ export function create_resize(options: ResizeOptions) {
 			options.on_change(latest);
 		};
 
-		const up = () => {
+		const teardown = (commit: boolean) => {
+			activeCleanup = null;
 			window.removeEventListener('pointermove', move);
 			window.removeEventListener('pointerup', up);
 			window.removeEventListener('pointercancel', up);
-			document.body.style.cursor = '';
-			document.body.style.userSelect = '';
+			document.body.style.cursor = prevCursor;
+			document.body.style.userSelect = prevSelect;
 			try {
 				if (target?.hasPointerCapture?.(event.pointerId)) target.releasePointerCapture(event.pointerId);
 			} catch {
 				// Ignore in synthetic DOMs.
 			}
 			dragging = false;
-			options.on_commit?.(latest);
+			options.on_dragging?.(false);
+			if (commit) options.on_commit?.(latest);
 		};
+
+		const up = () => teardown(true);
+		activeCleanup = () => teardown(false);
 
 		document.body.style.cursor = axis === 'horizontal' ? 'ew-resize' : 'ns-resize';
 		document.body.style.userSelect = 'none';
@@ -130,11 +147,12 @@ export function create_resize(options: ResizeOptions) {
 			return {
 				role: 'separator' as const,
 				'aria-orientation': axis === 'horizontal' ? ('vertical' as const) : ('horizontal' as const),
-				'aria-label': options.label,
+				'aria-label': labelOf(),
 				'aria-valuenow': Math.round(options.value()),
 				'aria-valuemin': Math.round(minOf()),
 				'aria-valuemax': Number.isFinite(max) ? Math.round(max) : undefined,
 				tabindex: 0,
+				draggable: false,
 				'data-dragging': dragging ? '' : undefined,
 				onpointerdown,
 				onkeydown
@@ -161,11 +179,16 @@ export type ResizeBoxOptions = {
  */
 export function create_resize_box(options: ResizeBoxOptions) {
 	let dragging = $state(false);
+	let activeCleanup: (() => void) | null = null;
 	const minW = options.min_width ?? 120;
 	const maxW = options.max_width ?? Number.POSITIVE_INFINITY;
 	const minH = options.min_height ?? 120;
 	const maxH = options.max_height ?? Number.POSITIVE_INFINITY;
 	const step = options.step ?? 24;
+
+	$effect(() => () => {
+		activeCleanup?.();
+	});
 
 	const clampBox = (w: number, h: number): ResizeBox => ({
 		width: Math.round(Math.max(minW, Math.min(maxW, w))),
@@ -176,11 +199,13 @@ export function create_resize_box(options: ResizeBoxOptions) {
 		return {
 			role: 'separator' as const,
 			tabindex: 0,
+			draggable: false,
 			'aria-label': label,
 			'data-dragging': dragging ? '' : undefined,
 			onpointerdown: (down: PointerEvent) => {
 				if (down.button !== 0) return;
 				down.preventDefault();
+				activeCleanup?.();
 				const target = down.currentTarget instanceof HTMLElement ? down.currentTarget : null;
 				const start = options.size();
 				const zoom = Math.max(0.01, options.scale?.() ?? 1);
@@ -197,7 +222,8 @@ export function create_resize_box(options: ResizeBoxOptions) {
 					latest = clampBox(start.width + dw, start.height + dh);
 					options.on_change(latest);
 				};
-				const up = () => {
+				const teardown = (commit: boolean) => {
+					activeCleanup = null;
 					window.removeEventListener('pointermove', move);
 					window.removeEventListener('pointerup', up);
 					window.removeEventListener('pointercancel', up);
@@ -207,8 +233,10 @@ export function create_resize_box(options: ResizeBoxOptions) {
 						// Ignore.
 					}
 					dragging = false;
-					options.on_commit?.(latest);
+					if (commit) options.on_commit?.(latest);
 				};
+				const up = () => teardown(true);
+				activeCleanup = () => teardown(false);
 				window.addEventListener('pointermove', move);
 				window.addEventListener('pointerup', up);
 				window.addEventListener('pointercancel', up);

@@ -98,6 +98,7 @@ export {
 	create_reorder,
 	move_item,
 	type Reorder,
+	type ReorderDropEdge,
 	type ReorderOptions,
 	type ReorderOrientation
 } from './reorder.svelte.js';
@@ -362,6 +363,12 @@ export {
 	color_scheme_of,
 	create_color_scheme,
 	color_scheme_script,
+	is_composing,
+	is_rtl,
+	supports_top_layer,
+	to_locale,
+	user_locale,
+	page_locale,
 	is_focus_from_keyboard,
 	current_modality,
 	keep_focus,
@@ -383,6 +390,38 @@ export {
 	type ResolvedColorScheme,
 	type ViewportState
 } from './platform.svelte.js';
+export {
+	clamp,
+	decimals_of,
+	round_to,
+	wrap,
+	max_on_grid,
+	step_value,
+	step_by,
+	scrub_to,
+	fraction_of,
+	value_at,
+	step_from_key,
+	is_partial_number,
+	parse_number,
+	format_number,
+	format_number_range,
+	type NumberKeyOptions,
+	type NumberRange,
+	type NumberScale
+} from './number.js';
+export {
+	create_popup,
+	type Popup,
+	type PopupOptions,
+	type PopupRole
+} from './popup.svelte.js';
+export {
+	create_table_columns,
+	type TableColumnSpec,
+	type TableColumns,
+	type TableColumnsOptions
+} from './table-columns.svelte.js';
 export {
 	rubber_band,
 	create_velocity_tracker,

@@ -361,6 +361,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'until an event': '直到事件发生',
 	'until {at}': '直到 {at}',
 	schedule: '计划',
+	wake: '唤醒',
 	Envoy: '使者',
 	Clear: '清除',
 	'Allow Norbius to do this?': '允许 Norbius 执行此操作？',

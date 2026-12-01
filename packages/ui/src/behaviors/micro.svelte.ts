@@ -366,6 +366,8 @@ export function bind_repeat(options: BindRepeatOptions): Attachment<HTMLElement>
 				clearInterval(repeatTimer);
 				repeatTimer = undefined;
 			}
+			window.removeEventListener('pointerup', stop);
+			window.removeEventListener('pointercancel', stop);
 			if (active) {
 				active = false;
 				options.on_end?.(count);
@@ -386,6 +388,8 @@ export function bind_repeat(options: BindRepeatOptions): Attachment<HTMLElement>
 			if (options.disabled?.() || active) return;
 			active = true;
 			count = 0;
+			window.addEventListener('pointerup', stop);
+			window.addEventListener('pointercancel', stop);
 			step();
 			delayTimer = setTimeout(() => {
 				delayTimer = undefined;
@@ -408,8 +412,6 @@ export function bind_repeat(options: BindRepeatOptions): Attachment<HTMLElement>
 		};
 
 		el.addEventListener('pointerdown', onPointerDown);
-		window.addEventListener('pointerup', stop);
-		window.addEventListener('pointercancel', stop);
 		el.addEventListener('pointerleave', stop);
 		el.addEventListener('keydown', onKeydown);
 		el.addEventListener('keyup', stop);
@@ -418,8 +420,6 @@ export function bind_repeat(options: BindRepeatOptions): Attachment<HTMLElement>
 		return () => {
 			stop();
 			el.removeEventListener('pointerdown', onPointerDown);
-			window.removeEventListener('pointerup', stop);
-			window.removeEventListener('pointercancel', stop);
 			el.removeEventListener('pointerleave', stop);
 			el.removeEventListener('keydown', onKeydown);
 			el.removeEventListener('keyup', stop);

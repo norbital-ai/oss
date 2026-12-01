@@ -13,7 +13,7 @@ import { is_transient } from '../errors.ts';
 import { Chain, GATED, noticeInsert } from '../write/sql.ts';
 import { executeCommit } from '../write/commit.ts';
 import { rollbackPlan } from '../approvals/rollback.ts';
-import { enqueueDrain, next_due } from '../runs/queue.ts';
+import { enqueue, enqueueDrain, next_due } from '../runs/queue.ts';
 import { iso } from '../runs/time.ts';
 import { ClaimToken, claimedBy, claimSql, LEASE_MS, leaseExpiry, leaseInterval, leaseUntil, renewClaims, retryDelay } from '../queue.ts';
 import { instancesOf, integrationBody, retryAfterOf } from '../integrations/instances.ts';
@@ -234,6 +234,31 @@ export function makeDeliver(e: SyncEngine) {
 		deliverRun(c, 'released', now);
 		enqueueDrain(c, SYNC_DELIVER, "(SELECT min(next_attempt_at) FROM settled WHERE status = 'queued')",
 			"EXISTS (SELECT 1 FROM settled WHERE status = 'queued')");
+		// A write returning `$id` without `$version` leaves remote-owned fields to read back right away.
+		const readbacks = [
+			...new Map(
+				results
+					.filter((r) => {
+						if (
+							r.status !== 'acked' ||
+							r.result === null ||
+							r.result.$id === undefined ||
+							r.result.$version !== undefined
+						)
+							return false;
+						const sync = syncs_of(m).get(r.row.sync);
+						return sync !== undefined && sync.read && sync.partitions === undefined;
+					})
+					.map((r) => [`${r.row.sync}\0${r.row.instance}`, { sync: r.row.sync, instance: r.row.instance }])
+			).values()
+		];
+		for (const rb of readbacks) {
+			const input = { instance: rb.instance, partition: '' };
+			enqueue(c, [{ automation: rb.sync, input, due_at: now, cause: 'provider', depth: 0 }], {
+				when: `EXISTS (SELECT 1 FROM settled WHERE sync = ${c.p(rb.sync)} AND instance = ${c.p(rb.instance)} AND status = 'acked')
+					AND NOT EXISTS (SELECT 1 FROM sys_run WHERE automation = ${c.p(rb.sync)} AND state = 'queued' AND input = ${c.p(input)}::jsonb)`
+			});
+		}
 		for (const [index, result] of results.entries()) {
 			if (result.row.writer === null || (result.status !== 'acked' && result.status !== 'dead' && result.status !== 'skipped')
 				|| ((result.status === 'dead' || result.status === 'skipped') && result.notify === false)) continue;

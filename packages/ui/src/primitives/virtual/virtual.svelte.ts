@@ -71,6 +71,7 @@ export type VirtualGridOptions = {
 export type VirtualGrid = ReturnType<typeof virtual_grid>;
 
 const CLIPS = /auto|scroll|hidden|clip|overlay/;
+const NOOP_MEASURE: Attachment<Element> = () => {};
 const SCROLLS = /auto|scroll|overlay/;
 const SETTLE_MS = 140;
 const VELOCITY_EMA = 0.4;
@@ -530,7 +531,7 @@ export function virtual_list(o: VirtualOptions) {
 		}) satisfies Attachment<HTMLElement>,
 		/** Attach to each rendered item in variable-size mode; a no-op when fixed `size` is set. */
 		measure(key: string): Attachment<Element> {
-			if (observer === null) return () => {};
+			if (observer === null) return NOOP_MEASURE;
 			return (el) => {
 				keys.set(el, key);
 				observer.observe(el);

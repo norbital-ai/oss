@@ -151,6 +151,7 @@ const lift = (call: Call, raw: unknown): unknown => {
 	const writes = {
 		act: cross('act', 'act'),
 		schedule: cross('schedule'),
+		unschedule: cross('unschedule'),
 		notify: cross('notify')
 	};
 	const actor = { actor: raw['actor'], invocation_id: raw['invocation_id'] };
@@ -247,9 +248,9 @@ const lift = (call: Call, raw: unknown): unknown => {
 							}
 						}
 					: {}),
-				// a job's run waits durably; a call or an effect has no run to wait in
+				// a job's run waits durably and stages atomic wakeups; a call or an effect has no run to wait or wake in
 				...(kind === 'automation' && Predicate.isObject(raw['run']) && raw['run']['id'] !== undefined
-					? { wait: cross('wait') }
+					? { wait: cross('wait'), wake: cross('wake') }
 					: {}),
 				send: cross('send'),
 				progress: cross('progress'),

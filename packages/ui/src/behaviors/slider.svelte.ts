@@ -62,12 +62,13 @@ export function create_slider(options: SliderOptions = {}) {
 	const initMax = typeof options.max === 'function' ? options.max() : (options.max ?? 100);
 	const initStep = typeof options.step === 'function' ? options.step() : (options.step ?? 1);
 	let internalSingle = $state(quantize(options.default_value ?? initMin, initMin, initMax, initStep));
-	let internalMulti = $state<readonly number[]>(
+	let internalMulti = $state.raw<readonly number[]>(
 		(options.default_values ?? [initMin, initMax]).map((v) => quantize(v, initMin, initMax, initStep))
 	);
 	let dragging = $state(false);
 	let activeThumb = $state(0);
 	let trackEl: HTMLElement | null = null;
+	let stopDrag: (() => void) | null = null;
 
 	const disabled = $derived(options.disabled?.() ?? false);
 	const values = $derived<readonly number[]>(
@@ -136,6 +137,7 @@ export function create_slider(options: SliderOptions = {}) {
 	function onpointerdown(event: PointerEvent): void {
 		if (disabled || event.button !== 0) return;
 		event.preventDefault();
+		stopDrag?.();
 		const initial = valueFromPointer(event);
 		if (initial === null) return;
 		const thumb = nearestThumb(initial);
@@ -147,13 +149,16 @@ export function create_slider(options: SliderOptions = {}) {
 			const v = valueFromPointer(m);
 			if (v !== null) commitThumb(thumb, v, false);
 		};
-		const up = () => {
+		const teardown = (settle: boolean) => {
+			stopDrag = null;
 			window.removeEventListener('pointermove', move);
 			window.removeEventListener('pointerup', up);
 			window.removeEventListener('pointercancel', up);
 			dragging = false;
-			commitThumb(thumb, values[thumb] ?? min, true);
+			if (settle) commitThumb(thumb, values[thumb] ?? min, true);
 		};
+		const up = () => teardown(true);
+		stopDrag = () => teardown(false);
 		window.addEventListener('pointermove', move);
 		window.addEventListener('pointerup', up);
 		window.addEventListener('pointercancel', up);
@@ -226,6 +231,7 @@ export function create_slider(options: SliderOptions = {}) {
 		trackEl = el;
 		el.addEventListener('pointerdown', onpointerdown);
 		return () => {
+			stopDrag?.();
 			el.removeEventListener('pointerdown', onpointerdown);
 			if (trackEl === el) trackEl = null;
 		};

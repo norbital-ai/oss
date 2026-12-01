@@ -47,6 +47,10 @@ export const LIMITS = {
 	fileBytes: 4 * MiB,
 	/** A waiting run's row: what it waits on and the answers of the crossings it made before (`ctx.wait`). */
 	waitBytes: 4 * MiB,
+	/** Maximum distinct record ids carried inline on a coalesced event trigger before setting `overflow: true`. */
+	triggerRecords: 2_000,
+	/** Tight-loop breaker for `ctx.wake`: clamps consecutive sub-gap wakeups back to `backoffMs`. */
+	wakeSpin: { limit: 30, windowMs: 60_000, gapMs: 2_000, backoffMs: 60_000 },
 	/** An outbound conversation message's attachments together, read for its provider; more refuses the message (permanent). */
 	messageAttachmentBytes: 20 * MiB
 } as const;
