@@ -37,12 +37,12 @@
 	import { readPreference, writePreference } from '../preferences.ts';
 	import { humanise, date_time, BRIEF_TIMESTAMP } from '../i18n.ts';
 	import { MediaQuery } from 'svelte/reactivity';
-	import { cubicOut } from 'svelte/easing';
 	import { fly } from 'svelte/transition';
 	import {
 		create_dismiss,
 		create_toggle_group,
 		matches_shortcut,
+		snappy_spring,
 		watch
 	} from '@norbital-ai/ui/behaviors';
 	import { Inline } from '@norbital-ai/ui/layout';
@@ -287,7 +287,7 @@
 		return fly(node, {
 			...options,
 			duration: reducedMotion.current || typeof node.animate !== 'function' ? 0 : options.duration,
-			easing: cubicOut
+			easing: snappy_spring
 		});
 	}
 	function measureSession(node: HTMLDivElement): () => void {

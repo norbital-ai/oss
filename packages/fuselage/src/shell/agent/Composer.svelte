@@ -6,6 +6,7 @@
 		create_file_dropzone,
 		create_inline_edit,
 		create_input_history,
+		disclosure_slide,
 		watch
 	} from '@norbital-ai/ui/behaviors';
 	import { Button, Combobox, Icon, Input, MarkdownEditor, Popover, type CommandItem, type ModelExposure } from '@norbital-ai/ui';
@@ -323,7 +324,7 @@
 												</div>
 											{/if}
 											{#if expanded}
-												<ol class="max-h-40 divide-y divide-border/70 overflow-auto border-t border-border/70">
+												<ol transition:disclosure_slide class="max-h-40 divide-y divide-border/70 overflow-auto border-t border-border/70">
 													{#each scheduled as s (s.id)}
 														{@const local = s.id.startsWith('local:')}
 														{@const isEditing = scheduledEdit.is_editing(s.id)}

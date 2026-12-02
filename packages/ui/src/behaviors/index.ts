@@ -503,6 +503,12 @@ export {
 	type PatternViolation
 } from './testing.js';
 export {
+	disclosure_slide,
+	motion_duration,
+	snappy_spring,
+	type DisclosureSlideOptions
+} from './motion.js';
+export {
 	virtual_grid,
 	virtual_list,
 	type Virtual,

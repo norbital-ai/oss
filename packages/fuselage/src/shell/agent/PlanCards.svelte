@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { create_disclosure, create_dismiss } from '@norbital-ai/ui/behaviors';
+	import { create_disclosure, create_dismiss, disclosure_slide } from '@norbital-ai/ui/behaviors';
 	import { Button, Icon, ReadonlyMarkdown } from '@norbital-ai/ui';
 	import type { AgentConversation } from '../../protocol/wire.ts';
 	let { plan, place, starting, empty, running, on_revise, on_execute, on_discard, t }: {
@@ -60,13 +60,14 @@
 				<span class="shrink-0 text-muted-foreground">{planState(plan)}</span>
 				<Icon
 					name="lucide:chevron-right"
-					class="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none {expanded.open
+					class="size-3.5 shrink-0 text-muted-foreground transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none {expanded.open
 						? 'rotate-90'
 						: ''}"
 				/>
 			</button>
 			{#if expanded.open}
 				<div
+					transition:disclosure_slide
 					id={expanded.content_attrs().id}
 					class="max-h-[50dvh] overflow-auto border-t border-border px-3 py-2.5 text-xs"
 				>
@@ -115,7 +116,7 @@
 				>
 				<Icon
 					name="lucide:chevron-right"
-					class="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none {expanded.open
+					class="size-3.5 shrink-0 text-muted-foreground transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none {expanded.open
 						? 'rotate-90'
 						: ''}"
 				/>
@@ -151,6 +152,7 @@
 		</div>
 		{#if expanded.open}
 			<div
+				transition:disclosure_slide
 				id={expanded.content_attrs().id}
 				class="max-h-[28dvh] overflow-auto border-t border-border/70 px-3 py-2 text-xs leading-relaxed"
 			>

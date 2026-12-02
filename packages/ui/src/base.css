@@ -1526,6 +1526,37 @@ html {
 	width: auto;
 }
 
+/* Pure opacity-only fade (never sets `transform`, so `position: fixed` descendants keep their viewport containing block). */
+@keyframes norbital-fade-in {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
+/* Native `<details>` accordions expand and collapse on the same critically-damped spring
+   as `<Accordion.Content>` (zero overshoot, zero JS, reduced-motion safe). */
+@supports (interpolate-size: allow-keywords) {
+	:root {
+		interpolate-size: allow-keywords;
+	}
+	details::details-content {
+		block-size: 0;
+		opacity: 0;
+		overflow: clip;
+		transition:
+			block-size var(--motion-base) var(--ease-spring-snappy),
+			opacity var(--motion-fast) var(--ease-out),
+			content-visibility var(--motion-base) allow-discrete;
+	}
+	details[open]::details-content {
+		block-size: auto;
+		opacity: 1;
+	}
+}
+
 /* A route change cross-fades on the motion scale; the shell starts the transition, this times it. */
 ::view-transition-old(root),
 ::view-transition-new(root) {
@@ -1536,7 +1567,8 @@ html {
 @media (prefers-reduced-motion: reduce) {
 	*,
 	::before,
-	::after {
+	::after,
+	details::details-content {
 		animation-duration: 0.01ms !important;
 		animation-iteration-count: 1 !important;
 		transition-duration: 0.01ms !important;

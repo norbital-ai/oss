@@ -138,7 +138,7 @@
 			<span>{title}</span>
 			<Icon
 				name="lucide:chevron-right"
-				class="size-3.5 transition-transform duration-150 group-open/card:rotate-90 motion-reduce:transition-none"
+				class="size-3.5 transition-transform duration-[var(--motion-base)] ease-spring-snappy group-open/card:rotate-90 motion-reduce:transition-none"
 			/>
 			<span class="flex-1"></span>
 			{#if aside !== ''}<span class="shrink-0 text-xs tabular-nums">{aside}</span>{/if}
@@ -262,7 +262,7 @@
 										>
 											<Icon
 												name="lucide:chevron-right"
-												class="size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none {completedDisclosure.open
+												class="size-3.5 shrink-0 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none {completedDisclosure.open
 													? 'rotate-90'
 													: ''}"
 											/>

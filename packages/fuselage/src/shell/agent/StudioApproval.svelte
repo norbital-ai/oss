@@ -195,7 +195,7 @@
 						<summary class="block cursor-pointer list-none rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden">
 							<p class="mb-1 whitespace-pre-wrap group-open/summary:hidden">{short_summary}</p>
 							<span class="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-								<Icon name="lucide:chevron-right" class="size-3.5 shrink-0 transition-transform group-open/summary:rotate-90 motion-reduce:transition-none" />
+								<Icon name="lucide:chevron-right" class="size-3.5 shrink-0 transition-transform duration-[var(--motion-base)] ease-spring-snappy group-open/summary:rotate-90 motion-reduce:transition-none" />
 								<span class="group-open/summary:hidden">{t('Read more')}</span>
 								<span class="hidden group-open/summary:inline">{t('Change summary')}</span>
 							</span>
@@ -223,7 +223,7 @@
 			{#if data_details.length > 0 || (draft !== undefined && draft !== summary)}
 				<details class="group/impact" data-role="impact">
 					<summary class="inline-flex cursor-pointer list-none items-center gap-1 rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden">
-						<Icon name="lucide:chevron-right" class="size-3.5 shrink-0 transition-transform group-open/impact:rotate-90 motion-reduce:transition-none" />
+						<Icon name="lucide:chevron-right" class="size-3.5 shrink-0 transition-transform duration-[var(--motion-base)] ease-spring-snappy group-open/impact:rotate-90 motion-reduce:transition-none" />
 						{t('Review data changes and version')}
 					</summary>
 					<div class="mt-2 space-y-2 pl-4.5 text-xs text-muted-foreground">

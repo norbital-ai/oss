@@ -5,7 +5,7 @@ import type { TabVariant } from './level.js';
 
 /** Every trigger, every type: the size. */
 export const TAB_TRIGGER =
-	'[--hit-target:2rem] inline-flex h-7 shrink-0 items-center gap-1.5 px-3 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50 data-[state=active]:text-foreground';
+	'[--hit-target:2rem] inline-flex h-7 shrink-0 items-center gap-1.5 px-3 text-xs font-medium text-muted-foreground transition-[color,background-color,border-color,box-shadow] duration-[var(--motion-fast)] ease-spring-snappy motion-reduce:transition-none hover:text-foreground disabled:opacity-50 data-[state=active]:text-foreground';
 export const TAB_ICON = 'size-3.5 shrink-0';
 // Track inset belongs to each variant: default tracks match every workspace control/surface at `rounded-md` (6px) with
 // symmetric `p-0.5` (2px) inset around `rounded-badge` (4px) triggers (`4px + 2px = 6px` concentric, 32px total height);

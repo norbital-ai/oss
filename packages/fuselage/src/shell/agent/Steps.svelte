@@ -180,7 +180,7 @@
 						>{:else}<span class="ml-auto"></span>{/if}
 					{#if !activity}<Icon
 							name="lucide:chevron-right"
-							class="size-3 shrink-0 opacity-45 transition-transform group-open/step:rotate-90"
+							class="size-3 shrink-0 opacity-45 transition-transform duration-[var(--motion-base)] ease-spring-snappy group-open/step:rotate-90 motion-reduce:transition-none"
 						/>{/if}
 				</summary>
 				{#if opened.has(s.id)}

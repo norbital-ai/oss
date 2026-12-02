@@ -322,7 +322,7 @@
 						>
 							<svg
 								viewBox="0 0 24 24"
-								class={cn('size-3.5 transition-transform', e.open && 'rotate-90')}
+								class={cn('size-3.5 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none', e.open && 'rotate-90')}
 								fill="none"
 								stroke="currentColor"
 								stroke-width="2"

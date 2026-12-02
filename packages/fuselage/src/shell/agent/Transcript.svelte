@@ -5,7 +5,8 @@
 	import { Inline, Scroll } from '@norbital-ai/ui/layout';
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import { MediaQuery } from 'svelte/reactivity';
-	import { create_clipboard, create_inline_edit, watch } from '@norbital-ai/ui/behaviors';
+	import { fly } from 'svelte/transition';
+	import { create_clipboard, create_inline_edit, motion_duration, snappy_spring, watch } from '@norbital-ai/ui/behaviors';
 	import type { AgentConversation, AgentRow } from '../../protocol/wire.ts';
 	import type { OutboxRow } from './outbox.svelte.ts';
 	import type { LogRow, StudioView } from '@norbital-ai/host-api';
@@ -584,7 +585,7 @@
 												>{/if}
 											<Icon
 												name="lucide:chevron-right"
-												class="size-3 shrink-0 opacity-60 transition-transform group-open/work:rotate-90 motion-reduce:transition-none"
+												class="size-3 shrink-0 opacity-60 transition-transform duration-[var(--motion-base)] ease-spring-snappy group-open/work:rotate-90 motion-reduce:transition-none"
 											/>
 										</summary>
 										<Steps {ctx} steps={item.steps} {t} {working} {file_href} opened={expanded} {open_page} {on_open_subagent} />
@@ -623,7 +624,7 @@
 												>{said(item.ignored.at(-1) ?? item.ignored[0])}</span
 											><Icon
 												name="lucide:chevron-right"
-												class="size-3 shrink-0 transition-transform group-open/aside:rotate-90"
+												class="size-3 shrink-0 transition-transform duration-[var(--motion-base)] ease-spring-snappy group-open/aside:rotate-90 motion-reduce:transition-none"
 											/>
 										</summary>
 										<ul class="mt-1 space-y-1">
@@ -918,7 +919,7 @@
 											{:else}
 												<details class="group/details text-xs text-muted-foreground">
 													<summary class="flex cursor-pointer list-none items-center gap-1.5 px-3 py-1.5 hover:bg-muted/40 [&::-webkit-details-marker]:hidden">
-														<Icon name="lucide:chevron-right" class="size-3 shrink-0 transition-transform group-open/details:rotate-90" />
+														<Icon name="lucide:chevron-right" class="size-3 shrink-0 transition-transform duration-[var(--motion-base)] ease-spring-snappy group-open/details:rotate-90 motion-reduce:transition-none" />
 														<span>{t('Details')}</span>
 													</summary>
 													<div class="max-h-48 min-w-0 overflow-auto border-t border-border/60 p-2">
@@ -1044,16 +1045,22 @@
 					{/if}
 					<div class="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-7 bg-gradient-to-t from-card via-card/85 to-transparent" aria-hidden="true"></div>
 					{#if !pinned}
-						<Button
-							variant="secondary"
-							class="absolute bottom-3 left-1/2 z-20 rounded-full border shadow-deep"
+						<div
+							class="pointer-events-none absolute bottom-3 left-1/2 z-20"
 							style="transform: translate3d(-50%, -{dock_height}px, 0);"
-							aria-label={t('Jump to latest')}
-							onclick={() => latest()}
-							data-latest
 						>
-							<Icon name="lucide:arrow-down" class="size-4" />{t('Latest')}</Button
-						>
+							<div transition:fly={{ y: 6, duration: motion_duration(140), easing: snappy_spring }}>
+								<Button
+									variant="secondary"
+									class="pointer-events-auto rounded-full border shadow-deep"
+									aria-label={t('Jump to latest')}
+									onclick={() => latest()}
+									data-latest
+								>
+									<Icon name="lucide:arrow-down" class="size-4" />{t('Latest')}</Button
+								>
+							</div>
+						</div>
 					{/if}
 <style>
 	.agent-transcript {

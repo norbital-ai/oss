@@ -228,8 +228,8 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 			{ height: `${full}px`, opacity: 1, overflow: 'clip' }
 		];
 		const motion = target.animate(opening ? ends : [...ends].reverse(), {
-			duration: 200,
-			easing: 'cubic-bezier(.2,.8,.2,1)'
+			duration: 160,
+			easing: 'cubic-bezier(0.2, 0.9, 0.2, 1)'
 		});
 		let ended = false;
 		const end = () => {
@@ -240,7 +240,7 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 			done();
 		};
 		void motion.finished.then(end, end);
-		setTimeout(end, 260);
+		setTimeout(end, 220);
 	}
 	function setSectionOpen(opening: boolean) {
 		persistedOpen.current = opening;
@@ -300,7 +300,7 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 							<Icon
 								icon="lucide:chevron-right"
 								class={cn(
-									'hidden size-3.5 transition-transform group-hover/section:block [@media(hover:none)]:block',
+									'hidden size-3.5 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none group-hover/section:block [@media(hover:none)]:block',
 									shown && 'rotate-90'
 								)}
 								aria-hidden="true"

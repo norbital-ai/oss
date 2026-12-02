@@ -79,6 +79,9 @@ const CONTRACT: { readonly [role: string]: { readonly [namespace: string]: reado
 		'ui/behaviors': [
 			'create_disclosure',
 			'create_accordion',
+			'disclosure_slide',
+			'motion_duration',
+			'snappy_spring',
 			'create_selection',
 			'create_roving_focus',
 			'create_focus_recovery',

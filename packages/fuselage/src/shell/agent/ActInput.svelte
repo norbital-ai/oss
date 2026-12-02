@@ -1,6 +1,6 @@
 <!-- Generated writes in their own terms: flat hairline-divided rows (no card-in-card), with Structured | JSON inspection when opened. -->
 <script lang="ts">
-	import { create_toggle_group } from '@norbital-ai/ui/behaviors';
+	import { create_toggle_group, disclosure_slide } from '@norbital-ai/ui/behaviors';
 	import { CodeEditor, Icon, StructuredData, type UiContext } from '@norbital-ai/ui';
 	import { SvelteSet } from 'svelte/reactivity';
 	import type { Json } from '../../decl/values.ts';
@@ -58,13 +58,13 @@
 					>{/if}
 				<Icon
 					name="lucide:chevron-right"
-					class="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none {isOpen
+					class="size-3.5 shrink-0 text-muted-foreground transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none {isOpen
 						? 'rotate-90'
 						: ''}"
 				/>
 			</button>
 			{#if isOpen}
-				<div class="border-t border-border/70 bg-card/50">
+				<div transition:disclosure_slide class="border-t border-border/70 bg-card/50">
 					<div class="flex items-center justify-between border-b border-border/60 px-3 py-1 text-tiny text-muted-foreground">
 						<span class="font-mono">{callable}</span>
 						<div

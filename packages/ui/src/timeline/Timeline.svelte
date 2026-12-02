@@ -6,6 +6,7 @@ always-visible content below.
 -->
 <script lang="ts" generics="T extends TimelineEntry = TimelineEntry">
 	import type { Snippet } from 'svelte';
+	import { disclosure_slide } from '../behaviors/index.js';
 	import Badge from '../primitives/badge/badge.svelte';
 	import Glyph from '../primitives/icon/Glyph.svelte';
 	import Icon from '../primitives/icon/icon-wrapper.svelte';
@@ -189,8 +190,8 @@ always-visible content below.
 									<Glyph
 										name="right"
 										class={e.expanded
-											? 'text-muted-foreground mt-0.5 size-3.5 shrink-0 rotate-90 transition-transform'
-											: 'text-muted-foreground mt-0.5 size-3.5 shrink-0 transition-transform'}
+											? 'text-muted-foreground mt-0.5 size-3.5 shrink-0 rotate-90 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none'
+											: 'text-muted-foreground mt-0.5 size-3.5 shrink-0 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none'}
 									/>
 									<span class="min-w-0 flex-1">{@render header(e)}</span>
 								</button>
@@ -210,7 +211,7 @@ always-visible content below.
 							{#if trailing}<div class="shrink-0">{@render trailing(e)}</div>{/if}
 						</div>
 						{#if showItem}
-							<div class="mt-2 min-w-0" data-timeline-body>
+							<div transition:disclosure_slide class="mt-2 min-w-0" data-timeline-body>
 								{@render item(e)}
 							</div>
 						{/if}

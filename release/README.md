@@ -27,7 +27,9 @@ move only when their own owner moves them.
 | **Tenant**   | its owner says so. Forked from a template, managed independently.                          |
 
 The only coupling is **notification**: a tenant can be told its upstream template has a newer
-release, or that a newer `@norbital-ai/fuselage` exists and may break it. Neither acts.
+release, or that a newer `@norbital-ai/fuselage` exists and, from its [changelog](../RELEASING.md#changelog),
+whether it breaks the tenant. A tenant moves to it when its owner says so, or on its own once its owner asked
+for automatic updates.
 
 ## Templates
 

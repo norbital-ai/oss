@@ -2,7 +2,7 @@
 	import { tick, onDestroy } from 'svelte';
 	import type { Attachment } from 'svelte/attachments';
 	import { run } from '@norbital-ai/ui/effect';
-	import { create_disclosure, create_dismiss, create_focus_trap, watch } from '@norbital-ai/ui/behaviors';
+	import { create_disclosure, create_dismiss, create_focus_trap, disclosure_slide, watch } from '@norbital-ai/ui/behaviors';
 	import { Button, Icon, Timeline, type TimelineEntry } from '@norbital-ai/ui';
 	import type { SyncStatus } from '../page/fuselage.ts';
 	import type { ShellApi } from './api-types.ts';
@@ -555,7 +555,7 @@
 			></div>
 		{/if}
 		<section
-			class="panel rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-deep"
+			class="panel animate-[norbital-fade-in_var(--motion-fast)_var(--ease-out)] motion-reduce:animate-none rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-deep"
 			class:above={panelAbove}
 		>
 			<div class="flex shrink-0 items-center justify-between gap-4">
@@ -591,12 +591,12 @@
 								<Icon
 									name="lucide:chevron-right"
 									class={planStepsDisclosure.open
-										? 'size-3 shrink-0 rotate-90 transition-transform'
-										: 'size-3 shrink-0 transition-transform'}
+										? 'size-3 shrink-0 rotate-90 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none'
+										: 'size-3 shrink-0 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none'}
 								/>
 							</button>
 							{#if planStepsDisclosure.open}
-								<div id={planStepsDisclosure.content_attrs().id} class="mt-2 min-h-0 flex-1 overflow-y-auto pr-1">
+								<div in:disclosure_slide id={planStepsDisclosure.content_attrs().id} class="mt-2 min-h-0 flex-1 overflow-y-auto pr-1">
 									{@render planTimeline()}
 								</div>
 							{/if}
@@ -620,12 +620,12 @@
 								<Icon
 									name="lucide:chevron-right"
 									class={planStepsDisclosure.open
-										? 'size-3 shrink-0 rotate-90 transition-transform'
-										: 'size-3 shrink-0 transition-transform'}
+										? 'size-3 shrink-0 rotate-90 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none'
+										: 'size-3 shrink-0 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none'}
 								/>
 							</button>
 							{#if planStepsDisclosure.open}
-								<div id={planStepsDisclosure.content_attrs().id}>
+								<div transition:disclosure_slide id={planStepsDisclosure.content_attrs().id}>
 									{@render planTimeline()}
 								</div>
 							{/if}
@@ -821,6 +821,17 @@
 		border-radius: 0.5rem;
 		outline: 2px solid var(--color-brand);
 		box-shadow: 0 0 0 200vmax rgb(0 0 0 / 0.56);
+		transition:
+			left var(--motion-base) var(--ease-spring-snappy),
+			top var(--motion-base) var(--ease-spring-snappy),
+			width var(--motion-base) var(--ease-spring-snappy),
+			height var(--motion-base) var(--ease-spring-snappy),
+			border-radius var(--motion-base) var(--ease-spring-snappy);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.spot {
+			transition: none;
+		}
 	}
 	.panel {
 		position: absolute;

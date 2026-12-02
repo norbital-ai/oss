@@ -11,12 +11,16 @@ publishes every package whose version is not on GitHub Packages yet.
 1. Make and verify the package change with `bun run check`.
 2. Keep every product manifest at the workspace version in the root `package.json`. Give a shared
    package whose bytes changed a new version first, and pin it exactly where a product depends on it.
-3. Merge to `main`. CI runs the unit suite and the package gates; the release workflow starts only
+3. Write `changelog/<version>.md` for the release version: a `breaking: true|false` header, then what the
+   release changes for a workspace. `breaking: true` means a workspace's source must change to take it, and
+   the entry says how: a host hands those words to the workspace's agent. `publication:check` fails without
+   the entry.
+4. Merge to `main`. CI runs the unit suite and the package gates; the release workflow starts only
    once CI has passed, on the exact commit CI passed, and builds, packs, and publishes each package
    whose version is not already on the registry, using the attested archives prepared by
    `resolve-published-packages.ts`. It does not re-run CI's unit, lint and type suite; it does run
    `publication:check` again on the packed archives.
-4. After the release publishes, re-resolve and commit every consumer lockfile. A consumer manifest
+5. After the release publishes, re-resolve and commit every consumer lockfile. A consumer manifest
    bumped to the new version while its lockfile still pins the old one fails its frozen install, so the manifest bump and the lockfile
    must land in the same commit — and neither can land before the version exists on the registry.
 
@@ -24,6 +28,14 @@ publishes every package whose version is not on GitHub Packages yet.
 version and a first-party dependency that is neither a workspace link nor the exact version its
 package declares. The publish step skips a version already on the registry only when its published
 integrity equals the packed archive's; different bytes at an occupied version fail the release.
+
+## Changelog
+
+`changelog/` holds one entry per product release (`scripts/lib/changelog.ts` reads it). The release workflow
+publishes the entry as the GitHub Release `v<version>` on the commit it published. A host learns of a release
+when its operator announces it (`env deploy announce` in the realm sends every entry): from then on the host
+offers the release to its workspaces, takes it for those that asked for automatic updates when no entry
+between their version and it is breaking, and otherwise hands the entries to the workspace's agent.
 
 ## Package registry
 

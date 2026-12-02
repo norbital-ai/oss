@@ -130,15 +130,21 @@ A checkbox, bindable `checked` (and `indeterminate`). `readonly` (or an enclosin
 		onclick={handleClick}
 		onkeydown={handleKeydown}
 		class={cn(
-			'peer box-content size-4 shrink-0 rounded-inset border border-border-control focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-50 data-[disabled=true]:cursor-not-allowed data-[disabled=true]:opacity-50 data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground',
+			'peer box-content size-4 shrink-0 rounded-inset border border-border-control transition-[background-color,border-color,box-shadow,transform] duration-[var(--motion-fast)] ease-spring-snappy active:scale-[0.92] motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-50 data-[disabled=true]:cursor-not-allowed data-[disabled=true]:opacity-50 data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground',
 			className
 		)}
 	>
 		<Inline as="span" justify="center" class="size-4 text-current">
 			{#if indeterminate}
-				<Icon icon="lucide:minus" class="size-3.5" />
+				<Icon icon="lucide:minus" class="size-3.5 transition-transform duration-[var(--motion-fast)] ease-spring motion-reduce:transition-none" />
 			{:else}
-				<Icon icon="lucide:check" class={cn('size-3.5', !checked && 'text-transparent')} />
+				<Icon
+					icon="lucide:check"
+					class={cn(
+						'size-3.5 transition-[opacity,transform] duration-[var(--motion-fast)] ease-spring motion-reduce:transition-none',
+						checked ? 'scale-100 opacity-100' : 'scale-75 opacity-0'
+					)}
+				/>
 			{/if}
 		</Inline>
 	</button>

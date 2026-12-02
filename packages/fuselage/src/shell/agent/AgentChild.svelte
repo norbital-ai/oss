@@ -190,7 +190,7 @@
 					>
 						{t('Task')}<Icon
 							name="lucide:chevron-right"
-							class="size-3 transition-transform group-open/task:rotate-90"
+							class="size-3 transition-transform duration-[var(--motion-base)] ease-spring-snappy group-open/task:rotate-90 motion-reduce:transition-none"
 						/>
 					</summary>
 					<p class="pt-2 whitespace-pre-wrap text-muted-foreground">{task}</p>

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
 import { Console, Effect, FileSystem, Predicate, Schema, type PlatformError } from 'effect';
+import { readChangelog } from './lib/changelog.ts';
 import { assertDeclarationEmit } from './lib/declaration-emit.ts';
 import { inspectPackageArchive, unexportedSpecifiers } from './lib/package-archive.ts';
 import {
@@ -205,6 +206,16 @@ export const validatePackagePublication = Effect.scoped(
 		const expectedVersions = new Map<string, string>(
 			entries.map((entry) => [entry.name, entry.version])
 		);
+		// a release without its entry would reach hosts with nothing to tell a workspace, and no word on whether it breaks one
+		const release = (yield* readManifest(path.join(repositoryRoot, 'package.json'))).version;
+		const changelog = yield* Effect.try({
+			try: () => readChangelog(repositoryRoot),
+			catch: (error) => new PublicationFailed({ message: String(error) })
+		});
+		if (!changelog.some((entry) => entry.version === release))
+			return yield* new PublicationFailed({
+				message: `changelog/${release}.md is missing: say what the release changes for a workspace and whether it breaks one.`
+			});
 		// Guard against stale workspace versions in oss/bun.lock: `bun pm pack` resolves `workspace:*` from bun.lock,
 		// so a drifted lockfile silently packs older sibling versions into published tarballs.
 		const OssBunLock = Schema.Struct({

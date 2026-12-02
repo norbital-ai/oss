@@ -9,7 +9,7 @@
 	import { fork } from '@norbital-ai/ui/effect';
 	import { Effect } from 'effect';
 	import type { Snippet } from 'svelte';
-	import { create_radio_group, watch } from '@norbital-ai/ui/behaviors';
+	import { create_radio_group, disclosure_slide, watch } from '@norbital-ai/ui/behaviors';
 	import {
 		Badge,
 		Button,
@@ -336,8 +336,8 @@
 					name="lucide:chevron-right"
 					class={cn(
 						nested
-							? 'ml-auto size-3 transition-transform duration-150'
-							: 'pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 transition-transform duration-150',
+							? 'ml-auto size-3 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none'
+							: 'pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none',
 						open[item.key] && 'rotate-90'
 					)}
 				/>
@@ -365,11 +365,13 @@
 			)}
 		{/if}
 		{#if (nested || expanded) && item.children !== undefined && open[item.key]}
-			<Stack as="ul" gap="xs" class={nested
-				? 'mr-0 ml-4 border-l border-sidebar-border py-0.5 pr-0 pl-2'
-				: 'mr-0 ml-5 border-l border-sidebar-border py-0.5 pr-0 pl-2'}>
-				{#each item.children as child (child.key)}{@render branch(child, true, utility)}{/each}
-			</Stack>
+			<div transition:disclosure_slide>
+				<Stack as="ul" gap="xs" class={nested
+					? 'mr-0 ml-4 border-l border-sidebar-border py-0.5 pr-0 pl-2'
+					: 'mr-0 ml-5 border-l border-sidebar-border py-0.5 pr-0 pl-2'}>
+					{#each item.children as child (child.key)}{@render branch(child, true, utility)}{/each}
+				</Stack>
+			</div>
 		{/if}
 	</li>
 {/snippet}
@@ -716,13 +718,14 @@
 					><Icon
 						name="lucide:chevron-down"
 						class={cn(
-							'size-3 text-muted-foreground transition-transform duration-150',
+							'size-3 text-muted-foreground transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none',
 							langOpen && 'rotate-180'
 						)}
 					/>
 				</Button>
 				{#if langOpen}
 					<div
+						transition:disclosure_slide
 						{...langRadio.root_attrs()}
 						aria-label={t('Language')}
 						class="mb-1 flex flex-col gap-0.5 rounded-md bg-muted/40 p-1"

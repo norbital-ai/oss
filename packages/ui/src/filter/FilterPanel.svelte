@@ -24,7 +24,7 @@
 	import { humanize, msg } from '../text/messages.js';
 	import type { ViewState } from './view-state.svelte.js';
 	import type { FilterVariables } from './operators.js';
-	import { create_disclosure, watch } from '../behaviors/index.js';
+	import { create_disclosure, disclosure_slide, watch } from '../behaviors/index.js';
 
 	let {
 		ctx,
@@ -199,7 +199,7 @@
 					<span>{currentStep?.label ?? msg(fuselage, 'view.applying')}</span>
 					<Icon
 						icon="lucide:chevron-right"
-						class={cn('size-3 shrink-0 transition-transform', timeline.open && 'rotate-90')}
+						class={cn('size-3 shrink-0 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none', timeline.open && 'rotate-90')}
 					/>
 				</button>
 			{:else}
@@ -221,7 +221,7 @@
 					<span>{msg(fuselage, 'view.applied')}</span>
 					<Icon
 						icon="lucide:chevron-right"
-						class={cn('size-3 shrink-0 transition-transform', timeline.open && 'rotate-90')}
+						class={cn('size-3 shrink-0 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none', timeline.open && 'rotate-90')}
 					/>
 				</button>
 			</div>
@@ -248,7 +248,7 @@
 					<span>{msg(fuselage, 'view.steps')} ({steps.length})</span>
 					<Icon
 						icon="lucide:chevron-right"
-						class={cn('size-3 shrink-0 transition-transform', timeline.open && 'rotate-90')}
+						class={cn('size-3 shrink-0 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none', timeline.open && 'rotate-90')}
 					/>
 				</button>
 			{/if}
@@ -259,6 +259,7 @@
 	{#if timeline.open && steps.length > 0}
 		<ol
 			id={timeline.content_attrs().id}
+			transition:disclosure_slide
 			class="border-border/70 ml-1 flex flex-col gap-1 border-l pl-2.5 text-xs"
 			data-view-timeline
 		>
@@ -304,7 +305,7 @@
 		>
 			<Icon
 				icon="lucide:chevron-right"
-				class="size-3.5 transition-transform group-open:rotate-90"
+				class="size-3.5 transition-transform duration-[var(--motion-base)] ease-spring-snappy group-open:rotate-90 motion-reduce:transition-none"
 			/>
 			{msg(fuselage, 'view.matchAll')}
 		</summary>

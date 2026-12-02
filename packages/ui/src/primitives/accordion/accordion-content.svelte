@@ -1,16 +1,9 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import type { HTMLAttributes } from 'svelte/elements';
-	import { bind_findable } from '../../behaviors/index.js';
+	import { bind_findable, disclosure_slide } from '../../behaviors/index.js';
 	import { cn } from '../utils.js';
-	import { slide } from 'svelte/transition';
 	import { get_accordion_item } from './context.js';
-
-	// Critically-damped snappy spring (matches `--ease-spring-snappy`, zero height overshoot).
-	const SPRING_W = 8.4;
-	const SPRING_NORM = 1 - (1 + SPRING_W) * Math.exp(-SPRING_W);
-	const snappySpring = (t: number) =>
-		t <= 0 ? 0 : t >= 1 ? 1 : (1 - (1 + SPRING_W * t) * Math.exp(-SPRING_W * t)) / SPRING_NORM;
 
 	let {
 		class: className,
@@ -29,10 +22,6 @@
 
 	const item = get_accordion_item();
 	const open = $derived(item?.open ?? false);
-	const slideDuration = () =>
-		typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-			? 0
-			: 180;
 </script>
 
 {#if hidden_until_found && force_mount}
@@ -42,7 +31,11 @@
 		aria-labelledby={item?.trigger_id}
 		data-slot="accordion-content"
 		data-state={open ? 'open' : 'closed'}
-		class={cn('overflow-clip text-sm', className)}
+		class={cn(
+			'grid text-sm transition-[grid-template-rows,opacity] duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none',
+			open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0',
+			className
+		)}
 		{@attach bind_findable({
 			open: () => open,
 			findable: () => true,
@@ -52,8 +45,10 @@
 		})}
 		{...restProps}
 	>
-		<div class="pt-0 pb-4">
-			{@render children?.()}
+		<div class="overflow-clip">
+			<div class="pt-0 pb-4">
+				{@render children?.()}
+			</div>
 		</div>
 	</div>
 {:else if open}
@@ -64,7 +59,7 @@
 		data-slot="accordion-content"
 		data-state="open"
 		class={cn('overflow-clip text-sm', className)}
-		transition:slide={{ duration: slideDuration(), easing: snappySpring }}
+		transition:disclosure_slide
 		{...restProps}
 	>
 		<div class="pt-0 pb-4">

@@ -15,7 +15,8 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  # write: the product release's GitHub Release carries its changelog entry
+  contents: write
   id-token: write
   packages: write
 
@@ -146,8 +147,20 @@ jobs:
             published=$((published + 1))
           done
           echo "published=$published skipped=$skipped"
+          # The product release's public record: its changelog entry, on the commit that was published. Only when this
+          # run published the product, so a source-only push never rewrites a release's notes.
+          release="$(node -p "require('./package.json').version")"
+          if printf '%s\n' "${to_publish[@]}" | grep -qx fuselage; then
+            # the entry's header is exactly three lines (`scripts/lib/changelog.ts`)
+            tail -n +4 "changelog/$release.md" > "$RUNNER_TEMP/release-notes.md"
+            gh release create "v$release" \
+              --target "$(git rev-parse HEAD)" \
+              --title "Fuselage $release" \
+              --notes-file "$RUNNER_TEMP/release-notes.md"
+          fi
           if [ "$published" -eq 0 ]; then
             echo "::notice::Nothing to publish — every package is already at its declared version."
           fi
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_REGISTRY_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
