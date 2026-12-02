@@ -66,7 +66,7 @@ jobs:
       - name: Check packed archives
         run: bun run publication:check
 
-  # The suite is sharded across four runners, each on every core it has. Each shard is a quarter of the suite,
+  # The suite is sharded across six runners, each on every core it has. Each shard is a sixth of the suite,
   # has its own log, and must finish inside the test budget.
   test:
     runs-on: ubuntu-latest
@@ -74,7 +74,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -125,4 +125,4 @@ jobs:
 
       - name: Test shard ${{ matrix.shard }}
         timeout-minutes: 4
-        run: bun run test --shard=${{ matrix.shard }}/4
+        run: bun run test --shard=${{ matrix.shard }}/6
