@@ -77,6 +77,7 @@ writes `{ model, id }`. Cleared text writes `null`.
 	import { renderer_of } from './context.js';
 	import TimeInput from './time-input.svelte';
 	import { presentation } from './registry.js';
+	import { code_height, PROBLEM } from './classes.js';
 	import { arcOf, isFile } from './kind.js';
 	import { humanize } from '../text/messages.js';
 	import TimeRangeInput from './time-range-input.svelte';
@@ -289,18 +290,21 @@ writes `{ model, id }`. Cleared text writes `null`.
 	/>
 {:else if plan.editor === 'code'}
 	<!-- a CEL expression: code, wrapped at the field's width, one line high until it grows -->
-	<CodeEditor
-		{id}
-		language="javascript"
-		wrap
-		min_height="2.25rem"
-		readonly={disabled}
-		{invalid}
-		value={str(v) ?? ''}
-		aria-label={name}
-		aria-labelledby={labelledby}
-		on_change={(next) => on_change(next === '' ? null : next)}
-	/>
+	<div style:height={code_height(str(v) ?? '')} data-code-box>
+		<CodeEditor
+			{id}
+			language="javascript"
+			wrap
+			size="fill"
+			min_height="0"
+			readonly={disabled}
+			{invalid}
+			value={str(v) ?? ''}
+			aria-label={name}
+			aria-labelledby={labelledby}
+			on_change={(next) => on_change(next === '' ? null : next)}
+		/>
+	</div>
 {:else if plan.editor === 'markdown'}
 	<RichMarkdownEditor
 		{id}
@@ -316,6 +320,7 @@ writes `{ model, id }`. Cleared text writes `null`.
 		value={str(v) ?? ''}
 		oninput={(e) => on_change(e.currentTarget.value === '' ? null : e.currentTarget.value)}
 		maxlength={kind.max}
+		class="max-h-40"
 		{disabled}
 		aria-invalid={invalid ? 'true' : undefined}
 	/>
@@ -401,28 +406,31 @@ writes `{ model, id }`. Cleared text writes `null`.
 	{/key}
 {:else if plan.editor === 'json'}
 	<!-- Explicit raw/source editing, also used by the shared renderer for unconstrained leaves. -->
-	<CodeEditor
-		{id}
-		language="json"
-		min_height="4.5rem"
-		invalid={jsonError !== null || invalid}
-		value={jsonText}
-		readonly={disabled}
-		on_change={(text) => {
-			jsonText = text;
-			const parsed = Schema.decodeUnknownResult(Schema.fromJsonString(Schema.Json))(
-				text.trim() === '' ? 'null' : text
-			);
-			if (parsed._tag === 'Failure') {
-				jsonError = t('invalid');
-				return;
-			}
-			jsonError = null;
-			jsonLast = parsed.success;
-			on_change(parsed.success);
-		}}
-	/>
-	{#if jsonError}<p class="text-xs text-destructive">{jsonError}</p>{/if}
+	<div class="relative" style:height={code_height(jsonText)} data-code-box title={jsonError}>
+		<CodeEditor
+			{id}
+			language="json"
+			size="fill"
+			min_height="0"
+			invalid={jsonError !== null || invalid}
+			value={jsonText}
+			readonly={disabled}
+			on_change={(text) => {
+				jsonText = text;
+				const parsed = Schema.decodeUnknownResult(Schema.fromJsonString(Schema.Json))(
+					text.trim() === '' ? 'null' : text
+				);
+				if (parsed._tag === 'Failure') {
+					jsonError = t('invalid');
+					return;
+				}
+				jsonError = null;
+				jsonLast = parsed.success;
+				on_change(parsed.success);
+			}}
+		/>
+		{#if jsonError}<p class={PROBLEM} role="alert" title={jsonError}>{jsonError}</p>{/if}
+	</div>
 {:else}
 	<Show {ctx} {kind} {value} {name} {row} />
 {/if}

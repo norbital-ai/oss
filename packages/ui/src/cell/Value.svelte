@@ -282,5 +282,5 @@
 {:else if dataEntries(value) !== undefined || Array.isArray(value)}
 	<StructuredData {ctx} {value} mode="view" {name} {row} />
 {:else}
-	{show(value, fuselage?.locale ?? host.locale)}
+	<span class="min-w-0 break-words">{show(value, fuselage?.locale ?? host.locale)}</span>
 {/if}

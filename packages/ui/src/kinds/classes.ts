@@ -11,4 +11,14 @@ export const SELECT_TRIGGER = `${CONTROL_SIZE} flex w-full items-center justify-
 // A segmented date/time field (bits' DateField, TimeField and their range forms): the box, and one typed segment.
 export const SEGMENTS = cn(CONTROL, 'flex items-center gap-0 tabular-nums');
 export const SEGMENT =
-	'rounded-sm px-0.5 outline-none focus:bg-accent focus:text-accent-foreground aria-[valuetext=Empty]:text-muted-foreground data-[segment=literal]:px-0 data-[segment=literal]:text-muted-foreground';
+	'rounded-sm px-0.5 whitespace-nowrap outline-none focus:bg-accent focus:text-accent-foreground aria-[valuetext=Empty]:text-muted-foreground data-[segment=literal]:px-0 data-[segment=literal]:text-muted-foreground';
+/**
+ * A code editor's height from its text alone: a line each (a long one counts by its length), one to ten. Known before
+ * CodeMirror loads, so nothing around the editor moves when it does, and a longer text scrolls inside it.
+ */
+export const code_height = (text: string) =>
+	`${Math.min(10, text.split('\n').reduce((lines, line) => lines + Math.max(1, Math.ceil(line.length / 64)), 0)) * 1.25 + 0.75}rem`;
+
+/** Why a value is refused: one line laid over the gap under its box, so no field below it moves; its box is `relative`. */
+export const PROBLEM =
+	'pointer-events-none absolute top-full left-0 z-10 mt-0.5 max-w-full truncate text-xs text-destructive';

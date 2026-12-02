@@ -39,7 +39,7 @@ the currency's minor digits once the box loses focus. Kept as its exact decimal 
 	import { watch } from '../behaviors/index.js';
 	import { COUNTRY_CODES, flagOf } from '../primitives/country-picker/country-picker.svelte';
 	import { cn, use_controls } from '../primitives/utils.js';
-	import { CONTROL } from './classes.js';
+	import { CONTROL, PROBLEM } from './classes.js';
 	import CopyText from '../primitives/copy-text/copy-text.svelte';
 	import { format, minorDigits, moneyProblem } from './kind.js';
 
@@ -122,7 +122,7 @@ the currency's minor digits once the box loses focus. Kept as its exact decimal 
 	<div
 		class={cn(
 			CONTROL,
-			'flex items-center gap-0 px-0 font-normal focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 focus-within:ring-inset',
+			'relative flex items-center gap-0 px-0 font-normal focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 focus-within:ring-inset',
 			off && 'cursor-not-allowed bg-muted opacity-50',
 			(invalid || problem !== null) && 'border-destructive'
 		)}
@@ -141,6 +141,7 @@ the currency's minor digits once the box loses focus. Kept as its exact decimal 
 			autocomplete="off"
 			class="h-full min-w-0 flex-1 bg-transparent px-3 tabular-nums outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
 			placeholder={minor === undefined || minor === 0 ? '0' : `0.${'0'.repeat(minor)}`}
+			title={problem}
 			value={shown}
 			disabled={off}
 			aria-invalid={invalid || problem !== null ? 'true' : undefined}
@@ -157,6 +158,6 @@ the currency's minor digits once the box loses focus. Kept as its exact decimal 
 			onblur={() => (focused = false)}
 			oninput={(e) => input(e.currentTarget.value)}
 		/>
+		{#if problem}<p class={PROBLEM} role="alert">{problem}</p>{/if}
 	</div>
-	{#if problem}<p class="text-xs text-destructive">{problem}</p>{/if}
 {/if}

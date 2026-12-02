@@ -27,6 +27,7 @@ import { type EngineError } from '../errors.ts';
 import { FuselageError, from_store } from '../../protocol/errors.ts';
 import { Reads, Manifest, Guest } from '../services.ts';
 import { SqlReadCapture, TenantDb as TenantDbService } from '../db/tenant-db.ts';
+import { storable } from '../db/wire.ts';
 import { Ai, Logs, type LogsShape } from '../ports.ts';
 
 import { decodeInput, type Decoded } from '../callables/decode.ts';
@@ -1013,6 +1014,12 @@ export const lower_read = Effect.fn('Fuselage.lower_read')(function* (
 	member: string,
 	args: readonly Json[]
 ): Effect.fn.Return<ReadIR, FuselageError> {
+	if (!storable(args))
+		return yield* FuselageError.make(
+			'invalid',
+			'decode',
+			'A read holds a character no stored value can: a NUL or an unpaired surrogate.'
+		);
 	const [decoded, decodedArgs] = yield* decoderCall(member, args);
 	return yield* decodeRead(catalog_of(m), decoded, decodedArgs).pipe(
 		Effect.mapError((error) => FuselageError.make('invalid', 'decode', error.message, error))

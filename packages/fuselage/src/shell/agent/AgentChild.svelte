@@ -173,7 +173,7 @@
 					data-subagent-resume><Icon name="lucide:play" class="size-3.5" />{t('Resume')}</Button
 				>{/if}
 		</header>
-		<div class="grid gap-5 p-4">
+		<div class="grid grid-cols-1 gap-5 p-4">
 			{#if error !== null}<p role="alert" class="text-destructive">{error}</p>{/if}
 			<p class="border-b border-border pb-4 text-muted-foreground" data-subagent-elapsed>
 				{#if reported === 'running' && Number.isFinite(startedAt)}

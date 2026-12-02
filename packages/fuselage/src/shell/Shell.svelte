@@ -662,8 +662,12 @@
 				if (result.failure.status === 401 && !printing && !is_open_route(config.manifest, current))
 					navigate(`/sign-in?next=${encodeURIComponent(url.pathname + url.search)}`, true);
 				else if (
-					result.failure.status !== 401 ||
-					(current.kind !== 'sign_in' && current.kind !== 'invite')
+					!(
+						(result.failure.status === 401 &&
+							(current.kind === 'sign_in' || current.kind === 'invite')) ||
+						((result.failure.status === 402 || result.failure.status === 403) &&
+							current.kind === 'sign_in')
+					)
 				)
 					failure = {
 						code: result.failure.code,

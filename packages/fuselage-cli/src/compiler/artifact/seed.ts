@@ -443,13 +443,23 @@ export const seedRows = Effect.fn('fuselage.seedRows')(function* (
 	m: EngineManifest,
 	bank: string,
 	cache: string,
-	errors: CheckDiagnostic[]
+	errors: CheckDiagnostic[],
+	treeOverride?: string
 ) {
 	const fs = yield* FileSystem.FileSystem;
 	const seeder = yield* loadSeeder(root, cache, errors);
 	if (seeder === null) return undefined;
-	if (seeder?.bank === undefined) return null;
-	const { tree, start = [] } = seeder.bank;
+	if (seeder?.bank === undefined && treeOverride === undefined) return null;
+	const start = seeder?.bank?.start ?? [];
+	const tree = treeOverride ?? seeder?.bank?.tree ?? '';
+	if (tree.length === 0 || tree.includes('/') || tree.includes('\\') || tree === '.' || tree === '..') {
+		errors.push({
+			code: 'seed/bank',
+			path: 'seed',
+			message: `invalid bank tree name '${tree}'`
+		});
+		return undefined;
+	}
 	const directory = join(bank, tree);
 	if (!(yield* fs.exists(directory)) || (yield* fs.stat(directory)).type !== 'Directory') {
 		errors.push({

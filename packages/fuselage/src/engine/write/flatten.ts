@@ -2,7 +2,7 @@
 // row, relation actions made explicit. Decode checks the model's input allowlist at every nesting level and reports
 // every offender at once; nothing is ever deleted by omission.
 import { Array as EffectArray, Predicate, Result, Schema } from 'effect';
-import { input_schema } from '@norbital-ai/store/kind';
+import { input_schema, is_plain_date } from '@norbital-ai/store/kind';
 
 import type { Json } from '../../decl/values.ts';
 import type { Change, EngineActor, InputPath, NativeWriteConflict, RowData } from '../contracts.ts';
@@ -14,6 +14,7 @@ import { clock_default, compile_var, evaluate_var } from '@norbital-ai/store/var
 import { decodeInput, type InputSpec } from '../callables/decode.ts';
 import { canonicalPhone } from '../identity/address.ts';
 import { storedWireValue } from '../db/stored.ts';
+import { storable } from '../db/wire.ts';
 import { SYSTEM_COLUMN_SET } from '@norbital-ai/store';
 import { FuselageError } from '../../protocol/errors.ts';
 
@@ -173,6 +174,10 @@ export class Flattener {
 			}
 			if (sel !== 'any' && !sel.columns.includes(k)) {
 				this.bad(at, `'${k}' is not accepted here`);
+				continue;
+			}
+			if (!storable(v)) {
+				this.bad(at, 'holds a character that cannot be stored (a NUL or an unpaired surrogate)');
 				continue;
 			}
 			const shape = this.shapeOf(model, k);
@@ -481,6 +486,15 @@ const isPhone = (spec: EngineManifest['models'][string]['fields'][string] | unde
 	spec?.kind === 'text' && spec.format === 'phone' && spec.many !== true;
 const isInputKind = (v: unknown): v is InputSpec[string] =>
 	v !== null && typeof v === 'object' && 'kind' in v && typeof v.kind === 'string';
+/** A day PostgreSQL holds: an actual Gregorian day from year 1 (it has no year 0). */
+const isDay = (v: Json): v is string => is_plain_date(v) && v >= '0001';
+const INSTANT = /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
+/**
+ * An instant in an ISO form on an actual day: `Date.parse` alone also takes prose (`'Feb 28 2026'`, `'0'`) and rolls
+ * February 30 into March, which PostgreSQL then reads its own way or refuses.
+ */
+const isInstant = (v: Json): v is string =>
+	typeof v === 'string' && INSTANT.test(v) && isDay(v.slice(0, 10)) && !Number.isNaN(Date.parse(v.replace(' ', 'T')));
 /** One stored value against its kind; `null` is left to NOT NULL and the required check. */
 export function decodeValue(
 	f: FieldInfo,
@@ -529,11 +543,13 @@ export function decodeValue(
 			return typeof v === 'boolean' ? null : 'expected true or false';
 		// a date and an instant are their ISO text, the one shape the wire carries both ways
 		case 'date':
-			return Result.isSuccess(Schema.decodeUnknownResult(input_schema({ kind: 'date' }))(v))
-				? null
-				: 'expected a date';
+			return isDay(v) ? null : 'expected a date';
 		case 'instant':
-			return str && !Number.isNaN(Date.parse(v)) ? null : 'expected an instant';
+			return isInstant(v) ? null : 'expected an instant';
+		case 'time':
+			return Result.isSuccess(Schema.decodeUnknownResult(input_schema({ kind: 'time' }))(v))
+				? null
+				: 'expected a time (HH:MM)';
 		case 'id':
 			return str ? null : 'expected an id';
 		case 'ref':
@@ -549,12 +565,7 @@ export function decodeValue(
 			const date = f.period_of === 'date',
 				[lo, hi] = date ? ['from', 'to'] : ['start', 'end'];
 			const end = (x: Json | undefined) =>
-				typeof x === 'string' &&
-				Result.isSuccess(
-					Schema.decodeUnknownResult(input_schema(date ? { kind: 'date' } : { kind: 'instant' }))(x)
-				)
-					? x
-					: undefined;
+				typeof x === 'string' && (date ? isDay(x) : isInstant(x)) ? x : undefined;
 			if (!Predicate.isObject(v) || !Object.keys(v).every((k) => k === lo || k === hi))
 				return `expected a period { ${lo}, ${hi} }`;
 			const a = end(v[lo]);

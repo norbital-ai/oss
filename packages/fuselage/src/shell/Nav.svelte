@@ -546,7 +546,7 @@
 				)}
 			>
 				<Icon name="lucide:circle-alert" class="size-3.5 shrink-0" />
-				{#if expanded}<span class="min-w-0 flex-1">{notice.text}</span
+				{#if expanded}<span class="min-w-0 flex-1 wrap-anywhere">{notice.text}</span
 					>{#if notice.href !== undefined}<span class="shrink-0 font-medium underline"
 							>{notice.action ?? t('Open')}</span
 						>{/if}{/if}
@@ -689,9 +689,9 @@
 			class={expanded ? 'p-1' : 'w-60 p-1'}
 		>
 			<div class="px-2 py-1.5">
-				<p class="text-xs font-medium">{model.user.name}</p>
-				{#if model.user.email}<p class="text-tiny text-muted-foreground">{model.user.email}</p>{/if}
-				<p class="text-tiny text-muted-foreground">
+				<p class="text-xs font-medium wrap-anywhere">{model.user.name}</p>
+				{#if model.user.email}<p class="text-tiny text-muted-foreground wrap-anywhere">{model.user.email}</p>{/if}
+				<p class="text-tiny text-muted-foreground wrap-anywhere">
 					{t('Role: {role}').replace('{role}', model.user.role)}
 				</p>
 				{#if build !== null}<p

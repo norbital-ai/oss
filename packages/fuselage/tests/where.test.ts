@@ -2,6 +2,7 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
 import type { Reader } from '../src/engine/contracts.ts';
+import { WHERE_MAX_LIST } from '../src/decl/where.ts';
 import { browser_catalog, catalog } from '../src/protocol/catalog.ts';
 import { contains, evaluate, midnight, startOfDate } from '../src/engine/query/eval.ts';
 import {
@@ -70,7 +71,7 @@ describe('one invalid row per shape', () => {
 		[
 			'orders',
 			'list past WHERE_MAX_LIST',
-			{ qty: { in: Array.from({ length: 1001 }, (_, i) => i) } }
+			{ qty: { in: Array.from({ length: WHERE_MAX_LIST + 1 }, (_, i) => i) } }
 		],
 		['accounts', 'count not an integer', { orders: { count: { eq: 1.5 } } }],
 		['accounts', 'count negative', { orders: { count: { gte: -1 } } }],

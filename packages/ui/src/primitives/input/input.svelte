@@ -114,7 +114,7 @@ copyable text, no field chrome; `disabled` (or an enclosing disabled form) keeps
 				'inline-flex max-w-full min-w-0 items-start text-sm text-foreground tabular-nums',
 				className
 			)}
-			><span class="min-w-0 break-words whitespace-pre-wrap select-text"
+			><span class="line-clamp-3 min-w-0 break-words whitespace-pre-wrap select-text"
 				>{@render readonlyValue()}</span
 			></span
 		>
@@ -123,6 +123,7 @@ copyable text, no field chrome; `disabled` (or an enclosing disabled form) keeps
 			id={restProps.id ?? undefined}
 			text={value === undefined || value === null || value === '' ? '' : String(value)}
 			class={cn('tabular-nums', className)}
+			clamp
 		>
 			{@render readonlyValue()}
 		</CopyText>

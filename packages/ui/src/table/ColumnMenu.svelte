@@ -95,7 +95,9 @@ A column heading's menu: pin or unpin, hide, move left or right, reset its width
 		disabled={off}
 		{onclick}
 	>
-		<Glyph name={glyph} class="text-muted-foreground size-3.5 shrink-0" />{label}
+		<Glyph name={glyph} class="text-muted-foreground size-3.5 shrink-0" /><span class="truncate"
+			>{label}</span
+		>
 	</button>
 {/snippet}
 

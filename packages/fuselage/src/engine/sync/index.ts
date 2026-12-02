@@ -68,6 +68,8 @@ export type RemoteSync = {
 	readonly every: string;
 	/** The configuration field whose values partition its read (one cursor each). */
 	readonly partitions: string | undefined;
+	/** Opt-in batched outbound delivery size (`batch(size, fn)`). */
+	readonly writeBatch: number | undefined;
 	readonly entry: SyncEntry;
 };
 export const EVERY = '15min';
@@ -94,6 +96,7 @@ export const syncs_of = (m: EngineManifest): ReadonlyMap<string, RemoteSync> => 
 								write: entry.write === true,
 								every: entry.every ?? EVERY,
 								partitions: entry.partitions,
+								writeBatch: entry.write_batch,
 								entry
 							}
 						]
@@ -159,6 +162,11 @@ export type SyncsShape = {
 		id: string,
 		actor: string
 	) => Effect.Effect<{ readonly retired: number }, EngineError>;
+	/** Clears sync read cursors/health for an instance (or one sync) so it re-snapshots cleanly on the next run. */
+	readonly reset: (
+		instance: string,
+		sync?: string
+	) => Effect.Effect<{ readonly reset: number }, EngineError>;
 	/** The definition's `test` body for a paired instance: fails with the body's failure; no body passes. */
 	readonly test: (instance: string) => Effect.Effect<void, EngineError>;
 	/**
@@ -345,6 +353,7 @@ export const SyncsLive = Layer.effect(
 				return { replayed: answer.replayed };
 			}),
 			invalidate: reading.invalidate,
+			reset: reading.reset,
 			page: reading.page,
 			hint: hinting.hint,
 			test: Effect.fn('Syncs.test')(function* (instance: string) {

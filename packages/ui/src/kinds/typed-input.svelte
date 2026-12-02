@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { PROBLEM } from './classes.js';
 	// A kind typed as text (int, number, decimal, text): the value changes only when the text parses, so a
 	// half-typed "1." never reaches the draft as a wrong number, and a parse problem shows under the box.
 	import { KINDS } from './registry.js';
@@ -52,6 +53,7 @@
 	}
 </script>
 
+<div class="relative w-full min-w-0">
 <Input
 	{id}
 	value={text}
@@ -70,5 +72,7 @@
 	aria-invalid={invalid || problem !== null ? 'true' : undefined}
 	{disabled}
 	{placeholder}
+	title={problem}
 />
-{#if problem}<p class="text-xs text-destructive">{problem}</p>{/if}
+	{#if problem}<p class={PROBLEM} role="alert">{problem}</p>{/if}
+</div>

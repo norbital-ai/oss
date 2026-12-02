@@ -50,11 +50,11 @@ space left in its parent.
 	]}
 >
 	<Glyph name={icon} class={danger ? 'text-destructive size-6' : 'text-muted-foreground size-6'} />
-	<h3 class={['max-w-md text-sm font-medium break-words', danger && 'text-destructive']}>
+	<h3 class={['w-full max-w-md text-sm font-medium break-words', danger && 'text-destructive']}>
 		{title}
 	</h3>
-	{#if hint}<p class="text-meta max-w-md break-words">{hint}</p>{/if}
-	{#if children}<div class="mt-2 flex flex-wrap items-center justify-center gap-2">
+	{#if hint}<p class="text-meta w-full max-w-md break-words">{hint}</p>{/if}
+	{#if children}<div class="mt-2 flex max-w-full flex-wrap items-center justify-center gap-2">
 			{@render children()}
 		</div>{/if}
 </div>

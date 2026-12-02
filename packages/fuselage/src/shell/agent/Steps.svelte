@@ -66,7 +66,7 @@
 	{@attach !activity && working ? tail.viewport : undefined}
 	class={activity
 		? 'min-w-0 w-full space-y-1'
-		: 'mt-1.5 ml-1 max-h-72 min-w-0 w-full space-y-0.5 overflow-y-auto overscroll-contain border-l border-border pl-3 pr-1'}
+		: 'mt-1.5 ml-1 max-h-72 min-w-0 space-y-0.5 overflow-y-auto overscroll-contain border-l border-border pl-3 pr-1'}
 	data-steps-list
 >
 	{#each steps as s (s.id)}
@@ -184,7 +184,7 @@
 						/>{/if}
 				</summary>
 				{#if opened.has(s.id)}
-					<div class="mt-1 mb-2 grid min-w-0 w-full gap-1.5 text-xs">
+					<div class="mt-1 mb-2 grid min-w-0 w-full grid-cols-1 gap-1.5 text-xs">
 						{#if report !== null}
 							<div class="max-h-56 overflow-auto rounded-md text-micro" data-step-pane="output">
 								<CodeEditor
@@ -197,7 +197,7 @@
 								/>
 							</div>
 						{:else if tool === undefined}
-							<p class="whitespace-pre-wrap text-muted-foreground italic" data-reasoning>
+							<p class="whitespace-pre-wrap wrap-anywhere text-muted-foreground italic" data-reasoning>
 								{s.reasoning}
 							</p>
 						{:else}

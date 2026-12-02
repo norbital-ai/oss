@@ -1219,8 +1219,10 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 						<h2 class="min-w-0 truncate text-sm leading-5 font-semibold">
 							{titled}
 						</h2>
-						{#if badge || icon}<Badge variant="outline" title={hint}>
-								{#if icon}<Icon {icon} class="size-3" />{/if}{badge ?? ''}
+						{#if badge || icon}<Badge variant="outline" class="max-w-1/2" title={hint}>
+								{#if icon}<Icon {icon} class="size-3 shrink-0" />{/if}<span class="truncate"
+									>{badge ?? ''}</span
+								>
 							</Badge>{/if}
 						{#if openState !== null}
 							{@const changes = openState === 'ChangesRequested'}
@@ -1508,7 +1510,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	<!-- the body fits the record: a section or table inside scrolls itself; past their floors, the body scrolls. It is
 	     exactly as wide as the frame around it: a wider body gives that frame a width to be scrolled sideways by -->
 	<div
-		class="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto [overflow-wrap:anywhere]"
+		class="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto [overflow-wrap:break-word]"
 		data-record-body
 	>
 		<!-- Keep a non-null view available to authored cleanup during teardown. -->

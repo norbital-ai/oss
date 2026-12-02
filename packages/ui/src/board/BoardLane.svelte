@@ -467,7 +467,7 @@
 		{#if typeof card === 'function'}{@render card({ row })}
 		{:else}
 			{#each fields as f, i (f)}<span
-					class={i === 0 ? 'font-medium' : 'text-muted-foreground text-xs'}
+					class={i === 0 ? 'line-clamp-2 font-medium' : 'text-muted-foreground truncate text-xs'}
 					>{#if i === 0 && (kinds.catalog?.[of]?.record_label !== undefined || typeof row['$label'] === 'string' || kinds.catalog?.[of]?.label.length === 0) && recordText(kinds.catalog?.[of], row)}<span
 							data-record-label>{recordText(kinds.catalog?.[of], row)}</span
 						>{:else}<Value

@@ -684,7 +684,7 @@
 									? '此工作区尚不支持这个操作。'
 									: 'This workspace can’t do that yet.'}
 						</p>
-						{#if plan.message}<p class="mt-1 text-muted-foreground">{plan.message}</p>{/if}
+						{#if plan.message}<p class="mt-1 text-muted-foreground wrap-anywhere">{plan.message}</p>{/if}
 						{#if build}
 							<p class="mt-2 text-muted-foreground">
 								{cn
@@ -741,11 +741,11 @@
 					</p>
 					<div class="min-h-0 flex-1 overflow-y-auto pr-1">
 						{#if plan.note && index < 0}
-							<div class="mb-3 rounded-md border bg-muted/50 p-2" data-tour-note>
+							<div class="mb-3 border-l-2 pl-2" data-tour-note>
 								<p class="font-medium">
 									{cn ? '没有直接完成此目标的方法。' : 'There’s no direct way to do this here.'}
 								</p>
-								<p class="mt-1 text-muted-foreground">{plan.note}</p>
+								<p class="mt-1 text-muted-foreground wrap-anywhere">{plan.note}</p>
 							</div>
 						{/if}
 						<Timeline {entries} label={cn ? '路线' : 'Route'} />

@@ -1185,7 +1185,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 					>
 						<table
 							class={[
-								'min-w-full border-separate border-spacing-0 text-xs [&_td]:h-9 [&_td]:border-b [&_tbody>tr:last-child>td]:border-b-0 dark:[&_tbody>tr:last-child>td]:border-b [&_td]:px-3 [&_td]:py-0 [&_td]:whitespace-nowrap dark:[&_td:not(:last-child)]:border-r [&_th]:h-9 [&_th]:border-b [&_th]:px-3 [&_th]:text-left [&_th]:text-xs [&_th]:text-muted-foreground dark:[&_th]:text-[13px] dark:[&_th]:text-foreground [&_th]:font-medium dark:[&_th:not(:last-child)]:border-r',
+								'min-w-full border-separate border-spacing-0 text-xs [overflow-wrap:normal] [&_td]:h-9 [&_td]:border-b [&_tbody>tr:last-child>td]:border-b-0 dark:[&_tbody>tr:last-child>td]:border-b [&_td]:px-3 [&_td]:py-0 [&_td]:whitespace-nowrap dark:[&_td:not(:last-child)]:border-r [&_th]:h-9 [&_th]:border-b [&_th]:px-3 [&_th]:text-left [&_th]:text-xs [&_th]:text-muted-foreground dark:[&_th]:text-[13px] dark:[&_th]:text-foreground [&_th]:font-medium dark:[&_th:not(:last-child)]:border-r',
 								cols.locked ? 'table-fixed' : 'w-max'
 							]}
 							style={cols.locked ? `width:${cols.total_width}px` : undefined}
@@ -1238,7 +1238,12 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 											<span
 												class={['flex min-w-0 items-center gap-1', numeric(f) && 'justify-end']}
 											>
-												<span class="truncate whitespace-nowrap">{colLabel(c)}</span>
+												<span
+													class={[
+														'truncate whitespace-nowrap',
+														!cols.locked && colW === undefined && 'max-w-80'
+													]}>{colLabel(c)}</span
+												>
 												{@render columnInfo(c)}
 												{#if isPinned}<Glyph
 														name="pin"
@@ -1373,8 +1378,9 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 													<!-- one line: every row keeps its height, a long value truncates, its full text is the tooltip; a column that draws its own cell has none, since the raw value is not what it shows -->
 													<div
 														class={[
-															'truncate [&_[data-enum-list]]:flex-nowrap',
-															!embedded && !cols.locked && w === undefined && 'max-w-80'
+															// whatever draws the cell (a read-only field wraps by default) keeps that line
+															'truncate [&_[data-enum-list]]:flex-nowrap [&_*:not(textarea)]:whitespace-nowrap [&_[data-readonly]>span:first-child]:truncate',
+															!cols.locked && w === undefined && 'max-w-80'
 														]}
 														title={col.cell ? undefined : fullText(row, col.field) || undefined}
 													>

@@ -55,6 +55,7 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 	import { renderer_of } from './context.js';
 	import { arcOf, currencyOf, format, shownKind, value_object } from './kind.js';
 	import { KINDS } from './registry.js';
+	import { code_height } from './classes.js';
 	import Self from './show.svelte';
 	import StateBadge from './state-badge.svelte';
 	import StructuredData from './structured-data.svelte';
@@ -104,17 +105,17 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 
 {#snippet inline()}
 	{#if kind.kind === 'text' && kind.format === 'email'}
-		<a class={cn('underline-offset-2 hover:underline', className)} href={`mailto:${text}`}>{text}</a
+		<a class={cn('min-w-0 break-words underline-offset-2 hover:underline', className)} href={`mailto:${text}`}>{text}</a
 		>
 	{:else if kind.kind === 'text' && kind.format === 'url'}
 		<a
-			class={cn('underline-offset-2 hover:underline', className)}
+			class={cn('min-w-0 break-words underline-offset-2 hover:underline', className)}
 			href={text}
 			target="_blank"
 			rel="noopener">{text}</a
 		>
 	{:else}
-		<span class={cn(numeric && 'tabular-nums', className)}>{text}</span>
+		<span class={cn('min-w-0 break-words', numeric && 'tabular-nums', className)}>{text}</span>
 	{/if}
 {/snippet}
 
@@ -134,7 +135,7 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 {:else if kind.kind === 'state' && typeof v === 'string'}
 	<StateBadge {ctx} state={v} label={words(v, name)} class={className} />
 {:else if kind.kind === 'enum' && (typeof v === 'string' || Arr.isArray<Value>(v))}
-	<span {id} class={cn('inline-flex flex-wrap gap-1', className)} data-enum-list>
+	<span {id} class={cn('inline-flex max-w-full flex-wrap gap-1', className)} data-enum-list>
 		{#each Arr.isArray<Value>(v) ? v.map(String) : [v] as item (item)}<Badge
 				variant="outline"
 				class="font-medium"
@@ -144,15 +145,18 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 {:else if kind.kind === 'text' && kind.format === 'markdown' && typeof v === 'string'}
 	<ReadonlyMarkdown value={v} {id} class={className} />
 {:else if kind.kind === 'text' && kind.format === 'cel' && typeof v === 'string'}
-	{#if readonly}<CodeEditor
-			{id}
-			language="javascript"
-			wrap
-			readonly
-			min_height="2.25rem"
-			value={v}
-			aria-label={name}
-		/>
+	{#if readonly}<div style:height={code_height(v)} data-code-box>
+			<CodeEditor
+				{id}
+				language="javascript"
+				wrap
+				readonly
+				size="fill"
+				min_height="0"
+				value={v}
+				aria-label={name}
+			/>
+		</div>
 	{:else}<code class={cn('font-mono text-xs whitespace-pre-wrap wrap-anywhere', className)} data-cel
 			>{v}</code
 		>{/if}
@@ -208,7 +212,13 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 		<StructuredData {ctx} value={v} mode="view" {name} {row} />
 	</div>
 {:else if readonly}
-	<CopyText {id} {text} class={numeric ? 'tabular-nums' : undefined}>{@render inline()}</CopyText>
+	<!-- a one-line field's value holds three lines at most; a long text field (a textarea when edited) reads in full -->
+	<CopyText
+		{id}
+		{text}
+		clamp={!(kind.kind === 'text' && (kind.max ?? 0) > 200)}
+		class={numeric ? 'tabular-nums' : undefined}>{@render inline()}</CopyText
+	>
 {:else}
 	{@render inline()}
 {/if}

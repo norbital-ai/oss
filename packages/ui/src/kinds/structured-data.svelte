@@ -77,7 +77,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 		return unit?.trim() && !label.trim().endsWith(`(${unit})`) ? `${label} (${unit})` : label;
 	};
 	const enumLike = (value: unknown): value is string =>
-		typeof value === 'string' && /^[A-Z][A-Z0-9_]*$/.test(value);
+		typeof value === 'string' && /^[A-Z][A-Z0-9_]{0,47}$/.test(value);
 	const enumList = (value: unknown): readonly string[] | null =>
 		Array.isArray(value) && value.length > 0 && value.every(enumLike) ? value : null;
 	/** A JSON leaf fits a compact column unless it is a nested object or a list of objects. */
@@ -88,6 +88,8 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 		return value === null || value === undefined || typeof value !== 'object';
 	};
 
+	/** Levels that indent; a deeper section lies flush under its parent, so a deep value keeps its width. */
+	const DEEP = 4;
 	const pointer = (path: string, key: string | number) =>
 		`${path}/${String(key).replace(/~/g, '~0').replace(/\//g, '~1')}`;
 	const shape = (kind: Kind | undefined, value: Value | undefined): Kind | undefined => {
@@ -169,6 +171,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 	import { field_entry } from './builtin/index.js';
 	import { armValue, format_value, inferKind, initial, wideKind } from './kind.js';
 	import { FIELD_TYPES, json_schema_from_rows, json_schema_rows } from './json-schema-rows.js';
+	import { code_height } from './classes.js';
 	import { provideControls, ui_text } from '../primitives/utils.js';
 	import { humanize } from '../text/messages.js';
 	import {
@@ -432,14 +435,21 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 					)
 			);
 	});
+	// One level draws at most LIMIT fields, rows or chips until asked for the rest: a 200-property object or a 1,000-item
+	// list is a screen of it and a count, never a page of rows. A refusal shows everything: its field may be past the cut.
+	const LIMIT = 24,
+		CHIPS = 8;
+	let all = $state(false);
+	const capped = $derived(!all && !errors?.size);
+	const drawn = $derived(capped ? fields.slice(0, LIMIT) : fields);
 	const groups = $derived(
 		jsonSchemaGroups(
-			{ ...spec, properties: Object.fromEntries(fields.map((field) => [field.key, field.schema])) },
+			{ ...spec, properties: Object.fromEntries(drawn.map((field) => [field.key, field.schema])) },
 			document
 		).map((group) => ({
 			...group,
 			fields: group.fields.flatMap((member) => {
-				const field = fields.find((field) => field.key === member.name);
+				const field = drawn.find((field) => field.key === member.name);
 				return field ? [field] : [];
 			})
 		}))
@@ -511,7 +521,8 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 						return plan.kind === 'custom' && field_entry(plan, host) !== undefined;
 					})
 				)
-			: itemKind.kind === 'object' || (itemKind.kind === 'json' && itemKind.shape === undefined)) &&
+			: itemKind.kind === 'object' ||
+				(itemKind.kind === 'json' && (itemKind.shape === undefined || itemKind.shape.kind === 'object'))) &&
 			(visiblePairs.length > 0
 				? visiblePairs.every((pair) =>
 						[pair.before, pair.value]
@@ -521,7 +532,14 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 				: json_schema_kind(structuredSchema(itemSchema, document)).kind === 'object')
 	);
 	const itemSpec = $derived(node(structuredSchema(itemSchema, document)));
-	const itemObjectKind = $derived(itemKind?.kind === 'object' ? itemKind : undefined);
+	// a JSON item shaped as an object is a record too: its fields are the list's columns
+	const itemObjectKind = $derived(
+		itemKind?.kind === 'object'
+			? itemKind
+			: itemKind?.kind === 'json' && itemKind.shape?.kind === 'object'
+				? itemKind.shape
+				: undefined
+	);
 	const listFields = $derived(
 		recordList
 			? itemObjectKind
@@ -537,7 +555,9 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 					]
 			: ['value']
 	);
-	const tableRows = $derived<DataRow[]>(visiblePairs.map((_, at) => ({ id: String(at), at })));
+	const tableRows = $derived<DataRow[]>(
+		(capped ? visiblePairs.slice(0, LIMIT) : visiblePairs).map((_, at) => ({ id: String(at), at }))
+	);
 	const tableColumns = $derived<readonly Col<DataRow>[]>(
 		listFields.map((field) => {
 			const spec = structuredSchema(itemSpec.properties?.[field] ?? true, document);
@@ -701,6 +721,24 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 	];
 </script>
 
+{#snippet rest(total: number, limit = LIMIT)}
+	{#if capped && total > limit}
+		{@const more = t('more').replace('{n}', String(total - limit))}
+		{#if limit === CHIPS}<button
+				type="button"
+				class="text-muted-foreground hover:text-foreground rounded-sm px-1.5 text-sm"
+				data-structured-more
+				onclick={() => (all = true)}>{more}</button
+			>
+		{:else}<Button
+				class="m-1 justify-self-start text-muted-foreground"
+				variant="ghost"
+				data-structured-more
+				onclick={() => (all = true)}>{more}</Button
+			>{/if}
+	{/if}
+{/snippet}
+
 {#snippet schemaField({ row }: { row: SchemaRow })}
 	<span
 		class:font-medium={row.section}
@@ -781,11 +819,11 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 		     structure opens the popover -->
 		{@const cellKind = nativeKind ?? json_schema_kind(child)}
 		{@const complex =
-			recordList &&
 			(cellKind.many === true ||
 				['object', 'record', 'union', 'json'].includes(cellKind.kind) ||
 				(cellKind.kind === 'custom' && !field_entry(cellKind, host))) &&
-			(dataEntries(next) !== undefined ||
+			(currentMode === 'edit' ||
+				dataEntries(next) !== undefined ||
 				(Array.isArray(next) && !(currentMode === 'view' && scalarList(next))))}
 		{#snippet cellValue()}
 			{@render dataSelf(entry, field, next, previous, nativeKind, child, index, held, heldBefore)}
@@ -927,6 +965,9 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 						object[field.key]
 					)}
 					data-schema-field={childName(field.key)}
+					title={title(field.key, field.schema, field.kind).length > 40
+						? title(field.key, field.schema, field.kind)
+						: undefined}
 				>
 					<FieldControl
 						id={`${controlId}-${field.key}`}
@@ -963,6 +1004,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 		{#if group.title || group.advanced}
 			<details
 				class="structured-section"
+				class:structured-deep={depth >= DEEP}
 				open={!group.advanced ||
 					group.fields.some((field) =>
 						[...(errors?.keys() ?? [])].some(
@@ -979,6 +1021,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 			</details>
 		{:else}{@render fieldRows(group.fields)}{/if}
 	{/each}
+	{@render rest(fields.length)}
 	{#if !fields.length}<p class="structured-empty text-xs text-muted-foreground">
 			{currentMode === 'diff' ? 'No changes' : 'Empty object'}
 		</p>{/if}
@@ -1044,15 +1087,18 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 	{:else}<p class="structured-empty text-xs text-muted-foreground">
 			{currentMode === 'diff' && changes_only ? 'No changes' : 'Empty array'}
 		</p>{/if}
+	{@render rest(visiblePairs.length)}
 	{#if !locked}<Button
 			class="m-1 justify-self-start text-muted-foreground"
 			variant="ghost"
 			disabled={controls.disabled || (bounds.max !== undefined && list.length >= bounds.max)}
-			onclick={() =>
+			onclick={() => {
+				all = true;
 				on_change?.([
 					...list,
 					itemKind ? initial(itemKind) : jsonSchemaInitial(schemaAt(list.length), document)
-				])}><Icon icon="lucide:plus" class="size-3.5" />{t('add')}</Button
+				]);
+			}}><Icon icon="lucide:plus" class="size-3.5" />{t('add')}</Button
 		>{/if}
 {/snippet}
 
@@ -1088,23 +1134,32 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 	{:else if enumLike(held)}
 		<Badge variant="outline" class="font-medium" data-enum-value={held}>{held}</Badge>
 	{:else if (entries || Array.isArray(held)) && (declared.many === true || ['json', 'custom', 'object', 'record', 'union'].includes(declared.kind))}
-		{#if depth >= 24}<CodeEditor
-				language="json"
-				readonly
-				wrap
-				value={JSON.stringify(visible(held, shape(declaredKind, held), host), null, 2)}
-				aria-label={name || 'Nested value'}
-			/>
-		{:else}<Self
+		{#if depth >= 24}
+			{@const source = JSON.stringify(visible(held, shape(declaredKind, held), host), null, 2)}
+			<div style:height={code_height(source)} data-code-box>
+				<CodeEditor
+					language="json"
+					readonly
+					wrap
+					size="fill"
+					min_height="0"
+					value={source}
+					aria-label={name || 'Nested value'}
+				/>
+			</div>
+		{:else}
+			<!-- already reading and no structure planned: the value is not what its schema says, so its own shape draws it -->
+			{@const stray = currentMode === 'view' && layout === undefined}
+			<Self
 				{ctx}
-				schema={rawSchema}
-				kind={declaredKind}
+				schema={stray ? undefined : rawSchema}
+				kind={stray ? undefined : declaredKind}
 				value={held}
 				mode="view"
 				{name}
 				row={context}
 				create={newRecord}
-				root={document}
+				root={stray ? undefined : document}
 				depth={depth + 1}
 				{frame}
 			/>{/if}
@@ -1126,6 +1181,9 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 	class:structured-root={depth === 0}
 	class:structured-leaf={layout === undefined && currentMode !== 'schema'}
 	data-structured-data={currentMode}
+	title={layout === undefined && locked && typeof value === 'string' && value.length > 60
+		? value
+		: undefined}
 >
 	{#if currentMode === 'schema' && on_change && !controls.readonly}
 		<Self
@@ -1165,8 +1223,10 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 		>
 	{:else if layout === 'array' && locked && currentMode === 'view' && scalarList(value)}
 		<span class="flex min-w-0 flex-wrap gap-1" data-structured-chips>
-			{#each list as item, index (index)}
-				<span class="bg-muted inline-flex max-w-full min-w-0 items-center rounded-sm px-1.5 text-sm"
+			{#each capped ? list.slice(0, CHIPS) : list as item, index (index)}
+				<span
+					class="bg-muted inline-flex max-w-[min(100%,12rem)] min-w-0 items-center rounded-sm px-1.5 text-sm"
+					title={typeof item === 'string' ? item : undefined}
 					><Self
 						{ctx}
 						schema={schemaAt(index)}
@@ -1184,14 +1244,17 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 					/></span
 				>
 			{/each}
+			{@render rest(list.length, CHIPS)}
 		</span>
 	{:else if layout}
 		{#if heading}<details
 				class="structured-section structured-nested"
 				class:structured-flat={depth === 1 && !frame}
-				open
+				class:structured-deep={depth > DEEP}
+				open={depth <= DEEP ||
+					[...(errors?.keys() ?? [])].some((key) => key === name || key.startsWith(name + '.'))}
 			>
-				<summary
+				<summary title={heading.length > 40 ? heading : undefined}
 					><Icon icon="lucide:chevron-right" class="size-3 shrink-0" /><span>{heading}</span
 					>{#if layout === 'array'}<span class="ml-auto text-xs font-normal text-muted-foreground"
 							>{value === undefined ? previousList.length : list.length}</span
@@ -1427,11 +1490,11 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 		border: 0;
 	}
 	/* The vertical guide sits dead-center under the caret, and inner content LHS aligns exactly with the section label. */
-	.structured-section:not(.structured-flat) > .structured-section-body {
+	.structured-section:not(.structured-flat, .structured-deep) > .structured-section-body {
 		margin-inline-start: calc(var(--sd-inset, 0.75rem) + var(--sd-caret, 0.75rem) / 2 - 0.5px);
 		border-inline-start: 1px solid var(--color-border);
 	}
-	.structured-section:not(.structured-flat) > .structured-section-body > :global(*) {
+	.structured-section:not(.structured-flat, .structured-deep) > .structured-section-body > :global(*) {
 		--sd-inset: calc(var(--sd-caret, 0.75rem) / 2 + var(--sd-caret-gap, 0.375rem) - 0.5px);
 	}
 	.structured-section.structured-flat > .structured-section-body {
@@ -1439,11 +1502,48 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 	}
 	.structured-data :global(input:not([type='checkbox'])),
 	.structured-data :global(textarea),
-	.structured-data :global([role='combobox']),
+	.structured-data :global([role='combobox']:not([data-phone-input] *)),
 	.structured-data :global([data-date-input]) {
 		width: 100%;
 		min-width: 0;
 		max-width: 100%;
+	}
+	/* One line for a name, three for a read value, one for a chip: the whole text is the element's title. */
+	.structured-section > summary > span:first-of-type,
+	.structured-field :global([id$='-label']) {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	/* the label line is as tall as the hint beside it, with or without one: an error's hint arriving moves nothing */
+	.structured-field :global([id$='-label']) {
+		line-height: 1.25rem;
+	}
+	.structured-data :global([data-readonly] > span:first-child) {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: var(--sd-lines, 3);
+		line-clamp: var(--sd-lines, 3);
+		overflow: hidden;
+	}
+	[data-structured-chips] {
+		--sd-lines: 1;
+	}
+	/* a badge is as wide as its word, never the column; in a chip it is the chip */
+	.structured-leaf > :global([data-enum-value]),
+	.structured-leaf > :global([data-enum-list]) {
+		justify-self: start;
+	}
+	[data-structured-chips] :global([data-enum-value]) {
+		padding: 0;
+		border: 0;
+		background: transparent;
+	}
+	/* a chip and a list's cell are marks, not fields: no copy button to widen them or to scroll a clipped line to */
+	[data-structured-chips] :global([data-readonly] button),
+	.structured-data :global(td [data-readonly] button) {
+		display: none;
 	}
 	.structured-boolean {
 		display: flex;

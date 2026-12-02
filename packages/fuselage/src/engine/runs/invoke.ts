@@ -254,6 +254,18 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 				const record = job?.record ?? Effect.succeed(true);
 				// a run that waited runs again from the start on its first clock, its crossings answered from its journal
 				const waited = Option.getOrUndefined(Schema.decodeUnknownOption(WaitState)(run.wait ?? null));
+				const restoredStream: Json | undefined =
+					job !== undefined && run.attempts > 1
+						? (yield* db
+								.rows(Schema.Struct({ stream: Schema.NullOr(Schema.Json) }), {
+									text: `SELECT progress -> '$stream' AS stream FROM sys_run WHERE id = $1`,
+									params: [run.id]
+								})
+								.pipe(
+									Effect.map((rows) => rows[0]?.stream ?? undefined),
+									Effect.catch(() => Effect.succeed(undefined))
+								))
+						: undefined;
 				const journal: WaitState['journal'][number][] = [];
 				let replay = 0,
 					journalBytes = 0;
@@ -777,7 +789,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 									)
 								);
 								const c = new Chain();
-								runPiece(c, 'progressed', `UPDATE sys_run SET progress = CASE WHEN state = 'running' THEN ${c.p({
+								runPiece(c, 'progressed', `UPDATE sys_run SET progress = CASE WHEN state = 'running' THEN coalesce(progress, '{}'::jsonb) || ${c.p({
 										ratio: decoded.ratio ?? null,
 										text: decoded.text?.slice(0, 500) ?? null
 									})}::jsonb ELSE progress END WHERE id IN (SELECT jsonb_array_elements_text(${c.p(job.ids)}::jsonb))`);
@@ -789,6 +801,24 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 								// A progress checkpoint marks a completed work item in a long batch: give the next item its own CPU unit.
 								yield* (yield* RunUnits).next();
 								return { ok: true, value: null };
+							}
+							case 'stream.flush': {
+								if (job === undefined) return { ok: true, value: { yield: false } };
+								if (call.checkpoint !== undefined) {
+									const c = new Chain();
+									runPiece(
+										c,
+										'stream_checkpoint',
+										`UPDATE sys_run SET progress = CASE WHEN state = 'running' THEN coalesce(progress, '{}'::jsonb) || jsonb_build_object('$stream', ${c.p(call.checkpoint)}::jsonb) ELSE progress END WHERE id IN (SELECT jsonb_array_elements_text(${c.p(job.ids)}::jsonb))`
+									);
+									const result = yield* nativeCommit(db.write, live.publish, c, CapturedResult);
+									if (result.captured.some((row) => row.new?.['state'] === 'stopped')) {
+										job.stop();
+										return cross_failure('stopped', 'The run was stopped.');
+									}
+								}
+								yield* (yield* RunUnits).next();
+								return { ok: true, value: { yield: false } };
 							}
 							case 'act': {
 								yield* checkStarter();
@@ -1058,6 +1088,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 								tz: b.tz,
 								seed: run.id,
 								attempt: run.attempts,
+								...(restoredStream === undefined ? {} : { $stream: restoredStream }),
 								...(modelEffect === undefined &&
 								m.automations[run.automation] !== undefined
 									? {

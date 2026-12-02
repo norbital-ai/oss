@@ -23,6 +23,7 @@ import type {
 import type { Duration, FileRef, Id, Json, NonEmpty } from '../values.ts';
 import type { Files } from './facilities.ts';
 import type { DeclaredConvertTarget } from './names.ts';
+import type { StreamPaginate } from '../stream.ts';
 import type { Where } from '../where.ts';
 import type {
 	ConfigurationOf,
@@ -110,6 +111,11 @@ export type SyncCtx<D = never> = Clock &
 	([D] extends [never]
 		? {}
 		: { readonly configuration: ConfigurationOf<D> } & RequestOn<D> & SendOn<D>);
+/**
+ * What a remote sync `read` body sees: `SyncCtx` plus `paginate` (and `stream` / `from` from `WorkspaceQuery`) for
+ * host-buffered, durably checkpointed streaming into the engine's 1,000-row commit pipeline.
+ */
+export type SyncReadCtx<D = never> = SyncCtx<D> & StreamPaginate;
 /**
  * What a file sync body sees: the clock and `query` reads as the member who started the import or export — each root's
  * granting policies filter its output and layers, so a document shows only what that member may read.
@@ -340,6 +346,27 @@ type RemoteWriteResult = { readonly $id?: string; readonly $version?: string } |
  * 	}
  * });
  */
+const WRITE_BATCH = Symbol.for('norbital.fuselage.writeBatch');
+/** A batched outbound `sync.write` descriptor created with `batch(size, fn)`. */
+export type BatchedSyncWrite<M, D = IntegrationName> = {
+	readonly [WRITE_BATCH]: number;
+	readonly run: (
+		changes: readonly SyncChange<M, D>[],
+		ctx: SyncCtx<D>
+	) => BodyReturn<readonly RemoteWriteResult[]>;
+};
+/**
+ * Opts a remote sync's `write` into batched outbox delivery: the engine claims up to `size` (`1..500`) ready outbox
+ * changes per connection (FIFO per record) and invokes `fn(changes, ctx)` once, settling each returned acknowledgement
+ * in order.
+ */
+export function batch<M, D = IntegrationName>(
+	size: number,
+	fn: (changes: readonly SyncChange<M, D>[], ctx: SyncCtx<D>) => BodyReturn<readonly RemoteWriteResult[]>
+): BatchedSyncWrite<M, D> {
+	return { [WRITE_BATCH]: size, run: fn };
+}
+
 export type RemoteSync<M, S extends string = string, X = SyncData<M, S>, D = DefOf<X>> = {
 	with: IntegrationName;
 	/**
@@ -354,8 +381,10 @@ export type RemoteSync<M, S extends string = string, X = SyncData<M, S>, D = Def
 	 */
 	every?: Duration;
 	partitions?: string;
-	read?: (input: RemoteReadInput<D>, ctx: SyncCtx<D>) => BodyReturn<RemoteReadResult<M>>;
-	write?: (change: SyncChange<M, D>, ctx: SyncCtx<D>) => BodyReturn<RemoteWriteResult>;
+	read?: (input: RemoteReadInput<D>, ctx: SyncReadCtx<D>) => BodyReturn<RemoteReadResult<M>>;
+	write?:
+		| ((change: SyncChange<M, D>, ctx: SyncCtx<D>) => BodyReturn<RemoteWriteResult>)
+		| BatchedSyncWrite<M, D>;
 };
 
 // ── the declaration: the data is checked against the literal, `read`, `write` and a custom `parse` typed by name ──
@@ -379,9 +408,10 @@ export type SyncLiteral = {
 	context?: InputFields;
 	every?: string;
 	partitions?: string;
+	write_batch?: number;
 	policies?: readonly string[];
 	read?: GeneratorBody;
-	write?: GeneratorBody;
+	write?: GeneratorBody | { readonly [WRITE_BATCH]: number; readonly run: GeneratorBody };
 };
 /** `SyncLiteral` with its bodies unknown: a body's type comes from the sync's name (`FileSync`, `RemoteSync`), never the constraint. */
 type SyncShape = Omit<SyncLiteral, 'parser' | 'read' | 'write'> & {
@@ -423,12 +453,26 @@ export function sync<const M extends string, const S extends string, const X ext
 	spec: X & NoInfer<Checked<SyncLiteral, X, Exact<X, SyncFor<X>>>> & NoInfer<FileSync<M, S> | RemoteSync<M, S>>
 ): Sync<M, S, X>;
 export function sync<M extends string, S extends string>(model: M, name: S, literal: SyncLiteral): Sync<M, S, SyncLiteral> {
+	const writeFn =
+		literal.write === undefined
+			? undefined
+			: typeof literal.write === 'function'
+				? literal.write
+				: literal.write.run;
 	const read = guest(literal.read),
-		write = guest(literal.write);
+		write = guest(writeFn);
+	const rawBatch: unknown =
+		literal.write !== undefined && typeof literal.write !== 'function'
+			? literal.write[WRITE_BATCH]
+			: undefined;
+	const spec: SyncLiteral =
+		typeof rawBatch === 'number' && writeFn !== undefined
+			? { ...literal, write: writeFn, write_batch: rawBatch }
+			: literal;
 	return {
 		model,
 		name,
-		spec: literal,
+		spec,
 		bodies: {
 			...(read === undefined ? {} : { read }),
 			...(write === undefined ? {} : { write }),

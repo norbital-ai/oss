@@ -50,7 +50,7 @@ record; it is not a `<button>`, so a row's own controls inside keep their tap.
 		>
 			{#each opens ? fields.slice(0, 3) : fields as c (c.field)}
 				<span class="inline-flex max-w-full min-w-0 items-baseline gap-1 whitespace-nowrap"
-					><span class="shrink-0">{c.label}</span><span class="text-foreground/80 min-w-0 truncate"
+					><span class="max-w-1/2 shrink-0 truncate">{c.label}</span><span class="text-foreground/80 min-w-0 truncate"
 						>{@render value(c.field)}</span
 					></span
 				>

@@ -116,7 +116,7 @@
 				id={`${id}-label`}
 				for={readonly ? undefined : id}
 				class={cn(
-					'min-w-0',
+					'min-w-0 break-words',
 					dense || redundantLabel ? 'sr-only' : ['text-label', error && 'text-destructive']
 				)}
 			>

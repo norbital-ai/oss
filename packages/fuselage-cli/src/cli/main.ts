@@ -302,13 +302,17 @@ const seedCommand = Command.make(
 		bank: Flag.String('bank').pipe(
 			Flag.withDescription('the bank checkout holding the seeder’s tree')
 		),
+		tree: Flag.String('tree').pipe(
+			Flag.optional,
+			Flag.withDescription('override the bank tree directory name (e.g. trade-operations-test)')
+		),
 		target: Flag.String('target').pipe(Flag.optional, Flag.withDescription('the host’s origin')),
 		tenant: Flag.String('tenant').pipe(
 			Flag.optional,
 			Flag.withDescription('the demo workspace handle')
 		)
 	},
-	({ dir, json, bank, target, tenant }) =>
+	({ dir, json, bank, tree, target, tenant }) =>
 		Effect.gen(function* () {
 			if (Option.isSome(target) !== Option.isSome(tenant))
 				return yield* new ToolFailure({ message: 'fuselage seed: --target and --tenant go together' });
@@ -326,7 +330,8 @@ const seedCommand = Command.make(
 							secret: secret ?? '',
 							scope: process.env['NORBITAL_OPS_SCOPE'] ?? 'local'
 						},
-				log
+				log,
+				Option.getOrUndefined(tree)
 			).pipe(Effect.catchTag('AuthorErrors', reported(json)));
 		})
 );

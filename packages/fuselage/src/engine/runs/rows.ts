@@ -134,7 +134,13 @@ export function run_view(authority: Authority, row: RunViewRow, brief = false): 
 		status: row.state,
 		due_at: storedInstant(row.due_at),
 		started: row.started === null ? null : storedInstant(row.started),
-		progress: row.progress,
+		progress: (() => {
+			const p = row.progress;
+			if (typeof p !== 'object' || p === null || Array.isArray(p) || !Object.hasOwn(p, '$stream'))
+				return p;
+			const entries = Object.entries(p).filter(([k]) => k !== '$stream');
+			return entries.length === 0 ? null : Object.fromEntries(entries);
+		})(),
 		attempt_count: row.attempts
 	};
 	// a run the person started by hand answers them with its declared result, whatever policies it ran under; an

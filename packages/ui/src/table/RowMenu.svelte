@@ -59,7 +59,7 @@ A row's actions: one shows as its button; two or more fold into one menu, so a r
 			role="menu"
 			aria-label={msg(text, 'table.rowActions')}
 			onkeydown={onMenuKeydown}
-			class="flex w-auto min-w-40 flex-col gap-0.5 p-1.5 [&>button]:justify-start"
+			class="flex w-auto max-w-64 min-w-40 flex-col gap-0.5 p-1.5 [&>button]:justify-start"
 		>
 			{#each actions as a, i (i)}
 				{@const rov = roving.item_attrs(String(i))}
@@ -73,7 +73,7 @@ A row's actions: one shows as its button; two or more fold into one menu, so a r
 						e.stopPropagation();
 						open = false;
 						a.run();
-					}}>{a.label}</Button
+					}}><span class="truncate">{a.label}</span></Button
 				>
 			{/each}
 		</Popover.Content>
@@ -82,10 +82,11 @@ A row's actions: one shows as its button; two or more fold into one menu, so a r
 	{#each actions as a, i (i)}
 		<Button
 			variant="ghost"
+			class="max-w-48"
 			onclick={(e: MouseEvent) => {
 				e.stopPropagation();
 				a.run();
-			}}>{a.label}</Button
+			}}><span class="truncate">{a.label}</span></Button
 		>
 	{/each}
 {/if}

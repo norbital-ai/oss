@@ -11,7 +11,7 @@ A button (or a link, with `href`) in a variant and size.
 	import { type VariantProps, tv } from 'tailwind-variants';
 
 	export const button_variants = tv({
-		base: '[--hit-target:2rem] focus-visible:ring-ring inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-sm text-xs font-medium transition-[color,background-color,border-color,box-shadow,transform] duration-[var(--motion-fast)] ease-spring-snappy active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50',
+		base: '[--hit-target:2rem] focus-visible:ring-ring inline-flex items-center justify-center-safe gap-1.5 whitespace-nowrap rounded-sm text-xs font-medium transition-[color,background-color,border-color,box-shadow,transform] duration-[var(--motion-fast)] ease-spring-snappy active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50',
 		variants: {
 			variant: {
 				default: 'bg-primary text-primary-foreground hover:bg-primary/90',
@@ -27,9 +27,9 @@ A button (or a link, with `href`) in a variant and size.
 			// the one control size (`CONTROL_SIZE`): a text button and an icon button stand as tall as the fields beside them;
 			// `lg` is only for a lone call to action outside forms and toolbars (a kiosk, a landing page)
 			size: {
-				default: 'h-8 px-3',
+				default: 'h-8 max-w-full overflow-hidden px-3',
 				icon: 'size-8',
-				lg: 'h-10 rounded-md px-8 text-sm'
+				lg: 'h-10 max-w-full overflow-hidden rounded-md px-8 text-sm'
 			}
 		},
 		defaultVariants: {

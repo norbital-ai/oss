@@ -9,6 +9,8 @@ import { LAYER_MAX_DEPTH, type ExposureSpec } from '../decl/model.ts';
 
 /** Every list's default and largest `limit`: a root page and each nested many-layer per parent row. */
 export const READ_LIMIT = 10_000;
+/** A text search's most bytes: PostgreSQL refuses a query word of 2,047 or more. */
+const SEARCH_MAX_BYTES = 2_000;
 const Fields = Schema.Array(Schema.String);
 const Aggregate = Schema.Struct({
 	count: Schema.optionalKey(Schema.Literal(true)),
@@ -50,7 +52,13 @@ function layersOf(request: Readonly<Record<string, Json>>): Result.Result<ReadLa
 		const entries = Object.entries<Json>(node);
 		const decoded = decodeLayer(Object.fromEntries(entries.filter(([key]) => OPTIONS.has(key))));
 		if (Result.isFailure(decoded)) return `${path}: ${decoded.failure.message}`;
-		const layer = decoded.success;
+		// a field named twice is read once (a column per name would pass PostgreSQL's 1,664-column list)
+		const layer =
+			decoded.success.fields === undefined
+				? decoded.success
+				: { ...decoded.success, fields: [...new Set(decoded.success.fields)] };
+		if (typeof layer.search === 'string' && new TextEncoder().encode(layer.search).length > SEARCH_MAX_BYTES)
+			return `${path}: search takes at most ${SEARCH_MAX_BYTES} bytes of text`;
 		if (depth > 1 && (layer.output !== undefined || layer.as_of !== undefined || layer.after !== undefined))
 			return `${path}: output, as_of and after belong to a root`;
 		layers.set(path, layer);

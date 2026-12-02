@@ -18,9 +18,9 @@ export function parse_callable(
 		model = callable.slice(0, dot),
 		member = callable.slice(dot + 1);
 	const verb = VERBS.find((verb) => verb === member);
-	if (verb !== undefined && manifest.exposures[model] !== undefined)
+	if (verb !== undefined && Object.hasOwn(manifest.exposures, model))
 		return Result.succeed({ _tag: 'Verb', model, verb });
-	if (manifest.automations[callable] !== undefined)
+	if (Object.hasOwn(manifest.automations, callable))
 		return Result.succeed({ _tag: 'Automation', automation: callable });
 	return Result.fail(
 		FuselageError.make('unknown_callable', 'decode', `'${callable}' is not a declared callable`)
@@ -95,6 +95,10 @@ export const decode_acts = Effect.fn('Callables.decodeActs')(function* (
 	const options = yield* decode(MapOptions, settings);
 	const acts: ActsRequest['acts'][number][] = [];
 	const outputs = Object.keys(inputs);
+	if (outputs.length === 0)
+		return yield* Effect.fail(
+			FuselageError.make('invalid_input', 'decode', "An act map names at least one write: { '<model>.<verb>': [rows] }.")
+		);
 	for (const [name, input] of Object.entries<Json>(inputs)) {
 		const callable = yield* Effect.fromResult(parse_callable(name, manifest));
 		if (callable._tag !== 'Verb')

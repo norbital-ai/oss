@@ -248,10 +248,12 @@ describe('next guest runner', () => {
 					today: base.ctx.today,
 					keys: [
 						'actor',
+						'from',
 						'history',
 						'invocation_id',
 						'now',
 						'query',
+						'stream',
 						'today',
 						'today_in',
 						'tz'
@@ -472,11 +474,13 @@ describe('next guest runner', () => {
 						'actor',
 						'admin',
 						'approving',
+						'from',
 						'invocation_id',
 						'now',
 						'policies',
 						'query',
 						'refuse',
+						'stream',
 						'today',
 						'today_in',
 						'tz'

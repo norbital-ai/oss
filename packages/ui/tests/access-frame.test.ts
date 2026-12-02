@@ -47,7 +47,7 @@ describe('AccessFrame language picker', () => {
 			trigger?.click();
 			await settle();
 
-			const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+			const items = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
 			expect(items.map((el) => el.textContent?.trim())).toEqual(['English', '中文', '日本語']);
 			expect(items[0]?.getAttribute('aria-checked')).toBe('true');
 			expect(items[1]?.getAttribute('aria-checked')).toBe('false');

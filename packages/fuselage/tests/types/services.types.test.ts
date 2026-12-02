@@ -265,7 +265,7 @@ is<
 is<
 	Eq<
 		Exclude<CrossCall['_tag'], FacilityCall['_tag']>,
-		'read' | 'act' | 'schedule' | 'unschedule' | 'wake' | 'notify' | 'send' | 'request' | 'progress' | 'wait'
+		'read' | 'act' | 'schedule' | 'unschedule' | 'wake' | 'notify' | 'send' | 'request' | 'progress' | 'wait' | 'stream.flush'
 	>
 >();
 is<

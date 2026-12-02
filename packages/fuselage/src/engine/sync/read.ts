@@ -36,8 +36,14 @@ import { syncActor, syncs_of, type RemoteSync, type SyncEngine } from './index.t
 import { remoteVersionNewer } from './version.ts';
 
 type Obj = { readonly [k: string]: Json };
-/** Rows a page commits at most. */
+/** Rows a single SQL act commits at most; larger returns and streams flush in `PAGE_ROWS` chunks. */
 const PAGE_ROWS = 1000;
+/** Maximum rows a single `read` return value may carry directly (larger sets stream via `ctx.stream` / `ctx.paginate`). */
+const RESULT_MAX_ROWS = LIMITS.act.rows;
+/** Maximum total rows streamed within a single `read` invocation before requiring a continuation. */
+const STREAM_MAX_ROWS = 100_000;
+/** Flush batches per invocation before signalling `{ yield: true }` so streams checkpoint well inside crossing/CPU caps. */
+const STREAM_YIELD_FLUSHES = Math.max(1, Math.floor(LIMITS.crossings.syncRead / 4));
 /** Pages a run reads before it queues its continuation. */
 export const PAGES = 1000;
 const HealthSchema = Schema.Struct({
@@ -78,12 +84,31 @@ const SyncRowSchema = Schema.Record(Schema.String, Schema.Json).check(
 	)
 );
 const ResultSchema = Schema.Struct({
-	rows: Schema.Array(SyncRowSchema).check(Schema.isMaxLength(PAGE_ROWS)),
+	rows: Schema.Array(SyncRowSchema).check(Schema.isMaxLength(RESULT_MAX_ROWS)),
 	cursor: Schema.optionalKey(Schema.Json),
 	more: Schema.optionalKey(Schema.Boolean),
 	snapshot: Schema.optionalKey(Schema.Literals(['begin', 'end'])),
 	retained: Schema.optionalKey(Schema.Literal(false)),
-	health: Schema.optionalKey(HealthSchema)
+	health: Schema.optionalKey(HealthSchema),
+	$stream_yield: Schema.optionalKey(Schema.Literal(true))
+});
+const StreamRowsSchema = Schema.Array(SyncRowSchema);
+const StreamCursorSchema = Schema.Struct({
+	$stream_cursor: Schema.Literal(1),
+	cursor: Schema.Json,
+	stream: Schema.Json,
+	next_cursor: Schema.optionalKey(Schema.Json)
+});
+type StreamCursor = typeof StreamCursorSchema.Type;
+const decodeStreamCursor = (cursor: Json): StreamCursor | undefined => {
+	const parsed = Schema.decodeUnknownOption(StreamCursorSchema)(cursor);
+	return parsed._tag === 'Some' ? parsed.value : undefined;
+};
+const encodeStreamCursor = (cursor: Json, stream: Json, nextCursor?: Json): Json => ({
+	$stream_cursor: 1,
+	cursor,
+	stream,
+	...(nextCursor === undefined ? {} : { next_cursor: nextCursor })
 });
 /** One page as the run commits it: what `read` returned, its defaults filled from the driver's page and the cursor. */
 type Page = {
@@ -118,14 +143,15 @@ type Mark = {
 	readonly record: string;
 	readonly version: string | null;
 };
-/** What a page leaves besides its act: id map entries, released remote ids and consumed deliveries. */
+/** What a page leaves besides its act: id map entries, released remote ids, retagged cycles and consumed deliveries. */
 type Effects = {
 	readonly marks: readonly Mark[];
 	readonly gone: readonly string[];
+	readonly retag: readonly string[];
 	readonly consumed: readonly string[];
 	readonly changed: boolean;
 };
-const NONE: Effects = { marks: [], gone: [], consumed: [], changed: false };
+const NONE: Effects = { marks: [], gone: [], retag: [], consumed: [], changed: false };
 const worst = (all: Iterable<Health | null>): Health => {
 	for (const h of all) if (h?.state === 'attention') return Struct.omit(h, ['failures', 'retry_at', 'since']);
 	return READY;
@@ -207,6 +233,13 @@ export function makeRead(e: SyncEngine) {
 				'sys_sync_row',
 				`DELETE FROM sys_sync_row WHERE sync = ${sync} AND instance = ${inst}
 				AND remote_id IN (SELECT jsonb_array_elements_text(${c.p(fx.gone)}::jsonb)) AND ${after}`
+			);
+		if (fx.retag.length > 0)
+			capturePiece(c,
+				'sync_retag',
+				'sys_sync_row',
+				`UPDATE sys_sync_row SET cycle = ${c.p(next.cycle)} WHERE sync = ${sync} AND instance = ${inst}
+				AND remote_id IN (SELECT jsonb_array_elements_text(${c.p(fx.retag)}::jsonb)) AND ${after}`
 			);
 		if (fx.consumed.length > 0)
 			capturePiece(c,
@@ -306,18 +339,44 @@ export function makeRead(e: SyncEngine) {
 			);
 		return { ...next, version: state.version + 1 };
 	});
-	const commit = Effect.fn('Syncs.commit')(function* (
+	const rowRid = (key: readonly string[], row: Obj): string | undefined =>
+		typeof row['$id'] === 'string'
+			? row['$id']
+			: key.length > 0 && key.every((k) => row[k] !== undefined && row[k] !== null)
+				? JSON.stringify(key.map((k) => text(row[k] ?? null)))
+				: undefined;
+	const putRow = (map: Map<string, Obj>, rid: string, row: Obj) => {
+		const previous = map.get(rid),
+			currentVersion = row['$version'],
+			previousVersion = previous?.['$version'];
+		if (
+			typeof currentVersion === 'string' &&
+			typeof previousVersion === 'string' &&
+			!remoteVersionNewer(currentVersion, previousVersion)
+		)
+			return;
+		map.delete(rid);
+		map.set(rid, row);
+	};
+	const commitChunk = Effect.fn('Syncs.commit')(function* (
 		x: Session,
 		partition: string,
 		state: State,
 		page: Page,
-		consumed: readonly string[]
+		consumed: readonly string[],
+		options?: { readonly skipAutoCycle?: boolean; readonly retag?: readonly string[] }
 	) {
 		const s = x.s;
+		const retag = options?.retag ?? [];
 		const next: State = {
 			...state,
 			cursor: page.cursor,
-			cycle: page.snapshot === 'begin' || state.cursor === null ? state.cycle + 1 : state.cycle,
+			cycle:
+				options?.skipAutoCycle === true
+					? state.cycle
+					: page.snapshot === 'begin' || state.cursor === null
+						? state.cycle + 1
+						: state.cycle,
 			phase: page.snapshot === 'end' ? 'reconcile' : 'read',
 			health: page.health ?? READY
 		};
@@ -325,12 +384,7 @@ export function makeRead(e: SyncEngine) {
 		const key = modelKey(m, s.model);
 		const last = new Map<string, Obj>();
 		for (const row of page.rows) {
-			const rid =
-				typeof row['$id'] === 'string'
-					? row['$id']
-					: key.length > 0 && key.every((k) => row[k] !== undefined && row[k] !== null)
-						? JSON.stringify(key.map((k) => text(row[k] ?? null)))
-						: undefined;
+			const rid = rowRid(key, row);
 			if (rid === undefined)
 				return yield* Effect.fail(
 					FuselageError.make(
@@ -339,19 +393,9 @@ export function makeRead(e: SyncEngine) {
 						`${s.name}: a row has no $id, and ${s.model} has no key to match it by`
 					)
 				);
-			const previous = last.get(rid),
-				currentVersion = row['$version'],
-				previousVersion = previous?.['$version'];
-			if (
-				typeof currentVersion === 'string' &&
-				typeof previousVersion === 'string' &&
-				!remoteVersionNewer(currentVersion, previousVersion)
-			)
-				continue;
-			last.delete(rid);
-			last.set(rid, row);
+			putRow(last, rid, row);
 		}
-		if (last.size === 0) return yield* advance(x, partition, state, next, { ...NONE, consumed });
+		if (last.size === 0) return yield* advance(x, partition, state, next, { ...NONE, consumed, retag });
 		const observed = fingerprinting(db);
 		const rids = [...last.keys()];
 		const mapped = new Map(
@@ -359,19 +403,22 @@ export function makeRead(e: SyncEngine) {
 				Schema.Struct({
 					remote_id: Schema.String,
 					record: Schema.String,
-					remote_version: Schema.NullOr(Schema.String)
+					remote_version: Schema.NullOr(Schema.String),
+					exists: Schema.Boolean
 				}),
 				{
-					text: `SELECT remote_id, record, remote_version FROM sys_sync_row WHERE sync = $1 AND instance = $2
-				AND remote_id IN (SELECT jsonb_array_elements_text($3::jsonb)) ORDER BY remote_id`,
+					text: `SELECT r.remote_id, r.record, r.remote_version, (t.id IS NOT NULL) AS exists
+				FROM sys_sync_row r LEFT JOIN ${q(s.model)} t ON t.id::text = r.record
+				WHERE r.sync = $1 AND r.instance = $2
+				AND r.remote_id IN (SELECT jsonb_array_elements_text($3::jsonb)) ORDER BY r.remote_id`,
 					params: [s.name, x.inst.id, JSON.stringify(rids)]
 				}
 			)).map((r) => [r.remote_id, r])
 		);
-		// a stored row the id map does not know yet, with this row's key, is adopted (it was there before the sync)
+		// a stored row the id map does not know yet (or whose mapped row was removed), with this row's key, is adopted
 		const unmapped = [...last].filter(
 			([rid, row]) =>
-				!mapped.has(rid) &&
+				mapped.get(rid)?.exists !== true &&
 				key.length > 0 &&
 				key.every((k) => row[k] !== undefined && row[k] !== null)
 		);
@@ -393,20 +440,35 @@ export function makeRead(e: SyncEngine) {
 		);
 		const upserts: Obj[] = [],
 			deletes: string[] = [],
-			marks: Mark[] = [];
+			marks: Mark[] = [],
+			gone: string[] = [];
 		for (const [rid, row] of last) {
 			const known = mapped.get(rid);
-			const record = known?.record ?? adopted.get(rid);
-			const id = record ?? stableId('sync', s.name, x.inst.id, rid);
+			const live = known?.exists === true ? known.record : undefined;
+			const record = live ?? adopted.get(rid);
+			const id = record ?? known?.record ?? stableId('sync', s.name, x.inst.id, rid);
 			const version = typeof row['$version'] === 'string' ? row['$version'] : null,
 				prior = known?.remote_version ?? null;
 			const stale = prior !== null && version !== null && !remoteVersionNewer(version, prior);
-			marks.push({ rid, record: id, version: stale ? prior : (version ?? prior) });
-			if (stale) continue;
 			if (row['$deleted'] === true) {
-				if (record !== undefined) deletes.push(record);
+				if (stale) {
+					marks.push({ rid, record: id, version: prior });
+					continue;
+				}
+				const nextVersion = version ?? prior;
+				if (record !== undefined) {
+					if (nextVersion !== null) marks.push({ rid, record: id, version: nextVersion });
+					else gone.push(rid);
+					deletes.push(record);
+					continue;
+				}
+				// no live local row: keep a versioned tombstone to block stale resurrects; never create or retain an unversioned orphan
+				if (nextVersion !== null) marks.push({ rid, record: id, version: nextVersion });
+				else if (known !== undefined) gone.push(rid);
 				continue;
 			}
+			marks.push({ rid, record: id, version: stale ? prior : (version ?? prior) });
+			if (stale) continue;
 			upserts.push({
 				...Object.fromEntries(Object.entries(row).filter(([k]) => !k.startsWith('$'))),
 				id
@@ -415,6 +477,8 @@ export function makeRead(e: SyncEngine) {
 		const fx: Effects = {
 			...NONE,
 			marks,
+			gone,
+			retag,
 			consumed,
 			changed: upserts.length > 0 || deletes.length > 0
 		};
@@ -528,18 +592,22 @@ export function makeRead(e: SyncEngine) {
 			driver.read === 'deliveries'
 		);
 	};
-	/** One page: the driver's pushed items from `cursor` (a pushing driver), the inbox's deliveries, then the guest `read`. */
+	/** One page: the driver's pushed items from `cursor` (a pushing driver), the inbox's deliveries, then the guest `read`,
+	 * buffering streamed rows on the host and flushing full `PAGE_ROWS` chunks atomically with zero-data-loss checkpoints. */
 	const read = Effect.fn('Syncs.read')(function* (
 		x: Session,
 		partition: string,
-		cursor: Json,
+		state: State,
+		outerCursor: Json,
+		streamState: Json | undefined,
 		unchanged: boolean
 	) {
 		const s = x.s,
-			inst = x.inst;
+			inst = x.inst,
+			key = modelKey(m, s.model);
 		const pushed: DriverPage | undefined =
 			driver_of(inst.definition).items !== undefined
-				? yield* e.links.read(inst.id, s.target, partition, cursor).pipe(
+				? yield* e.links.read(inst.id, s.target, partition, outerCursor).pipe(
 						Port.call(`${s.name} driver`, LIMITS.callMs.http),
 						Effect.mapError((error) =>
 							FuselageError.make(
@@ -551,6 +619,132 @@ export function makeRead(e: SyncEngine) {
 					)
 				: undefined;
 		const inbox = receives(inst) ? yield* deliveries(x) : { ids: [], deliveries: [] };
+		let liveState = state;
+		const buf = new Map<string, { readonly row: Obj; readonly seq: number }>();
+		const batchCheckpoints = new Map<number, Json>();
+		const flushedRids = new Set<string>();
+		let batchSeq = 0,
+			flushCalls = 0,
+			flushedChunks = 0,
+			streamedTotal = 0,
+			cycleStarted = false,
+			snapshotBeginSeen = false,
+			latestCheckpoint: Json | undefined = undefined;
+		const safeFlushedCheckpoint = (): Json | undefined => {
+			let minRemaining = Number.POSITIVE_INFINITY;
+			for (const entry of buf.values()) if (entry.seq < minRemaining) minRemaining = entry.seq;
+			const completedSeq = minRemaining === Number.POSITIVE_INFINITY ? batchSeq : minRemaining - 1;
+			let bestSeq = -1;
+			let bestCp: Json | undefined = undefined;
+			for (const [seq, cp] of batchCheckpoints) {
+				if (seq <= completedSeq) {
+					if (seq > bestSeq) {
+						bestSeq = seq;
+						bestCp = cp;
+					}
+					batchCheckpoints.delete(seq);
+				}
+			}
+			return bestCp;
+		};
+		const flushFull = Effect.fn('Syncs.flushFull')(function* (keepTail: boolean) {
+			const limit = keepTail ? PAGE_ROWS + 1 : PAGE_ROWS;
+			while (buf.size >= limit) {
+				const chunk: Obj[] = [];
+				const chunkRids: string[] = [];
+				for (const [rid, entry] of buf) {
+					chunk.push(entry.row);
+					chunkRids.push(rid);
+					buf.delete(rid);
+					if (chunk.length === PAGE_ROWS) break;
+				}
+				const openCycle = !cycleStarted && (snapshotBeginSeen || liveState.cursor === null);
+				if (openCycle) cycleStarted = true;
+				const safeCp = safeFlushedCheckpoint();
+				const flushCursor =
+					safeCp !== undefined ? encodeStreamCursor(outerCursor, safeCp) : liveState.cursor;
+				liveState = yield* commitChunk(
+					x,
+					partition,
+					liveState,
+					{
+						rows: chunk,
+						cursor: flushCursor,
+						more: true,
+						...(openCycle ? { snapshot: 'begin' as const } : {})
+					},
+					[],
+					{ skipAutoCycle: !openCycle }
+				);
+				flushedChunks++;
+				for (const rid of chunkRids) flushedRids.add(rid);
+			}
+		});
+		const bufferRows = Effect.fn('Syncs.bufferRows')(function* (
+			rows: readonly Obj[],
+			seq: number,
+			keepTail: boolean
+		) {
+			for (const row of rows) {
+				const rid = rowRid(key, row);
+				if (rid === undefined)
+					return yield* Effect.fail(
+						FuselageError.make(
+							'bad_answer',
+							'guest',
+							`${s.name}: a row has no $id, and ${s.model} has no key to match it by`
+						)
+					);
+				const prev = buf.get(rid);
+				const curVer = row['$version'];
+				const prevVer = prev?.row['$version'];
+				if (
+					typeof curVer === 'string' &&
+					typeof prevVer === 'string' &&
+					!remoteVersionNewer(curVer, prevVer)
+				)
+					continue;
+				buf.delete(rid);
+				buf.set(rid, { row, seq });
+				if (buf.size >= (keepTail ? PAGE_ROWS + 1 : PAGE_ROWS)) yield* flushFull(keepTail);
+			}
+		});
+		const onStreamFlush = (call: {
+			readonly rows: readonly Json[];
+			readonly checkpoint?: Json | undefined;
+			readonly snapshot?: 'begin' | undefined;
+			readonly done?: boolean | undefined;
+		}) =>
+			Effect.gen(function* () {
+				const decoded = yield* Schema.decodeUnknownEffect(StreamRowsSchema)(call.rows, {
+					errors: 'all',
+					onExcessProperty: 'error'
+				}).pipe(
+					Effect.mapError((error) =>
+						FuselageError.make('bad_answer', 'guest', `${s.name}: stream ${error.message}`)
+					)
+				);
+				if (streamedTotal + decoded.length > STREAM_MAX_ROWS)
+					return yield* Effect.fail(
+						FuselageError.make(
+							'too_large',
+							'guest',
+							`${s.name}: stream exceeded ${STREAM_MAX_ROWS} rows in one invocation`
+						)
+					);
+				streamedTotal += decoded.length;
+				if (call.snapshot === 'begin') snapshotBeginSeen = true;
+				batchSeq++;
+				if (decoded.length > 0) yield* bufferRows(decoded, batchSeq, false);
+				// record this batch's checkpoint ONLY after every row of this batch has entered the buffer,
+				// so a mid-batch flush can never persist this batch's checkpoint while its tail rows remain uncommitted
+				if (call.checkpoint !== undefined) {
+					latestCheckpoint = call.checkpoint;
+					batchCheckpoints.set(batchSeq, call.checkpoint);
+				}
+				flushCalls++;
+				return { yield: call.done !== true && flushCalls >= STREAM_YIELD_FLUSHES };
+			});
 		const answer = yield* integrationBody(e, {
 			id: x.id(),
 			actor: x.actor,
@@ -564,13 +758,15 @@ export function makeRead(e: SyncEngine) {
 						? { items: pushed?.items ?? [] }
 						: driver_of(inst.definition).read === 'deliveries'
 							? { deliveries: inbox.deliveries }
-							: { cursor, local_unchanged: unchanged })
+							: { cursor: outerCursor, local_unchanged: unchanged })
 				},
 				{ $ctx: true }
 			],
 			instance: inst.id,
 			configuration: inst.configuration,
-			held: inst
+			held: inst,
+			...(streamState === undefined ? {} : { streamState }),
+			onStreamFlush
 		});
 		const result = yield* Schema.decodeUnknownEffect(ResultSchema)(answer, {
 			errors: 'all',
@@ -582,14 +778,63 @@ export function makeRead(e: SyncEngine) {
 		);
 		const page: Page = {
 			rows: result.rows,
-			cursor: result.cursor !== undefined ? result.cursor : (pushed?.cursor ?? cursor),
+			cursor: result.cursor !== undefined ? result.cursor : (pushed?.cursor ?? outerCursor),
 			more: result.more ?? pushed?.more ?? false,
 			snapshot: result.snapshot ?? pushed?.snapshot,
 			retained: result.retained ?? pushed?.retained,
 			health: result.health ?? pushed?.health
 		};
-		return { page, consumed: inbox.ids };
+		const commitStream = Effect.fn('Syncs.commitStream')(function* (
+			finalCursor: Json,
+			finalPage: Omit<Page, 'rows' | 'cursor'>,
+			finalConsumed: readonly string[]
+		) {
+			// capture any rids flushed mid-body before `snapshot: 'begin'` was known so they are retagged to the new cycle
+			const retag =
+				finalPage.snapshot === 'begin' && !cycleStarted && flushedRids.size > 0
+					? [...flushedRids]
+					: [];
+			if (finalPage.snapshot === 'begin') snapshotBeginSeen = true;
+			batchSeq++;
+			yield* bufferRows(page.rows, batchSeq, true);
+			const remaining = [...buf.values()].map((entry) => entry.row);
+			buf.clear();
+			const openCycle = !cycleStarted && (snapshotBeginSeen || liveState.cursor === null);
+			if (openCycle) cycleStarted = true;
+			liveState = yield* commitChunk(
+				x,
+				partition,
+				liveState,
+				{
+					rows: remaining,
+					cursor: finalCursor,
+					more: finalPage.more,
+					...(finalPage.snapshot !== undefined
+						? { snapshot: finalPage.snapshot }
+						: openCycle
+							? { snapshot: 'begin' as const }
+							: {}),
+					...(finalPage.retained === undefined ? {} : { retained: finalPage.retained }),
+					...(finalPage.health === undefined ? {} : { health: finalPage.health })
+				},
+				finalConsumed,
+				{ skipAutoCycle: !openCycle, retag }
+			);
+			return { state: liveState, chunks: flushedChunks + 1 };
+		});
+		return {
+			page,
+			resultCursor: result.cursor,
+			streamYield: result.$stream_yield === true,
+			latestCheckpoint: () => latestCheckpoint,
+			consumed: inbox.ids,
+			hasBuffered: buf.size > 0 || flushedChunks > 0,
+			liveState: () => liveState,
+			commitStream
+		};
 	});
+	const syncDigest = (s: RemoteSync) =>
+		sha256_hex(canonical({ with: s.definition, partitions: s.partitions ?? null }));
 	const partitionRun = Effect.fn('Syncs.partitionRun')(function* (
 		x: Session,
 		partition: string,
@@ -635,23 +880,44 @@ export function makeRead(e: SyncEngine) {
 				wrote++;
 				continue;
 			}
-			const { page, consumed } = yield* read(x, partition, state.cursor, unchanged);
+			const envelope = decodeStreamCursor(state.cursor);
+			const outerCursor = envelope !== undefined ? envelope.cursor : state.cursor;
+			const r = yield* read(x, partition, state, outerCursor, envelope?.stream, unchanged);
+			state = r.liveState();
+			const { page, consumed } = r;
 			// only the first page learns it: the next one follows this page's own commit
 			unchanged = false;
+			if (r.streamYield) {
+				const nextCursor = r.resultCursor !== undefined ? r.resultCursor : envelope?.next_cursor;
+				const checkpoint = r.latestCheckpoint() ?? envelope?.stream ?? null;
+				const yieldCursor = encodeStreamCursor(outerCursor, checkpoint, nextCursor);
+				const committed = yield* r.commitStream(yieldCursor, { ...page, more: true }, consumed);
+				state = committed.state;
+				wrote += committed.chunks;
+				continue;
+			}
+			const finalCursor =
+				r.resultCursor !== undefined
+					? r.resultCursor
+					: envelope?.next_cursor !== undefined
+						? envelope.next_cursor
+						: page.cursor;
 			// nothing arrived and nothing moved: no write, so a quiet source leaves the database asleep
 			if (
 				stored?.digest === digest &&
+				envelope === undefined &&
+				!r.hasBuffered &&
 				page.rows.length === 0 &&
 				consumed.length === 0 &&
 				!page.more &&
 				page.snapshot === undefined &&
 				page.retained === undefined &&
-				canonical(page.cursor) === canonical(state.cursor) &&
+				canonical(finalCursor) === canonical(state.cursor) &&
 				canonical(page.health ?? READY) === canonical(state.health)
 			)
 				return finished();
 			if (page.retained === false) {
-				if (state.cursor === null)
+				if (outerCursor === null && envelope === undefined)
 					return yield* Effect.fail(
 						FuselageError.make(
 							'no_progress',
@@ -669,7 +935,7 @@ export function makeRead(e: SyncEngine) {
 				wrote++;
 				continue;
 			}
-			if (page.more && canonical(page.cursor) === canonical(state.cursor))
+			if (page.more && canonical(finalCursor) === canonical(state.cursor))
 				return yield* Effect.fail(
 					FuselageError.make(
 						'no_progress',
@@ -677,8 +943,9 @@ export function makeRead(e: SyncEngine) {
 						`${s.name}: the page answered its own cursor again`
 					)
 				);
-			state = yield* commit(x, partition, state, page, consumed);
-			wrote++;
+			const committed = yield* r.commitStream(finalCursor, page, consumed);
+			state = committed.state;
+			wrote += committed.chunks;
 			// a full inbox reads on: the next page takes the deliveries this one could not
 			done = !page.more && consumed.length < PAGE_ROWS;
 		}
@@ -835,8 +1102,8 @@ export function makeRead(e: SyncEngine) {
 		);
 		if (instances.length === 0) return { pages: 0, unconnected: true };
 		const stored = observed.rows;
-		// a changed declaration of what is read (its integration, its partitions) starts again from no cursor
-		const digest = sha256_hex(canonical({ with: s.definition, partitions: s.partitions ?? null }));
+		// a changed declaration of what is read (its integration, its partitions, its over) starts again from no cursor
+		const digest = syncDigest(s);
 		const failures: EngineError[] = [];
 		let pages = 0;
 		for (const inst of instances) {
@@ -972,20 +1239,91 @@ export function makeRead(e: SyncEngine) {
 			text: `SELECT ${STORED_STATE} FROM sys_sync WHERE sync = $1 AND instance = $2 AND partition = $3`,
 			params: [s.name, inst.id, partition]
 		});
-		const state: State = stored ?? {
+		let state: State = stored ?? {
 			cursor: null,
 			cycle: 0,
 			phase: 'read',
 			version: 0,
 			health: null,
-			digest: sha256_hex(canonical({ with: s.definition, partitions: s.partitions ?? null }))
+			digest: syncDigest(s)
 		};
-		yield* commit(x, partition, state, { rows: decoded.rows, cursor: state.cursor, more: false }, []);
+		for (let i = 0; i < decoded.rows.length; i += PAGE_ROWS) {
+			const chunk = decoded.rows.slice(i, i + PAGE_ROWS);
+			state = yield* commitChunk(
+				x,
+				partition,
+				state,
+				{ rows: chunk, cursor: state.cursor, more: false },
+				[],
+				{ skipAutoCycle: i > 0 }
+			);
+		}
+		if (decoded.rows.length === 0)
+			yield* commitChunk(x, partition, state, { rows: [], cursor: state.cursor, more: false }, []);
+	});
+	/** Clears `sys_sync` cursors and health for `instance` (or a single `sync`), clears caches, and wakes reads. */
+	const reset = Effect.fn('Syncs.reset')(function* (instance: string, sync?: string) {
+		const [inst] = yield* instancesOf(m, db, { ids: [instance] });
+		if (inst === undefined)
+			return yield* Effect.fail(
+				FuselageError.make('not_found', 'decode', `No integration instance '${instance}'.`)
+			);
+		const matching = [...syncs_of(m).values()].filter(
+			(s) => s.definition === inst.integration && s.read && (sync === undefined || s.name === sync)
+		);
+		if (sync !== undefined && matching.length === 0)
+			return yield* Effect.fail(
+				FuselageError.make('not_found', 'decode', `'${instance}' has no remote read sync '${sync}'.`)
+			);
+		const c = new Chain();
+		capturePiece(
+			c,
+			'sync_reset',
+			'sys_sync',
+			`UPDATE sys_sync SET cursor = NULL, phase = 'read', health = NULL, version = version + 1
+			WHERE instance = ${c.p(instance)}${sync === undefined ? '' : ` AND sync = ${c.p(sync)}`}`,
+			{ returning: 'sync' }
+		);
+		const answer = yield* nativeCommit(
+			db.write,
+			e.live.publish,
+			c,
+			Schema.Struct({ ...CapturedResult.fields, reset: Schema.Number }),
+			'(SELECT count(*)::int FROM sync_reset) AS reset'
+		);
+		seen.delete(inst.integration);
+		for (const s of matching) {
+			known.delete(s.name);
+			for (const partition of partitionsOf(s, inst)) {
+				const k = readKey(s, instance, partition);
+				localWrites.delete(k);
+				lastRead.delete(k);
+			}
+		}
+		if (sync === undefined) {
+			yield* e.status(instance, { health: READY, failing: {} });
+		} else {
+			const remaining = yield* db.rows(StoredState, {
+				text: `SELECT ${STORED_STATE} FROM sys_sync WHERE instance = $1`,
+				params: [instance]
+			});
+			yield* settle(
+				inst,
+				new Map(remaining.map((r) => [`${r.sync}\u0000${r.partition}`, r.health]))
+			);
+		}
+		for (const s of matching) {
+			if (!eligible(inst, s)) continue;
+			for (const partition of partitionsOf(s, inst))
+				yield* enqueue_read(s.name, { instance, partition }, { cause: 'provider' });
+		}
+		return { reset: answer.reset };
 	});
 	return {
 		run,
 		rests,
 		page,
+		reset,
 		/** This generation's last read of `instance`, newer than `last_read_at` when it found nothing. */
 		lastReadOf: (instance: string) =>
 			Math.max(

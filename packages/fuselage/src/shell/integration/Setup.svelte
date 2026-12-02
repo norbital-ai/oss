@@ -119,6 +119,7 @@
 				{/if}
 				<Stack
 					gap="xs"
+					class="flex-1"
 					role={connecting ? 'status' : undefined}
 					aria-live={connecting ? 'polite' : undefined}
 					aria-atomic={connecting ? 'true' : undefined}
@@ -127,7 +128,7 @@
 							{provider === undefined ? driverLabel(status.driver) : say(provider.label)}
 						</p>{/if}
 					<p
-						class="text-meta"
+						class="text-meta wrap-anywhere"
 						aria-live={connecting ? undefined : 'polite'}
 						data-connection-state={status?.state ?? 'loading'}
 					>

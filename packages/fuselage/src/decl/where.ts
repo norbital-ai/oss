@@ -36,7 +36,7 @@ export type Operand =
 	  };
 /** Caps: `and`/`or`/`not` and relation nesting together, and each list's items. */
 export const WHERE_MAX_DEPTH = 16,
-	WHERE_MAX_LIST = 1_000,
+	WHERE_MAX_LIST = 10_000,
 	ORDER_MAX_KEYS = 4;
 /** A geographic area a `point` filter tests: a polygon, or a bounding box of two corners. */
 export type Shape =

@@ -1,4 +1,4 @@
-// The resource benchmark (RFC v0.0.1 W07, R13): one in-process workspace per fixture size through the test kit (PGlite,
+// The resource benchmark: one in-process workspace per fixture size through the test kit (PGlite,
 // no host), consumers on its live hub, and a database that counts statements. Per scenario: CPU per operation, wall
 // p50/p95, statements, serialized live bytes, heap after a forced GC, live/fiber/handle counts after churn, and the work
 // an idle workspace does. `run.ts` runs it against `budget.json`; `tests/resources.integration.test.ts` asserts its

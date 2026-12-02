@@ -12,12 +12,15 @@ A readonly value as selectable text, with a copy button on hover or focus (alway
 		text,
 		id,
 		class: className,
+		clamp = false,
 		children
 	}: {
 		/** The plain value copied (and shown, without `children`). */
 		text: string;
 		id?: string;
 		class?: string;
+		/** A one-line value's read form: at most three lines, the whole text as its title; copying still takes all of it. */
+		clamp?: boolean;
 		/** A richer rendering of the same value (a link, a badge); `text` is still what is copied. */
 		children?: Snippet;
 	} = $props();
@@ -33,7 +36,9 @@ A readonly value as selectable text, with a copy button on hover or focus (alway
 		className
 	)}
 >
-	<span class="min-w-0 break-words whitespace-pre-wrap select-text"
+	<span
+		class={['min-w-0 break-words whitespace-pre-wrap select-text', clamp && 'line-clamp-3']}
+		title={clamp && text.length > 80 ? text : undefined}
 		>{#if children}{@render children()}{:else}{text}{/if}</span
 	>
 	{#if text !== ''}

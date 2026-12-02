@@ -73,16 +73,16 @@ The live status of one automation run: queued, running with its progress, waitin
 				{@const stage = progressText(r)}
 				<div class="flex flex-col gap-1 text-sm" data-run={r.id} data-status={r.status}>
 					<div class="flex items-center gap-2">
-						<span class="font-medium"
+						<span class="min-w-0 truncate font-medium"
 							>{title ??
 								(fuselage.t(`automations.${automation}.label`) === `automations.${automation}.label`
 									? humanize(automation.slice(automation.lastIndexOf('.') + 1))
 									: fuselage.t(`automations.${automation}.label`))}</span
 						>
-						<span class="text-muted-foreground"
+						<span class="text-muted-foreground shrink-0"
 							>{catalogText(fuselage, `run.status.${r.status}`, r.status)}</span
 						>
-						{#if (r.attempt_count ?? 0) > 1}<span class="text-muted-foreground text-xs"
+						{#if (r.attempt_count ?? 0) > 1}<span class="text-muted-foreground shrink-0 text-xs"
 								>{msg(fuselage, 'run.attempt', { n: r.attempt_count ?? 0 })}</span
 							>{/if}
 					</div>

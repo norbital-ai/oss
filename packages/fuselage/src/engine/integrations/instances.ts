@@ -670,6 +670,15 @@ export const integrationBody = (
 		fence?: Effect.Effect<void, EngineError>;
 		/** The instance as the caller just read it: its requests check it instead of reading it again. */
 		held?: Instance;
+		/** Restored durable stream checkpoint state for `syncRead`. */
+		streamState?: Json;
+		/** Handles `stream.flush` crossings from `ctx.stream` / `ctx.paginate` / `ctx.from` in `syncRead`. */
+		onStreamFlush?: (call: {
+			readonly rows: readonly Json[];
+			readonly checkpoint?: Json | undefined;
+			readonly snapshot?: 'begin' | undefined;
+			readonly done?: boolean | undefined;
+		}) => Effect.Effect<{ readonly yield: boolean }, EngineError>;
 	}
 ) =>
 	Effect.gen(function* () {
@@ -740,7 +749,13 @@ export const integrationBody = (
 										)
 									: call._tag === 'send' && options.kind === 'syncWrite'
 										? send(call.message)
-										: undefined;
+										: call._tag === 'stream.flush' &&
+											  options.kind === 'syncRead' &&
+											  options.onStreamFlush !== undefined
+											? options.onStreamFlush(call).pipe(
+													Effect.map((value): CrossAnswer => ({ ok: true, value }))
+												)
+											: undefined;
 							return done === undefined
 								? Effect.succeed(
 												cross_failure('unsupported', `an integration body cannot ${call._tag} here`)
@@ -772,10 +787,11 @@ export const integrationBody = (
 					seed: options.id,
 					instance: options.instance,
 					...(options.key === undefined ? {} : { key: options.key }),
+					...(options.streamState === undefined ? {} : { $stream: options.streamState }),
 					configuration: options.configuration
 				},
 				budget: {
-					crossings: LIMITS.crossings.sync,
+					crossings: options.kind === 'syncRead' ? LIMITS.crossings.syncRead : LIMITS.crossings.sync,
 					readBytes: LIMITS.readBytes
 				}
 			},

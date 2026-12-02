@@ -9,14 +9,14 @@ import { storedField, storedImageSql } from '../db/stored.ts';
 import { msg as messagePiece } from '../conversations/store.ts';
 import { catalog_of } from '../access/pred.ts';
 import { FuselageError } from '../../protocol/errors.ts';
-import { is_transient } from '../errors.ts';
+import { is_transient, type EngineError } from '../errors.ts';
 import { Chain, GATED, noticeInsert } from '../write/sql.ts';
 import { executeCommit } from '../write/commit.ts';
 import { rollbackPlan } from '../approvals/rollback.ts';
 import { enqueue, enqueueDrain, next_due } from '../runs/queue.ts';
 import { iso } from '../runs/time.ts';
 import { ClaimToken, claimedBy, claimSql, LEASE_MS, leaseExpiry, leaseInterval, leaseUntil, renewClaims, retryDelay } from '../queue.ts';
-import { instancesOf, integrationBody, retryAfterOf } from '../integrations/instances.ts';
+import { instancesOf, integrationBody, retryAfterOf, type Instance } from '../integrations/instances.ts';
 import { syncActor, syncs_of, type SyncEngine } from './index.ts';
 import { deliverRun } from '../integrations/outbound.ts';
 import { enqueueBackfills } from './backfill.ts';
@@ -440,6 +440,33 @@ export function makeDeliver(e: SyncEngine) {
 			pending.set(r.id, { row: r, status: 'skipped', message: 'A newer change has already been delivered.', notify: false });
 			return false;
 		}));
+		const failRow = Effect.fn('Syncs.failWriteRow')(function* (
+			r: Outbox,
+			inst: Instance,
+			error: EngineError
+		) {
+			const sql = inst.definition.driver === 'sqlserver';
+			// Rejected initialization/recovery and database writes preserve the existing local commitment.
+			if (((sql || r.preserve_local) && !is_transient(error)) || (!sql && is_transient(error) && r.attempts >= ATTEMPTS)) {
+				pending.set(r.id, { row: r, status: 'dead', message: error.message });
+				return;
+			}
+			if (!is_transient(error)) {
+				// Earlier acknowledgements must be committed before a refusal plans its rollback.
+				yield* flush;
+				yield* gate.withPermit(Effect.gen(function* () {
+					const current = owned.get(r.id);
+					if (current === undefined) return;
+					if (yield* refuse(current, error.message)) owned.delete(r.id);
+					else pending.set(r.id, { row: current, status: 'dead', message: error.message });
+				}));
+				return;
+			}
+			const now = yield* Clock.currentTimeMillis;
+			const delay = retryDelay(sql ? 1 : r.attempts, BACKOFF, 3_600_000, 0.9 + Math.random() * 0.2);
+			pending.set(r.id, { row: r, status: 'queued',
+				at: iso(Math.max(now + delay, retryAfterOf(db, r.instance))), message: error.message });
+		});
 		const attempt = Effect.fn('Syncs.write')(function* (claimed: Outbox) {
 			const r = owned.get(claimed.id);
 			if (r === undefined || !(yield* admitted(r))) return;
@@ -477,33 +504,123 @@ export function makeDeliver(e: SyncEngine) {
 				return;
 			}
 			if (!(yield* admitted(r, s.definition))) return;
-			const error = result.failure, sql = inst.definition.driver === 'sqlserver';
-			// Rejected initialization/recovery and database writes preserve the existing local commitment.
-			if (((sql || r.preserve_local) && !is_transient(error)) || (!sql && is_transient(error) && r.attempts >= ATTEMPTS)) {
-				pending.set(r.id, { row: r, status: 'dead', message: error.message });
+			yield* failRow(r, inst, result.failure);
+		});
+		const attemptBatch = Effect.fn('Syncs.writeBatch')(function* (group: readonly Outbox[]) {
+			const readyRows: Outbox[] = [];
+			for (const claimed of group) {
+				const r = owned.get(claimed.id);
+				if (r !== undefined && (yield* admitted(r))) readyRows.push(r);
+			}
+			const first = readyRows[0];
+			if (first === undefined) return;
+			const s = syncs_of(m).get(first.sync);
+			if (s === undefined || !s.write) {
+				for (const r of readyRows)
+					pending.set(r.id, { row: r, status: 'skipped', message: 'This sync is no longer declared.' });
 				return;
 			}
-			if (!is_transient(error)) {
-				// Earlier acknowledgements must be committed before a refusal plans its rollback.
-				yield* flush;
-				yield* gate.withPermit(Effect.gen(function* () {
-					const current = owned.get(r.id);
-					if (current === undefined) return;
-					if (yield* refuse(current, error.message)) owned.delete(r.id);
-					else pending.set(r.id, { row: current, status: 'dead', message: error.message });
-				}));
+			const [inst] = yield* instancesOf(m, db, { ids: [first.instance] });
+			if (inst === undefined) {
+				for (const r of readyRows)
+					pending.set(r.id, { row: r, status: 'skipped', message: 'The integration instance was removed.' });
 				return;
 			}
-			const now = yield* Clock.currentTimeMillis;
-			const delay = retryDelay(sql ? 1 : r.attempts, BACKOFF, 3_600_000, 0.9 + Math.random() * 0.2);
-			pending.set(r.id, { row: r, status: 'queued',
-				at: iso(Math.max(now + delay, retryAfterOf(db, r.instance))), message: error.message });
+			if (inst.integration !== s.definition || first.model !== s.model) {
+				for (const r of readyRows)
+					pending.set(r.id, { row: r, status: 'skipped', message: 'The sync integration or model changed.' });
+				return;
+			}
+			if (!inst.active) {
+				const now = iso(yield* Clock.currentTimeMillis);
+				for (const r of readyRows)
+					pending.set(r.id, { row: r, status: 'queued', at: now, message: 'The integration instance is inactive.' });
+				return;
+			}
+			const changes = readyRows.map((r) => ({
+				op: r.delivery_op,
+				instance: r.instance,
+				...syncChange(m, r.model, r.image, r.changed),
+				$id: r.remote_id,
+				$version: r.remote_version
+			}));
+			const result = yield* integrationBody(e, {
+				id: `${first.id}:${first.attempts}:batch`,
+				kind: 'syncWrite',
+				target: s.target,
+				actor: syncActor(s, first.instance, first.id),
+				instance: first.instance,
+				key: first.key,
+				configuration: inst.configuration,
+				fence: Effect.forEach(readyRows, (r) => admitted(r, s.definition)).pipe(
+					Effect.flatMap((all) =>
+						all.every(Boolean)
+							? Effect.void
+							: Effect.fail(FuselageError.make('fenced', 'admission', 'A delivery claim in this batch expired.'))
+					)
+				),
+				args: [changes, { $ctx: true }]
+			}).pipe(
+				Effect.flatMap((value) =>
+					Schema.decodeUnknownEffect(Schema.Array(Ack))(value).pipe(
+						Effect.mapError((error) =>
+							FuselageError.make('bad_answer', 'guest', `${s.name}: batched write returns an array of { $id?, $version? } or null.`, error)
+						),
+						Effect.flatMap((acks) =>
+							acks.length === readyRows.length
+								? Effect.succeed(acks)
+								: Effect.fail(
+										FuselageError.make(
+											'bad_answer',
+											'guest',
+											`${s.name}: batched write returned ${acks.length} results for ${readyRows.length} changes.`
+										)
+									)
+						)
+					)
+				),
+				Effect.result
+			);
+			if (result._tag === 'Success') {
+				for (const [i, r] of readyRows.entries())
+					pending.set(r.id, { row: r, status: 'acked', result: result.success[i] ?? null });
+				return;
+			}
+			for (const r of readyRows) {
+				if (!(yield* admitted(r, s.definition))) continue;
+				yield* failRow(r, inst, result.failure);
+			}
+		});
+		const runUnits = Effect.gen(function* () {
+			let i = 0;
+			while (i < rows.length) {
+				const row = rows[i];
+				if (row === undefined) break;
+				const s = syncs_of(m).get(row.sync);
+				const size = s?.writeBatch;
+				if (size === undefined || size <= 1) {
+					yield* attempt(row);
+					i++;
+					continue;
+				}
+				const group: Outbox[] = [row];
+				const seenRecords = new Set<string>([row.record]);
+				i++;
+				while (i < rows.length && group.length < size) {
+					const next = rows[i];
+					if (next === undefined || next.sync !== row.sync || seenRecords.has(next.record)) break;
+					seenRecords.add(next.record);
+					group.push(next);
+					i++;
+				}
+				yield* attemptBatch(group);
+			}
 		});
 		yield* Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
 			yield* renew;
 			// A paced connection can take longer than one lease; keep its unstarted and completed claims owned together.
 			const heartbeat = renew.pipe(Effect.repeat(Schedule.spaced(LEASE_MS.sync / 3)), Effect.delay(LEASE_MS.sync / 3));
-			const result = yield* restore(Effect.raceFirst(Effect.forEach(rows, attempt, { discard: true }), heartbeat)).pipe(Effect.exit);
+			const result = yield* restore(Effect.raceFirst(runUnits, heartbeat)).pipe(Effect.exit);
 			// External successes still settle when a later item fails or the generation interrupts the batch.
 			const saved = yield* flush.pipe(Effect.exit);
 			if (Exit.isFailure(result)) return yield* Effect.failCause(Exit.isFailure(saved) ? Cause.combine(result.cause, saved.cause) : result.cause);
@@ -517,6 +634,13 @@ export function makeDeliver(e: SyncEngine) {
 				error = '{"message":"Queued in another environment epoch"}'::jsonb
 				WHERE status IN ('queued', 'sending') AND coalesce(epoch, '') <> ${skipped.p(e.epoch)}`);
 			yield* nativeCommit(db.write, e.live.publish, skipped, CapturedResult);
+			const maxBatch = Math.min(
+				500,
+				Math.max(
+					DELIVERY_BATCH,
+					...[...syncs_of(m).values()].map((s) => s.writeBatch ?? 0)
+				)
+			);
 			let delivered = 0,
 				guarded = false;
 			for (let left = 1000; left > 0;) {
@@ -537,7 +661,7 @@ export function makeDeliver(e: SyncEngine) {
 							AND NOT EXISTS (SELECT 1 FROM sys_outbox p WHERE p.sync = q.sync AND p.instance = q.instance AND p.record = q.record
 								AND p.id <> q.id AND p.status = 'sending' AND ${leaseExpiry('sync', 'p')} >= ${at}::timestamptz)`,
 						order: 'q.seq',
-						limit: Math.min(DELIVERY_BATCH, left)
+						limit: Math.min(maxBatch, left)
 					}), { returning: 'q.*' });
 				const { rows } = yield* nativeCommit(db.write, e.live.publish, claims,
 					Schema.Struct({ ...CapturedResult.fields, rows: Schema.Array(Outbox) }),

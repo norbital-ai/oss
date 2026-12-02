@@ -150,6 +150,24 @@ const lower = (
 				return { _tag: 'progress', progress: args[0] ?? null };
 			case 'wait':
 				return { _tag: 'wait', on: args[0] ?? null };
+			case 'stream.flush': {
+				const payload = yield* decode(
+					Schema.Struct({
+						rows: Schema.Array(Schema.Json),
+						checkpoint: Schema.optionalKey(Schema.Json),
+						snapshot: Schema.optionalKey(Schema.Literal('begin')),
+						done: Schema.optionalKey(Schema.Boolean)
+					}),
+					args[0] ?? {}
+				);
+				return {
+					_tag: 'stream.flush',
+					rows: payload.rows,
+					...(payload.checkpoint === undefined ? {} : { checkpoint: payload.checkpoint }),
+					...(payload.snapshot === undefined ? {} : { snapshot: payload.snapshot }),
+					...(payload.done === undefined ? {} : { done: payload.done })
+				};
+			}
 			default:
 				return {
 					_tag: yield* decode(facility, member),
@@ -484,7 +502,7 @@ const run = (
 							)
 						);
 						const alone = (value: CrossCall | CrossAnswer) =>
-							isCall(value) && (isFacility(value) || value._tag === 'request');
+							isCall(value) && (isFacility(value) || value._tag === 'request' || value._tag === 'stream.flush');
 						const groups = [
 							...lowered.flatMap((value, i) => (alone(value) ? [[i]] : [])),
 							lowered.flatMap((value, i) => (alone(value) ? [] : [i]))

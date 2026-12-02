@@ -11,6 +11,7 @@ import {
 	type ConstraintMeta,
 	type SelectIR
 } from '@norbital-ai/store';
+import { UUID_PATTERN } from '@norbital-ai/store/kind';
 import { FuselageError, from_store } from '../../protocol/errors.ts';
 import { readsAny, writePredicates } from '../access/authority.ts';
 import { catalog_of } from '../access/pred.ts';
@@ -63,7 +64,11 @@ export const readRows = Effect.fn('Fuselage.readRows')(function* (
 	want: readonly (readonly [string, string])[],
 	scope?: ReadVisibility
 ): Effect.fn.Return<Map<string, RowData>, EngineError> {
-	const grouped = [...Map.groupBy(want, ([c]) => c)];
+	// an id that is no uuid names no row of a uuid-keyed model: it reads as absent, never cast
+	const named = want.filter(
+		([table, id]) => cat.models.get(table)?.fields.get('id')?.pg !== 'uuid' || UUID_PATTERN.test(id)
+	);
+	const grouped = [...Map.groupBy(named, ([c]) => c)];
 	if (grouped.length === 0) return new Map();
 	const tables = grouped.map(([table]) => table);
 	const checks =
@@ -86,7 +91,7 @@ export const readRows = Effect.fn('Fuselage.readRows')(function* (
 			return Effect.fail(
 				FuselageError.make('internal', 'admission', 'read visibility requires its caller scope')
 			);
-		const ids = [...new Set(want.filter(([model]) => model === table).map(([, id]) => id))];
+		const ids = [...new Set(named.filter(([model]) => model === table).map(([, id]) => id))];
 		for (const id of ids) scope.visibility.set(k(table, id), false);
 		const { authority } = scope;
 		return compile_gets(

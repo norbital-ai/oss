@@ -94,7 +94,7 @@
 	</div>
 {:else if tool.name === 'read'}
 	{@const rows = object(data) && 'result' in data ? data['result'] : data}
-	<div class="grid gap-1" data-tool-view="read">
+	<div class="grid grid-cols-1 gap-1" data-tool-view="read">
 		{#each readsOf(input) as [key, layer] (key)}
 			{@const chips = readChips(layer)}
 			{#if chips.length > 0}
@@ -129,10 +129,10 @@
 	{@const url = text(out['url']) || text(input['url'])}
 	{@const steps = list(input['steps'])}
 	{@const opened = object(out['page']) ? out['page'] : out}
-	<div class="grid gap-1" data-tool-view="browser">
+	<div class="grid grid-cols-1 gap-1" data-tool-view="browser">
 		{#if url !== ''}{@render address(url)}{/if}
 		{#if steps.length > 0}
-			<ol class="grid gap-0.5 text-micro text-muted-foreground">
+			<ol class="grid grid-cols-1 gap-0.5 text-micro text-muted-foreground">
 				{#each steps as step, index (index)}
 					{@const [verb, target] = Object.entries(step)[0] ?? ['', '']}
 					<li class="truncate">
@@ -148,11 +148,11 @@
 		{:else if text(opened['page']) !== ''}
 			{@render code(text(opened['page']))}
 		{:else if text(out['saved']) !== ''}
-			<p class="text-micro">{text(out['saved'])}</p>
+			<p class="text-micro wrap-anywhere">{text(out['saved'])}</p>
 		{/if}
 	</div>
 {:else if tool.behavior.web_results === true}
-	<ul class="grid max-h-72 gap-2 overflow-auto" data-tool-view="web_results">
+	<ul class="grid max-h-72 grid-cols-1 gap-2 overflow-auto" data-tool-view="web_results">
 		{#each list(out['results']) as hit (text(hit['url']))}
 			<li class="min-w-0">
 				<a
@@ -170,7 +170,7 @@
 		{/each}
 	</ul>
 {:else if tool.name === 'run_js'}
-	<div class="grid gap-1" data-tool-view="run_js">
+	<div class="grid grid-cols-1 gap-1" data-tool-view="run_js">
 		{#if view.code !== undefined && view.code.text !== ''}
 			{@render code(view.code.text, view.code.language)}
 		{/if}
@@ -187,7 +187,7 @@
 	{@const types = out['types']}
 	{@const tests = object(out['tests']) ? out['tests'] : null}
 	<!-- the step's line already says what the check found: the body shows only where, one compact line each -->
-	<div class="grid gap-1.5" data-tool-view="validate">
+	<div class="grid grid-cols-1 gap-1.5" data-tool-view="validate">
 		{#if text(out['preview']) !== ''}{@render address(text(out['preview']))}{/if}
 		{#if tests !== null}
 			<p class="flex items-center gap-1.5 text-micro">
@@ -233,7 +233,7 @@
 {:else if tool.name === 'workspace_read' && typeof data === 'string'}
 	<!-- OpenCode's read: what it read and which lines, then the lines -->
 	{@const [range = '', ...lines] = data.split('\n')}
-	<div class="grid gap-1" data-tool-view="workspace_read">
+	<div class="grid grid-cols-1 gap-1" data-tool-view="workspace_read">
 		<p class="truncate font-mono text-micro text-muted-foreground">{range}</p>
 		{#if lines.length > 0}{@render code(lines.join('\n'), languageOf(text(input['path'])))}{/if}
 	</div>

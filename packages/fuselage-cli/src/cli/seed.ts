@@ -126,7 +126,8 @@ export const seedWorkspace = Effect.fn('fuselage.seedWorkspace')(function* (
 	dir: string,
 	bank: string,
 	target: SeedTarget | undefined,
-	log: Log
+	log: Log,
+	tree?: string
 ) {
 	const fs = yield* FileSystem.FileSystem;
 	const root = yield* fs.realPath(dir);
@@ -139,7 +140,8 @@ export const seedWorkspace = Effect.fn('fuselage.seedWorkspace')(function* (
 		compiled.manifest,
 		yield* fs.realPath(bank),
 		`${root}/.norbital/cache`,
-		errors
+		errors,
+		tree
 	);
 	if (seeding === null)
 		return yield* Effect.sync(() => log('the seeder names no bank tree: nothing to seed'));

@@ -77,7 +77,7 @@ The page's toasts, bottom right (bottom centre on a phone, above the safe area).
 						aria-hidden="true"
 					/>{/if}
 				<div class="min-w-0 flex-1">
-					<p class="font-medium break-words">{item.text}</p>
+					<p class="max-h-32 overflow-y-auto font-medium break-words">{item.text}</p>
 					<!-- a report keeps its lines and scrolls inside the toast, never past it -->
 					{#if item.description}<p
 							class="text-muted-foreground mt-0.5 max-h-48 overflow-y-auto break-words whitespace-pre-line"
@@ -90,9 +90,9 @@ The page's toasts, bottom right (bottom centre on a phone, above the safe area).
 								item.action?.on_click();
 								dismiss(item.id);
 							}}
-							class="text-foreground mt-1.5 inline-flex items-center rounded-sm border border-border-control bg-surface-card px-2 py-0.5 text-xs font-medium hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
+							class="text-foreground mt-1.5 inline-flex max-w-full items-center rounded-sm border border-border-control bg-surface-card px-2 py-0.5 text-xs font-medium hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
 						>
-							{item.action.label}
+							<span class="truncate">{item.action.label}</span>
 						</button>
 					{/if}
 				</div>

@@ -9,6 +9,16 @@ export const jsonbOrder = (value: Readonly<Record<string, Json>>): Record<string
 		Object.entries(value).sort(([a], [b]) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0))
 	);
 
+/**
+ * PostgreSQL text and jsonb hold no NUL and no unpaired surrogate: a value carrying one, at any depth or in a key, is
+ * refused where it is decoded, never sent.
+ */
+export const storable = (value: Json): boolean => {
+	if (typeof value === 'string') return value.isWellFormed() && !value.includes('\u0000');
+	if (value === null || typeof value !== 'object') return true;
+	return Object.entries<Json>(value).every(([key, item]) => storable(key) && storable(item));
+};
+
 export const literal = (v: Json): string => {
 	const p = param(v);
 	return p === null ? 'null' : quote_literal(p);

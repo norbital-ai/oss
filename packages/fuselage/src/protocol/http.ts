@@ -505,7 +505,7 @@ export const dispatch_act = Effect.fn('protocol.dispatchAct')(function* (
 	if (admitted !== undefined && !admitted.verdict.ok)
 		return yield* limited(admitted.verdict.retryAfter);
 	const own = yield* AgentCallTable;
-	const agent = own[call.callable];
+	const agent = Object.hasOwn(own, call.callable) ? own[call.callable] : undefined;
 	if (agent !== undefined) {
 		const input = yield* Schema.decodeUnknownEffect(agent.input)(call.input).pipe(
 			Effect.mapError((e) => invalid(String(e)))

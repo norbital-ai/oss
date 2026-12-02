@@ -99,13 +99,20 @@ function literalOf(f: FieldInfo, v: unknown): { readonly ok: Json } | string {
 		return 'a decimal';
 	}
 	if (k === 'bool') return typeof v === 'boolean' ? { ok: v } : 'a boolean';
-	if (k === 'date') return is_plain_date(v) ? { ok: v } : 'an ISO date';
+	// PostgreSQL has no year 0, and `Date.parse` rolls February 30 into March: the day itself must exist
+	if (k === 'date') return is_plain_date(v) && v >= '0001' ? { ok: v } : 'an ISO date';
 	if (k === 'instant')
-		return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v) && !Number.isNaN(Date.parse(v))
+		return typeof v === 'string' &&
+			/^\d{4}-\d{2}-\d{2}T/.test(v) &&
+			is_plain_date(v.slice(0, 10)) &&
+			v >= '0001' &&
+			!Number.isNaN(Date.parse(v))
 			? { ok: v }
 			: 'an ISO instant';
 	if (k === 'time')
-		return typeof v === 'string' && /^\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(v) ? { ok: v } : 'a time';
+		return typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?$/.test(v)
+			? { ok: v }
+			: 'a time';
 	if (k === 'id' && f.pg === 'int8')
 		return typeof v === 'number' && Number.isSafeInteger(v) ? { ok: v } : 'an integer id';
 	if (k === 'id')
@@ -114,6 +121,8 @@ function literalOf(f: FieldInfo, v: unknown): { readonly ok: Json } | string {
 	if (f.values !== undefined && !f.values.includes(v)) return `one of ${f.values.join(', ')}`;
 	return { ok: v };
 }
+/** A `like` pattern PostgreSQL takes: text that does not end inside an escape. */
+const pattern = (v: unknown): v is string => typeof v === 'string' && !/(?:^|[^\\])(?:\\\\)*\\$/.test(v);
 /** A literal of `f`'s kind at `path`. */
 const literal = (f: FieldInfo, v: unknown, path: string): Effect.Effect<Json, StoreError> => {
 	const r = literalOf(f, v);
@@ -323,7 +332,7 @@ const fieldOp = Effect.fnUntraced(function* (
 			return { t: 'in', field: f.name, negated: false, args } satisfies Pred;
 		}
 		if (op === 'like' && f.kind === 'text') {
-			if (typeof v !== 'string') return yield* invalid(`${at}: takes a pattern string`);
+			if (!pattern(v)) return yield* invalid(`${at}: takes a pattern string`);
 			return { t: 'like', field: f.name, pattern: v } satisfies Pred;
 		}
 		if ((op === 'folded' || op === 'digits') && f.kind === 'text') {
@@ -436,8 +445,7 @@ const shapeOp: (
 		return scalar({ op: 'in', args, negated: false });
 	}
 	if (op === 'like') {
-		if (leaf.pg !== 'text' || typeof v !== 'string')
-			return yield* invalid(`${at}: takes a pattern string`);
+		if (leaf.pg !== 'text' || !pattern(v)) return yield* invalid(`${at}: takes a pattern string`);
 		return scalar({ op: 'like', arg: v });
 	}
 	if (isCmp(op)) {

@@ -144,12 +144,410 @@ const lift = (call: Call, raw: unknown): unknown => {
 		today_in: (zone: string) =>
 			DateTime.formatIsoDate(DateTime.makeZonedUnsafe(String(raw['now']), { timeZone: zone }))
 	};
+	type StreamOp =
+		| { readonly kind: 'batch'; readonly size: number }
+		| { readonly kind: 'map'; readonly fn: (item: unknown) => unknown }
+		| { readonly kind: 'filter'; readonly fn: (item: unknown) => boolean }
+		| { readonly kind: 'flatMap'; readonly fn: (item: unknown) => unknown };
+	type StreamSource =
+		| { readonly kind: 'model'; readonly model: string; readonly options: { readonly [key: string]: unknown } }
+		| {
+				readonly kind: 'paginate';
+				readonly initial: unknown;
+				readonly fetch: (at: unknown) => Effect.fn.Return<unknown, unknown>;
+		  }
+		| { readonly kind: 'array'; readonly items: readonly unknown[] };
+	type StreamState = {
+		readonly done: Set<string>;
+		readonly checkpoints: Map<string, unknown>;
+	};
+	const restoredStream = (): StreamState => {
+		const s = Predicate.isObject(raw['$stream']) ? raw['$stream'] : undefined;
+		const done = new Set<string>(
+			s !== undefined && isArray(s['done'])
+				? s['done'].filter((x): x is string => typeof x === 'string')
+				: []
+		);
+		const checkpoints = new Map<string, unknown>(
+			s !== undefined && Predicate.isObject(s['checkpoints'])
+				? Object.entries(s['checkpoints'])
+				: []
+		);
+		return { done, checkpoints };
+	};
+	const streamState = restoredStream();
+	let streamCounter = 0;
+	const streamKeyOf = (tag: string, detail: unknown): string => {
+		const idx = streamCounter++;
+		try {
+			return `${idx}:${tag}:${JSON.stringify(detail)}`;
+		} catch {
+			return `${idx}:${tag}`;
+		}
+	};
+	const isGenerator = (value: unknown): value is Effect.fn.Return<unknown, unknown> =>
+		Predicate.isObject(value) && typeof Reflect.get(value, 'next') === 'function';
+	const applyOps = (
+		seed: readonly unknown[],
+		ops: readonly StreamOp[]
+	): Effect.Effect<readonly unknown[], unknown> =>
+		Effect.gen(function* () {
+			let current: readonly unknown[] = seed;
+			for (const op of ops) {
+				if (current.length === 0) return [];
+				switch (op.kind) {
+					case 'batch': {
+						const size = Math.max(1, Math.min(1_000, Math.floor(op.size)));
+						const grouped: unknown[][] = [];
+						for (let i = 0; i < current.length; i += size) grouped.push(current.slice(i, i + size));
+						current = grouped;
+						break;
+					}
+					case 'map':
+						current = current.map((item) => op.fn(item));
+						break;
+					case 'filter':
+						current = current.filter((item) => op.fn(item));
+						break;
+					case 'flatMap': {
+						const out: unknown[] = [];
+						for (const item of current) {
+							const produced = op.fn(item);
+							const resolved = isGenerator(produced)
+								? yield* Effect.gen(() => produced)
+								: produced;
+							if (isArray(resolved)) {
+								for (const x of resolved) out.push(x);
+							}
+						}
+						current = out;
+						break;
+					}
+				}
+			}
+			return current;
+		});
+	const flushCross = cross('stream.flush');
+	const shouldYield = (answer: unknown): boolean =>
+		Predicate.isObject(answer) && answer['yield'] === true;
+	const makeStreamBuilder = (
+		queryFn: (...args: readonly unknown[]) => Effect.Effect<unknown, CrossingFailure>,
+		actFn: ((...args: readonly unknown[]) => Effect.Effect<unknown, CrossingFailure>) | undefined,
+		sinkMode: 'syncRead' | 'fileRead' | 'fileWrite' | 'automation' | 'none'
+	) => {
+		const build = (
+			source: StreamSource,
+			ops: readonly StreamOp[],
+			meta: { readonly cursor?: unknown; readonly hasCursor?: boolean; readonly snapshot?: 'begin' | 'end' | 'full' }
+		): unknown => {
+			const drive = (
+				onPage: (
+					items: readonly unknown[],
+					checkpoint: { readonly key: string; readonly after: unknown; readonly done: boolean } | undefined
+				) => Effect.Effect<boolean, unknown>
+			): Effect.Effect<{ readonly yielded: boolean; readonly paginateResult?: unknown }, unknown> =>
+				Effect.gen(function* () {
+					if (source.kind === 'array') {
+						const firstBatch = ops[0]?.kind === 'batch' ? ops[0] : undefined;
+						const chunkSize = firstBatch !== undefined ? Math.max(1, Math.min(1_000, Math.floor(firstBatch.size))) : 500;
+						const restOps = firstBatch !== undefined ? ops.slice(1) : ops;
+						for (let i = 0; i < source.items.length; i += chunkSize) {
+							const slice = source.items.slice(i, i + chunkSize);
+							const out = yield* applyOps(firstBatch !== undefined ? [slice] : slice, restOps);
+							const keep = yield* onPage(out, undefined);
+							if (!keep) return { yielded: true };
+						}
+						return { yielded: false };
+					}
+					if (source.kind === 'model') {
+						const firstBatch = ops[0]?.kind === 'batch' ? ops[0] : undefined;
+						const rawBatch = typeof source.options['batch'] === 'number' ? source.options['batch'] : undefined;
+						const pageSize = Math.max(
+							1,
+							Math.min(1_000, Math.floor(firstBatch?.size ?? rawBatch ?? (sinkMode === 'syncRead' ? 50 : 250)))
+						);
+						const restOps = firstBatch !== undefined ? ops.slice(1) : ops;
+						const { batch: _ignored, ...queryOptions } = source.options;
+						const key = streamKeyOf('model', {
+							model: source.model,
+							where: queryOptions['where'] ?? null,
+							order_by: queryOptions['order_by'] ?? ['id']
+						});
+						if (streamState.done.has(key)) return { yielded: false };
+						let after: unknown = streamState.checkpoints.get(key) ?? undefined;
+						for (;;) {
+							const res = yield* queryFn({
+								[source.model]: {
+									order_by: ['id'],
+									...queryOptions,
+									limit: pageSize,
+									...(after === undefined || after === null ? {} : { after })
+								}
+							});
+							const isObj = (v: unknown): v is { readonly [k: string]: unknown } =>
+								typeof v === 'object' && v !== null && !isArray(v);
+							const rawBucket = isObj(res) ? res[source.model] : undefined;
+							const bucket = isObj(rawBucket) ? rawBucket : undefined;
+							const rows = bucket !== undefined && isArray(bucket['rows']) ? bucket['rows'] : [];
+							const next = bucket?.['next'] ?? null;
+							if (rows.length === 0) {
+								streamState.done.add(key);
+								streamState.checkpoints.delete(key);
+								return { yielded: false };
+							}
+							const isLast = next === null || next === undefined;
+							const out = yield* applyOps(firstBatch !== undefined ? [rows] : rows, restOps);
+							const keep = yield* onPage(out, { key, after: next, done: isLast });
+							if (isLast) {
+								streamState.done.add(key);
+								streamState.checkpoints.delete(key);
+								return { yielded: false };
+							}
+							streamState.checkpoints.set(key, next);
+							if (!keep) return { yielded: true };
+							after = next;
+						}
+					}
+					// source.kind === 'paginate'
+					const key = streamKeyOf('paginate', source.initial ?? null);
+					let at: unknown = streamState.checkpoints.has(key)
+						? streamState.checkpoints.get(key)
+						: source.initial;
+					let lastHealth: unknown = undefined;
+					let lastSnapshot: 'begin' | 'end' | undefined = undefined;
+					for (;;) {
+						const rawPage = yield* Effect.gen(() => source.fetch(at));
+						if (!Predicate.isObject(rawPage))
+							return yield* Effect.die(new Error('ctx.paginate callback must return { rows, next?, more? }'));
+						if (rawPage['health'] !== undefined) lastHealth = rawPage['health'];
+						if (rawPage['retained'] === false) {
+							return {
+								yielded: false,
+								paginateResult: {
+									rows: [],
+									retained: false,
+									...(lastHealth === undefined ? {} : { health: lastHealth })
+								}
+							};
+						}
+						const pageRows = isArray(rawPage['rows']) ? rawPage['rows'] : [];
+						const nextCursor = rawPage['next'] !== undefined ? rawPage['next'] : at;
+						const moreFlag = rawPage['more'];
+						const pageSnapshot =
+							rawPage['snapshot'] === 'begin' || rawPage['snapshot'] === 'end'
+								? rawPage['snapshot']
+								: undefined;
+						if (pageSnapshot !== undefined) lastSnapshot = pageSnapshot;
+						const sameCursor = equal_json(nextCursor, at);
+						const isDone =
+							moreFlag === false
+								? true
+								: moreFlag === true
+									? false
+									: rawPage['next'] === undefined || sameCursor || pageRows.length === 0;
+						if (!isDone && sameCursor)
+							return yield* Effect.die(new Error('ctx.paginate: page answered its own cursor again'));
+						const out = yield* applyOps(pageRows, ops);
+						const keep = yield* onPage(out, { key, after: nextCursor, done: isDone });
+						if (isDone) {
+							return {
+								yielded: false,
+								paginateResult: {
+									rows: [],
+									cursor: meta.hasCursor === true ? meta.cursor : nextCursor,
+									more: false,
+									...(lastSnapshot === undefined ? {} : { snapshot: lastSnapshot }),
+									...(lastHealth === undefined ? {} : { health: lastHealth })
+								}
+							};
+						}
+						if (!keep) {
+							return {
+								yielded: true,
+								paginateResult: {
+									rows: [],
+									cursor: nextCursor,
+									more: true,
+									...(lastSnapshot === 'begin' ? { snapshot: 'begin' } : {}),
+									...(lastHealth === undefined ? {} : { health: lastHealth })
+								}
+							};
+						}
+						at = nextCursor;
+					}
+				});
+			const runSink = (): Effect.Effect<unknown, unknown> =>
+				Effect.gen(function* () {
+					let openedSnapshot = false;
+					const result = yield* drive((items, cp) =>
+						Effect.gen(function* () {
+							if (sinkMode === 'none') return true;
+							const open =
+								!openedSnapshot &&
+								(meta.snapshot === 'begin' || meta.snapshot === 'full');
+							if (open) openedSnapshot = true;
+							const checkpointPayload =
+								cp === undefined
+									? undefined
+									: {
+											done: [...streamState.done, ...(cp.done ? [cp.key] : [])],
+											checkpoints: {
+												...Object.fromEntries(streamState.checkpoints),
+												...(cp.done ? {} : { [cp.key]: cp.after })
+											}
+										};
+							if (sinkMode === 'syncRead') {
+								const answer = yield* flushCross({
+									rows: items,
+									...(checkpointPayload === undefined ? {} : { checkpoint: checkpointPayload }),
+									...(open ? { snapshot: 'begin' } : {}),
+									...(cp?.done === true ? { done: true } : {})
+								});
+								return !shouldYield(answer);
+							}
+							if (sinkMode === 'fileRead' || sinkMode === 'fileWrite') {
+								if (items.length > 0) yield* flushCross({ rows: items });
+								return true;
+							}
+							return true;
+						})
+					);
+					if (result.paginateResult !== undefined) return result.paginateResult;
+					if (sinkMode === 'syncRead') {
+						if (result.yielded) {
+							return {
+								rows: [],
+								$stream_yield: true,
+								...(meta.hasCursor === true ? { cursor: meta.cursor } : {}),
+								...(meta.snapshot === 'begin' || meta.snapshot === 'full'
+									? { snapshot: 'begin' }
+									: {})
+							};
+						}
+						return {
+							rows: [],
+							...(meta.hasCursor === true ? { cursor: meta.cursor } : {}),
+							...(meta.snapshot === 'full' || meta.snapshot === 'end'
+								? { snapshot: 'end' }
+								: meta.snapshot === 'begin'
+									? { snapshot: 'begin' }
+									: {})
+						};
+					}
+					if (sinkMode === 'fileRead') return { rows: [] };
+					if (sinkMode === 'fileWrite') return [];
+					return undefined;
+				});
+			const base = Effect.suspend(runSink);
+			return Object.assign(base, {
+				batch: (size: number) => build(source, [...ops, { kind: 'batch', size }], meta),
+				map: (fn: (item: unknown) => unknown) => build(source, [...ops, { kind: 'map', fn }], meta),
+				filter: (fn: (item: unknown) => boolean) => build(source, [...ops, { kind: 'filter', fn }], meta),
+				flatMap: (fn: (item: unknown) => unknown) => build(source, [...ops, { kind: 'flatMap', fn }], meta),
+				cursor: (next: unknown) => build(source, ops, { ...meta, cursor: next, hasCursor: true }),
+				snapshot: (mode: 'begin' | 'end' | 'full') => build(source, ops, { ...meta, snapshot: mode }),
+				each: (fn: (item: unknown, index: number) => Effect.fn.Return<boolean | void, unknown>) =>
+					Effect.gen(function* () {
+						let total = 0;
+						let stopped = false;
+						yield* drive((items, cp) =>
+							Effect.gen(function* () {
+								for (const item of items) {
+									const keep = yield* Effect.gen(() => fn(item, total++));
+									if (keep === false) {
+										stopped = true;
+										return false;
+									}
+								}
+								if (sinkMode === 'automation' && cp !== undefined) {
+									yield* flushCross({
+										rows: [],
+										checkpoint: {
+											done: [...streamState.done, ...(cp.done ? [cp.key] : [])],
+											checkpoints: {
+												...Object.fromEntries(streamState.checkpoints),
+												...(cp.done ? {} : { [cp.key]: cp.after })
+											}
+										}
+									});
+								}
+								return !stopped;
+							})
+						);
+						return total;
+					}),
+				act: (action: string) =>
+					Effect.gen(function* () {
+						if (actFn === undefined)
+							return yield* Effect.die(new Error('stream.act() requires write authority (automation, effect, or tool)'));
+						let processed = 0;
+						let batches = 0;
+						yield* drive((items, cp) =>
+							Effect.gen(function* () {
+								const flat: unknown[] = [];
+								for (const item of items) {
+									if (isArray(item)) for (const x of item) flat.push(x);
+									else flat.push(item);
+								}
+								for (let i = 0; i < flat.length; i += 1_000) {
+									const chunk = flat.slice(i, i + 1_000);
+									yield* actFn({ [action]: chunk });
+									processed += chunk.length;
+									batches++;
+								}
+								if (sinkMode === 'automation' && cp !== undefined) {
+									yield* flushCross({
+										rows: [],
+										checkpoint: {
+											done: [...streamState.done, ...(cp.done ? [cp.key] : [])],
+											checkpoints: {
+												...Object.fromEntries(streamState.checkpoints),
+												...(cp.done ? {} : { [cp.key]: cp.after })
+											}
+										}
+									});
+								}
+								return true;
+							})
+						);
+						return { processed, batches };
+					}),
+				collect: () =>
+					Effect.gen(function* () {
+						const all: unknown[] = [];
+						yield* drive((items) =>
+							Effect.sync(() => {
+								for (const item of items) all.push(item);
+								return true;
+							})
+						);
+						return all;
+					})
+			});
+		};
+		return {
+			stream: (model: string, options: { readonly [key: string]: unknown } = {}) =>
+				build({ kind: 'model', model, options }, [], {}),
+			paginate: (initial: unknown, fetch: (at: unknown) => Effect.fn.Return<unknown, unknown>) =>
+				build({ kind: 'paginate', initial, fetch }, [], {}),
+			from: (items: readonly unknown[]) => build({ kind: 'array', items }, [], {})
+		};
+	};
+	const query = cross('query');
+	const act = cross('act', 'act');
+	const callerStreams = makeStreamBuilder(
+		query,
+		act,
+		kind === 'automation' ? 'automation' : 'none'
+	);
 	const reads = {
-		query: cross('query'),
+		query,
+		stream: callerStreams.stream,
+		from: callerStreams.from,
 		history: cross('history')
 	};
 	const writes = {
-		act: cross('act', 'act'),
+		act,
 		schedule: cross('schedule'),
 		unschedule: cross('unschedule'),
 		notify: cross('notify')
@@ -158,7 +556,21 @@ const lift = (call: Call, raw: unknown): unknown => {
 	const policies = isArray(raw['policies'])
 		? Object.freeze([...raw['policies']])
 		: Object.freeze([]);
-	const workspace = { query: cross('db.query') };
+	const workspaceQuery = cross('db.query');
+	const syncSinkMode =
+		kind === 'syncRead'
+			? raw['fileImport'] === true
+				? 'fileRead'
+				: 'syncRead'
+			: kind === 'syncWrite' && raw['fileExport'] === true
+				? 'fileWrite'
+				: 'none';
+	const workspaceStreams = makeStreamBuilder(workspaceQuery, undefined, syncSinkMode);
+	const workspace = {
+		query: workspaceQuery,
+		stream: workspaceStreams.stream,
+		from: workspaceStreams.from
+	};
 	// a sync body's instance: its configuration, `request` through it, and `send` (a conversation driver's message)
 	const instance = {
 		configuration: raw['configuration'] ?? {},
@@ -179,7 +591,7 @@ const lift = (call: Call, raw: unknown): unknown => {
 				...workspace
 			};
 		case 'syncRead':
-			return { ...clock, ...actor, ...workspace, refuse, ...instance };
+			return { ...clock, ...actor, ...workspace, paginate: workspaceStreams.paginate, refuse, ...instance };
 		case 'syncWrite':
 			return {
 				...clock,

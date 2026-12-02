@@ -975,7 +975,7 @@
 										{#if interrupted(row)}<Badge variant="outline" class="mt-1.5 gap-1 font-normal" data-interrupted
 												><Icon name="lucide:circle-pause" class="size-3 shrink-0" />{t('Interrupted')}</Badge
 											>{/if}
-										{#if row.detail}<p class="text-xs text-muted-foreground" data-detail>
+										{#if row.detail}<p class="text-xs text-muted-foreground wrap-anywhere" data-detail>
 												{row.detail}
 											</p>{/if}
 										{#each (row.receipts ?? []) as r, i (i)}

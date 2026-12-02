@@ -135,7 +135,7 @@ always-visible content below.
 					>
 						<span class="bg-background border-border size-2 rounded-full border-2"></span>
 					</span>
-					<span class="text-xs font-semibold text-muted-foreground" data-group-label
+					<span class="min-w-0 truncate text-xs font-semibold text-muted-foreground" data-group-label
 						>{row.label}</span
 					>
 				</li>
@@ -229,16 +229,20 @@ always-visible content below.
 	{@const parts = e.line ?? []}
 	{#if e.title !== undefined}
 		<span class="flex min-h-5 flex-wrap items-center gap-x-2 gap-y-0.5">
-			<span class="text-foreground text-sm font-medium" data-title>{e.title}</span>
+			<span
+				class="text-foreground line-clamp-2 min-w-0 text-sm font-medium wrap-anywhere"
+				title={e.title.length > 80 ? e.title : undefined}
+				data-title>{e.title}</span
+			>
 			{#if parts.length > 0}<span class="text-meta min-w-0 truncate" data-line
 					>{parts.join(' · ')}</span
 				>{/if}
 			{#if e.mark}
-				{#if e.mark.variant !== undefined}<Badge variant={e.mark.variant} data-mark
-						>{e.mark.text}</Badge
+				{#if e.mark.variant !== undefined}<Badge variant={e.mark.variant} class="max-w-full" data-mark
+						><span class="truncate">{e.mark.text}</span></Badge
 					>
 				{:else}<span
-						class={['text-meta ml-auto shrink-0', e.mark.warn ? 'text-tone-warning-text' : 'text-brand-text']}
+						class={['text-meta ml-auto min-w-0 truncate', e.mark.warn ? 'text-tone-warning-text' : 'text-brand-text']}
 						data-mark>{e.mark.text}</span
 					>{/if}
 			{/if}
@@ -247,11 +251,11 @@ always-visible content below.
 		<span class="text-meta flex min-h-5 items-center gap-2">
 			<span class="min-w-0 flex-1 truncate" data-line>{parts.join(' · ')}</span>
 			{#if e.mark}
-				{#if e.mark.variant !== undefined}<Badge variant={e.mark.variant} data-mark
-						>{e.mark.text}</Badge
+				{#if e.mark.variant !== undefined}<Badge variant={e.mark.variant} class="max-w-1/2" data-mark
+						><span class="truncate">{e.mark.text}</span></Badge
 					>
 				{:else}<span
-						class={['shrink-0', e.mark.warn ? 'text-tone-warning-text' : 'text-brand-text']}
+						class={['max-w-1/2 truncate', e.mark.warn ? 'text-tone-warning-text' : 'text-brand-text']}
 						data-mark>{e.mark.text}</span
 					>{/if}
 			{/if}

@@ -240,6 +240,10 @@ const SyncReplay = Schema.Struct({
 	ids: Schema.optionalKey(Schema.Array(Schema.NonEmptyString))
 });
 const SyncRetire = Schema.Struct({ instance: Schema.NonEmptyString, id: Schema.NonEmptyString });
+const SyncReset = Schema.Struct({
+	instance: Schema.NonEmptyString,
+	sync: Schema.optionalKey(Schema.NonEmptyString)
+});
 const RunId = Schema.Struct({ id: Schema.String });
 /** The workspace's logo (`null`, an `https:` URL or a `data:image/…` URL). */
 const Branding = Schema.Struct({
@@ -1635,6 +1639,11 @@ const makeShell = Effect.gen(function* () {
 				if (auth.actor.kind !== 'member')
 					return refused('forbidden', 'A member must retire a write.', 403);
 				return json({ value: yield* syncs.retire(instance, id, auth.actor.id) });
+			}
+			case 'POST /instance-sync-reset': {
+				const { instance, sync } = yield* requestBody(request, SyncReset);
+				yield* manageInstance(auth, instance);
+				return json({ value: yield* syncs.reset(instance, sync) });
 			}
 			case 'POST /audit/query': {
 				if (!auth.admin || auth.actor.kind !== 'member')

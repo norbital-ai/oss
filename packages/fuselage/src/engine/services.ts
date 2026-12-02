@@ -70,6 +70,7 @@ export type GuestLimitsShape = {
 	readonly memory_mib: number;
 	readonly crossings: {
 		readonly sync: number;
+		readonly syncRead: number;
 		readonly write: number;
 		readonly automation: number;
 	};
@@ -862,6 +863,14 @@ export type CrossCall =
 	| { readonly _tag: 'progress'; readonly progress: Json }
 	/** `ctx.wait` (a job's run only): what it waits on, decoded by the run (`runs/wait.ts`). */
 	| { readonly _tag: 'wait'; readonly on: Json }
+	/** `stream.flush` (internal stream sink/checkpoint crossing used by `ctx.stream` / `ctx.paginate` / `ctx.from`). */
+	| {
+			readonly _tag: 'stream.flush';
+			readonly rows: readonly Json[];
+			readonly checkpoint?: Json | undefined;
+			readonly snapshot?: 'begin' | undefined;
+			readonly done?: boolean | undefined;
+	  }
 	| FacilityCall;
 /** The host half of a crossing: answers in call order. Interrupting it ends the crossing (no signal). */
 export type Bridge = {

@@ -178,7 +178,13 @@ export const WireRead = Schema.Struct({
 	a: Schema.Array(Schema.Json)
 });
 export type WireRead = typeof WireRead.Type;
-export const QBody = Schema.Struct({ reads: Schema.Array(WireRead) });
+/** Reads one `/q` body may carry: a page's wave is a handful, and each read's answer is bounded only on its own. */
+export const Q_MAX_READS = 200;
+export const QBody = Schema.Struct({
+	reads: Schema.Array(WireRead).check(
+		Schema.makeFilter((reads) => reads.length <= Q_MAX_READS || `at most ${Q_MAX_READS} reads in one request`)
+	)
+});
 export type QBody = typeof QBody.Type;
 export const QReply = Schema.Struct({ answers: Schema.Array(Schema.Json) });
 export type QReply = typeof QReply.Type;

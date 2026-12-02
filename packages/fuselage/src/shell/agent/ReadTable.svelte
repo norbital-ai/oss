@@ -47,11 +47,13 @@
 <div class="grid gap-2" data-read-table>
 	{#each roots as root (root.name)}
 		{@const cols = columns(root.rows)}
+		<!-- a structured cell opens in its column: one needs a readable measure, so the table scrolls instead of squeezing it -->
+		{@const fixed = cols.length > 4 || root.rows.some((row) => Object.values(row).some(structured))}
 		<section class={flat ? 'min-w-0 overflow-hidden' : 'min-w-0 overflow-hidden rounded-md border bg-background'}>
 			{#if !flat}
 				<header class="flex items-center gap-2 border-b bg-muted/40 px-2 py-1">
 					<span class="truncate font-mono text-micro">{root.name}</span>
-					<span class="ml-auto text-meta">{root.total} {t(root.total === 1 ? 'row' : 'rows')}</span>
+					<span class="ml-auto shrink-0 text-meta">{root.total} {t(root.total === 1 ? 'row' : 'rows')}</span>
 				</header>
 			{/if}
 			{#if root.rows.length === 0}<p class="px-2 py-2 text-meta">{t('No rows')}</p>{/if}
@@ -59,11 +61,11 @@
 				<div class="max-h-56 overflow-auto">
 					<table
 						class="w-full table-fixed border-collapse text-micro"
-						style:min-width={cols.length > 4 ? `${cols.length * 12}rem` : undefined}
+						style:min-width={fixed ? `${cols.length * 12}rem` : undefined}
 					>
 						<colgroup>
 							{#each cols as column (column)}
-								<col style={cols.length <= 4 ? `width: ${100 / cols.length}%` : 'width: 12rem'} />
+								<col style={fixed ? 'width: 12rem' : `width: ${100 / cols.length}%`} />
 							{/each}
 						</colgroup>
 						<thead class="sticky top-0 z-10 bg-muted/85 text-left text-meta">

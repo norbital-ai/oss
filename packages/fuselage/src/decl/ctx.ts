@@ -44,6 +44,7 @@ import type {
 	WritePath
 } from './names.ts';
 import type { StartInput } from './runtime/facilities.ts';
+import type { FuselageStream } from './stream.ts';
 import type { LayerWhere, OrderBy, Where } from './where.ts';
 import type {
 	Decimal,
@@ -334,6 +335,21 @@ export interface CallerQuery {
 	 */
 	query<const R extends ReadRequestBase>(request: ReadRequest<R>): Eff<ReadAnswer<R>, ReadFailed>;
 	/**
+	 * Streams a readable model in bounded keyset pages (`order_by: ['id']` by default) with automatic host buffering
+	 * and durable checkpointing across continuations and retries.
+	 */
+	stream<
+		C extends ReadableName,
+		const Q extends Omit<RootRequest<C>, 'after' | 'aggregate' | 'search' | 'limit'> & {
+			readonly batch?: number;
+		} = {}
+	>(
+		model: C,
+		options?: Q
+	): FuselageStream<RootRow<C, { readonly [K in C]: Q }>, ReadFailed>;
+	/** Wraps an in-memory array as a bounded stream pipeline (`records -> .batch -> .map/.flatMap`). */
+	from<A>(items: readonly A[]): FuselageStream<A, never>;
+	/**
 	 * A record's revisions, oldest first, up to an instant, a revision or just before an approval request. Every
 	 * committed write appends one (who, when, cause, changed fields); pruning keeps the newest 256 per record and folds
 	 * the rest into a full-row anchor. Each revision keeps the schema version it was written under and is marked
@@ -350,7 +366,7 @@ export interface CallerQuery {
  * `CallerQuery`, answered with every stored row under no grant; its `where` still crosses only the layers the output
  * declares. A file sync's body reads as the member importing or exporting instead (`FileSyncCtx`).
  */
-export type WorkspaceQuery = Pick<CallerQuery, 'query'>;
+export type WorkspaceQuery = Pick<CallerQuery, 'query' | 'stream' | 'from'>;
 /**
  * What every server body knows of its moment: who it runs as, the instant, today and the zone (`today_in` another zone).
  * `now` and `today` are fixed for the invocation (a page uses `clock(unit)` instead). Read predicates, grant scopes

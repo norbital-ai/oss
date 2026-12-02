@@ -34,7 +34,7 @@ The built-in `money` custom field's renderer: the amount box with its currency a
 		invalid={view.error !== undefined}
 	/>
 {:else if view.dense}
-	<span class="tabular-nums">{text}</span>
+	<span class="min-w-0 break-words tabular-nums">{text}</span>
 {:else}
 	<CopyText id={view.id} {text} class="tabular-nums" />
 {/if}

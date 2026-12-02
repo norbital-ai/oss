@@ -24,6 +24,7 @@ A phone number: a country calling-code picker (flag and code) joined to the numb
 </script>
 
 <script lang="ts">
+	import { PROBLEM } from './classes.js';
 	import { untrack } from 'svelte';
 	import { watch } from '../behaviors/index.js';
 	import Combobox from '../primitives/combobox/combobox.svelte';
@@ -99,8 +100,8 @@ A phone number: a country calling-code picker (flag and code) joined to the numb
 	}
 </script>
 
-<div class="grid min-w-0 gap-1.5">
-	<div class="flex min-w-0">
+<div class="relative grid min-w-0 gap-1.5">
+	<div class="flex min-w-0" data-phone-input>
 		<Combobox
 			{options}
 			value={region}
@@ -125,8 +126,9 @@ A phone number: a country calling-code picker (flag and code) joined to the numb
 			onblur={blur}
 			{disabled}
 			aria-invalid={invalid || bad ? 'true' : undefined}
+			title={bad ? t('invalidPhone') : undefined}
 			class="min-w-0 rounded-l-none font-mono tabular-nums"
 		/>
 	</div>
-	{#if bad}<p class="text-xs text-destructive" role="alert">{t('invalidPhone')}</p>{/if}
+	{#if bad}<p class={PROBLEM} role="alert">{t('invalidPhone')}</p>{/if}
 </div>

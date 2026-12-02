@@ -19,7 +19,8 @@ export type {
 export { app, group, messages, secrets, workspace } from './decl/runtime/app.ts';
 export { automation } from './decl/runtime/automation.ts';
 export { seeder } from './decl/seeder.ts';
-export { sync } from './decl/runtime/sync.ts';
+export { batch, sync } from './decl/runtime/sync.ts';
+export type { FuselageStream, PaginatePage, StreamActResult } from './decl/stream.ts';
 export { id_of, new_id } from './decl/id.ts';
 export { model } from './decl/model.ts';
 export { instance_id, integration, is_instance } from './decl/runtime/integration.ts';

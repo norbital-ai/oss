@@ -2,7 +2,7 @@
 	import { type VariantProps, tv } from 'tailwind-variants';
 
 	export const alert_variants = tv({
-		base: '[&>svg]:text-foreground relative w-full rounded-lg border [&>svg+div]:translate-y-[-3px] [&>svg]:absolute',
+		base: '[&>svg]:text-foreground relative w-full rounded-lg border break-words [&>svg+div]:translate-y-[-3px] [&>svg]:absolute',
 		variants: {
 			/** `sm` sits inside a card or panel: tighter padding, the same icon inset. */
 			size: {

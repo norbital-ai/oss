@@ -54,13 +54,13 @@
 	{#if active && !response}
 		<form class="flex min-h-0 flex-col" onsubmit={(event) => { event.preventDefault(); fork(submit()); }}>
 			<Scroll name={t('Question details')} axis="both" fade={false} class="min-h-0 flex-initial overflow-y-auto overscroll-contain pr-1" data-question-details>
-				<p id="question-{id}" class="text-sm font-medium whitespace-pre-wrap">{question.question}</p>
+				<p id="question-{id}" class="text-sm font-medium whitespace-pre-wrap wrap-anywhere">{question.question}</p>
 				<fieldset disabled={busy} class="mt-3 grid min-w-0 gap-1.5" aria-labelledby="question-{id}">
 					{#each question.options as option, index (option)}
 						<label class="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border bg-card/70 px-3 py-2 text-xs transition-colors hover:bg-muted/50 has-[:checked]:border-brand/45 has-[:checked]:bg-brand-muted/50 has-[:checked]:text-brand-text has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50">
 							<input type="radio" name="answer-{id}" value={option} checked={selected === option && custom === ''} class="mt-0.5 accent-brand" onchange={() => { selected = option; custom = ''; }} />
 							<span class="shrink-0 text-muted-foreground tabular-nums">{index + 1}.</span>
-							<span class="min-w-0 whitespace-pre-wrap">{option}</span>
+							<span class="min-w-0 whitespace-pre-wrap wrap-anywhere">{option}</span>
 						</label>
 					{/each}
 					<label for="answer-{id}" class="mt-1 text-xs text-muted-foreground">{t(question.options.length > 0 ? 'Or write your own answer' : 'Your answer')}</label>
@@ -75,9 +75,9 @@
 		</form>
 	{:else}
 		<Scroll name={t('Question details')} axis="both" fade={false} class="min-h-0 flex-initial overflow-y-auto overscroll-contain pr-1" data-question-details>
-			<p id="question-{id}" class="text-sm font-medium whitespace-pre-wrap">{question.question}</p>
+			<p id="question-{id}" class="text-sm font-medium whitespace-pre-wrap wrap-anywhere">{question.question}</p>
 			{#if !response && question.options.length > 0}
-				<ol class="mt-2.5 list-decimal space-y-1 pl-5 text-xs text-muted-foreground">{#each question.options as option (option)}<li class="whitespace-pre-wrap">{option}</li>{/each}</ol>
+				<ol class="mt-2.5 list-decimal space-y-1 pl-5 text-xs text-muted-foreground">{#each question.options as option (option)}<li class="whitespace-pre-wrap wrap-anywhere">{option}</li>{/each}</ol>
 			{/if}
 		</Scroll>
 		<p class="mt-2.5 shrink-0 text-xs text-muted-foreground" data-question-answer>{t(response ? 'Answered' : pending ? 'Waiting for an answer' : 'Continued in conversation')}</p>

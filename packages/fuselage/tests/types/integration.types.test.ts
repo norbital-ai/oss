@@ -1,7 +1,7 @@
 // Connections are integration declarations; model syncs own their adapters. Checked, never executed.
 import { Effect } from 'effect';
 import { expectTypeOf } from '@effect/vitest';
-import { instance_id, integration, is_instance, model, policy, sync, workspace } from '../../src/index.ts';
+import { batch, instance_id, integration, is_instance, model, policy, sync, workspace } from '../../src/index.ts';
 import type {
 	IntegrationName,
 	PersonalIntegrationName,
@@ -121,6 +121,17 @@ sync('orders', 'ledger', {
 		yield* ctx.request({ op: 'values', values: { n: 1 } });
 		return { $id: $id ?? row.number, ...($version === null ? {} : { $version }) };
 	}
+});
+sync('orders', 'ledger', {
+	with: 'kingdee',
+	policies: ['sales_rep'],
+	write: batch(50, function* (changes, ctx) {
+		expectTypeOf(ctx.configuration.max_lag_minutes).toEqualTypeOf<number>();
+		return changes.map(({ row, $id, instance }) => {
+			expectTypeOf(instance).toEqualTypeOf<InstanceId<'kingdee'>>();
+			return { $id: $id ?? row.number };
+		});
+	})
 });
 integration('kingdee', {
 	...rt.kingdee.spec,
