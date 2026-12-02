@@ -393,29 +393,22 @@
 
 							<form
 								onsubmit={on_send}
-								class="relative flex w-full flex-col rounded-2xl border border-input bg-popover px-3.5 pt-2 pb-1.5 transition-colors focus-within:border-muted-foreground/50"
+								class="relative flex w-full flex-col rounded-2xl border border-input bg-popover px-3.5 pt-2.5 pb-2 text-foreground shadow-sm transition-[border-color,box-shadow] focus-within:border-muted-foreground/60 focus-within:shadow-md"
 								inert={revision_pending}
 								aria-busy={revision_pending}
 								{@attach fileDrop.zone}
 							>
-								{#if mode === 'compact' || planning}
-									{@const chip = mode === 'compact' ? 'compact' : 'plan'}
-									<Inline gap="xs" class="pt-0.5" data-mode={chip}>
-										<span
-											class="inline-flex items-center gap-1 rounded-full border border-brand/35 bg-brand-muted/50 py-0.5 pr-1 pl-2 text-xs text-brand-text"
-											title={chip === 'plan' ? t('Switch between Agent and Plan (Tab)') : undefined}
-										>
-											<Icon
-												name={chip === 'plan' ? 'lucide:list-todo' : 'lucide:scan-text'}
-												class="size-3 shrink-0"
-											/>/{chip}
-											{#if chip === 'compact' || !drafting}<button
-													type="button"
-													class="grid size-4 place-items-center rounded-full opacity-70 hover:opacity-100"
-													aria-label={t('Remove')}
-													onclick={() => (mode = null)}
-													><Icon name="lucide:x" class="size-3" /></button
-												>{/if}
+								{#if mode === 'compact'}
+									<Inline gap="xs" class="pb-1" data-mode="compact">
+										<span class="inline-flex items-center gap-1 rounded-full border border-brand/35 bg-brand-muted/50 py-0.5 pr-1 pl-2 text-xs text-brand-text">
+											<Icon name="lucide:scan-text" class="size-3 shrink-0" />/compact
+											<button
+												type="button"
+												class="grid size-4 place-items-center rounded-full opacity-70 hover:opacity-100"
+												aria-label={t('Remove')}
+												onclick={() => (mode = null)}
+												><Icon name="lucide:x" class="size-3" /></button
+											>
 										</span>
 									</Inline>
 								{/if}
@@ -428,9 +421,9 @@
 									command_start="word"
 									{mentions}
 									aria-label={t('Message')}
-									class="[&_textarea]:max-h-40 [&_textarea]:min-h-12 [&_textarea]:resize-none [&_textarea]:border-0 [&_textarea]:bg-transparent [&_textarea]:px-0 [&_textarea]:py-2 [&_textarea]:text-sm [&_textarea]:leading-relaxed [&_textarea]:shadow-none [&_textarea]:focus-visible:ring-0"
+									class="[&_textarea]:max-h-40 [&_textarea]:min-h-12 [&_textarea]:resize-none [&_textarea]:border-0 [&_textarea]:bg-transparent [&_textarea]:px-0 [&_textarea]:py-1.5 [&_textarea]:text-sm [&_textarea]:leading-relaxed [&_textarea]:shadow-none [&_textarea]:focus-visible:ring-0"
 									placeholder={status === 'running'
-										? t('Steer at the next step…')
+										? t('Steer at next step (Enter) · Queue for after turn')
 										: t('Ask anything · @ to reference anything')}
 									onkeydown={keydown}
 									onpaste={paste}
@@ -446,7 +439,7 @@
 									tabindex="-1"
 									accept="image/*,audio/*,text/*,application/pdf,application/json,application/xml,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.rtf,.md,.csv,.tsv,.log,.yaml,.yml"
 								/>
-								<Inline gap="xs" class="pb-1">
+								<Inline gap="xs" class="pt-1">
 									<!-- the attach glyph lines up with the text above it -->
 									<Button
 										type="button"
@@ -459,8 +452,24 @@
 									>
 									<button
 										type="button"
+										data-mode={planning ? 'plan' : undefined}
+										data-agent-mode-toggle
+										disabled={drafting}
+										title={t('Switch between Agent and Plan (Tab)')}
+										aria-pressed={planning}
+										class="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-default max-sm:min-h-11 {planning
+											? 'border-brand/35 bg-brand-muted/50 text-brand-text'
+											: 'border-border bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground'}"
+										onclick={() => {
+											if (!drafting) mode = mode === 'plan' ? null : 'plan';
+										}}
+									>
+										{#if planning}<Icon name="lucide:list-todo" class="size-3 shrink-0" />{t('Plan')}{:else}{t('Agent')}{/if}
+									</button>
+									<button
+										type="button"
 										data-context-meter
-										class="flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-xs text-muted-foreground tabular-nums hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-sm:min-h-11"
+										class="flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-xs text-muted-foreground tabular-nums hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-sm:min-h-11"
 										aria-label={`${t('Context window used')}: ${k(meter.context)} / ${k(meter.window)}`}
 										onclick={on_open_rail}
 									>
@@ -473,7 +482,7 @@
 										<Combobox
 											variant="ghost"
 											searchable
-											class="w-auto max-w-[45%] text-muted-foreground"
+											class="w-auto max-w-[42%] text-xs text-muted-foreground"
 											options={modelOptions}
 											value={chosen_model}
 											placeholder={t('Model')}
@@ -518,7 +527,26 @@
 											</Popover.Content>
 										</Popover.Root>
 									{/if}
-									{#if status === 'running' && empty}<Button
+									{#if status === 'running' && !empty && revising === null}
+										<button
+											type="button"
+											disabled={revision_pending}
+											class="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-input bg-transparent px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50"
+											onclick={(e) => schedule(e, 'finish')}
+											data-agent-queue-after
+										>
+											<Icon name="lucide:layers" class="size-3.5 shrink-0" />{t('Queue')}
+										</button>
+										<button
+											type="submit"
+											disabled={revision_pending}
+											aria-label={t('Send at the next step')}
+											title={t('Send at the next step')}
+											class="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-brand px-2.5 text-xs font-medium text-brand-foreground transition-colors hover:bg-brand/90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50"
+										>
+											<Icon name="lucide:corner-up-right" class="size-3.5 shrink-0" />{t('Steer')}
+										</button>
+									{:else if status === 'running' && empty}<Button
 											type="button"
 											size="icon"
 											class="size-7 shrink-0 rounded-full"

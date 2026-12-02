@@ -521,8 +521,7 @@
 						{#each turns.slice(items) as item, j (itemKey(turns.start + j))}
 							{@const at = turns.start + j}
 							{#if 'steps' in item}
-								<!-- the work between two messages: one quiet line saying what it is doing, folded until the reader opens it (so
-								     the transcript never jumps), each step opening to its input and result -->
+								<!-- the work between two messages: open while actively streaming (capped with max-h scroll), settling to a compact inline summary when done -->
 								{@const working =
 									status === 'running' && (at === items.length - 1 || item.steps.some(active))}
 								{@const took = worked(item.steps)}
@@ -530,7 +529,7 @@
 								<!-- what it did: its reasoning opens with the steps but is no step of its own -->
 								{@const calls = item.steps.filter((step) => step.tool !== undefined).length}
 								{@const key = itemKey(at)}
-								{@const open = folded.get(key) ?? false}
+								{@const open = folded.get(key) ?? working}
 								{@const deliverables = item.steps.flatMap((st) =>
 									st.tool?.name === 'browser' || st.tool?.studio === 'preview'
 										? []
@@ -551,29 +550,34 @@
 										}}
 									>
 										<summary
-											class="flex min-h-8 w-full pointer-coarse:min-h-11 cursor-pointer list-none items-center gap-1.5 rounded-md py-1 text-left text-xs text-muted-foreground hover:bg-muted/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&::-webkit-details-marker]:hidden"
+											class="inline-flex min-h-7 w-fit max-w-full pointer-coarse:min-h-11 cursor-pointer list-none items-center gap-1.5 rounded-md -ml-1 px-1 py-0.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&::-webkit-details-marker]:hidden"
 											data-working={working || undefined}
 										>
-											{#if working}<span class="agent-shimmer min-w-0 truncate">{doingOf(item.steps, t)}</span
-												>{:else}<span class="shrink-0">{t('Worked for')} {took ?? ''}</span
-												>{/if}
-											<span class="shrink-0">· {`${calls} ${t(calls === 1 ? 'step' : 'steps')}`}</span>
+											{#if working}
+												<span class="size-1.5 shrink-0 rounded-full bg-brand animate-pulse motion-reduce:animate-none"></span>
+												<span class="agent-shimmer min-w-0 truncate font-medium">{doingOf(item.steps, t)}</span>
+											{:else}
+												<span class="shrink-0 font-medium tabular-nums">{t('Worked for')} {took ?? ''}</span>
+											{/if}
+											{#if calls > 0}
+												<span class="shrink-0 opacity-70 tabular-nums">· {`${calls} ${t(calls === 1 ? 'step' : 'steps')}`}</span>
+											{/if}
 											{#if failures.length > 0}{@const named = `${failures.length} ${t(failures.length === 1 ? 'step failed' : 'steps failed')}: ${failures.map(t).join(', ')}`}<span
-													class="inline-flex min-w-0 items-center gap-1 text-destructive"
+													class="inline-flex min-w-0 items-center gap-1 rounded bg-destructive/10 px-1.5 py-0 text-[11px] font-medium text-destructive"
 													aria-label={named}
 													title={named}
 													data-failed-steps
-													>· <Icon
+													><Icon
 														name="lucide:circle-alert"
 														class="size-3 shrink-0"
 													/><span class="truncate">{failures.length} {t('failed')}</span></span
 												>{/if}
 											<Icon
 												name="lucide:chevron-right"
-												class="ml-auto size-3.5 shrink-0 transition-transform group-open/work:rotate-90 motion-reduce:transition-none"
+												class="size-3 shrink-0 opacity-60 transition-transform group-open/work:rotate-90 motion-reduce:transition-none"
 											/>
 										</summary>
-										<Steps {ctx} steps={item.steps} {t} {file_href} opened={expanded} {open_page} {on_open_subagent} />
+										<Steps {ctx} steps={item.steps} {t} {working} {file_href} opened={expanded} {open_page} {on_open_subagent} />
 									</details>
 									{#each item.steps.filter((step) => !read_only && approval_cards.has(step.id)) as st (st.id)}
 										<!-- a live change the host holds for the person: at the call that asked for it -->
@@ -703,9 +707,9 @@
 											</div>
 										{:else}
 											<div
-												class="min-w-0 max-w-full rounded-xl border px-4 py-2.5 break-words transition-colors {steering
+												class="min-w-0 max-w-full rounded-2xl border px-3.5 py-2 break-words transition-colors {steering
 													? 'border-dashed border-brand/55 bg-brand-muted/35'
-													: 'border-transparent bg-muted'}"
+													: 'border-border/80 bg-muted'}"
 												class:line-through={superseded(row)}
 											>
 												<!-- a person's message and an automation's prompt are Markdown: fences render as code blocks; a person's newlines stay line breaks -->
@@ -732,8 +736,11 @@
 											data-message-actions
 										>
 											{#if steering && !editing}
-												<span class="mr-1 inline-flex items-center gap-1 font-medium text-brand-text" role="status">
-													<Icon name="lucide:corner-down-right" class="size-3 shrink-0" />
+												<span
+													class="mr-1 inline-flex items-center gap-1.5 rounded-full border border-brand/35 bg-brand-muted/60 px-2 py-0 text-[11px] font-medium text-brand-text"
+													role="status"
+												>
+													<span class="size-1.5 shrink-0 rounded-full bg-brand animate-pulse motion-reduce:animate-none"></span>
 													{local ? t('Sending…') : t('Steering · next step')}
 												</span>
 												{#if !local && queued.length > 1 && on_move !== undefined && queueIdx >= 0}
@@ -844,7 +851,7 @@
 								{:else if writable && (row.state === 'confirm' || row.state === 'approved') && row.call?.name === 'connect'}
 									<li
 										{@attach turns.measure(itemKey(at))}
-										class="rounded-md border border-border/70 bg-background p-3"
+										class="rounded-xl border border-border bg-popover p-3.5 shadow-xs"
 										data-role="connect"
 									>
 										<ConnectCard
@@ -954,8 +961,13 @@
 												{row.detail}
 											</p>{/if}
 										{#each (row.receipts ?? []) as r, i (i)}
-											<p class="text-xs text-muted-foreground" data-receipt>
-												{r.outcome === 'pending_approval' ? t('Awaiting approval') : t('Done')}: {r.callable}
+											<p class="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground" data-receipt>
+												<span
+													class="size-1.5 shrink-0 rounded-full {r.outcome === 'pending_approval'
+														? 'bg-brand'
+														: 'bg-success'}"
+												></span>
+												<span>{r.outcome === 'pending_approval' ? t('Awaiting approval') : t('Done')}: {r.callable}</span>
 											</p>
 										{/each}
 									</li>
@@ -966,23 +978,25 @@
 											it opens to the summary the agent continues from -->
 											<details class="group/cp">
 												<summary
-													class="flex cursor-pointer list-none items-center gap-2 text-xs text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden"
+													class="flex cursor-pointer list-none items-center gap-2.5 text-xs text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden"
 													data-compaction={row.compact?.origin}
 												>
 													<span class="h-px flex-1 bg-border"></span>
-													<Icon name="lucide:shrink" class="size-3.5 shrink-0" />
-													<span>{t('Context compacted')}</span>
-													{#if row.compact !== undefined}<span class="opacity-70"
-															>· {t(ORIGIN[row.compact.origin])}</span
-														>{/if}
+													<span class="inline-flex items-center gap-1.5 rounded-full border border-border bg-popover px-2.5 py-0.5 font-mono text-[11px]">
+														<Icon name="lucide:shrink" class="size-3 shrink-0" />
+														<span>{t('Context compacted')}</span>
+														{#if row.compact !== undefined}<span class="opacity-70"
+																>· {t(ORIGIN[row.compact.origin])}</span
+															>{/if}
+													</span>
 													<span class="h-px flex-1 bg-border"></span>
 												</summary>
-												<div class="mt-2 rounded-md bg-muted/30 p-3 text-sm">
+												<div class="mt-2 rounded-xl border border-border bg-popover p-3.5 text-sm">
 													<ReadonlyMarkdown value={checkpointSections(row.text ?? '')} />
 												</div>
 											</details>
 										{:else}
-											<details class="rounded-md border px-3 py-2 text-xs text-muted-foreground">
+											<details class="rounded-xl border border-border bg-popover px-3 py-2 text-xs text-muted-foreground">
 												<summary class="cursor-pointer">{row.text?.split('\n')[0]}</summary>
 												<div class="mt-2"><ReadonlyMarkdown value={row.text ?? ''} /></div>
 											</details>
@@ -993,13 +1007,18 @@
 						{/each}
 						{#if turns.after > 0}<li aria-hidden="true" data-spacer style="height:{turns.after}px"></li>{/if}
 						{#if quiet}
-							<li class="flex min-h-8 items-center gap-1.5 py-1 text-xs text-muted-foreground pointer-coarse:min-h-11" data-role="thinking" data-thinking>
-								<span class="agent-shimmer">{t('Working…')}</span>
-								<span class="tabular-nums">{thinking}s</span>
+							<li class="flex min-h-7 items-center gap-1.5 py-1 text-xs text-muted-foreground pointer-coarse:min-h-11" data-role="thinking" data-thinking>
+								<span class="size-1.5 shrink-0 rounded-full bg-brand animate-pulse motion-reduce:animate-none"></span>
+								<span class="agent-shimmer font-medium">{t('Working…')}</span>
+								<span class="font-mono text-[11px] tabular-nums opacity-75">{thinking}s</span>
 							</li>
 						{/if}
 					</ol>
 					</Scroll>
+					{#if has_top_plan}
+						<div class="pointer-events-none absolute inset-x-0 top-0 z-10 h-10 bg-gradient-to-b from-card via-card/85 to-transparent" aria-hidden="true"></div>
+					{/if}
+					<div class="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-7 bg-gradient-to-t from-card via-card/85 to-transparent" aria-hidden="true"></div>
 					{#if !pinned}
 						<Button
 							variant="secondary"

@@ -1224,25 +1224,28 @@
 				>{/if}
 		</span>
 		<span class="shrink-0 text-sm font-semibold max-md:hidden">{t('Norbius')}</span>
-		<Combobox
-			variant="ghost"
-			searchable
-			class="min-w-0 flex-1"
-			{options}
-			value={conversation}
-			{...current === undefined ? {} : { display: nameOf(current) }}
-			placeholder={list.length === 0 ? t('No conversations yet') : t('New conversation')}
-			aria-label={t('Conversations')}
-			on_search={(q) => (query = q)}
-			on_open_change={(open) => {
-				if (open) tab = current === undefined ? 'web' : tabOf(current);
-			}}
-			footer={selectorFooter}
-			empty={selectorEmpty}
-			actions={conversationActions}
-			onkeydown={viewShortcut}
-			on_change={(id) => (id === null ? fresh() : select(id))}
-		/>
+		<span class="h-3.5 w-px shrink-0 bg-border max-md:hidden" aria-hidden="true"></span>
+		<div class="flex min-w-0 flex-1 items-center">
+			<Combobox
+				variant="ghost"
+				searchable
+				class="w-auto min-w-0 max-w-full gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+				{options}
+				value={conversation}
+				{...current === undefined ? {} : { display: nameOf(current) }}
+				placeholder={list.length === 0 ? t('No conversations yet') : t('New conversation')}
+				aria-label={t('Conversations')}
+				on_search={(q) => (query = q)}
+				on_open_change={(open) => {
+					if (open) tab = current === undefined ? 'web' : tabOf(current);
+				}}
+				footer={selectorFooter}
+				empty={selectorEmpty}
+				actions={conversationActions}
+				onkeydown={viewShortcut}
+				on_change={(id) => (id === null ? fresh() : select(id))}
+			/>
+		</div>
 		{#if (shownPreview !== null || hasTestStep) && !thread}<Button
 				bind:ref={previewToggle}
 				size="icon"

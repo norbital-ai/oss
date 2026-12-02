@@ -572,3 +572,64 @@ it('keeps a long question bounded with one readable region and a reachable answe
 		await expect.element(page.getByText('Answered', { exact: true })).toBeVisible();
 	});
 });
+
+it('auto-opens active tool steps with a bounded scrollable max-height and exposes Agent/Plan + Queue/Steer controls', async () => {
+	const steps = Array.from({ length: 18 }, (_, index) => ({
+		id: `step-${index + 1}`,
+		seq: index + 2,
+		role: 'tool' as const,
+		text: null,
+		state: null,
+		tag: null,
+		tool: {
+			name: 'data.read',
+			behavior: {},
+			failed: false,
+			args: JSON.stringify({ model: `site_check_${index + 1}` }),
+			ms: 140,
+			...(index === 17 ? { running: true as const } : {})
+		}
+	}));
+	document.documentElement.classList.add('dark');
+	try {
+		await withPanel(
+			{
+				status: 'running',
+				rows: [
+					{ id: 'u1', seq: 1, role: 'user', text: 'pull all job sites that look sus', state: 'consumed', tag: null },
+					...steps
+				]
+			},
+			async (host, { target }) => {
+				await expect
+					.poll(() => target.querySelector<HTMLDetailsElement>('[data-role="steps"] > details') !== null)
+					.toBe(true);
+				const group = target.querySelector<HTMLDetailsElement>('[data-role="steps"] > details');
+				const listEl = target.querySelector<HTMLElement>('[data-steps-list]');
+				if (group === null || listEl === null) throw new Error('Missing running step group');
+				expect(group.open).toBe(true);
+				await expect.poll(() => listEl.scrollHeight > listEl.clientHeight).toBe(true);
+				expect(listEl.getBoundingClientRect().height).toBeLessThanOrEqual(300);
+
+				const modeToggle = target.querySelector<HTMLButtonElement>('[data-agent-mode-toggle]');
+				if (modeToggle === null) throw new Error('Missing Agent/Plan mode toggle');
+				expect(modeToggle.textContent?.trim()).toBe('Agent');
+				modeToggle.click();
+				await expect.poll(() => modeToggle.textContent?.trim()).toBe('Plan');
+				modeToggle.click();
+				await expect.poll(() => modeToggle.textContent?.trim()).toBe('Agent');
+
+				await type('also include inactive sites');
+				await expect.element(page.getByRole('button', { name: 'Queue', exact: true })).toBeVisible();
+				await expect.element(page.getByRole('button', { name: 'Send at the next step' })).toBeVisible();
+				await page.getByRole('button', { name: 'Queue', exact: true }).click();
+				await expect.poll(() => host.acts.at(-1)?.input).toMatchObject({
+					text: 'also include inactive sites',
+					schedule: 'finish'
+				});
+			}
+		);
+	} finally {
+		document.documentElement.classList.remove('dark');
+	}
+});

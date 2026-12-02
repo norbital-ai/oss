@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
 	import { SvelteSet } from 'svelte/reactivity';
+	import { create_stick_to_bottom } from '@norbital-ai/ui/behaviors';
 	import { CodeEditor, Icon, type UiContext } from '@norbital-ai/ui';
 	import type { AgentRow } from '../../protocol/wire.ts';
 	import ToolBody from './ToolBody.svelte';
@@ -16,6 +17,7 @@
 		steps,
 		t,
 		activity = false,
+		working = false,
 		file_href,
 		opened = new SvelteSet<string>(),
 		open_page,
@@ -25,6 +27,8 @@
 		steps: readonly AgentRow[];
 		t: (key: string) => string;
 		activity?: boolean;
+		/** Whether this step group is actively streaming: caps height and keeps the latest step in view. */
+		working?: boolean;
 		file_href?: (id: string) => string;
 		/** The steps a reader opened: only those render their tabs. The panel's own, so a regrouped run keeps them open. */
 		opened?: SvelteSet<string>;
@@ -34,13 +38,14 @@
 		on_open_subagent?: ((id: string) => void) | undefined;
 	} = $props();
 
+	const tail = create_stick_to_bottom({ threshold: 24 });
 	const viewOf = (s: AgentRow): StepView =>
 		s.tool === undefined
 			? { icon: 'lucide:brain', verb: 'Thought', target: '' }
 			: stepView(s.tool.name, stepArgs(s.tool.args), s.tool.view);
 	const active = (s: AgentRow) => s.tool?.running === true || s.state === 'streaming';
-	const seconds = (ms: number) =>
-		ms < 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms / 1000)}s`;
+	const duration = (ms: number) =>
+		ms < 1000 ? `${Math.round(ms)}ms` : ms < 10_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms / 1000)}s`;
 	/** A failed tool call that was retried and succeeded later in the same group stays quiet. */
 	const retriedIds = $derived.by(() => {
 		const out = new Set<string>();
@@ -57,7 +62,13 @@
 	});
 </script>
 
-<ol class={activity ? 'min-w-0 w-full space-y-1' : 'mt-1 min-w-0 w-full space-y-0.5 border-l border-border/70 pl-3'}>
+<ol
+	{@attach !activity && working ? tail.viewport : undefined}
+	class={activity
+		? 'min-w-0 w-full space-y-1'
+		: 'mt-1.5 ml-1 max-h-72 min-w-0 w-full space-y-0.5 overflow-y-auto overscroll-contain border-l border-border pl-3 pr-1'}
+	data-steps-list
+>
 	{#each steps as s (s.id)}
 		{@const report = reportView(s)}
 		{@const v = report ?? viewOf(s)}
@@ -90,9 +101,9 @@
 				ontoggle={(e) => (e.currentTarget.open ? opened.add(s.id) : opened.delete(s.id))}
 			>
 				<summary
-					class="flex min-w-0 min-h-8 w-full pointer-coarse:min-h-11 cursor-pointer list-none items-center rounded focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&::-webkit-details-marker]:hidden {activity
+					class="flex min-w-0 min-h-7 w-full pointer-coarse:min-h-11 cursor-pointer list-none items-center rounded-md transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&::-webkit-details-marker]:hidden {activity
 						? 'gap-3 py-2.5 text-sm'
-						: 'gap-2 py-0.5 text-xs'} {failed
+						: 'gap-2 -ml-1.5 px-1.5 py-1 text-xs'} {failed
 						? 'text-destructive'
 						: retried
 							? 'text-muted-foreground/75 hover:text-foreground'
@@ -109,24 +120,30 @@
 										? 'lucide:shield-alert'
 										: v.icon}
 						class="shrink-0 {activity ? 'size-4.5' : 'size-3.5'} {active(s)
-							? 'animate-spin motion-reduce:animate-none'
+							? 'animate-spin text-brand motion-reduce:animate-none'
 							: ''} {found !== '' ? 'text-tone-warning-text' : ''}"
 					/>
 					{#if failed}
 						<span class="min-w-0 truncate font-medium" title={reason}>{reason}</span>
 					{:else}
 						<span
-							class="shrink-0 {activity ? '' : 'font-medium'} {active(s) ? 'agent-shimmer' : ''}"
+							class="shrink-0 {activity ? '' : 'font-medium'} {active(s)
+								? 'agent-shimmer'
+								: retried
+									? 'text-muted-foreground/75'
+									: 'text-foreground'}"
 							>{t(v.verb)}</span
 						>
 						{#if (found || v.target) !== ''}<span
-								class="min-w-0 truncate opacity-80"
+								class="min-w-0 truncate {activity
+									? 'opacity-80'
+									: 'rounded border border-border/60 bg-muted/60 px-1.5 py-0 font-mono text-[11px] text-muted-foreground'}"
 								title={found || v.target}
 								data-step-found={found !== '' || undefined}>{found || v.target}</span
 							>{/if}
 						{#if retried}
 							<span
-								class="shrink-0 rounded bg-tone-warning-bg px-1.5 py-0 font-mono text-tiny text-tone-warning-text"
+								class="shrink-0 rounded bg-tone-warning-bg px-1.5 py-0 font-mono text-[11px] text-tone-warning-text"
 								title={reason}
 							>
 								{t('retried')}
@@ -136,7 +153,7 @@
 							{@const childId = tool.child}
 							<button
 								type="button"
-								class="shrink-0 rounded border border-border bg-muted/60 px-1.5 py-0 text-tiny font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+								class="shrink-0 rounded border border-border bg-transparent px-1.5 py-0 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
 								onclick={(event) => {
 									event.preventDefault();
 									on_open_subagent(childId);
@@ -158,12 +175,12 @@
 							>
 						{/if}
 					{/if}
-					{#if tool?.ms !== undefined && tool.ms >= 100}<span
-							class="ml-auto shrink-0 tabular-nums opacity-70">{seconds(tool.ms)}</span
+					{#if tool?.ms !== undefined && tool.ms >= 10}<span
+							class="ml-auto shrink-0 font-mono text-[11px] text-muted-foreground/75 tabular-nums">{duration(tool.ms)}</span
 						>{:else}<span class="ml-auto"></span>{/if}
 					{#if !activity}<Icon
 							name="lucide:chevron-right"
-							class="size-3 shrink-0 opacity-40 transition-transform group-open/step:rotate-90"
+							class="size-3 shrink-0 opacity-45 transition-transform group-open/step:rotate-90"
 						/>{/if}
 				</summary>
 				{#if opened.has(s.id)}
