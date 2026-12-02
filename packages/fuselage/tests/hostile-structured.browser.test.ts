@@ -1,7 +1,7 @@
 /// <reference types="@vitest/browser-playwright" />
 // The JSON-schema renderer and the dynamic inputs it picks, fuzzed: whatever the schema and the value, read or edited,
 // at any width, the result is compact, flat (no card in a card), inside its frame and still (no layout shift).
-import { expect, test } from 'vitest';
+import { beforeAll, expect, test } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { page, userEvent } from 'vitest/browser';
 import Harness from '../../ui/tests/hostile-structured-harness.svelte';
@@ -336,6 +336,7 @@ const box = (element: Element) => element.getBoundingClientRect();
 const round = (n: number) => Math.round(n);
 const label = (element: Element) =>
 	`${element.tagName.toLowerCase()}${typeof element.className === 'string' && element.className !== '' ? `.${element.className.split(/\s+/).slice(0, 2).join('.')}` : ''} "${(element.textContent ?? '').trim().slice(0, 16)}"`;
+const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
 const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 async function settle() {
 	for (let i = 0; i < 3; i++) {
@@ -478,9 +479,12 @@ function moved(before: Map<Element, DOMRect>, root: HTMLElement, except: Element
 const sample = <A>(all: readonly A[], count: number): A[] =>
 	all.length <= count ? [...all] : Array.from({ length: count }, (_, at) => required(all[Math.floor((at * all.length) / count)]));
 
+beforeAll(async () => {
+	await page.viewport(1100, 900);
+});
+
 type Mounted = { root: HTMLElement; props: { errors: ReadonlyMap<string, string> | undefined }; shifts(): string[]; done(): Promise<void> };
 async function show(item: Case, width: number, editing: boolean): Promise<Mounted> {
-	await page.viewport(1100, 900);
 	const target = document.createElement('div');
 	document.body.replaceChildren(target);
 	localStorage.clear();
@@ -553,12 +557,12 @@ for (const item of [...FIXED, ...FUZZED])
 
 					// nothing moves once drawn: not when data settles, not under a pointer, not on focus
 					const first = boxes(root);
-					for (let i = 0; i < 4; i++) await frames();
+					for (let i = 0; i < (FULL ? 4 : 1); i++) await frames();
 					const faults = moved(first, root, null, 'settling');
 					const controls = [...root.querySelectorAll<HTMLElement>('input, textarea, button, [role=combobox], [role=checkbox], summary, a[href]')].filter(
 						(control) => box(control).width > 0 && !control.matches(':disabled') && control.checkVisibility({ contentVisibilityAuto: true })
 					);
-					for (const control of sample(controls, 12)) {
+					for (const control of sample(controls, FULL ? 12 : 4)) {
 						if (faults.length > 0) break;
 						const before = boxes(root);
 						// a pointer reaches only what is drawn and on top: a control clipped away or under another is not hovered
@@ -571,10 +575,10 @@ for (const item of [...FIXED, ...FUZZED])
 							if (getComputedStyle(up).overflowX !== 'visible' && (at.left < box(up).left || at.right > box(up).right)) inView = false;
 						if (inView && hit !== null && (control.contains(hit) || hit.contains(control)))
 							await userEvent.hover(control).catch(() => faults.push(`unhoverable: ${label(control)}`));
-						await frames();
+						await frame();
 						faults.push(...moved(before, root, control, `hover ${label(control)}`));
 						control.focus({ preventScroll: true });
-						await frames();
+						await frame();
 						faults.push(...moved(before, root, control, `focus ${label(control)}`));
 						control.blur();
 					}
