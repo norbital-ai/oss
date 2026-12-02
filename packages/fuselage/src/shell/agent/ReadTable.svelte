@@ -6,7 +6,12 @@
 	import { Schema } from 'effect';
 	import { StructuredData, type UiContext } from '@norbital-ai/ui';
 
-	let { ctx, value, t }: { ctx: UiContext; value: unknown; t: (key: string) => string } = $props();
+	let {
+		ctx,
+		value,
+		t,
+		flat = false
+	}: { ctx: UiContext; value: unknown; t: (key: string) => string; flat?: boolean } = $props();
 	type Row = Readonly<Record<string, unknown>>;
 	type Root = { name: string; rows: readonly Row[]; total: number; next: string | null };
 	const object = (v: unknown): v is Readonly<Record<string, unknown>> =>
@@ -41,36 +46,47 @@
 
 <div class="grid gap-2" data-read-table>
 	{#each roots as root (root.name)}
-		<section class="overflow-hidden rounded-md border bg-background">
-			<header class="flex items-center gap-2 border-b bg-muted/40 px-2 py-1">
-				<span class="truncate font-mono text-micro">{root.name}</span>
-				<span class="ml-auto text-meta">{root.total} {t(root.total === 1 ? 'row' : 'rows')}</span>
-			</header>
+		{@const cols = columns(root.rows)}
+		<section class={flat ? 'min-w-0 overflow-hidden' : 'min-w-0 overflow-hidden rounded-md border bg-background'}>
+			{#if !flat}
+				<header class="flex items-center gap-2 border-b bg-muted/40 px-2 py-1">
+					<span class="truncate font-mono text-micro">{root.name}</span>
+					<span class="ml-auto text-meta">{root.total} {t(root.total === 1 ? 'row' : 'rows')}</span>
+				</header>
+			{/if}
 			{#if root.rows.length === 0}<p class="px-2 py-2 text-meta">{t('No rows')}</p>{/if}
 			{#if root.rows.length > 0}
 				<div class="max-h-56 overflow-auto">
-					<table class="w-full border-collapse text-micro">
-						<thead class="sticky top-0 bg-muted/80 text-left text-meta">
+					<table
+						class="w-full table-fixed border-collapse text-micro"
+						style:min-width={cols.length > 4 ? `${cols.length * 12}rem` : undefined}
+					>
+						<colgroup>
+							{#each cols as column (column)}
+								<col style={cols.length <= 4 ? `width: ${100 / cols.length}%` : 'width: 12rem'} />
+							{/each}
+						</colgroup>
+						<thead class="sticky top-0 z-10 bg-muted/85 text-left text-meta">
 							<tr>
-								{#each columns(root.rows) as column (column)}
-									<th class="whitespace-nowrap border-b px-2 py-1 font-medium">{column}</th>
+								{#each cols as column (column)}
+									<th class="truncate border-b px-2.5 py-1.5 font-medium" title={column}>{column}</th>
 								{/each}
 							</tr>
 						</thead>
 						<tbody>
 							{#each root.rows as row, index (typeof row.id === 'string' ? row.id : index)}
-								<tr class="border-b last:border-0">
-									{#each columns(root.rows) as column (column)}
+								<tr class="border-b border-border/70 last:border-0">
+									{#each cols as column (column)}
 										{@const cell = row[column]}
-										<td class="max-w-64 px-2 py-1 align-top">
+										<td class="min-w-0 break-words px-2.5 py-1.5 align-top">
 											{#if cell === null || cell === undefined}
 												<span class="text-muted-foreground">—</span>
 											{:else if structured(cell)}
-												<details>
-													<summary class="cursor-pointer text-muted-foreground"
+												<details class="min-w-0">
+													<summary class="cursor-pointer select-none text-muted-foreground hover:text-foreground"
 														>{Array.isArray(cell) ? `${cell.length} items` : 'Open'}</summary
 													>
-													<div class="max-h-40 overflow-auto">
+													<div class="mt-1.5 max-h-40 min-w-0 overflow-auto">
 														<StructuredData {ctx}
 															value={Schema.decodeUnknownSync(Schema.Json)(cell)}
 															name={column}

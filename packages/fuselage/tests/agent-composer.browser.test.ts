@@ -633,3 +633,125 @@ it('auto-opens active tool steps with a bounded scrollable max-height and expose
 		document.documentElement.classList.remove('dark');
 	}
 });
+
+it('keeps approval ReadTable column widths locked at 0px shift when opening nested structured cells', async () => {
+	await withPanel(
+		{
+			rows: [
+				{
+					id: 'c1',
+					seq: 1,
+					role: 'assistant',
+					text: null,
+					state: 'confirm',
+					tag: null,
+					call: {
+						name: 'act',
+						input: {
+							acts: {
+								'job_assignments.update': [
+									{
+										set: { status: 'in_progress', note: 'Reopened after audit review' },
+										target: { id: '019f6f10-3000-7000-8000-000000000020', revision: 3 }
+									},
+									{
+										set: { status: 'in_progress' },
+										target: { id: '019f6f10-3000-7000-8000-000000000021', revision: 4 }
+									}
+								]
+							}
+						}
+					}
+				}
+			]
+		},
+		async (_host, { target }) => {
+			await expect.element(page.getByText('Update job assignments')).toBeVisible();
+			await page.getByRole('button', { name: /Update job assignments/ }).click();
+			await expect.poll(() => target.querySelectorAll('[data-read-table] thead th').length).toBe(2);
+			const headers = () =>
+				[...target.querySelectorAll<HTMLElement>('[data-read-table] thead th')].map((th) => ({
+					left: Math.round(th.getBoundingClientRect().left),
+					width: Math.round(th.getBoundingClientRect().width)
+				}));
+			const before = headers();
+			const summaries = [...target.querySelectorAll<HTMLElement>('[data-read-table] details summary')];
+			expect(summaries.length).toBe(4);
+			// Open the second column (`target`) with a long UUID and verify zero column width shift
+			summaries[1]?.click();
+			await expect.poll(() => target.textContent).toContain('019f6f10-3000-7000-8000-000000000020');
+			expect(headers()).toEqual(before);
+			// Open the first column (`set`) too and verify columns remain locked
+			summaries[0]?.click();
+			await expect.poll(() => target.textContent).toContain('Reopened after audit review');
+			expect(headers()).toEqual(before);
+		}
+	);
+});
+
+it('keeps 0px layout shift across the entire new-message classifier lifecycle (local -> pending -> wait decision -> queued -> running)', async () => {
+	const history: AgentRow[] = Array.from({ length: 12 }, (_, index) => ({
+		id: `hist-${index + 1}`,
+		seq: index + 1,
+		role: index % 2 === 0 ? ('user' as const) : ('assistant' as const),
+		text:
+			index % 2 === 0
+				? `Earlier question ${index + 1}`
+				: `Earlier answer ${index + 1} with enough text to fill the viewport cleanly.`,
+		state: index % 2 === 0 ? ('consumed' as const) : null,
+		tag: index % 2 === 0 ? null : ('reply' as const)
+	}));
+	await withPanel({ rows: history }, async (host, { target, refresh }) => {
+		const composer = () => target.querySelector<HTMLElement>('[data-agent-composer]');
+		const latestUser = () => [...target.querySelectorAll<HTMLElement>('[data-role="user"]')].at(-1);
+		const prevReply = () => [...target.querySelectorAll<HTMLElement>('[data-role="assistant"]')].at(-1);
+		await expect.poll(() => prevReply() !== undefined).toBe(true);
+		const composerBefore = composer()?.getBoundingClientRect().top;
+
+		// Frame 1: user sends a new message (optimistic local row)
+		await message().fill('ok nvm update it');
+		await userEvent.keyboard('{Enter}');
+		await expect.poll(() => latestUser()?.textContent).toContain('ok nvm update it');
+		const top1 = Math.round(latestUser()?.getBoundingClientRect().top ?? -1);
+		const height1 = Math.round(latestUser()?.getBoundingClientRect().height ?? -1);
+		const prevTop1 = Math.round(prevReply()?.getBoundingClientRect().top ?? -1);
+		expect(composer()?.getBoundingClientRect().top).toBe(composerBefore);
+
+		// Frame 2: server stores message in `pending` state while SmartThrottle classifier runs
+		await expect.poll(() => host.rows.at(-1)?.text).toBe('ok nvm update it');
+		const storedId = host.rows.at(-1)?.id;
+		if (storedId === undefined) throw new Error('Missing stored message');
+		host.rows = host.rows.map((row) =>
+			row.id === storedId ? { ...row, state: 'pending' as const } : row
+		);
+		await refresh();
+		await expect.element(page.getByText('reading…')).toBeVisible();
+		expect(Math.round(latestUser()?.getBoundingClientRect().top ?? -1)).toBe(top1);
+		expect(Math.round(latestUser()?.getBoundingClientRect().height ?? -1)).toBe(height1);
+		expect(Math.round(prevReply()?.getBoundingClientRect().top ?? -1)).toBe(prevTop1);
+		expect(composer()?.getBoundingClientRect().top).toBe(composerBefore);
+		expect(target.querySelectorAll('[data-role="decision"]')).toHaveLength(0);
+
+		// Frame 3: classifier admits message (`queued` before turn starts)
+		host.rows = host.rows.map((row) =>
+			row.id === storedId ? { ...row, state: 'queued' as const } : row
+		);
+		await refresh();
+		expect(Math.round(latestUser()?.getBoundingClientRect().top ?? -1)).toBe(top1);
+		expect(Math.round(latestUser()?.getBoundingClientRect().height ?? -1)).toBe(height1);
+		expect(Math.round(prevReply()?.getBoundingClientRect().top ?? -1)).toBe(prevTop1);
+		expect(composer()?.getBoundingClientRect().top).toBe(composerBefore);
+
+		// Frame 4: turn runs (`consumed` + `status: 'running'`)
+		host.status = 'running';
+		host.rows = host.rows.map((row) =>
+			row.id === storedId ? { ...row, state: 'consumed' as const, at: new Date().toISOString() } : row
+		);
+		await refresh();
+		await expect.poll(() => target.querySelectorAll('[data-thinking]').length).toBe(1);
+		expect(Math.round(latestUser()?.getBoundingClientRect().top ?? -1)).toBe(top1);
+		expect(Math.round(latestUser()?.getBoundingClientRect().height ?? -1)).toBe(height1);
+		expect(Math.round(prevReply()?.getBoundingClientRect().top ?? -1)).toBe(prevTop1);
+		expect(composer()?.getBoundingClientRect().top).toBe(composerBefore);
+	});
+});

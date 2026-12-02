@@ -143,7 +143,7 @@
 	const folded = new SvelteMap<string, boolean>();
 	const decisions = liveEdge(() => {
 		const frame = decision_frame;
-		return !admin || conversation === null || frame === undefined
+		return !admin || !thread || conversation === null || frame === undefined
 			? null
 			: Stream.fromEffect(api.logs({ conversation, text: 'decision.made' }));
 	});
@@ -275,7 +275,7 @@
 			// re-run after a restart) and must not leave a phantom "reply pending" for ever
 			if (row.tag === 'ambient' && x.d.action !== 'ignore') return out;
 			// a member's own conversation answers every message: only a channel thread shows its triage marks
-			if (!thread && x.d.action === 'respond') return out;
+			if (!thread) return out;
 			if (block !== undefined && 'ignored' in block && x.d.action !== 'respond') block.decision = x;
 			else out.push({ decision: x, awaiting: x.d.action === 'respond' && index > replied });
 			return out;
@@ -327,7 +327,17 @@
 		return new Intl.DurationFormat(undefined, { style: 'narrow' }).format({ days, hours, minutes, seconds });
 	}
 	// A sent message with nothing after it yet: one working line, the height of the step group that takes its place, so
-	// the transcript only grows while a turn runs. A steering message waiting for the next step does not spawn a second working line.
+	// the transcript never jumps as the message moves through local send → classifier (pending) → queued → running.
+	const pendingTail = $derived.by(() => {
+		const last = items.at(-1);
+		return (
+			last !== undefined &&
+			'row' in last &&
+			last.row.role === 'user' &&
+			last.row.state === 'pending' &&
+			!isSteering(last.row)
+		);
+	});
 	const quiet = $derived.by(() => {
 		const last = items.at(-1);
 		if (
@@ -655,16 +665,17 @@
 								{#if row.role === 'user'}
 									{@const steering = isSteering(row)}
 									{@const local = row.id.startsWith('local:')}
+									{@const classifying = row.state === 'pending' || (local && !steering)}
 									{@const editing = inlineEdit.is_editing(row.id)}
 									{@const queueIdx = steering ? queued.findIndex((q) => q.id === row.id) : -1}
-									<!-- OpenCode-style in-transcript steering & hover-only message chrome with identical height (0px shift on consume) -->
+									<!-- OpenCode-style in-transcript steering & classifier state with identical height (0px shift across local → pending → consumed) -->
 									<li
 										{@attach turns.measure(itemKey(at))}
 										class="group/msg ml-auto flex w-fit max-w-[85%] flex-col items-end gap-1"
 										class:w-full={editing}
 										class:opacity-50={superseded(row)}
-										class:opacity-60={!superseded(row) && (row.state === 'pending' || row.tag === 'ambient')}
-										class:opacity-75={steering && local}
+										class:opacity-60={!superseded(row) && row.tag === 'ambient'}
+										class:opacity-80={steering && local}
 										data-role="user"
 										data-agent-queue={steering ? '' : undefined}
 										data-queued={steering ? row.id : undefined}
@@ -672,7 +683,7 @@
 										data-outside-context={outside(row) || undefined}
 										data-superseded={superseded(row) || undefined}
 										data-pending={row.state === 'pending' || undefined}
-										aria-busy={steering && local ? true : undefined}
+										aria-busy={(steering || classifying) && local ? true : undefined}
 									>
 										{#if editing}
 											<div
@@ -707,7 +718,7 @@
 											</div>
 										{:else}
 											<div
-												class="min-w-0 max-w-full rounded-2xl border px-3.5 py-2 break-words transition-colors {steering
+												class="min-w-0 max-w-full rounded-2xl border px-3.5 py-2 break-words transition-colors {steering || classifying
 													? 'border-dashed border-brand/55 bg-brand-muted/35'
 													: 'border-border/80 bg-muted'}"
 												class:line-through={superseded(row)}
@@ -795,11 +806,17 @@
 												>
 													<Icon name="lucide:x" class="size-3.5" />
 												</Button>
-											{:else if row.state === 'pending'}
-												<span data-triage="waiting" data-role={row.id === lastPending ? 'waiting' : undefined}
-													>{t('reading…')}</span
+											{:else if row.state === 'pending' || (local && !steering)}
+												<span
+													class="mr-1 inline-flex items-center gap-1.5 rounded-full border border-brand/35 bg-brand-muted/60 px-2 py-0 text-[11px] font-medium text-brand-text"
+													data-triage={row.state === 'pending' ? 'waiting' : undefined}
+													data-role={row.state === 'pending' && row.id === lastPending ? 'waiting' : undefined}
+													role="status"
 												>
-												{#if writable && row.id === lastPending}<Button
+													<span class="size-1.5 shrink-0 rounded-full bg-brand animate-pulse motion-reduce:animate-none"></span>
+													{row.state === 'pending' ? t('reading…') : t('Sending…')}
+												</span>
+												{#if row.state === 'pending' && writable && row.id === lastPending}<Button
 														variant="ghost"
 														class="h-6 px-1.5 text-xs"
 														onclick={respond_now}>{t('Respond now')}</Button
@@ -1006,8 +1023,15 @@
 							{/if}
 						{/each}
 						{#if turns.after > 0}<li aria-hidden="true" data-spacer style="height:{turns.after}px"></li>{/if}
-						{#if quiet}
-							<li class="flex min-h-7 items-center gap-1.5 py-1 text-xs text-muted-foreground pointer-coarse:min-h-11" data-role="thinking" data-thinking>
+						{#if quiet || pendingTail}
+							<li
+								class="flex h-7 items-center gap-1.5 text-xs text-muted-foreground pointer-coarse:h-11 {pendingTail
+									? 'invisible'
+									: ''}"
+								aria-hidden={pendingTail || undefined}
+								data-role="thinking"
+								data-thinking={quiet ? '' : undefined}
+							>
 								<span class="size-1.5 shrink-0 rounded-full bg-brand animate-pulse motion-reduce:animate-none"></span>
 								<span class="agent-shimmer font-medium">{t('Working…')}</span>
 								<span class="font-mono text-[11px] tabular-nums opacity-75">{thinking}s</span>

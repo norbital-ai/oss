@@ -85,7 +85,7 @@
 							{/each}
 						</div>
 					</div>
-					<div class="max-h-60 min-w-0 overflow-auto p-2">
+					<div class="max-h-60 min-w-0 overflow-auto {viewMode === 'structured' && Array.isArray(value) ? '' : 'p-2'}">
 						{#if viewMode === 'json'}
 							<CodeEditor
 								value={JSON.stringify(value, null, 2)}
@@ -96,7 +96,7 @@
 								aria-label={t('Input')}
 							/>
 						{:else if Array.isArray(value)}
-							<ReadTable {ctx} {t} value={{ [callable]: value }} />
+							<ReadTable {ctx} {t} value={{ [callable]: value }} flat />
 						{:else}
 							<StructuredData {ctx} {value} name={t(callableWords(callable))} frame={false} />
 						{/if}
