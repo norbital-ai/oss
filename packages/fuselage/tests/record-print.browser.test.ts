@@ -2,6 +2,7 @@
 // The print route's view (`?record=<model>/<id>&print`, `ctx.convert.record`): the record alone, no sheet or footer
 // controls, and `<html data-fuselage-print="ready">` only once its reads have settled.
 import { expect, it } from '@effect/vitest';
+import { cdp } from 'vitest/browser';
 import { Layer, ManagedRuntime } from 'effect';
 import { mount_edge } from '@norbital-ai/ui/effect';
 import type { UiContext } from '@norbital-ai/ui';
@@ -9,10 +10,14 @@ import { mount, unmount } from 'svelte';
 import type { KindsHost } from '../../ui/src/kinds/context.ts';
 import { scriptedFuselage } from '../../ui/tests/scripted-fuselage.ts';
 import RecordPrint from '../src/shell/RecordPrint.svelte';
+import RecordPrintChartHost from './support/record-print-chart-host.svelte';
 import './support/shell.css';
 
 const catalog = {
-	jobs: { label: ['title'], fields: { title: { kind: 'text' }, crew: { kind: 'text', optional: true } } }
+	jobs: {
+		label: ['title'],
+		fields: { title: { kind: 'text' }, crew: { kind: 'text', optional: true } }
+	}
 } satisfies NonNullable<KindsHost['catalog']>;
 
 it('renders the record view without chrome and signals ready when its reads settle', async () => {
@@ -25,7 +30,11 @@ it('renders the record view without chrome and signals ready when its reads sett
 			if (read.m !== 'query') return [];
 			await held;
 			return {
-				jobs: { rows: [{ id: 'j1', revision: 1, title: 'Paint v3', crew: 'B' }], next: null, total: 1 }
+				jobs: {
+					rows: [{ id: 'j1', revision: 1, title: 'Paint v3', crew: 'B' }],
+					next: null,
+					total: 1
+				}
 			};
 		}
 	});
@@ -52,4 +61,54 @@ it('renders the record view without chrome and signals ready when its reads sett
 		target.remove();
 	}
 	expect(document.documentElement.dataset['fuselagePrint']).toBeUndefined();
+});
+
+it('renders charts with real dimensions and a white page background when print settles', async () => {
+	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
+	const reportCatalog = {
+		report: { label: ['title'], fields: { title: { kind: 'text' } } }
+	} satisfies NonNullable<KindsHost['catalog']>;
+	const fixture = await scriptedFuselage({
+		catalog: reportCatalog,
+		answer: async (read) => {
+			if (read.m !== 'query') return [];
+			return {
+				report: {
+					rows: [{ id: 'r1', revision: 1, title: 'Portfolio report · 2026-12-02' }],
+					next: null,
+					total: 1
+				}
+			};
+		}
+	});
+	const fuselage = fixture.fuselage;
+	const ctx: UiContext = {
+		ui: { fuselage, kinds: { catalog: reportCatalog, query: (request) => fuselage.query(request) } }
+	};
+	const target = document.createElement('div');
+	document.body.replaceChildren(target);
+	const client = cdp();
+	await client.send('Emulation.setEmulatedMedia', { media: 'print' });
+	const view = mount(RecordPrintChartHost, { target, props: { ctx, model: 'report', id: 'r1' } });
+	try {
+		await expect.poll(() => document.documentElement.dataset['fuselagePrint']).toBe('ready');
+		expect(getComputedStyle(document.body).backgroundColor).toBe('rgb(255, 255, 255)');
+		const charts = [...target.querySelectorAll<HTMLElement>('[data-view="chart"]')];
+		expect(charts.length).toBe(2);
+		for (const fig of charts) {
+			const lc = fig.querySelector<HTMLElement>('.lc-root-container');
+			const svg = fig.querySelector<SVGSVGElement>('svg');
+			expect(lc?.getBoundingClientRect().width).toBeGreaterThan(100);
+			expect(lc?.getBoundingClientRect().height).toBeGreaterThan(100);
+			expect(Number(svg?.getAttribute('width'))).toBeGreaterThan(100);
+			expect(Number(svg?.getAttribute('height'))).toBeGreaterThan(100);
+			expect(fig.querySelectorAll('svg path, svg rect').length).toBeGreaterThan(0);
+		}
+	} finally {
+		await client.send('Emulation.setEmulatedMedia', { media: '' });
+		await unmount(view);
+		await fixture.dispose();
+		await dispose();
+		target.remove();
+	}
 });

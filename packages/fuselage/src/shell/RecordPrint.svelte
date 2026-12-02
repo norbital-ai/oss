@@ -11,13 +11,19 @@
 
 	const settle = (root: HTMLElement) => {
 		let frame = 0;
+		let token = 0;
 		const check = () => {
 			cancelAnimationFrame(frame);
+			const gen = ++token;
 			frame = requestAnimationFrame(() => {
 				frame = requestAnimationFrame(() => {
+					if (gen !== token) return;
 					if (root.querySelector('[data-view=record]') === null) return;
 					if (root.querySelector('[aria-busy="true"]') !== null) return;
 					void document.fonts.ready.then(() => {
+						if (gen !== token) return;
+						if (root.querySelector('[data-view=record]') === null) return;
+						if (root.querySelector('[aria-busy="true"]') !== null) return;
 						document.documentElement.dataset['fuselagePrint'] = 'ready';
 					});
 				});
@@ -32,6 +38,7 @@
 		});
 		check();
 		return () => {
+			++token;
 			observer.disconnect();
 			cancelAnimationFrame(frame);
 			delete document.documentElement.dataset['fuselagePrint'];
@@ -59,7 +66,15 @@
 		grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)) !important;
 	}
 	@media print {
+		/* Print on white paper rather than the warm-sand screen canvas while keeping `printBackground: true` for charts and badges. */
+		:global(html),
+		:global(body) {
+			--background: #ffffff;
+			--surface-canvas: #ffffff;
+			background: #ffffff !important;
+		}
 		.fuselage-print :global([data-field]),
+		.fuselage-print :global([data-view='chart']),
 		.fuselage-print :global(tr) {
 			break-inside: avoid;
 		}

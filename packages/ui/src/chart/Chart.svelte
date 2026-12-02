@@ -80,22 +80,51 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 	let plotEl = $state<HTMLDivElement | null>(null);
 	let plotWidth = $state(0);
 	let plotHeight = $state(0);
+	let measureSettled = $state(false);
 	$effect(() => {
 		const el = plotEl;
 		if (el === null) return;
+		let cancelled = false;
+		let frame = 0;
 		const measure = () => {
 			const rect = el.getBoundingClientRect();
 			const w = Math.round(rect.width || el.clientWidth);
 			const h = Math.round(rect.height || el.clientHeight);
 			if (w > 0) plotWidth = w;
 			if (h > 0) plotHeight = h;
+			if (w > 0 && h > 0) {
+				measureSettled = true;
+				return true;
+			}
+			return false;
 		};
-		measure();
-		const frame = requestAnimationFrame(measure);
 		const observer =
 			typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => measure());
 		observer?.observe(el);
+		// Some layout engines (e.g. Moli) leave newly mounted flex subtrees at 0×0 until fonts settle and
+		// do not re-fire ResizeObserver afterwards: wait for `document.fonts.ready` then re-measure across
+		// a bounded number of frames so print readiness waits for real plot dimensions without deadlocking.
+		const retry = (remaining: number) => {
+			if (cancelled || measure()) return;
+			if (remaining <= 0) {
+				measureSettled = true;
+				return;
+			}
+			frame = requestAnimationFrame(() => retry(remaining - 1));
+		};
+		if (!measure()) {
+			frame = requestAnimationFrame(() => {
+				if (cancelled || measure()) return;
+				const fontsReady = typeof document !== 'undefined' ? document.fonts?.ready : undefined;
+				if (fontsReady) {
+					void fontsReady.then(() => retry(8));
+				} else {
+					retry(4);
+				}
+			});
+		}
 		return () => {
+			cancelled = true;
 			cancelAnimationFrame(frame);
 			observer?.disconnect();
 		};
@@ -103,6 +132,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 	const chartSize = $derived(
 		plotWidth > 0 && plotHeight > 0 ? { width: plotWidth, height: plotHeight } : {}
 	);
+	const plotBusy = $derived(!measureSettled && (plotWidth === 0 || plotHeight === 0));
 	const ys = $derived(typeof y === 'string' ? [y] : [...y]);
 	// a model chart's `y` names a measure the aggregate answers, never a bare field
 	const unmeasured = $derived(
@@ -160,7 +190,11 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 					<div class="min-h-0 flex-1" aria-busy="true"></div>
 				{:then { AreaChart, BarChart, LineChart, PieChart, ScatterChart }}
 					{#if kind === 'donut'}
-						<div class="relative min-h-60 min-w-0 flex-1 overflow-clip" bind:this={plotEl}>
+						<div
+							class="relative min-h-60 min-w-0 flex-1 overflow-clip"
+							aria-busy={plotBusy ? 'true' : undefined}
+							bind:this={plotEl}
+						>
 							<PieChart
 								{...chartSize}
 								data={data.map((d) => ({
@@ -175,7 +209,11 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 						</div>
 					{:else}
 						<!-- clip, never scroll: the plot fills this box, and a scrollbar for its sub-pixel overflow resizes the plot every frame -->
-						<div class="relative min-h-60 min-w-0 flex-1 overflow-clip" bind:this={plotEl}>
+						<div
+							class="relative min-h-60 min-w-0 flex-1 overflow-clip"
+							aria-busy={plotBusy ? 'true' : undefined}
+							bind:this={plotEl}
+						>
 							{#if kind === 'scatter'}<ScatterChart
 									{...chartSize}
 									{data}
