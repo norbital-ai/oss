@@ -309,7 +309,7 @@ export function describeWorkspace(
 		app: { title: '# Apps (group ▸ app ▸ pages)', names: apps, render: app },
 		model: { title: '# Models', names: models, render: model },
 		automation: {
-			title: '# Automations (start as automation.<name>)',
+			title: '# Automations (start with run { automation: "<name>" })',
 			names: automations,
 			render: automation
 		},
@@ -926,7 +926,7 @@ export function catalogueIndex(
 		const spec = m.automations[name];
 		if (spec !== undefined)
 			index[`automation:${name}`] =
-				`automation.${automationSignature(m, name)} — ${before(spec.description, '\n').trim()}`;
+				`${automationSignature(m, name)} — ${before(spec.description, '\n').trim()}`;
 	}
 	for (const sync of syncs)
 		index[`sync:${sync.model}.${sync.sync}`] =

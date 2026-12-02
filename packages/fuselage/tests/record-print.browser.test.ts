@@ -93,6 +93,8 @@ it('renders charts with real dimensions and a white page background when print s
 	try {
 		await expect.poll(() => document.documentElement.dataset['fuselagePrint']).toBe('ready');
 		expect(getComputedStyle(document.body).backgroundColor).toBe('rgb(255, 255, 255)');
+		const tools = target.querySelector<HTMLElement>('[data-record-tools]');
+		if (tools !== null) expect(getComputedStyle(tools).display).toBe('none');
 		const charts = [...target.querySelectorAll<HTMLElement>('[data-view="chart"]')];
 		expect(charts.length).toBe(2);
 		for (const fig of charts) {
@@ -102,6 +104,9 @@ it('renders charts with real dimensions and a white page background when print s
 			expect(lc?.getBoundingClientRect().height).toBeGreaterThan(100);
 			expect(Number(svg?.getAttribute('width'))).toBeGreaterThan(100);
 			expect(Number(svg?.getAttribute('height'))).toBeGreaterThan(100);
+			expect(svg?.getAttribute('font-family')).toContain('Geist');
+			const tickText = fig.querySelector<SVGTextElement>('svg text');
+			expect(tickText?.getAttribute('font-family')).toContain('Geist');
 			expect(fig.querySelectorAll('svg path, svg rect').length).toBeGreaterThan(0);
 		}
 	} finally {

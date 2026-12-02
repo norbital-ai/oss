@@ -58,7 +58,8 @@
 		max-height: none !important;
 		overflow: visible !important;
 	}
-	.fuselage-print :global([data-record-foot]) {
+	.fuselage-print :global([data-record-foot]),
+	.fuselage-print :global([data-record-tools]) {
 		display: none;
 	}
 	/* Paper uses narrower field tracks; screen-sized cards waste a page and split the attachment table. */

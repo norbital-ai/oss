@@ -475,13 +475,21 @@ export function failureOf(tool: AgentRow['tool']): string {
 	const error = obj(parsed(tool.result))['error'];
 	return typeof error === 'string' ? error : (tool.result ?? '');
 }
-/** What each failed step did, in words (`stepView`'s verb): the run's failure mark names them. */
-export const failedVerbs = (steps: readonly AgentRow[]): string[] =>
-	steps.flatMap((s) =>
-		s.tool?.failed === true && checkOf(s.tool) === null
-			? [stepView(s.tool.name, stepArgs(s.tool.args), s.tool.view).verb]
-			: []
-	);
+/** What each terminal failed step did, in words (`stepView`'s verb): retried steps that succeeded later in the same group stay quiet. */
+export const failedVerbs = (steps: readonly AgentRow[]): string[] => {
+	const succeededLater = new Set<string>();
+	const verbs: string[] = [];
+	for (let i = steps.length - 1; i >= 0; i--) {
+		const tool = steps[i]?.tool;
+		if (tool === undefined) continue;
+		if (!tool.failed && tool.running !== true) {
+			succeededLater.add(tool.name);
+		} else if (tool.failed && checkOf(tool) === null && !succeededLater.has(tool.name)) {
+			verbs.push(stepView(tool.name, stepArgs(tool.args), tool.view).verb);
+		}
+	}
+	return verbs.reverse();
+};
 
 /** What a running step is doing, in the person's words (`HostTool.view`'s `doing`): the group's line while it runs. */
 /** A running group's folded line: the running call's own words, else its latest step's, so it says what it is doing. */

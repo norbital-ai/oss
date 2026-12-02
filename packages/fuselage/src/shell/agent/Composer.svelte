@@ -1,7 +1,13 @@
 <script lang="ts">
 	import { Effect } from 'effect';
 	import { MediaQuery } from 'svelte/reactivity';
-	import { create_file_dropzone, create_input_history, create_reorder, watch } from '@norbital-ai/ui/behaviors';
+	import {
+		create_disclosure,
+		create_file_dropzone,
+		create_inline_edit,
+		create_input_history,
+		watch
+	} from '@norbital-ai/ui/behaviors';
 	import { Button, Combobox, Icon, Input, MarkdownEditor, Popover, type CommandItem, type ModelExposure } from '@norbital-ai/ui';
 	import { Inline } from '@norbital-ai/ui/layout';
 	import type { AgentConversation, AgentRow } from '../../protocol/wire.ts';
@@ -15,21 +21,29 @@
 	import { context_meter, token_count as k } from './usage.ts';
 	import { downloadMarkdown, exportTranscriptMarkdown } from './actions.ts';
 	import Attachments from './Attachments.svelte';
-	let { t, unconfigured, status, rows, queued, draft = $bindable(''), mode = $bindable(null),
+	import PlanCards from './PlanCards.svelte';
+	let { t, unconfigured, status, rows, draft = $bindable(''), mode = $bindable(null),
 		attached = $bindable([]), stored_files = $bindable([]), revising = $bindable(null), picker = $bindable(null),
+		dock_height = $bindable(0),
+		plan = null, plan_starting = false, on_plan_revise, on_plan_execute, on_plan_discard,
 		revision_pending, drafting, empty, error, models, chosen_model, on_pick_model, meter, catalog, read, nav, entries,
-		file_href, on_attach, on_send, on_revise, on_dequeue, on_cancel_local, on_move, on_open_rail, on_stop, on_resume, on_export }: {
+		file_href, on_attach, on_send, on_revise_inline, on_dequeue, on_cancel_local, on_open_rail, on_stop, on_resume, on_export }: {
 		t: (key: string) => string;
 		unconfigured: boolean;
 		status: AgentConversation['status'];
 		rows: readonly AgentRow[];
-		queued: readonly AgentRow[];
 		draft?: string;
 		mode?: AgentDraft['mode'];
 		attached?: File[];
 		stored_files?: NonNullable<AgentRow['files']>;
 		revising?: AgentRow | null;
 		picker?: HTMLInputElement | null;
+		dock_height?: number;
+		plan?: NonNullable<AgentConversation['plan']> | null;
+		plan_starting?: boolean;
+		on_plan_revise?: () => void;
+		on_plan_execute?: () => void;
+		on_plan_discard?: () => void;
 		revision_pending: boolean;
 		drafting: boolean;
 		empty: boolean;
@@ -46,10 +60,9 @@
 		file_href: (id: string) => string;
 		on_attach: (files: readonly File[]) => void;
 		on_send: (event?: SubmitEvent | KeyboardEvent | MouseEvent, now?: boolean, schedule?: string) => void;
-		on_revise: (row: AgentRow) => void;
+		on_revise_inline: (row: AgentRow, text: string) => void;
 		on_dequeue: (row: AgentRow) => void;
 		on_cancel_local: (row: OutboxRow) => void;
-		on_move: (from: number, to: number) => void;
 		on_open_rail: () => void;
 		on_stop: () => void;
 		on_resume: () => void;
@@ -58,6 +71,39 @@
 	const touch = new MediaQuery('pointer: coarse');
 	const planning = $derived(mode === 'plan' || drafting);
 	const scheduled = $derived(rows.filter((row) => row.role === 'user' && row.state === 'scheduled'));
+	const scheduledDisclosure = create_disclosure();
+	const scheduledEdit = create_inline_edit({
+		value: (id) => scheduled.find((s) => s.id === id)?.text ?? '',
+		disabled: () => revision_pending,
+		commit: (id, next) => {
+			const trimmed = next.trim();
+			const row = scheduled.find((s) => s.id === id);
+			if (row === undefined || trimmed === '') return false;
+			if (trimmed !== (row.text ?? '').trim()) on_revise_inline(row, trimmed);
+			return true;
+		}
+	});
+	const scheduledInputAttrs = () => {
+		const { onblur: _onblur, ...attrs } = scheduledEdit.input_attrs();
+		return attrs;
+	};
+	const hasDock = $derived(
+		(drafting && plan !== null) ||
+			scheduled.length > 0 ||
+			attached.length + stored_files.length > 0
+	);
+	const measureDock = (node: HTMLElement) => {
+		const update = () => {
+			dock_height = Math.ceil(node.getBoundingClientRect().height);
+		};
+		update();
+		const observer = new ResizeObserver(update);
+		observer.observe(node);
+		return () => {
+			observer.disconnect();
+			dock_height = 0;
+		};
+	};
 	const sentPrompts = $derived(
 		rows
 			.filter((row) => row.role === 'user' && typeof row.text === 'string' && row.text.trim() !== '')
@@ -69,11 +115,6 @@
 		write: (text) => {
 			draft = text;
 		}
-	});
-	const queueReorder = create_reorder({
-		items: () => queued.map((q) => q.id),
-		disabled: (id) => id.startsWith('local:'),
-		on_reorder: (from, to) => on_move(from, to)
 	});
 	// the panel mounts on every open (⌘K, the sidebar): the caret lands in the message box, except on a touch screen,
 	// where focus would raise the keyboard over the transcript
@@ -198,29 +239,15 @@
 
 </script>
 
-				{#if planning || mode === 'compact'}
-					<!-- Mode line: between the transcript and the composer's top border -->
-					<p
-						class="mx-auto w-full agent-column shrink-0 px-4 pb-2 text-tiny text-muted-foreground"
-						data-mode-banner
-					>
-						{mode === 'compact'
-							? t('Summarize this conversation and keep its transcript available.')
-							: t(
-									'Discuss the approach here. Expand the draft Plan above the prompt to review it.'
-								)}
-					</p>
-				{/if}
-				<!-- Composer: no box — one top border across the panel separates it from the transcript; below it notices and
-		the queue, a borderless text area and its icon row (attach, context meter, model, a round send) -->
-				<div class="shrink-0 border-t border-border bg-card pb-3" data-agent-composer>
+				<!-- Zero-shift composer shell: attachments, draft plan, and scheduled follow-ups float in one GPU-anchored dock above the composer. -->
+				<div class="relative z-20 shrink-0 bg-card pb-3" data-agent-composer>
 					<div
-						class="mx-auto flex w-full agent-column flex-col gap-2 pt-2 pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))]"
+						class="mx-auto flex w-full agent-column flex-col gap-2 pt-1 pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))]"
 					>
 						{#if unconfigured}
 							<p
 								role="alert"
-								class="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm"
+								class="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs"
 								data-ai-unconfigured
 							>
 								{t(
@@ -228,286 +255,311 @@
 								)}
 							</p>
 						{/if}
-						{#if queued.length > 0}
-							<details open class="group/queue rounded-md border border-border/70 bg-muted/20" data-agent-queue>
-								<summary class="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden">
-									<Icon name="lucide:list-plus" class="size-3.5 shrink-0 text-muted-foreground" />
-									<span class="font-medium">{t('Queued instructions')}</span>
-									<span class="text-muted-foreground tabular-nums">{queued.length}</span>
-									<Icon name="lucide:chevron-down" class="ml-auto size-3.5 text-muted-foreground transition-transform group-open/queue:rotate-180 motion-reduce:transition-none" />
-								</summary>
-								<p class="px-3 pb-2 text-xs text-muted-foreground">{t('Steers the current task at the next step.')}</p>
-								<ol class="max-h-52 divide-y divide-border/60 overflow-auto border-t border-border/60">
-									{#each queued as q, i (q.id)}
-										{@const local = q.id.startsWith('local:')}
-										{@const reorderProps = queueReorder.item_attrs(q.id)}
-										<li class="group/queued flex items-start gap-2 px-2 py-2 {local ? 'opacity-70' : ''}" class:bg-muted={revising?.id === q.id}
-											data-queued={q.id} aria-busy={local}
-											data-dragging={reorderProps['data-dragging']}
-											data-drop-target={reorderProps['data-drop-target']}
-											ondragover={reorderProps.ondragover}
-											ondragleave={reorderProps.ondragleave}
-											ondrop={reorderProps.ondrop}>
-											<Button type="button" size="icon" variant="ghost" class="size-8 shrink-0 cursor-grab active:cursor-grabbing"
-												aria-label={t(touch.current ? 'Move up' : 'Reorder message')} title={t(touch.current ? 'Move up' : 'Drag or use the arrow keys to reorder')} disabled={local || (touch.current && i === 0)}
-												draggable={reorderProps.draggable}
-												ondragstart={reorderProps.ondragstart}
-												ondragend={reorderProps.ondragend}
-												onclick={() => { if (touch.current) on_move(i, i - 1); }}
-												onkeydown={(event) => { if (event.key === 'ArrowUp' || event.key === 'ArrowDown') { event.preventDefault(); queueReorder.move_by(q.id, event.key === 'ArrowUp' ? -1 : 1); } }}>
-												<Icon name={touch.current ? 'lucide:arrow-up' : 'lucide:grip-vertical'} class="size-3.5 text-muted-foreground" />
-											</Button>
-											<div class="min-w-0 flex-1 py-1">
-												<button type="button" class="line-clamp-2 w-full rounded-sm text-left text-sm break-words whitespace-pre-wrap outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring/50" disabled={local} onclick={() => on_revise(q)} title={q.text ?? ''}>
-													{q.text || t('Attached message')}
-												</button>
-												{#if (q.files?.length ?? 0) > 0}<span class="mt-1 flex items-center gap-1 text-xs text-muted-foreground"><Icon name="lucide:paperclip" class="size-3" />{q.files?.length} {t('Attachments')}</span>{/if}
-											</div>
-											<div class="flex shrink-0 items-center gap-0.5">
-												{#if local}<span class="py-2 text-xs text-muted-foreground" role="status">{t('Sending…')}</span>
-												{:else}
-													<Button type="button" size="icon" variant="ghost" class="size-8" aria-label={t('Move down')} title={t('Move down')} disabled={i === queued.length - 1} onclick={() => on_move(i, i + 1)}><Icon name="lucide:arrow-down" class="size-3.5" /></Button>
-													<Button type="button" size="icon" variant="ghost" class="size-8" aria-label={t('Edit')} title={t('Edit')} onclick={() => on_revise(q)}><Icon name="lucide:pencil" class="size-3.5" /></Button>
-												{/if}
-												<Button type="button" size="icon" variant="ghost" class="size-8" aria-label={t('Remove')} title={t('Remove')} onclick={() => local ? on_cancel_local(q) : on_dequeue(q)}><Icon name="lucide:x" class="size-3.5" /></Button>
-											</div>
-										</li>
-									{/each}
-								</ol>
-							</details>
-						{/if}
-						{#if scheduled.length > 0}
-							<!-- what is held for a time or for the agent finishing: editable and removable until it goes -->
-							<div class="grid w-full gap-1 text-xs" data-agent-scheduled>
-								<span class="text-muted-foreground">{t('Scheduled')} · {scheduled.length}</span>
-								<ol class="max-h-40 divide-y overflow-auto rounded-lg border border-border/70">
-									{#each scheduled as s (s.id)}
-										{@const local = s.id.startsWith('local:')}
-										<li
-											class="flex items-center gap-1 px-1.5 py-1 {local ? 'opacity-70' : ''}"
-											data-scheduled={s.id}
-										>
-											<Icon
-												name="lucide:timer"
-												class="size-3.5 shrink-0 text-muted-foreground/60"
-											/>
-											<span class="min-w-0 flex-1 truncate" title={s.text ?? ''}
-												>{s.text || t('Attached message')}</span
-											>
-											<span class="shrink-0 text-muted-foreground"
-												>{s.due === undefined ? t('When Norbius finishes') : sendsAt(s.due)}</span
-											>
-											{#if !local}<Button
-													variant="ghost"
-													class="h-6 shrink-0 px-1.5 text-xs"
-													onclick={() => on_revise(s)}>{t('Edit')}</Button
-												>{/if}
-											<Button
-												size="icon"
-												variant="ghost"
-												class="size-6 shrink-0"
-												aria-label={t('Remove')}
-												onclick={() => (local ? on_cancel_local(s) : on_dequeue(s))}
-												><Icon name="lucide:x" class="size-3.5" /></Button
-											>
-										</li>
-									{/each}
-								</ol>
-							</div>
-						{/if}
-						{#if revising !== null}
-							<Inline
-								gap="sm"
-								class="rounded-lg border border-primary/20 bg-primary/5 px-2.5 py-2"
-								data-revising
-							>
-								<Icon name="lucide:message-square-pen" class="size-3.5 shrink-0 text-primary" />
-								<span class="min-w-0 flex-1 text-xs text-muted-foreground"
-									>{revising.state === 'queued' || revising.state === 'scheduled'
-										? t('Editing a queued message.')
-										: t('Editing an earlier message. Sending adds a correction to this conversation.')}</span
-								>
-								<Button
-									type="button"
-									variant="ghost"
-									class="-my-1 shrink-0 px-2 text-xs hover:bg-background"
-									onclick={() => {
-										revising = null;
-										stored_files = [];
-										attached = [];
-										draft = '';
-									}}>{t('Cancel')}</Button
-								>
-							</Inline>
-						{/if}
-						{#if status === 'stopped'}<p class="text-xs text-muted-foreground" data-stopped>
+						{#if status === 'stopped'}<p class="px-1 text-xs text-muted-foreground" data-stopped>
 								{t('Stopped. Resume the stopped work, or send a follow-up.')}
 							</p>{/if}
-						{#if error !== null}<p role="alert" class="text-xs text-destructive">{error}</p>{/if}
-						<form
-							onsubmit={on_send}
-							class="relative flex w-full flex-col"
-							inert={revision_pending}
-							aria-busy={revision_pending}
-							{@attach fileDrop.zone}
-						>
-							{#if mode === 'compact' || planning}
-								{@const chip = mode === 'compact' ? 'compact' : 'plan'}
-								<Inline gap="xs" class="pt-1" data-mode={chip}>
-									<span
-										class="inline-flex items-center gap-1 rounded-full border py-0.5 pr-1 pl-2 text-xs"
-										title={chip === 'plan' ? t('Switch between Agent and Plan (Tab)') : undefined}
-									>
-										<Icon
-											name={chip === 'plan' ? 'lucide:list-todo' : 'lucide:scan-text'}
-											class="size-3 shrink-0"
-										/>/{chip}
-										{#if chip === 'compact' || !drafting}<button
-												type="button"
-												class="grid size-4 place-items-center rounded-full opacity-70 hover:opacity-100"
-												aria-label={t('Remove')}
-												onclick={() => (mode = null)}
-												><Icon name="lucide:x" class="size-3" /></button
-											>{/if}
-									</span>
-								</Inline>
+						{#if error !== null}<p role="alert" class="px-1 text-xs text-destructive">{error}</p>{/if}
+						<div class="relative">
+							{#if hasDock}
+								<div
+									{@attach measureDock}
+									class="floating-dock absolute inset-x-0 top-0 z-25 divide-y divide-border overflow-hidden rounded-xl border border-border bg-popover shadow-deep"
+									style="transform: translate3d(0, calc(-100% - 0.5rem), 0);"
+									data-composer-dock
+								>
+									{#if attached.length + stored_files.length > 0}
+										<div class="px-2.5">
+											<Attachments
+												files={[...stored_files, ...attached]}
+												file_href={file_href}
+												{t}
+												on_remove={(file) => {
+													attached = attached.filter((f) => f !== file);
+													stored_files = stored_files.filter((f) => f !== file);
+												}}
+											/>
+										</div>
+									{/if}
+									{#if drafting && plan !== null && on_plan_revise !== undefined && on_plan_execute !== undefined && on_plan_discard !== undefined}
+										<PlanCards
+											{plan}
+											place="draft"
+											starting={plan_starting}
+											{empty}
+											running={status === 'running'}
+											on_revise={on_plan_revise}
+											on_execute={on_plan_execute}
+											on_discard={on_plan_discard}
+											{t}
+										/>
+									{/if}
+									{#if scheduled.length > 0}
+										{@const expanded = scheduledDisclosure.open || scheduledEdit.editing !== null || scheduled.length === 1}
+										<!-- Scheduled follow-ups held for a time or for when Norbius finishes: compact single-line or expandable list with inline edit. -->
+										<div class="text-xs" data-agent-scheduled>
+											{#if scheduled.length > 1 || expanded}
+												<div class="flex items-center justify-between gap-2 px-3 py-1.5">
+													<button
+														{...scheduledDisclosure.trigger_attrs()}
+														class="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-muted-foreground hover:text-foreground focus-visible:outline-none"
+													>
+														<Icon name="lucide:timer" class="size-3.5 shrink-0" />
+														<span class="font-medium text-foreground tabular-nums"
+															>{t('Scheduled')} · {scheduled.length}</span
+														>
+														{#if !expanded && scheduled[0] !== undefined}
+															<span class="truncate">{scheduled[0].text || t('Attached message')}</span>
+														{/if}
+													</button>
+													{#if scheduled.length > 1}
+														<button
+															type="button"
+															class="cursor-pointer rounded px-1.5 py-0.5 text-tiny text-muted-foreground hover:bg-muted hover:text-foreground"
+															onclick={() => scheduledDisclosure.toggle()}
+														>
+															{expanded ? t('Collapse') : t('Expand')}
+														</button>
+													{/if}
+												</div>
+											{/if}
+											{#if expanded}
+												<ol class="max-h-40 divide-y divide-border/70 overflow-auto border-t border-border/70">
+													{#each scheduled as s (s.id)}
+														{@const local = s.id.startsWith('local:')}
+														{@const isEditing = scheduledEdit.is_editing(s.id)}
+														<li
+															class="flex items-center gap-1.5 px-3 py-1.5 {local ? 'opacity-70' : ''}"
+															data-scheduled={s.id}
+														>
+															{#if isEditing}
+																<input
+																	{@attach scheduledEdit.input}
+																	{...scheduledInputAttrs()}
+																	aria-label={t('Edit scheduled message')}
+																	class="h-6 min-w-0 flex-1 rounded border border-brand/50 bg-transparent px-2 text-xs text-foreground outline-none"
+																/>
+																<Button
+																	type="button"
+																	class="h-6 shrink-0 px-2 text-xs"
+																	disabled={revision_pending || scheduledEdit.draft.trim() === ''}
+																	onclick={() => scheduledEdit.commit('imperative')}>{t('Save')}</Button
+																>
+																<Button
+																	type="button"
+																	size="icon"
+																	variant="ghost"
+																	class="size-6 shrink-0"
+																	aria-label={t('Cancel')}
+																	onclick={() => scheduledEdit.cancel('imperative')}
+																	><Icon name="lucide:x" class="size-3.5" /></Button
+																>
+															{:else}
+																<Icon name="lucide:timer" class="size-3.5 shrink-0 text-muted-foreground/70" />
+																<span class="min-w-0 flex-1 truncate text-foreground" title={s.text ?? ''}
+																	>{s.text || t('Attached message')}</span
+																>
+																<span class="shrink-0 text-muted-foreground"
+																	>{s.due === undefined ? t('When Norbius finishes') : sendsAt(s.due)}</span
+																>
+																{#if !local}
+																	<Button
+																		type="button"
+																		variant="ghost"
+																		class="h-6 shrink-0 px-1.5 text-xs"
+																		onclick={() => {
+																			scheduledDisclosure.show();
+																			scheduledEdit.begin(s.id, 'imperative', s.text ?? '');
+																		}}>{t('Edit')}</Button
+																	>
+																{/if}
+																<Button
+																	type="button"
+																	size="icon"
+																	variant="ghost"
+																	class="size-6 shrink-0"
+																	aria-label={t('Remove')}
+																	onclick={() => (local ? on_cancel_local(s) : on_dequeue(s))}
+																	><Icon name="lucide:x" class="size-3.5" /></Button
+																>
+															{/if}
+														</li>
+													{/each}
+												</ol>
+											{/if}
+										</div>
+									{/if}
+								</div>
 							{/if}
-							{#if attached.length + stored_files.length > 0}
-								<Attachments files={[...stored_files, ...attached]} file_href={file_href} {t} on_remove={(file) => { attached = attached.filter((f) => f !== file); stored_files = stored_files.filter((f) => f !== file); }} />
-							{/if}
-							<MarkdownEditor
-								bind:textarea={editor}
-								value={draft}
-								on_change={(v) => (draft = v)}
-								rows={2}
-								{commands}
-								command_start="word"
-								{mentions}
-								aria-label={t('Message')}
-								class="[&_textarea]:max-h-40 [&_textarea]:min-h-14 [&_textarea]:resize-none [&_textarea]:border-0 [&_textarea]:bg-transparent [&_textarea]:px-0 [&_textarea]:py-3 [&_textarea]:text-sm [&_textarea]:leading-relaxed [&_textarea]:shadow-none [&_textarea]:focus-visible:ring-0"
-								placeholder={t('Ask anything · @ to reference anything')}
-								onkeydown={keydown}
-								onpaste={paste}
-							/>
 
-							<input
-								bind:this={picker}
-								{@attach fileDrop.input}
-								{...fileDrop.input_attrs()}
-								multiple
-								class="sr-only"
-								aria-hidden="true"
-								tabindex="-1"
-								accept="image/*,audio/*,text/*,application/pdf,application/json,application/xml,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.rtf,.md,.csv,.tsv,.log,.yaml,.yml"
-							/>
-							<Inline gap="xs" class="pb-2">
-								<!-- the attach glyph lines up with the text above it -->
-								<Button
-									type="button"
-									size="icon"
-									variant="ghost"
-									class="-ml-2 shrink-0 text-muted-foreground"
-									aria-label={t('Attach media or files')}
-									title={t('Attach media or files')}
-									onclick={() => fileDrop.open()}><Icon name="lucide:plus" class="size-4" /></Button
-								>
-								<button
-									type="button"
-									data-context-meter
-									class="flex h-8 cursor-pointer items-center gap-1 rounded-md px-2 text-xs text-muted-foreground tabular-nums hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-sm:min-h-11"
-									aria-label={`${t('Context window used')}: ${k(meter.context)} / ${k(meter.window)}`}
-									onclick={on_open_rail}
-								>
-									<Icon name="lucide:chart-pie" class="size-3.5" /><span
-										>{meter.percent === null ? '—' : `${Math.round(meter.percent)}%`}</span
-									>
-								</button>
-								<span class="flex-1"></span>
-								{#if models.length > 1}
-									<Combobox
-										variant="ghost"
-										searchable
-										class="w-auto max-w-[45%] text-muted-foreground"
-										options={modelOptions}
-										value={chosen_model}
-										placeholder={t('Model')}
-										aria-label={t('Model')}
-										on_change={on_pick_model}
-									/>
-								{/if}
-								{#if !empty && revising === null}
-									<Popover.Root bind:open={scheduling}>
-										<Popover.Trigger
-											type="button"
-											class="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-sm:size-11"
-											aria-label={t('Schedule message')}
-											title={t('Schedule message')}
-											data-agent-schedule
+							<form
+								onsubmit={on_send}
+								class="relative flex w-full flex-col rounded-2xl border border-input bg-popover px-3.5 pt-2 pb-1.5 transition-colors focus-within:border-muted-foreground/50"
+								inert={revision_pending}
+								aria-busy={revision_pending}
+								{@attach fileDrop.zone}
+							>
+								{#if mode === 'compact' || planning}
+									{@const chip = mode === 'compact' ? 'compact' : 'plan'}
+									<Inline gap="xs" class="pt-0.5" data-mode={chip}>
+										<span
+											class="inline-flex items-center gap-1 rounded-full border border-brand/35 bg-brand-muted/50 py-0.5 pr-1 pl-2 text-xs text-brand-text"
+											title={chip === 'plan' ? t('Switch between Agent and Plan (Tab)') : undefined}
 										>
-											<Icon name="lucide:timer" class="size-4" />
-										</Popover.Trigger>
-										<Popover.Content side="top" align="end" class="grid w-64 gap-2 p-2">
-											{#if status === 'running'}
+											<Icon
+												name={chip === 'plan' ? 'lucide:list-todo' : 'lucide:scan-text'}
+												class="size-3 shrink-0"
+											/>/{chip}
+											{#if chip === 'compact' || !drafting}<button
+													type="button"
+													class="grid size-4 place-items-center rounded-full opacity-70 hover:opacity-100"
+													aria-label={t('Remove')}
+													onclick={() => (mode = null)}
+													><Icon name="lucide:x" class="size-3" /></button
+												>{/if}
+										</span>
+									</Inline>
+								{/if}
+								<MarkdownEditor
+									bind:textarea={editor}
+									value={draft}
+									on_change={(v) => (draft = v)}
+									rows={2}
+									{commands}
+									command_start="word"
+									{mentions}
+									aria-label={t('Message')}
+									class="[&_textarea]:max-h-40 [&_textarea]:min-h-12 [&_textarea]:resize-none [&_textarea]:border-0 [&_textarea]:bg-transparent [&_textarea]:px-0 [&_textarea]:py-2 [&_textarea]:text-sm [&_textarea]:leading-relaxed [&_textarea]:shadow-none [&_textarea]:focus-visible:ring-0"
+									placeholder={status === 'running'
+										? t('Steer at the next step…')
+										: t('Ask anything · @ to reference anything')}
+									onkeydown={keydown}
+									onpaste={paste}
+								/>
+
+								<input
+									bind:this={picker}
+									{@attach fileDrop.input}
+									{...fileDrop.input_attrs()}
+									multiple
+									class="sr-only"
+									aria-hidden="true"
+									tabindex="-1"
+									accept="image/*,audio/*,text/*,application/pdf,application/json,application/xml,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.rtf,.md,.csv,.tsv,.log,.yaml,.yml"
+								/>
+								<Inline gap="xs" class="pb-1">
+									<!-- the attach glyph lines up with the text above it -->
+									<Button
+										type="button"
+										size="icon"
+										variant="ghost"
+										class="-ml-1.5 size-7 shrink-0 text-muted-foreground"
+										aria-label={t('Attach media or files')}
+										title={t('Attach media or files')}
+										onclick={() => fileDrop.open()}><Icon name="lucide:plus" class="size-4" /></Button
+									>
+									<button
+										type="button"
+										data-context-meter
+										class="flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-xs text-muted-foreground tabular-nums hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-sm:min-h-11"
+										aria-label={`${t('Context window used')}: ${k(meter.context)} / ${k(meter.window)}`}
+										onclick={on_open_rail}
+									>
+										<Icon name="lucide:chart-pie" class="size-3.5" /><span
+											>{meter.percent === null ? '—' : `${Math.round(meter.percent)}%`}</span
+										>
+									</button>
+									<span class="flex-1"></span>
+									{#if models.length > 1}
+										<Combobox
+											variant="ghost"
+											searchable
+											class="w-auto max-w-[45%] text-muted-foreground"
+											options={modelOptions}
+											value={chosen_model}
+											placeholder={t('Model')}
+											aria-label={t('Model')}
+											on_change={on_pick_model}
+										/>
+									{/if}
+									{#if !empty && revising === null}
+										<Popover.Root bind:open={scheduling}>
+											<Popover.Trigger
+												type="button"
+												class="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-sm:size-11"
+												aria-label={t('Schedule message')}
+												title={t('Schedule message')}
+												data-agent-schedule
+											>
+												<Icon name="lucide:timer" class="size-4" />
+											</Popover.Trigger>
+											<Popover.Content side="top" align="end" class="grid w-64 gap-2 p-2">
+												{#if status === 'running'}
+													<Button
+														type="button"
+														variant="outline"
+														class="w-full"
+														onclick={(e) => schedule(e, 'finish')}
+														data-schedule-finish>{t('When Norbius finishes')}</Button
+													>
+												{/if}
+												<Input
+													type="datetime-local"
+													min={localMinute(Date.now())}
+													bind:value={sendAt}
+													aria-label={t('Send at')}
+												/>
 												<Button
 													type="button"
-													variant="outline"
 													class="w-full"
-													onclick={(e) => schedule(e, 'finish')}
-													data-schedule-finish>{t('When Norbius finishes')}</Button
+													disabled={sendAt === '' || Date.parse(sendAt) <= Date.now()}
+													onclick={(e) => schedule(e, new Date(sendAt).toISOString())}
+													data-schedule-at>{t('Schedule')}</Button
 												>
-											{/if}
-											<Input
-												type="datetime-local"
-												min={localMinute(Date.now())}
-												bind:value={sendAt}
-												aria-label={t('Send at')}
+											</Popover.Content>
+										</Popover.Root>
+									{/if}
+									{#if status === 'running' && empty}<Button
+											type="button"
+											size="icon"
+											class="size-7 shrink-0 rounded-full"
+											aria-label={t('Stop')}
+											title={t('Stop')}
+											onclick={on_stop}
+											data-agent-stop
+											><Icon name="lucide:square" class="size-3 fill-current" /></Button
+										>
+									{:else if status === 'stopped' && empty}<Button
+											type="button"
+											size="icon"
+											class="size-7 shrink-0 rounded-full"
+											aria-label={t('Resume')}
+											title={t('Resume')}
+											onclick={on_resume}
+											data-agent-resume><Icon name="lucide:play" class="size-3.5" /></Button
+										>
+									{:else}<Button
+											type="submit"
+											size="icon"
+											class="size-7 shrink-0 rounded-full"
+											aria-label={status === 'running' ? t('Send at the next step') : t('Send')}
+											title={status === 'running' ? t('Send at the next step') : t('Send')}
+											disabled={revision_pending || (empty && mode !== 'compact')}
+										>
+											<Icon
+												name={status === 'running' ? 'lucide:corner-up-right' : 'lucide:arrow-up'}
+												class="size-3.5"
 											/>
-											<Button
-												type="button"
-												class="w-full"
-												disabled={sendAt === '' || Date.parse(sendAt) <= Date.now()}
-												onclick={(e) => schedule(e, new Date(sendAt).toISOString())}
-												data-schedule-at>{t('Schedule')}</Button
-											>
-										</Popover.Content>
-									</Popover.Root>
-								{/if}
-								{#if status === 'running' && empty}<Button
-										type="button"
-										size="icon"
-										class="shrink-0 rounded-full"
-										aria-label={t('Stop')}
-										title={t('Stop')}
-										onclick={on_stop}
-										data-agent-stop
-										><Icon name="lucide:square" class="size-3.5 fill-current" /></Button
-									>
-								{:else if status === 'stopped' && empty}<Button
-										type="button"
-										size="icon"
-										class="shrink-0 rounded-full"
-										aria-label={t('Resume')}
-										title={t('Resume')}
-										onclick={on_resume}
-										data-agent-resume><Icon name="lucide:play" class="size-4" /></Button
-									>
-								{:else}<Button
-										type="submit"
-										size="icon"
-										class="shrink-0 rounded-full"
-										aria-label={status === 'running' ? t('Send at the next step') : t('Send')}
-										title={status === 'running' ? t('Send at the next step') : t('Send')}
-										disabled={revision_pending || (empty && mode !== 'compact')}
-									>
-										<Icon
-											name={status === 'running' ? 'lucide:corner-up-right' : 'lucide:arrow-up'}
-											class="size-4"
-										/>
-									</Button>{/if}
-							</Inline>
-						</form>
+										</Button>{/if}
+								</Inline>
+							</form>
+						</div>
 					</div>
 				</div>
 <style>
-	.agent-column { max-width: var(--agent-column-width); }
+	.agent-column {
+		max-width: var(--agent-column-width);
+	}
+	.floating-dock {
+		contain: layout style paint;
+	}
 </style>

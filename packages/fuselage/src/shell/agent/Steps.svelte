@@ -18,7 +18,8 @@
 		activity = false,
 		file_href,
 		opened = new SvelteSet<string>(),
-		open_page
+		open_page,
+		on_open_subagent
 	}: {
 		ctx: UiContext;
 		steps: readonly AgentRow[];
@@ -29,6 +30,8 @@
 		opened?: SvelteSet<string>;
 		/** Takes the person's tab to a page a step opened: offered on that step's line, again later. */
 		open_page?: ((path: string) => void) | undefined;
+		/** Opens a spawned subagent in the Session panel directly from its task step. */
+		on_open_subagent?: ((id: string) => void) | undefined;
 	} = $props();
 
 	const viewOf = (s: AgentRow): StepView =>
@@ -38,6 +41,20 @@
 	const active = (s: AgentRow) => s.tool?.running === true || s.state === 'streaming';
 	const seconds = (ms: number) =>
 		ms < 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms / 1000)}s`;
+	/** A failed tool call that was retried and succeeded later in the same group stays quiet. */
+	const retriedIds = $derived.by(() => {
+		const out = new Set<string>();
+		const succeededLater = new Set<string>();
+		for (let i = steps.length - 1; i >= 0; i--) {
+			const step = steps[i];
+			const tool = step?.tool;
+			if (step === undefined || tool === undefined) continue;
+			if (!tool.failed && tool.running !== true) succeededLater.add(tool.name);
+			else if (tool.failed && checkOf(tool) === null && succeededLater.has(tool.name))
+				out.add(step.id);
+		}
+		return out;
+	});
 </script>
 
 <ol class={activity ? 'min-w-0 w-full space-y-1' : 'mt-1 min-w-0 w-full space-y-0.5 border-l border-border/70 pl-3'}>
@@ -46,7 +63,9 @@
 		{@const v = report ?? viewOf(s)}
 		{@const tool = s.tool}
 		{@const check = checkOf(tool)}
-		{@const failed = tool?.failed === true && check === null}
+		{@const rawFailed = tool?.failed === true && check === null}
+		{@const retried = rawFailed && retriedIds.has(s.id)}
+		{@const failed = rawFailed && !retried}
 		{@const reason = failureOf(tool)}
 		{@const found =
 			check === null
@@ -58,11 +77,11 @@
 						.filter((part) => part !== '')
 						.join(' · ')}
 		<li
-			class="animate-in fade-in-0 slide-in-from-bottom-1 animation-duration-150 ease-spring-snappy motion-reduce:animate-none"
 			data-step
 			data-tool={tool?.name}
 			data-report={s.report?.conversation}
 			data-step-icon={v.icon}
+			data-step-retried={retried || undefined}
 			data-step-state={active(s) ? 'running' : failed ? 'failed' : 'done'}
 		>
 			<details
@@ -75,16 +94,20 @@
 						? 'gap-3 py-2.5 text-sm'
 						: 'gap-2 py-0.5 text-xs'} {failed
 						? 'text-destructive'
-						: 'text-muted-foreground hover:text-foreground'}"
+						: retried
+							? 'text-muted-foreground/75 hover:text-foreground'
+							: 'text-muted-foreground hover:text-foreground'}"
 				>
 					<Icon
 						name={failed
 							? 'lucide:circle-alert'
-							: active(s)
-								? 'lucide:loader-circle'
-								: found !== ''
-									? 'lucide:shield-alert'
-									: v.icon}
+							: retried
+								? 'lucide:rotate-ccw'
+								: active(s)
+									? 'lucide:loader-circle'
+									: found !== ''
+										? 'lucide:shield-alert'
+										: v.icon}
 						class="shrink-0 {activity ? 'size-4.5' : 'size-3.5'} {active(s)
 							? 'animate-spin motion-reduce:animate-none'
 							: ''} {found !== '' ? 'text-tone-warning-text' : ''}"
@@ -101,6 +124,26 @@
 								title={found || v.target}
 								data-step-found={found !== '' || undefined}>{found || v.target}</span
 							>{/if}
+						{#if retried}
+							<span
+								class="shrink-0 rounded bg-tone-warning-bg px-1.5 py-0 font-mono text-tiny text-tone-warning-text"
+								title={reason}
+							>
+								{t('retried')}
+							</span>
+						{/if}
+						{#if on_open_subagent !== undefined && tool?.child !== undefined}
+							{@const childId = tool.child}
+							<button
+								type="button"
+								class="shrink-0 rounded border border-border bg-muted/60 px-1.5 py-0 text-tiny font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+								onclick={(event) => {
+									event.preventDefault();
+									on_open_subagent(childId);
+								}}
+								data-inspect-subagent={childId}>{t('Inspect')}</button
+							>
+						{/if}
 						{#if open_page !== undefined && tool?.navigation !== undefined}
 							{@const go = open_page}
 							{@const path = tool.navigation}
@@ -176,22 +219,10 @@
 			background-position: -150% 0;
 		}
 	}
-	details[open] > div {
-		animation: step-in 150ms var(--ease-out, ease-out);
-	}
-	@keyframes step-in {
-		from {
-			opacity: 0;
-			transform: translateY(-2px);
-		}
-	}
 	@media (prefers-reduced-motion: reduce) {
 		.agent-shimmer {
 			animation: none;
 			color: var(--color-muted-foreground);
-		}
-		details[open] > div {
-			animation: none;
 		}
 	}
 </style>

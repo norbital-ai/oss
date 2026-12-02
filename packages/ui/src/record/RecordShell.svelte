@@ -162,7 +162,13 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	import { changed, draftKey, formSpec, locked } from '../form/draft.js';
 	import { pendingUnload } from '../form/unload.js';
 	import { mapped, queryState, type ReadState } from '../read/state.js';
-	import { checkpoints, historicalFields, historicalValue, skipText, type Checkpoint } from './history.js';
+	import {
+		checkpoints,
+		historicalFields,
+		historicalValue,
+		skipText,
+		type Checkpoint
+	} from './history.js';
 	import { label, lowerLead, singular, msg } from '../text/messages.js';
 	import { listRequest, refLabel, refOf, unref, type Refs } from '../relations/select.js';
 	import { by_id, first_of, request_json } from '../read/request.js';
@@ -287,8 +293,10 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 						formSubmits = formSubmits.filter((item) => item !== entry);
 					};
 				}
-		  }
-		: untrack(() => sameRecord) ? inheritedSubmit : undefined;
+			}
+		: untrack(() => sameRecord)
+			? inheritedSubmit
+			: undefined;
 	setContext(FORM_SUBMIT, nativeSubmit);
 	// the outermost shell of a stored record owns its header chrome: the toggle, the scrubber and the revision shown;
 	// its own representation's shell (same model) shows that revision too
@@ -341,10 +349,10 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 						historyConfig = config;
 					}
 				}
-			: untrack(() => sameRecord) ? parent?.history : undefined,
-		decorate: framed
-			? decorate
-			: untrack(() => sameRecord) ? parent?.decorate : undefined
+			: untrack(() => sameRecord)
+				? parent?.history
+				: undefined,
+		decorate: framed ? decorate : untrack(() => sameRecord) ? parent?.decorate : undefined
 	});
 	// the tab strips around this record (a page's own tabs): an authored tab they already show is not repeated
 	const around = getContext<{ shown: readonly string[] } | undefined>(TAB_LEVEL);
@@ -360,9 +368,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	// A same-record representation shell inherits its owner's loaded row directly so its footer never flickers on mount.
 	const record = $derived(
 		!sameRecord && mode !== 'create' && readId !== undefined
-			? mapped(fuselage.query(by_id(readOf, readId)), (answer) =>
-					first_of(answer, readOf)
-				)
+			? mapped(fuselage.query(by_id(readOf, readId)), (answer) => first_of(answer, readOf))
 			: null
 	);
 	const ownLoaded = $derived(queryState(record));
@@ -412,15 +418,19 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			() => {
 				if (n !== asked) return;
 				back();
-				historyError = msg(fuselage, 'record.historyFailed'
-				);
+				historyError = msg(fuselage, 'record.historyFailed');
 			}
 		);
 	}
 	// ── per-record restore: the viewed revision's own fields as a new latest revision, never a rollback ──
 	// the preview is read when the person asks for it, not on every scrub step (each one is an act)
 	const canRestore = $derived(
-		owner && viewing !== null && historical !== null && historical.incompatible.length === 0 && id !== undefined && fuselage.restore !== undefined
+		owner &&
+			viewing !== null &&
+			historical !== null &&
+			historical.incompatible.length === 0 &&
+			id !== undefined &&
+			fuselage.restore !== undefined
 	);
 	let previewOf = $state<number | null>(null);
 	const restorable = observe_once(() => {
@@ -450,19 +460,21 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 					Effect.sync(() => {
 						restorePending = false;
 						confirming = false;
-						notify(
-							fuselage,
-							o,
-							msg(fuselage, 'record.restored', { n: p.revision })
-						);
+						notify(fuselage, o, msg(fuselage, 'record.restored', { n: p.revision }));
 						if (o.kind === 'pending_approval')
 							submitted = { model: of, record: id, request_id: o.request_id };
 						if (o.kind === 'committed' || o.kind === 'pending_approval') pick(null);
 					})
 				),
-				Effect.ensuring(Effect.sync(() => { restorePending = false; }))
+				Effect.ensuring(
+					Effect.sync(() => {
+						restorePending = false;
+					})
+				)
 			),
-			(error) => { historyError = fuselage.t(error.message); }
+			(error) => {
+				historyError = fuselage.t(error.message);
+			}
 		);
 	}
 	// the revisions' details load on the scrubber's first hover or focus, and again once the record moves on
@@ -592,7 +604,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	setContext(SHEET, toSheet);
 	setContext(EYEBROW, toEyebrow);
 	changes(
-		() => toSheet === undefined || !framed ? null : { publish: toSheet, head: frameHead },
+		() => (toSheet === undefined || !framed ? null : { publish: toSheet, head: frameHead }),
 		(next) => {
 			if (next === null) return;
 			next.publish(next.head);
@@ -600,12 +612,18 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		}
 	);
 	changes(
-		() => toEyebrow === undefined || !framed ? null : {
-			publish: toEyebrow,
-			text: decoration === undefined
-				? headerSnippet === undefined && eyebrow && heading ? singular(fuselage, of) : null
-				: decoration.eyebrow
-		},
+		() =>
+			toEyebrow === undefined || !framed
+				? null
+				: {
+						publish: toEyebrow,
+						text:
+							decoration === undefined
+								? headerSnippet === undefined && eyebrow && heading
+									? singular(fuselage, of)
+									: null
+								: decoration.eyebrow
+					},
 		(next) => {
 			if (next === null) return;
 			next.publish(next.text);
@@ -626,12 +644,12 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		}
 	};
 	changes(
-		() => nested && sameRecord ? parent?.decorate : undefined,
+		() => (nested && sameRecord ? parent?.decorate : undefined),
 		(publish) => publish?.(authoredDecoration)
 	);
 	setContext(CHROME, undefined);
 	changes(
-		() => toChrome === undefined || !owner ? null : { publish: toChrome, tools },
+		() => (toChrome === undefined || !owner ? null : { publish: toChrome, tools }),
 		(next) => {
 			if (next === null) return;
 			next.publish({ tools: next.tools });
@@ -673,12 +691,14 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		controller?.capabilities?.update.reasons.includes('under_approval') === true
 	);
 	// a model's own-field lock is the declaration's, not a per-template callback: the page shows a lock, never Edit
-	const modelLocked = $derived(live !== null && (exposure?.locks ?? []).some((rule) => (rule.except?.length ?? 0) === 0 && matchesLock(live, rule.where)));
+	const modelLocked = $derived(
+		live !== null &&
+			(exposure?.locks ?? []).some(
+				(rule) => (rule.except?.length ?? 0) === 0 && matchesLock(live, rule.where)
+			)
+	);
 	const lockReason = $derived(
-		lock ??
-			(modelLocked
-				? msg(fuselage, 'record.locked')
-				: lockText(fuselage, approvalOf(row)))
+		lock ?? (modelLocked ? msg(fuselage, 'record.locked') : lockText(fuselage, approvalOf(row)))
 	);
 
 	let capabilityRequest = 0;
@@ -706,7 +726,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			current.spec.target.model !== of ||
 			current.spec.target.id !== id;
 		if (created) {
-			latchedAutoSave = mode !== 'create' && resolveAutoSave(decoration?.auto_save ?? auto_save) !== null;
+			latchedAutoSave =
+				mode !== 'create' && resolveAutoSave(decoration?.auto_save ?? auto_save) !== null;
 			// a create's prefill (the opener's contexts) is kept in the history entry: a reload has no contexts to carry it
 			const given: Readonly<Record<string, FieldValue | undefined>> = {
 				...(mode === 'create' ? remembered_create(of) : {}),
@@ -714,7 +735,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			};
 			const prefill = Object.fromEntries(
 				Object.entries(given).flatMap(([field, value]): [string, FieldValue][] =>
-					value === undefined ? [] : [[field, value]])
+					value === undefined ? [] : [[field, value]]
+				)
 			);
 			if (mode === 'create') remember_create(of, prefill);
 			localController = new FormState(
@@ -810,8 +832,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			),
 			() => {
 				if (request === capabilityRequest && target === localController)
-					permissionError = msg(fuselage, 'record.permissionsFailed'
-					);
+					permissionError = msg(fuselage, 'record.permissionsFailed');
 			}
 		);
 	});
@@ -1111,10 +1132,13 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		mode === 'create' || loaded.kind === 'ready' ? titled : singular(fuselage, of)
 	);
 	changes(
-		() => aroundName === undefined || nested || !(framed || owner) ? null : {
-			publish: aroundName,
-			name: decoration?.name ?? sheetName
-		},
+		() =>
+			aroundName === undefined || nested || !(framed || owner)
+				? null
+				: {
+						publish: aroundName,
+						name: decoration?.name ?? sheetName
+					},
 		(next) => {
 			if (next === null) return;
 			next.publish(next.name);
@@ -1170,8 +1194,11 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 								role="status"
 								aria-label={full}
 								data-view="approval-badge"
-								>{changes ? msg(fuselage, 'approval.status.ChangesRequested') : msg(fuselage, 'record.pending')}</Badge
 							>
+								{changes
+									? msg(fuselage, 'approval.status.ChangesRequested')
+									: msg(fuselage, 'record.pending')}
+							</Badge>
 						{/snippet}
 					</Tooltip>
 				{/if}
@@ -1182,20 +1209,24 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	{:else}
 		<div class="flex min-w-0 flex-col" data-record-head>
 			{#if eyebrow && heading && toEyebrow === undefined}<span
-					class="text-micro text-muted-foreground truncate leading-4">{singular(fuselage, of)}</span
-				>{/if}
+					class="text-micro text-muted-foreground truncate leading-4"
+				>
+					{singular(fuselage, of)}
+				</span>{/if}
 			<div class="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap">
 				<div class="mr-auto flex min-w-0 flex-col gap-0.5">
 					<div class="flex min-w-0 items-center gap-2">
 						<h2 class="min-w-0 truncate text-sm leading-5 font-semibold">
 							{titled}
 						</h2>
-						{#if badge || icon}<Badge variant="outline" title={hint}
-								>{#if icon}<Icon {icon} class="size-3" />{/if}{badge ?? ''}</Badge
-							>{/if}
+						{#if badge || icon}<Badge variant="outline" title={hint}>
+								{#if icon}<Icon {icon} class="size-3" />{/if}{badge ?? ''}
+							</Badge>{/if}
 						{#if openState !== null}
 							{@const changes = openState === 'ChangesRequested'}
-							{@const full = changes ? msg(fuselage, 'approval.status.ChangesRequested') : lockReason}
+							{@const full = changes
+								? msg(fuselage, 'approval.status.ChangesRequested')
+								: lockReason}
 							<Tooltip text={full}>
 								{#snippet trigger({ props })}
 									<Badge
@@ -1206,8 +1237,11 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 										role="status"
 										aria-label={full}
 										data-view="approval-badge"
-										>{changes ? msg(fuselage, 'approval.status.ChangesRequested') : msg(fuselage, 'record.pending')}</Badge
 									>
+										{changes
+											? msg(fuselage, 'approval.status.ChangesRequested')
+											: msg(fuselage, 'record.pending')}
+									</Badge>
 								{/snippet}
 							</Tooltip>
 						{/if}
@@ -1250,9 +1284,9 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			</span>
 		{:else}
 			<Icon icon="lucide:check" class="size-3.5 shrink-0 text-tone-success-text" />
-			<span class="truncate"
-				>{msg(fuselage, status === 'saved' ? 'record.saved' : 'record.allChangesSaved')}</span
-			>
+			<span class="truncate">
+				{msg(fuselage, status === 'saved' ? 'record.saved' : 'record.allChangesSaved')}
+			</span>
 		{/if}
 	</span>
 {/snippet}
@@ -1263,8 +1297,12 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	{@const target = draft?.spec.target.of === 'model' ? draft.spec.target : undefined}
 	{@const matches = target !== undefined && target.model === of && target.id === id}
 	{@const current =
-		shownPast === null && viewing === null && live !== null &&
-		exposure?.update !== undefined && matches && target?.mode === 'update'}
+		shownPast === null &&
+		viewing === null &&
+		live !== null &&
+		exposure?.update !== undefined &&
+		matches &&
+		target?.mode === 'update'}
 	{@const blocked = lock !== undefined || modelLocked || under_approval}
 	{@const canEdit = current && draft?.mode === 'view' && !blocked && draft.can_submit}
 	{@const inEdit = current && draft?.mode === 'edit'}
@@ -1277,8 +1315,12 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	{@const formEntries = nativeSubmit?.entries ?? []}
 	{@const formDisabled = formEntries.some((entry) => entry.writable && entry.disabled)}
 	{@const creating =
-		mode === 'create' && matches && target?.mode === 'create' && draft?.mode === 'create' &&
-		!draft.spec.readonly && (formEntries.length === 0 || formEntries.some((entry) => entry.writable))}
+		mode === 'create' &&
+		matches &&
+		target?.mode === 'create' &&
+		draft?.mode === 'create' &&
+		!draft.spec.readonly &&
+		(formEntries.length === 0 || formEntries.some((entry) => entry.writable))}
 	{@const lockedHere =
 		shownPast === null &&
 		viewing === null &&
@@ -1299,7 +1341,10 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			{#if !autoEdit && inEdit && draft?.dirty && !draft.pending}{formText('unsaved')}
 			{:else if typeof footer === 'string'}{footer}
 			{:else if footer}{@render footer()}
-			{:else if openRequest?.status === 'ChangesRequested' && openRequest.mine}{msg(fuselage, 'approval.resubmitOnSave')}{/if}
+			{:else if openRequest?.status === 'ChangesRequested' && openRequest.mine}{msg(
+					fuselage,
+					'approval.resubmitOnSave'
+				)}{/if}
 		</span>
 	{/if}
 	{@render footer_actions?.()}
@@ -1324,11 +1369,9 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			</Button>
 		{/if}
 	{:else if canEdit && !autoSaveState.active}
-		<Button
-			variant="outline"
-			class="min-w-[4.25rem] justify-center"
-			onclick={() => draft?.edit()}>{msg(fuselage, 'record.edit')}</Button
-		>
+		<Button variant="outline" class="min-w-[4.25rem] justify-center" onclick={() => draft?.edit()}>
+			{msg(fuselage, 'record.edit')}
+		</Button>
 	{:else if inEdit && draft !== null}
 		{@const saving = draft.pending
 			? formText('saving')
@@ -1351,8 +1394,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 						confirm_action({
 							title: formText('discardDraft'),
 							confirm_label: formText('discard'),
-								cancel_label: formText('cancel'),
-								destructive: true
+							cancel_label: formText('cancel'),
+							destructive: true
 						}).pipe(
 							Effect.tap((confirmed) =>
 								Effect.sync(() => {
@@ -1370,26 +1413,48 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				onclick={() => fork(draft.submit())}
 				data-record-save
 			>
-				{#if draft.pending}<Icon icon="lucide:loader-circle" class="size-3.5 animate-spin" />{/if}{saving}
+				{#if draft.pending}<Icon
+						icon="lucide:loader-circle"
+						class="size-3.5 animate-spin"
+					/>{/if}{saving}
 			</Button>
 		</div>
 	{:else if creating && draft !== null}
-		<div class="inline-flex shrink-0 items-center gap-2" role="group" aria-label={formText('create')}>
-			<Button variant="outline" disabled={draft.pending || formDisabled} onclick={() => draft.reset()}>
+		<div
+			class="inline-flex shrink-0 items-center gap-2"
+			role="group"
+			aria-label={formText('create')}
+		>
+			<Button
+				variant="outline"
+				disabled={draft.pending || formDisabled}
+				onclick={() => draft.reset()}
+			>
 				{formText('clear')}
 			</Button>
-			<Button disabled={!draft.can_save || formDisabled} onclick={() => fork(draft.submit())} data-record-save>
-				{#if draft.pending}<Icon icon="lucide:loader-circle" class="size-3.5 animate-spin" />{formText('saving')}
+			<Button
+				disabled={!draft.can_save || formDisabled}
+				onclick={() => fork(draft.submit())}
+				data-record-save
+			>
+				{#if draft.pending}<Icon
+						icon="lucide:loader-circle"
+						class="size-3.5 animate-spin"
+					/>{formText('saving')}
 				{:else if draft.resubmitting}{msg(fuselage, 'record.resubmit')}
 				{:else if draft.requesting_approval}{formText('requestApproval')}
-				{:else}{formEntries.find((entry) => entry.writable && entry.label !== undefined)?.label ?? formText('create')}{/if}
+				{:else}{formEntries.find((entry) => entry.writable && entry.label !== undefined)?.label ??
+						formText('create')}{/if}
 			</Button>
 		</div>
 	{/if}
 {/snippet}
 
-{#snippet recordForm(props: Pick<FormProps<ModelKey>, 'mode' | 'id' | 'record' | 'values' | 'readonly'>)}
-	<Form {ctx}
+{#snippet recordForm(
+	props: Pick<FormProps<ModelKey>, 'mode' | 'id' | 'record' | 'values' | 'readonly'>
+)}
+	<Form
+		{ctx}
 		of={formOf}
 		{...props}
 		{validate}
@@ -1409,11 +1474,17 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		{@render recordForm({ mode: 'update', id, record: typedShown })}
 	{:else if typedShown !== null}
 		<div class="contents" data-view="record-generated">
-			{#key shownPast}{@render recordForm({ mode: 'update', id, record: typedShown, readonly: true })}{/key}
+			{#key shownPast}{@render recordForm({
+					mode: 'update',
+					id,
+					record: typedShown,
+					readonly: true
+				})}{/key}
 		</div>
 	{:else if controller !== null && shown !== null && exposure !== undefined}
 		<!-- Narrow outputs keep their real native draft; only complete records enter an authored representation. -->
-		<FormBody {ctx}
+		<FormBody
+			{ctx}
 			spec={controller.spec}
 			record={shown}
 			values={{}}
@@ -1450,10 +1521,11 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 {/snippet}
 
 {#snippet approval()}
-	{#if requests.error}<Alert variant="destructive" role="alert"
-			>{msg(fuselage, 'approval.loadFailed')}</Alert
-		>{/if}
-	{#if (requests.current?.length ?? 0) > 0}<ApprovalPanel {ctx}
+	{#if requests.error}<Alert variant="destructive" role="alert">
+			{msg(fuselage, 'approval.loadFailed')}
+		</Alert>{/if}
+	{#if (requests.current?.length ?? 0) > 0}<ApprovalPanel
+			{ctx}
 			requests={requests.current ?? []}
 			on_outcome={() => {
 				fork(requests.refetch());
@@ -1463,16 +1535,16 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			icon="shield"
 			read="empty"
 			title={msg(fuselage, 'record.no_approval')}
-			hint={msg(fuselage, 'record.noApprovalHint'
-			)}
+			hint={msg(fuselage, 'record.noApprovalHint')}
 		/>{/if}
 {/snippet}
 
 {#snippet tools()}
 	<!-- history scrubber beside full screen and close; pending approval shows its indicator on the trigger -->
 	{#if live !== null && latest >= 1}
-		<div class="flex items-center gap-0.5">
-			<RecordTimeline {ctx}
+		<div class="flex items-center gap-0.5" data-record-tools>
+			<RecordTimeline
+				{ctx}
 				{of}
 				{latest}
 				{viewing}
@@ -1495,24 +1567,26 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		data-record-past={revision}
 	>
 		<Glyph name="history" class="size-3.5 shrink-0" />
-		<span class="truncate"
-			>{msg(fuselage, 'record.viewingRevision', {
+		<span class="truncate">
+			{msg(fuselage, 'record.viewingRevision', {
 				n: String(revision),
 				when: format({ kind: 'instant' }, String(historical?.at ?? ''), {
 					locale: fuselage.locale,
 					zone: kinds.zone
 				})
-			})}</span
-		>
-		{#if historical !== null && historical.incompatible.length > 0}<Badge variant="warning"
-				>{msg(fuselage, 'record.historyInvalid')}</Badge
-			>{/if}
+			})}
+		</span>
+		{#if historical !== null && historical.incompatible.length > 0}<Badge variant="warning">
+				{msg(fuselage, 'record.historyInvalid')}
+			</Badge>{/if}
 		<button
 			type="button"
 			class="hover:bg-brand/15 focus-visible:ring-ring/40 shrink-0 rounded-full px-2 py-0.5 font-medium focus-visible:ring-2 focus-visible:outline-none"
 			data-record-back
-			onclick={() => pick(null)}>{msg(fuselage, 'record.backToCurrent')}</button
+			onclick={() => pick(null)}
 		>
+			{msg(fuselage, 'record.backToCurrent')}
+		</button>
 		{#if canRestore}<button
 				type="button"
 				class="bg-brand/15 hover:bg-brand/25 focus-visible:ring-ring/40 shrink-0 rounded-full px-2 py-0.5 font-medium focus-visible:ring-2 focus-visible:outline-none"
@@ -1520,17 +1594,18 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				onclick={() => {
 					previewOf = viewing;
 					confirming = true;
-				}}>{msg(fuselage, 'record.restore')}</button
-			>{/if}
+				}}
+			>
+				{msg(fuselage, 'record.restore')}
+			</button>{/if}
 	</div>
 	{#if restoring !== null}{@render restoreDialog(restoring)}{/if}
 {/snippet}
 
 {#snippet historicalRecord(snapshot: HistorySnapshot)}
-	{#if snapshot.incompatible.length > 0}<Alert data-history-invalid
-			>{msg(fuselage, 'record.historyInvalidRaw'
-			)}</Alert
-		>{/if}
+	{#if snapshot.incompatible.length > 0}<Alert data-history-invalid>
+			{msg(fuselage, 'record.historyInvalidRaw')}
+		</Alert>{/if}
 	<section
 		class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2"
 		aria-label={msg(fuselage, 'record.historicalRecord')}
@@ -1540,16 +1615,18 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			{@const archived = historicalValue(snapshot.fields[field], value)}
 			<div class="flex min-w-0 flex-col gap-1" data-history-field={field} data-field={field}>
 				<div class="flex flex-wrap items-center gap-2">
-					<span class="text-muted-foreground text-xs"
-						>{snapshot.fields[field]?.label ?? humanize(field)}</span
-					>
+					<span class="text-muted-foreground text-xs">
+						{snapshot.fields[field]?.label ?? humanize(field)}
+					</span>
 					{#if snapshot.incompatible.includes(field)}<Badge
 							variant="warning"
 							data-history-incompatible={field}
-							>{msg(fuselage, 'record.historyUncompatible')}</Badge
-						>{/if}
+						>
+							{msg(fuselage, 'record.historyUncompatible')}
+						</Badge>{/if}
 				</div>
-				<Value {ctx}
+				<Value
+					{ctx}
 					value={archived.value}
 					kind={archived.kind}
 					row={snapshot.values}
@@ -1566,19 +1643,15 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	<Dialog.Root bind:open={confirming}>
 		<Dialog.Content class="max-w-lg" data-restore-preview={p.revision}>
 			<Dialog.Header>
-				<Dialog.Title
-					>{msg(fuselage, 'record.restoreTitle', {
+				<Dialog.Title>
+					{msg(fuselage, 'record.restoreTitle', {
 						n: p.revision
-					})}</Dialog.Title
-				>
-				<Dialog.Description
-					>{msg(fuselage, 'record.restoreHint'
-					)}</Dialog.Description
-				>
+					})}
+				</Dialog.Title>
+				<Dialog.Description>{msg(fuselage, 'record.restoreHint')}</Dialog.Description>
 			</Dialog.Header>
 			{#if p.changes.length === 0}<p class="text-muted-foreground text-sm" data-restore-nothing>
-					{msg(fuselage, 'record.restoreNothing'
-					)}
+					{msg(fuselage, 'record.restoreNothing')}
 				</p>{/if}
 			<ul class="flex flex-col gap-2 text-sm" data-restore-changes>
 				{#each p.changes as c (c.field)}<li
@@ -1587,19 +1660,26 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 					>
 						<span class="text-muted-foreground truncate">{label(fuselage, of, c.field)}</span>
 						<span class="flex min-w-0 flex-wrap items-baseline gap-1.5">
-							<span class="text-muted-foreground line-through"
-								><Value {ctx}
+							<span class="text-muted-foreground line-through">
+								<Value
+									{ctx}
 									value={c.current}
 									kind={exposure?.fields[c.field]}
 									name={c.field}
 									dense
-								/></span
-							>
+								/>
+							</span>
 							<Glyph name="right" class="size-3 shrink-0" />
-							<Value {ctx} value={c.restored} kind={exposure?.fields[c.field]} name={c.field} dense />
-							{#if c.approval}<Badge variant="warning"
-									>{msg(fuselage, 'record.restoreApproval')}</Badge
-								>{/if}
+							<Value
+								{ctx}
+								value={c.restored}
+								kind={exposure?.fields[c.field]}
+								name={c.field}
+								dense
+							/>
+							{#if c.approval}<Badge variant="warning">
+									{msg(fuselage, 'record.restoreApproval')}
+								</Badge>{/if}
 						</span>
 					</li>{/each}
 			</ul>
@@ -1616,22 +1696,26 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 							<span class="text-muted-foreground truncate">{label(fuselage, of, c.field)}</span>
 							<span class="flex min-w-0 flex-wrap items-center gap-2">
 								{#if c.reason === 'incompatible' || c.reason === 'definition_changed'}<Badge
-										variant="warning">{skipText(fuselage, c.reason)}</Badge
-									><Value {ctx} value={c.restored} dense />
+										variant="warning"
+									>
+										{skipText(fuselage, c.reason)}
+									</Badge><Value {ctx} value={c.restored} dense />
 								{:else}{skipText(fuselage, c.reason)}{/if}
 							</span>
 						</li>{/each}
 				</ul>
 			{/if}
 			<Dialog.Footer>
-				<Button variant="ghost" onclick={() => (confirming = false)}
-					>{msg(fuselage, 'record.cancel')}</Button
-				>
+				<Button variant="ghost" onclick={() => (confirming = false)}>
+					{msg(fuselage, 'record.cancel')}
+				</Button>
 				{#if p.changes.length > 0}<Button
 						disabled={restorePending}
 						data-restore-confirm
-						onclick={() => restore(p)}>{msg(fuselage, 'record.restore')}</Button
-					>{/if}
+						onclick={() => restore(p)}
+					>
+						{msg(fuselage, 'record.restore')}
+					</Button>{/if}
 			</Dialog.Footer>
 		</Dialog.Content>
 	</Dialog.Root>
@@ -1663,10 +1747,10 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 {/snippet}
 
 {#snippet failure(text: string)}
-	<Alert variant="destructive" data-read="error"
-		><Glyph name="alert" class="size-4" />
-		<p class="text-sm break-words">{text}</p></Alert
-	>
+	<Alert variant="destructive" data-read="error">
+		<Glyph name="alert" class="size-4" />
+		<p class="text-sm break-words">{text}</p>
+	</Alert>
 {/snippet}
 
 {#snippet runsTab()}
@@ -1684,11 +1768,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	{:else if mode !== 'create' && live === null && requests.loading}
 		{@render skeleton()}
 	{:else if shownPast === null && controller?.capabilities === null && fuselage.record_capabilities !== undefined}
-		<EmptyState
-			icon="lock"
-			read="not_found"
-			title={msg(fuselage, 'record.not_found')}
-		/>
+		<EmptyState icon="lock" read="not_found" title={msg(fuselage, 'record.not_found')} />
 	{:else if (mode === 'create' || live !== null) && controller === null && exposure !== undefined}
 		{@render skeleton()}
 	{:else if Representation && view}
@@ -1706,11 +1786,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	{:else if mode !== 'create' && loaded.kind === 'loading'}
 		{@render skeleton()}
 	{:else if (mode !== 'create' && loaded.kind === 'ready' && row === null) || loaded.kind === 'noAccess'}
-		<EmptyState
-			icon="lock"
-			read="not_found"
-			title={msg(fuselage, 'record.not_found')}
-		/>
+		<EmptyState icon="lock" read="not_found" title={msg(fuselage, 'record.not_found')} />
 	{:else if loaded.kind === 'error'}
 		{@render failure(loaded.message)}
 	{:else}
@@ -1741,15 +1817,19 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		{#if page}
 			<!-- Page and sheet headers use the same authored contribution; neither belongs to the scrollable body. -->
 			{#if showPageHeader}<header class="flex shrink-0 flex-col" data-record-chrome>
-				{#if pageEyebrow}<span class="text-micro text-muted-foreground truncate leading-4">{pageEyebrow}</span>{/if}
-				<div class="flex flex-nowrap items-center gap-x-2">
-					<div class="min-w-0 flex-1 overflow-hidden">{@render pageHead?.()}</div>
-					{#if owner}{@render tools()}{/if}
-				</div>
-			</header>{/if}
+					{#if pageEyebrow}<span class="text-micro text-muted-foreground truncate leading-4">
+							{pageEyebrow}
+						</span>{/if}
+					<div class="flex flex-nowrap items-center gap-x-2">
+						<div class="min-w-0 flex-1 overflow-hidden">{@render pageHead?.()}</div>
+						{#if owner}{@render tools()}{/if}
+					</div>
+				</header>{/if}
 		{:else if toSheet === undefined}<header class="shrink-0">{@render frameHead()}</header>{/if}
 		{#if owner && viewing !== null}<div class="shrink-0">{@render pastPill(viewing)}</div>{/if}
-		{#if owner && historyError !== null}<Alert variant="destructive" class="shrink-0" role="alert">{historyError}</Alert>{/if}
+		{#if owner && historyError !== null}<Alert variant="destructive" class="shrink-0" role="alert">
+				{historyError}
+			</Alert>{/if}
 		<!-- Disable historical record actions while keeping approval decisions in the footer independent. -->
 		<fieldset
 			disabled={viewing !== null || shownPast !== null}
@@ -1757,12 +1837,19 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			data-record-main
 		>
 			{#if permissionError}<Alert variant="destructive" role="alert">{permissionError}</Alert>{/if}
-			{#if owner && historical !== null && (historical.incompatible.length > 0 || past === null)}{@render historicalRecord(historical)}
+			{#if owner && historical !== null && (historical.incompatible.length > 0 || past === null)}{@render historicalRecord(
+					historical
+				)}
 			{:else}{@render content()}{/if}
 		</fieldset>
-		<footer class="flex min-h-12 shrink-0 flex-wrap items-center justify-end gap-2 border-t pt-3" data-record-foot>
+		<footer
+			class="flex min-h-12 shrink-0 flex-wrap items-center justify-end gap-2 border-t pt-3"
+			data-record-foot
+		>
 			<fieldset disabled={viewing !== null || shownPast !== null} class="contents">
-				{#if goneRequest === null && (mode === 'create' || live !== null)}{@render (decoration?.foot ?? foot)()}{/if}
+				{#if goneRequest === null && (mode === 'create' || live !== null)}{@render (
+						decoration?.foot ?? foot
+					)()}{/if}
 			</fieldset>
 			{#if goneRequest === null && live !== null && openRequest !== null}
 				<ApprovalControls

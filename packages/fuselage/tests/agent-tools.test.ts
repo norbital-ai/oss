@@ -2801,8 +2801,12 @@ describe('native automation and sync controls', () => {
 			expect(
 				yield* result(x, 'run', { automation: 'tidy', input: { day: '2026-09-01' } })
 			).toMatchObject({ result: { outcome: { output: { kind: 'queued' } } } });
+			expect(
+				yield* result(x, 'run', { automation: 'automation.tidy', input: { day: '2026-09-02' } })
+			).toMatchObject({ result: { outcome: { output: { kind: 'queued' } } } });
 			expect(started).toMatchObject([
-				{ automation: 'tidy', runs: [{ input: { day: '2026-09-01' } }] }
+				{ automation: 'tidy', runs: [{ input: { day: '2026-09-01' } }] },
+				{ automation: 'tidy', runs: [{ input: { day: '2026-09-02' } }] }
 			]);
 			for (const automation of ['purge', 'tasks.sync.sheet', 'tasks.sync.erp'])
 				expect(yield* result(x, 'run', { automation, input: {} })).toEqual({
@@ -2828,8 +2832,8 @@ describe('native automation and sync controls', () => {
 			expect(yield* result(x, 'sync', { model: 'tasks', sync: 'erp', input: {} })).toMatchObject({
 				result: { outcome: { kind: 'committed' } }
 			});
-			expect(started).toHaveLength(2);
-			expect(started[0]?.runs).toEqual(started[1]?.runs);
+			expect(started).toHaveLength(3);
+			expect(started[0]?.runs).toEqual(started[2]?.runs);
 			expect(synced).toHaveLength(5);
 			expect(synced[3]?.id).toBe(synced[4]?.id);
 			const restricted: Authority = {

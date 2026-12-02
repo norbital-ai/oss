@@ -4,8 +4,10 @@
 	import { Badge, Button, Icon, ReadonlyMarkdown, StructuredData, virtual_list, type UiContext } from '@norbital-ai/ui';
 	import { Inline, Scroll } from '@norbital-ai/ui/layout';
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-	import { create_clipboard, watch } from '@norbital-ai/ui/behaviors';
+	import { MediaQuery } from 'svelte/reactivity';
+	import { create_clipboard, create_inline_edit, watch } from '@norbital-ai/ui/behaviors';
 	import type { AgentConversation, AgentRow } from '../../protocol/wire.ts';
+	import type { OutboxRow } from './outbox.svelte.ts';
 	import type { LogRow, StudioView } from '@norbital-ai/host-api';
 	import type { ShellApi } from '../api-types.ts';
 	import { everySecond } from '../seconds.ts';
@@ -23,10 +25,11 @@
 	import { decision_of, type Decided } from './decisions.ts';
 	import { AgentPanelFailed, refused } from './actions.ts';
 	import { checkpointSections, contextView, doingOf, failedVerbs, modelDividers, revisable, waiting_question } from './view.ts';
-	let { ctx, api, studio, t, zone, admin, conversation, rows, direct, status, sent, thread, automation, read_only = false, plan, before,
+	let { ctx, api, studio, t, zone, admin, conversation, rows, queued = [], direct, status, sent, thread, automation, read_only = false, plan, before,
 		loading_older, load_older, port = $bindable(null), pinned = $bindable(true), latest,
+		dock_height = 0, has_top_plan = false,
 		load_failed, on_retry, decision_frame, dispatch, on_error, file_href, model_label,
-		on_revise, revision_pending, on_restart, restart }: {
+		on_revise_inline, on_dequeue, on_cancel_local, on_move, on_open_subagent, revision_pending, on_restart, restart }: {
 		ctx: UiContext;
 		api: ShellApi;
 		studio: StudioView | undefined;
@@ -35,6 +38,8 @@
 		admin: boolean;
 		conversation: string | null;
 		rows: AgentRow[];
+		/** Ordered steering messages waiting for the next step (for move up/down controls). */
+		queued?: readonly AgentRow[];
 		/** Queued messages sent while no turn ran: they start the next one, so they read here, never in the steering queue. */
 		direct: ReadonlySet<string>;
 		status: AgentConversation['status'];
@@ -49,6 +54,10 @@
 		port?: HTMLElement | null;
 		pinned?: boolean;
 		latest: () => void;
+		/** Height in px of the floating composer dock above the composer, used for bottom clearance & Latest pill offset. */
+		dock_height?: number;
+		/** Whether a floating current-plan strip is rendered over the top of the transcript. */
+		has_top_plan?: boolean;
 		load_failed: boolean;
 		on_retry: () => void;
 		decision_frame: string | undefined;
@@ -56,12 +65,34 @@
 		on_error: (problem: string | null) => void;
 		file_href: (id: string) => string;
 		model_label: (id: string) => string;
-		on_revise: (row: AgentRow) => void;
+		on_revise_inline: (row: AgentRow, text: string) => void;
+		on_dequeue?: (row: AgentRow) => void;
+		on_cancel_local?: (row: OutboxRow) => void;
+		on_move?: (from: number, to: number) => void;
+		on_open_subagent?: (id: string) => void;
 		revision_pending: boolean;
 		on_restart: (row: AgentRow) => void;
 		restart: { from: string | null; pending: boolean; error: string | null };
 	} = $props();
+	const touch = new MediaQuery('pointer: coarse');
 	const writable = $derived(!thread && !automation && !read_only);
+	const inlineEdit = create_inline_edit({
+		value: (id) => rows.find((r) => r.id === id)?.text ?? '',
+		disabled: () => revision_pending || !writable,
+		commit: (id, next) => {
+			const trimmed = next.trim();
+			const row = rows.find((r) => r.id === id);
+			if (row === undefined || trimmed === '') return false;
+			if (trimmed !== (row.text ?? '').trim()) on_revise_inline(row, trimmed);
+			return true;
+		}
+	});
+	const inlineEditInputAttrs = () => {
+		const { onblur: _onblur, ...attrs } = inlineEdit.input_attrs();
+		return attrs;
+	};
+	const isSteering = (r: AgentRow) =>
+		r.role === 'user' && r.state === 'queued' && !thread && !direct.has(r.id);
 	const atTail = (el: HTMLElement) => el.scrollTop >= -1;
 	const clientNavigation = getContext<ClientNavigation | undefined>(CLIENT_NAVIGATION);
 	const pending_question = $derived(waiting_question(rows));
@@ -123,7 +154,7 @@
 		}
 	);
 
-	watch(() => conversation, () => { log = []; expanded.clear(); });
+	watch(() => conversation, () => { log = []; expanded.clear(); inlineEdit.cancel('imperative'); });
 	// the context view: what the model no longer reads stays in the transcript, folded and dimmed
 	const view = $derived(contextView(rows, plan));
 	const outside = (r: AgentRow) => view.outside.has(r.id);
@@ -181,13 +212,12 @@
 		else hold(port);
 		if (!pinned && port.scrollHeight - port.clientHeight + port.scrollTop < 240) load_older();
 	}
-	/** A row shown on its own: a person's message, a confirmation card, a reply's text, a checkpoint or a verdict. */
+	/** A row shown on its own: a person's message (including in-transcript steering messages), a confirmation card, a reply's text, a checkpoint or a verdict. */
 	const shown = (r: AgentRow) =>
-		// a bare `/compact` is the checkpoint's own line, not a message
+		// a bare `/compact` is the checkpoint's own line, not a message; scheduled messages live in the floating dock
 		(r.role === 'user' &&
 			r.report === undefined &&
 			r.text !== '/compact' &&
-			(r.state !== 'queued' || thread || direct.has(r.id)) &&
 			r.state !== 'scheduled' &&
 			(!!r.text || (r.files?.length ?? 0) > 0)) ||
 		((r.state === 'confirm' || r.state === 'approved') && r.call !== undefined) ||
@@ -297,10 +327,16 @@
 		return new Intl.DurationFormat(undefined, { style: 'narrow' }).format({ days, hours, minutes, seconds });
 	}
 	// A sent message with nothing after it yet: one working line, the height of the step group that takes its place, so
-	// the transcript only grows while a turn runs. A message the throttle is still reading says so itself.
+	// the transcript only grows while a turn runs. A steering message waiting for the next step does not spawn a second working line.
 	const quiet = $derived.by(() => {
 		const last = items.at(-1);
-		if (last === undefined || !('row' in last) || last.row.role !== 'user' || last.row.state === 'pending')
+		if (
+			last === undefined ||
+			!('row' in last) ||
+			last.row.role !== 'user' ||
+			last.row.state === 'pending' ||
+			isSteering(last.row)
+		)
 			return false;
 		return status === 'running' || last.row.state === 'queued' || last.row.id.startsWith('local:');
 	});
@@ -419,7 +455,7 @@
 {#snippet attachments(row: AgentRow)}
 	{#if (row.files?.length ?? 0) > 0}<Attachments files={row.files ?? []} file_href={file_href} {t} />{/if}
 {/snippet}
-					<!-- the scroll port spans the panel; its padding centres a readable column (Codex's) -->
+					<!-- the scroll port spans the panel; overflow-anchor stays none so expanding disclosures never jump under the cursor -->
 					<Scroll
 						name={t('Conversation transcript')}
 						axis="both"
@@ -428,10 +464,17 @@
 						bind:ref={port}
 						onscroll={scrolled}
 						class="flex h-auto min-h-0 w-full flex-1 flex-col-reverse overflow-auto overscroll-contain"
-						style={`overflow-anchor: ${pinned ? 'none' : 'auto'}`}
+						style="overflow-anchor: none"
 						data-agent-transcript
 					>
-					<ol class="min-h-full w-full shrink-0 space-y-5 agent-transcript py-4 text-sm leading-6" aria-live="polite" {@attach keep_place}>
+					<ol
+						class="min-h-full w-full shrink-0 space-y-5 agent-transcript text-sm leading-6 {has_top_plan
+							? 'pt-14'
+							: 'pt-4'}"
+						style:padding-bottom={dock_height > 0 ? `${dock_height + 24}px` : '1.5rem'}
+						aria-live="polite"
+						{@attach keep_place}
+					>
 						{#if conversation === null && rows.length === 0 && status !== 'running' && sent === null}
 							<li
 								class="flex min-h-56 items-center justify-center text-center text-muted-foreground"
@@ -530,7 +573,7 @@
 												class="ml-auto size-3.5 shrink-0 transition-transform group-open/work:rotate-90 motion-reduce:transition-none"
 											/>
 										</summary>
-										<Steps {ctx} steps={item.steps} {t} {file_href} opened={expanded} {open_page} />
+										<Steps {ctx} steps={item.steps} {t} {file_href} opened={expanded} {open_page} {on_open_subagent} />
 									</details>
 									{#each item.steps.filter((step) => !read_only && approval_cards.has(step.id)) as st (st.id)}
 										<!-- a live change the host holds for the person: at the call that asked for it -->
@@ -606,42 +649,146 @@
 							{:else}
 								{@const { row } = item}
 								{#if row.role === 'user'}
-									<!-- the bubble holds the message alone; its time and actions sit under it, as a chat reads -->
+									{@const steering = isSteering(row)}
+									{@const local = row.id.startsWith('local:')}
+									{@const editing = inlineEdit.is_editing(row.id)}
+									{@const queueIdx = steering ? queued.findIndex((q) => q.id === row.id) : -1}
+									<!-- OpenCode-style in-transcript steering & hover-only message chrome with identical height (0px shift on consume) -->
 									<li
 										{@attach turns.measure(itemKey(at))}
-										class="ml-auto flex w-fit max-w-[85%] flex-col items-end gap-1"
+										class="group/msg ml-auto flex w-fit max-w-[85%] flex-col items-end gap-1"
+										class:w-full={editing}
 										class:opacity-50={superseded(row)}
 										class:opacity-60={!superseded(row) && (row.state === 'pending' || row.tag === 'ambient')}
+										class:opacity-75={steering && local}
 										data-role="user"
+										data-agent-queue={steering ? '' : undefined}
+										data-queued={steering ? row.id : undefined}
+										data-steering={steering ? '' : undefined}
 										data-outside-context={outside(row) || undefined}
 										data-superseded={superseded(row) || undefined}
 										data-pending={row.state === 'pending' || undefined}
+										aria-busy={steering && local ? true : undefined}
 									>
+										{#if editing}
+											<div
+												class="w-full max-w-xl rounded-xl border border-brand/50 bg-popover p-2.5 shadow-xs"
+												data-inline-editor={row.id}
+											>
+												<textarea
+													{@attach inlineEdit.input}
+													{...inlineEditInputAttrs()}
+													rows={2}
+													aria-label={t('Edit message')}
+													class="w-full resize-none bg-transparent text-sm leading-relaxed text-foreground outline-none"
+												></textarea>
+												<div class="mt-2 flex items-center justify-end gap-1.5 border-t border-border/60 pt-2">
+													<Button
+														type="button"
+														variant="ghost"
+														class="h-7 px-2 text-xs"
+														onclick={() => inlineEdit.cancel('imperative')}
+													>
+														{t('Cancel')}
+													</Button>
+													<Button
+														type="button"
+														class="h-7 px-2.5 text-xs"
+														disabled={revision_pending || inlineEdit.draft.trim() === ''}
+														onclick={() => inlineEdit.commit('imperative')}
+													>
+														{t('Save')}
+													</Button>
+												</div>
+											</div>
+										{:else}
+											<div
+												class="min-w-0 max-w-full rounded-xl border px-4 py-2.5 break-words transition-colors {steering
+													? 'border-dashed border-brand/55 bg-brand-muted/35'
+													: 'border-transparent bg-muted'}"
+												class:line-through={superseded(row)}
+											>
+												<!-- a person's message and an automation's prompt are Markdown: fences render as code blocks; a person's newlines stay line breaks -->
+												{#if row.text}<div
+														{@attach copyable}
+														class="agent-reply whitespace-normal"
+														data-text
+													>
+														<ReadonlyMarkdown
+															value={row.text}
+															breaks={!automation}
+															class="prose-pre:bg-background prose-pre:text-foreground"
+														/>
+													</div>{/if}{@render attachments(
+													row
+												)}
+											</div>
+										{/if}
+										<!-- one fixed-height line whatever the message's state: steering, reading, or consumed (hover/focus reveal) -->
 										<div
-											class="min-w-0 max-w-full rounded-md bg-muted px-4 py-2.5 break-words"
-											class:line-through={superseded(row)}
-										>
-											<!-- a person's message and an automation's prompt are Markdown: fences render as code blocks; a person's newlines stay line breaks -->
-											{#if row.text}<div
-													{@attach copyable}
-													class="agent-reply whitespace-normal"
-													data-text
-												>
-													<ReadonlyMarkdown
-														value={row.text}
-														breaks={!automation}
-														class="prose-pre:bg-background prose-pre:text-foreground"
-													/>
-												</div>{/if}{@render attachments(
-												row
-											)}
-										</div>
-										<!-- one line of one height whatever the message's state: sending, read by the throttle, or sent -->
-										<div
-											class="flex h-7 items-center gap-0.5 text-xs text-muted-foreground pointer-coarse:h-11"
+											class="flex h-7 items-center gap-0.5 text-xs text-muted-foreground pointer-coarse:h-11 {row.state === 'consumed' && !editing
+												? 'opacity-0 transition-opacity duration-100 group-hover/msg:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100'
+												: ''}"
 											data-message-actions
 										>
-											{#if row.state === 'pending'}
+											{#if steering && !editing}
+												<span class="mr-1 inline-flex items-center gap-1 font-medium text-brand-text" role="status">
+													<Icon name="lucide:corner-down-right" class="size-3 shrink-0" />
+													{local ? t('Sending…') : t('Steering · next step')}
+												</span>
+												{#if !local && queued.length > 1 && on_move !== undefined && queueIdx >= 0}
+													<Button
+														type="button"
+														variant="ghost"
+														size="icon"
+														class="size-6 pointer-coarse:size-9"
+														aria-label={t('Move up')}
+														title={t('Move up')}
+														disabled={queueIdx === 0}
+														onclick={() => on_move(queueIdx, queueIdx - 1)}
+													>
+														<Icon name="lucide:arrow-up" class="size-3.5" />
+													</Button>
+													{#if !touch.current}
+														<Button
+															type="button"
+															variant="ghost"
+															size="icon"
+															class="size-6"
+															aria-label={t('Move down')}
+															title={t('Move down')}
+															disabled={queueIdx === queued.length - 1}
+															onclick={() => on_move(queueIdx, queueIdx + 1)}
+														>
+															<Icon name="lucide:arrow-down" class="size-3.5" />
+														</Button>
+													{/if}
+												{/if}
+												{#if !local && writable}
+													<Button
+														type="button"
+														variant="ghost"
+														size="icon"
+														class="size-6 pointer-coarse:size-9"
+														aria-label={t('Edit')}
+														title={t('Edit')}
+														onclick={() => inlineEdit.begin(row.id, 'imperative', row.text ?? '')}
+													>
+														<Icon name="lucide:pencil" class="size-3.5" />
+													</Button>
+												{/if}
+												<Button
+													type="button"
+													variant="ghost"
+													size="icon"
+													class="size-6 pointer-coarse:size-9"
+													aria-label={t('Remove')}
+													title={t('Remove')}
+													onclick={() => (local ? on_cancel_local?.(row) : on_dequeue?.(row))}
+												>
+													<Icon name="lucide:x" class="size-3.5" />
+												</Button>
+											{:else if row.state === 'pending'}
 												<span data-triage="waiting" data-role={row.id === lastPending ? 'waiting' : undefined}
 													>{t('reading…')}</span
 												>
@@ -650,7 +797,7 @@
 														class="h-6 px-1.5 text-xs"
 														onclick={respond_now}>{t('Respond now')}</Button
 													>{/if}
-											{:else if row.state === 'consumed'}
+											{:else if row.state === 'consumed' && !editing}
 												{#if row.at !== undefined}<time
 														class="mr-1"
 														datetime={row.at}
@@ -676,7 +823,7 @@
 														class="size-6"
 														aria-label={t('Edit message')}
 														title={t('Edit message')}
-														onclick={() => on_revise(row)}
+														onclick={() => inlineEdit.begin(row.id, 'imperative', row.text ?? '')}
 														><Icon name="lucide:pencil" class="size-3.5" /></Button
 													>{/if}
 												{#if writable && revisable(row)}<Button
@@ -712,38 +859,52 @@
 								{:else if writable && (row.state === 'confirm' || row.state === 'approved') && row.call}
 									{@const call = row.call}
 									{@const busy = answering.has(row.id) || row.state === 'approved'}
+									<!-- Flat single-surface approval card: header actions + hairline-divided details (zero card-in-card). -->
 									<li
 										{@attach turns.measure(itemKey(at))}
-										class="rounded-md border border-border/70 bg-background p-3"
+										class="overflow-hidden rounded-xl border border-border bg-popover"
 										data-role="confirm"
 									>
-										<p class="text-sm font-medium text-foreground">
-											{t('Allow Norbius to do this?')}
-										</p>
-										{#if call.name === 'act'}
-											<div class="mt-2"><ActInput {ctx} input={call.input} {t} /></div>
-										{:else}<details class="mt-1 text-xs text-muted-foreground">
-											<summary class="cursor-pointer">{t('Details')}</summary>
-											<div class="mt-1 max-h-48 min-w-0 overflow-auto">
-												<StructuredData {ctx} value={call.input} name={t('Input')} />
-											</div>
-										</details>{/if}
-										<Inline gap="xs" class="mt-2" align="center">
-											{#if row.state === 'confirm'}<Button
-													disabled={busy}
-													onclick={() => confirm(row, true)}>{t('Approve')}</Button
-												>
-												<Button
-													variant="outline"
-													disabled={busy}
-													onclick={() => confirm(row, false)}>{t('Decline')}</Button
-												>{/if}
-											{#if busy}<span class="text-xs text-muted-foreground" role="status"
-													>{t('Working on it… you can keep using the app.')}</span
-												>{/if}
-										</Inline>
+										<div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+											<p class="text-xs font-medium text-foreground">
+												{t('Allow Norbius to do this?')}
+											</p>
+											<Inline gap="xs" align="center">
+												{#if row.state === 'confirm'}
+													<Button
+														variant="ghost"
+														class="h-7 px-2 text-xs"
+														disabled={busy}
+														onclick={() => confirm(row, false)}>{t('Decline')}</Button
+													>
+													<Button
+														class="h-7 px-2.5 text-xs"
+														disabled={busy}
+														onclick={() => confirm(row, true)}>{t('Approve')}</Button
+													>
+												{/if}
+												{#if busy}<span class="text-xs text-muted-foreground" role="status"
+														>{t('Working on it… you can keep using the app.')}</span
+													>{/if}
+											</Inline>
+										</div>
+										<div class="border-t border-border/70">
+											{#if call.name === 'act'}
+												<ActInput {ctx} input={call.input} {t} flat />
+											{:else}
+												<details class="group/details text-xs text-muted-foreground">
+													<summary class="flex cursor-pointer list-none items-center gap-1.5 px-3 py-1.5 hover:bg-muted/40 [&::-webkit-details-marker]:hidden">
+														<Icon name="lucide:chevron-right" class="size-3 shrink-0 transition-transform group-open/details:rotate-90" />
+														<span>{t('Details')}</span>
+													</summary>
+													<div class="max-h-48 min-w-0 overflow-auto border-t border-border/60 p-2">
+														<StructuredData {ctx} value={call.input} name={t('Input')} frame={false} />
+													</div>
+												</details>
+											{/if}
+										</div>
 										{#if confirmFailed.has(row.id)}<p
-												class="mt-2 text-sm text-destructive"
+												class="border-t border-border/70 px-3 py-2 text-xs text-destructive"
 												role="alert"
 											>
 												{confirmFailed.get(row.id)}
@@ -842,7 +1003,8 @@
 					{#if !pinned}
 						<Button
 							variant="secondary"
-							class="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border shadow-md"
+							class="absolute bottom-3 left-1/2 z-20 rounded-full border shadow-deep"
+							style="transform: translate3d(-50%, -{dock_height}px, 0);"
 							aria-label={t('Jump to latest')}
 							onclick={() => latest()}
 							data-latest

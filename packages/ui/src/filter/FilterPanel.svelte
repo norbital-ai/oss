@@ -7,7 +7,6 @@
 	// label; explicit conditions and sort (≤ 4 keys) stay in a collapsed accordion when a describer is available.
 	import type { ModelExposure } from '../kinds/context.js';
 	import Icon from '@iconify/svelte';
-	import { CONTROL } from '../kinds/classes.js';
 	import Combobox from '../primitives/combobox/combobox.svelte';
 	import { cn } from '../primitives/utils.js';
 	import type { DescribeStep, Json } from '../client/contract.js';
@@ -25,7 +24,7 @@
 	import { humanize, msg } from '../text/messages.js';
 	import type { ViewState } from './view-state.svelte.js';
 	import type { FilterVariables } from './operators.js';
-	import { watch } from '../behaviors/index.js';
+	import { create_disclosure, watch } from '../behaviors/index.js';
 
 	let {
 		ctx,
@@ -72,8 +71,8 @@
 	let text = $state(''),
 		busy = $state(false),
 		applied = $state(false),
-		failed = $state(false),
-		showTimeline = $state(false);
+		failed = $state(false);
+	const timeline = create_disclosure();
 	const steps = $derived(view.describeSteps ?? []);
 	const currentStep = $derived(
 		[...steps].reverse().find((step) => step.status === 'running') ?? steps.at(-1)
@@ -119,7 +118,8 @@
 		e?.preventDefault();
 		if (busy || text.trim() === '') return;
 		busy = true;
-		applied = failed = showTimeline = false;
+		applied = failed = false;
+		timeline.hide();
 		fork(
 			view.describe(text).pipe(
 				Effect.tap((value) =>
@@ -138,12 +138,15 @@
 	}
 </script>
 
-<div class="flex min-w-0 flex-col gap-2" data-filter-panel>
+<div class="flex min-w-0 flex-col gap-2.5" data-filter-panel>
 	<header class="flex items-center gap-2" data-view-header>
 		{#if describes && !readonly}
-			<div class="flex min-w-0 flex-1 gap-2" data-describe>
+			<div
+				class="flex min-w-0 flex-1 items-center gap-1 rounded-lg border border-input bg-surface-card p-1 transition-colors focus-within:border-ring/60"
+				data-describe
+			>
 				<input
-					class={cn(CONTROL, 'flex-1')}
+					class="min-w-0 flex-1 bg-transparent px-2 py-1 text-xs text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-50"
 					type="text"
 					maxlength={500}
 					bind:value={text}
@@ -159,12 +162,12 @@
 					type="button"
 					onclick={() => describe()}
 					disabled={busy || text.trim() === ''}
-					class="bg-primary text-primary-foreground grid size-8 shrink-0 place-items-center rounded-md disabled:opacity-50"
+					class="bg-primary text-primary-foreground grid size-6 shrink-0 place-items-center rounded-md transition-opacity disabled:opacity-35"
 					aria-label={msg(fuselage, 'view.apply')}
 				>
 					<Icon
 						icon={busy ? 'lucide:loader-circle' : 'lucide:arrow-right'}
-						class={cn('size-4', busy && 'animate-spin')}
+						class={cn('size-3.5', busy && 'animate-spin')}
 					/>
 				</button>
 			</div>
@@ -174,10 +177,11 @@
 		{#if !readonly && view.rows.length + view.order.length > 0}
 			<button
 				type="button"
-				class="text-muted-foreground hover:text-foreground shrink-0 text-xs"
+				class="text-muted-foreground hover:text-foreground shrink-0 rounded-md px-1.5 py-1 text-xs transition-colors hover:bg-muted/60"
 				data-clear
 				onclick={() => {
-					applied = failed = showTimeline = false;
+					applied = failed = false;
+					timeline.hide();
 					view.clear();
 				}}>{msg(fuselage, 'view.clearAll')}</button
 			>
@@ -187,17 +191,15 @@
 		<div role="status" class="flex flex-col gap-1.5" data-view-loading>
 			{#if steps.length > 0}
 				<button
-					type="button"
-					class="text-muted-foreground hover:text-foreground inline-flex w-fit cursor-pointer items-center gap-1.5 text-left text-xs transition-colors"
-					aria-expanded={showTimeline}
+					{...timeline.trigger_attrs()}
+					class="text-muted-foreground hover:text-foreground inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-md px-1 -ml-1 py-0.5 text-left text-xs transition-colors"
 					data-view-progress
-					onclick={() => (showTimeline = !showTimeline)}
 				>
 					<Icon icon="lucide:loader-circle" class="size-3 shrink-0 animate-spin" />
 					<span>{currentStep?.label ?? msg(fuselage, 'view.applying')}</span>
 					<Icon
 						icon="lucide:chevron-right"
-						class={cn('size-3 shrink-0 transition-transform', showTimeline && 'rotate-90')}
+						class={cn('size-3 shrink-0 transition-transform', timeline.open && 'rotate-90')}
 					/>
 				</button>
 			{:else}
@@ -211,22 +213,20 @@
 		{#if steps.length > 0}
 			<div role="status" class="flex flex-col gap-1">
 				<button
-					type="button"
-					class="text-primary hover:text-primary/80 inline-flex w-fit cursor-pointer items-center gap-1 text-left text-xs transition-colors"
-					aria-expanded={showTimeline}
+					{...timeline.trigger_attrs()}
+					class="text-brand-text hover:text-foreground inline-flex w-fit cursor-pointer items-center gap-1 rounded-md px-1 -ml-1 py-0.5 text-left text-xs font-medium transition-colors"
 					data-view-applied
 					data-view-progress
-					onclick={() => (showTimeline = !showTimeline)}
 				>
 					<span>{msg(fuselage, 'view.applied')}</span>
 					<Icon
 						icon="lucide:chevron-right"
-						class={cn('size-3 shrink-0 transition-transform', showTimeline && 'rotate-90')}
+						class={cn('size-3 shrink-0 transition-transform', timeline.open && 'rotate-90')}
 					/>
 				</button>
 			</div>
 		{:else}
-			<p role="status" class="text-xs text-primary" data-view-applied>
+			<p role="status" class="text-xs font-medium text-brand-text" data-view-applied>
 				{msg(fuselage, 'view.applied')}
 			</p>
 		{/if}
@@ -241,16 +241,14 @@
 			</p>
 			{#if steps.length > 0}
 				<button
-					type="button"
-					class="text-muted-foreground hover:text-foreground inline-flex w-fit cursor-pointer items-center gap-1 text-left text-xs transition-colors"
-					aria-expanded={showTimeline}
+					{...timeline.trigger_attrs()}
+					class="text-muted-foreground hover:text-foreground inline-flex w-fit cursor-pointer items-center gap-1 rounded-md px-1 -ml-1 py-0.5 text-left text-xs transition-colors"
 					data-view-progress
-					onclick={() => (showTimeline = !showTimeline)}
 				>
 					<span>{msg(fuselage, 'view.steps')} ({steps.length})</span>
 					<Icon
 						icon="lucide:chevron-right"
-						class={cn('size-3 shrink-0 transition-transform', showTimeline && 'rotate-90')}
+						class={cn('size-3 shrink-0 transition-transform', timeline.open && 'rotate-90')}
 					/>
 				</button>
 			{/if}
@@ -258,8 +256,9 @@
 	{:else if view.notice}<p role="status" class="text-muted-foreground text-xs" data-view-notice>
 			{view.notice}
 		</p>{/if}
-	{#if showTimeline && steps.length > 0}
+	{#if timeline.open && steps.length > 0}
 		<ol
+			id={timeline.content_attrs().id}
 			class="border-border/70 ml-1 flex flex-col gap-1 border-l pl-2.5 text-xs"
 			data-view-timeline
 		>

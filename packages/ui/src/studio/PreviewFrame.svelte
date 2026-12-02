@@ -314,7 +314,7 @@
 				onclick={on_close}
 				data-preview-close
 			>
-				<Icon name="lucide:x" class="size-3.5" />
+				<Icon name={expanded ? 'lucide:x' : 'lucide:panel-right-close'} class="size-3.5" />
 			</Button>
 		{/if}
 	</Row>

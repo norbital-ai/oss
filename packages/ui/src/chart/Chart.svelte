@@ -69,12 +69,15 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 	}: ChartProps = $props();
 	const fuselage = $derived(fuselage_of(ctx));
 	// Bottom holds the x tick labels (32) and the legend beneath them (32).
-	const numericPadding = { top: 12, right: 16, bottom: 64, left: 64 };
+	const numericPadding = { top: 12, right: 20, bottom: 64, left: 64 };
+	// Explicit SVG font-family keeps axis labels in Geist on engines (e.g. Moli's usvg) that do not inherit body CSS fonts into SVG.
+	const chartFont = "'Geist Variable', 'Geist', 'Noto Sans', ui-sans-serif, system-ui, sans-serif";
+	const svgProps = { 'font-family': chartFont };
 	// Band/point x scales show every category by default; thin them to one label per 80px like layerchart's continuous axes.
 	const axis = {
 		stroke: 'var(--border)',
 		fill: 'var(--muted-foreground)',
-		tickLabelProps: { stroke: 'none', strokeWidth: 0 }
+		tickLabelProps: { stroke: 'none', strokeWidth: 0, 'font-family': chartFont }
 	};
 	const xAxis = { ...axis, tickSpacing: 80 };
 	let plotEl = $state<HTMLDivElement | null>(null);
@@ -205,6 +208,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 								value="value"
 								label="key"
 								innerRadius={0.68}
+								props={{ svg: svgProps }}
 							/>
 						</div>
 					{:else}
@@ -220,7 +224,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 									{x}
 									padding={numericPadding}
 									series={lines}
-									props={{ xAxis, yAxis: axis }}
+									props={{ svg: svgProps, xAxis, yAxis: axis }}
 									legend
 								/>
 							{:else if kind === 'bar'}<BarChart
@@ -233,7 +237,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 										? {
 												bottom: 64,
 												top: 12,
-												right: 12,
+												right: 28,
 												left: Math.min(
 													320,
 													(plotWidth > 0 ? plotWidth : Infinity) * 0.4,
@@ -243,7 +247,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 										: numericPadding}
 									series={lines}
 									seriesLayout={stack ? 'stack' : 'group'}
-									props={{ xAxis, yAxis: axis, bars: { strokeWidth: 0 } }}
+									props={{ svg: svgProps, xAxis, yAxis: axis, bars: { strokeWidth: 0 } }}
 									legend
 								/>
 							{:else if kind === 'line'}<LineChart
@@ -253,6 +257,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 									padding={numericPadding}
 									series={lines}
 									props={{
+										svg: svgProps,
 										xAxis,
 										yAxis: axis,
 										spline: { curve: interpolation === 'step' ? curveStepAfter : undefined }
@@ -266,7 +271,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 									padding={numericPadding}
 									series={lines}
 									seriesLayout={stack ? 'stack' : 'overlap'}
-									props={{ xAxis, yAxis: axis }}
+									props={{ svg: svgProps, xAxis, yAxis: axis }}
 									legend
 								/>{/if}
 						</div>

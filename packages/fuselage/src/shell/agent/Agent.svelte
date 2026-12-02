@@ -81,7 +81,7 @@
 	import { based, SHELL, type NavNode } from '../nav.ts';
 	import type { ManifestItem } from '../finder/manifest.ts';
 	import type { FinderRead } from '../finder/model.ts';
-	import { captionOf, ORB, orbState, previewsOf, currentPreview } from './view.ts';
+	import { background, captionOf, ORB, orbState, previewsOf, currentPreview } from './view.ts';
 
 	let {
 		ctx,
@@ -301,6 +301,8 @@
 		observer.observe(node);
 		return () => observer.disconnect();
 	}
+	let dockHeight = $state(0);
+	const backgroundCount = $derived(background(rows).length);
 	async function openRail(): Promise<void> {
 		navigating = false;
 		focus = null;
@@ -308,6 +310,14 @@
 		rail = true;
 		await tick();
 		railEl?.querySelector<HTMLButtonElement>('[data-rail-close]')?.focus({ preventScroll: true });
+	}
+	async function openRailChild(id: string): Promise<void> {
+		navigating = false;
+		previewing = false;
+		focus = id;
+		rail = true;
+		await tick();
+		railEl?.querySelector<HTMLButtonElement>('[data-rail-back]')?.focus({ preventScroll: true });
 	}
 	function closeRail(): void {
 		rail = false;
@@ -875,13 +885,29 @@
 		}).pipe(Effect.ensuring(Effect.sync(() => { restart_pending = false; }))));
 	}
 
-	function revise(row: AgentRow): void {
-		if (revision_pending) return;
-		stored_files = [...(row.files ?? [])];
-		attached = [];
-		revising = row;
-		draft = row.text ?? '';
-		mode = null;
+	function reviseInline(row: AgentRow, text: string): void {
+		const trimmed = text.trim();
+		if (revision_pending || trimmed === '') return;
+		revision_pending = true;
+		error = null;
+		const files = (row.files ?? []).flatMap((file) =>
+			file.id === undefined ? [] : [{ id: file.id, name: file.name, mime: file.mime }]
+		);
+		dispatch(
+			Effect.result(api.agent.revise(row.id, trimmed, files)).pipe(
+				Effect.tap((answer) =>
+					Effect.sync(() => {
+						error = refused(answer);
+					})
+				),
+				Effect.ensuring(
+					Effect.sync(() => {
+						revision_pending = false;
+					})
+				),
+				Effect.asVoid
+			)
+		);
 	}
 	function dequeue(row: AgentRow): void {
 		dispatch(
@@ -1251,13 +1277,21 @@
 			bind:ref={railToggle}
 			size="icon"
 			variant="ghost"
-			class="shrink-0"
+			class="relative shrink-0"
 			aria-label={t('Session')}
 			title={t('Session')}
 			aria-pressed={rail}
 			onclick={() => (rail ? closeRail() : openRail())}
-			data-rail-toggle><Icon name="lucide:sliders-horizontal" class="size-4" /></Button
+			data-rail-toggle
 		>
+			<Icon name="lucide:sliders-horizontal" class="size-4" />
+			{#if backgroundCount > 0}
+				<span
+					class="pointer-events-none absolute -top-0.5 -right-0.5 grid min-w-4 place-items-center rounded-full bg-brand-muted px-1 font-mono text-[10px] leading-4 font-medium text-brand-text tabular-nums"
+					data-rail-count>{backgroundCount}</span
+				>
+			{/if}
+		</Button>
 		<Button
 			size="icon"
 			variant="ghost"
@@ -1273,7 +1307,7 @@
 	<aside
 		bind:this={previewEl}
 		transition:sessionMotion={{ x: 6, duration: 160 }}
-		class="absolute inset-y-0 right-0 z-30 flex w-full min-w-0 flex-col overflow-hidden border-l border-border bg-background @min-[88rem]:relative @min-[88rem]:w-[56rem] @min-[88rem]:shrink-0"
+		class="absolute inset-2.5 z-30 flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-popover shadow-deep @min-[88rem]:relative @min-[88rem]:inset-auto @min-[88rem]:my-2.5 @min-[88rem]:mr-2.5 @min-[88rem]:w-[56rem] @min-[88rem]:shrink-0"
 		aria-label={t('Preview')}
 		data-agent-preview={shownPreview?.url ?? 'tests'}
 	>
@@ -1335,6 +1369,7 @@
 						{admin}
 						{conversation}
 						{rows}
+						{queued}
 						direct={outbox.direct}
 						{status}
 						{sent}
@@ -1348,6 +1383,8 @@
 						bind:port
 						bind:pinned
 						{latest}
+						dock_height={dockHeight}
+						has_top_plan={!read_only && current?.plan != null && current.plan.status !== 'draft'}
 						load_failed={transcript.error !== undefined}
 						on_retry={() => fork(transcript.refetch())}
 						decision_frame={$transcript === undefined ? undefined : messageFrame($transcript.rows)}
@@ -1355,7 +1392,11 @@
 						on_error={(problem) => (error = problem)}
 						file_href={fileHref}
 						model_label={modelLabel}
-						on_revise={revise}
+						on_revise_inline={reviseInline}
+						on_dequeue={dequeue}
+						on_cancel_local={cancelLocal}
+						on_move={moveTo}
+						on_open_subagent={openRailChild}
 						{revision_pending}
 						on_restart={restart_chat}
 						restart={{
@@ -1381,11 +1422,13 @@
 								)}
 				</p>
 			{:else}
-				{#if drafting && current?.plan}<PlanCards plan={current.plan} place="draft" {starting} {empty} running={status === 'running'} on_revise={() => (mode = 'plan')} on_execute={() => plan(true)} on_discard={() => plan(false)} {t} />{/if}
-				<Composer {t} {unconfigured} {status} {rows} {queued} bind:draft bind:mode bind:attached bind:stored_files bind:revising bind:picker
+				<Composer {t} {unconfigured} {status} {rows} bind:draft bind:mode bind:attached bind:stored_files bind:revising bind:picker
+					bind:dock_height={dockHeight}
+					plan={drafting ? current?.plan ?? null : null} plan_starting={starting}
+					on_plan_revise={() => (mode = 'plan')} on_plan_execute={() => plan(true)} on_plan_discard={() => plan(false)}
 					{revision_pending} {drafting} {empty} {error} {models} chosen_model={chosenModel} on_pick_model={pickModel}
 					{meter} {catalog} {read} {nav} {entries} file_href={fileHref}
-					on_attach={attach} on_send={send} on_revise={revise} on_dequeue={dequeue} on_cancel_local={cancelLocal} on_move={moveTo}
+					on_attach={attach} on_send={send} on_revise_inline={reviseInline} on_dequeue={dequeue} on_cancel_local={cancelLocal}
 					on_open_rail={openRail} on_stop={() => (confirming = 'stop')} on_resume={() => control(false)} on_export={exportConversation} />
 			{/if}
 		</div>

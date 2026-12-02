@@ -59,13 +59,13 @@
 
 	/* Layer 1 ▸ Raw Primitives */
 	--p-sand-0: #ffffff;
-	--p-sand-50: #f7f7f4;
-	--p-sand-100: #f2f1ed;
-	--p-sand-150: #ebeae5;
-	--p-sand-200: #e6e5e0;
-	--p-sand-250: #e1e0db;
-	--p-sand-600: #6f6a63;
-	--p-sand-900: #26251e;
+	--p-sand-50: #fafaf8;
+	--p-sand-100: #efeee9;
+	--p-sand-150: #eae8e2;
+	--p-sand-200: #e3e1da;
+	--p-sand-250: #dad8d0;
+	--p-sand-600: #63615b;
+	--p-sand-900: #181816;
 
 	--p-ink-0: #ffffff;
 	--p-ink-50: #f7f8f8;
@@ -119,8 +119,8 @@
 	--info-foreground: oklch(0.99 0 0);
 	--warning: oklch(0.75 0.12 80);
 	--warning-foreground: oklch(0.3 0.05 80);
-	--border: oklab(0.263084 -0.00230259 0.0124794 / 0.08);
-	--input: oklab(0.263084 -0.00230259 0.0124794 / 0.12);
+	--border: oklab(0.205 0.001 0.005 / 0.085);
+	--input: oklab(0.205 0.001 0.005 / 0.14);
 	--ring: var(--brand-500);
 	--chart-1: oklch(0.646 0.222 41.116);
 	--chart-2: oklch(0.6 0.118 184.704);
@@ -133,7 +133,7 @@
 	--sidebar-primary-foreground: var(--p-sand-50);
 	--sidebar-accent: var(--p-sand-150);
 	--sidebar-accent-foreground: var(--p-sand-900);
-	--sidebar-border: oklab(0.263084 -0.00230259 0.0124794 / 0.1);
+	--sidebar-border: oklab(0.205 0.001 0.005 / 0.09);
 	--sidebar-ring: var(--brand-500);
 
 	/* Semantic surfaces, content hierarchy, borders & interactive states */
@@ -224,10 +224,11 @@
 	--brand-950: var(--p-orange-950);
 	--brand: var(--brand-500);
 	--brand-foreground: var(--p-ink-950);
-	--brand-text: var(--brand-700);
-	--brand-muted: var(--brand-100);
+	--brand-text: #b9440a;
+	--brand-muted: #fff4ec;
 	/** Product icon accents (and the Agent thinking orb's sweep) share one canonical brand stroke. */
 	--product-icon-accent: var(--brand);
+	--shadow-deep-value: 0 8px 26px -6px rgb(24 24 22 / 0.1), 0 2px 6px -1px rgb(24 24 22 / 0.05);
 
 	/* Motion: short durations, nothing over 300ms. Floating/centred overlays use `--ease-spring`
 	   (snappy settle); edge-docked sheets and in-flow disclosures use `--ease-spring-snappy`
@@ -237,12 +238,42 @@
 	--motion-slow: 260ms;
 	--ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
 	--ease-spring: linear(
-		0, 0.1142, 0.3423, 0.5743, 0.7615, 0.8915, 0.9702, 1.0107,
-		1.0263, 1.0279, 1.0229, 1.0162, 1.01, 1.0052, 1.0021, 1.0003, 1
+		0,
+		0.1142,
+		0.3423,
+		0.5743,
+		0.7615,
+		0.8915,
+		0.9702,
+		1.0107,
+		1.0263,
+		1.0279,
+		1.0229,
+		1.0162,
+		1.01,
+		1.0052,
+		1.0021,
+		1.0003,
+		1
 	);
 	--ease-spring-snappy: linear(
-		0, 0.0987, 0.2846, 0.4696, 0.6231, 0.7399, 0.8243, 0.8832,
-		0.9234, 0.9502, 0.9679, 0.9795, 0.987, 0.9918, 0.9948, 0.9967, 1
+		0,
+		0.0987,
+		0.2846,
+		0.4696,
+		0.6231,
+		0.7399,
+		0.8243,
+		0.8832,
+		0.9234,
+		0.9502,
+		0.9679,
+		0.9795,
+		0.987,
+		0.9918,
+		0.9948,
+		0.9967,
+		1
 	);
 	/* Touch density: a phone thumb needs 44px; the tokens flip under (pointer: coarse) below. */
 	--hit-target: 0;
@@ -357,17 +388,18 @@
 	--brand-muted: oklch(0.26 0.06 48);
 	/** Product icon accents (and the Agent thinking orb's sweep) share one canonical brand stroke. */
 	--product-icon-accent: var(--brand);
+	--shadow-deep-value: 0 12px 32px rgb(0 0 0 / 0.45);
 
 	color-scheme: dark;
 }
 
 @theme {
 	--font-sans:
-		'Geist Variable', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
-		'Segoe UI Symbol', 'Noto Color Emoji';
+		'Geist Variable', 'Geist', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji',
+		'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
 	--font-mono:
-		'Geist Mono Variable', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono',
-		'Courier New', monospace;
+		'Geist Mono Variable', 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+		'Liberation Mono', 'Courier New', monospace;
 }
 
 @theme inline {
@@ -508,7 +540,7 @@
 	--color-sidebar-ring: var(--sidebar-ring);
 	/* A card is separated by its hairline, not by an ambient shadow. */
 	--shadow-card: none;
-	--shadow-deep: 0 8px 32px rgb(0 0 0 / 0.12);
+	--shadow-deep: var(--shadow-deep-value);
 	--ease-spring: var(--ease-spring);
 	--ease-spring-snappy: var(--ease-spring-snappy);
 

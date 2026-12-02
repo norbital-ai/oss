@@ -491,8 +491,12 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 
 	if (agent && automations.length > 0)
 		add(runAutomationTool, function* (i, id) {
-			if (!automations.includes(i.automation))
+			const normalized = i.automation.startsWith(`${AUTOMATION}.`)
+				? i.automation.slice(AUTOMATION.length + 1)
+				: i.automation;
+			if (!automations.includes(normalized))
 				return err(`You may not run '${i.automation}'. Yours: ${automations.join(', ')}`);
+			i = normalized === i.automation ? i : { ...i, automation: normalized };
 			if (i.input !== undefined && i.input_file !== undefined)
 				return err('Give input or input_file, not both.');
 			if (i.input_file !== undefined) {

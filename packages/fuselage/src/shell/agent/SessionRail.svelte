@@ -5,7 +5,7 @@
 	import { tick, type Snippet } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import type { TransitionConfig } from 'svelte/transition';
-	import { watch } from '@norbital-ai/ui/behaviors';
+	import { create_disclosure, watch } from '@norbital-ai/ui/behaviors';
 	import { humanise, usd } from '../i18n.ts';
 	import type { AgentRow } from '../../protocol/wire.ts';
 	import type { RunView } from '../../engine/runs/rows.ts';
@@ -66,7 +66,7 @@
 	const tasks = $derived(background(rows));
 	const children = $derived(tasks.filter((task) => task.kind === 'agent'));
 	const childStates = new SvelteMap<string, ReturnType<typeof childStatus> | null>();
-	let showCompleted = $state(false);
+	const completedDisclosure = create_disclosure();
 	const childrenLoading = $derived(children.every((child) => childStates.get(child.id) == null));
 	const workingChildren = $derived(
 		children.filter((child) => childStates.get(child.id) === 'running')
@@ -81,7 +81,7 @@
 		const focused = rail_el?.ownerDocument.activeElement;
 		const foldingFocused =
 			state === 'done' &&
-			!showCompleted &&
+			!completedDisclosure.open &&
 			focused?.closest('[data-subagent]')?.getAttribute('data-subagent') === id;
 		childStates.set(id, state);
 		if (foldingFocused)
@@ -92,7 +92,7 @@
 	watch(
 		() => conversation,
 		() => {
-			showCompleted = false;
+			completedDisclosure.hide();
 			childStates.clear();
 		}
 	);
@@ -149,36 +149,36 @@
 {/snippet}
 
 {#if rail}
-	<!-- One session frame: files and helpers stay visible; secondary session metadata opens in place. -->
+	<!-- One floating rounded session surface (no card-in-card, panel-right-close icon to avoid duplicate ×). -->
 	<aside
 		bind:this={rail_el}
 		transition:motion={{ x: 6, duration: 160 }}
 		inert={!rail}
-		class="absolute inset-y-0 right-0 z-30 flex w-full shrink-0 {focus === null
-			? '@5xl:relative @5xl:w-[21rem] @5xl:border-l-0'
-			: '@5xl:relative @5xl:w-[30rem] @5xl:border-l-0'} max-w-full flex-col overflow-hidden border-l border-border bg-card p-3 {!rail
+		class="absolute top-2.5 right-2.5 bottom-2.5 z-30 flex w-[calc(100%-1.25rem)] max-w-[23rem] shrink-0 {focus === null
+			? '@5xl:relative @5xl:inset-auto @5xl:my-2.5 @5xl:mr-2.5 @5xl:w-[21rem] @5xl:max-w-none'
+			: 'max-w-[30rem] @5xl:relative @5xl:inset-auto @5xl:my-2.5 @5xl:mr-2.5 @5xl:w-[30rem] @5xl:max-w-none'} flex-col overflow-hidden rounded-xl border border-border bg-popover shadow-deep {!rail
 			? 'pointer-events-none'
 			: ''}"
 		aria-label={t('Session')}
 		data-agent-rail
 	>
-		<div class="mb-2 flex min-h-8 shrink-0 items-center justify-between gap-1 px-1">
-			<p class="text-sm text-muted-foreground">{t(focus === null ? 'Session' : 'Subagents')}</p>
+		<div class="flex min-h-10 shrink-0 items-center justify-between gap-1 border-b border-border px-3.5 py-2">
+			<p class="text-xs font-medium text-foreground">{t(focus === null ? 'Session' : 'Subagents')}</p>
 			<span class="flex-1"></span>
 			<Button
 				size="icon"
 				variant="ghost"
-				class="shrink-0 text-muted-foreground hover:text-foreground"
+				class="size-7 shrink-0 text-muted-foreground hover:text-foreground"
 				aria-label={t('Close')}
 				title={t('Close')}
 				onclick={on_close}
-				data-rail-close><Icon name="lucide:x" class="size-4" /></Button
+				data-rail-close><Icon name="lucide:panel-right-close" class="size-4" /></Button
 			>
 		</div>
 		{#if focus !== null}
 			<!-- one sub-agent, opened from the list: its whole live view -->
 			<div
-				class="min-h-0 flex-1 overflow-auto rounded-md border border-border bg-background"
+				class="min-h-0 flex-1 overflow-auto"
 				in:motion={{ x: 4, duration: navigating ? 120 : 0 }}
 				data-rail-view="agent"
 			>
@@ -192,7 +192,7 @@
 			</div>
 		{:else}
 			<div
-				class="grid min-h-0 flex-1 content-start auto-rows-max divide-y divide-border overflow-auto rounded-md border border-border bg-background px-5 [&>section]:py-4"
+				class="grid min-h-0 flex-1 content-start auto-rows-max divide-y divide-border overflow-auto px-4 [&>section]:py-3.5"
 				in:motion={{ x: -4, duration: navigating ? 120 : 0 }}
 				data-rail-view="overview"
 			>
@@ -255,16 +255,14 @@
 								{#if child.id === doneChildren[0]?.id}
 									<li class="min-w-0">
 										<button
-											type="button"
-											class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-sm:min-h-11"
-											aria-expanded={showCompleted}
+											{...completedDisclosure.trigger_attrs()}
+											class="flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-sm:min-h-11"
 											aria-controls={doneChildren.map((done) => `agent-child-${done.id}`).join(' ')}
-											onclick={() => (showCompleted = !showCompleted)}
 											data-subagent-completed-toggle
 										>
 											<Icon
 												name="lucide:chevron-right"
-												class="size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none {showCompleted
+												class="size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none {completedDisclosure.open
 													? 'rotate-90'
 													: ''}"
 											/>
@@ -276,7 +274,7 @@
 									id={`agent-child-${child.id}`}
 									class="min-w-0"
 									data-subagent-completed={childStates.get(child.id) === 'done' ? '' : undefined}
-									hidden={childStates.get(child.id) === 'done' && !showCompleted}
+									hidden={childStates.get(child.id) === 'done' && !completedDisclosure.open}
 								>
 									<AgentChild {ctx}
 										{fuselage}
@@ -440,12 +438,3 @@
 		{/if}
 	</aside>
 {/if}
-
-<style>
-	[data-agent-rail] details[open] > :not(summary) { animation: rail-card-in 150ms var(--ease-out, ease-out); }
-	[data-subagent-completed]:not([hidden]) { animation: rail-card-in 120ms var(--ease-out, ease-out); }
-	@keyframes rail-card-in { from { opacity: 0; transform: translateY(-2px); } }
-	@media (prefers-reduced-motion: reduce) {
-		[data-agent-rail] details[open] > :not(summary), [data-subagent-completed]:not([hidden]) { animation: none; }
-	}
-</style>

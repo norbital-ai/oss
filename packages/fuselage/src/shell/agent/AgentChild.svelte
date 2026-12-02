@@ -148,7 +148,7 @@
 		data-subagent-state={error !== null ? 'failed' : (reported ?? 'pending')}
 	>
 		<header
-			class="sticky top-0 z-10 flex min-h-16 min-w-0 items-center gap-3 rounded-t-2xl border-b border-border bg-background p-4"
+			class="sticky top-0 z-10 flex min-h-14 min-w-0 items-center gap-2.5 border-b border-border bg-popover px-3.5 py-2.5"
 		>
 			{#if on_back !== undefined}<Button
 					size="icon"

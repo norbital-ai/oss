@@ -190,22 +190,30 @@ it('a button asking on the person’s behalf sends its words once', async () => 
 	);
 });
 
-it('a message sent during a turn goes straight to the queue, never held back', async () => {
-	await withPanel({ status: 'running' }, async (host, { refresh }) => {
+it('a message sent during a turn steers inline in the transcript with zero composer shift and settles in place', async () => {
+	await withPanel({ status: 'running' }, async (host, { target, refresh }) => {
+		const composer = () => target.querySelector<HTMLElement>('[data-agent-composer]');
+		const composerBefore = composer()?.getBoundingClientRect().top;
 		await message().fill('steer this');
 		await expect.element(page.getByRole('button', { name: 'Send at the next step' })).toBeVisible();
 		await userEvent.keyboard('{Enter}');
 		await expect.poll(() => list('queue')?.textContent).toContain('steer this');
+		await expect.poll(() => target.querySelector('[data-steering]')?.textContent).toContain('Steering · next step');
+		// OpenCode-style in-transcript steering never shifts the composer
+		expect(composer()?.getBoundingClientRect().top).toBe(composerBefore);
 		expect(host.acts.at(-1)).toMatchObject({
 			callable: 'sys_message.post',
 			input: { text: 'steer this' }
 		});
 		expect(host.acts.at(-1)?.input).not.toHaveProperty('schedule');
-		// the next step takes it: it leaves the queue for the transcript
-		host.rows = host.rows.map((row) => ({ ...row, state: 'consumed' }));
+		const steeringHeight = target.querySelector<HTMLElement>('[data-steering]')?.getBoundingClientRect().height;
+		// the next step takes it: it settles in place with identical height
+		host.rows = host.rows.map((row) => ({ ...row, state: 'consumed', at: new Date().toISOString() }));
 		await refresh();
 		await expect.poll(() => list('queue')).toBeNull();
 		await expect.element(page.getByText('steer this')).toBeVisible();
+		expect(target.querySelector<HTMLElement>('[data-role="user"]')?.getBoundingClientRect().height).toBe(steeringHeight);
+		expect(composer()?.getBoundingClientRect().top).toBe(composerBefore);
 	});
 });
 
@@ -278,8 +286,8 @@ it('under a coarse pointer Return is a new line, Send sends, and a queued messag
 					{ id: 'q2', seq: 2, role: 'user', text: 'second', state: 'queued', tag: null }
 				]
 			},
-			async (host) => {
-				await expect.poll(() => list('queue')?.textContent).toContain('second');
+			async (host, { target }) => {
+				await expect.poll(() => target.querySelector('[data-queued="q2"]')?.textContent).toContain('second');
 				const up = page.getByRole('button', { name: 'Move up' });
 				await expect.element(up.first()).toBeDisabled();
 				await up.last().click();
@@ -317,8 +325,8 @@ it('the queue offers no separate steer: every message already steers', async () 
 				{ id: 'q2', seq: 2, role: 'user', text: 'second', state: 'queued', tag: null }
 			]
 		},
-		async () => {
-			await expect.poll(() => list('queue')?.textContent).toContain('second');
+		async (_host, { target }) => {
+			await expect.poll(() => target.querySelector('[data-queued="q2"]')?.textContent).toContain('second');
 			await expect.element(page.getByRole('button', { name: 'Steer' })).not.toBeInTheDocument();
 		}
 	);
@@ -375,7 +383,7 @@ it('a time: only the future, sent as an instant; nothing to finish when idle', a
 	});
 });
 
-it('a scheduled message can be edited in place and removed', async () => {
+it('a scheduled message can be edited inline without hijacking the composer and removed with zero shift', async () => {
 	await withPanel(
 		{
 			rows: [
@@ -390,20 +398,27 @@ it('a scheduled message can be edited in place and removed', async () => {
 				}
 			]
 		},
-		async (host) => {
+		async (host, { target }) => {
+			await message().fill('unsent composer draft');
+			const composerTop = target.querySelector<HTMLElement>('[data-agent-composer]')?.getBoundingClientRect().top;
 			await expect.poll(() => list('scheduled')?.textContent).toContain('draft');
 			await page.getByRole('button', { name: 'Edit' }).click();
-			await expect.element(message()).toHaveValue('draft');
-			await expect.element(page.getByText('Editing a queued message.')).toBeVisible();
-			await message().fill('final');
+			const inlineInput = page.getByRole('textbox', { name: 'Edit scheduled message' });
+			await expect.element(inlineInput).toHaveValue('draft');
+			// Main composer draft stays untouched
+			await expect.element(message()).toHaveValue('unsent composer draft');
+			await inlineInput.fill('final');
 			await userEvent.keyboard('{Enter}');
 			await expect.poll(() => list('scheduled')?.textContent).toContain('final');
 			expect(host.acts.at(-1)).toMatchObject({
 				callable: 'sys_message.revise',
 				input: { message: 's1', text: 'final' }
 			});
+			expect(target.querySelector<HTMLElement>('[data-agent-composer]')?.getBoundingClientRect().top).toBe(composerTop);
 			await page.getByRole('button', { name: 'Remove' }).click();
 			await expect.poll(() => list('scheduled')).toBeNull();
+			// Removing the floating dock moves the composer 0px
+			expect(target.querySelector<HTMLElement>('[data-agent-composer]')?.getBoundingClientRect().top).toBe(composerTop);
 			expect(host.acts.at(-1)).toMatchObject({
 				callable: 'sys_message.dequeue',
 				input: { message: 's1' }

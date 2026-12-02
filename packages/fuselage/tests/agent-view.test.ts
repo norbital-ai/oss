@@ -502,6 +502,14 @@ describe('Studio outcomes outside the folded steps', () => {
 				failed('browser', '{"download":"https://a.test/x"}', '{"error":"404"}')
 			])
 		).toEqual(['Downloaded']);
+		// a failed call that succeeded on retry in the same group stays quiet
+		expect(
+			failedVerbs([
+				failed('run', '{"automation":"automation.daily"}', '{"error":"denied"}'),
+				row(2, { role: 'tool', tool: tool('run', '{"automation":"daily"}') }),
+				failed('browser', '{"download":"https://a.test/x"}', '{"error":"404"}')
+			])
+		).toEqual(['Downloaded']);
 	});
 	it('a check that ran reports what it found, not a failure; one that could not run is a failed step', () => {
 		const found = '{"failing":2,"types":{"total":2,"diagnostics":[]}}',

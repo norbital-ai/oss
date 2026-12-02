@@ -2,7 +2,7 @@
 	import { tick, onDestroy } from 'svelte';
 	import type { Attachment } from 'svelte/attachments';
 	import { run } from '@norbital-ai/ui/effect';
-	import { create_dismiss, create_focus_trap, watch } from '@norbital-ai/ui/behaviors';
+	import { create_disclosure, create_dismiss, create_focus_trap, watch } from '@norbital-ai/ui/behaviors';
 	import { Button, Icon, Timeline, type TimelineEntry } from '@norbital-ai/ui';
 	import type { SyncStatus } from '../page/fuselage.ts';
 	import type { ShellApi } from './api-types.ts';
@@ -49,8 +49,8 @@
 		/** The goal as planned: the tunnel shows it instead of asking again. */
 		asked = $state('');
 	let plan = $state.raw<typeof TourPlan.Type | null>(null);
-	let planSteps = $state.raw<readonly TourPlanStep[]>([]),
-		showPlanSteps = $state(false);
+	let planSteps = $state.raw<readonly TourPlanStep[]>([]);
+	const planStepsDisclosure = create_disclosure();
 	const currentPlanStep = $derived(
 		planSteps.findLast((step) => step.status === 'running') ?? planSteps.at(-1)
 	);
@@ -68,6 +68,7 @@
 		originPath = '';
 	let target: HTMLElement | null = null,
 		rect = $state.raw<DOMRect | null>(null),
+		spotRadius = $state('0.5rem'),
 		panelAbove = $state(false);
 	let overlay: HTMLElement | undefined,
 		launcher: HTMLElement | null = null,
@@ -120,7 +121,7 @@
 		open = false;
 		busy = false;
 		planSteps = [];
-		showPlanSteps = false;
+		planStepsDisclosure.hide();
 		expectedPath = null;
 		if (restore) {
 			void tick().then(() => {
@@ -173,8 +174,11 @@
 				r.y !== rect.y ||
 				r.width !== rect.width ||
 				r.height !== rect.height
-			)
+			) {
 				rect = r;
+				const parsed = parseFloat(getComputedStyle(element).borderRadius);
+				spotRadius = Number.isFinite(parsed) && parsed > 0 ? `${Math.round(parsed + 2)}px` : '0.5rem';
+			}
 			const above = r.y + r.height / 2 > innerHeight / 2;
 			if (above !== panelAbove) panelAbove = above;
 			frame = requestAnimationFrame(measure);
@@ -229,7 +233,7 @@
 		open = true;
 		busy = true;
 		planSteps = [];
-		showPlanSteps = true;
+		planStepsDisclosure.show();
 		error = '';
 		expectedPath = path;
 		originPath = path;
@@ -261,7 +265,7 @@
 				return;
 			}
 			plan = response;
-			showPlanSteps = false;
+			planStepsDisclosure.hide();
 			expires = performance.now() + TOUR_SESSION_TTL_MS;
 			// Desktop chrome is already mounted. Hidden future menus and routes are checked after their reveal.
 			if (
@@ -281,7 +285,7 @@
 				return;
 			}
 			if (mine === serial) {
-				showPlanSteps = false;
+				planStepsDisclosure.hide();
 				error = cn
 					? '找不到可用的路线。请尝试其他目标。'
 					: 'Norbius could not prepare an available route. Try another goal.';
@@ -316,7 +320,7 @@
 		originPath = path;
 		busy = false;
 		planSteps = [];
-		showPlanSteps = false;
+		planStepsDisclosure.hide();
 		error = '';
 		goal = '';
 		asked = '';
@@ -543,14 +547,15 @@
 		{#if rect}
 			<div
 				class="spot"
-				style:left={rect.left + 'px'}
-				style:top={rect.top + 'px'}
-				style:width={rect.width + 'px'}
-				style:height={rect.height + 'px'}
+				style:left={Math.round(rect.left - 2) + 'px'}
+				style:top={Math.round(rect.top - 2) + 'px'}
+				style:width={Math.round(rect.width + 4) + 'px'}
+				style:height={Math.round(rect.height + 4) + 'px'}
+				style:border-radius={spotRadius}
 			></div>
 		{/if}
 		<section
-			class="panel rounded-lg border bg-background p-4 text-foreground shadow-lg"
+			class="panel rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-deep"
 			class:above={panelAbove}
 		>
 			<div class="flex shrink-0 items-center justify-between gap-4">
@@ -575,11 +580,9 @@
 					<div role="status" class="flex min-h-0 flex-1 flex-col" data-tour-loading>
 						{#if planSteps.length > 0}
 							<button
-								type="button"
+								{...planStepsDisclosure.trigger_attrs()}
 								class="inline-flex h-5 w-fit max-w-full shrink-0 cursor-pointer items-center gap-1.5 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
-								aria-expanded={showPlanSteps}
 								data-tour-progress
-								onclick={() => (showPlanSteps = !showPlanSteps)}
 							>
 								<Icon name="lucide:loader-circle" class="size-3.5 shrink-0 animate-spin" />
 								<span class="truncate">
@@ -587,13 +590,13 @@
 								</span>
 								<Icon
 									name="lucide:chevron-right"
-									class={showPlanSteps
+									class={planStepsDisclosure.open
 										? 'size-3 shrink-0 rotate-90 transition-transform'
 										: 'size-3 shrink-0 transition-transform'}
 								/>
 							</button>
-							{#if showPlanSteps}
-								<div class="mt-2 min-h-0 flex-1 overflow-y-auto pr-1">
+							{#if planStepsDisclosure.open}
+								<div id={planStepsDisclosure.content_attrs().id} class="mt-2 min-h-0 flex-1 overflow-y-auto pr-1">
 									{@render planTimeline()}
 								</div>
 							{/if}
@@ -609,22 +612,22 @@
 						<p data-tour-problem>{error}</p>
 						{#if planSteps.length > 0}
 							<button
-								type="button"
+								{...planStepsDisclosure.trigger_attrs()}
 								class="inline-flex h-5 w-fit shrink-0 cursor-pointer items-center gap-1 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
-								aria-expanded={showPlanSteps}
 								data-tour-progress
-								onclick={() => (showPlanSteps = !showPlanSteps)}
 							>
 								<span>{cn ? `步骤 (${planSteps.length})` : `Steps (${planSteps.length})`}</span>
 								<Icon
 									name="lucide:chevron-right"
-									class={showPlanSteps
+									class={planStepsDisclosure.open
 										? 'size-3 shrink-0 rotate-90 transition-transform'
 										: 'size-3 shrink-0 transition-transform'}
 								/>
 							</button>
-							{#if showPlanSteps}
-								{@render planTimeline()}
+							{#if planStepsDisclosure.open}
+								<div id={planStepsDisclosure.content_attrs().id}>
+									{@render planTimeline()}
+								</div>
 							{/if}
 						{/if}
 					</div>
@@ -815,9 +818,9 @@
 	.spot {
 		position: absolute;
 		pointer-events: none;
-		border-radius: 0.35rem;
-		outline: 2px solid white;
-		box-shadow: 0 0 0 200vmax rgb(0 0 0 / 0.62);
+		border-radius: 0.5rem;
+		outline: 2px solid var(--color-brand);
+		box-shadow: 0 0 0 200vmax rgb(0 0 0 / 0.56);
 	}
 	.panel {
 		position: absolute;
