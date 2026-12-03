@@ -27,6 +27,7 @@
 		attached = $bindable([]), stored_files = $bindable([]), revising = $bindable(null), picker = $bindable(null),
 		dock_height = $bindable(0),
 		plan = null, plan_starting = false, on_plan_revise, on_plan_execute, on_plan_discard,
+		notify = false, notify_pending = false, on_toggle_notify,
 		revision_pending, drafting, empty, error, models, chosen_model, on_pick_model, meter, catalog, read, nav, entries,
 		file_href, on_attach, on_send, on_revise_inline, on_dequeue, on_cancel_local, on_open_rail, on_stop, on_resume, on_export }: {
 		t: (key: string) => string;
@@ -45,6 +46,9 @@
 		on_plan_revise?: () => void;
 		on_plan_execute?: () => void;
 		on_plan_discard?: () => void;
+		notify?: boolean;
+		notify_pending?: boolean;
+		on_toggle_notify?: (() => void) | undefined;
 		revision_pending: boolean;
 		drafting: boolean;
 		empty: boolean;
@@ -527,6 +531,22 @@
 												>
 											</Popover.Content>
 										</Popover.Root>
+									{/if}
+									{#if status === 'running' && on_toggle_notify !== undefined}
+										<button
+											type="button"
+											disabled={notify_pending}
+											aria-pressed={notify}
+											aria-label={notify ? t('Cancel completion notification') : t('Notify me when done')}
+											title={notify ? t('Cancel completion notification') : t('Notify me when done')}
+											data-agent-notify={notify ? 'on' : 'off'}
+											onclick={on_toggle_notify}
+											class="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 max-sm:size-11 {notify
+												? 'border-brand/40 bg-brand-muted/60 text-brand-text'
+												: 'border-transparent text-muted-foreground hover:bg-muted hover:text-foreground'}"
+										>
+											<Icon name={notify ? 'lucide:bell-ring' : 'lucide:bell'} class="size-3.5" />
+										</button>
 									{/if}
 									{#if status === 'running' && !empty && revising === null}
 										<button

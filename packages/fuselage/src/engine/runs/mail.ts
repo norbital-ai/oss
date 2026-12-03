@@ -5,14 +5,15 @@ import { Transport } from '../ports.ts';
 import { Activation, type RunHandler } from '../services.ts';
 import { type FacilityFailure, Port } from '@norbital-ai/host-api';
 import { FuselageError } from '../../protocol/errors.ts';
-import { notice_path, under } from '../../protocol/wire.ts';
+import { NoticeLink } from '../../protocol/schema.ts';
+import { notice_url } from '../../protocol/wire.ts';
 
 const Input = Schema.Struct({ ids: Schema.Array(Schema.String) });
 const NoticeRow = Schema.Struct({
 	id: Schema.String,
 	title: Schema.String,
 	body: Schema.NullOr(Schema.String),
-	link: Schema.NullOr(Schema.Struct({ model: Schema.String, id: Schema.String })),
+	link: Schema.NullOr(NoticeLink),
 	email: Schema.String
 });
 const WorkspaceRow = Schema.Struct({ name: Schema.NullOr(Schema.String) });
@@ -40,16 +41,19 @@ const renderNoticeMail = (
 	workspace: string,
 	title: string,
 	body: string | null,
-	link: string
+	link: string,
+	ctaLabel?: string
 ) => {
 	const brand = cleanLine(workspace) || 'Norbital';
 	const heading = cleanLine(title);
+	const cta = ctaLabel ? cleanLine(ctaLabel) || 'Open in workspace' : 'Open in workspace';
 	const subject = `[${brand}] ${heading}`;
-	const text = [heading, ...(body ? [body] : []), `Open: ${link}`].join('\n\n');
+	const text = [heading, ...(body ? [body] : []), ...(body?.includes(link) ? [] : [`${cta}: ${link}`])].join('\n\n');
 	const escapedBrand = escapeHtml(brand);
 	const escapedTitle = escapeHtml(heading);
 	const escapedBody = body ? escapeHtml(body).replaceAll('\n', '<br>') : null;
 	const escapedLink = escapeHtml(link);
+	const escapedCta = escapeHtml(cta);
 	const html = `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>${escapedTitle}</title></head>
@@ -59,7 +63,7 @@ const renderNoticeMail = (
 <tr><td style="padding:28px 32px 0;font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;font-size:16px;font-weight:700;color:#18181b">${escapedBrand}</td></tr>
 <tr><td style="padding:20px 32px 8px;font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;font-size:17px;font-weight:600;line-height:24px;color:#18181b">${escapedTitle}</td></tr>
 ${escapedBody === null ? '' : `<tr><td style="padding:4px 32px 16px;font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;font-size:15px;line-height:22px;color:#3f3f46">${escapedBody}</td></tr>`}
-<tr><td style="padding:12px 32px 28px"><a href="${escapedLink}" style="display:inline-block;padding:10px 18px;background:#18181b;color:#ffffff;text-decoration:none;border-radius:6px;font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;font-size:14px;font-weight:500">Open in workspace</a></td></tr>
+<tr><td style="padding:12px 32px 28px"><a href="${escapedLink}" style="display:inline-block;padding:10px 18px;background:#18181b;color:#ffffff;text-decoration:none;border-radius:6px;font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;font-size:14px;font-weight:500">${escapedCta}</a></td></tr>
 </table></td></tr></table></body></html>`;
 	return { subject, text, html };
 };
@@ -95,8 +99,8 @@ ORDER BY u.id, n.id`,
 			let retry: FacilityFailure | undefined;
 			for (const row of rows) {
 				if (!isDeliverableEmail(row.email)) continue;
-				const link = under(activation.public_url, notice_path(row.link));
-				const rendered = renderNoticeMail(workspaceName, row.title, row.body, link);
+				const link = notice_url(activation.public_url, row.link);
+				const rendered = renderNoticeMail(workspaceName, row.title, row.body, link, row.link?.label);
 				const result = yield* transport
 					.send({
 						_tag: 'Mail',

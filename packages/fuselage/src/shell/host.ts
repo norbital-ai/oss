@@ -49,7 +49,9 @@ import { TenantDb } from '../engine/db/tenant-db.ts';
 import { attachmentsFor } from '../engine/agent/attachments.ts';
 import { decodeOne } from '../engine/db/rows.ts';
 import { Secrets } from '../engine/secrets.ts';
-import { Logs } from '../engine/ports.ts';
+import { Logs, Transport } from '../engine/ports.ts';
+import { isDeliverableEmail } from '../engine/runs/mail.ts';
+import { isDeliverablePhone } from '../engine/runs/sms.ts';
 import { RenderGrants } from '../engine/render.ts';
 import {
 	header,
@@ -883,7 +885,10 @@ const makeShell = Effect.gen(function* () {
 				[
 					db.read([
 						{
-							text: "SELECT name, (SELECT name FROM sys_workspace) AS workspace_name FROM sys_user WHERE id = $1",
+							text: `SELECT u.name, u.email, u.phone, p.channel, p.approvals, (SELECT name FROM sys_workspace) AS workspace_name
+FROM sys_user u
+LEFT JOIN fus_notification_preferences p ON p.member = u.id
+WHERE u.id = $1`,
 							params: [auth.actor.id]
 						},
 						activeEnvoysRead,
@@ -905,20 +910,44 @@ const makeShell = Effect.gen(function* () {
 				: yield* decodeOne(
 						Schema.Struct({
 							name: Schema.NullOr(Schema.String),
+							email: Schema.NullOr(Schema.String),
+							phone: Schema.NullOr(Schema.String),
+							channel: Schema.NullOr(Schema.Literals(['email', 'sms'])),
+							approvals: Schema.NullOr(Schema.Boolean),
 							workspace_name: Schema.NullOr(Schema.String)
 						}),
 						users
 					);
-		ws = { ...ws, name: Option.getOrNull(user)?.workspace_name ?? ws.name };
+		const memberRow = Option.getOrNull(user);
+		const transport = Option.getOrUndefined(yield* Effect.serviceOption(Transport));
+		const smsAvailable = transport?.sms !== false;
+		const deliverableEmail =
+			memberRow?.email != null && isDeliverableEmail(memberRow.email) ? memberRow.email : null;
+		const deliverablePhone =
+			memberRow?.phone != null && isDeliverablePhone(memberRow.phone) ? memberRow.phone : null;
+		ws = { ...ws, name: memberRow?.workspace_name ?? ws.name };
 		const box = s.inbox ? yield* inboxOf(auth, inboxRows) : null;
 		const runtimeEnvoys = envoys === undefined ? [] : yield* activeEnvoysOf(envoys);
 		const b: ShellBoot = {
 			...(yield* bootFor(m, ws, auth, c.studio !== undefined, visibility ? yield* memberNav(auth) : undefined)),
-			name: Option.getOrNull(user)?.name ?? null,
+			name: memberRow?.name ?? null,
 			preview: x.preview,
 			surfaces: s,
 			inbox: box === null ? 0 : box.requests.filter((r) => r.canDecide).length,
 			push: s.inbox ? (c.push?.public_key ?? null) : null,
+			...(s.inbox
+				? {
+						notifications: {
+							channel:
+								memberRow?.channel ??
+								(deliverableEmail !== null ? 'email' : smsAvailable && deliverablePhone !== null ? 'sms' : 'email'),
+							approvals: memberRow?.approvals ?? false,
+							email: deliverableEmail,
+							phone: deliverablePhone,
+							sms_available: smsAvailable
+						}
+					}
+				: {}),
 			...(c.ai === false ? { ai_unconfigured: true as const } : {}),
 			...(notice === null ? {} : { notice }),
 			...(c.client === undefined ? {} : { client: c.client }),

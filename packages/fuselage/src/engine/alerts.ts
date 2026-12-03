@@ -318,7 +318,7 @@ export const WorkspaceAlertsLive = Layer.effect(
 					'alert_notice',
 					`INSERT INTO sys_notification (id, recipient, member, title, body, link, once, attachments, at)
 					SELECT 'alert:' || e.id || ':' || u.id, '{"channel":"inbox","recipients":[]}'::jsonb, u.id,
-						e.title, e.body, NULL, 'alert:' || e.id || ':' || u.id, '[]'::jsonb, e.at::timestamptz
+						e.title, e.body, '{"path":"/command-center/alerts","label":"View alerts"}'::jsonb, 'alert:' || e.id || ':' || u.id, '[]'::jsonb, e.at::timestamptz
 					FROM jsonb_to_recordset($1::jsonb) AS e(id text, at text, title text, body text)
 					CROSS JOIN sys_user u WHERE u.active AND u.admin AND u.kind = 'staff'
 					ON CONFLICT (once) DO NOTHING`

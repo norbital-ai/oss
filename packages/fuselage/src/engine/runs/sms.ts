@@ -1,0 +1,110 @@
+import { Effect, Schema } from 'effect';
+import { TenantDb } from '../db/tenant-db.ts';
+import { LIMITS } from '../contracts.ts';
+import { Transport } from '../ports.ts';
+import { Activation, type RunHandler } from '../services.ts';
+import { type FacilityFailure, Port } from '@norbital-ai/host-api';
+import { FuselageError } from '../../protocol/errors.ts';
+import { NoticeLink } from '../../protocol/schema.ts';
+import { notice_url } from '../../protocol/wire.ts';
+
+const Input = Schema.Struct({ ids: Schema.Array(Schema.String) });
+const NoticeRow = Schema.Struct({
+	id: Schema.String,
+	title: Schema.String,
+	body: Schema.NullOr(Schema.String),
+	link: Schema.NullOr(NoticeLink),
+	phone: Schema.String
+});
+const WorkspaceRow = Schema.Struct({ name: Schema.NullOr(Schema.String) });
+
+const E164 = /^\+[1-9]\d{7,14}$/;
+export const isDeliverablePhone = (phone: string): boolean => E164.test(phone.trim());
+
+const cleanLine = (value: string) => value.replace(/\s+/g, ' ').trim();
+const clamp = (value: string, max: number) =>
+	value.length <= max ? value : `${value.slice(0, max - 1).trimEnd()}…`;
+
+const renderNoticeSms = (
+	workspace: string,
+	title: string,
+	body: string | null,
+	link: string
+): string => {
+	const brand = cleanLine(workspace) || 'Norbital';
+	const heading = cleanLine(title);
+	const detail = body === null ? '' : cleanLine(body);
+	const summary = detail === '' || detail === heading ? heading : `${heading}: ${clamp(detail, 140)}`;
+	const base = `[${brand}] ${summary}`;
+	return detail.includes(link) ? base : `${base}\n${link}`;
+};
+
+/** Sends each subscribed inbox notification that asked for SMS via the host's transactional SMS port. */
+export const notice_sms = Effect.gen(function* () {
+	const db = yield* TenantDb,
+		transport = yield* Transport,
+		activation = yield* Activation;
+	const run: RunHandler = (input) =>
+		Effect.gen(function* () {
+			const body = yield* Schema.decodeUnknownEffect(Input)(input).pipe(
+				Effect.mapError(() =>
+					FuselageError.make('invalid_input', 'decode', 'an SMS notice run needs notice ids')
+				)
+			);
+			if (body.ids.length === 0) return { sent: 0, failed: 0 };
+			const [rows, workspaces] = yield* Effect.all([
+				db.rows(NoticeRow, {
+					text: `SELECT n.id, n.title, n.body, n.link, u.phone
+FROM sys_notification n
+JOIN sys_user u ON u.id = n.member AND u.active AND u.phone IS NOT NULL AND u.phone <> ''
+WHERE n.id IN (SELECT jsonb_array_elements_text($1::jsonb))
+ORDER BY u.id, n.id`,
+					params: [JSON.stringify(body.ids)]
+				}),
+				db.rows(WorkspaceRow, { text: 'SELECT name FROM sys_workspace LIMIT 1', params: [] })
+			]);
+			const workspaceName = workspaces[0]?.name ?? '';
+			let sent = 0,
+				failed = 0,
+				transient = 0;
+			let retry: FacilityFailure | undefined;
+			for (const row of rows) {
+				const phone = row.phone.trim();
+				if (!isDeliverablePhone(phone)) continue;
+				const link = notice_url(activation.public_url, row.link);
+				const text = renderNoticeSms(workspaceName, row.title, row.body, link);
+				const result = yield* transport
+					.send({ _tag: 'Sms', to: phone, text })
+					.pipe(Port.call('sms', LIMITS.callMs.http), Effect.result);
+				if (result._tag === 'Success') sent++;
+				else {
+					failed++;
+					const error = result.failure;
+					if (
+						error._tag === 'FacilityFailure' &&
+						(error.kind === 'upstream' || error.kind === 'timeout' || error.kind === 'rate_limited')
+					) {
+						transient++;
+						retry ??= error;
+					}
+					yield* Effect.logWarning('Inbox SMS delivery failed', {
+						notice: row.id,
+						kind: error._tag === 'Unavailable' ? 'unavailable' : error.kind,
+						message: error.message,
+						...(error._tag === 'FacilityFailure' && error.status !== undefined
+							? { status: error.status }
+							: {})
+					});
+				}
+			}
+			if (retry !== undefined)
+				return yield* FuselageError.make(
+					retry.kind,
+					'facility',
+					`Inbox SMS: ${sent} accepted, ${failed - transient} permanent failures, ${transient} transient failures.`,
+					{ sent, failed, transient, failure: retry }
+				);
+			return { sent, failed };
+		});
+	return run;
+});

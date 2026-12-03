@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from '@effect/vitest';
 import { Context, Effect, Layer, Option, Schema } from 'effect';
 import { Approvals, Callables, Live, RunHandlers, Reads } from '../src/engine/services.ts';
-import { Convert, Transport, type MailMessage, type PushMessage } from '../src/engine/ports.ts';
+import { Convert, Transport, type MailMessage, type PushMessage, type TransportMessage } from '../src/engine/ports.ts';
 import { compile_authority } from '../src/engine/access/authority.ts';
 import { readableFile } from '../src/engine/decision.ts';
-import { noticeRows } from '../src/engine/notifications/notify.ts';
+import { noticeRows, notice_sends } from '../src/engine/notifications/notify.ts';
 import { CapturedResult, nativeCommit } from '../src/engine/db/captured.ts';
 import { Chain } from '../src/engine/write/sql.ts';
 import { enqueue, writerOf } from '../src/engine/runs/queue.ts';
@@ -19,6 +19,7 @@ import { admin, manifest as base } from './write-fixture.ts';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
 import { one_act } from './support/act-one.ts';
 import { teams_sql } from './support/teams.ts';
+import whatsapp from '../src/system/integration/whatsapp/+integration.ts';
 
 const TEAMS = { authors: { policies: ['author'] }, reviewers: { policies: ['reviewer'] }, restricted: { policies: ['restricted'] } };
 
@@ -473,6 +474,99 @@ describe('notifications from durable model effects', () => {
 			f.t.clock.advance('1min');
 			yield* f.t.run_due();
 			expect(yield* runs()).toMatchObject([{ state: 'succeeded', attempts: 2, output: { sent: 2, failed: 0 } }]);
+		}))
+	);
+
+	it.live('embeds resolved notice links inline on chat/WhatsApp channel deliveries without duplicating inline URLs', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const chatManifest: EngineManifest = {
+				...manifest,
+				integrations: {
+					whatsapp: {
+						description: 'WhatsApp',
+						driver: whatsapp.spec.driver
+					}
+				}
+			};
+			const t = yield* Layer.build(TestWorkspace.layer({ manifest: chatManifest, now: '2026-10-24T08:00:00.000Z' }));
+			const ws = Context.get(t, TestWorkspace);
+			yield* ws.db.write({ text: teams_sql(TEAMS), params: [] });
+			yield* ws.db.write({
+				text: `INSERT INTO sys_user(id,name,phone,kind,team,admin) VALUES ($1,'Reviewer','+6591234567','staff','reviewers',false)`,
+				params: [recipient]
+			});
+			yield* ws.db.write({
+				text: `INSERT INTO sys_integration(id,integration,name,owner,active) VALUES ('wa-main','whatsapp','WhatsApp',NULL,true)`,
+				params: []
+			});
+			yield* ws.db.write({
+				text: `INSERT INTO sys_notification(id,recipient,member,title,body,link,once,attachments,at) VALUES
+				('n-path','{"channel":"wa-main","recipients":[{"user":"${recipient}"}]}'::jsonb,NULL,'Kingdee mismatch','Review invoice 17774','{"path":"/app/kingdee/17774","label":"Review invoice"}'::jsonb,'n-path','[]'::jsonb,'2026-10-24T08:00:00.000Z'),
+				('n-inline','{"channel":"wa-main","recipients":[{"user":"${recipient}"}]}'::jsonb,NULL,'Already linked','Open https://acme.norbital.ai/app/kingdee/99 now','{"path":"/app/kingdee/99"}'::jsonb,'n-inline','[]'::jsonb,'2026-10-24T08:00:00.000Z')`,
+				params: []
+			});
+			const { sends } = yield* notice_sends(chatManifest, ws.db, ['n-path', 'n-inline'], 'https://acme.norbital.ai');
+			expect(sends).toHaveLength(2);
+			expect(sends[0]?.message).toMatchObject({
+				to: '6591234567@s.whatsapp.net',
+				text: 'Kingdee mismatch\nReview invoice 17774\n\nReview invoice: https://acme.norbital.ai/app/kingdee/17774'
+			});
+			expect(sends[1]?.message).toMatchObject({
+				to: '6591234567@s.whatsapp.net',
+				text: 'Already linked\nOpen https://acme.norbital.ai/app/kingdee/99 now'
+			});
+		}))
+	);
+
+	it.live('notifies subscribed approvers via their preferred transactional channel (email or SMS) with direct links', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const sent: TransportMessage[] = [];
+			const transport: Transport['Service'] = {
+				sms: true,
+				send: Effect.fn(function* (message) {
+					sent.push(message);
+					return { provider_id: `${message._tag}-${sent.length}` };
+				})
+			};
+			const smsReviewer = '0199a000-0000-7000-8000-000000000022';
+			const unsubscribedReviewer = '0199a000-0000-7000-8000-000000000023';
+			const f = yield* setup('function* () {}', undefined, transport);
+			yield* f.t.db.write({
+				text: `UPDATE sys_user SET email = 'email-approver@acme.io' WHERE id = $1`,
+				params: [recipient]
+			});
+			yield* f.t.db.write({
+				text: `INSERT INTO sys_user(id,name,email,phone,kind,team,admin) VALUES
+				($1,'SMS Reviewer','sms-approver@acme.io','+6591234567','staff','reviewers',false),
+				($2,'Quiet Reviewer','quiet@acme.io','+6591234568','staff','reviewers',false)`,
+				params: [smsReviewer, unsubscribedReviewer]
+			});
+			yield* f.t.db.write({
+				text: `INSERT INTO fus_notification_preferences(member,channel,approvals) VALUES
+				($1,'email',true),($2,'sms',true),($3,'email',false)`,
+				params: [recipient, smsReviewer, unsubscribedReviewer]
+			});
+			const saved = (yield* f.writes.acts(one_act(f.request('approval-alert-order', author)))).outcome;
+			if (saved.kind !== 'pending_approval') throw new Error(JSON.stringify(saved));
+			yield* f.t.run_due();
+
+			const mails = sent.filter((m) => m._tag === 'Mail');
+			const texts = sent.filter((m) => m._tag === 'Sms');
+			expect(mails).toHaveLength(1);
+			expect(mails[0]).toMatchObject({
+				_tag: 'Mail',
+				to: 'email-approver@acme.io',
+				subject: expect.stringContaining('Approval needed'),
+				html: expect.stringContaining('Review approval'),
+				link: expect.stringContaining('/inbox?record=orders/')
+			});
+			expect(texts).toHaveLength(1);
+			expect(texts[0]).toMatchObject({
+				_tag: 'Sms',
+				to: '+6591234567',
+				text: expect.stringContaining('/inbox?record=orders/')
+			});
+			expect(sent.some((m) => 'to' in m && m.to === 'quiet@acme.io')).toBe(false);
 		}))
 	);
 });

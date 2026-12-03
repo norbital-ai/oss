@@ -37,7 +37,8 @@ import { triggers_of } from './queue.ts';
 import { iso } from './time.ts';
 import { notice_push } from './push.ts';
 import { notice_mail } from './mail.ts';
-import { NOTICE_MAIL, NOTICE_PUSH } from '../notifications/queue.ts';
+import { notice_sms } from './sms.ts';
+import { NOTICE_MAIL, NOTICE_PUSH, NOTICE_SMS } from '../notifications/queue.ts';
 import { fileSyncHandlers } from '../sync/file.ts';
 import { syncTriggers } from '../sync/index.ts';
 import { EMBED, embedRun } from '../integrations/embed.ts';
@@ -131,13 +132,15 @@ export const RunsLive = Layer.effect(
 			{
 				[NOTICE_PUSH]: yield* notice_push,
 				[NOTICE_MAIL]: yield* notice_mail,
+				[NOTICE_SMS]: yield* notice_sms,
 				[EMBED]: yield* embedRun,
 				[INDEX]: yield* indexRun,
 				...(yield* fileSyncHandlers)
 			},
 			{
 				[NOTICE_PUSH]: { attempts: 3, backoff: '10s' },
-				[NOTICE_MAIL]: { attempts: 3, backoff: '10s' }
+				[NOTICE_MAIL]: { attempts: 3, backoff: '10s' },
+				[NOTICE_SMS]: { attempts: 3, backoff: '10s' }
 			}
 		);
 		const announce = (yield* Wake).at;

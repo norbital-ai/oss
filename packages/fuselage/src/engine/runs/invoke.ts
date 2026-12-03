@@ -286,6 +286,8 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 					'fus_idem_outcome',
 					'fus_rate',
 					'fus_push_subscriptions',
+					'fus_notification_preferences',
+					'fus_conversation_notify',
 					'fus_host_nonce',
 					'fus_credential',
 					'fus_approvals'
@@ -1021,7 +1023,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 									job?.warnings.push(`notify: '${title}' reached no member`);
 								// the messages its channel deliveries will queue, by the ids that delivery gives them
 								const channels = answers.flatMap((answer) => answer.channels);
-								const { sends } = channels.length > 0 ? yield* notice_sends(m, db, channels) : { sends: [] };
+								const { sends } = channels.length > 0 ? yield* notice_sends(m, db, channels, activation.public_url) : { sends: [] };
 								return { ok: true, value: { messages: sends.map((sent) => sent.id) } };
 							}
 							case 'send': {

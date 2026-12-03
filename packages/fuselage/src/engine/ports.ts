@@ -93,6 +93,7 @@ import {
 import { LIMITS } from './contracts.ts';
 import type { ConvertTarget, IngestOptions } from '../decl/runtime/facilities.ts';
 import type { Json, Point } from '../decl/values.ts';
+import type { NoticeLink } from '../protocol/schema.ts';
 import { sendRefusal } from './conversations/status.ts';
 import type { OutboundFile } from './services.ts';
 import { FuselageError, CODES } from '../protocol/errors.ts';
@@ -415,7 +416,7 @@ export type PushMessage = {
 	};
 	readonly title: string;
 	readonly body: string | null;
-	readonly link: { readonly model: string; readonly id: string } | null;
+	readonly link: NoticeLink | null;
 	readonly path: string;
 };
 export type TransportMessage = MailMessage | SmsMessage | PushMessage;
@@ -431,6 +432,8 @@ const TRANSPORT: {
 export class Transport extends Context.Service<
 	Transport,
 	{
+		/** Whether the host provides transactional SMS (defaults to true in test doubles when omitted). */
+		readonly sms?: boolean;
 		readonly send: (
 			message: TransportMessage
 		) => Effect.Effect<{ readonly provider_id: string }, PortFailure>;
@@ -443,6 +446,7 @@ export class Transport extends Context.Service<
 		readonly Push: TransportPort | Off;
 	}): Layer.Layer<Transport> {
 		return Layer.succeed(Transport, {
+			sms: !is_off(ports.Sms),
 			send: (m) => {
 				const port = ports[m._tag],
 					{ kind, facility } = TRANSPORT[m._tag];

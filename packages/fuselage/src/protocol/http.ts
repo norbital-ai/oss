@@ -66,6 +66,9 @@ import { visible_run_names } from '../engine/runs/rows.ts';
 
 import { filter_describe } from '../engine/filter-describe/index.ts';
 import type { RateCharge } from '../engine/write/commit.ts';
+import { isDeliverableEmail } from '../engine/runs/mail.ts';
+import { isDeliverablePhone } from '../engine/runs/sms.ts';
+import { Transport } from '../engine/ports.ts';
 import { TenantDb } from '../engine/db/tenant-db.ts';
 import {
 	Manifest,
@@ -531,6 +534,7 @@ export const dispatch_act = Effect.fn('protocol.dispatchAct')(function* (
 			'filter.describe',
 			'filter.options',
 			'sys_notification.mark_read',
+			'sys_notification.set_preferences',
 			'history.preview',
 			'history.restore'
 		].includes(call.callable)
@@ -607,6 +611,54 @@ export const dispatch_act = Effect.fn('protocol.dispatchAct')(function* (
 			});
 			live.publish(captured);
 			outcome = committed(null);
+		} else if (decoded.callable === 'sys_notification.set_preferences') {
+			if (authority.actor.kind !== 'member' || authority.actor.external)
+				return yield* Effect.fail(forbidden('Only staff members have notification preferences.'));
+			const db = yield* TenantDb;
+			const transport = Option.getOrUndefined(yield* Effect.serviceOption(Transport));
+			const smsAvailable = transport?.sms !== false;
+			const found = yield* db.one(
+				Schema.Struct({
+					email: Schema.NullOr(Schema.String),
+					phone: Schema.NullOr(Schema.String),
+					channel: Schema.NullOr(Schema.Literals(['email', 'sms'])),
+					approvals: Schema.NullOr(Schema.Boolean)
+				}),
+				{
+					text: `SELECT u.email, u.phone, p.channel, p.approvals
+FROM sys_user u
+LEFT JOIN fus_notification_preferences p ON p.member = u.id
+WHERE u.id = $1`,
+					params: [authority.actor.id]
+				}
+			);
+			const row = Option.getOrUndefined(found);
+			if (row === undefined)
+				return yield* Effect.fail(FuselageError.make('not_found', 'admission', 'Member not found.'));
+			const hasEmail = row.email !== null && isDeliverableEmail(row.email);
+			const hasPhone = row.phone !== null && isDeliverablePhone(row.phone);
+			const nextChannel =
+				decoded.input.channel ?? row.channel ?? (hasEmail ? 'email' : smsAvailable && hasPhone ? 'sms' : 'email');
+			const nextApprovals = decoded.input.approvals ?? row.approvals ?? false;
+			if (decoded.input.channel === 'sms' || (nextApprovals && nextChannel === 'sms')) {
+				if (!smsAvailable)
+					return yield* Effect.fail(invalid('SMS notifications are not enabled on this host.'));
+				if (!hasPhone)
+					return yield* Effect.fail(invalid('Add a mobile number to your account before using SMS notifications.'));
+			}
+			if (decoded.input.channel === 'email' || (nextApprovals && nextChannel === 'email')) {
+				if (!hasEmail)
+					return yield* Effect.fail(
+						invalid('Add a deliverable email address to your account before using email notifications.')
+					);
+			}
+			yield* db.write({
+				text: `INSERT INTO fus_notification_preferences (member, channel, approvals, updated_at)
+VALUES ($1, $2, $3, $4::timestamptz)
+ON CONFLICT (member) DO UPDATE SET channel = excluded.channel, approvals = excluded.approvals, updated_at = excluded.updated_at`,
+				params: [authority.actor.id, nextChannel, nextApprovals, b.now]
+			});
+			outcome = committed({ channel: nextChannel, approvals: nextApprovals });
 		} else if (decoded.callable === 'history.preview') {
 			const previewed = yield* restorePreview(yield* probe, decoded.input, authority, b);
 			outcome = previewed.ok ? committed(previewed.preview) : previewed.outcome;

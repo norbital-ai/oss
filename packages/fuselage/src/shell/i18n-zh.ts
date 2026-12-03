@@ -1266,5 +1266,25 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Ran the diagnosis': '已完成诊断',
 	'Running the diagnosis…': '正在运行诊断…',
 	'Reviewed history': '已查看历史',
-	'Reading history…': '正在读取历史…'
+	'Reading history…': '正在读取历史…',
+	'Show more': '展开全文',
+	'Show less': '收起',
+	'Delivery channel': '通知渠道',
+	SMS: '短信',
+	'No deliverable email': '未设置可用邮箱',
+	'SMS not enabled on this host': '当前主机未启用短信通知',
+	'No mobile number': '未设置手机号',
+	'Used when you subscribe to a Norbius run or enable approval alerts.':
+		'用于订阅 Norbius 运行通知或启用审批提醒。',
+	'Notify when approval is needed': '需要审批时通知我',
+	'Approval alerts': '审批提醒',
+	'Send an email or SMS when a workspace approval request needs your decision.':
+		'当工作区审批请求需要您处理时发送邮件或短信。',
+	'Notify me when done': '完成时通知我',
+	'Cancel completion notification': '取消完成通知',
+	'We’ll email {destination} when Norbius finishes or needs you.':
+		'Norbius 完成或需要您处理时，我们将发送邮件至 {destination}。',
+	'We’ll text {destination} when Norbius finishes or needs you.':
+		'Norbius 完成或需要您处理时，我们将发送短信至 {destination}。',
+	'Completion notification cancelled.': '已取消完成通知。'
 };

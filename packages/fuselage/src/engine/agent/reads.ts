@@ -28,14 +28,22 @@ export const agentRead = Effect.fn('Agents.read')(function* (
 ) {
 	switch (read.kind) {
 		case 'transcript': {
+			const viewer =
+				reader.as === 'caller' && reader.authority.actor.kind === 'member'
+					? reader.authority.actor.id
+					: null;
 			const [result, conv] = yield* db.read([
 				{
 					text: `SELECT ${MSG} FROM sys_message m WHERE conversation = $1${read.from === undefined ? '' : ' AND seq >= $2'} ORDER BY seq`,
 					params: read.from === undefined ? [read.conversation] : [read.conversation, read.from]
 				},
 				{
-					text: 'SELECT status, inputs, outputs FROM sys_conversation WHERE id = $1',
-					params: [read.conversation]
+					text: `SELECT status, inputs, outputs,
+	CASE WHEN $2::text IS NULL THEN false
+		ELSE EXISTS (SELECT 1 FROM fus_conversation_notify n WHERE n.conversation = sys_conversation.id AND n.member = $2::text)
+	END AS notify
+FROM sys_conversation WHERE id = $1`,
+					params: [read.conversation, viewer]
 				}
 			]);
 			if (result === undefined || conv === undefined)
@@ -43,6 +51,7 @@ export const agentRead = Effect.fn('Agents.read')(function* (
 			const rows = yield* rowsOf(result.rows);
 			const staff = reader.as === 'workspace' || isStaff(reader.authority);
 			const status = conv?.rows[0]?.['status'];
+			const notify = conv?.rows[0]?.['notify'] === true;
 			// the conversation's files, for the session rail: what came in and what its work made
 			const files = (key: 'inputs' | 'outputs') => {
 				const refs = conv?.rows[0]?.[key];
@@ -53,6 +62,7 @@ export const agentRead = Effect.fn('Agents.read')(function* (
 				...files('outputs'),
 				// the conversation's own status: a stop between steps leaves no row that says so
 				...(status === 'idle' || status === 'running' || status === 'stopped' ? { status } : {}),
+				...(notify ? { notify: true as const } : {}),
 				rows: rows.flatMap((row) => transcriptRow(row, staff, read.thread) ?? []),
 				...(read.from === undefined ? {} : { from: read.from }),
 				...(read.thread ? { thread: true } : {}),

@@ -40,13 +40,14 @@ export const noticeInsert = (
 		c.cte(
 			`${name}_source`,
 			`SELECT * FROM jsonb_to_recordset(${c.p(rows)}::jsonb)
-		AS v(id text, "to" jsonb, via jsonb, email boolean, title text, body text, link jsonb, once text, attachments jsonb)`
+		AS v(id text, "to" jsonb, via jsonb, email boolean, sms boolean, title text, body text, link jsonb, once text, attachments jsonb)`
 		),
 		c.cte(
 			`${name}_to`,
 			`SELECT v.id || ':' || mem.id AS id, v.id AS notice,
 		jsonb_build_object('channel', 'inbox', 'recipients', v."to")
-			|| CASE WHEN v.email THEN '{"email":true}'::jsonb ELSE '{}'::jsonb END AS "to", mem.id AS member,
+			|| CASE WHEN v.email THEN '{"email":true}'::jsonb ELSE '{}'::jsonb END
+			|| CASE WHEN coalesce(v.sms, false) THEN '{"sms":true}'::jsonb ELSE '{}'::jsonb END AS "to", mem.id AS member,
 		v.title, v.body, v.link, v.once || ':' || mem.id AS once, v.attachments
 	FROM ${name}_source v LEFT JOIN LATERAL (SELECT u.id FROM sys_user u
 		WHERE u.active AND u.kind = 'staff' AND EXISTS (SELECT 1 FROM jsonb_array_elements(v."to") r

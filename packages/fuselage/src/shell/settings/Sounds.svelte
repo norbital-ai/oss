@@ -1,20 +1,33 @@
 <script lang="ts">
-	import { Button, Icon } from '@norbital-ai/ui';
-	import { create_switch } from '@norbital-ai/ui/behaviors';
+	import { Button, Icon, cn } from '@norbital-ai/ui';
+	import { create_radio_group, create_switch, watch } from '@norbital-ai/ui/behaviors';
 	import { Stack, Inline } from '@norbital-ai/ui/layout';
 	import type { SoundStatus } from '../sounds.ts';
+
+	type NotificationPreferencesProps = {
+		readonly channel: 'email' | 'sms';
+		readonly approvals: boolean;
+		readonly email: string | null;
+		readonly phone: string | null;
+		readonly sms_available: boolean;
+		readonly saving?: boolean;
+		readonly on_channel: (channel: 'email' | 'sms') => void;
+		readonly on_approvals: (approvals: boolean) => void;
+	};
 
 	let {
 		enabled,
 		status,
 		on_change,
 		on_test,
+		notifications,
 		t
 	}: {
 		enabled: boolean;
 		status: SoundStatus;
 		on_change: (enabled: boolean) => void;
 		on_test: () => void;
+		notifications?: NotificationPreferencesProps | undefined;
 		t: (key: string) => string;
 	} = $props();
 
@@ -22,9 +35,115 @@
 		checked: () => enabled,
 		on_change: (next) => on_change(next)
 	});
+	const approvalsSwitch = create_switch({
+		checked: () => notifications?.approvals === true,
+		on_change: (next) => notifications?.on_approvals(next)
+	});
+	const CHANNELS = ['email', 'sms'] as const;
+	let optimisticChannel = $state<'email' | 'sms' | null>(null);
+	watch(
+		() => [notifications?.channel, notifications?.saving] as const,
+		([, saving]) => {
+			if (saving !== true) optimisticChannel = null;
+		}
+	);
+	const activeChannel = $derived(optimisticChannel ?? notifications?.channel ?? 'email');
+	const channelDisabled = (ch: 'email' | 'sms'): boolean => {
+		if (notifications === undefined || notifications.saving === true) return true;
+		return ch === 'email'
+			? notifications.email === null
+			: !notifications.sms_available || notifications.phone === null;
+	};
+	const channelRadio = create_radio_group({
+		items: () => CHANNELS,
+		value: () => activeChannel,
+		orientation: 'vertical',
+		disabled: (ch) => (ch === 'email' || ch === 'sms' ? channelDisabled(ch) : true),
+		on_change: (next) => {
+			if ((next === 'email' || next === 'sms') && !channelDisabled(next) && next !== activeChannel) {
+				optimisticChannel = next;
+				notifications?.on_channel(next);
+			}
+		}
+	});
+	const hasAnyDestination = $derived(
+		notifications !== undefined &&
+			(notifications.email !== null || (notifications.sms_available && notifications.phone !== null))
+	);
 </script>
 
 <Stack gap="lg">
+	{#if notifications !== undefined}
+		<Stack gap="sm">
+			<p class="text-xs font-medium text-foreground">{t('Delivery channel')}</p>
+			<div
+				{...channelRadio.root_attrs()}
+				aria-label={t('Delivery channel')}
+				class="grid gap-2"
+				data-notification-channel
+			>
+				{#each CHANNELS as ch (ch)}
+					{@const disabled = channelDisabled(ch)}
+					{@const selected = activeChannel === ch}
+					{@const destination =
+						ch === 'email'
+							? (notifications.email ?? t('No deliverable email'))
+							: !notifications.sms_available
+								? t('SMS not enabled on this host')
+								: (notifications.phone ?? t('No mobile number'))}
+					<button
+						{...channelRadio.item_attrs(ch)}
+						{@attach channelRadio.item(ch)}
+						type="button"
+						{disabled}
+						data-channel={ch}
+						class={cn(
+							'flex w-full items-center gap-3 rounded-lg border px-3 py-2.5 text-left text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50',
+							selected ? 'border-primary bg-accent/60' : 'border-border hover:bg-accent/40'
+						)}
+					>
+						<Icon
+							name={ch === 'email' ? 'lucide:mail' : 'lucide:message-square'}
+							class="size-4 shrink-0 text-muted-foreground"
+						/>
+						<span class="min-w-0 flex-1">
+							<span class="block text-sm font-medium">{t(ch === 'email' ? 'Email' : 'SMS')}</span>
+							<span class="block truncate text-xs text-muted-foreground">{destination}</span>
+						</span>
+						{#if selected}
+							<Icon name="lucide:check" class="size-4 shrink-0 text-primary" />
+						{/if}
+					</button>
+				{/each}
+			</div>
+			<p class="text-xs text-muted-foreground">
+				{t('Used when you subscribe to a Norbius run or enable approval alerts.')}
+			</p>
+		</Stack>
+
+		<Stack gap="sm">
+			<Button
+				variant="outline"
+				{...approvalsSwitch.attrs()}
+				disabled={notifications.saving === true || !hasAnyDestination}
+				aria-label={t('Notify when approval is needed')}
+				data-notification-approvals
+				class="w-full justify-start"
+			>
+				<Icon name="lucide:shield-check" class="size-4" />
+				<span>{t('Approval alerts')}</span>
+				<span class="ml-auto text-muted-foreground"
+					>{t(notifications.approvals ? 'On' : 'Off')}</span
+				>
+			</Button>
+			<p class="text-xs text-muted-foreground">
+				{t('Send an email or SMS when a workspace approval request needs your decision.')}
+			</p>
+		</Stack>
+
+		<div class="h-px bg-border"></div>
+	{/if}
+
 	<Stack gap="sm">
 		<Button
 			variant="outline"

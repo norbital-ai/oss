@@ -155,7 +155,7 @@ import { RateLimits, SessionAuthority, bindings } from '../protocol/http.ts';
 import { PublicPages, public_pages } from '../protocol/pages.ts';
 import { decode_read_request, plan_read_request, type ReadPlan } from '../protocol/read-request.ts';
 import { RowStateFields } from '../protocol/record-contracts.ts';
-import { ActReply, QReply, WireError } from '../protocol/schema.ts';
+import { ActReply, NoticeLink, QReply, WireError } from '../protocol/schema.ts';
 import { HEADERS, PATHS, refusal_of_status } from '../protocol/wire.ts';
 import { cookie_names } from '../shell/nav.ts';
 import {
@@ -864,7 +864,7 @@ const PushBody = Schema.Struct({
 	}),
 	title: Schema.String,
 	body: Schema.NullOr(Schema.String),
-	link: Schema.NullOr(Schema.Struct({ model: Schema.String, id: Schema.String })),
+	link: Schema.NullOr(NoticeLink),
 	path: Schema.String
 });
 

@@ -800,16 +800,15 @@
 					type="button"
 					variant="ghost"
 					class="h-9 w-full justify-start px-2 text-xs font-normal"
-					aria-label={t('Sounds')}
+					aria-label={t('Notifications')}
+					data-testid="workspace-notifications-settings"
 					onclick={() => {
 						menuOpen = false;
 						on_sounds();
 					}}
 				>
-					<Icon name={chimes ? 'lucide:volume-1' : 'lucide:volume-x'} class="size-3.5" />
-					<span>{t('Sounds')}</span><span class="ml-auto text-muted-foreground"
-						>{t(chimes ? 'On' : 'Off')}</span
-					>
+					<Icon name="lucide:bell" class="size-3.5" />
+					<span>{t('Notifications')}</span>
 				</Button>
 			{/if}
 			{#if on_feedback !== undefined}

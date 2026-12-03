@@ -47,7 +47,7 @@
 	} from '@norbital-ai/ui/behaviors';
 	import { Inline } from '@norbital-ai/ui/layout';
 	import { AccretionDisc, NorbiusStrip } from '@norbital-ai/ui/brand';
-	import { Button, Combobox, Dialog, format_handle, Icon, PreviewFrame, RowMenu, type ModelExposure, type UiContext } from '@norbital-ai/ui';
+	import { Button, Combobox, Dialog, format_handle, Icon, PreviewFrame, RowMenu, toast, type ModelExposure, type UiContext } from '@norbital-ai/ui';
 	import { studio_events, type AiModel, type StudioView } from '@norbital-ai/host-api';
 	import { ATTACHMENT_BYTES, type AgentConversation, type AgentRow } from '../../protocol/wire.ts';
 	import { messageFrame } from './decisions.ts';
@@ -434,6 +434,8 @@
 					read: { m: 'transcript', a: [conversation, { tail: WINDOW }] }
 				}, TranscriptReadAnswer)
 	);
+	let notify = $state(false);
+	let notify_pending = $state(false);
 	watch(
 		() => conversation,
 		(id) => {
@@ -442,6 +444,7 @@
 			automation = false;
 			inspecting = false;
 			transcriptStatus = 'idle';
+			notify = false;
 			// the last opened one outlives the tab; a new session (or one no longer found) forgets it
 			writePreference(storage_key, id);
 		}
@@ -457,6 +460,7 @@
 			automation = value.automation === true;
 			inspecting = value.read_only === true;
 			transcriptStatus = value.status ?? 'idle';
+			notify = value.notify === true;
 			inputs = (value.inputs ?? []).map((file) => ({
 				...file,
 				name: file.name ?? 'file',
@@ -781,6 +785,56 @@
 					Effect.sync(() => {
 						error = refused(answer);
 						if (error !== null) onRefused?.();
+					})
+				),
+				Effect.asVoid
+			)
+		);
+	}
+	const NotifyOutcome = Schema.Union([
+		Schema.Struct({ subscribed: Schema.Literal(false) }),
+		Schema.Struct({
+			subscribed: Schema.Literal(true),
+			channel: Schema.Literals(['email', 'sms']),
+			destination: Schema.String
+		})
+	]);
+	function toggleNotify(): void {
+		const id = conversation;
+		if (id === null || notify_pending) return;
+		const next = !notify;
+		notify_pending = true;
+		dispatch(
+			Effect.result(api.agent.set_notify(id, next)).pipe(
+				Effect.tap((answer) =>
+					Effect.sync(() => {
+						const problem = refused(answer);
+						if (problem !== null) {
+							toast.error(t(problem));
+							return;
+						}
+						if (answer._tag === 'Success' && answer.success.kind === 'committed') {
+							const parsed = Schema.decodeUnknownOption(NotifyOutcome)(answer.success.output);
+							if (parsed._tag === 'Some') {
+								notify = parsed.value.subscribed;
+								if (parsed.value.subscribed) {
+									const template =
+										parsed.value.channel === 'sms'
+											? t('We’ll text {destination} when Norbius finishes or needs you.')
+											: t('We’ll email {destination} when Norbius finishes or needs you.');
+									toast.success(template.replace('{destination}', parsed.value.destination));
+								} else {
+									toast.info(t('Completion notification cancelled.'));
+								}
+							} else {
+								notify = next;
+							}
+						}
+					})
+				),
+				Effect.ensuring(
+					Effect.sync(() => {
+						notify_pending = false;
 					})
 				),
 				Effect.asVoid
@@ -1429,6 +1483,7 @@
 					bind:dock_height={dockHeight}
 					plan={drafting ? current?.plan ?? null : null} plan_starting={starting}
 					on_plan_revise={() => (mode = 'plan')} on_plan_execute={() => plan(true)} on_plan_discard={() => plan(false)}
+					{notify} {notify_pending} on_toggle_notify={conversation === null ? undefined : toggleNotify}
 					{revision_pending} {drafting} {empty} {error} {models} chosen_model={chosenModel} on_pick_model={pickModel}
 					{meter} {catalog} {read} {nav} {entries} file_href={fileHref}
 					on_attach={attach} on_send={send} on_revise_inline={reviseInline} on_dequeue={dequeue} on_cancel_local={cancelLocal}

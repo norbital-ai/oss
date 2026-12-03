@@ -5,7 +5,7 @@ import { LIMITS } from '../contracts.ts';
 import { Transport } from '../ports.ts';
 import { type FacilityFailure, Port } from '@norbital-ai/host-api';
 import { FuselageError } from '../../protocol/errors.ts';
-import type { PushBody } from '../../protocol/schema.ts';
+import { NoticeLink, type PushBody } from '../../protocol/schema.ts';
 import { notice_path } from '../../protocol/wire.ts';
 import { prepareNoticeFiles } from '../notifications/notify.ts';
 import type { RunHandler } from '../services.ts';
@@ -30,7 +30,7 @@ const Notice = Schema.Struct({
 	id: Schema.String,
 	title: Schema.String,
 	body: Schema.NullOr(Schema.String),
-	link: Schema.NullOr(Schema.Struct({ model: Schema.String, id: Schema.String })),
+	link: Schema.NullOr(NoticeLink),
 	kind: Schema.Literals(['web', 'apns']),
 	endpoint: Schema.String,
 	keys: Schema.Json

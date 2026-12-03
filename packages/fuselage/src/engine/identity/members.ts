@@ -417,8 +417,10 @@ const setFlag = Effect.fn('Fuselage.setFlag')(function* (
 	identityPiece(s, 'changed', 'sys_user', `UPDATE sys_user SET ${flag} = ${s.p(value)}, revision = revision + 1
 	WHERE id = ${u} AND (NOT (admin AND active) OR ${keep})`);
 	identityHistory(s, 'sys_user', 'changed', now, by(auth), h.writes, writerOf(auth).depth);
-	if (flag === 'active' && !value)
+	if (flag === 'active' && !value) {
 		s.cte('push', `DELETE FROM fus_push_subscriptions WHERE "user" = ${u} AND EXISTS (SELECT 1 FROM changed)`);
+		s.cte('agent_notify', `DELETE FROM fus_conversation_notify WHERE member = ${u} AND EXISTS (SELECT 1 FROM changed)`);
+	}
 	if (flag === 'active') projection(h, s, 'changed', now);
 	const result = yield* write(h, s, Schema.Struct({ ...CapturedResult.fields, found: Schema.Boolean }),
 		`EXISTS (SELECT 1 FROM sys_user WHERE id = ${u}) AS found`, ADMINS);

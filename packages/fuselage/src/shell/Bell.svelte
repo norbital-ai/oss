@@ -12,8 +12,14 @@
 	import { SOUNDS, noticeArrivals, type Sounds } from './sounds.ts';
 	import { Button, Icon, Popover, Spinner, cn } from '@norbital-ai/ui';
 	import { Imposter, Inline, Scroll, Stack } from '@norbital-ai/ui/layout';
-	import { notice_path } from '../protocol/wire.ts';
-	import { noticeAge, sortNotices, type NoticeGroup } from './notices.ts';
+	import { notice_target } from '../protocol/wire.ts';
+	import {
+		hasNoticeUrl,
+		noticeAge,
+		noticeSegments,
+		sortNotices,
+		type NoticeGroup
+	} from './notices.ts';
 	import type { NoticeRow } from '../protocol/schema.ts';
 	import { NoticesReadAnswer, type ShellApi } from './api-types.ts';
 	import type { ShellFuselage } from './runtime.ts';
@@ -45,6 +51,7 @@
 	let open = $state(false),
 		showWorkspace = $state(false);
 	let read_open = $state(false);
+	let expanded_groups = $state<ReadonlySet<string>>(new Set());
 	let read_on_open = $state<ReadonlySet<string> | null>(null);
 	// Reading a line changes its styling now; it moves into history only on the next open.
 	const archived = (group: NoticeGroup) => group.unread.length === 0 &&
@@ -59,6 +66,7 @@
 	const workspaceUnread = $derived(workspace.reduce((count, group) => count + group.unread.length, 0));
 	function opened(next: boolean): void {
 		open = next;
+		expanded_groups = new Set();
 		if (!next) return;
 		read_open = false;
 		showWorkspace = false;
@@ -82,11 +90,55 @@
 	const mark_read = (ids: readonly string[]) => {
 		if (ids.length > 0) fork(api.mark_notices_read(ids), () => {});
 	};
-	function openGroup(group: NoticeGroup, newest: NoticeRow): void {
+	function toggleExpand(rowKey: string, group: NoticeGroup): void {
 		mark_read(group.unread);
-		if (newest.link === null) return;
+		const next = new Set(expanded_groups);
+		if (next.has(rowKey)) next.delete(rowKey);
+		else next.add(rowKey);
+		expanded_groups = next;
+	}
+	function followTarget(target: NonNullable<ReturnType<typeof notice_target>>): void {
 		open = false;
-		on_navigate(notice_path(newest.link));
+		if (target.kind === 'path') {
+			on_navigate(target.href);
+			return;
+		}
+		try {
+			const parsed = new URL(target.href);
+			if (parsed.origin === location.origin) {
+				on_navigate(`${parsed.pathname}${parsed.search}${parsed.hash}`);
+				return;
+			}
+		} catch {
+			// fall through to external open
+		}
+		window.open(target.href, '_blank', 'noopener,noreferrer');
+	}
+	function followInlineUrl(event: MouseEvent, href: string, group: NoticeGroup): void {
+		mark_read(group.unread);
+		try {
+			const parsed = new URL(href);
+			if (parsed.origin === location.origin) {
+				event.preventDefault();
+				open = false;
+				on_navigate(`${parsed.pathname}${parsed.search}${parsed.hash}`);
+				return;
+			}
+		} catch {
+			// allow default external anchor behavior
+		}
+		open = false;
+	}
+	function openGroup(rowKey: string, group: NoticeGroup, newest: NoticeRow): void {
+		mark_read(group.unread);
+		const target = notice_target(newest.link);
+		if (target === null) {
+			const body = newest.body ?? '';
+			if (body !== '' || group.rows.length > 1 || newest.title.length > 50)
+				toggleExpand(rowKey, group);
+			return;
+		}
+		followTarget(target);
 	}
 	const rowKeys = $derived.by((): readonly string[] => {
 		const out: string[] = [];
@@ -197,6 +249,18 @@
 	);
 </script>
 
+{#snippet linkedText(text: string, group: NoticeGroup)}
+	{#each noticeSegments(text) as seg, index (index)}
+		{#if seg.kind === 'link'}<a
+				href={seg.href}
+				target="_blank"
+				rel="noopener noreferrer"
+				class="break-all text-primary underline underline-offset-2 hover:opacity-80"
+				onclick={(event) => followInlineUrl(event, seg.href, group)}>{seg.text}</a
+			>{:else}{seg.text}{/if}
+	{/each}
+{/snippet}
+
 {#snippet section(groups: readonly NoticeGroup[], scope: 'personal' | 'workspace', prefix: string)}
 	<Stack as="ul" gap="none" divided>
 		{#each groups as group (group.key)}
@@ -205,12 +269,20 @@
 				{@const fresh = group.unread.length > 0}
 				{@const rowKey = `${prefix}:${group.key}`}
 				{@const rov = roving.item_attrs(rowKey)}
+				{@const target = notice_target(newest.link)}
 				{@const updates =
 					group.rows.length > 1
 						? t('{count} updates').replace('{count}', String(group.rows.length))
 						: null}
 				{@const detail = [updates, newest.body].filter(Boolean).join(' · ')}
-				<li>
+				{@const isExpanded = expanded_groups.has(rowKey)}
+				{@const expandable =
+					detail.length > 90 ||
+					detail.includes('\n') ||
+					newest.title.length > 50 ||
+					group.rows.length > 1 ||
+					hasNoticeUrl(detail)}
+				<li data-notice-expanded={isExpanded ? 'true' : undefined}>
 					<button
 						type="button"
 						tabindex={rov.tabindex}
@@ -219,18 +291,19 @@
 						data-notice={group.key}
 						data-notice-scope={scope}
 						data-read={!fresh}
-						onclick={() => openGroup(group, newest)}
+						onclick={() => openGroup(rowKey, group, newest)}
 						class="min-h-11 w-full px-3 py-2 text-left outline-none hover:bg-accent focus-visible:bg-accent"
 					>
-						<Inline as="span" gap="xs">
+						<Inline as="span" gap="xs" align="start">
 							<span
-								class={cn('size-1.5 shrink-0 rounded-full', fresh && 'bg-primary')}
+								class={cn('mt-1.5 size-1.5 shrink-0 rounded-full', fresh && 'bg-primary')}
 								aria-hidden="true"
 							></span>
 							<span
-							title={newest.title}
+								title={newest.title}
 								class={cn(
-									'min-w-0 flex-1 truncate text-xs',
+									'min-w-0 flex-1 text-xs break-words',
+									!isExpanded && 'line-clamp-2',
 									fresh ? 'font-medium' : 'text-muted-foreground'
 								)}>{newest.title}</span
 							>
@@ -238,10 +311,101 @@
 								>{noticeAge(newest.at, now)}</time
 							>
 						</Inline>
-						{#if detail !== ''}<span title={detail} class="block truncate pl-2.5 text-tiny text-muted-foreground"
+						{#if !isExpanded && detail !== ''}<span
+								title={detail}
+								class="mt-0.5 line-clamp-3 pl-2.5 text-tiny break-words text-muted-foreground"
 								>{detail}</span
 							>{/if}
 					</button>
+					{#if isExpanded}
+						<div class="space-y-2 px-3 pb-2.5 pl-5.5 text-tiny" data-notice-detail>
+							{#if newest.body}
+								<p class="whitespace-pre-wrap break-words text-foreground/90">
+									{@render linkedText(newest.body, group)}
+								</p>
+							{/if}
+							{#if group.rows.length > 1}
+								<ul class="space-y-1.5 border-t border-border/60 pt-2">
+									{#each group.rows.slice(1) as older (older.id)}
+										<li class="space-y-0.5 text-muted-foreground">
+											<div class="flex items-baseline justify-between gap-2">
+												<span class="font-medium text-foreground/80 break-words">{older.title}</span>
+												<time class="shrink-0 tabular-nums" datetime={older.at}
+													>{noticeAge(older.at, now)}</time
+												>
+											</div>
+											{#if older.body}
+												<p class="whitespace-pre-wrap break-words">
+													{@render linkedText(older.body, group)}
+												</p>
+											{/if}
+										</li>
+									{/each}
+								</ul>
+							{/if}
+							<div class="flex items-center justify-between gap-2 pt-0.5">
+								{#if target !== null}
+									<button
+										type="button"
+										data-notice-cta
+										class="inline-flex cursor-pointer items-center gap-1 font-medium text-primary hover:underline"
+										onclick={() => {
+											mark_read(group.unread);
+											followTarget(target);
+										}}
+									>
+										<span>{target.label ?? t('Open')}</span>
+										<Icon
+											name={target.kind === 'url' ? 'lucide:external-link' : 'lucide:arrow-right'}
+											class="size-3 shrink-0"
+										/>
+									</button>
+								{:else}
+									<span></span>
+								{/if}
+								<button
+									type="button"
+									data-notice-expand
+									class="cursor-pointer text-muted-foreground hover:text-foreground hover:underline"
+									onclick={() => toggleExpand(rowKey, group)}
+								>
+									{t('Show less')}
+								</button>
+							</div>
+						</div>
+					{:else if expandable || target?.label !== undefined}
+						<div class="flex items-center justify-between gap-2 px-3 pb-2 pl-5.5 text-tiny">
+							{#if target !== null && target.label !== undefined}
+								<button
+									type="button"
+									data-notice-cta
+									class="inline-flex cursor-pointer items-center gap-1 font-medium text-primary hover:underline"
+									onclick={() => {
+										mark_read(group.unread);
+										followTarget(target);
+									}}
+								>
+									<span>{target.label}</span>
+									<Icon
+										name={target.kind === 'url' ? 'lucide:external-link' : 'lucide:arrow-right'}
+										class="size-3 shrink-0"
+									/>
+								</button>
+							{:else}
+								<span></span>
+							{/if}
+							{#if expandable}
+								<button
+									type="button"
+									data-notice-expand
+									class="cursor-pointer text-muted-foreground hover:text-foreground hover:underline"
+									onclick={() => toggleExpand(rowKey, group)}
+								>
+									{t('Show more')}
+								</button>
+							{/if}
+						</div>
+					{/if}
 				</li>
 			{/if}
 		{/each}

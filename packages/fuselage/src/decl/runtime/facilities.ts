@@ -267,6 +267,16 @@ type ConversationDefinition = {
 	[D in IntegrationName]: [ConversationOf<D>] extends [never] ? never : D;
 }[IntegrationName];
 /**
+ * Where a notice points: a record sheet (`{ model, id }`), a workspace path (`{ path: '/app/...' }`),
+ * or an external `http(s)://` URL (`{ url }`). Optional `label` customizes the CTA text in the inbox and email;
+ * WhatsApp, SMS, chat and plain-text email embed the resolved URL inline.
+ */
+export type NoticeLink = (
+	| RecordRef
+	| { readonly path: string }
+	| { readonly url: string }
+) & { readonly label?: string };
+/**
  * One notice passed to `ctx.notify`.
  *
  * Every notice lands in each recipient's in-app inbox (`sys_notification`), live stream and web/APNs push
@@ -302,8 +312,8 @@ export type Notice<To = Recipient> = {
 	via?: readonly ('email' | InstanceId<ConversationDefinition>)[];
 	/** Optional files or render-at-delivery documents attached to the inbox notice and `via` channel sends. */
 	attachments?: readonly NoticeAttachment[];
-	/** Record opened in the workspace's record sheet (and linked from push and transactional emails); defaults to the event's record. */
-	link?: RecordRef;
+	/** Target opened in the workspace or browser (record sheet, workspace path, or external URL); defaults to the event's record. */
+	link?: NoticeLink;
 	/** Deduplication key (scoped per recipient for inbox/email/push), so retried business work does not repeat notices. */
 	once?: string;
 };

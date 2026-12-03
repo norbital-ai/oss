@@ -14,6 +14,8 @@ import { stableId } from '../conversations/store.ts';
 import { Captured, CapturedResult, capturedFields, nativeCommit } from '../db/captured.ts';
 import { Live, Wake } from '../services.ts';
 import { FuselageError } from '../../protocol/errors.ts';
+import { NoticeLink } from '../../protocol/schema.ts';
+import { is_safe_notice_path, is_safe_notice_url, notice_url } from '../../protocol/wire.ts';
 import { Chain } from '../write/sql.ts';
 import { NOTICE_DELIVER, noticePiece } from './queue.ts';
 import { next_due } from '../runs/queue.ts';
@@ -63,7 +65,7 @@ const Notice = Schema.Struct({
 	to: Schema.Array(Recipient),
 	via: Schema.optionalKey(Schema.Array(Schema.String)),
 	attachments: Schema.optionalKey(Schema.Array(Schema.Union([FileLink, Document]))),
-	link: Schema.optionalKey(Schema.Struct({ model: Schema.String, id: Schema.String })),
+	link: Schema.optionalKey(NoticeLink),
 	once: Schema.optionalKey(Schema.String)
 });
 type Notice = typeof Notice.Type;
@@ -77,9 +79,11 @@ export type NoticeInsert = {
 	via: readonly string[];
 	/** Also email each member recipient through the host's mail port (`via: ['email']`). */
 	email: boolean;
+	/** Also SMS each member recipient through the host's SMS port (subscribed alerts). */
+	sms?: boolean;
 	title: string;
 	body: string | null;
-	link: { model: string; id: string } | null;
+	link: NoticeLink | null;
 	/** The dedupe key: the author's `once`, else the notice's own id, so a retried run inserts nothing twice. */
 	once: string;
 	attachments: readonly Attachment[];
@@ -89,7 +93,7 @@ export type NoticeContext = {
 	/** The notices' id prefix, stable per event or call (`<prefix>:<index>`). */
 	readonly id: string;
 	/** Where a notice without `link` points. */
-	readonly link?: { readonly model: string; readonly id: string } | undefined;
+	readonly link?: NoticeLink | undefined;
 	/** An approval event's requester and current approvers; elsewhere `'requester'` and `'approvers'` reach nobody. */
 	readonly approval?:
 		{ readonly requester: string | null; readonly approvers: typeof ApprovalRecipients.Type } | undefined;
@@ -167,6 +171,16 @@ export const noticeRows = Effect.fn('Fuselage.noticeRows')(function* (
 						'guest',
 						`A notice channel '${channel}' must be 'email' or name a conversation connection.`
 					)
+				);
+		}
+		if (notice.link !== undefined) {
+			if ('path' in notice.link && !is_safe_notice_path(notice.link.path))
+				return yield* Effect.fail(
+					FuselageError.make('invalid_input', 'guest', `A notice link path must start with '/'.`)
+				);
+			if ('url' in notice.link && !is_safe_notice_url(notice.link.url))
+				return yield* Effect.fail(
+					FuselageError.make('invalid_input', 'guest', `A notice link url must start with 'http://' or 'https://'.`)
 				);
 		}
 		const id = `${ctx.id}:${index}`;
@@ -249,13 +263,14 @@ export const prepareNoticeFiles = Effect.fn('Fuselage.prepareNoticeFiles')(funct
 export const notice_sends = Effect.fn('Fuselage.noticeSends')(function* (
 	m: EngineManifest,
 	db: TenantDbShape,
-	ids: readonly string[]
+	ids: readonly string[],
+	publicUrl?: string
 ) {
 	const graph = yield* teamGraph(db),
 		signupPolicies = m.workspace.signup?.policies ?? [];
 	const [notes, users] = yield* db.read([
 		sql(
-			`SELECT n.id,n.recipient,n.title,n.body,n.attachments,i.integration,i.owner
+			`SELECT n.id,n.recipient,n.title,n.body,n.link,n.attachments,i.integration,i.owner
 			FROM sys_notification n LEFT JOIN sys_integration i ON i.id=n.recipient->>'channel'
 			WHERE n.member IS NULL AND n.id IN (SELECT jsonb_array_elements_text($1::jsonb))`,
 			JSON.stringify(ids)
@@ -269,7 +284,7 @@ export const notice_sends = Effect.fn('Fuselage.noticeSends')(function* (
 		return yield* Effect.fail(DbError.make('XX000', 'The database did not answer the notification delivery reads.'));
 	const notices = yield* decodeRows(Schema.Struct({
 		id: Schema.String, recipient: Schema.Json, title: Schema.String,
-		body: Schema.NullOr(Schema.String), attachments: Schema.Json,
+		body: Schema.NullOr(Schema.String), link: Schema.NullOr(NoticeLink), attachments: Schema.Json,
 		integration: Schema.NullOr(Schema.String), owner: Schema.NullOr(Schema.String)
 	}), notes);
 	const recipients = yield* decodeRows(Schema.Struct({
@@ -302,7 +317,30 @@ export const notice_sends = Effect.fn('Fuselage.noticeSends')(function* (
 			)
 		);
 		const title = String(n['title']),
-			text = typeof n['body'] === 'string' && n['body'] !== '' ? String(n['body']) : title;
+			bodyText = typeof n['body'] === 'string' && n['body'] !== '' ? String(n['body']) : title;
+		const resolvedUrl =
+			n.link === null
+				? null
+				: 'url' in n.link && is_safe_notice_url(n.link.url)
+					? n.link.url
+					: publicUrl !== undefined && publicUrl !== ''
+						? notice_url(publicUrl, n.link)
+						: null;
+		const linkLine =
+			resolvedUrl === null || bodyText.includes(resolvedUrl)
+				? null
+				: n.link?.label
+					? `${n.link.label}: ${resolvedUrl}`
+					: resolvedUrl;
+		const text = linkLine === null ? bodyText : `${bodyText}\n\n${linkLine}`;
+		const chatText =
+			bodyText === title
+				? linkLine === null
+					? title
+					: `${title}\n\n${linkLine}`
+				: linkLine === null
+					? `${title}\n${bodyText}`
+					: `${title}\n${bodyText}\n\n${linkLine}`;
 		for (const u of members) {
 			// the member's handle of the conversation's kind (a phone as its digits), at the driver's `address`
 			const own = conv.handle === null ? null : u[conv.handle],
@@ -317,7 +355,7 @@ export const notice_sends = Effect.fn('Fuselage.noticeSends')(function* (
 					? { to: [handle], subject: title, text, attachments: n['attachments'] ?? [] }
 					: {
 							to: handle,
-							text: text === title ? title : `${title}\n${text}`,
+							text: chatText,
 							attachments: n['attachments'] ?? []
 						};
 			sends.push({ slot, message, id: stableId('notice', String(n['id']), String(u['id'])) });

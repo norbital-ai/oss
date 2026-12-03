@@ -680,6 +680,15 @@ export type AgentsShape = {
 	readonly resume: (id: string) => Effect.Effect<TurnResult, EngineError>;
 	readonly set_model: (id: string, model: string) => Effect.Effect<void, EngineError>;
 	readonly set_agent: (id: string, agent: string) => Effect.Effect<void, EngineError>;
+	readonly set_notify: (
+		id: string,
+		member: string,
+		notify: boolean
+	) => Effect.Effect<
+		| { readonly subscribed: false }
+		| { readonly subscribed: true; readonly channel: 'email' | 'sms'; readonly destination: string },
+		EngineError
+	>;
 	/** A queued input is edited in place (`none`); a consumed one is superseded by a new queued input (its id). */
 	readonly revise: (
 		messageId: string,

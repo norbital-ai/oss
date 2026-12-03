@@ -3182,4 +3182,65 @@ describe('system agent tasks', () => {
 			})
 		)
 	);
+
+	it.live('per-run Norbius notify sends transactional email or SMS once on turn completion with a direct conversation link, and stop cancels it', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { agent, t, user } = yield* setup([
+					say('Reconciliation complete: 3 invoices matched.'),
+					say('Second follow-up complete.')
+				]);
+				const ann = yield* user('ann', { team: 'rep' });
+				yield* t.db.write({
+					text: `UPDATE sys_user SET email = 'ann@acme.io', phone = '+6591234567' WHERE id = $1`,
+					params: [ann]
+				});
+				const c = yield* agent.start({ owner: ann, title: 'Kingdee check' });
+				expect(yield* agent.set_notify(c, ann, true)).toEqual({
+					subscribed: true,
+					channel: 'email',
+					destination: 'ann@acme.io'
+				});
+				yield* agent.post({ conversation: c, as: { member: ann }, text: 'Run reconciliation' });
+				expect((yield* agent.drain(c)).reply?.text).toBe('Reconciliation complete: 3 invoices matched.');
+				t.clock.advance('5s');
+				yield* t.run_due();
+
+				const mails = t.fakes.sent.filter((m) => m._tag === 'Mail' && m.to === 'ann@acme.io');
+				expect(mails).toHaveLength(1);
+				expect(mails[0]).toMatchObject({
+					_tag: 'Mail',
+					to: 'ann@acme.io',
+					subject: expect.stringContaining('Norbius finished · Kingdee check'),
+					text: expect.stringContaining('Reconciliation complete: 3 invoices matched.'),
+					link: expect.stringContaining(`/?agent=${encodeURIComponent(c)}`)
+				});
+
+				// Subscription was consumed: a second turn without re-subscribing sends nothing.
+				yield* agent.post({ conversation: c, as: { member: ann }, text: 'Follow up' });
+				expect((yield* agent.drain(c)).reply?.text).toBe('Second follow-up complete.');
+				t.clock.advance('5s');
+				yield* t.run_due();
+				expect(t.fakes.sent.filter((m) => m._tag === 'Mail' && m.to === 'ann@acme.io')).toHaveLength(1);
+
+				// Switching preference to SMS delivers via SMS on the next subscribed run, and stop cancels it.
+				yield* t.db.write({
+					text: `INSERT INTO fus_notification_preferences(member, channel, approvals) VALUES ($1, 'sms', false)
+ON CONFLICT (member) DO UPDATE SET channel = 'sms'`,
+					params: [ann]
+				});
+				expect(yield* agent.set_notify(c, ann, true)).toEqual({
+					subscribed: true,
+					channel: 'sms',
+					destination: '+6591234567'
+				});
+				yield* agent.stop(c);
+				const remaining = yield* t.db.rows(Schema.Struct({ member: Schema.String }), {
+					text: 'SELECT member FROM fus_conversation_notify WHERE conversation = $1',
+					params: [c]
+				});
+				expect(remaining).toEqual([]);
+			})
+		)
+	);
 });

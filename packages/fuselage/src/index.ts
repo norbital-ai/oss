@@ -85,6 +85,7 @@ export type {
 	ImageFacts,
 	Notice,
 	NoticeAttachment,
+	NoticeLink,
 	Notify,
 	Recipient,
 	Schedule,

@@ -39,6 +39,7 @@ import {
 } from '../contracts.ts';
 import type { EngineError } from '../errors.ts';
 import type { NoticeInsert } from '../notifications/notify.ts';
+import { noticePiece } from '../notifications/queue.ts';
 import { catalog_of } from '../access/pred.ts';
 import { canonical, q, RECORD_LABEL_COLUMN } from '@norbital-ai/store';
 import { FuselageError } from '../../protocol/errors.ts';
@@ -216,6 +217,49 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 	 * The request, a resubmit, a step's approval handing it to the next step and the standing decision are events for the
 	 * verb's effect, separate from committed row changes.
 	 */
+	/** Notifies active staff approvers who opted into approval alerts via their preferred transactional channel. */
+	const notifySubscribedApprovers = (
+		c: Chain,
+		name: string,
+		when: string,
+		params: {
+			stepName: string;
+			teams: readonly string[];
+			users: readonly string[];
+			requesterUser: string | null;
+			model: string;
+			record: string;
+			action: string;
+			label?: string | undefined;
+			oncePrefix: string;
+			now: string;
+		}
+	) => {
+		if (params.teams.length === 0 && params.users.length === 0) return;
+		const direct = memberTeams(m.workspace, c.shared('now', params.now));
+		const display = params.label ?? params.model;
+		const title = `Approval needed · ${display}`;
+		const body = `${params.stepName}: ${params.action} on ${display} awaits your decision.`;
+		const link = { model: params.model, id: params.record, label: 'Review approval' };
+		noticePiece(
+			c,
+			name,
+			`INSERT INTO sys_notification (id, recipient, member, title, body, link, once, attachments, at)
+SELECT ${c.p(params.oncePrefix)} || ':' || u.id,
+	jsonb_build_object('channel', 'inbox', 'recipients', jsonb_build_array(jsonb_build_object('user', u.id)),
+		'email', p.channel = 'email', 'sms', p.channel = 'sms'),
+	u.id, ${c.p(title)}, ${c.p(body)}, ${c.p(link)}::jsonb,
+	${c.p(params.oncePrefix)} || ':' || u.id, '[]'::jsonb, ${c.shared('now', params.now)}::timestamptz
+FROM sys_user u
+JOIN fus_notification_preferences p ON p.member = u.id AND p.approvals IS TRUE
+WHERE u.active AND u.kind = 'staff'
+	AND (${params.requesterUser === null ? 'true' : `u.id IS DISTINCT FROM ${c.p(params.requesterUser)}`})
+	AND (u.id IN (SELECT jsonb_array_elements_text(${c.p([...params.users])}::jsonb))
+		OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(${c.p([...params.teams])}::jsonb) t(team) WHERE t.team = ANY(${direct})))
+	AND (${when})
+ON CONFLICT (once) DO NOTHING`
+		);
+	};
 	const approvalEffects = (
 		a: Pick<Stored, 'id' | 'model' | 'user' | 'action'>,
 		route: StepsSnapshot,
@@ -381,6 +425,17 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 					);
 					refuseDeep(c, runs, 'EXISTS (SELECT 1 FROM ap_state)');
 					if (runs.length > 0) enqueue(c, runs, { when: 'EXISTS (SELECT 1 FROM ap_state)' });
+					notifySubscribedApprovers(c, 'ap_notify', 'EXISTS (SELECT 1 FROM ap_state)', {
+						stepName: route.steps[0]?.name ?? 'Approval',
+						teams: shown.teams,
+						users: shown.users,
+						requesterUser: user,
+						model: act.model,
+						record: act.record,
+						action: act.action,
+						oncePrefix: `approval-needed:${request_id}:0:0`,
+						now: b.now
+					});
 				}
 			};
 		}),
@@ -468,6 +523,18 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 					);
 					refuseDeep(c, runs, 'EXISTS (SELECT 1 FROM ap_resubmit)');
 					if (runs.length > 0) enqueue(c, runs, { when: 'EXISTS (SELECT 1 FROM ap_resubmit)' });
+					notifySubscribedApprovers(c, 'ap_resubmit_notify', 'EXISTS (SELECT 1 FROM ap_resubmit)', {
+						stepName: route.steps[next.step]?.name ?? 'Approval',
+						teams: shown.teams,
+						users: shown.users,
+						requesterUser: a.user,
+						model: a.model,
+						record: a.record,
+						action: a.action,
+						label: a.log.findLast((e) => e.label !== undefined)?.label,
+						oncePrefix: `approval-needed:${a.id}:${next.step}:${a.log.length}`,
+						now: b.now
+					});
 				}
 			};
 		})
@@ -661,6 +728,19 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 						missing_only: true
 					});
 				if (!open) settleApprovalEffects(m, c, a.id, stands, now, writerOf(auth).depth);
+				if (move === 'approve' && next.state === 'Pending')
+					notifySubscribedApprovers(c, 'ap_next_notify', 'EXISTS (SELECT 1 FROM up)', {
+						stepName: a.route.steps[next.step]?.name ?? 'Approval',
+						teams: shown.teams,
+						users: shown.users,
+						requesterUser: a.user,
+						model: a.model,
+						record: a.record,
+						action: a.action,
+						label,
+						oncePrefix: `approval-needed:${a.id}:${next.step}:${a.log.length}`,
+						now
+					});
 				c.assert(
 					'(SELECT count(*) FROM up) = 1',
 					'conflict',

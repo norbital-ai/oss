@@ -20,6 +20,7 @@ import { Files, Logs, type LogsShape } from '../ports.ts';
 import { TenantDb } from '../db/tenant-db.ts';
 import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
 import {
+	Activation,
 	Conversations as ConversationsTag,
 	Manifest,
 	Live,
@@ -78,6 +79,8 @@ type ConversationsConfig = {
 	announce?: (at: string) => Effect.Effect<void>;
 	/** The outbound area's delivery (`integrations.deliver`), its reports and reply matching. */
 	outbound: Pick<OutboundShape, 'deliver' | 'delivered' | 'reference'>;
+	/** Public workspace URL used to resolve notice links into clickable URLs in chat/email deliveries. */
+	publicUrl?: string;
 };
 /** The instance a message arrived on: its definition, the kind of messages it carries and its owner (personal: sync only). */
 type Instance = {
@@ -830,7 +833,7 @@ export function conversations(cfg: ConversationsConfig) {
 			Predicate.isObject(input) && Array.isArray(input['ids']) ? input['ids'].map(String) : [];
 		if (ids.length === 0) return { queued: 0, skipped: 0 };
 		yield* cfg.filesReady(ids);
-		const { sends, skipped } = yield* notice_sends(m, db, ids);
+		const { sends, skipped } = yield* notice_sends(m, db, ids, cfg.publicUrl);
 		for (const s of sends) yield* send(s.slot, s.message, { id: s.id });
 		return { queued: sends.length, skipped };
 	});
@@ -849,6 +852,7 @@ export const ConversationsLive = Layer.effect(
 	ConversationsTag,
 	Effect.gen(function* () {
 		const manifest = yield* Manifest,
+			activation = yield* Activation,
 			db = yield* TenantDb,
 			live = yield* Live,
 			files = yield* Files,
@@ -868,7 +872,8 @@ export const ConversationsLive = Layer.effect(
 			filesReady: (ids) => prepareNoticeFiles(ids).pipe(Effect.provideContext(fileContext)),
 			logs: yield* Logs,
 			outbound,
-			announce: wake.at
+			announce: wake.at,
+			publicUrl: activation.public_url
 		});
 		yield* handlers.register(api.handlers);
 		return api;

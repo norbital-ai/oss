@@ -2,7 +2,7 @@
 // Pure data and pure functions; the bodies' types are their Schemas' (`schema.ts`).
 import type { ActOutcome, EngineActor } from '../engine/contracts.ts';
 import { FuselageError, CODE } from './errors.ts';
-import type { WireError } from './schema.ts';
+import type { NoticeLink, WireError } from './schema.ts';
 
 export const FUSELAGE = '/__fuselage';
 /** The integrations a member may connect (a canonical path keeps no trailing slash). */
@@ -64,11 +64,50 @@ export const PATHS = {
 	/** `POST`: streams `filter.describe` progress steps and final filter/sort over SSE. */
 	filter_describe: `${FUSELAGE}/filter/describe`
 } as const;
-/** The workspace path a notice opens: its linked record over the inbox, or the inbox. */
-export const notice_path = (link: { readonly model: string; readonly id: string } | null): string =>
-	link === null
-		? '/inbox'
-		: `/inbox?record=${encodeURIComponent(link.model)}/${encodeURIComponent(link.id)}`;
+/** A safe workspace-relative path (`/` without protocol-relative `//` or control characters). */
+export const is_safe_notice_path = (path: string): boolean =>
+	path.startsWith('/') && !path.startsWith('//') && !/[\r\n\0]/.test(path);
+/** A safe external URL (`http://` or `https://`). */
+export const is_safe_notice_url = (url: string): boolean => {
+	try {
+		const parsed = new URL(url);
+		return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+	} catch {
+		return false;
+	}
+};
+/** The workspace path a notice opens: its linked record over the inbox, its workspace path, or the inbox. */
+export const notice_path = (link: NoticeLink | null): string => {
+	if (link === null) return '/inbox';
+	if ('model' in link)
+		return `/inbox?record=${encodeURIComponent(link.model)}/${encodeURIComponent(link.id)}`;
+	if ('path' in link) return is_safe_notice_path(link.path) ? link.path : '/inbox';
+	return '/inbox';
+};
+/** The full clickable URL for a notice (external URL when given, else under the workspace's `publicUrl`). */
+export const notice_url = (publicUrl: string, link: NoticeLink | null): string =>
+	link !== null && 'url' in link && is_safe_notice_url(link.url)
+		? link.url
+		: under(publicUrl, notice_path(link));
+/** The resolved navigation target for UI and CTA rendering, or `null` when the notice carries no valid link. */
+export const notice_target = (
+	link: NoticeLink | null
+):
+	| { readonly kind: 'path'; readonly href: string; readonly label?: string }
+	| { readonly kind: 'url'; readonly href: string; readonly label?: string }
+	| null => {
+	if (link === null) return null;
+	const label = link.label;
+	if ('url' in link)
+		return is_safe_notice_url(link.url)
+			? { kind: 'url', href: link.url, ...(label === undefined ? {} : { label }) }
+			: null;
+	if ('path' in link)
+		return is_safe_notice_path(link.path)
+			? { kind: 'path', href: link.path, ...(label === undefined ? {} : { label }) }
+			: null;
+	return { kind: 'path', href: notice_path(link), ...(label === undefined ? {} : { label }) };
+};
 /** The most one agent-panel attachment holds; a larger file is refused whole, before and at upload. */
 export const ATTACHMENT_BYTES = 25 * 1024 * 1024;
 /** The service worker web push needs, served by the shell host with `Service-Worker-Allowed: /`. */

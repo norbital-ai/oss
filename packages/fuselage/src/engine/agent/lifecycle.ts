@@ -3,9 +3,10 @@ import { Port, type TaskEnd } from '@norbital-ai/host-api';
 import { Effect, FiberSet, PubSub, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
-import { CapturedResult, nativeCommit } from '../db/captured.ts';
+import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
 import { sql } from '../db/sql.ts';
 import type { EngineError } from '../errors.ts';
+import { noticePiece } from '../notifications/queue.ts';
 import { next_due } from '../runs/queue.ts';
 import { Chain } from '../write/sql.ts';
 import type { AgentStore } from './messages.ts';
@@ -125,6 +126,122 @@ export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 		yield* FiberSet.run(detached, kick(conv.parent));
 	});
 
+	const summarizeText = (value: string | null | undefined, max = 240): string => {
+		if (value == null) return '';
+		const clean = value.replace(/\s+/g, ' ').trim();
+		return clean.length <= max ? clean : `${clean.slice(0, max - 1).trimEnd()}…`;
+	};
+
+	/**
+	 * When an in-app Norbius turn settles (reply, question, confirmation card, held approval, or failure),
+	 * consumes any per-run subscription on `fus_conversation_notify` and queues the member's transactional
+	 * email/SMS + inbox notification with a direct `/?agent=<id>` deep link.
+	 */
+	const notifyDone = Effect.fn('Agents.notifyDone')(function* (
+		conversationId: string,
+		reply: MessageRow | null
+	) {
+		const consumed = yield* db.returning(
+			Schema.Struct({
+				member: Schema.String,
+				channel: Schema.Literals(['email', 'sms']),
+				title: Schema.NullOr(Schema.String)
+			}),
+			{
+				text: `DELETE FROM fus_conversation_notify n
+USING sys_conversation c
+WHERE n.conversation = c.id
+	AND c.id = $1
+	AND c.status = 'idle'
+	AND c.integration IS NULL
+	AND c.parent IS NULL
+RETURNING n.member, n.channel, c.title`,
+				params: [conversationId]
+			}
+		);
+		if (consumed.length === 0) return;
+		const [pendingConfirm, latest] = yield* Effect.all([
+			db.rows(Schema.Struct({ name: Schema.NullOr(Schema.String) }), {
+				text: `SELECT content->>'name' AS name FROM sys_message
+WHERE conversation = $1 AND role = 'tool' AND state = 'confirm'
+ORDER BY seq DESC LIMIT 1`,
+				params: [conversationId]
+			}),
+			reply !== null
+				? Effect.succeed(reply)
+				: store.transcript(conversationId).pipe(
+						Effect.map((rows) =>
+							rows.findLast(
+								(r) => r.role === 'assistant' && (r.meta?.tag === 'reply' || r.meta?.tag === 'failed')
+							) ?? null
+						)
+					)
+		]);
+		const titleSuffix = consumed[0]?.title ? ` · ${consumed[0].title}` : '';
+		const hasApprovalReceipt =
+			latest?.meta?.tag === 'reply' &&
+			(latest.meta.receipts ?? []).some((receipt) => receipt.outcome === 'pending_approval');
+		const asked = latest?.meta?.tag === 'reply' && latest.meta.asked === true;
+		const failed = latest === null || latest.meta?.tag === 'failed';
+		let title: string;
+		let body: string;
+		if (pendingConfirm.length > 0) {
+			title = `Norbius needs your confirmation${titleSuffix}`;
+			body = 'Norbius paused and is waiting for your confirmation to continue.';
+		} else if (hasApprovalReceipt) {
+			title = `Norbius needs approval${titleSuffix}`;
+			body = summarizeText(latest?.text) || 'A change proposed by Norbius is awaiting approval.';
+		} else if (asked) {
+			title = `Norbius has a question${titleSuffix}`;
+			const q =
+				latest.meta?.tag === 'reply' && latest.meta.question !== undefined
+					? latest.meta.question.question
+					: latest.text;
+			body = summarizeText(q) || 'Norbius is waiting for your reply.';
+		} else if (failed) {
+			title = `Norbius ran into a problem${titleSuffix}`;
+			body = summarizeText(latest?.text) || 'The run could not be completed.';
+		} else {
+			title = `Norbius finished${titleSuffix}`;
+			body = summarizeText(latest.text) || 'Your request is complete.';
+		}
+		const now = (yield* config.bindings).now;
+		const suffix = latest?.id ?? now;
+		const link = { path: `/?agent=${encodeURIComponent(conversationId)}`, label: 'Open conversation' };
+		const chain = new Chain();
+		const rows = consumed.map(({ member, channel }) => ({
+			id: `agent-done:${conversationId}:${suffix}:${member}`,
+			member,
+			channel,
+			once: `agent-done:${conversationId}:${suffix}:${member}`
+		}));
+		noticePiece(
+			chain,
+			'agent_done',
+			`INSERT INTO sys_notification (id, recipient, member, title, body, link, once, attachments, at)
+SELECT r.id,
+	jsonb_build_object('channel', 'inbox', 'recipients', jsonb_build_array(jsonb_build_object('user', r.member)),
+		'email', r.channel = 'email', 'sms', r.channel = 'sms'),
+	r.member, ${chain.p(title)}, ${chain.p(body)}, ${chain.p(link)}::jsonb, r.once, '[]'::jsonb, ${chain.p(now)}::timestamptz
+FROM jsonb_to_recordset(${chain.p(rows)}::jsonb) AS r(id text, member text, channel text, once text)
+ON CONFLICT (once) DO NOTHING`
+		);
+		capturePiece(
+			chain,
+			'agent_done_conv',
+			'sys_conversation',
+			`UPDATE sys_conversation SET updated_at = ${chain.p(now)}::timestamptz WHERE id = ${chain.p(conversationId)}`
+		);
+		const committed = yield* nativeCommit(
+			db.write,
+			e.live.publish,
+			chain,
+			Schema.Struct({ ...CapturedResult.fields, due: Schema.NullOr(Schema.String) }),
+			`${next_due(chain)}::text AS due`
+		);
+		if (committed.due !== null) yield* config.announce?.(committed.due) ?? Effect.void;
+	});
+
 	/** Turns that died with their host: each says so, and a sub-agent's parent hears it. */
 	const gaveUp = (conversations: readonly string[]) =>
 		Effect.forEach(
@@ -139,6 +256,10 @@ export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 						meta: { tag: 'failed', code: 'gaveUp' }
 					});
 					yield* reportUp(conversation, row).pipe(
+						Effect.tapCause(Effect.logWarning),
+						Effect.ignore
+					);
+					yield* notifyDone(conversation, row).pipe(
 						Effect.tapCause(Effect.logWarning),
 						Effect.ignore
 					);
@@ -248,6 +369,7 @@ export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 		steer,
 		resumeSettled,
 		reportUp,
+		notifyDone,
 		gaveUp,
 		runsEnded,
 		turnRun

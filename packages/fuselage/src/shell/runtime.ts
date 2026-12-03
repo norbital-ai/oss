@@ -257,6 +257,10 @@ export function shell_api(
 		mark_notices_read: (ids: readonly string[]) =>
 			act('sys_notification.mark_read', { ids: [...ids] }),
 		mark_all_notices_read: () => act('sys_notification.mark_read', { all: true }),
+		set_notification_preferences: (input: {
+			readonly channel?: 'email' | 'sms';
+			readonly approvals?: boolean;
+		}) => act('sys_notification.set_preferences', input),
 		runs: (o: { automation?: string; limit?: number } = {}) =>
 			call(
 				Schema.Array(RunViewAnswer),
@@ -437,6 +441,8 @@ export function shell_api(
 			confirm: (message: string, approve: boolean) =>
 				act('sys_message.confirm', { message, approve }),
 			stop: (conversation: string) => act('sys_conversation.stop', { conversation }),
+			set_notify: (conversation: string, notify: boolean) =>
+				act('sys_conversation.set_notify', { conversation, notify }),
 			set_model: (conversation: string, model: string) =>
 				act('sys_conversation.set_model', { conversation, model }),
 			revise: (message: string, text: string, attachments?: readonly Json[]) =>

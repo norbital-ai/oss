@@ -145,3 +145,23 @@ it('keeps read lines steady until the next open, then folds them below an empty 
 		await expect.element(page.getByText('You’re all caught up', { exact: true })).toBeVisible();
 	})
 );
+
+it('expands long messages in place, linkifies inline URLs, and navigates via CTA for path links', () =>
+	opened(
+		[
+			notice('k1', 'kingdee needs attention', {
+				body: 'Review Kingdee delivery 41386 (FSourceInterId), invoice 17774 (FSourceInterId). Full details available at https://erp.example.org/invoices/17774 for reconciliation and audit sign-off.',
+				link: { path: '/app/kingdee/reconcile', label: 'Open reconciliation' }
+			})
+		],
+		async (seen) => {
+			await expect.element(page.getByRole('button', { name: 'Show more', exact: true })).toBeVisible();
+			await page.getByRole('button', { name: 'Show more', exact: true }).click();
+			await expect.element(page.getByText(/reconciliation and audit sign-off\./)).toBeVisible();
+			const inlineLink = page.getByRole('link', { name: 'https://erp.example.org/invoices/17774' });
+			await expect.element(inlineLink).toBeVisible();
+			await expect.element(inlineLink).toHaveAttribute('href', 'https://erp.example.org/invoices/17774');
+			await page.getByRole('button', { name: 'Open reconciliation' }).click();
+			expect(seen.to).toEqual(['/app/kingdee/reconcile']);
+		}
+	));

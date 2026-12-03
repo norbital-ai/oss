@@ -51,8 +51,11 @@ import {
 	Http,
 	Images,
 	Logs,
-	Mcp
+	Mcp,
+	Transport
 } from '../ports.ts';
+import { isDeliverableEmail } from '../runs/mail.ts';
+import { isDeliverablePhone } from '../runs/sms.ts';
 import { bindingsAt } from '../query/reader.ts';
 import { runPiece } from '../runs/rows.ts';
 import { Secrets } from '../secrets.ts';
@@ -124,7 +127,9 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 		m: EngineManifest = e.manifest,
 		db = e.db,
 		mcp_port = yield* Mcp,
-		logs = yield* Logs;
+		logs = yield* Logs,
+		transport = Option.getOrUndefined(yield* Effect.serviceOption(Transport)),
+		smsAvailable = transport?.sms !== false;
 	const manifestHash = sha256_hex(JSON.stringify(m));
 	// a parent's id per finished sub-agent; a subscriber past this many unread drops the oldest, and re-reads the table
 	const reports = yield* PubSub.sliding<string>(256);
@@ -204,10 +209,15 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 		);
 		// a stopped sub-agent's turn is interrupted (stop removes it from `running`); its stopper tells the parent
 		const exit = yield* Fiber.await(fiber);
-		if (Exit.isFailure(exit) || exit.value.ran)
+		if (Exit.isFailure(exit) || exit.value.ran) {
+			const settledReply = Exit.isSuccess(exit) ? exit.value.reply : null;
 			yield* lifecycle
-				.reportUp(id, Exit.isSuccess(exit) ? exit.value.reply : null)
+				.reportUp(id, settledReply)
 				.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
+			yield* lifecycle
+				.notifyDone(id, settledReply)
+				.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
+		}
 		return yield* exit;
 	});
 
@@ -230,6 +240,7 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 			)
 		);
 		if (was.length === 0) yield* store.setConv(id, `status = 'stopped', lease_until = NULL`);
+		yield* db.write({ text: 'DELETE FROM fus_conversation_notify WHERE conversation = $1', params: [id] });
 		yield* store.cancelQueued(id);
 		yield* FiberMap.remove(running, id);
 		if (was.length > 0)
@@ -521,6 +532,70 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 			if (agent !== 'workspace' && (yield* envoySpec(db, agent)) === undefined)
 				return yield* new AgentRefusal({ message: `there is no agent '${agent}'` });
 			yield* store.setConv(id, 'envoy = $2', agent === 'workspace' ? null : agent);
+		}),
+		set_notify: Effect.fn('Agents.set_notify')(function* (
+			id: string,
+			member: string,
+			notify: boolean
+		) {
+			if (!notify) {
+				yield* db.write({
+					text: 'DELETE FROM fus_conversation_notify WHERE conversation = $1 AND member = $2',
+					params: [id, member]
+				});
+				yield* store.convChanged(sql('UPDATE sys_conversation AS c SET updated_at = now() WHERE id = $1', id));
+				return { subscribed: false as const };
+			}
+			const found = yield* db.one(
+				Schema.Struct({
+					email: Schema.NullOr(Schema.String),
+					phone: Schema.NullOr(Schema.String),
+					channel: Schema.NullOr(Schema.Literals(['email', 'sms']))
+				}),
+				{
+					text: `SELECT u.email, u.phone, p.channel
+FROM sys_user u
+LEFT JOIN fus_notification_preferences p ON p.member = u.id
+WHERE u.id = $1 AND u.active`,
+					params: [member]
+				}
+			);
+			const row = Option.getOrUndefined(found);
+			if (row === undefined)
+				return yield* new AgentRefusal({ message: 'No active member found for notification.' });
+			const email = row.email !== null && isDeliverableEmail(row.email) ? row.email : null;
+			const phone =
+				smsAvailable && row.phone !== null && isDeliverablePhone(row.phone) ? row.phone.trim() : null;
+			const preferred = row.channel ?? (email !== null ? 'email' : phone !== null ? 'sms' : 'email');
+			let channel: 'email' | 'sms';
+			let destination: string;
+			if (preferred === 'sms' && phone !== null) {
+				channel = 'sms';
+				destination = phone;
+			} else if (preferred === 'email' && email !== null) {
+				channel = 'email';
+				destination = email;
+			} else if (email !== null) {
+				channel = 'email';
+				destination = email;
+			} else if (phone !== null) {
+				channel = 'sms';
+				destination = phone;
+			} else {
+				return yield* new AgentRefusal({
+					message: smsAvailable
+						? 'Add a deliverable email address or mobile number to receive completion notifications.'
+						: 'Add a deliverable email address to receive completion notifications.'
+				});
+			}
+			yield* db.write({
+				text: `INSERT INTO fus_conversation_notify (conversation, member, channel, created_at)
+VALUES ($1, $2, $3, now())
+ON CONFLICT (conversation, member) DO UPDATE SET channel = excluded.channel, created_at = now()`,
+				params: [id, member, channel]
+			});
+			yield* store.convChanged(sql('UPDATE sys_conversation AS c SET updated_at = now() WHERE id = $1', id));
+			return { subscribed: true as const, channel, destination };
 		}),
 		file: Effect.fn('Agents.file')(function* (
 			messageId: string,

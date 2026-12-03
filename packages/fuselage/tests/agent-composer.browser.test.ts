@@ -82,6 +82,19 @@ const fake = (host: Host): typeof globalThis.fetch => {
 				host.rows = host.rows.map((row) =>
 					row.id === act.input['message'] ? { ...row, text: String(act.input['text']) } : row
 				);
+			if (act.callable === 'sys_conversation.set_notify') {
+				const subscribed = act.input['notify'] === true;
+				return Response.json({
+					outcome: {
+						kind: 'committed',
+						output: subscribed
+							? { subscribed: true, channel: 'email', destination: 'ada@acme.io' }
+							: { subscribed: false },
+						records: []
+					},
+					v: 1
+				});
+			}
 			return Response.json({
 				outcome: { kind: 'committed', output: { id }, records: [] },
 				v: 1
@@ -753,5 +766,31 @@ it('keeps 0px layout shift across the entire new-message classifier lifecycle (l
 		expect(Math.round(latestUser()?.getBoundingClientRect().height ?? -1)).toBe(height1);
 		expect(Math.round(prevReply()?.getBoundingClientRect().top ?? -1)).toBe(prevTop1);
 		expect(composer()?.getBoundingClientRect().top).toBe(composerBefore);
+	});
+});
+
+it('shows the per-run notification bell beside Stop only while running and toggles sys_conversation.set_notify', async () => {
+	await withPanel({ status: 'idle' }, async (host, { refresh }) => {
+		await expect.element(page.getByRole('button', { name: 'Notify me when done' })).not.toBeInTheDocument();
+		host.status = 'running';
+		await refresh();
+		const bell = page.getByRole('button', { name: 'Notify me when done' });
+		await expect.element(bell).toBeVisible();
+		await expect.element(bell).toHaveAttribute('aria-pressed', 'false');
+		await bell.click();
+		await expect
+			.poll(() => host.acts.find((act) => act.callable === 'sys_conversation.set_notify'))
+			.toMatchObject({ callable: 'sys_conversation.set_notify', input: { conversation: ID, notify: true } });
+		const cancel = page.getByRole('button', { name: 'Cancel completion notification' });
+		await expect.element(cancel).toBeVisible();
+		await expect.element(cancel).toHaveAttribute('aria-pressed', 'true');
+		await cancel.click();
+		await expect
+			.poll(() => host.acts.filter((act) => act.callable === 'sys_conversation.set_notify').length)
+			.toBe(2);
+		expect(host.acts.at(-1)).toMatchObject({
+			callable: 'sys_conversation.set_notify',
+			input: { conversation: ID, notify: false }
+		});
 	});
 });

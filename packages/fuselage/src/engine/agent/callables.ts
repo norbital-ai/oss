@@ -235,6 +235,22 @@ export const agentCallables = Effect.gen(function* () {
 				return committed({ id: input.conversation, agent: input.agent });
 			})
 		),
+		'sys_conversation.set_notify': entry(
+			Schema.Struct({ conversation: Schema.String, notify: Schema.Boolean }),
+			Effect.fn('Agents.notifyCallable')(function* (input, authority) {
+				yield* own(authority, input.conversation);
+				if (authority.actor.kind !== 'member' || authority.actor.external)
+					return yield* Effect.fail(
+						FuselageError.make(
+							'forbidden',
+							'admission',
+							'Only staff members may subscribe to completion notifications.'
+						)
+					);
+				const result = yield* agents.set_notify(input.conversation, authority.actor.id, input.notify);
+				return committed(result);
+			})
+		),
 		'sys_message.revise': entry(
 			Schema.Struct({ message: Schema.String, text: Schema.String, attachments: Schema.optionalKey(Schema.Array(Schema.Json)) }),
 			Effect.fn('Agents.reviseCallable')(function* (input, authority) {

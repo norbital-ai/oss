@@ -418,12 +418,29 @@ export const Frame = Schema.Union([
 	Schema.Struct({ t: Schema.Literal('close'), release: Schema.String })
 ]);
 export type Frame = typeof Frame.Type;
+/** Where a notice points: a record sheet, a workspace-relative path, or an http(s) URL, with an optional CTA label. */
+export const NoticeLink = Schema.Union([
+	Schema.Struct({
+		model: Schema.NonEmptyString,
+		id: Schema.NonEmptyString,
+		label: Schema.optionalKey(Schema.NonEmptyString)
+	}),
+	Schema.Struct({
+		path: Schema.NonEmptyString,
+		label: Schema.optionalKey(Schema.NonEmptyString)
+	}),
+	Schema.Struct({
+		url: Schema.NonEmptyString,
+		label: Schema.optionalKey(Schema.NonEmptyString)
+	})
+]);
+export type NoticeLink = typeof NoticeLink.Type;
 /** One notice of the live inbox's answer (`{ rows, unread }`). */
 export const NoticeRow = Schema.Struct({
 	id: Schema.String,
 	title: Schema.String,
 	body: Schema.NullOr(Schema.String),
-	link: Schema.NullOr(Schema.Struct({ model: Schema.String, id: Schema.String })),
+	link: Schema.NullOr(NoticeLink),
 	at: Schema.String,
 	read: Schema.Boolean
 });
@@ -729,10 +746,21 @@ const FileAbout = Schema.Struct({
 		Schema.withDecodingDefaultKey(Effect.succeed(null))
 	)
 });
+/** Transactional channel choices for member notification subscriptions. */
+export const NotificationChannel = Schema.Literals(['email', 'sms']);
+export type NotificationChannel = typeof NotificationChannel.Type;
 const MarkNotices = Schema.Union([
 	Schema.Struct({ all: Schema.Literal(true) }),
 	Schema.Struct({ ids: Schema.Array(Schema.String) })
 ]);
+const SetNotificationPreferences = Schema.Struct({
+	channel: Schema.optionalKey(NotificationChannel),
+	approvals: Schema.optionalKey(Schema.Boolean)
+});
+const SetConversationNotify = Schema.Struct({
+	...Conversation,
+	notify: Schema.Boolean
+});
 const Confirm = Schema.Struct({ ...Message, approve: Schema.Boolean });
 /** A per-record restore's target: one live record and the past revision whose own fields it takes back. */
 const RestoreTarget = Schema.Struct({
@@ -761,6 +789,7 @@ export const OwnCall = Schema.Union([
 	own('sys_conversation.resume', ConversationIn),
 	own('sys_conversation.set_model', SetModel),
 	own('sys_conversation.set_agent', SetAgent),
+	own('sys_conversation.set_notify', SetConversationNotify),
 	own('sys_conversation.archive', ConversationIn),
 	own('sys_conversation.unarchive', ConversationIn),
 	own('sys_conversation.delete', ConversationIn),
@@ -773,6 +802,7 @@ export const OwnCall = Schema.Union([
 	own('sys_message.file', FileAbout),
 	own('sys_message.mark_read', ConversationIn),
 	own('sys_notification.mark_read', MarkNotices),
+	own('sys_notification.set_preferences', SetNotificationPreferences),
 	own('sys_message.confirm', Confirm),
 	own('history.preview', RestoreTarget),
 	own('history.restore', RestoreTarget)
@@ -814,6 +844,10 @@ const CHECKS: { readonly [C in RefusableCall]: readonly [Check, ...Check[]] } = 
 		conversationFirst,
 		[SetAgent, 'sys_conversation.set_agent takes { conversation, agent }']
 	],
+	'sys_conversation.set_notify': [
+		conversationFirst,
+		[SetConversationNotify, 'sys_conversation.set_notify takes { conversation, notify }']
+	],
 	'sys_conversation.archive': [conversationFirst],
 	'sys_conversation.unarchive': [conversationFirst],
 	'sys_conversation.delete': [conversationFirst],
@@ -835,6 +869,9 @@ const CHECKS: { readonly [C in RefusableCall]: readonly [Check, ...Check[]] } = 
 	'sys_message.mark_read': [conversationFirst],
 	'sys_notification.mark_read': [
 		[MarkNotices, 'sys_notification.mark_read takes { ids } or { all: true }']
+	],
+	'sys_notification.set_preferences': [
+		[SetNotificationPreferences, 'sys_notification.set_preferences takes { channel?, approvals? }']
 	],
 	'sys_message.confirm': [[Confirm, 'sys_message.confirm takes { message, approve }']],
 	'history.preview': [[RestoreTarget, 'history.preview takes { model, record, revision }']],

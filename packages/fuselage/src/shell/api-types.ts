@@ -461,6 +461,7 @@ export const ConversationsReadAnswer = Schema.Struct({ rows: Schema.Array(AgentC
 export const TranscriptReadAnswer = Schema.Struct({
 	rows: Schema.Array(AgentRow),
 	status: Schema.optionalKey(Transcript.fields.status),
+	notify: Schema.optionalKey(Schema.Boolean),
 	from: Schema.optionalKey(Schema.Number),
 	thread: Schema.optionalKey(Schema.Literal(true)),
 	automation: Schema.optionalKey(Schema.Literal(true)),
@@ -517,6 +518,10 @@ export type ShellApi = {
 	accept(id: string): Call<void>;
 	mark_notices_read(ids: readonly string[]): Call<ActOutcome>;
 	mark_all_notices_read(): Call<ActOutcome>;
+	set_notification_preferences(input: {
+		readonly channel?: 'email' | 'sms';
+		readonly approvals?: boolean;
+	}): Call<ActOutcome>;
 	runs(o?: { automation?: string; limit?: number }): Call<readonly RunView[]>;
 	run(id: string): Call<RunDetail>;
 	run_log(id: string, access: string, after?: string): Call<typeof RunLogAnswer.Type>;
@@ -582,6 +587,7 @@ export type ShellApi = {
 		respond_now(conversation: string): AgentAct;
 		confirm(message: string, approve: boolean): AgentAct;
 		stop(conversation: string): AgentAct;
+		set_notify(conversation: string, notify: boolean): AgentAct;
 		set_model(conversation: string, model: string): AgentAct;
 		revise(message: string, text: string, attachments?: readonly Json[]): AgentAct;
 		restart(message: string): AgentAct;

@@ -175,6 +175,22 @@ const REGISTRY = (): readonly Private[] => [
 		]
 	},
 	{
+		name: 'fus_notification_preferences',
+		rank: 'table',
+		why: "a member's transactional notification channel (email or SMS) and opt-in approval alert subscription",
+		sql: [
+			`create table if not exists fus_notification_preferences (member text primary key references sys_user(id) on delete cascade, channel text not null default 'email' check (channel in ('email', 'sms')), approvals boolean not null default false, updated_at timestamptz not null default now())`
+		]
+	},
+	{
+		name: 'fus_conversation_notify',
+		rank: 'table',
+		why: 'per-run Norbius completion/confirmation notification subscriptions, consumed once when the running turn settles',
+		sql: [
+			`create table if not exists fus_conversation_notify (conversation text not null references sys_conversation(id) on delete cascade, member text not null references sys_user(id) on delete cascade, channel text not null check (channel in ('email', 'sms')), created_at timestamptz not null default now(), primary key (conversation, member))`
+		]
+	},
+	{
 		name: 'fus_host_nonce',
 		rank: 'table',
 		why: 'host-operation replay nonces: a pruned key set',

@@ -323,6 +323,52 @@
 	);
 	let chimes = $state(true);
 	let soundsOpen = $state(false);
+	let notificationPrefs = $state<NonNullable<ShellBoot['notifications']> | null>(null);
+	let savingNotificationPrefs = $state(false);
+	watch(
+		() => boot?.notifications,
+		(next) => {
+			notificationPrefs = next === undefined ? null : { ...next };
+		}
+	);
+	const saveNotificationPreferences = (change: {
+		readonly channel?: 'email' | 'sms';
+		readonly approvals?: boolean;
+	}) => {
+		if (notificationPrefs === null || savingNotificationPrefs) return;
+		savingNotificationPrefs = true;
+		fork(
+			api.set_notification_preferences(change).pipe(
+				Effect.tap((outcome) =>
+					Effect.sync(() => {
+						if (outcome.kind === 'committed') {
+							const out = Schema.decodeUnknownOption(
+								Schema.Struct({
+									channel: Schema.Literals(['email', 'sms']),
+									approvals: Schema.Boolean
+								})
+							)(outcome.output);
+							if (Option.isSome(out) && notificationPrefs !== null) {
+								notificationPrefs = {
+									...notificationPrefs,
+									channel: out.value.channel,
+									approvals: out.value.approvals
+								};
+							}
+						} else if (outcome.kind === 'refused') {
+							toast.error(t(outcome.message));
+						}
+					})
+				),
+				Effect.ensuring(
+					Effect.sync(() => {
+						savingNotificationPrefs = false;
+					})
+				)
+			),
+			(error) => toast.error(t(error.message))
+		);
+	};
 	let feedbackOpen = $state(false);
 	/** What the Feedback dialog opens with: a walkthrough's goal this workspace cannot reach yet. */
 	let feedbackDraft = $state('');
@@ -1781,7 +1827,7 @@
 				{/if}
 			</Sheet>
 		{/if}
-		<Sheet open={soundsOpen} title={t('Sounds')} on_open_change={(open) => (soundsOpen = open)}>
+		<Sheet open={soundsOpen} title={t('Notifications')} on_open_change={(open) => (soundsOpen = open)}>
 			{#if soundsOpen}
 				{#await import('./settings/Sounds.svelte') then { default: SoundSettings }}
 					<SoundSettings
@@ -1791,6 +1837,14 @@
 						on_test={() => {
 							void sounds.test();
 						}}
+						notifications={notificationPrefs === null
+							? undefined
+							: {
+									...notificationPrefs,
+									saving: savingNotificationPrefs,
+									on_channel: (channel) => saveNotificationPreferences({ channel }),
+									on_approvals: (approvals) => saveNotificationPreferences({ approvals })
+								}}
 						{t}
 					/>
 				{/await}

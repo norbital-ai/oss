@@ -226,6 +226,14 @@ export type ShellBoot = {
 	personal_connections?: readonly string[];
 	/** The VAPID public key to subscribe this device to notices with, or `null` when the host sends no push. */
 	push: string | null;
+	/** The staff member's transactional notification preferences and available contact destinations. */
+	notifications?: {
+		readonly channel: 'email' | 'sms';
+		readonly approvals: boolean;
+		readonly email: string | null;
+		readonly phone: string | null;
+		readonly sms_available: boolean;
+	};
 	/** A visitor page's app and, when it declares one, the Turnstile site key. */
 	visitor: { app: string; site_key?: string } | null;
 	/** What ui's generated forms and record views read per model (its `ModelExposure`), as this caller may use it. */
