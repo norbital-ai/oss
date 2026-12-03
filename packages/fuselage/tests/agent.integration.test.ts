@@ -3203,6 +3203,8 @@ describe('system agent tasks', () => {
 				});
 				yield* agent.post({ conversation: c, as: { member: ann }, text: 'Run reconciliation' });
 				expect((yield* agent.drain(c)).reply?.text).toBe('Reconciliation complete: 3 invoices matched.');
+				// the turn stamped its notice at the wall clock; sync the shared kit's clock past it
+				t.clock.set(new Date().toISOString());
 				t.clock.advance('5s');
 				yield* t.run_due();
 
@@ -3219,6 +3221,7 @@ describe('system agent tasks', () => {
 				// Subscription was consumed: a second turn without re-subscribing sends nothing.
 				yield* agent.post({ conversation: c, as: { member: ann }, text: 'Follow up' });
 				expect((yield* agent.drain(c)).reply?.text).toBe('Second follow-up complete.');
+				t.clock.set(new Date().toISOString());
 				t.clock.advance('5s');
 				yield* t.run_due();
 				expect(t.fakes.sent.filter((m) => m._tag === 'Mail' && m.to === 'ann@acme.io')).toHaveLength(1);
