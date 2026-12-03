@@ -1369,4 +1369,57 @@ describe('fuselage check', () => {
 		// a faster thread than the reference is never graded up
 		expect(evaluationCpuMs(80, 3)).toBe(80);
 	});
+
+	it('flags ctx.query() and ctx.history() called inline in Svelte markup or awaited in $derived (check/inline-query)', () => {
+		const check = (source: string) =>
+			sourceRules(emptyManifest, new Map([['src/lib/View.svelte', source]]), []).filter(
+				(f) => f.code === 'check/inline-query'
+			);
+
+		// inline {#await ctx.query(...)} and {#await ctx.history(...)}
+		expect(
+			check(`
+				<script lang="ts">let { ctx, id } = $props();</script>
+				{#await ctx.query({ items: { where: { id: { eq: id } } } })}<p>...</p>{:then r}{r.items.rows.length}{/await}
+				{#await ctx.history('items', id)}<p>...</p>{:then h}{h.length}{/await}
+			`)
+		).toHaveLength(2);
+
+		// direct markup expressions and {@const}
+		expect(
+			check(`
+				<script lang="ts">let { ctx, items } = $props();</script>
+				<p>{ctx.query({ items: {} }).current?.items.rows.length}</p>
+				{#each items as item (item.id)}
+					{@const row = ctx.query({ items: { where: { id: { eq: item.id } } } })}
+					<span>{row.current?.items.rows[0]?.id}</span>
+				{/each}
+			`)
+		).toHaveLength(2);
+
+		// inline await inside $derived
+		expect(
+			check(`
+				<script lang="ts">
+					let { ctx, id } = $props();
+					const data = $derived(await ctx.query({ items: { where: { id: { eq: id } } } }));
+				</script>
+				<p>{data.items.rows.length}</p>
+			`)
+		).toHaveLength(1);
+
+		// allowed: bound in <script> ($derived or top-level), or one-shot await inside event handler
+		expect(
+			check(`
+				<script lang="ts">
+					let { ctx, id } = $props();
+					const items = $derived(ctx.query({ items: { where: { id: { eq: id } } } }));
+					const history = $derived(ctx.history('items', id));
+					async function loadOnce() { return await ctx.query({ items: { limit: 1 } }); }
+				</script>
+				<p>{items.current?.items.rows.length ?? 0} / {history.current?.length ?? 0}</p>
+				<button onclick={async () => { await ctx.query({ items: { limit: 1 } }); }}>Check</button>
+			`)
+		).toEqual([]);
+	});
 });

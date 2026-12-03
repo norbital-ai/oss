@@ -50,10 +50,12 @@ import type { RecordCapabilities, RecordParentContext } from '../protocol/record
 import type { WireRead } from '../protocol/wire.ts';
 
 /**
- * A page's read (`ctx.query`, `ctx.history`). Read in a component (`.current`, `.loading`, `.error`,
- * or `await` inside `$derived` or markup), it is live: it subscribes on the first reactive read and unsubscribes 30 s after
- * its last reader is destroyed, and identical calls share one subscription. Awaited outside a reactive context (a click
- * handler), it reads once. It is also an Effect, so it `yield*`s in a page's Effect code. `read` is its wire form.
+ * A page's read (`ctx.query`, `ctx.history`). Bind the handle once in `<script>` (or `$derived` when its inputs
+ * are reactive) and read `.current`, `.loading`, and `.error` in markup: it subscribes on the first reactive read,
+ * unsubscribes 30 s after its last reader is destroyed, and shares one subscription across identical reads.
+ * Do not call `ctx.query(...)` / `ctx.history(...)` inline inside `{#await ...}`, `{...}`, or `{@const ...}` markup
+ * (each reactive pass allocates a new handle); in an async event handler outside reactivity, `await ctx.query(...)`
+ * performs a one-shot read. It is also an Effect, so it `yield*`s in a page's Effect code. `read` is its wire form.
  */
 export interface Query<out T>
 	extends Effect.Effect<T, ReadFailed | TransportFailed>, PromiseLike<T> {
@@ -122,15 +124,17 @@ export interface PageFuselage {
 	/**
 	 * A read request, as server code's `ctx.query`: roots (models with `outputs`) and their declared layers in one read, the
 	 * answer typed from the named layers; live by every row it read, layers included.
-	 * Read `.current`, `.loading` and `.error` reactively to render all states. Awaiting in an event handler reads once.
+	 * Bind in `<script>` (`const orders = ctx.query(…)` or `const orders = $derived(ctx.query(…))`) and read `.current`,
+	 * `.loading`, and `.error` in markup — never call `ctx.query(…)` inline inside `{#await …}` or markup expressions.
+	 * Awaiting inside an async event handler reads once.
 	 * @param request Declared roots and layers with caller-scoped filters and pagination; it never bypasses policies.
 	 * @returns A Query whose current value is initially undefined; each root contains its own page or aggregate.
 	 * @see Query
 	 * @example
-	 * const orders = ctx.query({
-	 * 	orders: { where: { status: { eq: 'issued' } }, fields: ['number', 'total'], order_by: 'due_on', limit: 100,
+	 * const orders = $derived(ctx.query({
+	 * 	orders: { where: { status: { eq: 'issued' } }, fields: ['number', 'total'], order_by: { due_on: 'asc' }, limit: 100,
 	 * 		party: { fields: ['name'] }, lines: { fields: ['quantity', 'net'] } }
-	 * });
+	 * }));
 	 */
 	query<const R extends ReadRequestBase>(request: ReadRequest<R>): Query<ReadAnswer<R>>;
 	/** A record's revisions, oldest first, up to an instant, a revision or just before an approval request. */

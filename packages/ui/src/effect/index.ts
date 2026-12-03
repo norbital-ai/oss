@@ -220,7 +220,11 @@ export function observe_once<A, E>(
 	}, options);
 }
 
-/** A query's component reads subscribe; its Promise and Effect edges read once outside component reactivity. */
+/**
+ * A query's component reads subscribe; its Promise and Effect edges read once outside component reactivity.
+ * Bind the returned handle in `<script>` (or `$derived`) and read `.current` / `.loading` / `.error` in markup;
+ * avoid calling the query factory inline inside `{#await ...}` or markup expressions.
+ */
 export function reactive_query<A, E>(
 	effect: Effect.Effect<A, E>,
 	stream: Stream.Stream<Result.Result<A, E>>,
@@ -229,11 +233,15 @@ export function reactive_query<A, E>(
 	let value = initial;
 	let failure: E | undefined;
 	let loading = Option.isNone(initial);
+	let gettersRead = false;
+	let settled = false;
 	const waiting = new Set<{ resolve(value: A): void; reject(error: E): void }>();
 	const track = createSubscriber((update) => {
 		const fiber = forked(
 			Stream.runForEach(stream, (answer) =>
 				Effect.sync(() => {
+					const first = !settled;
+					settled = true;
 					if (Result.isSuccess(answer)) {
 						value = Option.some(fresh(answer.success));
 						failure = undefined;
@@ -244,7 +252,10 @@ export function reactive_query<A, E>(
 					}
 					loading = false;
 					waiting.clear();
-					update();
+					// When only `.then` subscribed (no `.current`/`.loading`/`.error` getter read), the first
+					// emission settles any awaiting promise directly. Skipping `update()` on that initial emit
+					// stops an inline `{#await ctx.query(...)}` from re-evaluating into an infinite replay loop.
+					if (gettersRead || !first) update();
 				})
 			)
 		);
@@ -252,14 +263,17 @@ export function reactive_query<A, E>(
 	});
 	const state = {
 		get current() {
+			gettersRead = true;
 			track();
 			return Option.getOrUndefined(value);
 		},
 		get loading() {
+			gettersRead = true;
 			track();
 			return loading;
 		},
 		get error() {
+			gettersRead = true;
 			track();
 			return failure;
 		},

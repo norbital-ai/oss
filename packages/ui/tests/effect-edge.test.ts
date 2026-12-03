@@ -15,6 +15,9 @@ const { default: AttachHarness } = await import('./effect-attach-harness.svelte'
 const { default: QueryHarness } = await import('./reactive-query-harness.svelte');
 const { default: ClockHarness } = await import('./reactive-clock-harness.svelte');
 const { default: AsyncQueryHarness } = await import('./reactive-query-async-harness.svelte');
+const { default: InlineAwaitQueryHarness } = await import(
+	'./reactive-query-inline-await-harness.svelte'
+);
 
 class Nope extends Schema.TaggedError<Nope>()('Nope', { why: Schema.String }) {}
 const edge = () => mount_edge(ManagedRuntime.make(Layer.empty));
@@ -335,5 +338,59 @@ it.live('Query awaited in a derived and markup follows live answers through one 
 			await dispose();
 		}
 		assert.equal(released, 1);
+	})
+);
+
+it.live('inline {#await reactive_query(...)} settles without looping and follows live updates', () =>
+	browser(async () => {
+		const dispose = edge();
+		const values = await run(SubscriptionRef.make<Result.Result<number, Error>>(Result.succeed(1)));
+		let created = 0,
+			subscriptions = 0,
+			released = 0;
+		const make = () => {
+			created++;
+			return {
+				once: Effect.succeed(0),
+				stream: Stream.suspend(() => {
+					subscriptions++;
+					return SubscriptionRef.changes(values).pipe(
+						Stream.ensuring(
+							Effect.sync(() => {
+								released++;
+							})
+						)
+					);
+				})
+			};
+		};
+		const target = document.createElement('div');
+		document.body.append(target);
+		const app = mount(InlineAwaitQueryHarness, { target, props: { make } });
+		try {
+			flushSync();
+			await settle();
+			flushSync();
+			await settle();
+			flushSync();
+			assert.equal(target.querySelector('[data-value]')?.textContent, '1');
+			assert.equal(created, 1);
+			assert.equal(subscriptions, 1);
+			await run(SubscriptionRef.set(values, Result.succeed(2)));
+			flushSync();
+			await settle();
+			flushSync();
+			await settle();
+			flushSync();
+			assert.equal(target.querySelector('[data-value]')?.textContent, '2');
+			assert.equal(created, 2);
+			assert.equal(subscriptions, 2);
+		} finally {
+			await unmount(app);
+			target.remove();
+			await settle();
+			await dispose();
+		}
+		assert.equal(released, subscriptions);
 	})
 );

@@ -469,6 +469,55 @@ const scriptVariableBindings = (script: AST.Script | null): Map<string, unknown>
 	return map;
 };
 
+type InlineQueryCall = { readonly start: number; readonly method: 'query' | 'history' };
+
+const isCtxQueryCall = (node: unknown): 'query' | 'history' | undefined => {
+	if (!isRecord(node) || node.type !== 'CallExpression') return undefined;
+	const callee =
+		isRecord(node.callee) && node.callee.type === 'ChainExpression'
+			? node.callee.expression
+			: node.callee;
+	if (
+		isRecord(callee) &&
+		callee.type === 'MemberExpression' &&
+		!callee.computed &&
+		isRecord(callee.object) &&
+		callee.object.type === 'Identifier' &&
+		callee.object.name === 'ctx' &&
+		isRecord(callee.property) &&
+		callee.property.type === 'Identifier' &&
+		(callee.property.name === 'query' || callee.property.name === 'history')
+	)
+		return callee.property.name;
+	return undefined;
+};
+
+/** Finds `ctx.query(...)` / `ctx.history(...)` calls executed directly during markup evaluation, skipping function bodies. */
+const findInlineQueryCalls = (
+	node: unknown,
+	out: InlineQueryCall[],
+	fallbackStart: number
+): void => {
+	if (Array.isArray(node)) {
+		for (const item of node) findInlineQueryCalls(item, out, fallbackStart);
+		return;
+	}
+	if (!isRecord(node)) return;
+	if (
+		node.type === 'FunctionExpression' ||
+		node.type === 'ArrowFunctionExpression' ||
+		node.type === 'FunctionDeclaration'
+	)
+		return;
+	const start = typeof node.start === 'number' ? node.start : fallbackStart;
+	const method = isCtxQueryCall(node);
+	if (method !== undefined) out.push({ start, method });
+	for (const [k, v] of Object.entries(node)) {
+		if (k === 'loc' || k === 'start' || k === 'end' || k === 'type') continue;
+		findInlineQueryCalls(v, out, start);
+	}
+};
+
 function checkSvelteMarkup(
 	path: string,
 	text: string,
@@ -541,6 +590,19 @@ function checkSvelteMarkup(
 			);
 	};
 
+	const checkInlineQueries = (expr: unknown, fallbackStart: number, inAwait: boolean) => {
+		const calls: InlineQueryCall[] = [];
+		findInlineQueryCalls(expr, calls, fallbackStart);
+		for (const call of calls)
+			emit(
+				'inline-query',
+				call.start,
+				inAwait
+					? `do not call ctx.${call.method}() inside {#await ...}; bind it once in <script> (const q = $derived(ctx.${call.method}(...))) and read q.current / q.loading / q.error`
+					: `do not call ctx.${call.method}() directly in markup; bind it once in <script> (const q = $derived(ctx.${call.method}(...))) and read q.current / q.loading / q.error`
+			);
+	};
+
 	const walk = (nodes: readonly FragmentNode[], ctx: WalkCtx): void => {
 		for (const node of nodes) {
 			if (node.type === 'Text') {
@@ -555,22 +617,29 @@ function checkSvelteMarkup(
 					);
 				}
 			} else if (node.type === 'ExpressionTag') {
+				checkInlineQueries(node.expression, node.start, false);
 				const strs: StrChunk[] = [];
 				exprStrings(node.expression, strs, node.start, false);
 				for (const s of strs) checkUnicode(s);
+			} else if (node.type === 'ConstTag') {
+				checkInlineQueries(node.declaration, node.start, false);
 			} else if (node.type === 'SnippetBlock') {
 				walk(node.body.nodes, { ...ROOT_CTX, skipUntranslated: ctx.skipUntranslated });
 			} else if (node.type === 'IfBlock') {
+				checkInlineQueries(node.test, node.start, false);
 				walk(node.consequent.nodes, ctx);
 				if (node.alternate !== null) walk(node.alternate.nodes, ctx);
 			} else if (node.type === 'EachBlock') {
+				checkInlineQueries(node.expression, node.start, false);
 				walk(node.body.nodes, ctx);
 				if (node.fallback !== undefined) walk(node.fallback.nodes, ctx);
 			} else if (node.type === 'AwaitBlock') {
+				checkInlineQueries(node.expression, node.start, true);
 				if (node.pending !== null) walk(node.pending.nodes, ctx);
 				if (node.then !== null) walk(node.then.nodes, ctx);
 				if (node.catch !== null) walk(node.catch.nodes, ctx);
 			} else if (node.type === 'KeyBlock') {
+				checkInlineQueries(node.expression, node.start, false);
 				walk(node.fragment.nodes, ctx);
 			} else if (
 				node.type === 'Component' ||
@@ -610,12 +679,14 @@ function checkSvelteMarkup(
 								const strs: StrChunk[] = [];
 								exprStrings(part.expression, strs, part.start, false);
 								for (const s of strs) checkUnicode(s);
+								if (!/^on[a-z_]/i.test(a.name)) checkInlineQueries(part.expression, part.start, false);
 							}
 						}
 					} else {
 						const strs: StrChunk[] = [];
 						exprStrings(a.value.expression, strs, a.start, false);
 						for (const s of strs) checkUnicode(s);
+						if (!/^on[a-z_]/i.test(a.name)) checkInlineQueries(a.value.expression, a.start, false);
 					}
 				}
 				for (const c of classes) {
@@ -943,6 +1014,18 @@ export function sourceRules(
 						at('wake-job', n, 'ctx.wake wakes a job automation only: a call, an effect or another body has no run to wake');
 					if (callee === 'ctx.act' && retried && n.arguments.length === 1)
 						at('act-retry-key', n, 'a retried run repeats an act without a key: pass { key }');
+					if (path.endsWith('.svelte') && callee === '$derived' && n.arguments.length === 1) {
+						const arg = n.arguments[0];
+						if (arg?.type === 'AwaitExpression') {
+							const method = isCtxQueryCall(arg.argument);
+							if (method !== undefined)
+								at(
+									'inline-query',
+									arg,
+									`do not await ctx.${method}() inline inside $derived(...); bind const q = $derived(ctx.${method}(...)) and read q.current / q.loading / q.error`
+								);
+						}
+					}
 					const name = member(n.callee)?.name;
 					const body = n.arguments[0];
 					if (
