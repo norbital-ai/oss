@@ -1286,5 +1286,11 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 		'Norbius 完成或需要您处理时，我们将发送邮件至 {destination}。',
 	'We’ll text {destination} when Norbius finishes or needs you.':
 		'Norbius 完成或需要您处理时，我们将发送短信至 {destination}。',
-	'Completion notification cancelled.': '已取消完成通知。'
+	'Completion notification cancelled.': '已取消完成通知。',
+	Branding: '品牌',
+	Collapse: '收起',
+	Expand: '展开',
+	Inbox: '收件箱',
+	'View mode': '视图模式',
+	user: '用户'
 };

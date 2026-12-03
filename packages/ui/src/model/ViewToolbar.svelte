@@ -156,7 +156,14 @@
 	import { fuselage_of, words_of } from '../client/context.js';
 	import { type Outcome, type ProtocolFailure, type RunHandle } from '../client/contract.js';
 	import { complete } from '../filter/node.js';
-	import { nodeParts, pathLabel, sortText } from '../filter/text.js';
+	import {
+		fieldHumanizer,
+		filterText,
+		localizedOp,
+		nodeParts,
+		pathLabel,
+		sortText
+	} from '../filter/text.js';
 	import { pathOf } from '../filter/catalog.js';
 	import { CSV_BOM, csvCell } from '../table/csv.js';
 	import { filesOf } from '../cell/value.js';
@@ -260,16 +267,18 @@
 	);
 	// the search icon exists only over something searchable: the model's search fields or a declared index
 	const canSearch = $derived(offered && (lexical || indexes.length > 0));
+	const fieldWords = $derived(fieldHumanizer(words));
+	const filterCopy = $derived(filterText(words));
 	// a model's declared search fields; a local array searches the columns it shows (the roster's people)
 	const fieldsSearched = $derived(
 		local
 			? Object.keys(catalog[source]?.fields ?? {}).map((f) =>
-					pathLabel(catalog, source, f, humanize)
+					pathLabel(catalog, source, f, fieldWords)
 				)
 			: // `$label` is the record's generated label, which its own fields already name
 				lexicalFields
 					.filter((s) => !s.startsWith('$'))
-					.map((s) => pathLabel(catalog, model, s, humanize))
+					.map((s) => pathLabel(catalog, model, s, fieldWords))
 	);
 	let index = $state<string | null>(null);
 	let text = $state(untrack(() => q));
@@ -1030,16 +1039,33 @@
 		});
 	}
 	const named = record_labels(() => fuselage, () => kinds.catalog ?? catalog);
-	/** The catalogue's words for an operator on a path (the fallback is the machine operator). */
-	const opWords = (op: string, path: string) =>
-		view?.offers.find((o) => o.op === op && pathOf(o.path).endsWith(path))?.opLabel ?? op;
+	/** The catalogue's words for an operator on a path, localized when the viewer's locale overrides English. */
+	const opWords = (op: string, path: string, r?: import('../filter/catalog.js').Resolved | null) => {
+		const offered = view?.offers.find((o) => o.op === op && pathOf(o.path).endsWith(path))?.opLabel;
+		const translated = localizedOp(words, op, r ?? null);
+		return words.locale.toLowerCase().startsWith('en') ? (offered ?? translated) : translated;
+	};
 	const chips = $derived(
 		view === undefined
 			? []
 			: view.rows.flatMap((n, i) =>
 					// an incomplete row (a field, no value yet) stays in the builder; it is not applied, so it is no chip
 					complete(n)
-						? [{ i, parts: nodeParts(catalog, source, n, humanize, named, opWords, words.locale) }]
+						? [
+								{
+									i,
+									parts: nodeParts(
+										catalog,
+										source,
+										n,
+										fieldWords,
+										named,
+										opWords,
+										words.locale,
+										filterCopy
+									)
+								}
+							]
 						: []
 				)
 	);
@@ -1110,7 +1136,7 @@
 				{#each findings as f, i (i)}
 					{@const at = [
 						f.at === 0 ? '' : msg(words, 'view.row', { row: f.at }),
-						f.field === null ? '' : pathLabel(catalog, model, f.field, humanize)
+						f.field === null ? '' : pathLabel(catalog, model, f.field, fieldWords)
 					]
 						.filter((x) => x !== '')
 						.join(' · ')}
@@ -1418,13 +1444,13 @@
 															for={`${editorId}-${field.name}-choose`}
 															id={`${editorId}-${field.name}-label`}
 														>
-															{field.kind.label ?? pathLabel(catalog, model, field.name, humanize)}
+															{field.kind.label ?? pathLabel(catalog, model, field.name, fieldWords)}
 														</label>
 													</div>
 													{#if chosen}
 														<label class="sr-only" for={`${editorId}-${field.name}`}
 															>{field.kind.label ??
-																pathLabel(catalog, model, field.name, humanize)}</label
+																pathLabel(catalog, model, field.name, fieldWords)}</label
 														>
 														<Editor {ctx}
 															kind={field.kind}
@@ -1475,7 +1501,7 @@
 															class="flex min-h-11 flex-1 items-center @xl:min-h-8"
 															for={`${editorId}-${name}-choose`}
 														>
-															{pathLabel(catalog, model, name, humanize)}
+															{pathLabel(catalog, model, name, fieldWords)}
 														</label>
 													</div>
 													{#if chosen}
@@ -1555,8 +1581,8 @@
 					>
 						<span
 							>{k.near === undefined
-								? `${pathLabel(catalog, source, k.field, humanize)} ${k.dir === 'asc' ? '↑' : '↓'}`
-								: sortText(catalog, source, k, humanize)}</span
+								? `${pathLabel(catalog, source, k.field, fieldWords)} ${k.dir === 'asc' ? '↑' : '↓'}`
+								: sortText(catalog, source, k, fieldWords)}</span
 						>
 						<button
 							type="button"

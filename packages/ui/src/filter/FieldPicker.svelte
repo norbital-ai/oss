@@ -12,8 +12,8 @@
 	import { CONTROL } from '../kinds/classes.js';
 	import { words_of } from '../client/context.js';
 	import { filterable, INDEX, isInlineField, offeredPaths, resolve, childOf, unwrapShape, type FilterStep, type Offer } from './catalog.js';
-	import { pathLabel } from './text.js';
-	import { humanize, msg } from '../text/messages.js';
+	import { fieldHumanizer, pathLabel } from './text.js';
+	import { msg } from '../text/messages.js';
 	import type { Kind } from '@norbital-ai/store/kind';
 
 	type Entry = { path: string; label: string; depth: number; many?: true; open?: boolean };
@@ -41,6 +41,7 @@
 		on_pick(path: string, many: boolean): void;
 	} = $props();
 	const fuselage = $derived(words_of(ctx));
+	const fieldWords = $derived(fieldHumanizer(fuselage));
 	let open = $state(false),
 		query = $state('');
 	let search = $state<HTMLInputElement | null>(null),
@@ -65,18 +66,18 @@
 			for (const [name, child] of Object.entries(k.fields)) {
 				const p = `${basePath}.${name}`;
 				if (offered.conditions.has(p) && resolve(catalog, model, p) !== null)
-					sub.push({ path: p, label: pathLabel(catalog, model, p, humanize), depth });
+					sub.push({ path: p, label: pathLabel(catalog, model, p, fieldWords), depth });
 				if (isInlineField(child)) sub.push(...inlineEntries(p, child, depth + 1, all));
 			}
 		} else if (k.kind === 'union' && 'arms' in k) {
 			const disc = `${basePath}.${k.by}`;
 			if (offered.conditions.has(disc) && resolve(catalog, model, disc) !== null)
-				sub.push({ path: disc, label: pathLabel(catalog, model, disc, humanize), depth });
+				sub.push({ path: disc, label: pathLabel(catalog, model, disc, fieldWords), depth });
 			for (const [arm, fields] of Object.entries(k.arms)) {
 				for (const [name, child] of Object.entries(fields)) {
 					const p = `${basePath}:${arm}.${name}`;
 					if (offered.conditions.has(p) && resolve(catalog, model, p) !== null)
-						sub.push({ path: p, label: pathLabel(catalog, model, p, humanize), depth });
+						sub.push({ path: p, label: pathLabel(catalog, model, p, fieldWords), depth });
 					if (isInlineField(child)) sub.push(...inlineEntries(p, child, depth + 1, all));
 				}
 			}
@@ -108,7 +109,7 @@
 				const isOpen = all || expanded.has(path);
 				out.push({
 					path,
-					label: pathLabel(catalog, c, f, humanize),
+					label: pathLabel(catalog, c, f, fieldWords),
 					depth,
 					...(canOpen ? { open: isOpen } : {})
 				});
@@ -119,7 +120,7 @@
 		if (depth > 0 || !root)
 			for (const f of Object.keys(INDEX))
 				if (offered.conditions.has(prefix + f) && resolve(catalog, model, prefix + f) !== null)
-					out.push({ path: prefix + f, label: pathLabel(catalog, c, f, humanize), depth });
+					out.push({ path: prefix + f, label: pathLabel(catalog, c, f, fieldWords), depth });
 		for (const [fk, rel] of Object.entries(x.relations ?? {})) {
 			for (const target of rel.targets) {
 				const step = rel.targets.length > 1 ? `${fk}:${target}` : fk;
@@ -129,7 +130,7 @@
 				const isOpen = all || expanded.has(path);
 				out.push({
 					path,
-					label: pathLabel(catalog, c, step, humanize),
+					label: pathLabel(catalog, c, step, fieldWords),
 					depth,
 					...(canOpen ? { open: isOpen } : {})
 				});
@@ -147,7 +148,7 @@
 		if (depth === 0 && many)
 			for (const rel of x.many ?? [])
 				if (offered.many.has(rel))
-					out.push({ path: rel, label: pathLabel(catalog, c, rel, humanize), depth, many: true });
+					out.push({ path: rel, label: pathLabel(catalog, c, rel, fieldWords), depth, many: true });
 		return out;
 	}
 	const entries = $derived.by(() => {
@@ -157,7 +158,7 @@
 		return level(model, '', 0, true)
 			.map((e) => ({
 				...e,
-				label: pathLabel(catalog, model, e.path, humanize),
+				label: pathLabel(catalog, model, e.path, fieldWords),
 				depth: 0,
 				open: undefined
 			}))
@@ -165,7 +166,7 @@
 	});
 	const selected = $derived(value === '' ? null : resolve(catalog, model, value));
 	const selectedMany = $derived(childOf(catalog, model, value) !== undefined);
-	const shown = $derived(value === '' ? '' : pathLabel(catalog, model, value, humanize));
+	const shown = $derived(value === '' ? '' : pathLabel(catalog, model, value, fieldWords));
 	const pick = (e: Entry) => {
 		on_pick(e.path, e.many === true);
 		open = false;

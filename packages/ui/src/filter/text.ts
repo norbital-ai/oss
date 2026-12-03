@@ -5,6 +5,8 @@ import { type Quant, type Op, varOf, type Arg, type Node, OpSchema } from './nod
 import type { Value } from '@norbital-ai/store/kind';
 import { litKind, variableName, opWord } from './operators.js';
 import { format, type Json, isPoint } from '../kinds/kind.js';
+import type { ViewFuselage } from '../client/contract.js';
+import { catalogText, humanize, label } from '../text/messages.js';
 import { Match, Schema } from 'effect';
 
 /** A radius as words: "500 m", "1.5 km". */
@@ -14,7 +16,12 @@ export const radiusText = (m: number) =>
 const pointText = (p: { lat: number; lng: number }) => `${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}`;
 
 /** A sort key in words: "Site › Location nearest to 1.3291, 103.7690", or the field's own label. */
-export const sortText = (cat: Catalog, model: string, k: SortKey, human: (s: string) => string) =>
+export const sortText = (
+	cat: Catalog,
+	model: string,
+	k: SortKey,
+	human: (s: string, model?: string) => string
+) =>
 	k.near === undefined
 		? pathLabel(cat, model, k.field, human)
 		: `${pathLabel(cat, model, k.field, human)} nearest to ${pointText(k.near)}`;
@@ -36,7 +43,7 @@ export function pathLabel(
 	cat: Catalog,
 	model: string,
 	path: string,
-	human: (s: string) => string
+	human: (s: string, model?: string) => string
 ): string {
 	const out: string[] = [];
 	let c = model;
@@ -54,8 +61,8 @@ export function pathLabel(
 			(INDEX[name]?.label ??
 				rel?.label ??
 				x?.fields[name]?.label ??
-				human(rel === undefined ? name : name.replace(/_id$/, ''))) +
-				(arm === undefined ? '' : ` (${human(arm)})`)
+				human(rel === undefined ? name : name.replace(/_id$/, ''), c)) +
+				(arm === undefined ? '' : ` (${human(arm, arm)})`)
 		);
 		if (rel !== undefined) c = arm ?? rel.targets[0] ?? c;
 		else inInline = true;
@@ -79,22 +86,34 @@ const part = (role: Part['role'], text: string): Part[] => (text === '' ? [] : [
 const joined = (groups: readonly (readonly Part[])[], word: string): Part[] =>
 	groups.flatMap((g, i) => (i === 0 ? [...g] : [...part('join', word), ...g]));
 
+export type FilterText = {
+	readonly yes?: string;
+	readonly no?: string;
+	readonly and?: string;
+	readonly or?: string;
+	readonly not?: string;
+	readonly within?: string;
+	readonly quant?: (q: Quant) => string;
+};
+
 /** How a row's values read: a related record by its label, every literal through its kind's formatter. */
 type Words = {
-	human: (s: string) => string;
+	human: (s: string, model?: string) => string;
 	ref: ((target: string, id: string) => string) | undefined;
 	op: (op: string, path: string, r?: Resolved | null) => string;
 	locale: string;
+	text: FilterText | undefined;
 };
 
-const yesNo = (v: Value) => (v === true ? 'yes' : v === false ? 'no' : String(v));
+const yesNo = (v: Value, text?: FilterText) =>
+	v === true ? (text?.yes ?? 'yes') : v === false ? (text?.no ?? 'no') : String(v);
 
 function litText(r: Resolved | null, op: Op, v: Value, w: Words): string {
 	if (r === null) return String(v);
 	if (r.leaf === 'rel')
 		return typeof v === 'string' && w.ref !== undefined ? w.ref(r.targets[0] ?? '', v) : String(v);
 	const k = litKind(r, op);
-	return k.kind === 'bool' ? yesNo(v) : format(k, v, { locale: w.locale }) || String(v);
+	return k.kind === 'bool' ? yesNo(v, w.text) : format(k, v, { locale: w.locale }) || String(v);
 }
 
 function boundText(r: Resolved | null, v: Json, w: Words): string {
@@ -119,30 +138,32 @@ function argText(cat: Catalog, model: string, r: Resolved | null, op: Op, arg: A
 }
 
 function partsOf(cat: Catalog, model: string, n: Node, w: Words): Part[] {
+	const joinWord = (j: 'and' | 'or') => (j === 'and' ? (w.text?.and ?? 'and') : (w.text?.or ?? 'or'));
 	if (n.t === 'group') {
 		const inner = joined(
 			n.of.map((x) => partsOf(cat, model, x, w)),
-			n.join
+			joinWord(n.join)
 		);
 		const wrapped =
 			n.not || n.of.length > 1 ? [...part('join', '('), ...inner, ...part('join', ')')] : inner;
-		return n.not ? [...part('join', 'not'), ...wrapped] : wrapped;
+		return n.not ? [...part('join', w.text?.not ?? 'not'), ...wrapped] : wrapped;
 	}
 	const head = part('field', pathLabel(cat, model, n.t === 'many' ? n.rel : n.path, w.human));
 	if (n.t === 'many') {
 		const child = childOf(cat, model, n.rel) ?? '';
+		const quant = w.text?.quant ? w.text.quant(n.q) : QUANT_LABEL[n.q];
 		if (n.q === 'some' || n.q === 'none' || n.q === 'every')
 			return [
 				...head,
-				...part('op', `${QUANT_LABEL[n.q]}${n.of.length > 0 ? ':' : ''}`),
+				...part('op', `${quant}${n.of.length > 0 ? ':' : ''}`),
 				...joined(
 					n.of.map((x) => partsOf(cat, child, x, w)),
-					'and'
+					joinWord('and')
 				)
 			];
 		return [
 			...head,
-			...part('op', QUANT_LABEL[n.q]),
+			...part('op', quant),
 			...part('field', n.field === undefined ? '' : pathLabel(cat, child, n.field, w.human)),
 			...part('op', w.op(n.op ?? 'eq', n.rel)),
 			...part(
@@ -164,7 +185,7 @@ function partsOf(cat: Catalog, model: string, n: Node, w: Words): Part[] {
 		if (!isPoint(p ?? null) || typeof m !== 'number') return head;
 		return [
 			...head,
-			...part('op', 'within'),
+			...part('op', w.text?.within ?? 'within'),
 			...part('value', `${radiusText(m)} of ${pointText(p)}`)
 		];
 	}
@@ -176,6 +197,41 @@ function partsOf(cat: Catalog, model: string, n: Node, w: Words): Part[] {
 	];
 }
 
+/** Model-aware field labeler for `pathLabel` and `nodeParts` (`$local` keeps its column labels). */
+export const fieldHumanizer =
+	(fuselage: Pick<ViewFuselage, 't'>) =>
+	(name: string, targetModel?: string): string =>
+		targetModel !== undefined && targetModel !== '' && targetModel !== '$local'
+			? label(fuselage, targetModel, name)
+			: humanize(name);
+
+/** Localized filter words (booleans, joins, quantifiers, operators) resolved through the viewer's catalog. */
+export const filterText = (fuselage: Pick<ViewFuselage, 't'>): FilterText => ({
+	yes: catalogText(fuselage, 'view.yes', 'yes'),
+	no: catalogText(fuselage, 'view.no', 'no'),
+	and: catalogText(fuselage, 'view.and', 'and'),
+	or: catalogText(fuselage, 'view.or', 'or'),
+	not: catalogText(fuselage, 'view.not', 'not'),
+	within: catalogText(fuselage, 'view.during', 'within'),
+	quant: (q) => catalogText(fuselage, `view.q.${q}`, QUANT_LABEL[q])
+});
+
+/** Localized operator wording, preferring catalog overrides (`ui.view.op.*`) before English fallbacks. */
+export const localizedOp = (
+	fuselage: Pick<ViewFuselage, 't'>,
+	op: string,
+	r: Resolved | null = null
+): string => {
+	const fallback = Schema.is(OpSchema)(op) ? opWord(op, r) : op;
+	const isDate = r?.leaf === 'field' && ['date', 'instant', 'period'].includes(r.kind.kind);
+	if (isDate) {
+		const dateKey = `ui.view.op.date.${op}`;
+		const hit = fuselage.t(dateKey);
+		if (hit !== dateKey) return hit;
+	}
+	return catalogText(fuselage, `view.op.${op}`, fallback);
+};
+
 /** A row's words as parts: the author's read-only scope and a viewer row's chip. `ref` names a relation's record (its
  * label, never its id); `opLabel` names the operator (the catalogue's words, when the caller has them; a caller's machine
  * fallback reads as the operator's own words). Values format by their kind in `locale`. */
@@ -183,16 +239,17 @@ export function nodeParts(
 	cat: Catalog,
 	model: string,
 	n: Node,
-	human: (s: string) => string,
+	human: (s: string, model?: string) => string,
 	ref?: (target: string, id: string) => string,
-	opLabel?: (op: string, path: string) => string,
-	locale = 'en'
+	opLabel?: (op: string, path: string, r?: Resolved | null) => string,
+	locale = 'en',
+	text?: FilterText
 ): Part[] {
 	const op = (o: string, path: string, r: Resolved | null = null) => {
-		const said = opLabel?.(o, path);
+		const said = opLabel?.(o, path, r);
 		return said !== undefined && said !== o ? said : Schema.is(OpSchema)(o) ? opWord(o, r) : o;
 	};
-	return partsOf(cat, model, n, { human, ref, op, locale });
+	return partsOf(cat, model, n, { human, ref, op, locale, text });
 }
 
 /** One line for a row: `nodeParts` as text. */

@@ -12,7 +12,15 @@
 	import type { DescribeStep, Json } from '../client/contract.js';
 	import { fuselage_of, optional_fuselage_of, words_of } from '../client/context.js';
 	import { fromWhere } from './where.js';
-	import { nodeParts, pathLabel, sortText, type Part } from './text.js';
+	import {
+		fieldHumanizer,
+		filterText,
+		localizedOp,
+		nodeParts,
+		pathLabel,
+		sortText,
+		type Part
+	} from './text.js';
 	import { ORDER_MAX_KEYS, type SortKey } from './order.js';
 	import { pathOf } from './catalog.js';
 	import type { Node as FilterRow } from './node.js';
@@ -86,17 +94,31 @@
 	const blank: FilterRow = { t: 'cond', path: '', op: 'eq', arg: null };
 	// the badge counts what applies: an incomplete row (a field, no value yet) is not sent
 	const describes = $derived(optional_fuselage_of(ctx)?.describe !== undefined);
-	/** The catalogue's words for an operator on a path (the fallback is the machine operator). */
-	const opWords = (op: string, path: string) =>
-		view.offers.find((o) => o.op === op && pathOf(o.path).endsWith(path))?.opLabel ?? op;
+	const fieldWords = $derived(fieldHumanizer(fuselage));
+	const filterCopy = $derived(filterText(fuselage));
+	/** The catalogue's words for an operator on a path, localized when the viewer's locale overrides English. */
+	const opWords = (op: string, path: string, r?: import('./catalog.js').Resolved | null) => {
+		const offered = view.offers.find((o) => o.op === op && pathOf(o.path).endsWith(path))?.opLabel;
+		const translated = localizedOp(fuselage, op, r ?? null);
+		return fuselage.locale.toLowerCase().startsWith('en') ? (offered ?? translated) : translated;
+	};
 	const authorParts = $derived.by((): Part[] | null => {
 		if (author === undefined || author === null) return null;
 		const rows = fromWhere(catalog, model, author, model, '', variables);
 		return rows === null
 			? [{ role: 'value', text: JSON.stringify(author) }]
 			: rows.flatMap((n, i) => [
-					...(i === 0 ? [] : [{ role: 'join' as const, text: 'and' }]),
-					...nodeParts(catalog, model, n, humanize, named, opWords, fuselage.locale)
+					...(i === 0 ? [] : [{ role: 'join' as const, text: filterCopy.and ?? 'and' }]),
+					...nodeParts(
+						catalog,
+						model,
+						n,
+						fieldWords,
+						named,
+						opWords,
+						fuselage.locale,
+						filterCopy
+					)
 				]);
 	});
 	const setRow = (i: number, n: FilterRow) =>
@@ -314,7 +336,16 @@
 				{#each view.rows as n, i (i)}
 					{#if readonly}
 						<FilterSummary
-							parts={nodeParts(catalog, model, n, humanize, named, opWords, fuselage.locale)}
+							parts={nodeParts(
+								catalog,
+								model,
+								n,
+								fieldWords,
+								named,
+								opWords,
+								fuselage.locale,
+								filterCopy
+							)}
 							class="whitespace-normal break-words overflow-visible text-xs text-muted-foreground [&_[data-part=field]]:font-normal [&_[data-part=value]]:text-muted-foreground"
 						/>
 					{:else}
@@ -348,7 +379,8 @@
 							<div class="flex items-center gap-1.5" data-sort={k.field}>
 								{#if readonly || k.near !== undefined}
 									<!-- nearest first from a described place: shown, not re-pointed here -->
-									<span class="text-sm" data-sort-near>{sortText(catalog, model, k, humanize)}</span
+									<span class="text-sm" data-sort-near
+										>{sortText(catalog, model, k, fieldWords)}</span
 									>
 								{:else}
 									<Combobox
@@ -362,7 +394,7 @@
 											.filter((f) => f === k.field || !view.order.some((o) => o.field === f))
 											.map((f) => ({
 												value: f,
-												label: pathLabel(catalog, model, f, humanize)
+												label: pathLabel(catalog, model, f, fieldWords)
 											}))}
 									/>
 									<Combobox

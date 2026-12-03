@@ -727,8 +727,13 @@ A related-record grid with explicit child operations, original revisions and par
 		columns={[
 			...(columns ?? fields).map((column) =>
 				typeof column === 'string'
-					? { field: column, cell }
-					: { ...column, cell: column.cell ?? cell }
+					? { field: column, label: model === '' ? undefined : label(fuselage, model, column), cell }
+					: {
+							...column,
+							label:
+								column.label ?? (model === '' ? undefined : label(fuselage, model, column.field)),
+							cell: column.cell ?? cell
+						}
 			),
 			...(save === 'independent'
 				? [
@@ -746,7 +751,7 @@ A related-record grid with explicit child operations, original revisions and par
 <section class="grid min-w-0 gap-3" data-child-grid={relation} data-save-scope={save}>
 	<div class="flex flex-wrap items-center justify-between gap-2">
 		<h3 class="font-medium">
-			{label(fuselage, of, relation)}
+			{label(fuselage, of, relation, model === '' ? undefined : label(fuselage, model))}
 		</h3>
 		{#if save === 'independent' && !scope?.historical}<Button
 				variant="outline"

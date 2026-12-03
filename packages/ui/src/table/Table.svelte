@@ -350,12 +350,21 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 					[LOCAL]: localExposure(
 						tableSource._tag === 'local' ? tableSource.rows : [],
 						fields,
-						(f) => fieldLabel(f)
+						(f) => {
+							const column = colByField.get(f);
+							return column === undefined ? fieldLabel(f) : colLabel(column);
+						}
 					)
 				}
 			: kinds.catalog?.[model] !== undefined
 				? kinds.catalog
-				: { ...kinds.catalog, [model]: localExposure([], fields, (f) => fieldLabel(f)) }
+				: {
+						...kinds.catalog,
+						[model]: localExposure([], fields, (f) => {
+							const column = colByField.get(f);
+							return column === undefined ? fieldLabel(f) : colLabel(column);
+						})
+					}
 	);
 	const sorts = $derived(
 		!controlled && (kind === 'model' || kind === 'local')

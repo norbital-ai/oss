@@ -23,7 +23,7 @@
 	import { argKind, fieldsFor, litKind, operandsFor, operatorsFor, OP_LABEL, varError, variableOf, variablesFor, type FilterVariables } from './operators.js';
 	import { taggedArg, type Arg, type RawArg, type Cmp, type Node, type Op, type Quant } from './node.js';
 	import { childOf, manyAt, manyOffers, offersFor, resolve, type FilterStep, type Offer, type Resolved } from './catalog.js';
-	import { QUANT_LABEL, radiusText } from './text.js';
+	import { localizedOp, QUANT_LABEL, radiusText } from './text.js';
 	import FilterNode from './FilterNode.svelte';
 	import { humanize, msg, catalogText } from '../text/messages.js';
 
@@ -64,6 +64,8 @@
 			expanded = next;
 		}
 	});
+	const showOp = (op: string, fallback: string, resolved: Resolved | null = null) =>
+		fuselage.locale.toLowerCase().startsWith('en') ? fallback : localizedOp(fuselage, op, resolved);
 	const quantLabel = (q: Quant) =>
 		q === 'some'
 			? msg(fuselage, 'view.scope.some')
@@ -353,9 +355,9 @@
 			: mo.aggs.filter((o) => aggFn(o) === m.q && aggOf(o) === m.field)
 		: []}
 	{@const compareOptions = [
-		...aggAt.map((o) => ({ value: o.op, label: o.opLabel })),
+		...aggAt.map((o) => ({ value: o.op, label: showOp(o.op, o.opLabel) })),
 		...(m.op !== undefined && !aggAt.some((o) => o.op === m.op)
-			? [{ value: m.op, label: OP_LABEL[m.op] }]
+			? [{ value: m.op, label: showOp(m.op, OP_LABEL[m.op]) }]
 			: [])
 	]}
 	{@const ofOptions = [
@@ -510,7 +512,7 @@
 					options={[
 						...operatorsFor(offers, prefix, c.path, r).map((o) => ({
 							value: o.op,
-							label: o.label
+							label: showOp(o.op, o.label, r)
 						})),
 						...(c.op === 'during' && !at.some((o) => o.op === 'during')
 							? [
