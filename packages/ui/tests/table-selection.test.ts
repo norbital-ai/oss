@@ -362,3 +362,60 @@ it.live('an author scope changed in place clears the selection its toolbar actio
 		assert.deepEqual(calls, []);
 	})
 );
+
+it.live('clicking a sortable header cycles sort and persists it in the URL', () =>
+	Effect.gen(function* () {
+		const { target } = yield* browser(() =>
+			show([
+				{ id: 'b', name: 'Beta' },
+				{ id: 'a', name: 'Alpha' }
+			])
+		);
+		const nameTh = element<HTMLElement>(target, 'thead th[data-column="name"]');
+		const rowNames = () =>
+			[...target.querySelectorAll('tbody td[data-column-cell="name"]')].map((td) => textOf(td).trim());
+		assert.deepEqual(rowNames(), ['Beta', 'Alpha']);
+		nameTh.click();
+		yield* browser(() => settle());
+		assert.deepEqual(rowNames(), ['Alpha', 'Beta']);
+		assert.equal(nameTh.getAttribute('aria-sort'), 'ascending');
+		assert.equal(new URLSearchParams(location.search).get('rows.order'), 'name:asc');
+		nameTh.click();
+		yield* browser(() => settle());
+		assert.deepEqual(rowNames(), ['Beta', 'Alpha']);
+		assert.equal(nameTh.getAttribute('aria-sort'), 'descending');
+		assert.equal(new URLSearchParams(location.search).get('rows.order'), 'name:desc');
+		nameTh.click();
+		yield* browser(() => settle());
+		assert.equal(nameTh.getAttribute('aria-sort'), null);
+		assert.equal(new URLSearchParams(location.search).get('rows.order'), null);
+		history.replaceState(null, '', '/');
+	})
+);
+
+it.live('whole-column drag marks body cells and drops cleanly over another column cell', () =>
+	Effect.gen(function* () {
+		const { target } = yield* browser(() =>
+			show(
+				[
+					{ id: 'a', name: 'Alpha', code: '100' },
+					{ id: 'b', name: 'Beta', code: '200' }
+				],
+				['name', 'code']
+			)
+		);
+		const nameTh = element<HTMLElement>(target, 'thead th[data-column="name"]');
+		const codeTd = element<HTMLElement>(target, 'tbody td[data-column-cell="code"]');
+		nameTh.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }));
+		yield* browser(() => settle());
+		assert.equal(target.querySelectorAll('tbody td[data-column-cell="name"][data-column-dragging]').length, 2);
+		codeTd.dispatchEvent(new Event('dragover', { bubbles: true, cancelable: true }));
+		codeTd.dispatchEvent(new Event('drop', { bubbles: true, cancelable: true }));
+		nameTh.dispatchEvent(new Event('dragend', { bubbles: true }));
+		yield* browser(() => settle());
+		assert.deepEqual(
+			[...target.querySelectorAll<HTMLElement>('thead th[data-column]')].map((th) => th.dataset.column),
+			['code', 'name']
+		);
+	})
+);

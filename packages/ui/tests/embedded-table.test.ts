@@ -19,8 +19,13 @@ it.live('embedded controlled rows reuse the model grid without a shell or runtim
 			assert.equal(target.querySelectorAll('th[draggable="true"]').length, 3);
 			assert.equal(target.querySelectorAll('[data-table-footer],[data-row-actions]').length, 0);
 			assert.equal(target.querySelectorAll('tbody tr.paid-row').length, 1);
-			// a truncating cell's tooltip is its full text; a column drawing its own cell, and a structured value, have
-			// none: the raw value is not what either shows
+			// cells only acquire a native tooltip on hover when truncated; custom and structured cells never get one
+			assert.deepEqual([...target.querySelectorAll('tbody [title]')], []);
+			for (const cell of target.querySelectorAll<HTMLElement>('tbody td > div')) {
+				Object.defineProperty(cell, 'scrollWidth', { value: 240, configurable: true });
+				Object.defineProperty(cell, 'clientWidth', { value: 80, configurable: true });
+				cell.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+			}
 			assert.deepEqual(
 				[...target.querySelectorAll('tbody [title]')].map((cell) => cell.getAttribute('title')),
 				['Annual leave', 'Care leave']

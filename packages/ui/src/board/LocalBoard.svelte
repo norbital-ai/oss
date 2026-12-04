@@ -169,13 +169,13 @@ A kanban board over a caller-supplied local row array, sharing the exact lane, e
 				<section
 					aria-label={lane.label}
 					class={[
-						'group/lane flex min-h-0 flex-col gap-2 rounded-control border border-border-lane bg-surface-lane p-3 transition-colors motion-reduce:transition-none',
+						'group/lane flex min-h-0 flex-col gap-2 rounded-control border border-border-lane bg-surface-lane p-[10px] transition-colors motion-reduce:transition-none',
 						columns === undefined ? 'w-72 shrink-0 snap-start' : 'min-w-0'
 					]}
 					data-lane={laneKey}
 				>
 					<header
-						class="flex items-center justify-between gap-2 border-b pb-2 text-sm font-medium dark:border-b-0 dark:pb-0"
+						class="flex h-6 items-center justify-between gap-2 px-[13px] text-[13px] font-medium"
 					>
 						<span class="flex min-w-0 items-center gap-1.5">
 							{#if dot}<span class={['size-2 shrink-0 rounded-full', dot]} aria-hidden="true"></span>{/if}
@@ -184,11 +184,11 @@ A kanban board over a caller-supplied local row array, sharing the exact lane, e
 								>{cards.length}</span
 							>
 						</span>
-						<span class="flex shrink-0 items-center gap-2">
+						<span class="flex shrink-0 items-center gap-1.5">
 							<Button
 								size="icon"
 								variant="ghost"
-								class="-my-1.5 -mr-1.5 opacity-0 transition-opacity group-hover/lane:opacity-100 group-focus-within/lane:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100"
+								class="size-6 opacity-0 transition-opacity group-hover/lane:opacity-100 group-focus-within/lane:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100"
 								hint={msg(words, 'board.expand', { lane: lane.label })}
 								aria-label={msg(words, 'board.expand', { lane: lane.label })}
 								aria-haspopup="dialog"
@@ -203,7 +203,7 @@ A kanban board over a caller-supplied local row array, sharing the exact lane, e
 					</header>
 					<div
 						role="list"
-						class="-mx-1 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-1 [overflow-anchor:none]"
+						class="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto [overflow-anchor:none]"
 						data-lane-scroll
 					>
 						<LocalBoardLane {ctx} {lane} {cards} {card} {interactive} on_open={openCard} />

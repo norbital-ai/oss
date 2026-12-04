@@ -534,12 +534,12 @@ it('covers UI SDK platform, locale, IME, number math, create_popup, create_table
 			selectable: () => true
 		});
 		expect(cols.locked).toBe(true);
-		expect(cols.total_width).toBe(32 + 120 + 200 + 160);
-		expect(cols.left_of(0)).toBe(32);
-		expect(cols.left_of(1)).toBe(152);
+		expect(cols.total_width).toBe(120 + 200 + 160);
+		expect(cols.left_of(0)).toBe(0);
+		expect(cols.left_of(1)).toBe(120);
 		cols.set_width('code', 180, true);
 		expect(cols.resolved_width('code')).toBe(180);
-		expect(cols.left_of(1)).toBe(212);
+		expect(cols.left_of(1)).toBe(180);
 		cols.move_by('note', -2);
 		expect(cols.order).toEqual(['note', 'code', 'name']);
 		const stored = JSON.parse(localStorage.getItem('ui.table.parity-cols') ?? '{}');

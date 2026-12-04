@@ -209,7 +209,7 @@ it.live("a local array's boolean column exposes accessible Yes and No values", (
 			}
 		});
 		assert.deepEqual(
-			[...v.target.querySelectorAll('tbody svg[aria-label]')].map((x) =>
+			[...v.target.querySelectorAll('tbody :is(svg, [role="img"])[aria-label]')].map((x) =>
 				x.getAttribute('aria-label')
 			),
 			['Yes', 'No']

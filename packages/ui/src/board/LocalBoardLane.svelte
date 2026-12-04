@@ -102,8 +102,8 @@
 			<button
 				type="button"
 				class={[
-					'group bg-surface-raised text-card-foreground hover:border-border-control relative flex w-full cursor-pointer flex-col gap-1 overflow-clip rounded-control border text-left text-sm transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none',
-					grid ? 'min-h-24 p-3' : 'p-2.5'
+					'group bg-surface-raised text-card-foreground hover:border-border-control relative flex w-full cursor-pointer flex-col gap-1 overflow-clip rounded-control border p-[12px] text-left text-sm transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none',
+					grid && 'min-h-24'
 				]}
 				data-board-card={rowId}
 				onclick={() => on_open(row)}
@@ -115,8 +115,8 @@
 		<div
 			role="listitem"
 			class={[
-				'group bg-surface-raised text-card-foreground relative flex w-full flex-col gap-1 overflow-clip rounded-control border text-left text-sm',
-				grid ? 'min-h-24 p-3' : 'mb-2 p-2.5'
+				'group bg-surface-raised text-card-foreground relative flex w-full flex-col gap-1 overflow-clip rounded-control border p-[12px] text-left text-sm',
+				grid ? 'min-h-24' : 'mb-2'
 			]}
 			data-board-card={rowId}
 			{@attach attachMeasure ? laneWin.measure(rowId) : () => {}}

@@ -89,7 +89,9 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 		register_control,
 		watch
 	} from '../behaviors/index.js';
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
+	import { narrowViewport } from '../primitives/utils.js';
+	import { currentSearchParams, replaceSearchParams } from '../utilities/url.js';
 	import { tone } from '../kinds/kind.js';
 	import { provide_model, use_enum_text } from '../model/context.js';
 	import { fuselage_of } from '../client/context.js';
@@ -139,19 +141,34 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 			: show(v, fuselage.locale);
 	const catalog = $derived(kinds.catalog ?? {});
 	const selectable = $derived(selectionEnabled(toolbar, catalog[of]));
+	const urlKey = $derived(key ?? of);
 	const view = viewState(() => ctx, {
-		key: () => key ?? of,
+		key: () => urlKey,
 		model: () => of,
 		catalog: () => catalog,
 		initial_filter: () => initial_filter
 	});
 	const scope = $derived(and(where, view.where));
 	const order = $derived(view.order.length > 0 ? orderOf(view.order) : order_by);
-	// the search is the lanes' (aggregate counts have none, so a searching board hides them)
-	let q = $state('');
+	// the search is the lanes' (aggregate counts have none, so a searching board hides them); persisted in URL as `?<key>.q`
+	let q = $state(untrack(() => currentSearchParams().get(`${key ?? of}.q`) ?? ''));
 	const debouncedSearch = new Debounced(() => q, 300);
 	onDestroy(debouncedSearch.cancel);
 	const search = $derived(debouncedSearch.current.trim());
+	watch(
+		() => ({ k: urlKey, text: search }),
+		({ k, text }) => {
+			const params = currentSearchParams();
+			const paramKey = `${k}.q`;
+			const existing = params.get(paramKey) ?? '';
+			if (existing === text) return;
+			const next = new URLSearchParams(params);
+			if (text === '') next.delete(paramKey);
+			else next.set(paramKey, text);
+			replaceSearchParams(next);
+		}
+	);
+	let mobileLane = $state<string | null>(null);
 	type SelectedId = RowOf<C>['id'] & Parameters<ToolbarItem<RowOf<C>>['run']>[0][number];
 	const recordId = (id: RowOf<C>['id']): id is SelectedId =>
 		typeof id === 'string' && id.trim() !== '';
@@ -529,7 +546,18 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 </script>
 
 <!-- like Table: fills a bounded parent; each lane scrolls inside itself, the board never grows its parent -->
-<section class="@container flex h-full min-h-72 min-w-0 flex-1 flex-col gap-2" data-view="board">
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<section
+	class="@container relative flex h-full min-h-72 min-w-0 flex-1 flex-col gap-2"
+	data-view="board"
+	data-selecting={selected.size > 0 ? 'true' : undefined}
+	onkeydown={(e) => {
+		if (e.key === 'Escape' && selected.size > 0) {
+			e.preventDefault();
+			clearSelection();
+		}
+	}}
+>
 	<ViewToolbar {ctx}
 		config={toolbar}
 		model={of}
@@ -543,45 +571,15 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 		on_settled={clearSelection}
 		{exporter}
 	/>
-	{#if selectable && selected.size > 0}
-		<div
-			class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-sm px-1 text-xs text-muted-foreground dark:bg-muted/40 dark:px-3 dark:py-1.5 dark:text-foreground"
-			data-selection
-		>
-			<span class="font-medium text-foreground" aria-live="polite" data-selected-count
-				>{msg(fuselage, 'table.selected', { n: selected.size })}</span
-			>
-			{#if loadedAll && (matching === null || matching > selected.size)}
-				<Button
-					variant="link"
-					class="h-auto px-0 text-xs"
-					disabled={selecting}
-					aria-busy={selecting}
-					onclick={selectMatching}
-					data-select-matching
-				>
-					{matching === null
-						? msg(fuselage, 'table.selectAll')
-						: msg(fuselage, 'table.selectMatching', { n: matching })}
-				</Button>
-			{/if}
-			<Button variant="link" class="h-auto px-0 text-xs" onclick={clearSelection} data-select-clear
-				>{msg(fuselage, 'table.clearSelection')}</Button
-			>
-		</div>
-		{#if selectionNotice}<p role="alert" class="text-destructive text-xs" data-select-error>
-				{selectionNotice}
-			</p>{/if}
-	{/if}
 	{#key laneStructure}
 		<ReadGate {ctx} state={found} what={label(fuselage, of)}>
 			{#snippet skeleton()}
 				<div class="flex gap-3 overflow-hidden pb-2">
 					{#each [3, 2, 4] as n, i (i)}
 						<div
-							class="flex w-72 shrink-0 flex-col gap-2 rounded-control border border-border-lane bg-surface-lane p-3"
+							class="flex w-72 shrink-0 flex-col gap-2 rounded-control border border-border-lane bg-surface-lane p-[10px]"
 						>
-							<div class="bg-muted h-4 w-24 animate-pulse rounded motion-reduce:animate-none"></div>
+							<div class="bg-muted mx-[13px] h-4 w-24 animate-pulse rounded motion-reduce:animate-none"></div>
 							{#each { length: n } as _, j (j)}<div
 									class="bg-card h-20 animate-pulse rounded-sm border motion-reduce:animate-none"
 								></div>{/each}
@@ -596,12 +594,57 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 						title={msg(fuselage, 'table.empty', { what: lowerLead(label(fuselage, of)) })}
 					/>
 				{:else}
+					{@const mobileTabs = narrowViewport.current && columns === undefined && list.length > 1}
+					{@const activeMobileKey =
+						mobileTabs
+							? (list.some((l) => JSON.stringify(l.value) === mobileLane)
+								? mobileLane
+								: JSON.stringify((list.find((l) => (l.count ?? 0) > 0) ?? list[0])?.value))
+							: null}
+					{@const shownLanes =
+						mobileTabs && activeMobileKey !== null
+							? list.filter((l) => JSON.stringify(l.value) === activeMobileKey)
+							: list}
+					{#if mobileTabs}
+						<div
+							class="bg-surface-lane border-border-lane flex shrink-0 items-center gap-1 overflow-x-auto rounded-md border p-0.5"
+							role="tablist"
+							data-board-tabs
+						>
+							{#each list as lane (JSON.stringify(lane.value))}
+								{@const laneKey = JSON.stringify(lane.value)}
+								{@const dot = dotOf(lane.value)}
+								{@const active = laneKey === activeMobileKey}
+								<button
+									type="button"
+									role="tab"
+									aria-selected={active}
+									class={[
+										'flex h-7 min-w-0 flex-1 shrink-0 items-center justify-center gap-1.5 rounded-badge px-2 text-xs font-medium whitespace-nowrap transition-colors',
+										active
+											? 'bg-card text-foreground border-border border'
+											: 'text-muted-foreground hover:text-foreground'
+									]}
+									onclick={() => (mobileLane = laneKey)}
+									data-lane-tab={laneKey}
+								>
+									{#if dot}<span class={['size-1.5 shrink-0 rounded-full', dot]} aria-hidden="true"></span>{/if}
+									<span class="truncate">{lane.label}</span>
+									{#if search === '' && lane.count !== null}<span class="text-muted-foreground text-[11px] tabular-nums"
+											>{lane.count}</span
+										>{/if}
+								</button>
+							{/each}
+						</div>
+					{/if}
 					<!-- svelte-ignore a11y_no_static_element_interactions -->
 					<div
-						class={columns === undefined
-							? 'flex min-h-0 flex-1 snap-x gap-3 overflow-x-auto pb-2'
-							: 'grid min-h-0 flex-1 auto-rows-fr gap-3 overflow-auto pb-2'}
-						style={columns === undefined
+						class={mobileTabs
+							? 'flex min-h-0 flex-1 flex-col pb-2'
+							: columns === undefined
+								? 'flex min-h-0 flex-1 snap-x gap-3 overflow-x-auto pb-2'
+								: 'grid min-h-0 flex-1 auto-rows-fr gap-3 overflow-auto pb-2'}
+						style={mobileTabs || columns === undefined
 							? undefined
 							: `grid-template-columns: repeat(${columns}, minmax(min(100%, 16rem), 1fr))`}
 						ondragover={edgeScroll}
@@ -611,7 +654,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 							dragEnd();
 						}}
 					>
-						{#each list as lane (JSON.stringify(lane.value))}
+						{#each shownLanes as lane (JSON.stringify(lane.value))}
 							{@const dot = dotOf(lane.value)}
 							{@const laneKey = JSON.stringify(lane.value)}
 							{@const picked = laneSelection(laneKey)}
@@ -619,9 +662,9 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 							<div
 								role="list"
 								class={[
-									'group/lane flex min-h-0 flex-col gap-2 rounded-control border border-border-lane p-3 ring-inset transition-colors motion-reduce:transition-none',
-									target ? 'bg-primary/10 ring-primary/50 ring-2' : 'bg-surface-lane',
-									columns === undefined ? 'w-72 shrink-0 snap-start' : 'min-w-0'
+									'group/lane flex min-h-0 flex-col gap-2 rounded-control border border-border-lane p-[10px] ring-inset transition-colors motion-reduce:transition-none',
+									target ? 'border-brand/60 bg-brand-muted/30 ring-brand/40 ring-1' : 'bg-surface-lane',
+									mobileTabs ? 'min-w-0 flex-1' : columns === undefined ? 'w-72 shrink-0 snap-start' : 'min-w-0'
 								]}
 								data-lane={laneKey}
 								data-drop-target={target || undefined}
@@ -635,8 +678,9 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 								}}
 								ondrop={(e) => drop(e, lane.value)}
 							>
+								<!-- Pure px alignment: card has 1px border + 12px padding = 13px inset, so header uses px-[13px] -->
 								<header
-									class="flex items-center justify-between gap-2 border-b pb-2 text-sm font-medium dark:border-b-0 dark:pb-0"
+									class="flex h-6 items-center justify-between gap-2 px-[13px] text-[13px] font-medium"
 								>
 									{#if lane_header}{@render lane_header({
 											value: lane.value,
@@ -650,24 +694,11 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 													data-lane-count>{lane.count}</span
 												>{/if}</span
 										>{/if}
-									<span class="flex shrink-0 items-center gap-2">
-										{#if selectable}
-											<Checkbox
-												class="-my-1.5"
-												checked={picked.all}
-												indeterminate={picked.some && !picked.all}
-												disabled={picked.empty}
-												aria-label={msg(fuselage, 'board.selectLane', {
-													lane: lane.label
-												})}
-												on_checked_change={(on) => toggleLane(laneKey, on)}
-												data-select-lane={laneKey}
-											/>
-										{/if}
+									<span class="flex shrink-0 items-center gap-1.5">
 										<Button
 											size="icon"
 											variant="ghost"
-											class="-my-1.5 -mr-1.5 opacity-0 transition-opacity group-hover/lane:opacity-100 group-focus-within/lane:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100"
+											class="size-6 opacity-0 transition-opacity group-hover/lane:opacity-100 group-focus-within/lane:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100"
 											hint={msg(fuselage, 'board.expand', { lane: lane.label })}
 											aria-label={msg(fuselage, 'board.expand', { lane: lane.label })}
 											aria-haspopup="dialog"
@@ -677,10 +708,22 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 											}}
 											data-lane-expand={laneKey}><Glyph name="expand" class="size-3.5" /></Button
 										>
+										{#if selectable && !picked.empty}
+											<Checkbox
+												class="m-0 opacity-0 transition-opacity group-hover/lane:opacity-100 group-focus-within/lane:opacity-100 focus-visible:opacity-100 in-data-[selecting=true]:opacity-100 motion-reduce:transition-none"
+												checked={picked.all}
+												indeterminate={picked.some && !picked.all}
+												aria-label={msg(fuselage, 'board.selectLane', {
+													lane: lane.label
+												})}
+												on_checked_change={(on) => toggleLane(laneKey, on)}
+												data-select-lane={laneKey}
+											/>
+										{/if}
 									</span>
 								</header>
 								<div
-									class="-mx-1 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-1 [overflow-anchor:none]"
+									class="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto [overflow-anchor:none]"
 									data-lane-scroll
 								>
 									{#if target}<div
@@ -718,6 +761,37 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 			{/snippet}
 		</ReadGate>
 	{/key}
+	<!-- Floating bottom selection dock: zero vertical layout shift of lanes when selecting -->
+	{#if selectable && selected.size > 0}
+		<div
+			class="bg-popover border-border-control text-muted-foreground shadow-deep absolute bottom-3 left-1/2 z-30 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-wrap items-center gap-x-3 gap-y-1 rounded-md border px-3 py-1.5 text-xs"
+			data-selection
+		>
+			<span class="text-foreground font-medium tabular-nums" aria-live="polite" data-selected-count
+				>{msg(fuselage, 'table.selected', { n: selected.size })}</span
+			>
+			{#if loadedAll && (matching === null || matching > selected.size)}
+				<Button
+					variant="link"
+					class="h-auto px-0 text-xs"
+					disabled={selecting}
+					aria-busy={selecting}
+					onclick={selectMatching}
+					data-select-matching
+				>
+					{matching === null
+						? msg(fuselage, 'table.selectAll')
+						: msg(fuselage, 'table.selectMatching', { n: matching })}
+				</Button>
+			{/if}
+			<Button variant="link" class="h-auto px-0 text-xs" onclick={clearSelection} data-select-clear
+				>{msg(fuselage, 'table.clearSelection')}</Button
+			>
+			{#if selectionNotice}<p role="alert" class="text-destructive basis-full text-xs" data-select-error>
+					{selectionNotice}
+				</p>{/if}
+		</div>
+	{/if}
 	<!-- a lane expanded: its cards as a grid in a modal; Escape and the backdrop close it, and the focus goes back to its button -->
 	<Dialog.Root
 		open={expandedLane !== undefined}

@@ -7,7 +7,8 @@
 		last = false,
 		on_change,
 		on_commit,
-		on_dragging
+		on_dragging,
+		on_reset
 	}: {
 		width: number;
 		label: string;
@@ -15,6 +16,7 @@
 		on_change: (next: number) => void;
 		on_commit: (final: number) => void;
 		on_dragging?: (dragging: boolean) => void;
+		on_reset?: () => void;
 	} = $props();
 
 	const resize = create_resize({
@@ -47,6 +49,10 @@
 		event.stopPropagation();
 	}}
 	onclick={(event) => event.stopPropagation()}
+	ondblclick={(event) => {
+		event.stopPropagation();
+		on_reset?.();
+	}}
 	onpointerdown={(event) => {
 		event.stopPropagation();
 		attrs.onpointerdown(event);

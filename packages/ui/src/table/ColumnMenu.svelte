@@ -19,6 +19,7 @@ A column heading's menu: pin or unpin, hide, move left or right, reset its width
 		last,
 		only,
 		resized,
+		trailing_offset = false,
 		hidden,
 		on_pin,
 		on_hide,
@@ -42,6 +43,8 @@ A column heading's menu: pin or unpin, hide, move left or right, reset its width
 		only: boolean;
 		/** The viewer set its width. */
 		resized: boolean;
+		/** Leaves room on the right for the header's floating select-all checkbox. */
+		trailing_offset?: boolean;
 		/** The hidden columns, to show again. */
 		hidden: readonly { readonly field: string; readonly label: string }[];
 		/** Pin or unpin the column. */
@@ -103,7 +106,10 @@ A column heading's menu: pin or unpin, hide, move left or right, reset its width
 
 <Popover.Root>
 	<Popover.Trigger
-		class="text-muted-foreground hover:bg-background hover:text-foreground ml-auto grid size-6 shrink-0 place-items-center rounded-sm opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+		class={[
+			'text-muted-foreground hover:text-foreground absolute top-1/2 z-[2] grid h-6 -translate-y-1/2 place-items-center rounded-sm bg-gradient-to-l from-surface-table-header via-surface-table-header/95 to-transparent pr-1 pl-3 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100',
+			trailing_offset ? 'right-7' : 'right-1.5'
+		]}
 		aria-label={msg(text, 'table.columnMenu', { column: label })}
 		aria-haspopup="menu"
 		data-column-menu={field}><Glyph name="more" class="size-3.5" /></Popover.Trigger

@@ -153,7 +153,6 @@ export function create_table_columns(options: TableColumnsOptions) {
 		explicitWidth(field) ?? autoWidths[field];
 
 	const hasActions = $derived(options.has_actions?.() ?? false);
-	const selectable = $derived(options.selectable?.() ?? false);
 
 	const locked = $derived(
 		orderedFields.length > 0 &&
@@ -162,15 +161,14 @@ export function create_table_columns(options: TableColumnsOptions) {
 	);
 
 	const totalWidth = $derived(
-		(selectable ? 32 : 0) +
-			orderedFields.reduce((sum, f) => sum + (resolvedWidth(f) ?? 0), 0) +
+		orderedFields.reduce((sum, f) => sum + (resolvedWidth(f) ?? 0), 0) +
 			(hasActions ? (actionsWidth ?? 48) : 0)
 	);
 
 	// Precomputed pinned left offsets (prefix sum) so cells read O(1) instead of reducing per cell.
 	const leftOffsets = $derived.by(() => {
 		const offsets: number[] = [];
-		let x = selectable ? 32 : 0;
+		let x = 0;
 		for (const f of orderedFields) {
 			offsets.push(x);
 			x += resolvedWidth(f) ?? measured[f] ?? 0;
@@ -318,6 +316,14 @@ export function create_table_columns(options: TableColumnsOptions) {
 		left_of: (index: number) => leftOffsets[index] ?? 0,
 		drop_edge: (field: string) => reorder.drop_edge(field),
 		header_attrs: (field: string) => reorder.item_attrs(field),
+		cell_drop_attrs: (field: string) => {
+			const attrs = reorder.item_attrs(field);
+			return {
+				ondragover: attrs.ondragover,
+				ondragleave: attrs.ondragleave,
+				ondrop: attrs.ondrop
+			};
+		},
 		move_by: (field: string, delta: number) => reorder.move_by(field, delta),
 		set_width,
 		reset_width,

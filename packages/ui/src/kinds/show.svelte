@@ -32,6 +32,8 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 		class?: string;
 		/** Form-style read-only output: plain values become copyable, refs a read-only picker, CEL a read-only code view. */
 		readonly?: boolean;
+		/** Compact table/card cell presentation: unbordered enums, quiet false/empty dashes. */
+		dense?: boolean;
 		/** Relation targets; with `readonly`, the value shows as a label of the first target model. */
 		relation?: { targets: readonly string[] };
 		/** The row field holding an address, handed to a custom renderer. */
@@ -53,7 +55,7 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 	import { cn, ui_text } from '../primitives/utils.js';
 	import { field_entry } from './builtin/index.js';
 	import { renderer_of } from './context.js';
-	import { arcOf, currencyOf, format, shownKind, value_object } from './kind.js';
+	import { arcOf, currencyOf, format, shownKind, tone, value_object } from './kind.js';
 	import { KINDS } from './registry.js';
 	import { code_height } from './classes.js';
 	import Self from './show.svelte';
@@ -70,10 +72,18 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 		row = {},
 		class: className,
 		readonly = false,
+		dense = false,
 		relation,
 		address,
 		id
 	}: ShowProps = $props();
+	const ENUM_DOT = {
+		neutral: 'bg-muted-foreground/60',
+		info: 'bg-info',
+		success: 'bg-success',
+		warning: 'bg-warning',
+		danger: 'bg-destructive'
+	} as const;
 	const host = $derived(ctx.ui.kinds);
 	const t = ui_text();
 	const words = use_enum_text(() => ctx);
@@ -120,7 +130,7 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 {/snippet}
 
 {#if v === null || (readonly && Arr.isArray<Value>(v) && v.length === 0)}
-	<span {id} class={cn('text-muted-foreground', className)}>{t('none')}</span>
+	<span {id} class={cn(dense ? 'text-content-tertiary' : 'text-muted-foreground', className)}>{t('none')}</span>
 {:else if readonly && (relation !== undefined || kind.kind === 'ref')}
 	{@const arc = arcOf(v)}
 	<Picker {ctx}
@@ -135,13 +145,24 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 {:else if kind.kind === 'state' && typeof v === 'string'}
 	<StateBadge {ctx} state={v} label={words(v, name)} class={className} />
 {:else if kind.kind === 'enum' && (typeof v === 'string' || Arr.isArray<Value>(v))}
-	<span {id} class={cn('inline-flex max-w-full flex-wrap gap-1', className)} data-enum-list>
-		{#each Arr.isArray<Value>(v) ? v.map(String) : [v] as item (item)}<Badge
-				variant="outline"
-				class="font-medium"
-				data-enum-value={item}>{words(item, name)}</Badge
-			>{/each}
-	</span>
+	{#if dense && !readonly}
+		<span {id} class={cn('inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-0.5', className)} data-enum-list>
+			{#each Arr.isArray<Value>(v) ? v.map(String) : [v] as item (item)}<span
+					class="inline-flex max-w-full min-w-0 items-center gap-1.5"
+					data-enum-value={item}
+					><span class={['size-1.5 shrink-0 rounded-full opacity-85', ENUM_DOT[tone(item)]]} aria-hidden="true"></span
+					><span class="truncate">{words(item, name)}</span></span
+				>{/each}
+		</span>
+	{:else}
+		<span {id} class={cn('inline-flex max-w-full flex-wrap gap-1', className)} data-enum-list>
+			{#each Arr.isArray<Value>(v) ? v.map(String) : [v] as item (item)}<Badge
+					variant="outline"
+					class="font-medium"
+					data-enum-value={item}>{words(item, name)}</Badge
+				>{/each}
+		</span>
+	{/if}
 {:else if kind.kind === 'text' && kind.format === 'markdown' && typeof v === 'string'}
 	<ReadonlyMarkdown value={v} {id} class={className} />
 {:else if kind.kind === 'text' && kind.format === 'cel' && typeof v === 'string'}
@@ -162,9 +183,14 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 		>{/if}
 {:else if kind.kind === 'bool'}
 	{#if readonly}<CopyText {id} text={v === true ? t('yes') : t('no')} />
+	{:else if dense && !v}<span
+			role="img"
+			class={cn('text-content-tertiary', className)}
+			aria-label={t('no')}>{t('none')}</span
+		>
 	{:else}<Icon
 			icon={v ? 'lucide:check' : 'lucide:x'}
-			class={cn('size-4', v ? 'text-success' : 'text-muted-foreground', className)}
+			class={cn(dense ? 'size-3.5' : 'size-4', v ? 'text-success' : 'text-muted-foreground', className)}
 			aria-label={v ? t('yes') : t('no')}
 			aria-hidden={false}
 		/>{/if}

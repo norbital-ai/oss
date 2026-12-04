@@ -377,6 +377,7 @@
 
 {#snippet cardItem(row: CardRow, attachMeasure: boolean)}
 	{@const displayed = presented?.get(row.id) ?? row}
+	{@const isSelected = selected?.has(row.id) ?? false}
 	<!-- not a <button>: a card snippet's own buttons and links must receive their clicks; the card opens on the rest -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 	<div
@@ -385,14 +386,14 @@
 		draggable={grid || touch.current ? undefined : 'true'}
 		{@attach attachMeasure ? laneWin.measure(row.id) : () => {}}
 		class={[
-			'group bg-surface-raised text-card-foreground hover:border-border-control data-[dragging]:opacity-40 relative flex w-full cursor-pointer flex-col gap-1 overflow-clip rounded-control border text-left text-sm transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-			grid ? 'min-h-24 p-3' : 'mb-2 p-2.5',
-			selectable && 'pl-12',
-			selected?.has(row.id) && 'border-primary bg-accent/40'
+			'group bg-surface-raised text-card-foreground hover:border-border-control data-[dragging]:opacity-40 relative flex w-full flex-col gap-1 overflow-clip rounded-control border p-[12px] text-left text-sm transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+			grid ? 'min-h-24 cursor-pointer' : touch.current ? 'mb-2 cursor-pointer' : 'mb-2 cursor-grab active:cursor-grabbing',
+			isSelected &&
+				'border-brand/60 bg-[color-mix(in_oklab,var(--color-brand)_9%,var(--color-surface-raised))] shadow-[inset_2.5px_0_0_var(--color-brand)]'
 		]}
 		data-board-card={row.id}
 		title={approvalTip(row)}
-		data-selected={selected?.has(row.id) || undefined}
+		data-selected={isSelected || undefined}
 		ondragstart={(e) => {
 			if (
 				e.target instanceof Element &&
@@ -434,7 +435,7 @@
 		{#if touch.current && moves !== undefined && moves.length > 0}
 			<Popover.Root>
 				<Popover.Trigger
-					class="text-muted-foreground absolute top-0.5 right-0.5 grid size-8 place-items-center rounded-sm [--hit-target:2rem]"
+					class="text-muted-foreground absolute top-1 right-1 grid size-7 place-items-center rounded-sm [--hit-target:2rem]"
 					aria-label={msg(fuselage, 'board.moveTo')}
 					data-card-move={row.id}><Glyph name="more" class="size-4" /></Popover.Trigger
 				>
@@ -447,27 +448,28 @@
 					{/each}
 				</Popover.Content>
 			</Popover.Root>
-		{:else if !grid && !touch.current}
-			<!-- the drag handle : the whole card drags; the grip says so where a pointer hovers -->
-			<span
-				class="border-border bg-background/95 text-muted-foreground pointer-events-none absolute top-1.5 right-1.5 grid size-6 cursor-grab place-items-center rounded-sm border opacity-0 shadow-xs transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 motion-reduce:transition-none"
-				aria-hidden="true"><Glyph name="grip" class="size-3.5" /></span
-			>
 		{/if}
 		{#if selectable}
-			<label class="absolute top-0 left-0 grid size-10 place-items-center max-sm:size-11">
-				<Checkbox
-					aria-label={msg(fuselage, 'table.select')}
-					checked={selected?.has(row.id) ?? false}
-					on_checked_change={(on) => on_select?.(row.id, on)}
-					data-select-row={row.id}
-				/>
-			</label>
+			<Checkbox
+				class={[
+					'absolute top-[12px] m-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 in-data-[selecting=true]:opacity-65 data-[state=checked]:opacity-100 motion-reduce:transition-none',
+					touch.current && moves !== undefined && moves.length > 0 ? 'right-9' : 'right-[12px]'
+				]}
+				aria-label={msg(fuselage, 'table.select')}
+				checked={isSelected}
+				on_checked_change={(on) => on_select?.(row.id, on)}
+				data-select-row={row.id}
+			/>
 		{/if}
 		{#if typeof card === 'function'}{@render card({ row })}
 		{:else}
 			{#each fields as f, i (f)}<span
-					class={i === 0 ? 'line-clamp-2 font-medium' : 'text-muted-foreground truncate text-xs'}
+					class={i === 0
+						? [
+								'line-clamp-2 text-[13px] leading-snug font-medium',
+								(selectable || (touch.current && moves !== undefined && moves.length > 0)) && 'pr-6'
+							]
+						: 'text-muted-foreground truncate text-xs'}
 					>{#if i === 0 && (kinds.catalog?.[of]?.record_label !== undefined || typeof row['$label'] === 'string' || kinds.catalog?.[of]?.label.length === 0) && recordText(kinds.catalog?.[of], row)}<span
 							data-record-label>{recordText(kinds.catalog?.[of], row)}</span
 						>{:else}<Value

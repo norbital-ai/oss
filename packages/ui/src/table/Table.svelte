@@ -623,7 +623,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	const win = virtual_list({
 		count: () => shownRows.length,
 		key: winKey,
-		estimate: () => (grid ? 37 : 64),
+		estimate: () => (grid ? 36 : 54),
 		gap: 0,
 		threshold: 40,
 		overscan: 10
@@ -706,13 +706,35 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		kind === 'local' ? local.length : kind === 'model' && probe === null ? count : null
 	);
 	let matchingRequest = $state<symbol | null>(null);
+	let mobileSelectMode = $state(false);
+	let pressTimer: ReturnType<typeof setTimeout> | null = null;
+	let longPressed = false;
 	function clearSelection() {
 		matchingRequest = null;
+		mobileSelectMode = false;
 		selected.clear();
 	}
 	onDestroy(() => {
 		matchingRequest = null;
+		if (pressTimer !== null) clearTimeout(pressTimer);
 	});
+	function startCardPress(row: ReadRow) {
+		if (!selectable || !recordRow(row)) return;
+		longPressed = false;
+		if (pressTimer !== null) clearTimeout(pressTimer);
+		pressTimer = setTimeout(() => {
+			pressTimer = null;
+			longPressed = true;
+			mobileSelectMode = true;
+			toggleRowCheck(row.id, true, false);
+		}, 340);
+	}
+	function cancelCardPress() {
+		if (pressTimer !== null) {
+			clearTimeout(pressTimer);
+			pressTimer = null;
+		}
+	}
 	function selectMatching() {
 		if (kind === 'local') return void local.filter(recordRow).forEach((r) => selected.add(r.id));
 		const model = name;
@@ -844,13 +866,81 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	const cardCols = $derived(ordered.map(colOf).filter((c) => c.hide !== 'narrow'));
 	const hiddenCols = $derived(columns.filter((c) => cols.is_hidden(colOf(c).field)));
 	const pinCount = $derived(cols.pin_count);
+	const hasOverlay = $derived(selectable || row_trailing !== undefined);
 	const span = $derived(
 		ordered.length +
-			(selectable ? 1 : 0) +
 			(cols.locked ? 1 : 0) +
-			(row_trailing ? 1 : 0) +
+			(hasOverlay ? 1 : 0) +
 			(hasActions ? 1 : 0)
 	);
+	const sortableSet = $derived(new Set(sorts));
+	const sortDirOf = (f: string): 'asc' | 'desc' | null =>
+		vs.order.find((k) => k.field === f && k.near === undefined)?.dir ?? null;
+	function toggleSort(f: string) {
+		if (!sortableSet.has(f)) return;
+		const current = sortDirOf(f);
+		if (current === null) vs.setOrder([{ field: f, dir: 'asc' }]);
+		else if (current === 'asc') vs.setOrder([{ field: f, dir: 'desc' }]);
+		else vs.setOrder([]);
+	}
+	/** Builds an off-screen snapshot of the whole column (header + visible cells) for native drag reordering. */
+	function startColumnDrag(e: DragEvent, field: string, baseStart: (e: DragEvent) => void) {
+		baseStart(e);
+		if (e.defaultPrevented || !(e.currentTarget instanceof HTMLElement) || e.dataTransfer === null)
+			return;
+		const th = e.currentTarget;
+		const table = th.closest('table');
+		if (table === null || typeof document === 'undefined') return;
+		const rect = th.getBoundingClientRect();
+		const width = Math.max(64, Math.round(rect.width));
+		const ghost = document.createElement('div');
+		ghost.className =
+			'pointer-events-none fixed -top-[9999px] -left-[9999px] z-[9999] overflow-hidden rounded-md border border-border bg-card text-xs text-foreground shadow-deep opacity-95';
+		ghost.style.width = `${width}px`;
+		const head = document.createElement('div');
+		head.className =
+			'flex h-8 items-center truncate border-b border-border bg-surface-table-header px-3 font-medium text-muted-foreground';
+		head.textContent = th.querySelector('[data-column-label]')?.textContent ?? th.textContent ?? '';
+		ghost.append(head);
+		const cells = table.querySelectorAll<HTMLElement>(`tbody td[data-column-cell="${CSS.escape(field)}"]`);
+		const limit = Math.min(cells.length, 10);
+		for (let idx = 0; idx < limit; idx++) {
+			const cellEl = cells[idx];
+			if (cellEl === undefined) continue;
+			const item = document.createElement('div');
+			item.className = 'flex h-9 items-center truncate border-b border-border/60 px-3 last:border-b-0';
+			item.textContent = cellEl.textContent?.trim() ?? '';
+			ghost.append(item);
+		}
+		document.body.append(ghost);
+		const ox = Math.min(width - 12, Math.max(12, Math.round(e.clientX - rect.left)));
+		const oy = Math.min(24, Math.max(8, Math.round(e.clientY - rect.top)));
+		try {
+			e.dataTransfer.setDragImage(ghost, ox, oy);
+		} catch {
+			// Synthetic DragEvent in unit tests may not support setDragImage.
+		}
+		requestAnimationFrame(() => ghost.remove());
+	}
+	/** Sets a native tooltip only when cell text actually overflows its box, avoiding stray popups on short cells. */
+	function syncOverflowTitle(el: HTMLElement, textValue: string) {
+		if (textValue !== '' && el.scrollWidth > el.clientWidth + 1) el.title = textValue;
+		else el.removeAttribute('title');
+	}
+	/** Filters empty and false-boolean fields on opening phone cards so narrow rows stay crisp. */
+	function mobileCardFields(row: ReadRow, list: readonly (ColumnDefinition<RowIn<S>, ColumnsIn<S>, keyof ColumnsIn<S> & string> | AutomaticColumn)[]) {
+		const displayed = presentRow(row);
+		const base = list.filter((c) => row[c.field] !== recordText(exposed, row));
+		if (!opens) return base;
+		const populated = base.filter((c) => {
+			if (c.cell !== undefined) return true;
+			const v = valueAt(displayed, c.field);
+			if (v === null || v === undefined || v === '' || v === false) return false;
+			if (Array.isArray(v) && v.length === 0) return false;
+			return true;
+		});
+		return populated.length > 0 ? populated : base;
+	}
 	const sized = (w: number | undefined) =>
 		w === undefined ? undefined : `width:${w}px;min-width:${w}px;max-width:${w}px`;
 	$effect(() =>
@@ -921,11 +1011,19 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 					)
 				: null;
 		if (
-			!opens ||
 			(own !== null && e.currentTarget instanceof Element && e.currentTarget.contains(own)) ||
 			(getSelection()?.toString() ?? '') !== ''
 		)
 			return;
+		if (
+			selectable &&
+			recordRow(row) &&
+			(selected.size > 0 || mobileSelectMode || e.metaKey || e.ctrlKey || e.shiftKey)
+		) {
+			toggleRowCheck(row.id, !selected.has(row.id), e.shiftKey);
+			return;
+		}
+		if (!opens) return;
 		open(row);
 	};
 	/** A cell's full text, its tooltip when the single line truncates. */
@@ -1061,9 +1159,14 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 					{matching}
 					busy={matchingRequest !== null}
 					range={range ?? ''}
+					selecting={mobileSelectMode}
 					on_page={(on) => togglePage(rows, on)}
 					on_matching={selectMatching}
 					on_clear={clearSelection}
+					on_toggle_mode={(active) => {
+						mobileSelectMode = active;
+						if (!active) clearSelection();
+					}}
 				/>{:else}<span class="px-1 tabular-nums" data-range>{range}</span>{/if}
 			{#if paged}<TablePager
 					{ctx}
@@ -1185,53 +1288,70 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 					     Every column keeps its natural width (a long value stops at max-w-80): a table wider than the card scrolls, so
 					     the nowrap row actions never squeeze a truncating column down to its first letters -->
 				{#if grid}
+					<!-- svelte-ignore a11y_no_static_element_interactions -->
 					<div
 						class={embedded
 							? 'min-w-0 overflow-x-auto [overflow-anchor:none]'
 							: 'min-h-0 flex-1 overflow-auto rounded-t-md [overflow-anchor:none]'}
 						aria-busy={refreshing || undefined}
 						data-table-wide
+						onkeydown={(e) => {
+							if (e.key === 'Escape' && selected.size > 0) {
+								e.preventDefault();
+								clearSelection();
+							}
+						}}
 					>
 						<table
 							class={[
-								'min-w-full border-separate border-spacing-0 text-xs [overflow-wrap:normal] [&_td]:h-9 [&_td]:border-b [&_tbody>tr:last-child>td]:border-b-0 dark:[&_tbody>tr:last-child>td]:border-b [&_td]:px-3 [&_td]:py-0 [&_td]:whitespace-nowrap dark:[&_td:not(:last-child)]:border-r [&_th]:h-9 [&_th]:border-b [&_th]:px-3 [&_th]:text-left [&_th]:text-xs [&_th]:text-muted-foreground dark:[&_th]:text-[13px] dark:[&_th]:text-foreground [&_th]:font-medium dark:[&_th:not(:last-child)]:border-r',
+								'min-w-full border-separate border-spacing-0 text-xs [overflow-wrap:normal] [&_td]:h-9 [&_td]:border-b [&_td]:border-border/70 [&_tbody>tr:last-child>td]:border-b-0 [&_td]:px-3 [&_td]:py-0 [&_td]:whitespace-nowrap [&_th]:h-8 [&_th]:border-b [&_th]:px-3 [&_th]:text-left [&_th]:text-xs [&_th]:text-muted-foreground [&_th]:font-medium',
 								cols.locked ? 'table-fixed' : 'w-max'
 							]}
 							style={cols.locked ? `width:${cols.total_width}px` : undefined}
+							data-selecting={selected.size > 0 || undefined}
 						>
 							{#if cols.locked}
 								<colgroup>
-									{#if selectable}<col style="width:32px" />{/if}
 									{#each ordered as c (colOf(c).field)}
 										<col style={`width:${cols.resolved_width(colOf(c).field)}px`} />
 									{/each}
 									<col data-table-filler />
-									{#if row_trailing}<col style="width:0px" />{/if}
+									{#if hasOverlay}<col style="width:0px" />{/if}
 									{#if hasActions}<col style={`width:${cols.actions_width}px`} />{/if}
 								</colgroup>
 							{/if}
-							<thead class="bg-surface-table-header sticky top-0 z-20">
+							<thead class="group/thead bg-surface-table-header sticky top-0 z-20">
 								<tr>
-									{#if selectable}
-										<th class="bg-surface-table-header sticky left-0 z-10 w-8 px-2!">
-											<input
-												type="checkbox"
-												aria-label={msg(text, 'table.selectAll')}
-												checked={pageAll(rows)}
-												onchange={(e) => togglePage(rows, e.currentTarget.checked)}
-											/>
-										</th>
-									{/if}
 									{#each ordered as c, ci (colOf(c).field)}
 										{@const f = colOf(c).field}
 										{@const isPinned = ci < pinCount}
 										{@const dropEdge = cols.drop_edge(f)}
 										{@const colW = cols.locked ? cols.resolved_width(f) : cols.width_of(f)}
-										<!-- drag a header onto another to move it (the column menu moves it by keyboard); sorting is the toolbar's -->
+										{@const sortDir = sortDirOf(f)}
+										{@const canSortCol = sortableSet.has(f)}
+										{@const hAttrs = cols.header_attrs(f)}
+										<!-- drag a header onto another to move the whole column; click a sortable header to sort -->
 										<th
-											{...cols.header_attrs(f)}
+											{...hAttrs}
+											ondragstart={(e) => startColumnDrag(e, f, hAttrs.ondragstart)}
+											onclick={(e) => {
+												if (
+													!canSortCol ||
+													(e.target instanceof Element &&
+														e.target.closest('button, input, [data-column-resize]'))
+												)
+													return;
+												toggleSort(f);
+											}}
+											aria-sort={sortDir === 'asc'
+												? 'ascending'
+												: sortDir === 'desc'
+													? 'descending'
+													: undefined}
 											class={[
-												'group bg-surface-table-header relative cursor-grab select-none active:cursor-grabbing data-[dragging]:opacity-45',
+												'group bg-surface-table-header relative cursor-grab select-none active:cursor-grabbing data-[dragging]:opacity-35',
+												canSortCol && 'hover:text-foreground',
+												sortDir !== null && 'text-foreground!',
 												isPinned && 'sticky z-10',
 												isPinned && ci === pinCount - 1 && PIN_EDGE,
 												dropEdge === 'start' && 'shadow-[inset_2px_0_0_0_var(--color-brand)]',
@@ -1242,43 +1362,50 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 												.filter(Boolean)
 												.join(';') || undefined}
 											data-column={f}
+											data-sort-dir={sortDir ?? undefined}
 											{@attach cols.header(f)}
 										>
 											<span
 												class={['flex min-w-0 items-center gap-1', numeric(f) && 'justify-end']}
 											>
 												<span
+													data-column-label
 													class={[
 														'truncate whitespace-nowrap',
 														!cols.locked && colW === undefined && 'max-w-80'
 													]}>{colLabel(c)}</span
 												>
+												{#if sortDir !== null}<Glyph
+														name={sortDir === 'asc' ? 'up' : 'down'}
+														class="text-brand size-3 shrink-0"
+													/>{/if}
 												{@render columnInfo(c)}
 												{#if isPinned}<Glyph
 														name="pin"
-														class="text-muted-foreground size-3 shrink-0"
+														class="text-brand size-3 shrink-0 opacity-75"
 													/>{/if}
-												<ColumnMenu
-													{ctx}
-													field={f}
-													label={colLabel(c)}
-													pinned={isPinned}
-													first={isPinned ? ci === 0 : ci === pinCount}
-													last={isPinned ? ci === pinCount - 1 : ci === ordered.length - 1}
-													only={ordered.length === 1}
-													resized={cols.is_resized(f)}
-													hidden={hiddenCols.map((h) => ({
-														field: colOf(h).field,
-														label: colLabel(h)
-													}))}
-													on_pin={() => cols.toggle_pin(f)}
-													on_hide={() => cols.toggle_hidden(f)}
-													on_move={(by) => cols.move_by(f, by)}
-													on_reset_width={() => cols.reset_width(f)}
-													on_show={(field) => cols.toggle_hidden(field)}
-												/>
 											</span>
-											<!-- the resize handle: drag the column's right edge or nudge with arrow keys -->
+											<ColumnMenu
+												{ctx}
+												field={f}
+												label={colLabel(c)}
+												pinned={isPinned}
+												first={isPinned ? ci === 0 : ci === pinCount}
+												last={isPinned ? ci === pinCount - 1 : ci === ordered.length - 1}
+												only={ordered.length === 1}
+												resized={cols.is_resized(f)}
+												trailing_offset={selectable && ci === ordered.length - 1}
+												hidden={hiddenCols.map((h) => ({
+													field: colOf(h).field,
+													label: colLabel(h)
+												}))}
+												on_pin={() => cols.toggle_pin(f)}
+												on_hide={() => cols.toggle_hidden(f)}
+												on_move={(by) => cols.move_by(f, by)}
+												on_reset_width={() => cols.reset_width(f)}
+												on_show={(field) => cols.toggle_hidden(field)}
+											/>
+											<!-- the resize handle: drag the column's right edge, double-click to reset, or nudge with arrow keys -->
 											<ColumnResizeHandle
 												width={cols.measured_width(f)}
 												label={msg(text, 'table.resize')}
@@ -1286,6 +1413,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 												on_change={(next) => cols.set_width(f, next)}
 												on_commit={(final) => cols.set_width(f, final, true)}
 												on_dragging={(active) => cols.set_resizing(f, active)}
+												on_reset={() => cols.reset_width(f)}
 											/>
 										</th>
 									{/each}
@@ -1294,7 +1422,24 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 											data-table-filler
 											class="bg-surface-table-header border-r-0! p-0!"
 										></th>{/if}
-									{#if row_trailing}<th class="w-0 p-0!"></th>{/if}
+									{#if hasOverlay}
+										<th class="bg-surface-table-header sticky right-0 z-20 w-0 p-0!">
+											{#if selectable}
+												<div
+													class="pointer-events-none absolute top-1/2 right-3 flex -translate-y-1/2 items-center bg-gradient-to-l from-surface-table-header via-surface-table-header/95 to-transparent py-1 pl-4 opacity-0 transition-opacity group-hover/thead:pointer-events-auto group-hover/thead:opacity-100 group-focus-within/thead:pointer-events-auto group-focus-within/thead:opacity-100"
+													data-select-header
+												>
+													<input
+														type="checkbox"
+														class="accent-brand border-border-control bg-card m-0 size-3.5 cursor-pointer rounded-[3.5px]"
+														aria-label={msg(text, 'table.selectAll')}
+														checked={pageAll(rows)}
+														onchange={(e) => togglePage(rows, e.currentTarget.checked)}
+													/>
+												</div>
+											{/if}
+										</th>
+									{/if}
 									{#if hasActions}<th
 											{@attach cols.actions_header}
 											class={['bg-surface-table-header z-10', ACTS_EDGE]}
@@ -1314,64 +1459,75 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 									{@const key = rowKey(i)}
 									<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 									{@const held = approvalOf(row)}
+									{@const isSelected = recordRow(row) && selected.has(row.id)}
 									<tr
 										class={[
-											'group/row hover:[&>td]:bg-[color-mix(in_oklab,var(--color-muted)_50%,var(--color-card))]',
-											opens && 'focus-visible:[&>td]:bg-accent cursor-pointer outline-none',
+											'group/row [--row-bg:var(--color-card)] hover:[--row-bg:color-mix(in_oklab,var(--color-muted)_45%,var(--color-card))] [&>td]:bg-[var(--row-bg)] [&>td]:transition-colors',
+											isSelected &&
+												'[--row-bg:color-mix(in_oklab,var(--color-brand)_9%,var(--color-card))] hover:[--row-bg:color-mix(in_oklab,var(--color-brand)_14%,var(--color-card))]',
+											(opens || selectable) &&
+												'focus-visible:[&>td]:bg-accent cursor-pointer outline-none',
 											row_class?.(row),
-											held !== null &&
+											!hasOverlay &&
+												held !== null &&
 												(held.state === 'Pending'
 													? '[&>td:last-child]:shadow-[inset_-3px_0_0_var(--color-warning)]'
 													: '[&>td:last-child]:shadow-[inset_-3px_0_0_var(--color-primary)]'),
 											held?.pending_delete === true &&
 												'[&>td]:text-muted-foreground [&>td]:line-through'
 										]}
+										data-selected={isSelected || undefined}
 										data-approval={held?.state}
 										data-pending-delete={held?.pending_delete}
 										title={held === null ? undefined : approvalText(text, held)}
 										{@attach win.measure(winKey(i))}
 										{@attach row_trailing ? swipe.row(key) : undefined}
-										tabindex={opens ? 0 : undefined}
+										tabindex={opens || selectable ? 0 : undefined}
 										onclick={(e) => rowPress(e, row)}
 										onkeydown={(e) => {
 											if (row_trailing) swipe.row_attrs(key).onkeydown(e);
-											if (opens && e.target === e.currentTarget && e.key === 'Enter') {
-												e.preventDefault();
-												open(row);
+											if (e.target === e.currentTarget) {
+												if (opens && e.key === 'Enter') {
+													e.preventDefault();
+													open(row);
+												} else if (selectable && recordRow(row) && (e.key === 'x' || e.key === 'X')) {
+													e.preventDefault();
+													toggleRowCheck(row.id, !selected.has(row.id), e.shiftKey);
+												}
 											}
 										}}
 									>
-										{#if selectable}
-											<!-- every row holds the checkbox column's cell, so its data cells stay under their headings -->
-											<td class="bg-card sticky left-0 z-[1] px-2!">
-												{#if recordRow(row)}<input
-														type="checkbox"
-														aria-label={msg(text, 'table.select')}
-														checked={selected.has(row.id)}
-														onclick={(e) => {
-															if (e.shiftKey) {
-																e.preventDefault();
-																toggleRowCheck(row.id, !selected.has(row.id), true);
-															}
-														}}
-														onchange={(e) => toggleRowCheck(row.id, e.currentTarget.checked, false)}
-													/>{/if}
-											</td>
-										{/if}
 										{#each ordered as c, ci (colOf(c).field)}
 											{@const col = colOf(c)}
 											{@const w = cols.locked ? cols.resolved_width(col.field) : cols.width_of(col.field)}
 											{@const isPinned = ci < pinCount}
+											{@const isDraggingCol = cols.dragging === col.field}
+											{@const dropEdge = cols.drop_edge(col.field)}
+											{@const cellShadows = [
+												ci === 0 && isSelected ? 'inset 2.5px 0 0 0 var(--color-brand)' : '',
+												isPinned && ci === pinCount - 1 ? 'inset -1px 0 0 0 var(--color-border)' : '',
+												dropEdge === 'start' ? 'inset 2px 0 0 0 var(--color-brand)' : '',
+												dropEdge === 'end' ? 'inset -2px 0 0 0 var(--color-brand)' : ''
+											]
+												.filter(Boolean)
+												.join(', ')}
 											<td
+												{...cols.cell_drop_attrs(col.field)}
+												data-column-cell={col.field}
+												data-column-dragging={isDraggingCol || undefined}
 												class={[
-													'bg-card',
 													isPinned && 'sticky z-[1]',
-													isPinned && ci === pinCount - 1 && PIN_EDGE,
-													numeric(col.field) && 'text-right tabular-nums',
+													isDraggingCol && 'opacity-35',
+													numeric(col.field) && 'text-right font-mono tabular-nums',
+													ci === 0 && 'text-[13px] font-medium',
 													embedded && 'align-middle',
 													row_trailing && ci === ordered.length - 1 && 'pr-9!'
 												]}
-												style={[sized(w), isPinned ? `left:${cols.left_of(ci)}px` : '']
+												style={[
+													sized(w),
+													isPinned ? `left:${cols.left_of(ci)}px` : '',
+													cellShadows ? `box-shadow:${cellShadows}` : ''
+												]
 													.filter(Boolean)
 													.join(';') || undefined}
 											>
@@ -1384,14 +1540,16 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 														onchange={(e) => edit(row, col.field, e.currentTarget.value)}
 													/>
 												{:else}
-													<!-- one line: every row keeps its height, a long value truncates, its full text is the tooltip; a column that draws its own cell has none, since the raw value is not what it shows -->
+													<!-- one line: every row keeps its height, a long value truncates, its full text appears only when truncated -->
 													<div
 														class={[
 															// whatever draws the cell (a read-only field wraps by default) keeps that line
 															'truncate [&_[data-enum-list]]:flex-nowrap [&_*:not(textarea)]:whitespace-nowrap [&_[data-readonly]>span:first-child]:truncate',
 															!cols.locked && w === undefined && 'max-w-80'
 														]}
-														title={col.cell ? undefined : fullText(row, col.field) || undefined}
+														onmouseenter={(e) => {
+															if (!col.cell) syncOverflowTitle(e.currentTarget, fullText(row, col.field));
+														}}
 													>
 														{#if ci === 0 && held?.pending_delete === true}<Badge
 																variant="destructive"
@@ -1408,26 +1566,60 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 										{#if cols.locked}<td
 												aria-hidden="true"
 												data-table-filler
-												class="bg-card border-r-0! p-0!"
+												class="border-r-0! p-0!"
 											></td>{/if}
-										{#if row_trailing}
+										{#if hasOverlay}
 											<td class="sticky right-0 z-[2] w-0 p-0!">
-												<div
-													class={[
-														'absolute top-1/2 right-0 -translate-y-1/2 bg-card transition-opacity',
-														revealed === key
-															? 'pointer-events-auto opacity-100'
-															: 'pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100'
-													]}
-													data-row-trailing
-													data-revealed={revealed === key || undefined}
-												>
-													{@render row_trailing(row)}
-												</div>
+												{#if held !== null}
+													<span
+														class={[
+															'pointer-events-none absolute inset-y-0 right-0 w-[3px]',
+															held.state === 'Pending' ? 'bg-warning' : 'bg-primary'
+														]}
+														aria-hidden="true"
+													></span>
+												{/if}
+												{#if selectable && recordRow(row)}
+													<div
+														class={[
+															'pointer-events-none absolute top-1/2 flex -translate-y-1/2 items-center bg-gradient-to-l from-[var(--row-bg)] via-[var(--row-bg)] to-transparent py-1.5 pl-5 opacity-0 transition-opacity group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100',
+															row_trailing ? 'right-10' : 'right-3'
+														]}
+														data-row-select
+													>
+														<input
+															type="checkbox"
+															class="accent-brand border-border-control bg-card m-0 size-3.5 cursor-pointer rounded-[3.5px]"
+															aria-label={msg(text, 'table.select')}
+															checked={selected.has(row.id)}
+															onclick={(e) => {
+																if (e.shiftKey) {
+																	e.preventDefault();
+																	toggleRowCheck(row.id, !selected.has(row.id), true);
+																}
+															}}
+															onchange={(e) => toggleRowCheck(row.id, e.currentTarget.checked, false)}
+														/>
+													</div>
+												{/if}
+												{#if row_trailing}
+													<div
+														class={[
+															'absolute top-1/2 right-0 -translate-y-1/2 bg-[var(--row-bg)] transition-opacity',
+															revealed === key
+																? 'pointer-events-auto opacity-100'
+																: 'pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100'
+														]}
+														data-row-trailing
+														data-revealed={revealed === key || undefined}
+													>
+														{@render row_trailing(row)}
+													</div>
+												{/if}
 											</td>
 										{/if}
 										{#if hasActions}
-											<td class={['bg-card z-[1]', ACTS_EDGE]} data-row-actions>
+											<td class={['z-[1]', ACTS_EDGE]} data-row-actions>
 												<RowMenu {ctx} actions={rowMenu(row)} />
 											</td>
 										{/if}
@@ -1446,7 +1638,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 				{:else}
 					<ul
 						class={[
-							'min-h-0 flex-1 divide-y overflow-auto rounded-t-md [overflow-anchor:none]',
+							'min-h-0 flex-1 divide-y divide-border/70 overflow-auto rounded-t-md [overflow-anchor:none]',
 							refreshing && 'opacity-60 transition-opacity'
 						]}
 						aria-busy={refreshing || undefined}
@@ -1461,42 +1653,46 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 							{@const i = win.start + j}
 							{@const key = rowKey(i)}
 							{@const [lead, ...rest] = cardCols}
-							<!-- the card's title and three fields: a field repeating the title, or past the third, is the record's to show
-							     (a row with no record to open shows them all) -->
-							{@const fields = rest.filter((c) => row[c.field] !== recordText(exposed, row))}
+							{@const fields = mobileCardFields(row, rest)}
+							{@const isSelected = recordRow(row) && selected.has(row.id)}
 							<li
 								class={[
-									'relative flex min-w-0 items-start gap-2 px-3 py-1.5 transition-colors',
-									recordRow(row) && selected.has(row.id) ? 'bg-accent/40' : 'hover:bg-muted/40',
+									'relative flex min-w-0 items-start gap-2 px-3 py-2 transition-colors select-none',
+									isSelected
+										? 'bg-[color-mix(in_oklab,var(--color-brand)_9%,var(--color-card))] shadow-[inset_2.5px_0_0_var(--color-brand)]'
+										: 'hover:bg-muted/40',
 									row_class?.(row)
 								]}
+								data-selected={isSelected || undefined}
+								onpointerdown={() => startCardPress(row)}
+								onpointerup={cancelCardPress}
+								onpointercancel={cancelCardPress}
+								onpointerleave={cancelCardPress}
 								{@attach row_trailing ? swipe.row(key) : undefined}
 								{@attach win.measure(winKey(i))}
 							>
 								<ApprovalAccent {ctx} {row} />
 								{#if selectable && recordRow(row)}
-									<!-- its 44px reaches out around the box, over the row's edge -->
-									<label class="-m-2.5 shrink-0 p-2.5">
-										<input
-											class="mt-1 block"
-											type="checkbox"
-											aria-label={msg(text, 'table.select')}
-											checked={selected.has(row.id)}
-											onclick={(e) => {
-												if (e.shiftKey) {
-													e.preventDefault();
-													toggleRowCheck(row.id, !selected.has(row.id), true);
-												}
-											}}
-											onchange={(e) => toggleRowCheck(row.id, e.currentTarget.checked, false)}
-										/>
-									</label>
+									<input
+										class="sr-only"
+										type="checkbox"
+										aria-label={msg(text, 'table.select')}
+										checked={selected.has(row.id)}
+										onchange={(e) => toggleRowCheck(row.id, e.currentTarget.checked, false)}
+									/>
 								{/if}
-								<!-- a phone has no hover: the card itself opens the record -->
+								<!-- a phone has no hover: the card itself opens the record (or toggles selection while selecting) -->
 								<RowCard
 									{opens}
+									selected={isSelected}
 									fields={fields.map((c) => ({ field: c.field, label: colLabel(c) }))}
-									on_press={(e) => rowPress(e, row)}
+									on_press={(e) => {
+										if (longPressed) {
+											longPressed = false;
+											return;
+										}
+										rowPress(e, row);
+									}}
 									on_open={() => open(row)}
 								>
 									{#snippet title()}{#if (exposed?.record_label !== undefined || typeof row['$label'] === 'string' || exposed?.label.length === 0) && lead?.cell === undefined && recordText(exposed, row)}<span

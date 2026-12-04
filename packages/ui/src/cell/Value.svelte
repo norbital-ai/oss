@@ -223,7 +223,7 @@
 		{@render link(ref.of, value, ref.text, ref.of === 'sys_user' ? 'user' : 'link')}
 	</span>
 {:else if kind === undefined && (value === null || value === undefined)}
-	<span class="text-muted-foreground">—</span>
+	<span class={dense ? 'text-content-tertiary' : 'text-muted-foreground'}>—</span>
 {:else if kind?.kind === 'text' && kind.format === 'cel' && dense && typeof value === 'string'}
 	<!-- one highlighted line of an expression; outside a row, expand shows it whole -->
 	<Overflow expand={linked ? 'always' : 'never'}>
@@ -274,6 +274,7 @@
 	<Show {ctx}
 		kind={kind ?? { kind: 'bool' }}
 		{value}
+		{dense}
 		{...row === undefined ? {} : { row }}
 		{...name === undefined ? {} : { name }}
 	/>
