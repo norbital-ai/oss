@@ -650,10 +650,15 @@ export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn
 	const trace: ScriptTraceEntry[] = [];
 	let traceSeq = 0;
 	if (run.codeMode?.linter !== undefined) {
-		const linted = run.codeMode.linter(run.code, {
-			sdkDts: run.codeMode.sdkDts,
-			http: run.http !== undefined
-		});
+		const linter = run.codeMode.linter;
+		const linted = yield* Effect.promise(() =>
+			Promise.resolve(
+				linter(run.code, {
+					sdkDts: run.codeMode?.sdkDts ?? '',
+					http: run.http !== undefined
+				})
+			)
+		);
 		if (!linted.ok) {
 			return {
 				kind: 'done',

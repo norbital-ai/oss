@@ -91,7 +91,10 @@ function looksLikeCursorPagination(call: ts.CallExpression): boolean {
 }
 
 /** Creates a fast, cached TypeScript + AST static linter for Code Mode scripts. */
-export function createTsCodeModeLinter(): CodeModeScriptLinter {
+export function createTsCodeModeLinter(): (
+	code: string,
+	options: Parameters<CodeModeScriptLinter>[1]
+) => CodeModeScriptLintResult {
 	let lastProgram: ts.Program | undefined;
 
 	return (code, options): CodeModeScriptLintResult => {

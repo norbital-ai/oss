@@ -93,7 +93,7 @@ export type CodeModeScriptLintResult =
 	| { readonly ok: true; readonly js: string; readonly warnings: readonly CodeModeDiagnostic[] }
 	| { readonly ok: false; readonly diagnostics: readonly CodeModeDiagnostic[] };
 
-/** Host-provided static analyzer & TS→JS transpiler for Code Mode scripts. */
+/** Host-provided static analyzer & TS→JS transpiler for Code Mode scripts (sync or async across cell boundaries). */
 export type CodeModeScriptLinter = (
 	code: string,
 	options: {
@@ -101,7 +101,7 @@ export type CodeModeScriptLinter = (
 		readonly http: boolean;
 		readonly allowMultiMutation?: boolean;
 	}
-) => CodeModeScriptLintResult;
+) => CodeModeScriptLintResult | Promise<CodeModeScriptLintResult>;
 
 /**
  * Derives the atomic permission-nature scopes required by a confirmable call.
