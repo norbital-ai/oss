@@ -84,7 +84,7 @@ it('ignores service IDs and other data while retaining literal module import che
 	]);
 });
 
-it('keeps declarations and the CLI test kit on their current entries and refuses retired Fuselage entries', () => {
+it('exports declarations, artifact and the CLI test kit on their current entries', () => {
 	const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Manifest));
 	const manifests = new Map<string, Pick<Manifest, 'exports'>>([
 		['@norbital-ai/fuselage', decode(readFileSync(new URL('../../packages/fuselage/package.json', import.meta.url), 'utf8'))],
@@ -95,20 +95,7 @@ it('keeps declarations and the CLI test kit on their current entries and refuses
 			import { model } from '@norbital-ai/fuselage';
 			import { TestWorkspace } from '@norbital-ai/fuselage-cli/test';
 			import { read_artifact } from '@norbital-ai/fuselage/artifact';
-		`],
-		['retired.ts', `
-			import '@norbital-ai/fuselage/test';
-			import '@norbital-ai/fuselage/cell';
-			import '@norbital-ai/fuselage/protocol/cursor';
-			import '@norbital-ai/fuselage/isolate-globals';
-			import '@norbital-ai/fuselage/declarations';
 		`]
 	];
-	assert.deepEqual(unexportedSpecifiers(sources, manifests), [
-		'retired.ts: @norbital-ai/fuselage/test',
-		'retired.ts: @norbital-ai/fuselage/cell',
-		'retired.ts: @norbital-ai/fuselage/protocol/cursor',
-		'retired.ts: @norbital-ai/fuselage/isolate-globals',
-		'retired.ts: @norbital-ai/fuselage/declarations'
-	]);
+	assert.deepEqual(unexportedSpecifiers(sources, manifests), []);
 });

@@ -227,7 +227,8 @@ export const makeBuildToolContext = (deps: BuildToolContextDeps) => {
 		sender: As,
 		rows: readonly MessageRow[],
 		mode: ToolContext['mode'],
-		external: boolean
+		external: boolean,
+		model?: string
 	) {
 		if (current.mcpTools === null || current.mcpFor !== authority.key) {
 			current.mcpTools = yield* mcp.tools(authority);
@@ -360,6 +361,7 @@ export const makeBuildToolContext = (deps: BuildToolContextDeps) => {
 			files: current.files,
 			jobs: work,
 			inlineMs: config.host_inline_ms,
+			...(model === undefined ? {} : { model }),
 			...(config.codeMode === true ? { codeMode: true } : {}),
 			...(config.codeModeLinter === undefined ? {} : { codeModeLinter: config.codeModeLinter }),
 			setPlan: (body) =>

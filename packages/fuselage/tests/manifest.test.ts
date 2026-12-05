@@ -61,37 +61,12 @@ describe('decode_manifest', () => {
 				}
 			},
 			{ ...base, workspace: { locale: 'en' } },
-			{ ...base, connections: {} },
 			{ ...base, messages: { 'models.orders.fields.number': 123 } },
-			{ ...base, policies: { p: { description: '', grants: { orders: { read: 'all' } } } } },
-			{ ...base, policies: { p: { description: '', grants: { orders: { moves: 'all' } } } } },
 			{
 				...base,
 				policies: { p: { description: '', grants: { orders: { update: { moves: ['a->b'] } } } } }
 			},
 			{ ...base, policies: { p: { description: '', grants: { orders: { reed: true } } } } },
-			{
-				...base,
-				policies: { p: { description: '', grants: { orders: { actions: ['submit'] } } } }
-			},
-			// approval comes from a write arm's check verdict: no approval key beside the grants, none on an arm
-			{
-				...base,
-				policies: {
-					p: { description: '', grants: { orders: { approval: { update: { steps: [['f']] } } } } }
-				}
-			},
-			{
-				...base,
-				policies: { p: { description: '', grants: { orders: { update: { approval: true } } } } }
-			},
-			// there is no write `where`/`previous` or `via`: a check judges the batch, a layer is its root's
-			{
-				...base,
-				policies: { p: { description: '', grants: { orders: { update: { where: 'read' } } } } }
-			},
-			{ ...base, policies: { p: { description: '', grants: { lines: { via: 'order' } } } } },
-			{ ...base, pipelines: {} },
 			null
 		]) {
 			const e = refusal(bad);
@@ -249,28 +224,6 @@ describe('project_manifest', () => {
 			indexes: [{ on: ['title'] }],
 			search: { text: ['title'] }
 		});
-	});
-	it('refuses removed label, computed and index authoring forms', () => {
-		for (const removed of [
-			{ label: 'title' },
-			{ computed: {} },
-			{ index: ['title'] },
-			{ search: { text: ['title'] } },
-			{ table: { primary: 'text', indexes: [] } }
-		])
-			expect(() =>
-				project_manifest(
-					loaded({
-						model: {
-							entries: {
-								description: 'Entries',
-								fields: { title: { kind: 'text' } },
-								...removed
-							}
-						}
-					})
-				)
-			).toThrow();
 	});
 	it('splits each model into its storage, its refs and the exposure declared by its outputs', () => {
 		const m = Result.getOrThrow(

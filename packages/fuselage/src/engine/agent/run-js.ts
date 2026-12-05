@@ -26,6 +26,12 @@ import { PRELUDE } from '../guest/prelude.ts';
 import type { Bundler, GuestIsolates, Http } from '../ports.ts';
 import type { FuselageError } from '../../protocol/errors.ts';
 import {
+	explainInputBlockCollision,
+	parseInputBlocks
+} from './code-mode-input-blocks.ts';
+import {
+	formatCodeModeFailure,
+	formatCodeModeSuccess,
 	lintCodeModeResult,
 	permissionScopeOf,
 	type CodeModeScriptLinter
@@ -55,13 +61,13 @@ export const RUN_JS = {
 const HTTP =
 	"const http = (request) => globalThis[Symbol.for('norbital.fuselage.call')]('http', [request]).catch((e) => { throw Object.assign(new Error(e.message), { kind: e.kind }); }); ";
 const TOOL =
-	"const tool = (name, input) => globalThis[Symbol.for('norbital.fuselage.call')]('tool', [name, input]).catch((e) => { throw Object.assign(new Error(e.message), { kind: e.kind }); }); const sdk = new Proxy({}, { get(_, k) { return typeof k === 'string' ? (arg = {}) => tool(k, arg) : undefined; } }); ";
+	"const tool = (name, input) => globalThis[Symbol.for('norbital.fuselage.call')]('tool', [name, input]).catch((e) => { throw Object.assign(new Error(e.message), { kind: e.kind }); }); const tools = new Proxy({}, { get(_, k) { return typeof k === 'string' ? (arg = {}) => tool(k, arg) : undefined; } }); ";
 /** The shape `input.files` has: the conversation files a call names, in its order. */
 export const FILE_SHAPE = '{ id, name, type, size, bytes: Uint8Array }';
 // the files cross as bytes, never text: a property a file or the list lacks throws, naming the shape
 const FILES = `const fileShape = '${FILE_SHAPE}'; const strict = (target, what) => new Proxy(target, { get(t, k) { if (typeof k === 'string' && !(k in t) && k !== 'toJSON' && k !== 'then') throw new TypeError(\`\${what} has no '\${k}': \${Array.isArray(t) ? \`it is an array of \${t.length} \${fileShape}\` : \`each file is \${fileShape}\`}\`); return t[k]; } }); input.files = strict((await globalThis[Symbol.for('norbital.fuselage.call')]('files', [])).map((f, i) => strict(f, \`input.files[\${i}]\`)), 'input.files'); `;
-const headOf = (http: boolean, tool: boolean, files = false) =>
-	`${http ? HTTP : ''}${tool ? TOOL : ''}export default { run: async (input) => { ${files ? FILES : ''}`;
+const headOf = (http: boolean, tool: boolean, files = false, inputsJson?: string) =>
+	`${http ? HTTP : ''}${tool ? TOOL : ''}${inputsJson === undefined ? '' : `const inputs = Object.freeze(${inputsJson}); `}export default { run: async (input) => { ${files ? FILES : ''}`;
 
 /** `line:column` in the script, from a `guest.mjs` position; `undefined` inside the head (the `http` wrapper). */
 const at = (head: number, line: number, column: number): string | undefined =>
@@ -214,6 +220,13 @@ export const summarizeCrossing = (
 		const path = typeof result['path'] === 'string' ? result['path'] : undefined;
 		const lines = typeof result['lines'] === 'number' ? result['lines'] : undefined;
 		if (path !== undefined) return lines !== undefined ? `${path} (${lines} lines)` : path;
+	}
+	if (
+		(name === 'workspace_write' || name === 'workspace_edit' || name === 'workspace_patch') &&
+		typeof result === 'string'
+	) {
+		const firstLine = result.split('\n', 1)[0]?.trim();
+		if (firstLine !== undefined && firstLine !== '') return firstLine.slice(0, 140);
 	}
 	if (name === 'workspace_diagnose' && Predicate.isObject(result)) {
 		const failing = typeof result['failing'] === 'number' ? result['failing'] : 0;
@@ -641,6 +654,7 @@ export type RunJsOutcome =
 
 export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn.Return<RunJsOutcome, EngineError | PortFailure> {
 	let codeToRun = run.code;
+	let parsedBlocks: ReturnType<typeof parseInputBlocks> | undefined;
 	let scriptWarnings: readonly {
 		readonly code: string;
 		readonly line: number;
@@ -649,29 +663,62 @@ export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn
 	}[] = [];
 	const trace: ScriptTraceEntry[] = [];
 	let traceSeq = 0;
-	if (run.codeMode?.linter !== undefined) {
-		const linter = run.codeMode.linter;
-		const linted = yield* Effect.promise(() =>
-			Promise.resolve(
-				linter(run.code, {
-					sdkDts: run.codeMode?.sdkDts ?? '',
-					http: run.http !== undefined
-				})
-			)
-		);
-		if (!linted.ok) {
+	if (run.codeMode !== undefined) {
+		parsedBlocks = parseInputBlocks(run.code);
+		if (!parsedBlocks.ok) {
 			return {
 				kind: 'done',
 				trace,
 				value: {
-					error: `Static analysis failed (${linted.diagnostics.length} issue${linted.diagnostics.length === 1 ? '' : 's'}); script was not executed.`,
-					diagnostics: linted.diagnostics.map((d) => ({
-						code: d.code,
-						severity: d.severity,
-						line: d.line,
-						column: d.column,
-						message: d.message
-					}))
+					error: parsedBlocks.error.message,
+					diagnostics: [
+						{
+							code: 'code-mode/input-block',
+							severity: 'error',
+							line: parsedBlocks.error.line,
+							column: parsedBlocks.error.column,
+							message: parsedBlocks.error.message
+						}
+					]
+				} satisfies Json
+			};
+		}
+		codeToRun = parsedBlocks.code;
+	}
+	const blocksOk = parsedBlocks?.ok === true ? parsedBlocks : undefined;
+	if (run.codeMode?.linter !== undefined) {
+		const linter = run.codeMode.linter;
+		const inputNames = blocksOk?.inputs === undefined ? undefined : Object.keys(blocksOk.inputs);
+		const linted = yield* Effect.promise(() =>
+			Promise.resolve(
+				linter(codeToRun, {
+					sdkDts: run.codeMode?.sdkDts ?? '',
+					http: run.http !== undefined,
+					...(inputNames === undefined ? {} : { inputNames })
+				})
+			)
+		);
+		if (!linted.ok) {
+			const diagnostics = linted.diagnostics.map((d) => ({
+				code: d.code,
+				severity: d.severity,
+				line: d.line,
+				column: d.column,
+				message:
+					blocksOk !== undefined && d.code.startsWith('TS1')
+						? explainInputBlockCollision(blocksOk, d.message)
+						: d.message
+			}));
+			const baseError = `Static analysis failed (${diagnostics.length} issue${diagnostics.length === 1 ? '' : 's'}); script was not executed.`;
+			return {
+				kind: 'done',
+				trace,
+				value: {
+					error:
+						blocksOk !== undefined && diagnostics.some((d) => d.code.startsWith('TS1'))
+							? explainInputBlockCollision(blocksOk, baseError)
+							: baseError,
+					diagnostics
 				} satisfies Json
 			};
 		}
@@ -680,7 +727,9 @@ export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn
 	}
 	const { said, printed } = printer();
 	const files = run.files ?? [];
-	const head = headOf(run.http !== undefined, run.tool !== undefined, files.length > 0);
+	const inputsJson =
+		blocksOk?.inputs === undefined ? undefined : JSON.stringify(blocksOk.inputs);
+	const head = headOf(run.http !== undefined, run.tool !== undefined, files.length > 0, inputsJson);
 	let pendingConfirm: PendingInnerConfirm | undefined;
 	const outcome = yield* execute(
 		run.guest,
@@ -724,7 +773,27 @@ export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn
 		return { kind: 'confirm', inner: pendingConfirm, trace };
 	}
 	const printedOut = printed();
-	if (!outcome.ok) return { kind: 'done', trace, value: { error: outcome.error, ...printedOut } satisfies Json };
+	if (!outcome.ok) {
+		if (run.codeMode !== undefined) {
+			const errorText =
+				blocksOk !== undefined && outcome.error.startsWith('SyntaxError:')
+					? explainInputBlockCollision(blocksOk, outcome.error)
+					: outcome.error;
+			return {
+				kind: 'done',
+				trace,
+				value: {
+					error: formatCodeModeFailure({
+						error: errorText,
+						trace,
+						...(printedOut.console === undefined ? {} : { logs: printedOut.console }),
+						...(printedOut.dropped === undefined ? {} : { dropped: printedOut.dropped })
+					})
+				} satisfies Json
+			};
+		}
+		return { kind: 'done', trace, value: { error: outcome.error, ...printedOut } satisfies Json };
+	}
 	let answer = outcome.answer;
 	let keptFiles: { readonly kept: Json[]; readonly refused: { readonly refused?: Json[] } } | undefined;
 	if (Predicate.isObject(answer) && 'files' in answer) {
@@ -737,13 +806,21 @@ export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn
 					(file) => Predicate.isObject(file) && ('text' in file || 'base64' in file)
 				)
 			) {
+				const errorMessage = 'files must be [{ name, text } | { name, base64 }]';
 				return {
 					kind: 'done',
 					trace,
-					value: {
-						error: 'files must be [{ name, text } | { name, base64 }]',
-						...printedOut
-					} satisfies Json
+					value:
+						run.codeMode !== undefined
+							? ({
+									error: formatCodeModeFailure({
+										error: errorMessage,
+										trace,
+										...(printedOut.console === undefined ? {} : { logs: printedOut.console }),
+										...(printedOut.dropped === undefined ? {} : { dropped: printedOut.dropped })
+									})
+								} satisfies Json)
+							: ({ error: errorMessage, ...printedOut } satisfies Json)
 				};
 			}
 		} else {
@@ -760,39 +837,47 @@ export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn
 	if (run.codeMode !== undefined) {
 		const resultLint = lintCodeModeResult(answer, {
 			hasConsole: 'console' in printedOut,
-			hasFiles: keptFiles !== undefined && keptFiles.kept.length > 0
+			hasFiles: keptFiles !== undefined && keptFiles.kept.length > 0,
+			hasCalls: trace.length > 0
 		});
 		if (!resultLint.ok) {
 			return {
 				kind: 'done',
 				trace,
 				value: {
-					error: resultLint.error,
+					error: formatCodeModeFailure({
+						error: resultLint.error,
+						trace,
+						...(printedOut.console === undefined ? {} : { logs: printedOut.console }),
+						...(printedOut.dropped === undefined ? {} : { dropped: printedOut.dropped })
+					}),
 					diagnostics: resultLint.diagnostics.map((d) => ({
 						code: d.code,
 						severity: d.severity,
 						...(d.path === undefined ? {} : { path: d.path }),
 						message: d.message
 					})),
-					preview: resultLint.preview,
-					...printedOut
+					preview: resultLint.preview
 				} satisfies Json
 			};
 		}
-		answer = resultLint.value;
 		const warnings = [
-			...scriptWarnings.map((w) => `${w.code} (line ${w.line}): ${w.message}`),
-			...resultLint.warnings.map((w) => `${w.code}${w.path ? ` (${w.path})` : ''}: ${w.message}`)
+			...scriptWarnings.map((w) => ({ code: w.code, message: `(line ${w.line}) ${w.message}` })),
+			...resultLint.warnings.map((w) => ({
+				code: w.code,
+				message: `${w.path ? `(${w.path}) ` : ''}${w.message}`
+			}))
 		];
 		return {
 			kind: 'done',
 			trace,
-			value: {
-				answer,
-				...(keptFiles?.refused ?? {}),
-				...(warnings.length === 0 ? {} : { lintWarnings: warnings }),
-				...printedOut
-			} satisfies Json
+			value: formatCodeModeSuccess({
+				value: resultLint.value,
+				...(warnings.length === 0 ? {} : { warnings }),
+				...(printedOut.console === undefined ? {} : { logs: printedOut.console }),
+				...(printedOut.dropped === undefined ? {} : { dropped: printedOut.dropped }),
+				...(keptFiles?.refused.refused === undefined ? {} : { refused: keptFiles.refused.refused })
+			})
 		};
 	}
 	return {

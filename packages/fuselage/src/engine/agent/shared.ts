@@ -130,7 +130,7 @@ export type AgentConfig = AgentPorts & {
 		readonly [modelClass: string]: number;
 	};
 	wall_ms?: number;
-	/** Experimental Code Mode v1: exposes only `run_js` + workspace source search/edit tools; all other tools ride a statically linted `sdk` inside `run_js`. */
+	/** Experimental Code Mode v1: exposes `run_js` + workspace source search/edit tools; all other tools ride a statically linted `tools` namespace inside `run_js`. */
 	codeMode?: boolean;
 	/** Host-provided TypeScript + AST static linter for Code Mode scripts (keeps `typescript` outside the cell bundle). */
 	codeModeLinter?: CodeModeScriptLinter;

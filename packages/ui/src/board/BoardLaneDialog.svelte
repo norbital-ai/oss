@@ -10,6 +10,7 @@
 	import * as Dialog from '../primitives/dialog/index.js';
 	import { and } from '../filter/scope.js';
 	import { orderOf, sortable } from '../filter/order.js';
+	import { canMutateHistory } from '../utilities/url.js';
 	import { viewState } from '../filter/view-state.svelte.js';
 	import ViewPopover from '../filter/ViewPopover.svelte';
 	import ToolbarSearch from '../model/toolbar/ToolbarSearch.svelte';
@@ -65,6 +66,7 @@
 	});
 	// each opening starts clean: the lane's filter leaves the URL with the dialog
 	onDestroy(() => {
+		if (!canMutateHistory()) return;
 		const url = new URL(location.href);
 		url.searchParams.delete(`${key}.where`);
 		url.searchParams.delete(`${key}.order`);

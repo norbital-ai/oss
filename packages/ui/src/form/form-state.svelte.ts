@@ -4,6 +4,7 @@ import { Effect, Fiber, FiberSet, Option, Schema } from 'effect';
 import { flushSync, getContext, setContext } from 'svelte';
 
 import { value_object, type Value } from '../kinds/kind.js';
+import { randomId } from '../utilities/url.js';
 import type { IdOf } from '../model/types.js';
 import type { RecordCapabilities, RecordRestriction } from '../record/types.js';
 import { actOutcome, automation_outcome } from '../actions/outcome.js';
@@ -197,7 +198,7 @@ export class FormState {
 				state.capabilities.fields[field]?.writable || state.capabilities.fields[field]?.proposal
 			);
 		};
-		this.#key = crypto.randomUUID();
+		this.#key = randomId();
 		this.#restore();
 	}
 
@@ -572,7 +573,7 @@ export class FormState {
 		if (settled.draft !== null) this.values = settled.draft;
 		this.errors = settled.errors;
 		this.notice = settled.notice;
-		if (settled.newKey) this.#key = crypto.randomUUID();
+		if (settled.newKey) this.#key = randomId();
 		if (outcome.kind === 'committed' || outcome.kind === 'pending_approval') this.children = {};
 		this.#persist();
 		for (const receive of this.#beforeOutcomes) receive(outcome);
@@ -655,7 +656,7 @@ export class FormState {
 		);
 	}
 	reset(): void {
-		this.#key = crypto.randomUUID();
+		this.#key = randomId();
 		this.values = { ...this.base };
 		this.errors = new Map();
 		this.submitted = false;

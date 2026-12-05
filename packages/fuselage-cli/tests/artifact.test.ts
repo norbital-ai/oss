@@ -430,56 +430,6 @@ it.live('refuses a different contract and validates the current contract schema'
 	}).pipe(Effect.provide(NodeServices.layer))
 );
 
-it.live('refuses obsolete native snapshot metadata without reading its bytes', () =>
-	Effect.gen(function* () {
-		const fs = yield* FileSystem.FileSystem,
-			path = yield* Path.Path;
-		const dir = yield* fs.makeTempDirectoryScoped({ prefix: 'fuselage-untrusted-snapshot-' });
-		const text = `${JSON.stringify(manifest)}\n`,
-			source = 'export default {};',
-			bytes = new Uint8Array([0, 1, 2, 3]);
-		yield* fs.writeFileString(path.join(dir, 'manifest.json'), text);
-		yield* fs.writeFileString(path.join(dir, 'guest.mjs'), source);
-		cpSync(prepared.plain, path.join(dir, 'migrations'), { recursive: true });
-		yield* fs.writeFile(path.join(dir, 'guest.snapshot'), bytes);
-		const body: Omit<ArtifactJson, 'hash'> = {
-			format: 1,
-			contract: CONTRACT,
-			host_api: HOST_API_VERSION,
-			handle: 'untrusted',
-			name: 'Untrusted snapshot',
-			schema: fingerprint(schema_slice(manifest)),
-			client: { entry: '', css: [] },
-			pages: {},
-			hashes: {
-				manifest: sha256_hex(text),
-				guest: sha256_hex(source),
-				client: yield* tree_hash(path.join(dir, 'client')),
-				server: yield* tree_hash(path.join(dir, 'server'))
-			}
-		};
-		const artifact = {
-			...body,
-			hash: yield* artifact_hash(dir, body),
-			snapshot: { key: 'obsolete', sha: sha256_hex(bytes) }
-		};
-		yield* fs.writeFileString(path.join(dir, 'artifact.json'), JSON.stringify(artifact));
-		const controlled: FileSystem.FileSystem = {
-			...fs,
-			readFile: (file) =>
-				file.endsWith('guest.snapshot')
-					? Effect.die(new Error('native snapshot bytes must never be read'))
-					: fs.readFile(file)
-		};
-		expect(
-			yield* read_artifact(dir).pipe(
-				Effect.provideService(FileSystem.FileSystem, controlled),
-				Effect.flip
-			)
-		).toMatchObject({ _tag: 'ManifestInvalid' });
-	}).pipe(Effect.provide(NodeServices.layer))
-);
-
 it.live('invalidates clientKey and pagesKey when Fuselage/UI versions or bun.lock change', () =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem,

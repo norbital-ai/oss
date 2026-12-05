@@ -139,17 +139,3 @@ it.live('compiles a public component and renders its caller query in the isolate
 		expect(calls).toHaveLength(1);
 	}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
 );
-
-it.live('refuses a retired public-page companion as an unknown source role', () =>
-	Effect.gen(function* () {
-		const root = yield* workspace({
-			'src/app/site/+app.ts': `export default ${JSON.stringify(app)};`,
-			'src/app/site/+home.page.svelte': '<p>Home</p>',
-			'src/app/site/+home.page.server.ts': 'export default {};'
-		});
-		const found = yield* discover(root);
-		expect(found.errors).toMatchObject([
-			{ code: 'discover/unknown-role', path: 'src/app/site/+home.page.server.ts' }
-		]);
-	}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
-);

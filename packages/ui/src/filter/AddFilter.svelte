@@ -20,7 +20,7 @@
 			<button
 				{...props}
 				type="button"
-				class="text-muted-foreground hover:text-foreground inline-flex self-start items-center rounded-sm px-1 py-1 text-left text-xs focus-visible:outline focus-visible:outline-2"
+				class="text-muted-foreground hover:text-foreground inline-flex self-start items-center gap-1 rounded-sm px-1 py-1 text-left text-xs focus-visible:outline focus-visible:outline-2"
 				aria-label={msg(fuselage, 'view.addCondition')}
 				data-add-filter
 			>

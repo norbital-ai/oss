@@ -51,6 +51,32 @@
 	const verdict = (ok: boolean) => (ok ? 'lucide:circle-check' : 'lucide:circle-alert');
 	const issues = (types: unknown) => list(object(types) ? types['diagnostics'] : []);
 	const SOURCE = new Set(['describe_workspace', 'skill']);
+	/** Extracts display value and console logs from either OpenCode-formatted Code Mode text or classic `{ answer, console }`. */
+	const runJsView = $derived.by(() => {
+		if (out['answer'] !== undefined) {
+			const consoleLines = Array.isArray(out['console'])
+				? out['console'].map((line) => String(line)).join('\n')
+				: text(out['console']);
+			return { answer: out['answer'], consoleText: consoleLines };
+		}
+		if (tool.failed || out['error'] !== undefined) {
+			return { answer: undefined, consoleText: '' };
+		}
+		if (typeof data === 'string') {
+			const logsIdx = data.indexOf('\n\nLogs:\n');
+			const beforeLogs = logsIdx === -1 ? data : data.slice(0, logsIdx);
+			const consoleText = logsIdx === -1 ? '' : data.slice(logsIdx + '\n\nLogs:\n'.length);
+			const warnIdx = beforeLogs.indexOf('\n\nWarnings:\n');
+			const head = warnIdx === -1 ? beforeLogs : beforeLogs.slice(0, warnIdx);
+			if (head === '' || head.startsWith('Logs:\n')) {
+				const pureLogs = head.startsWith('Logs:\n') ? head.slice('Logs:\n'.length) : consoleText;
+				return { answer: undefined, consoleText: pureLogs };
+			}
+			const decoded = parse(head);
+			return { answer: decoded !== null ? decoded : head, consoleText };
+		}
+		return { answer: undefined, consoleText: '' };
+	});
 	let rawResult = $state(false);
 	/** A compact diff's two sides: kept and `-` lines before, kept and `+` lines after; an `@@` line stands in both. */
 	const sides = (diff: string) => {
@@ -182,11 +208,9 @@
 {:else if tool.name === 'run_js'}
 	{@const flow = compressTraceFlow(tool.trace ?? [])}
 	{@const diagnostics = list(out['diagnostics'])}
-	{@const hasAnswer = out['answer'] !== undefined && out['answer'] !== null}
+	{@const hasAnswer = runJsView.answer !== undefined && runJsView.answer !== null}
 	{@const hasScript =
-		(view.code !== undefined && view.code.text !== '') ||
-		Array.isArray(out['console']) ||
-		text(out['console']) !== ''}
+		(view.code !== undefined && view.code.text !== '') || runJsView.consoleText !== ''}
 	{@const formatMs = (ms: number) => (ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`)}
 	{@const cleanSummary = (summary: string, target: string) => {
 		const s = summary.trim();
@@ -438,7 +462,7 @@
 					</button>
 				</summary>
 				<div class="mt-1 min-w-0">
-					<ResultView value={out['answer']} raw={rawResult} />
+					<ResultView value={runJsView.answer} raw={rawResult} />
 				</div>
 			</details>
 		{/if}
@@ -463,10 +487,10 @@
 							/>
 						</div>
 					{/if}
-					{#if Array.isArray(out['console']) || text(out['console']) !== ''}
+					{#if runJsView.consoleText !== ''}
 						<div class="max-h-40 overflow-auto text-micro" data-step-pane="console">
 							<CodeEditor
-								value={Array.isArray(out['console']) ? out['console'].join('\n') : text(out['console'])}
+								value={runJsView.consoleText}
 								language="plaintext"
 								readonly
 								wrap

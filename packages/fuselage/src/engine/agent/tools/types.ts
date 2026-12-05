@@ -164,6 +164,8 @@ export type ToolContext = {
 	}[];
 	jobs: Jobs;
 	inlineMs?: number | undefined;
+	/** Resolved concrete model ID for OpenCode model-policy tool routing (`workspace_patch` vs `workspace_edit`+`workspace_write`). */
+	model?: string | undefined;
 	/** Experimental Code Mode v1 flag. */
 	codeMode?: boolean | undefined;
 	/** Host-provided TypeScript + AST static linter for Code Mode scripts. */

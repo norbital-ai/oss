@@ -36,7 +36,8 @@ A related-record grid with explicit child operations, original revisions and par
 	import { fork } from '../effect/index.js';
 	import { onDestroy, untrack } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
-	import { watch as changes } from '../behaviors/index.js';
+	import { text_to_cells, watch as changes } from '../behaviors/index.js';
+	import { toast } from '../toast/toast.svelte.js';
 	import { fields_text, recordText } from '../kinds/kind.js';
 	import { FormState, use_record_controller } from '../form/form-state.svelte.js';
 	import { changed, formSpec, locked } from '../form/draft.js';
@@ -55,6 +56,7 @@ A related-record grid with explicit child operations, original revisions and par
 	import ReadGate from '../read/ReadGate.svelte';
 	import Table from '../table/Table.svelte';
 	import ChildCell from './ChildCell.svelte';
+	import { randomId } from '../utilities/url.js';
 	const scope = use_record_controller(),
 		owner = scope?.current;
 	let {
@@ -490,9 +492,9 @@ A related-record grid with explicit child operations, original revisions and par
 			entry.created ? [{ ...entry.form.values, id: key }] : []
 		)
 	]);
-	function add() {
-		if (identity === undefined) return;
-		const key = `draft:${crypto.randomUUID()}`,
+	function add(): Draft | null {
+		if (identity === undefined) return null;
+		const key = `draft:${randomId()}`,
 			entry = make({ id: key, ...(id === undefined ? {} : { [identity.parent]: id }) }, true, key);
 		if (entry !== null) {
 			drafts.set(key, entry);
@@ -501,6 +503,117 @@ A related-record grid with explicit child operations, original revisions and par
 					if (outcome.kind === 'committed' || outcome.kind === 'pending_approval')
 						drafts.delete(key);
 				});
+		}
+		return entry;
+	}
+	function parseChildPasteCell(field: string, raw: string): { ok: true; value: Json } | { ok: false } {
+		const k = exposure?.fields[field];
+		if (k === undefined) return { ok: false };
+		const trimmed = raw.trim();
+		if (trimmed === '') return k.optional === true ? { ok: true, value: null } : { ok: false };
+		switch (k.kind) {
+			case 'text':
+			case 'date':
+				return { ok: true, value: trimmed };
+			case 'int': {
+				const n = Number(trimmed.replaceAll(',', ''));
+				return Number.isInteger(n) ? { ok: true, value: n } : { ok: false };
+			}
+			case 'decimal': {
+				const clean = trimmed.replaceAll(',', '');
+				return /^-?\d+(\.\d+)?$/.test(clean) ? { ok: true, value: clean } : { ok: false };
+			}
+			case 'money': {
+				const clean = trimmed.replace(/[^0-9.-]/g, '');
+				return /^-?\d+(\.\d+)?$/.test(clean) ? { ok: true, value: clean } : { ok: false };
+			}
+			case 'bool': {
+				const lo = trimmed.toLowerCase();
+				if (lo === 'true' || lo === 'yes' || lo === '1') return { ok: true, value: true };
+				if (lo === 'false' || lo === 'no' || lo === '0') return { ok: true, value: false };
+				return { ok: false };
+			}
+			case 'enum': {
+				const match = k.values.find((v) => v === trimmed || v.toLowerCase() === trimmed.toLowerCase());
+				return match !== undefined ? { ok: true, value: match } : { ok: false };
+			}
+			default:
+				return { ok: false };
+		}
+	}
+	function handleGridPaste(e: ClipboardEvent) {
+		if (!editing) return;
+		const raw = e.clipboardData?.getData('text/plain') ?? '';
+		if (raw === '') return;
+		const matrix = text_to_cells(raw);
+		if (matrix.length <= 1 && (matrix[0]?.length ?? 0) <= 1) return;
+		const target = e.target instanceof Element ? e.target : null;
+		const td = target?.closest('tbody td[data-column-cell]');
+		const tr = td?.closest('tbody tr');
+		const tbody = tr?.parentElement;
+		if (!td || !tr || !tbody) return;
+		const startRow = [...tbody.children].indexOf(tr);
+		const visibleCols = (columns ?? fields).map((c) => (typeof c === 'string' ? c : c.field));
+		const startField = td.getAttribute('data-column-cell') ?? '';
+		const startCol = visibleCols.indexOf(startField);
+		if (startRow < 0 || startCol < 0) return;
+		e.preventDefault();
+		const snapshot = [...displayed];
+		let applied = 0;
+		let appended = 0;
+		for (let dr = 0; dr < matrix.length; dr++) {
+			const srcRow = matrix[dr];
+			if (srcRow === undefined || srcRow.length === 0) continue;
+			let entry: Draft | null | undefined;
+			const targetIndex = startRow + dr;
+			if (targetIndex < snapshot.length) {
+				const rowId = snapshot[targetIndex]?.id;
+				entry = typeof rowId === 'string' ? drafts.get(rowId) : undefined;
+			} else if (strategy.create !== undefined) {
+				entry = add();
+				if (entry !== null) appended++;
+			}
+			if (entry === null || entry === undefined || entry.removed !== undefined) continue;
+			for (let dc = 0; dc < srcRow.length; dc++) {
+				const fieldName = visibleCols[startCol + dc];
+				const cellRaw = srcRow[dc];
+				if (fieldName === undefined || cellRaw === undefined) continue;
+				if (entry.form.locked(fieldName)) continue;
+				const parsed = parseChildPasteCell(fieldName, cellRaw);
+				if (parsed.ok) {
+					entry.form.set(fieldName, parsed.value);
+					applied++;
+				}
+			}
+		}
+		if (applied > 0) {
+			const extra = appended > 0 ? ` (+${appended} new row${appended === 1 ? '' : 's'})` : '';
+			toast.success(`Pasted ${applied} cell${applied === 1 ? '' : 's'}${extra}`);
+		}
+	}
+	function handleGridKeydown(e: KeyboardEvent) {
+		if (!editing) return;
+		if (e.key !== 'Enter' && e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+		const target = e.target instanceof HTMLInputElement ? e.target : null;
+		if (target === null || target.getAttribute('aria-expanded') === 'true') return;
+		const td = target.closest('tbody td[data-column-cell]');
+		const tr = td?.closest('tbody tr');
+		const tbody = tr?.parentElement;
+		if (!td || !tr || !tbody) return;
+		const fieldName = td.getAttribute('data-column-cell');
+		if (!fieldName) return;
+		const dir = e.key === 'ArrowUp' || (e.key === 'Enter' && e.shiftKey) ? -1 : 1;
+		const rowsEls = [...tbody.children];
+		const idx = rowsEls.indexOf(tr);
+		const nextTr = rowsEls[idx + dir];
+		const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(fieldName) : fieldName.replaceAll('"', '\\"');
+		const nextInput = nextTr?.querySelector<HTMLInputElement>(
+			`td[data-column-cell="${escaped}"] input:not([disabled])`
+		);
+		if (nextInput !== null && nextInput !== undefined) {
+			e.preventDefault();
+			nextInput.focus({ preventScroll: true });
+			nextInput.select();
 		}
 	}
 	function remove(key: string, action: 'delete' | 'unlink') {
@@ -723,41 +836,54 @@ A related-record grid with explicit child operations, original revisions and par
 {/snippet}
 
 {#snippet table()}
-	<Table {ctx}
-		of={displayed}
-		layout="grid"
-		toolbar={false}
-		row_trailing={save === 'parent' ? removeControl : undefined}
-		columns={[
-			...(columns ?? fields).map((column) =>
-				typeof column === 'string'
-					? { field: column, label: model === '' ? undefined : label(fuselage, model, column), cell }
-					: {
-							...column,
-							label:
-								column.label ?? (model === '' ? undefined : label(fuselage, model, column.field)),
-							cell: column.cell ?? cell
-						}
-			),
-			...(save === 'independent'
-				? [
-						{
-							field: '__operations',
-							label: msg(fuselage, 'child.actions'),
-							cell: operations
-						}
-					]
-				: [])
-		]}
-	/>
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div class="min-w-0" onpaste={handleGridPaste} onkeydown={handleGridKeydown}>
+		<Table {ctx}
+			of={displayed}
+			layout="grid"
+			toolbar={false}
+			row_trailing={save === 'parent' ? removeControl : undefined}
+			columns={[
+				...(columns ?? fields).map((column) =>
+					typeof column === 'string'
+						? { field: column, label: model === '' ? undefined : label(fuselage, model, column), cell }
+						: {
+								...column,
+								label:
+									column.label ?? (model === '' ? undefined : label(fuselage, model, column.field)),
+								cell: column.cell ?? cell
+							}
+				),
+				...(save === 'independent'
+					? [
+							{
+								field: '__operations',
+								label: msg(fuselage, 'child.actions'),
+								cell: operations
+							}
+						]
+					: [])
+			]}
+		/>
+	</div>
 {/snippet}
 
 <section class="grid min-w-0 gap-3" data-child-grid={relation} data-save-scope={save}>
-	<div class="flex flex-wrap items-center justify-between gap-2">
+	<div class="flex min-h-7 flex-wrap items-center justify-between gap-2">
 		<h3 class="font-medium">
 			{label(fuselage, of, relation, model === '' ? undefined : label(fuselage, model))}
 		</h3>
-		{#if save === 'independent' && !scope?.historical}<Button
+		<div class="flex items-center gap-1.5">
+			{#if editing && strategy.create !== undefined}<Button
+					variant="outline"
+					class="h-7 gap-1 px-2 text-xs"
+					disabled={save === 'parent' && owner?.pending === true}
+					onclick={add}
+				>
+					<Icon icon="lucide:plus" class="size-3.5" aria-hidden="true" />
+					{msg(fuselage, 'child.add')}
+				</Button>{/if}
+			{#if save === 'independent' && !scope?.historical}<Button
 				variant="outline"
 				disabled={linkBusy || [...drafts.values()].some((entry) => entry.form.pending)}
 				onclick={() => {
@@ -786,6 +912,7 @@ A related-record grid with explicit child operations, original revisions and par
 					? msg(fuselage, 'record.cancel')
 					: msg(fuselage, 'record.edit')}</Button
 			>{/if}
+		</div>
 	</div>
 	{#if identity === undefined}<p class="text-meta">
 			{msg(fuselage, 'child.unavailable')}
@@ -793,16 +920,6 @@ A related-record grid with explicit child operations, original revisions and par
 	{:else}
 		{#if id !== undefined}<ReadGate {ctx} state={loaded} what={model}>{@render table()}</ReadGate
 			>{:else}{@render table()}{/if}
-		{#if editing && strategy.create !== undefined}<div>
-				<Button
-					variant="ghost"
-					disabled={save === 'parent' && owner?.pending === true}
-					onclick={add}
-				>
-					<Icon icon="lucide:plus" class="size-3.5" aria-hidden="true" />
-					{msg(fuselage, 'child.add')}
-				</Button>
-			</div>{/if}
 		{#if loaded.kind === 'ready' && loaded.value.next !== null}<Button
 				variant="outline"
 				onclick={() => {

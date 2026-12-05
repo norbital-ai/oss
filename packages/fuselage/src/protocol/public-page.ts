@@ -9,6 +9,16 @@ import { OperationOutputs } from './output-contract.ts';
 const optionalString = Schema.optionalKey(Schema.String);
 const strings = Schema.Array(Schema.String);
 const trueKey = Schema.optionalKey(Schema.Literal(true));
+const ActionGrantSchema = Schema.Literals(['allow', 'conditional', 'denied', 'unsupported']);
+const ModelGrantsSchema = Schema.Struct({
+	create: ActionGrantSchema,
+	update: ActionGrantSchema,
+	delete: ActionGrantSchema,
+	conditional_columns: Schema.optionalKey(strings),
+	moves: Schema.optionalKey(
+		Schema.Record(Schema.String, Schema.Union([Schema.Literal('all'), strings]))
+	)
+});
 const predicate = Schema.Record(Schema.String, Schema.Json);
 const kind = KindSchema;
 const fields = () => Schema.Record(Schema.String, kind);
@@ -87,6 +97,7 @@ const exposure = {
 	),
 	description: optionalString,
 	delete: trueKey,
+	grants: Schema.optionalKey(ModelGrantsSchema),
 	syncs: Schema.optionalKey(Schema.Record(Schema.String, SyncExposureSchema))
 };
 /** Caller-filtered presentation metadata, decoded without trusting a manifest or arbitrary object cast. */

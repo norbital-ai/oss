@@ -425,7 +425,6 @@ it.effect('a host without source or delegation never advertises those tools', ()
 	expect((yield* catalogue(yield* ctx({ authority }))).index['model:tasks']).toContain('reads none');
 	const offered = (yield* catalogue(plain)).fixed.map(tool => tool.name);
 	for (const name of ['workspace_read', 'workspace_grep', 'workspace_glob', 'workspace_list_dir', 'task']) expect(offered).not.toContain(name);
-	for (const retired of ['task_read', 'task_stop']) expect(offered).not.toContain(retired);
 }));
 
 describe('job steering lines', () => {

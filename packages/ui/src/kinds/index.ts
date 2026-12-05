@@ -15,7 +15,9 @@ export { default as StructuredData, type StructuredDataProps } from './structure
 export { default as TimeRangeInput, type TimeRangeInputProps } from './time-range-input.svelte';
 export {
 	photon_geocoder,
+	type ActionGrant,
 	type ModelExposure,
+	type ModelGrants,
 	type AutomationExposure,
 	type CustomFieldEntry,
 	type KindView,

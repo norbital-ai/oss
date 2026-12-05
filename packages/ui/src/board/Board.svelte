@@ -92,7 +92,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 	import { onDestroy, untrack } from 'svelte';
 	import { narrowViewport } from '../primitives/utils.js';
 	import { currentSearchParams, replaceSearchParams } from '../utilities/url.js';
-	import { tone } from '../kinds/kind.js';
+	import { edgesFrom, tone } from '../kinds/kind.js';
 	import { provide_model, use_enum_text } from '../model/context.js';
 	import { fuselage_of } from '../client/context.js';
 	import { orderOf, sortable } from '../filter/order.js';
@@ -438,15 +438,64 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 		}
 	);
 
-	// the drag in flight: the card being dragged (cloned as the target lane's placeholder), its lane, and the lane under the pointer
-	let dragged = $state<{ card: HTMLElement; from: string; over: string | null } | null>(null);
+	// the drag in flight: the card(s) being dragged, its lane, and the lane under the pointer
+	let dragged = $state<{
+		card: HTMLElement;
+		ids: readonly string[];
+		from: string;
+		fromValue: import('@norbital-ai/store/kind').Value;
+		over: string | null;
+	} | null>(null);
+	const boardExposure = $derived(catalog[of]);
+	const laneFieldKind = $derived(boardExposure?.fields[by]);
+	const boardReadonly = $derived(
+		boardExposure?.grants !== undefined &&
+			boardExposure.grants.update === 'unsupported' &&
+			boardExposure.grants.create === 'unsupported' &&
+			boardExposure.grants.delete === 'unsupported'
+	);
+	const canMoveLaneField = $derived.by(() => {
+		const grant = boardExposure?.grants?.update;
+		if (grant === 'denied' || grant === 'unsupported') return false;
+		if (boardExposure?.update !== undefined && !boardExposure.update.columns.includes(by)) return false;
+		return true;
+	});
+	const laneMoveConditional = $derived(
+		boardExposure?.grants?.update === 'conditional' ||
+			(boardExposure?.grants?.conditional_columns?.includes(by) ?? false)
+	);
+	function laneDropState(
+		fromValue: import('@norbital-ai/store/kind').Value,
+		toValue: import('@norbital-ai/store/kind').Value
+	): 'allow' | 'conditional' | 'forbidden' {
+		if (!canMoveLaneField) return 'forbidden';
+		if (JSON.stringify(fromValue) === JSON.stringify(toValue)) return 'allow';
+		const k = laneFieldKind;
+		if (k?.kind === 'state' && typeof fromValue === 'string' && typeof toValue === 'string') {
+			const legal = edgesFrom(k, fromValue);
+			if (!legal.includes(toValue)) return 'forbidden';
+			const grantMoves = boardExposure?.grants?.moves?.[by];
+			if (grantMoves !== undefined && grantMoves !== 'all' && !grantMoves.includes(`${fromValue}->${toValue}`)) {
+				return 'forbidden';
+			}
+		}
+		return laneMoveConditional ? 'conditional' : 'allow';
+	}
+	const isCardSelected = (id: string) => [...selected].some((s) => s === id);
 	function dragStart(e: DragEvent) {
 		if (e.defaultPrevented) return;
+		if (!canMoveLaneField) {
+			e.preventDefault();
+			return;
+		}
 		if (!(e.target instanceof Element)) return;
 		const el = e.target.closest<HTMLElement>('[draggable=true]'),
-			from = el?.closest<HTMLElement>('[data-lane]')?.dataset['lane'];
-		if (!el || from === undefined) return;
-		dragged = { card: el, from, over: null };
+			from = el?.closest<HTMLElement>('[data-lane]')?.dataset['lane'],
+			cardId = el?.dataset['boardCard'];
+		if (!el || from === undefined || cardId === undefined) return;
+		const laneObj = found.kind === 'ready' ? found.value.find((l) => JSON.stringify(l.value) === from) : undefined;
+		const ids = isCardSelected(cardId) && selected.size > 1 ? [...selected] : [cardId];
+		dragged = { card: el, ids, from, fromValue: laneObj?.value ?? null, over: null };
 		// dimmed after the browser has taken its drag image
 		requestAnimationFrame(() => {
 			if (dragged?.card === el) el.dataset['dragging'] = '';
@@ -464,31 +513,68 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 		copy.removeAttribute('tabindex');
 		copy.removeAttribute('role');
 		delete copy.dataset['dragging'];
+		if (dragged.ids.length > 1) {
+			const badge = document.createElement('span');
+			badge.textContent = `${dragged.ids.length} cards`;
+			badge.className =
+				'bg-brand text-primary-foreground pointer-events-none absolute top-2 right-2 rounded-full px-2 py-0.5 text-[11px] font-medium shadow-xs';
+			copy.append(badge);
+		}
 		host.replaceChildren(copy);
 	};
 
-	const move = (id: string, lane: import('@norbital-ai/store/kind').Value) => {
-		const target = [...loaded.values()].flatMap((page) => page.rows).find((row) => row.id === id);
-		if (target === undefined) return;
+	const moveMany = (ids: readonly string[], lane: import('@norbital-ai/store/kind').Value) => {
+		if (!canMoveLaneField || ids.length === 0) return;
+		const allRows = [...loaded.values()].flatMap((page) => page.rows);
+		const seen = new Set<string>();
+		const targets = ids.flatMap((id) => {
+			if (seen.has(id)) return [];
+			seen.add(id);
+			const row = allRows.find((r) => r.id === id);
+			if (row === undefined) return [];
+			const curVal = row[by];
+			if (JSON.stringify(curVal) === JSON.stringify(lane)) return [];
+			if (laneDropState(curVal ?? null, lane) === 'forbidden') return [];
+			return [row];
+		});
+		if (targets.length === 0) return;
 		fork(
-			actOutcome(fuselage.act({ [`${of}.update`]: [{ target, set: { [by]: lane } }] })).pipe(
+			actOutcome(
+				fuselage.act({
+					[`${of}.update`]: targets.map((target) => ({ target, set: { [by]: lane } }))
+				})
+			).pipe(
 				Effect.tap((outcome) =>
 					Effect.sync(() => {
-						if (outcome.kind !== 'committed') notify(fuselage, outcome);
+						if (outcome.kind === 'committed') {
+							if (targets.length > 1) {
+								clearSelection();
+								toast.success(`Moved ${targets.length} cards`);
+							}
+						} else {
+							notify(fuselage, outcome);
+						}
 					})
 				)
 			),
 			(error) => toast.error(fuselage.t(error.message))
 		);
 	};
+	const move = (id: string, lane: import('@norbital-ai/store/kind').Value) => moveMany([id], lane);
 	const autoScroll = create_auto_scroll({ edge: 80, speed: 24 });
 	onDestroy(autoScroll.stop);
 	function drop(event: DragEvent, lane: import('@norbital-ai/store/kind').Value) {
 		event.preventDefault();
 		autoScroll.stop();
+		const activeDrag = dragged;
 		dragEnd();
+		if (activeDrag !== null) {
+			if (laneDropState(activeDrag.fromValue, lane) === 'forbidden') return;
+			moveMany(activeDrag.ids, lane);
+			return;
+		}
 		const id = event.dataTransfer?.getData('text/x-fuselage-id');
-		if (id) move(id, lane);
+		if (id) moveMany(isCardSelected(id) && selected.size > 1 ? [...selected] : [id], lane);
 	}
 	// a lane's dot: a state or enum value's tone (the badge's colour); a relation's lanes have none
 	const DOT = {
@@ -552,6 +638,39 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 		if (e.key === 'Escape' && selected.size > 0) {
 			e.preventDefault();
 			clearSelection();
+			return;
+		}
+		if (
+			e.shiftKey &&
+			(e.key === 'ArrowLeft' || e.key === 'ArrowRight') &&
+			found.kind === 'ready' &&
+			canMoveLaneField
+		) {
+			const cardEl =
+				e.target instanceof Element ? e.target.closest<HTMLElement>('[data-board-card]') : null;
+			const laneEl = cardEl?.closest<HTMLElement>('[data-lane]');
+			const cardId = cardEl?.dataset['boardCard'];
+			const laneKey = laneEl?.dataset['lane'];
+			if (cardId !== undefined && laneKey !== undefined) {
+				const list = found.value;
+				const idx = list.findIndex((l) => JSON.stringify(l.value) === laneKey);
+				if (idx >= 0) {
+					const currentLane = list[idx];
+					const step = e.key === 'ArrowRight' ? 1 : -1;
+					for (let nextIdx = idx + step; nextIdx >= 0 && nextIdx < list.length; nextIdx += step) {
+						const candidate = list[nextIdx];
+						if (
+							candidate !== undefined &&
+							currentLane !== undefined &&
+							laneDropState(currentLane.value, candidate.value) !== 'forbidden'
+						) {
+							e.preventDefault();
+							moveMany(isCardSelected(cardId) && selected.size > 1 ? [...selected] : [cardId], candidate.value);
+							break;
+						}
+					}
+				}
+			}
 		}
 	}}
 >
@@ -567,6 +686,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 		selected={selectable ? [...selected] : undefined}
 		on_settled={clearSelection}
 		{exporter}
+		locked={boardReadonly ? 'Read-only' : false}
 	/>
 	{#key laneStructure}
 		<ReadGate {ctx} state={found} what={label(fuselage, of)}>
@@ -655,17 +775,31 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 							{@const dot = dotOf(lane.value)}
 							{@const laneKey = JSON.stringify(lane.value)}
 							{@const picked = laneSelection(laneKey)}
-							{@const target = dragged !== null && dragged.over === laneKey && dragged.from !== laneKey}
+							{@const dropState =
+								dragged !== null && dragged.from !== laneKey
+									? laneDropState(dragged.fromValue, lane.value)
+									: null}
+							{@const forbidden = dropState === 'forbidden'}
+							{@const target = dragged !== null && dragged.over === laneKey && dragged.from !== laneKey && !forbidden}
 							<div
 								role="list"
 								class={[
-									'group/lane flex min-h-0 flex-col gap-2 rounded-control border border-border-lane p-[10px] ring-inset transition-colors motion-reduce:transition-none',
-									target ? 'border-brand/60 bg-brand-muted/30 ring-brand/40 ring-1' : 'bg-surface-lane',
+									'group/lane flex min-h-0 flex-col gap-2 rounded-control border border-border-lane p-[10px] ring-inset transition-all motion-reduce:transition-none',
+									forbidden
+										? 'bg-surface-lane opacity-45'
+										: target
+											? dropState === 'conditional'
+												? 'border-dashed border-brand/70 bg-brand-muted/25 ring-brand/35 ring-1'
+												: 'border-brand/60 bg-brand-muted/30 ring-brand/40 ring-1'
+											: 'bg-surface-lane',
 									mobileTabs ? 'min-w-0 flex-1' : columns === undefined ? 'w-72 shrink-0 snap-start' : 'min-w-0'
 								]}
 								data-lane={laneKey}
 								data-drop-target={target || undefined}
+								data-drop-forbidden={forbidden || undefined}
+								data-drop-conditional={(target && dropState === 'conditional') || undefined}
 								ondragover={(e) => {
+									if (forbidden) return;
 									e.preventDefault();
 									if (dragged !== null && dragged.over !== laneKey)
 										dragged = { ...dragged, over: laneKey };
@@ -678,11 +812,14 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 									)
 										dragged = { ...dragged, over: null };
 								}}
-								ondrop={(e) => drop(e, lane.value)}
+								ondrop={(e) => {
+									if (forbidden) return;
+									drop(e, lane.value);
+								}}
 							>
-								<!-- Pure px alignment: card has 1px border + 12px padding = 13px inset, so header uses px-[13px] -->
+								<!-- Exact CSS box parity with card: 1px border + 12px horizontal padding keeps lane & card checkboxes pixel-aligned at every DPR -->
 								<header
-									class="flex h-6 items-center justify-between gap-2 px-[13px] text-[13px] font-medium"
+									class="flex h-6 items-center justify-between gap-2 border border-transparent px-[12px] text-[13px] font-medium"
 								>
 									{#if lane_header}{@render lane_header({
 											value: lane.value,
@@ -700,7 +837,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 										<Button
 											size="icon"
 											variant="ghost"
-											class="size-6 opacity-0 transition-opacity group-hover/lane:opacity-100 group-focus-within/lane:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100"
+											class="size-6 opacity-0 transition-opacity group-hover/lane:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100"
 											hint={msg(fuselage, 'board.expand', { lane: lane.label })}
 											aria-label={msg(fuselage, 'board.expand', { lane: lane.label })}
 											aria-haspopup="dialog"
@@ -712,7 +849,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 										>
 										{#if selectable && !picked.empty}
 											<Checkbox
-												class="m-0 opacity-0 transition-opacity group-hover/lane:opacity-100 group-focus-within/lane:opacity-100 focus-visible:opacity-100 in-data-[selecting=true]:opacity-100 motion-reduce:transition-none"
+												class="m-0 opacity-0 transition-opacity group-hover/lane:opacity-100 focus-visible:opacity-100 in-data-[selecting=true]:opacity-100 motion-reduce:transition-none"
 												checked={picked.all}
 												indeterminate={picked.some && !picked.all}
 												aria-label={msg(fuselage, 'board.selectLane', {

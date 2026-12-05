@@ -387,6 +387,28 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 				yield* store.cancelQueued(id);
 				return true;
 			}
+			const configuredWindow = config.windows?.[conv.model];
+			const catalog =
+				config.ai === undefined
+					? undefined
+					: yield* config.ai.catalog.pipe(
+							Effect.tapCause(Effect.logWarning),
+							Effect.catch(() => Effect.succeed(undefined))
+						);
+			// a conversation on a class (`fast`, `default`, `strong`) resolves its concrete model and window from the catalog
+			const concrete = catalog?.models.some((x) => x.id === conv.model)
+				? conv.model
+				: conv.model === 'strong' &&
+					  settings.strong != null &&
+					  catalog?.models.some((x) => x.id === settings.strong)
+					? settings.strong
+					: conv.model === 'fast' &&
+						  settings.system1 !== null &&
+						  catalog?.models.some((x) => x.id === settings.system1)
+						? settings.system1
+						: catalog?.models.some((x) => x.id === settings.system2)
+							? settings.system2
+							: (catalog?.default ?? conv.model);
 			// `/compact` checkpoints under the agent's own prefix
 			const { ctx, envoy } = yield* buildContext(
 				conv,
@@ -394,7 +416,8 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 				sender,
 				rows,
 				current.mode === 'plan' ? 'plan' : 'agent',
-				external
+				external,
+				concrete ?? undefined
 			);
 			const toolset = yield* catalogue(ctx);
 			// the catalogue as of the conversation's start (or its last checkpoint) holds its native MCP tools; a merge since
@@ -409,7 +432,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 			const rawCatalogueText = catalogueNote(toolset.index, notes.at(-1)?.index);
 			const catalogueText =
 				rawCatalogueText !== undefined && base === undefined && toolset.sdkPrompt !== undefined
-					? `${rawCatalogueText}\n\n[SDK]\n${toolset.sdkPrompt}`
+					? `${rawCatalogueText}\n\n[Code Mode]\n${toolset.sdkPrompt}`
 					: rawCatalogueText;
 			if (catalogueText !== undefined)
 				rows = [
@@ -449,28 +472,6 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 					yield* io.compact(conv, rows, [], 'manual', prefix);
 				return yield* settle(id);
 			}
-			const configuredWindow = config.windows?.[conv.model];
-			const catalog =
-				configuredWindow !== undefined || config.ai === undefined
-					? undefined
-					: yield* config.ai.catalog.pipe(
-							Effect.tapCause(Effect.logWarning),
-							Effect.catch(() => Effect.succeed(undefined))
-						);
-			// a conversation on a class (`fast`, `default`, `strong`) resolves its window from the routed model
-			const concrete = catalog?.models.some((x) => x.id === conv.model)
-				? conv.model
-				: conv.model === 'strong' &&
-					  settings.strong != null &&
-					  catalog?.models.some((x) => x.id === settings.strong)
-					? settings.strong
-					: conv.model === 'fast' &&
-						  settings.system1 !== null &&
-						  catalog?.models.some((x) => x.id === settings.system1)
-						? settings.system1
-						: catalog?.models.some((x) => x.id === settings.system2)
-							? settings.system2
-							: catalog?.default;
 			// the model's own window, never a smaller host budget: compaction starts at 80% of what the model provides
 			const window =
 				configuredWindow ??

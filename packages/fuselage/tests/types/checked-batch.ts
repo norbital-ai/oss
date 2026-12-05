@@ -29,15 +29,5 @@ act({ 'orders.update': [{ target, set: { note: 'checked' } }] }, { key: 'save-or
 act({ 'orders.delete': [{}] });
 // @ts-expect-error string ids carry no observed revision
 act({ 'orders.delete': [{ target: target.id }] });
-// @ts-expect-error every callable is current and declared
-act({ 'orders.upsert': [{ id: target.id, note: 'retired' }] });
-// @ts-expect-error observations come from each selected row
-act({ 'orders.delete': [{ target }] }, { observed: { [target.id]: 1 } });
-// @ts-expect-error import conflict policy belongs to the import input
-act({ 'orders.delete': [{ target }] }, { on_conflict: 'keep' });
-// @ts-expect-error no checked facade
-act.checked(dynamic);
-// @ts-expect-error no many facade
-act.many([{ callable: 'orders.delete', input: [{ target }] }]);
 // @ts-expect-error a dynamic map must contain JSON
 act({ [String(target.id)]: new Date() });

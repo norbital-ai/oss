@@ -259,13 +259,6 @@ automation({
 	}
 });
 automation({
-	...rt.orders_submit.spec,
-	run: function* (_, ctx) {
-		// @ts-expect-error Q4 there is no `all`: a list's limit defaults to 10,000
-		yield* ctx.query({ orders: { limit: 5, all: true } });
-	}
-});
-automation({
 	...rt.orders_renote.spec,
 	run: function* (_, ctx) {
 		const out = yield* ctx

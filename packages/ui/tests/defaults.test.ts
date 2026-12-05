@@ -299,27 +299,42 @@ const ROW = {
 	account_id: null
 };
 
-test('Table: a row click opens its record; links, buttons and selected text do not; Enter opens a focused row', async () => {
+test('Table: default browse-first opens on row click; opt-in inline_edit selects cells and opens via Open pill or Space; links do not', async () => {
 	const { fuselage } = await fake([ROW]);
-	const t = await show(
+	const browse = await show(
 		{ part: 'table', props: { of: 'jobs', columns: ['title', 'kind'] } },
 		fuselage,
 		jobs
 	);
-	const tr = element(t, '[data-table-wide] tbody tr:not([aria-hidden])');
-	element(tr, 'td').click();
-	assert.deepEqual(records(), ['jobs/j1']);
-	history.replaceState(null, '', '/');
+	const browseRow = element(browse, '[data-table-wide] tbody tr:not([aria-hidden])');
+	assert.equal(browseRow.querySelectorAll('[data-row-open]').length, 0);
 	const link = document.createElement('a');
-	element(tr, 'td div').append(link);
+	element(browseRow, 'td div').append(link);
 	link.click();
 	assert.deepEqual(records(), []);
-	tr.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+	element(browseRow, 'td').click();
+	assert.deepEqual(records(), ['jobs/j1'], 'default browse-first table opens record on row click');
+	history.replaceState(null, '', '/');
+
+	const sheet = await show(
+		{ part: 'table', props: { of: 'jobs', columns: ['title', 'kind'], inline_edit: true } },
+		fuselage,
+		jobs
+	);
+	const tr = element(sheet, '[data-table-wide] tbody tr:not([aria-hidden])');
+	element(tr, 'td').click();
+	assert.deepEqual(records(), [], 'inline_edit table selects a cell without opening the sheet');
+	element<HTMLButtonElement>(tr, '[data-row-open]').click();
+	assert.deepEqual(records(), ['jobs/j1']);
+	history.replaceState(null, '', '/');
+	element(sheet, '[data-table-wide]').dispatchEvent(
+		new KeyboardEvent('keydown', { key: ' ', bubbles: true })
+	);
 	assert.deepEqual(records(), ['jobs/j1']);
 	assert.equal(tr.tabIndex, 0);
 });
 
-test('Table: a row has no open button and no cell expand: the row itself opens', async () => {
+test('Table (inline_edit): a row exposes an explicit Open pill and no cell expand', async () => {
 	const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth');
 	Object.defineProperty(HTMLElement.prototype, 'scrollWidth', {
 		configurable: true,
@@ -328,12 +343,12 @@ test('Table: a row has no open button and no cell expand: the row itself opens',
 	try {
 		const { fuselage } = await fake([ROW]);
 		const t = await show(
-			{ part: 'table', props: { of: 'jobs', columns: ['title', 'kind'] } },
+			{ part: 'table', props: { of: 'jobs', columns: ['title', 'kind'], inline_edit: true } },
 			fuselage,
 			jobs
 		);
 		const tr = element(t, '[data-table-wide] tbody tr:not([aria-hidden])');
-		assert.equal(tr.querySelectorAll('[data-row-open]').length, 0);
+		assert.equal(tr.querySelectorAll('[data-row-open]').length, 1);
 		assert.equal(tr.querySelectorAll('[data-cell-expand]').length, 0);
 	} finally {
 		if (scroll) Object.defineProperty(HTMLElement.prototype, 'scrollWidth', scroll);
@@ -384,7 +399,8 @@ test("Table: search falls back to the label fields; the empty text keeps the lab
 	await settle();
 	const box = document.querySelector<HTMLInputElement>('[data-search]');
 	assert.ok(box, 'a search box');
-	assert.match(document.querySelector('[data-search-fields]')?.textContent ?? '', /Title/);
+	assert.match(box.placeholder, /Title/);
+	assert.equal(document.querySelector('[data-search-fields]'), null, 'no duplicate fields row when <= 3 fields');
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 	box.value = 'acme';
 	box.dispatchEvent(new Event('input', { bubbles: true }));
@@ -546,7 +562,7 @@ test("CustomView with `model`: the menu offers that model's file sync, and the s
 	element(t, '[data-search-toggle]').click();
 	await settle();
 	assert.match(
-		element(document, '[data-search-fields]').textContent ?? '',
+		element<HTMLInputElement>(document, '[data-search]').placeholder,
 		/Person/,
 		"it searches the roster's columns, not jobs' fields"
 	);

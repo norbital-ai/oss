@@ -23,6 +23,7 @@
 		required = false,
 		dirty = false,
 		dense = false,
+		wide = false,
 		class: className,
 		children,
 		...rest
@@ -43,6 +44,8 @@
 		dirty?: boolean;
 		/** A compact row (a grid's or inspector's): tighter spacing and no hint. */
 		dense?: boolean;
+		/** A multi-line/block field spanning the full grid width. */
+		wide?: boolean;
 		/** The control. */
 		children: Snippet;
 	} = $props();
@@ -84,7 +87,7 @@
 	{...rest}
 	class={cn(
 		'grid min-w-0 content-start',
-		dense ? 'gap-0 py-2' : readonly ? 'gap-1' : 'gap-2',
+		dense ? 'gap-0 py-0.5' : 'gap-1.5',
 		className
 	)}
 	data-readonly={readonly || undefined}
@@ -145,7 +148,17 @@
 			{label}
 		</svelte:element>
 	{/if}
-	{@render children()}
+	{#if dense}
+		<div class="flex min-h-8 min-w-0 items-center [&>*]:min-w-0 [&>*]:flex-1">
+			{@render children()}
+		</div>
+	{:else if !wide}
+		<div class="flex min-h-8 min-w-0 items-center [&>*]:min-w-0 [&>*]:flex-1">
+			{@render children()}
+		</div>
+	{:else}
+		{@render children()}
+	{/if}
 	{#if help && !dense}<p {...field.description_attrs()} class="sr-only">{help}</p>{/if}
 	{#if error}<p id={`${id}-error`} class="sr-only" role="alert">{error}</p>{/if}
 </div>

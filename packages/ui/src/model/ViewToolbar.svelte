@@ -5,7 +5,7 @@
 	import type { Json } from '../client/contract.js';
 	import type { Row, Values } from './types.js';
 	import type { Fields } from '../kinds/kind.js';
-	import type { ModelExposure, ParserExposure } from '../kinds/context.js';
+	import type { ActionGrant, ModelExposure, ParserExposure } from '../kinds/context.js';
 	import { formSpec } from '../form/draft.js';
 	import { presentation } from '../kinds/registry.js';
 	import { edgesFrom } from '../kinds/kind.js';
@@ -107,8 +107,13 @@
 		exposure: ModelExposure | undefined
 	): boolean {
 		if (config === false || config?.actions === false || config?.select === false) return false;
+		const grantActive =
+			exposure?.grants !== undefined &&
+			(exposure.grants.update !== 'unsupported' ||
+				(config?.delete !== false && exposure.grants.delete !== 'unsupported'));
 		return (
 			config?.select === true ||
+			grantActive ||
 			(config?.delete !== false && exposure?.delete === true) ||
 			editableFields(exposure).length > 0 ||
 			editableRelations(exposure).length > 0 ||
@@ -144,6 +149,7 @@
 	import { fork, attach } from '../effect/index.js';
 	import { Button } from '../primitives/button/index.js';
 	import * as Popover from '../primitives/popover/index.js';
+	import Tooltip from '../primitives/tooltip/tooltip.svelte';
 	import { getAllContexts, tick, untrack, onDestroy } from 'svelte';
 	import Editor from '../kinds/editor.svelte';
 	import { enum_text, initial, likeWhere, problems } from '../kinds/kind.js';
@@ -199,7 +205,8 @@
 		on_settled,
 		exporter,
 		on_add,
-		on_probe
+		on_probe,
+		locked = false
 	}: {
 		ctx: UiContext;
 		viewKey?: string;
@@ -225,6 +232,8 @@
 		on_add?: () => void;
 		/** A search index's search (`/<index>` and its input, `/semantic` and its text), or `null` back to the box's text; absent: the view shows no ranked rows. */
 		on_probe?: (probe: { index: string; input: Json } | null) => void;
+		/** Optional table-level read-only/locked badge shown beside the title. */
+		locked?: string | false;
 	} = $props();
 	// a local source (a host's custom view) needs only words; the client is read when a model's action runs
 	const fuselage = $derived(fuselage_of(ctx));
@@ -349,12 +358,19 @@
 		}
 	}
 	const canFilter = $derived(view !== undefined && cfg?.filter !== false);
-	const canNew = $derived(
-		cfg?.new !== false &&
-			(on_add !== undefined ||
-				typeof cfg?.new === 'function' ||
-				(model !== undefined && x?.create !== undefined))
+	const createGrant = $derived<ActionGrant>(
+		on_add !== undefined
+			? 'allow'
+			: model === undefined
+				? typeof cfg?.new === 'function'
+					? 'allow'
+					: 'unsupported'
+				: (x?.grants?.create ?? (x?.create !== undefined ? 'allow' : 'unsupported'))
 	);
+	const canNew = $derived(
+		cfg?.new !== false && (createGrant === 'allow' || createGrant === 'conditional')
+	);
+	const showDeniedNew = $derived(cfg?.new !== false && createGrant === 'denied');
 	// the page's contexts ride into the shell's sheet, which mounts outside the page (its create scope)
 	const contexts = getAllContexts();
 	// svelte-ignore state_referenced_locally
@@ -957,6 +973,16 @@
 				>
 					{title}
 				</h2>{/if}
+			{#if locked}
+				<span
+					data-view-locked
+					title={locked}
+					class="border-border bg-muted/50 text-muted-foreground inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium"
+				>
+					<Glyph name="lock" class="size-2.5 shrink-0" />
+					<span>{locked}</span>
+				</span>
+			{/if}
 			{#if about}
 				<!-- a popover, not a hover tooltip: a tap on a phone opens it too -->
 				<Popover.Root>
@@ -1112,13 +1138,13 @@
 								</button>
 							{/each}
 						</div>
-					{:else if index === null && text === '' && ((lexical && fieldsSearched.length > 0) || indexes.length > 0)}
-						<!-- what this box searches, and the commands `/` offers -->
+					{:else if index === null && text === '' && ((lexical && fieldsSearched.length > 3) || indexes.length > 0)}
+						<!-- extra searchable fields beyond the 3 shown in the placeholder, and the commands `/` offers -->
 						<div
 							class="border-border text-muted-foreground grid min-w-0 gap-1.5 border-t px-2.5 py-2 text-xs"
 							data-search-help
 						>
-							{#if lexical && fieldsSearched.length > 0}
+							{#if lexical && fieldsSearched.length > 3}
 								<p data-search-fields>
 									{t('searchFields').replace('{fields}', fieldsSearched.join(', '))}
 								</p>
@@ -1201,17 +1227,60 @@
 					{@render cfg.trailing()}
 				</div>{/if}
 			{#if canNew}
-				<Button
-					size="default"
-					class={cfg.trailing ? 'px-2.5 @xl:px-3' : 'ml-auto px-2.5 @xl:px-3'}
-					aria-label={msg(words, 'table.new')}
-					data-view-new
-					onclick={create}
-				>
-					<Glyph name="plus" /><span class="hidden @xl:inline"
-						>{on_add ? msg(words, 'table.add') : msg(words, 'table.new')}</span
+				{#if createGrant === 'conditional'}
+					<Tooltip text={msg(words, 'view.grantConditional')}>
+						{#snippet trigger({ props })}
+							<Button
+								{...props}
+								size="default"
+								class={cfg.trailing
+									? 'border border-dashed px-2.5 @xl:px-3'
+									: 'ml-auto border border-dashed px-2.5 @xl:px-3'}
+								aria-label={msg(words, 'table.new')}
+								data-view-new
+								data-grant="conditional"
+								onclick={create}
+							>
+								<Glyph name="plus" /><span class="hidden @xl:inline"
+									>{on_add ? msg(words, 'table.add') : msg(words, 'table.new')}</span
+								>
+							</Button>
+						{/snippet}
+					</Tooltip>
+				{:else}
+					<Button
+						size="default"
+						class={cfg.trailing ? 'px-2.5 @xl:px-3' : 'ml-auto px-2.5 @xl:px-3'}
+						aria-label={msg(words, 'table.new')}
+						data-view-new
+						data-grant="allow"
+						onclick={create}
 					>
-				</Button>
+						<Glyph name="plus" /><span class="hidden @xl:inline"
+							>{on_add ? msg(words, 'table.add') : msg(words, 'table.new')}</span
+						>
+					</Button>
+				{/if}
+			{:else if showDeniedNew}
+				<Tooltip text={msg(words, 'view.grantDeniedCreate')}>
+					{#snippet trigger({ props })}
+						<span {...props} class={cfg.trailing ? 'inline-flex' : 'ml-auto inline-flex'}>
+							<Button
+								size="default"
+								variant="outline"
+								class="text-muted-foreground px-2.5 opacity-50 @xl:px-3"
+								aria-label={msg(words, 'table.new')}
+								disabled
+								data-view-new
+								data-grant="denied"
+							>
+								<Glyph name="plus" /><span class="hidden @xl:inline"
+									>{on_add ? msg(words, 'table.add') : msg(words, 'table.new')}</span
+								>
+							</Button>
+						</span>
+					{/snippet}
+				</Tooltip>
 			{/if}
 		</div>
 		{#if chips.length > 0 || (view?.order.length ?? 0) > 0}

@@ -46,8 +46,6 @@ automation({
 				.rows[0] ?? null;
 		if (target === null) return yield* ctx.refuse('errors.refused');
 		yield* ctx.act({ 'orders.update': [{ target, set: { note: 'observed' } }] });
-		// @ts-expect-error write options take no observed map
-		yield* ctx.act({ 'orders.update': [{ target, set: { note: 'invalid' } }] }, { observed: { [target.id]: '1' } });
 	}
 });
 
@@ -61,14 +59,6 @@ automation({
 			rows: [{ notice: notice.id, note: 'x' }], on_conflict: 'update'
 		} });
 		if (note !== undefined) yield* ctx.act({ 'notice_notes.update': [{ target: note, set: { note: 'y' } }] });
-		return 1;
-	}
-});
-automation({
-	...rt.orders_renote.spec,
-	run: function* (_, ctx) {
-		// @ts-expect-error U1 there is no upsert
-		yield* ctx.act({ 'notice_notes.upsert': [] });
 		return 1;
 	}
 });

@@ -430,7 +430,8 @@ layer(workspace)('shell routes', (it) => {
 						description: 'Applications',
 						fields: { name: { kind: 'text' } },
 						relations: { opening: { targets: ['openings'], inverse: 'applications' } },
-						create: { columns: ['opening', 'name'] }
+						create: { columns: ['opening', 'name'] },
+						grants: { create: 'allow', update: 'unsupported', delete: 'unsupported' }
 					});
 					const refused = yield* call(jar(), 'GET', '/__fuselage/shell');
 					expect(refused).toMatchObject({

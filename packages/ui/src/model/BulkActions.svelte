@@ -6,7 +6,7 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 	import { Effect, FiberSet } from 'effect';
 	import type { Outcome, UiContext } from '../client/contract.js';
 	import { fuselage_of, words_of } from '../client/context.js';
-	import type { ModelExposure } from '../kinds/context.js';
+	import type { ActionGrant, ModelExposure } from '../kinds/context.js';
 	import type { Value } from '../kinds/kind.js';
 	import { initial, problems } from '../kinds/kind.js';
 	import type { Row, Values } from './types.js';
@@ -28,6 +28,7 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 	import Glyph from '../primitives/icon/Glyph.svelte';
 	import * as Popover from '../primitives/popover/index.js';
 	import Spinner from '../primitives/spinner/spinner.svelte';
+	import Tooltip from '../primitives/tooltip/tooltip.svelte';
 	import Editor from '../kinds/editor.svelte';
 	import { toast } from '../toast/toast.svelte.js';
 
@@ -56,20 +57,47 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 
 	const editFields = $derived(editableFields(x));
 	const editRelations = $derived(editableRelations(x));
+	const hasEditable = $derived(editFields.length > 0 || editRelations.length > 0);
+	const resolveGrant = (verb: 'update' | 'delete'): ActionGrant => {
+		const explicit = x?.grants?.[verb];
+		if (explicit !== undefined) {
+			if (verb === 'update' && (explicit === 'allow' || explicit === 'conditional') && !hasEditable)
+				return 'unsupported';
+			return explicit;
+		}
+		if (verb === 'update') return x?.update !== undefined && hasEditable ? 'allow' : 'unsupported';
+		return x?.delete === true ? 'allow' : 'unsupported';
+	};
+	const editGrant = $derived(resolveGrant('update'));
+	const deleteGrant = $derived(resolveGrant('delete'));
+	const activeBar = $derived(
+		model !== '' && selected.length > 0 && cfg !== null && cfg.actions !== false
+	);
+	const showEdit = $derived(activeBar);
+	const showDelete = $derived(activeBar && cfg?.delete !== false);
 	const canUpdate = $derived(
-		model !== '' &&
-			selected.length > 0 &&
-			cfg !== null &&
-			cfg.actions !== false &&
-			(editFields.length > 0 || editRelations.length > 0)
+		showEdit && (editGrant === 'allow' || editGrant === 'conditional') && hasEditable
 	);
 	const canDelete = $derived(
-		model !== '' &&
-			selected.length > 0 &&
-			cfg !== null &&
-			cfg.actions !== false &&
-			cfg.delete !== false &&
-			x?.delete === true
+		showDelete && (deleteGrant === 'allow' || deleteGrant === 'conditional')
+	);
+	const editTooltip = $derived(
+		editGrant === 'conditional'
+			? msg(words, 'view.grantConditional')
+			: editGrant === 'denied'
+				? msg(words, 'view.grantDeniedEdit')
+				: editGrant === 'unsupported'
+					? msg(words, 'view.grantUnsupportedEdit')
+					: undefined
+	);
+	const deleteTooltip = $derived(
+		deleteGrant === 'conditional'
+			? msg(words, 'view.grantConditional')
+			: deleteGrant === 'denied'
+				? msg(words, 'view.grantDeniedDelete')
+				: deleteGrant === 'unsupported'
+					? msg(words, 'view.grantUnsupportedDelete')
+					: undefined
 	);
 
 	let editOpen = $state(false);
@@ -346,45 +374,71 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 </script>
 
 <span hidden {@attach lifetime}></span>
-{#if canUpdate || canDelete}
+{#if showEdit || showDelete}
 	<span class="bg-border h-3 w-px shrink-0" aria-hidden="true"></span>
 	<span class="inline-flex items-center gap-1.5" data-bulk-actions>
-		{#if canUpdate}
-			<Popover.Root
-				bind:open={editOpen}
-				on_open_change={(open) => {
-					if (open) {
-						editValues = {};
-						editLinks = {};
-						updateState = { state: 'idle' };
-					}
-				}}
-			>
-				<Popover.Trigger>
-					{#snippet child({ props })}
-						<Button
-							{...props}
-							variant="outline"
-							class="h-6 gap-1 px-2 text-xs"
-							aria-label={msg(words, 'view.editSelected')}
-							aria-busy={updateState.state === 'pending'}
-							disabled={updateState.state === 'pending'}
-							data-bulk-edit
-						>
-							{#if updateState.state === 'pending'}<Spinner
-									class="size-3"
-									label={msg(words, 'view.running')}
-								/>{:else}<Glyph name="pencil" class="size-3" />{/if}
-							{msg(words, 'view.editButton')}
-						</Button>
-					{/snippet}
-				</Popover.Trigger>
-				<Popover.Content
-					side="top"
-					align="start"
-					class="max-h-[min(65dvh,32rem)] w-[min(24rem,calc(100vw-1rem))] overflow-y-auto p-3"
-					data-bulk-edit-panel
+		{#if showEdit}
+			{#if canUpdate}
+				<Popover.Root
+					bind:open={editOpen}
+					on_open_change={(open) => {
+						if (open) {
+							editValues = {};
+							editLinks = {};
+							updateState = { state: 'idle' };
+						}
+					}}
 				>
+					<Popover.Trigger>
+						{#snippet child({ props: popoverProps })}
+							{#if editTooltip !== undefined}
+								<Tooltip text={editTooltip}>
+									{#snippet trigger({ props: tipProps })}
+										<Button
+											{...tipProps}
+											{...popoverProps}
+											variant="outline"
+											class="h-6 gap-1 border-dashed px-2 text-xs"
+											aria-label={msg(words, 'view.editSelected')}
+											aria-busy={updateState.state === 'pending'}
+											disabled={updateState.state === 'pending'}
+											data-bulk-edit
+											data-grant={editGrant}
+										>
+											{#if updateState.state === 'pending'}<Spinner
+													class="size-3"
+													label={msg(words, 'view.running')}
+												/>{:else}<Glyph name="pencil" class="size-3" />{/if}
+											{msg(words, 'view.editButton')}
+										</Button>
+									{/snippet}
+								</Tooltip>
+							{:else}
+								<Button
+									{...popoverProps}
+									variant="outline"
+									class="h-6 gap-1 px-2 text-xs"
+									aria-label={msg(words, 'view.editSelected')}
+									aria-busy={updateState.state === 'pending'}
+									disabled={updateState.state === 'pending'}
+									data-bulk-edit
+									data-grant={editGrant}
+								>
+									{#if updateState.state === 'pending'}<Spinner
+											class="size-3"
+											label={msg(words, 'view.running')}
+										/>{:else}<Glyph name="pencil" class="size-3" />{/if}
+									{msg(words, 'view.editButton')}
+								</Button>
+							{/if}
+						{/snippet}
+					</Popover.Trigger>
+					<Popover.Content
+						side="top"
+						align="start"
+						class="max-h-[min(65dvh,32rem)] w-[min(24rem,calc(100vw-1rem))] overflow-y-auto p-3"
+						data-bulk-edit-panel
+					>
 					<form
 						class="grid gap-3"
 						data-bulk-update
@@ -507,26 +561,91 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 							{msg(words, 'view.applySelected', { n: selected.length })}
 						</Button>
 					</form>
-				</Popover.Content>
-			</Popover.Root>
+					</Popover.Content>
+				</Popover.Root>
+			{:else}
+				<Tooltip text={editTooltip}>
+					{#snippet trigger({ props })}
+						<span {...props} class="inline-flex">
+							<Button
+								variant="outline"
+								class="text-muted-foreground h-6 gap-1 px-2 text-xs opacity-50"
+								aria-label={msg(words, 'view.editSelected')}
+								disabled
+								data-bulk-edit
+								data-grant={editGrant}
+							>
+								<Glyph name="pencil" class="size-3" />
+								{msg(words, 'view.editButton')}
+							</Button>
+						</span>
+					{/snippet}
+				</Tooltip>
+			{/if}
 		{/if}
-		{#if canDelete}
-			<Button
-				variant="outline"
-				class="border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/15 hover:text-destructive h-6 gap-1 px-2 text-xs"
-				aria-label={msg(words, 'table.delete')}
-				aria-busy={deleteState.state === 'pending'}
-				disabled={deleteState.state === 'pending'}
-				data-bulk-delete
-				data-status={deleteState.state === 'idle' ? undefined : deleteState.state}
-				onclick={remove}
-			>
-				{#if deleteState.state === 'pending'}<Spinner
-						class="size-3"
-						label={msg(words, 'view.running')}
-					/>{:else}<Glyph name="trash" class="size-3" />{/if}
-				{msg(words, 'view.deleteButton')}
-			</Button>
+		{#if showDelete}
+			{#if canDelete}
+				{#if deleteTooltip !== undefined}
+					<Tooltip text={deleteTooltip}>
+						{#snippet trigger({ props })}
+							<Button
+								{...props}
+								variant="outline"
+								class="border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/15 hover:text-destructive h-6 gap-1 border-dashed px-2 text-xs"
+								aria-label={msg(words, 'table.delete')}
+								aria-busy={deleteState.state === 'pending'}
+								disabled={deleteState.state === 'pending'}
+								data-bulk-delete
+								data-grant={deleteGrant}
+								data-status={deleteState.state === 'idle' ? undefined : deleteState.state}
+								onclick={remove}
+							>
+								{#if deleteState.state === 'pending'}<Spinner
+										class="size-3"
+										label={msg(words, 'view.running')}
+									/>{:else}<Glyph name="trash" class="size-3" />{/if}
+								{msg(words, 'view.deleteButton')}
+							</Button>
+						{/snippet}
+					</Tooltip>
+				{:else}
+					<Button
+						variant="outline"
+						class="border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/15 hover:text-destructive h-6 gap-1 px-2 text-xs"
+						aria-label={msg(words, 'table.delete')}
+						aria-busy={deleteState.state === 'pending'}
+						disabled={deleteState.state === 'pending'}
+						data-bulk-delete
+						data-grant={deleteGrant}
+						data-status={deleteState.state === 'idle' ? undefined : deleteState.state}
+						onclick={remove}
+					>
+						{#if deleteState.state === 'pending'}<Spinner
+								class="size-3"
+								label={msg(words, 'view.running')}
+							/>{:else}<Glyph name="trash" class="size-3" />{/if}
+						{msg(words, 'view.deleteButton')}
+					</Button>
+				{/if}
+			{:else}
+				<Tooltip text={deleteTooltip}>
+					{#snippet trigger({ props })}
+						<span {...props} class="inline-flex">
+							<Button
+								variant="outline"
+								class="text-muted-foreground h-6 gap-1 px-2 text-xs opacity-50"
+								aria-label={msg(words, 'table.delete')}
+								disabled
+								data-bulk-delete
+								data-grant={deleteGrant}
+							>
+								<Glyph name="trash" class="size-3" />
+								{msg(words, 'view.deleteButton')}
+							</Button>
+						</span>
+					{/snippet}
+				</Tooltip>
+			{/if}
 		{/if}
 		{#if deleteState.state === 'failed'}
 			<span role="alert" class="text-destructive text-xs" data-bulk-delete-error>

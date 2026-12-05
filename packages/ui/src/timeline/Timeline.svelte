@@ -110,7 +110,34 @@ always-visible content below.
 {#if entries.length === 0}
 	{#if empty}{@render empty()}{/if}
 {:else}
-	<ol class="flex flex-col" aria-label={label} data-timeline data-timeline-grouped={grouped || undefined}>
+	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+	<ol
+		class="flex flex-col"
+		aria-label={label}
+		data-timeline
+		data-timeline-grouped={grouped || undefined}
+		onkeydown={(e) => {
+			if (e.key !== 'j' && e.key !== 'k' && e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+			if (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable]')) return;
+			const focusables = [
+				...e.currentTarget.querySelectorAll<HTMLElement>(
+					'li[data-timeline-entry] button, li[data-timeline-entry] a[href], li[data-timeline-entry][tabindex]'
+				)
+			];
+			if (focusables.length === 0) return;
+			const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+			const idx = active === null ? -1 : focusables.indexOf(active);
+			const dir = e.key === 'j' || e.key === 'ArrowDown' ? 1 : -1;
+			const next =
+				idx < 0
+					? focusables[dir === 1 ? 0 : focusables.length - 1]
+					: focusables[Math.min(focusables.length - 1, Math.max(0, idx + dir))];
+			if (next !== undefined) {
+				e.preventDefault();
+				next.focus({ preventScroll: true });
+			}
+		}}
+	>
 		{#if win.on}
 			<li aria-hidden="true" class="shrink-0" {@attach win.anchor} style:height="{win.before}px"></li>
 		{/if}
@@ -150,6 +177,7 @@ always-visible content below.
 				{@const showItem = item !== undefined && (expand === null || expand.expanded)}
 				<li
 					class={['relative flex flex-col pb-3 last:pb-0', e.status === 'future' && 'opacity-65']}
+					data-timeline-entry
 					data-action={e.action}
 					data-status={e.status}
 					data-tone={e.tone}

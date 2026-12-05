@@ -107,7 +107,7 @@ A column heading's menu: pin or unpin, hide, move left or right, reset its width
 <Popover.Root>
 	<Popover.Trigger
 		class={[
-			'text-muted-foreground hover:text-foreground absolute top-1/2 z-[2] grid h-6 -translate-y-1/2 place-items-center rounded-sm bg-gradient-to-l from-surface-table-header via-surface-table-header/95 to-transparent pr-1 pl-3 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100',
+			'text-muted-foreground hover:text-foreground absolute top-1/2 z-[2] grid h-6 -translate-y-1/2 place-items-center rounded-sm bg-gradient-to-l from-surface-table-header via-surface-table-header/95 to-transparent pr-1 pl-3 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100',
 			trailing_offset ? 'right-7' : 'right-1.5'
 		]}
 		aria-label={msg(text, 'table.columnMenu', { column: label })}

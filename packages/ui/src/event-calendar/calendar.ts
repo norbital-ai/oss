@@ -1,7 +1,13 @@
 // The event calendar's date arithmetic, in the viewer's local time (a calendar grid is what the wall clock shows).
-/** An `EventCalendar` view: one day, a week or a month. */
-export type CalendarView = 'day' | 'week' | 'month';
-/** One calendar event: id, start and end, title, all-day flag, accent colour, and whether it may be moved. */
+/** An `EventCalendar` view: one day, a week, a month, or a horizontal resource timeline (Gantt). */
+export type CalendarView = 'day' | 'week' | 'month' | 'timeline';
+/** One horizontal swimlane resource in `EventCalendar`'s `'timeline'` view. */
+export type CalendarResource = {
+	readonly id: string;
+	readonly label: string;
+	readonly sublabel?: string;
+};
+/** One calendar event: id, start and end, title, all-day flag, accent colour, optional resource, and whether it may be moved. */
 export type CalendarEvent = {
 	/** The caller's key, handed back in callbacks. */
 	id: string | number;
@@ -9,6 +15,8 @@ export type CalendarEvent = {
 	/** An event starting and ending on one day is a timed box; otherwise it is a bar. */
 	end: Date;
 	title: string;
+	/** Optional swimlane resource id when using `'timeline'` view. */
+	resource?: string;
 	/** A bar in the all-day band whatever its times. */
 	all_day?: boolean;
 	/** A CSS colour for the event's accent; the brand colour by default. */

@@ -71,7 +71,7 @@ it('renders a Code Mode run_js step as one contiguous linear rail with collapsed
 			name: 'run_js',
 			failed: false,
 			ms: 183,
-			args: JSON.stringify({ code: 'const r = await sdk.read({ request: { contacts: {} } }); return { ok: true };' }),
+			args: JSON.stringify({ code: 'const r = await tools.read({ request: { contacts: {} } }); return { ok: true };' }),
 			result: JSON.stringify({ answer: { ok: true, note: hostileLong } }),
 			trace
 		}

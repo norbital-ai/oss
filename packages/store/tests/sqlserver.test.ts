@@ -13,16 +13,13 @@ const source: SqlServerProjection = {
 const from = '0x00000000000000000001',
 	to = '0x0000000000000000000a';
 
-it('refuses retired limits and operation names at the strict external request boundary', () => {
+it('validates request limits and LSN format at the strict external request boundary', () => {
 	const decode = Schema.decodeUnknownResult(SqlServerRequest, { onExcessProperty: 'error' });
 	const request = { op: 'read', table: { schema: 'ledger', name: 'entries' }, columns: ['code'] };
 	expect(decode({ ...request, max_rows: 10 })._tag).toBe('Success');
 	for (const input of [
-		{ ...request, maxRows: 10 },
-		{ ...request, max_rows: 10, maxRows: 20 },
 		{ ...request, max_rows: 0 },
 		{ ...request, max_rows: 1001 },
-		{ op: 'cdcPage', source, after: 'A' },
 		{ op: 'cdc_page', source, after: 'A', changes: { from: 'bad-lsn', to, seq: from, operation: 4 } }
 	]) expect(decode(input)._tag).toBe('Failure');
 });

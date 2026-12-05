@@ -356,6 +356,7 @@ export const ServerLive = (options: ServeOptions) =>
 									readonly sdkDts: string;
 									readonly http: boolean;
 									readonly allowMultiMutation?: boolean;
+									readonly inputNames?: readonly string[];
 								}
 							) => fn(code, opts);
 						},

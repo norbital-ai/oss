@@ -1415,9 +1415,40 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			</Button>
 		{/if}
 	{:else if canEdit && !autoSaveState.active}
-		<Button variant="outline" class="min-w-[4.25rem] justify-center" onclick={() => draft?.edit()}>
-			{msg(fuselage, 'record.edit')}
-		</Button>
+		{#if exposure?.grants?.update === 'conditional'}
+			<Tooltip text={msg(fuselage, 'view.grantConditional')}>
+				{#snippet trigger({ props })}
+					<Button
+						{...props}
+						variant="outline"
+						class="min-w-[4.25rem] justify-center border-dashed"
+						data-grant="conditional"
+						onclick={() => draft?.edit()}
+					>
+						{msg(fuselage, 'record.edit')}
+					</Button>
+				{/snippet}
+			</Tooltip>
+		{:else}
+			<Button variant="outline" class="min-w-[4.25rem] justify-center" onclick={() => draft?.edit()}>
+				{msg(fuselage, 'record.edit')}
+			</Button>
+		{/if}
+	{:else if shownPast === null && viewing === null && live !== null && !inEdit && !creating && !lockedHere && exposure?.grants?.update === 'denied'}
+		<Tooltip text={msg(fuselage, 'view.grantDeniedEdit')}>
+			{#snippet trigger({ props })}
+				<span {...props} class="inline-flex">
+					<Button
+						variant="outline"
+						class="text-muted-foreground min-w-[4.25rem] justify-center opacity-50"
+						disabled
+						data-grant="denied"
+					>
+						{msg(fuselage, 'record.edit')}
+					</Button>
+				</span>
+			{/snippet}
+		</Tooltip>
 	{:else if inEdit && draft !== null}
 		{@const saving = draft.pending
 			? formText('saving')

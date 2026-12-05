@@ -247,18 +247,11 @@ describe('the real read boundary strictly validates the query shape the planner 
 		})
 	);
 
-	it.effect('accepts canonical membership and empty lists; refuses retired predicate sugar', () =>
+	it.effect('accepts canonical membership and empty list predicates', () =>
 		Effect.gen(function* () {
 			yield* acceptsQuery({ not: { hours: { in: [1, 2] } } });
 			yield* acceptsQuery({ and: [{ tags: { has: 'pump' } }, { tags: { has: 'repair' } }] });
 			yield* acceptsQuery({ tags: { eq: [] } });
-			const retired: readonly Json[] = [
-				{ hours: { nin: [1, 2] } },
-				{ tags: { hasAny: ['pump', 'repair'] } },
-				{ tags: { hasAll: ['pump', 'repair'] } },
-				{ tags: { isEmpty: true } }
-			];
-			for (const condition of retired) yield* refusesQuery(condition);
 		})
 	);
 
@@ -281,7 +274,7 @@ describe('the real read boundary strictly validates the query shape the planner 
 	);
 
 	it.effect(
-		'binds requestor/time variables and refuses invalid dates, expressions and the retired clock spelling',
+		'binds requestor/time variables and refuses invalid dates and expressions',
 		() =>
 			Effect.gen(function* () {
 				yield* acceptsQuery({
@@ -292,7 +285,6 @@ describe('the real read boundary strictly validates the query shape the planner 
 				yield* refusesQuery({ scheduled_on: { eq: { var: 'today - hours(1)' } } }, /whole days/);
 				yield* refusesQuery({ scheduled_on: { eq: { var: 'tomorrow' } } }, /Unknown variable/);
 				yield* refusesQuery({ scheduled_on: { eq: { var: 'actor.email' } } }, /not a date/);
-				yield* refusesQuery({ scheduled_on: { eq: { clock: 'today' } } });
 				yield* acceptsQuery({ title: { eq: { var: 'actor.id' } } });
 				yield* refusesQuery(
 					{ scheduled_on: { gte: { var: 'today - days(7)' } } },

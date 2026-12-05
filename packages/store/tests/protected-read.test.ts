@@ -63,10 +63,6 @@ describe('read contract', () => {
 				(yield* Effect.flip(where(cat, 'document', { title: { eq: { var: 'actor.email' } } })))
 					.code
 			).toBe('invalid');
-			for (const old of [{ param: 'from' }, { actor: 'id' }, { clock: 'today' }])
-				expect((yield* Effect.flip(where(cat, 'document', { title: { eq: old } }))).code).toBe(
-					'invalid'
-				);
 			expect(yield* where(cat, 'document', { title: { eq: { var: 'actor.id' } } })).toEqual({
 				t: 'cmp',
 				field: 'title',

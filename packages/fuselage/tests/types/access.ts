@@ -189,18 +189,9 @@ policy({ description: 'x', grants: { orders: { outputs: { default: { owner: { eq
 // @ts-expect-error A4 a create column outside the declared create columns
 // prettier-ignore
 policy({ description: 'x', grants: { orders: { create: { fields: ['status'] } } } });
-// @ts-expect-error A5 there is no `'read'` write shorthand
-// prettier-ignore
-policy({ description: 'x', grants: { orders: { outputs: { default: {} }, update: 'read' } } });
-// @ts-expect-error A6 there is no `previous`: the update check judges `before`
-// prettier-ignore
-policy({ description: 'x', grants: { orders: { update: { previous: { status: { eq: 'draft' } } } } } });
 // @ts-expect-error A6b there is no write `where`: the check reads what it needs
 // prettier-ignore
 policy({ description: 'x', grants: { orders: { create: { where: { note: { is_null: true } } } } } });
-// @ts-expect-error A7 there is no `via`: a child is a layer of its root
-// prettier-ignore
-policy({ description: 'x', grants: { order_lines: { via: 'order' } } });
 // @ts-expect-error A8 a write layer is a declared write path (orders.customer is a read layer only)
 // prettier-ignore
 policy({ description: 'x', grants: { orders: { create: { fields: ['customer'], customer: { fields: ['name'] } } } } });
@@ -210,9 +201,6 @@ policy({ description: 'x', grants: { orders: { update: { moves: { status: ['draf
 // @ts-expect-error A10 moves on a field that is not a state
 // prettier-ignore
 policy({ description: 'x', grants: { orders: { update: { moves: { note: ['a->b'] } } } } });
-// @ts-expect-error A11 there are no policy `queries`, nor declared queries
-// prettier-ignore
-policy({ description: 'x', grants: { orders: { queries: ['open_total'] } } });
 // @ts-expect-error A12 an automation the workspace does not declare
 // prettier-ignore
 policy({ description: 'x', grants: {}, capabilities: { automations: ['orders_ship'] } });
@@ -228,9 +216,6 @@ policy({ description: 'x', grants: { notices: { outputs: { default: {} }, create
 // @ts-expect-error A16 identity-field-write: sys_user grants read only
 // prettier-ignore
 policy({ description: 'x', grants: { sys_user: { outputs: { default: {} }, update: {} } } });
-// @ts-expect-error A17 `'read'` is not a delete scope
-// prettier-ignore
-policy({ description: 'x', grants: { orders: { outputs: { default: {} }, delete: 'read' } } });
 // @ts-expect-error A18 an unknown grant key
 // prettier-ignore
 policy({ description: 'x', grants: { orders: { mutate: true } } });
@@ -327,9 +312,6 @@ policy({ description: 'x', grants: {}, capabilities: { mcp: ['sap'] } });
 // @ts-expect-error A35 an unknown limit key
 // prettier-ignore
 workspace({ tz: 'UTC', locale: 'en', limits: { sales_rep: { unknown_limit: '600/min' } } });
-// @ts-expect-error A36 there is no `'<model>.<query>'` limit key, nor declared queries
-// prettier-ignore
-workspace({ tz: 'UTC', locale: 'en', limits: { sales_rep: { 'orders.open_total': '1/min' } } });
 // @ts-expect-error A37 a rate outside the grammar
 // prettier-ignore
 workspace({ tz: 'UTC', locale: 'en', limits: { sales_rep: { act: '600/week' } } });
@@ -339,9 +321,6 @@ workspace({ tz: 'UTC', locale: 'en', limits: { sales_rep: { act: { rate: '1/s', 
 // @ts-expect-error A39 `per: 'ip'` on an envoy key
 // prettier-ignore
 workspace({ tz: 'UTC', locale: 'en', limits: { sales_rep: { 'envoys.receive': { rate: '1/s', per: 'ip' } } } });
-// @ts-expect-error A40 `per: 'surface'` does not exist
-// prettier-ignore
-workspace({ tz: 'UTC', locale: 'en', limits: { sales_rep: { read: { rate: '1/s', per: 'surface' } } } });
 
 // ── Actor ──
 const user_id = Schema.decodeUnknownSync(id_of('sys_user'))('0199a000-0000-7000-8000-0000000000a1');

@@ -518,8 +518,20 @@ export function transcriptRow(r: MessageRow, staff: boolean, thread: boolean): A
 					}
 				: null,
 		said = r.role !== 'tool' && typeof r.content === 'object' ? r.content : null,
+		stepOutcomeSource =
+			step === null
+				? undefined
+				: typeof step.result === 'string'
+					? Option.getOrUndefined(
+							Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))(
+								step.result.split(/\n\n(?:Warnings|Logs):\n/, 1)[0] ?? step.result
+							)
+						)
+					: step.result,
 		outcome =
-			step === null ? NO_OUTCOME : Option.getOrElse(outcomeOf(step.result), () => NO_OUTCOME);
+			stepOutcomeSource === undefined
+				? NO_OUTCOME
+				: Option.getOrElse(outcomeOf(stepOutcomeSource), () => NO_OUTCOME);
 	// a tool step offers the files it stored or collected: a document's or sandbox output's `files` (including inline
 	// `run_js` under `answer.files`), and the file a finished run answered (an export collected with `wait`), itself or
 	// under a key (`{ file }`)

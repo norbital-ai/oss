@@ -16,6 +16,14 @@ export { default as RecordShell } from './record/RecordShell.svelte';
 export { default as RecordForm } from './record/RecordForm.svelte';
 /** A typed table over model rows, a query or local values, with kind-aware cells, paging, filters, sorting and permitted row actions. */
 export { default as Table } from './table/Table.svelte';
+/** An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards, schedules) with 2D range fill, Excel TSV paste, locks, grants and mobile day-strip reflow. */
+export { default as DateMatrix } from './date-matrix/DateMatrix.svelte';
+export type {
+	DateMatrixChange,
+	DateMatrixColumn,
+	DateMatrixProps,
+	DateMatrixRow
+} from './date-matrix/DateMatrix.svelte';
 export { default as ChildGrid } from './relations/ChildGrid.svelte';
 export { default as Chart } from './chart/Chart.svelte';
 /** A workspace metric's measured trend, with shared units and optional capacity lines. */
@@ -108,7 +116,9 @@ export {
 	StateBadge,
 	StructuredData,
 	TimeRangeInput,
+	type ActionGrant,
 	type ModelExposure,
+	type ModelGrants,
 	type AutomationExposure,
 	type CustomFieldEntry,
 	type KindsHost,
@@ -582,7 +592,7 @@ export {
 	type SurfaceTone
 } from './layout/surface.svelte';
 export { default as EventCalendar } from './event-calendar/event-calendar.svelte';
-export type { CalendarEvent, CalendarView } from './event-calendar/calendar.js';
+export type { CalendarEvent, CalendarResource, CalendarView } from './event-calendar/calendar.js';
 export { default as Toaster } from './toast/toaster.svelte';
 export { toast } from './toast/toast.svelte.js';
 export { PinInput, PhoneVerify } from './pin-input/index.js';

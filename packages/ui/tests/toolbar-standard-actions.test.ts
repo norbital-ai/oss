@@ -129,7 +129,7 @@ const row = (key: string) =>
 	element<HTMLElement>(document, `[data-view-menu] [data-menu-item="${key}"]`);
 const button = (key: string) => element<HTMLButtonElement>(row(key), 'button');
 const selectAll = async (target: ParentNode) => {
-	element<HTMLInputElement>(target, 'thead input[type=checkbox]').click();
+	element<HTMLButtonElement>(target, '[data-table-footer] [data-select-page]').click();
 	await settle();
 };
 
@@ -304,5 +304,27 @@ it.live('the page size stays a control inside a readonly record view', () =>
 		const pager = element<HTMLElement>(target, '[data-pager]');
 		assert.ok(pager.querySelector('[role=combobox]'), 'a trigger, not copyable text');
 		assert.match(textOf(pager), /25 \/ page/);
+	})
+);
+
+it.live('bulk edit and delete stay visible and reflect denied, unsupported, and conditional grants', () =>
+	Effect.gen(function* () {
+		const mixedCatalog: NonNullable<KindsHost['catalog']> = {
+			jobs: {
+				record_label: 'record.name',
+				label: ['name'],
+				fields: { name: { kind: 'text' } },
+				update: { columns: ['name'] },
+				grants: { create: 'denied', update: 'conditional', delete: 'denied' }
+			}
+		};
+		const { target } = yield* browser(() => show({ catalog: mixedCatalog }));
+		yield* browser(() => selectAll(target));
+		const editBtn = element<HTMLButtonElement>(target, '[data-table-footer] [data-bulk-edit]');
+		const delBtn = element<HTMLButtonElement>(target, '[data-table-footer] [data-bulk-delete]');
+		assert.equal(editBtn.disabled, false);
+		assert.equal(editBtn.dataset.grant, 'conditional');
+		assert.equal(delBtn.disabled, true);
+		assert.equal(delBtn.dataset.grant, 'denied');
 	})
 );

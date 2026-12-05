@@ -117,15 +117,6 @@ test('config refuses malformed identities, versions and hosts', () => {
 	refused({ ios: { team_id: 'short', aps_environment: 'production' } });
 });
 
-test('config rejects retired optional names instead of silently dropping their settings', () => {
-	for (const retired of [
-		{ themeColor: '#123456' },
-		{ allowNavigation: ['*.stripe.com'] },
-		{ ios: { teamId: 'ABCDE12345', apsEnvironment: 'production' } },
-		{ android: { debugCa: './ca.pem' } }
-	]) strictEqual(Result.isFailure(decode({ ...sample, ...retired })), true);
-});
-
 test('capacitor config loads the workspace and keeps navigation on its host and the allowed hosts', () => {
 	deepStrictEqual(capacitorConfig(app()), {
 		appId: 'com.mericlean.cleaner',

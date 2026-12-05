@@ -433,7 +433,7 @@
 		draggable={grid || touch.current ? undefined : 'true'}
 		{@attach attachMeasure ? laneWin.measure(row.id) : () => {}}
 		class={[
-			'group text-card-foreground data-[dragging]:opacity-40 relative flex w-full flex-col gap-1 overflow-clip rounded-control border p-[12px] text-left text-sm transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+			'group text-card-foreground data-[dragging]:opacity-40 relative flex w-full flex-col gap-1 overflow-clip rounded-control border p-[12px] text-left text-sm transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none',
 			grid ? 'min-h-24 cursor-pointer' : touch.current ? 'mb-2 cursor-pointer' : 'mb-2 cursor-grab active:cursor-grabbing',
 			isSelected
 				? 'border-brand/60 bg-[color-mix(in_oklab,var(--color-brand)_9%,var(--color-surface-raised))] shadow-[inset_2.5px_0_0_var(--color-brand)]'
@@ -500,7 +500,7 @@
 		{#if selectable}
 			<Checkbox
 				class={[
-					'absolute top-[12px] m-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 in-data-[selecting=true]:opacity-65 data-[state=checked]:opacity-100 motion-reduce:transition-none',
+					'absolute top-[12px] m-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 in-data-[selecting=true]:opacity-65 data-[state=checked]:opacity-100 motion-reduce:transition-none',
 					touch.current && moves !== undefined && moves.length > 0 ? 'right-9' : 'right-[12px]'
 				]}
 				aria-label={msg(fuselage, 'table.select')}

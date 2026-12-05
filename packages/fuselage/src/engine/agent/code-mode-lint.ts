@@ -13,7 +13,7 @@ import type { AgentTool } from './tools/types.ts';
  *   `task` (subagents/envoys), `ask` (question to person or delegating parent agent),
  *   `wait` (async job wait), `update_plan` (live step plan), `connect` (credential card)
  * - Workspace source navigation & modification (`workspace_*`).
- * Every other capability is exposed on the typed `sdk` namespace inside `run_js`.
+ * Every other capability is exposed on the typed `tools` namespace inside `run_js`.
  */
 export const CODE_MODE_DIRECT_TOOLS: ReadonlySet<string> = new Set([
 	'run_js',
@@ -30,6 +30,7 @@ export const CODE_MODE_DIRECT_TOOLS: ReadonlySet<string> = new Set([
 	'workspace_lang',
 	'workspace_write',
 	'workspace_edit',
+	'workspace_patch',
 	'workspace_move'
 ]);
 
@@ -53,6 +54,7 @@ export const MUTATING_SDK_METHODS: ReadonlySet<string> = new Set([
 	'sync',
 	'workspace_write',
 	'workspace_edit',
+	'workspace_patch',
 	'workspace_move',
 	'workspace_commit',
 	'workspace_migrate',
@@ -100,6 +102,7 @@ export type CodeModeScriptLinter = (
 		readonly sdkDts: string;
 		readonly http: boolean;
 		readonly allowMultiMutation?: boolean;
+		readonly inputNames?: readonly string[];
 	}
 ) => CodeModeScriptLintResult | Promise<CodeModeScriptLintResult>;
 
@@ -230,6 +233,9 @@ const KNOWN_RETURNS: Readonly<Record<string, string>> = {
 	act: 'Promise<{ kind: string; records?: Array<{ model: string; id: string; revision?: number; [k: string]: any }>; request_id?: string; [k: string]: any }>',
 	describe_workspace: 'Promise<string>',
 	workspace_read: 'Promise<{ path: string; content: string; lines: number } | string>',
+	workspace_write: 'Promise<string>',
+	workspace_edit: 'Promise<string>',
+	workspace_patch: 'Promise<string>',
 	workspace_grep: 'Promise<string | { matchingLines: number; matchingFiles: number }>',
 	workspace_glob: 'Promise<string>',
 	workspace_list_dir: 'Promise<string>',
@@ -561,9 +567,19 @@ function buildManifestTypes(manifest: EngineManifest): {
 	};
 }
 
+/** OpenCode pinned Code Mode descriptions for source-editing tools. */
+const PINNED_CODEMODE_DESCRIPTIONS: Readonly<Record<string, string>> = {
+	workspace_write:
+		'Create a new file or overwrite an existing file, creating missing parent directories automatically. Prefer `workspace_edit` for partial changes to existing files.',
+	workspace_edit:
+		'Edit a file by replacing `oldString` with `newString` (must differ). Preserve exact indentation without line-number prefixes. Use `\\n` for line breaks; existing LF/CRLF endings are preserved unless `oldString` and `newString` differ only in `\\r`. `oldString` must match once unless `replaceAll` is true; add context to disambiguate.',
+	workspace_patch:
+		'Apply multi-file edits inside `*** Begin Patch` ... `*** End Patch`. Start each operation with `*** Add File: <path>` (every content line prefixed with `+`), `*** Delete File: <path>`, or `*** Update File: <path>` (optional `*** Move to: <path>`, then `@@ [context]` hunks with space/`-`/`+` line prefixes).'
+};
+
 /**
  * Generates both the TypeScript `.d.ts` ambient declaration used by the static type-checker
- * and a concise prompt-facing SDK reference for the `[Catalogue]` note.
+ * and a concise OpenCode-aligned prompt-facing `tools` reference for the `[Catalogue]` note.
  */
 export function buildSdkDeclarations(
 	tools: readonly AgentTool[],
@@ -603,9 +619,13 @@ export function buildSdkDeclarations(
 			COMPACT_PARAM_OVERRIDES[t.name] ??
 			`input${OPTIONAL_ONLY_INPUT(t.input) ? '?' : ''}: ${jsonSchemaToTs(t.input)}`;
 		const promptRet = KNOWN_RETURNS[t.name] ?? 'Promise<any>';
-		const firstLine = t.description.split('\n')[0]?.trim() ?? '';
+		const pinned = PINNED_CODEMODE_DESCRIPTIONS[t.name];
+		const firstLine = pinned ?? (t.description.split('\n')[0]?.trim().slice(0, 120) ?? '');
+		const expr = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(t.name)
+			? `tools.${t.name}`
+			: `tools[${JSON.stringify(t.name)}]`;
 		promptLines.push(
-			`  sdk.${t.name}(${promptParam}) => ${promptRet}${firstLine ? ` // ${firstLine.slice(0, 120)}` : ''}`
+			`  - ${expr}(${promptParam}): ${promptRet}${firstLine ? ` // ${firstLine}` : ''}`
 		);
 	}
 
@@ -618,11 +638,11 @@ export function buildSdkDeclarations(
 
 	const checkerDts = [
 		manifestTypes?.decls ?? '',
-		'interface CodeModeSdk {',
+		'interface CodeModeTools {',
 		...methods,
 		'}',
-		'declare const sdk: CodeModeSdk;',
-		'declare function tool(name: keyof CodeModeSdk, input?: unknown): Promise<any>;',
+		'declare const tools: CodeModeTools;',
+		'declare function tool(name: keyof CodeModeTools, input?: unknown): Promise<any>;',
 		httpDecl,
 		'interface CodeModeInput {',
 		filesProp,
@@ -642,26 +662,91 @@ export function buildSdkDeclarations(
 
 	const actKeysLine =
 		manifestTypes !== undefined && manifestTypes.actCallables.length > 0
-			? `Exact \`sdk.act\` callable keys (FLAT \`"<model>.<verb>"\` keys inside \`acts\`, NEVER nested objects): ${manifestTypes.actCallables.join(', ')}.`
+			? `Exact \`tools.act\` callable keys (FLAT \`"<model>.<verb>"\` keys inside \`acts\`, NEVER nested objects): ${manifestTypes.actCallables.join(', ')}.`
 			: '';
 	const promptSummary = [
-		'Typed `sdk` available inside `run_js` (all methods are async and throw on error; TypeScript syntax allowed and statically checked against the workspace schema before execution):',
-		'```ts',
+		'## Code Mode tools (call via `tools` inside `run_js`; all methods are async and throw on error; TypeScript syntax allowed and statically checked against the workspace schema before execution):',
 		...promptLines,
-		'```',
-		'Exact SDK call shapes (return values are unwrapped directly — NO `.result` wrapper):',
-		'- Read models or ledger roots (`"$logs"`, `"$runs"`, `"$approvals"`, `"$audit"`): `const { companies, "$logs": logs } = await sdk.read({ request: { companies: { fields: ["name"], owner: { fields: ["name"] }, limit: 100 }, "$logs": { level: "error", limit: 20 } } });` → each root is `{ rows, next, total? }`.',
+		'Exact tool call shapes (return values are unwrapped directly — NO `.result` wrapper):',
+		'- Read models or ledger roots (`"$logs"`, `"$runs"`, `"$approvals"`, `"$audit"`): `const { companies, "$logs": logs } = await tools.read({ request: { companies: { fields: ["name"], owner: { fields: ["name"] }, limit: 100 }, "$logs": { level: "error", limit: 20 } } });` → each root is `{ rows, next, total? }`.',
 		'- Relations vs scalar `fields`: `fields: [...]` accepts ONLY scalar/computed columns — NEVER relation/ref names (`owner`, `company`, `company_id`, `team`), and NEVER combine `fields` with `aggregate` on the same layer (`aggregate` answers measures, not rows; a normal read already returns `total`). Request linked records as nested sibling keys declared in the model output (e.g. `projects: { fields: ["name", "status"], company: { fields: ["name"] } }`).',
 		'- Ledger query filters & row shapes (ledgers NEVER accept `fields`): `$logs` filters `{ level?, text?, run?, automation?, conversation?, since?, until?, limit?, after? }` → `{ at, level, event, attributes, run, conversation }`; `$runs` filters `{ id?, automation?, status?, cause?, since?, until?, limit?, after? }` (use `status`, NOT `state`) → `{ id, automation, status, cause, started_at, finished_at, error }`; `$audit` filters `{ id?, text?, actor_id?, category?, action?, status?, model?, record?, run?, since?, until?, limit?, after? }`; `$approvals` filters `{ model?, ids?, all? }`.',
-		'- Batch writes via `sdk.act`: `await sdk.act({ acts: { "<model>.create": [{ field: value }], "<model>.update": [{ target: { id, revision }, set: { field: value } }], "<model>.delete": [{ target: { id, revision } }] } });` — for file fields, always pass the stored file UUID `id` (never a filename).',
+		'- Batch writes via `tools.act`: `await tools.act({ acts: { "<model>.create": [{ field: value }], "<model>.update": [{ target: { id, revision }, set: { field: value } }], "<model>.delete": [{ target: { id, revision } }] } });` — for file fields, always pass the stored file UUID `id` (never a filename).',
 		...(actKeysLine ? [`- ${actKeysLine}`] : []),
-		'- Files, OCR, skills & documents: `sdk.read_file({ id })` reads/attaches uploaded PDFs, images, spreadsheets, and docs; image bytes are side-channeled directly into your next step\'s vision input (with automatic 2×2 high-res quadrant tiles, never inside JS variables). For dense fine print (vendor addresses, tax/GST registration numbers, small tables), zoom with `sdk.read_file({ id, crops: [[left, top, right, bottom]] })` (0..1 coords) before reporting. `sdk.document({ to: "pdf"|"docx"|"pptx", name, markdown })` generates polished documents; `const dl = await sdk.download({ url })` saves public URLs (`dl.file` is the file id); load skills via `sdk.skill({ requests: [{ name: "research" }] })` WITHOUT guessing section names (omit `sections` to read the whole skill); returning `{ files: [{ name, text | base64 }] }` from `run_js` also stores files.',
-		'Composition & efficiency (OpenCode-style): call `describe_workspace` first before querying unfamiliar models or summarizing workspace models/policies/automations; when scanning >3 source files to audit/summarize them, batch `sdk.workspace_read` with `Promise.all` inside ONE `run_js` script and return compact summaries instead of emitting dozens of individual direct `workspace_read` calls; parallelize independent reads/fetches inside ONE `run_js` script with `Promise.all`; when delegating parallel work, spawn multiple root `task` calls in the same step and never poll them in a loop.',
-		'Static lint rules enforced before running: await/return every `sdk.*` call; never call mutating writes inside loops (batch into one `sdk.act({ acts: { "<model>.create": [...] } })`); no empty catch; must `return` a compact filtered/aggregated JSON result (≤24 KiB).',
-		'Permission pause: whenever a script encounters an unapproved confirmation-gated call (`sdk.act`, `sdk.run`, `sdk.decide`, `sdk.invite`, `http` send, `sdk.mcp__*`), `run_js` pauses at the host bridge with the exact concrete payload and asks the user to Approve once or Allow similar for this session; already-allowed scopes run through automatically without pausing.'
+		'- Files, OCR, skills & documents: `tools.read_file({ id })` reads/attaches uploaded PDFs, images, spreadsheets, and docs; image bytes are side-channeled directly into your next step\'s vision input (with automatic 2×2 high-res quadrant tiles, never inside JS variables). For dense fine print (vendor addresses, tax/GST registration numbers, small tables), zoom with `tools.read_file({ id, crops: [[left, top, right, bottom]] })` (0..1 coords) before reporting. `tools.document({ to: "pdf"|"docx"|"pptx", name, markdown })` generates polished documents; `const dl = await tools.download({ url })` saves public URLs (`dl.file` is the file id); load skills via `tools.skill({ requests: [{ name: "research" }] })` WITHOUT guessing section names (omit `sections` to read the whole skill); returning `{ files: [{ name, text | base64 }] }` from `run_js` also stores files.',
+		'- Multi-line input blocks: put raw multi-line text or patches in `// @input: <name> <<\'END\'` ... `END` and read it as `inputs.<name>` with no escaping needed.',
+		'Composition & efficiency: call `describe_workspace` first before querying unfamiliar models or summarizing workspace models/policies/automations; when scanning >3 source files to audit/summarize them, batch `tools.workspace_read` with `Promise.all` inside ONE `run_js` script and return compact summaries instead of emitting dozens of individual direct `workspace_read` calls; parallelize independent reads/fetches inside ONE `run_js` script with `Promise.all` or `Promise.allSettled`; when delegating parallel work, spawn multiple root `task` calls in the same step and never poll them in a loop.',
+		'Static lint rules enforced before running: await/return every `tools.*` call; never call mutating writes inside loops (batch into one `tools.act({ acts: { "<model>.create": [...] } })`); no empty catch; prefer an explicit `return` (or final top-level expression) with a compact filtered/aggregated JSON result (≤24 KiB).',
+		'Permission pause: whenever a script encounters an unapproved confirmation-gated call (`tools.act`, `tools.run`, `tools.decide`, `tools.invite`, `http` send, `tools.mcp__*`), `run_js` pauses at the host bridge with the exact concrete payload and asks the user to Approve once or Allow similar for this session; already-allowed scopes run through automatically without pausing.'
 	].join('\n');
 
 	return { checkerDts, promptSummary };
+}
+
+/** Formats a Code Mode success result 1-1 with OpenCode `CodeModeTool.formatResult`. */
+export function formatCodeModeSuccess(input: {
+	readonly value: Json;
+	readonly warnings?: readonly { readonly code: string; readonly message: string }[];
+	readonly logs?: readonly string[];
+	readonly dropped?: number;
+	readonly refused?: readonly Json[];
+}): string {
+	const valueText =
+		typeof input.value === 'string'
+			? input.value
+			: (JSON.stringify(input.value) ?? String(input.value));
+	const warningItems = [
+		...(input.warnings ?? []).map((item) => `- [${item.code}] ${item.message}`),
+		...(input.refused ?? []).map((item) => `- [RefusedFile] ${JSON.stringify(item)}`)
+	];
+	const warnings =
+		warningItems.length > 0 ? `Warnings:\n${warningItems.join('\n')}` : undefined;
+	const logLines = [...(input.logs ?? [])];
+	if (input.dropped !== undefined && input.dropped > 0) {
+		logLines.push(`[+${input.dropped} more log lines dropped]`);
+	}
+	const logs = logLines.length > 0 ? `Logs:\n${logLines.join('\n')}` : undefined;
+	// A program that only logs returns undefined (sent as null); a "null" line before its logs says nothing.
+	const value =
+		input.value === null && (warnings !== undefined || logs !== undefined) ? undefined : valueText;
+	return [value, warnings, logs].filter((part) => part !== undefined && part !== '').join('\n\n');
+}
+
+/** Formats a Code Mode failure message 1-1 with OpenCode `CodeModeTool.formatResult` + `failedCall`. */
+export function formatCodeModeFailure(input: {
+	readonly error: string;
+	readonly trace?: readonly {
+		readonly tool: string;
+		readonly args?: string;
+		readonly ok: boolean;
+	}[];
+	readonly logs?: readonly string[];
+	readonly dropped?: number;
+}): string {
+	const trace = input.trace ?? [];
+	const failed = trace.filter((call) => !call.ok);
+	const failedLines: string[] = [];
+	if (failed.length === 1 && trace.length >= 2) {
+		const [call] = failed;
+		if (call !== undefined) {
+			const args = call.args ?? '{}';
+			const clipped = args.length > 300 ? `${args.slice(0, 300)}…` : args;
+			const completed = trace.filter((entry) => entry.ok).length;
+			failedLines.push('', `Failed call: ${call.tool}(${clipped})`);
+			if (completed > 0) {
+				failedLines.push(
+					`Other calls completed: ${completed}. A failed script doesn't undo them.`
+				);
+			}
+		}
+	}
+	const message = [input.error, ...failedLines].join('\n').trim();
+	const logLines = [...(input.logs ?? [])];
+	if (input.dropped !== undefined && input.dropped > 0) {
+		logLines.push(`[+${input.dropped} more log lines dropped]`);
+	}
+	const logs = logLines.length > 0 ? `Logs:\n${logLines.join('\n')}` : undefined;
+	return [message, logs].filter((part) => part !== undefined && part !== '').join('\n\n');
 }
 
 // ── Post-Execution Result Static Analysis & Linting ──
@@ -729,6 +814,7 @@ export function lintCodeModeResult(
 	options: {
 		readonly hasConsole?: boolean;
 		readonly hasFiles?: boolean;
+		readonly hasCalls?: boolean;
 		readonly maxBytes?: number;
 		readonly maxRows?: number;
 		readonly maxCellBytes?: number;
@@ -746,7 +832,7 @@ export function lintCodeModeResult(
 	const maxCellBytes = options.maxCellBytes ?? RESULT_LINT_DEFAULTS.maxCellBytes;
 	const diagnostics: ResultLintDiagnostic[] = [];
 
-	if (value === null && !options.hasConsole && !options.hasFiles) {
+	if (value === null && !options.hasConsole && !options.hasFiles && !options.hasCalls) {
 		diagnostics.push({
 			code: 'result/empty-return',
 			severity: 'error',

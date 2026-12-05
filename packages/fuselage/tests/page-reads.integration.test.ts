@@ -266,20 +266,13 @@ layer(seeded, { excludeTestServices: true })('/q page reads', (it) => {
 					)(answers(r.body)[0])).map((x) => x.revision)
 				).toEqual([1, 2]);
 			}
-		})
-	);
-
-	it.effect('refuses retired history points outside the tagged options object', () =>
-		Effect.gen(function* () {
-			const { q, id } = yield* setup();
-			const retired: readonly Json[] = [null, 1, { revision: 1 }, { at: 1 }, { at: '2026-01-01T00:00:00Z' }];
-			for (const options of retired) {
-				const reply = yield* q([{ m: 'history', a: ['orders', id(0), options] }]);
-				expect(reply.status).toBe(400);
-			}
 			const revision = yield* q([{ m: 'history', a: ['orders', id(0), { at: { revision: 1 } }] }]);
 			expect(revision.status).toBe(200);
-			expect(Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ revision: Schema.Number })))(answers(revision.body)[0]).map((row) => row.revision)).toEqual([1]);
+			expect(
+				Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ revision: Schema.Number })))(
+					answers(revision.body)[0]
+				).map((row) => row.revision)
+			).toEqual([1]);
 		})
 	);
 

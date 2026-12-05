@@ -220,6 +220,8 @@ export function create_table_columns(options: TableColumnsOptions) {
 		return sum;
 	});
 
+	const SELECT_COL_WIDTH = 36;
+	const selectable = $derived(options.selectable?.() ?? false);
 	const hasActions = $derived(options.has_actions?.() ?? false);
 
 	const locked = $derived(
@@ -230,6 +232,7 @@ export function create_table_columns(options: TableColumnsOptions) {
 
 	const totalWidth = $derived(
 		orderedFields.reduce((sum, f) => sum + (resolvedWidth(f) ?? 0), 0) +
+			(selectable ? SELECT_COL_WIDTH : 0) +
 			(hasActions ? (actionsWidth ?? 48) : 0)
 	);
 

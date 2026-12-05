@@ -583,7 +583,7 @@ it('covers UI SDK platform, locale, IME, number math, create_popup, create_table
 			selectable: () => true
 		});
 		expect(cols.locked).toBe(true);
-		expect(cols.total_width).toBe(120 + 200 + 160);
+		expect(cols.total_width).toBe(120 + 200 + 160 + 36);
 		expect(cols.left_of(0)).toBe(0);
 		expect(cols.left_of(1)).toBe(120);
 		cols.set_width('code', 180, true);

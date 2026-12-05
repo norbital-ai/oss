@@ -59,19 +59,17 @@ matching row" and clear; with nothing selected, the range.
 			>{msg(text, 'table.selected', { n: count })}</span
 		>
 		{#if actions}{@render actions()}{/if}
-		<label
-			class="hover:text-foreground inline-flex cursor-pointer items-center gap-1 rounded-sm px-1 py-0.5 transition-colors md:hidden"
-		>
-			<input
-				type="checkbox"
-				class="sr-only"
-				checked={all}
+		{#if !all}
+			<Button
+				variant="link"
+				class="h-auto px-0 text-xs"
+				onclick={() => on_page(true)}
 				aria-label={msg(text, 'table.selectPage')}
-				onchange={(e) => on_page(e.currentTarget.checked)}
 				data-select-page
-			/>
-			<span>{all ? msg(text, 'view.clearAll') : msg(text, 'table.selectAll')}</span>
-		</label>
+			>
+				{msg(text, 'table.selectAll')}
+			</Button>
+		{/if}
 		{#if all && matching !== null && matching > count}
 			<Button
 				variant="link"
@@ -88,19 +86,15 @@ matching row" and clear; with nothing selected, the range.
 		>
 	{:else if selecting}
 		<span class="text-foreground font-medium">{msg(text, 'table.select')}</span>
-		<label
-			class="hover:text-foreground inline-flex cursor-pointer items-center gap-1 rounded-sm px-1 py-0.5 transition-colors md:hidden"
+		<Button
+			variant="link"
+			class="h-auto px-0 text-xs"
+			onclick={() => on_page(true)}
+			aria-label={msg(text, 'table.selectPage')}
+			data-select-page
 		>
-			<input
-				type="checkbox"
-				class="sr-only"
-				checked={all}
-				aria-label={msg(text, 'table.selectPage')}
-				onchange={(e) => on_page(e.currentTarget.checked)}
-				data-select-page
-			/>
-			<span>{msg(text, 'table.selectAll')}</span>
-		</label>
+			{msg(text, 'table.selectAll')}
+		</Button>
 		<Button
 			variant="link"
 			class="h-auto px-0 text-xs"
@@ -109,19 +103,25 @@ matching row" and clear; with nothing selected, the range.
 		>
 	{:else}
 		<span class="tabular-nums" data-range>{range}</span>
-		<label
-			class="hover:text-foreground inline-flex cursor-pointer items-center gap-1 rounded-sm px-1 py-0.5 transition-colors md:hidden"
+		{#if on_toggle_mode}
+			<Button
+				variant="link"
+				class="text-muted-foreground hover:text-foreground h-auto gap-1 px-0 text-xs md:hidden"
+				onclick={() => on_toggle_mode(true)}
+				data-select-mode
+			>
+				<Glyph name="circleCheck" class="size-3.5" />
+				{msg(text, 'table.select')}
+			</Button>
+		{/if}
+		<Button
+			variant="link"
+			class="text-muted-foreground hover:text-foreground h-auto px-0 text-xs"
+			onclick={() => on_page(true)}
+			aria-label={msg(text, 'table.selectPage')}
+			data-select-page
 		>
-			<input
-				type="checkbox"
-				class="sr-only"
-				checked={all}
-				aria-label={msg(text, 'table.selectPage')}
-				onchange={(e) => on_page(e.currentTarget.checked)}
-				data-select-page
-			/>
-			<Glyph name="circleCheck" class="size-3.5" />
-			<span>{msg(text, 'table.select')}</span>
-		</label>
+			{msg(text, 'table.selectAll')}
+		</Button>
 	{/if}
 </div>

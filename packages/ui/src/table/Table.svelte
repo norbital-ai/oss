@@ -118,6 +118,17 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		add?: S extends readonly Values[] ? () => R : never;
 		/** Local arrays with `on_change`: each row gets a Remove action. */
 		remove?: S extends readonly Values[] ? boolean : never;
+		/**
+		 * Opt-in spreadsheet-style inline cell editing, 2D matrix selection, fill-handle drag, and Excel TSV paste.
+		 * Default `false` keeps `<Table>` browse-first (1-click row opens the record; checkboxes handle row bulk actions).
+		 * Pass `true` (explicit Save/⌘S) or `{ save: 'auto', auto_save_ms?: number }` for high-frequency tabular entry.
+		 */
+		inline_edit?:
+			| boolean
+			| {
+					readonly save?: 'explicit' | 'auto';
+					readonly auto_save_ms?: number;
+			  };
 	};
 	const localSource = <R extends Values>(value: TableSource<R>): value is readonly R[] =>
 		Array.isArray(value);
@@ -134,31 +145,41 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 
 <script lang="ts" generics="S extends TableSource">
 	import { format_value as show, recordText } from '../kinds/kind.js';
-	import { fork } from '../effect/index.js';
+	import { async_action, fork, observe_once } from '../effect/index.js';
 	import { getAllContexts, onDestroy, untrack } from 'svelte';
 	import { MediaQuery, SvelteSet } from 'svelte/reactivity';
 	import {
+		create_cell_range,
+		create_grid_focus,
+		create_inline_edit,
 		create_selection,
 		create_swipe_actions,
 		create_table_columns,
 		Debounced,
 		register_control,
 		rubber_band,
+		text_to_cells,
 		watch as onChange_,
+		type GridCell,
 		type ReorderDragState
 	} from '../behaviors/index.js';
 	import { motion_duration } from '../behaviors/motion.js';
 	import { currentSearchParams, replaceSearchParams } from '../utilities/url.js';
 	import { Button } from '../primitives/button/index.js';
 	import { confirm_action } from '../primitives/dialog/confirm.js';
+	import * as Popover from '../primitives/popover/index.js';
 	import Tooltip from '../primitives/tooltip/tooltip.svelte';
 	import { virtual_list } from '../primitives/virtual/virtual.svelte.js';
 	import { narrowViewport } from '../primitives/utils.js';
-	import { likeWhere } from '../kinds/kind.js';
-	import { KINDS } from '../kinds/registry.js';
+	import { edgesFrom, enum_text, likeWhere, picker_read, problems, value_object, type Value as KindValue } from '../kinds/kind.js';
+	import { actOutcome, notify } from '../actions/outcome.js';
+	import { matchesLock } from '../record/lock.js';
+	import { KINDS, presentation } from '../kinds/registry.js';
+	import Editor from '../kinds/editor.svelte';
+	import Checkbox from '../primitives/checkbox/checkbox.svelte';
 	import { open_record } from '../record/navigation.js';
 	import { provide_model } from '../model/context.js';
-	import { optional_fuselage_of } from '../client/context.js';
+	import { optional_fuselage_of, withOutputs } from '../client/context.js';
 	import type { ViewFuselage } from '../client/contract.js';
 	import EmptyState from '../primitives/empty-state/EmptyState.svelte';
 	import Glyph from '../primitives/icon/Glyph.svelte';
@@ -175,7 +196,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	import { pageRead } from '../read/paging.js';
 	import { like, valueAt } from '../cell/value.js';
 	import { humanize, label, lowerLead, msg, catalogText } from '../text/messages.js';
-	import { label_wave, labelled, listRequest, refOf, unref } from '../relations/select.js';
+	import { label_read, label_wave, labelled, listRequest, refOf, unref } from '../relations/select.js';
 	import { page_of, READ_LIMIT, request_json, roots_of } from '../read/request.js';
 	import {
 		rangeText,
@@ -217,7 +238,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		on_open,
 		on_change: rawOnChange,
 		add: rawAdd,
-		remove: rawRemove
+		remove: rawRemove,
+		inline_edit = false
 	}: TableProps<S, RowIn<S>, ColumnsIn<S>> = $props();
 	const client = $derived(optional_fuselage_of(ctx));
 	if (untrack(() => client === undefined && !localSource(of)))
@@ -242,6 +264,21 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	const add = $derived<(() => RowIn<S>) | undefined>(kind === 'local' ? rawAdd : undefined);
 	const remove = $derived(kind === 'local' && rawRemove === true);
 	const name = $derived(tableSource._tag === 'model' ? tableSource.name : '');
+	const inlineEditEnabled = $derived(
+		kind === 'model' && inline_edit !== false && inline_edit !== undefined
+	);
+	const save_mode = $derived<'explicit' | 'auto'>(
+		typeof inline_edit === 'object' && inline_edit !== null && inline_edit.save === 'auto'
+			? 'auto'
+			: 'explicit'
+	);
+	const auto_save_ms = $derived(
+		typeof inline_edit === 'object' &&
+			inline_edit !== null &&
+			typeof inline_edit.auto_save_ms === 'number'
+			? inline_edit.auto_save_ms
+			: 800
+	);
 	const model = $derived(
 		tableSource._tag === 'model'
 			? tableSource.name
@@ -923,10 +960,12 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	const pageAll = (rows: readonly RowIn<S>[]) =>
 		rows.length > 0 && rows.every((r) => recordRow(r) && selected.has(r.id));
 	const togglePage = (rows: readonly RowIn<S>[], on: boolean) => {
+		if (on) clearCellSelection();
 		if (!on) matchingRequest = null;
 		for (const id of onPage(rows)) on ? selected.add(id) : selected.delete(id);
 	};
 	const toggleRowCheck = (id: SelectedId, checked: boolean, shift: boolean) => {
+		if (checked || shift) clearCellSelection();
 		if (shift) {
 			rowSelection.extend(id, { additive: true });
 			return;
@@ -1105,6 +1144,1006 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	const hiddenCols = $derived(columns.filter((c) => cols.is_hidden(colOf(c).field)));
 	const pinCount = $derived(cols.pin_count);
 	const hasOverlay = $derived(selectable || row_trailing !== undefined);
+	const selecting = $derived(selected.size > 0);
+	const tsvCell = (value: string) => value.replaceAll('\t', ' ').replaceAll(/\r?\n/g, ' ');
+	let lastCopiedPayload: { readonly text: string; readonly osWritten: boolean } | null = null;
+	function writeClipboard(payload: string, successMessage: string) {
+		lastCopiedPayload = { text: payload, osWritten: false };
+		const write = typeof navigator !== 'undefined' ? navigator.clipboard?.writeText : undefined;
+		if (typeof write === 'function') {
+			void write
+				.call(navigator.clipboard, payload)
+				.then(
+					() => {
+						lastCopiedPayload = { text: payload, osWritten: true };
+						toast.success(successMessage);
+					},
+					() => {
+						toast.error(msg(text, 'table.copyFailed'));
+					}
+				);
+			return;
+		}
+		toast.error(msg(text, 'table.copyFailed'));
+	}
+	function selectedRowsPayload(): { readonly payload: string; readonly message: string } | null {
+		const picked = shownRows.filter((r) => recordRow(r) && selected.has(r.id));
+		if (picked.length === 0) return null;
+		const header = ordered.map((c) => tsvCell(colLabel(c))).join('\t');
+		const body = picked.map((row) =>
+			ordered.map((c) => tsvCell(fullText(row, colOf(c).field))).join('\t')
+		);
+		return {
+			payload: [header, ...body].join('\n'),
+			message:
+				picked.length === 1
+					? msg(text, 'table.copiedOne')
+					: msg(text, 'table.copied', { n: picked.length })
+		};
+	}
+	function copySelected() {
+		const res = selectedRowsPayload();
+		if (res === null) return;
+		writeClipboard(res.payload, res.message);
+	}
+
+	// ── 2D cell selection, range TSV copy/paste & inline cell editing ──
+	const cellTextAt = (cell: GridCell): string => {
+		const r = shownRows[cell.row];
+		const c = ordered[cell.col];
+		return r !== undefined && c !== undefined ? fullText(r, colOf(c).field) : '';
+	};
+	let activeCell = $state<GridCell | null>(null);
+	type DragMode =
+		| { readonly kind: 'none' }
+		| { readonly kind: 'range'; readonly moved: boolean }
+		| { readonly kind: 'fill' };
+	let dragMode = $state<DragMode>({ kind: 'none' });
+	let suppressNextCellClick = false;
+	const cellRange = create_cell_range({
+		rows: () => shownRows.length,
+		cols: () => ordered.length
+	});
+	const gridFocus = create_grid_focus({
+		rows: () => shownRows.length,
+		cols: () => ordered.length,
+		active: () => activeCell,
+		on_move: (cell, { shift }) => {
+			activeCell = cell;
+			if (shift) {
+				if (cellRange.range === null) cellRange.start(cell);
+				cellRange.extend(cell);
+			} else {
+				cellRange.start(cell);
+			}
+		}
+	});
+	const focusInput = (el: HTMLInputElement) => {
+		const apply = () => {
+			if (!el.isConnected) return;
+			el.focus({ preventScroll: true });
+			const len = el.value.length;
+			el.setSelectionRange(len, len);
+		};
+		queueMicrotask(apply);
+		if (typeof requestAnimationFrame === 'function') requestAnimationFrame(apply);
+	};
+	type EditWidget = 'text' | 'bool' | 'state' | 'enum' | 'relation' | 'editor';
+	const TEXT_INLINE_KINDS = new Set(['text', 'int', 'decimal', 'money']);
+	const POPOVER_EDITOR_KINDS = new Set([
+		'date',
+		'time',
+		'instant',
+		'period',
+		'currency',
+		'zone',
+		'tags',
+		'phone',
+		'point',
+		'custom',
+		'ref'
+	]);
+	function relationOf(field: string) {
+		return exposed?.relations?.[field];
+	}
+	function relationTargetOf(field: string): string | null {
+		const rel = relationOf(field);
+		if (rel !== undefined && rel.targets.length === 1) return rel.targets[0] ?? null;
+		const k = kindOf(field);
+		if (k?.kind === 'ref' && typeof k.to === 'string') return k.to;
+		return null;
+	}
+	function editWidgetOf(field: string): EditWidget | null {
+		if (kind !== 'model') return null;
+		const col = colByField.get(field);
+		if (col !== undefined && colOf(col).cell !== undefined) return null;
+		const rel = relationOf(field);
+		if (rel !== undefined) return rel.targets.length === 1 ? 'relation' : 'editor';
+		const k = kindOf(field);
+		if (k === undefined) return null;
+		if (k.kind === 'state') return 'state';
+		if (k.kind === 'enum') return 'enum';
+		if (k.kind === 'bool') return 'bool';
+		if (k.kind === 'ref' && typeof k.to === 'string') return 'relation';
+		if (presentation(k).derived) return null;
+		if (k.kind === 'text' && (k.format === 'markdown' || k.format === 'cel')) return null;
+		if (TEXT_INLINE_KINDS.has(k.kind)) return 'text';
+		if (POPOVER_EDITOR_KINDS.has(k.kind)) return 'editor';
+		return null;
+	}
+	function columnReadonlyReason(field: string): string | null {
+		if (kind !== 'model') return null;
+		const grant = exposed?.grants?.update;
+		if (grant === 'denied') return msg(text, 'view.grantDeniedEdit');
+		if (grant === 'unsupported') return msg(text, 'view.grantUnsupportedEdit');
+		const ro = exposed?.readonly_fields?.[field];
+		if (ro === 'sync_owned') return 'Synced field · read-only';
+		if (ro === 'owned_parent') return 'Owned parent · read-only';
+		const k = kindOf(field);
+		if (k !== undefined && k.kind !== 'state' && presentation(k).derived) return 'Computed field · read-only';
+		if (!(exposed?.update?.columns.includes(field) ?? false)) return 'No edit permission for this field';
+		if (editWidgetOf(field) === null) return 'Edit in record sheet';
+		return null;
+	}
+	function inlineEditReason(row: ReadRow, field: string): string | null {
+		if (kind !== 'model' || !recordRow(row)) return 'unsupported';
+		const colReason = columnReadonlyReason(field);
+		if (colReason !== null) return colReason;
+		if ((exposed?.locks ?? []).some((lock) => matchesLock(row, lock.where) && !(lock.except?.includes(field) ?? false)))
+			return msg(text, 'record.locked');
+		if (approvalOf(row)?.pending_delete === true) return msg(text, 'table.pendingDelete');
+		return null;
+	}
+	const isInlineEditable = (row: ReadRow, field: string) => inlineEditReason(row, field) === null;
+	function isColumnConditional(field: string): boolean {
+		return (
+			exposed?.grants?.update === 'conditional' ||
+			(exposed?.grants?.conditional_columns?.includes(field) ?? false)
+		);
+	}
+	function sameFieldType(aField: string, bField: string): boolean {
+		if (aField === bField) return true;
+		const relA = relationOf(aField);
+		const relB = relationOf(bField);
+		if (relA !== undefined || relB !== undefined) {
+			if (relA === undefined || relB === undefined) return false;
+			return (
+				relA.targets.length === relB.targets.length &&
+				relA.targets.every((t, idx) => t === relB.targets[idx])
+			);
+		}
+		const ka = kindOf(aField);
+		const kb = kindOf(bField);
+		if (ka === undefined || kb === undefined || ka.kind !== kb.kind) return false;
+		switch (ka.kind) {
+			case 'text':
+				return kb.kind === 'text' && (ka.format ?? 'plain') === (kb.format ?? 'plain');
+			case 'money':
+				return kb.kind === 'money' && ka.currency === kb.currency;
+			case 'enum':
+				return (
+					kb.kind === 'enum' &&
+					ka.values.length === kb.values.length &&
+					ka.values.every((v, idx) => v === kb.values[idx])
+				);
+			case 'state':
+				return false;
+			case 'custom':
+				return kb.kind === 'custom' && ka.of === kb.of;
+			case 'ref':
+				return kb.kind === 'ref' && JSON.stringify(ka.to) === JSON.stringify(kb.to);
+			default:
+				return true;
+		}
+	}
+	function allowedStateTargets(
+		field: string,
+		k: Extract<Kind, { kind: 'state' }>,
+		cur: string
+	): readonly string[] {
+		const declared = edgesFrom(k, cur);
+		const grant = exposed?.grants?.moves?.[field];
+		if (grant === undefined || grant === 'all') return declared;
+		return declared.filter((to) => grant.includes(`${cur}->${to}`));
+	}
+	function canFillTarget(
+		anchorRow: ReadRow,
+		anchorField: string,
+		targetRow: ReadRow,
+		targetField: string
+	): { readonly ok: true } | { readonly ok: false; readonly reason: string } {
+		if (!sameFieldType(anchorField, targetField)) {
+			return { ok: false, reason: 'Different datatype — won’t be affected' };
+		}
+		const editErr = inlineEditReason(targetRow, targetField);
+		if (editErr !== null) return { ok: false, reason: editErr };
+		const k = kindOf(targetField);
+		if (k?.kind === 'state') {
+			const anchorVal = String(valueAt(presentRow(anchorRow), anchorField) ?? k.initial);
+			const cur = String(committedValue(targetRow, targetField) ?? k.initial);
+			const legal = [cur, ...allowedStateTargets(targetField, k, cur)];
+			if (!legal.includes(anchorVal)) {
+				return { ok: false, reason: `Cannot transition from ${cur} to ${anchorVal}` };
+			}
+		}
+		return { ok: true };
+	}
+	// ── staged dirty edits + per-cell syntactic/semantic validation errors ──
+	type StagedBatchItem = {
+		readonly target: { readonly id: string; readonly revision?: number };
+		readonly set: Readonly<Record<string, KindValue>>;
+	};
+	let stagedEdits = $state<ReadonlyMap<string, Readonly<Record<string, KindValue>>>>(new Map());
+	let stagedUndo = $state<readonly ReadonlyMap<string, Readonly<Record<string, KindValue>>>[]>([]);
+	let cellErrors = $state<ReadonlyMap<string, string>>(new Map());
+	const saveAction = async_action<
+		{ readonly modelName: string; readonly batch: readonly StagedBatchItem[] },
+		{
+			readonly batch: readonly StagedBatchItem[];
+			readonly outcome: import('../client/contract.js').Outcome;
+		},
+		Error
+	>(({ modelName, batch }) =>
+		actOutcome(host().act({ [`${modelName}.update`]: batch })).pipe(
+			Effect.map((outcome) => ({ batch, outcome }))
+		)
+	);
+	const saveState = $derived<'idle' | 'saving'>(
+		saveAction.phase.status === 'running' ? 'saving' : 'idle'
+	);
+	onChange_(
+		() => saveAction.phase,
+		(phase) => {
+			if (phase.status === 'succeeded') {
+				notify(text, phase.value.outcome);
+				if (
+					phase.value.outcome.kind === 'committed' ||
+					phase.value.outcome.kind === 'pending_approval'
+				) {
+					const remaining = new Map<string, Record<string, KindValue>>();
+					for (const [id, patch] of stagedEdits.entries()) remaining.set(id, { ...patch });
+					for (const item of phase.value.batch) {
+						const cur = remaining.get(item.target.id);
+						if (cur === undefined) continue;
+						for (const [f, val] of Object.entries(item.set)) {
+							if (JSON.stringify(cur[f]) === JSON.stringify(val)) delete cur[f];
+						}
+						if (Object.keys(cur).length === 0) remaining.delete(item.target.id);
+					}
+					stagedEdits = remaining;
+					if (remaining.size === 0) stagedUndo = [];
+				}
+				saveAction.reset();
+			} else if (phase.status === 'failed') {
+				toast.error(text.t(phase.error.message));
+				saveAction.reset();
+			}
+		}
+	);
+	const cellErrorKey = (id: string, field: string) => `${id}:${field}`;
+	const cellErrorOf = (row: ReadRow, field: string): string | null =>
+		recordRow(row) ? (cellErrors.get(cellErrorKey(row.id, field)) ?? null) : null;
+	const errorCount = $derived(cellErrors.size);
+	const stagedCount = $derived.by(() => {
+		let total = 0;
+		for (const fields of stagedEdits.values()) total += Object.keys(fields).length;
+		return total;
+	});
+	const stagedNeedsApproval = $derived.by(() => {
+		if (exposed?.grants?.update === 'conditional') return true;
+		const cond = exposed?.grants?.conditional_columns;
+		if (cond === undefined || cond.length === 0) return false;
+		for (const patch of stagedEdits.values()) {
+			if (Object.keys(patch).some((f) => cond.includes(f))) return true;
+		}
+		return false;
+	});
+	function isCellDirty(row: ReadRow, field: string): boolean {
+		if (!recordRow(row)) return false;
+		const entry = stagedEdits.get(row.id);
+		return entry !== undefined && field in entry;
+	}
+	function committedValue(row: ReadRow, field: string): KindValue {
+		return valueAt(presented?.get(row) ?? row, field) ?? null;
+	}
+	const hasAnyEditableColumn = $derived(
+		inlineEditEnabled &&
+			exposed?.grants?.update !== 'denied' &&
+			exposed?.grants?.update !== 'unsupported' &&
+			(exposed?.update?.columns.length ?? 0) > 0
+	);
+	const modelReadonly = $derived(
+		kind === 'model' &&
+			exposed !== undefined &&
+			exposed.grants !== undefined &&
+			exposed.grants.update === 'unsupported' &&
+			exposed.grants.create === 'unsupported' &&
+			exposed.grants.delete === 'unsupported'
+	);
+	function isColumnInlineEditable(c: Column): boolean {
+		if (!hasAnyEditableColumn) return false;
+		return columnReadonlyReason(colOf(c).field) === null;
+	}
+	const allRowsLocked = $derived(
+		kind === 'model' &&
+			shownRows.length > 0 &&
+			(exposed?.locks?.length ?? 0) > 0 &&
+			ordered.every((c) => {
+				const f = colOf(c).field;
+				return shownRows.every((r) => !isInlineEditable(r, f));
+			})
+	);
+	const autoSavePending = new Debounced(
+		() =>
+			save_mode === 'auto' && saveState === 'idle' && stagedCount > 0 && errorCount === 0
+				? stagedEdits
+				: null,
+		untrack(() => Math.max(150, auto_save_ms))
+	);
+	onDestroy(autoSavePending.cancel);
+	onChange_(
+		() => autoSavePending.current,
+		(snap) => {
+			if (
+				save_mode === 'auto' &&
+				snap !== null &&
+				snap === stagedEdits &&
+				stagedCount > 0 &&
+				errorCount === 0 &&
+				saveState === 'idle'
+			) {
+				saveStagedEdits();
+			}
+		}
+	);
+	function discardStagedEdits() {
+		if (stagedCount === 0 && errorCount === 0) return;
+		stagedEdits = new Map();
+		stagedUndo = [];
+		cellErrors = new Map();
+		toast.success('Discarded unsaved changes');
+	}
+	function undoStagedEdit() {
+		const prev = stagedUndo.at(-1);
+		if (prev === undefined) return;
+		stagedEdits = prev;
+		stagedUndo = stagedUndo.slice(0, -1);
+	}
+	function saveStagedEdits() {
+		if (
+			kind !== 'model' ||
+			model === '' ||
+			stagedCount === 0 ||
+			errorCount > 0 ||
+			saveState === 'saving'
+		)
+			return;
+		const batch: StagedBatchItem[] = [];
+		for (const [id, patch] of stagedEdits.entries()) {
+			if (Object.keys(patch).length === 0) continue;
+			const row = shownRows.find((r) => recordRow(r) && r.id === id);
+			batch.push({
+				target: {
+					id,
+					...(row !== undefined && typeof row['revision'] === 'number'
+						? { revision: row['revision'] }
+						: {})
+				},
+				set: { ...patch }
+			});
+		}
+		if (batch.length === 0) return;
+		saveAction.run({ modelName: model, batch });
+	}
+	function rawEditString(row: ReadRow, field: string): string {
+		const v = valueAt(presentRow(row), field);
+		const k = kindOf(field);
+		if (v === null || v === undefined) return '';
+		if (k?.kind === 'money' && value_object(v) && 'amount' in v) {
+			return String(v['amount'] ?? '');
+		}
+		return String(v);
+	}
+	function parseInlineValue(row: ReadRow, field: string, raw: string): { ok: true; value: KindValue } | { ok: false; reason: string } {
+		const k = kindOf(field);
+		if (k === undefined) return { ok: false, reason: 'Unknown field' };
+		const trimmed = raw.trim();
+		const validateKind = (val: KindValue): { ok: true; value: KindValue } | { ok: false; reason: string } => {
+			const issues = problems(k, val);
+			if (issues.size > 0) {
+				const rawMsg = [...issues.values()][0] ?? 'Invalid value';
+				if (k.kind === 'int' && k.min !== undefined && k.max !== undefined) {
+					return { ok: false, reason: `Must be between ${k.min} and ${k.max}` };
+				}
+				if (k.kind === 'int' && k.min !== undefined && typeof val === 'number' && val < k.min) {
+					return { ok: false, reason: `Must be at least ${k.min}` };
+				}
+				if (k.kind === 'int' && k.max !== undefined && typeof val === 'number' && val > k.max) {
+					return { ok: false, reason: `Must be at most ${k.max}` };
+				}
+				return { ok: false, reason: text.t(rawMsg) };
+			}
+			return { ok: true, value: val };
+		};
+		if (trimmed === '') {
+			return k.optional === true
+				? { ok: true, value: null }
+				: { ok: false, reason: 'Value is required' };
+		}
+		switch (k.kind) {
+			case 'text':
+			case 'date':
+				return validateKind(trimmed);
+			case 'int': {
+				const n = Number(trimmed.replaceAll(',', ''));
+				if (!Number.isInteger(n)) return { ok: false, reason: 'Expected a whole number' };
+				return validateKind(n);
+			}
+			case 'decimal': {
+				const clean = trimmed.replaceAll(',', '');
+				if (!/^-?\d+(\.\d+)?$/.test(clean)) return { ok: false, reason: 'Expected a number' };
+				return validateKind(clean);
+			}
+			case 'money': {
+				const clean = trimmed.replace(/[^0-9.-]/g, '');
+				if (!/^-?\d+(\.\d+)?$/.test(clean)) return { ok: false, reason: 'Expected a monetary amount' };
+				return validateKind(clean);
+			}
+			case 'bool': {
+				const lo = trimmed.toLowerCase();
+				if (lo === 'true' || lo === 'yes' || lo === '1') return { ok: true, value: true };
+				if (lo === 'false' || lo === 'no' || lo === '0') return { ok: true, value: false };
+				return { ok: false, reason: 'Expected true or false' };
+			}
+			case 'enum': {
+				const match = k.values.find((v) => v === trimmed || v.toLowerCase() === trimmed.toLowerCase());
+				if (match === undefined) return { ok: false, reason: `Choose one of: ${k.values.join(', ')}` };
+				return { ok: true, value: match };
+			}
+			case 'state': {
+				const cur = String(committedValue(row, field) ?? k.initial);
+				const allowed = [cur, ...allowedStateTargets(field, k, cur)];
+				const match = allowed.find((v) => v === trimmed || v.toLowerCase() === trimmed.toLowerCase());
+				if (match === undefined) return { ok: false, reason: `Cannot move from ${cur} to ${trimmed}` };
+				return { ok: true, value: match };
+			}
+			default:
+				return { ok: false, reason: 'Not inline editable' };
+		}
+	}
+	function stageCellEdits(
+		edits: readonly { readonly row: number; readonly col: number; readonly raw: string }[],
+		options?: { readonly tolerant?: boolean; readonly label?: string }
+	): { readonly applied: number; readonly skipped: number } {
+		if (kind !== 'model' || model === '' || edits.length === 0) return { applied: 0, skipped: 0 };
+		const next = new Map<string, Record<string, KindValue>>();
+		for (const [id, patch] of stagedEdits.entries()) next.set(id, { ...patch });
+		const nextErrors = new Map(cellErrors);
+		let applied = 0;
+		let skipped = 0;
+		let invalidCount = 0;
+		let firstError: string | null = null;
+		for (const e of edits) {
+			const row = shownRows[e.row];
+			const col = ordered[e.col];
+			if (row === undefined || col === undefined || !recordRow(row)) continue;
+			const field = colOf(col).field;
+			if (!isInlineEditable(row, field)) {
+				skipped++;
+				continue;
+			}
+			const errKey = cellErrorKey(row.id, field);
+			const parsed = parseInlineValue(row, field, e.raw);
+			if (!parsed.ok) {
+				nextErrors.set(errKey, parsed.reason);
+				invalidCount++;
+				if (firstError === null) firstError = `${colLabel(col)}: ${parsed.reason}`;
+				if (options?.tolerant === true) {
+					skipped++;
+					continue;
+				}
+				cellErrors = nextErrors;
+				toast.error(`${colLabel(col)}: ${parsed.reason}`);
+				return { applied: 0, skipped };
+			}
+			nextErrors.delete(errKey);
+			const baseVal = committedValue(row, field);
+			const patch = next.get(row.id) ?? {};
+			if (JSON.stringify(parsed.value) === JSON.stringify(baseVal)) {
+				delete patch[field];
+				if (Object.keys(patch).length === 0) next.delete(row.id);
+				else next.set(row.id, patch);
+			} else {
+				patch[field] = parsed.value;
+				next.set(row.id, patch);
+			}
+			applied++;
+		}
+		cellErrors = nextErrors;
+		if (applied === 0) {
+			if (firstError !== null) toast.error(firstError);
+			else if (skipped > 0) toast.error(msg(text, 'view.grantUnsupportedEdit'));
+			return { applied: 0, skipped };
+		}
+		stagedUndo = [...stagedUndo.slice(-29), stagedEdits];
+		stagedEdits = next;
+		if (options?.label !== undefined) {
+			const suffix =
+				invalidCount > 0
+					? ` (${invalidCount} invalid${skipped > invalidCount ? `, ${skipped - invalidCount} skipped` : ''})`
+					: skipped > 0
+						? ` (${skipped} skipped)`
+						: '';
+			const tail = save_mode === 'auto' ? ' · Auto-saving…' : ' · Save changes or ⌘S';
+			toast.success(`${options.label} ${applied} cell${applied === 1 ? '' : 's'}${suffix}${tail}`);
+		}
+		return { applied, skipped };
+	}
+	type PopoverEdit = {
+		readonly kind: 'popover';
+		readonly row: number;
+		readonly col: number;
+		readonly field: string;
+		readonly widget: 'state' | 'enum' | 'relation' | 'editor';
+		readonly targets: readonly GridCell[];
+		value: KindValue;
+		query: string;
+		highlight: number;
+	};
+	type EditSession =
+		| { readonly kind: 'idle' }
+		| { readonly kind: 'text'; readonly targets: readonly GridCell[] }
+		| PopoverEdit;
+	let editSession = $state<EditSession>({ kind: 'idle' });
+	const popoverEdit = $derived<PopoverEdit | null>(
+		editSession.kind === 'popover' ? editSession : null
+	);
+	const inlineEdit = create_inline_edit({
+		value: (key) => {
+			const [rStr, cStr] = key.split(':');
+			const r = Number(rStr), c = Number(cStr);
+			const row = shownRows[r];
+			const col = ordered[c];
+			return row !== undefined && col !== undefined ? rawEditString(row, colOf(col).field) : '';
+		},
+		commit: (key, value) => {
+			const targets = editSession.kind === 'text' ? editSession.targets : [];
+			if (editSession.kind === 'text') editSession = { kind: 'idle' };
+			const [rStr, cStr] = key.split(':');
+			const r = Number(rStr), c = Number(cStr);
+			if (!Number.isFinite(r) || !Number.isFinite(c)) return;
+			if (targets.length > 1) {
+				stageCellEdits(targets.map((cell) => ({ row: cell.row, col: cell.col, raw: value })), {
+					label: 'Staged'
+				});
+				return;
+			}
+			const row = shownRows[r];
+			const col = ordered[c];
+			if (row === undefined || col === undefined) return;
+			if (rawEditString(row, colOf(col).field) === value.trim()) return;
+			stageCellEdits([{ row: r, col: c, raw: value }]);
+		}
+	});
+	const singleColSelection = $derived.by(() => {
+		const b = cellRange.bounds;
+		if (b !== null) {
+			if (b.left !== b.right) return null;
+			const cells: GridCell[] = [];
+			for (let r = b.top; r <= b.bottom; r++) cells.push({ row: r, col: b.left });
+			return { col: b.left, cells };
+		}
+		if (activeCell !== null) return { col: activeCell.col, cells: [activeCell] };
+		return null;
+	});
+	let popoverPanelEl = $state<HTMLElement | null>(null);
+	let stagedRefLabels = $state<ReadonlyMap<string, string>>(new Map());
+	const relationHits = observe_once<
+		readonly { readonly value: string; readonly label: string }[],
+		unknown
+	>(() => {
+		const pe = popoverEdit;
+		if (pe === null || pe.widget !== 'relation') return null;
+		const targetModel = relationTargetOf(pe.field);
+		const read = kinds.query;
+		if (targetModel === null || read === undefined) return null;
+		const targetExp = kinds.catalog?.[targetModel];
+		const labels = targetExp?.label ?? [];
+		const q = pe.query.trim();
+		return read(
+			withOutputs(
+				targetExp?.record_label !== undefined
+					? label_read(kinds.catalog, targetModel, picker_read(targetExp, labels, { limit: 25 }, q))
+					: { [targetModel]: picker_read(targetExp, labels, { limit: 25 }, q) },
+				kinds.catalog
+			)
+		).pipe(
+			Effect.map((answer) =>
+				(answer[targetModel]?.rows ?? []).map((r) => ({
+					value: r.id,
+					label: recordText(targetExp, r) || r.id
+				}))
+			)
+		);
+	});
+	function formatChoice(field: string, value: string): string {
+		return enum_text(value, { t: (k) => text.t(k), model, field });
+	}
+	function popoverChoices(edit: PopoverEdit): readonly { readonly value: string; readonly label: string }[] {
+		const q = edit.query.trim().toLowerCase();
+		if (edit.widget === 'relation') {
+			return (relationHits.current ?? []).filter(
+				(opt) => q === '' || opt.label.toLowerCase().includes(q) || opt.value.toLowerCase().includes(q)
+			);
+		}
+		const k = kindOf(edit.field);
+		if (k === undefined) return [];
+		let rawValues: readonly string[] = [];
+		if (k.kind === 'state') {
+			const legal = new Set<string>();
+			for (const cell of edit.targets) {
+				const r = shownRows[cell.row];
+				if (r === undefined || !isInlineEditable(r, edit.field)) continue;
+				const cur = String(committedValue(r, edit.field) ?? k.initial);
+				legal.add(cur);
+				for (const next of allowedStateTargets(edit.field, k, cur)) legal.add(next);
+			}
+			rawValues = [...legal];
+		} else if (k.kind === 'enum') {
+			rawValues = k.values;
+		}
+		return rawValues
+			.map((v) => ({ value: v, label: formatChoice(edit.field, v) }))
+			.filter((opt) => q === '' || opt.value.toLowerCase().includes(q) || opt.label.toLowerCase().includes(q));
+	}
+	function stageTypedEdits(
+		edits: readonly { readonly row: number; readonly col: number; readonly value: KindValue }[],
+		options?: { readonly tolerant?: boolean; readonly label?: string }
+	): { readonly applied: number; readonly skipped: number } {
+		if (kind !== 'model' || model === '' || edits.length === 0) return { applied: 0, skipped: 0 };
+		const next = new Map<string, Record<string, KindValue>>();
+		for (const [id, patch] of stagedEdits.entries()) next.set(id, { ...patch });
+		const nextErrors = new Map(cellErrors);
+		let applied = 0;
+		let skipped = 0;
+		let firstError: string | null = null;
+		for (const e of edits) {
+			const row = shownRows[e.row];
+			const col = ordered[e.col];
+			if (row === undefined || col === undefined || !recordRow(row)) continue;
+			const field = colOf(col).field;
+			if (!isInlineEditable(row, field)) {
+				skipped++;
+				continue;
+			}
+			const k = kindOf(field);
+			if (k?.kind === 'state') {
+				const cur = String(committedValue(row, field) ?? k.initial);
+				const targetState = typeof e.value === 'string' ? e.value : '';
+				if (![cur, ...allowedStateTargets(field, k, cur)].includes(targetState)) {
+					if (options?.tolerant === true) {
+						skipped++;
+						if (firstError === null) firstError = `${colLabel(col)}: Cannot move from ${cur} to ${targetState}`;
+						continue;
+					}
+					toast.error(`${colLabel(col)}: Cannot move from ${cur} to ${targetState}`);
+					return { applied: 0, skipped };
+				}
+			} else if (k !== undefined && relationOf(field) === undefined) {
+				const issues = problems(k, e.value);
+				if (issues.size > 0) {
+					const reason = [...issues.values()][0] ?? 'Invalid value';
+					if (options?.tolerant === true) {
+						skipped++;
+						if (firstError === null) firstError = `${colLabel(col)}: ${reason}`;
+						continue;
+					}
+					toast.error(`${colLabel(col)}: ${reason}`);
+					return { applied: 0, skipped };
+				}
+			}
+			nextErrors.delete(cellErrorKey(row.id, field));
+			const baseVal = committedValue(row, field);
+			const patch = next.get(row.id) ?? {};
+			if (JSON.stringify(e.value) === JSON.stringify(baseVal)) {
+				delete patch[field];
+				if (Object.keys(patch).length === 0) next.delete(row.id);
+				else next.set(row.id, patch);
+			} else {
+				patch[field] = e.value;
+				next.set(row.id, patch);
+			}
+			applied++;
+		}
+		if (applied === 0) {
+			if (firstError !== null) toast.error(firstError);
+			else if (skipped > 0) toast.error(msg(text, 'view.grantUnsupportedEdit'));
+			return { applied: 0, skipped };
+		}
+		stagedUndo = [...stagedUndo.slice(-29), stagedEdits];
+		stagedEdits = next;
+		cellErrors = nextErrors;
+		if (options?.label !== undefined) {
+			const suffix = skipped > 0 ? ` (${skipped} skipped)` : '';
+			const tail = save_mode === 'auto' ? ' · Auto-saving…' : ' · Save changes or ⌘S';
+			toast.success(`${options.label} ${applied} cell${applied === 1 ? '' : 's'}${suffix}${tail}`);
+		}
+		return { applied, skipped };
+	}
+	function commitPopoverEdit(nextValue: KindValue, nextLabel?: string) {
+		const pe = popoverEdit;
+		if (pe === null) return;
+		if (pe.widget === 'relation' && typeof nextValue === 'string' && nextLabel !== undefined) {
+			const targetModel = relationTargetOf(pe.field);
+			if (targetModel !== null) {
+				const nextLabels = new Map(stagedRefLabels);
+				nextLabels.set(`${targetModel}:${nextValue}`, nextLabel);
+				stagedRefLabels = nextLabels;
+			}
+		}
+		const returnCell = { row: pe.row, col: pe.col };
+		editSession = { kind: 'idle' };
+		stageTypedEdits(
+			pe.targets.map((cell) => ({ row: cell.row, col: cell.col, value: nextValue })),
+			{ tolerant: pe.targets.length > 1, ...(pe.targets.length > 1 ? { label: 'Staged' } : {}) }
+		);
+		queueMicrotask(() => gridFocus.focus(returnCell));
+	}
+	function startInlineEdit(r: number, c: number, initialChar?: string, targets?: readonly GridCell[]) {
+		if (!inlineEditEnabled) return;
+		const row = shownRows[r];
+		const col = ordered[c];
+		if (row === undefined || col === undefined) return;
+		const field = colOf(col).field;
+		const reason = inlineEditReason(row, field);
+		if (reason !== null) {
+			if (reason !== 'unsupported') toast.error(reason);
+			return;
+		}
+		const widget = editWidgetOf(field);
+		if (widget === null) return;
+		const effectiveTargets = targets ?? [{ row: r, col: c }];
+		if (widget === 'bool') {
+			const current = valueAt(presentRow(row), field) === true;
+			stageTypedEdits(
+				effectiveTargets.map((cell) => ({ row: cell.row, col: cell.col, value: !current })),
+				{ tolerant: effectiveTargets.length > 1, ...(effectiveTargets.length > 1 ? { label: 'Staged' } : {}) }
+			);
+			return;
+		}
+		if (widget === 'state' || widget === 'enum' || widget === 'relation' || widget === 'editor') {
+			inlineEdit.cancel();
+			editSession = {
+				kind: 'popover',
+				row: r,
+				col: c,
+				field,
+				widget,
+				targets: effectiveTargets,
+				value: valueAt(presentRow(row), field) ?? null,
+				query: initialChar ?? '',
+				highlight: 0
+			};
+			return;
+		}
+		editSession = { kind: 'text', targets: effectiveTargets };
+		inlineEdit.begin(
+			`${r}:${c}`,
+			initialChar === undefined ? 'double-click' : 'imperative',
+			initialChar
+		);
+	}
+	function editActiveSelection(initialChar?: string) {
+		const sel = singleColSelection;
+		if (sel === null || sel.cells.length === 0) return;
+		const first = sel.cells[0];
+		if (first === undefined) return;
+		activeCell = first;
+		startInlineEdit(first.row, first.col, initialChar, sel.cells);
+	}
+	function startFillDrag(e: PointerEvent, cell: GridCell) {
+		e.stopPropagation();
+		e.preventDefault();
+		dragMode = { kind: 'fill' };
+		suppressNextCellClick = true;
+		const anchor =
+			cellRange.bounds !== null
+				? { row: cellRange.bounds.top, col: cellRange.bounds.left }
+				: cell;
+		cellRange.start(anchor);
+		cellRange.extend(cell);
+		activeCell = anchor;
+	}
+	function finishPointerDrag() {
+		if (dragMode.kind === 'fill') {
+			dragMode = { kind: 'none' };
+			fillCellSelection();
+		} else if (dragMode.kind === 'range') {
+			suppressNextCellClick = dragMode.moved;
+			dragMode = { kind: 'none' };
+			if (suppressNextCellClick) {
+				queueMicrotask(() => {
+					suppressNextCellClick = false;
+				});
+			}
+		}
+	}
+	function cellSelectionPayload(): { readonly payload: string; readonly message: string } | null {
+		const tsv = cellRange.to_text(cellTextAt) || (activeCell !== null ? cellTextAt(activeCell) : '');
+		if (tsv === '') return null;
+		const b = cellRange.bounds;
+		const n = b === null ? 1 : (b.bottom - b.top + 1) * (b.right - b.left + 1);
+		return { payload: tsv, message: n === 1 ? 'Copied cell' : `Copied ${n} cells` };
+	}
+	function copyCellSelection() {
+		const res = cellSelectionPayload();
+		if (res === null) return;
+		writeClipboard(res.payload, res.message);
+	}
+	function handleTableCopy(event: ClipboardEvent) {
+		if (inlineEdit.editing !== null || popoverEdit !== null || isEditableTarget(event.target)) return;
+		if (typeof getSelection === 'function' && (getSelection()?.toString() ?? '') !== '') return;
+		const res =
+			cellRange.range !== null || activeCell !== null
+				? cellSelectionPayload()
+				: selected.size > 0
+					? selectedRowsPayload()
+					: null;
+		if (res === null) return;
+		event.preventDefault();
+		event.clipboardData?.setData('text/plain', res.payload);
+		lastCopiedPayload = { text: res.payload, osWritten: event.clipboardData !== null };
+		toast.success(res.message);
+	}
+	const fillPlan = $derived.by(() => {
+		const b = cellRange.bounds;
+		if (b === null || !hasAnyEditableColumn) return null;
+		const count = (b.bottom - b.top + 1) * (b.right - b.left + 1);
+		if (count <= 1) return null;
+		const anchorCoord = { row: b.top, col: b.left };
+		const anchorRow = shownRows[anchorCoord.row];
+		const anchorCol = ordered[anchorCoord.col];
+		if (anchorRow === undefined || anchorCol === undefined) return null;
+		const anchorField = colOf(anchorCol).field;
+		const anchorEditable = isInlineEditable(anchorRow, anchorField);
+		let compatible = 0;
+		let mismatched = 0;
+		let locked = 0;
+		const targets: GridCell[] = [];
+		for (let r = b.top; r <= b.bottom; r++) {
+			const row = shownRows[r];
+			if (row === undefined) continue;
+			for (let c = b.left; c <= b.right; c++) {
+				if (r === anchorCoord.row && c === anchorCoord.col) continue;
+				const col = ordered[c];
+				if (col === undefined) continue;
+				const f = colOf(col).field;
+				if (!isInlineEditable(row, f)) {
+					locked++;
+				} else if (anchorEditable && canFillTarget(anchorRow, anchorField, row, f).ok) {
+					compatible++;
+					targets.push({ row: r, col: c });
+				} else {
+					mismatched++;
+				}
+			}
+		}
+		return {
+			anchorCoord,
+			anchorField,
+			anchorRow,
+			anchorEditable,
+			compatible,
+			mismatched,
+			locked,
+			skipped: mismatched + locked,
+			targets
+		};
+	});
+	function fillCellSelection() {
+		const plan = fillPlan;
+		if (plan === null || !plan.anchorEditable || plan.targets.length === 0) return;
+		const anchorVal = valueAt(presentRow(plan.anchorRow), plan.anchorField) ?? null;
+		stageTypedEdits(
+			plan.targets.map((cell) => ({ row: cell.row, col: cell.col, value: anchorVal })),
+			{ tolerant: true, label: 'Filled' }
+		);
+	}
+	function applyPastedText(raw: string): boolean {
+		const origin =
+			cellRange.bounds !== null
+				? { row: cellRange.bounds.top, col: cellRange.bounds.left }
+				: activeCell;
+		if (origin === null || kind !== 'model' || raw === '') return false;
+		const matrix = text_to_cells(raw);
+		const mRows = matrix.length;
+		const mCols = matrix.reduce((acc, rowVals) => Math.max(acc, rowVals.length), 0);
+		if (mRows === 0 || mCols === 0) return false;
+		const b = cellRange.bounds;
+		const selRows = b !== null ? b.bottom - b.top + 1 : 1;
+		const selCols = b !== null ? b.right - b.left + 1 : 1;
+		// Excel-style matrix fitting: 1x1 fills the whole selection; larger selection tiles M x N; single anchor or smaller slot expands to fit M x N.
+		const tileIntoSelection =
+			(mRows === 1 && mCols === 1) ||
+			(selRows >= mRows && selCols >= mCols && (selRows > 1 || selCols > 1));
+		const targetRows = tileIntoSelection ? selRows : mRows;
+		const targetCols = tileIntoSelection ? selCols : mCols;
+		const maxRows = Math.min(targetRows, shownRows.length - origin.row);
+		const maxCols = Math.min(targetCols, ordered.length - origin.col);
+		const edits: { row: number; col: number; raw: string }[] = [];
+		for (let dr = 0; dr < maxRows; dr++) {
+			const srcRow = matrix[dr % mRows];
+			if (srcRow === undefined || srcRow.length === 0) continue;
+			for (let dc = 0; dc < maxCols; dc++) {
+				const cellRaw = srcRow[dc % srcRow.length];
+				if (cellRaw !== undefined) edits.push({ row: origin.row + dr, col: origin.col + dc, raw: cellRaw });
+			}
+		}
+		const result = stageCellEdits(edits, { tolerant: maxRows * maxCols > 1, label: 'Pasted' });
+		if (result.applied > 0 && maxRows > 0 && maxCols > 0) {
+			cellRange.start(origin);
+			cellRange.extend({ row: origin.row + maxRows - 1, col: origin.col + maxCols - 1 });
+			activeCell = origin;
+		}
+		return result.applied > 0;
+	}
+	function pasteIntoCells(event: ClipboardEvent) {
+		if (inlineEdit.editing !== null || popoverEdit !== null || isEditableTarget(event.target)) return;
+		const origin =
+			cellRange.bounds !== null
+				? { row: cellRange.bounds.top, col: cellRange.bounds.left }
+				: activeCell;
+		if (origin === null || kind !== 'model') return;
+		const osRaw = event.clipboardData?.getData('text/plain') ?? '';
+		const raw =
+			lastCopiedPayload !== null && !lastCopiedPayload.osWritten
+				? lastCopiedPayload.text
+				: osRaw !== ''
+					? osRaw
+					: (lastCopiedPayload?.text ?? '');
+		if (raw === '') return;
+		event.preventDefault();
+		applyPastedText(raw);
+	}
+	const cellRangeSummary = $derived.by(() => {
+		const b = cellRange.bounds;
+		if (b === null) return null;
+		const count = (b.bottom - b.top + 1) * (b.right - b.left + 1);
+		if (count <= 1) return { count, sum: null };
+		let sum = 0;
+		let nums = 0;
+		for (let r = b.top; r <= b.bottom; r++) {
+			const row = shownRows[r];
+			if (row === undefined) continue;
+			for (let c = b.left; c <= b.right; c++) {
+				const col = ordered[c];
+				if (col === undefined) continue;
+				const v = valueAt(presentRow(row), colOf(col).field);
+				const n =
+					typeof v === 'number'
+						? v
+						: typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v.trim())
+							? Number(v)
+							: value_object(v) && 'amount' in v
+								? Number(v['amount'])
+								: Number.NaN;
+				if (Number.isFinite(n)) {
+					sum += n;
+					nums++;
+				}
+			}
+		}
+		return { count, sum: nums > 0 ? sum : null };
+	});
+	const clearCellSelection = () => {
+		activeCell = null;
+		cellRange.clear();
+		inlineEdit.cancel();
+		editSession = { kind: 'idle' };
+	};
+	const isEditableTarget = (target: EventTarget | null) =>
+		target instanceof Element &&
+		target.closest('input, textarea, select, [contenteditable]') !== null;
 	const span = $derived(
 		ordered.length +
 			(cols.locked ? 1 : 0) +
@@ -1196,6 +2235,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	const ACTS_EDGE = 'sticky right-0 shadow-[inset_1px_0_0_0_var(--color-border)]';
 
 	const opens = $derived(kind === 'model' || on_open !== undefined);
+	const cellGridInteractive = $derived(inlineEditEnabled || !opens);
 	const open = (row: ReadRow) =>
 		on_open
 			? on_open(row)
@@ -1244,10 +2284,11 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		Array.isArray(value) ? value.some(structured) : typeof value === 'object' && value !== null;
 	/** A cell's whole text for its tooltip; none for a structured value, whose cell is a preview of it and not its JSON. */
 	const fullText = (row: ReadRow, f: string) => {
-		const value = valueAt(presentRow(row), f);
-		if (identifierColumn(f, row)) return recordText(exposed, row) || show(value, client?.locale);
+		const displayed = presentRow(row);
+		const value = valueAt(displayed, f);
+		if (identifierColumn(f, row)) return recordText(exposed, displayed) || show(value, client?.locale);
 		return (
-			refOf(presentRow(row), f)?.text ?? (structured(value) ? '' : show(value, client?.locale))
+			refOf(displayed, f)?.text ?? (structured(value) ? '' : show(value, client?.locale))
 		);
 	};
 	/** Plain cell text: its overflow can open a popover without swallowing a link or a control. */
@@ -1260,7 +2301,26 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 			(declared === undefined || (declared.kind === 'text' && declared.format === undefined))
 		);
 	};
-	const presentRow = (row: ReadRow): Values => presented?.get(row) ?? row;
+	const presentRow = (row: ReadRow): Values => {
+		const base = presented?.get(row) ?? row;
+		if (!recordRow(row)) return base;
+		const patch = stagedEdits.get(row.id);
+		if (patch === undefined) return base;
+		const existingRefs = value_object(base['$refs']) ? base['$refs'] : null;
+		let nextRefs: Record<string, KindValue> | null = null;
+		for (const [f, v] of Object.entries(patch)) {
+			const targetModel = relationTargetOf(f);
+			if (targetModel === null) continue;
+			if (nextRefs === null) nextRefs = existingRefs !== null ? { ...existingRefs } : {};
+			if (typeof v === 'string') {
+				const cached = stagedRefLabels.get(`${targetModel}:${v}`);
+				if (cached !== undefined) nextRefs[f] = { of: targetModel, text: cached };
+			} else if (v === null) {
+				delete nextRefs[f];
+			}
+		}
+		return nextRefs === null ? { ...base, ...patch } : { ...base, ...patch, $refs: nextRefs };
+	};
 	const columnValue = <F extends keyof ColumnsIn<S> & string>(row: ReadRow, field: F) => row[field];
 
 	// ── local-array edits ──
@@ -1314,11 +2374,11 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 			row,
 			value: columnValue(row, col.field),
 			field: col.field
-		})}{:else if identifierColumn(col.field, row) && recordText(exposed, row)}<Overflow
-			text={recordText(exposed, row)}
+		})}{:else if identifierColumn(col.field, row) && recordText(exposed, displayed)}<Overflow
+			text={recordText(exposed, displayed)}
 			expand="never"
 		>
-			<span data-record-label>{recordText(exposed, row)}</span>
+			<span data-record-label>{recordText(exposed, displayed)}</span>
 		</Overflow>
 	{:else if plainText(row, col.field)}<Overflow text={fullText(row, col.field)} expand="never">
 			<Value
@@ -1378,33 +2438,264 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 								on_settled={clearSelection}
 							/>
 						{/if}
+						<Button
+							variant="outline"
+							class="h-6 gap-1 px-2 text-xs"
+							aria-label={msg(text, 'table.copy')}
+							data-bulk-copy
+							onclick={copySelected}
+						>
+							<Glyph name="copy" class="size-3" />
+							{msg(text, 'table.copy')}
+						</Button>
 					{/snippet}
 				</SelectionBar>{:else}<span class="px-1 tabular-nums" data-range>{range}</span>{/if}
-			{#if paged}<TablePager
-					{ctx}
-					{size}
-					sizes={SIZES}
-					page={back.length + 1}
-					{pages}
-					has_previous={back.length > 0}
-					has_next={next !== null}
-					on_size={setSize}
-					on_previous={() => {
-						st = { ...st, after: back.at(-1) ?? null };
-						back = back.slice(0, -1);
-						win.reset();
-					}}
-					on_next={() => {
-						const cursor = next;
-						if (cursor === null) return;
-						back = [...back, st.after];
-						st = { ...st, after: cursor };
-						win.reset();
-					}}
-				/>{/if}
+			{#if selected.size === 0 && (cellRangeSummary !== null || activeCell !== null)}
+				{@const cellCount = cellRangeSummary?.count ?? 1}
+				{@const rBounds = cellRange.bounds}
+				{@const matrixRows = rBounds !== null ? rBounds.bottom - rBounds.top + 1 : 1}
+				{@const matrixCols = rBounds !== null ? rBounds.right - rBounds.left + 1 : 1}
+				{@const editCell = singleColSelection?.cells[0]}
+				{@const editCol = editCell !== undefined ? ordered[editCell.col] : undefined}
+				{@const editRow = editCell !== undefined ? shownRows[editCell.row] : undefined}
+				{@const editBlock =
+					editRow !== undefined && editCol !== undefined
+						? inlineEditReason(editRow, colOf(editCol).field)
+						: 'unsupported'}
+				<span class="bg-border h-3 w-px shrink-0" aria-hidden="true"></span>
+				<span class="inline-flex flex-wrap items-center gap-1.5 text-xs" data-cell-range-bar>
+					<span class="text-foreground font-medium tabular-nums" data-cell-matrix-label
+						>{cellCount === 1 ? '1 cell' : `${matrixRows}×${matrixCols} matrix`}</span
+					>
+					{#if cellRangeSummary?.sum !== null && cellRangeSummary?.sum !== undefined}
+						<span class="font-mono tabular-nums"
+							>· Sum {cellRangeSummary.sum.toLocaleString()}</span
+						>
+					{/if}
+					{#if singleColSelection !== null && kind === 'model'}
+						{#if editBlock === null}
+							{@const colField = editCol !== undefined ? colOf(editCol).field : ''}
+							<Button
+								variant="outline"
+								class={[
+									'h-6 gap-1 px-2 text-xs',
+									isColumnConditional(colField) && 'border-dashed'
+								]}
+								data-cell-edit-btn
+								onclick={() => editActiveSelection()}
+							>
+								<Glyph name="pencil" class="size-3" />
+								{cellCount > 1 ? `Edit ${cellCount} cells` : msg(text, 'view.editButton')}
+							</Button>
+						{:else if editBlock !== 'unsupported'}
+							<span
+								data-cell-readonly-badge
+								class="border-border bg-muted/50 text-muted-foreground inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px]"
+							>
+								<Glyph name="lock" class="size-2.5" />
+								{editBlock}
+							</span>
+						{/if}
+					{/if}
+					{#if fillPlan !== null && fillPlan.compatible > 0}
+						{@const sourcePreview = fullText(fillPlan.anchorRow, fillPlan.anchorField)}
+						<Button
+							variant="outline"
+							class={[
+								'h-6 px-2 text-xs',
+								isColumnConditional(fillPlan.anchorField) && 'border-dashed'
+							]}
+							title={sourcePreview ? `Fill ${fillPlan.compatible} compatible cells with top-left value "${sourcePreview}"` : undefined}
+							data-cell-fill-btn
+							onclick={fillCellSelection}
+						>
+							Fill {fillPlan.compatible} from top-left (⌘D)
+						</Button>
+					{/if}
+					{#if fillPlan !== null && (fillPlan.mismatched > 0 || fillPlan.locked > 0)}
+						<span class="text-muted-foreground inline-flex items-center gap-1.5 text-[11px] tabular-nums" data-cell-skipped-count>
+							{#if fillPlan.mismatched > 0}
+								<span class="inline-flex items-center gap-1">
+									<span class="border-brand/70 inline-block size-2.5 rounded-[2px] border border-dotted" aria-hidden="true"></span>
+									{fillPlan.mismatched} type mismatch
+								</span>
+							{/if}
+							{#if fillPlan.locked > 0}
+								<span class="inline-flex items-center gap-1">
+									<Glyph name="lock" class="size-2.5 opacity-70" />
+									{fillPlan.locked} locked
+								</span>
+							{/if}
+						</span>
+					{/if}
+					<Button variant="outline" class="h-6 gap-1 px-2 text-xs" onclick={copyCellSelection}>
+						<Glyph name="copy" class="size-3" />{msg(text, 'table.copy')}
+					</Button>
+					<Button variant="link" class="h-auto px-0 text-xs" onclick={clearCellSelection}>
+						{msg(text, 'table.clearSelection')}
+					</Button>
+				</span>
+			{/if}
+			{#if stagedCount > 0 || errorCount > 0}
+				<span class="bg-border h-3 w-px shrink-0" aria-hidden="true"></span>
+				<span class="inline-flex flex-wrap items-center gap-1.5 text-xs" data-dirty-bar>
+					{#if errorCount > 0}
+						<span class="text-destructive inline-flex items-center gap-1 font-medium tabular-nums" data-cell-error-count>
+							<span class="bg-destructive size-1.5 rounded-full" aria-hidden="true"></span>
+							{errorCount === 1 ? '1 invalid cell' : `${errorCount} invalid cells`}
+						</span>
+					{/if}
+					{#if stagedCount > 0}
+						<span class="inline-flex items-center gap-1 font-medium text-warning tabular-nums" data-dirty-count>
+							<span class="bg-warning size-1.5 rounded-full" aria-hidden="true"></span>
+							{#if save_mode === 'auto' && saveState === 'idle'}
+								{stagedCount === 1 ? '1 change · auto-saving…' : `${stagedCount} changes · auto-saving…`}
+							{:else}
+								{stagedCount === 1 ? '1 unsaved change' : `${stagedCount} unsaved changes`}
+							{/if}
+						</span>
+					{/if}
+					{#if stagedUndo.length > 0}
+						<Button
+							variant="ghost"
+							class="h-6 px-1.5 text-xs"
+							data-dirty-undo
+							onclick={undoStagedEdit}
+						>
+							Undo
+						</Button>
+					{/if}
+					<Button
+						variant="ghost"
+						class="h-6 px-1.5 text-xs"
+						data-dirty-discard
+						disabled={saveState === 'saving'}
+						onclick={discardStagedEdits}
+					>
+						Discard
+					</Button>
+					{#if stagedCount > 0}
+						<Button
+							variant="default"
+							class={[
+								'h-6 gap-1 px-2.5 text-xs',
+								stagedNeedsApproval && 'border border-dashed'
+							]}
+							data-dirty-save
+							disabled={saveState === 'saving' || errorCount > 0}
+							onclick={saveStagedEdits}
+						>
+							{saveState === 'saving'
+								? 'Saving…'
+								: stagedNeedsApproval
+									? 'Submit for approval'
+									: 'Save changes'}
+						</Button>
+					{/if}
+				</span>
+			{/if}
+			<div class="ml-auto flex items-center gap-2">
+				{#if hiddenCols.length > 0}
+					<Popover.Root>
+						<Popover.Trigger>
+							{#snippet child({ props })}
+								<Button
+									{...props}
+									variant="ghost"
+									class="text-muted-foreground hover:text-foreground h-6 gap-1 px-1.5 text-xs"
+									data-hidden-columns-trigger
+								>
+									<Glyph name="eyeOff" class="size-3" />
+									{msg(text, 'table.hiddenCount', { n: hiddenCols.length })}
+								</Button>
+							{/snippet}
+						</Popover.Trigger>
+						<Popover.Content
+							side="top"
+							align="end"
+							class="w-48 p-1.5 text-xs"
+							data-hidden-columns-panel
+						>
+							<p class="text-overline text-muted-foreground px-2 pt-1 pb-1">
+								{msg(text, 'table.hiddenColumns')}
+							</p>
+							{#each hiddenCols as h (colOf(h).field)}
+								{@const field = colOf(h).field}
+								<button
+									type="button"
+									class="hover:bg-accent flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left"
+									data-unhide-column={field}
+									onclick={() => cols.toggle_hidden(field)}
+								>
+									<Glyph name="eye" class="text-muted-foreground size-3.5 shrink-0" />
+									<span class="truncate">{colLabel(h)}</span>
+								</button>
+							{/each}
+							{#if hiddenCols.length > 1}
+								<button
+									type="button"
+									class="hover:bg-accent text-muted-foreground hover:text-foreground mt-1 flex w-full items-center gap-2 border-t px-2 pt-2 pb-1 text-left"
+									data-unhide-all
+									onclick={() => {
+										for (const h of hiddenCols) cols.toggle_hidden(colOf(h).field);
+									}}
+								>
+									<Glyph name="eye" class="size-3.5 shrink-0" />
+									<span>{msg(text, 'table.showAllColumns')}</span>
+								</button>
+							{/if}
+						</Popover.Content>
+					</Popover.Root>
+				{/if}
+				{#if paged}<TablePager
+						{ctx}
+						{size}
+						sizes={SIZES}
+						page={back.length + 1}
+						{pages}
+						has_previous={back.length > 0}
+						has_next={next !== null}
+						on_size={setSize}
+						on_previous={() => {
+							st = { ...st, after: back.at(-1) ?? null };
+							back = back.slice(0, -1);
+							win.reset();
+						}}
+						on_next={() => {
+							const cursor = next;
+							if (cursor === null) return;
+							back = [...back, st.after];
+							st = { ...st, after: cursor };
+							win.reset();
+						}}
+					/>{/if}
+			</div>
 		{/if}
 	</footer>
 {/snippet}
+
+<svelte:window
+	onpointerup={finishPointerDrag}
+	onpointercancel={finishPointerDrag}
+	onpointerdown={(e) => {
+		if (activeCell === null && cellRange.range === null) return;
+		const target = e.target instanceof Element ? e.target : null;
+		if (target !== null) {
+			if (
+				tableEl !== null &&
+				tableEl !== undefined &&
+				tableEl.contains(target) &&
+				target.closest('tbody td[data-column-cell]') !== null
+			) {
+				return;
+			}
+			if (target.closest('[data-table-footer], [data-cell-popover], [data-slot="popover-content"]') !== null) {
+				return;
+			}
+		}
+		clearCellSelection();
+	}}
+/>
 
 <!-- the view fills a bounded parent (a flex column or a definite height) and scrolls inside its card; it never grows the
      parent past its own minimum. The card: the grid (wide) or the list (narrow), then the footer, pinned at the card's foot. -->
@@ -1440,6 +2731,11 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 						restart({});
 					}
 				: undefined}
+			locked={modelReadonly || (inlineEditEnabled && !hasAnyEditableColumn)
+				? 'Read-only'
+				: allRowsLocked
+					? 'Locked'
+					: false}
 		/>{/if}
 	{#if notice}<p
 			role={notice.kind === 'error' ? 'alert' : 'status'}
@@ -1514,10 +2810,130 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 							: 'min-h-0 flex-1 overflow-auto rounded-t-md [overflow-anchor:none]'}
 						aria-busy={refreshing || undefined}
 						data-table-wide
+						oncopy={handleTableCopy}
+						onpaste={pasteIntoCells}
 						onkeydown={(e) => {
-							if (e.key === 'Escape' && selected.size > 0) {
+							if (inlineEdit.editing !== null || popoverEdit !== null) return;
+							if (e.key === 'Escape') {
+								if (cellRange.range !== null || activeCell !== null) {
+									e.preventDefault();
+									clearCellSelection();
+									return;
+								}
+								if (selected.size > 0) {
+									e.preventDefault();
+									clearSelection();
+									return;
+								}
+							}
+							if (isEditableTarget(e.target)) return;
+							if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
+								if ((activeCell !== null || cellRange.range !== null) && selected.size === 0 && shownRows.length > 0 && ordered.length > 0) {
+									e.preventDefault();
+									cellRange.start({ row: 0, col: 0 });
+									cellRange.extend({ row: shownRows.length - 1, col: ordered.length - 1 });
+									return;
+								}
+								if (selectable) {
+									e.preventDefault();
+									if (pageAll(rows) && matching !== null && matching > selected.size) {
+										selectMatching();
+									} else {
+										togglePage(rows, !pageAll(rows));
+									}
+									return;
+								}
+							}
+							if (
+								(e.metaKey || e.ctrlKey) &&
+								e.key.toLowerCase() === 'c' &&
+								!e.isTrusted &&
+								(typeof getSelection !== 'function' || (getSelection()?.toString() ?? '') === '')
+							) {
+								if (cellRange.range !== null || activeCell !== null) {
+									e.preventDefault();
+									copyCellSelection();
+									return;
+								}
+								if (selected.size > 0) {
+									e.preventDefault();
+									copySelected();
+									return;
+								}
+							}
+							if (
+								(e.metaKey || e.ctrlKey) &&
+								e.key.toLowerCase() === 'v' &&
+								!e.isTrusted &&
+								(cellRange.range !== null || activeCell !== null) &&
+								lastCopiedPayload !== null
+							) {
 								e.preventDefault();
-								clearSelection();
+								applyPastedText(lastCopiedPayload.text);
+								return;
+							}
+							if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && stagedCount > 0 && errorCount === 0) {
+								e.preventDefault();
+								saveStagedEdits();
+								return;
+							}
+							if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !e.shiftKey && stagedUndo.length > 0) {
+								e.preventDefault();
+								undoStagedEdit();
+								return;
+							}
+							if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'd' && cellRange.bounds !== null) {
+								e.preventDefault();
+								fillCellSelection();
+								return;
+							}
+							if (activeCell !== null) {
+								const activeRow = shownRows[activeCell.row];
+								const activeCol = ordered[activeCell.col];
+								if (opens && activeRow !== undefined && (e.key === ' ' || ((e.metaKey || e.ctrlKey) && e.key === 'Enter'))) {
+									e.preventDefault();
+									open(activeRow);
+									return;
+								}
+								if (
+									activeRow !== undefined &&
+									activeCol !== undefined &&
+									(e.key === 'F2' || (e.key === 'Enter' && isInlineEditable(activeRow, colOf(activeCol).field)))
+								) {
+									e.preventDefault();
+									editActiveSelection();
+									return;
+								}
+								if (
+									e.key.length === 1 &&
+									!e.metaKey &&
+									!e.ctrlKey &&
+									!e.altKey &&
+									activeRow !== undefined &&
+									activeCol !== undefined &&
+									isInlineEditable(activeRow, colOf(activeCol).field)
+								) {
+									const w = editWidgetOf(colOf(activeCol).field);
+									if (w === 'text' || w === 'state' || w === 'enum' || w === 'relation') {
+										e.preventDefault();
+										editActiveSelection(e.key);
+										return;
+									}
+								}
+								if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Tab'].includes(e.key)) {
+									if (e.key === 'Tab') {
+										e.preventDefault();
+										const nextCol = e.shiftKey
+											? Math.max(0, activeCell.col - 1)
+											: Math.min(ordered.length - 1, activeCell.col + 1);
+										const nextCell = { row: activeCell.row, col: nextCol };
+										activeCell = nextCell;
+										gridFocus.focus(nextCell);
+									} else {
+										gridFocus.grid_attrs().onkeydown(e);
+										if (gridFocus.active !== null) activeCell = gridFocus.active;
+									}
+								}
 							}
 						}}
 					>
@@ -1529,7 +2945,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 								cols.locked ? 'table-fixed' : 'w-max'
 							]}
 							style={cols.locked ? `width:${cols.total_width}px` : undefined}
-							data-selecting={selected.size > 0 ? 'true' : undefined}
+							data-selecting={selecting ? 'true' : undefined}
 						>
 							{#if cols.locked}
 								<colgroup>
@@ -1537,7 +2953,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 										<col style={`width:${cols.resolved_width(colOf(c).field)}px`} />
 									{/each}
 									<col data-table-filler />
-									{#if hasOverlay}<col style="width:0px" />{/if}
+									{#if hasOverlay}<col style={selectable ? 'width:36px' : 'width:0px'} />{/if}
 									{#if hasActions}<col style={`width:${cols.actions_width}px`} />{/if}
 								</colgroup>
 							{/if}
@@ -1552,26 +2968,28 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 										{@const canSortCol = sortableSet.has(f)}
 										{@const hAttrs = cols.header_attrs(f)}
 										<!-- drag a header horizontally to reorder the whole column live; click a sortable header to sort -->
-										<th
-											{...hAttrs}
-											onclick={(e) => {
-												if (
-													cols.just_dragged() ||
-													!canSortCol ||
-													(e.target instanceof Element &&
-														e.target.closest('button, input, [data-column-resize]'))
-												)
-													return;
-												toggleSort(f);
-											}}
-											aria-sort={sortDir === 'asc'
-												? 'ascending'
-												: sortDir === 'desc'
-													? 'descending'
-													: undefined}
-											class={[
-												'group bg-surface-table-header select-none',
-												isPinned ? 'sticky z-10' : 'relative',
+											{@const isColReadonly = hasAnyEditableColumn && !allRowsLocked && !isColumnInlineEditable(c)}
+											<th
+												{...hAttrs}
+												onclick={(e) => {
+													if (
+														cols.just_dragged() ||
+														!canSortCol ||
+														(e.target instanceof Element &&
+															e.target.closest('button, input, [data-column-resize]'))
+													)
+														return;
+													toggleSort(f);
+												}}
+												aria-sort={sortDir === 'asc'
+													? 'ascending'
+													: sortDir === 'desc'
+														? 'descending'
+														: undefined}
+												class={[
+													'group bg-surface-table-header select-none',
+													isColReadonly && 'bg-[color-mix(in_oklab,var(--color-background)_65%,var(--color-surface-table-header))]! border-l border-border/50 text-muted-foreground/80',
+													isPinned ? 'sticky z-10' : 'relative',
 												!touch.current && 'cursor-grab active:cursor-grabbing',
 												canSortCol && 'hover:text-foreground',
 												sortDir !== null && 'text-foreground!',
@@ -1598,6 +3016,21 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 														!cols.locked && colW === undefined && 'max-w-80'
 													]}>{colLabel(c)}</span
 												>
+												{#if hasAnyEditableColumn && !allRowsLocked && !isColumnInlineEditable(c)}
+													<span
+														data-column-readonly
+														title={columnReadonlyReason(f) ?? 'Read-only'}
+														class="text-muted-foreground/50 inline-flex shrink-0 items-center"
+													>
+														<Glyph name="lock" class="size-2.5" />
+													</span>
+												{:else if hasAnyEditableColumn && !allRowsLocked && exposed?.grants?.update !== 'conditional' && isColumnConditional(f)}
+													<span
+														data-column-conditional
+														title="Conditional — changes require approval or policy check"
+														class="border-brand/70 inline-block size-2 shrink-0 rounded-full border border-dashed"
+													></span>
+												{/if}
 												{#if sortDir !== null}<Glyph
 														name={sortDir === 'asc' ? 'up' : 'down'}
 														class="text-brand size-3 shrink-0"
@@ -1617,7 +3050,6 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 												last={isPinned ? ci === pinCount - 1 : ci === ordered.length - 1}
 												only={ordered.length === 1}
 												resized={cols.is_resized(f)}
-												trailing_offset={selectable && ci === ordered.length - 1}
 												hidden={hiddenCols.map((h) => ({
 													field: colOf(h).field,
 													label: colLabel(h)
@@ -1646,16 +3078,26 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 											class="bg-surface-table-header border-r-0! p-0!"
 										></th>{/if}
 									{#if hasOverlay}
-										<th class="bg-surface-table-header sticky right-0 z-20 w-0 p-0!">
-											{#if selectable}
+										<th
+											class={[
+												'bg-surface-table-header sticky right-0 z-20 p-0!',
+												selectable ? 'w-9' : 'w-0'
+											]}
+										>
+											{#if selectable && rows.some(recordRow)}
 												<div
-													class="pointer-events-none absolute top-1/2 right-3 flex -translate-y-1/2 items-center bg-gradient-to-l from-surface-table-header via-surface-table-header/95 to-transparent py-1 pl-4 opacity-0 transition-opacity group-hover/thead:pointer-events-auto group-hover/thead:opacity-100 group-focus-within/thead:pointer-events-auto group-focus-within/thead:opacity-100 in-data-[selecting=true]:pointer-events-auto in-data-[selecting=true]:opacity-100"
-													data-select-header
+													class={[
+														'flex h-full w-9 items-center justify-center transition-opacity motion-reduce:transition-none',
+														selecting
+															? 'opacity-100'
+															: 'opacity-45 hover:opacity-100 focus-within:opacity-100'
+													]}
 												>
 													<input
 														type="checkbox"
 														class="accent-brand border-border-control bg-card m-0 size-3.5 cursor-pointer rounded-[3.5px]"
 														aria-label={msg(text, 'table.selectAll')}
+														data-table-select-all
 														checked={pageAll(rows)}
 														onchange={(e) => togglePage(rows, e.currentTarget.checked)}
 													/>
@@ -1669,7 +3111,12 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 										></th>{/if}
 								</tr>
 							</thead>
-							<tbody class={refreshing ? 'opacity-60 transition-opacity' : undefined}>
+							<tbody
+								class={[
+									inlineEdit.editing === null && 'select-none',
+									refreshing && 'opacity-60 transition-opacity'
+								]}
+							>
 								{#if win.on}<tr aria-hidden="true" {@attach win.anchor}>
 										<td
 											colspan={span}
@@ -1683,14 +3130,20 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 									<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 									{@const held = approvalOf(row)}
 									{@const isSelected = recordRow(row) && selected.has(row.id)}
+									{@const isRowLocked =
+										hasAnyEditableColumn &&
+										!allRowsLocked &&
+										(exposed?.locks ?? []).some((lock) => matchesLock(row, lock.where))}
 									<tr
 										class={[
 											'group/row [&>td]:bg-[var(--row-bg)] [&>td]:transition-colors',
 											isSelected
 												? '[--row-bg:color-mix(in_oklab,var(--color-brand)_9%,var(--color-card))] hover:[--row-bg:color-mix(in_oklab,var(--color-brand)_14%,var(--color-card))]'
-												: '[--row-bg:var(--color-card)] hover:[--row-bg:color-mix(in_oklab,var(--color-muted)_45%,var(--color-card))]',
-											(opens || selectable) &&
-												'focus-visible:[&>td]:bg-accent cursor-pointer outline-none',
+												: isRowLocked
+													? '[--row-bg:color-mix(in_oklab,var(--color-background)_52%,var(--color-card))] hover:[--row-bg:color-mix(in_oklab,var(--color-background)_42%,var(--color-card))]'
+													: '[--row-bg:var(--color-card)] hover:[--row-bg:color-mix(in_oklab,var(--color-muted)_45%,var(--color-card))]',
+											(opens || selectable) && 'focus-visible:[&>td]:bg-accent outline-none',
+											(selecting || (opens && !inlineEditEnabled)) && 'cursor-pointer',
 											row_class?.(row),
 											!hasOverlay &&
 												held !== null &&
@@ -1707,14 +3160,43 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 										{@attach win.measure(winKey(i))}
 										{@attach row_trailing ? swipe.row(key) : undefined}
 										tabindex={opens || selectable ? 0 : undefined}
-										onclick={(e) => rowPress(e, row)}
+										onclick={(e) => {
+											if (suppressNextCellClick) {
+												suppressNextCellClick = false;
+												return;
+											}
+											if (
+												!inlineEditEnabled ||
+												(selectable &&
+													recordRow(row) &&
+													(selecting || mobileSelectMode || e.metaKey || e.ctrlKey))
+											) {
+												rowPress(e, row);
+											}
+										}}
 										onkeydown={(e) => {
 											if (row_trailing) swipe.row_attrs(key).onkeydown(e);
 											if (e.target === e.currentTarget) {
-												if (opens && e.key === 'Enter') {
+												if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+													const rowEls = [
+														...(tableEl?.querySelectorAll<HTMLTableRowElement>(
+															'tbody tr[tabindex="0"]'
+														) ?? [])
+													];
+													const pos = rowEls.indexOf(e.currentTarget);
+													const nextRow = rowEls[pos + (e.key === 'ArrowDown' ? 1 : -1)];
+													if (nextRow !== undefined) {
+														e.preventDefault();
+														nextRow.focus();
+													}
+												} else if (opens && e.key === 'Enter') {
 													e.preventDefault();
 													open(row);
-												} else if (selectable && recordRow(row) && (e.key === 'x' || e.key === 'X')) {
+												} else if (
+													selectable &&
+													recordRow(row) &&
+													(e.key === ' ' || e.key === 'x' || e.key === 'X')
+												) {
 													e.preventDefault();
 													toggleRowCheck(row.id, !selected.has(row.id), e.shiftKey);
 												}
@@ -1726,25 +3208,210 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 											{@const w = cols.locked ? cols.resolved_width(col.field) : cols.width_of(col.field)}
 											{@const isPinned = ci < pinCount}
 											{@const isSlot = activeSlotField === col.field}
+											{@const gridCoord = { row: i, col: ci }}
+											{@const isCellFocused = activeCell?.row === i && activeCell?.col === ci}
+											{@const rangeBounds = cellRange.bounds}
+											{@const isCellInRange = cellRange.contains(gridCoord)}
+											{@const isCellEditing = inlineEdit.is_editing(`${i}:${ci}`)}
+											{@const isPopoverOpen = popoverEdit?.row === i && popoverEdit?.col === ci}
+											{@const isDirty = isCellDirty(row, col.field)}
+											{@const cellErr = cellErrorOf(row, col.field)}
+											{@const cellEditReason = hasAnyEditableColumn ? inlineEditReason(row, col.field) : null}
+											{@const isColReadonly = hasAnyEditableColumn && !allRowsLocked && !isColumnInlineEditable(c)}
+											{@const isCellReadonly = hasAnyEditableColumn && cellEditReason !== null}
+											{@const isRowLockedOnly = isCellReadonly && !isColReadonly && !allRowsLocked}
+											{@const isCellConditional = hasAnyEditableColumn && !isCellReadonly && isColumnConditional(col.field)}
+											{@const isRangeMulti = isCellInRange && fillPlan !== null}
+											{@const isRangeAnchor =
+												isRangeMulti &&
+												fillPlan !== null &&
+												i === fillPlan.anchorCoord.row &&
+												ci === fillPlan.anchorCoord.col}
+											{@const rangeCompat =
+												isRangeMulti && !isRangeAnchor && fillPlan !== null
+													? fillPlan.anchorEditable
+														? canFillTarget(fillPlan.anchorRow, fillPlan.anchorField, row, col.field)
+														: { ok: false as const, reason: 'Anchor cell is read-only' }
+													: { ok: true as const }}
+											{@const isRangeLocked = isRangeMulti && isCellReadonly}
+											{@const isRangeMismatch = isRangeMulti && !isRangeAnchor && !isCellReadonly && !rangeCompat.ok}
+											{@const isRangeSkipped = isRangeLocked || isRangeMismatch}
+											{@const isFillCorner =
+												!isSlot &&
+												kind === 'model' &&
+												hasAnyEditableColumn &&
+												(rangeBounds !== null
+													? i === rangeBounds.bottom &&
+														ci === rangeBounds.right &&
+														(fillPlan !== null ? fillPlan.anchorEditable : isInlineEditable(row, col.field))
+													: isCellFocused && isInlineEditable(row, col.field))}
 											{@const cellShadows = isSlot
 												? ''
 												: [
 														ci === 0 && isSelected ? 'inset 2.5px 0 0 0 var(--color-brand)' : '',
 														isPinned && ci === pinCount - 1
 															? 'inset -1px 0 0 0 var(--color-border)'
+															: '',
+														isCellInRange && rangeBounds !== null && i === rangeBounds.top
+															? 'inset 0 2px 0 0 var(--color-brand)'
+															: '',
+														isCellInRange && rangeBounds !== null && i === rangeBounds.bottom
+															? 'inset 0 -2px 0 0 var(--color-brand)'
+															: '',
+														isCellInRange && rangeBounds !== null && ci === rangeBounds.left
+															? 'inset 2px 0 0 0 var(--color-brand)'
+															: '',
+														isCellInRange && rangeBounds !== null && ci === rangeBounds.right
+															? 'inset -2px 0 0 0 var(--color-brand)'
 															: ''
 													]
 														.filter(Boolean)
 														.join(', ')}
+											{@const rangeAttrs = cellRange.cell_attrs(gridCoord)}
 											<td
+												tabindex={isCellFocused ? 0 : -1}
 												data-column-cell={col.field}
 												data-column-slot={isSlot || undefined}
 												data-column-dragging={isSlot || undefined}
+												data-cell-dirty={isDirty || undefined}
+												data-cell-error={cellErr ?? undefined}
+												data-cell-readonly={isCellReadonly || undefined}
+												data-cell-conditional={isCellConditional || undefined}
+												data-cell-state={isRangeMulti
+													? isRangeLocked
+														? 'locked'
+														: isRangeMismatch
+															? 'mismatch'
+															: 'compatible'
+													: undefined}
+												data-cell-anchor={isRangeAnchor || undefined}
+												data-cell-compatible={(isRangeMulti && !isRangeSkipped) || undefined}
+												data-cell-mismatch={isRangeMismatch || undefined}
+												data-cell-skipped={isRangeSkipped || undefined}
+												data-cell-focused={isCellFocused || undefined}
+												data-cell-selected={isCellInRange || undefined}
+												data-cell-editing={(isCellEditing || isPopoverOpen) || undefined}
+												title={cellErr !== null
+													? `Invalid: ${cellErr}`
+													: isRangeMismatch && !rangeCompat.ok
+														? rangeCompat.reason
+														: isCellReadonly
+															? (cellEditReason ?? undefined)
+															: isCellConditional
+																? 'Conditional — changes may require approval'
+																: undefined}
+												{@attach gridFocus.cell(gridCoord)}
+												onmousedown={(e) => {
+													if (!cellGridInteractive || e.button !== 0 || isCellEditing || isPopoverOpen || isEditableTarget(e.target)) return;
+													if (e.target instanceof Element && e.target.closest('button, a, [data-cell-popover]')) return;
+													if (!selecting && !e.metaKey && !e.ctrlKey) e.preventDefault();
+												}}
+												onpointerdown={(e) => {
+													if (!cellGridInteractive || e.button !== 0 || isCellEditing || isPopoverOpen || isEditableTarget(e.target)) return;
+													if (e.target instanceof Element && e.target.closest('button, a, [data-cell-popover]')) return;
+													if (selecting || e.metaKey || e.ctrlKey) return;
+													e.preventDefault();
+													e.currentTarget.focus({ preventScroll: true });
+													suppressNextCellClick = false;
+													dragMode = e.shiftKey ? { kind: 'none' } : { kind: 'range', moved: false };
+													rangeAttrs.onpointerdown(e);
+													activeCell = gridCoord;
+												}}
+												onpointerenter={() => {
+													if (cellGridInteractive && (cellRange.dragging || dragMode.kind === 'fill')) {
+														if (dragMode.kind === 'range') dragMode = { kind: 'range', moved: true };
+														cellRange.extend(gridCoord);
+													}
+												}}
+												onclick={(e) => {
+													if (!cellGridInteractive) return;
+													if (isCellEditing || isPopoverOpen || isEditableTarget(e.target)) {
+														e.stopPropagation();
+														return;
+													}
+													if (e.target instanceof Element && e.target.closest('button, a, [data-cell-popover]')) return;
+													if (suppressNextCellClick) {
+														e.stopPropagation();
+														suppressNextCellClick = false;
+														return;
+													}
+													if (!selecting && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+														e.stopPropagation();
+														if (activeCell?.row !== i || activeCell?.col !== ci) {
+															activeCell = gridCoord;
+															cellRange.start(gridCoord);
+															e.currentTarget.focus({ preventScroll: true });
+														}
+													}
+												}}
+												ondblclick={(e) => {
+													if (!inlineEditEnabled || isCellEditing || isPopoverOpen || isEditableTarget(e.target)) return;
+													if (e.target instanceof Element && e.target.closest('button, a, [data-cell-popover]')) return;
+													if (kind === 'model' && !col.cell) {
+														e.stopPropagation();
+														activeCell = gridCoord;
+														startInlineEdit(i, ci);
+													}
+												}}
 												class={[
-													isPinned && 'sticky z-[1]',
-													isSlot && !isPinned && 'relative',
+													'outline-none',
+													isPinned ? 'sticky z-[1]' : 'relative',
+													isColReadonly && 'border-l border-border/35',
+													!selecting &&
+														(isCellReadonly
+															? 'cursor-default'
+															: hasAnyEditableColumn &&
+																'cursor-cell hover:bg-[color-mix(in_oklab,var(--color-brand)_6%,var(--color-card))]!'),
+													!isSelected &&
+														!isRangeMulti &&
+														!isSlot &&
+														cellErr === null &&
+														isColReadonly &&
+														'bg-[color-mix(in_oklab,var(--color-background)_58%,var(--color-card))]! text-muted-foreground/65',
+													!isSelected &&
+														!isRangeMulti &&
+														!isSlot &&
+														cellErr === null &&
+														isRowLockedOnly &&
+														'text-muted-foreground/65',
+													isRangeLocked &&
+														!isSlot &&
+														cellErr === null &&
+														'bg-[color-mix(in_oklab,var(--color-background)_62%,var(--color-card))]! text-muted-foreground/65',
 													isSlot &&
 														'bg-[color-mix(in_oklab,var(--color-brand)_6%,var(--color-card))]! after:pointer-events-none after:absolute after:inset-0 after:border-x-[1.5px] after:border-dashed after:border-x-[color-mix(in_oklab,var(--color-brand)_60%,var(--color-border))] group-last/row:after:border-b-[1.5px] group-last/row:after:border-b-[color-mix(in_oklab,var(--color-brand)_60%,var(--color-border))] [&>*]:invisible',
+													cellErr !== null &&
+														!isSlot &&
+														'bg-[color-mix(in_oklab,var(--color-destructive)_11%,var(--color-card))]! ring-destructive z-[2] ring-1 ring-inset',
+													isDirty &&
+														!isSelected &&
+														!isSlot &&
+														!isCellInRange &&
+														cellErr === null &&
+														'bg-[color-mix(in_oklab,var(--color-warning)_10%,var(--color-card))]!',
+													isCellInRange &&
+														!isSlot &&
+														!isCellReadonly &&
+														!isRangeMismatch &&
+														cellErr === null &&
+														(isRangeAnchor
+															? 'bg-[color-mix(in_oklab,var(--color-brand)_22%,var(--color-card))]!'
+															: 'bg-[color-mix(in_oklab,var(--color-brand)_14%,var(--color-card))]!'),
+													isRangeMismatch &&
+														!isSlot &&
+														cellErr === null &&
+														'bg-[color-mix(in_oklab,var(--color-muted)_30%,var(--color-card))]! outline-1 -outline-offset-2 outline-dotted outline-brand/70',
+													isCellFocused &&
+														!isSlot &&
+														!isRangeMulti &&
+														(cellErr !== null
+															? 'ring-destructive z-[2] ring-2 ring-inset'
+															: isCellReadonly
+																? 'ring-muted-foreground/45 z-[2] ring-2 ring-inset'
+																: isCellConditional
+																	? 'z-[2] outline-2 -outline-offset-2 outline-dashed outline-brand'
+																	: 'ring-brand z-[2] ring-2 ring-inset'),
+													isCellFocused && !isSlot && isRangeMulti && 'z-[2]',
 													numeric(col.field) && 'text-right font-mono tabular-nums',
 													ci === 0 && 'text-[13px] font-medium',
 													embedded && 'align-middle',
@@ -1758,7 +3425,45 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 													.filter(Boolean)
 													.join(';') || undefined}
 											>
-												{#if kind === 'local' && on_change && col.edit && !col.cell}
+												{#if isCellEditing}
+													{@const liveCheck = parseInlineValue(row, col.field, inlineEdit.draft)}
+													<input
+														{@attach inlineEdit.input}
+														type="text"
+														value={inlineEdit.draft}
+														aria-invalid={!liveCheck.ok ? 'true' : undefined}
+														title={!liveCheck.ok ? liveCheck.reason : undefined}
+														oninput={(e) => (inlineEdit.draft = e.currentTarget.value)}
+														onkeydown={(e) => {
+															if (e.key === 'Enter') {
+																e.preventDefault();
+																inlineEdit.commit('enter-key');
+																const next = { row: Math.min(shownRows.length - 1, i + 1), col: ci };
+																activeCell = next;
+																gridFocus.focus(next);
+															} else if (e.key === 'Tab') {
+																e.preventDefault();
+																inlineEdit.commit('tab-key');
+																const nextCol = e.shiftKey
+																	? Math.max(0, ci - 1)
+																	: Math.min(ordered.length - 1, ci + 1);
+																const next = { row: i, col: nextCol };
+																activeCell = next;
+																gridFocus.focus(next);
+															} else if (e.key === 'Escape') {
+																e.preventDefault();
+																inlineEdit.cancel('escape-key');
+															}
+														}}
+														onblur={() => inlineEdit.commit('focus-out')}
+														data-inline-editor={col.field}
+														class={[
+															'bg-background text-foreground h-7 w-full rounded-sm border px-1.5 text-xs outline-none',
+															!liveCheck.ok ? 'border-destructive text-destructive' : 'border-brand',
+															numeric(col.field) && 'text-right font-mono tabular-nums'
+														]}
+													/>
+												{:else if kind === 'local' && on_change && col.edit && !col.cell}
 													{@const value = valueAt(row, col.field)}
 													<input
 														class="border-input h-7 w-full rounded-sm border px-1"
@@ -1767,26 +3472,257 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 														onchange={(e) => edit(row, col.field, e.currentTarget.value)}
 													/>
 												{:else}
-													<!-- one line: every row keeps its height, a long value truncates, its full text appears only when truncated -->
-													<div
-														class={[
-															// whatever draws the cell (a read-only field wraps by default) keeps that line
-															'truncate [&_[data-enum-list]]:flex-nowrap [&_*:not(textarea)]:whitespace-nowrap [&_[data-readonly]>span:first-child]:truncate',
-															!cols.locked && w === undefined && 'max-w-80'
-														]}
-														onmouseenter={(e) => {
-															if (!col.cell) syncOverflowTitle(e.currentTarget, fullText(row, col.field));
-														}}
-													>
-														{#if ci === 0 && held?.pending_delete === true}<Badge
-																variant="destructive"
-																class="mr-1.5 align-middle"
-																data-pending-delete-badge
+													{#if isPopoverOpen && popoverEdit !== null}
+														{@const activeEdit = popoverEdit}
+														{@const relSpec = relationOf(activeEdit.field)}
+														{@const editorKind =
+															kindOf(activeEdit.field) ??
+															(relSpec !== undefined
+																? {
+																		kind: 'ref' as const,
+																		to: relSpec.targets.length === 1 ? (relSpec.targets[0] ?? '') : [...relSpec.targets]
+																	}
+																: undefined)}
+														<Popover.Root
+															open={true}
+															on_open_change={(o) => {
+																if (!o) editSession = { kind: 'idle' };
+															}}
+														>
+															<Popover.Trigger>
+																{#snippet child({ props })}
+																	<div {...props} class="truncate">
+																		{@render cell(row, col)}
+																	</div>
+																{/snippet}
+															</Popover.Trigger>
+															<Popover.Content
+																bind:ref={popoverPanelEl}
+																align="start"
+																side="bottom"
+																class="z-50 w-64 p-2 text-xs"
+																data-cell-popover={col.field}
+																data-inline-editor={col.field}
+																on_open_auto_focus={(event) => {
+																	const input =
+																		popoverPanelEl?.querySelector<HTMLInputElement>(
+																			'[data-cell-combobox-search]'
+																		) ?? null;
+																	if (input !== null) {
+																		event.preventDefault();
+																		input.focus({ preventScroll: true });
+																		const len = input.value.length;
+																		input.setSelectionRange(len, len);
+																	}
+																}}
 															>
-																{msg(text, 'table.pendingDelete')}
-															</Badge>{/if}
-														{@render cell(row, col)}
-													</div>
+																{#if activeEdit.widget === 'state' || activeEdit.widget === 'enum' || activeEdit.widget === 'relation'}
+																	{@const opts = popoverChoices(activeEdit)}
+																	<div class="flex flex-col gap-1.5">
+																		<div class="border-input bg-background flex items-center gap-1.5 rounded-sm border px-2 py-1">
+																			<Glyph name="search" class="text-muted-foreground size-3 shrink-0" />
+																			<input
+																				{@attach focusInput}
+																				type="text"
+																				value={activeEdit.query}
+																				placeholder={`Search ${colLabel(c)}…`}
+																				data-cell-combobox-search
+																				oninput={(e) => {
+																					if (editSession.kind === 'popover') {
+																						editSession.query = e.currentTarget.value;
+																						editSession.highlight = 0;
+																					}
+																				}}
+																				onkeydown={(e) => {
+																					if (e.key === 'Escape') {
+																						e.preventDefault();
+																						const back = { row: activeEdit.row, col: activeEdit.col };
+																						editSession = { kind: 'idle' };
+																						queueMicrotask(() => gridFocus.focus(back));
+																					} else if (e.key === 'ArrowDown') {
+																						e.preventDefault();
+																						if (editSession.kind === 'popover' && opts.length > 0) {
+																							editSession.highlight = (editSession.highlight + 1) % opts.length;
+																						}
+																					} else if (e.key === 'ArrowUp') {
+																						e.preventDefault();
+																						if (editSession.kind === 'popover' && opts.length > 0) {
+																							editSession.highlight = (editSession.highlight - 1 + opts.length) % opts.length;
+																						}
+																					} else if (e.key === 'Enter') {
+																						e.preventDefault();
+																						const picked = opts[activeEdit.highlight] ?? opts[0];
+																						if (picked !== undefined) commitPopoverEdit(picked.value, picked.label);
+																					}
+																				}}
+																				class="placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-xs outline-none"
+																			/>
+																		</div>
+																		<div class="flex max-h-48 flex-col gap-0.5 overflow-y-auto" role="listbox">
+																			{#if activeEdit.widget === 'relation' && relationHits.loading && opts.length === 0}
+																				<p class="text-muted-foreground px-2 py-1.5 text-xs">Searching…</p>
+																			{:else}
+																				{#each opts as opt, oi (opt.value)}
+																					{@const isCurrent = String(activeEdit.value ?? '') === opt.value}
+																					<button
+																						type="button"
+																						role="option"
+																						aria-selected={isCurrent}
+																						data-cell-option={opt.value}
+																						class={[
+																							'flex items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-xs transition-colors',
+																							oi === activeEdit.highlight ? 'bg-accent text-foreground' : 'hover:bg-accent/70'
+																						]}
+																						onclick={() => commitPopoverEdit(opt.value, opt.label)}
+																					>
+																						<span class="truncate font-medium">{opt.label}</span>
+																						{#if isCurrent}
+																							<Glyph name="check" class="text-brand size-3 shrink-0" />
+																						{/if}
+																					</button>
+																				{:else}
+																					<p class="text-muted-foreground px-2 py-1.5 text-xs">No matching options</p>
+																				{/each}
+																			{/if}
+																			{#if (activeEdit.widget === 'enum' && kindOf(activeEdit.field)?.optional === true) || (activeEdit.widget === 'relation' && (relationOf(activeEdit.field)?.optional === true || kindOf(activeEdit.field)?.optional === true))}
+																				<button
+																					type="button"
+																					class="text-muted-foreground hover:bg-accent mt-0.5 border-t px-2 pt-1.5 pb-1 text-left text-xs"
+																					onclick={() => commitPopoverEdit(null)}
+																				>
+																					Clear value
+																				</button>
+																			{/if}
+																		</div>
+																		{#if activeEdit.widget === 'state'}
+																			<p class="text-muted-foreground border-t pt-1 text-[10px]">
+																				Only legal state transitions shown
+																			</p>
+																		{/if}
+																	</div>
+																{:else if editorKind !== undefined}
+																	<div class="flex flex-col gap-2">
+																		<div class="text-muted-foreground flex items-center justify-between text-[11px] font-medium">
+																			<span>{colLabel(c)}{activeEdit.targets.length > 1 ? ` · ${activeEdit.targets.length} cells` : ''}</span>
+																			{#if isColumnConditional(activeEdit.field)}
+																				<span class="border-brand/60 text-brand-text rounded border border-dashed px-1 text-[10px]">Approval</span>
+																			{/if}
+																		</div>
+																		<Editor
+																			{ctx}
+																			kind={editorKind}
+																			name={activeEdit.field}
+																			value={activeEdit.value}
+																			row={presentRow(row)}
+																			relation={relSpec}
+																			on_change={(nextVal) => {
+																				if (editSession.kind !== 'popover') return;
+																				editSession.value = nextVal;
+																				if (relSpec !== undefined && relSpec.targets.length === 1) {
+																					commitPopoverEdit(nextVal);
+																				}
+																			}}
+																		/>
+																		{#if relSpec === undefined || relSpec.targets.length > 1}
+																			<div class="flex items-center justify-end gap-1.5 border-t pt-2">
+																				<Button variant="ghost" class="h-6 px-2 text-xs" onclick={() => (editSession = { kind: 'idle' })}>
+																					Cancel
+																				</Button>
+																				<Button
+																					variant="default"
+																					class="h-6 px-2.5 text-xs"
+																					data-cell-popover-apply
+																					onclick={() => commitPopoverEdit(activeEdit.value)}
+																				>
+																					Apply
+																				</Button>
+																			</div>
+																		{/if}
+																	</div>
+																{/if}
+															</Popover.Content>
+														</Popover.Root>
+													{:else if editWidgetOf(col.field) === 'bool' && !isCellReadonly && hasAnyEditableColumn}
+														<div class="flex items-center">
+															<Checkbox
+																checked={valueAt(presentRow(row), col.field) === true}
+																on_checked_change={(checked) =>
+																	stageTypedEdits([{ row: i, col: ci, value: checked === true }])}
+																aria-label={colLabel(c)}
+															/>
+														</div>
+													{:else}
+														<!-- one line: every row keeps its height, a long value truncates, its full text appears only when truncated -->
+														<div
+															class={[
+																// whatever draws the cell (a read-only field wraps by default) keeps that line
+																'truncate [&_[data-enum-list]]:flex-nowrap [&_*:not(textarea)]:whitespace-nowrap [&_[data-readonly]>span:first-child]:truncate',
+																!cols.locked && w === undefined && 'max-w-80'
+															]}
+															onmouseenter={(e) => {
+																if (!col.cell) syncOverflowTitle(e.currentTarget, fullText(row, col.field));
+															}}
+														>
+															{#if ci === 0 && held?.pending_delete === true}<Badge
+																	variant="destructive"
+																	class="mr-1.5 align-middle"
+																	data-pending-delete-badge
+																>
+																	{msg(text, 'table.pendingDelete')}
+																</Badge>{/if}
+															{@render cell(row, col)}
+														</div>
+													{/if}
+													{#if ci === 0 && isRowLocked && !isSlot}
+														<span
+															data-row-locked
+															title={msg(text, 'record.locked')}
+															class="text-muted-foreground/60 pointer-events-none absolute top-1/2 right-2 z-[2] -translate-y-1/2 transition-opacity group-hover/row:opacity-0"
+														>
+															<Glyph name="lock" class="size-3 shrink-0" />
+														</span>
+													{/if}
+													{#if ci === 0 && opens && inlineEditEnabled && !isSlot}
+														<div
+															class="pointer-events-none absolute top-1/2 right-1 z-[3] flex -translate-y-1/2 items-center bg-gradient-to-l from-[var(--row-bg)] via-[var(--row-bg)] to-transparent py-1 pl-6 opacity-0 transition-opacity group-hover/row:pointer-events-auto group-hover/row:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
+														>
+															<button
+																type="button"
+																data-row-open
+																aria-label={`${msg(text, 'table.open')} ${fullText(row, col.field)}`}
+																class="border-border bg-card text-muted-foreground hover:text-foreground hover:border-foreground/30 inline-flex h-5 cursor-pointer items-center gap-1 rounded border px-1.5 text-[11px] font-medium shadow-2xs"
+																onclick={(e) => {
+																	e.stopPropagation();
+																	open(row);
+																}}
+															>
+																<Glyph name="panel" class="size-2.5" />
+																<span>{msg(text, 'table.open')}</span>
+															</button>
+														</div>
+													{/if}
+													{#if cellErr !== null && !isSlot}
+														<span
+															data-error-mark
+															title={`Invalid: ${cellErr}`}
+															class="border-t-destructive pointer-events-none absolute top-0 right-0 z-[2] size-0 border-t-[6px] border-l-[6px] border-l-transparent"
+														></span>
+													{:else if isDirty && !isSlot}
+														<span
+															data-dirty-mark
+															title={`Modified (was: ${show(committedValue(row, col.field), client?.locale) || '—'})`}
+															class="border-t-warning pointer-events-none absolute top-0 right-0 z-[2] size-0 border-t-[6px] border-l-[6px] border-l-transparent"
+														></span>
+													{/if}
+													{#if isFillCorner}
+														<!-- svelte-ignore a11y_no_static_element_interactions -->
+														<span
+															data-fill-handle
+															title="Drag to expand selection and fill compatible cells"
+															class="bg-brand border-card absolute right-[-3px] bottom-[-3px] z-[4] size-2 cursor-crosshair rounded-[1px] border"
+															onpointerdown={(e) => startFillDrag(e, gridCoord)}
+														></span>
+													{/if}
 												{/if}
 											</td>
 										{/each}
@@ -1796,7 +3732,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 												class="border-r-0! p-0!"
 											></td>{/if}
 										{#if hasOverlay}
-											<td class="sticky right-0 z-[2] w-0 p-0!">
+											<td class={['sticky right-0 z-[2] p-0!', selectable ? 'w-9' : 'w-0']}>
 												{#if held !== null}
 													<span
 														class={[
@@ -1809,8 +3745,10 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 												{#if selectable && recordRow(row)}
 													<div
 														class={[
-															'pointer-events-none absolute top-1/2 flex -translate-y-1/2 items-center bg-gradient-to-l from-[var(--row-bg)] via-[var(--row-bg)] to-transparent py-1.5 pl-5 opacity-0 transition-opacity group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 in-data-[selecting=true]:pointer-events-auto in-data-[selecting=true]:opacity-100',
-															row_trailing ? 'right-10' : 'right-3'
+															'flex h-full w-9 items-center justify-center transition-opacity motion-reduce:transition-none',
+															selecting || isSelected
+																? 'pointer-events-auto opacity-100'
+																: 'pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100'
 														]}
 														data-row-select
 													>
@@ -1832,10 +3770,11 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 												{#if row_trailing}
 													<div
 														class={[
-															'absolute top-1/2 right-0 -translate-y-1/2 bg-[var(--row-bg)] transition-opacity',
+															'absolute top-1/2 -translate-y-1/2 bg-[var(--row-bg)] transition-opacity',
+															selectable ? 'right-9' : 'right-0',
 															revealed === key
 																? 'pointer-events-auto opacity-100'
-																: 'pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100'
+																: 'pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100'
 														]}
 														data-row-trailing
 														data-revealed={revealed === key || undefined}

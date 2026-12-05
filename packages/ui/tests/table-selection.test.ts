@@ -119,7 +119,7 @@ it.live('select all uses record IDs rather than local row positions', () =>
 				{ id: 'run-b', name: 'February' }
 			])
 		);
-		element<HTMLInputElement>(target, 'thead input[type=checkbox]').click();
+		element<HTMLButtonElement>(target, '[data-table-footer] [data-select-page]').click();
 		yield* browser(() => settle());
 		yield* browser(() => menu());
 		required(button('Export selected')).click();
@@ -470,5 +470,74 @@ it.live('selected rows swap --row-bg classes cleanly without conflicting default
 		assert.ok(!first.className.includes('[--row-bg:var(--color-card)]'));
 		assert.ok(!first.className.includes('hover:[--row-bg:color-mix(in_oklab,var(--color-muted)_45%'));
 		assert.ok(second.className.includes('[--row-bg:var(--color-card)]'));
+	})
+);
+
+it.live('row selector uses pure hover/selecting classes (never focus-within), footer unhides columns, and cell selection + keyboard copy work', () =>
+	Effect.gen(function* () {
+		let copied = '';
+		const prevClipboard = navigator.clipboard;
+		Object.defineProperty(navigator, 'clipboard', {
+			configurable: true,
+			value: {
+				writeText: async (text: string) => {
+					copied = text;
+				}
+			}
+		});
+		try {
+			const { target } = yield* browser(() =>
+				show(
+					[
+						{ id: 'run-a', name: 'January', code: 'M1' },
+						{ id: 'run-b', name: 'February', code: 'M2' }
+					],
+					['name', 'code']
+				)
+			);
+			const table = element<HTMLTableElement>(target, 'table');
+			const firstRow = required(target.querySelectorAll<HTMLTableRowElement>('tbody tr')[0]);
+			const firstSelect = element<HTMLElement>(firstRow, '[data-row-select]');
+			assert.ok(firstSelect.className.includes('group-hover/row:opacity-100'));
+			assert.ok(!firstSelect.className.includes('group-focus-within'));
+
+			// Clicking a non-lead cell focuses/selects it and Cmd+C copies cell text
+			const codeCell = element<HTMLTableCellElement>(firstRow, 'td[data-column-cell="code"]');
+			codeCell.click();
+			yield* browser(settle);
+			assert.equal(codeCell.dataset.cellFocused, 'true');
+			const wide = element<HTMLElement>(target, '[data-table-wide]');
+			wide.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', metaKey: true, bubbles: true }));
+			yield* browser(settle);
+			assert.equal(copied, 'M1');
+			wide.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+			yield* browser(settle);
+			assert.equal(codeCell.dataset.cellFocused, undefined);
+
+			// Hide a column and verify footer unhide control restores it
+			element<HTMLButtonElement>(target, '[data-column-menu="code"]').click();
+			yield* browser(settle);
+			const hideItem = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((el) =>
+				textOf(el).includes('Hide')
+			);
+			required(hideItem).click();
+			yield* browser(settle);
+			assert.equal(target.querySelector('[data-column="code"]'), null);
+			element<HTMLButtonElement>(target, '[data-hidden-columns-trigger]').click();
+			yield* browser(settle);
+			element<HTMLButtonElement>(document, '[data-unhide-column="code"]').click();
+			yield* browser(settle);
+			assert.ok(target.querySelector('[data-column="code"]'));
+
+			// Keyboard Cmd/Ctrl+A selects all rows and Cmd/Ctrl+C copies TSV to clipboard
+			wide.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', metaKey: true, bubbles: true }));
+			yield* browser(settle);
+			assert.equal(table.getAttribute('data-selecting'), 'true');
+			wide.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', metaKey: true, bubbles: true }));
+			yield* browser(settle);
+			assert.equal(copied, 'Name\tCode\nJanuary\tM1\nFebruary\tM2');
+		} finally {
+			Object.defineProperty(navigator, 'clipboard', { configurable: true, value: prevClipboard });
+		}
 	})
 );

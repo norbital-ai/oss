@@ -45,6 +45,13 @@ Policies, teams, limits, approvals: `norbital-platform`, `references/approvals-a
 
 ## Limits
 
+- **Architectural constraints (mandatory across all authored models, automations, services, and pages):**
+  - **No implicit state machines:** Never model workflow, form, or async UI state with parallel booleans (`isLoading`, `isError`, `isSuccess`). Use `kind: 'state'` on models, explicit discriminated unions (`state` / `kind` / `_tag`) in code, and `async_action` / `query.state` in pages.
+  - **No legacy code:** Never leave backwards-compatibility shims, deprecated aliases, dual paths, or dead fallbacks. Delete replaced fields, helpers, and code completely.
+  - **Make illegal states unrepresentable:** Express invariants with strict TypeScript / Effect `Schema` unions, required fields, DB constraints, and state locks rather than loose optional fields.
+  - **No silent failures:** Never swallow errors in empty `catch` blocks or mask missing/invalid data with silent defaults. Fail explicitly with `ctx.refuse` or typed Effect errors.
+  - **No speculative abstractions:** Keep code flat and concrete; do not create wrappers or utilities until a real pattern repeats 3+ times.
+  - **Effect-first:** Use Effect v4 primitives (`Effect.fn`, `Effect.gen`, `Effect.catchTag`, `Schema`, `Result`, `Option`, `BigDecimal`, `Clock`) and native Fuselage `ctx.*` / `@norbital-ai/ui` primitives rather than handrolling equivalents.
 - A compatible type does not prove runtime authority. A green build is not a test run.
 - On a failed probe, use its diagnostic or narrow it; never cast or guess.
 - A generated name appears after the next check.

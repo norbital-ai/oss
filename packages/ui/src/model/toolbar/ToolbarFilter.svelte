@@ -28,6 +28,7 @@ A toolbar filter trigger with an active-condition count and a popover for custom
 		on_open_change,
 		children
 	}: ToolbarFilterProps = $props();
+	let panelEl = $state<HTMLElement | null>(null);
 </script>
 
 <Popover.Root bind:open on_open_change={(value) => on_open_change?.(value)}>
@@ -65,6 +66,7 @@ A toolbar filter trigger with an active-condition count and a popover for custom
 		{/snippet}
 	</Popover.Trigger>
 	<Popover.Content
+		bind:ref={panelEl}
 		align="start"
 		role="dialog"
 		aria-label={label}
@@ -74,6 +76,28 @@ A toolbar filter trigger with an active-condition count and a popover for custom
 			panel_class
 		)}
 		data-view-panel
+		on_open_auto_focus={(event) => {
+			const focusInput = () => {
+				const input =
+					panelEl?.querySelector<HTMLInputElement>('[data-describe] input:not([disabled])') ??
+					panelEl?.querySelector<HTMLInputElement>(
+						'input:not([type=checkbox]):not([disabled])'
+					) ??
+					null;
+				if (input !== null) {
+					input.focus({ preventScroll: true });
+					return true;
+				}
+				return false;
+			};
+			if (focusInput()) {
+				event.preventDefault();
+			} else {
+				requestAnimationFrame(() => {
+					if (open) focusInput();
+				});
+			}
+		}}
 	>
 		{@render children()}
 	</Popover.Content>

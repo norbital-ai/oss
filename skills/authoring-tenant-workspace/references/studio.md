@@ -5,7 +5,7 @@ Each person edits source on a linear line of commits on top of live, reviewed on
 ## Loop
 
 1. **Read:** `workspace_read` (reads files and lists directories), `workspace_glob`, `workspace_grep`, `workspace_lang`.
-2. **Edit:** `workspace_write` (whole file), `workspace_edit` (targeted replacement; pass `edits: [{ oldString, newString }]` to apply multiple hunks in one file in one call), `workspace_move` (omit `to` to delete). Edits stay in your working tree without building, checking or touching preview. Finish the source, then diagnose before migrating.
+2. **Edit:** `workspace_write` (whole file), `workspace_edit` (targeted single replacement), `workspace_patch` (multi-file/multi-hunk patch), `workspace_move` (omit `to` to delete). Edits stay in your working tree without building, checking or touching preview. Finish the source, then diagnose before migrating.
 3. **Dependencies:** `workspace_install` adds one exact release to the working tree.
 4. **Migrate:** after a schema change, `workspace_migrate` generates the pending migration into the working tree (rewriting in place until committed), refreshes generated types, and runs migrations on the preview database with optional before/after SQL checks. Review destructive steps requiring `-- accept:`. Resolve type-refresh errors before querying new names with `workspace_lang`.
 5. **Commit:** `workspace_commit` checkpoints the working tree in any state (no diagnosis or test required).

@@ -59,19 +59,19 @@ const isLoopCallback = (node: ts.Node): boolean => {
 	return method === 'forEach' || method === 'map' || method === 'flatMap';
 };
 
-function sdkMethodOf(call: ts.CallExpression): string | undefined {
+function toolMethodOf(call: ts.CallExpression): string | undefined {
 	const expr = call.expression;
 	if (
 		ts.isPropertyAccessExpression(expr) &&
 		ts.isIdentifier(expr.expression) &&
-		expr.expression.text === 'sdk'
+		expr.expression.text === 'tools'
 	) {
 		return expr.name.text;
 	}
 	if (
 		ts.isElementAccessExpression(expr) &&
 		ts.isIdentifier(expr.expression) &&
-		expr.expression.text === 'sdk' &&
+		expr.expression.text === 'tools' &&
 		ts.isStringLiteral(expr.argumentExpression)
 	) {
 		return expr.argumentExpression.text;
@@ -82,6 +82,11 @@ function sdkMethodOf(call: ts.CallExpression): string | undefined {
 	}
 	return undefined;
 }
+
+const isConsoleCall = (call: ts.CallExpression): boolean =>
+	ts.isPropertyAccessExpression(call.expression) &&
+	ts.isIdentifier(call.expression.expression) &&
+	call.expression.expression.text === 'console';
 
 const isMutatingMethod = (method: string): boolean =>
 	MUTATING_SDK_METHODS.has(method) || method.startsWith('mcp__');
@@ -98,12 +103,21 @@ export function createTsCodeModeLinter(): (
 	let lastProgram: ts.Program | undefined;
 
 	return (code, options): CodeModeScriptLintResult => {
-		const wrapped = `async function __codeModeMain(input: CodeModeInput): Promise<unknown> {\n${code}\n}\n`;
+		const wrapped = `async function __codeModeMain(input: CodeModeInput) {\n${code}\n}\n`;
 		const scriptName = 'script.ts';
 		const dtsName = 'sdk.d.ts';
 
 		const scriptSf = ts.createSourceFile(scriptName, wrapped, ts.ScriptTarget.ES2024, true);
-		const dtsSf = ts.createSourceFile(dtsName, options.sdkDts, ts.ScriptTarget.ES2024, true);
+		const inputsDecl =
+			options.inputNames !== undefined && options.inputNames.length > 0
+				? `\ndeclare const inputs: { ${options.inputNames.map((name) => `readonly ${name}: string;`).join(' ')} };`
+				: '';
+		const dtsSf = ts.createSourceFile(
+			dtsName,
+			`${options.sdkDts}${inputsDecl}`,
+			ts.ScriptTarget.ES2024,
+			true
+		);
 
 		const host: ts.CompilerHost = {
 			getSourceFile: (fileName) => {
@@ -148,8 +162,10 @@ export function createTsCodeModeLinter(): (
 
 		// 2. Custom AST lint rules
 		const mainFn = scriptSf.statements[0];
+		let implicitFinalExpr: { readonly start: number; readonly end: number } | undefined;
 		if (mainFn !== undefined && ts.isFunctionDeclaration(mainFn) && mainFn.body !== undefined) {
 			let hasTopLevelReturn = false;
+			let hasConsoleLog = false;
 			const mutationSites: { readonly method: string; readonly line: number; readonly column: number }[] = [];
 
 			const visit = (node: ts.Node, loopDepth: number, fnDepth: number): void => {
@@ -180,7 +196,7 @@ export function createTsCodeModeLinter(): (
 						severity: 'error',
 						line,
 						column,
-						message: `'${node.text}' is not available in the isolate; use \`sdk.*\`${options.http ? ' or `http()`' : ''}.`
+						message: `'${node.text}' is not available in the isolate; use \`tools.*\`${options.http ? ' or `http()`' : ''}.`
 					});
 				}
 
@@ -229,7 +245,7 @@ export function createTsCodeModeLinter(): (
 						severity: 'error',
 						line,
 						column,
-						message: 'Dynamic `import()` is forbidden in Code Mode scripts; use `sdk.*`.'
+						message: 'Dynamic `import()` is forbidden in Code Mode scripts; use `tools.*`.'
 					});
 				}
 				if (
@@ -294,7 +310,8 @@ export function createTsCodeModeLinter(): (
 				}
 
 				if (ts.isCallExpression(node)) {
-					const method = sdkMethodOf(node);
+					if (isConsoleCall(node)) hasConsoleLog = true;
+					const method = toolMethodOf(node);
 					const isHttp = ts.isIdentifier(node.expression) && node.expression.text === 'http';
 					if (method !== undefined || isHttp) {
 						const { line, column } = posOf(scriptSf, node.getStart(scriptSf));
@@ -304,7 +321,7 @@ export function createTsCodeModeLinter(): (
 								severity: 'error',
 								line,
 								column,
-								message: `Call to '${method ? `sdk.${method}` : 'http'}()' must be awaited, returned, or collected in Promise.all.`
+								message: `Call to '${method ? `tools.${method}` : 'http'}()' must be awaited, returned, or collected in Promise.all.`
 							});
 						}
 						if (method !== undefined && isMutatingMethod(method)) {
@@ -315,7 +332,7 @@ export function createTsCodeModeLinter(): (
 									severity: 'error',
 									line,
 									column,
-									message: `Mutating call 'sdk.${method}()' inside a loop is forbidden; batch rows into a single atomic 'sdk.act({ acts: { ... } })' call.`
+									message: `Mutating call 'tools.${method}()' inside a loop is forbidden; batch rows into a single atomic 'tools.act({ acts: { ... } })' call.`
 								});
 							}
 						}
@@ -325,7 +342,7 @@ export function createTsCodeModeLinter(): (
 								severity: 'warning',
 								line,
 								column,
-								message: `N+1 pattern: 'sdk.read()' inside a loop without 'after' pagination; batch with an 'in' filter or multi-root request.`
+								message: `N+1 pattern: 'tools.read()' inside a loop without 'after' pagination; batch with an 'in' filter or multi-root request.`
 							});
 						}
 					}
@@ -336,14 +353,27 @@ export function createTsCodeModeLinter(): (
 
 			visit(mainFn.body, 0, 0);
 
-			if (!hasTopLevelReturn) {
+			// OpenCode semantics: "Prefer an explicit `return`; if omitted, the final top-level expression becomes the result."
+			const lastStmt = mainFn.body.statements.at(-1);
+			if (!hasTopLevelReturn && lastStmt !== undefined && ts.isExpressionStatement(lastStmt)) {
+				const isVoidConsole =
+					ts.isCallExpression(lastStmt.expression) && isConsoleCall(lastStmt.expression);
+				if (!isVoidConsole) {
+					implicitFinalExpr = {
+						start: lastStmt.expression.getStart(scriptSf),
+						end: lastStmt.expression.getEnd()
+					};
+				}
+			}
+
+			if (!hasTopLevelReturn && implicitFinalExpr === undefined && !hasConsoleLog) {
 				diagnostics.push({
 					code: 'code-mode/must-return',
 					severity: 'error',
 					line: 1,
 					column: 1,
 					message:
-						'Script must `return` a compact JSON result (scripts without `return` answer null/undefined).'
+						'Script must `return` a compact JSON result, end with a result expression, or log output.'
 				});
 			}
 
@@ -355,7 +385,7 @@ export function createTsCodeModeLinter(): (
 						severity: 'error',
 						line: second.line,
 						column: second.column,
-						message: `Found ${mutationSites.length} mutating SDK calls (${mutationSites.map((s) => `sdk.${s.method}`).join(', ')}); combine writes into one atomic 'sdk.act({ acts })' call or split into separate steps so permission pause stays atomic.`
+						message: `Found ${mutationSites.length} mutating tool calls (${mutationSites.map((s) => `tools.${s.method}`).join(', ')}); combine writes into one atomic 'tools.act({ acts })' call or split into separate steps so permission pause stays atomic.`
 					});
 				}
 			}
@@ -367,7 +397,12 @@ export function createTsCodeModeLinter(): (
 			return { ok: false, diagnostics: [...errors, ...warnings] };
 		}
 
-		const transpiled = ts.transpileModule(wrapped, {
+		const emitSource =
+			implicitFinalExpr === undefined
+				? wrapped
+				: `${wrapped.slice(0, implicitFinalExpr.start)}return (${wrapped.slice(implicitFinalExpr.start, implicitFinalExpr.end)})${wrapped.slice(implicitFinalExpr.end)}`;
+
+		const transpiled = ts.transpileModule(emitSource, {
 			compilerOptions: {
 				target: ts.ScriptTarget.ES2024,
 				module: ts.ModuleKind.ESNext

@@ -561,7 +561,7 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 	<div
 		bind:this={rootEl}
 		class={cn(
-			'flex min-h-48 min-w-0 flex-1 flex-col bg-transparent',
+			'flex min-h-24 min-w-0 flex-1 flex-col bg-transparent',
 			invalid && 'rounded-control ring-2 ring-destructive/40',
 			inert && 'opacity-60',
 			className

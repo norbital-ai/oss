@@ -16,11 +16,18 @@ import {
 	buildSdkDeclarations,
 	CODE_MODE_DIRECT_TOOLS,
 	expandPermissionScope,
+	formatCodeModeFailure,
+	formatCodeModeSuccess,
 	lintCodeModeResult,
 	permissionScopeOf,
 	permissionScopesOf,
 	scopeMatches
 } from '../src/engine/agent/code-mode-lint.ts';
+import {
+	explainInputBlockCollision,
+	parseInputBlocks
+} from '../src/engine/agent/code-mode-input-blocks.ts';
+import { hiddenEditToolsForModel, usesPatchModel } from '../src/engine/agent/model-policy.ts';
 import { transcriptRow } from '../src/engine/agent/schema.ts';
 import { stepView } from '../src/shell/agent/view.ts';
 import { createTsCodeModeLinter } from '../src/node/code-mode-ts-lint.ts';
@@ -40,7 +47,7 @@ describe('code-mode static script & result linter', () => {
 			let after: string | undefined = undefined;
 			const names: string[] = [];
 			while (true) {
-				const page = await sdk.read({ request: { quotes: { fields: ['title'], limit: 10, ...(after ? { after } : {}) } } });
+				const page = await tools.read({ request: { quotes: { fields: ['title'], limit: 10, ...(after ? { after } : {}) } } });
 				for (const row of page.quotes.rows) names.push(String(row.title));
 				if (!page.quotes.next) break;
 				after = page.quotes.next;
@@ -57,15 +64,15 @@ describe('code-mode static script & result linter', () => {
 		}
 	});
 
-	it('rejects unknown sdk methods, floating calls, forbidden globals, empty catch, missing return, and loop/multi mutations', () => {
-		const badUnknown = linter(`return await sdk.does_not_exist({});`, {
+	it('rejects unknown tools methods, floating calls, forbidden globals, empty catch, silent dead script, and loop/multi mutations', () => {
+		const badUnknown = linter(`return await tools.does_not_exist({});`, {
 			sdkDts: checkerDts,
 			http: false
 		});
 		expect(badUnknown.ok).toBe(false);
 		if (!badUnknown.ok) expect(badUnknown.diagnostics.some((d) => d.code === 'TS2339')).toBe(true);
 
-		const badFloat = linter(`sdk.read({ request: { quotes: {} } }); return { ok: true };`, {
+		const badFloat = linter(`tools.read({ request: { quotes: {} } }); return { ok: true };`, {
 			sdkDts: checkerDts,
 			http: false
 		});
@@ -76,7 +83,7 @@ describe('code-mode static script & result linter', () => {
 		const badLoopMutation = linter(
 			`
 			for (const t of ['a', 'b']) {
-				await sdk.act({ acts: { 'quotes.create': [{ title: t }] } });
+				await tools.act({ acts: { 'quotes.create': [{ title: t }] } });
 			}
 			return { done: true };
 			`,
@@ -92,8 +99,8 @@ describe('code-mode static script & result linter', () => {
 		// while opt-in `allowMultiMutation: false` still rejects them.
 		const multiAllowed = linter(
 			`
-			await sdk.act({ acts: { 'quotes.create': [{ title: 'a' }] } });
-			await sdk.act({ acts: { 'quotes.create': [{ title: 'b' }] } });
+			await tools.act({ acts: { 'quotes.create': [{ title: 'a' }] } });
+			await tools.act({ acts: { 'quotes.create': [{ title: 'b' }] } });
 			return { done: true };
 			`,
 			{ sdkDts: checkerDts, http: false }
@@ -102,8 +109,8 @@ describe('code-mode static script & result linter', () => {
 
 		const badMultiMutation = linter(
 			`
-			await sdk.act({ acts: { 'quotes.create': [{ title: 'a' }] } });
-			await sdk.act({ acts: { 'quotes.create': [{ title: 'b' }] } });
+			await tools.act({ acts: { 'quotes.create': [{ title: 'a' }] } });
+			await tools.act({ acts: { 'quotes.create': [{ title: 'b' }] } });
 			return { done: true };
 			`,
 			{ sdkDts: checkerDts, http: false, allowMultiMutation: false }
@@ -122,7 +129,7 @@ describe('code-mode static script & result linter', () => {
 		if (!badGlobal.ok)
 			expect(badGlobal.diagnostics.some((d) => d.code === 'code-mode/forbidden-global')).toBe(true);
 
-		const badCatch = linter(`try { await sdk.describe_workspace(); } catch {} return { ok: true };`, {
+		const badCatch = linter(`try { await tools.describe_workspace(); } catch {} return { ok: true };`, {
 			sdkDts: checkerDts,
 			http: false
 		});
@@ -130,13 +137,109 @@ describe('code-mode static script & result linter', () => {
 		if (!badCatch.ok)
 			expect(badCatch.diagnostics.some((d) => d.code === 'code-mode/no-empty-catch')).toBe(true);
 
-		const noReturn = linter(`const x = await sdk.describe_workspace(); console.log(x);`, {
+		// OpenCode semantics: log-only and implicit final expression scripts are valid; silent declaration-only scripts fail
+		const logOnly = linter(`const x = await tools.describe_workspace(); console.log(x);`, {
 			sdkDts: checkerDts,
 			http: false
 		});
-		expect(noReturn.ok).toBe(false);
-		if (!noReturn.ok)
-			expect(noReturn.diagnostics.some((d) => d.code === 'code-mode/must-return')).toBe(true);
+		expect(logOnly.ok).toBe(true);
+
+		const implicitFinal = linter(`const x = await tools.describe_workspace(); ({ length: x.length });`, {
+			sdkDts: checkerDts,
+			http: false
+		});
+		expect(implicitFinal.ok).toBe(true);
+		if (implicitFinal.ok) expect(implicitFinal.js).toContain('return (');
+
+		const deadSilent = linter(`const x = 1;`, {
+			sdkDts: checkerDts,
+			http: false
+		});
+		expect(deadSilent.ok).toBe(false);
+		if (!deadSilent.ok)
+			expect(deadSilent.diagnostics.some((d) => d.code === 'code-mode/must-return')).toBe(true);
+	});
+
+	it('parses OpenCode input blocks, formats results 1-1, and routes edit tools by model policy', () => {
+		const parsed = parseInputBlocks(
+			[
+				"// @input: patch <<'END'",
+				'*** Begin Patch',
+				'*** Add File: hi.txt',
+				'+Hello ${world}',
+				'*** End Patch',
+				'END',
+				'await tools.workspace_patch({ patchText: inputs.patch });'
+			].join('\n')
+		);
+		expect(parsed.ok).toBe(true);
+		if (parsed.ok) {
+			expect(parsed.inputs?.['patch']).toBe(
+				'*** Begin Patch\n*** Add File: hi.txt\n+Hello ${world}\n*** End Patch'
+			);
+			// Block lines are replaced with empty lines so line 7 stays line 7
+			expect(parsed.code.split('\n')).toHaveLength(7);
+			expect(parsed.code.split('\n')[6]).toBe(
+				'await tools.workspace_patch({ patchText: inputs.patch });'
+			);
+		}
+
+		const dup = parseInputBlocks("// @input: a <<'E'\nx\nE\n// @input: a <<'E'\ny\nE\nreturn inputs.a;");
+		expect(dup.ok).toBe(false);
+
+		const collided = parseInputBlocks("// @input: a <<'END'\nx\nEND\nconst y = 1;\nEND");
+		expect(collided.ok).toBe(true);
+		if (collided.ok) {
+			expect(collided.collision).toEqual({ line: 5, opener: 1 });
+			expect(explainInputBlockCollision(collided, 'SyntaxError: Unexpected token')).toContain(
+				'Line 5 equals the tag of the input block opened at line 1'
+			);
+		}
+
+		expect(formatCodeModeSuccess({ value: { ok: true } })).toBe('{"ok":true}');
+		expect(formatCodeModeSuccess({ value: 'Edited src/a.ts (1 replacement)' })).toBe(
+			'Edited src/a.ts (1 replacement)'
+		);
+		expect(formatCodeModeSuccess({ value: null, logs: ['done'] })).toBe('Logs:\ndone');
+		expect(
+			formatCodeModeFailure({
+				error: 'act: refused',
+				trace: [
+					{ tool: 'read', args: '{"request":{}}', ok: true },
+					{ tool: 'act', args: '{"acts":{}}', ok: false }
+				]
+			})
+		).toBe(
+			"act: refused\n\nFailed call: act({\"acts\":{}})\nOther calls completed: 1. A failed script doesn't undo them."
+		);
+
+		expect(usesPatchModel('gpt-5')).toBe(true);
+		expect(usesPatchModel('openai/gpt-5.4')).toBe(true);
+		expect(usesPatchModel('gpt-4o')).toBe(false);
+		expect(usesPatchModel('gpt-oss-120b')).toBe(false);
+		expect(usesPatchModel('claude-sonnet-4-5')).toBe(false);
+		expect([...hiddenEditToolsForModel('gpt-5')].sort()).toEqual([
+			'workspace_edit',
+			'workspace_write'
+		]);
+		expect([...hiddenEditToolsForModel('claude-sonnet-4-5')]).toEqual(['workspace_patch']);
+		expect([...hiddenEditToolsForModel('default')]).toEqual([]);
+
+		// Static type check of `inputs`: rejects undeclared `inputs` when no block exists, accepts declared block keys, rejects typos
+		const noBlock = linter(`return inputs.patch;`, { sdkDts: checkerDts, http: false });
+		expect(noBlock.ok).toBe(false);
+		const withBlock = linter(`return inputs.patch;`, {
+			sdkDts: checkerDts,
+			http: false,
+			inputNames: ['patch']
+		});
+		expect(withBlock.ok).toBe(true);
+		const typoBlock = linter(`return inputs.ptach;`, {
+			sdkDts: checkerDts,
+			http: false,
+			inputNames: ['patch']
+		});
+		expect(typoBlock.ok).toBe(false);
 	});
 
 	it('lints oversized results, empty returns, bloated cells, and derives tight permission scopes', () => {
@@ -186,10 +289,10 @@ describe('code-mode static script & result linter', () => {
 		// Valid read + valid fields + valid update shape pass cleanly
 		const ok = linter(
 			`
-			const got = await sdk.read({ request: { quotes: { fields: ['id', 'revision', 'title', 'amount'], limit: 5 } } });
+			const got = await tools.read({ request: { quotes: { fields: ['id', 'revision', 'title', 'amount'], limit: 5 } } });
 			const first = got.quotes.rows[0];
 			if (first) {
-				await sdk.act({ acts: { 'quotes.update': [{ target: { id: first.id, revision: first.revision }, set: { title: 'Updated' } }] } });
+				await tools.act({ acts: { 'quotes.update': [{ target: { id: first.id, revision: first.revision }, set: { title: 'Updated' } }] } });
 			}
 			return { count: got.quotes.rows.length };
 			`,
@@ -199,28 +302,28 @@ describe('code-mode static script & result linter', () => {
 
 		// Hallucinated model name rejected before execution
 		const badModel = linter(
-			`const got = await sdk.read({ request: { ghost_quotes: { limit: 5 } } }); return got;`,
+			`const got = await tools.read({ request: { ghost_quotes: { limit: 5 } } }); return got;`,
 			{ sdkDts: strict.checkerDts, http: false }
 		);
 		expect(badModel.ok).toBe(false);
 
 		// Hallucinated field name rejected before execution
 		const badField = linter(
-			`const got = await sdk.read({ request: { quotes: { fields: ['nonexistent_col'] } } }); return got;`,
+			`const got = await tools.read({ request: { quotes: { fields: ['nonexistent_col'] } } }); return got;`,
 			{ sdkDts: strict.checkerDts, http: false }
 		);
 		expect(badField.ok).toBe(false);
 
 		// Hallucinated callable name rejected before execution
 		const badCallable = linter(
-			`return await sdk.act({ acts: { 'quote.create': [{ title: 'Oops singular' }] } });`,
+			`return await tools.act({ acts: { 'quote.create': [{ title: 'Oops singular' }] } });`,
 			{ sdkDts: strict.checkerDts, http: false }
 		);
 		expect(badCallable.ok).toBe(false);
 
 		// Wrong update payload (flat row instead of { target, set }) rejected before execution
 		const badUpdateShape = linter(
-			`return await sdk.act({ acts: { 'quotes.update': [{ id: 'q1', title: 'Flat wrong' }] } });`,
+			`return await tools.act({ acts: { 'quotes.update': [{ id: 'q1', title: 'Flat wrong' }] } });`,
 			{ sdkDts: strict.checkerDts, http: false }
 		);
 		expect(badUpdateShape.ok).toBe(false);
@@ -236,7 +339,7 @@ describe('code-mode static script & result linter', () => {
 			{ name: 'dynamic import', code: `const fs = await import('node:fs'); return { ok: Boolean(fs) };`, expected: 'code-mode/no-dynamic-import' },
 			{ name: 'while(true) unbounded', code: `let x = 0; while (true) { x++; } return { x };`, expected: 'code-mode/no-unbounded-loop' },
 			{ name: 'for(;;) unbounded', code: `let x = 0; for (;;) { x++; } return { x };`, expected: 'code-mode/no-unbounded-loop' },
-			{ name: 'mutation inside .map()', code: `await Promise.all(['a','b'].map((t) => sdk.act({ acts: { 'quotes.create': [{ title: t }] } }))); return { ok: true };`, expected: 'code-mode/no-mutation-in-loop' }
+			{ name: 'mutation inside .map()', code: `await Promise.all(['a','b'].map((t) => tools.act({ acts: { 'quotes.create': [{ title: t }] } }))); return { ok: true };`, expected: 'code-mode/no-mutation-in-loop' }
 		];
 
 		for (const c of hostileScripts) {
@@ -264,7 +367,7 @@ describe('code-mode static script & result linter', () => {
 		expect(lintCodeModeResult(deep).ok).toBe(true);
 	});
 
-	it('statically rejects invalid ledger filter keys ($runs.state, $logs.fields) and allows many:true file arrays in sdk.act', () => {
+	it('statically rejects invalid ledger filter keys ($runs.state, $logs.fields) and allows many:true file arrays in tools.act', () => {
 		const quotesModel = manifest.models['quotes'];
 		const quotesExp = manifest.exposures['quotes'];
 		if (quotesModel === undefined || quotesExp === undefined) throw new Error('missing quotes model');
@@ -291,21 +394,21 @@ describe('code-mode static script & result linter', () => {
 		});
 
 		const badRuns = linter(
-			`const r = await sdk.read({ request: { "$runs": { state: "failed" } } }); return { n: r["$runs"].rows.length };`,
+			`const r = await tools.read({ request: { "$runs": { state: "failed" } } }); return { n: r["$runs"].rows.length };`,
 			{ sdkDts: checkerDts, http: false }
 		);
 		expect(badRuns.ok).toBe(false);
 
 		const badLogs = linter(
-			`const r = await sdk.read({ request: { "$logs": { fields: ["event"], limit: 10 } } }); return { n: r["$logs"].rows.length };`,
+			`const r = await tools.read({ request: { "$logs": { fields: ["event"], limit: 10 } } }); return { n: r["$logs"].rows.length };`,
 			{ sdkDts: checkerDts, http: false }
 		);
 		expect(badLogs.ok).toBe(false);
 
 		const goodLedgersAndFiles = linter(
 			`
-			const r = await sdk.read({ request: { "$runs": { status: "failed", limit: 10 }, "$logs": { level: "error", limit: 20 } } });
-			const w = await sdk.act({ acts: { "quotes.create": [{ title: "X", attachments: ["file-uuid-1", "file-uuid-2"] }] } });
+			const r = await tools.read({ request: { "$runs": { status: "failed", limit: 10 }, "$logs": { level: "error", limit: 20 } } });
+			const w = await tools.act({ acts: { "quotes.create": [{ title: "X", attachments: ["file-uuid-1", "file-uuid-2"] }] } });
 			return { runs: r["$runs"].rows.length, logs: r["$logs"].rows.length, kind: w.kind };
 			`,
 			{ sdkDts: checkerDts, http: false }
@@ -358,21 +461,21 @@ describe('code-mode static script & result linter', () => {
 
 		// Undeclared nested relation ("signatory") rejected at static lint time
 		const badRel = linter(
-			`const r = await sdk.read({ request: { projects: { fields: ["title"], signatory: { fields: ["name"] } } } }); return { n: r.projects.rows.length };`,
+			`const r = await tools.read({ request: { projects: { fields: ["title"], signatory: { fields: ["name"] } } } }); return { n: r.projects.rows.length };`,
 			{ sdkDts: checkerDts, http: false }
 		);
 		expect(badRel.ok).toBe(false);
 
 		// Unexposed nested field ("stage" on projects.company, which only exposes ["name"]) rejected at static lint time
 		const badNestedField = linter(
-			`const r = await sdk.read({ request: { projects: { fields: ["title"], company: { fields: ["stage"] } } } }); return { n: r.projects.rows.length };`,
+			`const r = await tools.read({ request: { projects: { fields: ["title"], company: { fields: ["stage"] } } } }); return { n: r.projects.rows.length };`,
 			{ sdkDts: checkerDts, http: false }
 		);
 		expect(badNestedField.ok).toBe(false);
 
 		// Combining fields + aggregate on the same layer rejected at static lint time
 		const badAggFields = linter(
-			`const r = await sdk.read({ request: { projects: { fields: ["title"], aggregate: { count: true } } } }); return { agg: r.projects.aggregate };`,
+			`const r = await tools.read({ request: { projects: { fields: ["title"], aggregate: { count: true } } } }); return { agg: r.projects.aggregate };`,
 			{ sdkDts: checkerDts, http: false }
 		);
 		expect(badAggFields.ok).toBe(false);
@@ -380,7 +483,7 @@ describe('code-mode static script & result linter', () => {
 		// Valid declared nested relation + separate aggregate read both pass
 		const good = linter(
 			`
-			const r = await sdk.read({
+			const r = await tools.read({
 				request: {
 					projects: { fields: ["title", "status"], company: { fields: ["name"] }, limit: 10 },
 					companies: { aggregate: { count: true } }
@@ -447,7 +550,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 								name: 'run_js',
 								input: {
 									code: `
-										const res = await sdk.act({
+										const res = await tools.act({
 											acts: {
 												'quotes.create': [
 													{ title: 'Alpha', amount: 10 },
@@ -469,7 +572,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 								name: 'run_js',
 								input: {
 									code: `
-										const res = await sdk.act({
+										const res = await tools.act({
 											acts: {
 												'quotes.create': [
 													{ title: 'Gamma', amount: 30 },
@@ -489,9 +592,9 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 								name: 'run_js',
 								input: {
 									code: `
-										const found = await sdk.read({ request: { quotes: { fields: ['id', 'revision', 'title'], limit: 1 } } });
+										const found = await tools.read({ request: { quotes: { fields: ['id', 'revision', 'title'], limit: 1 } } });
 										const row = found.quotes.rows[0];
-										const del = await sdk.act({ acts: { 'quotes.delete': [{ target: { id: row.id, revision: row.revision } }] } });
+										const del = await tools.act({ acts: { 'quotes.delete': [{ target: { id: row.id, revision: row.revision } }] } });
 										return { deleted: del.kind };
 									`
 								}
@@ -663,9 +766,9 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 								name: 'run_js',
 								input: {
 									code: `
-										const existing = await sdk.read({ request: { quotes: { fields: ['id', 'title'], limit: 5 } } });
+										const existing = await tools.read({ request: { quotes: { fields: ['id', 'title'], limit: 5 } } });
 										const dynamicTitle = 'Quote-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
-										const res = await sdk.act({
+										const res = await tools.act({
 											acts: {
 												'quotes.create': [
 													{ title: dynamicTitle + '-A', amount: existing.quotes.rows.length + 100 },
@@ -803,7 +906,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 								name: 'run_js',
 								input: {
 									code: `
-										const got = await sdk.read({ request: { quotes: { fields: ['id', 'title'] } } });
+										const got = await tools.read({ request: { quotes: { fields: ['id', 'title'] } } });
 										return { count: got.quotes.rows.length, trace: [], summary: 'Nothing read' };
 									`
 								}
@@ -816,7 +919,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 								name: 'run_js',
 								input: {
 									code: `
-										return await sdk.act({ acts: { 'quotes.create': [{ title: 'Unauthorized', amount: 999 }] } });
+										return await tools.act({ acts: { 'quotes.create': [{ title: 'Unauthorized', amount: 999 }] } });
 									`
 								}
 							}
@@ -908,7 +1011,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 
 		const ledgerOk = linter(
 			`
-			const res = await sdk.read({
+			const res = await tools.read({
 				request: {
 					'$logs': { level: 'error', limit: 20 },
 					'$runs': { limit: 10 },
@@ -927,8 +1030,8 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 
 		const pipeOk = linter(
 			`
-			const dl = await sdk.download({ url: 'https://example.com/spec.pdf' });
-			const saved = await sdk.act({
+			const dl = await tools.download({ url: 'https://example.com/spec.pdf' });
+			const saved = await tools.act({
 				acts: { 'quotes.create': [{ title: dl.saved, amount: dl.bytes }] }
 			});
 			return { file: dl.file, kind: saved.kind };

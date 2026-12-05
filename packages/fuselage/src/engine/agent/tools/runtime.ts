@@ -4,6 +4,7 @@ import { RUN_VIEW_COLUMNS, RunViewRow, run_view, runPending } from '../../runs/r
 import type { ToolAnswer } from '../ai.ts';
 import { isObj } from '../draft.ts';
 import { CODE_MODE_SCRIPT_EXCLUDED } from '../code-mode-lint.ts';
+import { hiddenEditToolsForModel } from '../model-policy.ts';
 import { RUN_JS, runFile, runJs } from '../run-js.ts';
 import {
 	askTool,
@@ -99,6 +100,7 @@ export function bindRuntimeTools(
 		http =
 			x.inApp && staff && (a.admin || a.capabilities.tools.includes('http')) ? e.http : undefined;
 
+	const hiddenEdit = hiddenEditToolsForModel(x.model);
 	const inner = (call: string) => {
 		let used = 0;
 		return (name: string, input: unknown): Effect.Effect<ToolAnswer> => {
@@ -106,6 +108,7 @@ export function bindRuntimeTools(
 			const entry = entries.get(name) ?? mcpEntries.get(name);
 			const allowedInScript =
 				entry !== undefined &&
+				!hiddenEdit.has(name) &&
 				(entry.scripts === true || (x.codeMode === true && !CODE_MODE_SCRIPT_EXCLUDED.has(name)));
 			if (self === undefined || !allowedInScript)
 				return Effect.succeed(

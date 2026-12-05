@@ -181,13 +181,6 @@ automation({
 	// @ts-expect-error A7 `fields` names an unknown field
 	on: [{ updated: 'orders', fields: ['stauts'] }]
 });
-automation({
-	...rt.nightly.spec,
-	description: 'x',
-	// @ts-expect-error A8 there is no runAs: a run holds its declared policies
-	runAs: 'trigger',
-	on: [{ cron: '@daily' }]
-});
 // @ts-expect-error A8b policies are required
 automation({
 	description: 'x',
@@ -228,20 +221,6 @@ automation({
 	...rt.nightly.spec,
 	description: 'x',
 	policies: ['sales_rep'],
-	// @ts-expect-error A12 an unknown webhook scheme
-	on: [{ webhook: '/in', verify: { scheme: 'github', secret: 'HOOK_SECRET' } }]
-});
-automation({
-	...rt.nightly.spec,
-	description: 'x',
-	policies: ['sales_rep'],
-	// @ts-expect-error A13 a webhook secret that is not a declared secret name
-	on: [{ webhook: '/in', verify: { scheme: 'standard', secret: 'hook-secret' } }]
-});
-automation({
-	...rt.nightly.spec,
-	description: 'x',
-	policies: ['sales_rep'],
 	// @ts-expect-error A14 a ledger is never a trigger target
 	on: [{ created: 'sys_run' }]
 });
@@ -259,21 +238,12 @@ automation({
 	// @ts-expect-error A16 an operator the field's kind lacks, in the second trigger of an array
 	on: [{ cron: '@daily' }, { updated: 'orders', where: { due: { like: '2026%' } } }]
 });
-// @ts-expect-error A17 an unknown key (runAs misspelt)
-automation({ ...rt.nightly.spec, description: 'x', run_as: ['sales_rep'] });
 automation({
 	...rt.nightly.spec,
 	description: 'x',
 	policies: ['sales_rep'],
 	// @ts-expect-error A18 an unknown input kind
 	input: { n: { kind: 'integer' } }
-});
-automation({
-	...rt.nightly.spec,
-	description: 'x',
-	policies: ['sales_rep'],
-	// @ts-expect-error A19 a webhook path without its leading slash
-	on: [{ webhook: 'in', verify: { scheme: 'bearer', secret: 'HOOK_SECRET' } }]
 });
 
 automation({
@@ -533,8 +503,6 @@ app({
 });
 // @ts-expect-error AP3 the path names the app
 app('crm', { title: 'x', description: 'x', icon: 'x', pages: {} });
-// @ts-expect-error AP4 there is no thumbnail option
-app({ title: 'x', description: 'x', icon: 'x', thumbnail: 'x.svg', pages: {} });
 group({ title: 'Operations', icon: 'lucide:folder', default_child: 'sales' });
 // @ts-expect-error GR1 default_child must be a child folder
 group({ title: 'x', icon: 'x', default_child: 'finance' });

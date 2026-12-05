@@ -5,7 +5,8 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 <script lang="ts" module>
 	import type { UiContext } from '../client/contract.js';
 	import type { Snippet } from 'svelte';
-	import type { CalendarEvent, CalendarView, CreateSlot, EventRenderContext } from './calendar.js';
+	import type { CalendarEvent, CalendarResource, CalendarView, CreateSlot, EventRenderContext } from './calendar.js';
+	import type { ActionGrant } from '../kinds/context.js';
 
 	/**
 	 * Events on a day, week or month grid. Timed events are boxes placed by the clock (overlaps share the column in
@@ -37,6 +38,10 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 		col_width?: number;
 		/** No creating, moving or resizing; clicks still open events. Default false. */
 		readonly?: boolean;
+		/** Optional policy write grant (`'denied'` / `'unsupported'` renders the calendar read-only with a toolbar lock indicator and blocks create/move). */
+		grant?: ActionGrant;
+		/** Horizontal swimlanes for the `'timeline'` (Gantt) view; inferred from event `resource` ids when omitted. */
+		resources?: readonly CalendarResource[];
 		/** The viewer switched views. */
 		on_view_change?(view: CalendarView): void;
 		/** The viewer navigated (previous, next, today, or a day picked in the narrow layouts). */
@@ -86,7 +91,9 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 		hour_height = 56,
 		snap_minutes = 15,
 		col_width = 110,
-		readonly = false,
+		readonly: rawReadonly = false,
+		grant,
+		resources,
 		on_view_change,
 		on_date_change,
 		on_event_click,
@@ -95,6 +102,18 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 		event_content,
 		actions
 	}: EventCalendarProps = $props();
+	const readonly = $derived(rawReadonly || grant === 'denied' || grant === 'unsupported');
+	const timelineResources = $derived.by((): readonly CalendarResource[] => {
+		if (resources !== undefined && resources.length > 0) return resources;
+		const seen = new Map<string, CalendarResource>();
+		for (const e of events) {
+			const id = e.resource ?? 'unassigned';
+			if (!seen.has(id)) {
+				seen.set(id, { id, label: e.resource ?? 'Unassigned' });
+			}
+		}
+		return [...seen.values()];
+	});
 	const locale = $derived(ctx.ui.kinds.locale);
 	const t = ui_text();
 	let shown = $derived(view);
@@ -437,6 +456,15 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 				><Icon icon="lucide:chevron-right" class="size-4" /></Button
 			>
 			<span class="ml-2 text-sm font-semibold select-none">{title}</span>
+			{#if readonly}
+				<span
+					data-calendar-readonly
+					class="border-border bg-muted/60 text-muted-foreground ml-2 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium"
+				>
+					<Icon icon="lucide:lock" class="size-3" />
+					Read-only
+				</span>
+			{/if}
 			{#if actions}<div class="ml-2">{@render actions()}</div>{/if}
 		</div>
 		{#if views.length > 1}
@@ -444,7 +472,7 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 				class="w-auto max-w-full self-end border-b-0"
 				label="View"
 				value={shown}
-				items={views.map((v) => ({ name: v, title: t(v) }))}
+				items={views.map((v) => ({ name: v, title: v === 'timeline' ? 'Timeline' : t(v) }))}
 				on_value_change={(v) => {
 					const next = views.find((x) => x === v);
 					if (next !== undefined) pick(next);
@@ -453,7 +481,90 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 		{/if}
 	</header>
 
-	{#if shown === 'month' && compact}
+	{#if shown === 'timeline'}
+		{@const weekStartMs = week[0]?.getTime() ?? 0}
+		{@const weekSpanMs = 7 * 86_400_000}
+		<div class="min-h-0 flex-1 overflow-auto" data-calendar-timeline>
+			<div class="min-w-[680px]">
+				<div class="bg-surface-table-header border-border sticky top-0 z-20 grid grid-cols-[11rem_1fr] border-b text-xs font-medium text-muted-foreground">
+					<div class="border-border border-r px-3 py-2">Resource</div>
+					<div class="grid grid-cols-7">
+						{#each week as d (d.getTime())}
+							<div
+								class={cn(
+									'border-border border-l px-2 py-1.5 text-center',
+									sameDay(d, now) && 'bg-brand/10 text-brand-text'
+								)}
+							>
+								<div>{d.toLocaleDateString(locale, { weekday: 'short' })}</div>
+								<div class="text-[11px] font-normal opacity-80">{d.getDate()}</div>
+							</div>
+						{/each}
+					</div>
+				</div>
+				{#each timelineResources as res (res.id)}
+					{@const rowEvents = events.filter(
+						(e) =>
+							(e.resource ?? 'unassigned') === res.id &&
+							e.end.getTime() > weekStartMs &&
+							e.start.getTime() < weekStartMs + weekSpanMs
+					)}
+					<div class="border-border grid grid-cols-[11rem_1fr] border-b last:border-b-0" data-timeline-row={res.id}>
+						<div class="border-border flex flex-col justify-center border-r px-3 py-2">
+							<span class="truncate text-xs font-medium">{res.label}</span>
+							{#if res.sublabel}
+								<span class="text-muted-foreground truncate text-[11px]">{res.sublabel}</span>
+							{/if}
+						</div>
+						<div class="relative min-h-12">
+							<div class="pointer-events-none absolute inset-0 grid grid-cols-7">
+								{#each week as d (d.getTime())}
+									<div
+										class={cn(
+											'border-border border-l',
+											isWeekend(d) && 'bg-surface-weekend',
+											sameDay(d, now) && !isWeekend(d) && 'bg-brand/10'
+										)}
+									></div>
+								{/each}
+							</div>
+							<div class="relative flex flex-col gap-1 py-1.5">
+								{#each rowEvents as e (e.id)}
+									{@const leftPct = Math.max(0, ((e.start.getTime() - weekStartMs) / weekSpanMs) * 100)}
+									{@const rightPct = Math.min(100, ((e.end.getTime() - weekStartMs) / weekSpanMs) * 100)}
+									{@const widthPct = Math.max(4, rightPct - leftPct)}
+									{@const editable = !readonly && e.editable !== false}
+									<div class="relative h-6">
+										<button
+											type="button"
+											data-event={e.id}
+											data-event-locked={!editable || undefined}
+											title={editable ? e.title : (e.locked_reason ?? 'Locked')}
+											onclick={() => on_event_click?.(e)}
+											class={cn(
+												'absolute top-0 flex h-6 items-center gap-1 overflow-hidden rounded border px-2 text-left text-xs transition-colors',
+												editable
+													? 'bg-card border-border hover:border-brand/60 cursor-pointer'
+													: 'border-muted-foreground/35 bg-muted/25 text-muted-foreground cursor-default border-dashed'
+											)}
+											style:left="{leftPct}%"
+											style:width="{widthPct}%"
+											style:border-left="3px solid {e.color ?? 'var(--color-brand)'}"
+										>
+											<span class="truncate font-medium">{e.title}</span>
+											{#if !editable}
+												<Icon icon="lucide:lock" class="ml-auto size-2.5 shrink-0 opacity-70" />
+											{/if}
+										</button>
+									</div>
+								{/each}
+							</div>
+						</div>
+					</div>
+				{/each}
+			</div>
+		</div>
+	{:else if shown === 'month' && compact}
 		<div class="min-h-0 flex-1 overflow-auto overscroll-contain [overflow-anchor:none]" data-calendar-compact>
 			<div
 				class="grid grid-cols-7 px-2 pt-1 text-center"
@@ -640,10 +751,16 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 					{#if barRows > 0}
 						<div class="relative ml-14 border-t" style:height="{barRows * 22 + 4}px">
 							{#each bars.filter((b) => b.row < barRows) as b (b.e.id)}
+								{@const barEditable = !readonly && b.e.editable !== false}
 								<button
 									type="button"
-									class="absolute flex h-5 items-center gap-1 rounded-full bg-surface-event-chip px-2 text-left text-foreground"
+									class={cn(
+										'absolute flex h-5 items-center gap-1 rounded-full bg-surface-event-chip px-2 text-left text-foreground',
+										!barEditable && 'border border-dashed border-muted-foreground/45 text-muted-foreground'
+									)}
 									data-event={b.e.id}
+									data-event-locked={!barEditable || undefined}
+									title={barEditable ? undefined : (b.e.locked_reason ?? 'Locked — cannot be edited')}
 									style:left="calc({b.from} * 100% / {n} + 2px)"
 									style:width="calc({b.span} * 100% / {n} - 4px)"
 									style:top="{b.row * 22 + 2}px"
@@ -654,6 +771,9 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 										style:background={b.e.color ?? 'var(--color-brand)'}
 									></span>
 									<span class="min-w-0 flex-1">{@render body(b.e, 'bar')}</span>
+									{#if !barEditable}
+										<Icon icon="lucide:lock" class="text-muted-foreground size-2.5 shrink-0" />
+									{/if}
 								</button>
 							{/each}
 						</div>
@@ -708,7 +828,9 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 								<div
 									class={cn(
 										'absolute overflow-hidden rounded-md border bg-card text-left transition-colors hover:border-input',
-										editable ? 'cursor-grab active:cursor-grabbing' : 'cursor-default',
+										editable
+											? 'cursor-grab active:cursor-grabbing'
+											: 'border-muted-foreground/35 bg-muted/25 text-muted-foreground cursor-default border-dashed',
 										drag !== null && drag.mode !== 'create' && drag.event.id === e.id && 'opacity-40'
 									)}
 									style:top="{top}px"
@@ -717,8 +839,9 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 									style:width="calc(100% / {n * l.of} - 4px)"
 									role="button"
 									tabindex="0"
-									title={editable ? undefined : e.locked_reason}
+									title={editable ? undefined : (e.locked_reason ?? 'Locked — cannot be moved or resized')}
 									data-event={e.id}
+									data-event-locked={!editable || undefined}
 									{@attach dragGesture({ mode: 'move', event: e })}
 									onclick={() => {
 										if (!suppressClick) on_event_click?.(e);
@@ -731,7 +854,13 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 									}}
 								>
 									<div class="h-0.75" style:background={e.color ?? 'var(--color-brand)'}></div>
-									<div class="min-w-0 px-1.5 py-1">{@render body(e, 'box')}</div>
+									<div class={cn('min-w-0 px-1.5 py-1', !editable && 'pr-5')}>{@render body(e, 'box')}</div>
+									{#if !editable}
+										<Icon
+											icon="lucide:lock"
+											class="text-muted-foreground pointer-events-none absolute top-1.5 right-1.5 size-3"
+										/>
+									{/if}
 									{#if editable && !touch.current}
 										<div
 											class="absolute inset-x-0 bottom-0 h-2.5 cursor-s-resize hover:bg-brand/10"

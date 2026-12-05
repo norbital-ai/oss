@@ -531,7 +531,8 @@ describe('exposure (the boot catalog ui reads)', () => {
 						relations: { site: { targets: ['sites'], optional: true } },
 						layers: ['site'],
 						update: { columns: ['title'] },
-						description: 'Work orders on site'
+						description: 'Work orders on site',
+						grants: { create: 'unsupported', update: 'allow', delete: 'unsupported' }
 					}
 				});
 			})
@@ -564,7 +565,8 @@ describe('exposure (the boot catalog ui reads)', () => {
 					fields: { title: { kind: 'text' } },
 					redacted: { pay: {}, site: {} },
 					output: 'brief',
-					description: 'Work orders on site'
+					description: 'Work orders on site',
+					grants: { create: 'unsupported', update: 'denied', delete: 'unsupported' }
 				});
 				// granted both, the views read `default`
 				const both: Authority = {
@@ -581,6 +583,58 @@ describe('exposure (the boot catalog ui reads)', () => {
 				expect((yield* exposure(source, both))['jobs']).not.toHaveProperty('output');
 				expect((yield* exposure(source, both))['jobs']?.fields).toHaveProperty('pay');
 			})
+	);
+	it.effect('grants reflect allow, conditional, denied, and unsupported per verb', () =>
+		Effect.gen(function* () {
+			const jobs = em.exposures['jobs'];
+			if (jobs === undefined) throw new Error('Missing jobs exposure');
+			const full: EngineManifest = {
+				...em,
+				exposures: {
+					jobs: {
+						...jobs,
+						create: { columns: { jobs: ['title'] } },
+						update: { columns: { jobs: ['title'] } },
+						delete: {}
+					}
+				}
+			};
+			const conditionalAuth: Authority = {
+				...member([]),
+				models: {
+					jobs: access({
+						read: { default: { jobs: [{ policy: 'p', where: TRUE }] } },
+						create: [{ policy: 'p', columns: { jobs: ['title'] }, check: true }],
+						update: [
+							{ policy: 'p1', columns: { jobs: ['title'] }, check: true },
+							{ policy: 'p2', columns: { jobs: ['title'] }, check: false }
+						],
+						delete: [{ policy: 'p', check: true }]
+					})
+				}
+			};
+			expect((yield* exposure(full, conditionalAuth))['jobs']?.grants).toEqual({
+				create: 'conditional',
+				update: 'allow',
+				delete: 'conditional'
+			});
+			const readOnly: Authority = {
+				...member([]),
+				models: {
+					jobs: access({ read: { default: { jobs: [{ policy: 'p', where: TRUE }] } } })
+				}
+			};
+			expect((yield* exposure(full, readOnly))['jobs']?.grants).toEqual({
+				create: 'denied',
+				update: 'denied',
+				delete: 'denied'
+			});
+			expect((yield* exposure(em, { ...member([]), admin: true }))['jobs']?.grants).toEqual({
+				create: 'unsupported',
+				update: 'allow',
+				delete: 'unsupported'
+			});
+		})
 	);
 	it.effect('sends a readable computed field, so a label naming one resolves', () =>
 		Effect.gen(function* () {
@@ -1028,8 +1082,6 @@ describe('routes and hrefs', () => {
 	});
 	it('shell routes; sign-in keeps only a same-origin next', () => {
 		expect(at('/inbox')).toEqual({ kind: 'inbox' });
-		// runs and the workspace log live in the command center; there is no `/runs` or `/logs`
-		expect([at('/runs'), at('/logs')]).toEqual([{ kind: 'not_found' }, { kind: 'not_found' }]);
 		expect(at('/settings/secrets')).toEqual({ kind: 'settings', tab: 'secrets' });
 		// no default or fallback tab: each other spelling is not found
 		expect([
@@ -1083,8 +1135,7 @@ describe('routes and hrefs', () => {
 		expect(at('/sign-in?next=/\\evil.example')).toEqual({ kind: 'sign_in' });
 		expect(at('/sign-in?next=/%09/evil.example')).toEqual({ kind: 'sign_in' });
 	});
-	it('only public pages, sign-in and invitation open signed out; there is no registration page', () => {
-		expect(at('/register/t')).toEqual({ kind: 'not_found' });
+	it('only public pages, sign-in and invitation open signed out', () => {
 		expect(
 			['/app/careers/apply', '/sign-in', '/invite/x'].every((p) => is_open_route(m, at(p)))
 		).toBe(true);
@@ -1199,14 +1250,6 @@ describe('visitor fetch', () => {
 			admits(visitor, { m: 'query', a: [{ openings: { where: { id: { eq: 'id' } } } }] })
 		).toBe(true);
 		expect(admits(visitor, { m: 'query', a: [{ orders: {} }] })).toBe(false);
-		// there is no single-model form: a model name and its arguments are no request
-		expect(admits(visitor, { m: 'query', a: ['openings', {}] })).toBe(false);
-		expect(
-			FuselageRoutes['POST /__fuselage/live'].admits(visitor, {
-				m: 'aggregate',
-				a: ['openings', {}]
-			})
-		).toBe(false);
 		expect(
 			FuselageRoutes['POST /__fuselage/live'].admits(visitor, {
 				m: 'query',

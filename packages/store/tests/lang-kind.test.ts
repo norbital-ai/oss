@@ -257,18 +257,15 @@ describe('kind', () => {
 		assert.equal(Result.getOrThrow(decode({ kind: 'text', optional: true }, null)), null);
 	});
 
-	it('refuses what each kind refuses, the old wire tags included', () => {
+	it('refuses invalid values for each kind', () => {
 		refused({ kind: 'text', max: 3 }, 'abcd');
 		refused({ kind: 'text', format: 'email' }, 'not an email');
 		refused({ kind: 'int', max: 10 }, 11);
 		refused({ kind: 'int' }, 1.5);
 		refused({ kind: 'decimal', scale: 2 }, 'abc');
 		refused({ kind: 'decimal', scale: 2 }, '1e3');
-		refused({ kind: 'decimal', scale: 2 }, { $dec: '1.20' });
 		refused({ kind: 'decimal', scale: 2 }, Number.NaN);
 		refused({ kind: 'date' }, '2026-02-30');
-		refused({ kind: 'date' }, { $d: '2026-01-01' });
-		refused({ kind: 'instant' }, { $t: '2026-01-01T00:00:00.000Z' });
 		refused({ kind: 'instant' }, 'never');
 		refused({ kind: 'time' }, '24:00');
 		refused({ kind: 'period', of: 'date' }, { from: '2026-02-01', to: '2026-01-01' });

@@ -16,6 +16,7 @@ import {
 	CODE_MODE_DIRECT_TOOLS,
 	CODE_MODE_SCRIPT_EXCLUDED
 } from './code-mode-lint.ts';
+import { hiddenEditToolsForModel } from './model-policy.ts';
 import { BOUNDS, filesOf, size } from './context.ts';
 import { isList, isObj } from './draft.ts';
 import { ambient, authorOf } from './schema.ts';
@@ -1055,12 +1056,16 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 			: runMcp(name, input, callId);
 	self = run;
 
+	const hiddenEdit = hiddenEditToolsForModel(x.model);
+	const visibleHostOffered = hostOffered.filter((tool) => !hiddenEdit.has(tool.name));
+
 	let sdkPrompt: string | undefined;
 	if (x.codeMode === true) {
 		const scriptTools = [...entries.values(), ...mcpEntries.values()]
 			.filter(
 				(entry) =>
-					entry.scripts === true || !CODE_MODE_SCRIPT_EXCLUDED.has(entry.tool.name)
+					!hiddenEdit.has(entry.tool.name) &&
+					(entry.scripts === true || !CODE_MODE_SCRIPT_EXCLUDED.has(entry.tool.name))
 			)
 			.map((entry) => entry.tool);
 		const httpGranted =
@@ -1074,8 +1079,20 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 		sdkPrompt = generated.promptSummary;
 	}
 
-	const codeModeRunJsDescription =
-		'Execute TypeScript/JavaScript inside an isolated V8 sandbox with the typed global `sdk` (see [Catalogue] for all `sdk.*` methods). Scripts are statically type-checked and linted before execution, and returned JSON is result-linted (≤24 KiB). Compose multi-step reads, joins, parsing, filtering, and aggregation in code; return only compact answers. Mutations (batch `sdk.act`, `sdk.run`, etc.) automatically pause for user permission (with an option to allow similar calls for this session) and resume on approval. Limits: 3 s CPU, 256 MiB, 60 s wall, ≤200 sdk calls.';
+	const codeModeRunJsDescription = [
+		'Run JavaScript or TypeScript in a confined Code Mode V8 runtime to script tool calls and HTTP requests and compose their results.',
+		'Write plain JavaScript/TypeScript and send it exactly as written: no code fence, and no JSON or other wrapper around it.',
+		'Each call is a fresh program; nothing carries over from earlier calls.',
+		'Call tools through `tools` using only exact paths and signatures from the [Catalogue] (`tools.<name>(input)`). Imports, direct filesystem access, and timers are unavailable: there is no `setTimeout` or sleep.',
+		'Prefer an explicit `return`; if omitted, the final top-level expression becomes the result. Filter and aggregate in code and return compact JSON (≤24 KiB).',
+		'Await every call whose completion matters; run independent calls concurrently with `Promise.all` or `Promise.allSettled`.',
+		"Put multi-line text or patches in an input block and read it as `inputs.<name>`; nothing in it needs escaping. Pick a tag that doesn't appear in the text. To end the text with a newline, leave an empty line before the closing tag.",
+		"// @input: readme <<'END'",
+		'Run `npm run ${task}` from C:\\work\\app',
+		'END',
+		'await tools.workspace_write({ path: "README.md", content: inputs.readme })',
+		'Mutations (batch `tools.act`, `tools.run`, etc.) pause for user permission (with an option to allow similar calls for this session) and resume on approval. Limits: 3 s CPU, 256 MiB, 60 s wall, ≤200 tool calls.'
+	].join('\n');
 	const mapDirect = (list: readonly AgentTool[]) =>
 		x.codeMode !== true
 			? list
@@ -1097,7 +1114,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 
 	return {
 		fixed: mapDirect(fixed),
-		host: mapDirect(hostOffered),
+		host: mapDirect(visibleHostOffered),
 		mcp: x.codeMode === true ? [] : advertised,
 		available: [...entries.values(), ...mcpEntries.values()].map((entry) => entry.tool),
 		index,

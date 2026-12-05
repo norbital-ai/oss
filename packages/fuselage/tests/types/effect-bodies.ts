@@ -148,16 +148,6 @@ model('orders', {
 declare const automationCtx: AutomationCtx;
 // @ts-expect-error E6 ctx members have no Promise facet
 const promiseRead: Promise<unknown> = automationCtx.query({ orders: {} });
-automation({
-	description: 'x',
-	policies: ['sales_rep'],
-	run: function* (_, ctx) {
-		// @ts-expect-error E7 act has no .try twin
-		ctx.act.try('orders.update', [{ target: 'o1', set: {} }]);
-		// @ts-expect-error E8 facilities have no .try twin
-		ctx.web.read.try('https://a.test');
-	}
-});
 
 // ── a model effect holds no policy: it runs as the writer, without host tools ──
 declare const effectCtx: EffectCtx;

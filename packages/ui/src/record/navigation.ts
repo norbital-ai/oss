@@ -1,5 +1,6 @@
 import { Result } from 'effect';
 import { value_object, type Value } from '../kinds/kind.js';
+import { canMutateHistory } from '../utilities/url.js';
 
 let carried: { record: string; contexts: ReadonlyMap<unknown, unknown> } | null = null;
 /** The history entry's create prefill (`remember_create`): a reload keeps what the opener's contexts gave the form. */
@@ -22,6 +23,7 @@ export function open_record(
 	contexts?: ReadonlyMap<unknown, unknown>
 ): void {
 	carried = contexts === undefined ? null : { record: `${model}/${id}`, contexts };
+	if (!canMutateHistory()) return;
 	const url = new URL(location.href),
 		key = `${model}/${id}`;
 	// the record-sheet stack: a record opened from an open sheet stacks on it; one already open becomes the top
@@ -37,7 +39,7 @@ export function open_record(
 }
 /** Keeps a create sheet's prefill (its relation to a party, say) in this history entry, so a reload restores it. */
 export function remember_create(model: string, values: { readonly [field: string]: Value }): void {
-	if (typeof history === 'undefined' || Object.keys(values).length === 0) return;
+	if (!canMutateHistory() || Object.keys(values).length === 0) return;
 	history.replaceState(
 		{ ...entryState(), [CREATE]: { model, values: JSON.stringify(values) } },
 		'',

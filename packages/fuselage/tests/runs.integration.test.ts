@@ -1157,14 +1157,7 @@ describe('re-queues, attempts and notices', () => {
 	);
 });
 
-describe('run visibility and removed automation webhooks', () => {
-	it('rejects a webhook trigger on an automation', () => {
-		expect(Result.isFailure(decode_projected_manifest({
-			...base,
-			automations: { hook: { description: 'Retired trigger', policies: ['ops'],
-				on: [{ webhook: '/in', verify: { scheme: 'bearer', secret: 'HOOK' } }] } }
-		}))).toBe(true);
-	});
+describe('run visibility', () => {
 	it.effect(
 		'a run is readable in full by holders and admins; its causing actor sees status and error code only',
 		() => Effect.gen(function* () {

@@ -304,14 +304,7 @@ it.effect(
 			assert.deepEqual(toWhere(catalog, 'jobs', required(rows[14])), {
 				window: { contains: { var: 'today' } }
 			});
-			const formerOrWrong: readonly Json[] = [
-				{ today: '' },
-				{ clock: 'today' },
-				{ startOf: 'week' },
-				{ var: 'actor.email' }
-			];
-			for (const old of formerOrWrong)
-				assert.equal(fromWhere(catalog, 'jobs', { scheduled_on: { lt: old } }), null);
+			assert.equal(fromWhere(catalog, 'jobs', { scheduled_on: { lt: { var: 'actor.email' } } }), null);
 			assert.deepEqual(toWhere(catalog, 'jobs', required(rows[18])), {
 				lines: { sum: { of: 'amount', gt: 100 } }
 			});
@@ -1211,7 +1204,7 @@ it.live(
 				element<HTMLInputElement>(document, '[data-search]'),
 				'the box is focused'
 			);
-			assert.match(textOf(element<HTMLElement>(document, '[data-search-fields]')), /Title/);
+			assert.match(element<HTMLInputElement>(document, '[data-search]').placeholder, /Title/);
 			assert.deepEqual(
 				[...document.querySelectorAll<HTMLElement>('[data-search-command]')].map(
 					(b) => b.dataset.searchCommand

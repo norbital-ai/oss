@@ -191,12 +191,17 @@ export type AgentPorts = {
 	 * The release's wake also delivers them to the inbox.
 	 */
 	readonly events?: (since: string) => Promise<readonly WorkspaceNote[]>;
-	/** Experimental Code Mode v1: exposes `run_js` + workspace source tools; all other tools ride a linted `sdk` inside `run_js`. */
+	/** Experimental Code Mode v1: exposes `run_js` + workspace source tools; all other tools ride a linted `tools` namespace inside `run_js`. */
 	readonly codeMode?: boolean;
 	/** Host-provided TypeScript + AST static linter for Code Mode scripts (sync or async across cell boundaries). */
 	readonly codeModeLinter?: (
 		code: string,
-		options: { readonly sdkDts: string; readonly http: boolean; readonly allowMultiMutation?: boolean }
+		options: {
+			readonly sdkDts: string;
+			readonly http: boolean;
+			readonly allowMultiMutation?: boolean;
+			readonly inputNames?: readonly string[];
+		}
 	) =>
 		| {
 				readonly ok: true;

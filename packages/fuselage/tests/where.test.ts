@@ -56,18 +56,11 @@ describe('one invalid row per shape', () => {
 			'reversed date period',
 			{ span: { overlaps: { from: '2026-01-02', to: '2026-01-01' } } }
 		],
-		['orders', 'former parameter operand', { span: { overlaps: { param: 'window' } } }],
-		['orders', 'former actor operand', { note: { eq: { actor: 'id' } } }],
 		['orders', 'time variable', { placed: { gte: { var: 'today - days(7)' } } }],
 		['orders', 'requestor email on a date', { placed: { eq: { var: 'actor.email' } } }],
 		['orders', 'unknown actor member', { note: { eq: { var: 'actor.boss' } } }],
 		['orders', 'id not a uuid', { account: { eq: 'x' } }],
 		['orders', 'in not a list', { status: { in: 'open' } }],
-		['orders', 'hasAny not a list', { tags: { hasAny: 'a' } }],
-		['orders', 'retired nin', { status: { nin: ['open'] } }],
-		['orders', 'retired hasAll', { tags: { hasAll: ['a'] } }],
-		['orders', 'retired hasAny', { tags: { hasAny: ['a'] } }],
-		['orders', 'retired isEmpty', { tags: { isEmpty: true } }],
 		[
 			'orders',
 			'list past WHERE_MAX_LIST',

@@ -147,6 +147,7 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 		label={label ?? fieldLabel(name, redactedMeta?.label ?? field?.kind.label)}
 		help={help ?? field_help(name, field?.kind.help)}
 		{dense}
+		{wide}
 		readonly
 		dirty={false}
 		class={wide ? 'col-span-full' : undefined}
@@ -171,6 +172,7 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 		help={help ?? field_help(name, field.kind.help)}
 		{error}
 		{dense}
+		{wide}
 		readonly
 		dirty={false}
 		class={wide ? 'col-span-full' : undefined}
@@ -179,6 +181,18 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 	>
 		{#if view}
 			{@render view({ value: form.get(name), kind: field.kind, name, id: `${id}-${name}` })}
+		{:else if field.kind.kind === 'text' && field.kind.format === 'markdown'}
+			<div class="min-h-24">
+				<Show {ctx}
+					readonly
+					kind={field.kind}
+					value={form.get(name)}
+					{name}
+					row={form.row}
+					relation={field.relation}
+					{address}
+				/>
+			</div>
 		{:else}
 			<Show {ctx}
 				readonly
@@ -207,6 +221,7 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 		help={help ?? field_help(name, field.kind.help)}
 		{error}
 		{dense}
+		{wide}
 		required={mandatory}
 		dirty={form.field_dirty(name)}
 		class={wide ? 'col-span-full' : undefined}

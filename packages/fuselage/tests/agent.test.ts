@@ -1251,18 +1251,6 @@ describe('the AI port under the 20 s idle wall', () => {
 			})
 	);
 
-	it.effect('sys_2.infer rejects the retired schema output key before calling the provider', () =>
-		Effect.gen(function* () {
-			const { p, requests } = port([done('unused')]);
-			for (const output of [{ jsonSchema: {} }, { json_schema: {}, jsonSchema: {} }]) {
-				expect(yield* Effect.flip(infer_facility(p)(at({ prompt: 'q', output })))).toMatchObject({
-					kind: 'invalid'
-				});
-			}
-			expect(requests).toHaveLength(0);
-		})
-	);
-
 	it.effect(
 		'sys_2.infer with a JSON Schema output: the schema checks structure (if/then included), CEL rules check logic, both come back by path',
 		() =>

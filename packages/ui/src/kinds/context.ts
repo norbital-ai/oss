@@ -19,6 +19,19 @@ export type ChildInput = {
 	unlink?: true;
 };
 
+/** How the caller's policies admit a model verb: unconditionally, through a verdict/approval check, denied by policy, or not declared by the model. */
+export type ActionGrant = 'allow' | 'conditional' | 'denied' | 'unsupported';
+/** Per-verb grant summary wired into native view controls (New, Edit, Delete). */
+export type ModelGrants = {
+	readonly create: ActionGrant;
+	readonly update: ActionGrant;
+	readonly delete: ActionGrant;
+	/** Update columns whose only admitting policy arms carry a verdict/approval check (`check: true`). */
+	readonly conditional_columns?: readonly string[];
+	/** Per-state-field allowed transitions (`'all'` or `from->to` edge strings) admitted by the caller's policies. */
+	readonly moves?: Readonly<Record<string, 'all' | readonly string[]>>;
+};
+
 /** One model as a form, a picker and a view toolbar need it (generated from its `+model.ts` and the caller's grants). */
 export type ModelExposure = {
 	/** The model's `label` fields: a record's title and the picker's search fallback. */
@@ -72,6 +85,8 @@ export type ModelExposure = {
 	description?: string;
 	/** The caller holds a delete arm. */
 	delete?: true;
+	/** Per-verb caller grant state (`allow`, `conditional`, `denied`, `unsupported`). */
+	grants?: ModelGrants;
 	/** The native refresh/file-transfer controls the caller may use from the toolbar. */
 	syncs?: { readonly [sync: string]: SyncExposure };
 };

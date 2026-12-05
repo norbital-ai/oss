@@ -32,7 +32,7 @@ Start each role from its starter below; consult `fuselage-contract` cards (`mode
 ## Studio protocol
 
 1. Author in order: model, access, automation/sync, page, tests. Add a page only when the model's table and record sheet do not cover the task.
-2. Edit with `workspace_write`, `workspace_edit` (pass `edits: [{ oldString, newString }]` to apply multiple hunks in one file in one call), `workspace_move` (omit `to` to delete). Edits stay in your working tree without checking. Run `workspace_diagnose` before `workspace_migrate` so model/schema errors are caught immediately (pass `{ path }` when fixing localized TS errors in 1–2 files; run full `{}` once before migrate/commit). After a schema change, run `workspace_migrate` to generate pending migrations into the working tree and test them on your preview database (with SQL checks before/after). Only `workspace_merge` migrates live.
+2. Edit with `workspace_write`, `workspace_edit`, `workspace_patch` (multi-file/multi-hunk unified patch), `workspace_move` (omit `to` to delete). Edits stay in your working tree without checking. Run `workspace_diagnose` before `workspace_migrate` so model/schema errors are caught immediately (pass `{ path }` when fixing localized TS errors in 1–2 files; run full `{}` once before migrate/commit). After a schema change, run `workspace_migrate` to generate pending migrations into the working tree and test them on your preview database (with SQL checks before/after). Only `workspace_merge` migrates live.
 3. After EVERY final edit (including `tests/*.test.ts` — Vitest does not run `tsc`), run BOTH full `workspace_diagnose {}` AND `workspace_test {}` (long runs report when finished) on the final working tree. Fix every failure; every automation and refused state needs a test.
 4. Checkpoint with `workspace_commit` in any state; inspect history/diffs/versions with `workspace_history`.
 5. `workspace_preview` builds the last commit, serves it and opens every page; `workspace_try` exercises automations on preview (no live integration links; prove sync decoding in tests, then create and start `sys_integration` on live after merge).
@@ -54,6 +54,13 @@ Start each role from its starter below; consult `fuselage-contract` cards (`mode
 
 ## Rules
 
+- **Architectural constraints (always enforce when authoring):**
+  - **No implicit state machines:** Never track state with multiple booleans (`isLoading`, `isError`, `isSuccess`). Use `kind: 'state'` on models, explicit discriminated unions in TypeScript, and `async_action` / `query.state` in Svelte pages.
+  - **No legacy code:** No backwards-compatibility shims, deprecated aliases, or dead-code fallbacks; delete replaced code completely.
+  - **Make illegal states unrepresentable:** Prefer strict TypeScript / `Schema` unions, DB constraints, and state locks over loose optional fields.
+  - **No silent failures:** Never swallow errors in empty `catch` blocks or mask missing data with silent defaults; surface failures explicitly (`ctx.refuse`, typed Effect errors).
+  - **No speculative abstractions:** Keep code flat and concrete; only extract helpers when a real pattern repeats 3+ times.
+  - **Effect-first:** Use Effect v4 primitives (`Effect.fn`, `Effect.gen`, `Effect.catchTag`, `Schema`, `Result`, `Option`, `BigDecimal`) and native `ctx.*` / `@norbital-ai/ui` primitives instead of handrolling them.
 - Models expose guarded verbs only (`create`/`update`/`delete`/`import`); business operations are automations. Policies may grant `delete: {}` only on models that declare `delete: {}`, and state transitions use `update: { moves: 'all' }` or `moves: { <field>: ['<from>-><to>'] }`.
 - Policies grant only declared model outputs/verbs and filter rows, never shape. Automations run as the system identity with their declared `policies` (`actor.*` matches nothing).
 - Effectful `ctx` bodies are `function*` yielding `ctx` Effects; `try/catch` never catches a failed `yield*` (use `Effect.catch`/`catchTag`). Exact decimals (`decimal`/`money`) write and read as strings (`'10.00'`), never JS numbers (use Effect `BigDecimal` for math).

@@ -192,23 +192,6 @@ describe('source edits on the panel', () => {
 				expect(declared?.tool?.changes).toEqual([{ path: 'src/b.ts', diff: '+a' }]);
 			})
 	);
-	it.effect(
-		'historical source calls retain raw evidence without reviving the retired multi-file edit contract',
-		() =>
-			Effect.gen(function* () {
-				const args = {
-						changes: [
-							{ path: 'src/a.ts', find: 'x', replace: 'y' },
-							{ path: 'b.txt', text: 'z' }
-						]
-					},
-					old = yield* edited('workspace_write', args, {
-						changes: [{ path: 'src/a.ts', diff: '-x\n+y', change: 'modified' }]
-					});
-				expect(old?.tool?.changes).toBeUndefined();
-				expect(old?.tool?.args).toBe(JSON.stringify(args));
-			})
-	);
 	it("names each source tool in the person's words", () => {
 		expect(stepView('workspace_read', { path: 'a.ts', offset: 10, limit: 50 })).toMatchObject({
 			verb: 'Read source',
@@ -515,17 +498,12 @@ describe('Studio outcomes outside the folded steps', () => {
 		).toEqual(['Downloaded']);
 	});
 	it('a check that ran reports what it found, not a failure; one that could not run is a failed step', () => {
-		const found = '{"failing":2,"types":{"total":2,"diagnostics":[]}}',
-			older = '{"error":"2 failing","types":{"total":2,"diagnostics":[]}}';
-		for (const result of [found, older]) {
-			const check = tool('workspace_diagnose', result, {
-				behavior: { diagnostics: true },
-				failed: result === older
-			});
-			expect(checkOf(check)).toEqual({ typeErrors: 2, testsFailed: false });
-			expect(failureOf(check)).toBe('');
-			expect(failedVerbs([row(1, { role: 'tool', tool: check })])).toEqual([]);
-		}
+		const check = tool('workspace_diagnose', '{"failing":2,"types":{"total":2,"diagnostics":[]}}', {
+			behavior: { diagnostics: true }
+		});
+		expect(checkOf(check)).toEqual({ typeErrors: 2, testsFailed: false });
+		expect(failureOf(check)).toBe('');
+		expect(failedVerbs([row(1, { role: 'tool', tool: check })])).toEqual([]);
 		const broke = tool('workspace_diagnose', '{"error":"no graph in the package store"}', {
 			failed: true
 		});

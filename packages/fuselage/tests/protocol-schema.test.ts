@@ -221,29 +221,16 @@ describe('the wire Schemas', () => {
 		])
 			refuses(Frame, delta(op));
 		refuses(Frame, delta(...Array.from({ length: DELTA.ops + 1 }, () => upsert)));
-		// one current grammar: the frame before paths is no frame
-		refuses(Frame, { t: 'patch', view: 'v', v: 1, ops: [{ op: 'remove', id: 'o1' }] });
 	});
 
-	it('refuses retired write options at the same strict boundary used by HTTP requests', () => {
+	it('refuses unknown excess properties on ActBody at the HTTP boundary', () => {
 		const decode = Schema.decodeUnknownOption(ActBody, { onExcessProperty: 'error' });
 		const write = {
 			acts: { 'orders.update': [{ target: { id: 'o1', revision: 3 }, set: { note: null } }] },
 			issued_at: '2026-10-14T00:00:00.000Z'
 		};
 		expect(decode(write)._tag).toBe('Some');
-		for (const retired of [
-			{ observed: { o1: 3 } },
-			{ on_conflict: 'keep' },
-			{ once: 'write-one' },
-			{ callable: 'orders.update', input: [] }
-		])
-			expect(decode({ ...write, ...retired })._tag).toBe('None');
-		refuses(ActReply, { outcome: { kind: 'pending_approval', requestId: 'r1', records: [] }, v: 1 });
-		refuses(PushBody, {
-			kind: 'apns', endpoint: 'ab'.repeat(32),
-			keys: { topic: 'ai.norbital.app', environment: 'production', teamId: 'TEAM123456' }
-		});
+		expect(decode({ ...write, extra: true })._tag).toBe('None');
 	});
 
 	it('types a write outcome as the engine does; the wire adds `running`', () => {

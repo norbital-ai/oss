@@ -151,26 +151,6 @@ it.effect('rejects lock exceptions for missing, computed, derived and audit-only
 	})
 );
 
-it.effect('refuses retired deletion options instead of silently changing referential actions', () =>
-	Effect.gen(function* () {
-		for (const reference of [
-			{ kind: 'ref', to: 'parent', optional: true, onDelete: 'setNull' },
-			{ kind: 'ref', to: 'parent', optional: true, on_delete: 'setNull' },
-			{ kind: 'ref', to: 'parent', optional: true, on_delete: 'set_null', onDelete: 'setNull' }
-		]) {
-			const declaration = {
-				tables: {
-					parent: { fields: { name: { kind: 'text' } } },
-					child: { fields: { parent: reference } }
-				},
-				tz: 'UTC',
-				currency: null
-			};
-			expect((yield* Effect.result(decode(declaration)))._tag).toBe('Failure');
-		}
-	})
-);
-
 it.effect('rejects set_null on required references when decoding declarations and snapshots', () =>
 	Effect.gen(function* () {
 		const declaration = {

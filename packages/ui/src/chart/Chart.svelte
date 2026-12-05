@@ -34,6 +34,12 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 		stack?: boolean;
 		/** A caption above the chart; also names the data in loading and error states. */
 		title?: string;
+		/** Optional cross-filter callback invoked when the viewer clicks a category bucket. */
+		on_select?: (bucket: { readonly x: string; readonly row: Readonly<Record<string, unknown>> }) => void;
+		/** Currently selected bucket key when cross-filtering (highlights the active bucket). */
+		selected?: string | null;
+		/** When `true`, reveals a quiet Copy TSV control in the chart header to copy the aggregate data. */
+		copyable?: boolean;
 	};
 	/** A model chart's one aggregate: every bucket of `x`, a `count` and each `sum.f`/`avg.f`/`min.f`/`max.f` the series name. */
 	const measures = (x: string, ys: readonly string[], where: Json | undefined) => {
@@ -52,6 +58,8 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 	import { humanize, msg } from '../text/messages.js';
 	import { series, sourceState, type SourceRows } from './series.js';
 	import ReadGate from '../read/ReadGate.svelte';
+	import Glyph from '../primitives/icon/Glyph.svelte';
+	import { toast } from '../toast/toast.svelte.js';
 	import type { ReadState } from '../read/state.js';
 
 	let {
@@ -64,8 +72,27 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 		interpolation = 'linear',
 		orientation = 'vertical',
 		stack = false,
-		title
+		title,
+		on_select,
+		selected = null,
+		copyable = false
 	}: ChartProps = $props();
+	function copyChartTsv(rows: readonly Readonly<Record<string, unknown>>[]) {
+		if (rows.length === 0) return;
+		const cols = [x, ...ys];
+		const header = cols.join('\t');
+		const body = rows.map((r) => cols.map((c) => String(r[c] ?? '').replaceAll('\t', ' ')).join('\t'));
+		const tsv = [header, ...body].join('\n');
+		const write = typeof navigator !== 'undefined' ? navigator.clipboard?.writeText : undefined;
+		if (typeof write === 'function') {
+			void write.call(navigator.clipboard, tsv).then(
+				() => toast.success(`Copied ${rows.length} rows`),
+				() => toast.error('Copy failed')
+			);
+			return;
+		}
+		toast.error('Copy failed');
+	}
 	const fuselage = $derived(fuselage_of(ctx));
 	// Bottom holds the x tick labels (32) and the legend beneath them (32).
 	const numericPadding = { top: 12, right: 20, bottom: 64, left: 64 };
@@ -171,8 +198,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 	);
 </script>
 
-<figure class="flex h-full min-h-72 min-w-0 flex-1 flex-col gap-2" data-view="chart">
-	{#if title}<figcaption class="text-sm font-semibold">{title}</figcaption>{/if}
+<figure class="group/chart flex h-full min-h-72 min-w-0 flex-1 flex-col gap-2" data-view="chart">
 	<ReadGate {ctx} state={read} what={title ?? msg(fuselage, 'chart.data')}>
 		{#snippet children(value)}
 			{@const data = series(
@@ -182,6 +208,44 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 				typeof of === 'string' ? { t: (key: string) => fuselage.t(key), model: of, field: x } : {}
 			)}
 			{@const first_y = ys[0]}
+			{#if title || (copyable && data.length > 0)}
+				<div class="flex items-center justify-between gap-2">
+					{#if title}<span class="truncate text-sm font-semibold">{title}</span>{:else}<span></span>{/if}
+					{#if copyable && data.length > 0}
+						<button
+							type="button"
+							data-chart-copy
+							class="border-border text-muted-foreground hover:text-foreground inline-flex h-6 items-center gap-1 rounded border px-1.5 text-[11px] opacity-0 transition-opacity group-hover/chart:opacity-100 focus-visible:opacity-100"
+							onclick={() => copyChartTsv(data)}
+						>
+							<Glyph name="copy" class="size-3" />
+							<span>Copy TSV</span>
+						</button>
+					{/if}
+				</div>
+			{/if}
+			{#if on_select && data.length > 0}
+				<div class="flex flex-wrap items-center gap-1" role="group" aria-label="Filter buckets" data-chart-buckets>
+					{#each data as row (String(row[x]))}
+						{@const key = String(row[x])}
+						{@const active = selected === key}
+						<button
+							type="button"
+							data-chart-bucket={key}
+							aria-pressed={active}
+							onclick={() => on_select({ x: key, row })}
+							class={[
+								'rounded-full border px-2 py-0.5 text-[11px] transition-colors',
+								active
+									? 'border-brand bg-brand/15 text-brand-text font-medium'
+									: 'border-border text-muted-foreground hover:border-foreground/30 hover:text-foreground'
+							]}
+						>
+							{key}
+						</button>
+					{/each}
+				</div>
+			{/if}
 			{#if data.length === 0}
 				<p
 					class="text-muted-foreground rounded-md border border-dashed p-4 text-sm"

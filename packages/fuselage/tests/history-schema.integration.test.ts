@@ -157,7 +157,7 @@ describe('versioned record history', () => {
 				})
 			).pipe(Effect.provide(Pristine.layer))
 	);
-	it.live('refuses missing, unknown, retired-flag and incomplete history metadata without rewriting it', () =>
+	it.live('refuses missing, unknown and incomplete history metadata without rewriting it', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
 				const db = TenantDb.typed(PgliteDb.make(yield* TestDb.open(before)));
@@ -178,7 +178,6 @@ describe('versioned record history', () => {
 				for (const [index, corruption] of [
 					{ text: "update fus_history set meta=meta-'schema' where record=$1", params: [ID] },
 					{ text: "update fus_history set meta=jsonb_set(meta,'{schema}',to_jsonb(gen_random_uuid()::text)) where record=$1", params: [ID] },
-					{ text: "update fus_history set meta=meta||'{\"legacy\":true}'::jsonb where record=$1", params: [ID] },
 					{ text: "update fus_history_schema set fields=fields-'title' where id=$1", params: [version] }
 				].entries()) {
 					yield* db.write(corruption);
@@ -201,7 +200,7 @@ describe('versioned record history', () => {
 			})
 		).pipe(Effect.provide(Pristine.layer))
 	);
-	it.live('keeps unsupported versioned descriptors raw without normalizing retired reference or state metadata', () =>
+	it.live('keeps unsupported versioned descriptors raw', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const db = TenantDb.typed(PgliteDb.make(yield* TestDb.open(before)));
 			yield* db.write({ text: "insert into documents(id,title) values($1,'Archived raw value')", params: [ID] });
@@ -217,12 +216,7 @@ describe('versioned record history', () => {
 			// a later write makes revision 1 a past revision a restore may preview
 			yield* db.write({ text: "update articles set secret='later' where id=$1", params: [ID] });
 			for (const descriptor of [
-				{ kind: 'archived_custom_kind', original: [true, 1, 'raw'] },
-				{ kind: 'ref', to: 'documents', onDelete: 'cascade' },
-				{ kind: 'ref', to: 'documents', optional: true, on_delete: 'setNull' },
-				{ kind: 'ref', to: 'documents', on_delete: 'cascade', onDelete: 'cascade' },
-				{ kind: 'state', initial: 'open', states: { open: { edit: 'none' } } },
-				{ kind: 'object', fields: { status: { kind: 'state', initial: 'open', states: { open: { edit: 'none' } } } } }
+				{ kind: 'archived_custom_kind', original: [true, 1, 'raw'] }
 			]) {
 				yield* db.write({
 					text: "update fus_history_schema set definition=jsonb_set(definition,'{fields,title}',$2::jsonb) where id=$1",

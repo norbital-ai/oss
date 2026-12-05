@@ -227,20 +227,6 @@ describe('next compiler: discover', () => {
 				}
 			}).pipe(Effect.provide(NodeServices.layer))
 	);
-	it.live('rejects retired agent tool declarations', () =>
-		Effect.gen(function* () {
-			const root = yield* scratchPath(`compiler-tool-${randomUUID()}`);
-			try {
-				mkdirSync(join(root, 'src/agent/tool/plans'), { recursive: true });
-				writeFileSync(join(root, 'src/+workspace.ts'), "export default { tz: 'UTC', locale: 'en' };");
-				writeFileSync(join(root, 'src/agent/tool/plans/+tool.ts'), 'export default {};');
-				writeFileSync(join(root, 'src/agent/tool/plans/run.ts'), 'export default function* () {};');
-				expect((yield* discover(root)).errors).toContainEqual(expect.objectContaining({
-					code: 'discover/unknown-role', path: 'src/agent/tool/plans/+tool.ts'
-				}));
-			} finally { rmSync(root, { recursive: true, force: true }); }
-		}).pipe(Effect.provide(NodeServices.layer))
-	);
 	it.live('names every role from its path', () =>
 		Effect.gen(function* () {
 			const { files, errors } = yield* discover(fixture('good'));

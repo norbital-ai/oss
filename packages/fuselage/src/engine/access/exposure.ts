@@ -1,6 +1,6 @@
 // The caller's authorized model catalogue for generated forms and record views.
 import { Effect, Result, Schema } from 'effect';
-import type { ModelExposure, Fields } from '@norbital-ai/ui';
+import type { ActionGrant, ModelExposure, Fields } from '@norbital-ai/ui';
 import type { Authority } from '../contracts.ts';
 import type { EngineManifest } from '../manifest.ts';
 import { relations as manifestRelations } from '../manifest.ts';
@@ -306,6 +306,18 @@ function sumOf(
 				: {}
 	};
 }
+/** How the caller's policies admit a verb: unconditionally, through a verdict/approval check, denied by policy, or undeclared by the model. */
+const verbGrant = (
+	declared: boolean,
+	admin: boolean,
+	arms: readonly { readonly check: boolean }[]
+): ActionGrant => {
+	if (!declared) return 'unsupported';
+	if (admin) return 'allow';
+	if (arms.length === 0) return 'denied';
+	return arms.some((arm) => !arm.check) ? 'allow' : 'conditional';
+};
+
 /**
  * The caller's models for ui: the model's label and search fields, the fields, one-relations and layers of the output
  * the caller's views read (`default` when granted, else the first named output it holds; `output` names a named one),
@@ -510,6 +522,28 @@ export const exposure = Effect.fn('fuselage.exposure')(function* (
 			...(spec.delete !== undefined && (a.admin || (ca?.delete.length ?? 0) > 0)
 				? { delete: true }
 				: {}),
+			grants: (() => {
+				const conditionalCols = a.admin
+					? []
+					: columns('update').filter((field) => {
+							const arms = (ca?.update ?? []).filter((arm) => arm.columns[c]?.includes(field));
+							return arms.length > 0 && arms.every((arm) => arm.check);
+						});
+				const stateFields = Object.entries(model.fields)
+					.filter(([f, k]) => k.kind === 'state' && readable(f))
+					.map(([f]) => f);
+				const movesEntries: (readonly [string, 'all' | readonly string[]])[] = stateFields.map((f) => [
+					f,
+					a.admin ? ('all' as const) : (ca?.moves[f] ?? [])
+				]);
+				return {
+					create: verbGrant(spec.create !== undefined, a.admin, ca?.create ?? []),
+					update: verbGrant(spec.update !== undefined, a.admin, ca?.update ?? []),
+					delete: verbGrant(spec.delete !== undefined, a.admin, ca?.delete ?? []),
+					...(conditionalCols.length > 0 ? { conditional_columns: conditionalCols } : {}),
+					...(movesEntries.length > 0 ? { moves: Object.fromEntries(movesEntries) } : {})
+				};
+			})(),
 			...syncs_of(m, a, c, reads)
 		};
 	}

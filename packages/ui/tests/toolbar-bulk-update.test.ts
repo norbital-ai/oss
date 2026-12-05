@@ -101,7 +101,7 @@ async function show(
 	return target;
 }
 async function openEditor(target: HTMLElement) {
-	element<HTMLInputElement>(target, 'thead input[type=checkbox]').click();
+	element<HTMLButtonElement>(target, '[data-table-footer] [data-select-page]').click();
 	await settle();
 	element<HTMLButtonElement>(target, '[data-table-footer] [data-bulk-edit]').click();
 	await settle();

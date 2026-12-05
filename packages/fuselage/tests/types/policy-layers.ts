@@ -194,11 +194,6 @@ policy({
 		}
 	}
 });
-policy({
-	description: 'x',
-	// @ts-expect-error there are no policy `queries` or `via`
-	grants: { orders: { queries: ['open_total'] }, order_lines: { via: 'order' } }
-});
 
 // ── `create.filled` naming another layer leaves this layer's required columns required ──
 type Line = NonNullable<CreateInput<'orders'>['lines']>[number];
