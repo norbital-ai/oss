@@ -1,0 +1,380 @@
+// Host-side TypeScript static analyzer and AST linter for Code Mode scripts.
+// Lives under `src/node/` so the cell bundle (`build/cell.js`) never imports `typescript` or `node:fs`.
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import ts from 'typescript';
+import {
+	FORBIDDEN_GLOBALS,
+	MUTATING_SDK_METHODS,
+	type CodeModeDiagnostic,
+	type CodeModeScriptLinter,
+	type CodeModeScriptLintResult
+} from '../engine/agent/code-mode-lint.ts';
+
+const libCache = new Map<string, ts.SourceFile>();
+let libDir: string | null = null;
+
+function loadLibFile(fileName: string): ts.SourceFile | undefined {
+	const cached = libCache.get(fileName);
+	if (cached !== undefined) return cached;
+	if (libDir === null) {
+		libDir = dirname(ts.getDefaultLibFilePath({ target: ts.ScriptTarget.ES2024 }));
+	}
+	const full = fileName.includes('/') ? fileName : join(libDir, fileName);
+	try {
+		const content = readFileSync(full, 'utf8');
+		const sf = ts.createSourceFile(fileName, content, ts.ScriptTarget.ES2024, true);
+		libCache.set(fileName, sf);
+		return sf;
+	} catch {
+		return undefined;
+	}
+}
+
+const COMPILER_OPTIONS: ts.CompilerOptions = {
+	target: ts.ScriptTarget.ES2024,
+	module: ts.ModuleKind.ESNext,
+	strict: false,
+	noImplicitAny: false,
+	strictNullChecks: false,
+	noEmit: true,
+	skipLibCheck: true,
+	lib: ['lib.es2024.d.ts'],
+	types: []
+};
+
+const isLoopNode = (node: ts.Node): boolean =>
+	ts.isForStatement(node) ||
+	ts.isForInStatement(node) ||
+	ts.isForOfStatement(node) ||
+	ts.isWhileStatement(node) ||
+	ts.isDoStatement(node);
+
+const isLoopCallback = (node: ts.Node): boolean => {
+	if (!ts.isArrowFunction(node) && !ts.isFunctionExpression(node)) return false;
+	const parent = node.parent;
+	if (!ts.isCallExpression(parent)) return false;
+	if (!ts.isPropertyAccessExpression(parent.expression)) return false;
+	const method = parent.expression.name.text;
+	return method === 'forEach' || method === 'map' || method === 'flatMap';
+};
+
+function sdkMethodOf(call: ts.CallExpression): string | undefined {
+	const expr = call.expression;
+	if (
+		ts.isPropertyAccessExpression(expr) &&
+		ts.isIdentifier(expr.expression) &&
+		expr.expression.text === 'sdk'
+	) {
+		return expr.name.text;
+	}
+	if (
+		ts.isElementAccessExpression(expr) &&
+		ts.isIdentifier(expr.expression) &&
+		expr.expression.text === 'sdk' &&
+		ts.isStringLiteral(expr.argumentExpression)
+	) {
+		return expr.argumentExpression.text;
+	}
+	if (ts.isIdentifier(expr) && expr.text === 'tool' && call.arguments.length >= 1) {
+		const first = call.arguments[0];
+		if (first !== undefined && ts.isStringLiteral(first)) return first.text;
+	}
+	return undefined;
+}
+
+const isMutatingMethod = (method: string): boolean =>
+	MUTATING_SDK_METHODS.has(method) || method.startsWith('mcp__');
+
+function looksLikeCursorPagination(call: ts.CallExpression): boolean {
+	return /\bafter\b/.test(call.getText());
+}
+
+/** Creates a fast, cached TypeScript + AST static linter for Code Mode scripts. */
+export function createTsCodeModeLinter(): CodeModeScriptLinter {
+	let lastProgram: ts.Program | undefined;
+
+	return (code, options): CodeModeScriptLintResult => {
+		const wrapped = `async function __codeModeMain(input: CodeModeInput): Promise<unknown> {\n${code}\n}\n`;
+		const scriptName = 'script.ts';
+		const dtsName = 'sdk.d.ts';
+
+		const scriptSf = ts.createSourceFile(scriptName, wrapped, ts.ScriptTarget.ES2024, true);
+		const dtsSf = ts.createSourceFile(dtsName, options.sdkDts, ts.ScriptTarget.ES2024, true);
+
+		const host: ts.CompilerHost = {
+			getSourceFile: (fileName) => {
+				if (fileName === scriptName) return scriptSf;
+				if (fileName === dtsName) return dtsSf;
+				return loadLibFile(fileName);
+			},
+			getDefaultLibFileName: () => 'lib.es2024.d.ts',
+			writeFile: () => undefined,
+			getCurrentDirectory: () => '/',
+			getCanonicalFileName: (f) => f,
+			useCaseSensitiveFileNames: () => true,
+			getNewLine: () => '\n',
+			fileExists: (fileName) =>
+				fileName === scriptName || fileName === dtsName || loadLibFile(fileName) !== undefined,
+			readFile: () => undefined
+		};
+
+		const program = ts.createProgram([dtsName, scriptName], COMPILER_OPTIONS, host, lastProgram);
+		lastProgram = program;
+
+		const diagnostics: CodeModeDiagnostic[] = [];
+		const posOf = (sf: ts.SourceFile, start: number) => {
+			const lc = sf.getLineAndCharacterOfPosition(start);
+			return { line: Math.max(1, lc.line), column: lc.character + 1 };
+		};
+
+		// 1. TypeScript syntax & semantic diagnostics
+		for (const d of [
+			...program.getSyntacticDiagnostics(scriptSf),
+			...program.getSemanticDiagnostics(scriptSf)
+		]) {
+			const { line, column } = posOf(scriptSf, d.start ?? 0);
+			diagnostics.push({
+				code: `TS${d.code}`,
+				severity: 'error',
+				line,
+				column,
+				message: ts.flattenDiagnosticMessageText(d.messageText, ' ')
+			});
+		}
+
+		// 2. Custom AST lint rules
+		const mainFn = scriptSf.statements[0];
+		if (mainFn !== undefined && ts.isFunctionDeclaration(mainFn) && mainFn.body !== undefined) {
+			let hasTopLevelReturn = false;
+			const mutationSites: { readonly method: string; readonly line: number; readonly column: number }[] = [];
+
+			const visit = (node: ts.Node, loopDepth: number, fnDepth: number): void => {
+				const nextLoop = loopDepth + (isLoopNode(node) || isLoopCallback(node) ? 1 : 0);
+				const isInnerFn =
+					node !== mainFn &&
+					(ts.isFunctionDeclaration(node) ||
+						ts.isFunctionExpression(node) ||
+						ts.isArrowFunction(node) ||
+						ts.isMethodDeclaration(node));
+				const nextFn = fnDepth + (isInnerFn ? 1 : 0);
+
+				if (ts.isReturnStatement(node) && fnDepth === 0) {
+					hasTopLevelReturn = true;
+				}
+
+				if (
+					ts.isIdentifier(node) &&
+					FORBIDDEN_GLOBALS.has(node.text) &&
+					!(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) &&
+					!(ts.isPropertyAssignment(node.parent) && node.parent.name === node) &&
+					!(ts.isVariableDeclaration(node.parent) && node.parent.name === node) &&
+					!(ts.isParameter(node.parent) && node.parent.name === node)
+				) {
+					const { line, column } = posOf(scriptSf, node.getStart(scriptSf));
+					diagnostics.push({
+						code: 'code-mode/forbidden-global',
+						severity: 'error',
+						line,
+						column,
+						message: `'${node.text}' is not available in the isolate; use \`sdk.*\`${options.http ? ' or `http()`' : ''}.`
+					});
+				}
+
+				// Block globalThis/window/self bypasses of forbidden globals (e.g., globalThis.eval, globalThis['Function'])
+				if (
+					ts.isPropertyAccessExpression(node) &&
+					ts.isIdentifier(node.expression) &&
+					(node.expression.text === 'globalThis' ||
+						node.expression.text === 'window' ||
+						node.expression.text === 'self') &&
+					FORBIDDEN_GLOBALS.has(node.name.text)
+				) {
+					const { line, column } = posOf(scriptSf, node.getStart(scriptSf));
+					diagnostics.push({
+						code: 'code-mode/forbidden-global',
+						severity: 'error',
+						line,
+						column,
+						message: `Accessing '${node.expression.text}.${node.name.text}' is forbidden in the isolate.`
+					});
+				}
+				if (
+					ts.isElementAccessExpression(node) &&
+					ts.isIdentifier(node.expression) &&
+					(node.expression.text === 'globalThis' ||
+						node.expression.text === 'window' ||
+						node.expression.text === 'self') &&
+					ts.isStringLiteral(node.argumentExpression) &&
+					FORBIDDEN_GLOBALS.has(node.argumentExpression.text)
+				) {
+					const { line, column } = posOf(scriptSf, node.getStart(scriptSf));
+					diagnostics.push({
+						code: 'code-mode/forbidden-global',
+						severity: 'error',
+						line,
+						column,
+						message: `Accessing '${node.expression.text}[${JSON.stringify(node.argumentExpression.text)}]' is forbidden in the isolate.`
+					});
+				}
+
+				// Block dynamic import(...) and constructor.constructor(...) Function-escape attempts
+				if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+					const { line, column } = posOf(scriptSf, node.getStart(scriptSf));
+					diagnostics.push({
+						code: 'code-mode/no-dynamic-import',
+						severity: 'error',
+						line,
+						column,
+						message: 'Dynamic `import()` is forbidden in Code Mode scripts; use `sdk.*`.'
+					});
+				}
+				if (
+					ts.isPropertyAccessExpression(node) &&
+					node.name.text === 'constructor' &&
+					ts.isPropertyAccessExpression(node.expression) &&
+					node.expression.name.text === 'constructor'
+				) {
+					const { line, column } = posOf(scriptSf, node.getStart(scriptSf));
+					diagnostics.push({
+						code: 'code-mode/forbidden-global',
+						severity: 'error',
+						line,
+						column,
+						message: 'Chained `.constructor.constructor` is forbidden in the isolate.'
+					});
+				}
+
+				// Block unbounded loops (`while (true)` / `for (;;)`) without an explicit break or return
+				if (
+					(ts.isWhileStatement(node) && node.expression.kind === ts.SyntaxKind.TrueKeyword) ||
+					(ts.isForStatement(node) && node.condition === undefined)
+				) {
+					let hasExit = false;
+					const scanExit = (n: ts.Node): void => {
+						if (hasExit) return;
+						if (ts.isBreakStatement(n) || ts.isReturnStatement(n) || ts.isThrowStatement(n)) {
+							hasExit = true;
+							return;
+						}
+						if (
+							ts.isFunctionDeclaration(n) ||
+							ts.isFunctionExpression(n) ||
+							ts.isArrowFunction(n)
+						)
+							return;
+						ts.forEachChild(n, scanExit);
+					};
+					scanExit(node.statement);
+					if (!hasExit) {
+						const { line, column } = posOf(scriptSf, node.getStart(scriptSf));
+						diagnostics.push({
+							code: 'code-mode/no-unbounded-loop',
+							severity: 'error',
+							line,
+							column,
+							message: 'Unbounded loop without a `break` or `return` exit condition is forbidden.'
+						});
+					}
+				}
+
+				if (ts.isCatchClause(node) && node.block.statements.length === 0) {
+					const { line, column } = posOf(scriptSf, node.getStart(scriptSf));
+					diagnostics.push({
+						code: 'code-mode/no-empty-catch',
+						severity: 'error',
+						line,
+						column,
+						message:
+							'Empty catch block silently swallows errors; surface or record errors explicitly.'
+					});
+				}
+
+				if (ts.isCallExpression(node)) {
+					const method = sdkMethodOf(node);
+					const isHttp = ts.isIdentifier(node.expression) && node.expression.text === 'http';
+					if (method !== undefined || isHttp) {
+						const { line, column } = posOf(scriptSf, node.getStart(scriptSf));
+						if (ts.isExpressionStatement(node.parent)) {
+							diagnostics.push({
+								code: 'code-mode/no-floating-sdk-call',
+								severity: 'error',
+								line,
+								column,
+								message: `Call to '${method ? `sdk.${method}` : 'http'}()' must be awaited, returned, or collected in Promise.all.`
+							});
+						}
+						if (method !== undefined && isMutatingMethod(method)) {
+							mutationSites.push({ method, line, column });
+							if (loopDepth > 0) {
+								diagnostics.push({
+									code: 'code-mode/no-mutation-in-loop',
+									severity: 'error',
+									line,
+									column,
+									message: `Mutating call 'sdk.${method}()' inside a loop is forbidden; batch rows into a single atomic 'sdk.act({ acts: { ... } })' call.`
+								});
+							}
+						}
+						if (method === 'read' && loopDepth > 0 && !looksLikeCursorPagination(node)) {
+							diagnostics.push({
+								code: 'code-mode/no-read-in-loop',
+								severity: 'warning',
+								line,
+								column,
+								message: `N+1 pattern: 'sdk.read()' inside a loop without 'after' pagination; batch with an 'in' filter or multi-root request.`
+							});
+						}
+					}
+				}
+
+				ts.forEachChild(node, (child) => visit(child, nextLoop, nextFn));
+			};
+
+			visit(mainFn.body, 0, 0);
+
+			if (!hasTopLevelReturn) {
+				diagnostics.push({
+					code: 'code-mode/must-return',
+					severity: 'error',
+					line: 1,
+					column: 1,
+					message:
+						'Script must `return` a compact JSON result (scripts without `return` answer null/undefined).'
+				});
+			}
+
+			if (options.allowMultiMutation === false && mutationSites.length > 1) {
+				const second = mutationSites[1];
+				if (second !== undefined) {
+					diagnostics.push({
+						code: 'code-mode/single-mutation-per-script',
+						severity: 'error',
+						line: second.line,
+						column: second.column,
+						message: `Found ${mutationSites.length} mutating SDK calls (${mutationSites.map((s) => `sdk.${s.method}`).join(', ')}); combine writes into one atomic 'sdk.act({ acts })' call or split into separate steps so permission pause stays atomic.`
+					});
+				}
+			}
+		}
+
+		const errors = diagnostics.filter((d) => d.severity === 'error');
+		const warnings = diagnostics.filter((d) => d.severity === 'warning');
+		if (errors.length > 0) {
+			return { ok: false, diagnostics: [...errors, ...warnings] };
+		}
+
+		const transpiled = ts.transpileModule(wrapped, {
+			compilerOptions: {
+				target: ts.ScriptTarget.ES2024,
+				module: ts.ModuleKind.ESNext
+			}
+		});
+		const out = transpiled.outputText;
+		const open = out.indexOf('{');
+		const close = out.lastIndexOf('}');
+		const js = open >= 0 && close > open ? out.slice(open + 1, close).trim() : code;
+
+		return { ok: true, js, warnings };
+	};
+}

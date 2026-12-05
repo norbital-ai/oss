@@ -3,8 +3,7 @@
 import { Effect, Option, Result, Schema } from 'effect';
 import { Port, SKILL_FILE } from '@norbital-ai/host-api';
 import type { Json } from '../../decl/values.ts';
-import { SYSTEM_UI, SystemUiRequest, systemUiPath } from '../../protocol/system-ui.ts';
-import { nav, navigation_paths } from '../../shell/nav.ts';
+import { SYSTEM_UI } from '../../protocol/system-ui.ts';
 import { readsAny } from '../access/authority.ts';
 import { confirmed_send } from '../conversations/status.ts';
 import type { EngineError } from '../errors.ts';
@@ -12,6 +11,11 @@ import { layered } from '../manifest.ts';
 import { lower_read } from '../query/engine.ts';
 import { row as systemRow } from '../system/rows.ts';
 import { ToolAnswer } from './ai.ts';
+import {
+	buildSdkDeclarations,
+	CODE_MODE_DIRECT_TOOLS,
+	CODE_MODE_SCRIPT_EXCLUDED
+} from './code-mode-lint.ts';
 import { BOUNDS, filesOf, size } from './context.ts';
 import { isList, isObj } from './draft.ts';
 import { ambient, authorOf } from './schema.ts';
@@ -26,7 +30,6 @@ import {
 	historyTool,
 	inviteTool,
 	offers,
-	pageTool,
 	readMessagesTool,
 	runAutomationTool,
 	runToolTool,
@@ -72,6 +75,7 @@ import {
 	TOOLS_PER_REQUEST,
 	ToolRejected,
 	type AddTool,
+	type AgentTool,
 	type BoundTool,
 	type Catalogue,
 	type CatalogueIndex,
@@ -303,80 +307,6 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 		return ok(setup === undefined ? described : `${described}\n\n${setup}`);
 	});
 
-	if (
-		agent &&
-		x.inApp &&
-		!x.child &&
-		x.conv.owner !== null &&
-		x.conv.integration === null &&
-		x.conv.envoy === null &&
-		x.conv.run == null &&
-		staff
-	) {
-		const allowed = navigation_paths(nav(e.manifest, a), a.admin);
-		add(
-			pageTool,
-			function* (given) {
-				const { path, configure: asked, click, type, control, scroll, go, highlight, preview, tour } = given;
-				if (preview !== undefined) {
-					if (!(/^https?:\/\//.test(preview) && URL.canParse(preview)))
-						return err('preview is a preview URL (https://…)');
-					const held = hold('page', given, 'control their open tab');
-					if (held !== undefined) return held;
-					return ok({ preview });
-				}
-				// a walkthrough plans its own route from where the person is: it outranks a path sent beside it
-				if (tour !== undefined) {
-					const held = hold('page', given, 'control their open tab');
-					if (held !== undefined) return held;
-					return ok({ page: { tour }, requested: true });
-				}
-				if (path !== undefined) {
-					if (!allowed.includes(path))
-						return err(`No page ${path}. Pages: ${allowed.join(', ')}`);
-					const setup = Schema.decodeUnknownOption(SystemUiRequest)(asked);
-					if (asked !== undefined && Option.isNone(setup))
-						return err(
-							"configure is a capability from describe_workspace { names: ['system'] }"
-						);
-					const configure = Option.getOrUndefined(setup);
-					if (
-						configure?.capability === 'secret.set' &&
-						e.manifest.workspace.secrets?.[configure.record] === undefined
-					)
-						return err('That secret is not declared in this workspace.');
-					if (
-						configure?.capability === 'mcp.configure' &&
-						e.manifest.mcp[configure.record] === undefined
-					)
-						return err('That MCP server is not declared in this workspace.');
-					const target =
-						configure === undefined ? path : a.admin ? systemUiPath(path, configure) : null;
-					if (target === null)
-						return err('This configuration does not belong to that page or your authority.');
-					const held = hold('page', given, 'control their open tab');
-					if (held !== undefined) return held;
-					return ok({ navigation: target, requested: true });
-				}
-				if ([click, scroll, go, type, control, highlight].every((v) => v === undefined))
-					return err('give path, click, type, control, scroll, go, highlight, tour or preview');
-				const held = hold('page', given, 'control their open tab');
-				if (held !== undefined) return held;
-				return ok({
-					page: {
-						...(click === undefined ? {} : { click }),
-						...(scroll === undefined ? {} : { scroll }),
-						...(go === undefined ? {} : { go }),
-						...(type === undefined ? {} : { type }),
-						...(control === undefined ? {} : { control }),
-						...(highlight === undefined ? {} : { highlight })
-					},
-					requested: true
-				});
-			}
-		);
-	}
-
 	const sync_controls =
 		a.actor.kind !== 'member'
 			? []
@@ -485,7 +415,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 			const setup = list.some(([callable]) => acts.get(callable)?.confirm === true);
 			if (unattended && sweep) return noCard('delete or write a batch');
 			if (a.actor.kind === 'system' && setup) return noCard("change the workspace's setup");
-			if (x.inApp && (setup || (sweep && a.actor.kind === 'member')))
+			if (x.inApp && (setup || (sweep && a.actor.kind === 'member')) && !x.approved('act', prepared))
 				return { confirm: true, input: prepared } as const;
 			return ok(yield* perform(x, 'act', prepared, id));
 		});
@@ -510,20 +440,21 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 				};
 			}
 			if (unattended) return noCard('start an automation');
-			if (x.inApp) return { confirm: true, input: i } as const;
+			if (x.inApp && !x.approved('run', i)) return { confirm: true, input: i } as const;
 			const answer = yield* perform(x, 'run', i, id);
 			return ok(yield* runJob(x.jobs, e, a, `${AUTOMATION}.${i.automation}`, answer));
 		});
 
 	if (agent && acts.has(APPROVE))
 		add(decideTool, function* (i, id) {
-			if (x.inApp) return { confirm: true } as const;
+			if (x.inApp && !x.approved('decide', i)) return { confirm: true } as const;
 			return ok(yield* perform(x, 'decide', i, id));
 		});
 
 	if (agent && acts.has('sys_invitation.create'))
-		add(inviteTool, function* () {
-			return { confirm: true } as const;
+		add(inviteTool, function* (i) {
+			if (!x.approved('invite', i)) return { confirm: true } as const;
+			return ok(yield* perform(x, 'invite', i, 'invite'));
 		});
 
 	const me = a.actor.kind === 'member' ? a.actor.id : null;
@@ -1048,6 +979,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 	bindSourceTools(x, source, add);
 
 	let self: Catalogue['run'] | undefined;
+	let sdkDts = '';
 	bindRuntimeTools(x, add, hold, {
 		agent,
 		staff,
@@ -1055,7 +987,8 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 		skills,
 		entries,
 		mcpEntries,
-		getSelf: () => self
+		getSelf: () => self,
+		getSdkDts: () => sdkDts
 	});
 
 	const encodeAnswer = Schema.encodeUnknownEffect(ToolAnswer);
@@ -1122,19 +1055,53 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 			: runMcp(name, input, callId);
 	self = run;
 
-	const index: CatalogueIndex = {
-		...catalogueIndex(e.manifest, a, x.skills, advertised, acts, automations, sync_controls),
-		...(entries.has('page')
-			? { 'page:paths': navigation_paths(nav(e.manifest, a), a.admin).join(', ') }
-			: {})
-	};
+	let sdkPrompt: string | undefined;
+	if (x.codeMode === true) {
+		const scriptTools = [...entries.values(), ...mcpEntries.values()]
+			.filter(
+				(entry) =>
+					entry.scripts === true || !CODE_MODE_SCRIPT_EXCLUDED.has(entry.tool.name)
+			)
+			.map((entry) => entry.tool);
+		const httpGranted =
+			x.inApp && staff && (a.admin || a.capabilities.tools.includes('http')) && e.http !== undefined;
+		const generated = buildSdkDeclarations(scriptTools, {
+			manifest: e.manifest,
+			http: httpGranted,
+			hasFiles: true
+		});
+		sdkDts = generated.checkerDts;
+		sdkPrompt = generated.promptSummary;
+	}
+
+	const codeModeRunJsDescription =
+		'Execute TypeScript/JavaScript inside an isolated V8 sandbox with the typed global `sdk` (see [Catalogue] for all `sdk.*` methods). Scripts are statically type-checked and linted before execution, and returned JSON is result-linted (≤24 KiB). Compose multi-step reads, joins, parsing, filtering, and aggregation in code; return only compact answers. Mutations (batch `sdk.act`, `sdk.run`, etc.) automatically pause for user permission (with an option to allow similar calls for this session) and resume on approval. Limits: 3 s CPU, 256 MiB, 60 s wall, ≤200 sdk calls.';
+	const mapDirect = (list: readonly AgentTool[]) =>
+		x.codeMode !== true
+			? list
+			: list
+					.filter((tool) => CODE_MODE_DIRECT_TOOLS.has(tool.name))
+					.map((tool) =>
+						tool.name === 'run_js' ? { ...tool, description: codeModeRunJsDescription } : tool
+					);
+
+	const index: CatalogueIndex = catalogueIndex(
+		e.manifest,
+		a,
+		x.skills,
+		advertised,
+		acts,
+		automations,
+		sync_controls
+	);
 
 	return {
-		fixed,
-		host: hostOffered,
-		mcp: advertised,
+		fixed: mapDirect(fixed),
+		host: mapDirect(hostOffered),
+		mcp: x.codeMode === true ? [] : advertised,
 		available: [...entries.values(), ...mcpEntries.values()].map((entry) => entry.tool),
 		index,
+		...(sdkPrompt === undefined ? {} : { sdkPrompt }),
 		presentation: (name, input) => {
 			const host =
 				name === runToolTool.name && isObj(input) && typeof input['name'] === 'string'

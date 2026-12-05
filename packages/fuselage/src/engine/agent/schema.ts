@@ -7,7 +7,7 @@ import {
 	AiToolCallSchema,
 	AiToolResult,
 	STUDIO_ROLES, storedInstant, ToolBehavior, ToolView } from '@norbital-ai/host-api';
-import { AgentQuestion, PageAction, PageResult, Usage as UsageSchema } from '../../protocol/schema.ts';
+import { AgentQuestion, ScriptTraceEntry, Usage as UsageSchema } from '../../protocol/schema.ts';
 import type { Json } from '../../decl/values.ts';
 import type { AgentRow } from '../../protocol/wire.ts';
 import type { Authority, RowData } from '../contracts.ts';
@@ -122,8 +122,11 @@ const MetaSchema = Schema.Union([
 	Schema.Struct({
 		tag: Schema.Literal('confirm'),
 		call: AiToolCallSchema,
+		inner: Schema.optionalKey(Schema.Struct({ name: Schema.String, input: Schema.Json })),
+		scope: Schema.optionalKey(Schema.String),
 		full: Schema.optionalKey(Schema.Json),
-		approved: Schema.optionalKey(Schema.Literal(true))
+		approved: Schema.optionalKey(Schema.Literal(true)),
+		session: Schema.optionalKey(Schema.Literal(true))
 	}),
 	Schema.Struct({
 		tag: Schema.Literal('reply'),
@@ -192,6 +195,7 @@ const ToolResultFields = {
 		display: Schema.optionalKey(Schema.Struct({ name: Schema.String, args: Schema.String })),
 	studio: Schema.optionalKey(Schema.String),
 		view: Schema.optionalKey(ToolView),
+		trace: Schema.optionalKey(Schema.Array(ScriptTraceEntry)),
 		ms: Schema.optionalKey(Schema.Number)
 };
 export const StepContent = Schema.StructWithRest(Schema.Struct(ToolResultFields), Rest);
@@ -469,9 +473,6 @@ const Outcome = Schema.Struct({
 		)
 	),
 	preview: Schema.optionalKey(Schema.String),
-	navigation: Schema.optionalKey(Schema.String),
-	page: Schema.optionalKey(PageAction),
-	page_result: Schema.optionalKey(PageResult),
 	approval: Schema.optionalKey(Schema.Struct({ id: Schema.String }))
 });
 const outcomeOf = Schema.decodeUnknownOption(Outcome);
@@ -593,7 +594,13 @@ export function transcriptRow(r: MessageRow, staff: boolean, thread: boolean): A
 			: {}), // the reason reaches staff, never a sender
 		...(r.copied_from == null && meta?.tag === 'confirm'
 			? {
-					call: { name: meta.call.name, input: meta.call.input }
+					call: {
+						...(meta.inner !== undefined
+							? { name: meta.inner.name, input: meta.inner.input }
+							: { name: meta.call.name, input: meta.call.input }),
+						...(meta.scope === undefined ? {} : { scope: meta.scope }),
+						...(step?.trace !== undefined && step.trace.length > 0 ? { pre_trace: step.trace } : {})
+					}
 				}
 			: {}),
 		// a confirmation card once settled (state cleared) is a step like any other: its outcome shows outside the fold
@@ -614,23 +621,11 @@ export function transcriptRow(r: MessageRow, staff: boolean, thread: boolean): A
 								}),
 						...(completed.preview === undefined ? {} : { preview: completed.preview }),
 						...(r.copied_from != null || approval === undefined ? {} : { approval }),
-						...(r.copied_from == null &&
-						step.behavior?.page === true &&
-						outcome.navigation !== undefined
-							? { navigation: outcome.navigation }
-							: {}),
-						...(r.copied_from == null && step.behavior?.page === true && outcome.page !== undefined
-							? { page: outcome.page }
-							: {}),
-						...(r.copied_from == null &&
-						step.behavior?.page === true &&
-						outcome.page_result !== undefined
-							? { page_result: outcome.page_result }
-							: {}),
 						...(about === undefined ? {} : { about }),
 						...(changes === undefined ? {} : { changes }),
 						...(studio === undefined ? {} : { studio }),
 						...(step.view === undefined ? {} : { view: step.view }),
+						...(step.trace === undefined || step.trace.length === 0 ? {} : { trace: step.trace }),
 						...(step.ms === undefined ? {} : { ms: step.ms })
 					}
 				}

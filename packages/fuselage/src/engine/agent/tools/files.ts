@@ -966,6 +966,39 @@ export function bindFileTools(
 				? 'text'
 				: typed;
 		if (how === 'unsupported') return err(unparsed(file.name, file.mime, file.size));
+		if (
+			file.mime.startsWith('image/') &&
+			i.crops !== undefined &&
+			i.crops.length > 0 &&
+			path === undefined &&
+			i.offset === undefined &&
+			i.limit === undefined &&
+			i.text === undefined &&
+			i.page === undefined
+		) {
+			if (e.files === undefined || x.engine.images === undefined)
+				return err('The host provides no image cropping.');
+			const taken = x.zooms.get(file.id) ?? 0;
+			if (taken >= ZOOMS) return err(`${file.name} has had its ${ZOOMS} zooms this turn.`);
+			x.zooms.set(file.id, taken + 1);
+			const source = yield* e.files.get(file.key, file.size);
+			for (const [left, top, right, bottom] of i.crops) {
+				const crop: ImageCrop = { left, top, right, bottom, min_edge: 1024 };
+				attach(x.files, {
+					mime: 'image/png',
+					bytes: yield* imageCrop(source, crop).pipe(
+						Effect.provideService(Images, x.engine.images)
+					),
+					id: `${file.id}#crop:${left},${top},${right},${bottom}`
+				});
+			}
+			return ok({
+				image: file.name,
+				crops: i.crops.length,
+				zoomsLeft: ZOOMS - (x.zooms.get(file.id) ?? 0),
+				attached: ATTACHED.shown
+			});
+		}
 		const detail =
 			path !== undefined ||
 			typed === 'unsupported' ||

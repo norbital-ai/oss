@@ -45,7 +45,7 @@ import {
 } from './api-types.ts';
 import { browserTransport } from '../protocol/client.ts';
 import { ProtocolFailed, TransportFailed } from '../decl/errors/browser.ts';
-import { ActReply, WireError, type PageResult } from '../protocol/schema.ts';
+import { ActReply, WireError } from '../protocol/schema.ts';
 import {
 	AuditPage,
 	AuditRecord,
@@ -415,9 +415,6 @@ export function shell_api(
 					...(mode === undefined ? {} : { mode }),
 					...(schedule === undefined ? {} : { schedule })
 				}),
-			page_result: (message: string, result: PageResult) =>
-				act('sys_message.page_result', { message, result }),
-			claim_page_action: (message: string) => act('sys_message.claim_page_action', { message }),
 			/** One panel attachment to `/__fuselage/files/sys_conversation.inputs`: its `FileRef`, or the refusal. */
 			upload: (file: File) =>
 				transport
@@ -452,8 +449,12 @@ export function shell_api(
 						})
 					),
 			respond_now: (conversation: string) => act('sys_conversation.respond_now', { conversation }),
-			confirm: (message: string, approve: boolean) =>
-				act('sys_message.confirm', { message, approve }),
+			confirm: (message: string, approve: boolean, session?: boolean) =>
+				act('sys_message.confirm', {
+					message,
+					approve,
+					...(session === true ? { session: true } : {})
+				}),
 			stop: (conversation: string) => act('sys_conversation.stop', { conversation }),
 			set_notify: (conversation: string, notify: boolean) =>
 				act('sys_conversation.set_notify', { conversation, notify }),

@@ -317,7 +317,7 @@ const steps = (value: string): AgentRow[] => [
 		result: JSON.stringify({ answer: { [value]: value }, console: [value] })
 	}),
 	step('logs', { behavior: {}, name: 'workspace_logs', studio: 'logs', failed: false, args: '{}', result: JSON.stringify({ records: [{ at: '2026-11-13T00:00:00Z', level: value, message: value }] }) }),
-	step('task', { behavior: {}, name: 'task', failed: false, child: 'child', navigation: `/app/${value}`, args: JSON.stringify({ description: value, prompt: value }) }),
+	step('task', { behavior: {}, name: 'task', failed: false, child: 'child', args: JSON.stringify({ description: value, prompt: value }) }),
 	step('other', { behavior: {}, name: 'other_tool', failed: false, args: JSON.stringify({ [value]: value }), result: JSON.stringify({ [value]: value }) }),
 	step('raw', { behavior: {}, name: 'other', failed: false, args: value, result: value }),
 	{ id: 'thought', seq: 2, role: 'assistant', text: '', state: null, tag: null, reasoning: value }
@@ -332,7 +332,7 @@ for (const width of WIDTHS)
 				const target = await show(
 					width,
 					Steps,
-					{ ctx, steps: rows, t, activity, opened, open_page: () => {}, on_open_subagent: () => {} },
+					{ ctx, steps: rows, t, activity, opened, on_open_subagent: () => {} },
 					{ width: 420 }
 				);
 				expect(misrendered(target)).toEqual([]);

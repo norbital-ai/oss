@@ -10,12 +10,10 @@ const ending = (rows: readonly AgentRow[]) =>
 			(row.tag === 'reply' || row.tag === 'failed') &&
 			row.state !== 'streaming'
 	);
-// a held approval, or a click or field fill on the person's tab that waits for their confirmation (no answer yet)
+// a held approval waits for the person's decision
 const held = (row: AgentRow) =>
 	row.state === 'confirm' ||
-	row.tool?.approval !== undefined ||
-	(row.tool?.page_result === undefined &&
-		(row.tool?.page?.click !== undefined || row.tool?.page?.type !== undefined));
+	row.tool?.approval !== undefined;
 
 /**
  * The sound a turn's end makes, when it ended after `after` (an instant): a failure is an error; a held approval or a

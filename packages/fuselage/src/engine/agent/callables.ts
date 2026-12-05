@@ -2,7 +2,6 @@ import { bindingsAt } from '../query/reader.ts';
 import { Clock, Context, Effect, Option, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import type { Authority } from '../contracts.ts';
-import { PageResult } from '../../protocol/schema.ts';
 import { TenantDb } from '../db/tenant-db.ts';
 import { type EngineError } from '../errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
@@ -315,21 +314,6 @@ export const agentCallables = Effect.gen(function* () {
 				return committed({ id: input.conversation });
 			})
 		),
-		'sys_message.page_result': entry(
-			Schema.Struct({ message: Schema.String, result: PageResult }),
-			Effect.fn('Agents.pageResultCallable')(function* (input, authority) {
-				yield* message(authority, input.message);
-				yield* agents.page_result(input.message, input.result);
-				return committed({ id: input.message });
-			})
-		),
-		'sys_message.claim_page_action': entry(
-			Schema.Struct({ message: Schema.String }),
-			Effect.fn('Agents.claimPageActionCallable')(function* (input, authority) {
-				yield* message(authority, input.message);
-				return committed({ claimed: yield* agents.claim_page_action(input.message) });
-			})
-		),
 		'sys_message.file': entry(
 			Schema.Struct({
 				message: Schema.String,
@@ -358,10 +342,21 @@ export const agentCallables = Effect.gen(function* () {
 			})
 		),
 		'sys_message.confirm': entry(
-			Schema.Struct({ message: Schema.String, approve: Schema.Boolean }),
+			Schema.Struct({
+				message: Schema.String,
+				approve: Schema.Boolean,
+				session: Schema.optionalKey(Schema.Boolean)
+			}),
 			Effect.fn('Agents.confirmCallable')(function* (input, authority) {
 				yield* message(authority, input.message);
-				yield* background(agents.confirm(input.message, input.approve, authority));
+				yield* background(
+					agents.confirm(
+						input.message,
+						input.approve,
+						authority,
+						input.session === true ? { session: true } : undefined
+					)
+				);
 				return committed({ id: input.message });
 			})
 		)

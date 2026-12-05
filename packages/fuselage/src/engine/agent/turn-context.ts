@@ -29,6 +29,7 @@ import {
 	AGENT_LIMITS,
 	approvedCalls,
 	approvedPageSession,
+	approvedSessionScopes,
 	callKey,
 	j,
 	writesOf,
@@ -36,6 +37,7 @@ import {
 	type DrainOptions,
 	type TurnState
 } from './shared.ts';
+import { scopeMatches } from './code-mode-lint.ts';
 import { AUTHORING_SKILLS, PLATFORM_SKILLS, platformFile } from './skills.ts';
 import {
 	JOBS,
@@ -291,7 +293,8 @@ export const makeBuildToolContext = (deps: BuildToolContextDeps) => {
 		const b = yield* config.bindings,
 			ingester = e.convert?.ingest,
 			approved = approvedCalls(rows),
-			pageSession = approvedPageSession(rows);
+			pageSession = approvedPageSession(rows),
+			sessionScopes = approvedSessionScopes(rows);
 		const ctx: ToolContext = {
 			engine: e,
 			conv,
@@ -301,7 +304,9 @@ export const makeBuildToolContext = (deps: BuildToolContextDeps) => {
 			mode,
 			inApp: inApp(conv),
 			approved: (name, input) =>
-				(name === 'page' && pageSession) || approved.delete(callKey(name, input)),
+				(name === 'page' && pageSession) ||
+				scopeMatches(sessionScopes, name, input) ||
+				approved.delete(callKey(name, input)),
 			tz,
 			question: who?.text ?? undefined,
 			child: conv.parent !== null,
@@ -355,6 +360,8 @@ export const makeBuildToolContext = (deps: BuildToolContextDeps) => {
 			files: current.files,
 			jobs: work,
 			inlineMs: config.host_inline_ms,
+			...(config.codeMode === true ? { codeMode: true } : {}),
+			...(config.codeModeLinter === undefined ? {} : { codeModeLinter: config.codeModeLinter }),
 			setPlan: (body) =>
 				store
 					.setConv(

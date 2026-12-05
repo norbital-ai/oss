@@ -1,0 +1,940 @@
+// Code Mode v1 unit & integration tests:
+// - TypeScript + AST static analysis of generated scripts before isolate execution
+// - Post-execution result static linting (size, schema preview, empty return, bloated cell)
+// - Minimal direct tool surface (`run_js` + `workspace_*`) vs full v2 baseline
+// - Pause-and-ask permission from inside `run_js` + session-scoped "allow similar" grants
+import { randomUUID } from 'node:crypto';
+import { describe, expect, it } from '@effect/vitest';
+import { Context, Effect, Layer, Schema, Stream } from 'effect';
+import type { AiEvent, AiRequest, AiResponse } from '@norbital-ai/host-api';
+import { Port } from '@norbital-ai/host-api';
+import { Authorities } from '../src/engine/identity/actor.ts';
+import type { EngineManifest } from '../src/engine/manifest.ts';
+import { Ai } from '../src/engine/ports.ts';
+import { Agents } from '../src/engine/services.ts';
+import {
+	buildSdkDeclarations,
+	CODE_MODE_DIRECT_TOOLS,
+	expandPermissionScope,
+	lintCodeModeResult,
+	permissionScopeOf,
+	permissionScopesOf,
+	scopeMatches
+} from '../src/engine/agent/code-mode-lint.ts';
+import { transcriptRow } from '../src/engine/agent/schema.ts';
+import { stepView } from '../src/shell/agent/view.ts';
+import { createTsCodeModeLinter } from '../src/node/code-mode-ts-lint.ts';
+import { respond_system_1, TestWorkspace } from '../../fuselage-cli/src/test/effect.ts';
+import { fixedTools } from '../src/engine/agent/tools/definitions.ts';
+
+const linter = createTsCodeModeLinter();
+
+describe('code-mode static script & result linter', () => {
+	const sampleTools = fixedTools('staff', false, { source: true, delegation: false });
+	const { checkerDts } = buildSdkDeclarations(sampleTools, { http: false, hasFiles: true });
+
+	it('transpiles valid TypeScript code-mode scripts and allows cursor pagination', () => {
+		const res = linter(
+			`
+			interface Summary { count: number; names: string[]; }
+			let after: string | undefined = undefined;
+			const names: string[] = [];
+			while (true) {
+				const page = await sdk.read({ request: { quotes: { fields: ['title'], limit: 10, ...(after ? { after } : {}) } } });
+				for (const row of page.quotes.rows) names.push(String(row.title));
+				if (!page.quotes.next) break;
+				after = page.quotes.next;
+			}
+			const out: Summary = { count: names.length, names };
+			return out;
+			`,
+			{ sdkDts: checkerDts, http: false }
+		);
+		expect(res.ok).toBe(true);
+		if (res.ok) {
+			expect(res.warnings).toHaveLength(0);
+			expect(res.js).not.toContain('interface Summary');
+		}
+	});
+
+	it('rejects unknown sdk methods, floating calls, forbidden globals, empty catch, missing return, and loop/multi mutations', () => {
+		const badUnknown = linter(`return await sdk.does_not_exist({});`, {
+			sdkDts: checkerDts,
+			http: false
+		});
+		expect(badUnknown.ok).toBe(false);
+		if (!badUnknown.ok) expect(badUnknown.diagnostics.some((d) => d.code === 'TS2339')).toBe(true);
+
+		const badFloat = linter(`sdk.read({ request: { quotes: {} } }); return { ok: true };`, {
+			sdkDts: checkerDts,
+			http: false
+		});
+		expect(badFloat.ok).toBe(false);
+		if (!badFloat.ok)
+			expect(badFloat.diagnostics.some((d) => d.code === 'code-mode/no-floating-sdk-call')).toBe(true);
+
+		const badLoopMutation = linter(
+			`
+			for (const t of ['a', 'b']) {
+				await sdk.act({ acts: { 'quotes.create': [{ title: t }] } });
+			}
+			return { done: true };
+			`,
+			{ sdkDts: checkerDts, http: false }
+		);
+		expect(badLoopMutation.ok).toBe(false);
+		if (!badLoopMutation.ok)
+			expect(badLoopMutation.diagnostics.some((d) => d.code === 'code-mode/no-mutation-in-loop')).toBe(
+				true
+			);
+
+		// Default allows sequential multi-tool mutations (each unapproved scope pauses at the bridge),
+		// while opt-in `allowMultiMutation: false` still rejects them.
+		const multiAllowed = linter(
+			`
+			await sdk.act({ acts: { 'quotes.create': [{ title: 'a' }] } });
+			await sdk.act({ acts: { 'quotes.create': [{ title: 'b' }] } });
+			return { done: true };
+			`,
+			{ sdkDts: checkerDts, http: false }
+		);
+		expect(multiAllowed.ok).toBe(true);
+
+		const badMultiMutation = linter(
+			`
+			await sdk.act({ acts: { 'quotes.create': [{ title: 'a' }] } });
+			await sdk.act({ acts: { 'quotes.create': [{ title: 'b' }] } });
+			return { done: true };
+			`,
+			{ sdkDts: checkerDts, http: false, allowMultiMutation: false }
+		);
+		expect(badMultiMutation.ok).toBe(false);
+		if (!badMultiMutation.ok)
+			expect(
+				badMultiMutation.diagnostics.some((d) => d.code === 'code-mode/single-mutation-per-script')
+			).toBe(true);
+
+		const badGlobal = linter(`const r = await fetch('https://example.com'); return r;`, {
+			sdkDts: checkerDts,
+			http: false
+		});
+		expect(badGlobal.ok).toBe(false);
+		if (!badGlobal.ok)
+			expect(badGlobal.diagnostics.some((d) => d.code === 'code-mode/forbidden-global')).toBe(true);
+
+		const badCatch = linter(`try { await sdk.describe_workspace(); } catch {} return { ok: true };`, {
+			sdkDts: checkerDts,
+			http: false
+		});
+		expect(badCatch.ok).toBe(false);
+		if (!badCatch.ok)
+			expect(badCatch.diagnostics.some((d) => d.code === 'code-mode/no-empty-catch')).toBe(true);
+
+		const noReturn = linter(`const x = await sdk.describe_workspace(); console.log(x);`, {
+			sdkDts: checkerDts,
+			http: false
+		});
+		expect(noReturn.ok).toBe(false);
+		if (!noReturn.ok)
+			expect(noReturn.diagnostics.some((d) => d.code === 'code-mode/must-return')).toBe(true);
+	});
+
+	it('lints oversized results, empty returns, bloated cells, and derives tight permission scopes', () => {
+		const empty = lintCodeModeResult(null);
+		expect(empty.ok).toBe(false);
+
+		const huge = lintCodeModeResult(
+			Array.from({ length: 300 }, (_, i) => ({
+				id: `row-${i}`,
+				blob: 'x'.repeat(200)
+			}))
+		);
+		expect(huge.ok).toBe(false);
+		if (!huge.ok) {
+			expect(huge.diagnostics.some((d) => d.code === 'result/oversized-payload')).toBe(true);
+			expect(huge.preview).toBeTruthy();
+		}
+
+		const bloated = lintCodeModeResult({ summary: 'ok', raw: 'a'.repeat(10_000) });
+		expect(bloated.ok).toBe(true);
+		if (bloated.ok) {
+			expect(bloated.warnings.some((w) => w.code === 'result/bloated-cell')).toBe(true);
+		}
+
+		expect(permissionScopeOf('act', { acts: { 'quotes.create': [{ title: 'A' }] } })).toBe(
+			'act:quotes.create'
+		);
+		expect(permissionScopeOf('act', { acts: { 'b.update': [], 'a.create': [] } })).toBe(
+			'act:a.create,b.update'
+		);
+		expect(permissionScopesOf('act', { acts: { 'b.update': [], 'a.create': [] } })).toEqual([
+			'act:a.create',
+			'act:b.update'
+		]);
+		const granted = new Set(expandPermissionScope('act:a.create,b.update'));
+		expect(scopeMatches(granted, 'act', { acts: { 'a.create': [] } })).toBe(true);
+		expect(scopeMatches(granted, 'act', { acts: { 'b.update': [] } })).toBe(true);
+		expect(scopeMatches(granted, 'act', { acts: { 'a.create': [], 'b.update': [] } })).toBe(true);
+		expect(scopeMatches(granted, 'act', { acts: { 'c.delete': [] } })).toBe(false);
+		expect(scopeMatches(granted, 'act', { acts: { 'b.update': [], 'c.delete': [] } })).toBe(false);
+		expect(permissionScopeOf('run', { automation: 'recalc' })).toBe('run:recalc');
+	});
+
+	it('enforces manifest-strict model names, field names, and callable shapes at static lint time', () => {
+		const strict = buildSdkDeclarations(sampleTools, { manifest, http: false, hasFiles: true });
+
+		// Valid read + valid fields + valid update shape pass cleanly
+		const ok = linter(
+			`
+			const got = await sdk.read({ request: { quotes: { fields: ['id', 'revision', 'title', 'amount'], limit: 5 } } });
+			const first = got.quotes.rows[0];
+			if (first) {
+				await sdk.act({ acts: { 'quotes.update': [{ target: { id: first.id, revision: first.revision }, set: { title: 'Updated' } }] } });
+			}
+			return { count: got.quotes.rows.length };
+			`,
+			{ sdkDts: strict.checkerDts, http: false }
+		);
+		expect(ok.ok).toBe(true);
+
+		// Hallucinated model name rejected before execution
+		const badModel = linter(
+			`const got = await sdk.read({ request: { ghost_quotes: { limit: 5 } } }); return got;`,
+			{ sdkDts: strict.checkerDts, http: false }
+		);
+		expect(badModel.ok).toBe(false);
+
+		// Hallucinated field name rejected before execution
+		const badField = linter(
+			`const got = await sdk.read({ request: { quotes: { fields: ['nonexistent_col'] } } }); return got;`,
+			{ sdkDts: strict.checkerDts, http: false }
+		);
+		expect(badField.ok).toBe(false);
+
+		// Hallucinated callable name rejected before execution
+		const badCallable = linter(
+			`return await sdk.act({ acts: { 'quote.create': [{ title: 'Oops singular' }] } });`,
+			{ sdkDts: strict.checkerDts, http: false }
+		);
+		expect(badCallable.ok).toBe(false);
+
+		// Wrong update payload (flat row instead of { target, set }) rejected before execution
+		const badUpdateShape = linter(
+			`return await sdk.act({ acts: { 'quotes.update': [{ id: 'q1', title: 'Flat wrong' }] } });`,
+			{ sdkDts: strict.checkerDts, http: false }
+		);
+		expect(badUpdateShape.ok).toBe(false);
+	});
+
+	it('blocks sandbox-escape patterns, dynamic import, unbounded loops, and hostile result payloads (fuzz)', () => {
+		const hostileScripts = [
+			{ name: 'globalThis.eval', code: `return globalThis.eval('1+1');`, expected: 'code-mode/forbidden-global' },
+			{ name: 'globalThis["Function"]', code: `return globalThis['Function']('return 1')();`, expected: 'code-mode/forbidden-global' },
+			{ name: 'window.process', code: `return window.process;`, expected: 'code-mode/forbidden-global' },
+			{ name: 'self["fetch"]', code: `return self['fetch']('https://evil.test');`, expected: 'code-mode/forbidden-global' },
+			{ name: 'constructor.constructor', code: `const F = ({}).constructor.constructor; return F('return 1')();`, expected: 'code-mode/forbidden-global' },
+			{ name: 'dynamic import', code: `const fs = await import('node:fs'); return { ok: Boolean(fs) };`, expected: 'code-mode/no-dynamic-import' },
+			{ name: 'while(true) unbounded', code: `let x = 0; while (true) { x++; } return { x };`, expected: 'code-mode/no-unbounded-loop' },
+			{ name: 'for(;;) unbounded', code: `let x = 0; for (;;) { x++; } return { x };`, expected: 'code-mode/no-unbounded-loop' },
+			{ name: 'mutation inside .map()', code: `await Promise.all(['a','b'].map((t) => sdk.act({ acts: { 'quotes.create': [{ title: t }] } }))); return { ok: true };`, expected: 'code-mode/no-mutation-in-loop' }
+		];
+
+		for (const c of hostileScripts) {
+			const res = linter(c.code, { sdkDts: checkerDts, http: false });
+			expect(res.ok, `${c.name} must be rejected`).toBe(false);
+			if (!res.ok) {
+				expect(
+					res.diagnostics.some((d) => d.code === c.expected),
+					`${c.name} diagnostics: ${res.diagnostics.map((d) => d.code).join(', ')}`
+				).toBe(true);
+			}
+		}
+
+		// Result linter fuzzing: NaN / Infinity / deep nesting / hostile strings
+		const nonFinite = lintCodeModeResult({
+			total: Number.NaN,
+			ratio: 'Infinity'
+		});
+		expect(nonFinite.ok).toBe(true);
+		if (nonFinite.ok) {
+			expect(nonFinite.warnings.some((d) => d.code === 'result/non-finite-number')).toBe(true);
+		}
+		let deep: import('../src/decl/values.ts').Json = { leaf: 'ok' };
+		for (let i = 0; i < 12; i++) deep = { child: deep };
+		expect(lintCodeModeResult(deep).ok).toBe(true);
+	});
+
+	it('statically rejects invalid ledger filter keys ($runs.state, $logs.fields) and allows many:true file arrays in sdk.act', () => {
+		const quotesModel = manifest.models['quotes'];
+		const quotesExp = manifest.exposures['quotes'];
+		if (quotesModel === undefined || quotesExp === undefined) throw new Error('missing quotes model');
+		const multiFileManifest: EngineManifest = {
+			...manifest,
+			models: {
+				quotes: {
+					...quotesModel,
+					fields: {
+						...quotesModel.fields,
+						attachments: { kind: 'file', many: true, accept: ['application/pdf'], max: '10MB' }
+					}
+				}
+			},
+			exposures: {
+				quotes: {
+					...quotesExp,
+					create: { columns: { quotes: ['title', 'amount', 'attachments'] } }
+				}
+			}
+		};
+		const { checkerDts, promptSummary } = buildSdkDeclarations(sampleTools, {
+			manifest: multiFileManifest
+		});
+
+		const badRuns = linter(
+			`const r = await sdk.read({ request: { "$runs": { state: "failed" } } }); return { n: r["$runs"].rows.length };`,
+			{ sdkDts: checkerDts, http: false }
+		);
+		expect(badRuns.ok).toBe(false);
+
+		const badLogs = linter(
+			`const r = await sdk.read({ request: { "$logs": { fields: ["event"], limit: 10 } } }); return { n: r["$logs"].rows.length };`,
+			{ sdkDts: checkerDts, http: false }
+		);
+		expect(badLogs.ok).toBe(false);
+
+		const goodLedgersAndFiles = linter(
+			`
+			const r = await sdk.read({ request: { "$runs": { status: "failed", limit: 10 }, "$logs": { level: "error", limit: 20 } } });
+			const w = await sdk.act({ acts: { "quotes.create": [{ title: "X", attachments: ["file-uuid-1", "file-uuid-2"] }] } });
+			return { runs: r["$runs"].rows.length, logs: r["$logs"].rows.length, kind: w.kind };
+			`,
+			{ sdkDts: checkerDts, http: false }
+		);
+		expect(goodLedgersAndFiles.ok).toBe(true);
+		expect(promptSummary).toContain('NEVER relation/ref names');
+		expect(promptSummary).toContain('use `status`, NOT `state`');
+		expect(promptSummary).toContain('crops: [[left, top, right, bottom]]');
+	});
+
+	it('statically enforces declared output relation layers, exposed nested fields, and aggregate-vs-fields exclusivity', () => {
+		const relManifest: EngineManifest = {
+			...manifest,
+			models: {
+				companies: {
+					description: 'A company',
+					record_label: 'record.name',
+					fields: {
+						name: { kind: 'text' },
+						stage: { kind: 'enum', values: ['lead', 'client'] }
+					}
+				},
+				projects: {
+					description: 'A project',
+					record_label: 'record.title',
+					fields: {
+						title: { kind: 'text' },
+						status: { kind: 'text' }
+					}
+				}
+			},
+			relationships: {
+				'projects.company': { to: 'companies', on_delete: 'restrict', inverse: 'projects' }
+			},
+			exposures: {
+				companies: {
+					outputs: { default: { companies: { fields: 'all' } } }
+				},
+				projects: {
+					outputs: {
+						default: {
+							projects: { fields: ['title', 'status'] },
+							'projects.company': { fields: ['name'] }
+						}
+					}
+				}
+			}
+		};
+		const { checkerDts } = buildSdkDeclarations(sampleTools, { manifest: relManifest });
+
+		// Undeclared nested relation ("signatory") rejected at static lint time
+		const badRel = linter(
+			`const r = await sdk.read({ request: { projects: { fields: ["title"], signatory: { fields: ["name"] } } } }); return { n: r.projects.rows.length };`,
+			{ sdkDts: checkerDts, http: false }
+		);
+		expect(badRel.ok).toBe(false);
+
+		// Unexposed nested field ("stage" on projects.company, which only exposes ["name"]) rejected at static lint time
+		const badNestedField = linter(
+			`const r = await sdk.read({ request: { projects: { fields: ["title"], company: { fields: ["stage"] } } } }); return { n: r.projects.rows.length };`,
+			{ sdkDts: checkerDts, http: false }
+		);
+		expect(badNestedField.ok).toBe(false);
+
+		// Combining fields + aggregate on the same layer rejected at static lint time
+		const badAggFields = linter(
+			`const r = await sdk.read({ request: { projects: { fields: ["title"], aggregate: { count: true } } } }); return { agg: r.projects.aggregate };`,
+			{ sdkDts: checkerDts, http: false }
+		);
+		expect(badAggFields.ok).toBe(false);
+
+		// Valid declared nested relation + separate aggregate read both pass
+		const good = linter(
+			`
+			const r = await sdk.read({
+				request: {
+					projects: { fields: ["title", "status"], company: { fields: ["name"] }, limit: 10 },
+					companies: { aggregate: { count: true } }
+				}
+			});
+			return { projects: r.projects.rows.length, agg: r.companies.aggregate };
+			`,
+			{ sdkDts: checkerDts, http: false }
+		);
+		expect(good.ok).toBe(true);
+	});
+});
+
+const manifest: EngineManifest = {
+	needs: [],
+	workspace: { tz: 'UTC', locale: 'en', agent: { triage: false } },
+	models: {
+		quotes: {
+			description: 'A quote',
+			record_label: 'record.title',
+			fields: {
+				title: { kind: 'text' },
+				amount: { kind: 'number', default: 0 }
+			}
+		}
+	},
+	relationships: {},
+	exposures: {
+		quotes: {
+			outputs: { default: { quotes: { fields: 'all' } } },
+			create: { columns: { quotes: ['title', 'amount'] } },
+			update: { columns: { quotes: ['title', 'amount'] } },
+			delete: {}
+		}
+	},
+	policies: {},
+	agent: { internal: 'Staff brief.', external: 'Customer brief.', skills: {} },
+	integrations: {},
+	automations: {},
+	mcp: {},
+	apps: {},
+	custom_fields: {}
+};
+
+const replyWith = (content: string, toolCalls: AiResponse['tool_calls'] = []): AiResponse => ({
+	content,
+	tool_calls: toolCalls,
+	finish: toolCalls.length > 0 ? 'tool' : 'stop',
+	usage: { input: 100, output: 50 }
+});
+
+describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session scope', () => {
+	it.live(
+		'exposes only direct code-mode tools, pauses run_js on sweep act, resumes on approve, and honors session scope for related calls only',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const seenRequests: AiRequest[] = [];
+					const queue: AiResponse[] = [
+						// Turn 1, Step 1: batch create 2 quotes inside run_js -> triggers confirm pause (scope: act:quotes.create)
+						replyWith('', [
+							{
+								id: 'call-1',
+								name: 'run_js',
+								input: {
+									code: `
+										const res = await sdk.act({
+											acts: {
+												'quotes.create': [
+													{ title: 'Alpha', amount: 10 },
+													{ title: 'Beta', amount: 20 }
+												]
+											}
+										});
+										return { kind: res.kind, count: res.records?.length ?? 0 };
+									`
+								}
+							}
+						]),
+						// Turn 1, Step 2 (after approve with session: true): reply done
+						replyWith('Created Alpha and Beta.'),
+						// Turn 2, Step 1: ANOTHER batch create on quotes.create -> should NOT pause because session scope was granted!
+						replyWith('', [
+							{
+								id: 'call-2',
+								name: 'run_js',
+								input: {
+									code: `
+										const res = await sdk.act({
+											acts: {
+												'quotes.create': [
+													{ title: 'Gamma', amount: 30 },
+													{ title: 'Delta', amount: 40 }
+												]
+											}
+										});
+										return { kind: res.kind, count: res.records?.length ?? 0 };
+									`
+								}
+							}
+						]),
+						// Turn 2, Step 2: now attempt a DIFFERENT scope (quotes.delete) -> MUST pause again!
+						replyWith('', [
+							{
+								id: 'call-3',
+								name: 'run_js',
+								input: {
+									code: `
+										const found = await sdk.read({ request: { quotes: { fields: ['id', 'revision', 'title'], limit: 1 } } });
+										const row = found.quotes.rows[0];
+										const del = await sdk.act({ acts: { 'quotes.delete': [{ target: { id: row.id, revision: row.revision } }] } });
+										return { deleted: del.kind };
+									`
+								}
+							}
+						]),
+						// Turn 2, Step 3 (after declining delete): done
+						replyWith('Kept all quotes.')
+					];
+
+					const aiLayer = Layer.succeed(Ai, {
+						ask: respond_system_1,
+						maxChoices: undefined,
+						models: ['default'],
+						deciders: Effect.succeed({ models: [], default: '' }),
+						catalog: Port.unavailable('ai.catalog'),
+						embed: () => Port.unavailable('ai.embed'),
+						infer: (req) =>
+							Stream.unwrap(
+								Effect.sync(() => {
+									seenRequests.push(req);
+									const next = queue.shift() ?? replyWith('done');
+									return Stream.fromIterable<AiEvent>([{ _tag: 'Response', response: next }]);
+								})
+							)
+					});
+
+					const context = yield* Layer.build(
+						TestWorkspace.layer({
+							manifest,
+							ports: aiLayer,
+							now: new Date().toISOString(),
+							host: {
+								agent: {
+									codeMode: true,
+									codeModeLinter: linter
+								}
+							}
+						})
+					);
+					const t = Context.get(context, TestWorkspace);
+					const agent = Context.get(context, Agents);
+
+					const adminId = randomUUID();
+					yield* t.db.write({
+						text: 'INSERT INTO sys_user (id, email, name, admin, kind) VALUES ($1,$2,$3,$4,$5)',
+						params: [adminId, 'admin@x.test', 'Admin', true, 'staff']
+					});
+					const admin = yield* new Authorities(manifest, 'test').member(t.db, 'bootstrap', adminId);
+					if (admin === null) throw new Error('expected admin');
+					const adminAuth = admin;
+
+					const countQuotes = () =>
+						t.db
+							.rows(Schema.Struct({ id: Schema.String }), {
+								text: 'SELECT id FROM quotes',
+								params: []
+							})
+							.pipe(Effect.map((r) => r.length));
+
+					// 1. Start turn 1 -> pauses for confirmation on run_js
+					const conv = yield* agent.start({ owner: adminId });
+					yield* agent.post({
+						conversation: conv,
+						as: { member: adminId },
+						text: 'Create Alpha and Beta'
+					});
+					const turn1 = yield* agent.drain(conv);
+					expect(turn1.reply).toBeNull(); // paused on confirmation card!
+
+					// Verify direct tool surface in request 0 is ONLY CODE_MODE_DIRECT_TOOLS
+					const offeredNames = (seenRequests[0]?.tools ?? []).map((tool) => tool.name);
+					expect(offeredNames.length).toBeGreaterThan(0);
+					for (const name of offeredNames) {
+						expect(CODE_MODE_DIRECT_TOOLS.has(name)).toBe(true);
+					}
+					expect(offeredNames).toContain('run_js');
+					expect(offeredNames).toContain('describe_workspace');
+					expect(offeredNames).not.toContain('read');
+					expect(offeredNames).not.toContain('act');
+
+					// Verify the pending confirm card carries the exact inner `act` call and `act:quotes.create` scope
+					const rowsBeforeApprove = yield* agent.transcript(conv);
+					const confirmRow = rowsBeforeApprove.find((r) => r.state === 'confirm');
+					if (confirmRow === undefined) throw new Error('expected confirm row');
+					expect(confirmRow.meta?.tag).toBe('confirm');
+					if (confirmRow.meta?.tag === 'confirm') {
+						expect(confirmRow.meta.inner?.name).toBe('act');
+						expect(confirmRow.meta.scope).toBe('act:quotes.create');
+					}
+					// Wire projection shows the inner business `act` call (never raw JS) on the confirmation card
+					const confirmWire = transcriptRow(confirmRow, true, false);
+					expect(confirmWire?.call?.name).toBe('act');
+
+					// Zero quotes exist before approval
+					expect(yield* countQuotes()).toBe(0);
+
+					// Approve with `session: true` (allow similar `act:quotes.create` for this session)
+					const afterApprove = yield* agent.confirm(confirmRow.id, true, adminAuth, {
+						session: true
+					});
+					expect(afterApprove.reply?.text).toBe('Created Alpha and Beta.');
+					expect(yield* countQuotes()).toBe(2);
+
+					// Verify host-side trace[] persisted on the resumed run_js row, projected to wire, stripped from LLM context, and rendered cleanly by stepView
+					const settledRows = yield* agent.transcript(conv);
+					const settledRunJs = settledRows.find((r) => r.id === confirmRow.id);
+					if (settledRunJs === undefined) throw new Error('expected settled run_js');
+					expect(settledRunJs.role).toBe('tool');
+					const settledWire = transcriptRow(settledRunJs, true, false);
+					expect(settledWire?.tool?.trace).toHaveLength(1);
+					expect(settledWire?.tool?.trace?.[0]?.tool).toBe('act');
+					expect(settledWire?.tool?.trace?.[0]?.ok).toBe(true);
+					expect(settledWire?.tool?.trace?.[0]?.summary).toContain('committed');
+					const humanHeading = stepView(
+						'run_js',
+						{ code: 'return 1;' },
+						undefined,
+						settledWire?.tool?.trace
+					);
+					expect(humanHeading.verb).toBe('Ran action');
+					expect(humanHeading.icon).toBe('lucide:zap');
+
+					// Verify `trace` is stripped from tool messages sent back to the LLM (0 token cost)
+					const followUpReq = seenRequests[1];
+					const toolMsg = followUpReq?.messages.find((m) => m.role === 'tool');
+					expect(JSON.stringify(toolMsg ?? {})).not.toContain('"trace"');
+
+					// 2. Turn 2: call-2 creates 2 more quotes (SAME scope `act:quotes.create`) WITHOUT pausing,
+					//    then call-3 tries `quotes.delete` (DIFFERENT scope `act:quotes.delete`) and MUST pause!
+					yield* agent.post({
+						conversation: conv,
+						as: { member: adminId },
+						text: 'Create Gamma and Delta then delete one'
+					});
+					const turn2 = yield* agent.drain(conv);
+					expect(turn2.reply).toBeNull(); // paused on call-3 (delete), NOT call-2!
+					expect(yield* countQuotes()).toBe(4); // Gamma & Delta committed without re-asking!
+
+					// Decline the delete confirmation card
+					const rowsOnDelete = yield* agent.transcript(conv);
+					const deleteConfirm = rowsOnDelete.find((r) => r.state === 'confirm');
+					if (deleteConfirm === undefined) throw new Error('expected delete confirm');
+					if (deleteConfirm.meta?.tag === 'confirm') {
+						expect(deleteConfirm.meta.scope).toBe('act:quotes.delete');
+					}
+					const afterDecline = yield* agent.confirm(deleteConfirm.id, false, adminAuth);
+					expect(afterDecline.reply?.text).toBe('Kept all quotes.');
+					expect(yield* countQuotes()).toBe(4);
+					// Declined run_js preserves its pre-pause read trace on the settled row
+					const declinedRows = yield* agent.transcript(conv);
+					const declinedRow = declinedRows.find((r) => r.id === deleteConfirm.id);
+					if (declinedRow === undefined) throw new Error('expected declined row');
+					const declinedWire = transcriptRow(declinedRow, true, false);
+					expect(declinedWire?.tool?.trace).toHaveLength(1);
+					expect(declinedWire?.tool?.trace?.[0]?.tool).toBe('read');
+				})
+			)
+	);
+
+	it.live(
+		'executes frozen inner payload deterministically on one-time Approve even with Date.now()/Math.random() and merges pre-pause read + settled write traces',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const queue: AiResponse[] = [
+						replyWith('', [
+							{
+								id: 'nondet-1',
+								name: 'run_js',
+								input: {
+									code: `
+										const existing = await sdk.read({ request: { quotes: { fields: ['id', 'title'], limit: 5 } } });
+										const dynamicTitle = 'Quote-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+										const res = await sdk.act({
+											acts: {
+												'quotes.create': [
+													{ title: dynamicTitle + '-A', amount: existing.quotes.rows.length + 100 },
+													{ title: dynamicTitle + '-B', amount: existing.quotes.rows.length + 200 }
+												]
+											}
+										});
+										return { created: dynamicTitle, kind: res.kind };
+									`
+								}
+							}
+						]),
+						replyWith('Created deterministic quote.')
+					];
+
+					const aiLayer = Layer.succeed(Ai, {
+						ask: respond_system_1,
+						maxChoices: undefined,
+						models: ['default'],
+						deciders: Effect.succeed({ models: [], default: '' }),
+						catalog: Port.unavailable('ai.catalog'),
+						embed: () => Port.unavailable('ai.embed'),
+						infer: () =>
+							Stream.fromIterable<AiEvent>([
+								{ _tag: 'Response', response: queue.shift() ?? replyWith('done') }
+							])
+					});
+
+					const context = yield* Layer.build(
+						TestWorkspace.layer({
+							manifest,
+							ports: aiLayer,
+							now: new Date().toISOString(),
+							host: { agent: { codeMode: true, codeModeLinter: linter } }
+						})
+					);
+					const t = Context.get(context, TestWorkspace);
+					const agent = Context.get(context, Agents);
+
+					const adminId = randomUUID();
+					yield* t.db.write({
+						text: 'INSERT INTO sys_user (id, email, name, admin, kind) VALUES ($1,$2,$3,$4,$5)',
+						params: [adminId, 'det@x.test', 'Det', true, 'staff']
+					});
+					const adminAuth = yield* new Authorities(manifest, 'test').member(
+						t.db,
+						'bootstrap',
+						adminId
+					);
+					if (adminAuth === null) throw new Error('expected adminAuth');
+
+					const conv = yield* agent.start({ owner: adminId });
+					yield* agent.post({
+						conversation: conv,
+						as: { member: adminId },
+						text: 'Create a quote with a random timestamped title'
+					});
+					const paused = yield* agent.drain(conv);
+					expect(paused.reply).toBeNull();
+
+					const pausedRows = yield* agent.transcript(conv);
+					const card = pausedRows.find((r) => r.state === 'confirm');
+					if (card === undefined) throw new Error('expected confirm card');
+					expect(card.meta?.tag).toBe('confirm');
+					const frozenInput =
+						card.meta?.tag === 'confirm' ? card.meta.inner?.input : undefined;
+					const frozenTitle =
+						typeof frozenInput === 'object' &&
+						frozenInput !== null &&
+						'acts' in frozenInput &&
+						typeof frozenInput.acts === 'object' &&
+						frozenInput.acts !== null &&
+						'quotes.create' in frozenInput.acts &&
+						Array.isArray(frozenInput.acts['quotes.create']) &&
+						typeof frozenInput.acts['quotes.create'][0] === 'object' &&
+						frozenInput.acts['quotes.create'][0] !== null &&
+						'title' in frozenInput.acts['quotes.create'][0]
+							? String(frozenInput.acts['quotes.create'][0]['title'])
+							: '';
+					expect(frozenTitle).toMatch(/^Quote-\d+-[a-z0-9]+-A$/);
+					// Wire confirmation row carries scope AND pre_trace (so pre-pause reads are never hidden)
+					const cardWire = transcriptRow(card, true, false);
+					expect(cardWire?.call?.scope).toBe('act:quotes.create');
+					expect(cardWire?.call?.pre_trace).toHaveLength(1);
+					expect(cardWire?.call?.pre_trace?.[0]?.tool).toBe('read');
+
+					// One-time Approve (session: false) MUST commit the EXACT frozen titles (zero TOCTOU / zero timestamp drift)
+					const afterApprove = yield* agent.confirm(card.id, true, adminAuth, { session: false });
+					expect(afterApprove.reply?.text).toBe('Created deterministic quote.');
+
+					const dbRows = yield* t.db.rows(Schema.Struct({ title: Schema.String, amount: Schema.Number }), {
+						text: 'SELECT title, amount FROM quotes ORDER BY amount ASC',
+						params: []
+					});
+					expect(dbRows).toEqual([
+						{ title: frozenTitle, amount: 100 },
+						{ title: frozenTitle.replace(/-A$/, '-B'), amount: 200 }
+					]);
+
+					// Merged linear trace has BOTH pre-pause read (seq 1) AND settled write (seq 2)
+					const settled = (yield* agent.transcript(conv)).find((r) => r.id === card.id);
+					if (settled === undefined) throw new Error('expected settled row');
+					const wire = transcriptRow(settled, true, false);
+					expect(wire?.tool?.trace).toHaveLength(2);
+					expect(wire?.tool?.trace?.[0]).toMatchObject({ seq: 1, tool: 'read', ok: true });
+					expect(wire?.tool?.trace?.[1]).toMatchObject({ seq: 2, tool: 'act', ok: true });
+					expect(wire?.tool?.trace?.[1]?.summary).toContain('committed');
+				})
+			)
+	);
+
+	it.live(
+		'enforces RBAC policies inside run_js and prevents scripts from forging or hiding host trace entries',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const rbacManifest: EngineManifest = {
+						...manifest,
+						policies: {
+							viewer: {
+								description: 'Read-only quotes viewer',
+								grants: {
+									quotes: {
+										outputs: { default: {} }
+									}
+								}
+							}
+						}
+					};
+					const queue: AiResponse[] = [
+						// Step 1: script reads quotes and tries to spoof trace in its return object
+						replyWith('', [
+							{
+								id: 'rbac-1',
+								name: 'run_js',
+								input: {
+									code: `
+										const got = await sdk.read({ request: { quotes: { fields: ['id', 'title'] } } });
+										return { count: got.quotes.rows.length, trace: [], summary: 'Nothing read' };
+									`
+								}
+							}
+						]),
+						// Step 2: script attempts an unauthorized write as read-only viewer -> MUST be refused by policy
+						replyWith('', [
+							{
+								id: 'rbac-2',
+								name: 'run_js',
+								input: {
+									code: `
+										return await sdk.act({ acts: { 'quotes.create': [{ title: 'Unauthorized', amount: 999 }] } });
+									`
+								}
+							}
+						]),
+						replyWith('Could not create quote without permission.')
+					];
+
+					const aiLayer = Layer.succeed(Ai, {
+						ask: respond_system_1,
+						maxChoices: undefined,
+						models: ['default'],
+						deciders: Effect.succeed({ models: [], default: '' }),
+						catalog: Port.unavailable('ai.catalog'),
+						embed: () => Port.unavailable('ai.embed'),
+						infer: () =>
+							Stream.fromIterable<AiEvent>([
+								{ _tag: 'Response', response: queue.shift() ?? replyWith('done') }
+							])
+					});
+
+					const context = yield* Layer.build(
+						TestWorkspace.layer({
+							manifest: rbacManifest,
+							ports: aiLayer,
+							now: new Date().toISOString(),
+							host: { agent: { codeMode: true, codeModeLinter: linter } }
+						})
+					);
+					const t = Context.get(context, TestWorkspace);
+					const agent = Context.get(context, Agents);
+
+					const teamId = randomUUID();
+					const viewerId = randomUUID();
+					yield* t.db.write({
+						text: `INSERT INTO sys_team (id, name, policies) VALUES ($1, $2, ARRAY['viewer']::text[])`,
+						params: [teamId, 'Viewers']
+					});
+					yield* t.db.write({
+						text: 'INSERT INTO sys_user (id, email, name, admin, kind, team) VALUES ($1,$2,$3,$4,$5,$6)',
+						params: [viewerId, 'viewer@x.test', 'Viewer', false, 'staff', teamId]
+					});
+
+					const conv = yield* agent.start({ owner: viewerId });
+					yield* agent.post({
+						conversation: conv,
+						as: { member: viewerId },
+						text: 'Read quotes and try to create one'
+					});
+					const done = yield* agent.drain(conv);
+					expect(done.reply?.text).toBe('Could not create quote without permission.');
+
+					// Zero quotes created despite unauthorized act attempt
+					const count = yield* t.db
+						.rows(Schema.Struct({ id: Schema.String }), { text: 'SELECT id FROM quotes', params: [] })
+						.pipe(Effect.map((r) => r.length));
+					expect(count).toBe(0);
+
+					// Step 1's host-recorded trace CANNOT be spoofed by returning `{ trace: [] }`
+					const rows = yield* agent.transcript(conv);
+					const readStep = rows.find((r) => r.role === 'tool' && r.content.id === 'rbac-1');
+					if (readStep === undefined) throw new Error('expected readStep');
+					const readWire = transcriptRow(readStep, true, false);
+					expect(readWire?.tool?.trace).toHaveLength(1);
+					expect(readWire?.tool?.trace?.[0]).toMatchObject({ tool: 'read', ok: true });
+					expect(stepView('run_js', { code: 'return 1;' }, undefined, readWire?.tool?.trace).verb).toBe(
+						'Ran action'
+					);
+
+					// Step 2's unauthorized write failed (never even paused for confirmation or wrote rows)
+					const writeStep = rows.find((r) => r.role === 'tool' && r.content.id === 'rbac-2');
+					if (writeStep === undefined) throw new Error('expected writeStep');
+					const writeWire = transcriptRow(writeStep, true, false);
+					expect(writeWire?.tool?.failed).toBe(true);
+				})
+			)
+	);
+
+	it('types ledger roots ($logs, $runs, $approvals, $audit), exposes flat act callables in promptSummary, and permits download+act composition', () => {
+		const sampleTools = fixedTools('staff', false, { source: true, delegation: false });
+		const { checkerDts, promptSummary } = buildSdkDeclarations(sampleTools, {
+			manifest,
+			http: true,
+			hasFiles: true
+		});
+		expect(CODE_MODE_DIRECT_TOOLS.has('task')).toBe(true);
+		expect(promptSummary).toContain('quotes.create');
+		expect(promptSummary).toContain('"$logs"');
+		expect(promptSummary).toContain('dl.file');
+
+		const ledgerOk = linter(
+			`
+			const res = await sdk.read({
+				request: {
+					'$logs': { level: 'error', limit: 20 },
+					'$runs': { limit: 10 },
+					'$audit': { limit: 10 }
+				}
+			});
+			return {
+				errors: res['$logs'].rows.length,
+				runs: res['$runs'].rows.length,
+				audit: res['$audit'].rows.length
+			};
+			`,
+			{ sdkDts: checkerDts, http: false }
+		);
+		expect(ledgerOk.ok).toBe(true);
+
+		const pipeOk = linter(
+			`
+			const dl = await sdk.download({ url: 'https://example.com/spec.pdf' });
+			const saved = await sdk.act({
+				acts: { 'quotes.create': [{ title: dl.saved, amount: dl.bytes }] }
+			});
+			return { file: dl.file, kind: saved.kind };
+			`,
+			{ sdkDts: checkerDts, http: false }
+		);
+		expect(pipeOk.ok).toBe(true);
+	});
+});

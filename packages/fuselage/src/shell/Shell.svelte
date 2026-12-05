@@ -101,10 +101,7 @@
 	import Waiting from './inbox/Waiting.svelte';
 	import { awaitingAfter, type Awaiting as AwaitingKind } from './agent/chime.ts';
 	import { createSounds, SOUNDS, type SoundKind, type SoundStatus } from './sounds.ts';
-	import { CLIENT_NAVIGATION, type ClientNavigation } from './agent/navigation.ts';
-	import { CLIENT_PAGE_ACTION } from './agent/navigation.ts';
-	import { clientPageAction } from './agent/page.ts';
-	import { clientNavigationPath, systemUiIntent } from '../protocol/system-ui.ts';
+	import { systemUiIntent } from '../protocol/system-ui.ts';
 	import Tour from './Tour.svelte';
 	import { canTour, type TourTarget } from './tour.ts';
 	import { tourAnchor } from './tour-dom.ts';
@@ -1131,57 +1128,8 @@
 		navOpen = false;
 		agent.open();
 	};
-	const navigationBoot = () =>
-		boot !== null && boot.actor?.kind === 'member' && !boot.actor.external && !previewEnv
-			? boot
-			: null;
-	setContext<ClientNavigation>(CLIENT_NAVIGATION, {
-		open(path, conversation) {
-			const allowed = navigationBoot();
-			if (
-				allowed === null ||
-				!clientNavigationPath(
-					path,
-					navigation_paths(
-						allowed.nav,
-						allowed.admin,
-						(allowed.personal_connections?.length ?? 0) > 0
-					),
-					allowed.admin
-				)
-			)
-				return;
-			const next = new URL(path, url);
-			next.searchParams.set('agent', conversation);
-			if (next.searchParams.has('setup')) {
-				next.searchParams.set('setupRequest', crypto.randomUUID());
-				// a native form is the point: the panel would sit exactly over its sheet
-				next.searchParams.delete('agent');
-			}
-			navigate(next.href);
-		}
-	});
 	// closing a sheet closes every sheet stacked on it
 	const closeRecord = (depth: number) => navigate(with_records(url, depth).href);
-
-	setContext(
-		CLIENT_PAGE_ACTION,
-		clientPageAction({
-			api: api.agent,
-			eligible: () => navigationBoot() !== null,
-			navigate,
-			open_external: (href) => fork(open_external(device, href)),
-			closePanel: () => agent.close(),
-			tour: (goal) => {
-				if (tour === null) return false;
-				const walkthrough = tour;
-				// the closing panel moves the address first; the walkthrough checks its route against the settled one
-				void tick().then(() => walkthrough.begin(goal));
-				return true;
-			},
-			t
-		})
-	);
 </script>
 
 <svelte:head

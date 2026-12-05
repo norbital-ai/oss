@@ -550,8 +550,6 @@ describe('conversation controls over /__fuselage/act', () => {
 					)(raw);
 					for (const row of projected.value.rows) {
 						expect(row.call).toBeUndefined();
-						expect(row.tool?.navigation).toBeUndefined();
-						expect(row.tool?.page).toBeUndefined();
 						expect(row.tool?.runs).toBeUndefined();
 						expect(row.question).toBeUndefined();
 						expect(row.asked).toBeUndefined();

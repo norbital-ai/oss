@@ -604,21 +604,6 @@ describe('run browser scope', () => {
 			expect(yield* w.sql(`SELECT count(*)::int AS files FROM sys_file`)).toEqual([{ files: 0 }]);
 		})
 	);
-	it.effect('lets exactly one tab claim a page action', () =>
-		Effect.gen(function* () {
-			const w = yield* world(base);
-			const agents = Context.get(w.context, Agents),
-				owner = randomUUID(),
-				conversation = yield* agents.start({ owner });
-			yield* w.db.write({
-				text: `INSERT INTO sys_message (id, conversation, role, content, text, seq)
-				VALUES ('claim-step', $1, 'tool', '{"id":"call-1","name":"page","assistant":"reply-1","result":{"page":{"click":"Open"}}}'::jsonb, 'Open', 1)`,
-				params: [conversation]
-			});
-			expect(yield* agents.claim_page_action('claim-step')).toBe(true);
-			expect(yield* agents.claim_page_action('claim-step')).toBe(false);
-		})
-	);
 	it.effect('a turn no run will finish says so in its conversation', () =>
 		Effect.gen(function* () {
 			const w = yield* world(base);
@@ -677,25 +662,6 @@ describe('run browser scope', () => {
 			expect(String(reports[0]?.['text'])).toMatch(
 				new RegExp(`^<task id="${child}" state="error">\n<summary>Background task failed: Count quotes</summary>\n<task_error>\n`)
 			);
-		})
-	);
-	it.effect('stores the active tab’s answer on the page_act step', () =>
-		Effect.gen(function* () {
-			const w = yield* world(base);
-			const agents = Context.get(w.context, Agents),
-				owner = randomUUID(),
-				conversation = yield* agents.start({ owner });
-			yield* w.db.write({
-				text: `INSERT INTO sys_message (id, conversation, role, content, text, seq)
-				VALUES ('page-step', $1, 'tool', '{"id":"call-1","name":"page","assistant":"reply-1","result":{"page":{"click":"Open"}}}'::jsonb, 'Open', 1)`,
-				params: [conversation]
-			});
-			yield* agents.page_result('page-step', { ok: true, note: 'Pressed “Open”.' });
-			expect(
-				yield* w.sql(
-					`SELECT content->'result'->'page_result' AS result FROM sys_message WHERE id = 'page-step'`
-				)
-			).toEqual([{ result: { ok: true, note: 'Pressed “Open”.' } }]);
 		})
 	);
 });

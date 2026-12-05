@@ -110,7 +110,7 @@ import {
 } from '../engine/ports.ts';
 import { declared_secrets } from '../engine/manifest.ts';
 import { Secrets } from '../engine/secrets.ts';
-import { AgentHost } from '../engine/agent/index.ts';
+import { AgentHost, type AgentHostConfig } from '../engine/agent/index.ts';
 import { with_browser } from '../engine/agent/browser.ts';
 import {
 	HOOKS,
@@ -433,13 +433,16 @@ const activate = Effect.fn('fuselage.hostApi.activate')(function* (ports: HostPo
 		portLayers(ports),
 		Layer.effect(
 			AgentHost,
-			Effect.flatMap(Effect.all([workspace_files(ROOT), skill_files(ROOT)]), ([workspace, skills]) =>
-				with_browser({
+			Effect.flatMap(Effect.all([workspace_files(ROOT), skill_files(ROOT)]), ([workspace, skills]) => {
+				const agentConfig: AgentHostConfig = {
 					...ports.agent,
 					skill_files: skills,
 					...(workspace === undefined ? {} : { workspace })
-				})
-			)
+				};
+				return is_off(ports.browser)
+					? Effect.succeed<AgentHostConfig>({ ...agentConfig, browser_tools: [] })
+					: with_browser(agentConfig);
+			})
 		).pipe(Layer.provide(Layer.merge(Browser.fromAbi(ports.browser), files))),
 		files,
 		SecureRandom.layerWebCrypto

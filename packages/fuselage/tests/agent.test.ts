@@ -31,8 +31,6 @@ import {
 	BOUNDS,
 	messages,
 	modelTranscript,
-	pageNote,
-	pageWaiting,
 	projection,
 	state,
 	storedToolResult,
@@ -134,40 +132,6 @@ describe('programmatic messages in follow-up context', () => {
 		const expected = ['sent', 'delivered', 'read', 'opened', 'replied'].map((status) => ({ role: 'assistant', content: `Daily report: ${status}` }));
 		expect(messages([...outbound, removed, followup])).toEqual([...expected, { role: 'user', content: { text: 'What changed since that report?' } }]);
 		expect(projection([...outbound, removed, followup], { plan: null }).map(({ id }) => id)).toEqual(['m5', 'm6', 'm7', 'm8', 'm9', 'm21']);
-	});
-});
-
-describe('a page step', () => {
-	const step = (result: Json): MessageRow => ({
-		...row(2),
-		role: 'tool',
-		state: null,
-		content: { id: 'c1', assistant: 'a1', name: 'page', behavior: { page: true }, result }
-	});
-	it('waits for its tab, then closes the context with what the tab shows', () => {
-		const asked = { requested: true, navigation: '/app/ops' };
-		expect(pageWaiting([row(1), step(asked)])).toBe(true);
-		const shown = step({ ...asked, page_result: { ok: true, screen: 'Orders · New' } });
-		expect(pageWaiting([row(1), shown])).toBe(false);
-		expect(pageNote([row(1), shown])).toBe(
-			'Your last page step ran. Their page shows: Orders · New'
-		);
-		// a path is accepted when called: the note says where the tab went, so the step is not sent again
-		expect(pageNote([row(1), step(asked)])).toBe(
-			"Your last page step sent the person's tab to /app/ops; it has not reported what that page shows yet. Do not send it there again."
-		);
-		expect(pageNote([row(1), step({ page: { click: 'x' }, requested: true })])).toBe(
-			'Your last page step is awaiting the tab or the person. It has not reported completion; do not say it ran.'
-		);
-		expect(pageNote([row(1), step({ page: { click: 'x' }, requested: true, pageClaim: true })])).toContain('awaiting');
-		expect(pageNote([row(1), step({ page_result: { ok: false, note: 'The person declined.' } })])).toBe(
-			'Your last page step failed: The person declined.'
-		);
-	});
-	it('stays the message it was sent, whatever the tab answers', () => {
-		const sent = { requested: true, navigation: '/app/ops' };
-		const later = step({ ...sent, pageClaim: true, page_result: { ok: true, screen: 'Orders' } });
-		expect(messages([later], [later])).toEqual(messages([step(sent)], [step(sent)]));
 	});
 });
 const response = (answer: AiResponse): Stream.Stream<AiEvent, PortFailure> =>

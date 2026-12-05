@@ -13,19 +13,19 @@
 	import type { ShellApi } from '../api-types.ts';
 	import { everySecond } from '../seconds.ts';
 	import { date_time } from '../i18n.ts';
-	import { CLIENT_NAVIGATION, type ClientNavigation } from './navigation.ts';
-	import { getContext, untrack } from 'svelte';
+	import { untrack } from 'svelte';
 	import Steps from './Steps.svelte';
 	import StudioApproval from './StudioApproval.svelte';
 	import ConnectCard from './ConnectCard.svelte';
 	import ActInput from './ActInput.svelte';
+	import ResultView from './ResultView.svelte';
 	import Question from './Question.svelte';
 	import Attachments from './Attachments.svelte';
 	import Decisions from './Decisions.svelte';
 	import DecisionToggle from './DecisionToggle.svelte';
 	import { decision_of, type Decided } from './decisions.ts';
 	import { AgentPanelFailed, refused } from './actions.ts';
-	import { checkpointSections, contextView, doingOf, failedVerbs, modelDividers, revisable, waiting_question } from './view.ts';
+	import { checkpointSections, collapseScriptTrace, contextView, doingOf, failedVerbs, modelDividers, revisable, scopeWords, waiting_question } from './view.ts';
 	let { ctx, api, studio, t, zone, admin, conversation, rows, queued = [], direct, status, sent, thread, automation, read_only = false, plan, before,
 		loading_older, load_older, port = $bindable(null), pinned = $bindable(true), latest,
 		dock_height = 0, has_top_plan = false,
@@ -95,17 +95,16 @@
 	const isSteering = (r: AgentRow) =>
 		r.role === 'user' && r.state === 'queued' && !thread && !direct.has(r.id);
 	const atTail = (el: HTMLElement) => el.scrollTop >= -1;
-	const clientNavigation = getContext<ClientNavigation | undefined>(CLIENT_NAVIGATION);
 	const pending_question = $derived(waiting_question(rows));
 	/** Confirmations whose answer is still being carried out: a publish can take minutes while the workspace rebuilds. */
 	const answering = new SvelteSet<string>();
 	const confirmFailed = new SvelteMap<string, string>();
-	function confirm(row: AgentRow, approve: boolean): void {
+	function confirm(row: AgentRow, approve: boolean, session?: boolean): void {
 		if (!writable || answering.has(row.id)) return;
 		answering.add(row.id);
 		confirmFailed.delete(row.id);
 		dispatch(
-			Effect.result(api.agent.confirm(row.id, approve)).pipe(
+			Effect.result(api.agent.confirm(row.id, approve, session)).pipe(
 				Effect.tap((answer) =>
 					Effect.sync(() => {
 						const problem = refused(answer);
@@ -362,12 +361,6 @@
 		}
 	);
 	const thinking = $derived(since === null ? 0 : Math.max(0, Math.floor((now - since) / 1000)));
-	const open_page = $derived.by(() => {
-		const id = conversation;
-		return writable && clientNavigation !== undefined && id !== null
-			? (path: string) => clientNavigation.open(path, id)
-			: undefined;
-	});
 	/** A sent message's text, copied from the actions under it. */
 	let copiedMessage = $state<string | null>(null);
 	const msgClipboard = create_clipboard({ text: '' });
@@ -588,7 +581,7 @@
 												class="size-3 shrink-0 opacity-60 transition-transform duration-[var(--motion-base)] ease-spring-snappy group-open/work:rotate-90 motion-reduce:transition-none"
 											/>
 										</summary>
-										<Steps {ctx} steps={item.steps} {t} {working} {file_href} opened={expanded} {open_page} {on_open_subagent} />
+										<Steps {ctx} steps={item.steps} {t} {working} {file_href} opened={expanded} {on_open_subagent} />
 									</details>
 									{#each item.steps.filter((step) => !read_only && approval_cards.has(step.id)) as st (st.id)}
 										<!-- a live change the host holds for the person: at the call that asked for it -->
@@ -896,11 +889,19 @@
 											</p>
 											<Inline gap="xs" align="center">
 												{#if row.state === 'confirm'}
+													{@const scopeLabel = scopeWords(call.scope)}
 													<Button
 														variant="ghost"
 														class="h-7 px-2 text-xs"
 														disabled={busy}
 														onclick={() => confirm(row, false)}>{t('Decline')}</Button
+													>
+													<Button
+														variant="outline"
+														class="h-7 px-2.5 text-xs"
+														disabled={busy}
+														title={scopeLabel !== '' ? `${t('Allow')} ${scopeLabel} ${t('for this session')}` : undefined}
+														onclick={() => confirm(row, true, true)}>{t('Allow similar')}</Button
 													>
 													<Button
 														class="h-7 px-2.5 text-xs"
@@ -913,19 +914,52 @@
 													>{/if}
 											</Inline>
 										</div>
+										{#if (call.pre_trace?.length ?? 0) > 0}
+											{@const preRail = collapseScriptTrace(call.pre_trace ?? [])}
+											<div
+												class="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/60 bg-muted/25 px-3 py-1.5 text-micro text-muted-foreground"
+												data-confirm-pre-trace
+											>
+												<span class="shrink-0 font-medium text-foreground/80">{t('Before pausing')}:</span>
+												{#each preRail as step, idx (step.key)}
+													{#if idx > 0}<span aria-hidden="true" class="opacity-50">→</span>{/if}
+													<span class="truncate">
+														{t(step.verb)}{step.target ? ` ${step.target}` : ''}{step.count > 1 ? ` ×${step.count}` : ''}
+													</span>
+												{/each}
+											</div>
+										{/if}
 										<div class="border-t border-border/70">
 											{#if call.name === 'act'}
 												<ActInput {ctx} input={call.input} {t} flat />
-											{:else}
-												<details class="group/details text-xs text-muted-foreground">
-													<summary class="flex cursor-pointer list-none items-center gap-1.5 px-3 py-1.5 hover:bg-muted/40 [&::-webkit-details-marker]:hidden">
-														<Icon name="lucide:chevron-right" class="size-3 shrink-0 transition-transform duration-[var(--motion-base)] ease-spring-snappy group-open/details:rotate-90 motion-reduce:transition-none" />
-														<span>{t('Details')}</span>
-													</summary>
-													<div class="max-h-48 min-w-0 overflow-auto border-t border-border/60 p-2">
-														<StructuredData {ctx} value={call.input} name={t('Input')} frame={false} />
+											{:else if call.name === 'http' && typeof call.input === 'object' && call.input !== null && !Array.isArray(call.input)}
+												{@const req = call.input as Record<string, unknown>}
+												<div class="space-y-1.5 px-3 py-2 text-xs" data-confirm-http>
+													<div class="flex min-w-0 items-center gap-2 font-mono">
+														<Badge variant="outline" class="shrink-0">{String(req['method'] ?? 'POST')}</Badge>
+														<span class="min-w-0 truncate text-foreground" title={String(req['url'] ?? '')}>{String(req['url'] ?? '')}</span>
 													</div>
-												</details>
+													{#if req['body'] !== undefined || req['headers'] !== undefined}
+														<details class="group/details text-xs text-muted-foreground">
+															<summary class="flex cursor-pointer list-none items-center gap-1.5 py-0.5 hover:text-foreground [&::-webkit-details-marker]:hidden">
+																<Icon name="lucide:chevron-right" class="size-3 shrink-0 transition-transform duration-[var(--motion-base)] ease-spring-snappy group-open/details:rotate-90 motion-reduce:transition-none" />
+																<span>{t('Request details')}</span>
+															</summary>
+															<div class="mt-1 max-h-48 min-w-0 overflow-auto">
+																<StructuredData {ctx} value={call.input} name={t('HTTP Request')} frame={false} />
+															</div>
+														</details>
+													{/if}
+												</div>
+											{:else}
+												<div class="grid gap-1.5 px-3 py-2 text-xs">
+													<div class="flex items-center gap-1.5 text-muted-foreground">
+														<Icon name="lucide:zap" class="size-3.5 shrink-0" />
+														<span class="font-medium text-foreground">{scopeWords(call.scope) || call.name}</span>
+														<span class="font-mono text-tiny opacity-70">{call.name}</span>
+													</div>
+													<ResultView value={call.input} />
+												</div>
 											{/if}
 										</div>
 										{#if confirmFailed.has(row.id)}<p
@@ -978,14 +1012,10 @@
 										{#if row.detail}<p class="text-xs text-muted-foreground wrap-anywhere" data-detail>
 												{row.detail}
 											</p>{/if}
-										{#each (row.receipts ?? []) as r, i (i)}
-											<p class="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground" data-receipt>
-												<span
-													class="size-1.5 shrink-0 rounded-full {r.outcome === 'pending_approval'
-														? 'bg-brand'
-														: 'bg-success'}"
-												></span>
-												<span>{r.outcome === 'pending_approval' ? t('Awaiting approval') : t('Done')}: {r.callable}</span>
+										{#each (row.receipts ?? []).filter((r) => r.outcome === 'pending_approval') as r, i (i)}
+											<p class="mt-1 flex items-center gap-1.5 font-mono text-micro text-muted-foreground" data-receipt>
+												<span class="size-1.5 shrink-0 rounded-full bg-brand"></span>
+												<span>{t('Awaiting approval')}: {r.callable}</span>
 											</p>
 										{/each}
 									</li>

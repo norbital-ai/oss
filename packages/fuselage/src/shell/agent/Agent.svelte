@@ -70,13 +70,6 @@
 	import Composer from './Composer.svelte';
 	import { attention } from './chime.ts';
 	import { SOUNDS, type Sounds } from '../sounds.ts';
-	import { CLIENT_NAVIGATION, navigationEvents, type ClientNavigation } from './navigation.ts';
-	import {
-		CLIENT_PAGE_ACTION,
-		pageActions,
-		pageConversationStarted,
-		type ClientPageAction
-	} from './navigation.ts';
 	import { shortcutLabel } from '../keyboard.ts';
 	import { based, SHELL, type NavNode } from '../nav.ts';
 	import type { ManifestItem } from '../finder/manifest.ts';
@@ -339,24 +332,12 @@
 	const status = $derived(current?.status ?? transcriptStatus);
 	const chime = getContext<Sounds | undefined>(SOUNDS);
 	const attentionOf = attention();
-	const clientNavigation = getContext<ClientNavigation | undefined>(CLIENT_NAVIGATION);
-	const clientPageAction = getContext<ClientPageAction | undefined>(CLIENT_PAGE_ACTION);
-	const navigationsOf = navigationEvents();
-	const pageActionsOf = pageActions();
 	// the open conversation's rows once its transcript has answered: what it held on opening is history, never an event
 	watch([() => conversation, () => $transcript], ([id, loaded]) => {
 		const ready = loaded === undefined ? null : id,
 			rows = loaded?.rows ?? [];
 		const kind = attentionOf(ready, rows);
 		if (kind !== null) chime?.play(kind);
-		for (const item of navigationsOf(ready, rows)) {
-			if (id === null || read_only) continue;
-			clientNavigation?.open(item.path, id);
-			clientPageAction?.arrived(item.id);
-		}
-		for (const item of pageActionsOf(id, rows)) {
-			if (id !== null && !read_only) clientPageAction?.run(item.action, id, item.id);
-		}
 	});
 	/** The selector tab a conversation sits in: archived, the member's own (Web UI) or its envoy's. */
 	const tabOf = (c: AgentConversation) =>
@@ -597,7 +578,6 @@
 					id = decoded.success.id;
 					const startedId = id;
 					yield* Effect.sync(() => {
-						pageConversationStarted(startedId);
 						drafts.delete(null);
 						if (conversation === target) {
 							conversation = startedId;
@@ -935,7 +915,6 @@
 				if (conversation !== original) return;
 				const result = decoded.success;
 				select(result.conversation);
-				pageConversationStarted(result.conversation);
 				draft = result.message.text ?? '';
 				stored_files = [...(result.message.files ?? [])];
 				mode = result.mode === 'plan' || result.mode === 'compact' ? result.mode : null;

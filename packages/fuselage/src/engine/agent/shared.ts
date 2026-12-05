@@ -51,6 +51,7 @@ import {
 	type Usage
 } from './schema.ts';
 import type { ModelCarry } from './step.ts';
+import { expandPermissionScope, type CodeModeScriptLinter } from './code-mode-lint.ts';
 import { WriteInput, type AttachmentPort, type Audience, type ToolContext } from './tools.ts';
 
 export type AgentEngine = {
@@ -129,6 +130,10 @@ export type AgentConfig = AgentPorts & {
 		readonly [modelClass: string]: number;
 	};
 	wall_ms?: number;
+	/** Experimental Code Mode v1: exposes only `run_js` + workspace source search/edit tools; all other tools ride a statically linted `sdk` inside `run_js`. */
+	codeMode?: boolean;
+	/** Host-provided TypeScript + AST static linter for Code Mode scripts (keeps `typescript` outside the cell bundle). */
+	codeModeLinter?: CodeModeScriptLinter;
 };
 
 /** What the host adds to every agent (its tools, skills, draft source). */
@@ -146,7 +151,6 @@ export class Unusable extends Schema.TaggedError<Unusable>()('Unusable', {
 }) {}
 
 export const AI_GAUGE_USD = 5;
-export const PAGE_ANSWER_MS = 5000;
 export const DEFAULT_MODEL = 'default';
 export const NO_AI = 'the host provides no ai';
 export const CONV_COLS =
@@ -499,6 +503,26 @@ export const approvedPageSession = (rows: readonly MessageRow[]): boolean =>
 			(card.meta.approved === true ||
 				(isObj(card.content.result) && card.content.result['approved'] === true))
 	);
+
+/**
+ * Permission scopes the person explicitly allowed for the rest of this session
+ * (e.g. `act:invoice.create`, `run:recalculate`, `mcp:github`, `http:send`, `page`).
+ */
+export const approvedSessionScopes = (rows: readonly MessageRow[]): Set<string> => {
+	const scopes = new Set<string>();
+	for (const card of rows) {
+		if (card.role !== 'tool' || card.meta?.tag !== 'confirm' || card.state !== null) continue;
+		const approved =
+			card.meta.approved === true ||
+			(isObj(card.content.result) && card.content.result['approved'] === true);
+		if (!approved) continue;
+		if (card.meta.call.name === 'page') scopes.add('page');
+		if (card.meta.session === true && card.meta.scope !== undefined) {
+			for (const atomic of expandPermissionScope(card.meta.scope)) scopes.add(atomic);
+		}
+	}
+	return scopes;
+};
 
 export const isCatalogueNote = (row: MessageRow) =>
 	row.role === 'system' && row.meta?.tag === 'note' && row.meta.catalogue !== undefined;

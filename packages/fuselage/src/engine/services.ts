@@ -28,7 +28,7 @@ import type {
 	TaskStart,
 	Unavailable
 } from '@norbital-ai/host-api';
-import type { Frame, PageResult } from '../protocol/schema.ts';
+import type { Frame } from '../protocol/schema.ts';
 import type { HandleKind } from '../decl/runtime/integration.ts';
 import type { EffectEvent } from '../protocol/effect-events.ts';
 import type { ReadIR } from '../protocol/reads.ts';
@@ -747,14 +747,11 @@ export type AgentsShape = {
 			readonly onReasoning?: (text: string) => void;
 		}
 	) => Effect.Effect<string, EngineError>;
-	/** The active tab wrote back whether it performed a page action: the tool step's durable result. */
-	readonly page_result: (messageId: string, result: PageResult) => Effect.Effect<void, EngineError>;
-	/** The first tab to claim a page action owns it; every other tab sees false and stays silent. */
-	readonly claim_page_action: (messageId: string) => Effect.Effect<boolean, EngineError>;
 	readonly confirm: (
 		messageId: string,
 		approve: boolean,
-		by: Authority
+		by: Authority,
+		options?: { readonly session?: boolean }
 	) => Effect.Effect<TurnResult, EngineError>;
 	/** System 2's listed models and default; `deciders` System 1's (empty when the host binds none). */
 	readonly models: Effect.Effect<

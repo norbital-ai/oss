@@ -16,7 +16,16 @@
 	import type { AgentRow } from '../../protocol/wire.ts';
 	import ReadTable from './ReadTable.svelte';
 	import ActInput from './ActInput.svelte';
-	import { languageOf, readChips, readsOf, stepArgs, type StepView } from './view.ts';
+	import ResultView from './ResultView.svelte';
+	import {
+		compressTraceFlow,
+		languageOf,
+		readChips,
+		readsOf,
+		stepArgs,
+		stepView,
+		type StepView
+	} from './view.ts';
 
 	let {
 		ctx,
@@ -42,6 +51,7 @@
 	const verdict = (ok: boolean) => (ok ? 'lucide:circle-check' : 'lucide:circle-alert');
 	const issues = (types: unknown) => list(object(types) ? types['diagnostics'] : []);
 	const SOURCE = new Set(['describe_workspace', 'skill']);
+	let rawResult = $state(false);
 	/** A compact diff's two sides: kept and `-` lines before, kept and `+` lines after; an `@@` line stands in both. */
 	const sides = (diff: string) => {
 		const before: string[] = [],
@@ -170,17 +180,303 @@
 		{/each}
 	</ul>
 {:else if tool.name === 'run_js'}
-	<div class="grid grid-cols-1 gap-1" data-tool-view="run_js">
-		{#if view.code !== undefined && view.code.text !== ''}
-			{@render code(view.code.text, view.code.language)}
+	{@const flow = compressTraceFlow(tool.trace ?? [])}
+	{@const diagnostics = list(out['diagnostics'])}
+	{@const hasAnswer = out['answer'] !== undefined && out['answer'] !== null}
+	{@const hasScript =
+		(view.code !== undefined && view.code.text !== '') ||
+		Array.isArray(out['console']) ||
+		text(out['console']) !== ''}
+	{@const formatMs = (ms: number) => (ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`)}
+	{@const cleanSummary = (summary: string, target: string) => {
+		const s = summary.trim();
+		const tgt = target.trim();
+		if (s === '' || tgt === '') return s;
+		const prefix = `${tgt.replace(/\s+/g, '_')}: `;
+		if (s.startsWith(prefix)) return s.slice(prefix.length);
+		const plainPrefix = `${tgt}: `;
+		if (s.startsWith(plainPrefix)) return s.slice(plainPrefix.length);
+		return s;
+	}}
+	<!-- Borderless flat flow directly inside Steps' left hairline rail: zero outer box, zero card-in-card. -->
+	<div class="grid min-w-0 grid-cols-1 gap-1.5" data-tool-view="run_js">
+		{#if flow.length > 0}
+			<ol class="relative min-w-0 py-0.5 text-micro" data-tool-trace>
+				{#each flow as node, idx (node.key)}
+					{@const isLast = idx === flow.length - 1}
+					{#if node.kind === 'cycle'}
+						<li
+							class="relative flex min-w-0 gap-2.5 {isLast ? '' : 'pb-2'}"
+							data-trace-tool="cycle"
+							data-trace-ok={node.ok ? 'true' : 'false'}
+							data-trace-cycle-count={node.count}
+						>
+							{#if !isLast}
+								<span
+									aria-hidden="true"
+									class="pointer-events-none absolute top-4 bottom-0 left-[9px] w-px bg-border/80"
+								></span>
+							{/if}
+							<span
+								class="relative z-10 mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border bg-background {node.ok
+									? 'border-border/80 text-muted-foreground'
+									: 'border-destructive/50 text-destructive'}"
+							>
+								<Icon name={node.ok ? 'lucide:repeat' : 'lucide:circle-alert'} class="size-3" />
+							</span>
+							<div class="min-w-0 flex-1">
+								<details class="group/cycle min-w-0">
+									<summary
+										class="flex min-w-0 cursor-pointer list-none items-center gap-1.5 py-0.5 [&::-webkit-details-marker]:hidden"
+									>
+										<span
+											class="min-w-0 truncate {node.ok ? 'text-foreground' : 'text-destructive'}"
+											title={node.steps.map((s) => (s.target ? `${t(s.verb)} ${s.target}` : t(s.verb))).join(' → ')}
+										>
+											<span class="font-medium">{t('Repeated')}</span>
+											<span class="text-muted-foreground">
+												{' '}{node.steps.map((s) => (s.target ? `${t(s.verb)} ${s.target}` : t(s.verb))).join(' → ')}
+											</span>
+										</span>
+										<span
+											class="shrink-0 rounded bg-muted px-1.5 py-0 font-mono text-tiny text-muted-foreground tabular-nums"
+											data-loop-badge
+										>
+											×{node.count}
+										</span>
+										{#if node.failedCount > 0}
+											<span aria-hidden="true" class="shrink-0 text-muted-foreground/50">·</span>
+											<span class="shrink-0 font-mono text-micro text-destructive">
+												{node.failedCount} {t('failed')}
+											</span>
+										{/if}
+										<span class="ml-auto shrink-0 font-mono text-micro text-muted-foreground/75 tabular-nums">
+											{formatMs(node.ms)}
+										</span>
+										<Icon
+											name="lucide:chevron-right"
+											class="size-3 shrink-0 text-muted-foreground/60 transition-transform duration-[var(--motion-base)] ease-spring-snappy group-open/cycle:rotate-90 motion-reduce:transition-none"
+										/>
+									</summary>
+									<ol class="mt-1 space-y-1 border-l border-border/60 pl-2.5 text-micro text-muted-foreground">
+										{#each node.iterations.slice(0, 24) as iter, iterIdx (iterIdx)}
+											<li class="flex min-w-0 items-baseline gap-2">
+												<span class="shrink-0 font-mono text-tiny opacity-70 tabular-nums">#{iterIdx + 1}</span>
+												<span class="min-w-0 flex-1 truncate font-mono">
+													{#each iter as step, sIdx (step.seq)}
+														{@const inner = stepView(step.tool, stepArgs(step.args))}
+														{@const d = cleanSummary(step.summary ?? '', inner.target)}
+														{#if sIdx > 0}<span class="opacity-50"> → </span>{/if}
+														<span class={step.ok ? '' : 'text-destructive'}>
+															{inner.target || t(inner.verb)}{d ? ` (${d})` : ''}
+														</span>
+													{/each}
+												</span>
+												<span class="shrink-0 font-mono text-tiny opacity-70 tabular-nums">
+													{formatMs(iter.reduce((acc, s) => acc + s.ms, 0))}
+												</span>
+											</li>
+										{/each}
+										{#if node.iterations.length > 24}
+											<li class="font-mono text-tiny opacity-70">
+												+{node.iterations.length - 24} {t('more')}
+											</li>
+										{/if}
+									</ol>
+								</details>
+							</div>
+						</li>
+					{:else}
+						{@const detail = cleanSummary(node.summary, node.target)}
+						<li
+							class="relative flex min-w-0 gap-2.5 {isLast ? '' : 'pb-2'}"
+							data-trace-tool={node.tool}
+							data-trace-ok={node.ok ? 'true' : 'false'}
+							data-trace-loop-count={node.count > 1 ? node.count : undefined}
+						>
+							{#if !isLast}
+								<span
+									aria-hidden="true"
+									class="pointer-events-none absolute top-4 bottom-0 left-[9px] w-px bg-border/80"
+								></span>
+							{/if}
+							<span
+								class="relative z-10 mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border bg-background {node.ok
+									? 'border-border/80 text-muted-foreground'
+									: 'border-destructive/50 text-destructive'}"
+							>
+								<Icon name={node.ok ? node.icon : 'lucide:circle-alert'} class="size-3" />
+							</span>
+							<div class="min-w-0 flex-1">
+								{#if node.count > 1}
+									<details class="group/loop min-w-0">
+										<summary
+											class="flex min-w-0 cursor-pointer list-none items-center gap-1.5 py-0.5 [&::-webkit-details-marker]:hidden"
+										>
+											<span
+												class="min-w-0 truncate {node.ok ? 'text-foreground' : 'text-destructive'}"
+												title={node.target ? `${t(node.verb)} ${node.target}` : t(node.verb)}
+											>
+												<span class="font-medium">{t(node.verb)}</span>
+												{#if node.target !== ''}
+													<span class="text-muted-foreground"> {node.target}</span>
+												{/if}
+											</span>
+											<span
+												class="shrink-0 rounded bg-muted px-1.5 py-0 font-mono text-tiny text-muted-foreground tabular-nums"
+												data-loop-badge
+											>
+												×{node.count}
+											</span>
+											{#if detail !== ''}
+												<span aria-hidden="true" class="shrink-0 text-muted-foreground/50">·</span>
+												<span
+													class="min-w-0 max-w-44 truncate font-mono text-micro {node.ok
+														? 'text-muted-foreground'
+														: 'text-destructive'}"
+													title={node.summary}
+												>
+													{detail}
+												</span>
+											{/if}
+											<span class="ml-auto shrink-0 font-mono text-micro text-muted-foreground/75 tabular-nums">
+												{formatMs(node.ms)}
+											</span>
+											<Icon
+												name="lucide:chevron-right"
+												class="size-3 shrink-0 text-muted-foreground/60 transition-transform duration-[var(--motion-base)] ease-spring-snappy group-open/loop:rotate-90 motion-reduce:transition-none"
+											/>
+										</summary>
+										<ol class="mt-1 space-y-0.5 border-l border-border/60 pl-2.5 text-micro text-muted-foreground">
+											{#each node.entries.slice(0, 24) as iter, iterIdx (iter.seq)}
+												{@const iterDetail = cleanSummary(iter.summary ?? '', node.target)}
+												<li class="flex min-w-0 items-center gap-2">
+													<span class="shrink-0 font-mono text-tiny opacity-70 tabular-nums">#{iterIdx + 1}</span>
+													<span
+														class="min-w-0 flex-1 truncate font-mono {iter.ok ? '' : 'text-destructive'}"
+														title={iter.summary ?? iter.args ?? ''}
+													>
+														{iterDetail || iter.args || 'ok'}
+													</span>
+													<span class="shrink-0 font-mono text-tiny opacity-70 tabular-nums">
+														{formatMs(iter.ms)}
+													</span>
+												</li>
+											{/each}
+											{#if node.entries.length > 24}
+												<li class="font-mono text-tiny opacity-70">
+													+{node.entries.length - 24} {t('more')}
+												</li>
+											{/if}
+										</ol>
+									</details>
+								{:else}
+									<div class="flex min-w-0 items-center gap-1.5 py-0.5">
+										<span
+											class="min-w-0 truncate {node.ok ? 'text-foreground' : 'text-destructive'}"
+											title={node.target ? `${t(node.verb)} ${node.target}` : t(node.verb)}
+										>
+											<span class="font-medium">{t(node.verb)}</span>
+											{#if node.target !== ''}
+												<span class="text-muted-foreground"> {node.target}</span>
+											{/if}
+										</span>
+										{#if detail !== ''}
+											<span aria-hidden="true" class="shrink-0 text-muted-foreground/50">·</span>
+											<span
+												class="min-w-0 max-w-48 truncate font-mono text-micro {node.ok
+													? 'text-muted-foreground'
+													: 'text-destructive'}"
+												title={node.summary}
+											>
+												{detail}
+											</span>
+										{/if}
+										<span class="ml-auto shrink-0 font-mono text-micro text-muted-foreground/75 tabular-nums">
+											{formatMs(node.ms)}
+										</span>
+									</div>
+								{/if}
+							</div>
+						</li>
+					{/if}
+				{/each}
+			</ol>
 		{/if}
-		{#if out['answer'] !== undefined && out['answer'] !== null}
-			{@render data_(out['answer'], t('Output'))}
+		{#if diagnostics.length > 0}
+			<ul class="grid gap-1 rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-1.5 text-micro" data-tool-diagnostics>
+				{#each diagnostics as diag, idx (idx)}
+					<li class="flex min-w-0 gap-2 text-destructive">
+						<span class="shrink-0 font-mono">{text(diag['code'])}</span>
+						<span class="min-w-0 break-words">{text(diag['message'])}</span>
+					</li>
+				{/each}
+			</ul>
 		{/if}
-		{#if Array.isArray(out['console']) || text(out['console']) !== ''}
-			{@render code(
-				Array.isArray(out['console']) ? out['console'].join('\n') : text(out['console'])
-			)}
+		{#if hasAnswer}
+			<details class="group/out min-w-0 border-t border-border/50 pt-1" open={flow.length === 0} data-step-pane="data">
+				<summary
+					class="flex cursor-pointer list-none items-center gap-1.5 rounded-sm py-1 text-micro text-muted-foreground transition-colors hover:text-foreground [&::-webkit-details-marker]:hidden"
+				>
+					<Icon
+						name="lucide:chevron-right"
+						class="size-3 shrink-0 transition-transform duration-[var(--motion-base)] ease-spring-snappy group-open/out:rotate-90 motion-reduce:transition-none"
+					/>
+					<span class="font-medium">{t('Result')}</span>
+					<button
+						type="button"
+						class="ml-auto rounded px-1.5 py-0 font-mono text-tiny transition-colors {rawResult
+							? 'bg-accent text-foreground'
+							: 'text-muted-foreground/70 hover:text-foreground'}"
+						onclick={(e) => {
+							e.preventDefault();
+							rawResult = !rawResult;
+						}}
+						data-result-raw-toggle
+					>
+						{rawResult ? t('Formatted') : 'JSON'}
+					</button>
+				</summary>
+				<div class="mt-1 min-w-0">
+					<ResultView value={out['answer']} raw={rawResult} />
+				</div>
+			</details>
+		{/if}
+		{#if hasScript}
+			<details class="group/script min-w-0 border-t border-border/50 pt-1" data-script-disclosure>
+				<summary
+					class="flex cursor-pointer list-none items-center gap-1.5 rounded-sm py-1 text-micro text-muted-foreground transition-colors hover:text-foreground [&::-webkit-details-marker]:hidden"
+				>
+					<Icon name="lucide:code" class="size-3 shrink-0" />
+					<span>{t('Inspect script')}</span>
+				</summary>
+				<div class="mt-1 grid min-w-0 grid-cols-1 gap-1.5">
+					{#if view.code !== undefined && view.code.text !== ''}
+						<div class="max-h-64 overflow-auto text-micro" data-step-pane="code">
+							<CodeEditor
+								value={view.code.text}
+								language={view.code.language}
+								readonly
+								wrap
+								min_height="0"
+								aria-label={t('Code')}
+							/>
+						</div>
+					{/if}
+					{#if Array.isArray(out['console']) || text(out['console']) !== ''}
+						<div class="max-h-40 overflow-auto text-micro" data-step-pane="console">
+							<CodeEditor
+								value={Array.isArray(out['console']) ? out['console'].join('\n') : text(out['console'])}
+								language="plaintext"
+								readonly
+								wrap
+								min_height="0"
+								aria-label={t('Console')}
+							/>
+						</div>
+					{/if}
+				</div>
+			</details>
 		{/if}
 	</div>
 {:else if tool.behavior.diagnostics === true}

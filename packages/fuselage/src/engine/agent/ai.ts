@@ -33,6 +33,7 @@ import {
 import { RunUnits, type Ai } from '../ports.ts';
 import type { AiEvent } from '@norbital-ai/host-api';
 import type { FacilityCall } from '../services.ts';
+import { ScriptTraceEntry } from '../../protocol/schema.ts';
 import type { Json } from '../../decl/values.ts';
 
 import { LIMITS, type CrossAnswer } from '../contracts.ts';
@@ -271,9 +272,16 @@ export const ToolAnswer = Schema.Union([
 	Schema.Struct({
 		result: Schema.Json,
 		bounded: Schema.optionalKey(Schema.Literal(true)),
-		full: Schema.optionalKey(Schema.Json)
+		full: Schema.optionalKey(Schema.Json),
+		trace: Schema.optionalKey(Schema.Array(ScriptTraceEntry))
 	}),
-	Schema.Struct({ confirm: Schema.Literal(true), input: Schema.optionalKey(Schema.Json) })
+	Schema.Struct({
+		confirm: Schema.Literal(true),
+		input: Schema.optionalKey(Schema.Json),
+		inner: Schema.optionalKey(Schema.Struct({ name: Schema.String, input: Schema.Json })),
+		scope: Schema.optionalKey(Schema.String),
+		trace: Schema.optionalKey(Schema.Array(ScriptTraceEntry))
+	})
 ]);
 export type ToolAnswer = typeof ToolAnswer.Type;
 /** A tool `ctx.ai.sys_2.infer` offers the model (a host tool its automation's policies name); a throw is a failed result. */

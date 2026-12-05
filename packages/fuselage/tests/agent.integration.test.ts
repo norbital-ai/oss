@@ -2426,37 +2426,6 @@ describe('the host tool catalogue', () => {
 			}).pipe(Effect.provide(context));
 		}))
 	);
-	it.live('approving page control executes the stored page action directly and grants subsequent page actions', () =>
-		Effect.scoped(Effect.gen(function* () {
-			const { agent, user, authority, ai, context } = yield* setup([
-				use('page', { preview: 'https://preview.example.test/v1' }),
-				use('page', { preview: 'https://preview.example.test/v2' }),
-				say('Opened both.')
-			]);
-			return yield* Effect.gen(function* () {
-				const root = yield* user('root-page', { admin: true });
-				const c = yield* agent.start({ owner: root });
-				yield* agent.post({ conversation: c, as: { member: root }, text: 'Open previews.' });
-				yield* agent.drain(c);
-				const held = (yield* agent.transcript(c)).find((row) => row.state === 'confirm');
-				if (held === undefined) throw new Error('Expected page confirmation');
-				yield* agent.confirm(held.id, true, yield* authority(root));
-				// First page call executed directly on approval (no echo), and second ran immediately without a second card
-				expect(ai.requests).toHaveLength(3);
-				expect(toolResults(required(ai.requests[1])).at(-1)).toEqual({
-					preview: 'https://preview.example.test/v1'
-				});
-				expect(toolResults(required(ai.requests[2])).at(-1)).toEqual({
-					preview: 'https://preview.example.test/v2'
-				});
-				const settled = (yield* agent.transcript(c)).find((row) => row.id === held.id);
-				expect(settled?.content).toMatchObject({
-					behavior: { page: true },
-					result: { preview: 'https://preview.example.test/v1' }
-				});
-			}).pipe(Effect.provide(context));
-		}))
-	);
 	it.live('a host tool called through run_tool is told to call it by name', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const { agent, user, ai, context } = yield* setupHost([

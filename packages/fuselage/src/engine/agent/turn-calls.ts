@@ -3,6 +3,7 @@ import { Clock, Effect } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import type { EngineError } from '../errors.ts';
 import type { ToolAnswer } from './ai.ts';
+import { permissionScopeOf } from './code-mode-lint.ts';
 import { bounded, storedToolResult } from './context.ts';
 import { isObj } from './draft.ts';
 import type { AgentStore } from './messages.ts';
@@ -173,7 +174,8 @@ export const makeExecuteCalls = (deps: TurnCallsDeps) => {
 			const finish = Effect.fnUntraced(function* (
 				result?: Json,
 				meta: Meta | null = null,
-				extra: { state?: 'confirm'; as?: As } = {}
+				extra: { state?: 'confirm'; as?: As } = {},
+				trace?: readonly import('../../protocol/schema.ts').ScriptTraceEntry[]
 			) {
 				const ms = (yield* Clock.currentTimeMillis) - started;
 				const content = {
@@ -181,6 +183,7 @@ export const makeExecuteCalls = (deps: TurnCallsDeps) => {
 					name: call.name,
 					...role,
 					args,
+					...(trace === undefined || trace.length === 0 ? {} : { trace }),
 					...(result === undefined ? {} : { ms, result })
 				};
 				yield* io.wrote(yield* io.rewrite(step, content, null, meta, extra));
@@ -193,13 +196,23 @@ export const makeExecuteCalls = (deps: TurnCallsDeps) => {
 				});
 			else if ('confirm' in answer) {
 				waiting = true;
+				const storedCall = answer.input === undefined ? call : { ...call, input: answer.input };
+				const scope =
+					answer.scope ??
+					permissionScopeOf(
+						answer.inner?.name ?? storedCall.name,
+						answer.inner?.input ?? storedCall.input
+					);
 				yield* finish(
 					undefined,
 					{
 						tag: 'confirm',
-						call: answer.input === undefined ? call : { ...call, input: answer.input }
+						call: storedCall,
+						...(answer.inner === undefined ? {} : { inner: answer.inner }),
+						scope
 					},
-					{ state: 'confirm', as: sender }
+					{ state: 'confirm', as: sender },
+					answer.trace
 				);
 			} else {
 				const result = answer.result;
@@ -218,7 +231,9 @@ export const makeExecuteCalls = (deps: TurnCallsDeps) => {
 				const stored = storedToolResult(call.id, shown, whole);
 				yield* finish(
 					stored.result,
-					stored.full === undefined ? null : { tag: 'output', full: stored.full }
+					stored.full === undefined ? null : { tag: 'output', full: stored.full },
+					{},
+					answer.trace
 				);
 				// a live approval card (e.g. workspace_merge / workspace_rollback) pauses the main turn until the person decides
 				if (
