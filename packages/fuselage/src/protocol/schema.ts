@@ -22,40 +22,6 @@ export const AgentQuestion = Schema.Struct({
 });
 export type AgentQuestion = typeof AgentQuestion.Type;
 
-/** A closed action in the person's active tab: click visible text, drive a registered UI control, type, scroll, or go back/forward. */
-export const PageAction = Schema.Struct({
-	click: Schema.optionalKey(Schema.String),
-	/** A walkthrough toward the person's goal, planned by their tab from the controls they may use. */
-	tour: Schema.optionalKey(Schema.String),
-	scroll: Schema.optionalKey(Schema.Finite),
-	go: Schema.optionalKey(Schema.Literals(['back', 'forward'])),
-	highlight: Schema.optionalKey(Schema.String),
-	type: Schema.optionalKey(
-		Schema.Struct({
-			label: Schema.String,
-			text: Schema.String,
-			submit: Schema.optionalKey(Schema.Boolean)
-		})
-	),
-	control: Schema.optionalKey(
-		Schema.Struct({
-			ref: Schema.String,
-			action: Schema.String,
-			args: Schema.optionalKey(Schema.Array(Schema.Json))
-		})
-	)
-});
-export type PageAction = typeof PageAction.Type;
-/** The active tab's answer to a page action: whether the client found and performed it. */
-export const PageResult = Schema.Struct({
-	ok: Schema.Boolean,
-	note: Schema.optionalKey(Schema.String),
-	url: Schema.optionalKey(Schema.String),
-	/** What the page shows once it settled: its headings and controls as they read. */
-	screen: Schema.optionalKey(Schema.String)
-});
-export type PageResult = typeof PageResult.Type;
-
 const Member = Schema.Struct({
 	kind: Schema.Literal('member'),
 	id: Schema.String,
@@ -487,6 +453,16 @@ export const Usage = Schema.Struct({
 	model: Schema.optionalKey(Schema.String)
 });
 export type Usage = typeof Usage.Type;
+/** One verified host-side SDK/HTTP crossing recorded during a `run_js` execution (tamper-proof, never sent to the LLM). */
+export const ScriptTraceEntry = Schema.Struct({
+	seq: Schema.Number,
+	tool: Schema.String,
+	args: Schema.optionalKey(Schema.String),
+	ms: Schema.Number,
+	ok: Schema.Boolean,
+	summary: Schema.optionalKey(Schema.String)
+});
+export type ScriptTraceEntry = typeof ScriptTraceEntry.Type;
 /** One transcript row as the agent panel shows it (`pending` awaits a triage decision); a held call (`state: 'confirm'`) carries the call it would make. */
 export const AgentRow = Schema.Struct({
 	id: Schema.String,
@@ -516,7 +492,14 @@ export const AgentRow = Schema.Struct({
 	/** When set, this message is an edited revision superseding an earlier user message id. */
 	supersedes: Schema.optionalKey(Schema.String),
 	tag: Schema.NullOr(Schema.String),
-	call: Schema.optionalKey(Schema.Struct({ name: Schema.String, input: Schema.Json })),
+	call: Schema.optionalKey(
+		Schema.Struct({
+			name: Schema.String,
+			input: Schema.Json,
+			scope: Schema.optionalKey(Schema.String),
+			pre_trace: Schema.optionalKey(Schema.Array(ScriptTraceEntry))
+		})
+	),
 	receipts: Schema.optionalKey(
 		Schema.Array(
 			Schema.Struct({
@@ -567,15 +550,10 @@ export const AgentRow = Schema.Struct({
 			running: Schema.optionalKey(Schema.Literal(true)),
 			args: Schema.optionalKey(Schema.String),
 			result: Schema.optionalKey(Schema.String),
-			/** The preview URL the result names in full (a `preview` role's, `page { preview }`'s), never clipped. */
+			/** The preview URL the result names in full (a `preview` role's), never clipped. */
 			preview: Schema.optionalKey(Schema.String),
 			/** The held request the result names (a `publish` or `rollback` role's): the person approves it on the card. */
 			approval: Schema.optionalKey(Schema.String),
-			navigation: Schema.optionalKey(Schema.String),
-			/** A current-tab action this step requested (a closed vocabulary: click, scroll, back/forward). */
-			page: Schema.optionalKey(PageAction),
-			/** The active tab's answer to that request, written by the client after it acts. */
-			page_result: Schema.optionalKey(PageResult),
 			/** What a Studio result says it shows (environment, release, commit, message, branch, url, viewport, capturedAt), for its caption. */
 			about: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 			/** A source edit's files and compact diffs, kept whole beside a clipped result for the panel's Changes tab. */
@@ -592,6 +570,8 @@ export const AgentRow = Schema.Struct({
 			studio: Schema.optionalKey(Schema.Literals(STUDIO_ROLES)),
 			/** How the host's call reads in the panel (`HostTool.view`). */
 			view: Schema.optionalKey(ToolView),
+			/** Verified host-side execution trace of inner SDK/HTTP crossings inside `run_js`. */
+			trace: Schema.optionalKey(Schema.Array(ScriptTraceEntry)),
 			ms: Schema.optionalKey(Schema.Number)
 		})
 	),
@@ -761,7 +741,11 @@ const SetConversationNotify = Schema.Struct({
 	...Conversation,
 	notify: Schema.Boolean
 });
-const Confirm = Schema.Struct({ ...Message, approve: Schema.Boolean });
+const Confirm = Schema.Struct({
+	...Message,
+	approve: Schema.Boolean,
+	session: Schema.optionalKey(Schema.Boolean)
+});
 /** A per-record restore's target: one live record and the past revision whose own fields it takes back. */
 const RestoreTarget = Schema.Struct({
 	model: Schema.String,

@@ -3,6 +3,7 @@ import type { WorkspacePort } from '@norbital-ai/host-api';
 import { RUN_VIEW_COLUMNS, RunViewRow, run_view, runPending } from '../../runs/rows.ts';
 import type { ToolAnswer } from '../ai.ts';
 import { isObj } from '../draft.ts';
+import { CODE_MODE_SCRIPT_EXCLUDED } from '../code-mode-lint.ts';
 import { RUN_JS, runFile, runJs } from '../run-js.ts';
 import {
 	askTool,
@@ -35,9 +36,10 @@ export function bindRuntimeTools(
 		readonly entries: ReadonlyMap<string, BoundTool>;
 		readonly mcpEntries: ReadonlyMap<string, BoundTool>;
 		readonly getSelf: () => Catalogue['run'] | undefined;
+		readonly getSdkDts: () => string;
 	}
 ): void {
-	const { agent, staff, source, skills, entries, mcpEntries, getSelf } = options;
+	const { agent, staff, source, skills, entries, mcpEntries, getSelf, getSdkDts } = options;
 	const e = x.engine,
 		a = x.authority;
 
@@ -101,7 +103,11 @@ export function bindRuntimeTools(
 		let used = 0;
 		return (name: string, input: unknown): Effect.Effect<ToolAnswer> => {
 			const self = getSelf();
-			if (self === undefined || (entries.get(name) ?? mcpEntries.get(name))?.scripts !== true)
+			const entry = entries.get(name) ?? mcpEntries.get(name);
+			const allowedInScript =
+				entry !== undefined &&
+				(entry.scripts === true || (x.codeMode === true && !CODE_MODE_SCRIPT_EXCLUDED.has(name)));
+			if (self === undefined || !allowedInScript)
 				return Effect.succeed(
 					err(`A script cannot call '${name}': it calls your other tools by name.`)
 				);
@@ -118,13 +124,20 @@ export function bindRuntimeTools(
 		add(runJsTool, function* (i, callId) {
 			if (i.http !== undefined && i.http !== false && http === undefined)
 				return err('Your policies do not grant scripts HTTP: run it without http.');
+			let httpSendNeedsConfirm = false;
 			if (i.http === 'send') {
 				if (x.child)
 					return err(
 						'Subagents cannot run approval-gated HTTP sends; return what you found to the main agent.'
 					);
-				const held = hold(runJsTool.name, i, 'run a script that sends HTTP');
-				if (held !== undefined) return held;
+				if (x.codeMode === true && i.file === undefined) {
+					// In Code Mode, intercept non-read HTTP sends per-request at the host bridge so the
+					// confirmation card displays the concrete resolved URL, method, headers, and body.
+					httpSendNeedsConfirm = x.inApp && !x.approved('http', {});
+				} else {
+					const held = hold(runJsTool.name, i, 'run a script that sends HTTP');
+					if (held !== undefined) return held;
+				}
 			}
 			const keep =
 				store === undefined
@@ -146,18 +159,37 @@ export function bindRuntimeTools(
 				const given = i.input ?? null;
 				if (named.length > 0 && given !== null && !Predicate.isObject(given))
 					return err('With files, input is an object: the files join it as input.files.');
-				return ok(
-					yield* runJs({
-						code: i.code,
-						input: named.length === 0 ? given : Predicate.isObject(given) ? given : {},
-						guest,
-						http: granted,
-						tool: inner(callId),
-						files: named,
-						invocation: callId,
-						keep
-					})
-				);
+				const outcome = yield* runJs({
+					code: i.code,
+					input: named.length === 0 ? given : Predicate.isObject(given) ? given : {},
+					guest,
+					http: granted,
+					tool: inner(callId),
+					files: named,
+					invocation: callId,
+					keep,
+					...(x.codeMode === true
+						? {
+								codeMode: {
+									sdkDts: getSdkDts(),
+									linter: x.codeModeLinter,
+									httpSendNeedsConfirm
+								}
+							}
+						: {})
+				});
+				if (outcome.kind === 'confirm') {
+					return {
+						confirm: true,
+						inner: { name: outcome.inner.name, input: outcome.inner.input },
+						scope: outcome.inner.scope,
+						...(outcome.trace.length === 0 ? {} : { trace: outcome.trace })
+					} as const;
+				}
+				return {
+					result: outcome.value,
+					...(x.codeMode === true && outcome.trace.length > 0 ? { trace: outcome.trace } : {})
+				};
 			}
 			if (i.code !== undefined) return err('Give code or file, not both.');
 			if (bundler === undefined) return err('This workspace runs no files: give code.');

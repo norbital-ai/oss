@@ -337,7 +337,8 @@ describe('native question and browser boundaries', () => {
 					call: async () => ({ ok: true })
 				};
 				const base = yield* ctx({ browser_tools: [fleet] });
-				expect(yield* names(base)).toEqual(expect.arrayContaining(['page', 'browser']));
+				expect(yield* names(base)).toContain('browser');
+				expect(yield* names(base)).not.toContain('page');
 				expect(yield* names({ ...base, authority: { ...base.authority, preview: { by: 'admin', team: null, impersonate: true } } })).not.toContain('browser');
 				for (const over of [
 					{ inApp: false },
@@ -1831,45 +1832,16 @@ it.effect(
 		Effect.gen(function* () {
 			const x = yield* ctx();
 			// the setup answers as text, like every describe answer
-			expect((yield* catalogue(x)).index['page:paths']).toContain('/settings/integrations');
 			expect(yield* result(x, 'describe_workspace', { names: ['system'] })).toEqual({
 				result: expect.stringContaining('envoys: []')
 			});
 			expect(yield* result(x, 'describe_workspace', { names: ['system'] })).toEqual({
 				result: expect.stringContaining('api_key.create {"path":"/settings/integrations","tab":"keys"')
 			});
-			expect(
-				yield* result(x, 'page', {
-					path: '/settings/integrations',
-					configure: { capability: 'api_key.create' }
-				})
-			).toEqual({ confirm: true });
-			const approvedPage = yield* ctx({ approved: (name) => name === 'page' });
-			expect(
-				yield* result(approvedPage, 'page', {
-					path: '/settings/integrations',
-					configure: { capability: 'api_key.create' }
-				})
-			).toEqual({
-				result: { navigation: '/settings/integrations?setup=api_key.create', requested: true }
-			});
-			expect(
-				yield* result(x, 'page', {
-					path: '/settings/secrets',
-					configure: { capability: 'secret.set', record: 'UNKNOWN' }
-				})
-			).toMatchObject({ result: { error: expect.any(String) } });
 			const ordinary = yield* ctx({ authority: member() });
-			expect((yield* catalogue(ordinary)).index['page:paths']).not.toContain('/settings');
 			expect(yield* result(ordinary, 'describe_workspace', { names: ['system'] })).toEqual({
 				result: 'system: nothing you may set up.'
 			});
-			expect(
-				yield* result(ordinary, 'page', {
-					path: '/',
-					configure: { capability: 'api_key.create' }
-				})
-			).toMatchObject({ result: { error: expect.any(String) } });
 		})
 );
 
@@ -4424,7 +4396,8 @@ describe('the catalogue', () => {
 				])
 					expect(channel).not.toContain(hidden);
 				expect(channel).toContain('read_messages');
-				expect(staff).toEqual(expect.arrayContaining(['page', 'workspace_read', 'update_plan', 'read_messages']));
+				expect(staff).toEqual(expect.arrayContaining(['workspace_read', 'update_plan', 'read_messages']));
+				expect(staff).not.toContain('page');
 				expect(external).not.toContain('read_messages');
 				expect(external).not.toContain('workspace_read');
 				// the list is the audience's, whatever the step's mode or authority
@@ -4689,17 +4662,14 @@ describe('capability identity: one advertised name, one operation', () => {
 						hostTool('web.search', calls),
 						hostTool('x'.repeat(65), calls)
 					],
-					browser_tools: [hostTool('page', calls)]
+					browser_tools: [hostTool('describe_workspace', calls)]
 				})
 			);
 			expect(offered.host).toEqual([]);
 			expect([...offered.fixed, ...offered.host].filter((t) => t.name === 'act')).toHaveLength(1);
-			// `act` stays the native atomic write and `page` the person's tab: their own answers, never a host call
+			// `act` stays the native atomic write: its own answer, never a host call
 			expect(yield* offered.run('act', { acts: {} }, 'c1')).toEqual({
 				result: { error: 'An act needs a non-empty map of generated writes.' }
-			});
-			expect(yield* offered.run('page', { path: '/nowhere' }, 'c2')).toMatchObject({
-				result: { error: expect.stringContaining('No page /nowhere') }
 			});
 			expect(yield* offered.run('web.search', {}, 'c3')).toMatchObject(unavailable('web.search'));
 			expect(calls).toEqual([]);

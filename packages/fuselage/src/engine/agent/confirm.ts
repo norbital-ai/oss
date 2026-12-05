@@ -9,6 +9,8 @@ import type { EngineError } from '../errors.ts';
 import { type Logs, Mcp } from '../ports.ts';
 import { bounded, storedToolResult } from './context.ts';
 import { isObj } from './draft.ts';
+import { expandPermissionScope, scopeMatches } from './code-mode-lint.ts';
+import { clipTraceArgs, executeFrozenHttp, summarizeCrossing } from './run-js.ts';
 import { mcpSessions } from './mcp.ts';
 import type { AgentStore } from './messages.ts';
 import type { Queue as AgentMessageQueue } from './queue.ts';
@@ -92,7 +94,8 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 	return Effect.fn('Agents.confirm')(function* (
 		messageId: string,
 		approve: boolean,
-		by: Authority
+		by: Authority,
+		options?: { readonly session?: boolean }
 	) {
 		const [answer] = yield* db.read([
 			sql(`SELECT ${MSG} FROM sys_message m WHERE id = $1`, messageId)
@@ -133,7 +136,9 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 				const settle = Effect.fnUntraced(function* (
 					shown: Json,
 					whole: Json = shown,
-					approved = false
+					approved = false,
+					session = false,
+					trace?: readonly import('../../protocol/schema.ts').ScriptTraceEntry[]
 				) {
 					const stored = storedToolResult(call.id, shown, whole);
 					const ms = (yield* Clock.currentTimeMillis) - startedAt;
@@ -143,24 +148,33 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 						id: call.id,
 						name: call.name,
 						ms,
+						...(trace === undefined || trace.length === 0 ? {} : { trace }),
 						result: stored.result
 					});
 					const full = stored.full === undefined ? null : storable(stored.full);
 					return yield* store.changed(
 						sql(
 							`UPDATE sys_message m SET state = NULL, content = $2::jsonb,
-							meta = ((CASE WHEN $4::boolean THEN jsonb_set(meta, '{approved}', 'true'::jsonb, true) ELSE meta END) - 'full')
+							meta = (
+								CASE WHEN $4::boolean THEN jsonb_set(meta, '{approved}', 'true'::jsonb, true) ELSE meta END
+							) - 'full'
+								|| CASE WHEN $5::boolean THEN jsonb_build_object('session', true) ELSE '{}'::jsonb END
 								|| CASE WHEN $3::jsonb IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('full', $3::jsonb) END
 							WHERE id = $1 AND state = 'approved' `,
 							messageId,
 							j(content),
 							j(full),
-							approved
+							approved,
+							approved && session
 						)
 					);
 				});
 				const answer = Effect.gen(function* (): Effect.fn.Return<
-					{ readonly shown: Json; readonly whole: Json },
+					{
+						readonly shown: Json;
+						readonly whole: Json;
+						readonly trace?: readonly import('../../protocol/schema.ts').ScriptTraceEntry[];
+					},
 					EngineError | PortFailure | AgentRefusal
 				> {
 					// a held `connect` answers the connection's state as it stands, whatever the card claimed
@@ -169,7 +183,14 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 						const out: Json = approve ? fact : { declined: true, ...fact };
 						return { shown: bounded(out).value, whole: out };
 					}
-					if (!approve) return { shown: { declined: true }, whole: { declined: true } };
+					const preTrace =
+						r.role === 'tool' && Array.isArray(r.content.trace) ? r.content.trace : [];
+					if (!approve)
+						return {
+							shown: { declined: true },
+							whole: { declined: true },
+							...(preTrace.length === 0 ? {} : { trace: preTrace })
+						};
 					const authority = yield* resolve(as);
 					if (authority === null)
 						return { shown: { error: FIXED.stale }, whole: { error: FIXED.stale } };
@@ -292,14 +313,92 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 									? callKey(call.input['name'], call.input['input'] ?? {})
 									: callKey(call.name, call.input);
 							const granted = new Set<string>([approvedKey]);
+							if (confirmation.inner !== undefined) {
+								granted.add(callKey(confirmation.inner.name, confirmation.inner.input));
+							}
+							const grantedScopes = new Set<string>(
+								options?.session === true && confirmation.scope !== undefined
+									? expandPermissionScope(confirmation.scope)
+									: []
+							);
 							const approvedCtx: ToolContext = {
 								...ctx,
 								approved: (name, input) =>
-									(name === 'page' && call.name === 'page') ||
+									scopeMatches(grantedScopes, name, input) ||
 									granted.delete(callKey(name, input)) ||
 									ctx.approved(name, input)
 							};
 							const toolset = yield* catalogue(approvedCtx);
+							// Deterministic frozen-payload settlement for paused Code Mode scripts:
+							// execute the exact approved `confirmation.inner` payload directly without re-running
+							// pre-write script logic (eliminates timestamp drift / Math.random() / TOCTOU mismatches).
+							if (call.name === 'run_js' && confirmation.inner !== undefined) {
+								const inner = confirmation.inner;
+								const innerStarted = yield* Clock.currentTimeMillis;
+								// Deterministic frozen HTTP send settlement (exact URL/method/headers/body displayed on card)
+								if (inner.name === 'http') {
+									const httpPort = e.http;
+									if (httpPort === undefined) {
+										const errResult: Json = { error: 'This workspace has no HTTP egress.' };
+										return {
+											shown: errResult,
+											whole: errResult,
+											...(preTrace.length === 0 ? {} : { trace: preTrace })
+										};
+									}
+									const sent = yield* executeFrozenHttp(httpPort, inner.input);
+									const innerMs = Math.max(0, (yield* Clock.currentTimeMillis) - innerStarted);
+									const clippedArgs = clipTraceArgs(inner.input);
+									const mergedTrace = [
+										...preTrace,
+										{
+											seq: preTrace.length + 1,
+											tool: 'http',
+											...(clippedArgs === undefined ? {} : { args: clippedArgs }),
+											ms: innerMs,
+											ok: sent.ok,
+											summary: sent.summary
+										}
+									];
+									const raw: Json = sent.ok ? sent.value : { error: sent.error };
+									const whole: Json = sent.ok ? { answer: raw } : raw;
+									const shown: Json = sent.ok ? { answer: bounded(raw).value } : bounded(raw).value;
+									return { shown, whole, trace: mergedTrace };
+								}
+								const executed = yield* toolset.run(inner.name, inner.input, call.id);
+								const innerMs = Math.max(0, (yield* Clock.currentTimeMillis) - innerStarted);
+								for (const file of files) file.call ??= call.id;
+								if ('confirm' in executed) {
+									const errResult: Json = { error: 'This call could not be executed after approval.' };
+									return {
+										shown: errResult,
+										whole: errResult,
+										...(preTrace.length === 0 ? {} : { trace: preTrace })
+									};
+								}
+								const raw = executed.result;
+								const failed = isObj(raw) && typeof raw['error'] === 'string' ? raw['error'] : undefined;
+								const clippedArgs = clipTraceArgs(inner.input);
+								const summary = summarizeCrossing(inner.name, inner.input, raw, failed);
+								const mergedTrace = [
+									...preTrace,
+									{
+										seq: preTrace.length + 1,
+										tool: inner.name,
+										...(clippedArgs === undefined ? {} : { args: clippedArgs }),
+										ms: innerMs,
+										ok: failed === undefined,
+										...(summary === undefined ? {} : { summary })
+									}
+								];
+								const whole: Json = failed === undefined ? { answer: raw } : raw;
+								const own = 'bounded' in executed && executed.bounded === true;
+								const shown: Json =
+									failed === undefined
+										? { answer: own ? raw : bounded(raw).value }
+										: bounded(raw).value;
+								return { shown, whole, trace: mergedTrace };
+							}
 							const executed = yield* toolset.run(call.name, call.input, call.id);
 							for (const file of files) file.call ??= call.id;
 							if ('confirm' in executed) {
@@ -310,7 +409,11 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 							const own = 'bounded' in executed && executed.bounded === true;
 							const whole = own && executed.full !== undefined ? executed.full : raw;
 							const shown = own ? raw : bounded(raw).value;
-							return { shown, whole };
+							return {
+								shown,
+								whole,
+								...(executed.trace === undefined ? {} : { trace: executed.trace })
+							};
 						})
 					);
 				});
@@ -327,7 +430,13 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 						)
 					)
 				);
-				yield* settle(outcome.shown, outcome.whole, approve);
+				yield* settle(
+					outcome.shown,
+					outcome.whole,
+					approve,
+					options?.session === true,
+					'trace' in outcome ? outcome.trace : undefined
+				);
 				return { receipts, files };
 			})
 		);

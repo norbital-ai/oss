@@ -113,6 +113,9 @@ const KERNEL = `You operate inside a Fuselage workspace: models are tables decla
 const SOURCE = `# Source
 This workspace's source is yours to change. Edits stay in your working tree until you commit them; a merge takes commits live once the person approves it. Data a merge depends on travels as a migration in your commits, never as a write on live.`;
 
+const CODE_MODE = `# Code Mode
+Compose data reads, joins, file/skill lookups, analysis, checks, tests, and writes in \`run_js\` using the typed global \`sdk\` (listed in [Catalogue]). Use direct \`describe_workspace\` for schema overview, \`workspace_*\` tools to search/read/edit workspace source files, and direct \`task\` / \`ask\` / \`wait\` / \`update_plan\` / \`connect\` for subagents, inter-agent questions, async waits, plans, and connection pairing. Filter and aggregate inside \`run_js\` and return only compact structured results; scripts and outputs are statically linted.`;
+
 /** What an envoy with a blank name is called: an empty name is never put in a sentence. */
 const UNNAMED_ENVOY = 'the assistant';
 /** The name an envoy answers to: its row's, or the generic wording when that is blank. */
@@ -227,13 +230,11 @@ function envelope(r: MessageRow, all: readonly MessageRow[]): string {
 /** Delivery/approval UI metadata is kept outside the immutable tool answer sent to a model. */
 const asSent = (content: MessageRow['content']): MessageRow['content'] => {
 	if (!isObj(content)) return content;
-	const stable = Object.fromEntries(Object.entries(content).filter(([key]) => !['resumed', 'approval_result', 'args', 'assistant'].includes(key)));
-	return isObj(stable['result'])
-		? {
-		...stable,
-		result: Object.fromEntries(Object.entries(stable['result']).filter(([key]) => key !== 'page_result' && key !== 'pageClaim'))
-	}
-		: stable;
+	return Object.fromEntries(
+		Object.entries(content).filter(
+			([key]) => !['resumed', 'approval_result', 'args', 'assistant', 'trace'].includes(key)
+		)
+	);
 };
 /** Rows as model messages. Inbound conversation rows carry their envelope, posted rows their sender header; notes travel as user text.
  * `all` is the conversation's rows, projected or not, where a quote-reply finds the message it quotes; without `reasoning`
@@ -343,10 +344,13 @@ export function system(parts: {
 	task?: string | undefined;
 	/** A Studio author's conversation: what source is to this workspace. */
 	authors: boolean;
+	/** Code Mode v1 guidance. */
+	codeMode?: boolean | undefined;
 	authority?: Authority | undefined;
 }): string {
 	return [
 		KERNEL,
+		parts.codeMode ? CODE_MODE : undefined,
 		parts.authors ? undefined : 'Source editing is unavailable in this conversation. State this limitation if the task requires source edits.',
 		parts.brief === undefined ? undefined : `# Brief\n${parts.brief}`,
 		parts.envoy === undefined ? undefined : envoy(parts.envoy),
@@ -511,33 +515,6 @@ export function storedToolResult(id: string, shown: Json, whole: Json) {
 	};
 }
 
-const pageResultOf = (r: MessageRow | undefined) =>
-	r?.role === 'tool' && r.content.behavior?.page === true && isObj(r.content.result)
-		? r.content.result
-		: null;
-/** Whether the context ends in a page request its tab has not answered yet. */
-export const pageWaiting = (rows: readonly MessageRow[]) => {
-	const result = pageResultOf(rows.at(-1));
-	return result !== null && result['requested'] === true && result['page_result'] === undefined;
-};
-/** What the tab did with the last page step and what it shows now: closing note text, so no earlier message changes. */
-export function pageNote(rows: readonly MessageRow[]): string | undefined {
-	const result = pageResultOf(rows.findLast((r) => pageResultOf(r) !== null));
-	const answer = result?.['page_result'];
-	// a path is accepted when called: the person's tab follows it, so the step is done, only its screen is still to come
-	if (result?.['requested'] === true && answer === undefined)
-		return typeof result['navigation'] === 'string'
-			? `Your last page step sent the person's tab to ${result['navigation']}; it has not reported what that page shows yet. Do not send it there again.`
-			: 'Your last page step is awaiting the tab or the person. It has not reported completion; do not say it ran.';
-	if (!isObj(answer)) return undefined;
-	const { ok, note, screen } = answer;
-	return [
-		`Your last page step ${ok === false ? 'failed' : 'ran'}${typeof note === 'string' ? `: ${note}` : '.'}`,
-		typeof screen === 'string' && screen !== '' ? `Their page shows: ${screen}` : undefined
-	]
-		.filter((part) => part !== undefined)
-		.join(' ');
-}
 /** How the closing note opens: providers tell it from a person's message by it. */
 export const STATE_NOTE = '[conversation state';
 /** The conversation's state for this step (plan, mode), sent as a closing note, never in the system prompt. */

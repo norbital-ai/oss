@@ -460,17 +460,17 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 							data-highlighted={opt['data-highlighted']}
 							data-index={i}
 							data-value={row?.value ?? ''}
-							class={actions && row !== null ? 'flex items-center gap-1' : undefined}
+							class={cn(
+								'flex items-center rounded-sm transition-colors',
+								i === active && 'bg-accent text-accent-foreground'
+							)}
+							onmousemove={() => lb.highlight(key)}
 							{@attach win.measure(entryKey(win.start + j))}
 						>
 							<button
 								type="button"
 								tabindex="-1"
-								class={cn(
-									'flex w-full min-w-0 flex-1 items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm',
-									i === active && 'bg-accent text-accent-foreground'
-								)}
-								onmousemove={() => lb.highlight(key)}
+								class="flex w-full min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left text-sm"
 								onclick={() => choose(row)}
 							>
 								{#if row === null}
@@ -504,7 +504,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 										>{/if}
 								{/if}
 							</button>
-							{#if actions && row !== null}<span class="shrink-0">{@render actions(row)}</span>{/if}
+							{#if actions && row !== null}<span class="flex shrink-0 items-center border-l border-border/40 pr-0.5">{@render actions(row)}</span>{/if}
 						</li>
 					{/if}
 				{:else}

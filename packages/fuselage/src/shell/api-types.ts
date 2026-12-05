@@ -47,7 +47,6 @@ import {
 	RunTriggerViewSchema
 } from '../protocol/schema.ts';
 import { ApprovalViewSchema } from '../protocol/approval-view.ts';
-import type { PageResult } from '../protocol/schema.ts';
 import {
 	AutomationExposureSchema,
 	FieldsSchema,
@@ -578,14 +577,10 @@ export type ShellApi = {
 			/** The structured question this input answers; scheduling an answer is refused. */
 			question?: string
 		): AgentAct;
-		/** The active tab writes back whether it performed a page action. */
-		page_result(message: string, result: PageResult): AgentAct;
-		/** The first tab to claim a page action owns it; the others stay silent. */
-		claim_page_action(message: string): AgentAct;
 		/** One panel attachment stored to `/__fuselage/files/sys_conversation.inputs`. */
 		upload(file: File): Call<Required<Attachment>>;
 		respond_now(conversation: string): AgentAct;
-		confirm(message: string, approve: boolean): AgentAct;
+		confirm(message: string, approve: boolean, session?: boolean): AgentAct;
 		stop(conversation: string): AgentAct;
 		set_notify(conversation: string, notify: boolean): AgentAct;
 		set_model(conversation: string, model: string): AgentAct;

@@ -3,8 +3,10 @@
 // activate — over the facilities of its host file (`norbital.host.ts`). This process owns admission, the deadline and
 // cron clocks, the static pages and the HTTP listener around the `ActiveWorkspace` the release answers.
 import { BlockList, isIP } from 'node:net';
+import { readdir, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { join } from 'node:path';
+import { join, relative, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
 	ByteSize,
 	Clock,
@@ -284,6 +286,51 @@ export const ServerLive = (options: ServeOptions) =>
 					)
 			});
 			const mcp = yield* mcp_port;
+			const codeMode = process.env.FUSELAGE_CODE_MODE === '1';
+			const draftDir = process.env.FUSELAGE_DRAFT_DIR?.trim();
+			const draftPort: import('@norbital-ai/host-api').WorkspacePort | undefined =
+				draftDir !== undefined && draftDir !== ''
+					? (() => {
+							const root = resolve(draftDir);
+							const SKIP = new Set(['node_modules', '.norbital', '.git', '.svelte-kit']);
+							const walk = async (dir: string, acc: string[]): Promise<void> => {
+								const entries = await readdir(dir, { withFileTypes: true });
+								for (const entry of entries) {
+									if (SKIP.has(entry.name)) continue;
+									const full = join(dir, entry.name);
+									if (entry.isDirectory()) await walk(full, acc);
+									else if (entry.isFile()) acc.push(relative(root, full).replaceAll('\\', '/'));
+								}
+							};
+							return {
+								files: async () => {
+									const acc: string[] = [];
+									await walk(root, acc);
+									return acc.sort();
+								},
+								read: async (rel: string) => {
+									const clean = rel.replace(/^\/+/, '');
+									if (clean.includes('..')) return null;
+									try {
+										return await readFile(join(root, clean), 'utf8');
+									} catch {
+										return null;
+									}
+								}
+							};
+						})()
+					: undefined;
+			const codeModeLinter = codeMode
+				? yield* Effect.tryPromise({
+						try: async () => {
+							const mod = (await import(
+								pathToFileURL(join(fuselage, 'node', 'code-mode-ts-lint.js')).href
+							)) as { createTsCodeModeLinter: () => NonNullable<import('@norbital-ai/host-api').AgentPorts['codeModeLinter']> };
+							return mod.createTsCodeModeLinter();
+						},
+						catch: (cause) => refuse(`Failed to load Code Mode linter: ${String(cause)}`)
+					})
+				: undefined;
 			const workspace = yield* Effect.acquireRelease(
 				call((signal) =>
 					api.activate(
@@ -309,7 +356,12 @@ export const ServerLive = (options: ServeOptions) =>
 							browser: serving.browser ?? off,
 							links: links.port,
 							shell: { workspace: () => ({ name: header.name, handle: header.handle }), ...serving.shell },
-							agent: serving.host_tools === undefined ? {} : { host_tools: serving.host_tools }
+							agent: {
+								...(serving.host_tools === undefined ? {} : { host_tools: serving.host_tools }),
+								...(draftPort === undefined ? {} : { draft: async () => draftPort }),
+								...(codeMode ? { codeMode: true } : {}),
+								...(codeModeLinter === undefined ? {} : { codeModeLinter })
+							}
 						},
 						{ signal }
 					)

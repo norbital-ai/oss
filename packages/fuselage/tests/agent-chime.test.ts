@@ -50,25 +50,6 @@ it('a turn ends finished, asking the person, or failed', () => {
 		'input'
 	);
 	expect(endingSound([asked, reply('r', 'The model call failed.', 'failed')])).toBe('error');
-	// a click on the person's tab waits for their confirmation until the tab answers
-	const click: AgentRow = {
-		id: 'click',
-		seq: 2,
-		role: 'tool',
-		text: null,
-		state: null,
-		tag: null,
-		turn: 't1',
-		tool: { behavior: {}, name: 'page', failed: false, page: { click: 'New' } }
-	};
-	expect(endingSound([asked, click, reply('r', 'Asked your page to click New.')])).toBe('input');
-	expect(
-		endingSound([
-			asked,
-			{ ...click, tool: { name: 'page', behavior: { page: true }, failed: false, page: { click: 'New' }, page_result: { ok: true } } },
-			reply('r', 'Opened it.')
-		])
-	).toBe('complete');
 	expect(endingSound([asked])).toBeNull();
 	// a closed conversation's ending sounds only when it was written after its last activity was seen
 	expect(endingSound([asked, reply('r', 'Done.')], '2026-11-04T05:00:00Z')).toBe('complete');

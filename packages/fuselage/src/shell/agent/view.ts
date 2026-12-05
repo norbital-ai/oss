@@ -2,6 +2,7 @@
 // and the model-change dividers. Each is a function of the rows alone, so a reload shows the same thing.
 import { Array as Arr, Option, Predicate, Schema } from 'effect';
 import type { AgentConversation, AgentRow } from '../../protocol/wire.ts';
+import type { ScriptTraceEntry } from '../../protocol/schema.ts';
 import type { StudioView, ToolView } from '@norbital-ai/host-api';
 import { humanise, handle_words } from '../i18n.ts';
 
@@ -429,9 +430,310 @@ export function readChips(layer: unknown): string[] {
 	].filter((chip) => chip !== '');
 }
 
+/** One linear step on the compacted Code Mode execution rail (consecutive identical looped calls collapsed). */
+export type TraceRailItem = {
+	readonly key: string;
+	readonly seq: number;
+	readonly icon: string;
+	readonly verb: string;
+	readonly target: string;
+	readonly tool: string;
+	readonly count: number;
+	readonly ok: boolean;
+	readonly failedCount: number;
+	readonly ms: number;
+	readonly summary: string;
+	readonly entries: readonly ScriptTraceEntry[];
+};
+
+const ROW_COUNT_PART = /^([A-Za-z0-9_$-]+):\s*(\d+)(?:\s+of\s+\d+)?\s+rows?$/;
+
+function summarizeCollapsedRun(entries: readonly ScriptTraceEntry[], failedCount: number): string {
+	if (entries.length === 1) return entries[0]?.summary ?? '';
+	if (failedCount > 0) {
+		return failedCount === entries.length
+			? `${failedCount} failed`
+			: `${entries.length - failedCount} ok, ${failedCount} failed`;
+	}
+	// Aggregate row counts across looped reads (e.g. 12× "contacts: 4 rows" → "contacts: 48 rows")
+	const totals = new Map<string, number>();
+	let matchedAll = true;
+	for (const entry of entries) {
+		const raw = entry.summary?.trim() ?? '';
+		if (raw === '') {
+			matchedAll = false;
+			break;
+		}
+		for (const part of raw.split(',')) {
+			const m = ROW_COUNT_PART.exec(part.trim());
+			if (m === null) {
+				matchedAll = false;
+				break;
+			}
+			const model = m[1]!;
+			const n = Number(m[2]!);
+			totals.set(model, (totals.get(model) ?? 0) + n);
+		}
+		if (!matchedAll) break;
+	}
+	if (matchedAll && totals.size > 0) {
+		return [...totals]
+			.slice(0, 3)
+			.map(([model, n]) => `${model}: ${n} row${n === 1 ? '' : 's'}`)
+			.join(', ');
+	}
+	return `${entries.length} calls`;
+}
+
+/**
+ * Compacts host-recorded `trace[]` entries into a linear execution rail, run-length collapsing
+ * consecutive identical `(tool, verb, target)` entries (such as paginated or per-row read loops).
+ */
+export function collapseScriptTrace(trace: readonly ScriptTraceEntry[]): readonly TraceRailItem[] {
+	const groups: {
+		seq: number;
+		icon: string;
+		verb: string;
+		target: string;
+		tool: string;
+		ms: number;
+		failedCount: number;
+		entries: ScriptTraceEntry[];
+	}[] = [];
+
+	for (const entry of trace) {
+		const inner = stepView(entry.tool, stepArgs(entry.args));
+		const prev = groups[groups.length - 1];
+		if (
+			prev !== undefined &&
+			prev.tool === entry.tool &&
+			prev.verb === inner.verb &&
+			prev.target === inner.target
+		) {
+			prev.ms += entry.ms;
+			if (!entry.ok) prev.failedCount += 1;
+			prev.entries.push(entry);
+		} else {
+			groups.push({
+				seq: entry.seq,
+				icon: inner.icon,
+				verb: inner.verb,
+				target: inner.target,
+				tool: entry.tool,
+				ms: entry.ms,
+				failedCount: entry.ok ? 0 : 1,
+				entries: [entry]
+			});
+		}
+	}
+
+	return groups.map((g, index) => ({
+		key: `${g.seq}-${index}`,
+		seq: g.seq,
+		icon: g.icon,
+		verb: g.verb,
+		target: g.target,
+		tool: g.tool,
+		count: g.entries.length,
+		ok: g.failedCount === 0,
+		failedCount: g.failedCount,
+		ms: g.ms,
+		summary: summarizeCollapsedRun(g.entries, g.failedCount),
+		entries: g.entries
+	}));
+}
+
+/** Human-readable permission scope label for confirmation tooltips (e.g. `act:activities.create` → `Create activities`). */
+export function scopeWords(scope: string | undefined): string {
+	if (scope === undefined || scope.trim() === '') return '';
+	if (scope.startsWith('act:')) {
+		return scope
+			.slice(4)
+			.split(',')
+			.map((s) => s.trim())
+			.filter((s) => s !== '')
+			.map(callableWords)
+			.join(', ');
+	}
+	if (scope.startsWith('run:')) return `Run ${handle_words(scope.slice(4))}`;
+	if (scope.startsWith('decide:')) return `${humanise(scope.slice(7))} approval`;
+	if (scope === 'http:send') return 'Send HTTP requests';
+	if (scope === 'page') return 'Page actions';
+	if (scope === 'invite') return 'Invite members';
+	if (scope.startsWith('mcp:')) return `${humanise(scope.slice(4))} tools`;
+	if (scope.startsWith('tool:')) return handle_words(scope.slice(5));
+	return handle_words(scope);
+}
+
+/** One node in the lossless cycle-aware UI flow: either a single/repeated step or an interleaved multi-step cycle. */
+export type TraceFlowNode =
+	| ({ readonly kind: 'step' } & TraceRailItem)
+	| {
+			readonly kind: 'cycle';
+			readonly key: string;
+			readonly count: number;
+			readonly steps: readonly {
+				readonly icon: string;
+				readonly verb: string;
+				readonly target: string;
+				readonly tool: string;
+			}[];
+			readonly ok: boolean;
+			readonly failedCount: number;
+			readonly ms: number;
+			readonly iterations: readonly (readonly ScriptTraceEntry[])[];
+	  };
+
+const entrySig = (entry: ScriptTraceEntry): string => {
+	const inner = stepView(entry.tool, stepArgs(entry.args));
+	return `${entry.tool}\u0000${inner.verb}\u0000${inner.target}`;
+};
+
+/**
+ * Lossless cycle-aware trace compressor (matching Lean-proved `compressFlow`):
+ * collapses both single-tool loops (`A,A,A`) and interleaved multi-tool loops (`A,B,A,B,A,B`
+ * or `A,B,C,A,B,C`) while preserving exact linear order, total call count, duration, and errors.
+ */
+export function compressTraceFlow(trace: readonly ScriptTraceEntry[]): readonly TraceFlowNode[] {
+	const out: TraceFlowNode[] = [];
+	const sigs = trace.map(entrySig);
+	let i = 0;
+
+	while (i < trace.length) {
+		// 1. Check single-step run-length (k = 1)
+		let runEnd = i + 1;
+		while (runEnd < trace.length && sigs[runEnd] === sigs[i]) runEnd++;
+		if (runEnd - i >= 2) {
+			const slice = trace.slice(i, runEnd);
+			const [item] = collapseScriptTrace(slice);
+			if (item !== undefined) {
+				out.push({ kind: 'step', ...item, key: `step-${i}` });
+			}
+			i = runEnd;
+			continue;
+		}
+
+		// 2. Check multi-step interleaved cycles (k = 2 or 3)
+		let matchedCycle = false;
+		for (const k of [2, 3] as const) {
+			if (i + 2 * k > trace.length) continue;
+			const pattern = sigs.slice(i, i + k);
+			// Ensure pattern isn't trivial (already handled by k=1)
+			if (new Set(pattern).size === 1) continue;
+			const iterations: ScriptTraceEntry[][] = [];
+			let pos = i;
+			while (pos + k <= trace.length) {
+				let same = true;
+				for (let j = 0; j < k; j++) {
+					if (sigs[pos + j] !== pattern[j]) {
+						same = false;
+						break;
+					}
+				}
+				if (!same) break;
+				iterations.push(trace.slice(pos, pos + k));
+				pos += k;
+			}
+			if (iterations.length >= 2) {
+				const firstIter = iterations[0]!;
+				const steps = firstIter.map((entry) => {
+					const inner = stepView(entry.tool, stepArgs(entry.args));
+					return { icon: inner.icon, verb: inner.verb, target: inner.target, tool: entry.tool };
+				});
+				let ms = 0;
+				let failedCount = 0;
+				for (const iter of iterations) {
+					for (const e of iter) {
+						ms += e.ms;
+						if (!e.ok) failedCount += 1;
+					}
+				}
+				out.push({
+					kind: 'cycle',
+					key: `cycle-${i}-${k}`,
+					count: iterations.length,
+					steps,
+					ok: failedCount === 0,
+					failedCount,
+					ms,
+					iterations
+				});
+				i = pos;
+				matchedCycle = true;
+				break;
+			}
+		}
+		if (matchedCycle) continue;
+
+		// 3. Single standalone crossing
+		const [item] = collapseScriptTrace([trace[i]!]);
+		if (item !== undefined) {
+			out.push({ kind: 'step', ...item, key: `step-${i}` });
+		}
+		i += 1;
+	}
+
+	return out;
+}
+
+/** Synthesizes a unified action step heading strictly from host-recorded inner SDK/HTTP crossings. */
+function runJsTraceView(code: string, trace?: readonly ScriptTraceEntry[]): StepView {
+	const codeMeta = code === '' ? {} : { code: { text: code, language: 'javascript' as const } };
+	// Single consolidated action icon so composed multi-tool scripts never pick a misleading inner icon
+	const icon = 'lucide:zap';
+	if (trace === undefined || trace.length === 0) {
+		return { icon, verb: 'Ran action', target: '', ...codeMeta };
+	}
+	const flow = compressTraceFlow(trace);
+	const targets: string[] = [];
+	const pushTarget = (label: string) => {
+		const clean = label.trim();
+		if (clean !== '' && !targets.includes(clean)) targets.push(clean);
+	};
+	for (const node of flow) {
+		if (node.kind === 'step') {
+			if (node.target !== '') pushTarget(node.target);
+			else if (node.verb !== '') pushTarget(node.verb);
+		} else {
+			for (const s of node.steps) {
+				if (s.target !== '') pushTarget(s.target);
+				else if (s.verb !== '') pushTarget(s.verb);
+			}
+		}
+	}
+	const stepCount = flow.length;
+	const totalCalls = trace.length;
+	const countNote =
+		totalCalls > stepCount
+			? ` (${stepCount} step${stepCount === 1 ? '' : 's'}, ×${totalCalls})`
+			: stepCount > 1
+				? ` (${stepCount} steps)`
+				: '';
+	const joinedTargets =
+		targets.slice(0, 3).join(', ') + (targets.length > 3 ? ` +${targets.length - 3}` : '');
+
+	return {
+		icon,
+		verb: 'Ran action',
+		target:
+			joinedTargets !== ''
+				? `${joinedTargets}${countNote}`
+				: `${totalCalls} call${totalCalls === 1 ? '' : 's'}`,
+		...codeMeta
+	};
+}
+
 /** A tool step's view, with its arguments decoded once: a native tool's own, else the host's declared one (`HostTool.view`). */
-export function stepView(name: string, args: unknown, view?: ToolView): StepView {
+export function stepView(
+	name: string,
+	args: unknown,
+	view?: ToolView,
+	trace?: readonly ScriptTraceEntry[]
+): StepView {
 	const a = obj(args);
+	if (name === 'run_js' && typeof a['file'] !== 'string') {
+		return runJsTraceView(str(a['code']), trace);
+	}
 	const known = VIEWS[name];
 	if (known !== undefined) return known(a);
 	if (view !== undefined) return { icon: view.icon, verb: view.verb, target: view.target };
@@ -485,7 +787,7 @@ export const failedVerbs = (steps: readonly AgentRow[]): string[] => {
 		if (!tool.failed && tool.running !== true) {
 			succeededLater.add(tool.name);
 		} else if (tool.failed && checkOf(tool) === null && !succeededLater.has(tool.name)) {
-			verbs.push(stepView(tool.name, stepArgs(tool.args), tool.view).verb);
+			verbs.push(stepView(tool.name, stepArgs(tool.args), tool.view, tool.trace).verb);
 		}
 	}
 	return verbs.reverse();
@@ -498,7 +800,7 @@ export const doingOf = (steps: readonly AgentRow[], t: (key: string) => string):
 	if (running !== undefined) return t(running);
 	const last = steps.findLast((s) => s.tool !== undefined)?.tool;
 	if (last === undefined) return t('Working…');
-	const v = stepView(last.name, stepArgs(last.args), last.view);
+	const v = stepView(last.name, stepArgs(last.args), last.view, last.trace);
 	return [t(v.verb), v.target].filter((part) => part !== '').join(' ');
 };
 

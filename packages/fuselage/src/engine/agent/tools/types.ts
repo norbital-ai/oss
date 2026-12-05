@@ -19,6 +19,7 @@ import type { SkillSpec } from '../../manifest.ts';
 import type { Geo, LogsShape } from '../../ports.ts';
 import { LayerRequestSchema } from '../../../protocol/read-request.ts';
 import type { ToolAnswer } from '../ai.ts';
+import type { CodeModeScriptLinter } from '../code-mode-lint.ts';
 import type { AgentEngine as Engine } from '../index.ts';
 import type { McpSessions, McpTool } from '../mcp.ts';
 import type { ConversationRow, MessageRow, Receipt } from '../schema.ts';
@@ -162,6 +163,10 @@ export type ToolContext = {
 	}[];
 	jobs: Jobs;
 	inlineMs?: number | undefined;
+	/** Experimental Code Mode v1 flag. */
+	codeMode?: boolean | undefined;
+	/** Host-provided TypeScript + AST static linter for Code Mode scripts. */
+	codeModeLinter?: CodeModeScriptLinter | undefined;
 	setPlan(body: string): Effect.Effect<void, EngineError>;
 	/** A sub-agent's question for its delegating agent: its turn ends on it, and the delegating agent's `task` with its `task_id` resumes it. */
 	ask(question: AgentQuestion): boolean;
@@ -223,6 +228,8 @@ export type Catalogue = {
 	readonly available: readonly AgentTool[];
 	/** The catalogue note's lines by key (`catalogueNote`): skills, models, automations, syncs and MCP tools. */
 	readonly index: CatalogueIndex;
+	/** In Code Mode v1, the typed SDK summary appended to the catalogue note. */
+	readonly sdkPrompt?: string | undefined;
 	readonly presentation: (name: string, input: Json) => ToolPresentation;
 	/** A refused input (closed: an unknown key is a wrong call) or a failure is the model's answer, never the turn's. */
 	readonly run: (name: string, input: unknown, callId: string) => Effect.Effect<ToolAnswer>;

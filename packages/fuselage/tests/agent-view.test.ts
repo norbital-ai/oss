@@ -9,6 +9,8 @@ import {
 	checkOf,
 	checkpointSections,
 	childStatus,
+	collapseScriptTrace,
+	compressTraceFlow,
 	contextView,
 	currentPreview,
 	doingOf,
@@ -21,6 +23,7 @@ import {
 	reportView,
 	revisable,
 	runState,
+	scopeWords,
 	stepArgs,
 	stepView
 } from '../src/shell/agent/view.ts';
@@ -651,4 +654,126 @@ it('a clipped atomic act still names its first write', () => {
 	const clipped = '{"acts":{"trials.create":[{"project_id":"p1","sample_label":"8A","compo';
 	expect(stepView('act', stepArgs(clipped)).verb).toBe('Create trials');
 	expect(stepView('act', stepArgs('{"acts":{"projects.update":[]}}')).verb).toBe('Update projects');
+});
+
+describe('code-mode linear trace rail, loop collapsing, scope labels, and hostile values', () => {
+	it('run-length collapses consecutive identical looped reads while preserving linear order across distinct operations', () => {
+		const trace = [
+			...Array.from({ length: 12 }, (_, i) => ({
+				seq: i + 1,
+				tool: 'read',
+				args: JSON.stringify({ request: { contacts: { limit: 4, after: `c${i}` } } }),
+				ms: 5,
+				ok: true,
+				summary: 'contacts: 4 rows'
+			})),
+			{
+				seq: 13,
+				tool: 'act',
+				args: JSON.stringify({ acts: { 'activities.create': [{ subject: 'Hi' }] } }),
+				ms: 42,
+				ok: true,
+				summary: 'committed (1 activities)'
+			},
+			{
+				seq: 14,
+				tool: 'read',
+				args: JSON.stringify({ request: { contacts: { limit: 1 } } }),
+				ms: 4,
+				ok: true,
+				summary: 'contacts: 1 row'
+			}
+		];
+		const rail = collapseScriptTrace(trace);
+		expect(rail).toHaveLength(3);
+		expect(rail[0]).toMatchObject({
+			tool: 'read',
+			verb: 'Read',
+			target: 'contacts',
+			count: 12,
+			ms: 60,
+			ok: true,
+			summary: 'contacts: 48 rows'
+		});
+		expect(rail[1]).toMatchObject({
+			tool: 'act',
+			verb: 'Create activities',
+			count: 1,
+			ms: 42,
+			ok: true,
+			summary: 'committed (1 activities)'
+		});
+		expect(rail[2]).toMatchObject({
+			tool: 'read',
+			verb: 'Read',
+			target: 'contacts',
+			count: 1,
+			ms: 4,
+			summary: 'contacts: 1 row'
+		});
+
+		const heading = stepView('run_js', { code: 'return { trace: "fake" };' }, undefined, trace);
+		expect(heading.verb).toBe('Ran action');
+		expect(heading.icon).toBe('lucide:zap');
+		expect(heading.target).toContain('contacts');
+		expect(heading.target).toContain('Create activities');
+		expect(heading.target).toContain('×14');
+	});
+
+	it('detects interleaved multi-tool loops (A, B, A, B, A, B) losslessly in compressTraceFlow', () => {
+		const interleaved = [
+			{ seq: 1, tool: 'read', args: '{"request":{"companies":{}}}', ms: 5, ok: true, summary: 'companies: 3 rows' },
+			{ seq: 2, tool: 'read', args: '{"request":{"contacts":{"where":{"company":"c1"}}}}', ms: 3, ok: true, summary: 'contacts: 1 row' },
+			{ seq: 3, tool: 'read', args: '{"request":{"projects":{"where":{"company":"c1"}}}}', ms: 4, ok: true, summary: 'projects: 2 rows' },
+			{ seq: 4, tool: 'read', args: '{"request":{"contacts":{"where":{"company":"c2"}}}}', ms: 3, ok: true, summary: 'contacts: 2 rows' },
+			{ seq: 5, tool: 'read', args: '{"request":{"projects":{"where":{"company":"c2"}}}}', ms: 4, ok: true, summary: 'projects: 1 row' },
+			{ seq: 6, tool: 'read', args: '{"request":{"contacts":{"where":{"company":"c3"}}}}', ms: 2, ok: false, summary: 'timeout' },
+			{ seq: 7, tool: 'read', args: '{"request":{"projects":{"where":{"company":"c3"}}}}', ms: 3, ok: true, summary: 'projects: 0 rows' }
+		];
+		const flow = compressTraceFlow(interleaved);
+		expect(flow).toHaveLength(2);
+		expect(flow[0]?.kind).toBe('step');
+		expect(flow[1]?.kind).toBe('cycle');
+		if (flow[1]?.kind === 'cycle') {
+			expect(flow[1].count).toBe(3);
+			expect(flow[1].ok).toBe(false);
+			expect(flow[1].failedCount).toBe(1);
+			expect(flow[1].ms).toBe(19);
+			expect(flow[1].steps.map((s) => s.target)).toEqual(['contacts', 'projects']);
+			// Flattening recovers exact original entries
+			const flat = flow.flatMap((n) => (n.kind === 'step' ? n.entries : n.iterations.flat()));
+			expect(flat).toEqual(interleaved);
+		}
+	});
+
+	it('surfaces partial failures inside collapsed loops and survives hostile/oversized trace values', () => {
+		const hostile = [
+			'A'.repeat(600),
+			'<script>alert(1)</script><img src=x onerror=alert(1)>',
+			'\u202ereversed\u202c 中文 🚀',
+			'{"broken json'
+		];
+		const loopedWithFailure = [
+			{ seq: 1, tool: 'read', args: '{"request":{"items":{}}}', ms: 10, ok: true, summary: 'items: 2 rows' },
+			{ seq: 2, tool: 'read', args: '{"request":{"items":{}}}', ms: 12, ok: false, summary: hostile[0]! },
+			{ seq: 3, tool: 'read', args: '{"request":{"items":{}}}', ms: 8, ok: true, summary: 'items: 3 rows' },
+			{ seq: 4, tool: 'read', args: hostile[3]!, ms: 3, ok: false, summary: hostile[1]! },
+			{ seq: 5, tool: 'http', args: JSON.stringify({ url: hostile[2]! }), ms: 9, ok: true, summary: hostile[2]! }
+		];
+		const rail = collapseScriptTrace(loopedWithFailure);
+		expect(rail[0]).toMatchObject({ count: 3, ok: false, failedCount: 1, summary: '2 ok, 1 failed' });
+		expect(rail.length).toBe(3);
+		expect(() => stepView('run_js', { code: hostile[0]! }, undefined, loopedWithFailure)).not.toThrow();
+	});
+
+	it('formats permission scopes into plain English', () => {
+		expect(scopeWords('act:activities.create')).toBe('Create activities');
+		expect(scopeWords('act:sales_order.create,order_line.create')).toBe(
+			'Create sales order, Create order line'
+		);
+		expect(scopeWords('run:recalculate_totals')).toBe('Run recalculate totals');
+		expect(scopeWords('http:send')).toBe('Send HTTP requests');
+		expect(scopeWords('mcp:github')).toBe('Github tools');
+		expect(scopeWords(undefined)).toBe('');
+	});
 });

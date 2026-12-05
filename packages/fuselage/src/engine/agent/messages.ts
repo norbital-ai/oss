@@ -18,7 +18,7 @@ import { next_due } from '../runs/queue.ts';
 import { runPiece } from '../runs/rows.ts';
 import type { AgentsShape, LiveShape } from '../services.ts';
 import { Chain } from '../write/sql.ts';
-import { pageWaiting, projection } from './context.ts';
+import { projection } from './context.ts';
 import {
 	AgentRefusal,
 	Conversation,
@@ -35,8 +35,7 @@ import {
 	CONV_COLS,
 	DEFAULT_MODEL,
 	FIXED,
-	j,
-	PAGE_ANSWER_MS
+	j
 } from './shared.ts';
 import { enqueueTurn, TURN_RUN } from './turns.ts';
 
@@ -505,27 +504,6 @@ export const makeAgentStore = (deps: StoreDeps) => {
 		}
 	});
 
-	const pageWaits = new Map<string, Deferred.Deferred<void>>();
-	const pageAnswer = Effect.fn('Agents.pageAnswer')(function* (
-		id: string,
-		conv: Pick<ConversationRow, 'plan'>
-	) {
-		const answered = yield* Deferred.make<void>();
-		pageWaits.set(id, answered);
-		return yield* Effect.gen(function* () {
-			const rows = yield* modelRows(id, conv);
-			if (!pageWaiting(rows)) return rows;
-			yield* Deferred.await(answered).pipe(Effect.timeoutOption(PAGE_ANSWER_MS));
-			return yield* modelRows(id, conv);
-		}).pipe(
-			Effect.ensuring(
-				Effect.sync(() => {
-					if (pageWaits.get(id) === answered) pageWaits.delete(id);
-				})
-			)
-		);
-	});
-
 	return {
 		messageStatement,
 		changed,
@@ -551,9 +529,7 @@ export const makeAgentStore = (deps: StoreDeps) => {
 		jobsDied,
 		withConfirmation,
 		declinePending,
-		modelRows,
-		pageWaits,
-		pageAnswer
+		modelRows
 	};
 };
 

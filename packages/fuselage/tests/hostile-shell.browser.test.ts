@@ -322,7 +322,7 @@ for (const width of WIDTHS)
 				const target = await show(
 					width,
 					Steps,
-					{ ctx, steps: rows, t, activity, opened, open_page: () => {}, on_open_subagent: () => {} },
+					{ ctx, steps: rows, t, activity, opened, on_open_subagent: () => {} },
 					{ width: 420 }
 				);
 				expect(misrendered(target)).toEqual([]);

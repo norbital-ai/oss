@@ -20,7 +20,6 @@
 		working = false,
 		file_href,
 		opened = new SvelteSet<string>(),
-		open_page,
 		on_open_subagent
 	}: {
 		ctx: UiContext;
@@ -32,8 +31,6 @@
 		file_href?: (id: string) => string;
 		/** The steps a reader opened: only those render their tabs. The panel's own, so a regrouped run keeps them open. */
 		opened?: SvelteSet<string>;
-		/** Takes the person's tab to a page a step opened: offered on that step's line, again later. */
-		open_page?: ((path: string) => void) | undefined;
 		/** Opens a spawned subagent in the Session panel directly from its task step. */
 		on_open_subagent?: ((id: string) => void) | undefined;
 	} = $props();
@@ -42,7 +39,7 @@
 	const viewOf = (s: AgentRow): StepView =>
 		s.tool === undefined
 			? { icon: 'lucide:brain', verb: 'Thought', target: '' }
-			: stepView(s.tool.name, stepArgs(s.tool.args), s.tool.view);
+			: stepView(s.tool.name, stepArgs(s.tool.args), s.tool.view, s.tool.trace);
 	const active = (s: AgentRow) => s.tool?.running === true || s.state === 'streaming';
 	const duration = (ms: number) =>
 		ms < 1000 ? `${Math.round(ms)}ms` : ms < 10_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms / 1000)}s`;
@@ -66,7 +63,9 @@
 	{@attach !activity && working ? tail.viewport : undefined}
 	class={activity
 		? 'min-w-0 w-full space-y-1'
-		: 'mt-1.5 ml-1 max-h-72 min-w-0 space-y-0.5 overflow-y-auto overscroll-contain border-l border-border pl-3 pr-1'}
+		: working
+			? 'mt-1.5 ml-1 max-h-72 min-w-0 space-y-0.5 overflow-y-auto overscroll-contain border-l border-border pl-3 pr-1'
+			: 'mt-1.5 ml-1 min-w-0 space-y-0.5 border-l border-border pl-3 pr-1'}
 	data-steps-list
 >
 	{#each steps as s (s.id)}
@@ -159,19 +158,6 @@
 									on_open_subagent(childId);
 								}}
 								data-inspect-subagent={childId}>{t('Inspect')}</button
-							>
-						{/if}
-						{#if open_page !== undefined && tool?.navigation !== undefined}
-							{@const go = open_page}
-							{@const path = tool.navigation}
-							<button
-								type="button"
-								class="shrink-0 rounded-sm px-1 text-foreground underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-								onclick={(event) => {
-									event.preventDefault();
-									go(path);
-								}}
-								data-open-page>{t('Open page')}</button
 							>
 						{/if}
 					{/if}

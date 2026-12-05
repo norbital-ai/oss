@@ -27,7 +27,6 @@ import {
 } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
-import type { PageResult } from '../../protocol/schema.ts';
 import { Audit } from '../audit.ts';
 import { WorkspaceAlertsService } from '../alerts.ts';
 import type { Authority } from '../contracts.ts';
@@ -612,33 +611,6 @@ ON CONFLICT (conversation, member) DO UPDATE SET channel = excluded.channel, cre
 					member
 				)
 			);
-		}),
-		claim_page_action: Effect.fn('Agents.claim_page_action')(function* (messageId: string) {
-			const rows = yield* store.changed(
-				sql(
-					`UPDATE sys_message m SET content = jsonb_set(content, '{result,pageClaim}', 'true'::jsonb, true)
-					WHERE id = $1 AND role = 'tool' AND copied_from IS NULL AND content->'result'->'pageClaim' IS NULL`,
-					messageId
-				)
-			);
-			return rows.length > 0;
-		}),
-		page_result: Effect.fn('Agents.page_result')(function* (
-			messageId: string,
-			result: PageResult
-		) {
-			const answered = yield* store.changed(
-				sql(
-					`UPDATE sys_message m SET content = jsonb_set(content, '{result,page_result}', $2::jsonb, true)
-					WHERE m.id = $1 AND m.role = 'tool' AND m.copied_from IS NULL AND jsonb_typeof(m.content->'result') = 'object'`,
-					messageId,
-					JSON.stringify(result)
-				)
-			);
-			for (const row of answered) {
-				const waiting = store.pageWaits.get(row.conversation);
-				if (waiting !== undefined) yield* Deferred.succeed(waiting, undefined);
-			}
 		}),
 		confirm,
 		/** One metered inference, with no tools, for a member's workspace walkthrough. */

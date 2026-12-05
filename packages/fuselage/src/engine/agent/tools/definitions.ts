@@ -76,39 +76,6 @@ export const describeTool = defineTool('describe_workspace', {
 	parameters: Schema.Struct({ names: Schema.optionalKey(Schema.Array(Schema.String)) })
 });
 
-export const pageTool = defineTool('page', {
-	policy: { audiences: ['staff'], child: false, scripts: false },
-	behavior: { page: true },
-	description:
-		"Control the person's live tab (NOT the headless browser fleet): go to a /app/… page path, open configure setup, click/highlight text, type by label, run a registered control action, scroll, go back/forward, open a preview URL, or tour: spotlight the way to their goal when asked to show. Pending until the tab reports. Approvals, passwords and files are the person's.",
-	parameters: Schema.Struct({
-		path: Schema.optionalKey(Schema.String),
-		tour: Schema.optionalKey(Schema.NonEmptyString),
-		configure: Schema.optionalKey(
-			Schema.Struct({ capability: Schema.String, record: Schema.optionalKey(Schema.String) })
-		),
-		click: Schema.optionalKey(Schema.NonEmptyString),
-		type: Schema.optionalKey(
-			Schema.Struct({
-				label: Schema.NonEmptyString,
-				text: Schema.String,
-				submit: Schema.optionalKey(Schema.Boolean)
-			})
-		),
-		control: Schema.optionalKey(
-			Schema.Struct({
-				ref: Schema.NonEmptyString,
-				action: Schema.NonEmptyString,
-				args: Schema.optionalKey(Schema.Array(ToolJson))
-			})
-		),
-		scroll: Schema.optionalKey(Schema.Finite),
-		go: Schema.optionalKey(Schema.Literals(['back', 'forward'])),
-		highlight: Schema.optionalKey(Schema.NonEmptyString),
-		preview: Schema.optionalKey(Schema.String)
-	})
-});
-
 export const actTool = defineTool('act', {
 	policy: { child: false },
 	behavior: { data: true },
@@ -440,7 +407,6 @@ export const HistoryRevisions = Schema.Array(
 const ALL_TOOLS = [
 	agentReadTool,
 	describeTool,
-	pageTool,
 	actTool,
 	runAutomationTool,
 	decideTool,

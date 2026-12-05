@@ -13,8 +13,6 @@ import { Chain } from '../write/sql.ts';
 import { isFacilityError, modelCall, overflow, stalled } from './ai.ts';
 import {
 	envoyName,
-	pageNote,
-	pageWaiting,
 	projection,
 	senderAsides,
 	state,
@@ -366,7 +364,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 			}
 			// the tab answers a page step in a moment: what it then shows closes this step's context
 			const seen = yield* store.modelRows(id, conv);
-			let rows = pageWaiting(seen) ? yield* store.pageAnswer(id, conv) : seen;
+			let rows = seen;
 			for (const aside of senderAsides(
 				rows,
 				conv,
@@ -411,8 +409,12 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 					: []
 			);
 			const base = notes[0],
-				native = base?.native ?? toolset.mcp;
-			const catalogueText = catalogueNote(toolset.index, notes.at(-1)?.index);
+				native = config.codeMode === true ? [] : (base?.native ?? toolset.mcp);
+			const rawCatalogueText = catalogueNote(toolset.index, notes.at(-1)?.index);
+			const catalogueText =
+				rawCatalogueText !== undefined && base === undefined && toolset.sdkPrompt !== undefined
+					? `${rawCatalogueText}\n\n[SDK]\n${toolset.sdkPrompt}`
+					: rawCatalogueText;
 			if (catalogueText !== undefined)
 				rows = [
 					...rows,
@@ -440,6 +442,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 					brief,
 					task: envoy?.task,
 					authors: ctx.draft !== undefined,
+					codeMode: config.codeMode === true,
 					authority
 				}),
 				tools: offered.map(({ name, description, input }) => ({ name, description, input }))
@@ -494,7 +497,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 					: state(
 							conv,
 							current.mode === 'plan' ? 'plan' : 'agent',
-							[turnFacts(e, authority, ctx.bindings, ctx.tz), pageNote(rows)]
+							[turnFacts(e, authority, ctx.bindings, ctx.tz)]
 								.filter((p): p is string => p !== undefined)
 								.join('\n')
 						);

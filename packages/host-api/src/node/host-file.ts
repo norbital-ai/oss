@@ -183,10 +183,18 @@ const hostTool = (input: unknown): HostTool => {
 	const port = decode(Schema.Struct({
 		name: Schema.String, description: Schema.String, input: Schema.Json, behavior: ToolBehavior,
 		read_only: Schema.optionalKey(Schema.Boolean), source: Schema.optionalKey(Schema.Literal(true)),
+		everyone: Schema.optionalKey(Schema.Literal(true)),
 		studio: Schema.optionalKey(Schema.Literals(STUDIO_ROLES)), wall_ms: Schema.optionalKey(Schema.Number),
-		files: Schema.optionalKey(Schema.Literal(true)), call: Callback
+		files: Schema.optionalKey(Schema.Literal(true)),
+		confirm: Schema.optionalKey(Callback),
+		call: Callback
 	}))(input);
-	return { ...port, call: call(input, port.call, Schema.Json) };
+	const { confirm, ...rest } = port;
+	return {
+		...rest,
+		...(confirm === undefined ? {} : { confirm: sync(input, confirm, Schema.Boolean) }),
+		call: call(input, port.call, Schema.Json)
+	};
 };
 const hostTools = (input: unknown): NonNullable<Serving['host_tools']> => {
 	if (typeof input === 'function') {
