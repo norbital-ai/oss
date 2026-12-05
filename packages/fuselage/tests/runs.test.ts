@@ -4,12 +4,16 @@ import { describe, expect, it, vi } from '@effect/vitest';
 import { Clock, Context, Deferred, Effect, Exit, Fiber, Layer, Scope } from 'effect';
 import { TestClock } from 'effect/testing';
 import { DeadlinePort } from '../src/engine/ports.ts';
-import type { PortFailure } from '@norbital-ai/host-api';
+import { scope_deadlines, type PortFailure } from '@norbital-ai/host-api';
 import { is_transient } from '../src/engine/errors.ts';
 import { FuselageError, type Code } from '../src/protocol/errors.ts';
 import { due_at } from '../src/engine/runs/time.ts';
-import { in_process_deadlines } from '../src/engine/runs/deadlines.ts';
 import { retriable } from '../src/engine/runs/executor.ts';
+
+const scoped_deadlines = <E, R>(callbacks: {
+	readonly wake: (scope: string) => Effect.Effect<void, E, R>;
+	readonly pulse: (scope: string) => Effect.Effect<boolean, E, R>;
+}) => Layer.effect(DeadlinePort, scope_deadlines(callbacks));
 import { verifySignature, type WebhookRequest } from '../src/engine/integrations/webhook.ts';
 import type { WebhookScheme } from '../src/decl/runtime/integration.ts';
 
@@ -25,13 +29,13 @@ describe('buckets', () => {
 	});
 });
 
-describe('the in-process deadlines port', () => {
+describe('the scoped deadlines port', () => {
 	it.effect(
 		"wakes a scope once at its earliest instant and re-arms from the tick's settle; idle arms no timer",
 		() => {
 			const wakes: string[] = [];
 			let port: DeadlinePort['Service'];
-			const layer = in_process_deadlines<PortFailure, never>({
+			const layer = scoped_deadlines<PortFailure, never>({
 				wake: (scope) => Effect.gen(function* () {
 					wakes.push(`${scope}@${new Date(yield* Clock.currentTimeMillis).toISOString()}`);
 					yield* port.settle(scope, wakes.length === 1 ? '2026-09-25T02:00:00.000Z' : null);
@@ -76,7 +80,7 @@ describe('the in-process deadlines port', () => {
 	it.effect("an announcement made while the scope wakes is merged with the tick's answer", () => {
 		const wakes: string[] = [];
 		let port: DeadlinePort['Service'];
-		const layer = in_process_deadlines<PortFailure, never>({
+		const layer = scoped_deadlines<PortFailure, never>({
 			wake: (scope) => Effect.gen(function* () {
 				wakes.push(new Date(yield* Clock.currentTimeMillis).toISOString());
 				if (wakes.length === 1) yield* port.announce(scope, '2026-09-25T00:10:00.000Z');
@@ -143,7 +147,7 @@ describe('the in-process deadlines port', () => {
 				const scope = yield* Scope.make();
 				yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
 				const context = yield* Layer.build(
-					in_process_deadlines({
+					scoped_deadlines({
 						wake: () =>
 							Effect.sync(() => {
 								calls++;
@@ -175,7 +179,7 @@ describe('the in-process deadlines port', () => {
 				scope = yield* Scope.make();
 			yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
 			const context = yield* Layer.build(
-				in_process_deadlines({
+				scoped_deadlines({
 					wake: (name) =>
 						Effect.sync(() => {
 							woke.push(name);

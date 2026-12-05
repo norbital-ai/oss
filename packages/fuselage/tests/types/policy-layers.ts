@@ -113,8 +113,12 @@ policy({
 });
 policy({
 	description: 'x',
-	// @ts-expect-error a write grant has no `where`: judge the batch in `check`
 	grants: { orders: { update: { where: { status: { eq: 'draft' } } } } }
+});
+policy({
+	description: 'x',
+	// @ts-expect-error a write grant `where` naming an unknown field is rejected
+	grants: { orders: { update: { where: { nope: { eq: 'draft' } } } } }
 });
 policy({
 	description: 'x',

@@ -9,7 +9,6 @@
 	import type { Row } from '../src/model/types.js';
 	import ApprovalPanel from '../src/approval/ApprovalPanel.svelte';
 	import Board from '../src/board/Board.svelte';
-	import LocalBoard from '../src/board/LocalBoard.svelte';
 	import FilterEditor from '../src/filter/FilterEditor.svelte';
 	import FilterSummary from '../src/filter/FilterSummary.svelte';
 	import AppHeader from '../src/layout/app-header.svelte';
@@ -103,7 +102,6 @@
 
 {#snippet scope()}<button type="button">{value}</button>{/snippet}
 {#snippet nav()}<button type="button">Menu</button>{/snippet}
-{#snippet card({ row }: { row: Item })}<span class="font-medium">{row.name}</span><span>{row.note}</span>{/snippet}
 {#snippet part(name: string, body: import('svelte').Snippet, height?: number)}
 	<section
 		data-part={name}
@@ -175,22 +173,6 @@
 {#snippet lines()}
 	<Rows {ctx} {rows} columns={[{ field: 'name', label: value }, { field: 'note', label: value }]} add={() => ({ id: 'n', name: '', note: '', status: 'open' })} on_change={() => {}} />
 {/snippet}
-{#snippet localBoard()}
-	<LocalBoard
-		{ctx}
-		of={rows}
-		by="status"
-		lanes={[
-			{ value: 'open', label: value },
-			{ value: 'done', label: value },
-			{ value: 'idle', label: value }
-		]}
-		{card}
-		fields={[{ field: 'name', label: value }]}
-		toolbar={{ title: value }}
-		key="hostile-local-board"
-	/>
-{/snippet}
 {#snippet board()}
 	<Board
 		{ctx}
@@ -226,7 +208,6 @@
 	{@render part('table', table, 420)}
 	{@render part('table-empty', none, 360)}
 	{@render part('rows', lines, 420)}
-	{@render part('local-board', localBoard, 420)}
 	{@render part('board', board, 420)}
 	{@render part('board-grid', boardGrid, 420)}
 </div>

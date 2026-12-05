@@ -131,8 +131,8 @@ export type AuditPendingPage = typeof AuditPendingPage.Type;
 export interface AuditPort {
 	/** Buffered facilities acknowledge before disk flush; a host crash can lose accepted records. Disabled hosts refuse audited writes. */
 	readonly mode: 'durable' | 'buffered' | 'disabled';
-	/** Append with the host's declared persistence guarantee; identical ids deduplicate, changed content conflicts. */
-	append(events: readonly AuditEvent[], signal: AbortSignal): Promise<void>;
+	/** Append with the host's declared persistence guarantee; identical ids deduplicate, changed content conflicts. May return each event's `recorded_at` ISO timestamp to save a pre-commit detail round-trip. */
+	append(events: readonly AuditEvent[], signal: AbortSignal): Promise<void | readonly string[]>;
 	/** Search includes the full stored payload; list answers contain summaries only. */
 	query(query: AuditQuery, signal: AbortSignal): Promise<AuditPage>;
 	/** One full event from this facility's environment, or null when that id is absent. */

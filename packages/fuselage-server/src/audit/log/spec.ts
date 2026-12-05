@@ -1,7 +1,5 @@
 import { Effect, Schema } from 'effect';
-import { literal } from '../sql.ts';
-import { StoreError } from '../errors.ts';
-import { canonical } from '../hash.ts';
+import { StoreError, canonical, literal } from '@norbital-ai/store';
 
 const Strings = Schema.Array(Schema.String);
 const Path = Schema.Array(Schema.String);

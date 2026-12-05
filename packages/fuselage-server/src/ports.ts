@@ -1,7 +1,7 @@
 import { Clock, Effect, Schema, Stream } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
-import { createHash, createHmac, randomUUIDv7 } from 'node:crypto';
+import { createHash, randomUUIDv7 } from 'node:crypto';
 import {
 	type AiResponse,
 	decisions_system_1,
@@ -13,7 +13,12 @@ import {
 	type PortFailure,
 	structured_system_1
 } from '@norbital-ai/host-api';
-import { download_media } from '@norbital-ai/host-api/node';
+import {
+	download_media,
+	multipart_complete_xml,
+	parse_upload_id,
+	sign_s3_v4
+} from '@norbital-ai/host-api/node';
 import {
 	ai_models,
 	open_ai_embeddings,
@@ -43,66 +48,10 @@ export const s3Files: (
 			FacilityFailure.invalid('S3 files credential must be formatted as <access key id>:<secret>.')
 		);
 	const [id, secret] = [credential.slice(0, colon), credential.slice(colon + 1)];
+	const credentials = { accessKeyId: id, secretAccessKey: secret, region };
 	const object = (key: string) => {
 		if (!/^[\w-]+(\.\w+)?$/.test(key)) throw new Error('not a file key');
 		return new URL(`${base.pathname.replace(/\/$/, '')}/${key}`, base);
-	};
-	const signed = (
-		method: string,
-		url: URL,
-		headers: { [k: string]: string },
-		payload: string,
-		now: number,
-		presign?: number
-	) => {
-		const t = new Date(now).toISOString().replace(/[-:]|\.\d{3}/g, ''),
-			day = t.slice(0, 8),
-			scope = `${day}/${region}/s3/aws4_request`;
-		const h: { [k: string]: string } = { host: url.host, ...headers };
-		if (presign === undefined)
-			Object.assign(h, { 'x-amz-content-sha256': payload, 'x-amz-date': t });
-		const names = Object.keys(h).sort(),
-			signedHeaders = names.join(';');
-		if (presign !== undefined)
-			for (const [k, v] of Object.entries({
-				'X-Amz-Algorithm': 'AWS4-HMAC-SHA256',
-				'X-Amz-Credential': `${id}/${scope}`,
-				'X-Amz-Date': t,
-				'X-Amz-Expires': String(presign),
-				'X-Amz-SignedHeaders': signedHeaders
-			}))
-				url.searchParams.set(k, v);
-		const enc = (x: string) =>
-			encodeURIComponent(x).replace(
-				/[!'()*]/g,
-				(c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`
-			);
-		const query = [...url.searchParams]
-			.map(([k, v]) => `${enc(k)}=${enc(v)}`)
-			.sort()
-			.join('&');
-		const request = [
-			method,
-			url.pathname,
-			query,
-			names.map((n) => `${n}:${(h[n] ?? '').trim()}\n`).join(''),
-			signedHeaders,
-			payload
-		].join('\n');
-		const hmac = (k: Buffer | string, x: string) => createHmac('sha256', k).update(x).digest();
-		const key = hmac(hmac(hmac(hmac(`AWS4${secret}`, day), region), 's3'), 'aws4_request');
-		const signature = hmac(
-			key,
-			['AWS4-HMAC-SHA256', t, scope, createHash('sha256').update(request).digest('hex')].join('\n')
-		).toString('hex');
-		if (presign !== undefined) {
-			url.searchParams.set('X-Amz-Signature', signature);
-			return h;
-		}
-		return {
-			...h,
-			authorization: `AWS4-HMAC-SHA256 Credential=${id}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`
-		};
 	};
 	const call = Effect.fn('s3.request')(function* (
 		method: 'PUT' | 'GET' | 'DELETE' | 'POST',
@@ -112,25 +61,19 @@ export const s3Files: (
 		query: Readonly<Record<string, string>> = {}
 	) {
 		const url = yield* Effect.try({
-				try: () => {
-					const target = object(key);
-					for (const [name, value] of Object.entries(query)) target.searchParams.set(name, value);
-					return target;
-				},
-				catch: Port.failure('files')
-			}),
-			payload = createHash('sha256')
-				.update(body ?? new Uint8Array())
-				.digest('hex');
-		const headers = signed(
+			try: () => object(key),
+			catch: Port.failure('files')
+		});
+		const signed = sign_s3_v4({
+			credentials,
 			method,
 			url,
-			mime === undefined ? {} : { 'content-type': mime },
-			payload,
-			yield* Clock.currentTimeMillis
-		);
-		delete headers['host'];
-		let request = HttpClientRequest.make(method)(url.href, { headers });
+			query,
+			...(mime === undefined ? {} : { headers: { 'content-type': mime } }),
+			...(body === undefined ? {} : { body }),
+			now: yield* Clock.currentTimeMillis
+		});
+		let request = HttpClientRequest.make(method)(signed.url, { headers: signed.headers });
 		if (body !== undefined) request = HttpClientRequest.bodyUint8Array(request, body, mime);
 		const response = yield* client.execute(request).pipe(Effect.mapError(Port.failure('files')));
 		if (response.status >= 400 && !(method === 'DELETE' && response.status === 404))
@@ -174,8 +117,14 @@ export const s3Files: (
 		url: (key, expiresInS) =>
 			Effect.gen(function* () {
 				const url = yield* Effect.try({ try: () => object(key), catch: Port.failure('files') });
-				signed('GET', url, {}, 'UNSIGNED-PAYLOAD', yield* Clock.currentTimeMillis, expiresInS);
-				return url.href;
+				return sign_s3_v4({
+					credentials,
+					method: 'GET',
+					url,
+					payloadHash: 'UNSIGNED-PAYLOAD',
+					now: yield* Clock.currentTimeMillis,
+					presign: expiresInS
+				}).url;
 			}),
 		remove: (key) => call('DELETE', key).pipe(Effect.asVoid),
 		// a multipart upload, a part at a time: a download never holds the whole file
@@ -189,7 +138,7 @@ export const s3Files: (
 							const answer = yield* (yield* call('POST', key, undefined, mime, {
 								uploads: ''
 							})).text.pipe(Effect.mapError(Port.failure('files')));
-							const uploadId = /<UploadId>([^<]+)<\/UploadId>/.exec(answer)?.[1];
+							const uploadId = parse_upload_id(answer);
 							if (uploadId === undefined)
 								return yield* Effect.fail(
 									Port.failure('files')(new Error('The files store began no upload.'))
@@ -214,17 +163,10 @@ export const s3Files: (
 						}),
 					complete: (upload) =>
 						Effect.gen(function* () {
-							const parts = upload.etags
-								.map(
-									(etag, i) => `<Part><PartNumber>${i + 1}</PartNumber><ETag>${etag}</ETag></Part>`
-								)
-								.join('');
 							const answer = yield* (yield* call(
 								'POST',
 								upload.key,
-								new TextEncoder().encode(
-									`<CompleteMultipartUpload>${parts}</CompleteMultipartUpload>`
-								),
+								new TextEncoder().encode(multipart_complete_xml(upload.etags)),
 								'application/xml',
 								{ uploadId: upload.id }
 							)).text.pipe(Effect.mapError(Port.failure('files')));

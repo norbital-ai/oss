@@ -4,7 +4,9 @@ import { fileURLToPath } from 'node:url';
 import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
 import * as NodeServices from '@effect/platform-node/NodeServices';
 import { Console, Effect, FileSystem } from 'effect';
-import { StoreError, checksum_of, log_ddl, log_snapshot, read_lock } from '@norbital-ai/store';
+import { StoreError, checksum_of, read_lock } from '@norbital-ai/store';
+import { log_ddl } from '../src/audit/log/ddl.ts';
+import { log_snapshot } from '../src/audit/log/spec.ts';
 import { audit_log_spec } from '../src/audit/schema.ts';
 
 const prepareOnly = process.argv.includes('--prepare'),

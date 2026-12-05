@@ -116,7 +116,7 @@ export type InstanceId<D extends string = IntegrationName> = Id<'sys_integration
 };
 /** The MCP server names (`src/agent/mcp/+<n>.mcp.ts`). */
 export type McpName = keyof NamesPart<'mcp'> & string;
-/** The host tools a policy's `capabilities.tools` may name (the host's Studio and browser tools). */
+/** The host tools a policy's `capabilities.tools` may name (the host's Foundry and browser tools). */
 export type HostToolName = keyof NamesPart<'host_tools'> & string;
 export type CustomShape<F> = F extends keyof CustomFields
 	? CustomFields[F] extends { spec: { shape: infer S } }

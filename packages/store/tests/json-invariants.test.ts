@@ -1,8 +1,8 @@
 import { expect, it } from '@effect/vitest';
 import { Effect, Exit, Schema } from 'effect';
 import { input_schema } from '../src/lang/kind.ts';
-import { build, schema, table, type FieldSpec, type Json, type TableSpec } from '../src/index.ts';
-import { database, exec, script } from './support.ts';
+import { build, type FieldSpec, type Json, type TableSpec } from '../src/index.ts';
+import { database, exec, schema, script, table } from './support.ts';
 
 type Case = { kind: FieldSpec; valid: readonly Json[]; invalid: readonly Json[] };
 const file = { id: 'file', name: 'file.bin', mime: 'application/octet-stream' };

@@ -64,6 +64,8 @@ const Payload = Schema.Struct({
 	d: Schema.optionalKey(Schema.Json)
 });
 const ObjectBody = Schema.Record(Schema.String, Schema.Json);
+const decodePayloadText = Schema.decodeUnknownOption(Schema.fromJsonString(Payload));
+const decodeObjectBody = Schema.decodeUnknownOption(ObjectBody);
 const Me = Schema.Struct({ id: Schema.NonEmptyString, username: Schema.String });
 const Sent = Schema.Struct({ id: Schema.NonEmptyString });
 const Opened = Schema.Struct({ id: Schema.NonEmptyString });
@@ -284,15 +286,10 @@ export function discord(options: DiscordOptions = {}): ProviderDef {
 										})
 									);
 								}
-								const payload = Schema.decodeUnknownOption(Schema.fromJsonString(Payload))(
-									String(event.data)
-								);
+								const payload = decodePayloadText(String(event.data));
 								if (Option.isNone(payload)) return;
 								const frame = payload.value,
-									data = Option.getOrElse(
-										Schema.decodeUnknownOption(ObjectBody)(frame.d),
-										(): Obj => ({})
-									);
+									data = Option.getOrElse(decodeObjectBody(frame.d), (): Obj => ({}));
 								const current = socket;
 								if (current === null) return;
 								const send = (packet: Json) =>

@@ -24,18 +24,20 @@ import {
 	type StudioView
 } from '@norbital-ai/host-api';
 import type { ActOutcome } from '../engine/contracts.ts';
-import { AgentSettings } from '../engine/agent/settings.ts';
+import type { InboxRequest } from '../engine/approvals/inbox.ts';
+import type { RunView } from '../engine/runs/rows.ts';
 import {
+	AgentSettings,
+	ApprovalSnapshot,
+	ConversationFile,
+	Retention,
+	RunCause,
+	RunState,
 	WorkspaceAlertEvent,
 	WorkspaceAlerts,
 	WorkspaceAlertsState,
 	WorkspaceAlertTestResult
-} from '../engine/alerts.ts';
-import { Retention } from '../engine/runs/retention.ts';
-import { FileRef as ConversationFile } from '../engine/agent/schema.ts';
-import type { InboxRequest } from '../engine/approvals/inbox.ts';
-import { Snapshot as ApprovalSnapshot } from '../engine/approvals/snapshot.ts';
-import { RunCause, RunState, type RunView } from '../engine/runs/rows.ts';
+} from '../protocol/shell-schemas.ts';
 import { RunAttempt, RunError } from '../engine/runs/attempt.ts';
 import {
 	AgentConversation,

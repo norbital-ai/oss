@@ -1,5 +1,5 @@
 import { teamGraph, teamPolicies } from '../identity/graph.ts';
-import { memberTeams } from '../identity/teams.ts';
+import { memberTeams, membershipModels } from '../identity/teams.ts';
 import { Authorities } from '../identity/actor.ts';
 import { actor_ref } from '../access/actor.ts';
 import { runPiece } from './rows.ts';
@@ -8,6 +8,7 @@ import { Cause, Clock, Deferred, Effect, Exit, Layer, Option, Predicate, Result,
 import { SecureRandom } from 'effect/crypto';
 import * as EffectArray from 'effect/Array';
 import { canonical, sha256_hex } from '@norbital-ai/store';
+import { UUID_PATTERN } from '@norbital-ai/store/kind';
 
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
@@ -44,7 +45,7 @@ import { notice_sends, noticeRows } from '../notifications/notify.ts';
 import { NOTICE_DELIVER } from '../notifications/queue.ts';
 import { DELIVER } from '../integrations/outbound.ts';
 import { RenderGrants, render_record } from '../render.ts';
-import { Ai, Browser, Drivers, Files, Logs, Render, RunUnits } from '../ports.ts';
+import { Ai, Browser, Drivers, Files, GuestIsolates, Logs, Render, RunUnits } from '../ports.ts';
 import { ReadDeps } from '../query/engine.ts';
 import { bindingsAt } from '../query/reader.ts';
 import { Activation, Automations, Callables, Facilities, Guest, Identity, Live, Manifest, Reads, Turns, Wake,
@@ -93,11 +94,50 @@ const TransientAttachment = Schema.Struct({
 	mime: Schema.String,
 	bytes: Schema.Struct({ $bin: Schema.Int })
 });
+const decodeIngestOptions = Schema.decodeUnknownOption(
+	Schema.Struct({ for: Schema.optionalKey(Schema.String) })
+);
+const decodeJsonRecord = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Json));
+const decodeJsonArray = Schema.decodeUnknownOption(Schema.Array(Schema.Json));
+const decodeTransientAttachment = Schema.decodeUnknownOption(TransientAttachment);
+const decodeWaitState = Schema.decodeUnknownOption(WaitState);
+const decodeWaitOn = Schema.decodeUnknownOption(WaitOn);
+const decodeTaskRequest = Schema.decodeUnknownOption(
+	Schema.Struct({
+		description: Schema.String,
+		prompt: Schema.String,
+		key: Schema.optionalKey(Schema.NonEmptyString),
+		files: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String })))
+	})
+);
+const decodeNamedInfer = Schema.decodeUnknownOption(
+	Schema.Struct({
+		label: Schema.optionalKey(Schema.String),
+		model: Schema.optionalKey(Schema.String)
+	})
+);
+const decodeProgressInput = Schema.decodeUnknownEffect(
+	Schema.Struct({
+		ratio: Schema.optionalKey(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
+		text: Schema.optionalKey(Schema.String)
+	})
+);
+const decodeWriteOutcome = Schema.decodeUnknownEffect(WriteOutcome);
 const NO_FACTS: CallFacts = { reads: [], stores: false, tools: undefined };
+// built lazily once on first call: `facilities.ts` reaches this module through `decisions`, so its schemas are not there at load
+const makeFactDecoders = () => ({
+	referenceOf: Schema.decodeUnknownOption(Reference),
+	imageOptionsOf: Schema.decodeUnknownOption(ImageOptions),
+	documentOptionsOf: Schema.decodeUnknownOption(
+		Schema.Struct({ reference: Schema.optionalKey(Reference) })
+	),
+	embedInputsOf: Schema.decodeUnknownOption(EmbedInputs)
+});
+let factDecoders: ReturnType<typeof makeFactDecoders> | undefined;
 function factsOf(call: FacilityCall): CallFacts {
-	// built per call: `facilities.ts` reaches this module through `decisions`, so its schemas are not there at load
+	factDecoders ??= makeFactDecoders();
 	const [first, options] = call.args,
-		referenceOf = Schema.decodeUnknownOption(Reference);
+		{ referenceOf, imageOptionsOf, documentOptionsOf, embedInputsOf } = factDecoders;
 	const ids = (refs: readonly (string | { readonly id: string })[]) =>
 		refs.flatMap((ref) => (typeof ref === 'string' ? [] : [ref.id]));
 	switch (call._tag) {
@@ -108,10 +148,7 @@ function factsOf(call: FacilityCall): CallFacts {
 			return {
 				...NO_FACTS,
 				reads: ids(Option.toArray(referenceOf(first))),
-				stores: Option.exists(
-					Schema.decodeUnknownOption(ImageOptions)(options ?? {}),
-					(o) => o.jpeg !== undefined
-				)
+				stores: Option.exists(imageOptionsOf(options ?? {}), (o) => o.jpeg !== undefined)
 			};
 		case 'files.meta':
 		case 'files.get':
@@ -121,29 +158,22 @@ function factsOf(call: FacilityCall): CallFacts {
 			return {
 				...NO_FACTS,
 				reads: ids(Option.toArray(referenceOf(first))),
-				stores: Option.exists(
-					Schema.decodeUnknownOption(Schema.Struct({ for: Schema.optionalKey(Schema.String) }))(
-						options ?? {}
-					),
-					(o) => o.for !== undefined
-				)
+				stores: Option.exists(decodeIngestOptions(options ?? {}), (o) => o.for !== undefined)
 			};
 		case 'convert.document':
 			return {
 				...NO_FACTS,
 				reads: ids(
-					Option.toArray(
-						Schema.decodeUnknownOption(Schema.Struct({ reference: Schema.optionalKey(Reference) }))(
-							options
-						)
-					).flatMap((o) => (o.reference === undefined ? [] : [o.reference]))
+					Option.toArray(documentOptionsOf(options)).flatMap((o) =>
+						o.reference === undefined ? [] : [o.reference]
+					)
 				),
 				stores: true
 			};
 		case 'ai.embed':
 			return {
 				...NO_FACTS,
-				reads: ids(Option.getOrElse(Schema.decodeUnknownOption(EmbedInputs)(first), () => []))
+				reads: ids(Option.getOrElse(embedInputsOf(first), () => []))
 			};
 		case 'ai.sys_2.infer': {
 			const a = Option.getOrUndefined(inferArgsOf(first ?? {}));
@@ -165,6 +195,9 @@ const CreatedFile = Schema.Struct({
 	bytes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
 	sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))
 });
+const decodeCreatedFiles = Schema.decodeUnknownEffect(
+	Schema.Union([CreatedFile, Schema.Struct({ images: Schema.Array(CreatedFile) })])
+);
 /**
  * Who a run's schedule records as its starter, the person who may read its result: an effect's writer (the holder it
  * runs as), else this run's own starter.
@@ -191,6 +224,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 		guest = yield* Guest, reads = yield* Reads, calls = yield* Callables, identity = yield* Identity,
 		live = yield* Live, facilities = yield* Facilities, browser = yield* Browser,
 		drivers = yield* Drivers, wake = yield* Wake, ai = yield* Ai, logs = yield* Logs, agentHost = yield* AgentHost, turns = yield* Turns,
+		guestIsolates = yield* Effect.serviceOption(GuestIsolates),
 		render = yield* Render, grants = yield* RenderGrants, files = yield* Files;
 	const crypto = yield* SecureRandom.SecureRandom;
 	const newId = crypto.uuidV7();
@@ -202,11 +236,11 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 	 */
 	// ponytail: a retried attempt stores its bytes again; the delivery's files are never collected, as converted notice documents
 	const hold = (value: Json, bins: readonly Uint8Array[], owner: string): Effect.Effect<Json, FuselageError> => {
-		const object = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Json))(value);
-		const list = Option.flatMap(object, (o) => Schema.decodeUnknownOption(Schema.Array(Schema.Json))(o['attachments']));
+		const object = decodeJsonRecord(value);
+		const list = Option.flatMap(object, (o) => decodeJsonArray(o['attachments']));
 		if (Option.isNone(object) || Option.isNone(list)) return Effect.succeed(value);
 		return Effect.forEach(list.value, (attachment): Effect.Effect<Json, FuselageError> => {
-			const held = Schema.decodeUnknownOption(TransientAttachment)(attachment);
+			const held = decodeTransientAttachment(attachment);
 			if (Option.isNone(held)) return Effect.succeed(attachment);
 			const bytes = bins[held.value.bytes.$bin];
 			if (bytes === undefined)
@@ -237,13 +271,38 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 			Effect.gen(function* () {
 				const modelEffect = effectOf(m, run.automation);
 				const starter = run.trigger?.kind === 'person' ? run.trigger.actor : undefined;
+				const identityModels = new Set(['sys_user', 'sys_team', ...membershipModels(m.workspace)]);
+				let verifiedStarter:
+					| { readonly epoch: number; readonly writes: number; readonly today: string }
+					| undefined;
 				// A queued or resumed workflow may still carry its starter's previous role in the audit snapshot.
 				const checkStarter = Effect.fnUntraced(function* () {
 					if (!m.workspace.memberships || starter?.kind !== 'member') return;
+					const epoch = live.identityEpoch();
+					const writes = db.identityWrites() + db.teamWrites();
+					const today = bindingsAt(yield* Clock.currentTimeMillis, m.workspace.tz).today;
+					if (
+						verifiedStarter !== undefined &&
+						verifiedStarter.epoch === epoch &&
+						verifiedStarter.writes === writes &&
+						verifiedStarter.today === today
+					)
+						return;
 					const current = yield* members.member(db, live.publish, starter.id);
-					if (current === null || current.actor.kind !== 'member' || (starter.admin && !current.admin) ||
-						!starter.teams.every(team => current.actor.kind === 'member' && current.actor.teams.includes(team)))
-						return yield* FuselageError.make('forbidden', 'admission', 'The member’s access changed after this automation was started.');
+					if (
+						current === null ||
+						current.actor.kind !== 'member' ||
+						(starter.admin && !current.admin) ||
+						!starter.teams.every(
+							(team) => current.actor.kind === 'member' && current.actor.teams.includes(team)
+						)
+					)
+						return yield* FuselageError.make(
+							'forbidden',
+							'admission',
+							'The member’s access changed after this automation was started.'
+						);
+					verifiedStarter = { epoch, writes, today };
 				});
 				yield* checkStarter();
 				if (modelEffect !== undefined && job?.event === undefined)
@@ -253,7 +312,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 				yield* browser.scoped(browseProfile).pipe(Effect.mapError((error) => FuselageError.make(error._tag === 'Unavailable' ? 'unavailable' : 'upstream', 'facility', error.message, error)));
 				const record = job?.record ?? Effect.succeed(true);
 				// a run that waited runs again from the start on its first clock, its crossings answered from its journal
-				const waited = Option.getOrUndefined(Schema.decodeUnknownOption(WaitState)(run.wait ?? null));
+				const waited = Option.getOrUndefined(decodeWaitState(run.wait ?? null));
 				const restoredScan: Json | undefined =
 					job !== undefined && Predicate.isObject(run.progress) && !EffectArray.isArray(run.progress)
 						? (run.progress['$scan'] ?? undefined)
@@ -360,9 +419,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 					Effect.gen(function* () {
 						if (!answer.ok || !facts.stores) return;
 						// a FileRef, or an ingest's stored images
-						const created = yield* Schema.decodeUnknownEffect(
-							Schema.Union([CreatedFile, Schema.Struct({ images: Schema.Array(CreatedFile) })])
-						)(answer.value).pipe(
+						const created = yield* decodeCreatedFiles(answer.value).pipe(
 							Effect.mapError(() =>
 								FuselageError.make('corrupt', 'guest', 'a file creation answered an invalid FileRef')
 							)
@@ -436,10 +493,12 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 							params: [run.id, Schema.encodeSync(WaitOn)(on), woke === undefined ? null : Schema.encodeSync(Woke)(woke)]
 						});
 						if ('approval' in on) {
-							const state = yield* db.value(Schema.NullOr(Schema.String), {
-								text: 'SELECT state FROM fus_approvals WHERE id::text = $1',
-								params: [on.approval]
-							});
+							const state = UUID_PATTERN.test(on.approval)
+								? yield* db.value(Schema.NullOr(Schema.String), {
+										text: 'SELECT state FROM fus_approvals WHERE id = $1::uuid',
+										params: [on.approval]
+									})
+								: null;
 							if (state === null) return cross_failure('invalid_input', 'ctx.wait: there is no such approval request.');
 							if (state !== 'Pending' && state !== 'ChangesRequested')
 								return answer({ kind: 'approval', request: on.approval, state });
@@ -473,14 +532,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 							);
 						if (call._tag === 'ai.sys_2.task') {
 							if (job === undefined) return TASK_NEEDS_RUN;
-							const request = Schema.decodeUnknownOption(
-								Schema.Struct({
-									description: Schema.String,
-									prompt: Schema.String,
-									key: Schema.optionalKey(Schema.NonEmptyString),
-									files: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String })))
-								})
-							)(call.args[0]);
+							const request = decodeTaskRequest(call.args[0]);
 							if (Option.isNone(request))
 								return {
 									ok: false,
@@ -574,13 +626,24 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 									})
 								: undefined;
 						const records: InferTool[] = reader === undefined ? [] : [reader];
+						// Fail-closed Gate 1: every host tool lent to `ctx.ai.sys_2.infer` must be explicitly granted by policy
+						// (never an admin wildcard), strictly read-only, non-confirmable, and non-authoring.
+						const isInferSafeHostTool = (tool: (typeof hosted)[number]): boolean =>
+							tool.read_only === true &&
+							tool.confirm === undefined &&
+							tool.studio === undefined &&
+							tool.behavior.source_edit !== true;
+						const safeHosted = hosted.filter(isInferSafeHostTool);
 						const missing = names.find((name) =>
-							(name === 'read'
+							name === 'read'
 								? reader === undefined
-								: !(authority.admin || authority.capabilities.tools.includes(name)) ||
-									![...records, ...hosted].some((tool) => tool.name === name))
+								: !authority.capabilities.tools.includes(name) ||
+									!safeHosted.some((tool) => tool.name === name)
 						);
-						if (missing !== undefined)
+						if (missing !== undefined) {
+							const blockedUnsafe =
+								missing !== 'read' &&
+								hosted.some((tool) => tool.name === missing && !isInferSafeHostTool(tool));
 							return {
 								ok: false,
 								error: {
@@ -589,12 +652,15 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 									reason:
 										missing === 'read'
 											? "'read' needs an automation's policies that grant a read"
-											: `'${missing}' is not a host tool this run's policies name`
+											: blockedUnsafe
+												? `'${missing}' cannot run inside ai.infer: only read-only, non-confirmable, non-authoring tools are permitted`
+												: `'${missing}' is not a host tool this run's policies name`
 								}
 							} satisfies CrossAnswer;
+						}
 						// one browsing session per inference: inferences side by side in one run never share a page
 						const session = stableId('infer', key);
-						const tools: InferTool[] = hosted
+						const tools: InferTool[] = safeHosted
 							.filter((tool) => names.includes(tool.name))
 							.map((tool) => ({
 								name: tool.name,
@@ -658,12 +724,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 						});
 						// the inference's whole transcript is a conversation of its own, as an agent's is: labelled, read-only, for
 						// administrators (the run's own `session` names it)
-						const named = Schema.decodeUnknownOption(
-							Schema.Struct({
-								label: Schema.optionalKey(Schema.String),
-								model: Schema.optionalKey(Schema.String)
-							})
-						)(call.args[0]);
+						const named = decodeNamedInfer(call.args[0]);
 						const label = Option.isSome(named) ? named.value.label : undefined;
 						if (job !== undefined) yield* db
 							.write({
@@ -720,6 +781,8 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 						};
 						return yield* infer_facility(ai, {
 							load: facilities.fileLoader,
+							...(Option.isSome(guestIsolates) ? { guest: guestIsolates.value } : {}),
+							...(agentHost.codeModeLinter === undefined ? {} : { linter: agentHost.codeModeLinter }),
 							onDraft: recorded,
 							...(job === undefined ? {} : { onMessage: transcribe })
 						})(call, [...records, ...tools].map(traced)).pipe(
@@ -763,21 +826,14 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 							return cross_failure('stopped', 'This cron slot already ran.');
 						switch (call._tag) {
 							case 'wait': {
-								const on = Schema.decodeUnknownOption(WaitOn)(call.on);
+								const on = decodeWaitOn(call.on);
 								return Option.isNone(on)
 									? cross_failure('invalid_input', 'ctx.wait takes { until }, { model, where?, verbs?, until? } or { approval, until? }.')
 									: yield* wait(on.value);
 							}
 							case 'progress': {
 								if (job === undefined) return { ok: true, value: null };
-								const decoded = yield* Schema.decodeUnknownEffect(
-									Schema.Struct({
-										ratio: Schema.optionalKey(
-											Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }))
-										),
-										text: Schema.optionalKey(Schema.String)
-									})
-								)(call.progress).pipe(
+								const decoded = yield* decodeProgressInput(call.progress).pipe(
 									Effect.mapError(() =>
 										FuselageError.make(
 											'invalid_input',
@@ -843,6 +899,8 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 									invocationId: key,
 									from: 'Server'
 								});
+								if (call.acts.some((act) => identityModels.has(act.model)))
+									verifiedStarter = undefined;
 								if (result.readGuardsConsumed === true) priorReads.consume(observedRead.generation);
 								return { ok: true, value: result.outcome };
 							}
@@ -989,7 +1047,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 								});
 								const first = approval?.records[0];
 								const bins = call.bins ?? [];
-								const many = Schema.decodeUnknownOption(Schema.Array(Schema.Json))(call.notices);
+								const many = decodeJsonArray(call.notices);
 								const notices: Json = Option.isSome(many)
 									? yield* Effect.forEach(many.value, (notice) => hold(notice, bins, NOTICE_DELIVER))
 									: yield* hold(call.notices, bins, NOTICE_DELIVER);
@@ -1184,7 +1242,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 		const outcome = yield* invoke({ id, automation, input, cause: 'start', depth: 0, attempts: 1, starter: null, ...(trigger === undefined ? {} : { trigger }) }, holder, input);
 		if (outcome.kind === 'failed') return yield* Effect.fail(outcome.error);
 		if (outcome.kind === 'refused')
-			return yield* Schema.decodeUnknownEffect(WriteOutcome)({ ...outcome, code: outcome.code ?? 'refused' }).pipe(Effect.mapError((error) => FuselageError.make('corrupt', 'guest', error.message, error)));
+			return yield* decodeWriteOutcome({ ...outcome, code: outcome.code ?? 'refused' }).pipe(Effect.mapError((error) => FuselageError.make('corrupt', 'guest', error.message, error)));
 		return { kind: 'committed' as const, output: yield* decodeOutput(m, spec.output, outcome.output), records: [] };
 	});
 	const callBody = Effect.fn('Automations.callBodyAdmission')(function* (request: AutomationRequest): Effect.fn.Return<Outcome, EngineError> {

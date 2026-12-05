@@ -7,14 +7,15 @@ import {
 	type CatalogExposure,
 	type CatalogTable,
 	type FieldSpec,
-	KindSpec,
 	type TableSpec
 } from '@norbital-ai/store';
-import { Schema } from 'effect';
 import type { ModelSpec } from '../decl/model.ts';
 import type { RelationshipSpec } from '../decl/names.ts';
 import type { EngineManifest } from '../engine/manifest.ts';
 import { SYSTEM } from '../system/index.ts';
+import { BrowserCatalog } from './browser-catalog.ts';
+
+export { BrowserCatalog };
 
 /**
  * A model as the store's table: a workspace model is audited (its `id`, `revision` and created/updated columns) with
@@ -109,18 +110,6 @@ export function catalog(m: EngineManifest): Catalog {
 	);
 }
 
-/** What the browser knows of the caller's models (the shell boot's `catalog`): readable fields as declared, the
- * one-relations it may use (with their inverse names) and the many-relations it exposes. `fuselage.decode` checks against it. */
-export const BrowserCatalog = Schema.Record(Schema.String, Schema.Struct({
-	fields: Schema.Record(Schema.String, KindSpec),
-	relations: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({
-		targets: Schema.Array(Schema.String), inverse: Schema.optionalKey(Schema.String)
-	}))),
-	many: Schema.optionalKey(Schema.Array(Schema.String)),
-	search: Schema.optionalKey(Schema.Array(Schema.String)),
-	record_label: Schema.optionalKey(Schema.String), semantic: Schema.optionalKey(Schema.Literal(true))
-}));
-export type BrowserCatalog = typeof BrowserCatalog.Type;
 export function browser_catalog(b: BrowserCatalog): Catalog {
 	const exposed = Object.entries(b);
 	const system = tables_of({}, {});

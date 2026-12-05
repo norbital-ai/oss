@@ -45,7 +45,6 @@ import {
 	fuzzy_score,
 	hsl_to_rgb,
 	hsv_to_rgb,
-	invoke_control,
 	is_composing,
 	is_focus_from_keyboard,
 	is_partial_number,
@@ -122,19 +121,18 @@ it('covers gesture physics, spring stepping, velocity tracking, snap points and 
 		const drawer = create_drawer({
 			side: 'bottom',
 			snap_points: [0.4, 0.9],
-			label: 'Inspector',
-			control: { id: 'parity-drawer' }
+			label: 'Inspector'
 		});
 		flushSync();
 		expect(drawer.open).toBe(false);
-		expect(invoke_control('parity-drawer', 'open').ok).toBe(true);
+		drawer.set_open(true);
 		flushSync();
 		expect(drawer.open).toBe(true);
 		expect(drawer.surface_attrs().role).toBe('dialog');
-		expect(invoke_control('parity-drawer', 'snap', [0]).ok).toBe(true);
+		drawer.set_snap(0);
 		flushSync();
 		expect(drawer.snap_fraction).toBe(0.4);
-		expect(invoke_control('parity-drawer', 'close').ok).toBe(true);
+		drawer.set_open(false);
 		flushSync();
 		expect(drawer.open).toBe(false);
 	});
@@ -229,15 +227,14 @@ it('covers platform utilities: viewport, pointer/color scheme, modality, keep_fo
 it('covers extra inputs: token input, trigger menu, checkbox group, file dropzone and password input', () => {
 	const stop = in_root(() => {
 		const tokens = create_token_input({
-			default_value: ['alpha'],
-			control: { id: 'parity-tokens' }
+			default_value: ['alpha']
 		});
 		flushSync();
 		tokens.add('beta');
 		expect(tokens.values).toEqual(['alpha', 'beta']);
 		tokens.add('alpha'); // duplicate ignored by default
 		expect(tokens.values).toEqual(['alpha', 'beta']);
-		expect(invoke_control('parity-tokens', 'add', ['gamma']).ok).toBe(true);
+		tokens.add('gamma');
 		flushSync();
 		expect(tokens.values).toEqual(['alpha', 'beta', 'gamma']);
 		tokens.remove_at(1);
@@ -271,8 +268,7 @@ it('covers extra inputs: token input, trigger menu, checkbox group, file dropzon
 		const checks = create_checkbox_group({
 			items: () => ['read', 'write', 'delete'],
 			default_value: ['read'],
-			label: 'Permissions',
-			control: { id: 'parity-checks' }
+			label: 'Permissions'
 		});
 		flushSync();
 		expect(checks.all_state).toBe('indeterminate');
@@ -304,7 +300,7 @@ it('covers extra inputs: token input, trigger menu, checkbox group, file dropzon
 			]
 		});
 
-		const pw = create_password_input({ label: 'Secret', control: { id: 'parity-pw' } });
+		const pw = create_password_input({ label: 'Secret' });
 		flushSync();
 		expect(pw.input_attrs().type).toBe('password');
 		expect(pw.input_attrs()['data-agent-secret']).toBe('');
@@ -336,8 +332,7 @@ it('covers extra composite widgets, color math, cropper, waterfall, timeline and
 			panels: [
 				{ id: 'nav', default_size: 30, min_size: 15, max_size: 60 },
 				{ id: 'main', default_size: 70, min_size: 40 }
-			],
-			control: { id: 'parity-panels' }
+			]
 		});
 		flushSync();
 		expect(panels.sizes).toEqual([30, 70]);
@@ -349,8 +344,7 @@ it('covers extra composite widgets, color math, cropper, waterfall, timeline and
 
 		const carousel = create_carousel({
 			count: () => 3,
-			loop: true,
-			control: { id: 'parity-carousel' }
+			loop: true
 		});
 		flushSync();
 		expect(carousel.index).toBe(0);
@@ -361,8 +355,7 @@ it('covers extra composite widgets, color math, cropper, waterfall, timeline and
 		expect(carousel.index).toBe(2);
 
 		const menubar = create_menubar({
-			menus: () => ['file', 'edit', 'view'],
-			control: { id: 'parity-menubar' }
+			menus: () => ['file', 'edit', 'view']
 		});
 		flushSync();
 		menubar.open('file');
@@ -373,8 +366,7 @@ it('covers extra composite widgets, color math, cropper, waterfall, timeline and
 		expect(menubar.open_menu).toBeNull();
 
 		const navMenu = create_navigation_menu({
-			items: () => ['products', 'docs'],
-			control: { id: 'parity-nav' }
+			items: () => ['products', 'docs']
 		});
 		flushSync();
 		navMenu.open('docs');
@@ -394,8 +386,7 @@ it('covers extra composite widgets, color math, cropper, waterfall, timeline and
 		expect(picker.value).toBe('#10b981');
 
 		const cropper = create_image_cropper({
-			aspect: () => 1,
-			control: { id: 'parity-cropper' }
+			aspect: () => 1
 		});
 		flushSync();
 		cropper.rotate(90);
@@ -422,13 +413,12 @@ it('covers extra composite widgets, color math, cropper, waterfall, timeline and
 		expect(wf.view_start).toBe(0);
 
 		const timeline = create_timeline({
-			items: () => ['e1', 'e2'],
-			control: { id: 'parity-timeline' }
+			items: () => ['e1', 'e2']
 		});
 		flushSync();
 		timeline.toggle('e1');
 		expect(timeline.is_expanded('e1')).toBe(true);
-		expect(invoke_control('parity-timeline', 'collapse_all').ok).toBe(true);
+		timeline.toggle('e1');
 		flushSync();
 		expect(timeline.expanded).toEqual([]);
 	});
@@ -499,11 +489,11 @@ it('covers UI SDK platform, locale, IME, number math, create_popup, create_table
 		expect(localStorage.getItem('parity.pref.a')).toBe(JSON.stringify('alpha'));
 
 		// Unified create_popup
-		const popup = create_popup({ role: 'dialog', control: { id: 'parity-popup' } });
+		const popup = create_popup({ role: 'dialog' });
 		flushSync();
 		expect(popup.open).toBe(false);
 		expect(popup.trigger_attrs()['aria-haspopup']).toBe('dialog');
-		expect(invoke_control('parity-popup', 'open').ok).toBe(true);
+		popup.show();
 		flushSync();
 		expect(popup.open).toBe(true);
 		expect(popup.present).toBe(true);

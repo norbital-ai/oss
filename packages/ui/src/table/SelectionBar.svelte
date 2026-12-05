@@ -5,7 +5,7 @@ matching row" and clear; with nothing selected, the range.
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import type { UiContext } from '../client/contract.js';
+	import type { AgentSelection, UiContext } from '../client/contract.js';
 	import { words_of } from '../client/context.js';
 	import { Button } from '../primitives/button/index.js';
 	import Glyph from '../primitives/icon/Glyph.svelte';
@@ -23,6 +23,7 @@ matching row" and clear; with nothing selected, the range.
 		on_matching,
 		on_clear,
 		on_toggle_mode,
+		ask,
 		actions
 	}: {
 		/** The page context (`ctx`), passed whole. */
@@ -47,6 +48,8 @@ matching row" and clear; with nothing selected, the range.
 		on_clear: () => void;
 		/** Enter or exit mobile selection mode. */
 		on_toggle_mode?: (active: boolean) => void;
+		/** Selected record context to hand off to the workspace assistant when `ctx.ui.ask_agent` is available. */
+		ask?: AgentSelection;
 		/** Contextual bulk actions rendered beside the selected count in the footer. */
 		actions?: Snippet;
 	} = $props();
@@ -59,6 +62,18 @@ matching row" and clear; with nothing selected, the range.
 			>{msg(text, 'table.selected', { n: count })}</span
 		>
 		{#if actions}{@render actions()}{/if}
+		{#if ask !== undefined && ctx.ui.ask_agent !== undefined}
+			{@const askAgent = ctx.ui.ask_agent}
+			<Button
+				variant="ghost"
+				class="text-muted-foreground hover:text-foreground h-6 gap-1 px-2 text-xs"
+				onclick={() => askAgent(ask)}
+				data-ask-norbius
+			>
+				<Glyph name="sparkles" class="size-3.5 shrink-0" />
+				{msg(text, 'view.askNorbius')}
+			</Button>
+		{/if}
 		{#if !all}
 			<Button
 				variant="link"

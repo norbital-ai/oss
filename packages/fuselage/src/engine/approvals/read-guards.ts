@@ -1,6 +1,7 @@
 // Native read plans persisted only after a provisional commit; guest flow output never supplies them.
 import { Schema } from 'effect';
 import type { Sql } from '@norbital-ai/host-api';
+import { UUID_PATTERN } from '@norbital-ai/store/kind';
 import { Chain, digestOf, type ReadGuards } from '../write/sql.ts';
 
 export const StoredReadGuards = Schema.Struct({
@@ -29,7 +30,7 @@ export function readGuardBaseline(
 			`jsonb_build_object('sql', ${c.p({ text: fingerprint.sql.text, params: fingerprint.sql.params })}::jsonb, 'digest', ${digestOf(c.embed(fingerprint.sql))})`
 	);
 	const baseline = `jsonb_build_object('sourceEpoch', ${c.p(sourceEpoch)}::text, 'tables', ${c.p(guards.tables)}::jsonb, 'fingerprints', jsonb_build_array(${fingerprints.join(', ')}))`;
-	const id = c.p(request_id);
+	const match = UUID_PATTERN.test(request_id) ? `id = ${c.p(request_id)}::uuid` : 'false';
 	const replace =
 		refresh === undefined
 			? " AND NOT (route ? '__fuselageReadGuards')"
@@ -37,10 +38,10 @@ export function readGuardBaseline(
 	c.cte(
 		'read_guard_baseline',
 		`UPDATE fus_approvals SET route = jsonb_set(route - '__fuselageReadGuardRefresh', '{__fuselageReadGuards}', ${baseline})
-WHERE id::text = ${id}${replace} RETURNING id`
+WHERE ${match}${replace} RETURNING id`
 	);
 	c.assert(
-		`(SELECT count(*) FROM read_guard_baseline) = 1 OR EXISTS (SELECT 1 FROM fus_approvals WHERE id::text = ${id} AND route ? '__fuselageReadGuards')`,
+		`(SELECT count(*) FROM read_guard_baseline) = 1 OR EXISTS (SELECT 1 FROM fus_approvals WHERE ${match} AND route ? '__fuselageReadGuards')`,
 		'conflict',
 		JSON.stringify({ model: 'approval_request', ids: [request_id] })
 	);

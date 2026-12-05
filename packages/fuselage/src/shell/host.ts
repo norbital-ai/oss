@@ -1853,14 +1853,14 @@ WHERE u.id = $1`,
 			case 'GET /studio':
 			case 'POST /studio': {
 				if (!s.studio || c.studio === undefined)
-					return refused('forbidden', 'Studio is for staff members on a host that serves it.', 403);
+					return refused('forbidden', 'Foundry is for staff members on a host that serves it.', 403);
 				const studio = c.studio;
 				if (request.method === 'GET')
 					return json({ value: studio_view(yield* hostCall(() => studio.state(auth))) });
 				const op = Schema.decodeUnknownOption(StudioOp, { onExcessProperty: 'error' })(
 					(yield* requestBody(request, Body))['op'] ?? null
 				);
-				if (Option.isNone(op)) return refused('check', 'The Studio operation is malformed.', 422);
+				if (Option.isNone(op)) return refused('check', 'The Foundry operation is malformed.', 422);
 				// a decision ends the agent's held request: tell its conversation and wake the turn that asked
 				const chosen = op.value,
 					decided =
@@ -1869,7 +1869,7 @@ WHERE u.id = $1`,
 									yield* hostCall(() => studio.state(auth)).pipe(
 										Effect.tapCause((cause) =>
 											Effect.logWarning(
-												'Could not read Studio state before approval decision',
+												'Could not read Foundry state before approval decision',
 												cause
 											)
 										),
@@ -1911,7 +1911,7 @@ WHERE u.id = $1`,
 					commit = url.searchParams.get('commit'),
 					path = url.searchParams.get('path');
 				if (!s.studio || studio === undefined)
-					return refused('forbidden', 'Studio is for staff members on a host that serves it.', 403);
+					return refused('forbidden', 'Foundry is for staff members on a host that serves it.', 403);
 				if (commit === null || commit === '' || path === null || path === '')
 					return refused('check', 'Give commit and path.', 422);
 				return json({ value: yield* hostCall(() => studio.file(auth, commit, path)) });
@@ -1937,7 +1937,7 @@ WHERE u.id = $1`,
 				if (!s.studio || watch === undefined)
 					return refused(
 						'forbidden',
-						'Studio is for staff members on a host that streams it.',
+						'Foundry is for staff members on a host that streams it.',
 						403
 					);
 				return sseResponse(

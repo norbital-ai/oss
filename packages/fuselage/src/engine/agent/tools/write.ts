@@ -9,7 +9,7 @@ import { layers } from '../../manifest.ts';
 import { lower_read } from '../../query/engine.ts';
 import { RUN_VIEW_COLUMNS, RunViewRow, run_view, runPending } from '../../runs/rows.ts';
 import { bounded } from '../context.ts';
-import { isList, isObj } from '../draft.ts';
+import { isList, isObj } from '../json.ts';
 import type { AgentEngine as Engine } from '../index.ts';
 import { outputLayers, readOutputs, receipt, requestId } from './helpers.ts';
 import type { Jobs } from './jobs.ts';

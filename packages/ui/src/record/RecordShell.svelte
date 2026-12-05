@@ -135,7 +135,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	import FormBody from '../form/form-body.svelte';
 	import ChildGrid from '../relations/ChildGrid.svelte';
 	import Alert from '../primitives/alert/alert.svelte';
-	import { fields_text, format, recordText, type Value as FieldValue } from '../kinds/kind.js';
+	import { fields_text, format, type Value as FieldValue } from '../kinds/kind.js';
+	import { recordText } from '../kinds/record-text.js';
 	import { open_record, remember_create, remembered_create } from './navigation.js';
 	import { provide_model } from '../model/context.js';
 	import { provideRecordView, representations } from './context.js';
@@ -153,7 +154,11 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	import EmptyState from '../primitives/empty-state/EmptyState.svelte';
 	import Glyph from '../primitives/icon/Glyph.svelte';
 	import { ui_text } from '../primitives/utils.js';
-	import { watch as changes } from '../behaviors/index.js';
+	import {
+		create_shortcuts,
+		register_shortcut_scope,
+		watch as changes
+	} from '../behaviors/index.js';
 	import {
 		FormState,
 		provideRecordController,
@@ -468,18 +473,16 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			? restorable.current
 			: null
 	);
-	let confirming = $state(false);
-	let restorePending = $state(false);
+	let restoreDialog = $state<'closed' | 'confirming' | 'restoring'>('closed');
 	function restore(p: RestorePreview) {
 		const client = fuselage.restore;
 		if (client === undefined) return;
-		restorePending = true;
+		restoreDialog = 'restoring';
 		fork(
 			actOutcome(client.run(p.model, p.record, p.revision, p.live)).pipe(
 				Effect.tap((o) =>
 					Effect.sync(() => {
-						restorePending = false;
-						confirming = false;
+						restoreDialog = 'closed';
 						notify(fuselage, o, msg(fuselage, 'record.restored', { n: p.revision }));
 						if (o.kind === 'pending_approval')
 							submitted = { model: of, record: id, request_id: o.request_id };
@@ -488,7 +491,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				),
 				Effect.ensuring(
 					Effect.sync(() => {
-						restorePending = false;
+						if (restoreDialog === 'restoring') restoreDialog = 'confirming';
 					})
 				)
 			),
@@ -1196,6 +1199,31 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	});
 	const noRuns = $derived(runs.every((r) => runCounts[r.automation] === 0));
 
+	if (framed) {
+		create_shortcuts(() => [
+			{
+				keys: 'mod+s',
+				allow_in_input: true,
+				enabled: () =>
+					controller !== null &&
+					(controller.mode === 'edit' || controller.mode === 'create') &&
+					shownPast === null &&
+					viewing === null &&
+					controller.can_save &&
+					(controller.mode === 'create' || controller.dirty),
+				handler: () => {
+					if (controller !== null) fork(controller.submit());
+				}
+			}
+		]);
+		register_shortcut_scope('record', 'Record', () => [
+			...(controller !== null && !controller.spec.readonly
+				? [{ keys: 'mod+s', label: msg(fuselage, 'record.save') }]
+				: []),
+			...(aroundSheet !== undefined ? [{ keys: 'Escape', label: formText('close') }] : [])
+		]);
+	}
+
 	const tabItems = $derived<TabItem[]>([
 		{
 			name: 'ui',
@@ -1676,13 +1704,13 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				data-record-restore
 				onclick={() => {
 					previewOf = state.revision;
-					confirming = true;
+					restoreDialog = 'confirming';
 				}}
 			>
 				{msg(fuselage, 'record.restore')}
 			</button>{/if}
 	</div>
-	{#if restoring !== null}{@render restoreDialog(restoring)}{/if}
+	{#if restoring !== null}{@render restorePreview(restoring)}{/if}
 {/snippet}
 
 {#snippet historicalRecord(snapshot: HistorySnapshot)}
@@ -1721,9 +1749,14 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	</section>
 {/snippet}
 
-{#snippet restoreDialog(p: RestorePreview)}
+{#snippet restorePreview(p: RestorePreview)}
 	<!-- the preview: each own field it writes (current → this version) and each it leaves, with why -->
-	<Dialog.Root bind:open={confirming}>
+	<Dialog.Root
+		open={restoreDialog !== 'closed'}
+		on_open_change={(open) => {
+			if (!open) restoreDialog = 'closed';
+		}}
+	>
 		<Dialog.Content class="max-w-lg" data-restore-preview={p.revision}>
 			<Dialog.Header>
 				<Dialog.Title>
@@ -1789,11 +1822,11 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				</ul>
 			{/if}
 			<Dialog.Footer>
-				<Button variant="ghost" onclick={() => (confirming = false)}>
+				<Button variant="ghost" onclick={() => (restoreDialog = 'closed')}>
 					{msg(fuselage, 'record.cancel')}
 				</Button>
 				{#if p.changes.length > 0}<Button
-						disabled={restorePending}
+						disabled={restoreDialog === 'restoring'}
 						data-restore-confirm
 						onclick={() => restore(p)}
 					>

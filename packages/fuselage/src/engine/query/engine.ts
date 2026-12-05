@@ -15,7 +15,8 @@ import {
 import { SecureRandom } from 'effect/crypto';
 import { DbError, type Rows, type Sql, uuidv7 } from '@norbital-ai/host-api';
 import type { Authority, Bindings, CrossAnswer, Reader, RowData } from '../contracts.ts';
-import type { Order, Pred, SelectIR } from '@norbital-ai/store';
+import type { Order, Pred, RelSelectIR, SelectIR } from '@norbital-ai/store';
+import { UUID_PATTERN } from '@norbital-ai/store/kind';
 import { decodeRead, type ReadIR } from '../../protocol/reads.ts';
 import type { EngineManifest } from '../manifest.ts';
 import type { Entry, ReadsShape as ReadEngine, ReadsShape } from '../services.ts';
@@ -39,12 +40,17 @@ import { ReadSnapshots, readSnapshot } from './snapshot.ts';
 import { decodeValue } from '../db/rows.ts';
 import type { Json } from '../../decl/values.ts';
 import {
+	argument_list,
+	canonical,
 	exposure_of,
 	compile as compileSource,
 	compile_gets as compileSourceGets,
+	decode_cursor_payload,
 	default_fields,
 	encode_cursor,
 	OVER,
+	query_hash,
+	rebind_params,
 	total_of,
 	q,
 	DEFAULT_OUTPUT,
@@ -53,12 +59,14 @@ import {
 	where,
 	type Catalog,
 	type Compiled,
-	type Probe
+	type ParamSpec,
+	type Probe,
+	type RebindInput
 } from '@norbital-ai/store';
 import { catalog_of } from '../access/pred.ts';
 import { grantedArms, outputsOf, viewOutput } from '../access/authority.ts';
 import { actor_ref } from '../access/actor.ts';
-import { composable, isComposable, readOptions } from './reader.ts';
+import { composable, isComposable, readOptions, resolverOf } from './reader.ts';
 const jsonArray = (value: Json | undefined): value is readonly Json[] => Array.isArray(value);
 /** A `search.indexes` entry's bodies, run in the guest: `probe` picks the vector, `rerank` re-measures a page. */
 export type IndexBodies = {
@@ -132,20 +140,10 @@ export function sortTargets(
 	}
 	return out;
 }
-/** Models a selection's relation arms read, with their own order keys. */
-const selectTargets = (cat: Catalog, s: SelectIR, out = new Set<string>()): Set<string> => {
-	for (const r of Object.values(s.relations))
-		for (const target of r.targets ?? [r.target])
-			selectTargets(
-				cat,
-				r.targetSelects?.[target] ?? r.select,
-				sortTargets(cat, target, r.order, out.add(target))
-			);
-	return out;
-};
 /**
- * The models one read touches: its own, each one its `where`, selection (every layer) and order cross, and those the
- * caller's read arms on each of them cross. A read request touches what each of its roots' reads does.
+ * The models one read touches: its own, each one its `where`, search links, aggregate paths, selection (every layer)
+ * and order cross, and those the caller's read arms on each of them cross. A read request touches what each of its
+ * roots' reads does.
  */
 export function readTargets(cat: Catalog, ir: ReadIR, authority?: Authority): ReadonlySet<string> {
 	if (ir.kind === 'request')
@@ -157,20 +155,56 @@ export function readTargets(cat: Catalog, ir: ReadIR, authority?: Authority): Re
 			)
 		);
 	const out = new Set<string>();
-	const pred = (p: Pred | undefined): void => {
+	const searchTargets = (model: string, via: readonly string[] = []): void => {
+		const info = cat.models.get(model);
+		if (info === undefined || info.search.length === 0) return;
+		const nextVia = [...via, model];
+		for (const f of info.search) {
+			const rel = info.one.get(f);
+			if (rel === undefined) continue;
+			for (const target of rel.targets) {
+				if (nextVia.includes(target)) continue;
+				const targetInfo = cat.models.get(target);
+				if (targetInfo === undefined || targetInfo.search.length === 0) continue;
+				add(target);
+				searchTargets(target, nextVia);
+			}
+		}
+	};
+	const pathTargets = (model: string, fieldPath: string): void => {
+		const info = cat.models.get(model);
+		if (info === undefined) return;
+		const [head = '', ...tail] = fieldPath.split('.');
+		if (tail.length === 0 || info.fields.get(fieldPath) !== undefined) return;
+		const rel = info.one.get(head);
+		const [target] = rel?.targets ?? [];
+		if (rel === undefined || rel.targets.length > 1 || target === undefined) return;
+		add(target);
+		pathTargets(target, tail.join('.'));
+	};
+	const measuresTargets = (model: string, m: NonNullable<RelSelectIR['aggregate']>): void => {
+		for (const bucket of m.by) pathTargets(model, bucket.field);
+		for (const fn of ['sum', 'avg', 'min', 'max'] as const) {
+			for (const name of m[fn] ?? []) pathTargets(model, name);
+		}
+	};
+	const pred = (p: Pred | undefined, currentModel: string): void => {
 		if (p === undefined) return;
-		if (p.t === 'and' || p.t === 'or') p.of.forEach(pred);
-		else if (p.t === 'not') pred(p.of);
+		if (p.t === 'and' || p.t === 'or') p.of.forEach((child) => pred(child, currentModel));
+		else if (p.t === 'not') pred(p.of, currentModel);
+		else if (p.t === 'arm' || p.t === 'each') pred(p.pred, currentModel);
 		else if (p.t === 'one' || p.t === 'many') {
 			add(p.target);
-			pred(p.pred);
+			pred(p.pred, p.target);
 		} else if (p.t === 'count' || p.t === 'agg') add(p.target);
+		else if (p.t === 'search') searchTargets(currentModel, p.via ?? []);
 	};
 	const select = (s: SelectIR): void => {
 		for (const r of Object.values(s.relations))
 			for (const target of r.targets ?? [r.target]) {
 				add(target);
-				pred(r.where);
+				pred(r.where, target);
+				if (r.aggregate !== undefined) measuresTargets(target, r.aggregate);
 				for (const t of sortTargets(cat, target, r.order)) add(t);
 				select(r.targetSelects?.[target] ?? r.select);
 			}
@@ -189,7 +223,7 @@ export function readTargets(cat: Catalog, ir: ReadIR, authority?: Authority): Re
 		for (const arm of Object.values(grant?.read ?? {}).flatMap((paths) =>
 			Object.values(paths).flat()
 		))
-			pred(arm.where);
+			pred(arm.where, model);
 	}
 	add(ir.model);
 	if (ir.kind === 'transcript') add('sys_conversation');
@@ -203,7 +237,9 @@ export function readTargets(cat: Catalog, ir: ReadIR, authority?: Authority): Re
 		add('fus_approvals');
 		add('sys_user');
 	}
-	if ('where' in ir) pred(ir.where);
+	if ('where' in ir) pred(ir.where, ir.model);
+	if (ir.kind === 'read' && ir.search !== undefined) searchTargets(ir.model);
+	if (ir.kind === 'aggregate') measuresTargets(ir.model, ir);
 	if ('select' in ir && ir.select !== undefined) select(ir.select);
 	if (ir.kind === 'read') for (const t of sortTargets(cat, ir.model, ir.order)) add(t);
 	return out;
@@ -228,18 +264,232 @@ const decodeSemanticInput = Schema.decodeUnknownEffect(
 const isRow = (v: Json): v is { readonly [k: string]: Json } =>
 	typeof v === 'object' && v !== null && !Array.isArray(v);
 const decodeCursorKey = Schema.decodeUnknownEffect(Schema.Array(Schema.NullOr(Schema.String)));
+const decodeGroupedRow = Schema.decodeUnknownEffect(
+	Schema.Struct({ j: Schema.NullOr(Schema.Record(Schema.String, Schema.Json)) })
+);
+const decodeComposedRow = Schema.decodeUnknownEffect(
+	Schema.Struct({
+		m: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+		j: Schema.Array(Schema.Record(Schema.String, Schema.Json))
+	})
+);
+const decodeProbeOutput = Schema.decodeUnknownEffect(
+	Schema.Struct({
+		vector: Schema.Array(Schema.Number),
+		where: Schema.optionalKey(Schema.Json)
+	})
+);
 
-/** Compiled read statements one reader keeps (`read_engine`); the oldest goes first. */
-const COMPILED_ENTRIES = 256;
+/** Compiled read plan templates one `read_engine` keeps in bounded LRU order. */
+const COMPILED_ENTRIES = 512;
+
+type PlanTemplate = {
+	readonly compiled: Compiled;
+	readonly specs: readonly ParamSpec[];
+};
+type GetsTemplate = {
+	readonly text: string;
+	readonly specs: readonly ParamSpec[];
+};
+type ShapeExtract = {
+	readonly irValues: Json[];
+	readonly predSlots: Map<Pred, number>;
+	cacheable: boolean;
+};
+
+function predShape(p: Pred | undefined, ctx: ShapeExtract): unknown {
+	if (p === undefined) return null;
+	switch (p.t) {
+		case 'and':
+		case 'or':
+			return [p.t, p.of.map((child) => predShape(child, ctx))];
+		case 'not':
+			return ['not', predShape(p.of, ctx)];
+		case 'cmp':
+			if (p.arg._tag === 'Lit') {
+				const v = p.arg.value;
+				if (v === null) return ['cmp', p.field, p.op, 'Lit', 'null'];
+				const slot = ctx.irValues.length;
+				ctx.irValues.push(v);
+				ctx.predSlots.set(p, slot);
+				return ['cmp', p.field, p.op, 'Lit', Array.isArray(v) ? 'arr' : 'val'];
+			}
+			return ['cmp', p.field, p.op, p.arg._tag, p.arg._tag === 'Field' ? p.arg.field : p.arg.text];
+		case 'like': {
+			const slot = ctx.irValues.length;
+			ctx.irValues.push(p.pattern);
+			ctx.predSlots.set(p, slot);
+			return ['like', p.field];
+		}
+		case 'text': {
+			const slot = ctx.irValues.length;
+			ctx.irValues.push(p.value);
+			ctx.predSlots.set(p, slot);
+			return ['text', p.field, p.mode];
+		}
+		case 'in':
+			if (argument_list(p.args)) {
+				if (p.args.length === 0) return ['in', p.field, p.negated, 'empty'];
+				const slot = ctx.irValues.length;
+				ctx.irValues.push(p.args);
+				ctx.predSlots.set(p, slot);
+				return ['in', p.field, p.negated, 'list'];
+			}
+			return [
+				'in',
+				p.field,
+				p.negated,
+				p.args._tag,
+				p.args._tag === 'Var'
+					? p.args.text
+					: p.args._tag === 'Member'
+						? [p.args.member, p.args.field]
+						: p.args.field
+			];
+		case 'has': {
+			const slot = ctx.irValues.length;
+			ctx.irValues.push(p.arg);
+			ctx.predSlots.set(p, slot);
+			return ['has', p.field];
+		}
+		case 'search': {
+			const slot = ctx.irValues.length;
+			ctx.irValues.push(p.text);
+			ctx.predSlots.set(p, slot);
+			return ['search', p.via ?? null];
+		}
+		case 'similar':
+			ctx.cacheable = false;
+			return ['similar'];
+		case 'period':
+			if (p.op !== 'contains' && (p.lo._tag !== 'Lit' || p.hi._tag !== 'Lit')) {
+				ctx.cacheable = false;
+				return ['period_dynamic'];
+			}
+			return ['period', p];
+		case 'arm':
+			return ['arm', p.field, p.path, p.arm, predShape(p.pred, ctx)];
+		case 'each':
+			return ['each', p.field, p.path, p.q, predShape(p.pred, ctx)];
+		case 'one':
+			return ['one', p.rel, p.target, predShape(p.pred, ctx)];
+		case 'many':
+			return ['many', p.rel, p.target, p.q, predShape(p.pred, ctx)];
+		default:
+			return ['raw', p];
+	}
+}
+function relSelectShape(r: RelSelectIR, ctx: ShapeExtract): unknown {
+	return {
+		target: r.target,
+		targets: r.targets,
+		many: r.many,
+		order: r.order,
+		page: r.page,
+		aggregate: r.aggregate,
+		where: predShape(r.where, ctx),
+		select: selectShape(r.select, ctx),
+		targetSelects:
+			r.targetSelects === undefined
+				? undefined
+				: Object.fromEntries(
+						Object.entries(r.targetSelects).map(([k, v]) => [k, selectShape(v, ctx)])
+					)
+	};
+}
+function selectShape(s: SelectIR, ctx: ShapeExtract): unknown {
+	return {
+		fields: s.fields,
+		whole: s.whole,
+		relations: Object.fromEntries(
+			Object.entries(s.relations).map(([k, r]) => [k, relSelectShape(r, ctx)])
+		)
+	};
+}
+function scopeSignature(
+	cat: Catalog,
+	model: string,
+	output: string,
+	targets: ReadonlySet<string>,
+	reader: Reader
+): string {
+	if (reader.as === 'workspace') return 'workspace';
+	if (reader.authority.admin) return 'admin';
+	const auth = reader.authority;
+	const labelTargets = new Set<string>();
+	for (const target of cat.models.get(model)?.label_link?.targets ?? []) labelTargets.add(target);
+	for (const m of targets) {
+		for (const target of cat.models.get(m)?.label_link?.targets ?? []) labelTargets.add(target);
+	}
+	const rootPaths = (m: string, out: string) => {
+		const paths = auth.models[m]?.read[out];
+		if (paths === undefined) return null;
+		return Object.fromEntries(
+			Object.entries(paths)
+				.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+				.map(([path, arms]) => [path, arms.map((arm) => arm.where)])
+		);
+	};
+	const allOutputs = (m: string) => {
+		const outputs = auth.models[m]?.read;
+		if (outputs === undefined) return null;
+		return Object.fromEntries(
+			Object.entries(outputs)
+				.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+				.map(([out, paths]) => [
+					out,
+					Object.fromEntries(
+						Object.entries(paths)
+							.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+							.map(([path, arms]) => [path, arms.map((arm) => arm.where)])
+					)
+				])
+		);
+	};
+	const entries: { [key: string]: unknown } = {
+		[`root:${model}:${output}`]: rootPaths(model, output)
+	};
+	for (const m of [...targets].sort()) {
+		if (labelTargets.has(m)) entries[`all:${m}`] = allOutputs(m);
+		else if (m !== model || output !== DEFAULT_OUTPUT)
+			entries[`def:${m}`] = rootPaths(m, DEFAULT_OUTPUT);
+	}
+	return `scoped:${canonical(entries)}`;
+}
+function lruGet<V>(cache: Map<string, V>, key: string): V | undefined {
+	const value = cache.get(key);
+	if (value === undefined) return undefined;
+	cache.delete(key);
+	cache.set(key, value);
+	return value;
+}
+function lruSet<V>(cache: Map<string, V>, key: string, value: V, cap: number): void {
+	if (cache.has(key)) cache.delete(key);
+	else if (cache.size >= cap) {
+		const oldest = cache.keys().next();
+		if (!oldest.done) cache.delete(oldest.value);
+	}
+	cache.set(key, value);
+}
+
 export function read_engine(config: ReadEngineConfig): ReadEngine & {
 	catalog: Catalog;
+	cacheStats: () => { readonly hits: number; readonly misses: number; readonly size: number };
 } {
 	const options = (reader: Reader, bindings: Bindings) =>
 		readOptions(reader, bindings, { sources: config.querySources?.sources, approvals, allBytes });
-	// compiled statements by reader (its authority, or the workspace) and read: one that resolved no binding (`now`,
-	// `actor.*`) is the same text and parameters at any time, so a repeated read compiles once
-	const compiled = new WeakMap<object, Map<string, Compiled>>(),
-		workspace = {};
+	const sourcesKey =
+		config.querySources?.sources === undefined || config.querySources.sources.size === 0
+			? ''
+			: [...config.querySources.sources.entries()]
+					.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+					.map(([k, v]) => `${k}=${v}`)
+					.join(',');
+	// Parameterized SQL plan templates shared across calls and callers that share an effective read policy scope.
+	const compiled = new Map<string, PlanTemplate>();
+	const compiledGets = new Map<string, GetsTemplate>();
+	let cacheHits = 0,
+		cacheMisses = 0;
 	// the store refuses a root output its caller holds no arm of: the refusal names what the caller holds, logged once
 	const unheld = (model: string, output: string, reader: Reader) => (error: FuselageError) => {
 		if (error.code !== 'forbidden' || reader.as !== 'caller' || reader.authority.admin ||
@@ -267,33 +517,161 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 	const compile = (cat: Catalog, ir: ReadIR, reader: Reader, bindings: Bindings, probe?: Probe) => {
 		if (ir.kind !== 'read' && ir.kind !== 'get' && ir.kind !== 'aggregate' && ir.kind !== 'similar')
 			return Effect.fail(FuselageError.make('invalid', 'decode', `'${ir.kind}' is not a statement read`));
-		const owner = reader.as === 'caller' ? reader.authority : workspace,
-			key = `${bindings.tz}\u0000${approvals.size}\u0000${JSON.stringify(ir)}`,
-			memo = probe === undefined ? compiled.get(owner)?.get(key) : undefined;
-		if (memo !== undefined) return Effect.succeed(memo);
-		const given = options(reader, bindings),
-			resolve = given.resolve;
-		let bound = false;
-		const tracked = resolve === undefined ? given : {
-			...given,
-			resolve: (o: Parameters<typeof resolve>[0]) => {
-				bound = true;
-				return resolve(o);
-			}
+		const output = ir.output ?? DEFAULT_OUTPUT;
+		const ctx: ShapeExtract = {
+			irValues: [],
+			predSlots: new Map(),
+			cacheable: probe === undefined && ir.kind !== 'similar'
 		};
-		return compileSource(cat, ir, tracked, probe).pipe(
+		let shapeObj: unknown = null;
+		let computedHash = '';
+		let computedLimit: number | 'all' | null = null;
+		let cursorValues: readonly (string | null)[] | undefined;
+		let rebindInput: RebindInput = {};
+		const authority = reader.as === 'caller' ? reader.authority : null;
+		const resolve = resolverOf(bindings, authority);
+		if (ctx.cacheable) {
+			if (ir.kind === 'get') {
+				const idField = cat.models.get(ir.model)?.fields.get('id');
+				if (idField === undefined || (idField.pg === 'uuid' && !UUID_PATTERN.test(ir.id))) {
+					ctx.cacheable = false;
+				} else {
+					shapeObj = { kind: 'get', select: selectShape(ir.select, ctx), cte: ir.cte ?? null };
+					rebindInput = { getId: ir.id, irValues: ctx.irValues, resolve };
+				}
+			} else if (ir.kind === 'read') {
+				if (ir.search !== undefined && /^\/semantic(\s|$)/.test(ir.search)) {
+					ctx.cacheable = false;
+				} else {
+					const { page, total: _total, ...rest } = ir;
+					computedHash = query_hash(rest);
+					let cursorMask: string | null = null;
+					if (page._tag === 'Limit' && page.after !== undefined) {
+						const decoded = decode_cursor_payload(page.after);
+						if (decoded === undefined || decoded.h !== computedHash) {
+							ctx.cacheable = false;
+						} else {
+							cursorValues = decoded.k;
+							cursorMask = decoded.k.map((v) => (v === null ? '0' : '1')).join('');
+						}
+					}
+					computedLimit = page._tag === 'All' ? 'all' : page.limit;
+					const take = computedLimit === 'all' ? LIMITS.page.all + 1 : computedLimit + 1;
+					shapeObj = {
+						kind: 'read',
+						select: selectShape(ir.select, ctx),
+						where: predShape(ir.where, ctx),
+						order: ir.order ?? [],
+						first_per: ir.first_per ?? [],
+						search: ir.search !== undefined,
+						total: ir.total === true,
+						pageTag: page._tag,
+						cursorMask,
+						cte: ir.cte ?? null
+					};
+					rebindInput = {
+						take,
+						search: ir.search,
+						cursor: cursorValues,
+						irValues: ctx.irValues,
+						resolve
+					};
+				}
+			} else if (ir.kind === 'aggregate') {
+				const grouped = ir.by.length > 0 && ir.page !== undefined;
+				let cursorMask: string | null = null;
+				let take: number | undefined;
+				if (grouped && ir.page !== undefined) {
+					const { page, ...rest } = ir;
+					computedHash = query_hash(rest);
+					if (page._tag === 'Limit' && page.after !== undefined) {
+						const decoded = decode_cursor_payload(page.after);
+						if (decoded === undefined || decoded.h !== computedHash) {
+							ctx.cacheable = false;
+						} else {
+							cursorValues = decoded.k;
+							cursorMask = decoded.k.map((v) => (v === null ? '0' : '1')).join('');
+						}
+					}
+					computedLimit = page._tag === 'All' ? 'all' : page.limit;
+					take = computedLimit === 'all' ? LIMITS.page.all + 1 : computedLimit + 1;
+				}
+				shapeObj = {
+					kind: 'aggregate',
+					by: ir.by,
+					count: ir.count === true,
+					sum: ir.sum ?? [],
+					avg: ir.avg ?? [],
+					min: ir.min ?? [],
+					max: ir.max ?? [],
+					where: predShape(ir.where, ctx),
+					pageTag: grouped ? (ir.page?._tag ?? null) : null,
+					cursorMask
+				};
+				rebindInput = { take, cursor: cursorValues, irValues: ctx.irValues, resolve };
+			}
+		}
+		if (!ctx.cacheable) {
+			cacheMisses++;
+			return compileSource(cat, ir, options(reader, bindings), probe).pipe(
+				Effect.mapError(from_store),
+				Effect.catch(unheld(ir.model, output, reader))
+			);
+		}
+		const targets = readTargets(cat, ir, authority ?? undefined);
+		const scopeSig = scopeSignature(cat, ir.model, output, targets, reader);
+		const key = `${scopeSig}\u0000${ir.model}\u0000${output}\u0000${bindings.tz}\u0000${approvals.has(ir.model) ? '1' : '0'}\u0000${sourcesKey}\u0000${allBytes}\u0000${canonical(shapeObj)}`;
+		const memo = lruGet(compiled, key);
+		if (
+			memo !== undefined &&
+			(cursorValues === undefined || cursorValues.length === memo.compiled.keys)
+		) {
+			return rebind_params(memo.specs, rebindInput).pipe(
+				Effect.mapError(from_store),
+				Effect.flatMap((params) => {
+					if (params !== undefined) {
+						cacheHits++;
+						const rebound: Compiled = {
+							...memo.compiled,
+							limit: ir.kind === 'get' ? null : computedLimit,
+							hash: ir.kind === 'get' ? '' : computedHash,
+							sql: { text: memo.compiled.sql.text, params }
+						};
+						return Effect.succeed(rebound);
+					}
+					cacheMisses++;
+					return compileSource(cat, ir, options(reader, bindings), probe).pipe(
+						Effect.mapError(from_store),
+						Effect.catch(unheld(ir.model, output, reader))
+					);
+				})
+			);
+		}
+		cacheMisses++;
+		const specs: ParamSpec[] = [];
+		let usable = true;
+		return compileSource(
+			cat,
+			ir,
+			{
+				...options(reader, bindings),
+				template: {
+					slotOf: (p) => ctx.predSlots.get(p),
+					record: (spec) => {
+						specs.push(spec);
+					},
+					unusable: () => {
+						usable = false;
+					}
+				}
+			},
+			probe
+		).pipe(
 			Effect.mapError(from_store),
-			Effect.catch(unheld(ir.model, ir.output ?? DEFAULT_OUTPUT, reader)),
+			Effect.catch(unheld(ir.model, output, reader)),
 			Effect.tap((statement) =>
 				Effect.sync(() => {
-					if (bound || probe !== undefined) return;
-					const held = compiled.get(owner) ?? new Map<string, Compiled>();
-					compiled.set(owner, held);
-					if (held.size >= COMPILED_ENTRIES) {
-						const oldest = held.keys().next();
-						if (!oldest.done) held.delete(oldest.value);
-					}
-					held.set(key, statement);
+					if (usable) lruSet(compiled, key, { compiled: statement, specs }, COMPILED_ENTRIES);
 				})
 			)
 		);
@@ -306,11 +684,66 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		output: string,
 		reader: Reader,
 		bindings: Bindings
-	) =>
-		compileSourceGets(cat, model, ids, select, options(reader, bindings), output).pipe(
-			Effect.mapError(from_store),
-			Effect.catch(unheld(model, output, reader))
+	) => {
+		const ctx: ShapeExtract = { irValues: [], predSlots: new Map(), cacheable: true };
+		const selShape = selectShape(select, ctx);
+		const authority = reader.as === 'caller' ? reader.authority : null;
+		const resolve = resolverOf(bindings, authority);
+		const targets = readTargets(
+			cat,
+			{ kind: 'get', model, id: '', select, output },
+			authority ?? undefined
 		);
+		const scopeSig = scopeSignature(cat, model, output, targets, reader);
+		const key = `${scopeSig}\u0000${model}\u0000${output}\u0000${bindings.tz}\u0000${approvals.has(model) ? '1' : '0'}\u0000${sourcesKey}\u0000${canonical(selShape)}`;
+		const memo = ctx.cacheable ? lruGet(compiledGets, key) : undefined;
+		if (memo !== undefined) {
+			return rebind_params(memo.specs, { getsIds: ids, irValues: ctx.irValues, resolve }).pipe(
+				Effect.mapError(from_store),
+				Effect.flatMap((params) => {
+					if (params !== undefined) {
+						cacheHits++;
+						return Effect.succeed<Sql>({ text: memo.text, params });
+					}
+					cacheMisses++;
+					return compileSourceGets(cat, model, ids, select, options(reader, bindings), output).pipe(
+						Effect.mapError(from_store),
+						Effect.catch(unheld(model, output, reader))
+					);
+				})
+			);
+		}
+		cacheMisses++;
+		const specs: ParamSpec[] = [];
+		let usable = ctx.cacheable;
+		return compileSourceGets(
+			cat,
+			model,
+			ids,
+			select,
+			{
+				...options(reader, bindings),
+				template: {
+					slotOf: (p) => ctx.predSlots.get(p),
+					record: (spec) => {
+						specs.push(spec);
+					},
+					unusable: () => {
+						usable = false;
+					}
+				}
+			},
+			output
+		).pipe(
+			Effect.mapError(from_store),
+			Effect.catch(unheld(model, output, reader)),
+			Effect.tap((statement) =>
+				Effect.sync(() => {
+					if (usable) lruSet(compiledGets, key, { text: statement.text, specs }, COMPILED_ENTRIES);
+				})
+			)
+		);
+	};
 	const cat = catalog_of(config.manifest);
 	// a request opens only on a model today's grants route, or one an earlier release's request still holds
 	const approvals = new Set(approvable(config.manifest, cat));
@@ -619,6 +1052,8 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 				);
 			}), catch: (error) => error instanceof FuselageError ? error : FuselageError.make('corrupt', 'decode', 'The read request did not assemble.', error) });
 		}
+		if (config.ready !== undefined) yield* config.ready;
+		for (const model of config.held ?? []) approvals.add(model);
 		const deps = yield* ReadDeps;
 		if (deps !== undefined)
 			for (const ir of batch)
@@ -718,7 +1153,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 						}
 						const result = results[base + p.at.s]?.rows[p.at.n];
 						if (result === undefined) return yield* FuselageError.make('corrupt', 'decode', 'The grouped get returned no row envelope.');
-						const { j } = yield* Schema.decodeUnknownEffect(Schema.Struct({ j: Schema.NullOr(Schema.Record(Schema.String, Schema.Json)) }))(result).pipe(
+						const { j } = yield* decodeGroupedRow(result).pipe(
 							Effect.mapError((error) => FuselageError.make('corrupt', 'decode', 'The grouped get returned an invalid row.', error)));
 						yield* checkedRead(() => armsFit(ir, j === null ? [] : [j]));
 						return j;
@@ -792,7 +1227,15 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		}
 		return out;
 	});
-	return { catalog: cat, run };
+	return {
+		catalog: cat,
+		run,
+		cacheStats: () => ({
+			hits: cacheHits,
+			misses: cacheMisses,
+			size: compiled.size + compiledGets.size
+		})
+	};
 }
 /**
  * A batch's composable statements as one statement. Each one's rows fold into one jsonb array (each row as
@@ -861,16 +1304,13 @@ export const read_composed = Effect.fn('Fuselage.read_composed')(function* (
 		if (result === undefined)
 			return yield* Effect.fail(DbError.make('22P02', 'The composed read returned no statement answer.'));
 		for (const row of result.rows) {
-			const decoded = yield* Schema.decodeUnknownEffect(
-				Schema.Struct({
-					m: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: statements.length - 1 })),
-					j: Schema.Array(Schema.Record(Schema.String, Schema.Json))
-				})
-			)(row).pipe(
+			const decoded = yield* decodeComposedRow(row).pipe(
 				Effect.mapError((error) =>
 					DbError.make('22P02', `The composed read answer is invalid: ${error.message}`)
 				)
 			);
+			if (decoded.m >= statements.length)
+				return yield* Effect.fail(DbError.make('22P02', 'The composed read answer is out of bounds.'));
 			if (out[decoded.m] !== undefined)
 				return yield* Effect.fail(DbError.make('22P02', 'The composed read returned a duplicate answer.'));
 			out[decoded.m] = { rows: decoded.j, affected: decoded.j.length };
@@ -1176,9 +1616,7 @@ export const ReadsLive = Layer.effect(
 								values.map((value) => value.value),
 								bindings
 							).pipe(
-								Effect.flatMap(
-									Schema.decodeUnknownEffect(Schema.Array(Schema.NullOr(Schema.String)))
-								),
+								Effect.flatMap(decodeCursorKey),
 								Effect.mapError((error) =>
 									error instanceof FuselageError
 										? error
@@ -1201,14 +1639,7 @@ export const ReadsLive = Layer.effect(
 								);
 						}
 						return yield* invoke('probe', target, input, bindings).pipe(
-							Effect.flatMap((value) =>
-								Schema.decodeUnknownEffect(
-									Schema.Struct({
-										vector: Schema.Array(Schema.Number),
-										where: Schema.optionalKey(Schema.Json)
-									})
-								)(value)
-							),
+							Effect.flatMap(decodeProbeOutput),
 							Effect.mapError((error) =>
 								error instanceof FuselageError
 									? error

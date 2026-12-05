@@ -74,12 +74,25 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 
 <script lang="ts" generics="C extends ModelKey">
 	import { Effect } from 'effect';
-	import { create_dismiss, Debounced, register_control, watch } from '../behaviors/index.js';
+	import { SvelteSet } from 'svelte/reactivity';
+	import {
+		bind_drag,
+		create_dismiss,
+		create_lasso,
+		Debounced,
+		register_shortcut_scope,
+		watch
+	} from '../behaviors/index.js';
 	import { onDestroy } from 'svelte';
 	import type { Map as MapLibre } from 'maplibre-gl';
-	import { attach } from '../effect/index.js';
-	import { format_value as show, isPoint, recordText } from '../kinds/kind.js';
+	import { actOutcome, notify } from '../actions/outcome.js';
+	import { approvalOf } from '../approval/row.js';
+	import { attach, fork } from '../effect/index.js';
+	import type { ActionGrant } from '../kinds/context.js';
+	import { format_value as show, isPoint, type Point } from '../kinds/kind.js';
+	import { recordText } from '../kinds/record-text.js';
 	import { basemap } from './basemap.js';
+	import { matchesLock } from '../record/lock.js';
 	import { open_record } from '../record/navigation.js';
 	import { fuselage_of } from '../client/context.js';
 	import { and } from '../filter/scope.js';
@@ -89,15 +102,18 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 	import ReadGate from '../read/ReadGate.svelte';
 	import { mapped, queryState } from '../read/state.js';
 	import { viewState } from '../filter/view-state.svelte.js';
+	import BulkActions from '../model/BulkActions.svelte';
 	import ViewToolbar from '../model/ViewToolbar.svelte';
+	import SelectionBar from '../table/SelectionBar.svelte';
 	import Value from '../cell/Value.svelte';
 	import { Button } from '../primitives/button/index.js';
 	import Combobox from '../primitives/combobox/combobox.svelte';
 	import { ui_text } from '../primitives/utils.js';
+	import { toast } from '../toast/toast.svelte.js';
 	import Icon from '@iconify/svelte';
 	import { directions_url, MAX_ROUTE_STOPS } from './directions.js';
 	import Split from '../layout/split.svelte';
-	import type { Values } from '../model/types.js';
+	import type { Row, Values } from '../model/types.js';
 
 	let {
 		ctx,
@@ -212,6 +228,179 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 	let zoom = $state(0);
 	let selected = $state<string | null>(null);
 	let planning = $state(false);
+	let lassoMode = $state(false);
+	let shiftDown = $state(false);
+	const picked = new SvelteSet<string>();
+	let lassoPreview = $state<ReadonlySet<string>>(new Set());
+	let lassoAdditive = false;
+	const lassoActive = $derived(interactive && (lassoMode || shiftDown));
+	let overlayEl = $state<HTMLElement | null>(null);
+	let draggingPin = $state<{
+		readonly id: string;
+		readonly lat: number;
+		readonly lng: number;
+		readonly origLat: number;
+		readonly origLng: number;
+	} | null>(null);
+	let suppressPinClick = false;
+
+	const exposure = $derived(catalog[of]);
+	const updateGrant = $derived<ActionGrant>(
+		exposure?.grants?.update ?? (exposure?.update !== undefined ? 'allow' : 'unsupported')
+	);
+	const canUpdatePoint = $derived(
+		interactive &&
+			(updateGrant === 'allow' || updateGrant === 'conditional') &&
+			(exposure?.update === undefined || exposure.update.columns.includes(at)) &&
+			exposure?.readonly_fields?.[at] === undefined
+	);
+	function isPinDraggable(place: Place): boolean {
+		if (!canUpdatePoint || lassoActive || planning) return false;
+		const locks = exposure?.locks;
+		if (locks !== undefined) {
+			for (const lock of locks) {
+				if (matchesLock(place.source, lock.where) && !(lock.except?.includes(at) ?? false)) {
+					return false;
+				}
+			}
+		}
+		const held = approvalOf(place.source);
+		if (held !== null && (held.pending_delete === true || held.state === 'Pending')) {
+			return false;
+		}
+		return true;
+	}
+
+	const lasso = create_lasso({
+		on_change: (keys) => {
+			lassoPreview = new Set(keys);
+		},
+		on_commit: (keys) => {
+			lassoPreview = new Set();
+			if (!lassoAdditive) picked.clear();
+			for (const id of keys) picked.add(id);
+		}
+	});
+
+	watch(
+		() => [map, lassoActive, draggingPin !== null, interactive] as const,
+		([m, isLasso, isDragging, isInteractive]) => {
+			if (m === undefined || !isInteractive) return;
+			const dragPan: { disable?: () => void; enable?: () => void } | undefined = m.dragPan;
+			if (dragPan === undefined) return;
+			if (isLasso || isDragging) dragPan.disable?.();
+			else dragPan.enable?.();
+		}
+	);
+
+	function revertPinMove(id: string, revision: number | undefined, prevPoint: Point) {
+		fork(
+			actOutcome(
+				fuselage.act({
+					[`${of}.update`]: [
+						{
+							target: { id, ...(revision === undefined ? {} : { revision }) },
+							set: { [at]: prevPoint }
+						}
+					]
+				})
+			).pipe(
+				Effect.tap((outcome) =>
+					Effect.sync(() => {
+						if (outcome.kind === 'committed') toast.success('Reverted pin location');
+						else notify(fuselage, outcome);
+					})
+				)
+			),
+			(err) => toast.error(fuselage.t(err.message))
+		);
+	}
+	function commitPinMove(source: Row, nextPoint: Point, prevPoint: Point) {
+		const rev = source['revision'];
+		const target = { id: source.id, ...(typeof rev === 'number' ? { revision: rev } : {}) };
+		fork(
+			actOutcome(
+				fuselage.act({
+					[`${of}.update`]: [{ target, set: { [at]: nextPoint } }]
+				})
+			).pipe(
+				Effect.tap((outcome) =>
+					Effect.sync(() => {
+						if (outcome.kind === 'committed') {
+							const nextRev =
+								outcome.records.find((r) => r.id === source.id)?.revision ??
+								(typeof rev === 'number' ? rev + 1 : undefined);
+							toast.success('Updated pin location', {
+								duration: 5000,
+								action: {
+									label: 'Undo',
+									on_click: () => revertPinMove(source.id, nextRev, prevPoint)
+								}
+							});
+						} else {
+							notify(fuselage, outcome);
+						}
+					})
+				)
+			),
+			(err) => toast.error(fuselage.t(err.message))
+		);
+	}
+	function pinDrag(place: Place) {
+		return bind_drag({
+			threshold: 5,
+			stop_propagation: true,
+			capture: false,
+			disabled: () => !isPinDraggable(place),
+			on_start: () => {
+				selected = null;
+				draggingPin = {
+					id: place.id,
+					lat: place.lat,
+					lng: place.lng,
+					origLat: place.lat,
+					origLng: place.lng
+				};
+				return true;
+			},
+			on_move: (sample) => {
+				if (
+					map === undefined ||
+					overlayEl === null ||
+					draggingPin === null ||
+					draggingPin.id !== place.id ||
+					typeof map.unproject !== 'function'
+				)
+					return;
+				const r = overlayEl.getBoundingClientRect();
+				const next = map.unproject([sample.x - r.left, sample.y - r.top]);
+				draggingPin = { ...draggingPin, lat: next.lat, lng: next.lng };
+			},
+			on_end: (_event, canceled) => {
+				const finalDrag = draggingPin;
+				draggingPin = null;
+				suppressPinClick = true;
+				queueMicrotask(() => {
+					suppressPinClick = false;
+				});
+				if (canceled || finalDrag === null) return;
+				if (finalDrag.lat === finalDrag.origLat && finalDrag.lng === finalDrag.origLng) return;
+				commitPinMove(
+					place.source,
+					{ lat: finalDrag.lat, lng: finalDrag.lng },
+					{ lat: finalDrag.origLat, lng: finalDrag.origLng }
+				);
+			}
+		});
+	}
+
+	register_shortcut_scope('map', 'Map', () => [
+		...(interactive ? [{ keys: 'shift+drag', label: 'Lasso select markers' }] : []),
+		...(picked.size > 0 || selected !== null || lassoMode
+			? [{ keys: 'Escape', label: 'Clear selection' }]
+			: [])
+	]);
+
 	let stopIds = $state<string[]>([]);
 	const stops = $derived(stopIds.flatMap((id) => points.find((p) => p.id === id) ?? []));
 	const directions = $derived(directions_url(stops));
@@ -234,53 +423,27 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 	watch(
 		() => page,
 		() => {
-			if (page.kind === 'ready') stopIds = stopIds.filter((id) => points.some((p) => p.id === id));
+			if (page.kind === 'ready') {
+				const valid = new Set(points.map((p) => p.id));
+				stopIds = stopIds.filter((id) => valid.has(id));
+				for (const id of [...picked]) {
+					if (!valid.has(id)) picked.delete(id);
+				}
+			}
 		}
 	);
 	const card = $derived(selected === null ? undefined : points.find((p) => p.id === selected));
 	let rows: HTMLElement | undefined = $state();
 	const selectionDismiss = create_dismiss({
-		open: () => selected !== null,
+		open: () => selected !== null || picked.size > 0 || lassoMode,
 		escape: true,
 		outside: false,
 		on_dismiss: () => {
 			selected = null;
+			picked.clear();
+			lassoMode = false;
 		}
 	});
-	$effect(() =>
-		register_control({
-			id: `map:${of}`,
-			kind: 'map',
-			label: labelOf(fuselage, of),
-			state: () => ({
-				selected,
-				planning,
-				stops: stopIds,
-				count: points.length
-			}),
-			items: () => points.map((p) => ({ value: p.id, label: p.text })),
-			actions: {
-				select: (id) => {
-					if (typeof id === 'string' && points.some((p) => p.id === id)) selected = id;
-				},
-				open: (id) => {
-					if (typeof id === 'string' && points.some((p) => p.id === id)) open(id);
-				},
-				clear_selection: () => {
-					selected = null;
-				},
-				toggle_plan_route: () => {
-					planning = !planning;
-				},
-				add_stop: (id) => {
-					if (typeof id === 'string' && points.some((p) => p.id === id)) addStop(id);
-				},
-				clear_stops: () => {
-					stopIds = [];
-				}
-			}
-		})
-	);
 
 	/** A point on screen, from the world copy nearest the view's centre. */
 	function xy(lat: number, lng: number): { x: number; y: number } {
@@ -394,6 +557,18 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 	);
 </script>
 
+<svelte:window
+	onkeydown={(e) => {
+		if (e.key === 'Shift') shiftDown = true;
+	}}
+	onkeyup={(e) => {
+		if (e.key === 'Shift') shiftDown = false;
+	}}
+	onblur={() => {
+		shiftDown = false;
+	}}
+/>
+
 <section class="@container flex h-full min-h-[min(18rem,100%)] min-w-0 flex-1 flex-col gap-2">
 	<ViewToolbar
 		{ctx}
@@ -431,17 +606,32 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 			<div class="size-full" {@attach mount}></div>
 			{#if interactive}
 				<div
-					class="absolute top-3 left-3 z-10 flex max-w-[calc(100%-5rem)] flex-col items-start gap-2"
+					class="absolute top-3 left-3 z-20 flex max-w-[calc(100%-5rem)] flex-col items-start gap-2"
 				>
 					<div class="flex gap-1">
 						<Button
 							variant="outline"
 							size="default"
-							onclick={() => (planning = !planning)}
+							onclick={() => {
+								planning = !planning;
+								if (planning) lassoMode = false;
+							}}
 							aria-pressed={planning}
 							data-map-plan-toggle
 						>
 							<Icon icon="lucide:route" class="size-4" />{msg(fuselage, 'map.plan')}
+						</Button>
+						<Button
+							variant="outline"
+							size="default"
+							onclick={() => {
+								lassoMode = !lassoMode;
+								if (lassoMode) planning = false;
+							}}
+							aria-pressed={lassoMode}
+							data-map-lasso-toggle
+						>
+							<Icon icon="lucide:box-select" class="size-4" />Select
 						</Button>
 						<Button
 							variant="outline"
@@ -525,10 +715,24 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 					{/if}
 				</div>
 			{/if}
+			<!-- Lasso surface sits between the basemap and interactive markers when active. -->
+			<!-- svelte-ignore a11y_no_static_element_interactions -->
+			<div
+				{@attach lasso.surface}
+				onpointerdown={(e) => {
+					lassoAdditive = e.shiftKey;
+				}}
+				class={[
+					'absolute inset-0',
+					lassoActive ? 'pointer-events-auto z-[5] cursor-crosshair' : 'pointer-events-none'
+				]}
+				data-map-lasso-surface
+			></div>
 			<!-- Marks take the pointer; hover previews leave the pin clickable. -->
 			<div
+				bind:this={overlayEl}
 				{@attach selectionDismiss.surface}
-				class="pointer-events-none absolute inset-0 overflow-hidden"
+				class="pointer-events-none absolute inset-0 z-10 overflow-hidden"
 				data-map-overlay
 			>
 				{#if ready}
@@ -568,21 +772,39 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 							</button>
 						{:else}
 							{@const p = group.place}
-							{@const at = xy(p.lat, p.lng)}
+							{@const isDragging = draggingPin?.id === p.id}
+							{@const displayLat = isDragging && draggingPin !== null ? draggingPin.lat : p.lat}
+							{@const displayLng = isDragging && draggingPin !== null ? draggingPin.lng : p.lng}
+							{@const pos = xy(displayLat, displayLng)}
+							{@const isPicked = picked.has(p.id) || lassoPreview.has(p.id)}
+							{@const draggable = isPinDraggable(p)}
 							<button
 								type="button"
 								disabled={!interactive}
 								class="map-at map-point"
-								style:left="{at.x}px"
-								style:top="{at.y}px"
+								style:left="{pos.x}px"
+								style:top="{pos.y}px"
 								data-map-point={p.id}
 								data-selected={selected === p.id || undefined}
+								data-picked={isPicked || undefined}
+								data-dragging={isDragging || undefined}
+								data-draggable={draggable || undefined}
 								aria-label={p.text}
-								onpointerenter={() => select(p.id, 'map')}
+								{@attach lasso.item(p.id)}
+								{@attach pinDrag(p)}
+								onpointerenter={() => {
+									if (draggingPin === null && !lasso.active) select(p.id, 'map');
+								}}
 								onpointerleave={() => clearSelection(p.id)}
 								onfocus={() => select(p.id, 'map')}
 								onblur={() => clearSelection(p.id)}
-								onclick={() => {
+								onclick={(e) => {
+									if (suppressPinClick) return;
+									if (e.shiftKey || e.metaKey || e.ctrlKey || lassoMode) {
+										if (picked.has(p.id)) picked.delete(p.id);
+										else picked.add(p.id);
+										return;
+									}
 									clearSelection(p.id);
 									open(p.id);
 								}}
@@ -596,7 +818,17 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 							</button>
 						{/if}
 					{/each}
-					{#if interactive && !planning && card !== undefined}
+					{#if lasso.rect !== null}
+						<div
+							data-map-lasso
+							class="border-brand bg-brand/15 pointer-events-none absolute z-30 rounded-sm border-2 border-dashed"
+							style:left="{lasso.rect.x}px"
+							style:top="{lasso.rect.y}px"
+							style:width="{lasso.rect.width}px"
+							style:height="{lasso.rect.height}px"
+						></div>
+					{/if}
+					{#if interactive && !planning && draggingPin === null && !lasso.active && card !== undefined}
 						{@const at = xy(card.lat, card.lng)}
 						<div
 							class="bg-popover text-popover-foreground pointer-events-none absolute flex w-64 flex-col gap-2 rounded-lg border p-3 shadow-deep"
@@ -635,6 +867,42 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 					{/if}
 				{/if}
 			</div>
+			{#if interactive && picked.size > 0}
+				<div
+					class="bg-popover/95 text-popover-foreground border-border absolute bottom-3 left-1/2 z-20 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs shadow-deep backdrop-blur-sm"
+					data-map-selection-dock
+				>
+					<SelectionBar
+						{ctx}
+						count={picked.size}
+						all={points.length > 0 && picked.size >= points.length}
+						range={`${points.length}`}
+						ask={{ model: of, ids: [...picked] }}
+						on_page={(selectAll) => {
+							if (selectAll) {
+								for (const p of points) picked.add(p.id);
+							} else {
+								picked.clear();
+							}
+						}}
+						on_matching={() => {
+							for (const p of points) picked.add(p.id);
+						}}
+						on_clear={() => picked.clear()}
+					>
+						{#snippet actions()}
+							<BulkActions
+								{ctx}
+								model={of}
+								{catalog}
+								config={toolbar}
+								selected={[...picked]}
+								on_settled={() => picked.clear()}
+							/>
+						{/snippet}
+					</SelectionBar>
+				</div>
+			{/if}
 		</div>
 	{/snippet}
 	<ReadGate {ctx} state={page} what={labelOf(fuselage, of)}>
@@ -740,13 +1008,21 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 	}
 	.map-point:hover .map-mark,
 	.map-point:focus-visible .map-mark,
-	.map-point[data-selected] .map-mark {
+	.map-point[data-selected] .map-mark,
+	.map-point[data-picked] .map-mark {
 		transform: scale(1.12);
 		background: var(--brand);
 		color: var(--brand-foreground);
 		box-shadow:
 			0 0 0 5px color-mix(in oklab, var(--brand) 28%, transparent),
 			var(--shadow-deep);
+	}
+	.map-point[data-draggable] {
+		cursor: grab;
+	}
+	.map-point[data-dragging] {
+		cursor: grabbing;
+		z-index: 25;
 	}
 	.map-point:focus-visible {
 		outline: none;

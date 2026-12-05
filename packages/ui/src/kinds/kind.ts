@@ -9,7 +9,6 @@ import type { Fields, FileRef, Json, Kind, KindOf, Point, Value } from '@norbita
 import { input_schema } from '@norbital-ai/store/kind';
 import { Schema, Result } from 'effect';
 import { KINDS, sortable } from './registry.js';
-import { label as title } from '@norbital-ai/store/label';
 export type { Fields, FileRef, Json, Kind, KindOf, Point, Value };
 
 /** The custom renderer registered for a built-in or tenant field. */
@@ -207,17 +206,6 @@ export function fields_text(
 		})
 		.filter(Boolean)
 		.join(' · ');
-}
-
-/** The model's shared record-label expression, evaluated against its visible fields. */
-export function recordText(
-	exposure: { record_label?: string } | undefined,
-	row: { readonly [field: string]: Value }
-): string {
-	if (exposure === undefined) return typeof row['id'] === 'string' ? row['id'] : '';
-	// Native live references (approval targets) carry the authorized target identifier, never a stored copy.
-	if (typeof row['$label'] === 'string' && row['$label'].trim() !== '') return row['$label'];
-	return title(row, exposure.record_label ?? []) ?? '';
 }
 /** One value as text in the viewer's locale; '' for none. Structured values render through `Show`, this is their summary. */
 export function format(kind: Kind, value: Value | undefined, o: ShowOptions = {}): string {

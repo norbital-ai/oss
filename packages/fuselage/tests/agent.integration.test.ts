@@ -191,6 +191,12 @@ const use =
 			finish: 'tool',
 			usage: { input: used, output: 5 }
 		});
+const useJs = (name: string, input: Json, id?: string, used?: number): Step =>
+	use('run_js', { code: `return await tools.${name}(${JSON.stringify(input)});` }, id, used);
+const jsonResult = (value: Json | undefined): Json =>
+	typeof value === 'string'
+		? Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))(value)
+		: (value ?? null);
 type Catalog = Effect.Success<Ai['Service']['catalog']>;
 const CATALOG: Catalog = { models: [{ id: 'default', label: 'Default' }], default: 'default' };
 /** The provider's script: `arm` replaces its steps and catalogue and clears its requests for the next test. */
@@ -612,7 +618,7 @@ describe('in-app turns', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { agent, user, authority, t } = yield* setup([
-					use('invite', { members: [{ email: 'invited-by-norbius@example.test', team: 'rep' }] }),
+					useJs('invite', { members: [{ email: 'invited-by-norbius@example.test', team: 'rep' }] }),
 					say('Invitation created.')
 				]);
 				const ann = yield* user('invite-admin', { admin: true });
@@ -663,7 +669,7 @@ describe('in-app turns', () => {
 							existing = randomUUID(),
 							title = `Atomic ${id}`;
 						const { agent, user, authority, t, ai } = yield* setup([
-							use('act', {
+							useJs('act', {
 								acts: {
 									'quotes.create': [{ id, title }],
 									'quotes.update': [
@@ -710,21 +716,26 @@ describe('in-app turns', () => {
 						const result = toolResults(required(ai.requests[1])).at(-1);
 						if (!fail)
 							expect(result).toMatchObject({
-								kind: 'committed',
-								stored: {
-									quotes: {
-										rows: expect.arrayContaining([
-											expect.objectContaining({ id, title, region: 'north' }),
-											expect.objectContaining({
-												id: existing,
-												title: `${title} existing`,
-												region: 'south'
-											})
-										])
+								answer: {
+									kind: 'committed',
+									stored: {
+										quotes: {
+											rows: expect.arrayContaining([
+												expect.objectContaining({ id, title, region: 'north' }),
+												expect.objectContaining({
+													id: existing,
+													title: `${title} existing`,
+													region: 'south'
+												})
+											])
+										}
 									}
 								}
 							});
-						else expect(result).not.toMatchObject({ kind: 'committed' });
+						else {
+							expect(result).not.toMatchObject({ kind: 'committed' });
+							expect(result).not.toMatchObject({ answer: { kind: 'committed' } });
+						}
 					})
 				)
 		);
@@ -777,7 +788,7 @@ describe('in-app turns', () => {
 				Effect.gen(function* () {
 					const ai = cassette();
 					ai.arm([
-						use('request_publish', {}),
+						useJs('request_publish', {}),
 						say('Waiting for approval.'),
 						say('Previous request rejected.')
 					]);
@@ -821,7 +832,7 @@ describe('in-app turns', () => {
 					// the call's own result stays as it was answered; the expiry is recorded beside it
 					expect(settled).toMatchObject({
 						content: {
-							result: { approval: { id: 'request' } },
+							result: JSON.stringify({ approval: { id: 'request' } }),
 							approval_result: { declined: true }
 						}
 					});
@@ -836,8 +847,8 @@ describe('in-app turns', () => {
 				Effect.gen(function* () {
 					const ai = cassette();
 					ai.arm([
-						use('workspace_slow', {}),
-						use('request_publish', {}),
+						useJs('workspace_slow', {}),
+						useJs('request_publish', {}),
 						say('Sub-agent and job noted.'),
 						say('Merge finished and job reported.')
 					]);
@@ -933,13 +944,13 @@ describe('in-app turns', () => {
 					let editCalls = 0;
 					const { agent, user } = yield* setupHost(
 						[
-							use('fixture_edit', { path: 'a.ts' }),
-							use('fixture_read', { path: 'a.ts' }),
-							use('fixture_edit', { path: 'a.ts' }),
-							use('fixture_read', { path: 'a.ts' }),
-							use('fixture_edit', { path: 'a.ts' }),
-							use('fixture_read', { path: 'a.ts' }),
-							use('fixture_edit', { path: 'a.ts' }),
+							useJs('fixture_edit', { path: 'a.ts' }),
+							useJs('fixture_read', { path: 'a.ts' }),
+							useJs('fixture_edit', { path: 'a.ts' }),
+							useJs('fixture_read', { path: 'a.ts' }),
+							useJs('fixture_edit', { path: 'a.ts' }),
+							useJs('fixture_read', { path: 'a.ts' }),
+							useJs('fixture_edit', { path: 'a.ts' }),
 							say('Stopped retrying the same edit.')
 						],
 						{
@@ -957,7 +968,7 @@ describe('in-app turns', () => {
 					const skipped = (yield* agent.transcript(c)).find(
 						(row) =>
 							row.role === 'tool' &&
-							row.content.name === 'fixture_edit' &&
+							row.content.name === 'run_js' &&
 							JSON.stringify(row.content.result).includes('already failed several times')
 					);
 					expect(skipped).toBeDefined();
@@ -972,8 +983,8 @@ describe('in-app turns', () => {
 					let testRuns = 0;
 					const { agent, user } = yield* setupHost(
 						Array.from({ length: 7 }, () => [
-							use('workspace_test', {}),
-							use('workspace_diagnose', {})
+							useJs('workspace_test', {}),
+							useJs('workspace_diagnose', {})
 						]).flat(),
 						{
 							workspace_test: () => ({ failing: 2, tests: { failed: 2 }, round: ++testRuns }),
@@ -993,7 +1004,7 @@ describe('in-app turns', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const ai = cassette();
-				ai.arm([use('workspace_test', {}), say('Tests are running.'), say('They failed: fixing.')]);
+				ai.arm([useJs('workspace_test', {}), say('Tests are running.'), say('They failed: fixing.')]);
 				const finish = yield* Deferred.make<void>();
 				const { agent, user } = yield* build(ai, {
 					// the call goes to the background after this wait, not the 30 s default
@@ -1036,8 +1047,8 @@ describe('in-app turns', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { agent, user, ai } = yield* setup([
-					use('read', { request: { quotes: { fields: ['title', 'nope', 'nada'] } } }),
-					use('read', {
+					useJs('read', { request: { quotes: { fields: ['title', 'nope', 'nada'] } } }),
+					useJs('read', {
 						request: {
 							quotes: { search: 'a', aggregate: { count: true } },
 							sys_user: { fields: ['nope'] }
@@ -1063,8 +1074,8 @@ describe('in-app turns', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { agent, user } = yield* setupHost([
-					use('fixture_read', { path: 'a' }),
-					use('fixture_read', { path: 'b' }),
+					useJs('fixture_read', { path: 'a' }),
+					useJs('fixture_read', { path: 'b' }),
 					say('Done.')
 				]);
 				const ann = yield* user('steps', { admin: true });
@@ -1085,7 +1096,7 @@ describe('in-app turns', () => {
 				const { agent, user } = yield* setupHost(
 					Array.from({ length: 8 }, (_, n) => [
 						use('workspace_write', { path: 'tests/a.test.ts', content: `round ${n}` }),
-						use('workspace_diagnose', { only: 'tests' })
+						useJs('workspace_diagnose', { only: 'tests' })
 					]).flat(),
 					{
 						workspace_write: () => ({ saved: ['tests/a.test.ts'] }),
@@ -1143,7 +1154,7 @@ describe('in-app turns', () => {
 				const { agent, user } = yield* setupHost(
 					Array.from({ length: 8 }, (_, n) => [
 						use('workspace_write', { path: 'src/a.ts', content: `round ${n}` }),
-						use('workspace_diagnose', {})
+						useJs('workspace_diagnose', {})
 					]).flat(),
 					{
 						workspace_write: () => ({ saved: ['src/a.ts'] }),
@@ -1226,7 +1237,7 @@ describe('in-app turns', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { agent, user } = yield* setup([
-					use('invite', { members: [] }),
+					useJs('invite', { members: [] }),
 					say('Nothing to do.')
 				]);
 				const ann = yield* user('empty-act', { admin: true });
@@ -1243,7 +1254,7 @@ describe('in-app turns', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { agent, user, authority, t } = yield* setup([
-					use('run', { automation: 'quotes_mark', input: { title: 'Never created' } }),
+					useJs('run', { automation: 'quotes_mark', input: { title: 'Never created' } }),
 					say('Understood, cancelled.')
 				]);
 				const ann = yield* user('new-turn', { team: 'rep' });
@@ -1270,8 +1281,10 @@ describe('in-app turns', () => {
 			Effect.gen(function* () {
 				const invite = (email: string) => ({
 					id: randomUUID(),
-					name: 'invite',
-					input: { members: [{ email, team: 'rep' }] }
+					name: 'run_js',
+					input: {
+						code: `return await tools.invite(${JSON.stringify({ members: [{ email, team: 'rep' }] })});`
+					}
 				});
 				const both: Step = () =>
 					answer({
@@ -1305,7 +1318,7 @@ describe('in-app turns', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const fixture = yield* setup([
-					use('act', { acts: { 'quotes.create': [{ title: 'Desk' }] } }),
+					useJs('act', { acts: { 'quotes.create': [{ title: 'Desk' }] } }),
 					say('Created the Desk quote.')
 				]);
 				return yield* Effect.gen(function* () {
@@ -1332,7 +1345,9 @@ describe('in-app turns', () => {
 						});
 						expect(required(ai.requests[0]).system).toContain('Staff brief.');
 						expect(required(ai.requests[0]).system).not.toContain('Customer brief.');
-						expect(toolResults(required(ai.requests[1]))[0]).toMatchObject({ kind: 'committed' });
+						expect(jsonResult(toolResults(required(ai.requests[1]))[0])).toMatchObject({
+							kind: 'committed'
+						});
 						// the conversation's status reaches the live lane as the turn runs and settles
 						yield* published.settled;
 						expect(
@@ -1347,7 +1362,7 @@ describe('in-app turns', () => {
 						expect(tool.at(-1)?.state).toBeNull();
 						expect(new Set(tool.map((x) => x.id)).size).toBe(1);
 						expect(required(tool.at(-1)).tool).toMatchObject({
-							name: 'act',
+							name: 'run_js',
 							args: expect.stringContaining('quotes.create'),
 							ms: expect.any(Number)
 						});
@@ -1377,7 +1392,7 @@ describe('in-app turns', () => {
 									: Stream.unwrap(
 											Deferred.await(gate).pipe(
 												Effect.as(
-													use('read', { request: { quotes: { fields: ['title'], limit: 5 } } })(
+													useJs('read', { request: { quotes: { fields: ['title'], limit: 5 } } })(
 														request
 													)
 												)
@@ -1449,7 +1464,7 @@ describe('in-app turns', () => {
 			Effect.scoped(
 				Effect.gen(function* () {
 					const fixture = yield* setup([
-						use('hq__echo', { text: 'hi' }),
+						useJs('hq__echo', { text: 'hi' }),
 						say('HQ said hi.'),
 						say('Nothing to add.')
 					]);
@@ -1461,20 +1476,18 @@ describe('in-app turns', () => {
 						yield* agent.post({ conversation: c, as: { member: ann }, text: 'ask hq' });
 						yield* agent.drain(c);
 						expect(toolNames(ai.requests[0])).toEqual(
-							expect.arrayContaining([
-								'read',
-								'act',
-								'skill',
-								'run_tool',
-								'task',
-								'hq__echo'
-							])
+							expect.arrayContaining(['run_js', 'describe_workspace', 'task'])
 						);
+						expect(toolNames(ai.requests[0])).not.toContain('run_tool');
 						expect(toolNames(ai.requests[0])).not.toContain('task_read');
 						expect(toolNames(ai.requests[0])).not.toContain('task_stop');
-						const listed = toolNames;
+						const annCatalogue = catalogueNotes(ai.requests[0]).join('\n');
+						expect(annCatalogue).toContain('tools.read');
+						expect(annCatalogue).toContain('tools.act');
+						expect(annCatalogue).toContain('tools.skill');
+						expect(annCatalogue).toContain('tools.hq__echo');
 						// an unreachable server is unavailable, never a failed turn
-						expect(listed(ai.requests[0]).some((name) => name.startsWith('down__'))).toBe(false);
+						expect(annCatalogue).not.toContain('down__');
 						// an MCP call holds for the person's card; nothing reaches the server before they approve
 						const held = (yield* agent.transcript(c)).find((row) => row.state === 'confirm');
 						if (held === undefined) throw new Error('Expected an MCP confirmation card');
@@ -1482,20 +1495,19 @@ describe('in-app turns', () => {
 						yield* agent.confirm(held.id, true, yield* authority(ann));
 						// approval executes the stored MCP call directly without a second model echo round-trip
 						expect(toolResults(required(ai.requests[1])).at(-1)).toMatchObject({
-							content: [{ type: 'text', text: 'echo: hi' }]
+							answer: { content: [{ type: 'text', text: 'echo: hi' }] }
 						});
 						const echo = JSON.stringify({ name: 'echo', arguments: { text: 'hi' } });
 						expect(hq.calls.filter((call) => JSON.stringify(call) === echo)).toHaveLength(1);
 						const d = yield* agent.start({ owner: bob });
 						yield* agent.post({ conversation: d, as: { member: bob }, text: 'anything?' });
 						yield* agent.drain(d);
-						const names = toolNames(ai.requests[2]);
+						const bobCatalogue = catalogueNotes(ai.requests[2]).join('\n');
 						// a skill is procedure, not authority: every actor may load every workspace skill
-						expect(names).toContain('skill');
-						expect(catalogueNotes(ai.requests[2]).join('\n')).toContain('- pricing — ');
+						expect(bobCatalogue).toContain('tools.skill');
+						expect(bobCatalogue).toContain('- pricing — ');
 						expect(ai.requests[2]?.system).not.toContain('pricing');
-						expect(listed(ai.requests[2]).some((name) => name.startsWith('hq__'))).toBe(false);
-						expect(listed(ai.requests[0])).toContain('hq__echo');
+						expect(bobCatalogue).not.toContain('hq__');
 						expect({ mcp: mcpServers(manifest, yield* authority(ann)) }).toMatchObject({
 							mcp: [{ name: 'hq' }]
 						});
@@ -1511,7 +1523,7 @@ describe('in-app turns', () => {
 				Effect.gen(function* () {
 					const fixture = yield* setup(
 						[
-							use('history', { query: 'x' }, 'd1', 95),
+							useJs('history', { query: 'x' }, 'd1', 95),
 							say('| Section | Summary |\n|---|---|\n| Goal | g |'),
 							say('Done.')
 						],
@@ -1548,9 +1560,9 @@ describe('in-app turns', () => {
 			Effect.scoped(
 				Effect.gen(function* () {
 					const fixture = yield* setup([
-						use('history', { query: 'x' }, 'd1', 10),
-						use('history', { query: 'y' }, 'd2', 20),
-						use('history', { query: 'z' }, 'd3', 30),
+						useJs('history', { query: 'x' }, 'd1', 10),
+						useJs('history', { query: 'y' }, 'd2', 20),
+						useJs('history', { query: 'z' }, 'd3', 30),
 						say('Done.')
 					]);
 					return yield* Effect.gen(function* () {
@@ -1584,7 +1596,7 @@ describe('in-app turns', () => {
 			Effect.gen(function* () {
 				const fixture = yield* setup(
 					[
-						use('history', { query: 'x' }, 'd1', 200_000),
+						useJs('history', { query: 'x' }, 'd1', 200_000),
 						say('| Section | Summary |\n|---|---|\n| Goal | g |'),
 						say('Done.')
 					],
@@ -1642,7 +1654,7 @@ describe('envoy conversations', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const fixture = yield* setup([
-					use('read_messages', {}, 'delivery-evidence'),
+					useJs('read_messages', {}, 'delivery-evidence'),
 					say('I checked the delivery evidence.')
 				]);
 				return yield* Effect.gen(function* () {
@@ -1713,14 +1725,20 @@ describe('envoy conversations', () => {
 						row.role === 'tool' && row.content.id === 'delivery-evidence'
 					);
 					if (tool?.role !== 'tool') throw new KitInvalid({ message: 'Missing delivery evidence tool result' });
-					const result = yield* Schema.decodeUnknownEffect(Schema.Struct({
-						messages: Schema.Array(Schema.Struct({
-							text: Schema.NullOr(Schema.String),
-							status: Schema.NullOr(Schema.String),
-							created: Schema.NullOr(Schema.String),
-							sent: Schema.NullOr(Schema.String)
-						}))
-					}))(tool.content.result);
+					const result = yield* Schema.decodeUnknownEffect(
+						Schema.fromJsonString(
+							Schema.Struct({
+								messages: Schema.Array(
+									Schema.Struct({
+										text: Schema.NullOr(Schema.String),
+										status: Schema.NullOr(Schema.String),
+										created: Schema.NullOr(Schema.String),
+										sent: Schema.NullOr(Schema.String)
+									})
+								)
+							})
+						)
+					)(tool.content.result);
 					for (const sample of samples) {
 						const projected = result.messages.find((row) => row.text === sample.text);
 						if (projected === undefined || projected.created === null)
@@ -1966,7 +1984,7 @@ describe('durable turns', () => {
 					const { t, ai, user } = fixture;
 					const root = yield* user('root', { admin: true });
 					const engine = yield* Scope.make();
-					const reading = use('read', { request: { quotes: {} } });
+					const reading = useJs('read', { request: { quotes: {} } });
 					const slow: Step = (request) =>
 						Stream.unwrap(
 							Deferred.succeed(started, undefined).pipe(
@@ -2020,7 +2038,7 @@ describe('durable turns', () => {
 			Effect.scoped(
 				Effect.gen(function* () {
 					const fixture = yield* setup([
-						use('read', { request: { quotes: {} } }),
+						useJs('read', { request: { quotes: {} } }),
 						say('interim'),
 						say('Two quotes.')
 					]);
@@ -2058,7 +2076,7 @@ describe('durable turns', () => {
 	it.live('a resumed step does not repeat a call the dead generation left running', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
-				const input = { request: { quotes: {} } };
+				const input = { code: 'return await tools.read({ request: { quotes: {} } });' };
 				const fixture = yield* setup([]);
 				return yield* Effect.gen(function* () {
 					const { t, ai, agent, user } = fixture;
@@ -2069,8 +2087,8 @@ describe('durable turns', () => {
 						text: `INSERT INTO sys_message (id, conversation, role, content, text, seq, state, mode, "as")
 							VALUES
 								('dead-question', $1, 'user', '{"text":"How many quotes?"}'::jsonb, 'How many quotes?', 1, 'consumed', 'agent', $3::jsonb),
-								('dead-assistant', $1, 'assistant', jsonb_build_object('text','', 'toolCalls', jsonb_build_array(jsonb_build_object('id','dead-call','name','read','input',$2::jsonb))), '', 2, NULL, NULL, NULL),
-								('dead-call', $1, 'tool', jsonb_build_object('id', 'dead-call', 'assistant', 'dead-assistant', 'name', 'read', 'behavior', '{}'::jsonb, 'args', $4::text), '', 3, 'running', NULL, NULL)`,
+								('dead-assistant', $1, 'assistant', jsonb_build_object('text','', 'toolCalls', jsonb_build_array(jsonb_build_object('id','dead-call','name','run_js','input',$2::jsonb))), '', 2, NULL, NULL, NULL),
+								('dead-call', $1, 'tool', jsonb_build_object('id', 'dead-call', 'assistant', 'dead-assistant', 'name', 'run_js', 'behavior', '{}'::jsonb, 'args', $4::text), '', 3, 'running', NULL, NULL)`,
 						// args is the call's input as the engine serialized it: its own text parameter, never a jsonb's rendering
 						params: [
 							c,
@@ -2090,7 +2108,7 @@ describe('durable turns', () => {
 					});
 					// the resumed step repeats the same call, then answers
 					const call = randomUUID();
-					fixture.ai.arm([use('read', input, call), say('Two quotes.')]);
+					fixture.ai.arm([use('run_js', input, call), say('Two quotes.')]);
 					yield* t.run_due();
 					const rows = yield* agent.transcript(c);
 					const tool = rows.filter((row) => row.role === 'tool');
@@ -2098,7 +2116,7 @@ describe('durable turns', () => {
 					expect(tool).toHaveLength(2);
 					expect(tool[1]?.content).toMatchObject({
 						id: call,
-						name: 'read',
+						name: 'run_js',
 						result: { error: expect.stringContaining('may have taken effect') }
 					});
 					// two steps: the resumed one (its call skipped) and the answer
@@ -2118,13 +2136,13 @@ describe('a replayed ingest takes its fewest calls', () => {
 			Effect.scoped(
 				Effect.gen(function* () {
 					const fixture = yield* setup([
-						use('read', {
+						useJs('read', {
 							request: {
 								sys_user: { where: { name: { like: '%Poa%' } }, fields: ['id', 'name', 'team'] },
 								quotes: { where: { title: { like: 'Dyson%' } }, fields: ['id', 'title', 'region'] }
 							}
 						}),
-						use('act', { acts: { 'quotes.create': [{ title: 'Dyson P8-321-NH' }] } }),
+						useJs('act', { acts: { 'quotes.create': [{ title: 'Dyson P8-321-NH' }] } }),
 						say('Opened the Dyson enquiry; Poa is the sales person on the form.')
 					]);
 					return yield* Effect.gen(function* () {
@@ -2143,11 +2161,11 @@ describe('a replayed ingest takes its fewest calls', () => {
 						const note = catalogueNotes(ai.requests[0]).join('\n');
 						expect(note).toMatch(/- sys_user\(/);
 						expect(note).toMatch(/- quotes\(.*title: text/);
-						expect(toolResults(required(ai.requests[1]))[0]).toMatchObject({
+						expect(jsonResult(toolResults(required(ai.requests[1]))[0])).toMatchObject({
 							sys_user: { rows: [{ id: poa, name: 'Poa', team: 'rep' }] },
 							quotes: { rows: [] }
 						});
-						expect(toolResults(required(ai.requests[2])).at(-1)).toMatchObject({
+						expect(jsonResult(toolResults(required(ai.requests[2])).at(-1))).toMatchObject({
 							kind: 'committed'
 						});
 					}).pipe(Effect.provide(fixture.context));
@@ -2179,7 +2197,7 @@ describe('an agent-started automation run is a job', () => {
 	const started = (fail: boolean) =>
 		Effect.gen(function* () {
 			const fixture = yield* setup([
-				use('run', { automation: 'quotes_tally', input: { title: 'Desk', fail } }),
+				useJs('run', { automation: 'quotes_tally', input: { title: 'Desk', fail } }),
 				say('Started the tally.')
 			]);
 			const { agent, user, ai, authority } = fixture;
@@ -2192,15 +2210,17 @@ describe('an agent-started automation run is a job', () => {
 			if (held === undefined) throw new KitInvalid({ message: 'Expected the start to wait for confirmation' });
 			const { reply } = yield* agent.confirm(held.id, true, yield* authority(root));
 			expect(reply?.text).toBe('Started the tally.');
-			const answer = toolResults(required(ai.requests[1]))[0];
+			const answer = Schema.decodeUnknownSync(
+				Schema.Struct({
+					answer: Schema.Struct({ job: Schema.String, run: Schema.String, note: Schema.String })
+				})
+			)(toolResults(required(ai.requests[1]))[0]).answer;
 			expect(answer).toMatchObject({
 				job: expect.any(String),
 				run: expect.any(String),
 				note: expect.stringContaining('Its end arrives by itself')
 			});
-			const { job, run } = Schema.decodeUnknownSync(
-				Schema.Struct({ job: Schema.String, run: Schema.String })
-			)(answer);
+			const { job, run } = answer;
 			// the start was confirmed outside any turn: its job is the run, which `wait` finds from every later turn
 			expect(job).toBe(run);
 			return { fixture, c, job, run };
@@ -2276,12 +2296,12 @@ describe('a replayed ingest: job, steering message, windows, act, read-back', ()
 						let open = () => {};
 						ingestGate = new Promise<void>((resolve) => (open = resolve));
 						ai.arm([
-							use('read_file', { id: file.id }),
+							useJs('read_file', { id: file.id }),
 							say('Reading the tender; I file its lines when it is read.'),
 							// the wake-up turn, opened by the job's message
-							use('read_file', { id: 'o1', offset: 5, limit: 2 }),
-							use('act', { acts: { 'quotes.create': [{ title: 'Lot 7 at 12.50' }] } }),
-							use('read', {
+							useJs('read_file', { id: 'o1', offset: 5, limit: 2 }),
+							useJs('act', { acts: { 'quotes.create': [{ title: 'Lot 7 at 12.50' }] } }),
+							useJs('read', {
 								request: { quotes: { where: { title: { eq: 'Lot 7 at 12.50' } } } }
 							}),
 							say('Filed Lot 7 at 12.50 and read it back against the table.')
@@ -2301,7 +2321,7 @@ describe('a replayed ingest: job, steering message, windows, act, read-back', ()
 						}
 						const { reply } = yield* Fiber.join(turn);
 						expect(reply?.text).toBe('Reading the tender; I file its lines when it is read.');
-						expect(toolResults(required(ai.requests[1]))[0]).toEqual({
+						expect(jsonResult(toolResults(required(ai.requests[1]))[0])).toEqual({
 							reading: 'tender.pdf',
 							job: expect.any(String),
 							note: expect.stringContaining('wait { jobs:')
@@ -2359,9 +2379,9 @@ describe('a replayed ingest: job, steering message, windows, act, read-back', ()
 	);
 });
 describe('the host tool catalogue', () => {
-	it.live('lists a host tool in the fixed tool list, called by its own name', () =>
+	it.live('lists a host tool in the Code Mode SDK, called via run_js', () =>
 		Effect.scoped(Effect.gen(function* () {
-			const { agent, user, ai, context } = yield* setupHost([use('plans', {}), say('Done.')]);
+			const { agent, user, ai, context } = yield* setupHost([useJs('plans', {}), say('Done.')]);
 			return yield* Effect.gen(function* () {
 				const root = yield* user('root', { admin: true });
 				const c = yield* agent.start({ owner: root });
@@ -2369,10 +2389,11 @@ describe('the host tool catalogue', () => {
 				yield* agent.drain(c);
 				const [request, called] = ai.requests;
 				if (request === undefined || called === undefined) throw new Error('The native host script needs two model steps.');
-				expect(request.tools).toContainEqual(expect.objectContaining({ name: 'plans', description: 'Reads a plan.' }));
+				expect(toolNames(request)).not.toContain('plans');
 				expect(called.tools).toEqual(request.tools);
-				expect(catalogueNotes(request).join('\n')).not.toContain('plans');
-				expect(toolResults(called)).toContainEqual({ plan: 'Current plan' });
+				expect(catalogueNotes(request).join('\n')).toContain('tools.plans');
+				expect(catalogueNotes(request).join('\n')).toContain('Reads a plan.');
+				expect(toolResults(called)).toContainEqual(JSON.stringify({ plan: 'Current plan' }));
 				expect(ai.requests).toHaveLength(2);
 			}).pipe(Effect.provide(context));
 		}))
@@ -2380,7 +2401,7 @@ describe('the host tool catalogue', () => {
 	it.live('a confirmed host call executes directly on approval without model echo and keeps its view', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const { agent, user, authority, ai, context } = yield* setupHost([
-				use('stamp', { message: 'Add notes' }),
+				useJs('stamp', { message: 'Add notes' }),
 				say('Done.')
 			]);
 			return yield* Effect.gen(function* () {
@@ -2395,13 +2416,15 @@ describe('the host tool catalogue', () => {
 				// direct execution: host tool ran once with stored args and model got real result on request #2
 				expect(stamped).toEqual([{ message: 'Add notes' }]);
 				expect(ai.requests).toHaveLength(2);
-				expect(toolResults(required(ai.requests[1])).at(-1)).toEqual({ ok: true, stamped: true });
+				expect(toolResults(required(ai.requests[1])).at(-1)).toEqual({
+					answer: { ok: true, stamped: true }
+				});
 				const settled = (yield* agent.transcript(c)).find((row) => row.id === held.id);
 				expect(settled?.state).toBeNull();
 				// the panel reads the settled card's step line from its stored view, as it reads a call's that needed no card
 				expect(settled?.content).toMatchObject({
 					view: { icon: 'lucide:stamp', verb: 'Stamped', target: 'Add notes', doing: 'Stamping…' },
-					result: { ok: true, stamped: true }
+					result: { answer: { ok: true, stamped: true } }
 				});
 			}).pipe(Effect.provide(context));
 		}))
@@ -2409,7 +2432,7 @@ describe('the host tool catalogue', () => {
 	it.live('declining a held host call does not execute it and resumes with declined result', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const { agent, user, authority, ai, context } = yield* setupHost([
-				use('stamp', { message: 'Skip me' }),
+				useJs('stamp', { message: 'Skip me' }),
 				say('Understood.')
 			]);
 			return yield* Effect.gen(function* () {
@@ -2426,10 +2449,10 @@ describe('the host tool catalogue', () => {
 			}).pipe(Effect.provide(context));
 		}))
 	);
-	it.live('a host tool called through run_tool is told to call it by name', () =>
+	it.live('a non-direct host tool called directly is told to run inside run_js', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const { agent, user, ai, context } = yield* setupHost([
-				use('run_tool', { name: 'plans', input: {} }),
+				use('plans', {}),
 				say('Done.')
 			]);
 			return yield* Effect.gen(function* () {
@@ -2438,7 +2461,7 @@ describe('the host tool catalogue', () => {
 				yield* agent.post({ conversation: c, as: { member: root }, text: 'A plan?' });
 				yield* agent.drain(c);
 				expect(toolResults(required(ai.requests[1]))).toContainEqual({
-					error: "'plans' is in your tool list: call it by its own name."
+					error: "'plans' runs inside run_js: await tools.plans(input)."
 				});
 			}).pipe(Effect.provide(context));
 		}))
@@ -2472,8 +2495,8 @@ describe('a tool answer that stops short says so in itself', () => {
 			Effect.gen(function* () {
 				const titles = ['Paged one', 'Paged two', 'Paged three'];
 				const fixture = yield* setup([
-					use('act', { acts: { 'quotes.create': titles.map((title) => ({ title })) } }),
-					use('read', {
+					useJs('act', { acts: { 'quotes.create': titles.map((title) => ({ title })) } }),
+					useJs('read', {
 						request: { quotes: { where: { title: { like: 'Paged %' } }, limit: 2 } }
 					}),
 					say('Three.')
@@ -2488,7 +2511,7 @@ describe('a tool answer that stops short says so in itself', () => {
 					const held = (yield* agent.transcript(c)).find((row) => row.state === 'confirm');
 					if (held === undefined) throw new Error('Expected the write to wait for confirmation');
 					yield* agent.confirm(held.id, true, yield* authority(root));
-					expect(toolResults(required(ai.requests[2])).at(-1)).toMatchObject({
+					expect(jsonResult(toolResults(required(ai.requests[2])).at(-1))).toMatchObject({
 						quotes: { total: 3, next: expect.any(String) }
 					});
 					expect(JSON.stringify(ai.requests[2]?.messages)).not.toContain('stopped short');
@@ -2500,10 +2523,10 @@ describe('a tool answer that stops short says so in itself', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const fixture = yield* setup([
-					use('act', {
+					useJs('act', {
 						acts: { 'quotes.create': [{ title: `Long ${'x'.repeat(BOUNDS.cellBytes + 1_000)}` }] }
 					}),
-					use(
+					useJs(
 						'read',
 						{ request: { quotes: { where: { title: { like: 'Long %' } } } } },
 						'long-read'
@@ -2528,15 +2551,15 @@ describe('a tool answer that stops short says so in itself', () => {
 			Effect.scoped(
 				Effect.gen(function* () {
 					const fixture = yield* setup([
-						use('act', {
+						useJs('act', {
 							acts: { 'quotes.create': [{ title: `Long ${'x'.repeat(BOUNDS.cellBytes + 1_000)}` }] }
 						}),
-						use(
-						'read',
-						{ request: { quotes: { where: { title: { like: 'Long %' } } } } },
-						'long-read'
-					),
-						use('read_output', { call: 'not-a-call', offset: 0 }, 'read-more'),
+						useJs(
+							'read',
+							{ request: { quotes: { where: { title: { like: 'Long %' } } } } },
+							'long-read'
+						),
+						useJs('read_output', { call: 'not-a-call', offset: 0 }, 'read-more'),
 						say('One.')
 					]);
 					return yield* Effect.gen(function* () {
@@ -2545,7 +2568,7 @@ describe('a tool answer that stops short says so in itself', () => {
 						const c = yield* agent.start({ owner: root });
 						yield* agent.post({ conversation: c, as: { member: root }, text: 'Long quotes?' });
 						yield* agent.drain(c);
-						expect(toolResults(required(ai.requests[3])).at(-1)).toMatchObject({
+						expect(jsonResult(toolResults(required(ai.requests[3])).at(-1))).toMatchObject({
 							note: expect.stringContaining('this is the latest clipped result')
 						});
 					}).pipe(Effect.provide(fixture.context));
@@ -2557,11 +2580,11 @@ describe('a tool answer that stops short says so in itself', () => {
 			Effect.gen(function* () {
 				const bad = { request: { nope: { limit: 1 } } };
 				const fixture = yield* setup([
-					use('read', bad, 'bad-1'),
-					use('read', bad, 'bad-2'),
-					use('read', bad, 'bad-3'),
-					use('read', { request: { quotes: { limit: 1 } } }, 'good'),
-					use('read', bad, 'bad-4'),
+					useJs('read', bad, 'bad-1'),
+					useJs('read', bad, 'bad-2'),
+					useJs('read', bad, 'bad-3'),
+					useJs('read', { request: { quotes: { limit: 1 } } }, 'good'),
+					useJs('read', bad, 'bad-4'),
 					say('One.')
 				]);
 				return yield* Effect.gen(function* () {
@@ -2612,7 +2635,7 @@ describe('a turn never settles silently', () => {
 							tool_calls: [
 								{
 									id: 'g1',
-									name: 'read',
+									name: 'run_js',
 									input: {},
 									invalid: 'Expected double-quoted property name in JSON at position 12'
 								}
@@ -2655,7 +2678,13 @@ describe('metering', () => {
 						expect(fixture.t.fakes.logs.some((row) => row.event === 'ai.request')).toBe(true);
 						return answer({
 							content: '',
-							tool_calls: [{ id: 'd1', name: 'history', input: { query: 'x' } }],
+							tool_calls: [
+								{
+									id: 'd1',
+									name: 'run_js',
+									input: { code: "return await tools.history({ query: 'x' });" }
+								}
+							],
 							finish: 'tool',
 							usage: { input: 3, output: 1, cost: 6, call: 'gen-1' }
 						});
@@ -2814,7 +2843,7 @@ describe('a conversation keeps its prefix, its steps and its verifier bounded', 
 						expect(after.system).toBe(before.system);
 						// one appended note of what changed, before the new message's step closes
 						expect(catalogueNotes(after).at(-1)).toBe(
-					'[note]\n[Catalogue changed by a merge]\nSkills (skill reads one or several via requests):\n- quoting — How we quote'
+					'[note]\n[Catalogue changed by a merge]\nSkills (tools.skill reads one or several via requests):\n- quoting — How we quote'
 				);
 						// everything the first step sent but its closing note is the same bytes now
 						expect(after.messages.slice(0, before.messages.length - 1)).toEqual(before.messages.slice(0, -1));
@@ -2826,7 +2855,7 @@ describe('a conversation keeps its prefix, its steps and its verifier bounded', 
 	it.live('a turn of distinct successful calls stops at the step cap', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const { agent, user, ai, context } = yield* setupHost(
-				Array.from({ length: AGENT_LIMITS.steps + 5 }, (_, n) => use('fixture_read', { n }))
+				Array.from({ length: AGENT_LIMITS.steps + 5 }, (_, n) => useJs('fixture_read', { n }))
 			);
 			return yield* Effect.gen(function* () {
 				const ann = yield* user('steps-cap', { admin: true });
@@ -2908,7 +2937,7 @@ describe('nothing started in the background ends silently', () => {
 			Effect.scoped(
 				Effect.gen(function* () {
 					const ai = cassette();
-					ai.arm([use('slow_check', {}), say('Checking.')]);
+					ai.arm([useJs('slow_check', {}), say('Checking.')]);
 					const { t, agent, user, context } = yield* build(ai, {
 						host_inline_ms: 10,
 						host_tools: [
@@ -3021,7 +3050,7 @@ describe('nothing started in the background ends silently', () => {
 						const other = cassette([
 					(request) => Stream.unwrap(Deferred.succeed(started, undefined).pipe(
 						Effect.andThen(Deferred.await(gate)),
-						Effect.as(use('read', { request: { quotes: { fields: ['title'] } } })(request))
+						Effect.as(useJs('read', { request: { quotes: { fields: ['title'] } } })(request))
 					)),
 					say('Should not be asked.')
 				]);
@@ -3089,8 +3118,8 @@ describe('system agent tasks', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { agent, t } = yield* armed([
-					use('run', { automation: 'quotes_mark', input: { title: 'held' } }, 'start'),
-					use('act', { acts: { 'quotes.create': [{ title: 'by the system agent' }] } }, 'write'),
+					useJs('run', { automation: 'quotes_mark', input: { title: 'held' } }, 'start'),
+					useJs('act', { acts: { 'quotes.create': [{ title: 'by the system agent' }] } }, 'write'),
 					say('Filed one quote.')
 				]);
 				const conversation = yield* agent.task({
@@ -3113,12 +3142,12 @@ describe('system agent tasks', () => {
 					conversationRow({ id: conversation, updated_at: '2026-01-01T00:00:00Z', status: 'idle', model: 'm', kind: 'task' })
 						.kind
 				).toBe('task');
-				// no person attends: no page control, no plan card, and the automation start is refused in words
+				// no person attends: no plan card, and the automation start is refused in words
 				const [first, second] = taskAi.requests;
-				for (const waits of ['page', 'update_plan', 'run', 'ask', 'decide', 'invite', 'sync'])
+				for (const waits of ['update_plan', 'run', 'ask', 'decide', 'invite', 'sync'])
 					expect(toolNames(first)).not.toContain(waits);
 				// it holds what its host offered it, though no policy names the tool
-				expect(toolNames(first)).toContain('task_report');
+				expect(catalogueNotes(first).join('\n')).toContain('tools.task_report');
 				// `run` is not in its list: the call answers that there is no such tool
 				expect(JSON.stringify(toolResults(required(second))[0])).toMatch(/run/);
 				// a write its policies grant goes through as the system
@@ -3138,8 +3167,9 @@ describe('system agent tasks', () => {
 				const chat = yield* agent.start({ owner: bob });
 				yield* agent.post({ conversation: chat, as: { member: bob }, text: 'Hi' });
 				yield* agent.drain(chat);
-				expect(toolNames(taskAi.requests[0])).toContain('send_feedback');
-				expect(toolNames(taskAi.requests[0])).not.toContain('by_policy');
+				const bobCatalogue = catalogueNotes(taskAi.requests[0]).join('\n');
+				expect(bobCatalogue).toContain('tools.send_feedback');
+				expect(bobCatalogue).not.toContain('by_policy');
 			})
 		)
 	);

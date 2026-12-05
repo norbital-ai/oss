@@ -342,7 +342,11 @@ export function open_ai_chat(config: OpenAiChatConfig, options: HttpOptions = {}
 					},
 					catch: Port.failure('ai')
 				});
-				const req = yield* HttpClientRequest.bodyJson(
+				const bodyJson = yield* Effect.try({
+					try: () => JSON.stringify(body),
+					catch: Port.failure('ai')
+				});
+				const req = HttpClientRequest.bodyText(
 					HttpClientRequest.post(`${baseUrl}/chat/completions`, {
 						headers: {
 							'content-type': 'application/json',
@@ -351,9 +355,10 @@ export function open_ai_chat(config: OpenAiChatConfig, options: HttpOptions = {}
 								: { authorization: `Bearer ${config.credential}` })
 						}
 					}),
-					body
-				).pipe(Effect.mapError(Port.failure('ai')));
-				const promptChars = JSON.stringify(body).length;
+					bodyJson,
+					'application/json'
+				);
+				const promptChars = bodyJson.length;
 				const fallbackId = `chat_${crypto.randomUUID()}`;
 				let metered = false;
 				const computeCost = (aborted: boolean) => {
@@ -473,7 +478,7 @@ export function open_ai_chat(config: OpenAiChatConfig, options: HttpOptions = {}
 						})
 					);
 				}
-				const accept = Effect.fn('OpenAiChat.chunk')(function* (
+				const accept = Effect.fnUntraced(function* (
 					chunk: Schema.Schema.Type<typeof Chunk>,
 					whole: boolean
 				) {
@@ -557,7 +562,6 @@ export function open_ai_chat(config: OpenAiChatConfig, options: HttpOptions = {}
 					)
 				);
 				const { input, output, cost } = computeCost(false);
-				yield* settleMeter(false);
 				const toolCalls = calls.map((c) =>
 					Option.match(parseJson(c.args === '' ? '{}' : c.args), {
 						onSome: (input) => ({
@@ -597,6 +601,7 @@ export function open_ai_chat(config: OpenAiChatConfig, options: HttpOptions = {}
 					}
 				};
 				yield* Queue.offer(queue, { _tag: 'Response', response });
+				yield* settleMeter(false);
 				yield* Queue.end(queue);
 			}).pipe(
 				provide_http(options),

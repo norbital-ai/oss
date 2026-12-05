@@ -373,31 +373,55 @@ type OwnedRef<F> = OfKind<F, { kind: 'ref'; owned: true }>;
 type Exposed<S, X> = S extends { outputs: { default: unknown } }
 	? X
 	: 'error: a model without outputs.default is not exposed: declare it first';
+type FieldExclusion<Field extends string = string> = { readonly exclude: readonly Field[] };
+type WriteFields<Field extends string = string> = 'all' | readonly Field[] | FieldExclusion<Field>;
 /** A write tree: `fields`, then one nested tree per child relation; a root's `Reserved` keys are no relation. */
-type ColumnTreeFor<L, Field extends string, Reserved extends string = never> = { readonly fields: readonly Field[] } & {
+type ColumnTreeFor<
+	L,
+	Field extends string,
+	Reserved extends string = never,
+	RootFields = readonly Field[]
+> = { readonly fields: RootFields } & {
 	readonly [R in Exclude<keyof L, 'fields' | Reserved>]: ColumnTreeFor<L[R], string>;
 };
-type CreateFor<S, F> = ColumnTreeFor<Part<S, 'create'>, Writable<F>, 'filled' | 'transform' | 'effect'> & {
+type CreateFor<S, F> = ColumnTreeFor<
+	Part<S, 'create'>,
+	Writable<F>,
+	'filled' | 'transform' | 'effect',
+	WriteFields<Writable<F>>
+> & {
 	/** Fields the transform fills when the writer omits them, in the same tree. */
 	filled?: ColumnTreeFor<Part<Part<S, 'create'>, 'filled'>, Writable<F>>;
 	transform?: unknown;
 	effect?: unknown;
 };
-type UpdateFor<S, F> = ColumnTreeFor<Part<S, 'update'>, Exclude<Writable<F>, OwnedRef<F>>, 'transform' | 'effect'> & {
+type UpdateFor<S, F> = ColumnTreeFor<
+	Part<S, 'update'>,
+	Exclude<Writable<F>, OwnedRef<F>>,
+	'transform' | 'effect',
+	WriteFields<Exclude<Writable<F>, OwnedRef<F>>>
+> & {
 	transform?: unknown;
 	effect?: unknown;
 };
-type OutputFields<Field extends string = string> = 'all' | readonly Field[];
-/** A model output names its fields, then one nested output per related model. */
-type ReadOutput = {
-	readonly fields: OutputFields;
-	readonly [relation: string]: OutputFields | ReadOutput;
-};
-type OutputFor<L, Field extends string> = { readonly fields: OutputFields<Field> } & {
-	readonly [R in Exclude<keyof L, 'fields'>]: OutputFor<L[R], string>;
-};
+type OutputFields<Field extends string = string, Root extends boolean = false> =
+	| 'all'
+	| readonly Field[]
+	| (Root extends true ? FieldExclusion<Field> : never);
+/** A model output names its fields (or `'all'`), then one nested output per related model. */
+type ReadOutput =
+	| 'all'
+	| {
+			readonly fields: OutputFields<string, true>;
+			readonly [relation: string]: OutputFields<string, true> | ReadOutput;
+	  };
+type OutputFor<L, Field extends string, Root extends boolean = false> = L extends 'all'
+	? 'all'
+	: { readonly fields: OutputFields<Field, Root> } & {
+			readonly [R in Exclude<keyof L, 'fields'>]: OutputFor<L[R], string>;
+	  };
 type OutputsFor<O, F, C> = {
-	readonly [N in keyof O]: OutputFor<O[N], (keyof F | keyof C) & string>;
+	readonly [N in keyof O]: OutputFor<O[N], (keyof F | keyof C) & string, true>;
 };
 type Part<S, K extends string> = S extends { [P in K]: infer V } ? V : {};
 
@@ -601,20 +625,32 @@ export type ColumnTree = {
 };
 /** A write verb as the literal holds it: its column tree, with the verb's bodies beside the root's relations. */
 type WriteVerb = {
-	readonly fields: readonly string[];
+	readonly fields: WriteFields;
 	transform?: GeneratorBody;
 	effect?: GeneratorBody;
-	readonly [relation: string]: readonly string[] | ColumnTree | GeneratorBody | undefined;
+	readonly [relation: string]: WriteFields | ColumnTree | GeneratorBody | undefined;
 };
+/** Filter `all` by `ex`, refusing any excluded name not in `all`. */
+export function exclude_fields(
+	all: readonly string[],
+	ex: readonly string[],
+	label: string
+): readonly string[] {
+	const bad = ex.find((f) => !all.includes(f));
+	if (bad !== undefined) throw new Error(`${label}: unknown field '${bad}'`);
+	return all.filter((f) => !ex.includes(f));
+}
 /**
  * Lower a proved author tree once; engine admission and storage continue to address resolved paths. `reserved` names the
- * root's keys that are no relation (a verb's bodies, a grant's `verdict`).
+ * root's keys that are no relation (a verb's bodies, a grant's `verdict`). When `all` is supplied, the root's `fields`
+ * may be `'all'` or `{ exclude: [...] }`, expanded into canonical column names.
  */
 export function column_layers(
 	root: string,
 	tree: unknown,
 	reserved: readonly string[] = [],
-	label = 'write tree'
+	label = 'write tree',
+	all?: readonly string[]
 ): LayerColumns {
 	const layers = new Map<string, readonly string[]>();
 	// built per call, not at module scope, where it keeps this module and Effect in a guest bundle without bodies
@@ -632,12 +668,30 @@ export function column_layers(
 			throw new Error(
 				`${label} '${path}': child relations take { fields: ['a', 'b'] } directly — never nest '${nestedVerb}' inside a relation`
 			);
-		const fields = columns(node['fields']);
-		if (Result.isFailure(fields))
-			throw new Error(
-				`${label} '${path}.fields': lists column names ['a', 'b'] ('all' is an output's): ${fields.failure.message}`
-			);
-		layers.set(path, fields.success);
+		const raw = node['fields'];
+		let list: readonly string[];
+		if (depth === 1 && all !== undefined && raw === 'all') list = [...all];
+		else if (
+			depth === 1 &&
+			all !== undefined &&
+			Predicate.isReadonlyObject(raw) &&
+			!Array.isArray(raw) &&
+			Object.keys(raw).length === 1 &&
+			'exclude' in raw
+		) {
+			const ex = columns(raw['exclude']);
+			if (Result.isFailure(ex))
+				throw new Error(`${label} '${path}.fields.exclude': ${ex.failure.message}`);
+			list = exclude_fields(all, ex.success, `${label} '${path}.fields.exclude'`);
+		} else {
+			const fields = columns(raw);
+			if (Result.isFailure(fields))
+				throw new Error(
+					`${label} '${path}.fields': lists column names ['a', 'b'] ('all' is an output's): ${fields.failure.message}`
+				);
+			list = fields.success;
+		}
+		layers.set(path, list);
 		for (const [relation, child] of Object.entries(node)) {
 			if (relation === 'fields' || (depth === 1 && reserved.includes(relation))) continue;
 			if (relation.includes('.')) throw new Error(`${label} '${path}.${relation}': use a nested column tree`);

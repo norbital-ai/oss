@@ -17,6 +17,23 @@ import { syncs_of } from '../sync/index.ts';
 
 /** How many queued runs of one platform automation a claim takes at once; they run one after another. */
 const PLATFORM_BATCH = 1000;
+const BootCheck = Schema.Struct({ dirty: Schema.Boolean, next: Schema.NullOr(Schema.String) });
+const BootResult = Schema.Struct({
+	...CapturedResult.fields,
+	next: Schema.NullOr(Schema.String),
+	failed: Schema.Array(Schema.String),
+	released: Schema.Array(Schema.String)
+});
+const ClaimResult = Schema.Struct({
+	...CapturedResult.fields,
+	runs: Schema.Array(RowSchema),
+	failed: Schema.Array(Schema.String),
+	next: Schema.NullOr(Schema.String)
+});
+const StopResult = Schema.Struct({
+	...CapturedResult.fields,
+	rows: Schema.Array(RunViewRow)
+});
 
 export const makeRunStore = Effect.fn('Runs.store')(function* (
 	parking: Pick<ReturnType<typeof makeParking>, 'parked'>,
@@ -37,7 +54,7 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 		return runPiece(c,
 			'lost',
 			`UPDATE sys_run SET leases = leases + CASE WHEN ${closed} THEN 0 ELSE 1 END, due_at = ${at}::timestamptz, state = CASE WHEN ${fails} THEN 'failed' ELSE 'queued' END, finished_at = CASE WHEN ${fails} THEN ${at}::timestamptz END, error = CASE WHEN ${over}::text IS NOT NULL THEN jsonb_build_object('code', 'cpu_budget', 'message', ${over}::text) WHEN cause = 'handoff' THEN '{"code":"lost_lease","message":"The host was lost before the request answered."}'::jsonb WHEN ${closed} THEN NULL WHEN leases < 3 THEN error ELSE '{"code":"lost_lease","message":"The run lost its lease 3 times."}'::jsonb END WHERE state = 'running' AND (${where})`,
-			{ returning: 'id, state, due_at' }
+			{ returning: 'id, automation, state, due_at' }
 		);
 	};
 	const boot = Effect.fn('Runs.boot')(function* (overran?: string) {
@@ -62,7 +79,7 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 				OR ${missingBackfill}) AS dirty,
 				(SELECT min(due_at) FROM sys_run WHERE state = 'queued')::text AS next`;
 			const checked = yield* db.one(
-				Schema.Struct({ dirty: Schema.Boolean, next: Schema.NullOr(Schema.String) }),
+				BootCheck,
 				writeSyncs.length === 0 ? { text: `SELECT ${checkSelect}`, params: check.params } : check.sql(checkSelect)
 			);
 			if (Option.isSome(checked) && !checked.value.dirty) {
@@ -87,12 +104,7 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 			);
 			enqueueBackfills(m, c, nowIso);
 			const result = yield* nativeCommit(db.write, live.publish, c,
-				Schema.Struct({
-					...CapturedResult.fields,
-					next: Schema.NullOr(Schema.String),
-					failed: Schema.Array(Schema.String),
-					released: Schema.Array(Schema.String)
-				}),
+				BootResult,
 					`least((SELECT min(due_at) FROM sys_run WHERE state = 'queued'), (SELECT min(due_at) FROM lost WHERE state = 'queued'), ${next_due(c)})::text AS next,
 					(SELECT coalesce(jsonb_agg(id), '[]'::jsonb) FROM lost WHERE state = 'failed') AS failed,
 					(SELECT coalesce(jsonb_agg(id), '[]'::jsonb) FROM released) AS released`
@@ -112,7 +124,11 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 	 * ran out.
 	 */
 	const claim = Effect.fn('Runs.claim')(function* (now: number, pruned: boolean = false) {
-			if (parking.parked) return [];
+			const empty: { readonly runs: readonly (typeof RowSchema.Type)[]; readonly next: string | null | undefined } = {
+				runs: [],
+				next: undefined
+			};
+			if (parking.parked) return empty;
 			const c = new Chain(),
 				due = c.p(iso(now)),
 				authored = c.p(Object.keys(m.automations));
@@ -131,13 +147,37 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 				WHERE q.id IN (SELECT id FROM queue_head) AND q.state IN ('queued', 'waiting')`,
 				{ returning: 'q.*' }
 			);
+			c.cte(
+				'post_busy',
+				`SELECT automation, count(*)::int AS n FROM (
+					SELECT automation FROM sys_run WHERE state = 'running' AND id NOT IN (SELECT id FROM lost)
+					UNION ALL
+					SELECT automation FROM claimed
+				) r GROUP BY automation`
+			);
 			const result = yield* nativeCommit(db.write, live.publish, c,
-				Schema.Struct({ ...CapturedResult.fields, runs: Schema.Array(RowSchema), failed: Schema.Array(Schema.String) }),
+				ClaimResult,
 				`(SELECT coalesce(jsonb_agg((to_jsonb(x) - '__fuselage_capture') || jsonb_build_object('due_at', x.due_at::text) ORDER BY x.due_at, x.id), '[]'::jsonb) FROM claimed x) AS runs,
-				(SELECT coalesce(jsonb_agg(id), '[]'::jsonb) FROM lost WHERE state = 'failed') AS failed`
+				(SELECT coalesce(jsonb_agg(id), '[]'::jsonb) FROM lost WHERE state = 'failed') AS failed,
+				least(
+					(SELECT min(q.due_at) FROM sys_run q LEFT JOIN post_busy b ON b.automation = q.automation
+						WHERE q.state IN ('queued', 'waiting') AND q.due_at < 'infinity'
+							AND q.id NOT IN (SELECT id FROM claimed)
+							AND ${room(c, 'q')} > 0),
+					(SELECT min(l.due_at) FROM lost l LEFT JOIN post_busy b ON b.automation = l.automation
+						WHERE l.state = 'queued' AND ${room(c, 'l')} > 0),
+					least(
+						(SELECT min(s.started_at) FROM sys_run s WHERE s.state = 'running' AND s.id NOT IN (SELECT id FROM lost)),
+						(SELECT min(started_at) FROM claimed)
+					) + interval '${RUN_LEASE_MS} milliseconds'
+				)::text AS next`
 			);
 			if (result.failed.length > 0) yield* PubSub.publish(ends, result.failed);
-			return result.runs;
+			const answer: { readonly runs: readonly (typeof RowSchema.Type)[]; readonly next: string | null | undefined } = {
+				runs: result.runs,
+				next: result.next
+			};
+			return answer;
 		});
 	/**
 	 * When a claim next has work: the earliest queued run or waiting deadline with room, or the earliest lease to run
@@ -179,7 +219,7 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 				WHERE id = $1 AND state IN ('queued', 'running', 'waiting')`,
 				{ returning: RUN_VIEW_COLUMNS });
 			const result = yield* nativeCommit(db.write, live.publish, c,
-				Schema.Struct({ ...CapturedResult.fields, rows: Schema.Array(RunViewRow) }),
+				StopResult,
 				"(SELECT coalesce(jsonb_agg(to_jsonb(s) - '__fuselage_capture'), '[]'::jsonb) FROM stopped s) AS rows");
 			if (result.rows.length > 0) {
 				const halt = halts.get(id);

@@ -14,7 +14,7 @@ import type { Json } from '../../../decl/values.ts';
 import { layered } from '../../manifest.ts';
 import { row as systemRow } from '../../system/rows.ts';
 import { bounded } from '../context.ts';
-import { FIXED_NAMES, runToolTool } from './definitions.ts';
+import { FIXED_NAMES } from './definitions.ts';
 import { conversationFiles, namedFiles, recordFile, storeFile } from './files.ts';
 import { attach, err, mcpName, ok, validatorFor } from './helpers.ts';
 import { jobId, JOBS } from './jobs.ts';
@@ -25,7 +25,6 @@ import {
 	type AddTool,
 	type AgentTool,
 	type BoundTool,
-	type Catalogue,
 	type HoldTool,
 	type ToolContext
 } from './types.ts';
@@ -40,7 +39,6 @@ export const bindContributedTools = Effect.fn('AgentTool.bindContributed')(funct
 	add: AddTool,
 	hold: HoldTool,
 	mcpEntries: Map<string, BoundTool>,
-	runMcp: Catalogue['run'],
 	agent: boolean,
 	staff: boolean
 ) {
@@ -124,12 +122,6 @@ export const bindContributedTools = Effect.fn('AgentTool.bindContributed')(funct
 			mcpEntries
 		);
 	}
-
-	add(runToolTool, function* (i, callId) {
-		if (FIXED_NAMES.has(i.name) || hostOffered.some((tool) => tool.name === i.name))
-			return err(`'${i.name}' is in your tool list: call it by its own name.`);
-		return yield* runMcp(i.name, i.input === undefined ? {} : i.input, callId);
-	});
 
 	const viaConnection = Effect.fnUntraced(function* (
 		integration: string,

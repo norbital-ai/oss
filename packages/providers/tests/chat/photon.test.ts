@@ -488,7 +488,8 @@ describe('Photon', () => {
 			const { messages } = yield* Effect.promise(() =>
 				connection.deliver(webhook(body, sign(body)), body)
 			);
-			const fetching = messages[0]?.files?.[0]?.fetch?.().then(
+			const first = messages[0];
+			const fetching = (first && 'files' in first ? first.files?.[0]?.fetch?.() : undefined)?.then(
 				() => 'read',
 				(error: Error) => error.message
 			);

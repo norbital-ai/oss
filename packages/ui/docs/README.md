@@ -12,7 +12,7 @@ logic and tenant presentation decisions in the workspace that uses them.
 | Layer               | Responsibility                                                                                                  |
 | ------------------- | --------------------------------------------------------------------------------------------------------------- |
 | Design foundation   | Tokens, base styles, typography, colour, editor themes, logos, and favicons.                                    |
-| Headless behaviors  | `@norbital-ai/ui/behaviors`: Svelte 5 runes primitives (focus, dismiss, popups, drag/resize/reorder, table columns, numeric/locale/IME helpers, persistence, agent control bridge) shared by built-in components and tenant widgets. |
+| Headless behaviors  | `@norbital-ai/ui/behaviors`: Svelte 5 runes primitives (focus, dismiss, popups, drag/resize/reorder, table columns, numeric/locale/IME helpers, persistence) shared by built-in components and tenant widgets. |
 | Portable primitives | Buttons, cards, dialogs, inputs, layout primitives, navigation, and feedback components built on the behaviors. |
 | Views               | Table, Board, Form, RecordShell and the other model views.                                                      |
 

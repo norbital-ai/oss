@@ -27,8 +27,7 @@
 		items: () => ['sec1', 'sec2', 'sec3'],
 		mode: 'single',
 		collapsible: true,
-		default_open: ['sec1'],
-		control: { id: 'acc:test', label: 'FAQ' }
+		default_open: ['sec1']
 	});
 
 	const listbox = create_listbox({
@@ -90,8 +89,7 @@
 
 	const pager = create_pagination({
 		default_page: 2,
-		total_pages: () => 10,
-		control: { id: 'pager:test', label: 'Pages' }
+		total_pages: () => 10
 	});
 
 	const clip = create_clipboard({

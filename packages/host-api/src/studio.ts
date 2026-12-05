@@ -1,5 +1,5 @@
-// Workspace Studio's port: the host that owns source, builds and releases answers it, and a release's shell serves it.
-// A host that passes no port serves no Studio. The agent's authoring tools over it are the host's.
+// Foundry's port: the host that owns source, builds and releases answers it, and a release's shell serves it.
+// A host that passes no port serves no Foundry. The agent's authoring tools over it are the host's.
 import { Cause, Effect, Queue, Schema, SchemaTransformation, Stream } from 'effect';
 import type { Authority } from './authority.ts';
 import { Diagnostic, type CheckDiagnostic } from './diagnostic.ts';
@@ -45,7 +45,7 @@ export const StudioTestRun = Schema.Struct({
 export type StudioTestRun = typeof StudioTestRun.Type;
 
 /**
- * The parts of a build's manifest Studio reads: each declaration by name (its source path follows from it), an app's
+ * The parts of a build's manifest Foundry reads: each declaration by name (its source path follows from it), an app's
  * shell and pages, and the workspace's secrets.
  */
 export const StudioManifest = Schema.Struct({
@@ -243,7 +243,7 @@ export type StudioMigration = {
 	impact?: MigrationImpact;
 	checks?: readonly { sql: string; before: Json; after: Json }[];
 };
-/** A workspace's Studio state as the host reports it: commit, working tree, checks, tests, manifest, log, preview and releases. */
+/** A workspace's Foundry state as the host reports it: commit, working tree, checks, tests, manifest, log, preview and releases. */
 export type StudioState = {
 	commit: string;
 	/** The commit holding the viewer's uncommitted edits; `files`, `changes` and `conflicts` read it. Absent: none. */
@@ -459,12 +459,13 @@ export const StudioFrame: Schema.Decoder<StudioFrame> = Schema.Union([
 		id: Schema.optionalKey(Schema.String)
 	})
 ]);
-/** Studio's event stream ended: an undecodable event or a dropped connection. */
+const decodeStudioFrame = Schema.decodeUnknownResult(Schema.fromJsonString(StudioFrame));
+/** Foundry's event stream ended: an undecodable event or a dropped connection. */
 export class StudioStreamFailed extends Schema.TaggedError<StudioStreamFailed>()('StudioStreamFailed', {
 	message: Schema.String
 }) {}
 /**
- * Studio's server-sent frames at `url` (the shell's `/__fuselage/shell/studio/events` under the workspace or a host's
+ * Foundry's server-sent frames at `url` (the shell's `/__fuselage/shell/studio/events` under the workspace or a host's
  * endpoint) as a stream; the event source closes with the stream. On each open, including automatic reconnects,
  * `onOpen` can refresh a snapshot to cover frames missed while disconnected. An invalid frame fails the stream.
  */
@@ -473,7 +474,7 @@ export const studio_events = (url: string, onOpen?: () => void) =>
 		Effect.acquireRelease(
 			Effect.try({
 				try: () => new EventSource(url, { withCredentials: true }),
-				catch: () => new StudioStreamFailed({ message: 'Studio events could not be opened.' })
+				catch: () => new StudioStreamFailed({ message: 'Foundry events could not be opened.' })
 			}),
 			(source) => Effect.sync(() => source.close())
 		).pipe(
@@ -481,19 +482,19 @@ export const studio_events = (url: string, onOpen?: () => void) =>
 				Effect.sync(() => {
 					if (onOpen !== undefined) source.onopen = onOpen;
 					source.onmessage = (event: MessageEvent<unknown>) => {
-						const decoded = Schema.decodeUnknownResult(Schema.fromJsonString(StudioFrame))(event.data);
+						const decoded = decodeStudioFrame(event.data);
 						if (decoded._tag === 'Success') Queue.offerUnsafe(queue, decoded.success);
 						else
 							Queue.failCauseUnsafe(
 								queue,
-								Cause.fail(new StudioStreamFailed({ message: 'Studio returned an invalid event.' }))
+								Cause.fail(new StudioStreamFailed({ message: 'Foundry returned an invalid event.' }))
 							);
 					};
 				})
 			)
 		)
 	);
-/** A host-declared surface mounted into the workspace shell's System navigation (served by the host's Studio bundle). */
+/** A host-declared surface mounted into the workspace shell's System navigation (served by the host's Foundry bundle). */
 export const HostSurface = Schema.Struct({
 	key: Schema.NonEmptyString,
 	label: Schema.NonEmptyString,
@@ -524,9 +525,9 @@ export type StudioPort = {
 	watch?(auth: Authority, send: (frame: StudioFrame) => void): () => void;
 	/** Curated operational diagnostics shared between Command Center and the host's operator console. */
 	inspect(auth: Authority, input: StudioInspectInput): Promise<StudioInspection>;
-	/** Where this host serves Studio's browser bundle, under the workspace; `null`: it has none to serve. */
+	/** Where this host serves Foundry's browser bundle, under the workspace; `null`: it has none to serve. */
 	bundle?(): Promise<string | null>;
-	/** Host-declared sidebar surfaces served by `bundle`; absent defaults to Workspace Studio at `/studio`. */
+	/** Host-declared sidebar surfaces served by `bundle`; absent defaults to Foundry at `/studio`. */
 	surfaces?(auth: Authority): Promise<readonly HostSurface[]>;
 	/** Host-private HTTP handler for `/__fuselage/shell/studio/ext/*` (authenticated as `auth`). */
 	handle?(auth: Authority, request: StudioExtRequest): Promise<StudioExtResponse>;
@@ -611,7 +612,7 @@ const log = Schema.Struct({
 	attributes: Schema.Json
 });
 const message = Schema.NullOr(Schema.String);
-/** Curated host diagnostics shared by Workspace Studio and the host's operator console; never source, manifests or credentials. */
+/** Curated host diagnostics shared by Foundry and the host's operator console; never source, manifests or credentials. */
 export const StudioInspection = Schema.Struct({
 	/** Proven administrator capability is independent of whether member activity could be measured. */
 	can_inspect: Schema.Boolean,
@@ -811,7 +812,7 @@ export function studio_view({ manifest: m, ...rest }: StudioState): StudioView {
 		? { ...rest, manifest: { status: 'stale' } }
 		: { ...rest, manifest: { status: 'ready', sections } };
 }
-/** `StudioView` as the browser decodes it from the shell's Studio routes. */
+/** `StudioView` as the browser decodes it from the shell's Foundry routes. */
 export const StudioView: Schema.Decoder<StudioView> = Schema.Struct({
 	commit: Schema.String,
 	working: optional,

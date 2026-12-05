@@ -18,6 +18,7 @@ export {
 export { with_syncs } from '../decl/runtime/sync.ts';
 export { literal } from './literal.ts';
 export { parse_rate } from '../engine/access/rate.ts';
+export { toPred } from '../engine/access/pred.ts';
 export { PRELUDE } from '../engine/guest/prelude.ts';
 export { type LoadedManifest } from '../engine/manifest.ts';
 export { parse_cron } from '../engine/runs/cron.ts';

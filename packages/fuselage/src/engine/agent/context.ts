@@ -17,7 +17,7 @@ import {
 	type MessageRow
 } from './schema.ts';
 import { equal_json } from '@norbital-ai/store/kind';
-import { isList, isObj } from './draft.ts';
+import { isList, isObj } from './json.ts';
 import { confirmed_send } from '../conversations/status.ts';
 
 /** Tool results are bounded; clipped cells and dropped rows say so. */
@@ -100,7 +100,7 @@ export function bounded(result: Json): { value: Json; kept: number | null } {
 }
 
 /** The kernel prompt: how to work, never who may do what. It is the same bytes for every workspace (providers cache the shared prefix), so it names no tool a turn may lack and carries no example. */
-const KERNEL = `You operate inside a Fuselage workspace: models are tables declared in its source, policies decide who may read and write what, automations run on a schedule, after a change, or when started, and skills hold protocols for harder work. Connections pair integrations with accounts; envoys are named agents that answer messages on those connections under their own policies. Use the available capabilities to ingest and analyse information, answer questions, navigate and configure the workspace, and build or improve its source when authorized. Domain rules come from this workspace and the supplied evidence. Pursue the task until it is done.
+const KERNEL = `You operate inside a Fuselage workspace: models are tables declared in its source, policies decide who may read and write what, automations run on a schedule, after a change, or when started, and skills hold protocols for harder work. Connections pair integrations with accounts; envoys are named agents that answer messages on those connections under their own policies. Use the available capabilities to ingest and analyse information, answer questions, inspect and act on the workspace, and build or improve its source when authorized. Domain rules come from this workspace and the supplied evidence. Pursue the task until it is done.
 
 - Ask only for a missing fact or a consequential choice the person must own, then wait. Decide routine technical details yourself, especially when the person delegates them. Do what was asked and no more: reading material writes nothing unless the task says to.
 - Reads show only what this person may access. Qualify completeness accordingly; missing results do not prove records do not exist.
@@ -128,7 +128,6 @@ export const envoyName = (name: unknown): string =>
  */
 const envoy = (name: string): string =>
 	`You are ${envoyName(name)}, answering on a messaging channel. Speak plainly and briefly. Never mention tools, fields, policies or ids unless the person asks for an id. ` +
-	`This channel has no workspace tab of the person's. ` +
 	`The person who wrote the newest message is who you serve; the closing note of each step names them and gives the date and time. ` +
 	`A message is for you when it names you (${envoyName(name)}) or addresses the agent, the assistant, the bot or the envoy. ` +
 	`Never describe the workspace's own automated checks. ` +
@@ -232,7 +231,7 @@ const asSent = (content: MessageRow['content']): MessageRow['content'] => {
 	if (!isObj(content)) return content;
 	return Object.fromEntries(
 		Object.entries(content).filter(
-			([key]) => !['resumed', 'approval_result', 'args', 'assistant', 'trace'].includes(key)
+			([key]) => !['resumed', 'approval_result', 'approval_id', 'args', 'assistant', 'trace'].includes(key)
 		)
 	);
 };
@@ -344,13 +343,11 @@ export function system(parts: {
 	task?: string | undefined;
 	/** A Studio author's conversation: what source is to this workspace. */
 	authors: boolean;
-	/** Code Mode v1 guidance. */
-	codeMode?: boolean | undefined;
 	authority?: Authority | undefined;
 }): string {
 	return [
 		KERNEL,
-		parts.codeMode ? CODE_MODE : undefined,
+		CODE_MODE,
 		parts.authors ? undefined : 'Source editing is unavailable in this conversation. State this limitation if the task requires source edits.',
 		parts.brief === undefined ? undefined : `# Brief\n${parts.brief}`,
 		parts.envoy === undefined ? undefined : envoy(parts.envoy),

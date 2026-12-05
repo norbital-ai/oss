@@ -2,8 +2,8 @@
 // verify and parse a delivery, send, and read history, using the platform's own SDK where it publishes one. Everything
 // between an adapter and the engine is `chatProvider`, so every platform stores before it acknowledges, dedupes and
 // recovers the same way. An adapter holds no unbounded state.
-import { Effect, Predicate, Schedule, Schema, Semaphore } from 'effect';
-import type { DriverOpen, OutboundAttachment } from '@norbital-ai/host-api';
+import { Clock, Effect, Predicate, Schedule, Schema, Semaphore } from 'effect';
+import type { DeliveryReport, DriverOpen, OutboundAttachment } from '@norbital-ai/host-api';
 import type { Json } from 'effect/Schema';
 import type { LinkDef, ProviderDef, ProviderText } from '../abi.ts';
 import { answerFailure, notConnected, PairingInvalid, ProviderUnavailable } from '../errors.ts';
@@ -17,8 +17,10 @@ export type IncomingFile = {
 	readonly name: string;
 	readonly mime: string;
 	readonly bytes?: number;
-	readonly fetch?: () => Promise<Uint8Array>;
+	readonly fetch?: () => Promise<Uint8Array | { readonly bytes: Uint8Array; readonly mime?: string }>;
 };
+/** A deleted message carrying only its platform id, where the platform sends no other fields. */
+export type Tombstone = { readonly id: string; readonly deleted: true };
 /** One message in a platform's delivery, parsed by its adapter. `id` is the platform's and deduplicates. */
 export type Incoming = Pick<ChatMessage, 'id' | 'thread' | 'sent_at' | 'from' | 'text'> &
 	Partial<
@@ -28,11 +30,13 @@ export type Incoming = Pick<ChatMessage, 'id' | 'thread' | 'sent_at' | 'from' | 
 		>
 	> & { readonly files?: readonly IncomingFile[] };
 /**
- * What a delivery came to: its messages, a response when the platform expects a particular answer, and `about`, facts the
- * connection's page then shows a person, for a value the platform hands over only here.
+ * What a delivery came to: its messages, delivery reports on outbound messages, a response when the platform expects a
+ * particular answer, and `about`, facts the connection's page then shows a person, for a value the platform hands over
+ * only here.
  */
 export type Delivery = {
-	readonly messages: readonly Incoming[];
+	readonly messages: readonly (Incoming | Tombstone)[];
+	readonly reports?: readonly { readonly provider_id: string; readonly report: DeliveryReport }[];
 	readonly response?: Response;
 	readonly about?: Readonly<Record<string, string>>;
 };
@@ -62,17 +66,28 @@ export const recent = <V>(limit = 1000) => {
 export class PlatformError extends Error {
 	readonly status: number;
 	readonly retry_after_ms: number | undefined;
-	constructor(message: string, status: number, retry_after_ms?: number) {
+	readonly code: string | undefined;
+	constructor(message: string, status: number, retry_after_ms?: number, code?: string) {
 		super(message);
 		this.status = status;
 		this.retry_after_ms = retry_after_ms;
+		this.code = code;
 	}
 }
 /** A delivery that fails its signature. */
-export class Unverified extends Error {}
+export class Unverified extends Error {
+	readonly status: 401 | 403;
+	constructor(message?: string, status: 401 | 403 = 401) {
+		super(message);
+		this.status = status;
+	}
+}
+/** A delivery whose body is malformed (400). */
+export class BadRequest extends Error {}
 
 type ChatConnectionBase = {
 	readonly account: string | null;
+	readonly about?: Readonly<Record<string, string>>;
 	/** Verifies a delivery (else throws `Unverified`) and parses it. `body` is the raw text the signature covers. */
 	deliver(request: Request, body: string): Promise<Delivery>;
 	/**
@@ -88,6 +103,8 @@ type ChatConnectionBase = {
 	typing?(thread: string, on: boolean): Promise<void>;
 	/** The thread a person can be written to first, for a test message. */
 	openDirect?(user: string): Promise<string>;
+	discover?(): Promise<readonly { readonly id: string; readonly label: string }[]>;
+	unpair?(): Promise<void>;
 	close?(): Promise<void>;
 };
 /** A connection backed by a change log (`consistency: 'changes'`). */
@@ -110,7 +127,7 @@ export type HistoryConnection = ChatConnectionBase & {
 	history(
 		thread: string,
 		since: string
-	): Promise<{ readonly messages: readonly Incoming[]; readonly complete: boolean }>;
+	): Promise<{ readonly messages: readonly (Incoming | Tombstone)[]; readonly complete: boolean }>;
 	readonly changes?: never;
 };
 /** A webhook- or push-only connection (`consistency: 'webhook'`). */
@@ -142,19 +159,34 @@ export type ChatField = {
 	readonly label: ProviderText;
 	readonly secret?: true;
 	readonly optional?: true;
+	readonly hint?: ProviderText | string;
+	readonly validate?: (value: string) => string | undefined;
 };
 type ChatPlatformBase = {
 	readonly id: string;
-	readonly driver?: 'chat' | 'whatsapp';
-	readonly name: ProviderText;
-	readonly description: ProviderText;
+	readonly driver?: 'chat' | 'whatsapp' | 'slack' | 'telegram' | 'wechat';
+	readonly name?: ProviderText;
+	readonly label?: ProviderText;
+	readonly description?: ProviderText;
 	/** How it reaches the platform: its official API, or a named third-party gateway. */
 	readonly via: ProviderText;
 	/** The platform dedupes `send` on its `key`, so a send that timed out is sent again rather than given up. */
 	readonly idempotent?: true;
 	readonly guide: string;
 	readonly icon?: string;
+	readonly webhook?: boolean;
+	readonly steps?: ProviderDef['setup']['steps'];
 	readonly fields: readonly ChatField[];
+	readonly test_to?: NonNullable<ProviderDef['test']>['to'];
+	readonly unpaired_status?: 401 | 404;
+	/**
+	 * Runs only during `pair()`, proving the settings against the platform and returning any extra metadata to persist
+	 * alongside them so `open()` can connect without another round-trip.
+	 */
+	verify?(
+		settings: Readonly<Record<string, string>>,
+		host: ChatHost
+	): Promise<Readonly<Record<string, string>>>;
 };
 export type ChatPlatform<C extends Consistency = Consistency> = C extends 'changes'
 	? ChatPlatformBase & {
@@ -162,7 +194,8 @@ export type ChatPlatform<C extends Consistency = Consistency> = C extends 'chang
 			/** Connects with the settings a person entered: a call the platform answers proves them. */
 			connect(
 				settings: Readonly<Record<string, string>>,
-				host: ChatHost
+				host: ChatHost,
+				stored?: Readonly<Record<string, string>>
 			): Promise<ChangesConnection>;
 	  }
 	: C extends 'history'
@@ -171,7 +204,8 @@ export type ChatPlatform<C extends Consistency = Consistency> = C extends 'chang
 				/** Connects with the settings a person entered: a call the platform answers proves them. */
 				connect(
 					settings: Readonly<Record<string, string>>,
-					host: ChatHost
+					host: ChatHost,
+					stored?: Readonly<Record<string, string>>
 				): Promise<HistoryConnection>;
 		  }
 		: C extends 'webhook'
@@ -180,13 +214,16 @@ export type ChatPlatform<C extends Consistency = Consistency> = C extends 'chang
 					/** Connects with the settings a person entered: a call the platform answers proves them. */
 					connect(
 						settings: Readonly<Record<string, string>>,
-						host: ChatHost
+						host: ChatHost,
+						stored?: Readonly<Record<string, string>>
 					): Promise<WebhookConnection>;
 			  }
 			: never;
 /** What a connection gets from its host. `receive` is for a platform that pushes over a socket or a long poll: it stores
  * before it resolves, and a rejection means the platform's message must not be acknowledged. */
 export type ChatHost = Pick<DriverOpen, 'fetch' | 'webhook_url'> & {
+	/** Current time in milliseconds from the host's Effect Clock (deterministic under TestClock). */
+	now?(): number;
 	receive(messages: readonly Incoming[]): Promise<void>;
 	/** Reports a terminal background failure (such as an auth refusal in a long poll) on the link's status. */
 	fail?(message: string): Promise<void>;
@@ -201,7 +238,7 @@ const Message = Schema.Struct({
 const failure = (name: string, error: unknown) => {
 	const message = `${name}: ${error instanceof Error ? error.message : 'failed'}`;
 	return error instanceof PlatformError
-		? answerFailure(message, error.status, undefined, error.retry_after_ms)
+		? answerFailure(message, error.status, error.code, error.retry_after_ms)
 		: new ProviderUnavailable({ message });
 };
 
@@ -226,11 +263,12 @@ const KEEPING: Readonly<Record<Consistency, ProviderText>> = {
  * ponytail: `fetched` is false on a repair, which keeps name and size only: it cannot yet tell which messages are missing
  * before reading, so bytes would download every window. Add a second read for the missing ones if repaired files matter.
  */
-const stored = async (message: Incoming, fetched = true) => {
+const stored = async (message: Incoming | Tombstone, fetched = true) => {
+	if (!('thread' in message)) return { bins: [], wire: { id: message.id, deleted: true } };
 	const bins: Uint8Array[] = [],
 		attachments = [];
 	for (const file of message.files ?? []) {
-		const bytes = fetched
+		const got = fetched
 			? await file.fetch?.().catch((error) => {
 					console.warn(
 						`[providers] chat attachment download failed for ${file.name}; retaining descriptor`,
@@ -239,11 +277,13 @@ const stored = async (message: Incoming, fetched = true) => {
 					return undefined;
 				})
 			: undefined;
+		const bytes = got instanceof Uint8Array ? got : got?.bytes;
+		const mime = got instanceof Uint8Array ? file.mime : (got?.mime || file.mime);
 		const kept = bytes !== undefined && bytes.byteLength <= MEDIA_MAX;
 		if (kept) bins.push(bytes);
 		attachments.push({
 			name: file.name,
-			mime: file.mime,
+			mime,
 			bytes: bytes?.byteLength ?? file.bytes ?? 0,
 			...(kept ? { bin: bins.length - 1 } : {})
 		});
@@ -267,41 +307,48 @@ export const chatProvider = (platform: ChatPlatform): ProviderDef => ({
 	_tag: 'ProviderDef',
 	driver: platform.driver ?? 'chat',
 	id: platform.id,
-	name: platform.name,
-	label: platform.via,
-	description: platform.description,
+	...(platform.name === undefined ? {} : { name: platform.name }),
+	label: platform.label ?? platform.via,
+	...(platform.description === undefined ? {} : { description: platform.description }),
 	...(platform.idempotent === undefined ? {} : { idempotent_sends: true }),
 	...(platform.icon === undefined ? {} : { icon: platform.icon }),
 	setup: {
 		kind: 'form',
-		webhook: true,
-		steps: [
+		...(platform.webhook === false ? {} : { webhook: true }),
+		steps: platform.steps ?? [
 			{ text: { en: 'Setup guide', zh: '设置指南' }, href: platform.guide },
 			{ text: KEEPING[platform.consistency] }
 		],
-		fields: platform.fields.map(({ name, label, secret, optional }) => ({
+		fields: platform.fields.map(({ name, label, secret, optional, hint }) => ({
 			name,
 			label,
 			...(secret === undefined ? {} : { secret }),
-			...(optional === undefined ? {} : { optional })
+			...(optional === undefined ? {} : { optional }),
+			...(hint === undefined ? {} : { hint })
 		}))
 	},
-	test: { to: { name: 'to', label: { en: 'Send to', zh: '发送至' } } },
+	test: { to: platform.test_to ?? { name: 'to', label: { en: 'Send to', zh: '发送至' } } },
 	open: Effect.fn(`${platform.id}.open`)(function* (ctx: DriverOpen) {
 		type Live =
 			| { readonly consistency: 'changes'; readonly connection: ChangesConnection }
 			| { readonly consistency: 'history'; readonly connection: HistoryConnection }
 			| { readonly consistency: 'webhook'; readonly connection: WebhookConnection };
-		const name = platform.name.en;
+		const clock = yield* Clock.Clock;
+		const name = (platform.name ?? platform.label ?? platform.via).en;
 		let live: Live | null = null;
 		const call = <A>(what: string, work: () => Promise<A>) =>
 			Effect.tryPromise({ try: work, catch: (error) => failure(`${name} ${what}`, error) });
 		const report = (status: Parameters<DriverOpen['status']>[0]) =>
 			hostCall(`report ${name} status`, () => ctx.status(status));
-		let about: Readonly<Record<string, string>> = {};
+		let extraAbout: Readonly<Record<string, string>> = {};
+		const aboutOf = (entry: Live) => ({ ...(entry.connection.about ?? {}), ...extraAbout });
 		const connected = (entry: Live) =>
-			report({ state: 'connected', account: entry.connection.account ?? name, about });
-		const store = async (messages: readonly Incoming[]) => {
+			report({
+				state: 'connected',
+				account: entry.connection.account ?? name,
+				about: aboutOf(entry)
+			});
+		const store = async (messages: readonly (Incoming | Tombstone)[]) => {
 			for (const message of messages) {
 				const { wire, bins } = await stored(message);
 				await ctx.emit({
@@ -311,21 +358,35 @@ export const chatProvider = (platform: ChatPlatform): ProviderDef => ({
 				});
 			}
 		};
-		const connect = (settings: Readonly<Record<string, string>>) =>
+		const makeHost = (): ChatHost => ({
+			fetch: ctx.fetch,
+			webhook_url: ctx.webhook_url,
+			now: () => clock.currentTimeMillisUnsafe(),
+			receive: store,
+			fail: (message) => ctx.status({ state: 'error', error: message })
+		});
+		const connect = (
+			settings: Readonly<Record<string, string>>,
+			kept: Readonly<Record<string, string>> = settings
+		) =>
 			call('connect', async (): Promise<Live> => {
-				const host: ChatHost = {
-					fetch: ctx.fetch,
-					webhook_url: ctx.webhook_url,
-					receive: store,
-					fail: (message) => ctx.status({ state: 'error', error: message })
-				};
+				const host = makeHost();
 				switch (platform.consistency) {
 					case 'changes':
-						return { consistency: 'changes', connection: await platform.connect(settings, host) };
+						return {
+							consistency: 'changes',
+							connection: await platform.connect(settings, host, kept)
+						};
 					case 'history':
-						return { consistency: 'history', connection: await platform.connect(settings, host) };
+						return {
+							consistency: 'history',
+							connection: await platform.connect(settings, host, kept)
+						};
 					case 'webhook':
-						return { consistency: 'webhook', connection: await platform.connect(settings, host) };
+						return {
+							consistency: 'webhook',
+							connection: await platform.connect(settings, host, kept)
+						};
 				}
 			});
 		const need = Effect.suspend(() =>
@@ -333,13 +394,13 @@ export const chatProvider = (platform: ChatPlatform): ProviderDef => ({
 		);
 		const settings = yield* storedCredential(ctx, Settings);
 		if (settings._tag === 'Some')
-			live = yield* connect(settings.value).pipe(
+			live = yield* connect(settings.value, settings.value).pipe(
 				Effect.tap(connected),
 				Effect.catch((error) =>
 					report({ state: 'error', error: error.message }).pipe(Effect.as(null))
 				)
 			);
-		else yield* report({ state: 'unpaired' });
+		else if (platform.unpaired_status === undefined) yield* report({ state: 'unpaired' });
 		const close = (entry: Live | null) =>
 			Effect.tryPromise(async () => entry?.connection.close?.()).pipe(
 				Effect.tapCause(Effect.logWarning),
@@ -367,7 +428,7 @@ export const chatProvider = (platform: ChatPlatform): ProviderDef => ({
 						state: 'connected',
 						account: entry.connection.account ?? name,
 						detail: `${name} no longer held its place in the change log, so messages from the gap may be missing.`,
-						about
+						about: aboutOf(entry)
 					});
 			})
 		);
@@ -383,58 +444,90 @@ export const chatProvider = (platform: ChatPlatform): ProviderDef => ({
 				const values = yield* Schema.decodeUnknownEffect(Settings)(input).pipe(
 					Effect.mapError(() => new PairingInvalid({ message: 'settings must be text' }))
 				);
-				for (const field of platform.fields)
-					if (field.optional !== true && !values[field.name]?.trim())
+				const trimmed: Record<string, string> = { ...values };
+				for (const field of platform.fields) {
+					const raw = values[field.name]?.trim() ?? '';
+					const problem = field.validate?.(raw);
+					if (problem !== undefined)
+						return yield* Effect.fail(new PairingInvalid({ message: problem }));
+					if (field.optional !== true && raw === '')
 						return yield* Effect.fail(
 							new PairingInvalid({ message: `${field.label.en} is required` })
 						);
-				const made = yield* connect(values).pipe(
+					if (values[field.name] !== undefined) trimmed[field.name] = raw;
+				}
+				const verify = platform.verify;
+				const extra =
+					verify === undefined
+						? {}
+						: yield* call('verify', () => verify(trimmed, makeHost())).pipe(
+								Effect.mapError((error) => new PairingInvalid({ message: error.message }))
+							);
+				const persisted: Readonly<Record<string, string>> = { ...trimmed, ...extra };
+				const made = yield* connect(trimmed, persisted).pipe(
 					Effect.mapError((error) => new PairingInvalid({ message: error.message }))
 				);
-				yield* hostCall(`store ${name} credential`, () =>
-					ctx.credentials.write(
-						new Map<string, Json | null>([
-							['credential', values],
-							['cursor', null]
-						])
-					)
-				).pipe(Effect.onError(() => close(made)));
+				const writes = new Map<string, Json | null>([['credential', persisted]]);
+				if (platform.consistency === 'changes') writes.set('cursor', null);
+				yield* hostCall(`store ${name} credential`, () => ctx.credentials.write(writes)).pipe(
+					Effect.onError(() => close(made))
+				);
 				yield* close(live);
 				live = made;
 				cursor = null;
+				extraAbout = {};
 				yield* connected(made);
 				yield* catchUp.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
 			}),
 			unpair: () =>
-				Effect.suspend(() => {
+				Effect.gen(function* () {
 					const was = live;
 					live = null;
-					return close(was);
+					extraAbout = {};
+					if (was !== null) {
+						yield* Effect.tryPromise(async () => was.connection.unpair?.()).pipe(
+							Effect.tapCause(Effect.logWarning),
+							Effect.ignore
+						);
+						yield* close(was);
+					}
 				}),
 			close: Effect.suspend(() => close(live)),
 			// stored before acknowledged, whatever the platform expects: a refused store answers 500 and it redelivers
 			webhook: (request) =>
 				Effect.gen(function* () {
+					if (live === null && platform.unpaired_status !== undefined)
+						return new Response(null, { status: platform.unpaired_status });
 					const entry = yield* need;
 					const body = yield* call('webhook', () => request.text());
 					const delivery = yield* Effect.tryPromise({
 						try: () => entry.connection.deliver(request, body),
 						catch: (error) => error
 					}).pipe(Effect.result);
-					if (delivery._tag === 'Failure')
-						return delivery.failure instanceof Unverified
-							? new Response(null, { status: 401 })
-							: yield* Effect.fail(failure(`${name} webhook`, delivery.failure));
-					const saved = yield* hostCall(`store ${name} message`, () =>
-						store(delivery.success.messages)
-					).pipe(Effect.result);
+					if (delivery._tag === 'Failure') {
+						if (delivery.failure instanceof Unverified)
+							return new Response(null, { status: delivery.failure.status });
+						if (delivery.failure instanceof BadRequest) return new Response(null, { status: 400 });
+						return yield* Effect.fail(failure(`${name} webhook`, delivery.failure));
+					}
+					const saved = yield* hostCall(`store ${name} message`, async () => {
+						await store(delivery.success.messages);
+						for (const { provider_id, report } of delivery.success.reports ?? [])
+							await ctx.emit({ kind: 'delivery', provider_id, report });
+					}).pipe(Effect.result);
 					if (delivery.success.about !== undefined) {
-						about = { ...about, ...delivery.success.about };
+						extraAbout = { ...extraAbout, ...delivery.success.about };
 						yield* connected(entry);
 					}
-					if (saved._tag === 'Failure') return new Response(null, { status: 500 });
+					if (saved._tag === 'Failure')
+						return platform.unpaired_status === undefined
+							? new Response(null, { status: 500 })
+							: yield* Effect.fail(saved.failure);
 					// a push that only says something changed: the change log is the message
-					if (delivery.success.messages.length === 0) {
+					if (
+						delivery.success.messages.length === 0 &&
+						(delivery.success.reports?.length ?? 0) === 0
+					) {
 						const caught = yield* catchUp.pipe(Effect.result);
 						if (caught._tag === 'Failure') return new Response(null, { status: 500 });
 					}
@@ -473,6 +566,13 @@ export const chatProvider = (platform: ChatPlatform): ProviderDef => ({
 											})
 								)
 							),
+			discover: () =>
+				Effect.suspend(() => {
+					const fn = live?.connection.discover;
+					return fn === undefined
+						? Effect.succeed([])
+						: call('discover', async () => (await fn()).map(({ id, label }) => ({ id, label })));
+				}),
 			typing: (to, on) =>
 				need.pipe(
 					Effect.flatMap((entry) =>

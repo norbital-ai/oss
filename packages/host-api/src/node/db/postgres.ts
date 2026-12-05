@@ -1,6 +1,8 @@
 // Native Postgres executes completed SQL batches. Inputs are copied before acquisition. Interruption or
 // uncertain cleanup destroys the connection.
-// Setup and settlement add control round trips; every supplied Sql keeps its own prepared execution and result.
+// Setup and settlement add control round trips, except `{ sessionConfigured: true }` executes single-statement reads
+// directly in 1 RTT when pool connections pre-configure session timeouts and UTC timezone; every supplied Sql keeps its
+// own prepared execution and result.
 import { createHash } from 'node:crypto';
 import { Duration, Effect, Exit } from 'effect';
 import type { Json } from '@norbital-ai/store';
@@ -55,8 +57,18 @@ const checkout = async (pool: PgPool) => {
 	return client;
 };
 
+export type PostgresDbOptions = {
+	/**
+	 * When true, the pool already configures `statement_timeout`, `lock_timeout`, and
+	 * `idle_in_transaction_session_timeout` via startup parameters, so single-statement reads run in 1 auto-commit RTT
+	 * instead of a 3-RTT `BEGIN / set_config / COMMIT` wrapper.
+	 */
+	readonly sessionConfigured?: boolean;
+};
+
 /** The adapter's calls over `pool`; its statement names live as long as it does. */
-function raw(pool: PgPool): RawDb {
+function raw(pool: PgPool, options?: PostgresDbOptions): RawDb {
+	const sessionConfigured = options?.sessionConfigured === true;
 	const names = new Map<string, string>();
 	const named = (text: string): string => {
 		let name = names.get(text);
@@ -98,12 +110,24 @@ function raw(pool: PgPool): RawDb {
 						: { name: named(statement.text), values: statement.params.map(param) }),
 					types
 				}));
-				const begin = [
-					readOnly ? 'begin isolation level repeatable read read only' : 'begin',
-					...DATABASE_SETTINGS,
-					...lockStatements(prepared.lock)
-				].join(';\n');
-				return { statements, begin, end: prepared.rollback === true ? 'rollback' : 'commit' };
+				const autoCommitRead =
+					sessionConfigured &&
+					readOnly &&
+					prepared.statements.length === 1 &&
+					prepared.lock === undefined &&
+					prepared.rollback !== true;
+				const begin = autoCommitRead
+					? undefined
+					: [
+							readOnly ? 'begin isolation level repeatable read read only' : 'begin',
+							...(sessionConfigured ? [] : DATABASE_SETTINGS),
+							...lockStatements(prepared.lock)
+						].join(';\n');
+				return {
+					statements,
+					begin,
+					end: autoCommitRead ? undefined : prepared.rollback === true ? 'rollback' : 'commit'
+				};
 			},
 			catch: db_error
 		}).pipe(
@@ -117,6 +141,12 @@ function raw(pool: PgPool): RawDb {
 								Effect.sync(() => client.release(uncertain || Exit.hasInterrupts(exit))),
 							{ interruptible: true }
 						);
+						const begin = prepared.begin;
+						if (begin === undefined) {
+							const stmt = prepared.statements[0];
+							if (stmt === undefined) return [];
+							return [yield* single(client, stmt)];
+						}
 						const rollback = send(client, 'rollback').pipe(
 							Effect.tap(() =>
 								Effect.sync(() => {
@@ -128,11 +158,11 @@ function raw(pool: PgPool): RawDb {
 						);
 						return yield* Effect.gen(function* () {
 							uncertain = true;
-							yield* send(client, prepared.begin);
+							yield* send(client, begin);
 							const results = yield* Effect.forEach(prepared.statements, (statement) =>
 								single(client, statement)
 							);
-							yield* send(client, prepared.end);
+							if (prepared.end !== undefined) yield* send(client, prepared.end);
 							uncertain = false;
 							return results;
 						}).pipe(Effect.tapError(() => rollback));

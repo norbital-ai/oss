@@ -4,7 +4,6 @@ The page's toasts, bottom right (bottom centre on a phone, above the safe area).
 -->
 <script lang="ts">
 	import Icon from '@iconify/svelte';
-	import { register_control } from '../behaviors/index.js';
 	import { cn, ui_text } from '../primitives/utils.js';
 	import { dismiss, pause, resume, toasts, type ToastTone } from './toast.svelte.js';
 
@@ -23,29 +22,6 @@ The page's toasts, bottom right (bottom centre on a phone, above the safe area).
 		warning: 'border-tone-warning-border bg-popover text-tone-warning-text',
 		error: 'border-destructive/30 bg-popover text-destructive'
 	};
-
-	$effect(() => {
-		if (toasts.length === 0) return;
-		return register_control({
-			id: 'toaster:notifications',
-			kind: 'toast',
-			label: t('notifications'),
-			state: () => ({
-				count: toasts.length,
-				messages: toasts.map((item) => item.text)
-			}),
-			actions: {
-				dismiss: (id) => {
-					if (typeof id === 'number') dismiss(id);
-					else if (toasts[0] !== undefined) dismiss(toasts[0].id);
-				},
-				action: (id) => {
-					const target = typeof id === 'number' ? toasts.find((item) => item.id === id) : toasts[0];
-					target?.action?.on_click();
-				}
-			}
-		});
-	});
 </script>
 
 <section

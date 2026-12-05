@@ -4,6 +4,7 @@ A toolbar filter trigger with an active-condition count and a popover for custom
 -->
 <script lang="ts" module>
 	import type { Snippet } from 'svelte';
+	import type { Attachment } from 'svelte/attachments';
 
 	/** The shared toolbar filter trigger and popover, independent of a model or tenant. */
 	type ToolbarFilterProps = {
@@ -12,6 +13,14 @@ A toolbar filter trigger with an active-condition count and a popover for custom
 		label?: string;
 		panel_class?: string;
 		on_open_change?: (open: boolean) => void;
+		/** Extra attributes forwarded to the trigger button (e.g. roving toolbar `item_attrs`). */
+		trigger_attrs?: {
+			readonly tabindex?: number | undefined;
+			readonly onfocus?: (() => void) | undefined;
+			readonly [key: `data-${string}`]: string | undefined;
+		};
+		/** Optional attachment applied to the trigger button (e.g. roving toolbar `item`). */
+		trigger_attach?: Attachment<HTMLElement>;
 		children: Snippet;
 	};
 </script>
@@ -26,6 +35,8 @@ A toolbar filter trigger with an active-condition count and a popover for custom
 		label = 'Filter and sort',
 		panel_class,
 		on_open_change,
+		trigger_attrs,
+		trigger_attach,
 		children
 	}: ToolbarFilterProps = $props();
 	let panelEl = $state<HTMLElement | null>(null);
@@ -36,6 +47,8 @@ A toolbar filter trigger with an active-condition count and a popover for custom
 		{#snippet child({ props })}
 			<button
 				{...props}
+				{...trigger_attrs}
+				{@attach trigger_attach}
 				type="button"
 				class={cn(
 					'hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring relative inline-flex h-8 min-w-8 [--hit-target:2rem] items-center justify-center gap-1 rounded-sm px-2 focus-visible:ring-2 focus-visible:outline-none',

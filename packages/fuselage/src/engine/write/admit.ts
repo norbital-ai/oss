@@ -1,12 +1,14 @@
 // Write admission and policy verdict evaluation: column-level grants, guest verdicts, probes, and submitted-change inputs.
 import { Effect, Predicate, Schema } from 'effect';
-import { canonical, type Catalog, type SelectIR } from '@norbital-ai/store';
+import { argument_list, canonical, grant_sql, type Catalog, type Pred, type SelectIR } from '@norbital-ai/store';
 import { MessageValues, message_text } from '../../decl/errors/refusal.ts';
 import type { Json } from '../../decl/values.ts';
-import { FuselageError } from '../../protocol/errors.ts';
+import { FuselageError, from_store } from '../../protocol/errors.ts';
 import { SYSTEM } from '../../system/index.ts';
 import { PERSONAL_CONNECTIONS } from '../access/authority.ts';
 import { catalog_of } from '../access/pred.ts';
+import { evaluate, type EvalEnv } from '../query/eval.ts';
+import { resolverOf } from '../query/reader.ts';
 import { compareFlows, Snapshot } from '../approvals/snapshot.ts';
 import { holders, type Holder } from '../approvals/lock.ts';
 import {
@@ -36,6 +38,7 @@ import {
 	k,
 	missing_record,
 	named,
+	record,
 	refused,
 	treeSelect,
 	writeTree,
@@ -182,10 +185,142 @@ const VerdictSchema = Schema.Union([
 	Schema.Struct({ kind: Schema.Literal('approve'), flow: Snapshot })
 ]);
 
+const SQL_PREDS = new Set(['path', 'each', 'arm', 'search', 'similar', 'one', 'many', 'count', 'agg']);
+const needsSql = (p: Pred): boolean =>
+	p.t === 'and' || p.t === 'or'
+		? p.of.some(needsSql)
+		: p.t === 'not'
+			? needsSql(p.of)
+			: p.t === 'in'
+				? !argument_list(p.args) && p.args._tag === 'Member'
+				: SQL_PREDS.has(p.t);
+
+const evalMem = (env: EvalEnv, model: string, rows: readonly RowData[], predAt: (i: number) => Pred) =>
+	Effect.try({
+		try: () => rows.findIndex((row, i) => !evaluate(env, model, predAt(i), row)),
+		catch: (e) => (e instanceof FuselageError ? e : FuselageError.make('invalid', 'decode', String(e)))
+	});
+
+const predTables = (
+	cat: Catalog,
+	model: string,
+	p: Pred,
+	out: Set<string>,
+	via: readonly string[] = []
+): void => {
+	if (p.t === 'and' || p.t === 'or') {
+		for (const child of p.of) predTables(cat, model, child, out, via);
+	} else if (p.t === 'not') {
+		predTables(cat, model, p.of, out, via);
+	} else if (p.t === 'arm' || p.t === 'each') {
+		predTables(cat, model, p.pred, out, via);
+	} else if (p.t === 'one' || p.t === 'many') {
+		out.add(p.target);
+		predTables(cat, p.target, p.pred, out, []);
+	} else if (p.t === 'count' || p.t === 'agg') {
+		out.add(p.target);
+	} else if (p.t === 'search') {
+		const info = cat.models.get(model);
+		const seen = [...via, ...(p.via ?? []), model];
+		for (const f of info?.search ?? []) {
+			for (const target of info?.one.get(f)?.targets ?? []) {
+				if (seen.includes(target) || (cat.models.get(target)?.search.length ?? 0) === 0) continue;
+				out.add(target);
+				predTables(cat, target, { t: 'search', text: p.text, via: seen }, out, seen);
+			}
+		}
+	}
+};
+
+const evalWriteWhere = Effect.fnUntraced(function* (
+	cat: Catalog,
+	db: TenantDb,
+	auth: Authority,
+	b: Bindings,
+	model: string,
+	verb: Judged,
+	pred: Pred,
+	rows: readonly RowData[],
+	reads?: { readonly tables: Set<string>; readonly fingerprints: Fingerprint[] }
+): Effect.fn.Return<number, EngineError> {
+	if (rows.length === 0) return -1;
+	const env: EvalEnv = { cat, bindings: b, authority: auth };
+	if (!needsSql(pred)) return yield* evalMem(env, model, rows, () => pred);
+	const match = Effect.fnUntraced(function* (table: string, ids: readonly string[], p: Pred) {
+		const matched = new Set<string>(),
+			uniq = [...new Set(ids)];
+		if (uniq.length === 0) return matched;
+		const stmt = yield* grant_sql(
+			cat,
+			table,
+			{ t: 'and', of: [{ t: 'in', field: 'id', negated: false, args: uniq }, p] },
+			{ resolve: resolverOf(b, auth), tz: b.tz }
+		).pipe(Effect.mapError(from_store));
+		const rec = fingerprinting(db);
+		const [res] = yield* rec.db.read([stmt]);
+		if (reads !== undefined) {
+			reads.tables.add(table);
+			predTables(cat, table, p, reads.tables);
+			reads.fingerprints.push(...rec.fingerprints());
+		}
+		for (const r of res?.rows ?? []) if (typeof r['id'] === 'string') matched.add(r['id']);
+		return matched;
+	});
+	if (verb !== 'create') {
+		const ids = rows.map((row) => (typeof row['id'] === 'string' ? row['id'] : ''));
+		const matched = yield* match(model, ids, pred);
+		return ids.findIndex((id) => !matched.has(id));
+	}
+	const FALSE: Pred = { t: 'const', value: false };
+	const resolveOne = (p: Pred): Effect.Effect<readonly Pred[], EngineError> => {
+		if (p.t === 'and' || p.t === 'or') {
+			return Effect.forEach(p.of, resolveOne).pipe(
+				Effect.map((parts) =>
+					rows.map((_, i): Pred => ({ t: p.t, of: parts.map((xs) => xs[i] ?? FALSE) }))
+				)
+			);
+		}
+		if (p.t === 'not') {
+			return resolveOne(p.of).pipe(
+				Effect.map((xs) => xs.map((of): Pred => ({ t: 'not', of })))
+			);
+		}
+		if (p.t === 'one') {
+			const fkIds = rows.map((row) => {
+				const v = row[p.rel];
+				return typeof v === 'string'
+					? v
+					: record(v) && v['model'] === p.target && typeof v['id'] === 'string'
+						? v['id']
+						: null;
+			});
+			return match(
+				p.target,
+				fkIds.filter((id): id is string => id !== null),
+				p.pred
+			).pipe(
+				Effect.map((m) => fkIds.map((id): Pred => ({ t: 'const', value: id !== null && m.has(id) })))
+			);
+		}
+		if (needsSql(p)) {
+			return Effect.fail(
+				FuselageError.make(
+					'invalid_input',
+					'admission',
+					`${model}.create policy 'where' cannot evaluate '${p.t}' predicates on an uncommitted record; use a one-relation 'is' predicate or a verdict callback.`
+				)
+			);
+		}
+		return Effect.succeed(rows.map(() => p));
+	};
+	const perRow = yield* resolveOne(pred);
+	return yield* evalMem(env, model, rows, (i) => perRow[i] ?? FALSE);
+});
+
 /**
- * The guest half: each admitting arm's `verdict` judges the verb's batch (invocation kind `policy`, workspace reads
- * within a transform's budget). Any `allow` executes, an arm without a verdict among them; else the first `approve` in
- * the team's policy order holds the batch for its flow; else the first `refuse` refuses it (its `row` indexes `input`).
+ * The verdict half: declarative `arm.where` predicates evaluate natively without booting a guest isolate, and each
+ * remaining arm's `verdict` judges the verb's batch (invocation kind `policy`, workspace reads within a transform's
+ * budget). Any `allow` executes; else the first `approve` holds the batch; else the first `refuse` refuses it.
  */
 export const judge = Effect.fn('Fuselage.judge')(function* (
 	e: Pick<WriteEngine, 'manifest' | 'guest' | 'bridge'>,
@@ -204,16 +339,67 @@ export const judge = Effect.fn('Fuselage.judge')(function* (
 			guest: false,
 			verdict: { kind: 'refuse', outcome: refused('forbidden', 'You may not make this change.') }
 		};
-	if (arms.some((arm) => !arm.check)) return { guest: false, verdict: { kind: 'allow' } };
+	if (arms.some((arm) => !arm.check && arm.where === undefined))
+		return { guest: false, verdict: { kind: 'allow' } };
+	let refusal: { kind: 'refuse'; outcome: Outcome } | undefined;
+	const guestArms: CheckArm[] = [];
+	const whereRows = arms.some((arm) => arm.where !== undefined)
+		? input.map((entry) => {
+				const target = record(entry) ? entry[verb === 'create' ? 'after' : 'before'] : null;
+				return record(target) ? target : undefined;
+			})
+		: undefined;
+	if (whereRows !== undefined && whereRows.some((row) => row === undefined))
+		return yield* FuselageError.make('internal', 'decode', `${model}.${verb}: missing row for policy where.`);
+	const targetRows = whereRows?.filter((row): row is RowData => row !== undefined) ?? [];
+	const cat = whereRows === undefined ? undefined : catalog_of(e.manifest);
+	for (const arm of arms) {
+		if (arm.where !== undefined && cat !== undefined) {
+			const failedAt = yield* evalWriteWhere(
+				cat,
+				db,
+				auth,
+				b,
+				model,
+				verb,
+				arm.where,
+				targetRows,
+				reads
+			);
+			if (failedAt >= 0) {
+				const key = arm.refuse ?? 'forbidden';
+				refusal ??= {
+					kind: 'refuse',
+					outcome: {
+						kind: 'refused',
+						code: arm.refuse === undefined ? 'forbidden' : 'refused',
+						message: message_text(e.manifest.messages, key),
+						key,
+						rule: `${arm.policy}.${model}.${verb}`,
+						row: failedAt
+					}
+				};
+				continue;
+			}
+			if (!arm.check) return { guest: false, verdict: { kind: 'allow' } };
+		}
+		if (arm.check) guestArms.push(arm);
+	}
+	if (guestArms.length === 0)
+		return {
+			guest: false,
+			verdict:
+				refusal ?? { kind: 'refuse', outcome: refused('forbidden', 'You may not make this change.') }
+		};
 	const port = yield* guest_port(e.guest);
-	const targets = arms.map((arm) => `${arm.policy}.${model}.${verb}`);
+	const targets = guestArms.map((arm) => `${arm.policy}.${model}.${verb}`);
 	const invocation = {
 		id: `${seed}:policy:${model}.${verb}`,
 		kind: 'policy' as const,
 		ctx: { ...guest_context(auth.actor, b, seed), policies: auth.policies },
 		budget: {
-			crossings: LIMITS.crossings.write * arms.length,
-			readBytes: LIMITS.readBytes * arms.length
+			crossings: LIMITS.crossings.write * guestArms.length,
+			readBytes: LIMITS.readBytes * guestArms.length
 		}
 	};
 	const bridge =
@@ -228,7 +414,6 @@ export const judge = Effect.fn('Fuselage.judge')(function* (
 	reads?.fingerprints.push(...(bridge.fingerprints?.() ?? []));
 	let allowed = false,
 		approve: { kind: 'approve'; flow: Snapshot } | undefined,
-		refusal: { kind: 'refuse'; outcome: Outcome } | undefined,
 		fault: { kind: 'refuse'; outcome: Outcome } | undefined;
 	for (const [index, target] of targets.entries()) {
 		const g = outcomes[index];
@@ -409,17 +594,21 @@ export const changeInputs = Effect.fn('Fuselage.changeInputs')(function* (
 		const ids = group.map(({ item }) =>
 			actionOf(item.change, pre) === 'create' ? null : named(item.change)
 		);
-		const select = treeSelect(cat, [...paths], first.path, first.item.change.model);
-		const remember = (table: string, tree: SelectIR): void => {
-			reads.readTables.add(table);
-			for (const relation of Object.values(tree.relations)) remember(relation.target, relation.select);
-		};
-		remember(first.item.change.model, select);
-		const rows = yield* wireRows(recorded.db, cat, first.item.change.model, ids, r.bindings, select);
-		for (const [index, entry] of group.entries()) {
-			const before = rows[index] ?? null;
-			if (ids[index] !== null && before === null) return { input: [], missing: entry.item };
-			stored.set(entry.item, before);
+		if (ids.some((id) => id !== null)) {
+			const select = treeSelect(cat, [...paths], first.path, first.item.change.model);
+			const remember = (table: string, tree: SelectIR): void => {
+				reads.readTables.add(table);
+				for (const relation of Object.values(tree.relations)) remember(relation.target, relation.select);
+			};
+			remember(first.item.change.model, select);
+			const rows = yield* wireRows(recorded.db, cat, first.item.change.model, ids, r.bindings, select);
+			for (const [index, entry] of group.entries()) {
+				const before = rows[index] ?? null;
+				if (ids[index] !== null && before === null) return { input: [], missing: entry.item };
+				stored.set(entry.item, before);
+			}
+		} else {
+			for (const entry of group) stored.set(entry.item, null);
 		}
 	}
 	reads.fingerprints.push(...recorded.fingerprints());
@@ -595,7 +784,7 @@ export const opened = Effect.fn('Fuselage.opened')(function* (
 	if (arms.length === 0) return 'refuse';
 	const cat = catalog_of(e.manifest);
 	const writeScope = { authority, verb } as const;
-	if (arms.some((arm) => !arm.check)) {
+	if (arms.some((arm) => !arm.check && arm.where === undefined)) {
 		const allowed = yield* wireRows(
 			e.db,
 			cat,
@@ -607,7 +796,8 @@ export const opened = Effect.fn('Fuselage.opened')(function* (
 		);
 		return allowed.every((row) => row !== null) ? 'allow' : 'refuse';
 	}
-	if (e.guest === undefined) return 'refuse';
+	const activeArms = e.guest === undefined ? arms.filter((arm) => !arm.check) : arms;
+	if (activeArms.length === 0) return 'refuse';
 	const before =
 		verb === 'update'
 			? yield* storedTrees(e.db, e.manifest, cat, model, ids, bindings, undefined, writeScope)
@@ -622,7 +812,7 @@ export const opened = Effect.fn('Fuselage.opened')(function* (
 		`open:${model}:${ids.join(',')}`,
 		model,
 		verb,
-		arms,
+		activeArms,
 		rows.map((row) => ({ before: row, set: {}, after: verb === 'update' ? row : null }))
 	);
 	return verdict.kind;

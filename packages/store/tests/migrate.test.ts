@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Exit, Schema } from 'effect';
-import { INTROSPECT, IntrospectRow, MIGRATIONS_TABLE, MIGRATION_ROLE, MIGRATION_ROLE_ENTER, MIGRATION_ROLE_EXIT, MIGRATION_ROLE_PREPARE, build, check_file, checksum_of, destructive_steps, destroy_namespace, executable, generate, is_extension_statement, lock_of, migration_guard, pending, plan, read_lock, read_snapshot, schema, schema_snapshot, snapshot_of, table, verify, type FieldSpec, type MigrationFile, type Plan, type StoreError } from '../src/index.ts';
-import { database, script } from './support.ts';
+import { INTROSPECT, IntrospectRow, MIGRATIONS_TABLE, MIGRATION_ROLE, MIGRATION_ROLE_ENTER, MIGRATION_ROLE_EXIT, MIGRATION_ROLE_PREPARE, build, check_file, checksum_of, destructive_steps, destroy_namespace, executable, generate, is_extension_statement, lock_of, migration_guard, pending, plan, read_lock, read_snapshot, schema_snapshot, snapshot_of, verify, type FieldSpec, type MigrationFile, type Plan, type StoreError } from '../src/index.ts';
+import { database, schema, script, table } from './support.ts';
 
 const destructiveOf = (p: Plan) => p.steps.filter((s) => s.class === 'destructive');
 

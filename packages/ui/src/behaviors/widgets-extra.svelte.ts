@@ -10,7 +10,6 @@ import { Result, Schema } from 'effect';
 import type { Attachment } from 'svelte/attachments';
 import { announce } from './announce.svelte.js';
 import { create_area, create_move } from './canvas.svelte.js';
-import { register_control } from './controls.svelte.js';
 import { create_dismiss } from './dismiss.svelte.js';
 import { bind_drag } from './drag.svelte.js';
 import { create_floating, type FloatingAlign, type FloatingSide } from './floating.svelte.js';
@@ -40,7 +39,6 @@ export type PanelGroupOptions = {
 	readonly direction?: 'horizontal' | 'vertical';
 	readonly storage_key?: string;
 	readonly on_layout?: (sizes: readonly number[]) => void;
-	readonly control?: { readonly id: string; readonly label?: string };
 };
 
 /** Return value of `create_panel_group`. */
@@ -155,27 +153,6 @@ export function create_panel_group(options: PanelGroupOptions) {
 		};
 	};
 
-	if (options.control !== undefined) {
-		const meta = options.control;
-		$effect(() =>
-			register_control({
-				id: meta.id,
-				kind: 'panel-group',
-				...(meta.label !== undefined ? { label: meta.label } : {}),
-				element: () => containerEl,
-				state: () => ({ sizes }),
-				actions: {
-					reset,
-					set_sizes: (next) => {
-						if (Array.isArray(next) && next.length === options.panels.length && next.every((n): n is number => typeof n === 'number')) {
-							commit(next);
-						}
-					}
-				}
-			})
-		);
-	}
-
 	return {
 		get sizes() {
 			return sizes;
@@ -231,7 +208,6 @@ export type CarouselOptions = {
 	readonly loop?: boolean;
 	readonly autoplay_ms?: number;
 	readonly label?: string;
-	readonly control?: { readonly id: string; readonly label?: string };
 };
 
 /** Return value of `create_carousel`. */
@@ -239,7 +215,7 @@ export type CarouselBehavior = ReturnType<typeof create_carousel>;
 
 /**
  * Accessible slide carousel (`aria-roledescription="carousel"`) with Arrow/Home/End navigation,
- * optional looping, indicator dots, autoplay that pauses on hover/focus/reduced-motion, and control registration.
+ * optional looping, indicator dots, and autoplay that pauses on hover/focus/reduced-motion.
  */
 export function create_carousel(options: CarouselOptions) {
 	const loop = options.loop === true;
@@ -287,26 +263,6 @@ export function create_carousel(options: CarouselOptions) {
 		}, ms);
 		return () => clearInterval(id);
 	});
-
-	if (options.control !== undefined) {
-		const meta = options.control;
-		$effect(() =>
-			register_control({
-				id: meta.id,
-				kind: 'carousel',
-				...(meta.label !== undefined ? { label: meta.label } : options.label !== undefined ? { label: options.label } : {}),
-				element: () => rootEl,
-				state: () => ({ index, count: total, paused }),
-				actions: {
-					next,
-					previous: prev,
-					go: (n) => {
-						if (typeof n === 'number') go_to(n);
-					}
-				}
-			})
-		);
-	}
 
 	const root: Attachment<HTMLElement> = (el) => {
 		rootEl = el;
@@ -397,7 +353,6 @@ export function create_carousel(options: CarouselOptions) {
 export type MenubarOptions = {
 	readonly menus: () => readonly string[];
 	readonly label?: string;
-	readonly control?: { readonly id: string; readonly label?: string };
 };
 
 /** Return value of `create_menubar`. */
@@ -431,27 +386,6 @@ export function create_menubar(options: MenubarOptions) {
 			if (prev !== null) roving.focus(prev);
 		}
 	});
-
-	if (options.control !== undefined) {
-		const meta = options.control;
-		$effect(() =>
-			register_control({
-				id: meta.id,
-				kind: 'menubar',
-				...(meta.label !== undefined ? { label: meta.label } : options.label !== undefined ? { label: options.label } : {}),
-				element: () => rootEl,
-				state: () => ({ open_menu: openMenu, menus: options.menus() }),
-				actions: {
-					open: (id) => {
-						if (typeof id === 'string') openMenu = id;
-					},
-					close: () => {
-						openMenu = null;
-					}
-				}
-			})
-		);
-	}
 
 	const root: Attachment<HTMLElement> = (el) => {
 		rootEl = el;
@@ -520,7 +454,6 @@ export type NavigationMenuOptions = {
 	readonly open_delay?: number;
 	readonly close_delay?: number;
 	readonly label?: string;
-	readonly control?: { readonly id: string; readonly label?: string };
 };
 
 /** Return value of `create_navigation_menu`. */
@@ -621,25 +554,6 @@ export function create_navigation_menu(options: NavigationMenuOptions) {
 		ignore: () => (rootEl !== null ? [rootEl] : []),
 		on_dismiss: setClosed
 	});
-
-	if (options.control !== undefined) {
-		const meta = options.control;
-		$effect(() =>
-			register_control({
-				id: meta.id,
-				kind: 'navigation-menu',
-				...(meta.label !== undefined ? { label: meta.label } : options.label !== undefined ? { label: options.label } : {}),
-				element: () => rootEl,
-				state: () => ({ open_item: active, items: options.items() }),
-				actions: {
-					open: (id) => {
-						if (typeof id === 'string') setOpen(id);
-					},
-					close: setClosed
-				}
-			})
-		);
-	}
 
 	const root: Attachment<HTMLElement> = (el) => {
 		rootEl = el;
@@ -1000,7 +914,6 @@ export type ColorPickerOptions = {
 	readonly on_change?: (hex: string, rgba: RgbaColor) => void;
 	readonly format?: 'hex' | 'rgb' | 'hsl';
 	readonly label?: string;
-	readonly control?: { readonly id: string; readonly label?: string };
 };
 
 /** Return value of `create_color_picker`. */
@@ -1008,7 +921,7 @@ export type ColorPickerBehavior = ReturnType<typeof create_color_picker>;
 
 /**
  * Headless color picker composing 2D saturation/brightness `create_area`, hue & alpha `create_slider`,
- * color parsing/formatting and Norbius control registration.
+ * and color parsing/formatting.
  */
 export function create_color_picker(options: ColorPickerOptions = {}) {
 	const fmt = options.format ?? 'hex';
@@ -1061,23 +974,6 @@ export function create_color_picker(options: ColorPickerOptions = {}) {
 		on_change: (pct) => commitRgba({ ...rgba, a: pct / 100 })
 	});
 
-	if (options.control !== undefined) {
-		const meta = options.control;
-		$effect(() =>
-			register_control({
-				id: meta.id,
-				kind: 'color-picker',
-				...(meta.label !== undefined ? { label: meta.label } : options.label !== undefined ? { label: options.label } : {}),
-				state: () => ({ value: format_color(rgba, fmt), hex: format_color(rgba, 'hex') }),
-				actions: {
-					set: (v) => {
-						if (typeof v === 'string') set_text(v);
-					}
-				}
-			})
-		);
-	}
-
 	return {
 		get value() {
 			return format_color(rgba, fmt);
@@ -1117,15 +1013,13 @@ export type ImageCropperOptions = {
 	readonly min_size?: number;
 	readonly on_change?: (crop: CropRect, meta: { readonly zoom: number; readonly rotation: number }) => void;
 	readonly label?: string;
-	readonly control?: { readonly id: string; readonly label?: string };
 };
 
 /** Return value of `create_image_cropper`. */
 export type ImageCropperBehavior = ReturnType<typeof create_image_cropper>;
 
 /**
- * Headless image cropper with aspect-locked move & resize, zoom, rotation, pixel-crop export
- * and Norbius control registration.
+ * Headless image cropper with aspect-locked move & resize, zoom, rotation, and pixel-crop export.
  */
 export function create_image_cropper(options: ImageCropperOptions = {}) {
 	const minSize = options.min_size ?? 0.1;
@@ -1184,29 +1078,6 @@ export function create_image_cropper(options: ImageCropperOptions = {}) {
 		on_change: (sz) => setCrop({ ...crop, width: sz.width / 100, height: sz.height / 100 })
 	});
 
-	if (options.control !== undefined) {
-		const meta = options.control;
-		$effect(() =>
-			register_control({
-				id: meta.id,
-				kind: 'image-cropper',
-				...(meta.label !== undefined ? { label: meta.label } : options.label !== undefined ? { label: options.label } : {}),
-				state: () => ({ crop, zoom, rotation }),
-				actions: {
-					zoom: (z) => {
-						if (typeof z === 'number') setZoom(z);
-					},
-					rotate: (deg) => rotate(typeof deg === 'number' ? deg : 90),
-					reset: () => {
-						zoom = 1;
-						rotation = 0;
-						setCrop(options.default_crop ?? { x: 0.1, y: 0.1, width: 0.8, height: 0.8 });
-					}
-				}
-			})
-		);
-	}
-
 	return {
 		get crop() {
 			return crop;
@@ -1251,7 +1122,6 @@ export type WaterfallOptions<T extends WaterfallItem = WaterfallItem> = {
 	readonly items: () => readonly T[];
 	readonly on_select?: (id: string) => void;
 	readonly label?: string;
-	readonly control?: { readonly id: string; readonly label?: string };
 };
 
 /** Return value of `create_waterfall`. */
@@ -1307,8 +1177,7 @@ export function create_waterfall<T extends WaterfallItem = WaterfallItem>(option
 		on_select: (ids) => {
 			const first = ids[0];
 			if (first !== undefined) options.on_select?.(first);
-		},
-		...(options.control !== undefined ? { control: options.control } : {})
+		}
 	});
 
 	const viewStart = $derived(zoomWindow?.start ?? built.min);
@@ -1357,7 +1226,6 @@ export type TimelineOptions = {
 	readonly items: () => readonly string[];
 	readonly default_expanded?: readonly string[];
 	readonly label?: string;
-	readonly control?: { readonly id: string; readonly label?: string };
 };
 
 /** Return value of `create_timeline`. */
@@ -1365,7 +1233,7 @@ export type TimelineBehavior = ReturnType<typeof create_timeline>;
 
 /**
  * Accessible activity timeline behavior (`role="feed"` / ordered expandable entries) with
- * vertical keyboard navigation, per-entry expand/collapse and Norbius control registration.
+ * vertical keyboard navigation and per-entry expand/collapse.
  */
 export function create_timeline(options: TimelineOptions) {
 	let expanded = $state<readonly string[]>(options.default_expanded ?? []);
@@ -1379,29 +1247,6 @@ export function create_timeline(options: TimelineOptions) {
 
 	function toggle(id: string): void {
 		expanded = expandedSet.has(id) ? expanded.filter((k) => k !== id) : [...expanded, id];
-	}
-
-	if (options.control !== undefined) {
-		const meta = options.control;
-		$effect(() =>
-			register_control({
-				id: meta.id,
-				kind: 'timeline',
-				...(meta.label !== undefined ? { label: meta.label } : options.label !== undefined ? { label: options.label } : {}),
-				state: () => ({ count: options.items().length, expanded }),
-				actions: {
-					toggle: (id) => {
-						if (typeof id === 'string') toggle(id);
-					},
-					expand_all: () => {
-						expanded = [...options.items()];
-					},
-					collapse_all: () => {
-						expanded = [];
-					}
-				}
-			})
-		);
 	}
 
 	return {

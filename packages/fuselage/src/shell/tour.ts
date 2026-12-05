@@ -202,7 +202,7 @@ function unavailableShellGoal(goal: string, catalogue: readonly TourTarget[]): b
 		[/\bworkspace metrics\b|工作区指标/i, 'metrics'],
 		[/\bcommand cent(?:er|re)\b|指挥中心/i, 'command-center'],
 		[/\b(?:new envoy|create an? envoy)\b|新建使者|创建使者/i, 'envoys'],
-		[/\bworkspace studio\b|工作区工作室/i, 'studio']
+		[/\b(?:workspace studio|foundry)\b|工作区工作室/i, 'studio']
 	];
 	return requests.some(
 		([name, id]) => name.test(goal) && !catalogue.some((target) => target.id === id)

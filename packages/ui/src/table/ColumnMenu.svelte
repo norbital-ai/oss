@@ -5,9 +5,8 @@ A column heading's menu: pin or unpin, hide, move left or right, reset its width
 <script lang="ts">
 	import type { UiContext } from '../client/contract.js';
 	import { words_of } from '../client/context.js';
-	import { create_roving_focus, create_typeahead } from '../behaviors/index.js';
+	import { create_menu, portal, type MenuItem } from '../behaviors/index.js';
 	import Glyph, { type GlyphName } from '../primitives/icon/Glyph.svelte';
-	import * as Popover from '../primitives/popover/index.js';
 	import { msg } from '../text/messages.js';
 
 	let {
@@ -60,77 +59,102 @@ A column heading's menu: pin or unpin, hide, move left or right, reset its width
 	} = $props();
 	const text = $derived(words_of(ctx));
 
-	type MenuEntry = { readonly key: string; readonly label: string; readonly disabled?: boolean };
-	const menuEntries = $derived<MenuEntry[]>([
-		{ key: 'pin', label: msg(text, pinned ? 'table.unpin' : 'table.pin') },
-		{ key: 'hide', label: msg(text, 'table.hideColumn'), disabled: only },
-		{ key: 'left', label: msg(text, 'table.moveLeft'), disabled: first },
-		{ key: 'right', label: msg(text, 'table.moveRight'), disabled: last },
-		...(resized ? [{ key: 'reset', label: msg(text, 'table.resetWidth') }] : []),
-		...hidden.map((h) => ({ key: `show:${h.field}`, label: h.label }))
+	type ColumnMenuItem = MenuItem & { readonly glyph: GlyphName };
+
+	const primaryItems = $derived<readonly ColumnMenuItem[]>([
+		{
+			id: 'pin',
+			label: msg(text, pinned ? 'table.unpin' : 'table.pin'),
+			glyph: 'pin',
+			on_select: () => on_pin()
+		},
+		{
+			id: 'hide',
+			label: msg(text, 'table.hideColumn'),
+			glyph: 'eyeOff',
+			disabled: only,
+			on_select: () => on_hide()
+		},
+		{
+			id: 'left',
+			label: msg(text, 'table.moveLeft'),
+			glyph: 'left',
+			disabled: first,
+			on_select: () => on_move(-1)
+		},
+		{
+			id: 'right',
+			label: msg(text, 'table.moveRight'),
+			glyph: 'right',
+			disabled: last,
+			on_select: () => on_move(1)
+		},
+		...(resized
+			? [
+					{
+						id: 'reset',
+						label: msg(text, 'table.resetWidth'),
+						glyph: 'sync' as const,
+						on_select: () => on_reset_width()
+					}
+				]
+			: [])
 	]);
-	const disabledKeys = $derived(new Set(menuEntries.filter((e) => e.disabled).map((e) => e.key)));
-	const roving = create_roving_focus({
-		items: () => menuEntries.map((e) => e.key),
-		orientation: 'vertical',
-		disabled: (k) => disabledKeys.has(k)
+	const hiddenItems = $derived<readonly ColumnMenuItem[]>(
+		hidden.map((h) => ({
+			id: `show:${h.field}`,
+			label: h.label,
+			glyph: 'eye',
+			on_select: () => on_show(h.field)
+		}))
+	);
+	const menu = create_menu({
+		items: () => [...primaryItems, ...hiddenItems],
+		align: 'start',
+		close_on_select: false
 	});
-	const typeahead = create_typeahead({
-		items: () => menuEntries.map((e) => ({ key: e.key, text: e.label, disabled: e.disabled })),
-		active: () => roving.active,
-		on_match: (k) => roving.focus(k)
-	});
-	function onMenuKeydown(event: KeyboardEvent): void {
-		roving.root_attrs().onkeydown(event);
-		if (!event.defaultPrevented) typeahead.onkeydown(event);
-	}
 </script>
 
-{#snippet item(key: string, label: string, glyph: GlyphName, onclick: () => void, off = false)}
-	{@const rov = roving.item_attrs(key)}
+{#snippet item(entry: ColumnMenuItem)}
 	<button
 		type="button"
-		role="menuitem"
-		tabindex={rov.tabindex}
-		onfocus={rov.onfocus}
-		{@attach roving.item(key)}
-		class="hover:bg-accent flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left disabled:opacity-40"
-		disabled={off}
-		{onclick}
+		{...menu.item_attrs(entry.id)}
+		{@attach menu.item(entry.id)}
+		class="hover:bg-accent data-[highlighted]:bg-accent flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left disabled:opacity-40"
+		disabled={entry.disabled}
 	>
-		<Glyph name={glyph} class="text-muted-foreground size-3.5 shrink-0" /><span class="truncate"
-			>{label}</span
+		<Glyph name={entry.glyph} class="text-muted-foreground size-3.5 shrink-0" /><span class="truncate"
+			>{entry.label}</span
 		>
 	</button>
 {/snippet}
 
-<Popover.Root>
-	<Popover.Trigger
-		class={[
-			'text-muted-foreground hover:text-foreground absolute top-1/2 z-[2] grid h-6 -translate-y-1/2 place-items-center rounded-sm bg-gradient-to-l from-surface-table-header via-surface-table-header/95 to-transparent pr-1 pl-3 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100',
-			trailing_offset ? 'right-7' : 'right-1.5'
-		]}
-		aria-label={msg(text, 'table.columnMenu', { column: label })}
-		aria-haspopup="menu"
-		data-column-menu={field}><Glyph name="more" class="size-3.5" /></Popover.Trigger
-	>
-	<Popover.Content
-		align="start"
-		role="menu"
-		aria-label={msg(text, 'table.columnMenu', { column: label })}
-		onkeydown={onMenuKeydown}
-		class="flex w-52 flex-col gap-0.5 p-1.5 text-xs font-normal"
-	>
-		{@render item('pin', msg(text, pinned ? 'table.unpin' : 'table.pin'), 'pin', on_pin)}
-		{@render item('hide', msg(text, 'table.hideColumn'), 'eyeOff', on_hide, only)}
-		{@render item('left', msg(text, 'table.moveLeft'), 'left', () => on_move(-1), first)}
-		{@render item('right', msg(text, 'table.moveRight'), 'right', () => on_move(1), last)}
-		{#if resized}{@render item('reset', msg(text, 'table.resetWidth'), 'sync', on_reset_width)}{/if}
-		{#if hidden.length > 0}
-			<p class="text-muted-foreground mt-1 border-t px-2 pt-2 pb-1 font-medium">
-				{msg(text, 'table.hiddenColumns')}
-			</p>
-			{#each hidden as h (h.field)}{@render item(`show:${h.field}`, h.label, 'eye', () => on_show(h.field))}{/each}
-		{/if}
-	</Popover.Content>
-</Popover.Root>
+<button
+	{...menu.trigger_attrs()}
+	{@attach menu.trigger}
+	class={[
+		'text-muted-foreground hover:text-foreground absolute top-1/2 z-[2] grid h-6 -translate-y-1/2 place-items-center rounded-sm bg-gradient-to-l from-surface-table-header via-surface-table-header/95 to-transparent pr-1 pl-3 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100',
+		trailing_offset ? 'right-7' : 'right-1.5'
+	]}
+	aria-label={msg(text, 'table.columnMenu', { column: label })}
+	data-column-menu={field}><Glyph name="more" class="size-3.5" /></button
+>
+{#if menu.open}
+	<div {@attach portal()} class="contents">
+		<div
+			{...menu.menu_attrs()}
+			{@attach menu.content}
+			aria-label={msg(text, 'table.columnMenu', { column: label })}
+			data-positioned={menu.floating.positioned ? 'true' : undefined}
+			class="bg-popover text-popover-foreground shadow-deep rounded-control z-50 flex max-h-[calc(100dvh-1rem)] w-52 origin-[var(--floating-origin-x,50%)_var(--floating-origin-y,50%)] flex-col gap-0.5 overflow-y-auto overscroll-contain border p-1.5 text-xs font-normal outline-hidden animation-duration-180 ease-spring motion-reduce:animate-none data-[side=bottom]:slide-in-from-top-[2px] data-[side=left]:slide-in-from-right-[2px] data-[side=right]:slide-in-from-left-[2px] data-[side=top]:slide-in-from-bottom-[2px] data-[positioned=true]:data-[state=open]:animate-in data-[positioned=true]:data-[state=open]:fade-in-0 data-[positioned=true]:data-[state=open]:zoom-in-95"
+		>
+			{#each primaryItems as entry (entry.id)}{@render item(entry)}{/each}
+			{#if hiddenItems.length > 0}
+				<p class="text-muted-foreground mt-1 border-t px-2 pt-2 pb-1 font-medium">
+					{msg(text, 'table.hiddenColumns')}
+				</p>
+				{#each hiddenItems as entry (entry.id)}{@render item(entry)}{/each}
+			{/if}
+		</div>
+	</div>
+{/if}

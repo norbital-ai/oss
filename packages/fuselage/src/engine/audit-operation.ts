@@ -84,24 +84,36 @@ const prepareAudit = Effect.fn('Audit.prepare')(function* (
 		approval: intent.approval ?? null,
 		payload: intent.payload
 	};
-	yield* audit.append([event]);
-	const stored = yield* audit.detail(event.id);
-	if (
-		stored === null ||
-		stored.id !== event.id ||
-		stored.operation_id !== operation_id ||
-		stored.status !== 'prepared' ||
-		!Number.isFinite(Date.parse(stored.recorded_at))
-	)
-		return yield* FuselageError.make(
-			'bad_answer',
-			'facility',
-			'The audit store did not retain its prepared event and recording time.'
-		);
+	const appendedTimes = yield* audit.append([event]);
+	const inlineRecordedAt =
+		Array.isArray(appendedTimes) &&
+		typeof appendedTimes[0] === 'string' &&
+		Number.isFinite(Date.parse(appendedTimes[0]))
+			? appendedTimes[0]
+			: undefined;
+	let recorded_at: string;
+	if (inlineRecordedAt !== undefined) {
+		recorded_at = inlineRecordedAt;
+	} else {
+		const stored = yield* audit.detail(event.id);
+		if (
+			stored === null ||
+			stored.id !== event.id ||
+			stored.operation_id !== operation_id ||
+			stored.status !== 'prepared' ||
+			!Number.isFinite(Date.parse(stored.recorded_at))
+		)
+			return yield* FuselageError.make(
+				'bad_answer',
+				'facility',
+				'The audit store did not retain its prepared event and recording time.'
+			);
+		recorded_at = stored.recorded_at;
+	}
 	const committed: AuditMutation['committed'] = {};
 	return {
 		event,
-		recorded_at: stored.recorded_at,
+		recorded_at,
 		...(intent.outcomeKey === undefined ? {} : { outcomeKey: intent.outcomeKey }),
 		...(intent.digest === undefined ? {} : { digest: intent.digest }),
 		...(intent.run === undefined ? {} : { run: intent.run }),

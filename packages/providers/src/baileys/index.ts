@@ -64,6 +64,14 @@ export type WaSocket = {
 };
 /** A received message's key, as `readMessages` takes it. */
 type MessageKey = { remoteJid: string; id: string; participant?: string };
+const decodeStringArray = Schema.decodeUnknownOption(Schema.Array(Schema.String));
+const decodeUnknownArray = Schema.decodeUnknownOption(Schema.Array(Schema.Unknown));
+const decodeGroupParticipantUpdate = Schema.decodeUnknownOption(
+	Schema.Struct({ id: Schema.String })
+);
+const decodeGroupsUpdate = Schema.decodeUnknownOption(
+	Schema.Array(Schema.Struct({ id: Schema.optionalKey(Schema.String) }))
+);
 const RawKey = Schema.Struct({
 	key: Schema.Struct({
 		remoteJid: Schema.String,
@@ -656,10 +664,7 @@ const link = Effect.fn('WhatsApp.open')(function* (
 			const clears: { jid: string; before: string }[] = [],
 				ids: Json[] = [];
 			if (type === 'chats.delete')
-				for (const jid of Option.getOrElse(
-					Schema.decodeUnknownOption(Schema.Array(Schema.String))(value),
-					() => []
-				))
+				for (const jid of Option.getOrElse(decodeStringArray(value), () => []))
 					clears.push({ jid, before: now });
 			else {
 				const decoded = Schema.decodeUnknownOption(Deleted)(value);
@@ -1030,16 +1035,12 @@ const link = Effect.fn('WhatsApp.open')(function* (
 								if (current !== got || phase._tag === 'Closing') return;
 								// The scoped SDK runner starts synchronous invalidation before the next receipt callback.
 								if (type === 'group-participants.update') {
-									const decoded = Schema.decodeUnknownOption(Schema.Struct({ id: Schema.String }))(
-										value
-									);
+									const decoded = decodeGroupParticipantUpdate(value);
 									if (Option.isSome(decoded)) void sdk(Cache.invalidate(groups, decoded.value.id));
 									return;
 								}
 								if (type === 'groups.update') {
-									const decoded = Schema.decodeUnknownOption(
-										Schema.Array(Schema.Struct({ id: Schema.optionalKey(Schema.String) }))
-									)(value);
+									const decoded = decodeGroupsUpdate(value);
 									if (Option.isSome(decoded))
 										for (const group of decoded.value)
 											if (group.id !== undefined) void sdk(Cache.invalidate(groups, group.id));
@@ -1148,7 +1149,7 @@ const link = Effect.fn('WhatsApp.open')(function* (
 							} else if (type === 'creds.update') {
 								if (synced(store.creds)) yield* Deferred.succeed(syncedGate, undefined);
 							} else if (type === 'messages.update' || type === 'message-receipt.update') {
-								const decoded = Schema.decodeUnknownOption(Schema.Array(Schema.Unknown))(value);
+								const decoded = decodeUnknownArray(value);
 								if (Option.isSome(decoded)) {
 									const now = yield* Clock.currentTimeMillis;
 									for (const item of decoded.value) {

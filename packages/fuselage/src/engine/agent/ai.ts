@@ -30,7 +30,7 @@ import {
 	type ToolBehavior,
 	Unavailable
 } from '@norbital-ai/host-api';
-import { RunUnits, type Ai } from '../ports.ts';
+import { RunUnits, type Ai, type GuestIsolates } from '../ports.ts';
 import type { AiEvent } from '@norbital-ai/host-api';
 import type { FacilityCall } from '../services.ts';
 import { ScriptTraceEntry } from '../../protocol/schema.ts';
@@ -39,24 +39,15 @@ import type { Json } from '../../decl/values.ts';
 import { LIMITS, type CrossAnswer } from '../contracts.ts';
 import { decodeInput } from '../callables/decode.ts';
 import type { Kind } from '@norbital-ai/store/kind';
-import { bound, BOUNDS, size } from './context.ts';
+import { bound } from './context.ts';
+import { isList, isObj } from './json.ts';
 import {
-	ANY,
-	childKind,
-	diffAt,
-	find,
-	indexOf,
-	isList,
-	isObj,
-	keyedPath,
-	keyOf,
-	keyText,
-	pointer,
-	project,
-	resolve,
-	segments,
-	type JsonChange
-} from './draft.ts';
+	buildSdkDeclarations,
+	CODE_MODE_SCRIPT_EXCLUDED,
+	MUTATING_SDK_METHODS,
+	type CodeModeScriptLinter
+} from './code-mode-lint.ts';
+import { runJs } from './run-js.ts';
 import { Validator } from '@cfworker/json-schema';
 import { compile, context, evaluate } from '@norbital-ai/store/formula';
 
@@ -292,176 +283,43 @@ export type InferTool = {
 	behavior: ToolBehavior;
 	call(input: Json): Effect.Effect<Json, PortFailure>;
 };
-/**
- * The tools a structured inference builds its answer with: `edit` changes the draft, `read`, `find` and `diff` inspect it,
- * `submit` hands it in, and `refuse` aborts with a caller-facing error when the request cannot be fulfilled.
- */
-const EDIT = 'edit',
-	FIND = 'find',
-	DIFF = 'diff',
+const RUN_JS = 'run_js',
 	SUBMIT = 'submit',
 	REFUSE = 'refuse';
-/** Consecutive empty (reasoning-only) replies, and prose replies that neither edit nor submit, tolerated before `invalid`. */
+/** Consecutive empty (reasoning-only) replies, and invalid/non-submitting replies, tolerated before `invalid`. */
 const PAUSES = 3,
 	FAILURES = 3;
 /** Default tool-turn budget per batch when `steps` is omitted, preventing runaway automation inferences. */
 export const DEFAULT_STEPS = 40;
 /** The most tool turns an author's `steps` may grant one inference. */
 const MAX_STEPS = 1000;
-/** The most `find` matches and `diff` changes one call returns, and the longest value (JSON characters) a change shows whole. */
-const HITS = 50,
-	CHANGES = 100,
-	SHOWN = 200;
 
-const EditInput = Schema.Struct({ ops: Schema.Array(Schema.Unknown) });
-const ReadInput = Schema.Struct({
-	path: Schema.String,
-	fields: Schema.optionalKey(Schema.Array(Schema.String))
-});
-const FindInput = Schema.Struct({
-	text: Schema.NonEmptyString,
-	path: Schema.optionalKey(Schema.String)
-});
-const DiffInput = Schema.Struct({ path: Schema.optionalKey(Schema.String) });
+const RunJsInferInput = Schema.Struct({ code: Schema.NonEmptyString });
+const SubmitInput = Schema.Struct({ value: Schema.optionalKey(Schema.Json) });
 const RefuseInput = Schema.Struct({ message: Schema.NonEmptyString });
-export const EditOp = Schema.Union([
-	Schema.Struct({
-		path: Schema.String,
-		set: Schema.Json,
-		remove: Schema.optionalKey(Schema.Never),
-		append: Schema.optionalKey(Schema.Never)
-	}),
-	Schema.Struct({
-		path: Schema.String,
-		remove: Schema.Literal(true),
-		set: Schema.optionalKey(Schema.Never),
-		append: Schema.optionalKey(Schema.Never)
-	}),
-	Schema.Struct({
-		path: Schema.String,
-		append: Schema.Json,
-		set: Schema.optionalKey(Schema.Never),
-		remove: Schema.optionalKey(Schema.Never)
-	})
-]);
-/** The empty answer a structured inference starts from, by the output's kind. */
-const emptyOf = (k: Kind): Json =>
-	k.many === true
-		? []
-		: k.kind === 'object' || k.kind === 'record' || k.kind === 'json'
-			? {}
-			: null;
-/**
- * One `edit` operation on `draft` (never changed in place) against the output `kind` (ANY for a JSON Schema output),
- * returning the new draft. `set` replaces or creates the value at a keyed pointer, creating missing parent objects and
- * lists; `set` at `/list/KEY` of a keyed list adds or replaces that item and fills its key field, and at the next index
- * of an unkeyed list adds one. `append` adds to an unkeyed list; `remove: true` deletes. A set or appended value is checked against its kind (quoted scalars read as the
- * kind) and a keyed item keeps a distinct key. Fails with the operation's problem, led by its path.
- */
-export class EditRefused extends Schema.TaggedError<EditRefused>()('EditRefused', {
-	message: Schema.String
-}) {}
-type Edited = Result.Result<Json | undefined, EditRefused>;
-export function applyEdit(draft: Json, op: typeof EditOp.Type, kind: Kind): Result.Result<Json, EditRefused> {
-	const refused = (message: string) => Result.fail(new EditRefused({ message }));
-	const fail = (why: string) => refused(`${op.path || '/'}: ${why}`);
-	const segs = segments(op.path);
-	if (segs === undefined) return fail('a path is "" or starts with "/"');
-	const fits = (k: Kind, value: Json, at: readonly string[]): Result.Result<Json, EditRefused> => {
-		const v = unquoted(k, value);
-		const problems = decodeInput({ v: k }, { v }).problems;
-		return problems.length > 0
-			? refused(
-					problems
-						.map(
-							(p) =>
-								`${pointer(at) + keyedPath(v, k, p.path.split('.').slice(1)) || '/'}: ${p.message}`
-						)
-						.join('; ')
-				)
-			: Result.succeed(v);
-	};
-	const target = (current: Json | undefined, k: Kind, keyed: string | undefined): Edited => {
-		if ('remove' in op && op.remove === true) {
-			if (segs.length === 0) return fail('cannot remove the whole answer');
-			if (current === undefined) return fail('nothing is there');
-			return Result.succeed(undefined);
-		}
-		if ('append' in op && op.append !== undefined) {
-			const list = current ?? [];
-			if (!isList(list)) return fail('append adds to a list, and this is not one');
-			const key = keyOf(k);
-			if (key !== undefined) return fail(`a keyed list: add an item with set at ${op.path}/<its ${key}>`);
-			const item = fits(childKind(k, '', list) ?? ANY, op.append, [...segs, String(list.length)]);
-			return Result.isFailure(item) ? item : Result.succeed([...list, item.success]);
-		}
-		let value: Json = op.set;
-		const seg = segs.at(-1);
-		if (keyed !== undefined && seg !== undefined && isObj(value)) {
-			const own = keyText(value, keyed);
-			if (own === undefined) value = { ...value, [keyed]: seg };
-			else if (own !== seg) return fail(`the item's ${keyed} is "${own}", not "${seg}"`);
-		}
-		return fits(k, value, segs);
-	};
-	const update = (current: Json | undefined, k: Kind, i: number, keyed?: string): Edited => {
-		const seg = segs[i];
-		if (seg === undefined) return target(current, k, keyed);
-		const here = pointer(segs.slice(0, i)) || '/';
-		if ((current === undefined || current === null) && 'remove' in op && op.remove === true)
-			return fail(`nothing is at ${here}`);
-		const holder: Json = current ?? (k.many === true ? [] : {});
-		const child = childKind(k, seg, holder);
-		if (child === undefined) return fail(`${pointer(segs.slice(0, i + 1))} is not part of the output`);
-		if (isList(holder)) {
-			const key = keyOf(k);
-			const index = indexOf(holder, seg, key);
-			// a new key of a keyed list, or the next index of a plain one, adds the item
-			const adds =
-				i === segs.length - 1 &&
-				'set' in op &&
-				op.set !== undefined &&
-				(key !== undefined || seg === String(holder.length));
-			if (index < 0 && !adds) return fail(`${here} has no item "${seg}"`);
-			const updated = update(index < 0 ? undefined : holder[index], child, i + 1, key);
-			if (Result.isFailure(updated)) return updated;
-			const next = updated.success;
-			if (next === undefined) return Result.succeed(holder.filter((_, j) => j !== index));
-			if (key !== undefined) {
-				const named = keyText(next, key);
-				if (named === undefined) return fail(`the item needs its ${key}`);
-				if (holder.some((x, j) => j !== index && keyText(x, key) === named))
-					return fail(`another item of ${here} is keyed "${named}"`);
-			}
-			return Result.succeed(
-				index < 0 ? [...holder, next] : holder.map((x, j) => (j === index ? next : x))
-			);
-		}
-		if (isObj(holder)) {
-			const updated = update(Object.hasOwn(holder, seg) ? holder[seg] : undefined, child, i + 1);
-			if (Result.isFailure(updated)) return updated;
-			const next = updated.success;
-			return Result.succeed(
-				next === undefined
-					? Object.fromEntries(Object.entries(holder).filter(([f]) => f !== seg))
-					: { ...holder, [seg]: next }
-			);
-		}
-		return fail(`${here} holds ${JSON.stringify(holder)}, not an object or list`);
-	};
-	const edited = update(draft, kind, 0);
-	if (Result.isFailure(edited)) return Result.fail(edited.failure);
-	return edited.success === undefined
-		? fail('cannot remove the whole answer')
-		: Result.succeed(edited.success);
-}
+const decodeRunJsInferInput = Schema.decodeUnknownOption(RunJsInferInput);
+const decodeSubmitInput = Schema.decodeUnknownOption(SubmitInput);
+const decodeRefuseInput = Schema.decodeUnknownOption(RefuseInput);
+const decodeJson = Schema.decodeUnknownOption(Schema.Json);
+const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 
-/** A declared output kind as the JSON Schema the provider constrains its answer by. */
+/** Extracts the raw JSON value returned by a Code Mode `run_js` call (stripping trailing `Warnings:`/`Logs:` sections). */
+const extractScriptValue = (result: Json): Json | undefined => {
+	if (isObj(result) && typeof result['error'] === 'string') return undefined;
+	if (typeof result !== 'string') return result;
+	const logsIdx = result.indexOf('\n\nLogs:\n');
+	const beforeLogs = logsIdx === -1 ? result : result.slice(0, logsIdx);
+	const warnIdx = beforeLogs.indexOf('\n\nWarnings:\n');
+	const head = (warnIdx === -1 ? beforeLogs : beforeLogs.slice(0, warnIdx)).trim();
+	if (head === '' || head.startsWith('Logs:\n')) return undefined;
+	const decoded = decodeJsonText(head);
+	return Option.isSome(decoded) ? decoded.value : head;
+};
+
 /**
  * Without the author's `steps`, an inference gets a default tool-turn budget (`DEFAULT_STEPS`) per batch and still
  * enforces the stall window — no model token, reply or tool result for STALL_MS (one liveness clock) — and the stall
- * guards (an empty or prose reply 3 times running, or a draft-only turn that leaves the answer unchanged 3 times
- * running). Explicit `steps` overrides the default up to `MAX_STEPS`.
+ * guards. Explicit `steps` overrides the default up to `MAX_STEPS`.
  */
 export const STALL_MS = 5 * 60_000;
 /** Turns that may finish the answer once tools end: a submission the output or rules refuse is repaired, not lost. */
@@ -595,20 +453,20 @@ function ruleChecker(
 }
 
 /**
- * `ctx.ai.sys_2.infer` for automations: a prompt, optional files and an `output`, continued
- * across cut steps while it progresses (STALL_MS of silence ends it). Files are FileRefs the host loads. A
- * structured `output` — a declared kind, or `{ json_schema, rules }` — is built, not written in one piece: the model edits a
- * draft with `edit` (keyed pointers: a keyed list's items by key) as it finds each part, inspects it with `read`, `find`
- * and `diff`, and hands it in with `submit`. A submission is checked against `output` and every rule (the schema's and
- * the request's own `rules`); one that does not match gets every offending field (and broken rule) back and the loop goes
- * on until one matches. More files than one model request carries (MODEL_FILES) are read in batches into the same draft:
- * each batch edits in what its files add, and only the last submission is checked. With `tools` (host tools the engine
- * resolved under the run's policies) the model may call them too. `steps` bounds the turns that call tools, per batch:
- * once spent, up to FINAL_TURNS turns offer only the draft tools
- * (none for a text answer) and are told to answer, each refused submission coming back to be fixed; without a valid answer
- * from them (or already in the draft) the call fails
- * `invalid`, naming the spent budget and what the draft still breaks. An empty (reasoning-only) reply is asked to
- * continue, at most 3 times running.
+ * `ctx.ai.sys_2.infer` for automations: a prompt, optional files and an `output`, continued across cut steps while it
+ * progresses (`STALL_MS` of silence ends it). Files are FileRefs the host loads. Structured `output` — a declared kind
+ * or `{ json_schema, rules }` — runs in two tiers:
+ * - `DirectInfer`: zero-VM fast path when no `tools`, `initial`, or `> MODEL_FILES.count` (16) files are passed. Uses
+ *   native `response_format: json_schema` single-shot when no refusal path is needed, or direct `submit` / `refuse`.
+ * - `CodeModeInfer`: when read-only `tools`, `initial`, or `> MODEL_FILES.count` files are passed, runs confined
+ *   read-only `run_js` (with only admitted read-only tools under the run's policies) plus `submit` / `refuse`. More
+ *   files than `MODEL_FILES` are read in batches, carrying state across batches via `initial`, with only the last
+ *   submission checked.
+ * Every submission is checked against `output` and every CEL rule (the schema's and the request's own `rules`); one
+ * that does not match gets every offending field (and broken rule) back and the loop goes on until one matches.
+ * `steps` bounds tool turns per batch (default `DEFAULT_STEPS = 40`): once spent, up to `FINAL_TURNS` (3) turns offer
+ * only `submit` / `refuse` (none for a text answer); without a valid answer the call fails `invalid`. An empty
+ * (reasoning-only) reply is asked to continue, at most 3 times running.
  */
 const NUMERAL = /^-?\d+(\.\d+)?$/;
 /** A model's quoted scalar (`"true"`, `"95"`) read as the kind's own value; anything else is left for the decode to refuse. */
@@ -666,16 +524,28 @@ export type InferProgress =
 			readonly result: Json;
 	  };
 
+type InferMode =
+	| { readonly _tag: 'DirectInfer' }
+	| {
+			readonly _tag: 'CodeModeInfer';
+			readonly guest: GuestIsolates['Service'];
+			readonly linter?: CodeModeScriptLinter | undefined;
+	  };
+
 export function infer_facility(
 	ai: Ai['Service'] | undefined,
 	options: {
 		load?: (fileId: string) => Effect.Effect<{ mime: string; bytes: Uint8Array }, PortFailure>;
+		/** Guest isolate runner for `CodeModeInfer` (automation `ctx.ai.sys_2.infer` with tools, `initial`, or >16 files). */
+		guest?: GuestIsolates['Service'];
+		/** Optional TypeScript + AST static linter for `CodeModeInfer` scripts. */
+		linter?: CodeModeScriptLinter;
 		wallMs?: number;
 		/** Lower reasoning effort for fast structured utility inferences (e.g. `filter.describe`). */
 		reasoningEffort?: 'low' | 'medium' | 'high';
 		/** Optional domain validation/normalization after schema and rules pass on `submit`; failures feed back to the model. */
 		validate?: (value: Json) => Effect.Effect<CrossAnswer, PortFailure>;
-		/** Each answer-changing call (`edit`, `submit`) as the model makes it: the host's record of the draft's progress. */
+		/** Each answer-changing call (`run_js`, `submit`) as the model makes it: the host's record of progress. */
 		onDraft?: (name: string, input: Json) => Effect.Effect<void>;
 		/** Live progress milestones (model turn start, tool call start/end) for streaming caller feedback. */
 		onProgress?: (event: InferProgress) => Effect.Effect<void>;
@@ -716,6 +586,14 @@ export function infer_facility(
 			return invalid(
 				`a text answer reads at most ${MODEL_FILES.count} files; ask for a structured output to read more`
 			);
+		// Fail-closed Gate 2: reject any mutating or turn-control tool from ever entering `ai.infer`.
+		const forbiddenTool = tools.find(
+			(t) => MUTATING_SDK_METHODS.has(t.name) || CODE_MODE_SCRIPT_EXCLUDED.has(t.name)
+		);
+		if (forbiddenTool !== undefined)
+			return invalid(
+				`tool '${forbiddenTool.name}' cannot run inside ai.infer: only read-only tools are permitted`
+			);
 		const check = schemaOut === undefined ? undefined : yield* schemaChecker(schemaOut);
 		const root = Predicate.isObject(schemaOut?.json_schema) ? schemaOut.json_schema : {};
 		const rules = [...(schemaOut?.rules ?? []), ...(a.rules ?? [])];
@@ -730,26 +608,25 @@ export function infer_facility(
 			rules
 		);
 		if (typeof ruled === 'string') return invalid(ruled);
-		/** The output's kind, against which edits resolve keyed pointers and check their values; ANY for a JSON Schema. */
-		const kind = out ?? ANY;
-		let draft: Json =
-			a.initial !== undefined
-				? structuredClone(a.initial)
-				: out !== undefined
-					? emptyOf(out)
-					: schemaOut === undefined
-						? null
-						: root.type === 'array'
-							? []
-							: root.type === 'object' || root.properties !== undefined
-								? {}
-								: null;
-		/** What `diff` compares against: the draft the call started from. */
-		const original = draft;
+
+		// Two-tier dispatch:
+		// - CodeModeInfer: automation `ai.infer` with read-only tools, `initial` draft, or >16 batched files (when guest available)
+		// - DirectInfer: zero-VM fast path (native `response_format: json_schema`, or direct `lookup` + `submit` for `filter-describe`)
+		const mode: InferMode =
+			options.guest !== undefined &&
+			(tools.length > 0 || a.initial !== undefined || refs.length > MODEL_FILES.count)
+				? {
+						_tag: 'CodeModeInfer',
+						guest: options.guest,
+						...(options.linter === undefined ? {} : { linter: options.linter })
+					}
+				: { _tag: 'DirectInfer' };
+
+		let draft: Json = a.initial !== undefined ? structuredClone(a.initial) : null;
+		let hasDraft = a.initial !== undefined;
 		const onMessage = options.onMessage;
 		let messageIndex = 0;
 		const clock = yield* Clock.Clock;
-		/** The last progress (a model token, a reply, a tool result): STALL_MS after it the inference ends. */
 		let progressed = clock.currentTimeMillisUnsafe();
 		const beat = () => {
 			progressed = clock.currentTimeMillisUnsafe();
@@ -759,8 +636,6 @@ export function infer_facility(
 			rules.length === 0
 				? ''
 				: `\n\nThe answer must also hold these rules (CEL over the top-level properties):\n${rules.map((r) => `- ${r.message}: ${r.expression}`).join('\n')}`;
-		// the draft's reader yields its name to a workspace `read` tool
-		const draftRead = tools.some((t) => t.name === 'read') ? 'read_answer' : 'read';
 		const object = (properties: { [name: string]: Json }, required: readonly string[] = []): Json => ({
 			type: 'object',
 			additionalProperties: false,
@@ -771,68 +646,86 @@ export function infer_facility(
 			name: REFUSE,
 			behavior: {},
 			description:
-				'Refuse the request and pass a clear error message back to the caller when the request cannot be fulfilled as asked (for example: missing or inaccessible field/data, unsupported operation, impossible constraints, or ambiguous request). Do not guess or fabricate an answer.',
+				'Refuse the request and pass a clear error message back to the caller when the request cannot be fulfilled as asked. Do not guess or fabricate an answer.',
 			input: object({ message: { type: 'string' } }, ['message'])
 		};
-		const finishing: readonly Pick<InferTool, 'name' | 'description' | 'input' | 'behavior'>[] = !structured
-			? [refuseTool]
-			: [
-					{
-						name: EDIT,
-						behavior: {},
-						description: `Change the answer you are building. Each op names a path and exactly one of: set (replace or create the value there; missing parent objects and lists are created), remove: true, or append (add an item to the end of a list that has no key). A path is a JSON Pointer ("/a/b"), except that an item of a keyed list is addressed by its key, never its index ("/items/ANNUAL/days"; set "/items/NEW" adds the item NEW); a list without a key uses indices, and its next index adds an item. Ops apply in order and each is checked on its own: the result counts those applied and names each failed op with its path, and later ops still apply. Send only what changes. Take as many turns as the answer needs (tools to check facts, more reading); when it is complete, call ${SUBMIT} in the same reply as your last ${EDIT}.`,
-						input: object(
-							{
-								ops: {
-									type: 'array',
-									items: object(
-										{ path: { type: 'string' }, set: {}, remove: { const: true }, append: {} },
-										['path']
-									)
-								}
-							},
-							['ops']
-						)
-					},
-					{
-						name: SUBMIT,
-						behavior: {},
-						description: `Hand in the answer as edited so far, including any ${EDIT} earlier in this same reply (calls apply in order). It is checked against the required shape; anything wrong comes back by path, and you ${EDIT} and ${SUBMIT} again together in one reply.`,
-						input: object({})
-					},
-					refuseTool,
-					{
-						name: draftRead,
-						behavior: draftRead === 'read' ? { data: true } : {},
-						description: `Read the answer at a path (as in ${EDIT}; "" is the whole answer). fields narrows an object to those fields, and each item of a list to its key and those fields. Reading changes nothing. A value too large to return comes back as its outline: read a child path, or pass fields.`,
-						input: object(
-							{ path: { type: 'string' }, fields: { type: 'array', items: { type: 'string' } } },
-							['path']
-						)
-					},
-					{
-						name: FIND,
-						behavior: {},
-						description: `Search the answer for text, case-insensitively: the values and field names under path (default the whole answer). Returns each matching path (as in ${EDIT}) with a short excerpt, at most ${HITS}.`,
-						input: object({ text: { type: 'string' }, path: { type: 'string' } }, ['text'])
-					},
-					{
-						name: DIFF,
-						behavior: {},
-						description: `What has changed in the answer since it started, under path (default the whole answer): each change's path, whether it was added, removed or changed, and the values before and after (long ones shortened). Items of keyed lists are matched by key. Use it to check your work, and to describe your changes.`,
-						input: object({ path: { type: 'string' } })
-					}
-				];
-		const drafting = new Set(finishing.map((t) => t.name));
-		const inspecting = new Set([draftRead, FIND, DIFF]);
-		const definitions = [...tools, ...finishing];
-		// each offered name is one tool: a caller's tool never shadows another or a draft tool
-		const twice = definitions.find((tool, index) => definitions.findIndex((other) => other.name === tool.name) !== index);
-		if (twice !== undefined) return invalid(`two tools are named '${twice.name}': each offered name is one tool`);
-		const offered = definitions.map(({ name, description, input }) => ({ name, description, input }));
-		const finishingOffers = finishing.map(({ name, description, input }) => ({ name, description, input }));
-		const behaviorOf = new Map(definitions.map((tool): [string, ToolBehavior] => [tool.name, tool.behavior]));
-		/** The draft checked against `output` and the rules: every offending field named, as keyed pointers. */
+		const submitTool: Pick<InferTool, 'name' | 'description' | 'input' | 'behavior'> = {
+			name: SUBMIT,
+			behavior: {},
+			description:
+				mode._tag === 'CodeModeInfer'
+					? 'Submit the final answer. Pass `{ value }` explicitly, or omit `value` to submit the latest JSON value returned by `run_js`.'
+					: 'Submit the complete structured answer matching the required JSON Schema.',
+			input: object({ value: shape ?? {} }, mode._tag === 'CodeModeInfer' ? [] : ['value'])
+		};
+
+		// Build CodeModeInfer SDK declarations (fail-closed Gate 4: `infer`-scoped `.d.ts` with ONLY admitted read-only tools, no http, no files).
+		const sdk =
+			mode._tag === 'CodeModeInfer'
+				? buildSdkDeclarations(
+						tools.map((t) => ({
+							name: t.name,
+							description: t.description,
+							input: t.input,
+							behavior: t.behavior
+						})),
+						{ http: false, hasFiles: false }
+					)
+				: undefined;
+		const runJsInferTool: Pick<InferTool, 'name' | 'description' | 'input' | 'behavior'> = {
+			name: RUN_JS,
+			behavior: { data: true },
+			description: [
+				'Run read-only JavaScript/TypeScript in a confined Code Mode V8 runtime to query tools, compute aggregates, or transform `input.draft`.',
+				'Write plain JavaScript/TypeScript (no code fence). Prefer an explicit `return` with compact JSON.',
+				'Available tools are read-only and called via `await tools.<name>(input)`. No mutations, no network/HTTP, no timers, no imports.',
+				'The current draft (including `initial` or prior file batches) is available as `input.draft`. Returning a JSON value updates the draft for `submit`.'
+			].join('\n'),
+			input: object({ code: { type: 'string' } }, ['code'])
+		};
+
+		// Native `response_format: json_schema` single-shot fast path when DirectInfer has no tools and no domain validator requiring `refuse` tool.
+		const useNativeJsonSchema =
+			mode._tag === 'DirectInfer' &&
+			structured &&
+			tools.length === 0 &&
+			options.validate === undefined &&
+			shape !== undefined;
+
+		const finishing: readonly Pick<InferTool, 'name' | 'description' | 'input' | 'behavior'>[] =
+			useNativeJsonSchema
+				? []
+				: structured
+					? [submitTool, refuseTool]
+					: [refuseTool];
+		const workingTools: readonly Pick<InferTool, 'name' | 'description' | 'input' | 'behavior'>[] =
+			mode._tag === 'CodeModeInfer'
+				? [runJsInferTool, ...finishing]
+				: useNativeJsonSchema
+					? []
+					: [...tools, ...finishing];
+
+		const twice = workingTools.find(
+			(tool, index) => workingTools.findIndex((other) => other.name === tool.name) !== index
+		);
+		if (twice !== undefined)
+			return invalid(`two tools are named '${twice.name}': each offered name is one tool`);
+		const offered = workingTools.map(({ name, description, input }) => ({
+			name,
+			description,
+			input
+		}));
+		const finishingOffers = finishing.map(({ name, description, input }) => ({
+			name,
+			description,
+			input
+		}));
+		const behaviorOf = new Map(
+			workingTools.map((tool): [string, ToolBehavior] => [tool.name, tool.behavior])
+		);
+		const toolByName = new Map(tools.map((t) => [t.name, t] as const));
+
+		/** Validates `raw` against `output` (JSON Schema or Kind) and CEL `rules`. */
 		const decoded = Effect.fnUntraced(function* (raw: Json): Effect.fn.Return<CrossAnswer> {
 			let problems: string[];
 			let value = raw;
@@ -842,18 +735,17 @@ export function infer_facility(
 				const v = unquoted(out, raw);
 				value = v;
 				problems = decodeInput({ output: out }, { output: v }).problems.map(
-					(p) => `${keyedPath(v, out, p.path.split('.').slice(1)) || '/'}: ${p.message}`
+					(p) => `${p.path.replace(/^output\.?/, '/') || '/'}: ${p.message}`
 				);
 			}
 			problems.push(...(yield* ruled(value)));
 			return problems.length === 0
 				? { ok: true, value }
 				: invalid(
-						`the answer does not match the output: ${problems.join('; ')}. Fix these with ${EDIT} at those paths and call ${SUBMIT} again in the same reply`
+						`the answer does not match the output: ${problems.join('; ')}. Fix these fields and return or submit the corrected value`
 					);
 		});
 
-		// the transcript reaches the host as it grows: each batch's new messages before every model turn and at its end
 		const recorded = new WeakMap<AiMessage[], number>();
 		const record = (messages: AiMessage[]) =>
 			Effect.suspend(() => {
@@ -873,9 +765,7 @@ export function infer_facility(
 										? (behaviorOf.get(message.content['name']) ?? {})
 										: {}
 								),
-							{
-								discard: true
-							}
+							{ discard: true }
 						);
 			});
 		const read = (files: { mime: string; bytes: Uint8Array }[], prompt: string, final: boolean) => {
@@ -892,7 +782,7 @@ export function infer_facility(
 			| { readonly _tag: 'Working'; readonly turns: number }
 			| { readonly _tag: 'Draining'; readonly finals: number }
 			| { readonly _tag: 'Done' };
-		/** One conversation over one batch of files; a batch before the last hands back its draft unchecked. */
+
 		const batch = Effect.fn('Ai.inferBatch')(function* (
 			files: { mime: string; bytes: Uint8Array }[],
 			messages: AiMessage[],
@@ -904,26 +794,19 @@ export function infer_facility(
 			let carry: ModelCarry | undefined,
 				pauses = 0,
 				failures = 0,
-				stalls = 0,
 				idles = 0,
 				phase: BatchPhase = { _tag: 'Working', turns: 0 },
-				refused = false,
 				last: CrossAnswer | undefined;
 			for (;;) {
-				// `steps` spent and the final, tool-less turn answered without a valid answer: a draft that holds one still stands
 				if (phase._tag === 'Done') {
-					// the value the call started from, with the last edit to it refused, is nobody's answer
-					const untouched = refused && draft === original;
-					const held = structured && !untouched ? yield* settle(draft) : undefined;
+					const held = structured && hasDraft ? yield* settle(draft) : undefined;
 					if (held?.ok === true) return held;
-					// what the draft still breaks (an unmet rule among it), else the last failed answer
 					const why = held ?? last;
 					return invalid(
 						`the tool budget (${stepLimit} steps) was spent without a valid answer${why !== undefined && !why.ok && why.error.kind === 'invalid' ? `: ${why.error.message}` : ''}`
 					);
 				}
 				yield* record(messages);
-				// the CPU budget is a step's, not a run's: a long inference is many small steps, as an agent's turn is
 				yield* (yield* RunUnits).next();
 				if (options.onProgress !== undefined)
 					yield* options.onProgress({
@@ -931,44 +814,45 @@ export function infer_facility(
 						turn: phase._tag === 'Working' ? phase.turns + 1 : stepLimit + 1
 					});
 				const offeredTools: typeof offered = phase._tag === 'Working' ? offered : finishingOffers;
-				const stepped = yield* model_step(modelCall(
-					ai,
-					{
-						model: a.model ?? 'default',
-						...(a.system === undefined ? {} : { system: a.system }),
-						messages: [...messages],
-						...(offeredTools.length === 0 ? {} : { tools: offeredTools }),
-						...(files.length === 0 ? {} : { files }),
-						...(carry?.continuation === undefined ? {} : { continuation: carry.continuation }),
-						...(options.reasoningEffort === undefined
-							? {}
-							: { reasoning_effort: options.reasoningEffort })
-					},
-					{
-						...(options.wallMs === undefined ? {} : { wallMs: options.wallMs }),
-						retryUpstream: TRANSIENT_RETRIES,
-						onDelta: beat,
-						onReasoning: beat
-					}
-				), carry).pipe(Effect.catch((e) => Effect.succeed(e)));
+				const stepped = yield* model_step(
+					modelCall(
+						ai,
+						{
+							model: a.model ?? 'default',
+							...(a.system === undefined ? {} : { system: a.system }),
+							messages: [...messages],
+							...(offeredTools.length === 0 ? {} : { tools: offeredTools }),
+							...(useNativeJsonSchema && shape !== undefined ? { output: shape } : {}),
+							...(files.length === 0 ? {} : { files }),
+							...(carry?.continuation === undefined ? {} : { continuation: carry.continuation }),
+							...(options.reasoningEffort === undefined
+								? {}
+								: { reasoning_effort: options.reasoningEffort })
+						},
+						{
+							...(options.wallMs === undefined ? {} : { wallMs: options.wallMs }),
+							retryUpstream: TRANSIENT_RETRIES,
+							onDelta: beat,
+							onReasoning: beat
+						}
+					),
+					carry
+				).pipe(Effect.catch((e) => Effect.succeed(e)));
 				beat();
-				// ended from outside (a stop, the caller's own wall): the last failed submission says more than a bare timeout
 				if (signal.aborted)
 					return last !== undefined && !last.ok
 						? last
 						: { ok: false, error: { kind: 'timeout', message: 'the inference was ended before it answered' } };
-				// a silent model call stalls one turn, never the whole inference: ask again (for smaller calls when it went
-				// silent writing one); past the last try a draft that already holds is the answer
 				if (stepped instanceof ModelIdle) {
 					if (++idles <= PAUSES) {
 						if (stepped.cutTool === true)
 							messages.push({
 								role: 'user',
-								content: `Your last reply went silent while you were still writing a tool call. Make smaller calls: one row, or a few fields, per ${EDIT}.`
+								content: 'Your last reply went silent while writing a tool call. Return a smaller, focused call.'
 							});
 						continue;
 					}
-					const held = structured ? yield* settle(draft) : undefined;
+					const held = structured && hasDraft ? yield* settle(draft) : undefined;
 					if (held?.ok === true) return held;
 				}
 				if (isFacilityError(stepped))
@@ -998,8 +882,6 @@ export function infer_facility(
 				}
 				carry = undefined;
 				if (r.tool_calls.length > 0) {
-					const before = JSON.stringify(draft);
-					refused = false;
 					messages.push({
 						role: 'assistant',
 						content: {
@@ -1009,7 +891,7 @@ export function infer_facility(
 					});
 					const completed = yield* run_calls<CrossAnswer, PortFailure, never>(
 						calls,
-						Effect.fn('Ai.inferCall')(function* (c, invalid, stopped) {
+						Effect.fn('Ai.inferCall')(function* (c, callInvalid, stopped) {
 							let result: Json, submitted: CrossAnswer | undefined;
 							if (!stopped && options.onProgress !== undefined)
 								yield* options.onProgress({
@@ -1020,8 +902,8 @@ export function infer_facility(
 								});
 							if (
 								!stopped &&
-								invalid === undefined &&
-								(c.name === EDIT || c.name === SUBMIT) &&
+								callInvalid === undefined &&
+								(c.name === RUN_JS || c.name === SUBMIT) &&
 								structured &&
 								options.onDraft !== undefined
 							)
@@ -1030,134 +912,94 @@ export function infer_facility(
 								result = {
 									skipped: 'An earlier call submitted this step; no later operation ran.'
 								};
-							else if (invalid !== undefined) result = invalid;
-							else if (c.name === EDIT && structured) {
-								const ops = Option.getOrUndefined(Schema.decodeUnknownOption(EditInput)(c.input))?.ops;
-								if (ops === undefined) {
-									refused = true;
-									result = { error: `${EDIT} takes { ops: [{ path, set | remove | append }] }` };
+							else if (callInvalid !== undefined) result = callInvalid;
+							else if (c.name === RUN_JS && mode._tag === 'CodeModeInfer') {
+								const parsed = Option.getOrUndefined(decodeRunJsInferInput(c.input));
+								if (parsed === undefined) {
+									result = { error: `${RUN_JS} takes { code } with non-empty JS/TS code` };
 								} else {
-									const errors: Json[] = [];
-									for (const [i, op] of ops.entries()) {
-									const edited = yield* Schema.decodeUnknownEffect(EditOp)(op).pipe(
-										Effect.flatMap((decoded) => Effect.fromResult(applyEdit(draft, decoded, kind))),
-										Effect.result
+									// Fail-closed Gates 2, 3, 4, 5: virgin isolate, zero HTTP, allowConfirm: false, read-only tools only.
+									const invokeReadOnly = (name: string, input: unknown): Effect.Effect<ToolAnswer> => {
+										const t = toolByName.get(name);
+										if (
+											t === undefined ||
+											MUTATING_SDK_METHODS.has(name) ||
+											CODE_MODE_SCRIPT_EXCLUDED.has(name)
+										) {
+											return Effect.succeed<ToolAnswer>({
+												result: {
+													error: `Tool '${name}' is not available in ai.infer (read-only tools only).`
+												}
+											});
+										}
+										const jsonInput = Option.getOrElse(
+											decodeJson(input ?? {}),
+											(): Json => ({})
+										);
+										return t.call(jsonInput).pipe(
+											Effect.map((value): ToolAnswer => ({ result: value })),
+											Effect.catch((e) =>
+												Effect.succeed<ToolAnswer>({ result: { error: e.message } })
+											)
+										);
+									};
+									const outcome = yield* runJs({
+										code: parsed.code,
+										input: { draft },
+										guest: mode.guest,
+										http: undefined,
+										tool: invokeReadOnly,
+										invocation: c.id,
+										keep: undefined,
+										sdkDts: sdk?.checkerDts ?? '',
+										linter: mode.linter,
+										allowConfirm: false
+									}).pipe(
+										Effect.catch((e) =>
+											Effect.succeed({
+												kind: 'done' as const,
+												trace: [],
+												value: { error: e instanceof Error ? e.message : String(e) } satisfies Json
+											})
+										)
 									);
-									if (Result.isSuccess(edited)) draft = edited.success;
-									else errors.push({ op: i, error: edited.failure.message });
-								}
-									refused ||= errors.length > 0;
-									result = {
-										applied: ops.length - errors.length,
-										...(errors.length === 0 ? {} : { errors })
-									};
-								}
-							} else if (c.name === draftRead && structured) {
-								const input = Option.getOrUndefined(Schema.decodeUnknownOption(ReadInput)(c.input));
-								const at =
-									input === undefined
-										? `${draftRead} takes { path, fields? }`
-										: resolve(draft, input.path, kind);
-								if (typeof at === 'string') result = { error: at };
-								else {
-									const value =
-										input?.fields === undefined
-											? at.value
-											: project(at.value, at.kind, input.fields);
-									const key = keyOf(at.kind);
-									// too large to return: its outline, so the model reads a narrower path
-									result =
-										size(value) <= BOUNDS.resultBytes - 200
-											? { value }
-											: {
-													clipped: `the value is ${size(value)} bytes, too large to return: read a child path, or pass fields`,
-													...(isList(value)
-														? {
-																items: value.length,
-																...(key === undefined
-																	? {}
-																	: {
-																			keys: value.slice(0, 200).map((x) => keyText(x, key) ?? null)
-																		})
-															}
-														: isObj(value)
-														? { fields: Object.keys(value) }
-														: {})
-												};
-								}
-							} else if (c.name === FIND && structured) {
-								const input = Option.getOrUndefined(Schema.decodeUnknownOption(FindInput)(c.input));
-								if (input === undefined) result = { error: `${FIND} takes { text, path? }` };
-								else {
-									const at = resolve(draft, input.path ?? '', kind);
-									const hits =
-										typeof at === 'string'
-											? []
-											: find(at.value, at.kind, input.path ?? '', input.text);
-									result =
-										typeof at === 'string'
-											? { error: at }
-											: {
-													matches: hits.slice(0, HITS),
-													...(hits.length > HITS
-														? {
-																more: `${hits.length - HITS} more: narrow with path or a longer text`
-															}
-														: {})
-												};
-								}
-							} else if (c.name === DIFF && structured) {
-								const path = Option.getOrUndefined(Schema.decodeUnknownOption(DiffInput)(c.input))?.path ?? '';
-								const now = resolve(draft, path, kind),
-								then = resolve(original, path, kind);
-								if (typeof now === 'string' && typeof then === 'string') result = { error: now };
-								else {
-									const changes: JsonChange[] = [];
-									diffAt(
-									typeof then === 'string' ? undefined : then.value,
-									typeof now === 'string' ? undefined : now.value,
-									typeof now !== 'string' ? now.kind : typeof then !== 'string' ? then.kind : ANY,
-									path,
-									changes
-								);
-									const shown = (v: Json): Json => {
-										const t = JSON.stringify(v);
-										return t.length <= SHOWN
-											? v
-											: `${t.slice(0, SHOWN)}… (shortened: read the path)`;
-									};
-									result = {
-										changes: changes.slice(0, CHANGES).map((change) =>
-											change.kind === 'added'
-												? { path: change.path, kind: change.kind, after: shown(change.after) }
-												: change.kind === 'removed'
-													? { path: change.path, kind: change.kind, before: shown(change.before) }
-													: {
-															path: change.path,
-															kind: change.kind,
-															before: shown(change.before),
-															after: shown(change.after)
-														}
-										),
-										...(changes.length > CHANGES
-											? { more: `${changes.length - CHANGES} more: narrow with path` }
-											: {})
-									};
+									if (outcome.kind === 'confirm') {
+										// Fail-closed safety net: ai.infer must never pause for confirmation
+										result = { error: 'Confirmation-gated actions are forbidden inside ai.infer.' };
+									} else {
+										result = outcome.value;
+										const nextDraft = extractScriptValue(outcome.value);
+										if (nextDraft !== undefined) {
+											draft = nextDraft;
+											hasDraft = true;
+										}
+									}
 								}
 							} else if (c.name === SUBMIT && structured) {
-								last = yield* settle(draft);
-								if (last.ok) {
-									submitted = last;
-									result = { submitted: true };
-								} else
+								const parsed = Option.getOrUndefined(decodeSubmitInput(c.input));
+								const candidate =
+									parsed?.value !== undefined ? parsed.value : hasDraft ? draft : undefined;
+								if (candidate === undefined) {
 									result = {
-										error: last.error.kind === 'invalid' ? last.error.message : 'invalid'
+										error: `${SUBMIT} requires { value } (or run_js returning a JSON value first)`
 									};
+								} else {
+									draft = candidate;
+									hasDraft = true;
+									last = yield* settle(candidate);
+									if (last.ok) {
+										submitted = last;
+										result = { submitted: true };
+									} else {
+										result = {
+											error: last.error.kind === 'invalid' ? last.error.message : 'invalid'
+										};
+									}
+								}
 							} else if (c.name === REFUSE) {
-								const input = Option.getOrUndefined(Schema.decodeUnknownOption(RefuseInput)(c.input));
-								const message = input?.message.trim() ?? '';
+								const parsed = Option.getOrUndefined(decodeRefuseInput(c.input));
+								const message = parsed?.message.trim() ?? '';
 								if (message === '') {
-									refused = true;
 									result = { error: `${REFUSE} takes { message } with a non-empty explanation` };
 								} else {
 									submitted = { ok: false, error: { kind: 'invalid', message } };
@@ -1166,7 +1008,9 @@ export function infer_facility(
 								}
 							} else {
 								const tool =
-									phase._tag === 'Working' ? tools.find((t) => t.name === c.name) : undefined;
+									phase._tag === 'Working' && mode._tag === 'DirectInfer'
+										? toolByName.get(c.name)
+										: undefined;
 								result =
 									tool === undefined
 										? { error: `there is no tool '${c.name}'` }
@@ -1197,25 +1041,6 @@ export function infer_facility(
 						})
 					);
 					if (Option.isSome(completed)) return completed.value;
-					// a turn of only draft tools that leaves the draft as it was is no progress: 3 running end the call. Under a
-					// `steps` budget a read-only turn is exploration the budget already bounds, not a stall.
-					if (
-						structured &&
-						r.tool_calls.every((c) => drafting.has(c.name)) &&
-						(a.steps === undefined || r.tool_calls.some((c) => !inspecting.has(c.name))) &&
-						JSON.stringify(draft) === before
-					) {
-						// a model that re-edits instead of submitting: a draft that already holds is the answer. An edit the draft
-						// refused is none: the model reads why and goes on, and the value it started from is not its answer
-						const held =
-							!refused && r.tool_calls.some((c) => c.name === EDIT) ? yield* settle(draft) : undefined;
-						if (held?.ok === true) return held;
-						if (++stalls > FAILURES)
-							return (
-								last ?? invalid(`the model's last ${FAILURES + 1} turns left its answer unchanged`)
-							);
-					} else stalls = 0;
-					// the step budget ends the tools: one final turn answers
 					if (phase._tag === 'Working') {
 						if (phase.turns + 1 >= stepLimit) {
 							phase = { _tag: 'Draining', finals: 0 };
@@ -1223,7 +1048,7 @@ export function infer_facility(
 							messages.push({
 								role: 'user',
 								content: structured
-									? `${budget}: no more tools. Finish the answer now with ${EDIT} from what you have found, and call ${SUBMIT} in this reply.`
+									? `${budget}: no more exploration. Call ${SUBMIT} with your final answer now.`
 									: `${budget}: no more tools. Give your answer now from what you have found.`
 							});
 						} else {
@@ -1233,78 +1058,106 @@ export function infer_facility(
 					continue;
 				}
 				if (typeof whole === 'string' && whole.trim() === '') {
-					// a reply of reasoning alone: ask it to go on
 					if (++pauses > PAUSES) return invalid(`the model answered nothing ${PAUSES + 1} times running`);
 					messages.push({ role: 'user', content: 'Continue, and give your answer.' });
 					continue;
 				}
 				pauses = 0;
-				if (!structured) { messages.push({ role: 'assistant', content: textOf(r.content) }); return { ok: true, value: textOf(whole) }; }
-				// a structured answer written out as text instead: a well-formed one is taken as a submission of it
+				if (!structured) {
+					messages.push({ role: 'assistant', content: textOf(r.content) });
+					return { ok: true, value: textOf(whole) };
+				}
 				const parsed =
-					typeof whole === 'string'
-						? Option.getOrUndefined(Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))(whole))
-						: whole;
+					typeof whole === 'string' ? Option.getOrUndefined(decodeJsonText(whole)) : whole;
+				if (isObj(parsed) && typeof parsed['$refuse'] === 'string' && parsed['$refuse'].trim() !== '') {
+					return invalid(parsed['$refuse'].trim());
+				}
 				let feedback: string | undefined;
 				if (parsed !== undefined) {
+					draft = parsed;
+					hasDraft = true;
 					last = yield* settle(parsed);
-					if (last.ok) { messages.push({ role: 'assistant', content: textOf(r.content) }); return last; }
+					if (last.ok) {
+						messages.push({ role: 'assistant', content: textOf(r.content) });
+						return last;
+					}
 					feedback =
 						last.error.kind === 'invalid'
 							? last.error.message
 							: 'That answer does not match the output';
-					draft = parsed;
 				}
 				if (++failures > FAILURES)
-					return last ?? invalid(`the model did not build its answer with ${EDIT} and ${SUBMIT}`);
+					return last ?? invalid(`the model did not produce a valid structured answer`);
 				messages.push(
 					{ role: 'assistant', content: textOf(r.content) },
 					{
 						role: 'user',
 						content:
 							feedback === undefined
-								? `Build the answer with ${EDIT} and hand it in with ${SUBMIT}; do not write it out.`
-								: `${feedback}. It is now your draft: fix it with ${EDIT}, then call ${SUBMIT}.`
+								? useNativeJsonSchema
+									? 'Return ONLY valid JSON matching the required schema.'
+									: `Return valid JSON or call ${SUBMIT} with { value } matching the required schema.`
+								: `${feedback}. Return or ${SUBMIT} the corrected JSON value.`
 					}
 				);
 			}
 		});
 
-		const ask = (lead: string) =>
-			!structured
-				? (a.prompt ?? '')
-				: `${a.prompt ?? ''}\n\n${lead}Use other tools and more turns whenever you need to check something; once the answer is complete, call ${SUBMIT} in the same reply as your last ${EDIT}. If the request cannot be fulfilled as asked, call ${REFUSE} with a clear explanation instead of guessing. ${a.initial === undefined ? `Build your answer with ${EDIT}, starting from ${JSON.stringify(draft)}` : `Your answer is already initialized in memory. Use ${draftRead} and ${FIND} to inspect it and ${EDIT} to change only the paths that need it`}, into this JSON Schema, then call ${SUBMIT}:\n\n\`\`\`json\n${JSON.stringify(shape, null, 2)}\n\`\`\`${rulesText}`;
+		const ask = (lead: string) => {
+			if (!structured) {
+				const codeHint =
+					mode._tag === 'CodeModeInfer' && sdk !== undefined && sdk.promptSummary !== ''
+						? `\n\n[Code Mode]\nUse \`${RUN_JS}\` to call read-only tools:\n${sdk.promptSummary}`
+						: '';
+				return `${a.prompt ?? ''}${codeHint}`;
+			}
+			const schemaBlock = `\n\nRequired JSON Schema:\n\`\`\`json\n${JSON.stringify(shape, null, 2)}\n\`\`\`${rulesText}`;
+			if (mode._tag === 'CodeModeInfer') {
+				const sdkBlock =
+					sdk !== undefined && sdk.promptSummary !== ''
+						? `\n\n[Code Mode — Read-Only Tools]\n${sdk.promptSummary}`
+						: '';
+				const draftNote = hasDraft
+					? ' An initial draft is available in `run_js` as `input.draft`.'
+					: '';
+				return `${a.prompt ?? ''}\n\n${lead}Use \`${RUN_JS}\` to query read-only tools, compute, or transform \`input.draft\`, then call \`${SUBMIT}\` (with \`{ value }\` or omitting \`value\` to submit the last JSON returned by \`${RUN_JS}\`). Call \`${REFUSE}\` if the request cannot be fulfilled.${draftNote}${sdkBlock}${schemaBlock}`;
+			}
+			if (useNativeJsonSchema) {
+				return `${a.prompt ?? ''}\n\n${lead}Return ONLY a JSON value matching the required schema.${schemaBlock}`;
+			}
+			return `${a.prompt ?? ''}\n\n${lead}Use available tools if needed, then call \`${SUBMIT}\` with \`{ value }\` (or return the JSON directly). If the request cannot be fulfilled, call \`${REFUSE}\` with a clear explanation.${schemaBlock}`;
+		};
+
 		const answering = Effect.gen(function* (): Effect.fn.Return<CrossAnswer, PortFailure> {
 			if (refs.length === 0) return yield* read([], ask(''), true);
-			// files load a batch at a time, so a thousand scans are never all in memory at once
 			let from = 0;
 			while (from < refs.length) {
-				const batch: { mime: string; bytes: Uint8Array }[] = [];
+				const batchFiles: { mime: string; bytes: Uint8Array }[] = [];
 				let bytes = 0;
-				while (from + batch.length < refs.length && batch.length < MODEL_FILES.count) {
+				while (from + batchFiles.length < refs.length && batchFiles.length < MODEL_FILES.count) {
 					const loader = options.load;
 					if (loader === undefined) return invalid('the host provides no file reads');
-					const ref = refs[from + batch.length];
+					const ref = refs[from + batchFiles.length];
 					if (ref === undefined) break;
 					const file = yield* loader(ref.id);
-					if (batch.length > 0 && bytes + file.bytes.length > MODEL_FILES.bytes) break; // ponytail: the file that overflows is loaded again with the next batch
-					batch.push(file);
+					if (batchFiles.length > 0 && bytes + file.bytes.length > MODEL_FILES.bytes) break;
+					batchFiles.push(file);
 					bytes += file.bytes.length;
 				}
-				const to = from + batch.length,
+				const to = from + batchFiles.length,
 					final = to === refs.length;
 				const lead =
-					refs.length <= batch.length
+					refs.length <= batchFiles.length
 						? ''
-						: `You are reading ${refs.length} source files in batches; these are files ${from + 1}–${to}.${from === 0 ? '' : ` The draft below already holds what files 1–${from} gave: keep it, append to its lists, fill what it lacks, and change a value only where these files show it differently.`} ${final ? `These are the last files: call ${SUBMIT} when the whole answer is complete; it is then checked.` : `Add everything these files hold with ${EDIT}, then call ${SUBMIT} to move on to the next files; the answer is checked after the last batch.`}\n\n`;
-				const answer = yield* read(batch, ask(lead), final);
+						: `You are reading ${refs.length} source files in batches; these are files ${from + 1}–${to}.${from === 0 ? '' : ' Prior batches are in `input.draft`: preserve and merge with what these files add.'} ${final ? `These are the last files: call \`${SUBMIT}\` when complete.` : `Merge these files into the draft and call \`${SUBMIT}\` to advance to the next batch.`}\n\n`;
+				const answer = yield* read(batchFiles, ask(lead), final);
 				if (!answer.ok || final) return answer;
 				draft = answer.value;
+				hasDraft = true;
 				from = to;
 			}
 			return invalid('no files were read');
 		});
-		// the stall window: STALL_MS without progress ends the inference, with the answer its draft already holds if any
 		const stalled = Effect.gen(function* (): Effect.fn.Return<CrossAnswer, PortFailure> {
 			yield* Effect.suspend(() => {
 				const quiet = clock.currentTimeMillisUnsafe() - progressed;
@@ -1312,10 +1165,14 @@ export function infer_facility(
 					? Effect.succeed(true)
 					: Effect.sleep(STALL_MS - quiet).pipe(Effect.as(false));
 			}).pipe(Effect.repeat({ until: (done) => done }));
-			const held = structured ? yield* validated(draft) : undefined;
+			const held = structured && hasDraft ? yield* validated(draft) : undefined;
 			return held?.ok === true
 				? held
-				: { ok: false, error: { kind: 'timeout', message: `the inference made no progress for ${STALL_MS / 60_000} minutes`
+				: {
+						ok: false,
+						error: {
+							kind: 'timeout',
+							message: `the inference made no progress for ${STALL_MS / 60_000} minutes`
 						}
 					};
 		});

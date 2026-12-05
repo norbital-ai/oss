@@ -12,7 +12,7 @@ description: Route data modelling decisions - models, fields, layers, state, inv
 3. Co-locate compound values: prefer built-in kinds (`period`, `money`, `state`, `count`, `file`) first, then reusable custom datatypes — never loose scalar pairs or unused speculative fields.
 4. Match storage to persistence semantics: inline parent-bound values; use owned child models (written atomically via nested layers or one `act` map) when rows need identity, FKs or row queries; use append-only `locked` transactional ledgers with offsetting entries and derived balances for accounting/entitlement facts; keep supported variation in validated runtime configuration models.
 5. Check shapes via `import('@norbital-ai/fuselage').ModelLiteral`, `Kind`. Declare native `constraints` (checks, locks, `no_overlap`, `unique`), `state` edges, `indexes` and `computed` fields before callback code.
-6. Declare reads as output trees and writes as column trees. Transforms validate/derive; policy verdicts judge caller authority; batches commit whole. Business operations are automations.
+6. Declare reads as output trees (`outputs: { default: 'all' }` or `{ fields: { exclude: [...] } }` shorthands; absent `outputs` stays unexposed) and writes as column trees (`fields: 'all' | { exclude: [...] }` auto-excludes `computed`/`seq`/`sum`/`count` and, on `update`, `owned` refs). Transforms validate/derive; declarative policy `where`/`refuse` runs natively without booting a guest isolate before `verdict` callbacks; batches commit whole. Business operations are automations.
 7. Declare `record_label` once when a readable identifier exists, plus text `indexes` for extra searchable fields. Review destructive migration steps.
 
 ## Routing (`authoring-tenant-workspace`)

@@ -1,9 +1,17 @@
 // Operator admission, literal kinds and operand choices for filter editing.
-import { item_kind } from '@norbital-ai/store/kind';
+import {
+	FILTER_EQUALITY_OPS,
+	FILTER_MANY_OPS,
+	FILTER_NULL_OPS,
+	FILTER_OPS_BY_KIND,
+	FILTER_OP_LABELS,
+	filter_op_label,
+	item_kind
+} from '@norbital-ai/store/kind';
 import type { Kind } from '../kinds/kind.js';
 import { type Resolved, type Offer, type FilterStep, INDEX, offersFor, type Catalog, resolve } from './catalog.js';
 import { type Op, OpSchema, type Arg } from './node.js';
-import { Match, Schema } from 'effect';
+import { Schema } from 'effect';
 import { type VarResult, compile_var, member_admits } from '@norbital-ai/store/vars';
 
 /** The kind a condition's literal is edited and checked as: state → its states, derived numbers → numbers. */
@@ -29,81 +37,19 @@ export const litKind = (r: Extract<Resolved, { leaf: 'field' }>, op: Op): Kind =
 			: valueKind(r.kind);
 
 /** An operator's own words (fuselage's), where the catalogue has none. */
-export const OP_LABEL: { readonly [op in Op]: string } = {
-	eq: 'is',
-	ne: 'is not',
-	lt: 'less than',
-	lte: 'at most',
-	gt: 'more than',
-	gte: 'at least',
-	in: 'is any of',
-	not_in: 'is none of',
-	like: 'contains',
-	is_null: 'is empty',
-	not_null: 'is not empty',
-	has: 'has',
-	has_any: 'has any of',
-	has_all: 'has all of',
-	is_empty: 'is empty',
-	not_empty: 'is not empty',
-	during: 'is within',
-	contains: 'contains',
-	overlaps: 'overlaps',
-	contained_by: 'is within',
-	starts_within: 'starts within',
-	ends_within: 'ends within',
-	near: 'is within',
-	search: 'matches',
-	similar: 'is about'
-};
-
-const DATE_WORDS: { readonly [op in Op]?: string } = {
-	gt: 'after',
-	gte: 'on or after',
-	lt: 'before',
-	lte: 'on or before',
-	contains: 'in force on'
-};
+export const OP_LABEL: { readonly [op in Op]: string } = FILTER_OP_LABELS;
 
 /** An operator's fallback words on a resolved path: a date's or period's own ("after", "in force on"), else fuselage's. */
 export const opWord = (op: Op, r: Resolved | null): string =>
-	(r?.leaf === 'field' && ['date', 'instant', 'period'].includes(r.kind.kind)
-		? DATE_WORDS[op]
-		: undefined) ?? OP_LABEL[op];
-
-const CMP_OPS: readonly Op[] = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte'];
-
-const EQUALITY_OPS: readonly Op[] = ['eq', 'ne', 'in', 'not_in'];
+	filter_op_label(op, r?.leaf === 'field' ? r.kind.kind : undefined);
 
 /** The grammar's operators for a path by its kind (`during` needs the catalogue's spans, so it waits for them). */
 function kindOps(r: Resolved): readonly Op[] {
-	const nulls: readonly Op[] = r.nullable ? ['is_null', 'not_null'] : [];
-	if (r.leaf === 'rel') return [...EQUALITY_OPS, ...nulls];
+	const nulls: readonly Op[] = r.nullable ? FILTER_NULL_OPS : [];
+	if (r.leaf === 'rel') return [...FILTER_EQUALITY_OPS, ...nulls];
 	const k = r.kind;
-	if ((k.kind === 'text' || k.kind === 'enum') && k.many)
-		return ['has', 'has_any', 'has_all', 'is_empty', 'not_empty'];
-	if (k.kind === 'seq') return [...EQUALITY_OPS, ...nulls];
-	const own: readonly Op[] = Match.value(k.kind).pipe(
-		Match.when('text', (): readonly Op[] => ['like', ...EQUALITY_OPS]),
-		Match.whenOr('enum', 'state', 'ref', 'currency', (): readonly Op[] => EQUALITY_OPS),
-		Match.when('bool', (): readonly Op[] => ['eq']),
-		Match.whenOr('int', 'decimal', 'money', 'number', 'count', 'sum', (): readonly Op[] => [
-			...CMP_OPS,
-			'in',
-			'not_in'
-		]),
-		Match.whenOr('time', 'date', 'instant', (): readonly Op[] => CMP_OPS),
-		Match.when('period', (): readonly Op[] => [
-			'contains',
-			'overlaps',
-			'contained_by',
-			'starts_within',
-			'ends_within'
-		]),
-		Match.whenOr('json', 'object', 'record', 'union', (): readonly Op[] => ['contains']),
-		Match.orElse((): readonly Op[] => [])
-	);
-	return [...own, ...nulls];
+	if ((k.kind === 'text' || k.kind === 'enum') && k.many) return FILTER_MANY_OPS;
+	return [...(FILTER_OPS_BY_KIND[k.kind] ?? []), ...nulls];
 }
 
 /** Every operator a condition may lower to: its kind's, plus a date's span and a described point's radius. */

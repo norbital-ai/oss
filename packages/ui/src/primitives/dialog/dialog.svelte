@@ -4,7 +4,6 @@
 
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { register_control } from '../../behaviors/index.js';
 	import { set_dialog_context } from './context.js';
 
 	let {
@@ -59,16 +58,6 @@
 		mark_description: (present) => {
 			hasDescription = present;
 		}
-	});
-
-	$effect(() => {
-		if (!open) return;
-		return register_control({
-			id: `dialog:${id}`,
-			kind: alert ? 'alertdialog' : 'dialog',
-			state: () => ({ open }),
-			actions: { close: () => set_open(false) }
-		});
 	});
 </script>
 

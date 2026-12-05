@@ -518,7 +518,7 @@ describe('Studio outcomes outside the folded steps', () => {
 		expect(NUDGE.resumed('')).not.toContain('""');
 		expect(NUDGE.resumed('  ')).toContain('their last message above');
 	});
-	it('the previewer shows built previews and the ones the agent chose among them, never another page', () => {
+	it('the previewer shows built previews, never arbitrary pages', () => {
 		const step = (seq: number, name: string, o: Partial<NonNullable<AgentRow['tool']>>) =>
 			row(seq, { role: 'tool', tool: tool(name, '{}', o) });
 		const about = { environment: 'Preview', commit: 'abc1234def', message: 'Rename title' };
@@ -531,7 +531,7 @@ describe('Studio outcomes outside the folded steps', () => {
 				step(5, 'page', { preview: 'https://a.test/page' }),
 				step(6, 'browser', { about: { ...about, url: 'https://c.test/' } })
 			]).map((p) => p.url)
-		).toEqual(['https://a.test/', 'https://a.test/page', 'https://c.test/']);
+		).toEqual(['https://a.test/', 'https://c.test/']);
 		// a bundle is its release when the step names one, else the step: the same bundle never reloads the frame
 		expect(
 			previewsOf([

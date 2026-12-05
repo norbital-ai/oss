@@ -19,7 +19,6 @@ Before writing any interactive Svelte handler in a tenant workspace, check this 
 | Manual `localStorage` / `sessionStorage` / cookie reads, `setTimeout` debounce, `navigator.clipboard` | `PersistedState`, `create_cookie_storage`, `Debounced`, `use_debounce`, `create_clipboard` |
 | Manual chat scroll-to-bottom latching or pager clamping | `create_stick_to_bottom`, `create_pagination`, `page_range` |
 | Manual `hover` timers for tooltips/popovers/hover cards or exit-animation unmounting | `<Tooltip>`, `<Popover.Trigger open_on_hover>`, `create_hover_card`, `create_hover_intent`, `create_presence`, `bind_findable` |
-| Unobservable bespoke widgets invisible to Norbius | `register_control` inside `$effect` (plus `data-agent-confirm`, `data-agent-secret`, `data-agent-hidden`) |
 
 ## 1. Visual layer: `<Surface>`, layout primitives & semantic tokens
 
@@ -36,7 +35,7 @@ Reuse styled controls for common chrome before writing bespoke markup — in par
 
 ## 3. Composable headless behaviors (`@norbital-ai/ui/behaviors`)
 
-Every built-in `@norbital-ai/ui` component runs on these Svelte-5 runes behaviors — use the exact same primitives in custom widgets. Inspect full parameter types anytime with `skill { name: 'fuselage-contract', file: 'behaviors.md' }` or `workspace_lang`.
+Every built-in `@norbital-ai/ui` component runs on these Svelte-5 runes behaviors — use the exact same primitives in custom widgets. Inspect full parameter types anytime with `await tools.skill({ name: 'fuselage-contract', file: 'behaviors.md' })` inside `run_js` or `workspace_lang`.
 
 ### Navigation, lists, menus, search & trees
 
@@ -84,23 +83,15 @@ Every built-in `@norbital-ai/ui` component runs on these Svelte-5 runes behavior
 
 | Need | Behavior | Key wiring |
 | --- | --- | --- |
-| Headless widget primitives | `create_switch`, `create_radio_group`, `create_toggle_group`, `create_checkbox_group`, `create_number_input`, `create_rating`, `create_field` | Full WAI-ARIA role/keyboard/control registration |
+| Headless widget primitives | `create_switch`, `create_radio_group`, `create_toggle_group`, `create_checkbox_group`, `create_number_input`, `create_rating`, `create_field` | Full WAI-ARIA role and keyboard handling |
 | Rich inputs: tokens, triggers, dropzone, password, PIN, date/time | `create_token_input`, `create_trigger_menu`, `create_file_dropzone`, `create_password_input`, `create_pin_input`, `create_date_field`, `create_time_field`, `create_calendar` | `{...tokens.input_attrs()}`, `{@attach dropzone.zone}`, `{...pw.input_attrs()}`, `segment_attrs`, `{@attach cal.day_ref(d)}` |
 | Color picker & WCAG color math | `create_color_picker`, `parse_color`, `format_color`, `rgb_to_hsl`, `hsl_to_rgb`, `rgb_to_hsv`, `hsv_to_rgb`, `contrast_ratio`, `mix_colors` | 2D SV plane + hue/alpha sliders + hex/rgb/hsl conversion + contrast checks |
-| Shortcuts, chords, history, undo, preview & micro-interactions | `create_shortcuts`, `matches_shortcut`, `aria_keyshortcuts`, `format_shortcut`, `create_input_history`, `create_undo_stack`, `create_preview`, `settle_draft`, `bind_hold`, `bind_repeat`, `input_hints`, `nearest_in_direction`, `spatial_move` | Chords (`'g i'`), auto input skipping, hover/focus live preview with revert, optimistic draft settlement, hold-to-confirm, repeat-on-hold, spatial D-pad |
+| Shortcuts, chords, history, undo, preview & micro-interactions | `create_shortcuts`, `matches_shortcut`, `aria_keyshortcuts`, `format_shortcut`, `register_shortcut_scope`, `active_shortcut_scopes`, `create_input_history`, `create_undo_stack`, `create_preview`, `settle_draft`, `bind_hold`, `bind_repeat`, `input_hints`, `nearest_in_direction`, `spatial_move` | Chords (`'g i'`), auto input skipping, scoped `?` shortcut help registry, hover/focus live preview with revert, optimistic draft settlement, hold-to-confirm, repeat-on-hold, spatial D-pad |
 | Reactive watchers, debounce & persistence | `watch`, `watch_pre`, `Debounced`, `use_debounce`, `PersistedState`, `create_cookie_storage` | Zero external reactive packages; safe fallback when storage is unavailable |
-
-### Agent readiness & control observability
-
-| Need | Behavior / attribute | Key wiring |
-| --- | --- | --- |
-| Expose custom widget to Norbius `page` tool | `register_control`, `page_controls`, `resolve_control`, `invoke_control`, `act_on_control`, `describe_controls` | Call inside `$effect` with `{ id, kind, label, element?, items?, confirm?, secret?, hidden?, state, actions }` |
-| Observe control mutations & undo agent edits | `observe_controls`, `notify_control_change`, `create_ui_history`, `with_source`, `current_source` | Tracks `'user' \| 'agent' \| 'program'` origin; `history.undo_source('agent')` |
-| Author DOM boundaries for Norbius | `data-agent-confirm="<msg>"`, `data-agent-secret`, `data-agent-hidden` | Enforces confirmation copy, redacts values in summaries/prompts, hides internal chrome from agent bridge |
 
 ## 4. Svelte 5 authoring pattern
 
-Import behaviors from `@norbital-ai/ui/behaviors`, pass getter thunks (`items: () => ...`, `value: () => ...`) so Svelte 5 tracks reactive changes without capturing initial props, spread returned `*_attrs()` onto elements, bind DOM lifecycle attachments with `{@attach ...}`, and expose widget state/actions to Norbius via either the behavior's `control: { id, label }` option or `register_control(...)` inside `$effect`. See `skill { name: 'fuselage-contract', file: 'behaviors.md' }` for the complete working Svelte 5 composition example and every exported signature.
+Import behaviors from `@norbital-ai/ui/behaviors`, pass getter thunks (`items: () => ...`, `value: () => ...`) so Svelte 5 tracks reactive changes without capturing initial props, spread returned `*_attrs()` onto elements, and bind DOM lifecycle attachments with `{@attach ...}`. See `await tools.skill({ name: 'fuselage-contract', file: 'behaviors.md' })` inside `run_js` for the complete working Svelte 5 composition example and every exported signature.
 
 ## 5. Composition checklist
 
@@ -110,7 +101,6 @@ Import behaviors from `@norbital-ai/ui/behaviors`, pass getter thunks (`items: (
 - **Media:** always render images/photos with `<Image>` from `@norbital-ai/ui` (never raw `<img>`) so pending mosaic placeholders and dissolve transitions work automatically in light and dark themes.
 - Persist user layout preferences (e.g. resized pane width, collapsed sidebar) with `PersistedState` (or `create_cookie_storage`), never raw `localStorage.getItem`/`setItem` calls.
 - Debounce search/filter inputs with `Debounced` or `use_debounce`, never raw `setTimeout` timers.
-- Register every custom stateful widget (tree selection, active queue item, slider, viewer mode, inspector open/close) with `register_control` inside `$effect` (or via a behavior's `control` option) so Norbius can inspect and drive it through `page`.
 - Every visible label, shortcut hint, empty state, and tooltip comes from `ctx.t(...)`.
 - Pair workspace-wide visual identity with `theme: { palette, accent, radius }` in `src/+workspace.ts`.
 

@@ -12,7 +12,7 @@ import type { HostApi, PackCapture, PackCursor, WorkspaceBranch } from './host.t
 import { InstanceAdmin } from './integrations.ts';
 import type { Release } from './ports.ts';
 import { branch_storage } from './storage.ts';
-import { HOST_API_VERSION, supports } from './version.ts';
+import { SUPPORTED_HOST_API_VERSIONS, supports } from './version.ts';
 
 /** One conformance check: its name, and the Promise that rejects with why the release fails it. */
 export type Check = { readonly name: string; readonly run: () => Promise<void> };
@@ -89,9 +89,12 @@ export const conformance = (input: {
 		Schema.decodeUnknownSync(InstanceAdmin)(await branch.integrations.status(INSTANCE, signal()));
 	return [
 		{
-			name: 'speaks the current HOST_API',
+			name: 'speaks a supported HOST_API',
 			run: async () =>
-				expect(supports(api.version), `HOST_API ${api.version} does not match ${HOST_API_VERSION}`)
+				expect(
+					supports(api.version),
+					`HOST_API ${api.version} is not in [${SUPPORTED_HOST_API_VERSIONS.join(', ')}]`
+				)
 		},
 		{
 			name: 'evaluates tenant source',

@@ -14,7 +14,8 @@ import {
 	FacilityFailure,
 	Unavailable
 } from '@norbital-ai/host-api';
-import { log_statements, type Sql, type StoreError } from '@norbital-ai/store';
+import type { Sql, StoreError } from '@norbital-ai/store';
+import { log_statements } from './log/statements.ts';
 import { apply_audit_migrations, read_audit_migrations } from './migrations.ts';
 import { PgliteDb, Pristine } from '@norbital-ai/host-api/node';
 import { StoredAuditSummary, StoredAuditRecord, StoredAuditPreparedRecord, storedAuditEvent, auditSummary, auditRecord, auditPreparedRecord } from './storage.ts';

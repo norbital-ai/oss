@@ -50,7 +50,6 @@ import {
 	type ActiveWorkspace,
 	Authority,
 	type BranchPorts,
-	copiedBatch,
 	db_error,
 	DbError,
 	Fenced,
@@ -77,6 +76,7 @@ import {
 } from '@norbital-ai/host-api';
 import { unmet } from '../facilities/needs.ts';
 import { TenantDb, type TenantDbShape } from '../engine/db/tenant-db.ts';
+import { Captured } from '../engine/db/captured.ts';
 import { audit_from_abi } from '../engine/audit.ts';
 import { facility_layers } from './facility-layers.ts';
 import { EngineLive, type EngineServices, type EngineHost } from '../engine/host.ts';
@@ -157,6 +157,9 @@ import { IntegrationManager, integration_routes } from './integrations.ts';
 
 // ── failures ──
 const isPhase = Schema.is(Schema.Literals(PHASES));
+const CapturedList = Schema.Array(Captured);
+const decodeCapturedList = Schema.decodeUnknownEffect(CapturedList);
+const encodeCapturedList = Schema.encodeSync(CapturedList);
 
 // ── the implementation: the only cross-module-graph edge ──
 const encode = (error: unknown): HostApiFailure => {
@@ -244,27 +247,9 @@ const database = (port: HostTenantDb): TenantDbShape => {
 	const attempt = <A>(work: (signal: AbortSignal) => Promise<A>) =>
 		Effect.tryPromise({ try: work, catch: db_error });
 	return TenantDb.typed({
-		read: (statements) =>
-			Effect.try({ try: () => copiedBatch({ statements }).statements, catch: db_error }).pipe(
-				Effect.flatMap((prepared) => attempt((signal) => port.read(prepared, signal)))
-			),
-		write: (statement, lock) =>
-			Effect.try({
-				try: () =>
-					copiedBatch({ statements: [statement], ...(lock === undefined ? {} : { lock }) }),
-				catch: db_error
-			}).pipe(
-				Effect.flatMap((prepared) => {
-					const statement = prepared.statements[0];
-					return statement === undefined
-						? Effect.fail(DbError.make('08P01', 'A copied write contained no statement.'))
-						: attempt((signal) => port.write(statement, prepared.lock, signal));
-				})
-			),
-		transaction: (batch) =>
-			Effect.try({ try: () => copiedBatch(batch), catch: db_error }).pipe(
-				Effect.flatMap((prepared) => attempt((signal) => port.transaction(prepared, signal)))
-			)
+		read: (statements) => attempt((signal) => port.read(statements, signal)),
+		write: (statement, lock) => attempt((signal) => port.write(statement, lock, signal)),
+		transaction: (batch) => attempt((signal) => port.transaction(batch, signal))
 	});
 };
 /** This release's own diagnostics, in every runtime: one JSON event per line on stdout, for the host's collector. */
@@ -285,25 +270,34 @@ const readRelease = (release: Release) =>
 type ArtifactRead = Result.Result<Artifact, Effect.Error<ReturnType<typeof readRelease>>>;
 /**
  * The kernel admitted the release (every digest) before handing it over: here only what runs is checked again, once per
- * release. A cell serves one release at a time, and every page load's static call reads it: concurrent reads of the
- * whole release (guest code, source map, asset digests) would exhaust the cell's memory. The shared read outlives any
- * one caller, so a caller's interruption leaves it running; a failed read is not kept.
+ * release. A shared v2 ESM module may serve many tenants and releases concurrently, and every page load's static call
+ * reads its release: concurrent reads of the whole release (guest code, source map, asset digests) would waste memory.
+ * A bounded LRU cache keyed by `release.id` deduplicates in-flight reads and evicts the oldest entry past capacity; a
+ * failed read is not kept.
  */
-let held: { readonly id: string; readonly artifact: Promise<ArtifactRead> } | undefined;
+const ARTIFACT_CACHE_CAP = 64;
+const held = new Map<string, Promise<ArtifactRead>>();
 const artifactOf = (release: Release) =>
 	Effect.suspend(() => {
-		if (held?.id !== release.id) {
-			const artifact = Effect.runPromise(Effect.result(readRelease(release)));
-			const entry = { id: release.id, artifact };
-			held = entry;
+		let artifact = held.get(release.id);
+		if (artifact !== undefined) {
+			held.delete(release.id);
+			held.set(release.id, artifact);
+		} else {
+			artifact = Effect.runPromise(Effect.result(readRelease(release)));
+			const current = artifact;
+			if (held.size >= ARTIFACT_CACHE_CAP) {
+				const oldest = held.keys().next();
+				if (!oldest.done) held.delete(oldest.value);
+			}
+			held.set(release.id, current);
 			const forget = () => {
-				if (held === entry) held = undefined;
+				if (held.get(release.id) === current) held.delete(release.id);
 			};
-			artifact.then((read) => {
+			current.then((read) => {
 				if (Result.isFailure(read)) forget();
 			}, forget);
 		}
-		const { artifact } = held;
 		return Effect.promise(() => artifact).pipe(Effect.flatMap((read) => Effect.fromResult(read)));
 	});
 
@@ -312,12 +306,13 @@ const activeRuns = new WeakMap<
 	<A, E>(effect: Effect.Effect<A, E, EngineServices | EngineHost | SessionAuthority>) => Promise<A>
 >();
 /**
- * This module graph's serving generations' live lanes by release and environment epoch (what a generation
- * stores at its first trip). A branch change publishes on the epoch its own statement read, so the open pages of that
- * environment hear it as an ordinary commit; another environment the cell serves never does.
+ * This module graph's serving generations' live lanes by release and environment scope (or epoch fallback). A branch
+ * change prefers its explicit `scope` so a cloned/copied database's integration epoch can never cross-publish into
+ * another tenant's `LiveHub`.
  */
 const lanes = new Map<string, Set<LiveShape['publish']>>();
-const laneKey = (release: string, epoch: string) => JSON.stringify([release, epoch]);
+const laneKey = (release: string, kind: 'scope' | 'epoch', id: string) =>
+	JSON.stringify([release, kind, id]);
 /** A caller's compiled authority as a host reads it: the engine's own stays in the release. */
 const hostAuthority = (authority: EngineAuthority | null) =>
 	authority === null
@@ -447,7 +442,17 @@ const activate = Effect.fn('fuselage.hostApi.activate')(function* (ports: HostPo
 		files,
 		SecureRandom.layerWebCrypto
 	);
-	const engine = EngineLive(artifact.manifest).pipe(Layer.provideMerge(host));
+	const onDelta = ports.on_delta;
+	const engine = EngineLive(
+		artifact.manifest,
+		onDelta === undefined
+			? undefined
+			: {
+					onDelta: (captured) => {
+						onDelta(encodeCapturedList(captured));
+					}
+				}
+	).pipe(Layer.provideMerge(host));
 	const shell = ShellRoutes.pipe(
 		Layer.provideMerge(
 			Layer.mergeAll(
@@ -472,16 +477,24 @@ const activate = Effect.fn('fuselage.hostApi.activate')(function* (ports: HostPo
 			// an operator's branch change on this environment reaches its open pages (`WorkspaceBranch.integrations`)
 			Layer.effectDiscard(
 				Effect.flatMap(Live, ({ publish }) => {
-					const key = laneKey(ports.release.id, ports.epoch ?? '');
+					const epoch = ports.epoch ?? '';
+					const keys = [
+						...(ports.scope !== '' ? [laneKey(ports.release.id, 'scope', ports.scope)] : []),
+						...(epoch !== '' ? [laneKey(ports.release.id, 'epoch', epoch)] : [])
+					];
 					return Effect.acquireRelease(
 						Effect.sync(() => {
-							lanes.set(key, (lanes.get(key) ?? new Set()).add(publish));
+							for (const key of keys) {
+								lanes.set(key, (lanes.get(key) ?? new Set()).add(publish));
+							}
 						}),
 						() =>
 							Effect.sync(() => {
-								const held = lanes.get(key);
-								held?.delete(publish);
-								if (held?.size === 0) lanes.delete(key);
+								for (const key of keys) {
+									const heldLanes = lanes.get(key);
+									heldLanes?.delete(publish);
+									if (heldLanes?.size === 0) lanes.delete(key);
+								}
 							})
 					);
 				})
@@ -560,6 +573,19 @@ const activate = Effect.fn('fuselage.hostApi.activate')(function* (ports: HostPo
 			run(Effect.flatMap(Agents, (agents) => agents.task({ ...task, host: true })), signal),
 		stopTask: (conversation, { signal }) =>
 			run(Effect.flatMap(Agents, (agents) => agents.stop(conversation)), signal),
+		ingest_delta: (captured) =>
+			!open
+				? guard(() =>
+						Promise.reject(
+							FuselageError.make('interrupted', 'admission', 'The workspace generation is closed.')
+						)
+					)
+				: run(
+						decodeCapturedList(captured).pipe(
+							Effect.mapError((cause) => FuselageError.make('invalid_input', 'decode', cause.message)),
+							Effect.flatMap((rows) => Effect.flatMap(Live, (live) => live.ingestDelta(rows)))
+						)
+					),
 		close: () => {
 			open = false;
 			return guard(() => runtime.dispose());
@@ -599,7 +625,15 @@ const branch = Effect.fn('fuselage.hostApi.branch')(function* (ports: BranchPort
 		signal: AbortSignal
 	) => hostRun(inRelease(ports.release, effect), signal);
 	const publish: BranchPublication = (epoch, captured) => {
-		for (const lane of lanes.get(laneKey(ports.release.id, epoch)) ?? []) lane(captured);
+		const scope = ports.scope;
+		const key =
+			scope !== undefined && scope !== ''
+				? laneKey(ports.release.id, 'scope', scope)
+				: epoch !== ''
+					? laneKey(ports.release.id, 'epoch', epoch)
+					: undefined;
+		if (key === undefined) return;
+		for (const lane of lanes.get(key) ?? []) lane(captured);
 	};
 	// the loader's state stays in this cell between the host's entries
 	const loader = (at: string, files: FilesPort | undefined) => (pack: PackSource) =>

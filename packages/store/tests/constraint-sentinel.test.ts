@@ -1,8 +1,8 @@
 import type { PGlite } from '@electric-sql/pglite';
 import { expect, it } from '@effect/vitest';
 import { Effect, Schema } from 'effect';
-import { build, constraint_index, schema, table, type FieldSpec, type Sql } from '../src/index.ts';
-import { database, exec, script } from './support.ts';
+import { build, constraint_index, type FieldSpec, type Sql } from '../src/index.ts';
+import { database, exec, schema, script, table } from './support.ts';
 
 const rejected = Effect.fnUntraced(function* (pg: PGlite, statement: Sql) {
 	const error = yield* Effect.flip(

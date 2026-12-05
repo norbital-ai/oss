@@ -33,7 +33,6 @@ import {
 	LiveBody,
 	LiveReply,
 	OwnCall,
-	ownRefusal,
 	PushBody,
 	QBody,
 	QReply,
@@ -303,9 +302,6 @@ describe('the own callables', () => {
 		);
 		expect(decode({ callable: 'run', input: { automation: 'nightly' } })._tag).toBe('Some');
 		expect(decode({ callable: 'start', input: { automation: 'nightly', id: 'r1' } })._tag).toBe('None');
-		expect(ownRefusal('run', {})).toBe(
-			'run takes { automation, input, id } or { automation, runs: [{ input, id }] }'
-		);
 		expect(
 			decode({
 				callable: 'approvals.decide',
@@ -346,23 +342,6 @@ describe('the own callables', () => {
 		expect(decode({ callable: 'sys_conversation.start', input: null })).toMatchObject({
 			value: { input: {} }
 		});
-		// the checks run in the order the sender has always met them
-		expect(ownRefusal('sys_conversation.set_model', { model: 'strong' })).toBe(
-			'this call takes { conversation }'
-		);
-		expect(ownRefusal('sys_conversation.set_model', { conversation: 'c' })).toBe(
-			'sys_conversation.set_model takes { conversation, model }'
-		);
-		expect(ownRefusal('sys_message.revise', { message: 'm', text: 42 })).toBe(
-			'sys_message.revise takes { message, text, attachments? }'
-		);
-		expect(ownRefusal('filter.describe', { model: 'orders' })).toBe(
-			'filter.describe takes { model, text }'
-		);
-		expect(
-			ownRefusal('filter.describe', { model: 'orders', text: 'open', fields: [{ name: 'x' }] })
-		).toBe('filter.describe fields are invalid');
-		expect(ownRefusal('sys_message.dequeue', null)).toBe('this call takes { message }');
 	});
 });
 

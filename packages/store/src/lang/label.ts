@@ -33,8 +33,10 @@ function text(v: Value | undefined): string | null {
 	return s;
 }
 
+const decodeJsonUnknown = Schema.decodeUnknownResult(Schema.fromJsonString(Schema.Unknown));
+
 const isJsonContainer = (s: string) => {
-	const result = Schema.decodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(s);
+	const result = decodeJsonUnknown(s);
 	return Result.isSuccess(result) && typeof result.success === 'object';
 };
 

@@ -1,7 +1,6 @@
 // Gesture physics (rubber-band resistance, pointer velocity tracking, snap points, spring step)
 // and swipeable snap-point drawer/bottom-sheet behavior (`create_drawer`).
 import type { Attachment } from 'svelte/attachments';
-import { register_control } from './controls.svelte.js';
 import { create_dismiss } from './dismiss.svelte.js';
 import { bind_drag } from './drag.svelte.js';
 import { create_focus_trap } from './focus-trap.svelte.js';
@@ -114,8 +113,6 @@ export type DrawerOptions = {
 	readonly modal?: boolean;
 	/** Accessible label for the drawer surface. */
 	readonly label?: string;
-	/** Optional semantic control registration for Norbius's `page` bridge. */
-	readonly control?: { readonly id: string; readonly label?: string };
 };
 
 /** Return value of `create_drawer`. */
@@ -123,7 +120,7 @@ export type DrawerBehavior = ReturnType<typeof create_drawer>;
 
 /**
  * Swipeable snap-point drawer / mobile bottom sheet with rubber-band overdrag, velocity fling
- * dismissal, LIFO Escape/backdrop dismiss, modal focus trap + inert background and control registration.
+ * dismissal, LIFO Escape/backdrop dismiss, and modal focus trap + inert background.
  */
 export function create_drawer(options: DrawerOptions = {}) {
 	const side = options.side ?? 'bottom';
@@ -223,26 +220,6 @@ export function create_drawer(options: DrawerOptions = {}) {
 			if (surfaceEl === el) surfaceEl = null;
 		};
 	};
-
-	if (options.control !== undefined) {
-		const meta = options.control;
-		$effect(() =>
-			register_control({
-				id: meta.id,
-				kind: 'drawer',
-				...(meta.label !== undefined ? { label: meta.label } : options.label !== undefined ? { label: options.label } : {}),
-				element: () => surfaceEl,
-				state: () => ({ open, side, snap: snapFraction }),
-				actions: {
-					open: () => setOpen(true),
-					close: () => setOpen(false),
-					snap: (idx) => {
-						if (typeof idx === 'number') setSnap(idx);
-					}
-				}
-			})
-		);
-	}
 
 	return {
 		get open() {

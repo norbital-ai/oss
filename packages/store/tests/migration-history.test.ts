@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Exit, Schema } from 'effect';
-import { database, exec, script } from './support.ts';
-import { INTROSPECT, IntrospectRow, archive_of, check_file, check_squash_sources, checksum_of, generate, generate_squash, lock_of, migration_status, pending, physical_hash, physical_definitions_of, read_lock, read_physical_definitions, read_snapshot, schema, schema_snapshot, snapshot_of, table, verify, verify_squash, type Applied, type MigrationFile, type StoreError } from '../src/index.ts';
+import { database, exec, schema, script, table } from './support.ts';
+import { INTROSPECT, IntrospectRow, archive_of, check_file, check_squash_sources, checksum_of, generate, generate_squash, lock_of, migration_status, pending, physical_hash, physical_definitions_of, read_lock, read_physical_definitions, read_snapshot, schema_snapshot, snapshot_of, verify, verify_squash, type Applied, type MigrationFile, type StoreError } from '../src/index.ts';
 
 const originals: readonly MigrationFile[] = [
 	{ name: '0001_entry.sql', sql: 'create table entry (id uuid primary key, value text);' },

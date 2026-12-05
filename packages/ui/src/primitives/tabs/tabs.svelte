@@ -61,7 +61,6 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 	import {
 		create_overflow,
 		create_roving_focus,
-		register_control,
 		watch
 	} from '../../behaviors/index.js';
 	import OverflowTrigger from './overflow-trigger.svelte';
@@ -123,24 +122,6 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 			if (current !== undefined && !visited[current]) visited[current] = true;
 		}
 	);
-	$effect(() => {
-		const id = `tabs:${tabs.map((tab) => tab.name).join(',')}`;
-		return register_control({
-			id,
-			kind: 'tabs',
-			state: () => ({
-				active,
-				items: tabs.filter((tab) => !tab.disabled).map((tab) => tab.name)
-			}),
-			actions: {
-				select: (name) => {
-					if (typeof name === 'string' && tabs.some((tab) => tab.name === name && !tab.disabled)) {
-						select(name);
-					}
-				}
-			}
-		});
-	});
 </script>
 
 {#snippet label(tab: TabsProps['tabs'][number])}

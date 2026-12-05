@@ -59,15 +59,19 @@ export const initialize_shell_assets = (entry: string): Promise<void> =>
 								].find((link) => link.href === href);
 								if (existing !== undefined && existing.sheet !== null) return;
 								yield* Effect.callback<void, Error>((resume) => {
-									const link = document.createElement('link');
+									const link = existing ?? document.createElement('link');
 									const loaded = () => resume(Effect.void);
 									const failed = () =>
 										resume(Effect.fail(new Error(`Workspace stylesheet failed to load: ${href}`)));
 									link.addEventListener('load', loaded, { once: true });
 									link.addEventListener('error', failed, { once: true });
-									link.rel = 'stylesheet';
-									link.href = href;
-									document.head.append(link);
+									if (existing === undefined) {
+										link.rel = 'stylesheet';
+										link.href = href;
+										document.head.append(link);
+									} else if (existing.sheet !== null) {
+										loaded();
+									}
 									return Effect.sync(() => {
 										link.removeEventListener('load', loaded);
 										link.removeEventListener('error', failed);

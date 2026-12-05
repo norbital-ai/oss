@@ -1,4 +1,4 @@
-import { recordText } from '../kinds/kind.js';
+import { recordText } from '../kinds/record-text.js';
 import { Effect } from 'effect';
 import { fork } from '../effect/index.js';
 import { SvelteMap } from 'svelte/reactivity';

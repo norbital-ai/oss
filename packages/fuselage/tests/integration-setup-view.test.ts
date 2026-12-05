@@ -267,3 +267,34 @@ it('draws a definition with the workspace’s own file in place of the generic v
 	await settle();
 	expect(generic.el.querySelector('[data-setup-view=pair]')).not.toBeNull();
 });
+
+it('masks secret inputs with data-agent-secret, visibility toggle, and CapsLock warning', async () => {
+	const { el } = show({ connection: base() });
+	await settle();
+	required(button(el, 'Official')).click();
+	await settle();
+	const token = required(el.querySelector<HTMLInputElement>('input[name="authToken"]'));
+	expect(token.type).toBe('password');
+	expect(token.hasAttribute('data-agent-secret')).toBe(true);
+	const toggle = required(
+		el.querySelector<HTMLButtonElement>('button[aria-label="Show password"]')
+	);
+	expect(toggle.getAttribute('aria-pressed')).toBe('false');
+	toggle.click();
+	await settle();
+	expect(token.type).toBe('text');
+	expect(token.hasAttribute('data-agent-secret')).toBe(true);
+	expect(toggle.getAttribute('aria-pressed')).toBe('true');
+	expect(toggle.getAttribute('aria-label')).toBe('Hide password');
+	toggle.click();
+	await settle();
+	expect(token.type).toBe('password');
+	expect(el.querySelector('[data-caps-lock]')).toBeNull();
+	const capsOn = new KeyboardEvent('keydown', { key: 'A', bubbles: true });
+	Object.defineProperty(capsOn, 'getModifierState', {
+		value: (mod: string) => mod === 'CapsLock'
+	});
+	token.dispatchEvent(capsOn);
+	await settle();
+	expect(required(el.querySelector('[data-caps-lock]')).textContent?.trim()).toBe('Caps Lock is on');
+});

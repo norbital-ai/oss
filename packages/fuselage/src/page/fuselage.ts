@@ -67,10 +67,8 @@ import {
 	type SharedSource,
 	type Signals
 } from './stream.ts';
-import { browser_catalog, type BrowserCatalog } from '../protocol/catalog.ts';
+import type { BrowserCatalog } from '../protocol/browser-catalog.ts';
 import { canonical, sha256_hex } from '@norbital-ai/store/hash';
-import { decode_view } from '@norbital-ai/store/decode';
-import type { Catalog } from '@norbital-ai/store/catalog';
 import type { Query } from './page-fuselage.ts';
 import { memoReadValue, page_reads } from './read-value.ts';
 import { read_wire, type ReadCatalog } from '../protocol/read-answer.ts';
@@ -443,7 +441,6 @@ export const create_fuselage = (config: FuselageConfig) =>
 			applied = 0,
 			n = 0,
 			generation = 0;
-		let decoder: Catalog | undefined;
 		// this tab's part in the shared connection
 		let link: SharedSource | undefined;
 		const syncStatus = () =>
@@ -642,6 +639,36 @@ export const create_fuselage = (config: FuselageConfig) =>
 				views.set(id, view);
 				return view;
 			});
+		const pendingAdd = new Set<View>();
+		const pendingDrop = new Set<string>();
+		const scheduleSync = () =>
+			FiberMap.run(
+				grace,
+				'__sync_batch__',
+				Effect.gen(function* () {
+					while (pendingAdd.size > 0 || pendingDrop.size > 0) {
+						yield* Effect.yieldNow;
+						const add = [...pendingAdd].filter(
+							(view) => view.phase._tag === 'unregistered' && views.get(view.id) === view
+						);
+						const drop = [...pendingDrop];
+						pendingAdd.clear();
+						pendingDrop.clear();
+						if (add.length > 0 || drop.length > 0) yield* register(add, drop);
+					}
+				}),
+				{ onlyIfMissing: true }
+			).pipe(Effect.asVoid);
+		const enqueueRegister = (view: View) => {
+			pendingDrop.delete(view.id);
+			pendingAdd.add(view);
+			return scheduleSync();
+		};
+		const enqueueDrop = (id: string) => {
+			for (const view of pendingAdd) if (view.id === id) pendingAdd.delete(view);
+			pendingDrop.add(id);
+			return scheduleSync();
+		};
 		const release = (view: View) =>
 			Effect.gen(function* () {
 				views.delete(view.id);
@@ -649,7 +676,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 					view.key,
 					connState._tag === 'closed' ? undefined : viewServer(view)
 				);
-				if (view.phase._tag !== 'unregistered') yield* register([], [view.id]);
+				if (view.phase._tag !== 'unregistered') yield* enqueueDrop(view.id);
 				if (views.size === 0 && connState._tag !== 'closed') yield* syncStatus();
 			});
 		const settle = (view: View) =>
@@ -833,7 +860,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 						}
 						receiveNotices(frame, view);
 						view.phase = { _tag: 'synced', v: frame.v, server: next };
-						view.size = JSON.stringify(next).length;
+						view.size = Math.max(0, view.size + data.length);
 						fits(view);
 						yield* notify(view);
 						return yield* advance(frame.v);
@@ -1126,8 +1153,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 						if (connState._tag === 'idle') connState = { _tag: 'connecting' };
 						yield* syncStatus();
 						yield* RcRef.get(connection);
-						if (current.phase._tag === 'unregistered')
-							yield* register([current]).pipe(Effect.forkScoped({ startImmediately: true }));
+						if (current.phase._tag === 'unregistered') yield* enqueueRegister(current);
 					}
 					return SubscriptionRef.changes(current.state).pipe(
 						Stream.flatMap((state) => {
@@ -1347,18 +1373,6 @@ export const create_fuselage = (config: FuselageConfig) =>
 					undefined,
 					'Delete permissions could not be loaded.'
 				).pipe(Effect.map((answer) => answer.value)),
-			decode(model: string, view: { where?: Json; order_by?: Json }) {
-				if (config.catalog === undefined)
-					throw new Error('This client has no catalog to decode against.');
-				// the page edge runs the decoder; an unknown model drops the whole view
-				return Effect.runSync(
-					decode_view((decoder ??= browser_catalog(config.catalog)), model, view).pipe(
-						Effect.catch((error) =>
-							Effect.succeed({ where: {}, dropped: [{ path: '', message: error.message }] })
-						)
-					)
-				);
-			},
 			...(config.describe === true
 				? {
 						describe: (

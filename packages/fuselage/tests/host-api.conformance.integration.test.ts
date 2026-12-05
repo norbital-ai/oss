@@ -510,7 +510,8 @@ describe('HOST_API conformance (D10a)', () => {
 					const branch = await HOST_API.branch(
 						{
 							release: { id, artifact: artifact_port(at, fileURLToPath(DOCS_DIR)) },
-							database: tenant_db_port(tenant)
+							database: tenant_db_port(tenant),
+							scope: SCOPE
 						},
 						{ signal }
 					);

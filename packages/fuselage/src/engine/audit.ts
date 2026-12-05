@@ -16,7 +16,7 @@ import { FuselageError } from '../protocol/errors.ts';
 export type AuditShape = {
 	readonly mode: AuditPort['mode'];
 	readonly uuid: Effect.Effect<string, FuselageError>;
-	readonly append: (events: readonly AuditEvent[]) => Effect.Effect<void, FuselageError>;
+	readonly append: (events: readonly AuditEvent[]) => Effect.Effect<readonly string[] | void, FuselageError>;
 	readonly query: (query: AuditQuery) => Effect.Effect<AuditPage, FuselageError>;
 	readonly detail: (id: string) => Effect.Effect<AuditRecord | null, FuselageError>;
 	readonly pending: (query: AuditPendingQuery) => Effect.Effect<AuditPendingPage, FuselageError>;

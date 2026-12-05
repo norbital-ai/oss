@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from '@effect/vitest';
+import { expectTypeOf } from 'vitest';
 import { Result, Schema } from 'effect';
 import * as fc from 'fast-check';
 import { IdValue, KIND, input_schema, type FieldKind, type Kind } from '../src/lang/kind.ts';
+import type { Json, PlainTime } from '../src/values.ts';
 
 const decode = (k: Kind, v: unknown) => Schema.decodeUnknownResult(input_schema(k))(v);
 /** The wire form of an accepted value: decoded, then encoded. */
@@ -316,5 +318,11 @@ describe('kind', () => {
 	it('memoises per spec object', () => {
 		const spec: Kind = { kind: 'int', many: true };
 		assert.equal(input_schema(spec), input_schema(spec));
+	});
+
+	it('keeps PlainTime string- and Json-compatible while retaining its brand', () => {
+		expectTypeOf<PlainTime>().toExtend<string>();
+		expectTypeOf<PlainTime>().toExtend<Json>();
+		expectTypeOf<string>().not.toExtend<PlainTime>();
 	});
 });

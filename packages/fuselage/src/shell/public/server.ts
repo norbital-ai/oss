@@ -75,7 +75,6 @@ const publicServerContext = (boot: PublicBoot, now: string, lookup: Lookup) => {
 		act: unavailable,
 		run: unavailable,
 		sync_control: unavailable,
-		decode: unavailable,
 		describe: unavailable,
 		options: unavailable,
 		upload: unavailable,

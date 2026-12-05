@@ -68,6 +68,7 @@ const Notice = Schema.Struct({
 	once: Schema.optionalKey(Schema.String)
 });
 type Notice = typeof Notice.Type;
+const decodeNotices = Schema.decodeUnknownEffect(Schema.Array(Notice), { onExcessProperty: 'error' });
 type Attachment = NonNullable<Notice['attachments']>[number];
 /** A recipient the inbox fan-out matches: `'requester'` and `'approvers'` are expanded first. */
 type Addressee = { team: string } | { user: string } | { policy: string };
@@ -103,10 +104,7 @@ export const noticeRows = Effect.fn('Fuselage.noticeRows')(function* (
 	notices: unknown,
 	ctx: NoticeContext
 ) {
-	const list = yield* Schema.decodeUnknownEffect(Schema.Array(Notice))(
-		Array.isArray(notices) ? notices : [notices],
-		{ onExcessProperty: 'error' }
-	).pipe(
+	const list = yield* decodeNotices(Array.isArray(notices) ? notices : [notices]).pipe(
 		Effect.mapError((error) =>
 			FuselageError.make(
 				'invalid_input',

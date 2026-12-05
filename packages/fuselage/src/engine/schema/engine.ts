@@ -21,7 +21,8 @@ type PrivateBase = {
 };
 type Private =
 	| (PrivateBase & { rank: 'table'; tables?: readonly string[] })
-	| (PrivateBase & { rank: 'function'; functions?: readonly string[] });
+	| (PrivateBase & { rank: 'function'; functions?: readonly string[] })
+	| (PrivateBase & { rank: 'index'; indexes: readonly string[] });
 
 const FUSELAGE_SEQ =
 	'create table if not exists fus_seq (model text not null, field text not null, scope text not null, value int not null, primary key (model, field, scope))';
@@ -231,6 +232,23 @@ const REGISTRY = (): readonly Private[] => [
 			state text not null check (state in ('queued','failed')), error jsonb, finished_at timestamptz,
 			primary key (request, operation, automation))`
 		]
+	},
+	{
+		name: 'fus_approvals_indexes',
+		rank: 'index',
+		indexes: [
+			'fus_approvals__open_records',
+			'fus_approvals__requestor',
+			'fus_approvals__log',
+			'fus_approvals__target'
+		],
+		why: 'host-managed indexes on fus_approvals for open-record lookups, inbox history, decision log queries and target lookups',
+		sql: [
+			`create index if not exists fus_approvals__open_records on fus_approvals using gin (records jsonb_path_ops) where state in ('Pending', 'ChangesRequested')`,
+			`create index if not exists fus_approvals__requestor on fus_approvals (requestor, at desc)`,
+			`create index if not exists fus_approvals__log on fus_approvals using gin (log jsonb_path_ops)`,
+			`create index if not exists fus_approvals__target on fus_approvals (collection, record, at desc)`
+		]
 	}
 ];
 
@@ -267,18 +285,28 @@ export function engineOwned(sourceNative = false): readonly (readonly [string, s
 			for (const owner of object.tables ?? [object.name])
 				for (const kind of ['table', 'column', 'constraint', 'index', 'sequence'])
 					pairs.push([kind, owner]);
+		else if (object.rank === 'index')
+			for (const index of object.indexes) pairs.push(['index_name', index]);
 		else for (const fn of object.functions ?? [`${object.name}()`]) pairs.push(['function', fn]);
 	return pairs;
 }
 
 /** The only host-owned definitions omitted from source migration proofs. Unknown objects always remain drift. */
-export function engineOwns(kind: string, owner: string, sourceNative = false): boolean {
+export function engineOwns(
+	kind: string,
+	owner: string,
+	sourceNative = false,
+	line?: string
+): boolean {
+	const indexName = kind === 'index' && line !== undefined ? line.split(' ', 2)[1] : undefined;
 	return REGISTRY()
 		.filter((object) => !sourceNative || object.source !== true)
 		.some((object) =>
 			object.rank === 'table'
 				? ['table', 'column', 'constraint', 'index', 'sequence'].includes(kind) &&
 					(object.tables ?? [object.name]).includes(owner)
-				: kind === 'function' && (object.functions ?? [`${object.name}()`]).includes(owner)
+				: object.rank === 'index'
+					? indexName !== undefined && object.indexes.includes(indexName)
+					: kind === 'function' && (object.functions ?? [`${object.name}()`]).includes(owner)
 		);
 }

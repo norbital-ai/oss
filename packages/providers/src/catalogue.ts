@@ -30,7 +30,7 @@ export function default_providers(): readonly ProviderDef[] {
 export { ProviderRefused, ProviderUnavailable } from './errors.ts';
 // a host's own HTTP adapters answer and fail as these drivers do
 export { decodeMessage, Email, invalid, providerJson, strings, Text } from './transport.ts';
-export { twilio, type TwilioAccount } from './twilio/whatsapp.ts';
+export { twilio, type TwilioAccount } from './twilio/client.ts';
 // the shared OAuth grant (PKCE S256, a `state` that lives `STATE_MS`) a host's own oauth driver signs in with (the shared `http` driver)
 export { attempt, authorizeUrl, grant, STATE_MS, type OAuthApp } from './oauth.ts';
 export { same, field, hostCall, withFetch } from './util.ts';

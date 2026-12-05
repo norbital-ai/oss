@@ -23,8 +23,8 @@
 	const root = get_accordion_root();
 	const open = $derived(root?.is_open(value) ?? false);
 	const off = $derived(disabled || (root?.disabled ?? false));
-	const trigger_id = $derived(`${root?.prefix ?? 'nb-acc'}-trigger-${value}`);
-	const content_id = $derived(`${root?.prefix ?? 'nb-acc'}-content-${value}`);
+	const trigger_id = $derived(root?.trigger_id(value) ?? `nb-acc-trigger-${value}`);
+	const content_id = $derived(root?.content_id(value) ?? `nb-acc-panel-${value}`);
 
 	$effect(() => root?.register_item(value, () => off));
 

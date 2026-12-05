@@ -102,7 +102,7 @@ export const migration_lines = (
 				row.kind === undefined ||
 				row.owner === undefined ||
 				(includeMinor && row.kind === 'function' && row.owner === 'fus_minor_units(c text)') ||
-				!engineOwns(row.kind, row.owner, sourceNative)
+				!engineOwns(row.kind, row.owner, sourceNative, row.line)
 		)
 		.map((row) => row.line);
 

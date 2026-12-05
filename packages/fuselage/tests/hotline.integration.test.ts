@@ -6,7 +6,7 @@ import { with_envoys } from './support/envoys.ts';
 // an administrator's DM holds the envoy's policies alone (no bypass); `history`'s 'mine' stays on the instance. Admission
 // is a run the ingest statement queued, so a crash between the two still turns once runs re-arm.
 import { describe, expect, it } from '@effect/vitest';
-import { Context, Effect, Exit, Layer, Predicate, Schema, Scope, Stream } from 'effect';
+import { Context, Effect, Exit, Layer, Option, Predicate, Schema, Scope, Stream } from 'effect';
 import { afterAll } from 'vitest';
 import { Ai } from '../src/engine/ports.ts';
 import { type AiRequest, type AiResponse, Port } from '@norbital-ai/host-api';
@@ -126,7 +126,7 @@ function scriptedAi() {
 	const usage = { input: 10, output: 5 };
 	const call = (name: string, input: Json) => ({
 		content: '',
-		tool_calls: [{ id: `c${++n}`, name, input }],
+		tool_calls: [{ id: `c${++n}`, name: 'run_js', input: { code: `return await tools.${name}(${JSON.stringify(input)});` } }],
 		finish: 'tool' as const,
 		usage
 	});
@@ -249,12 +249,20 @@ const build = Effect.gen(function* () {
 					})
 				)
 			);
-	/** The newest tool row's result: what the turn's authority let the tool do. */
+	/** The newest tool row's result: what the turn's authority let the tool do (unwrapping Code Mode JSON strings). */
 	const lastResult = () =>
-		t.db.value(Schema.Json, {
-			text: `SELECT content->'result' AS result FROM sys_message WHERE role = 'tool' ORDER BY seq DESC LIMIT 1`,
-			params: []
-		});
+		t.db
+			.value(Schema.Json, {
+				text: `SELECT content->'result' AS result FROM sys_message WHERE role = 'tool' ORDER BY seq DESC LIMIT 1`,
+				params: []
+			})
+			.pipe(
+				Effect.map((raw) =>
+					typeof raw === 'string'
+						? Option.getOrElse(Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))(raw), () => raw)
+						: raw
+				)
+			);
 	return { t, context, ai, slip, agents, conversations, route, dm, lastResult };
 });
 const setup = Effect.runSync(Effect.cached(build.pipe(Scope.provide(fileScope))));
@@ -284,7 +292,7 @@ describe("an entity hotline ({ var: 'actor.instance' }, dm: 'envoy')", () => {
 					// the envoy's policies grant no write, and without the bypass her turn has no write tool at all
 					yield* dm('hotline_a', '6591234567@s.whatsapp.net', `pay ${slip.ada_a}`);
 					expect(yield* lastResult()).toEqual({
-						error: expect.stringMatching(/^Tool 'act' is not available in this step\. Available tools: (?!.*\bact\b)/)
+						error: expect.stringMatching(/A script cannot call 'act'/)
 					});
 					expect(
 						(yield* Schema.decodeUnknownEffect(

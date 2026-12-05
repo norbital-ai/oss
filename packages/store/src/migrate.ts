@@ -197,7 +197,8 @@ export function migration_guard(
 		with inspected as (${INTROSPECT}), actual as (
 			select line from inspected i where not exists (
 				select 1 from jsonb_array_elements(${lit(JSON.stringify(excluded))}::jsonb) x
-				where x->>0 = i.kind and x->>1 = i.owner
+				where (x->>0 = i.kind and x->>1 = i.owner)
+					or (x->>0 = 'index_name' and i.kind = 'index' and split_part(i.line, ' ', 2) = x->>1)
 			)
 		), expected as (select jsonb_array_elements_text(${lit(JSON.stringify(definitions))}::jsonb) as line)
 		select exists ((select line from actual except select line from expected) union all (select line from expected except select line from actual)) into moved;

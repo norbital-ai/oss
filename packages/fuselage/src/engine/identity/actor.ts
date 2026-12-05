@@ -45,6 +45,16 @@ const UserSchema = Schema.Struct({
 	revision: Schema.Number
 });
 type UserRow = typeof UserSchema.Type;
+const decodeUser = Schema.decodeUnknownEffect(UserSchema);
+const decodeIdRows = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ id: Schema.String })));
+const decodeApiKeyRow = Schema.decodeUnknownEffect(
+	Schema.Struct({
+		id: Schema.String,
+		team: Schema.NullOr(Schema.String),
+		revision: Schema.Number
+	})
+);
+const decodeRevisionRow = Schema.decodeUnknownEffect(Schema.Struct({ revision: Schema.Number }));
 export class Authorities {
 	private readonly cache = new Map<string, Authority>();
 	private readonly holds = new Map<
@@ -119,7 +129,7 @@ export class Authorities {
 				const [rows] = yield* db.read([partyRow(signup, address)]);
 				if (rows === undefined)
 					return yield* FuselageError.make('corrupt', 'decode', 'The party query returned no result.');
-				const found = yield* Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ id: Schema.String })))(rows.rows).pipe(
+				const found = yield* decodeIdRows(rows.rows).pipe(
 					Effect.mapError((error) => FuselageError.make('corrupt', 'decode', error.message, error))
 				);
 				const holders = found.map((row) => row.id);
@@ -163,7 +173,7 @@ export class Authorities {
 					return yield* FuselageError.make('corrupt', 'decode', 'The member query returned no result.');
 				const value = users.rows[0];
 				if (value === undefined) return null;
-				const found = yield* Schema.decodeUnknownEffect(UserSchema)(value).pipe(
+				const found = yield* decodeUser(value).pipe(
 					Effect.mapError((error) => FuselageError.make('corrupt', 'decode', error.message, error))
 				);
 				// a membership change seen here may be another activation's: every row read before it is read again
@@ -305,13 +315,7 @@ export class Authorities {
 					return yield* FuselageError.make('corrupt', 'decode', 'The API key query returned no result.');
 				const raw = keys.rows[0];
 				if (raw === undefined) return null;
-				const k = yield* Schema.decodeUnknownEffect(
-					Schema.Struct({
-						id: Schema.String,
-						team: Schema.NullOr(Schema.String),
-						revision: Schema.Number
-					})
-				)(raw).pipe(
+				const k = yield* decodeApiKeyRow(raw).pipe(
 					Effect.mapError((error) => FuselageError.make('corrupt', 'decode', error.message, error))
 				);
 				const graph = yield* teamGraph(db),
@@ -363,7 +367,7 @@ export class Authorities {
 					return yield* FuselageError.make('corrupt', 'decode', 'The envoy account query returned no result.');
 				const row = rows.rows[0];
 				if (row === undefined) return null;
-				const { revision } = yield* Schema.decodeUnknownEffect(Schema.Struct({ revision: Schema.Number }))(row).pipe(
+				const { revision } = yield* decodeRevisionRow(row).pipe(
 					Effect.mapError((error) => FuselageError.make('corrupt', 'decode', error.message, error))
 				);
 				const actor: EngineActor = {

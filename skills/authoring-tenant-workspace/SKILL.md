@@ -30,7 +30,7 @@ Start with `fuselage-primer`. Read one file under `references/` only when the ta
 | Hosts, facilities, needs                                        | `hosts-and-facilities.md`               |
 | Message catalogs, raw-text rule                                 | `internationalization.md`               |
 | Template manifest, README, thumbnail                            | `template-repository.md`                |
-| Studio commits, migrations, history, merges, reverts, rollbacks | `studio.md`                             |
+| Foundry commits, migrations, history, merges, reverts, rollbacks | `studio.md`                            |
 | Rebuild an existing application                                 | `repository-rebuild.md`                 |
 
 Policies, teams, limits, approvals: `norbital-platform`, `references/approvals-and-policies.md`. Integration sync boundary & audit: `integration-sync`. Tests: `authoring-test-suites`.
@@ -39,7 +39,7 @@ Policies, teams, limits, approvals: `norbital-platform`, `references/approvals-a
 
 1. State tasks, actors, invariants and observable outcomes.
 2. Inspect contracts and existing code. Decide entity boundaries before pages.
-3. Reuse native `@norbital-ai/ui` primitives first; when a screen needs custom interactive UI, compose exclusively from `@norbital-ai/ui/behaviors` (never hand-roll keyboard navigation, focus traps, Escape/outside dismiss, menus, trees, grids, sliders, drag/reorder/resize, token/trigger inputs, file dropzones, persistence, debounce, or clipboard plumbing) and register every custom control with `register_control`. Co-locate single-purpose custom UI and model services beside their owning datatype renderer, representation, model (`+model.ts`), or app page; place modules in `src/lib/` only when genuinely reused across consumers. Author only domain behaviour.
+3. Reuse native `@norbital-ai/ui` primitives first; when a screen needs custom interactive UI, compose exclusively from `@norbital-ai/ui/behaviors` (never hand-roll keyboard navigation, focus traps, Escape/outside dismiss, menus, trees, grids, sliders, drag/reorder/resize, token/trigger inputs, file dropzones, persistence, debounce, or clipboard plumbing). Co-locate single-purpose custom UI and model services beside their owning datatype renderer, representation, model (`+model.ts`), or app page; place modules in `src/lib/` only when genuinely reused across consumers. Author only domain behaviour.
 4. Validate, then exercise the real user path: resulting records, denied roles, empty, loading and error states.
 5. Report implemented, verified and remaining work apart. Request merge only with evidence for the current head.
 

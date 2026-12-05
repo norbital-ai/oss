@@ -60,13 +60,19 @@ export type { Json, Decimal, PlainDate, Instant, Duration, Offset } from './valu
 export {
 	compile,
 	compile_gets,
+	decode_cursor_payload,
 	encode_cursor,
 	grant_sql,
 	OVER,
+	query_hash,
+	rebind_params,
 	where_sql,
 	type Compiled,
 	type CompileOptions,
+	type CompileTemplate,
+	type ParamSpec,
 	type Probe,
+	type RebindInput,
 	type Scope,
 	type Sql
 } from './read/sql.ts';
@@ -96,10 +102,8 @@ export { schema_objects } from './schema/objects.ts';
 export { statements, type Plan, destructive_steps } from './schema/plan.ts';
 export { plan, build } from './schema/build.ts';
 export { search_functions } from './schema/search.ts';
-export { answer, total_of } from './read/page.ts';
+export { total_of } from './read/page.ts';
 export { null_row_sql } from './write/row.ts';
-export { store, type ResultRow, type Statement, table, schema, type Store } from './store.ts';
-export { type Select, type Row, type Where, type Page } from './types.ts';
 export {
 	migration_guard,
 	executable,
@@ -126,6 +130,7 @@ export {
 	read_lock,
 	lock_of,
 	check_file,
+	check_file_with,
 	archive_of,
 	physical_hash,
 	type PhysicalDefinitions,
@@ -141,7 +146,3 @@ export {
 } from './migrate.ts';
 export { generate_incremental } from './migration-generate-core.ts';
 export { destroy_namespace, generate, generate_squash } from './migration-generate.ts';
-export { AppendOnlyLogSpec, log_snapshot } from './log/spec.ts';
-export { log_ddl } from './log/ddl.ts';
-export { log_statements } from './log/statements.ts';
-export { log_introspect, log_migration_guard, log_current, verify_log } from './log/migrations.ts';

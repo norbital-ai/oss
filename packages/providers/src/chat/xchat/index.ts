@@ -3,7 +3,7 @@
 // Juicebox with the PIN. No conversation key is kept: each call reads them from the conversation, which is one more API
 // call for each message but holds nothing per conversation. A message's id is its sequence id, the id edits, deletes and
 // replies name it by. Group quote replies, read receipts and opening a conversation are left out.
-import { Schema } from 'effect';
+import { Effect, Schema, Semaphore } from 'effect';
 import { parse as parseJson } from '../http.ts';
 import type {
 	ChatWithJuicebox,
@@ -100,12 +100,9 @@ const mimeOf = (media: string) =>
 			: 'application/octet-stream';
 
 // ponytail: Juicebox reads its token callback from one process-wide global, so unlocks queue across all tenants here
-let unlocks: Promise<unknown> = Promise.resolve();
-const oneAtATime = <A>(work: () => Promise<A>) => {
-	const turn = unlocks.then(work);
-	unlocks = turn.catch(() => undefined);
-	return turn;
-};
+const unlockSemaphore = Semaphore.makeUnsafe(1);
+const oneAtATime = <A>(work: () => Promise<A>) =>
+	Effect.runPromise(unlockSemaphore.withPermits(1)(Effect.promise(work)));
 
 export const xchat: ChatPlatform<'history'> = {
 	id: 'xchat',

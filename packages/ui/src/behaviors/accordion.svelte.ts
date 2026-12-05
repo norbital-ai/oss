@@ -1,6 +1,5 @@
 // Composable accordion behavior: single or multiple expanded items, optional collapse-all,
-// roving keyboard focus across headers and live agent control registration.
-import { register_control } from './controls.svelte.js';
+// and roving keyboard focus across headers.
 import { create_roving_focus } from './roving-focus.svelte.js';
 
 let nextAccordionId = 0;
@@ -24,15 +23,13 @@ export type AccordionOptions = {
 	on_change?: (open: readonly string[]) => void;
 	/** Disabled predicate per item key. */
 	disabled?: (key: string) => boolean;
-	/** Optional semantic control id/label for Norbius's `page` bridge. */
-	control?: { id: string; label?: string };
 };
 
 /** Return value of `create_accordion`. */
 export type Accordion = ReturnType<typeof create_accordion>;
 
 /**
- * Headless composable accordion built on `create_roving_focus` + `register_control`.
+ * Headless composable accordion built on `create_roving_focus`.
  */
 export function create_accordion(options: AccordionOptions) {
 	const prefix = `nb-acc-${++nextAccordionId}`;
@@ -78,29 +75,6 @@ export function create_accordion(options: AccordionOptions) {
 		if (!openSet.has(key)) return;
 		if (mode === 'single' && !collapsible) return;
 		commit(openKeys.filter((k) => k !== key));
-	}
-
-	if (options.control !== undefined) {
-		const meta = options.control;
-		$effect(() =>
-			register_control({
-				id: meta.id,
-				kind: 'accordion',
-				...(meta.label !== undefined ? { label: meta.label } : {}),
-				state: () => ({ open: openKeys, items: options.items() }),
-				actions: {
-					toggle: (key) => {
-						if (typeof key === 'string') toggle(key);
-					},
-					expand: (key) => {
-						if (typeof key === 'string') expand(key);
-					},
-					collapse: (key) => {
-						if (typeof key === 'string') collapse(key);
-					}
-				}
-			})
-		);
 	}
 
 	return {

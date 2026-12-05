@@ -404,6 +404,10 @@ export type LiveView = {
 export type LiveShape = {
 	/** Routes one commit's RETURNING set through the commit lane; synchronous (`Queue.offerUnsafe`); answers the lane `v`. */
 	readonly publish: (captured: readonly Captured[]) => number;
+	/** Monotonic counter incremented whenever `sys_user`, `sys_team`, or a declared membership model changes. */
+	readonly identityEpoch: () => number;
+	/** Applies remote-node captured changes to local snapshot cache and subscribers without firing local delta broadcast hooks. */
+	readonly ingestDelta: (captured: readonly Captured[]) => Effect.Effect<void>;
 	/** The lane sequence of the last commit. */
 	readonly v: Effect.Effect<number>;
 	/** One connection's frames; its first is `hello` (the connection id). Ending the stream (its scope) disconnects. */

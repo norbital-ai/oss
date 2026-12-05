@@ -59,10 +59,34 @@ export {
 	type LangDiagnostic,
 	type LangPosition
 } from './node/typing/workspace.ts';
-export { cell_api, cell_version, vm_cell, type VmCell } from './node/cell.ts';
+export { cell_api, cell_version, esm_api, vm_cell, type VmCell } from './node/cell.ts';
 export { cron_clock } from './node/cron-clock.ts';
 export { node_guests, type NodeGuestsOptions } from './node/guests.ts';
 export { HOST_FILE, host_file_of, host_module, load_host } from './node/host-file.ts';
 
 export { publicWeb, type PublicPage, type WebReader } from './node/web.ts';
 export { extractDocumentText } from './node/documents.ts';
+export {
+	multipart_complete_xml,
+	parse_upload_id,
+	rfc3986,
+	sign_s3_v4,
+	type S3Credentials,
+	type S3SignInput,
+	type S3SignedRequest
+} from './node/s3.ts';
+export {
+	DEEPSEEK_SEARCH_URL,
+	SEARCH_EXCERPT_CHARS,
+	SEARCH_QUERY_CHARS,
+	SearchFailure,
+	SearchInput,
+	SearchOutput,
+	SearchResultItem,
+	deepseek_search,
+	format_search_query,
+	web_search_tool,
+	type DeepSeekSearchOptions,
+	type DeepSeekSearchRetry,
+	type WebSearchToolOptions
+} from './node/search.ts';

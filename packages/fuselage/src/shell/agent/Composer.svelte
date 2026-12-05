@@ -9,7 +9,7 @@
 		disclosure_slide,
 		watch
 	} from '@norbital-ai/ui/behaviors';
-	import { Button, Combobox, Icon, Input, MarkdownEditor, Popover, type CommandItem, type ModelExposure } from '@norbital-ai/ui';
+	import { Button, Combobox, Icon, Input, MarkdownEditor, Popover, type AgentSelection, type CommandItem, type ModelExposure } from '@norbital-ai/ui';
 	import { Inline } from '@norbital-ai/ui/layout';
 	import type { AgentConversation, AgentRow } from '../../protocol/wire.ts';
 	import type { AiModel } from '@norbital-ai/host-api';
@@ -26,6 +26,7 @@
 	let { t, unconfigured, status, rows, draft = $bindable(''), mode = $bindable(null),
 		attached = $bindable([]), stored_files = $bindable([]), revising = $bindable(null), picker = $bindable(null),
 		dock_height = $bindable(0),
+		selection = null, on_clear_selection,
 		plan = null, plan_starting = false, on_plan_revise, on_plan_execute, on_plan_discard,
 		notify = false, notify_pending = false, on_toggle_notify,
 		revision_pending, drafting, empty, error, models, chosen_model, on_pick_model, meter, catalog, read, nav, entries,
@@ -41,6 +42,8 @@
 		revising?: AgentRow | null;
 		picker?: HTMLInputElement | null;
 		dock_height?: number;
+		selection?: AgentSelection | null;
+		on_clear_selection?: () => void;
 		plan?: NonNullable<AgentConversation['plan']> | null;
 		plan_starting?: boolean;
 		on_plan_revise?: () => void;
@@ -93,7 +96,8 @@
 		return attrs;
 	};
 	const hasDock = $derived(
-		(drafting && plan !== null) ||
+		(selection !== null && selection !== undefined && selection.ids.length > 0) ||
+			(drafting && plan !== null) ||
 			scheduled.length > 0 ||
 			attached.length + stored_files.length > 0
 	);
@@ -272,6 +276,27 @@
 									style="transform: translate3d(0, calc(-100% - 0.5rem), 0);"
 									data-composer-dock
 								>
+									{#if selection !== null && selection !== undefined && selection.ids.length > 0}
+										<div class="flex items-center justify-between gap-2 px-3 py-1.5 text-xs" data-selection-chip>
+											<span class="flex min-w-0 items-center gap-1.5 text-foreground">
+												<Icon name="lucide:sparkles" class="size-3.5 shrink-0 text-brand-text" />
+												<span class="truncate font-medium">
+													{selection.summary ?? `${selection.model} · ${selection.ids.length} ${t('selected')}`}
+												</span>
+											</span>
+											{#if on_clear_selection !== undefined}
+												<button
+													type="button"
+													class="grid size-5 shrink-0 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+													aria-label={t('Remove')}
+													onclick={on_clear_selection}
+													data-selection-dismiss
+												>
+													<Icon name="lucide:x" class="size-3.5" />
+												</button>
+											{/if}
+										</div>
+									{/if}
 									{#if attached.length + stored_files.length > 0}
 										<div class="px-2.5">
 											<Attachments

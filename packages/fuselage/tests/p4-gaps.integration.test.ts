@@ -102,7 +102,11 @@ const workspace = Layer.unwrap(
 				ai: {
 					cassette: {
 						default: [
-							use('run', { automation: 'quotes_mark', input: { title: 'Chair' } }, 'k1'),
+							use(
+								'run_js',
+								{ code: `return await tools.run(${JSON.stringify({ automation: 'quotes_mark', input: { title: 'Chair' } })});` },
+								'k1'
+							),
 							say('Marked.')
 						].map((step) => step())
 					}

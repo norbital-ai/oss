@@ -86,6 +86,12 @@ const AttachmentRef = Schema.Record(Schema.String, Schema.Json)
 		)
 	);
 const Attachments = Schema.optionalKey(Schema.Array(AttachmentRef));
+const decodeAttachmentRefs = Schema.decodeUnknownEffect(Schema.Array(AttachmentRef));
+const decodeClaimToken = Schema.decodeUnknownEffect(ClaimToken);
+const decodeMessageBody = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Json));
+const decodeOutboundReference = Schema.decodeUnknownEffect(OutboundReference, {
+	onExcessProperty: 'error'
+});
 const Common = {
 	reply_to: Schema.optionalKey(Schema.NonEmptyString),
 	about: Schema.optionalKey(Schema.Struct({ model: Schema.NonEmptyString, id: Schema.NonEmptyString }))
@@ -222,7 +228,7 @@ function makeOutbound(cfg: OutboundConfig) {
 		).pipe(Effect.map((result) => result.messages));
 	};
 	const attachmentsOf = Effect.fn('Outbound.attachmentsOf')(function* (refs: readonly Json[]) {
-		const decoded = yield* Schema.decodeUnknownEffect(Schema.Array(AttachmentRef))(refs).pipe(
+		const decoded = yield* decodeAttachmentRefs(refs).pipe(
 			Effect.mapError(() => new SendRefused('an attachment is a stored FileRef'))
 		);
 		const rows = yield* db.rows(
@@ -266,7 +272,7 @@ function makeOutbound(cfg: OutboundConfig) {
 		return out;
 	});
 	const message = Effect.fn('Outbound.message')(function* (r: Obj) {
-		let token = yield* Schema.decodeUnknownEffect(ClaimToken)(r).pipe(
+		let token = yield* decodeClaimToken(r).pipe(
 			Effect.mapError((error) => FuselageError.make('internal', 'decode', error.message, error))
 		);
 		const owned = (statement: Sql, settled = false): Sql => {
@@ -280,9 +286,7 @@ function makeOutbound(cfg: OutboundConfig) {
 		const name = String(inst['integration'] ?? ''),
 			def = definitionOf(m, name);
 		const email = def !== undefined && conversationOf(def)?.kind === 'email';
-		const body = yield* Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Json))(
-			r['message']
-		).pipe(
+		const body = yield* decodeMessageBody(r['message']).pipe(
 			Effect.mapError(() =>
 				FuselageError.make('bad_answer', 'deliver', 'the outbound row has no message')
 			)
@@ -565,7 +569,7 @@ function makeOutbound(cfg: OutboundConfig) {
 	return {
 		deliver,
 		reference: Effect.fn('Outbound.reference')(function* (instance: string, input: OutboundReference) {
-			const reference = yield* Schema.decodeUnknownEffect(OutboundReference, { onExcessProperty: 'error' })(input).pipe(
+			const reference = yield* decodeOutboundReference(input).pipe(
 				Effect.mapError((error) => FuselageError.make('invalid_input', 'decode', error.message, error))
 			);
 			const changed = yield* mutateMessage(sql(

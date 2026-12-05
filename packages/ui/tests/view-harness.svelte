@@ -33,6 +33,7 @@
 		upload?: KindsHost['upload'];
 		query?: KindsHost['query'];
 		zone?: string;
+		ask_agent?: UiContext['ui']['ask_agent'];
 		/** Mounts the view inside a readonly form's controls (a viewed record). */
 		readonly?: boolean;
 	} & (
@@ -55,7 +56,7 @@
 	provideControls(() => ({ readonly: fixture.readonly }));
 	// svelte-ignore state_referenced_locally
 	const client = fixture.fuselage;
-	const ctx: UiContext = { ui: { fuselage: client, kinds: {
+	const ctx: UiContext = { ui: { fuselage: client, get ask_agent() { return fixture.ask_agent; }, kinds: {
 		get catalog() {
 			return fixture.catalog;
 		},

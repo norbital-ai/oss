@@ -24,73 +24,22 @@ const ALERTS_HISTORY_KEY = 'alerts.history';
 const MAX_HISTORY = 25;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export const WorkspaceAlerts = Schema.Struct({
-	enabled: Schema.Boolean,
-	emails: Schema.Array(Schema.String).check(Schema.isMaxLength(20)),
-	notify_admins: Schema.Boolean,
-	cooldown_minutes: Schema.Number.check(
-		Schema.isInt(),
-		Schema.isGreaterThanOrEqualTo(1),
-		Schema.isLessThanOrEqualTo(1440)
-	),
-	automation_failed: Schema.Boolean,
-	integration_failed: Schema.Boolean,
-	ai_spend_threshold_pct: Schema.NullOr(
-		Schema.Number.check(
-			Schema.isInt(),
-			Schema.isGreaterThanOrEqualTo(1),
-			Schema.isLessThanOrEqualTo(100)
-		)
-	)
-});
-export type WorkspaceAlerts = typeof WorkspaceAlerts.Type;
-
-export const DEFAULT_WORKSPACE_ALERTS: WorkspaceAlerts = {
-	enabled: false,
-	emails: [],
-	notify_admins: true,
-	cooldown_minutes: 60,
-	automation_failed: true,
-	integration_failed: true,
-	ai_spend_threshold_pct: 80
+import {
+	DEFAULT_WORKSPACE_ALERTS,
+	WorkspaceAlertEvent,
+	WorkspaceAlertKind,
+	WorkspaceAlerts,
+	WorkspaceAlertsState,
+	WorkspaceAlertTestResult
+} from '../protocol/shell-schemas.ts';
+export {
+	DEFAULT_WORKSPACE_ALERTS,
+	WorkspaceAlertEvent,
+	WorkspaceAlertKind,
+	WorkspaceAlerts,
+	WorkspaceAlertsState,
+	WorkspaceAlertTestResult
 };
-
-export const WorkspaceAlertKind = Schema.Literals([
-	'automation',
-	'integration',
-	'ai_spend',
-	'test'
-]);
-export type WorkspaceAlertKind = typeof WorkspaceAlertKind.Type;
-
-export const WorkspaceAlertEvent = Schema.Struct({
-	id: Schema.String,
-	at: Schema.String,
-	kind: WorkspaceAlertKind,
-	key: Schema.String,
-	title: Schema.String,
-	detail: Schema.String,
-	emailed: Schema.Array(Schema.String),
-	inbox: Schema.Number
-});
-export type WorkspaceAlertEvent = typeof WorkspaceAlertEvent.Type;
-
-export const WorkspaceAlertsState = Schema.Struct({
-	settings: WorkspaceAlerts,
-	history: Schema.Array(WorkspaceAlertEvent),
-	ai_monthly_cap: Schema.NullOr(Schema.Number),
-	ai_monthly_spent: Schema.Number,
-	admin_emails: Schema.Array(Schema.String)
-});
-export type WorkspaceAlertsState = typeof WorkspaceAlertsState.Type;
-
-export const WorkspaceAlertTestResult = Schema.Struct({
-	sent: Schema.Boolean,
-	emailed: Schema.Array(Schema.String),
-	inbox: Schema.Number,
-	reason: Schema.optionalKey(Schema.String)
-});
-export type WorkspaceAlertTestResult = typeof WorkspaceAlertTestResult.Type;
 
 export type WorkspaceAlertsShape = Readonly<{
 	readonly state: Effect.Effect<WorkspaceAlertsState, EngineError>;

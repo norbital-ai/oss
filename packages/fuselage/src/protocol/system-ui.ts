@@ -1,6 +1,6 @@
 import { Option, Schema } from 'effect';
 
-/** Shared by discovery, the tool and the native client. Opening a form never submits it. */
+/** Shared by discovery and the native client. Opening a form never submits it. */
 export const SYSTEM_UI = {
 	'envoy.create': { path: '/settings/integrations', tab: 'envoys', followUp: 'native envoy form' },
 	'integration.create': { path: '/settings/integrations', tab: 'connections', followUp: 'native connection form, then provider pairing' },
@@ -59,14 +59,6 @@ export type SystemUiRequest = typeof SystemUiRequest.Type;
 export type SystemUiIntent = { readonly key: string; readonly request: SystemUiRequest };
 const decode = Schema.decodeUnknownOption(SystemUiRequest, { onExcessProperty: 'error' });
 
-/** Only the registry may add setup parameters; no credential or arbitrary prefill is accepted. */
-export function systemUiPath(path: string, request: SystemUiRequest): string | null {
-	if (SYSTEM_UI[request.capability].path !== path) return null;
-	const query = new URLSearchParams({ setup: request.capability });
-	if ('record' in request) query.set('record', request.record);
-	return `${path}?${query}`;
-}
-
 export function systemUiIntent(url: URL): SystemUiIntent | null {
 	const capability = url.searchParams.get('setup');
 	if (capability === null) return null;
@@ -78,25 +70,4 @@ export function systemUiIntent(url: URL): SystemUiIntent | null {
 		key: url.searchParams.get('setupRequest') ?? `${capability}:${record ?? ''}`,
 		request: request.value
 	};
-}
-
-/** The requested client navigation is still an exact known page, optionally with this closed setup intent. */
-export function clientNavigationPath(
-	path: string,
-	paths: readonly string[],
-	admin: boolean
-): boolean {
-	if (paths.includes(path)) return true;
-	if (!admin || !path.startsWith('/') || path.startsWith('//')) return false;
-	const url = new URL(path, 'https://workspace.invalid');
-	if (
-		url.origin !== 'https://workspace.invalid' ||
-		url.hash !== '' ||
-		!paths.includes(url.pathname)
-	)
-		return false;
-	if ([...url.searchParams.keys()].some((key) => key !== 'setup' && key !== 'record')) return false;
-	if ([...url.searchParams.keys()].some((key) => url.searchParams.getAll(key).length !== 1))
-		return false;
-	return systemUiIntent(url) !== null;
 }

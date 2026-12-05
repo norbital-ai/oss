@@ -1,7 +1,68 @@
 // Declarative keyboard shortcut bindings (`mod+k`, `shift+escape`, `g i` chord sequences, etc.).
 // Automatically skips editable inputs unless `allow_in_input: true`, plus `aria_keyshortcuts`
 // and OS-aware `format_shortcut` display helpers.
+import { untrack } from 'svelte';
 import { is_composing } from './platform.svelte.js';
+
+/** One documented keyboard shortcut entry shown in the shortcut discovery dialog. */
+export type ShortcutDoc = {
+	/** Shortcut spec such as `'mod+k'`, `'?'`, or `'shift+ArrowLeft'`. */
+	readonly keys: string;
+	/** Short human-readable action label. */
+	readonly label: string;
+};
+
+/** A named group of active keyboard shortcuts registered by a mounted surface or view. */
+export type ShortcutScope = {
+	/** Stable scope identifier used to deduplicate overlapping registrations. */
+	readonly id: string;
+	/** Section heading rendered above this scope's shortcuts. */
+	readonly title: string;
+	/** Active shortcut entries in display order. */
+	readonly entries: readonly ShortcutDoc[];
+};
+
+type RegisteredScope = {
+	readonly token: symbol;
+	readonly id: string;
+	readonly title: string;
+	readonly entries: () => readonly ShortcutDoc[];
+};
+
+let registeredScopes = $state.raw<readonly RegisteredScope[]>([]);
+
+/**
+ * Registers a scope of keyboard shortcuts for the enclosing component's lifetime so
+ * `<ShortcutHelp />` can display contextual shortcuts while the surface is mounted.
+ */
+export function register_shortcut_scope(
+	id: string,
+	title: string,
+	entries: () => readonly ShortcutDoc[]
+): void {
+	$effect(() => {
+		const entry: RegisteredScope = { token: Symbol(id), id, title, entries };
+		untrack(() => {
+			registeredScopes = [...registeredScopes, entry];
+		});
+		return () => {
+			untrack(() => {
+				registeredScopes = registeredScopes.filter((item) => item.token !== entry.token);
+			});
+		};
+	});
+}
+
+/** Returns the currently mounted keyboard shortcut scopes with non-empty entries, deduplicated by `id`. */
+export function active_shortcut_scopes(): readonly ShortcutScope[] {
+	const byId = new Map<string, ShortcutScope>();
+	for (const scope of registeredScopes) {
+		const list = scope.entries();
+		if (list.length === 0) continue;
+		byId.set(scope.id, { id: scope.id, title: scope.title, entries: list });
+	}
+	return [...byId.values()];
+}
 
 /** One declarative keyboard shortcut binding for `create_shortcuts`. */
 export type ShortcutBinding = {
@@ -58,6 +119,8 @@ function isEditableTarget(target: EventTarget | null): boolean {
 	return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
 }
 
+const SHIFTED_PUNCTUATION = /^[!@#$%^&*()_+{}|:"<>?~]$/;
+
 function matchesStep(event: KeyboardEvent, parsed: ParsedShortcut, strictPlatform = false): boolean {
 	if (parsed.key === '') return false;
 	const eventKey = event.key === ' ' ? 'space' : event.key.toLowerCase();
@@ -74,7 +137,9 @@ function matchesStep(event: KeyboardEvent, parsed: ParsedShortcut, strictPlatfor
 		if (event.metaKey !== parsed.meta) return false;
 	}
 	if (event.altKey !== parsed.alt) return false;
-	if (event.shiftKey !== parsed.shift) return false;
+	if (event.shiftKey !== parsed.shift) {
+		if (!(event.shiftKey && !parsed.shift && SHIFTED_PUNCTUATION.test(parsed.key))) return false;
+	}
 	return true;
 }
 

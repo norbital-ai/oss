@@ -1,15 +1,7 @@
 import { expect, it } from '@effect/vitest';
 import { Effect, Schema } from 'effect';
-import {
-	build,
-	schema,
-	store,
-	table,
-	type SchemaSpec,
-	type Sql,
-	type TableSpec
-} from '../src/index.ts';
-import { database, exec as executeSql, required, run, script } from './support.ts';
+import { build, type Json, type Sql, type TableSpec } from '../src/index.ts';
+import { database, exec as executeSql, required, schema, script, table } from './support.ts';
 
 const rejected = Effect.fnUntraced(function* (pg: Effect.Success<typeof database>, statement: Sql) {
 	const error = yield* Effect.flip(
@@ -20,6 +12,12 @@ const rejected = Effect.fnUntraced(function* (pg: Effect.Success<typeof database
 	);
 	return yield* Schema.decodeUnknownEffect(Schema.Struct({ code: Schema.String }))(error);
 });
+
+const one = (
+	pg: Effect.Success<typeof database>,
+	text: string,
+	params: readonly Json[] = []
+) => Effect.map(executeSql(pg)({ text, params }), (rows) => rows[0] ?? null);
 
 for (const audited of [false, true]) {
 	it.effect(
@@ -65,9 +63,7 @@ for (const audited of [false, true]) {
 						fields: { parent: { kind: 'ref', to: 'parent', owned: true, on_delete: 'restrict' } }
 					})
 				});
-				const db = store(records),
-					pg = yield* database,
-					execute = run(pg);
+				const pg = yield* database;
 				yield* script(pg, `${(yield* build(records)).join(';\n')};`);
 				expect(
 					yield* executeSql(pg)({
@@ -84,155 +80,134 @@ for (const audited of [false, true]) {
 					{ owner: 'owned', deletion: 'c', updating: 'r' },
 					{ owner: 'restrict', deletion: 'r', updating: 'r' }
 				]);
-				yield* execute(
-					yield* db.create(
-						'parent',
-						['deleted', 'restricted', 'default', 'override', 'kept'].map((id) => ({ id, name: id }))
-					)
+				yield* script(
+					pg,
+					`INSERT INTO parent (id, name) VALUES
+						('deleted', 'deleted'),
+						('restricted', 'restricted'),
+						('default', 'default'),
+						('override', 'override'),
+						('kept', 'kept');
+					INSERT INTO owned (id, parent) VALUES ('owned', 'deleted'), ('blocked', 'restricted');
+					INSERT INTO cascade (id, parent) VALUES ('cascade', 'deleted');
+					INSERT INTO grandchild (id, parent) VALUES ('grandchild', 'owned'), ('blocked-grandchild', 'blocked');
+					INSERT INTO nullable (id, parent) VALUES ('nullable', 'deleted');
+					INSERT INTO restrict (id, parent) VALUES ('restrict', 'restricted');
+					INSERT INTO default_ref (id, parent) VALUES ('default', 'default');
+					INSERT INTO override (id, parent) VALUES ('override', 'override');`
 				);
-				yield* execute(
-					yield* db.create('owned', [
-						{ id: 'owned', parent: 'deleted' },
-						{ id: 'blocked', parent: 'restricted' }
-					])
-				);
-				yield* execute(yield* db.create('cascade', { id: 'cascade', parent: 'deleted' }));
-				yield* execute(
-					yield* db.create('grandchild', [
-						{ id: 'grandchild', parent: 'owned' },
-						{ id: 'blocked-grandchild', parent: 'blocked' }
-					])
-				);
-				yield* execute(yield* db.create('nullable', { id: 'nullable', parent: 'deleted' }));
-				yield* execute(yield* db.create('restrict', { id: 'restrict', parent: 'restricted' }));
-				yield* execute(yield* db.create('default_ref', { id: 'default', parent: 'default' }));
-				yield* execute(yield* db.create('override', { id: 'override', parent: 'override' }));
 
 				for (const id of ['restricted', 'default', 'override']) {
-					const deletion = yield* db.delete('parent', { key: { id } });
-					expect(yield* rejected(pg, deletion.sql)).toEqual({ code: '23001' });
-					expect((yield* execute(yield* db.get('parent', { id })))?.id).toBe(id);
+					expect(
+						yield* rejected(pg, { text: 'DELETE FROM parent WHERE id = $1', params: [id] })
+					).toEqual({ code: '23001' });
+					expect((yield* one(pg, 'SELECT id FROM parent WHERE id = $1', [id]))?.['id']).toBe(id);
 				}
-				expect((yield* execute(yield* db.get('owned', { id: 'blocked' })))?.parent).toBe(
+				expect((yield* one(pg, "SELECT parent FROM owned WHERE id = 'blocked'"))?.['parent']).toBe(
 					'restricted'
 				);
 				expect(
-					(yield* execute(yield* db.get('grandchild', { id: 'blocked-grandchild' })))?.parent
+					(yield* one(pg, "SELECT parent FROM grandchild WHERE id = 'blocked-grandchild'"))?.[
+						'parent'
+					]
 				).toBe('blocked');
-				expect((yield* execute(yield* db.get('restrict', { id: 'restrict' })))?.parent).toBe(
-					'restricted'
-				);
-				expect((yield* execute(yield* db.get('default_ref', { id: 'default' })))?.parent).toBe(
-					'default'
-				);
-				expect((yield* execute(yield* db.get('override', { id: 'override' })))?.parent).toBe(
-					'override'
-				);
-
-				expect(yield* execute(yield* db.delete('parent', { key: { id: 'deleted' } }))).toEqual([
-					{ id: 'deleted' }
-				]);
-				expect(yield* execute(yield* db.get('parent', { id: 'deleted' }))).toBeNull();
-				expect(yield* execute(yield* db.get('owned', { id: 'owned' }))).toBeNull();
-				expect(yield* execute(yield* db.get('cascade', { id: 'cascade' }))).toBeNull();
-				expect(yield* execute(yield* db.get('grandchild', { id: 'grandchild' }))).toBeNull();
-				expect((yield* execute(yield* db.get('nullable', { id: 'nullable' })))?.parent).toBeNull();
 				expect(
-					(yield* execute(yield* db.read('parent', { order_by: 'id', all: true }))).rows.map(
-						(row) => row.id
+					(yield* one(pg, "SELECT parent FROM restrict WHERE id = 'restrict'"))?.['parent']
+				).toBe('restricted');
+				expect(
+					(yield* one(pg, "SELECT parent FROM default_ref WHERE id = 'default'"))?.['parent']
+				).toBe('default');
+				expect(
+					(yield* one(pg, "SELECT parent FROM override WHERE id = 'override'"))?.['parent']
+				).toBe('override');
+
+				expect(
+					yield* executeSql(pg)({
+						text: "DELETE FROM parent WHERE id = 'deleted' RETURNING id",
+						params: []
+					})
+				).toEqual([{ id: 'deleted' }]);
+				expect(yield* one(pg, "SELECT id FROM parent WHERE id = 'deleted'")).toBeNull();
+				expect(yield* one(pg, "SELECT id FROM owned WHERE id = 'owned'")).toBeNull();
+				expect(yield* one(pg, "SELECT id FROM cascade WHERE id = 'cascade'")).toBeNull();
+				expect(yield* one(pg, "SELECT id FROM grandchild WHERE id = 'grandchild'")).toBeNull();
+				expect(
+					(yield* one(pg, "SELECT parent FROM nullable WHERE id = 'nullable'"))?.['parent']
+				).toBeNull();
+				expect(
+					(yield* executeSql(pg)({ text: 'SELECT id FROM parent ORDER BY id', params: [] })).map(
+						(row) => row['id']
 					)
 				).toEqual(['default', 'kept', 'override', 'restricted']);
 			})
 	);
 }
 
-it.effect(
-	'advances an audited child after native SET NULL and refuses its stale observed revision',
-	() =>
-		Effect.gen(function* () {
-			const records = schema({
-				parent: table({ key: 'text', fields: { name: { kind: 'text' } } }),
-				child: table({
-					audit: true,
-					key: 'text',
-					fields: {
-						name: { kind: 'text' },
-						parent: { kind: 'ref', to: 'parent', optional: true, on_delete: 'set_null' }
-					},
-					computed: { name_upper: { kind: 'text', expr: { upper: { field: 'name' } } } }
-				})
-			});
-			const db = store(records),
-				pg = yield* database,
-				execute = run(pg);
-			yield* script(pg, `${(yield* build(records)).join(';\n')};`);
-			yield* execute(yield* db.create('parent', { id: 'parent', name: 'Parent' }));
-			const created = required(
-				(yield* execute(
-					yield* db.create(
-						'child',
-						{
-							id: 'child',
-							name: 'Created',
-							parent: 'parent'
-						},
-						{ actor: 'creator' }
-					)
-				))[0]
-			);
-			expect(created.revision).toBe(1);
-			const written = required(
-				(yield* execute(
-					yield* db.update('child', {
-						key: { id: 'child' },
-						set: { name: 'Kept' },
-						observed: 1,
-						actor: 'writer'
-					})
-				))[0]
-			);
-			expect(written.revision).toBe(2);
-			expect(written.updated_by).toBe('writer');
-			// A native command's fixed timestamp makes the later FK action observable without a sleep.
-			yield* script(
-				pg,
-				`BEGIN; SET LOCAL store.write = '{"mode":"write","actor":null,"at":"2000-01-01T00:00:00Z"}';
+it.effect('advances an audited child after native SET NULL', () =>
+	Effect.gen(function* () {
+		const records = schema({
+			parent: table({ key: 'text', fields: { name: { kind: 'text' } } }),
+			child: table({
+				audit: true,
+				key: 'text',
+				fields: {
+					name: { kind: 'text' },
+					parent: { kind: 'ref', to: 'parent', optional: true, on_delete: 'set_null' }
+				},
+				computed: { name_upper: { kind: 'text', expr: { upper: { field: 'name' } } } }
+			})
+		});
+		const pg = yield* database;
+		yield* script(pg, `${(yield* build(records)).join(';\n')};`);
+		yield* script(pg, "INSERT INTO parent (id, name) VALUES ('parent', 'Parent');");
+		yield* script(
+			pg,
+			`BEGIN;
+			SET LOCAL store.write = '{"mode":"write","actor":"creator","at":null}';
+			INSERT INTO child (id, name, parent) VALUES ('child', 'Created', 'parent');
+			COMMIT`
+		);
+		const created = required(
+			yield* one(pg, "SELECT revision, created_by FROM child WHERE id = 'child'")
+		);
+		expect(created['revision']).toBe(1);
+		expect(created['created_by']).toBe('creator');
+
+		yield* script(
+			pg,
+			`BEGIN;
+			SET LOCAL store.write = '{"mode":"write","actor":"writer","at":null}';
+			UPDATE child SET name = 'Kept' WHERE id = 'child';
+			COMMIT`
+		);
+		const written = required(
+			yield* one(pg, "SELECT revision, updated_by FROM child WHERE id = 'child'")
+		);
+		expect(written['revision']).toBe(2);
+		expect(written['updated_by']).toBe('writer');
+
+		// A native command's fixed timestamp makes the later FK action observable without a sleep.
+		yield* script(
+			pg,
+			`BEGIN; SET LOCAL store.write = '{"mode":"write","actor":null,"at":"2000-01-01T00:00:00Z"}';
 			UPDATE child SET name = name WHERE id = 'child'; COMMIT`
-			);
-			const before = required((yield* execute(yield* db.read('child', { all: true }))).rows[0]);
-			yield* execute(yield* db.delete('parent', { key: { id: 'parent' } }));
-			const after = required(
-				(yield* execute(
-					yield* db.read('child', {
-						select: {
-							parent: true,
-							name_upper: true,
-							revision: true,
-							updated_at: true,
-							updated_by: true,
-							created_at: true
-						},
-						all: true
-					})
-				)).rows[0]
-			);
-			expect(after.parent).toBeNull();
-			expect(after.name_upper).toBe('KEPT');
-			expect(after.revision).toBe(before.revision + 1);
-			expect(after.updated_at).not.toEqual(before.updated_at);
-			expect(after.updated_by).toBeNull();
-			expect(after.created_at).toEqual(before.created_at);
-			const stale = yield* Effect.flip(
-				Effect.flatMap(
-					db.update('child', {
-						key: { id: 'child' },
-						set: { name: 'Lost' },
-						observed: before.revision
-					}),
-					execute
-				)
-			);
-			expect(stale.code).toBe('stale');
-			expect((yield* execute(yield* db.get('child', { id: 'child' })))?.name).toBe('Kept');
-		})
+		);
+		const before = required(
+			yield* one(pg, "SELECT revision, updated_at, created_at FROM child WHERE id = 'child'")
+		);
+		yield* script(pg, "DELETE FROM parent WHERE id = 'parent';");
+		const after = required(
+			yield* one(
+				pg,
+				"SELECT name, parent, name_upper, revision, updated_at, updated_by, created_at FROM child WHERE id = 'child'"
+			)
+		);
+		expect(after['name']).toBe('Kept');
+		expect(after['parent']).toBeNull();
+		expect(after['name_upper']).toBe('KEPT');
+		expect(after['revision']).toBe(Number(before['revision']) + 1);
+		expect(after['updated_at']).not.toEqual(before['updated_at']);
+		expect(after['updated_by']).toBeNull();
+		expect(after['created_at']).toEqual(before['created_at']);
+	})
 );

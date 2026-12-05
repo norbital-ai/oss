@@ -108,3 +108,42 @@ export function lanes(events: readonly CalendarEvent[]): Map<CalendarEvent['id']
 /** `HH:MM`, 24-hour. */
 export const clock = (d: Date) =>
 	`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+/** Visible half-open `[start, end)` range for `view` around `date`. */
+export function viewRange(view: CalendarView, date: Date): { readonly start: Date; readonly end: Date } {
+	if (view === 'month') {
+		const cells = monthGrid(date);
+		const first = cells[0] ?? new Date(date.getFullYear(), date.getMonth(), 1);
+		const last = cells.at(-1) ?? new Date(date.getFullYear(), date.getMonth() + 1, 0);
+		return { start: first, end: addDays(last, 1) };
+	}
+	const start = viewStart(view, date);
+	return { start, end: addDays(start, view === 'day' ? 1 : 7) };
+}
+/** Formats a `Date` as local `YYYY-MM-DD`. */
+export const formatLocalDate = (d: Date): string =>
+	`${String(d.getFullYear()).padStart(4, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+/** Formats a `Date` as local `YYYY-MM-DDTHH:MM` for `<input type="datetime-local">`. */
+export const formatDateTimeInput = (d: Date): string =>
+	`${formatLocalDate(d)}T${clock(d)}`;
+/** Parses an ISO instant, local `YYYY-MM-DDTHH:MM`, or `YYYY-MM-DD` string into a local `Date`. */
+export function parseCalendarDate(raw: string): Date | null {
+	const trimmed = raw.trim();
+	if (trimmed === '') return null;
+	const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+	if (dateOnly !== null) {
+		return new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]));
+	}
+	const localDt = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(trimmed);
+	if (localDt !== null) {
+		return new Date(
+			Number(localDt[1]),
+			Number(localDt[2]) - 1,
+			Number(localDt[3]),
+			Number(localDt[4]),
+			Number(localDt[5]),
+			Number(localDt[6] ?? '0')
+		);
+	}
+	const parsed = new Date(trimmed);
+	return Number.isNaN(parsed.getTime()) ? null : parsed;
+}

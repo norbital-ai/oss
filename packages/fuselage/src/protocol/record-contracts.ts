@@ -1,5 +1,5 @@
 import { Schema } from 'effect';
-import { FieldSpec } from '@norbital-ai/store';
+import { KindSchema as FieldSpec } from '@norbital-ai/store/kind';
 import type { RecordCapabilities, RestorePreview } from '@norbital-ai/ui';
 
 export type {

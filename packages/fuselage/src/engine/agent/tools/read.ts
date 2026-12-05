@@ -20,7 +20,7 @@ import { RUN_VIEW_COLUMNS, RunViewRow, run_view, visible_run_names } from '../..
 import { materializeEach } from '../../runs/time.ts';
 import type { InferTool, ToolAnswer } from '../ai.ts';
 import { bounded, size } from '../context.ts';
-import { isList, isObj } from '../draft.ts';
+import { isList, isObj } from '../json.ts';
 import { HistoryRevisions, recordsTool } from './definitions.ts';
 import {
 	before,
@@ -64,6 +64,13 @@ export const StoredReadBack = Schema.Record(
 		)
 	})
 );
+const decodeRunsAfter = Schema.decodeUnknownOption(
+	Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String]))
+);
+const MemberLabelRow = Schema.Struct({
+	id: Schema.String,
+	label: Schema.NullOr(Schema.String)
+});
 
 const uncursored = (v: Json): Json =>
 	!Predicate.isObject(v) || EffectArray.isArray<typeof v>(v)
@@ -597,11 +604,7 @@ export function ledgerRoots(
 	});
 	const runs = Effect.fn('AgentTool.runs')(function* (node: unknown, call: string) {
 		const i = yield* ledgerNode(RunsNode, '$runs', node);
-		const after = Option.getOrNull(
-			Schema.decodeUnknownOption(
-				Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String]))
-			)(i.after ?? '')
-		);
+		const after = Option.getOrNull(decodeRunsAfter(i.after ?? ''));
 		if (i.after !== undefined && after === null)
 			return err('$runs: after is a next a page answered.');
 		const limit = Math.min(Math.max(1, i.limit ?? 20), 100),
@@ -778,7 +781,7 @@ const recordHistory = Effect.fn('AgentTool.recordHistory')(function* (
 		people.length === 0
 			? []
 			: yield* e.db.rows(
-					Schema.Struct({ id: Schema.String, label: Schema.NullOr(Schema.String) }),
+					MemberLabelRow,
 					{
 						text: 'SELECT id::text AS id, coalesce(name, email, phone) AS label FROM sys_user WHERE id::text IN (SELECT jsonb_array_elements_text($1::jsonb))',
 						params: [JSON.stringify(people)]
@@ -940,21 +943,20 @@ export function catalogueIndex(
 }
 
 const SECTIONS = [
-	['skill:', 'Skills (skill reads one or several via requests)'],
+	['skill:', 'Skills (tools.skill reads one or several via requests)'],
 	['model:', 'Models (fields; reads and writes beyond the default)'],
 	['native:', 'Native operations'],
-	['page:', 'Pages (page { path }, exact paths)'],
-	['automation:', 'Automations (run { automation, input })'],
-	['sync:', 'Syncs (sync)'],
-	['tool:', 'Tools (run_tool { name, input })']
+	['automation:', 'Automations (tools.run({ automation, input }))'],
+	['sync:', 'Syncs (tools.sync)'],
+	['tool:', 'MCP Tools (tools.<name>(input) inside run_js)']
 ] as const;
 
 const NOTE_CHANGES = 10;
 
 /**
- * The catalogue note: at a conversation's start (or after a compaction), every line but the MCP tools, which are native;
- * after a merge, only what changed since the last note: added or changed lines, removed names, or counts past
- * `NOTE_CHANGES`; `undefined` when nothing changed since. A tool added after the start is reached through run_tool.
+ * The catalogue note: at a conversation's start (or after a compaction), every line but MCP tools (which ride the Code Mode
+ * SDK block); after a merge, only what changed since the last note: added or changed lines, removed names, or counts past
+ * `NOTE_CHANGES`; `undefined` when nothing changed since.
  */
 export function catalogueNote(
 	index: CatalogueIndex,

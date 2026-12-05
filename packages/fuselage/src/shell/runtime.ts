@@ -9,7 +9,7 @@ import type { InputKind, ValueOf } from '../decl/fields.ts';
 import type { ModelName, CustomFieldName, CustomShape, Row as RowOf } from '../decl/names.ts';
 import { create_fuselage, page_live_mode, type FuselageConfig } from '../page/fuselage.ts';
 import { file_ref } from '../page/file-ref.ts';
-import { toast, type UiContext } from '@norbital-ai/ui';
+import { toast, type AgentSelection, type UiContext } from '@norbital-ai/ui';
 import { run } from '@norbital-ai/ui/effect';
 import { integration_clients, integration_offers } from '../page/integrations.ts';
 import type { IntegrationSetupEntry } from './integration/setup.ts';
@@ -562,6 +562,8 @@ export type AgentRequest = {
 	/** Sends `prompt` as soon as the panel has it, once for each value: a button asking on the person's behalf. */
 	send?: string;
 	about?: { model: string; id: string };
+	/** Selected record context handed off from a view (`Ask Norbius`). */
+	readonly selection?: AgentSelection;
 	conversation?: string | null;
 };
 /** The agent panel's open state; the shell renders the panel, the agent area its conversation. */

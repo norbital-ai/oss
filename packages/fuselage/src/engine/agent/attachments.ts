@@ -13,6 +13,8 @@ import { route } from './ingest.ts';
 import { toBase64 } from '../crypto.ts';
 
 const Ref = Schema.Struct({ id: Schema.String, name: Schema.optionalKey(Schema.String) });
+const decodeRefs = Schema.decodeUnknownEffect(Schema.Array(Ref));
+const decodeRef = Schema.decodeUnknownEffect(Ref);
 const Stored = row('sys_file', ['id', 'name', 'mime', 'size', 'sha256']);
 const Content = row('sys_file', ['key', 'mime']);
 const TEXT = /^(text\/|application\/(json|xml|csv))/;
@@ -26,7 +28,7 @@ export const attachmentsFor = Effect.fn('Agents.attachments')(function* (
 	member: string,
 	refs: readonly Json[]
 ) {
-	const decoded = yield* Schema.decodeUnknownEffect(Schema.Array(Ref))(refs).pipe(
+	const decoded = yield* decodeRefs(refs).pipe(
 		Effect.mapError((error) =>
 			FuselageError.make('invalid_input', 'decode', 'An attachment is a stored file reference.', error)
 		)
@@ -64,7 +66,7 @@ export function file_attachments(
 ): AttachmentPort {
 	return {
 		read: Effect.fn('Agents.readAttachment')(function* (file: Json) {
-			const ref = yield* Schema.decodeUnknownEffect(Ref)(file).pipe(
+			const ref = yield* decodeRef(file).pipe(
 				Effect.mapError((error) => FuselageError.make('invalid_input', 'decode', error.message, error))
 			);
 			const stored = yield* db.one(Content, {

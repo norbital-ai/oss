@@ -26,6 +26,8 @@ export type Sel =
 			readonly with?: { readonly [rel: string]: { readonly [action: string]: Sel } };
 	  };
 const NONE: Sel = { columns: [] };
+const decodeDecimalInput = Schema.decodeUnknownResult(input_schema({ kind: 'decimal', scale: 0 }));
+const decodeTimeInput = Schema.decodeUnknownResult(input_schema({ kind: 'time' }));
 /**
  * A model's write declaration (`create.columns` / `update.columns`, keyed by layer path) as the decode allowlist: the
  * path's columns and, per child layer, its relation actions. A create's children are created (a non-owned one linked by
@@ -534,11 +536,7 @@ export function decodeValue(
 		// an authored literal, decimal text or a number
 		case 'decimal':
 		case 'money':
-			return Result.isSuccess(
-				Schema.decodeUnknownResult(input_schema({ kind: 'decimal', scale: 0 }))(v)
-			)
-				? null
-				: 'expected a decimal';
+			return Result.isSuccess(decodeDecimalInput(v)) ? null : 'expected a decimal';
 		case 'bool':
 			return typeof v === 'boolean' ? null : 'expected true or false';
 		// a date and an instant are their ISO text, the one shape the wire carries both ways
@@ -547,9 +545,7 @@ export function decodeValue(
 		case 'instant':
 			return isInstant(v) ? null : 'expected an instant';
 		case 'time':
-			return Result.isSuccess(Schema.decodeUnknownResult(input_schema({ kind: 'time' }))(v))
-				? null
-				: 'expected a time (HH:MM)';
+			return Result.isSuccess(decodeTimeInput(v)) ? null : 'expected a time (HH:MM)';
 		case 'id':
 			return str ? null : 'expected an id';
 		case 'ref':

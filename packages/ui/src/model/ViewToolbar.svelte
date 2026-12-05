@@ -153,7 +153,7 @@
 	import { getAllContexts, tick, untrack, onDestroy } from 'svelte';
 	import Editor from '../kinds/editor.svelte';
 	import { enum_text, initial, likeWhere, problems } from '../kinds/kind.js';
-	import { cn, ui_text } from '../primitives/utils.js';
+	import { cn, merge_props, ui_text } from '../primitives/utils.js';
 	import { offerContexts, open_record } from '../record/navigation.js';
 	import { fuselage_of, words_of } from '../client/context.js';
 	import { type Outcome, type ProtocolFailure, type RunHandle } from '../client/contract.js';
@@ -186,7 +186,7 @@
 	import Spinner from '../primitives/spinner/spinner.svelte';
 	import { record_labels } from '../record/labels.svelte.js';
 	import { watch as live } from '../read/live.svelte.js';
-	import { create_listbox, watch } from '../behaviors/index.js';
+	import { create_listbox, create_toolbar, watch } from '../behaviors/index.js';
 
 	let {
 		ctx,
@@ -199,6 +199,9 @@
 		author,
 		hidden_author,
 		sortable = [],
+		groupable,
+		groupBy = null,
+		onGroupBy,
 		q = $bindable(''),
 		searchable = false,
 		selected,
@@ -221,6 +224,12 @@
 		/** A fixed scope included in the view's rows but never shown in the view popover. */
 		hidden_author?: Json;
 		sortable?: readonly string[];
+		/** Columns eligible for section grouping inside the view popover. */
+		groupable?: readonly { readonly field: string; readonly label: string }[];
+		/** Currently active grouping field, or `null` when ungrouped. */
+		groupBy?: string | null;
+		/** Called when the viewer changes or clears the grouping field. */
+		onGroupBy?: (field: string | null) => void;
 		q?: string;
 		searchable?: boolean;
 		/** The selected ids when the view selects rows (then a record action runs over one of them). */
@@ -866,6 +875,27 @@
 						: []
 				)
 	);
+	const toolbarItems = $derived.by((): readonly string[] => {
+		const keys: string[] = [];
+		if (about) keys.push('about');
+		if (canSearch) keys.push('search');
+		if (canFilter && view !== undefined) keys.push('filter');
+		if (menu) keys.push('actions');
+		if (canNew) keys.push('new');
+		return keys;
+	});
+	const toolbar = create_toolbar({
+		items: () => toolbarItems,
+		orientation: 'horizontal'
+	});
+	const toolbarRoot = $derived(toolbar.root_attrs());
+	const toolbarLabel = $derived(
+		title || (model === undefined ? undefined : label(words, model))
+	);
+	const toolbarItemAttrs = (key: string) => ({
+		...toolbar.item_attrs(key),
+		'data-toolbar-item': ''
+	});
 </script>
 
 <span hidden {@attach lifetime}></span>
@@ -966,7 +996,21 @@
 				data-view-import={f.name}
 				onchange={(e) => importFile(f.name, e.currentTarget.files?.[0])}
 			/>{/each}
-		<div class="flex min-w-0 flex-wrap items-center gap-1">
+		<div
+			role={toolbarRoot.role}
+			aria-label={toolbarLabel || undefined}
+			aria-orientation={toolbarRoot['aria-orientation']}
+			onkeydown={(event) => {
+				if (
+					!event.defaultPrevented &&
+					event.target instanceof Element &&
+					event.target.closest('[data-toolbar-item]') !== null
+				) {
+					toolbarRoot.onkeydown(event);
+				}
+			}}
+			class="flex min-w-0 flex-wrap items-center gap-1"
+		>
 			{#if title}<h2
 					class={['min-w-0 truncate text-sm font-semibold', cfg.error && 'text-destructive']}
 					data-view-title
@@ -987,6 +1031,8 @@
 				<!-- a popover, not a hover tooltip: a tap on a phone opens it too -->
 				<Popover.Root>
 					<Popover.Trigger
+						{...toolbarItemAttrs('about')}
+						{@attach toolbar.item('about')}
 						class={[
 							'hover:bg-accent hover:text-foreground grid size-8 [--hit-target:2rem] shrink-0 place-items-center rounded-sm',
 							cfg.error ? 'text-destructive' : 'text-muted-foreground'
@@ -1015,6 +1061,8 @@
 					bind:open={searchOpen}
 					active={searching}
 					label={searchHint}
+					trigger_attrs={toolbarItemAttrs('search')}
+					trigger_attach={toolbar.item('search')}
 					panel_class={chosen?.input === undefined
 						? 'w-[min(26rem,calc(100vw-1rem))]'
 						: 'w-[min(36rem,calc(100vw-1rem))]'}
@@ -1176,6 +1224,11 @@
 					model={source}
 					{author}
 					{sortable}
+					{groupable}
+					{groupBy}
+					{onGroupBy}
+					trigger_attrs={toolbarItemAttrs('filter')}
+					trigger_attach={toolbar.item('filter')}
 				/>{/if}
 			{#if menu}
 				<Popover.Root bind:open={menuOpen}>
@@ -1183,12 +1236,14 @@
 						{#snippet child({ props })}
 							<Button
 								{...props}
+								{...toolbarItemAttrs('actions')}
 								size="icon"
 								variant="ghost"
 								hint={msg(words, 'view.actions')}
 								aria-label={msg(words, 'view.actions')}
 								aria-busy={pending}
 								{@attach ctx.ui.landmarks?.anchor(viewKey ? viewKey + ':actions' : undefined)}
+								{@attach toolbar.item('actions')}
 								data-view-actions
 							>
 								{#if pending}<Spinner label={msg(words, 'view.running')} />{:else}<Glyph
@@ -1231,7 +1286,8 @@
 					<Tooltip text={msg(words, 'view.grantConditional')}>
 						{#snippet trigger({ props })}
 							<Button
-								{...props}
+								{...merge_props(props, toolbarItemAttrs('new'))}
+								{@attach toolbar.item('new')}
 								size="default"
 								class={cfg.trailing
 									? 'border border-dashed px-2.5 @xl:px-3'
@@ -1249,6 +1305,8 @@
 					</Tooltip>
 				{:else}
 					<Button
+						{...toolbarItemAttrs('new')}
+						{@attach toolbar.item('new')}
 						size="default"
 						class={cfg.trailing ? 'px-2.5 @xl:px-3' : 'ml-auto px-2.5 @xl:px-3'}
 						aria-label={msg(words, 'table.new')}

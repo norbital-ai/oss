@@ -333,11 +333,15 @@ export const commitActs = (
 				)
 					return yield* record(refused('approval_split', 'Save each approval request separately.'));
 				const mode = approval ?? resubmits[0];
+				const guardedTables =
+					r.readGuards !== undefined &&
+					(r.readGuards.fingerprints.length > 0 || r.readGuards.inconsistent === true)
+						? r.readGuards.tables
+						: [];
 				const tables = [
 					...new Set([
 						...rec.commits.flatMap((x) => x.lock?.tables ?? []),
-						...(r.readGuards?.tables ?? []),
-						...(r.readGuards === undefined ? [] : writes.map((write) => write.model))
+						...guardedTables
 					])
 				].sort();
 				const erasures = rec.commits.flatMap((plan) => plan.commit.erasures ?? []);

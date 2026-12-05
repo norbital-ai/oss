@@ -44,7 +44,7 @@ function declared(m: EngineManifest, key: string, includeSystem = false): boolea
 const isNode = (value: unknown): value is { readonly type: string } & Record<string, unknown> =>
 	typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string';
 
-/** The static keys and literal string values of a `messages({ … })` object; a computed key cannot be translated. */
+/** The static keys, literal string values and `{ partial }` option of a `messages({ … }, options?)` call. */
 function catalog(
 	text: string,
 	path: string
@@ -52,11 +52,13 @@ function catalog(
 	keys: string[];
 	entries: Map<string, { readonly value: string; readonly start: number }>;
 	computed: number[];
+	partial: boolean;
 } {
 	const { program } = parseSync(`${path}.ts`, text);
 	const out: string[] = [],
 		entries = new Map<string, { readonly value: string; readonly start: number }>(),
 		computed: number[] = [];
+	let partial = false;
 	const visit = (value: unknown): void => {
 		if (Array.isArray(value)) return value.forEach(visit);
 		if (!isNode(value)) return;
@@ -69,7 +71,8 @@ function catalog(
 				callee.type === 'Identifier' &&
 				callee.name === 'messages' &&
 				Array.isArray(args) &&
-				args.length === 1
+				args.length >= 1 &&
+				args.length <= 2
 			) {
 				const object = args[0];
 				if (
@@ -98,12 +101,27 @@ function catalog(
 								entries.set(name, { value: val.value, start: val.start });
 						}
 					}
+				const options = args[1];
+				if (
+					isNode(options) &&
+					options.type === 'ObjectExpression' &&
+					Array.isArray(options.properties)
+				)
+					for (const property of options.properties) {
+						if (!isNode(property) || property.type !== 'Property') continue;
+						const key = property.key;
+						const isPartial =
+							(isNode(key) && key.type === 'Identifier' && key.name === 'partial') ||
+							(isNode(key) && key.type === 'Literal' && key.value === 'partial');
+						if (isPartial && isNode(property.value) && property.value.type === 'Literal' && property.value.value === true)
+							partial = true;
+					}
 			}
 		}
 		for (const child of Object.values(value)) visit(child);
 	};
 	visit(program);
-	return { keys: out, entries, computed };
+	return { keys: out, entries, computed, partial };
 }
 
 const isTranslateCallee = (callee: unknown): boolean => {
@@ -232,13 +250,13 @@ export function messageRules(
 			(k) => !baseKeys.has(k) && !FRAMEWORK_KEYS.has(k) && (!native(k) || !declared(m, k))
 		);
 		const line = (at: number) => text.slice(0, at).split('\n').length;
-		if (missing.length > 0)
+		if (missing.length > 0 && !parsed.partial)
 			out.push({
 				code: 'check/messages-missing',
 				path: file.path,
 				message: `${file.path}: ${missing.length} base key(s) have no ${file.name} text: ${missing.slice(0, 20).join(', ')}${missing.length > 20 ? ', …' : ''}`
 			});
-		if (!is_native_locale(file.name)) {
+		if (!is_native_locale(file.name) && !parsed.partial) {
 			const missingFramework = [...FRAMEWORK_KEYS].filter((k) => !local.has(k));
 			if (missingFramework.length > 0)
 				out.push({

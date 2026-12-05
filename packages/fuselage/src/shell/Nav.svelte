@@ -121,8 +121,7 @@
 		value: () => activeLanguage,
 		orientation: 'vertical',
 		on_change: (code) => {
-			langOpen = false;
-			menuOpen = false;
+			popover = { _tag: 'closed' };
 			on_locale?.(code);
 		}
 	});
@@ -202,17 +201,24 @@
 		}
 	);
 
-	let menuOpen = $state(false),
-		moreOpen = $state(false),
-		langOpen = $state(false);
+	type NavPopover =
+		| { readonly _tag: 'closed' }
+		| { readonly _tag: 'more' }
+		| { readonly _tag: 'account'; readonly langOpen: boolean };
+	let popover = $state<NavPopover>({ _tag: 'closed' });
+	const langOpen = $derived(popover._tag === 'account' && popover.langOpen);
 	let teams = $state<Promise<readonly { id: string; name: string }[]> | null>(null);
 	watch(
 		() => tourMenu,
 		(intent) => {
 			if (!intent) return;
 			for (const key of intent.groups ?? []) open[key] = true;
-			menuOpen = intent.open === 'account';
-			moreOpen = intent.open === 'more';
+			popover =
+				intent.open === 'account'
+					? { _tag: 'account', langOpen: false }
+					: intent.open === 'more'
+						? { _tag: 'more' }
+						: { _tag: 'closed' };
 		}
 	);
 	let signingOut = $state(false);
@@ -310,7 +316,7 @@
 		data-testid={!nested && item.href === NORBIUS ? 'workspace-agent-trigger' : undefined}
 		class={nested ? SUB : cn(ROW, expanded ? 'h-7 p-2 pr-7' : 'size-8 justify-center p-1')}
 		onclick={(e: MouseEvent) => {
-			if (nested) moreOpen = false;
+			if (nested && popover._tag === 'more') popover = { _tag: 'closed' };
 			if (disclosure) open[item.key] = !open[item.key];
 			else follow(e, item.href);
 		}}
@@ -602,7 +608,15 @@
 
 {#snippet more()}
 	{#if model.utilities.length > 0}
-		<Popover.Root bind:open={moreOpen}>
+		<Popover.Root
+			bind:open={
+				() => popover._tag === 'more',
+				(o) => {
+					if (o) popover = { _tag: 'more' };
+					else if (popover._tag === 'more') popover = { _tag: 'closed' };
+				}
+			}
+		>
 			<Popover.Trigger>
 				{#snippet child({ props })}
 					<button
@@ -645,9 +659,14 @@
 
 {#snippet account()}
 	<Popover.Root
-		bind:open={menuOpen}
+		bind:open={
+			() => popover._tag === 'account',
+			(o) => {
+				if (o) popover = { _tag: 'account', langOpen: false };
+				else if (popover._tag === 'account') popover = { _tag: 'closed' };
+			}
+		}
 		on_open_change={(o) => {
-			if (!o) langOpen = false;
 			if (o && load_teams !== undefined && teams === null) teams = load_teams();
 		}}
 	>
@@ -711,7 +730,10 @@
 					aria-label={t('Switch language')}
 					aria-expanded={langOpen}
 					data-testid="workspace-language-toggle"
-					onclick={() => (langOpen = !langOpen)}
+					onclick={() => {
+						if (popover._tag === 'account')
+							popover = { _tag: 'account', langOpen: !popover.langOpen };
+					}}
 				>
 					<Icon name="lucide:globe" class="size-3.5" /><span>{t('Language')}</span><span
 						class="ml-auto text-muted-foreground">{languageLabel(activeLanguage)}</span
@@ -788,7 +810,7 @@
 					{@attach tourAnchor('my-connections')}
 					data-testid="workspace-my-connections"
 					onclick={() => {
-						menuOpen = false;
+						popover = { _tag: 'closed' };
 						on_connections();
 					}}
 				>
@@ -803,7 +825,7 @@
 					aria-label={t('Notifications')}
 					data-testid="workspace-notifications-settings"
 					onclick={() => {
-						menuOpen = false;
+						popover = { _tag: 'closed' };
 						on_sounds();
 					}}
 				>
@@ -817,7 +839,7 @@
 					variant="ghost"
 					class="h-9 w-full justify-start px-2 text-xs font-normal"
 					onclick={() => {
-						menuOpen = false;
+						popover = { _tag: 'closed' };
 						on_feedback();
 					}}
 				>

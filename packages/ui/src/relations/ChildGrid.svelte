@@ -38,7 +38,8 @@ A related-record grid with explicit child operations, original revisions and par
 	import { SvelteMap } from 'svelte/reactivity';
 	import { text_to_cells, watch as changes } from '../behaviors/index.js';
 	import { toast } from '../toast/toast.svelte.js';
-	import { fields_text, recordText } from '../kinds/kind.js';
+	import { fields_text } from '../kinds/kind.js';
+	import { recordText } from '../kinds/record-text.js';
 	import { FormState, use_record_controller } from '../form/form-state.svelte.js';
 	import { changed, formSpec, locked } from '../form/draft.js';
 	import { pendingUnload } from '../form/unload.js';

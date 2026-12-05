@@ -23,8 +23,7 @@ it automatically, so tenant apps do not add a second base stylesheet or Tailwind
 
 Do not import from `build/` or `src/` directly.
 
-**One tab size.** Every tab strip in the realm (an app's page strip, a page's `Tabs`, Workspace
-Studio, Command Center, settings, record sheets, a calendar's view switch, a `Split` switch) is the
+**One tab size.** Every tab strip in the realm (an app's page strip, a page's `Tabs`, Foundry, Command Center, settings, record sheets, a calendar's view switch, a `Split` switch) is the
 same compact size: a 1.75rem trigger with `px-3`, `text-xs` and a `size-3.5` icon, in a 2rem strip
 (`src/primitives/tabs/style.ts`). There is no size prop. The three types, default,
 underline and chips, differ in appearance only; the nesting level picks the type (`level` overrides
@@ -78,7 +77,7 @@ storage.
 **Compose behaviors, never hand-roll.** Every interactive UI pattern lives once in
 `@norbital-ai/ui/behaviors` (focus traps, LIFO dismiss, floating/popups, roving focus, typeahead,
 selection, virtualizer, drag/reorder/resize, table columns, numeric math, IME/RTL/locale helpers,
-debounce, reactive `PersistedState` and agent control registration). Built-in components and
+debounce and reactive `PersistedState`). Built-in components and
 downstream apps compose these Svelte 5 runes primitives instead of duplicating DOM listeners or
 state machines at call sites.
 
@@ -122,7 +121,7 @@ on touch devices. Literal operand kinds (“a date”, “a value”) stay in th
 comparison menu rather than interrupting a business rule.
 
 Field icons identify text, numbers, dates, date ranges, choices, structured values,
-single linked records and related collections. A `ref` field is a foreign key and
+single linked records and related models. A `ref` field is a foreign key and
 resolves as a linked record wherever the live catalogue offers it; a text column
 with a company-like name stays text. A related-record scope currently offers the
 child's own scalar fields, not the child's one-relations inside that scope.
@@ -141,7 +140,7 @@ field's type too.
 
 Use one related-record scope for “an open order placed before September”. Two
 separate scopes mean two potentially different orders. Use an Any group for
-alternatives, and All for intersecting requirements. Empty related collections
+alternatives, and All for intersecting requirements. Empty related models
 satisfy None and Every; require Some as well when the business rule needs at least
 one record. Filter the parent by a relationship predicate when deciding which
 parents qualify; a nested read's own filter controls which children are returned.
@@ -171,7 +170,7 @@ For future filter extensions, keep these design rules:
   [field]” with Some / None / Every, distinct from “Related records”. Both preserve
   same-item semantics and allow nested Boolean groups.
 - Keep existence tests, counts and aggregates explicit. “Every” includes an empty
-  collection; “At least one, and every” is a composed rule rather than a hidden
+  model; “At least one, and every” is a composed rule rather than a hidden
   change to its meaning.
 - Validate the same predicate through the native decoder for manual edits,
   Norbius-generated filters and authored queries. Reject unsupported paths with

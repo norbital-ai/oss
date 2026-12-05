@@ -201,8 +201,7 @@
 		orientation: 'both',
 		on_change: (next) => {
 			chosenCreateKey = next;
-		},
-		control: { id: 'envoy-create-channel', label: 'Choose a channel' }
+		}
 	});
 
 	let chosenAttachKey = $state<string | undefined>(undefined);
@@ -214,8 +213,7 @@
 		disabled: () => pending_envoy !== null,
 		on_change: (next) => {
 			chosenAttachKey = next;
-		},
-		control: { id: 'envoy-attach-channel', label: 'Choose a channel' }
+		}
 	});
 
 	const editing_envoy = $derived(settings.envoys.find((envoy) => envoy.id === editingId));

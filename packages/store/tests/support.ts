@@ -2,18 +2,53 @@
 import { PGlite } from '@electric-sql/pglite';
 import { btree_gist } from '@electric-sql/pglite/contrib/btree_gist';
 import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
-import { Effect, Scope } from 'effect';
+import { Array as EffectArray, Effect, Scope } from 'effect';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Json } from '../src/values.ts';
-import type { ResultRow, Sql, Statement, StoreError } from '../src/index.ts';
+import {
+	aggregate,
+	compile,
+	encode_cursor,
+	OVER,
+	read,
+	type Catalog,
+	type Compiled,
+	type Sql,
+	type StoreError,
+	type TableSpec
+} from '../src/index.ts';
+
+export type ResultRow = { readonly [k: string]: Json };
+export type PageResult = { readonly rows: readonly ResultRow[]; readonly next: string | null };
+
+type RefTargets<Tables> = {
+	readonly [T in keyof Tables]: Tables[T] extends { readonly fields: infer F }
+		? {
+				readonly fields: {
+					readonly [P in keyof F]: F[P] extends { readonly kind: 'ref' }
+						? { readonly to: (keyof Tables & string) | readonly (keyof Tables & string)[] }
+						: unknown;
+				};
+			}
+		: unknown;
+};
+export const table = <const T extends TableSpec>(spec: T): T => spec;
+export const schema = <const Tables extends { readonly [name: string]: TableSpec }>(
+	tables: Tables & RefTargets<Tables>,
+	options: { readonly tz?: string; readonly currency?: string } = {}
+): { readonly tables: Tables; readonly tz: string; readonly currency: string | null } => ({
+	tables,
+	tz: options.tz ?? 'UTC',
+	currency: options.currency ?? null
+});
 
 class DbFailed extends Error {}
-export const required = <A>(value: A | undefined): A => {
-	if (value === undefined) throw new Error('fixture row missing');
+export const required = <A>(value: A | null | undefined): A => {
+	if (value === null || value === undefined) throw new Error('fixture row missing');
 	return value;
 };
 /** A driver value as the store's JSON: a count's bigint as a number, a timestamp as ISO text. */
@@ -96,8 +131,71 @@ export const exec =
 /** Many statements as one script (DDL, a migration file). */
 export const script = (pg: PGlite, sql: string): Effect.Effect<void> =>
 	Effect.promise(() => pg.exec(sql).then(() => undefined));
-/** Execute a statement and decode its answer. */
-export const run =
-	(pg: PGlite) =>
-	<A>(st: Statement<A>): Effect.Effect<A, StoreError> =>
-		Effect.flatMap(exec(pg)(st.sql), st.decode);
+
+const isRecord = (v: Json | undefined): v is ResultRow =>
+	v !== null && typeof v === 'object' && !EffectArray.isArray<typeof v>(v);
+const cursorKeys = (v: Json | undefined): readonly (string | null)[] => {
+	if (!EffectArray.isArray<typeof v>(v)) throw new Error('paged row lacks cursor keys');
+	return v.map((x) => {
+		if (x === null || typeof x === 'string') return x;
+		throw new Error('paged row carries malformed cursor key');
+	});
+};
+const pageOf = (compiled: Compiled, raw: readonly ResultRow[]): PageResult => {
+	const values = raw.map((row) => row['j']).filter(isRecord);
+	const over = values.at(-1)?.[OVER] === true;
+	const js = over ? values.slice(0, -1) : values;
+	if (compiled.limit === 'all' || compiled.limit === null) return { rows: js, next: null };
+	const more = over || js.length > compiled.limit;
+	const page = js.slice(0, compiled.limit);
+	const last = page.at(-1);
+	const next =
+		more && last !== undefined ? encode_cursor(compiled.hash, cursorKeys(last['$k'])) : null;
+	return {
+		rows: page.map((row) => Object.fromEntries(Object.entries(row).filter(([k]) => k !== '$k'))),
+		next
+	};
+};
+/** Compile and execute a public `read`, returning wire rows and next keyset cursor. */
+export const query = (
+	cat: Catalog,
+	pg: PGlite,
+	model: string,
+	spec: { readonly [k: string]: unknown }
+): Effect.Effect<PageResult, StoreError> =>
+	Effect.gen(function* () {
+		const ir = yield* read(cat, model, spec);
+		const compiled = yield* compile(cat, ir);
+		return pageOf(compiled, yield* exec(pg)(compiled.sql));
+	});
+/** Compile and execute a public `aggregate` (single row or paged buckets). */
+export function agg(
+	cat: Catalog,
+	pg: PGlite,
+	model: string,
+	spec: { readonly [k: string]: unknown; readonly by: unknown }
+): Effect.Effect<PageResult, StoreError>;
+export function agg(
+	cat: Catalog,
+	pg: PGlite,
+	model: string,
+	spec: { readonly [k: string]: unknown; readonly by?: undefined }
+): Effect.Effect<ResultRow, StoreError>;
+export function agg(
+	cat: Catalog,
+	pg: PGlite,
+	model: string,
+	spec: { readonly [k: string]: unknown }
+): Effect.Effect<ResultRow | PageResult, StoreError> {
+	return Effect.gen(function* () {
+		const ir = yield* aggregate(cat, model, spec);
+		const compiled = yield* compile(cat, ir);
+		const rows = yield* exec(pg)(compiled.sql);
+		if (compiled.kind === 'agg') {
+			const j = rows[0]?.['j'];
+			if (!isRecord(j)) throw new Error('aggregate row missing');
+			return j;
+		}
+		return pageOf(compiled, rows);
+	});
+}

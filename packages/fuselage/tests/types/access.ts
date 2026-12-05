@@ -189,9 +189,11 @@ policy({ description: 'x', grants: { orders: { outputs: { default: { owner: { eq
 // @ts-expect-error A4 a create column outside the declared create columns
 // prettier-ignore
 policy({ description: 'x', grants: { orders: { create: { fields: ['status'] } } } });
-// @ts-expect-error A6b there is no write `where`: the check reads what it needs
-// prettier-ignore
+// A6b declarative write `where` is typed against the model's fields
 policy({ description: 'x', grants: { orders: { create: { where: { note: { is_null: true } } } } } });
+// @ts-expect-error A6c write `where` naming an unknown field is rejected
+// prettier-ignore
+policy({ description: 'x', grants: { orders: { create: { where: { nope: { is_null: true } } } } } });
 // @ts-expect-error A8 a write layer is a declared write path (orders.customer is a read layer only)
 // prettier-ignore
 policy({ description: 'x', grants: { orders: { create: { fields: ['customer'], customer: { fields: ['name'] } } } } });

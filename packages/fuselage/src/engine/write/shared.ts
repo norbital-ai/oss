@@ -1,6 +1,6 @@
 // Shared leaf types and pure helpers for the write planner: keys, refusals, callback answers, tree shaping, and rules.
 import { Effect, Predicate } from 'effect';
-import { canonical, type Catalog, type SelectIR } from '@norbital-ai/store';
+import { canonical, type Catalog, type Pred, type SelectIR } from '@norbital-ai/store';
 import type { ApprovalSnapshot } from '../../decl/access/policy.ts';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
@@ -98,7 +98,12 @@ export type Taker = (
 	}
 ) => Effect.Effect<void>;
 export type Judged = 'create' | 'update' | 'delete';
-export type CheckArm = { readonly policy: string; readonly check: boolean };
+export type CheckArm = {
+	readonly policy: string;
+	readonly where?: Pred;
+	readonly refuse?: string;
+	readonly check: boolean;
+};
 /** Per verb, the arms that admit the act's whole batch there; each one's `check`, when declared, judges it. */
 export type Admitted = { readonly [verb in Judged]?: readonly CheckArm[] };
 export type Need = { readonly path: string; readonly field?: string; readonly row?: number };
@@ -117,6 +122,8 @@ export type ReadVisibility = {
 	writable?: Map<string, boolean>;
 	/** The visibility reads' digests, for the commit to assert: a row that left the caller's scope since is a conflict. */
 	fingerprints: Fingerprint[];
+	/** Tables touched by those visibility reads, for the commit's SHARE ROW EXCLUSIVE lock. */
+	tables?: Set<string>;
 };
 export type StoppedPlan = { guest: boolean; outcome: Outcome };
 export type Planned = StoppedPlan | (PlannedCommit & { guest: boolean });

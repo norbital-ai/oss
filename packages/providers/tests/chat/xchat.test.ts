@@ -598,7 +598,9 @@ describe('XChat', () => {
 				required(connection.history)(conversation, '2026-09-15T00:00:00.000Z')
 			);
 			expect(read.complete).toBe(true);
-			expect(read.messages.map((message) => [message.id, message.text])).toEqual([
+			expect(
+				read.messages.map((message) => [message.id, 'text' in message ? message.text : undefined])
+			).toEqual([
 				['33', 'newest'],
 				['32', 'earlier']
 			]);

@@ -32,6 +32,13 @@ import {
 	type WriteEngine
 } from './shared.ts';
 
+const decodeValidationOutput = Schema.decodeUnknownEffect(
+	Schema.Array(Schema.NullOr(Schema.String))
+);
+const decodeVectorOutput = Schema.decodeUnknownEffect(
+	Schema.Array(Schema.NullOr(Schema.Array(Schema.Number)))
+);
+
 const validateCustom = Effect.fn('Fuselage.validateCustom')(function* (
 	e: WriteEngine,
 	r: ActRequest,
@@ -90,9 +97,7 @@ const validateCustom = Effect.fn('Fuselage.validateCustom')(function* (
 			return yield* FuselageError.make('bad_answer', 'guest', `${of}: validation answered nothing.`);
 		if (g.kind === 'failed') return yield* guestFailure(g.error);
 		if (g.kind === 'refused') return refused('invalid_input', g.message, first.path);
-		const out = yield* Schema.decodeUnknownEffect(Schema.Array(Schema.NullOr(Schema.String)))(
-			g.output
-		).pipe(
+		const out = yield* decodeValidationOutput(g.output).pipe(
 			Effect.mapError((error) => FuselageError.make('bad_answer', 'guest', `${of}: ${error.message}`, error))
 		);
 		if (out.length !== values.length)
@@ -146,9 +151,7 @@ export const pureVectors = Effect.fn('Fuselage.pureVectors')(function* (
 			return {
 				failed: FuselageError.make('internal', 'guest', 'A pure search vector cannot refuse a write.')
 			};
-		const answered = yield* Schema.decodeUnknownEffect(
-			Schema.Array(Schema.NullOr(Schema.Array(Schema.Number)))
-		)(g.output).pipe(
+		const answered = yield* decodeVectorOutput(g.output).pipe(
 			Effect.mapError((error) => FuselageError.make('bad_answer', 'guest', error.message, error))
 		);
 		if (

@@ -1,11 +1,7 @@
-<script lang="ts" module>
-	let nextId = 0;
-</script>
-
 <script lang="ts">
 	import { untrack, type Snippet } from 'svelte';
 	import type { HTMLAttributes } from 'svelte/elements';
-	import { create_roving_focus, register_control } from '../../behaviors/index.js';
+	import { create_accordion } from '../../behaviors/index.js';
 	import type { WithElementRef } from '../utils.js';
 	import { set_accordion_root } from './context.js';
 
@@ -41,32 +37,31 @@
 			children?: Snippet;
 		} = $props();
 
-	const prefix = `nb-accordion-${++nextId}`;
 	let registeredItems = $state<readonly string[]>([]);
 	const itemDisabled = new Map<string, () => boolean>();
 
-	const is_open = (item: string): boolean => {
-		if (modeAndRest.type === 'multiple') return Array.isArray(value) && value.includes(item);
-		return typeof value === 'string' && value === item;
-	};
-
-	function toggle(item: string): void {
-		if (disabled || itemDisabled.get(item)?.()) return;
-		if (modeAndRest.type === 'multiple') {
-			const cur = Array.isArray(value) ? value : [];
-			const next = cur.includes(item) ? cur.filter((k) => k !== item) : [...cur, item];
-			value = next;
-			modeAndRest.on_value_change?.(next);
-		} else {
-			const next = value === item ? '' : item;
-			value = next;
-			modeAndRest.on_value_change?.(next);
-		}
-	}
-
-	const roving = create_roving_focus({
+	const accordion = create_accordion({
 		items: () => registeredItems,
-		orientation: 'vertical',
+		mode: untrack(() => modeAndRest.type),
+		open: () =>
+			modeAndRest.type === 'multiple'
+				? Array.isArray(value)
+					? value
+					: []
+				: typeof value === 'string' && value !== ''
+					? [value]
+					: [],
+		on_change: (next) => {
+			if (modeAndRest.type === 'multiple') {
+				const list = [...next];
+				value = list;
+				modeAndRest.on_value_change?.(list);
+			} else {
+				const single = next[0] ?? '';
+				value = single;
+				modeAndRest.on_value_change?.(single);
+			}
+		},
 		disabled: (key) => disabled || (itemDisabled.get(key)?.() ?? false)
 	});
 
@@ -76,9 +71,8 @@
 	});
 
 	set_accordion_root({
-		prefix,
-		is_open,
-		toggle,
+		is_open: accordion.is_open,
+		toggle: accordion.toggle,
 		get disabled() {
 			return disabled;
 		},
@@ -94,28 +88,11 @@
 				});
 			};
 		},
-		trigger_attachment: (key) => roving.item(key),
-		on_trigger_focus: (key) => roving.item_attrs(key).onfocus()
+		trigger_attachment: (key) => accordion.item(key),
+		trigger_id: (key) => accordion.trigger_attrs(key).id,
+		content_id: (key) => accordion.content_attrs(key).id,
+		on_trigger_focus: (key) => accordion.trigger_attrs(key).onfocus()
 	});
-
-	$effect(() =>
-		register_control({
-			id: `accordion:${prefix}`,
-			kind: 'accordion',
-			element: () => ref,
-			disabled: () => disabled,
-			state: () => ({
-				open: Array.isArray(value) ? value : typeof value === 'string' && value !== '' ? [value] : [],
-				items: registeredItems
-			}),
-			items: () => registeredItems.map((key) => ({ value: key, label: key })),
-			actions: {
-				toggle: (item) => {
-					if (typeof item === 'string') toggle(item);
-				}
-			}
-		})
-	);
 </script>
 
 <div
@@ -130,7 +107,7 @@
 			e.target instanceof Element &&
 			e.target.closest('[data-slot="accordion-trigger"]') !== null
 		) {
-			roving.root_attrs().onkeydown(e);
+			accordion.root_attrs().onkeydown(e);
 		}
 	}}
 >

@@ -4,69 +4,16 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import Harness from './map-harness.svelte';
 import { viewFixture } from './view-fixture.ts';
 import { basemap_style } from '../src/map/basemap.ts';
+import { gl, reset } from './maplibre.ts';
 
-type Style = {
-	layers: readonly { id: string; paint?: { readonly [property: string]: unknown } }[];
-};
-type Bounds = readonly [readonly [number, number], readonly [number, number]];
-// MapLibre at its boundary (its CDN load): happy-dom has no WebGL. Projection is linear (10px a degree) so marks land predictably.
-const gl = vi.hoisted(() => {
-	const lands: unknown[] = [],
-		fits: unknown[] = [],
-		eased: unknown[] = [];
-	const live: { zoom: number; fire: (event: string) => void }[] = [];
-	return { maps: 0, removed: 0, zoom: 3, lands, fits, eased, live, inView: false };
-});
-vi.mock('https://cdn.jsdelivr.net/npm/maplibre-gl@6.16.0/dist/maplibre-gl.mjs', () => {
-	const land = (style: Style) => style.layers[0]?.paint?.['background-color'];
-	class Map {
-		zoom = gl.zoom;
-		handlers: { [event: string]: (() => void)[] } = {};
-		touchZoomRotate = { disableRotation: () => {} };
-		constructor(options: { style: Style }) {
-			gl.maps++;
-			gl.lands.push(land(options.style));
-			gl.live.push(this);
-		}
-		on(event: string, handler: () => void) {
-			(this.handlers[event] ??= []).push(handler);
-			return this;
-		}
-		once(event: string, handler: () => void) {
-			return this.on(event, handler);
-		}
-		fire(event: string) {
-			for (const handler of this.handlers[event] ?? []) handler();
-		}
-		getZoom = () => this.zoom;
-		getCenter = () => ({ lng: 0, lat: 0 });
-		getBounds = () => ({ contains: () => gl.inView });
-		project = ([lng, lat]: [number, number]) => ({ x: lng * 10, y: lat * 10 });
-		fitBounds = (bounds: Bounds) => {
-			gl.fits.push(bounds);
-		};
-		easeTo = (options: unknown) => {
-			gl.eased.push(options);
-		};
-		setStyle = (style: Style) => {
-			gl.lands.push(land(style));
-		};
-		addControl = () => {};
-		remove = () => {
-			gl.removed++;
-		};
-	}
-	class NavigationControl {}
-	return { Map, NavigationControl, setWorkerUrl: () => {} };
-});
+vi.mock(
+	'https://cdn.jsdelivr.net/npm/maplibre-gl@6.16.0/dist/maplibre-gl.mjs',
+	() => import('./maplibre.ts')
+);
 // another file in this worker may have left a record open in the shared location
 beforeEach(() => history.replaceState(null, '', '/'));
 afterEach(() => {
-	gl.maps = gl.removed = 0;
-	gl.zoom = 3;
-	gl.inView = false;
-	gl.live.splice(0);
-	for (const list of [gl.lands, gl.fits, gl.eased]) list.splice(0);
+	reset();
 	document.documentElement.classList.remove('dark');
 	history.replaceState(null, '', '/');
 });

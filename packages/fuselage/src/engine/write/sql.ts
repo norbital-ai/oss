@@ -295,8 +295,9 @@ const ConflictDetail = Schema.fromJsonString(
 		ids: Schema.Array(Schema.String)
 	})
 );
+const decodeConflictDetail = Schema.decodeUnknownResult(ConflictDetail);
 const conflictRecords = (detail: string): { model: string; id: string }[] =>
-	Result.match(Schema.decodeUnknownResult(ConflictDetail)(detail), {
+	Result.match(decodeConflictDetail(detail), {
 		onSuccess: ({ model, ids }) => ids.map((id) => ({ model, id })),
 		onFailure: () => []
 	});
@@ -342,6 +343,7 @@ const FingerprintRow = Schema.Union([
 	Schema.Struct({ fp: Schema.Literal(false), r: Schema.Record(Schema.String, Schema.Json) }),
 	Schema.Struct({ fp: Schema.Literal(true), r: Schema.String })
 ]);
+const decodeFingerprintRows = Schema.decodeUnknownEffect(Schema.Array(FingerprintRow));
 /** Evaluate and encode the rows once for both the response and its fingerprint, in one native snapshot. */
 const readFingerprints = Effect.fn('Fuselage.readFingerprints')(function* (
 	statements: readonly Sql[],
@@ -372,9 +374,9 @@ UNION ALL SELECT true, to_jsonb(md5(coalesce(string_agg(r::text, E'\\n'), ''))) 
 			const answer = answers[i];
 			if (answer === undefined)
 				return yield* DbError.make('08P01', 'a fingerprinted read returned no answer');
-			const envelope = yield* Schema.decodeUnknownEffect(Schema.Array(FingerprintRow))(
-				answer.rows
-			).pipe(Effect.mapError((cause) => DbError.make('08P01', cause.message)));
+			const envelope = yield* decodeFingerprintRows(answer.rows).pipe(
+				Effect.mapError((cause) => DbError.make('08P01', cause.message))
+			);
 			const values: RowData[] = [];
 			let digest: string | undefined;
 			for (const row of envelope) {

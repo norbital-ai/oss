@@ -129,6 +129,10 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 					readonly save?: 'explicit' | 'auto';
 					readonly auto_save_ms?: number;
 			  };
+		/** Initial or default field used to group rows into collapsible sections; a viewer's choice in the URL (`?<key>.group=`) takes precedence. */
+		group_by?: string;
+		/** Optional integer or numeric rank field enabling drag-and-keyboard row reordering via atomic updates. */
+		reorder_by?: string;
 	};
 	const localSource = <R extends Values>(value: TableSource<R>): value is readonly R[] =>
 		Array.isArray(value);
@@ -144,19 +148,22 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 </script>
 
 <script lang="ts" generics="S extends TableSource">
-	import { format_value as show, recordText } from '../kinds/kind.js';
+	import { format_value as show } from '../kinds/kind.js';
+	import { recordText } from '../kinds/record-text.js';
 	import { async_action, fork, observe_once } from '../effect/index.js';
 	import { getAllContexts, onDestroy, untrack } from 'svelte';
 	import { MediaQuery, SvelteSet } from 'svelte/reactivity';
 	import {
+		bind_hold,
 		create_cell_range,
 		create_grid_focus,
 		create_inline_edit,
+		create_reorder,
 		create_selection,
 		create_swipe_actions,
 		create_table_columns,
 		Debounced,
-		register_control,
+		register_shortcut_scope,
 		rubber_band,
 		text_to_cells,
 		watch as onChange_,
@@ -171,7 +178,20 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	import Tooltip from '../primitives/tooltip/tooltip.svelte';
 	import { virtual_list } from '../primitives/virtual/virtual.svelte.js';
 	import { narrowViewport } from '../primitives/utils.js';
-	import { edgesFrom, enum_text, likeWhere, picker_read, problems, value_object, type Value as KindValue } from '../kinds/kind.js';
+	import {
+		currencyOf,
+		edgesFrom,
+		enum_text,
+		fileProblem,
+		format,
+		likeWhere,
+		minorDigits,
+		picker_read,
+		problems,
+		shownKind,
+		value_object,
+		type Value as KindValue
+	} from '../kinds/kind.js';
 	import { actOutcome, notify } from '../actions/outcome.js';
 	import { matchesLock } from '../record/lock.js';
 	import { KINDS, presentation } from '../kinds/registry.js';
@@ -194,7 +214,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	import { orderOf, sortable } from '../filter/order.js';
 	import { and, compact } from '../filter/scope.js';
 	import { pageRead } from '../read/paging.js';
-	import { like, valueAt } from '../cell/value.js';
+	import { filesOf, like, valueAt } from '../cell/value.js';
 	import { humanize, label, lowerLead, msg, catalogText } from '../text/messages.js';
 	import { label_read, label_wave, labelled, listRequest, refOf, unref } from '../relations/select.js';
 	import { page_of, READ_LIMIT, request_json, roots_of } from '../read/request.js';
@@ -239,7 +259,9 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		on_change: rawOnChange,
 		add: rawAdd,
 		remove: rawRemove,
-		inline_edit = false
+		inline_edit = false,
+		group_by,
+		reorder_by
 	}: TableProps<S, RowIn<S>, ColumnsIn<S>> = $props();
 	const client = $derived(optional_fuselage_of(ctx));
 	if (untrack(() => client === undefined && !localSource(of)))
@@ -426,6 +448,94 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		initial_filter: () => initial_filter,
 		enabled: () => !controlled
 	});
+	// ── row grouping (`group_by` prop + URL `?<key>.group=`) ──
+	let groupMode = $state<'inherit' | 'none'>('inherit');
+	const activeGroupBy = $derived<string | null>(
+		vs.groupBy ?? (groupMode === 'none' ? null : (group_by ?? null))
+	);
+	const setGroupBy = (field: string | null) => {
+		if (field === null || field.trim() === '') {
+			vs.setGroupBy(null);
+			groupMode = 'none';
+		} else {
+			groupMode = 'inherit';
+			vs.setGroupBy(field);
+		}
+	};
+	const collapsedGroups = new SvelteSet<string>();
+	function toggleGroup(groupKey: string) {
+		if (collapsedGroups.has(groupKey)) collapsedGroups.delete(groupKey);
+		else collapsedGroups.add(groupKey);
+	}
+	onChange_(
+		() => activeGroupBy,
+		() => {
+			collapsedGroups.clear();
+			win.reset();
+		},
+		{ lazy: true }
+	);
+	const isGroupableField = (field: string): boolean => {
+		const k = kindOf(field) ?? catalog[source]?.fields[field];
+		if (k !== undefined) {
+			if (k.many === true) return false;
+			if (k.kind === 'enum' || k.kind === 'state' || k.kind === 'bool' || k.kind === 'ref')
+				return true;
+		}
+		const rel = exposed?.relations?.[field];
+		if (rel !== undefined && !(exposed?.many?.includes(field) ?? false)) return true;
+		return false;
+	};
+	const groupable = $derived.by((): readonly { readonly field: string; readonly label: string }[] => {
+		const seen = new Set<string>();
+		const out: { readonly field: string; readonly label: string }[] = [];
+		const addField = (field: string, lbl: string) => {
+			if (seen.has(field) || !isGroupableField(field)) return;
+			seen.add(field);
+			out.push({ field, label: lbl });
+		};
+		for (const c of columns) {
+			const f = colOf(c).field;
+			addField(f, colLabel(c));
+		}
+		if (exposed !== undefined) {
+			for (const f of Object.keys(exposed.fields)) addField(f, fieldLabel(f));
+			for (const f of Object.keys(exposed.relations ?? {})) addField(f, fieldLabel(f));
+		}
+		return out;
+	});
+	// Ensure activeGroupBy / reorder_by fields are fetched even when not explicitly listed in `columns`.
+	const extraQueryFields = $derived.by((): readonly string[] => {
+		if (kind !== 'model' || exposed === undefined) return [];
+		const extra: string[] = [];
+		if (
+			activeGroupBy !== null &&
+			(activeGroupBy in exposed.fields ||
+				(exposed.relations !== undefined && activeGroupBy in exposed.relations))
+		) {
+			extra.push(activeGroupBy);
+		}
+		if (reorder_by !== undefined && reorder_by in exposed.fields) {
+			extra.push(reorder_by);
+		}
+		return extra;
+	});
+	const queryFields = $derived(
+		extraQueryFields.length === 0 ? fields : [...new Set([...fields, ...extraQueryFields])]
+	);
+	const queryRefs = $derived(
+		activeGroupBy !== null &&
+			kind === 'model' &&
+			exposed?.relations?.[activeGroupBy] !== undefined &&
+			!refs.includes(activeGroupBy)
+			? [...refs, activeGroupBy]
+			: refs
+	);
+	const queryProjection = $derived(
+		projection === undefined || extraQueryFields.length === 0
+			? projection
+			: [...new Set([...projection, ...extraQueryFields])]
+	);
 	// Local projections can drive bulk actions only when each row names a distinct, stable record.
 	const localIds = $derived(
 		kind === 'local'
@@ -749,10 +859,10 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 								search: { [probe.index]: probe.input },
 								where: scope,
 								limit: size,
-								fields: projection
+								fields: queryProjection
 							},
-							fields,
-							refs
+							queryFields,
+							queryRefs
 						)
 					)
 				),
@@ -769,9 +879,9 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 							listRequest(
 								kinds.catalog,
 								name,
-								{ ...searched, order_by: order, limit, after: at, fields: projection },
-								fields,
-								refs
+								{ ...searched, order_by: order, limit, after: at, fields: queryProjection },
+								queryFields,
+								queryRefs
 							)
 						)
 					),
@@ -861,11 +971,11 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	const shownRows = $derived(displayView.kind === 'ready' ? displayView.value : []);
 	// a relation its output reads as no layer (a `sys_user` owner) labels its targets in one read after the page
 	const labelRequest = $derived(
-		kind === 'model' ? label_wave(kinds.catalog, model, refs, shownRows) : null
+		kind === 'model' ? label_wave(kinds.catalog, model, queryRefs, shownRows) : null
 	);
 	const labels = $derived(labelRequest === null ? null : host().query(labelRequest));
 	const presented = $derived(
-		kind !== 'model' || refs.length === 0
+		kind !== 'model' || queryRefs.length === 0
 			? null
 			: new Map(
 					shownRows.map<[ReadRow, Values]>((row) => [
@@ -874,8 +984,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 							? (labelled(
 									kinds.catalog,
 									model,
-									refs,
-									unref(kinds.catalog, model, refs, [row]),
+									queryRefs,
+									unref(kinds.catalog, model, queryRefs, [row]),
 									labels?.current
 								)[0] ?? row)
 							: row
@@ -890,16 +1000,6 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	const grid = $derived(
 		embedded || layout === 'grid' || (kind === 'local' && !!on_change) || !narrowViewport.current
 	);
-	// a card's height is not a row's: each layout keeps its own measurements
-	const winKey = (i: number) => (grid ? '' : 'card:') + rowKey(i);
-	const win = virtual_list({
-		count: () => shownRows.length,
-		key: winKey,
-		estimate: () => (grid ? 36 : 54),
-		gap: 0,
-		threshold: 40,
-		overscan: 10
-	});
 
 	// A phone has no hover: a leftward row swipe reveals the trailing control; the next tap elsewhere hides it.
 	const swipe = create_swipe_actions({ tray_width: 72, open_ratio: 0.5 });
@@ -981,8 +1081,6 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	);
 	let matchingRequest = $state<symbol | null>(null);
 	let mobileSelectMode = $state(false);
-	let pressTimer: ReturnType<typeof setTimeout> | null = null;
-	let longPressed = false;
 	function clearSelection() {
 		matchingRequest = null;
 		mobileSelectMode = false;
@@ -990,27 +1088,20 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	}
 	onDestroy(() => {
 		matchingRequest = null;
-		if (pressTimer !== null) clearTimeout(pressTimer);
 		clearDragOverlay();
 		for (const field of [...flipAnims.keys()]) cancelFlipAnims(field);
 	});
-	function startCardPress(row: ReadRow) {
-		if (!selectable || !recordRow(row)) return;
-		longPressed = false;
-		if (pressTimer !== null) clearTimeout(pressTimer);
-		pressTimer = setTimeout(() => {
-			pressTimer = null;
-			longPressed = true;
-			mobileSelectMode = true;
-			toggleRowCheck(row.id, true, false);
-		}, 340);
-	}
-	function cancelCardPress() {
-		if (pressTimer !== null) {
-			clearTimeout(pressTimer);
-			pressTimer = null;
-		}
-	}
+	const cardHold = (row: ReadRow) =>
+		bind_hold({
+			delay: 340,
+			keys: [],
+			disabled: () => !selectable || !recordRow(row),
+			on_hold: () => {
+				if (!recordRow(row)) return;
+				mobileSelectMode = true;
+				toggleRowCheck(row.id, true, false);
+			}
+		});
 	function selectMatching() {
 		if (kind === 'local') return void local.filter(recordRow).forEach((r) => selected.add(r.id));
 		const model = name;
@@ -2181,55 +2272,6 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	}
 	const sized = (w: number | undefined) =>
 		w === undefined ? undefined : `width:${w}px;min-width:${w}px;max-width:${w}px`;
-	$effect(() =>
-		register_control({
-			id: `table:${urlKey}`,
-			kind: 'table',
-			label: model === '' ? urlKey : label(text, model),
-			state: () => ({
-				page: back.length + 1,
-				pages,
-				size,
-				count,
-				query: qText,
-				selected_count: selected.size,
-				row_count: shownRows.length,
-				columns: ordered.map((c) => colOf(c).field)
-			}),
-			actions: {
-				search: (value) => {
-					if (typeof value === 'string') qText = value;
-				},
-				clear_filters: () => {
-					vs.clear();
-					qText = '';
-				},
-				next_page: () => {
-					const cursor = next;
-					if (cursor === null) return;
-					back = [...back, st.after];
-					st = { ...st, after: cursor };
-					win.reset();
-				},
-				previous_page: () => {
-					if (back.length === 0) return;
-					st = { ...st, after: back.at(-1) ?? null };
-					back = back.slice(0, -1);
-					win.reset();
-				},
-				set_page_size: (n) => {
-					if (typeof n === 'number' && SIZES.some((s) => s === n)) setSize(n);
-				},
-				open_row: (id) => {
-					if (typeof id !== 'string') return;
-					const match = shownRows.find((r) => r['id'] === id);
-					if (match !== undefined) open(match);
-				},
-				select_all_page: () => togglePage(shownRows, true),
-				clear_selection: clearSelection
-			}
-		})
-	);
 	const PIN_EDGE = 'shadow-[inset_-1px_0_0_0_var(--color-border)]';
 	// the row actions stay at the right edge while wide rows scroll sideways (else a many-column table hides them past it)
 	const ACTS_EDGE = 'sticky right-0 shadow-[inset_1px_0_0_0_var(--color-border)]';
@@ -2333,6 +2375,439 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 			rows.map((value, i) => (i === index ? { ...value, [field]: like(row[field], text) } : value))
 		);
 	};
+
+	// ── flat display list (ungrouped rows or collapsible group headers + rows) fed directly into `virtual_list` ──
+	type DisplayItem =
+		| {
+				readonly kind: 'group';
+				readonly key: string;
+				readonly label: string;
+				readonly count: number;
+		  }
+		| {
+				readonly kind: 'row';
+				readonly row: ReadRow;
+				readonly index: number;
+		  };
+	function groupDescriptor(row: ReadRow, groupField: string): { readonly key: string; readonly label: string } {
+		const displayed = presentRow(row);
+		const rawVal = valueAt(displayed, groupField);
+		if (rawVal === null || rawVal === undefined || rawVal === '') {
+			return { key: '\u0000__empty__', label: msg(text, 'summary.notSet') };
+		}
+		if (typeof rawVal === 'boolean') {
+			return {
+				key: rawVal ? 'true' : 'false',
+				label: rawVal ? msg(text, 'view.yes') : msg(text, 'view.no')
+			};
+		}
+		const ref = refOf(displayed, groupField);
+		if (ref !== undefined) {
+			const key =
+				typeof rawVal === 'string' || typeof rawVal === 'number'
+					? String(rawVal)
+					: JSON.stringify(rawVal);
+			return { key, label: ref.text || key };
+		}
+		const k = kindOf(groupField) ?? catalog[source]?.fields[groupField];
+		const key =
+			typeof rawVal === 'string' || typeof rawVal === 'number'
+				? String(rawVal)
+				: JSON.stringify(rawVal);
+		const labelText =
+			k?.kind === 'enum' || k?.kind === 'state'
+				? enum_text(String(rawVal), {
+						t: (id) => text.t(id),
+						...(model === '' ? {} : { model }),
+						field: groupField
+					})
+				: k !== undefined
+					? format(k, rawVal, {
+							locale: client?.locale ?? kinds.locale,
+							currency: kinds.currency,
+							zone: kinds.zone,
+							...(model === '' ? {} : { model }),
+							field: groupField
+						})
+					: show(rawVal, client?.locale);
+		return { key, label: labelText || key };
+	}
+	const displayItems = $derived.by((): readonly DisplayItem[] => {
+		const groupField = activeGroupBy;
+		if (groupField === null) {
+			return shownRows.map((row, index): DisplayItem => ({ kind: 'row', row, index }));
+		}
+		const buckets = new Map<
+			string,
+			{ readonly key: string; readonly label: string; readonly rows: { readonly row: ReadRow; readonly index: number }[] }
+		>();
+		for (let idx = 0; idx < shownRows.length; idx++) {
+			const row = shownRows[idx];
+			if (row === undefined) continue;
+			const desc = groupDescriptor(row, groupField);
+			const existing = buckets.get(desc.key);
+			if (existing === undefined) {
+				buckets.set(desc.key, { key: desc.key, label: desc.label, rows: [{ row, index: idx }] });
+			} else {
+				existing.rows.push({ row, index: idx });
+			}
+		}
+		const flat: DisplayItem[] = [];
+		for (const bucket of buckets.values()) {
+			flat.push({ kind: 'group', key: bucket.key, label: bucket.label, count: bucket.rows.length });
+			if (!collapsedGroups.has(bucket.key)) {
+				for (const entry of bucket.rows) {
+					flat.push({ kind: 'row', row: entry.row, index: entry.index });
+				}
+			}
+		}
+		return flat;
+	});
+	// a card's height is not a row's: each layout keeps its own measurements
+	const winKey = (i: number) => {
+		const item = displayItems[i];
+		const prefix = grid ? '' : 'card:';
+		if (item === undefined) return `${prefix}${i}`;
+		if (item.kind === 'group') return `${prefix}group:${item.key}`;
+		const id = item.row['id'];
+		return `${prefix}${typeof id === 'string' ? id : String(item.index)}`;
+	};
+	const win = virtual_list({
+		count: () => displayItems.length,
+		key: winKey,
+		estimate: () => (grid ? 36 : 54),
+		gap: 0,
+		threshold: 40,
+		overscan: 10
+	});
+
+	// ── optional row drag-reordering (`reorder_by`) ──
+	const canReorderRows = $derived(
+		kind === 'model' &&
+			model !== '' &&
+			reorder_by !== undefined &&
+			reorder_by !== '' &&
+			activeGroupBy === null &&
+			exposed?.grants?.update !== 'denied' &&
+			exposed?.grants?.update !== 'unsupported' &&
+			(exposed?.update?.columns.includes(reorder_by) ?? false) &&
+			exposed?.readonly_fields?.[reorder_by] === undefined
+	);
+	const reorderAction = async_action<
+		{ readonly modelName: string; readonly batch: readonly StagedBatchItem[] },
+		import('../client/contract.js').Outcome,
+		Error
+	>(({ modelName, batch }) => actOutcome(host().act({ [`${modelName}.update`]: batch })));
+	onChange_(
+		() => reorderAction.phase,
+		(phase) => {
+			if (phase.status === 'succeeded') {
+				notify(text, phase.value);
+				reorderAction.reset();
+			} else if (phase.status === 'failed') {
+				toast.error(text.t(phase.error.message));
+				reorderAction.reset();
+			}
+		}
+	);
+	const reorderRowById = $derived(
+		new Map<string, ReadRow>(shownRows.filter(recordRow).map((row) => [String(row.id), row]))
+	);
+	const reorderRowIds = $derived<readonly string[]>(
+		shownRows.filter(recordRow).map((row) => String(row.id))
+	);
+	function isRowReorderDisabled(id: string): boolean {
+		if (!canReorderRows || reorder_by === undefined) return true;
+		if (reorderAction.phase.status === 'running') return true;
+		const row = reorderRowById.get(id);
+		if (row === undefined) return true;
+		if (
+			(exposed?.locks ?? []).some(
+				(lock) => matchesLock(row, lock.where) && !(lock.except?.includes(reorder_by) ?? false)
+			)
+		)
+			return true;
+		if (approvalOf(row)?.pending_delete === true) return true;
+		return false;
+	}
+	function parseNumericValue(v: unknown): number | null {
+		if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+		if (typeof v === 'string') {
+			const trimmed = v.trim();
+			if (trimmed === '' || !/^-?\d+(\.\d+)?$/.test(trimmed)) return null;
+			const n = Number(trimmed);
+			return Number.isFinite(n) ? n : null;
+		}
+		if (value_object(v) && 'amount' in v) return parseNumericValue(v['amount']);
+		return null;
+	}
+	function commitRowReorder(_from: number, _to: number, nextOrder: readonly string[]) {
+		if (!canReorderRows || reorder_by === undefined || model === '') return;
+		const rankField = reorder_by;
+		const existingRanks = reorderRowIds.map((id) => {
+			const row = reorderRowById.get(id);
+			return row === undefined ? null : parseNumericValue(valueAt(row, rankField));
+		});
+		const allDistinct =
+			existingRanks.length === nextOrder.length &&
+			existingRanks.every((v): v is number => v !== null) &&
+			new Set(existingRanks).size === existingRanks.length;
+		const slots: readonly number[] = allDistinct
+			? existingRanks.filter((v): v is number => v !== null)
+			: nextOrder.map((_, idx) => idx + 1);
+		const isDecimalRank = kindOf(rankField)?.kind === 'decimal';
+		const batch: StagedBatchItem[] = [];
+		for (let idx = 0; idx < nextOrder.length; idx++) {
+			const id = nextOrder[idx];
+			const slot = slots[idx];
+			if (id === undefined || slot === undefined) continue;
+			const row = reorderRowById.get(id);
+			if (row === undefined) continue;
+			const current = parseNumericValue(valueAt(row, rankField));
+			if (current === slot) continue;
+			if (isRowReorderDisabled(id)) {
+				toast.error(msg(text, 'record.locked'));
+				return;
+			}
+			batch.push({
+				target: {
+					id,
+					...(typeof row['revision'] === 'number' ? { revision: row['revision'] } : {})
+				},
+				set: { [rankField]: isDecimalRank ? String(slot) : slot }
+			});
+		}
+		if (batch.length === 0) return;
+		reorderAction.run({ modelName: model, batch });
+	}
+	const rowReorder = create_reorder({
+		orientation: 'vertical',
+		items: () => reorderRowIds,
+		disabled: (id) => !canReorderRows || isRowReorderDisabled(id),
+		can_drop: (from, to) => !isRowReorderDisabled(from) && !isRowReorderDisabled(to),
+		ignore:
+			'input, textarea, select, [contenteditable], [data-fill-handle], [data-row-open], [data-row-select], [data-row-actions], a, button:not([data-row-reorder])',
+		label: (id) => {
+			const row = reorderRowById.get(id);
+			return row === undefined ? id : recordText(exposed, row) || id;
+		},
+		on_reorder: commitRowReorder
+	});
+
+	// ── desktop file-drop onto writable `file` cells ──
+	type FileDropTarget = { readonly rowId: string; readonly field: string };
+	let dropTarget = $state.raw<FileDropTarget | null>(null);
+	function isFileDropWritable(row: ReadRow, field: string): boolean {
+		if (kind !== 'model' || model === '' || !recordRow(row) || kinds.upload === undefined) return false;
+		const k = kindOf(field);
+		if (k?.kind !== 'file') return false;
+		if (exposed?.grants?.update === 'denied' || exposed?.grants?.update === 'unsupported') return false;
+		if (!(exposed?.update?.columns.includes(field) ?? false)) return false;
+		if (exposed?.readonly_fields?.[field] !== undefined) return false;
+		if (
+			(exposed?.locks ?? []).some(
+				(lock) => matchesLock(row, lock.where) && !(lock.except?.includes(field) ?? false)
+			)
+		)
+			return false;
+		if (approvalOf(row)?.pending_delete === true) return false;
+		return true;
+	}
+	function handleFileDrop(e: DragEvent, row: ReadRow, field: string) {
+		if (!isFileDropWritable(row, field) || !recordRow(row) || rowReorder.dragging !== null) return;
+		e.preventDefault();
+		e.stopPropagation();
+		dropTarget = null;
+		const file = e.dataTransfer?.files?.[0];
+		const upload = kinds.upload;
+		if (file === undefined || upload === undefined) return;
+		const fileKind = kindOf(field);
+		if (
+			fileKind?.kind === 'file' &&
+			Array.isArray(fileKind.accept) &&
+			typeof fileKind.max === 'string'
+		) {
+			const problem = fileProblem(fileKind, file);
+			if (problem !== null) {
+				toast.error(problem);
+				return;
+			}
+		}
+		const modelName = model;
+		const target = {
+			id: row.id,
+			...(typeof row['revision'] === 'number' ? { revision: row['revision'] } : {})
+		};
+		const existing =
+			fileKind?.kind === 'file' && fileKind.many === true
+				? filesOf(valueAt(presentRow(row), field) ?? null)
+				: null;
+		fork(
+			upload(file, `${modelName}.${field}`).pipe(
+				Effect.flatMap((uploaded) =>
+					actOutcome(
+						host().act({
+							[`${modelName}.update`]: [
+								{
+									target,
+									set: { [field]: existing !== null ? [...existing, uploaded] : uploaded }
+								}
+							]
+						})
+					)
+				),
+				Effect.tap((outcome) => Effect.sync(() => notify(text, outcome)))
+			),
+			(error) => toast.error(text.t(error.message))
+		);
+	}
+
+	// ── quiet per-currency footer summaries (`Sum` / `Avg` / `Count`) ──
+	type SummaryMode = 'off' | 'sum' | 'avg' | 'count';
+	const SUMMARY_CYCLE: readonly SummaryMode[] = ['off', 'sum', 'avg', 'count'];
+	let columnSummaries = $state.raw<ReadonlyMap<string, Exclude<SummaryMode, 'off'>>>(new Map());
+	const hasActiveSummary = $derived(columnSummaries.size > 0);
+	function summaryModeOf(field: string): SummaryMode {
+		return columnSummaries.get(field) ?? 'off';
+	}
+	function cycleColumnSummary(field: string) {
+		const current = summaryModeOf(field);
+		const nextMode =
+			SUMMARY_CYCLE[(SUMMARY_CYCLE.indexOf(current) + 1) % SUMMARY_CYCLE.length] ?? 'off';
+		const next = new Map(columnSummaries);
+		if (nextMode === 'off') next.delete(field);
+		else next.set(field, nextMode);
+		columnSummaries = next;
+	}
+	function isSummaryColumn(field: string): boolean {
+		const raw = kindOf(field) ?? catalog[source]?.fields[field];
+		if (raw === undefined || raw.many === true) return false;
+		const k = shownKind(raw);
+		return (
+			k.kind === 'int' ||
+			k.kind === 'decimal' ||
+			k.kind === 'money' ||
+			k.kind === 'number' ||
+			k.kind === 'sum'
+		);
+	}
+	const hasSummaryColumns = $derived(ordered.some((c) => isSummaryColumn(colOf(c).field)));
+	function summaryTextOf(field: string, mode: Exclude<SummaryMode, 'off'>): string {
+		const raw = kindOf(field) ?? catalog[source]?.fields[field];
+		if (raw === undefined) return '—';
+		const k = shownKind(raw);
+		const locale = client?.locale ?? kinds.locale ?? 'en';
+		if (k.kind === 'money') {
+			const buckets = new Map<string, { sum: number; count: number }>();
+			for (const row of shownRows) {
+				const displayed = presentRow(row);
+				const val = valueAt(displayed, field);
+				const amount = parseNumericValue(val);
+				if (amount === null) continue;
+				const objCurrency =
+					value_object(val) && typeof val['currency'] === 'string' && val['currency'].trim() !== ''
+						? val['currency'].trim()
+						: undefined;
+				const currency = objCurrency ?? currencyOf(k, displayed, kinds.currency) ?? '';
+				const prev = buckets.get(currency);
+				if (prev === undefined) buckets.set(currency, { sum: amount, count: 1 });
+				else buckets.set(currency, { sum: prev.sum + amount, count: prev.count + 1 });
+			}
+			if (buckets.size === 0) return mode === 'count' ? '0' : '—';
+			if (mode === 'count') {
+				let totalCount = 0;
+				for (const b of buckets.values()) totalCount += b.count;
+				return new Intl.NumberFormat(locale).format(totalCount);
+			}
+			const parts: string[] = [];
+			for (const [currency, bucket] of buckets.entries()) {
+				const num = mode === 'sum' ? bucket.sum : bucket.sum / bucket.count;
+				const digits = currency !== '' ? minorDigits(currency) : 2;
+				parts.push(
+					format(k, num.toFixed(digits), {
+						locale,
+						...(currency !== '' ? { currency } : {})
+					})
+				);
+			}
+			return parts.join(' · ');
+		}
+		let sum = 0;
+		let totalCount = 0;
+		for (const row of shownRows) {
+			const num = parseNumericValue(valueAt(presentRow(row), field));
+			if (num === null) continue;
+			sum += num;
+			totalCount++;
+		}
+		if (mode === 'count') return new Intl.NumberFormat(locale).format(totalCount);
+		if (totalCount === 0) return '—';
+		const val = mode === 'sum' ? sum : sum / totalCount;
+		const maxDigits =
+			mode === 'avg'
+				? 2
+				: k.kind === 'int'
+					? 0
+					: k.kind === 'decimal' && k.scale !== undefined
+						? k.scale
+						: 4;
+		return new Intl.NumberFormat(locale, { maximumFractionDigits: maxDigits }).format(val);
+	}
+
+	// ── Ask Norbius selection handoff (row selection + cell-range selection) ──
+	const selectedIds = $derived<readonly string[]>([...selected].map((id) => String(id)));
+	const rangeSelectionInfo = $derived.by((): { readonly ids: readonly string[]; readonly cells: number } => {
+		const b = cellRange.bounds;
+		if (b !== null) {
+			const ids = new Set<string>();
+			for (let r = b.top; r <= b.bottom; r++) {
+				const row = shownRows[r];
+				if (row !== undefined && recordRow(row)) ids.add(row.id);
+			}
+			return {
+				ids: [...ids],
+				cells: (b.bottom - b.top + 1) * (b.right - b.left + 1)
+			};
+		}
+		if (activeCell !== null) {
+			const row = shownRows[activeCell.row];
+			return {
+				ids: row !== undefined && recordRow(row) ? [row.id] : [],
+				cells: 1
+			};
+		}
+		return { ids: [], cells: 0 };
+	});
+
+	// ── keyboard shortcut discovery (`?`) ──
+	register_shortcut_scope('table', 'Table', () =>
+		embedded
+			? []
+			: [
+					...(selectable
+						? [
+								{ keys: 'mod+a', label: 'Select all rows' },
+								{ keys: 'mod+c', label: 'Copy selected rows or cells' }
+							]
+						: [{ keys: 'mod+c', label: 'Copy selected cells' }]),
+					...(hasAnyEditableColumn
+						? [
+								{ keys: 'Enter', label: 'Edit active cell' },
+								{ keys: 'mod+v', label: 'Paste cells' },
+								{ keys: 'mod+d', label: 'Fill selection from top-left' },
+								{ keys: 'mod+s', label: 'Save staged changes' },
+								{ keys: 'mod+z', label: 'Undo staged edit' }
+							]
+						: []),
+					...(canReorderRows
+						? [
+								{ keys: 'alt+ArrowUp', label: 'Move row up' },
+								{ keys: 'alt+ArrowDown', label: 'Move row down' }
+							]
+						: []),
+					{ keys: 'Escape', label: 'Clear selection' }
+				]
+	);
 </script>
 
 {#snippet columnInfo(c: Column)}
@@ -2419,6 +2894,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 					busy={matchingRequest !== null}
 					range={range ?? ''}
 					selecting={mobileSelectMode}
+					ask={model !== '' ? { model, ids: selectedIds } : undefined}
 					on_page={(on) => togglePage(rows, on)}
 					on_matching={selectMatching}
 					on_clear={clearSelection}
@@ -2531,6 +3007,23 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 					<Button variant="outline" class="h-6 gap-1 px-2 text-xs" onclick={copyCellSelection}>
 						<Glyph name="copy" class="size-3" />{msg(text, 'table.copy')}
 					</Button>
+					{#if model !== '' && rangeSelectionInfo.ids.length > 0 && ctx.ui.ask_agent !== undefined}
+						{@const askAgent = ctx.ui.ask_agent}
+						<Button
+							variant="ghost"
+							class="text-muted-foreground hover:text-foreground h-6 gap-1 px-2 text-xs"
+							onclick={() =>
+								askAgent({
+									model,
+									ids: rangeSelectionInfo.ids,
+									summary: `${model} · ${rangeSelectionInfo.cells} cells`
+								})}
+							data-ask-norbius
+						>
+							<Glyph name="sparkles" class="size-3.5 shrink-0" />
+							{msg(text, 'view.askNorbius')}
+						</Button>
+					{/if}
 					<Button variant="link" class="h-auto px-0 text-xs" onclick={clearCellSelection}>
 						{msg(text, 'table.clearSelection')}
 					</Button>
@@ -2717,6 +3210,9 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 			author={where}
 			hidden_author={hidden_where}
 			sortable={sorts}
+			groupable={groupable.length > 0 ? groupable : undefined}
+			groupBy={activeGroupBy}
+			onGroupBy={setGroupBy}
 			bind:q={qText}
 			searchable={canSearch}
 			selected={selectable ? [...selected] : undefined}
@@ -2941,7 +3437,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 							bind:this={tableEl}
 							{@attach cols.table_node}
 							class={[
-								'min-w-full border-separate border-spacing-0 text-xs [overflow-wrap:normal] [&_td]:h-9 [&_td]:border-b [&_td]:border-border/70 [&_tbody>tr:last-child>td]:border-b-0 [&_td]:px-3 [&_td]:py-0 [&_td]:whitespace-nowrap [&_th]:h-8 [&_th]:border-b [&_th]:px-3 [&_th]:text-left [&_th]:text-xs [&_th]:text-muted-foreground [&_th]:font-medium',
+								'group/table min-w-full border-separate border-spacing-0 text-xs [overflow-wrap:normal] [&_td]:h-9 [&_td]:border-b [&_td]:border-border/70 [&_tbody>tr:last-child>td]:border-b-0 [&_td]:px-3 [&_td]:py-0 [&_td]:whitespace-nowrap [&_th]:h-8 [&_th]:border-b [&_th]:px-3 [&_th]:text-left [&_th]:text-xs [&_th]:text-muted-foreground [&_th]:font-medium',
 								cols.locked ? 'table-fixed' : 'w-max'
 							]}
 							style={cols.locked ? `width:${cols.total_width}px` : undefined}
@@ -3124,9 +3620,45 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 											style:height="{win.before}px"
 										></td>
 									</tr>{/if}
-								{#each win.slice(rows) as row, j (row['id'] ?? win.start + j)}
-									{@const i = win.start + j}
+								{#each win.slice(displayItems) as item, j (item.kind === 'group' ? `group:${item.key}` : (item.row['id'] ?? item.index))}
+									{@const displayIndex = win.start + j}
+									{#if item.kind === 'group'}
+										{@const collapsed = collapsedGroups.has(item.key)}
+										<tr
+											data-group-header={item.key}
+											data-group-collapsed={collapsed || undefined}
+											{@attach win.measure(winKey(displayIndex))}
+										>
+											<td
+												colspan={span}
+												class="bg-muted/40 hover:bg-muted/65 h-8! p-0! transition-colors"
+											>
+												<button
+													type="button"
+													aria-expanded={!collapsed}
+													class="text-foreground flex h-8 w-full cursor-pointer items-center gap-2 px-3 text-left text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+													onclick={() => toggleGroup(item.key)}
+												>
+													<Glyph
+														name="right"
+														class={[
+															'text-muted-foreground size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none',
+															!collapsed && 'rotate-90'
+														].filter(Boolean).join(' ')}
+													/>
+													<span class="truncate">{item.label}</span>
+													<span
+														class="bg-muted text-muted-foreground rounded-full px-1.5 py-0.5 text-[11px] font-normal tabular-nums"
+														data-group-count>{item.count}</span
+													>
+												</button>
+											</td>
+										</tr>
+									{:else}
+									{@const row = item.row}
+									{@const i = item.index}
 									{@const key = rowKey(i)}
+									{@const reorderAttrs = canReorderRows && recordRow(row) ? rowReorder.item_attrs(row.id) : null}
 									<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 									{@const held = approvalOf(row)}
 									{@const isSelected = recordRow(row) && selected.has(row.id)}
@@ -3145,6 +3677,11 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 											(opens || selectable) && 'focus-visible:[&>td]:bg-accent outline-none',
 											(selecting || (opens && !inlineEditEnabled)) && 'cursor-pointer',
 											row_class?.(row),
+											reorderAttrs?.['data-dragging'] !== undefined && 'opacity-50',
+											reorderAttrs?.['data-drop-edge'] === 'start' &&
+												'[&>td]:shadow-[inset_0_2px_0_0_var(--color-brand)]',
+											reorderAttrs?.['data-drop-edge'] === 'end' &&
+												'[&>td]:shadow-[inset_0_-2px_0_0_var(--color-brand)]',
 											!hasOverlay &&
 												held !== null &&
 												(held.state === 'Pending'
@@ -3153,14 +3690,26 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 											held?.pending_delete === true &&
 												'[&>td]:text-muted-foreground [&>td]:line-through'
 										]}
+										draggable={reorderAttrs?.draggable}
+										data-dragging={reorderAttrs?.['data-dragging']}
+										data-drop-target={reorderAttrs?.['data-drop-target']}
+										data-drop-edge={reorderAttrs?.['data-drop-edge']}
 										data-selected={isSelected || undefined}
 										data-approval={held?.state}
 										data-pending-delete={held?.pending_delete}
 										title={held === null ? undefined : approvalText(text, held)}
-										{@attach win.measure(winKey(i))}
+										{@attach win.measure(winKey(displayIndex))}
 										{@attach row_trailing ? swipe.row(key) : undefined}
-										tabindex={opens || selectable ? 0 : undefined}
+										{@attach canReorderRows && recordRow(row) ? rowReorder.item(row.id) : undefined}
+										tabindex={opens || selectable || canReorderRows ? 0 : undefined}
+										onpointerdown={reorderAttrs?.onpointerdown}
+										ondragstart={reorderAttrs?.ondragstart}
+										ondragover={reorderAttrs?.ondragover}
+										ondragleave={reorderAttrs?.ondragleave}
+										ondrop={reorderAttrs?.ondrop}
+										ondragend={reorderAttrs?.ondragend}
 										onclick={(e) => {
+											if (canReorderRows && rowReorder.just_dragged()) return;
 											if (suppressNextCellClick) {
 												suppressNextCellClick = false;
 												return;
@@ -3175,6 +3724,10 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 											}
 										}}
 										onkeydown={(e) => {
+											if (reorderAttrs !== null) {
+												reorderAttrs.onkeydown(e);
+												if (e.defaultPrevented) return;
+											}
 											if (row_trailing) swipe.row_attrs(key).onkeydown(e);
 											if (e.target === e.currentTarget) {
 												if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -3268,11 +3821,19 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 														.filter(Boolean)
 														.join(', ')}
 											{@const rangeAttrs = cellRange.cell_attrs(gridCoord)}
+											{@const fileDropEnabled = isFileDropWritable(row, col.field)}
+											{@const isFileDropActive =
+												fileDropEnabled &&
+												dropTarget !== null &&
+												recordRow(row) &&
+												dropTarget.rowId === row.id &&
+												dropTarget.field === col.field}
 											<td
 												tabindex={isCellFocused ? 0 : -1}
 												data-column-cell={col.field}
 												data-column-slot={isSlot || undefined}
 												data-column-dragging={isSlot || undefined}
+												data-file-drop-active={isFileDropActive || undefined}
 												data-cell-dirty={isDirty || undefined}
 												data-cell-error={cellErr ?? undefined}
 												data-cell-readonly={isCellReadonly || undefined}
@@ -3301,16 +3862,38 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 																? 'Conditional — changes may require approval'
 																: undefined}
 												{@attach gridFocus.cell(gridCoord)}
+												ondragover={(e) => {
+													if (!fileDropEnabled || !recordRow(row) || rowReorder.dragging !== null) return;
+													e.preventDefault();
+													if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+													if (dropTarget?.rowId !== row.id || dropTarget?.field !== col.field) {
+														dropTarget = { rowId: row.id, field: col.field };
+													}
+												}}
+												ondragleave={(e) => {
+													if (!fileDropEnabled || !recordRow(row)) return;
+													if (
+														e.currentTarget instanceof Node &&
+														e.relatedTarget instanceof Node &&
+														e.currentTarget.contains(e.relatedTarget)
+													)
+														return;
+													if (dropTarget?.rowId === row.id && dropTarget?.field === col.field) {
+														dropTarget = null;
+													}
+												}}
+												ondrop={(e) => handleFileDrop(e, row, col.field)}
 												onmousedown={(e) => {
 													if (!cellGridInteractive || e.button !== 0 || isCellEditing || isPopoverOpen || isEditableTarget(e.target)) return;
-													if (e.target instanceof Element && e.target.closest('button, a, [data-cell-popover]')) return;
+													if (e.target instanceof Element && e.target.closest('button, a, [data-cell-popover], [data-row-reorder]')) return;
 													if (!selecting && !e.metaKey && !e.ctrlKey) e.preventDefault();
 												}}
 												onpointerdown={(e) => {
 													if (!cellGridInteractive || e.button !== 0 || isCellEditing || isPopoverOpen || isEditableTarget(e.target)) return;
-													if (e.target instanceof Element && e.target.closest('button, a, [data-cell-popover]')) return;
+													if (e.target instanceof Element && e.target.closest('button, a, [data-cell-popover], [data-row-reorder]')) return;
 													if (selecting || e.metaKey || e.ctrlKey) return;
 													e.preventDefault();
+													if (canReorderRows) e.stopPropagation();
 													e.currentTarget.focus({ preventScroll: true });
 													suppressNextCellClick = false;
 													dragMode = e.shiftKey ? { kind: 'none' } : { kind: 'range', moved: false };
@@ -3357,6 +3940,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 													'outline-none',
 													isPinned ? 'sticky z-[1]' : 'relative',
 													isColReadonly && 'border-l border-border/35',
+													isFileDropActive &&
+														'outline-2 -outline-offset-2 outline-dashed outline-brand bg-[color-mix(in_oklab,var(--color-brand)_10%,var(--color-card))]! z-[3]',
 													!selecting &&
 														(isCellReadonly
 															? 'cursor-default'
@@ -3663,6 +4248,24 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 																if (!col.cell) syncOverflowTitle(e.currentTarget, fullText(row, col.field));
 															}}
 														>
+															{#if ci === 0 && canReorderRows && recordRow(row) && !isRowReorderDisabled(row.id) && !isSlot}
+																<button
+																	type="button"
+																	data-row-reorder={row.id}
+																	aria-label={msg(text, 'table.reorderRow')}
+																	title="Drag or Alt+↑/↓ to reorder"
+																	class="text-muted-foreground/60 hover:text-foreground -ml-1.5 mr-1 inline-flex size-4 shrink-0 cursor-grab items-center justify-center rounded-sm align-middle opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 active:cursor-grabbing [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
+																	onclick={(e) => e.stopPropagation()}
+																	onkeydown={(e) => {
+																		if (reorderAttrs !== null) {
+																			reorderAttrs.onkeydown(e);
+																			if (e.defaultPrevented) e.stopPropagation();
+																		}
+																	}}
+																>
+																	<Glyph name="grip" class="size-3" />
+																</button>
+															{/if}
 															{#if ci === 0 && held?.pending_delete === true}<Badge
 																	variant="destructive"
 																	class="mr-1.5 align-middle"
@@ -3790,6 +4393,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 											</td>
 										{/if}
 									</tr>
+									{/if}
 								{/each}
 								{#if win.on && win.after > 0}<tr aria-hidden="true">
 										<td
@@ -3799,6 +4403,81 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 										></td>
 									</tr>{/if}
 							</tbody>
+							{#if hasSummaryColumns}
+								<tfoot
+									data-table-summary
+									data-summary-active={hasActiveSummary || undefined}
+									class={[
+										'bg-surface-table-header/95 sticky bottom-0 z-10 transition-opacity duration-150 motion-reduce:transition-none',
+										hasActiveSummary
+											? 'opacity-100'
+											: 'opacity-0 group-hover/table:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100'
+									]}
+								>
+									<tr>
+										{#each ordered as c, ci (colOf(c).field)}
+											{@const f = colOf(c).field}
+											{@const isPinned = ci < pinCount}
+											{@const w = cols.locked ? cols.resolved_width(f) : cols.width_of(f)}
+											{@const summarizable = isSummaryColumn(f)}
+											{@const mode = summaryModeOf(f)}
+											<td
+												class={[
+													'bg-surface-table-header/95 h-7! border-t border-b-0! border-border px-3 py-0',
+													isPinned ? 'sticky z-[1]' : 'relative',
+													isPinned && ci === pinCount - 1 && PIN_EDGE,
+													summarizable && 'text-right font-mono tabular-nums'
+												]}
+												style={[sized(w), isPinned ? `left:${cols.left_of(ci)}px` : '']
+													.filter(Boolean)
+													.join(';') || undefined}
+											>
+												{#if summarizable}
+													<button
+														type="button"
+														data-column-summary={f}
+														data-summary-mode={mode}
+														aria-label={`${colLabel(c)} summary: ${mode}`}
+														class={[
+															'inline-flex h-full w-full cursor-pointer items-center justify-end gap-1 truncate text-right font-mono text-[11px] tabular-nums transition-colors outline-none focus-visible:underline',
+															mode === 'off'
+																? 'text-muted-foreground/65 hover:text-foreground'
+																: 'text-foreground font-medium'
+														]}
+														onclick={() => cycleColumnSummary(f)}
+													>
+														{#if mode === 'off'}
+															<span class="font-sans text-[11px] font-normal">Σ</span>
+														{:else}
+															<span class="text-muted-foreground font-sans text-[10px] font-normal uppercase">{mode}</span>
+															<span class="truncate">{summaryTextOf(f, mode)}</span>
+														{/if}
+													</button>
+												{/if}
+											</td>
+										{/each}
+										{#if cols.locked}<td
+												aria-hidden="true"
+												data-table-filler
+												class="bg-surface-table-header/95 h-7! border-t border-r-0! border-b-0! border-border p-0!"
+											></td>{/if}
+										{#if hasOverlay}<td
+												aria-hidden="true"
+												class={[
+													'bg-surface-table-header/95 sticky right-0 z-[2] h-7! border-t border-b-0! border-border p-0!',
+													selectable ? 'w-9' : 'w-0'
+												]}
+											></td>{/if}
+										{#if hasActions}<td
+												aria-hidden="true"
+												class={[
+													'bg-surface-table-header/95 z-[1] h-7! border-t border-b-0! border-border p-0!',
+													ACTS_EDGE
+												]}
+											></td>{/if}
+									</tr>
+								</tfoot>
+							{/if}
 						</table>
 					</div>
 				{:else}
@@ -3815,8 +4494,39 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 								style="height:{win.before}px"
 								{@attach win.anchor}
 							></li>{/if}
-						{#each win.slice(rows) as row, j (row['id'] ?? win.start + j)}
-							{@const i = win.start + j}
+						{#each win.slice(displayItems) as item, j (item.kind === 'group' ? `group:${item.key}` : (item.row['id'] ?? item.index))}
+							{@const displayIndex = win.start + j}
+							{#if item.kind === 'group'}
+								{@const collapsed = collapsedGroups.has(item.key)}
+								<li
+									class="bg-muted/40"
+									data-group-header={item.key}
+									data-group-collapsed={collapsed || undefined}
+									{@attach win.measure(winKey(displayIndex))}
+								>
+									<button
+										type="button"
+										aria-expanded={!collapsed}
+										class="text-foreground flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-xs font-medium"
+										onclick={() => toggleGroup(item.key)}
+									>
+										<Glyph
+											name="right"
+											class={[
+												'text-muted-foreground size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none',
+												!collapsed && 'rotate-90'
+											].filter(Boolean).join(' ')}
+										/>
+										<span class="truncate">{item.label}</span>
+										<span
+											class="bg-muted text-muted-foreground rounded-full px-1.5 py-0.5 text-[11px] font-normal tabular-nums"
+											data-group-count>{item.count}</span
+										>
+									</button>
+								</li>
+							{:else}
+							{@const row = item.row}
+							{@const i = item.index}
 							{@const key = rowKey(i)}
 							{@const [lead, ...rest] = cardCols}
 							{@const fields = mobileCardFields(row, rest)}
@@ -3830,12 +4540,9 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 									row_class?.(row)
 								]}
 								data-selected={isSelected || undefined}
-								onpointerdown={() => startCardPress(row)}
-								onpointerup={cancelCardPress}
-								onpointercancel={cancelCardPress}
-								onpointerleave={cancelCardPress}
+								{@attach cardHold(row)}
 								{@attach row_trailing ? swipe.row(key) : undefined}
-								{@attach win.measure(winKey(i))}
+								{@attach win.measure(winKey(displayIndex))}
 							>
 								<ApprovalAccent {ctx} {row} />
 								{#if selectable && recordRow(row)}
@@ -3852,13 +4559,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 									{opens}
 									selected={isSelected}
 									fields={fields.map((c) => ({ field: c.field, label: colLabel(c) }))}
-									on_press={(e) => {
-										if (longPressed) {
-											longPressed = false;
-											return;
-										}
-										rowPress(e, row);
-									}}
+									on_press={(e) => rowPress(e, row)}
 									on_open={() => open(row)}
 								>
 									{#snippet title()}{#if (exposed?.record_label !== undefined || typeof row['$label'] === 'string' || exposed?.label.length === 0) && lead?.cell === undefined && recordText(exposed, row)}<span
@@ -3888,6 +4589,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 										<RowMenu {ctx} actions={rowMenu(row)} />
 									</div>{/if}
 							</li>
+							{/if}
 						{/each}
 						{#if win.after > 0}<li aria-hidden="true" style="height:{win.after}px"></li>{/if}
 					</ul>

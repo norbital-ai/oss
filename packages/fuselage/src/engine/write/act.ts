@@ -312,12 +312,14 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 	}
 	const visibility = new Map<string, boolean>();
 	const writable = new Map<string, boolean>();
+	const scopeTables = new Set<string>();
 	const scope: ReadVisibility = {
 		authority: auth,
 		bindings: b,
 		visibility,
 		writable,
-		fingerprints: []
+		fingerprints: [],
+		tables: scopeTables
 	};
 	const pre = yield* readRows(
 		own,
@@ -526,7 +528,8 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 		own,
 		visibility,
 		admitted,
-		scope.fingerprints
+		scope.fingerprints,
+		scopeTables
 	);
 	if ('outcome' in planned) return planned.outcome;
 	sink(movedFields.length === 0 ? planned : { ...planned, moved: movedFields });
@@ -562,7 +565,8 @@ const plan = Effect.fn('Fuselage.plan')(function* (
 	own: TenantDb = e.db,
 	visibility: Map<string, boolean> = new Map<string, boolean>(),
 	admitted?: Admitted,
-	seen: readonly Fingerprint[] = []
+	seen: readonly Fingerprint[] = [],
+	seenTables: ReadonlySet<string> = new Set()
 ): Effect.fn.Return<Planned, EngineError> {
 	const context: PlanInput = {
 		e,
@@ -603,7 +607,11 @@ const plan = Effect.fn('Fuselage.plan')(function* (
 	const queued = embed.stale ? [embedQueued(minter(`${r.invocationId}:embed`, b.now)(), b.now)] : [];
 	if (utf8Bytes(JSON.stringify(plain)) > LIMITS.changeSetBytes)
 		return stop(refused('overflow', 'The change is too large for one act.'));
-	const tables = [...new Set([...plain.map((w) => w.model), ...readTables])].sort();
+	// Lock only tables participating in callback/verdict/visibility read fingerprints; write-only tables rely on
+	// row-level locks + revision CAS (and PostgreSQL's implicit ROW EXCLUSIVE, which conflicts with any
+	// concurrent reader's SHARE ROW EXCLUSIVE). Because plain writers do not unconditionally take
+	// per-record advisory locks, fingerprinted tables keep SHARE ROW EXCLUSIVE for full phantom safety.
+	const tables = [...new Set([...readTables, ...seenTables])].sort();
 	return {
 		guest,
 		commit: {
@@ -635,12 +643,12 @@ const plan = Effect.fn('Fuselage.plan')(function* (
 				? { kept: true as const }
 				: {}),
 			...(r.restored === undefined ? {} : { restored: [{ model: r.model, ...r.restored }] }),
-			...(guest || seen.length > 0
-				? { fingerprints: [...(guest ? fingerprints : []), ...seen] }
+			...(fingerprints.length > 0 || seen.length > 0
+				? { fingerprints: [...fingerprints, ...seen] }
 				: {}),
 			...(sync === undefined ? {} : { pieces: sync.pieces })
 		},
-		...(guest && readTables.size > 0
+		...(tables.length > 0
 			? { lock: { tables, mode: 'SHARE ROW EXCLUSIVE' as const } }
 			: {}),
 		...(guestTables.size === 0 ? {} : { reads: [...guestTables] })

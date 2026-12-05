@@ -4,6 +4,9 @@
 // - Minimal direct tool surface (`run_js` + `workspace_*`) vs full v2 baseline
 // - Pause-and-ask permission from inside `run_js` + session-scoped "allow similar" grants
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from '@effect/vitest';
 import { Context, Effect, Layer, Schema, Stream } from 'effect';
 import type { AiEvent, AiRequest, AiResponse } from '@norbital-ai/host-api';
@@ -15,6 +18,7 @@ import { Agents } from '../src/engine/services.ts';
 import {
 	buildSdkDeclarations,
 	CODE_MODE_DIRECT_TOOLS,
+	CODE_MODE_SCRIPT_EXCLUDED,
 	expandPermissionScope,
 	formatCodeModeFailure,
 	formatCodeModeSuccess,
@@ -160,28 +164,154 @@ describe('code-mode static script & result linter', () => {
 			expect(deadSilent.diagnostics.some((d) => d.code === 'code-mode/must-return')).toBe(true);
 	});
 
-	it('parses OpenCode input blocks, formats results 1-1, and routes edit tools by model policy', () => {
+	it('blocks /// <reference path> and import host filesystem traversal and isolates tenants across calls', () => {
+		const dir = mkdtempSync(join(tmpdir(), 'code-mode-lint-sec-'));
+		const secretDts = join(dir, 'secret.d.ts');
+		writeFileSync(secretDts, 'declare const HOST_SECRET_TOKEN: string;\n', 'utf8');
+		try {
+			// 1. /// <reference path="/etc/hosts" /> and /// <reference path="<host file>" /> cannot read host files
+			const refHosts = linter(
+				`/// <reference path="/etc/hosts" />\nreturn { ok: true };`,
+				{ sdkDts: checkerDts, http: false }
+			);
+			if (!refHosts.ok) {
+				const joined = refHosts.diagnostics.map((d) => d.message).join('\n');
+				expect(joined).not.toContain('localhost');
+				expect(joined).not.toContain('127.0.0.1');
+			}
+
+			const refSecretInCode = linter(
+				`/// <reference path="${secretDts}" />\nreturn HOST_SECRET_TOKEN;`,
+				{ sdkDts: checkerDts, http: false }
+			);
+			expect(refSecretInCode.ok).toBe(false);
+			if (!refSecretInCode.ok) {
+				// HOST_SECRET_TOKEN must remain unresolved (TS2304), proving secret.d.ts was never loaded
+				expect(refSecretInCode.diagnostics.some((d) => d.code === 'TS2304')).toBe(true);
+			}
+
+			const refSecretInDts = linter(`return HOST_SECRET_TOKEN;`, {
+				sdkDts: `/// <reference path="${secretDts}" />\n${checkerDts}`,
+				http: false
+			});
+			expect(refSecretInDts.ok).toBe(false);
+			if (!refSecretInDts.ok) {
+				expect(refSecretInDts.diagnostics.some((d) => d.code === 'TS2304')).toBe(true);
+			}
+
+			// 2. import "/etc/hosts" and import "<host file>" cannot read host files or leak file contents
+			const importHosts = linter(
+				`import "/etc/hosts";\nreturn { ok: true };`,
+				{ sdkDts: checkerDts, http: false }
+			);
+			expect(importHosts.ok).toBe(false);
+			if (!importHosts.ok) {
+				const joined = importHosts.diagnostics.map((d) => d.message).join('\n');
+				expect(joined).not.toContain('localhost');
+				expect(joined).not.toContain('127.0.0.1');
+			}
+
+			const importSecret = linter(
+				`import "${secretDts}";\nreturn HOST_SECRET_TOKEN;`,
+				{ sdkDts: checkerDts, http: false }
+			);
+			expect(importSecret.ok).toBe(false);
+			if (!importSecret.ok) {
+				expect(importSecret.diagnostics.some((d) => d.code === 'TS2304')).toBe(true);
+			}
+
+			// 3. Cross-tenant isolation: shared linter instance retains no previous tenant's sdk.d.ts AST/program
+			const sharedLinter = createTsCodeModeLinter();
+			const tenantA = sharedLinter(`return TENANT_A_ONLY;`, {
+				sdkDts: `${checkerDts}\ndeclare const TENANT_A_ONLY: string;`,
+				http: false
+			});
+			expect(tenantA.ok).toBe(true);
+
+			const tenantB = sharedLinter(`return TENANT_A_ONLY;`, {
+				sdkDts: checkerDts,
+				http: false
+			});
+			expect(tenantB.ok).toBe(false);
+			if (!tenantB.ok) {
+				expect(tenantB.diagnostics.some((d) => d.code === 'TS2304')).toBe(true);
+			}
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('parses input blocks, formats results, routes edit tools by model policy, and keeps file edits direct-only', () => {
 		const parsed = parseInputBlocks(
 			[
-				"// @input: patch <<'END'",
-				'*** Begin Patch',
-				'*** Add File: hi.txt',
-				'+Hello ${world}',
-				'*** End Patch',
+				"// @input: report <<'END'",
+				'# Summary',
+				'Line with ${interpolation}',
+				'C:\\work\\file',
 				'END',
-				'await tools.workspace_patch({ patchText: inputs.patch });'
+				'await tools.document({ to: "pdf", name: "report.pdf", markdown: inputs.report });'
 			].join('\n')
 		);
 		expect(parsed.ok).toBe(true);
 		if (parsed.ok) {
-			expect(parsed.inputs?.['patch']).toBe(
-				'*** Begin Patch\n*** Add File: hi.txt\n+Hello ${world}\n*** End Patch'
+			expect(parsed.inputs?.['report']).toBe(
+				'# Summary\nLine with ${interpolation}\nC:\\work\\file'
 			);
-			// Block lines are replaced with empty lines so line 7 stays line 7
-			expect(parsed.code.split('\n')).toHaveLength(7);
-			expect(parsed.code.split('\n')[6]).toBe(
-				'await tools.workspace_patch({ patchText: inputs.patch });'
+			// Block lines are replaced with empty lines so line 6 stays line 6
+			expect(parsed.code.split('\n')).toHaveLength(6);
+			expect(parsed.code.split('\n')[5]).toBe(
+				'await tools.document({ to: "pdf", name: "report.pdf", markdown: inputs.report });'
 			);
+		}
+
+		// File-editing tools are explicit direct tools only and must never appear on `tools.*` inside `run_js`.
+		const fakeTools = [
+			'workspace_read',
+			'workspace_grep',
+			'workspace_glob',
+			'workspace_list_dir',
+			'workspace_lang',
+			'workspace_write',
+			'workspace_edit',
+			'workspace_patch',
+			'workspace_move',
+			'workspace_diagnose',
+			'workspace_test',
+			'read',
+			'act'
+		].map((name) => ({
+			name,
+			description: `${name} tool`,
+			input: { type: 'object', properties: {} },
+			behavior: {}
+		}));
+		const sdk = buildSdkDeclarations(fakeTools);
+		for (const editTool of [
+			'workspace_write',
+			'workspace_edit',
+			'workspace_patch',
+			'workspace_move'
+		]) {
+			expect(CODE_MODE_DIRECT_TOOLS.has(editTool)).toBe(true);
+			expect(CODE_MODE_SCRIPT_EXCLUDED.has(editTool)).toBe(true);
+			expect(sdk.checkerDts).not.toContain(`readonly ${editTool}:`);
+			expect(sdk.promptSummary).not.toContain(`tools.${editTool}(`);
+		}
+		for (const readTool of [
+			'workspace_read',
+			'workspace_grep',
+			'workspace_glob',
+			'workspace_list_dir',
+			'workspace_lang'
+		]) {
+			expect(CODE_MODE_DIRECT_TOOLS.has(readTool)).toBe(true);
+			expect(CODE_MODE_SCRIPT_EXCLUDED.has(readTool)).toBe(false);
+			expect(sdk.checkerDts).toContain(`readonly ${readTool}:`);
+		}
+		for (const scriptOnly of ['workspace_diagnose', 'workspace_test', 'read', 'act']) {
+			expect(CODE_MODE_DIRECT_TOOLS.has(scriptOnly)).toBe(false);
+			expect(CODE_MODE_SCRIPT_EXCLUDED.has(scriptOnly)).toBe(false);
+			expect(sdk.checkerDts).toContain(`readonly ${scriptOnly}:`);
 		}
 
 		const dup = parseInputBlocks("// @input: a <<'E'\nx\nE\n// @input: a <<'E'\ny\nE\nreturn inputs.a;");
@@ -628,7 +758,6 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 							now: new Date().toISOString(),
 							host: {
 								agent: {
-									codeMode: true,
 									codeModeLinter: linter
 								}
 							}
@@ -802,7 +931,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 							manifest,
 							ports: aiLayer,
 							now: new Date().toISOString(),
-							host: { agent: { codeMode: true, codeModeLinter: linter } }
+							host: { agent: { codeModeLinter: linter } }
 						})
 					);
 					const t = Context.get(context, TestWorkspace);
@@ -945,7 +1074,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 							manifest: rbacManifest,
 							ports: aiLayer,
 							now: new Date().toISOString(),
-							host: { agent: { codeMode: true, codeModeLinter: linter } }
+							host: { agent: { codeModeLinter: linter } }
 						})
 					);
 					const t = Context.get(context, TestWorkspace);

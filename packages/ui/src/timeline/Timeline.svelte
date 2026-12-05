@@ -6,7 +6,11 @@ always-visible content below.
 -->
 <script lang="ts" generics="T extends TimelineEntry = TimelineEntry">
 	import type { Snippet } from 'svelte';
-	import { disclosure_slide } from '../behaviors/index.js';
+	import {
+		create_roving_focus,
+		disclosure_slide,
+		register_shortcut_scope
+	} from '../behaviors/index.js';
 	import Badge from '../primitives/badge/badge.svelte';
 	import Glyph from '../primitives/icon/Glyph.svelte';
 	import Icon from '../primitives/icon/icon-wrapper.svelte';
@@ -105,6 +109,74 @@ always-visible content below.
 		threshold: 40,
 		overscan: 8
 	});
+
+	const visibleRows = $derived(win.slice(rows));
+	const interactiveKeys = $derived(
+		visibleRows.flatMap((row) =>
+			row.kind === 'entry' && row.entry.interaction !== undefined ? [row.entry.key] : []
+		)
+	);
+	const roving = create_roving_focus({
+		items: () => interactiveKeys,
+		orientation: 'vertical',
+		loop: false
+	});
+
+	register_shortcut_scope('timeline', 'Timeline', () =>
+		interactiveKeys.length === 0
+			? []
+			: [
+					{ keys: 'j', label: 'Next entry' },
+					{ keys: 'k', label: 'Previous entry' },
+					{ keys: 'Home', label: 'First entry' },
+					{ keys: 'End', label: 'Last entry' }
+				]
+	);
+
+	function onTimelineKeydown(e: KeyboardEvent): void {
+		if (e.metaKey || e.ctrlKey || e.altKey) return;
+		if (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable]'))
+			return;
+		if (interactiveKeys.length === 0) return;
+
+		const inTimeline =
+			e.currentTarget instanceof Element &&
+			document.activeElement instanceof Node &&
+			e.currentTarget.contains(document.activeElement) &&
+			document.activeElement !== e.currentTarget;
+
+		if (!inTimeline) {
+			if (e.key === 'j' || e.key === 'ArrowDown' || e.key === 'Home') {
+				const first = interactiveKeys[0];
+				if (first !== undefined) {
+					e.preventDefault();
+					roving.focus(first);
+				}
+				return;
+			}
+			if (e.key === 'k' || e.key === 'ArrowUp' || e.key === 'End') {
+				const last = interactiveKeys.at(-1);
+				if (last !== undefined) {
+					e.preventDefault();
+					roving.focus(last);
+				}
+				return;
+			}
+			return;
+		}
+
+		if (e.key === 'j') {
+			e.preventDefault();
+			roving.next();
+			return;
+		}
+		if (e.key === 'k') {
+			e.preventDefault();
+			roving.prev();
+			return;
+		}
+		roving.root_attrs().onkeydown(e);
+	}
 </script>
 
 {#if entries.length === 0}
@@ -116,32 +188,12 @@ always-visible content below.
 		aria-label={label}
 		data-timeline
 		data-timeline-grouped={grouped || undefined}
-		onkeydown={(e) => {
-			if (e.key !== 'j' && e.key !== 'k' && e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-			if (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable]')) return;
-			const focusables = [
-				...e.currentTarget.querySelectorAll<HTMLElement>(
-					'li[data-timeline-entry] button, li[data-timeline-entry] a[href], li[data-timeline-entry][tabindex]'
-				)
-			];
-			if (focusables.length === 0) return;
-			const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-			const idx = active === null ? -1 : focusables.indexOf(active);
-			const dir = e.key === 'j' || e.key === 'ArrowDown' ? 1 : -1;
-			const next =
-				idx < 0
-					? focusables[dir === 1 ? 0 : focusables.length - 1]
-					: focusables[Math.min(focusables.length - 1, Math.max(0, idx + dir))];
-			if (next !== undefined) {
-				e.preventDefault();
-				next.focus({ preventScroll: true });
-			}
-		}}
+		onkeydown={onTimelineKeydown}
 	>
 		{#if win.on}
 			<li aria-hidden="true" class="shrink-0" {@attach win.anchor} style:height="{win.before}px"></li>
 		{/if}
-		{#each win.slice(rows) as row (row.key)}
+		{#each visibleRows as row (row.key)}
 			{#if row.kind === 'group'}
 				<li
 					class={['relative flex items-center gap-2.5 pb-2', !row.first && 'pt-3']}
@@ -198,6 +250,8 @@ always-visible content below.
 								aria-expanded={expand.expanded ? 'true' : 'false'}
 								aria-current={e.current ? 'true' : undefined}
 								data-toggle
+								{...roving.item_attrs(e.key)}
+								{@attach roving.item(e.key)}
 								class="group/entry focus-visible:ring-ring/40 flex min-w-0 flex-1 items-start gap-2.5 rounded-md text-left focus-visible:ring-2 focus-visible:outline-none"
 								onclick={expand.ontoggle}
 							>
@@ -215,6 +269,8 @@ always-visible content below.
 									type="button"
 									aria-current={e.current ? 'true' : undefined}
 									data-pick
+									{...roving.item_attrs(e.key)}
+									{@attach roving.item(e.key)}
 									class="hover:bg-muted focus-visible:ring-ring/40 -mx-1.5 -my-0.5 min-w-0 flex-1 rounded-md px-1.5 py-0.5 text-left focus-visible:ring-2 focus-visible:outline-none"
 									onclick={pick.onpick}
 								>

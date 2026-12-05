@@ -113,6 +113,10 @@ export type HostSettings = {
 	render: { cdp: string | null } | null;
 };
 
+const decodeTurnstileAnswer = Schema.decodeUnknownOption(
+	Schema.Struct({ success: Schema.Boolean })
+);
+
 /** Cloudflare Turnstile's siteverify: this host's challenge facility. */
 const cloudflare = (site_key: string, secret: string): Challenge => ({
 	site_key,
@@ -122,9 +126,7 @@ const cloudflare = (site_key: string, secret: string): Challenge => ({
 			body: new URLSearchParams({ secret, response: token, remoteip: ip }),
 			signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)])
 		});
-		const answer = Schema.decodeUnknownOption(Schema.Struct({ success: Schema.Boolean }))(
-			await response.json()
-		);
+		const answer = decodeTurnstileAnswer(await response.json());
 		return Option.isSome(answer) && answer.value.success;
 	}
 });

@@ -6,6 +6,7 @@ A toolbar search trigger and popover with a bound text value or a custom indexed
 -->
 <script lang="ts" module>
 	import type { ComponentProps, Snippet } from 'svelte';
+	import type { Attachment } from 'svelte/attachments';
 	import type * as PopoverControls from '../../primitives/popover/index.js';
 
 	/** The shared toolbar search popover; a custom body keeps a view's indexed search UI. */
@@ -22,6 +23,14 @@ A toolbar search trigger and popover with a bound text value or a custom indexed
 		panel_class?: string;
 		/** Replaces the default focus of the input when the popover opens. */
 		on_open_auto_focus?: ComponentProps<typeof PopoverControls.Content>['on_open_auto_focus'];
+		/** Extra attributes forwarded to the trigger button (e.g. roving toolbar `item_attrs`). */
+		trigger_attrs?: {
+			readonly tabindex?: number | undefined;
+			readonly onfocus?: (() => void) | undefined;
+			readonly [key: `data-${string}`]: string | undefined;
+		};
+		/** Optional attachment applied to the trigger button (e.g. roving toolbar `item`). */
+		trigger_attach?: Attachment<HTMLElement>;
 		/** A custom body in place of the default input. */
 		children?: Snippet;
 	};
@@ -40,6 +49,8 @@ A toolbar search trigger and popover with a bound text value or a custom indexed
 		active,
 		panel_class,
 		on_open_auto_focus,
+		trigger_attrs,
+		trigger_attach,
 		children
 	}: ToolbarSearchProps = $props();
 	let box = $state<HTMLInputElement>();
@@ -51,6 +62,8 @@ A toolbar search trigger and popover with a bound text value or a custom indexed
 		{#snippet child({ props })}
 			<Button
 				{...props}
+				{...trigger_attrs}
+				{@attach trigger_attach}
 				size="icon"
 				variant="ghost"
 				class={searching ? 'bg-accent' : ''}

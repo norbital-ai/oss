@@ -16,7 +16,7 @@ export type {
 	ThemeAccentPreset,
 	ThemeRadius
 } from './decl/theme.ts';
-export { app, group, messages, secrets, workspace } from './decl/runtime/app.ts';
+export { app, group, messages, secrets, workspace, type MessagesOptions } from './decl/runtime/app.ts';
 export { automation } from './decl/runtime/automation.ts';
 export { seeder } from './decl/seeder.ts';
 export { sync } from './decl/runtime/sync.ts';

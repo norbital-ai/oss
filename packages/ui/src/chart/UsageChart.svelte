@@ -90,7 +90,6 @@
 </script>
 
 <script lang="ts">
-	import { untrack } from 'svelte';
 	import { create_slider } from '../behaviors/index.js';
 	import { ui_text } from '../primitives/utils.js';
 
@@ -154,8 +153,7 @@
 		value: () => hover ?? 0,
 		on_change: (index) => {
 			if (length > 0) hover = index;
-		},
-		control: { id: `usage-chart:${untrack(() => title)}`, label: untrack(() => title) }
+		}
 	});
 	function hoverAt(event: PointerEvent & { currentTarget: HTMLElement }) {
 		if (length === 0) return;

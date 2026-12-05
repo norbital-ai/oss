@@ -3,9 +3,48 @@
 	a visitor page with no chrome, or the sign-in and invitation pages. The shell creates the page context from the boot
 	before any page chunk loads.
 -->
+<script lang="ts" module>
+	import { Schema } from 'effect';
+	import { PersonalPreferences } from '../decl/preferences.ts';
+
+	const decodePreviewRelease = Schema.decodeUnknownOption(
+		Schema.Struct({
+			type: Schema.Literal('norbital:preview-release'),
+			id: Schema.optionalKey(Schema.Unknown)
+		})
+	);
+	const decodePersonalPreferences = Schema.decodeUnknownOption(PersonalPreferences);
+	const PersonalReadAnswer = Schema.Struct({
+		sys_user: Schema.Struct({
+			rows: Schema.Array(
+				Schema.Struct({
+					id: Schema.String,
+					revision: Schema.Number,
+					name: Schema.String,
+					preferences: PersonalPreferences
+				})
+			),
+			next: Schema.NullOr(Schema.String),
+			total: Schema.Number
+		}),
+		sys_workspace: Schema.Struct({
+			rows: Schema.Array(
+				Schema.Struct({ id: Schema.String, name: Schema.NullOr(Schema.String) })
+			),
+			next: Schema.NullOr(Schema.String),
+			total: Schema.Number
+		})
+	});
+	const decodeNotificationPreferencesOutput = Schema.decodeUnknownOption(
+		Schema.Struct({
+			channel: Schema.Literals(['email', 'sms']),
+			approvals: Schema.Boolean
+		})
+	);
+</script>
+
 <script lang="ts">
 	import { page_live_mode } from '../page/fuselage.ts';
-	import { PersonalPreferences } from '../decl/preferences.ts';
 	import { ReadFailed } from '../decl/errors.ts';
 	import { view_client } from '../page/view-client.ts';
 	import { attach, fork, run } from '@norbital-ai/ui/effect';
@@ -15,14 +54,18 @@
 		FiberHandle,
 		Option,
 		Queue,
-		Schema,
 		Scope,
 		Stream,
 		SubscriptionRef
 	} from 'effect';
 	import { updating } from '../protocol/client.ts';
 	import { flushSync, onMount, setContext, tick, type Component } from 'svelte';
-	import { create_shortcuts, PersistedState, watch } from '@norbital-ai/ui/behaviors';
+	import {
+		create_shortcuts,
+		PersistedState,
+		register_shortcut_scope,
+		watch
+	} from '@norbital-ai/ui/behaviors';
 	import { MediaQuery, SvelteMap } from 'svelte/reactivity';
 	import {
 		AppHeader,
@@ -40,6 +83,7 @@
 		Drawer,
 		Icon,
 		Sheet,
+		ShortcutHelp,
 		Spinner,
 		TAB_LEVEL,
 		TabStrip,
@@ -51,6 +95,7 @@
 		provide_representations,
 		set_ui_text,
 		StudioSlot,
+		type AgentSelection,
 		type UiContext
 	} from '@norbital-ai/ui';
 	import { NorbiusStrip } from '@norbital-ai/ui/brand';
@@ -102,8 +147,7 @@
 	import { awaitingAfter, type Awaiting as AwaitingKind } from './agent/chime.ts';
 	import { createSounds, SOUNDS, type SoundKind, type SoundStatus } from './sounds.ts';
 	import { systemUiIntent } from '../protocol/system-ui.ts';
-	import Tour from './Tour.svelte';
-	import { canTour, type TourTarget } from './tour.ts';
+	import type { TourTarget } from './tour.ts';
 	import { tourAnchor } from './tour-dom.ts';
 	import Nav from './Nav.svelte';
 	import Home from './Home.svelte';
@@ -126,16 +170,10 @@
 	});
 	const agent = agent_panel();
 	// Studio's Take control: the person hands the preview back by steering this conversation, as themselves
-	const previewRelease = Schema.decodeUnknownOption(
-		Schema.Struct({
-			type: Schema.Literal('norbital:preview-release'),
-			id: Schema.optionalKey(Schema.Unknown)
-		})
-	);
 	onMount(() => {
 		const onMessage = (event: MessageEvent) => {
 			if (event.origin !== location.origin) return;
-			const decoded = previewRelease(event.data);
+			const decoded = decodePreviewRelease(event.data);
 			if (Option.isNone(decoded)) return;
 			const data = decoded.value;
 			const conversation = readPreference(agentMemory);
@@ -197,7 +235,7 @@
 	let savingLocale = false;
 	const chooseLocale = (value: string) => {
 		if (boot?.actor?.kind !== 'member' || fuselage === null) return fork(setLocale(value));
-		const picked = Schema.decodeUnknownOption(PersonalPreferences)({ locale: value });
+		const picked = decodePersonalPreferences({ locale: value });
 		if (Option.isNone(picked)) return;
 		savingLocale = true;
 		fork(
@@ -250,27 +288,7 @@
 							}
 						]
 					},
-					Schema.Struct({
-						sys_user: Schema.Struct({
-							rows: Schema.Array(
-								Schema.Struct({
-									id: Schema.String,
-									revision: Schema.Number,
-									name: Schema.String,
-									preferences: PersonalPreferences
-								})
-							),
-							next: Schema.NullOr(Schema.String),
-							total: Schema.Number
-						}),
-						sys_workspace: Schema.Struct({
-							rows: Schema.Array(
-								Schema.Struct({ id: Schema.String, name: Schema.NullOr(Schema.String) })
-							),
-							next: Schema.NullOr(Schema.String),
-							total: Schema.Number
-						})
-					})
+					PersonalReadAnswer
 				)
 	);
 	const personal = $derived(personalRead?.current?.sys_user.rows[0]);
@@ -349,12 +367,7 @@
 				Effect.tap((outcome) =>
 					Effect.sync(() => {
 						if (outcome.kind === 'committed') {
-							const out = Schema.decodeUnknownOption(
-								Schema.Struct({
-									channel: Schema.Literals(['email', 'sms']),
-									approvals: Schema.Boolean
-								})
-							)(outcome.output);
+							const out = decodeNotificationPreferencesOutput(outcome.output);
 							if (Option.isSome(out) && notificationPrefs !== null) {
 								notificationPrefs = {
 									...notificationPrefs,
@@ -504,6 +517,11 @@
 		},
 		get fuselage() {
 			return fuselage === null || boot === null ? undefined : viewContext();
+		},
+		get ask_agent() {
+			return boot?.surfaces.agent
+				? (selection: AgentSelection) => agent.open({ selection })
+				: undefined;
 		},
 		kinds: {
 			get catalog() {
@@ -917,12 +935,25 @@
 			}
 		);
 	};
+	const canShowTour = (b: ShellBoot | null): boolean =>
+		b !== null &&
+		b.actor?.kind === 'member' &&
+		!b.actor.external &&
+		b.visitor === null &&
+		b.preview === null &&
+		b.workspace.live === undefined &&
+		b.surfaces.agent &&
+		!b.ai_unconfigured;
 	watch(
 		() => pageKey,
 		(key) => {
 			if (key !== null) loadPage(key);
 		}
 	);
+	// Start fetching the initial route chunk in parallel with `/__fuselage/shell` boot (pageKey still gates rendering).
+	// svelte-ignore state_referenced_locally
+	const initialChunk = page_chunk_key(route(config.manifest, url));
+	if (initialChunk !== null) loadPage(initialChunk);
 	let held: { key: string; Page: Component<{ ctx: ShellPageContext }> } | undefined;
 	const Page = $derived.by(() => {
 		const ready = pageKey === null ? undefined : loaded.get(pageKey);
@@ -951,18 +982,11 @@
 		location.reload();
 	});
 	// ⌘K (Ctrl+K) opens Norbius, or closes it when open; ⌘/ (Ctrl+/) opens the finder; ⌘B (Ctrl+B) folds the sidebar
-	let finding = $state(false);
-	let finderOpened = $state(false);
-	watch(
-		() => finding,
-		(open) => {
-			if (open) finderOpened = true;
-		}
-	);
+	let finder = $state<'unmounted' | 'open' | 'closed'>('unmounted');
 	watch(
 		() => url.searchParams.get('find'),
 		(scope) => {
-			if (scope !== null) finding = true;
+			if (scope !== null) finder = 'open';
 		}
 	);
 	create_shortcuts(() => [
@@ -971,7 +995,7 @@
 			allow_in_input: true,
 			enabled: () => boot !== null && boot.visitor === null,
 			handler: () => {
-				finding = !finding;
+				finder = finder === 'open' ? 'closed' : 'open';
 			}
 		},
 		{
@@ -992,6 +1016,16 @@
 			}
 		}
 	]);
+	register_shortcut_scope('shell', t('Workspace'), () =>
+		boot === null || boot.visitor !== null
+			? []
+			: [
+					{ keys: 'mod+/', label: t('Find') },
+					...(!narrow.current ? [{ keys: 'mod+b', label: t('Toggle sidebar') }] : []),
+					...(boot.surfaces.agent ? [{ keys: 'mod+k', label: t('Norbius') }] : []),
+					{ keys: '?', label: t('Keyboard shortcuts') }
+				]
+	);
 	// the live link's state; `closed` means a release closed it: it comes back, and another client is adopted once safe
 	let sync = $state<SyncStatus>('idle');
 	// a release cutover holds the host closed for seconds: requests wait it out, and one notice says why
@@ -1007,8 +1041,24 @@
 		readonly toolbar: { readonly key: string | null };
 	};
 	let tourPresentation = $state<TourPresentation | null>(null);
-	/** The mounted walkthrough, which Norbius starts with a person's goal; absent where no tour is offered. */
-	let tour = $state<{ begin(goal: string): void; start(): void } | null>(null);
+	/** The lazily loaded walkthrough component and instance; zero bytes downloaded until clicked. */
+	let TourComponent = $state<(typeof import('./Tour.svelte'))['default'] | null>(null);
+	let tour = $state<{ start(): void } | null>(null);
+	const tourAvailable = $derived(
+		!billingPaused && !embeddedCommandCenter && canShowTour(boot) && sync !== 'closed'
+	);
+	const openTour = () => {
+		if (!tourAvailable) return;
+		if (tour !== null) {
+			tour.start();
+			return;
+		}
+		void import('./Tour.svelte').then(async (mod) => {
+			TourComponent = mod.default;
+			await tick();
+			tour?.start();
+		});
+	};
 	function presentTour(target: TourTarget | null, finish = false, navigateTo?: string) {
 		if (finish) {
 			// Release controlled menus without closing the destination the user just learned.
@@ -1203,7 +1253,7 @@
 				{t}
 				on_navigate={navigate}
 				on_ask={boot?.surfaces.agent ? (prompt) => agent.open({ prompt }) : null}
-				on_tour={tour === null ? null : () => tour?.start()}
+				on_tour={tourAvailable ? openTour : null}
 			/>
 		{/if}
 	{:else if current.kind === 'page' || current.kind === 'kiosk'}
@@ -1576,7 +1626,7 @@
 						: {}}
 					on_search={() => {
 						navOpen = false;
-						finding = true;
+						finder = 'open';
 					}}
 					on_navigate={go}
 					on_sign_out={sign_out}
@@ -1598,13 +1648,18 @@
 			{/if}
 		{/snippet}
 		<Toaster />
+		<ShortcutHelp
+			title={t('Keyboard shortcuts')}
+			description={t('Press ? anywhere to toggle this list.')}
+			empty={t('No keyboard shortcuts on this view.')}
+		/>
 		<!-- the walkthrough's launcher: an icon beside the bell, in the sidebar and in a phone's top bar -->
-		{#snippet tourLauncher(header: boolean)}{#if tour !== null}<button
+		{#snippet tourLauncher(header: boolean)}{#if tourAvailable}<button
 					type="button"
 					title={t('Show me around')}
 					aria-label={t('Show me around')}
 					data-tour-launcher
-					onclick={() => tour?.start()}
+					onclick={openTour}
 					class={cn(
 						'grid size-8 place-items-center rounded-md p-0 hover:bg-accent',
 						header && 'size-11'
@@ -1697,8 +1752,8 @@
 						<Button variant="outline" onclick={() => location.reload()}>{locale.startsWith('zh') ? '查看恢复步骤' : 'View recovery steps'}</Button>
 					</div>
 				{/if}
-				{#if !billingPaused && !embeddedCommandCenter && canTour(boot) && sync !== 'closed'}
-					<Tour
+				{#if tourAvailable && TourComponent !== null}
+					<TourComponent
 						bind:this={tour}
 						{api}
 						{locale}
@@ -1766,10 +1821,10 @@
 				>
 			{/if}
 		</div>
-		{#if fuselage !== null && !previewEnv && (finding || finderOpened)}
+		{#if fuselage !== null && !previewEnv && finder !== 'unmounted'}
 			{#await import('./finder/Finder.svelte') then { default: Finder }}
 				<Finder
-					bind:open={finding}
+					bind:open={() => finder === 'open', (open) => (finder = open ? 'open' : 'closed')}
 					entries={boot.search}
 					initial_scope={url.searchParams.get('find')}
 					on_close={() => {
@@ -1794,7 +1849,7 @@
 						toast.error(
 							`${t('The page could not be rendered.')} ${error instanceof Error ? error.message : String(error)}`
 						);
-						finding = false;
+						finder = 'closed';
 					}}
 				></span>
 			{/await}

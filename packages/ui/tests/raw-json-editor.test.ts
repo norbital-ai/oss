@@ -143,7 +143,7 @@ it.live('URL JSON distinguishes valid null from invalid text and retains sort st
 		] as const) {
 			assert.deepEqual(
 				readViewUrl(new URLSearchParams({ 'rows.where': raw, 'rows.order': 'name' }), 'rows'),
-				{ where, order: 'name', badJson }
+				{ where, order: 'name', group: null, badJson }
 			);
 		}
 	})

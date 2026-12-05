@@ -1,8 +1,8 @@
 import { required } from './support/required.ts';
-// `ctx.ai.sys_2.infer({ tools: ['read'] })` in an automation: the model reads workspace records as the run's
-// policies over several turns (the agent's `read` tool: granted outputs, row scopes, bounded pages), then edits and
-// submits; a model outside the policies and an ungranted output are refused, a field outside the granted output never
-// reaches the model, `steps` still caps the tool turns, and a run whose policies grant no read cannot offer `read`.
+// `ctx.ai.sys_2.infer({ tools: ['read'] })` in an automation: Code Mode runs `run_js` with `tools.read` as the run's
+// policies over several turns (granted outputs, row scopes, bounded pages), then submits; a model outside the policies
+// and an ungranted output are refused, a field outside the granted output never reaches the model, `steps` still caps
+// the tool turns, and a run whose policies grant no read cannot offer `read`.
 import { type AiRequest, FacilityFailure, Port } from '@norbital-ai/host-api';
 import { describe, expect, it } from '@effect/vitest';
 import { Context, Effect, Exit, Layer, Schema, Scope, Stream } from 'effect';
@@ -217,7 +217,7 @@ const toolResults = (request: AiRequest) =>
 
 describe("sys_2.infer tools: ['read']", () => {
 	it.live(
-		"reads over two turns as the run's policies (refused root and output, a narrow output), then the spent budget leaves the draft tools",
+		"reads over two Code Mode turns as the run's policies (refused root and output, a narrow output), then the spent budget leaves only submit and refuse",
 		() =>
 			Effect.scoped(
 				Effect.gen(function* () {
@@ -225,30 +225,30 @@ describe("sys_2.infer tools: ['read']", () => {
 						use([
 							{
 								id: 'r1',
-								name: 'read',
+								name: 'run_js',
 								input: {
-									request: {
-										purchase_orders: { output: 'matching', where: { supplier: { eq: 'Acme' } } }
-									}
+									code: "return await tools.read({ request: { purchase_orders: { output: 'matching', where: { supplier: { eq: 'Acme' } } } } });"
 								}
 							}
 						]),
 						use([
-							{ id: 'r2', name: 'read', input: { request: { ledgers: {} } } },
-							{ id: 'r3', name: 'read', input: { request: { purchase_orders: {} } } }
+							{
+								id: 'r2',
+								name: 'run_js',
+								input: { code: 'return await tools.read({ request: { ledgers: {} } });' }
+							},
+							{
+								id: 'r3',
+								name: 'run_js',
+								input: { code: 'return await tools.read({ request: { purchase_orders: {} } });' }
+							}
 						]),
 						use([
 							{
-								id: 'p',
-								name: 'edit',
-								input: {
-									ops: [
-										{ path: '/matched', set: true },
-										{ path: '/po', set: 'PO-1' }
-									]
-								}
-							},
-							{ id: 's', name: 'submit', input: {} }
+								id: 's',
+								name: 'submit',
+								input: { value: { matched: true, po: 'PO-1' } }
+							}
 						])
 					]);
 					yield* create(t, route, 'purchase_orders.create', [
@@ -272,51 +272,34 @@ describe("sys_2.infer tools: ['read']", () => {
 					// each model call is a step with a CPU budget of its own, beside the run's
 					expect(units).toBeGreaterThanOrEqual(1 + ai.requests.length);
 					const offered = required(required(ai.requests[0]).tools);
-					// the workspace `read` (a read request) first, then the draft tools
-					expect(offered.map((tool) => tool.name)).toEqual([
-						'read',
-						'edit',
-						'submit',
-						'refuse',
-						'read_answer',
-						'find',
-						'diff'
-					]);
-					// the schema is static: what the run reads is the refusal's list
-					expect(
-						Object.keys(
-							Schema.decodeUnknownSync(
-								Schema.Struct({ properties: Schema.Record(Schema.String, Schema.Json) })
-							)(required(offered[0]).input).properties
-						)
-					).toEqual(['request']);
+					// CodeModeInfer offers `run_js` plus finishing tools (`submit`, `refuse`); `tools.read` is inside `run_js`
+					expect(offered.map((tool) => tool.name)).toEqual(['run_js', 'submit', 'refuse']);
+					expect(required(required(ai.requests[0]).messages[0]).content).toContain('tools.read');
 					// one bounded page of the matcher's `matching` output: the Acme order only, no margin
-					const [page] = toolResults(required(ai.requests[1]));
+					const [pageRaw] = toolResults(required(ai.requests[1]));
 					const rows = Schema.decodeUnknownSync(
-						Schema.Struct({
-							purchase_orders: Schema.Struct({
-								rows: Schema.Array(Schema.Record(Schema.String, Schema.Json))
+						Schema.fromJsonString(
+							Schema.Struct({
+								purchase_orders: Schema.Struct({
+									rows: Schema.Array(Schema.Record(Schema.String, Schema.Json))
+								})
 							})
-						})
-					)(page).purchase_orders.rows;
+						)
+					)(pageRaw).purchase_orders.rows;
 					expect(rows.map((row) => row['number'])).toEqual(['PO-1']);
 					expect(rows[0]).not.toHaveProperty('margin');
 					const [, ledgers, defaults] = toolResults(required(ai.requests[2]));
 					// a root the run's policies cannot read is refused, and the refusal lists the keys it may read and no other
-					expect(ledgers).toEqual({
-						error: "You read no 'ledgers'. Models: invoices, purchase_orders"
+					expect(ledgers).toMatchObject({
+						error: expect.stringContaining("You read no 'ledgers'. Models: invoices, purchase_orders")
 					});
 					// purchase orders' `default` output is not granted: a read naming none is refused, as in ctx.query
 					expect(defaults).toHaveProperty('error');
 					expect(JSON.stringify(defaults)).not.toContain('margin');
-					// steps: 2 spent on the two reads; the final turn offers only the draft tools
+					// steps: 2 spent on the two reads; the final turn offers only `submit` and `refuse`
 					expect(required(required(ai.requests[2]).tools).map((tool) => tool.name)).toEqual([
-						'edit',
 						'submit',
-						'refuse',
-						'read_answer',
-						'find',
-						'diff'
+						'refuse'
 					]);
 				})
 			)

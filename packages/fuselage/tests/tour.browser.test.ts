@@ -343,7 +343,9 @@ it('Norbius starts the same walkthrough with the person’s goal', async () => {
 		}
 	});
 	try {
-		view.begin('Where do I enter trials?');
+		view.start();
+		await page.getByRole('textbox').fill('Where do I enter trials?');
+		await page.getByRole('button', { name: 'Plan' }).click();
 		await expect.element(page.getByRole('button', { name: 'Start' })).toBeVisible();
 		expect(goals).toEqual(['Where do I enter trials?']);
 	} finally {
@@ -380,7 +382,9 @@ it('streams live planning steps while Norbius prepares a route and collapses the
 		}
 	});
 	try {
-		view.begin('Where do I edit pricing floors?');
+		view.start();
+		await page.getByRole('textbox').fill('Where do I edit pricing floors?');
+		await page.getByRole('button', { name: 'Plan' }).click();
 		await expect.element(page.getByText('Planning a route…')).toBeVisible();
 		const panelBox = () => {
 			const rect = document.querySelector('[data-tour-overlay] .panel')?.getBoundingClientRect();
@@ -486,7 +490,9 @@ it('repeats from the original page, restores previous pages on Back, and stays a
 		}
 	});
 	try {
-		view.begin('Show me envoys');
+		view.start();
+		await page.getByRole('textbox').fill('Show me envoys');
+		await page.getByRole('button', { name: 'Plan' }).click();
 		await expect.element(page.getByRole('button', { name: 'Start' })).toBeVisible();
 		const panelBox = () => {
 			const rect = document.querySelector('[data-tour-overlay] .panel')?.getBoundingClientRect();

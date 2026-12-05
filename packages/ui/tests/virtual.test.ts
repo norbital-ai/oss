@@ -10,12 +10,8 @@ import {
 } from '../src/primitives/virtual/virtual.ts';
 import type { VirtualRange } from '../src/primitives/virtual/virtual.svelte.ts';
 import type { KindsHost } from '../src/kinds/context.ts';
-import type { Values } from '../src/model/types.ts';
-import type { LocalLane } from '../src/board/LocalBoard.svelte';
 import type { Value } from '@norbital-ai/store/kind';
-import { Effect, Layer, ManagedRuntime } from 'effect';
-import { mount_edge } from '../src/effect/index.ts';
-import { bare_ctx } from './bare-ctx.ts';
+import { Effect } from 'effect';
 import { browser, required, viewFixture } from './view-fixture.ts';
 
 const { flushSync, mount, tick, unmount } = await import('svelte');
@@ -24,8 +20,6 @@ const { default: VirtualGridHarness } = await import('./virtual-grid-harness.sve
 const { default: ViewHarness } = await import('./view-harness.svelte');
 const { default: Table } = await import('../src/table/Table.svelte');
 const { default: Board } = await import('../src/board/Board.svelte');
-const { default: LocalBoard } = await import('../src/board/LocalBoard.svelte');
-const { createRawSnippet } = await import('svelte');
 
 /** Naive prefix-sum oracle for verifying `SizeTree` and `treeWindowOf`. */
 function prefixOffsets(heights: readonly number[]): [number, ...number[]] {
@@ -376,7 +370,7 @@ it.live('Table retains previous page rows without flashing to a skeleton while t
 	})
 );
 
-it.live('Board keeps existing lane cards mounted while growing its single live page query and LocalBoard virtualizes long lanes', () =>
+it.live('Board keeps existing lane cards mounted while growing its single live page query', () =>
 	Effect.gen(function* () {
 		const catalog = {
 			jobs: {
@@ -453,40 +447,6 @@ it.live('Board keeps existing lane cards mounted while growing its single live p
 			yield* browser(() => unmount(app));
 			target.remove();
 			history.replaceState(null, '', '/');
-		}
-
-		// LocalBoard virtualizes lanes past threshold (25 cards) instead of mounting every card in the DOM.
-		const disposeEdge = mount_edge(ManagedRuntime.make(Layer.empty));
-		const localTarget = document.body.appendChild(document.createElement('div'));
-		const localRows = Array.from({ length: 120 }, (_, i) => ({
-			id: `lb-${i}`,
-			title: `Item ${i}`,
-			stage: 'open'
-		}));
-		const cardSnippet = createRawSnippet<[{ row: Values; lane: LocalLane }]>(
-			(arg) => ({ render: () => `<span>${String(arg().row['title'] ?? '')}</span>` })
-		);
-		const localApp = mount(LocalBoard, {
-			target: localTarget,
-			props: {
-				ctx: bare_ctx(),
-				of: localRows,
-				by: 'stage',
-				lanes: [{ value: 'open', label: 'Open' }],
-				card: cardSnippet,
-				fields: ['title'],
-				key: 'local-virtual',
-				toolbar: false
-			}
-		});
-		try {
-			yield* browser(settle);
-			const mounted = localTarget.querySelectorAll('[data-board-card]').length;
-			assert.ok(mounted > 0 && mounted < 60, `expected virtualized local lane, got ${mounted}`);
-		} finally {
-			yield* browser(() => unmount(localApp));
-			yield* browser(disposeEdge);
-			localTarget.remove();
 		}
 	})
 );

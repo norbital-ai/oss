@@ -20,7 +20,7 @@ import { row as systemRow } from '../../system/rows.ts';
 import { Chain } from '../../write/sql.ts';
 import { MODEL_FILES } from '../ai.ts';
 import { outputText, size } from '../context.ts';
-import { isObj } from '../draft.ts';
+import { isObj } from '../json.ts';
 import type { AgentEngine as Engine } from '../index.ts';
 import {
 	cached,
@@ -77,6 +77,15 @@ const InputFile = systemRow('sys_file', ['id', 'name', 'mime', 'key', 'size']);
 const SourceFile = systemRow('sys_file', ['id', 'name', 'mime', 'size', 'key', 'sha256']);
 const ReferenceFile = systemRow('sys_file', ['key', 'size']);
 const ReferenceJson = Schema.fromJsonString(ReferenceIndex);
+const decodeReferenceJson = Schema.decodeUnknownOption(ReferenceJson);
+const AddedOutputResult = Schema.Struct({
+	...CapturedResult.fields,
+	output: Schema.NullOr(Schema.String)
+});
+const decodeJsonStringEffect = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json));
+const decodeJsonStringOption = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
+const decodeJsonEffect = Schema.decodeUnknownEffect(Schema.Json);
+const decodeJsonArray = Schema.decodeUnknownOption(Schema.Array(Schema.Json));
 
 const IngestFileRef = Schema.Struct({
 	id: Schema.String,
@@ -126,11 +135,13 @@ const isReadyIngest = (
 	entry: typeof IngestEntry.Type
 ): entry is Extract<typeof IngestEntry.Type, { readonly ingest: { readonly status: 'ready' } }> =>
 	entry.ingest.status === 'ready';
+const decodeIngestEntry = Schema.decodeUnknownOption(IngestEntry);
 
 const FileRefs = Schema.Struct({ files: Schema.Array(Schema.Struct({ id: Schema.String })) });
+const decodeFileRefs = Schema.decodeUnknownOption(FileRefs);
 
 export const namedFiles = (input: Json) =>
-	Option.match(Schema.decodeUnknownOption(FileRefs)(input), {
+	Option.match(decodeFileRefs(input), {
 		onNone: () => [],
 		onSome: ({ files }) => files
 	});
@@ -196,9 +207,7 @@ export const inputOfFile = Effect.fn('AgentTool.inputOfFile')(function* (
 			error: `That file is over ${MODEL_FILES.fileBytes / 1024 / 1024} MiB; split the input.`
 		};
 	const bytes = yield* files.get(f.key, MODEL_FILES.fileBytes).pipe(Port.call('files', 30000));
-	return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))(
-		new TextDecoder().decode(bytes)
-	).pipe(
+	return yield* decodeJsonStringEffect(new TextDecoder().decode(bytes)).pipe(
 		Effect.map((input) => ({ input })),
 		Effect.catch((error) => Effect.succeed({ error: `That file is not JSON: ${error.message}` }))
 	);
@@ -288,7 +297,7 @@ const referenceIndex = Effect.fn('Agents.referenceIndex')(function* (x: ToolCont
 	});
 	if (row === undefined)
 		return `No repository reference '${name}' is yours: bring it in with reference first.`;
-	const index = Schema.decodeUnknownOption(ReferenceJson)(
+	const index = decodeReferenceJson(
 		new TextDecoder().decode(yield* files.get(row.key, row.size))
 	);
 	return Option.isNone(index) ? `The reference ${name} cannot be read.` : index.value;
@@ -482,7 +491,7 @@ export function bindFileTools(
 			if (seen === 'shown') yield* tiled(got.bytes, fileId ?? got.mime);
 			return ok({ attached: ATTACHED[seen] });
 		}
-		const answer = yield* Schema.decodeUnknownEffect(Schema.Json)(got).pipe(
+		const answer = yield* decodeJsonEffect(got).pipe(
 			Effect.mapError((error) => FuselageError.make('invalid_input', 'decode', error.message, error))
 		);
 		return isObj(answer) && typeof answer['text'] === 'string'
@@ -497,7 +506,7 @@ export function bindFileTools(
 		]);
 		const outputs = r?.rows[0]?.['outputs'];
 		return (Array.isArray(outputs) ? outputs : []).flatMap((o) =>
-			Option.toArray(Schema.decodeUnknownOption(IngestEntry)(o))
+			Option.toArray(decodeIngestEntry(o))
 		);
 	});
 
@@ -628,7 +637,7 @@ export function bindFileTools(
 			const run = `run_js { files: [{ id: '${html.id}' }] }`;
 			if (i.text !== undefined && i.text !== '')
 				return err(`${o} is data, not lines: find it with ${run}.`);
-			const json = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))(text);
+			const json = decodeJsonStringOption(text);
 			if (Option.isNone(json))
 				return err(`The ingest ${o} is no longer readable: ingest the file again.`);
 			return ok({
@@ -719,7 +728,7 @@ export function bindFileTools(
 			x.engine.db.write,
 			x.engine.live.publish,
 			chain,
-			Schema.Struct({ ...CapturedResult.fields, output: Schema.NullOr(Schema.String) }),
+			AddedOutputResult,
 			'(SELECT output FROM added) AS output'
 		);
 		if (output === null)
@@ -835,7 +844,7 @@ export function bindFileTools(
 			const run = (f: StoredFile | undefined) =>
 				f === undefined ? '' : `${f.name.split('/').pop()} ${f.id} — run_js { files: [{ id }] }`;
 			if (stored.kind === 'data') {
-				const json = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))(main);
+				const json = decodeJsonStringOption(main);
 				return {
 					title,
 					lines: [
@@ -1026,7 +1035,7 @@ export function bindFileTools(
 		const ready = (yield* ingests()).findLast((o) => o.ingest.output === started.output);
 		if (ready === undefined) return err('This conversation is gone.');
 		const answer = yield* readIngest(ready, i),
-			said = Schema.decodeUnknownOption(Schema.Array(Schema.Json))(
+			said = decodeJsonArray(
 				Predicate.isObject(settled.result) ? settled.result['lines'] : undefined
 			);
 		if (!('result' in answer) || Option.isNone(said)) return answer;

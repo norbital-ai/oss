@@ -1,7 +1,6 @@
 // Composable hierarchical tree behavior: expand/collapse nodes, flattened visible rows with
 // depth metadata, WAI-ARIA TreeView keyboard navigation (ArrowUp/Down/Left/Right, Home/End,
 // typeahead), path-to-tree builder, cascading tri-state checkboxes and automatic focus recovery.
-import { register_control } from './controls.svelte.js';
 import { create_roving_focus } from './roving-focus.svelte.js';
 import { create_selection, type SelectionMode } from './selection.svelte.js';
 import { create_typeahead } from './typeahead.svelte.js';
@@ -49,8 +48,6 @@ export type TreeOptions<T = unknown> = {
 	readonly selected?: () => readonly string[];
 	/** Called when selection changes. */
 	readonly on_select?: (ids: readonly string[]) => void;
-	/** Optional semantic control registration for Norbius's `page` bridge. */
-	readonly control?: { readonly id: string; readonly label?: string };
 };
 
 /** Return value of `create_tree`. */
@@ -235,7 +232,7 @@ function flatten<T>(
 
 /**
  * Headless WAI-ARIA tree behavior with ArrowRight expand/descend, ArrowLeft collapse/ascend,
- * typeahead, roving tabindex, focus recovery on collapse, selection and optional agent control registration.
+ * typeahead, roving tabindex, focus recovery on collapse and selection.
  */
 export function create_tree<T = unknown>(options: TreeOptions<T>) {
 	let internalExpanded = $state<readonly string[]>(options.default_expanded ?? []);
@@ -317,33 +314,6 @@ export function create_tree<T = unknown>(options: TreeOptions<T>) {
 		}
 		roving.root_attrs().onkeydown(event);
 		if (!event.defaultPrevented) typeahead.onkeydown(event);
-	}
-
-	if (options.control !== undefined) {
-		const meta = options.control;
-		$effect(() =>
-			register_control({
-				id: meta.id,
-				kind: 'tree',
-				...(meta.label !== undefined ? { label: meta.label } : {}),
-				state: () => ({ selected: selection.selected, expanded: expandedIds, visible: visibleIds.length }),
-				items: () => rows.filter((r) => !r.disabled).map((r) => ({ value: r.id, label: r.label })),
-				actions: {
-					select: (id) => {
-						if (typeof id === 'string') selection.choose(id);
-					},
-					expand: (id) => {
-						if (typeof id === 'string') expand(id);
-					},
-					collapse: (id) => {
-						if (typeof id === 'string') collapse(id);
-					},
-					toggle_expand: (id) => {
-						if (typeof id === 'string') toggle_expand(id);
-					}
-				}
-			})
-		);
 	}
 
 	return {

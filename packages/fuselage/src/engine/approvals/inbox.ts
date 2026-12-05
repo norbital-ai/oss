@@ -25,13 +25,12 @@ export type InboxRequest = Omit<typeof Open.Type, 'state' | 'user' | 'route' | '
 };
 
 // Eligibility filters the bounded candidate set; these are private rows, never a caller's model read.
-// ponytail: decided requests scan every request row; index requestor if request history grows large
 export const inboxSql = (auth: Authority): Sql => ({
 	text: `SELECT a.id::text AS id, a.state, a.collection AS model, a.record, a.action, a.requestor, a.requestor_user AS "user", a.step, a.route, a.at::text AS at,
 	coalesce(u.name, u.email, a.requestor) AS by,
 	(SELECT e ->> 'label' FROM jsonb_array_elements(a.log) WITH ORDINALITY x(e, n) WHERE e ? 'label' ORDER BY n DESC LIMIT 1) AS label,
 	a.log @> jsonb_build_array(jsonb_build_object('by', $1::text)) AS decided
-	FROM fus_approvals a LEFT JOIN sys_user u ON a.requestor = 'member:' || u.id
+	FROM fus_approvals a LEFT JOIN sys_user u ON u.id = a.requestor_user
 	WHERE ${open_sql('a.state')} OR a.requestor = $1 OR a.log @> jsonb_build_array(jsonb_build_object('by', $1::text))
 	ORDER BY a.at DESC LIMIT 2000`,
 	params: [actor_ref(auth.actor)]

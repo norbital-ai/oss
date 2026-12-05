@@ -1,9 +1,9 @@
 /// <reference types="node" />
-// The confined bundler, kernel side: one rolldown process per host
-// (`process.ts`), one bundle at a time, serving one tenant for its life. It is replaced when the next bundle is another
-// tenant's, on a malformed reply or an exit, and past its recycle threshold after a bundle; its whole CPU, start-up
-// included, is read from outside it and billed to that tenant. It holds a serving CPU slot while it bundles. Bundles are
-// cached by (tenant, tree digest, entry, rolldown version).
+// The confined bundler, kernel side: a bounded per-tenant LRU pool of rolldown processes (`process.ts`,
+// `MAX_LIVE_BUNDLERS = 4`), one bundle at a time, each process serving one tenant for its life. The least-recently-used
+// process is evicted when the pool is full, or replaced on a malformed reply, exit, or past its recycle threshold after
+// a bundle; its whole CPU, start-up included, is read from outside it and billed to that tenant. It holds a serving CPU
+// slot while it bundles. Bundles are cached by (tenant, tree digest, entry, rolldown version).
 //
 // Containment: an empty environment, every byte over IPC, Node's permission model (reads of its own code and rolldown's
 // only; rolldown is a native addon, which that model cannot hold), and the OS: macOS `sandbox-exec` (no network, no
@@ -44,7 +44,7 @@ type BundlerCounts = {
 	readonly started: number;
 	/** Bundles the process built: a cache hit builds none. */
 	readonly built: number;
-	/** The live process's pid. */
+	/** The pid of the most recently active bundler process in the per-tenant LRU pool. */
 	readonly pid: number | undefined;
 };
 type NodeBundler = {
@@ -235,10 +235,12 @@ export const bundler = Effect.fn('node.bundler')(function* (options: BundlerOpti
 	const gate = yield* Semaphore.make(1);
 	const run = yield* FiberSet.makeRuntimePromise();
 	const cache = new Map<string, { readonly bundled: Bundled; readonly bytes: number }>();
+	const MAX_LIVE_BUNDLERS = 4;
+	const pool = new Map<string, Live>();
 	let cached = 0,
 		started = 0,
 		built = 0,
-		live: Live | undefined;
+		lastPid: number | undefined;
 
 	const bill = (proc: Live) =>
 		Effect.gen(function* () {
@@ -249,13 +251,17 @@ export const bundler = Effect.fn('node.bundler')(function* (options: BundlerOpti
 			return used;
 		});
 	/** Its CPU not yet billed goes to the tenant it served; then it is stopped. */
-	const retire = Effect.suspend(() => {
-		const proc = live;
-		live = undefined;
-		return proc === undefined
-			? Effect.void
-			: bill(proc).pipe(Effect.ensuring(Effect.sync(() => proc.child.kill('SIGKILL'))));
-	});
+	const retireOne = (tenant: string) =>
+		Effect.suspend(() => {
+			const proc = pool.get(tenant);
+			if (proc === undefined) return Effect.void;
+			pool.delete(tenant);
+			if (lastPid === proc.pid) lastPid = undefined;
+			return bill(proc).pipe(Effect.ensuring(Effect.sync(() => proc.child.kill('SIGKILL'))));
+		});
+	const retireAll = Effect.suspend(() =>
+		Effect.forEach([...pool.keys()], retireOne, { discard: true })
+	);
 	const start = (tenant: string): Live => {
 		const child = spawn(command.file, command.args, {
 			cwd: '/',
@@ -280,11 +286,16 @@ export const bundler = Effect.fn('node.bundler')(function* (options: BundlerOpti
 		const exited = () => {
 			for (const answer of replies.values()) answer({ exited: stderr.slice(0, 300) });
 			replies.clear();
-			if (live?.child === child) live = undefined;
+			const current = pool.get(tenant);
+			if (current?.child === child) {
+				pool.delete(tenant);
+				if (lastPid === child.pid) lastPid = undefined;
+			}
 		};
 		child.on('exit', exited);
 		child.on('error', exited);
 		started++;
+		lastPid = child.pid;
 		return { child, pid: child.pid, tenant, replies, billed: 0n, next: 0 };
 	};
 	const ask = (proc: Live, request: BundleRequest) =>
@@ -341,8 +352,20 @@ export const bundler = Effect.fn('node.bundler')(function* (options: BundlerOpti
 						const again = hit(key);
 						if (again !== undefined) return again;
 						yield* slot(tenant);
-						if (live !== undefined && live.tenant !== tenant) yield* retire;
-						const proc = live ?? (live = start(tenant));
+						let proc = pool.get(tenant);
+						if (proc !== undefined) {
+							pool.delete(tenant);
+							pool.set(tenant, proc);
+							lastPid = proc.pid;
+						} else {
+							while (pool.size >= MAX_LIVE_BUNDLERS) {
+								const oldest = pool.keys().next().value;
+								if (oldest === undefined) break;
+								yield* retireOne(oldest);
+							}
+							proc = start(tenant);
+							pool.set(tenant, proc);
+						}
 						const reply = yield* ask(proc, request);
 						built++;
 						const used = yield* bill(proc);
@@ -352,12 +375,12 @@ export const bundler = Effect.fn('node.bundler')(function* (options: BundlerOpti
 							onSome: (r) => ('code' in r ? r.code.length + r.map.length : 0)
 						});
 						if (Option.isNone(decoded) || size > BUNDLER.replyBytes) {
-							yield* retire;
+							yield* retireOne(tenant);
 							return failed(
 								Predicate.isObject(reply) && 'exited' in reply ? 'it stopped' : 'a malformed reply'
 							);
 						}
-						if (used === undefined || used.rss > recycleBytes) yield* retire;
+						if (used === undefined || used.rss > recycleBytes) yield* retireOne(tenant);
 						const bundled: Bundled =
 							'code' in decoded.value
 								? { code: decoded.value.code, map: decoded.value.map }
@@ -368,11 +391,11 @@ export const bundler = Effect.fn('node.bundler')(function* (options: BundlerOpti
 				)
 			);
 		});
-	yield* Effect.addFinalizer(() => retire);
+	yield* Effect.addFinalizer(() => retireAll);
 	return {
 		port: (tenant) => ({
 			bundle: (request, signal) => run(build(tenant, request), { signal })
 		}),
-		counts: () => ({ started, built, pid: live?.pid })
+		counts: () => ({ started, built, pid: lastPid })
 	} satisfies NodeBundler;
 });

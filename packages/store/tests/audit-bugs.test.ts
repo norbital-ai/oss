@@ -3,8 +3,7 @@ import { describe, expect, it } from '@effect/vitest';
 import { Effect, Result } from 'effect';
 import { catalog_of, order, own_pred_sql, UNSORTABLE, where, type Pred } from '../src/index.ts';
 import type { Json } from '../src/values.ts';
-import { schema, table } from '../src/index.ts';
-import { database, exec } from './support.ts';
+import { database, exec, schema, table } from './support.ts';
 
 /** The titles of three rows (one null) a write-side predicate admits, as a same-row guard evaluates it. */
 const admitted = (pred: Pred) =>

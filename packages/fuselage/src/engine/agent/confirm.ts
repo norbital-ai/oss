@@ -8,7 +8,7 @@ import { sql } from '../db/sql.ts';
 import type { EngineError } from '../errors.ts';
 import { type Logs, Mcp } from '../ports.ts';
 import { bounded, storedToolResult } from './context.ts';
-import { isObj } from './draft.ts';
+import { isObj } from './json.ts';
 import { expandPermissionScope, scopeMatches } from './code-mode-lint.ts';
 import { clipTraceArgs, executeFrozenHttp, summarizeCrossing } from './run-js.ts';
 import { mcpSessions } from './mcp.ts';
@@ -230,7 +230,7 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 						);
 						return { shown: bounded(result).value, whole: result };
 					}
-					// Direct execution for held tool calls (MCP, page, run_js, download, host tools, run_tool):
+					// Direct execution for held tool calls (run_js, host tools):
 					// execute once with stored arguments and settle the real result directly, avoiding an extra LLM echo round-trip.
 					return yield* Effect.scoped(
 						Effect.gen(function* () {
@@ -278,6 +278,7 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 								zooms: new Map(),
 								files,
 								failures: new Map(),
+								failureTools: new Map(),
 								replayed: new Set(),
 								mcpTools: null,
 								mcpFor: '',
@@ -304,11 +305,7 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 								stop
 							});
 							const { ctx } = yield* buildContext(conv, authority, as, rows, 'agent', external);
-							const approvedKey =
-								call.name === 'run_tool' && isObj(call.input) && typeof call.input['name'] === 'string'
-									? callKey(call.input['name'], call.input['input'] ?? {})
-									: callKey(call.name, call.input);
-							const granted = new Set<string>([approvedKey]);
+							const granted = new Set<string>([callKey(call.name, call.input)]);
 							if (confirmation.inner !== undefined) {
 								granted.add(callKey(confirmation.inner.name, confirmation.inner.input));
 							}

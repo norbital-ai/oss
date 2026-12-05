@@ -14,8 +14,8 @@ type SecretDecl = { label: string; description?: string };
  * Declares secret names and their Settings labels in `src/+secrets.ts`. This is metadata, never a place for values.
  * Administrators supply values at runtime; the host seals them in the tenant store. Refer to a declared name when
  * configuring an integration or MCP connection rather than copying its value into source or browser code. Once the
- * declaration is live, `page { configure: { capability: 'secret.set', record: '<NAME>' } }` in a web conversation opens the native
- * write-only form; the value is never read back or sent through chat.
+ * declaration is live, administrators configure values in native Settings → Secrets (write-only form); the value is
+ * never read back or sent through chat.
  * @param spec UPPER_SNAKE names with labels and optional help text.
  * @returns The declaration unchanged; declaring a name neither supplies nor verifies its runtime value.
  * @example
@@ -241,7 +241,7 @@ export function workspace<const S extends WorkspaceBase>(
 	return spec;
 }
 
-/** Semantic page controls. The owning component still decides whether each control is mounted and enabled. */
+/** Semantic page landmarks for walkthroughs. The owning component decides whether each landmark is mounted and visible. */
 export const PageLandmarks = Schema.Record(
 	Schema.String,
 	Schema.Struct({
@@ -395,14 +395,30 @@ export function group<const S extends GroupSpec>(
 	return spec;
 }
 
+/** Options for a locale message catalogue (`messages(entries, options)`). */
+export type MessagesOptions = {
+	/** Opt in to a sparse locale override: missing base keys fall back to the base catalogue instead of failing `check/messages-missing`. */
+	readonly partial?: boolean;
+};
+
+/** Non-enumerable symbol tagging a sparse (`{ partial: true }`) locale catalogue. */
+export const PARTIAL_MESSAGES: unique symbol = Symbol.for('norbital.fuselage.partial_messages');
+
 /**
  * `src/i18n/+messages.ts` (the base catalogue) and `src/i18n/+<locale>.messages.ts`: message keys to text with `{name}`
  * placeholders. A locale mirrors the base's keys (checked by `Verify`), except native model captions
  * (`models.<model>.label|singular|fields.<field>…`), which it may translate alone: the base humanizes the declared
- * name. Every locale ships, and the viewer's choice selects one at boot; pages read it with `fuselage.t`.
+ * name. Pass `{ partial: true }` on a locale file to supply only sparse overrides while falling back to the base text.
+ * Every locale ships, and the viewer's choice selects one at boot; pages read it with `fuselage.t`.
  * @example
  * export default messages({ 'app.crm.title': 'CRM', 'jobs.assigned': 'Assigned to {name}' });
  */
-export function messages<const M extends { readonly [key: string]: string }>(spec: M): M {
-	return spec;
+export function messages<const M extends { readonly [key: string]: string }>(
+	spec: M,
+	options?: MessagesOptions
+): M {
+	if (options?.partial !== true) return spec;
+	const out: M = { ...spec };
+	Object.defineProperty(out, PARTIAL_MESSAGES, { value: true });
+	return out;
 }

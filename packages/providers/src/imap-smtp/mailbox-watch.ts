@@ -175,8 +175,18 @@ export const mailboxWatch = Effect.fn('Mailbox.watch')(function* (options: Watch
 			let history: number[] = [],
 				historyAt = 0,
 				historyThrough = 0;
-			/** Every message this connection has identified, `null` for what is not stored: the UIDs a delete names. */
+			/** Bounded LRU cache of UIDs this connection has identified (`null` for unstored): caps memory on large mailboxes. */
+			const MAX_KNOWN_UIDS = 10_000;
 			const known = new Map<number, Seen | null>();
+			const remember = (uid: number, seen: Seen | null) => {
+				if (known.has(uid)) known.delete(uid);
+				known.set(uid, seen);
+				while (known.size > MAX_KNOWN_UIDS) {
+					const oldest = known.keys().next().value;
+					if (oldest === undefined) break;
+					known.delete(oldest);
+				}
+			};
 			const fallback = (uid: number) => `imap-${validity}-${uid}`;
 			const read = (uid: number, maxLength: number) =>
 				mailCall('read IMAP message', () =>
@@ -202,7 +212,7 @@ export const mailboxWatch = Effect.fn('Mailbox.watch')(function* (options: Watch
 								history: Date.parse(receivedAt ?? '') < Date.parse(began ?? '') - REPLY_MS,
 								files: cut ? filesOf(message.bodyStructure) : undefined
 							});
-							if (seen !== undefined) known.set(uid, seen);
+							if (seen !== undefined) remember(uid, seen);
 							accepted(uid);
 						}),
 					{ discard: true }
@@ -299,7 +309,7 @@ export const mailboxWatch = Effect.fn('Mailbox.watch')(function* (options: Watch
 												.peek(row.headers, fallback(row.uid), arrival(row.internalDate), [])
 												.pipe(
 													Effect.map((page) => {
-														known.set(row.uid, page && { id: page.id, thread: page.thread });
+														remember(row.uid, page && { id: page.id, thread: page.thread });
 													})
 												)
 								)

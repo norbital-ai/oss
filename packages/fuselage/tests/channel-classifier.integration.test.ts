@@ -186,19 +186,31 @@ describe('unified 2-way channel pipeline, anti-loop, and steerable system agent 
 				let step = 0;
 				const fileIdFromReq = (req: AiRequest): string => {
 					const raw = JSON.stringify(req.messages);
-					const match = /"files":\[\{"id":"([^"]+)"/.exec(raw);
+					const match = /\\"files\\":\[\{\\"id\\":\\"([^\\"]+)\\"/.exec(raw) ?? /"files":\[\{"id":"([^"]+)"/.exec(raw);
 					return match?.[1] ?? '';
 				};
 				const scripted: ((req: AiRequest) => AiResponse)[] = [
 					() => ({
 						content: '',
-						tool_calls: [{ id: 'tc-1', name: 'read_messages', input: { integration: 'wa_smart', limit: 5 } }],
+						tool_calls: [
+							{
+								id: 'tc-1',
+								name: 'run_js',
+								input: { code: 'return await tools.read_messages({ integration: "wa_smart", limit: 5 });' }
+							}
+						],
 						finish: 'tool',
 						usage: { input: 10, output: 10 }
 					}),
 					(req) => ({
 						content: '',
-						tool_calls: [{ id: 'tc-2', name: 'read_file', input: { id: fileIdFromReq(req) } }],
+						tool_calls: [
+							{
+								id: 'tc-2',
+								name: 'run_js',
+								input: { code: `return await tools.read_file(${JSON.stringify({ id: fileIdFromReq(req) })});` }
+							}
+						],
 						finish: 'tool',
 						usage: { input: 10, output: 10 }
 					}),
@@ -462,6 +474,13 @@ describe('unified 2-way channel pipeline, anti-loop, and steerable system agent 
 				expect(readMsgTool?.role).toBe('tool');
 				expect(readFileTool?.role).toBe('tool');
 				if (readMsgTool?.role === 'tool') {
+					const rawResult =
+						typeof readMsgTool.content.result === 'string'
+							? Option.getOrElse(
+									Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))(readMsgTool.content.result),
+									() => readMsgTool.content.result
+								)
+							: readMsgTool.content.result;
 					const payload = yield* Schema.decodeUnknownEffect(
 						Schema.Struct({
 							messages: Schema.Array(
@@ -475,7 +494,7 @@ describe('unified 2-way channel pipeline, anti-loop, and steerable system agent 
 								})
 							)
 						})
-					)(readMsgTool.content.result);
+					)(rawResult);
 					const withFile = payload.messages.find((m) => m.id === msgId);
 					expect(withFile?.integration).toBe('wa_smart');
 					expect(withFile?.files?.[0]?.id).toBe(fileRow.id);

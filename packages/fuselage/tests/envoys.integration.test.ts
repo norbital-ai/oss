@@ -165,13 +165,15 @@ function scriptedAi(sent: (instance: string) => string[]) {
 							tool_calls: [
 								{
 									id: `c${++n}`,
-									name: 'act',
+									name: 'run_js',
 									input: {
-										acts: {
-											'jobs.update': [
-												{ target: { id: present(close[1]), revision: 1 }, set: { status: 'done' } }
-											]
-										}
+										code: `return await tools.act(${JSON.stringify({
+											acts: {
+												'jobs.update': [
+													{ target: { id: present(close[1]), revision: 1 }, set: { status: 'done' } }
+												]
+											}
+										})});`
 									}
 								}
 							],

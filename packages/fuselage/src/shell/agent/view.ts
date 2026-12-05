@@ -211,38 +211,15 @@ export const callableWords = (callable: string) => {
 /** A read's keys with their options. */
 export const readsOf = (a: Args): readonly (readonly [string, unknown])[] =>
 	Object.entries(obj(a['request']));
-/** A draft JSON pointer path without its leading slash. */
-const draftPath = (path: string) => path.replace(/^\//, '');
 const VIEWS: { readonly [tool: string]: (a: Args) => StepView } = {
-	// an inference's draft read names a path (`{ path, fields }`); the agent's record read is a layer map, keyed by its models
-	read: (a) =>
-		typeof a['path'] === 'string'
-			? { icon: 'lucide:file-search', verb: 'Read the draft', target: draftPath(a['path']) }
-			: {
-					icon: 'lucide:database',
-					verb: readsOf(a).some(([, layer]) => obj(layer)['aggregate'] !== undefined)
-						? 'Counted'
-						: 'Read',
-					target: readsOf(a)
-						.map(([key]) => key)
-						.filter((key) => !key.includes('.'))
-						.map((key) => key.replace(/^\$/, '').replace(/_/g, ' '))
-						.join(', ')
-				},
-	// an inference's answer, built on its draft
-	find: (a) => ({ icon: 'lucide:text-search', verb: 'Searched the draft', target: str(a['text']) }),
-	edit: (a) => {
-		const paths = Arr.isArray(a['ops']) ? a['ops'].map((op: unknown) => str(obj(op)['path'])) : [];
-		return {
-			icon: 'lucide:pencil',
-			verb: 'Edited the draft',
-			target: paths.length === 1 ? draftPath(paths[0] ?? '') : `${paths.length} changes`
-		};
-	},
-	diff: (a) => ({
-		icon: 'lucide:git-compare',
-		verb: 'Checked the changes',
-		target: draftPath(str(a['path']))
+	read: (a) => ({
+		icon: 'lucide:database',
+		verb: readsOf(a).some(([, layer]) => obj(layer)['aggregate'] !== undefined) ? 'Counted' : 'Read',
+		target: readsOf(a)
+			.map(([key]) => key)
+			.filter((key) => !key.includes('.'))
+			.map((key) => key.replace(/^\$/, '').replace(/_/g, ' '))
+			.join(', ')
 	}),
 	submit: () => ({ icon: 'lucide:send', verb: 'Submitted the answer', target: '' }),
 	act: (a) => ({
@@ -318,29 +295,6 @@ const VIEWS: { readonly [tool: string]: (a: Args) => StepView } = {
 		target: str(a['name']),
 		code: { text: str(a['markdown']), language: 'plaintext' }
 	}),
-	page: (a) => ({
-		icon:
-			typeof a['path'] === 'string'
-				? 'lucide:arrow-up-right'
-				: typeof a['tour'] === 'string'
-					? 'lucide:compass'
-					: 'lucide:mouse-pointer-click',
-		verb:
-			typeof a['path'] === 'string'
-				? 'Opened a page'
-				: typeof a['tour'] === 'string'
-					? 'Started a walkthrough'
-					: typeof a['highlight'] === 'string'
-						? 'Pointed at'
-						: 'Used your page',
-		target:
-			str(a['path']) ||
-			str(a['tour']) ||
-			str(a['click']) ||
-			str(a['highlight']) ||
-			str(obj(a['type'])['label']) ||
-			str(a['preview'])
-	}),
 	describe_workspace: (a) => ({
 		icon: 'lucide:map',
 		verb: 'Looked up the workspace',
@@ -370,65 +324,6 @@ const VIEWS: { readonly [tool: string]: (a: Args) => StepView } = {
 					code: { text: str(a['code']), language: 'javascript' }
 				}
 };
-const WHERE_OPS: { readonly [op: string]: string } = {
-	eq: '=',
-	ne: '≠',
-	lt: '<',
-	lte: '≤',
-	gt: '>',
-	gte: '≥',
-	in: 'in',
-	like: '~'
-};
-const operand = (v: unknown): string =>
-	Arr.isArray(v)
-		? v.map(operand).join(', ')
-		: typeof v === 'string'
-			? v
-			: typeof obj(v)['var'] === 'string'
-				? str(obj(v)['var'])
-				: JSON.stringify(v);
-/** One where's conditions in words: `status = pending`, `any of (…)`, a relation's `lines some (…)`. */
-const whereChips = (where: unknown): string[] =>
-	Object.entries(obj(where)).flatMap(([key, value]) => {
-		if (key === 'and') return Arr.isArray(value) ? value.flatMap(whereChips) : [];
-		if (key === 'or')
-			return Arr.isArray(value) ? [`any of (${value.flatMap(whereChips).join(', ')})`] : [];
-		if (key === 'not') return [`not (${whereChips(value).join(', ')})`];
-		if (key === '$search') return [`"${operand(value)}"`];
-		return Object.entries(obj(value)).map(([op, given]) =>
-			op === 'is_null'
-				? `${key} ${given === true ? 'is empty' : 'is set'}`
-				: Object.hasOwn(WHERE_OPS, op)
-					? `${key} ${WHERE_OPS[op]} ${operand(given)}`
-					: `${key} ${op} (${whereChips(given).join(', ') || operand(given)})`
-		);
-	});
-/** A read key's options as a person reads them: its filters, order, search, grouping and bounds, one chip each. */
-export function readChips(layer: unknown): string[] {
-	const o = obj(layer),
-		aggregate = obj(o['aggregate']);
-	return [
-		...whereChips(o['where']),
-		...(typeof o['search'] === 'string' ? [`"${o['search']}"`] : []),
-		...[o['order_by']]
-			.flat()
-			.flatMap((by) =>
-				typeof by === 'string'
-					? [`↑ ${by}`]
-					: Object.entries(obj(by)).map(([f, dir]) => `${dir === 'desc' ? '↓' : '↑'} ${f}`)
-			),
-		...(o['aggregate'] === undefined
-			? []
-			: [
-					Object.keys(aggregate)
-						.filter((k) => k !== 'by')
-						.join(', ') + (aggregate['by'] === undefined ? '' : ` by ${operand(aggregate['by'])}`)
-				]),
-		...(Arr.isArray(o['fields']) ? [`${o['fields'].length} fields`] : []),
-		...(typeof o['limit'] === 'number' ? [`limit ${o['limit']}`] : [])
-	].filter((chip) => chip !== '');
-}
 
 /** One linear step on the compacted Code Mode execution rail (consecutive identical looped calls collapsed). */
 export type TraceRailItem = {
@@ -563,7 +458,6 @@ export function scopeWords(scope: string | undefined): string {
 	if (scope.startsWith('run:')) return `Run ${handle_words(scope.slice(4))}`;
 	if (scope.startsWith('decide:')) return `${humanise(scope.slice(7))} approval`;
 	if (scope === 'http:send') return 'Send HTTP requests';
-	if (scope === 'page') return 'Page actions';
 	if (scope === 'invite') return 'Invite members';
 	if (scope.startsWith('mcp:')) return `${humanise(scope.slice(4))} tools`;
 	if (scope.startsWith('tool:')) return handle_words(scope.slice(5));
@@ -747,8 +641,9 @@ export function stepView(
 	return { icon: 'lucide:wrench', verb: humanise(name), target: toolTarget(a) };
 }
 
+const decodeJsonString = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 const parsed = (text: string | undefined): unknown =>
-	Option.getOrNull(Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))(text ?? ''));
+	Option.getOrNull(decodeJsonString(text ?? ''));
 /** A clipped input retains its first act's name for the activity line. */
 export const stepArgs = (text: string | undefined): unknown => {
 	const complete = parsed(text);
@@ -840,13 +735,11 @@ export function captionOf(
 
 /**
  * What the previewer may show (one at a time), oldest first: each preview a host built or captured (a `preview` or `view` role's
- * step), and each one the agent chose with `page { preview }` on one of those previews' origins — the agent picks among
- * built previews, never an arbitrary page.
+ * step).
  */
 export function previewsOf(
 	rows: readonly AgentRow[]
 ): { url: string; key: string; about?: { readonly [k: string]: string } }[] {
-	const built = new Set<string>();
 	return rows.flatMap((r) => {
 		const tool = r.tool,
 			url =
@@ -855,18 +748,14 @@ export function previewsOf(
 					? tool.about['url']
 					: undefined);
 		if (tool === undefined || tool.failed || url === undefined || !URL.canParse(url)) return [];
-		// the bundle: its release when the step names one, else the step itself (a rebuild at the same address)
-		const origin = new URL(url).origin,
-			shown = {
+		if (tool.studio !== 'preview' && tool.studio !== 'view') return [];
+		return [
+			{
 				url,
 				key: tool.about?.['release'] ?? r.id,
 				...(tool.about === undefined ? {} : { about: tool.about })
-			};
-		if (tool.studio === 'preview' || tool.studio === 'view') {
-			built.add(origin);
-			return [shown];
-		}
-		return tool.name === 'page' && built.has(origin) ? [shown] : [];
+			}
+		];
 	});
 }
 

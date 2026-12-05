@@ -610,12 +610,13 @@ export type Ingest =
 // ── ai, geo ──
 /**
  * The model works in as many calls as it needs (continuing a cut answer, calling tools); each ends only after 60 s without a
- * token. A structured `output` is built by the model on a draft (`initial`, else empty) with `edit` (set, remove or append
- * at JSON Pointers whose segment for an item of a keyed list, `{ kind: 'object', many: true, key }`, is its key, not its index),
- * inspected with `read`, `find` and `diff` (changes since the start, keyed items matched by key), and handed in with
- * `submit`; a submission that does not match `output` or `rules` comes back with its problems and the model goes on until
- * one matches. When the request cannot be fulfilled as asked, the model may call `refuse({ message })` to fail the call
- * `invalid` immediately with that message instead of guessing.
+ * token. Structured `output` runs in two tiers:
+ * - `DirectInfer`: single-shot native `response_format: json_schema` when no `tools`, `initial`, or >16 files are passed.
+ * - `CodeModeInfer`: confined read-only `run_js` plus `submit` / `refuse` when read-only `tools`, `initial`, or >16 files
+ *   are passed.
+ * A submission that does not match `output` or `rules` comes back with its problems and the model goes on until one matches.
+ * When the request cannot be fulfilled as asked, the model may call `refuse({ message })` to fail the call `invalid`
+ * immediately with that message instead of guessing.
  */
 type InferRequest<O, Tools> = {
 	model?: AiModelClass;
@@ -633,8 +634,9 @@ type InferRequest<O, Tools> = {
 	 */
 	rules?: readonly { readonly expression: string; readonly message: string }[];
 	/**
-	 * The most model turns that may call tools (the draft tools included), 1–1000, per batch of files. Once spent, or
-	 * after 24 of the batch's 30 minutes, one final turn offers no host tools and must answer; otherwise the call fails `invalid`. Absent: no step budget.
+	 * The most model turns that may call tools, 1–1000 (default `40`), per batch of files. Once spent, or after 24 of the
+	 * batch's 30 minutes, up to 3 final turns offer only `submit` / `refuse` (none for a text answer); without a valid
+	 * answer the call fails `invalid`.
 	 */
 	steps?: number;
 	/**
@@ -645,8 +647,9 @@ type InferRequest<O, Tools> = {
 } & (Tools extends true
 	? {
 			/**
-			 * Tools the model may call between `edit`s: host tools the automation's policies name, and `'read'`, workspace
-			 * records read as those policies (granted outputs and row scopes as for `ctx.query`; a bounded page per call; batch up to 8).
+			 * Read-only tools the model may invoke inside `run_js`: host tools the automation's policies name (host tools must
+			 * declare `read_only: true`), and `'read'`, workspace records read as those policies (granted outputs and row scopes
+			 * as for `ctx.query`; a bounded page per call; batch up to 8).
 			 * @example Three-way matching: check an invoice against its open PO and goods receipts before answering.
 			 * ```ts
 			 * const match = yield* ctx.ai.sys_2.infer({
@@ -666,8 +669,7 @@ type InferRequest<O, Tools> = {
  * An `output` given as data rather than declared: a JSON Schema (draft 2020-12) for the structure and CEL `rules` for the
  * logic between its parts, each read over the schema's top-level properties (`has(a.x) ? !has(a.y) : true`). Every
  * submission must satisfy both (and the request's own `rules`); a broken rule comes back to the model with its message.
- * There are no keyed lists: draft paths are plain JSON Pointers. Any number of `files` are read, in batches, into the one
- * answer.
+ * Any number of `files` are read, in batches, into the one answer.
  */
 type InferSchemaOutput = {
 	readonly json_schema: Json;

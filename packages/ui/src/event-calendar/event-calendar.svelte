@@ -1,47 +1,38 @@
 <!--
 @component
-Events on a day, week or month grid: timed boxes, all-day bars, month pills; dragging creates, moves and resizes, and the caller writes the change. In a narrow container the month is a grid of days with a dot per event over the chosen day's events in full, and the week is a strip of days over the chosen day. Under touch a finger scrolls: a tap opens an event or creates in a slot.
+Events on a day, week, month or horizontal resource timeline grid: timed boxes, all-day bars, month pills; dragging creates, moves and resizes. Supports callback-driven `events` or model-bound `of` mode with automatic Fuselage queries, grants, locks, inline quick-edit popover, and Undo toasts. In a narrow container the month is a grid of days with a dot per event over the chosen day's events in full, and the week is a strip of days over the chosen day. Under touch a finger scrolls: a tap opens an event or creates in a slot.
 -->
 <script lang="ts" module>
-	import type { UiContext } from '../client/contract.js';
+	import type { Json, UiContext } from '../client/contract.js';
 	import type { Snippet } from 'svelte';
 	import type { CalendarEvent, CalendarResource, CalendarView, CreateSlot, EventRenderContext } from './calendar.js';
 	import type { ActionGrant } from '../kinds/context.js';
 
-	/**
-	 * Events on a day, week or month grid. Timed events are boxes placed by the clock (overlaps share the column in
-	 * lanes); all-day and multi-day events are bars above the grid; a month cell shows three pills and "+N more".
-	 * Unless `readonly`, dragging an empty slot creates, dragging a box moves it (across days in the week) and its
-	 * lower edge resizes it; the calendar only reports: the caller writes and hands back new `events`. Narrow, it
-	 * reflows by its own width; under touch a tap on a slot creates and a tap on a box opens it.
-	 */
-	export type EventCalendarProps = {
+	type EventCalendarSharedProps = {
 		/** The page context (`ctx`), passed whole. */
-		ctx: UiContext;
-		/** The events shown; after a create or move, pass the updated list back. */
-		events: readonly CalendarEvent[];
+		readonly ctx: UiContext;
 		/** The initial view. Default `'week'`; the viewer's switch fires `on_view_change`. */
-		view?: CalendarView;
+		readonly view?: CalendarView;
 		/** The views the switcher offers (hidden when only one). Default day, week and month. */
-		views?: readonly CalendarView[];
+		readonly views?: readonly CalendarView[];
 		/** The day shown first; navigation moves away from it until it changes. */
-		date?: Date;
+		readonly date?: Date;
 		/** The time grid's first hour. Default 0. */
-		start_hour?: number;
+		readonly start_hour?: number;
 		/** The time grid's end hour (exclusive). Default 24. */
-		end_hour?: number;
+		readonly end_hour?: number;
 		/** Pixels per hour on the time grid. */
-		hour_height?: number;
+		readonly hour_height?: number;
 		/** Drags snap to this many minutes. Default 15. */
-		snap_minutes?: number;
+		readonly snap_minutes?: number;
 		/** The narrowest a week column gets before the grid scrolls sideways. */
-		col_width?: number;
+		readonly col_width?: number;
 		/** No creating, moving or resizing; clicks still open events. Default false. */
-		readonly?: boolean;
+		readonly readonly?: boolean;
 		/** Optional policy write grant (`'denied'` / `'unsupported'` renders the calendar read-only with a toolbar lock indicator and blocks create/move). */
-		grant?: ActionGrant;
+		readonly grant?: ActionGrant;
 		/** Horizontal swimlanes for the `'timeline'` (Gantt) view; inferred from event `resource` ids when omitted. */
-		resources?: readonly CalendarResource[];
+		readonly resources?: readonly CalendarResource[];
 		/** The viewer switched views. */
 		on_view_change?(view: CalendarView): void;
 		/** The viewer navigated (previous, next, today, or a day picked in the narrow layouts). */
@@ -53,58 +44,333 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 		/** An event was moved or resized to `start`–`end`; the calendar does not write it. */
 		on_event_move?(event: CalendarEvent, start: Date, end: Date): void;
 		/** An event's body in place of its title (and time, on a box). */
-		event_content?: Snippet<[CalendarEvent, EventRenderContext]>;
+		readonly event_content?: Snippet<[CalendarEvent, EventRenderContext]>;
 		/** Connection or other calendar actions beside the displayed date. */
-		actions?: Snippet;
+		readonly actions?: Snippet;
 	};
+	/** Callback-backed props for `EventCalendar`. */
+	export type EventCalendarCallbackProps = EventCalendarSharedProps & {
+		/** Absent in callback mode; omit to pass `events` directly. */
+		readonly of?: undefined;
+		/** The events shown; after a create or move, pass the updated list back. */
+		readonly events: readonly CalendarEvent[];
+	};
+	/** Model-bound props for `EventCalendar`, wired directly to Fuselage queries, grants, locks, inline quick-edit, and Undo toasts. */
+	export type EventCalendarModelProps = EventCalendarSharedProps & {
+		/** Model name whose records populate the calendar. */
+		readonly of: string;
+		/** Start date or instant field name on `of`. */
+		readonly start: string;
+		/** End date or instant field name on `of`. */
+		readonly end: string;
+		/** Optional title field name on `of`; defaults to the model's record label. */
+		readonly title?: string;
+		/** Optional resource field or relation name on `of` for `'timeline'` swimlanes. */
+		readonly resource?: string;
+		/** Optional boolean field name on `of` marking all-day events. */
+		readonly all_day?: string;
+		/** Optional additional `where` filter applied to records of `of`. */
+		readonly where?: Json;
+		/** Optional initial anchor date (`YYYY-MM-DD` or ISO instant) used when `date` is omitted. */
+		readonly initial_date?: string;
+		/** Absent in model-bound mode; events are read from `of`. */
+		readonly events?: undefined;
+	};
+	/**
+	 * Events on a day, week, month or resource timeline grid (callback mode or model-bound `of` mode).
+	 * Timed events are boxes placed by the clock (overlaps share the column in lanes); all-day and multi-day
+	 * events are bars above the grid; a month cell shows three pills and "+N more".
+	 */
+	export type EventCalendarProps = EventCalendarCallbackProps | EventCalendarModelProps;
 </script>
 
 <script lang="ts">
 	import Icon from '@iconify/svelte';
+	import { Effect } from 'effect';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { onMount } from 'svelte';
-	import { bind_drag, create_radio_group, register_control, virtual_list, watch } from '../behaviors/index.js';
+	import { actOutcome, notify, outcomeText } from '../actions/outcome.js';
+	import { approvalOf, lockText } from '../approval/row.js';
+	import {
+		bind_drag,
+		create_dismiss,
+		create_radio_group,
+		register_shortcut_scope,
+		virtual_list,
+		watch
+	} from '../behaviors/index.js';
+	import { optional_fuselage_of } from '../client/context.js';
+	import { fork } from '../effect/index.js';
+	import { and } from '../filter/scope.js';
+	import type { Kind, Value } from '../kinds/kind.js';
+	import { recordText } from '../kinds/record-text.js';
+	import type { Row, Values } from '../model/types.js';
 	import { Button } from '../primitives/button/index.js';
 	import TabStrip from '../primitives/tabs/tab-strip.svelte';
 	import { cn, ui_text } from '../primitives/utils.js';
+	import { page_of, request_json } from '../read/request.js';
+	import { mapped, queryState } from '../read/state.js';
+	import { matchesLock } from '../record/lock.js';
+	import { open_record } from '../record/navigation.js';
+	import { listRequest, refOf, unref } from '../relations/select.js';
+	import { toast } from '../toast/toast.svelte.js';
 	import {
 		addDays,
 		clock,
+		formatDateTimeInput,
+		formatLocalDate,
 		isTimed,
 		isWeekend,
 		lanes,
 		monthGrid,
 		onDay,
+		parseCalendarDate,
 		sameDay,
 		step,
+		viewRange,
 		viewStart
 	} from './calendar.js';
 
-	let {
-		ctx,
-		events,
-		view = 'week',
-		views = ['day', 'week', 'month'],
-		date,
-		start_hour = 0,
-		end_hour = 24,
-		hour_height = 56,
-		snap_minutes = 15,
-		col_width = 110,
-		readonly: rawReadonly = false,
-		grant,
-		resources,
-		on_view_change,
-		on_date_change,
-		on_event_click,
-		on_event_create,
-		on_event_move,
-		event_content,
-		actions
-	}: EventCalendarProps = $props();
-	const readonly = $derived(rawReadonly || grant === 'denied' || grant === 'unsupported');
+	let props: EventCalendarProps = $props();
+
+	const modelProps = $derived(props.of !== undefined ? props : null);
+	const callbackProps = $derived(props.of === undefined ? props : null);
+
+	const ctx = $derived(props.ctx);
+	const views = $derived<readonly CalendarView[]>(props.views ?? ['day', 'week', 'month']);
+	const start_hour = $derived(props.start_hour ?? 0);
+	const end_hour = $derived(props.end_hour ?? 24);
+	const hour_height = $derived(props.hour_height ?? 56);
+	const snap_minutes = $derived(props.snap_minutes ?? 15);
+	const col_width = $derived(props.col_width ?? 110);
+	const rawReadonly = $derived(props.readonly ?? false);
+	const event_content = $derived(props.event_content);
+	const actions = $derived(props.actions);
+
+	const fuselage = $derived(modelProps !== null ? optional_fuselage_of(ctx) : undefined);
+	const catalog = $derived(ctx.ui.kinds.catalog ?? {});
+	const exposure = $derived(modelProps !== null ? catalog[modelProps.of] : undefined);
+	const startKind = $derived(modelProps !== null ? exposure?.fields[modelProps.start] : undefined);
+	const endKind = $derived(modelProps !== null ? exposure?.fields[modelProps.end] : undefined);
+	const isDateOnly = $derived(
+		modelProps !== null &&
+			startKind?.kind === 'date' &&
+			(endKind === undefined || endKind.kind === 'date')
+	);
+	const titleField = $derived(modelProps?.title ?? exposure?.label[0]);
+	const resourceField = $derived(modelProps?.resource);
+	const allDayField = $derived(modelProps?.all_day);
+
+	const updateGrant = $derived.by((): ActionGrant | undefined => {
+		if (props.grant !== undefined) return props.grant;
+		if (modelProps === null) return undefined;
+		if (exposure === undefined) return 'unsupported';
+		return exposure.grants?.update ?? (exposure.update !== undefined ? 'allow' : 'unsupported');
+	});
+	const createGrant = $derived.by((): ActionGrant | undefined => {
+		if (props.grant !== undefined) return props.grant;
+		if (modelProps === null) return undefined;
+		if (exposure === undefined) return 'unsupported';
+		return exposure.grants?.create ?? (exposure.create !== undefined ? 'allow' : 'unsupported');
+	});
+	function canWriteField(field: string | undefined, mode: 'create' | 'edit'): boolean {
+		if (modelProps === null || field === undefined || exposure === undefined) return false;
+		if (exposure.readonly_fields?.[field] !== undefined) return false;
+		if (mode === 'create') {
+			return (
+				(createGrant === 'allow' || createGrant === 'conditional') &&
+				(exposure.create === undefined || exposure.create.columns.includes(field))
+			);
+		}
+		return (
+			(updateGrant === 'allow' || updateGrant === 'conditional') &&
+			(exposure.update === undefined || exposure.update.columns.includes(field))
+		);
+	}
+	const canMoveEvents = $derived(
+		!rawReadonly &&
+			(modelProps === null
+				? props.grant !== 'denied' && props.grant !== 'unsupported'
+				: canWriteField(modelProps.start, 'edit') && canWriteField(modelProps.end, 'edit'))
+	);
+	const canCreateSlots = $derived(
+		!rawReadonly &&
+			(modelProps === null
+				? props.grant !== 'denied' && props.grant !== 'unsupported'
+				: canWriteField(modelProps.start, 'create') && canWriteField(modelProps.end, 'create'))
+	);
+	const readonly = $derived(rawReadonly || (!canMoveEvents && !canCreateSlots));
+
+	const locale = $derived(ctx.ui.kinds.locale);
+	const t = ui_text();
+	let pickedView = $state<CalendarView | null>(null);
+	watch(
+		() => props.view,
+		() => {
+			pickedView = null;
+		}
+	);
+	const shown = $derived<CalendarView>(pickedView ?? props.view ?? 'week');
+
+	let navigatedAt = $state<Date | null>(null);
+	watch(
+		() => [props.date, modelProps?.initial_date] as const,
+		() => {
+			navigatedAt = null;
+		}
+	);
+	const baseDate = $derived.by(() => {
+		if (props.date !== undefined) return props.date;
+		if (modelProps?.initial_date !== undefined) {
+			const parsed = parseCalendarDate(modelProps.initial_date);
+			if (parsed !== null) return parsed;
+		}
+		return new Date();
+	});
+	const at = $derived(navigatedAt ?? baseDate);
+	let now = $state(new Date());
+	onMount(() => {
+		const timer = setInterval(() => (now = new Date()), 60_000);
+		return () => clearInterval(timer);
+	});
+
+	// ── Model-bound read & projection ──
+	const visibleRange = $derived(viewRange(shown, at));
+	const shownFields = $derived.by((): readonly string[] => {
+		if (modelProps === null) return [];
+		return [
+			...new Set(
+				[
+					modelProps.start,
+					modelProps.end,
+					modelProps.title,
+					modelProps.resource,
+					modelProps.all_day,
+					...(exposure?.label ?? [])
+				].filter((f): f is string => f !== undefined)
+			)
+		];
+	});
+	const modelQuery = $derived.by(() => {
+		if (modelProps === null || fuselage === undefined) return null;
+		const rangeWhere: Json = isDateOnly
+			? {
+					[modelProps.start]: { lte: formatLocalDate(addDays(visibleRange.end, -1)) },
+					[modelProps.end]: { gte: formatLocalDate(visibleRange.start) }
+				}
+			: {
+					[modelProps.start]: { lt: visibleRange.end.toISOString() },
+					[modelProps.end]: { gt: visibleRange.start.toISOString() }
+				};
+		const combined = and(modelProps.where, rangeWhere);
+		return queryState(
+			mapped(
+				fuselage.model_query(
+					modelProps.of,
+					request_json(
+						listRequest(
+							catalog,
+							modelProps.of,
+							{
+								...(combined === undefined ? {} : { where: combined }),
+								limit: 500
+							},
+							shownFields
+						)
+					),
+					'list'
+				),
+				(answer) => page_of(answer, modelProps.of)
+			)
+		);
+	});
+
+	type ProjectedRow = {
+		readonly source: Row;
+		readonly row: Values;
+		readonly startRaw: Value;
+		readonly endRaw: Value;
+		readonly resourceRaw: Value;
+	};
+	const projectedModel = $derived.by((): {
+		readonly events: readonly CalendarEvent[];
+		readonly resources: readonly CalendarResource[];
+		readonly rowsById: ReadonlyMap<string, ProjectedRow>;
+	} => {
+		if (modelProps === null || modelQuery === null || modelQuery.kind !== 'ready') {
+			return { events: [], resources: [], rowsById: new Map() };
+		}
+		const outEvents: CalendarEvent[] = [];
+		const seenResources = new Map<string, CalendarResource>();
+		const rowsById = new Map<string, ProjectedRow>();
+		for (const source of modelQuery.value.rows) {
+			const row = unref(catalog, modelProps.of, shownFields, [source])[0] ?? source;
+			const startRaw = row[modelProps.start] ?? null;
+			const endRaw = row[modelProps.end] ?? null;
+			if (typeof startRaw !== 'string' || typeof endRaw !== 'string') continue;
+			const startDate = parseCalendarDate(startRaw);
+			const endDate = parseCalendarDate(endRaw);
+			if (startDate === null || endDate === null) continue;
+
+			const rawTitle = modelProps.title !== undefined ? row[modelProps.title] : undefined;
+			const explicitTitle = typeof rawTitle === 'string' ? rawTitle : '';
+			const evTitle = explicitTitle || recordText(exposure, row) || source.id;
+
+			const resRaw = resourceField !== undefined ? (row[resourceField] ?? null) : null;
+			const resId = typeof resRaw === 'string' && resRaw !== '' ? resRaw : undefined;
+			if (resId !== undefined && !seenResources.has(resId)) {
+				const resLabel =
+					resourceField !== undefined ? (refOf(row, resourceField)?.text ?? resId) : resId;
+				seenResources.set(resId, { id: resId, label: resLabel });
+			}
+
+			let editable = canMoveEvents;
+			let lockedReason: string | undefined = editable
+				? undefined
+				: updateGrant === 'denied'
+					? 'No edit permission'
+					: 'Read-only';
+			if (editable && exposure?.locks !== undefined) {
+				for (const lock of exposure.locks) {
+					if (
+						matchesLock(source, lock.where) &&
+						(!(lock.except?.includes(modelProps.start) ?? false) ||
+							!(lock.except?.includes(modelProps.end) ?? false))
+					) {
+						editable = false;
+						lockedReason = 'Locked record';
+						break;
+					}
+				}
+			}
+			const held = approvalOf(source);
+			if (editable && held !== null && (held.pending_delete === true || held.state === 'Pending')) {
+				editable = false;
+				lockedReason = fuselage !== undefined ? lockText(fuselage, held) : 'Held for approval';
+			}
+
+			const allDay = allDayField !== undefined ? row[allDayField] === true : isDateOnly;
+			rowsById.set(source.id, { source, row, startRaw, endRaw, resourceRaw: resRaw });
+			outEvents.push({
+				id: source.id,
+				start: startDate,
+				end: endDate,
+				title: evTitle,
+				...(resId === undefined ? {} : { resource: resId }),
+				...(allDay ? { all_day: true } : {}),
+				editable,
+				...(lockedReason === undefined ? {} : { locked_reason: lockedReason })
+			});
+		}
+		return { events: outEvents, resources: [...seenResources.values()], rowsById };
+	});
+
+	const events = $derived<readonly CalendarEvent[]>(
+		callbackProps !== null ? callbackProps.events : projectedModel.events
+	);
 	const timelineResources = $derived.by((): readonly CalendarResource[] => {
-		if (resources !== undefined && resources.length > 0) return resources;
+		if (props.resources !== undefined && props.resources.length > 0) return props.resources;
+		if (modelProps !== null && projectedModel.resources.length > 0) return projectedModel.resources;
 		const seen = new Map<string, CalendarResource>();
 		for (const e of events) {
 			const id = e.resource ?? 'unassigned';
@@ -114,15 +380,270 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 		}
 		return [...seen.values()];
 	});
-	const locale = $derived(ctx.ui.kinds.locale);
-	const t = ui_text();
-	let shown = $derived(view);
-	let at = $derived(date ?? new Date());
-	let now = $state(new Date());
-	onMount(() => {
-		const timer = setInterval(() => (now = new Date()), 60_000);
-		return () => clearInterval(timer);
+
+	// ── Model-bound write helpers & inline quick-edit dialog ──
+	type EventDialogState =
+		| { readonly _tag: 'closed' }
+		| {
+				readonly _tag: 'edit';
+				readonly id: string;
+				readonly title: string;
+				readonly start: string;
+				readonly end: string;
+				readonly resource: string;
+				readonly editable: boolean;
+				readonly locked_reason: string | null;
+				readonly phase: 'idle' | 'saving';
+				readonly error: string | null;
+		  }
+		| {
+				readonly _tag: 'create';
+				readonly title: string;
+				readonly start: string;
+				readonly end: string;
+				readonly resource: string;
+				readonly phase: 'idle' | 'saving';
+				readonly error: string | null;
+		  };
+
+	let eventDialog = $state<EventDialogState>({ _tag: 'closed' });
+	const dialogDismiss = create_dismiss({
+		open: () => eventDialog._tag !== 'closed',
+		escape: true,
+		outside: true,
+		on_dismiss: () => {
+			eventDialog = { _tag: 'closed' };
+		}
 	});
+
+	function targetOfRow(row: Row): { readonly id: string; readonly revision?: number } {
+		const rev = row['revision'];
+		return { id: row.id, ...(typeof rev === 'number' ? { revision: rev } : {}) };
+	}
+	function wireDate(d: Date, kind: Kind | undefined): string {
+		return kind?.kind === 'date' ? formatLocalDate(d) : d.toISOString();
+	}
+	function inputDateString(d: Date): string {
+		return isDateOnly ? formatLocalDate(d) : formatDateTimeInput(d);
+	}
+
+	function revertEventMove(
+		ofModel: string,
+		id: string,
+		revision: number | undefined,
+		prevSet: Readonly<Record<string, Value>>
+	) {
+		if (fuselage === undefined) return;
+		fork(
+			actOutcome(
+				fuselage.act({
+					[`${ofModel}.update`]: [
+						{ target: { id, ...(revision === undefined ? {} : { revision }) }, set: prevSet }
+					]
+				})
+			).pipe(
+				Effect.tap((outcome) =>
+					Effect.sync(() => {
+						if (outcome.kind === 'committed') toast.success('Reverted event move');
+						else notify(fuselage, outcome);
+					})
+				)
+			),
+			(err) => toast.error(fuselage.t(err.message))
+		);
+	}
+
+	function handleEventMove(event: CalendarEvent, start: Date, end: Date) {
+		if (props.on_event_move !== undefined) {
+			props.on_event_move(event, start, end);
+			return;
+		}
+		if (modelProps === null || fuselage === undefined) return;
+		const id = String(event.id);
+		const entry = projectedModel.rowsById.get(id);
+		if (entry === undefined) return;
+		const ofModel = modelProps.of;
+		const prevSet: Readonly<Record<string, Value>> = {
+			[modelProps.start]: entry.startRaw,
+			[modelProps.end]: entry.endRaw
+		};
+		const nextSet: Readonly<Record<string, Value>> = {
+			[modelProps.start]: wireDate(start, startKind),
+			[modelProps.end]: wireDate(end, endKind)
+		};
+		fork(
+			actOutcome(
+				fuselage.act({
+					[`${ofModel}.update`]: [{ target: targetOfRow(entry.source), set: nextSet }]
+				})
+			).pipe(
+				Effect.tap((outcome) =>
+					Effect.sync(() => {
+						if (outcome.kind === 'committed') {
+							const nextRev =
+								outcome.records.find((r) => r.id === id)?.revision ??
+								(typeof entry.source['revision'] === 'number'
+									? entry.source['revision'] + 1
+									: undefined);
+							toast.success('Event updated', {
+								duration: 5000,
+								action: {
+									label: 'Undo',
+									on_click: () => revertEventMove(ofModel, id, nextRev, prevSet)
+								}
+							});
+						} else {
+							notify(fuselage, outcome);
+						}
+					})
+				)
+			),
+			(err) => toast.error(fuselage.t(err.message))
+		);
+	}
+
+	function handleEventClick(e: CalendarEvent) {
+		if (props.on_event_click !== undefined) {
+			props.on_event_click(e);
+			return;
+		}
+		if (modelProps === null) return;
+		eventDialog = {
+			_tag: 'edit',
+			id: String(e.id),
+			title: e.title,
+			start: inputDateString(e.start),
+			end: inputDateString(e.end),
+			resource: e.resource ?? '',
+			editable: !readonly && e.editable !== false,
+			locked_reason: e.locked_reason ?? null,
+			phase: 'idle',
+			error: null
+		};
+	}
+
+	function handleSlotCreate(slot: CreateSlot) {
+		if (props.on_event_create !== undefined) {
+			props.on_event_create(slot);
+			return;
+		}
+		if (modelProps === null || !canCreateSlots) return;
+		eventDialog = {
+			_tag: 'create',
+			title: '',
+			start: inputDateString(slot.start),
+			end: inputDateString(slot.end),
+			resource: '',
+			phase: 'idle',
+			error: null
+		};
+	}
+
+	function submitEventDialog() {
+		if (modelProps === null || fuselage === undefined || eventDialog._tag === 'closed') return;
+		if (eventDialog.phase === 'saving') return;
+		const parsedStart = parseCalendarDate(eventDialog.start);
+		const parsedEnd = parseCalendarDate(eventDialog.end);
+		if (parsedStart === null || parsedEnd === null) {
+			eventDialog = { ...eventDialog, error: 'Enter valid start and end times' };
+			return;
+		}
+		if (isDateOnly ? parsedEnd < parsedStart : parsedEnd <= parsedStart) {
+			eventDialog = { ...eventDialog, error: 'End must be after start' };
+			return;
+		}
+		const ofModel = modelProps.of;
+		const startWire = wireDate(parsedStart, startKind);
+		const endWire = wireDate(parsedEnd, endKind);
+		const draft = eventDialog;
+
+		if (draft._tag === 'edit') {
+			if (!draft.editable) return;
+			const entry = projectedModel.rowsById.get(draft.id);
+			if (entry === undefined) return;
+			const set: Record<string, Value> = {
+				[modelProps.start]: startWire,
+				[modelProps.end]: endWire
+			};
+			if (titleField !== undefined && canWriteField(titleField, 'edit')) {
+				set[titleField] = draft.title.trim();
+			}
+			if (resourceField !== undefined && canWriteField(resourceField, 'edit')) {
+				set[resourceField] = draft.resource.trim() || null;
+			}
+			eventDialog = { ...draft, phase: 'saving', error: null };
+			fork(
+				actOutcome(
+					fuselage.act({
+						[`${ofModel}.update`]: [{ target: targetOfRow(entry.source), set }]
+					})
+				).pipe(
+					Effect.tap((outcome) =>
+						Effect.sync(() => {
+							notify(fuselage, outcome);
+							if (outcome.kind === 'committed' || outcome.kind === 'pending_approval') {
+								eventDialog = { _tag: 'closed' };
+							} else if (eventDialog._tag === 'edit') {
+								eventDialog = { ...eventDialog, phase: 'idle', error: outcomeText(fuselage, outcome) };
+							}
+						})
+					)
+				),
+				(err) => {
+					const message = fuselage.t(err.message);
+					toast.error(message);
+					if (eventDialog._tag === 'edit') {
+						eventDialog = { ...eventDialog, phase: 'idle', error: message };
+					}
+				}
+			);
+			return;
+		}
+
+		// create mode
+		if (!canCreateSlots) return;
+		const record: Record<string, Value> = {
+			[modelProps.start]: startWire,
+			[modelProps.end]: endWire
+		};
+		if (titleField !== undefined && canWriteField(titleField, 'create')) {
+			record[titleField] = draft.title.trim() || 'Untitled';
+		}
+		if (
+			resourceField !== undefined &&
+			draft.resource.trim() !== '' &&
+			canWriteField(resourceField, 'create')
+		) {
+			record[resourceField] = draft.resource.trim();
+		}
+		eventDialog = { ...draft, phase: 'saving', error: null };
+		fork(
+			actOutcome(fuselage.act({ [`${ofModel}.create`]: [record] })).pipe(
+				Effect.tap((outcome) =>
+					Effect.sync(() => {
+						notify(fuselage, outcome);
+						if (outcome.kind === 'committed' || outcome.kind === 'pending_approval') {
+							eventDialog = { _tag: 'closed' };
+						} else if (eventDialog._tag === 'create') {
+							eventDialog = { ...eventDialog, phase: 'idle', error: outcomeText(fuselage, outcome) };
+						}
+					})
+				)
+			),
+			(err) => {
+				const message = fuselage.t(err.message);
+				toast.error(message);
+				if (eventDialog._tag === 'create') {
+					eventDialog = { ...eventDialog, phase: 'idle', error: message };
+				}
+			}
+		);
+	}
+
+	register_shortcut_scope('event-calendar', 'Event Calendar', () => [
+		{ keys: 'Enter', label: 'Open focused event' },
+		{ keys: 'Escape', label: 'Close event editor' }
+	]);
 
 	// the calendar reflows by its own width, not the screen's: a narrow pane is a phone to it
 	let width = $state(Number.POSITIVE_INFINITY);
@@ -172,12 +693,12 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 		return `${week_start.toLocaleDateString(locale, { month: 'short', day: 'numeric' })} – ${addDays(week_start, 6).toLocaleDateString(locale, { month: 'short', day: 'numeric', year })}`;
 	});
 	const go = (d: Date) => {
-		at = d;
-		on_date_change?.(d);
+		navigatedAt = d;
+		props.on_date_change?.(d);
 	};
 	const pick = (v: CalendarView) => {
-		shown = v;
-		on_view_change?.(v);
+		pickedView = v;
+		props.on_view_change?.(v);
 	};
 
 	// ── time grid ──
@@ -187,10 +708,12 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 			start_hour * 60) *
 			hour_height) /
 		60;
-	const columns = $derived(days.map((day) => {
-		const timed = events.filter((event) => isTimed(event) && sameDay(event.start, day));
-		return { day, events: timed, lanes: lanes(timed) };
-	}));
+	const columns = $derived(
+		days.map((day) => {
+			const timed = events.filter((event) => isTimed(event) && sameDay(event.start, day));
+			return { day, events: timed, lanes: lanes(timed) };
+		})
+	);
 	/** All-day and multi-day bars over the shown days, stacked in rows. */
 	const bars = $derived.by(() => {
 		const last = addDays(first, n);
@@ -242,7 +765,9 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 		return bind_drag({
 			threshold: 4,
 			stop_propagation: true,
-			disabled: () => touch.current || readonly || event?.editable === false,
+			disabled: () =>
+				touch.current ||
+				(action.mode === 'create' ? !canCreateSlots : !canMoveEvents || event?.editable === false),
 			on_start: (down) => {
 				const element = grid;
 				if (element === null) return false;
@@ -286,45 +811,19 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 				const start = toDate(day, r.top),
 					end = toDate(day, r.top + r.h);
 				if (end <= start) return;
-				if (d.mode === 'create') on_event_create?.({ start, end });
-				else on_event_move?.(d.event, start, end);
+				if (d.mode === 'create') handleSlotCreate({ start, end });
+				else handleEventMove(d.event, start, end);
 			}
 		});
 	}
-	$effect(() =>
-		register_control({
-			id: 'event-calendar',
-			kind: 'calendar',
-			label: title,
-			state: () => ({
-				view: shown,
-				date: at.toISOString(),
-				event_count: events.length
-			}),
-			items: () => events.map((e) => ({ value: String(e.id), label: e.title })),
-			actions: {
-				set_view: (v) => {
-					const match = views.find((candidate) => candidate === v);
-					if (match !== undefined) pick(match);
-				},
-				previous: () => go(step(shown, at, -1)),
-				next: () => go(step(shown, at, 1)),
-				today: () => go(new Date()),
-				open_event: (id) => {
-					const match = events.find((e) => String(e.id) === String(id));
-					if (match !== undefined) on_event_click?.(match);
-				}
-			}
-		})
-	);
 	/** Under touch a tap on an empty slot creates an hour there. */
 	function tapSlot(e: MouseEvent & { currentTarget: EventTarget & HTMLElement }) {
 		const element = grid;
-		if (!touch.current || readonly || e.target !== e.currentTarget || element === null) return;
+		if (!touch.current || !canCreateSlots || e.target !== e.currentTarget || element === null) return;
 		const { col, y } = point(e, element);
 		const day = days[col];
 		if (day === undefined) return;
-		on_event_create?.({ start: toDate(day, y), end: toDate(day, y + hour_height) });
+		handleSlotCreate({ start: toDate(day, y), end: toDate(day, y + hour_height) });
 	}
 	/** The drop preview: where the box would land. */
 	function rect(d: Drag): { top: number; h: number } {
@@ -338,7 +837,10 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 		return { top: d.top, h: Math.max((hour_height * snap_minutes) / 60, snap(d.h + dy)) };
 	}
 	const preview = $derived(
-		drag !== null && !readonly && (drag.mode === 'create' || drag.event.editable !== false) ? rect(drag) : null
+		drag !== null &&
+			(drag.mode === 'create' ? canCreateSlots : canMoveEvents && drag.event.editable !== false)
+			? rect(drag)
+			: null
 	);
 
 	// ── month ──
@@ -427,7 +929,7 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 {/snippet}
 
 <div
-	class="flex h-full min-h-0 flex-col overflow-hidden rounded-md border bg-card"
+	class="relative flex h-full min-h-0 flex-col overflow-hidden rounded-md border bg-card"
 	data-event-calendar={shown}
 	bind:clientWidth={width}
 >
@@ -533,14 +1035,14 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 									{@const leftPct = Math.max(0, ((e.start.getTime() - weekStartMs) / weekSpanMs) * 100)}
 									{@const rightPct = Math.min(100, ((e.end.getTime() - weekStartMs) / weekSpanMs) * 100)}
 									{@const widthPct = Math.max(4, rightPct - leftPct)}
-									{@const editable = !readonly && e.editable !== false}
+									{@const editable = canMoveEvents && e.editable !== false}
 									<div class="relative h-6">
 										<button
 											type="button"
 											data-event={e.id}
 											data-event-locked={!editable || undefined}
 											title={editable ? e.title : (e.locked_reason ?? 'Locked')}
-											onclick={() => on_event_click?.(e)}
+											onclick={() => handleEventClick(e)}
 											class={cn(
 												'absolute top-0 flex h-6 items-center gap-1 overflow-hidden rounded border px-2 text-left text-xs transition-colors',
 												editable
@@ -612,7 +1114,7 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 							type="button"
 							class="flex w-full min-w-0 items-stretch gap-2 px-4 py-2 text-left"
 							data-event={e.id}
-							onclick={() => on_event_click?.(e)}
+							onclick={() => handleEventClick(e)}
 						>
 							<span
 								class="w-0.75 shrink-0 rounded-full"
@@ -663,7 +1165,7 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 						<button
 							type="button"
 							class="flex min-w-0 items-center gap-1 rounded-full bg-surface-event-chip px-1.5 py-0.5 text-left text-foreground hover:brightness-95"
-							onclick={() => on_event_click?.(e)}
+							onclick={() => handleEventClick(e)}
 							data-event={e.id}
 						>
 							<span
@@ -751,7 +1253,7 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 					{#if barRows > 0}
 						<div class="relative ml-14 border-t" style:height="{barRows * 22 + 4}px">
 							{#each bars.filter((b) => b.row < barRows) as b (b.e.id)}
-								{@const barEditable = !readonly && b.e.editable !== false}
+								{@const barEditable = canMoveEvents && b.e.editable !== false}
 								<button
 									type="button"
 									class={cn(
@@ -764,7 +1266,7 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 									style:left="calc({b.from} * 100% / {n} + 2px)"
 									style:width="calc({b.span} * 100% / {n} - 4px)"
 									style:top="{b.row * 22 + 2}px"
-									onclick={() => on_event_click?.(b.e)}
+									onclick={() => handleEventClick(b.e)}
 								>
 									<span
 										class="size-1.25 shrink-0 rounded-full"
@@ -803,7 +1305,7 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 						data-calendar-grid
 						class={cn(
 							'relative flex-1 bg-surface-active select-none',
-							!readonly && !touch.current && 'touch-none cursor-crosshair'
+							canCreateSlots && !touch.current && 'touch-none cursor-crosshair'
 						)}
 						style:height="{height}px"
 						onclick={tapSlot}
@@ -824,7 +1326,7 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 							{#each column.events as e (e.id)}
 								{@const l = column.lanes.get(e.id) ?? { lane: 0, of: 1 }}
 								{@const top = px(e.start, d)}
-								{@const editable = !readonly && e.editable !== false}
+								{@const editable = canMoveEvents && e.editable !== false}
 								<div
 									class={cn(
 										'absolute overflow-hidden rounded-md border bg-card text-left transition-colors hover:border-input',
@@ -844,12 +1346,12 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 									data-event-locked={!editable || undefined}
 									{@attach dragGesture({ mode: 'move', event: e })}
 									onclick={() => {
-										if (!suppressClick) on_event_click?.(e);
+										if (!suppressClick) handleEventClick(e);
 									}}
 									onkeydown={(k) => {
 										if (k.key === 'Enter' || k.key === ' ') {
 											k.preventDefault();
-											on_event_click?.(e);
+											handleEventClick(e);
 										}
 									}}
 								>
@@ -895,6 +1397,189 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 					</div>
 				</div>
 			</div>
+		</div>
+	{/if}
+
+	{#if modelProps !== null && eventDialog._tag !== 'closed'}
+		{@const dialog = eventDialog}
+		{@const canSubmit = dialog._tag === 'create' ? canCreateSlots : dialog.editable}
+		{@const isConditionalAction =
+			dialog._tag === 'create' ? createGrant === 'conditional' : updateGrant === 'conditional'}
+		<div
+			{@attach dialogDismiss.surface}
+			role="dialog"
+			aria-label={dialog._tag === 'create' ? 'New event' : 'Edit event'}
+			data-event-popover={dialog._tag}
+			class="bg-popover text-popover-foreground border-border absolute top-14 right-4 z-40 w-80 max-w-[calc(100%-2rem)] rounded-lg border p-3.5 shadow-deep"
+		>
+			<form
+				class="flex flex-col gap-2.5"
+				onsubmit={(e) => {
+					e.preventDefault();
+					submitEventDialog();
+				}}
+			>
+				<div class="flex items-center justify-between gap-2">
+					<h3 class="text-xs font-semibold">
+						{dialog._tag === 'create' ? 'New event' : 'Edit event'}
+					</h3>
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon"
+						class="size-6"
+						aria-label="Close"
+						data-event-popover-close
+						onclick={() => (eventDialog = { _tag: 'closed' })}
+					>
+						<Icon icon="lucide:x" class="size-3.5" />
+					</Button>
+				</div>
+
+				{#if dialog._tag === 'edit' && !dialog.editable && dialog.locked_reason !== null}
+					<p class="text-muted-foreground flex items-center gap-1 text-[11px]" data-event-popover-locked>
+						<Icon icon="lucide:lock" class="size-3 shrink-0" />
+						<span>{dialog.locked_reason}</span>
+					</p>
+				{/if}
+
+				{#if titleField !== undefined}
+					<label class="flex flex-col gap-1 text-xs">
+						<span class="text-muted-foreground">Title</span>
+						<input
+							type="text"
+							value={dialog.title}
+							disabled={!canSubmit || !canWriteField(titleField, dialog._tag) || dialog.phase === 'saving'}
+							oninput={(e) => {
+								if (eventDialog._tag !== 'closed') {
+									eventDialog = { ...eventDialog, title: e.currentTarget.value };
+								}
+							}}
+							data-event-popover-title
+							class="bg-background border-input h-8 rounded-md border px-2 text-xs outline-none focus:border-brand disabled:opacity-60"
+						/>
+					</label>
+				{/if}
+
+				<div class="grid grid-cols-1 gap-2">
+					<label class="flex flex-col gap-1 text-xs">
+						<span class="text-muted-foreground">Start</span>
+						<input
+							type={isDateOnly ? 'date' : 'datetime-local'}
+							value={dialog.start}
+							disabled={!canSubmit || dialog.phase === 'saving'}
+							oninput={(e) => {
+								if (eventDialog._tag !== 'closed') {
+									eventDialog = { ...eventDialog, start: e.currentTarget.value };
+								}
+							}}
+							data-event-popover-start
+							class="bg-background border-input h-8 rounded-md border px-2 font-mono text-xs outline-none focus:border-brand disabled:opacity-60"
+						/>
+					</label>
+					<label class="flex flex-col gap-1 text-xs">
+						<span class="text-muted-foreground">End</span>
+						<input
+							type={isDateOnly ? 'date' : 'datetime-local'}
+							value={dialog.end}
+							disabled={!canSubmit || dialog.phase === 'saving'}
+							oninput={(e) => {
+								if (eventDialog._tag !== 'closed') {
+									eventDialog = { ...eventDialog, end: e.currentTarget.value };
+								}
+							}}
+							data-event-popover-end
+							class="bg-background border-input h-8 rounded-md border px-2 font-mono text-xs outline-none focus:border-brand disabled:opacity-60"
+						/>
+					</label>
+				</div>
+
+				{#if resourceField !== undefined}
+					<label class="flex flex-col gap-1 text-xs">
+						<span class="text-muted-foreground">Resource</span>
+						{#if timelineResources.length > 0}
+							<select
+								value={dialog.resource}
+								disabled={!canSubmit || !canWriteField(resourceField, dialog._tag) || dialog.phase === 'saving'}
+								onchange={(e) => {
+									if (eventDialog._tag !== 'closed') {
+										eventDialog = { ...eventDialog, resource: e.currentTarget.value };
+									}
+								}}
+								data-event-popover-resource
+								class="bg-background border-input h-8 rounded-md border px-2 text-xs outline-none focus:border-brand disabled:opacity-60"
+							>
+								<option value="">Unassigned</option>
+								{#each timelineResources as res (res.id)}
+									<option value={res.id}>{res.label}</option>
+								{/each}
+							</select>
+						{:else}
+							<input
+								type="text"
+								value={dialog.resource}
+								disabled={!canSubmit || !canWriteField(resourceField, dialog._tag) || dialog.phase === 'saving'}
+								oninput={(e) => {
+									if (eventDialog._tag !== 'closed') {
+										eventDialog = { ...eventDialog, resource: e.currentTarget.value };
+									}
+								}}
+								data-event-popover-resource
+								class="bg-background border-input h-8 rounded-md border px-2 text-xs outline-none focus:border-brand disabled:opacity-60"
+							/>
+						{/if}
+					</label>
+				{/if}
+
+				{#if dialog.error !== null}
+					<p role="alert" class="text-destructive text-xs" data-event-popover-error>
+						{dialog.error}
+					</p>
+				{/if}
+
+				<div class="mt-1 flex items-center justify-between gap-2">
+					{#if dialog._tag === 'edit'}
+						<Button
+							type="button"
+							variant="ghost"
+							class="h-7 px-2 text-xs"
+							data-event-popover-open
+							onclick={() => {
+								const id = dialog.id;
+								const modelName = modelProps.of;
+								eventDialog = { _tag: 'closed' };
+								open_record(modelName, id);
+							}}
+						>
+							Open record
+						</Button>
+					{:else}
+						<span></span>
+					{/if}
+					<div class="flex items-center gap-1.5">
+						<Button
+							type="button"
+							variant="ghost"
+							class="h-7 px-2 text-xs"
+							data-event-popover-cancel
+							onclick={() => (eventDialog = { _tag: 'closed' })}
+						>
+							Cancel
+						</Button>
+						{#if canSubmit}
+							<Button
+								type="submit"
+								variant="default"
+								class={cn('h-7 px-2.5 text-xs', isConditionalAction && 'border border-dashed')}
+								disabled={dialog.phase === 'saving'}
+								data-event-popover-save
+							>
+								{dialog.phase === 'saving' ? 'Saving…' : 'Save'}
+							</Button>
+						{/if}
+					</div>
+				</div>
+			</form>
 		</div>
 	{/if}
 </div>

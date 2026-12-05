@@ -1,6 +1,5 @@
 // Composable pagination state & range calculation (`next`, `previous`, `first`, `last`, `go`,
-// compact page range with `'ellipsis'`) + live agent control registration.
-import { register_control } from './controls.svelte.js';
+// compact page range with `'ellipsis'`).
 
 /** One entry in a compact pagination window: a 1-based page number or `'ellipsis'`. */
 export type PaginationEntry = number | 'ellipsis';
@@ -21,8 +20,6 @@ export type PaginationOptions = {
 	on_page_change?: (page: number) => void;
 	/** Sibling pages shown on each side of the current page in `range` (default `1`). */
 	siblings?: number;
-	/** Optional semantic control registration for Norbius's `page` bridge. */
-	control?: { id: string; label?: string };
 };
 
 /** Return value of `create_pagination`. */
@@ -96,30 +93,6 @@ export function create_pagination(options: PaginationOptions) {
 
 	function last(): void {
 		if (total !== null && has_next) go(total);
-	}
-
-	if (options.control !== undefined) {
-		const meta = options.control;
-		$effect(() =>
-			register_control({
-				id: meta.id,
-				kind: 'pagination',
-				...(meta.label !== undefined ? { label: meta.label } : {}),
-				state: () => ({
-					page: current,
-					...(total !== null ? { pages: total } : {}),
-					has_previous,
-					has_next
-				}),
-				actions: {
-					previous,
-					next,
-					go: (target) => {
-						if (typeof target === 'number') go(target);
-					}
-				}
-			})
-		);
 	}
 
 	return {

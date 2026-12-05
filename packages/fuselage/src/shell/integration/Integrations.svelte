@@ -155,8 +155,7 @@
 		orientation: 'both',
 		on_change: (next) => {
 			pickedNewDef = next;
-		},
-		control: { id: 'settings-new-connection-definition', label: 'Choose integration' }
+		}
 	});
 	const new_definition = $derived.by(() => {
 		if (view.kind !== 'create_configure') return undefined;

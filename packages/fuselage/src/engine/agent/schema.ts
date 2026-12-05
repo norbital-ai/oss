@@ -171,19 +171,8 @@ const MetaSchema = Schema.Union([
 /** Unnamed keys a content or file object carries stay as written. */
 const Rest = [Schema.Record(Schema.String, Schema.Json)] as const;
 /** A file a message carries or a step made (a FileRef `{ id, name, mime, bytes }`; no `id` when its bytes never arrived). */
-export const FileRef = Schema.StructWithRest(
-	Schema.Struct({
-		id: Schema.optionalKey(Schema.String),
-		name: Schema.optionalKey(Schema.String),
-		mime: Schema.optionalKey(Schema.String),
-		bytes: Schema.optionalKey(Schema.Number),
-		sha256: Schema.optionalKey(Schema.String),
-		caption: Schema.optionalKey(Schema.String),
-		text: Schema.optionalKey(Schema.String)
-	}),
-	Rest
-);
-export type FileRef = typeof FileRef.Type;
+import { ConversationFile as FileRef } from '../../protocol/shell-schemas.ts';
+export { FileRef };
 /**
  * A tool step retains its protocol name and arguments. A native display projection names the host operation for the
  * panel; its result, declared Studio role and elapsed time stay on the same row.
@@ -274,8 +263,9 @@ export const authorOf = (r: MessageRow): string | null =>
 	r.author ?? r.sender_name ?? r.sender ?? null;
 
 /** Decode the complete row image returned by the statement, retaining every typed transcript field. */
+const decodeMessages = Schema.decodeUnknownEffect(Schema.Array(Message));
 export const rowsOf = (rows: readonly { readonly [c: string]: Json }[]) =>
-	Schema.decodeUnknownEffect(Schema.Array(Message))(rows.map((x) => x['r'])).pipe(
+	decodeMessages(rows.map((x) => x['r'])).pipe(
 		Effect.mapError((error) =>
 			FuselageError.make('corrupt', 'decode', 'a sys_message row does not match its schema', error)
 		)
@@ -424,13 +414,16 @@ const marked = (mark: string, text: string) =>
  * (`ToolBehavior.source_edit`) reads them off its call, whose answer stays `{ path, diagnostics }` so a diff never
  * enters the model's context.
  */
+const decodeSourcePatch = Schema.decodeUnknownOption(SourcePatch);
+const decodeSourceEdit = Schema.decodeUnknownOption(SourceEdit);
+const decodeJsonString = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 function changesOf(
 	step: { readonly behavior?: ToolBehavior; readonly args?: string } | null
 ): ReadonlyArray<{ path: string; diff: string; change?: string }> | undefined {
 	if (step?.behavior?.source_edit !== true) return undefined;
-	const patch = Option.getOrUndefined(Schema.decodeUnknownOption(SourcePatch)(step.args));
+	const patch = Option.getOrUndefined(decodeSourcePatch(step.args));
 	if (patch !== undefined) return patchChanges(patch.patchText);
-	const edit = Option.getOrUndefined(Schema.decodeUnknownOption(SourceEdit)(step.args));
+	const edit = Option.getOrUndefined(decodeSourceEdit(step.args));
 	if (edit?.content !== undefined)
 		return [{ path: edit.path, diff: marked('+', edit.content).slice(0, 8000) }];
 	if (edit?.oldString !== undefined && edit.newString !== undefined)
@@ -523,9 +516,7 @@ export function transcriptRow(r: MessageRow, staff: boolean, thread: boolean): A
 				? undefined
 				: typeof step.result === 'string'
 					? Option.getOrUndefined(
-							Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))(
-								step.result.split(/\n\n(?:Warnings|Logs):\n/, 1)[0] ?? step.result
-							)
+							decodeJsonString(step.result.split(/\n\n(?:Warnings|Logs):\n/, 1)[0] ?? step.result)
 						)
 					: step.result,
 		outcome =

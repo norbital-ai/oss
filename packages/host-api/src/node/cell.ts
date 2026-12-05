@@ -35,18 +35,41 @@ const CellApi = Schema.Struct({
 	branch: fn<HostApi['branch']>(),
 	links: fn<HostApi['links']>()
 });
+/** Native ESM `HOST_API` module export (HOST_API v2); the answers of its functions remain the release's own. */
+const EsmApi = Schema.Struct({
+	guest_execution: Schema.Literal('source'),
+	version: Schema.Literal(2),
+	contract: Schema.String,
+	cookies: Schema.Struct({ session: Schema.String, preview: Schema.String }),
+	cookie_site: fn<HostApi['cookie_site']>(),
+	needs_guest: fn<HostApi['needs_guest']>(),
+	verify: fn<HostApi['verify']>(),
+	describe: fn<HostApi['describe']>(),
+	frame_policy: fn<HostApi['frame_policy']>(),
+	schema: Schema.Struct({
+		slice: fn<HostApi['schema']['slice']>(),
+		destructive: fn<HostApi['schema']['destructive']>(),
+		carry: fn<HostApi['schema']['carry']>()
+	}),
+	activate: fn<HostApi['activate']>(),
+	branch: fn<HostApi['branch']>(),
+	links: fn<HostApi['links']>()
+});
 const decodeApi = Schema.decodeUnknownSync(CellApi);
+const decodeEsmApi = Schema.decodeUnknownSync(EsmApi);
 const decodeVersion = Schema.decodeUnknownOption(Schema.Struct({ version: Schema.Number }));
-/** A cell's declared `HOST_API` version, read before its api is decoded, so a host refuses another version by number. */
+/** A cell or ESM release's declared `HOST_API` version, read before its api is decoded, so a host refuses another version by number. */
 export const cell_version = (decoded: unknown): number | undefined => {
 	const result = decodeVersion(decoded);
 	return result._tag === 'Some' ? result.value.version : undefined;
 };
-/** A cell's `api`, decoded by the kernel's side of the membrane, as the `HostApi` it marshals. */
+/** A v1 cell's `api`, decoded by the kernel's side of the membrane, as the `HostApi` it marshals. */
 export const cell_api = (decoded: unknown): HostApi => {
 	const { cookie_site, ...api } = decodeApi(decoded);
 	return { ...api, cookie_site: (secure) => cookie_site[secure ? 1 : 0] };
 };
+/** Validates a v2 native ESM `HOST_API` module export as a `HostApi`. */
+export const esm_api = (raw: unknown): HostApi => decodeEsmApi(raw);
 
 // The context's own copy of what crosses in, so the cell's `instanceof` holds; what crosses out is `structuredClone`d.
 const COPY = new vm.Script(

@@ -4,7 +4,7 @@
 // (a model's read and write layers, a policy's grant layers), syncs (their connection, parsers, cadence and instance), embedding
 // origins, and an automation holding a policy scoped by `actor.*`. The source checks are `source.ts`'s. Each finding
 // names the declaring file.
-import { Array, Predicate, Result } from 'effect';
+import { Array, Effect, Predicate, Result } from 'effect';
 import { LIMITS, size_bytes, stateField } from '@norbital-ai/fuselage/engine';
 import type { EngineManifest, GrantData } from '@norbital-ai/fuselage/engine';
 import {
@@ -16,6 +16,7 @@ import {
 	allows_personal,
 	allows_workspace,
 	driver_of,
+	toPred,
 	SYSTEM
 } from '@norbital-ai/fuselage/tooling';
 import { canonical } from '@norbital-ai/store';
@@ -581,10 +582,16 @@ function layerRules({ m, at }: RuleContext): void {
 						);
 			}
 			for (const verb of ['create', 'update', 'delete'] as const) {
-				if (g[verb] === undefined) continue;
+				const arm = g[verb];
+				if (arm === undefined) continue;
 				if (declared[verb] === undefined) {
 					bad(`${/^[aeiou]/.test(verb) ? 'an' : 'a'} ${verb} grant, but ${c} declares no ${verb}`);
 					continue;
+				}
+				if (arm.where !== undefined) {
+					const parsed = Effect.runSync(Effect.result(toPred(m, c, arm.where)));
+					if (Result.isFailure(parsed))
+						at('access/where', 'policy', p, `${c}: ${verb}.where: ${parsed.failure.message}`);
 				}
 				if (verb === 'delete') continue;
 				for (const path of Object.keys(

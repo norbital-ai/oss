@@ -9,6 +9,33 @@ import { browserTransport } from '../protocol/client.ts';
 
 type Options = { fetch?: typeof fetch; base?: string };
 const BASE = '/__fuselage/integrations/';
+const decodeWireError = Schema.decodeUnknownOption(WireError);
+const decodeValueEnvelope = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.Json }));
+const decodeIntegrationOffers = Schema.decodeUnknownEffect(Schema.Array(IntegrationOffer));
+const decodeIntegrationResources = Schema.decodeUnknownEffect(
+	Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String }))
+);
+const decodeIntegrationThreads = Schema.decodeUnknownEffect(
+	Schema.Struct({
+		groups: Schema.Array(
+			Schema.Struct({
+				id: Schema.String,
+				label: Schema.String,
+				last_at: Schema.optionalKey(Schema.String)
+			})
+		),
+		dms: Schema.Array(
+			Schema.Struct({
+				id: Schema.String,
+				handle: Schema.String,
+				label: Schema.String,
+				last_at: Schema.optionalKey(Schema.String)
+			})
+		)
+	})
+);
+const decodeInstanceMessages = Schema.decodeUnknownEffect(Schema.Array(InstanceMessage));
+const decodeJsonString = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 /** The list's path: a canonical path keeps no trailing slash. */
 const list = (options: Options) => (options.base ?? BASE).slice(0, -1);
 /** One integration route's `value`, its refusal as `ActRefused`. */
@@ -17,7 +44,7 @@ const answer = (options: Options, method: 'GET' | 'POST', url: string, body?: Js
 		.request(method, url, body)
 		.pipe(
 			Effect.flatMap((response): Effect.Effect<Json, ActRefused | ProtocolFailed> => {
-				const refusal = Schema.decodeUnknownOption(WireError)(response.body);
+				const refusal = decodeWireError(response.body);
 				if (response.status >= 400)
 					return Effect.fail(
 						new ActRefused({
@@ -32,9 +59,7 @@ const answer = (options: Options, method: 'GET' | 'POST', url: string, body?: Js
 											: 'The integration request failed. Try again.'
 						})
 					);
-				return Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.Json }))(
-					response.body
-				).pipe(
+				return decodeValueEnvelope(response.body).pipe(
 					Effect.map((answer) => answer.value),
 					Effect.mapError(
 						() =>
@@ -52,7 +77,7 @@ const answer = (options: Options, method: 'GET' | 'POST', url: string, body?: Js
 export const integration_offers = (options: Options = {}) =>
 	answer(options, 'GET', list(options)).pipe(
 		Effect.flatMap((value) =>
-			Schema.decodeUnknownEffect(Schema.Array(IntegrationOffer))(value).pipe(
+			decodeIntegrationOffers(value).pipe(
 				Effect.mapError(
 					() => new ProtocolFailed({ message: 'The host returned invalid integrations.' })
 				)
@@ -86,9 +111,7 @@ export function integration_client(instance: string, options: Options = {}) {
 		discover: () =>
 			call('GET', 'discover').pipe(
 				Effect.flatMap((value) =>
-					Schema.decodeUnknownEffect(
-						Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String }))
-					)(value).pipe(
+					decodeIntegrationResources(value).pipe(
 						Effect.mapError(
 							() =>
 								new ProtocolFailed({ message: 'The host returned invalid integration resources.' })
@@ -99,25 +122,7 @@ export function integration_client(instance: string, options: Options = {}) {
 		threads: () =>
 			call('GET', 'threads').pipe(
 				Effect.flatMap((value) =>
-					Schema.decodeUnknownEffect(
-						Schema.Struct({
-							groups: Schema.Array(
-								Schema.Struct({
-									id: Schema.String,
-									label: Schema.String,
-									last_at: Schema.optionalKey(Schema.String)
-								})
-							),
-							dms: Schema.Array(
-								Schema.Struct({
-									id: Schema.String,
-									handle: Schema.String,
-									label: Schema.String,
-									last_at: Schema.optionalKey(Schema.String)
-								})
-							)
-						})
-					)(value).pipe(
+					decodeIntegrationThreads(value).pipe(
 						Effect.mapError(
 							() =>
 								new ProtocolFailed({ message: 'The host returned invalid integration threads.' })
@@ -128,7 +133,7 @@ export function integration_client(instance: string, options: Options = {}) {
 		messages: (before?: string) =>
 			call('GET', before === undefined ? 'messages' : `messages?before=${encodeURIComponent(before)}`).pipe(
 				Effect.flatMap((value) =>
-					Schema.decodeUnknownEffect(Schema.Array(InstanceMessage))(value).pipe(
+					decodeInstanceMessages(value).pipe(
 						Effect.mapError(
 							() =>
 								new ProtocolFailed({ message: 'The host returned invalid integration messages.' })
@@ -149,9 +154,7 @@ export function integration_client(instance: string, options: Options = {}) {
 					Effect.flatMap((source) =>
 						Effect.sync(() => {
 							source.onmessage = (event: MessageEvent<unknown>) => {
-								const parsed = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))(
-									event.data
-								);
+								const parsed = decodeJsonString(event.data);
 								const decoded = Option.isSome(parsed) ? decode_status(parsed.value) : null;
 								if (decoded !== null && decoded.instance === instance)
 									Queue.offerUnsafe(queue, decoded);
@@ -195,7 +198,7 @@ export function integration_clients(options: Options = {}) {
 	const open = () => {
 		const opened = new EventSource(`${list(options)}?stream=1`);
 		opened.onmessage = (event: MessageEvent<unknown>) => {
-			const parsed = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))(event.data);
+			const parsed = decodeJsonString(event.data);
 			const status = Option.isSome(parsed) ? decode_status(parsed.value) : null;
 			if (status === null) {
 				const error = new ProtocolFailed({

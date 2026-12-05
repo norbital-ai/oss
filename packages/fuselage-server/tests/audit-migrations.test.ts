@@ -11,10 +11,10 @@ import {
 	MIGRATIONS_TABLE,
 	StoreError,
 	checksum_of,
-	log_ddl,
-	log_introspect,
 	read_physical_definitions
 } from '@norbital-ai/store';
+import { log_ddl } from '../src/audit/log/ddl.ts';
+import { log_introspect } from '../src/audit/log/migrations.ts';
 import {
 	apply_audit_migrations,
 	audit_migration_proof,

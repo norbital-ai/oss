@@ -1,8 +1,7 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Schema } from 'effect';
-import { build, constraint_index, schema, store, table, type Sql } from '../src/index.ts';
-import { database, required, run, script } from './support.ts';
-import { compile_write } from '../src/write/sql.ts';
+import { build, constraint_index, type Sql } from '../src/index.ts';
+import { database, exec, required, schema, script, table } from './support.ts';
 
 const declaration = schema({
 	ticket: table({
@@ -30,11 +29,30 @@ const declaration = schema({
 		}
 	})
 });
-const db = store(declaration);
 const fresh = Effect.gen(function* () {
 	const pg = yield* database;
 	yield* script(pg, `${(yield* build(declaration)).join(';\n')};`);
-	return { pg, execute: run(pg) };
+	return pg;
+});
+const rejected = Effect.fnUntraced(function* (
+	pg: Effect.Success<typeof database>,
+	statement: Sql
+) {
+	const error = yield* Effect.flip(
+		Effect.tryPromise({
+			try: () =>
+				pg.query(
+					statement.text,
+					statement.params.map((value) =>
+						value !== null && typeof value === 'object' ? JSON.stringify(value) : value
+					)
+				),
+			catch: (cause: unknown) => cause
+		})
+	);
+	return yield* Schema.decodeUnknownEffect(
+		Schema.Struct({ code: Schema.String, column: Schema.String, message: Schema.String })
+	)(error);
 });
 const locked = Effect.fnUntraced(function* (
 	pg: Effect.Success<typeof database>,
@@ -66,65 +84,45 @@ const locked = Effect.fnUntraced(function* (
 	});
 });
 
-describe('standalone state rules', () => {
-	it.effect(
-		'defaults every create to its initial state and refuses noninitial creates before emitting SQL',
-		() =>
-			Effect.gen(function* () {
-				const { execute } = yield* fresh;
-				const created = yield* execute(
-					yield* db.create('ticket', [
-						{ code: 'A', title: 'A' },
-						{ code: 'B', title: 'B' }
-					])
-				);
-				expect(created.map((row) => row.status)).toEqual(['draft', 'draft']);
-				const refusal = yield* Effect.flip(
-					compile_write(db.catalog, {
-						kind: 'create',
-						table: 'ticket',
-						rows: [
-							{ code: 'C', title: 'C' },
-							{ code: 'D', title: 'D', status: 'done' }
-						],
-						select: { fields: null, relations: {} }
-					})
-				);
-				expect(refusal).toMatchObject({ code: 'invalid_input', phase: 'admission' });
-				expect(refusal.message).toContain("'status' = 'draft'");
-				expect((yield* execute(yield* db.read('ticket', { all: true }))).rows).toHaveLength(2);
-			})
+describe('native state and lock triggers', () => {
+	it.effect('defaults every create to its initial state and refuses noninitial creates', () =>
+		Effect.gen(function* () {
+			const pg = yield* fresh;
+			const created = yield* exec(pg)({
+				text: "INSERT INTO ticket (id, code, title) VALUES (uuidv7(), 'A', 'A'), (uuidv7(), 'B', 'B') RETURNING status",
+				params: []
+			});
+			expect(created.map((row) => row['status'])).toEqual(['draft', 'draft']);
+			const refusal = yield* rejected(pg, {
+				text: "INSERT INTO ticket (id, code, title, status) VALUES (uuidv7(), 'C', 'C', 'draft'), (uuidv7(), 'D', 'D', 'done')",
+				params: []
+			});
+			expect(refusal).toMatchObject({ code: '23514', column: 'status' });
+			expect(refusal.message).toContain('status = draft');
+			expect(yield* exec(pg)({ text: 'SELECT id FROM ticket', params: [] })).toHaveLength(2);
+		})
 	);
 
 	it.effect('refuses an entire mixed batch when one state transition is undeclared', () =>
 		Effect.gen(function* () {
-			const { execute } = yield* fresh;
-			const rows = yield* execute(
-				yield* db.create('ticket', [
-					{ code: 'A', title: 'A' },
-					{ code: 'B', title: 'B' }
-				])
+			const pg = yield* fresh;
+			yield* script(
+				pg,
+				`INSERT INTO ticket (id, code, title) VALUES (uuidv7(), 'A', 'A'), (uuidv7(), 'B', 'B');
+				UPDATE ticket SET status = 'review' WHERE code = 'B';
+				UPDATE ticket SET status = 'done' WHERE code = 'B';`
 			);
-			const closed = required(rows.find((row) => row.code === 'B'));
-			yield* execute(
-				yield* db.update('ticket', { key: { id: closed.id }, set: { status: 'review' } })
-			);
-			yield* execute(
-				yield* db.update('ticket', { key: { id: closed.id }, set: { status: 'done' } })
-			);
-			const refusal = yield* Effect.flip(
-				execute(
-					yield* db.update('ticket', {
-						where: {},
-						set: { status: 'review' }
-					})
-				)
-			);
-			expect(refusal).toMatchObject({ code: 'invalid_input', phase: 'admission' });
+			const refusal = yield* rejected(pg, {
+				text: "UPDATE ticket SET status = 'review'",
+				params: []
+			});
+			expect(refusal).toMatchObject({ code: '23514', column: 'status' });
+			expect(refusal.message).toContain('status cannot move from done to review');
 			expect(
-				(yield* execute(yield* db.read('ticket', { order_by: 'code', all: true }))).rows.map(
-					(row) => [row.code, row.status, row.revision]
-				)
+				(yield* exec(pg)({
+					text: 'SELECT code, status, revision FROM ticket ORDER BY code',
+					params: []
+				})).map((row) => [row['code'], row['status'], row['revision']])
 			).toEqual([
 				['A', 'draft', 1],
 				['B', 'done', 3]
@@ -133,45 +131,54 @@ describe('standalone state rules', () => {
 	);
 
 	it.effect(
-		'enforces predicate locks and atomic edits against the stored row, while permitting unchanged values',
+		'enforces predicate locks against the stored row, while permitting unchanged values and exempt fields',
 		() =>
 			Effect.gen(function* () {
-				const { pg, execute } = yield* fresh;
+				const pg = yield* fresh;
 				const row = required(
-					(yield* execute(yield* db.create('ticket', { code: 'A', title: 'A' })))[0]
+					(yield* exec(pg)({
+						text: "INSERT INTO ticket (id, code, title) VALUES (uuidv7(), 'A', 'A') RETURNING id",
+						params: []
+					}))[0]
 				);
-				yield* execute(
-					yield* db.update('ticket', { key: { id: row.id }, set: { status: 'review' } })
-				);
+				const id = String(row['id']);
+				yield* exec(pg)({
+					text: "UPDATE ticket SET status = 'review' WHERE id = $1",
+					params: [id]
+				});
 				yield* locked(
 					pg,
-					(yield* db.update('ticket', {
-						key: { id: row.id },
-						set: { title: 'blocked', note: 'also rolled back' }
-					})).sql,
+					{
+						text: 'UPDATE ticket SET title = $2, note = $3 WHERE id = $1',
+						params: [id, 'blocked', 'also rolled back']
+					},
 					'title',
 					'review'
 				);
 				yield* locked(
 					pg,
-					(yield* db.update('ticket', {
-						key: { id: row.id },
-						set: { labels: { $append: ['blocked'] } }
-					})).sql,
+					{
+						text: "UPDATE ticket SET labels = labels || ARRAY['blocked']::text[] WHERE id = $1",
+						params: [id]
+					},
 					'labels',
 					'review'
 				);
 				yield* locked(
 					pg,
-					(yield* db.update('ticket', {
-						key: { id: row.id },
-						set: { note: 'also rolled back' },
-						now: ['checked_at']
-					})).sql,
+					{
+						text: 'UPDATE ticket SET note = $2, checked_at = now() WHERE id = $1',
+						params: [id, 'also rolled back']
+					},
 					'checked_at',
 					'review'
 				);
-				expect(yield* execute(yield* db.get('ticket', { id: row.id }))).toMatchObject({
+				expect(
+					(yield* exec(pg)({
+						text: 'SELECT title, note, labels, checked_at, status, revision FROM ticket WHERE id = $1',
+						params: [id]
+					}))[0]
+				).toEqual({
 					title: 'A',
 					note: null,
 					labels: [],
@@ -179,26 +186,13 @@ describe('standalone state rules', () => {
 					status: 'review',
 					revision: 2
 				});
-				const managed = yield* Effect.flip(
-					compile_write(db.catalog, {
-						kind: 'update',
-						table: 'ticket',
-						where: { t: 'const', value: true },
-						set: {},
-						now: ['updated_at'],
-						select: { fields: null, relations: {} }
-					})
-				);
-				expect(managed.code).toBe('invalid');
 				const changed = required(
-					(yield* execute(
-						yield* db.update('ticket', {
-							key: { id: row.id },
-							set: { status: 'review', title: 'A', labels: { $append: [] }, note: 'allowed' }
-						})
-					))[0]
+					(yield* exec(pg)({
+						text: "UPDATE ticket SET status = 'review', title = 'A', labels = labels || ARRAY[]::text[], note = 'allowed' WHERE id = $1 RETURNING title, labels, note, checked_at, status, revision",
+						params: [id]
+					}))[0]
 				);
-				expect(changed).toMatchObject({
+				expect(changed).toEqual({
 					title: 'A',
 					labels: [],
 					note: 'allowed',
@@ -206,16 +200,34 @@ describe('standalone state rules', () => {
 					status: 'review',
 					revision: 3
 				});
-				yield* execute(
-					yield* db.update('ticket', { key: { id: row.id }, set: { status: 'done' } })
-				);
+				yield* exec(pg)({
+					text: "UPDATE ticket SET status = 'done' WHERE id = $1",
+					params: [id]
+				});
 				yield* locked(
 					pg,
-					(yield* db.update('ticket', { key: { id: row.id }, set: { note: 'blocked' } })).sql,
+					{
+						text: 'UPDATE ticket SET note = $2 WHERE id = $1',
+						params: [id, 'blocked']
+					},
 					'note',
 					'done'
 				);
-				expect(yield* execute(yield* db.get('ticket', { id: row.id }))).toMatchObject({
+				yield* locked(
+					pg,
+					{
+						text: 'DELETE FROM ticket WHERE id = $1',
+						params: [id]
+					},
+					'id',
+					'done'
+				);
+				expect(
+					(yield* exec(pg)({
+						text: 'SELECT title, note, labels, checked_at, status, revision FROM ticket WHERE id = $1',
+						params: [id]
+					}))[0]
+				).toEqual({
 					title: 'A',
 					note: 'allowed',
 					labels: [],
@@ -224,96 +236,5 @@ describe('standalone state rules', () => {
 					revision: 4
 				});
 			})
-	);
-
-	it.effect('does not partly update a stateful batch when one observed revision moved', () =>
-		Effect.gen(function* () {
-			const { execute } = yield* fresh;
-			const rows = yield* execute(
-				yield* db.create('ticket', [
-					{ code: 'A', title: 'A' },
-					{ code: 'B', title: 'B' }
-				])
-			);
-			const changed = required(rows.find((row) => row.code === 'B'));
-			yield* execute(
-				yield* db.update('ticket', { key: { id: changed.id }, set: { note: 'newer' }, observed: 1 })
-			);
-			const stale = yield* Effect.flip(
-				execute(
-					yield* db.update('ticket', {
-						where: {},
-						set: { title: 'lost' },
-						now: ['checked_at'],
-						observed: 1
-					})
-				)
-			);
-			expect(stale.code).toBe('stale');
-			expect(
-				(yield* execute(yield* db.read('ticket', { order_by: 'code', all: true }))).rows.map(
-					(row) => [row.title, row.note, row.revision, row.checked_at]
-				)
-			).toEqual([
-				['A', null, 1, null],
-				['B', 'newer', 2, null]
-			]);
-		})
-	);
-
-	it.effect('refuses mutating stateful upserts and permits validated keep-only inserts', () =>
-		Effect.gen(function* () {
-			const { execute } = yield* fresh;
-			yield* execute(yield* db.create('ticket', { code: 'A', title: 'A' }));
-			const unsupported = yield* Effect.flip(
-				db.upsert(
-					'ticket',
-					[
-						{ code: 'A', title: 'blocked' },
-						{ code: 'B', title: 'must not insert' }
-					],
-					{ on: ['code'] }
-				)
-			);
-			expect(unsupported).toMatchObject({ code: 'invalid_input', phase: 'admission' });
-			expect(unsupported.message).toContain("update: 'keep'");
-			const clock = yield* Effect.flip(
-				db.upsert(
-					'ticket',
-					{ code: 'A', title: 'blocked' },
-					{ on: ['code'], update: 'keep', now: ['checked_at'] }
-				)
-			);
-			expect(clock).toMatchObject({ code: 'invalid_input', phase: 'admission' });
-			const initial = yield* Effect.flip(
-				db.upsert(
-					'ticket',
-					[
-						{ code: 'C', title: 'C' },
-						{ code: 'D', title: 'D', status: 'done' }
-					],
-					{ on: ['code'], update: 'keep', actor: 'writer', when: { status: { eq: 'draft' } } }
-				)
-			);
-			expect(initial).toMatchObject({ code: 'invalid_input', phase: 'admission' });
-			yield* execute(
-				yield* db.upsert(
-					'ticket',
-					[
-						{ code: 'A', title: 'ignored' },
-						{ code: 'B', title: 'B' }
-					],
-					{ on: ['code'], update: 'keep' }
-				)
-			);
-			expect(
-				(yield* execute(yield* db.read('ticket', { order_by: 'code', all: true }))).rows.map(
-					(row) => [row.code, row.title, row.status]
-				)
-			).toEqual([
-				['A', 'A', 'draft'],
-				['B', 'B', 'draft']
-			]);
-		})
 	);
 });

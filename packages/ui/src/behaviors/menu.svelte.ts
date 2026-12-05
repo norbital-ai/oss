@@ -1,8 +1,7 @@
 // Composable WAI-ARIA Menu & ContextMenu behavior: `role="menu"` with ArrowUp/Down, Home/End,
 // incremental typeahead, checkbox/radio items, `{ x, y }` context-menu virtual anchor, LIFO dismiss,
-// focus restoration and live agent control registration.
+// and focus restoration.
 import type { Attachment } from 'svelte/attachments';
-import { register_control } from './controls.svelte.js';
 import { create_floating, type FloatingAlign, type FloatingSide, type VirtualAnchor } from './floating.svelte.js';
 import { create_roving_focus } from './roving-focus.svelte.js';
 import { create_typeahead } from './typeahead.svelte.js';
@@ -37,8 +36,6 @@ export type MenuOptions<T extends MenuItem = MenuItem> = {
 	readonly align?: FloatingAlign;
 	/** Accessible name for the menu. */
 	readonly label?: string;
-	/** Optional semantic control registration for Norbius's `page` bridge. */
-	readonly control?: { readonly id: string; readonly label?: string };
 };
 
 /** Return value of `create_menu`. */
@@ -138,28 +135,6 @@ export function create_menu<T extends MenuItem = MenuItem>(options: MenuOptions<
 			event.preventDefault();
 			open_from_trigger('last');
 		}
-	}
-
-	if (options.control !== undefined) {
-		const meta = options.control;
-		$effect(() =>
-			register_control({
-				id: meta.id,
-				kind: 'menu',
-				...(meta.label !== undefined ? { label: meta.label } : options.label !== undefined ? { label: options.label } : {}),
-				state: () => ({ open, items: items.map((item) => item.label) }),
-				items: () => items.filter((item) => !item.disabled).map((item) => ({ value: item.id, label: item.label })),
-				actions: {
-					open: () => open_from_trigger('first'),
-					close: () => setOpen(false),
-					select: (wanted) => {
-						if (typeof wanted !== 'string') return;
-						const match = items.find((item) => item.id === wanted || item.label === wanted);
-						if (match !== undefined) activate(match.id);
-					}
-				}
-			})
-		);
 	}
 
 	const trigger: Attachment<HTMLElement> = (el) => {

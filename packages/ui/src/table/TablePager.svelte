@@ -55,8 +55,7 @@ A paged view's pager: the page size, previous and next, and "Page X of Y" (`page
 		on_page_change: (next) => {
 			if (next > page) on_next();
 			else if (next < page) on_previous();
-		},
-		control: { id: 'table:pager', label: 'Table pagination' }
+		}
 	});
 </script>
 

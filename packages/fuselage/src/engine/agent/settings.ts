@@ -10,39 +10,9 @@ import { Ai } from '../ports.ts';
 import { WorkspaceAlertsService } from '../alerts.ts';
 import { TASK } from './schema.ts';
 
+import { AgentSettings, SYSTEM_AGENTS } from '../../protocol/shell-schemas.ts';
+export { AgentSettings, SYSTEM_AGENTS };
 export const AGENT_KEY = 'agent';
-const Usd = Schema.Number.check(Schema.isGreaterThanOrEqualTo(0));
-/**
- * Until an administrator says otherwise: automations may start system agents, and their spend stops at 10 USD a month
- * and 1 USD each.
- */
-export const SYSTEM_AGENTS = { automations: true, monthly: 10, task: 1 };
-const ModelPick = Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null)));
-/**
- * Monthly caps in USD: `monthly` the workspace's spend this calendar month, `member` each member's by default, `policies`
- * each member's by a policy they hold (the most generous of theirs wins over the default); `models` the allowed ids
- * (empty: every model the provider lists); `system1` the model decisions and `fast` run on, `system2` the one `default`
- * runs on, `strong` an optional override for the `strong` class (null/absent: falls back to `system2`, then the host's own).
- * `system`: automation-started system agents (`ctx.ai.sys_2.task`), which work with no person attending. `automations`
- * lets an automation start them; `monthly` caps their spend this calendar month and `task` one's whole spend.
- */
-export const AgentSettings = Schema.Struct({
-	monthly: Schema.NullOr(Usd),
-	member: Schema.NullOr(Usd),
-	policies: Schema.Record(Schema.String, Usd).pipe(
-		Schema.withDecodingDefaultKey(Effect.succeed({}))
-	),
-	models: Schema.Array(Schema.String),
-	system1: ModelPick,
-	system2: ModelPick,
-	strong: Schema.optionalKey(Schema.NullOr(Schema.String)),
-	system: Schema.Struct({
-		automations: Schema.Boolean,
-		monthly: Schema.NullOr(Usd),
-		task: Schema.NullOr(Usd)
-	}).pipe(Schema.withDecodingDefaultKey(Effect.succeed(SYSTEM_AGENTS)))
-});
-export type AgentSettings = typeof AgentSettings.Type;
 const NONE: AgentSettings = {
 	monthly: null,
 	member: null,
@@ -282,7 +252,8 @@ export const AdminAi = Layer.effect(
 				Stream.unwrap(
 					Effect.gen(function* () {
 						const s = yield* readSettings;
-						const actor = yield* gate(s);
+						// Chat turns already enforce workspace, member, and task spend caps (including in-flight cost) in `turn.ts`
+						const actor = request.purpose === 'chat' ? undefined : yield* gate(s);
 						const model = yield* resolveClass(request.model, s);
 						const stream = ai.infer(model === request.model ? request : { ...request, model });
 						if (request.purpose === 'chat') return stream;

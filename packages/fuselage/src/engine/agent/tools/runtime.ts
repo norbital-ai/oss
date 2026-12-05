@@ -2,8 +2,8 @@ import { Effect, Option, Predicate, PubSub } from 'effect';
 import type { WorkspacePort } from '@norbital-ai/host-api';
 import { RUN_VIEW_COLUMNS, RunViewRow, run_view, runPending } from '../../runs/rows.ts';
 import type { ToolAnswer } from '../ai.ts';
-import { isObj } from '../draft.ts';
-import { CODE_MODE_SCRIPT_EXCLUDED } from '../code-mode-lint.ts';
+import { isObj } from '../json.ts';
+import { CODE_MODE_DIRECT_TOOLS, CODE_MODE_SCRIPT_EXCLUDED } from '../code-mode-lint.ts';
 import { hiddenEditToolsForModel } from '../model-policy.ts';
 import { RUN_JS, runFile, runJs } from '../run-js.ts';
 import {
@@ -109,10 +109,14 @@ export function bindRuntimeTools(
 			const allowedInScript =
 				entry !== undefined &&
 				!hiddenEdit.has(name) &&
-				(entry.scripts === true || (x.codeMode === true && !CODE_MODE_SCRIPT_EXCLUDED.has(name)));
+				!CODE_MODE_SCRIPT_EXCLUDED.has(name);
 			if (self === undefined || !allowedInScript)
 				return Effect.succeed(
-					err(`A script cannot call '${name}': it calls your other tools by name.`)
+					err(
+						CODE_MODE_DIRECT_TOOLS.has(name) && !hiddenEdit.has(name)
+							? `A script cannot call '${name}': call '${name}' directly as a top-level tool.`
+							: `A script cannot call '${name}': it calls your other tools by name.`
+					)
 				);
 			if (++used > RUN_JS.toolCalls)
 				return Effect.succeed(err(`A run makes at most ${RUN_JS.toolCalls} tool calls.`));
@@ -123,18 +127,20 @@ export function bindRuntimeTools(
 		};
 	};
 
-	if (agent && guest !== undefined) {
+	if (guest !== undefined) {
 		add(runJsTool, function* (i, callId) {
 			if (i.http !== undefined && i.http !== false && http === undefined)
 				return err('Your policies do not grant scripts HTTP: run it without http.');
+			if (!agent && i.http === 'send')
+				return err('Plan mode is read-only: run without http: "send".');
 			let httpSendNeedsConfirm = false;
 			if (i.http === 'send') {
 				if (x.child)
 					return err(
 						'Subagents cannot run approval-gated HTTP sends; return what you found to the main agent.'
 					);
-				if (x.codeMode === true && i.file === undefined) {
-					// In Code Mode, intercept non-read HTTP sends per-request at the host bridge so the
+				if (i.file === undefined) {
+					// Intercept non-read HTTP sends per-request at the host bridge so the
 					// confirmation card displays the concrete resolved URL, method, headers, and body.
 					httpSendNeedsConfirm = x.inApp && !x.approved('http', {});
 				} else {
@@ -143,7 +149,7 @@ export function bindRuntimeTools(
 				}
 			}
 			const keep =
-				store === undefined
+				!agent || store === undefined
 					? undefined
 					: (file: { name: string; mime: string; bytes: Uint8Array }) =>
 							storeFile(x, store, file);
@@ -171,15 +177,9 @@ export function bindRuntimeTools(
 					files: named,
 					invocation: callId,
 					keep,
-					...(x.codeMode === true
-						? {
-								codeMode: {
-									sdkDts: getSdkDts(),
-									linter: x.codeModeLinter,
-									httpSendNeedsConfirm
-								}
-							}
-						: {})
+					sdkDts: getSdkDts(),
+					linter: x.codeModeLinter,
+					httpSendNeedsConfirm
 				});
 				if (outcome.kind === 'confirm') {
 					return {
@@ -191,7 +191,9 @@ export function bindRuntimeTools(
 				}
 				return {
 					result: outcome.value,
-					...(x.codeMode === true && outcome.trace.length > 0 ? { trace: outcome.trace } : {})
+					...(outcome.bounded === true ? { bounded: true as const } : {}),
+					...(outcome.full === undefined ? {} : { full: outcome.full }),
+					...(outcome.trace.length > 0 ? { trace: outcome.trace } : {})
 				};
 			}
 			if (i.code !== undefined) return err('Give code or file, not both.');

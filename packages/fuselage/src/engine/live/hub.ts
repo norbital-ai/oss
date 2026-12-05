@@ -1,6 +1,7 @@
 import {
 	Cause,
 	Clock,
+	Context,
 	Deferred,
 	Effect,
 	Exit,
@@ -13,9 +14,20 @@ import {
 	Stream
 } from 'effect';
 import { actor_id, actor_ref } from '../access/actor.ts';
+import { membershipModels } from '../identity/teams.ts';
+import { grantedArms, historyArms, operand_value, viewOutput } from '../access/authority.ts';
+import type { EngineManifest } from '../manifest.ts';
 import { bindingsAt } from '../query/reader.ts';
+import { readTargets } from '../query/engine.ts';
 import { Live, Manifest, Reads, type LiveView } from '../services.ts';
 import type { Json } from '../../decl/values.ts';
+import {
+	argument_list,
+	DEFAULT_OUTPUT,
+	type Catalog,
+	type Pred,
+	type SelectIR
+} from '@norbital-ai/store';
 import { canonical, sha256_hex } from '@norbital-ai/store/hash';
 import type { Frame, LiveErrorCode, PatchOp } from '../../protocol/wire.ts';
 import { PatchOps } from '../../protocol/schema.ts';
@@ -30,6 +42,8 @@ import * as patch from './patch.ts';
 
 const MiB = 1024 * 1024;
 const PRINCIPAL = ['email', 'phone', 'kind', 'active', 'admin', 'team', 'party', 'signup'] as const;
+const SNAPSHOT_CACHE_MAX_ENTRIES = 512;
+const SNAPSHOT_CACHE_MAX_BYTES = 16 * MiB;
 export const LIVE = {
 	subscriptionBytes: 2 * MiB,
 	perConnection: 500,
@@ -38,6 +52,15 @@ export const LIVE = {
 	cellBytes: 128 * MiB,
 	maxConnections: 500
 } as const;
+
+export type LiveHubOptions = {
+	/** Optional cross-node broadcast hook fired on local `publish(captured)`, never on `ingestDelta`. */
+	readonly onDelta?: ((captured: readonly Captured[]) => void) | undefined;
+};
+/** Optional ambient delta hook for `LiveHubLive` consumers that prefer layer-provided wiring. */
+export const LiveHubDeltaHook = Context.Reference<
+	((captured: readonly Captured[]) => void) | undefined
+>('fuselage/LiveHubDeltaHook', { defaultValue: () => undefined });
 
 type View = Omit<LiveView, 'known'> & {
 	id: string;
@@ -63,57 +86,355 @@ type Conn = {
 type ReadAnswer = { ok: Json; snapshots: patch.Snapshots };
 type Answer = ReadAnswer | { err: unknown };
 type SharedAnswer = Answer | { readonly retry: true };
-type SharedMap = Map<string, Deferred.Deferred<SharedAnswer>>;
+type InflightEntry = {
+	readonly deferred: Deferred.Deferred<SharedAnswer>;
+	readonly models: ReadonlySet<string>;
+};
+type SharedMap = Map<string, InflightEntry>;
+type SnapshotEntry = {
+	readonly v: number;
+	readonly models: ReadonlySet<string>;
+	readonly answer: ReadAnswer;
+	readonly bytes: number;
+	readonly today: string;
+};
 
 const utf8 = new TextEncoder();
 const bytesOf = (text: string) => utf8.encode(text).byteLength;
 const carried = Schema.is(PatchOps);
-const readKey = (authority: Authority, item: ReadIR) => `${authority.key}\u0000${canonical(item)}`;
-export const LiveHubLive = Layer.effect(
-	Live,
-	Effect.gen(function* () {
-		const manifest = yield* Manifest;
-		const reader = yield* Reads;
-		const generation = yield* Scope.Scope;
-		const bindings = Clock.currentTimeMillis.pipe(
-			Effect.map((at) => bindingsAt(at, manifest.workspace.tz))
+
+const isActorPrivate = (item: ReadIR): boolean => {
+	if (item.kind === 'request')
+		return item.roots.some((r) =>
+			'read' in r ? isActorPrivate(r.read) : r.as_of.some(isActorPrivate)
 		);
-		const catalog = catalog_of(manifest),
-			compiler = new ViewCompiler(catalog, manifest);
-		const lane = yield* Queue.unbounded<
-			| { readonly _tag: 'Flush' }
-			| { readonly _tag: 'Barrier'; readonly done: Deferred.Deferred<void> }
-		>();
-		const conns = new Map<string, Conn>();
-		const byModel = new Map<string, Map<View, Conn>>();
-		const index = (conn: Conn, view: View) => {
-			for (const model of view.plan.models) {
-				const views = byModel.get(model) ?? new Map<View, Conn>();
-				views.set(view, conn);
-				byModel.set(model, views);
+	if (
+		item.kind === 'inbox' ||
+		item.kind === 'conversations' ||
+		item.kind === 'transcript' ||
+		item.kind === 'runs'
+	)
+		return true;
+	return item.model === 'sys_user' && item.output === 'personal';
+};
+const predHasAge = (p: Pred | undefined): boolean => {
+	if (p === undefined) return false;
+	if (p.t === 'age') return true;
+	if (p.t === 'and' || p.t === 'or') return p.of.some(predHasAge);
+	if (p.t === 'not') return predHasAge(p.of);
+	if (p.t === 'one' || p.t === 'many' || p.t === 'arm' || p.t === 'each') return predHasAge(p.pred);
+	return false;
+};
+const selectHasAge = (s: SelectIR | undefined): boolean => {
+	if (s === undefined) return false;
+	for (const r of Object.values(s.relations)) {
+		if (predHasAge(r.where) || selectHasAge(r.select)) return true;
+		for (const ts of Object.values(r.targetSelects ?? {})) if (selectHasAge(ts)) return true;
+	}
+	return false;
+};
+const authorityHasAge = (authority: Authority, targets: ReadonlySet<string>): boolean => {
+	if (authority.admin) return false;
+	for (const model of targets) {
+		const read = authority.models[model]?.read;
+		if (read === undefined) continue;
+		for (const paths of Object.values(read)) {
+			for (const arms of Object.values(paths)) {
+				if (arms.some((arm) => predHasAge(arm.where))) return true;
 			}
-		};
-		const unindex = (view: View) => {
-			for (const model of view.plan.models) {
-				const views = byModel.get(model);
-				views?.delete(view);
-				if (views?.size === 0) byModel.delete(model);
+		}
+	}
+	return false;
+};
+const hasClockPred = (
+	item: ReadIR,
+	authority?: Authority,
+	targets?: ReadonlySet<string>
+): boolean => {
+	if (authority !== undefined && targets !== undefined && authorityHasAge(authority, targets))
+		return true;
+	if (item.kind === 'request')
+		return item.roots.some((r) => ('read' in r ? hasClockPred(r.read) : false));
+	if ('where' in item && predHasAge(item.where)) return true;
+	if ('select' in item && selectHasAge(item.select)) return true;
+	return false;
+};
+const collectPredVars = (p: Pred | undefined, out: Set<string>): void => {
+	if (p === undefined) return;
+	if (p.t === 'and' || p.t === 'or') {
+		for (const part of p.of) collectPredVars(part, out);
+	} else if (p.t === 'not') {
+		collectPredVars(p.of, out);
+	} else if (p.t === 'one' || p.t === 'many' || p.t === 'arm' || p.t === 'each') {
+		collectPredVars(p.pred, out);
+	} else if (p.t === 'cmp') {
+		if (p.arg._tag === 'Var') out.add(p.arg.text);
+	} else if (p.t === 'in') {
+		if (!argument_list(p.args) && p.args._tag === 'Var') out.add(p.args.text);
+	} else if (p.t === 'period') {
+		if (p.op === 'contains') {
+			if (p.arg._tag === 'Var') out.add(p.arg.text);
+		} else {
+			if (p.lo._tag === 'Var') out.add(p.lo.text);
+			if (p.hi._tag === 'Var') out.add(p.hi.text);
+		}
+	}
+};
+const collectSelectVars = (s: SelectIR | undefined, out: Set<string>): void => {
+	if (s === undefined) return;
+	for (const r of Object.values(s.relations)) {
+		collectPredVars(r.where, out);
+		collectSelectVars(r.select, out);
+		for (const ts of Object.values(r.targetSelects ?? {})) collectSelectVars(ts, out);
+	}
+};
+const collectItemVars = (item: ReadIR, out: Set<string>): void => {
+	if (item.kind === 'request') {
+		for (const r of item.roots) if ('read' in r) collectItemVars(r.read, out);
+		return;
+	}
+	if ('where' in item) collectPredVars(item.where, out);
+	if ('select' in item) collectSelectVars(item.select, out);
+};
+const resolveVarValues = (
+	authority: Authority,
+	vars: ReadonlySet<string>
+): { readonly ok: true; readonly values: { readonly [k: string]: Json } } | { readonly ok: false } => {
+	const values: { [k: string]: Json } = {};
+	for (const text of [...vars].sort()) {
+		const res = operand_value({ _tag: 'Var', text }, authority);
+		if (Result.isFailure(res)) return { ok: false };
+		values[text] = res.success;
+	}
+	return { ok: true, values };
+};
+const historyOutputOf = (
+	catalog: Catalog,
+	authority: Authority,
+	model: string,
+	manifest?: EngineManifest
+): string => {
+	if (manifest !== undefined) return viewOutput(manifest, authority, model) ?? DEFAULT_OUTPUT;
+	if (authority.admin) return DEFAULT_OUTPUT;
+	const outputs = [
+		...(catalog.exposures.has(model) ? [DEFAULT_OUTPUT] : []),
+		...(catalog.outputs.get(model)?.keys() ?? [])
+	];
+	return outputs.find((o) => grantedArms(authority, model, o) !== undefined) ?? DEFAULT_OUTPUT;
+};
+/**
+ * Canonical read-scope key for sharing view snapshots and coalescing DB reads safely across subscribers:
+ * - Actor-private reads (`inbox`, `conversations`, `transcript`, `runs`, `sys_user` `personal`) never share across users.
+ * - Admins share `'admin'` unless the read IR itself references `actor.*` vars.
+ * - Scoped callers share iff their effective `readPredicates` across `targets` (including any `withHeld` arms)
+ *   AND the resolved values of ONLY the `actor.*` vars actually referenced by those predicates or `item` match.
+ */
+export function scopeKey(
+	catalog: Catalog,
+	authority: Authority,
+	item: ReadIR,
+	targets: ReadonlySet<string>,
+	manifest?: EngineManifest
+): string {
+	if (isActorPrivate(item)) return `private\u0000${authority.key}`;
+	const vars = new Set<string>();
+	collectItemVars(item, vars);
+	if (authority.admin) {
+		if (vars.size === 0) return 'admin';
+		const resolved = resolveVarValues(authority, vars);
+		return resolved.ok ? `admin\u0000${canonical(resolved.values)}` : `private\u0000${authority.key}`;
+	}
+	const labelTargets = new Set<string>();
+	const roots: ReadIR[] = [];
+	const gatherRoots = (ir: ReadIR): void => {
+		if (ir.kind === 'request') {
+			for (const r of ir.roots) {
+				if ('read' in r) gatherRoots(r.read);
+				else for (const h of r.as_of) roots.push(h);
 			}
-		};
-		let v = 0,
-			routed = 0,
-			retained = 0,
-			conservative = 0,
-			n = 0,
-			reads = 0;
-		let pending: { captured: Captured; version: number }[] = [],
-			queued = false;
-		const inflight: SharedMap = new Map();
-		const queue = () => {
-			if (queued) return;
-			queued = true;
-			Queue.offerUnsafe(lane, { _tag: 'Flush' });
-		};
+		} else {
+			roots.push(ir);
+		}
+	};
+	gatherRoots(item);
+	for (const r of roots) {
+		if ('model' in r) {
+			for (const target of catalog.models.get(r.model)?.label_link?.targets ?? [])
+				labelTargets.add(target);
+		}
+	}
+	for (const m of targets) {
+		for (const target of catalog.models.get(m)?.label_link?.targets ?? []) labelTargets.add(target);
+	}
+	const readPathsOf = (m: string, out: string) => {
+		const paths = authority.models[m]?.read[out];
+		if (paths === undefined) return null;
+		return Object.fromEntries(
+			Object.entries(paths)
+				.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+				.map(([path, arms]) => {
+					const preds = arms.map((arm) => {
+						collectPredVars(arm.where, vars);
+						return arm.where;
+					});
+					return [path, preds];
+				})
+		);
+	};
+	const allOutputsOf = (m: string) => {
+		const outputs = authority.models[m]?.read;
+		if (outputs === undefined) return null;
+		return Object.fromEntries(
+			Object.entries(outputs)
+				.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+				.map(([out, paths]) => [
+					out,
+					Object.fromEntries(
+						Object.entries(paths)
+							.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+							.map(([path, arms]) => {
+								const preds = arms.map((arm) => {
+									collectPredVars(arm.where, vars);
+									return arm.where;
+								});
+								return [path, preds];
+							})
+					)
+				])
+		);
+	};
+	const scopeEntries: { [k: string]: unknown } = {};
+	for (const r of roots) {
+		if (!('model' in r)) continue;
+		if (r.kind === 'history') {
+			const out = r.output ?? historyOutputOf(catalog, authority, r.model, manifest);
+			const arms = historyArms(authority, r.model, out);
+			scopeEntries[`hist:${r.model}:${out}`] = arms.map((arm) => {
+				collectPredVars(arm.where, vars);
+				return arm.where;
+			});
+		} else {
+			const out = 'output' in r && r.output !== undefined ? r.output : DEFAULT_OUTPUT;
+			scopeEntries[`root:${r.model}:${out}`] = readPathsOf(r.model, out);
+		}
+	}
+	for (const m of [...targets].sort()) {
+		if (labelTargets.has(m)) scopeEntries[`all:${m}`] = allOutputsOf(m);
+		else scopeEntries[`def:${m}`] = readPathsOf(m, DEFAULT_OUTPUT);
+	}
+	const resolved = resolveVarValues(authority, vars);
+	if (!resolved.ok) return `private\u0000${authority.key}`;
+	return `scoped\u0000${canonical({ scope: scopeEntries, vars: resolved.values })}`;
+}
+
+export const liveHub = (
+	options?: LiveHubOptions
+): Layer.Layer<Live, never, Manifest | Reads> =>
+	Layer.effect(
+		Live,
+		Effect.gen(function* () {
+			const manifest = yield* Manifest;
+			const reader = yield* Reads;
+			const generation = yield* Scope.Scope;
+			const contextHook = yield* LiveHubDeltaHook;
+			const onDelta = options?.onDelta ?? contextHook;
+			const bindings = Clock.currentTimeMillis.pipe(
+				Effect.map((at) => bindingsAt(at, manifest.workspace.tz))
+			);
+			const catalog = catalog_of(manifest),
+				compiler = new ViewCompiler(catalog, manifest);
+			const lane = yield* Queue.unbounded<
+				| { readonly _tag: 'Flush' }
+				| { readonly _tag: 'Barrier'; readonly done: Deferred.Deferred<void> }
+			>();
+			const conns = new Map<string, Conn>();
+			const byModel = new Map<string, Map<View, Conn>>();
+			const index = (conn: Conn, view: View) => {
+				for (const model of view.plan.models) {
+					const views = byModel.get(model) ?? new Map<View, Conn>();
+					views.set(view, conn);
+					byModel.set(model, views);
+				}
+			};
+			const unindex = (view: View) => {
+				for (const model of view.plan.models) {
+					const views = byModel.get(model);
+					views?.delete(view);
+					if (views?.size === 0) byModel.delete(model);
+				}
+			};
+			let v = 0,
+				routed = 0,
+				retained = 0,
+				conservative = 0,
+				n = 0,
+				reads = 0;
+			let pending: { captured: Captured; version: number }[] = [],
+				queued = false;
+			const inflight: SharedMap = new Map();
+			const snapshotCache = new Map<string, SnapshotEntry>();
+			let snapshotCacheBytes = 0;
+			let lastToday: string | undefined;
+
+			const cacheDelete = (key: string) => {
+				const entry = snapshotCache.get(key);
+				if (entry === undefined) return;
+				snapshotCache.delete(key);
+				snapshotCacheBytes -= entry.bytes;
+			};
+			const cacheClear = () => {
+				snapshotCache.clear();
+				snapshotCacheBytes = 0;
+			};
+			const syncToday = (today: string) => {
+				if (lastToday !== undefined && lastToday !== today) {
+					cacheClear();
+					inflight.clear();
+				}
+				lastToday = today;
+			};
+			const cacheGet = (key: string, today: string): SnapshotEntry | undefined => {
+				const entry = snapshotCache.get(key);
+				if (entry === undefined) return undefined;
+				if (entry.today !== today) {
+					cacheClear();
+					inflight.clear();
+					lastToday = today;
+					return undefined;
+				}
+				snapshotCache.delete(key);
+				snapshotCache.set(key, entry);
+				return entry;
+			};
+			const cacheSet = (key: string, entry: SnapshotEntry) => {
+				if (entry.bytes > LIVE.subscriptionBytes || entry.bytes > SNAPSHOT_CACHE_MAX_BYTES) return;
+				if (snapshotCache.has(key)) cacheDelete(key);
+				while (
+					snapshotCache.size >= SNAPSHOT_CACHE_MAX_ENTRIES ||
+					snapshotCacheBytes + entry.bytes > SNAPSHOT_CACHE_MAX_BYTES
+				) {
+					const oldest = snapshotCache.keys().next();
+					if (oldest.done) break;
+					cacheDelete(oldest.value);
+				}
+				snapshotCache.set(key, entry);
+				snapshotCacheBytes += entry.bytes;
+			};
+			const answerBytes = (entry: ReadAnswer): number =>
+				bytesOf(JSON.stringify(entry.ok)) +
+				[...entry.snapshots].reduce((sum, [key, snapshot]) => sum + bytesOf(key) + snapshot.bytes, 0);
+			const modelsFor = (item: ReadIR, authority: Authority): ReadonlySet<string> => {
+				const base = readTargets(catalog, item, authority);
+				const out = new Set(base);
+				out.add('fus_approvals');
+				out.add('sys_user');
+				return out;
+			};
+			const queue = () => {
+				if (queued) return;
+				queued = true;
+				Queue.offerUnsafe(lane, { _tag: 'Flush' });
+			};
 
 		const put = Effect.fn('Live.put')(function* (
 			conn: Conn,
@@ -221,20 +542,36 @@ export const LiveHubLive = Layer.effect(
 			batch: readonly ReadIR[],
 			b: Bindings,
 			shared?: SharedMap,
-			prefix?: string
+			prefix?: string,
+			batchModels?: readonly (ReadonlySet<string> | undefined)[],
+			cacheAtVersion?: number
 		): Effect.fn.Return<readonly Answer[]> {
 			if (batch.length === 0) return [];
 			const own: ReadIR[] = [],
-				mine: { readonly key: string; readonly made: Deferred.Deferred<SharedAnswer> }[] = [];
-			const slots = batch.map((item) => {
+				mine: {
+					readonly key: string;
+					readonly cacheKey: string;
+					readonly models: ReadonlySet<string>;
+					readonly cacheable: boolean;
+					readonly made: Deferred.Deferred<SharedAnswer>;
+				}[] = [];
+			const slots = batch.map((item, idx) => {
 				if (shared === undefined) return undefined;
-				const key = `${prefix ?? ''}${readKey(conn.authority, item)}`;
+				const models = batchModels?.[idx] ?? modelsFor(item, conn.authority);
+				const cacheKey = `${scopeKey(catalog, conn.authority, item, models, manifest)}\u0000${canonical(item)}`;
+				const key = `${prefix ?? ''}${cacheKey}`;
 				const held = shared.get(key);
-				if (held !== undefined) return held;
+				if (held !== undefined) return held.deferred;
 				const made = Deferred.makeUnsafe<SharedAnswer>();
-				shared.set(key, made);
+				shared.set(key, { deferred: made, models });
 				own.push(item);
-				mine.push({ key, made });
+				mine.push({
+					key,
+					cacheKey,
+					models,
+					cacheable: !hasClockPred(item, conn.authority, models),
+					made
+				});
 				return made;
 			});
 			if (shared === undefined) own.push(...batch);
@@ -289,13 +626,29 @@ export const LiveHubLive = Layer.effect(
 			yield* (own.length === 0 ? Effect.succeed([]) : answers).pipe(
 				Effect.onExit((exit) => {
 					if (prefix !== undefined)
-						for (const { key, made } of mine) if (shared.get(key) === made) shared.delete(key);
+						for (const { key, made } of mine)
+							if (shared.get(key)?.deferred === made) shared.delete(key);
 					const interrupted = Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause);
 					const fallback: SharedAnswer = interrupted
 						? { retry: true }
 						: {
 								err: FuselageError.make('internal', 'decode', 'The live read returned no answer.')
 							};
+					if (Exit.isSuccess(exit) && cacheAtVersion !== undefined && v === cacheAtVersion) {
+						for (const [index, entry] of mine.entries()) {
+							if (!entry.cacheable) continue;
+							const result = exit.value[index];
+							if (result !== undefined && 'ok' in result) {
+								cacheSet(entry.cacheKey, {
+									v: cacheAtVersion,
+									models: entry.models,
+									answer: result,
+									bytes: answerBytes(result),
+									today: b.today
+								});
+							}
+						}
+					}
 					return Effect.forEach(
 						mine,
 						({ made }, index) =>
@@ -343,7 +696,8 @@ export const LiveHubLive = Layer.effect(
 			arrivals?: (view: View) => readonly Json[] | undefined,
 			shared?: SharedMap,
 			b?: Bindings,
-			prefix?: string
+			prefix?: string,
+			cacheAtVersion?: number
 		) {
 			if (views.length === 0) return;
 			const tickets = new Map(views.map((view) => [view, ++view.readVersion]));
@@ -353,7 +707,9 @@ export const LiveHubLive = Layer.effect(
 				views.map((view) => view.read),
 				resolved,
 				shared,
-				prefix
+				prefix,
+				views.map((view) => view.plan.models),
+				cacheAtVersion
 			);
 			for (const [i, view] of views.entries()) {
 				if (conn.views.get(view.id) !== view) continue;
@@ -395,9 +751,11 @@ export const LiveHubLive = Layer.effect(
 		const flush = Effect.fn('Live.flush')(function* () {
 			queued = false;
 			routed = v;
+			const flushV = routed;
 			const batch = pending;
 			pending = [];
 			const b = yield* bindings;
+			syncToday(b.today);
 			const memberships = manifest.workspace.memberships;
 			const roleChange =
 				memberships?.bundles !== undefined &&
@@ -492,7 +850,10 @@ export const LiveHubLive = Layer.effect(
 							conn,
 							[...full.map((view) => view.read), ...fetches],
 							b,
-							shared
+							shared,
+							undefined,
+							[...full.map((view) => view.plan.models), ...fetches.map(() => undefined)],
+							flushV
 						);
 						for (const [i, view] of full.entries()) {
 							const result = values[i],
@@ -572,7 +933,7 @@ export const LiveHubLive = Layer.effect(
 							);
 						}
 						for (const view of [...full, ...again]) fallback.add(view);
-						yield* answer(conn, again, arrivals, shared, b);
+						yield* answer(conn, again, arrivals, shared, b, undefined, flushV);
 					}),
 				{ concurrency: 'unbounded', discard: true }
 			);
@@ -626,6 +987,41 @@ export const LiveHubLive = Layer.effect(
 		yield* Effect.addFinalizer(() =>
 			Effect.forEach([...conns.keys()], (id) => disconnect(id), { discard: true })
 		);
+		const identityModels = new Set(['sys_user', 'sys_team', ...membershipModels(manifest.workspace)]);
+		let identityEpoch = 0;
+		const applyCaptured = (captured: readonly Captured[]): number => {
+			if (captured.length === 0) return v;
+			v++;
+			const stored = storedCaptures(catalog, captured);
+			const mutated = new Set<string>();
+			for (const row of stored) mutated.add(row.model);
+			for (const model of mutated) {
+				if (identityModels.has(model)) {
+					identityEpoch++;
+					break;
+				}
+			}
+			for (const [key, entry] of snapshotCache) {
+				for (const model of entry.models) {
+					if (mutated.has(model)) {
+						cacheDelete(key);
+						break;
+					}
+				}
+			}
+			for (const [key, entry] of inflight) {
+				for (const model of entry.models) {
+					if (mutated.has(model)) {
+						inflight.delete(key);
+						break;
+					}
+				}
+			}
+			pending.push(...stored.map((row) => ({ captured: row, version: v })));
+			queue();
+			return v;
+		};
+
 		return Live.of({
 			v: Effect.sync(() => v),
 			connect: (authority) =>
@@ -710,7 +1106,25 @@ export const LiveHubLive = Layer.effect(
 				index(conn, state);
 				const at = v;
 				const b = yield* bindings;
-				yield* answer(conn, [state], undefined, inflight, b, `${at}\u0000${b.now}\u0000`);
+				syncToday(b.today);
+				const cacheable =
+					view.known === undefined && !hasClockPred(view.read, conn.authority, plan.models);
+				if (cacheable) {
+					const sKey = scopeKey(catalog, conn.authority, view.read, plan.models, manifest);
+					const cached = cacheGet(`${sKey}\u0000${canonical(view.read)}`, b.today);
+					if (cached !== undefined) {
+						const expected = ++state.readVersion;
+						yield* put(conn, state, {
+							value: cached.answer.ok,
+							expected,
+							snapshots: cached.answer.snapshots
+						});
+						state.arrivalsAfter = v;
+						return;
+					}
+				}
+				const prefix = cacheable ? `${at}\u0000${b.today}\u0000` : `${at}\u0000${b.now}\u0000`;
+				yield* answer(conn, [state], undefined, inflight, b, prefix, cacheable ? at : undefined);
 				state.arrivalsAfter = v;
 			}),
 			drop: (connId, id) => {
@@ -720,14 +1134,15 @@ export const LiveHubLive = Layer.effect(
 
 			publish(captured: readonly Captured[]): number {
 				if (captured.length === 0) return v;
-				v++;
-				inflight.clear();
-				pending.push(
-					...storedCaptures(catalog, captured).map((row) => ({ captured: row, version: v }))
-				);
-				queue();
-				return v;
+				const nextV = applyCaptured(captured);
+				onDelta?.(captured);
+				return nextV;
 			},
+			identityEpoch: () => identityEpoch,
+			ingestDelta: (captured) =>
+				Effect.sync(() => {
+					applyCaptured(captured);
+				}),
 			sweep: Effect.sync(() => ({
 				conservative,
 				views: [...conns.values()].flatMap((conn) =>
@@ -765,6 +1180,8 @@ export const LiveHubLive = Layer.effect(
 				yield* answer(conn, views, undefined, new Map());
 			}),
 			close: Effect.fn('Live.close')(function* (release: string) {
+				cacheClear();
+				inflight.clear();
 				for (const conn of [...conns.values()]) {
 					yield* conn.send({ t: 'close', release });
 					yield* disconnect(conn.id);
@@ -773,3 +1190,5 @@ export const LiveHubLive = Layer.effect(
 		});
 	})
 );
+
+export const LiveHubLive: Layer.Layer<Live, never, Manifest | Reads> = liveHub();

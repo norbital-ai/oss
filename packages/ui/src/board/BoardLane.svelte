@@ -48,7 +48,7 @@
 	import Value from '../cell/Value.svelte';
 	import { fuselage_of } from '../client/context.js';
 	import { observe_once } from '../effect/index.js';
-	import { recordText } from '../kinds/kind.js';
+	import { recordText } from '../kinds/record-text.js';
 	import { Button } from '../primitives/button/index.js';
 	import Alert from '../primitives/alert/alert.svelte';
 	import Checkbox from '../primitives/checkbox/checkbox.svelte';

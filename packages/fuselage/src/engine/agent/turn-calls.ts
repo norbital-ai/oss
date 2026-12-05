@@ -1,11 +1,11 @@
 // Step tool-call execution: running/settled rows, replay and repeat-failure skips, confirmation cards, question replies and turn guards.
-import { Clock, Effect } from 'effect';
+import { Clock, Effect, Option, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import type { EngineError } from '../errors.ts';
 import type { ToolAnswer } from './ai.ts';
 import { permissionScopeOf } from './code-mode-lint.ts';
 import { bounded, storedToolResult } from './context.ts';
-import { isObj } from './draft.ts';
+import { isObj } from './json.ts';
 import type { AgentStore } from './messages.ts';
 import {
 	clip,
@@ -29,6 +29,7 @@ import type { catalogue } from './tools.ts';
 import type { TurnIo } from './turn-io.ts';
 
 const PARALLEL_CONCURRENCY = 6;
+const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 /** Pure read-only tools that never mutate state, trigger confirmations, or pause the turn. */
 const PARALLEL_READS: ReadonlySet<string> = new Set([
 	'workspace_read',
@@ -159,7 +160,7 @@ export const makeExecuteCalls = (deps: TurnCallsDeps) => {
 				return {
 					result: {
 						error: toolset.available.some((t) => t.name === call.name)
-							? `'${call.name}' runs through run_tool: run_tool { name: '${call.name}', input }.`
+							? `'${call.name}' runs inside run_js: await tools.${call.name}(input).`
 							: `No tool '${call.name}'.`
 					}
 				};
@@ -175,13 +176,15 @@ export const makeExecuteCalls = (deps: TurnCallsDeps) => {
 				result?: Json,
 				meta: Meta | null = null,
 				extra: { state?: 'confirm'; as?: As } = {},
-				trace?: readonly import('../../protocol/schema.ts').ScriptTraceEntry[]
+				trace?: readonly import('../../protocol/schema.ts').ScriptTraceEntry[],
+				contentExtra?: Readonly<Record<string, Json>>
 			) {
 				const ms = (yield* Clock.currentTimeMillis) - started;
 				const content = {
 					id: call.id,
 					name: call.name,
 					...role,
+					...(contentExtra ?? {}),
 					args,
 					...(trace === undefined || trace.length === 0 ? {} : { trace }),
 					...(result === undefined ? {} : { ms, result })
@@ -203,6 +206,13 @@ export const makeExecuteCalls = (deps: TurnCallsDeps) => {
 						answer.inner?.name ?? storedCall.name,
 						answer.inner?.input ?? storedCall.input
 					);
+				const innerPresentation =
+					answer.inner === undefined
+						? undefined
+						: toolset.presentation(answer.inner.name, answer.inner.input);
+				const innerRole: Record<string, Json> = {};
+				if (innerPresentation?.view !== undefined) innerRole['view'] = innerPresentation.view;
+				if (innerPresentation?.studio !== undefined) innerRole['studio'] = innerPresentation.studio;
 				yield* finish(
 					undefined,
 					{
@@ -212,37 +222,78 @@ export const makeExecuteCalls = (deps: TurnCallsDeps) => {
 						scope
 					},
 					{ state: 'confirm', as: sender },
-					answer.trace
+					answer.trace,
+					innerRole
 				);
 			} else {
 				const result = answer.result;
+				const isProgressCheck =
+					operation.behavior.progress_check === true ||
+					(call.name === 'run_js' &&
+						(answer.trace ?? []).some(
+							(t) => toolset.presentation(t.tool, {}).behavior.progress_check === true
+						));
 				if (failedResult(result)) {
 					// Progress-check tools (diagnose/test) are governed by per-tool `recordCheckProgress` rather than `sameFailure`.
-					if (operation.behavior.progress_check !== true)
+					if (!isProgressCheck) {
 						current.failures.set(key, (current.failures.get(key) ?? 0) + 1);
+						if (call.name === 'run_js' && (answer.trace?.length ?? 0) > 0) {
+							current.failureTools.set(
+								key,
+								new Set((answer.trace ?? []).map((t) => t.tool))
+							);
+						}
+					}
 					failed++;
 					current.tool_errors++;
 					if (!skip || current.lastError === '') current.lastError = String(result['error']); // staff see the real failure, not the cut-short
+				} else if (call.name === 'run_js') {
+					current.failures.delete(key);
+					current.failureTools.delete(key);
+					const succeededTools = new Set(
+						(answer.trace ?? []).filter((t) => t.ok).map((t) => t.tool)
+					);
+					if (succeededTools.size > 0) {
+						for (const [failedKey, tools] of current.failureTools) {
+							for (const tool of tools) {
+								if (succeededTools.has(tool)) {
+									current.failures.delete(failedKey);
+									current.failureTools.delete(failedKey);
+									break;
+								}
+							}
+						}
+					}
 				} else clearToolFailures(current.failures, call.name); // only this tool's progress clears its earlier failures
 				// the model sees a bounded result; a clipped one keeps the whole output for `read_output`
 				const own = 'bounded' in answer && answer.bounded === true,
 					whole = own && answer.full !== undefined ? answer.full : result,
 					shown = own ? result : bounded(result).value;
 				const stored = storedToolResult(call.id, shown, whole);
+				const parsedResult =
+					typeof result === 'string'
+						? Option.getOrUndefined(
+								decodeJsonText(
+									result.split(/\n\n(?:Warnings|Logs):\n/, 1)[0] ?? result
+								)
+							)
+						: result;
+				const approvalId =
+					conv.parent === null &&
+					isObj(parsedResult) &&
+					isObj(parsedResult['approval']) &&
+					typeof parsedResult['approval']['id'] === 'string'
+						? parsedResult['approval']['id']
+						: undefined;
 				yield* finish(
 					stored.result,
 					stored.full === undefined ? null : { tag: 'output', full: stored.full },
 					{},
-					answer.trace
+					answer.trace,
+					approvalId === undefined ? undefined : { approval_id: approvalId }
 				);
 				// a live approval card (e.g. workspace_merge / workspace_rollback) pauses the main turn until the person decides
-				if (
-					conv.parent === null &&
-					isObj(result) &&
-					isObj(result['approval']) &&
-					typeof result['approval']['id'] === 'string'
-				)
-					waiting = true;
+				if (approvalId !== undefined) waiting = true;
 			}
 		});
 

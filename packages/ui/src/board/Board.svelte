@@ -86,7 +86,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 		create_auto_scroll,
 		create_selection,
 		Debounced,
-		register_control,
+		register_shortcut_scope,
 		watch
 	} from '../behaviors/index.js';
 	import { onDestroy, untrack } from 'svelte';
@@ -107,6 +107,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 	import { viewState } from '../filter/view-state.svelte.js';
 	import ViewToolbar, { selectionEnabled } from '../model/ViewToolbar.svelte';
 	import BulkActions from '../model/BulkActions.svelte';
+	import SelectionBar from '../table/SelectionBar.svelte';
 	import BoardLane from './BoardLane.svelte';
 	import BoardLaneDialog from './BoardLaneDialog.svelte';
 	import ReadGate from '../read/ReadGate.svelte';
@@ -464,6 +465,93 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 		boardExposure?.grants?.update === 'conditional' ||
 			(boardExposure?.grants?.conditional_columns?.includes(by) ?? false)
 	);
+	const createGrant = $derived(
+		boardExposure?.grants !== undefined
+			? boardExposure.grants.create
+			: boardExposure?.create !== undefined
+				? 'allow'
+				: 'unsupported'
+	);
+	const createAllowed = $derived(createGrant === 'allow' || createGrant === 'conditional');
+	const quickAddField = $derived.by<string | null>(() => {
+		if (!createAllowed || boardExposure === undefined) return null;
+		const createSpec = boardExposure.create;
+		const writable = createSpec?.columns;
+		if (writable === undefined || writable.length === 0) return null;
+		const filled = new Set(createSpec?.filled ?? []);
+		const isCandidate = (name: string): boolean =>
+			name !== by &&
+			!filled.has(name) &&
+			writable.includes(name) &&
+			boardExposure.fields[name]?.kind === 'text';
+		const ordered = [
+			...(typeof card === 'function' ? [] : card),
+			...boardExposure.label,
+			...Object.keys(boardExposure.fields)
+		];
+		for (const field of ordered) {
+			if (isCandidate(field)) return field;
+		}
+		return null;
+	});
+	const canQuickAdd = $derived(quickAddField !== null);
+	let quickAddLane = $state<string | null>(null);
+	let quickAddText = $state('');
+	let quickAddBusy = $state(false);
+	function openQuickAdd(laneKey: string): void {
+		if (!canQuickAdd) return;
+		quickAddLane = laneKey;
+		quickAddText = '';
+	}
+	function cancelQuickAdd(): void {
+		quickAddLane = null;
+		quickAddText = '';
+	}
+	function submitQuickAdd(laneValue: import('@norbital-ai/store/kind').Value): void {
+		const titleField = quickAddField;
+		const text = quickAddText.trim();
+		if (titleField === null || text === '' || quickAddBusy) return;
+		quickAddBusy = true;
+		fork(
+			actOutcome(
+				fuselage.act({
+					[`${of}.create`]: [{ [titleField]: text, [by]: laneValue }]
+				})
+			).pipe(
+				Effect.tap((outcome) =>
+					Effect.sync(() => {
+						if (outcome.kind === 'committed') {
+							quickAddText = '';
+							quickAddLane = null;
+							invalidateCounts();
+						} else {
+							notify(fuselage, outcome);
+							if (outcome.kind === 'pending_approval') {
+								quickAddText = '';
+								quickAddLane = null;
+							}
+						}
+					})
+				),
+				Effect.ensuring(
+					Effect.sync(() => {
+						quickAddBusy = false;
+					})
+				)
+			),
+			(error) => toast.error(fuselage.t(error.message))
+		);
+	}
+	register_shortcut_scope('board', 'Board', () => [
+		...(canMoveLaneField
+			? [
+					{ keys: 'shift+ArrowLeft', label: 'Move card to previous lane' },
+					{ keys: 'shift+ArrowRight', label: 'Move card to next lane' }
+				]
+			: []),
+		...(canQuickAdd ? [{ keys: 'n', label: 'Quick add card in focused lane' }] : []),
+		...(selectable ? [{ keys: 'Escape', label: 'Clear selection' }] : [])
+	]);
 	function laneDropState(
 		fromValue: import('@norbital-ai/store/kind').Value,
 		toValue: import('@norbital-ai/store/kind').Value
@@ -591,41 +679,6 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 		e.preventDefault();
 		autoScroll.update(e.clientX, e.clientY);
 	}
-	$effect(() =>
-		register_control({
-			id: `board:${key ?? of}`,
-			kind: 'board',
-			label: label(fuselage, of),
-			state: () => ({
-				lanes:
-					found.kind === 'ready'
-						? found.value.map((l) => ({ value: l.value, label: l.label, count: l.count }))
-						: [],
-				selected_count: selected.size,
-				expanded,
-				query: q
-			}),
-			actions: {
-				move_card: (id, laneValue) => {
-					if (typeof id !== 'string' || found.kind !== 'ready') return;
-					const targetLane = found.value.find(
-						(l) => l.value === laneValue || l.label === laneValue || JSON.stringify(l.value) === laneValue
-					);
-					if (targetLane !== undefined) move(id, targetLane.value);
-				},
-				expand_lane: (laneKey) => {
-					if (typeof laneKey === 'string') expanded = laneKey;
-				},
-				close_lane: () => {
-					expanded = null;
-				},
-				search: (value) => {
-					if (typeof value === 'string') q = value;
-				},
-				clear_selection: clearSelection
-			}
-		})
-	);
 </script>
 
 <!-- like Table: fills a bounded parent; each lane scrolls inside itself, the board never grows its parent -->
@@ -635,10 +688,35 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 	data-view="board"
 	data-selecting={selected.size > 0 ? 'true' : undefined}
 	onkeydown={(e) => {
+		if (e.key === 'Escape' && quickAddLane !== null) {
+			e.preventDefault();
+			cancelQuickAdd();
+			return;
+		}
 		if (e.key === 'Escape' && selected.size > 0) {
 			e.preventDefault();
 			clearSelection();
 			return;
+		}
+		if (
+			e.key === 'n' &&
+			!e.metaKey &&
+			!e.ctrlKey &&
+			!e.altKey &&
+			canQuickAdd &&
+			!(
+				e.target instanceof Element &&
+				e.target.closest('input, textarea, select, [contenteditable]')
+			)
+		) {
+			const laneEl =
+				e.target instanceof Element ? e.target.closest<HTMLElement>('[data-lane]') : null;
+			const laneKey = laneEl?.dataset['lane'];
+			if (laneKey !== undefined) {
+				e.preventDefault();
+				openQuickAdd(laneKey);
+				return;
+			}
 		}
 		if (
 			e.shiftKey &&
@@ -893,6 +971,59 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 											}))}
 									/>
 								</div>
+								{#if canQuickAdd && quickAddField !== null}
+									<div class="shrink-0 pt-1">
+										{#if quickAddLane === laneKey}
+											<form
+												class="flex items-center gap-1"
+												onsubmit={(e) => {
+													e.preventDefault();
+													submitQuickAdd(lane.value);
+												}}
+											>
+												<input
+													type="text"
+													bind:value={quickAddText}
+													disabled={quickAddBusy}
+													placeholder={label(fuselage, of, quickAddField)}
+													aria-label={label(fuselage, of, quickAddField)}
+													data-lane-quick-add={laneKey}
+													data-grant={createGrant === 'conditional' ? 'conditional' : undefined}
+													class={[
+														'border-border-control bg-card text-foreground placeholder:text-muted-foreground focus-visible:ring-ring h-7 min-w-0 flex-1 rounded-control border px-2 text-xs focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50',
+														createGrant === 'conditional' && 'border-dashed'
+													]}
+													{@attach (node) => {
+														node.focus();
+													}}
+													onkeydown={(e) => {
+														if (e.key === 'Escape') {
+															e.preventDefault();
+															e.stopPropagation();
+															cancelQuickAdd();
+														}
+													}}
+												/>
+											</form>
+										{:else}
+											<button
+												type="button"
+												onclick={() => openQuickAdd(laneKey)}
+												data-lane-add={laneKey}
+												data-grant={createGrant === 'conditional' ? 'conditional' : undefined}
+												class={[
+													'text-muted-foreground hover:bg-muted/60 hover:text-foreground focus-visible:ring-ring flex h-7 w-full cursor-pointer items-center gap-1 rounded-control border px-2 text-xs transition-colors focus-visible:ring-2 focus-visible:outline-none',
+													createGrant === 'conditional'
+														? 'border-border-control border-dashed'
+														: 'border-transparent'
+												]}
+											>
+												<Glyph name="plus" class="size-3.5 shrink-0" />
+												<span>{msg(fuselage, 'view.add')}</span>
+											</button>
+										{/if}
+									</div>
+								{/if}
 							</div>
 						{/each}
 					</div>
@@ -903,40 +1034,40 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 	<!-- Floating bottom selection dock: zero vertical layout shift of lanes when selecting -->
 	{#if selectable && selected.size > 0}
 		<div
-			class="bg-popover border-border-control text-muted-foreground shadow-deep absolute bottom-3 left-1/2 z-30 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-wrap items-center gap-x-3 gap-y-1 rounded-md border px-3 py-1.5 text-xs"
-			data-selection
+			class="bg-popover border-border-control text-muted-foreground shadow-deep absolute bottom-3 left-1/2 z-30 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-wrap items-center gap-x-2 gap-y-1 rounded-md border px-2 py-1.5 text-xs"
 		>
-			<span class="text-foreground font-medium tabular-nums" aria-live="polite" data-selected-count
-				>{msg(fuselage, 'table.selected', { n: selected.size })}</span
-			>
-			<BulkActions
+			<SelectionBar
 				{ctx}
-				model={of}
-				{catalog}
-				config={toolbar}
-				selected={[...selected]}
-				on_settled={clearSelection}
-			/>
-			{#if loadedAll && (matching === null || matching > selected.size)}
-				<Button
-					variant="link"
-					class="h-auto px-0 text-xs"
-					disabled={selectionFetch.kind === 'selecting'}
-					aria-busy={selectionFetch.kind === 'selecting'}
-					onclick={selectMatching}
-					data-select-matching
-				>
-					{matching === null
-						? msg(fuselage, 'table.selectAll')
-						: msg(fuselage, 'table.selectMatching', { n: matching })}
-				</Button>
-			{/if}
-			<Button variant="link" class="h-auto px-0 text-xs" onclick={clearSelection} data-select-clear
-				>{msg(fuselage, 'table.clearSelection')}</Button
+				count={selected.size}
+				all={loadedAll}
+				{matching}
+				busy={selectionFetch.kind === 'selecting'}
+				range=""
+				ask={{ model: of, ids: [...selected] }}
+				on_page={(on) => {
+					if (on) {
+						for (const id of loadedIds) toggle(id, true);
+					} else {
+						clearSelection();
+					}
+				}}
+				on_matching={selectMatching}
+				on_clear={clearSelection}
 			>
+				{#snippet actions()}
+					<BulkActions
+						{ctx}
+						model={of}
+						{catalog}
+						config={toolbar}
+						selected={[...selected]}
+						on_settled={clearSelection}
+					/>
+				{/snippet}
+			</SelectionBar>
 			{#if selectionFetch.kind === 'error'}<p
 					role="alert"
-					class="text-destructive basis-full text-xs"
+					class="text-destructive basis-full px-1 text-xs"
 					data-select-error
 				>
 					{selectionFetch.message}

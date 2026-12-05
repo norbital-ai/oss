@@ -40,10 +40,8 @@
 		create_toolbar,
 		create_transfer,
 		create_tree_reorder,
-		create_ui_history,
 		create_undo_stack,
 		create_viewport,
-		register_control,
 		type Span,
 		type TreeReorderRow
 	} from '../src/behaviors/index.js';
@@ -106,7 +104,6 @@
 	let menuBold = $state(false);
 	const menu = create_menu({
 		label: 'Actions',
-		control: { id: 'menu:test', label: 'Row actions' },
 		items: () => [
 			{ id: 'rename', label: 'Rename', on_select: () => on_event('menu:rename') },
 			{ id: 'disabled', label: 'Disabled', disabled: true, on_select: () => on_event('menu:disabled') },
@@ -201,8 +198,7 @@
 		values: () => rangeVals,
 		on_values_change: (next) => (rangeVals = next),
 		on_values_commit: (next) => on_event(`slider-commit:${next.join('-')}`),
-		label: 'Price range',
-		control: { id: 'slider:price', label: 'Price range' }
+		label: 'Price range'
 	});
 
 	// 11. Chord shortcuts + input history + undo stack + hold + repeat
@@ -261,72 +257,28 @@
 	let pickedIdx = $state(0);
 
 	// 13. Extra headless controls
-	const sw = create_switch({ label: 'Auto-sync', control: { id: 'switch:sync', label: 'Auto-sync' } });
+	const sw = create_switch({ label: 'Auto-sync' });
 	const radios = create_radio_group({
 		items: () => ['day', 'week', 'month'],
 		default_value: 'day',
-		label: 'Cadence',
-		control: { id: 'radio:cadence', label: 'Cadence' }
+		label: 'Cadence'
 	});
 	const toggles = create_toggle_group({
 		items: () => ['bold', 'italic'],
 		mode: 'multiple',
-		label: 'Format',
-		control: { id: 'toggle:format', label: 'Format' }
+		label: 'Format'
 	});
 	const numInput = create_number_input({
 		default_value: 10,
 		min: 0,
 		max: 50,
 		step: 5,
-		label: 'Quantity',
-		control: { id: 'number:qty', label: 'Quantity' }
+		label: 'Quantity'
 	});
 	const rating = create_rating({ max: 5, default_value: 3, label: 'Score' });
 	const toolbar = create_toolbar({ items: () => ['cut', 'copy', 'paste'], label: 'Edit tools' });
 
-	// 14. Agent observability & UI history
-	let counter = $state(0);
-	let confirmEl = $state<HTMLElement | null>(null);
-	let secretEl = $state<HTMLElement | null>(null);
-	let hiddenEl = $state<HTMLElement | null>(null);
-	const uiHistory = create_ui_history();
-	$effect(() => () => uiHistory.destroy());
-
-	$effect(() =>
-		register_control({
-			id: 'custom:counter',
-			kind: 'counter',
-			label: 'Counter',
-			element: () => confirmEl,
-			state: () => ({ value: counter }),
-			actions: {
-				set: (v) => {
-					if (typeof v === 'number') counter = v;
-				}
-			}
-		})
-	);
-	$effect(() =>
-		register_control({
-			id: 'custom:secret',
-			kind: 'input',
-			label: 'API Key',
-			element: () => secretEl,
-			state: () => ({ value: 'sk-live-secret' })
-		})
-	);
-	$effect(() =>
-		register_control({
-			id: 'custom:hidden',
-			kind: 'button',
-			label: 'Internal',
-			element: () => hiddenEl,
-			state: () => ({})
-		})
-	);
-
-	// 15. Upgraded primitives
+	// 14. Upgraded primitives
 	let comboVal = $state<string | null>(null);
 	let tabVal = $state('overview');
 </script>
@@ -520,12 +472,6 @@
 			<button type="button" data-tb={k} {@attach toolbar.item(k)} {...toolbar.item_attrs(k)}>{k}</button>
 		{/each}
 	</div>
-
-	<!-- Agent marks & UI history -->
-	<div bind:this={confirmEl} data-agent-confirm="Confirm counter update?" data-testid="counter-val">{counter}</div>
-	<div bind:this={secretEl} data-agent-secret>secret</div>
-	<div bind:this={hiddenEl} data-agent-hidden>hidden</div>
-	<button type="button" data-testid="undo-agent" onclick={() => uiHistory.undo_source('agent')}>UndoAgent</button>
 
 	<!-- Upgraded primitives -->
 	<Accordion.Root type="single" value="a1">

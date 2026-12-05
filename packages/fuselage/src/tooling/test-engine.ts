@@ -388,7 +388,7 @@ type Kit = {
 	body_acts(who: Holder | Authority): Effect.Effect<KitAct, FuselageError>;
 	readonly fakes: Fakes;
 	/**
-	 * The workspace's real sync engine: `read` runs a remote sync's read, `deliver` drains committed writes, `write`
+	 * The workspace's real integration sync runner: `read` runs a remote sync's read, `deliver` drains committed writes, `write`
 	 * commits one page of rows as `read` answers them (`$id`, `$version`, `$deleted` and fields) exactly as a read run
 	 * commits a page, without the read body (`instance` defaults to the sync's one instance; a refused page fails with
 	 * the act's failure), and `test` runs an instance's integration `test` body.

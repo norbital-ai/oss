@@ -243,7 +243,10 @@
 			} catch (cause) {
 				if (mine === serial) {
 					if (billingPause(cause)) stop();
-					else paused();
+					else {
+						console.warn('[tour] step verification check failed', cause);
+						paused();
+					}
 				}
 			} finally {
 				checking = false;
@@ -341,6 +344,7 @@
 				return;
 			}
 			if (mine === serial) {
+				console.warn('[tour] route planning failed', cause);
 				planStepsDisclosure.hide();
 				phase = {
 					kind: 'failed',
@@ -358,11 +362,6 @@
 		void tick().then(() => {
 			document.getElementById('tour-goal')?.focus();
 		});
-	}
-	/** Norbius hands the tab a person's goal: the same walkthrough the launcher opens, planned and checked here. */
-	export function begin(request: string) {
-		goal = request;
-		void prepare(false);
 	}
 	/** Back to the first step of the tunnel: a new goal, nothing of the last plan kept. */
 	function again() {
@@ -490,7 +489,10 @@
 		} catch (cause) {
 			if (mine === serial) {
 				if (billingPause(cause)) stop();
-				else paused();
+				else {
+					console.warn('[tour] step move failed', cause);
+					paused();
+				}
 			}
 		} finally {
 			if (

@@ -50,7 +50,7 @@ switch a view the caller renders. Its type follows the enclosing `Tabs` level, o
 	import { cn, ui_text } from '../utils.js';
 	import { TAB_LEVEL, tabLevel, tabVariant } from './level.js';
 	import { TAB_ICON, TAB_LIST, TAB_TRIGGER, TAB_TYPE } from './style.js';
-	import { create_overflow, create_roving_focus, register_control } from '../../behaviors/index.js';
+	import { create_overflow, create_roving_focus } from '../../behaviors/index.js';
 	import OverflowTrigger from './overflow-trigger.svelte';
 
 	let { items, value, on_value_change, label, level, class: className }: TabStripProps = $props();
@@ -71,28 +71,6 @@ switch a view the caller renders. Its type follows the enclosing `Tabs` level, o
 			if (!links) on_value_change?.(next);
 		},
 		orientation: 'horizontal'
-	});
-	$effect(() => {
-		const id = `tab-strip:${label}`;
-		return register_control({
-			id,
-			kind: 'tab-strip',
-			label,
-			state: () => ({
-				active: value,
-				items: items.map((item) => item.name)
-			}),
-			items: () => items.map((item) => ({ value: item.name, label: item.title })),
-			actions: !links && on_value_change
-				? {
-						select: (name) => {
-							if (typeof name === 'string' && items.some((item) => item.name === name)) {
-								on_value_change(name);
-							}
-						}
-					}
-				: undefined
-		});
 	});
 	const listClass = $derived(
 		cn(

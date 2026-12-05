@@ -11,10 +11,6 @@ import {
 	MIGRATION_GUARD_CODES,
 	StoreError,
 	checksum_of,
-	log_current,
-	log_ddl,
-	log_introspect,
-	log_migration_guard,
 	migration_status,
 	pending,
 	physical_hash,
@@ -22,12 +18,13 @@ import {
 	read_lock,
 	read_physical_definitions,
 	record_applied,
-	verify_log,
-	type AppendOnlyLogSpec,
 	type MigrationFile
 } from '@norbital-ai/store';
 import type { DbError, RawDb } from '@norbital-ai/host-api';
 import { PgliteDb, Pristine } from '@norbital-ai/host-api/node';
+import { log_ddl } from './log/ddl.ts';
+import { log_current, log_introspect, log_migration_guard, verify_log } from './log/migrations.ts';
+import type { AppendOnlyLogSpec } from './log/spec.ts';
 import { audit_log_spec } from './schema.ts';
 
 type AuditMigrations = {

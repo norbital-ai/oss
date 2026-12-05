@@ -17,8 +17,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Auto-arrange': '自动排列',
 	'Auto-refresh': '自动刷新',
 	'Foundry could not be loaded.': '无法加载 Foundry。',
-	'Reload the page. If it keeps happening, the host is not serving Studio.':
-		'请重新加载页面。如果问题持续出现，说明主机没有提供 Studio。',
+	'Reload the page. If it keeps happening, the host is not serving Foundry.':
+		'请重新加载页面。如果问题持续出现，说明主机没有提供 Foundry。',
 	Page: '页面',
 	Turns: '回合',
 	Steps: '步骤',
@@ -349,7 +349,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Sign in in the window that opens; this page updates when you are done.':
 		'请在打开的窗口中登录；完成后此页面会自动更新。',
 	'Editing the source…': '正在编辑源代码…',
-	// Norbius panel: the previewer and Studio results
+	// Norbius panel: the previewer and Foundry results
 	'New preview': '新预览',
 	Download: '下载',
 	'step failed': '个步骤失败',
@@ -467,24 +467,9 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Edited the source': '编辑了源代码',
 	Edited: '已编辑',
 	'Replaced by an edit': '已由编辑替换',
-	'Opened a page': '打开了网页',
-	'Norbius wants to use this page': 'Norbius 想要操作此页面',
-	'Press “{control}”? It can change your workspace.': '按下“{control}”？这可能会更改你的工作区。',
-	'Press it': '按下',
-	'Norbius wants to type into this page': 'Norbius 想要在此页面输入',
-	'Fill “{field}” with “{value}”? It can change your workspace.':
-		'填写“{field}”为“{value}”？这可能会更改你的工作区。',
-	'Fill it': '填写',
-	'Norbius wants to open a link': 'Norbius 想要打开链接',
-	'Open “{link}” in your browser?': '在你的浏览器中打开“{link}”？',
-	'Open it': '打开',
 	Downloaded: '下载了',
 	Outputs: '输出',
 	'Searched the web': '搜索了网络',
-	'Read the draft': '读取了草稿',
-	'Searched the draft': '搜索了草稿',
-	'Edited the draft': '编辑了草稿',
-	'Checked the changes': '检查了更改',
 	'Submitted the answer': '提交了答案',
 	'Saved a skill': '保存了技能',
 	'Removed a skill': '移除了技能',
@@ -788,7 +773,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	Tests: '测试',
 	'Tests failed': '测试失败',
 	'Used the browser': '使用了浏览器',
-	'Used your page': '操作了您的页面',
 	'Looked up the workspace': '查询了工作区',
 	'Zoomed into a page': '放大了页面',
 	'Deleted source': '删除了源代码',
@@ -1292,5 +1276,12 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	Expand: '展开',
 	Inbox: '收件箱',
 	'View mode': '视图模式',
-	user: '用户'
+	user: '用户',
+	'Show password': '显示密码',
+	'Hide password': '隐藏密码',
+	'Caps Lock is on': '大写锁定已开启',
+	'Keyboard shortcuts': '键盘快捷键',
+	'Press ? anywhere to toggle this list.': '随时按 ? 切换此列表。',
+	'No keyboard shortcuts on this view.': '此视图暂无键盘快捷键。',
+	selected: '已选'
 };

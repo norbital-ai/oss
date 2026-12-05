@@ -7,6 +7,7 @@
 // The files a run returns are classified by their bytes, and an executable or an unrecognized binary is never kept.
 import { originalPositionFor, TraceMap } from '@jridgewell/trace-mapping';
 import { Array as EffectArray, Clock, Effect, Option, Predicate, Result, Schema } from 'effect';
+import { equal_json } from '@norbital-ai/store/kind';
 import type { Json } from '../../decl/values.ts';
 import type { ScriptTraceEntry } from '../../protocol/schema.ts';
 import {
@@ -125,6 +126,10 @@ const OutCall = Schema.fromJsonString(
 		Schema.Struct({ files: Schema.Array(Schema.Struct({ path: Schema.String, bytes: Bin })) })
 	])
 );
+const decodeHttpCall = Schema.decodeUnknownOption(HttpCall);
+const decodeFetchCall = Schema.decodeUnknownOption(FetchCall);
+const decodeOutCall = Schema.decodeUnknownOption(OutCall);
+const decodeJsonString = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 const utf8 = new TextEncoder();
 /** One crossing's answer, as the prelude's `give` parses it: a JSON text and its bytes. */
 type Answer = { readonly text: string; readonly bins: readonly Uint8Array[] };
@@ -159,7 +164,7 @@ export type Tool = (
 	name: string,
 	input: unknown
 ) => Effect.Effect<
-	| { readonly result: Json }
+	| { readonly result: Json; readonly bounded?: boolean; readonly full?: Json }
 	| {
 			readonly confirm: true;
 			readonly input?: Json;
@@ -169,6 +174,7 @@ export type Tool = (
 >;
 /** Inline code's crossings: `tool`, and `http` for a run granted it. */
 const ToolCall = Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.Json]));
+const decodeToolCall = Schema.decodeUnknownOption(ToolCall);
 const TRACE_ARGS_CHARS = 400;
 export const clipTraceArgs = (input: unknown): string | undefined => {
 	try {
@@ -220,13 +226,6 @@ export const summarizeCrossing = (
 		const path = typeof result['path'] === 'string' ? result['path'] : undefined;
 		const lines = typeof result['lines'] === 'number' ? result['lines'] : undefined;
 		if (path !== undefined) return lines !== undefined ? `${path} (${lines} lines)` : path;
-	}
-	if (
-		(name === 'workspace_write' || name === 'workspace_edit' || name === 'workspace_patch') &&
-		typeof result === 'string'
-	) {
-		const firstLine = result.split('\n', 1)[0]?.trim();
-		if (firstLine !== undefined && firstLine !== '') return firstLine.slice(0, 140);
 	}
 	if (name === 'workspace_diagnose' && Predicate.isObject(result)) {
 		const failing = typeof result['failing'] === 'number' ? result['failing'] : 0;
@@ -299,12 +298,13 @@ const inlineAnswer = (
 	onConfirm?: (pending: PendingInnerConfirm) => void,
 	onTrace?: (entry: ScriptTraceEntry) => void,
 	nextSeq?: () => number,
-	httpSendNeedsConfirm?: boolean
+	httpSendNeedsConfirm?: boolean,
+	onFull?: (full: Json) => void
 ) =>
 	Effect.gen(function* () {
 		const startedAt = yield* Clock.currentTimeMillis;
 		if (member === 'tool' && tool !== undefined) {
-			const decoded = Schema.decodeUnknownOption(ToolCall)(args);
+			const decoded = decodeToolCall(args);
 			if (Option.isNone(decoded)) return refuse('tool takes (name, input)');
 			const [toolName, toolInput] = decoded.value;
 			const answer = yield* tool(toolName, toolInput);
@@ -322,6 +322,14 @@ const inlineAnswer = (
 					return refuse('__confirm_pause__');
 				}
 				return refuse("this call needs the person's confirmation: make it as its own tool call");
+			}
+			if (
+				answer.bounded === true &&
+				answer.full !== undefined &&
+				!equal_json(answer.result, answer.full) &&
+				onFull !== undefined
+			) {
+				onFull(answer.full);
 			}
 			// a failed call throws at its line with the tool's own words, never a value the script reads on past
 			const failed = Predicate.isObject(answer.result) && typeof answer.result['error'] === 'string' ? answer.result['error'] : undefined;
@@ -343,7 +351,7 @@ const inlineAnswer = (
 			return refuse(
 				member === 'http' ? 'this run has no http' : `a script can only call http, not '${member}'`
 			);
-		const decoded = Schema.decodeUnknownOption(HttpCall)(args);
+		const decoded = decodeHttpCall(args);
 		if (Option.isNone(decoded)) return refuse('http takes { method?, url, headers?, body? }');
 		const [req] = decoded.value;
 		const method = (req.method ?? 'GET').toUpperCase();
@@ -445,7 +453,7 @@ const execute = (
 								ok: false,
 								error: `the answer is over ${RUN_JS.answerBytes / MiB} MiB`
 							} as const;
-						const value = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))(final[1]);
+						const value = decodeJsonString(final[1]);
 						return Option.isSome(value)
 							? ({ ok: true, answer: value.value } as const)
 							: ({ ok: false, error: 'the answer is not JSON' } as const);
@@ -575,6 +583,7 @@ const Returned = Schema.Struct({
 		])
 	)
 });
+const decodeReturned = Schema.decodeUnknownOption(Returned);
 export type RunJsFile = {
 	readonly name: string;
 	readonly mime: string;
@@ -594,12 +603,14 @@ export type RunJs = {
 	/** The call id: the guest invocation's. */
 	readonly invocation: string;
 	readonly keep: Keep;
-	/** When set, runs TS static analysis + AST lint before execution, pauses cleanly on confirmable SDK calls, and lints results. */
-	readonly codeMode?: {
-		readonly sdkDts: string;
-		readonly linter?: CodeModeScriptLinter | undefined;
-		readonly httpSendNeedsConfirm?: boolean | undefined;
-	} | undefined;
+	/** Generated SDK `.d.ts` declarations for TypeScript static checking. */
+	readonly sdkDts?: string | undefined;
+	/** Host-provided TypeScript + AST static linter for Code Mode scripts. */
+	readonly linter?: CodeModeScriptLinter | undefined;
+	/** When true, non-read HTTP sends pause at the bridge for confirmation. */
+	readonly httpSendNeedsConfirm?: boolean | undefined;
+	/** When false, any confirmation attempt fails closed instead of pausing (used by `ai.infer`). */
+	readonly allowConfirm?: boolean | undefined;
 };
 /** The console a run printed, at most `consoleChars`; past it lines are counted. */
 const printer = () => {
@@ -645,7 +656,13 @@ const keepAll = Effect.fn('Agents.runJsKeep')(function* (
  * replaced by their references) or `{ error, console?, dropped? }`.
  */
 export type RunJsOutcome =
-	| { readonly kind: 'done'; readonly value: Json; readonly trace: readonly ScriptTraceEntry[] }
+	| {
+			readonly kind: 'done';
+			readonly value: Json;
+			readonly trace: readonly ScriptTraceEntry[];
+			readonly bounded?: true;
+			readonly full?: Json;
+	  }
 	| {
 			readonly kind: 'confirm';
 			readonly inner: PendingInnerConfirm;
@@ -653,8 +670,6 @@ export type RunJsOutcome =
 	  };
 
 export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn.Return<RunJsOutcome, EngineError | PortFailure> {
-	let codeToRun = run.code;
-	let parsedBlocks: ReturnType<typeof parseInputBlocks> | undefined;
 	let scriptWarnings: readonly {
 		readonly code: string;
 		readonly line: number;
@@ -663,36 +678,34 @@ export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn
 	}[] = [];
 	const trace: ScriptTraceEntry[] = [];
 	let traceSeq = 0;
-	if (run.codeMode !== undefined) {
-		parsedBlocks = parseInputBlocks(run.code);
-		if (!parsedBlocks.ok) {
-			return {
-				kind: 'done',
-				trace,
-				value: {
-					error: parsedBlocks.error.message,
-					diagnostics: [
-						{
-							code: 'code-mode/input-block',
-							severity: 'error',
-							line: parsedBlocks.error.line,
-							column: parsedBlocks.error.column,
-							message: parsedBlocks.error.message
-						}
-					]
-				} satisfies Json
-			};
-		}
-		codeToRun = parsedBlocks.code;
+	const parsedBlocks = parseInputBlocks(run.code);
+	if (!parsedBlocks.ok) {
+		return {
+			kind: 'done',
+			trace,
+			value: {
+				error: parsedBlocks.error.message,
+				diagnostics: [
+					{
+						code: 'code-mode/input-block',
+						severity: 'error',
+						line: parsedBlocks.error.line,
+						column: parsedBlocks.error.column,
+						message: parsedBlocks.error.message
+					}
+				]
+			} satisfies Json
+		};
 	}
-	const blocksOk = parsedBlocks?.ok === true ? parsedBlocks : undefined;
-	if (run.codeMode?.linter !== undefined) {
-		const linter = run.codeMode.linter;
-		const inputNames = blocksOk?.inputs === undefined ? undefined : Object.keys(blocksOk.inputs);
+	let codeToRun = parsedBlocks.code;
+	const blocksOk = parsedBlocks;
+	if (run.linter !== undefined) {
+		const linter = run.linter;
+		const inputNames = blocksOk.inputs === undefined ? undefined : Object.keys(blocksOk.inputs);
 		const linted = yield* Effect.promise(() =>
 			Promise.resolve(
 				linter(codeToRun, {
-					sdkDts: run.codeMode?.sdkDts ?? '',
+					sdkDts: run.sdkDts ?? '',
 					http: run.http !== undefined,
 					...(inputNames === undefined ? {} : { inputNames })
 				})
@@ -704,20 +717,18 @@ export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn
 				severity: d.severity,
 				line: d.line,
 				column: d.column,
-				message:
-					blocksOk !== undefined && d.code.startsWith('TS1')
-						? explainInputBlockCollision(blocksOk, d.message)
-						: d.message
+				message: d.code.startsWith('TS1')
+					? explainInputBlockCollision(blocksOk, d.message)
+					: d.message
 			}));
 			const baseError = `Static analysis failed (${diagnostics.length} issue${diagnostics.length === 1 ? '' : 's'}); script was not executed.`;
 			return {
 				kind: 'done',
 				trace,
 				value: {
-					error:
-						blocksOk !== undefined && diagnostics.some((d) => d.code.startsWith('TS1'))
-							? explainInputBlockCollision(blocksOk, baseError)
-							: baseError,
+					error: diagnostics.some((d) => d.code.startsWith('TS1'))
+						? explainInputBlockCollision(blocksOk, baseError)
+						: baseError,
 					diagnostics
 				} satisfies Json
 			};
@@ -728,9 +739,10 @@ export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn
 	const { said, printed } = printer();
 	const files = run.files ?? [];
 	const inputsJson =
-		blocksOk?.inputs === undefined ? undefined : JSON.stringify(blocksOk.inputs);
+		blocksOk.inputs === undefined ? undefined : JSON.stringify(blocksOk.inputs);
 	const head = headOf(run.http !== undefined, run.tool !== undefined, files.length > 0, inputsJson);
 	let pendingConfirm: PendingInnerConfirm | undefined;
+	let innerFull: Json | undefined;
 	const outcome = yield* execute(
 		run.guest,
 		`${head}${codeToRun}\n} };`,
@@ -751,16 +763,19 @@ export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn
 						run.tool,
 						member,
 						args,
-						run.codeMode !== undefined
-							? (pending) => {
+						run.allowConfirm === false
+							? undefined
+							: (pending) => {
 									pendingConfirm ??= pending;
-								}
-							: undefined,
+								},
 						(entry) => {
 							trace.push(entry);
 						},
 						() => ++traceSeq,
-						run.codeMode?.httpSendNeedsConfirm
+						run.httpSendNeedsConfirm,
+						(full) => {
+							innerFull = full;
+						}
 					),
 		{
 			thrown: (name, message, stack) =>
@@ -774,30 +789,26 @@ export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn
 	}
 	const printedOut = printed();
 	if (!outcome.ok) {
-		if (run.codeMode !== undefined) {
-			const errorText =
-				blocksOk !== undefined && outcome.error.startsWith('SyntaxError:')
-					? explainInputBlockCollision(blocksOk, outcome.error)
-					: outcome.error;
-			return {
-				kind: 'done',
-				trace,
-				value: {
-					error: formatCodeModeFailure({
-						error: errorText,
-						trace,
-						...(printedOut.console === undefined ? {} : { logs: printedOut.console }),
-						...(printedOut.dropped === undefined ? {} : { dropped: printedOut.dropped })
-					})
-				} satisfies Json
-			};
-		}
-		return { kind: 'done', trace, value: { error: outcome.error, ...printedOut } satisfies Json };
+		const errorText = outcome.error.startsWith('SyntaxError:')
+			? explainInputBlockCollision(blocksOk, outcome.error)
+			: outcome.error;
+		return {
+			kind: 'done',
+			trace,
+			value: {
+				error: formatCodeModeFailure({
+					error: errorText,
+					trace,
+					...(printedOut.console === undefined ? {} : { logs: printedOut.console }),
+					...(printedOut.dropped === undefined ? {} : { dropped: printedOut.dropped })
+				})
+			} satisfies Json
+		};
 	}
 	let answer = outcome.answer;
 	let keptFiles: { readonly kept: Json[]; readonly refused: { readonly refused?: Json[] } } | undefined;
 	if (Predicate.isObject(answer) && 'files' in answer) {
-		const returned = Schema.decodeUnknownOption(Returned)(answer);
+		const returned = decodeReturned(answer);
 		// files are what the person keeps only in their own shape; any other `files` is data the code answered
 		if (Option.isNone(returned)) {
 			if (
@@ -810,17 +821,14 @@ export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn
 				return {
 					kind: 'done',
 					trace,
-					value:
-						run.codeMode !== undefined
-							? ({
-									error: formatCodeModeFailure({
-										error: errorMessage,
-										trace,
-										...(printedOut.console === undefined ? {} : { logs: printedOut.console }),
-										...(printedOut.dropped === undefined ? {} : { dropped: printedOut.dropped })
-									})
-								} satisfies Json)
-							: ({ error: errorMessage, ...printedOut } satisfies Json)
+					value: {
+						error: formatCodeModeFailure({
+							error: errorMessage,
+							trace,
+							...(printedOut.console === undefined ? {} : { logs: printedOut.console }),
+							...(printedOut.dropped === undefined ? {} : { dropped: printedOut.dropped })
+						})
+					} satisfies Json
 				};
 			}
 		} else {
@@ -834,45 +842,21 @@ export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn
 			answer = { ...answer, files: keptFiles.kept };
 		}
 	}
-	if (run.codeMode !== undefined) {
-		const resultLint = lintCodeModeResult(answer, {
-			hasConsole: 'console' in printedOut,
-			hasFiles: keptFiles !== undefined && keptFiles.kept.length > 0,
-			hasCalls: trace.length > 0
-		});
-		if (!resultLint.ok) {
-			return {
-				kind: 'done',
-				trace,
-				value: {
-					error: formatCodeModeFailure({
-						error: resultLint.error,
-						trace,
-						...(printedOut.console === undefined ? {} : { logs: printedOut.console }),
-						...(printedOut.dropped === undefined ? {} : { dropped: printedOut.dropped })
-					}),
-					diagnostics: resultLint.diagnostics.map((d) => ({
-						code: d.code,
-						severity: d.severity,
-						...(d.path === undefined ? {} : { path: d.path }),
-						message: d.message
-					})),
-					preview: resultLint.preview
-				} satisfies Json
-			};
-		}
-		const warnings = [
-			...scriptWarnings.map((w) => ({ code: w.code, message: `(line ${w.line}) ${w.message}` })),
-			...resultLint.warnings.map((w) => ({
-				code: w.code,
-				message: `${w.path ? `(${w.path}) ` : ''}${w.message}`
-			}))
-		];
+	// When an inner bounded tool (e.g. `tools.read`) already clipped cells and produced `full`, preserve its
+	// bounded output and full payload so `read_output` can page through the unclipped result without result-lint
+	// truncating away the `read_output` hint.
+	if (innerFull !== undefined) {
+		const warnings = scriptWarnings.map((w) => ({
+			code: w.code,
+			message: `(line ${w.line}) ${w.message}`
+		}));
 		return {
 			kind: 'done',
 			trace,
+			bounded: true,
+			full: innerFull,
 			value: formatCodeModeSuccess({
-				value: resultLint.value,
+				value: answer,
 				...(warnings.length === 0 ? {} : { warnings }),
 				...(printedOut.console === undefined ? {} : { logs: printedOut.console }),
 				...(printedOut.dropped === undefined ? {} : { dropped: printedOut.dropped }),
@@ -880,10 +864,49 @@ export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn
 			})
 		};
 	}
+	const resultLint = lintCodeModeResult(answer, {
+		hasConsole: 'console' in printedOut,
+		hasFiles: keptFiles !== undefined && keptFiles.kept.length > 0,
+		hasCalls: trace.length > 0
+	});
+	if (!resultLint.ok) {
+		return {
+			kind: 'done',
+			trace,
+			value: {
+				error: formatCodeModeFailure({
+					error: resultLint.error,
+					trace,
+					...(printedOut.console === undefined ? {} : { logs: printedOut.console }),
+					...(printedOut.dropped === undefined ? {} : { dropped: printedOut.dropped })
+				}),
+				diagnostics: resultLint.diagnostics.map((d) => ({
+					code: d.code,
+					severity: d.severity,
+					...(d.path === undefined ? {} : { path: d.path }),
+					message: d.message
+				})),
+				preview: resultLint.preview
+			} satisfies Json
+		};
+	}
+	const warnings = [
+		...scriptWarnings.map((w) => ({ code: w.code, message: `(line ${w.line}) ${w.message}` })),
+		...resultLint.warnings.map((w) => ({
+			code: w.code,
+			message: `${w.path ? `(${w.path}) ` : ''}${w.message}`
+		}))
+	];
 	return {
 		kind: 'done',
 		trace,
-		value: { answer, ...(keptFiles?.refused ?? {}), ...printedOut } satisfies Json
+		value: formatCodeModeSuccess({
+			value: resultLint.value,
+			...(warnings.length === 0 ? {} : { warnings }),
+			...(printedOut.console === undefined ? {} : { logs: printedOut.console }),
+			...(printedOut.dropped === undefined ? {} : { dropped: printedOut.dropped }),
+			...(keptFiles?.refused.refused === undefined ? {} : { refused: keptFiles.refused.refused })
+		})
 	};
 });
 
@@ -905,6 +928,7 @@ export type RunFile = {
 	readonly keep: Keep;
 };
 const ExitCode = Schema.Struct({ exitCode: Schema.Number });
+const decodeExitCode = Schema.decodeUnknownOption(ExitCode);
 /** A throw's stack with each bundle position at the author's `file:line:column`; frames outside the tree are dropped. */
 const mapped = (map: string, name: string, message: string, stack: string) => {
 	const trace = new TraceMap(map);
@@ -960,7 +984,7 @@ export const runFile = Effect.fn('Agents.runFile')(function* (run: RunFile) {
 					bins: mounts.map(([, bytes]) => bytes)
 				};
 			if (member === 'out') {
-				const decoded = Schema.decodeUnknownOption(OutCall)(args);
+				const decoded = decodeOutCall(args);
 				if (Option.isNone(decoded)) return refuse('out takes { files: [{ path, bytes }] }');
 				for (const file of decoded.value[0].files) {
 					const bytes = bins[file.bytes.$bin];
@@ -977,7 +1001,7 @@ export const runFile = Effect.fn('Agents.runFile')(function* (run: RunFile) {
 						? 'this run has no fetch'
 						: `a file run can only call fetch, not '${member}'`
 				);
-			const decoded = Schema.decodeUnknownOption(FetchCall)(args);
+			const decoded = decodeFetchCall(args);
 			if (Option.isNone(decoded))
 				return refuse('fetch takes a url and { method?, headers?, body? }');
 			const [req] = decoded.value;
@@ -1021,7 +1045,7 @@ export const runFile = Effect.fn('Agents.runFile')(function* (run: RunFile) {
 	const files = kept.length === 0 ? {} : { files: kept };
 	if (!outcome.ok)
 		return { error: outcome.error, ...files, ...refused, ...printed() } satisfies Json;
-	const exit = Schema.decodeUnknownOption(ExitCode)(outcome.answer);
+	const exit = decodeExitCode(outcome.answer);
 	return {
 		exitCode: Option.isSome(exit) ? exit.value.exitCode : 0,
 		...files,

@@ -1,5 +1,5 @@
 // One schema exercising every relation kind, composite and natural keys, audit columns and inline values.
-import { schema, table } from '../src/index.ts';
+import { schema, table } from './support.ts';
 
 export const shop = schema({
 	// a plain table on a natural text key, no audit columns

@@ -2,8 +2,8 @@
 import type { PGlite } from '@electric-sql/pglite';
 import { expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
-import { build, schema, table } from '../src/index.ts';
-import { database, script } from './support.ts';
+import { build } from '../src/index.ts';
+import { database, schema, script, table } from './support.ts';
 
 const declaration = schema({
 	parent: table({

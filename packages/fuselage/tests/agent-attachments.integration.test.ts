@@ -155,8 +155,8 @@ const setup = Effect.gen(function* () {
 									tool_calls: [
 										{
 											id: 'r1',
-											name: 'read_file',
-											input: { id }
+											name: 'run_js',
+											input: { code: `return await tools.read_file(${JSON.stringify({ id })});` }
 										}
 									],
 									finish: 'tool',

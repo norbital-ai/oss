@@ -206,8 +206,7 @@
 		on_change: (values) => {
 			const picked = PRESETS.find((preset) => preset.name === values[0]);
 			if (picked !== undefined) choose({ ...picked.size });
-		},
-		control: { id: 'preview-frame:device', label: 'Device' }
+		}
 	});
 </script>
 

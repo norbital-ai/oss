@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
-import { build, destructive_steps, generate, plan, read_snapshot, schema, schema_snapshot, statements, table, type FieldSpec, type Plan, type SchemaObject } from '../src/index.ts';
-import { database, script } from './support.ts';
+import { build, destructive_steps, generate, plan, read_snapshot, schema_snapshot, statements, type FieldSpec, type Plan, type SchemaObject } from '../src/index.ts';
+import { database, schema, script, table } from './support.ts';
 
 const destructiveOf = (p: Plan) => p.steps.filter((s) => s.class === 'destructive');
 

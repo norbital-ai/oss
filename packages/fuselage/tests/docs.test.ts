@@ -302,7 +302,6 @@ it.effect('fuselage-contract holds a generated card per role, naming what a role
 	expect(card('page.md').length).toBeLessThan(25_000);
 	expect(card('behaviors.md')).toContain('## create_tree');
 	expect(card('behaviors.md')).toContain('## create_reorder');
-	expect(card('behaviors.md')).toContain('## register_control');
 }));
 
 it.effect('documents the optional snapshot host bridge from its public source type and page-role card', () => Effect.gen(function* () {
@@ -332,7 +331,6 @@ it.effect('exposes the complete UI behaviors catalog and anti-hand-rolling rules
 	for (const skillName of ['product-ux', 'workspace-eval', 'engineering'] as const) {
 		const text = PLATFORM_SKILLS[skillName]?.text ?? '';
 		expect(text, skillName).toContain('@norbital-ai/ui/behaviors');
-		expect(text, skillName).toContain('register_control');
 	}
 	expect(PLATFORM_SKILLS['product-ux']?.text ?? '').toContain('Never hand-roll');
 	expect(PLATFORM_SKILLS['workspace-eval']?.text ?? '').toContain('hand-rolled UI behavior');
@@ -344,7 +342,6 @@ it.effect('exposes the complete UI behaviors catalog and anti-hand-rolling rules
 	expect(primer).toContain('create_panel_group');
 	expect(primer).toContain('create_drawer');
 	expect(primer).toContain('fuzzy_score');
-	expect(primer).toContain('register_control');
 
 	const composition =
 		docs.skill('authoring-tenant-workspace')?.files.find((file) => file.path === 'references/behaviors-and-composition.md')?.text ?? '';

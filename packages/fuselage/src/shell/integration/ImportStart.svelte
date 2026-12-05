@@ -4,6 +4,7 @@
 	import type { ImportStartInput, ProviderChoice } from '@norbital-ai/host-api';
 	import { importDate } from './import-start.ts';
 	import { sayOf } from './setup.ts';
+	import SecretInput from '../SecretInput.svelte';
 
 	let {
 		provider,
@@ -23,6 +24,7 @@
 		t: (key: string) => string;
 		locale?: string | undefined;
 	} = $props();
+	const uid = $props.id();
 	const say = $derived(sayOf(t, locale));
 	const timeZone = $derived(
 		value.kind === 'now' || value.kind === 'since'
@@ -103,30 +105,48 @@
 		{:else if value.kind === 'native'}
 			<Grid minimum="compact" gap="sm">
 				{#each provider.import_start.fields as field (field.name)}
-					<label class="flex flex-col gap-1 text-sm">
-						<span class="text-label">{say(field.label)}</span>
-						{#if field.options !== undefined}
-							<Combobox
-								disabled={busy}
-								aria-label={say(field.label)}
-								value={value.values[field.name] ?? field.options[0]?.value ?? null}
-								on_change={(selected) => selected !== null && native(field.name, selected)}
-								options={field.options.map((option) => ({
-									value: option.value,
-									label: say(option.label)
-								}))}
-							/>
-						{:else}
-							<Input
+					{#if field.secret === true && field.options === undefined}
+						{@const fieldId = `${uid}-${field.name}`}
+						<div class="flex flex-col gap-1 text-sm">
+							<label for={fieldId} class="text-label">{say(field.label)}</label>
+							<SecretInput
+								id={fieldId}
 								name={field.name}
-								type={field.secret === true ? 'password' : 'text'}
+								autocomplete="off"
 								required={field.optional !== true}
+								disabled={busy}
 								value={value.values[field.name] ?? ''}
 								oninput={(event) => native(field.name, event.currentTarget.value)}
+								{t}
 							/>
-						{/if}
-						{#if field.hint !== undefined}<span class="text-meta">{say(field.hint)}</span>{/if}
-					</label>
+							{#if field.hint !== undefined}<span class="text-meta">{say(field.hint)}</span>{/if}
+						</div>
+					{:else}
+						<label class="flex flex-col gap-1 text-sm">
+							<span class="text-label">{say(field.label)}</span>
+							{#if field.options !== undefined}
+								<Combobox
+									disabled={busy}
+									aria-label={say(field.label)}
+									value={value.values[field.name] ?? field.options[0]?.value ?? null}
+									on_change={(selected) => selected !== null && native(field.name, selected)}
+									options={field.options.map((option) => ({
+										value: option.value,
+										label: say(option.label)
+									}))}
+								/>
+							{:else}
+								<Input
+									name={field.name}
+									type="text"
+									required={field.optional !== true}
+									value={value.values[field.name] ?? ''}
+									oninput={(event) => native(field.name, event.currentTarget.value)}
+								/>
+							{/if}
+							{#if field.hint !== undefined}<span class="text-meta">{say(field.hint)}</span>{/if}
+						</label>
+					{/if}
 				{/each}
 			</Grid>
 		{/if}

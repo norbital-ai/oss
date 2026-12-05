@@ -31,32 +31,8 @@ const HolderSchema = Schema.Struct({
 	platform: Schema.optionalKey(Schema.Boolean),
 	teamTree: Schema.optionalKey(Schema.Array(Schema.String))
 });
-export const RunCause = Schema.Literals([
-	'cron',
-	'effect',
-	'event',
-	'schedule',
-	'wake',
-	'start',
-	'retry',
-	'handoff',
-	'continue',
-	'provider',
-	'platform',
-	'manual',
-	'direct'
-]);
-export type RunCause = typeof RunCause.Type;
-export const RunState = Schema.Literals([
-	'queued',
-	'running',
-	'waiting',
-	'succeeded',
-	'failed',
-	'stopped',
-	'skipped'
-]);
-export type RunState = typeof RunState.Type;
+import { RunCause, RunState } from '../../protocol/shell-schemas.ts';
+export { RunCause, RunState };
 export const RowSchema = Schema.Struct({
 	id: Schema.String,
 	automation: Schema.String,

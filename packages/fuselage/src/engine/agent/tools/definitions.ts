@@ -344,7 +344,22 @@ export const downloadTool = defineTool('download', {
 export const runJsTool = defineTool('run_js', {
 	policy: { scripts: false },
 	behavior: { data: true },
-	description: `Async JS in a fresh billed isolate; no require, process, fetch or timers. await tool(name,input) calls as you (≤200); errors throw. Filter results here; return only what you need. Files: input.files. http: true enables await http({method?,url,headers?,body?}) → {status,headers,text}, public HTTPS GET/HEAD; 'send' permits writes after confirmation. Return {files:[{name,text|base64}]} for downloads. file runs '<skill>/<path>' or '<reference>/<path>' with args, /in and /out. Limits: 3 s CPU, 256 MiB, 60 s, 4 MiB answer.`,
+	description: [
+		'Run JavaScript or TypeScript in a confined Code Mode V8 runtime to script tool calls and HTTP requests and compose their results.',
+		'Write plain JavaScript/TypeScript and send it exactly as written: no code fence, and no JSON or other wrapper around it.',
+		'Each call is a fresh program; nothing carries over from earlier calls.',
+		'Call tools through `tools` using only exact paths and signatures from the [Catalogue] (`tools.<name>(input)`). Imports, direct filesystem access, and timers are unavailable: there is no `setTimeout` or sleep.',
+		'Prefer an explicit `return`; if omitted, the final top-level expression becomes the result. Filter and aggregate in code and return compact JSON (≤24 KiB).',
+		'Await every call whose completion matters; run independent calls concurrently with `Promise.all` or `Promise.allSettled`.',
+		"Put multi-line markdown or text for structured calls in an input block and read it as `inputs.<name>`; nothing in it needs escaping. Pick a tag that doesn't appear in the text. To end the text with a newline, leave an empty line before the closing tag.",
+		"// @input: report <<'END'",
+		'# Q3 Summary',
+		'Revenue: `$120k` (C:\\reports\\q3)',
+		'END',
+		'await tools.document({ to: "pdf", name: "q3-summary.pdf", markdown: inputs.report })',
+		'Edit workspace source files with your direct file-edit tools (`workspace_edit`/`workspace_write`/`workspace_patch`/`workspace_move`), never inside `run_js`.',
+		'Mutations (batch `tools.act`, `tools.run`, etc.) pause for user permission (with an option to allow similar calls for this session) and resume on approval. Limits: 3 s CPU, 256 MiB, 60 s wall, ≤200 tool calls.'
+	].join('\n'),
 	parameters: Schema.Struct({
 		code: Schema.optionalKey(Schema.String),
 		input: Schema.optionalKey(ToolJson),
@@ -374,12 +389,6 @@ export const waitTool = defineTool('wait', {
 		jobs: Schema.optionalKey(Schema.Array(Schema.String)),
 		seconds: Schema.optionalKey(Schema.Number.check(Schema.isInt()))
 	})
-});
-
-export const runToolTool = defineTool('run_tool', {
-	description:
-		'Run a tool a catalogue note added after this conversation began: run_tool { name, input }.',
-	parameters: Schema.Struct({ name: Schema.String, input: Schema.optionalKey(ToolJson) })
 });
 
 export const documentTool = defineTool('document', {
@@ -429,8 +438,7 @@ const ALL_TOOLS = [
 	downloadTool,
 	runJsTool,
 	askTool,
-	waitTool,
-	runToolTool
+	waitTool
 ];
 
 /** The fixed tool list of an audience (a sub-agent's when `child`) on a host that gives what `has` says. */

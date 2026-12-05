@@ -287,7 +287,7 @@ describe('ai_modality_refusals', () => {
 });
 
 it.effect(
-	"reads OpenRouter's cancelling providers from its page and counts an agent model stoppable only when one serves it",
+	"reads OpenRouter's cancelling providers from its page with zero /endpoints fan-out and fails closed when unread",
 	() =>
 		Effect.gen(function* () {
 			const agent = (id: string) => ({
@@ -296,7 +296,6 @@ it.effect(
 				architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] },
 				supported_parameters: ['tools', 'tool_choice']
 			});
-			const endpoints = (...tags: string[]) => json({ data: { endpoints: tags.map((tag) => ({ tag })) } });
 			// the page's own shape: names in an accordion, several to a bullet, some OpenRouter no longer lists
 			const page = [
 				'> [accordion] Provider Support',
@@ -329,21 +328,22 @@ it.effect(
 							data: [agent('v/cancels'), agent('v/finishes'), agent('v/unread'), { id: 'v/plain' }]
 						});
 					if (url.pathname === '/api/v1/embeddings/models') return json({ data: [] });
-					if (url.pathname === '/api/v1/models/v/cancels/endpoints')
-						return endpoints('google-vertex', 'deepinfra/fp8');
-					if (url.pathname === '/api/v1/models/v/finishes/endpoints')
-						return endpoints('google-vertex', 'mistral');
-					return json({ error: 'down' }, 503);
+					return json({ error: 'unexpected' }, 503);
 				});
 			const endpoint = { base_url: 'https://openrouter.ai/api/v1' };
 			const http = reading(() => new Response(page, { headers: { 'content-type': 'text/markdown' } }));
 			const catalogue = yield* models(endpoint).pipe(http.provide);
 			expect(catalogue.cancellable).toEqual(['openai', 'deepinfra', 'aion-labs']);
-			expect([...catalogue.stoppable]).toEqual(['v/cancels']);
+			expect([...catalogue.stoppable]).toEqual(['v/cancels', 'v/finishes', 'v/unread']);
 			expect(catalogue.unread).toBe(false);
-			expect(ai_models(catalogue).sys_2.map((model) => model.id)).toEqual(['v/cancels']);
-			// only agent-capable models are looked up
-			expect(http.seen.some((s) => s.url.includes('/v/plain/'))).toBe(false);
+			expect(ai_models(catalogue).sys_2.map((model) => model.id)).toEqual([
+				'v/cancels',
+				'v/finishes',
+				'v/unread'
+			]);
+			// zero per-model /endpoints fan-out calls: only /models, /embeddings/models, /providers, and streaming.md
+			expect(http.seen.some((s) => s.url.includes('/endpoints'))).toBe(false);
+			expect(http.seen).toHaveLength(4);
 			// an unreadable page cancels nothing: no model is stoppable and the listing is retried as unread
 			const down = yield* models(endpoint).pipe(reading(() => new Response('gone', { status: 404 })).provide);
 			expect(down.cancellable).toEqual([]);

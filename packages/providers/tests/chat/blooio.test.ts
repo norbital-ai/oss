@@ -232,7 +232,11 @@ describe('Blooio', () => {
 			const read = yield* Effect.promise(async () => connection.history?.(person, since));
 			expect(read?.complete).toBe(true);
 			expect(read?.messages.map((message) => message.id)).toEqual(['new', 'next']);
-			expect(read?.messages[0]?.files?.map((file) => file.name)).toEqual(['a.png', 'b.pdf']);
+			const first = read?.messages[0];
+			expect(first && 'files' in first ? first.files?.map((file) => file.name) : undefined).toEqual([
+				'a.png',
+				'b.pdf'
+			]);
 			expect(new URL(api.calls.at(-1)?.url ?? '').searchParams.get('direction')).toBe('inbound');
 		})
 	);

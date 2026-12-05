@@ -7,7 +7,7 @@ import type { Json } from '@norbital-ai/store';
 
 /**
  * What a host tool is to the shell's Studio surfaces, declared so a release never keys behaviour on a host's tool names:
- * - `preview`: its result's `preview` is a preview it built; the agent may show that origin (`page { preview }`).
+ * - `preview`: its result's `preview` is a preview it built; the panel may show that origin.
  * - `view`: a look at a rendered page; the images it attaches are shown to the person too, and its result's `url` is a
  *   preview the panel may show.
  * - `logs`: its result is `{ records: StudioLogLine[] }`, listed in full on the step.

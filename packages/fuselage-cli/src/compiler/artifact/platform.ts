@@ -119,13 +119,46 @@ export const barrelOrigin = (
 	name: string,
 	seen: Seen = new Map()
 ): Readonly<{ file: string; name: string }> => origin(file, name, seen) ?? { file, name };
+/** Every concrete defining module re-exported by a barrel `.js` file (used to emit granular `@norbital-ai/ui` chunks). */
+const barrelLeaves = (file: string, seen: Seen = new Map(), visited = new Set<string>()): string[] => {
+	if (!file.endsWith('.js') || !existsSync(file) || visited.has(file)) return [];
+	visited.add(file);
+	let module = seen.get(file);
+	if (module === undefined) seen.set(file, (module = reexports(file)));
+	const out = new Set<string>();
+	for (const [, target] of module.names) {
+		const resolved =
+			target.name === '*'
+				? target.from
+				: (origin(target.from, target.name, seen)?.file ?? target.from);
+		if (existsSync(resolved)) out.add(resolved);
+	}
+	for (const star of module.stars)
+		for (const leaf of barrelLeaves(star, seen, visited)) out.add(leaf);
+	return [...out];
+};
+const mountRequire = createRequire(MOUNT);
 /**
- * The layer's modules import each binding from the module that defines it, never through a barrel (a package's entry
- * or one of its own `index.js`): the shell's startup graph then holds what it uses, not every module a barrel
- * re-exports (those stay theirs, loaded as pages ask).
+ * Rewrites named imports from barrel entries to their defining modules so startup and workspace pages load only the
+ * modules they use. When `allowed` is provided (workspace builds), only bindings whose defining module is present in
+ * the platform layer are rewritten, guaranteeing shared singleton chunks with zero duplication.
  */
-const directImports = (): Plugin => {
+export const directImports = (allowed?: ReadonlyMap<string, string>): Plugin => {
 	const barrels: Seen = new Map();
+	const barrelPath = new Map<string, string | null>();
+	const resolveBarrel = (specifier: string): string | undefined => {
+		if (!specifier.startsWith('@norbital-ai/ui')) return undefined;
+		let cached = barrelPath.get(specifier);
+		if (cached === undefined) {
+			try {
+				cached = mountRequire.resolve(specifier);
+			} catch {
+				cached = null;
+			}
+			barrelPath.set(specifier, cached);
+		}
+		return cached ?? undefined;
+	};
 	return {
 		name: 'fuselage:direct-imports',
 		enforce: 'post',
@@ -135,25 +168,38 @@ const directImports = (): Plugin => {
 			let out = code.replace(EMPTY_IMPORT, '');
 			for (const [statement, list, specifier] of code.matchAll(NAMED_IMPORT)) {
 				if (list === undefined || specifier === undefined) continue;
-				const target = specifier.startsWith('.')
-					? join(dirname(id), specifier)
-					: (await this.resolve(specifier, id))?.id;
+				const target =
+					allowed !== undefined
+						? resolveBarrel(specifier)
+						: specifier.startsWith('.')
+							? join(dirname(id), specifier)
+							: (await this.resolve(specifier, id))?.id;
 				if (target === undefined) continue;
-				const origins = bindings(list).map((binding) => ({
-					...binding,
-					at: barrelOrigin(target, binding.imported, barrels)
-				}));
-				if (origins.every(({ at }) => at.file === target)) continue;
-				out = out.replace(
-					statement,
-					origins
-						.map(({ local, at }) =>
+				const parsed = bindings(list);
+				const rewritten: string[] = [];
+				const kept: string[] = [];
+				let changed = false;
+				for (const binding of parsed) {
+					const at = barrelOrigin(target, binding.imported, barrels);
+					if (at.file !== target && (allowed === undefined || allowed.has(at.file))) {
+						changed = true;
+						rewritten.push(
 							at.name === '*'
-								? `import * as ${local} from ${JSON.stringify(at.file)};`
-								: `import { ${at.name} as ${local} } from ${JSON.stringify(at.file)};`
-						)
-						.join('\n')
-				);
+								? `import * as ${binding.local} from ${JSON.stringify(at.file)};`
+								: `import { ${at.name} as ${binding.local} } from ${JSON.stringify(at.file)};`
+						);
+					} else {
+						kept.push(
+							binding.imported === binding.local
+								? binding.imported
+								: `${binding.imported} as ${binding.local}`
+						);
+					}
+				}
+				if (!changed) continue;
+				if (kept.length > 0)
+					rewritten.push(`import { ${kept.join(', ')} } from ${JSON.stringify(specifier)};`);
+				out = out.replace(statement, rewritten.join('\n'));
 			}
 			return out === code ? null : { code: out, map: null };
 		}
@@ -320,6 +366,9 @@ export const platformConfig = Effect.fn('fuselage.platformConfig')(function* (
 				if (resolved !== null && !resolved.external) {
 					ids.add(resolved.id);
 					specifiers.set(specifier, resolved.id);
+					if (specifier === '@norbital-ai/ui' || specifier.startsWith('@norbital-ai/ui/')) {
+						for (const leaf of barrelLeaves(resolved.id)) ids.add(leaf);
+					}
 				}
 			}
 			for (const id of [...ids].sort()) this.emitFile({ type: 'chunk', id });

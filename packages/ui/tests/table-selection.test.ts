@@ -7,8 +7,10 @@ import { it, afterEach } from '@effect/vitest';
 import { vi } from 'vitest';
 import { viewFixture, browser, type ReadOptions } from './view-fixture.ts';
 import type { TableProps, TableSource } from '../src/table/Table.svelte';
+import type { AgentSelection } from '../src/client/contract.ts';
 import type { Value } from '@norbital-ai/store/kind';
 import type { KindsHost } from '../src/kinds/context.ts';
+import { active_shortcut_scopes } from '../src/behaviors/shortcuts.svelte.ts';
 const { createRawSnippet, flushSync, mount, tick, unmount } = await import('svelte');
 const { default: Harness } = await import('./view-harness.svelte');
 const { default: Table } = await import('../src/table/Table.svelte');
@@ -539,5 +541,94 @@ it.live('row selector uses pure hover/selecting classes (never focus-within), fo
 		} finally {
 			Object.defineProperty(navigator, 'clipboard', { configurable: true, value: prevClipboard });
 		}
+	})
+);
+
+it.live('Table SelectionBar forwards Ask Norbius for row & cell-range selection and registers table shortcut scope', () =>
+	Effect.gen(function* () {
+		const asked: AgentSelection[] = [];
+		const catalog: NonNullable<KindsHost['catalog']> = {
+			orders: {
+				record_label: 'record.code',
+				label: ['code'],
+				fields: {
+					code: { kind: 'text' },
+					notes: { kind: 'text' }
+				},
+				update: { columns: ['code', 'notes'] },
+				grants: { create: 'allow', update: 'allow', delete: 'allow' }
+			}
+		};
+		const { fuselage } = yield* browser(() =>
+			viewFixture({
+				catalog,
+				read: () => ({
+					rows: [
+						{ id: 'o1', revision: 1, code: 'ORD-1', notes: 'First' },
+						{ id: 'o2', revision: 1, code: 'ORD-2', notes: 'Second' }
+					],
+					next: null,
+					total: 2
+				})
+			})
+		);
+		const target = document.body.appendChild(document.createElement('div'));
+		const app = mount(Harness, {
+			target,
+			props: {
+				fuselage,
+				catalog,
+				ask_agent: (selection) => {
+					asked.push(selection);
+				},
+				part: 'table',
+				view: Table,
+				props: {
+					of: 'orders',
+					columns: ['code', 'notes'],
+					inline_edit: true,
+					toolbar: { title: false, search: false, filter: false, export: false, new: false }
+				}
+			}
+		});
+		mounted.push(async () => {
+			await unmount(app);
+			target.remove();
+		});
+		yield* browser(() =>
+			vi.waitFor(async () => {
+				await settle();
+				assert.equal(target.querySelectorAll('tbody tr').length, 2);
+			})
+		);
+
+		// Shortcut scope registered while Table is mounted
+		const scopes = active_shortcut_scopes();
+		const tableScope = scopes.find((s) => s.id === 'table');
+		assert.ok(tableScope !== undefined);
+		assert.ok(tableScope.entries.some((entry) => entry.keys === 'mod+c'));
+
+		// Row selection Ask Norbius
+		required(target.querySelectorAll<HTMLInputElement>('tbody input[type=checkbox]')[0]).click();
+		yield* browser(settle);
+		element<HTMLButtonElement>(target, '[data-selection] [data-ask-norbius]').click();
+		assert.deepEqual(asked, [{ model: 'orders', ids: ['o1'] }]);
+
+		// Clear row selection and select a 2x2 cell range
+		element<HTMLButtonElement>(target, '[data-select-clear]').click();
+		yield* browser(settle);
+		const firstCell = required(target.querySelectorAll<HTMLTableCellElement>('tbody td[data-column-cell="code"]')[0]);
+		const lastCell = required(target.querySelectorAll<HTMLTableCellElement>('tbody td[data-column-cell="notes"]')[1]);
+		firstCell.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+		lastCell.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }));
+		window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+		yield* browser(settle);
+
+		element<HTMLButtonElement>(target, '[data-cell-range-bar] [data-ask-norbius]').click();
+		assert.deepEqual(asked[1], {
+			model: 'orders',
+			ids: ['o1', 'o2'],
+			summary: 'orders · 4 cells'
+		});
 	})
 );

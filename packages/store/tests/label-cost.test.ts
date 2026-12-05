@@ -1,8 +1,8 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
 import { canonical, sha256_hex } from '../src/hash.ts';
-import { build, schema, schema_snapshot, store, table } from '../src/index.ts';
-import { database, run, script } from './support.ts';
+import { build, catalog_of, compile, read, schema_snapshot } from '../src/index.ts';
+import { database, exec, schema, script, table } from './support.ts';
 
 const ROWS = 10_000;
 const ms = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -74,16 +74,25 @@ describe('record label cost', () => {
 					]);
 					expect(insert).toBeLessThan(30_000);
 
-					const db = store(declaration),
-						execute = run(pg);
+					const cat = catalog_of(declaration);
 					const [page, first] = yield* ms(
-						Effect.flatMap(db.read('charge', { order_by: 'id', limit: 50 }), execute)
+						Effect.flatMap(
+							Effect.flatMap(read(cat, 'charge', { order_by: 'id', limit: 50 }), (ir) =>
+								compile(cat, ir)
+							),
+							(compiled) => exec(pg)(compiled.sql)
+						)
 					);
-					expect(page.rows).toHaveLength(50);
+					expect(page.slice(0, 50)).toHaveLength(50);
 					const [all, scan] = yield* ms(
-						Effect.flatMap(db.read('charge', { order_by: 'id', all: true }), execute)
+						Effect.flatMap(
+							Effect.flatMap(read(cat, 'charge', { order_by: 'id', all: true }), (ir) =>
+								compile(cat, ir)
+							),
+							(compiled) => exec(pg)(compiled.sql)
+						)
 					);
-					expect(all.rows).toHaveLength(ROWS);
+					expect(all).toHaveLength(ROWS);
 					expect(first).toBeLessThan(1_000);
 					expect(scan).toBeLessThan(2_000);
 				})

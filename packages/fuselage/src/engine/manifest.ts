@@ -28,10 +28,16 @@ const ReadGrantData = Schema.Struct({
 	history: Schema.optionalKey(Schema.Literal(true))
 });
 export type ReadGrantData = typeof ReadGrantData.Type;
-/** A create or update grant: the admitted `columns` (none: every declared one) and the guest verdict marker. */
+/** Shared declarative predicate, refusal key and guest verdict marker for write and delete grants. */
+const grantGuard = {
+	where: Schema.optionalKey(Schema.JsonObject),
+	refuse: Schema.optionalKey(Schema.String),
+	verdict: Schema.optionalKey(Schema.Literal(true))
+};
+/** A create or update grant: the admitted `columns` (none: every declared one), optional declarative `where`/`refuse` and the guest verdict marker. */
 const writeGrantFields = {
 	columns: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
-	verdict: Schema.optionalKey(Schema.Literal(true))
+	...grantGuard
 };
 const WriteGrantData = Schema.Struct(writeGrantFields);
 type WriteGrantData = typeof WriteGrantData.Type;
@@ -44,7 +50,7 @@ const UpdateGrantData = Schema.Struct({
 		])
 	)
 });
-const DeleteGrantData = Schema.Struct({ verdict: Schema.optionalKey(Schema.Literal(true)) });
+const DeleteGrantData = Schema.Struct(grantGuard);
 type DeleteGrantData = typeof DeleteGrantData.Type;
 /** A policy's grant on one model, with each output's scopes keyed by the compiled read paths. */
 const GrantData = Schema.Struct({
@@ -339,15 +345,42 @@ function outputGrant(model: string, output: unknown, relationships: Relationship
 		history: output['history']
 	});
 }
-/** A write grant's flat tree (`{ fields, <relation>: {…}, verdict, moves }`) as its admitted column layers. */
 const writeGrant = (model: string, op: string, arm: unknown): unknown => {
 	if (!Predicate.isObject(arm)) return arm;
-	const { verdict, moves, ...tree } = arm;
-	return {
-		...(Object.keys(tree).length === 0 ? {} : { columns: column_layers(model, tree, [], `${op} grant`) }),
-		...(moves === undefined ? {} : { moves }),
-		...(typeof verdict === 'function' || verdict === true ? { verdict: true } : {})
-	};
+	const { verdict, moves, where, refuse, ...tree } = arm;
+	const out: Record<string, unknown> = {};
+	if (Object.keys(tree).length > 0) out['columns'] = column_layers(model, tree, [], `${op} grant`);
+	if (where !== undefined) out['where'] = where;
+	if (refuse !== undefined) out['refuse'] = refuse;
+	if (moves !== undefined) out['moves'] = moves;
+	if (typeof verdict === 'function' || verdict === true) out['verdict'] = true;
+	return out;
+};
+const lowerGrant = (model: string, grant: unknown, rels: Relationships): unknown => {
+	if (!Predicate.isObject(grant)) return grant;
+	const { read, crud, outputs, create, update, delete: del, ...rest } = grant;
+	const okCrud = crud === true,
+		okRead = read === true || Predicate.isObject(read);
+	const out: Record<string, unknown> = { ...rest };
+	if (crud !== undefined && !okCrud) out['crud'] = crud;
+	if (read !== undefined && !okRead) out['read'] = read;
+	const rawOut =
+		outputs !== undefined && !Predicate.isObject(outputs)
+			? outputs
+			: okRead || okCrud || outputs !== undefined
+				? {
+						...(okRead ? { default: read === true ? {} : read } : okCrud ? { default: {} } : {}),
+						...(Predicate.isObject(outputs) ? outputs : {})
+					}
+				: undefined;
+	if (rawOut !== undefined)
+		out['outputs'] = Predicate.isObject(rawOut)
+			? Object.fromEntries(Object.entries(rawOut).map(([n, o]) => [n, outputGrant(model, o, rels)]))
+			: rawOut;
+	if (create !== undefined || okCrud) out['create'] = writeGrant(model, 'create', create ?? {});
+	if (update !== undefined || okCrud) out['update'] = writeGrant(model, 'update', update ?? {});
+	if (del !== undefined || okCrud) out['delete'] = writeGrant(model, 'delete', del ?? {});
+	return out;
 };
 /** Lower the read scopes and mark each write grant's guest verdict callback as present. */
 const policyData = (p: unknown, relationships: Relationships): unknown =>
@@ -357,22 +390,7 @@ const policyData = (p: unknown, relationships: Relationships): unknown =>
 				grants: Object.fromEntries(
 					Object.entries(object(p.grants)).map(([model, grant]) => [
 						model,
-						Predicate.isObject(grant)
-							? Object.fromEntries(
-									Object.entries(object(grant)).map(([op, arm]) => [
-										op,
-										op === 'outputs' && Predicate.isObject(arm)
-											? Object.fromEntries(
-													Object.entries(arm).map(([name, output]) => [
-														name,
-														outputGrant(model, output, relationships)
-													])
-												)
-											: op === 'create' || op === 'update' || op === 'delete'
-												? writeGrant(model, op, arm) : arm
-									])
-								)
-							: grant
+						lowerGrant(model, grant, relationships)
 					])
 				)
 			}

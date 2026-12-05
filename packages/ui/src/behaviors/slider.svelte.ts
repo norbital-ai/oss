@@ -1,8 +1,7 @@
 // Composable slider / scrubber behavior: single-thumb or multi-thumb range, horizontal or vertical
-// orientation, RTL support, pointer drag + keyboard Arrow/Page/Home/End, live `on_change` vs
-// settled `on_commit` and optional live agent control registration.
+// orientation, RTL support, pointer drag + keyboard Arrow/Page/Home/End, and live `on_change` vs
+// settled `on_commit`.
 import type { Attachment } from 'svelte/attachments';
-import { register_control } from './controls.svelte.js';
 
 type SliderBaseOptions = {
 	/** Minimum value (default `0`). */
@@ -17,8 +16,6 @@ type SliderBaseOptions = {
 	readonly disabled?: () => boolean;
 	/** Accessible label. */
 	readonly label?: string;
-	/** Optional semantic control registration for Norbius's `page` bridge. */
-	readonly control?: { readonly id: string; readonly label?: string };
 };
 
 /** Single-thumb options for `create_slider`. */
@@ -244,23 +241,6 @@ export function create_slider(options: SliderOptions = {}) {
 				commitThumb(index, max, true);
 				break;
 		}
-	}
-
-	if (options.control !== undefined) {
-		const meta = options.control;
-		$effect(() =>
-			register_control({
-				id: meta.id,
-				kind: 'slider',
-				...(meta.label !== undefined ? { label: meta.label } : options.label !== undefined ? { label: options.label } : {}),
-				state: () => ({ ...(rangeMode ? { values } : { value }), min, max }),
-				actions: {
-					set: (v, idx) => {
-						if (typeof v === 'number') commitThumb(typeof idx === 'number' ? idx : 0, v, true);
-					}
-				}
-			})
-		);
 	}
 
 	const track: Attachment<HTMLElement> = (el) => {

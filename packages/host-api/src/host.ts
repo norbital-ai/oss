@@ -82,7 +82,7 @@ export type ShellPorts = {
 	/** Set when this shell serves a preview environment: the live workspace's address (top-level preview loads redirect there). */
 	readonly live?: string;
 	/**
-	 * Where an administrator repairs this workspace when it will not open (the host's recovery Studio). A host with no
+	 * Where an administrator repairs this workspace when it will not open (the host's recovery Foundry). A host with no
 	 * recovery of its own (a self-hosted server) sets none; the failure card then offers only a retry.
 	 */
 	readonly recovery?: string;
@@ -174,7 +174,7 @@ export type AgentPorts = {
 	/** ripgrep over this author's working tree (`workspace_grep`). */
 	readonly search?: (a: Authority, request: SearchRequest) => Promise<SearchAnswer | undefined>;
 	/**
-	 * Host tools (Workspace Studio authoring, browser, personal skills): a fixed list, or the actor's catalogue per turn.
+	 * Host tools (Foundry authoring, browser, personal skills): a fixed list, or the actor's catalogue per turn.
 	 * `subject` is what the tools work for: an agent conversation, or an automation run's inference.
 	 */
 	readonly host_tools?:
@@ -191,8 +191,6 @@ export type AgentPorts = {
 	 * The release's wake also delivers them to the inbox.
 	 */
 	readonly events?: (since: string) => Promise<readonly WorkspaceNote[]>;
-	/** Experimental Code Mode v1: exposes `run_js` + workspace source tools; all other tools ride a linted `tools` namespace inside `run_js`. */
-	readonly codeMode?: boolean;
 	/** Host-provided TypeScript + AST static linter for Code Mode scripts (sync or async across cell boundaries). */
 	readonly codeModeLinter?: (
 		code: string,
@@ -285,6 +283,8 @@ export type HostPorts = {
 	 * fail `cpu_budget` with this message instead of rerunning (they would only overrun again).
 	 */
 	readonly overran?: string;
+	/** Optional host callback invoked when committed writes capture live deltas, for cross-node live fan-out. */
+	readonly on_delta?: (captured: readonly Json[]) => void;
 };
 /**
  * A branch the host works on outside any serving generation: the lifecycle prepares one (provision, reset, probe,
@@ -293,6 +293,8 @@ export type HostPorts = {
 export type BranchPorts = {
 	readonly release: Release;
 	readonly database: HostTenantDb;
+	/** `<tenant>/<environment>`: scopes branch live publications to this environment's serving generations. */
+	readonly scope?: string;
 	/** The environment's durable host store; founder bootstrap, which mutates identity, refuses without it. */
 	readonly audit?: AuditPort;
 	/** As `LinkHost.keys`: credential restore seals through it, and refuses without it. */
@@ -409,6 +411,8 @@ export type ActiveWorkspace = {
 	task(task: TaskStart, options: Signal): Promise<string>;
 	/** Stops a running system task's conversation immediately. */
 	stopTask?(conversation: string, options: Signal): Promise<void>;
+	/** Ingests live deltas captured on another node and fans them out to this generation's local subscribers. */
+	ingest_delta?(captured: readonly Json[]): Promise<void>;
 	readonly identity: {
 		/** The caller's authority from the request's session, or `null`. */
 		authority(request: Request, options: Signal): Promise<Authority | null>;

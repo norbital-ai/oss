@@ -344,12 +344,8 @@ describe('the real read boundary strictly validates the query shape the planner 
 const unlisted = async () => ({ models: [], default: '' });
 type ToolTurn = readonly { readonly id?: string; readonly name: string; readonly input: Json }[];
 const turn = (...calls: { name: string; input: Json; id?: string }[]): ToolTurn => calls;
-const editSubmit = (answer: { where?: Json; order_by?: Json }) => {
-	const ops: Json[] = [];
-	if (answer.where !== undefined) ops.push({ path: '/where', set: answer.where });
-	if (answer.order_by !== undefined) ops.push({ path: '/order_by', set: answer.order_by });
-	return turn({ name: 'edit', input: { ops }, id: 'e1' }, { name: 'submit', input: {}, id: 's1' });
-};
+const submitAnswer = (answer: { where?: Json; order_by?: Json }) =>
+	turn({ name: 'submit', input: { value: answer }, id: 's1' });
 
 /** Scripted System 2 (`ai.infer`) port returning tool turns in sequence. */
 function system2(
@@ -418,7 +414,7 @@ const bindings = {
 describe('filter.describe uses ai.infer over the caller exposure with strict validation and refuse tool', () => {
 	it.effect('public options and exposed schema exclude hidden fields, omitted output fields and unexposed relations', () =>
 		Effect.gen(function* () {
-			const port = system2([editSubmit({ where: { status: { eq: 'open' } } })]);
+			const port = system2([submitAnswer({ where: { status: { eq: 'open' } } })]);
 			const filters = nativeDescriber(port);
 			const opt = yield* filters.options({ model: 'jobs', authority: caller(), bindings });
 			expect(opt.ok).toBe(true);
@@ -465,7 +461,7 @@ describe('filter.describe uses ai.infer over the caller exposure with strict val
 				]
 			};
 			const port = system2([
-				editSubmit({
+				submitAnswer({
 					where: complexWhere,
 					order_by: [{ status: 'asc' }, { scheduled_on: 'desc' }]
 				})
@@ -497,7 +493,7 @@ describe('filter.describe uses ai.infer over the caller exposure with strict val
 				]
 			};
 			const order_by: Json = [{ assignee: { name: 'asc' } }, { hours: 'desc' }];
-			const port = system2([editSubmit({ where, order_by })]);
+			const port = system2([submitAnswer({ where, order_by })]);
 			const r = yield* nativeDescriber(port).describe({
 				model: 'jobs',
 				text: 'today, window active today, manager alice, sort by assignee then highest hours',
@@ -513,13 +509,13 @@ describe('filter.describe uses ai.infer over the caller exposure with strict val
 		Effect.gen(function* () {
 			const port = system2([
 				// Turn 1: tries unexposed field `notes`
-				editSubmit({ where: { notes: { like: '%pump%' } } }),
+				submitAnswer({ where: { notes: { like: '%pump%' } } }),
 				// Turn 2: tries UI-incompatible `like` without leading/trailing `%`
-				editSubmit({ where: { title: { like: 'pump' } } }),
+				submitAnswer({ where: { title: { like: 'pump' } } }),
 				// Turn 3: tries `not` nested inside `is` (UI `fromWhere` forbids it)
-				editSubmit({ where: { assignee: { is: { not: { name: { eq: 'Bob' } } } } } }),
+				submitAnswer({ where: { assignee: { is: { not: { name: { eq: 'Bob' } } } } } }),
 				// Turn 4: repairs cleanly
-				editSubmit({ where: { not: { assignee: { is: { name: { eq: 'Bob' } } } } } })
+				submitAnswer({ where: { not: { assignee: { is: { name: { eq: 'Bob' } } } } } })
 			]);
 			const r = yield* nativeDescriber(port).describe({
 				model: 'jobs',
@@ -582,7 +578,7 @@ describe('filter.describe uses ai.infer over the caller exposure with strict val
 					{ name: 'lookup', input: { model: 'members', query: 'bob tan' }, id: 'l2' }
 				),
 				// Turn 2: builds filter from looked-up ID
-				editSubmit({ where: { assignee: { is: { id: { eq: bobId } } } } })
+				submitAnswer({ where: { assignee: { is: { id: { eq: bobId } } } } })
 			]);
 			const r = yield* nativeDescriber(port, manifest, (batch) => {
 				reads += batch.length;
@@ -613,7 +609,7 @@ describe('filter.describe uses ai.infer over the caller exposure with strict val
 		Effect.gen(function* () {
 			let reads = 0;
 			const port = system2([
-				editSubmit({
+				submitAnswer({
 					where: {
 						and: [
 							{ title: { like: '%pump%room%' } },
@@ -742,9 +738,9 @@ describe('filter.describe uses ai.infer over the caller exposure with strict val
 			});
 			const port = system2([
 				// Turn 1: tries bare `not` inside union arm (rejected for UI compatibility)
-				editSubmit({ where: { rate: { MONTHLY: { not: { amount: { eq: 3000 } } } } } }),
+				submitAnswer({ where: { rate: { MONTHLY: { not: { amount: { eq: 3000 } } } } } }),
 				// Turn 2: repairs to valid arm range + ne
-				editSubmit({ where: { rate: { MONTHLY: { amount: { gt: 5000 } } } } })
+				submitAnswer({ where: { rate: { MONTHLY: { amount: { gt: 5000 } } } } })
 			]);
 			const filters = nativeDescriber(port, unionManifest);
 			const opt = yield* filters.options({ model: 'terms', authority: termsAuthority, bindings });

@@ -3,8 +3,16 @@
 	do (a credential, a sign-in, a pairing code). Once the host reports it connected the turn resumes, and the agent reads
 	the connection's state from the server; what is typed here goes to the host, never to the agent.
 -->
+<script lang="ts" module>
+	import { Schema } from 'effect';
+
+	const decodeHeldConnect = Schema.decodeUnknownOption(
+		Schema.Struct({ instance: Schema.String, integration: Schema.String })
+	);
+</script>
+
 <script lang="ts">
-	import { Option, Schema } from 'effect';
+	import { Option } from 'effect';
 	import { Button } from '@norbital-ai/ui';
 	import { Inline } from '@norbital-ai/ui/layout';
 	import type { Json } from '../../decl/values.ts';
@@ -29,11 +37,7 @@
 		answer: (done: boolean) => void;
 		t: (key: string) => string;
 	} = $props();
-	const held = $derived(
-		Option.getOrUndefined(
-			Schema.decodeUnknownOption(Schema.Struct({ instance: Schema.String, integration: Schema.String }))(input)
-		)
-	);
+	const held = $derived(Option.getOrUndefined(decodeHeldConnect(input)));
 	const client = $derived(held === undefined ? undefined : api.integration(held.instance));
 </script>
 

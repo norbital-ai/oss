@@ -1,6 +1,6 @@
 import type { UsageChartProps } from '../chart/UsageChart.svelte';
 
-/** The monitoring fields shared by Workspace Studio and Command Center. */
+/** The monitoring fields shared by Foundry and Command Center. */
 export type ReleaseBuild = Readonly<{
 	commit: string;
 	at: string;
@@ -94,7 +94,7 @@ export type WorkspaceChange = Readonly<{
 }>;
 type BuildLine = Readonly<{ at: string; level: 'info' | 'warn' | 'error'; message: string }>;
 export type WorkspaceChart = Omit<UsageChartProps, 'ctx'> & Readonly<{ group?: string }>;
-/** Plain operational data rendered identically in Workspace Studio and a host's operator console. Host boundaries decode its native schema. */
+/** Plain operational data rendered identically in Foundry and a host's operator console. Host boundaries decode its native schema. */
 export type WorkspaceOperationsData = Readonly<{
 	can_inspect: boolean;
 	as_of: string;

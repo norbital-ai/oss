@@ -1,22 +1,22 @@
 import { Effect } from 'effect';
-import { StoreError } from '../errors.ts';
-import { canonical } from '../hash.ts';
-import { equal_json } from '../lang/kind.ts';
 import {
 	APPLIED,
+	INTROSPECT,
 	MIGRATION_GUARD_CODES,
+	StoreError,
+	canonical,
 	check_file_with,
+	literal as lit,
 	lock_of,
 	pending,
 	physical_hash,
 	read_lock,
 	type Applied,
-	type MigrationFile
-} from '../migrate.ts';
-import { INTROSPECT } from '../migration-introspect.ts';
-import type { Sql } from '../read/sql.ts';
+	type MigrationFile,
+	type Sql
+} from '@norbital-ai/store';
+import { equal_json } from '@norbital-ai/store/kind';
 import { log_spec, read_log_snapshot, type AppendOnlyLogSpec } from './spec.ts';
-import { literal as lit } from '../sql.ts';
 
 const invalid = (message: string) =>
 	StoreError.of('migration_changed', 'admission', `append-only log: ${message}`);

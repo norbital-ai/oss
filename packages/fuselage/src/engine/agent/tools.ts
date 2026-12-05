@@ -3,7 +3,6 @@
 import { Effect, Option, Result, Schema } from 'effect';
 import { Port, SKILL_FILE } from '@norbital-ai/host-api';
 import type { Json } from '../../decl/values.ts';
-import { SYSTEM_UI } from '../../protocol/system-ui.ts';
 import { readsAny } from '../access/authority.ts';
 import { confirmed_send } from '../conversations/status.ts';
 import type { EngineError } from '../errors.ts';
@@ -18,7 +17,7 @@ import {
 } from './code-mode-lint.ts';
 import { hiddenEditToolsForModel } from './model-policy.ts';
 import { BOUNDS, filesOf, size } from './context.ts';
-import { isList, isObj } from './draft.ts';
+import { isList, isObj } from './json.ts';
 import { ambient, authorOf } from './schema.ts';
 import {
 	actTool,
@@ -33,7 +32,6 @@ import {
 	offers,
 	readMessagesTool,
 	runAutomationTool,
-	runToolTool,
 	skillTool,
 	syncTool,
 	updatePlanTool
@@ -88,6 +86,8 @@ import { connectionOf, connectionRow, perform, runJob } from './tools/write.ts';
 
 export { ToolAnswer } from './ai.ts';
 export { JOBS, jobs } from './tools/jobs.ts';
+
+const ConversationInputsRow = Schema.Struct({ id: Schema.String, inputs: Schema.Json });
 export {
 	CLOSED,
 	Decide,
@@ -260,9 +260,6 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 						([connected, envoys]) =>
 							[
 								'# System',
-								`capabilities (page { path, configure }): ${Object.entries(SYSTEM_UI)
-									.map(([capability, ui]) => `${capability} ${JSON.stringify(ui)}`)
-									.join('; ')}`,
 								`connections: ${JSON.stringify(connected?.rows ?? [])}`,
 								`envoys: ${JSON.stringify(envoys?.rows ?? [])}`,
 								`secrets: ${Object.keys(e.manifest.workspace.secrets ?? {}).join(', ') || 'none'}`,
@@ -448,13 +445,13 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 
 	if (agent && acts.has(APPROVE))
 		add(decideTool, function* (i, id) {
-			if (x.inApp && !x.approved('decide', i)) return { confirm: true } as const;
+			if (x.inApp && !x.approved('decide', i)) return { confirm: true, input: i } as const;
 			return ok(yield* perform(x, 'decide', i, id));
 		});
 
 	if (agent && acts.has('sys_invitation.create'))
 		add(inviteTool, function* (i) {
-			if (!x.approved('invite', i)) return { confirm: true } as const;
+			if (!x.approved('invite', i)) return { confirm: true, input: i } as const;
 			return ok(yield* perform(x, 'invite', i, 'invite'));
 		});
 
@@ -898,7 +895,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 			const inputsByMessage = new Map<string, Json[]>();
 			if (convIds.length > 0) {
 				const convs = yield* e.db.rows(
-					Schema.Struct({ id: Schema.String, inputs: Schema.Json }),
+					ConversationInputsRow,
 					{
 						text: 'SELECT id, inputs FROM sys_conversation WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb))',
 						params: [JSON.stringify(convIds)]
@@ -1027,7 +1024,6 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 		add,
 		hold,
 		mcpEntries,
-		runMcp,
 		agent,
 		staff
 	);
@@ -1059,48 +1055,23 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 	const hiddenEdit = hiddenEditToolsForModel(x.model);
 	const visibleHostOffered = hostOffered.filter((tool) => !hiddenEdit.has(tool.name));
 
-	let sdkPrompt: string | undefined;
-	if (x.codeMode === true) {
-		const scriptTools = [...entries.values(), ...mcpEntries.values()]
-			.filter(
-				(entry) =>
-					!hiddenEdit.has(entry.tool.name) &&
-					(entry.scripts === true || !CODE_MODE_SCRIPT_EXCLUDED.has(entry.tool.name))
-			)
-			.map((entry) => entry.tool);
-		const httpGranted =
-			x.inApp && staff && (a.admin || a.capabilities.tools.includes('http')) && e.http !== undefined;
-		const generated = buildSdkDeclarations(scriptTools, {
-			manifest: e.manifest,
-			http: httpGranted,
-			hasFiles: true
-		});
-		sdkDts = generated.checkerDts;
-		sdkPrompt = generated.promptSummary;
-	}
+	const scriptTools = [...entries.values(), ...mcpEntries.values()]
+		.filter(
+			(entry) => !hiddenEdit.has(entry.tool.name) && !CODE_MODE_SCRIPT_EXCLUDED.has(entry.tool.name)
+		)
+		.map((entry) => entry.tool);
+	const httpGranted =
+		x.inApp && staff && (a.admin || a.capabilities.tools.includes('http')) && e.http !== undefined;
+	const generated = buildSdkDeclarations(scriptTools, {
+		manifest: e.manifest,
+		http: httpGranted,
+		hasFiles: true
+	});
+	sdkDts = generated.checkerDts;
+	const sdkPrompt = generated.promptSummary;
 
-	const codeModeRunJsDescription = [
-		'Run JavaScript or TypeScript in a confined Code Mode V8 runtime to script tool calls and HTTP requests and compose their results.',
-		'Write plain JavaScript/TypeScript and send it exactly as written: no code fence, and no JSON or other wrapper around it.',
-		'Each call is a fresh program; nothing carries over from earlier calls.',
-		'Call tools through `tools` using only exact paths and signatures from the [Catalogue] (`tools.<name>(input)`). Imports, direct filesystem access, and timers are unavailable: there is no `setTimeout` or sleep.',
-		'Prefer an explicit `return`; if omitted, the final top-level expression becomes the result. Filter and aggregate in code and return compact JSON (≤24 KiB).',
-		'Await every call whose completion matters; run independent calls concurrently with `Promise.all` or `Promise.allSettled`.',
-		"Put multi-line text or patches in an input block and read it as `inputs.<name>`; nothing in it needs escaping. Pick a tag that doesn't appear in the text. To end the text with a newline, leave an empty line before the closing tag.",
-		"// @input: readme <<'END'",
-		'Run `npm run ${task}` from C:\\work\\app',
-		'END',
-		'await tools.workspace_write({ path: "README.md", content: inputs.readme })',
-		'Mutations (batch `tools.act`, `tools.run`, etc.) pause for user permission (with an option to allow similar calls for this session) and resume on approval. Limits: 3 s CPU, 256 MiB, 60 s wall, ≤200 tool calls.'
-	].join('\n');
 	const mapDirect = (list: readonly AgentTool[]) =>
-		x.codeMode !== true
-			? list
-			: list
-					.filter((tool) => CODE_MODE_DIRECT_TOOLS.has(tool.name))
-					.map((tool) =>
-						tool.name === 'run_js' ? { ...tool, description: codeModeRunJsDescription } : tool
-					);
+		list.filter((tool) => CODE_MODE_DIRECT_TOOLS.has(tool.name));
 
 	const index: CatalogueIndex = catalogueIndex(
 		e.manifest,
@@ -1112,30 +1083,26 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 		sync_controls
 	);
 
+	const mcp: readonly AgentTool[] = [];
 	return {
 		fixed: mapDirect(fixed),
 		host: mapDirect(visibleHostOffered),
-		mcp: x.codeMode === true ? [] : advertised,
+		mcp,
 		available: [...entries.values(), ...mcpEntries.values()].map((entry) => entry.tool),
 		index,
-		...(sdkPrompt === undefined ? {} : { sdkPrompt }),
+		sdkPrompt,
 		presentation: (name, input) => {
-			const host =
-				name === runToolTool.name && isObj(input) && typeof input['name'] === 'string'
-					? mcpEntries.get(input['name'])
-					: undefined;
-			const bound = host ?? entries.get(name);
+			const bound = entries.get(name) ?? mcpEntries.get(name);
 			const definition = bound?.tool;
-			const given = host !== undefined && isObj(input) ? input['input'] : input;
 			const view =
 				bound?.view === undefined
 					? undefined
 					: Result.getOrUndefined(
-							Result.try(() => bound.view?.(given ?? {})).pipe(Result.flatMap(decodeView))
+							Result.try(() => bound.view?.(input ?? {})).pipe(Result.flatMap(decodeView))
 						);
 			return {
-				name: host?.tool.name ?? name,
-				input: given === undefined ? {} : given,
+				name,
+				input: input === undefined ? {} : input,
 				...(definition?.studio === undefined ? {} : { studio: definition.studio }),
 				...(view === undefined ? {} : { view }),
 				behavior: definition?.behavior ?? {}

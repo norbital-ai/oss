@@ -36,11 +36,6 @@ export type ModelCatalogue = {
 	readonly stoppable: ReadonlySet<string>;
 };
 const Listing = Schema.Struct({ data: Schema.Array(Model) });
-const Endpoints = Schema.Struct({
-	data: Schema.Struct({
-		endpoints: Schema.Array(Schema.Struct({ tag: Schema.optionalKey(Schema.String) }))
-	})
-});
 const Providers = Schema.Struct({
 	data: Schema.Array(Schema.Struct({ name: Schema.String, slug: Schema.String }))
 });
@@ -91,8 +86,8 @@ const agentic = (model: Model) =>
 
 /**
  * Both provider lists are read once; an unavailable listing remains explicit for the modality check. On OpenRouter the
- * providers that cancel are read from its page, and each agent-capable model's endpoints against them: a model whose
- * endpoints do not answer is not stoppable, and an unreadable page leaves none stoppable and the listing unread.
+ * providers that cancel are read from its page (enforced at request time via `provider: { only: cancellable }`):
+ * an unreadable page leaves none stoppable and the listing unread.
  */
 export const models = Effect.fn('OpenRouter.models')(function* (endpoint: Endpoint) {
 	const call = jsonApi(
@@ -135,24 +130,8 @@ export const models = Effect.fn('OpenRouter.models')(function* (endpoint: Endpoi
 			? cancellable_providers(page.value, providers.value.data)
 			: [];
 	const serves = new Set(cancellable);
-	const stoppable = openRouter
-		? yield* Effect.forEach(
-				serves.size === 0 ? [] : listed.filter(agentic),
-				(model) =>
-					call(Endpoints, 'GET', `/models/${model.id}/endpoints`).pipe(
-						Effect.timeout('10 seconds'),
-						Effect.tapCause(Effect.logWarning),
-						Effect.option,
-						Effect.map((read) =>
-							Option.isSome(read) &&
-							read.value.data.endpoints.some((e) => serves.has(e.tag?.split('/')[0] ?? ''))
-								? [model.id]
-								: []
-						)
-					),
-				{ concurrency: 16 }
-			)
-		: [listed.filter(agentic).map((model) => model.id)];
+	const stoppable =
+		openRouter && serves.size === 0 ? [] : listed.filter(agentic).map((model) => model.id);
 	return {
 		chat: listed,
 		embeddings: embeddings !== undefined && Option.isSome(embeddings) ? embeddings.value.data : [],
@@ -163,7 +142,7 @@ export const models = Effect.fn('OpenRouter.models')(function* (endpoint: Endpoi
 			Option.isNone(embeddings) ||
 			(openRouter && serves.size === 0),
 		cancellable,
-		stoppable: new Set(stoppable.flat())
+		stoppable: new Set(stoppable)
 	} satisfies ModelCatalogue;
 });
 

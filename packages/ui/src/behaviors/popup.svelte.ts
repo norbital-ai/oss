@@ -2,7 +2,6 @@
 // Composes disclosure state, anchor-relative floating geometry, LIFO Escape/outside dismissal,
 // exit presence animations and optional focus trapping / restoration behind one cohesive API.
 import type { Attachment } from 'svelte/attachments';
-import { register_control } from './controls.svelte.js';
 import { create_disclosure } from './disclosure.svelte.js';
 import type { DismissReason } from './dismiss.svelte.js';
 import {
@@ -57,8 +56,6 @@ export type PopupOptions = {
 	readonly restore_focus?: boolean | (() => boolean);
 	/** Lock background document scroll while open (default `false`). */
 	readonly prevent_scroll?: boolean | (() => boolean);
-	/** Optional agent-control registration metadata. */
-	readonly control?: { readonly id: string; readonly label?: string };
 };
 
 /** Return value of `create_popup`. */
@@ -109,23 +106,6 @@ export function create_popup(options: PopupOptions = {}) {
 		prevent_scroll: options.prevent_scroll ?? false,
 		topmost: () => floating.topmost
 	});
-
-	if (options.control !== undefined) {
-		const meta = options.control;
-		$effect(() =>
-			register_control({
-				id: meta.id,
-				kind: 'popup',
-				...(meta.label !== undefined ? { label: meta.label } : {}),
-				state: () => ({ open: disclosure.open, side: floating.side }),
-				actions: {
-					open: () => disclosure.show(),
-					close: () => disclosure.hide(),
-					toggle: () => disclosure.toggle()
-				}
-			})
-		);
-	}
 
 	const trigger: Attachment<HTMLElement> = (el) => floating.anchor(el);
 

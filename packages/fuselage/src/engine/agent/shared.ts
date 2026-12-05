@@ -38,7 +38,7 @@ import type {
 	LiveShape,
 	ReadsShape
 } from '../services.ts';
-import { isObj } from './draft.ts';
+import { isObj } from './json.ts';
 import type { McpHost } from './mcp.ts';
 import {
 	ambient as isAmbient,
@@ -130,8 +130,6 @@ export type AgentConfig = AgentPorts & {
 		readonly [modelClass: string]: number;
 	};
 	wall_ms?: number;
-	/** Experimental Code Mode v1: exposes `run_js` + workspace source search/edit tools; all other tools ride a statically linted `tools` namespace inside `run_js`. */
-	codeMode?: boolean;
 	/** Host-provided TypeScript + AST static linter for Code Mode scripts (keeps `typescript` outside the cell bundle). */
 	codeModeLinter?: CodeModeScriptLinter;
 };
@@ -284,6 +282,8 @@ export type TurnState = {
 	zooms: ToolContext['zooms'];
 	files: ToolContext['files'];
 	failures: Map<string, number>;
+	/** Inner tool families traced on each failing `run_js` key, so progress in one tool only clears failures for that tool. */
+	failureTools: Map<string, ReadonlySet<string>>;
 	replayed: Set<string>;
 	mcpTools: ToolContext['mcpTools'] | null;
 	mcpFor: string;
@@ -462,7 +462,7 @@ export const checkFailing = (answer: Json): number | undefined => {
 
 /**
  * The calls the person approved on a card and the agent has not made since, by `callKey`: each runs once without a
- * second card, until the person's next message. A `run_tool` card approves the tool it names.
+ * second card, until the person's next message.
  */
 export const approvedCalls = (rows: readonly MessageRow[]): Set<string> =>
 	new Set(
@@ -484,29 +484,13 @@ export const approvedCalls = (rows: readonly MessageRow[]): Set<string> =>
 					)
 			)
 				return [];
-			return [
-				name === 'run_tool' && isObj(input) && typeof input['name'] === 'string'
-					? callKey(input['name'], input['input'] ?? {})
-					: callKey(name, input)
-			];
+			return [callKey(name, input)];
 		})
-	);
-
-/** Whether the person approved `page` tab control once in this conversation (grants all subsequent `page` actions in the session). */
-export const approvedPageSession = (rows: readonly MessageRow[]): boolean =>
-	rows.some(
-		(card) =>
-			card.role === 'tool' &&
-			card.meta?.tag === 'confirm' &&
-			card.state === null &&
-			card.meta.call.name === 'page' &&
-			(card.meta.approved === true ||
-				(isObj(card.content.result) && card.content.result['approved'] === true))
 	);
 
 /**
  * Permission scopes the person explicitly allowed for the rest of this session
- * (e.g. `act:invoice.create`, `run:recalculate`, `mcp:github`, `http:send`, `page`).
+ * (e.g. `act:invoice.create`, `run:recalculate`, `mcp:github`, `http:send`).
  */
 export const approvedSessionScopes = (rows: readonly MessageRow[]): Set<string> => {
 	const scopes = new Set<string>();
@@ -516,7 +500,6 @@ export const approvedSessionScopes = (rows: readonly MessageRow[]): Set<string> 
 			card.meta.approved === true ||
 			(isObj(card.content.result) && card.content.result['approved'] === true);
 		if (!approved) continue;
-		if (card.meta.call.name === 'page') scopes.add('page');
 		if (card.meta.session === true && card.meta.scope !== undefined) {
 			for (const atomic of expandPermissionScope(card.meta.scope)) scopes.add(atomic);
 		}

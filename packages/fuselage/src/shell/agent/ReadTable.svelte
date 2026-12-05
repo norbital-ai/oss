@@ -2,8 +2,13 @@
 	A `read` result as a table: one section per root, columns from the returned rows, structured cells
 	open as the shared data renderer. The panel never prints a raw JSON read result.
 -->
-<script lang="ts">
+<script lang="ts" module>
 	import { Schema } from 'effect';
+
+	const decodeJson = Schema.decodeUnknownSync(Schema.Json);
+</script>
+
+<script lang="ts">
 	import { StructuredData, type UiContext } from '@norbital-ai/ui';
 
 	let {
@@ -90,7 +95,7 @@
 													>
 													<div class="mt-1.5 max-h-40 min-w-0 overflow-auto">
 														<StructuredData {ctx}
-															value={Schema.decodeUnknownSync(Schema.Json)(cell)}
+															value={decodeJson(cell)}
 															name={column}
 															frame={false}
 														/>

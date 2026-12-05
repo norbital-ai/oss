@@ -148,11 +148,17 @@ export const gchat: ChatPlatform<'history'> = {
 			const keys = await chatCerts();
 			const byNumber = await verifier
 				.verifySignedJwtWithCertsAsync(token, keys, projectNumber, [CHAT_ACCOUNT])
-				.catch(() => null);
+				.catch((cause) => {
+					Effect.runSync(Effect.logDebug('gchat project-number token verify failed', cause));
+					return null;
+				});
 			if (byNumber !== null) return;
 			const ticket = await verifier
 				.verifyIdToken({ idToken: token, audience: host.webhook_url })
-				.catch(() => null);
+				.catch((cause) => {
+					Effect.runSync(Effect.logDebug('gchat id-token verify failed', cause));
+					return null;
+				});
 			const claims = ticket?.getPayload();
 			if (
 				claims?.email_verified !== true ||

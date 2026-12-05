@@ -15,6 +15,7 @@ import type { TeamPolicies } from '../identity/graph.ts';
 import type { NoticeInsert } from '../notifications/notify.ts';
 import { CommitAnswer } from './result.ts';
 export { CommitAnswer } from './result.ts';
+const decodeCommitAnswers = Schema.decodeUnknownEffect(Schema.Array(CommitAnswer));
 import { utf8Bytes, type EngineActor, type QueuedRun, type RowData } from '../contracts.ts';
 import { relations, type EngineManifest } from '../manifest.ts';
 import { Live, Wake, Links } from '../services.ts';
@@ -145,7 +146,7 @@ type Piece = { name: string; table: string; op: Write['op']; cascade: boolean };
  * `act` and queues its effects and events over every statement's rows.
  */
 export type Part = { readonly index: number; readonly last: boolean; readonly act: readonly Write[] };
-/** What one statement of a large act holds at most: Neon runs each statement in bounded memory. */
+/** What one statement of a large act holds at most: each statement runs in bounded memory. */
 const PART = { rows: 1_000, bytes: 1_048_576 };
 /**
  * `items` in order as statements' worth: at most `PART.rows` items and `PART.bytes` of JSON each (an item alone may
@@ -949,7 +950,7 @@ export const runCommit = Effect.fn('Fuselage.runCommit')(function* (
 		.transaction({ ...sent, statements: [...before, ...sent.statements] })
 		.pipe(Effect.provideService(AuditMutation, undefined));
 	const decoded = yield* Effect.forEach(results.slice(0, before.length + 1), (result) =>
-		Schema.decodeUnknownEffect(Schema.Array(CommitAnswer))(result.rows).pipe(
+		decodeCommitAnswers(result.rows).pipe(
 			Effect.mapError((error) => FuselageError.make('bad_answer', 'commit', error.message, error))
 		)
 	);
@@ -999,25 +1000,27 @@ export const executeCommit = Effect.fn('Fuselage.executeCommit')(function* (
 	const guards = commit.readGuards;
 	const guarded =
 		guards !== undefined && (guards.fingerprints.length > 0 || guards.inconsistent === true);
-	const tables =
-		guarded || lock?.tables !== undefined
-			? [
-					...new Set([
-						...(lock?.tables ?? []),
-						...(guards?.tables ?? []),
-						...affectedTables(manifest, catalog, commit.writes),
-						...(commit.mode?.kind === 'approval' ? ['fus_approvals', 'approval_request'] : [])
-					])
-				].sort()
-			: lock?.tables;
+	// Table-wide SHARE ROW EXCLUSIVE locks apply only to tables participating in read fingerprints
+	// (`guards.tables` or declared `lock.tables`). Write-only tables and approval tables rely on row-level
+	// locks, revision CAS, and PostgreSQL's implicit ROW EXCLUSIVE (which conflicts with any concurrent
+	// reader's SHARE ROW EXCLUSIVE). Because plain writers do not unconditionally acquire per-record
+	// advisory locks, fingerprinted tables keep SHARE ROW EXCLUSIVE for phantom and point-read safety.
+	const tables = [
+		...new Set([
+			...(lock?.tables ?? []),
+			...(guarded ? guards.tables : [])
+		])
+	].sort();
 	const locked: Lock | undefined =
-		tables === undefined
-			? lock
-			: {
+		tables.length > 0
+			? {
 					...(lock?.advisory === undefined ? {} : { advisory: lock.advisory }),
 					tables,
 					mode: 'SHARE ROW EXCLUSIVE'
-				};
+				}
+			: lock?.advisory !== undefined && lock.advisory.length > 0
+				? { advisory: lock.advisory }
+				: undefined;
 	const split = parts(manifest, catalog, commit) ?? [commit];
 	const part = (index: number): Part | undefined =>
 		split.length === 1 ? undefined : { index, last: index === split.length - 1, act: commit.writes };

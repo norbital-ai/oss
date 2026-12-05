@@ -17,7 +17,8 @@ import type {
 	Pred,
 	ReadIR,
 	RelSelectIR,
-	SelectIR
+	SelectIR,
+	Var
 } from '../ir.ts';
 import type { Catalog, ExposureInfo, FieldInfo } from '../catalog.ts';
 import {
@@ -78,6 +79,69 @@ export type Scope = {
 	 */
 	readonly rows: (path: string, output: string) => readonly Pred[] | undefined;
 };
+/** Parameter binding specification recorded when compiling a reusable SQL plan template. */
+export type ParamSpec =
+	| { readonly kind: 'fixed'; readonly value: Json }
+	| { readonly kind: 'get_id'; readonly pg: string }
+	| { readonly kind: 'gets_ids'; readonly pg: string }
+	| { readonly kind: 'take' }
+	| { readonly kind: 'search' }
+	| { readonly kind: 'cursor'; readonly index: number; readonly pg: string }
+	| {
+			readonly kind: 'var';
+			readonly operand: Var;
+			readonly transform:
+				| {
+						readonly mode: 'field';
+						readonly name: string;
+						readonly pg: string;
+						readonly email: boolean;
+				  }
+				| {
+						readonly mode: 'in';
+						readonly name: string;
+						readonly pg: string;
+						readonly email: boolean;
+				  }
+				| { readonly mode: 'period'; readonly pg: 'date' | 'timestamptz' };
+			readonly arrayExpr: boolean;
+	  }
+	| {
+			readonly kind: 'ir';
+			readonly slot: number;
+			readonly transform:
+				| { readonly mode: 'raw' }
+				| {
+						readonly mode: 'field';
+						readonly name: string;
+						readonly pg: string;
+						readonly email: boolean;
+				  }
+				| {
+						readonly mode: 'in';
+						readonly name: string;
+						readonly pg: string;
+						readonly email: boolean;
+				  }
+				| { readonly mode: 'has' };
+			readonly arrayExpr: boolean;
+	  };
+/** Hook passed to `compile` / `compile_gets` to record parameter slots for plan template caching. */
+export type CompileTemplate = {
+	readonly slotOf: (pred: Pred) => number | undefined;
+	readonly record: (spec: ParamSpec) => void;
+	readonly unusable: () => void;
+};
+/** Inputs needed to re-bind a cached `ParamSpec[]` into concrete SQL parameters. */
+export type RebindInput = {
+	readonly getId?: string | undefined;
+	readonly getsIds?: readonly string[] | undefined;
+	readonly take?: number | undefined;
+	readonly search?: string | undefined;
+	readonly cursor?: readonly (string | null)[] | undefined;
+	readonly irValues?: readonly Json[] | undefined;
+	readonly resolve?: ((o: Operand) => Fx<Json>) | undefined;
+};
 /** How one statement compiles: who reads, how operands resolve, which tables it reads, and its byte budget. */
 export type CompileOptions = {
 	readonly scope?: Scope | undefined;
@@ -91,6 +155,8 @@ export type CompileOptions = {
 	readonly sources?: ReadonlyMap<string, string> | undefined;
 	/** The byte budget of an `all` read; a page's is `STORE_LIMITS.pageBytes`. */
 	readonly allBytes?: number | undefined;
+	/** Optional template collector for caching compiled SQL shapes across parameters and actors. */
+	readonly template?: CompileTemplate | undefined;
 };
 
 /** One statement being built: its parameters and alias counter. */
@@ -99,6 +165,8 @@ export class Build {
 	private n = 0;
 	/** The elements enclosing `each` predicates bind, innermost last. */
 	readonly elements: string[] = [];
+	/** Active search parameter spec propagated into `searchLinks` and recursive search predicates. */
+	activeSearchSpec: ParamSpec | undefined = undefined;
 	readonly cat: Catalog;
 	readonly scope: Scope | undefined;
 	readonly root: CompileOptions['root'];
@@ -146,15 +214,29 @@ export class Build {
 			? invalid(`this read resolves no '${o._tag}' operand`)
 			: resolve(o);
 	}
+	slotOf(p: Pred): number | undefined {
+		return this.options.template?.slotOf(p);
+	}
+	unusable(): void {
+		this.options.template?.unusable();
+	}
 	alias(): string {
 		return `a${this.n++}`;
 	}
-	bind(v: Json, pg?: string): string {
+	bind(v: Json, pg?: string, spec?: ParamSpec): string {
 		// Drivers disagree on JavaScript arrays (node-pg encodes a PostgreSQL array). This compiler's composite
 		// parameters travel as JSON text; callers that already encoded a JSON scalar or document remain unchanged.
-		this.params.push(v !== null && typeof v === 'object' ? JSON.stringify(v) : v);
+		const encoded: Json = v !== null && typeof v === 'object' ? JSON.stringify(v) : v;
+		this.params.push(encoded);
 		// a list travels as JSON text (parameters are sent as text), so an array type is built from it
-		if (pg?.endsWith('[]') && EffectArray.isArray(v))
+		const arrayExpr = pg?.endsWith('[]') === true && EffectArray.isArray(v);
+		if (this.options.template !== undefined) {
+			if (spec === undefined) this.options.template.record({ kind: 'fixed', value: encoded });
+			else if (spec.kind === 'var' || spec.kind === 'ir')
+				this.options.template.record({ ...spec, arrayExpr });
+			else this.options.template.record(spec);
+		}
+		if (arrayExpr)
 			return `ARRAY(SELECT jsonb_array_elements_text($${this.params.length}::jsonb))::${pg}`;
 		return pg === undefined ? `$${this.params.length}` : `$${this.params.length}::${pg}`;
 	}
@@ -221,7 +303,7 @@ const scope = Effect.fnUntraced(function* (
 const conj = (...parts: (string | null)[]) =>
 	parts.filter((x): x is string => x !== null).join(' AND ') || 'true';
 
-const value = (b: Build, f: FieldInfo, v: Json): Fx<string> => {
+const value = (b: Build, f: FieldInfo, v: Json, spec?: ParamSpec): Fx<string> => {
 	const p = comparable(v);
 	if (p !== null && f.pg === 'uuid' && (typeof p !== 'string' || !UUID_PATTERN.test(p)))
 		return invalid(`'${f.name}' takes an id`);
@@ -232,7 +314,8 @@ const value = (b: Build, f: FieldInfo, v: Json): Fx<string> => {
 				: f.email === true && typeof p === 'string'
 					? p.toLowerCase()
 					: p,
-			f.pg
+			f.pg,
+			spec
 		)
 	);
 };
@@ -242,11 +325,32 @@ const rhs = Effect.fnUntraced(function* (
 	a: string,
 	f: FieldInfo,
 	arg: Arg,
-	lv: Level
+	lv: Level,
+	predNode?: Pred
 ) {
-	if (arg._tag === 'Lit') return yield* value(b, f, arg.value);
+	if (arg._tag === 'Lit') {
+		const slot = predNode === undefined ? undefined : b.slotOf(predNode);
+		return yield* value(
+			b,
+			f,
+			arg.value,
+			slot === undefined
+				? undefined
+				: {
+						kind: 'ir',
+						slot,
+						transform: { mode: 'field', name: f.name, pg: f.pg, email: f.email === true },
+						arrayExpr: false
+					}
+		);
+	}
 	if (arg._tag === 'Field') return yield* col(b, c, a, arg.field, lv);
-	return yield* value(b, f, yield* b.operand(arg));
+	return yield* value(b, f, yield* b.operand(arg), {
+		kind: 'var',
+		operand: arg,
+		transform: { mode: 'field', name: f.name, pg: f.pg, email: f.email === true },
+		arrayExpr: false
+	});
 });
 type Link = { t: ExposureInfo; link: (a: string, x: string) => Fx<string> };
 /**
@@ -335,7 +439,8 @@ const searchLinks = Effect.fnUntraced(function* (
 					)
 	);
 	const references = yield* labelReferences(b, c, a, lv);
-	const query = references.length === 0 ? '' : `fus_search_filter(${b.bind(text, 'text')})`;
+	const query =
+		references.length === 0 ? '' : `fus_search_filter(${b.bind(text, 'text', b.activeSearchSpec)})`;
 	return [
 		...relations.filter((x) => x !== 'false'),
 		...references.map(
@@ -574,14 +679,27 @@ export const pred: (
 			case 'cmp': {
 				const f = yield* fieldOf(b, c, p.field, lv);
 				const fold = (x: string) => (f.email === true ? `lower(${x})` : x);
-				return `(${fold(yield* col(b, c, a, p.field, lv))} ${OPS[p.op]} ${fold(yield* rhs(b, c, a, f, p.arg, lv))})`;
+				return `(${fold(yield* col(b, c, a, p.field, lv))} ${OPS[p.op]} ${fold(yield* rhs(b, c, a, f, p.arg, lv, p))})`;
 			}
-			case 'like':
-				return `(${yield* col(b, c, a, p.field, lv)} ILIKE ${b.bind(p.pattern, 'text')})`;
+			case 'like': {
+				const slot = b.slotOf(p);
+				return `(${yield* col(b, c, a, p.field, lv)} ILIKE ${b.bind(
+					p.pattern,
+					'text',
+					slot === undefined ? undefined : { kind: 'ir', slot, transform: { mode: 'raw' }, arrayExpr: false }
+				)})`;
+			}
 			case 'text': {
+				const slot = b.slotOf(p);
 				const normalize = (value: string) =>
 					p.mode === 'folded' ? `lower(${value})` : `regexp_replace(${value}, '\\D', '', 'g')`;
-				return `(${normalize(yield* col(b, c, a, p.field, lv))} = ${normalize(b.bind(p.value, 'text'))})`;
+				return `(${normalize(yield* col(b, c, a, p.field, lv))} = ${normalize(
+					b.bind(
+						p.value,
+						'text',
+						slot === undefined ? undefined : { kind: 'ir', slot, transform: { mode: 'raw' }, arrayExpr: false }
+					)
+				)})`;
 			}
 			case 'age':
 				return `(${yield* col(b, c, a, p.field, lv)} < now() - ${b.bind(p.seconds, 'float8')} * interval '1 second')`;
@@ -612,27 +730,62 @@ export const pred: (
 					return yield* invalid(`'${f.name}' takes ids`);
 				const column = yield* col(b, c, a, p.field, lv);
 				const x = f.email === true ? `lower(${column})` : column;
-				const hit = `(${x} = ANY(${b.bind(f.email === true ? list.map((v) => String(v).toLowerCase()) : list, `${f.pg}[]`)}))`;
+				const inSpec: ParamSpec | undefined = argument_list(args)
+					? (() => {
+							const slot = b.slotOf(p);
+							return slot === undefined
+								? undefined
+								: {
+										kind: 'ir',
+										slot,
+										transform: { mode: 'in', name: f.name, pg: f.pg, email: f.email === true },
+										arrayExpr: true
+									};
+						})()
+					: args._tag === 'Var'
+						? {
+								kind: 'var',
+								operand: args,
+								transform: { mode: 'in', name: f.name, pg: f.pg, email: f.email === true },
+								arrayExpr: true
+							}
+						: undefined;
+				const hit = `(${x} = ANY(${b.bind(f.email === true ? list.map((v) => String(v).toLowerCase()) : list, `${f.pg}[]`, inSpec)}))`;
 				return p.negated ? `(NOT COALESCE(${hit}, false))` : hit;
 			}
 			case 'has': {
 				const x = yield* col(b, c, a, p.field, lv);
-				return `(${x} @> ${b.bind([p.arg], 'text[]')})`;
+				const slot = b.slotOf(p);
+				return `(${x} @> ${b.bind(
+					[p.arg],
+					'text[]',
+					slot === undefined ? undefined : { kind: 'ir', slot, transform: { mode: 'has' }, arrayExpr: true }
+				)})`;
 			}
 			case 'period': {
 				const f = yield* fieldOf(b, c, p.field, lv);
 				const x = yield* col(b, c, a, p.field, lv);
 				const date = f.period_of === 'date';
 				if (p.op === 'contains') {
+					const pg = date ? 'date' : 'timestamptz';
 					const at =
 						p.arg._tag === 'Field'
 							? yield* col(b, c, a, p.arg.field, lv)
 							: b.bind(
 									comparable(p.arg._tag === 'Lit' ? p.arg.value : yield* b.operand(p.arg)),
-									date ? 'date' : 'timestamptz'
+									pg,
+									p.arg._tag === 'Var'
+										? {
+												kind: 'var',
+												operand: p.arg,
+												transform: { mode: 'period', pg },
+												arrayExpr: false
+											}
+										: undefined
 								);
 					return `(${x} @> ${at})`;
 				}
+				if (p.lo._tag !== 'Lit' || p.hi._tag !== 'Lit') b.unusable();
 				const end = (e: Arg) => (e._tag === 'Lit' ? Effect.succeed(e.value) : b.operand(e));
 				// an exclusive date bound is the day after `to`; compare the inclusive ends
 				const [lo, hi] = [comparable(yield* end(p.lo)), comparable(yield* end(p.hi))];
@@ -656,11 +809,24 @@ export const pred: (
 				return `(${x} <@ ${b.bind(`(${s.polygon.map((pt) => `(${pt.lng},${pt.lat})`).join(',')})`, 'polygon')})`;
 			}
 			case 'search': {
-				const own = `coalesce(${yield* searchDoc(b, c, a, lv)} @@ fus_search_filter(${b.bind(p.text, 'text')}), false)`;
-				const linked = yield* searchLinks(b, c, a, p.text, p.via ?? [], lv);
-				return linked.length === 0 ? own : `(${[own, ...linked].join(' OR ')})`;
+				const prevSearch = b.activeSearchSpec;
+				const slot = prevSearch === undefined ? b.slotOf(p) : undefined;
+				const searchSpec: ParamSpec | undefined =
+					prevSearch ??
+					(slot === undefined
+						? undefined
+						: { kind: 'ir', slot, transform: { mode: 'raw' }, arrayExpr: false });
+				b.activeSearchSpec = searchSpec;
+				try {
+					const own = `coalesce(${yield* searchDoc(b, c, a, lv)} @@ fus_search_filter(${b.bind(p.text, 'text', searchSpec)}), false)`;
+					const linked = yield* searchLinks(b, c, a, p.text, p.via ?? [], lv);
+					return linked.length === 0 ? own : `(${[own, ...linked].join(' OR ')})`;
+				} finally {
+					b.activeSearchSpec = prevSearch;
+				}
 			}
 			case 'similar': {
+				b.unusable();
 				if (p.vector === undefined)
 					return yield* invalid('$similar was not embedded before compiling');
 				// of what this reader reads: the nearest, and every row nearly as near (within SIMILAR_BAND of it), at most `top`
@@ -987,7 +1153,7 @@ const readable = Effect.fnUntraced(function* (b: Build, c: ExposureInfo, p: stri
 		return yield* bad(`'${x.name}.${last}' is not a field this caller reads`);
 });
 /** FNV-1a over the query minus its page: a cursor is bound to the query it came from (`bad_cursor` otherwise). */
-function hash(ir: unknown): string {
+export function query_hash(ir: unknown): string {
 	let h = 0x811c9dc5;
 	for (const ch of JSON.stringify(ir)) h = Math.imul(h ^ ch.charCodeAt(0), 0x01000193);
 	return (h >>> 0).toString(36);
@@ -997,6 +1163,13 @@ export function encode_cursor(h: string, values: readonly (string | null)[]): st
 	return encodePayload({ h, k: values });
 }
 const cursorPayload = Schema.decodeUnknownResult(CursorPayload);
+/** Decode a cursor payload without throwing, for validating cached paged templates. */
+export function decode_cursor_payload(
+	cursor: string
+): { readonly h: string; readonly k: readonly (string | null)[] } | undefined {
+	const decoded = cursorPayload(cursor);
+	return Result.isSuccess(decoded) ? decoded.success : undefined;
+}
 const decodeCursor = (cursor: string, h: string, n: number): Fx<readonly (string | null)[]> => {
 	const decoded = cursorPayload(cursor);
 	return Result.isSuccess(decoded) && decoded.success.h === h && decoded.success.k.length === n
@@ -1013,14 +1186,16 @@ function seek(b: Build, keys: readonly Key[], values: readonly (string | null)[]
 		if (k.dir === 'asc' && v === null) return;
 		const eq = keys.slice(0, i).map((p, j) => {
 			const at = values[j] ?? null;
-			return at === null ? `${p.expr} IS NULL` : `${p.expr} = ${b.bind(at, p.pg)}`;
+			return at === null
+				? `${p.expr} IS NULL`
+				: `${p.expr} = ${b.bind(at, p.pg, { kind: 'cursor', index: j, pg: p.pg })}`;
 		});
 		const after =
 			k.dir === 'asc'
-				? `(${k.expr} > ${b.bind(v, k.pg)} OR ${k.expr} IS NULL)`
+				? `(${k.expr} > ${b.bind(v, k.pg, { kind: 'cursor', index: i, pg: k.pg })} OR ${k.expr} IS NULL)`
 				: v === null
 					? `${k.expr} IS NOT NULL`
-					: `${k.expr} < ${b.bind(v, k.pg)}`;
+					: `${k.expr} < ${b.bind(v, k.pg, { kind: 'cursor', index: i, pg: k.pg })}`;
 		branches.push(`(${[...eq, after].join(' AND ')})`);
 	});
 	return branches.length === 0 ? 'false' : `(${branches.join(' OR ')})`;
@@ -1106,13 +1281,16 @@ export const compile = Effect.fn('Store.compile')(function* (
 		const id = c.model.fields.get('id');
 		if (id === undefined)
 			return yield* invalid(`'${c.name}' is keyed by its fields; read it by them`);
-		if (id.pg === 'uuid' && !UUID_PATTERN.test(ir.id))
+		if (id.pg === 'uuid' && !UUID_PATTERN.test(ir.id)) {
+			b.unusable();
 			return yield* one('SELECT NULL::jsonb AS j WHERE false');
+		}
 		return yield* one(
-			`SELECT to_jsonb(r) AS j FROM (SELECT ${(yield* root(b, c, a, ir.select, lv, true)).join(', ')} FROM ${table} WHERE ${conj(`${a}."id" = ${b.bind(ir.id, id.pg)}`, yield* scope(b, c, a, lv))}) r`
+			`SELECT to_jsonb(r) AS j FROM (SELECT ${(yield* root(b, c, a, ir.select, lv, true)).join(', ')} FROM ${table} WHERE ${conj(`${a}."id" = ${b.bind(ir.id, id.pg, { kind: 'get_id', pg: id.pg })}`, yield* scope(b, c, a, lv))}) r`
 		);
 	}
 	if (ir.kind === 'similar' && probe?.field === SEMANTIC) {
+		b.unusable();
 		// `search.semantic`'s platform embedding, cosine, probed by an embedded text or by a readable record's own vector
 		if (c.model.semantic === undefined)
 			return yield* invalid(`'${c.name}' declares no search.semantic`);
@@ -1137,6 +1315,7 @@ export const compile = Effect.fn('Store.compile')(function* (
 		);
 	}
 	if (ir.kind === 'similar') {
+		b.unusable();
 		if (probe === undefined) return yield* invalid(`'${ir.index}' was not probed before compiling`);
 		const index = c.model.indexes[ir.index];
 		if (index === undefined)
@@ -1173,6 +1352,7 @@ export const compile = Effect.fn('Store.compile')(function* (
 		// native word ranks first, then by how much of the query landed. A term of noise is no tsquery: no rows.
 		const hybrid = probe?.field === SEMANTIC;
 		if (hybrid && probe !== undefined) {
+			b.unusable();
 			// `/semantic`: retrieve vector and lexical top-K candidates in bounded CTEs so PostgreSQL uses the
 			// pgvector HNSW/IVFFlat index (`ORDER BY <vec_col> <=> $param LIMIT <k>`) and GIN FTS index cleanly,
 			// then fuse both rankings by reciprocal rank (k = 60); one page, no cursor.
@@ -1241,16 +1421,23 @@ export const compile = Effect.fn('Store.compile')(function* (
 			};
 			return compiled;
 		}
-		const doc = yield* searchDoc(b, c, a, lv),
-			term = b.bind(ir.search, 'text');
-		const any = `fus_search_query(${term}, false)`;
-		const linked = yield* searchLinks(b, c, a, ir.search, [], lv);
-		const own = `coalesce(${doc} @@ ${any}, false)`;
-		const match = linked.length === 0 ? own : `(${own} OR ${linked.join(' OR ')})`;
-		const rank = `(coalesce(${doc} @@ fus_search_query(${term}, true), false)::int * 2 + coalesce(ts_rank('{1,1,1,1}', ${doc}, ${any}), 0) + 0.1 / (1 + length(${doc})))`;
-		search = match;
-		if (ir.order === undefined || ir.order.length === 0)
-			first = [{ expr: `(${rank}::float8)`, pg: 'float8', dir: 'desc' }];
+		const prevSearch = b.activeSearchSpec;
+		const searchSpec: ParamSpec = { kind: 'search' };
+		b.activeSearchSpec = searchSpec;
+		try {
+			const doc = yield* searchDoc(b, c, a, lv),
+				term = b.bind(ir.search, 'text', searchSpec);
+			const any = `fus_search_query(${term}, false)`;
+			const linked = yield* searchLinks(b, c, a, ir.search, [], lv);
+			const own = `coalesce(${doc} @@ ${any}, false)`;
+			const match = linked.length === 0 ? own : `(${own} OR ${linked.join(' OR ')})`;
+			const rank = `(coalesce(${doc} @@ fus_search_query(${term}, true), false)::int * 2 + coalesce(ts_rank('{1,1,1,1}', ${doc}, ${any}), 0) + 0.1 / (1 + length(${doc})))`;
+			search = match;
+			if (ir.order === undefined || ir.order.length === 0)
+				first = [{ expr: `(${rank}::float8)`, pg: 'float8', dir: 'desc' }];
+		} finally {
+			b.activeSearchSpec = prevSearch;
+		}
 	}
 	const groups = ir.first_per ?? [];
 	for (const field of groups) {
@@ -1270,7 +1457,7 @@ export const compile = Effect.fn('Store.compile')(function* (
 		first
 	);
 	const { page, total: _total, ...rest } = ir;
-	const h = hash(rest);
+	const h = query_hash(rest);
 	const after =
 		page._tag === 'Limit' && page.after !== undefined
 			? seek(b, keys, yield* decodeCursor(page.after, h, keys.length))
@@ -1299,7 +1486,7 @@ export const compile = Effect.fn('Store.compile')(function* (
 	const sql = yield* b.sql(
 		counted(
 			budgeted(
-				`SELECT to_jsonb(r) AS j FROM (SELECT ${(yield* root(b, c, a, ir.select, lv)).join(', ')}${cursor} FROM ${source} WHERE ${where} ORDER BY ${sort} LIMIT ${take}) r`,
+				`SELECT to_jsonb(r) AS j FROM (SELECT ${(yield* root(b, c, a, ir.select, lv)).join(', ')}${cursor} FROM ${source} WHERE ${where} ORDER BY ${sort} LIMIT ${b.bind(take, 'int', { kind: 'take' })}) r`,
 				limit === 'all' ? (options.allBytes ?? STORE_LIMITS.page.allBytes) : STORE_LIMITS.pageBytes
 			),
 			ir.total === true,
@@ -1338,7 +1525,8 @@ export const compile_gets = Effect.fn('Store.compile_gets')(function* (
 		return yield* invalid(`'${c.name}' is keyed by its fields; read it by them`);
 	const list = b.bind(
 		ids.map((x) => (id.pg !== 'uuid' || UUID_PATTERN.test(x) ? x : null)),
-		`${id.pg}[]`
+		`${id.pg}[]`,
+		{ kind: 'gets_ids', pg: id.pg }
 	);
 	return yield* b.sql(`SELECT (SELECT to_jsonb(r) FROM (SELECT ${(yield* root(b, c, a, select, lv, true)).join(', ')} FROM ${b.from(c.model.name)} ${a} WHERE ${conj(`${a}."id" = v.id`, yield* scope(b, c, a, lv))}) r) AS j
 	FROM unnest(${list}) WITH ORDINALITY v(id, n) ORDER BY v.n`);
@@ -1459,7 +1647,7 @@ const aggregate = Effect.fnUntraced(function* (
 		return compiled;
 	}
 	const { page: _, ...rest } = ir;
-	const h = hash(rest);
+	const h = query_hash(rest);
 	const having =
 		page._tag === 'Limit' && page.after !== undefined
 			? ` HAVING ${seek(b, groups, yield* decodeCursor(page.after, h, groups.length))}`
@@ -1471,7 +1659,7 @@ const aggregate = Effect.fnUntraced(function* (
 			? ''
 			: `, jsonb_build_array(${groups.map((k) => `${k.expr}::text`).join(', ')}) AS "$k"`;
 	const sql = yield* b.sql(
-		`SELECT to_jsonb(r) AS j FROM (SELECT ${cols.join(', ')}${cursor} FROM ${b.from(c.model.name)} ${a} WHERE ${where} GROUP BY ${groups.map((g) => g.expr).join(', ')}${having} ORDER BY ${groups.map((g) => g.expr).join(', ')} LIMIT ${take}) r`
+		`SELECT to_jsonb(r) AS j FROM (SELECT ${cols.join(', ')}${cursor} FROM ${b.from(c.model.name)} ${a} WHERE ${where} GROUP BY ${groups.map((g) => g.expr).join(', ')}${having} ORDER BY ${groups.map((g) => g.expr).join(', ')} LIMIT ${b.bind(take, 'int', { kind: 'take' })}) r`
 	);
 	const compiled: Compiled = {
 		sql,
@@ -1482,6 +1670,121 @@ const aggregate = Effect.fnUntraced(function* (
 		dependencies: b.dependencies()
 	};
 	return compiled;
+});
+
+/** Re-bind a cached plan template's parameter slots against new IR values and caller authority. Returns `undefined` if SQL structure must be recompiled. */
+export const rebind_params = Effect.fnUntraced(function* (
+	specs: readonly ParamSpec[],
+	input: RebindInput
+): Effect.fn.Return<readonly Json[] | undefined, StoreError> {
+	const encode = (v: Json): Json => (v !== null && typeof v === 'object' ? JSON.stringify(v) : v);
+	const bindField = (
+		raw: Json,
+		t: { readonly name: string; readonly pg: string; readonly email: boolean },
+		arrayExpr: boolean
+	): Fx<{ readonly ok: true; readonly value: Json } | { readonly ok: false }> => {
+		const p = comparable(raw);
+		if (p !== null && t.pg === 'uuid' && (typeof p !== 'string' || !UUID_PATTERN.test(p)))
+			return invalid(`'${t.name}' takes an id`);
+		const bound: Json =
+			t.pg === 'jsonb' && p !== null
+				? JSON.stringify(p)
+				: t.email && typeof p === 'string'
+					? p.toLowerCase()
+					: p;
+		if ((t.pg.endsWith('[]') && EffectArray.isArray(bound)) !== arrayExpr)
+			return Effect.succeed({ ok: false });
+		return Effect.succeed({ ok: true, value: encode(bound) });
+	};
+	const bindIn = (
+		raw: Json,
+		t: { readonly name: string; readonly pg: string; readonly email: boolean },
+		arrayExpr: boolean
+	): Fx<{ readonly ok: true; readonly value: Json } | { readonly ok: false }> => {
+		const list = (EffectArray.isArray<typeof raw>(raw) ? raw : raw === null ? [] : [raw]).map(
+			(x) => comparable(x)
+		);
+		if (t.pg === 'uuid' && list.some((x) => typeof x !== 'string' || !UUID_PATTERN.test(x)))
+			return invalid(`'${t.name}' takes ids`);
+		const out: Json = t.email ? list.map((v) => String(v).toLowerCase()) : list;
+		if (arrayExpr !== true) return Effect.succeed({ ok: false });
+		return Effect.succeed({ ok: true, value: encode(out) });
+	};
+	const params: Json[] = [];
+	for (const spec of specs) {
+		switch (spec.kind) {
+			case 'fixed':
+				params.push(spec.value);
+				break;
+			case 'get_id': {
+				if (input.getId === undefined) return undefined;
+				params.push(input.getId);
+				break;
+			}
+			case 'gets_ids': {
+				if (input.getsIds === undefined) return undefined;
+				const list = input.getsIds.map((x) =>
+					spec.pg !== 'uuid' || UUID_PATTERN.test(x) ? x : null
+				);
+				params.push(JSON.stringify(list));
+				break;
+			}
+			case 'take': {
+				if (input.take === undefined) return undefined;
+				params.push(input.take);
+				break;
+			}
+			case 'search': {
+				if (input.search === undefined) return undefined;
+				params.push(input.search);
+				break;
+			}
+			case 'cursor': {
+				const value = input.cursor?.[spec.index];
+				if (value === undefined || value === null) return undefined;
+				params.push(value);
+				break;
+			}
+			case 'var': {
+				if (input.resolve === undefined)
+					return yield* invalid(`this read resolves no '${spec.operand._tag}' operand`);
+				const raw = yield* input.resolve(spec.operand);
+				if (spec.transform.mode === 'field') {
+					const res = yield* bindField(raw, spec.transform, spec.arrayExpr);
+					if (!res.ok) return undefined;
+					params.push(res.value);
+				} else if (spec.transform.mode === 'in') {
+					const res = yield* bindIn(raw, spec.transform, spec.arrayExpr);
+					if (!res.ok) return undefined;
+					params.push(res.value);
+				} else {
+					params.push(encode(comparable(raw)));
+				}
+				break;
+			}
+			case 'ir': {
+				const raw = input.irValues?.[spec.slot];
+				if (raw === undefined) return undefined;
+				if (spec.transform.mode === 'raw') {
+					if (spec.arrayExpr) return undefined;
+					params.push(encode(raw));
+				} else if (spec.transform.mode === 'has') {
+					if (!spec.arrayExpr) return undefined;
+					params.push(JSON.stringify([raw]));
+				} else if (spec.transform.mode === 'field') {
+					const res = yield* bindField(raw, spec.transform, spec.arrayExpr);
+					if (!res.ok) return undefined;
+					params.push(res.value);
+				} else {
+					const res = yield* bindIn(raw, spec.transform, spec.arrayExpr);
+					if (!res.ok) return undefined;
+					params.push(res.value);
+				}
+				break;
+			}
+		}
+	}
+	return params;
 });
 
 /** The ids a predicate admits, compiled raw (no scope, no exposure): a grant arm, with its holder's operands. */

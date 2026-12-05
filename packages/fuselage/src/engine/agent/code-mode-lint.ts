@@ -2,7 +2,7 @@
 // direct tool filter, permission-scope derivation, typed SDK `.d.ts` generator, and result static linter.
 import type { Json } from '../../decl/values.ts';
 import { layered, layers, type EngineManifest } from '../manifest.ts';
-import { isObj } from './draft.ts';
+import { isObj } from './json.ts';
 import type { AgentTool } from './tools/types.ts';
 
 /**
@@ -34,15 +34,23 @@ export const CODE_MODE_DIRECT_TOOLS: ReadonlySet<string> = new Set([
 	'workspace_move'
 ]);
 
-/** Direct turn-control tools that must NEVER run inside `run_js` (they manage turns, subagents, or interactive cards). */
+/**
+ * Direct tools that must NEVER run inside `run_js`:
+ * - Turn control, subagents, and interactive cards (`run_js`, `task`, `ask`, `wait`, `update_plan`, `connect`)
+ * - File-editing tools (`workspace_write`, `workspace_edit`, `workspace_patch`, `workspace_move`):
+ *   always explicit top-level tool calls so models never double-escape file contents in JS and use their trained edit format.
+ */
 export const CODE_MODE_SCRIPT_EXCLUDED: ReadonlySet<string> = new Set([
 	'run_js',
-	'run_tool',
 	'task',
 	'ask',
 	'wait',
 	'update_plan',
-	'connect'
+	'connect',
+	'workspace_write',
+	'workspace_edit',
+	'workspace_patch',
+	'workspace_move'
 ]);
 
 /** SDK methods that mutate external or workspace state (subject to no-mutation-in-loop lint rule). */
@@ -52,14 +60,12 @@ export const MUTATING_SDK_METHODS: ReadonlySet<string> = new Set([
 	'decide',
 	'invite',
 	'sync',
-	'workspace_write',
-	'workspace_edit',
-	'workspace_patch',
-	'workspace_move',
 	'workspace_commit',
 	'workspace_migrate',
 	'workspace_revert',
-	'workspace_install'
+	'workspace_install',
+	'workspace_merge',
+	'workspace_rollback'
 ]);
 
 export const FORBIDDEN_GLOBALS: ReadonlySet<string> = new Set([
@@ -233,9 +239,6 @@ const KNOWN_RETURNS: Readonly<Record<string, string>> = {
 	act: 'Promise<{ kind: string; records?: Array<{ model: string; id: string; revision?: number; [k: string]: any }>; request_id?: string; [k: string]: any }>',
 	describe_workspace: 'Promise<string>',
 	workspace_read: 'Promise<{ path: string; content: string; lines: number } | string>',
-	workspace_write: 'Promise<string>',
-	workspace_edit: 'Promise<string>',
-	workspace_patch: 'Promise<string>',
 	workspace_grep: 'Promise<string | { matchingLines: number; matchingFiles: number }>',
 	workspace_glob: 'Promise<string>',
 	workspace_list_dir: 'Promise<string>',
@@ -567,19 +570,9 @@ function buildManifestTypes(manifest: EngineManifest): {
 	};
 }
 
-/** OpenCode pinned Code Mode descriptions for source-editing tools. */
-const PINNED_CODEMODE_DESCRIPTIONS: Readonly<Record<string, string>> = {
-	workspace_write:
-		'Create a new file or overwrite an existing file, creating missing parent directories automatically. Prefer `workspace_edit` for partial changes to existing files.',
-	workspace_edit:
-		'Edit a file by replacing `oldString` with `newString` (must differ). Preserve exact indentation without line-number prefixes. Use `\\n` for line breaks; existing LF/CRLF endings are preserved unless `oldString` and `newString` differ only in `\\r`. `oldString` must match once unless `replaceAll` is true; add context to disambiguate.',
-	workspace_patch:
-		'Apply multi-file edits inside `*** Begin Patch` ... `*** End Patch`. Start each operation with `*** Add File: <path>` (every content line prefixed with `+`), `*** Delete File: <path>`, or `*** Update File: <path>` (optional `*** Move to: <path>`, then `@@ [context]` hunks with space/`-`/`+` line prefixes).'
-};
-
 /**
  * Generates both the TypeScript `.d.ts` ambient declaration used by the static type-checker
- * and a concise OpenCode-aligned prompt-facing `tools` reference for the `[Catalogue]` note.
+ * and a concise prompt-facing `tools` reference for the `[Catalogue]` note.
  */
 export function buildSdkDeclarations(
 	tools: readonly AgentTool[],
@@ -619,8 +612,7 @@ export function buildSdkDeclarations(
 			COMPACT_PARAM_OVERRIDES[t.name] ??
 			`input${OPTIONAL_ONLY_INPUT(t.input) ? '?' : ''}: ${jsonSchemaToTs(t.input)}`;
 		const promptRet = KNOWN_RETURNS[t.name] ?? 'Promise<any>';
-		const pinned = PINNED_CODEMODE_DESCRIPTIONS[t.name];
-		const firstLine = pinned ?? (t.description.split('\n')[0]?.trim().slice(0, 120) ?? '');
+		const firstLine = t.description.split('\n')[0]?.trim().slice(0, 120) ?? '';
 		const expr = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(t.name)
 			? `tools.${t.name}`
 			: `tools[${JSON.stringify(t.name)}]`;
@@ -674,7 +666,7 @@ export function buildSdkDeclarations(
 		'- Batch writes via `tools.act`: `await tools.act({ acts: { "<model>.create": [{ field: value }], "<model>.update": [{ target: { id, revision }, set: { field: value } }], "<model>.delete": [{ target: { id, revision } }] } });` — for file fields, always pass the stored file UUID `id` (never a filename).',
 		...(actKeysLine ? [`- ${actKeysLine}`] : []),
 		'- Files, OCR, skills & documents: `tools.read_file({ id })` reads/attaches uploaded PDFs, images, spreadsheets, and docs; image bytes are side-channeled directly into your next step\'s vision input (with automatic 2×2 high-res quadrant tiles, never inside JS variables). For dense fine print (vendor addresses, tax/GST registration numbers, small tables), zoom with `tools.read_file({ id, crops: [[left, top, right, bottom]] })` (0..1 coords) before reporting. `tools.document({ to: "pdf"|"docx"|"pptx", name, markdown })` generates polished documents; `const dl = await tools.download({ url })` saves public URLs (`dl.file` is the file id); load skills via `tools.skill({ requests: [{ name: "research" }] })` WITHOUT guessing section names (omit `sections` to read the whole skill); returning `{ files: [{ name, text | base64 }] }` from `run_js` also stores files.',
-		'- Multi-line input blocks: put raw multi-line text or patches in `// @input: <name> <<\'END\'` ... `END` and read it as `inputs.<name>` with no escaping needed.',
+		'- Multi-line input blocks: put raw multi-line markdown or text (e.g. for `tools.document`) in `// @input: <name> <<\'END\'` ... `END` and read it as `inputs.<name>` with no escaping needed. Always edit workspace source files with your direct file-edit tools (`workspace_edit`/`workspace_write`/`workspace_patch`/`workspace_move`), never inside `run_js`.',
 		'Composition & efficiency: call `describe_workspace` first before querying unfamiliar models or summarizing workspace models/policies/automations; when scanning >3 source files to audit/summarize them, batch `tools.workspace_read` with `Promise.all` inside ONE `run_js` script and return compact summaries instead of emitting dozens of individual direct `workspace_read` calls; parallelize independent reads/fetches inside ONE `run_js` script with `Promise.all` or `Promise.allSettled`; when delegating parallel work, spawn multiple root `task` calls in the same step and never poll them in a loop.',
 		'Static lint rules enforced before running: await/return every `tools.*` call; never call mutating writes inside loops (batch into one `tools.act({ acts: { "<model>.create": [...] } })`); no empty catch; prefer an explicit `return` (or final top-level expression) with a compact filtered/aggregated JSON result (≤24 KiB).',
 		'Permission pause: whenever a script encounters an unapproved confirmation-gated call (`tools.act`, `tools.run`, `tools.decide`, `tools.invite`, `http` send, `tools.mcp__*`), `run_js` pauses at the host bridge with the exact concrete payload and asks the user to Approve once or Allow similar for this session; already-allowed scopes run through automatically without pausing.'

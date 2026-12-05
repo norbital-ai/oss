@@ -122,7 +122,8 @@ const RowChange = Schema.Struct({
 	set: Schema.Record(Schema.String, Schema.Unknown),
 	after: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))
 });
-const changesOf = (input: unknown) => Schema.decodeUnknownSync(Schema.Array(RowChange))(input).map((change) => ({
+const decodeRowChanges = Schema.decodeUnknownSync(Schema.Array(RowChange));
+const changesOf = (input: unknown) => decodeRowChanges(input).map((change) => ({
 	...change,
 	changed: (...fields: readonly string[]) => {
 		const names = fields.length === 0

@@ -6,6 +6,8 @@ import { sql } from '../db/sql.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
 import { filesOf } from './store.ts';
 
+const decodeInstanceMessages = Schema.decodeUnknownEffect(Schema.Array(InstanceMessage));
+
 /**
  * Every inbound and outbound `sys_message` on an integration instance, newest first, a page of 100 before `seq`.
  * Callers enforce instance authorization (admin or personal owner) before invoking.
@@ -32,7 +34,7 @@ export const readInstanceMessages = Effect.fn('Conversations.readInstanceMessage
 		return yield* Effect.fail(
 			FuselageError.make('not_found', 'decode', `No integration instance '${instance}'.`)
 		);
-	return yield* Schema.decodeUnknownEffect(Schema.Array(InstanceMessage))(rows?.rows ?? []).pipe(
+	return yield* decodeInstanceMessages(rows?.rows ?? []).pipe(
 		Effect.mapError((e) => FuselageError.make('internal', 'decode', String(e)))
 	);
 });

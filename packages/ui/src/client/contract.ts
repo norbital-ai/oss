@@ -203,6 +203,15 @@ export type RowApproval = {
 	/** The request deletes this row: it stays listed, marked, until the deletion is approved. */
 	readonly pending_delete?: true;
 };
+/** Selected record ids handed off from a view to the workspace assistant. */
+export type AgentSelection = {
+	/** Model key of the selected records. */
+	readonly model: string;
+	/** Selected record ids. */
+	readonly ids: readonly string[];
+	/** Optional compact display summary shown in the assistant composer chip. */
+	readonly summary?: string;
+};
 /**
  * What every view, input and editor takes as its `ctx` prop: pass the page's `ctx` whole (`<Table {ctx} of="projects">`),
  * and a view hands it on to what it renders. `ui.fuselage` is the view client (absent: controlled local views render without
@@ -216,6 +225,8 @@ export type UiContext = {
 		};
 		readonly fuselage?: ViewFuselage | undefined;
 		readonly kinds: KindsHost;
+		/** Opens the workspace assistant preloaded with the view's current record selection. */
+		readonly ask_agent?: ((selection: AgentSelection) => void) | undefined;
 	};
 };
 /** One live or completed step recorded while `filter.describe` builds a filter. */

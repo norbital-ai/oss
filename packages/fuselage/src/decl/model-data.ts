@@ -2,7 +2,7 @@
 import { Predicate, Record as EffectRecord, Result, Schema } from 'effect';
 import { FieldData } from './field-data.ts';
 import { ExprSchema, COMPUTED_KINDS, computed_expr } from '@norbital-ai/store';
-import { column_layers, LAYER_MAX_DEPTH, type ExposureSpec, type ModelParts, type ModelSpec, type ReadLayers, type SearchIndexSpec, type SyncEntry } from './model.ts';
+import { column_layers, exclude_fields, LAYER_MAX_DEPTH, type ExposureSpec, type ModelParts, type ModelSpec, type ReadLayers, type SearchIndexSpec, type SyncEntry } from './model.ts';
 import type { RelationshipSpec } from './names.ts';
 
 const ModelFields = Schema.Record(Schema.String, FieldData);
@@ -168,7 +168,10 @@ const decodeSystemModel = Schema.decodeUnknownSync(Schema.Struct({
 	table: SystemTableData
 }), { onExcessProperty: 'error' });
 const decodeRelationship = Schema.decodeUnknownSync(RelationshipData, { onExcessProperty: 'error' });
+const decodeWhere = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Json));
+const decodeStrings = Schema.decodeUnknownResult(ModelStrings);
 const OutputFields = Schema.Union([Schema.Literal('all'), ModelStrings]);
+const decodeOutputFields = Schema.decodeUnknownResult(OutputFields);
 
 /**
  * Splits a model literal into storage (`ModelSpec`, refs removed), its refs (`RelationshipSpec` by `'<name>.<field>'`) and,
@@ -217,9 +220,7 @@ function model_parts(name: string, literal: typeof SourceModelData.Type): ModelP
 				throw new Error(`'${name}.${field}': many references are inline values`);
 			own[field] = {
 				...value,
-				...(where === undefined
-					? {}
-					: { where: Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Json))(where) })
+				...(where === undefined ? {} : { where: decodeWhere(where) })
 			};
 		} else {
 			const { kind: _ref, ...relationship } = kind;
@@ -309,14 +310,42 @@ function model_parts(name: string, literal: typeof SourceModelData.Type): ModelP
 		return { model: stored, relationships };
 	}
 	const { default: defaultOutput, ...named } = outputs;
+	const allFields = Object.keys(fields);
+	const writable = (upd: boolean) =>
+		Object.entries(fields).flatMap(([f, k]) =>
+			'computed' in k ||
+			k.kind === 'seq' ||
+			k.kind === 'sum' ||
+			k.kind === 'count' ||
+			(upd && k.kind === 'ref' && k.owned === true)
+				? []
+				: [f]
+		);
 	const layersOf = (output: unknown): ReadLayers => {
 		const layers: Record<string, { fields: 'all' | readonly string[] }> = {};
 		const add = (path: string, layer: unknown, depth: number) => {
+			if (layer === 'all' && depth <= LAYER_MAX_DEPTH) {
+				layers[path] = { fields: 'all' };
+				return;
+			}
 			if (depth > LAYER_MAX_DEPTH || !Predicate.isReadonlyObject(layer) || Array.isArray(layer))
 				throw new Error(`${path}: expected a nested output at most ${LAYER_MAX_DEPTH} levels deep`);
-			const fields = Schema.decodeUnknownResult(OutputFields)(layer['fields']);
-			if (Result.isFailure(fields)) throw new Error(`${path}: an output's fields: ${fields.failure.message}`);
-			layers[path] = { fields: fields.success };
+			const raw = layer['fields'];
+			if (
+				Predicate.isReadonlyObject(raw) &&
+				!Array.isArray(raw) &&
+				Object.keys(raw).length === 1 &&
+				'exclude' in raw
+			) {
+				if (depth !== 1) throw new Error(`${path}: { exclude } is root-only`);
+				const ex = decodeStrings(raw['exclude']);
+				if (Result.isFailure(ex)) throw new Error(`${path}: an output's fields: ${ex.failure.message}`);
+				layers[path] = { fields: exclude_fields(allFields, ex.success, path) };
+			} else {
+				const parsed = decodeOutputFields(raw);
+				if (Result.isFailure(parsed)) throw new Error(`${path}: an output's fields: ${parsed.failure.message}`);
+				layers[path] = { fields: parsed.success };
+			}
 			for (const [relation, child] of Object.entries(layer)) {
 				if (relation === 'fields') continue;
 				if (relation.includes('.')) throw new Error(`${path}.${relation}: use a nested output`);
@@ -332,7 +361,7 @@ function model_parts(name: string, literal: typeof SourceModelData.Type): ModelP
 			? {}
 			: {
 					create: {
-						columns: column_layers(name, create, ['filled', 'transform', 'effect'], 'create'),
+						columns: column_layers(name, create, ['filled', 'transform', 'effect'], 'create', writable(false)),
 						...(create.filled === undefined ? {} : { filled: column_layers(name, create.filled, [], 'create.filled') }),
 						...(create.transform === undefined ? {} : { transform: true }),
 						...(create.effect === undefined ? {} : { effect: true }),
@@ -342,7 +371,7 @@ function model_parts(name: string, literal: typeof SourceModelData.Type): ModelP
 			? {}
 			: {
 					update: {
-						columns: column_layers(name, update, ['transform', 'effect'], 'update'),
+						columns: column_layers(name, update, ['transform', 'effect'], 'update', writable(true)),
 						...(update.transform === undefined ? {} : { transform: true }),
 						...(update.effect === undefined ? {} : { effect: true })
 					}

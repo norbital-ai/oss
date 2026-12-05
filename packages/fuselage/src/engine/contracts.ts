@@ -142,10 +142,12 @@ export type Arm = { policy: string; where: Pred; history?: true };
 export type WriteArm = {
 	policy: string;
 	columns: { readonly [path: string]: readonly string[] };
+	where?: Pred;
+	refuse?: string;
 	check: boolean;
 };
-/** A delete arm: its policy, and whether it declares a verdict callback. */
-export type DeleteArm = { policy: string; check: boolean };
+/** A delete arm: its policy, optional declarative `where`/`refuse`, and whether it declares a verdict callback. */
+export type DeleteArm = { policy: string; where?: Pred; refuse?: string; check: boolean };
 /**
  * A model's access points as one actor holds them: only this model's policies guard its reads and writes,
  * every layer under them included; a layer's own model's policies are never consulted on that path.

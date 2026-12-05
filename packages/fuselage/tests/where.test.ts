@@ -15,7 +15,6 @@ import {
 	type Pred
 } from '@norbital-ai/store';
 import { readOptions } from '../src/engine/query/reader.ts';
-import { create_fuselage } from '../src/page/fuselage.ts';
 import { exposure } from '../src/engine/access/exposure.ts';
 import { bindings, clerk, manifest, rep } from './query.fixture.ts';
 
@@ -427,18 +426,11 @@ describe('fuselage.decode in the browser', () => {
 			})
 	);
 	it.effect(
-		'the client decodes against the shell boot exposure: relations included, unreadable fields dropped',
+		'decodes against the shell boot exposure: relations included, unreadable fields dropped',
 		() =>
 			Effect.gen(function* () {
-				const fuselage = yield* create_fuselage({
-					actor: null,
-					policies: [],
-					locale: 'en',
-					operation_outputs: { automations: {} },
-					catalog: yield* exposure(manifest, rep),
-					open_stream: () => ({ onmessage: null, onerror: null, close() {} })
-				});
-				const out = fuselage.decode('accounts', {
+				const browser = browser_catalog(yield* exposure(manifest, rep));
+				const out = yield* decode_view(browser, 'accounts', {
 					where: {
 						name: { like: 'a%' },
 						bogus: { is_null: true },
@@ -450,11 +442,10 @@ describe('fuselage.decode in the browser', () => {
 					orders: { some: { status: { eq: 'open' } } }
 				});
 				expect(out.dropped.map((d) => d.path)).toEqual(['where.bogus']);
-				expect(
-					browser_catalog(yield* exposure(manifest, rep))
-						.models.get('notes')
-						?.one.get('about')?.targets
-				).toEqual(['accounts', 'orders']);
+				expect(browser.models.get('notes')?.one.get('about')?.targets).toEqual([
+					'accounts',
+					'orders'
+				]);
 			})
 	);
 });

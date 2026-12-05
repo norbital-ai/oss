@@ -28,7 +28,7 @@ import type { Logs } from '../ports.ts';
 import { Chain } from '../write/sql.ts';
 import { modelCall } from './ai.ts';
 import { COMPACT_FORMAT, modelTranscript, projection } from './context.ts';
-import { isObj } from './draft.ts';
+import { isObj } from './json.ts';
 import type { AgentStore, InsertMessageRow } from './messages.ts';
 import { requestEvidence, sequenceRanges } from './request.ts';
 import type { As, ConversationRow, MessageRow, Meta, Plan, Usage } from './schema.ts';

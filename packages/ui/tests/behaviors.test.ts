@@ -1,14 +1,8 @@
 import './dom.ts';
-import { createRawSnippet, flushSync, mount, tick, unmount } from 'svelte';
+import { flushSync, mount, tick, unmount } from 'svelte';
 import { expect, it } from 'vitest';
 import BehaviorsHarness from './behaviors-harness.svelte';
-import Tabs from '../src/primitives/tabs/tabs.svelte';
-import {
-	act_on_control,
-	describe_controls,
-	move_item,
-	page_controls
-} from '../src/behaviors/index.js';
+import { move_item } from '../src/behaviors/index.js';
 
 function must<T>(value: T | null | undefined, label: string): T {
 	if (value === null || value === undefined) throw new Error(`Expected ${label}`);
@@ -88,39 +82,6 @@ it('composes disclosure, selection (click/Shift/Cmd), roving focus, typeahead, r
 	);
 	flushSync();
 	expect(lastOrder).toEqual(['beta', 'alpha', 'gamma', 'delta']);
-
-	// Control registry reflects live state and accepts semantic actions
-	const snapshot = page_controls().find((c) => c.id === 'custom:list');
-	expect(snapshot?.kind).toBe('listbox');
-	expect(snapshot?.actions).toEqual(['toggle_details', 'select']);
-	expect(describe_controls()).toContain('listbox:Items(');
-	expect(act_on_control('custom:list', 'select', ['delta'])).toBe(true);
-	flushSync();
-	expect(opt('delta').getAttribute('aria-selected')).toBe('true');
-	expect(opt('alpha').getAttribute('aria-selected')).toBe('false');
-
-	await unmount(view);
-	target.remove();
-	// Cleaned up on unmount
-	expect(page_controls().find((c) => c.id === 'custom:list')).toBeUndefined();
-});
-
-it('Tabs registers in the live control registry and switches tab via act_on_control', async () => {
-	const body = createRawSnippet(() => ({ render: () => '<p>Body</p>' }));
-	const tabs = ['general', 'catalog', 'changelog'].map((name) => ({ name, title: name, body }));
-	const target = document.body.appendChild(document.createElement('div'));
-	const view = mount(Tabs, { target, props: { tabs } });
-	await tick();
-
-	const control = must(
-		page_controls().find((c) => c.kind === 'tabs'),
-		'tabs control'
-	);
-	expect(control.state).toEqual({ active: 'general', items: ['general', 'catalog', 'changelog'] });
-	expect(act_on_control(control.id, 'select', ['changelog'])).toBe(true);
-	flushSync();
-	await tick();
-	expect(page_controls().find((c) => c.id === control.id)?.state['active']).toBe('changelog');
 
 	await unmount(view);
 	target.remove();

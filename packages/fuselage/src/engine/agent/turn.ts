@@ -125,7 +125,10 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 					)
 					OR (
 						m.copied_from IS NULL
-						AND jsonb_typeof(m.content->'result'->'approval'->'id') = 'string'
+						AND (
+							jsonb_typeof(m.content->'result'->'approval'->'id') = 'string'
+							OR jsonb_typeof(m.content->'approval_id') = 'string'
+						)
 						AND NOT (m.content ? 'approval_result')
 						AND NOT EXISTS (SELECT 1 FROM sys_conversation c WHERE c.id = $1 AND c.parent IS NOT NULL)
 						AND NOT EXISTS (
@@ -221,6 +224,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 			zooms: new Map(),
 			files: [...(options.files ?? [])],
 			failures: new Map(),
+			failureTools: new Map(),
 			replayed: new Set(),
 			mcpTools: null,
 			mcpFor: '',
@@ -427,8 +431,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 					? [row.meta.catalogue]
 					: []
 			);
-			const base = notes[0],
-				native = config.codeMode === true ? [] : (base?.native ?? toolset.mcp);
+			const base = notes[0];
 			const rawCatalogueText = catalogueNote(toolset.index, notes.at(-1)?.index);
 			const catalogueText =
 				rawCatalogueText !== undefined && base === undefined && toolset.sdkPrompt !== undefined
@@ -441,27 +444,18 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 						tag: 'note',
 						catalogue: {
 							index: toolset.index,
-							...(base === undefined
-								? {
-										native: toolset.mcp.map(({ name, description, input }) => ({
-											name,
-											description,
-											input
-										}))
-									}
-								: {})
+							...(base === undefined ? { native: [] } : {})
 						}
 					})
 				];
-			// one list for the conversation: its audience's tools, the host's, and the MCP tools it began with
-			const offered = [...toolset.fixed, ...toolset.host, ...native];
+			// one list for the conversation: its audience's direct tools and the host's direct tools (all others ride `run_js`)
+			const offered = [...toolset.fixed, ...toolset.host];
 			const prefix: Pick<AiRequest, 'system' | 'tools'> = {
 				system: system({
 					envoy: envoy === undefined ? undefined : envoyName(envoy.name),
 					brief,
 					task: envoy?.task,
 					authors: ctx.draft !== undefined,
-					codeMode: config.codeMode === true,
 					authority
 				}),
 				tools: offered.map(({ name, description, input }) => ({ name, description, input }))

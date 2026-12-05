@@ -24,6 +24,7 @@ import {
 	platformConfig,
 	platformLayer,
 	cachedPlatformLayer,
+	directImports,
 	shellRuntime,
 	SHELL,
 	type PlatformLayer,
@@ -48,7 +49,7 @@ const ViteManifest = Schema.Record(
 	})
 );
 const key = JSON.stringify;
-const PLATFORM_CACHE_VERSION = 6;
+const PLATFORM_CACHE_VERSION = 7;
 const escape = (text: string) =>
 	text.replace(/[<&"]/g, (c) => (c === '<' ? '&lt;' : c === '&' ? '&amp;' : '&quot;'));
 export class BuildError extends Schema.TaggedError<BuildError>()('BuildError', {
@@ -403,6 +404,7 @@ const graphConfig = (
 		},
 		plugins: [
 			clientImportBoundary(root, files, layer?.modules),
+			...(layer === undefined ? [] : [directImports(layer.modules)]),
 			{
 				name: 'fuselage:client',
 				enforce: 'pre',

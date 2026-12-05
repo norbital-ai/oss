@@ -295,7 +295,8 @@ describe('Gmail', () => {
 			const [file] = messages[0]?.files ?? [];
 			expect(file).toMatchObject({ name: 'a.csv', mime: 'text/csv' });
 			const bytes = yield* Effect.promise(async () => file?.fetch?.());
-			expect(Buffer.from(bytes ?? []).toString()).toBe('a,b');
+			const raw = bytes instanceof Uint8Array ? bytes : (bytes?.bytes ?? []);
+			expect(Buffer.from(raw).toString()).toBe('a,b');
 			expect(reads()).toBe(2);
 		})
 	);

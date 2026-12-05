@@ -684,3 +684,75 @@ it.live(
 			});
 		})
 );
+
+it.effect(
+	'toolbar action strip exposes role="toolbar" with single-tab-stop Left/Right roving focus',
+	() =>
+		Effect.gen(function* () {
+			const { fuselage } = yield* browser(() => fakeFuselage());
+			const target = document.createElement('div');
+			document.body.append(target);
+			const app = mount(Harness, {
+				target,
+				props: {
+					fuselage,
+					catalog: {},
+					part: 'table',
+					view: Table,
+					props: {
+						of: [{ id: 'a', name: 'Ada' }],
+						columns: ['name'],
+						toolbar: {
+							title: 'People',
+							description: 'Workspace members',
+							search: true,
+							filter: true,
+							export: true,
+							new: () => {}
+						}
+					}
+				}
+			});
+			mounted.push(async () => {
+				await unmount(app);
+				target.remove();
+			});
+			yield* browser(() => settle());
+
+			const strip = element<HTMLElement>(target, '[data-view-toolbar] [role="toolbar"]');
+			assert.equal(strip.getAttribute('aria-orientation'), 'horizontal');
+			const aboutBtn = element<HTMLButtonElement>(strip, '[data-view-about]');
+			const searchBtn = element<HTMLButtonElement>(strip, '[data-search-toggle]');
+			const filterBtn = element<HTMLButtonElement>(strip, '[data-view-trigger]');
+			const actionsBtn = element<HTMLButtonElement>(strip, '[data-view-actions]');
+			const newBtn = element<HTMLButtonElement>(strip, '[data-view-new]');
+
+			assert.equal(aboutBtn.tabIndex, 0);
+			assert.equal(searchBtn.tabIndex, -1);
+			assert.equal(filterBtn.tabIndex, -1);
+			assert.equal(actionsBtn.tabIndex, -1);
+			assert.equal(newBtn.tabIndex, -1);
+
+			aboutBtn.focus();
+			aboutBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+			yield* browser(() => settle());
+			assert.equal(document.activeElement, searchBtn);
+			assert.equal(searchBtn.tabIndex, 0);
+			assert.equal(aboutBtn.tabIndex, -1);
+
+			searchBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+			yield* browser(() => settle());
+			assert.equal(document.activeElement, newBtn);
+			assert.equal(newBtn.tabIndex, 0);
+
+			newBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+			yield* browser(() => settle());
+			assert.equal(document.activeElement, actionsBtn);
+			assert.equal(actionsBtn.tabIndex, 0);
+
+			actionsBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+			yield* browser(() => settle());
+			assert.equal(document.activeElement, aboutBtn);
+			assert.equal(aboutBtn.tabIndex, 0);
+		})
+);

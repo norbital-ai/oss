@@ -41,6 +41,9 @@
 		model,
 		author,
 		sortable,
+		groupable,
+		groupBy = null,
+		onGroupBy,
 		active = true,
 		expanded,
 		readonly = false,
@@ -68,6 +71,12 @@
 		/** The author's `where`: shown, never removable. */
 		author?: Json;
 		sortable: readonly string[];
+		/** Columns eligible for section grouping inside the popover. */
+		groupable?: readonly { readonly field: string; readonly label: string }[];
+		/** Active grouping field, or `null` when ungrouped. */
+		groupBy?: string | null;
+		/** Called when the viewer changes or clears the grouping field. */
+		onGroupBy?: (field: string | null) => void;
 		active?: boolean;
 		expanded?: boolean;
 		readonly?: boolean;
@@ -194,7 +203,7 @@
 		{:else}<p class="flex-1 text-sm font-medium">
 				{msg(fuselage, 'view.title')}
 			</p>{/if}
-		{#if !readonly && view.rows.length + view.order.length > 0}
+		{#if !readonly && (view.rows.length + view.order.length > 0 || (groupBy !== null && groupBy !== undefined))}
 			<button
 				type="button"
 				class="text-muted-foreground hover:text-foreground shrink-0 rounded-md px-1.5 py-1 text-xs transition-colors hover:bg-muted/60"
@@ -203,6 +212,7 @@
 					describeState = 'idle';
 					timeline.hide();
 					view.clear();
+					onGroupBy?.(null);
 				}}>{msg(fuselage, 'view.clearAll')}</button
 			>
 		{/if}
@@ -444,6 +454,23 @@
 						{/if}
 					</div>
 				</details>
+			{/if}
+			{#if !readonly && groupable !== undefined && groupable.length > 0}
+				<div class="flex items-center gap-2 border-t pt-2" data-group-by>
+					<span class="text-muted-foreground shrink-0 text-xs">{msg(fuselage, 'view.groupBy')}</span>
+					<Combobox
+						class="w-auto"
+						aria-label={msg(fuselage, 'view.groupBy')}
+						value={groupBy ?? null}
+						clearable
+						searchable={false}
+						placeholder={msg(fuselage, 'view.groupNone')}
+						on_change={(field) => {
+							onGroupBy?.(field);
+						}}
+						options={groupable.map((g) => ({ value: g.field, label: g.label }))}
+					/>
+				</div>
 			{/if}
 		</div>
 	</details>

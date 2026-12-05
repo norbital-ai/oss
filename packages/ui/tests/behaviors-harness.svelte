@@ -4,8 +4,7 @@
 		create_reorder,
 		create_roving_focus,
 		create_selection,
-		create_typeahead,
-		register_control
+		create_typeahead
 	} from '../src/behaviors/index.js';
 	import Surface from '../src/layout/surface.svelte';
 
@@ -39,21 +38,6 @@
 			on_order(next);
 		}
 	});
-
-	$effect(() =>
-		register_control({
-			id: 'custom:list',
-			kind: 'listbox',
-			label: 'Items',
-			state: () => ({ selected: selection.selected, open: disclosure.open }),
-			actions: {
-				toggle_details: () => disclosure.toggle(),
-				select: (key) => {
-					if (typeof key === 'string') selection.choose(key);
-				}
-			}
-		})
-	);
 </script>
 
 <Surface tone="card" padding="sm" data-testid="surface">

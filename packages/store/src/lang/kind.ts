@@ -5,6 +5,21 @@
 import { DateTime, Effect, Option, Predicate, Schema, SchemaGetter, BigDecimal } from 'effect';
 import type { Json } from '../values.ts';
 export type { Json };
+export {
+	FILTER_CMP_OPS,
+	FILTER_DATE_OP_LABELS,
+	FILTER_EQUALITY_OPS,
+	FILTER_MANY_OPS,
+	FILTER_NULL_OPS,
+	FILTER_OPS,
+	FILTER_OPS_BY_KIND,
+	FILTER_OP_LABELS,
+	filter_op_label,
+	filter_ops_for_kind,
+	type FilterCmpOp,
+	type FilterOp,
+	type FilterOpsOptions
+} from './operators.ts';
 
 /** JSON Schema data shared by kind projections and renderers; references are never executable code. */
 export type JsonSchema = boolean | JsonSchemaObject;

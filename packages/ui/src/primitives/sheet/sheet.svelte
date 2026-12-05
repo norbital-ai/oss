@@ -7,20 +7,19 @@ and goes full screen from its header.
 -->
 <script lang="ts" module>
 	import type { Snippet } from 'svelte';
-	import { writable } from 'svelte/store';
 
 	/** Open sheets, innermost last; Esc closes only the last. */
 	export const openSheets: object[] = [];
 
 	/** Bumped on every push and pop so a sheet's depth and topmost state stay reactive. */
-	export const sheetRevision = writable(0);
+	let sheetRevision = $state(0);
 
 	/** Push a sheet without ever leaving a duplicate in the stack. */
 	export const pushSheet = (sheet: object): void => {
 		const index = openSheets.indexOf(sheet);
 		if (index >= 0) openSheets.splice(index, 1);
 		openSheets.push(sheet);
-		sheetRevision.update((value) => value + 1);
+		sheetRevision += 1;
 	};
 
 	/** Remove a sheet by identity; an absent sheet never removes the topmost other one. */
@@ -28,7 +27,7 @@ and goes full screen from its header.
 		const index = openSheets.indexOf(sheet);
 		if (index < 0) return;
 		openSheets.splice(index, 1);
-		sheetRevision.update((value) => value + 1);
+		sheetRevision += 1;
 	};
 
 	/** The props of `Sheet`: `open`, the side, the title or header, actions and body. */
@@ -67,7 +66,6 @@ and goes full screen from its header.
 		create_dismiss,
 		create_resize,
 		PersistedState,
-		register_control,
 		watch
 	} from '../../behaviors/index.js';
 	import { reset_inset } from '../../layout/inset.svelte.js';
@@ -149,7 +147,7 @@ and goes full screen from its header.
 	);
 
 	const right = $derived(side === 'right');
-	const top = $derived($sheetRevision >= 0 && openSheets.at(-1) === me);
+	const top = $derived(sheetRevision >= 0 && openSheets.at(-1) === me);
 	const wide = new MediaQuery('min-width: 48rem');
 	const still = new MediaQuery('(prefers-reduced-motion: reduce)');
 	/** A phone's sheet rises from the bottom; a wide screen's slides in from its edge. */
@@ -244,23 +242,6 @@ and goes full screen from its header.
 		escape: true,
 		outside: false,
 		on_dismiss: () => close()
-	});
-	$effect(() => {
-		if (!open) return;
-		const label = title ?? name ?? 'Sheet';
-		return register_control({
-			id: `sheet:${side}:${label}`,
-			kind: 'sheet',
-			label,
-			element: () => panel,
-			state: () => ({ open, side, fullscreen: full }),
-			actions: {
-				close,
-				toggle_fullscreen: () => {
-					full = !full;
-				}
-			}
-		});
 	});
 	// the phone drawer's grabber and header: a drag sets its height, up to the whole screen (held near the top it takes
 	// the screen, below a quarter of it the drawer closes); a tap on the grabber (its click, unless it dragged) expands it

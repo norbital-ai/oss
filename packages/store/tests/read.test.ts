@@ -1,65 +1,77 @@
 import { describe, expect, it } from '@effect/vitest';
-import { expectTypeOf } from 'vitest';
-import { Effect } from 'effect';
-import { aggregate, build, read, schema, store, table, type Statement } from '../src/index.ts';
+import { Array as EffectArray, Effect, Exit } from 'effect';
+import {
+	aggregate,
+	build,
+	catalog_of,
+	compile,
+	compile_gets,
+	read,
+	type Json,
+	type StoreError
+} from '../src/index.ts';
 import { shop } from './fixture.ts';
-import { database, exec, run, script } from './support.ts';
+import { agg, database, exec, query, required, schema, script, table, type ResultRow } from './support.ts';
 
-const first = <A>(rows: readonly A[]): A => {
-	const row = rows[0];
-	if (row === undefined) throw new Error('fixture row missing');
-	return row;
+const obj = (value: Json | undefined): ResultRow => {
+	if (value === null || typeof value !== 'object' || EffectArray.isArray<typeof value>(value))
+		throw new Error('expected JSON object');
+	return value;
 };
+const list = (value: Json | undefined): readonly ResultRow[] => {
+	if (!EffectArray.isArray<typeof value>(value)) throw new Error('expected JSON array');
+	return value.map(obj);
+};
+const failure = <A>(effect: Effect.Effect<A, StoreError>) =>
+	Effect.map(Effect.exit(effect), (exit) => (Exit.isFailure(exit) ? String(exit.cause) : 'ok'));
 
-describe('typed read projections', () => {
+describe('compiled reads and aggregates', () => {
 	it.effect('keeps nulls in predicate complements and refuses null membership literals', () =>
 		Effect.gen(function* () {
 			const declaration = schema({
 				entry: table({ key: 'text', fields: { value: { kind: 'text', optional: true } } })
 			});
+			const cat = catalog_of(declaration);
 			const pg = yield* database;
 			yield* script(pg, `${(yield* build(declaration)).join(';\n')};`);
-			const db = store(declaration),
-				execute = run(pg);
-			yield* execute(
-				yield* db.create('entry', [
-					{ id: 'null', value: null },
-					{ id: 'a', value: 'a' },
-					{ id: 'b', value: 'b' }
-				])
+			yield* script(
+				pg,
+				"INSERT INTO entry (id, value) VALUES ('null', NULL), ('a', 'a'), ('b', 'b');"
 			);
-			const members = yield* execute(
-				yield* db.read('entry', { where: { value: { in: ['a'] } }, order_by: 'id', all: true })
-			);
-			expect(members.rows.map((row) => row.id)).toEqual(['a']);
-			const complement = yield* execute(
-				yield* db.read('entry', {
-					where: { not: { value: { in: ['a'] } } },
-					order_by: 'id',
-					all: true
-				})
-			);
-			expect(complement.rows.map((row) => row.id)).toEqual(['b', 'null']);
-			const different = yield* execute(
-				yield* db.read('entry', { where: { value: { ne: 'a' } }, order_by: 'id', all: true })
-			);
-			expect(different.rows.map((row) => row.id)).toEqual(['b', 'null']);
-			const absent = yield* execute(
-				yield* db.read('entry', { where: { value: { is_null: true } }, all: true })
-			);
-			expect(absent.rows.map((row) => row.id)).toEqual(['null']);
-			const empty = yield* execute(
-				yield* db.read('entry', { where: { value: { in: [] } }, all: true })
-			);
+			const members = yield* query(cat, pg, 'entry', {
+				where: { value: { in: ['a'] } },
+				order_by: 'id',
+				all: true
+			});
+			expect(members.rows.map((row) => row['id'])).toEqual(['a']);
+			const complement = yield* query(cat, pg, 'entry', {
+				where: { not: { value: { in: ['a'] } } },
+				order_by: 'id',
+				all: true
+			});
+			expect(complement.rows.map((row) => row['id'])).toEqual(['b', 'null']);
+			const different = yield* query(cat, pg, 'entry', {
+				where: { value: { ne: 'a' } },
+				order_by: 'id',
+				all: true
+			});
+			expect(different.rows.map((row) => row['id'])).toEqual(['b', 'null']);
+			const absent = yield* query(cat, pg, 'entry', {
+				where: { value: { is_null: true } },
+				all: true
+			});
+			expect(absent.rows.map((row) => row['id'])).toEqual(['null']);
+			const empty = yield* query(cat, pg, 'entry', {
+				where: { value: { in: [] } },
+				all: true
+			});
 			expect(empty.rows).toEqual([]);
-			const outside_empty = yield* execute(
-				yield* db.read('entry', {
-					where: { not: { value: { in: [] } } },
-					order_by: 'id',
-					all: true
-				})
-			);
-			expect(outside_empty.rows.map((row) => row.id)).toEqual(['a', 'b', 'null']);
+			const outside_empty = yield* query(cat, pg, 'entry', {
+				where: { not: { value: { in: [] } } },
+				order_by: 'id',
+				all: true
+			});
+			expect(outside_empty.rows.map((row) => row['id'])).toEqual(['a', 'b', 'null']);
 			for (const where of [
 				{ value: { eq: null } },
 				{ value: { ne: null } },
@@ -67,11 +79,12 @@ describe('typed read projections', () => {
 				{ value: { nin: ['a'] } },
 				{ value: { isNull: true } }
 			]) {
-				const failure = yield* Effect.flip(read(db.catalog, 'entry', { where, all: true }));
-				expect(failure.code).toBe('invalid');
+				const err = yield* Effect.flip(read(cat, 'entry', { where, all: true }));
+				expect(err.code).toBe('invalid');
 			}
 		})
 	);
+
 	it.effect(
 		'pages filtered inline values through tied and null sort keys without losing rows',
 		() =>
@@ -92,20 +105,19 @@ describe('typed read projections', () => {
 						}
 					})
 				});
+				const cat = catalog_of(declarations);
 				const pg = yield* database;
 				yield* script(pg, (yield* build(declarations)).join(';\n'));
-				const db = store(declarations),
-					execute = run(pg);
-				yield* execute(
-					yield* db.create('entry', [
-						{ active: true, profile: { rank: 2, tags: ['keep'] } },
-						{ active: true, profile: { rank: 2, tags: ['keep'] } },
-						{ active: true, profile: { rank: 10, tags: ['keep'] } },
-						{ active: true, profile: { tags: ['keep'] } },
-						{ active: true, profile: null },
-						{ active: false, profile: { rank: 1, tags: ['keep'] } },
-						{ active: true, profile: { rank: 3, tags: ['drop'] } }
-					])
+				yield* script(
+					pg,
+					`INSERT INTO entry (active, profile) VALUES
+						(true, '{"rank":2,"tags":["keep"]}'::jsonb),
+						(true, '{"rank":2,"tags":["keep"]}'::jsonb),
+						(true, '{"rank":10,"tags":["keep"]}'::jsonb),
+						(true, '{"tags":["keep"]}'::jsonb),
+						(true, NULL),
+						(false, '{"rank":1,"tags":["keep"]}'::jsonb),
+						(true, '{"rank":3,"tags":["drop"]}'::jsonb);`
 				);
 				const where = {
 					active: { eq: true },
@@ -113,32 +125,30 @@ describe('typed read projections', () => {
 				};
 				for (const direction of ['asc', 'desc'] as const) {
 					const order_by = { 'profile.rank': direction };
-					const all = yield* execute(yield* db.read('entry', { where, order_by, all: true }));
-					expect(all.rows.map((row) => row.id)).toEqual(
+					const all = yield* query(cat, pg, 'entry', { where, order_by, all: true });
+					expect(all.rows.map((row) => row['id'])).toEqual(
 						direction === 'asc' ? [1, 2, 3, 4, 5] : [4, 5, 3, 1, 2]
 					);
-					const seen: number[] = [];
+					const seen: Json[] = [];
 					let after: string | undefined;
 					for (let page = 0; page < 4; page++) {
-						const result = yield* execute(
-							yield* db.read('entry', {
-								where,
-								order_by,
-								limit: 2,
-								...(after === undefined ? {} : { after })
-							})
-						);
-						seen.push(...result.rows.map((row) => row.id));
+						const result = yield* query(cat, pg, 'entry', {
+							where,
+							order_by,
+							limit: 2,
+							...(after === undefined ? {} : { after })
+						});
+						seen.push(...result.rows.map((row) => row['id'] ?? null));
 						after = result.next ?? undefined;
 						if (after === undefined) break;
 					}
 					expect(after).toBeUndefined();
-					expect(seen).toEqual(all.rows.map((row) => row.id));
-					const first = yield* execute(yield* db.read('entry', { where, order_by, limit: 2 }));
+					expect(seen).toEqual(all.rows.map((row) => row['id']));
+					const first = yield* query(cat, pg, 'entry', { where, order_by, limit: 2 });
 					expect(first.next).not.toBeNull();
 					expect(
 						(yield* Effect.flip(
-							db.read('entry', {
+							query(cat, pg, 'entry', {
 								where: { active: { eq: false } },
 								order_by,
 								limit: 2,
@@ -150,87 +160,49 @@ describe('typed read projections', () => {
 			})
 	);
 
-	it.effect('creates multiple identity rows using only declared defaults', () =>
+	it.effect('reads and pages identity rows with declared defaults', () =>
 		Effect.gen(function* () {
 			const declarations = schema({
 				entry: table({ key: 'identity', fields: { name: { kind: 'text', default: 'Untitled' } } })
 			});
+			const cat = catalog_of(declarations);
 			const pg = yield* database;
 			yield* script(pg, `${(yield* build(declarations)).join(';\n')};`);
-			const db = store(declarations),
-				execute = run(pg);
-			const rows = yield* execute(yield* db.create('entry', [{}, {}]));
-			expect(rows.map((row) => row.id)).toEqual([1, 2]);
-			expect(rows.map((row) => row.name)).toEqual(['Untitled', 'Untitled']);
-			const page = yield* execute(yield* db.read('entry', { order_by: { id: 'desc' }, limit: 1 }));
-			expect(page.rows.map((row) => row.id)).toEqual([2]);
+			yield* script(pg, 'INSERT INTO entry DEFAULT VALUES; INSERT INTO entry DEFAULT VALUES;');
+			const all = yield* query(cat, pg, 'entry', { order_by: 'id', all: true });
+			expect(all.rows.map((row) => row['id'])).toEqual([1, 2]);
+			expect(all.rows.map((row) => row['name'])).toEqual(['Untitled', 'Untitled']);
+			const page = yield* query(cat, pg, 'entry', { order_by: { id: 'desc' }, limit: 1 });
+			expect(page.rows.map((row) => row['id'])).toEqual([2]);
 			expect(page.next).not.toBeNull();
-			const next = yield* execute(
-				yield* db.read('entry', {
-					order_by: { id: 'desc' },
-					limit: 1,
-					after: page.next ?? ''
-				})
-			);
-			expect(next.rows.map((row) => row.id)).toEqual([1]);
+			const next = yield* query(cat, pg, 'entry', {
+				order_by: { id: 'desc' },
+				limit: 1,
+				after: page.next ?? ''
+			});
+			expect(next.rows.map((row) => row['id'])).toEqual([1]);
 		})
 	);
 
-	it.effect('mints RFC 9562 uuidv7 ids by default and orders by id asc/desc', () =>
+	it.effect('orders RFC 9562 uuidv7 ids asc/desc', () =>
 		Effect.gen(function* () {
 			const v7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 			const declarations = schema({
 				entry: table({ fields: { label: { kind: 'text' } } })
 			});
+			const cat = catalog_of(declarations);
 			const pg = yield* database;
 			yield* script(pg, `${(yield* build(declarations)).join(';\n')};`);
-			const db = store(declarations),
-				execute = run(pg);
-			const created = yield* execute(
-				yield* db.create('entry', [{ label: 'first' }, { label: 'second' }, { label: 'third' }])
-			);
-			const ids = created.map((row) => String(row.id));
-			for (const id of ids) expect(id).toMatch(v7);
-			const asc = yield* execute(yield* db.read('entry', { order_by: 'id', all: true }));
-			const desc = yield* execute(yield* db.read('entry', { order_by: { id: 'desc' }, all: true }));
-			expect(asc.rows.map((r) => String(r.id))).toEqual([...ids].sort());
-			expect(desc.rows.map((r) => String(r.id))).toEqual([...ids].sort().reverse());
-		})
-	);
-
-	it.effect('patches null objects and preserves explicitly assigned empty nested objects', () =>
-		Effect.gen(function* () {
-			const declarations = schema({
-				entry: table({
-					fields: {
-						payload: {
-							kind: 'object',
-							optional: true,
-							fields: {
-								nested: {
-									kind: 'object',
-									optional: true,
-									fields: { label: { kind: 'text', optional: true } }
-								}
-							}
-						}
-					}
-				})
+			const created = yield* exec(pg)({
+				text: "INSERT INTO entry (id, label) VALUES (uuidv7(), 'first'), (uuidv7(), 'second'), (uuidv7(), 'third') RETURNING id",
+				params: []
 			});
-			const pg = yield* database;
-			yield* script(pg, `${(yield* build(declarations)).join(';\n')};`);
-			const db = store(declarations),
-				execute = run(pg);
-			const entry = first(yield* execute(yield* db.create('entry', { payload: null })));
-			const changed = first(
-				yield* execute(
-					yield* db.update('entry', {
-						key: { id: entry.id },
-						set: { payload: { $patch: { nested: {} } } }
-					})
-				)
-			);
-			expect(changed.payload).toEqual({ nested: {} });
+			const ids = created.map((row) => String(row['id']));
+			for (const id of ids) expect(id).toMatch(v7);
+			const asc = yield* query(cat, pg, 'entry', { order_by: 'id', all: true });
+			const desc = yield* query(cat, pg, 'entry', { order_by: { id: 'desc' }, all: true });
+			expect(asc.rows.map((row) => String(row['id']))).toEqual([...ids].sort());
+			expect(desc.rows.map((row) => String(row['id']))).toEqual([...ids].sort().reverse());
 		})
 	);
 
@@ -238,88 +210,88 @@ describe('typed read projections', () => {
 		'keeps default columns with relations and projects each polymorphic target in one statement',
 		() =>
 			Effect.gen(function* () {
+				const cat = catalog_of(shop);
 				const pg = yield* database;
 				yield* script(pg, `${(yield* build(shop)).join(';\n')};`);
-				const db = store(shop),
-					execute = run(pg);
-				const customer = first(
-					yield* execute(yield* db.create('customer', { code: 'ACME', name: 'Acme' }))
+				const customerId = String(
+					required(
+						(yield* exec(pg)({
+							text: "INSERT INTO customer (id, code, name) VALUES (uuidv7(), 'ACME', 'Acme') RETURNING id",
+							params: []
+						}))[0]
+					)['id']
 				);
-				const order = first(
-					yield* execute(
-						yield* db.create('order', {
-							number: 'SO-1',
-							customer: customer.id,
-							placed_on: '2026-10-01',
-							total: '12.50'
-						})
-					)
+				const orderId = String(
+					required(
+						(yield* exec(pg)({
+							text: `INSERT INTO "order" (id, number, customer, placed_on, total)
+								VALUES (uuidv7(), 'SO-1', $1, '2026-10-01', 12.50) RETURNING id`,
+							params: [customerId]
+						}))[0]
+					)['id']
 				);
-				yield* execute(
-					yield* db.create('note', [
-						{ body: 'customer', about: { model: 'customer', id: customer.id } },
-						{ body: 'order', about: { model: 'order', id: order.id } },
-						{ body: 'unlinked' }
-					])
-				);
-				const base = first(
-					(yield* execute(
-						yield* db.read('order', {
-							with: { customer: true },
-							all: true
-						})
-					)).rows
-				);
-				expect(base.number).toBe('SO-1');
-				expectTypeOf(base.customer.name).toEqualTypeOf<string>();
-				expect(base.customer.name).toBe('Acme');
-				const statement = yield* db.read('note', {
-					select: { body: true },
-					with: {
-						about: {
-							customer: {
-								select: { code: true },
-								with: { orders: { all: true, select: { number: true } } }
-							},
-							order: { select: { number: true }, with: { customer: { select: { name: true } } } }
-						}
-					},
-					order_by: 'body',
-					all: true
+				yield* exec(pg)({
+					text: `INSERT INTO note (id, body, about__customer, about__order) VALUES
+						(uuidv7(), 'customer', $1, NULL),
+						(uuidv7(), 'order', NULL, $2),
+						(uuidv7(), 'unlinked', NULL, NULL)`,
+					params: [customerId, orderId]
 				});
+				const base = required(
+					(yield* query(cat, pg, 'order', {
+						with: { customer: true },
+						all: true
+					})).rows[0]
+				);
+				expect(base['number']).toBe('SO-1');
+				expect(obj(base['customer'])['name']).toBe('Acme');
+
+				const compiled = yield* compile(
+					cat,
+					yield* read(cat, 'note', {
+						select: { body: true },
+						with: {
+							about: {
+								customer: {
+									select: { code: true },
+									with: { orders: { all: true, select: { number: true } } }
+								},
+								order: {
+									select: { number: true },
+									with: { customer: { select: { name: true } } }
+								}
+							}
+						},
+						order_by: 'body',
+						all: true
+					})
+				);
 				let statements = 0;
-				const once = <A>(st: Statement<A>) =>
-					Effect.gen(function* () {
-						statements += 1;
-						return yield* Effect.flatMap(exec(pg)(st.sql), st.decode);
-					});
-				const page = yield* once(statement);
+				const rawRows = yield* Effect.gen(function* () {
+					statements += 1;
+					return yield* exec(pg)(compiled.sql);
+				});
 				expect(statements).toBe(1);
-				expect(page.rows.map((note) => note.about?.model ?? null)).toEqual([
-					'customer',
-					'order',
-					null
-				]);
-				for (const note of page.rows) {
-					const target = note.about;
-					if (target?.model === 'customer') {
-						expectTypeOf(target.code).toEqualTypeOf<string>();
-						expectTypeOf<keyof typeof target>().toEqualTypeOf<'id' | 'model' | 'code' | 'orders'>();
-						expect(target.code).toBe('ACME');
-						expect(target.orders.map((row) => row.number)).toEqual(['SO-1']);
+				const notes = rawRows.map((row) => obj(row['j']));
+				expect(
+					notes.map((note) => {
+						const about = note['about'];
+						return about === null ? null : obj(about)['model'];
+					})
+				).toEqual(['customer', 'order', null]);
+				for (const note of notes) {
+					if (note['about'] === null) continue;
+					const target = obj(note['about']);
+					if (target['model'] === 'customer') {
+						expect(target['code']).toBe('ACME');
+						expect(list(target['orders']).map((row) => row['number'])).toEqual(['SO-1']);
 						expect(target).not.toHaveProperty('name');
-					} else if (target?.model === 'order') {
-						expectTypeOf(target.number).toEqualTypeOf<string>();
-						expectTypeOf<keyof typeof target>().toEqualTypeOf<
-							'id' | 'model' | 'number' | 'customer'
-						>();
-						expect(target.number).toBe('SO-1');
-						expect(target.customer.name).toBe('Acme');
+					} else if (target['model'] === 'order') {
+						expect(target['number']).toBe('SO-1');
+						expect(obj(target['customer'])['name']).toBe('Acme');
 						expect(target).not.toHaveProperty('total');
 					}
 				}
-				const malformed = yield* Effect.flip(statement.decode([{ j: 1 }]));
-				expect(malformed.code).toBe('internal');
 			})
 	);
 
@@ -327,33 +299,36 @@ describe('typed read projections', () => {
 		'keeps related filters, ordering, and limits local to each parent in a nested read',
 		() =>
 			Effect.gen(function* () {
+				const cat = catalog_of(shop);
 				const pg = yield* database;
 				yield* script(pg, `${(yield* build(shop)).join(';\n')};`);
-				const db = store(shop),
-					execute = run(pg);
-				const customer = first(
-					yield* execute(yield* db.create('customer', { code: 'C', name: 'C' }))
+				const customerId = String(
+					required(
+						(yield* exec(pg)({
+							text: "INSERT INTO customer (id, code, name) VALUES (uuidv7(), 'C', 'C') RETURNING id",
+							params: []
+						}))[0]
+					)['id']
 				);
-				const orders = yield* execute(
-					yield* db.create(
-						'order',
-						[1, 2, 3].map((n) => ({
-							number: `SO-${n}`,
-							customer: customer.id,
-							placed_on: '2026-10-01',
-							total: String(n)
-						}))
-					)
-				);
-				for (const order of orders.slice(0, 2))
-					yield* execute(
-						yield* db.create('line', [
-							{ order: order.id, sku: `A-${order.number}`, qty: 1 },
-							{ order: order.id, sku: `B-${order.number}`, qty: 2 },
-							{ order: order.id, sku: `Z-${order.number}`, qty: 0 }
-						])
-					);
-				const statement = yield* db.read('order', {
+				const orders = yield* exec(pg)({
+					text: `INSERT INTO "order" (id, number, customer, placed_on, total) VALUES
+						(uuidv7(), 'SO-1', $1, '2026-10-01', 1),
+						(uuidv7(), 'SO-2', $1, '2026-10-01', 2),
+						(uuidv7(), 'SO-3', $1, '2026-10-01', 3)
+						RETURNING id, number`,
+					params: [customerId]
+				});
+				for (const order of orders.slice(0, 2)) {
+					const num = String(order['number']);
+					yield* exec(pg)({
+						text: `INSERT INTO line (id, "order", sku, qty) VALUES
+							(uuidv7(), $1, $2, 1),
+							(uuidv7(), $1, $3, 2),
+							(uuidv7(), $1, $4, 0)`,
+						params: [order['id'] ?? null, `A-${num}`, `B-${num}`, `Z-${num}`]
+					});
+				}
+				const page = yield* query(cat, pg, 'order', {
 					select: { number: true },
 					with: {
 						lines: {
@@ -367,11 +342,10 @@ describe('typed read projections', () => {
 					order_by: 'number',
 					all: true
 				});
-				const page = yield* execute(statement);
 				expect(
 					page.rows.map((order) => [
-						order.number,
-						order.lines.map((line) => [line.sku, line.order.number])
+						order['number'],
+						list(order['lines']).map((line) => [line['sku'], obj(line['order'])['number']])
 					])
 				).toEqual([
 					['SO-1', [['B-SO-1', 'SO-1']]],
@@ -385,368 +359,612 @@ describe('typed read projections', () => {
 		'correlates relation and inline conditions on the same child under Boolean groups',
 		() =>
 			Effect.gen(function* () {
+				const cat = catalog_of(shop);
 				const pg = yield* database;
 				yield* script(pg, `${(yield* build(shop)).join(';\n')};`);
-				const db = store(shop),
-					execute = run(pg);
-				const customers = yield* execute(
-					yield* db.create('customer', [
-						{ code: 'split', name: 'Split matches' },
-						{ code: 'same', name: 'Same match' },
-						{ code: 'empty', name: 'No orders' }
-					])
-				);
-				const split = first(customers),
-					same = first(customers.slice(1));
-				yield* execute(
-					yield* db.create('order', [
-						{
-							number: 'A',
-							customer: split.id,
-							status: 'open',
-							placed_on: '2026-10-01',
-							total: '1',
-							address: { city: 'Penang' }
-						},
-						{
-							number: 'B',
-							customer: split.id,
-							status: 'shipped',
-							placed_on: '2026-10-01',
-							total: '2',
-							address: { city: 'Singapore' }
-						},
-						{
-							number: 'C',
-							customer: same.id,
-							status: 'open',
-							placed_on: '2026-10-01',
-							total: '3',
-							address: { city: 'Singapore' }
-						}
-					])
-				);
-				const together = yield* execute(
-					yield* db.read('customer', {
-						where: {
-							orders: {
-								some: {
-									and: [{ status: { eq: 'open' } }, { address: { city: { eq: 'Singapore' } } }]
-								}
-							}
-						},
-						order_by: 'code',
-						all: true,
-						with: {
-							orders: {
-								where: { address: { city: { eq: 'Singapore' } } },
-								all: true,
-								select: { number: true }
+				const customers = yield* exec(pg)({
+					text: `INSERT INTO customer (id, code, name) VALUES
+						(uuidv7(), 'split', 'Split matches'),
+						(uuidv7(), 'same', 'Same match'),
+						(uuidv7(), 'empty', 'No orders')
+						RETURNING id`,
+					params: []
+				});
+				const splitId = required(customers[0])['id'] ?? null;
+				const sameId = required(customers[1])['id'] ?? null;
+				yield* exec(pg)({
+					text: `INSERT INTO "order" (id, number, customer, status, placed_on, total, address) VALUES
+						(uuidv7(), 'A', $1, 'open', '2026-10-01', 1, '{"city":"Penang"}'::jsonb),
+						(uuidv7(), 'B', $1, 'shipped', '2026-10-01', 2, '{"city":"Singapore"}'::jsonb),
+						(uuidv7(), 'C', $2, 'open', '2026-10-01', 3, '{"city":"Singapore"}'::jsonb)`,
+					params: [splitId, sameId]
+				});
+				const together = yield* query(cat, pg, 'customer', {
+					where: {
+						orders: {
+							some: {
+								and: [{ status: { eq: 'open' } }, { address: { city: { eq: 'Singapore' } } }]
 							}
 						}
-					})
-				);
+					},
+					order_by: 'code',
+					all: true,
+					with: {
+						orders: {
+							where: { address: { city: { eq: 'Singapore' } } },
+							all: true,
+							select: { number: true }
+						}
+					}
+				});
 				expect(
-					together.rows.map((row) => [row.code, row.orders.map((order) => order.number)])
+					together.rows.map((row) => [
+						row['code'],
+						list(row['orders']).map((order) => order['number'])
+					])
 				).toEqual([['same', ['C']]]);
-				const separate = yield* execute(
-					yield* db.read('customer', {
-						where: {
-							and: [
-								{ orders: { some: { status: { eq: 'open' } } } },
-								{ orders: { some: { address: { city: { eq: 'Singapore' } } } } }
-							]
-						},
-						order_by: 'code',
-						all: true
-					})
-				);
-				expect(separate.rows.map((row) => row.code)).toEqual(['same', 'split']);
-				const complement = yield* execute(
-					yield* db.read('customer', {
-						where: {
-							not: {
-								orders: { some: { status: { eq: 'open' }, address: { city: { eq: 'Singapore' } } } }
-							}
-						},
-						order_by: 'code',
-						all: true
-					})
-				);
-				expect(complement.rows.map((row) => row.code)).toEqual(['empty', 'split']);
+				const separate = yield* query(cat, pg, 'customer', {
+					where: {
+						and: [
+							{ orders: { some: { status: { eq: 'open' } } } },
+							{ orders: { some: { address: { city: { eq: 'Singapore' } } } } }
+						]
+					},
+					order_by: 'code',
+					all: true
+				});
+				expect(separate.rows.map((row) => row['code'])).toEqual(['same', 'split']);
+				const complement = yield* query(cat, pg, 'customer', {
+					where: {
+						not: {
+							orders: { some: { status: { eq: 'open' }, address: { city: { eq: 'Singapore' } } } }
+						}
+					},
+					order_by: 'code',
+					all: true
+				});
+				expect(complement.rows.map((row) => row['code'])).toEqual(['empty', 'split']);
 			})
 	);
 
 	it.effect('decodes exact aggregate metrics and pages grouped buckets', () =>
 		Effect.gen(function* () {
+			const cat = catalog_of(shop);
 			const pg = yield* database;
 			yield* script(pg, `${(yield* build(shop)).join(';\n')};`);
-			const db = store(shop),
-				execute = run(pg);
-			const customer = first(
-				yield* execute(yield* db.create('customer', { code: 'C', name: 'C' }))
-			);
-			yield* execute(
-				yield* db.create('order', [
-					{ number: 'A', customer: customer.id, placed_on: '2026-10-01', total: '1.20' },
-					{
-						number: 'B',
-						customer: customer.id,
-						placed_on: '2026-10-02',
-						total: '2.30',
-						status: 'shipped'
-					}
-				])
-			);
-			const totals = yield* execute(
-				yield* db.aggregate('order', {
-					count: true,
-					sum: ['total'],
-					avg: ['total'],
-					min: ['placed_on', 'customer.code']
-				})
-			);
-			expectTypeOf(totals.count).toEqualTypeOf<number>();
-			expectTypeOf(totals.sum.total).toEqualTypeOf<string | null>();
-			expect(totals.count).toBe(2);
-			expect(Number(totals.sum.total)).toBe(3.5);
-			expect(Number(totals.avg.total)).toBe(1.75);
-			expect(totals.min).toEqual({ placed_on: '2026-10-01', 'customer.code': 'C' });
-			const grouped = yield* execute(
-				yield* db.aggregate('order', { by: 'status', count: true, limit: 1 })
-			);
-			expect(first(grouped.rows).key.status).toBe('open');
+			const customerId =
+				required(
+					(yield* exec(pg)({
+						text: "INSERT INTO customer (id, code, name) VALUES (uuidv7(), 'C', 'C') RETURNING id",
+						params: []
+					}))[0]
+				)['id'] ?? null;
+			yield* exec(pg)({
+				text: `INSERT INTO "order" (id, number, customer, placed_on, total, status) VALUES
+					(uuidv7(), 'A', $1, '2026-10-01', 1.20, 'open'),
+					(uuidv7(), 'B', $1, '2026-10-02', 2.30, 'shipped')`,
+				params: [customerId]
+			});
+			const totals = yield* agg(cat, pg, 'order', {
+				count: true,
+				sum: ['total'],
+				avg: ['total'],
+				min: ['placed_on', 'customer.code']
+			});
+			expect(totals['count']).toBe(2);
+			expect(Number(obj(totals['sum'])['total'])).toBe(3.5);
+			expect(Number(obj(totals['avg'])['total'])).toBe(1.75);
+			expect(totals['min']).toEqual({ placed_on: '2026-10-01', 'customer.code': 'C' });
+			const grouped = yield* agg(cat, pg, 'order', { by: 'status', count: true, limit: 1 });
+			expect(obj(required(grouped.rows[0])['key'])['status']).toBe('open');
 			expect(grouped.next).not.toBeNull();
-			const next = yield* execute(
-				yield* db.aggregate('order', {
-					by: 'status',
-					count: true,
-					limit: 1,
-					after: grouped.next ?? ''
-				})
-			);
-			expect(first(next.rows).key.status).toBe('shipped');
+			const next = yield* agg(cat, pg, 'order', {
+				by: 'status',
+				count: true,
+				limit: 1,
+				after: grouped.next ?? ''
+			});
+			expect(obj(required(next.rows[0])['key'])['status']).toBe('shipped');
 			// several buckets at once, one through a one-relation
-			const crossed = yield* execute(
-				yield* db.aggregate('order', { by: ['status', 'customer.code'], count: true, all: true })
-			);
-			expect(crossed.rows.map((row) => [row.key, row.count])).toEqual([
+			const crossed = yield* agg(cat, pg, 'order', {
+				by: ['status', 'customer.code'],
+				count: true,
+				all: true
+			});
+			expect(crossed.rows.map((row) => [row['key'], row['count']])).toEqual([
 				[{ status: 'open', 'customer.code': 'C' }, 1],
 				[{ status: 'shipped', 'customer.code': 'C' }, 1]
 			]);
-			const empty = yield* execute(
-				yield* db.aggregate('order', {
-					where: { number: { eq: 'missing' } },
-					count: true,
-					sum: ['total']
-				})
-			);
+			const empty = yield* agg(cat, pg, 'order', {
+				where: { number: { eq: 'missing' } },
+				count: true,
+				sum: ['total']
+			});
 			expect(empty).toEqual({ count: 0, sum: { total: null } });
 			// a malformed grouped aggregate names the shape it takes
-			for (const [q, cause] of [
+			for (const [spec, cause] of [
 				[{ by: 'status', count: true }, 'an aggregate with `by` states { limit } or { all: true }'],
 				[{ by: 'status', measures: { total: 'sum' }, all: true }, "aggregate takes no 'measures'"]
 			] as const)
-				expect((yield* Effect.flip(aggregate(db.catalog, 'order', q))).message).toContain(
+				expect((yield* Effect.flip(aggregate(cat, 'order', spec))).message).toContain(
 					`${cause}: { by?, count?: true, sum?|avg?|min?|max?: [field], where?, limit | all: true }`
 				);
-			const filtered = yield* execute(
-				yield* db.read('order', { where: { total: { eq: '1.20' } }, all: true })
+			const filtered = yield* query(cat, pg, 'order', {
+				where: { total: { eq: '1.20' } },
+				all: true
+			});
+			expect(filtered.rows.map((row) => row['number'])).toEqual(['A']);
+		})
+	);
+
+	it.effect('queries and sorts nested json shapes and uses identity and polymorphic keys', () =>
+		Effect.gen(function* () {
+			const declaration = schema({
+				owner: table({ key: 'identity', fields: { name: { kind: 'text' } } }),
+				tenant: table({
+					key: ['handle'],
+					fields: { handle: { kind: 'text' }, name: { kind: 'text' } }
+				}),
+				document: table({
+					key: 'identity',
+					fields: {
+						payload: {
+							kind: 'json',
+							shape: {
+								kind: 'object',
+								fields: {
+									location: {
+										kind: 'object',
+										fields: { city: { kind: 'text' }, floor: { kind: 'int' } }
+									},
+									tags: { kind: 'text', many: true },
+									price: { kind: 'decimal', scale: 2, optional: true }
+								}
+							}
+						},
+						amounts: { kind: 'decimal', scale: 2, many: true, default: [] },
+						owner: { kind: 'ref', to: 'owner' },
+						about: { kind: 'ref', to: ['owner', 'tenant'], optional: true }
+					}
+				})
+			});
+			const cat = catalog_of(declaration);
+			const pg = yield* database;
+			yield* script(pg, `${(yield* build(declaration)).join(';\n')};`);
+			const ownerId =
+				required(
+					(yield* exec(pg)({
+						text: "INSERT INTO owner (name) VALUES ('Ann') RETURNING id",
+						params: []
+					}))[0]
+				)['id'] ?? null;
+			yield* script(
+				pg,
+				"INSERT INTO tenant (handle, name) VALUES ('acme', 'Acme'), ('beta', 'Beta');"
 			);
-			expect(filtered.rows.map((row) => row.number)).toEqual(['A']);
+			const tenants = yield* query(cat, pg, 'tenant', {
+				order_by: { handle: 'desc' },
+				all: true
+			});
+			expect(tenants.rows.map((row) => row['handle'])).toEqual(['beta', 'acme']);
+			const payload = {
+				location: { city: 'Seoul', floor: 4 },
+				tags: ['a'],
+				price: '0.25'
+			};
+			const docId =
+				required(
+					(yield* exec(pg)({
+						text: `INSERT INTO document (payload, owner, about__owner, amounts)
+							VALUES ($1::jsonb, $2, $2, '["0.80","2"]'::jsonb) RETURNING id`,
+						params: [payload, ownerId]
+					}))[0]
+				)['id'] ?? null;
+			const fetched = yield* exec(pg)(
+				yield* compile_gets(cat, 'document', [String(docId)], { fields: null, relations: {} })
+			);
+			expect(obj(required(fetched[0])['j'])['id']).toBe(docId);
+			const page = yield* query(cat, pg, 'document', {
+				where: {
+					payload: { location: { floor: { gte: 4 } }, tags: { some: { eq: 'a' } } },
+					owner: { eq: ownerId }
+				},
+				order_by: { 'payload.location.city': 'asc' },
+				all: true
+			});
+			expect(obj(obj(required(page.rows[0])['payload'])['location'])['city']).toBe('Seoul');
+			yield* exec(pg)({
+				text: `INSERT INTO document (payload, owner, about__tenant)
+					VALUES ($1::jsonb, $2, 'acme')`,
+				params: [payload, ownerId]
+			});
+			const references = yield* query(cat, pg, 'document', {
+				with: {
+					owner: { select: { name: true } },
+					about: {
+						owner: { select: { name: true } },
+						tenant: { select: { name: true } }
+					}
+				},
+				order_by: 'id',
+				all: true
+			});
+			expect(
+				references.rows.map((row) => [obj(row['owner'])['name'], obj(row['about'])['model']])
+			).toEqual([
+				['Ann', 'owner'],
+				['Ann', 'tenant']
+			]);
+			expect(
+				(yield* Effect.flip(
+					read(cat, 'document', {
+						with: { payload: true },
+						all: true
+					})
+				)).code
+			).toBe('invalid');
 		})
 	);
 
 	it.effect(
-		'queries and sorts nested json shapes, validates atomic changes, and uses identity keys',
+		'filters inline discriminated unions by discriminator and guarded arm predicates without cross-arm cast errors',
 		() =>
 			Effect.gen(function* () {
 				const declaration = schema({
-					owner: table({ key: 'identity', fields: { name: { kind: 'text' } } }),
-					tenant: table({
-						key: ['handle'],
-						fields: { handle: { kind: 'text' }, name: { kind: 'text' } }
-					}),
-					document: table({
-						key: 'identity',
+					terms: table({
 						fields: {
-							payload: {
+							label: { kind: 'text' },
+							rate: {
 								kind: 'json',
+								optional: true,
 								shape: {
-									kind: 'object',
-									fields: {
-										location: {
-											kind: 'object',
-											fields: { city: { kind: 'text' }, floor: { kind: 'int' } }
-										},
-										tags: { kind: 'text', many: true },
-										price: { kind: 'decimal', scale: 2, optional: true }
+									kind: 'union',
+									by: 'unit',
+									arms: {
+										MONTHLY: { amount: { kind: 'number' } },
+										CUSTOM: { amount: { kind: 'text' }, note: { kind: 'text' } }
 									}
 								}
-							},
-							amounts: { kind: 'decimal', scale: 2, many: true, default: [] },
-							owner: { kind: 'ref', to: 'owner' },
-							about: { kind: 'ref', to: ['owner', 'tenant'], optional: true }
+							}
 						}
 					})
 				});
+				const cat = catalog_of(declaration);
 				const pg = yield* database;
 				yield* script(pg, `${(yield* build(declaration)).join(';\n')};`);
-				const db = store(declaration),
-					execute = run(pg);
-				const owner = first(yield* execute(yield* db.create('owner', { name: 'Ann' })));
-				const tenant = first(
-					yield* execute(yield* db.create('tenant', { handle: 'acme', name: 'Acme' }))
+				yield* script(
+					pg,
+					`INSERT INTO terms (id, label, rate) VALUES
+						(uuidv7(), 'low', '{"unit":"MONTHLY","amount":3000}'::jsonb),
+						(uuidv7(), 'high', '{"unit":"MONTHLY","amount":6500}'::jsonb),
+						(uuidv7(), 'custom', '{"unit":"CUSTOM","amount":"TBD","note":"plus bonus"}'::jsonb),
+						(uuidv7(), 'empty', NULL);`
 				);
-				yield* execute(yield* db.create('tenant', { handle: 'beta', name: 'Beta' }));
-				const tenants = yield* execute(
-					yield* db.read('tenant', { order_by: { handle: 'desc' }, all: true })
-				);
-				expect(tenants.rows.map((row) => row.handle)).toEqual(['beta', 'acme']);
-				const document = first(
-					yield* execute(
-						yield* db.create('document', {
-							payload: {
-								location: { city: 'Seoul', floor: 4 },
-								tags: ['a'],
-								price: '0.25'
-							},
-							owner: owner.id,
-							about: { model: 'owner', id: owner.id },
-							amounts: ['0.80', '2']
-						})
-					)
-				);
-				expectTypeOf(document.id).toEqualTypeOf<number>();
-				expect((yield* execute(yield* db.get('document', { id: document.id })))?.id).toBe(
-					document.id
-				);
-				const page = yield* execute(
-					yield* db.read('document', {
-						where: {
-							payload: { location: { floor: { gte: 4 } }, tags: { some: { eq: 'a' } } },
-							owner: { eq: owner.id }
-						},
-						order_by: { 'payload.location.city': 'asc' },
-						all: true
-					})
-				);
-				expect(first(page.rows).payload.location.city).toBe('Seoul');
-				const changed = first(
-					yield* execute(
-						yield* db.update('document', {
-							key: { id: document.id },
-							set: {
-								payload: { $patch: { location: { floor: 5 }, price: '2.50' } },
-								amounts: { $append: ['1.20'] }
-							}
-						})
-					)
-				);
-				expect(changed.payload.location).toEqual({ city: 'Seoul', floor: 5 });
-				expect(Number(changed.payload.price)).toBe(2.5);
-				expect(changed.amounts.map((amount) => amount.toString())).toEqual(['0.80', '2', '1.20']);
-				const rejected = yield* Effect.flip(
-					db.update('document', {
-						key: { id: document.id },
-						set: { amounts: ['NaN'] }
-					})
-				);
-				expect(rejected.code).toBe('invalid');
-				const persisted = yield* execute(yield* db.get('document', { id: document.id }));
-				expect(persisted?.amounts.map((amount) => amount.toString())).toEqual([
-					'0.80',
-					'2',
-					'1.20'
+				const labels = (where: { readonly [k: string]: unknown }) =>
+					Effect.map(query(cat, pg, 'terms', { where, order_by: 'label', all: true }), (page) =>
+						page.rows.map((row) => String(row['label']))
+					);
+				expect(yield* labels({ rate: { unit: { eq: 'MONTHLY' } } })).toEqual(['high', 'low']);
+				// CUSTOM row has string 'TBD' in `amount`: CASE WHEN arm guard prevents float8 cast error
+				expect(yield* labels({ rate: { MONTHLY: { amount: { gt: 5000 } } } })).toEqual(['high']);
+				// negation inside MONTHLY excludes CUSTOM and null rows
+				expect(yield* labels({ rate: { MONTHLY: { not: { amount: { eq: 3000 } } } } })).toEqual([
+					'high'
 				]);
-				yield* execute(
-					yield* db.create('document', {
-						payload: document.payload,
-						owner: owner.id,
-						about: { model: 'tenant', id: tenant.handle }
-					})
-				);
-				const references = yield* execute(
-					yield* db.read('document', {
-						with: {
-							owner: { select: { name: true } },
-							about: {
-								owner: { select: { name: true } },
-								tenant: { select: { name: true } }
-							}
-						},
-						order_by: 'id',
-						all: true
-					})
-				);
-				expect(references.rows.map((row) => [row.owner.name, row.about?.model])).toEqual([
-					['Ann', 'owner'],
-					['Ann', 'tenant']
+				expect(yield* labels({ rate: { CUSTOM: { note: { like: '%bonus%' } } } })).toEqual([
+					'custom'
 				]);
-				const extraKey = { id: document.id, extra: 'no' };
-				expect((yield* Effect.flip(db.get('document', extraKey))).code).toBe('invalid');
+				// unknown arm or discriminator value is refused at decode
 				expect(
 					(yield* Effect.flip(
-						read(db.catalog, 'document', {
-							with: { payload: true },
+						read(cat, 'terms', {
+							where: { rate: { WEEKLY: { amount: { gt: 100 } } } },
 							all: true
 						})
+					)).code
+				).toBe('invalid');
+				expect(
+					(yield* Effect.flip(
+						read(cat, 'terms', { where: { rate: { unit: { eq: 'WEEKLY' } } }, all: true })
 					)).code
 				).toBe('invalid');
 			})
 	);
 
-	it.effect('filters inline discriminated unions by discriminator and guarded arm predicates without cross-arm cast errors', () =>
+	it.effect('matches normalized addresses through native text predicates', () =>
+		Effect.gen(function* () {
+			const cat = catalog_of(shop);
+			const pg = yield* database;
+			yield* script(pg, `${(yield* build(shop)).join(';\n')};`);
+			yield* script(
+				pg,
+				`INSERT INTO tenant (handle, name) VALUES
+					('email', 'Person@Example.TEST'),
+					('phone', '+82 (10) 1234-5678');`
+			);
+			const page = yield* query(cat, pg, 'tenant', {
+				where: {
+					or: [
+						{ name: { folded: 'person@example.test' } },
+						{ name: { digits: '821012345678' } }
+					]
+				},
+				order_by: 'handle',
+				all: true
+			});
+			expect(page.rows.map((row) => row['handle'])).toEqual(['email', 'phone']);
+		})
+	);
+
+	it.effect('selects the first matching row per group before seeking the next page', () =>
+		Effect.gen(function* () {
+			const cat = catalog_of(shop);
+			const pg = yield* database;
+			yield* script(pg, `${(yield* build(shop)).join(';\n')};`);
+			yield* script(
+				pg,
+				`INSERT INTO environment (tenant, name, generation) VALUES
+					('a', 'old', 1),
+					('a', 'first', 3),
+					('a', 'tie', 3),
+					('b', 'old', 1),
+					('b', 'current', 2),
+					('b', 'excluded', 4);`
+			);
+			const spec = {
+				first_per: ['tenant'],
+				order_by: { generation: 'desc' },
+				where: { generation: { lt: 4 } },
+				limit: 1
+			} as const;
+			const first = yield* query(cat, pg, 'environment', spec);
+			expect(first.rows.map((row) => [row['tenant'], row['name']])).toEqual([['a', 'first']]);
+			expect(first.next).not.toBeNull();
+			const second = yield* query(cat, pg, 'environment', {
+				...spec,
+				after: first.next ?? ''
+			});
+			expect(second.rows.map((row) => [row['tenant'], row['name']])).toEqual([['b', 'current']]);
+			expect(second.next).toBeNull();
+		})
+	);
+
+	it.effect(
+		'reads every relation kind in one statement: one, many, many-to-many, polymorphic, self',
+		() =>
+			Effect.gen(function* () {
+				const cat = catalog_of(shop);
+				const pg = yield* database;
+				yield* script(pg, `${(yield* build(shop)).join(';\n')};`);
+				const customerId =
+					required(
+						(yield* exec(pg)({
+							text: "INSERT INTO customer (id, code, name) VALUES (uuidv7(), 'C', 'C') RETURNING id",
+							params: []
+						}))[0]
+					)['id'] ?? null;
+				const orderId =
+					required(
+						(yield* exec(pg)({
+							text: `INSERT INTO "order" (id, number, customer, placed_on, total)
+								VALUES (uuidv7(), 'SO-9', $1, '2026-10-09', 9) RETURNING id`,
+							params: [customerId]
+						}))[0]
+					)['id'] ?? null;
+				yield* exec(pg)({
+					text: `INSERT INTO line (id, "order", sku, qty) VALUES
+						(uuidv7(), $1, 'A', 3),
+						(uuidv7(), $1, 'B', 2)`,
+					params: [orderId]
+				});
+				const tagId =
+					required(
+						(yield* exec(pg)({
+							text: "INSERT INTO tag (id, label) VALUES (uuidv7(), 'rush') RETURNING id",
+							params: []
+						}))[0]
+					)['id'] ?? null;
+				yield* exec(pg)({
+					text: 'INSERT INTO order_tag (id, "order", tag) VALUES (uuidv7(), $1, $2)',
+					params: [orderId, tagId]
+				});
+				yield* exec(pg)({
+					text: `INSERT INTO note (id, body, about__customer, about__order) VALUES
+						(uuidv7(), 'on customer', $1, NULL),
+						(uuidv7(), 'on order', NULL, $2)`,
+					params: [customerId, orderId]
+				});
+				const bossId =
+					required(
+						(yield* exec(pg)({
+							text: "INSERT INTO employee (id, name) VALUES (uuidv7(), 'Boss') RETURNING id",
+							params: []
+						}))[0]
+					)['id'] ?? null;
+				yield* exec(pg)({
+					text: "INSERT INTO employee (id, name, manager) VALUES (uuidv7(), 'Ann', $1)",
+					params: [bossId]
+				});
+
+				const page = yield* query(cat, pg, 'order', {
+					where: { number: { eq: 'SO-9' } },
+					select: { number: true },
+					with: {
+						customer: { select: { code: true } },
+						lines: { order_by: { sku: 'asc' }, limit: 10, select: { sku: true, qty: true } },
+						tags: { all: true, select: { label: true } },
+						notes: { all: true, select: { body: true } }
+					},
+					limit: 1
+				});
+				const row = required(page.rows[0]);
+				expect(obj(row['customer'])['code']).toBe('C');
+				expect(list(row['lines']).map((line) => [line['sku'], line['qty']])).toEqual([
+					['A', 3],
+					['B', 2]
+				]);
+				expect(list(row['tags']).map((tag) => tag['label'])).toEqual(['rush']);
+				expect(list(row['notes']).map((note) => note['body'])).toEqual(['on order']);
+
+				const notes = yield* query(cat, pg, 'note', {
+					with: { about: { select: { id: true } } },
+					order_by: 'body',
+					all: true
+				});
+				expect(notes.rows.map((note) => obj(note['about'])['model'])).toEqual([
+					'customer',
+					'order'
+				]);
+
+				const team = yield* query(cat, pg, 'employee', {
+					where: { manager: { is_null: true } },
+					with: { reports: { all: true } },
+					all: true
+				});
+				expect(list(required(team.rows[0])['reports']).map((report) => report['name'])).toEqual([
+					'Ann'
+				]);
+			})
+	);
+
+	it.effect('gets by key across text, uuid, natural and composite keys', () =>
 		Effect.gen(function* () {
 			const declaration = schema({
-				terms: table({
-					fields: {
-						label: { kind: 'text' },
-						rate: {
-							kind: 'json',
-							optional: true,
-							shape: {
-								kind: 'union',
-								by: 'unit',
-								arms: {
-									MONTHLY: { amount: { kind: 'number' } },
-									CUSTOM: { amount: { kind: 'text' }, note: { kind: 'text' } }
-								}
-							}
-						}
-					}
-				})
+				item: table({ key: 'text', fields: { name: { kind: 'text' } } }),
+				tenant: shop.tables.tenant,
+				environment: shop.tables.environment,
+				customer: shop.tables.customer
 			});
+			const cat = catalog_of(declaration);
 			const pg = yield* database;
 			yield* script(pg, `${(yield* build(declaration)).join(';\n')};`);
-			const db = store(declaration),
-				execute = run(pg);
-			yield* execute(
-				yield* db.create('terms', [
-					{ label: 'low', rate: { unit: 'MONTHLY', amount: 3000 } },
-					{ label: 'high', rate: { unit: 'MONTHLY', amount: 6500 } },
-					{ label: 'custom', rate: { unit: 'CUSTOM', amount: 'TBD', note: 'plus bonus' } },
-					{ label: 'empty', rate: null }
-				])
+			yield* script(
+				pg,
+				`INSERT INTO item (id, name) VALUES ('a', 'Alpha'), ('b', 'Beta');
+				INSERT INTO tenant (handle, name) VALUES ('acme', 'Acme');
+				INSERT INTO environment (tenant, name) VALUES ('acme', 'main'), ('acme', 'dev');`
 			);
-			const labels = (
-				where: NonNullable<NonNullable<Parameters<typeof db.read<'terms'>>[1]>['where']>
-			) =>
-				Effect.gen(function* () {
-					const page = yield* execute(
-						yield* db.read('terms', { where, order_by: 'label', all: true })
-					);
-					return page.rows.map((r) => String(r.label));
-				});
-			expect(yield* labels({ rate: { unit: { eq: 'MONTHLY' } } })).toEqual(['high', 'low']);
-			// CUSTOM row has string 'TBD' in `amount`: CASE WHEN arm guard prevents float8 cast error
-			expect(yield* labels({ rate: { MONTHLY: { amount: { gt: 5000 } } } })).toEqual(['high']);
-			// negation inside MONTHLY excludes CUSTOM and null rows
-			expect(yield* labels({ rate: { MONTHLY: { not: { amount: { eq: 3000 } } } } })).toEqual(['high']);
-			expect(yield* labels({ rate: { CUSTOM: { note: { like: '%bonus%' } } } })).toEqual(['custom']);
-			// unknown arm or discriminator value is refused at decode
-			expect((yield* Effect.flip(read(db.catalog, 'terms', { where: { rate: { WEEKLY: { amount: { gt: 100 } } } }, all: true }))).code).toBe('invalid');
-			expect((yield* Effect.flip(read(db.catalog, 'terms', { where: { rate: { unit: { eq: 'WEEKLY' } } }, all: true }))).code).toBe('invalid');
+			const customerId = String(
+				required(
+					(yield* exec(pg)({
+						text: "INSERT INTO customer (id, code, name) VALUES (uuidv7(), 'C', 'Acme') RETURNING id",
+						params: []
+					}))[0]
+				)['id']
+			);
+
+			const textGets = yield* exec(pg)(
+				yield* compile_gets(cat, 'item', ['b', 'missing', 'a'], { fields: null, relations: {} })
+			);
+			expect(textGets.map((row) => row['j'])).toEqual([
+				{ id: 'b', name: 'Beta' },
+				null,
+				{ id: 'a', name: 'Alpha' }
+			]);
+			const uuidGets = yield* exec(pg)(
+				yield* compile_gets(cat, 'customer', [customerId, 'not-a-uuid'], {
+					fields: ['code', 'name'],
+					relations: {}
+				})
+			);
+			expect(uuidGets.map((row) => row['j'])).toEqual([
+				{ id: customerId, code: 'C', name: 'Acme' },
+				null
+			]);
+			// natural and composite keys are read by their key fields rather than `compile_gets`
+			expect(
+				(yield* Effect.flip(
+					compile_gets(cat, 'tenant', ['acme'], { fields: null, relations: {} })
+				)).code
+			).toBe('invalid');
+			expect(
+				(yield* Effect.flip(
+					compile_gets(cat, 'environment', ['acme'], { fields: null, relations: {} })
+				)).code
+			).toBe('invalid');
+
+			const env = yield* query(cat, pg, 'environment', {
+				where: { tenant: { eq: 'acme' }, name: { eq: 'dev' } },
+				limit: 1
+			});
+			expect(env.rows).toEqual([
+				{ tenant: 'acme', name: 'dev', generation: 0, deleted_at: null }
+			]);
+			const gone = yield* query(cat, pg, 'environment', {
+				where: { tenant: { eq: 'acme' }, name: { eq: 'gone' } },
+				limit: 1
+			});
+			expect(gone.rows).toEqual([]);
+			const tenant = yield* query(cat, pg, 'tenant', {
+				where: { handle: { eq: 'acme' } },
+				limit: 1
+			});
+			expect(tenant.rows).toEqual([{ handle: 'acme', name: 'Acme' }]);
 		})
+	);
+
+	it.effect(
+		'filters inline paths and list quantifiers, sorts by inline path, and refuses malformed reads',
+		() =>
+			Effect.gen(function* () {
+				const cat = catalog_of(shop);
+				const pg = yield* database;
+				yield* script(pg, `${(yield* build(shop)).join(';\n')};`);
+				const customerId =
+					required(
+						(yield* exec(pg)({
+							text: "INSERT INTO customer (id, code, name) VALUES (uuidv7(), 'C', 'C') RETURNING id",
+							params: []
+						}))[0]
+					)['id'] ?? null;
+				yield* exec(pg)({
+					text: `INSERT INTO "order" (id, number, customer, placed_on, total, address, events) VALUES
+						(uuidv7(), 'SO-1', $1, '2026-10-01', 1, '{"city":"Singapore","floor":1}'::jsonb, '[{"at":"2026-10-01T00:00:00.000Z","what":"placed"}]'::jsonb),
+						(uuidv7(), 'SO-2', $1, '2026-10-01', 2, '{"city":"Penang","floor":2}'::jsonb, '[{"at":"2026-10-01T00:00:00.000Z","what":"placed"},{"at":"2026-10-01T00:00:00.000Z","what":"shipped"}]'::jsonb)`,
+					params: [customerId]
+				});
+				const penang = yield* query(cat, pg, 'order', {
+					where: { address: { city: { eq: 'Penang' } } },
+					all: true
+				});
+				expect(penang.rows.map((order) => order['number'])).toEqual(['SO-2']);
+				const high = yield* query(cat, pg, 'order', {
+					where: { address: { floor: { gte: 2 } } },
+					all: true
+				});
+				expect(high.rows.map((order) => order['number'])).toEqual(['SO-2']);
+				const shipped = yield* query(cat, pg, 'order', {
+					where: { events: { some: { what: { eq: 'shipped' } } } },
+					all: true
+				});
+				expect(shipped.rows.map((order) => order['number'])).toEqual(['SO-2']);
+				const none = yield* query(cat, pg, 'order', {
+					where: { events: { none: { what: { eq: 'shipped' } } } },
+					all: true
+				});
+				expect(none.rows.map((order) => order['number'])).toEqual(['SO-1']);
+				const byCity = yield* query(cat, pg, 'order', {
+					order_by: { 'address.city': 'asc' },
+					all: true
+				});
+				expect(byCity.rows.map((order) => obj(order['address'])['city'])).toEqual([
+					'Penang',
+					'Singapore'
+				]);
+
+				// malformed read literals are refused with their path
+				expect(
+					yield* failure(read(cat, 'order', { where: { nope: { eq: 1 } }, all: true }))
+				).toContain("where.nope: unknown field 'nope' on 'order'");
+				expect(
+					yield* failure(read(cat, 'order', { where: { $or: { eq: 1 } }, all: true }))
+				).toContain("where.$or: '$or' is written 'or', no $");
+				expect(
+					yield* failure(read(cat, 'order', { where: { customer: { some: {} } }, all: true }))
+				).toContain('where.customer.some');
+				expect(
+					yield* failure(read(cat, 'order', { where: { total: { eq: 'x' } }, all: true }))
+				).toContain("'total' takes a decimal");
+			})
 	);
 });

@@ -220,7 +220,6 @@ export async function scriptedFuselage(script: Script) {
 	);
 	const native = await runtime.runPromise(Client);
 	const {
-		decode: _decode,
 		options: _options,
 		record_capabilities: _capabilities,
 		delete_verdict: _delete_verdict,

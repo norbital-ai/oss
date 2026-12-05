@@ -42,6 +42,7 @@ import type { NoticeInsert } from '../notifications/notify.ts';
 import { noticePiece } from '../notifications/queue.ts';
 import { catalog_of } from '../access/pred.ts';
 import { canonical, q, RECORD_LABEL_COLUMN } from '@norbital-ai/store';
+import { UUID_PATTERN } from '@norbital-ai/store/kind';
 import { FuselageError } from '../../protocol/errors.ts';
 import {
 	act,
@@ -65,7 +66,7 @@ import {
 	ApprovalStateSchema,
 	type ApprovalView
 } from '../../protocol/approval-view.ts';
-import { affectedTables, checked, compileCommit, committed, runCommit, type Commit, type CommitAnswer, type Write } from '../write/commit.ts';
+import { checked, compileCommit, committed, runCommit, type Commit, type CommitAnswer, type Write } from '../write/commit.ts';
 import { Chain, GATED, minter, decided } from '../write/sql.ts';
 import { EFFECT_DEPTH_MESSAGE, effectRun, enqueue, settleApprovalEffects, writerOf } from '../runs/queue.ts';
 import { syncOutboxPiece } from '../sync/write.ts';
@@ -226,7 +227,8 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 	const select = `SELECT id::text AS id, state, step, requestor, requestor_user, route, collection AS model, record, action, records, log,
 		to_json(at)#>>'{}' AS at_text FROM fus_approvals`;
 	const load = Effect.fn('Approvals.load')(function* (id: string) {
-		const rows = yield* db.rows(StoredRow, { text: `${select} WHERE id::text = $1`, params: [id] });
+		if (!UUID_PATTERN.test(id)) return null;
+		const rows = yield* db.rows(StoredRow, { text: `${select} WHERE id = $1::uuid`, params: [id] });
 		return rows[0] === undefined ? null : toStored(rows[0]);
 	});
 	/** An approval event keeps row ids when their current images no longer exist. */
@@ -555,7 +557,7 @@ ON CONFLICT (once) DO NOTHING`
 						`UPDATE fus_approvals a SET state = ${c.p(next.state)}, step = ${next.step}, route = ${c.p(route)}::jsonb,
 		records = ${held === null ? 'a.records' : `coalesce((SELECT h.records FROM ${held} h WHERE h.id=a.id),a.records)`},
 		log = log || jsonb_build_array(${labelled(c, entry, a.model, a.record)}), closed_at = NULL
-	WHERE id::text = ${c.p(a.id)} AND state = 'ChangesRequested' AND requestor = ${c.p(by)} AND ${GATED}`
+	WHERE id = ${c.p(a.id)}::uuid AND state = 'ChangesRequested' AND requestor = ${c.p(by)} AND ${GATED}`
 					);
 					c.assert(
 						'(SELECT count(*) FROM ap_resubmit) = 1',
@@ -782,7 +784,7 @@ ON CONFLICT (once) DO NOTHING`
 					// the request as loaded, locked: a concurrent move on it waits, then finds it moved
 					c.cte(
 						'ap_authorize',
-						`SELECT id FROM fus_approvals WHERE id::text = ${c.p(a.id)} AND state = ${c.p(a.state)} AND step = ${a.step}
+						`SELECT id FROM fus_approvals WHERE id = ${c.p(a.id)}::uuid AND state = ${c.p(a.state)} AND step = ${a.step}
 	AND jsonb_array_length(log) = ${a.log.length} AND ${GATED} FOR UPDATE`
 					);
 					c.assert(
@@ -838,23 +840,29 @@ ON CONFLICT (once) DO NOTHING`
 				);
 			}
 		};
+		const approvedLockTables = approved.flatMap((planned) => planned.lock?.tables ?? []);
 		const lockedTables = [
 			...new Set([
 				...(readGuards?.tables ?? []),
 				...plan.observations.map((observation) => observation.model),
-				...affectedTables(m, cat, [...plan.writes, ...deletions]),
-				...approved.flatMap((planned) => [
-					...(planned.lock?.tables ?? []),
-					...affectedTables(m, cat, planned.commit.writes)
-				]),
-				'fus_approvals',
-				'approval_request'
+				...approvedLockTables
 			])
 		].sort();
-		const decisionLock: Lock | undefined =
-			readGuards === undefined && plan.observations.length === 0 && approved.length === 0 && deletions.length === 0
-				? undefined
-				: { tables: lockedTables, mode: 'SHARE ROW EXCLUSIVE' };
+		const sortedRecordKeys = [
+			...new Set([
+				...a.records.map((r) => `rec:${r.model}:${r.id}`),
+				...plan.writes.map((w) => `rec:${w.model}:${w.id}`),
+				...deletions.map((w) => `rec:${w.model}:${w.id}`),
+				...carried.flatMap((c) => c.writes.map((w) => `rec:${w.model}:${w.id}`))
+			])
+		].sort();
+		const advisory = [`fus_approval:${a.id}`, ...sortedRecordKeys];
+		// Without read guards, rollback observations, or fingerprinted on_approved reads, serialize decisions
+		// and held records via keyed advisory locks + row FOR UPDATE instead of table-locking fus_approvals / approval_request.
+		const decisionLock: Lock =
+			lockedTables.length === 0
+				? { advisory }
+				: { tables: lockedTables, mode: 'SHARE ROW EXCLUSIVE', advisory };
 		const result = yield* Effect.result(
 			runCommit(
 				db,
@@ -866,7 +874,7 @@ ON CONFLICT (once) DO NOTHING`
 							? []
 							: [readGuardBaseline(a.id, readGuards, readGuards.sourceEpoch, refreshKey)])
 					],
-					...(decisionLock === undefined ? {} : { lock: decisionLock })
+					lock: decisionLock
 				}),
 				auth.actor,
 				false,
@@ -890,16 +898,19 @@ ON CONFLICT (once) DO NOTHING`
 		auth: Authority,
 		readable: Readable
 	) {
+		const validIds =
+			filter.ids === undefined ? undefined : filter.ids.filter((id) => UUID_PATTERN.test(id));
+		if (validIds !== undefined && validIds.length === 0) return [];
 		const rows = yield* db.rows(StoredRow, {
 			text: `${select}
-			WHERE ($1::jsonb IS NULL OR id::text IN (SELECT jsonb_array_elements_text($1::jsonb)))
+			WHERE ($1::jsonb IS NULL OR id = ANY(ARRAY(SELECT x::uuid FROM jsonb_array_elements_text($1::jsonb) x)))
 				AND (($2::text IS NULL OR collection = $2) AND ($3::jsonb IS NULL OR record IN (SELECT jsonb_array_elements_text($3::jsonb)))
 					OR EXISTS (SELECT 1 FROM jsonb_array_elements(records) r WHERE ($2::text IS NULL OR r->>'collection' = $2)
 						AND ($3::jsonb IS NULL OR r->>'id' IN (SELECT jsonb_array_elements_text($3::jsonb)))))
 				AND ($4 OR ${open_sql('state')})
 			ORDER BY at DESC, seq DESC LIMIT 200`,
 			params: [
-				filter.ids === undefined ? null : JSON.stringify(filter.ids),
+				validIds === undefined ? null : JSON.stringify(validIds),
 				filter.model ?? null,
 				filter.records === undefined ? null : JSON.stringify(filter.records),
 				filter.all === true
@@ -920,13 +931,15 @@ ON CONFLICT (once) DO NOTHING`
 				seen.push(a);
 		}
 		// a pending step no active member but the requester may decide: shown, never refused after the fact
-		const pending = seen.filter((a) => a.state === 'Pending').map((a) => a.id);
+		const pending = seen
+			.filter((a) => a.state === 'Pending' && UUID_PATTERN.test(a.id))
+			.map((a) => a.id);
 		const stalled = new Set(
 			pending.length === 0
 				? []
 				: (yield* db.rows(Schema.Struct({ id: Schema.String }), {
 						text: `SELECT a.id::text AS id FROM fus_approvals a
-							WHERE a.id::text IN (SELECT jsonb_array_elements_text($1::jsonb)) AND NOT EXISTS (
+							WHERE a.id = ANY(ARRAY(SELECT x::uuid FROM jsonb_array_elements_text($1::jsonb) x)) AND NOT EXISTS (
 								SELECT 1 FROM sys_user u WHERE u.active AND u.kind <> 'anonymous'
 								AND 'member:' || u.id <> a.requestor AND u.id::text IS DISTINCT FROM a.requestor_user
 								AND (CASE WHEN (a.route -> 'steps' -> a.step) ? 'all' THEN

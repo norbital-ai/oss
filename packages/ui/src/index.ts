@@ -5,9 +5,6 @@
 // is Svelte's generic-component shape over its own name-erased implementation.
 /** Live model rows grouped into state, enum or relation lanes; dragging a card updates its lane field under the viewer's grants. */
 export { default as Board } from './board/Board.svelte';
-/** A kanban board over a local row array with the exact lane, empty-state, card and modal chrome of `Board`. */
-export { default as LocalBoard } from './board/LocalBoard.svelte';
-export type { LocalBoardProps, LocalLane } from './board/LocalBoard.svelte';
 /** Live model points on our vector basemap, with clusters, a detail card, an optional side list, overlays and record opening; search and filters retain the viewer's read scope. */
 export { default as Map } from './map/Map.svelte';
 /** A record frame with its label, permissions, approvals, revision history and authored tabs; renders the registered representation or generated form. */
@@ -91,7 +88,12 @@ export {
 export { automation_outcome } from './actions/outcome.js';
 /** A page's write in one call: a `pending` flag while it runs, and its commit, hold or typed failure toasted. */
 export { use_act } from './actions/act.svelte.js';
-export { type DescribeStep, type UiContext, type ViewFuselage } from './client/contract.js';
+export {
+	type AgentSelection,
+	type DescribeStep,
+	type UiContext,
+	type ViewFuselage
+} from './client/contract.js';
 export { type Workspace } from './model/types.js';
 export { default as EmptyState } from './primitives/empty-state/EmptyState.svelte';
 export { default as TableSkeleton } from './read/TableSkeleton.svelte';
@@ -177,6 +179,8 @@ export {
 	Label,
 	Progress,
 	Qr,
+	/** Minimal modal listing active keyboard shortcuts registered by mounted surfaces, toggled with `?`. */
+	ShortcutHelp,
 	Spinner,
 	TAB_LEVEL,
 	Tabs,
@@ -257,6 +261,8 @@ export {
 	matches_shortcut,
 	aria_keyshortcuts,
 	format_shortcut,
+	register_shortcut_scope,
+	active_shortcut_scopes,
 	create_stick_to_bottom,
 	create_pagination,
 	page_range,
@@ -345,17 +351,6 @@ export {
 	Debounced,
 	use_debounce,
 	PersistedState,
-	register_control,
-	page_controls,
-	resolve_control,
-	invoke_control,
-	act_on_control,
-	describe_controls,
-	observe_controls,
-	notify_control_change,
-	create_ui_history,
-	with_source,
-	current_source,
 	type Disclosure,
 	type DisclosureOptions,
 	type Accordion as AccordionBehavior,
@@ -440,6 +435,8 @@ export {
 	type FocusTrap,
 	type FocusTrapOptions,
 	type ShortcutBinding,
+	type ShortcutDoc,
+	type ShortcutScope,
 	type StickToBottom,
 	type StickToBottomOptions,
 	type Pagination,
@@ -571,18 +568,7 @@ export {
 	type AriaPattern,
 	type PatternViolation,
 	type PersistedStateOptions,
-	type WatchOptions,
-	type ChangeSource,
-	type ControlAction,
-	type ControlChange,
-	type ControlChoice,
-	type ControlDescriptor,
-	type ControlInvokeResult,
-	type ControlSnapshot,
-	type PageControlsOptions,
-	type UiHistory,
-	type UiHistoryEntry,
-	type UiHistoryOptions
+	type WatchOptions
 } from './behaviors/index.js';
 export {
 	default as Surface,
@@ -597,16 +583,15 @@ export { default as Toaster } from './toast/toaster.svelte';
 export { toast } from './toast/toast.svelte.js';
 export { PinInput, PhoneVerify } from './pin-input/index.js';
 
-/** Studio's place in a page, and the preview and test report the shell's agent pane and Studio share. */
+/** Foundry's place in a page, and the preview and test report the shell's agent pane and Foundry share. */
 export { default as StudioSlot } from './studio/StudioSlot.svelte';
 export type { StudioMount, StudioProps } from './studio/slot.js';
 export { default as PreviewFrame } from './studio/PreviewFrame.svelte';
 export { default as TestResults } from './studio/TestResults.svelte';
 export { elapsed_text } from './studio/elapsed.js';
-/** The same tenant operational surface in Workspace Studio and a host's operator console. */
+/** The same tenant operational surface in Foundry and a host's operator console. */
 export { default as LogView } from './logs/LogView.svelte';
 export { default as WorkspaceOperations } from './workspaces/WorkspaceOperations.svelte';
-export { release_window } from './workspaces/filters.js';
 export type {
 	WorkspaceOperationsData,
 	WorkspaceScope,

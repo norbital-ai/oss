@@ -11,14 +11,10 @@ import {
 	format_shortcut,
 	inert_outside,
 	input_hints,
-	invoke_control,
 	is_span_free,
 	lock_scroll,
 	nearest_in_direction,
-	observe_controls,
-	page_controls,
 	prepare_announcements,
-	resolve_control,
 	set_announcer,
 	spatial_move,
 	stack_spans,
@@ -26,8 +22,7 @@ import {
 	text_to_cells,
 	toggle_tree_checked,
 	tree_checked_states,
-	tree_from_paths,
-	with_source
+	tree_from_paths
 } from '../src/behaviors/index.js';
 
 function must<T>(value: T | null | undefined, label: string): T {
@@ -161,7 +156,7 @@ it('verifies announcer, modal inert_outside & lock_scroll ref-counting, bridge_b
 	expect(spatial_move(elA, [elA, elB], 'right')).toBe(elB);
 });
 
-it('exercises P0/P1/P2 interactive behaviors, agent observability and upgraded UI primitives', async () => {
+it('exercises P0/P1/P2 interactive behaviors and upgraded UI primitives', async () => {
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
 	try {
 		const events: string[] = [];
@@ -216,7 +211,7 @@ it('exercises P0/P1/P2 interactive behaviors, agent observability and upgraded U
 		expect(fetchedQueries).toContain('sg@1');
 		expect(must(target.querySelector('[data-testid="async-status"]'), 'async-status').textContent).toBe('idle:sg-p0,sg-p1');
 
-		// 5. Menu keyboard, checkbox item, context menu & control bridge
+		// 5. Menu keyboard, checkbox item and context menu
 		must(target.querySelector<HTMLButtonElement>('[data-testid="menu-ctx"]'), 'menu-ctx').click();
 		flushSync();
 		expect(target.querySelector('[data-testid="menu-list"]')).not.toBeNull();
@@ -224,8 +219,8 @@ it('exercises P0/P1/P2 interactive behaviors, agent observability and upgraded U
 		boldItem.click();
 		flushSync();
 		expect(boldItem.getAttribute('aria-checked')).toBe('true');
-		// Checkbox stays open; invoking regular item closes it
-		expect(invoke_control('menu:test', 'select', ['rename']).ok).toBe(true);
+		// Checkbox stays open; activating regular item closes it
+		must(target.querySelector<HTMLButtonElement>('[data-menu-item="rename"]'), 'rename').click();
 		flushSync();
 		expect(events).toContain('menu:rename');
 		expect(target.querySelector('[data-testid="menu-list"]')).toBeNull();
@@ -410,45 +405,7 @@ it('exercises P0/P1/P2 interactive behaviors, agent observability and upgraded U
 		flushSync();
 		expect(document.activeElement).toBe(target.querySelector('[data-tb="copy"]'));
 
-		// 14. Agent observability: confirm gating, secret redaction, hidden filtering, source history undo
-		const visibleIds = page_controls().map((c) => c.id);
-		expect(visibleIds).toContain('custom:counter');
-		expect(visibleIds).toContain('custom:secret');
-		expect(visibleIds).not.toContain('custom:hidden');
-
-		const secretSnap = page_controls().find((c) => c.id === 'custom:secret');
-		expect(secretSnap?.secret).toBe(true);
-		expect(secretSnap?.state).toEqual({ value: '[redacted]' });
-
-		const resolved = resolve_control('Counter');
-		expect('entry' in resolved).toBe(true);
-
-		const observed: string[] = [];
-		const stopObserve = observe_controls((evt) => observed.push(`${evt.source}:${evt.id}:${evt.key}=${String(evt.value)}`));
-		try {
-			// Blocked without allow_confirm because element carries data-agent-confirm
-			const blocked = invoke_control('custom:counter', 'set', [42]);
-			expect(blocked.ok).toBe(false);
-			if (!blocked.ok) expect(blocked.confirm).toBe('Confirm counter update?');
-
-			// Allowed with explicit allow_confirm under agent source
-			const okRes = with_source('agent', () =>
-				invoke_control('custom:counter', 'set', [42], { allow_confirm: true })
-			);
-			expect(okRes.ok).toBe(true);
-			flushSync();
-			expect(must(target.querySelector('[data-testid="counter-val"]'), 'counter').textContent).toBe('42');
-			expect(observed).toEqual(['agent:custom:counter:value=42']);
-		} finally {
-			stopObserve();
-		}
-
-		// Undo only the agent's mutation
-		must(target.querySelector<HTMLButtonElement>('[data-testid="undo-agent"]'), 'undo-agent').click();
-		flushSync();
-		expect(must(target.querySelector('[data-testid="counter-val"]'), 'counter').textContent).toBe('0');
-
-		// 15. Upgraded primitives: Accordion roving + beforematch, TabStrip roving, Combobox activedescendant, Toast action
+		// 14. Upgraded primitives: Accordion roving + beforematch, TabStrip roving, Combobox activedescendant, Toast action
 		const acc1 = must(target.querySelector<HTMLButtonElement>('[data-testid="prim-acc-1"]'), 'prim-acc-1');
 		const acc2 = must(target.querySelector<HTMLButtonElement>('[data-testid="prim-acc-2"]'), 'prim-acc-2');
 		acc1.focus();

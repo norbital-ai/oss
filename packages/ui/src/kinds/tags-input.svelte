@@ -2,7 +2,6 @@
 	// `text many`: each entry a chip; Enter or a comma adds, Backspace on an empty box removes the last,
 	// ArrowLeft/Right navigates chips, double-click/Enter edits a chip in place.
 	import Icon from '@iconify/svelte';
-	import { untrack } from 'svelte';
 	import { create_token_input } from '../behaviors/index.js';
 	import { cn, ui_text } from '../primitives/utils.js';
 	import { CONTROL } from './classes.js';
@@ -21,12 +20,10 @@
 		invalid?: boolean;
 	} = $props();
 	const t = ui_text();
-	const controlId = untrack(() => id);
 	const tokens = create_token_input({
 		value: () => value,
 		on_change: (next) => on_change(next),
-		disabled: () => disabled,
-		...(controlId !== undefined ? { control: { id: `tags:${controlId}` } } : {})
+		disabled: () => disabled
 	});
 </script>
 

@@ -1,11 +1,10 @@
 // Headless control behaviors for standard interactive widgets:
-// - `create_switch`: WAI-ARIA `role="switch"` with Space/Enter toggle & agent registration
+// - `create_switch`: WAI-ARIA `role="switch"` with Space/Enter toggle
 // - `create_radio_group`: WAI-ARIA `radiogroup` + roving focus where selection follows focus
 // - `create_toggle_group`: single or multiple pressed toggle buttons with roving focus
 // - `create_number_input`: locale-aware number entry, Arrow/Page/Home/End stepping, `bind_repeat` steppers & scrub
 // - `create_rating`: star/score picker with Arrow/Home/End, hover preview & optional half-steps
 // - `create_toolbar`: single-tab-stop WAI-ARIA `role="toolbar"` roving focus container
-import { register_control } from './controls.svelte.js';
 import { bind_repeat } from './micro.svelte.js';
 import { create_roving_focus, type RovingOrientation } from './roving-focus.svelte.js';
 
@@ -16,7 +15,6 @@ export type SwitchOptions = {
 	readonly on_change?: (checked: boolean) => void;
 	readonly disabled?: () => boolean;
 	readonly label?: string;
-	readonly control?: { readonly id: string; readonly label?: string };
 };
 
 /** Headless WAI-ARIA switch behavior (`role="switch"`, `aria-checked`, Space/Enter toggle). */
@@ -33,24 +31,6 @@ export function create_switch(options: SwitchOptions = {}) {
 
 	function toggle(): void {
 		set_checked(!checked);
-	}
-
-	if (options.control !== undefined) {
-		const meta = options.control;
-		$effect(() =>
-			register_control({
-				id: meta.id,
-				kind: 'switch',
-				...(meta.label !== undefined ? { label: meta.label } : options.label !== undefined ? { label: options.label } : {}),
-				state: () => ({ checked, disabled }),
-				actions: {
-					toggle,
-					set: (v) => {
-						if (typeof v === 'boolean') set_checked(v);
-					}
-				}
-			})
-		);
 	}
 
 	return {
@@ -91,7 +71,6 @@ export type RadioGroupOptions = {
 	readonly orientation?: RovingOrientation;
 	readonly disabled?: (value: string) => boolean;
 	readonly label?: string;
-	readonly control?: { readonly id: string; readonly label?: string };
 };
 
 /**
@@ -115,24 +94,6 @@ export function create_radio_group(options: RadioGroupOptions) {
 		orientation: options.orientation ?? 'horizontal',
 		disabled: options.disabled
 	});
-
-	if (options.control !== undefined) {
-		const meta = options.control;
-		$effect(() =>
-			register_control({
-				id: meta.id,
-				kind: 'radio-group',
-				...(meta.label !== undefined ? { label: meta.label } : options.label !== undefined ? { label: options.label } : {}),
-				state: () => ({ value, items: options.items() }),
-				items: () => options.items().filter((v) => !options.disabled?.(v)).map((v) => ({ value: v, label: v })),
-				actions: {
-					select: (v) => {
-						if (typeof v === 'string') select(v);
-					}
-				}
-			})
-		);
-	}
 
 	return {
 		get value() {
@@ -176,7 +137,6 @@ export type ToggleGroupOptions = {
 	readonly orientation?: RovingOrientation;
 	readonly disabled?: (key: string) => boolean;
 	readonly label?: string;
-	readonly control?: { readonly id: string; readonly label?: string };
 };
 
 /** Headless toggle button group (`aria-pressed`, single or multi-select, roving focus). */
@@ -206,23 +166,6 @@ export function create_toggle_group(options: ToggleGroupOptions) {
 		orientation: options.orientation ?? 'horizontal',
 		disabled: options.disabled
 	});
-
-	if (options.control !== undefined) {
-		const meta = options.control;
-		$effect(() =>
-			register_control({
-				id: meta.id,
-				kind: 'toggle-group',
-				...(meta.label !== undefined ? { label: meta.label } : options.label !== undefined ? { label: options.label } : {}),
-				state: () => ({ pressed, items: options.items() }),
-				actions: {
-					toggle: (k) => {
-						if (typeof k === 'string') toggle(k);
-					}
-				}
-			})
-		);
-	}
 
 	return {
 		get pressed() {
@@ -268,7 +211,6 @@ export type NumberInputOptions = {
 	readonly locale?: string;
 	readonly disabled?: () => boolean;
 	readonly label?: string;
-	readonly control?: { readonly id: string; readonly label?: string };
 };
 
 /**
@@ -320,25 +262,6 @@ export function create_number_input(options: NumberInputOptions = {}) {
 	}
 
 	const text = $derived(editingText ?? format(value));
-
-	if (options.control !== undefined) {
-		const meta = options.control;
-		$effect(() =>
-			register_control({
-				id: meta.id,
-				kind: 'number-input',
-				...(meta.label !== undefined ? { label: meta.label } : options.label !== undefined ? { label: options.label } : {}),
-				state: () => ({ value, min: Number.isFinite(min) ? min : undefined, max: Number.isFinite(max) ? max : undefined }),
-				actions: {
-					set: (v) => {
-						if (typeof v === 'number' || v === null) commit(v);
-					},
-					increment: () => stepBy(step),
-					decrement: () => stepBy(-step)
-				}
-			})
-		);
-	}
 
 	return {
 		get value() {

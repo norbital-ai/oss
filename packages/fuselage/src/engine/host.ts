@@ -58,7 +58,7 @@ import { ApprovalsLive } from './approvals/approvals.ts';
 import { DecisionsLive } from './decision.ts';
 import { AdminAi } from './agent/settings.ts';
 import { IdentityLive } from './identity/session.ts';
-import { LiveHubLive } from './live/hub.ts';
+import { liveHub, LiveHubLive, type LiveHubOptions } from './live/hub.ts';
 import { DeadlinesLive } from './runs/deadlines.ts';
 import { RunHandlersLive, RunsLive, WakeLive } from './runs/index.ts';
 import { AutomationsLive } from './runs/invoke.ts';
@@ -135,7 +135,8 @@ export type EngineHost =
 	| Path.Path;
 
 export function EngineLive(
-	manifest: EngineManifest
+	manifest: EngineManifest,
+	liveOptions?: LiveHubOptions
 ): Layer.Layer<EngineServices, EngineError, EngineHost> {
 	const values = Layer.succeed(Manifest, layered(manifest));
 	const secrets = Secrets.layer(declared_secrets(manifest)).pipe(Layer.provideMerge(values));
@@ -196,7 +197,9 @@ export function EngineLive(
 	const wake = WakeLive.pipe(Layer.provideMerge(bottom));
 	const guest = GuestLive.pipe(Layer.provideMerge(wake));
 	const reads = ReadsLive.pipe(Layer.provideMerge(guest));
-	const live = LiveHubLive.pipe(Layer.provideMerge(reads));
+	const live = (liveOptions === undefined ? LiveHubLive : liveHub(liveOptions)).pipe(
+		Layer.provideMerge(reads)
+	);
 	const alerts = WorkspaceAlertsLive.pipe(Layer.provideMerge(live));
 	const ai = DecisionsLive.pipe(Layer.provideMerge(AdminAi), Layer.provideMerge(alerts));
 	const identity = IdentityLive.pipe(Layer.provideMerge(ai));

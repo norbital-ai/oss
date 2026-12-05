@@ -1,6 +1,7 @@
 import { expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
-import { schema, schema_objects, table } from '../src/index.ts';
+import { schema_objects } from '../src/index.ts';
+import { schema, table } from './support.ts';
 
 it.effect('keeps custom hidden vector columns and their HNSW index in the Store schema', () =>
 	Effect.gen(function* () {

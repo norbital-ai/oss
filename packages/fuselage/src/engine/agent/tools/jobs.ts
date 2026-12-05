@@ -3,7 +3,7 @@ import type { PortFailure, StudioRole, ToolBehavior } from '@norbital-ai/host-ap
 import type { Json } from '../../../decl/values.ts';
 import type { EngineError } from '../../errors.ts';
 import { bounded } from '../context.ts';
-import { isObj } from '../draft.ts';
+import { isObj } from '../json.ts';
 
 /** Long work: a host call past 30 s (at most 10 minutes), an ingest. */
 export const JOBS = { inlineMs: 30000, hostMs: 60000, waitMs: 120000, ingestMs: 600000 } as const;

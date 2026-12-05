@@ -661,7 +661,7 @@ describe('engine/write: per-verb callbacks', () => {
 
 describe('engine/write: locks and queued pieces', () => {
 	it.effect(
-		'a callback that read takes one sorted SHARE ROW EXCLUSIVE lock over write and read tables',
+		'a callback that read takes one sorted SHARE ROW EXCLUSIVE lock over fingerprinted read tables only',
 		() =>
 			Effect.gen(function* () {
 				const locks: (Lock | undefined)[] = [];
@@ -676,7 +676,23 @@ describe('engine/write: locks and queued pieces', () => {
 					bridge: () => ({ cross: () => Effect.succeed([]), tables: () => ['tags'] })
 				};
 				committed((yield* run({ verb: 'create', input: [{ title: 'a' }] }, engine)).outcome);
-				expect(locks).toEqual([{ tables: ['lines', 'orders', 'tags'], mode: 'SHARE ROW EXCLUSIVE' }]);
+				expect(locks).toEqual([{ tables: ['tags'], mode: 'SHARE ROW EXCLUSIVE' }]);
+			}).pipe(Effect.provide(fixture))
+	);
+
+	it.effect(
+		'a plain write with no read fingerprints takes no table-wide SHARE ROW EXCLUSIVE lock',
+		() =>
+			Effect.gen(function* () {
+				const locks: (Lock | undefined)[] = [];
+				const inner = db;
+				db = TenantDbService.typed({
+					read: inner.read,
+					write: (statement, lock) => (locks.push(lock), inner.write(statement, lock)),
+					transaction: (batch) => (locks.push(batch.lock), inner.transaction(batch))
+				});
+				committed((yield* run({ verb: 'create', input: [{ title: 'plain' }] })).outcome);
+				expect(locks).toEqual([undefined]);
 			}).pipe(Effect.provide(fixture))
 	);
 

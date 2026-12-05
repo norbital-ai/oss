@@ -1,25 +1,21 @@
-// Telegram bot pairing and delivery through the instance's guarded HttpClient.
+// Telegram bot pairing and delivery on `chatProvider` through the instance's guarded fetch.
 import { createHash } from 'node:crypto';
-import { Effect, Option, Predicate, Schema } from 'effect';
-import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
-import type { DriverOpen, OutboundAttachment } from '@norbital-ai/host-api';
+import { Predicate, Schema } from 'effect';
 import type { Json } from 'effect/Schema';
 import type { ProviderDef } from '../abi.ts';
-import { answerFailure, notConnected, ProviderUnavailable } from '../errors.ts';
 import {
-	blobOf,
-	field,
-	hostCall,
-	same,
-	str,
-	storedCredential,
-	withFetch,
-	type Obj
-} from '../util.ts';
+	BadRequest,
+	chatProvider,
+	nothing,
+	PlatformError,
+	Unverified,
+	type ChatConnection,
+	type ChatHost,
+	type Incoming
+} from '../chat/adapter.ts';
+import { blobOf, same, str, type Obj } from '../util.ts';
 
 const API = 'https://api.telegram.org';
-const MEDIA_MAX = 20 * 1024 * 1024;
-const Credential = Schema.Struct({ token: Schema.NonEmptyString });
 const BotSchema = Schema.Struct({ id: Schema.Number, username: Schema.optionalKey(Schema.String) });
 const Answer = Schema.Struct({
 	ok: Schema.Boolean,
@@ -29,7 +25,6 @@ const Answer = Schema.Struct({
 });
 const Sent = Schema.Struct({ message_id: Schema.Number });
 const File = Schema.Struct({ file_path: Schema.String });
-const Message = Schema.Struct({ to: Schema.NonEmptyString, text: Schema.String });
 type Bot = { readonly id: number; readonly username?: string };
 const UpdateMessage = Schema.StructWithRest(
 	Schema.Struct({
@@ -68,256 +63,206 @@ const Update = Schema.decodeUnknownOption(
 	})
 );
 
+const secretOf = (value: string) =>
+	createHash('sha256').update(`fuselage-telegram\u0000${value}`).digest('hex');
+
 export function telegram(o: { readonly api?: string } = {}): ProviderDef {
 	const api = o.api ?? API;
-	return {
-		_tag: 'ProviderDef',
+	const call = async <A>(
+		host: ChatHost,
+		schema: Schema.Decoder<A>,
+		token: string,
+		method: string,
+		body: Json | FormData
+	): Promise<A> => {
+		const response = await host.fetch(`${api}/bot${token}/${method}`, {
+			method: 'POST',
+			...(body instanceof FormData
+				? { body }
+				: { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+		});
+		let raw: unknown;
+		try {
+			raw = await response.json();
+		} catch {
+			throw new PlatformError(`Telegram ${method}: invalid response`, 502);
+		}
+		const answer = await Schema.decodeUnknownPromise(Answer)(raw).catch(() => {
+			throw new PlatformError(`Telegram ${method}: invalid response`, 502);
+		});
+		if (!answer.ok)
+			throw new PlatformError(
+				`Telegram ${method}: ${answer.description ?? response.status}`,
+				answer.error_code ?? response.status
+			);
+		return Schema.decodeUnknownPromise(schema)(answer.result).catch(() => {
+			throw new PlatformError(`Telegram ${method}: invalid result`, 502);
+		});
+	};
+	return chatProvider({
 		driver: 'telegram',
 		id: 'bot',
 		label: { en: 'Telegram bot', zh: 'Telegram 机器人' },
-		setup: {
-			kind: 'form',
-			steps: [
-				{
-					text: {
-						en: 'In Telegram, open @BotFather and send /newbot; choose a name and a username ending in "bot".',
-						zh: '在 Telegram 中打开 @BotFather 并发送 /newbot；选择一个名称和以 “bot” 结尾的用户名。'
-					},
-					href: 'https://t.me/BotFather'
+		via: { en: 'Official API', zh: '官方 API' },
+		consistency: 'webhook',
+		guide: 'https://t.me/BotFather',
+		webhook: false,
+		unpaired_status: 401,
+		steps: [
+			{
+				text: {
+					en: 'In Telegram, open @BotFather and send /newbot; choose a name and a username ending in "bot".',
+					zh: '在 Telegram 中打开 @BotFather 并发送 /newbot；选择一个名称和以 “bot” 结尾的用户名。'
 				},
-				{
-					text: {
-						en: 'Copy the token BotFather answers with and paste it below. This host registers its webhook with Telegram itself.',
-						zh: '复制 BotFather 回复的令牌并粘贴到下方。本主机会自行向 Telegram 注册 Webhook。'
-					}
-				},
-				{
-					text: {
-						en: 'For groups: add the bot to the group; it answers when mentioned or replied to.',
-						zh: '群组：将机器人加入群组；被提及或被回复时它会应答。'
-					}
+				href: 'https://t.me/BotFather'
+			},
+			{
+				text: {
+					en: 'Copy the token BotFather answers with and paste it below. This host registers its webhook with Telegram itself.',
+					zh: '复制 BotFather 回复的令牌并粘贴到下方。本主机会自行向 Telegram 注册 Webhook。'
 				}
-			],
-			fields: [
-				{
-					name: 'token',
-					label: { en: 'Bot token', zh: '机器人令牌' },
-					secret: true,
-					hint: '123456789:AA…'
-				}
-			]
-		},
-		test: {
-			to: {
-				name: 'to',
-				label: { en: 'Chat id', zh: '聊天 ID' },
-				hint: {
-					en: 'Your chat id with the bot: message it first',
-					zh: '您与机器人的聊天 ID：请先给它发一条消息'
+			},
+			{
+				text: {
+					en: 'For groups: add the bot to the group; it answers when mentioned or replied to.',
+					zh: '群组：将机器人加入群组；被提及或被回复时它会应答。'
 				}
 			}
+		],
+		fields: [
+			{
+				name: 'token',
+				label: { en: 'Bot token', zh: '机器人令牌' },
+				secret: true,
+				hint: '123456789:AA…',
+				validate: (v) =>
+					!v
+						? 'The bot token is required'
+						: !/^\d+:[\w-]+$/.test(v)
+							? 'The bot token does not look right'
+							: undefined
+			}
+		],
+		test_to: {
+			name: 'to',
+			label: { en: 'Chat id', zh: '聊天 ID' },
+			hint: {
+				en: 'Your chat id with the bot: message it first',
+				zh: '您与机器人的聊天 ID：请先给它发一条消息'
+			}
 		},
-		open: Effect.fn('Telegram.open')(function* (ctx: DriverOpen) {
-			const stored = yield* storedCredential(ctx, Credential);
-			let token: string | null = Option.isSome(stored) ? stored.value.token : null;
-			let bot: Bot | null = null;
-			const secret = (value: string) =>
-				createHash('sha256').update(`fuselage-telegram\u0000${value}`).digest('hex');
-			const call = <A>(
-				schema: Schema.Decoder<A>,
-				value: string,
-				method: string,
-				body: Json | FormData
-			) =>
-				withFetch(
-					ctx,
-					Effect.gen(function* () {
-						const request = HttpClientRequest.post(`${api}/bot${value}/${method}`);
-						const response = yield* HttpClient.execute(
-							body instanceof FormData
-								? request.pipe(HttpClientRequest.bodyFormData(body))
-								: request.pipe(HttpClientRequest.bodyJsonUnsafe(body))
-						).pipe(
-							Effect.mapError(
-								() => new ProviderUnavailable({ message: `Telegram ${method}: request failed` })
-							)
-						);
-						const answer = yield* HttpClientResponse.schemaBodyJson(Answer)(response).pipe(
-							Effect.mapError(
-								() => new ProviderUnavailable({ message: `Telegram ${method}: invalid response` })
-							)
-						);
-						if (!answer.ok)
-							return yield* Effect.fail(
-								answerFailure(
-									`Telegram ${method}: ${answer.description ?? response.status}`,
-									answer.error_code ?? response.status
-								)
-							);
-						return yield* Schema.decodeUnknownEffect(schema)(answer.result).pipe(
-							Effect.mapError(
-								() => new ProviderUnavailable({ message: `Telegram ${method}: invalid result` })
-							)
-						);
-					})
-				);
-			const connected = () =>
-				hostCall('report Telegram status', () =>
-					ctx.status({
-						state: 'connected',
-						account: bot?.username === undefined ? null : `@${bot.username}`,
-						about: bot?.username === undefined ? {} : { botName: `@${bot.username}` }
-					})
-				);
-			const activate = Effect.fn('Telegram.activate')(function* (value: string) {
-				bot = yield* call(BotSchema, value, 'getMe', {});
-				yield* call(Schema.Boolean, value, 'setWebhook', {
-					url: ctx.webhook_url,
-					secret_token: secret(value),
+		async connect({ token = '' }, host) {
+			if (!token) throw new PlatformError('The bot token is required', 400);
+			let bot: Bot;
+			try {
+				bot = await call(host, BotSchema, token, 'getMe', {});
+				await call(host, Schema.Boolean, token, 'setWebhook', {
+					url: host.webhook_url,
+					secret_token: secretOf(token),
 					allowed_updates: ['message', 'edited_message']
 				});
-			});
-			if (token !== null)
-				yield* activate(token).pipe(
-					Effect.andThen(connected),
-					Effect.catch((error) =>
-						hostCall('report Telegram status', () =>
-							ctx.status({
-								state: 'error',
-								error: `${error.message} — pair again with a working token`
-							})
-						)
-					)
-				);
-			const need = () =>
-				token === null
-					? Effect.fail(notConnected('the Telegram bot'))
-					: Effect.succeed(token);
-			return {
-				pair: Effect.fn('Telegram.pair')(function* (input: Json) {
-					const value = yield* field(input, 'token', 'The bot token', /^\d+:[\w-]+$/);
-					yield* activate(value);
-					yield* hostCall('store Telegram credential', () =>
-						ctx.credentials.write(new Map([['credential', { token: value }]]))
-					);
-					token = value;
-					yield* connected();
-				}),
-				unpair: () =>
-					Effect.gen(function* () {
-						if (token !== null)
-							yield* call(Schema.Boolean, token, 'deleteWebhook', {}).pipe(
-								Effect.tapCause(Effect.logWarning),
-								Effect.ignore
-							);
-						token = null;
-					}),
-				close: Effect.void,
-				send: Effect.fn('Telegram.send')(function* (
-					message: Json,
-					files: readonly OutboundAttachment[] = []
-				) {
-					const m = yield* Schema.decodeUnknownEffect(Message)(message).pipe(
-						Effect.mapError(() => answerFailure('a Telegram message needs `to` and `text`', 400))
-					);
-					const value = yield* need();
-					const [chat = '', , thread] = m.to.split(':');
-					const sent = yield* call(Sent, value, 'sendMessage', {
+			} catch (error) {
+				const message = `${error instanceof Error ? error.message : 'failed'} — pair again with a working token`;
+				throw error instanceof PlatformError
+					? new PlatformError(message, error.status, error.retry_after_ms, error.code)
+					: new PlatformError(message, 502);
+			}
+			const handle = bot.username === undefined ? null : `@${bot.username}`;
+			const connection: ChatConnection<'webhook'> = {
+				account: handle,
+				about: handle === null ? {} : { botName: handle },
+				async unpair() {
+					await call(host, Schema.Boolean, token, 'deleteWebhook', {});
+				},
+				async deliver(request, body) {
+					if (!same(request.headers.get('x-telegram-bot-api-secret-token') ?? '', secretOf(token)))
+						throw new Unverified('bad secret');
+					let payload: unknown;
+					try {
+						payload = JSON.parse(body);
+					} catch {
+						throw new BadRequest('Telegram update is not JSON');
+					}
+					const parsed = parseUpdate(payload, bot);
+					if (parsed === null) return nothing();
+					const { media, message } = parsed;
+					return {
+						messages: [
+							{
+								...message,
+								files:
+									media === null
+										? []
+										: [
+												{
+													name: media.name,
+													mime: media.mime,
+													...(media.bytes === undefined ? {} : { bytes: media.bytes }),
+													fetch: async () => {
+														const file = await call(host, File, token, 'getFile', {
+															file_id: media.fileId
+														});
+														const response = await host.fetch(
+															`${api}/file/bot${token}/${file.file_path}`
+														);
+														if (response.status >= 400)
+															throw new PlatformError(
+																`Telegram media: ${response.status}`,
+																response.status
+															);
+														return new Uint8Array(await response.arrayBuffer());
+													}
+												}
+											]
+							}
+						]
+					};
+				},
+				async send(thread, text, _key, files) {
+					const [chat = '', , topic] = thread.split(':');
+					const sent = await call(host, Sent, token, 'sendMessage', {
 						chat_id: chat,
-						text: m.text,
+						text,
 						// no preview: Telegram fetches a linked page with no click, so a link could carry data out
 						link_preview_options: { is_disabled: true },
-						...(thread === undefined ? {} : { message_thread_id: Number(thread) })
+						...(topic === undefined ? {} : { message_thread_id: Number(topic) })
 					});
 					for (const file of files) {
 						const form = new FormData();
 						form.set('chat_id', chat);
 						form.set('document', blobOf(file), file.name);
-						if (thread !== undefined) form.set('message_thread_id', thread);
-						yield* call(Sent, value, 'sendDocument', form);
+						if (topic !== undefined) form.set('message_thread_id', topic);
+						await call(host, Sent, token, 'sendDocument', form);
 					}
-					return { provider_id: `${chat}:${sent.message_id}` };
-				}),
+					return { id: `${chat}:${sent.message_id}` };
+				},
 				// a chat action lapses by itself (5 s): there is nothing to send to stop it
-				typing: (to: string, on: boolean) =>
-					Effect.gen(function* () {
-						if (!on) return;
-						const [chat = '', , thread] = to.split(':');
-						yield* call(Schema.Boolean, yield* need(), 'sendChatAction', {
-							chat_id: chat,
-							action: 'typing',
-							...(thread === undefined ? {} : { message_thread_id: Number(thread) })
-						});
-					}),
-				webhook: Effect.fn('Telegram.webhook')(function* (request: Request) {
-					if (
-						token === null ||
-						!same(request.headers.get('x-telegram-bot-api-secret-token') ?? '', secret(token))
-					)
-						return new Response(null, { status: 401 });
-					const payload = yield* Effect.tryPromise({
-						try: () => request.json(),
-						catch: () => new ProviderUnavailable({ message: 'Telegram update is not JSON' })
-					}).pipe(Effect.result);
-					if (payload._tag === 'Failure') return new Response(null, { status: 400 });
-					const parsed = telegramUpdate(payload.success, bot);
-					if (parsed === null) return new Response(null, { status: 200 });
-					const bins: Uint8Array[] = [];
-					let message: Json = parsed.message;
-					if (parsed.media !== null) {
-						const media = parsed.media,
-							value = token;
-						yield* withFetch(
-							ctx,
-							Effect.gen(function* () {
-								const file = yield* call(File, value, 'getFile', { file_id: media.fileId });
-								const response = yield* HttpClient.get(
-									`${api}/file/bot${value}/${file.file_path}`
-								).pipe(
-									Effect.mapError(
-										() => new ProviderUnavailable({ message: 'Telegram media request failed' })
-									)
-								);
-								const bytes = new Uint8Array(
-									yield* response.arrayBuffer.pipe(
-										Effect.mapError(
-											() => new ProviderUnavailable({ message: 'Telegram media body failed' })
-										)
-									)
-								);
-								if (response.status < 400 && bytes.byteLength <= MEDIA_MAX) {
-									bins.push(bytes);
-									message = {
-										...parsed.message,
-										attachments: [
-											{ name: media.name, mime: media.mime, bytes: bytes.byteLength, bin: 0 }
-										]
-									};
-								}
-							})
-						).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
-					}
-					yield* hostCall('store Telegram update', () =>
-						ctx.emit({
-							kind: 'messages',
-							messages: [message],
-							...(bins.length === 0 ? {} : { bins })
-						})
-					);
-					return new Response(null, { status: 200 });
-				})
+				async typing(thread, on) {
+					if (!on) return;
+					const [chat = '', , topic] = thread.split(':');
+					await call(host, Schema.Boolean, token, 'sendChatAction', {
+						chat_id: chat,
+						action: 'typing',
+						...(topic === undefined ? {} : { message_thread_id: Number(topic) })
+					});
+				}
 			};
-		})
-	};
+			return connection;
+		}
+	});
 }
 
 /** Media the link downloads through the Bot API before it emits the event (its bytes become a `bin`). */
 export type TelegramMedia = { fileId: string; name: string; mime: string; bytes?: number };
-/** One Bot API update → the wire message (`message` or `edited_message`), or `null` for updates the link ignores. */
-export function telegramUpdate(
+
+function parseUpdate(
 	update: unknown,
 	bot: Bot | null
-): { message: Obj; media: TelegramMedia | null } | null {
+): {
+	message: Incoming;
+	invocation: 'direct' | 'mention' | 'reply' | 'ambient';
+	media: TelegramMedia | null;
+} | null {
 	const decoded = Update(update);
 	if (decoded._tag === 'None') return null;
 	const edited = decoded.value.edited_message !== undefined;
@@ -336,8 +281,10 @@ export function telegramUpdate(
 			: chatId;
 	const sent_at = new Date(msg.date * 1000).toISOString();
 	const media = mediaOf(msg);
+	const invocation = group ? invocationOf(msg, text, bot) : 'direct';
 	return {
 		media,
+		invocation,
 		message: {
 			// a Bot API message id is per chat, so the chat is part of the provider id
 			id: `${chatId}:${msg.message_id}`,
@@ -349,18 +296,41 @@ export function telegramUpdate(
 			from: { handle: String(msg.from?.id ?? ''), name: name === '' ? null : name },
 			reply_to:
 				msg.reply_to_message === undefined ? null : `${chatId}:${msg.reply_to_message.message_id}`,
-			invocation: group ? invocationOf(msg, text, bot) : 'direct',
-			...(edited
-				? {
-						version: new Date((msg.edit_date ?? msg.date) * 1000).toISOString()
-					}
-				: {}),
+			mentioned: invocation === 'mention',
+			replied_to: invocation === 'reply',
+			...(edited ? { version: new Date((msg.edit_date ?? msg.date) * 1000).toISOString() } : {})
+		}
+	};
+}
+
+/** One Bot API update → the wire message (`message` or `edited_message`), or `null` for updates the link ignores. */
+export function telegramUpdate(
+	update: unknown,
+	bot: Bot | null
+): { message: Obj; media: TelegramMedia | null } | null {
+	const parsed = parseUpdate(update, bot);
+	if (parsed === null) return null;
+	const { media, message, invocation } = parsed;
+	return {
+		media,
+		message: {
+			id: message.id,
+			thread: message.thread,
+			sent_at: message.sent_at,
+			text: message.text,
+			group: message.group ?? false,
+			...(message.title === undefined ? {} : { title: message.title }),
+			from: message.from,
+			reply_to: message.reply_to ?? null,
+			invocation,
+			...(message.version === undefined ? {} : { version: message.version }),
 			// named before its bytes: a file getFile refuses (over 20 MB) or a failed download stays on the message
 			attachments:
 				media === null ? [] : [{ name: media.name, mime: media.mime, bytes: media.bytes ?? 0 }]
 		}
 	};
 }
+
 /** A message's one file. `animation` also fills `document`, so the older field is enough for the same file. */
 function mediaOf(msg: Readonly<Record<string, unknown>>): TelegramMedia | null {
 	const sticker = Predicate.isObject(msg['sticker']) ? msg['sticker'] : {};
@@ -394,6 +364,7 @@ function mediaOf(msg: Readonly<Record<string, unknown>>): TelegramMedia | null {
 	}
 	return null;
 }
+
 /** What a message with no text says: the kinds the Bot API carries as fields, and a marker for what holds no content a bot can read. */
 function said(msg: Readonly<Record<string, unknown>>): string {
 	const field = (key: string) => (Predicate.isObject(msg[key]) ? msg[key] : null);
@@ -424,6 +395,7 @@ function said(msg: Readonly<Record<string, unknown>>): string {
 	if (field('rich_message') !== null) return '[rich message]';
 	return str(field('sticker')?.['emoji']) ?? '';
 }
+
 function invocationOf(
 	msg: typeof UpdateMessage.Type,
 	text: string,

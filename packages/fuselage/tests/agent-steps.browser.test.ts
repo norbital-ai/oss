@@ -141,15 +141,15 @@ it('renders dynamic flat ResultView for composed { table, totals } with zero nes
 			failed: false,
 			ms: 42,
 			args: JSON.stringify({ code: 'return { table: [], totals: {} };' }),
-			result: JSON.stringify({
-				answer: {
+			result: JSON.stringify(
+				JSON.stringify({
 					table: [
 						{ company: 'Client', score: 20, risk: 'high risk' },
 						{ company: 'Two jobs', score: 80, risk: 'watch' }
 					],
 					totals: { contacts: 3, projects: 4, activities: 2 }
-				}
-			}),
+				})
+			),
 			trace: []
 		}
 	};

@@ -38,6 +38,7 @@
 	import { workspaceConnection, type IntegrationSetupEntry } from '../integration/setup.ts';
 	import { SYSTEM_UI, type SystemUiIntent } from '../../protocol/system-ui.ts';
 	import DetailSheet from '../DetailSheet.svelte';
+	import SecretInput from '../SecretInput.svelte';
 	import Integrations from '../integration/Integrations.svelte';
 	import Teams from './Teams.svelte';
 	import SystemPage from '../SystemPage.svelte';
@@ -70,6 +71,8 @@
 		configuration?: SystemUiIntent | null;
 	} = $props();
 
+	const settingsUid = $props.id();
+	const secretInputId = `fuselage-secret-value-${settingsUid}`;
 	const TITLES: { readonly [k in SettingsTab]: string } = {
 		organization: 'Organization',
 		integrations: 'Integrations',
@@ -132,7 +135,17 @@
 				s.instances.some((i) => workspaceConnection(i, s.envoy_channels, declaredIntegrations)))
 	);
 	let mutationError = $state<string | null>(null);
-	const error = $derived(mutationError ?? settings.error?.message ?? null);
+	let brandSave = $state<
+		| { readonly _tag: 'idle' }
+		| { readonly _tag: 'saving' }
+		| { readonly _tag: 'error'; readonly message: string }
+	>({ _tag: 'idle' });
+	const error = $derived(
+		(brandSave._tag === 'error' ? brandSave.message : null) ??
+			mutationError ??
+			settings.error?.message ??
+			null
+	);
 	// Invalidation switches only the inner read, keeping the open integration sheet mounted while it refreshes.
 	const load = () =>
 		Effect.suspend(() => (invalidate === undefined ? settings.refetch() : Effect.sync(invalidate)));
@@ -276,7 +289,6 @@
 	// the workspace's logo, when the host lets an administrator edit it; a saved change reloads the shell's branding
 	// svelte-ignore state_referenced_locally
 	let brand = $state<{ logo: string | null }>({ logo: workspace.logo ?? null });
-	let savingBrand = $state(false);
 	const logoDirty = $derived(brand.logo !== (workspace.logo ?? null));
 	/** The host's ceiling on an inline logo (a `data:` URL's length). */
 	const LOGO_MAX = 256 * 1024;
@@ -286,23 +298,31 @@
 		reader.onload = () => {
 			const url = String(reader.result);
 			if (!/^data:image\/(png|svg\+xml|webp|jpeg);base64,/.test(url) || url.length > LOGO_MAX)
-				mutationError = t('The logo must be a PNG, SVG, WebP or JPEG image of at most 256 KiB.');
+				brandSave = {
+					_tag: 'error',
+					message: t('The logo must be a PNG, SVG, WebP or JPEG image of at most 256 KiB.')
+				};
 			else {
-				mutationError = null;
+				brandSave = { _tag: 'idle' };
 				brand.logo = url;
 			}
 		};
 		reader.readAsDataURL(file);
 	}
 	const saveBrand = Effect.fn('Settings.saveBrand')(function* () {
-		mutationError = null;
-		savingBrand = true;
-		try {
-			const r = yield* Effect.result(api.organization(brand.logo));
-			if (r._tag === 'Success') location.reload();
-			else mutationError = r.failure.message;
-		} finally {
-			savingBrand = false;
+		brandSave = { _tag: 'saving' };
+		const r = yield* Effect.result(api.organization(brand.logo)).pipe(
+			Effect.onInterrupt(() =>
+				Effect.sync(() => {
+					if (brandSave._tag === 'saving') brandSave = { _tag: 'idle' };
+				})
+			)
+		);
+		if (r._tag === 'Success') {
+			brandSave = { _tag: 'idle' };
+			location.reload();
+		} else {
+			brandSave = { _tag: 'error', message: r.failure.message };
 		}
 	});
 	const hasWorkspaceModel = $derived(fuselage.catalog['sys_workspace'] !== undefined);
@@ -516,10 +536,10 @@
 				<Button
 					type="button"
 					variant="outline"
-					disabled={savingBrand}
+					disabled={brandSave._tag === 'saving'}
 					onclick={() => fork(saveBrand())}
 				>
-					{savingBrand ? t('Saving…') : t('Save logo')}
+					{brandSave._tag === 'saving' ? t('Saving…') : t('Save logo')}
 				</Button>
 			{/if}
 		{/snippet}
@@ -1070,7 +1090,7 @@
 				]}
 			>
 				<form
-					class="flex flex-wrap items-end gap-2"
+					class="flex flex-col gap-1"
 					onsubmit={(e) => {
 						e.preventDefault();
 						fork(
@@ -1084,17 +1104,22 @@
 						);
 					}}
 				>
-					<label class="flex min-w-48 flex-1 flex-col gap-1 text-sm"
-						><span class="text-meta">{t('New value')}</span>
-						<Input
-							class="h-8"
-							type="password"
-							autocomplete="off"
-							required
-							bind:value={secretSheet.value}
-						/></label
-					>
-					<Button type="submit" disabled={secretSheet.value === ''}>{t('Set')}</Button>
+					<label for={secretInputId} class="text-meta text-sm">{t('New value')}</label>
+					<div class="flex flex-wrap items-start gap-2">
+						<div class="min-w-48 flex-1">
+							{#key secretSheet.id}
+								<SecretInput
+									id={secretInputId}
+									class="h-8"
+									autocomplete="off"
+									required
+									bind:value={secretSheet.value}
+									{t}
+								/>
+							{/key}
+						</div>
+						<Button type="submit" disabled={secretSheet.value === ''}>{t('Set')}</Button>
+					</div>
 				</form>
 			</DetailSheet>
 		{/if}

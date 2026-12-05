@@ -5,7 +5,7 @@
 // a narrower audience gets a narrower named output. Rate limits are the workspace's (`workspace({ limits })`).
 // Everything a grant says is typed from the model's own declaration; nothing else type-checks.
 import { Schema } from 'effect';
-import type { CreateVerdict, DeleteVerdict, UpdateVerdict } from '../ctx.ts';
+import type { CreateVerdict, DeleteVerdict, MessageKey, UpdateVerdict } from '../ctx.ts';
 import type { Checked, Exact } from '../fields.ts';
 import type {
 	AppName,
@@ -262,19 +262,39 @@ type WriteColumns<C, O extends 'create' | 'update', P extends string = C & strin
  * team's policy order holds the write for its flow; otherwise it is refused with the first refusal.
  */
 export type WriteGrant<C extends ModelName, O extends 'create' | 'update'> = (WriteColumns<C, O> | { fields?: never }) & {
+	/** Declarative predicate evaluated natively (`after` on create, `before` on update), without booting a guest isolate when no `verdict` is declared. */
+	where?: ModelWhere<C> & object;
+	/** Catalogue message key refused with when `where` does not match (default `'forbidden'`). */
+	refuse?: MessageKey;
 	verdict?: O extends 'create' ? CreateVerdict<C> : UpdateVerdict<C>;
 } & (O extends 'update'
 	? { moves?: 'all' | { [F in StateField<C>]?: readonly Edge<C, F>[] } }
 	: object);
-/** A delete grant: `{}`, or `{ verdict }`. */
-type DeleteGrant<C extends ModelName> = { verdict?: DeleteVerdict<C> } & object;
+/** A delete grant: `{}`, `{ where, refuse? }`, or `{ verdict }`. */
+type DeleteGrant<C extends ModelName> = {
+	/** Declarative predicate evaluated natively on `before` rows, without booting a guest isolate when no `verdict` is declared. */
+	where?: ModelWhere<C> & object;
+	/** Catalogue message key refused with when `where` does not match (default `'forbidden'`). */
+	refuse?: MessageKey;
+	verdict?: DeleteVerdict<C>;
+} & object;
 type Declares<C, V> = ExposureSpecOf<C> extends { [P in V & string]: unknown } ? true : false;
 /**
- * A model grant names the `outputs` its holders may read and the model verbs they may call.
+ * A model grant names the `outputs` its holders may read (or `read` / `crud` shorthands) and the model verbs they may call.
  * State `moves` are part of `update`.
  */
 export type Grant<C extends ModelName> = {
 	outputs?: { [O in OutputName<C>]?: ReadGrant<C, O> };
+	/** Shorthand for `outputs: { default: {} }` (`true`) or `outputs: { default: grant }`. */
+	read?: true | ReadGrant<C, 'default'>;
+	/** Shorthand for `{ outputs: { default: {} }, create: {}, update: {}, delete: {} }`; explicit keys override. */
+	crud?: Declares<C, 'create'> extends true
+		? Declares<C, 'update'> extends true
+			? Declares<C, 'delete'> extends true
+				? true
+				: never
+			: never
+		: never;
 	create?: Declares<C, 'create'> extends true ? WriteGrant<C, 'create'> : never;
 	update?: Declares<C, 'update'> extends true ? WriteGrant<C, 'update'> : never;
 	delete?: Declares<C, 'delete'> extends true ? DeleteGrant<C> : never;
@@ -282,6 +302,8 @@ export type Grant<C extends ModelName> = {
 /** Identity models are read-only to every policy: their `default` output or a named one (`directory`), rows by scope. */
 type IdentityGrant<C extends ModelName> = {
 	outputs?: { [O in OutputName<C>]?: ReadGrant<C, O> };
+	/** Shorthand for `outputs: { default: {} }` (`true`) or `outputs: { default: grant }`. */
+	read?: true | ReadGrant<C, 'default'>;
 };
 type Identity = 'sys_user' | 'sys_invitation';
 // Ledgers and API keys take no grant. Invitations are readable for provisioning automations.

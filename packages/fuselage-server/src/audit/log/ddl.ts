@@ -1,10 +1,6 @@
 import { Effect } from 'effect';
-import { q, literal as lit } from '../sql.ts';
-import {
-	log_path,
-	log_spec,
-	type AppendOnlyLogSpec
-} from './spec.ts';
+import { literal as lit, q } from '@norbital-ai/store';
+import { log_path, log_spec, type AppendOnlyLogSpec } from './spec.ts';
 
 const eventContract = (spec: AppendOnlyLogSpec) =>
 	[

@@ -1924,3 +1924,57 @@ it.effect(
 			yield* browser(v.done);
 		})
 );
+
+it.live('ViewPopover: Group by selector persists ?<key>.group= in URL and restores on reload', () =>
+	Effect.gen(function* () {
+		const s = yield* browser(() => scripted());
+		let v = yield* browser(() =>
+			show(
+				{
+					part: 'table',
+					view: Table,
+					props: { of: 'jobs', columns: ['title', 'status'] },
+					fuselage: s.fuselage,
+					catalog
+				},
+				'/'
+			)
+		);
+		assert.equal(v.target.querySelector('[data-group-header]'), null);
+		element<HTMLElement>(document, '[data-view-trigger]').click();
+		yield* browser(settle);
+		const groupTrigger = element<HTMLButtonElement>(document, '[data-group-by] [role="combobox"]');
+		groupTrigger.click();
+		yield* browser(settle);
+		element<HTMLButtonElement>(document, '[role="option"][data-value="status"] button').click();
+		yield* browser(settle);
+		assert.equal(new URLSearchParams(location.search).get('jobs.group'), 'status');
+		assert.ok(v.target.querySelector('[data-group-header="done"]'));
+		const url = location.pathname + location.search;
+		yield* browser(v.done);
+
+		// Reload with ?jobs.group=status preserves grouping
+		v = yield* browser(() =>
+			show(
+				{
+					part: 'table',
+					view: Table,
+					props: { of: 'jobs', columns: ['title', 'status'] },
+					fuselage: s.fuselage,
+					catalog
+				},
+				url
+			)
+		);
+		assert.ok(v.target.querySelector('[data-group-header="done"]'));
+
+		// Clearing via Clear all deletes ?jobs.group= and ungroups
+		element<HTMLElement>(document, '[data-view-trigger]').click();
+		yield* browser(settle);
+		element<HTMLElement>(document, '[data-clear]').click();
+		yield* browser(settle);
+		assert.equal(new URLSearchParams(location.search).get('jobs.group'), null);
+		assert.equal(v.target.querySelector('[data-group-header]'), null);
+		yield* browser(v.done);
+	})
+);

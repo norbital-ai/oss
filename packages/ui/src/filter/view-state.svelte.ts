@@ -14,33 +14,111 @@ import { localFilterFields } from './local.js';
 import { orderKeys, orderOf, orderText, parseOrder, sortable, type SortKey } from './order.js';
 import type { Catalog, Offer } from './catalog.js';
 import type { Where } from '@norbital-ai/store/kind';
+import {
+	catalog_of,
+	type Catalog as StoreCatalog,
+	type CatalogExposure,
+	type CatalogTable
+} from '@norbital-ai/store/catalog';
+import { decode_view } from '@norbital-ai/store/decode';
 import { msg } from '../text/messages.js';
 import { currentSearchParams, replaceSearchParams } from '../utilities/url.js';
 
-// ── URL state (`?<key>.where=`, `?<key>.order=`) ──
-type ViewUrl = { where: Json | undefined; order: string | undefined; badJson: boolean };
+const viewCatalogCache = new WeakMap<Catalog, StoreCatalog>();
+function viewCatalog(cat: Catalog): StoreCatalog {
+	const cached = viewCatalogCache.get(cat);
+	if (cached !== undefined) return cached;
+	const exposed = Object.entries(cat);
+	const known = new Set(exposed.map(([c]) => c));
+	const stubs: [string, CatalogTable][] = [];
+	for (const [, x] of exposed) {
+		for (const r of Object.values(x.relations ?? {})) {
+			const targets = Array.isArray(r.targets) ? r.targets : [r.targets];
+			for (const target of targets) {
+				if (!known.has(target)) {
+					known.add(target);
+					stubs.push([target, { fields: {}, audit: true }]);
+				}
+			}
+		}
+	}
+	const built = catalog_of(
+		{
+			tables: Object.fromEntries([
+				...stubs,
+				...exposed.map(([c, x]): [string, CatalogTable] => [
+					c,
+					{
+						fields: {
+							...x.fields,
+							...Object.fromEntries(
+								Object.entries(x.relations ?? {}).map(([fk, r]) => [
+									fk,
+									{
+										kind: 'ref',
+										to: r.targets,
+										...(r.inverse === undefined ? {} : { inverse: r.inverse })
+									}
+								])
+							)
+						},
+						...(x.record_label === undefined ? {} : { record_label: x.record_label }),
+						audit: true,
+						search:
+							x.search === undefined
+								? undefined
+								: {
+										text: x.search.filter((field) => field !== '$label'),
+										semantic: x.semantic === true ? { fields: [], model: '', dim: 0 } : undefined
+									}
+					}
+				])
+			])
+		},
+		Object.fromEntries(
+			[...known].map((c): [string, CatalogExposure] => [
+				c,
+				{ outputs: { default: { [c]: { fields: 'all' } } } }
+			])
+		)
+	);
+	viewCatalogCache.set(cat, built);
+	return built;
+}
+
+// ── URL state (`?<key>.where=`, `?<key>.order=`, `?<key>.group=`) ──
+type ViewUrl = {
+	where: Json | undefined;
+	order: string | undefined;
+	group: string | null;
+	badJson: boolean;
+};
 
 export function readViewUrl(params: URLSearchParams, key: string): ViewUrl {
 	const raw = params.get(`${key}.where`),
-		order = params.get(`${key}.order`) ?? undefined;
-	if (raw === null) return { where: undefined, order, badJson: false };
+		order = params.get(`${key}.order`) ?? undefined,
+		rawGroup = params.get(`${key}.group`),
+		group = rawGroup !== null && rawGroup.trim() !== '' ? rawGroup.trim() : null;
+	if (raw === null) return { where: undefined, order, group, badJson: false };
 	const result = Schema.decodeUnknownResult(Schema.fromJsonString(Schema.Json))(raw);
 	return result._tag === 'Success'
-		? { where: result.success, order, badJson: false }
-		: { where: undefined, order, badJson: true };
+		? { where: result.success, order, group, badJson: false }
+		: { where: undefined, order, group, badJson: true };
 }
 
 /** `where` is written once the viewer has touched the rows (an empty `{}` records a cleared `initial_filter`). */
 function writeViewUrl(
 	params: URLSearchParams,
 	key: string,
-	s: { where: Where | null; touched: boolean; order: readonly SortKey[] }
+	s: { where: Where | null; touched: boolean; order: readonly SortKey[]; group: string | null }
 ): URLSearchParams {
 	const out = new URLSearchParams(params);
 	if (s.touched) out.set(`${key}.where`, JSON.stringify(s.where ?? {}));
 	else out.delete(`${key}.where`);
 	if (s.order.length > 0) out.set(`${key}.order`, orderText(s.order));
 	else out.delete(`${key}.order`);
+	if (s.group !== null && s.group !== '') out.set(`${key}.group`, s.group);
+	else out.delete(`${key}.group`);
 	return out;
 }
 
@@ -68,9 +146,9 @@ export function viewState(
 		return { today: day.today, now: day.now, zone };
 	};
 
-	/** `fuselage.decode` per top-level clause (it keeps or drops each top-level key; an `and` list is one key), or null when the
-	 * client has none (a local array, a test host): the typed rows then are the check. A decoder that fails drops the
-	 * clause instead of letting an unchecked predicate reach the read. */
+	/** `decode_view` (or a host-supplied `fuselage.decode`) per top-level clause (it keeps or drops each top-level key;
+	 * an `and` list is one key), or null when there is no client/catalog (a local array, a test host): the typed rows
+	 * then are the check. A decoder that fails drops the clause instead of letting an unchecked predicate reach the read. */
 	function decode(
 		c: string,
 		q: { where?: Json; order_by?: Json }
@@ -78,23 +156,36 @@ export function viewState(
 		readonly order_by?: Json;
 		readonly dropped: readonly { path: string; message: string }[];
 	} | null {
-		if (fuselage?.decode === undefined || c.startsWith('$')) return null;
-		try {
-			return fuselage.decode(c, q) ?? null;
-		} catch (cause) {
-			return {
-				dropped: [
-					{
-						path: '',
-						message: cause instanceof Error ? cause.message : 'The filter could not be decoded.'
-					}
-				]
-			};
+		if (fuselage === undefined || c.startsWith('$')) return null;
+		if ('decode' in fuselage && fuselage.decode === undefined) return null;
+		if (fuselage.decode !== undefined) {
+			try {
+				return fuselage.decode(c, q) ?? null;
+			} catch (cause) {
+				return {
+					dropped: [
+						{
+							path: '',
+							message: cause instanceof Error ? cause.message : 'The filter could not be decoded.'
+						}
+					]
+				};
+			}
 		}
+		const cat = o.catalog();
+		if (Object.keys(cat).length === 0) return null;
+		return Effect.runSync(
+			Effect.suspend(() => decode_view(viewCatalog(cat), c, q)).pipe(
+				Effect.catch((error) =>
+					Effect.succeed({ dropped: [{ path: '', message: error.message }] })
+				)
+			)
+		);
 	}
 	/** URL → rows and keys: each top-level clause and key decoded alone; the bad ones dropped with one notice. */
 	function load() {
-		if (o.enabled?.() === false) return { rows: [], order: [], touched: false, notice: null };
+		if (o.enabled?.() === false)
+			return { rows: [], order: [], group: null, touched: false, notice: null };
 		const c = o.model(),
 			cat = o.catalog(),
 			url = readViewUrl(currentSearchParams(), o.key());
@@ -121,6 +212,7 @@ export function viewState(
 		return {
 			rows,
 			order: order.keys,
+			group: url.group,
 			touched: fromUrl,
 			notice: dropped + order.dropped > 0 ? DROPPED() : null
 		};
@@ -128,6 +220,7 @@ export function viewState(
 	const first = untrack(load);
 	let rows = $state<readonly Node[]>(first.rows);
 	let order = $state<readonly SortKey[]>(first.order);
+	let groupBy = $state<string | null>(first.group);
 	let touched = $state(first.touched);
 	let notice = $state<string | null>(first.notice);
 	let describeError = $state<string | null>(null);
@@ -227,7 +320,8 @@ export function viewState(
 		return writeViewUrl(currentSearchParams(), o.key(), {
 			where: rowsWhere(o.catalog(), o.model(), rows),
 			touched,
-			order
+			order,
+			group: groupBy
 		});
 	}, (next) => {
 		if (next !== null) replaceSearchParams(next);
@@ -242,6 +336,9 @@ export function viewState(
 		},
 		get order() {
 			return order;
+		},
+		get groupBy() {
+			return groupBy;
 		},
 		get offers() {
 			return offersState.status === 'loaded' && offersState.spec === offerKey()
@@ -273,9 +370,13 @@ export function viewState(
 		setOrder(next: readonly SortKey[]) {
 			order = next;
 		},
+		setGroupBy(field: string | null) {
+			groupBy = field !== null && field.trim() !== '' ? field.trim() : null;
+		},
 		clear() {
 			rows = [];
 			order = [];
+			groupBy = null;
 			touched = true;
 			notice = null;
 			describeError = null;

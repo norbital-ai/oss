@@ -43,7 +43,6 @@ it.live('a daily cron sends once through a runtime envoy account and its later r
 		expect(requests.length).toBeGreaterThan(0);
 		expect(JSON.stringify(requests[0]?.messages)).toContain('Daily report: net assets increased by 5%.');
 		expect(JSON.stringify(requests[0]?.messages)).toContain('Why did net assets increase?');
-		expect(requests[0]?.tools?.some((tool) => tool.name === 'page')).toBe(false);
 	}))
 );
 

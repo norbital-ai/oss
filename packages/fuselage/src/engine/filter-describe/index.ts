@@ -13,7 +13,17 @@
 //   4. `filter.options`: shares the caller-scoped field/operator catalogue with the manual builder.
 import { Array as EffectArray, Effect, Option, Result, Schema } from 'effect';
 import { label_paths } from '@norbital-ai/store/label';
-import { KIND, type Kind } from '@norbital-ai/store/kind';
+import {
+	FILTER_CMP_OPS,
+	FILTER_EQUALITY_OPS,
+	FILTER_MANY_OPS,
+	FILTER_NULL_OPS,
+	KIND,
+	filter_op_label,
+	filter_ops_for_kind,
+	type FilterOp,
+	type Kind
+} from '@norbital-ai/store/kind';
 import type { ViewFuselage } from '@norbital-ai/ui';
 import { Ai } from '../ports.ts';
 import { Manifest, Reads, type ReadsShape } from '../services.ts';
@@ -108,69 +118,18 @@ const isPoint = Schema.is(Schema.Struct({ lat: Schema.Number, lng: Schema.Number
 const isVarObject = (v: Json | undefined): v is { readonly var: string } =>
 	isJsonObject(v) && Object.keys(v).length === 1 && typeof v['var'] === 'string';
 
-const fieldOps = (items: readonly (readonly [Op['op'], string])[]): readonly Op[] =>
-	items.map(([op, label]) => ({ op, label }));
-const CMP_OPS = fieldOps([
-	['eq', 'is'],
-	['ne', 'is not'],
-	['gt', 'more than'],
-	['gte', 'at least'],
-	['lt', 'less than'],
-	['lte', 'at most']
-]);
-const LIST = fieldOps([
-	['in', 'is any of'],
-	['not_in', 'is none of']
-]);
-const EQUALITY_OPS = [...CMP_OPS.slice(0, 2), ...LIST];
-const NUMBER_OPS = [...CMP_OPS, ...LIST];
-const DATE_OPS = fieldOps([
-	['during', 'is within'],
-	['eq', 'is'],
-	['ne', 'is not'],
-	['gt', 'after'],
-	['gte', 'on or after'],
-	['lt', 'before'],
-	['lte', 'on or before']
-]);
-const NULL_OPS = fieldOps([
-	['is_null', 'is empty'],
-	['not_null', 'is not empty']
-]);
+const labelledOps = (ops: readonly FilterOp[], kind?: string): readonly Op[] =>
+	ops.map((op) => ({ op, label: filter_op_label(op, kind) }));
+const CMP_OP_SET: ReadonlySet<string> = new Set(FILTER_CMP_OPS);
+const CMP_OPS = labelledOps(FILTER_CMP_OPS);
+const EQUALITY_OPS = labelledOps(FILTER_EQUALITY_OPS);
+const DATE_OPS = labelledOps(filter_ops_for_kind('date', { include_during: true }), 'date');
+const NULL_OPS = labelledOps(FILTER_NULL_OPS);
+const MANY_OPS = labelledOps(FILTER_MANY_OPS);
 const YES_NO: readonly FilterValue[] = [
 	{ label: 'yes', arg: { lit: true } },
 	{ label: 'no', arg: { lit: false } }
 ];
-const OPS_BY_KIND: Readonly<Record<string, readonly Op[]>> = {
-	enum: EQUALITY_OPS,
-	state: EQUALITY_OPS,
-	id: EQUALITY_OPS,
-	currency: EQUALITY_OPS,
-	bool: fieldOps([['eq', 'is']]),
-	text: [{ op: 'like', label: 'contains' }, ...EQUALITY_OPS],
-	int: NUMBER_OPS,
-	decimal: NUMBER_OPS,
-	money: NUMBER_OPS,
-	number: NUMBER_OPS,
-	count: NUMBER_OPS,
-	sum: NUMBER_OPS,
-	date: DATE_OPS,
-	instant: DATE_OPS,
-	time: CMP_OPS,
-	period: fieldOps([
-		['contains', 'in force on'],
-		['overlaps', 'overlaps'],
-		['contained_by', 'is within'],
-		['starts_within', 'starts within'],
-		['ends_within', 'ends within']
-	]),
-	json: fieldOps([['contains', 'contains']]),
-	point: [],
-	file: [],
-	vector: [],
-	custom: [],
-	ref: []
-};
 
 /** Spans offered by `filter.options` for date/instant fields in the manual builder. */
 function spans(kind: 'date' | 'instant', today: string, tz: string): FilterValue[] {
@@ -214,20 +173,12 @@ function fieldOptions(
 		values.push({ label: l, arg });
 	};
 	const k = f.kind;
-	let ops: Op[] = [...(OPS_BY_KIND[k] ?? [])];
+	let ops: Op[] = [...labelledOps(filter_ops_for_kind(k, { include_during: true }), k)];
 	if (f.many) {
 		if (k === 'enum') for (const v of s?.kind === 'enum' ? s.values : []) add(v, { lit: v });
 		else if (k === 'bool') for (const v of YES_NO) add(v.label, v.arg);
 		return {
-			ops: [
-				...fieldOps([
-					['has', 'has'],
-					['has_any', 'has any of'],
-					['has_all', 'has all of'],
-					['is_empty', 'is empty'],
-					['not_empty', 'is not empty']
-				])
-			],
+			ops: [...MANY_OPS],
 			values
 		};
 	}
@@ -322,7 +273,7 @@ const LookupInput = Schema.Struct({
 const FILTER_SYSTEM_PROMPT = `You translate a user's natural-language view description into a Fuselage filter (\`where\`) and/or sort (\`order_by\`) for the exposed model schema below.
 
 ## Output rules
-- Set \`/where\` and/or \`/order_by\` with \`edit\`, then call \`submit\` in the SAME reply (one turn whenever no lookup is needed).
+- Call \`submit\` with \`{ value: { where?, order_by? } }\` (or return the JSON object directly) in a single turn whenever no lookup is needed.
 - Only set \`/order_by\` when the user explicitly asks to sort or order.
 - If the request cannot be expressed on this view, call \`refuse\` immediately with a concise 1–2 sentence plain-language message (in the user's language, no markdown, no raw JSON/operator syntax, no follow-up chat questions like "Want me to..." since this is a single-shot filter bar). Explain briefly why and suggest 1 concrete alternative phrase they can type. Never guess or substitute an unrelated field.
 - Use the \`lookup\` tool first whenever the user names a specific record (person, company, site, location) or a named holiday/event day whose ID, coordinates, or date is not already in the schema.
@@ -442,7 +393,7 @@ function validateLocal(
 							return `${path}.${k}.in: expected non-empty array of strings`;
 					} else return `${path}.${k}: unsupported operator '${op}' for text`;
 				} else if (f.kind === 'number') {
-					if (['eq', 'ne', 'lt', 'lte', 'gt', 'gte'].includes(op)) {
+					if (CMP_OP_SET.has(op)) {
 						if (typeof arg !== 'number' || !Number.isFinite(arg))
 							return `${path}.${k}.${op}: expected finite number`;
 					} else if (op === 'in') {
@@ -1490,8 +1441,6 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 							label: query ? `Looking up ${title} matching “${query}”…` : `Checking ${title}…`,
 							status: 'running'
 						});
-					} else if (event.name === 'edit') {
-						emit({ id: event.id, label: 'Building filter rules…', status: 'running' });
 					} else if (event.name === 'submit') {
 						emit({ id: event.id, label: 'Checking filter…', status: 'running' });
 					} else if (event.name === 'refuse') {
@@ -1524,18 +1473,6 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 							status: 'done'
 						});
 					}
-				} else if (event.name === 'edit') {
-					const errCount =
-						isJsonObject(event.result) && isJsonArray(event.result['errors'])
-							? event.result['errors'].length
-							: 0;
-					const ok = event.ok && errCount === 0;
-					if (!ok) needsAdjust = true;
-					emit({
-						id: event.id,
-						label: ok ? 'Built filter rules' : 'Filter rules needed adjustment',
-						status: ok ? 'done' : 'error'
-					});
 				} else if (event.name === 'submit') {
 					const errText =
 						isJsonObject(event.result) && typeof event.result['error'] === 'string'

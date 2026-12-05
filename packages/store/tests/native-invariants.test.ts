@@ -2,8 +2,8 @@
 import type { PGlite } from '@electric-sql/pglite';
 import { expect, it } from '@effect/vitest';
 import { Effect, Schema } from 'effect';
-import { build, schema, table } from '../src/index.ts';
-import { database, exec, script } from './support.ts';
+import { build } from '../src/index.ts';
+import { database, exec, schema, script, table } from './support.ts';
 
 const query = (pg: PGlite, text: string) => exec(pg)({ text, params: [] });
 const rejected = Effect.fnUntraced(function* (pg: PGlite, text: string, code: string) {

@@ -15,6 +15,7 @@ const open = (kernel: Kernel): CellEnd => {
 	return {
 		api: side.encode({
 			...HOST_API,
+			version: 1,
 			cookie_site: [HOST_API.cookie_site(false), HOST_API.cookie_site(true)]
 		}),
 		receive: side.receive,

@@ -18,6 +18,8 @@ import {
 } from '@norbital-ai/host-api';
 import { CLOSED } from './tools.ts';
 
+const decodeBrowserSteps = Schema.decodeUnknownEffect(Schema.Array(BrowserStepSchema));
+
 const OptionalString = Schema.optionalKey(Schema.String),
 	OptionalNumber = Schema.optionalKey(Schema.Finite);
 const Type = Schema.Struct({
@@ -152,29 +154,29 @@ const tool = <A, I>(
 			context: HostToolContext
 		) => Effect.Effect<Json, { message: string }>;
 	}>
-): HostTool => ({
-	name: options.name,
-	description: options.description,
-	input: model_schema(options.input),
-	behavior: options.behavior,
-	...(options.read_only === undefined ? {} : { read_only: options.read_only }),
-	...(options.studio === undefined ? {} : { studio: options.studio }),
-	...(options.confirm === undefined ? {} : { confirm: options.confirm }),
-	call: (input, context, signal) =>
-		Effect.runPromise(
-			Effect.gen(function* () {
-				const profile = profileOf(context);
-				if (profile === undefined)
-					return { error: 'only a member, envoy or automation run can browse' };
-				const decoded = yield* Schema.decodeUnknownEffect(
-					options.input,
-					options.parseOptions
-				)(input);
-				return yield* options.call(decoded, profile, context);
-			}).pipe(Effect.catch((failure) => Effect.succeed({ error: failure.message }))),
-			{ signal }
-		)
-});
+): HostTool => {
+	const decodeInput = Schema.decodeUnknownEffect(options.input, options.parseOptions);
+	return {
+		name: options.name,
+		description: options.description,
+		input: model_schema(options.input),
+		behavior: options.behavior,
+		...(options.read_only === undefined ? {} : { read_only: options.read_only }),
+		...(options.studio === undefined ? {} : { studio: options.studio }),
+		...(options.confirm === undefined ? {} : { confirm: options.confirm }),
+		call: (input, context, signal) =>
+			Effect.runPromise(
+				Effect.gen(function* () {
+					const profile = profileOf(context);
+					if (profile === undefined)
+						return { error: 'only a member, envoy or automation run can browse' };
+					const decoded = yield* decodeInput(input);
+					return yield* options.call(decoded, profile, context);
+				}).pipe(Effect.catch((failure) => Effect.succeed({ error: failure.message }))),
+				{ signal }
+			)
+	};
+};
 
 /**
  * `browser`: one call runs a whole visit, in order: open, steps, download, evaluate, screenshot. It answers the page as
@@ -211,10 +213,7 @@ export const browserTools = (browser: Browser['Service']): readonly HostTool[] =
 				else if (op.nav.kind === 'go')
 					page = yield* browser.navigate(profile, { go: op.nav.go }, op.find);
 				if (op.steps !== undefined) {
-					page = yield* browser.act(
-						profile,
-						yield* Schema.decodeUnknownEffect(Schema.Array(BrowserStepSchema))(op.steps)
-					);
+					page = yield* browser.act(profile, yield* decodeBrowserSteps(op.steps));
 				}
 				if (op.download !== undefined && context.keep === undefined)
 					return { error: 'files are kept only in a conversation with a person' };

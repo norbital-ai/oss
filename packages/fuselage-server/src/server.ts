@@ -31,19 +31,22 @@ import {
 	type ActiveWorkspace,
 	ArtifactHeader,
 	client_page,
-	HOST_API_VERSION,
+	type HostApi,
 	HOST_LIMITS,
 	HostApiFailure,
 	is_off,
 	off,
 	type Release,
 	scope_deadlines,
+	SUPPORTED_HOST_API_VERSIONS,
 	supports,
 	Unavailable
 } from '@norbital-ai/host-api';
 import {
 	artifact_port,
+	cell_version,
 	cron_clock,
+	esm_api,
 	host_file_of,
 	images_port,
 	load_host,
@@ -174,28 +177,55 @@ export const ServerLive = (options: ServeOptions) =>
 				Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(ArtifactHeader))),
 				Effect.mapError(() => refuse(`${options.artifact} holds no built release; run fuselage build`))
 			);
-			// the release's own Fuselage, as the workspace installed its pin: its cell bundle and API reference
-			// ponytail: the workspace's installed pin; a host serving releases apart from their checkout stores each runtime
-			const fuselage = join(options.workspace, 'node_modules', '@norbital-ai', 'fuselage', 'build');
-			const source = yield* fs
-				.readFileString(join(fuselage, 'cell.js'))
-				.pipe(
-					Effect.mapError(() =>
-						refuse(`${options.workspace} has no installed @norbital-ai/fuselage with a cell bundle`)
-					)
-				);
-			const cell = yield* Effect.acquireRelease(
-				Effect.try({
-					try: () => vm_cell(source, (_error, line) => log(`[cell] ${line}`)),
-					catch: (cause) => refuse(`The release's cell did not open: ${String(cause)}`)
-				}),
-				(cell) => Effect.sync(() => cell.close())
-			);
-			const api = cell.api;
-			if (!supports(api.version))
+			const supported = SUPPORTED_HOST_API_VERSIONS.join(', ');
+			if (!supports(header.host_api))
 				return yield* refuse(
-					`The release speaks HOST_API ${api.version}; this server serves HOST_API ${HOST_API_VERSION}`
+					`The release speaks HOST_API ${header.host_api}; this server serves HOST_API ${supported}`
 				);
+			// the release's own Fuselage, as the workspace installed its pin: v2 native ESM (`build/host-api.js`) or v1 cell (`build/cell.js`)
+			const fuselage = join(options.workspace, 'node_modules', '@norbital-ai', 'fuselage', 'build');
+			const hostApiPath = join(fuselage, 'host-api.js');
+			let api: HostApi;
+			if (header.host_api >= 2 && (yield* fs.exists(hostApiPath))) {
+				const mod: unknown = yield* Effect.tryPromise({
+					try: () => import(pathToFileURL(hostApiPath).href),
+					catch: (cause) => refuse(`The release's host-api module did not load: ${String(cause)}`)
+				});
+				const raw = typeof mod === 'object' && mod !== null && 'HOST_API' in mod ? mod.HOST_API : mod;
+				const version = cell_version(raw);
+				if (version === undefined)
+					return yield* refuse(
+						`The release did not declare a HOST_API version; this server serves HOST_API ${supported}`
+					);
+				if (!supports(version) || version < 2)
+					return yield* refuse(
+						`The release speaks HOST_API ${version}; this server serves HOST_API ${supported}`
+					);
+				api = yield* Effect.try({
+					try: () => esm_api(raw),
+					catch: (cause) => refuse(`The release's host-api export is invalid: ${String(cause)}`)
+				});
+			} else {
+				const source = yield* fs
+					.readFileString(join(fuselage, 'cell.js'))
+					.pipe(
+						Effect.mapError(() =>
+							refuse(`${options.workspace} has no installed @norbital-ai/fuselage with a cell bundle`)
+						)
+					);
+				const cell = yield* Effect.acquireRelease(
+					Effect.try({
+						try: () => vm_cell(source, (_error, line) => log(`[cell] ${line}`)),
+						catch: (cause) => refuse(`The release's cell did not open: ${String(cause)}`)
+					}),
+					(cell) => Effect.sync(() => cell.close())
+				);
+				api = cell.api;
+				if (!supports(api.version))
+					return yield* refuse(
+						`The release speaks HOST_API ${api.version}; this server serves HOST_API ${supported}`
+					);
+			}
 			if (api.contract !== header.contract)
 				return yield* refuse('The release was not built by its pinned Fuselage; rebuild it with that release');
 			const public_url = is_off(facilities.ports.webhooks)
@@ -298,7 +328,6 @@ export const ServerLive = (options: ServeOptions) =>
 					)
 			});
 			const mcp = yield* mcp_port;
-			const codeMode = process.env.FUSELAGE_CODE_MODE === '1';
 			const draftDir = process.env.FUSELAGE_DRAFT_DIR?.trim();
 			const draftPort: import('@norbital-ai/host-api').WorkspacePort | undefined =
 				draftDir !== undefined && draftDir !== ''
@@ -332,37 +361,35 @@ export const ServerLive = (options: ServeOptions) =>
 							};
 						})()
 					: undefined;
-			const codeModeLinter = codeMode
-				? yield* Effect.tryPromise({
-						try: async () => {
-							const mod: unknown = await import(
-								pathToFileURL(join(fuselage, 'node', 'code-mode-ts-lint.js')).href
-							);
-							if (
-								typeof mod !== 'object' ||
-								mod === null ||
-								!('createTsCodeModeLinter' in mod) ||
-								typeof mod.createTsCodeModeLinter !== 'function'
-							) {
-								throw new Error('code-mode-ts-lint.js does not export createTsCodeModeLinter');
-							}
-							const fn: unknown = mod.createTsCodeModeLinter();
-							if (typeof fn !== 'function') {
-								throw new Error('createTsCodeModeLinter did not return a function');
-							}
-							return (
-								code: string,
-								opts: {
-									readonly sdkDts: string;
-									readonly http: boolean;
-									readonly allowMultiMutation?: boolean;
-									readonly inputNames?: readonly string[];
-								}
-							) => fn(code, opts);
-						},
-						catch: (cause) => refuse(`Failed to load Code Mode linter: ${String(cause)}`)
-					})
-				: undefined;
+			const codeModeLinter = yield* Effect.tryPromise({
+				try: async () => {
+					const mod: unknown = await import(
+						pathToFileURL(join(fuselage, 'node', 'code-mode-ts-lint.js')).href
+					);
+					if (
+						typeof mod !== 'object' ||
+						mod === null ||
+						!('createTsCodeModeLinter' in mod) ||
+						typeof mod.createTsCodeModeLinter !== 'function'
+					) {
+						throw new Error('code-mode-ts-lint.js does not export createTsCodeModeLinter');
+					}
+					const fn: unknown = mod.createTsCodeModeLinter();
+					if (typeof fn !== 'function') {
+						throw new Error('createTsCodeModeLinter did not return a function');
+					}
+					return (
+						code: string,
+						opts: {
+							readonly sdkDts: string;
+							readonly http: boolean;
+							readonly allowMultiMutation?: boolean;
+							readonly inputNames?: readonly string[];
+						}
+					) => fn(code, opts);
+				},
+				catch: (cause) => refuse(`Failed to load Code Mode linter: ${String(cause)}`)
+			});
 			const workspace = yield* Effect.acquireRelease(
 				call((signal) =>
 					api.activate(
@@ -391,8 +418,7 @@ export const ServerLive = (options: ServeOptions) =>
 							agent: {
 								...(serving.host_tools === undefined ? {} : { host_tools: serving.host_tools }),
 								...(draftPort === undefined ? {} : { draft: async () => draftPort }),
-								...(codeMode ? { codeMode: true } : {}),
-								...(codeModeLinter === undefined ? {} : { codeModeLinter })
+								codeModeLinter
 							}
 						},
 						{ signal }

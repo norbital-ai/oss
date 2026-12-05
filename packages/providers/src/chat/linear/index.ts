@@ -1,6 +1,6 @@
 // Linear, through its GraphQL API with Linear's SDK. A thread is an issue, by its id. A comment takes an id of ours, so a
 // send cannot post twice. Files are links in a comment's markdown, so none are parsed.
-import { Schema } from 'effect';
+import { Effect, Schema } from 'effect';
 import { parse as parseJson } from '../http.ts';
 import { createHash } from 'node:crypto';
 import type { ChatConnection, ChatPlatform } from '../adapter.ts';
@@ -116,7 +116,11 @@ export const linear: ChatPlatform<'history'> = {
 					.createComment({ id, issueId: thread, body: text })
 					.catch(async (error: Failed) => {
 						// a resend of a comment that landed finds its id taken, and the comment is the answer
-						if ((await client.comment({ id }).catch(() => null)) !== null) return null;
+						const existing = await client.comment({ id }).catch((cause) => {
+							Effect.runSync(Effect.logDebug('linear idempotent comment lookup failed', cause));
+							return null;
+						});
+						if (existing !== null) return null;
 						return refused(error);
 					});
 				return { id: sent?.commentId ?? id };

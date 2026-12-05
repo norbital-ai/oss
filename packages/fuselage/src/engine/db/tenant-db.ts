@@ -21,7 +21,7 @@ const IDENTITY = /\bsys_(?:user|session)\b/;
 const INTEGRATION = /\bsys_integration\b/;
 /** A statement that writes a team; one that only reads `sys_team` (the approval lock names teams) is none. */
 const TEAM = /\b(?:INTO|UPDATE|DELETE FROM)\s+"?sys_team\b/i;
-/** Neon's default: a database touched this recently is still awake, so one more read costs no wake. */
+/** A database touched this recently is taken as still awake, so one more read costs no wake. */
 const AWAKE_MILLIS = 5 * 60_000;
 export const SqlReadCapture = Context.Reference<SqlReadCaptureService | undefined>(
 	'fuselage/SqlReadCapture',

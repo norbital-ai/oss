@@ -1,8 +1,8 @@
-import type { AppendOnlyLogSpec } from '@norbital-ai/store';
+import type { AppendOnlyLogSpec } from './log/spec.ts';
 import { AUDIT_ACTOR_KINDS, AUDIT_CATEGORIES, AUDIT_STATUSES } from '@norbital-ai/host-api';
 import { StoredAuditEvent } from './storage.ts';
 
-/** Fuselage supplies its envelope; Store owns the native log programs and storage policy. */
+/** Fuselage supplies its envelope; `audit/log` compiles the native log programs and storage policy. */
 export const audit_log_spec = (scoped: boolean): AppendOnlyLogSpec => {
 	const common = {
 		format: 1 as const,

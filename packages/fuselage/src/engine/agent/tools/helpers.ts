@@ -21,7 +21,7 @@ import { layered, type EngineManifest } from '../../manifest.ts';
 import type { Http } from '../../ports.ts';
 import { MODEL_FILES, type ToolAnswer } from '../ai.ts';
 import { BOUNDS, bound, localTime, size } from '../context.ts';
-import { isList, isObj } from '../draft.ts';
+import { isList, isObj } from '../json.ts';
 import type { AgentEngine as Engine } from '../index.ts';
 import { sourceLines, window } from '../ingest.ts';
 import type { Receipt } from '../schema.ts';
@@ -38,6 +38,7 @@ import {
 } from './types.ts';
 
 export const decodeView = Schema.decodeUnknownResult(ToolView);
+const decodeJson = Schema.decodeUnknownOption(Schema.Json);
 
 export const ok = (result: Json): ToolAnswer => ({ result });
 
@@ -478,10 +479,7 @@ export const validatorOf = (json: { readonly [k: string]: Json }) => {
 		const checked = Result.try(() => validator.validate(value));
 		if (Result.isSuccess(checked) && !checked.success.valid)
 			return `Invalid input: ${checked.success.errors.map((error) => `${error.instanceLocation}: ${error.error}`).join('; ')}`;
-		return Option.getOrElse(
-			Schema.decodeUnknownOption(Schema.Json)(value),
-			() => 'Invalid input: not JSON'
-		);
+		return Option.getOrElse(decodeJson(value), () => 'Invalid input: not JSON');
 	};
 };
 

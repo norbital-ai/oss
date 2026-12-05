@@ -8,7 +8,7 @@ revision returns to the live record.
 	import { untrack } from 'svelte';
 	import type { ApprovalView, UiContext } from '../client/contract.js';
 	import { historyStatus, isApprovalStatus, moveText } from '../approval/row.js';
-	import { recordText } from '../kinds/kind.js';
+	import { recordText } from '../kinds/record-text.js';
 	import { Effect } from 'effect';
 	import { observe_once } from '../effect/index.js';
 	import { format } from '../kinds/kind.js';

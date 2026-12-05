@@ -118,22 +118,24 @@ export const withHeld = Effect.fnUntraced(function* (
 	const set = held.map(({ collection, id }) => `${collection}:${id}`).sort().join(',');
 	return { ...base, key: `${base.key}+held:${set}`, models };
 });
-/** A create or update arm: the columns it admits per write path (default: every column `c` declares) and its `check`. */
-function writeArm(
+/** A create or update arm: the columns it admits per write path (default: every column `c` declares), optional `where`/`refuse` and its `check`. */
+const writeArm = Effect.fnUntraced(function* (
 	m: EngineManifest,
 	c: string,
 	op: (typeof WRITES)[number],
 	policy: string,
 	g: GrantData[(typeof WRITES)[number]]
-): WriteArm | undefined {
+): Effect.fn.Return<WriteArm | undefined, FuselageError> {
 	if (g === undefined) return undefined;
 	const declared = layered(m).exposures[c]?.[op]?.columns ?? {};
 	return {
 		policy,
 		columns: g.columns ?? declared,
+		...(g.where === undefined ? {} : { where: yield* toPred(m, c, g.where) }),
+		...(g.refuse === undefined ? {} : { refuse: g.refuse }),
 		check: g.verdict === true
 	};
-}
+});
 
 /** The fields output `output` of `root` exposes at `path`, its FKs included. */
 export function exposed(
@@ -257,11 +259,16 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 				// Supplementary identity grants are written by a guarded automation or a native administrator.
 				if (protectedMembership.includes(c)) continue;
 				for (const op of WRITES) {
-					const w = writeArm(m, c, op, p, g[op]);
+					const w = yield* writeArm(m, c, op, p, g[op]);
 					if (w) a[op].push(w);
 				}
 				if (g.delete !== undefined)
-					a.delete.push({ policy: p, check: g.delete.verdict === true });
+					a.delete.push({
+						policy: p,
+						...(g.delete.where === undefined ? {} : { where: yield* toPred(m, c, g.delete.where) }),
+						...(g.delete.refuse === undefined ? {} : { refuse: g.delete.refuse }),
+						check: g.delete.verdict === true
+					});
 				const moves = g.update?.moves;
 				if (moves === 'all')
 					for (const [f, k] of Object.entries(m.models[c]?.fields ?? {})) {

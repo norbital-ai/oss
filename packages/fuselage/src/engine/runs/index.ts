@@ -46,7 +46,7 @@ import { EMBED, embedRun } from '../integrations/embed.ts';
 import { INDEX, indexRun } from '../write/index-run.ts';
 /** How soon a parked generation's wake asks again. */
 const PARKED_WAKE_MS = 5_000,
-	/** How often an awake database's queue is checked for a wake lost after its commit: Neon's idle window. */
+	/** How often an awake database's queue is checked for a wake lost after its commit. */
 	RECHECK_MS = 5 * 60_000;
 export const WakeLive = Layer.effect(
 	Wake,
@@ -169,6 +169,7 @@ export const RunsLive = Layer.effect(
 								)
 							));
 						});
+					let lastNext: string | null | undefined;
 					const run = (automation: string, rows: readonly Row[]) =>
 						lock(automation)
 							.withPermit(execute(rows))
@@ -176,6 +177,11 @@ export const RunsLive = Layer.effect(
 								Effect.tap((times) =>
 									Effect.sync(() => {
 										dues.push(...times);
+									})
+								),
+								Effect.ensuring(
+									Effect.sync(() => {
+										lastNext = undefined;
 									})
 								),
 								Effect.asVoid
@@ -199,7 +205,9 @@ export const RunsLive = Layer.effect(
 					const scan = (token: object) => Effect.gen(function* () {
 						for (;;) {
 							yield* pulseGate.withPermit(Effect.sync(() => { requested = false; }));
-							yield* start(yield* claim(yield* Clock.currentTimeMillis, pruned));
+							const claimed = yield* claim(yield* Clock.currentTimeMillis, pruned);
+							lastNext = claimed.runs.length === 0 ? claimed.next : undefined;
+							yield* start(claimed.runs);
 							const again = yield* pulseGate.withPermit(Effect.sync(() => {
 								if (requested) return true;
 								claiming = undefined;
@@ -229,7 +237,7 @@ export const RunsLive = Layer.effect(
 						}));
 						if (closed) break;
 					}
-					const queued = yield* next;
+					const queued = lastNext !== undefined ? lastNext : yield* next;
 					const earliest = Math.min(...dues, queued === null ? Infinity : Date.parse(queued));
 					yield* deadlines.settle(Number.isFinite(earliest) ? iso(earliest) : null);
 					if (errors.reasons.length > 0) return yield* Effect.failCause(errors);

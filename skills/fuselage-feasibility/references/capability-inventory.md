@@ -7,4 +7,4 @@ Native unless noted; optional host facilities left `off` fail `Unavailable`.
 - **People, comms & AI:** runtime `sys_envoy` + `sys_envoy_channel` channel bindings, `+agent.md`/`+agent.external.md`, workspace/personal skills, agent automations (`agent: 'confirm'`), policy-granted MCP, `ctx.ai.sys_1`/`sys_2`/embeddings, mail/chat/in-app notices, `+secrets.ts`, `file` fields + `ctx.files`, public/external SSR apps, kiosks, `portal: true`, `embed`, phone `signup`.
 - **Mediated (external):** remote model syncs (cursors, outbox, idempotency, rollback), `http`/`sqlserver` integrations (`ctx.request`, signed `webhook.verify`/`handle`), `ctx.web.read`, browser JS/WASM packages.
 - **UI:** apps/groups/pages, tables/boards/forms/matrices/charts/pivots/maps, record views, typed inputs/editors, camera/liveness, typed i18n, layout primitives.
-- **Not tenant capabilities:** platform billing/metering, Studio authoring tools.
+- **Not tenant capabilities:** platform billing/metering, Foundry authoring tools.

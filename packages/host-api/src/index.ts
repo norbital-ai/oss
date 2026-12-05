@@ -8,13 +8,23 @@
 // (`system-1.ts`), Norbital Convert (`convert.ts`), the deadline timer (`deadline-timer.ts`) and the recovery storage
 // contract's reads of a branch without its release (`storage.ts`).
 //
-// Versioning: the protocol version is `HOST_API_VERSION`, one integer bumped on any change either side could misread.
-// The package version follows the oss release line for publication; what a host checks is the HOST_API number a
-// release reports (`HostApiCore.version`), which must equal its own (`supports`). Fuselage package versions are independent.
+// Versioning: `HOST_API_VERSION` is the current protocol integer, bumped on any wire change either side could misread;
+// `SUPPORTED_HOST_API_VERSIONS` (`SupportedHostApiVersion`) lists every major version this package speaks, mapped to
+// its contract by `HostApiByVersion` and adapted exhaustively via `HostProtocolAdapter` / `HostProtocolRegistry`.
+// The package version follows the oss release line for publication; a host checks `HostApiCore.version` with the
+// `supports(version)` type predicate. Fuselage package versions are independent.
 //
 // Node-only parts (signed host operations and the Node port implementations) are
 // `@norbital-ai/host-api/node`; everything here also runs inside a cell.
-export { HOST_API_VERSION, supports } from './version.ts';
+export {
+	HOST_API_VERSION,
+	SUPPORTED_HOST_API_VERSIONS,
+	supports,
+	type HostApiByVersion,
+	type HostProtocolAdapter,
+	type HostProtocolRegistry,
+	type SupportedHostApiVersion
+} from './version.ts';
 export { FIRST_PARTY_BUNFIG, FIRST_PARTY_PACKAGES } from './first-party.ts';
 export { HostApiFailure, HostDefect, HostFailure } from './failure.ts';
 export { ArtifactHeader, FounderAnswer, MintedSession, ReleaseFacts } from './answers.ts';

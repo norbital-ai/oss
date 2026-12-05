@@ -91,10 +91,13 @@ describe('declarations', () => {
 			fields: { code: { kind: 'text' } },
 			outputs: { default: { fields: 'all' } }
 		};
-		// an output's 'all' copied into a write tree, or a child write layer without fields, once refused as a bare "Expected array"
-		expect(() => split_model('purchase_order', { ...order, create: { fields: 'all' } })).toThrow(
-			/^create 'purchase_order\.fields': lists column names/
-		);
+		// root create/update accept 'all'; a child write layer or bad fields value still refuses naming the path
+		expect(split_model('purchase_order', { ...order, create: { fields: 'all' } }).exposure?.create?.columns).toEqual({
+			purchase_order: ['code']
+		});
+		expect(() =>
+			split_model('purchase_order', { ...order, create: { fields: ['code'], lines: { fields: 'all' } } })
+		).toThrow(/^create 'purchase_order\.lines\.fields': lists column names/);
 		expect(() =>
 			split_model('purchase_order', { ...order, update: { fields: ['code'], lines: {} } })
 		).toThrow(/^update 'purchase_order\.lines\.fields': lists column names/);

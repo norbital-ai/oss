@@ -34,6 +34,9 @@ const TokenResponse = Schema.Struct({
 	expires_in: Schema.optionalKey(Schema.Number),
 	error: Schema.optionalKey(Schema.String)
 });
+const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
+const decodeToken = Schema.decodeUnknownEffect(Token);
+const decodeTokenResponseText = Schema.decodeUnknownOption(Schema.fromJsonString(TokenResponse));
 const SKEW_MS = 60_000;
 const REVOKED = new Set(['invalid_grant', 'invalid_client', 'unauthorized_client']);
 /** One request through the host's network policy: five redirects, a 2 MiB body; the answer's body as text. */
@@ -231,7 +234,7 @@ export const http_request = (
 			headers,
 			op['body'] === undefined ? undefined : JSON.stringify(op['body'])
 		);
-		const json = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))(response.text);
+		const json = decodeJsonText(response.text);
 		// a 429's or 503's `Retry-After` (seconds, or an HTTP date) paces the instance's next request (instances.ts)
 		const wait =
 			response.retryAfter === undefined || (response.status !== 429 && response.status !== 503)
@@ -252,7 +255,7 @@ const token = (
 	options: HttpOptions
 ) =>
 	Effect.gen(function* () {
-		const stored = yield* Schema.decodeUnknownEffect(Token)(instance.credentials.get('token')).pipe(
+		const stored = yield* decodeToken(instance.credentials.get('token')).pipe(
 			Effect.mapError(() => unavailable('the instance is not paired: it holds no token'))
 		);
 		const now = yield* Clock.currentTimeMillis;
@@ -281,7 +284,7 @@ const token = (
 				client_secret: client_secret
 			}).toString()
 		);
-		const raw = Schema.decodeUnknownOption(Schema.fromJsonString(TokenResponse))(response.text);
+		const raw = decodeTokenResponseText(response.text);
 		const answer = Option.isSome(raw) ? raw.value : {};
 		const ok = response.status >= 200 && response.status < 300;
 		if (!ok || answer.access_token === undefined) {

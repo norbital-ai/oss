@@ -15,7 +15,7 @@ import { withOutputs } from '../src/client/context.ts';
 import type { HistoryEntry, Query, QueryAnswer } from '../src/client/contract.ts';
 import { reactive } from './kit-state.svelte.js';
 import { listRequest, unref, refOf, label_read } from '../src/relations/select.ts';
-import { recordText } from '../src/kinds/kind.ts';
+import { recordText } from '../src/kinds/record-text.ts';
 import { Effect } from 'effect';
 import { format_value as show } from '../src/kinds/kind.ts';
 import { jsonRecord, viewFixture } from './view-fixture.ts';

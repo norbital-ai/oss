@@ -129,6 +129,16 @@ export const readRows = Effect.fn('Fuselage.readRows')(function* (
 		{ concurrency: 'unbounded' }
 	);
 	scope?.fingerprints.push(...recorded.fingerprints());
+	if (visible.length > 0 && scope?.tables !== undefined) {
+		for (const [table] of reads) {
+			for (const target of readTargets(
+				cat,
+				{ kind: 'get', model: table, id: '', select: { fields: ['id'], relations: {} } },
+				scope.authority
+			))
+				scope.tables.add(target);
+		}
+	}
 	for (const [index, [table, verb]] of reads.entries())
 		for (const row of seen[index]?.rows ?? []) {
 			const value = row['j'];

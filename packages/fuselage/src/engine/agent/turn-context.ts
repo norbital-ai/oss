@@ -28,7 +28,6 @@ import {
 import {
 	AGENT_LIMITS,
 	approvedCalls,
-	approvedPageSession,
 	approvedSessionScopes,
 	callKey,
 	j,
@@ -294,7 +293,6 @@ export const makeBuildToolContext = (deps: BuildToolContextDeps) => {
 		const b = yield* config.bindings,
 			ingester = e.convert?.ingest,
 			approved = approvedCalls(rows),
-			pageSession = approvedPageSession(rows),
 			sessionScopes = approvedSessionScopes(rows);
 		const ctx: ToolContext = {
 			engine: e,
@@ -305,9 +303,7 @@ export const makeBuildToolContext = (deps: BuildToolContextDeps) => {
 			mode,
 			inApp: inApp(conv),
 			approved: (name, input) =>
-				(name === 'page' && pageSession) ||
-				scopeMatches(sessionScopes, name, input) ||
-				approved.delete(callKey(name, input)),
+				scopeMatches(sessionScopes, name, input) || approved.delete(callKey(name, input)),
 			tz,
 			question: who?.text ?? undefined,
 			child: conv.parent !== null,
@@ -362,7 +358,6 @@ export const makeBuildToolContext = (deps: BuildToolContextDeps) => {
 			jobs: work,
 			inlineMs: config.host_inline_ms,
 			...(model === undefined ? {} : { model }),
-			...(config.codeMode === true ? { codeMode: true } : {}),
 			...(config.codeModeLinter === undefined ? {} : { codeModeLinter: config.codeModeLinter }),
 			setPlan: (body) =>
 				store

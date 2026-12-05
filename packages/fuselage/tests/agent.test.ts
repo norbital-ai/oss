@@ -14,9 +14,7 @@ import type { Ai } from '../src/engine/ports.ts';
 import type { AiEvent } from '@norbital-ai/host-api';
 import type { FacilityCall } from '../src/engine/services.ts';
 import {
-	applyEdit,
 	DEFAULT_STEPS,
-	EditOp,
 	infer_facility,
 	MODEL_FILES,
 	modelCall,
@@ -24,7 +22,6 @@ import {
 } from '../src/engine/agent/ai.ts';
 import { overLimit, type AgentSettings, SYSTEM_AGENTS } from '../src/engine/agent/settings.ts';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
-import { jsonDiff } from '../src/engine/agent/draft.ts';
 import {
 	bound,
 	bounded,
@@ -53,10 +50,11 @@ import {
 	exportTranscriptMarkdown
 } from '../src/shell/agent/actions.ts';
 import type { AgentRow } from '../src/protocol/wire.ts';
-import { RunUnits } from '../src/engine/ports.ts';
+import { GuestIsolates, RunUnits } from '../src/engine/ports.ts';
 import { preview } from '../src/engine/conversations/store.ts';
 import { respond_system_1 } from '../../fuselage-cli/src/test/effect.ts';
 import { clock_probe } from './support/clock-probe.ts';
+import { guests } from './support/guests.ts';
 
 const required = <A>(value: A | null | undefined): A => {
 	if (value === null || value === undefined) throw new Error('Missing fixture value');
@@ -95,11 +93,11 @@ describe('guidance follows the tools actually available', () => {
 		expect(system({ authors: false })).toContain('Source editing is unavailable');
 		const prompt = system({ authors: true });
 		expect(prompt).toContain('# Source');
-		expect(prompt).not.toMatch(/workspace_|run_tool|fuselage-primer|\bhost\b/);
+		expect(prompt).not.toMatch(/workspace_list|workspace_grep|workspace_glob|workspace_lang|run_tool|fuselage-primer|\bhost\b/);
 	});
 	it('a channel conversation gets its own guidance and the native-question rule', () => {
 		const prompt = system({ envoy: 'Desk', authors: false });
-		expect(prompt).toContain("This channel has no workspace tab of the person's.");
+		expect(prompt).toContain('You are Desk, answering on a messaging channel.');
 		expect(prompt).toContain('do not repeat its question, choices or summary');
 	});
 });
@@ -541,7 +539,9 @@ describe('the AI port under the 20 s idle wall', () => {
 		kind: 'object',
 		fields: { n: { kind: 'int' }, note: { kind: 'text', optional: true } }
 	};
-	const DRAFT_TOOLS = ['edit', 'submit', 'refuse', 'read', 'find', 'diff'];
+	const FINISHING_TOOLS = ['submit', 'refuse'];
+	const CODE_MODE_TOOLS = ['run_js', 'submit', 'refuse'];
+	const guestLayer = GuestIsolates.fromAbi(guests);
 	const leave = {
 		kind: 'object',
 		fields: {
@@ -560,48 +560,35 @@ describe('the AI port under the 20 s idle wall', () => {
 	} as const;
 
 	it.effect(
-		'sys_2.infer: a structured answer is built with edit and handed in with submit; a refused op and a failed submit come back by path and the loop goes on',
+		'sys_2.infer: DirectInfer without tools uses native json_schema output and feeds validation problems back by path',
 		() =>
 			Effect.gen(function* () {
 				const { p, requests } = port([
-					tool('edit', { ops: [{ path: '/n', set: 'x' }] }, 'e1'),
-					tool('submit', {}, 's1'),
-					tool(
-						'edit',
-						{
-							ops: [
-								{ path: '/n', set: 3 },
-								{ path: '/note', set: 'seen' }
-							]
-						},
-						'e2'
-					),
-					tool('submit', {}, 's2')
+					done('{"n":"x"}'),
+					done('{}'),
+					done('{"n":3,"note":"seen"}')
 				]);
 				expect(yield* infer_facility(p)(at({ prompt: 'q', output }))).toEqual({
 					ok: true,
 					value: { n: 3, note: 'seen' }
 				});
-				expect(required(required(requests[0]).tools).map((t) => t.name)).toEqual(DRAFT_TOOLS);
-				expect(required(requests[0]).output).toBeUndefined();
-				// the shape to build is in the prompt, as JSON Schema
-				expect(promptSchema(requests[0]?.messages[0]?.content)).toEqual({
+				const expectedSchema = {
 					type: 'object',
 					additionalProperties: false,
 					properties: { n: { type: 'integer' }, note: { type: 'string' } },
 					required: ['n']
-				});
-				// each op is checked as it applies: the refused value never reaches the draft
+				};
+				expect(required(requests[0]).tools).toBeUndefined();
+				expect(required(requests[0]).output).toEqual(expectedSchema);
+				// the shape to build is also in the prompt, as JSON Schema
+				expect(promptSchema(requests[0]?.messages[0]?.content)).toEqual(expectedSchema);
 				expect(required(requests[1]).messages.at(-1)).toMatchObject({
-					role: 'tool',
-					content: {
-						id: 'e1',
-						result: { applied: 0, errors: [{ op: 0, error: '/n: expected a number' }] }
-					}
+					role: 'user',
+					content: expect.stringContaining('/n: expected a number')
 				});
 				expect(required(requests[2]).messages.at(-1)).toMatchObject({
-					role: 'tool',
-					content: { id: 's1', result: { error: expect.stringContaining('/n: is required') } }
+					role: 'user',
+					content: expect.stringContaining('/n: is required')
 				});
 			})
 	);
@@ -618,18 +605,17 @@ describe('the AI port under the 20 s idle wall', () => {
 				const { p, requests } = port([
 					stalls(''),
 					writing,
-					tool('edit', { ops: [{ path: '/n', set: 3 }] }, 'e1'),
-					tool('submit', {}, 's1')
+					done('{"n":3}')
 				]);
 				expect(
 					yield* elapsed(infer_facility(p, { wallMs: 20 })(at({ prompt: 'q', output })), 41)
 				).toEqual({ ok: true, value: { n: 3 } });
-				expect(requests).toHaveLength(4);
+				expect(requests).toHaveLength(3);
 				// silence alone asks again unchanged; silence while writing a call asks for smaller calls
 				expect(required(requests[1]).messages).toEqual(required(requests[0]).messages);
 				expect(required(requests[2]).messages.at(-1)).toMatchObject({
 					role: 'user',
-					content: expect.stringContaining('Make smaller calls')
+					content: expect.stringContaining('smaller, focused call')
 				});
 			})
 	);
@@ -638,7 +624,8 @@ describe('the AI port under the 20 s idle wall', () => {
 		'sys_2.infer: quoted scalars ("true", "95") are read as the kind, nested too; other strings are still refused',
 		() =>
 			Effect.gen(function* () {
-				// a model may write `is_change_notice: "true"` and `confidence_pct: "95"`: the submit is not refused
+				const guest = yield* GuestIsolates;
+				// a model may write `is_change_notice: "true"` and `confidence_pct: "95"`: the answer is not refused
 				const quoted = {
 					kind: 'object',
 					fields: {
@@ -657,38 +644,31 @@ describe('the AI port under the 20 s idle wall', () => {
 					parts: [{ n: '3', flags: [' FALSE ', 'true'] }]
 				});
 				const { p, requests } = port([
-					tool('edit', { ops: [{ path: '', set: draft('yes', '95 percent') }] }, 'e1'),
-					tool('edit', { ops: [{ path: '', set: draft('True', '95') }] }, 'e2'),
-					tool('submit', {}, 's2')
+					done(JSON.stringify(draft('yes', '95 percent'))),
+					done(JSON.stringify(draft('True', '95')))
 				]);
 				expect(yield* infer_facility(p)(at({ prompt: 'q', output: quoted }))).toEqual({
 					ok: true,
 					value: { ok: true, pct: 95, parts: [{ n: 3, flags: [false, true] }] }
 				});
 				expect(required(requests[1]).messages.at(-1)).toMatchObject({
-					role: 'tool',
-					content: {
-						id: 'e1',
-						result: {
-							errors: [
-								{
-									error: expect.stringMatching(
-										/\/ok: expected true or false.*\/pct: expected a number/
-									)
-								}
-							]
-						}
-					}
+					role: 'user',
+					content: expect.stringMatching(/\/ok: expected true or false.*\/pct: expected a number/)
 				});
-				// the same model re-edited the identical draft and never submitted: an unchanged draft that holds is the answer
-				const repeat = () => tool('edit', { ops: [{ path: '', set: draft('true', '95') }] }, 'e');
+				// CodeModeInfer submit also unquotes scalars returned by run_js
+				const codePort = port([
+					tool('run_js', { code: `return ${JSON.stringify(draft('true', '95'))};` }, 'r1'),
+					tool('submit', {}, 's1')
+				]);
 				expect(
-					yield* infer_facility(port([repeat(), repeat()]).p)(at({ prompt: 'q', output: quoted }))
+					yield* infer_facility(codePort.p, { guest })(
+						at({ prompt: 'q', initial: {}, output: quoted })
+					)
 				).toEqual({
 					ok: true,
 					value: { ok: true, pct: 95, parts: [{ n: 3, flags: [false, true] }] }
 				});
-			})
+			}).pipe(Effect.provide(guestLayer))
 	);
 
 	it.effect(
@@ -730,7 +710,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				expect(requests[1]?.messages.at(-1)?.content).toContain('/intent: is required');
 				expect(requests[1]?.messages.at(-1)?.content).toContain('/summary: is required');
 				expect(requests[2]?.messages.at(-1)?.content).toContain('/metadata: expected an object');
-				expect(requests[3]?.messages.at(-1)?.content).toContain('/metadata/rogue: is not an input');
+				expect(requests[3]?.messages.at(-1)?.content).toContain('/metadata.rogue: is not an input');
 
 				const closed = port([
 					done(JSON.stringify(answer)),
@@ -757,141 +737,39 @@ describe('the AI port under the 20 s idle wall', () => {
 			})
 	);
 
-	it('applyEdit: a keyed list item is addressed by its key, so a removal shifts nothing; each op is checked as it applies', () => {
-		const doc = {
-			leave: [
-				{ code: 'ANNUAL', days: 14 },
-				{ code: 'SICK', days: 10 },
-				{ code: 'UNPAID', days: 0 }
-			],
-			tags: ['a']
-		};
-		const edit = (d: Json, op: Parameters<typeof applyEdit>[1]) => Result.getOrThrow(applyEdit(d, op, leave));
-		let d: Json = edit(doc, { path: '/leave/ANNUAL', remove: true });
-		d = edit(d, { path: '/leave/UNPAID/days', set: '2' }); // by index this was item 2, now item 1
-		d = edit(d, { path: '/leave/MATERNITY', set: { days: 98 } }); // a new item, its key filled from the path
-		d = edit(d, { path: '/tags', append: 'b' });
-		expect(d).toEqual({
-			leave: [
-				{ code: 'SICK', days: 10 },
-				{ code: 'UNPAID', days: 2 },
-				{ code: 'MATERNITY', days: 98 }
-			],
-			tags: ['a', 'b']
-		});
-		expect(doc.leave).toHaveLength(3); // the draft is never edited in place
-		expect(() => edit(d, { path: '/leave/SICK/days', set: 'many' })).toThrow(
-			'/leave/SICK/days: expected a number'
-		);
-		expect(() => edit(d, { path: '/leave/SICK/code', set: 'UNPAID' })).toThrow(
-			'another item of /leave is keyed "UNPAID"'
-		);
-		expect(() => edit(d, { path: '/leave/X', set: { code: 'Y', days: 1 } })).toThrow(
-			`the item's code is "Y", not "X"`
-		);
-		expect(() => edit(d, { path: '/leave/NEW', set: { note: 'n' } })).toThrow(
-			'/leave/NEW/days: is required'
-		);
-		expect(() => edit(d, { path: '/leave/GONE', remove: true })).toThrow(
-			'/leave has no item "GONE"'
-		);
-		expect(() => edit(d, { path: '/leave', append: { code: 'Z', days: 1 } })).toThrow(
-			'a keyed list'
-		);
-		expect(() =>
-			edit(d, {
-				path: '/leave',
-				set: [
-					{ code: 'A', days: 1 },
-					{ code: 'A', days: 2 }
-				]
-			})
-		).toThrow("/leave/A/code: repeats the key 'A'");
-		expect(Schema.decodeUnknownOption(EditOp)({ path: '/tags', set: [], remove: true })).toEqual(
-			Option.none()
-		);
-		expect(() => edit(d, { path: '', remove: true })).toThrow('cannot remove the whole answer');
-	});
-
-	it('jsonDiff: leaves added, removed and changed by pointer; keyed items matched by key, other lists by index', () => {
-		const before = {
-			a: 1,
-			list: [
-				{ code: 'X', n: 1 },
-				{ code: 'Y', n: 2 }
-			],
-			tags: ['p', 'q'],
-			gone: true
-		};
-		const after = {
-			a: 2,
-			list: [
-				{ code: 'Y', n: 3 },
-				{ code: 'Z/1', n: 4 }
-			],
-			tags: ['q'],
-			added: { b: null }
-		};
-		const keyed = {
-			kind: 'object',
-			fields: {
-				list: {
-					kind: 'object',
-					fields: { code: { kind: 'text' }, n: { kind: 'int' } },
-					many: true,
-					key: 'code'
-				}
-			},
-			rest: { kind: 'json' }
-		} as const;
-		expect(jsonDiff(before, after, keyed)).toEqual([
-			{ path: '/a', kind: 'changed', before: 1, after: 2 },
-			{ path: '/list/X', kind: 'removed', before: { code: 'X', n: 1 } },
-			{ path: '/list/Y/n', kind: 'changed', before: 2, after: 3 },
-			{ path: '/list/Z~11', kind: 'added', after: { code: 'Z/1', n: 4 } },
-			{ path: '/tags/0', kind: 'changed', before: 'p', after: 'q' },
-			{ path: '/tags/1', kind: 'removed', before: 'q' },
-			{ path: '/gone', kind: 'removed', before: true },
-			{ path: '/added', kind: 'added', after: { b: null } }
-		]);
-		// without the output every list is compared by index
-		expect(jsonDiff(before.list, after.list).map((c) => c.path)).toEqual([
-			'/0/code',
-			'/0/n',
-			'/1/code',
-			'/1/n'
-		]);
-		expect(jsonDiff(before, before, keyed)).toEqual([]);
-	});
-
 	it.effect(
-		'sys_2.infer: reads and edits an initial complete snapshot without changing the supplied object',
+		'sys_2.infer: CodeModeInfer reads and transforms an initial complete snapshot without mutating the supplied object',
 		() =>
 			Effect.gen(function* () {
+				const guest = yield* GuestIsolates;
 				const initial = { n: 2, note: 'keep' };
 				const { p, requests } = port([
-					tool('read', { path: '/note' }, 'r1'),
-					tool('edit', { ops: [{ path: '/n', set: 3 }] }),
-					tool('submit', {})
+					tool('run_js', { code: 'return { ...input.draft, n: 3 };' }, 'r1'),
+					tool('submit', {}, 's1')
 				]);
-				expect(yield* infer_facility(p)(at({ prompt: 'research', initial, output }))).toEqual({
+				expect(
+					yield* infer_facility(p, { guest })(at({ prompt: 'research', initial, output }))
+				).toEqual({
 					ok: true,
 					value: { n: 3, note: 'keep' }
 				});
 				expect(initial).toEqual({ n: 2, note: 'keep' });
-				expect(required(required(requests[0]).tools).map((t) => t.name)).toEqual(DRAFT_TOOLS);
+				expect(required(required(requests[0]).tools).map((t) => t.name)).toEqual(CODE_MODE_TOOLS);
 				expect(required(requests[1]).messages.at(-1)).toMatchObject({
 					role: 'tool',
-					content: { id: 'r1', result: { value: 'keep' } }
+					content: { id: 'r1', result: expect.stringContaining('"note":"keep"') }
 				});
-				expect(yield* Effect.flip(infer_facility(p)(at({ prompt: 'q', initial })))).toMatchObject({
+				expect(
+					yield* Effect.flip(infer_facility(p, { guest })(at({ prompt: 'q', initial })))
+				).toMatchObject({
 					kind: 'invalid'
 				});
-			})
+			}).pipe(Effect.provide(guestLayer))
 	);
 
-	it.effect("sys_2.infer: beside a workspace 'read' tool the draft reader is read_answer", () =>
+	it.effect("sys_2.infer: workspace 'read' works in CodeModeInfer (tools.read + input.draft) and DirectInfer", () =>
 		Effect.gen(function* () {
+			const guest = yield* GuestIsolates;
 			const seen: Json[] = [];
 			const records = {
 				name: 'read',
@@ -905,30 +783,40 @@ describe('the AI port under the 20 s idle wall', () => {
 					})
 			};
 			const { p, requests } = port([
-				tool('read', { model: 'purchase_orders' }, 'r1'),
-				tool('read_answer', { path: '/note' }, 'r2'),
-				tool('submit', {})
+				tool(
+					'run_js',
+					{
+						code: "const res = await tools.read({ model: 'purchase_orders' }); return { n: input.draft.n + res.rows.length, note: input.draft.note };"
+					},
+					'r1'
+				),
+				tool('submit', {}, 's1')
 			]);
 			expect(
-				yield* infer_facility(p)(
+				yield* infer_facility(p, { guest })(
 					at({ prompt: 'q', initial: { n: 2, note: 'keep' }, output, tools: ['read'] }),
 					[records]
 				)
 			).toEqual({ ok: true, value: { n: 2, note: 'keep' } });
 			expect(seen).toEqual([{ model: 'purchase_orders' }]);
-			expect(required(required(requests[0]).tools).map((t) => t.name)).toEqual([
-				'read',
-				'edit',
-				'submit',
-				'refuse',
-				'read_answer',
-				'find',
-				'diff'
-			]);
-			expect(required(requests[2]).messages.at(-1)).toMatchObject({
-				content: { id: 'r2', result: { value: 'keep' } }
+			expect(required(required(requests[0]).tools).map((t) => t.name)).toEqual(CODE_MODE_TOOLS);
+			expect(required(requests[1]).messages.at(-1)).toMatchObject({
+				content: { id: 'r1', result: expect.stringContaining('"note":"keep"') }
 			});
-		})
+
+			// DirectInfer (no guest) exposes `read` directly alongside `submit` and `refuse`
+			const direct = port([
+				tool('read', { model: 'invoices' }, 'r1'),
+				tool('submit', { value: { n: 5 } }, 's1')
+			]);
+			expect(
+				yield* infer_facility(direct.p)(at({ prompt: 'q', output, tools: ['read'] }), [records])
+			).toEqual({ ok: true, value: { n: 5 } });
+			expect(required(required(direct.requests[0]).tools).map((t) => t.name)).toEqual([
+				'read',
+				...FINISHING_TOOLS
+			]);
+		}).pipe(Effect.provide(guestLayer))
 	);
 
 	it.effect(
@@ -997,14 +885,24 @@ describe('the AI port under the 20 s idle wall', () => {
 			Effect.gen(function* () {
 				const fail: Step = () =>
 					Stream.fail(new FacilityFailure({ kind: 'upstream', message: 'fetch failed' }));
+				const browse = {
+					name: 'browse',
+					description: 'Read a page',
+					input: { type: 'object' },
+					behavior: {},
+					call: () => Effect.succeed<Json>({ text: 'rate is 3' })
+				};
 				const { p, requests } = port([
-					tool('edit', { ops: [{ path: '/n', set: 3 }] }),
+					tool('browse', { url: 'https://a' }, 'b1'),
 					fail,
-					tool('submit', {})
+					tool('submit', { value: { n: 3, note: 'keep' } }, 's1')
 				]);
 				expect(
 					yield* elapsed(
-						infer_facility(p)(at({ prompt: 'research', initial: { n: 2, note: 'keep' }, output })),
+						infer_facility(p)(
+							at({ prompt: 'research', initial: { n: 2, note: 'keep' }, output, tools: ['browse'] }),
+							[browse]
+						),
 						1_001
 					)
 				).toEqual({ ok: true, value: { n: 3, note: 'keep' } });
@@ -1082,7 +980,7 @@ describe('the AI port under the 20 s idle wall', () => {
 	);
 
 	it.effect(
-		'sys_2.infer: a structured answer written out as text is taken as a submission; prose is asked to edit, at most 3 times running',
+		'sys_2.infer: a structured answer written out as text is taken as a submission; prose is asked for JSON, at most 3 times running',
 		() =>
 			Effect.gen(function* () {
 				// one chatty turn does not fail the whole inference, which would fail the automation that owns it
@@ -1096,7 +994,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				});
 				expect(required(requests[1]).messages.at(-1)).toMatchObject({
 					role: 'user',
-					content: expect.stringContaining('Build the answer with edit')
+					content: expect.stringContaining('Return ONLY valid JSON')
 				});
 				expect(
 					yield* infer_facility(
@@ -1106,25 +1004,19 @@ describe('the AI port under the 20 s idle wall', () => {
 					ok: false,
 					error: {
 						kind: 'invalid',
-						message: 'the model did not build its answer with edit and submit'
+						message: 'the model did not produce a valid structured answer'
 					}
 				});
 			})
 	);
 
 	it.effect(
-		'sys_2.infer: draft-only turns that leave the answer unchanged end the call after 3 running, with the last failed submission',
+		'sys_2.infer: repeated invalid structured replies end the call after 3 retries running, with the last failed validation',
 		() =>
 			Effect.gen(function* () {
-				// a model rewriting a bool as the string "true" patched the same value for 30 minutes, holding its run
-				const same = () => tool('edit', { ops: [{ path: '/n', set: 'x' }] }, 'e');
-				const { p, requests } = port([
-					tool('submit', {}, 's1'),
-					...Array.from({ length: 20 }, same)
-				]);
-				expect(
-					yield* infer_facility(p)(at({ prompt: 'q', initial: { n: 'x' }, output }))
-				).toMatchObject({
+				const bad = () => done(JSON.stringify({ n: 'x' }));
+				const { p, requests } = port([bad(), bad(), bad(), bad()]);
+				expect(yield* infer_facility(p)(at({ prompt: 'q', output }))).toMatchObject({
 					ok: false,
 					error: { kind: 'invalid', message: expect.stringContaining('/n: expected a number') }
 				});
@@ -1133,10 +1025,10 @@ describe('the AI port under the 20 s idle wall', () => {
 	);
 
 	it.effect(
-		'sys_2.infer: an edit the draft refused is no re-edit: the starting value is not the answer, and the model reads why',
+		'sys_2.infer: a failing run_js script leaves the draft intact, reports the error, and lets the model repair',
 		() =>
 			Effect.gen(function* () {
-				// a research audit's one edit was refused, and the call answered the empty list it started from
+				const guest = yield* GuestIsolates;
 				const listed = {
 					kind: 'object',
 					fields: {
@@ -1144,37 +1036,32 @@ describe('the AI port under the 20 s idle wall', () => {
 					}
 				};
 				const { p, requests } = port([
-					tool('edit', { ops: [{ path: '/findings/2', set: { title: 'EPF' } }] }, 'e1'),
-					tool('edit', { ops: [{ path: '/findings', append: { title: 'EPF' } }] }, 'e2'),
+					tool('run_js', { code: "throw new Error('bad index');" }, 'r1'),
+					tool(
+						'run_js',
+						{ code: "return { findings: [...input.draft.findings, { title: 'EPF' }] };" },
+						'r2'
+					),
 					tool('submit', {}, 's')
 				]);
 				expect(
-					yield* infer_facility(p)(at({ prompt: 'q', initial: { findings: [] }, output: listed }))
+					yield* infer_facility(p, { guest })(
+						at({ prompt: 'q', initial: { findings: [] }, output: listed })
+					)
 				).toEqual({ ok: true, value: { findings: [{ title: 'EPF' }] } });
 				expect(requests).toHaveLength(3);
 				expect(required(requests[1]).messages.at(-1)).toMatchObject({
 					role: 'tool',
-					content: { id: 'e1', result: { applied: 0, errors: [{ op: 0 }] } }
+					content: { id: 'r1', result: { error: expect.stringContaining('bad index') } }
 				});
-				// the next index of a plain list adds the item, as a new key does in a keyed one
-				const next = port([
-					tool('edit', { ops: [{ path: '/findings/0', set: { title: 'EPF' } }] }, 'e1'),
-					tool('submit', {}, 's')
-				]);
+				// every script fails, the step budget spent on an invalid initial draft: fails invalid
+				const lost = () => tool('run_js', { code: "throw new Error('broken');" }, 'r');
 				expect(
-					yield* infer_facility(next.p)(
-						at({ prompt: 'q', initial: { findings: [] }, output: listed })
-					)
-				).toEqual({ ok: true, value: { findings: [{ title: 'EPF' }] } });
-				// every edit refused, the step budget spent: a failure, never the empty start as an answer
-				const lost = () =>
-					tool('edit', { ops: [{ path: '/findings/2', set: { title: 'EPF' } }] }, 'e');
-				expect(
-					yield* infer_facility(port([lost(), lost(), lost(), lost()]).p)(
-						at({ prompt: 'q', initial: { findings: [] }, output: listed, steps: 1 })
+					yield* infer_facility(port([lost(), lost(), lost(), lost()]).p, { guest })(
+						at({ prompt: 'q', initial: { findings: 'bad' }, output: listed, steps: 1 })
 					)
 				).toMatchObject({ ok: false, error: { kind: 'invalid' } });
-			})
+			}).pipe(Effect.provide(guestLayer))
 	);
 
 	it.effect(
@@ -1202,11 +1089,23 @@ describe('the AI port under the 20 s idle wall', () => {
 		'sys_2.infer: refuse stops immediately and passes the message back; blank refusal asks to explain; validate errors feed back to the model',
 		() =>
 			Effect.gen(function* () {
-				// structured refusal passes message straight back
+				// native JSON Schema structured refusal via `$refuse`
+				const { p: refusedNative } = port([
+					done(JSON.stringify({ $refuse: 'Cannot sort by pay because pay is on child records.' }))
+				]);
+				expect(yield* infer_facility(refusedNative)(at({ prompt: 'q', output }))).toEqual({
+					ok: false,
+					error: { kind: 'invalid', message: 'Cannot sort by pay because pay is on child records.' }
+				});
+				// tool-based structured refusal (e.g. with validate) passes message straight back
 				const { p: refusedStructured } = port([
 					tool('refuse', { message: 'Cannot sort by pay because pay is on child records.' }, 'r1')
 				]);
-				expect(yield* infer_facility(refusedStructured)(at({ prompt: 'q', output }))).toEqual({
+				expect(
+					yield* infer_facility(refusedStructured, {
+						validate: (v) => Effect.succeed({ ok: true, value: v })
+					})(at({ prompt: 'q', output }))
+				).toEqual({
 					ok: false,
 					error: { kind: 'invalid', message: 'Cannot sort by pay because pay is on child records.' }
 				});
@@ -1221,7 +1120,11 @@ describe('the AI port under the 20 s idle wall', () => {
 					tool('refuse', { message: '   ' }, 'r1'),
 					tool('refuse', { message: 'Field not exposed.' }, 'r2')
 				]);
-				expect(yield* infer_facility(retried)(at({ prompt: 'q', output }))).toEqual({
+				expect(
+					yield* infer_facility(retried, {
+						validate: (v) => Effect.succeed({ ok: true, value: v })
+					})(at({ prompt: 'q', output }))
+				).toEqual({
 					ok: false,
 					error: { kind: 'invalid', message: 'Field not exposed.' }
 				});
@@ -1230,10 +1133,8 @@ describe('the AI port under the 20 s idle wall', () => {
 				});
 				// custom validate failure feeds back to the model so it can repair and resubmit
 				const { p: validatedPort, requests: valRequests } = port([
-					tool('edit', { ops: [{ path: '/n', set: 5 }] }, 'e1'),
-					tool('submit', {}, 's1'),
-					tool('edit', { ops: [{ path: '/n', set: 10 }] }, 'e2'),
-					tool('submit', {}, 's2')
+					tool('submit', { value: { n: 5 } }, 's1'),
+					tool('submit', { value: { n: 10 } }, 's2')
 				]);
 				expect(
 					yield* infer_facility(validatedPort, {
@@ -1245,7 +1146,7 @@ describe('the AI port under the 20 s idle wall', () => {
 							)
 					})(at({ prompt: 'q', output }))
 				).toEqual({ ok: true, value: { n: 10 } });
-				expect(required(valRequests[2]).messages.at(-1)).toMatchObject({
+				expect(required(valRequests[1]).messages.at(-1)).toMatchObject({
 					content: { id: 's1', result: { error: 'n must be 10' } }
 				});
 			})
@@ -1278,25 +1179,14 @@ describe('the AI port under the 20 s idle wall', () => {
 					}
 				];
 				const { p, requests } = port([
-					tool('edit', { ops: [{ path: '/test', set: { status: 'unable', reading: -1 } }] }, 'e1'),
-					tool('submit', {}, 's1'),
-					tool(
-						'edit',
-						{
-							ops: [
-								{ path: '/test/reading', remove: true },
-								{ path: '/test/reason', set: 'VTs connected' }
-							]
-						},
-						'e2'
-					),
-					tool('submit', {}, 's2')
+					done(JSON.stringify({ test: { status: 'unable', reading: -1 } })),
+					done(JSON.stringify({ test: { status: 'unable', reason: 'VTs connected' } }))
 				]);
 				expect(
 					yield* infer_facility(p)(at({ prompt: 'q', output: { json_schema, rules } }))
 				).toEqual({ ok: true, value: { test: { status: 'unable', reason: 'VTs connected' } } });
 				expect(required(required(requests[0]).messages[0]).content).toContain('an unperformed test has no reading');
-				const back = JSON.stringify(required(requests[2]).messages.at(-1));
+				const back = JSON.stringify(required(requests[1]).messages.at(-1));
 				expect(back).toContain('/test/reading');
 				expect(back).toContain('reason');
 				expect(back).toContain('rule broken: an unperformed test has no reading');
@@ -1316,57 +1206,53 @@ describe('the AI port under the 20 s idle wall', () => {
 	);
 
 	it.effect(
-		'sys_2.infer: edit and submit in one reply apply in order, so a clean read is one model turn and a fix is one more',
+		'sys_2.infer: run_js and submit in one reply apply in order, so a clean read is one model turn and a fix is one more',
 		() =>
 			Effect.gen(function* () {
+				const guest = yield* GuestIsolates;
 				const both =
-					(ops: Json, id: string): Step =>
+					(code: string, id: string): Step =>
 					() =>
 						response({
 							content: '',
 							tool_calls: [
-								{ id: `e${id}`, name: 'edit', input: { ops } },
+								{ id: `r${id}`, name: 'run_js', input: { code } },
 								{ id: `s${id}`, name: 'submit', input: {} }
 							],
 							finish: 'tool',
 							usage: { input: 1, output: 1 }
 						});
-				const clean = port([both([{ path: '/n', set: 3 }], '1')]);
-				expect(yield* infer_facility(clean.p)(at({ prompt: 'q', output }))).toEqual({
+				const clean = port([both('return { n: 3 };', '1')]);
+				expect(
+					yield* infer_facility(clean.p, { guest })(at({ prompt: 'q', initial: {}, output }))
+				).toEqual({
 					ok: true,
 					value: { n: 3 }
 				});
 				expect(clean.requests).toHaveLength(1);
-				expect(required(required(clean.requests[0]).messages[0]).content).toContain('in the same reply');
 				const fixed = port([
-					both([{ path: '/n', set: 'x' }], '1'),
-					both([{ path: '/n', set: 4 }], '2')
+					both("return { n: 'x' };", '1'),
+					both('return { n: 4 };', '2')
 				]);
-				expect(yield* infer_facility(fixed.p)(at({ prompt: 'q', output }))).toEqual({
+				expect(
+					yield* infer_facility(fixed.p, { guest })(at({ prompt: 'q', initial: {}, output }))
+				).toEqual({
 					ok: true,
 					value: { n: 4 }
 				});
 				expect(fixed.requests).toHaveLength(2);
-				expect(required(fixed.requests[1]).messages.slice(-2)).toMatchObject([
-					{
-						role: 'tool',
-						content: {
-							id: 'e1',
-							result: { applied: 0, errors: [{ op: 0, error: '/n: expected a number' }] }
-						}
-					},
-					{
-						role: 'tool',
-						content: { id: 's1', result: { error: expect.stringContaining('/n: is required') } }
-					}
-				]);
-			})
+				expect(required(fixed.requests[1]).messages.at(-1)).toMatchObject({
+					role: 'tool',
+					content: { id: 's1', result: { error: expect.stringContaining('/n: expected a number') } }
+				});
+			}).pipe(Effect.provide(guestLayer))
 	);
 
 	it.effect(
 		'sys_2.infer: more files than one request carries are read in batches into one draft, checked only after the last',
 		() =>
 			Effect.gen(function* () {
+				const guest = yield* GuestIsolates;
 				const loads: string[] = [];
 				const load = (id: string) =>
 					Effect.sync(() => {
@@ -1379,14 +1265,14 @@ describe('the AI port under the 20 s idle wall', () => {
 					properties: { rows: { type: 'array', minItems: 2, items: { type: 'string' } } }
 				};
 				const { p, requests } = port([
-					tool('edit', { ops: [{ path: '/rows', set: ['a'] }] }, 'e1'),
+					tool('run_js', { code: "return { rows: ['a'] };" }, 'r1'),
 					tool('submit', {}, 's1'),
-					tool('edit', { ops: [{ path: '/rows', append: 'b' }] }, 'e2'),
+					tool('run_js', { code: "return { rows: [...input.draft.rows, 'b'] };" }, 'r2'),
 					tool('submit', {}, 's2')
 				]);
 				const files = Array.from({ length: MODEL_FILES.count + 2 }, (_, i) => ({ id: `f${i}` }));
 				expect(
-					yield* infer_facility(p, { load })(at({ prompt: 'q', files, output: { json_schema } }))
+					yield* infer_facility(p, { load, guest })(at({ prompt: 'q', files, output: { json_schema } }))
 				).toEqual({ ok: true, value: { rows: ['a', 'b'] } });
 				expect(requests.map((r) => r.files?.length)).toEqual([
 					MODEL_FILES.count,
@@ -1397,45 +1283,70 @@ describe('the AI port under the 20 s idle wall', () => {
 				// no batch exceeds what the strictest provider route takes (16 images a request)
 				expect(MODEL_FILES.count).toBeLessThanOrEqual(16);
 				expect(loads).toEqual(files.map((f) => f.id));
-				// the second batch starts from the first one's draft, which minItems alone would have refused
+				// the second batch starts from the first one's draft in `input.draft`, which minItems alone would have refused
 				expect(required(required(requests[2]).messages[0]).content).toContain(
 					`files ${MODEL_FILES.count + 1}–${MODEL_FILES.count + 2}`
 				);
-				expect(required(required(requests[2]).messages[0]).content).toContain('{"rows":["a"]}');
-			})
+				expect(required(required(requests[2]).messages[0]).content).toContain('input.draft');
+			}).pipe(Effect.provide(guestLayer))
 	);
 
 	it.effect(
-		'sys_2.infer with tools: the model calls them beside the draft tools',
+		'sys_2.infer with tools: DirectInfer calls them beside submit/refuse, and CodeModeInfer calls them inside run_js',
 		() =>
 			Effect.gen(function* () {
+				const guest = yield* GuestIsolates;
 				const seen: Json[] = [];
 				const browse = {
 					name: 'browse',
 					description: 'Read a page',
 					input: { type: 'object' },
-				behavior: {},
+					behavior: {},
 					call: (input: Json) =>
 						Effect.sync(() => {
 							seen.push(input);
 							return { text: 'rate is 3' };
 						})
 				};
+				// DirectInfer (no guest)
 				const { p, requests } = port([
 					tool('browse', { url: 'https://x' }),
-					tool('edit', { ops: [{ path: '/n', set: 3 }] }, 'e1'),
-					tool('submit', {}, 's1')
+					tool('submit', { value: { n: 3 } }, 's1')
 				]);
 				expect(
 					yield* infer_facility(p)(at({ prompt: 'q', output, tools: ['browse'] }), [browse])
 				).toEqual({ ok: true, value: { n: 3 } });
 				expect(seen).toEqual([{ url: 'https://x' }]);
-				expect(required(required(requests[0]).tools).map((t) => t.name)).toEqual(['browse', ...DRAFT_TOOLS]);
+				expect(required(required(requests[0]).tools).map((t) => t.name)).toEqual([
+					'browse',
+					...FINISHING_TOOLS
+				]);
 				expect(required(requests[1]).messages.at(-1)).toEqual({
 					role: 'tool',
 					content: { id: 'browse', name: 'browse', result: { text: 'rate is 3' } }
 				});
-			})
+				// CodeModeInfer (with guest)
+				const codeMode = port([
+					tool(
+						'run_js',
+						{
+							code: "const page = await tools.browse({ url: 'https://y' }); return { n: Number(page.text.split(' ').at(-1)) };"
+						},
+						'r1'
+					),
+					tool('submit', {}, 's1')
+				]);
+				expect(
+					yield* infer_facility(codeMode.p, { guest })(
+						at({ prompt: 'q', output, tools: ['browse'] }),
+						[browse]
+					)
+				).toEqual({ ok: true, value: { n: 3 } });
+				expect(seen).toEqual([{ url: 'https://x' }, { url: 'https://y' }]);
+				expect(required(required(codeMode.requests[0]).tools).map((t) => t.name)).toEqual(
+					CODE_MODE_TOOLS
+				);
+			}).pipe(Effect.provide(guestLayer))
 	);
 
 	const browsing = () => {
@@ -1444,7 +1355,7 @@ describe('the AI port under the 20 s idle wall', () => {
 			name: 'browse',
 			description: 'Read a page',
 			input: { type: 'object' },
-				behavior: {},
+			behavior: {},
 			call: (input: Json) =>
 				Effect.sync(() => {
 					seen.push(input);
@@ -1453,40 +1364,48 @@ describe('the AI port under the 20 s idle wall', () => {
 		};
 		return { seen, browse };
 	};
-	const editAndSubmit = (): Stream.Stream<AiEvent, PortFailure> =>
+	const submitThree = (): Stream.Stream<AiEvent, PortFailure> =>
 		response({
 			content: '',
-			tool_calls: [
-				{ id: 'e', name: 'edit', input: { ops: [{ path: '/n', set: 3 }] } },
-				{ id: 's', name: 'submit', input: {} }
-			],
+			tool_calls: [{ id: 's', name: 'submit', input: { value: { n: 3 } } }],
 			finish: 'tool',
 			usage: { input: 1, output: 1 }
 		});
 
-	it.effect('sys_2.infer refuses a tool named like another or like a draft tool, before asking the model', () =>
-		Effect.gen(function* () {
-			const { seen, browse } = browsing();
-			const { p, requests } = port([]);
-			for (const tools of [[{ ...browse, name: 'edit' }], [browse, browse]])
-				expect(yield* infer_facility(p)(at({ prompt: 'q', output, tools: ['browse'] }), tools)).toEqual({
-					ok: false,
-					error: { kind: 'invalid', message: expect.stringContaining('two tools are named') }
-				});
-			expect(requests).toEqual([]);
-			expect(seen).toEqual([]);
-		})
+	it.effect(
+		'sys_2.infer refuses a tool named like another, like a finishing tool, or a mutating/excluded tool, before asking the model',
+		() =>
+			Effect.gen(function* () {
+				const { seen, browse } = browsing();
+				const { p, requests } = port([]);
+				for (const tools of [[{ ...browse, name: 'submit' }], [{ ...browse, name: 'refuse' }], [browse, browse]])
+					expect(yield* infer_facility(p)(at({ prompt: 'q', output, tools: ['browse'] }), tools)).toEqual({
+						ok: false,
+						error: { kind: 'invalid', message: expect.stringContaining('two tools are named') }
+					});
+				for (const forbidden of ['act', 'workspace_edit', 'ask'])
+					expect(
+						yield* infer_facility(p)(at({ prompt: 'q', output, tools: [forbidden] }), [
+							{ ...browse, name: forbidden }
+						])
+					).toEqual({
+						ok: false,
+						error: { kind: 'invalid', message: expect.stringContaining('only read-only tools are permitted') }
+					});
+				expect(requests).toEqual([]);
+				expect(seen).toEqual([]);
+			})
 	);
 
 	it.effect(
-		'sys_2.infer steps: after N tool turns one final turn offers only the draft tools, and its submission is the answer',
+		'sys_2.infer steps: after N tool turns one final turn offers only submit and refuse, and its submission is the answer',
 		() =>
 			Effect.gen(function* () {
 				const { seen, browse } = browsing();
 				const { p, requests } = port([
 					tool('browse', { url: 'https://a' }, 'b1'),
 					tool('browse', { url: 'https://b' }, 'b2'),
-					editAndSubmit
+					submitThree
 				]);
 				expect(
 					yield* infer_facility(p)(at({ prompt: 'q', output, tools: ['browse'], steps: 2 }), [
@@ -1495,8 +1414,11 @@ describe('the AI port under the 20 s idle wall', () => {
 				).toEqual({ ok: true, value: { n: 3 } });
 				expect(seen).toHaveLength(2);
 				expect(requests).toHaveLength(3);
-				expect(required(required(requests[1]).tools).map((t) => t.name)).toEqual(['browse', ...DRAFT_TOOLS]);
-				expect(required(required(requests[2]).tools).map((t) => t.name)).toEqual(DRAFT_TOOLS);
+				expect(required(required(requests[1]).tools).map((t) => t.name)).toEqual([
+					'browse',
+					...FINISHING_TOOLS
+				]);
+				expect(required(required(requests[2]).tools).map((t) => t.name)).toEqual(FINISHING_TOOLS);
 				expect(required(requests[2]).messages.at(-1)).toMatchObject({
 					role: 'user',
 					content: expect.stringContaining('budget')
@@ -1505,28 +1427,28 @@ describe('the AI port under the 20 s idle wall', () => {
 	);
 
 	it.effect(
-		'sys_2.infer steps: read-only draft turns are exploration under the budget, not a stall',
+		'sys_2.infer steps: read-only run_js turns are exploration under the budget, not a stall',
 		() =>
 			Effect.gen(function* () {
-				// a researcher told to read the indexed draft first read it four turns running, then browsed
+				const guest = yield* GuestIsolates;
 				const { seen, browse } = browsing();
-				const read = () => tool('read', { path: '' }, 'r');
+				const inspect = () => tool('run_js', { code: 'return input.draft;' }, 'r');
 				const { p } = port([
-					read(),
-					read(),
-					read(),
-					read(),
-					tool('browse', { url: 'https://a' }, 'b1'),
-					editAndSubmit
+					inspect(),
+					inspect(),
+					inspect(),
+					inspect(),
+					tool('run_js', { code: "await tools.browse({ url: 'https://a' }); return { n: 3 };" }, 'b1'),
+					tool('submit', {}, 's1')
 				]);
 				expect(
-					yield* infer_facility(p)(
+					yield* infer_facility(p, { guest })(
 						at({ prompt: 'q', output, initial: {}, tools: ['browse'], steps: 8 }),
 						[browse]
 					)
 				).toEqual({ ok: true, value: { n: 3 } });
 				expect(seen).toHaveLength(1);
-			})
+			}).pipe(Effect.provide(guestLayer))
 	);
 
 	it.effect(
@@ -1538,16 +1460,16 @@ describe('the AI port under the 20 s idle wall', () => {
 					name: 'browse',
 					description: 'Read a page',
 					input: { type: 'object' },
-				behavior: {},
+					behavior: {},
 					call: () => Effect.never
 				};
-				const held = port([
-					tool('edit', { ops: [{ path: '/n', set: 3 }] }, 'e1'),
-					tool('browse', { url: 'https://a' }, 'b1')
-				]);
+				const held = port([tool('browse', { url: 'https://a' }, 'b1')]);
 				expect(
 					yield* elapsed(
-						infer_facility(held.p)(at({ prompt: 'q', output, tools: ['browse'] }), [hangs]),
+						infer_facility(held.p)(
+							at({ prompt: 'q', initial: { n: 3 }, output, tools: ['browse'] }),
+							[hangs]
+						),
 						STALL_MS + 1
 					)
 				).toEqual({ ok: true, value: { n: 3 } });
@@ -1578,7 +1500,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				tool('browse', { url: 'https://a' }, 'b1'),
 				tool('browse', { url: 'https://b' }, 'b2'),
 				tool('browse', { url: 'https://c' }, 'b3'),
-				editAndSubmit
+				submitThree
 			]);
 			expect(
 				yield* elapsed(
@@ -1594,6 +1516,7 @@ describe('the AI port under the 20 s idle wall', () => {
 		'sys_2.infer steps: a final turn without a valid answer is a step-budget failure, unless the draft already holds one',
 		() =>
 			Effect.gen(function* () {
+				const guest = yield* GuestIsolates;
 				const spent = browsing();
 				const one = port([
 					tool('browse', { url: 'https://a' }, 'b1'),
@@ -1615,14 +1538,15 @@ describe('the AI port under the 20 s idle wall', () => {
 
 				const held = browsing();
 				const two = port([
-					tool('edit', { ops: [{ path: '/n', set: 3 }] }, 'e1'),
-					tool('browse', { url: 'https://a' }, 'b1'),
+					tool('run_js', { code: 'return { n: 3 };' }, 'r1'),
+					tool('run_js', { code: "await tools.browse({ url: 'https://a' }); return input.draft;" }, 'r2'),
 					done('')
 				]);
 				expect(
-					yield* infer_facility(two.p)(at({ prompt: 'q', output, tools: ['browse'], steps: 2 }), [
-						held.browse
-					])
+					yield* infer_facility(two.p, { guest })(
+						at({ prompt: 'q', output, tools: ['browse'], steps: 2 }),
+						[held.browse]
+					)
 				).toEqual({ ok: true, value: { n: 3 } });
 				expect(held.seen).toHaveLength(1);
 				expect(two.requests).toHaveLength(3);
@@ -1630,7 +1554,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				expect(
 					yield* Effect.flip(infer_facility(port([]).p)(at({ prompt: 'q', output, steps: 0 })))
 				).toMatchObject({ kind: 'invalid' });
-			})
+			}).pipe(Effect.provide(guestLayer))
 	);
 
 	it.effect(
@@ -1663,7 +1587,7 @@ describe('the AI port under the 20 s idle wall', () => {
 					...Array.from({ length: DEFAULT_STEPS + 2 }, (_, i) =>
 						tool('browse', { url: `https://page/${i}` }, `d${i}`)
 					),
-					editAndSubmit
+					submitThree
 				]);
 				expect(
 					yield* infer_facility(deep.p)(
@@ -1676,9 +1600,10 @@ describe('the AI port under the 20 s idle wall', () => {
 	);
 
 	it.effect(
-		'sys_2.infer: keyed edits apply op by op (a refused one reported, later ones applied), and read, diff and find speak keyed paths',
+		'sys_2.infer: CodeModeInfer transforms keyed lists in input.draft via run_js without mutating initial',
 		() =>
 			Effect.gen(function* () {
+				const guest = yield* GuestIsolates;
 				const initial = {
 					leave: [
 						{ code: 'ANNUAL', days: 14 },
@@ -1689,24 +1614,21 @@ describe('the AI port under the 20 s idle wall', () => {
 				};
 				const { p, requests } = port([
 					tool(
-						'edit',
+						'run_js',
 						{
-							ops: [
-								{ path: '/leave/SICK/days', set: 'many' },
-								{ path: '/leave/ANNUAL', remove: true },
-								{ path: '/leave/UNPAID/days', set: 1 },
-								{ path: '/leave/MATERNITY', set: { days: 98 } },
-								{ op: 'add', value: 1 }
-							]
+							code: [
+								"const leave = input.draft.leave.filter((x) => x.code !== 'ANNUAL').map((x) => (x.code === 'UNPAID' ? { ...x, days: 1 } : x));",
+								"leave.push({ code: 'MATERNITY', days: 98 });",
+								'return { leave, tags: input.draft.tags };'
+							].join('\n')
 						},
-						'e1'
+						'r1'
 					),
-					tool('read', { path: '/leave', fields: ['days'] }, 'r1'),
-					tool('diff', {}, 'd1'),
-					tool('find', { text: 'unp' }, 'f1'),
 					tool('submit', {}, 's1')
 				]);
-				expect(yield* infer_facility(p)(at({ prompt: 'q', initial, output: leave }))).toEqual({
+				expect(
+					yield* infer_facility(p, { guest })(at({ prompt: 'q', initial, output: leave }))
+				).toEqual({
 					ok: true,
 					value: {
 						leave: [
@@ -1717,57 +1639,17 @@ describe('the AI port under the 20 s idle wall', () => {
 						tags: []
 					}
 				});
+				expect(initial.leave).toHaveLength(3);
 				// the output says which lists are keyed, and by what
 				expect(required(required(requests[0]).messages[0]).content).toContain('Keyed by \\"code\\"');
-				expect(required(requests[1]).messages.at(-1)).toMatchObject({
-					content: {
-						id: 'e1',
-						result: {
-							applied: 3,
-							errors: [
-								{ op: 0, error: '/leave/SICK/days: expected a number' },
-								{ op: 4, error: expect.any(String) }
-							]
-						}
-					}
-				});
-				expect(required(requests[2]).messages.at(-1)).toMatchObject({
-					content: {
-						id: 'r1',
-						result: {
-							value: [
-								{ code: 'SICK', days: 10 },
-								{ code: 'UNPAID', days: 1 },
-								{ code: 'MATERNITY', days: 98 }
-							]
-						}
-					}
-				});
-				expect(required(requests[3]).messages.at(-1)).toMatchObject({
-					content: {
-						id: 'd1',
-						result: {
-							changes: [
-								{ path: '/leave/ANNUAL', kind: 'removed', before: { code: 'ANNUAL', days: 14 } },
-								{ path: '/leave/UNPAID/days', kind: 'changed', before: 0, after: 1 },
-								{ path: '/leave/MATERNITY', kind: 'added', after: { code: 'MATERNITY', days: 98 } }
-							]
-						}
-					}
-				});
-				expect(required(requests[4]).messages.at(-1)).toMatchObject({
-					content: {
-						id: 'f1',
-						result: { matches: [{ path: '/leave/UNPAID/code', excerpt: 'UNPAID' }] }
-					}
-				});
-			})
+			}).pipe(Effect.provide(guestLayer))
 	);
 
 	it.effect(
 		'sys_2.infer rules on a declared output: an unfinished review is refused at submit, and a spent budget fails invalid with the rule',
 		() =>
 			Effect.gen(function* () {
+				const guest = yield* GuestIsolates;
 				const review = {
 					kind: 'object',
 					fields: {
@@ -1794,17 +1676,21 @@ describe('the AI port under the 20 s idle wall', () => {
 						{ area: 'leave', status: 'pending' }
 					]
 				};
+				const markPayDone =
+					"return { coverage: input.draft.coverage.map((c) => (c.area === 'pay' ? { ...c, status: 'done' } : c)) };";
 				// submitting the initial draft untouched is refused, and the budget runs out with one area still pending; the
 				// finishing turns that follow are each refused too
 				const { p, requests } = port([
 					tool('submit', {}, 's1'),
-					tool('edit', { ops: [{ path: '/coverage/pay/status', set: 'done' }] }, 'e1'),
+					tool('run_js', { code: markPayDone }, 'r1'),
 					tool('submit', {}, 's2'),
 					tool('submit', {}, 's3'),
 					tool('submit', {}, 's4')
 				]);
 				expect(
-					yield* infer_facility(p)(at({ prompt: 'q', initial, output: review, rules, steps: 2 }))
+					yield* infer_facility(p, { guest })(
+						at({ prompt: 'q', initial, output: review, rules, steps: 2 })
+					)
 				).toEqual({
 					ok: false,
 					error: {
@@ -1820,35 +1706,46 @@ describe('the AI port under the 20 s idle wall', () => {
 						result: { error: expect.stringContaining('rule broken: every area is reviewed') }
 					}
 				});
-				// a refused final submission is repaired on the next finishing turn, with the draft tools only
+				// a refused final submission is repaired on the next finishing turn, with submit and refuse only (no run_js)
 				const repaired = port([
 					tool('submit', {}, 's1'),
-					tool('edit', { ops: [{ path: '/coverage/pay/status', set: 'done' }] }, 'e1'),
+					tool('run_js', { code: markPayDone }, 'r1'),
 					tool('submit', {}, 's2'),
-					tool('edit', { ops: [{ path: '/coverage/leave/status', set: 'done' }] }, 'e2'),
-					tool('submit', {}, 's3')
+					tool(
+						'submit',
+						{
+							value: {
+								coverage: [
+									{ area: 'pay', status: 'done' },
+									{ area: 'leave', status: 'done' }
+								]
+							}
+						},
+						's3'
+					)
 				]);
 				expect(
-					yield* infer_facility(repaired.p)(
+					yield* infer_facility(repaired.p, { guest })(
 						at({ prompt: 'q', initial, output: review, rules, steps: 2 })
 					)
 				).toMatchObject({ ok: true });
-				expect(required(required(repaired.requests.at(-1)).tools).map((t) => t.name)).not.toContain('browse');
+				expect(required(required(repaired.requests.at(-1)).tools).map((t) => t.name)).toEqual(
+					FINISHING_TOOLS
+				);
 				const finished = port([
 					tool(
-						'edit',
+						'run_js',
 						{
-							ops: [
-								{ path: '/coverage/pay/status', set: 'done' },
-								{ path: '/coverage/leave/status', set: 'done' }
-							]
+							code: "return { coverage: input.draft.coverage.map((c) => ({ ...c, status: 'done' })) };"
 						},
-						'e'
+						'r'
 					),
 					tool('submit', {}, 's')
 				]);
 				expect(
-					yield* infer_facility(finished.p)(at({ prompt: 'q', initial, output: review, rules }))
+					yield* infer_facility(finished.p, { guest })(
+						at({ prompt: 'q', initial, output: review, rules })
+					)
 				).toEqual({
 					ok: true,
 					value: {
@@ -1858,7 +1755,7 @@ describe('the AI port under the 20 s idle wall', () => {
 						]
 					}
 				});
-			})
+			}).pipe(Effect.provide(guestLayer))
 	);
 });
 

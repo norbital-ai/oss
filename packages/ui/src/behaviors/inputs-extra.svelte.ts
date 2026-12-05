@@ -6,7 +6,6 @@
 // - `create_password_input`: visibility toggle, CapsLock warning & `data-agent-secret` marking
 import type { Attachment } from 'svelte/attachments';
 import { announce } from './announce.svelte.js';
-import { register_control } from './controls.svelte.js';
 import { create_floating, type VirtualAnchor } from './floating.svelte.js';
 import { fuzzy_score } from './text-match.js';
 
@@ -30,8 +29,6 @@ export type TokenInputOptions = {
 	readonly disabled?: () => boolean;
 	/** Accessible label. */
 	readonly label?: string;
-	/** Optional semantic control registration for Norbius's `page` bridge. */
-	readonly control?: { readonly id: string; readonly label?: string };
 };
 
 /** Return value of `create_token_input`. */
@@ -39,8 +36,8 @@ export type TokenInput = ReturnType<typeof create_token_input>;
 
 /**
  * Headless chip/tag/recipient token input: splits on delimiters & paste, navigates chips with
- * ArrowLeft/ArrowRight/Home/End, Backspace selects/deletes the last chip, supports inline chip
- * editing and registers with Norbius's control bridge.
+ * ArrowLeft/ArrowRight/Home/End, Backspace selects/deletes the last chip, and supports inline chip
+ * editing.
  */
 export function create_token_input(options: TokenInputOptions = {}) {
 	const delimiters = options.delimiters ?? [','];
@@ -167,34 +164,6 @@ export function create_token_input(options: TokenInputOptions = {}) {
 		}
 		activeIndex = index;
 		chipEls.get(index)?.focus();
-	}
-
-	if (options.control !== undefined) {
-		const meta = options.control;
-		$effect(() =>
-			register_control({
-				id: meta.id,
-				kind: 'token-input',
-				...(meta.label !== undefined ? { label: meta.label } : options.label !== undefined ? { label: options.label } : {}),
-				element: () => inputEl,
-				disabled: () => disabled,
-				state: () => ({ values: tokens, count: tokens.length }),
-				actions: {
-					add: (val) => {
-						if (typeof val === 'string') add_many(val);
-					},
-					remove: (val) => {
-						if (typeof val === 'string') {
-							const idx = tokens.indexOf(val);
-							if (idx >= 0) remove_at(idx);
-						} else if (typeof val === 'number') {
-							remove_at(val);
-						}
-					},
-					clear: () => emit([])
-				}
-			})
-		);
 	}
 
 	const input: Attachment<HTMLInputElement> = (el) => {
@@ -357,8 +326,6 @@ export type TriggerMenuOptions<T extends TriggerMenuItem = TriggerMenuItem> = {
 	readonly items: (trigger: string, query: string, path: readonly T[]) => readonly T[];
 	/** Called when a leaf item is picked (receives item and replacement range). */
 	readonly on_select: (item: T, match: TriggerMatch, insertText: string) => void;
-	/** Optional semantic control registration for Norbius's `page` bridge. */
-	readonly control?: { readonly id: string; readonly label?: string };
 };
 
 /** Return value of `create_trigger_menu`. */
@@ -388,8 +355,7 @@ function detectTrigger(text: string, caret: number, triggers: readonly string[])
 /**
  * Inline `@mention` / `/` slash-command trigger menu for `<input>` and `<textarea>`:
  * tracks caret trigger matches, fuzzy-filters items, supports nested sub-menus (`children`),
- * keyboard navigation (`ArrowUp`/`ArrowDown`/`Enter`/`Tab`/`Escape`), floating anchor positioning
- * and Norbius control registration.
+ * keyboard navigation (`ArrowUp`/`ArrowDown`/`Enter`/`Tab`/`Escape`), and floating anchor positioning.
  */
 export function create_trigger_menu<T extends TriggerMenuItem = TriggerMenuItem>(options: TriggerMenuOptions<T>) {
 	type TriggerSession = {
@@ -484,32 +450,6 @@ export function create_trigger_menu<T extends TriggerMenuItem = TriggerMenuItem>
 		align: 'start',
 		on_dismiss: close
 	});
-
-	if (options.control !== undefined) {
-		const meta = options.control;
-		$effect(() =>
-			register_control({
-				id: meta.id,
-				kind: 'trigger-menu',
-				...(meta.label !== undefined ? { label: meta.label } : {}),
-				element: () => fieldEl,
-				state: () => ({
-					open,
-					trigger: session?.match.trigger ?? null,
-					query: session?.match.query ?? '',
-					count: filtered.length
-				}),
-				items: () => filtered.filter((i) => !i.disabled).map((i) => ({ value: i.id, label: i.label })),
-				actions: {
-					select: (id) => {
-						const target = filtered.find((i) => i.id === id);
-						if (target !== undefined) select(target);
-					},
-					close
-				}
-			})
-		);
-	}
 
 	const field: Attachment<HTMLInputElement | HTMLTextAreaElement> = (el) => {
 		fieldEl = el;
@@ -630,16 +570,13 @@ export type CheckboxGroupOptions = {
 	readonly disabled?: (key: string) => boolean;
 	/** Accessible label for the group. */
 	readonly label?: string;
-	/** Optional semantic control registration for Norbius's `page` bridge. */
-	readonly control?: { readonly id: string; readonly label?: string };
 };
 
 /** Return value of `create_checkbox_group`. */
 export type CheckboxGroup = ReturnType<typeof create_checkbox_group>;
 
 /**
- * Headless flat checkbox group with tri-state Select All parent (`true | false | 'indeterminate'`)
- * and Norbius control registration.
+ * Headless flat checkbox group with tri-state Select All parent (`true | false | 'indeterminate'`).
  */
 export function create_checkbox_group(options: CheckboxGroupOptions) {
 	let internal = $state<readonly string[]>(options.default_value ?? []);
@@ -674,25 +611,6 @@ export function create_checkbox_group(options: CheckboxGroupOptions) {
 			for (const k of enabledItems) merged.add(k);
 			commit([...merged]);
 		}
-	}
-
-	if (options.control !== undefined) {
-		const meta = options.control;
-		$effect(() =>
-			register_control({
-				id: meta.id,
-				kind: 'checkbox-group',
-				...(meta.label !== undefined ? { label: meta.label } : options.label !== undefined ? { label: options.label } : {}),
-				state: () => ({ checked: selected, all: all_state }),
-				items: () => enabledItems.map((k) => ({ value: k, label: k })),
-				actions: {
-					toggle: (k) => {
-						if (typeof k === 'string') toggle(k);
-					},
-					toggle_all
-				}
-			})
-		);
 	}
 
 	return {
@@ -889,8 +807,6 @@ export type PasswordInputOptions = {
 	readonly default_visible?: boolean;
 	/** Accessible label for the password input. */
 	readonly label?: string;
-	/** Optional semantic control registration (always marked `secret: true`). */
-	readonly control?: { readonly id: string; readonly label?: string };
 };
 
 /** Return value of `create_password_input`. */
@@ -913,21 +829,6 @@ export function create_password_input(options: PasswordInputOptions = {}) {
 		if (typeof event.getModifierState === 'function') {
 			capsLock = event.getModifierState('CapsLock');
 		}
-	}
-
-	if (options.control !== undefined) {
-		const meta = options.control;
-		$effect(() =>
-			register_control({
-				id: meta.id,
-				kind: 'password',
-				...(meta.label !== undefined ? { label: meta.label } : options.label !== undefined ? { label: options.label } : {}),
-				element: () => inputEl,
-				secret: true,
-				state: () => ({ visible, caps_lock: capsLock }),
-				actions: { toggle }
-			})
-		);
 	}
 
 	const input: Attachment<HTMLInputElement> = (el) => {

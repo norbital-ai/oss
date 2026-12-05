@@ -11,16 +11,26 @@ import {
 	type CodeModeScriptLintResult
 } from '../engine/agent/code-mode-lint.ts';
 
+const LIB_FILE_RE = /^lib(?:\.[a-z0-9.]+)?\.d\.ts$/i;
 const libCache = new Map<string, ts.SourceFile>();
 let libDir: string | null = null;
 
 function loadLibFile(fileName: string): ts.SourceFile | undefined {
+	if (
+		fileName.includes('/') ||
+		fileName.includes('\\') ||
+		fileName.includes('..') ||
+		fileName.includes('\0') ||
+		!LIB_FILE_RE.test(fileName)
+	) {
+		return undefined;
+	}
 	const cached = libCache.get(fileName);
 	if (cached !== undefined) return cached;
 	if (libDir === null) {
 		libDir = dirname(ts.getDefaultLibFilePath({ target: ts.ScriptTarget.ES2024 }));
 	}
-	const full = fileName.includes('/') ? fileName : join(libDir, fileName);
+	const full = join(libDir, fileName);
 	try {
 		const content = readFileSync(full, 'utf8');
 		const sf = ts.createSourceFile(fileName, content, ts.ScriptTarget.ES2024, true);
@@ -38,6 +48,7 @@ const COMPILER_OPTIONS: ts.CompilerOptions = {
 	noImplicitAny: false,
 	strictNullChecks: false,
 	noEmit: true,
+	noResolve: true,
 	skipLibCheck: true,
 	lib: ['lib.es2024.d.ts'],
 	types: []
@@ -100,8 +111,6 @@ export function createTsCodeModeLinter(): (
 	code: string,
 	options: Parameters<CodeModeScriptLinter>[1]
 ) => CodeModeScriptLintResult {
-	let lastProgram: ts.Program | undefined;
-
 	return (code, options): CodeModeScriptLintResult => {
 		const wrapped = `async function __codeModeMain(input: CodeModeInput) {\n${code}\n}\n`;
 		const scriptName = 'script.ts';
@@ -136,8 +145,7 @@ export function createTsCodeModeLinter(): (
 			readFile: () => undefined
 		};
 
-		const program = ts.createProgram([dtsName, scriptName], COMPILER_OPTIONS, host, lastProgram);
-		lastProgram = program;
+		const program = ts.createProgram([dtsName, scriptName], COMPILER_OPTIONS, host);
 
 		const diagnostics: CodeModeDiagnostic[] = [];
 		const posOf = (sf: ts.SourceFile, start: number) => {

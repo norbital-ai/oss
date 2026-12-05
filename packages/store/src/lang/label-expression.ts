@@ -60,12 +60,17 @@ export const label_text_sql = (
 			ELSE to_char(value::timestamptz AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') END
 		ELSE nullif(btrim(value), '') END
 		FROM (SELECT (${expression} #>> '{}') AS value${from === undefined ? '' : ` FROM ${from}`}${fenced ? ' OFFSET 0' : ''}) label_value`;
+const LABEL_CACHE_MAX = 4_096;
 const cache = new Map<string, LabelProgram | { readonly error: string }>();
 
 /** Compile pure CEL over `record` (bare field names also work). Unsupported native operators fail at authoring. */
 export function label_expression(expression: string): LabelProgram | { readonly error: string } {
 	const hit = cache.get(expression);
-	if (hit !== undefined) return hit;
+	if (hit !== undefined) {
+		cache.delete(expression);
+		cache.set(expression, hit);
+		return hit;
+	}
 	const result = Result.try(() => {
 		const env = new Environment({ homogeneousAggregateLiterals: false });
 		const ast = env.parse(expression).ast;
@@ -264,7 +269,10 @@ export function label_expression(expression: string): LabelProgram | { readonly 
 	const compiled = Result.isSuccess(result)
 		? result.success
 		: { error: result.failure instanceof Error ? result.failure.message : String(result.failure) };
-	if (cache.size >= 1024) cache.clear();
+	if (cache.size >= LABEL_CACHE_MAX) {
+		const oldest = cache.keys().next();
+		if (!oldest.done) cache.delete(oldest.value);
+	}
 	cache.set(expression, compiled);
 	return compiled;
 }

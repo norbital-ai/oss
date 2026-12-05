@@ -1,6 +1,7 @@
 import { expect, it } from '@effect/vitest';
 import { Effect, Schema } from 'effect';
-import { build, read_snapshot, schema, SchemaSpec, table } from '../src/index.ts';
+import { build, read_snapshot, SchemaSpec } from '../src/index.ts';
+import { schema, table } from './support.ts';
 
 const decode = Schema.decodeUnknownEffect(SchemaSpec, { onExcessProperty: 'error' });
 

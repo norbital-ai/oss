@@ -2,7 +2,7 @@
 // Used directly by `@norbital-ai/ui` built-in components AND exported for tenants to compose
 // custom widgets with identical keyboard navigation, ARIA, overflow, resizing, dismissal,
 // focus management, shortcuts, selection, pagination, clipboard, floating, portals, dates,
-// direct manipulation, canvas gestures, live announcements and agent observability hooks.
+// direct manipulation, canvas gestures, and live announcements.
 export {
 	create_disclosure,
 	type Disclosure,
@@ -183,8 +183,12 @@ export {
 	matches_shortcut,
 	aria_keyshortcuts,
 	format_shortcut,
+	register_shortcut_scope,
+	active_shortcut_scopes,
 	type MatchShortcutOptions,
-	type ShortcutBinding
+	type ShortcutBinding,
+	type ShortcutDoc,
+	type ShortcutScope
 } from './shortcuts.svelte.js';
 export {
 	create_stick_to_bottom,
@@ -326,30 +330,6 @@ export {
 	type PersistedStateOptions,
 	type WatchOptions
 } from './reactive.svelte.js';
-export {
-	register_control,
-	page_controls,
-	resolve_control,
-	invoke_control,
-	act_on_control,
-	describe_controls,
-	observe_controls,
-	notify_control_change,
-	create_ui_history,
-	with_source,
-	current_source,
-	type ChangeSource,
-	type ControlAction,
-	type ControlChange,
-	type ControlChoice,
-	type ControlDescriptor,
-	type ControlInvokeResult,
-	type ControlSnapshot,
-	type PageControlsOptions,
-	type UiHistory,
-	type UiHistoryEntry,
-	type UiHistoryOptions
-} from './controls.svelte.js';
 export {
 	fuzzy_score,
 	match_ranges,

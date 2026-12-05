@@ -129,6 +129,8 @@ const CONTRACT: { readonly [role: string]: { readonly [namespace: string]: reado
 			'matches_shortcut',
 			'aria_keyshortcuts',
 			'format_shortcut',
+			'register_shortcut_scope',
+			'active_shortcut_scopes',
 			'create_stick_to_bottom',
 			'create_pagination',
 			'page_range',
@@ -170,17 +172,6 @@ const CONTRACT: { readonly [role: string]: { readonly [namespace: string]: reado
 			'Debounced',
 			'use_debounce',
 			'PersistedState',
-			'register_control',
-			'page_controls',
-			'resolve_control',
-			'invoke_control',
-			'act_on_control',
-			'describe_controls',
-			'observe_controls',
-			'notify_control_change',
-			'create_ui_history',
-			'with_source',
-			'current_source',
 			'fuzzy_score',
 			'match_ranges',
 			'match_segments',
@@ -349,7 +340,7 @@ export default model('<name>', {
 
 Accounts, envoys and channel bindings are runtime records: \`sys_envoy\` holds the assistant's name, task and policies; \`sys_integration\` holds one account, its configuration, conversation \`listen\`/\`classifier\` settings and durable sealed pairing; \`sys_envoy_channel\` binds envoys to workspace conversation accounts many-to-many with per-binding \`scope\` and \`group_messages\` overrides. Create any number of workspace accounts with no owner (and personal accounts where \`scope\` allows and \`capabilities.personal_connections\` grants). Settings → Envoys manages envoys and their channel bindings; Settings → Integrations → Connections manages workspace accounts. Keep a supplied \`+integration.svelte\` companion.
 
-For native setup in a root web conversation, read \`describe_workspace { names: ['system'] }\`; use the returned capability and account id with \`page { path, configure }\`. The native form collects credentials directly from the person. Envoys and delegated agents have no user tab. Never ask for a secret in chat or invent an envoy source file. Cron jobs send through a concrete paired workspace account with \`ctx.send\`; see the automation card.`,
+Administrators configure secrets, accounts, and envoys in native Settings (or pair connections via the \`connect\` tool), which collects credentials directly from the person. Never ask for a secret in chat or invent an envoy source file. Cron jobs send through a concrete paired workspace account with \`ctx.send\`; see the automation card.`,
 	access: `A policy is one file; a grant names only verbs its model declares (never grant \`delete\` unless the model declares \`delete: {}\`). State transitions use \`update: { moves: 'all' }\` or \`moves: { <state_field>: ['<from>-><to>'] }\`. Teams are \`sys_team\` rows an administrator edits (a name, an optional parent and the policies its members hold); source declares none and holds a team only as an id read from a row. A policy file:
 
 \`\`\`ts
@@ -390,7 +381,7 @@ Common UI props (host renders \`AppShell\` automatically — pages never import 
 - \`<Board {ctx} of="<model>" by="<state_field>" card={['<f1>', '<f2>']} lanes? where? order_by? toolbar? on_open? />\` — \`card\` is a tuple of ≤4 field names or a snippet \`[{ row }]\`.
 - \`<RecordShell {ctx} of="<model>" mode={view.mode} {...record === null ? {} : { id: record.id }}>\` wrapping \`<Form {ctx} of="<model>" ...>\` with \`<Section icon="lucide:<icon>" title="...">\`, \`<Field {ctx} name="..." />\`, and child \`<Table {ctx} of="<child>" where={{ <parent>: { eq: record.id } }} />\` (see the representation starter below).
 - \`<Button variant? size? onclick? disabled?>\`, \`<Badge>\`, \`<StateBadge>\`, \`<Tabs tabs={[{ name, title, body }]} bind:value />\`, \`<Sheet bind:open title="..." side? />\`, \`<Dialog.Root>\`, \`<Popover.Root>\`, \`<Tooltip>\`, \`<Combobox>\`, \`<Accordion.Root>\`, \`<EmptyState>\`.
-- **Novel / custom interactive UIs:** wrap panels in \`<Surface tone="card|subtle|muted|lane" padding="sm|md" radius="control">\` with \`@norbital-ai/ui/layout\` (\`Stack\`, \`Inline\`, \`Grid\`, \`Cluster\`, \`Bound\`) and semantic tokens (\`surface-*\`, \`content-*\`, \`border-*\`, \`tone-*\`; zero \`dark:\` overrides or raw palette colors). **Never hand-roll UI behaviors** — compose custom interactive widgets from \`@norbital-ai/ui/behaviors\` (read \`skill { name: 'fuselage-contract', file: 'behaviors.md' }\` and \`authoring-tenant-workspace\` \`references/behaviors-and-composition.md\`) and register every custom control with \`register_control\` so Norbius can observe and operate it.
+- **Novel / custom interactive UIs:** wrap panels in \`<Surface tone="card|subtle|muted|lane" padding="sm|md" radius="control">\` with \`@norbital-ai/ui/layout\` (\`Stack\`, \`Inline\`, \`Grid\`, \`Cluster\`, \`Bound\`) and semantic tokens (\`surface-*\`, \`content-*\`, \`border-*\`, \`tone-*\`; zero \`dark:\` overrides or raw palette colors). **Never hand-roll UI behaviors** — compose custom interactive widgets from \`@norbital-ai/ui/behaviors\` (read \`skill { name: 'fuselage-contract', file: 'behaviors.md' }\` and \`authoring-tenant-workspace\` \`references/behaviors-and-composition.md\`).
 - Live page reads & RPCs: \`const q = ctx.query({ <model>: { fields: [...], where?, order_by?, limit? } })\` — read \`q.current?.<model>.rows ?? []\`, \`q.loading\`, \`q.error\`; start automations with \`ctx.run('<automation>', input)\`.`
 	,
 	behaviors: `**Never hand-roll UI behaviors in tenant pages.** Compose custom interactive widgets directly from \`@norbital-ai/ui/behaviors\` (the same Svelte-5 headless primitives powering \`@norbital-ai/ui\`) paired with \`<Surface>\`, \`@norbital-ai/ui/layout\`, and \`@norbital-ai/ui\` primitives. Never install external UI/utility libraries (\`bits-ui\`, \`runed\`) or hand-roll keyboard arrow/Escape loops, outside-click listeners, focus traps, drag/reorder/resize handles, sliders, menus, trees, grids, radio/switch/toggle/checkbox groups, token/trigger/dropzone/password/color inputs, inline edit, pagination, clipboard, stick-to-bottom, debounce timers, or raw \`localStorage\` reads/writes. For standard popovers, modals, drawers, and tooltips, prefer \`<Popover.Root>\`, \`<Dialog.Root>\`, \`<Sheet>\`, and \`<Tooltip>\` directly; for full-height split-pane workbenches, size the outer grid with \`h-full min-h-0 overflow-hidden\` (each pane \`min-h-0 overflow-y-auto\`) rather than guessing \`calc(100dvh - ...)\`. Read exact signatures anytime with \`skill { name: 'fuselage-contract', file: 'behaviors.md' }\`.
@@ -398,8 +389,8 @@ Common UI props (host renders \`AppShell\` automatically — pages never import 
 - **Navigation, search, menus & trees:** \`create_tree\` (\`tree_from_paths\`, \`tree_checked_states\`, \`toggle_tree_checked\`), \`create_listbox\` (DOM or \`aria-activedescendant\` virtual focus), \`fuzzy_score\` / \`match_ranges\` / \`match_segments\`, \`create_async_options\`, \`create_menu\` (\`role="menu"\` + context menu), \`create_menubar\`, \`create_navigation_menu\`, \`create_hover_card\`, \`create_roving_focus\`, \`create_toolbar\`, \`create_typeahead\`, \`create_overflow\`, \`virtual_list\`, \`virtual_grid\`, \`create_pagination\` (\`page_range\`), \`create_carousel\`.
 - **Grids, selection, drag, motion & direct manipulation:** \`create_selection\`, \`create_grid_focus\`, \`create_cell_range\` (\`cells_to_text\`/\`text_to_cells\`), \`create_inline_edit\`, \`bind_drag\`, \`bind_drag_preview\`, \`create_auto_scroll\`, \`create_reorder\` (\`move_item\`), \`create_transfer\`, \`create_tree_reorder\`, \`create_resize\`, \`create_resize_box\`, \`create_panel_group\`, \`create_slider\` (range/vertical/RTL), \`create_drawer\` (\`rubber_band\`, \`create_velocity_tracker\`, \`nearest_snap_point\`, \`step_spring\`), plus spatial/canvas primitives (\`create_move\`, \`create_area\`, \`create_spans\`, \`create_lasso\`, \`create_viewport\`, \`create_connect\`, \`create_swipe_actions\`, \`bind_scroll_picker\`, \`create_timeline\`, \`create_waterfall\`, \`create_image_cropper\`).
 - **Overlays, focus, platform & accessibility:** \`create_floating\` (virtual cursor anchors + available bounds), \`create_dismiss\`, \`create_overlay_stack\`, \`create_focus_trap\` (\`modal\`, \`prevent_scroll\`), \`inert_outside\`, \`lock_scroll\`, \`create_focus_recovery\`, \`keep_focus\`, \`announce\`, \`create_hover_intent\` (\`bridge_between\`), \`create_presence\`, \`bind_findable\`, \`portal\`, \`create_disclosure\`, \`create_accordion\`, \`bind_viewport\`, \`bind_avoid_keyboard\`, \`create_pointer_kind\`, \`create_color_scheme\`, \`is_focus_from_keyboard\`, \`check_pattern\`, \`check_direction\`.
-- **Controls, inputs, color, shortcuts & micro-behaviors:** \`create_switch\`, \`create_radio_group\`, \`create_toggle_group\`, \`create_checkbox_group\`, \`create_number_input\`, \`create_rating\`, \`create_field\`, \`create_token_input\`, \`create_trigger_menu\`, \`create_file_dropzone\`, \`create_password_input\`, \`create_pin_input\`, \`create_date_field\`, \`create_time_field\`, \`create_calendar\`, \`create_color_picker\` (\`parse_color\`, \`format_color\`, \`contrast_ratio\`, \`mix_colors\`), \`create_shortcuts\` (chords like \`'g i'\`, \`matches_shortcut\`, \`aria_keyshortcuts\`, \`format_shortcut\`), \`create_clipboard\`, \`create_stick_to_bottom\`, \`create_input_history\`, \`create_undo_stack\`, \`create_preview\`, \`settle_draft\`, \`bind_hold\`, \`bind_repeat\`, \`input_hints\`, \`nearest_in_direction\`, \`spatial_move\`.
-- **Reactive helpers & agent observability:** \`watch\` / \`watch.pre\`, \`Debounced\`, \`use_debounce\`, \`PersistedState\`, \`create_cookie_storage\`, \`register_control\` (required on every custom stateful widget), \`page_controls\`, \`invoke_control\`, \`observe_controls\`, \`create_ui_history\`, plus DOM marks \`data-agent-confirm\`, \`data-agent-secret\`, \`data-agent-hidden\`.
+- **Controls, inputs, color, shortcuts & micro-behaviors:** \`create_switch\`, \`create_radio_group\`, \`create_toggle_group\`, \`create_checkbox_group\`, \`create_number_input\`, \`create_rating\`, \`create_field\`, \`create_token_input\`, \`create_trigger_menu\`, \`create_file_dropzone\`, \`create_password_input\`, \`create_pin_input\`, \`create_date_field\`, \`create_time_field\`, \`create_calendar\`, \`create_color_picker\` (\`parse_color\`, \`format_color\`, \`contrast_ratio\`, \`mix_colors\`), \`create_shortcuts\` (chords like \`'g i'\`, \`matches_shortcut\`, \`aria_keyshortcuts\`, \`format_shortcut\`, \`register_shortcut_scope\`, \`active_shortcut_scopes\`), \`create_clipboard\`, \`create_stick_to_bottom\`, \`create_input_history\`, \`create_undo_stack\`, \`create_preview\`, \`settle_draft\`, \`bind_hold\`, \`bind_repeat\`, \`input_hints\`, \`nearest_in_direction\`, \`spatial_move\`.
+- **Reactive helpers:** \`watch\` / \`watch.pre\`, \`Debounced\`, \`use_debounce\`, \`PersistedState\`, \`create_cookie_storage\`.
 
 \`\`\`svelte
 <script lang="ts">
@@ -414,8 +405,7 @@ Common UI props (host renders \`AppShell\` automatically — pages never import 
 		create_selection,
 		create_shortcuts,
 		create_slider,
-		create_tree,
-		register_control
+		create_tree
 	} from '@norbital-ai/ui/behaviors';
 	import { Inline, Stack } from '@norbital-ai/ui/layout';
 </script>

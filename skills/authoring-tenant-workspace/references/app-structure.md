@@ -8,8 +8,8 @@ Pick the simplest native primitive that fits the data shape; add custom UI only 
 
 | Data / job | Primitive | Notes |
 | --- | --- | --- |
-| Collection of independent records | `Table` or `Board` | Owns the list, search, filter, sort, paging and bulk selection. |
-| Collection actions and exports (reports, bulk runs, file syncs) | Toolbar `⚡` (`toolbar.actions` + native file syncs) | The one home for collection operations; never loose export or batch buttons in a representation. |
+| Model of independent records | `Table` or `Board` | Owns the list, search, filter, sort, paging and bulk selection. |
+| Model actions and exports (reports, bulk runs, file syncs) | Toolbar `⚡` (`toolbar.actions` + native file syncs) | The one home for model operations; never loose export or batch buttons in a representation. |
 | One record: data entry or fixed structured view | `+representation.svelte` inside `RecordShell` | Lifecycle moves go in `RecordShell` `actions` / `footer_actions`. |
 | Parent and owned children forming one entity | In-place matrix (`ChildGrid save="parent"`, `Rows`, or an editable matrix via `Form` `acts`) | One entity, one Save: never a nested `Table` opening child sheets, never per-row immediate `ctx.act()`. |
 | Dated series, effective-dated history, change logs | `Timeline` from `@norbital-ai/ui` | The same primitive `RecordShell` History and `ApprovalPanel` use; never a generic table or a per-template layout. |
@@ -36,16 +36,16 @@ A model page is its view: no heading card, paragraph or button row above it.
 | App identity | `AppShell` props (rendered once in the hero) |
 | Page-wide scope | `AppShell` `actions` (one picker set every tab reads; scope status inside `Combobox` `badge`) |
 | View-local display control | `toolbar.controls` (never scope, never view switching) |
-| Collection action, export, report | `toolbar.actions` (`⚡`) or a model file sync |
+| Model action, export, report | `toolbar.actions` (`⚡`) or a model file sync |
 | Single-record lifecycle move | `RecordShell` `actions` / `footer_actions` (one primary `Button variant="brand"` visible, the rest in overflow) |
 | Create, filter, paging | `toolbar.new` (`RecordShell mode="create"`), the toolbar popover (`where` fixed, `initial_filter` default), the table footer |
 
-- The toolbar is one row: a 1–3 word title in plain words, ⓘ `description` explaining the view, widgets flush left, icon-only switchers between alternate views of the same collection in `toolbar.trailing` beside `+ New`, `+ New` flush right. Never hand-roll search, `<select>` or action bars.
+- The toolbar is one row: a 1–3 word title in plain words, ⓘ `description` explaining the view, widgets flush left, icon-only switchers between alternate views of the same model in `toolbar.trailing` beside `+ New`, `+ New` flush right. Never hand-roll search, `<select>` or action bars.
 - Phone hero collapses to one line (title, info button, `actions` popover that stays mounted while closed).
 
 ## The ⚡ menu and mutations
 
-- `⚡` holds every collection-level action: Sync now (`capabilities.syncs`), file sync Import/Export/Template, bulk Delete, and author `toolbar.actions`.
+- `⚡` holds every model-level action: Sync now (`capabilities.syncs`), file sync Import/Export/Template, bulk Delete, and author `toolbar.actions`.
 - Standalone buttons run through `const save = use_act(ctx)` and `onclick={() => save.run(ctx.run('name', input))}` (an Effect not run writes nothing). Custom record-header actions pass outcomes to `notify_outcome`.
 - `toolbar.actions` items (`icon`, `name`, `description?`, `run(selected)`, `requires_selection?`, `disabled?`) return nothing (closes the menu), an Effect (spinner, then Done or inline + toast failure), `fuselage.act` (toasts committed / `pending_approval`) or `ctx.run` (live `RunStatus` under the toolbar). Never manage spinners or toasts by hand. Pass `toolbar.context` for file sync scope.
 - `CustomView` over a model inherits its file syncs, title and New. Never loop download clicks; heavy exports belong in a file sync.
@@ -60,7 +60,7 @@ A model page is its view: no heading card, paragraph or button row above it.
 
 ## Walkthrough landmarks
 
-1. A walkthrough (**Show me around**, or Norbius's `tour`) spotlights only sidebar items, page titles and declared landmarks. Each page declares `landmarks` for the controls a newcomer needs: its board or table, create, import, and any selection the page needs first.
+1. A walkthrough (**Show me around**) spotlights only sidebar items, page titles and declared landmarks. Each page declares `landmarks` for the controls a newcomer needs: its board or table, create, import, and any selection the page needs first.
 2. `label` is a message key naming the control and what it leads to, in the person's words. `model` and `access` hide a landmark from anyone who cannot use it. `scope: true` marks a selection the page needs first. `toolbar` names the view whose actions menu holds the control.
 3. The owning component anchors each key once with `{@attach ctx.ui.landmarks?.anchor('<key>')}` on one visible element with a box, never `display: contents`. A key that isn't mounted, or is mounted twice, is skipped.
 

@@ -84,6 +84,13 @@ import { makeAgentStore } from './messages.ts';
 import { MessageQueue, messageQueue, SCHEDULED_RUN } from './queue.ts';
 import { AgentRefusal, TASK, type As, type MessageRow, type Plan } from './schema.ts';
 import { agentSettings, overTaskLimit, SpendActor } from './settings.ts';
+
+const IdRow = Schema.Struct({ id: Schema.String });
+const NotifyMemberRow = Schema.Struct({
+	email: Schema.NullOr(Schema.String),
+	phone: Schema.NullOr(Schema.String),
+	channel: Schema.NullOr(Schema.Literals(['email', 'sms']))
+});
 import {
 	AgentDrains,
 	AgentHost,
@@ -109,7 +116,6 @@ export {
 	AgentHost,
 	ANSWERED,
 	approvedCalls,
-	approvedPageSession,
 	callKey,
 	checkFailing,
 	FIXED,
@@ -336,7 +342,7 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 				// Run-level idempotency: a retried call site answers the same conversation without posting again.
 				const id = stableId(TASK, o.run);
 				const existing = yield* e.db.rows(
-					Schema.Struct({ id: Schema.String }),
+					IdRow,
 					taskThread === null
 						? sql('SELECT id FROM sys_conversation WHERE id = $1', id)
 						: sql(
@@ -364,7 +370,7 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 				// Keyed worker steering: reuse the active worker for this key+policy set instead of spawning a parallel agent.
 				if (taskThread !== null) {
 					const active = yield* e.db.rows(
-						Schema.Struct({ id: Schema.String }),
+						IdRow,
 						sql(
 							`SELECT c.id FROM sys_conversation c
 							 WHERE c.kind = $1 AND c.integration IS NULL AND c.thread = $2
@@ -500,7 +506,7 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 					message: 'Only its owner deletes an in-app conversation.'
 				});
 			const children = yield* db.rows(
-				Schema.Struct({ id: Schema.String }),
+				IdRow,
 				sql('SELECT id FROM sys_conversation WHERE parent = $1', id)
 			);
 			for (const one of [id, ...children.map((child) => child.id)])
@@ -546,11 +552,7 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 				return { subscribed: false as const };
 			}
 			const found = yield* db.one(
-				Schema.Struct({
-					email: Schema.NullOr(Schema.String),
-					phone: Schema.NullOr(Schema.String),
-					channel: Schema.NullOr(Schema.Literals(['email', 'sms']))
-				}),
+				NotifyMemberRow,
 				{
 					text: `SELECT u.email, u.phone, p.channel
 FROM sys_user u

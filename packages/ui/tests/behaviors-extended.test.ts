@@ -1,17 +1,9 @@
 import './dom.ts';
-import { createRawSnippet, flushSync, mount, tick, unmount } from 'svelte';
+import { flushSync, mount, tick, unmount } from 'svelte';
 import { expect, it } from 'vitest';
 import BehaviorsExtendedHarness from './behaviors-extended-harness.svelte';
-import Sheet from '../src/primitives/sheet/sheet.svelte';
-import Combobox from '../src/primitives/combobox/combobox.svelte';
-import TabStrip from '../src/primitives/tabs/tab-strip.svelte';
 import CopyText from '../src/primitives/copy-text/copy-text.svelte';
-import {
-	act_on_control,
-	matches_shortcut,
-	page_controls,
-	page_range
-} from '../src/behaviors/index.js';
+import { matches_shortcut, page_range } from '../src/behaviors/index.js';
 
 function must<T>(value: T | null | undefined, label: string): T {
 	if (value === null || value === undefined) throw new Error(`Expected ${label}`);
@@ -36,7 +28,7 @@ it('exercises accordion, listbox, tree, LIFO dismiss, focus trap, shortcuts, res
 	});
 	await tick();
 
-	// 1. Accordion: default open sec1, click sec2 switches, act_on_control toggles
+	// 1. Accordion: default open sec1, click sec2 switches
 	const accTrigger = (k: string) =>
 		must(target.querySelector<HTMLButtonElement>(`[data-acc-trigger="${k}"]`), `acc ${k}`);
 	const accPanel = (k: string) =>
@@ -48,7 +40,7 @@ it('exercises accordion, listbox, tree, LIFO dismiss, focus trap, shortcuts, res
 	flushSync();
 	expect(accPanel('sec1').hidden).toBe(true);
 	expect(accPanel('sec2').hidden).toBe(false);
-	expect(act_on_control('acc:test', 'expand', ['sec3'])).toBe(true);
+	accTrigger('sec3').click();
 	flushSync();
 	expect(accPanel('sec3').hidden).toBe(false);
 
@@ -163,15 +155,15 @@ it('exercises accordion, listbox, tree, LIFO dismiss, focus trap, shortcuts, res
 	flushSync();
 	expect(thumb.getAttribute('aria-valuenow')).toBe('0');
 
-	// 9. Pagination: next/last/control registry
+	// 9. Pagination: next/last
 	const pagerEl = must(target.querySelector<HTMLElement>('[data-testid="pager"]'), 'pager');
 	expect(pagerEl.getAttribute('data-page')).toBe('2');
 	must(target.querySelector<HTMLButtonElement>('[data-testid="pager-next"]'), 'pager-next').click();
 	flushSync();
 	expect(pagerEl.getAttribute('data-page')).toBe('3');
-	expect(act_on_control('pager:test', 'go', [8])).toBe(true);
+	must(target.querySelector<HTMLButtonElement>('[data-testid="pager-last"]'), 'pager-last').click();
 	flushSync();
-	expect(pagerEl.getAttribute('data-page')).toBe('8');
+	expect(pagerEl.getAttribute('data-page')).toBe('10');
 
 	// 10. Clipboard: copies and sets copied flag
 	const clipBtn = must(target.querySelector<HTMLButtonElement>('[data-testid="clip-btn"]'), 'clip-btn');
@@ -207,77 +199,9 @@ it('exercises accordion, listbox, tree, LIFO dismiss, focus trap, shortcuts, res
 	target.remove();
 });
 
-it('wired built-in Sheet, Combobox, TabStrip and CopyText share behaviors and control registry', async () => {
+it('CopyText uses create_clipboard cleanly', async () => {
 	const target = document.body.appendChild(document.createElement('div'));
 
-	// Sheet: resize handle + control registry close
-	let sheetOpen = true;
-	const sheetView = mount(Sheet, {
-		target,
-		props: {
-			open: sheetOpen,
-			title: 'Inspector',
-			on_open_change: (next) => (sheetOpen = next),
-			children: createRawSnippet(() => ({ render: () => '<p>Details</p>' }))
-		}
-	});
-	await tick();
-	const sheetControl = must(
-		page_controls().find((c) => c.kind === 'sheet' && c.label === 'Inspector'),
-		'sheet control'
-	);
-	expect(sheetControl.state['open']).toBe(true);
-	expect(act_on_control(sheetControl.id, 'toggle_fullscreen')).toBe(true);
-	flushSync();
-	expect(page_controls().find((c) => c.id === sheetControl.id)?.state['fullscreen']).toBe(true);
-	await unmount(sheetView);
-
-	// Combobox: control registry select + clear
-	let picked: string | null = null;
-	const comboView = mount(Combobox, {
-		target,
-		props: {
-			id: 'status-pick',
-			'aria-label': 'Status',
-			clearable: true,
-			options: [
-				{ value: 'draft', label: 'Draft' },
-				{ value: 'live', label: 'Live' }
-			],
-			multiple: false,
-			value: picked,
-			on_change: (next) => {
-				if (next === null || typeof next === 'string') picked = next;
-			}
-		}
-	});
-	await tick();
-	expect(act_on_control('combobox:status-pick', 'select', ['live'])).toBe(true);
-	expect(picked).toBe('live');
-	expect(act_on_control('combobox:status-pick', 'clear')).toBe(true);
-	expect(picked).toBeNull();
-	await unmount(comboView);
-
-	// TabStrip: control registry select
-	let tab = 'a';
-	const stripView = mount(TabStrip, {
-		target,
-		props: {
-			label: 'Section tabs',
-			items: [
-				{ name: 'a', title: 'Alpha' },
-				{ name: 'b', title: 'Beta' }
-			],
-			value: tab,
-			on_value_change: (next) => (tab = next)
-		}
-	});
-	await tick();
-	expect(act_on_control('tab-strip:Section tabs', 'select', ['b'])).toBe(true);
-	expect(tab).toBe('b');
-	await unmount(stripView);
-
-	// CopyText uses create_clipboard cleanly
 	let wrote = '';
 	Object.defineProperty(navigator, 'clipboard', {
 		configurable: true,

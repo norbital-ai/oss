@@ -138,8 +138,11 @@ const labelMetadata = (
 };
 
 /** A relationship's static `where` is JSON by construction; decoded once for the browser's picker. */
+const decodePickerWhere = Schema.decodeUnknownEffect(
+	Schema.UndefinedOr(Schema.Record(Schema.String, Schema.Json))
+);
 const pickerWhere = (where: unknown) =>
-	Schema.decodeUnknownEffect(Schema.UndefinedOr(Schema.Record(Schema.String, Schema.Json)))(where).pipe(
+	decodePickerWhere(where).pipe(
 		Effect.mapError((error) => FuselageError.make('internal', 'derive', error.message, error))
 	);
 
@@ -224,8 +227,9 @@ function childInputs(
 }
 
 /** Model field kinds as the ui catalog (stored FieldKind is Kind structurally). */
+const decodeFieldsSchema = Schema.decodeUnknownEffect(FieldsSchema);
 const fieldsOf = (entries: readonly (readonly [string, unknown])[]): Effect.Effect<Fields, FuselageError> =>
-	Schema.decodeUnknownEffect(FieldsSchema)(Object.fromEntries(entries)).pipe(
+	decodeFieldsSchema(Object.fromEntries(entries)).pipe(
 		Effect.mapError((error) => FuselageError.make('internal', 'derive', error.message, error))
 	);
 /** The system models the browser resolves as targets: the directory (pickers, `actor` operands) and stored files. */
@@ -310,12 +314,12 @@ function sumOf(
 const verbGrant = (
 	declared: boolean,
 	admin: boolean,
-	arms: readonly { readonly check: boolean }[]
+	arms: readonly { readonly check: boolean; readonly where?: unknown }[]
 ): ActionGrant => {
 	if (!declared) return 'unsupported';
 	if (admin) return 'allow';
 	if (arms.length === 0) return 'denied';
-	return arms.some((arm) => !arm.check) ? 'allow' : 'conditional';
+	return arms.some((arm) => !arm.check && arm.where === undefined) ? 'allow' : 'conditional';
 };
 
 /**
@@ -527,7 +531,7 @@ export const exposure = Effect.fn('fuselage.exposure')(function* (
 					? []
 					: columns('update').filter((field) => {
 							const arms = (ca?.update ?? []).filter((arm) => arm.columns[c]?.includes(field));
-							return arms.length > 0 && arms.every((arm) => arm.check);
+							return arms.length > 0 && arms.every((arm) => arm.check || arm.where !== undefined);
 						});
 				const stateFields = Object.entries(model.fields)
 					.filter(([f, k]) => k.kind === 'state' && readable(f))

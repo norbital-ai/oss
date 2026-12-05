@@ -30,9 +30,27 @@
 	envoy's channel conversation or an automation's transcript is read-only here: its transcript, a "Read-only —"
 	notice where the composer was, and no controls at all.
 -->
+<script lang="ts" module>
+	import { Schema } from 'effect';
+	import { RestartChat } from '../api-types.ts';
+
+	const decodeStartedId = Schema.decodeUnknownResult(Schema.Struct({ id: Schema.String }));
+	const decodeNotifyOutcome = Schema.decodeUnknownOption(
+		Schema.Union([
+			Schema.Struct({ subscribed: Schema.Literal(false) }),
+			Schema.Struct({
+				subscribed: Schema.Literal(true),
+				channel: Schema.Literals(['email', 'sms']),
+				destination: Schema.String
+			})
+		])
+	);
+	const decodeRestartChat = Schema.decodeUnknownResult(RestartChat);
+</script>
+
 <script lang="ts">
 	import { attach as attachEffect, observe as liveEdge, fork } from '@norbital-ai/ui/effect';
-	import { Deferred, Effect, FiberSet, Predicate, Queue, Schema, Stream } from 'effect';
+	import { Deferred, Effect, FiberSet, Predicate, Queue, Stream } from 'effect';
 	import { getContext, tick, untrack, type Snippet } from 'svelte';
 	import { readPreference, writePreference } from '../preferences.ts';
 	import { humanise, date_time, BRIEF_TIMESTAMP } from '../i18n.ts';
@@ -47,12 +65,12 @@
 	} from '@norbital-ai/ui/behaviors';
 	import { Inline } from '@norbital-ai/ui/layout';
 	import { AccretionDisc, NorbiusStrip } from '@norbital-ai/ui/brand';
-	import { Button, Combobox, Dialog, format_handle, Icon, PreviewFrame, RowMenu, toast, type ModelExposure, type UiContext } from '@norbital-ai/ui';
+	import { Button, Combobox, Dialog, format_handle, Icon, PreviewFrame, RowMenu, toast, type AgentSelection, type ModelExposure, type UiContext } from '@norbital-ai/ui';
 	import { studio_events, type AiModel, type StudioView } from '@norbital-ai/host-api';
 	import { ATTACHMENT_BYTES, type AgentConversation, type AgentRow } from '../../protocol/wire.ts';
 	import { messageFrame } from './decisions.ts';
 	import type { AgentRequest, ShellFuselage } from '../runtime.ts';
-	import { ConversationsReadAnswer, RestartChat, TranscriptReadAnswer, type ShellError } from '../api-types.ts';
+	import { ConversationsReadAnswer, TranscriptReadAnswer, type ShellError } from '../api-types.ts';
 	import { agent_drafts } from './drafts.ts';
 	import { message_outbox, type OutboxRow } from './outbox.svelte.ts';
 	import type { ShellApi } from '../api-types.ts';
@@ -150,11 +168,24 @@
 	const before = $derived(
 		from === null ? null : edge === null ? from : edge.more ? edge.first : null
 	);
-	/** the message this panel just posted (working while it waits in the queue), and a send this panel saw fail. */
-	let sent = $state<string | null>(null),
-		sendFailed = $state(false);
+	type LastSend =
+		| { readonly _tag: 'idle' }
+		| { readonly _tag: 'sent'; readonly id: string }
+		| { readonly _tag: 'failed' };
+	/** the message this panel just posted (working while it waits in the queue), or a send this panel saw fail. */
+	let lastSend = $state<LastSend>({ _tag: 'idle' });
+	const sent = $derived(lastSend._tag === 'sent' ? lastSend.id : null);
 	// svelte-ignore state_referenced_locally
 	let draft = $state(initial_draft?.text ?? request.prompt ?? '');
+	// svelte-ignore state_referenced_locally
+	let selectionContext = $state<AgentSelection | null>(request.selection ?? null);
+	watch(
+		() => request.selection,
+		(next) => {
+			if (next !== undefined) selectionContext = next;
+		},
+		{ lazy: true }
+	);
 	let error = $state<string | null>(null);
 	/**
 	 * The composer's `/plan` (or Tab) or `/compact`, lifted out of the draft into a chip. `/compact` lasts one send; plan
@@ -515,6 +546,12 @@
 			request.about === undefined
 				? ''
 				: `(${t('About')} ${request.about.model}/${request.about.id}) `;
+		const sentSelection = selectionContext;
+		const selectionPrefix =
+			sentSelection === null || sentSelection.ids.length === 0
+				? ''
+				: `(Selection: ${sentSelection.model} [${sentSelection.ids.slice(0, 50).join(', ')}${sentSelection.ids.length > 50 ? `, +${sentSelection.ids.length - 50} more` : ''}]) `;
+		const prefix = about + selectionPrefix;
 		const originals = stored_files.flatMap((file) => file.id === undefined ? [] : [{ id: file.id, name: file.name, mime: file.mime }]);
 		if (originals.length !== stored_files.length) {
 			error = t('Remove the unavailable attachment before sending.');
@@ -529,7 +566,7 @@
 			seq: Number.MAX_SAFE_INTEGER,
 			after: live.at(-1)?.seq ?? 0,
 			role: 'user',
-			text: about + text,
+			text: prefix + text,
 			state: schedule !== undefined ? 'scheduled' : status === 'running' ? 'queued' : null,
 			...(schedule === undefined || schedule === 'finish' ? {} : { due: schedule }),
 			tag: null,
@@ -538,6 +575,7 @@
 		draft = '';
 		attached = [];
 		stored_files = [];
+		selectionContext = null;
 		if (mode === 'compact') mode = null;
 		let target = conversation;
 		const failed = (message: string) => {
@@ -546,6 +584,7 @@
 			draft = text;
 			attached = files;
 			stored_files = originals;
+			selectionContext = sentSelection;
 			error = message;
 		};
 		const existing = target,
@@ -570,9 +609,7 @@
 										: t('The request failed.')
 							)
 						);
-					const decoded = Schema.decodeUnknownResult(Schema.Struct({ id: Schema.String }))(
-						started.success.output
-					);
+					const decoded = decodeStartedId(started.success.output);
 					if (decoded._tag === 'Failure')
 						return yield* Effect.sync(() => failed(t('The request failed.')));
 					id = decoded.success.id;
@@ -590,17 +627,22 @@
 				if (uploaded._tag === 'Failure') return yield* Effect.sync(() => failed(uploaded.failure.message));
 				const refs = uploaded.success;
 				const answer = yield* Effect.result(
-					api.agent.post(id, about + text, now, [...originals, ...refs], sentMode, schedule)
+					api.agent.post(id, prefix + text, now, [...originals, ...refs], sentMode, schedule)
 				);
 				yield* Effect.sync(() => {
 					if (conversation !== target) return;
-					sendFailed = answer._tag === 'Failure' || answer.success.kind === 'refused';
-					if (answer._tag === 'Failure') return failed(answer.failure.message);
-					if (answer.success.kind === 'refused') return failed(answer.success.message);
+					if (answer._tag === 'Failure') {
+						lastSend = { _tag: 'failed' };
+						return failed(answer.failure.message);
+					}
+					if (answer.success.kind === 'refused') {
+						lastSend = { _tag: 'failed' };
+						return failed(answer.success.message);
+					}
 					const output = answer.success.kind === 'committed' ? answer.success.output : null;
 					const posted = Predicate.isObject(output) ? output['id'] : undefined;
-					sent = typeof posted === 'string' ? posted : null;
-					const stored = sent;
+					const stored = typeof posted === 'string' ? posted : null;
+					lastSend = stored === null ? { _tag: 'idle' } : { _tag: 'sent', id: stored };
 					// A live patch can arrive before its post answer; cancellation can too.
 					if (outbox.acknowledge(local, stored, live) && stored !== null)
 						dispatch(
@@ -627,8 +669,7 @@
 		from = null;
 		edge = null;
 		outbox.clear();
-		sent = null;
-		sendFailed = false;
+		lastSend = { _tag: 'idle' };
 		const saved = drafts.get(id);
 		draft = saved?.text ?? '';
 		revising = saved?.revising ?? null;
@@ -772,14 +813,6 @@
 			)
 		);
 	}
-	const NotifyOutcome = Schema.Union([
-		Schema.Struct({ subscribed: Schema.Literal(false) }),
-		Schema.Struct({
-			subscribed: Schema.Literal(true),
-			channel: Schema.Literals(['email', 'sms']),
-			destination: Schema.String
-		})
-	]);
 	function toggleNotify(): void {
 		const id = conversation;
 		if (id === null || notify_pending) return;
@@ -795,7 +828,7 @@
 							return;
 						}
 						if (answer._tag === 'Success' && answer.success.kind === 'committed') {
-							const parsed = Schema.decodeUnknownOption(NotifyOutcome)(answer.success.output);
+							const parsed = decodeNotifyOutcome(answer.success.output);
 							if (parsed._tag === 'Some') {
 								notify = parsed.value.subscribed;
 								if (parsed.value.subscribed) {
@@ -903,7 +936,7 @@
 					restart = { status: 'failed', row, error: t('The chat could not be restarted.') };
 					return;
 				}
-				const decoded = Schema.decodeUnknownResult(RestartChat)(answer.success.output);
+				const decoded = decodeRestartChat(answer.success.output);
 				if (decoded._tag === 'Failure') {
 					restart = {
 						status: 'failed',
@@ -1006,9 +1039,12 @@
 
 	// a posted message is working while it waits in the queue for a turn (then the status says so); a triaged one awaiting
 	// its decision is waiting, and a cancelled one (a stop) is gone
-	const posted = $derived(sent === null ? undefined : rows.find((r) => r.id === sent));
+	const sentId = $derived(lastSend._tag === 'sent' ? lastSend.id : undefined);
+	const posted = $derived(
+		sentId !== undefined ? rows.find((r) => r.id === sentId) : undefined
+	);
 	const orb = $derived(
-		orbState({ status, rows, pending: posted?.state === 'queued', failed: sendFailed })
+		orbState({ status, rows, pending: posted?.state === 'queued', failed: lastSend._tag === 'failed' })
 	);
 	// The viewport starts at the bottom; its single list keeps chronological DOM order. Opening and streaming need no animated scroll.
 	let port = $state<HTMLElement | null>(null);
@@ -1476,6 +1512,8 @@
 			{:else}
 				<Composer {t} {unconfigured} {status} {rows} bind:draft bind:mode bind:attached bind:stored_files bind:revising bind:picker
 					bind:dock_height={dockHeight}
+					selection={selectionContext}
+					on_clear_selection={() => (selectionContext = null)}
 					plan={drafting ? current?.plan ?? null : null} plan_starting={starting}
 					on_plan_revise={() => (mode = 'plan')} on_plan_execute={() => plan(true)} on_plan_discard={() => plan(false)}
 					{notify} {notify_pending} on_toggle_notify={conversation === null ? undefined : toggleNotify}

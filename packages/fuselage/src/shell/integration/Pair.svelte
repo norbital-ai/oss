@@ -13,6 +13,7 @@
 	import type { Json } from '../../decl/values.ts';
 	import type { ProviderChoice, SetupField } from '@norbital-ai/host-api';
 	import Facts from './Facts.svelte';
+	import SecretInput from '../SecretInput.svelte';
 	import { aboutOf, driverIcon, reserveSignIn, sayOf, signInTo, type IntegrationSetupProps } from './setup.ts';
 	import { watch } from '@norbital-ai/ui/behaviors';
 
@@ -248,32 +249,52 @@
 		data-setup-form
 	>
 		{#each fields as f (f.name)}
-			<label class="flex flex-col gap-1 text-sm">
-				<span class="text-label"
-					>{say(f.label)}{#if f.optional === true}{' '}<span class="text-meta">({t('optional')})</span
-						>{/if}</span
-				>
-				{#if f.options !== undefined}
-					<Combobox
-						aria-label={say(f.label)}
-						value={values[f.name] ?? f.options[0]?.value ?? null}
-						on_change={(v) => {
-							if (v !== null) values[f.name] = v;
-						}}
-						options={f.options.map((o) => ({ value: o.value, label: say(o.label) }))}
-					/>
-				{:else}
-					<Input
-						class="h-8 {f.secret === true ? 'font-mono' : ''}"
+			{#if f.secret === true && f.options === undefined}
+				{@const fieldId = `${pairUid}-${f.name}`}
+				<div class="flex flex-col gap-1 text-sm">
+					<label for={fieldId} class="text-label"
+						>{say(f.label)}{#if f.optional === true}{' '}<span class="text-meta">({t('optional')})</span
+							>{/if}</label
+					>
+					<SecretInput
+						id={fieldId}
+						class="h-8 font-mono"
 						name={f.name}
-						type={f.secret === true ? 'password' : 'text'}
 						autocomplete="off"
 						required={f.optional !== true}
 						bind:value={values[f.name]}
+						{t}
 					/>
-				{/if}
-				{#if f.hint !== undefined}<span class="text-meta">{say(f.hint)}</span>{/if}
-			</label>
+					{#if f.hint !== undefined}<span class="text-meta">{say(f.hint)}</span>{/if}
+				</div>
+			{:else}
+				<label class="flex flex-col gap-1 text-sm">
+					<span class="text-label"
+						>{say(f.label)}{#if f.optional === true}{' '}<span class="text-meta">({t('optional')})</span
+							>{/if}</span
+					>
+					{#if f.options !== undefined}
+						<Combobox
+							aria-label={say(f.label)}
+							value={values[f.name] ?? f.options[0]?.value ?? null}
+							on_change={(v) => {
+								if (v !== null) values[f.name] = v;
+							}}
+							options={f.options.map((o) => ({ value: o.value, label: say(o.label) }))}
+						/>
+					{:else}
+						<Input
+							class="h-8"
+							name={f.name}
+							type="text"
+							autocomplete="off"
+							required={f.optional !== true}
+							bind:value={values[f.name]}
+						/>
+					{/if}
+					{#if f.hint !== undefined}<span class="text-meta">{say(f.hint)}</span>{/if}
+				</label>
+			{/if}
 		{/each}
 		{#if inlineSubmit}
 			<Cluster gap="sm">

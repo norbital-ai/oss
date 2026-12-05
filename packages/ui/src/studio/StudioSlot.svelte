@@ -1,7 +1,7 @@
 <!--
 	@component
-	Studio's place in a page: an element the host's Studio `bundle` mounts into with `props`. The bundle path is read
-	once; new `props` update the mounted Studio without a remount. It unmounts on leave and shows an empty state when the
+	Foundry's place in a page: an element the host's Foundry `bundle` mounts into with `props`. The bundle path is read
+	once; new `props` update the mounted Foundry without a remount. It unmounts on leave and shows an empty state when the
 	bundle cannot be loaded.
 -->
 <script lang="ts">
@@ -19,7 +19,7 @@
 	}: {
 		/** The bundle's browser URL; absent: this host serves none. */
 		bundle: string | undefined;
-		/** What the shell hands Studio; a change updates the mounted Studio in place. */
+		/** What the shell hands Foundry; a change updates the mounted Foundry in place. */
 		props: StudioProps;
 	} = $props();
 	let status = $state<'loading' | 'ready' | 'failed'>('loading');
@@ -35,7 +35,7 @@
 			return view;
 		});
 	const slot = attach((target: HTMLDivElement) => {
-		// read once: a later boot naming a newer bundle must not remount Studio over unsaved edits
+		// read once: a later boot naming a newer bundle must not remount Foundry over unsaved edits
 		const path = untrack(() => bundle);
 		if (path === undefined) {
 			status = 'failed';
@@ -74,7 +74,7 @@
 		size="fill"
 		tone="danger"
 		title={props.t('Foundry could not be loaded.')}
-		hint={props.t('Reload the page. If it keeps happening, the host is not serving Studio.')}
+		hint={props.t('Reload the page. If it keeps happening, the host is not serving Foundry.')}
 	/>
 {:else}
 	<div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
