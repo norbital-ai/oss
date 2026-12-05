@@ -10,9 +10,8 @@ import { chosenLocale, load_framework_zh } from './i18n.ts';
 import type { ShellManifest } from './nav.ts';
 import type { AgentRequest, ShellFuselage, ShellPageContext } from './runtime.ts';
 import Shell from './Shell.svelte';
-import { Effect, ManagedRuntime, Result, Schema } from 'effect';
+import { Effect, Layer, ManagedRuntime, Result, Schema } from 'effect';
 import { mount_edge } from '@norbital-ai/ui/effect';
-import { ShellLive } from './runtime.ts';
 
 const InitialModules = Schema.Struct({
 	css: Schema.Array(Schema.String),
@@ -134,7 +133,7 @@ export async function load_active_locale(
 
 /** Mounts the workspace browser shell with optional Device supplied by its embedding host. */
 export function mount_shell(target: HTMLElement, config: ShellMountConfig): () => Promise<void> {
-	const dispose = mount_edge(ManagedRuntime.make(ShellLive(config)));
+	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
 	const view = mount(Shell, { target, props: { config } });
 	return () => {
 		const started = Result.try(() => unmount(view));

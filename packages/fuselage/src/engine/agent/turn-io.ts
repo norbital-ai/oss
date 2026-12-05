@@ -69,6 +69,10 @@ export const makeStreamer = (deps: StreamerDeps) =>
 			reasoning: string;
 		} | null
 	) {
+		type StreamerState =
+			| { readonly _tag: 'Active'; readonly dirty: boolean; readonly queued: boolean }
+			| { readonly _tag: 'FlushingFinal' }
+			| { readonly _tag: 'Closed' };
 		const { id, turn, insert, messageStatement } = deps;
 		let row = from?.row ?? null,
 			text = from?.text ?? '',
@@ -76,28 +80,27 @@ export const makeStreamer = (deps: StreamerDeps) =>
 			lastFlushedTextLen = text.length,
 			lastFlushedReasoningLen = reasoning.length,
 			lastFlushAt = yield* Clock.currentTimeMillis,
-			dirty = false,
-			queued = false,
-			closing = false,
-			forceFlush = false;
+			state: StreamerState = { _tag: 'Active', dirty: false, queued: false };
 		const textChunks: string[] = [];
 		const reasoningChunks: string[] = [];
 		// the text so far lives here; the queue only signals that it grew, so it holds one item however fast the model writes
 		const queue = yield* Queue.sliding<void, Cause.Done>(1);
 		const notify = () => {
-			dirty = true;
-			if (!queued) {
-				queued = true;
-				Queue.offerUnsafe(queue, undefined);
-			}
+			if (state._tag !== 'Active') return;
+			const wasQueued = state.queued;
+			state = { _tag: 'Active', dirty: true, queued: true };
+			if (!wasQueued) Queue.offerUnsafe(queue, undefined);
 		};
 		const flush = yield* Stream.fromQueue(queue).pipe(
 			Stream.groupedWithin(1024, STREAM_FLUSH_MS),
 			Stream.runForEach(() =>
 				Effect.gen(function* () {
-					queued = false;
-					if (closing && !forceFlush) return;
-					if (!dirty && textChunks.length === 0 && reasoningChunks.length === 0) return;
+					if (state._tag === 'Closed') return;
+					const isFinal = state._tag === 'FlushingFinal';
+					const wasDirty = state._tag === 'Active' ? state.dirty : true;
+					if (state._tag === 'Active')
+						state = { _tag: 'Active', dirty: state.dirty, queued: false };
+					if (!wasDirty && textChunks.length === 0 && reasoningChunks.length === 0) return;
 					if (textChunks.length > 0) {
 						text = text === '' ? textChunks.join('') : text + textChunks.join('');
 						textChunks.length = 0;
@@ -114,19 +117,22 @@ export const makeStreamer = (deps: StreamerDeps) =>
 						lastFlushedTextLen +
 						(snapshotReasoning.length - lastFlushedReasoningLen);
 					if (deltaLen <= 0) {
-						dirty = false;
+						if (state._tag === 'Active')
+							state = { _tag: 'Active', dirty: false, queued: state.queued };
 						return;
 					}
 					const now = yield* Clock.currentTimeMillis;
-					if (!forceFlush && row !== null) {
+					if (!isFinal && row !== null) {
 						const flushedLen = lastFlushedTextLen + lastFlushedReasoningLen;
 						const minDelta = Math.floor(flushedLen * STREAM_GROWTH_RATIO);
 						if (deltaLen < minDelta && now - lastFlushAt < STREAM_MAX_SILENCE_MS) {
-							dirty = true;
+							if (state._tag === 'Active')
+								state = { _tag: 'Active', dirty: true, queued: state.queued };
 							return;
 						}
 					}
-					dirty = false;
+					if (state._tag === 'Active')
+						state = { _tag: 'Active', dirty: false, queued: state.queued };
 					const content = {
 						text: snapshotText,
 						toolCalls: [],
@@ -152,7 +158,8 @@ export const makeStreamer = (deps: StreamerDeps) =>
 				}).pipe(
 					// a flush only shows progress: one the database refuses is skipped, and the next writes everything so far
 					Effect.catch((error) => {
-						dirty = true;
+						if (state._tag === 'Active')
+							state = { _tag: 'Active', dirty: true, queued: state.queued };
 						return Effect.logWarning('agent stream flush skipped', error);
 					})
 				)
@@ -172,18 +179,20 @@ export const makeStreamer = (deps: StreamerDeps) =>
 			},
 			end: (flushFinal = false) =>
 				Effect.gen(function* () {
-					closing = true;
-					forceFlush = flushFinal;
-					if (
-						flushFinal &&
-						(dirty || textChunks.length > 0 || reasoningChunks.length > 0) &&
-						!queued
-					) {
-						queued = true;
-						Queue.offerUnsafe(queue, undefined);
+					const hasPending =
+						(state._tag === 'Active' && state.dirty) ||
+						textChunks.length > 0 ||
+						reasoningChunks.length > 0;
+					const wasQueued = state._tag === 'Active' && state.queued;
+					if (flushFinal && hasPending) {
+						state = { _tag: 'FlushingFinal' };
+						if (!wasQueued) Queue.offerUnsafe(queue, undefined);
+					} else {
+						state = { _tag: 'Closed' };
 					}
 					yield* Queue.end(queue);
 					yield* Fiber.join(flush);
+					state = { _tag: 'Closed' };
 					return row;
 				})
 		};
@@ -416,12 +425,15 @@ export const makeTurnIo = Effect.fn('Agents.makeTurnIo')(function* (deps: TurnIo
 		code: string,
 		detail?: string
 	) {
-		current.reply = yield* reply(null, { text, toolCalls: [] }, text, {
-			tag: 'failed',
-			code,
-			...(detail !== undefined && inApp(conv) ? { detail } : {}),
-			...(current.usage.calls === 0 ? {} : { usage: { ...current.usage } })
-		});
+		current.phase = {
+			_tag: 'Replied',
+			row: yield* reply(null, { text, toolCalls: [] }, text, {
+				tag: 'failed',
+				code,
+				...(detail !== undefined && inApp(conv) ? { detail } : {}),
+				...(current.usage.calls === 0 ? {} : { usage: { ...current.usage } })
+			})
+		};
 		// a failed turn is a workspace log line naming the real reason; only an absent port is the missing provider
 		const message =
 			code === 'unavailable' && detail === NO_AI ? 'AI provider not configured' : (detail ?? code);
@@ -439,7 +451,7 @@ export const makeTurnIo = Effect.fn('Agents.makeTurnIo')(function* (deps: TurnIo
 	 * `limit` (a spend limit) or `steps` (the step cap).
 	 */
 	const summary = Effect.fn('Agents.turnSummary')(function* (stopped: boolean, duration_ms: number) {
-		const meta = current.reply?.meta;
+		const meta = current.phase._tag === 'Replied' ? current.phase.row.meta : undefined;
 		yield* log({
 			at: (yield* config.bindings).now,
 			severity: 'info',
@@ -484,7 +496,7 @@ export const makeTurnIo = Effect.fn('Agents.makeTurnIo')(function* (deps: TurnIo
 		prefix: Pick<AiRequest, 'system' | 'tools'>,
 		overflowed: boolean = false
 	) {
-		current.compactions++;
+		current.compaction = { ...current.compaction, count: current.compaction.count + 1 };
 		current.lastInput = 0;
 		const history = modelTranscript(rows, conv);
 		return yield* Effect.gen(function* () {
@@ -527,7 +539,8 @@ export const makeTurnIo = Effect.fn('Agents.makeTurnIo')(function* (deps: TurnIo
 			}),
 			Effect.tap((written) =>
 				Effect.sync(() => {
-					if (!written) current.compactFailed = true;
+					if (!written)
+						current.compaction = { _tag: 'Failed', count: current.compaction.count };
 				})
 			)
 		);

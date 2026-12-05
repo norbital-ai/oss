@@ -178,16 +178,80 @@ test('columns resize narrower and wider cleanly, reorder via drag-and-drop, and 
 		expect(afterWide.name).toBe(before.name);
 		expect(afterWide.note).toBe(before.note);
 
-		// Drag `note` before `code` to reorder columns.
+		// Pointer-drag `note` left across `name` and `code`: swaps live mid-drag with straight-cut overlay & dashed slot.
 		const noteTh = required(target.querySelector<HTMLElement>('thead th[data-column="note"]'));
-		const dt = new DataTransfer();
-		noteTh.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
-		codeTh.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
-		codeTh.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
-		noteTh.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: dt }));
+		const noteRect = noteTh.getBoundingClientRect();
+		const codeRect = codeTh.getBoundingClientRect();
+		const dragStartX = Math.round(noteRect.left + noteRect.width / 2);
+		const dragStartY = Math.round(noteRect.top + noteRect.height / 2);
+		const dragTargetX = Math.round(codeRect.left + 8);
+
+		// First test Escape cancel: swaps live mid-drag, then reverts cleanly with zero persistence.
+		noteTh.dispatchEvent(
+			new PointerEvent('pointerdown', {
+				bubbles: true,
+				cancelable: true,
+				button: 0,
+				clientX: dragStartX,
+				clientY: dragStartY,
+				pointerId: 3
+			})
+		);
+		window.dispatchEvent(
+			new PointerEvent('pointermove', {
+				bubbles: true,
+				clientX: dragTargetX,
+				clientY: dragStartY,
+				pointerId: 3
+			})
+		);
+		await expect.poll(() => columnOrder(target)).toEqual(['note', 'code', 'name']);
+		const overlay = required(document.querySelector<HTMLElement>('[data-column-drag-overlay="note"]'));
+		expect(getComputedStyle(overlay).borderRadius).toBe('0px');
+		expect(target.querySelector('thead th[data-column="note"][data-column-slot]')).not.toBeNull();
+		expect(target.querySelector('tbody td[data-column-cell="note"][data-column-slot]')).not.toBeNull();
+
+		document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
 		flushSync();
 		await tick();
+		expect(columnOrder(target)).toEqual(['code', 'name', 'note']);
+		await expect.poll(() => document.querySelector('[data-column-drag-overlay]')).toBeNull();
 
+		// Now commit pointer drag of `note` before `code`.
+		const noteTh2 = required(target.querySelector<HTMLElement>('thead th[data-column="note"]'));
+		const noteRect2 = noteTh2.getBoundingClientRect();
+		const dragStartX2 = Math.round(noteRect2.left + noteRect2.width / 2);
+		const dragStartY2 = Math.round(noteRect2.top + noteRect2.height / 2);
+		noteTh2.dispatchEvent(
+			new PointerEvent('pointerdown', {
+				bubbles: true,
+				cancelable: true,
+				button: 0,
+				clientX: dragStartX2,
+				clientY: dragStartY2,
+				pointerId: 4
+			})
+		);
+		window.dispatchEvent(
+			new PointerEvent('pointermove', {
+				bubbles: true,
+				clientX: dragTargetX,
+				clientY: dragStartY2,
+				pointerId: 4
+			})
+		);
+		await expect.poll(() => columnOrder(target)).toEqual(['note', 'code', 'name']);
+		window.dispatchEvent(
+			new PointerEvent('pointerup', {
+				bubbles: true,
+				clientX: dragTargetX,
+				clientY: dragStartY2,
+				pointerId: 4
+			})
+		);
+		flushSync();
+		await tick();
+		await expect.poll(() => document.querySelector('[data-column-drag-overlay]')).toBeNull();
 		expect(columnOrder(target)).toEqual(['note', 'code', 'name']);
 
 		// Verify persisted payload in localStorage.

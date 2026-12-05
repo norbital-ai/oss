@@ -78,29 +78,54 @@ const SourceFile = systemRow('sys_file', ['id', 'name', 'mime', 'size', 'key', '
 const ReferenceFile = systemRow('sys_file', ['key', 'size']);
 const ReferenceJson = Schema.fromJsonString(ReferenceIndex);
 
-const IngestEntry = Schema.Struct({
-	id: Schema.optionalKey(Schema.String),
+const IngestFileRef = Schema.Struct({
+	id: Schema.String,
 	name: Schema.String,
-	files: Schema.optionalKey(
-		Schema.Array(
-			Schema.Struct({
-				id: Schema.String,
-				name: Schema.String,
-				mime: Schema.String,
-				size: Schema.Number
-			})
-		)
-	),
-	ingest: Schema.Struct({
-		output: Schema.String,
-		source: Schema.String,
-		sha256: Schema.String,
-		status: Schema.Literals(['ingesting', 'ready', 'failed']),
-		job: Schema.optionalKey(Schema.String),
-		error: Schema.optionalKey(Schema.String),
-		entry: Schema.optionalKey(Schema.String)
-	})
+	mime: Schema.String,
+	size: Schema.Number
 });
+const IngestCommon = {
+	output: Schema.String,
+	source: Schema.String,
+	sha256: Schema.String,
+	entry: Schema.optionalKey(Schema.String)
+};
+const IngestEntry = Schema.Union([
+	Schema.Struct({
+		name: Schema.String,
+		ingest: Schema.Struct({
+			...IngestCommon,
+			status: Schema.Literal('ingesting'),
+			job: Schema.optionalKey(Schema.String)
+		})
+	}),
+	Schema.Struct({
+		id: Schema.String,
+		name: Schema.String,
+		files: Schema.Array(IngestFileRef),
+		ingest: Schema.Struct({
+			...IngestCommon,
+			status: Schema.Literal('ready'),
+			job: Schema.optionalKey(Schema.String)
+		})
+	}),
+	Schema.Struct({
+		id: Schema.optionalKey(Schema.String),
+		name: Schema.String,
+		files: Schema.optionalKey(Schema.Array(IngestFileRef)),
+		ingest: Schema.Struct({
+			...IngestCommon,
+			status: Schema.Literal('failed'),
+			job: Schema.optionalKey(Schema.String),
+			error: Schema.optionalKey(Schema.String)
+		})
+	})
+]);
+
+const isReadyIngest = (
+	entry: typeof IngestEntry.Type
+): entry is Extract<typeof IngestEntry.Type, { readonly ingest: { readonly status: 'ready' } }> =>
+	entry.ingest.status === 'ready';
 
 const FileRefs = Schema.Struct({ files: Schema.Array(Schema.Struct({ id: Schema.String })) });
 
@@ -170,13 +195,10 @@ export const inputOfFile = Effect.fn('AgentTool.inputOfFile')(function* (
 		return {
 			error: `That file is over ${MODEL_FILES.fileBytes / 1024 / 1024} MiB; split the input.`
 		};
-	return yield* files.get(f.key, MODEL_FILES.fileBytes).pipe(
-		Port.call('files', 30000),
-		Effect.flatMap((bytes) =>
-			Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))(
-				new TextDecoder().decode(bytes)
-			)
-		),
+	const bytes = yield* files.get(f.key, MODEL_FILES.fileBytes).pipe(Port.call('files', 30000));
+	return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))(
+		new TextDecoder().decode(bytes)
+	).pipe(
 		Effect.map((input) => ({ input })),
 		Effect.catch((error) => Effect.succeed({ error: `That file is not JSON: ${error.message}` }))
 	);
@@ -512,11 +534,13 @@ export function bindFileTools(
 			return ok({
 				note: `Still being read: wait { jobs: ['${entry.ingest.job ?? o}'] } returns when it ends.`
 			});
-		if (entry.ingest.status === 'failed' || entry.id === undefined || files === undefined)
+		if (entry.ingest.status === 'failed')
 			return err(
 				`The ingest of ${entry.name} failed: ${entry.ingest.error ?? 'its files are not stored'}.`
 			);
-		const ids = (entry.files ?? []).map((f) => f.id);
+		if (!isReadyIngest(entry) || files === undefined)
+			return err(`The ingest of ${entry.name} failed: its files are not stored.`);
+		const ids = entry.files.map((f) => f.id);
 		const stored = yield* x.engine.db.rows(StoredFile, {
 			text: `SELECT id, name, mime, size, key FROM sys_file WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb))`,
 			params: [JSON.stringify(ids)]
@@ -833,7 +857,10 @@ export function bindFileTools(
 			};
 		}).pipe(
 			Effect.tapError((error) =>
-				patchEntry(output, {}, { status: 'failed', error: error.message }).pipe(Effect.ignore)
+				patchEntry(output, {}, { status: 'failed', error: error.message }).pipe(
+					Effect.tapCause(Effect.logWarning),
+					Effect.ignore
+				)
 			),
 			Effect.ensuring(leader.done)
 		);
@@ -881,12 +908,12 @@ export function bindFileTools(
 		const id =
 			path === undefined
 				? given
-				: (all.findLast((o) => o.ingest.output === given || o.id === given)?.ingest.source ??
-					given);
+				: (all.findLast((o) => o.ingest.output === given || ('id' in o && o.id === given))?.ingest
+						.source ?? given);
 		let found = all.findLast((o) =>
 			path === undefined
 				? o.ingest.output === id ||
-					o.id === id ||
+					('id' in o && o.id === id) ||
 					(o.ingest.source === id && o.ingest.entry === undefined)
 				: o.ingest.source === id && o.ingest.entry === path
 		);

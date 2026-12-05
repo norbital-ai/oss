@@ -52,13 +52,13 @@ export const DeclaredDuration = Schema.TemplateLiteral([
 	Schema.Literals(['s', 'min', 'h', 'd'])
 ]);
 /** A cron schedule. */
-export const CronTriggerSpec = Schema.Struct({
+const CronTriggerSpec = Schema.Struct({
 	cron: Schema.String,
 	tz: Schema.optionalKey(Schema.String),
 	rest: Schema.optionalKey(DeclaredDuration)
 });
 /** A committed write to a model, template or system (`sys_user`, `sys_invitation`, …): see `AutomationSpec.on`. */
-export const WriteTriggerSpec = Schema.Struct({
+const WriteTriggerSpec = Schema.Struct({
 	model: Schema.String,
 	verbs: Schema.NonEmptyArray(Schema.Literals(['create', 'update', 'delete']))
 });
@@ -139,7 +139,16 @@ export type AutomationSpec =
 	  })
 	| (AutomationSpecBase & {
 			mode: 'call';
+			on?: never;
+			batch?: never;
+			retry?: never;
+			concurrency?: never;
 	  });
+type HasWriteTrigger<S> = S extends { on: readonly (infer T)[] }
+	? Extract<T, { model: unknown }> extends never
+		? false
+		: true
+	: false;
 type AutomationFor<S, Body> = S extends { mode: 'call' }
 	? {
 			mode: 'call';
@@ -158,7 +167,7 @@ type AutomationFor<S, Body> = S extends { mode: 'call' }
 			on?: S extends { on: infer O extends readonly Trigger[] }
 				? { [I in keyof O]: ValidTrigger<O[I]> }
 				: never;
-			batch?: Duration;
+			batch?: HasWriteTrigger<S> extends true ? Duration : never;
 			policies: NonEmpty<PolicyName>;
 			retry?: { attempts: Attempts; backoff?: Duration };
 			concurrency?: { max: Max };
@@ -220,14 +229,16 @@ export interface Wait {
 	}): Eff<Exclude<Woke<M>, { kind: 'approval' }>>;
 	(on: { readonly approval: RequestId; readonly until?: Instant }): Eff<Exclude<Woke, { kind: 'event' }>>;
 }
-/** The triggers a run of `S` can carry: an event only from a declared listener, narrowed to its model and verbs. */
-type TriggerOf<S> =
-	| Exclude<RunTrigger, { cause: 'event' }>
-	| (S extends { on: readonly (infer T)[] }
-			? T extends { model: infer M extends string; verbs: readonly (infer V extends WriteVerb)[] }
-				? EventTrigger<M, V>
-				: never
-			: never);
+/** The triggers a run of `S` can carry: a call is person-triggered; a job carries an event only from a declared listener. */
+type TriggerOf<S> = S extends { mode: 'call' }
+	? Extract<RunTrigger, { kind: 'person' }>
+	:
+			| Exclude<RunTrigger, { cause: 'event' }>
+			| (S extends { on: readonly (infer T)[] }
+					? T extends { model: infer M extends string; verbs: readonly (infer V extends WriteVerb)[] }
+						? EventTrigger<M, V>
+						: never
+					: never);
 type RunCtx<A, Tools extends boolean, To> = Omit<Clock, 'actor'> &
 	CallerQuery & { invocation_id: string } & {
 		actor: A;
@@ -357,5 +368,9 @@ export function automation<
 			>
 		>
 ): Automation<S> {
-	return { spec, body: attached(spec.run, 1) };
+	const literal: AutomationLiteral<I, O, T> = spec;
+	return {
+		spec,
+		body: literal.mode === 'call' ? attached(literal.run, 1) : attached(literal.run, 1)
+	};
 }

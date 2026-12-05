@@ -22,29 +22,40 @@ export const AgentQuestion = Schema.Struct({
 });
 export type AgentQuestion = typeof AgentQuestion.Type;
 
+const PageActionAbsent = {
+	click: Schema.optionalKey(Schema.Never),
+	tour: Schema.optionalKey(Schema.Never),
+	scroll: Schema.optionalKey(Schema.Never),
+	go: Schema.optionalKey(Schema.Never),
+	highlight: Schema.optionalKey(Schema.Never),
+	type: Schema.optionalKey(Schema.Never),
+	control: Schema.optionalKey(Schema.Never)
+};
 /** A closed action in the person's active tab: click visible text, drive a registered UI control, type, scroll, or go back/forward. */
-export const PageAction = Schema.Struct({
-	click: Schema.optionalKey(Schema.String),
+export const PageAction = Schema.Union([
+	Schema.Struct({ ...PageActionAbsent, click: Schema.String }),
 	/** A walkthrough toward the person's goal, planned by their tab from the controls they may use. */
-	tour: Schema.optionalKey(Schema.String),
-	scroll: Schema.optionalKey(Schema.Finite),
-	go: Schema.optionalKey(Schema.Literals(['back', 'forward'])),
-	highlight: Schema.optionalKey(Schema.String),
-	type: Schema.optionalKey(
-		Schema.Struct({
+	Schema.Struct({ ...PageActionAbsent, tour: Schema.String }),
+	Schema.Struct({ ...PageActionAbsent, scroll: Schema.Finite }),
+	Schema.Struct({ ...PageActionAbsent, go: Schema.Literals(['back', 'forward']) }),
+	Schema.Struct({ ...PageActionAbsent, highlight: Schema.String }),
+	Schema.Struct({
+		...PageActionAbsent,
+		type: Schema.Struct({
 			label: Schema.String,
 			text: Schema.String,
 			submit: Schema.optionalKey(Schema.Boolean)
 		})
-	),
-	control: Schema.optionalKey(
-		Schema.Struct({
+	}),
+	Schema.Struct({
+		...PageActionAbsent,
+		control: Schema.Struct({
 			ref: Schema.String,
 			action: Schema.String,
 			args: Schema.optionalKey(Schema.Array(Schema.Json))
 		})
-	)
-});
+	})
+]);
 export type PageAction = typeof PageAction.Type;
 /** The active tab's answer to a page action: whether the client found and performed it. */
 export const PageResult = Schema.Struct({
@@ -179,7 +190,7 @@ export const WireRead = Schema.Struct({
 });
 export type WireRead = typeof WireRead.Type;
 /** Reads one `/q` body may carry: a page's wave is a handful, and each read's answer is bounded only on its own. */
-export const Q_MAX_READS = 200;
+const Q_MAX_READS = 200;
 export const QBody = Schema.Struct({
 	reads: Schema.Array(WireRead).check(
 		Schema.makeFilter((reads) => reads.length <= Q_MAX_READS || `at most ${Q_MAX_READS} reads in one request`)
@@ -198,7 +209,7 @@ export const WriteMapBody = Schema.Struct({
 });
 export type WriteMapBody = typeof WriteMapBody.Type;
 /** Platform and agent commands have their own input codecs and capabilities. */
-export const CommandBody = Schema.Struct({
+const CommandBody = Schema.Struct({
 	callable: Schema.String,
 	input: Schema.Json,
 	issued_at: Schema.String,
@@ -217,7 +228,7 @@ export const SyncControlBody = Schema.Struct({
 export type SyncControlBody = typeof SyncControlBody.Type;
 
 /** A refusal's code: an authored `refused` or one of the platform's (`PlatformRefusal`). */
-export const REFUSAL_CODES = [
+const REFUSAL_CODES = [
 	'refused',
 	'locked',
 	'source_changed',
@@ -346,6 +357,13 @@ const DeltaPath = Schema.Array(DeltaKey).check(Schema.isMaxLength(DELTA.depth));
  * `null`: `upsert` (at 0) sets it, `remove` empties it.
  */
 export const PatchOp = Schema.Union([
+	Schema.Struct({
+		op: Schema.Literal('patch'),
+		path: DeltaPath,
+		id: Schema.String,
+		set: Schema.Record(DeltaKey, Schema.Json),
+		unset: Schema.optionalKey(Schema.Array(DeltaKey))
+	}),
 	Schema.Struct({
 		op: Schema.Literal('upsert'),
 		path: DeltaPath,
@@ -683,7 +701,7 @@ export const Describe = Schema.Struct({
 	fields: Schema.optionalKey(Schema.Array(LocalFilterField))
 });
 /** One progress step streamed by `POST /__fuselage/filter/describe`. */
-export const DescribeStepSchema = Schema.Struct({
+const DescribeStepSchema = Schema.Struct({
 	id: Schema.String,
 	label: Schema.String,
 	detail: Schema.optionalKey(Schema.String),
@@ -747,8 +765,7 @@ const FileAbout = Schema.Struct({
 	)
 });
 /** Transactional channel choices for member notification subscriptions. */
-export const NotificationChannel = Schema.Literals(['email', 'sms']);
-export type NotificationChannel = typeof NotificationChannel.Type;
+const NotificationChannel = Schema.Literals(['email', 'sms']);
 const MarkNotices = Schema.Union([
 	Schema.Struct({ all: Schema.Literal(true) }),
 	Schema.Struct({ ids: Schema.Array(Schema.String) })

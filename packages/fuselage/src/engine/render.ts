@@ -13,7 +13,7 @@ import type { EngineManifest } from './manifest.ts';
 import type { Render } from './ports.ts';
 
 /** A render grant's bearer prefix (an API key's is `nbk_`). */
-export const RENDER_BEARER = 'nbr_';
+const RENDER_BEARER = 'nbr_';
 
 /** Render grants of this generation: `grant` holds one for its scope; `of` answers its authority while held. */
 export class RenderGrants extends Context.Service<
@@ -44,7 +44,7 @@ export class RenderGrants extends Context.Service<
 }
 
 /** The shell's print route for one record: its view alone, signalling when its reads settle (`RecordPrint.svelte`). */
-export const print_path = (model: string, id: string) =>
+const print_path = (model: string, id: string) =>
 	`/?record=${encodeURIComponent(model)}/${encodeURIComponent(id)}&print`;
 
 const Args = Schema.Tuple([
@@ -88,8 +88,32 @@ export const render_record = (
 			const page = Schema.decodeUnknownOption(
 				Schema.Record(Schema.String, Schema.Struct({ rows: Schema.Array(Schema.Unknown) }))
 			)(answer);
-			return Option.exists(page, (pages) => (pages[model]?.rows.length ?? 0) > 0);
-		}).pipe(Effect.catch(() => Effect.succeed(false)));
+			if (Option.isNone(page))
+				return yield* Effect.fail(
+					new FacilityFailure({ kind: 'upstream', message: `unexpected read answer while printing ${model}` })
+				);
+			return (page.value[model]?.rows.length ?? 0) > 0;
+		}).pipe(
+			Effect.catch((error) => {
+				if (error._tag === 'FacilityFailure') return Effect.fail(error);
+				if (
+					error._tag === 'StoreError' &&
+					(error.code === 'invalid_where' || error.code === 'invalid')
+				)
+					return Effect.succeed(false);
+				if (
+					error._tag === 'FuselageError' &&
+					(error.code === 'forbidden' ||
+						error.code === 'not_found' ||
+						error.code === 'invalid' ||
+						error.code === 'invalid_where' ||
+						error.code === 'unknown_model')
+				)
+					return Effect.succeed(false);
+				const message = 'message' in error && typeof error.message === 'string' ? error.message : error._tag;
+				return Effect.fail(new FacilityFailure({ kind: 'upstream', message }));
+			})
+		);
 		if (!readable) return yield* invalid(`no ${model} '${id}' this run may read`);
 		const bytes = yield* Effect.scoped(
 			Effect.flatMap(ports.grants.grant(authority), (token) =>

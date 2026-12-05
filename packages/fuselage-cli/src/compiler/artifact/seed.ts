@@ -3,7 +3,7 @@
 // `seed/test/**`, rows as stored (the template's own tests seed from `test`; no host provisions it). A pack is a sibling of the artifact with its own hash: `pack.json`, `rows/<model>.jsonl`,
 // `assets/**`. A bank tree's private `rows/**` are never a pack: `seedRows` reads them into memory for `fuselage seed`.
 import { createHash } from 'node:crypto';
-import { Effect, FileSystem, Predicate, Result, Schema } from 'effect';
+import { Clock, Effect, FileSystem, Predicate, Result, Schema } from 'effect';
 import { readFileSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -90,7 +90,7 @@ const seederOf = Effect.fn('fuselage.seederOf')(function* (root: string, cache: 
 	yield* fs.makeDirectory(cache, { recursive: true });
 	// content-addressed, written whole: a concurrent run (a test worker) never imports a half-written bundle
 	if (!(yield* fs.exists(file))) {
-		const part = `${file}.${process.pid}.${Date.now()}`;
+		const part = `${file}.${process.pid}.${yield* Clock.currentTimeMillis}`;
 		yield* fs.writeFileString(part, chunk.code);
 		yield* fs.rename(part, file);
 	}

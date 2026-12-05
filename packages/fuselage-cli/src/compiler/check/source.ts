@@ -6,12 +6,24 @@ import { Result } from 'effect';
 import { parse as parseSvelte, type AST } from 'svelte/compiler';
 import { parseSync, Visitor, type ESTree } from 'vite';
 import type { EngineManifest } from '@norbital-ai/fuselage/engine';
+import { framework_keys, SYSTEM } from '@norbital-ai/fuselage/tooling';
 import type { Discovered } from '../discover.ts';
 import type { Finding } from './rules.ts';
 
+const FRAMEWORK_KEYS = new Set(framework_keys());
+const SYSTEM_FIELDS = [
+	'id',
+	'revision',
+	'created_at',
+	'updated_at',
+	'created_by',
+	'updated_by'
+] as const;
+const REP_PATH = /^src\/data\/model\/(?:.+\/)?([^/]+)\/\+representation\.svelte$/;
+const CATALOG_PATH = /\/\+([^/]+\.)?messages\.ts$/;
+
 const ITERATORS = new Set(['map', 'flatMap', 'forEach', 'filter', 'reduce', 'some', 'every']);
-/** Files whose bodies read under the per-call cap: models (write callbacks, effects, syncs) and policies (verdicts). */
-const CAPPED = /(^|\/)\+model\.ts$|\.policy\.ts$|(^|\/)\+?[^/]*sync\.ts$/;
+const EXTERNAL_IO = /^ctx\.(?:request|send|web\.\w+|ai\.(?:sys_1|sys_2|embed)(?:\.\w+)?|browser\.\w+|geo\.\w+)$/;
 const SCRIPT = /<script\b[^>]*>([\s\S]*?)<\/script>/g;
 const CHART_TAG = /<Chart\b([^>]*?)\/?>/g;
 const CHART_MEASURE = /^(?:count|(?:sum|avg|min|max)\.\w+)$/;
@@ -299,6 +311,7 @@ type WalkCtx = {
 	readonly scrollLine: number | undefined;
 	readonly directUnderScroll: boolean;
 	readonly inScrollViewportBound: boolean;
+	readonly formModel: string | undefined;
 };
 
 const ROOT_CTX: WalkCtx = {
@@ -307,7 +320,173 @@ const ROOT_CTX: WalkCtx = {
 	viewportBoundLine: undefined,
 	scrollLine: undefined,
 	directUnderScroll: false,
-	inScrollViewportBound: false
+	inScrollViewportBound: false,
+	formModel: undefined
+};
+
+const validFieldsForModel = (m: EngineManifest, model: string): ReadonlySet<string> => {
+	const spec = m.models[model];
+	const names = new Set<string>(SYSTEM_FIELDS);
+	if (spec !== undefined) {
+		for (const f of Object.keys(spec.fields)) names.add(f);
+		for (const f of Object.keys(spec.computed ?? {})) names.add(f);
+	}
+	for (const [key, rel] of Object.entries(m.relationships)) {
+		const dot = key.indexOf('.');
+		if (dot < 1) continue;
+		const from = key.slice(0, dot);
+		const fk = key.slice(dot + 1);
+		if (from === model) names.add(fk);
+		const targets = typeof rel.to === 'string' ? [rel.to] : rel.to;
+		if (targets.includes(model)) {
+			if (rel.inverse !== undefined) names.add(rel.inverse);
+			if (rel.owned === true) names.add(from);
+		}
+	}
+	return names;
+};
+
+type MessageRefs = {
+	readonly strings: Set<string>;
+	readonly prefixes: Set<string>;
+};
+
+const addMessagePrefix = (prefix: string, out: Set<string>): void => {
+	if (
+		prefix.length >= 2 &&
+		(prefix.includes('.') || prefix.endsWith('_') || prefix.endsWith('-'))
+	)
+		out.add(prefix);
+};
+
+const collectManifestStrings = (value: unknown, out: Set<string>): void => {
+	if (typeof value === 'string') {
+		if (value !== '') out.add(value);
+		return;
+	}
+	if (Array.isArray(value)) {
+		for (const item of value) collectManifestStrings(item, out);
+		return;
+	}
+	if (isRecord(value)) {
+		for (const v of Object.values(value)) collectManifestStrings(v, out);
+	}
+};
+
+const isConventionMessageKey = (m: EngineManifest, key: string): boolean => {
+	if (FRAMEWORK_KEYS.has(key)) return true;
+	const dot = key.indexOf('.');
+	if (dot < 1) return false;
+	const ns = key.slice(0, dot);
+	const rest = key.slice(dot + 1);
+	const nextDot = rest.indexOf('.');
+	const entity = nextDot < 0 ? rest : rest.slice(0, nextDot);
+	if (entity === '') return false;
+	switch (ns) {
+		case 'models':
+			return Object.hasOwn(m.models, entity) || Object.hasOwn(SYSTEM.models, entity);
+		case 'automations':
+			return Object.hasOwn(m.automations, entity);
+		case 'integrations':
+			return Object.hasOwn(m.integrations, entity) || Object.hasOwn(SYSTEM.integrations, entity);
+		case 'custom_fields':
+			return Object.hasOwn(m.custom_fields, entity);
+		case 'policies':
+			return Object.hasOwn(m.policies, entity);
+		case 'apps':
+			return Object.keys(m.apps).some((a) => rest === a || rest.startsWith(`${a}.`));
+		case 'groups':
+			return (
+				m.groups !== undefined &&
+				Object.keys(m.groups).some((g) => rest === g || rest.startsWith(`${g}.`))
+			);
+		case 'secrets':
+			return m.workspace.secrets !== undefined && Object.hasOwn(m.workspace.secrets, entity);
+		default:
+			return false;
+	}
+};
+
+const collectMarkupMessageRefs = (node: unknown, refs: MessageRefs): void => {
+	if (Array.isArray(node)) {
+		for (const item of node) collectMarkupMessageRefs(item, refs);
+		return;
+	}
+	if (!isRecord(node)) return;
+	const type = node.type;
+	if (type === 'Literal' && typeof node.value === 'string') {
+		if (node.value !== '') refs.strings.add(node.value);
+		return;
+	}
+	if (type === 'TemplateLiteral' && Array.isArray(node.quasis) && Array.isArray(node.expressions)) {
+		const first = node.quasis[0];
+		const val = isRecord(first) && isRecord(first.value) ? first.value : undefined;
+		const head =
+			typeof val?.cooked === 'string'
+				? val.cooked
+				: typeof val?.raw === 'string'
+					? val.raw
+					: '';
+		if (node.expressions.length === 0) {
+			if (head !== '') refs.strings.add(head);
+		} else {
+			addMessagePrefix(head, refs.prefixes);
+			for (const expr of node.expressions) collectMarkupMessageRefs(expr, refs);
+		}
+		return;
+	}
+	if (
+		type === 'BinaryExpression' &&
+		node.operator === '+' &&
+		isRecord(node.left) &&
+		node.left.type === 'Literal' &&
+		typeof node.left.value === 'string'
+	) {
+		addMessagePrefix(node.left.value, refs.prefixes);
+	}
+	if (type === 'Attribute' && Array.isArray(node.value)) {
+		if (node.value.every((part) => isRecord(part) && part.type === 'Text' && typeof part.data === 'string')) {
+			const joined = node.value
+				.map((part) => (isRecord(part) && typeof part.data === 'string' ? part.data : ''))
+				.join('');
+			if (joined !== '') refs.strings.add(joined);
+			return;
+		}
+	}
+	for (const [k, v] of Object.entries(node)) {
+		if (k === 'loc' || k === 'start' || k === 'end' || k === 'type' || k === 'raw') continue;
+		collectMarkupMessageRefs(v, refs);
+	}
+};
+
+const catalogKeyLines = (path: string, text: string): ReadonlyMap<string, number> => {
+	const map = new Map<string, number>();
+	const { program, errors } = parseSync(`${path}.ts`, text);
+	if (errors.length > 0) return map;
+	const lineOf = (at: number) => text.slice(0, at).split('\n').length;
+	new Visitor({
+		CallExpression: (n) => {
+			if (
+				n.callee.type !== 'Identifier' ||
+				n.callee.name !== 'messages' ||
+				n.arguments.length !== 1
+			)
+				return;
+			const arg = n.arguments[0];
+			if (arg?.type !== 'ObjectExpression') return;
+			for (const prop of arg.properties) {
+				if (prop.type !== 'Property' || prop.computed) continue;
+				const key =
+					prop.key.type === 'Literal' && typeof prop.key.value === 'string'
+						? prop.key.value
+						: prop.key.type === 'Identifier'
+							? prop.key.name
+							: undefined;
+				if (key !== undefined && !map.has(key)) map.set(key, lineOf(prop.start));
+			}
+		}
+	}).visit(program);
+	return map;
 };
 
 type ControlledColumn = {
@@ -524,10 +703,22 @@ function checkSvelteMarkup(
 	lineOf: (at: number) => number,
 	lines: readonly string[],
 	out: Finding[],
-	multiLanguage: boolean
+	multiLanguage: boolean,
+	m: EngineManifest,
+	repModel: string | undefined,
+	messageRefs: MessageRefs | undefined
 ): void {
 	const parsed = Result.try(() => parseSvelte(text, { modern: true }));
 	if (Result.isFailure(parsed)) return;
+	if (messageRefs !== undefined) collectMarkupMessageRefs(parsed.success.fragment, messageRefs);
+	const modelFieldsCache = new Map<string, ReadonlySet<string>>();
+	const fieldsFor = (model: string): ReadonlySet<string> => {
+		const hit = modelFieldsCache.get(model);
+		if (hit !== undefined) return hit;
+		const computed = validFieldsForModel(m, model);
+		modelFieldsCache.set(model, computed);
+		return computed;
+	};
 	const scriptBindings = scriptVariableBindings(parsed.success.instance);
 	const emit = (rule: string, at: number, message: string, extraLine?: number) => {
 		const line = lineOf(at);
@@ -624,7 +815,11 @@ function checkSvelteMarkup(
 			} else if (node.type === 'ConstTag') {
 				checkInlineQueries(node.declaration, node.start, false);
 			} else if (node.type === 'SnippetBlock') {
-				walk(node.body.nodes, { ...ROOT_CTX, skipUntranslated: ctx.skipUntranslated });
+				walk(node.body.nodes, {
+					...ROOT_CTX,
+					skipUntranslated: ctx.skipUntranslated,
+					formModel: ctx.formModel
+				});
 			} else if (node.type === 'IfBlock') {
 				checkInlineQueries(node.test, node.start, false);
 				walk(node.consequent.nodes, ctx);
@@ -832,6 +1027,21 @@ function checkSvelteMarkup(
 							}
 						}
 					}
+					if (node.name === 'Field' && ctx.formModel !== undefined) {
+						const nameAttr = findAttr(node, 'name');
+						const fieldName = staticAttr(node, 'name');
+						if (
+							nameAttr !== undefined &&
+							fieldName !== undefined &&
+							!fieldsFor(ctx.formModel).has(fieldName)
+						)
+							emit(
+								'unknown-field-name',
+								nameAttr.start,
+								`<Field name="${fieldName}"> references unknown field '${fieldName}' on model '${ctx.formModel}'`,
+								elementLine
+							);
+					}
 					if (node.name === 'AppShell' && staticAttr(node, 'variant') === 'full') {
 						const shellLine = lineOf(node.start);
 						const scrolls: AST.Component[] = [];
@@ -855,8 +1065,21 @@ function checkSvelteMarkup(
 					}
 				}
 				const prose = isProseContainer(node, classes);
+				let nextFormModel = ctx.formModel;
+				if (node.type === 'Component' && node.name === 'Form' && repModel !== undefined) {
+					const ofAttr = findAttr(node, 'of');
+					if (ofAttr !== undefined) {
+						const staticOf = staticAttr(node, 'of');
+						nextFormModel = staticOf !== undefined && staticOf in m.models ? staticOf : undefined;
+					}
+				}
 				if (node.type === 'Component' && REGION_BOUNDARIES.has(node.name)) {
-					walk(node.fragment.nodes, { ...ROOT_CTX, inProse: prose, skipUntranslated });
+					walk(node.fragment.nodes, {
+						...ROOT_CTX,
+						inProse: prose,
+						skipUntranslated,
+						formModel: nextFormModel
+					});
 				} else {
 					const isViewportBound =
 						node.type === 'Component' &&
@@ -874,23 +1097,43 @@ function checkSvelteMarkup(
 						directUnderScroll: isVerticalScroll,
 						inScrollViewportBound: isVerticalScroll
 							? false
-							: ctx.inScrollViewportBound || (ctx.scrollLine !== undefined && isViewportBound)
+							: ctx.inScrollViewportBound || (ctx.scrollLine !== undefined && isViewportBound),
+						formModel: nextFormModel
 					});
 				}
 			}
 		}
 	};
-	walk(parsed.success.fragment.nodes, ROOT_CTX);
+	walk(parsed.success.fragment.nodes, { ...ROOT_CTX, formModel: repModel });
 }
 
 type Span = { readonly start: number; readonly end: number };
+type FnSpan = Span & { readonly generator: boolean };
 const within = (outer: Span, at: number) => outer.start <= at && at < outer.end;
 /** The innermost span holding `at`. */
-const innermost = (spans: readonly Span[], at: number) =>
-	spans.reduce<Span | undefined>(
+const innermost = <T extends Span>(spans: readonly T[], at: number) =>
+	spans.reduce<T | undefined>(
 		(best, s) => (within(s, at) && (best === undefined || s.end - s.start < best.end - best.start) ? s : best),
 		undefined
 	);
+const unwrapEstree = (e: ESTree.Expression): ESTree.Expression => {
+	let cur = e;
+	while (
+		cur.type === 'ParenthesizedExpression' ||
+		cur.type === 'ChainExpression' ||
+		cur.type === 'TSAsExpression' ||
+		cur.type === 'TSTypeAssertion' ||
+		cur.type === 'TSNonNullExpression' ||
+		cur.type === 'TSSatisfiesExpression'
+	) {
+		cur = cur.expression;
+	}
+	return cur;
+};
+const isCtxActCall = (e: ESTree.Expression, source: (n: Span) => string): boolean => {
+	const inner = unwrapEstree(e);
+	return inner.type === 'CallExpression' && source(inner.callee).replace(/\s+/g, '') === 'ctx.act';
+};
 /** A statement that never falls through to the next one: it returns, throws, breaks or continues last. */
 const exits = (s: ESTree.Statement): boolean =>
 	s.type === 'ReturnStatement' ||
@@ -924,13 +1167,30 @@ export function sourceRules(
 ): Finding[] {
 	const out: Finding[] = [];
 	const multiLanguage = (m.workspace.languages ?? ['en']).length > 1;
+	const hasMessages = m.messages !== undefined && Object.keys(m.messages).length > 0;
+	const messageRefs: MessageRefs | undefined = hasMessages
+		? { strings: new Set<string>(), prefixes: new Set<string>() }
+		: undefined;
+	const catalogPaths = new Set<string>();
+	if (messageRefs !== undefined) {
+		for (const [k, v] of Object.entries(m)) {
+			if (k !== 'messages') collectManifestStrings(v, messageRefs.strings);
+		}
+		for (const f of files) {
+			if (f.role === 'messages' || f.role === 'locale') catalogPaths.add(f.path);
+		}
+		for (const p of sources.keys()) {
+			if (CATALOG_PATH.test(p)) catalogPaths.add(p);
+		}
+	}
 	for (const [path, text] of sources) {
 		const file = files.find((f) => f.path === path);
+		const isCatalog = catalogPaths.has(path);
 		const retried =
 			file?.role === 'automation' && m.automations[file.name]?.retry !== undefined;
 		// only a job's run waits: a call, an effect or any other body has no run to wait in
 		const waits = file?.role === 'automation' && m.automations[file.name]?.mode !== 'call';
-		const capped = CAPPED.test(path);
+		const isServer = !path.endsWith('.svelte') && !path.startsWith('src/agent/skill/');
 		const lines = text.split('\n');
 		const lineOf = (at: number) => text.slice(0, at).split('\n').length;
 		for (const { code, offset } of scripts(path, text)) {
@@ -942,15 +1202,21 @@ export function sourceRules(
 				out.push({ code: `check/${rule}`, path, line, message: `${path}:${line}: ${message}` });
 			};
 			const source = (n: Span) => code.slice(n.start, n.end);
-			const functions: Span[] = [],
+			const functions: FnSpan[] = [],
 				tries: Span[] = [],
+				throws: Span[] = [],
 				loops: Span[] = [],
 				yields: number[] = [],
 				acts: number[] = [],
 				branches: (readonly [Span, Span])[] = [],
 				exited: Span[] = [],
-				reads: Span[] = [];
-			const fn = (n: Span) => void functions.push(n);
+				reads: Span[] = [],
+				batchCallbacks: Span[] = [],
+				batchQueries: Span[] = [],
+				actCalls: { readonly span: Span; readonly keyed: boolean }[] = [],
+				externalIo: number[] = [];
+			const fn = (n: Span & { readonly generator: boolean }) =>
+				void functions.push({ start: n.start, end: n.end, generator: n.generator });
 			const loop = (n: { readonly body: Span }) => void loops.push(n.body);
 			new Visitor({
 				FunctionDeclaration: fn,
@@ -958,6 +1224,48 @@ export function sourceRules(
 				ArrowFunctionExpression: fn,
 				TryStatement: (n) => {
 					if (n.handler !== null) tries.push(n.block);
+				},
+				ThrowStatement: (n) => void throws.push(n),
+				ExpressionStatement: (n) => {
+					if (!path.endsWith('.svelte')) return;
+					const inner = unwrapEstree(n.expression);
+					if (
+						(inner.type === 'YieldExpression' &&
+							inner.delegate &&
+							inner.argument !== null &&
+							inner.argument !== undefined &&
+							isCtxActCall(inner.argument, source)) ||
+						(inner.type === 'AwaitExpression' && isCtxActCall(inner.argument, source))
+					)
+						at(
+							'act-outcome-ignored',
+							n,
+							'ctx.act() returns an ActOutcome that may be held for approval (pending); assign, return, or inspect the outcome instead of discarding it'
+						);
+				},
+				Literal: (n) => {
+					if (messageRefs !== undefined && !isCatalog && typeof n.value === 'string' && n.value !== '')
+						messageRefs.strings.add(n.value);
+				},
+				TemplateLiteral: (n) => {
+					if (messageRefs === undefined || isCatalog) return;
+					const first = n.quasis[0];
+					const head = first?.value.cooked ?? first?.value.raw ?? '';
+					if (n.expressions.length === 0) {
+						if (head !== '') messageRefs.strings.add(head);
+					} else {
+						addMessagePrefix(head, messageRefs.prefixes);
+					}
+				},
+				BinaryExpression: (n) => {
+					if (
+						messageRefs !== undefined &&
+						!isCatalog &&
+						n.operator === '+' &&
+						n.left.type === 'Literal' &&
+						typeof n.left.value === 'string'
+					)
+						addMessagePrefix(n.left.value, messageRefs.prefixes);
 				},
 				YieldExpression: (n) => {
 					if (!n.delegate) return;
@@ -1007,7 +1315,17 @@ export function sourceRules(
 				},
 				CallExpression: (n) => {
 					const callee = source(n.callee).replace(/\s+/g, '');
-					if (/^ctx\.query(\.\w+)?$/.test(callee)) reads.push(n);
+					if (/^ctx\.query(\.\w+)?$/.test(callee)) {
+						reads.push(n);
+						if (callee === 'ctx.query' && n.arguments.length >= 2) {
+							batchQueries.push(n);
+							const cb = n.arguments[1];
+							if (cb?.type === 'FunctionExpression' || cb?.type === 'ArrowFunctionExpression')
+								batchCallbacks.push(cb);
+						}
+					}
+					if (EXTERNAL_IO.test(callee)) externalIo.push(n.start);
+					if (callee === 'ctx.act') actCalls.push({ span: n, keyed: n.arguments.length >= 2 });
 					if (callee === 'ctx.wait' && !waits)
 						at('wait-job', n, 'ctx.wait waits in a job automation only: a call, an effect or another body has no run to wait in');
 					if (callee === 'ctx.wake' && !waits)
@@ -1055,14 +1373,52 @@ export function sourceRules(
 						'a failed yield* ends the body; try/catch never sees it: recover with Effect.catch/catchTag on the yielded Effect'
 					);
 			}
-			if (capped)
-				for (const r of reads)
-					if (loops.some((l) => within(l, r.start)))
+			if (isServer) {
+				for (const r of reads) {
+					const ownerFn = innermost(functions, r.start);
+					if (loops.some((l) => within(l, r.start) && innermost(functions, l.start) === ownerFn))
 						at(
 							'read-in-loop',
 							r,
-							'a write callback/verdict reads at most 10 times per call: read the whole batch once'
+							'avoid ctx.query inside a loop (N+1); read the batch once with `in` or use 2-arg batched ctx.query(req, onBatch)'
 						);
+				}
+				for (const bq of batchQueries) {
+					if (batchCallbacks.some((cb) => within(cb, bq.start)))
+						at(
+							'nested-batch-query',
+							bq,
+							'nested 2-arg batched ctx.query(req, onBatch) is not allowed; use a 1-arg batch lookup (`in`) inside onBatch'
+						);
+				}
+				for (const { span, keyed } of actCalls) {
+					const ownerFn = innermost(functions, span.start);
+					const enclosingLoop = loops.find(
+						(l) => within(l, span.start) && innermost(functions, l.start) === ownerFn
+					);
+					if (enclosingLoop === undefined) continue;
+					const hasKeyedExternalIo =
+						keyed &&
+						externalIo.some(
+							(pos) => within(enclosingLoop, pos) && innermost(functions, pos) === ownerFn
+						);
+					if (!hasKeyedExternalIo)
+						at(
+							'act-in-loop',
+							span,
+							'avoid ctx.act inside a loop (O(N) commits); collect rows and commit in one batch act, or process batches in 2-arg ctx.query(req, onBatch)'
+						);
+				}
+				for (const th of throws) {
+					const ownerFn = innermost(functions, th.start);
+					if (ownerFn?.generator === true)
+						at(
+							'throw-in-body',
+							th,
+							'do not throw inside a generator body; fail with yield* ctx.refuse(...) or yield* Effect.fail(...)'
+						);
+				}
+			}
 		}
 		if (path.endsWith('.svelte')) {
 			for (const match of text.matchAll(CHART_TAG)) {
@@ -1090,7 +1446,49 @@ export function sourceRules(
 						});
 				}
 			}
-			checkSvelteMarkup(path, text, lineOf, lines, out, multiLanguage);
+			const repMatch = REP_PATH.exec(path);
+			const repModel =
+				repMatch?.[1] !== undefined && repMatch[1] in m.models ? repMatch[1] : undefined;
+			checkSvelteMarkup(
+				path,
+				text,
+				lineOf,
+				lines,
+				out,
+				multiLanguage,
+				m,
+				repModel,
+				isCatalog ? undefined : messageRefs
+			);
+		}
+	}
+	if (messageRefs !== undefined && m.messages !== undefined) {
+		const catalogPath =
+			files.find((f) => f.role === 'messages')?.path ??
+			[...sources.keys()].find((p) => /\/\+messages\.ts$/.test(p)) ??
+			'src/i18n/+messages.ts';
+		const catalogText = sources.get(catalogPath);
+		const catalogLines = catalogText === undefined ? [] : catalogText.split('\n');
+		const keyLines =
+			catalogText === undefined ? new Map<string, number>() : catalogKeyLines(catalogPath, catalogText);
+		const fileAllowed =
+			catalogLines.length > 0 && lineAllows(catalogLines[0] ?? '', 'unused-message-key');
+		const prefixes = [...messageRefs.prefixes];
+		for (const key of Object.keys(m.messages)) {
+			if (isConventionMessageKey(m, key)) continue;
+			if (messageRefs.strings.has(key)) continue;
+			if (prefixes.some((prefix) => key.startsWith(prefix))) continue;
+			const keyLine = keyLines.get(key);
+			if (fileAllowed || isSuppressed(catalogLines, 'unused-message-key', keyLine)) continue;
+			out.push({
+				code: 'check/unused-message-key',
+				path: catalogPath,
+				...(keyLine === undefined ? {} : { line: keyLine }),
+				message:
+					keyLine === undefined
+						? `${catalogPath}: message key '${key}' is never referenced in workspace sources`
+						: `${catalogPath}:${keyLine}: message key '${key}' is never referenced in workspace sources`
+			});
 		}
 	}
 	return out;

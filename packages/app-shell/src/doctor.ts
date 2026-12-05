@@ -14,6 +14,9 @@ type Check = {
 
 const Version = Schema.Struct({ version: Schema.String });
 
+const isModuleNotFound = (error: unknown): boolean =>
+	typeof error === 'object' && error !== null && 'code' in error && error.code === 'MODULE_NOT_FOUND';
+
 /** What this machine and environment lack for the app in `appDir`, printed as a checklist. */
 export const doctor = Effect.fn('AppShell.doctor')(function* (appDir: string) {
 	const fs = yield* FileSystem.FileSystem;
@@ -31,20 +34,32 @@ export const doctor = Effect.fn('AppShell.doctor')(function* (appDir: string) {
 
 	const resolve = createRequire(path.join(appDir, 'package.json'));
 	for (const [name, expected] of Object.entries(NATIVE_PACKAGES)) {
-		const installed = yield* Effect.try(() => resolve.resolve(`${name}/package.json`)).pipe(
-			Effect.flatMap((file) => fs.readFileString(file)),
+		const resolved = yield* Effect.try({
+			try: () => resolve.resolve(`${name}/package.json`),
+			catch: (error) => error
+		}).pipe(Effect.result);
+		if (resolved._tag === 'Failure') {
+			check(
+				name,
+				'required',
+				isModuleNotFound(resolved.failure)
+					? `not installed; add "${name}": "${expected}" to package.json and install`
+					: `could not resolve package.json: ${resolved.failure instanceof Error ? resolved.failure.message : String(resolved.failure)}`
+			);
+			continue;
+		}
+		const manifest = yield* fs.readFileString(resolved.success).pipe(
 			Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Version))),
-			Effect.map((manifest) => manifest.version),
-			Effect.catch(() => Effect.succeed(undefined))
+			Effect.result
 		);
 		check(
 			name,
 			'required',
-			installed === undefined
-				? `not installed; add "${name}": "${expected}" to package.json and install`
-				: installed === expected
+			manifest._tag === 'Failure'
+				? `could not read ${resolved.success}: ${manifest.failure.message}`
+				: manifest.success.version === expected
 					? undefined
-					: `${installed} installed, the templates are built for ${expected}`
+					: `${manifest.success.version} installed, the templates are built for ${expected}`
 		);
 	}
 

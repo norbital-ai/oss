@@ -38,7 +38,7 @@ export function exprFields(e: unknown, out: Set<string>): void {
 /**
  * A model's stored authored fields that are not a relationship key, a `state`, a `key`, a `unique` or
  * `no_overlap` field, and are read by no `check`, no roll-up (its summed field or its `where`), and no `computed` field
- * that one of those reads. `fuselage check` prints this set.
+ * that one of those reads.
  */
 export function erasableFields(m: EngineManifest, model: string): string[] {
 	const spec = m.models[model];

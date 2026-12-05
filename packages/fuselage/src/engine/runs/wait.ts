@@ -41,8 +41,6 @@ export const WaitState = Schema.Struct({
 	journal: Schema.Array(Entry),
 	woke: Schema.optionalKey(Woke)
 });
-/** A wait as the running row registers it before it checks anything: a wake from then on is kept for it. */
-export const Registered = Schema.Struct({ on: WaitOn, woke: Schema.optionalKey(Woke) });
 export type WaitState = typeof WaitState.Type;
 type Journal = (typeof WaitState.Type)['journal'][number];
 

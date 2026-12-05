@@ -93,6 +93,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 	import Value from '../cell/Value.svelte';
 	import { Button } from '../primitives/button/index.js';
 	import Combobox from '../primitives/combobox/combobox.svelte';
+	import { ui_text } from '../primitives/utils.js';
 	import Icon from '@iconify/svelte';
 	import { directions_url, MAX_ROUTE_STOPS } from './directions.js';
 	import Split from '../layout/split.svelte';
@@ -194,9 +195,17 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 	};
 	const initial = (text: string) => text.trim().charAt(0).toUpperCase() || '•';
 
-	let failed = $state(false),
-		ready = $state(false);
-	let map: MapLibre | undefined;
+	type MapState =
+		| { readonly kind: 'loading' }
+		| { readonly kind: 'ready'; readonly map: MapLibre; readonly tiles_failed: boolean }
+		| { readonly kind: 'failed'; readonly cause: unknown };
+	const t = ui_text();
+	let mapState = $state.raw<MapState>({ kind: 'loading' });
+	const map = $derived(mapState.kind === 'ready' ? mapState.map : undefined);
+	const ready = $derived(mapState.kind === 'ready');
+	const failed = $derived(
+		mapState.kind === 'failed' || (mapState.kind === 'ready' && mapState.tiles_failed)
+	);
 	/** Bumped on every camera move: what reads it re-projects. */
 	let frame = $state(0);
 	/** The whole zoom the clusters are cut at: they change only when it does. */
@@ -281,9 +290,12 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		return map.project([lng + 360 * Math.round((centre - lng) / 360), lat]);
 	}
 	/** Clusters: points in one 48px cell of the world at this whole zoom draw as one; from street level none. */
+	type PlaceGroup =
+		| { readonly kind: 'single'; readonly place: Place }
+		| { readonly kind: 'cluster'; readonly places: readonly Place[] };
 	const CELL = 48;
-	const groups = $derived.by(() => {
-		if (zoom >= 16) return points.map((p) => [p]);
+	const groups = $derived.by((): readonly PlaceGroup[] => {
+		if (zoom >= 16) return points.map((place): PlaceGroup => ({ kind: 'single', place }));
 		const scale = (512 * 2 ** zoom) / CELL;
 		const cells = new Map<string, Place[]>();
 		for (const p of points) {
@@ -293,7 +305,11 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 			if (cell === undefined) cells.set(key, [p]);
 			else cell.push(p);
 		}
-		return [...cells.values()];
+		return [...cells.values()].flatMap((places): PlaceGroup[] => {
+			if (places.length > 1) return [{ kind: 'cluster', places }];
+			const only = places[0];
+			return only === undefined ? [] : [{ kind: 'single', place: only }];
+		});
 	});
 	const centre = (group: readonly Place[]) => ({
 		lat: group.reduce((s, p) => s + p.lat, 0) / group.length,
@@ -339,9 +355,13 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		Effect.gen(function* () {
 			const { map: own } = yield* basemap(node, { interactive });
 			let loaded = false;
-			own.once('load', () => (loaded = true));
+			own.once('load', () => {
+				loaded = true;
+			});
 			own.on('error', () => {
-				if (!loaded) failed = true;
+				if (!loaded && mapState.kind === 'ready' && mapState.map === own) {
+					mapState = { ...mapState, tiles_failed: true };
+				}
 			});
 			own.on('move', () => frame++);
 			own.on('zoom', () => {
@@ -351,23 +371,23 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 			own.on('click', () => (selected = null));
 			yield* Effect.acquireRelease(
 				Effect.sync(() => {
-					map = own;
-					ready = true;
+					mapState = { kind: 'ready', map: own, tiles_failed: false };
 					zoom = Math.floor(own.getZoom());
 					fit();
 				}),
 				() =>
 					Effect.sync(() => {
-						if (map !== own) return;
-						map = undefined;
-						ready = false;
+						if (mapState.kind === 'ready' && mapState.map === own) {
+							mapState = { kind: 'loading' };
+						}
 					})
 			);
 			yield* Effect.never;
 		}).pipe(
-			Effect.catch(() =>
+			Effect.tapCause(Effect.logWarning),
+			Effect.catch((cause) =>
 				Effect.sync(() => {
-					failed = true;
+					mapState = { kind: 'failed', cause };
 				})
 			)
 		)
@@ -529,25 +549,26 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 							{#if o.text}<span class="map-pill">{o.text}</span>{/if}
 						</span>
 					{/each}
-					{#each groups as group (group.map((p) => p.id).join())}
-						{@const c = centre(group)}
-						{@const at = xy(c.lat, c.lng)}
-						{#if group.length > 1}
+					{#each groups as group (group.kind === 'single' ? group.place.id : group.places.map((p) => p.id).join())}
+						{#if group.kind === 'cluster'}
+							{@const c = centre(group.places)}
+							{@const at = xy(c.lat, c.lng)}
 							<button
 								type="button"
 								disabled={!interactive}
 								class="map-at map-cluster"
 								style:left="{at.x}px"
 								style:top="{at.y}px"
-								data-map-cluster={group.length}
-								aria-label={group.map((p) => p.text).join(', ')}
+								data-map-cluster={group.places.length}
+								aria-label={group.places.map((p) => p.text).join(', ')}
 								onclick={() =>
-									map?.fitBounds(bounds(group), { padding: 64, maxZoom: 17, duration: 300 })}
+									map?.fitBounds(bounds(group.places), { padding: 64, maxZoom: 17, duration: 300 })}
 							>
-								{group.length}
+								{group.places.length}
 							</button>
 						{:else}
-							{@const p = group[0]!}
+							{@const p = group.place}
+							{@const at = xy(p.lat, p.lng)}
 							<button
 								type="button"
 								disabled={!interactive}
@@ -661,7 +682,12 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 				{:else}
 					{@render canvas()}
 				{/if}
-				{#if failed}<p class="text-muted-foreground text-xs">
+				{#if mapState.kind === 'failed'}<p role="alert" class="text-destructive text-xs" data-map-error="init">
+						{t('mapUnavailable')}
+					</p>{:else if mapState.kind === 'ready' && mapState.tiles_failed}<p
+						class="text-muted-foreground text-xs"
+						data-map-error="tiles"
+					>
 						{msg(fuselage, 'map.tiles')}
 					</p>{/if}
 				{#if points.length === 0}<p class="text-muted-foreground text-sm" data-read="empty">

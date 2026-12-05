@@ -90,7 +90,7 @@ export type DotPoint = {
 };
 
 export type DotGeometry<Seed, State extends string> = {
-	readonly states: readonly State[];
+	readonly states: readonly [State, ...State[]];
 	layout(size: number): Seed[];
 	point(state: State, seed: Seed, index: number, time: number): DotPoint;
 	/**
@@ -224,8 +224,7 @@ export function attach_dot_field<Seed, State extends string>(
 	const { geometry, size, radius, readState, transitionMs } = options;
 
 	const seeds = geometry.layout(size);
-	const initialState = geometry.states[0];
-	if (initialState === undefined) throw new RangeError('A dot geometry must declare a state.');
+	const initialState: State = geometry.states[0];
 	const fits = new Map<State, ShapeFit>();
 	for (const state of geometry.states) fits.set(state, measureFit(geometry, seeds, state));
 

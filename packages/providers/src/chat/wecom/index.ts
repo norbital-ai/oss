@@ -21,7 +21,7 @@ const Answer = Schema.Struct({
 	errmsg: Schema.optionalKey(Schema.String)
 });
 
-export const wecom: ChatPlatform = {
+export const wecom: ChatPlatform<'webhook'> = {
 	id: 'wecom',
 	name: { en: 'WeCom', zh: '企业微信' },
 	description: { en: 'WeCom app messages', zh: '企业微信应用消息' },
@@ -98,7 +98,7 @@ export const wecom: ChatPlatform = {
 				await answered(Schema.Unknown, response);
 			return new Uint8Array(await response.arrayBuffer());
 		};
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'webhook'> = {
 			account: corpId,
 			async deliver(request, body) {
 				const query = new URL(request.url).searchParams;

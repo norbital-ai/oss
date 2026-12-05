@@ -49,7 +49,7 @@ const read = (file: string) =>
 	});
 
 /** Retained SQL histories are immutable and indexed by the exact ledger they produced. */
-export const generatedMigrations = Effect.fn('TestDb.generatedMigrations')(function* (
+const generatedMigrations = Effect.fn('TestDb.generatedMigrations')(function* (
 	next: EngineManifest | SchemaSlice,
 	previous?: MigrationBundle,
 	options: MigrationOptions = {}
@@ -106,7 +106,7 @@ export const generatedMigrations = Effect.fn('TestDb.generatedMigrations')(funct
 					physical_definitions_of(previous.physical)
 				);
 			}
-			yield* prepare_migrations(root, slice, 'generate', options);
+			yield* prepare_migrations(root, slice, { kind: 'generate', ...options });
 			const bundle = yield* read_migrations(migrations);
 			yield* rememberMigrations(bundle);
 			yield* keep(file, JSON.stringify(bundle));

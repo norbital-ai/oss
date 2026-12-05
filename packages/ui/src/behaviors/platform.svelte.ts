@@ -228,7 +228,7 @@ export function create_color_scheme(options: ColorSchemeOptions = {}) {
 				const raw = window.localStorage.getItem(key);
 				if (raw === 'light' || raw === 'dark' || raw === 'system') return raw;
 			} catch {
-				// Ignore storage access errors in private browsing.
+				// fuselage-check:allow empty-catch -- localStorage access throws SecurityError in restricted or private browsing contexts
 			}
 		}
 		return options.default_value ?? 'system';
@@ -261,7 +261,7 @@ export function create_color_scheme(options: ColorSchemeOptions = {}) {
 			try {
 				window.localStorage.setItem(key, next);
 			} catch {
-				// Ignore quota/security failures.
+				// fuselage-check:allow empty-catch -- localStorage.setItem throws QuotaExceededError or SecurityError in restricted browsing
 			}
 		}
 	}
@@ -388,25 +388,24 @@ export type PreviewState<T> = ReturnType<typeof create_preview<T>>;
  * clean `commit()` and `cancel()` transitions.
  */
 export function create_preview<T>(options: PreviewOptions<T>) {
-	let draft = $state.raw<T | undefined>(undefined);
-	let active = $state(false);
-	const current = $derived(active && draft !== undefined ? draft : options.value());
+	let preview = $state.raw<{ readonly active: false } | { readonly active: true; readonly draft: T }>({
+		active: false
+	});
+	const current = $derived(preview.active ? preview.draft : options.value());
 
 	function update(next: T): void {
-		draft = next;
-		active = true;
+		preview = { active: true, draft: next };
 	}
 
 	function commit(finalValue?: T): void {
-		const target = finalValue !== undefined ? finalValue : active && draft !== undefined ? draft : options.value();
-		active = false;
-		draft = undefined;
+		const target =
+			finalValue !== undefined ? finalValue : preview.active ? preview.draft : options.value();
+		preview = { active: false };
 		options.on_commit(target);
 	}
 
 	function cancel(): void {
-		active = false;
-		draft = undefined;
+		preview = { active: false };
 	}
 
 	return {
@@ -414,7 +413,7 @@ export function create_preview<T>(options: PreviewOptions<T>) {
 			return current;
 		},
 		get previewing() {
-			return active;
+			return preview.active;
 		},
 		update,
 		commit,

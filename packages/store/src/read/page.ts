@@ -9,8 +9,19 @@ import { encode_cursor, OVER, TOTAL, type Compiled } from './sql.ts';
 
 type Wire = { readonly [k: string]: Json };
 const too_large = (message: string) => Effect.fail(StoreError.of('too_large', 'deliver', message));
-const cursorKeys = (v: Json | undefined): readonly (string | null)[] =>
-	EffectArray.isArray<typeof v>(v) ? v.map((x) => (typeof x === 'string' ? x : null)) : [];
+const cursorKeys = (v: Json | undefined): Effect.Effect<readonly (string | null)[], StoreError> => {
+	if (!EffectArray.isArray<typeof v>(v))
+		return Effect.fail(StoreError.of('internal', 'deliver', 'a paged row lacks its cursor keys'));
+	const keys: (string | null)[] = [];
+	for (const x of v) {
+		if (x === null || typeof x === 'string') keys.push(x);
+		else
+			return Effect.fail(
+				StoreError.of('internal', 'deliver', 'a paged row carries a malformed cursor key')
+			);
+	}
+	return Effect.succeed(keys);
+};
 
 /** A many-relation arm asked for `all` holds at most `STORE_LIMITS.page.relationArm` rows, at any depth. */
 const arms_fit = (ir: ReadIR, rows: readonly Wire[]): Effect.Effect<void, StoreError> => {
@@ -99,7 +110,8 @@ export const answer = Effect.fnUntraced(function* (
 	const more = over || js.length > c.limit;
 	const page = js.slice(0, c.limit);
 	const last = page.at(-1);
-	const next = more && last !== undefined ? encode_cursor(c.hash, cursorKeys(last['$k'])) : null;
+	const next =
+		more && last !== undefined ? encode_cursor(c.hash, yield* cursorKeys(last['$k'])) : null;
 	const paged: Json = {
 		rows: page.map((row) => Object.fromEntries(Object.entries(row).filter(([k]) => k !== '$k'))),
 		next,

@@ -2,7 +2,7 @@ import { connect } from 'node:http2';
 import { Agent } from 'node:https';
 import { createHash, createPrivateKey, sign } from 'node:crypto';
 import { sendNotification } from 'web-push';
-import { Clock, Effect, Option, Schema } from 'effect';
+import { Cache, Clock, Effect, Exit, Option, Schema } from 'effect';
 import { Port, type PortFailure, type Rows, type Sql } from '@norbital-ai/host-api';
 import { pinned_lookup, public_addresses } from '@norbital-ai/host-api/node';
 import type { Json } from 'effect/Schema';
@@ -171,30 +171,33 @@ export function apns<E>(
 	keys: ApnsKeys,
 	request: ApnsRequest = http2Request
 ): PushSender {
-	const tokens = new Map<string, { readonly token: string; readonly at: number }>();
-	const token = Effect.fn('server.apns.token')(function* (teamId: string) {
-		const team = keys[teamId];
-		if (team === undefined)
-			return yield* Port.unavailable('push', `no APNs key is configured for team ${teamId}`);
-		const now = yield* Clock.currentTimeMillis;
-		const cached = tokens.get(teamId);
-		if (cached !== undefined && now - cached.at < TOKEN_MS) return cached.token;
-		const header = base64url(JSON.stringify({ alg: 'ES256', kid: team.key_id })),
-			claims = base64url(JSON.stringify({ iss: teamId, iat: Math.floor(now / 1000) }));
-		const unsigned = `${header}.${claims}`;
-		const signature = yield* Effect.try({
-			try: () =>
-				sign('sha256', Buffer.from(unsigned), {
-					key: createPrivateKey(team.key),
-					dsaEncoding: 'ieee-p1363'
-				}),
-			catch: (cause) =>
-				refused(`The APNs signing key is invalid: ${Port.failure('push')(cause).message}`, 400)
-		});
-		const signed = `${unsigned}.${base64url(signature)}`;
-		tokens.set(teamId, { token: signed, at: now });
-		return signed;
-	});
+	const tokens = Effect.runSync(
+		Cache.makeWith(
+			Effect.fn('server.apns.token')(function* (teamId: string) {
+				const team = keys[teamId];
+				if (team === undefined)
+					return yield* Port.unavailable('push', `no APNs key is configured for team ${teamId}`);
+				const now = yield* Clock.currentTimeMillis;
+				const header = base64url(JSON.stringify({ alg: 'ES256', kid: team.key_id })),
+					claims = base64url(JSON.stringify({ iss: teamId, iat: Math.floor(now / 1000) }));
+				const unsigned = `${header}.${claims}`;
+				const signature = yield* Effect.try({
+					try: () =>
+						sign('sha256', Buffer.from(unsigned), {
+							key: createPrivateKey(team.key),
+							dsaEncoding: 'ieee-p1363'
+						}),
+					catch: (cause) =>
+						refused(`The APNs signing key is invalid: ${Port.failure('push')(cause).message}`, 400)
+				});
+				return `${unsigned}.${base64url(signature)}`;
+			}),
+			{
+				capacity: Math.max(1, Object.keys(keys).length),
+				timeToLive: (exit) => (Exit.isSuccess(exit) ? TOKEN_MS : 0)
+			}
+		)
+	);
 	return {
 		send: Effect.fn('server.apns')(function* (message) {
 			const device = yield* Schema.decodeUnknownEffect(ApnsSubscription)(message.subscription).pipe(
@@ -208,7 +211,7 @@ export function apns<E>(
 				origin,
 				{
 					':path': `/3/device/${device.endpoint}`,
-					authorization: `bearer ${yield* token(device.keys.team_id)}`,
+					authorization: `bearer ${yield* Cache.get(tokens, device.keys.team_id)}`,
 					'apns-topic': device.keys.topic,
 					'apns-push-type': 'alert',
 					'apns-collapse-id': createHash('sha256').update(message.id).digest('hex')

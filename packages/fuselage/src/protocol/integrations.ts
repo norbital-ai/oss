@@ -98,9 +98,19 @@ export const integration_routes = (request: HttpServerRequest.HttpServerRequest)
 			const body = yield* requestBody(request, ImportStartInput);
 			yield* manager.value.import_start(instance, body, authority);
 		} else if (request.method === 'POST' && ['pair', 'unpair', 'test'].includes(verb)) {
-			const body = yield* requestBody(request, Schema.Json).pipe(
-				Effect.catch(() => Effect.succeed({}))
+			const raw = yield* request.text.pipe(
+				Effect.mapError(() =>
+					FuselageError.make('invalid', 'decode', 'Could not read the request body.')
+				)
 			);
+			const body =
+				raw.trim() === ''
+					? {}
+					: yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))(raw).pipe(
+							Effect.mapError(() =>
+								FuselageError.make('invalid', 'decode', 'The request body is not valid JSON.')
+							)
+						);
 			yield* verb === 'pair'
 				? manager.value.pair(instance, body, authority)
 				: verb === 'unpair'
@@ -147,7 +157,11 @@ export const hook_routes = (request: HttpServerRequest.HttpServerRequest) =>
 		}
 		return Option.none<HttpServerResponse.HttpServerResponse>();
 	}).pipe(
-		Effect.catch((error) => Effect.succeed(Option.some(response_error(error)))),
+		Effect.catch((error) =>
+			(error instanceof FuselageError ? Effect.void : Effect.logWarning(error)).pipe(
+				Effect.as(Option.some(response_error(error)))
+			)
+		),
 		Effect.catchCause((cause) =>
 			Effect.logWarning(cause).pipe(Effect.as(Option.some(response_error(cause))))
 		)

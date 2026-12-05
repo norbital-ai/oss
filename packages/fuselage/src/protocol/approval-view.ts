@@ -67,10 +67,22 @@ export const ApprovalViewSchema = Schema.Struct({
 		Schema.Struct({
 			name: Schema.String,
 			teams: Schema.Array(Schema.String),
-			users: Schema.Array(Schema.String)
+			users: Schema.Array(Schema.String),
+			required: Schema.optionalKey(Schema.Int),
+			all: Schema.optionalKey(
+				Schema.Array(
+					Schema.Struct({
+						name: Schema.optionalKey(Schema.String),
+						teams: Schema.Array(Schema.String),
+						users: Schema.Array(Schema.String),
+						required: Schema.Int
+					})
+				)
+			)
 		})
 	),
 	superseded_by: Schema.Array(Schema.String),
+	distinct_approvers: Schema.optionalKey(Schema.Boolean),
 	team_names: Names,
 	user_names: Names,
 	requestor: Who,

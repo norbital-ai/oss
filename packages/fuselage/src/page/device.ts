@@ -302,7 +302,8 @@ const installedDevice = (): DeviceApi | undefined => {
 			};
 		}
 		return device;
-	} catch {
+	} catch (error) {
+		if (typeof console !== 'undefined') console.warn('fuselage device bridge unavailable', error);
 		return undefined;
 	}
 };

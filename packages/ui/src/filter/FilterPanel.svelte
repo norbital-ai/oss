@@ -76,10 +76,8 @@
 	const fuselage = $derived(words_of(ctx));
 	const kinds = $derived(ctx.ui.kinds);
 	const named = record_labels(() => fuselage_of(ctx), () => kinds.catalog ?? catalog);
-	let text = $state(''),
-		busy = $state(false),
-		applied = $state(false),
-		failed = $state(false);
+	let text = $state('');
+	let describeState = $state<'idle' | 'applying' | 'applied' | 'failed'>('idle');
 	const timeline = create_disclosure();
 	const steps = $derived(view.describeSteps ?? []);
 	const currentStep = $derived(
@@ -138,21 +136,19 @@
 	}
 	function describe(e?: Event) {
 		e?.preventDefault();
-		if (busy || text.trim() === '') return;
-		busy = true;
-		applied = failed = false;
+		if (describeState === 'applying' || text.trim() === '') return;
+		describeState = 'applying';
 		timeline.hide();
 		fork(
 			view.describe(text).pipe(
 				Effect.tap((value) =>
 					Effect.sync(() => {
-						applied = value;
-						failed = !value;
+						describeState = value ? 'applied' : 'failed';
 					})
 				),
-				Effect.ensuring(
+				Effect.onInterrupt(() =>
 					Effect.sync(() => {
-						busy = false;
+						if (describeState === 'applying') describeState = 'idle';
 					})
 				)
 			)
@@ -172,24 +168,26 @@
 					type="text"
 					maxlength={500}
 					bind:value={text}
-					oninput={() => (applied = failed = false)}
+					oninput={() => {
+						if (describeState !== 'idle') describeState = 'idle';
+					}}
 					onkeydown={(event) => {
 						if (event.key === 'Enter') describe(event);
 					}}
-					disabled={busy}
+					disabled={describeState === 'applying'}
 					placeholder={msg(fuselage, 'view.describe')}
 					aria-label={msg(fuselage, 'view.describe')}
 				/>
 				<button
 					type="button"
 					onclick={() => describe()}
-					disabled={busy || text.trim() === ''}
+					disabled={describeState === 'applying' || text.trim() === ''}
 					class="bg-primary text-primary-foreground grid size-6 shrink-0 place-items-center rounded-md transition-opacity disabled:opacity-35"
 					aria-label={msg(fuselage, 'view.apply')}
 				>
 					<Icon
-						icon={busy ? 'lucide:loader-circle' : 'lucide:arrow-right'}
-						class={cn('size-3.5', busy && 'animate-spin')}
+						icon={describeState === 'applying' ? 'lucide:loader-circle' : 'lucide:arrow-right'}
+						class={cn('size-3.5', describeState === 'applying' && 'animate-spin')}
 					/>
 				</button>
 			</div>
@@ -202,14 +200,14 @@
 				class="text-muted-foreground hover:text-foreground shrink-0 rounded-md px-1.5 py-1 text-xs transition-colors hover:bg-muted/60"
 				data-clear
 				onclick={() => {
-					applied = failed = false;
+					describeState = 'idle';
 					timeline.hide();
 					view.clear();
 				}}>{msg(fuselage, 'view.clearAll')}</button
 			>
 		{/if}
 	</header>
-	{#if busy}
+	{#if describeState === 'applying'}
 		<div role="status" class="flex flex-col gap-1.5" data-view-loading>
 			{#if steps.length > 0}
 				<button
@@ -231,7 +229,7 @@
 				</p>
 			{/if}
 		</div>
-	{:else if applied}
+	{:else if describeState === 'applied'}
 		{#if steps.length > 0}
 			<div role="status" class="flex flex-col gap-1">
 				<button
@@ -254,7 +252,7 @@
 		{/if}
 	{/if}
 	<!-- a description that built nothing is an error the person must act on, never a quiet note beside "applied" -->
-	{#if failed && (view.describeError ?? view.notice)}
+	{#if describeState === 'failed' && (view.describeError ?? view.notice)}
 		<div class="flex flex-col gap-1">
 			<p role="alert" class="text-destructive flex items-start gap-1 text-xs" data-view-error>
 				<Icon icon="lucide:circle-alert" class="mt-0.5 size-3.5 shrink-0" /><span

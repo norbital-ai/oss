@@ -1,7 +1,7 @@
 import { Schema } from 'effect';
 
 /** Semantic CSS variables shared by Fuselage's shell and application components. */
-export const THEME_TOKENS = [
+const THEME_TOKENS = [
 	'background',
 	'foreground',
 	'card',
@@ -89,12 +89,12 @@ export const THEME_TOKENS = [
 ] as const;
 
 /** Curated surface palettes: `warm` (Cream/Midnight default), `neutral` (Slate/Obsidian), `crisp` (White/Black). */
-export const THEME_PALETTES = ['warm', 'neutral', 'crisp'] as const;
+const THEME_PALETTES = ['warm', 'neutral', 'crisp'] as const;
 /** Named surface palette preset (`'warm'`, `'neutral'`, or `'crisp'`). */
 export type ThemePalette = (typeof THEME_PALETTES)[number];
 
 /** Curated brand accent presets; a hex `#rrggbb` is also accepted and auto-derived for light and dark modes. */
-export const THEME_ACCENTS = [
+const THEME_ACCENTS = [
 	'orange',
 	'blue',
 	'emerald',
@@ -111,7 +111,7 @@ export type ThemeAccentPreset = (typeof THEME_ACCENTS)[number];
 export type ThemeAccent = ThemeAccentPreset | `#${string}`;
 
 /** Workspace corner geometry preset: `sharp` (4px controls), `default` (6px controls), `soft` (8px controls). */
-export const THEME_RADII = ['sharp', 'default', 'soft'] as const;
+const THEME_RADII = ['sharp', 'default', 'soft'] as const;
 /** Named workspace corner radius preset (`'sharp'`, `'default'`, or `'soft'`). */
 export type ThemeRadius = (typeof THEME_RADII)[number];
 

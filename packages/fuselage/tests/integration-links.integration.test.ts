@@ -365,7 +365,6 @@ layer(Layer.effect(Fixture, open(manifest, calDrivers)), LIVE)('integration link
 						});
 						expect(yield* links.state('a2')).toMatchObject({
 							state: 'unpaired',
-							code: 'disconnected',
 							stored: false
 						});
 						expect(yield* links.port.send('a2', { text: 'x' }, []).pipe(Effect.flip)).toMatchObject(

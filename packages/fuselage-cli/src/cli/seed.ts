@@ -31,7 +31,7 @@ const Answer = Schema.Union([
 const call = (target: SeedTarget, op: string, input: object) =>
 	Effect.gen(function* () {
 		const body = JSON.stringify(input);
-		const now = Date.now();
+		const now = yield* Clock.currentTimeMillis;
 		const response = yield* Effect.tryPromise({
 			try: (signal) =>
 				fetch(`${target.url}/__colony/ops`, {

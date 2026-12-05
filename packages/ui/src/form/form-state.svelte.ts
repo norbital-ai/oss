@@ -75,6 +75,14 @@ function transitionLayout(change: () => void): void {
 	});
 }
 
+/** Explicit lifecycle of per-record capability gating on a `FormState`. */
+export type CapabilitiesState =
+	| { readonly status: 'unrequired' }
+	| { readonly status: 'loading' }
+	| { readonly status: 'failed' }
+	| { readonly status: 'not_found' }
+	| { readonly status: 'ready'; readonly capabilities: RecordCapabilities };
+
 /** One invariant a registered rule finds broken: `field` is any key the rule chooses (`repayments.3.amount`). */
 export type SemanticIssue = { readonly field: string; readonly message: string };
 
@@ -91,7 +99,7 @@ export class FormState {
 	/** The native automation start, whose run status is followed independently of queue admission. */
 	run = $state.raw<RunHandle | null>(null);
 	pending = $state(false);
-	capabilities = $state<RecordCapabilities | null | undefined>(undefined);
+	capabilities_state = $state<CapabilitiesState>({ status: 'unrequired' });
 	children = $state<Record<string, readonly ChildOperation[]>>({});
 	/** Native child controllers survive a custom body or historical snapshot unmounting. */
 	child_forms = new Map<string, FormState>();
@@ -99,7 +107,6 @@ export class FormState {
 	restored = false;
 	readonly #child_seeds: Readonly<Record<string, readonly Row[]>>;
 	readonly #storageKey: string | undefined;
-	#capabilitiesRequired = false;
 	/** Fields the row's state lock leaves read-only (advice; the host enforces). */
 	locked: (field: string) => boolean;
 	/** Other writes the view's edits leave (`{ 'model.verb': rows }`), sent in this form's act: one Save commits the view. */
@@ -181,14 +188,15 @@ export class FormState {
 						})
 					)
 				: {};
-		this.locked = (field) =>
-			locked(field) ||
-			(this.#capabilitiesRequired &&
-				(this.capabilities == null ||
-					!this.can_submit ||
-					!(
-						this.capabilities.fields[field]?.writable || this.capabilities.fields[field]?.proposal
-					)));
+		this.locked = (field) => {
+			if (locked(field)) return true;
+			const state = this.capabilities_state;
+			if (state.status === 'unrequired') return false;
+			if (state.status !== 'ready' || !this.can_submit) return true;
+			return !(
+				state.capabilities.fields[field]?.writable || state.capabilities.fields[field]?.proposal
+			);
+		};
 		this.#key = crypto.randomUUID();
 		this.#restore();
 	}
@@ -214,7 +222,8 @@ export class FormState {
 	#restore(): void {
 		if (this.#storageKey === undefined || this.spec.readonly === true || this.mode === 'view')
 			return;
-		const raw = this.#storage()?.getItem(this.#storageKey);
+		const storage = this.#storage();
+		const raw = storage?.getItem(this.#storageKey);
 		if (raw == null) return;
 		try {
 			const saved: unknown = JSON.parse(raw);
@@ -234,8 +243,14 @@ export class FormState {
 					Object.entries(children).filter(([relation]) => this.spec.children?.[relation] !== undefined)
 				);
 			this.restored = true;
-		} catch {
-			// a draft from an older build or another origin: ignore it rather than break the form
+		} catch (cause) {
+			// a draft from an older build or another origin: log and drop the corrupt entry
+			console.warn('Discarding corrupt form draft', this.#storageKey, cause);
+			try {
+				storage?.removeItem(this.#storageKey);
+			} catch (removeCause) {
+				console.warn('Failed to remove corrupt form draft', this.#storageKey, removeCause);
+			}
 		}
 	}
 
@@ -262,7 +277,7 @@ export class FormState {
 				JSON.stringify({ values, children })
 			);
 		} catch {
-			// storage full or denied: the form still works, the draft is simply not remembered
+			// fuselage-check:allow empty-catch -- localStorage quota or security denial leaves the form functional without a saved draft
 		}
 	}
 
@@ -334,15 +349,45 @@ export class FormState {
 			).length > 0
 		);
 	}
+	get capabilities(): RecordCapabilities | null | undefined {
+		switch (this.capabilities_state.status) {
+			case 'ready':
+				return this.capabilities_state.capabilities;
+			case 'not_found':
+				return null;
+			case 'unrequired':
+			case 'loading':
+			case 'failed':
+				return undefined;
+		}
+	}
+	set capabilities(value: RecordCapabilities | null | undefined) {
+		if (value === undefined) {
+			this.capabilities_state =
+				this.capabilities_state.status === 'unrequired'
+					? { status: 'unrequired' }
+					: { status: 'loading' };
+		} else if (value === null) {
+			this.capabilities_state = { status: 'not_found' };
+		} else {
+			this.capabilities_state = { status: 'ready', capabilities: value };
+		}
+	}
 	expect_capabilities(reset = true): void {
-		this.#capabilitiesRequired = true;
-		if (reset) this.capabilities = undefined;
+		if (reset || this.capabilities_state.status === 'unrequired') {
+			this.capabilities_state = { status: 'loading' };
+		}
+	}
+	fail_capabilities(): void {
+		this.capabilities_state = { status: 'failed' };
 	}
 	get can_submit(): boolean {
+		const state = this.capabilities_state;
 		return (
-			!this.#capabilitiesRequired ||
-			this.capabilities?.update.allowed === true ||
-			this.capabilities?.update.proposal === true
+			state.status === 'unrequired' ||
+			(state.status === 'ready' &&
+				(state.capabilities.update.allowed === true ||
+					state.capabilities.update.proposal === true))
 		);
 	}
 	/** Permission plus validity: Save stays disabled while any error or visible broken invariant remains. */
@@ -377,8 +422,8 @@ export class FormState {
 			)
 		)
 			return true;
-		const capabilities = this.capabilities;
-		if (!this.#capabilitiesRequired || capabilities == null) return false;
+		if (this.capabilities_state.status !== 'ready') return false;
+		const { capabilities } = this.capabilities_state;
 		return (
 			(!capabilities.update.allowed && capabilities.update.proposal) ||
 			Object.keys(changed(this.base, this.values)).some(
@@ -389,14 +434,15 @@ export class FormState {
 		);
 	}
 	readable(field: string): boolean {
-		return (
-			!this.#capabilitiesRequired ||
-			this.capabilities === undefined ||
-			(this.capabilities !== null && Object.hasOwn(this.capabilities.fields, field))
-		);
+		const state = this.capabilities_state;
+		if (state.status === 'unrequired' || state.status === 'loading' || state.status === 'failed')
+			return true;
+		return state.status === 'ready' && Object.hasOwn(state.capabilities.fields, field);
 	}
 	restrictions(field: string): readonly RecordRestriction[] {
-		return this.capabilities?.fields[field]?.reasons ?? [];
+		return this.capabilities_state.status === 'ready'
+			? (this.capabilities_state.capabilities.fields[field]?.reasons ?? [])
+			: [];
 	}
 
 	get(name: string): Value {
@@ -550,7 +596,7 @@ export class FormState {
 				if (scalar === null) return null;
 				const start = this.#start;
 				if (start === undefined)
-					throw new Error('An automation form requires a start implementation.');
+					return yield* Effect.die(new Error('An automation form requires a start implementation.'));
 				this.notice = null;
 				const sent = { ...this.values };
 				const input = JSON.stringify(scalar);
@@ -636,7 +682,7 @@ export class FormState {
 				if (key?.startsWith(`${this.#storageKey}/`)) storage.removeItem(key);
 			}
 		} catch {
-			// storage denied: nothing to clear
+			// fuselage-check:allow empty-catch -- localStorage security denial leaves nothing to clear on form reset
 		}
 	}
 }

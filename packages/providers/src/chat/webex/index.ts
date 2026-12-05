@@ -40,7 +40,7 @@ const Hook = Schema.Struct({
 const threadOf = ({ roomId, parentId }: Message) =>
 	parentId === undefined ? roomId : `${roomId}:${parentId}`;
 
-export const webex: ChatPlatform = {
+export const webex: ChatPlatform<'history'> = {
 	id: 'webex',
 	name: { en: 'Webex', zh: 'Webex' },
 	description: { en: 'Webex spaces and threads', zh: 'Webex 空间与话题' },
@@ -92,7 +92,7 @@ export const webex: ChatPlatform = {
 				fetch: async () => new Uint8Array(await (await call(url)).arrayBuffer())
 			}))
 		});
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'history'> = {
 			account: me.nickName ?? me.displayName ?? me.id,
 			async deliver(request, body) {
 				signed(

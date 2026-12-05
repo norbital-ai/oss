@@ -70,19 +70,19 @@ it.live('a migration failing at cutover leaves the previous release serving and 
 				params: []
 			});
 
-			yield* prepare_migrations(directory, before, 'generate');
+			yield* prepare_migrations(directory, before, { kind: 'generate' });
 			yield* apply_migrations(db, before, yield* read_migrations(source));
 			expect(yield* create(before, db, 'Before')).toBe('committed');
 
 			// the next release's migration fails only against live rows: a backfill colliding on the primary key
-			yield* prepare_migrations(directory, after, 'generate');
+			yield* prepare_migrations(directory, after, { kind: 'generate' });
 			const file = (yield* read_migrations(source)).files[1];
 			if (file === undefined) return yield* Effect.die('second migration missing');
 			yield* fs.writeFileString(
 				join(source, file.name),
 				`${file.sql}\ninsert into entry (id, name) select id, 'Duplicate' from entry;\n`
 			);
-			yield* prepare_migrations(directory, after, 'generate');
+			yield* prepare_migrations(directory, after, { kind: 'generate' });
 			expect(yield* Effect.flip(apply_migrations(db, after, yield* read_migrations(source)))).toMatchObject({
 				_tag: 'DbError',
 				sqlstate: '23505'
@@ -94,7 +94,7 @@ it.live('a migration failing at cutover leaves the previous release serving and 
 
 			// the corrected file resumes the cutover over everything written meanwhile
 			yield* fs.writeFileString(join(source, file.name), file.sql);
-			yield* prepare_migrations(directory, after, 'generate');
+			yield* prepare_migrations(directory, after, { kind: 'generate' });
 			yield* apply_migrations(db, after, yield* read_migrations(source));
 			expect(yield* noteColumn).toEqual([{ n: 1 }]);
 			expect(yield* names).toEqual([{ name: 'Before' }, { name: 'During' }]);

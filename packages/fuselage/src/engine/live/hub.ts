@@ -12,7 +12,7 @@ import {
 	Scope,
 	Stream
 } from 'effect';
-import { actor_ref } from '../access/actor.ts';
+import { actor_id, actor_ref } from '../access/actor.ts';
 import { bindingsAt } from '../query/reader.ts';
 import { Live, Manifest, Reads, type LiveView } from '../services.ts';
 import type { Json } from '../../decl/values.ts';
@@ -39,12 +39,14 @@ export const LIVE = {
 	maxConnections: 500
 } as const;
 
-type View = LiveView & {
+type View = Omit<LiveView, 'known'> & {
 	id: string;
+	known?: string | undefined;
 	plan: ViewPlan;
 	snapshots: patch.Snapshots;
 	readVersion: number;
 	bytes: number;
+	valueBytes: number;
 	value: Json | undefined;
 	arrivalsAfter: number | undefined;
 	conservative?: true;
@@ -164,31 +166,39 @@ export const LiveHubLive = Layer.effect(
 			}
 			retained += bytes - view.bytes;
 			view.bytes = bytes;
+			view.valueBytes = text === null ? Math.max(0, view.valueBytes + (delta?.bytes ?? 0)) : bytesOf(text);
 			view.value = value;
 			view.snapshots = snapshots;
 			view.readVersion++;
+			const known = view.known;
+			view.known = undefined;
 			if (unchanged) return;
-			if (reusable && view.known !== undefined) {
-				yield* conn.send({ t: 'same', view: view.id, v: routed, known: view.known });
+			if (reusable && known !== undefined) {
+				yield* conn.send({ t: 'same', view: view.id, v: routed, known });
 				return;
 			}
-			yield* conn.send(
-				delta === undefined
-					? {
-							t: 'answer',
-							view: view.id,
-							v: routed,
-							value,
-							...(arrivals?.length ? { arrivals } : {})
-						}
-					: {
-							t: 'delta',
-							view: view.id,
-							v: routed,
-							ops: delta.ops,
-							...(arrivals?.length ? { arrivals } : {})
-						}
-			);
+			if (delta !== undefined) {
+				const deltaFrame = {
+					t: 'delta' as const,
+					view: view.id,
+					v: routed,
+					ops: delta.ops,
+					...(arrivals?.length ? { arrivals } : {})
+				};
+				// Compare delta wire size against tracked `view.valueBytes` (+ frame header) without serializing the full image.
+				const answerBound = view.valueBytes + bytesOf(view.id) + 40;
+				if (bytesOf(JSON.stringify(deltaFrame)) <= answerBound) {
+					yield* conn.send(deltaFrame);
+					return;
+				}
+			}
+			yield* conn.send({
+				t: 'answer',
+				view: view.id,
+				v: routed,
+				value,
+				...(arrivals?.length ? { arrivals } : {})
+			});
 		});
 		const failed = (conn: Conn, view: View, err: unknown, expected: number) =>
 			Effect.suspend(() =>
@@ -544,7 +554,8 @@ export const LiveHubLive = Layer.effect(
 							}
 							const { value, ops, bytes } = work,
 								incoming = arrivals(view);
-							const effectiveOps = ops.length > 0 && same(view.value, value) ? [] : ops;
+							const effectiveOps =
+								ops.length > 0 && same(view.value, value) ? [] : patch.coalesceOps(ops);
 							if (effectiveOps.length === 0 && !incoming?.length) continue;
 							patched++;
 							yield* put(
@@ -565,7 +576,27 @@ export const LiveHubLive = Layer.effect(
 					}),
 				{ concurrency: 'unbounded', discard: true }
 			);
-			yield* Effect.forEach([...conns.values()], (conn) => conn.send({ t: 'v', v: routed }), {
+			// Selective `{ t: 'v' }`: advance only connections interested in mutated models or acting on the write
+			// (preserves SseHub hibernation with 0 bytes to unrelated idle connections while unblocking acting waiters).
+			const writers = new Set<string>();
+			for (const { captured: c } of batch) {
+				if (c.model === 'sys_user') writers.add(c.id);
+				for (const actorVal of [
+					c.new?.['updated_by'],
+					c.new?.['created_by'],
+					c.old?.['updated_by'],
+					c.old?.['created_by']
+				]) {
+					if (typeof actorVal === 'string' && actorVal !== '') writers.add(actorVal);
+				}
+			}
+			const versionTargets = [...conns.values()].filter((conn) => {
+				if (interested.has(conn)) return true;
+				const ref = actor_ref(conn.authority.actor);
+				const aid = actor_id(conn.authority.actor);
+				return writers.has(ref) || (aid !== null && writers.has(aid));
+			});
+			yield* Effect.forEach(versionTargets, (conn) => conn.send({ t: 'v', v: routed }), {
 				concurrency: 'unbounded',
 				discard: true
 			});
@@ -671,6 +702,7 @@ export const LiveHubLive = Layer.effect(
 					snapshots: new Map<string, ReadSnapshot>(),
 					readVersion: 0,
 					bytes: 0,
+					valueBytes: 0,
 					value: undefined,
 					arrivalsAfter: undefined
 				};
@@ -722,6 +754,7 @@ export const LiveHubLive = Layer.effect(
 					const view: View = {
 						...previous,
 						value: undefined,
+						known: undefined,
 						snapshots: new Map<string, ReadSnapshot>(),
 						plan
 					};

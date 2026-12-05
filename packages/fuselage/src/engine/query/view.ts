@@ -71,13 +71,17 @@ export type ReadView = Common & Rows & {
 	readonly metadata: readonly Metadata[];
 	readonly arrivals?: (row: RowData) => ViewRow | undefined;
 };
+type OpaqueView = Common & { readonly kind: 'opaque' };
+type HistoryView = Common & {
+	readonly kind: 'history';
+	readonly target: { readonly model: string; readonly id: string };
+};
 type RequestView = Common & {
 	readonly kind: 'request';
-	readonly target?: { readonly model: string; readonly id: string };
-	/** Undefined for an opaque query; composed requests retain and update each named root. */
-	readonly roots?: readonly { readonly key: string; readonly plan: ViewPlan }[];
+	/** Composed requests retain and update each named root. */
+	readonly roots: readonly { readonly key: string; readonly plan: ViewPlan }[];
 };
-export type ViewPlan = GetView | ReadView | RequestView;
+export type ViewPlan = GetView | ReadView | OpaqueView | HistoryView | RequestView;
 export function sourceKeys(read: ReadIR): readonly string[] {
 	return [JSON.stringify(read), ...(read.kind === 'request'
 		? read.roots.flatMap((root) => ('read' in root ? [root.read] : root.as_of).flatMap(sourceKeys)) : [])];
@@ -127,7 +131,7 @@ export class ViewCompiler {
 	compile(read: ReadIR, authority: Authority): Effect.Effect<ViewPlan, FuselageError> {
 		return Effect.gen(function* (this: ViewCompiler): Effect.fn.Return<ViewPlan, FuselageError> {
 		const common = { source: read, key: JSON.stringify(read), models: readTargets(this.cat, read, authority) };
-		const opaque = (): RequestView => ({ ...common, kind: 'request' });
+		const opaque = (): OpaqueView => ({ ...common, kind: 'opaque' });
 		const page = (rows: Rows, limit: number, field: string): ReadView => ({
 			...common, ...rows, kind: 'read', limit, bounded: true, counters: [], metadata: [],
 			place: newest(field), kept: (before, after) => same(before[field], after[field])
@@ -137,12 +141,12 @@ export class ViewCompiler {
 				const roots: { key: string; plan: ViewPlan }[] = [];
 				for (const root of read.roots) roots.push({ key: root.root,
 				plan: 'read' in root ? yield* this.compile(root.read, authority) : {
-					kind: 'request', source: { kind: 'request', roots: [root] }, key: JSON.stringify(root),
+					kind: 'opaque', source: { kind: 'request', roots: [root] }, key: JSON.stringify(root),
 					models: new Set(root.as_of.flatMap((ir) => [...readTargets(this.cat, ir, authority)]))
 				} });
 				return { ...common, kind: 'request', roots, models: new Set(roots.flatMap((root) => [...root.plan.models])) };
 			}
-			case 'history': return { ...opaque(), target: { model: read.model, id: read.id } };
+			case 'history': return { ...common, kind: 'history', target: { model: read.model, id: read.id } };
 			case 'aggregate': case 'similar': return opaque();
 			case 'transcript': return { ...page({
 				model: read.model,

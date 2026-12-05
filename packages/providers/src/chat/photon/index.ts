@@ -3,7 +3,7 @@
 // SIGINT and SIGTERM to exit the process, and its send takes no dedupe key. Its platform definition's own `lifecycle`
 // makes the same clients, renews their token and closes them. Tokens and gRPC go around `host.fetch`.
 import { parse as parseJson } from '../http.ts';
-import { Predicate, Schema } from 'effect';
+import { Predicate, Schema, SchemaTransformation } from 'effect';
 import type { CatchUpEvent, GrpcAdvancedIMessage } from '@photon-ai/advanced-imessage';
 import type { Store } from '@spectrum-ts/core';
 import type { ChatConnection, ChatPlatform, Incoming, IncomingFile } from '../adapter.ts';
@@ -34,31 +34,94 @@ type IMessagePlatform = {
 		};
 	};
 };
-type Content = {
-	readonly type: string;
-	readonly text?: string;
+const KNOWN_CONTENT_TYPES = new Set(['reply', 'group', 'richlink', 'attachment', 'text']);
+type ReplyContent = {
+	readonly type: 'reply';
+	readonly content?: Content;
+	readonly target?: { readonly id?: string };
+};
+type GroupContent = {
+	readonly type: 'group';
+	readonly items?: readonly { readonly content?: Content }[];
+};
+type RichLinkContent = {
+	readonly type: 'richlink';
 	readonly url?: string;
+};
+type AttachmentContent = {
+	readonly type: 'attachment';
 	readonly id?: string;
 	readonly name?: string;
 	readonly mimeType?: string;
 	readonly size?: number;
-	readonly content?: Content;
-	readonly target?: { readonly id?: string };
-	readonly items?: readonly { readonly content?: Content }[];
 };
-const Content: Schema.Codec<Content> = Schema.suspend(() =>
-	Schema.Struct({
-		type: Schema.String,
-		text: Schema.optionalKey(Schema.String),
-		url: Schema.optionalKey(Schema.String),
-		id: Schema.optionalKey(Schema.String),
-		name: Schema.optionalKey(Schema.String),
-		mimeType: Schema.optionalKey(Schema.String),
-		size: Schema.optionalKey(Schema.Number),
-		content: Schema.optionalKey(Content),
-		target: Schema.optionalKey(Schema.Struct({ id: Schema.optionalKey(Schema.String) })),
-		items: Schema.optionalKey(Schema.Array(Schema.Struct({ content: Schema.optionalKey(Content) })))
-	})
+type TextContent = {
+	readonly type: 'text';
+	readonly text?: string;
+};
+type OtherContent = {
+	readonly type: 'other';
+	readonly rawType: string;
+	readonly text?: string;
+};
+type Content =
+	| ReplyContent
+	| GroupContent
+	| RichLinkContent
+	| AttachmentContent
+	| TextContent
+	| OtherContent;
+const OtherContentSchema = Schema.Struct({
+	type: Schema.String.check(Schema.makeFilter((value) => !KNOWN_CONTENT_TYPES.has(value))),
+	text: Schema.optionalKey(Schema.String)
+}).pipe(
+	Schema.decodeTo(
+		Schema.Struct({
+			type: Schema.Literal('other'),
+			rawType: Schema.String,
+			text: Schema.optionalKey(Schema.String)
+		}),
+		SchemaTransformation.transform({
+			decode: (input) => ({
+				type: 'other' as const,
+				rawType: input.type,
+				...(input.text === undefined ? {} : { text: input.text })
+			}),
+			encode: (output) => ({
+				type: output.rawType,
+				...(output.text === undefined ? {} : { text: output.text })
+			})
+		})
+	)
+);
+const Content: Schema.Codec<Content, unknown> = Schema.suspend(() =>
+	Schema.Union([
+		Schema.Struct({
+			type: Schema.Literal('reply'),
+			content: Schema.optionalKey(Content),
+			target: Schema.optionalKey(Schema.Struct({ id: Schema.optionalKey(Schema.String) }))
+		}),
+		Schema.Struct({
+			type: Schema.Literal('group'),
+			items: Schema.optionalKey(Schema.Array(Schema.Struct({ content: Schema.optionalKey(Content) })))
+		}),
+		Schema.Struct({
+			type: Schema.Literal('richlink'),
+			url: Schema.optionalKey(Schema.String)
+		}),
+		Schema.Struct({
+			type: Schema.Literal('attachment'),
+			id: Schema.optionalKey(Schema.String),
+			name: Schema.optionalKey(Schema.String),
+			mimeType: Schema.optionalKey(Schema.String),
+			size: Schema.optionalKey(Schema.Number)
+		}),
+		Schema.Struct({
+			type: Schema.Literal('text'),
+			text: Schema.optionalKey(Schema.String)
+		}),
+		OtherContentSchema
+	])
 );
 const Space = Schema.Struct({
 	id: Schema.String,
@@ -126,7 +189,7 @@ const memoryStore = (): Store => {
 const lostCursor = (error: unknown) =>
 	Predicate.hasProperty(error, 'grpcCode') && (error.grpcCode === 3 || error.grpcCode === 9);
 
-export const photon: ChatPlatform = {
+export const photon: ChatPlatform<'changes'> = {
 	id: 'photon',
 	name: { en: 'iMessage (Photon)', zh: 'iMessage（Photon）' },
 	description: { en: 'iMessage through Photon', zh: '通过 Photon 使用 iMessage' },
@@ -241,7 +304,7 @@ export const photon: ChatPlatform = {
 			}
 			throw new Error('Photon ended its catch-up early');
 		};
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'changes'> = {
 			account: first.phone === SHARED ? projectId : first.phone,
 			async deliver(request, body) {
 				const at = request.headers.get('x-spectrum-timestamp') ?? '';
@@ -258,10 +321,16 @@ export const photon: ChatPlatform = {
 				if (platform !== undefined && platform !== 'iMessage') return nothing();
 				const parts = leaves(message.content),
 					text = parts
-						.flatMap((part) => (part.type === 'richlink' ? [part.url] : [part.text]))
-						.filter(Boolean)
+						.flatMap((part) =>
+							part.type === 'richlink'
+								? [part.url]
+								: part.type === 'text' || part.type === 'other'
+									? [part.text]
+									: []
+						)
+						.filter((value): value is string => typeof value === 'string' && value !== '')
 						.join('\n'),
-					attached = parts.filter((part) => part.type === 'attachment');
+					attached = parts.filter((part): part is AttachmentContent => part.type === 'attachment');
 				// reactions, renames and member changes carry neither
 				if (text === '' && attached.length === 0) return nothing();
 				const phone = message.space.phone ?? space?.phone,
@@ -286,7 +355,12 @@ export const photon: ChatPlatform = {
 								reply_to !== null &&
 								(await line.client.messages.get(reply_to).then(
 									(found) => found.isFromMe,
-									() => false
+									(error: unknown) => {
+										if (Predicate.hasProperty(error, 'grpcCode') && error.grpcCode === 5)
+											return false;
+										console.warn(`[providers] Photon reply target ${reply_to} lookup failed`, error);
+										throw error;
+									}
 								)),
 							files: attached.map((file) => ({
 								name: file.name ?? 'attachment',

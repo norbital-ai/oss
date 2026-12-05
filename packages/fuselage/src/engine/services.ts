@@ -251,7 +251,6 @@ export type AutomationRequest = {
 	readonly bindings: Bindings;
 	readonly agent?: { readonly conversation: string };
 };
-/** A re-planned proposal (`guest`: its plan ran guest code), or the outcome that refuses it. */
 /** `error`: the cause behind an `unknown` outcome (a guest throw or budget). */
 export type CallResult = {
 	readonly readGuardsConsumed?: true;
@@ -284,6 +283,8 @@ export type AutomationExecution = {
 	readonly trigger?: import('./contracts.ts').RunTrigger | null;
 	/** A run that waited: its journal and what woke it (`sys_run.wait`). */
 	readonly wait?: Json;
+	/** Persisted progress (`sys_run.progress`), including `$scan` for resumed batched scans. */
+	readonly progress?: Json;
 };
 export type StagedWake = {
 	readonly key: string | null;
@@ -305,8 +306,13 @@ export type AutomationJob = {
 	readonly wakes: Map<string, StagedWake>;
 	/** Set when `ctx.unschedule` cancelled a queued run so deadlines re-settle. */
 	cancelled?: boolean;
-	/** Set by `ctx.wait`: the attempt ends and the run waits (`runs/wait.ts`); `due` is its deadline. */
-	waiting?: { readonly state: import('./runs/wait.ts').WaitState; readonly due: number | null };
+	/**
+	 * Durable attempt suspension: `Waiting` set by `ctx.wait` (`due` is its deadline, `runs/wait.ts`),
+	 * or `Continued` set by `scan.checkpoint` when a 2-arg `ctx.query(req, onBatch)` yields a continuation slice.
+	 */
+	suspension?:
+		| { readonly _tag: 'Waiting'; readonly state: import('./runs/wait.ts').WaitState; readonly due: number | null }
+		| { readonly _tag: 'Continued' };
 };
 export type AutomationsShape = {
 	readonly park: Effect.Effect<void>;
@@ -872,13 +878,16 @@ export type CrossCall =
 	| { readonly _tag: 'progress'; readonly progress: Json }
 	/** `ctx.wait` (a job's run only): what it waits on, decoded by the run (`runs/wait.ts`). */
 	| { readonly _tag: 'wait'; readonly on: Json }
-	/** `stream.flush` (internal stream sink/checkpoint crossing used by `ctx.stream` / `ctx.paginate` / `ctx.from`). */
+	/** `scan.checkpoint`: durable checkpoint + chunk-scoped readGuard reset at each 2-arg `ctx.query(req, onBatch)` boundary. */
 	| {
-			readonly _tag: 'stream.flush';
-			readonly rows: readonly Json[];
+			readonly _tag: 'scan.checkpoint';
 			readonly checkpoint?: Json | undefined;
-			readonly snapshot?: 'begin' | undefined;
-			readonly done?: boolean | undefined;
+			readonly more?: boolean | undefined;
+	  }
+	/** `file.emit`: streaming export row sink for `file.write({ context, emit }, ctx)`. */
+	| {
+			readonly _tag: 'file.emit';
+			readonly rows: readonly Json[];
 	  }
 	| FacilityCall;
 /** The host half of a crossing: answers in call order. Interrupting it ends the crossing (no signal). */

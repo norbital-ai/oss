@@ -1,4 +1,5 @@
 // Operator admission, literal kinds and operand choices for filter editing.
+import { item_kind } from '@norbital-ai/store/kind';
 import type { Kind } from '../kinds/kind.js';
 import { type Resolved, type Offer, type FilterStep, INDEX, offersFor, type Catalog, resolve } from './catalog.js';
 import { type Op, OpSchema, type Arg } from './node.js';
@@ -9,8 +10,7 @@ import { type VarResult, compile_var, member_admits } from '@norbital-ai/store/v
 export function valueKind(k: Kind): Kind {
 	if (k.kind === 'state') return { kind: 'enum', values: Object.keys(k.states) };
 	if ((k.kind === 'text' || k.kind === 'enum') && k.many) {
-		const { many: _, ...scalar } = k;
-		return scalar;
+		return item_kind(k);
 	}
 	if (k.kind === 'seq') return k.pattern === undefined ? { kind: 'int' } : { kind: 'text' };
 	if (k.kind === 'sum' || k.kind === 'count' || k.kind === 'money') return { kind: 'number' };
@@ -21,7 +21,9 @@ export function valueKind(k: Kind): Kind {
  * `valueKind`. */
 export const litKind = (r: Extract<Resolved, { leaf: 'field' }>, op: Op): Kind =>
 	op === 'contains' && r.kind.kind === 'period'
-		? { kind: r.kind.of }
+		? r.kind.of === 'date'
+			? { kind: 'date' }
+			: { kind: 'instant' }
 		: op === 'contains' && r.kind.kind === 'json'
 			? r.kind
 			: valueKind(r.kind);

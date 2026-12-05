@@ -682,8 +682,23 @@ layer(TestWorkspace.layer({ manifest, now: NOW }), { excludeTestServices: true }
 	it.effect('every stored row still reads, by every field', () =>
 		Effect.gen(function* () {
 			const { rows } = yield* kit;
-			expect(yield* rows('all rows', q('{}'))).not.toBeNull();
-			expect(yield* rows('all rows, searched', q(j({ search: 't' })))).not.toBeNull();
+			const Page = Schema.fromJsonString(
+				Schema.Struct({
+					answers: Schema.Tuple([
+						Schema.Struct({ things: Schema.Struct({ next: Schema.NullOr(Schema.String) }) })
+					])
+				})
+			);
+			let after: string | null = null;
+			do {
+				const text: string | null = yield* rows(
+					'all rows',
+					q(j(after === null ? { limit: 10_000 } : { limit: 10_000, after }))
+				);
+				expect(text).not.toBeNull();
+				after = Schema.decodeUnknownSync(Page)(text ?? '').answers[0].things.next;
+			} while (after !== null);
+			expect(yield* rows('all rows, searched', q(j({ search: 't', limit: 10_000 })))).not.toBeNull();
 			for (const field of [...COLUMNS, 'shout']) yield* rows(`sorted by ${field}`, q(j({ order_by: field, limit: 5 })));
 		})
 	);

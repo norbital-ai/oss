@@ -54,11 +54,6 @@ type StateSpec = {
 };
 /** Shared storage options. Labels and help text come from the message catalogue. */
 export type FieldCommon = {
-	many?: true;
-	min_items?: number;
-	max_items?: number;
-	/** A many-valued object's stable item key. */
-	key?: string;
 	/**
 	 * Previous stored field name, preserved by a schema rename. Not on `state`, `seq`, `sum` or `count`, which cannot rename.
 	 * A migration's value transform cannot update a sealed (locked) row: a demo following the template refuses it and
@@ -72,11 +67,26 @@ export type FieldCommon = {
 	/** Left out of generated forms; the value is still stored and read. */
 	hidden?: true;
 };
+type ScalarCardinality = {
+	many?: never;
+	min_items?: never;
+	max_items?: never;
+	key?: never;
+};
+type ManyCardinality = {
+	many: true;
+	min_items?: number;
+	max_items?: number;
+	/** A many-valued object's stable item key. */
+	key?: string;
+};
+type Cardinality = ScalarCardinality | ManyCardinality;
 
 /** Each stored field kind with its own options, beside the options every field shares (`optional`, `default`, …). */
 export type StoredArm =
 	/** `images` (with `format: 'markdown'`): the sibling many-`file` field pictures pasted or dropped into the text go to. */
-	| { kind: 'text'; format?: TextFormat; max?: number; many?: true; images?: string }
+	| { kind: 'text'; format: 'markdown'; max?: number; images?: string }
+	| { kind: 'text'; format?: Exclude<TextFormat, 'markdown'>; max?: number; images?: never }
 	| { kind: 'int'; min?: number; max?: number }
 	| { kind: 'decimal'; scale: number; precision?: number; min?: number; max?: number }
 	/** `scale`: places kept beyond the currency's minor unit (a unit price at 4); the CHECK holds it instead of the minor unit. */
@@ -91,7 +101,6 @@ export type StoredArm =
 	| {
 			kind: 'enum';
 			values: readonly string[];
-			many?: true;
 			/** The values each value may move to; a write naming another is refused, and the editor offers only these. */
 			transitions?: Readonly<Record<string, readonly string[]>>;
 	  }
@@ -116,7 +125,7 @@ export type StoredArm =
 	| { kind: 'file'; accept: readonly MimePattern[]; max: FileSize }
 	| { kind: 'point' }
 	| { kind: 'vector'; dim: number; metric: 'l2' | 'cosine' | 'ip' }
-	| { kind: 'custom'; of: string; many?: true };
+	| { kind: 'custom'; of: string };
 type InputArm =
 	| { kind: 'number'; min?: number; max?: number }
 	| { kind: 'ref'; to: string | readonly string[]; where?: KindWhere }
@@ -124,6 +133,10 @@ type InputArm =
 	/** Untagged: a value of any scalar arm, decoded by kind (the first arm that fits), e.g. `bool | number | text`. */
 	| { kind: 'union'; of: readonly ScalarKind[] }
 	| { kind: 'record'; of: InputKind };
+type ScalarOnlyKind = 'state' | 'seq' | 'sum' | 'count' | 'point' | 'vector';
+type WithCardinality<A> = A extends { kind: ScalarOnlyKind }
+	? FieldCommon & ScalarCardinality & A
+	: FieldCommon & Cardinality & A;
 
 // Each arm flattened once into a plain object: a literal's contextual type is picked from this union by `kind`, and
 // discriminating a union of intersections resolved every arm's intersection per literal.
@@ -131,15 +144,16 @@ type Flat<T> = T extends unknown ? { [K in keyof T]: T[K] } : never;
 /**
  * A stored field's kind literal in a model (`{ kind: 'text' }`, `{ kind: 'money' }`, `{ kind: 'state', … }`, …) with its options.
  */
-export type FieldKind = Flat<FieldCommon & (StoredArm | Extract<InputArm, { kind: 'ref' }>)>;
+export type FieldKind = Flat<WithCardinality<StoredArm | Extract<InputArm, { kind: 'ref' }>>>;
 /**
  * An input field's kind: every stored kind plus the input-only `number`, `id`, `union` and `record`.
  */
-export type InputKind = Flat<FieldCommon & (StoredArm | InputArm)>;
+export type InputKind = Flat<WithCardinality<StoredArm | InputArm>>;
 /** A callable output may carry caller-readable rows without copying their model's fields. */
 export type OutputKind =
 	| InputKind
 	| (FieldCommon &
+			Cardinality &
 			(
 				| { kind: 'row'; of: string }
 				| { kind: 'object'; fields: { readonly [name: string]: OutputKind }; rest?: OutputKind }
@@ -155,6 +169,7 @@ export type InputFields = { readonly [name: string]: InputKind };
 /** The arms an untagged union may hold: scalars, so a value's kind names its arm. */
 type ScalarKind = Flat<
 	FieldCommon &
+		ScalarCardinality &
 		Extract<
 			StoredArm | { kind: 'number'; min?: number; max?: number },
 			{

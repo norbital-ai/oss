@@ -79,6 +79,35 @@ export function taggedArg(arg: RawArg): Arg {
 
 export type Quant = 'some' | 'none' | 'every' | typeof AggSchema.Type;
 
+export type ManyScopeNode = {
+	t: 'many';
+	rel: string;
+	q: 'some' | 'none' | 'every';
+	of: readonly Node[];
+};
+
+export type ManyCountNode = {
+	t: 'many';
+	rel: string;
+	q: 'count';
+	op: Cmp;
+	n: number | null;
+};
+
+export type ManyAggNode = {
+	t: 'many';
+	rel: string;
+	q: 'sum' | 'min' | 'max' | 'avg';
+	field: string;
+	op: Cmp;
+	n: number | string | null;
+};
+
+export type ManyNode = ManyScopeNode | ManyCountNode | ManyAggNode;
+
+export const isManyScope = (n: ManyNode): n is ManyScopeNode =>
+	n.q === 'some' || n.q === 'none' || n.q === 'every';
+
 export type Node =
 	/** `path`: own field, or one-relation steps then a field (`account.owner.name`, two hops; an arm is `ref:arm`); a path
 	 * that ends on a relation is a condition on the related record. */
@@ -86,15 +115,7 @@ export type Node =
 	| { t: 'group'; join: 'and' | 'or'; not?: true; of: readonly Node[] }
 	/** A many-relation: has any / none / all match with nested conditions, or `count` / an aggregate of a child field.
 	 * `rel` may sit one relation hop on (`customer.invoices`: the customer's invoices). */
-	| {
-			t: 'many';
-			rel: string;
-			q: Quant;
-			of: readonly Node[];
-			field?: string;
-			op?: Cmp;
-			n?: number | string | null;
-	  };
+	| ManyNode;
 
 /** The where/order_by decoder's one object test: an initial filter, a URL and an AI answer arrive as untyped JSON. */
 export const jsonObject = (v: Json | undefined): v is { readonly [key: string]: Json } =>
@@ -107,18 +128,17 @@ export type FilterClock = { readonly today: string; readonly now: string; readon
 /** Whether a condition is complete (an incomplete row is shown but not sent). */
 export function complete(n: Node): boolean {
 	if (n.t === 'group') return n.of.some(complete);
-	if (n.t === 'many')
-		return ['some', 'none', 'every'].includes(n.q)
-			? true
-			: n.op !== undefined &&
-					(n.q === 'count'
-						? typeof n.n === 'number' && Number.isInteger(n.n) && n.n >= 0
-						: n.field !== undefined &&
-							((typeof n.n === 'number' && Number.isFinite(n.n)) ||
-								((n.q === 'min' || n.q === 'max') &&
-									typeof n.n === 'string' &&
-									/^\d{4}-\d{2}-\d{2}(T.*)?$/.test(n.n) &&
-									Number.isFinite(Date.parse(n.n)))));
+	if (n.t === 'many') {
+		if (isManyScope(n)) return true;
+		if (n.q === 'count') return typeof n.n === 'number' && Number.isInteger(n.n) && n.n >= 0;
+		return (
+			(typeof n.n === 'number' && Number.isFinite(n.n)) ||
+			((n.q === 'min' || n.q === 'max') &&
+				typeof n.n === 'string' &&
+				/^\d{4}-\d{2}-\d{2}(T.*)?$/.test(n.n) &&
+				Number.isFinite(Date.parse(n.n)))
+		);
+	}
 	if (['is_null', 'not_null', 'is_empty', 'not_empty'].includes(n.op)) return true;
 	const a = n.arg;
 	if (a === null) return false;

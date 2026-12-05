@@ -263,7 +263,6 @@ describe('filter state transitions', () => {
 				t: 'many',
 				rel: 'contracts',
 				q: 'max',
-				of: [],
 				op: 'gte',
 				n: 12,
 				field: 'ends'
@@ -272,7 +271,6 @@ describe('filter state transitions', () => {
 				t: 'many',
 				rel: 'contracts',
 				q: 'sum',
-				of: [],
 				op: 'gte',
 				n: '12',
 				field: 'amount'
@@ -345,12 +343,11 @@ describe('filter state transitions', () => {
 			},
 			{ t: 'many', rel: 'contracts', q: 'none', of: [] },
 			{ t: 'many', rel: 'contracts', q: 'every', of: [] },
-			{ t: 'many', rel: 'contracts', q: 'count', of: [], op: 'gte', n: 2 },
+			{ t: 'many', rel: 'contracts', q: 'count', op: 'gte', n: 2 },
 			{
 				t: 'many',
 				rel: 'contracts',
 				q: 'sum',
-				of: [],
 				op: 'gte',
 				n: 12,
 				field: 'amount'
@@ -359,7 +356,6 @@ describe('filter state transitions', () => {
 				t: 'many',
 				rel: 'contracts',
 				q: 'max',
-				of: [],
 				op: 'lte',
 				n: '2026-10-01',
 				field: 'ends'
@@ -466,10 +462,10 @@ describe('filter state transitions', () => {
 		const children = m.of;
 		m = selectQuantifier(catalog, 'people', contractOffers, [], m, 'none');
 		expect(m.q).toBe('none');
-		expect(m.of).toBe(children);
+		if (m.q === 'none') expect(m.of).toBe(children);
 		m = selectQuantifier(catalog, 'people', contractOffers, [], m, 'count');
-		expect(m).toMatchObject({ q: 'count', of: [], n: null });
-		m = { ...m, op: 'gte', n: 2 };
+		expect(m).toMatchObject({ q: 'count', n: null });
+		if (m.q === 'count') m = { ...m, op: 'gte', n: 2 };
 		m = selectQuantifier(catalog, 'people', contractOffers, [], m, 'sum');
 		expect(m).toMatchObject({ q: 'sum', field: 'amount', n: 2, op: 'gte' });
 		m = selectQuantifier(catalog, 'people', contractOffers, [], m, 'some');

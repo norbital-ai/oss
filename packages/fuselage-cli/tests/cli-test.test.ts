@@ -120,7 +120,6 @@ it('watchRebuildOptions always uses migrations verify so steady-state saves neve
 	const log = () => {};
 	expect(watchRebuildOptions({ log, spaServed: true }, ['src/a.ts'])).toEqual({
 		log,
-		changed: ['src/a.ts'],
 		migrations: 'verify',
 		spaServed: true
 	});

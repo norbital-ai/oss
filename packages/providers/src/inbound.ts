@@ -29,7 +29,7 @@ export type ChatMessage = {
 	/** Message direction: `'outbound'` for human-sent messages from the connected account, `'inbound'` (default) otherwise. */
 	readonly direction?: 'inbound' | 'outbound';
 };
-export type Invocation = 'direct' | 'mention' | 'reply' | 'ambient';
+type Invocation = 'direct' | 'mention' | 'reply' | 'ambient';
 
 /** A direct message always invokes; in a group, a mention or a reply to this account does, anything else is ambient. */
 export const inbound = ({

@@ -28,7 +28,7 @@ A phone number: a country calling-code picker (flag and code) joined to the numb
 	import { untrack } from 'svelte';
 	import { watch } from '../behaviors/index.js';
 	import Combobox from '../primitives/combobox/combobox.svelte';
-	import { COUNTRY_CODES, flagOf } from '../primitives/country-picker/country-picker.svelte';
+	import { COUNTRY_CODES, flagOf } from '../primitives/country-picker/countries.js';
 	import Input from '../primitives/input/input.svelte';
 	import { ui_text } from '../primitives/utils.js';
 	import { callingCode, groupDigits, regionOf, splitPhone, toE164 } from './phone.js';

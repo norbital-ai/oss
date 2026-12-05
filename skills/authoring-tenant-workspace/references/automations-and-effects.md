@@ -29,6 +29,7 @@ Exact shapes: `Parameters<typeof import('@norbital-ai/fuselage').automation>[0]`
 
 - Dropped/retried runs restart from line 1 (up to 3×; external/AI calls run again): key idempotent acts with `{ key }`, `ctx.schedule` with `key`, notices with `once`. `ctx.send` returns a durable message ID (queue admission ≠ delivery; derive Sent state from `sys_message` status/`sent_at`).
 - Bodies are `function*` yielding `ctx` Effects; recover failures with `Effect.catch`/`catchTag` (never `try/catch` around `yield*` or `tryPromise`). Guest helpers use `Effect.fnUntraced`/`fnUntracedEager`; batch reads with `RequestResolver`/`Cache`.
+- **Guest Isolate Sandbox:** Server modules run in a pure-ECMAScript V8 isolate (`isolated-vm` on Colony) with zero Node.js builtins (`fs`, `process`, `Buffer`, `crypto`, `fetch`, `setInterval`, `setTimeout(>0)`). Route all external I/O, files, time, and AI exclusively through `ctx.*` (`ctx.request`, `ctx.files`, `ctx.query(req, onBatch)` for large scans, `ctx.wait`/`ctx.wake`, `ctx.ai.*`). *(Agent skills under `src/agent/skill/` run in `run_js` with its separate Node subset.)*
 - Code before `ctx.wait(...)` must make deterministic identical calls on resumption.
 
 ## Facilities, browser & AI

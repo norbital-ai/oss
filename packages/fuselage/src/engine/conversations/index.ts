@@ -34,14 +34,12 @@ import { FuselageError } from '../../protocol/errors.ts';
 import type { AgentEngine } from '../agent/index.ts';
 import { conversationOf, definitionOf } from '../integrations/instances.ts';
 import {
+	ClassifierConfig,
 	classifierEnabled,
-	decodeClassifierConfig,
-	decodeListeningScope,
 	emailRecipientsOf,
+	ListeningScope,
 	matchesListeningScope,
-	scopeNeedsDirectory,
-	type ClassifierConfig,
-	type ListeningScope
+	scopeNeedsDirectory
 } from '../integrations/scope.ts';
 import type { HandleKind } from '../../decl/runtime/integration.ts';
 import { directoryMatchesForHandles } from '../envoys/senders.ts';
@@ -165,8 +163,32 @@ export function conversations(cfg: ConversationsConfig) {
 				FuselageError.make('invalid_input', 'admission', 'The integration import start is invalid.')
 			)
 		);
-		const listen = Option.getOrElse(decodeListeningScope(row.listen), () => null);
-		const classifier = Option.getOrElse(decodeClassifierConfig(row.classifier), () => null);
+		const listen =
+			row.listen === null
+				? null
+				: yield* Schema.decodeUnknownEffect(ListeningScope)(row.listen).pipe(
+						Effect.mapError((error) =>
+							FuselageError.make(
+								'corrupt',
+								'decode',
+								`integration '${id}' has an invalid listen scope: ${error.message}`,
+								error
+							)
+						)
+					);
+		const classifier =
+			row.classifier === null
+				? null
+				: yield* Schema.decodeUnknownEffect(ClassifierConfig)(row.classifier).pipe(
+						Effect.mapError((error) =>
+							FuselageError.make(
+								'corrupt',
+								'decode',
+								`integration '${id}' has an invalid classifier config: ${error.message}`,
+								error
+							)
+						)
+					);
 		return {
 			id,
 			integration: row.integration,
@@ -292,6 +314,7 @@ export function conversations(cfg: ConversationsConfig) {
 		const now = yield* clock,
 			c = new Chain();
 		const decoded = yield* Schema.decodeUnknownEffect(InboundMessage)(message).pipe(
+			Effect.tapError((error) => Effect.logWarning('Malformed inbound message', error)),
 			Effect.catch(() => Effect.succeed(null))
 		);
 		let normalized =
@@ -427,7 +450,7 @@ export function conversations(cfg: ConversationsConfig) {
 								inbound.sent_at
 							)
 						)
-						.pipe(Effect.catch(() => Effect.void));
+						.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
 				return null;
 			}
 		}

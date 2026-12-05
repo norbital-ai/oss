@@ -34,7 +34,7 @@ export function scopeOf(authority: Authority, outputs: 'named' | 'any' = 'named'
 	};
 }
 /** The open request holding a root row of a held model, as `$approval`: every reader sees it, scoped or not, and that it deletes the row. */
-export const heldColumns =
+const heldColumns =
 	(approvals: ReadonlySet<string>) =>
 	(c: string, a: string): readonly string[] =>
 		approvals.has(c)

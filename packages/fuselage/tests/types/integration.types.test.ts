@@ -1,7 +1,7 @@
 // Connections are integration declarations; model syncs own their adapters. Checked, never executed.
 import { Effect } from 'effect';
 import { expectTypeOf } from '@effect/vitest';
-import { batch, instance_id, integration, is_instance, model, policy, sync, workspace } from '../../src/index.ts';
+import { instance_id, integration, is_instance, model, policy, sync, workspace } from '../../src/index.ts';
 import type {
 	IntegrationName,
 	PersonalIntegrationName,
@@ -115,23 +115,15 @@ sync('entries', 'calendar', {
 sync('orders', 'ledger', {
 	with: 'kingdee',
 	policies: ['sales_rep'],
-	write: function* ({ row, $id, $version, instance }, ctx) {
-		expectTypeOf(instance).toEqualTypeOf<InstanceId<'kingdee'>>();
+	batch: 50,
+	write: function* (changes, ctx) {
 		expectTypeOf(ctx.configuration.max_lag_minutes).toEqualTypeOf<number>();
-		yield* ctx.request({ op: 'values', values: { n: 1 } });
-		return { $id: $id ?? row.number, ...($version === null ? {} : { $version }) };
-	}
-});
-sync('orders', 'ledger', {
-	with: 'kingdee',
-	policies: ['sales_rep'],
-	write: batch(50, function* (changes, ctx) {
-		expectTypeOf(ctx.configuration.max_lag_minutes).toEqualTypeOf<number>();
-		return changes.map(({ row, $id, instance }) => {
+		yield* ctx.request({ op: 'values', values: { n: changes.length } });
+		return changes.map(({ row, $id, $version, instance }) => {
 			expectTypeOf(instance).toEqualTypeOf<InstanceId<'kingdee'>>();
-			return { $id: $id ?? row.number };
+			return { id: row.id, $id: $id ?? row.number, ...($version === null ? {} : { $version }) };
 		});
-	})
+	}
 });
 integration('kingdee', {
 	...rt.kingdee.spec,

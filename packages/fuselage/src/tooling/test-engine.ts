@@ -342,7 +342,7 @@ type TestPorts =
  * it opens over the layered manifest, its guest runner and audit store, then seed data, time, host configuration and
  * native port overrides.
  */
-type TestEngineOptions<P extends TestPorts> = {
+type TestEngineBase<P extends TestPorts> = {
 	manifest: EngineManifest;
 	guest?: GuestProgram | undefined;
 	/** The write callbacks the guest carries per verb: `'<model>.create'`, `'<model>.update'`, `'<model>.delete'`. */
@@ -353,13 +353,10 @@ type TestEngineOptions<P extends TestPorts> = {
 	guests: GuestIsolatesPort;
 	/** The audit facility's store; `fakes.audit` reads its records. */
 	audit: { readonly port: AuditPort; readonly records: ReadonlyMap<string, AuditRecord> };
-	/** Rows loaded with their assets; without it, `seed`'s rows. */
-	pack?: ((m: EngineManifest) => Effect.Effect<Pack, KitFailure>) | undefined;
-	seed?: 'none' | SeedPack;
 	now?: string;
 	secrets_key?: Redacted.Redacted<Uint8Array>;
 	ports?: Layer.Layer<P, KitFailure>;
-	fakes?: { ai?: CassetteOptions };
+	fakes?: Ai extends P ? { ai?: never } : { ai?: CassetteOptions };
 	links?: null;
 	/** The integration providers `integrations.pair` pairs an instance with (a test's fake provider). */
 	providers?: readonly Provider[];
@@ -368,6 +365,17 @@ type TestEngineOptions<P extends TestPorts> = {
 		agent?: ShapeOf<typeof AgentHost>;
 	};
 };
+type TestEngineSeed =
+	| {
+			/** Rows loaded with their assets; mutually exclusive with `seed`. */
+			pack: (m: EngineManifest) => Effect.Effect<Pack, KitFailure>;
+			seed?: never;
+	  }
+	| {
+			pack?: undefined;
+			seed?: 'none' | SeedPack;
+	  };
+type TestEngineOptions<P extends TestPorts> = TestEngineBase<P> & TestEngineSeed;
 /** A scoped workspace's test controls: create callers, inspect native rows and port observations, advance its clock, run due work, and exercise real HTTP and integration entry points. */
 type Kit = {
 	readonly manifest: EngineManifest;
@@ -908,26 +916,31 @@ export const test_engine = <P extends TestPorts = never>(
 				inner = Context.get(dbContext, TenantDb);
 			const members = yield* Semaphore.make(1),
 				pending: Sql[] = [];
-			let crashing: string | null = null,
-				crashed = false;
+			type CrashState =
+				| { readonly _tag: 'idle' }
+				| { readonly _tag: 'armed'; readonly runId: string }
+				| { readonly _tag: 'crashed' };
+			let crashState: CrashState = { _tag: 'idle' };
+			const readCrashState = (): CrashState => crashState;
 			// a crash is the process dying, not a failed statement: no retry or recovery runs, and nothing more reaches
 			// the database until the next boot
 			const crashBoundary = (statements: readonly Sql[]) =>
 				Effect.suspend(() => {
-					const target = crashing;
+					const current = crashState;
+					if (current._tag === 'idle') return Effect.void;
 					if (
-						!crashed &&
-						(target === null ||
-							!statements.some(
-								(statement) =>
-									/UPDATE sys_run s SET state = \$/.test(statement.text) &&
-									JSON.stringify(statement.params).includes(target)
-							))
+						current._tag === 'armed' &&
+						!statements.some(
+							(statement) =>
+								/UPDATE sys_run s SET state = \$/.test(statement.text) &&
+								JSON.stringify(statement.params).includes(current.runId)
+						)
 					)
 						return Effect.void;
-					crashing = null;
-					crashed = true;
-					return Effect.die(new KitInvalid({ message: 'crash: the host died before the run recorded its end' }));
+					crashState = { _tag: 'crashed' };
+					return Effect.die(
+						new KitInvalid({ message: 'crash: the host died before the run recorded its end' })
+					);
 				});
 			const flush = Semaphore.withPermit(members)(
 				Effect.gen(function* () {
@@ -1257,6 +1270,10 @@ export const test_engine = <P extends TestPorts = never>(
 					guest: Option.fromNullishOr(guest)
 				})
 			);
+			if (options.pack !== undefined && options.seed !== undefined)
+				return yield* new KitInvalid({
+					message: 'TestWorkspace: provide pack or seed, not both'
+				});
 			const pack = options.pack === undefined ? undefined : yield* options.pack(m);
 			if (pack !== undefined) {
 				const portContext = yield* Layer.build(hostPorts);
@@ -1784,16 +1801,26 @@ export const test_engine = <P extends TestPorts = never>(
 					}).pipe(Effect.provide(hostContext)),
 				crash: (runId) =>
 					Effect.gen(function* () {
-						crashing = runId;
-						crashed = false;
-						yield* runs.tick.pipe(Effect.catchCause((cause) => (crashed ? Effect.void : Effect.failCause(cause))));
-						crashing = null;
-						if (!crashed)
+						crashState = { _tag: 'armed', runId };
+						yield* runs.tick.pipe(
+							Effect.catchCause((cause) =>
+								crashState._tag === 'crashed' ? Effect.void : Effect.failCause(cause)
+							)
+						);
+						if (readCrashState()._tag !== 'crashed')
 							return yield* Effect.fail(
-								new KitInvalid({ message: `run ${runId} did not run in this wake (one queued behind a running or crashed run waits for its lease)` })
+								new KitInvalid({
+									message: `run ${runId} did not run in this wake (one queued behind a running or crashed run waits for its lease)`
+								})
 							);
-						crashed = false;
-					}).pipe(Effect.provide(hostContext)),
+					}).pipe(
+						Effect.ensuring(
+							Effect.sync(() => {
+								crashState = { _tag: 'idle' };
+							})
+						),
+						Effect.provide(hostContext)
+					),
 				settled: () =>
 					Effect.andThen(
 						quiet,

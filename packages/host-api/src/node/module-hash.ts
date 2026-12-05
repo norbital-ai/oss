@@ -20,8 +20,19 @@ const closure = (entries: ReadonlyArray<string>) =>
 			seen.add(file);
 			// TypeScript source may import its `.ts` modules by their emitted `.js` name
 			const text = yield* fs.readFileString(file).pipe(
-				Effect.catch(() => fs.readFileString(file.replace(/\.js$/, '.ts'))),
-				Effect.option
+				Effect.catchTag('PlatformError', (error) =>
+					error.reason._tag === 'NotFound' && file.endsWith('.js')
+						? fs.readFileString(file.replace(/\.js$/, '.ts'))
+						: Effect.fail(error)
+				),
+				Effect.map(Option.some),
+				Effect.catchTag('PlatformError', (error) =>
+					error.reason._tag === 'NotFound'
+						? Effect.succeed(Option.none<string>())
+						: Effect.logWarning(`module_hash could not read ${file}: ${error.message}`).pipe(
+								Effect.as(Option.none<string>())
+							)
+				)
 			);
 			if (Option.isNone(text)) continue;
 			hash.update(`${file}\0${text.value}\0`);

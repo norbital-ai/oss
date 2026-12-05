@@ -43,8 +43,23 @@ export function record_labels(
 							)
 						)
 					),
-					Effect.catch(() =>
-						Effect.sync(() => known.set(key, msg(fuselage, 'view.unseen')))
+					Effect.catch((error) =>
+						error._tag === 'ReadFailed' && error.code === 'forbidden'
+							? Effect.sync(() => {
+									known.set(key, msg(fuselage, 'view.unseen'));
+								})
+							: Effect.logWarning(`Failed to load record label for ${key}`, error).pipe(
+									Effect.andThen(
+										Effect.sync(() => {
+											asked.delete(key);
+										})
+									)
+								)
+					),
+					Effect.onInterrupt(() =>
+						Effect.sync(() => {
+							asked.delete(key);
+						})
 					)
 				)
 		);

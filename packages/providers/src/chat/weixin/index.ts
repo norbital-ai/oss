@@ -166,7 +166,7 @@ const parse = (raw: Raw, read: (url: string) => Promise<Uint8Array>): Incoming |
 	};
 };
 
-export const weixin: ChatPlatform = {
+export const weixin: ChatPlatform<'webhook'> = {
 	id: 'weixin',
 	name: { en: 'Weixin', zh: '微信' },
 	description: { en: 'Personal WeChat through iLink', zh: '通过 iLink 接入个人微信' },
@@ -200,9 +200,18 @@ export const weixin: ChatPlatform = {
 					body: JSON.stringify({ ...body, base_info: { channel_version: '0.1.0' } }),
 					signal: AbortSignal.any([closing.signal, deadline.signal])
 				});
-				const answer = await Schema.decodeUnknownPromise(Answer)(
-					await response.json().catch(() => ({}))
-				);
+				let parsedBody: unknown;
+				try {
+					parsedBody = await response.json();
+				} catch (error) {
+					if (!response.ok) parsedBody = {};
+					else
+						throw new PlatformError(
+							`iLink returned malformed JSON: ${error instanceof Error ? error.message : String(error)}`,
+							502
+						);
+				}
+				const answer = await Schema.decodeUnknownPromise(Answer)(parsedBody);
 				if (!response.ok)
 					throw new PlatformError(
 						answer.errmsg ?? `iLink answered ${response.status}`,
@@ -246,7 +255,17 @@ export const weixin: ChatPlatform = {
 					cursor = answer.get_updates_buf || cursor;
 					wait = answer.longpolling_timeout_ms || wait;
 					failures = 0;
-				} catch {
+				} catch (error) {
+					if (closing.signal.aborted) break;
+					console.warn('[providers] Weixin long-poll error', error);
+					if (error instanceof PlatformError && (error.status === 401 || error.status === 403)) {
+						await host
+							.fail?.(error.message)
+							.catch((statusError) =>
+								console.warn('[providers] Weixin failed to report auth error', statusError)
+							);
+						break;
+					}
 					failures += 1;
 					await sleep(Math.min(500 * 2 ** failures, 30_000), undefined, {
 						signal: closing.signal
@@ -254,7 +273,7 @@ export const weixin: ChatPlatform = {
 				}
 		};
 		const running = loop();
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'webhook'> = {
 			account: accountId,
 			async deliver() {
 				throw new Unverified('Weixin arrives over its long poll');

@@ -46,11 +46,10 @@ export const log_statements = (input: AppendOnlyLogSpec) =>
 				return `$${params.length}${type === '' ? '' : `::${type}`}`;
 			};
 			const scopeWhere = spec.scope.map((field, index) => `r.${q(field)}=$${index + 1}`);
-			const [partition = '', tenant = ''] = spec.scope;
 			const where = [...scopeWhere, retained('r')];
 			if (spec.retirement)
 				where.push(
-					`NOT EXISTS (SELECT 1 FROM ${retired} WHERE ${q(partition)}=$1 AND ${q(tenant)}=$2 AND retired_at IS NOT NULL)`
+					`NOT EXISTS (SELECT 1 FROM ${retired} WHERE ${q(spec.scope[0])}=$1 AND ${q(spec.scope[1])}=$2 AND retired_at IS NOT NULL)`
 				);
 			return { params, bind, where };
 		};
@@ -112,9 +111,9 @@ export const log_statements = (input: AppendOnlyLogSpec) =>
 			tenants: (partition: string, after?: string) => {
 				if (!spec.retirement || partition === '')
 					return Effect.fail(invalid('tenant enumeration needs a partitioned retirement policy'));
-				const tenant = q(spec.scope[1] ?? '');
+				const tenant = q(spec.scope[1]);
 				return Effect.succeed({
-					text: `SELECT ${tenant} AS tenant FROM ${retired} WHERE ${q(spec.scope[0] ?? '')}=$1${after === undefined ? '' : ` AND ${tenant}>$2`} ORDER BY ${tenant} LIMIT ${spec.retention.batch}`,
+					text: `SELECT ${tenant} AS tenant FROM ${retired} WHERE ${q(spec.scope[0])}=$1${after === undefined ? '' : ` AND ${tenant}>$2`} ORDER BY ${tenant} LIMIT ${spec.retention.batch}`,
 					params: after === undefined ? [partition] : [partition, after]
 				} satisfies Sql);
 			},
@@ -143,7 +142,7 @@ export const log_statements = (input: AppendOnlyLogSpec) =>
 				if (!spec.retirement || scope.length !== 2 || scope.some((value) => value === ''))
 					return Effect.fail(invalid('retirement needs partition and tenant'));
 				return Effect.succeed({
-					text: `SELECT EXISTS (SELECT 1 FROM ${retired} WHERE ${q(spec.scope[0] ?? '')}=$1 AND ${q(spec.scope[1] ?? '')}=$2 AND retired_at IS NOT NULL) AS retired`,
+					text: `SELECT EXISTS (SELECT 1 FROM ${retired} WHERE ${q(spec.scope[0])}=$1 AND ${q(spec.scope[1])}=$2 AND retired_at IS NOT NULL) AS retired`,
 					params: [...scope]
 				} satisfies Sql);
 			},

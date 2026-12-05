@@ -270,6 +270,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 			workspace === undefined
 				? null
 				: yield* Port.attempt('workspace', () => workspace.read('src/i18n/+messages.ts')).pipe(
+						Effect.tapCause(Effect.logWarning),
 						Effect.orElseSucceed(() => null)
 					);
 		const roots =

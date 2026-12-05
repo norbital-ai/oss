@@ -33,8 +33,11 @@ export const jobs = Effect.fn('AgentTool.jobs')(function* (
 		 * line is still the job's to deliver (not when a newer host already reported the job, or the record became it).
 		 */
 		readonly record?: {
-			readonly open: (job: string, label: string) => Effect.Effect<string | undefined>;
-			readonly close: (record: string, late: string | undefined) => Effect.Effect<boolean>;
+			readonly open: (job: string, label: string) => Effect.Effect<string | undefined, EngineError>;
+			readonly close: (
+				record: string,
+				late: string | undefined
+			) => Effect.Effect<boolean, EngineError>;
 		};
 	} = {}
 ) {
@@ -89,8 +92,13 @@ export const jobs = Effect.fn('AgentTool.jobs')(function* (
 			const recorder = o.alias === undefined && o.reported === undefined ? options.record : undefined,
 				record = recorder === undefined ? undefined : yield* recorder.open(id, label);
 			const line = Effect.fnUntraced(function* (text: string) {
-				if (recorder !== undefined && record !== undefined && !(yield* recorder.close(record, closed ? text : undefined)))
-					return;
+				if (recorder !== undefined && record !== undefined) {
+					const settled = yield* recorder.close(record, closed ? text : undefined).pipe(
+						Effect.tapCause(Effect.logWarning),
+						Effect.result
+					);
+					if (settled._tag === 'Success' && !settled.success) return;
+				}
 				if (!closed) lines.set(id, text);
 				else yield* late([text]);
 			});
@@ -124,7 +132,7 @@ export const jobs = Effect.fn('AgentTool.jobs')(function* (
 				)
 			);
 			if (detached && options.detached !== undefined)
-				yield* FiberSet.run(options.detached, Effect.asVoid(run).pipe(Effect.ignore));
+				yield* FiberSet.run(options.detached, Effect.asVoid(run));
 			else yield* FiberMap.run(fibers, id, run);
 			return id;
 		}),

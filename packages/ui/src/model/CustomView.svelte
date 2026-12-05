@@ -49,7 +49,7 @@ sort popover over the page's own rows, the actions menu and the page's scope con
 	import { viewState } from '../filter/view-state.svelte.js';
 	import ViewToolbar from './ViewToolbar.svelte';
 
-	let { ctx, of, fields, key, toolbar = {}, children, empty, model = '' }: CustomViewProps<R> = $props();
+	let { ctx, of, fields, key, toolbar = {}, children, empty, model }: CustomViewProps<R> = $props();
 	const fuselage = $derived(words_of(ctx));
 	const LOCAL = '$local';
 	const names = $derived(fields.map((f) => (typeof f === 'string' ? f : f.field)));

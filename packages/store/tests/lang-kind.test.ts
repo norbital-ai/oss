@@ -216,8 +216,8 @@ describe('kind', () => {
 	});
 
 	it('canonicalises negative zero through scalar, point and vector JSON codecs', () => {
-		for (const kind of ['int', 'number'] as const)
-			assert.equal(Object.is(wire({ kind }, -0), 0), true);
+		for (const spec of [{ kind: 'int' }, { kind: 'number' }] as const)
+			assert.equal(Object.is(wire(spec, -0), 0), true);
 		assert.equal(Object.is(wire({ kind: 'count', of: 'orders' }, -0), 0), true);
 		assert.deepEqual(wire({ kind: 'point' }, { lat: -0, lng: -0 }), { lat: 0, lng: 0 });
 		assert.deepEqual(wire({ kind: 'vector', dim: 2, metric: 'l2' }, [-0, 1]), [0, 1]);

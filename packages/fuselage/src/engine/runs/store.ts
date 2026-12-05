@@ -9,7 +9,7 @@ import { Deadlines, Live, Manifest, RunEnds } from '../services.ts';
 import { Chain } from '../write/sql.ts';
 import { PRUNE } from './prune.ts';
 import { DRAIN_KEY_PREFIX, next_due } from './queue.ts';
-import { RowSchema, RunViewRow, RUN_VIEW_COLUMNS, run_view, runPiece } from './rows.ts';
+import { canInspectRun, RowSchema, RunViewRow, RUN_VIEW_COLUMNS, run_view, runPiece } from './rows.ts';
 import { iso } from './time.ts';
 import { RUN_LEASE_MS } from './executor.ts';
 import { enqueueBackfills, retainedBackfills, SYNC_BACKFILL } from '../sync/backfill.ts';
@@ -169,7 +169,7 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 				text: `SELECT ${RUN_VIEW_COLUMNS} FROM sys_run WHERE id = $1`,
 				params: [id]
 			});
-			if (Option.isNone(found) || run_view(authority, found.value)?.input === undefined)
+			if (Option.isNone(found) || !canInspectRun(authority, found.value))
 				return Option.none();
 			const c = new Chain();
 			c.params.push(id, iso(yield* Clock.currentTimeMillis));

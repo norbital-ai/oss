@@ -40,7 +40,7 @@ export const importStartDraft = (
 	return fresh ? { kind: 'now', zone: zone() } : { kind: 'all' };
 };
 
-export const validImportStart = (input: ImportStartInput, provider: ProviderChoice): boolean => {
+const validImportStart = (input: ImportStartInput, provider: ProviderChoice): boolean => {
 	if (input.kind === 'all') return true;
 	if (input.kind === 'native')
 		return (

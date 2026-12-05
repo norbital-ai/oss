@@ -30,7 +30,7 @@ import { FUSELAGE, EXT } from '../fuselage.ts';
 import { load, manifestErrors } from '../load.ts';
 import { namesIndex, writeNames, writeTypeSetup } from '../names.ts';
 import { seedPack } from '../seed.ts';
-import { prepare_migrations } from '../migrations.ts';
+import { prepare_migrations, type MigrationMode } from '../migrations.ts';
 import { sourceRules } from './source.ts';
 import { workspaceEntry } from '../artifact/client-boundary.ts';
 
@@ -148,12 +148,9 @@ export const sync = Effect.fn('fuselage.sync')(function* (
 
 type CompilerOptions = {
 	fuselage?: string;
-	migrations?: 'generate' | 'verify';
-	squash?: string;
+	migrations?: MigrationMode;
 	/** The evaluation CPU budget is a gate for `fuselage check` and CI; a test run on a busy machine measures load, not the workspace. */
 	timing?: boolean;
-	/** Run the whole-program type check here (default) or leave it to a warm host type service. */
-	types?: boolean;
 };
 /** Shared declaration compilation; the diagnostic pass belongs to `fuselage check`. */
 const workspace = Effect.fn('fuselage.workspace')(function* (
@@ -233,9 +230,7 @@ const workspace = Effect.fn('fuselage.workspace')(function* (
 		errors.push({ code: `schema/${e.code}`, path: 'src/data', message: e.message });
 	} else {
 		const migrations = yield* Effect.result(
-			prepare_migrations(root, m, options.migrations ?? 'verify', {
-				...(options.squash === undefined ? {} : { squash: options.squash })
-			})
+			prepare_migrations(root, m, options.migrations ?? { kind: 'verify' })
 		);
 		if (Result.isFailure(migrations)) {
 			const error = migrations.failure;

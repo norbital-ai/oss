@@ -47,9 +47,12 @@
 		on_close?: () => void;
 	} = $props();
 	let query = $state('');
-	let found = $state<FinderHit[]>([]);
-	let searching = $state(false);
-	let error = $state('');
+	type SearchState =
+		| { readonly status: 'idle' }
+		| { readonly status: 'searching' }
+		| { readonly status: 'loaded'; readonly hits: readonly FinderHit[] }
+		| { readonly status: 'failed'; readonly message: string };
+	let searchState = $state<SearchState>({ status: 'idle' });
 	let searchInput = $state<HTMLInputElement | null>(null);
 	let picked = $state<SearchScope | undefined>();
 	let previousQuery = $state('');
@@ -69,7 +72,9 @@
 		| { kind: 'ask'; key: 'ask'; label: string };
 	const rows = $derived<Row[]>(
 		selected?.kind === 'model'
-			? found
+			? searchState.status === 'loaded'
+				? [...searchState.hits]
+				: []
 			: selected?.kind === 'app'
 				? scopedPages(selected, term)
 				: [
@@ -125,8 +130,7 @@
 	watch(
 		() => [query, open, picked] as const,
 		() => {
-			found = [];
-			error = '';
+			searchState = { status: 'idle' };
 		}
 	);
 	watch(
@@ -139,29 +143,30 @@
 	const search = (visible: boolean, model: string | null, term: string) =>
 		attach(() =>
 			Effect.gen(function* () {
-				searching = false;
 				if (
 					!visible ||
 					model === null ||
 					term.trim() === '' ||
 					selected?.kind !== 'model' ||
 					!selected.searchable
-				)
+				) {
+					searchState = { status: 'idle' };
 					return;
-				searching = true;
+				}
+				searchState = { status: 'searching' };
 				yield* Effect.sleep('200 millis');
 				const finder = yield* recordFinder(catalog, read, t);
 				const hits = yield* finder.search(model, term);
-				if (hits !== null) found = [...hits];
+				searchState = hits === null ? { status: 'idle' } : { status: 'loaded', hits: [...hits] };
 			}).pipe(
 				Effect.catch((cause) =>
 					Effect.sync(() => {
-						error = cause.message;
+						searchState = { status: 'failed', message: cause.message };
 					})
 				),
 				Effect.ensuring(
 					Effect.sync(() => {
-						searching = false;
+						if (searchState.status === 'searching') searchState = { status: 'idle' };
 					})
 				)
 			)
@@ -287,9 +292,9 @@
 	{#if rows.length === 0}<li
 			class="flex min-h-24 items-center justify-center px-4 py-6 text-center text-xs text-muted-foreground"
 		>
-			{#if error !== ''}<p role="alert" class="text-destructive">
-					{error}
-				</p>{:else if searching}<p role="status">
+			{#if searchState.status === 'failed'}<p role="alert" class="text-destructive">
+					{searchState.message}
+				</p>{:else if searchState.status === 'searching'}<p role="status">
 					{t('Searching…')}
 				</p>{:else if selected?.kind === 'model' && selected.searchable && term.trim() === ''}<p
 					role="status"

@@ -553,15 +553,16 @@ export const instanceRequest = (
 			now = yield* Clock.currentTimeMillis;
 		let start = Math.max(now, pace.next, pace.blocked);
 		pace.next = start + spacing(rate);
-		for (;;) {
+		yield* Effect.gen(function* () {
 			const current = yield* Clock.currentTimeMillis;
 			if (pace.blocked > start) {
 				start = Math.max(pace.blocked, pace.next);
 				pace.next = start + spacing(rate);
 			}
-			if (start <= current) break;
+			if (start <= current) return true;
 			yield* Effect.sleep(start - current);
-		}
+			return false;
+		}).pipe(Effect.repeat({ until: (ready) => ready }));
 		if (fence !== undefined) yield* fence;
 		const got = yield* cfg.links
 			.request(to, http)
@@ -670,15 +671,6 @@ export const integrationBody = (
 		fence?: Effect.Effect<void, EngineError>;
 		/** The instance as the caller just read it: its requests check it instead of reading it again. */
 		held?: Instance;
-		/** Restored durable stream checkpoint state for `syncRead`. */
-		streamState?: Json;
-		/** Handles `stream.flush` crossings from `ctx.stream` / `ctx.paginate` / `ctx.from` in `syncRead`. */
-		onStreamFlush?: (call: {
-			readonly rows: readonly Json[];
-			readonly checkpoint?: Json | undefined;
-			readonly snapshot?: 'begin' | undefined;
-			readonly done?: boolean | undefined;
-		}) => Effect.Effect<{ readonly yield: boolean }, EngineError>;
 	}
 ) =>
 	Effect.gen(function* () {
@@ -749,12 +741,8 @@ export const integrationBody = (
 										)
 									: call._tag === 'send' && options.kind === 'syncWrite'
 										? send(call.message)
-										: call._tag === 'stream.flush' &&
-											  options.kind === 'syncRead' &&
-											  options.onStreamFlush !== undefined
-											? options.onStreamFlush(call).pipe(
-													Effect.map((value): CrossAnswer => ({ ok: true, value }))
-												)
+										: call._tag === 'scan.checkpoint' && options.kind === 'syncRead'
+											? Effect.succeed<CrossAnswer>({ ok: true, value: { yield: false } })
 											: undefined;
 							return done === undefined
 								? Effect.succeed(
@@ -787,7 +775,6 @@ export const integrationBody = (
 					seed: options.id,
 					instance: options.instance,
 					...(options.key === undefined ? {} : { key: options.key }),
-					...(options.streamState === undefined ? {} : { $stream: options.streamState }),
 					configuration: options.configuration
 				},
 				budget: {

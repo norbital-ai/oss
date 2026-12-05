@@ -44,7 +44,6 @@ import type {
 	WritePath
 } from './names.ts';
 import type { StartInput } from './runtime/facilities.ts';
-import type { FuselageStream } from './stream.ts';
 import type { LayerWhere, OrderBy, Where } from './where.ts';
 import type {
 	Decimal,
@@ -311,44 +310,50 @@ export type ReadAnswer<R> = {
 	readonly [C in keyof R & string]: RootAnswer<C, R>;
 };
 
+/** The single-root row type yielded to a 2-arg batched `ctx.query(req, onBatch)` callback. */
+type BatchRowOf<R> = { [C in keyof R & string]: RootRow<C, R> }[keyof R & string];
+/** Bounded 1-arg snapshot read (`<= 10,000` rows; un-limited queries matching `> 10,000` rows fail `too_large`). */
+export interface SnapshotQuery {
+	/**
+	 * A read request: a layer map of roots (models with `outputs`) and the layers of the output each names, in one crossing
+	 * and ONE statement. Un-limited queries matching more than 10,000 rows fail `too_large` rather than truncating.
+	 */
+	query<const R extends ReadRequestBase>(request: ReadRequest<R>): Eff<ReadAnswer<R>, ReadFailed>;
+}
+/** Snapshot 1-arg reads plus 2-arg keyset-batched scan (`ctx.query(req, onBatch, opts?)`). */
+export interface BatchedQuery extends SnapshotQuery {
+	query<const R extends ReadRequestBase>(request: ReadRequest<R>): Eff<ReadAnswer<R>, ReadFailed>;
+	/**
+	 * Keyset-batched scan over a single root (`id > lastId`, `limit` default 250 max 1,000) with a durable fold
+	 * accumulator persisted in `sys_run.progress`. Returns the final accumulator value.
+	 */
+	query<const R extends ReadRequestBase, Acc extends Json, E extends BodyError = never>(
+		request: ReadRequest<R>,
+		onBatch: (
+			rows: readonly BatchRowOf<R>[],
+			meta: { readonly index: number; readonly last: boolean; readonly acc: Acc }
+		) => Effect.fn.Return<Acc, E>,
+		options: { readonly initial: Acc }
+	): Eff<Acc, ReadFailed | E>;
+	/**
+	 * Keyset-batched scan over a single root (`id > lastId`, `limit` default 250 max 1,000) with durable checkpointing,
+	 * chunk-scoped read guards, and automatic batch-salted idempotency for `ctx.act`.
+	 */
+	query<const R extends ReadRequestBase, E extends BodyError = never>(
+		request: ReadRequest<R>,
+		onBatch: (
+			rows: readonly BatchRowOf<R>[],
+			meta: { readonly index: number; readonly last: boolean }
+		) => Effect.fn.Return<void, E>
+	): Eff<void, ReadFailed | E>;
+}
 /**
  * Reading records as the caller (automations under their policies, effects as the writer, pages): each root reads one named
  * output, the rows its granting policies admit. Pages call the same `query` on `fuselage` (`PageFuselage`); every read is one
  * read request (a layer map). An automation reads as its `policies`, a model effect as its writer; a recoverable read
  * failure is `ReadFailed` (a page's read may also fail `TransportFailed`).
  */
-export interface CallerQuery {
-	/**
-	 * A read request: a layer map of roots (models with `outputs`) and the layers of the output each names, in one crossing
-	 * and ONE statement, under the caller's authority: each root's policies granting that output alone filter it and
-	 * its layers.
-	 * @param request Roots and declared relationship layers, with output, fields, filters, ordering and pagination per layer.
-	 * @returns An Effect containing each root's typed page or aggregate. A page's rows are only that page; follow its cursor for more.
-	 * @see ReadRequest
-	 * @see ReadAnswer
-	 * @example
-	 * const { orders, commercial_settings } = yield* ctx.query({
-	 *   orders: { where: { status: { eq: 'issued' } }, fields: ['number', 'total'], limit: 100,
-	 *     lines: { where: { quantity: { gt: 0 } }, fields: ['quantity', 'net'] } },
-	 *   commercial_settings: { limit: 1 }
-	 * });
-	 */
-	query<const R extends ReadRequestBase>(request: ReadRequest<R>): Eff<ReadAnswer<R>, ReadFailed>;
-	/**
-	 * Streams a readable model in bounded keyset pages (`order_by: ['id']` by default) with automatic host buffering
-	 * and durable checkpointing across continuations and retries.
-	 */
-	stream<
-		C extends ReadableName,
-		const Q extends Omit<RootRequest<C>, 'after' | 'aggregate' | 'search' | 'limit'> & {
-			readonly batch?: number;
-		} = {}
-	>(
-		model: C,
-		options?: Q
-	): FuselageStream<RootRow<C, { readonly [K in C]: Q }>, ReadFailed>;
-	/** Wraps an in-memory array as a bounded stream pipeline (`records -> .batch -> .map/.flatMap`). */
-	from<A>(items: readonly A[]): FuselageStream<A, never>;
+export interface CallerQuery extends BatchedQuery {
 	/**
 	 * A record's revisions, oldest first, up to an instant, a revision or just before an approval request. Every
 	 * committed write appends one (who, when, cause, changed fields); pruning keeps the newest 256 per record and folds
@@ -362,11 +367,10 @@ export interface CallerQuery {
 	): Eff<readonly Revision[], ReadFailed>;
 }
 /**
- * Reading records as the workspace (policy verdicts, write callbacks and remote sync bodies): the same typed request as
- * `CallerQuery`, answered with every stored row under no grant; its `where` still crosses only the layers the output
- * declares. A file sync's body reads as the member importing or exporting instead (`FileSyncCtx`).
+ * Reading records as the workspace (remote syncs and file syncs): 1-arg snapshot reads and 2-arg batched scans,
+ * answered with every stored row under no grant (or as the member in file syncs).
  */
-export type WorkspaceQuery = Pick<CallerQuery, 'query' | 'stream' | 'from'>;
+export type WorkspaceQuery = BatchedQuery;
 /**
  * What every server body knows of its moment: who it runs as, the instant, today and the zone (`today_in` another zone).
  * `now` and `today` are fixed for the invocation (a page uses `clock(unit)` instead). Read predicates, grant scopes
@@ -622,7 +626,7 @@ export interface PolicyCtx<
 > extends Clock {
 	readonly invocation_id: string;
 	readonly policies: readonly string[];
-	readonly query: WorkspaceQuery['query'];
+	readonly query: SnapshotQuery['query'];
 	/** The write executes directly. */
 	allow(): Verdict;
 	/** Refuses the whole batch; `at` names the row and a root field of it. */
@@ -724,7 +728,7 @@ export type DeleteAnswer =
  * It performs no writes itself: the sets it returns, and any rows it carries (`with`, `on_approved`), are written in
  * the writer's one transaction.
  */
-export interface WriteCtx<in out M> extends Clock, WorkspaceQuery {
+export interface WriteCtx<in out M> extends Clock, SnapshotQuery {
 	readonly invocation_id: string;
 	readonly policies: readonly string[];
 	readonly admin: boolean;
@@ -738,10 +742,10 @@ export interface WriteCtx<in out M> extends Clock, WorkspaceQuery {
 	/** Refuses the whole write; `field` names the field, `row` the offending row's index in the batch received. */
 	refuse: Refuse<{ field?: WritableField<M>; row?: number }>;
 	/**
-	 * Workspace reads. A root with `as_of: 'act'` reads the stored rows overlaid with this act's own rows: what the
-	 * model will hold once the act commits.
+	 * Workspace reads (1-arg bounded snapshots only). A root with `as_of: 'act'` reads the stored rows overlaid with
+	 * this act's own rows: what the model will hold once the act commits.
 	 */
-	query: WorkspaceQuery['query'];
+	query: SnapshotQuery['query'];
 }
 
 // ── the names the page client (`page/page-fuselage.ts`) shares with the `ctx` above ──

@@ -640,7 +640,7 @@ export function ledgerRoots(
 			if (one === undefined) return err(`$runs: no automation run ${i.id} you may read.`);
 			const { row, view } = one;
 			const lines =
-				view.input === undefined
+				view.detail !== 'full'
 					? []
 					: yield* runLog(x.logs, view.id).pipe(
 							Effect.map((entries) =>
@@ -662,14 +662,12 @@ export function ledgerRoots(
 							...head(row, view),
 							progress: clip(view.progress, 2048),
 							error: clip(view.error, 4096),
-							...(view.input === undefined
+							...(view.detail !== 'full'
 								? {}
 								: {
 										input: clip(view.input, 4096),
 										result: clip(view.result ?? null, 4096),
-										attempts: EffectArray.isArray<typeof view.attempts>(view.attempts)
-											? view.attempts.map((attempt) => clip(attempt, 1024))
-											: clip(view.attempts ?? null, 4096),
+										attempts: view.attempts.map((attempt) => clip(attempt, 1024)),
 										logs: typeof lines === 'string' ? lines : lines.map((line) => clip(line, 1024))
 									})
 						}
@@ -689,9 +687,9 @@ export function ledgerRoots(
 							? null
 							: {
 									code: view.error.code,
-									...(view.error.message === undefined
-										? {}
-										: { message: clip(view.error.message, 200) })
+									...('message' in view.error && view.error.message !== undefined
+										? { message: clip(view.error.message, 200) }
+										: {})
 								},
 					progress: clip(view.progress, 512)
 				})),

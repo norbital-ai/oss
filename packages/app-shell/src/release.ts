@@ -21,15 +21,24 @@ const refuseCleartext = (config: AppConfig) => {
 };
 
 /** Every variable in `names`, or a failure naming the missing ones and what they are for. */
-const required = Effect.fn('AppShell.required')(function* (
-	names: ReadonlyArray<string>,
+const required = Effect.fn('AppShell.required')(function* <Name extends string>(
+	names: ReadonlyArray<Name>,
 	purpose: string
 ) {
-	const values = yield* Effect.forEach(names, env);
-	const missing = names.filter((_, index) => values[index] === undefined);
+	const found = new Map<Name, string>();
+	const missing: Array<Name> = [];
+	for (const name of names) {
+		const value = yield* env(name);
+		if (value === undefined) missing.push(name);
+		else found.set(name, value);
+	}
 	if (missing.length > 0)
 		return yield* new AppShellFailure({ message: `${purpose} needs ${missing.join(', ')}.` });
-	return values.map((value) => value ?? '');
+	return (name: Name): string => {
+		const value = found.get(name);
+		if (value === undefined) throw new Error(`${purpose} missing ${name}`);
+		return value;
+	};
 });
 
 export const APP_STORE_CONNECT = [
@@ -51,14 +60,14 @@ const appStoreConnectFlags = Effect.fn('AppShell.appStoreConnectFlags')(function
 ) {
 	const values = yield* Effect.forEach(APP_STORE_CONNECT, env);
 	if (!upload && values.every((value) => value === undefined)) return [];
-	const [id, issuer, file] = yield* required(APP_STORE_CONNECT, 'App Store Connect authentication');
+	const vars = yield* required(APP_STORE_CONNECT, 'App Store Connect authentication');
 	return [
 		'-authenticationKeyPath',
-		file ?? '',
+		vars('APP_STORE_CONNECT_KEY_FILE'),
 		'-authenticationKeyID',
-		id ?? '',
+		vars('APP_STORE_CONNECT_KEY_ID'),
 		'-authenticationKeyIssuerID',
-		issuer ?? ''
+		vars('APP_STORE_CONNECT_ISSUER_ID')
 	];
 });
 
@@ -146,8 +155,9 @@ const ios = Effect.fn('AppShell.ios')(function* (
 const androidBundle = Effect.fn('AppShell.androidBundle')(function* (appDir: string) {
 	const fs = yield* FileSystem.FileSystem;
 	const path = yield* Path.Path;
-	const [keystore] = yield* required(ANDROID_SIGNING, 'Android release signing');
-	if (!(yield* fs.exists(keystore ?? '')))
+	const vars = yield* required(ANDROID_SIGNING, 'Android release signing');
+	const keystore = vars('ANDROID_KEYSTORE_FILE');
+	if (!(yield* fs.exists(keystore)))
 		return yield* new AppShellFailure({
 			message: `ANDROID_KEYSTORE_FILE ${keystore} does not exist.`
 		});
@@ -192,12 +202,13 @@ export const deploy = Effect.fn('AppShell.deploy')(function* (
 			yield* ios(appDir, config, 'upload');
 			continue;
 		}
-		const [accountFile] = yield* required(GOOGLE_PLAY, 'Google Play upload');
+		const vars = yield* required(GOOGLE_PLAY, 'Google Play upload');
+		const accountFile = vars('GOOGLE_PLAY_SERVICE_ACCOUNT_FILE');
 		const bundleFile = yield* androidBundle(appDir);
 		const versionCode = yield* uploadToInternalTrack({
 			packageName: config.id,
 			bundleFile,
-			accountFile: accountFile ?? ''
+			accountFile
 		});
 		yield* Console.log(`Released ${config.id} versionCode ${versionCode} to the internal track.`);
 	}

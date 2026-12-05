@@ -1,7 +1,17 @@
 import { Predicate } from 'effect';
+import type { Query } from '../client/contract.js';
+import type { Page, Values } from '../model/types.js';
 import { format_value as show, type EnumScope } from '../kinds/kind.js';
 import { flat } from '../read/aggregate.js';
-import type { SourceRows } from '../read/source.js';
+import { queryState, type ReadState } from '../read/state.js';
+
+/** A source's rows: a page (an aggregate's buckets) or an array. */
+export type SourceRows = Page<Values> | readonly Values[];
+export type ViewSource = Query<SourceRows> | readonly Values[];
+const local = (source: ViewSource): source is readonly Values[] => Array.isArray(source);
+/** The source's state: a local array is ready at once; a read is live while the view reads it. */
+export const sourceState = (source: ViewSource): ReadState<SourceRows> =>
+	local(source) ? { kind: 'ready', value: source } : queryState(source);
 
 const numeric = (raw: unknown): number | null => {
 	if (raw === null || raw === undefined) return null;

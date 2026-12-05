@@ -7,9 +7,10 @@ import { Effect } from 'effect';
 import { browser, required } from './view-fixture.ts';
 import { confirmDialog, element } from './elements.ts';
 import type { ComponentProps } from 'svelte';
-import { escapes, navigates, openSheets, popSheet, pushSheet } from '../src/primitives/sheet/dismiss.ts';
+import { openSheets, popSheet, pushSheet } from '../src/primitives/sheet/sheet.svelte';
+import { navigates } from '../src/primitives/sheet/drawer.svelte';
 import { logPreview, wantsOlder, type LogLine } from '../src/logs/logs.ts';
-import { offsets, windowOf } from '../src/primitives/virtual/virtual.ts';
+import { SizeTree, treeWindowOf } from '../src/primitives/virtual/virtual.ts';
 
 // after the DOM hook: static imports link before it registers
 const { flushSync, mount, tick, unmount } = await import('svelte');
@@ -121,33 +122,6 @@ it.live('sheet: blocked storage does not prevent opening or resizing', () =>
 	})
 );
 
-it.live('sheet: Esc closes only the topmost, never a handled or composing key', () =>
-	browser(async () => {
-		const a = {},
-			b = {};
-		assert.equal(
-			escapes({ key: 'Escape', defaultPrevented: false, isComposing: false }, b, [a, b]),
-			true
-		);
-		assert.equal(
-			escapes({ key: 'Escape', defaultPrevented: false, isComposing: false }, a, [a, b]),
-			false
-		);
-		assert.equal(
-			escapes({ key: 'Escape', defaultPrevented: true, isComposing: false }, b, [a, b]),
-			false
-		);
-		assert.equal(
-			escapes({ key: 'Escape', defaultPrevented: false, isComposing: true }, b, [a, b]),
-			false
-		);
-		assert.equal(
-			escapes({ key: 'Enter', defaultPrevented: false, isComposing: false }, b, [a, b]),
-			false
-		);
-	})
-);
-
 it.live('sheet: pushes are unique and popping an absent sheet leaves the top', () =>
 	browser(async () => {
 		const a = {};
@@ -211,10 +185,15 @@ it.live('drawer: closes on a nav tap and on a route change, not on other clicks'
 
 it.live('logs: a virtual window; older pages near the top', () =>
 	browser(async () => {
-		const offs = offsets([20, 60, 20, 20, 20]); // row 1 wrapped to three lines
-		assert.deepEqual(offs, [0, 20, 80, 100, 120, 140]);
-		assert.deepEqual(windowOf(offs, 70, 20, 0), { start: 1, end: 3 });
-		assert.deepEqual(windowOf(offs, 0, 1000, 2), { start: 0, end: 5 });
+		const heights = [20, 60, 20, 20, 20]; // row 1 wrapped to three lines
+		const tree = new SizeTree();
+		tree.rebuild(heights.length, (i) => heights[i] ?? 0);
+		assert.deepEqual(
+			Array.from({ length: heights.length + 1 }, (_, i) => tree.offset(i)),
+			[0, 20, 80, 100, 120, 140]
+		);
+		assert.deepEqual(treeWindowOf(tree, 70, 20, 0), { start: 1, end: 3 });
+		assert.deepEqual(treeWindowOf(tree, 0, 1000, 2), { start: 0, end: 5 });
 		assert.equal(wantsOlder(100, true, false), true);
 		assert.equal(wantsOlder(100, true, true), false);
 		assert.equal(wantsOlder(900, true, false), false);

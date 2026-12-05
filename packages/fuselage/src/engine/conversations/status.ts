@@ -1,6 +1,7 @@
 // Delivery status: one order for every provider. A message's status is the most advanced kind reported; a
 // terminal failure wins over anything after it; an auto-reply is recorded and never moves the status.
 import type { DeliveryKind } from '../../decl/runtime/integration.ts';
+import type { Json } from '../../decl/values.ts';
 import { Predicate } from 'effect';
 import { REPORTED_KINDS, type DeliveryReport } from '@norbital-ai/host-api';
 
@@ -9,7 +10,21 @@ const REPORTED: ReadonlySet<string> = new Set(REPORTED_KINDS);
 /** Whether a provider may report `kind` (a delivery event arriving from outside is checked here). */
 export const is_reported = (kind: string): kind is DeliveryReport['kind'] => REPORTED.has(kind);
 /** One entry of a message's timeline (`sys_message.delivery`, oldest first). `reply` is the inbound message's row id. */
-export type DeliveryEntry = Omit<DeliveryReport, 'kind'> & { kind: DeliveryKind; reply?: string };
+export type DeliveryEntry =
+	| DeliveryReport
+	| {
+			readonly kind: 'queued';
+			readonly at: string;
+			readonly provider: string;
+			readonly raw?: Json;
+	  }
+	| {
+			readonly kind: 'replied' | 'auto_replied';
+			readonly at: string;
+			readonly provider: string;
+			readonly reply?: string;
+			readonly raw?: Json;
+	  };
 
 export const sendRefusal = (
 	e: unknown

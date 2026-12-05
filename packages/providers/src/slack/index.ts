@@ -389,7 +389,7 @@ export function slack(): ProviderDef {
 }
 
 /** `X-Slack-Signature` over `v0:<timestamp>:<raw body>`; a timestamp more than five minutes off is a replay. */
-export function slackVerified(
+function slackVerified(
 	headers: Headers,
 	body: string,
 	secret: string,
@@ -420,7 +420,7 @@ const filesOf = (e: Readonly<Record<string, unknown>>): SlackFile[] =>
 		];
 	});
 /** One Events API callback → the wire message and its files, or `null` (a bot's own message, a change that is no edit, anything not a message). */
-export function slackEvent(payload: unknown, botUser: string): SlackMessage | null {
+function slackEvent(payload: unknown, botUser: string): SlackMessage | null {
 	if (
 		!Predicate.isObject(payload) ||
 		payload['type'] !== 'event_callback' ||

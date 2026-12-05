@@ -100,16 +100,17 @@ export type Run = <A, E>(
 ) => Promise<A>;
 
 /** The caller's HTTP client, else fetch (the caller's `fetch` when given). */
-export type HttpOptions = { http_client?: HttpClient.HttpClient; fetch?: typeof fetch };
+export type HttpOptions =
+	| { readonly http_client: HttpClient.HttpClient; readonly fetch?: never }
+	| { readonly http_client?: never; readonly fetch?: typeof fetch };
 /** Provides an adapter's HTTP client: `options.http_client`, else fetch. */
 export const provide_http =
 	(options: HttpOptions) =>
 	<A, E, R>(effect: Effect.Effect<A, E, R>) => {
-		const provided =
-			options.http_client === undefined
-				? effect.pipe(Effect.provide(FetchHttpClient.layer))
-				: effect.pipe(Effect.provideService(HttpClient.HttpClient, options.http_client));
-		return options.http_client === undefined && options.fetch !== undefined
-			? provided.pipe(Effect.provideService(FetchHttpClient.Fetch, options.fetch))
-			: provided;
+		if (options.http_client !== undefined)
+			return effect.pipe(Effect.provideService(HttpClient.HttpClient, options.http_client));
+		const provided = effect.pipe(Effect.provide(FetchHttpClient.layer));
+		return options.fetch === undefined
+			? provided
+			: provided.pipe(Effect.provideService(FetchHttpClient.Fetch, options.fetch));
 	};

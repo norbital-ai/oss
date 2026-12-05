@@ -4,7 +4,13 @@
 import { Effect } from 'effect';
 import { connect as netConnect, isIP, type Socket } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
-import { FacilityFailure, type TcpEndpoint, type TcpPort, type TcpSocket } from '../index.ts';
+import {
+	FacilityFailure,
+	type PortFailure,
+	type TcpEndpoint,
+	type TcpPort,
+	type TcpSocket
+} from '../index.ts';
 import { pinned_lookup, public_destination, type Address } from './net.ts';
 
 const failed = (error: unknown) =>
@@ -104,7 +110,7 @@ const web = (socket: Socket, endpoint: TcpEndpoint): TcpSocket => {
 
 type Destination = Effect.Effect<
 	{ readonly hostname: string; readonly addresses: readonly Address[] },
-	unknown
+	PortFailure
 >;
 const tcpOver = (check: (host: string, port: number) => Destination): TcpPort => ({
 	connect: (endpoint, signal) =>

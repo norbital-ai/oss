@@ -38,7 +38,7 @@ const parse = (
 	};
 };
 
-export const messenger: ChatPlatform = {
+export const messenger: ChatPlatform<'webhook'> = {
 	id: 'messenger',
 	name: { en: 'Messenger', zh: 'Messenger' },
 	description: { en: 'Facebook Page messages', zh: 'Facebook 主页消息' },
@@ -70,7 +70,7 @@ export const messenger: ChatPlatform = {
 			}),
 			'me'
 		);
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'webhook'> = {
 			account: page.name ?? page.id,
 			async deliver(request, body) {
 				const handshake = verified(request, body, verifyToken, appSecret);

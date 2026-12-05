@@ -72,7 +72,7 @@ writes `{ model, id }`. Cleared text writes `null`.
 	import Combobox from '../primitives/combobox/combobox.svelte';
 	import Textarea from '../primitives/textarea/textarea.svelte';
 	import { provideControls, ui_text } from '../primitives/utils.js';
-	import { COUNTRY_CODES, flagOf } from '../primitives/country-picker/country-picker.svelte';
+	import { COUNTRY_CODES, flagOf } from '../primitives/country-picker/countries.js';
 	import { field_entry } from './builtin/index.js';
 	import { renderer_of } from './context.js';
 	import TimeInput from './time-input.svelte';
@@ -136,7 +136,7 @@ writes `{ model, id }`. Cleared text writes `null`.
 	// a declared enum transition offers only the next states (and the current one) once the record has a state
 	const enumValues = $derived.by(() => {
 		if (kind.kind !== 'enum') return [];
-		const from = name === undefined ? '' : String(row[name] ?? '');
+		const from = String(row[name] ?? '');
 		const allowed = kind.transitions?.[from];
 		return allowed === undefined ? kind.values : [...new Set([from, ...allowed])];
 	});

@@ -39,16 +39,29 @@ A keyboard-driven menu at a textarea's caret, opened by trigger characters (`/` 
 
 	let { textarea, triggers }: CommandMenuProps = $props();
 	const t = ui_text();
+	type MenuPhase =
+		| { readonly status: 'loading' }
+		| { readonly status: 'ready'; readonly items: readonly CommandItem[] }
+		| { readonly status: 'error'; readonly message: string };
+	type MenuState =
+		| { readonly status: 'closed' }
+		| {
+				readonly status: 'open';
+				readonly found: Found;
+				readonly anchor: DOMRect;
+				readonly phase: MenuPhase;
+		  };
+
 	// raw: the trigger is compared by identity
-	let found = $state.raw<Found | null>(null),
-		items = $state.raw<readonly CommandItem[]>([]),
-		anchor = $state.raw<DOMRect | null>(null);
+	let menu = $state.raw<MenuState>({ status: 'closed' });
 	let list = $state<HTMLElement | null>(null);
-	let pending = $state(false);
 	let request_id = 0;
 	/** Esc closes the menu for this trigger until the writer types a new one. */
 	let dismissed = -1;
-	const open = $derived(found !== null && anchor !== null);
+	const open = $derived(menu.status === 'open');
+	const items = $derived<readonly CommandItem[]>(
+		menu.status === 'open' && menu.phase.status === 'ready' ? menu.phase.items : []
+	);
 	const lb = create_listbox({
 		items: () =>
 			items.map((item) => ({ value: item.id, label: item.label, disabled: item.disabled })),
@@ -104,23 +117,33 @@ A keyboard-driven menu at a textarea's caret, opened by trigger characters (`/` 
 				? null
 				: findTrigger(ta.value, ta.selectionStart, triggers);
 		if (f === null || f.start === dismissed) {
-			found = null;
+			menu = { status: 'closed' };
 			if (f === null) dismissed = -1;
 			return;
 		}
-		const same = found?.trigger === f.trigger && found.query === f.query && found.start === f.start;
-		found = f;
 		if (ta === null) return;
-		anchor = caretRect(ta, f.start);
-		if (same) return;
+		const nextAnchor = caretRect(ta, f.start);
+		if (
+			menu.status === 'open' &&
+			menu.found.trigger === f.trigger &&
+			menu.found.query === f.query &&
+			menu.found.start === f.start
+		) {
+			menu = { ...menu, found: f, anchor: nextAnchor };
+			return;
+		}
 		const current = ++request_id;
-		pending = true;
-		items = [];
+		menu = { status: 'open', found: f, anchor: nextAnchor, phase: { status: 'loading' } };
 		const work = f.trigger.items(f.query).pipe(
 			Effect.tap((next) =>
 				Effect.sync(() => {
-					if (current === request_id && found?.trigger === f.trigger && found.query === f.query) {
-						items = [...next];
+					if (
+						current === request_id &&
+						menu.status === 'open' &&
+						menu.found.trigger === f.trigger &&
+						menu.found.query === f.query
+					) {
+						menu = { ...menu, phase: { status: 'ready', items: [...next] } };
 						const initial = next.find((item) => !item.disabled && !item.back);
 						if (initial !== undefined) lb.highlight(initial.id);
 					}
@@ -130,16 +153,12 @@ A keyboard-driven menu at a textarea's caret, opened by trigger characters (`/` 
 				Effect.logWarning(error).pipe(
 					Effect.tap(() =>
 						Effect.sync(() => {
-							if (current === request_id)
-								items = [{ id: 'error', label: error.message, disabled: true }];
+							if (current === request_id && menu.status === 'open') {
+								menu = { ...menu, phase: { status: 'error', message: error.message } };
+							}
 						})
 					)
 				)
-			),
-			Effect.ensuring(
-				Effect.sync(() => {
-					if (current === request_id) pending = false;
-				})
 			)
 		);
 		if (request !== undefined) fork(FiberHandle.run(request, work));
@@ -147,14 +166,14 @@ A keyboard-driven menu at a textarea's caret, opened by trigger characters (`/` 
 	function pick(item: CommandItem) {
 		if (item.disabled) return;
 		const ta = textarea;
-		if (ta === null || found === null) return;
-		const r = applyItem(ta.value, found, ta.selectionStart, item);
+		if (ta === null || menu.status !== 'open') return;
+		const r = applyItem(ta.value, menu.found, ta.selectionStart, item);
 		ta.value = r.text;
 		ta.setSelectionRange(r.caret, r.caret);
 		ta.dispatchEvent(new Event('input', { bubbles: true }));
 		ta.focus();
 		item.run?.();
-		found = null;
+		menu = { status: 'closed' };
 		refresh();
 	}
 	function explore(item: CommandItem) {
@@ -162,7 +181,7 @@ A keyboard-driven menu at a textarea's caret, opened by trigger characters (`/` 
 		if (drill !== undefined) pick({ ...item, insert: drill.insert, keep: true });
 	}
 	function keydown(e: KeyboardEvent) {
-		if (!open || e.isComposing) return;
+		if (menu.status !== 'open' || e.isComposing) return;
 		if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
 			lb.input_attrs(open).onkeydown(e);
 		} else if (e.key === 'Enter' || e.key === 'Tab' || e.key === 'ArrowRight') {
@@ -175,14 +194,14 @@ A keyboard-driven menu at a textarea's caret, opened by trigger characters (`/` 
 		} else if (
 			e.key === 'Escape' ||
 			((e.key === 'Backspace' || e.key === 'ArrowLeft') &&
-				/^\S+\s$/.test(found?.query ?? '') &&
+				/^\S+\s$/.test(menu.found.query) &&
 				items.some((item) => item.back))
 		) {
 			const back = items.find((item) => item.back);
 			if (back) pick(back);
 			else {
-				dismissed = found?.start ?? -1;
-				found = null;
+				dismissed = menu.found.start;
+				menu = { status: 'closed' };
 			}
 		} else return;
 		// the owner's own Enter (send, submit) must not also fire
@@ -217,17 +236,18 @@ A keyboard-driven menu at a textarea's caret, opened by trigger characters (`/` 
 					return;
 				}
 			}
-			if (found !== null) {
-				dismissed = found.start;
-				found = null;
+			if (menu.status === 'open') {
+				dismissed = menu.found.start;
+				menu = { status: 'closed' };
 			}
 		}
 	});
 	const floating = create_floating({
 		open: () => open,
 		anchor: () => {
-			const rect = anchor;
-			return rect === null ? null : { getBoundingClientRect: () => rect };
+			if (menu.status !== 'open') return null;
+			const rect = menu.anchor;
+			return { getBoundingClientRect: () => rect };
 		},
 		side: 'bottom',
 		align: 'start',
@@ -240,18 +260,23 @@ A keyboard-driven menu at a textarea's caret, opened by trigger characters (`/` 
 </script>
 
 <div class="contents" {@attach lifetime}>
-	{#if open}
+	{#if menu.status === 'open'}
 		<div {@attach portal()} class="contents">
 			<div
 				{@attach floating.content}
 				{@attach dismiss.surface}
 				style={floating.style}
 				class="z-50 w-80 max-w-[calc(100vw-2rem)] rounded-control border bg-popover p-1 text-popover-foreground shadow-deep"
-				data-command-menu={found?.trigger.char}
+				data-command-menu={menu.found.trigger.char}
 			>
 					<ul bind:this={list} id={lb.id} role="listbox" class="max-h-72 overflow-auto">
-						{#if pending}<li role="status" class="px-2 py-2 text-sm text-muted-foreground">
+						{#if menu.phase.status === 'loading'}<li role="status" class="px-2 py-2 text-sm text-muted-foreground">
 								{t('searching')}
+							</li>{:else if menu.phase.status === 'error'}<li
+								role="alert"
+								class="px-2 py-2 text-sm text-destructive"
+							>
+								{menu.phase.message}
 							</li>{:else if items.length === 0}<li
 								role="status"
 								class="px-2 py-2 text-sm text-muted-foreground"

@@ -493,7 +493,7 @@ it('one Studio stream serves approval and preview and restores the merge outcome
 		preview: null, log: [], created_at: at, updated_at: at
 	};
 	let view: StudioView = {
-		commit: 'head', files: {}, changes: [], sections: null, log: [], preview: null, releases: [],
+		commit: 'head', files: {}, changes: [], manifest: { status: 'unbuilt' }, log: [], preview: null, releases: [],
 		change_sets: [change],
 		approvals: [{ id: 'ask', requestor: 'ana', conversation: 'rail-root', op: { op: 'change.merge', id: '1' }, at }]
 	};

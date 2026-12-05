@@ -13,7 +13,7 @@ export default bind_system_model('sys_conversation')({
 		owner: { kind: 'text', optional: true },
 		envoy: { kind: 'text', optional: true },
 		thread: { kind: 'text', optional: true },
-		kind: { kind: 'text', optional: true },
+		kind: { kind: 'enum', values: ['dm', 'group', 'email', 'task'], optional: true },
 		/** The integration instance a chat or mail thread travels on. */
 		integration: { kind: 'ref', to: 'sys_integration', optional: true, on_delete: 'cascade' },
 		/** Provider membership for personal sync, shared by the conversation rather than copied into every message. */
@@ -35,7 +35,7 @@ export default bind_system_model('sys_conversation')({
 		 * `run_js` file is classified by its bytes, and an executable or unrecognized binary is refused.
 		 */
 		outputs: { kind: 'json', default: [] },
-		status: { kind: 'text', default: 'idle' },
+		status: { kind: 'enum', values: ['idle', 'running', 'stopped'], default: 'idle' },
 		lease_until: { kind: 'instant', optional: true },
 		/** Archived by its owner: off the conversation list until unarchived; nothing else about it changes. */
 		archived_at: { kind: 'instant', optional: true },

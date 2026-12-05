@@ -1,6 +1,6 @@
 // Changing a filter field, operator or quantifier retains only representable input.
 import { type Resolved, type Catalog, resolve, type Offer, type FilterStep, childOf, manyOffers } from './catalog.js';
-import { CmpSchema, type Op, type Node, type Arg, type Quant } from './node.js';
+import { CmpSchema, isManyScope, type Op, type Node, type Arg, type Quant } from './node.js';
 import { litKind, type FilterVariables, varError, operandsFor, fieldsFor, operatorsFor, valueKind } from './operators.js';
 import { argOf, fieldNodes } from './where.js';
 
@@ -151,28 +151,43 @@ export function selectQuantifier(
 	q: Quant
 ): Extract<Node, { t: 'many' }> {
 	if (q === m.q) return m;
-	if (q === 'some' || q === 'none' || q === 'every') return { t: 'many', rel: m.rel, q, of: m.of };
+	if (q === 'some' || q === 'none' || q === 'every')
+		return {
+			t: 'many',
+			rel: m.rel,
+			q,
+			of: isManyScope(m) ? m.of : []
+		};
 	const mo = manyOffers(offers, prefix, m.rel);
 	const at = q === 'count' ? mo.count : mo.aggs.filter((o) => aggFn(o) === q);
 	const first = at[0];
 	if (first === undefined) return m;
+	const prevOp = isManyScope(m) ? undefined : m.op;
+	const prevN = isManyScope(m) ? null : m.n;
+	if (q === 'count') {
+		const comparisons = at.map((offer) => offer.op).filter(Schema.is(CmpSchema));
+		const op = prevOp !== undefined && comparisons.includes(prevOp) ? prevOp : comparisons[0];
+		if (op === undefined) return m;
+		const nextN = aggregateValue(cat, childOf(cat, model, m.rel) ?? '', 'count', undefined, prevN);
+		return { t: 'many', rel: m.rel, q: 'count', op, n: typeof nextN === 'number' ? nextN : null };
+	}
+	const prevField =
+		m.q === 'sum' || m.q === 'min' || m.q === 'max' || m.q === 'avg' ? m.field : undefined;
 	const field =
-		q === 'count'
-			? undefined
-			: at.some((o) => aggOf(o) === m.field)
-				? m.field
-				: (aggOf(first) ?? undefined);
-	const fieldOffers = q === 'count' ? at : at.filter((o) => aggOf(o) === field);
+		prevField !== undefined && at.some((o) => aggOf(o) === prevField)
+			? prevField
+			: (aggOf(first) ?? undefined);
+	if (field === undefined) return m;
+	const fieldOffers = at.filter((o) => aggOf(o) === field);
 	const comparisons = fieldOffers.map((offer) => offer.op).filter(Schema.is(CmpSchema));
-	const op = m.op !== undefined && comparisons.includes(m.op) ? m.op : comparisons[0];
+	const op = prevOp !== undefined && comparisons.includes(prevOp) ? prevOp : comparisons[0];
 	if (op === undefined) return m;
 	return {
 		t: 'many',
 		rel: m.rel,
 		q,
-		of: [],
+		field,
 		op,
-		n: aggregateValue(cat, childOf(cat, model, m.rel) ?? '', q, field, m.n),
-		...(field === undefined ? {} : { field })
+		n: aggregateValue(cat, childOf(cat, model, m.rel) ?? '', q, field, prevN)
 	};
 }

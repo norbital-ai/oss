@@ -7,9 +7,8 @@
 	import { observe_once, fork } from '@norbital-ai/ui/effect';
 	import { Effect } from 'effect';
 	import { Grid, Stack } from '@norbital-ai/ui/layout';
-	import { Button, Input, Label, PinInput, Spinner } from '@norbital-ai/ui';
+	import { Button, Input, Label, PhoneInput, PinInput, Spinner, type UiContext } from '@norbital-ai/ui';
 	import { AccessCard } from '@norbital-ai/ui/brand';
-	import PhoneField from './PhoneField.svelte';
 	import { based } from '../nav.ts';
 	import type { ShellApi } from '../api-types.ts';
 
@@ -44,39 +43,82 @@
 	let phone = $state<string | null>(given !== '' && !given.includes('@') ? given : null);
 	let code = $state('');
 	let form = $state<HTMLFormElement>();
-	let sent = $state(false);
+	type RequestStatus =
+		| { readonly kind: 'idle' }
+		| { readonly kind: 'submitting' }
+		| { readonly kind: 'failed'; readonly message: string };
+	type SignInFlow =
+		| { readonly step: 'address'; readonly status: RequestStatus }
+		| {
+				readonly step: 'code';
+				readonly target: string;
+				readonly channel: 'sms' | 'whatsapp';
+				readonly status: RequestStatus;
+		  };
+	let flow = $state<SignInFlow>({ step: 'address', status: { kind: 'idle' } });
 	/** A mobile number's code: texted (the default) or sent over WhatsApp, the member's choice. */
 	let via = $state<'sms' | 'whatsapp'>('sms');
-	let busy = $state(false);
-	let error = $state<string | null>(null);
+	const sent = $derived(flow.step === 'code');
+	const busy = $derived(flow.status.kind === 'submitting');
+	const error = $derived(flow.status.kind === 'failed' ? flow.status.message : null);
 	const current = $derived(mode ?? (byEmail ? 'email' : 'phone'));
 	const joins = $derived(methods.current?.signup.includes(current) ?? false);
 	const address = $derived(current === 'phone' ? (phone ?? '') : email);
+	const phoneCtx: UiContext = {
+		ui: {
+			kinds: {
+				get locale() {
+					return methods.current?.locale ?? navigator.language;
+				}
+			}
+		}
+	};
 
 	function submit(event: SubmitEvent): void {
 		event.preventDefault();
-		if (methods.loading || busy) return;
-		busy = true;
-		error = null;
-		const verifying = sent,
-			target = address,
-			digits = code,
-			channel = via;
+		if (methods.loading || flow.status.kind === 'submitting') return;
+		const snapshot = flow;
+		const target = snapshot.step === 'code' ? snapshot.target : address;
+		const digits = code;
+		const channel = snapshot.step === 'code' ? snapshot.channel : via;
+		flow =
+			snapshot.step === 'code'
+				? { ...snapshot, status: { kind: 'submitting' } }
+				: { step: 'address', status: { kind: 'submitting' } };
 		let navigating = false;
 		fork(
 			Effect.gen(function* () {
-				const r = verifying
-					? yield* Effect.result(api.verify(target, digits))
-					: yield* Effect.result(api.send_code(target, channel));
-				if (r._tag === 'Failure') return void (error = r.failure.message);
-				if (verifying) {
+				const r =
+					snapshot.step === 'code'
+						? yield* Effect.result(api.verify(target, digits))
+						: yield* Effect.result(api.send_code(target, channel));
+				if (r._tag === 'Failure') {
+					flow =
+						snapshot.step === 'code'
+							? {
+									step: 'code',
+									target: snapshot.target,
+									channel: snapshot.channel,
+									status: { kind: 'failed', message: r.failure.message }
+								}
+							: { step: 'address', status: { kind: 'failed', message: r.failure.message } };
+					return;
+				}
+				if (snapshot.step === 'code') {
 					navigating = true;
 					location.assign(based(next));
-				} else sent = true;
+				} else {
+					flow = { step: 'code', target, channel, status: { kind: 'idle' } };
+				}
 			}).pipe(
 				Effect.ensuring(
 					Effect.sync(() => {
-						busy = navigating;
+						if (!navigating && flow.status.kind === 'submitting') {
+							flow =
+								flow.step === 'code'
+									? { ...flow, status: { kind: 'idle' } }
+									: { step: 'address', status: { kind: 'idle' } };
+						}
 					})
 				)
 			)
@@ -88,7 +130,7 @@
 	eyebrow={handle || workspace ? t('Signing in to') : undefined}
 	name={workspace || handle}
 	title={sent ? t('Enter your code') : joins ? t('Sign in or sign up') : t('Sign in')}
-	description={sent ? t('Sent to {email}').replace('{email}', address) : undefined}
+	description={flow.step === 'code' ? t('Sent to {email}').replace('{email}', flow.target) : undefined}
 >
 	<form onsubmit={submit} bind:this={form} aria-busy={methods.loading || busy}>
 		<fieldset disabled={methods.loading || busy}>
@@ -108,13 +150,13 @@
 					<Stack gap="xs">
 						<Label for="fuselage-phone" class="text-foreground">{t('Mobile number')}</Label>
 						{#key methods.current?.locale ?? navigator.language}
-							<PhoneField
+							<PhoneInput
+								ctx={phoneCtx}
 								id="fuselage-phone"
-								locale={methods.current?.locale ?? navigator.language}
 								value={phone}
 								on_change={(v) => {
 									mode = 'phone';
-									phone = v;
+									phone = typeof v === 'string' ? v : null;
 								}}
 							/>
 						{/key}
@@ -184,7 +226,7 @@
 						class="text-sm underline underline-offset-4 text-muted-foreground hover:text-foreground"
 						onclick={() => {
 							mode = current === 'phone' ? 'email' : 'phone';
-							error = null;
+							flow = { step: 'address', status: { kind: 'idle' } };
 						}}
 					>
 						{current === 'phone' ? t('Use email instead') : t('Use a mobile number instead')}
@@ -201,9 +243,8 @@
 				disabled={busy}
 				class="underline underline-offset-4 hover:text-foreground"
 				onclick={() => {
-					sent = false;
+					flow = { step: 'address', status: { kind: 'idle' } };
 					code = '';
-					error = null;
 				}}
 			>
 				{current === 'phone' ? t('Change number') : t('Change email')}

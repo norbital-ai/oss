@@ -78,9 +78,9 @@ export const ENTITY_ICONS = {
 } as const;
 
 type EntityCategory = keyof typeof ENTITY_ICONS;
-type EntityName<C extends EntityCategory> = keyof (typeof ENTITY_ICONS)[C];
+export type EntityName = { [C in EntityCategory]: keyof (typeof ENTITY_ICONS)[C] }[EntityCategory];
 
-export function resolveIcon(name: EntityName<EntityCategory> | string): string {
+export function resolveIcon(name: EntityName | (string & {})): string {
 	for (const category of Object.values(ENTITY_ICONS)) {
 		const icon = Object.entries(category).find(([key]) => key === name)?.[1];
 		if (icon !== undefined) return icon;

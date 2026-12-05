@@ -614,29 +614,41 @@ const crop = Effect.fn('Image.crop')(function* (bytes: Uint8Array, box: CropBox)
 		);
 	return output;
 });
-const Job = Schema.Struct({
-	bytes: Schema.declare((value: unknown): value is Uint8Array => value instanceof Uint8Array),
-	maxEdge: Schema.optionalKey(Schema.Number),
-	crop: Schema.optionalKey(ImageCrop),
-	preview: Schema.optionalKey(Schema.Struct({ maxEdge: ImagePreviewSize, mime: ImagePreviewMimeSchema }))
-});
+const bytesSchema = Schema.declare(
+	(value: unknown): value is Uint8Array => value instanceof Uint8Array
+);
+const Job = Schema.Union([
+	Schema.Struct({ kind: Schema.Literal('facts'), bytes: bytesSchema }),
+	Schema.Struct({ kind: Schema.Literal('jpeg'), bytes: bytesSchema, maxEdge: Schema.Number }),
+	Schema.Struct({ kind: Schema.Literal('crop'), bytes: bytesSchema, crop: ImageCrop }),
+	Schema.Struct({
+		kind: Schema.Literal('preview'),
+		bytes: bytesSchema,
+		maxEdge: ImagePreviewSize,
+		mime: ImagePreviewMimeSchema
+	})
+]);
 type Outcome = Effect.Success<ReturnType<typeof facts>> | Uint8Array | ImagePreview;
+if (parentPort === null) throw new Error('image-worker requires parentPort');
 const outcome: Exit.Exit<Outcome, ImageError> = await Effect.runPromiseExit(
 	Schema.decodeUnknownEffect(Job)(workerData).pipe(
 		Effect.mapError(failed),
-		Effect.flatMap((job): Effect.Effect<Outcome, ImageError> =>
-			job.crop !== undefined
-				? crop(job.bytes, job.crop)
-				: job.preview !== undefined
-					? preview(job.bytes, job.preview.mime, job.preview.maxEdge)
-					: job.maxEdge === undefined
-						? facts(job.bytes)
-						: derive(job.bytes, job.maxEdge)
-		)
+		Effect.flatMap((job): Effect.Effect<Outcome, ImageError> => {
+			switch (job.kind) {
+				case 'facts':
+					return facts(job.bytes);
+				case 'jpeg':
+					return derive(job.bytes, job.maxEdge);
+				case 'crop':
+					return crop(job.bytes, job.crop);
+				case 'preview':
+					return preview(job.bytes, job.mime, job.maxEdge);
+			}
+		})
 	)
 );
 if (Exit.isFailure(outcome)) {
 	const error = Cause.squash(outcome.cause);
 	throw new Error(error instanceof Error ? error.message : Cause.pretty(outcome.cause));
 }
-parentPort?.postMessage(outcome.value);
+parentPort.postMessage(outcome.value);

@@ -24,7 +24,7 @@ const reject: Edge = { by: DECIDERS, to: 'Rejected', reason: 'required', rollbac
 /** The requester takes their own open request back: the same restore as a rejection. */
 const withdraw: Edge = { by: ['requester'], to: 'Withdrawn', reason: 'optional', rollback: true };
 
-export const MACHINE: { readonly [S in ApprovalState]: { readonly [M in ApprovalMove]?: Edge } } = {
+const MACHINE: { readonly [S in ApprovalState]: { readonly [M in ApprovalMove]?: Edge } } = {
 	Pending: {
 		approve: { by: ['approver'], to: 'next', reason: 'optional' },
 		reject,

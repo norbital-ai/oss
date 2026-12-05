@@ -207,7 +207,9 @@ export default {
   followup: { body: function* (input) { return input.order; } }
  }
 };`);
-const fixture = (options: Extract<TestOptions, { artifact?: never }> = {}) =>
+const fixture = (
+	options: Omit<Extract<TestOptions, { manifest: object }>, 'manifest'> = {}
+) =>
 	Effect.gen(function* () {
 		const context = yield* Layer.build(
 			TestWorkspace.layer({

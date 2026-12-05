@@ -43,25 +43,36 @@ Edits a saved native filter (`where` and `order_by`) of one model, apart from an
 	const kinds = $derived(ctx.ui.kinds);
 	const catalog = $derived(savedFilterCatalog(kinds.catalog ?? {}));
 	const sortFields = $derived(sortable(catalog[model], true, catalog));
+	type SavedState =
+		| { readonly status: 'unsupported'; readonly notice: string }
+		| { readonly status: 'editable'; readonly notice: string | null };
+	type OfferSpec = {
+		readonly model: string;
+		readonly fields: ReturnType<typeof localFilterFields>;
+	};
+	type OffersState =
+		| { readonly status: 'idle' }
+		| { readonly status: 'loading'; readonly spec: OfferSpec; readonly generation: number }
+		| { readonly status: 'loaded'; readonly spec: OfferSpec; readonly offers: readonly Offer[] }
+		| { readonly status: 'failed'; readonly spec: OfferSpec };
+
 	let rows = $state<readonly Node[]>([]);
 	let order = $state<readonly SortKey[]>([]);
-	let notice = $state<string | null>(null);
+	let saved = $state<SavedState>({ status: 'editable', notice: null });
 	let describeSteps = $state<readonly DescribeStep[]>([]);
 	const upsertStep = (step: DescribeStep) => {
 		const idx = describeSteps.findIndex((s) => s.id === step.id);
 		describeSteps =
 			idx >= 0 ? describeSteps.map((s, i) => (i === idx ? step : s)) : [...describeSteps, step];
 	};
-	let unsupported = $state(false);
 	let source = $state('');
 	let sourceVariables: FilterVariables | undefined;
-	let offers = $state<readonly Offer[]>([]);
-	const offerSpec = $derived({ model, fields: localFilterFields(model, catalog[model]) });
-	let loaded = $state.raw<typeof offerSpec | null>(null);
-	let loading: typeof offerSpec | null = null;
-	let generation = 0;
+	const offerSpec = $derived<OfferSpec>({ model, fields: localFilterFields(model, catalog[model]) });
+	let offersState = $state.raw<OffersState>({ status: 'idle' });
+	let offerGeneration = 0;
 	const savedOffers = $derived.by(() => {
-		const base = loaded === offerSpec ? offers : [];
+		const base =
+			offersState.status === 'loaded' && offersState.spec === offerSpec ? offersState.offers : [];
 		const extra: Offer[] = [];
 		for (const [name, field] of Object.entries(kinds.catalog?.[model]?.fields ?? {})) {
 			if (!field.hidden) continue;
@@ -100,12 +111,10 @@ Edits a saved native filter (`where` and `order_by`) of one model, apart from an
 			const parsed = parse(value);
 			rows = parsed?.rows ?? [];
 			order = parsed?.order ?? [];
-			unsupported = parsed === null;
-			notice =
+			saved =
 				parsed === null
-					? msg(fuselage, 'view.unsupportedSaved'
-						)
-					: null;
+					? { status: 'unsupported', notice: msg(fuselage, 'view.unsupportedSaved') }
+					: { status: 'editable', notice: null };
 			source = key;
 			sourceVariables = variables;
 		}
@@ -124,22 +133,35 @@ Edits a saved native filter (`where` and `order_by`) of one model, apart from an
 	const loadOffers = () =>
 		Effect.suspend(() => {
 			const spec = offerSpec;
-			if (fuselage.options === undefined || loaded === spec || loading === spec) return Effect.void;
-			loading = spec;
-			const request = ++generation;
+			if (
+				fuselage.options === undefined ||
+				((offersState.status === 'loaded' || offersState.status === 'loading') &&
+					offersState.spec === spec)
+			)
+				return Effect.void;
+			const generation = ++offerGeneration;
+			offersState = { status: 'loading', spec, generation };
 			return fuselage.options(spec.model, spec.fields).pipe(
 				Effect.tap((result) =>
 					Effect.sync(() => {
-						if (request === generation) {
-							offers = result.fields;
-							loaded = spec;
+						if (offersState.status === 'loading' && offersState.generation === generation) {
+							offersState = { status: 'loaded', spec, offers: result.fields };
 						}
 					})
 				),
-				Effect.catch(() => Effect.void),
-				Effect.ensuring(
+				Effect.tapCause((cause) => Effect.logWarning('Failed to load filter options', cause)),
+				Effect.catch(() =>
 					Effect.sync(() => {
-						if (request === generation) loading = null;
+						if (offersState.status === 'loading' && offersState.generation === generation) {
+							offersState = { status: 'failed', spec };
+						}
+					})
+				),
+				Effect.onInterrupt(() =>
+					Effect.sync(() => {
+						if (offersState.status === 'loading' && offersState.generation === generation) {
+							offersState = { status: 'idle' };
+						}
 					})
 				)
 			);
@@ -158,7 +180,7 @@ Edits a saved native filter (`where` and `order_by`) of one model, apart from an
 			return offerSpec;
 		},
 		get notice() {
-			return notice;
+			return saved.notice;
 		},
 		get describeSteps() {
 			return describeSteps;
@@ -167,22 +189,21 @@ Edits a saved native filter (`where` and `order_by`) of one model, apart from an
 		setRows(next: readonly Node[]) {
 			if (readonly) return;
 			rows = next;
-			notice = null;
+			saved = { status: 'editable', notice: null };
 			changed();
 		},
 		setOrder(next: readonly SortKey[]) {
 			if (readonly) return;
 			order = next;
-			notice = null;
+			saved = { status: 'editable', notice: null };
 			changed();
 		},
 		clear() {
 			if (readonly) return;
 			rows = [];
 			order = [];
-			notice = null;
 			describeSteps = [];
-			unsupported = false;
+			saved = { status: 'editable', notice: null };
 			changed();
 		},
 		describe(text: string) {
@@ -198,18 +219,18 @@ Edits a saved native filter (`where` and `order_by`) of one model, apart from an
 								describeSteps = result.steps;
 							const parsed = parse(result);
 							if (parsed === null) {
-								notice = msg(fuselage, 'view.describeFailed');
+								saved = { status: 'editable', notice: msg(fuselage, 'view.describeFailed') };
 								return false;
 							}
 							rows = parsed.rows;
 							if (result.order_by !== undefined) order = parsed.order;
-							notice = null;
+							saved = { status: 'editable', notice: null };
 							changed();
 							return true;
 						}),
 						Effect.catch((error) =>
 							Effect.sync(() => {
-								notice = error.message;
+								saved = { status: 'editable', notice: error.message };
 								return false;
 							})
 						)
@@ -219,8 +240,8 @@ Edits a saved native filter (`where` and `order_by`) of one model, apart from an
 	};
 </script>
 
-{#if unsupported}
-	<p role="alert" class="text-destructive text-sm">{notice}</p>
+{#if saved.status === 'unsupported'}
+	<p role="alert" class="text-destructive text-sm">{saved.notice}</p>
 	<pre
 		class="bg-muted/30 mt-2 max-h-64 overflow-auto rounded-md border p-2 text-xs text-muted-foreground"
 		data-saved-filter>{JSON.stringify(

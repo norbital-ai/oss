@@ -36,7 +36,7 @@ Every field is required unless `optional: true`. Exact shape: `import('@norbital
 ## Syncs, notices & custom fields
 
 - `+<sync>.sync.ts` beside `+model.ts`: `sync('<model>', '<sync>', { ... })`.
-- **Remote sync:** `with: '<integration>'`, required `policies` (no `actor.*` except `actor.instance`), optional `every`/partitions, `read` (`rows` with `$id`/`$version`/`$deleted`, `cursor`, `more`), `write` (returns `$id`/`$version` or `null`). Engine owns no-echo, FIFO, idempotency, retries, backoff (1m→1h), approval wait, rollback, dead letters, and fan-out across active accounts.
+- **Remote sync:** `with: '<integration>'`, required `policies` (no `actor.*` except `actor.instance`), optional `every` (minimum `'5min'`)/partitions, `read` (`rows` with `$id`/`$version`/`$deleted`, `cursor`, `more`), batched `write: function* (changes, ctx)` returning positional `SyncWriteAck[]` (`{ id, $id, $version? } | null` per change). Engine owns no-echo, FIFO batching (up to 100 rows), idempotency, retries, backoff (1m→1h), approval wait, rollback, dead letters, and fan-out across active accounts.
 - **File sync:** `with: 'file'`, `parser` (or custom IANA `type`/extensions/generator), optional schema/context; runs under caller's grants/scope; one refusal rolls back the file.
 - Per-verb `effect` sends custom notices via `ctx.notify`; PDFs of records use `ctx.convert.record`.
 - `custom_field({ description, shape, validate? })` + optional light `+renderer.svelte` (`{ view }` with `on_change`).

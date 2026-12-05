@@ -246,6 +246,7 @@ export const smartThrottle = Effect.fn('SmartThrottle.make')(function* (cfg: Thr
 		}).pipe(
 			Effect.timeoutOption('4 seconds'),
 			Effect.map((result) => (Option.isSome(result) ? result.value : undefined)),
+			Effect.tapCause(Effect.logWarning),
 			Effect.catch(() => Effect.succeed(undefined))
 		);
 		const attachmentState = (r: (typeof pending)[number]) =>

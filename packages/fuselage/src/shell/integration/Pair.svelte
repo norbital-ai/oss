@@ -4,7 +4,7 @@
 	method's own fields, QR, pairing code, or OAuth sign-in. Secrets are masked and cleared once sent.
 -->
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import { everySecond } from '../seconds.ts';
 	import { Effect } from 'effect';
 	import { fork } from '@norbital-ai/ui/effect';
@@ -53,12 +53,22 @@
 				.includes(search.trim().toLowerCase())
 		)
 	);
-	/** The operator's pick; `''` is "choose again". Otherwise the host's active provider, or the only one there is. */
-	let picked = $state<string | null>(null);
+	/** The operator's provider pick: auto (host's active or sole provider), explicit chooser, or a selected provider id. */
+	let picked = $state<
+		| { readonly kind: 'auto' }
+		| { readonly kind: 'choose' }
+		| { readonly kind: 'selected'; readonly id: string }
+	>({ kind: 'auto' });
 	const choice = $derived(
-		providers.find(
-			(p) => p.id === (picked ?? c?.provider ?? (providers.length === 1 ? providers[0]?.id : null))
-		)
+		picked.kind === 'choose'
+			? undefined
+			: providers.find(
+					(p) =>
+						p.id ===
+						(picked.kind === 'selected'
+							? picked.id
+							: (c?.provider ?? (providers.length === 1 ? providers[0]?.id : null)))
+				)
 	);
 	const copied = (k: string): string | null => {
 		const u = aboutOf(c)[k];
@@ -79,10 +89,7 @@
 	const consoleLink = $derived(choice?.setup.steps.find((s) => s.href !== undefined)?.href ?? null);
 	const pairing = $derived(c?.pairing ?? null);
 	const shown = $derived(
-		c?.state !== 'error' &&
-			pairing !== null &&
-			(pairing.kind === 'qr' || pairing.kind === 'code') &&
-			pairing.value !== null
+		c?.state !== 'error' && pairing !== null && (pairing.kind === 'qr' || pairing.kind === 'code')
 			? pairing
 			: null
 	);
@@ -101,11 +108,8 @@
 			? null
 			: Math.max(0, Math.ceil((expiresAt - now) / 1000))
 	);
-	const signIn = $derived(
-		c?.state !== 'error' && pairing?.kind === 'oauth' && pairing.value !== null
-			? pairing.value
-			: null
-	);
+	const oauth = $derived(c?.state !== 'error' && pairing?.kind === 'oauth' ? pairing : null);
+	const signIn = $derived(oauth?.value ?? null);
 	function popup(url: string): void {
 		if (window.open(url, 'fuselage-oauth', 'popup,width=520,height=720') === null)
 			window.location.assign(url);
@@ -124,7 +128,7 @@
 	}
 	const start = () => startFor(choice);
 	function pickProvider(p: ProviderChoice): void {
-		picked = p.id;
+		picked = { kind: 'selected', id: p.id };
 		values = {};
 		const hasFields = (p.setup.fields ?? []).length > 0;
 		if (!hasFields && (p.setup.kind === 'qr' || p.setup.kind === 'oauth')) {
@@ -134,7 +138,7 @@
 	const waiting = $derived(c?.state === 'pairing' || c?.state === 'connecting');
 	// a provider asking mid-pairing (`form`, or a single `credential`) outranks the description's own fields
 	const fields = $derived<readonly SetupField[]>(
-		pairing?.kind === 'form' && pairing.fields !== undefined
+		pairing?.kind === 'form'
 			? pairing.fields
 			: pairing?.kind === 'credential'
 				? [{ name: 'credential', label: pairing.label ?? t('Credential'), secret: true }]
@@ -164,9 +168,11 @@
 				cancel !== undefined)
 	);
 	$effect(() => {
-		if (on_footer === undefined) return;
-		on_footer(hasFooter ? sheetFooter : null);
-		return () => on_footer(null);
+		const report = on_footer;
+		if (report === undefined) return;
+		const next = hasFooter ? sheetFooter : null;
+		untrack(() => report(next));
+		return () => untrack(() => report(null));
 	});
 </script>
 
@@ -174,7 +180,7 @@
 	{#if choice !== undefined && c?.state !== 'connecting'}
 		<Cluster gap="sm" align="center">
 			{#if providers.length > 1 && c?.stored !== true && shown === null && signIn === null && !waiting}
-				<Button variant="ghost" disabled={busy} onclick={() => (picked = '')}>
+				<Button variant="ghost" disabled={busy} onclick={() => (picked = { kind: 'choose' })}>
 					{t('Choose another method')}
 				</Button>
 			{/if}
@@ -201,7 +207,7 @@
 						popup(signIn);
 					}}
 				>
-					{t(pairing?.label ?? 'Sign in')}
+					{t(oauth?.label ?? 'Sign in')}
 				</Button>
 			{:else if choice.setup.kind === 'oauth' && !waiting}
 				<Button
@@ -360,7 +366,7 @@
 						</Button>
 					{/if}
 					{#if providers.length > 1 && on_footer === undefined}
-						<Button variant="ghost" disabled={busy || c?.stored === true} onclick={() => (picked = '')}>
+						<Button variant="ghost" disabled={busy || c?.stored === true} onclick={() => (picked = { kind: 'choose' })}>
 							{t('Choose another method')}
 						</Button>
 					{/if}
@@ -386,7 +392,7 @@
 				{:else if shown.kind === 'qr'}
 					<!-- Scanners need a white quiet zone, so the code stays on paper in both themes. -->
 					<Qr
-						value={shown.value ?? ''}
+						value={shown.value}
 						alt={t('Scannable code for {instance}').replace('{instance}', c?.instance ?? '')}
 						size={220}
 						class="rounded-md bg-white p-2.5 shadow-xs"
@@ -425,7 +431,7 @@
 							if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
 							event.preventDefault();
 							popup(signIn);
-						}}>{t(pairing?.label ?? 'Sign in')}</Button
+						}}>{t(oauth?.label ?? 'Sign in')}</Button
 					>
 				{/if}
 				<p class="max-w-sm text-meta" aria-live="polite">

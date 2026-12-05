@@ -41,7 +41,7 @@ const parse = (
 	return { ...base, text, files, ...(reply_to === undefined ? {} : { reply_to }) };
 };
 
-export const instagram: ChatPlatform = {
+export const instagram: ChatPlatform<'webhook'> = {
 	id: 'instagram',
 	name: { en: 'Instagram', zh: 'Instagram' },
 	description: { en: 'Instagram Direct messages', zh: 'Instagram 私信' },
@@ -76,7 +76,7 @@ export const instagram: ChatPlatform = {
 				auth,
 				body
 			);
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'webhook'> = {
 			account: profile.username ?? profile.name ?? accountId,
 			async deliver(request, body) {
 				const handshake = verified(request, body, verifyToken, appSecret);

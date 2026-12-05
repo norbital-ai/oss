@@ -142,8 +142,9 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 		);
 	});
 	const hits = $derived(options.current ?? []);
-	const loading = $derived(options.loading);
-	const failed = $derived(options.error !== undefined);
+	const status = $derived<'idle' | 'loading' | 'failed'>(
+		options.loading ? 'loading' : options.error !== undefined ? 'failed' : 'idle'
+	);
 	let chosen = $state<Hit | null>(null);
 	const current = $derived(
 		chosen?.id === value
@@ -217,8 +218,7 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 		{readonly}
 		{disabled}
 		{invalid}
-		{loading}
-		{failed}
+		{status}
 		clearable
 		options={hits.map((h) => ({ value: h.id, label: h.text }))}
 		{value}

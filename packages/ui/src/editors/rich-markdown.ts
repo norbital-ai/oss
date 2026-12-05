@@ -7,16 +7,6 @@ import StarterKit from '@tiptap/starter-kit';
 
 export type { Editor };
 
-/** What the editor tells its owner: each edit as Markdown, each transaction/selection/focus change, key interception, and pictures. */
-export type RichMarkdownHooks = {
-	readonly on_markdown: (markdown: string) => void;
-	readonly on_transaction: () => void;
-	readonly on_focus?: (focused: boolean) => void;
-	readonly on_keydown?: (event: KeyboardEvent) => boolean;
-	/** Pictures pasted or dropped at a document position; `false` leaves the event to the editor (no pictures taken). */
-	readonly on_pictures: (files: readonly File[], at: number | null) => boolean;
-};
-
 const pictures = (list: FileList | null | undefined): File[] =>
 	[...(list ?? [])].filter((file) => file.type.startsWith('image/'));
 
@@ -31,7 +21,14 @@ export const rich_markdown = (
 		readonly label: string | undefined;
 		readonly id: string | undefined;
 	},
-	hooks: RichMarkdownHooks
+	hooks: {
+		readonly on_markdown: (markdown: string) => void;
+		readonly on_transaction: () => void;
+		readonly on_focus?: (focused: boolean) => void;
+		readonly on_keydown?: (event: KeyboardEvent) => boolean;
+		/** Pictures pasted or dropped at a document position; `false` leaves the event to the editor (no pictures taken). */
+		readonly on_pictures: (files: readonly File[], at: number | null) => boolean;
+	}
 ): Editor =>
 	new Editor({
 		element,

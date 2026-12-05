@@ -58,21 +58,25 @@ export const lockText = (fuselage: Pick<ViewFuselage, 't'>, a: RowApproval | nul
 /** A record the viewer may edit while its request asks for changes: saving it resubmits the request. */
 export const resubmits = (row: unknown): boolean => approvalOf(row)?.state === 'ChangesRequested';
 
+const APPROVAL_STATUS_WORDS: Readonly<Record<ApprovalView['status'], string>> = {
+	Pending: 'Pending',
+	ChangesRequested: 'Changes requested',
+	Approved: 'Approved',
+	Rejected: 'Rejected',
+	Superseded: 'Superseded',
+	Withdrawn: 'Withdrawn'
+};
+
+export const isApprovalStatus = (status: string): status is ApprovalView['status'] =>
+	Object.hasOwn(APPROVAL_STATUS_WORDS, status);
+
 /** One status label for a request (the scope selector, the panel's head). */
-export function approvalStatus(fuselage: Pick<ViewFuselage, 't'>, status: string): string {
-	const words: Readonly<Record<string, string>> = {
-		Pending: 'Pending',
-		ChangesRequested: 'Changes requested',
-		Approved: 'Approved',
-		Rejected: 'Rejected',
-		Superseded: 'Superseded',
-		Withdrawn: 'Withdrawn'
-	};
-	return catalogText(fuselage, `approval.status.${status}`, words[status] ?? status);
+export function approvalStatus(fuselage: Pick<ViewFuselage, 't'>, status: ApprovalView['status']): string {
+	return catalogText(fuselage, `approval.status.${status}`, APPROVAL_STATUS_WORDS[status]);
 }
 
 /** Where a request stands in a record's history: "Waiting for approval" while pending, else its status in words. */
-export const historyStatus = (fuselage: Pick<ViewFuselage, 't'>, status: string): string =>
+export const historyStatus = (fuselage: Pick<ViewFuselage, 't'>, status: ApprovalView['status']): string =>
 	status === 'Pending' ? msg(fuselage, 'approval.waiting') : approvalStatus(fuselage, status);
 
 const MOVE_TEXT: Readonly<Record<ApprovalView['log'][number]['move'], string>> = {

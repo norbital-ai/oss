@@ -1,7 +1,7 @@
 // The shell's browser half: the page context (the data client plus `href` and `agent`), the
 // shell's own routes, and the visitor fetch that names the page's app and spends one Turnstile token per request that
 // needs one.
-import { Clock, Context, Effect, Layer, Option, Queue, Schema, Stream } from 'effect';
+import { Clock, Effect, Option, Queue, Schema, Stream } from 'effect';
 
 import { equal_json } from '@norbital-ai/store/kind';
 import type { Json } from '../decl/values.ts';
@@ -11,7 +11,6 @@ import { create_fuselage, page_live_mode, type FuselageConfig } from '../page/fu
 import { file_ref } from '../page/file-ref.ts';
 import { toast, type UiContext } from '@norbital-ai/ui';
 import { run } from '@norbital-ai/ui/effect';
-import type { ShellMountConfig } from './mount.ts';
 import { integration_clients, integration_offers } from '../page/integrations.ts';
 import type { IntegrationSetupEntry } from './integration/setup.ts';
 import { resolve_device, type DeviceApi } from '../page/device.ts';
@@ -190,7 +189,12 @@ export function shell_api(
 					reply.outcome.kind === 'running') &&
 				options.after_mutation !== undefined
 			)
-				yield* options.after_mutation().pipe(Effect.ignore);
+				yield* options.after_mutation().pipe(
+					Effect.tapCause((cause) =>
+						Effect.logWarning('Snapshot refresh after mutation failed', cause)
+					),
+					Effect.ignore
+				);
 			return reply.outcome;
 		});
 	return {
@@ -202,7 +206,17 @@ export function shell_api(
 				const response = yield* transport
 					.requestSse(`${SHELL}/tour/plan`, input, (raw) => {
 						const event = decodeEvent(raw);
-						if (Option.isNone(event)) return;
+						if (Option.isNone(event)) {
+							if (raw.trim() !== '') {
+								console.warn('[fuselage] Malformed tour plan SSE event:', raw);
+								failure ??= {
+									code: 'protocol',
+									message: 'The server returned an unexpected response.',
+									status: 200
+								};
+							}
+							return;
+						}
 						if (event.value.t === 'step') onStep?.(event.value.step);
 						else if (event.value.t === 'done') done = event.value.value;
 						else
@@ -619,6 +633,7 @@ export function shell_fuselage(
 		device?: DeviceApi;
 		/** A kiosk page's client names its kiosk on every request (header) and stream (query). */
 		kiosk?: () => string | null;
+		billing_paused?: () => void;
 	} = {}
 ) {
 	return Effect.gen(function* () {
@@ -668,10 +683,12 @@ export function shell_fuselage(
 				: { messages: options.messages }),
 			...(f === undefined ? {} : { fetch: f }),
 			...(open_stream === undefined ? {} : { open_stream }),
+			...(options.billing_paused === undefined ? {} : { on_billing_paused: options.billing_paused }),
 			contract: boot.contract
 		});
 		const agent = options.agent ?? agent_panel();
 		const api = shell_api(options.fetch, {
+			...(options.billing_paused === undefined ? {} : { billing_paused: options.billing_paused }),
 			after_mutation: () => (page_live_mode() === 'snapshot' ? client.refresh() : Effect.void)
 		});
 		const instances = integration_clients({
@@ -773,9 +790,3 @@ export const page_context = (
 	}: ShellFuselage,
 	ui: UiContext['ui']
 ): ShellPageContext => ({ ...authored, ui });
-
-/** Each shell mount owns its configured runtime and every child resource. */
-class ShellConfiguration extends Context.Service<ShellConfiguration, ShellMountConfig>()(
-	'@norbital-ai/fuselage/ShellConfiguration'
-) {}
-export const ShellLive = (config: ShellMountConfig) => Layer.succeed(ShellConfiguration, config);

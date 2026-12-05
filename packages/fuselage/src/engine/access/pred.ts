@@ -36,5 +36,11 @@ export const toOwnSql = (
 	twoValued?: boolean
 ): Effect.Effect<string, FuselageError> =>
 	toPred(m, model, w).pipe(
-		Effect.flatMap((p) => own_pred_sql(p, row, c, twoValued).pipe(Effect.mapError(from_store)))
+		Effect.flatMap((p) =>
+			own_pred_sql(p, row, {
+				mode: 'params',
+				bind: c,
+				...(twoValued === undefined ? {} : { twoValued })
+			}).pipe(Effect.mapError(from_store))
+		)
 	);

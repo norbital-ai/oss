@@ -22,10 +22,15 @@
 	} = $props();
 
 	const alertsState = observe_once(() => api.alerts());
-	let saving = $state(false);
-	let testing = $state(false);
-	let error = $state<string | null>(null);
-	let statusMessage = $state<string | null>(null);
+	type ActionState =
+		| { readonly kind: 'idle' }
+		| { readonly kind: 'saving' }
+		| { readonly kind: 'testing' }
+		| { readonly kind: 'succeeded'; readonly message: string }
+		| { readonly kind: 'failed'; readonly message: string };
+	let action = $state<ActionState>({ kind: 'idle' });
+	const saving = $derived(action.kind === 'saving');
+	const testing = $derived(action.kind === 'testing');
 
 	let enabled = $state(false);
 	let emailsText = $state('');
@@ -92,25 +97,29 @@
 
 	const save = (event: SubmitEvent) => {
 		event.preventDefault();
-		error = null;
-		statusMessage = null;
 		const cooldown = parseIntInRange(cooldownMinutes, 1, 1440);
 		if (cooldown === null) {
-			error = t('Repeat cooldown must be between 1 and 1440 minutes.');
+			action = { kind: 'failed', message: t('Repeat cooldown must be between 1 and 1440 minutes.') };
 			return;
 		}
 		const threshold = aiSpendEnabled ? parseIntInRange(aiSpendThreshold, 1, 100) : null;
 		if (aiSpendEnabled && threshold === null) {
-			error = t('AI spend threshold must be between 1 and 100%.');
+			action = { kind: 'failed', message: t('AI spend threshold must be between 1 and 100%.') };
 			return;
 		}
 		const emails = normalizedEmails;
 		if (enabled && !notifyAdmins && emails.length === 0) {
-			error = t('Enable admin inbox alerts or add at least one email recipient.');
+			action = {
+				kind: 'failed',
+				message: t('Enable admin inbox alerts or add at least one email recipient.')
+			};
 			return;
 		}
 		if (enabled && !automationFailed && !integrationFailed && threshold === null) {
-			error = t('Select at least one alert trigger when alerts are enabled.');
+			action = {
+				kind: 'failed',
+				message: t('Select at least one alert trigger when alerts are enabled.')
+			};
 			return;
 		}
 		const payload: WorkspaceAlerts = {
@@ -122,25 +131,25 @@
 			integration_failed: integrationFailed,
 			ai_spend_threshold_pct: threshold
 		};
-		saving = true;
+		action = { kind: 'saving' };
 		fork(
 			api.save_alerts(payload).pipe(
 				Effect.tap(() =>
 					Effect.sync(() => {
 						const msg = t('Workspace alert settings saved.');
-						statusMessage = msg;
+						action = { kind: 'succeeded', message: msg };
 						toast.success(msg);
 					})
 				),
 				Effect.andThen(alertsState.refetch()),
 				Effect.catch((cause) =>
 					Effect.sync(() => {
-						error = cause.message;
+						action = { kind: 'failed', message: cause.message };
 					})
 				),
 				Effect.ensuring(
 					Effect.sync(() => {
-						saving = false;
+						if (action.kind === 'saving') action = { kind: 'idle' };
 					})
 				)
 			)
@@ -148,15 +157,16 @@
 	};
 
 	const sendTest = () => {
-		error = null;
-		statusMessage = null;
-		testing = true;
+		action = { kind: 'testing' };
 		fork(
 			api.test_alert().pipe(
 				Effect.tap((result) =>
 					Effect.sync(() => {
 						if (!result.sent) {
-							error = result.reason ?? t('Could not deliver test alert.');
+							action = {
+								kind: 'failed',
+								message: result.reason ?? t('Could not deliver test alert.')
+							};
 							return;
 						}
 						const parts: string[] = [];
@@ -164,19 +174,19 @@
 						if (result.emailed.length > 0)
 							parts.push(`${t('emailed')} ${result.emailed.join(', ')}`);
 						const msg = `${t('Test alert delivered')} (${parts.join(' · ')}).`;
-						statusMessage = msg;
+						action = { kind: 'succeeded', message: msg };
 						toast.success(msg);
 					})
 				),
 				Effect.andThen(alertsState.refetch()),
 				Effect.catch((cause) =>
 					Effect.sync(() => {
-						error = cause.message;
+						action = { kind: 'failed', message: cause.message };
 					})
 				),
 				Effect.ensuring(
 					Effect.sync(() => {
-						testing = false;
+						if (action.kind === 'testing') action = { kind: 'idle' };
 					})
 				)
 			)
@@ -234,19 +244,19 @@
 				</div>
 			</div>
 
-			{#if error !== null}
+			{#if action.kind === 'failed'}
 				<p
 					role="alert"
 					class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-destructive"
 				>
-					{error}
+					{action.message}
 				</p>
-			{:else if statusMessage !== null}
+			{:else if action.kind === 'succeeded'}
 				<p
 					role="status"
 					class="rounded-md border border-border bg-muted/40 px-3 py-2 text-foreground"
 				>
-					{statusMessage}
+					{action.message}
 				</p>
 			{/if}
 

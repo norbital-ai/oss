@@ -116,17 +116,20 @@ function computeCoords(
  * `--available-height`/`--available-width` CSS variables and LIFO dismiss.
  */
 export function create_floating(options: FloatingOptions) {
+	type FloatingLayout = {
+		readonly x: number;
+		readonly y: number;
+		readonly side: FloatingSide;
+		readonly anchorWidth: number;
+		readonly availableWidth: number;
+		readonly availableHeight: number;
+		readonly originX: string;
+		readonly originY: string;
+	};
+
 	let anchorRef = $state.raw<FloatingAnchor | null>(null);
 	let contentEl = $state.raw<HTMLElement | null>(null);
-	let x = $state(0);
-	let y = $state(0);
-	let actualSide = $state<FloatingSide | null>(null);
-	let anchorWidth = $state(0);
-	let availableWidth = $state(0);
-	let availableHeight = $state(0);
-	let originX = $state('50%');
-	let originY = $state('50%');
-	let positioned = $state(false);
+	let layout = $state.raw<FloatingLayout | null>(null);
 
 	const resolvedAnchor = () => options.anchor?.() ?? anchorRef;
 	const preferredSide = () =>
@@ -178,7 +181,7 @@ export function create_floating(options: FloatingOptions) {
 			if (height === 0) height = cRect.height || childRect?.height || contentEl.scrollHeight || 0;
 		}
 
-		anchorWidth = aRect.width;
+		const anchorWidth = aRect.width;
 		let side = preferredSide();
 		const align = preferredAlign();
 		const sOff = sideOffsetOf();
@@ -210,32 +213,44 @@ export function create_floating(options: FloatingOptions) {
 		const nextY = Math.round(Math.max(pad, Math.min(pos.y, Math.max(pad, vh - height - pad))));
 		const anchorCenterX = aRect.left + aRect.width / 2;
 		const anchorCenterY = aRect.top + aRect.height / 2;
-		if (side === 'top' || side === 'bottom') {
-			originX =
-				width > 0 ? `${Math.round(Math.max(0, Math.min(width, anchorCenterX - nextX)))}px` : '50%';
-			originY = side === 'top' ? '100%' : '0%';
-			availableWidth = Math.max(0, Math.round(vw - pad * 2));
-			availableHeight = Math.max(
-				0,
-				Math.round(side === 'bottom' ? vh - aRect.bottom - sOff - pad : aRect.top - sOff - pad)
-			);
-		} else {
-			originX = side === 'left' ? '100%' : '0%';
-			originY =
-				height > 0
-					? `${Math.round(Math.max(0, Math.min(height, anchorCenterY - nextY)))}px`
-					: '50%';
-			availableWidth = Math.max(
-				0,
-				Math.round(side === 'right' ? vw - aRect.right - sOff - pad : aRect.left - sOff - pad)
-			);
-			availableHeight = Math.max(0, Math.round(vh - pad * 2));
-		}
+		const horizontal = side === 'top' || side === 'bottom';
+		const originX = horizontal
+			? width > 0
+				? `${Math.round(Math.max(0, Math.min(width, anchorCenterX - nextX)))}px`
+				: '50%'
+			: side === 'left'
+				? '100%'
+				: '0%';
+		const originY = horizontal
+			? side === 'top'
+				? '100%'
+				: '0%'
+			: height > 0
+				? `${Math.round(Math.max(0, Math.min(height, anchorCenterY - nextY)))}px`
+				: '50%';
+		const availableWidth = horizontal
+			? Math.max(0, Math.round(vw - pad * 2))
+			: Math.max(
+					0,
+					Math.round(side === 'right' ? vw - aRect.right - sOff - pad : aRect.left - sOff - pad)
+				);
+		const availableHeight = horizontal
+			? Math.max(
+					0,
+					Math.round(side === 'bottom' ? vh - aRect.bottom - sOff - pad : aRect.top - sOff - pad)
+				)
+			: Math.max(0, Math.round(vh - pad * 2));
 
-		x = nextX;
-		y = nextY;
-		actualSide = side;
-		positioned = true;
+		layout = {
+			x: nextX,
+			y: nextY,
+			side,
+			anchorWidth,
+			availableWidth,
+			availableHeight,
+			originX,
+			originY
+		};
 	}
 
 	// Listener lifecycle: tracks only open state and attached DOM nodes so option changes never churn observers.
@@ -243,10 +258,7 @@ export function create_floating(options: FloatingOptions) {
 		const anchorNode = resolvedAnchor();
 		const contentNode = contentEl;
 		if (!options.open() || anchorNode === null || contentNode === null) {
-			positioned = false;
-			x = 0;
-			y = 0;
-			actualSide = null;
+			layout = null;
 			return;
 		}
 		let raf = 0;
@@ -301,25 +313,25 @@ export function create_floating(options: FloatingOptions) {
 
 	return {
 		get x() {
-			return x;
+			return layout?.x ?? 0;
 		},
 		get y() {
-			return y;
+			return layout?.y ?? 0;
 		},
 		get side() {
-			return actualSide ?? preferredSide();
+			return layout?.side ?? preferredSide();
 		},
 		get anchor_width() {
-			return anchorWidth;
+			return layout?.anchorWidth ?? 0;
 		},
 		get available_width() {
-			return availableWidth;
+			return layout?.availableWidth ?? 0;
 		},
 		get available_height() {
-			return availableHeight;
+			return layout?.availableHeight ?? 0;
 		},
 		get positioned() {
-			return positioned;
+			return layout !== null;
 		},
 		get topmost() {
 			return dismiss.topmost;
@@ -328,13 +340,14 @@ export function create_floating(options: FloatingOptions) {
 			return dismiss.depth;
 		},
 		get style() {
+			if (layout === null) {
+				return 'position:fixed;left:0px;top:0px;z-index:50;--anchor-width:0px;opacity:0;pointer-events:none;';
+			}
 			const avail =
-				availableHeight > 0
-					? `--available-width:${availableWidth}px;--available-height:${availableHeight}px;`
+				layout.availableHeight > 0
+					? `--available-width:${layout.availableWidth}px;--available-height:${layout.availableHeight}px;`
 					: '';
-			return positioned
-				? `position:fixed;left:${x}px;top:${y}px;z-index:50;--anchor-width:${anchorWidth}px;${avail}--floating-origin-x:${originX};--floating-origin-y:${originY};`
-				: `position:fixed;left:0px;top:0px;z-index:50;--anchor-width:${anchorWidth}px;opacity:0;pointer-events:none;`;
+			return `position:fixed;left:${layout.x}px;top:${layout.y}px;z-index:50;--anchor-width:${layout.anchorWidth}px;${avail}--floating-origin-x:${layout.originX};--floating-origin-y:${layout.originY};`;
 		},
 		/** Sets a programmatic element or virtual `{ x, y }` / `DOMRect` anchor. */
 		set_anchor(next: FloatingAnchor | null) {

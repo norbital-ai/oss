@@ -1,19 +1,61 @@
-import { Schema } from 'effect';
+import { Option, Schema } from 'effect';
 import { shell_zh } from './i18n.ts';
 import { command_center_tabs, type NavNode, type ShellBoot } from './nav.ts';
 
 export type TourMenu = 'more' | 'account';
-export interface TourTarget {
-	id: string;
-	label: string;
-	parent?: string;
-	menu?: TourMenu;
-	groups?: readonly string[];
-	path?: string;
-	scope?: true;
-	toolbar?: string;
-	panel?: 'envoys' | 'connections';
-}
+const Absent = Schema.optionalKey(Schema.Never);
+const tourTargetBase = {
+	id: Schema.String,
+	label: Schema.String
+};
+const TourTargetSchema = Schema.Union([
+	Schema.Struct({
+		...tourTargetBase,
+		path: Schema.String,
+		panel: Schema.Literals(['envoys', 'connections']),
+		menu: Absent,
+		groups: Absent,
+		scope: Absent,
+		toolbar: Absent
+	}),
+	Schema.Struct({
+		...tourTargetBase,
+		path: Schema.String,
+		scope: Schema.optionalKey(Schema.Literal(true)),
+		toolbar: Schema.optionalKey(Schema.String),
+		menu: Absent,
+		groups: Absent,
+		panel: Absent
+	}),
+	Schema.Struct({
+		...tourTargetBase,
+		menu: Schema.Literals(['more', 'account']),
+		groups: Absent,
+		path: Absent,
+		scope: Absent,
+		toolbar: Absent,
+		panel: Absent
+	}),
+	Schema.Struct({
+		...tourTargetBase,
+		groups: Schema.Array(Schema.String),
+		menu: Absent,
+		path: Absent,
+		scope: Absent,
+		toolbar: Absent,
+		panel: Absent
+	}),
+	Schema.Struct({
+		...tourTargetBase,
+		menu: Absent,
+		groups: Absent,
+		path: Absent,
+		scope: Absent,
+		toolbar: Absent,
+		panel: Absent
+	})
+]);
+export type TourTarget = typeof TourTargetSchema.Type & { readonly parent?: string };
 type TourAccess = Pick<
 	ShellBoot,
 	'actor' | 'visitor' | 'preview' | 'workspace' | 'surfaces' | 'ai_unconfigured'
@@ -187,7 +229,7 @@ export const TourPlan = Schema.Union([
 	Schema.Struct({ outcome: Schema.Literal('gibberish'), message: Schema.String })
 ]);
 /** One live or completed progress step streamed while `POST /__fuselage/shell/tour/plan` runs. */
-export const TourPlanStepSchema = Schema.Struct({
+const TourPlanStepSchema = Schema.Struct({
 	id: Schema.String,
 	label: Schema.String,
 	detail: Schema.optionalKey(Schema.String),
@@ -206,6 +248,7 @@ export const TourPlanStreamEvent = Schema.Union([
 	})
 ]);
 export type TourPlanStreamEvent = typeof TourPlanStreamEvent.Type;
+const decodeJsonString = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String));
 /**
  * Verified target labels seen so far in a streaming JSON guide reply: only unique IDs present in this member's
  * catalogue are echoed, so unverified model text never reaches the progress display.
@@ -220,13 +263,9 @@ export function matchedStreamTargets(
 	const labels: string[] = [];
 	const pattern = /"id"\s*:\s*"((?:[^"\\]|\\.)*)"/g;
 	for (const match of partial.matchAll(pattern)) {
-		let id: unknown;
-		try {
-			id = JSON.parse(`"${match[1]}"`);
-		} catch {
-			continue;
-		}
-		if (typeof id !== 'string' || seen.has(id)) continue;
+		const decoded = decodeJsonString(`"${match[1]}"`);
+		if (Option.isNone(decoded) || seen.has(decoded.value)) continue;
+		const id = decoded.value;
 		const matches = catalogue.filter((item) => item.id === id);
 		const target = matches[0];
 		if (matches.length !== 1 || !target) continue;
@@ -257,18 +296,7 @@ export const TourPosition = Schema.Struct({
 	revision: Schema.Int,
 	/** The page path this step runs on when moving across pages (including returning via Back or Repeat). */
 	path: Schema.optionalKey(Schema.String),
-	target: Schema.NullOr(
-		Schema.Struct({
-			id: Schema.String,
-			label: Schema.String,
-			groups: Schema.optionalKey(Schema.Array(Schema.String)),
-			menu: Schema.optionalKey(Schema.Literals(['more', 'account'])),
-			path: Schema.optionalKey(Schema.String),
-			scope: Schema.optionalKey(Schema.Literal(true)),
-			toolbar: Schema.optionalKey(Schema.String),
-			panel: Schema.optionalKey(Schema.Literals(['envoys', 'connections']))
-		})
-	)
+	target: Schema.NullOr(TourTargetSchema)
 });
 
 /** Check the complete model reply before accepting any of it. Insert the trusted reveal prerequisites. */

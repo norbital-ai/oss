@@ -261,28 +261,29 @@ it.live(
 					}
 				})
 			);
-			yield* browser(() => openMenu(target));
-			assert.equal(element<HTMLButtonElement>(menuRow('delete'), 'button').disabled, true);
-			element<HTMLButtonElement>(target, '[data-view-actions]').click();
+			assert.equal(target.querySelector('[data-bulk-delete]'), null);
 			select(target, 'c').click();
 			yield* browser(settle);
-			yield* browser(() => openMenu(target));
-			yield* browser(() => press('delete'));
+			element<HTMLButtonElement>(target, '[data-selection] [data-bulk-delete]').click();
+			yield* browser(settle);
 			yield* browser(() => answer(false));
 			assert.deepEqual(acts, []);
 			assert.equal(select(target, 'c').getAttribute('aria-checked'), 'true');
-			yield* browser(() => openMenu(target));
-			yield* browser(() => press('delete'));
+			element<HTMLButtonElement>(target, '[data-selection] [data-bulk-delete]').click();
+			yield* browser(settle);
 			yield* browser(() => answer(true));
-			yield* browser(() => openMenu(target));
-			assert.equal(menuRow('delete').dataset.status, 'failed');
 			assert.equal(
-				textOf(element(menuRow('delete'), '[data-menu-error]')),
+				element<HTMLButtonElement>(target, '[data-selection] [data-bulk-delete]').dataset.status,
+				'failed'
+			);
+			assert.equal(
+				textOf(element(target, '[data-selection] [data-bulk-delete-error]')),
 				'0 deleted, 1 kept: Deletion is locked'
 			);
 			assert.equal(select(target, 'c').getAttribute('aria-checked'), 'true');
 			refuse = false;
-			yield* browser(() => press('delete'));
+			element<HTMLButtonElement>(target, '[data-selection] [data-bulk-delete]').click();
+			yield* browser(settle);
 			yield* browser(() => answer(true));
 			assert.deepEqual(acts, [
 				{ callable: 'jobs.delete', input: [{ target: { id: 'c', revision: 1 } }] },

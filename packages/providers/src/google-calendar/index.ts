@@ -710,7 +710,7 @@ const zonedInstant = (text: string): string => {
 	return DateTime.formatIso(at.value);
 };
 /** One Google event → the driver's `CalendarEvent`, or `null` without an id. */
-export function calendarEvent(e: Obj): CalendarEvent | null {
+function calendarEvent(e: Obj): CalendarEvent | null {
 	type Time = CalendarEvent['start'];
 	const id = str(e['id']);
 	if (id === null) return null;

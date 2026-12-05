@@ -33,32 +33,32 @@ type GuestIsolatesPort = HostPorts['guests'];
 type GuestSessionOptions = Parameters<GuestIsolatesPort['open']>[1];
 type HostCallOutcome = readonly [ok: true, value: unknown] | readonly [ok: false, message: string];
 
+type GuestFn = (...args: readonly unknown[]) => unknown;
 type Prelude = {
-	readonly start: (...args: readonly unknown[]) => unknown;
-	readonly take: () => unknown;
-	readonly give: (...args: readonly unknown[]) => unknown;
+	readonly start: GuestFn;
+	readonly take: GuestFn;
+	readonly give: GuestFn;
 };
 
-const fnSchema = <F>() => Schema.declare((value: unknown): value is F => typeof value === 'function');
+const GuestFnSchema = Schema.declare((value: unknown): value is GuestFn => typeof value === 'function');
 const BootstrapSchema = Schema.Struct({
-	copy: fnSchema<(value: unknown) => unknown>(),
-	wrapBridge:
-		fnSchema<
-			(
-				hostCall: (...args: readonly unknown[]) => HostCallOutcome
-			) => (...args: readonly unknown[]) => unknown
-		>(),
-	arm: fnSchema<(target: (...args: readonly unknown[]) => unknown, args: readonly unknown[]) => void>(),
-	disarm: fnSchema<() => void>(),
-	takeResult: fnSchema<() => Readonly<{ ok: boolean; value: unknown }>>()
+	copy: GuestFnSchema,
+	wrapBridge: GuestFnSchema,
+	arm: GuestFnSchema,
+	disarm: GuestFnSchema,
+	takeResult: GuestFnSchema
 });
 type GuestBootstrap = typeof BootstrapSchema.Type;
+const TakeResultSchema = Schema.Struct({
+	ok: Schema.Boolean,
+	value: Schema.Unknown
+});
 const decodeBootstrap = Schema.decodeUnknownSync(BootstrapSchema);
-const callback = fnSchema<(...args: readonly unknown[]) => unknown>();
-const decodeCallback = Schema.decodeUnknownSync(callback);
+const decodeCallback = Schema.decodeUnknownSync(GuestFnSchema);
 const decodePrelude = Schema.decodeUnknownSync(
-	Schema.Struct({ start: callback, take: callback, give: callback })
+	Schema.Struct({ start: GuestFnSchema, take: GuestFnSchema, give: GuestFnSchema })
 );
+const decodeTakeResult = Schema.decodeUnknownSync(TakeResultSchema);
 
 /**
  * Guest-realm membrane bootstrap evaluated before any prelude or guest code runs:
@@ -129,18 +129,20 @@ const BOOTSTRAP = new vm.Script(
 		};
 	}
 
-	let pendingFn = null;
-	let pendingArgs = null;
-	let pendingResult = undefined;
-	let hasPendingResult = false;
+	function makeState(tag) {
+		const next = _create(null);
+		next.tag = tag;
+		return next;
+	}
+	let state = makeState('idle');
 	function runTurn() {
-		const fn = pendingFn;
-		const args = pendingArgs;
-		pendingFn = null;
-		pendingArgs = null;
-		if (fn === null) return;
-		pendingResult = _apply(fn, undefined, args);
-		hasPendingResult = true;
+		if (state.tag !== 'armed') return;
+		const fn = state.fn;
+		const args = state.args;
+		state = makeState('idle');
+		const done = makeState('done');
+		done.value = _apply(fn, undefined, args);
+		state = done;
 	}
 	_defineProperty(globalThis, _symbolFor('norbital.fuselage.turn'), {
 		value: runTurn,
@@ -153,21 +155,20 @@ const BOOTSTRAP = new vm.Script(
 		copy,
 		wrapBridge,
 		arm(fn, args) {
-			pendingFn = fn;
-			pendingArgs = args;
-			pendingResult = undefined;
-			hasPendingResult = false;
+			const armed = makeState('armed');
+			armed.fn = fn;
+			armed.args = args;
+			state = armed;
 		},
 		disarm() {
-			pendingFn = null;
-			pendingArgs = null;
+			state = makeState('idle');
 		},
 		takeResult() {
+			const current = state;
+			state = makeState('idle');
 			const result = _create(null);
-			result.ok = hasPendingResult;
-			result.value = pendingResult;
-			pendingResult = undefined;
-			hasPendingResult = false;
+			result.ok = current.tag === 'done';
+			result.value = current.tag === 'done' ? current.value : undefined;
 			return result;
 		}
 	};
@@ -257,7 +258,7 @@ const withinCall = (
 	bootstrap.arm(target, args);
 	try {
 		RUN.runInContext(context, { timeout: Math.max(1, Math.ceil(timeout)) });
-		const { ok, value } = bootstrap.takeResult();
+		const { ok, value } = decodeTakeResult(bootstrap.takeResult());
 		if (!ok) throw new Error('the guest slice did not complete');
 		return value;
 	} finally {
@@ -299,7 +300,7 @@ export type NodeGuestsOptions = {
 type Session = {
 	readonly context: vm.Context;
 	readonly bootstrap: GuestBootstrap;
-	api: Prelude | undefined;
+	readonly api: Prelude;
 	used: bigint;
 	readonly said: GuestSaid;
 };
@@ -316,12 +317,15 @@ export const node_guests = (options: NodeGuestsOptions = {}): GuestIsolatesPort 
 	const over = failure('cpu_budget', `the invocation used its ${budget} ms of guest CPU`);
 	const sessions = new Map<string, Session>();
 	/**
-	 * One run of the session; a failed run ends it. The vm watchdog counts wall time, so a run it stops is billed what
+	 * One run of a session; a failed run ends it. The vm watchdog counts wall time, so a run it stops is billed what
 	 * was left of the budget, its own CPU when that is more.
 	 */
-	const run = <A>(id: string, signal: AbortSignal, work: (session: Session, timeoutMs: number) => A): A => {
-		const session = sessions.get(id);
-		if (session === undefined) throw new Error('the guest session is closed');
+	const runSession = <A>(
+		id: string,
+		session: Session,
+		signal: AbortSignal,
+		work: (session: Session, timeoutMs: number) => A
+	): A => {
 		const left = limit - session.used,
 			from = process.threadCpuUsage();
 		const bill = (nanos: bigint) => {
@@ -346,6 +350,11 @@ export const node_guests = (options: NodeGuestsOptions = {}): GuestIsolatesPort 
 					: hostError(error);
 		}
 	};
+	const run = <A>(id: string, signal: AbortSignal, work: (session: Session, timeoutMs: number) => A): A => {
+		const session = sessions.get(id);
+		if (session === undefined) throw new Error('the guest session is closed');
+		return runSession(id, session, signal, work);
+	};
 	/** A turn: its runs, then `take()` and what `$0` said since the last turn. */
 	const turn = async (
 		id: string,
@@ -353,22 +362,18 @@ export const node_guests = (options: NodeGuestsOptions = {}): GuestIsolatesPort 
 		invocation?: (
 			api: Prelude,
 			copy: GuestBootstrap['copy']
-		) => readonly [target: (...args: readonly unknown[]) => unknown, args: readonly unknown[]]
+		) => readonly [target: GuestFn, args: readonly unknown[]]
 	) => {
-		const api = (session: Session) => {
-			if (session.api === undefined) throw new Error('the guest session did not open');
-			return session.api;
-		};
 		if (invocation !== undefined)
 			run(id, signal, (session, timeoutMs) => {
-				const [target, args] = invocation(api(session), session.bootstrap.copy);
+				const [target, args] = invocation(session.api, session.bootstrap.copy);
 				return withinCall(session.context, session.bootstrap, timeoutMs, target, args);
 			});
 		try {
 			const taken = await Schema.decodeUnknownPromise(GuestTaken)(
 				structuredClone(
 					run(id, signal, (session, timeoutMs) =>
-						withinCall(session.context, session.bootstrap, timeoutMs, api(session).take, [])
+						withinCall(session.context, session.bootstrap, timeoutMs, session.api.take, [])
 					)
 				)
 			);
@@ -400,14 +405,14 @@ export const node_guests = (options: NodeGuestsOptions = {}): GuestIsolatesPort 
 			const module = compiled(program.source, 'guest.mjs', () =>
 				module_script(program.source, refuseImport)
 			);
-			sessions.set(id, { context, bootstrap, api: undefined, used: 0n, said });
-			run(id, signal, (opened, timeoutMs) => {
+			const opening: Session = { context, bootstrap, api, used: 0n, said };
+			runSession(id, opening, signal, (opened, timeoutMs) => {
 				const exported = module.runInContext(opened.context, {
 					timeout: Math.max(1, Math.ceil(timeoutMs))
 				});
 				Reflect.set(opened.context, '__fuselageGuest', exported);
-				opened.api = api;
 			});
+			sessions.set(id, opening);
 			return id;
 		},
 		start: (id, start, signal) =>

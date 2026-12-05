@@ -27,7 +27,7 @@ import * as NodeServices from '@effect/platform-node/NodeServices';
 import pg from 'pg';
 import type { Facilities, Serving } from '@norbital-ai/host-api';
 import { PgliteDb, PostgresDb, Pristine, tenant_db_port } from '@norbital-ai/host-api/node';
-import { host, type Facility, type HostSettings, type Provider } from '@norbital-ai/fuselage-server/host';
+import { host, type HostSettings } from '@norbital-ai/fuselage-server/host';
 
 const env = (name: string): string | undefined => {
 	const value = process.env[name]?.trim();
@@ -63,20 +63,88 @@ const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(public_url.hostnam
 if (public_url.protocol !== 'https:' && !(public_url.protocol === 'http:' && loopback))
 	throw new Error('FUSELAGE_PUBLIC_URL must be https:// unless its host is loopback');
 
-const providers: { [F in Facility]?: Provider } = {};
-for (const f of ['AI_SYS_1', 'AI_SYS_2', 'AI_EMBED', 'GEO', 'CONVERT', 'WEB', 'SEARCH'] as const) {
-	const provider = env(`FUSELAGE_${f}_PROVIDER`),
-		endpoint = env(`FUSELAGE_${f}_ENDPOINT`),
-		credential = env(`FUSELAGE_${f}_CREDENTIAL`);
-	if (provider !== undefined)
-		providers[f] = {
+const aiSys1 = (() => {
+	const provider = env('FUSELAGE_AI_SYS_1_PROVIDER');
+	if (provider === undefined) return undefined;
+	if (provider === 'decisions' || provider === 'openai-decisions')
+		return {
 			provider,
-			...(endpoint === undefined ? {} : { endpoint }),
+			endpoint: required('FUSELAGE_AI_SYS_1_ENDPOINT'),
+			credential: required('FUSELAGE_AI_SYS_1_CREDENTIAL')
+		} as const;
+	if (provider === 'openai') {
+		const credential = env('FUSELAGE_AI_SYS_1_CREDENTIAL');
+		return {
+			provider,
+			endpoint: required('FUSELAGE_AI_SYS_1_ENDPOINT'),
 			...(credential === undefined ? {} : { credential })
-		};
-}
-if ((providers.AI_SYS_1 === undefined) !== (providers.AI_SYS_2 === undefined))
+		} as const;
+	}
+	throw new Error(
+		`FUSELAGE_AI_SYS_1_PROVIDER is openai, decisions or openai-decisions, not '${provider}'`
+	);
+})();
+const openAiProvider = (facility: 'AI_SYS_2' | 'AI_EMBED') => {
+	const provider = env(`FUSELAGE_${facility}_PROVIDER`);
+	if (provider === undefined) return undefined;
+	if (provider !== 'openai')
+		throw new Error(`FUSELAGE_${facility}_PROVIDER is openai, not '${provider}'`);
+	const credential = env(`FUSELAGE_${facility}_CREDENTIAL`);
+	return {
+		provider,
+		endpoint: required(`FUSELAGE_${facility}_ENDPOINT`),
+		...(credential === undefined ? {} : { credential })
+	} as const;
+};
+const aiSys2 = openAiProvider('AI_SYS_2');
+const aiEmbed = openAiProvider('AI_EMBED');
+if ((aiSys1 === undefined) !== (aiSys2 === undefined))
 	throw new Error('set both FUSELAGE_AI_SYS_1_PROVIDER and FUSELAGE_AI_SYS_2_PROVIDER, or neither');
+const geo = (() => {
+	const provider = env('FUSELAGE_GEO_PROVIDER');
+	if (provider === undefined) return undefined;
+	if (provider !== 'nominatim')
+		throw new Error(`FUSELAGE_GEO_PROVIDER is nominatim, not '${provider}'`);
+	return { provider, endpoint: required('FUSELAGE_GEO_ENDPOINT') } as const;
+})();
+const convert = (() => {
+	const provider = env('FUSELAGE_CONVERT_PROVIDER');
+	if (provider === undefined) return undefined;
+	if (provider !== 'norbital')
+		throw new Error(`FUSELAGE_CONVERT_PROVIDER is norbital, not '${provider}'`);
+	return {
+		provider,
+		endpoint: required('FUSELAGE_CONVERT_ENDPOINT'),
+		credential: required('FUSELAGE_CONVERT_CREDENTIAL')
+	} as const;
+})();
+const web = (() => {
+	const provider = env('FUSELAGE_WEB_PROVIDER');
+	if (provider === undefined) return undefined;
+	if (provider !== 'public')
+		throw new Error(`FUSELAGE_WEB_PROVIDER is public, not '${provider}'`);
+	return { provider } as const;
+})();
+const search = (() => {
+	const provider = env('FUSELAGE_SEARCH_PROVIDER');
+	if (provider === undefined) return undefined;
+	if (provider !== 'deepseek')
+		throw new Error(`FUSELAGE_SEARCH_PROVIDER is deepseek, not '${provider}'`);
+	return {
+		provider,
+		endpoint: required('FUSELAGE_SEARCH_ENDPOINT'),
+		credential: required('FUSELAGE_SEARCH_CREDENTIAL')
+	} as const;
+})();
+const providers: HostSettings['providers'] = {
+	...(aiSys1 === undefined ? {} : { AI_SYS_1: aiSys1 }),
+	...(aiSys2 === undefined ? {} : { AI_SYS_2: aiSys2 }),
+	...(aiEmbed === undefined ? {} : { AI_EMBED: aiEmbed }),
+	...(geo === undefined ? {} : { GEO: geo }),
+	...(convert === undefined ? {} : { CONVERT: convert }),
+	...(web === undefined ? {} : { WEB: web }),
+	...(search === undefined ? {} : { SEARCH: search })
+};
 
 const filesProvider = required('FUSELAGE_FILES_PROVIDER');
 const files: HostSettings['files'] =

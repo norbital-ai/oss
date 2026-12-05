@@ -121,7 +121,6 @@
 	];
 
 	// ── the open row (one sheet at a time) and the invite dialog ──
-	let open = $state<{ kind: 'member' | 'invitation'; id: string } | null>(null);
 	/** The open member's draft while Edit is on; Save applies only what changed. */
 	type Draft = {
 		team: string | null;
@@ -132,8 +131,13 @@
 		slack: string;
 		discord: string;
 	};
-	let draft = $state<Draft | null>(null);
-	let saving = $state(false);
+	type MemberMode =
+		| { readonly _tag: 'view' }
+		| { readonly _tag: 'edit'; draft: Draft; saving: boolean };
+	type DetailState =
+		| { readonly kind: 'member'; readonly id: string; mode: MemberMode }
+		| { readonly kind: 'invitation'; readonly id: string };
+	let open = $state<DetailState | null>(null);
 	const saveMember = Effect.fn('People.saveMember')(function* (u: Member, d: Draft) {
 		const steps: { name: string; input: { [key: string]: Json | undefined } }[] = [
 			...(d.team !== u.team_id ? [{ name: 'assign_team', input: { id: u.id, team: d.team } }] : []),
@@ -161,12 +165,10 @@
 				: [])
 		];
 		for (const step of steps) if ((yield* op(step.name, step.input)) === undefined) return;
-		draft = null;
+		if (open?.kind === 'member' && open.id === u.id) open.mode = { _tag: 'view' };
 	});
 	let tab = $state('members');
-	let inviting = $state(false);
-	let inviteTab = $state<'one' | 'bulk'>('one');
-	let submitting = $state(false);
+	let inviteDialog = $state<{ tab: 'one' | 'bulk'; submitting: boolean } | null>(null);
 	let form = $state<{ email: string; phone: string | null; team: string; external: boolean }>({
 		email: '',
 		phone: null,
@@ -179,10 +181,10 @@
 		configured = intent.key;
 		if (intent.request.capability === 'member.invite') {
 			tab = 'invitations';
-			inviting = true;
+			inviteDialog = { tab: 'one', submitting: false };
 		} else if (intent.request.capability === 'member.manage') {
 			tab = 'members';
-			open = { kind: 'member', id: intent.request.record };
+			open = { kind: 'member', id: intent.request.record, mode: { _tag: 'view' } };
 		}
 	});
 
@@ -260,26 +262,26 @@
 	/** `inviteMany` answers the invitations whose delivery failed (`invite` refuses instead). */
 	const Invited = Schema.Struct({ failed: Schema.Array(Schema.String) });
 	function openInvite(on: 'one' | 'bulk'): void {
-		inviteTab = on;
-		inviting = true;
+		inviteDialog = { tab: on, submitting: false };
 	}
 	function closeDialog(): void {
-		inviting = false;
+		inviteDialog = null;
 		csv = null;
 		form = { ...form, email: '', phone: null };
 	}
 	const ready = $derived(
-		inviteTab === 'bulk'
+		inviteDialog?.tab === 'bulk'
 			? csv !== null && csv.errors.length === 0 && csv.rows.length > 0
 			: form.email.trim() !== '' || form.phone !== null
 	);
 	function invite(): void {
-		if (submitting || !ready) return;
-		submitting = true;
+		if (inviteDialog === null || inviteDialog.submitting || !ready) return;
+		const activeTab = inviteDialog.tab;
+		inviteDialog.submitting = true;
 		fork(
 			Effect.gen(function* () {
 				const v =
-					inviteTab === 'bulk'
+					activeTab === 'bulk'
 						? yield* op('inviteMany', { invitations: csv?.rows ?? [] })
 						: yield* op('invite', {
 								email: form.email.trim() || undefined,
@@ -296,7 +298,7 @@
 			}).pipe(
 				Effect.ensuring(
 					Effect.sync(() => {
-						submitting = false;
+						if (inviteDialog !== null) inviteDialog.submitting = false;
 					})
 				)
 			)
@@ -329,8 +331,7 @@
 			key="members"
 			on_open={(row) => {
 				if (typeof row.id === 'string') {
-					open = { kind: 'member', id: row.id };
-					draft = null;
+					open = { kind: 'member', id: row.id, mode: { _tag: 'view' } };
 				}
 			}}
 			toolbar={{
@@ -417,13 +418,13 @@
 {#if open !== null && s !== null}
 	{@const close = () => {
 		open = null;
-		draft = null;
 	}}
 	{#if open.kind === 'member'}
-		{@const u = members.find((x) => x.id === open?.id)}
+		{@const memberSheet = open}
+		{@const u = members.find((x) => x.id === memberSheet.id)}
 		{#if u !== undefined}
 			{#snippet memberFoot()}
-				{#if draft === null}
+				{#if memberSheet.mode._tag === 'view'}
 					{#if u.active}<Button variant="outline" onclick={() => fork(preview(u.id, true))}>{t('Act as member')}</Button>{/if}
 					{#if u.active && !u.admin}<Button variant="outline" onclick={() => fork(preview(u.id))}
 							>{t('Preview as')}</Button
@@ -432,30 +433,37 @@
 						variant="outline"
 						class="min-w-[4.25rem] justify-center"
 						onclick={() =>
-							(draft = {
-								team: u.team_id,
-								admin: u.admin,
-								active: u.active,
-								phone: u.phone || null,
-								telegram: u.telegram,
-								slack: u.slack,
-								discord: u.discord
+							(memberSheet.mode = {
+								_tag: 'edit',
+								saving: false,
+								draft: {
+									team: u.team_id,
+									admin: u.admin,
+									active: u.active,
+									phone: u.phone || null,
+									telegram: u.telegram,
+									slack: u.slack,
+									discord: u.discord
+								}
 							})}>{t('Edit')}</Button
 					>
 				{:else}
-					{@const d = draft}
-					<Button variant="ghost" disabled={saving} onclick={() => (draft = null)}
+					{@const editMode = memberSheet.mode}
+					<Button
+						variant="ghost"
+						disabled={editMode.saving}
+						onclick={() => (memberSheet.mode = { _tag: 'view' })}
 						><Icon name="lucide:undo-2" class="size-3.5" />{t('Cancel')}</Button
 					>
 					<Button
-						disabled={saving}
+						disabled={editMode.saving}
 						onclick={() => {
-							saving = true;
+							editMode.saving = true;
 							fork(
-								saveMember(u, d).pipe(
+								saveMember(u, editMode.draft).pipe(
 									Effect.ensuring(
 										Effect.sync(() => {
-											saving = false;
+											if (memberSheet.mode._tag === 'edit') memberSheet.mode.saving = false;
 										})
 									)
 								)
@@ -474,7 +482,7 @@
 					{ label: t('Mobile number'), value: u.phone },
 					{ label: t('Kind'), value: u.kind },
 					{ label: t('Last seen'), value: when(u.last_seen) },
-					...(draft === null
+					...(memberSheet.mode._tag === 'view'
 						? [
 								{ label: t('Team'), value: u.team },
 								{ label: t('Admin'), value: u.admin ? t('Yes') : t('No') },
@@ -486,7 +494,8 @@
 						: [])
 				]}
 			>
-				{#if draft !== null}
+				{#if memberSheet.mode._tag === 'edit'}
+					{@const editDraft = memberSheet.mode.draft}
 					<div class="flex flex-col gap-3 border-t pt-3 text-sm" data-member-edit>
 						<label class="flex flex-col gap-1"
 							><span class="text-meta">{t('Team')}</span>
@@ -494,27 +503,27 @@
 								clearable
 								placeholder={t('No team')}
 								options={teams}
-								value={draft.team}
+								value={editDraft.team}
 								on_change={(team) => {
-									if (draft !== null) draft.team = team;
+									editDraft.team = team;
 								}}
 								aria-label={t('Team')}
 							/></label
 						>
 						<label class="flex items-center gap-2"
-							><Checkbox bind:checked={draft.admin} disabled={u.external} />
+							><Checkbox bind:checked={editDraft.admin} disabled={u.external} />
 							{t('Admin')}</label
 						>
 						<label class="flex items-center gap-2"
-							><Checkbox bind:checked={draft.active} />
+							><Checkbox bind:checked={editDraft.active} />
 							{t('Active')}</label
 						>
 						<label class="flex flex-col gap-1"
 							><span class="text-meta">{t('Mobile number')}</span>
 							<PhoneInput {ctx}
-								value={draft.phone}
+								value={editDraft.phone}
 								on_change={(v) => {
-									if (draft !== null) draft.phone = typeof v === 'string' ? v : null;
+									editDraft.phone = typeof v === 'string' ? v : null;
 								}}
 							/></label
 						>
@@ -524,7 +533,7 @@
 								class="h-8"
 								placeholder="@handle"
 								aria-label={t('Telegram')}
-								bind:value={draft.telegram}
+								bind:value={editDraft.telegram}
 							/></label
 						>
 						<label class="flex flex-col gap-1"
@@ -533,7 +542,7 @@
 								class="h-8"
 								placeholder="U0123ABCD"
 								aria-label={t('Slack')}
-								bind:value={draft.slack}
+								bind:value={editDraft.slack}
 							/></label
 						>
 						<label class="flex flex-col gap-1"
@@ -542,7 +551,7 @@
 								class="h-8"
 								placeholder="123456789012345678"
 								aria-label={t('Discord')}
-								bind:value={draft.discord}
+								bind:value={editDraft.discord}
 							/></label
 						>
 					</div>
@@ -633,14 +642,15 @@
 {/snippet}
 
 <Dialog.Root
-	open={inviting}
+	open={inviteDialog !== null}
 	on_open_change={(o) => {
 		if (!o) closeDialog();
 	}}
 >
 	<Dialog.Content class="max-w-md">
 		<Dialog.Header><Dialog.Title>{t('Invite')}</Dialog.Title></Dialog.Header>
-		{#if s !== null}
+		{#if s !== null && inviteDialog !== null}
+			{@const dialog = inviteDialog}
 			<form
 				class="flex flex-col gap-3"
 				onsubmit={(e) => {
@@ -651,8 +661,8 @@
 				<Tabs
 					level={2}
 					orientation="horizontal"
-					value={inviteTab}
-					on_value_change={(v) => (inviteTab = v === 'bulk' ? 'bulk' : 'one')}
+					value={dialog.tab}
+					on_value_change={(v) => (dialog.tab = v === 'bulk' ? 'bulk' : 'one')}
 					tabs={[
 						{ name: 'one', title: t('One person'), icon: 'lucide:user-plus', body: one },
 						{ name: 'bulk', title: t('Bulk import'), icon: 'lucide:upload', body: bulk }
@@ -661,7 +671,7 @@
 				{#if error !== null}<p role="alert" class="text-sm text-destructive">{error}</p>{/if}
 				<Dialog.Footer>
 					<Button variant="outline" onclick={closeDialog}>{t('Cancel')}</Button>
-					<Button type="submit" disabled={submitting || !ready}>{t('Invite')}</Button>
+					<Button type="submit" disabled={dialog.submitting || !ready}>{t('Invite')}</Button>
 				</Dialog.Footer>
 			</form>
 		{/if}

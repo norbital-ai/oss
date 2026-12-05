@@ -39,7 +39,7 @@ export type DirectoryMatches = {
 	readonly members: readonly string[];
 	readonly teams: readonly string[];
 };
-export const EMPTY_DIRECTORY_MATCHES: DirectoryMatches = { members: [], teams: [] };
+const EMPTY_DIRECTORY_MATCHES: DirectoryMatches = { members: [], teams: [] };
 
 /** Resolves all matched active members and their ancestor team ids for one or more peer handles (for listening-scope matching). */
 export const directoryMatchesForHandles = Effect.fn('Agents.directoryMatchesForHandles')(function* (

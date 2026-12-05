@@ -11,7 +11,11 @@ const admitted = (pred: Pred) =>
 	Effect.gen(function* () {
 		const pg = yield* database;
 		const params: Json[] = [];
-		const sql = yield* own_pred_sql(pred, 't.', { p: (v) => (params.push(v), `$${params.length}`) }, true);
+		const sql = yield* own_pred_sql(pred, 't.', {
+			mode: 'params',
+			bind: { p: (v) => (params.push(v), `$${params.length}`) },
+			twoValued: true
+		});
 		const rows = yield* exec(pg)({
 			text: `SELECT t.title FROM (VALUES ('Alpha'), ('beta'), (NULL)) AS t(title) WHERE ${sql} ORDER BY t.title NULLS LAST`,
 			params

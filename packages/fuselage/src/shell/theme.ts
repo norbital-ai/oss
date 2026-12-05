@@ -2,10 +2,9 @@
 import { Effect, Schema } from 'effect';
 import { APPEARANCES } from '../decl/preferences.ts';
 
-class ThemeStorageFailed extends Schema.TaggedError<ThemeStorageFailed>()(
-	'ThemeStorageFailed',
-	{}
-) {}
+class ThemeStorageFailed extends Schema.TaggedError<ThemeStorageFailed>()('ThemeStorageFailed', {
+	cause: Schema.Defect()
+}) {}
 
 export const THEMES = APPEARANCES;
 export type Theme = (typeof THEMES)[number];
@@ -14,9 +13,16 @@ const KEY = 'fuselage.theme';
 /** The stored choice; storage may be absent or refuse (a private window). */
 export const storedTheme: Effect.Effect<Theme> = Effect.try({
 	try: () => localStorage.getItem(KEY),
-	catch: () => new ThemeStorageFailed()
+	catch: (cause) => new ThemeStorageFailed({ cause })
 }).pipe(
-	Effect.flatMap((value) => Schema.decodeUnknownEffect(Schema.Literals(THEMES))(value)),
+	Effect.flatMap((value) =>
+		value === null
+			? Effect.succeed('system' as const)
+			: Schema.decodeUnknownEffect(Schema.Literals(THEMES))(value)
+	),
+	Effect.tapError((error) =>
+		Effect.logWarning('Failed to read stored theme; using system default', error)
+	),
 	Effect.catch(() => Effect.succeed('system' as const))
 );
 /** Remembers the choice; a denied storage write does not prevent this load switching. */
@@ -26,8 +32,11 @@ export const storeTheme = (theme: Theme): Effect.Effect<void> =>
 			if (theme === 'system') localStorage.removeItem(KEY);
 			else localStorage.setItem(KEY, theme);
 		},
-		catch: () => new ThemeStorageFailed()
-	}).pipe(Effect.catch(() => Effect.void));
+		catch: (cause) => new ThemeStorageFailed({ cause })
+	}).pipe(
+		Effect.tapError((error) => Effect.logWarning('Failed to store theme preference', error)),
+		Effect.catch(() => Effect.void)
+	);
 /** Sets `.dark` and the native colour scheme on the document. */
 export function applyTheme(theme: Theme, systemDark: boolean): void {
 	const dark = theme === 'dark' || (theme === 'system' && systemDark);

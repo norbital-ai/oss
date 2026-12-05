@@ -16,15 +16,19 @@ export function canonicalHandle(kind: HandleKind | null, value: string): string 
 	return local.trim().toLowerCase();
 }
 
-export const DmScope = Schema.Struct({
-	mode: Schema.Literals(['off', 'all', 'selected']),
-	/** Teams (`sys_team` ids) whose active members (and descendant teams) are matched. */
-	teams: Schema.optionalKey(Schema.Array(Schema.String)),
-	/** Specific workspace members (`sys_user` ids). */
-	members: Schema.optionalKey(Schema.Array(Schema.String)),
-	/** External handles, addresses, or email domains (`@example.com`). */
-	handles: Schema.optionalKey(Schema.Array(Schema.String))
-});
+export const DmScope = Schema.Union([
+	Schema.Struct({ mode: Schema.Literal('off') }),
+	Schema.Struct({ mode: Schema.Literal('all') }),
+	Schema.Struct({
+		mode: Schema.Literal('selected'),
+		/** Teams (`sys_team` ids) whose active members (and descendant teams) are matched. */
+		teams: Schema.optionalKey(Schema.Array(Schema.String)),
+		/** Specific workspace members (`sys_user` ids). */
+		members: Schema.optionalKey(Schema.Array(Schema.String)),
+		/** External handles, addresses, or email domains (`@example.com`). */
+		handles: Schema.optionalKey(Schema.Array(Schema.String))
+	})
+]);
 export type DmScope = typeof DmScope.Type;
 
 export const GroupEntry = Schema.Struct({
@@ -35,10 +39,14 @@ export const GroupEntry = Schema.Struct({
 });
 export type GroupEntry = typeof GroupEntry.Type;
 
-export const GroupScope = Schema.Struct({
-	mode: Schema.Literals(['off', 'all', 'selected']),
-	threads: Schema.optionalKey(Schema.Array(GroupEntry))
-});
+export const GroupScope = Schema.Union([
+	Schema.Struct({ mode: Schema.Literal('off') }),
+	Schema.Struct({ mode: Schema.Literal('all') }),
+	Schema.Struct({
+		mode: Schema.Literal('selected'),
+		threads: Schema.optionalKey(Schema.Array(GroupEntry))
+	})
+]);
 export type GroupScope = typeof GroupScope.Type;
 
 export const ListeningScope = Schema.Struct({
@@ -98,7 +106,9 @@ export function normalizeListeningScope(scope: ListeningScope | null): Listening
 						...(uniq(scope.dm.members).length > 0 ? { members: uniq(scope.dm.members) } : {}),
 						...(uniq(scope.dm.handles).length > 0 ? { handles: uniq(scope.dm.handles) } : {})
 					}
-				: { mode: scope.dm.mode };
+				: scope.dm.mode === 'off'
+					? { mode: 'off' }
+					: { mode: 'all' };
 	const groups: GroupScope =
 		scope.groups === undefined
 			? { mode: 'all' }
@@ -109,13 +119,15 @@ export function normalizeListeningScope(scope: ListeningScope | null): Listening
 							? { threads: uniqGroups(scope.groups.threads) }
 							: {})
 					}
-				: { mode: scope.groups.mode };
+				: scope.groups.mode === 'off'
+					? { mode: 'off' }
+					: { mode: 'all' };
 	if (dm.mode === 'all' && groups.mode === 'all') return null;
 	return { dm, groups };
 }
 
 /** Whether a single sender/peer handle matches a configured pattern (exact canonical handle, or `@domain` for email). */
-export function handleMatches(
+function handleMatches(
 	kind: HandleKind | null,
 	pattern: string,
 	candidate: string

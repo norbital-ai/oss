@@ -2,7 +2,7 @@
 // endpoint hears direct messages and @mentions only, and neither edits nor deletes: the rest is Workspace Events over
 // Pub/Sub, left out. Reading a space back needs a Workspace administrator's approval, and without it `history` answers
 // an incomplete nothing. The endpoint's audience is either the project number or its URL, so both tokens are accepted.
-import { Predicate, Schema } from 'effect';
+import { Cache, Effect, Exit, Predicate, Schema } from 'effect';
 import { parse as parseJson, json } from '../http.ts';
 import { createHash } from 'node:crypto';
 import type { ChatConnection, ChatPlatform, Incoming } from '../adapter.ts';
@@ -84,7 +84,7 @@ const answered = async <A>(work: Promise<A>) =>
 		throw status === undefined ? error : new PlatformError(`Google answered ${status}`, status);
 	});
 
-export const gchat: ChatPlatform = {
+export const gchat: ChatPlatform<'history'> = {
 	id: 'gchat',
 	name: { en: 'Google Chat', zh: 'Google Chat' },
 	description: { en: 'Google Chat spaces and direct messages', zh: 'Google Chat 空间与私信' },
@@ -121,18 +121,28 @@ export const gchat: ChatPlatform = {
 		const api = chat({ version: 'v1', auth });
 		const verifier = new OAuth2Client({ transporterOptions });
 		const addOn = `service-${projectNumber}@gcp-sa-gsuiteaddons.iam.gserviceaccount.com`;
-		let certs: { readonly keys: Record<string, string>; readonly at: number } | null = null;
-		const chatCerts = async () => {
-			if (certs !== null && Date.now() - certs.at < CERTS_TTL_MS) return certs.keys;
-			const response = await host.fetch(CERTS);
-			if (!response.ok)
-				throw new PlatformError(`Google answered ${response.status}`, response.status);
-			certs = {
-				keys: await json(Schema.Record(Schema.String, Schema.String), response),
-				at: Date.now()
-			};
-			return certs.keys;
-		};
+		const certs = await Effect.runPromise(
+			Cache.makeWith(
+				(_key: void) =>
+					Effect.tryPromise({
+						try: async () => {
+							const response = await host.fetch(CERTS);
+							if (!response.ok)
+								throw new PlatformError(`Google answered ${response.status}`, response.status);
+							return json(Schema.Record(Schema.String, Schema.String), response);
+						},
+						catch: (cause) =>
+							cause instanceof PlatformError
+								? cause
+								: new PlatformError(cause instanceof Error ? cause.message : String(cause), 502)
+					}),
+				{
+					capacity: 1,
+					timeToLive: (exit) => (Exit.isSuccess(exit) ? CERTS_TTL_MS : 0)
+				}
+			)
+		);
+		const chatCerts = () => Effect.runPromise(Cache.get(certs, undefined));
 		const verified = async (header: string | null) => {
 			const token = header?.startsWith('Bearer ') === true ? header.slice('Bearer '.length) : '';
 			const keys = await chatCerts();
@@ -181,7 +191,7 @@ export const gchat: ChatPlatform = {
 				})
 			};
 		};
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'history'> = {
 			account: email,
 			async deliver(request, body) {
 				await verified(request.headers.get('authorization'));

@@ -5,10 +5,10 @@
 // the inbox, id map, version guard, outbox, retries, rate, rollback and health. Bodies are typed from the generated
 // names, so `S` (the sync's name) finds the sync's own data (`with`, `schema`, `context`) in them.
 import { attached, type Body, type GeneratorBody } from '../body.ts';
-import type { BodyReturn, Clock, Eff, Refuse, WorkspaceQuery } from '../ctx.ts';
+import type { BodyReturn, Clock, Eff, Refuse, SnapshotQuery, WorkspaceQuery } from '../ctx.ts';
+import type { ReadFailed } from '../errors/read.ts';
 import type { ConvertSource, FacilityFailure, Unavailable } from '@norbital-ai/host-api';
 import type { Checked, Exact, InputFields, InputOf, ValidInputs } from '../fields.ts';
-import type { MediaType } from '../media-types.ts';
 import type {
 	ExposureSpecOf,
 	ColumnValue,
@@ -20,10 +20,9 @@ import type {
 	Row,
 	WritableField
 } from '../names.ts';
-import type { Duration, FileRef, Id, Json, NonEmpty } from '../values.ts';
+import type { Duration, FileRef, Id, Json, MimePattern, NonEmpty } from '../values.ts';
 import type { Files } from './facilities.ts';
 import type { DeclaredConvertTarget } from './names.ts';
-import type { StreamPaginate } from '../stream.ts';
 import type { Where } from '../where.ts';
 import type {
 	ConfigurationOf,
@@ -111,11 +110,15 @@ export type SyncCtx<D = never> = Clock &
 	([D] extends [never]
 		? {}
 		: { readonly configuration: ConfigurationOf<D> } & RequestOn<D> & SendOn<D>);
-/**
- * What a remote sync `read` body sees: `SyncCtx` plus `paginate` (and `stream` / `from` from `WorkspaceQuery`) for
- * host-buffered, durably checkpointed streaming into the engine's 1,000-row commit pipeline.
- */
-export type SyncReadCtx<D = never> = SyncCtx<D> & StreamPaginate;
+/** What a remote sync `read` body sees (`WorkspaceQuery` includes 2-arg batched `ctx.query`). */
+export type SyncReadCtx<D = never> = SyncCtx<D>;
+/** What a remote sync `write` body sees (bounded 1-arg snapshot reads). */
+export type SyncWriteCtx<D = never> = Clock &
+	SnapshotQuery &
+	SyncRefusal &
+	([D] extends [never]
+		? {}
+		: { readonly configuration: ConfigurationOf<D> } & RequestOn<D> & SendOn<D>);
 /**
  * What a file sync body sees: the clock and `query` reads as the member who started the import or export — each root's
  * granting policies filter its output and layers, so a document shows only what that member may read.
@@ -140,7 +143,7 @@ type FileWriteCtx = FileSyncCtx & { readonly files: Pick<Files, 'get' | 'image'>
  * runs in the guest under the 3 s CPU budget and returns each record with its `$at`.
  */
 type CustomParser<R = { readonly [field: string]: Json }> = {
-	type: MediaType;
+	type: MimePattern;
 	extensions: readonly `.${string}`[];
 	parse: (file: FileRef, ctx: ParseCtx) => BodyReturn<readonly FileRecord<R>[]>;
 };
@@ -173,19 +176,21 @@ type FileReadResult<M> = {
 	readonly findings?: readonly Finding[];
 	readonly related?: { readonly [R in AuthoredModelName]?: readonly SyncValues<R>[] };
 };
-/** What a file sync's `write` receives: the page's context. */
-type FileWriteInput<X = {}> = { readonly context: ContextOf<X> };
+/** What a file sync's `write` receives: the page's context and a streaming `emit(rows)` sink for large exports. */
+type FileWriteInput<M, X = {}> = {
+	readonly context: ContextOf<X>;
+	readonly emit: (rows: readonly RecordOf<M, X>[]) => Eff<void, ReadFailed>;
+};
 /**
  * What a file sync's `write` returns for Export and Download template: records (written as each declared parser's
- * format), or one document the Export menu converts to each target `+workspace.ts` declares under `convert.to`
- * (`parser: []` makes such a sync export-only). Its reads keep the exporter's authority; `context` is input, never
- * authority, so a record id it names does not bypass that member's read scope.
- * @example
- * export default sync('reports', 'document', { with: 'file', parser: [], context: { title: { kind: 'text' }, markdown: { kind: 'text' } },
- * 	write: function* ({ context }) { return { document: { markdown: context.markdown }, name: `${context.title}.pdf` }; } });
+ * format), one document the Export menu converts to each target `+workspace.ts` declares under `convert.to`
+ * (`parser: []` makes such a sync export-only), or `void` when streaming rows via `emit(rows)`. Its reads keep the
+ * exporter's authority; `context` is input, never authority, so a record id it names does not bypass that member's read scope.
  */
 type FileWriteResult<M, X = {}> =
-	readonly RecordOf<M, X>[] | { readonly document: ConvertSource; readonly name: string };
+	| readonly RecordOf<M, X>[]
+	| { readonly document: ConvertSource; readonly name: string }
+	| void;
 /**
  * A sync with a file. The view toolbar offers Import (upload), Download template and Export by itself.
  * - `parser`: exactly what an upload may be (the file picker accepts these and nothing else; default `['xlsx', 'csv']`).
@@ -217,7 +222,7 @@ export type FileSync<M, S extends string = string, X = SyncData<M, S>> = {
 	schema?: InputFields;
 	context?: InputFields;
 	read?: (input: FileReadInput<M, X>, ctx: FileSyncCtx) => BodyReturn<FileReadResult<M>>;
-	write?: (input: FileWriteInput<X>, ctx: FileWriteCtx) => BodyReturn<FileWriteResult<M, X>>;
+	write?: (input: FileWriteInput<M, X>, ctx: FileWriteCtx) => BodyReturn<FileWriteResult<M, X>>;
 };
 
 // ── remote ──
@@ -279,8 +284,11 @@ export type SyncChange<M, D = IntegrationName> = {
 	readonly $version: string | null;
 	readonly instance: InstanceId<D & string>;
 };
-/** Acknowledges a replica, optionally returning `$id` and `$version`; `null` skips a local-only edit. */
-type RemoteWriteResult = { readonly $id?: string; readonly $version?: string } | null;
+/** Acknowledges a replica in a batched `sync.write`: keyed by `id` or positional; `null` skips a local-only edit. */
+export type SyncWriteAck<M = string> =
+	| { readonly id: Id<M & string>; readonly $id?: string; readonly $version?: string }
+	| { readonly id?: Id<M & string>; readonly $id: string; readonly $version?: string }
+	| null;
 /**
  * A sync with another system through integration `with`. `read` only is one way in, `write` only one way out, both
  * keep the two sides equal.
@@ -337,36 +345,19 @@ type RemoteWriteResult = { readonly $id?: string; readonly $version?: string } |
  * 		const page = yield* ctx.request({ method: 'GET', path: '/customers', query: { since: String(cursor ?? '') }, output: { kind: 'json' } });
  * 		return { rows: toRows(page), cursor: nextCursor(page), more: hasMore(page) };
  * 	},
- * 	write: function* ({ op, row, $id, $version }, ctx) {
- * 		if (op === 'delete' && $id === null) return null;
- * 		const c = yield* ctx.request({ method: op === 'delete' ? 'DELETE' : $id === null ? 'POST' : 'PATCH',
- * 			path: $id === null ? '/customers' : `/customers/${$id}`, headers: $version === null ? {} : { 'If-Match': $version },
- * 			body: { name: row.name }, output: { kind: 'json' } });
- * 		return acknowledged(c);
+ * 	write: function* (changes, ctx) {
+ * 		const results = [];
+ * 		for (const { op, row, $id, $version } of changes) {
+ * 			if (op === 'delete' && $id === null) { results.push(null); continue; }
+ * 			const c = yield* ctx.request({ method: op === 'delete' ? 'DELETE' : $id === null ? 'POST' : 'PATCH',
+ * 				path: $id === null ? '/customers' : `/customers/${$id}`, headers: $version === null ? {} : { 'If-Match': $version },
+ * 				body: { name: row.name }, output: { kind: 'json' } });
+ * 			results.push(acknowledged(c));
+ * 		}
+ * 		return results;
  * 	}
  * });
  */
-const WRITE_BATCH = Symbol.for('norbital.fuselage.writeBatch');
-/** A batched outbound `sync.write` descriptor created with `batch(size, fn)`. */
-export type BatchedSyncWrite<M, D = IntegrationName> = {
-	readonly [WRITE_BATCH]: number;
-	readonly run: (
-		changes: readonly SyncChange<M, D>[],
-		ctx: SyncCtx<D>
-	) => BodyReturn<readonly RemoteWriteResult[]>;
-};
-/**
- * Opts a remote sync's `write` into batched outbox delivery: the engine claims up to `size` (`1..500`) ready outbox
- * changes per connection (FIFO per record) and invokes `fn(changes, ctx)` once, settling each returned acknowledgement
- * in order.
- */
-export function batch<M, D = IntegrationName>(
-	size: number,
-	fn: (changes: readonly SyncChange<M, D>[], ctx: SyncCtx<D>) => BodyReturn<readonly RemoteWriteResult[]>
-): BatchedSyncWrite<M, D> {
-	return { [WRITE_BATCH]: size, run: fn };
-}
-
 export type RemoteSync<M, S extends string = string, X = SyncData<M, S>, D = DefOf<X>> = {
 	with: IntegrationName;
 	/**
@@ -381,21 +372,25 @@ export type RemoteSync<M, S extends string = string, X = SyncData<M, S>, D = Def
 	 */
 	every?: Duration;
 	partitions?: string;
+	/** Outbound `write` batch size (`1..500`, default `100`). */
+	batch?: number;
 	read?: (input: RemoteReadInput<D>, ctx: SyncReadCtx<D>) => BodyReturn<RemoteReadResult<M>>;
-	write?:
-		| ((change: SyncChange<M, D>, ctx: SyncCtx<D>) => BodyReturn<RemoteWriteResult>)
-		| BatchedSyncWrite<M, D>;
+	write?: (
+		changes: readonly SyncChange<M, D>[],
+		ctx: SyncWriteCtx<D>
+	) => BodyReturn<readonly SyncWriteAck<M>[] | void>;
 };
 
 // ── the declaration: the data is checked against the literal, `read`, `write` and a custom `parse` typed by name ──
 type Inputs<X, K extends string> = X extends { [P in K]: infer F } ? ValidInputs<F> : never;
 interface SyncFor<X> {
 	with: 'file' | IntegrationName;
-	parser?: readonly (BuiltinParser | { type: MediaType; extensions: readonly `.${string}`[]; parse: unknown })[];
+	parser?: readonly (BuiltinParser | { type: MimePattern; extensions: readonly `.${string}`[]; parse: unknown })[];
 	schema?: Inputs<X, 'schema'>;
 	context?: Inputs<X, 'context'>;
 	every?: Duration;
 	partitions?: string;
+	batch?: number;
 	policies?: NonEmpty<PolicyName>;
 	read?: unknown;
 	write?: unknown;
@@ -408,10 +403,10 @@ export type SyncLiteral = {
 	context?: InputFields;
 	every?: string;
 	partitions?: string;
-	write_batch?: number;
+	batch?: number;
 	policies?: readonly string[];
 	read?: GeneratorBody;
-	write?: GeneratorBody | { readonly [WRITE_BATCH]: number; readonly run: GeneratorBody };
+	write?: GeneratorBody;
 };
 /** `SyncLiteral` with its bodies unknown: a body's type comes from the sync's name (`FileSync`, `RemoteSync`), never the constraint. */
 type SyncShape = Omit<SyncLiteral, 'parser' | 'read' | 'write'> & {
@@ -453,26 +448,12 @@ export function sync<const M extends string, const S extends string, const X ext
 	spec: X & NoInfer<Checked<SyncLiteral, X, Exact<X, SyncFor<X>>>> & NoInfer<FileSync<M, S> | RemoteSync<M, S>>
 ): Sync<M, S, X>;
 export function sync<M extends string, S extends string>(model: M, name: S, literal: SyncLiteral): Sync<M, S, SyncLiteral> {
-	const writeFn =
-		literal.write === undefined
-			? undefined
-			: typeof literal.write === 'function'
-				? literal.write
-				: literal.write.run;
 	const read = guest(literal.read),
-		write = guest(writeFn);
-	const rawBatch: unknown =
-		literal.write !== undefined && typeof literal.write !== 'function'
-			? literal.write[WRITE_BATCH]
-			: undefined;
-	const spec: SyncLiteral =
-		typeof rawBatch === 'number' && writeFn !== undefined
-			? { ...literal, write: writeFn, write_batch: rawBatch }
-			: literal;
+		write = guest(literal.write);
 	return {
 		model,
 		name,
-		spec,
+		spec: literal,
 		bodies: {
 			...(read === undefined ? {} : { read }),
 			...(write === undefined ? {} : { write }),

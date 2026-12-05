@@ -1370,14 +1370,22 @@ export const FuselageRoutes = {
 							}
 						})
 						.pipe(
-							Effect.catch((error) =>
-								Effect.succeed({
-									ok: false as const,
-									code: 'invalid',
-									message: error instanceof Error ? error.message : String(error),
-									steps: undefined
-								})
-							)
+							Effect.catch((error) => {
+								const code = error instanceof FuselageError ? error.code : 'internal';
+								const log =
+									error instanceof FuselageError &&
+									(error.code === 'invalid' || error.code === 'invalid_input')
+										? Effect.void
+										: Effect.logWarning(error);
+								return log.pipe(
+									Effect.as({
+										ok: false as const,
+										code,
+										message: error instanceof Error ? error.message : String(error),
+										steps: undefined
+									})
+								);
+							})
 						);
 					Queue.offerUnsafe(
 						queue,
@@ -1450,7 +1458,7 @@ export const needs_guest = Effect.fn('protocol.needsGuest')(
 			);
 		});
 	},
-	Effect.catch(() => Effect.succeed(true))
+	Effect.catchTag('FuselageError', () => Effect.succeed(true))
 );
 export const fuselage_routes = (request: HttpServerRequest.HttpServerRequest) =>
 	Effect.gen(function* () {
@@ -1466,7 +1474,16 @@ export const fuselage_routes = (request: HttpServerRequest.HttpServerRequest) =>
 			);
 		return Option.some(yield* route.run(request, authority.value));
 	}).pipe(
-		Effect.catch((e) => Effect.succeed(Option.some(response_error(e)))),
+		Effect.catch((e) =>
+			(e instanceof FuselageError ||
+			e instanceof IdentityRefusal ||
+			e instanceof Conflict ||
+			e instanceof Fenced ||
+			e instanceof Interrupted
+				? Effect.void
+				: Effect.logWarning(e)
+			).pipe(Effect.as(Option.some(response_error(e))))
+		),
 		Effect.catchCause((cause) =>
 			Effect.logWarning(cause).pipe(Effect.as(Option.some(response_error(cause))))
 		)

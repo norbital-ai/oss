@@ -150,8 +150,22 @@ const studioState: StudioState = {
 	log: [],
 	preview: null,
 	releases: [
-		{ commit: 'c2', at: '2026-09-25T00:00:00Z', message: 'two', current: true },
-		{ commit: 'c1', at: '2026-09-24T00:00:00Z', message: 'one', current: false }
+		{
+			commit: 'c2',
+			at: '2026-09-25T00:00:00Z',
+			message: 'two',
+			current: true,
+			origin: { kind: 'release' },
+			restore: { state: 'unavailable' }
+		},
+		{
+			commit: 'c1',
+			at: '2026-09-24T00:00:00Z',
+			message: 'one',
+			current: false,
+			origin: { kind: 'release' },
+			restore: { state: 'unavailable' }
+		}
 	]
 };
 const studioOps: StudioOp[] = [];

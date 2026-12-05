@@ -150,22 +150,30 @@ const lower = (
 				return { _tag: 'progress', progress: args[0] ?? null };
 			case 'wait':
 				return { _tag: 'wait', on: args[0] ?? null };
-			case 'stream.flush': {
+			case 'scan.checkpoint': {
 				const payload = yield* decode(
 					Schema.Struct({
-						rows: Schema.Array(Schema.Json),
 						checkpoint: Schema.optionalKey(Schema.Json),
-						snapshot: Schema.optionalKey(Schema.Literal('begin')),
-						done: Schema.optionalKey(Schema.Boolean)
+						more: Schema.optionalKey(Schema.Boolean)
 					}),
 					args[0] ?? {}
 				);
 				return {
-					_tag: 'stream.flush',
-					rows: payload.rows,
+					_tag: 'scan.checkpoint',
 					...(payload.checkpoint === undefined ? {} : { checkpoint: payload.checkpoint }),
-					...(payload.snapshot === undefined ? {} : { snapshot: payload.snapshot }),
-					...(payload.done === undefined ? {} : { done: payload.done })
+					...(payload.more === undefined ? {} : { more: payload.more })
+				};
+			}
+			case 'file.emit': {
+				const payload = yield* decode(
+					Schema.Struct({
+						rows: Schema.Array(Schema.Json)
+					}),
+					args[0] ?? {}
+				);
+				return {
+					_tag: 'file.emit',
+					rows: payload.rows
 				};
 			}
 			default:
@@ -201,7 +209,7 @@ const RefusalDetails = Schema.fromJsonString(
 	})
 );
 
-export function bodyPath(kind: InvocationKind, target: string): string[] {
+function bodyPath(kind: InvocationKind, target: string): string[] {
 	const [model = '', member = '', ...rest] = target.split('.');
 	switch (kind) {
 		case 'create':
@@ -502,7 +510,11 @@ const run = (
 							)
 						);
 						const alone = (value: CrossCall | CrossAnswer) =>
-							isCall(value) && (isFacility(value) || value._tag === 'request' || value._tag === 'stream.flush');
+							isCall(value) &&
+							(isFacility(value) ||
+								value._tag === 'request' ||
+								value._tag === 'scan.checkpoint' ||
+								value._tag === 'file.emit');
 						const groups = [
 							...lowered.flatMap((value, i) => (alone(value) ? [[i]] : [])),
 							lowered.flatMap((value, i) => (alone(value) ? [] : [i]))

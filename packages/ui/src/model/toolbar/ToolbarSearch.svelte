@@ -63,7 +63,10 @@ A toolbar search trigger and popover with a bound text value or a custom indexed
 	<Popover.Content
 		align="start"
 		aria-label={label}
-		class={cn('flex w-[min(26rem,calc(100vw-1rem))] flex-col gap-2 p-2', panel_class)}
+		class={cn(
+			'focus-within:border-brand/75 flex w-[min(26rem,calc(100vw-1rem))] flex-col overflow-hidden p-0 transition-colors',
+			panel_class
+		)}
 		data-search-panel
 		on_open_auto_focus={(event) => {
 			if (on_open_auto_focus !== undefined) on_open_auto_focus(event);
@@ -76,14 +79,12 @@ A toolbar search trigger and popover with a bound text value or a custom indexed
 		{#if children}
 			{@render children()}
 		{:else}
-			<div
-				class="border-input bg-background focus-within:ring-ring/50 flex min-h-8 flex-wrap items-center gap-1 rounded-sm border px-2 shadow-xs focus-within:ring-[3px]"
-			>
-				<Glyph name="search" class="text-muted-foreground size-4 shrink-0" />
+			<div class="flex min-h-9 items-center gap-2 px-2.5">
+				<Glyph name="search" class="text-muted-foreground size-3.5 shrink-0" />
 				<input
 					bind:this={box}
 					bind:value
-					class="h-8 min-w-0 flex-1 bg-transparent text-xs outline-none"
+					class="placeholder:text-muted-foreground h-9 min-w-0 flex-1 bg-transparent text-xs outline-none"
 					type="search"
 					placeholder={label}
 					aria-label={label}

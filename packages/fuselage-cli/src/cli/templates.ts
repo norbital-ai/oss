@@ -21,7 +21,7 @@ import { read_artifact } from '@norbital-ai/fuselage/artifact';
 import { ReleaseJson, schemaSql } from '../compiler/artifact/index.ts';
 import { workers } from './test.ts';
 
-export const templateMetadataFile = 'norbital.template.json';
+const templateMetadataFile = 'norbital.template.json';
 /** What repo verbs read of any template, whatever Fuselage release it pins: its directory, handle and Fuselage pin. */
 export type Template = {
 	slug: string;
@@ -120,7 +120,7 @@ const registryAccess = Effect.gen(function* () {
 				: undefined
 	};
 });
-export const registryConfiguration = Effect.gen(function* () {
+const registryConfiguration = Effect.gen(function* () {
 	const { registry, token } = yield* registryAccess;
 	const lines = [`@norbital-ai:registry=${registry}`];
 	if (token !== undefined) lines.push(`//${new URL(registry).host}/:_authToken=${token}`);
@@ -199,7 +199,7 @@ const withPackages = (keep: (name: string) => boolean) =>
 		);
 	});
 /** A bun lockfile without its `@norbital-ai/*` package entries; the workspace keeps its specifiers. */
-export const withoutFirstParty = withPackages((name) => !name.startsWith('@norbital-ai/'));
+const withoutFirstParty = withPackages((name) => !name.startsWith('@norbital-ai/'));
 /**
  * What a lockfile check compares: re-resolving first-party entries floats the third-party packages beneath them
  * with the registry, so those move only on a deliberate lock. The install's frozen lockfile covers their presence.
@@ -249,7 +249,7 @@ const installFrozen = Effect.fn('fuselage.templateInstall')(function* (
 	const npmrc = path.join(directory, '.npmrc');
 	const credentials = yield* registryConfiguration;
 	yield* Effect.acquireRelease(fs.writeFileString(npmrc, credentials), () =>
-		Effect.ignore(fs.remove(npmrc))
+		fs.remove(npmrc).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
 	);
 	yield* execute('bun', ['install', '--frozen-lockfile'], { cwd: directory });
 }, Effect.scoped);
@@ -530,7 +530,7 @@ const publishedToolchain = Effect.fn('fuselage.publishedToolchain')(
  * versions; first-party packages at that release's version), read from its installed Fuselage at that pin, else fetched
  * for that exact release. Templates on different Fuselage releases each get their own release's set.
  */
-export const toolchainOf = Effect.fn('fuselage.templateToolchain')(function* (template: Template) {
+const toolchainOf = Effect.fn('fuselage.templateToolchain')(function* (template: Template) {
 	const fs = yield* FileSystem.FileSystem;
 	const path = yield* Path.Path;
 	const version = template.fuselage;
@@ -555,7 +555,7 @@ export const toolchainOf = Effect.fn('fuselage.templateToolchain')(function* (te
 	};
 });
 /** A template's package.json with the toolchain written in: each toolchain package in its section, at its version. */
-export const withToolchain = Effect.fnUntraced(function* (
+const withToolchain = Effect.fnUntraced(function* (
 	slug: string,
 	text: string,
 	set: Effect.Success<ReturnType<typeof toolchainOf>>
@@ -664,7 +664,7 @@ const inside = Effect.fnUntraced(function* (root: string, candidate: string, lab
 		return yield* fail(`${label} escapes ${root}: ${candidate}`);
 	return relative;
 });
-export const materializeCandidate = Effect.fn('fuselage.templateProjection')(function* (
+const materializeCandidate = Effect.fn('fuselage.templateProjection')(function* (
 	root: string,
 	template: Template,
 	destination: string
@@ -704,7 +704,7 @@ export const materializeCandidate = Effect.fn('fuselage.templateProjection')(fun
 });
 /** Template directories with changes since `since` (the working tree and untracked files included); none when git
  * cannot resolve it (a first push, a rewritten history), so every template is verified. */
-export const changedSince = Effect.fn('fuselage.templatesChanged')(function* (
+const changedSince = Effect.fn('fuselage.templatesChanged')(function* (
 	root: string,
 	since: string
 ) {

@@ -531,11 +531,11 @@
 	<Accordion.Root type="single" value="a1">
 		<Accordion.Item value="a1">
 			<Accordion.Trigger data-testid="prim-acc-1">Section 1</Accordion.Trigger>
-			<Accordion.Content data-testid="prim-acc-c1" hidden_until_found>First body</Accordion.Content>
+			<Accordion.Content data-testid="prim-acc-c1" reveal="hidden-until-found">First body</Accordion.Content>
 		</Accordion.Item>
 		<Accordion.Item value="a2">
 			<Accordion.Trigger data-testid="prim-acc-2">Section 2</Accordion.Trigger>
-			<Accordion.Content data-testid="prim-acc-c2" hidden_until_found>Second body</Accordion.Content>
+			<Accordion.Content data-testid="prim-acc-c2" reveal="hidden-until-found">Second body</Accordion.Content>
 		</Accordion.Item>
 	</Accordion.Root>
 

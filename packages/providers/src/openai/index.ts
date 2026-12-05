@@ -4,6 +4,7 @@
 // their pieces and usage comes from the last chunk. A refusal rejects with the HTTP `status` (the engine spots context
 // overflow by it). An endpoint that ignores `stream` and answers `application/json` is read whole.
 import { Clock, Effect, Exit, Fiber, Hash, Option, Queue, Schema, Stream } from 'effect';
+import { encode } from 'effect/encoding/Base64';
 import { HttpClient, HttpClientRequest } from 'effect/http';
 import {
 	type AiEvent,
@@ -11,6 +12,7 @@ import {
 	type AiRequest,
 	type AiResponse,
 	FacilityFailure,
+	imageLabel,
 	type OpenAiChat,
 	Port,
 	type PortFailure,
@@ -19,7 +21,19 @@ import {
 } from '@norbital-ai/host-api';
 import type { Json } from 'effect/Schema';
 import { AiAssistantContent, AiToolResult, HOST_LIMITS, textOf } from '@norbital-ai/host-api';
-import { fileParts } from './files.ts';
+
+const TEXT_MIME = /^(text\/|application\/(json|csv|xml|[\w.-]+\+(json|xml))$)/;
+/** One file a tool opened as chat parts: an image as its size and the image, text as text; anything else is parsed by `read_file`. */
+export function fileParts(f: { mime: string; bytes: Uint8Array }, name: string): Json[] {
+	if (f.mime.startsWith('image/'))
+		return [
+			{ type: 'text', text: imageLabel(name, f.bytes) },
+			{ type: 'image_url', image_url: { url: `data:${f.mime};base64,${encode(f.bytes)}` } }
+		];
+	if (TEXT_MIME.test(f.mime))
+		return [{ type: 'text', text: `${name} (${f.mime}):\n${new TextDecoder().decode(f.bytes)}` }];
+	return [{ type: 'text', text: `${name} (${f.mime}): read_file reads it` }];
+}
 
 /** An OpenAI-compatible `/chat/completions` endpoint for `open_ai_chat`: base URL, key, model map and metering. */
 export type OpenAiChatConfig = {
@@ -339,10 +353,7 @@ export function open_ai_chat(config: OpenAiChatConfig, options: HttpOptions = {}
 					}),
 					body
 				).pipe(Effect.mapError(Port.failure('ai')));
-				const promptChars = yield* Effect.try({
-					try: () => JSON.stringify(body).length,
-					catch: () => 0
-				}).pipe(Effect.orElseSucceed(() => 0));
+				const promptChars = JSON.stringify(body).length;
 				const fallbackId = `chat_${crypto.randomUUID()}`;
 				let metered = false;
 				const computeCost = (aborted: boolean) => {
@@ -395,7 +406,10 @@ export function open_ai_chat(config: OpenAiChatConfig, options: HttpOptions = {}
 							Port.call('ai.generation', OPENROUTER_RECONCILE_MS),
 							Effect.onError(() => Fiber.interrupt(child))
 						);
-					}).pipe(Effect.catch(() => Effect.succeed(undefined)));
+					}).pipe(
+						Effect.tapCause(Effect.logWarning),
+						Effect.catch(() => Effect.succeed(undefined))
+					);
 				const settleMeter = (aborted: boolean) =>
 					Effect.gen(function* () {
 						if (metered || config.meter === undefined) return;

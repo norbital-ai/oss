@@ -106,6 +106,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 	import { type ReadState } from '../read/state.js';
 	import { viewState } from '../filter/view-state.svelte.js';
 	import ViewToolbar, { selectionEnabled } from '../model/ViewToolbar.svelte';
+	import BulkActions from '../model/BulkActions.svelte';
 	import BoardLane from './BoardLane.svelte';
 	import BoardLaneDialog from './BoardLaneDialog.svelte';
 	import ReadGate from '../read/ReadGate.svelte';
@@ -201,21 +202,22 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 			some: ids.some((id) => selected.has(id))
 		};
 	};
-	let selecting = $state(false);
-	let selectionNotice = $state('');
+	type SelectionFetchState =
+		| { readonly kind: 'idle' }
+		| { readonly kind: 'selecting'; readonly revision: number }
+		| { readonly kind: 'error'; readonly message: string };
+	let selectionFetch = $state<SelectionFetchState>({ kind: 'idle' });
 	let selectionRevision = 0;
 	const clearSelection = () => {
 		selectionRevision++;
 		cardSelection.clear();
-		selecting = false;
-		selectionNotice = '';
+		selectionFetch = { kind: 'idle' };
 	};
 	const toggle = (id: SelectedId, on: boolean) => {
-		if (selecting) {
-			selectionRevision++;
-			selecting = false;
+		if (selectionFetch.kind !== 'idle') {
+			if (selectionFetch.kind === 'selecting') selectionRevision++;
+			selectionFetch = { kind: 'idle' };
 		}
-		selectionNotice = '';
 		if (on !== selected.has(id)) cardSelection.toggle(id);
 	};
 	const toggleLane = (lane: string, on: boolean) => {
@@ -354,8 +356,8 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 			: null
 	);
 	function selectMatching() {
-		if (selecting || found.kind !== 'ready') return;
-		const revision = selectionRevision;
+		if (selectionFetch.kind === 'selecting' || found.kind !== 'ready') return;
+		const revision = ++selectionRevision;
 		const current = selectionScope;
 		const queryText = q;
 		// Authored lanes can hide records outside the board, including through a relation's custom condition.
@@ -370,8 +372,12 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 								}
 						)
 					};
-		selecting = true;
-		selectionNotice = '';
+		selectionFetch = { kind: 'selecting', revision };
+		const isCurrent = () =>
+			selectionFetch.kind === 'selecting' &&
+			selectionFetch.revision === revision &&
+			current === selectionScope &&
+			queryText === q;
 		fork(
 			// ids only: a plain read, not a model view (which reads every list field)
 			fuselage
@@ -388,22 +394,15 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 				.pipe(
 					Effect.tap((answer) =>
 						Effect.sync(() => {
-							if (revision !== selectionRevision || current !== selectionScope || queryText !== q)
-								return;
+							if (!isCurrent()) return;
 							for (const row of page_of(answer, of)?.rows ?? [])
 								if (recordId(row.id)) selected.add(row.id);
+							selectionFetch = { kind: 'idle' };
 						})
 					),
 					Effect.catch((error) =>
 						Effect.sync(() => {
-							if (revision === selectionRevision && current === selectionScope && queryText === q)
-								selectionNotice = error.message;
-						})
-					),
-					Effect.ensuring(
-						Effect.sync(() => {
-							if (revision === selectionRevision && current === selectionScope && queryText === q)
-								selecting = false;
+							if (isCurrent()) selectionFetch = { kind: 'error', message: error.message };
 						})
 					)
 				)
@@ -440,15 +439,14 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 	);
 
 	// the drag in flight: the card being dragged (cloned as the target lane's placeholder), its lane, and the lane under the pointer
-	let dragged = $state<{ card: HTMLElement; from: string } | null>(null);
-	let over = $state<string | null>(null);
+	let dragged = $state<{ card: HTMLElement; from: string; over: string | null } | null>(null);
 	function dragStart(e: DragEvent) {
 		if (e.defaultPrevented) return;
 		if (!(e.target instanceof Element)) return;
 		const el = e.target.closest<HTMLElement>('[draggable=true]'),
 			from = el?.closest<HTMLElement>('[data-lane]')?.dataset['lane'];
 		if (!el || from === undefined) return;
-		dragged = { card: el, from };
+		dragged = { card: el, from, over: null };
 		// dimmed after the browser has taken its drag image
 		requestAnimationFrame(() => {
 			if (dragged?.card === el) el.dataset['dragging'] = '';
@@ -457,7 +455,6 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 	function dragEnd() {
 		if (dragged) delete dragged.card.dataset['dragging'];
 		dragged = null;
-		over = null;
 	}
 	const placeholder = (host: HTMLElement) => {
 		if (!dragged) return;
@@ -658,7 +655,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 							{@const dot = dotOf(lane.value)}
 							{@const laneKey = JSON.stringify(lane.value)}
 							{@const picked = laneSelection(laneKey)}
-							{@const target = dragged !== null && over === laneKey && dragged.from !== laneKey}
+							{@const target = dragged !== null && dragged.over === laneKey && dragged.from !== laneKey}
 							<div
 								role="list"
 								class={[
@@ -670,11 +667,16 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 								data-drop-target={target || undefined}
 								ondragover={(e) => {
 									e.preventDefault();
-									over = laneKey;
+									if (dragged !== null && dragged.over !== laneKey)
+										dragged = { ...dragged, over: laneKey };
 								}}
 								ondragleave={(e) => {
-									if (over === laneKey && !e.currentTarget.contains(e.relatedTarget as Node | null))
-										over = null;
+									if (
+										dragged !== null &&
+										dragged.over === laneKey &&
+										!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))
+									)
+										dragged = { ...dragged, over: null };
 								}}
 								ondrop={(e) => drop(e, lane.value)}
 							>
@@ -770,12 +772,20 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 			<span class="text-foreground font-medium tabular-nums" aria-live="polite" data-selected-count
 				>{msg(fuselage, 'table.selected', { n: selected.size })}</span
 			>
+			<BulkActions
+				{ctx}
+				model={of}
+				{catalog}
+				config={toolbar}
+				selected={[...selected]}
+				on_settled={clearSelection}
+			/>
 			{#if loadedAll && (matching === null || matching > selected.size)}
 				<Button
 					variant="link"
 					class="h-auto px-0 text-xs"
-					disabled={selecting}
-					aria-busy={selecting}
+					disabled={selectionFetch.kind === 'selecting'}
+					aria-busy={selectionFetch.kind === 'selecting'}
 					onclick={selectMatching}
 					data-select-matching
 				>
@@ -787,8 +797,12 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 			<Button variant="link" class="h-auto px-0 text-xs" onclick={clearSelection} data-select-clear
 				>{msg(fuselage, 'table.clearSelection')}</Button
 			>
-			{#if selectionNotice}<p role="alert" class="text-destructive basis-full text-xs" data-select-error>
-					{selectionNotice}
+			{#if selectionFetch.kind === 'error'}<p
+					role="alert"
+					class="text-destructive basis-full text-xs"
+					data-select-error
+				>
+					{selectionFetch.message}
 				</p>{/if}
 		</div>
 	{/if}

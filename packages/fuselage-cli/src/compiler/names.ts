@@ -21,7 +21,7 @@ const record = (entries: readonly (readonly [string, string])[], indent: string)
 				.join('\n')}\n${indent}}`;
 
 /** Each model's three parts, by name; a literal that is no model literal is refused (`check` keeps the last good index). */
-export function modelParts(models: { readonly [name: string]: unknown }): [string, ModelParts][] {
+function modelParts(models: { readonly [name: string]: unknown }): [string, ModelParts][] {
 	return Object.entries(models).map(([name, d]) => [name, split_model(name, spec(d))]);
 }
 /**

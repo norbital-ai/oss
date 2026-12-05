@@ -200,13 +200,10 @@ export const threadOf = Effect.fn('Messages.threadOf')(function* (
 	instance: string,
 	kind: 'chat' | 'email',
 	message: { readonly [k: string]: Json },
-	crypto: SecureRandom.SecureRandom['Service'],
-	fallback?: string
+	crypto: SecureRandom.SecureRandom['Service']
 ) {
 	if (kind === 'email')
-		return typeof message['thread'] === 'string'
-			? message['thread']
-			: (fallback ?? (yield* crypto.uuidV7()));
+		return typeof message['thread'] === 'string' ? message['thread'] : yield* crypto.uuidV7();
 	const to = String(message['to']);
 	const db = yield* TenantDb;
 	const found = yield* db.one(Schema.Struct({ thread: Schema.String }), {

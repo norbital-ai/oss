@@ -208,19 +208,15 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 			lastError: '',
 			stalls: 0,
 			nudgedCut: false,
-			compactions: 0,
-			compactFailed: false,
+			compaction: { _tag: 'Available', count: 0 },
 			lastInput: 0,
 			cached: 0,
 			as: null,
 			mode: 'agent',
 			force: options.force === true,
-			question: null,
-			cut: null,
-			reply: null,
+			phase: { _tag: 'Idle' },
 			heard: true,
 			typingIn: null,
-			streaming: null,
 			inputs: [],
 			usage: { input: 0, output: 0, calls: 0 },
 			receipts: [...(options.receipts ?? [])],
@@ -446,7 +442,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 			};
 			if (current.mode === 'compact') {
 				// `/compact`: a checkpoint now, then the turn ends
-				if (current.compactions < AGENT_LIMITS.compactions)
+				if (current.compaction.count < AGENT_LIMITS.compactions)
 					yield* io.compact(conv, rows, [], 'manual', prefix);
 				return yield* settle(id);
 			}
@@ -477,11 +473,17 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 				configuredWindow ??
 				catalog?.models.find((x) => x.id === concrete)?.context ??
 				AGENT_LIMITS.window;
+			const cut =
+				current.phase._tag === 'Cut'
+					? current.phase.cut
+					: current.phase._tag === 'Streaming'
+						? current.phase.cut
+						: null;
 			if (
 				current.lastInput > AGENT_LIMITS.compactAt * window &&
-				current.compactions < AGENT_LIMITS.compactions &&
-				!current.compactFailed &&
-				current.cut === null
+				current.compaction._tag === 'Available' &&
+				current.compaction.count < AGENT_LIMITS.compactions &&
+				cut === null
 			) {
 				yield* io.compact(conv, rows, current.inputs, 'automatic', prefix);
 				return false;
@@ -489,8 +491,8 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 			// Reuse the frozen closing note during a multi-cut continuation so fresh timestamps or plan updates
 			// never mutate the cached prefix before partial assistant segments.
 			const note =
-				current.cut !== null
-					? current.cut.note
+				cut !== null
+					? cut.note
 					: state(
 							conv,
 							current.mode === 'plan' ? 'plan' : 'agent',
@@ -498,7 +500,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 								.filter((p): p is string => p !== undefined)
 								.join('\n')
 						);
-			const history = withStateNote(rows, conv, note, { continuing: current.cut !== null });
+			const history = withStateNote(rows, conv, note, { continuing: cut !== null });
 			const request: AiRequest = {
 				model: conv.model,
 				purpose: 'chat',
@@ -513,9 +515,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 								...(call === undefined ? {} : { call })
 							}))
 						}),
-				...(current.cut?.continuation === undefined
-					? {}
-					: { continuation: current.cut.continuation })
+				...(cut?.continuation === undefined ? {} : { continuation: cut.continuation })
 			};
 			// shown on this request alone: what a request carries at its end, no later prefix holds
 			current.files.length = 0;
@@ -525,8 +525,8 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 				current.heard = false;
 				yield* io.startTyping(conv);
 			}
-			const live = yield* io.streamer(current.cut);
-			current.streaming = live;
+			const live = yield* io.streamer(cut);
+			current.phase = { _tag: 'Streaming', streamer: live, cut };
 			const served = 'envoy' in sender ? sender.envoy.sender : undefined;
 			const stepped = yield* model_step(
 				io.observed(
@@ -542,27 +542,22 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 						}),
 					served
 				),
-				current.cut ?? undefined
+				cut ?? undefined
 			).pipe(Effect.catch((error) => Effect.succeed(error)));
 			const partial: MessageRow | null = yield* live.end();
-			current.streaming = null;
+			current.phase = cut !== null ? { _tag: 'Cut', cut } : { _tag: 'Idle' };
 			if (isFacilityError(stepped)) {
 				const r = stepped;
 				// a failed step leaves no half reply: a continuation's row goes back to its cut, a fresh one goes
 				if (partial !== null)
-					yield* current.cut === null
+					yield* cut === null
 						? store.discard(partial)
-						: io.rewrite(
-								partial,
-								current.cut.row.content,
-								current.cut.row.text,
-								current.cut.row.meta
-							);
+						: io.rewrite(partial, cut.row.content, cut.row.text, cut.row.meta);
 				// past the window: a checkpoint from the newest part, and the turn fails at once when none can be written
 				if (
 					overflow(r) &&
-					current.compactions < AGENT_LIMITS.compactions &&
-					!current.compactFailed &&
+					current.compaction._tag === 'Available' &&
+					current.compaction.count < AGENT_LIMITS.compactions &&
 					(yield* io.compact(conv, rows, current.inputs, 'automatic', prefix, true))
 				)
 					return false;
@@ -587,14 +582,14 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 			}
 			const { response: r, text, reasoning, calls } = stepped;
 			// a model step is progress: compaction may run again as often as a long turn needs
-			current.compactions = 0;
+			current.compaction = { ...current.compaction, count: 0 };
 			current.lastInput = r.usage.input;
 			// a reply while background work runs is interim: the turn collects the work and goes on (a child's report-back)
 			const collecting =
 				r.finish !== 'cut' && calls.length === 0 && (work.running() > 0 || work.ready() > 0);
 			const done = r.finish !== 'cut' && calls.length === 0 && !collecting;
 			// a turn never settles on silence: an empty reply is answered visibly
-			if (done && text.trim() === '' && current.cut === null) {
+			if (done && text.trim() === '' && cut === null) {
 				// a reasoning-only reply is kept (the panel shows it)
 				if (reasoning !== '')
 					yield* io.reply(partial, { text: '', toolCalls: [], reasoning }, '', null);
@@ -608,7 +603,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 			const content = {
 				text,
 				toolCalls: calls,
-				...(r.finish === 'cut' || current.cut !== null ? { segments: stepped.carry.segments } : {}),
+				...(r.finish === 'cut' || cut !== null ? { segments: stepped.carry.segments } : {}),
 				...(reasoning === '' ? {} : { reasoning })
 			};
 			const meta: Meta | null =
@@ -626,10 +621,10 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 						: null;
 			const row = yield* io.reply(partial, content, content.text, meta);
 			if (r.finish === 'cut') {
-				current.cut = { row, ...stepped.carry, note };
+				current.phase = { _tag: 'Cut', cut: { row, ...stepped.carry, note } };
 				return false;
 			}
-			current.cut = null;
+			current.phase = { _tag: 'Idle' };
 			if (collecting) {
 				// the finished jobs' messages open the next step
 				if (!(yield* work.settled(JOBS.waitMs)))
@@ -637,7 +632,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 				return false;
 			}
 			if (done) {
-				current.reply = row;
+				current.phase = { _tag: 'Replied', row };
 				current.receipts.length = 0;
 				// The first gap report allows one correction. Verify that correction before settling.
 				if (current.mode === 'agent' && conv.plan?.status === 'active' && conv.plan.verdicts < 2) {
@@ -723,16 +718,17 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 					const stopped = (yield* store.maybeConversation(id))?.status === 'stopped';
 					if (Exit.isFailure(exit) && !stopped) return;
 					// a reply or a call the turn left unfinished (a stop, a crash) is finished as interrupted before the turn reads idle
-					if (current.streaming !== null) yield* current.streaming.end(true);
+					if (current.phase._tag === 'Streaming') yield* current.phase.streamer.end(true);
 					yield* store.unfinished(id, turn);
 					// a turn that took no step and left no reply (nothing to hear, `/compact`) did nothing to sum up
-					if (current.steps > 0 || current.reply !== null)
+					const replied = current.phase._tag === 'Replied' ? current.phase.row : null;
+					if (current.steps > 0 || replied !== null)
 						yield* io.summary(stopped, (yield* Clock.currentTimeMillis) - started);
 					if (Exit.isFailure(exit)) return;
 					yield* store.idle(id, false);
 				}).pipe(Effect.tapCause(Effect.logWarning))
 			)
 		);
-		return { ran: true, reply: current.reply };
+		return { ran: true, reply: current.phase._tag === 'Replied' ? current.phase.row : null };
 	});
 };

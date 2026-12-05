@@ -337,20 +337,20 @@ describe('public_fetch: the hardened connector', () => {
 						: [{ address: '127.0.0.1', family: 4 }];
 				const ok = () => Effect.succeed({ status: 200, contentType: '', body: 'ok' });
 				const first = yield* Port.attempt('test', () =>
-					public_fetch(run, { resolve: loop, request: ok, allowLoopback: true })(
+					public_fetch(run, { resolve: loop, request: ok, reach: 'public_or_loopback' })(
 						'http://crm.localhost:5173/api'
 					)
 				);
 				expect(yield* Port.attempt('test', () => first.text())).toBe('ok');
 				const second = yield* Port.attempt('test', () =>
-					public_fetch(run, { resolve: loop, request: ok, allowLoopback: true })(
+					public_fetch(run, { resolve: loop, request: ok, reach: 'public_or_loopback' })(
 						'http://127.0.0.1:8080/'
 					)
 				);
 				expect(yield* Port.attempt('test', () => second.text())).toBe('ok');
 				yield* Effect.flip(
 					Port.attempt('test', () =>
-						public_fetch(run, { resolve: loop, request: ok, allowLoopback: true })(
+						public_fetch(run, { resolve: loop, request: ok, reach: 'public_or_loopback' })(
 							'http://rebind.localhost/'
 						)
 					)
@@ -365,7 +365,7 @@ describe('public_fetch: the hardened connector', () => {
 				);
 				yield* Effect.flip(
 					Port.attempt('test', () =>
-						public_fetch(run, { resolve, request: ok, allowLoopback: true })('http://internal.test/')
+						public_fetch(run, { resolve, request: ok, reach: 'public_or_loopback' })('http://internal.test/')
 					)
 				).pipe(
 					Effect.tap((error) =>

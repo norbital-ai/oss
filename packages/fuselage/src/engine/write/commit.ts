@@ -53,6 +53,40 @@ export type Write = { model: string; id: string; erased?: boolean; carried?: tru
 		| { op: 'delete'; revision: number }
 	);
 export type RateCharge = { rule: string; bucket: string; limit: number; windowStart: string };
+export type Erasure =
+	| { readonly mode: 'remove' }
+	| {
+			readonly mode: 'anonymise';
+			readonly model: string;
+			readonly ids: readonly string[];
+			readonly purge: readonly string[];
+	  };
+export type CommitApproval = {
+	readonly kind: 'approval';
+	readonly request_id: string;
+	readonly route: Extract<ApprovalSnapshot, { kind: 'steps' }>;
+	readonly pieces: (c: Chain, held: string | null) => void;
+};
+export type CommitResubmit = {
+	readonly kind: 'resubmit';
+	readonly request: string;
+	readonly pending: boolean;
+	readonly pieces: (c: Chain, held: string | null) => void;
+};
+export type CommitMode =
+	| { readonly kind: 'ordinary' }
+	| CommitApproval
+	| CommitResubmit
+	| {
+			readonly kind: 'approvalDecision';
+			readonly request: string;
+			readonly stands: boolean;
+			readonly before?: (c: Chain) => void;
+	  }
+	| {
+			readonly kind: 'rollback';
+			readonly before?: (c: Chain) => void;
+	  };
 export type Commit = {
 	key: string;
 	digest: string;
@@ -60,6 +94,8 @@ export type Commit = {
 	now: string;
 	today: string;
 	actor: EngineActor;
+	/** Admin member id when acting through a preview/impersonation session (for approval lock checks). */
+	previewBy?: string;
 	/** Who wrote: the model effects this statement queues run as them (`writerOf`). */
 	writer: Writer;
 	writes: readonly Write[];
@@ -73,25 +109,15 @@ export type Commit = {
 	/** An act that writes no row: the updated records that already held their values. */
 	unchanged?: readonly { model: string; id: string }[];
 	/**
-	 * A routed write commits at once (provisional) and opens a request: its pieces follow the domain pieces and read
-	 * `allp` for the checkpoint. `route` is the flow snapshot the approval callback returned (one per statement). When an
-	 * open request already holds a touched row (`held`, the lock's CTE) the write joins it: no request opens and the
-	 * outcome commits.
+	 * Mutually exclusive commit mode (omitted means `'ordinary'`):
+	 * - `'approval'`: provisional write opening a request; its pieces follow domain pieces and read `allp`.
+	 * - `'resubmit'`: requester's save on their own ChangesRequested request.
+	 * - `'approvalDecision'`: approval decision statement authorized in `before`, exempt from its own lock.
+	 * - `'rollback'`: engine sync rollback owning peer recovery outside the ordinary outbox hook.
 	 */
-	approval?: {
-		request_id: string;
-		route: Extract<ApprovalSnapshot, { kind: 'steps' }>;
-		pieces: (c: Chain, held: string | null) => void;
-	};
+	mode?: CommitMode;
 	/** A `keep` upsert creates rows: a unique clash means another writer created one first, and the act replays to keep it. */
 	kept?: true;
-	/** A requester's save on their own ChangesRequested request (`ApprovalHook.resubmit`): pieces after `allp` and the lock. */
-	resubmit?: { request: string; pending: boolean; pieces: (c: Chain, held: string | null) => void };
-	/** An approval decision's own statement: authorized in `before`, exempt from the lock, its history linked to `request`. */
-	before?: (c: Chain) => void;
-	approvalDecision?: { request: string; stands: boolean };
-	/** An engine sync rollback owns peer recovery explicitly, outside the ordinary outbox hook. */
-	rollback?: true;
 	/**
 	 * Pieces after `allp` (a sync read page's cursor, id map and version stamps), in a split act's last
 	 * statement only. `rows` names the act's rows (`c`, `id`, `revision`): `allp`, and the rows its earlier statements parked.
@@ -106,11 +132,7 @@ export type Commit = {
 	 * drops `purge` fields from the targets' earlier revisions (a revision left empty goes). Durable audit defers the
 	 * history purge until complete external acknowledgement. Both drop notices linking a deleted row.
 	 */
-	erase?:
-		| { mode: 'remove' }
-		| { mode: 'anonymise'; model: string; ids: readonly string[]; purge: readonly string[] };
-	/** Recorded actions may contain several independent erasures alongside ordinary writes. */
-	erasures?: readonly NonNullable<Commit['erase']>[];
+	erasures?: readonly Erasure[];
 	/**
 	 * Per-record restores: each record's direct revision is recorded `restored` from `revision`. Only these rows are written
 	 * in the native rules' `restore` mode; every other row of the statement keeps its rules.
@@ -158,8 +180,8 @@ export function chunked<T>(items: readonly T[]): T[][] {
 export function parts(m: EngineManifest, cat: Catalog, x: Commit): readonly Commit[] | undefined {
 	if (x.writes.length <= PART.rows && utf8Bytes(JSON.stringify(x.writes)) <= PART.bytes) return undefined;
 	if (
-		x.approval !== undefined || x.resubmit !== undefined || x.before !== undefined ||
-		x.approvalDecision !== undefined || x.rollback === true || (x.notices?.length ?? 0) > 0
+		(x.mode !== undefined && x.mode.kind !== 'ordinary') ||
+		(x.notices?.length ?? 0) > 0
 	)
 		return undefined;
 	const written = new Set(x.writes.map((w) => w.model));
@@ -186,12 +208,11 @@ export function parts(m: EngineManifest, cat: Catalog, x: Commit): readonly Comm
 	if (chunks.length < 2) return undefined;
 	return chunks.map((writes) => {
 		const own = new Set(writes.map((w) => `${w.model}/${w.id}`));
-		const mine = (spec: NonNullable<Commit['erase']>) =>
+		const mine = (spec: Erasure) =>
 			spec.mode === 'remove' ? spec : { ...spec, ids: spec.ids.filter((id) => own.has(`${spec.model}/${id}`)) };
 		return {
 			...x,
 			writes,
-			...(x.erase === undefined ? {} : { erase: mine(x.erase) }),
 			...(x.erasures === undefined
 				? {}
 				: { erasures: x.erasures.map(mine).filter((spec) => spec.mode === 'remove' || spec.ids.length > 0) }),
@@ -344,7 +365,8 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 	const c = new Chain();
 	const first = (part?.index ?? 0) === 0,
 		last = part === undefined || part.last;
-	const erasures = x.erasures ?? (x.erase === undefined ? [] : [x.erase]);
+	const mode = x.mode ?? { kind: 'ordinary' as const };
+	const erasures = x.erasures ?? [];
 	const by = actor_id(x.actor);
 	const now = `${c.shared('now', x.now)}::timestamptz`;
 	const byText = by === null ? 'NULL::text' : `${c.shared('by', by)}::text`;
@@ -363,7 +385,7 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 	// the act-wide pieces are the first statement's; a later one carries rows and what they queue
 	if (first) {
 		rate(c, x.rate);
-		x.before?.(c);
+		if (mode.kind === 'approvalDecision' || mode.kind === 'rollback') mode.before?.(c);
 		if (x.readGuards?.inconsistent === true) c.assert('false', 'fingerprint');
 	}
 	if (audit !== undefined && first) {
@@ -398,7 +420,7 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 			id: w.id,
 			...(w.op === 'create' ? (w.revision === undefined ? {} : { revision: w.revision }) : { revision: w.revision })
 		};
-		const erased = w.erased ?? x.erase !== undefined;
+		const erased = w.erased ?? erasures.length > 0;
 		const carried = w.carried === true;
 		const counters = seq.rows.get(w);
 		const drawn = Object.entries(counters ?? {}).map(([f, at]) => `${at === null ? '-' : '+'}${f}`);
@@ -548,10 +570,19 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 	c.cte('allp', hasWrites ? union(pieces) : 'SELECT NULL::text AS c, NULL::text AS id, NULL::int AS revision, NULL::text AS op, NULL::text AS cause, false AS erased, NULL::jsonb AS o, NULL::jsonb AS n WHERE false');
 	// the approval lock (lock.ts); a decision's own rollback is the request's, and a new request holds no row yet
 	const hit =
-		x.rollback !== true && hasWrites
-			? lockPieces(m, cat, c, x.actor, 'allp', x.approvalDecision?.request, x.resubmit?.request)
+		mode.kind !== 'rollback' && hasWrites
+			? lockPieces(
+					m,
+					cat,
+					c,
+					x.actor,
+					'allp',
+					mode.kind === 'approvalDecision' ? mode.request : undefined,
+					mode.kind === 'resubmit' ? mode.request : undefined,
+					x.previewBy
+				)
 			: null;
-	if (x.approvalDecision !== undefined && hit !== null)
+	if (mode.kind === 'approvalDecision' && hit !== null)
 		c.assertWith(
 			`NOT EXISTS (SELECT 1 FROM ${hit})`,
 			'under_approval',
@@ -559,10 +590,10 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 		);
 	// built only when used: an unused parameter has no type PostgreSQL can determine
 	const request = () =>
-		x.approval !== undefined
-			? `coalesce(${hit === null ? 'NULL' : `(SELECT id FROM ${hit} LIMIT 1)`}, ${c.p(x.approval.request_id)}::uuid)`
-			: x.approvalDecision !== undefined
-				? `${c.p(x.approvalDecision.request)}::uuid`
+		mode.kind === 'approval'
+			? `coalesce(${hit === null ? 'NULL' : `(SELECT id FROM ${hit} LIMIT 1)`}, ${c.p(mode.request_id)}::uuid)`
+			: mode.kind === 'approvalDecision'
+				? `${c.p(mode.request)}::uuid`
 				: hit === null
 					? 'NULL::uuid'
 					: `(SELECT id FROM ${hit} LIMIT 1)`;
@@ -576,8 +607,7 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 		);
 		history_piece(c, 'history_source', { restored: x.restored ?? [], request: request(), operation: operation(), uuid: true });
 	}
-	x.approval?.pieces(c, hit);
-	x.resubmit?.pieces(c, hit);
+	if (mode.kind === 'approval' || mode.kind === 'resubmit') mode.pieces(c, hit);
 	if (erasures.length > 0 && hasWrites) erasePieces(c, erasures, audit === undefined ? null : operation());
 	c.cte('effectp', 'SELECT * FROM allp WHERE NOT erased');
 	// carried rows are storage only: no model effect, write event or wake (they still reach live readers and syncs)
@@ -585,10 +615,10 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 	const own = carried.length === 0
 		? 'effectp'
 		: c.cte('ownp', `SELECT * FROM effectp x WHERE NOT (${c.p(Object.fromEntries(carried.map((write) => [`${write.model}/${write.id}`, true])))}::jsonb ? (x.c || '/' || x.id))`);
-	if (x.rollback !== true && x.approvalDecision?.stands !== false) {
+	if (mode.kind !== 'rollback' && (mode.kind !== 'approvalDecision' || mode.stands)) {
 		const requests = [
 			...(hit === null ? [] : [`SELECT id,records FROM ${hit}`]),
-			...(x.approval === undefined ? [] : ['SELECT id,records FROM ap_state'])
+			...(mode.kind === 'approval' ? ['SELECT id,records FROM ap_state'] : [])
 		];
 		queue_effects(m, c, x.now, x.writer, own, x.key, requests.length === 0 ? null : c.cte('effect_requests', requests.join(' UNION ALL ')),
 			part === undefined ? undefined : { index: part.index, last: part.last });
@@ -596,7 +626,7 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 	// a sync write is irreversible: a record an approval request holds queues only once it is approved (approvals.ts),
 	// generic rollback skips this hook; the sync rollback owner explicitly queues its peers' recovery images
 	// (a write on a held record queues what that request does not hold; a routed write that opened its own, nothing)
-	if (x.approvalDecision === undefined && x.rollback !== true && (x.approval === undefined || hit !== null))
+	if (mode.kind !== 'approvalDecision' && mode.kind !== 'rollback' && (mode.kind !== 'approval' || hit !== null))
 		syncOutboxPiece(
 			m,
 			c,
@@ -608,7 +638,7 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 				: c.cte(
 						'effect_free',
 						`SELECT * FROM effectp x WHERE NOT EXISTS (SELECT 1 FROM ${hit} h CROSS JOIN LATERAL jsonb_array_elements(h.records) r
-	WHERE r ->> 'collection' = x.c AND r ->> 'id' = x.id)${x.approval === undefined ? '' : ` AND EXISTS (SELECT 1 FROM ${hit})`}`
+	WHERE r ->> 'collection' = x.c AND r ->> 'id' = x.id)${mode.kind !== 'approval' ? '' : ` AND EXISTS (SELECT 1 FROM ${hit})`}`
 					)
 		);
 	if (first && x.runs.length > 0) enqueue(c, x.runs, { when: GATED, conflict: 'replace' });
@@ -629,12 +659,12 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 		LEFT JOIN (SELECT c, id, max(revision) AS revision FROM allp GROUP BY c, id) a ON a.c = w.c AND a.id = w.id)`;
 		const commitOutcome = () =>
 			`jsonb_build_object('kind', 'committed', 'output', ${c.p(JSON.stringify(x.output))}::jsonb, 'records', ${records}${x.unchanged === undefined ? '' : `, 'unchanged', ${c.p(JSON.stringify(x.unchanged))}::jsonb`})`;
-		return x.resubmit?.pending === true
-				? `jsonb_build_object('kind', 'pending_approval', 'request_id', ${c.p(x.resubmit.request)}::text, 'records', ${records})`
-				: x.approval === undefined
+		return mode.kind === 'resubmit' && mode.pending
+				? `jsonb_build_object('kind', 'pending_approval', 'request_id', ${c.p(mode.request)}::text, 'records', ${records})`
+				: mode.kind !== 'approval'
 					? commitOutcome()
 					: `CASE WHEN ${hit === null ? 'false' : `EXISTS (SELECT 1 FROM ${hit})`} THEN ${commitOutcome()}
-		ELSE jsonb_build_object('kind', 'pending_approval', 'request_id', ${c.p(x.approval.request_id)}::text, 'records', ${records}) END`;
+		ELSE jsonb_build_object('kind', 'pending_approval', 'request_id', ${c.p(mode.request_id)}::text, 'records', ${records}) END`;
 	};
 	const result = last ? answer(c, x.key, x.digest, outcome()) : 'NULL::jsonb AS outcome';
 	const tables = affectedTables(m, cat, x.writes);
@@ -646,7 +676,7 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 	UNION ALL SELECT 1, e.ord, e.v::json FROM jsonb_array_elements(${captureRows(c)}) WITH ORDINALITY AS e(v, ord)) x) AS captured, ${next_due(c)} AS next_due,
 	(SELECT coalesce(jsonb_agg(id), '[]'::jsonb) FROM allp WHERE c = 'sys_integration'
 	AND (o IS NULL OR n IS NULL OR (o->'configuration', o->'active', o->'integration', o->'import_start')
-	IS DISTINCT FROM (n->'configuration', n->'active', n->'integration', n->'import_start'))) AS changed_instances, ${x.readGuards === undefined ? 'false' : GATED} AS read_guards_applied${x.approvalDecision !== undefined ? ', (SELECT count(*) FROM up)::int AS approval_decided' : ''}${
+	IS DISTINCT FROM (n->'configuration', n->'active', n->'integration', n->'import_start'))) AS changed_instances, ${x.readGuards === undefined ? 'false' : GATED} AS read_guards_applied${mode.kind === 'approvalDecision' ? ', (SELECT count(*) FROM up)::int AS approval_decided' : ''}${
 			audit === undefined
 				? ''
 				: `, json_build_object('at', ${now}::text, 'committed_at', ${c.shared('audit_at', audit.event.at)}::timestamptz::text, 'records', ${historied.length === 0 ? "'[]'::json" : `(SELECT coalesce(json_agg(json_build_object('model', x.c, 'id', x.id, 'revision', x.revision, 'op', x.op, 'cause', x.cause,
@@ -802,7 +832,7 @@ const UNHISTORIED = `ARRAY['fus_search', 'fus_embedding', 'fus_record_label']`;
  * Purge prior history and notices while retaining the direct erasure's own receipt. With durable audit
  * (`operation`, the statement's audit operation) the purge waits for the external acknowledgement instead.
  */
-function erasePieces(c: Chain, erasures: readonly NonNullable<Commit['erase']>[], operation: string | null): void {
+function erasePieces(c: Chain, erasures: readonly Erasure[], operation: string | null): void {
 	// A request holding an erased row goes with it: its log names the record and may quote it.
 	purgeProposals(
 		c,
@@ -976,12 +1006,18 @@ export const executeCommit = Effect.fn('Fuselage.executeCommit')(function* (
 						...(lock?.tables ?? []),
 						...(guards?.tables ?? []),
 						...affectedTables(manifest, catalog, commit.writes),
-						...(commit.approval === undefined ? [] : ['fus_approvals', 'approval_request'])
+						...(commit.mode?.kind === 'approval' ? ['fus_approvals', 'approval_request'] : [])
 					])
 				].sort()
 			: lock?.tables;
 	const locked: Lock | undefined =
-		tables === undefined ? lock : { ...lock, tables, mode: 'SHARE ROW EXCLUSIVE' };
+		tables === undefined
+			? lock
+			: {
+					...(lock?.advisory === undefined ? {} : { advisory: lock.advisory }),
+					tables,
+					mode: 'SHARE ROW EXCLUSIVE'
+				};
 	const split = parts(manifest, catalog, commit) ?? [commit];
 	const part = (index: number): Part | undefined =>
 		split.length === 1 ? undefined : { index, last: index === split.length - 1, act: commit.writes };
@@ -991,14 +1027,14 @@ export const executeCommit = Effect.fn('Fuselage.executeCommit')(function* (
 		(statement) => ({
 			statements: [
 				statement,
-				...(guarded && commit.approval !== undefined
-					? [readGuardBaseline(commit.approval.request_id, guards, guards.sourceEpoch)]
+				...(guarded && commit.mode?.kind === 'approval'
+					? [readGuardBaseline(commit.mode.request_id, guards, guards.sourceEpoch)]
 					: [])
 			],
 			...(locked === undefined ? {} : { lock: locked })
 		}),
 		commit.actor,
-		(commit.erasures?.length ?? 0) > 0 || commit.erase !== undefined,
+		(commit.erasures?.length ?? 0) > 0,
 		// the re-digests first; a split act parks its earlier statements' rows for the last one's effects and events
 		(audit) =>
 			split.length === 1

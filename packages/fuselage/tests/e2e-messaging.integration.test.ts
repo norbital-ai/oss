@@ -151,9 +151,13 @@ const runtimeEnvoys = [
 const guest = program(`export default {
 	model: {
 		sent_emails: { bodies: { syncs: { mail: {
-			write: function* ({op,row},ctx) {
-				if(op!=='create')return null;
-				return {$id:yield* ctx.send({to:[row.to],subject:row.subject,text:row.body,thread:row.id})};
+			write: function* (changes,ctx) {
+				const acks=[];
+				for(const {op,row} of changes){
+					if(op!=='create'){acks.push(null);continue;}
+					acks.push({$id:yield* ctx.send({to:[row.to],subject:row.subject,text:row.body,thread:row.id})});
+				}
+				return acks;
 			},
 			read: function* ({deliveries}) {
 				const rows=new Map();

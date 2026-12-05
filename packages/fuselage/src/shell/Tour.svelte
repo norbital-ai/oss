@@ -1,7 +1,8 @@
 <script lang="ts">
+	import { Effect } from 'effect';
 	import { tick, onDestroy } from 'svelte';
 	import type { Attachment } from 'svelte/attachments';
-	import { run } from '@norbital-ai/ui/effect';
+	import { fork, run } from '@norbital-ai/ui/effect';
 	import { create_disclosure, create_dismiss, create_focus_trap, disclosure_slide, watch } from '@norbital-ai/ui/behaviors';
 	import { Button, Icon, Timeline, type TimelineEntry } from '@norbital-ai/ui';
 	import type { SyncStatus } from '../page/fuselage.ts';
@@ -42,13 +43,43 @@
 	const tab = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
 		byte.toString(16).padStart(2, '0')
 	).join('');
-	let replanning = false;
-	let open = $state(false),
-		busy = $state(false),
-		goal = $state(''),
+	type RoutePlan = Extract<typeof TourPlan.Type, { readonly outcome: 'route' }>;
+	type RejectedPlan = Extract<typeof TourPlan.Type, { readonly outcome: 'missing' | 'gibberish' }>;
+	type TourPhase =
+		| { readonly kind: 'idle' }
+		| { readonly kind: 'prompting'; readonly expectedPath: string }
+		| { readonly kind: 'planning'; readonly expectedPath: string; readonly replanning: boolean }
+		| { readonly kind: 'failed'; readonly message: string }
+		| { readonly kind: 'rejected'; readonly plan: RejectedPlan; readonly expectedPath: string }
+		| {
+				readonly kind: 'route-outline';
+				readonly plan: RoutePlan;
+				readonly expectedPath: string;
+				readonly replanning: boolean;
+				readonly moving: boolean;
+		  }
+		| {
+				readonly kind: 'stepping';
+				readonly plan: RoutePlan;
+				readonly index: number;
+				readonly rect: DOMRect | null;
+				readonly expectedPath: string;
+				readonly replanning: boolean;
+				readonly moving: boolean;
+		  };
+	let phase = $state.raw<TourPhase>({ kind: 'idle' });
+	const open = $derived(phase.kind !== 'idle');
+	const busy = $derived(
+		phase.kind === 'planning' ||
+			((phase.kind === 'route-outline' || phase.kind === 'stepping') && phase.moving)
+	);
+	const rect = $derived(phase.kind === 'stepping' ? phase.rect : null);
+	const expectedPath = $derived(
+		phase.kind === 'idle' || phase.kind === 'failed' ? null : phase.expectedPath
+	);
+	let goal = $state(''),
 		/** The goal as planned: the tunnel shows it instead of asking again. */
 		asked = $state('');
-	let plan = $state.raw<typeof TourPlan.Type | null>(null);
 	let planSteps = $state.raw<readonly TourPlanStep[]>([]);
 	const planStepsDisclosure = create_disclosure();
 	const currentPlanStep = $derived(
@@ -61,13 +92,9 @@
 	};
 	let revision = 0,
 		serial = 0,
-		expires = 0,
-		index = $state(-1);
-	let error = $state(''),
-		expectedPath: string | null = null,
-		originPath = '';
+		expires = 0;
+	let originPath = '';
 	let target: HTMLElement | null = null,
-		rect = $state.raw<DOMRect | null>(null),
 		spotRadius = $state('0.5rem'),
 		panelAbove = $state(false);
 	let overlay: HTMLElement | undefined,
@@ -88,41 +115,46 @@
 		cancelAnimationFrame(frame);
 		recheck = null;
 		target = null;
-		rect = null;
+		if (phase.kind === 'stepping' && phase.rect !== null) phase = { ...phase, rect: null };
 		down = null;
 		backdropDown = false;
 		dismissOnClick = false;
 	}
 	function discard(outcome?: 'unavailable' | 'recovered' | 'finished') {
-		const session = plan?.outcome === 'route' ? plan.session : undefined;
+		const session =
+			phase.kind === 'route-outline' || phase.kind === 'stepping' ? phase.plan.session : undefined;
 		if (session)
-			void run(
-				api.tourMove({
-					session,
-					tab,
-					revision,
-					path: pathname(),
-					direction: 'end',
-					...(outcome ? { outcome } : {})
-				})
-			).catch(() => {});
-		plan = null;
-		index = -1;
+			fork(
+				api
+					.tourMove({
+						session,
+						tab,
+						revision,
+						path: pathname(),
+						direction: 'end',
+						...(outcome ? { outcome } : {})
+					})
+					.pipe(
+						Effect.asVoid,
+						Effect.catch((cause) => Effect.logWarning('Failed to end tour session', cause))
+					)
+			);
 		revision = 0;
 	}
 	function stop(restore = true, finish = false) {
 		const destination = finish ? target : null;
+		const wasReplanning =
+			phase.kind === 'planning' || phase.kind === 'route-outline' || phase.kind === 'stepping'
+				? phase.replanning
+				: false;
 		serial++;
 		clear();
-		discard(finish ? (replanning ? 'recovered' : 'finished') : undefined);
-		replanning = false;
+		discard(finish ? (wasReplanning ? 'recovered' : 'finished') : undefined);
 		present(null, finish);
 		panelAbove = false;
-		open = false;
-		busy = false;
+		phase = { kind: 'idle' };
 		planSteps = [];
 		planStepsDisclosure.hide();
-		expectedPath = null;
 		if (restore) {
 			void tick().then(() => {
 				if (open) return;
@@ -135,12 +167,9 @@
 		serial++;
 		clear();
 		discard('unavailable');
-		replanning = true;
 		present(null);
 		panelAbove = false;
-		expectedPath = null;
-		busy = false;
-		error = message;
+		phase = { kind: 'failed', message };
 	}
 	watch(
 		() => path,
@@ -163,19 +192,25 @@
 	});
 	function watchTarget(id: string, element: HTMLElement) {
 		const measure = () => {
-			if (performance.now() >= expires || resolveLandmark(id) !== element || !uncovered(element)) {
-				paused();
+			if (
+				phase.kind !== 'stepping' ||
+				performance.now() >= expires ||
+				resolveLandmark(id) !== element ||
+				!uncovered(element)
+			) {
+				if (phase.kind === 'stepping') paused();
 				return;
 			}
 			const r = element.getBoundingClientRect();
+			const prev = phase.rect;
 			if (
-				!rect ||
-				r.x !== rect.x ||
-				r.y !== rect.y ||
-				r.width !== rect.width ||
-				r.height !== rect.height
+				!prev ||
+				r.x !== prev.x ||
+				r.y !== prev.y ||
+				r.width !== prev.width ||
+				r.height !== prev.height
 			) {
-				rect = r;
+				phase = { ...phase, rect: r };
 				const parsed = parseFloat(getComputedStyle(element).borderRadius);
 				spotRadius = Number.isFinite(parsed) && parsed > 0 ? `${Math.round(parsed + 2)}px` : '0.5rem';
 			}
@@ -187,7 +222,8 @@
 		let checking = false;
 		let pending = false;
 		const check = async () => {
-			if (mine !== serial || plan?.outcome !== 'route') return;
+			if (mine !== serial || phase.kind !== 'stepping') return;
+			const session = phase.plan.session;
 			if (checking) {
 				pending = true;
 				return;
@@ -196,7 +232,7 @@
 			try {
 				const answer = await run(
 					api.tourMove({
-						session: plan.session,
+						session,
 						tab,
 						revision,
 						path: pathname(),
@@ -224,19 +260,16 @@
 	function billingPause(cause: unknown) {
 		return typeof cause === 'object' && cause !== null && 'status' in cause && cause.status === 402;
 	}
-	async function prepare() {
+	async function prepare(replanning = false) {
 		const mine = ++serial;
 		clear();
 		discard();
 		present(null);
 		panelAbove = false;
-		open = true;
-		busy = true;
+		originPath = path;
+		phase = { kind: 'planning', expectedPath: path, replanning };
 		planSteps = [];
 		planStepsDisclosure.show();
-		error = '';
-		expectedPath = path;
-		originPath = path;
 		await tick();
 		endButton?.focus();
 		const request =
@@ -253,32 +286,55 @@
 			);
 			if (mine !== serial) {
 				if (response.outcome === 'route')
-					void run(
-						api.tourMove({
-							session: response.session,
-							tab,
-							revision: 0,
-							path: pathname(),
-							direction: 'end'
-						})
-					).catch(() => {});
+					fork(
+						api
+							.tourMove({
+								session: response.session,
+								tab,
+								revision: 0,
+								path: pathname(),
+								direction: 'end'
+							})
+							.pipe(
+								Effect.asVoid,
+								Effect.catch((cause) =>
+									Effect.logWarning('Failed to discard stale tour session', cause)
+								)
+							)
+					);
 				return;
 			}
-			plan = response;
 			planStepsDisclosure.hide();
 			expires = performance.now() + TOUR_SESSION_TTL_MS;
 			// Desktop chrome is already mounted. Hidden future menus and routes are checked after their reveal.
+			if (response.outcome !== 'route') {
+				phase = { kind: 'rejected', plan: response, expectedPath: path };
+				return;
+			}
 			if (
-				response.outcome === 'route' &&
 				response.checks.some(
 					(check) =>
 						(!check.sidebar || matchMedia('(min-width:48rem)').matches) &&
 						!resolveLandmark(check.id)
 				)
 			) {
+				phase = {
+					kind: 'route-outline',
+					plan: response,
+					expectedPath: path,
+					replanning,
+					moving: false
+				};
 				paused();
 				return;
 			}
+			phase = {
+				kind: 'route-outline',
+				plan: response,
+				expectedPath: path,
+				replanning,
+				moving: false
+			};
 		} catch (cause) {
 			if (mine === serial && billingPause(cause)) {
 				stop();
@@ -286,19 +342,19 @@
 			}
 			if (mine === serial) {
 				planStepsDisclosure.hide();
-				error = cn
-					? '找不到可用的路线。请尝试其他目标。'
-					: 'Norbius could not prepare an available route. Try another goal.';
+				phase = {
+					kind: 'failed',
+					message: cn
+						? '找不到可用的路线。请尝试其他目标。'
+						: 'Norbius could not prepare an available route. Try another goal.'
+				};
 			}
-		} finally {
-			if (mine === serial) busy = false;
 		}
 	}
 	/** The shell's launcher (beside the bell, and on the home page) opens the walkthrough at its question; focus returns to it. */
 	export function start() {
 		launcher = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		again();
-		open = true;
 		void tick().then(() => {
 			document.getElementById('tour-goal')?.focus();
 		});
@@ -306,29 +362,26 @@
 	/** Norbius hands the tab a person's goal: the same walkthrough the launcher opens, planned and checked here. */
 	export function begin(request: string) {
 		goal = request;
-		void prepare();
+		void prepare(false);
 	}
 	/** Back to the first step of the tunnel: a new goal, nothing of the last plan kept. */
 	function again() {
 		serial++;
 		clear();
 		discard();
-		replanning = false;
 		present(null);
 		panelAbove = false;
-		expectedPath = path;
 		originPath = path;
-		busy = false;
+		phase = { kind: 'prompting', expectedPath: path };
 		planSteps = [];
 		planStepsDisclosure.hide();
-		error = '';
 		goal = '';
 		asked = '';
 	}
 	/** The same goal planned again from where the member is now. */
 	function retry() {
 		goal = asked;
-		void prepare();
+		void prepare(true);
 	}
 	/** Ends the walkthrough and hands its goal on: to Norbius to build, or to the administrators as feedback. */
 	function handoff(to: (goal: string) => void) {
@@ -337,24 +390,27 @@
 		to(request);
 	}
 	const entries = $derived<TimelineEntry[]>(
-		(plan?.outcome === 'route' ? plan.steps : []).map((step, i) => ({
-			key: step.id,
-			title: t(step.caption),
-			...(index < 0
-				? { action: 'step' as const }
-				: i < index
-					? { icon: 'lucide:check', tone: 'success' as const }
-					: i === index
-						? { status: 'active' as const, current: true }
-						: { status: 'future' as const })
-		}))
+		(phase.kind === 'route-outline' || phase.kind === 'stepping' ? phase.plan.steps : []).map(
+			(step, i) => ({
+				key: step.id,
+				title: t(step.caption),
+				...(phase.kind !== 'stepping'
+					? { action: 'step' as const }
+					: i < phase.index
+						? { icon: 'lucide:check', tone: 'success' as const }
+						: i === phase.index
+							? { status: 'active' as const, current: true }
+							: { status: 'future' as const })
+			})
+		)
 	);
 	async function move(direction: 'back' | 'next' | 'repeat') {
-		if (busy || plan?.outcome !== 'route') return;
+		if ((phase.kind !== 'route-outline' && phase.kind !== 'stepping') || phase.moving) return;
 		const mine = ++serial,
-			route = plan,
+			route = phase.plan,
+			wasReplanning = phase.replanning,
 			session = route.session;
-		busy = true;
+		phase = { ...phase, moving: true };
 		clear();
 		try {
 			const result = await run(
@@ -365,7 +421,8 @@
 			if (
 				!dest ||
 				path !== expectedPath ||
-				plan !== route ||
+				(phase.kind !== 'route-outline' && phase.kind !== 'stepping') ||
+				phase.plan !== route ||
 				route.steps[result.index]?.id !== dest.id
 			) {
 				paused();
@@ -380,7 +437,7 @@
 						? originPath
 						: result.path
 					: path);
-			expectedPath = nextUrl;
+			phase = { ...phase, expectedPath: nextUrl };
 			present(dest, false, nextUrl !== path ? nextUrl : undefined);
 			await tick();
 			const deadline = performance.now() + 3000;
@@ -419,7 +476,15 @@
 				return;
 			}
 			revision = ack.revision;
-			index = ack.index;
+			phase = {
+				kind: 'stepping',
+				plan: route,
+				index: ack.index,
+				rect: null,
+				expectedPath: nextUrl,
+				replanning: wasReplanning,
+				moving: false
+			};
 			watchTarget(dest.id, el);
 			endButton?.focus({ preventScroll: true });
 		} catch (cause) {
@@ -428,7 +493,12 @@
 				else paused();
 			}
 		} finally {
-			if (mine === serial) busy = false;
+			if (
+				mine === serial &&
+				(phase.kind === 'route-outline' || phase.kind === 'stepping') &&
+				phase.moving
+			)
+				phase = { ...phase, moving: false };
 		}
 	}
 	function inCutout(e: PointerEvent) {
@@ -441,7 +511,8 @@
 	function pick(e: PointerEvent) {
 		const same = down && down === target && inCutout(e);
 		down = null;
-		if (same && plan?.outcome === 'route' && index < plan.steps.length - 1) void move('next');
+		if (same && phase.kind === 'stepping' && phase.index < phase.plan.steps.length - 1)
+			void move('next');
 		else dismissOnClick = backdropDown && !inCutout(e);
 	}
 	const dismiss = create_dismiss({
@@ -568,7 +639,7 @@
 					{cn ? '结束' : 'End'}
 				</button>
 			</div>
-			{#if asked && (busy || plan || error)}<p
+			{#if asked && phase.kind !== 'prompting'}<p
 					class="mt-1 h-4 shrink-0 truncate text-xs leading-4 text-muted-foreground"
 					title={asked}
 					data-tour-goal
@@ -576,7 +647,7 @@
 					{cn ? '目标：' : 'Goal: '}{asked}
 				</p>{/if}
 			<div aria-live="polite" class="mt-3 flex min-h-0 flex-1 flex-col text-sm">
-				{#if busy && !plan}
+				{#if phase.kind === 'planning'}
 					<div role="status" class="flex min-h-0 flex-1 flex-col" data-tour-loading>
 						{#if planSteps.length > 0}
 							<button
@@ -607,9 +678,9 @@
 							</p>
 						{/if}
 					</div>
-				{:else if error}
+				{:else if phase.kind === 'failed'}
 					<div class="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1">
-						<p data-tour-problem>{error}</p>
+						<p data-tour-problem>{phase.message}</p>
 						{#if planSteps.length > 0}
 							<button
 								{...planStepsDisclosure.trigger_attrs()}
@@ -637,7 +708,7 @@
 						</Button>
 						{#if asked}<Button onclick={retry}>{cn ? '重新规划' : 'Plan again'}</Button>{/if}
 					</div>
-				{:else if !plan}
+				{:else if phase.kind === 'prompting'}
 					<form
 						class="flex min-h-0 flex-1 flex-col"
 						onsubmit={(e) => {
@@ -671,12 +742,13 @@
 							</Button>
 						</div>
 					</form>
-				{:else if plan.outcome !== 'route'}
-					{@const build = plan.outcome === 'missing' && admin ? on_build : null}
-					{@const feedback = plan.outcome === 'missing' && !build ? on_feedback : null}
-					<div class="min-h-0 flex-1 overflow-y-auto pr-1" data-tour-outcome={plan.outcome}>
+				{:else if phase.kind === 'rejected'}
+					{@const rejected = phase.plan}
+					{@const build = rejected.outcome === 'missing' && admin ? on_build : null}
+					{@const feedback = rejected.outcome === 'missing' && !build ? on_feedback : null}
+					<div class="min-h-0 flex-1 overflow-y-auto pr-1" data-tour-outcome={rejected.outcome}>
 						<p class="font-medium">
-							{plan.outcome === 'gibberish'
+							{rejected.outcome === 'gibberish'
 								? cn
 									? 'Norbius 无法帮助完成这个请求。'
 									: 'Norbius can’t help with that.'
@@ -684,7 +756,7 @@
 									? '此工作区尚不支持这个操作。'
 									: 'This workspace can’t do that yet.'}
 						</p>
-						{#if plan.message}<p class="mt-1 text-muted-foreground wrap-anywhere">{plan.message}</p>{/if}
+						{#if rejected.message}<p class="mt-1 text-muted-foreground wrap-anywhere">{rejected.message}</p>{/if}
 						{#if build}
 							<p class="mt-2 text-muted-foreground">
 								{cn
@@ -701,7 +773,7 @@
 										? '把它作为反馈发送给工作区管理员。'
 										: 'Ask your workspace administrators for it as feedback.'}
 							</p>
-						{:else if plan.outcome === 'missing' && !admin}
+						{:else if rejected.outcome === 'missing' && !admin}
 							<p class="mt-2 text-muted-foreground">
 								{cn ? '请联系工作区管理员。' : 'Ask your workspace administrator for it.'}
 							</p>
@@ -727,41 +799,43 @@
 							</Button>
 						{/if}
 					</div>
-				{:else}
+				{:else if phase.kind === 'route-outline' || phase.kind === 'stepping'}
+					{@const routePlan = phase.plan}
+					{@const stepIndex = phase.kind === 'stepping' ? phase.index : -1}
 					<p class="mb-2 h-4 shrink-0 truncate text-xs leading-4 text-muted-foreground tabular-nums">
-						{#if index < 0}
+						{#if stepIndex < 0}
 							{cn
-								? `共 ${plan.steps.length} 步，每一步都会在到达时重新检查。`
-								: `${plan.steps.length} ${plan.steps.length === 1 ? 'step' : 'steps'}, each checked again when you reach it.`}
+								? `共 ${routePlan.steps.length} 步，每一步都会在到达时重新检查。`
+								: `${routePlan.steps.length} ${routePlan.steps.length === 1 ? 'step' : 'steps'}, each checked again when you reach it.`}
 						{:else}
 							{cn
-								? `第 ${index + 1} / ${plan.steps.length} 步`
-								: `Step ${index + 1} of ${plan.steps.length}`}
+								? `第 ${stepIndex + 1} / ${routePlan.steps.length} 步`
+								: `Step ${stepIndex + 1} of ${routePlan.steps.length}`}
 						{/if}
 					</p>
 					<div class="min-h-0 flex-1 overflow-y-auto pr-1">
-						{#if plan.note && index < 0}
+						{#if routePlan.note && stepIndex < 0}
 							<div class="mb-3 border-l-2 pl-2" data-tour-note>
 								<p class="font-medium">
 									{cn ? '没有直接完成此目标的方法。' : 'There’s no direct way to do this here.'}
 								</p>
-								<p class="mt-1 text-muted-foreground wrap-anywhere">{plan.note}</p>
+								<p class="mt-1 text-muted-foreground wrap-anywhere">{routePlan.note}</p>
 							</div>
 						{/if}
 						<Timeline {entries} label={cn ? '路线' : 'Route'} />
 					</div>
 					<p class="mt-2 h-4 shrink-0 truncate text-xs leading-4 text-muted-foreground">
-						{#if index === plan.steps.length - 1}
+						{#if stepIndex === routePlan.steps.length - 1}
 							{cn
 								? '结束导览后，你可以自行操作此控件。'
 								: 'Finish the tour to use this control yourself.'}
 						{/if}
 					</p>
 					<div class="mt-3 flex shrink-0 justify-end gap-2">
-						{#if index < 0}<Button variant="outline" disabled={busy} onclick={again}>
+						{#if stepIndex < 0}<Button variant="outline" disabled={busy} onclick={again}>
 								{cn ? '换个问题' : 'Ask something else'}
 							</Button>{/if}
-						{#if index > 0}<Button
+						{#if stepIndex > 0}<Button
 								variant="outline"
 								class="min-w-18"
 								disabled={busy}
@@ -769,9 +843,9 @@
 							>
 								{cn ? '上一步' : 'Back'}
 							</Button>{/if}
-						{#if index < plan.steps.length - 1}
+						{#if stepIndex < routePlan.steps.length - 1}
 							<Button class="min-w-18" disabled={busy} onclick={() => void move('next')}>
-								{index < 0 ? (cn ? '开始' : 'Start') : cn ? '下一步' : 'Next'}
+								{stepIndex < 0 ? (cn ? '开始' : 'Start') : cn ? '下一步' : 'Next'}
 							</Button>
 						{:else}
 							<Button

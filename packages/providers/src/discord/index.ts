@@ -124,9 +124,16 @@ export function discord(options: DiscordOptions = {}): ProviderDef {
 			}
 		},
 		open: Effect.fn('Discord.open')(function* (ctx: DriverOpen) {
-			let cred: Cred | null = Option.getOrNull(yield* storedCredential(ctx, Credential));
-			let state: 'connecting' | 'connected' | 'reconnecting' | 'error' = 'connecting',
-				detail = '';
+			type Connection =
+				| { readonly state: 'unpaired' }
+				| { readonly state: 'connecting'; readonly cred: Cred; readonly detail?: string }
+				| { readonly state: 'connected'; readonly cred: Cred }
+				| { readonly state: 'reconnecting'; readonly cred: Cred; readonly detail?: string }
+				| { readonly state: 'error'; readonly cred: Cred; readonly error: string };
+			const initial = Option.getOrNull(yield* storedCredential(ctx, Credential));
+			let conn: Connection =
+				initial === null ? { state: 'unpaired' } : { state: 'connecting', cred: initial };
+			const currentCred = () => (conn.state === 'unpaired' ? null : conn.cred);
 			let sequence: number | null = null,
 				session: { readonly id: string; readonly url: string } | null = null;
 			const forget = () => {
@@ -136,23 +143,39 @@ export function discord(options: DiscordOptions = {}): ProviderDef {
 			const guilds = new Set<string>(),
 				supervisor = yield* FiberHandle.make<void>();
 			const report = () => {
-				if (cred === null) return Effect.void;
-				const value = cred,
-					about = {
-						botName: value.botName,
-						guilds: guilds.size,
-						inviteUrl: `https://discord.com/oauth2/authorize?client_id=${value.botId}&scope=bot&permissions=${PERMISSIONS}`
-					};
+				if (conn.state === 'unpaired') return Effect.void;
+				const value = conn.cred;
 				const status: LinkStatus =
-					state === 'error'
-						? { state, error: detail, about }
-						: { state, account: value.botName, about, ...(detail === '' ? {} : { detail }) };
+					conn.state === 'error'
+						? { state: 'error', error: conn.error, account: value.botName }
+						: conn.state === 'connected'
+							? {
+									state: 'connected',
+									account: value.botName,
+									about: {
+										botName: value.botName,
+										guilds: guilds.size,
+										inviteUrl: `https://discord.com/oauth2/authorize?client_id=${value.botId}&scope=bot&permissions=${PERMISSIONS}`
+									}
+								}
+							: {
+									state: conn.state,
+									account: value.botName,
+									...(conn.detail === undefined ? {} : { detail: conn.detail })
+								};
 				return hostCall('report Discord status', () => ctx.status(status));
 			};
-			const set = (next: typeof state, message = '') =>
+			const set = (
+				next:
+					| { readonly state: 'connecting'; readonly detail?: string }
+					| { readonly state: 'connected' }
+					| { readonly state: 'reconnecting'; readonly detail?: string }
+					| { readonly state: 'error'; readonly error: string }
+			) =>
 				Effect.suspend(() => {
-					state = next;
-					detail = message;
+					const cred = currentCred();
+					if (cred === null) return Effect.void;
+					conn = { ...next, cred };
 					return report();
 				});
 			const rest = <A>(
@@ -160,7 +183,7 @@ export function discord(options: DiscordOptions = {}): ProviderDef {
 				method: 'GET' | 'POST',
 				path: string,
 				body?: Json | FormData,
-				token = cred?.botToken
+				token = currentCred()?.botToken
 			) =>
 				withFetch(
 					ctx,
@@ -204,9 +227,9 @@ export function discord(options: DiscordOptions = {}): ProviderDef {
 				);
 			const gateway = Effect.scoped(
 				Effect.gen(function* () {
-					if (cred === null) return;
-					const value = cred,
-						heartbeat = yield* FiberHandle.make<void>();
+					const value = currentCred();
+					if (value === null) return;
+					const heartbeat = yield* FiberHandle.make<void>();
 					let socket: GatewaySocket | null = null,
 						greeted = false,
 						acked = true,
@@ -314,11 +337,11 @@ export function discord(options: DiscordOptions = {}): ProviderDef {
 									for (const guild of Array.isArray(data['guilds']) ? data['guilds'] : [])
 										if (Predicate.isObject(guild) && typeof guild['id'] === 'string')
 											guilds.add(guild['id']);
-									yield* set('connected');
+									yield* set({ state: 'connected' });
 									const id = str(data['session_id']),
 										url = str(data['resume_gateway_url']);
 									if (id !== null && url !== null) session = { id, url };
-								} else if (frame.t === 'RESUMED') yield* set('connected');
+								} else if (frame.t === 'RESUMED') yield* set({ state: 'connected' });
 								else if (frame.t === 'GUILD_CREATE' && typeof data['id'] === 'string') {
 									guilds.add(data['id']);
 									yield* report();
@@ -350,13 +373,14 @@ export function discord(options: DiscordOptions = {}): ProviderDef {
 					gateway.pipe(
 						Effect.tapError((error) =>
 							error._tag === 'GatewayClosed' && (error.code === 4004 || error.code === 4014)
-								? set(
-										'error',
-										error.code === 4004
-											? 'Discord refused the bot token; pair again with a new one'
-											: 'Turn on the Message Content Intent on the bot page of the Developer Portal, then reconnect'
-									)
-								: set('reconnecting', error.message)
+								? set({
+										state: 'error',
+										error:
+											error.code === 4004
+												? 'Discord refused the bot token; pair again with a new one'
+												: 'Turn on the Message Content Intent on the bot page of the Developer Portal, then reconnect'
+									})
+								: set({ state: 'reconnecting', detail: error.message })
 						),
 						Effect.retry({
 							schedule: Schedule.min([
@@ -371,8 +395,8 @@ export function discord(options: DiscordOptions = {}): ProviderDef {
 						Effect.ignore
 					)
 				).pipe(Effect.asVoid);
-			if (cred !== null) {
-				yield* set('connecting');
+			if (conn.state !== 'unpaired') {
+				yield* report();
 				yield* start();
 			}
 			return {
@@ -385,24 +409,26 @@ export function discord(options: DiscordOptions = {}): ProviderDef {
 							ctx.credentials.write(new Map([['credential', next]]))
 						);
 						yield* FiberHandle.clear(supervisor);
-						cred = next;
+						conn = { state: 'connecting', cred: next };
 						forget();
 						guilds.clear();
-						yield* set('connecting');
+						yield* report();
 						yield* start();
 					}),
 				unpair: () =>
 					FiberHandle.clear(supervisor).pipe(
 						Effect.tap(() =>
 							Effect.sync(() => {
-								cred = null;
+								conn = { state: 'unpaired' };
+								forget();
+								guilds.clear();
 							})
 						)
 					),
 				close: FiberHandle.clear(supervisor),
 				send: (message: Json, files: readonly OutboundAttachment[] = []) =>
 					Effect.gen(function* () {
-						if (cred === null)
+						if (currentCred() === null)
 							return yield* Effect.fail(notConnected('the Discord bot'));
 						const m = yield* Schema.decodeUnknownEffect(Message)(message).pipe(
 							Effect.mapError(() => answerFailure('a Discord message needs `to` and `text`', 400))
@@ -448,6 +474,7 @@ export function discord(options: DiscordOptions = {}): ProviderDef {
 					}),
 				reconcile: (thread: string, since: string) =>
 					Effect.gen(function* () {
+						const cred = currentCred();
 						if (cred === null)
 							return yield* Effect.fail(notConnected('the Discord bot'));
 						const { botId } = cred,
@@ -486,14 +513,14 @@ export function discord(options: DiscordOptions = {}): ProviderDef {
 					),
 				// the typing indicator lapses by itself (10 s) or with the next message: nothing stops it early
 				typing: (to: string, on: boolean) =>
-					cred === null || !on || to.startsWith('@')
+					currentCred() === null || !on || to.startsWith('@')
 						? Effect.void
 						: rest(Schema.Unknown, 'POST', `/channels/${encodeURIComponent(to)}/typing`).pipe(
 								Effect.asVoid
 							),
 				discover: () =>
 					Effect.gen(function* () {
-						if (cred === null) return [];
+						if (currentCred() === null) return [];
 						const GuildChannel = Schema.Struct({
 							id: Schema.String,
 							name: Schema.optionalKey(Schema.String),
@@ -505,7 +532,11 @@ export function discord(options: DiscordOptions = {}): ProviderDef {
 								Schema.Array(GuildChannel),
 								'GET',
 								`/guilds/${encodeURIComponent(guild)}/channels`
-							).pipe(Effect.catch(() => Effect.succeed<readonly (typeof GuildChannel.Type)[]>([])));
+							).pipe(
+								Effect.catchTag('ProviderRefused', () =>
+									Effect.succeed<readonly (typeof GuildChannel.Type)[]>([])
+								)
+							);
 							for (const ch of channels)
 								if (ch.type === 0 || ch.type === 5 || ch.type === 15)
 									out.push({
@@ -539,7 +570,7 @@ function discordDispatch(
 }
 
 /** One message object → the wire message, or `null` for a bot's (ours included) or an empty one. */
-export function discordMessage(d: Obj, botId: string, now: number): Obj | null {
+function discordMessage(d: Obj, botId: string, now: number): Obj | null {
 	const author = Predicate.isObject(d['author']) ? d['author'] : null,
 		id = str(d['id']),
 		thread = str(d['channel_id']),

@@ -96,7 +96,7 @@ const requiresOnly = (part: JsonSchema) => {
  * Whether a schema composes others in a way that changes its shape. Conditionals (top-level or in `allOf`) that only
  * require keys do not: the base object renders and the caller's validator enforces them.
  */
-export function composesJsonSchema(schema: Exclude<JsonSchema, boolean>): boolean {
+function composesJsonSchema(schema: Exclude<JsonSchema, boolean>): boolean {
 	const { if: when, then, else: otherwise, allOf, ...rest } = schema;
 	if (COMPOSITIONS.some((keyword) => keyword in rest)) return true;
 	const conditionals: JsonSchema[] = [
@@ -150,7 +150,7 @@ export function resolve_json_schema(schema: JsonSchema, root: JsonSchema = schem
 	return schema;
 }
 
-const isTextFormat = Schema.is(Schema.Literals(['email', 'url', 'phone', 'zone', 'markdown']));
+const isPlainTextFormat = Schema.is(Schema.Literals(['email', 'url', 'phone', 'zone']));
 
 const sameSet = (a: readonly string[], b: readonly string[]) =>
 	a.length === b.length && a.every((item) => b.includes(item));
@@ -232,25 +232,36 @@ export function json_schema_kind(schema: JsonSchema): Kind {
 		case 'boolean':
 			return { ...common, kind: 'bool' };
 		case 'integer':
+			return {
+				...common,
+				kind: 'int',
+				min: schema.minimum,
+				max: schema.maximum
+			};
 		case 'number':
 			return {
 				...common,
-				kind: type[0] === 'integer' ? 'int' : 'number',
+				kind: 'number',
 				min: schema.minimum,
 				max: schema.maximum
 			};
 		case 'string': {
-			if (schema.format === 'date' || schema.format === 'date-time' || schema.format === 'time')
+			if (schema.format === 'date') return { ...common, kind: 'date' };
+			if (schema.format === 'time') return { ...common, kind: 'time' };
+			if (schema.format === 'date-time') return { ...common, kind: 'instant' };
+			const format = schema.format === 'uri' ? 'url' : schema.format;
+			if (format === 'markdown')
 				return {
 					...common,
-					kind: schema.format === 'date' ? 'date' : schema.format === 'time' ? 'time' : 'instant'
+					kind: 'text',
+					format: 'markdown',
+					max: schema.maxLength
 				};
-			const format = schema.format === 'uri' ? 'url' : schema.format;
 			return {
 				...common,
 				kind: 'text',
 				max: schema.maxLength,
-				...(isTextFormat(format) ? { format } : {})
+				...(isPlainTextFormat(format) ? { format } : {})
 			};
 		}
 		default:

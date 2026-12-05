@@ -99,7 +99,7 @@ export type IntegrationSpecOf<D> = D extends keyof Definitions
 		: never
 	: never;
 /** The declared scope of integration definition `D` (`'workspace'` when omitted). */
-export type IntegrationScopeOf<D> =
+type IntegrationScopeOf<D> =
 	IntegrationSpecOf<D> extends { scope: infer S extends string } ? S : 'workspace';
 /** Integration definitions a member may connect as a personal account (`scope: 'personal' | 'both'`). */
 export type PersonalIntegrationName = {
@@ -290,7 +290,6 @@ type OwnColumns<M> = [M] extends [never]
 			: OwnColumnsOf<M>;
 /** A field name of `M` as author positions use it: own fields, computed values and FKs. */
 export type FieldName<M> = (keyof OwnColumns<M> | keyof OneRels<M>) & string;
-/** Fields a create/update selection may list: stored, non-derived fields and FKs. */
 /** Own and computed fields of `M` of kind `K`. */
 type OfKind<M, K> = KeyFor<OwnColumns<M>, K>;
 type NotBtree =

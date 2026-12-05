@@ -7,7 +7,7 @@ revision returns to the live record.
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import type { ApprovalView, UiContext } from '../client/contract.js';
-	import { historyStatus, moveText } from '../approval/row.js';
+	import { historyStatus, isApprovalStatus, moveText } from '../approval/row.js';
 	import { recordText } from '../kinds/kind.js';
 	import { Effect } from 'effect';
 	import { observe_once } from '../effect/index.js';
@@ -115,11 +115,20 @@ revision returns to the live record.
 						const user = first_of(answer, 'sys_user');
 						return String(user?.['name'] ?? user?.['email'] ?? actor.id);
 					}),
-					Effect.catch(() => Effect.succeed(actor.id)),
 					Effect.tap((name) =>
 						Effect.sync(() => {
 							names.set(actor.id, name);
 						})
+					),
+					Effect.catch((error) =>
+						error._tag === 'ReadFailed' && error.code === 'forbidden'
+							? Effect.sync(() => {
+									names.set(actor.id, actor.id);
+									return actor.id;
+								})
+							: Effect.logWarning(`Failed to load actor name for ${actor.id}`, error).pipe(
+									Effect.as(actor.id)
+								)
 					)
 				);
 	}
@@ -346,7 +355,16 @@ revision returns to the live record.
 			],
 			notes: [
 				...(action === 'update' || action === 'move' ? [{ kind: 'fields', text: changed(c, event.of) }] : []),
-				...(c.approval?.state == null ? [] : [{ kind: 'approval', text: historyStatus(fuselage, c.approval.state) }])
+				...(c.approval?.state == null
+					? []
+					: [
+							{
+								kind: 'approval',
+								text: isApprovalStatus(c.approval.state)
+									? historyStatus(fuselage, c.approval.state)
+									: c.approval.state
+							}
+						])
 			],
 			...(current
 				? { mark: { text: msg(fuselage, 'record.current') } }
@@ -354,7 +372,7 @@ revision returns to the live record.
 					? {}
 					: { mark: { text: msg(fuselage, 'record.historyInvalid'), warn: true } }),
 			current,
-			...(event.own ? { onpick: () => pick(event) } : {}),
+			...(event.own ? { interaction: { kind: 'pick' as const, onpick: () => pick(event) } } : {}),
 			data: {
 				'data-history-model': event.of,
 				'data-history-revision': c.revision,

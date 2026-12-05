@@ -34,7 +34,7 @@ A related-record grid with explicit child operations, original revisions and par
 	import { Effect } from 'effect';
 	import Icon from '@iconify/svelte';
 	import { fork } from '../effect/index.js';
-	import { getContext, onDestroy, untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { watch as changes } from '../behaviors/index.js';
 	import { fields_text, recordText } from '../kinds/kind.js';
@@ -112,11 +112,11 @@ A related-record grid with explicit child operations, original revisions and par
 							exposure?.fields[name] !== undefined || exposure?.relations?.[name] !== undefined
 					)
 	);
+	type ChildNotice = { readonly kind: 'error' | 'status'; readonly message: string };
 	let after = $state<string | null>(null),
 		independentEdit = $state(false),
 		link = $state<Json>(null),
-		notice = $state<string | null>(null),
-		noticeError = $state(true);
+		notice = $state<ChildNotice | null>(null);
 	const activeEdit = $derived(
 		save === 'parent' ? owner?.mode === 'edit' || owner?.mode === 'create' : independentEdit
 	);
@@ -291,18 +291,19 @@ A related-record grid with explicit child operations, original revisions and par
 		form.mode = created ? 'create' : activeEdit ? 'edit' : 'view';
 		if (save === 'independent')
 			form.on_outcome((outcome) => {
-				noticeError =
-					outcome.kind === 'refused' || outcome.kind === 'conflict' || outcome.kind === 'unknown';
-				notice =
-					outcome.kind === 'pending_approval'
-						? text.pending_approval
-						: outcome.kind === 'refused'
-							? outcome.message
-							: outcome.kind === 'committed'
-								? null
-								: outcome.kind === 'running'
-									? text.running
-									: text.conflict;
+				if (outcome.kind === 'committed') {
+					notice = null;
+				} else if (outcome.kind === 'pending_approval' || outcome.kind === 'running') {
+					notice = {
+						kind: 'status',
+						message: outcome.kind === 'running' ? text.running : text.pending_approval
+					};
+				} else {
+					notice = {
+						kind: 'error',
+						message: outcome.kind === 'refused' ? outcome.message : text.conflict
+					};
+				}
 			});
 		return { form, row, created, request: 0 };
 	}
@@ -327,7 +328,7 @@ A related-record grid with explicit child operations, original revisions and par
 							value !== null &&
 							(value.id !== row.id || value.model !== model || value.revision !== row['revision'])
 						) {
-							notice = text.conflict;
+							notice = { kind: 'error', message: text.conflict };
 							return;
 						}
 						entry.form.capabilities = value;
@@ -336,7 +337,7 @@ A related-record grid with explicit child operations, original revisions and par
 			),
 			() => {
 				if (request === entry.request)
-					notice = msg(fuselage, 'record.permissionsFailed');
+					notice = { kind: 'error', message: msg(fuselage, 'record.permissionsFailed') };
 			}
 		);
 	}
@@ -467,7 +468,7 @@ A related-record grid with explicit child operations, original revisions and par
 					);
 					owner.queue_children(relation, commands());
 					if (valid.some((value) => !value))
-						notice = msg(fuselage, 'child.reviewDraft');
+						notice = { kind: 'error', message: msg(fuselage, 'child.reviewDraft') };
 					return valid.every(Boolean);
 				})
 			)
@@ -527,11 +528,15 @@ A related-record grid with explicit child operations, original revisions and par
 					Effect.sync(() => {
 						if (outcome.kind === 'committed') drafts.set(key, { ...entry, removed: action });
 						else if (outcome.kind === 'pending_approval' || outcome.kind === 'running') {
-							noticeError = false;
-							notice = outcome.kind === 'running' ? text.running : text.pending_approval;
+							notice = {
+								kind: 'status',
+								message: outcome.kind === 'running' ? text.running : text.pending_approval
+							};
 						} else {
-							noticeError = true;
-							notice = outcome.kind === 'refused' ? outcome.message : text.conflict;
+							notice = {
+								kind: 'error',
+								message: outcome.kind === 'refused' ? outcome.message : text.conflict
+							};
 						}
 					})
 				),
@@ -542,8 +547,7 @@ A related-record grid with explicit child operations, original revisions and par
 				)
 			),
 			(error) => {
-				noticeError = true;
-				notice = fuselage.t(error.message);
+				notice = { kind: 'error', message: fuselage.t(error.message) };
 			}
 		);
 	}
@@ -553,7 +557,7 @@ A related-record grid with explicit child operations, original revisions and par
 			owner?.pending ||
 			typeof link !== 'string' ||
 			identity === undefined ||
-			(save === 'independent' && id === undefined)
+			(save === 'parent' ? owner === null || owner === undefined : id === undefined)
 		)
 			return;
 		const selected = link;
@@ -563,7 +567,7 @@ A related-record grid with explicit child operations, original revisions and par
 				const row = first_of(yield* fuselage.query(by_id(model, selected)), model);
 				if (!active) return;
 				if (row === null || typeof row['revision'] !== 'number') {
-					notice = msg(fuselage, 'record.not_found');
+					notice = { kind: 'error', message: msg(fuselage, 'record.not_found') };
 					return;
 				}
 				const capabilities =
@@ -578,16 +582,16 @@ A related-record grid with explicit child operations, original revisions and par
 						capabilities.model !== model ||
 						capabilities.revision !== row['revision'])
 				) {
-					notice = text.conflict;
+					notice = { kind: 'error', message: text.conflict };
 					return;
 				}
 				const writable = capabilities?.fields[identity.parent];
 				if (capabilities !== undefined && !writable?.writable && !writable?.proposal) {
-					notice = msg(fuselage, 'record.noAccess');
+					notice = { kind: 'error', message: msg(fuselage, 'record.noAccess') };
 					return;
 				}
 				if (row[identity.parent] != null) {
-					notice = msg(fuselage, 'child.alreadyLinked');
+					notice = { kind: 'error', message: msg(fuselage, 'child.alreadyLinked') };
 					return;
 				}
 				if (save === 'parent' && owner !== null && owner !== undefined) {
@@ -623,20 +627,20 @@ A related-record grid with explicit child operations, original revisions and par
 					const outcome = yield* actOutcome(
 						fuselage.act({ [`${model}.update`]: [{ target: row, set: { [identity.parent]: id } }] })
 					);
-					if (outcome.kind !== 'committed' && outcome.kind !== 'pending_approval')
-						notice =
-							outcome.kind === 'refused'
-								? outcome.message
-								: outcome.kind === 'running'
-									? text.running
-									: text.conflict;
+					if (outcome.kind === 'running') {
+						notice = { kind: 'status', message: text.running };
+					} else if (outcome.kind !== 'committed' && outcome.kind !== 'pending_approval') {
+						notice = {
+							kind: 'error',
+							message: outcome.kind === 'refused' ? outcome.message : text.conflict
+						};
+					}
 				}
 				link = null;
 			}).pipe(
 				Effect.catch((error) =>
 					Effect.sync(() => {
-						noticeError = true;
-						notice = fuselage.t(error.message);
+						notice = { kind: 'error', message: fuselage.t(error.message) };
 					})
 				),
 				Effect.ensuring(
@@ -850,10 +854,10 @@ A related-record grid with explicit child operations, original revisions and par
 				</p>{/if}{/each}
 	{/if}
 	{#if notice}<p
-			role={noticeError ? 'alert' : 'status'}
-			class={noticeError ? 'text-destructive text-sm' : 'text-meta'}
+			role={notice.kind === 'error' ? 'alert' : 'status'}
+			class={notice.kind === 'error' ? 'text-destructive text-sm' : 'text-meta'}
 		>
-			{notice}
+			{notice.message}
 		</p>{/if}
 	{#if scope?.historical}<p class="text-meta">
 			{dirty

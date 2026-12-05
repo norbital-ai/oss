@@ -15,7 +15,7 @@ const SUFFIX = '_virtual__';
 const S2T = dirname(createRequire(import.meta.url).resolve('svelte2tsx/package.json'));
 
 /** The checked shadow of `X.svelte`: `X_virtual__.ts`, or `.js` for a component whose script is not TypeScript. */
-export const shadowOf = (path: string, ts: boolean) =>
+const shadowOf = (path: string, ts: boolean) =>
 	`${path.slice(0, -'.svelte'.length)}${SUFFIX}${ts ? '.ts' : '.js'}`;
 /** `X.d.svelte.ts`: the module `import './X.svelte'` resolves to. */
 export const redirectOf = (path: string) => `${path.slice(0, -'.svelte'.length)}.d.svelte.ts`;

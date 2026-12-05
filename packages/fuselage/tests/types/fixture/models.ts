@@ -66,15 +66,19 @@ export const customers_crm = sync('customers', 'crm', {
 			more: false
 		};
 	},
-	write: function* ({ op, row, $id, $version }, ctx) {
-		const sent = yield* ctx.request({
-			method: op === 'create' ? 'POST' : op === 'update' ? 'PATCH' : 'DELETE',
-			path: $id === null ? 'customers' : `customers/${$id}`,
-			headers: $version === null ? {} : { 'If-Match': $version },
-			body: { name: row.name },
-			output: { kind: 'object', fields: { id: { kind: 'text' }, updated: { kind: 'text' } } }
-		});
-		return { $id: sent.id, $version: sent.updated };
+	write: function* (changes, ctx) {
+		const acks = [];
+		for (const { op, row, $id, $version } of changes) {
+			const sent = yield* ctx.request({
+				method: op === 'create' ? 'POST' : op === 'update' ? 'PATCH' : 'DELETE',
+				path: $id === null ? 'customers' : `customers/${$id}`,
+				headers: $version === null ? {} : { 'If-Match': $version },
+				body: { name: row.name },
+				output: { kind: 'object', fields: { id: { kind: 'text' }, updated: { kind: 'text' } } }
+			});
+			acks.push({ id: row.id, $id: sent.id, $version: sent.updated });
+		}
+		return acks;
 	}
 });
 
@@ -195,14 +199,21 @@ export const orders = model('orders', {
 export const orders_ledger = sync('orders', 'ledger', {
 	with: 'kingdee',
 	policies: ['sales_rep'],
-	write: function* ({ op, row, $id }, ctx) {
-		if (op === 'delete') return null;
-		yield* ctx.request({
-			op: 'call',
-			procedure: { schema: 'dbo', name: 'submit' },
-			arguments: { reference: row.number }
-		});
-		return { $id: $id ?? row.number };
+	write: function* (changes, ctx) {
+		const acks = [];
+		for (const { op, row, $id } of changes) {
+			if (op === 'delete') {
+				acks.push(null);
+				continue;
+			}
+			yield* ctx.request({
+				op: 'call',
+				procedure: { schema: 'dbo', name: 'submit' },
+				arguments: { reference: row.number }
+			});
+			acks.push({ id: row.id, $id: $id ?? row.number });
+		}
+		return acks;
 	}
 });
 

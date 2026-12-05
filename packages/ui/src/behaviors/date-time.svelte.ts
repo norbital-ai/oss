@@ -73,13 +73,19 @@ export type TimeFieldBehavior = ReturnType<typeof create_time_field>;
 /** Selection mode for `create_calendar`. */
 export type CalendarMode = 'single' | 'range';
 
-/** Start and end of a calendar date range. */
-export type CalendarRange = {
-	/** First selected date, if any. */
-	readonly start: DateValue | undefined;
-	/** Last selected date, if any. */
-	readonly end: DateValue | undefined;
-};
+/** Start and end of a calendar date range (an end date never exists without a start date). */
+export type CalendarRange =
+	| {
+			/** No selection. */
+			readonly start: undefined;
+			readonly end: undefined;
+	  }
+	| {
+			/** First selected date. */
+			readonly start: DateValue;
+			/** Last selected date, if completed. */
+			readonly end: DateValue | undefined;
+	  };
 
 /** One month grid returned by `create_calendar`. */
 export type CalendarMonth = {
@@ -221,8 +227,7 @@ function defaultBase(granularity: 'day' | 'hour' | 'minute'): DateValue {
  */
 export function create_date_field(options: DateFieldOptions) {
 	const nodes = new Map<EditableDatePart, HTMLElement>();
-	let typingPart = $state<EditableDatePart | null>(null);
-	let typingBuf = $state('');
+	let typing = $state<{ readonly part: EditableDatePart; readonly buf: string } | null>(null);
 	let draft = $state<Partial<Record<EditableDatePart, number>>>({});
 
 	const granularity = $derived(options.granularity?.() ?? 'day');
@@ -257,11 +262,10 @@ export function create_date_field(options: DateFieldOptions) {
 	}
 
 	function flushBuffer(): void {
-		if (typingPart === null || typingBuf === '') return;
-		const part = typingPart;
-		const num = Number(typingBuf);
-		typingPart = null;
-		typingBuf = '';
+		if (typing === null || typing.buf === '') return;
+		const { part, buf } = typing;
+		const num = Number(buf);
+		typing = null;
 		if (!Number.isFinite(num)) return;
 		applyPart(part, num, false);
 	}
@@ -304,9 +308,9 @@ export function create_date_field(options: DateFieldOptions) {
 				return { part: 'literal', value: entry.literal ?? '', placeholder: false };
 			}
 			const part = entry.part;
-			if (typingPart === part && typingBuf !== '') {
+			if (typing?.part === part && typing.buf !== '') {
 				const digits = part === 'year' ? 4 : 2;
-				return { part, value: typingBuf.padStart(digits, '0'), placeholder: false };
+				return { part, value: typing.buf.padStart(digits, '0'), placeholder: false };
 			}
 			if (current !== undefined) {
 				const digits = part === 'year' ? 4 : 2;
@@ -353,9 +357,9 @@ export function create_date_field(options: DateFieldOptions) {
 		}
 		if (event.key === 'Backspace' || event.key === 'Delete') {
 			event.preventDefault();
-			if (typingPart === part && typingBuf.length > 0) {
-				typingBuf = typingBuf.slice(0, -1);
-				if (typingBuf === '') typingPart = null;
+			if (typing?.part === part && typing.buf.length > 0) {
+				const next = typing.buf.slice(0, -1);
+				typing = next === '' ? null : { part, buf: next };
 				return;
 			}
 			const nextDraft = { ...draft };
@@ -368,7 +372,7 @@ export function create_date_field(options: DateFieldOptions) {
 			event.preventDefault();
 			const base = current ?? defaultBase(granularity);
 			const bounds = segmentBounds(part, base);
-			const nextBuf = typingPart === part ? typingBuf + event.key : event.key;
+			const nextBuf = typing?.part === part ? typing.buf + event.key : event.key;
 			const parsed = Number(nextBuf);
 
 			// Commit immediately once full digit count is reached, or if appending another digit would always exceed max
@@ -376,12 +380,10 @@ export function create_date_field(options: DateFieldOptions) {
 			const cannotTakeMore = nextBuf.length < bounds.digits && parsed * 10 > bounds.max && parsed >= bounds.min;
 
 			if (reachedMaxDigits || cannotTakeMore) {
-				typingPart = null;
-				typingBuf = '';
+				typing = null;
 				applyPart(part, parsed, true);
 			} else {
-				typingPart = part;
-				typingBuf = nextBuf;
+				typing = { part, buf: nextBuf };
 			}
 		}
 	}
@@ -422,7 +424,7 @@ export function create_date_field(options: DateFieldOptions) {
 				'aria-disabled': disabled ? (true as const) : undefined,
 				onkeydown: (e: KeyboardEvent) => handleKeydown(part, e),
 				onblur: () => {
-					if (typingPart === part) flushBuffer();
+					if (typing?.part === part) flushBuffer();
 				}
 			};
 		}
@@ -436,8 +438,7 @@ type EditableTimePart = 'hour' | 'minute';
  */
 export function create_time_field(options: TimeFieldOptions) {
 	const nodes = new Map<EditableTimePart, HTMLElement>();
-	let typingPart = $state<EditableTimePart | null>(null);
-	let typingBuf = $state('');
+	let typing = $state<{ readonly part: EditableTimePart; readonly buf: string } | null>(null);
 	let draft = $state<Partial<Record<EditableTimePart, number>>>({});
 
 	const granularity = $derived(options.granularity?.() ?? 'minute');
@@ -460,11 +461,10 @@ export function create_time_field(options: TimeFieldOptions) {
 	);
 
 	function flushBuffer(): void {
-		if (typingPart === null || typingBuf === '') return;
-		const part = typingPart;
-		const num = Number(typingBuf);
-		typingPart = null;
-		typingBuf = '';
+		if (typing === null || typing.buf === '') return;
+		const { part, buf } = typing;
+		const num = Number(buf);
+		typing = null;
 		if (!Number.isFinite(num)) return;
 		applyPart(part, num, false);
 	}
@@ -498,27 +498,27 @@ export function create_time_field(options: TimeFieldOptions) {
 
 	const segments = $derived.by((): readonly DateTimeSegment[] => {
 		const hourText =
-			typingPart === 'hour' && typingBuf !== ''
-				? typingBuf.padStart(2, '0')
+			typing?.part === 'hour' && typing.buf !== ''
+				? typing.buf.padStart(2, '0')
 				: current !== undefined
 					? pad(current.hour)
 					: draft.hour !== undefined
 						? pad(draft.hour)
 						: 'hh';
-		const hourPlaceholder = typingPart !== 'hour' && current === undefined && draft.hour === undefined;
+		const hourPlaceholder = typing?.part !== 'hour' && current === undefined && draft.hour === undefined;
 		const out: DateTimeSegment[] = [{ part: 'hour', value: hourText, placeholder: hourPlaceholder }];
 		if (granularity === 'minute') {
 			out.push({ part: 'literal', value: ':', placeholder: false });
 			const minText =
-				typingPart === 'minute' && typingBuf !== ''
-					? typingBuf.padStart(2, '0')
+				typing?.part === 'minute' && typing.buf !== ''
+					? typing.buf.padStart(2, '0')
 					: current !== undefined
 						? pad(current.minute)
 						: draft.minute !== undefined
 							? pad(draft.minute)
 							: 'mm';
 			const minPlaceholder =
-				typingPart !== 'minute' && current === undefined && draft.minute === undefined;
+				typing?.part !== 'minute' && current === undefined && draft.minute === undefined;
 			out.push({ part: 'minute', value: minText, placeholder: minPlaceholder });
 		}
 		return out;
@@ -544,9 +544,9 @@ export function create_time_field(options: TimeFieldOptions) {
 		}
 		if (event.key === 'Backspace' || event.key === 'Delete') {
 			event.preventDefault();
-			if (typingPart === part && typingBuf.length > 0) {
-				typingBuf = typingBuf.slice(0, -1);
-				if (typingBuf === '') typingPart = null;
+			if (typing?.part === part && typing.buf.length > 0) {
+				const next = typing.buf.slice(0, -1);
+				typing = next === '' ? null : { part, buf: next };
 				return;
 			}
 			const nextDraft = { ...draft };
@@ -558,15 +558,13 @@ export function create_time_field(options: TimeFieldOptions) {
 		if (/^\d$/.test(event.key)) {
 			event.preventDefault();
 			const max = part === 'hour' ? 23 : 59;
-			const nextBuf = typingPart === part ? typingBuf + event.key : event.key;
+			const nextBuf = typing?.part === part ? typing.buf + event.key : event.key;
 			const parsed = Number(nextBuf);
 			if (nextBuf.length >= 2 || parsed * 10 > max) {
-				typingPart = null;
-				typingBuf = '';
+				typing = null;
 				applyPart(part, parsed, true);
 			} else {
-				typingPart = part;
-				typingBuf = nextBuf;
+				typing = { part, buf: nextBuf };
 			}
 		}
 	}
@@ -607,7 +605,7 @@ export function create_time_field(options: TimeFieldOptions) {
 				'aria-disabled': disabled ? (true as const) : undefined,
 				onkeydown: (e: KeyboardEvent) => handleKeydown(part, e),
 				onblur: () => {
-					if (typingPart === part) flushBuffer();
+					if (typing?.part === part) flushBuffer();
 				}
 			};
 		}
@@ -649,8 +647,10 @@ export function create_calendar(options: CalendarOptions) {
 	const tz = getLocalTimeZone();
 	let internalPlaceholder = $state<DateValue>(today(tz));
 	let focusedDate = $state<CalendarDate | null>(null);
-	let pendingStart = $state<CalendarDate | null>(null);
-	let hovered = $state<CalendarDate | null>(null);
+	let pendingRange = $state<{
+		readonly start: CalendarDate;
+		readonly hovered: CalendarDate | null;
+	} | null>(null);
 	const dayNodes = new Map<string, HTMLElement>();
 
 	const mode = $derived(typeof options.mode === 'function' ? options.mode() : (options.mode ?? 'single'));
@@ -724,28 +724,28 @@ export function create_calendar(options: CalendarOptions) {
 			}
 			return;
 		}
-		// Range mode: first click sets pendingStart (emits { start, end: undefined }), second click completes sorted range
-		if (pendingStart === null) {
-			pendingStart = date;
+		// Range mode: first click sets pendingRange (emits { start, end: undefined }), second click completes sorted range
+		if (pendingRange === null) {
+			pendingRange = { start: date, hovered: null };
 			options.on_range_change?.({ start: date, end: undefined });
 		} else {
+			const pendingStart = pendingRange.start;
 			const start = date.compare(pendingStart) < 0 ? date : pendingStart;
 			const end = date.compare(pendingStart) < 0 ? pendingStart : date;
-			pendingStart = null;
-			hovered = null;
+			pendingRange = null;
 			options.on_range_change?.({ start, end });
 		}
 	}
 
 	const activeRange = $derived.by((): { start: CalendarDate | null; end: CalendarDate | null } => {
 		if (mode !== 'range') return { start: null, end: null };
-		if (pendingStart !== null) {
-			if (hovered !== null) {
-				return hovered.compare(pendingStart) < 0
-					? { start: hovered, end: pendingStart }
-					: { start: pendingStart, end: hovered };
+		if (pendingRange !== null) {
+			if (pendingRange.hovered !== null) {
+				return pendingRange.hovered.compare(pendingRange.start) < 0
+					? { start: pendingRange.hovered, end: pendingRange.start }
+					: { start: pendingRange.start, end: pendingRange.hovered };
 			}
-			return { start: pendingStart, end: null };
+			return { start: pendingRange.start, end: null };
 		}
 		const r = options.range?.();
 		return {
@@ -772,8 +772,7 @@ export function create_calendar(options: CalendarOptions) {
 			setPlaceholder(anchor.add({ months: 1 }));
 		},
 		reset_pending() {
-			pendingStart = null;
-			hovered = null;
+			pendingRange = null;
 		},
 		get focused() {
 			return activeFocus;
@@ -832,7 +831,9 @@ export function create_calendar(options: CalendarOptions) {
 					}
 				},
 				onpointerenter: () => {
-					if (mode === 'range' && pendingStart !== null && !outside && !off) hovered = date;
+					if (mode === 'range' && pendingRange !== null && !outside && !off) {
+						pendingRange = { start: pendingRange.start, hovered: date };
+					}
 				},
 				onkeydown: (e: KeyboardEvent) => {
 					const rtl =

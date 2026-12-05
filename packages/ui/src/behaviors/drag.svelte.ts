@@ -31,6 +31,8 @@ export type BindDragOptions = {
 	readonly cancel_on_escape?: boolean;
 	/** Stop `pointerdown` propagation so nested drag surfaces do not both capture the gesture. */
 	readonly stop_propagation?: boolean;
+	/** Capture the pointer on `el` once dragging starts (default `true`; set `false` when the dragged element moves in the DOM). */
+	readonly capture?: boolean;
 	/** Disable dragging reactively. */
 	readonly disabled?: () => boolean;
 };
@@ -80,7 +82,7 @@ export function bind_drag(options: BindDragOptions): Attachment<HTMLElement> {
 				try {
 					if (el.hasPointerCapture?.(down.pointerId)) el.releasePointerCapture(down.pointerId);
 				} catch {
-					// Synthetic DOMs without active pointer capture.
+					// fuselage-check:allow empty-catch -- releasePointerCapture throws on synthetic DOMs or already-released pointer ids
 				}
 			};
 
@@ -101,10 +103,12 @@ export function bind_drag(options: BindDragOptions): Attachment<HTMLElement> {
 					}
 					started = true;
 					document.body.style.userSelect = 'none';
-					try {
-						el.setPointerCapture?.(down.pointerId);
-					} catch {
-						// Synthetic pointer events in tests.
+					if (options.capture !== false) {
+						try {
+							el.setPointerCapture?.(down.pointerId);
+						} catch {
+							// fuselage-check:allow empty-catch -- setPointerCapture throws on synthetic pointer events without an active pointer
+						}
 					}
 				}
 				if (typeof requestAnimationFrame === 'function') {
@@ -158,6 +162,10 @@ export type AutoScrollOptions = {
 	readonly on_scroll?: () => void;
 	/** Optional element to ignore when hit-testing scrollers underneath the pointer. */
 	readonly ignore?: () => Element | null | undefined;
+	/** Optional leading inset in px (e.g. sticky pinned columns width) offsetting the left scroll trigger edge. */
+	readonly inset_start_x?: () => number;
+	/** Temporarily suppress auto-scrolling (e.g. while dragging a pinned column). */
+	readonly disabled?: () => boolean;
 };
 
 /** Return value of `create_auto_scroll`. */
@@ -201,13 +209,14 @@ export function create_auto_scroll(options: AutoScrollOptions = {}) {
 
 	function tickFrame(): void {
 		raf = 0;
-		if (!active || typeof window === 'undefined') return;
+		if (!active || typeof window === 'undefined' || options.disabled?.()) return;
 		const scroller = findTarget(px, py);
 		let moved = false;
 
 		if (scroller !== null) {
 			const rect = scroller.getBoundingClientRect();
-			const vx = isScrollable(scroller, 'x') ? edgeVelocity(px, rect.left, rect.right, edge, speed) : 0;
+			const startX = rect.left + Math.max(0, options.inset_start_x?.() ?? 0);
+			const vx = isScrollable(scroller, 'x') ? edgeVelocity(px, startX, rect.right, edge, speed) : 0;
 			const vy = isScrollable(scroller, 'y') ? edgeVelocity(py, rect.top, rect.bottom, edge, speed) : 0;
 			if (vx !== 0 || vy !== 0) {
 				const prevL = scroller.scrollLeft;
@@ -498,8 +507,7 @@ export type TreeReorder = ReturnType<typeof create_tree_reorder>;
  * bottom 25% `after`; plus `Alt+ArrowUp/Down/Left/Right` keyboard reparenting) with subtree cycle guard.
  */
 export function create_tree_reorder(options: TreeReorderOptions) {
-	let dragging = $state<string | null>(null);
-	let drop = $state<TreePlace | null>(null);
+	let dragState = $state<{ readonly id: string; readonly drop: TreePlace | null } | null>(null);
 	const rowEls = new Map<string, HTMLElement>();
 
 	function isDescendant(ancestorId: string, candidateId: string): boolean {
@@ -561,27 +569,31 @@ export function create_tree_reorder(options: TreeReorderOptions) {
 
 	return {
 		get dragging() {
-			return dragging;
+			return dragState?.id ?? null;
 		},
 		get drop() {
-			return drop;
+			return dragState?.drop ?? null;
 		},
 		commit,
 		item(id: string): Attachment<HTMLElement> {
 			const drag = bind_drag({
 				on_start: () => {
-					dragging = id;
+					dragState = { id, drop: null };
 					return true;
 				},
 				on_move: (sample) => {
 					const next = hitTest(sample.y, id);
-					if (next?.target === drop?.target && next?.position === drop?.position) return;
-					drop = next;
+					if (
+						dragState !== null &&
+						next?.target === dragState.drop?.target &&
+						next?.position === dragState.drop?.position
+					)
+						return;
+					dragState = { id, drop: next };
 				},
 				on_end: (_event, canceled) => {
-					const place = drop;
-					dragging = null;
-					drop = null;
+					const place = dragState?.drop ?? null;
+					dragState = null;
 					if (!canceled && place !== null) commit(id, place);
 				}
 			});
@@ -595,9 +607,9 @@ export function create_tree_reorder(options: TreeReorderOptions) {
 			};
 		},
 		item_attrs(id: string) {
-			const dropPos = drop?.target === id ? drop.position : undefined;
+			const dropPos = dragState?.drop?.target === id ? dragState.drop.position : undefined;
 			return {
-				'data-dragging': dragging === id ? '' : undefined,
+				'data-dragging': dragState?.id === id ? '' : undefined,
 				'data-drop-position': dropPos,
 				onkeydown: (event: KeyboardEvent) => {
 					if (!event.altKey) return;

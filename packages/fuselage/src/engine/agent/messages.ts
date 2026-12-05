@@ -345,14 +345,10 @@ export const makeAgentStore = (deps: StoreDeps) => {
 					j(as)
 				)
 			)
-			.pipe(
-				Effect.map(([row]) => row?.id),
-				Effect.tapCause(Effect.logWarning),
-				Effect.orElseSucceed(() => undefined)
-			);
+			.pipe(Effect.map(([row]) => row?.id));
 
 	const closeJob = (conversationId: string, record: string, late: string | undefined) =>
-		(late === undefined
+		late === undefined
 			? db
 					.returning(
 						Schema.Struct({ id: Schema.String }),
@@ -369,11 +365,7 @@ export const makeAgentStore = (deps: StoreDeps) => {
 				).pipe(
 					Effect.tap((rows) => (rows.length === 0 ? Effect.void : kick(conversationId))),
 					Effect.as(false)
-				)
-		).pipe(
-			Effect.tapCause(Effect.logWarning),
-			Effect.orElseSucceed(() => true)
-		);
+				);
 
 	const jobsDied = Effect.gen(function* () {
 		const rows = yield* changed(

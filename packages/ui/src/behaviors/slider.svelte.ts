@@ -4,24 +4,7 @@
 import type { Attachment } from 'svelte/attachments';
 import { register_control } from './controls.svelte.js';
 
-/** Options for `create_slider`. */
-export type SliderOptions = {
-	/** Controlled numeric value (single-thumb mode); omit for internal state. */
-	readonly value?: () => number;
-	/** Initial value when uncontrolled (default `min`). */
-	readonly default_value?: number;
-	/** Called when the quantized value changes (single-thumb mode). */
-	readonly on_change?: (value: number) => void;
-	/** Called once when a drag or key adjustment settles (single-thumb mode). */
-	readonly on_commit?: (value: number) => void;
-	/** Controlled multi-thumb values (range slider mode). */
-	readonly values?: () => readonly number[];
-	/** Initial multi-thumb values when uncontrolled. */
-	readonly default_values?: readonly number[];
-	/** Called when multi-thumb values change. */
-	readonly on_values_change?: (values: readonly number[]) => void;
-	/** Called once when a multi-thumb drag or key adjustment settles. */
-	readonly on_values_commit?: (values: readonly number[]) => void;
+type SliderBaseOptions = {
 	/** Minimum value (default `0`). */
 	readonly min?: number | (() => number);
 	/** Maximum value (default `100`). */
@@ -37,6 +20,55 @@ export type SliderOptions = {
 	/** Optional semantic control registration for Norbius's `page` bridge. */
 	readonly control?: { readonly id: string; readonly label?: string };
 };
+
+/** Single-thumb options for `create_slider`. */
+export type SingleSliderOptions = SliderBaseOptions & {
+	/** Controlled numeric value (single-thumb mode); omit for internal state. */
+	readonly value?: () => number;
+	/** Initial value when uncontrolled (default `min`). */
+	readonly default_value?: number;
+	/** Called when the quantized value changes (single-thumb mode). */
+	readonly on_change?: (value: number) => void;
+	/** Called once when a drag or key adjustment settles (single-thumb mode). */
+	readonly on_commit?: (value: number) => void;
+	readonly values?: never;
+	readonly default_values?: never;
+	readonly on_values_change?: never;
+	readonly on_values_commit?: never;
+};
+
+/** Multi-thumb range options for `create_slider`. */
+export type RangeSliderOptions = SliderBaseOptions &
+	(
+		| {
+				/** Controlled multi-thumb values (range slider mode). */
+				readonly values: () => readonly number[];
+				/** Initial multi-thumb values when uncontrolled. */
+				readonly default_values?: readonly number[];
+		  }
+		| {
+				/** Controlled multi-thumb values (range slider mode). */
+				readonly values?: () => readonly number[];
+				/** Initial multi-thumb values when uncontrolled. */
+				readonly default_values: readonly number[];
+		  }
+	) & {
+		/** Called when multi-thumb values change. */
+		readonly on_values_change?: (values: readonly number[]) => void;
+		/** Called once when a multi-thumb drag or key adjustment settles. */
+		readonly on_values_commit?: (values: readonly number[]) => void;
+		readonly value?: never;
+		readonly default_value?: never;
+		readonly on_change?: never;
+		readonly on_commit?: never;
+	};
+
+/** Options for `create_slider`. */
+export type SliderOptions = SingleSliderOptions | RangeSliderOptions;
+
+function isRangeOptions(options: SliderOptions): options is RangeSliderOptions {
+	return options.values !== undefined || options.default_values !== undefined;
+}
 
 /** Return value of `create_slider`. */
 export type Slider = ReturnType<typeof create_slider>;
@@ -56,14 +88,18 @@ export function create_slider(options: SliderOptions = {}) {
 	const max = $derived(typeof options.max === 'function' ? options.max() : (options.max ?? 100));
 	const step = $derived(typeof options.step === 'function' ? options.step() : (options.step ?? 1));
 	const orientation = options.orientation ?? 'horizontal';
-	const rangeMode = options.values !== undefined || options.default_values !== undefined;
+	const rangeMode = isRangeOptions(options);
 
 	const initMin = typeof options.min === 'function' ? options.min() : (options.min ?? 0);
 	const initMax = typeof options.max === 'function' ? options.max() : (options.max ?? 100);
 	const initStep = typeof options.step === 'function' ? options.step() : (options.step ?? 1);
-	let internalSingle = $state(quantize(options.default_value ?? initMin, initMin, initMax, initStep));
+	let internalSingle = $state(
+		quantize(isRangeOptions(options) ? initMin : (options.default_value ?? initMin), initMin, initMax, initStep)
+	);
 	let internalMulti = $state.raw<readonly number[]>(
-		(options.default_values ?? [initMin, initMax]).map((v) => quantize(v, initMin, initMax, initStep))
+		(isRangeOptions(options) ? (options.default_values ?? [initMin, initMax]) : [initMin, initMax]).map(
+			(v) => quantize(v, initMin, initMax, initStep)
+		)
 	);
 	let dragging = $state(false);
 	let activeThumb = $state(0);
@@ -72,7 +108,7 @@ export function create_slider(options: SliderOptions = {}) {
 
 	const disabled = $derived(options.disabled?.() ?? false);
 	const values = $derived<readonly number[]>(
-		rangeMode
+		isRangeOptions(options)
 			? (options.values ? options.values() : internalMulti).map((v) => quantize(v, min, max, step))
 			: [quantize(options.value ? options.value() : internalSingle, min, max, step)]
 	);
@@ -85,7 +121,7 @@ export function create_slider(options: SliderOptions = {}) {
 		if (disabled) return;
 		const idx = Math.max(0, Math.min(values.length - 1, index));
 		let next = quantize(raw, min, max, step);
-		if (rangeMode) {
+		if (isRangeOptions(options)) {
 			const lower = idx > 0 ? (values[idx - 1] ?? min) : min;
 			const upper = idx < values.length - 1 ? (values[idx + 1] ?? max) : max;
 			next = Math.max(lower, Math.min(upper, next));

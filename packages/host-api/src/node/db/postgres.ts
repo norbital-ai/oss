@@ -48,7 +48,9 @@ const checkout = async (pool: PgPool) => {
 	const client = await pool.connect();
 	if (!listened.has(client)) {
 		listened.add(client);
-		client.on?.('error', () => undefined);
+		client.on?.('error', (error) => {
+			Effect.runSync(Effect.logWarning('postgres client error while checked out', error));
+		});
 	}
 	return client;
 };

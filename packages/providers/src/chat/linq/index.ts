@@ -70,7 +70,7 @@ const contentOf = (parts: readonly Part[], download: (url: string) => Promise<Ui
 	)
 });
 
-export const linq: ChatPlatform = {
+export const linq: ChatPlatform<'history'> = {
 	id: 'linq',
 	name: { en: 'iMessage (Linq)', zh: 'iMessage（Linq）' },
 	description: { en: 'iMessage and SMS', zh: 'iMessage 和短信' },
@@ -119,12 +119,16 @@ export const linq: ChatPlatform = {
 					reply_to !== null &&
 					(await client.messages.retrieve(reply_to).then(
 						(found) => found.is_from_me,
-						() => false
+						(error: unknown) => {
+							if (error instanceof LinqAPIV3.APIError && error.status === 404) return false;
+							console.warn(`[providers] Linq parent message ${reply_to} lookup failed`, error);
+							return refused(error);
+						}
 					)),
 				...contentOf(data.parts, download)
 			};
 		};
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'history'> = {
 			account: numbers[0]?.phone_number ?? null,
 			async deliver(request, body) {
 				let event: UnwrapWebhookEvent;

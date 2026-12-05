@@ -6,8 +6,8 @@ import {
 	type AiResponse,
 	decisions_system_1,
 	type Facilities,
+	FacilityFailure,
 	type GeoHit,
-	off,
 	type Point,
 	Port,
 	type PortFailure,
@@ -21,14 +21,14 @@ import {
 	type ModelCatalogue
 } from '@norbital-ai/providers/openrouter';
 import type { FilesStore } from './files.ts';
-import type { HostSettings } from './host.ts';
+import type { HostSettings, Sys1Provider } from './host.ts';
 
 /** S3-compatible SigV4, with a provider-requested signed URL expiry. */
 export const s3Files: (
 	endpoint: string,
 	credential: string,
 	downloads?: NonNullable<Parameters<typeof download_media>[2]>
-) => Effect.Effect<FilesStore, never, HttpClient.HttpClient> = Effect.fn('server.s3Files')(function* (
+) => Effect.Effect<FilesStore, FacilityFailure, HttpClient.HttpClient> = Effect.fn('server.s3Files')(function* (
 	endpoint: string,
 	credential: string,
 	downloads: NonNullable<Parameters<typeof download_media>[2]> = {}
@@ -38,6 +38,10 @@ export const s3Files: (
 	const region = base.searchParams.get('region') ?? 'us-east-1';
 	base.search = '';
 	const colon = credential.indexOf(':');
+	if (colon <= 0 || colon >= credential.length - 1)
+		return yield* Effect.fail(
+			FacilityFailure.invalid('S3 files credential must be formatted as <access key id>:<secret>.')
+		);
 	const [id, secret] = [credential.slice(0, colon), credential.slice(colon + 1)];
 	const object = (key: string) => {
 		if (!/^[\w-]+(\.\w+)?$/.test(key)) throw new Error('not a file key');
@@ -237,6 +241,7 @@ export const s3Files: (
 						}),
 					abort: (upload) =>
 						call('DELETE', upload.key, undefined, undefined, { uploadId: upload.id }).pipe(
+							Effect.tapCause(Effect.logWarning),
 							Effect.ignore
 						)
 				},
@@ -245,30 +250,37 @@ export const s3Files: (
 	};
 	return store;
 });
-export type Endpoint = { endpoint: string; credential?: string | undefined };
+export type Endpoint = { readonly endpoint: string; readonly credential?: string | undefined };
 type Run = <A, E>(
 	effect: Effect.Effect<A, E, HttpClient.HttpClient>,
 	options?: { readonly signal?: AbortSignal | undefined }
 ) => Promise<A>;
 /** What `openAi` provides of the intelligence group. */
-export type OpenAiMembers = Pick<Facilities['intelligence'], 'system1' | 'system2' | 'embed'>;
+export type OpenAiMembers = Pick<Facilities['intelligence'], 'system1' | 'system2'>;
 /**
- * The intelligence group over OpenAI-compatible endpoints: `sys_1`, `sys_2` and, when mapped, `embed`. `listing` is the
- * `sys_2` endpoint's: the models members may pick and their prices, which charge a call its endpoint reports no cost for.
+ * System 1 and System 2 over OpenAI-compatible endpoints. `listing` is the `sys_2` endpoint's:
+ * the models members may pick and their prices, which charge a call its endpoint reports no cost for.
  */
 export const openAi = Effect.fn('server.openAi')(function* (
-	endpoints: { sys1: Endpoint & { provider?: string }; sys2: Endpoint; embed?: Endpoint },
-	config: HostSettings['ai'],
+	endpoints: { readonly sys1: Sys1Provider; readonly sys2: Endpoint },
+	config: { readonly sys1: string; readonly sys2: { readonly [modelClass: string]: string } },
 	declared: readonly string[],
-	files: FilesStore['get'],
 	run: Run,
 	listing: ModelCatalogue
 ) {
+	if (config.sys1.trim() === '')
+		return yield* Effect.fail(
+			FacilityFailure.invalid('AI_SYS_1 requires a non-empty ai.sys1 model id.')
+		);
+	const sys2Default = config.sys2['default'] ?? Object.values(config.sys2)[0];
+	if (sys2Default === undefined || sys2Default.trim() === '')
+		return yield* Effect.fail(
+			FacilityFailure.invalid('AI_SYS_2 requires at least one ai.sys2 model id.')
+		);
 	const listed = ai_models(listing),
 		price = (id: string) => [...listed.sys_2, ...listed.sys_1].find((model) => model.id === id)?.price,
 		named = (ids: readonly string[], models: readonly { readonly id: string }[]) =>
 			ids.filter((id) => id !== '' && !models.some((model) => model.id === id)).map((id) => ({ id, label: id }));
-	const context = yield* Effect.context<HttpClient.HttpClient | SecureRandom.SecureRandom>();
 	const client = yield* HttpClient.HttpClient;
 	const system1 =
 		endpoints.sys1.provider === 'decisions' || endpoints.sys1.provider === 'openai-decisions'
@@ -278,20 +290,34 @@ export const openAi = Effect.fn('server.openAi')(function* (
 						...(endpoints.sys1.provider === 'openai-decisions'
 							? { format: 'openai' as const }
 							: {}),
-						model: config.sys1 ?? '',
-						api_key: endpoints.sys1.credential ?? ''
+						model: config.sys1,
+						api_key: endpoints.sys1.credential
 					},
 					{ http_client: client }
 				)
 			: structured_system_1(
 					open_router_chat(
-						{ ...endpoints.sys1, models: { sys_1: config.sys1 ?? '' }, price },
+						{
+							endpoint: endpoints.sys1.endpoint,
+							...(endpoints.sys1.credential === undefined
+								? {}
+								: { credential: endpoints.sys1.credential }),
+							models: { sys_1: config.sys1 },
+							price
+						},
 						{ http_client: client }
 					),
 					'sys_1'
 				);
 	const chat = open_router_chat(
-		{ ...endpoints.sys2, models: config.sys2, price },
+		{
+			endpoint: endpoints.sys2.endpoint,
+			...(endpoints.sys2.credential === undefined
+				? {}
+				: { credential: endpoints.sys2.credential }),
+			models: config.sys2,
+			price
+		},
 		{ http_client: client }
 	);
 	const mapped = declared.filter((name) => config.sys2[name] !== undefined);
@@ -302,32 +328,12 @@ export const openAi = Effect.fn('server.openAi')(function* (
 		endpoints.sys1.endpoint === endpoints.sys2.endpoint
 			? listed.sys_1
 			: [];
-	const sys2Default = config.sys2['default'] ?? Object.values(config.sys2)[0] ?? '';
-	const embed = endpoints.embed;
-	const embeddings =
-		embed === undefined
-			? undefined
-			: open_ai_embeddings({
-					files,
-					base_url: embed.endpoint,
-					...(embed.credential === undefined ? {} : { api_key: embed.credential }),
-					model: (name) => {
-						const model =
-							config.embed[name] ??
-							(name === 'default' ? Object.values(config.embed)[0] : undefined);
-						return model === undefined
-							? undefined
-							: typeof model === 'string'
-								? { id: model, batch: 1 }
-								: { id: model.model, batch: model.inputs ?? 1 };
-					}
-				});
 	const members: OpenAiMembers = {
 		system1: {
 			ask: (request, signal, model) => run(system1.ask(request, model), { signal }),
 			catalog: async () => ({
-				models: [...named([config.sys1 ?? ''], deciders), ...deciders],
-				default: config.sys1 ?? ''
+				models: [...named([config.sys1], deciders), ...deciders],
+				default: config.sys1
 			}),
 			...(system1.maxChoices === undefined ? {} : { max_choices: system1.maxChoices })
 		},
@@ -356,16 +362,39 @@ export const openAi = Effect.fn('server.openAi')(function* (
 					}),
 					{ signal }
 				)
-		},
-		embed:
-			embeddings === undefined
-				? off
-				: {
-						embed: (inputs, name, signal, dimensions) =>
-							run(embeddings(inputs, name, dimensions).pipe(Effect.provide(context)), { signal })
-					}
+		}
 	};
 	return members;
+});
+/** Embeddings over an OpenAI-compatible `/embeddings` endpoint, independent of `sys_1`/`sys_2`. */
+export const openAiEmbed = Effect.fn('server.openAiEmbed')(function* (
+	endpoint: Endpoint,
+	models: HostSettings['ai']['embed'],
+	files: FilesStore['get'],
+	run: Run
+): Effect.fn.Return<
+	Facilities['intelligence']['embed'],
+	never,
+	HttpClient.HttpClient | SecureRandom.SecureRandom
+> {
+	const context = yield* Effect.context<HttpClient.HttpClient | SecureRandom.SecureRandom>();
+	const embeddings = open_ai_embeddings({
+		files,
+		base_url: endpoint.endpoint,
+		...(endpoint.credential === undefined ? {} : { api_key: endpoint.credential }),
+		model: (name) => {
+			const model = models[name] ?? (name === 'default' ? Object.values(models)[0] : undefined);
+			return model === undefined
+				? undefined
+				: typeof model === 'string'
+					? { id: model, batch: 1 }
+					: { id: model.model, batch: model.inputs ?? 1 };
+		}
+	});
+	return {
+		embed: (inputs, name, signal, dimensions) =>
+			run(embeddings(inputs, name, dimensions).pipe(Effect.provide(context)), { signal })
+	};
 });
 const Hit = Schema.Struct({
 	lat: Schema.String,

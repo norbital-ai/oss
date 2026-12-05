@@ -99,12 +99,14 @@ approval control and repeat no declared default.
 
 <script lang="ts" generics="S extends FormSource">
 	import { Effect } from 'effect';
+	import { observe_once } from '../effect/index.js';
 	import ReadOnce from '../read/ReadOnce.svelte';
 	import Alert from '../primitives/alert/alert.svelte';
 	import { ui_text } from '../primitives/utils.js';
 	import { provide_model, provide_field_text } from '../model/context.js';
 	import { fuselage_of } from '../client/context.js';
 	import { use_record_view } from '../record/context.js';
+	import { label as modelLabel, msg } from '../text/messages.js';
 	import { formSpec } from './draft.js';
 	import FormBody from './form-body.svelte';
 
@@ -182,13 +184,12 @@ approval control and repeat no declared default.
 			: undefined;
 	});
 	const directRow = $derived(!updating ? null : record !== undefined ? record : shown);
-	const fetchedRow = $derived(
+	const rowRead = observe_once(() =>
 		directRow !== undefined || id === undefined
 			? null
-			: fuselage.query(by_id(model, id)).pipe(
-					Effect.map((answer): Row | null => first_of(answer, model)),
-					Effect.catch(() => Effect.succeed(null))
-				)
+			: fuselage
+					.query(by_id(model, id))
+					.pipe(Effect.map((answer): Row | null => first_of(answer, model)))
 	);
 	const parents = $derived.by(() => {
 		if (typeof of !== 'string' || resolved !== 'create' || exposure === undefined) return [];
@@ -223,6 +224,9 @@ approval control and repeat no declared default.
 								Object.fromEntries(
 									parent.fields.map((field): [string, Value] => [field, record?.[field] ?? null])
 								)
+							),
+							Effect.tapCause((cause) =>
+								Effect.logWarning(`Failed to prefill currency defaults from ${parent.of}`, cause)
 							),
 							Effect.catch(() => Effect.succeed({}))
 						),
@@ -295,16 +299,24 @@ approval control and repeat no declared default.
 	{:else}
 		{@render withPrefill(directRow)}
 	{/if}
-{:else if fetchedRow === null}
+{:else if id === undefined || (rowRead.error === undefined && (rowRead.loading || rowRead.current === undefined))}
 	{@render loading()}
+{:else if rowRead.error !== undefined}
+	{#if rowRead.error._tag === 'ReadFailed' && rowRead.error.code === 'forbidden'}
+		<Alert variant="secondary">{t('not_found')}</Alert>
+	{:else}
+		{@const errorCode =
+			rowRead.error._tag === 'ReadFailed' ? rowRead.error.code : String(rowRead.error.status)}
+		<Alert variant="destructive" role="alert" data-read="error">
+			{msg(fuselage, 'view.error', {
+				what: modelLabel(fuselage, model),
+				code: errorCode,
+				message: rowRead.error.message
+			})}
+		</Alert>
+	{/if}
+{:else if updating && rowRead.current === null}
+	<Alert variant="secondary">{t('not_found')}</Alert>
 {:else}
-	<ReadOnce effect={fetchedRow} pending={loading}>
-		{#snippet ready(stored)}
-			{#if updating && stored === null}
-				<Alert variant="secondary">{t('not_found')}</Alert>
-			{:else}
-				{@render withPrefill(stored)}
-			{/if}
-		{/snippet}
-	</ReadOnce>
+	{@render withPrefill(rowRead.current ?? null)}
 {/if}

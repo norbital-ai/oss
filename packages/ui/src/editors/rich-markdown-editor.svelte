@@ -71,12 +71,9 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 	/** Bumped on each transaction so bubble marks and `/` slash state react immediately. */
 	let revision = $state(0);
 	let focused = $state(false);
-	let uploading = $state(0);
 	let picker = $state<HTMLInputElement | null>(null);
 	let rootEl = $state<HTMLElement | null>(null);
 	let bubbleEl = $state<HTMLElement | null>(null);
-	let linkEditing = $state(false);
-	let linkDraft = $state('');
 	/** The Markdown this editor last wrote: a value that differs came from outside (a reset, a reload) and replaces it. */
 	let written = untrack(() => value);
 
@@ -86,9 +83,17 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 		readonly query: string;
 		readonly rect: DOMRect;
 	};
+	type Overlay =
+		| { readonly kind: 'none' }
+		| { readonly kind: 'slash'; readonly match: SlashMatch }
+		| {
+				readonly kind: 'bubble';
+				readonly anchor: DOMRect;
+				readonly link: { readonly editing: false } | { readonly editing: true; readonly draft: string };
+		  };
 	let slashDismissedAt = $state<number | null>(null);
-	let slash = $state.raw<SlashMatch | null>(null);
-	let bubbleAnchor = $state.raw<DOMRect | null>(null);
+	let overlay = $state.raw<Overlay>({ kind: 'none' });
+	const slash = $derived(overlay.kind === 'slash' ? overlay.match : null);
 
 	type SlashItem = {
 		readonly id: string;
@@ -202,9 +207,9 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 
 	function pickSlash(item: SlashItem): void {
 		const live = editor;
-		const match = slash;
-		if (live === null || match === null) return;
-		slash = null;
+		if (live === null || overlay.kind !== 'slash') return;
+		const match = overlay.match;
+		overlay = { kind: 'none' };
 		slashDismissedAt = null;
 		live.chain().focus().deleteRange({ from: match.from, to: match.to }).run();
 		item.run(live);
@@ -244,9 +249,7 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 
 	function syncOverlays(live: Editor | null): void {
 		if (live === null || inert) {
-			slash = null;
-			bubbleAnchor = null;
-			linkEditing = false;
+			overlay = { kind: 'none' };
 			return;
 		}
 		const { selection } = live.state;
@@ -261,14 +264,15 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 				const token = match[1] ?? '/';
 				const tokenFrom = from - token.length;
 				if (slashDismissedAt !== tokenFrom) {
-					slash = {
-						from: tokenFrom,
-						to: from,
-						query: token.slice(1),
-						rect: rectAtPos(live, tokenFrom)
+					overlay = {
+						kind: 'slash',
+						match: {
+							from: tokenFrom,
+							to: from,
+							query: token.slice(1),
+							rect: rectAtPos(live, tokenFrom)
+						}
 					};
-					bubbleAnchor = null;
-					linkEditing = false;
 					return;
 				}
 			} else {
@@ -277,18 +281,24 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 		} else {
 			slashDismissedAt = null;
 		}
-		slash = null;
 
 		// 2. Floating bubble menu on non-empty text selection (not codeBlock)
 		if (!empty && from < to && !live.isActive('codeBlock')) {
 			const text = live.state.doc.textBetween(from, to, ' ').trim();
-			if (text.length > 0 && (focused || linkEditing)) {
-				bubbleAnchor = selectionRect(live);
-				return;
+			const editingLink = overlay.kind === 'bubble' && overlay.link.editing;
+			if (text.length > 0 && (focused || editingLink)) {
+				const rect = selectionRect(live);
+				if (rect !== null) {
+					overlay = {
+						kind: 'bubble',
+						anchor: rect,
+						link: overlay.kind === 'bubble' ? overlay.link : { editing: false }
+					};
+					return;
+				}
 			}
 		}
-		bubbleAnchor = null;
-		linkEditing = false;
+		overlay = { kind: 'none' };
 	}
 
 	function handleKeyDown(event: KeyboardEvent): boolean {
@@ -313,8 +323,10 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 		}
 		if (event.key === 'Escape') {
 			event.preventDefault();
-			slashDismissedAt = slash?.from ?? null;
-			slash = null;
+			if (overlay.kind === 'slash') {
+				slashDismissedAt = overlay.match.from;
+				overlay = { kind: 'none' };
+			}
 			return true;
 		}
 		return false;
@@ -324,7 +336,6 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 		const send = upload;
 		const live = editor;
 		if (send === undefined || live === null || files.length === 0) return false;
-		uploading += files.length;
 		for (const file of files)
 			fork(
 				send(file).pipe(
@@ -334,8 +345,7 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 							if (at === null) live.chain().focus().insertContent(image).run();
 							else live.chain().focus().insertContentAt(at, image).run();
 						})
-					),
-					Effect.ensuring(Effect.sync(() => (uploading -= 1)))
+					)
 				),
 				(error) => toast.error(`${t('uploadFailed')}: ${error.message}`)
 			);
@@ -475,17 +485,20 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 
 	function openLinkEditor(): void {
 		const live = editor;
-		if (live === null) return;
+		if (live === null || overlay.kind !== 'bubble') return;
 		const current = live.getAttributes('link')['href'];
-		linkDraft = typeof current === 'string' ? current : '';
-		linkEditing = true;
+		overlay = {
+			...overlay,
+			link: { editing: true, draft: typeof current === 'string' ? current : '' }
+		};
 	}
 
 	function applyLink(): void {
 		const live = editor;
-		linkEditing = false;
+		if (overlay.kind !== 'bubble' || !overlay.link.editing) return;
+		const href = overlay.link.draft.trim();
+		overlay = { ...overlay, link: { editing: false } };
 		if (live === null) return;
-		const href = linkDraft.trim();
 		if (href === '') {
 			live.chain().focus().extendMarkRange('link').unsetLink().run();
 		} else {
@@ -494,17 +507,18 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 		}
 	}
 
-	const bubbleOpen = $derived(bubbleAnchor !== null && !slashOpen && !inert);
+	const bubbleOpen = $derived(overlay.kind === 'bubble' && !inert);
 	const bubbleFloating = create_floating({
 		open: () => bubbleOpen,
 		anchor: () => {
-			const rect = bubbleAnchor;
-			return rect === null ? null : { getBoundingClientRect: () => rect };
+			if (overlay.kind !== 'bubble') return null;
+			const rect = overlay.anchor;
+			return { getBoundingClientRect: () => rect };
 		},
 		side: () =>
-			bubbleAnchor !== null &&
+			overlay.kind === 'bubble' &&
 			rootEl !== null &&
-			bubbleAnchor.top - rootEl.getBoundingClientRect().top < 44
+			overlay.anchor.top - rootEl.getBoundingClientRect().top < 44
 				? 'bottom'
 				: 'top',
 		align: 'center',
@@ -533,9 +547,9 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 	const slashDismiss = create_dismiss({
 		open: () => slashOpen,
 		on_dismiss: () => {
-			if (slash !== null) {
-				slashDismissedAt = slash.from;
-				slash = null;
+			if (overlay.kind === 'slash') {
+				slashDismissedAt = overlay.match.from;
+				overlay = { kind: 'none' };
 			}
 		}
 	});
@@ -570,7 +584,8 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 		{/if}
 	</div>
 
-	{#if bubbleOpen}
+	{#if overlay.kind === 'bubble' && !inert}
+		{@const bubbleLink = overlay.link}
 		<div {@attach portal()} class="contents">
 			<div
 				bind:this={bubbleEl}
@@ -581,10 +596,15 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 				role="group"
 				aria-label={ariaLabel ?? t('bold')}
 			>
-				{#if linkEditing}
+				{#if bubbleLink.editing}
 					<input
 						type="url"
-						bind:value={linkDraft}
+						value={bubbleLink.draft}
+						oninput={(e) => {
+							if (overlay.kind === 'bubble' && overlay.link.editing) {
+								overlay = { ...overlay, link: { editing: true, draft: e.currentTarget.value } };
+							}
+						}}
 						placeholder={t('linkUrl')}
 						aria-label={t('link')}
 						class="h-7 w-48 rounded-sm border border-input bg-background px-2 text-xs text-foreground outline-none focus-visible:border-ring"
@@ -594,7 +614,9 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 								applyLink();
 							} else if (e.key === 'Escape') {
 								e.preventDefault();
-								linkEditing = false;
+								if (overlay.kind === 'bubble') {
+									overlay = { ...overlay, link: { editing: false } };
+								}
 								editor?.commands.focus();
 							}
 						}}

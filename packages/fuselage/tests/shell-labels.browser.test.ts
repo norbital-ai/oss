@@ -101,6 +101,7 @@ it('the queue names an automation, its state and its cause in words', async () =
 				due_at: '2026-11-13T00:00:00Z',
 				started: '2026-11-13T00:00:01Z',
 				progress: null,
+				detail: 'brief',
 				error: null,
 				attempt_count: 1
 			}

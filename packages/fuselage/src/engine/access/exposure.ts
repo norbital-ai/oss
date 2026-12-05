@@ -1,5 +1,5 @@
 // The caller's authorized model catalogue for generated forms and record views.
-import { Effect, Schema } from 'effect';
+import { Effect, Result, Schema } from 'effect';
 import type { ModelExposure, Fields } from '@norbital-ai/ui';
 import type { Authority } from '../contracts.ts';
 import type { EngineManifest } from '../manifest.ts';
@@ -119,21 +119,22 @@ export const read_catalog = Effect.fn('fuselage.read_catalog')(function* (m: Eng
 const labelMetadata = (
 	model: {
 		record_label?: string;
-		table?: unknown;
 		search?: { text: readonly string[] };
 	},
 	readable: (field: string) => boolean
 ) => {
 	const expression = model.record_label;
-	const paths = label_paths(expression);
+	const decoded = label_paths(expression);
+	if (Result.isFailure(decoded)) return fault(`Invalid record_label: ${decoded.failure}`);
+	const paths = decoded.success;
 	const fields = [...new Set(paths.map((path) => path.split('.')[0] ?? path))];
 	const visible = expression !== undefined && paths.every(readable);
 	const search = [...(visible ? ['$label'] : []), ...(model.search?.text.filter(readable) ?? [])];
-	return {
+	return Effect.succeed({
 		label: visible ? fields : [],
 		...(visible ? { record_label: expression, label_paths: paths } : {}),
 		...(search.length === 0 ? {} : { search })
-	};
+	});
 };
 
 /** A relationship's static `where` is JSON by construction; decoded once for the browser's picker. */
@@ -472,7 +473,7 @@ export const exposure = Effect.fn('fuselage.exposure')(function* (
 				: [];
 		const redacted = Object.fromEntries(redactedEntries);
 		out[c] = {
-			...labelMetadata(model, label_readable),
+			...(yield* labelMetadata(model, label_readable)),
 			...(output === undefined || output === 'default' ? {} : { output }),
 			...(model.search?.semantic === undefined ? {} : { semantic: true as const }),
 			...(catalogued.models.get(c)?.audit === true &&
@@ -537,7 +538,7 @@ export const exposure = Effect.fn('fuselage.exposure')(function* (
 				: [];
 		});
 		out[c] = {
-			...labelMetadata(model, shown),
+			...(yield* labelMetadata(model, shown)),
 			...(c === 'approval_request' && shown('collection_name') && shown('record_id')
 				? { search: ['$label', 'collection_name'] }
 				: {}),

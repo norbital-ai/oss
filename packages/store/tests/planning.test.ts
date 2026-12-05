@@ -1,8 +1,9 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
-import { build, destructive_steps, generate, plan, read_snapshot, schema, schema_snapshot, statements, table, type FieldSpec, type SchemaObject } from '../src/index.ts';
+import { build, destructive_steps, generate, plan, read_snapshot, schema, schema_snapshot, statements, table, type FieldSpec, type Plan, type SchemaObject } from '../src/index.ts';
 import { database, script } from './support.ts';
-import { unaccepted } from '../src/schema/plan.ts';
+
+const destructiveOf = (p: Plan) => p.steps.filter((s) => s.class === 'destructive');
 
 describe('lossless schema planning', () => {
 	it.live('adds, recalculates and removes an optional indexed record label on existing rows', () =>
@@ -148,7 +149,7 @@ describe('lossless schema planning', () => {
 					expect(sql.some((s) => /\b(?:drop|add) column\b|\bdrop table\b/i.test(s.sql))).toBe(
 						false
 					);
-					expect(unaccepted(migration.plan)).toEqual([]);
+					expect(destructiveOf(migration.plan)).toEqual([]);
 					expect(yield* destructive_steps(old, next)).toEqual([]);
 					yield* script(pg, migration.file.sql);
 					const rows = yield* Effect.promise(() =>
@@ -204,7 +205,7 @@ describe('lossless schema planning', () => {
 				expect(
 					sql.findIndex((s) => s.startsWith('alter table "record" add column "twice"'))
 				).toBeGreaterThan(alter);
-				expect(unaccepted(migration.plan)).toEqual([]);
+				expect(destructiveOf(migration.plan)).toEqual([]);
 				expect(yield* destructive_steps(old, next)).toEqual([]);
 				yield* script(pg, migration.file.sql);
 				expect(
@@ -229,16 +230,16 @@ describe('lossless schema planning', () => {
 			for (const field of cases) {
 				const old = schema({ entry: table({ fields: { n: field } }) });
 				const p = yield* plan(old, target);
-				expect(unaccepted(p).map((s) => s.id)).toContain('replace:column:entry.n');
+				expect(destructiveOf(p).map((s) => s.id)).toContain('replace:column:entry.n');
 				expect(yield* destructive_steps(old, target)).toEqual(['replace:column:entry.n']);
-				expect(p.steps.some((s) => s.alter !== undefined)).toBe(false);
+				expect(p.steps.some((s) => s.kind === 'widen')).toBe(false);
 			}
 			const unsupported = yield* plan(
 				target,
 				schema({ entry: table({ fields: { n: { kind: 'number' } } }) })
 			);
-			expect(unaccepted(unsupported).map((s) => s.id)).toContain('replace:column:entry.n');
-			expect(unsupported.steps.some((s) => s.alter !== undefined)).toBe(false);
+			expect(destructiveOf(unsupported).map((s) => s.id)).toContain('replace:column:entry.n');
+			expect(unsupported.steps.some((s) => s.kind === 'widen')).toBe(false);
 		})
 	);
 

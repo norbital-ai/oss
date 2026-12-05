@@ -107,6 +107,9 @@ type WorkspaceBase = {
  * Sign-in codes go only to active members, open invitations and newcomers this admits; any other address is
  * `not_member` before a code is sent. Sign-up texts are capped at 50 an hour per workspace and 10 per address.
  */
+type PartyMatch =
+	| { email: string; phone?: string }
+	| { email?: string; phone: string };
 type Signup = {
 	via: NonEmpty<'email' | 'phone'>;
 	policies: NonEmpty<string>;
@@ -115,7 +118,7 @@ type Signup = {
 	 * when the address changes or the record goes, the old holder sees nothing and the new holder takes it. A party
 	 * named on an invitation is never rechecked.
 	 */
-	party?: { model: string; match: { email?: string; phone?: string } };
+	party?: { model: string; match: PartyMatch };
 	/**
 	 * A stranger's code is paid for: the public page or kiosk they join on must pass this bot check first. Members sign
 	 * in without it. The workspace's own sign-in page has no widget, so it stops offering sign-up; a host with no
@@ -126,7 +129,7 @@ type Signup = {
 type SignupFor = {
 	via: NonEmpty<'email' | 'phone'>;
 	policies: NonEmpty<PolicyName>;
-	party?: { model: ModelName; match: { email?: string; phone?: string } };
+	party?: { model: ModelName; match: PartyMatch };
 	challenge?: true;
 };
 type WorkspaceFor = {

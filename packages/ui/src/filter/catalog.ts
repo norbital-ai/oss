@@ -64,7 +64,7 @@ const sameStep = (a: FilterStep, b: FilterStep): boolean =>
 export const pathOf = (steps: readonly FilterStep[]): string => steps.map(stepName).join('.');
 
 /** An offer's steps within a context (`prefix` steps from the root), or `null` when it belongs to another context. */
-export function within(offer: Offer, prefix: readonly FilterStep[]): readonly FilterStep[] | null {
+function within(offer: Offer, prefix: readonly FilterStep[]): readonly FilterStep[] | null {
 	if (offer.path.length < prefix.length) return null;
 	return prefix.every((s, i) => offer.path[i] !== undefined && sameStep(s, offer.path[i]))
 		? offer.path.slice(prefix.length)

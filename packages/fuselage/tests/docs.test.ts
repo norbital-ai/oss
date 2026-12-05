@@ -169,7 +169,6 @@ it.effect('the declaration functions are documented, and spec parameters list th
 	expect(fns).toEqual([
 		'app',
 		'automation',
-		'batch',
 		'compile',
 		'context',
 		'custom_field',

@@ -56,7 +56,10 @@ export const providerJson = <A>(
 			)
 		);
 		if (response.status >= 400) {
-			const text = yield* response.text.pipe(Effect.orElseSucceed(() => ''));
+			const text = yield* response.text.pipe(
+				Effect.tapCause(Effect.logWarning),
+				Effect.orElseSucceed(() => '')
+			);
 			const error = api ? Option.none() : decodeError(text);
 			const reason = Option.isSome(error)
 				? (error.value.message ?? error.value.text ?? text)

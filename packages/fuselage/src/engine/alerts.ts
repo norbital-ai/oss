@@ -129,8 +129,7 @@ const readConfig = <A>(db: TenantDbShape, key: string, schema: Schema.Decoder<A>
 		.pipe(
 			Effect.map((row) =>
 				Option.match(row, { onNone: () => fallback, onSome: (found) => found.value })
-			),
-			Effect.catch(() => Effect.succeed(fallback))
+			)
 		);
 
 const writeConfig = (db: TenantDbShape, key: string, value: unknown) =>

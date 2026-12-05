@@ -10,6 +10,14 @@
 	import { CONTROL } from './classes.js';
 	import { pageStep, unitEnd, unitPage, unitStart, type Unit } from './precision.js';
 
+	type UnitPickerMode =
+		| { readonly kind: 'popover' }
+		| {
+				readonly kind: 'inline_range';
+				readonly end: string | null;
+				readonly picking_end: boolean;
+		  };
+
 	let {
 		ctx,
 		unit,
@@ -20,9 +28,7 @@
 		invalid = false,
 		min,
 		max,
-		inline = false,
-		end,
-		picking_end = false
+		mode = { kind: 'popover' }
 	}: {
 		ctx: UiContext;
 		unit: Unit;
@@ -33,9 +39,8 @@
 		invalid?: boolean;
 		/** Bounds as dates: a unit wholly outside them is disabled. */ min?: string;
 		max?: string;
-		/** Internal range picker: render the grid inside its existing popover. */ inline?: boolean;
-		end?: string | null;
-		picking_end?: boolean;
+		/** Standalone popover trigger, or inline range grid inside an existing popover. */
+		mode?: UnitPickerMode;
 	} = $props();
 	const locale = $derived(ctx.ui.kinds.locale);
 	const t = ui_text();
@@ -43,7 +48,10 @@
 	const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 	let open = $state(false);
 	let hovered = $state<string | null>(null);
-	const shownEnd = $derived(picking_end ? hovered : end);
+	const inline = $derived(mode.kind === 'inline_range');
+	const rangeEnd = $derived(mode.kind === 'inline_range' ? mode.end : null);
+	const pickingEnd = $derived(mode.kind === 'inline_range' && mode.picking_end);
+	const shownEnd = $derived(pickingEnd ? hovered : rangeEnd);
 	const range = $derived(
 		value === null
 			? null
@@ -132,7 +140,7 @@
 				aria-rowindex={cellAttrs['aria-rowindex']}
 				aria-colindex={cellAttrs['aria-colindex']}
 				tabindex={cellAttrs.tabindex}
-				aria-selected={picking_end ? d === value : included(d) || d === value}
+				aria-selected={pickingEnd ? d === value : included(d) || d === value}
 				data-unit={d}
 				disabled={disabled || off(d)}
 				{@attach gridFocus.cell(pos)}
@@ -142,9 +150,9 @@
 					included(d) && 'rounded-none bg-accent',
 					included(d) && d === range?.from && 'rounded-l-md',
 					included(d) && d === range?.to && 'rounded-r-md',
-					(d === value || (!picking_end && d === end)) &&
+					(d === value || (!pickingEnd && d === rangeEnd)) &&
 						'bg-primary text-primary-foreground hover:bg-primary',
-					d === current && d !== value && d !== end && 'font-semibold text-primary'
+					d === current && d !== value && d !== rangeEnd && 'font-semibold text-primary'
 				)}
 				onpointerenter={() => (hovered = d)}
 				onfocus={() => {
@@ -154,7 +162,7 @@
 				onclick={() => {
 					hovered = null;
 					on_change(d);
-					open = false;
+					if (!inline) open = false;
 				}}>{name(d, false)}</button
 			>
 		{/each}

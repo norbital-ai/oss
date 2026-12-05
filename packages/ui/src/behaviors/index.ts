@@ -97,7 +97,9 @@ export {
 export {
 	create_reorder,
 	move_item,
+	type HorizontalItemBox,
 	type Reorder,
+	type ReorderDragState,
 	type ReorderDropEdge,
 	type ReorderOptions,
 	type ReorderOrientation

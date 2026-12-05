@@ -98,18 +98,22 @@ describe('committed workspace migrations', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const directory = yield* root;
-				yield* prepare_migrations(directory, initial, 'generate');
-				yield* prepare_migrations(directory, {
-					...initial,
-					models: {
-						...initial.models,
-						extra: {
-							description: 'Another entry',
-							record_label: 'record.name',
-							fields: { name: { kind: 'text' } }
+				yield* prepare_migrations(directory, initial, { kind: 'generate' });
+				yield* prepare_migrations(
+					directory,
+					{
+						...initial,
+						models: {
+							...initial.models,
+							extra: {
+								description: 'Another entry',
+								record_label: 'record.name',
+								fields: { name: { kind: 'text' } }
+							}
 						}
-					}
-				}, 'generate');
+					},
+					{ kind: 'generate' }
+				);
 				const bundle = yield* read_migrations(join(directory, 'migrations'));
 				const added = bundle.files.at(-1)?.sql ?? '';
 				expect(added.match(/create or replace function "fus_record_label_extra_/g)).toHaveLength(1);
@@ -123,7 +127,7 @@ describe('committed workspace migrations', () => {
 				const fs = yield* FileSystem.FileSystem;
 				const directory = yield* root;
 				const source = join(directory, 'migrations');
-				yield* prepare_migrations(directory, initial, 'generate');
+				yield* prepare_migrations(directory, initial, { kind: 'generate' });
 				const baseline = yield* read_migrations(source);
 				const file = baseline.files[0];
 				if (file === undefined) return yield* Effect.die('initial migration missing');
@@ -131,7 +135,7 @@ describe('committed workspace migrations', () => {
 					join(source, file.name),
 					`${file.sql}\ninsert into entry(id,name) values('${ID}','Committed backfill');\n`
 				);
-				yield* prepare_migrations(directory, initial, 'generate');
+				yield* prepare_migrations(directory, initial, { kind: 'generate' });
 				const bundle = yield* read_migrations(source);
 				yield* Effect.scoped(
 					Effect.gen(function* () {
@@ -204,14 +208,14 @@ describe('committed workspace migrations', () => {
 					]
 				});
 				yield* db.write({ text: "insert into entry(id,name) values($1,'Before')", params: [ID] });
-				yield* prepare_migrations(directory, extended, 'generate');
+				yield* prepare_migrations(directory, extended, { kind: 'generate' });
 				const next = (yield* read_migrations(source)).files[1];
 				if (next === undefined) return yield* Effect.die('schema migration missing');
 				yield* fs.writeFileString(
 					join(source, next.name),
 					`${next.sql}\nupdate entry set name='Backfilled';\n`
 				);
-				yield* prepare_migrations(directory, extended, 'generate');
+				yield* prepare_migrations(directory, extended, { kind: 'generate' });
 				yield* apply_migrations(db, extended, yield* read_migrations(source));
 				expect(
 					yield* db.rows(Schema.Struct({ version: Schema.String, full: Schema.Boolean }), {
@@ -269,9 +273,9 @@ describe('committed workspace migrations', () => {
 						})
 					);
 					const names = Effect.map(read_migrations(source), ({ files }) => files.map((f) => f.name));
-					const refused = yield* prepare_migrations(directory, current, 'verify').pipe(Effect.flip);
+					const refused = yield* prepare_migrations(directory, current, { kind: 'verify' }).pipe(Effect.flip);
 					expect(refused.message).toContain('run fuselage build');
-					yield* prepare_migrations(directory, current, 'generate');
+					yield* prepare_migrations(directory, current, { kind: 'generate' });
 					expect(yield* names).toEqual([previous.file.name, '0002_runtime_functions.sql']);
 					const runtime = (yield* read_migrations(source)).files[1];
 					if (runtime === undefined) return yield* Effect.die('runtime migration missing');
@@ -287,7 +291,7 @@ describe('committed workspace migrations', () => {
 					});
 					expect(yield* fs.readFileString(join(source, previous.file.name))).toBe(previous.file.sql);
 					expect(yield* fs.readFileString(join(source, 'snapshot.json'))).toBe(previous.snapshot);
-					yield* prepare_migrations(directory, current, 'verify');
+					yield* prepare_migrations(directory, current, { kind: 'verify' });
 				})
 			).pipe(Effect.provide(NodeServices.layer))
 	);
@@ -339,18 +343,18 @@ describe('committed workspace migrations', () => {
 						physical: { '': physical_hash(empty), [previous.name]: physical_hash(lines) }
 					})
 				);
-				const refused = yield* prepare_migrations(directory, locked, 'verify').pipe(Effect.flip);
+				const refused = yield* prepare_migrations(directory, locked, { kind: 'verify' }).pipe(Effect.flip);
 				expect(refused.message).toContain('run fuselage build');
-				yield* prepare_migrations(directory, locked, 'generate');
+				yield* prepare_migrations(directory, locked, { kind: 'generate' });
 				const bundle = yield* read_migrations(source);
 				expect(bundle.files.map((file) => file.name)).toEqual([previous.name, '0002_runtime_functions.sql']);
 				const runtime = bundle.files[1]?.sql ?? '';
 				expect(runtime).toContain('drop trigger if exists "store_row_rules" on "entry"');
 				expect(runtime).toContain('create trigger store_statement_rules_update after update on "entry"');
 				// held history, built again: nothing duplicated, the proof stands
-				yield* prepare_migrations(directory, locked, 'generate');
+				yield* prepare_migrations(directory, locked, { kind: 'generate' });
 				expect((yield* read_migrations(source)).files).toHaveLength(2);
-				yield* prepare_migrations(directory, locked, 'verify');
+				yield* prepare_migrations(directory, locked, { kind: 'verify' });
 				yield* db.write({ text: executable({ name: '0002_runtime_functions.sql', sql: runtime }), params: [] });
 				yield* db.write({ text: "insert into entry(id,name,status) values($1,'a','closed')", params: [ID] });
 				const blocked = yield* db
@@ -369,7 +373,7 @@ describe('committed workspace migrations', () => {
 					const db = TenantDb.typed(PgliteDb.make(yield* TestDb.open()));
 					const directory = yield* root;
 					const source = join(directory, 'migrations');
-					yield* prepare_migrations(directory, initial, 'generate');
+					yield* prepare_migrations(directory, initial, { kind: 'generate' });
 					const original = (yield* read_migrations(source)).files[0];
 					if (original === undefined) return yield* Effect.die('initial migration missing');
 					yield* apply_migrations(db, initial, yield* read_migrations(source));
@@ -388,7 +392,7 @@ describe('committed workspace migrations', () => {
 						},
 						exposures: { entry: { outputs: { default: { entry: { fields: 'all' } } } } }
 					};
-					yield* prepare_migrations(directory, next, 'generate');
+					yield* prepare_migrations(directory, next, { kind: 'generate' });
 					expect(yield* fs.readFileString(join(source, original.name))).toBe(original.sql);
 					const bundle = yield* read_migrations(source);
 					expect(bundle.files.map((file) => file.name)).toEqual([
@@ -417,7 +421,7 @@ describe('committed workspace migrations', () => {
 						text: "select meta->>'schema' from fus_history where collection='entry' and record=$1 and revision=1",
 						params: [ID]
 					}));
-					yield* prepare_migrations(directory, next, 'verify');
+					yield* prepare_migrations(directory, next, { kind: 'verify' });
 				})
 			).pipe(Effect.provide(NodeServices.layer))
 	);
@@ -454,13 +458,13 @@ describe('committed workspace migrations', () => {
 						}
 					}
 				};
-				yield* prepare_migrations(directory, old, 'generate');
+				yield* prepare_migrations(directory, old, { kind: 'generate' });
 				yield* apply_migrations(db, old, yield* read_migrations(source));
 				yield* db.write({
 					text: 'insert into entry (id, name, minor) values ($1, $2, 12345), ($3, $4, 6789)',
 					params: [ID, 'Ada Lovelace', '22222222-2222-2222-2222-222222222222', 'Prince']
 				});
-				yield* prepare_migrations(directory, next, 'generate');
+				yield* prepare_migrations(directory, next, { kind: 'generate' });
 				const file = (yield* read_migrations(source)).files[1];
 				if (file === undefined) return yield* Effect.die('second migration missing');
 				yield* fs.writeFileString(
@@ -472,7 +476,7 @@ select id from entry where given is null or given = '' or family is null or fami
 `
 				);
 				// Empty replay passes; only the populated database reveals the ambiguous source row.
-				yield* prepare_migrations(directory, next, 'generate');
+				yield* prepare_migrations(directory, next, { kind: 'generate' });
 				const bundle = yield* read_migrations(source);
 				expect(yield* Effect.flip(apply_migrations(db, next, bundle))).toMatchObject({
 					_tag: 'DbError',
@@ -539,7 +543,7 @@ select id from entry where given is null or given = '' or family is null or fami
 				const db = TenantDb.typed(PgliteDb.make(yield* TestDb.open()));
 				const directory = yield* root;
 				const source = join(directory, 'migrations');
-				yield* prepare_migrations(directory, initial, 'generate');
+				yield* prepare_migrations(directory, initial, { kind: 'generate' });
 				const bundle = yield* read_migrations(source);
 				yield* apply_migrations(db, initial, bundle);
 				// applied once: a second apply is a no-op
@@ -549,7 +553,7 @@ select id from entry where given is null or given = '' or family is null or fami
 					(yield* db.rows(AppliedRow, { text: APPLIED, params: [] })).map((row) => row.checksum)
 				).toEqual(bundle.files.map(checksum_of));
 
-				yield* prepare_migrations(directory, extended, 'generate');
+				yield* prepare_migrations(directory, extended, { kind: 'generate' });
 				yield* db.write({
 					text: 'insert into entry (id, name) values ($1, $2)',
 					params: [ID, 'Kept']
@@ -562,13 +566,13 @@ select id from entry where given is null or given = '' or family is null or fami
 					physical = join(source, 'physical.json'),
 					stale = [yield* fs.readFileString(lock), yield* fs.readFileString(physical)] as const;
 				yield* fs.writeFileString(join(source, file.name), edited);
-				yield* prepare_migrations(directory, extended, 'generate');
+				yield* prepare_migrations(directory, extended, { kind: 'generate' });
 				expect(yield* fs.readFileString(join(source, file.name))).toBe(edited);
 				// a build whose proof went elsewhere leaves the same inputs here: the lock still gets its proof
 				const proved = yield* fs.readFileString(lock);
 				yield* fs.writeFileString(lock, stale[0]);
 				yield* fs.writeFileString(physical, stale[1]);
-				yield* prepare_migrations(directory, extended, 'generate');
+				yield* prepare_migrations(directory, extended, { kind: 'generate' });
 				expect(yield* fs.readFileString(lock)).toBe(proved);
 				expect(
 					yield* Effect.flip(apply_migrations(db, extended, yield* read_migrations(source)))
@@ -587,20 +591,20 @@ select id from entry where given is null or given = '' or family is null or fami
 				const fs = yield* FileSystem.FileSystem;
 				const directory = yield* root;
 				const source = join(directory, 'migrations');
-				yield* prepare_migrations(directory, initial, 'generate');
-				yield* prepare_migrations(directory, extended, 'generate');
+				yield* prepare_migrations(directory, initial, { kind: 'generate' });
+				yield* prepare_migrations(directory, extended, { kind: 'generate' });
 				const before = yield* Effect.forEach(yield* fs.readDirectory(source), (name) =>
 					Effect.map(fs.readFileString(join(source, name)), (text) => [name, text] as const)
 				);
 				// dropping `note` is destructive
 				expect(
-					(yield* Effect.flip(prepare_migrations(directory, initial, 'generate'))).message
+					(yield* Effect.flip(prepare_migrations(directory, initial, { kind: 'generate' }))).message
 				).toContain('accept');
 				const after = yield* Effect.forEach(yield* fs.readDirectory(source), (name) =>
 					Effect.map(fs.readFileString(join(source, name)), (text) => [name, text] as const)
 				);
 				expect(after.sort()).toEqual(before.sort());
-				yield* prepare_migrations(directory, initial, 'generate', { accept: true });
+				yield* prepare_migrations(directory, initial, { kind: 'generate', accept: true });
 				expect((yield* read_migrations(source)).files).toHaveLength(3);
 			})
 		).pipe(Effect.provide(NodeServices.layer))
@@ -635,14 +639,14 @@ select id from entry where given is null or given = '' or family is null or fami
 					const fs = yield* FileSystem.FileSystem;
 					const directory = yield* root;
 					const source = join(directory, 'migrations');
-					yield* prepare_migrations(directory, initial, 'generate');
-					yield* prepare_migrations(directory, extended, 'generate');
+					yield* prepare_migrations(directory, initial, { kind: 'generate' });
+					yield* prepare_migrations(directory, extended, { kind: 'generate' });
 					const file = (yield* read_migrations(source)).files[1];
 					if (file === undefined) return yield* Effect.die('second migration missing');
 					const passed: string[] = [];
 					for (const statement of DRIFT) {
 						yield* fs.writeFileString(join(source, file.name), `${file.sql}\n${statement};\n`);
-						const proof = yield* Effect.result(prepare_migrations(directory, extended, 'generate'));
+						const proof = yield* Effect.result(prepare_migrations(directory, extended, { kind: 'generate' }));
 						if (proof._tag === 'Success') passed.push(statement);
 					}
 					expect(passed).toEqual([]);
@@ -650,7 +654,7 @@ select id from entry where given is null or given = '' or family is null or fami
 						join(source, file.name),
 						`${file.sql}\nupdate entry set note = name where note is null;\n`
 					);
-					yield* prepare_migrations(directory, extended, 'generate');
+					yield* prepare_migrations(directory, extended, { kind: 'generate' });
 				})
 			).pipe(Effect.provide(NodeServices.layer)),
 		60_000

@@ -62,7 +62,13 @@ export const tethered = Effect.fn('fuselage.tethered')(function* (root: string, 
 	);
 	const address = server.address();
 	const origin = `http://127.0.0.1:${address !== null && typeof address === 'object' ? address.port : 0}`;
-	yield* Effect.addFinalizer(() => fs.remove(record, { force: true }).pipe(Effect.ignore));
+	yield* Effect.addFinalizer(() =>
+		fs.remove(record, { force: true }).pipe(
+			Effect.catchTag('PlatformError', (error) =>
+				error.reason._tag === 'NotFound' ? Effect.void : Effect.logWarning(error)
+			)
+		)
+	);
 	return (built: Built) =>
 		Effect.gen(function* () {
 			const manifest = built.artifact.manifest;

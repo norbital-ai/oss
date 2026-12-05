@@ -5,7 +5,7 @@ import { jsonApi } from '../transport.ts';
 import { is_open_router } from './chat.ts';
 import type { Endpoint } from './embeddings.ts';
 
-export const Model = Schema.Struct({
+const Model = Schema.Struct({
 	id: Schema.NonEmptyString,
 	name: Schema.optionalKey(Schema.String),
 	context_length: Schema.optionalKey(Schema.Number),
@@ -25,7 +25,7 @@ export const Model = Schema.Struct({
 		})
 	)
 });
-export type Model = typeof Model.Type;
+type Model = typeof Model.Type;
 export type ModelCatalogue = {
 	readonly chat: readonly Model[];
 	readonly embeddings: readonly Model[];
@@ -51,7 +51,7 @@ const CANCELLATION_PAGE = 'https://openrouter.ai/docs/api_reference/streaming.md
  * The page's "Supported" names, as the routing slugs of the providers OpenRouter lists, matched by name or slug on
  * letters and digits. A name OpenRouter no longer lists is dropped; a page without the heading yields none.
  */
-export const cancellable_providers = (
+const cancellable_providers = (
 	page: string,
 	providers: readonly { readonly name: string; readonly slug: string }[]
 ): readonly string[] => {
@@ -101,7 +101,11 @@ export const models = Effect.fn('OpenRouter.models')(function* (endpoint: Endpoi
 	);
 	const [chat, embeddings] = yield* Effect.all(
 		['/models', '/embeddings/models'].map((path) =>
-			call(Listing, 'GET', path).pipe(Effect.timeout('10 seconds'), Effect.option)
+			call(Listing, 'GET', path).pipe(
+				Effect.timeout('10 seconds'),
+				Effect.tapCause(Effect.logWarning),
+				Effect.option
+			)
 		),
 		{ concurrency: 'unbounded' }
 	);
@@ -110,11 +114,16 @@ export const models = Effect.fn('OpenRouter.models')(function* (endpoint: Endpoi
 	const [providers, page] = openRouter
 		? yield* Effect.all(
 				[
-					call(Providers, 'GET', '/providers').pipe(Effect.timeout('10 seconds'), Effect.option),
+					call(Providers, 'GET', '/providers').pipe(
+						Effect.timeout('10 seconds'),
+						Effect.tapCause(Effect.logWarning),
+						Effect.option
+					),
 					HttpClient.get(CANCELLATION_PAGE).pipe(
 						Effect.flatMap(HttpClientResponse.filterStatusOk),
 						Effect.flatMap((response) => response.text),
 						Effect.timeout('10 seconds'),
+						Effect.tapCause(Effect.logWarning),
 						Effect.option
 					)
 				] as const,
@@ -132,6 +141,7 @@ export const models = Effect.fn('OpenRouter.models')(function* (endpoint: Endpoi
 				(model) =>
 					call(Endpoints, 'GET', `/models/${model.id}/endpoints`).pipe(
 						Effect.timeout('10 seconds'),
+						Effect.tapCause(Effect.logWarning),
 						Effect.option,
 						Effect.map((read) =>
 							Option.isSome(read) &&

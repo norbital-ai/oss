@@ -1,5 +1,4 @@
-import type { WorkspaceMember } from './types.js';
-import type { ReleaseVersion } from '../releases/model.js';
+import type { ReleaseVersion, WorkspaceMember } from './types.js';
 
 /**
  * A member's activity, which the users list filters on: `disabled`; else `recent` within five minutes of `now`;

@@ -37,7 +37,7 @@ the currency's minor digits once the box loses focus. Kept as its exact decimal 
 
 <script lang="ts">
 	import { watch } from '../behaviors/index.js';
-	import { COUNTRY_CODES, flagOf } from '../primitives/country-picker/country-picker.svelte';
+	import { COUNTRY_CODES, flagOf } from '../primitives/country-picker/countries.js';
 	import { cn, use_controls } from '../primitives/utils.js';
 	import { CONTROL, PROBLEM } from './classes.js';
 	import CopyText from '../primitives/copy-text/copy-text.svelte';

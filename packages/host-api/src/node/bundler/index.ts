@@ -164,7 +164,10 @@ const procUsage = (pid: number): Effect.Effect<Usage, unknown> =>
 		for (const task of yield* Effect.tryPromise(() => readdir(`/proc/${pid}/task`))) {
 			const children = yield* Effect.tryPromise(() =>
 				readFile(`/proc/${pid}/task/${task}/children`, 'utf8')
-			).pipe(Effect.orElseSucceed(() => ''));
+			).pipe(
+				Effect.tapCause(Effect.logDebug),
+				Effect.orElseSucceed(() => '')
+			);
 			for (const child of children.split(' ').filter((x) => x !== '')) {
 				const used = yield* procUsage(Number(child));
 				cpu += used.cpu;
@@ -189,6 +192,7 @@ const usage = (pid: number | undefined): Effect.Effect<Usage | undefined> =>
 	pid === undefined
 		? Effect.succeed(undefined)
 		: (process.platform === 'linux' ? procUsage(pid) : psUsage(pid)).pipe(
+				Effect.tapCause(Effect.logWarning),
 				Effect.orElseSucceed(() => undefined)
 			);
 

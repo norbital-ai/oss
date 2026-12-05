@@ -6,7 +6,9 @@ import { type Json, isPoint } from '../kinds/kind.js';
 import { jsonObject } from './node.js';
 
 /** A sort key; `near` orders by distance from that point, nearest first (a point field). */
-export type SortKey = { field: string; dir: 'asc' | 'desc'; near?: { lat: number; lng: number } };
+export type SortKey =
+	| { field: string; dir: 'asc' | 'desc'; near?: undefined }
+	| { field: string; near: { lat: number; lng: number }; dir?: undefined };
 
 /** One `OrderBy` key object: `{ field: dir }`, or through a one-relation `{ account: { name: dir } }`. */
 type SortObject = { readonly [field: string]: 'asc' | 'desc' | SortObject };
@@ -47,7 +49,7 @@ export const ORDER_MAX_KEYS = 4;
 export const orderText = (keys: readonly SortKey[]) =>
 	keys
 		.map((k) =>
-			k.near === undefined ? `${k.field}:${k.dir}` : `${k.field}:near(${k.near.lat} ${k.near.lng})`
+			k.near !== undefined ? `${k.field}:near(${k.near.lat} ${k.near.lng})` : `${k.field}:${k.dir}`
 		)
 		.join(',');
 
@@ -74,7 +76,7 @@ export function parseOrder(
 			keys.push(
 				near === undefined
 					? { field: m[1] ?? '', dir: m[2] === 'desc' ? 'desc' : 'asc' }
-					: { field: m[1] ?? '', dir: 'asc', near }
+					: { field: m[1] ?? '', near }
 			);
 	}
 	return { keys, dropped };
@@ -89,7 +91,7 @@ export function orderKeys(o: Json | undefined): SortKey[] {
 		if (!jsonObject(value)) return [];
 		const near = value['near'];
 		if (Object.keys(value).length === 1 && near !== undefined && isPoint(near))
-			return [{ field: at, dir: 'asc', near }];
+			return [{ field: at, near }];
 		return Object.entries(value).flatMap(([key, nested]) => flat(nested, `${at}.${key}`));
 	};
 	return items.flatMap((x): SortKey[] =>
@@ -106,5 +108,5 @@ export const orderOf = (keys: readonly SortKey[]): Json =>
 	keys.map((k) =>
 		k.field
 			.split('.')
-			.reduceRight<Json>((v, f) => ({ [f]: v }), k.near === undefined ? k.dir : { near: k.near })
+			.reduceRight<Json>((v, f) => ({ [f]: v }), k.near !== undefined ? { near: k.near } : k.dir)
 	);

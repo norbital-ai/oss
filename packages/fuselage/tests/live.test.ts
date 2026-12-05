@@ -159,6 +159,16 @@ const answers = (frames: readonly Frame[]) =>
 	frames.flatMap((f) => (f.t === 'answer' ? [f.view] : []));
 const patches = (frames: readonly Frame[]) =>
 	frames.flatMap((f) => (f.t === 'delta' ? [[f.view, f.ops] as const] : []));
+const held = (frames: readonly Frame[], view: string, initial?: Json) =>
+	frames.reduce<Json | undefined>(
+		(image, f) =>
+			f.t === 'answer' && f.view === view
+				? f.value
+				: f.t === 'delta' && f.view === view
+					? patched(image, f.ops, 'page')
+					: image,
+		initial
+	);
 const page = (...rows: Json[]) => ({ rows, next: null });
 /** A view's narrow fallback: its one row, read by id as the view reads it. */
 const byId = (id: string) => expect.objectContaining({
@@ -211,7 +221,7 @@ describe('engine/live connection recovery', () => {
 			);
 			const id = yield* Deferred.await(hello);
 			for (let n = 0; n <= LIVE.connectionFrames; n++) {
-				hub.publish([cap(null, { id: `pulse-${n}` })]);
+				hub.publish([cap(null, { id: `pulse-${n}`, created_by: 'root' })]);
 				yield* hub.settled;
 			}
 			expect(yield* hub.authorityOf(id)).toMatchObject({ _tag: 'None' });
@@ -275,7 +285,7 @@ describe('engine/live connection recovery', () => {
 			expect(yield* hub.authorityOf(second.id)).toMatchObject({ _tag: 'Some' });
 			expect(yield* hub.authorityOf(newest.id)).toMatchObject({ _tag: 'Some' });
 
-			hub.publish([cap(null, order({ id: 'o-cap' }))]);
+			hub.publish([cap(null, order({ id: 'o-cap', created_by: 'root' }))]);
 			yield* hub.settled;
 			yield* TestClock.adjust(0);
 			expect(secondFrames.some((frame) => frame.t === 'v')).toBe(true);
@@ -341,7 +351,7 @@ describe('engine/live connection recovery', () => {
 				yield* TestClock.adjust(0);
 				expect(asked).toHaveLength(0);
 				expect(patches(frames)).toEqual([
-					['orders', [{ op: 'upsert', path: [], index: 0, row: { id: 'o1', title: 'desk', status: 'open' } }]]
+					['orders', [{ op: 'patch', path: [], id: 'o1', set: { status: 'open' } }]]
 				]);
 			})
 	);
@@ -361,7 +371,12 @@ describe('engine/live: routing on pre- and post-images', () => {
 						return reads.map((read) =>
 							read.kind === 'get'
 								? { id: 'o1', $sync: { mail: { status } } }
-								: page({ id: 'o1', $sync: { mail: { status } } })
+								: read.kind === 'read' && read.where !== undefined
+									? page({ id: 'o1', $sync: { mail: { status } } })
+									: page(
+											{ id: 'o1', $sync: { mail: { status } } },
+											{ id: 'o2', $sync: { mail: { status: 'ok' } } }
+										)
 						);
 					}),
 					{ ...manifest, exposures: { ...manifest.exposures, orders: { ...fixture.exposures.orders, syncs: { mail: { with: 'mail', write: true } } } },
@@ -490,9 +505,8 @@ describe('engine/live: routing on pre- and post-images', () => {
 				hub.publish([cap(null, order())]);
 				yield* hub.settled;
 				yield* TestClock.adjust(0);
-				expect(patches(frames)).toEqual([
-					['all', [{ op: 'upsert', path: [], index: 0, row: { id: 'o1', title: 'desk' } }]]
-				]);
+				expect(held(frames, 'all', page())).toEqual(page({ id: 'o1', title: 'desk' }));
+				expect(frames.filter((f) => f.t === 'answer' || f.t === 'delta').map((f) => f.view)).toEqual(['all']);
 				// its one row, read under the view's undecidable where; its answer did not change
 				expect(asked).toEqual([byId('o1')]);
 				expect(asked[0]).toMatchObject({ where: { of: [{ t: 'one', rel: 'customer' }, {}] } });
@@ -517,7 +531,7 @@ describe('engine/live: routing on pre- and post-images', () => {
 			hub.publish([cap(order(), order({ status: 'submitted' }))]);
 			yield* hub.settled;
 			yield* TestClock.adjust(0);
-			expect(patches(frames)).toEqual([['drafts', [{ op: 'remove', path: [], id: 'o1' }]]]);
+			expect(held(frames, 'drafts', page({ id: 'o1', title: 'desk' }))).toEqual(page());
 			expect(asked).toEqual([]);
 		})
 	);
@@ -534,11 +548,11 @@ describe('engine/live: routing on pre- and post-images', () => {
 			hub.publish([cap(null, order({ created_by: 'someone-else' }))]);
 			yield* hub.settled;
 			yield* TestClock.adjust(0);
-			expect(patches(frames)).toEqual([]);
+			expect(frames.filter((f) => f.t !== 'v')).toEqual([]);
 			hub.publish([cap(null, order({ id: 'o3' }))]);
 			yield* hub.settled;
 			yield* TestClock.adjust(0);
-			expect(patches(frames).map(([view]) => view)).toEqual(['mine']);
+			expect(frames.filter((f) => f.t === 'answer' || f.t === 'delta').map((f) => f.view)).toEqual(['mine']);
 		})
 	);
 
@@ -561,18 +575,9 @@ describe('engine/live: routing on pre- and post-images', () => {
 				yield* hub.settled;
 				yield* TestClock.adjust(0);
 				expect(asked).toHaveLength(0);
-				expect(frames).toEqual([
-					{
-						t: 'delta',
-						view: 'all',
-						v: 2,
-						ops: [
-							{ op: 'upsert', path: [], index: 0, row: { id: 'o1', title: 'desk' } },
-							{ op: 'upsert', path: [], index: 1, row: { id: 'o2', title: 'desk' } }
-						]
-					},
-					{ t: 'v', v: 2 }
-				]);
+				expect(frames.map((f) => f.t)).toEqual([expect.stringMatching(/^(delta|answer)$/), 'v']);
+				expect(frames[1]).toEqual({ t: 'v', v: 2 });
+				expect(held(frames, 'all', page())).toEqual(page({ id: 'o1', title: 'desk' }, { id: 'o2', title: 'desk' }));
 			})
 	);
 });
@@ -650,7 +655,7 @@ describe('engine/live: deltas from the RETURNING image', () => {
 					t: 'delta',
 					view: 'v',
 					v: 1,
-					ops: [{ op: 'upsert', path: [], index: 1, row: { id: O(2), title: 'new', created_at: $t(1) } }]
+					ops: [{ op: 'patch', path: [], id: O(2), set: { title: 'new' } }]
 				}
 			]);
 			expect(x.asked).toEqual([]);
@@ -686,17 +691,7 @@ describe('engine/live: deltas from the RETURNING image', () => {
 				cap(row(1), row(1, { status: 'submitted' })),
 				cap(row(2), null)
 			]);
-			expect(x.frames).toEqual([
-				{
-					t: 'delta',
-					view: 'v',
-					v: 1,
-					ops: [
-						{ op: 'remove', path: [], id: O(1) },
-						{ op: 'remove', path: [], id: O(2) }
-					]
-				}
-			]);
+			expect(held(x.frames, 'v', page({ id: O(1), title: 't1' }, { id: O(2), title: 't2' }))).toEqual(page());
 			expect(x.asked).toEqual([]);
 		})
 	);
@@ -720,14 +715,7 @@ describe('engine/live: deltas from the RETURNING image', () => {
 					commit,
 					both
 				);
-				expect(own.frames).toEqual([
-					{
-						t: 'delta',
-						view: 'v',
-						v: 1,
-						ops: [{ op: 'upsert', path: [], index: 0, row: { id: O(1), title: 't1', note: 'mine' } }]
-					}
-				]);
+				expect(held(own.frames, 'v', page())).toEqual(page({ id: O(1), title: 't1', note: 'mine' }));
 				const audit = yield* after(
 					{ select: { title: true }, all: true },
 					page(),
@@ -736,17 +724,9 @@ describe('engine/live: deltas from the RETURNING image', () => {
 					() => null,
 					'audit'
 				);
-				expect(audit.frames).toEqual([
-					{
-						t: 'delta',
-						view: 'v',
-						v: 1,
-						ops: [
-							{ op: 'upsert', path: [], index: 0, row: { id: O(1), title: 't1' } },
-							{ op: 'upsert', path: [], index: 1, row: { id: O(2), title: 't2' } }
-						]
-					}
-				]);
+				expect(held(audit.frames, 'v', page())).toEqual(
+					page({ id: O(1), title: 't1' }, { id: O(2), title: 't2' })
+				);
 				expect(own.asked).toEqual([]);
 				expect(audit.asked).toEqual([]);
 			})
@@ -762,9 +742,7 @@ describe('engine/live: deltas from the RETURNING image', () => {
 			const x = yield* after(withCustomer, page(), [cap(null, row(1))], admin, () => page(got));
 			expect(x.asked).toEqual([byId(O(1))]);
 			expect(x.asked[0]).toMatchObject({ model: 'orders', select: { fields: ['title'], relations: { customer: expect.anything() } } });
-			expect(x.frames).toEqual([
-				{ t: 'delta', view: 'v', v: 1, ops: [{ op: 'upsert', path: [], index: 0, row: got }] }
-			]);
+			expect(held(x.frames, 'v', page())).toEqual(page(got));
 			expect(x.sweep.conservative).toBe(1);
 		})
 	);
@@ -797,7 +775,7 @@ describe('engine/live: deltas from the RETURNING image', () => {
 			yield* hub.settled;
 			yield* TestClock.adjust(0);
 			const ops = patches(frames).flatMap(([, o]) => o);
-			expect(ops).toEqual([{ op: 'upsert', path: [], index: 0, row: { ...first, title: 'new' } }]);
+			expect(ops).toEqual([{ op: 'patch', path: [], id: O(1), set: { title: 'new' } }]);
 		})
 	);
 
@@ -867,16 +845,7 @@ describe('engine/live: deltas from the RETURNING image', () => {
 					cap(null, row(1, { total: '1.20' }))
 				]);
 				expect(x.asked).toEqual([]);
-				expect(x.frames).toEqual([
-					{
-						t: 'delta',
-						view: 'v',
-						v: 1,
-						ops: [
-							{ op: 'upsert', path: [], index: 0, row: { id: O(1), title: 't1', total: '1.20' } }
-						]
-					}
-				]);
+				expect(held(x.frames, 'v', page())).toEqual(page({ id: O(1), title: 't1', total: '1.20' }));
 				expect(x.sweep.conservative).toBe(0);
 			})
 	);
@@ -893,16 +862,7 @@ describe('engine/live: deltas from the RETURNING image', () => {
 					() => page({ id: O(1), title: 't1', total: '1.20' })
 				);
 				expect(x.asked).toEqual([byId(O(1))]);
-				expect(x.frames).toEqual([
-					{
-						t: 'delta',
-						view: 'v',
-						v: 1,
-						ops: [
-							{ op: 'upsert', path: [], index: 0, row: { id: O(1), title: 't1', total: '1.20' } }
-						]
-					}
-				]);
+				expect(held(x.frames, 'v', page())).toEqual(page({ id: O(1), title: 't1', total: '1.20' }));
 			})
 	);
 });
@@ -970,7 +930,7 @@ describe('engine/live: a view sorted by a related field', () => {
 					t: 'delta',
 					view: 'v',
 					v: 1,
-					ops: [{ op: 'upsert', path: [], index: 1, row: { id: O(2), title: 'new' } }]
+					ops: [{ op: 'patch', path: [], id: O(2), set: { title: 'new' } }]
 				}
 			]);
 		})
@@ -1958,16 +1918,6 @@ describe("engine/live: a read request's named roots", () => {
 	const row = (n: number, over: { [k: string]: Json } = {}) => order({ id: O(n), title: `t${n}`, ...over });
 	const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
 	/** The view's image as a client holds it: its last answer with every later delta applied. */
-	const held = (frames: readonly Frame[], view: string) =>
-		frames.reduce<Json | undefined>(
-			(image, f) =>
-				f.t === 'answer' && f.view === view
-					? f.value
-					: f.t === 'delta' && f.view === view
-						? patched(image, f.ops, 'page')
-						: image,
-			undefined
-		);
 	/** Orders and customers as a store holds them; the fake reader answers the request from it, as a fresh read would. */
 	const group = Effect.fn('Test.liveGroup')(function* (seed: number) {
 		const orders = new Map(Array.from({ length: seed }, (_, i) => [O(i + 1), row(i + 1)] as const));
@@ -2019,7 +1969,7 @@ describe("engine/live: a read request's named roots", () => {
 			const frames = yield* g.commit(cap(row(3), row(3, { title: 'edited' })));
 			const edited = { id: O(3), title: 'edited' };
 			expect(frames).toEqual([
-				{ t: 'delta', view: 'group', v: 1, ops: [{ op: 'upsert', path: ['orders'], index: 2, row: edited }] }
+				{ t: 'delta', view: 'group', v: 1, ops: [{ op: 'patch', path: ['orders'], id: O(3), set: { title: 'edited' } }] }
 			]);
 			expect(g.asked).toEqual([]);
 			// the changed row and bounded framing: no unchanged row, no other root, never the whole `orders` root
@@ -2078,24 +2028,13 @@ describe("engine/live: a read request's named roots", () => {
 	it.effect('one lane batch over two roots is one delta: each op at its own root', () =>
 		Effect.gen(function* () {
 			const g = yield* group(2);
-			expect(
-				yield* g.commit(
-					cap(null, row(3)),
-					cap(null, { id: 'c0', name: 'Zeta', blocked: false }, 'customers'),
-					cap(row(1), null)
-				)
-			).toEqual([
-				{
-					t: 'delta',
-					view: 'group',
-					v: 3,
-					ops: [
-						{ op: 'upsert', path: ['orders'], index: 2, row: { id: O(3), title: 't3' } },
-						{ op: 'upsert', path: ['customers'], index: 0, row: { id: 'c0', name: 'Zeta' } },
-						{ op: 'remove', path: ['orders'], id: O(1) }
-					]
-				}
-			]);
+			const frames = yield* g.commit(
+				cap(null, row(3)),
+				cap(null, { id: 'c0', name: 'Zeta', blocked: false }, 'customers'),
+				cap(row(1), null)
+			);
+			expect(frames.length).toBe(1);
+			expect(held(g.frames, 'group')).toEqual(g.fresh());
 			expect(g.asked).toEqual([]);
 		})
 	);

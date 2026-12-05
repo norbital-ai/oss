@@ -33,15 +33,43 @@ import { local_audit } from './audit/index.ts';
 import { local_files } from './files.ts';
 import { drivers } from '@norbital-ai/providers';
 import { messaging } from './mail.ts';
-import { nominatim, openAi, s3Files } from './ports.ts';
+import { nominatim, openAi, openAiEmbed, s3Files } from './ports.ts';
 import { apns, push } from '@norbital-ai/providers';
 import { webSearch } from './search.ts';
 import { publicWeb } from '@norbital-ai/host-api/node';
 import { chromium_render } from './render.ts';
 
-/** One optional facility's selection: the provider name, its endpoint and credential. */
-export type Provider = { provider: string; endpoint?: string; credential?: string };
-export type Facility = 'AI_SYS_1' | 'AI_SYS_2' | 'AI_EMBED' | 'GEO' | 'CONVERT' | 'WEB' | 'SEARCH';
+/** Per-facility provider configurations: each arm carries only the fields that facility requires. */
+export type Sys1Provider =
+	| {
+			readonly provider: 'decisions' | 'openai-decisions';
+			readonly endpoint: string;
+			readonly credential: string;
+	  }
+	| { readonly provider: 'openai'; readonly endpoint: string; readonly credential?: string };
+export type OpenAiProvider = {
+	readonly provider: 'openai';
+	readonly endpoint: string;
+	readonly credential?: string;
+};
+export type FacilityProviders = {
+	readonly AI_SYS_1?: Sys1Provider;
+	readonly AI_SYS_2?: OpenAiProvider;
+	readonly AI_EMBED?: OpenAiProvider;
+	readonly GEO?: { readonly provider: 'nominatim'; readonly endpoint: string };
+	readonly CONVERT?: {
+		readonly provider: 'norbital';
+		readonly endpoint: string;
+		readonly credential: string;
+	};
+	readonly WEB?: { readonly provider: 'public' };
+	readonly SEARCH?: {
+		readonly provider: 'deepseek';
+		readonly endpoint: string;
+		readonly credential: string;
+	};
+};
+export type Facility = keyof FacilityProviders;
 /**
  * The host's transactional messaging, every part explicit: `email` is mandatory (`resend`, or `log`: each message is a
  * log line); `phone` is `twilio`, `log` (codes printed to the log) or absent (off).
@@ -64,7 +92,7 @@ export type HostSettings = {
 	/** Host Google app shared by Gmail and Calendar where the workspace declares none of its own. */
 	google_oauth: { id: string; secret: string } | null;
 	transactional: Transactional;
-	providers: { readonly [F in Facility]?: Provider };
+	providers: FacilityProviders;
 	/**
 	 * The AI facility: `sys1` the sys_1 model id (`openai`: a structured-output chat model; `decisions`:
 	 * Jev/OpenRouter's Decisions API; `openai-decisions`: OpenAI's native Decisions API).
@@ -85,11 +113,6 @@ export type HostSettings = {
 	render: { cdp: string | null } | null;
 };
 
-// the settings carry every AI endpoint: none is guessed
-const endpoint = (provider: Provider) => ({
-	endpoint: provider.endpoint ?? '',
-	...(provider.credential === undefined ? {} : { credential: provider.credential })
-});
 /** Cloudflare Turnstile's siteverify: this host's challenge facility. */
 const cloudflare = (site_key: string, secret: string): Challenge => ({
 	site_key,
@@ -174,6 +197,21 @@ export const host: (
 	const sys1 = config.providers.AI_SYS_1,
 		sys2 = config.providers.AI_SYS_2,
 		embed = config.providers.AI_EMBED;
+	if ((sys1 === undefined) !== (sys2 === undefined))
+		return yield* Effect.fail(
+			FacilityFailure.invalid('Configure both AI_SYS_1 and AI_SYS_2, or neither.')
+		);
+	const sys1Model = config.ai.sys1?.trim();
+	if (sys1 !== undefined && sys2 !== undefined) {
+		if (sys1Model === undefined || sys1Model === '')
+			return yield* Effect.fail(
+				FacilityFailure.invalid('AI_SYS_1 is configured without an ai.sys1 model id.')
+			);
+		if (Object.values(config.ai.sys2).length === 0)
+			return yield* Effect.fail(
+				FacilityFailure.invalid('AI_SYS_2 is configured without any ai.sys2 models.')
+			);
+	}
 	// the sys_2 endpoint's listing: what members may pick, what each model costs and takes
 	let listing: ModelCatalogue = {
 		chat: [],
@@ -182,35 +220,50 @@ export const host: (
 		cancellable: [],
 		stoppable: new Set()
 	};
+	const listings = new Map<string, ModelCatalogue>();
+	const priceRefusals: string[] = [];
 	if (sys2 !== undefined) {
-		listing = yield* models({ base_url: endpoint(sys2).endpoint, api_key: sys2.credential });
+		listing = yield* models({ base_url: sys2.endpoint, api_key: sys2.credential });
+		listings.set(sys2.endpoint, listing);
 		const priced = new Set(
 			listing.chat.flatMap((model) => (Number(model.pricing?.prompt) >= 0 ? [model.id] : []))
 		);
-		const refusals = yield* ai_modality_refusals(
-			[
-				{
-					system: 'sys_2',
-					endpoint: { base_url: endpoint(sys2).endpoint, api_key: sys2.credential },
-					models: Object.values(config.ai.sys2)
-				},
-				...(embed === undefined
-					? []
-					: [
-							{
-								system: 'embed' as const,
-								endpoint: { base_url: endpoint(embed).endpoint, api_key: embed.credential },
-								models: Object.values(config.ai.embed).map((model) =>
-									typeof model === 'string' ? model : model.model
-								)
-							}
-						])
-			],
-			{ tolerate_unread: false, listings: new Map([[endpoint(sys2).endpoint, listing]]) }
-		);
 		for (const id of new Set(Object.values(config.ai.sys2)))
 			if (!priced.has(id))
-				refusals.push(`sys_2 model '${id}' has no listed price: its calls could not be charged to a budget`);
+				priceRefusals.push(
+					`sys_2 model '${id}' has no listed price: its calls could not be charged to a budget`
+				);
+	}
+	const modalityChecks = [
+		...(sys2 === undefined
+			? []
+			: [
+					{
+						system: 'sys_2' as const,
+						endpoint: { base_url: sys2.endpoint, api_key: sys2.credential },
+						models: Object.values(config.ai.sys2)
+					}
+				]),
+		...(embed === undefined
+			? []
+			: [
+					{
+						system: 'embed' as const,
+						endpoint: { base_url: embed.endpoint, api_key: embed.credential },
+						models: Object.values(config.ai.embed).map((model) =>
+							typeof model === 'string' ? model : model.model
+						)
+					}
+				])
+	];
+	if (modalityChecks.length > 0) {
+		const refusals = [
+			...(yield* ai_modality_refusals(modalityChecks, {
+				tolerate_unread: false,
+				listings
+			})),
+			...priceRefusals
+		];
 		if (refusals.length > 0)
 			return yield* Effect.fail(FacilityFailure.invalid(refusals.join('\n')));
 	}
@@ -240,21 +293,23 @@ export const host: (
 		download: (url, signal) => run(files.download(url), { signal })
 	};
 	const messages = yield* messaging(config, run, log);
-	const intelligence =
-		sys1 === undefined || sys2 === undefined
-			? { system1: off, system2: off, embed: off }
+	const chat =
+		sys1 === undefined || sys2 === undefined || sys1Model === undefined
+			? { system1: off, system2: off }
 			: yield* openAi(
-					{
-						sys1: { ...endpoint(sys1), provider: sys1.provider },
-						sys2: endpoint(sys2),
-						...(embed === undefined ? {} : { embed: endpoint(embed) })
-					},
-					config.ai,
+					{ sys1, sys2 },
+					{ sys1: sys1Model, sys2: config.ai.sys2 },
 					Object.keys(config.ai.sys2),
-					files.get,
 					run,
 					listing
 				);
+	const intelligence: Facilities['intelligence'] = {
+		...chat,
+		embed:
+			embed === undefined
+				? off
+				: yield* openAiEmbed(embed, config.ai.embed, files.get, run)
+	};
 	const vapid = config.vapid;
 	const facilities: Facilities = {
 		storage: { database, files: filesPort },
@@ -304,12 +359,21 @@ export const host: (
 		keys: keys_port(config.master_key)
 	};
 	const converter = config.providers.CONVERT;
-	const documents =
-		converter?.endpoint === undefined || converter.credential === undefined
+	const convert =
+		converter === undefined
 			? undefined
-			: document_converter({ url: converter.endpoint, key: converter.credential });
+			: ((): NonNullable<Serving['convert']> => {
+					const documents = document_converter({ url: converter.endpoint, key: converter.credential });
+					return {
+						targets: documents.targets,
+						convert: (source, to, o, signal) => run(documents.convert(source, to, o), { signal }),
+						preview_pdf: (source, options, signal) =>
+							run(documents.previewPdf(source, options), { signal }),
+						...document_ingester({ url: converter.endpoint, key: converter.credential })
+					};
+				})();
 	const geo =
-		config.providers.GEO?.endpoint === undefined
+		config.providers.GEO === undefined
 			? undefined
 			: yield* nominatim(config.providers.GEO.endpoint);
 	const web = config.providers.WEB === undefined ? undefined : publicWeb();
@@ -319,19 +383,7 @@ export const host: (
 	const serving: Serving = {
 		providers: yield* to_drivers(drivers(), run),
 		...(config.google_oauth === null ? {} : { oauth: { google: config.google_oauth } }),
-		...(documents === undefined ||
-		converter?.endpoint === undefined ||
-		converter.credential === undefined
-			? {}
-			: {
-					convert: {
-						targets: documents.targets,
-						convert: (source, to, o, signal) => run(documents.convert(source, to, o), { signal }),
-						preview_pdf: (source, options, signal) =>
-							run(documents.previewPdf(source, options), { signal }),
-						...document_ingester({ url: converter.endpoint, key: converter.credential })
-					}
-				}),
+		...(convert === undefined ? {} : { convert }),
 		...(geo === undefined
 			? {}
 			: {
@@ -344,7 +396,7 @@ export const host: (
 			? {}
 			: { web: { read: (url, signal, o) => run(web.read(url, o), { signal }) } }),
 		...(render === undefined ? {} : { render: { pdf: render.pdf } }),
-		...(search?.endpoint === undefined || search.credential === undefined
+		...(search === undefined
 			? {}
 			: {
 					host_tools: [webSearch({ endpoint: search.endpoint, credential: search.credential })]

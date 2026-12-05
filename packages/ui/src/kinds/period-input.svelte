@@ -37,7 +37,7 @@ Edits a date period (inclusive) or an instant period (closed-open), both ends pi
 	import { Result } from 'effect';
 	import Icon from '@iconify/svelte';
 	import { getLocalTimeZone, parseAbsolute, type DateValue } from '@internationalized/date';
-	import { create_calendar, create_date_field } from '../behaviors/index.js';
+	import { create_calendar, create_date_field, type CalendarRange } from '../behaviors/index.js';
 	import { cn, narrowViewport, ui_text, use_controls } from '../primitives/utils.js';
 	import CalendarGrid from './calendar-grid.svelte';
 	import { CONTROL, SEGMENT, SEGMENTS } from './classes.js';
@@ -110,11 +110,11 @@ Edits a date period (inclusive) or an instant period (closed-open), both ends pi
 		const hi = to === null ? null : of === 'date' ? unitEnd(to, p) : fromDay(of, unitNext(to, p));
 		on_change(lo === null && hi === null ? null : { [a]: lo, [b]: hi });
 	}
-	const range = $derived(
-		days !== null
-			? { start: dateValue('date', firstDay), end: dateValue('date', endDay) }
-			: { start: dateValue(of, str(v[a])), end: dateValue(of, str(v[b])) }
-	);
+	const range = $derived.by((): CalendarRange => {
+		const start = days !== null ? dateValue('date', firstDay) : dateValue(of, str(v[a]));
+		const end = days !== null ? dateValue('date', endDay) : dateValue(of, str(v[b]));
+		return start === undefined ? { start: undefined, end: undefined } : { start, end };
+	});
 	const displayKind = $derived<import('./kind.js').Kind>(
 		of === 'date'
 			? { kind: 'period', of: 'date', precision: datePrecision(precision) }
@@ -124,9 +124,11 @@ Edits a date period (inclusive) or an instant period (closed-open), both ends pi
 	const summary = $derived(
 		str(v[a]) === null && str(v[b]) === null ? t('select') : format(displayKind, value, { locale })
 	);
+	type UnitRangePick =
+		| { readonly _tag: 'start'; readonly from: string | null }
+		| { readonly _tag: 'end'; readonly from: string };
 	let unitOpen = $state(false);
-	let unitFrom = $state<string | null>(null);
-	let choosingEnd = $state(false);
+	let unitPick = $state<UnitRangePick>({ _tag: 'start', from: null });
 	let placeholder = $state<DateValue | undefined>();
 
 	function change(next: { start: DateValue | undefined; end: DateValue | undefined }) {
@@ -181,8 +183,7 @@ Edits a date period (inclusive) or an instant period (closed-open), both ends pi
 		bind:open={unitOpen}
 		on_open_change={(open) => {
 			if (open) {
-				unitFrom = firstDay;
-				choosingEnd = false;
+				unitPick = { _tag: 'start', from: firstDay };
 			}
 		}}
 	>
@@ -201,17 +202,19 @@ Edits a date period (inclusive) or an instant period (closed-open), both ends pi
 			<UnitPicker
 				{ctx}
 				{unit}
-				inline
-				picking_end={choosingEnd}
-				value={unitFrom === null ? null : unitStart(unitFrom, unit)}
-				end={choosingEnd || endDay === null ? null : unitStart(endDay, unit)}
+				mode={{
+					kind: 'inline_range',
+					picking_end: unitPick._tag === 'end',
+					end: unitPick._tag === 'end' || endDay === null ? null : unitStart(endDay, unit)
+				}}
+				value={unitPick.from === null ? null : unitStart(unitPick.from, unit)}
 				on_change={(d) => {
 					if (d === null) return;
-					if (!choosingEnd || unitFrom === null) {
-						unitFrom = d;
-						choosingEnd = true;
+					if (unitPick._tag === 'start') {
+						unitPick = { _tag: 'end', from: d };
 					} else {
-						emit(d < unitFrom ? d : unitFrom, d < unitFrom ? unitFrom : d);
+						const from = unitPick.from;
+						emit(d < from ? d : from, d < from ? from : d);
 						unitOpen = false;
 					}
 				}}

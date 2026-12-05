@@ -107,7 +107,7 @@ const oneAtATime = <A>(work: () => Promise<A>) => {
 	return turn;
 };
 
-export const xchat: ChatPlatform = {
+export const xchat: ChatPlatform<'history'> = {
 	id: 'xchat',
 	name: { en: 'XChat', zh: 'XChat' },
 	description: { en: 'Encrypted conversations on X', zh: 'X 上的端到端加密会话' },
@@ -213,16 +213,23 @@ export const xchat: ChatPlatform = {
 				])
 			};
 		};
-		/** Decrypted and its signature proved, or null: an event neither can be done for is not to be believed. */
-		const open = (encoded: string, keys: ConversationKeyMap, signing: SigningKeyEntry[]) => {
+		/** Decrypted and its signature proved, or the failure cause: an event neither can be done for is not to be believed. */
+		const open = (
+			encoded: string,
+			keys: ConversationKeyMap,
+			signing: SigningKeyEntry[]
+		): { readonly ok: true; readonly event: Event } | { readonly ok: false; readonly error: unknown } => {
 			try {
-				return crypto.decryptEvent({
-					eventB64: encoded,
-					conversationKeys: keys,
-					signingKeys: signing
-				});
-			} catch {
-				return null;
+				return {
+					ok: true,
+					event: crypto.decryptEvent({
+						eventB64: encoded,
+						conversationKeys: keys,
+						signingKeys: signing
+					})
+				};
+			} catch (error) {
+				return { ok: false, error };
 			}
 		};
 		const named = new RegExp(`(?<![A-Za-z0-9_.])@${account.username ?? me}(?![A-Za-z0-9_])`, 'i');
@@ -232,8 +239,8 @@ export const xchat: ChatPlatform = {
 			thread: string,
 			keys: ConversationKeyMap
 		): readonly Incoming[] => {
-			const sender = event.senderId ?? '';
-			if (sender === me) return [];
+			const sender = event.senderId;
+			if (sender === undefined || sender === '' || sender === me) return [];
 			const sent_at = new Date(event.createdAtMsec ?? 0).toISOString();
 			const base = {
 				thread,
@@ -285,11 +292,12 @@ export const xchat: ChatPlatform = {
 							]
 			);
 			// a reaction or a read mark is a message with nothing to read
-			if (text.trim() === '' && files.length === 0) return [];
+			const id = event.sequenceId ?? event.id;
+			if (id === undefined || id === '' || (text.trim() === '' && files.length === 0)) return [];
 			return [
 				{
 					...base,
-					id: event.sequenceId ?? event.id ?? '',
+					id,
 					text,
 					mentioned: named.test(text),
 					replied_to:
@@ -327,20 +335,30 @@ export const xchat: ChatPlatform = {
 					? {}
 					: { [keyVersion]: crypto.decryptConversationKey(wrapped) })
 			};
-			const event = open(encoded, keys, await signers([sender, me]));
-			if (event === null) throw new Error('an XChat event could not be decrypted and verified');
-			return parse(event, encoded, thread, keys);
+			const opened = open(encoded, keys, await signers([sender, me]));
+			if (!opened.ok) {
+				console.warn('[providers] XChat event decryption/verification failed', opened.error);
+				throw new Error('an XChat event could not be decrypted and verified', {
+					cause: opened.error
+				});
+			}
+			return parse(opened.event, encoded, thread, keys);
 		};
 		/** A disappearing conversation's time, from the last thing the other side wrote. */
 		const ttlOf = async (rows: readonly Row[], keys: ConversationKeyMap) => {
 			for (const { sender_id: sender, encoded_event: encoded } of rows) {
 				if (sender === undefined || sender === me || encoded === undefined) continue;
-				const event = open(encoded, keys, await signers([sender, me]));
-				if (event?.content?.contentType === 'text') return Number(event['ttlMsec']) || null;
+				const opened = open(encoded, keys, await signers([sender, me]));
+				if (!opened.ok) {
+					console.warn('[providers] XChat ttl lookup skipped undecryptable event', opened.error);
+					continue;
+				}
+				if (opened.event.content?.contentType === 'text')
+					return Number(opened.event['ttlMsec']) || null;
 			}
 			return null;
 		};
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'history'> = {
 			account: account.username ?? me,
 			async deliver(request, body) {
 				const challenge = xChallenge(request, body, settings['apiSecret'] ?? '');
@@ -390,9 +408,11 @@ export const xchat: ChatPlatform = {
 					for (const row of rows) {
 						if (Date.parse(row.created_at ?? '') < from) continue;
 						const encoded = row.encoded_event ?? '',
-							event = open(encoded, keys.keys, signing);
-						if (event === null) whole = false;
-						else messages.push(...parse(event, encoded, thread, keys.keys));
+							opened = open(encoded, keys.keys, signing);
+						if (!opened.ok) {
+							console.warn('[providers] XChat history skipped undecryptable event', opened.error);
+							whole = false;
+						} else messages.push(...parse(opened.event, encoded, thread, keys.keys));
 					}
 					token = next;
 					if (token === undefined || rows.some((row) => Date.parse(row.created_at ?? '') < from))

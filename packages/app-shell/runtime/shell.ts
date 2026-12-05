@@ -230,13 +230,14 @@ const install = Effect.gen(function* () {
 		(listener) =>
 			native(() => listener.remove()).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
 	);
-	if (platform === 'android')
+	if (platform === 'android') {
+		const fork = yield* FiberSet.makeRuntime();
 		yield* Effect.acquireRelease(
 			native(() =>
 				App.addListener('backButton', ({ canGoBack }) => {
 					if (canGoBack) history.back();
 					else
-						void run(
+						fork(
 							native(() => App.exitApp()).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
 						);
 				})
@@ -244,6 +245,7 @@ const install = Effect.gen(function* () {
 			(listener) =>
 				native(() => listener.remove()).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
 		);
+	}
 	yield* Effect.addFinalizer(() =>
 		Effect.sync(() => {
 			if (previous === undefined) Reflect.deleteProperty(window, 'fuselage_device');

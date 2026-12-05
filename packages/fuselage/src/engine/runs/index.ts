@@ -7,6 +7,7 @@ import {
 	Layer,
 	Option,
 	PubSub,
+	Schedule,
 	Semaphore
 } from 'effect';
 import type { Row } from './rows.ts';
@@ -168,8 +169,8 @@ export const RunsLive = Layer.effect(
 								)
 							));
 						});
-					const run = (rows: readonly Row[]) =>
-						lock(rows[0]?.automation ?? '')
+					const run = (automation: string, rows: readonly Row[]) =>
+						lock(automation)
 							.withPermit(execute(rows))
 							.pipe(
 								Effect.tap((times) =>
@@ -190,8 +191,8 @@ export const RunsLive = Layer.effect(
 						return Effect.forEach(
 							Map.groupBy(claimed, (row) => row.automation),
 							([automation, rows]) => m.automations[automation] === undefined
-								? track(leased(rows, Effect.forEach(rows, (row) => run([row]), { discard: true })).pipe(Effect.ensuring(pulse)))
-								: Effect.forEach(rows, (row) => track(leased([row], run([row])).pipe(Effect.ensuring(pulse))), { discard: true }),
+								? track(leased(rows, Effect.forEach(rows, (row) => run(automation, [row]), { discard: true })).pipe(Effect.ensuring(pulse)))
+								: Effect.forEach(rows, (row) => track(leased([row], run(automation, [row])).pipe(Effect.ensuring(pulse))), { discard: true }),
 							{ discard: true }
 						);
 					};
@@ -238,13 +239,12 @@ export const RunsLive = Layer.effect(
 		// A wake lost after its commit (a deadline port that failed): while the database is awake anyway, its next due run
 		// is announced again; an asleep database is never woken for it. A process that died recovers at its next boot.
 		yield* Effect.gen(function* () {
-			for (;;) {
-				yield* Effect.sleep(RECHECK_MS);
-				if (!(yield* db.awake)) continue;
-				const queued = yield* db.quietly(next).pipe(Effect.catch((cause) => Effect.logWarning('runs recheck', cause).pipe(Effect.as(null))));
-				if (queued !== null) yield* announce(queued);
-			}
-		}).pipe(Effect.forkScoped);
+			if (!(yield* db.awake)) return;
+			const queued = yield* db
+				.quietly(next)
+				.pipe(Effect.catch((cause) => Effect.logWarning('runs recheck', cause).pipe(Effect.as(null))));
+			if (queued !== null) yield* announce(queued);
+		}).pipe(Effect.repeat(Schedule.spaced(RECHECK_MS)), Effect.delay(RECHECK_MS), Effect.forkScoped);
 		/** Cron `id` at `slot`: the run id is their digest, so a repeat meets the row its first effect wrote. */
 		const fire = Effect.fn('Runs.fire')(function* (id: string, slot: string) {
 			const at = Date.parse(slot);

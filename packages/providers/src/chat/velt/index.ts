@@ -1,11 +1,12 @@
 // Velt, through its REST API. A thread is a comment annotation, which needs its organization and document to be reached:
 // `organization:document:annotation`, each URI-encoded. An annotation reads back with every comment, which is its
 // history. Webhooks are version 2 (Advanced, Standard Webhooks signed); the basic version sends only a shared token.
-import { Schema } from 'effect';
+import { Effect, Schema } from 'effect';
 import { parse as parseJson, json, download as downloadFile } from '../http.ts';
 import type { ChatConnection, ChatPlatform, Incoming } from '../adapter.ts';
 import { retry_after_ms } from '../../errors.ts';
 import { nothing, PlatformError } from '../adapter.ts';
+import { loadToken, tokenCache } from '../token.ts';
 import { standardWebhook } from '../verify.ts';
 
 const API = 'https://api.velt.dev';
@@ -95,7 +96,7 @@ const place = (thread: string) => {
 };
 const instant = (at: At | undefined) => new Date(at ?? Date.now()).toISOString();
 
-export const velt: ChatPlatform = {
+export const velt: ChatPlatform<'history'> = {
 	id: 'velt',
 	name: { en: 'Velt', zh: 'Velt' },
 	description: { en: 'Anchored document comments', zh: '锚定在文档上的评论' },
@@ -149,37 +150,35 @@ export const velt: ChatPlatform = {
 			return result?.data;
 		};
 		// one token, for the organization last asked of: a token is scoped to one
-		let held: {
-			readonly organization: string;
-			readonly token: string;
-			readonly until: number;
-		} | null = null;
-		const token = async (organization: string) => {
-			if (held?.organization === organization && held.until > Date.now()) return held.token;
-			const made = await Schema.decodeUnknownPromise(
-				Schema.Union([
-					Schema.Struct({
-						token: Schema.optionalKey(Schema.String)
-					}),
-					Schema.Undefined
-				])
-			)(
-				await post('/v2/auth/generate_token', {
-					userId: botUserId,
-					userProperties: { name: botUserName },
-					permissions: {
-						resources: [{ type: 'organization', id: organization, accessRole: 'editor' }]
-					}
+		const tokens = await Effect.runPromise(
+			tokenCache((organization: string) =>
+				loadToken(async () => {
+					const made = await Schema.decodeUnknownPromise(
+						Schema.Union([
+							Schema.Struct({
+								token: Schema.optionalKey(Schema.String)
+							}),
+							Schema.Undefined
+						])
+					)(
+						await post('/v2/auth/generate_token', {
+							userId: botUserId,
+							userProperties: { name: botUserName },
+							permissions: {
+								resources: [{ type: 'organization', id: organization, accessRole: 'editor' }]
+							}
+						})
+					);
+					if (made?.token === undefined) throw new Error('Velt answered no token');
+					return { token: made.token, ttl: TOKEN_MS };
 				})
-			);
-			if (made?.token === undefined) throw new Error('Velt answered no token');
-			held = { organization, token: made.token, until: Date.now() + TOKEN_MS };
-			return made.token;
-		};
+			)
+		);
+		const token = (organization: string) => Effect.runPromise(tokens.get(organization));
 		const call = async <A extends { readonly organizationId: string }>(path: string, data: A) =>
 			post(path, data, await token(data.organizationId)).catch(async (error: unknown) => {
 				if (!(error instanceof PlatformError) || error.status !== 401) throw error;
-				held = null;
+				Effect.runSync(tokens.invalidate);
 				return post(path, data, await token(data.organizationId));
 			});
 		await token(organizationId);
@@ -231,7 +230,7 @@ export const velt: ChatPlatform = {
 				)
 			};
 		};
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'history'> = {
 			account: botUserName,
 			async deliver(request, body) {
 				standardWebhook(request.headers, body, key);

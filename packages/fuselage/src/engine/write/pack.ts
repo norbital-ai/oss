@@ -348,20 +348,18 @@ export const packLoader = Effect.fn('Fuselage.packLoader')(function* (
 		enqueue(chain, runs);
 		return nativeCommit(db.write, 'bootstrap', chain, CapturedResult).pipe(Effect.asVoid);
 	});
-	let identified = false,
-		answer: 'loaded' | 'hadRows' | undefined;
+	let phase: 'identify' | 'restore' | 'loaded' | 'hadRows' = 'identify';
 	const step = Effect.gen(function* () {
-		if (answer !== undefined) return answer;
-		if (!identified) {
+		if (phase === 'loaded' || phase === 'hadRows') return phase;
+		if (phase === 'identify') {
 			const restored = yield* identityStep;
-			identified = true;
-			if (!restored) answer = 'hadRows';
-			return answer ?? ('more' as const);
+			phase = restored ? 'restore' : 'hadRows';
+			return restored ? ('more' as const) : ('hadRows' as const);
 		}
 		if (yield* restore.step) return 'more' as const;
 		yield* embed;
-		answer = 'loaded';
-		return answer;
+		phase = 'loaded';
+		return 'loaded' as const;
 	});
 	return { step };
 });

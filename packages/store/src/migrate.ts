@@ -773,11 +773,6 @@ export const read_physical_definitions = (text: string): Fx<PhysicalDefinitions>
 		return definitions;
 	});
 
-export const compare_physical = (lines: readonly string[], expected: string): Fx<void> =>
-	physical_hash(lines) === expected
-		? Effect.void
-		: refuse('migration_changed', 'the live schema differs from its verified migration prefix');
-
 /** A baseline may omit DDL history, never row transformations or arbitrary executed SQL. */
 export const check_squash_sources = /*#__PURE__*/ (() =>
 	Effect.fn('Store.check_squash_sources')(function* (files: readonly MigrationFile[]) {
@@ -1116,15 +1111,20 @@ const firstDifference = (held: unknown, declared: unknown, at: string): string =
 	return at;
 };
 /** Whether the snapshot is the schema the code declares: else a migration is missing. */
-export const current = (snapshot: SchemaSpec, schema: SchemaSpec): Fx<void> => {
-	const [held, declared] = [canonical(snapshot), canonical(schema)];
-	if (held === declared) return Effect.void;
-	const at = firstDifference(JSON.parse(held), JSON.parse(declared), '');
-	return refuse(
-		'schema_moved',
-		`the schema changed since the last migration at ${at}; generate the next one, or remove it if the build cannot store it`
-	);
-};
+export const current = (snapshot: SchemaSpec, schema: SchemaSpec): Fx<void> =>
+	Effect.gen(function* () {
+		const [held, declared] = [canonical(snapshot), canonical(schema)];
+		if (held === declared) return;
+		const [parsedHeld, parsedDeclared] = yield* Effect.all([
+			decodeSnapshot(held),
+			decodeSnapshot(declared)
+		]).pipe(Effect.orDie);
+		const at = firstDifference(parsedHeld, parsedDeclared, '');
+		return yield* refuse(
+			'schema_moved',
+			`the schema changed since the last migration at ${at}; generate the next one, or remove it if the build cannot store it`
+		);
+	});
 
 // ── verify ──
 /** What a database holds of a schema: its tables' columns, constraints and indexes, as comparable lines. */

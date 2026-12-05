@@ -103,7 +103,6 @@ test('typed text parses per kind with decode wording', () => {
 		error: 'expected an integer'
 	});
 	assert.deepEqual(k.parse({ kind: 'text' }, '  '), { value: null });
-	assert.equal(k.formatDuration(5400), '1h 30m');
 });
 
 test('points need no provider: typed coordinates parse and range-check', () => {

@@ -103,31 +103,52 @@
 	let size = $state<Size>(narrow.current ? PRESETS[0].size : persistedSize.current);
 	let frame = $state<HTMLDivElement | null>(null);
 	let reloads = $state(0);
+	type PreviewLoad =
+		| { readonly kind: 'loading'; readonly key: string; readonly since: number; readonly now: number }
+		| { readonly kind: 'ready'; readonly key: string }
+		| { readonly kind: 'failed'; readonly key: string; readonly message: string };
 	// the frame's own load: a spinner over it until this address and build have loaded, so it never looks stuck
-	const loading = $derived(`${reloads}:${version ?? ''}:${src}`);
-	let loaded = $state('');
-	// while it loads: how long it has taken, and why it could not load when the address answers with an error
-	let since = $state(Date.now()),
-		now = $state(Date.now()),
-		failure = $state<string | null>(null);
+	const loadKey = $derived(`${reloads}:${version ?? ''}:${src}`);
+	let loadState = $state.raw<PreviewLoad>({
+		kind: 'loading',
+		key: '',
+		since: Date.now(),
+		now: Date.now()
+	});
 	watch(
-		() => loading,
+		() => loadKey,
 		(key) => {
-			since = now = Date.now();
-			failure = null;
+			const started = Date.now();
+			loadState = { kind: 'loading', key, since: started, now: started };
 			if (src === null) return;
-			const clock = setInterval(() => (now = Date.now()), 1_000);
+			const clock = setInterval(() => {
+				if (loadState.kind === 'loading' && loadState.key === key) {
+					loadState = { ...loadState, now: Date.now() };
+				}
+			}, 1_000);
 			let retry: ReturnType<typeof setTimeout> | undefined;
 			// the address itself: an error status is a reason to show, except a busy host (503), which is waited out
 			// with the loading card up; a redirect (the hand-off) or a cross-origin address answers nothing readable
 			void fetch(src, { redirect: 'manual', credentials: 'include' }).then(
 				(response) => {
-					if (key !== loading) return;
+					if (key !== loadKey) return;
 					if (response.status === 503) retry = setTimeout(() => reloads++, 5_000);
-					else if (response.status >= 400)
-						failure = `${response.status} ${response.statusText}`.trim();
+					else if (response.status >= 400) {
+						loadState = {
+							kind: 'failed',
+							key,
+							message: `${response.status} ${response.statusText}`.trim()
+						};
+					}
 				},
-				() => {}
+				(error: unknown) => {
+					if (key !== loadKey) return;
+					loadState = {
+						kind: 'failed',
+						key,
+						message: error instanceof Error ? error.message : String(error)
+					};
+				}
 			);
 			return () => {
 				clearInterval(clock);
@@ -135,7 +156,6 @@
 			};
 		}
 	);
-	const waiting = $derived(loaded !== loading);
 	let menuOpen = $state(false);
 	let previewShell = $state<HTMLDivElement | null>(null);
 	let expandButton = $state<HTMLButtonElement | HTMLAnchorElement | null>(null);
@@ -350,11 +370,15 @@
 						style:width={`${size.width * zoom}px`}
 						style:height={`${size.height * zoom}px`}
 					>
-						{#key loading}
+						{#key loadKey}
 							<iframe
 								{title}
 								{src}
-								onload={() => (loaded = loading)}
+								onload={() => {
+									if (loadState.kind === 'loading' && loadState.key === loadKey) {
+										loadState = { kind: 'ready', key: loadKey };
+									}
+								}}
 								sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads"
 								class="origin-top-left border-0 bg-background {dragging
 									? 'pointer-events-none'
@@ -364,34 +388,36 @@
 								style:transform={zoom < 1 ? `scale(${zoom})` : undefined}
 							></iframe>
 						{/key}
-						{#if waiting || failure !== null}
+						{#if loadState.kind !== 'ready' || loadState.key !== loadKey}
 							<!-- never a blank frame: a calm card over the canvas says what is happening, or why it failed -->
 							<div
 								class="absolute inset-0 grid place-items-center bg-background p-4"
 								style:background-image={GRID}
 								style:background-size="20px 20px"
-								role="status"
-								data-preview-loading={failure === null || undefined}
-								data-preview-failed={failure !== null || undefined}
+								role={loadState.kind === 'failed' ? 'alert' : 'status'}
+								data-preview-loading={loadState.kind !== 'failed' || undefined}
+								data-preview-failed={loadState.kind === 'failed' || undefined}
 							>
 								<Stack
 									gap="xs"
 									align="center"
 									class="max-w-64 rounded-lg border border-border bg-card px-4 py-3 text-center shadow-xs"
 								>
-									{#if failure === null}
-										<Spinner class="size-4" />
-										<p class="text-sm font-medium text-foreground">{t('Starting the preview…')}</p>
-										<p class="text-meta">
-											{label ?? t('Preview')} · {elapsed_text(now - since)}
-										</p>
-									{:else}
+									{#if loadState.kind === 'failed'}
 										<Icon name="lucide:circle-alert" class="size-4 text-destructive" />
 										<p class="text-sm font-medium text-foreground">
 											{t('The preview could not load')}
 										</p>
-										<p class="text-meta">{failure}</p>
+										<p class="text-meta">{loadState.message}</p>
 										<Button variant="outline" onclick={() => reloads++}>{t('Retry')}</Button>
+									{:else}
+										<Spinner class="size-4" />
+										<p class="text-sm font-medium text-foreground">{t('Starting the preview…')}</p>
+										<p class="text-meta">
+											{label ?? t('Preview')} · {elapsed_text(
+												loadState.kind === 'loading' ? loadState.now - loadState.since : 0
+											)}
+										</p>
 									{/if}
 								</Stack>
 							</div>

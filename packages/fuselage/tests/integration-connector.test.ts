@@ -11,7 +11,7 @@ import { mount_edge } from '@norbital-ai/ui/effect';
 import { createRawSnippet, flushSync, mount, tick, unmount, type Snippet } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from '@effect/vitest';
 import type { Json } from '../src/decl/values.ts';
-import type { InstanceStatus, ProviderChoice } from '@norbital-ai/host-api';
+import type { InstanceStatus, LinkStatus, ProviderChoice } from '@norbital-ai/host-api';
 import type { IntegrationClient } from '../src/page/integrations.ts';
 import IntegrationCard from '../src/page/IntegrationCard.svelte';
 import { resolveConnectionState } from '../src/page/connection-fsm.ts';
@@ -53,19 +53,18 @@ const LINKED: ProviderChoice = {
 function show(props: {
 	providers: readonly ProviderChoice[];
 	instance?: { id: string; status: Json | null; active?: boolean } | null;
-	connection?: Partial<InstanceStatus>;
+	connection?: LinkStatus & { readonly stored?: boolean };
 	presentation?: 'sheet' | 'inline';
 	withDelete?: boolean;
 	withTabs?: boolean;
 }) {
 	const calls: string[] = [];
 	const paired: Json[] = [];
-	let current: Partial<InstanceStatus> = { ...props.connection };
+	let current: LinkStatus & { readonly stored?: boolean } = props.connection ?? { state: 'unpaired' };
 	const status = (instance: string): InstanceStatus => ({
 		instance,
 		integration: 'email',
 		driver: 'email',
-		state: 'unpaired',
 		stored: false,
 		providers: [...props.providers],
 		...current
@@ -82,8 +81,7 @@ function show(props: {
 		unpair: () =>
 			Effect.sync(() => {
 				calls.push(`unpair ${instance}`);
-				const wasConnected = current.state === 'connected';
-				current = { ...current, state: 'unpaired', stored: false, account: null, ...(wasConnected ? { code: 'disconnected' } : {}) };
+				current = { state: 'unpaired', stored: false };
 				return status(instance);
 			}),
 		import_start: () => Effect.sync(() => status(instance)),
@@ -147,7 +145,7 @@ const phase = (el: HTMLElement) =>
 const dialog = () => document.querySelector<HTMLElement>('[data-confirm-dialog]');
 
 it('resolves every connection FSM phase and CTA label deterministically', () => {
-	expect(resolveConnectionState({ installed: false, status: null })).toMatchObject({
+	expect(resolveConnectionState({ installed: false })).toMatchObject({
 		phase: 'not_installed',
 		label: 'Not yet installed',
 		cta: { action: 'install', label: 'Install' }
@@ -191,7 +189,8 @@ it('resolves every connection FSM phase and CTA label deterministically', () => 
 	expect(
 		resolveConnectionState({
 			installed: true,
-			status: { instance: 'a', integration: 'whatsapp', driver: 'whatsapp', state: 'unpaired', code: 'disconnected', stored: false }
+			status: { instance: 'a', integration: 'whatsapp', driver: 'whatsapp', state: 'unpaired', stored: false },
+			storedStatus: { state: 'unpaired', code: 'disconnected' }
 		})
 	).toMatchObject({
 		phase: 'disconnected',

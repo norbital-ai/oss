@@ -85,7 +85,7 @@ type Recorder = {
 	/** Whether any act ran guest code: only a refusal guest code decided is recorded for a retry to answer. */
 	guest: boolean;
 };
-type Performed = { output: Json; preview?: true } | { outcome: Outcome; guest: boolean } | { error: FuselageError };
+type Performed = { output: Json; preview?: true } | { outcome: Outcome; guest: boolean };
 
 const refused = (code: Refused['code'], message: string, field?: string): Refused => ({
 	kind: 'refused',
@@ -239,11 +239,10 @@ export const commitActs = (
 		body: (rec: Recorder) => Effect.Effect<Performed, import('../errors.ts').EngineError>
 	): Effect.fn.Return<CallResult, import('../errors.ts').EngineError> {
 		const currentV = yield* e.v;
-		const none = (outcome: Outcome, error?: FuselageError): CallResult => ({
+		const none = (outcome: Outcome): CallResult => ({
 			outcome,
 			captured: [],
-			v: currentV,
-			...(error === undefined ? {} : { error })
+			v: currentV
 		});
 		const age = Date.parse(r.bindings.now) - Date.parse(r.issuedAt);
 		if (!(age <= 23 * HOUR && age >= -5 * 60_000))
@@ -277,13 +276,6 @@ export const commitActs = (
 			Effect.fn('Callables.replay')(function* (replay) {
 				const rec: Recorder = { commits: [], pending: new Map(), guest: false };
 				const p = yield* body(rec);
-				if ('error' in p) {
-					// the wire outcome is only `unknown`: the cause is logged here and rides `CallResult.error`
-					yield* Effect.logError(
-						`${callable} settled unknown (${r.invocationId}): ${p.error.code}: ${p.error.message}`
-					);
-					return none({ kind: 'unknown', invocation: r.invocationId }, p.error);
-				}
 				if ('outcome' in p) return p.guest ? yield* record(p.outcome) : none(p.outcome);
 				// a record moved since its writer observed it conflicts when any act here sets a moved field or its
 				// callbacks read the record's table (whichever fields: a read names no field for certain)
@@ -302,7 +294,7 @@ export const commitActs = (
 				const writes = rec.commits.flatMap((plan) =>
 					plan.commit.writes.map((write) => ({
 						...write,
-						erased: write.erased ?? plan.commit.erase !== undefined
+						erased: write.erased ?? (plan.commit.erasures?.length ?? 0) > 0
 					}))
 				);
 				if (
@@ -320,7 +312,7 @@ export const commitActs = (
 						)
 					);
 				const approvals = rec.commits.flatMap((x) =>
-					x.commit.approval === undefined ? [] : [x.commit.approval]
+					x.commit.mode?.kind === 'approval' ? [x.commit.mode] : []
 				);
 				// one statement opens one request: the first routed act's, holding every row the statement touches
 				const approval = approvals[0];
@@ -333,10 +325,14 @@ export const commitActs = (
 						)
 					);
 				const resubmits = rec.commits.flatMap((planned) =>
-					planned.commit.resubmit === undefined ? [] : [planned.commit.resubmit]
+					planned.commit.mode?.kind === 'resubmit' ? [planned.commit.mode] : []
 				);
-				if (new Set(resubmits.map((resubmit) => resubmit.request)).size > 1)
+				if (
+					new Set(resubmits.map((resubmit) => resubmit.request)).size > 1 ||
+					(approval !== undefined && resubmits.length > 0)
+				)
 					return yield* record(refused('approval_split', 'Save each approval request separately.'));
+				const mode = approval ?? resubmits[0];
 				const tables = [
 					...new Set([
 						...rec.commits.flatMap((x) => x.lock?.tables ?? []),
@@ -344,10 +340,7 @@ export const commitActs = (
 						...(r.readGuards === undefined ? [] : writes.map((write) => write.model))
 					])
 				].sort();
-				const erasures = rec.commits.flatMap(
-					(plan) =>
-						plan.commit.erasures ?? (plan.commit.erase === undefined ? [] : [plan.commit.erase])
-				);
+				const erasures = rec.commits.flatMap((plan) => plan.commit.erasures ?? []);
 
 				const unchanged = rec.commits.flatMap((x) => x.commit.unchanged ?? []);
 				const pieces = rec.commits.flatMap((x) => x.commit.pieces ?? []);
@@ -369,8 +362,7 @@ export const commitActs = (
 					...(writes.length === 0 && unchanged.length > 0 ? { unchanged } : {}),
 					...(restored.length === 0 ? {} : { restored }),
 					...(pieces.length === 0 ? {} : { pieces: (c, rows) => pieces.forEach((piece) => piece(c, rows)) }),
-					...(approval === undefined ? {} : { approval }),
-					...(resubmits[0] === undefined ? {} : { resubmit: resubmits[0] })
+					...(mode === undefined ? {} : { mode })
 				};
 				const lock = tables.length > 0 ? { tables, mode: 'SHARE ROW EXCLUSIVE' as const } : undefined;
 				if (p.preview === true)
@@ -506,18 +498,18 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 	): Effect.fn.Return<readonly Json[] | Refused, import('../errors.ts').EngineError> {
 		if (!starts.charge([startCharge(r.automation, r.authority)], Date.parse(r.bindings.now)).ok)
 			return refused('rate_limited', RATE_LIMITED);
+		const no = startable(r.automation, r.authority);
+		if (no !== null) return no;
+		const spec = m.automations[r.automation];
+		if (spec === undefined) return refused('not_found', `'${r.automation}' is not an automation.`);
+		// the scope a run may aim at, as a write grant's: the `default` output when the starter holds it, else its own
+		// named output (a narrower audience's); a wider output never widens a starter that holds `default`
+		const aim = (model: string) => viewOutput(m, r.authority, model);
 		const inputs: Json[] = [];
 		for (const input of r.inputs) {
-			const no = startable(r.automation, r.authority);
-			if (no !== null) return no;
-			const spec = m.automations[r.automation];
-			const decoded = spec === undefined ? undefined : decodeAutomationInput(spec.input, input);
-			if (decoded !== undefined && decoded.problems.length > 0)
-				return refused('invalid_input', problems(decoded), decoded.problems[0]?.path);
-			const refs = decoded?.refs ?? [];
-			// the scope a run may aim at, as a write grant's: the `default` output when the starter holds it, else its own
-			// named output (a narrower audience's); a wider output never widens a starter that holds `default`
-			const aim = (model: string) => viewOutput(m, r.authority, model);
+			const decoded = decodeAutomationInput(spec.input, input);
+			if (!decoded.ok) return refused('invalid_input', problems(decoded), decoded.problems[0].path);
+			const refs = decoded.refs;
 			const unread = refs.find((ref) => aim(ref.model) === undefined);
 			if (unread !== undefined) return refused('not_found', `No readable ${unread.model} has this id.`, unread.field);
 			if (refs.length > 0) {
@@ -549,10 +541,10 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 			}
 			// a file input is the person's own upload for this automation or a file they already read
 			if (r.authority.actor.kind === 'member' || r.authority.actor.kind === 'api_key')
-				for (const file of decoded?.files ?? [])
+				for (const file of decoded.files ?? [])
 					if (!(yield* writableFile({ manifest: m, db: e.db, read: e.read, authority: r.authority, bindings: r.bindings }, file.id, r.automation)))
 						return refused('not_found', 'No file of yours, or that you can read, has this id.', file.field);
-			inputs.push(decoded?.value === undefined ? input : decoded.value);
+			inputs.push(decoded.value);
 		}
 		return inputs;
 	});
@@ -648,9 +640,9 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 			const decoded = decodeInput(
 				{ instance: { kind: 'text', optional: true }, partition: { kind: 'text', optional: true } }, r.input
 			);
-			if (decoded.problems.length > 0)
-				return refused('invalid_input', problems(decoded), decoded.problems[0]?.path);
-			input = decoded.value ?? r.input;
+			if (!decoded.ok)
+				return refused('invalid_input', problems(decoded), decoded.problems[0].path);
+			input = decoded.value;
 		}
 		return yield* queue({
 			automation, runs: [{ id: r.id, input }], authority: r.authority, bindings: r.bindings,

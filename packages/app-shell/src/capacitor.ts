@@ -3,12 +3,10 @@ import type { AppConfig } from './config.ts';
 /** The native Capacitor plugin keeps its own field names; authored config is adapted below. */
 type ShellPluginConfig = {
 	readonly host: string;
-	readonly workspace?: string;
-	readonly pinned: boolean;
 	readonly allowNavigation: ReadonlyArray<string>;
 	readonly teamId: string;
 	readonly apsEnvironment: 'development' | 'production';
-};
+} & ({ readonly pinned: true; readonly workspace: string } | { readonly pinned: false });
 
 /** The subset of Capacitor's `CapacitorConfig` this shell writes as `capacitor.config.json`. */
 type CapacitorConfig = {
@@ -45,14 +43,23 @@ const start = (config: AppConfig) => new URL(config.start ?? config.workspace ??
 const subdomains = (config: AppConfig) =>
 	config.workspace === undefined && !/^[\d.]+$|^\[/.test(new URL(config.host).hostname);
 
-const shellPluginConfig = (config: AppConfig): ShellPluginConfig => ({
-	host: config.host,
-	...(config.workspace === undefined ? {} : { workspace: config.workspace }),
-	pinned: config.workspace !== undefined,
-	allowNavigation: config.allow_navigation ?? [],
-	teamId: config.ios.team_id,
-	apsEnvironment: config.ios.aps_environment
-});
+const shellPluginConfig = (config: AppConfig): ShellPluginConfig =>
+	config.workspace === undefined
+		? {
+				host: config.host,
+				pinned: false,
+				allowNavigation: config.allow_navigation ?? [],
+				teamId: config.ios.team_id,
+				apsEnvironment: config.ios.aps_environment
+			}
+		: {
+				host: config.host,
+				workspace: config.workspace,
+				pinned: true,
+				allowNavigation: config.allow_navigation ?? [],
+				teamId: config.ios.team_id,
+				apsEnvironment: config.ios.aps_environment
+			};
 
 /**
  * The Capacitor configuration for an app. The native projects live beside it in `ios/` and `android/`, the

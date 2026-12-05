@@ -27,7 +27,7 @@ it('never replays history, another tool’s output or a repeated live result', (
 	expect(events('two', [row('other', '/inbox')])).toEqual([]);
 });
 it('never replays history, another tool’s output or a repeated live page action', () => {
-	const pageRow = (id: string, page: { click?: string; scroll?: number; go?: 'back' | 'forward' }): AgentRow => ({
+	const pageRow = (id: string, page: NonNullable<NonNullable<AgentRow['tool']>['page']>): AgentRow => ({
 		id,
 		seq: 1,
 		role: 'tool' as const,

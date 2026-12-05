@@ -62,7 +62,7 @@ export type { BoardProps, Lane } from './board/Board.svelte';
 export { default as Rows } from './relations/Rows.svelte';
 /** A vertical timeline for approvals, record history, dated contracts/facts, change logs and activity streams. */
 export { default as Timeline } from './timeline/Timeline.svelte';
-export type { TimelineEntry, TimelineTone } from './timeline/timeline.js';
+export type { TimelineEntry, TimelineInteraction, TimelineTone } from './timeline/timeline.js';
 export type { Toolbar, ToolbarItem } from './model/ViewToolbar.svelte';
 export { default as ToolbarSearch } from './model/toolbar/ToolbarSearch.svelte';
 /** The toolbar's condition, description and sort controls for a saved model filter. */

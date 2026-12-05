@@ -29,7 +29,7 @@ const Delivered = Schema.Struct({
 const API = 'https://api.agentphone.ai',
 	TEXT_MAX = 1600;
 
-export const agentphone: ChatPlatform = {
+export const agentphone: ChatPlatform<'webhook'> = {
 	id: 'agentphone',
 	name: { en: 'AgentPhone', zh: 'AgentPhone' },
 	description: { en: 'SMS and iMessage', zh: '短信和 iMessage' },
@@ -54,7 +54,7 @@ export const agentphone: ChatPlatform = {
 		if ([401, 403, 404].includes(probe.status))
 			throw new PlatformError(`${probe.status}: ${await probe.text()}`, probe.status);
 		const file = (url: string) => fileOf(url, host.fetch);
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'webhook'> = {
 			account: agentId,
 			async deliver(request, body) {
 				const at = request.headers.get('x-webhook-timestamp') ?? '';

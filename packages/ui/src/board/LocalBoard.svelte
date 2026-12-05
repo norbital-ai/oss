@@ -142,7 +142,6 @@ A kanban board over a caller-supplied local row array, sharing the exact lane, e
 	<ViewToolbar
 		{ctx}
 		config={toolbar}
-		model=""
 		{view}
 		{catalog}
 		source={LOCAL}

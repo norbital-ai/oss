@@ -39,13 +39,19 @@ const ImagePreviewSchema = Schema.Struct({
 });
 const IMAGE_WORKERS = Semaphore.makeUnsafe(4);
 
+type ImageJobOptions =
+	| { readonly kind: 'facts' }
+	| { readonly kind: 'jpeg'; readonly maxEdge: number }
+	| { readonly kind: 'crop'; readonly crop: CropBox }
+	| {
+			readonly kind: 'preview';
+			readonly maxEdge: typeof ImagePreviewSize.Type;
+			readonly mime: ImagePreviewMime;
+	  };
+
 const image = <A>(
 	bytes: Uint8Array,
-	options: {
-		maxEdge?: number;
-		crop?: CropBox;
-		preview?: { maxEdge: typeof ImagePreviewSize.Type; mime: ImagePreviewMime };
-	},
+	options: ImageJobOptions,
 	decoder: Schema.Decoder<A>
 ) =>
 	IMAGE_WORKERS.withPermit(
@@ -55,6 +61,7 @@ const image = <A>(
 				return yield* Effect.fail(
 					failed(new Error('the image exceeds the stored file size limit'))
 				);
+			let listening = false;
 			const worker = yield* Effect.acquireRelease(
 				Effect.try({
 					try: () => {
@@ -68,8 +75,10 @@ const image = <A>(
 								resourceLimits: { maxOldGenerationSizeMb: 256, stackSizeMb: 4 }
 							}
 						);
-						// an interrupted call stops listening before the worker ends: its failure must not reach the process
-						started.on('error', () => {});
+						// an interrupted call stops listening before the worker ends: log unexpected errors without crashing the process
+						started.on('error', (cause: Error) => {
+							if (!listening) Effect.runSync(Effect.logWarning('unexpected image worker error', cause));
+						});
 						return started;
 					},
 					catch: failed
@@ -81,6 +90,7 @@ const image = <A>(
 					)
 			);
 			const answer = yield* Effect.callback<unknown, FacilityFailure>((resume) => {
+				listening = true;
 				const message = (value: unknown) => resume(Effect.succeed(value));
 				const error = (cause: Error) => resume(Effect.fail(failed(cause)));
 				const exit = () =>
@@ -89,6 +99,7 @@ const image = <A>(
 				worker.once('error', error);
 				worker.once('exit', exit);
 				return Effect.sync(() => {
+					listening = false;
 					worker.off('message', message);
 					worker.off('error', error);
 					worker.off('exit', exit);
@@ -103,12 +114,14 @@ const image = <A>(
 
 /** The `ImagesPort` for Node hosts: facts, JPEG, crop and preview, each in a memory-capped worker under the image wall. */
 export const images_port: ImagesPort = {
-	facts: (bytes, signal) => Effect.runPromise(image(bytes, {}, ImageMetadataSchema), { signal }),
+	facts: (bytes, signal) =>
+		Effect.runPromise(image(bytes, { kind: 'facts' }, ImageMetadataSchema), { signal }),
 	jpeg: (bytes, maxEdge, signal) =>
-		Effect.runPromise(image(bytes, { maxEdge }, bytesSchema), { signal }),
-	crop: (bytes, crop, signal) => Effect.runPromise(image(bytes, { crop }, bytesSchema), { signal }),
+		Effect.runPromise(image(bytes, { kind: 'jpeg', maxEdge }, bytesSchema), { signal }),
+	crop: (bytes, crop, signal) =>
+		Effect.runPromise(image(bytes, { kind: 'crop', crop }, bytesSchema), { signal }),
 	preview: (bytes, mime, maxEdge, signal) =>
-		Effect.runPromise(image(bytes, { preview: { maxEdge, mime } }, ImagePreviewSchema), {
+		Effect.runPromise(image(bytes, { kind: 'preview', maxEdge, mime }, ImagePreviewSchema), {
 			signal
 		})
 };

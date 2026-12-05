@@ -9,7 +9,7 @@ import { like } from '../src/cell/value.ts';
 import { progressOf, runFiles } from '../src/runs/facts.ts';
 import { rangeText, searchRows, readTableState, writeTableState } from '../src/table/model.ts';
 import { readState, failed } from '../src/read/state.ts';
-import { rowsOps } from '../src/relations/operations.ts';
+import { rowsOps } from '../src/relations/Rows.svelte';
 import { series } from '../src/chart/series.ts';
 import { withOutputs } from '../src/client/context.ts';
 import type { HistoryEntry, Query, QueryAnswer } from '../src/client/contract.ts';

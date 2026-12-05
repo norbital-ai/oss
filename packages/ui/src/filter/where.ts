@@ -1,5 +1,5 @@
 // Filter nodes and Where literals share one round-trip conversion boundary.
-import { type FilterClock, varOf, type Arg, type Node, complete, type Op, jsonObject, OpSchema, AggSchema, CmpSchema, type Quant } from './node.js';
+import { type FilterClock, varOf, type Arg, type Node, complete, isManyScope, type Op, jsonObject, OpSchema, AggSchema, CmpSchema, type Quant } from './node.js';
 import { type Json, likePattern, isPoint } from '../kinds/kind.js';
 import { compile_var, evaluate_var } from '@norbital-ai/store/vars';
 import { DateTime, Match, Result, Schema } from 'effect';
@@ -105,7 +105,7 @@ function lowerWhere(cat: Catalog, model: string, n: Node, clock?: FilterClock): 
 	if (n.t === 'many') {
 		const steps = n.rel.split('.'),
 			name = steps.pop() ?? '';
-		if (n.q === 'some' || n.q === 'none' || n.q === 'every') {
+		if (isManyScope(n)) {
 			const child = childOf(cat, model, n.rel) ?? '';
 			const inner = n.of
 				.map((x) => lowerWhere(cat, child, x, clock))
@@ -116,16 +116,10 @@ function lowerWhere(cat: Catalog, model: string, n: Node, clock?: FilterClock): 
 				}
 			});
 		}
-		if (
-			n.op === undefined ||
-			n.n === undefined ||
-			n.n === null ||
-			(n.q !== 'count' && n.field === undefined)
-		)
-			return null;
+		if (n.n === null) return null;
 		const cmp = { [n.op]: n.n };
 		return wrap(steps, {
-			[name]: { [n.q]: n.q === 'count' ? cmp : { of: n.field ?? '', ...cmp } }
+			[name]: { [n.q]: n.q === 'count' ? cmp : { of: n.field, ...cmp } }
 		});
 	}
 	const r = resolve(cat, model, n.path);
@@ -406,26 +400,22 @@ export function fromWhere(
 							return null;
 						const kind = typeof field === 'string' ? cat[child]?.fields[field] : undefined;
 						const date = kind?.kind === 'date' || kind?.kind === 'instant';
-						const valid =
-							q === 'count'
-								? field === undefined && typeof n === 'number' && Number.isInteger(n) && n >= 0
-								: typeof field === 'string' &&
-									aggregable(cat, child, q).includes(field) &&
-									(date
-										? typeof n === 'string' &&
-											kind !== undefined &&
-											Result.isSuccess(Schema.decodeUnknownResult(input_schema(kind))(n))
-										: typeof n === 'number' && Number.isFinite(n));
-						if (!valid) return null;
-						out.push({
-							t: 'many',
-							rel,
-							q,
-							of: [],
-							op,
-							n,
-							...(q === 'count' ? {} : { field: typeof field === 'string' ? field : '' })
-						});
+						if (q === 'count') {
+							if (field !== undefined || typeof n !== 'number' || !Number.isInteger(n) || n < 0)
+								return null;
+							out.push({ t: 'many', rel, q: 'count', op, n });
+						} else {
+							const valid =
+								typeof field === 'string' &&
+								aggregable(cat, child, q).includes(field) &&
+								(date
+									? typeof n === 'string' &&
+										kind !== undefined &&
+										Result.isSuccess(Schema.decodeUnknownResult(input_schema(kind))(n))
+									: typeof n === 'number' && Number.isFinite(n));
+							if (!valid) return null;
+							out.push({ t: 'many', rel, q, field, op, n });
+						}
 					}
 				} else return null;
 			}

@@ -1,7 +1,7 @@
 // Filter and sort words, labels and styled sentence parts.
 import { type Catalog, INDEX, type Resolved, childOf, resolve } from './catalog.js';
 import type { SortKey } from './order.js';
-import { type Quant, type Op, varOf, type Arg, type Node, OpSchema } from './node.js';
+import { type Quant, type Op, varOf, type Arg, type Node, OpSchema, isManyScope } from './node.js';
 import type { Value } from '@norbital-ai/store/kind';
 import { litKind, variableName, opWord } from './operators.js';
 import { format, type Json, isPoint } from '../kinds/kind.js';
@@ -22,9 +22,9 @@ export const sortText = (
 	k: SortKey,
 	human: (s: string, model?: string) => string
 ) =>
-	k.near === undefined
-		? pathLabel(cat, model, k.field, human)
-		: `${pathLabel(cat, model, k.field, human)} nearest to ${pointText(k.near)}`;
+	k.near !== undefined
+		? `${pathLabel(cat, model, k.field, human)} nearest to ${pointText(k.near)}`
+		: pathLabel(cat, model, k.field, human);
 
 // ── labels (English fallbacks; the view passes them through `msg`) ──
 export const QUANT_LABEL: { readonly [q in Quant]: string } = {
@@ -119,9 +119,11 @@ function litText(r: Resolved | null, op: Op, v: Value, w: Words): string {
 function boundText(r: Resolved | null, v: Json, w: Words): string {
 	const text = varOf(v);
 	if (text !== null) return `@${variableName(text)}`;
-	return r?.leaf === 'field' && (r.kind.kind === 'date' || r.kind.kind === 'instant')
-		? format({ kind: r.kind.kind }, v, { locale: w.locale }) || String(v)
-		: String(v);
+	if (r?.leaf === 'field' && r.kind.kind === 'date')
+		return format({ kind: 'date' }, v, { locale: w.locale }) || String(v);
+	if (r?.leaf === 'field' && r.kind.kind === 'instant')
+		return format({ kind: 'instant' }, v, { locale: w.locale }) || String(v);
+	return String(v);
 }
 
 function argText(cat: Catalog, model: string, r: Resolved | null, op: Op, arg: Arg, w: Words) {
@@ -152,7 +154,7 @@ function partsOf(cat: Catalog, model: string, n: Node, w: Words): Part[] {
 	if (n.t === 'many') {
 		const child = childOf(cat, model, n.rel) ?? '';
 		const quant = w.text?.quant ? w.text.quant(n.q) : QUANT_LABEL[n.q];
-		if (n.q === 'some' || n.q === 'none' || n.q === 'every')
+		if (isManyScope(n))
 			return [
 				...head,
 				...part('op', `${quant}${n.of.length > 0 ? ':' : ''}`),
@@ -161,22 +163,23 @@ function partsOf(cat: Catalog, model: string, n: Node, w: Words): Part[] {
 					joinWord('and')
 				)
 			];
+		if (n.q === 'count')
+			return [
+				...head,
+				...part('op', quant),
+				...part('op', w.op(n.op, n.rel)),
+				...part('value', n.n === null ? '' : format({ kind: 'number' }, n.n, { locale: w.locale }))
+			];
 		return [
 			...head,
 			...part('op', quant),
-			...part('field', n.field === undefined ? '' : pathLabel(cat, child, n.field, w.human)),
-			...part('op', w.op(n.op ?? 'eq', n.rel)),
+			...part('field', pathLabel(cat, child, n.field, w.human)),
+			...part('op', w.op(n.op, n.rel)),
 			...part(
 				'value',
-				n.n === undefined || n.n === null
+				n.n === null
 					? ''
-					: format(
-							n.field === undefined
-								? { kind: 'number' }
-								: (cat[child]?.fields[n.field] ?? { kind: 'number' }),
-							n.n,
-							{ locale: w.locale }
-						)
+					: format(cat[child]?.fields[n.field] ?? { kind: 'number' }, n.n, { locale: w.locale })
 			)
 		];
 	}

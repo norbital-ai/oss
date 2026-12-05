@@ -122,6 +122,7 @@ import {
 	automation_inputs,
 	cookie_names,
 	cookie_site,
+	cross_site,
 	environment_label,
 	nav,
 	SHELL,
@@ -189,7 +190,14 @@ export class Turnstile extends Context.Service<Turnstile, TurnstileShape>()('fus
 						site_key: challenge.site_key,
 						verify: (token, ip) =>
 							Effect.tryPromise((signal) => challenge.verify(token, ip, signal)).pipe(
-								Effect.catch(() => Effect.succeed(false))
+								Effect.tapError((cause) => Effect.logWarning('Turnstile verification failed', cause)),
+								Effect.mapError(
+									(cause) =>
+										new Unavailable({
+											facility: 'turnstile',
+											reason: cause instanceof Error ? cause.message : String(cause)
+										})
+								)
 							)
 					}
 		);
@@ -702,7 +710,11 @@ const makeShell = Effect.gen(function* () {
 			const token = getHeader(request, HEADERS.challenge);
 			if (turnstile.site_key === undefined)
 				return refused('unavailable', 'This host verifies no challenge.', 503);
-			return token !== null && token !== '' && (yield* turnstile.verify(token, ip))
+			return token !== null &&
+				token !== '' &&
+				(yield* turnstile.verify(token, ip).pipe(
+					Effect.mapError((error) => FuselageError.make('unavailable', 'facility', error.reason))
+				))
 				? null
 				: refused('forbidden', 'forbidden', 403);
 		});
@@ -1085,18 +1097,34 @@ WHERE u.id = $1`,
 				const body = yield* requestBody(request, SessionCode);
 				const ip = Option.getOrElse(request.remoteAddress, () => '0.0.0.0'),
 					token = getHeader(request, HEADERS.challenge);
+				let challengeFailure: Unavailable | null = null;
+				const verified =
+					// a local host sends nothing real and has no check to run
+					m.workspace.signup?.challenge === undefined ||
+					(turnstile.site_key === undefined && h.dev_sink === true)
+						? Effect.succeed(true)
+						: token === null || token === ''
+							? Effect.succeed(false)
+							: turnstile.verify(token, ip).pipe(
+									Effect.catch((error) =>
+										Effect.sync(() => {
+											challengeFailure = error;
+											return false;
+										})
+									)
+								);
 				yield* send_code(
 					h,
 					body.address,
 					ip,
 					body.via === 'whatsapp' ? 'whatsapp' : 'sms',
-					// a local host sends nothing real and has no check to run
-					m.workspace.signup?.challenge === undefined ||
-						(turnstile.site_key === undefined && h.dev_sink === true)
-						? Effect.succeed(true)
-						: token === null || token === ''
-							? Effect.succeed(false)
-							: turnstile.verify(token, ip).pipe(Effect.orElseSucceed(() => false))
+					verified
+				).pipe(
+					Effect.catch((error) =>
+						challengeFailure !== null
+							? Effect.fail(FuselageError.make('unavailable', 'facility', challengeFailure.reason))
+							: Effect.fail(error)
+					)
 				);
 				return json({ value: null });
 			}),
@@ -1468,12 +1496,9 @@ WHERE u.id = $1`,
 							label: labelOf('Verifying permissions and route…', '正在校验权限与路线…'),
 							status: 'running'
 						});
-						let parsed: unknown;
-						try {
-							parsed = JSON.parse(replyResult.success);
-						} catch {
-							parsed = null;
-						}
+						const parsed = Option.getOrNull(
+							Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))(replyResult.success)
+						);
 						const fresh = (yield* guideSurface(actorId)).catalogue;
 						const outline = verifiedOutline(parsed, fresh, input.locale, input.goal);
 						if (!outline) {
@@ -1602,21 +1627,23 @@ WHERE u.id = $1`,
 					: json({
 							value: {
 								...run,
-								...(run.result === undefined
-									? {}
-									: {
+								...(run.detail === 'full' && run.result !== undefined
+									? {
 											files: outputFiles(
 												m.automations[run.automation]?.output,
 												run.result,
 												m.custom_fields,
 												m.models
 											)
-										}),
+										}
+									: {}),
 								// who reads the run's input reads its log: what it printed can hold no less
-								...(run.input === undefined ? {} : {
-									logs: yield* runLog(logs, run.id),
-									log_access: yield* runLogAccess(auth, run.id)
-								})
+								...(run.detail === 'full'
+									? {
+											logs: yield* runLog(logs, run.id),
+											log_access: yield* runLogAccess(auth, run.id)
+										}
+									: {})
 							}
 						});
 			}
@@ -1794,25 +1821,29 @@ WHERE u.id = $1`,
 					level = p.get('level'),
 					conversation = p.get('conversation'),
 					text = p.get('q'),
-					given = (key: 'before' | 'after' | 'run' | 'automation' | 'since' | 'until') => {
-						const v = p.get(key);
-						return v === null ? {} : { [key]: v };
-					};
-				const bad = ['since', 'until']
-					.map((key) => p.get(key))
-					.find((v) => v !== null && v !== '' && Number.isNaN(Date.parse(v)));
+					before = p.get('before'),
+					after = p.get('after'),
+					run = p.get('run'),
+					automation = p.get('automation'),
+					since = p.get('since'),
+					until = p.get('until');
+				if (before !== null && after !== null)
+					return yield* Effect.fail(
+						FuselageError.make('invalid_input', 'decode', 'before and after cannot be combined')
+					);
+				const bad = [since, until].find((v) => v !== null && v !== '' && Number.isNaN(Date.parse(v)));
 				if (bad !== undefined)
 					return yield* Effect.fail(
 						FuselageError.make('invalid_input', 'decode', `'${bad}' is not an instant`)
 					);
 				yield* requireAdmin(auth);
+				const cursor = before !== null ? { before } : after !== null ? { after } : {};
 				const query: LogQuery = {
-					...given('before'),
-					...given('after'),
-					...given('run'),
-					...given('automation'),
-					...given('since'),
-					...given('until'),
+					...cursor,
+					...(run === null ? {} : { run }),
+					...(automation === null ? {} : { automation }),
+					...(since === null ? {} : { since }),
+					...(until === null ? {} : { until }),
 					...(level === 'info' || level === 'warn' || level === 'error' ? { level } : {}),
 					...(text === null ? {} : { text }),
 					...(conversation === null ? {} : { conversation })
@@ -1835,7 +1866,15 @@ WHERE u.id = $1`,
 					decided =
 						chosen.op === 'approval.decide'
 							? Option.getOrUndefined(
-									yield* Effect.option(hostCall(() => studio.state(auth)))
+									yield* hostCall(() => studio.state(auth)).pipe(
+										Effect.tapCause((cause) =>
+											Effect.logWarning(
+												'Could not read Studio state before approval decision',
+												cause
+											)
+										),
+										Effect.option
+									)
 								)?.approvals?.find((held) => held.id === chosen.id)
 							: undefined;
 				const value = yield* hostCall(() => studio.run(auth, op.value));
@@ -1977,7 +2016,19 @@ WHERE u.id = $1`,
 			const body =
 				request.method === 'GET' || request.method === 'HEAD' || request.method === 'DELETE'
 					? undefined
-					: yield* request.json.pipe(Effect.catch(() => Effect.succeed(undefined)));
+					: yield* request.text.pipe(
+							Effect.mapError((cause) =>
+								FuselageError.make('invalid', 'decode', 'Could not read request body.', cause)
+							),
+							Effect.flatMap((raw) => {
+								if (raw.trim() === '') return Effect.succeed(undefined);
+								return Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(raw).pipe(
+									Effect.mapError((cause) =>
+										FuselageError.make('invalid', 'decode', 'Malformed JSON body.', cause)
+									)
+								);
+							})
+						);
 			const answered = yield* hostCall(() =>
 				handleExt(auth, {
 					method: request.method,
@@ -2030,14 +2081,7 @@ WHERE u.id = $1`,
 				);
 			if (duplicateCredentials(request, credentialNames))
 				return Option.some(refused('invalid', 'Duplicate credentials are refused.', 400));
-			const origin = getHeader(request, 'origin'),
-				site = getHeader(request, 'sec-fetch-site');
-			if (
-				!['GET', 'HEAD', 'OPTIONS'].includes(request.method) &&
-				(site === 'cross-site' ||
-					site === 'same-site' ||
-					(origin !== null && origin !== new URL(c.public_url).origin))
-			)
+			if (cross_site(request, c.public_url))
 				return Option.some(refused('forbidden', 'A write from another site is refused.', 403));
 			if (path === '/manifest.webmanifest' && request.method === 'GET')
 				return Option.some(webmanifest());

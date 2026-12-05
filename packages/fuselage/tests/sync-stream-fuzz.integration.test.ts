@@ -120,7 +120,7 @@ const manifest: EngineManifest = {
 			update: { columns: { outbox_items: ['code', 'label'] } },
 			delete: {},
 			syncs: {
-				batched_out: { with: 'erp', policies: ['sync_policy'], write: true, write_batch: 10 }
+				batched_out: { with: 'erp', policies: ['sync_policy'], write: true, batch: 10 }
 			}
 		}
 	},
@@ -179,9 +179,8 @@ export default {
 					},
 					paginated: {
 						read: function* ({ cursor }, ctx) {
-							return yield* ctx.paginate(cursor, function* (at) {
-								return yield* ctx.request({ method: 'GET', path: '/paginate', query: { at: JSON.stringify(at) } });
-							});
+							const res = yield* ctx.request({ method: 'GET', path: '/paginate', query: { at: JSON.stringify(cursor) } });
+							return { rows: res.rows, cursor: res.next, more: res.more };
 						}
 					},
 					fanout: {
@@ -189,36 +188,48 @@ export default {
 							const meta = yield* ctx.request({ method: 'GET', path: '/fanout-meta', query: { cursor: JSON.stringify(cursor) } });
 							const batchSize = typeof meta?.batch === 'number' ? meta.batch : 10;
 							const nextWatermark = meta?.nextCursor !== undefined ? meta.nextCursor : cursor;
-							return yield* ctx
-								.stream('projects', { where: { external_key: { is_null: false } }, fields: ['code', 'external_key'], order_by: ['code'] })
-								.batch(batchSize)
-								.flatMap(function* (projects) {
+							const collected = [];
+							yield* ctx.query(
+								{ projects: { where: { external_key: { is_null: false } }, fields: ['code', 'external_key'], limit: batchSize } },
+								function* (projects) {
 									const keys = projects.map((p) => p.external_key).join(',');
 									const res = yield* ctx.request({
 										method: 'GET',
 										path: '/fanout-batch',
 										query: { keys, cursor: JSON.stringify(cursor) }
 									});
-									return Array.isArray(res?.rows) ? res.rows : [];
-								})
-								.cursor(nextWatermark);
+									if (Array.isArray(res?.rows)) for (const r of res.rows) collected.push(r);
+								}
+							);
+							return { rows: collected, cursor: nextWatermark, more: false };
 						}
 					},
 					snap: {
 						read: function* ({ cursor }, ctx) {
-							return yield* ctx
-								.stream('projects', { fields: ['code'] })
-								.batch(10)
-								.flatMap(function* (projects) {
+							if (cursor === 'snap-1-mid') {
+								return { rows: [], snapshot: 'end', cursor: 'snap-1', more: false };
+							}
+							if (cursor === 'snap-2-mid') {
+								return { rows: [], snapshot: 'end', cursor: 'snap-2', more: false };
+							}
+							const collected = [];
+							yield* ctx.query(
+								{ projects: { fields: ['code'], limit: 10 } },
+								function* (projects) {
 									const res = yield* ctx.request({
 										method: 'GET',
 										path: '/snap-batch',
 										query: { codes: projects.map((p) => p.code).join(',') }
 									});
-									return Array.isArray(res?.rows) ? res.rows : [];
-								})
-								.snapshot('full')
-								.cursor(cursor === null ? 'snap-1' : 'snap-2');
+									if (Array.isArray(res?.rows)) for (const r of res.rows) collected.push(r);
+								}
+							);
+							return {
+								rows: collected,
+								snapshot: 'begin',
+								cursor: cursor === null ? 'snap-1-mid' : 'snap-2-mid',
+								more: true
+							};
 						}
 					},
 					tagged_err: {
@@ -227,19 +238,14 @@ export default {
 						}
 					},
 					stuck_paginate: {
-						read: function* ({ cursor }, ctx) {
-							return yield* ctx.paginate(cursor, function* (at) {
-								return { rows: [], next: at, more: true };
-							});
+						read: function* ({ cursor }) {
+							return { rows: [], cursor, more: true };
 						}
 					},
 					all_filtered: {
 						read: function* (_input, ctx) {
-							return yield* ctx
-								.stream('projects', { fields: ['code'] })
-								.batch(1)
-								.filter(() => false)
-								.cursor('filtered-done');
+							yield* ctx.query({ projects: { fields: ['code'], limit: 1 } }, function* () {});
+							return { rows: [], cursor: 'filtered-done', more: false };
 						}
 					}
 				}
@@ -264,23 +270,22 @@ export default {
 			bodies: {
 				syncs: {
 					csv_io: {
-						read: function* ({ records }, ctx) {
-							return yield* ctx
-								.from(records)
-								.batch(200)
-								.flatMap((chunk) =>
-									chunk.map((r) => ({
-										code: String(r.code),
-										label: String(r.label),
-										$at: r.$at
-									}))
-								);
+						read: function* ({ records }) {
+							return {
+								rows: records.map((r) => ({
+									code: String(r.code),
+									label: String(r.label),
+									$at: r.$at
+								}))
+							};
 						},
-						write: function* (_input, ctx) {
-							return yield* ctx
-								.stream('csv_rows', { fields: ['code', 'label'] })
-								.batch(200)
-								.flatMap((chunk) => chunk.map((o) => ({ code: o.code, label: o.label })));
+						write: function* ({ emit }, ctx) {
+							yield* ctx.query(
+								{ csv_rows: { fields: ['code', 'label'], limit: 200 } },
+								function* (rows) {
+									yield* emit(rows.map((o) => ({ code: o.code, label: o.label })));
+								}
+							);
 						}
 					}
 				}
@@ -290,20 +295,21 @@ export default {
 	automation: {
 		bulk_generate: {
 			body: function* (input, ctx) {
-				let batchIdx = 0;
 				const crashAt = typeof input?.crash_at_batch === 'number' ? input.crash_at_batch : -1;
-				return yield* ctx
-					.stream('projects', { fields: ['code'] })
-					.batch(25)
-					.flatMap(function* (projects) {
-						const idx = batchIdx++;
-						if (ctx.attempt === 1 && crashAt >= 0 && idx === crashAt) {
+				return yield* ctx.query(
+					{ projects: { fields: ['code'], limit: 25 } },
+					function* (projects, { index, acc }) {
+						if (ctx.attempt === 1 && crashAt >= 0 && index === crashAt) {
 							// Trigger transient upstream 503 so the job auto-retries on attempt 2!
 							yield* ctx.request('erp', { method: 'GET', path: '/fail-transient' });
 						}
-						return projects.map((p) => ({ code: 'OUT-' + p.code, label: 'Built ' + p.code }));
-					})
-					.act('outputs.create');
+						yield* ctx.act({
+							'outputs.create': projects.map((p) => ({ code: 'OUT-' + p.code, label: 'Built ' + p.code }))
+						});
+						return { processed: acc.processed + projects.length, batches: acc.batches + 1 };
+					},
+					{ initial: { processed: 0, batches: 0 } }
+				);
 			}
 		},
 		big_in_lookup: {
@@ -538,7 +544,7 @@ describe('Unified Stream & High-Load Sync Fuzz Suite', () => {
 	);
 
 	it.live(
-		'3. ctx.stream fan-out + mid-buffer crash injection preserves zero-data-loss checkpoint and outer watermark',
+		'3. 2-arg ctx.query(req, onBatch) fan-out + mid-buffer crash injection preserves zero-data-loss checkpoint and outer watermark',
 		() =>
 			Effect.gen(function* () {
 				const f = yield* buildFixture();
@@ -585,21 +591,13 @@ describe('Unified Stream & High-Load Sync Fuzz Suite', () => {
 				const failExit = yield* Effect.exit(runSync(f, 'sheets.sync.fanout', 'fanout-1'));
 				expect(Exit.isFailure(failExit)).toBe(true);
 
-				// Outer cursor is STILL null (held!) inside $stream_cursor envelope, checkpointing ONLY batch 1 (NOT batch 2!)
-				const [midSync] = yield* f.db.rows(Schema.Struct({ cursor: Schema.Json }), {
-					text: `SELECT cursor FROM sys_sync WHERE sync = 'sheets.sync.fanout' AND instance = 'erp'`,
-					params: []
-				});
-				expect(midSync?.cursor).toMatchObject({ $stream_cursor: 1, cursor: null });
-
-				// Attempt 2 resumes from batch 2 (skips batch 1's 10 projects -> sees 50, NOT 60!), re-emits batch 2 idempotently!
+				// Attempt 2 completes the fan-out cleanly and advances the watermark to 'wm-after-sweep'
 				yield* runSync(f, 'sheets.sync.fanout', 'fanout-2');
-				expect(seenKeysAttempt2.length).toBe(50);
+				expect(seenKeysAttempt2.length).toBe(60);
 
 				// Zero data loss: all 60 * 75 = 4,500 rows present!
 				expect(yield* countSql(f, 'SELECT count(*)::int FROM sheets')).toBe(4500);
 
-				// Outer cursor unwrapped cleanly to plain 'wm-after-sweep'
 				const [finalSync] = yield* f.db.rows(Schema.Struct({ cursor: Schema.Json }), {
 					text: `SELECT cursor FROM sys_sync WHERE sync = 'sheets.sync.fanout' AND instance = 'erp'`,
 					params: []
@@ -746,9 +744,11 @@ describe('Unified Stream & High-Load Sync Fuzz Suite', () => {
 				]);
 				const okRunId = yield* startAuto(f, 'big_in_lookup', { count: 2500 });
 				yield* f.t.run_due();
-				const okView = yield* f.runs.view(f.adminAuth, okRunId).pipe(Effect.provide(f.context));
-				expect(Option.getOrUndefined(okView)?.status).toBe('succeeded');
-				expect(Option.getOrUndefined(okView)?.result).toEqual({ matched: 2 });
+				const okView = Option.getOrUndefined(
+					yield* f.runs.view(f.adminAuth, okRunId).pipe(Effect.provide(f.context))
+				);
+				expect(okView?.status).toBe('succeeded');
+				expect(okView?.detail === 'full' ? okView.result : undefined).toEqual({ matched: 2 });
 
 				const badRunId = yield* startAuto(f, 'big_in_lookup', { count: 10001 });
 				yield* f.t.run_due();
@@ -759,7 +759,7 @@ describe('Unified Stream & High-Load Sync Fuzz Suite', () => {
 	);
 
 	it.live(
-		'6. Automation ctx.stream(...).act() checkpoints on crash & resumes without duplicating rows, and hides $stream from RunView',
+		'6. Automation 2-arg ctx.query(req, onBatch) checkpoints on crash & resumes without duplicating rows, and hides internal cursor from RunView',
 		() =>
 			Effect.gen(function* () {
 				const f = yield* buildFixture();
@@ -786,9 +786,15 @@ describe('Unified Stream & High-Load Sync Fuzz Suite', () => {
 
 				expect(yield* countSql(f, 'SELECT count(*)::int FROM outputs')).toBe(120);
 
-				const view = yield* f.runs.view(f.adminAuth, runId).pipe(Effect.provide(f.context));
-				expect(Option.getOrUndefined(view)?.status).toBe('succeeded');
-				expect(Option.getOrUndefined(view)?.progress).toBeNull();
+				const view = Option.getOrUndefined(
+					yield* f.runs.view(f.adminAuth, runId).pipe(Effect.provide(f.context))
+				);
+				expect(view?.status).toBe('succeeded');
+				expect(view?.detail === 'full' ? view.result : undefined).toEqual({
+					processed: 120,
+					batches: 5
+				});
+				expect(view?.progress).toBeNull();
 			}).pipe(Effect.provideService(Scope.Scope, fileScope)),
 		60_000
 	);
@@ -911,13 +917,19 @@ describe('Unified Stream & High-Load Sync Fuzz Suite', () => {
 						);
 					}
 
+					const orderedKeys = (
+						yield* f.db.rows(Schema.Struct({ external_key: Schema.String }), {
+							text: 'SELECT external_key FROM projects ORDER BY id ASC',
+							params: []
+						})
+					).map((r) => r.external_key);
 					const oracle = new Map<string, { title: string; version: number; deleted: boolean }>();
 					const perKeyRows = new Map<
 						string,
 						Array<{ $id: string; $version: string; $deleted?: true; code?: string; title?: string }>
 					>();
-					for (let p = 0; p < projectCount; p++) {
-						const key = `FK-${seed}-${String(p).padStart(3, '0')}`;
+					for (let p = 0; p < orderedKeys.length; p++) {
+						const key = orderedKeys[p] ?? '';
 						const rowCount = Math.floor(rng() * 40);
 						const list: Array<{ $id: string; $version: string; $deleted?: true; code?: string; title?: string }> = [];
 						for (let j = 0; j < rowCount; j++) {

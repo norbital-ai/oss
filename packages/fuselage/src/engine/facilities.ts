@@ -7,6 +7,7 @@ import {
 	DecisionRequestSchema,
 	type EmbedInput,
 	FacilityFailure,
+	type IngestOptions,
 	PAPER_SIZES,
 	Port,
 	type PortFailure,
@@ -530,7 +531,7 @@ function facility_dispatch(ports: FacilityPorts): Facilities['Service']['dispatc
 					);
 				case 'convert.ingest': {
 					const row = yield* rowOf(first);
-					const { for: owner, ...options } = yield* decode(
+					const { for: owner, password, entry, pictures, page, diarize, language, speakers, prompt } = yield* decode(
 						Schema.Struct({
 							for: Schema.optionalKey(Schema.String),
 							pictures: Schema.optionalKey(Schema.Boolean),
@@ -545,6 +546,29 @@ function facility_dispatch(ports: FacilityPorts): Facilities['Service']['dispatc
 						given ?? {},
 						'convert.ingest takes { for?, pictures?, page?, password?, entry?, diarize?, language?, speakers?, prompt? }'
 					);
+					const hasAudio =
+						diarize !== undefined || language !== undefined || speakers !== undefined || prompt !== undefined;
+					const modes = (pictures !== undefined ? 1 : 0) + (page !== undefined ? 1 : 0) + (hasAudio ? 1 : 0);
+					if (modes > 1)
+						return yield* Effect.fail(
+							FacilityFailure.invalid('convert.ingest cannot combine pictures, page, and audio options')
+						);
+					const common = {
+						...(password === undefined ? {} : { password }),
+						...(entry === undefined ? {} : { entry })
+					};
+					const options: IngestOptions =
+						page !== undefined
+							? { ...common, page }
+							: hasAudio
+								? {
+										...common,
+										...(diarize === undefined ? {} : { diarize }),
+										...(language === undefined ? {} : { language }),
+										...(speakers === undefined ? {} : { speakers }),
+										...(prompt === undefined ? {} : { prompt })
+									}
+								: { ...common, ...(pictures === undefined ? {} : { pictures }) };
 					if (ports.convert.ingest === undefined)
 						return yield* Port.unavailable('convert.ingest', 'the host provides no ingest');
 					const bytes = yield* ports.files.get(row.key, LIMITS.storedFileBytes);

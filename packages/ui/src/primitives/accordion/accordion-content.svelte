@@ -8,14 +8,14 @@
 	let {
 		class: className,
 		children,
-		force_mount = true,
-		hidden_until_found = false,
+		reveal = 'unmount',
 		...restProps
 	}: HTMLAttributes<HTMLDivElement> & {
-		/** Keep the transition container mounted cleanly (default `true`). */
-		force_mount?: boolean;
-		/** Keep closed content findable via Ctrl/Cmd+F (`hidden="until-found"` + `beforematch` reveal). */
-		hidden_until_found?: boolean;
+		/**
+		 * `'unmount'` (default): removes closed body from DOM and slides open on expand.
+		 * `'hidden-until-found'`: keeps closed body mounted with `hidden="until-found"` for Ctrl/Cmd+F reveal.
+		 */
+		reveal?: 'unmount' | 'hidden-until-found';
 		/** Collapsible body content. */
 		children?: Snippet;
 	} = $props();
@@ -24,7 +24,7 @@
 	const open = $derived(item?.open ?? false);
 </script>
 
-{#if hidden_until_found && force_mount}
+{#if reveal === 'hidden-until-found'}
 	<div
 		id={item?.content_id}
 		role="region"

@@ -8,7 +8,7 @@
 	import { Effect, Schedule, Stream } from 'effect';
 	import { attach, fork } from '@norbital-ai/ui/effect';
 	import type { Snippet } from 'svelte';
-	import { Badge, Button, Icon } from '@norbital-ai/ui';
+	import { Badge, Button, Icon, toast } from '@norbital-ai/ui';
 	import { Center, Inline, Scroll, Stack } from '@norbital-ai/ui/layout';
 	import type { DeviceRequirement } from '../decl/runtime/app.ts';
 	import type { DeviceAccess, DeviceAccessState } from './device-access.ts';
@@ -85,6 +85,11 @@
 				? access.open_settings(requirement)
 				: access.request(requirement)
 			).pipe(
+				Effect.catchTag('DeviceAccessFailure', (error) =>
+					Effect.sync(() => {
+						toast.error(error.message);
+					})
+				),
 				Effect.ensuring(
 					Effect.sync(() => {
 						busy = null;

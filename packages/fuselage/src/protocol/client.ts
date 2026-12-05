@@ -20,6 +20,7 @@ export function browserTransport(options: {
 	base?: string;
 	fetch?: typeof fetch;
 	http_client?: HttpClient.HttpClient;
+	on_billing_paused?: () => void;
 }) {
 	const send: typeof fetch = options.fetch ?? ((input, init) => fetch(input, init));
 	const json = (response: HttpClientResponse.HttpClientResponse) =>
@@ -102,6 +103,11 @@ export function browserTransport(options: {
 							() => retried(reply, BUSY_BUDGET_MILLIS),
 							() => SubscriptionRef.update(updating, (n) => n - 1)
 						)
+			),
+			Effect.tap((reply) =>
+				Effect.sync(() => {
+					if (reply.status === 402) options.on_billing_paused?.();
+				})
 			),
 			Effect.map(({ status, body }) => ({ status, body }))
 		);

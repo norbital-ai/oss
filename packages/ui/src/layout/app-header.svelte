@@ -7,8 +7,7 @@
 <script lang="ts" module>
 	import type { Snippet } from 'svelte';
 
-	/** The shared app banner, identity and scope controls used by workspace and host shells. */
-	interface AppHeaderProps {
+	type AppHeaderBaseProps = {
 		/**
 		 * App banner image (`fuselage:banner`). Decorative only — copy sits on the dark scrim.
 		 * Optional: without one the header keeps its base wash and stays legible.
@@ -28,19 +27,43 @@
 		 * the part the shell cannot know.
 		 */
 		actions?: Snippet | undefined;
-		/** The phone's top bar: one line, the banner behind it, the description behind an info button, the actions in a popover. */
-		compact?: boolean;
-		/** Opens or closes the compact page scope during a walkthrough. Clear it to return control to the user. */
-		scope_reveal?: { open: boolean } | null;
-		/** The accessible name of the compact actions button. */
-		actions_label?: string;
-		/** Shell controls before the identity (the navigation button). Compact only. */
-		leading?: Snippet;
-		/** Shell controls after the identity (the bell, Norbius). Compact only. */
-		trailing?: Snippet;
 		/** Classes for the header element. */
 		class?: string;
-	}
+	};
+
+	/** The shared app banner, identity and scope controls used by workspace and host shells. */
+	type AppHeaderProps = AppHeaderBaseProps &
+		(
+			| {
+					/** The phone's top bar: one line, the banner behind it, the description behind an info button, the actions in a popover. */
+					compact: true;
+					/** Opens or closes the compact page scope during a walkthrough. Clear it to return control to the user. */
+					scope_reveal?: { open: boolean } | null;
+					/** The accessible name of the compact actions button. */
+					actions_label?: string;
+					/** Shell controls before the identity (the navigation button). Compact only. */
+					leading?: Snippet;
+					/** Shell controls after the identity (the bell, Norbius). Compact only. */
+					trailing?: Snippet;
+			  }
+			| {
+					/** Desktop hero mode: compact-only chrome and labels are disallowed. */
+					compact?: false;
+					scope_reveal?: never;
+					actions_label?: never;
+					leading?: never;
+					trailing?: never;
+			  }
+			| {
+					/** Responsive header toggling between hero and compact modes. */
+					compact: boolean;
+					/** The accessible name of the compact actions button when compact is active. */
+					actions_label?: string;
+					scope_reveal?: never;
+					leading?: never;
+					trailing?: never;
+			  }
+		);
 </script>
 
 <script lang="ts">

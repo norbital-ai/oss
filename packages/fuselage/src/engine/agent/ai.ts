@@ -316,12 +316,26 @@ const FindInput = Schema.Struct({
 });
 const DiffInput = Schema.Struct({ path: Schema.optionalKey(Schema.String) });
 const RefuseInput = Schema.Struct({ message: Schema.NonEmptyString });
-const EditOp = Schema.Struct({
-	path: Schema.String,
-	set: Schema.optionalKey(Schema.Json),
-	remove: Schema.optionalKey(Schema.Literal(true)),
-	append: Schema.optionalKey(Schema.Json)
-});
+export const EditOp = Schema.Union([
+	Schema.Struct({
+		path: Schema.String,
+		set: Schema.Json,
+		remove: Schema.optionalKey(Schema.Never),
+		append: Schema.optionalKey(Schema.Never)
+	}),
+	Schema.Struct({
+		path: Schema.String,
+		remove: Schema.Literal(true),
+		set: Schema.optionalKey(Schema.Never),
+		append: Schema.optionalKey(Schema.Never)
+	}),
+	Schema.Struct({
+		path: Schema.String,
+		append: Schema.Json,
+		set: Schema.optionalKey(Schema.Never),
+		remove: Schema.optionalKey(Schema.Never)
+	})
+]);
 /** The empty answer a structured inference starts from, by the output's kind. */
 const emptyOf = (k: Kind): Json =>
 	k.many === true
@@ -343,8 +357,6 @@ type Edited = Result.Result<Json | undefined, EditRefused>;
 export function applyEdit(draft: Json, op: typeof EditOp.Type, kind: Kind): Result.Result<Json, EditRefused> {
 	const refused = (message: string) => Result.fail(new EditRefused({ message }));
 	const fail = (why: string) => refused(`${op.path || '/'}: ${why}`);
-	if ([op.set, op.remove, op.append].filter((v) => v !== undefined).length !== 1)
-		return fail('give exactly one of set, remove and append');
 	const segs = segments(op.path);
 	if (segs === undefined) return fail('a path is "" or starts with "/"');
 	const fits = (k: Kind, value: Json, at: readonly string[]): Result.Result<Json, EditRefused> => {
@@ -362,12 +374,12 @@ export function applyEdit(draft: Json, op: typeof EditOp.Type, kind: Kind): Resu
 			: Result.succeed(v);
 	};
 	const target = (current: Json | undefined, k: Kind, keyed: string | undefined): Edited => {
-		if (op.remove === true) {
+		if ('remove' in op && op.remove === true) {
 			if (segs.length === 0) return fail('cannot remove the whole answer');
 			if (current === undefined) return fail('nothing is there');
 			return Result.succeed(undefined);
 		}
-		if (op.append !== undefined) {
+		if ('append' in op && op.append !== undefined) {
 			const list = current ?? [];
 			if (!isList(list)) return fail('append adds to a list, and this is not one');
 			const key = keyOf(k);
@@ -375,7 +387,7 @@ export function applyEdit(draft: Json, op: typeof EditOp.Type, kind: Kind): Resu
 			const item = fits(childKind(k, '', list) ?? ANY, op.append, [...segs, String(list.length)]);
 			return Result.isFailure(item) ? item : Result.succeed([...list, item.success]);
 		}
-		let value = op.set ?? null;
+		let value: Json = op.set;
 		const seg = segs.at(-1);
 		if (keyed !== undefined && seg !== undefined && isObj(value)) {
 			const own = keyText(value, keyed);
@@ -388,7 +400,7 @@ export function applyEdit(draft: Json, op: typeof EditOp.Type, kind: Kind): Resu
 		const seg = segs[i];
 		if (seg === undefined) return target(current, k, keyed);
 		const here = pointer(segs.slice(0, i)) || '/';
-		if ((current === undefined || current === null) && op.remove === true)
+		if ((current === undefined || current === null) && 'remove' in op && op.remove === true)
 			return fail(`nothing is at ${here}`);
 		const holder: Json = current ?? (k.many === true ? [] : {});
 		const child = childKind(k, seg, holder);
@@ -399,6 +411,7 @@ export function applyEdit(draft: Json, op: typeof EditOp.Type, kind: Kind): Resu
 			// a new key of a keyed list, or the next index of a plain one, adds the item
 			const adds =
 				i === segs.length - 1 &&
+				'set' in op &&
 				op.set !== undefined &&
 				(key !== undefined || seg === String(holder.length));
 			if (index < 0 && !adds) return fail(`${here} has no item "${seg}"`);
@@ -451,7 +464,13 @@ type Rule = { expression: string; message: string };
 type SchemaOutput = { json_schema: Json; rules?: readonly Rule[] };
 
 const Rules = Schema.Array(Schema.Struct({ expression: Schema.String, message: Schema.String }));
-const InferOutput = Schema.Union([
+const StructuredKind = KindSchema.check(
+	Schema.makeFilter((k): k is Exclude<Kind, { readonly kind: 'text' }> => k.kind !== 'text')
+);
+const TextKind = KindSchema.check(
+	Schema.makeFilter((k): k is Extract<Kind, { readonly kind: 'text' }> => k.kind === 'text')
+);
+const StructuredOutput = Schema.Union([
 	Schema.StructWithRest(
 		Schema.Struct({ json_schema: Schema.Json, rules: Schema.optionalKey(Rules) }),
 		[
@@ -461,21 +480,32 @@ const InferOutput = Schema.Union([
 			)
 		]
 	),
-	KindSchema
+	StructuredKind
 ]);
-/** `ai.sys_2.infer`'s arguments; `tools` names the host tools a run lends it (the run's gate, `runs/index.ts`). */
-export const InferArgs = Schema.Struct({
+const InferArgsCommon = {
 	tools: Schema.optionalKey(Schema.Array(Schema.String)),
 	model: Schema.optionalKey(Schema.String),
 	system: Schema.optionalKey(Schema.String),
 	prompt: Schema.optionalKey(Schema.String),
 	files: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String }))),
-	output: Schema.optionalKey(InferOutput),
-	rules: Schema.optionalKey(Rules),
-	initial: Schema.optionalKey(Schema.Json),
 	steps: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_STEPS }))),
 	label: Schema.optionalKey(Schema.String)
-});
+};
+/** `ai.sys_2.infer`'s arguments; `tools` names the host tools a run lends it (the run's gate, `runs/index.ts`). */
+export const InferArgs = Schema.Union([
+	Schema.Struct({
+		...InferArgsCommon,
+		output: StructuredOutput,
+		rules: Schema.optionalKey(Rules),
+		initial: Schema.optionalKey(Schema.Json)
+	}),
+	Schema.Struct({
+		...InferArgsCommon,
+		output: Schema.optionalKey(TextKind),
+		rules: Schema.optionalKey(Schema.Never),
+		initial: Schema.optionalKey(Schema.Never)
+	})
+]);
 export const inferArgsOf = Schema.decodeUnknownOption(InferArgs);
 /** Keywords whose error repeats its children's. */
 const CONTAINERS = new Set([
@@ -517,7 +547,7 @@ function schemaChecker(
 function ruleChecker(
 	properties: readonly string[],
 	rules: readonly Rule[]
-): string | ((value: Json) => string[]) {
+): string | ((value: Json) => Effect.Effect<string[]>) {
 	const scope = context(
 		Object.fromEntries(properties.map((p) => [p, { kind: 'json', optional: true } as const])),
 		{ numbers: 'float' }
@@ -531,22 +561,29 @@ function ruleChecker(
 		if ('error' in program) return `rule "${rule.message}" (${rule.expression}): ${program.error}`;
 		programs.push({ rule, program });
 	}
-	return (value) => {
-		const held = Predicate.isObject(value) ? value : {};
-		return programs
-			.filter(({ program }) =>
-				Result.getOrElse(
-					Result.try({
-						try: () =>
-							evaluate(program, Object.fromEntries(properties.map((p) => [p, held[p] ?? null]))) ===
-							false,
-						catch: (cause) => cause
-					}),
-					() => false
-				)
-			)
-			.map(({ rule }) => `rule broken: ${rule.message} (${rule.expression})`);
-	};
+	return (value) =>
+		Effect.gen(function* () {
+			const held = Predicate.isObject(value) ? value : {};
+			const scopeValues = Object.fromEntries(properties.map((p) => [p, held[p] ?? null]));
+			const broken: string[] = [];
+			for (const { rule, program } of programs) {
+				const outcome = Result.try({
+					try: () => evaluate(program, scopeValues),
+					catch: (cause) => cause
+				});
+				if (Result.isFailure(outcome)) {
+					yield* Effect.logWarning('CEL rule evaluation failed; skipping rule', {
+						expression: rule.expression,
+						message: rule.message,
+						error: outcome.failure instanceof Error ? outcome.failure.message : String(outcome.failure)
+					});
+					continue;
+				}
+				if (outcome.success === false)
+					broken.push(`rule broken: ${rule.message} (${rule.expression})`);
+			}
+			return broken;
+		});
 }
 
 /**
@@ -667,8 +704,6 @@ export function infer_facility(
 				? a.output
 				: undefined;
 		const structured = schemaOut !== undefined || out !== undefined;
-		if (a.initial !== undefined && !structured)
-			return invalid('initial requires a structured output');
 		if (!structured && refs.length > MODEL_FILES.count)
 			return invalid(
 				`a text answer reads at most ${MODEL_FILES.count} files; ask for a structured output to read more`
@@ -790,7 +825,7 @@ export function infer_facility(
 		const finishingOffers = finishing.map(({ name, description, input }) => ({ name, description, input }));
 		const behaviorOf = new Map(definitions.map((tool): [string, ToolBehavior] => [tool.name, tool.behavior]));
 		/** The draft checked against `output` and the rules: every offending field named, as keyed pointers. */
-		const decoded = (raw: Json): CrossAnswer => {
+		const decoded = Effect.fnUntraced(function* (raw: Json): Effect.fn.Return<CrossAnswer> {
 			let problems: string[];
 			let value = raw;
 			if (check !== undefined) problems = check(value);
@@ -802,13 +837,13 @@ export function infer_facility(
 					(p) => `${keyedPath(v, out, p.path.split('.').slice(1)) || '/'}: ${p.message}`
 				);
 			}
-			problems.push(...ruled(value));
+			problems.push(...(yield* ruled(value)));
 			return problems.length === 0
 				? { ok: true, value }
 				: invalid(
 						`the answer does not match the output: ${problems.join('; ')}. Fix these with ${EDIT} at those paths and call ${SUBMIT} again in the same reply`
 					);
-		};
+		});
 
 		// the transcript reaches the host as it grows: each batch's new messages before every model turn and at its end
 		const recorded = new WeakMap<AiMessage[], number>();
@@ -841,10 +876,14 @@ export function infer_facility(
 		};
 		const validated = (raw: Json): Effect.Effect<CrossAnswer, PortFailure> =>
 			Effect.gen(function* () {
-				const base = decoded(raw);
+				const base = yield* decoded(raw);
 				if (!base.ok || options.validate === undefined) return base;
 				return yield* options.validate(base.value);
 			});
+		type BatchPhase =
+			| { readonly _tag: 'Working'; readonly turns: number }
+			| { readonly _tag: 'Draining'; readonly finals: number }
+			| { readonly _tag: 'Done' };
 		/** One conversation over one batch of files; a batch before the last hands back its draft unchecked. */
 		const batch = Effect.fn('Ai.inferBatch')(function* (
 			files: { mime: string; bytes: Uint8Array }[],
@@ -859,15 +898,12 @@ export function infer_facility(
 				failures = 0,
 				stalls = 0,
 				idles = 0,
-				turns = 0,
-				spent = false,
-				finals = 0,
-				finished = false,
+				phase: BatchPhase = { _tag: 'Working', turns: 0 },
 				refused = false,
 				last: CrossAnswer | undefined;
 			for (;;) {
 				// `steps` spent and the final, tool-less turn answered without a valid answer: a draft that holds one still stands
-				if (finished) {
+				if (phase._tag === 'Done') {
 					// the value the call started from, with the last edit to it refused, is nobody's answer
 					const untouched = refused && draft === original;
 					const held = structured && !untouched ? yield* settle(draft) : undefined;
@@ -882,8 +918,11 @@ export function infer_facility(
 				// the CPU budget is a step's, not a run's: a long inference is many small steps, as an agent's turn is
 				yield* (yield* RunUnits).next();
 				if (options.onProgress !== undefined)
-					yield* options.onProgress({ kind: 'thinking', turn: turns + 1 });
-				const offeredTools = spent ? finishingOffers : offered;
+					yield* options.onProgress({
+						kind: 'thinking',
+						turn: phase._tag === 'Working' ? phase.turns + 1 : stepLimit + 1
+					});
+				const offeredTools: typeof offered = phase._tag === 'Working' ? offered : finishingOffers;
 				const stepped = yield* model_step(modelCall(
 					ai,
 					{
@@ -943,7 +982,12 @@ export function infer_facility(
 					messages.push({ role: 'assistant', content: stepped.segment.text });
 					continue;
 				}
-				finished = spent && (calls.length === 0 || ++finals >= FINAL_TURNS);
+				if (phase._tag === 'Draining') {
+					phase =
+						calls.length === 0 || phase.finals + 1 >= FINAL_TURNS
+							? { _tag: 'Done' }
+							: { _tag: 'Draining', finals: phase.finals + 1 };
+				}
 				carry = undefined;
 				if (r.tool_calls.length > 0) {
 					const before = JSON.stringify(draft);
@@ -1075,12 +1119,18 @@ export function infer_facility(
 											: `${t.slice(0, SHOWN)}… (shortened: read the path)`;
 									};
 									result = {
-										changes: changes.slice(0, CHANGES).map((change) => ({
-										path: change.path,
-										kind: change.kind,
-										...(change.before === undefined ? {} : { before: shown(change.before) }),
-										...(change.after === undefined ? {} : { after: shown(change.after) })
-									})),
+										changes: changes.slice(0, CHANGES).map((change) =>
+											change.kind === 'added'
+												? { path: change.path, kind: change.kind, after: shown(change.after) }
+												: change.kind === 'removed'
+													? { path: change.path, kind: change.kind, before: shown(change.before) }
+													: {
+															path: change.path,
+															kind: change.kind,
+															before: shown(change.before),
+															after: shown(change.after)
+														}
+										),
 										...(changes.length > CHANGES
 											? { more: `${changes.length - CHANGES} more: narrow with path` }
 											: {})
@@ -1107,7 +1157,8 @@ export function infer_facility(
 									result = { refused: true, message };
 								}
 							} else {
-								const tool = spent ? undefined : tools.find((t) => t.name === c.name);
+								const tool =
+									phase._tag === 'Working' ? tools.find((t) => t.name === c.name) : undefined;
 								result =
 									tool === undefined
 										? { error: `there is no tool '${c.name}'` }
@@ -1157,15 +1208,19 @@ export function infer_facility(
 							);
 					} else stalls = 0;
 					// the step budget ends the tools: one final turn answers
-					if (!spent && ++turns >= stepLimit) {
-						spent = true;
-						const budget = `Your tool budget of ${stepLimit} steps is spent`;
-						messages.push({
-							role: 'user',
-							content: structured
-								? `${budget}: no more tools. Finish the answer now with ${EDIT} from what you have found, and call ${SUBMIT} in this reply.`
-								: `${budget}: no more tools. Give your answer now from what you have found.`
-						});
+					if (phase._tag === 'Working') {
+						if (phase.turns + 1 >= stepLimit) {
+							phase = { _tag: 'Draining', finals: 0 };
+							const budget = `Your tool budget of ${stepLimit} steps is spent`;
+							messages.push({
+								role: 'user',
+								content: structured
+									? `${budget}: no more tools. Finish the answer now with ${EDIT} from what you have found, and call ${SUBMIT} in this reply.`
+									: `${budget}: no more tools. Give your answer now from what you have found.`
+							});
+						} else {
+							phase = { _tag: 'Working', turns: phase.turns + 1 };
+						}
 					}
 					continue;
 				}
@@ -1243,11 +1298,12 @@ export function infer_facility(
 		});
 		// the stall window: STALL_MS without progress ends the inference, with the answer its draft already holds if any
 		const stalled = Effect.gen(function* (): Effect.fn.Return<CrossAnswer, PortFailure> {
-			for (;;) {
+			yield* Effect.suspend(() => {
 				const quiet = clock.currentTimeMillisUnsafe() - progressed;
-				if (quiet >= STALL_MS) break;
-				yield* Effect.sleep(STALL_MS - quiet);
-			}
+				return quiet >= STALL_MS
+					? Effect.succeed(true)
+					: Effect.sleep(STALL_MS - quiet).pipe(Effect.as(false));
+			}).pipe(Effect.repeat({ until: (done) => done }));
 			const held = structured ? yield* validated(draft) : undefined;
 			return held?.ok === true
 				? held

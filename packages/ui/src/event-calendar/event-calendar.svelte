@@ -200,7 +200,6 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 		y: number;
 		top: number;
 		h: number;
-		moved: boolean;
 	};
 	let drag = $state<Drag | null>(null);
 	let grid = $state<HTMLElement | null>(null);
@@ -239,8 +238,7 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 					y0: p.y,
 					y: p.y,
 					top,
-					h: event === undefined ? 0 : px(event.end, day) - top,
-					moved: true
+					h: event === undefined ? 0 : px(event.end, day) - top
 				};
 				return true;
 			},
@@ -251,7 +249,6 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 				drag = {
 					...drag,
 					y: q.y,
-					moved: true,
 					col: drag.mode === 'move' && n > 1 ? q.col : drag.col
 				};
 			},
@@ -322,7 +319,7 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 		return { top: d.top, h: Math.max((hour_height * snap_minutes) / 60, snap(d.h + dy)) };
 	}
 	const preview = $derived(
-		drag?.moved === true && !readonly && (drag.mode === 'create' || drag.event.editable !== false) ? rect(drag) : null
+		drag !== null && !readonly && (drag.mode === 'create' || drag.event.editable !== false) ? rect(drag) : null
 	);
 
 	// ── month ──
@@ -712,7 +709,7 @@ Events on a day, week or month grid: timed boxes, all-day bars, month pills; dra
 									class={cn(
 										'absolute overflow-hidden rounded-md border bg-card text-left transition-colors hover:border-input',
 										editable ? 'cursor-grab active:cursor-grabbing' : 'cursor-default',
-										drag !== null && drag.mode !== 'create' && drag.event.id === e.id && drag.moved && 'opacity-40'
+										drag !== null && drag.mode !== 'create' && drag.event.id === e.id && 'opacity-40'
 									)}
 									style:top="{top}px"
 									style:height="{Math.max(12, px(e.end, d) - top)}px"

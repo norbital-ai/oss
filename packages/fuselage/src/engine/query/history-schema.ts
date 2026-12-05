@@ -50,6 +50,24 @@ const ComputedHistoryKind = Schema.Struct({
 	kind: Schema.Literals(['text', 'int', 'decimal', 'money', 'bool', 'date', 'instant']),
 	scale: Schema.optionalKey(Schema.Number)
 });
+const computedHistoryKind = (spec: typeof ComputedHistoryKind.Type): FieldSpec => {
+	switch (spec.kind) {
+		case 'decimal':
+			return { kind: 'decimal', scale: spec.scale ?? 2 };
+		case 'text':
+			return { kind: 'text' };
+		case 'int':
+			return { kind: 'int' };
+		case 'money':
+			return { kind: 'money' };
+		case 'bool':
+			return { kind: 'bool' };
+		case 'date':
+			return { kind: 'date' };
+		case 'instant':
+			return { kind: 'instant' };
+	}
+};
 /** Computed values are displayed as written, without executing an archived expression or tenant renderer. */
 export function historyKinds(version: HistorySchema): Readonly<Record<string, FieldSpec>> {
 	const kinds: Record<string, FieldSpec> = {};
@@ -59,13 +77,12 @@ export function historyKinds(version: HistorySchema): Readonly<Record<string, Fi
 	}
 	for (const [name, archived] of Object.entries(version.definition.computed ?? {})) {
 		const spec = Schema.decodeUnknownResult(ComputedHistoryKind)(archived);
-		if (Result.isSuccess(spec)) kinds[name] = spec.success.kind === 'decimal'
-			? { kind: 'decimal', scale: spec.success.scale ?? 2 } : { kind: spec.success.kind };
+		if (Result.isSuccess(spec)) kinds[name] = computedHistoryKind(spec.success);
 	}
 	return kinds;
 }
 
-export function historicalValue(kind: FieldSpec | undefined, value: Json): Json {
+function historicalValue(kind: FieldSpec | undefined, value: Json): Json {
 	return kind === undefined ? value : storedWireValue(field_info('', kind), value) ?? value;
 }
 

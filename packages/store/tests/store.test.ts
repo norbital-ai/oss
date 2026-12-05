@@ -599,4 +599,19 @@ describe('Store over a schema value', () => {
 				).toContain("'total' takes a decimal");
 			})
 	);
+
+	it.effect('fails internal when a write result row is missing or malformed', () =>
+		Effect.gen(function* () {
+			const stmt = yield* db.update('customer', {
+				where: { code: { eq: 'A' } },
+				set: { name: 'Changed' },
+				observed: 1
+			});
+			expect((yield* Effect.flip(stmt.decode([]))).code).toBe('internal');
+			expect((yield* Effect.flip(stmt.decode([{ matched: 1 }]))).code).toBe('internal');
+			expect((yield* Effect.flip(stmt.decode([{ j: [] }]))).code).toBe('internal');
+			expect((yield* Effect.flip(stmt.decode([{ j: [], matched: 'bad' }]))).code).toBe('internal');
+			expect((yield* Effect.flip(stmt.decode([{ j: [], matched: '1' }]))).code).toBe('stale');
+		})
+	);
 });

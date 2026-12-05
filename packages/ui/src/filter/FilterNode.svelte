@@ -5,6 +5,7 @@
 	// Each condition is one editable sentence. Scope headers explain how their child conditions combine.
 	// The field, operator, label, value and quantifier choices all come from the engine's catalogue (`filter.options`),
 	// so the builder can author exactly what a description may be asked for.
+	import { Schema } from 'effect';
 	import * as Popover from '../primitives/popover/index.js';
 	import { tick } from 'svelte';
 	import AddFilter from './AddFilter.svelte';
@@ -13,7 +14,7 @@
 	import Editor from '../kinds/editor.svelte';
 	import CodeEditor from '../editors/code-editor.svelte';
 	import Combobox from '../primitives/combobox/combobox.svelte';
-	import type { Value } from '../kinds/kind.js';
+	import { isPoint, type Value } from '../kinds/kind.js';
 	import Picker from '../kinds/picker.svelte';
 	import { create_disclosure, create_floating, create_listbox } from '../behaviors/index.js';
 	import { cn } from '../primitives/utils.js';
@@ -21,7 +22,7 @@
 	import FieldPicker from './FieldPicker.svelte';
 	import { selectField, selectOperator, selectQuantifier, aggregateValue, aggFn, aggOf } from './edit.js';
 	import { argKind, fieldsFor, litKind, operandsFor, operatorsFor, OP_LABEL, varError, variableOf, variablesFor, type FilterVariables } from './operators.js';
-	import { taggedArg, type Arg, type RawArg, type Cmp, type Node, type Op, type Quant } from './node.js';
+	import { CmpSchema, isManyScope, taggedArg, type Arg, type ManyScopeNode, type Node, type Op, type Quant } from './node.js';
 	import { childOf, manyAt, manyOffers, offersFor, resolve, type FilterStep, type Offer, type Resolved } from './catalog.js';
 	import { localizedOp, QUANT_LABEL, radiusText } from './text.js';
 	import FilterNode from './FilterNode.svelte';
@@ -79,12 +80,15 @@
 	const OPERAND_LABEL = { lit: 'a value', var: 'a variable', field: 'a field' } as const;
 	const QUANTS: readonly Quant[] = ['some', 'none', 'every', 'count', 'sum', 'min', 'max', 'avg'];
 
+	type ScopeNode = Extract<Node, { t: 'group' }> | ManyScopeNode;
+	type VarInputState =
+		| { readonly mode: 'idle' }
+		| { readonly mode: 'picking'; readonly query: string }
+		| { readonly mode: 'editing'; readonly draft: string };
+
 	const blank: Node = { t: 'cond', path: '', op: 'eq', arg: null };
-	/** What follows a typed `@` in a value position (`null`: no variable menu open). */
-	let variable = $state<string | null>(null);
+	let varState = $state<VarInputState>({ mode: 'idle' });
 	let varInputEl = $state<HTMLInputElement | null>(null);
-	/** The variable expression being edited in its chip (`null`: not editing). */
-	let draft = $state<string | null>(null);
 	const condResolved = $derived(
 		node.t === 'cond' && node.path !== '' ? resolve(catalog, model, node.path) : null
 	);
@@ -97,9 +101,11 @@
 			? variablesFor(condResolved, node.op, variables)
 			: []
 	);
-	const matchingVariables = $derived(
-		variable === null ? [] : condPresets.filter((v) => v.name.startsWith(variable ?? ''))
-	);
+	const matchingVariables = $derived.by(() => {
+		if (varState.mode !== 'picking') return [];
+		const { query } = varState;
+		return condPresets.filter((v) => v.name.startsWith(query));
+	});
 	const varListbox = create_listbox({
 		items: () => matchingVariables.map((v) => ({ value: v.name, label: v.name })),
 		focus: 'virtual',
@@ -108,7 +114,7 @@
 			const match = matchingVariables.find((v) => v.name === item.value);
 			if (match !== undefined) {
 				setArg(match.arg);
-				variable = null;
+				varState = { mode: 'idle' };
 			}
 		}
 	});
@@ -121,7 +127,7 @@
 				)
 	);
 	const varFloating = create_floating({
-		open: () => variable !== null,
+		open: () => varState.mode === 'picking',
 		anchor: () => varInputEl,
 		side: 'bottom',
 		align: 'start',
@@ -129,6 +135,16 @@
 		escape: false,
 		outside: false
 	});
+	const nearOf = (
+		arg: Arg | null
+	): { readonly point: { readonly lat: number; readonly lng: number }; readonly metres: number } | null => {
+		if (arg === null || !('lit' in arg) || !Array.isArray(arg.lit) || arg.lit.length !== 2)
+			return null;
+		const [point, metres] = arg.lit;
+		if (!isPoint(point ?? null) || typeof metres !== 'number' || !Number.isFinite(metres))
+			return null;
+		return { point, metres };
+	};
 	/** `@` opens the variable menu, unless it is part of a typed literal (`bob@example.com`). */
 	const atKey = (e: KeyboardEvent, offered: boolean) => {
 		const t = e.target;
@@ -139,15 +155,14 @@
 		)
 			return;
 		e.preventDefault();
-		variable = '';
+		varState = { mode: 'picking', query: '' };
 		const first = condPresets[0];
 		if (first !== undefined) varListbox.highlight(first.name);
 	};
 	const commit = (next: Node) => {
 		if (next === node) return;
 		expanded = true;
-		variable = null;
-		draft = null;
+		varState = { mode: 'idle' };
 		operandOpen = false;
 		on_change(next);
 	};
@@ -156,7 +171,7 @@
 	}
 	/** A new operand of `kind`: a variable opens the `@` menu, a field names the first same-kind field. */
 	function operand(kind: string, path: string): Arg | null {
-		if (kind === 'var') variable = '';
+		if (kind === 'var') varState = { mode: 'picking', query: '' };
 		const first = kind === 'field' ? fieldsFor(catalog, model, path)[0] : undefined;
 		return first === undefined ? null : { _tag: 'field', field: first };
 	}
@@ -166,9 +181,9 @@
 	);
 	const setList = (next: readonly Value[]) =>
 		setArg(next.length === 0 ? null : { _tag: 'list', list: next });
-	const children = (n: Extract<Node, { t: 'group' | 'many' }>, of: readonly Node[]) => {
+	const children = (n: ScopeNode, of: readonly Node[]) => {
 		if (of.length > n.of.length) expanded = true;
-		on_change(n.t === 'group' ? { ...n, of } : { ...n, of });
+		on_change({ ...n, of });
 	};
 </script>
 
@@ -212,12 +227,7 @@
 	</button>
 {/snippet}
 
-{#snippet nested(
-	n: Extract<Node, { t: 'group' | 'many' }>,
-	at: string,
-	isTop: boolean,
-	atPrefix: readonly FilterStep[]
-)}
+{#snippet nested(n: ScopeNode, at: string, isTop: boolean, atPrefix: readonly FilterStep[])}
 	<div class="scope-body" {...scopeDisclosure.content_attrs()} data-nested>
 		{#each n.of as child, i (i)}
 			<div class="scope-branch">
@@ -245,7 +255,7 @@
 	</div>
 {/snippet}
 
-{#snippet addScope(n: Extract<Node, { t: 'group' | 'many' }>)}
+{#snippet addScope(n: ScopeNode)}
 	<AddFilter {ctx}
 		nested
 		icon_only
@@ -333,7 +343,6 @@
 {:else if node.t === 'many'}
 	{@const m = node}
 	{@const child = childOf(catalog, model, m.rel) ?? ''}
-	{@const agg = m.q !== 'some' && m.q !== 'none' && m.q !== 'every'}
 	{@const mo = manyOffers(offers, prefix, m.rel)}
 	<!-- has any / has none are the grammar's for every many-relation, all match at the view's own model; count and totals
 	     are the catalogue's -->
@@ -349,34 +358,42 @@
 						? mo.count.length > 0
 						: mo.aggs.some((o) => aggFn(o) === q))
 	)}
-	{@const aggAt = agg
-		? m.q === 'count'
-			? mo.count
-			: mo.aggs.filter((o) => aggFn(o) === m.q && aggOf(o) === m.field)
-		: []}
+	{@const aggAt =
+		isManyScope(m)
+			? []
+			: m.q === 'count'
+				? mo.count
+				: mo.aggs.filter((o) => aggFn(o) === m.q && aggOf(o) === m.field)}
 	{@const compareOptions = [
 		...aggAt.map((o) => ({ value: o.op, label: showOp(o.op, o.opLabel) })),
-		...(m.op !== undefined && !aggAt.some((o) => o.op === m.op)
+		...(!isManyScope(m) && !aggAt.some((o) => o.op === m.op)
 			? [{ value: m.op, label: showOp(m.op, OP_LABEL[m.op]) }]
 			: [])
 	]}
-	{@const ofOptions = [
-		...(m.field !== undefined && !mo.aggs.some((o) => aggFn(o) === m.q && aggOf(o) === m.field)
+	{@const ofOptions =
+		m.q === 'sum' || m.q === 'min' || m.q === 'max' || m.q === 'avg'
 			? [
-					{
-						value: m.field,
-						label: catalog[child]?.fields[m.field]?.label ?? humanize(m.field)
-					}
+					...(!mo.aggs.some((o) => aggFn(o) === m.q && aggOf(o) === m.field)
+						? [
+								{
+									value: m.field,
+									label: catalog[child]?.fields[m.field]?.label ?? humanize(m.field)
+								}
+							]
+						: []),
+					...[
+						...new Set(
+							mo.aggs.flatMap((o) => {
+								const field = aggOf(o);
+								return aggFn(o) === m.q && typeof field === 'string' ? [field] : [];
+							})
+						)
+					].map((f) => ({
+						value: f,
+						label: catalog[child]?.fields[f]?.label ?? humanize(f)
+					}))
 				]
-			: []),
-		...[...new Set(mo.aggs.flatMap((o) => {
-			const field = aggOf(o);
-			return aggFn(o) === m.q && typeof field === 'string' ? [field] : [];
-		}))].map((f) => ({
-			value: f,
-			label: catalog[child]?.fields[f]?.label ?? humanize(f)
-		}))
-	]}
+			: []}
 	<section
 		class="filter-scope"
 		role="group"
@@ -399,51 +416,54 @@
 						if (q !== null) commit(selectQuantifier(catalog, model, offers, prefix, m, q));
 					}}
 				/>
-				{#if agg && m.q !== 'count'}
+				{#if m.q === 'sum' || m.q === 'min' || m.q === 'max' || m.q === 'avg'}
 					<Combobox
 						variant="ghost"
 						class="w-auto"
 						aria-label={msg(fuselage, 'view.of')}
-						value={m.field ?? null}
+						value={m.field}
 						on_change={(f) => {
 							if (f !== null) {
 								const at = mo.aggs.filter((o) => aggFn(o) === m.q && aggOf(o) === f);
+								const candidate = at.some((o) => o.op === m.op) ? m.op : at[0]?.op;
+								const nextOp =
+									candidate !== undefined && Schema.is(CmpSchema)(candidate) ? candidate : 'gte';
 								on_change({
 									...m,
 									field: f,
-									op: (at.some((o) => o.op === m.op) ? m.op : (at[0]?.op ?? 'gte')) as Cmp,
+									op: nextOp,
 									n: aggregateValue(catalog, child, m.q, f, m.n)
 								});
 							}
 						}}
 						options={ofOptions}
 					/>
+					<span class="scope-tail">{msg(fuselage, 'view.inScope')}</span>
 				{/if}
-				{#if agg && m.q !== 'count'}<span class="scope-tail">{msg(fuselage, 'view.inScope')}</span
-					>{/if}
 				<FieldPicker {ctx} {catalog} {model} {offers} {prefix} value={m.rel} many={top} on_pick={picked} />
-				{#if !agg && m.of.length > 0}<span class="scope-tail" data-many-heading
-						>{msg(fuselage, 'view.scope.matches')}</span
+				{#if isManyScope(m) && m.of.length > 0}<span
+						class="scope-tail"
+						data-many-heading>{msg(fuselage, 'view.scope.matches')}</span
 					>{/if}
-				{#if agg}
+				{#if !isManyScope(m)}
 					{@const aggregateKind =
-						m.field === undefined ? undefined : catalog[child]?.fields[m.field]}
+						m.q === 'count' ? undefined : catalog[child]?.fields[m.field]}
 					<Combobox
 						variant="ghost"
 						class="w-auto"
 						aria-label={msg(fuselage, 'view.compare')}
-						value={m.op ?? null}
+						value={m.op}
 						on_change={(op) => {
-							if (op !== null) on_change({ ...m, op: op as Cmp });
+							if (op !== null && Schema.is(CmpSchema)(op)) on_change({ ...m, op });
 						}}
 						options={compareOptions}
 					/>
-					{#if aggregateKind?.kind === 'date' || aggregateKind?.kind === 'instant'}
+					{#if m.q !== 'count' && (aggregateKind?.kind === 'date' || aggregateKind?.kind === 'instant')}
 						<div class="w-48">
 							<Editor {ctx}
 								kind={{ ...aggregateKind, optional: true }}
 								value={typeof m.n === 'string' ? m.n : null}
-								name={m.field ?? 'date'}
+								name={m.field}
 								on_change={(value) =>
 									on_change({ ...m, n: typeof value === 'string' ? value : null })}
 							/>
@@ -464,14 +484,13 @@
 					{/if}
 				{/if}
 			</div>
-			<div class="scope-actions">{@render addScope(m)}{@render remove()}</div>
+			<div class="scope-actions">
+				{#if isManyScope(m)}{@render addScope(m)}{/if}{@render remove()}
+			</div>
 		</div>
-		{#if !agg}
+		{#if isManyScope(m)}
 			{@const at = manyAt(prefix, m.rel)}
-			{@render nested(m, child, false, [
-				...at.prefix,
-				{ k: m.q as 'some' | 'every' | 'none', rel: at.name }
-			])}
+			{@render nested(m, child, false, [...at.prefix, { k: m.q, rel: at.name }])}
 		{/if}
 	</section>
 {:else}
@@ -528,25 +547,25 @@
 					]}
 				/>
 			</div>
-			{#if c.op === 'near' && c.arg !== null && 'lit' in c.arg && Array.isArray(c.arg.lit)}
+			{@const near = c.op === 'near' ? nearOf(c.arg) : null}
+			{#if near !== null}
 				<!-- a described "near <place>": the radius is editable; the place is where the found record is -->
-				{@const [p, m] = c.arg.lit as [{ lat: number; lng: number }, number]}
 				<input
 					class={cn(CONTROL, 'w-24')}
 					type="number"
 					min="0.1"
 					step="0.1"
 					aria-label={msg(fuselage, 'view.radius')}
-					value={m / 1000}
+					value={near.metres / 1000}
 					oninput={(e) => {
 						const km = Number(e.currentTarget.value);
-						if (km > 0) setArg({ _tag: 'lit', lit: [p, Math.round(km * 1000)] });
+						if (km > 0) setArg({ _tag: 'lit', lit: [near.point, Math.round(km * 1000)] });
 					}}
 				/>
 				<span class="text-muted-foreground text-sm" data-near
 					>{msg(fuselage, 'view.kmOf')}
-					{p.lat.toFixed(4)}, {p.lng.toFixed(4)}
-					<span class="sr-only">({radiusText(m)})</span></span
+					{near.point.lat.toFixed(4)}, {near.point.lng.toFixed(4)}
+					<span class="sr-only">({radiusText(near.metres)})</span></span
 				>
 			{:else if !NO_VALUE.includes(c.op)}
 				{@const presets =
@@ -562,7 +581,8 @@
 						data-value
 						onkeydown={(e) => atKey(e, presets.length > 0 || variables !== undefined)}
 					>
-						{#if variable !== null}
+						{#if varState.mode === 'picking'}
+							{@const query = varState.query}
 							{@const matching = matchingVariables}
 							<input
 								bind:this={varInputEl}
@@ -575,16 +595,16 @@
 								aria-activedescendant={varListbox.active_id}
 								aria-label={msg(fuselage, 'view.variable')}
 								data-variable-input
-								value={`@${variable}`}
+								value={`@${query}`}
 								{@attach (el) => el.focus()}
 								oninput={(e) => {
-									variable = e.currentTarget.value.replace(/^@/, '');
+									varState = { mode: 'picking', query: e.currentTarget.value.replace(/^@/, '') };
 									const first = matchingVariables[0];
 									if (first !== undefined) varListbox.highlight(first.name);
 								}}
 								onkeydown={(e) => {
 									e.stopPropagation();
-									if (e.key === 'Escape') variable = null;
+									if (e.key === 'Escape') varState = { mode: 'idle' };
 									else if (
 										e.key === 'ArrowDown' ||
 										e.key === 'ArrowUp' ||
@@ -596,19 +616,19 @@
 									} else if (
 										e.key === 'Enter' &&
 										(matching[variableActive] !== undefined ||
-											varError(r, c.op, variable ?? '', variables) === undefined)
+											varError(r, c.op, query, variables) === undefined)
 									) {
 										e.preventDefault();
 										setArg(
 											matching[variableActive]?.arg ?? {
 												_tag: 'var',
-												var: variable ?? ''
+												var: query
 											}
 										);
-										variable = null;
+										varState = { mode: 'idle' };
 									}
 								}}
-								onblur={() => (variable = null)}
+								onblur={() => (varState = { mode: 'idle' })}
 							/>
 							<ul
 								{@attach varFloating.content}
@@ -638,24 +658,24 @@
 											onmousemove={() => varListbox.highlight(v.name)}
 											onclick={() => {
 												setArg(v.arg);
-												variable = null;
+												varState = { mode: 'idle' };
 											}}>@{v.name}</button
 										>
 									</li>
 								{/each}
 							</ul>
-						{:else if draft !== null && c.arg !== null && 'var' in c.arg}
-							{@const error = varError(r, c.op, draft, variables)}
+						{:else if varState.mode === 'editing' && c.arg !== null && 'var' in c.arg}
+							{@const error = varError(r, c.op, varState.draft, variables)}
 							<div class="flex min-w-48 flex-col gap-0.5" data-variable-editor>
 								<div class="w-64"><CodeEditor
 									language="javascript"
 									wrap
 									min_height="1.75rem"
 									invalid={error !== undefined}
-									value={draft}
+									value={varState.draft}
 									aria-label={msg(fuselage, 'view.expression')}
 									on_change={(next) => {
-										draft = next;
+										varState = { mode: 'editing', draft: next };
 										if (varError(r, c.op, next, variables) === undefined)
 											setArg({ _tag: 'var', var: next });
 									}}
@@ -667,7 +687,7 @@
 							<button
 								type="button"
 								class="text-muted-foreground text-sm"
-								onclick={() => (draft = null)}>{msg(fuselage, 'view.done')}</button
+								onclick={() => (varState = { mode: 'idle' })}>{msg(fuselage, 'view.done')}</button
 							>
 						{:else if named !== undefined && c.arg !== null && 'var' in c.arg}
 							{@const text = c.arg.var}
@@ -678,7 +698,7 @@
 									type="button"
 									class="font-mono"
 									aria-label={msg(fuselage, 'view.editVariable')}
-									onclick={() => (draft = text)}>@{named}</button
+									onclick={() => (varState = { mode: 'editing', draft: text })}>@{named}</button
 								>
 								<button
 									type="button"
@@ -714,7 +734,7 @@
 								}}
 								options={values.map((v) => ({ value: JSON.stringify(v.arg), label: v.label }))}
 							/>
-						{:else if variable !== null || (c.arg !== null && 'var' in c.arg)}
+						{:else if varState.mode === 'picking' || (c.arg !== null && 'var' in c.arg)}
 							<!-- the variable editor or chip owns the value position -->
 						{:else if c.arg !== null && 'field' in c.arg}
 							<Combobox
@@ -821,8 +841,7 @@
 							on_change={async (o) => {
 								operandOpen = false;
 								if (o === null || o === argKind(c.arg)) return;
-								variable = null;
-								draft = null;
+								varState = { mode: 'idle' };
 								// Close the menu's focus scope before mounting the inline editor.
 								await tick();
 								setArg(operand(o, c.path));

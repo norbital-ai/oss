@@ -16,6 +16,7 @@ import { required, fakeFetch,
 	host,
 	json,
 	messagesOf,
+	oauthUrl,
 	REDIRECT,
 	until,
 	type Host,
@@ -90,11 +91,11 @@ describe('reading the watched folder', () => {
 					}
 				});
 				expect(yield* readMail(dsn('delayed', '4.4.7', ''), 'acme.example', 'x')).toMatchObject({
-					report: { kind: 'deferred', permanent: false, code: '4.4.7' }
+					report: { kind: 'deferred', code: '4.4.7' }
 				});
 				expect(
 					yield* readMail(dsn('delivered', '2.0.0', '250 2.0.0 OK'), 'acme.example', 'x')
-				).toMatchObject({ report: { kind: 'delivered', code: '250 2.0.0' } });
+				).toMatchObject({ report: { kind: 'delivered' } });
 				expect(yield* readMail(dsn('relayed', '2.0.0', ''), 'acme.example', 'x')).toMatchObject({
 					report: { kind: 'delivered', presumed: true }
 				});
@@ -147,7 +148,7 @@ describe('reading the watched folder', () => {
 				);
 				expect(yield* readMail(delayed, 'acme.example', 'x')).toMatchObject({
 					ids: ['<m-2@acme.example>'],
-					report: { kind: 'deferred', permanent: false, code: '451 4.4.0' }
+					report: { kind: 'deferred', code: '451 4.4.0' }
 				});
 			})
 	);
@@ -562,7 +563,7 @@ describe("the mailbox link (the instance's own OAuth)", () => {
 		clientSecret: 'shh'
 	};
 	const callback = (link: LinkDef, q: string) => required(link.webhook)(new Request(`${REDIRECT}?${q}`));
-	const authorize = (h: Host) => new URL(required(required(h.pairing).value));
+	const authorize = oauthUrl;
 
 	it.effect(
 		"publishes an authorize URL for the popup: the tenant's app, PKCE, the host's one redirect URI, the mailbox scopes",
@@ -743,7 +744,7 @@ describe('Gmail: one click, signed in with the host’s Google client', () => {
 				expect(provider).toMatchObject({ oauth: 'google', setup: { kind: 'oauth', steps: [] } });
 				yield* required(h.link.pair)({});
 				expect(h.pairing).toMatchObject({ kind: 'oauth', label: 'Sign in with Google' });
-				const url = new URL(required(required(h.pairing).value));
+				const url = oauthUrl(h);
 				expect(`${url.origin}${url.pathname}`).toBe('https://accounts.google.com/o/oauth2/v2/auth');
 				expect(url.searchParams.get('client_id')).toBe('host-client');
 				expect(url.searchParams.get('scope')).toBe('https://mail.google.com/ openid email');
@@ -762,7 +763,7 @@ describe('Gmail: one click, signed in with the host’s Google client', () => {
 					return allow.promise.then(() => json({ access_token: 'at-1', refresh_token: 'rt-1' }));
 				});
 				yield* required(h.link.pair)({});
-				const state = required(new URL(required(required(h.pairing).value)).searchParams.get('state'));
+				const state = required(oauthUrl(h).searchParams.get('state'));
 				const callback = (nonce = state) =>
 					required(h.link.webhook)(new Request(`${REDIRECT}?state=${nonce}&code=c1`));
 				const running = yield* Effect.forkChild(
@@ -783,7 +784,7 @@ describe('Gmail: one click, signed in with the host’s Google client', () => {
 				expect((yield* callback('forged')).status).toBe(400);
 				const sealed = h.values.get('token');
 				yield* required(h.link.pair)({});
-				const next = required(new URL(required(required(h.pairing).value)).searchParams.get('state'));
+				const next = required(oauthUrl(h).searchParams.get('state'));
 				expect((yield* callback()).status).toBe(400);
 				expect(h.values.get('token')).toEqual(sealed);
 				yield* required(h.link.unpair)();
@@ -796,7 +797,7 @@ describe('Gmail: one click, signed in with the host’s Google client', () => {
 		Effect.gen(function* () {
 			const { h, exchanged } = yield* setup();
 			yield* required(h.link.pair)({});
-			const state = required(new URL(required(required(h.pairing).value)).searchParams.get('state'));
+			const state = required(oauthUrl(h).searchParams.get('state'));
 			const res = yield* required(h.link.webhook)(new Request(`${REDIRECT}?state=${state}&code=c1`));
 			expect(yield* fixture(() => res.text())).toContain('Connected as desk@acme.example');
 			expect(Object.fromEntries(required(exchanged()))).toMatchObject({
@@ -813,7 +814,7 @@ describe('Gmail: one click, signed in with the host’s Google client', () => {
 		Effect.gen(function* () {
 			const { h, fetch } = yield* setup();
 			yield* required(h.link.pair)({});
-			const state = required(new URL(required(required(h.pairing).value)).searchParams.get('state'));
+			const state = required(oauthUrl(h).searchParams.get('state'));
 			yield* required(h.link.webhook)(new Request(`${REDIRECT}?state=${state}&code=c1`));
 			yield* required(h.link.unpair)();
 			const revoked = fetch.calls.filter(
@@ -837,7 +838,7 @@ describe('Gmail: one click, signed in with the host’s Google client', () => {
 					await allow.promise;
 				});
 				yield* required(h.link.pair)({});
-				const state = required(new URL(required(required(h.pairing).value)).searchParams.get('state'));
+				const state = required(oauthUrl(h).searchParams.get('state'));
 				const callback = () => required(h.link.webhook)(new Request(`${REDIRECT}?state=${state}&code=c1`));
 				const signingIn = yield* Effect.forkChild(callback());
 				yield* Effect.promise(() => entered.promise);

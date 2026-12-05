@@ -32,7 +32,7 @@ import {
 	type WriteEngine
 } from './shared.ts';
 
-export const validateCustom = Effect.fn('Fuselage.validateCustom')(function* (
+const validateCustom = Effect.fn('Fuselage.validateCustom')(function* (
 	e: WriteEngine,
 	r: ActRequest,
 	writes: readonly DraftWrite[]

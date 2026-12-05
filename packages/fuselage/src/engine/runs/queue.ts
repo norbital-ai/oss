@@ -130,12 +130,12 @@ export const wakeApproval = (c: Chain, request: string, now: string): void =>
 /** Drain keys belong only to waiting work: claiming the run releases its key for the next pass. */
 export const DRAIN_KEY_PREFIX = 'fuselage.drain:';
 /** Wake timer keys belong to an automation's own `ctx.wake` timers (separate from event coalescing keys). */
-export const WAKE_KEY_PREFIX = 'fuselage.wake:';
+const WAKE_KEY_PREFIX = 'fuselage.wake:';
 /** Batched write-event keys collapse burst writes for one automation into a single queued run. */
-export const EVENT_KEY_PREFIX = 'fuselage.event:';
+const EVENT_KEY_PREFIX = 'fuselage.event:';
 export const wakeKey = (automation: string, key: string | null): string =>
 	key === null ? `${WAKE_KEY_PREFIX}${automation}` : `${WAKE_KEY_PREFIX}${automation}:${key}`;
-export const eventKey = (automation: string): string => `${EVENT_KEY_PREFIX}${automation}`;
+const eventKey = (automation: string): string => `${EVENT_KEY_PREFIX}${automation}`;
 /** Deletes an unstarted queued run by exact key or scoped `ctx.wake` key; never aborts a running attempt. */
 export function cancelKeyed(c: Chain, automation: string, key: string, when?: string): string {
 	const name = `cancel_${c.params.length}`;

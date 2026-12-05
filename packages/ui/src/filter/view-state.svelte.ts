@@ -139,40 +139,58 @@ export function viewState(
 	};
 
 	// the engine's catalogue, once per model: the builder's fields, operators and values
-	let offers = $state<readonly Offer[]>([]);
-	const offerSpec = $derived({
+	type OfferSpec = {
+		readonly model: string;
+		readonly fields: ReturnType<typeof localFilterFields>;
+	};
+	type OffersState =
+		| { readonly status: 'idle' }
+		| { readonly status: 'loading'; readonly spec: OfferSpec; readonly generation: number }
+		| { readonly status: 'loaded'; readonly spec: OfferSpec; readonly offers: readonly Offer[] }
+		| { readonly status: 'failed'; readonly spec: OfferSpec };
+	const offerSpec = $derived<OfferSpec>({
 		model: o.model(),
 		fields: localFilterFields(o.model(), o.catalog()[o.model()])
 	});
-	let loaded = $state.raw<typeof offerSpec | null>(null);
-	let loading: typeof offerSpec | null = null,
-		generation = 0;
+	let offersState = $state.raw<OffersState>({ status: 'idle' });
+	let offerGeneration = 0;
 	const offerKey = () => offerSpec;
 	function loadOffers(): Effect.Effect<void> {
 		return Effect.suspend(() => {
 			const spec = offerSpec;
-			if (fuselage?.options === undefined || loaded === spec || loading === spec) return Effect.void;
-			loading = spec;
-			loaded = null;
-			offers = [];
-			const request = ++generation;
+			if (
+				fuselage?.options === undefined ||
+				((offersState.status === 'loaded' || offersState.status === 'loading') &&
+					offersState.spec === spec)
+			)
+				return Effect.void;
+			const generation = ++offerGeneration;
+			offersState = { status: 'loading', spec, generation };
 			return fuselage.options(spec.model, spec.fields).pipe(
 				Effect.tap((result) =>
 					Effect.sync(() => {
-						if (request === generation && spec === offerSpec) {
-							offers = result.fields;
-							loaded = spec;
+						if (
+							offersState.status === 'loading' &&
+							offersState.generation === generation &&
+							spec === offerSpec
+						) {
+							offersState = { status: 'loaded', spec, offers: result.fields };
 						}
 					})
 				),
+				Effect.tapCause((cause) => Effect.logWarning('Failed to load filter options', cause)),
 				Effect.catch(() =>
 					Effect.sync(() => {
-						if (request === generation) loaded = null;
+						if (offersState.status === 'loading' && offersState.generation === generation) {
+							offersState = { status: 'failed', spec };
+						}
 					})
 				),
-				Effect.ensuring(
+				Effect.onInterrupt(() =>
 					Effect.sync(() => {
-						if (request === generation) loading = null;
+						if (offersState.status === 'loading' && offersState.generation === generation) {
+							offersState = { status: 'idle' };
+						}
 					})
 				)
 			);
@@ -226,7 +244,9 @@ export function viewState(
 			return order;
 		},
 		get offers() {
-			return loaded === offerKey() ? offers : [];
+			return offersState.status === 'loaded' && offersState.spec === offerKey()
+				? offersState.offers
+				: [];
 		},
 		get offersKey() {
 			return offerKey();

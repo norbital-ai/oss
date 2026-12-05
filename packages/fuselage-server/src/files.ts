@@ -79,9 +79,14 @@ export function local_files(dir: string, options: DownloadOptions = {}): FilesSt
 						}).pipe(Effect.as(sha256)),
 					abort: ({ temp, handle }) =>
 						Effect.tryPromise(() => handle.close()).pipe(
+							Effect.tapCause(Effect.logWarning),
 							Effect.ignore,
-							Effect.andThen(Effect.tryPromise(() => unlink(temp))),
-							Effect.ignore
+							Effect.andThen(
+								Effect.tryPromise(() => unlink(temp)).pipe(
+									Effect.tapCause(Effect.logWarning),
+									Effect.ignore
+								)
+							)
 						)
 				},
 				options

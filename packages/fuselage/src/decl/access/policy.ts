@@ -51,20 +51,48 @@ type EdgeStates<S, Keys extends keyof S & string = keyof S & string> = {
 export type WriteField<C, O extends 'create' | 'update', P = C> = LayerColumn<C, O, P>;
 
 // ── approval flows ──
+/** A single approval gate: `required` (default 1) distinct eligible members of `teams ∪ users`. */
+export type ApprovalGate = {
+	readonly name?: string;
+	readonly required?: number;
+} & (
+	| { readonly teams: NonEmpty<Id<'sys_team'>>; readonly users?: NonEmpty<Id<'sys_user'>> }
+	| { readonly teams?: NonEmpty<Id<'sys_team'>>; readonly users: NonEmpty<Id<'sys_user'>> }
+);
+/** One sequential step: a single gate (optionally M-of-N via `required`), or parallel-AND `all` gates. */
+export type ApprovalStepInput =
+	| ({ readonly name: string } & ApprovalGate)
+	| { readonly name: string; readonly all: NonEmpty<ApprovalGate> };
 /**
  * Who decides a write, in step order: each step names teams, members (`sys_team` and `sys_user` ids the verdict reads
- * at runtime, such as a record's reviewing team or assigned approver), or both, and any one of them decides it. The requester never decides their own
- * request. Superseders may decide any step with a reason.
+ * at runtime), an optional `required` M-of-N quorum, or parallel-AND `all` sub-gates. The requester never decides their
+ * own request. When `distinct_approvers: true`, no user may sign more than one gate or step. Superseders may decide any
+ * step with a reason.
  */
 export type ApprovalFlow = {
-	readonly steps: NonEmpty<
-		{ readonly name: string } & (
-			| { readonly teams: NonEmpty<Id<'sys_team'>>; readonly users?: NonEmpty<Id<'sys_user'>> }
-			| { readonly teams?: NonEmpty<Id<'sys_team'>>; readonly users: NonEmpty<Id<'sys_user'>> }
-		)
-	>;
+	readonly steps: NonEmpty<ApprovalStepInput>;
 	readonly superseded_by?: readonly Id<'sys_team'>[];
+	readonly distinct_approvers?: boolean;
 };
+const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
+const GateData = Schema.Struct({
+	name: Schema.optionalKey(Schema.String),
+	teams: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
+	users: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
+	required: Schema.optionalKey(PositiveInt)
+}).check(
+	Schema.makeFilter((gate) => {
+		if (gate.teams === undefined && gate.users === undefined)
+			return 'A gate needs a team or a user.';
+		const req = gate.required ?? 1;
+		if ((gate.teams === undefined || gate.teams.length === 0) && gate.users !== undefined) {
+			const uniqueUsers = new Set(gate.users).size;
+			if (req > uniqueUsers)
+				return `required (${req}) exceeds unique users (${uniqueUsers}) when no teams are named.`;
+		}
+		return true;
+	})
+);
 const FlowData = Schema.Struct({
 	steps: Schema.NonEmptyArray(
 		Schema.Struct({
@@ -72,29 +100,64 @@ const FlowData = Schema.Struct({
 				Schema.makeFilter((name) => name.trim() !== '' || 'A step needs a name.')
 			),
 			teams: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
-			users: Schema.optionalKey(Schema.NonEmptyArray(Schema.String))
+			users: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
+			required: Schema.optionalKey(PositiveInt),
+			all: Schema.optionalKey(Schema.NonEmptyArray(GateData))
 		}).check(
-			Schema.makeFilter(
-				(step) =>
-					step.teams !== undefined || step.users !== undefined || 'A step needs a team or a user.'
-			)
+			Schema.makeFilter((step) => {
+				if (step.all !== undefined) {
+					if (step.teams !== undefined || step.users !== undefined || step.required !== undefined)
+						return 'A parallel `all` step cannot also set top-level teams, users, or required.';
+					return true;
+				}
+				if (step.teams === undefined && step.users === undefined)
+					return 'A step needs a team, a user, or parallel `all` gates.';
+				const req = step.required ?? 1;
+				if ((step.teams === undefined || step.teams.length === 0) && step.users !== undefined) {
+					const uniqueUsers = new Set(step.users).size;
+					if (req > uniqueUsers)
+						return `required (${req}) exceeds unique users (${uniqueUsers}) when no teams are named.`;
+				}
+				return true;
+			})
 		)
 	),
-	superseded_by: Schema.optionalKey(Schema.Array(Schema.String))
+	superseded_by: Schema.optionalKey(Schema.Array(Schema.String)),
+	distinct_approvers: Schema.optionalKey(Schema.Boolean)
 });
 const decodeFlow = Schema.decodeUnknownSync(FlowData, { onExcessProperty: 'error' });
 
-/** One step of a stored flow: its name and approvers (`sys_team` ids, `sys_user` ids). */
-export type ApprovalStep = {
-	readonly name: string;
+const sortedUnique = (xs?: readonly string[]): readonly string[] => [...new Set(xs ?? [])].sort();
+
+/** One parallel sub-gate inside a stored step. */
+export type ApprovalGateSnapshot = {
+	readonly name?: string;
 	readonly teams: readonly string[];
 	readonly users: readonly string[];
+	readonly required: number;
 };
+/** One step of a stored flow: its name, flattened approvers (`teams`/`users`), and either single-gate `required` or parallel `all` gates. */
+export type ApprovalStep =
+	| {
+			readonly name: string;
+			readonly teams: readonly string[];
+			readonly users: readonly string[];
+			readonly required?: number;
+			readonly all?: never;
+	  }
+	| {
+			readonly name: string;
+			readonly teams: readonly string[];
+			readonly users: readonly string[];
+			readonly required?: never;
+			readonly all: readonly ApprovalGateSnapshot[];
+	  };
 /** The immutable flow stored when a request opens or is resubmitted. */
 export type ApprovalSnapshot = {
 	readonly kind: 'steps';
 	readonly steps: readonly ApprovalStep[];
 	readonly superseded_by: readonly string[];
+	readonly distinct_approvers?: boolean;
 };
 
 // ── verdicts: what a write `verdict` returns ──
@@ -126,8 +189,31 @@ export class Verdict {
 			kind: 'approve',
 			flow: {
 				kind: 'steps',
-				steps: decoded.steps.map(({ name, teams = [], users = [] }) => ({ name, teams, users })),
-				superseded_by: [...new Set(decoded.superseded_by)]
+				steps: decoded.steps.map((step) => {
+					if (step.all !== undefined) {
+						const gates: ApprovalGateSnapshot[] = step.all.map((g) => ({
+							...(g.name === undefined ? {} : { name: g.name }),
+							teams: sortedUnique(g.teams),
+							users: sortedUnique(g.users),
+							required: g.required ?? 1
+						}));
+						return {
+							name: step.name,
+							teams: sortedUnique(gates.flatMap((g) => g.teams)),
+							users: sortedUnique(gates.flatMap((g) => g.users)),
+							all: gates
+						};
+					}
+					const req = step.required ?? 1;
+					return {
+						name: step.name,
+						teams: sortedUnique(step.teams),
+						users: sortedUnique(step.users),
+						...(req > 1 ? { required: req } : {})
+					};
+				}),
+				superseded_by: sortedUnique(decoded.superseded_by),
+				...(decoded.distinct_approvers === true ? { distinct_approvers: true } : {})
 			}
 		});
 	};

@@ -58,12 +58,21 @@ export type TimePrecision = 'hour' | 'minute';
 /** Calendar or clock granularity for an instant field, selecting the unit its picker offers and snaps values to. */
 export type Precision = DatePrecision | TimePrecision;
 
-type Common = {
-	readonly storage?: 'int64';
-	readonly many?: true;
+type ScalarCardinality = {
+	readonly many?: never;
+	readonly min_items?: never;
+	readonly max_items?: never;
+	readonly key?: never;
+};
+type ManyCardinality = {
+	readonly many: true;
 	readonly min_items?: number;
 	readonly max_items?: number;
 	readonly key?: string;
+};
+type Cardinality = ScalarCardinality | ManyCardinality;
+type CommonBase = {
+	readonly storage?: 'int64';
 	readonly optional?: true;
 	readonly default?: Json;
 	readonly label?: string;
@@ -72,102 +81,108 @@ type Common = {
 	/** The name this field had before: a migration renames the column instead of dropping it. */
 	readonly was?: string;
 };
+type Common = CommonBase & Cardinality;
+type ScalarOnlyKind = 'state' | 'seq' | 'sum' | 'count' | 'point' | 'vector';
+type WithCardinality<A> = A extends { readonly kind: ScalarOnlyKind }
+	? CommonBase & ScalarCardinality & A
+	: Common & A;
 type Range = { readonly min?: number; readonly max?: number };
 /** A kind literal: every stored and input kind with its options, one arm per `kind`. */
-export type Kind = Common &
-	(
-		| {
-				readonly kind: 'text';
-				readonly format?: 'email' | 'phone' | 'url' | 'zone' | 'markdown' | 'cel' | 'policy';
-				readonly max?: number;
-				readonly many?: true;
-				/** A `markdown` text's sibling many-`file` field: pictures pasted or dropped into the text are stored there. */
-				readonly images?: string;
-		  }
-		| ({ readonly kind: 'int' } & Range)
-		| ({ readonly kind: 'number' } & Range)
-		| ({ readonly kind: 'decimal'; readonly scale: number; readonly precision?: number } & Range)
-		| { readonly kind: 'money'; readonly currency?: string; readonly scale?: number }
-		| { readonly kind: 'currency' }
-		| { readonly kind: 'bool' }
-		| { readonly kind: 'point' }
-		| { readonly kind: 'date'; readonly precision?: DatePrecision }
-		| { readonly kind: 'instant'; readonly precision?: Precision }
-		| { readonly kind: 'time'; readonly precision?: TimePrecision }
-		| { readonly kind: 'period'; readonly of: 'date'; readonly precision?: DatePrecision }
-		| { readonly kind: 'period'; readonly of: 'instant'; readonly precision?: Precision }
-		| {
-				readonly kind: 'enum';
-				readonly values: readonly string[];
-				readonly many?: true;
-				/** The states one value may move to; a write naming another transition is refused. */
-				readonly transitions?: Readonly<Record<string, readonly string[]>>;
-		  }
-		| {
-				readonly kind: 'state';
-				readonly initial: string;
-				readonly states: {
-					readonly [state: string]: {
-						readonly to?: readonly string[];
-						readonly stamp?: string;
-					};
+export type Kind = WithCardinality<
+	| {
+			readonly kind: 'text';
+			readonly format: 'markdown';
+			readonly max?: number;
+			/** A `markdown` text's sibling many-`file` field: pictures pasted or dropped into the text are stored there. */
+			readonly images?: string;
+	  }
+	| {
+			readonly kind: 'text';
+			readonly format?: 'email' | 'phone' | 'url' | 'zone' | 'cel' | 'policy';
+			readonly max?: number;
+			readonly images?: never;
+	  }
+	| ({ readonly kind: 'int' } & Range)
+	| ({ readonly kind: 'number' } & Range)
+	| ({ readonly kind: 'decimal'; readonly scale: number; readonly precision?: number } & Range)
+	| { readonly kind: 'money'; readonly currency?: string; readonly scale?: number }
+	| { readonly kind: 'currency' }
+	| { readonly kind: 'bool' }
+	| { readonly kind: 'point' }
+	| { readonly kind: 'date'; readonly precision?: DatePrecision }
+	| { readonly kind: 'instant'; readonly precision?: Precision }
+	| { readonly kind: 'time'; readonly precision?: TimePrecision }
+	| { readonly kind: 'period'; readonly of: 'date'; readonly precision?: DatePrecision }
+	| { readonly kind: 'period'; readonly of: 'instant'; readonly precision?: Precision }
+	| {
+			readonly kind: 'enum';
+			readonly values: readonly string[];
+			/** The states one value may move to; a write naming another transition is refused. */
+			readonly transitions?: Readonly<Record<string, readonly string[]>>;
+	  }
+	| {
+			readonly kind: 'state';
+			readonly initial: string;
+			readonly states: {
+				readonly [state: string]: {
+					readonly to?: readonly string[];
+					readonly stamp?: string;
 				};
-		  }
-		| {
-				readonly kind: 'seq';
-				readonly pattern?: `${string}{${string}}${string}`;
-				readonly per?: readonly string[];
-				readonly start?: { readonly [value: string]: number };
-		  }
-		| {
-				readonly kind: 'sum';
-				readonly of: `${string}.${string}`;
-				readonly where?: Where;
-				readonly money?: { readonly currency?: string };
-		  }
-		| { readonly kind: 'count'; readonly of: string; readonly where?: Where }
-		| { readonly kind: 'json'; readonly shape?: Kind }
-		| {
-				readonly kind: 'file';
-				readonly accept: readonly `${string}/${string}`[];
-				readonly max: `${bigint}${'KiB' | 'MiB' | 'GiB' | 'KB' | 'MB' | 'GB'}`;
-		  }
-		| { readonly kind: 'vector'; readonly dim: number; readonly metric: 'l2' | 'cosine' | 'ip' }
-		| { readonly kind: 'custom'; readonly of: string; readonly many?: true }
-		/** A relation: an id of one table, or `{ model, id }` of one of several (polymorphic). */
-		| {
-				readonly kind: 'ref';
-				readonly to: string | readonly string[];
-				readonly inverse?: string;
-				readonly owned?: true;
-				readonly on_delete?: 'restrict' | 'cascade' | 'set_null';
-				readonly where?: Where;
-		  }
-		| { readonly kind: 'object'; readonly fields: Fields; readonly rest?: Kind }
-		| {
-				readonly kind: 'union';
-				readonly by: string;
-				readonly arms: { readonly [tag: string]: Fields };
-		  }
-		/** Untagged: the first scalar arm the value decodes against. */
-		| { readonly kind: 'union'; readonly of: readonly ScalarKind[] }
-		| { readonly kind: 'record'; readonly of: Kind }
-	);
+			};
+	  }
+	| {
+			readonly kind: 'seq';
+			readonly pattern?: `${string}{${string}}${string}`;
+			readonly per?: readonly string[];
+			readonly start?: { readonly [value: string]: number };
+	  }
+	| {
+			readonly kind: 'sum';
+			readonly of: `${string}.${string}`;
+			readonly where?: Where;
+			readonly money?: { readonly currency?: string };
+	  }
+	| { readonly kind: 'count'; readonly of: string; readonly where?: Where }
+	| { readonly kind: 'json'; readonly shape?: Kind }
+	| {
+			readonly kind: 'file';
+			readonly accept: readonly `${string}/${string}`[];
+			readonly max: `${bigint}${'KiB' | 'MiB' | 'GiB' | 'KB' | 'MB' | 'GB'}`;
+	  }
+	| { readonly kind: 'vector'; readonly dim: number; readonly metric: 'l2' | 'cosine' | 'ip' }
+	| { readonly kind: 'custom'; readonly of: string }
+	/** A relation: an id of one table, or `{ model, id }` of one of several (polymorphic). */
+	| {
+			readonly kind: 'ref';
+			readonly to: string | readonly string[];
+			readonly inverse?: string;
+			readonly owned?: true;
+			readonly on_delete?: 'restrict' | 'cascade' | 'set_null';
+			readonly where?: Where;
+	  }
+	| { readonly kind: 'object'; readonly fields: Fields; readonly rest?: Kind }
+	| {
+			readonly kind: 'union';
+			readonly by: string;
+			readonly arms: { readonly [tag: string]: Fields };
+	  }
+	/** Untagged: the first scalar arm the value decodes against. */
+	| { readonly kind: 'union'; readonly of: readonly ScalarKind[] }
+	| { readonly kind: 'record'; readonly of: Kind }
+>;
 /** The arms an untagged union may hold: scalars, so a value's kind names its arm. */
 type ScalarKind = Extract<
 	Kind,
-	{ readonly kind: 'bool' | 'int' | 'number' | 'decimal' | 'text' | 'enum' | 'date' | 'instant' | 'time' }
+	{
+		readonly kind: 'bool' | 'int' | 'number' | 'decimal' | 'text' | 'enum' | 'date' | 'instant' | 'time';
+		readonly many?: never;
+	}
 >;
 /** Common descriptor metadata is shared by values and row-bearing outputs. */
-const descriptor_common = /* @__PURE__ */ (() => {
+const descriptor_base = /* @__PURE__ */ (() => {
 	const Bool = Schema.optionalKey(Schema.Literal(true));
-	const Num = Schema.optionalKey(Schema.Number);
 	const Str = Schema.optionalKey(Schema.String);
 	return {
-		many: Bool,
-		min_items: Num,
-		max_items: Num,
-		key: Str,
 		optional: Bool,
 		default: Schema.optionalKey(Schema.Json),
 		label: Str,
@@ -177,12 +192,27 @@ const descriptor_common = /* @__PURE__ */ (() => {
 		storage: Schema.optionalKey(Schema.Literal('int64'))
 	};
 })();
-const descriptor_arm = <K extends string, F extends Schema.Struct.Fields>(kind: K, fields: F) => {
-	const members = { kind: Schema.Literal(kind), ...descriptor_common, ...fields };
-	return Schema.StructWithRest(Schema.Struct(members), [
+const descriptor_many = /* @__PURE__ */ (() => {
+	const Num = Schema.optionalKey(Schema.Number);
+	const Str = Schema.optionalKey(Schema.String);
+	return {
+		many: Schema.Literal(true),
+		min_items: Num,
+		max_items: Num,
+		key: Str
+	};
+})();
+const closed_struct = <F extends Schema.Struct.Fields>(members: F) =>
+	Schema.StructWithRest(Schema.Struct(members), [
 		Schema.Record(Schema.String.check(Schema.makeFilter((key) => !Object.hasOwn(members, key))), Schema.Never)
 	]);
-};
+const scalar_descriptor_arm = <K extends string, F extends Schema.Struct.Fields>(kind: K, fields: F) =>
+	closed_struct({ kind: Schema.Literal(kind), ...descriptor_base, ...fields });
+const descriptor_arm = <K extends string, F extends Schema.Struct.Fields>(kind: K, fields: F) =>
+	Schema.Union([
+		scalar_descriptor_arm(kind, fields),
+		closed_struct({ kind: Schema.Literal(kind), ...descriptor_base, ...descriptor_many, ...fields })
+	]);
 
 /** The shared recursive descriptor codec is inert until a boundary uses it. */
 export const KindSchema: Schema.Codec<Kind> = /* @__PURE__ */ (() => {
@@ -196,36 +226,35 @@ export const KindSchema: Schema.Codec<Kind> = /* @__PURE__ */ (() => {
 	const Precision = Schema.Literals(['year', 'month', 'week', 'day', 'hour', 'minute']);
 	const Nested = Schema.suspend((): Schema.Codec<Kind> => KindSchema);
 	const Fields = Schema.Record(Schema.String, Nested);
-	const text_arm = descriptor_arm('text', {
-		format: Schema.optionalKey(Schema.Literals(['email', 'phone', 'url', 'zone', 'markdown', 'cel', 'policy'])),
-		max: Num,
-		many: Bool,
-		images: Str
-	});
-	const int_arm = descriptor_arm('int', { min: Num, max: Num });
-	const number_arm = descriptor_arm('number', { min: Num, max: Num });
-	const decimal_arm = descriptor_arm('decimal', { scale: Schema.Number, precision: Num, min: Num, max: Num });
-	const bool_arm = descriptor_arm('bool', {});
-	const date_arm = descriptor_arm('date', { precision: Schema.optionalKey(DatePrecision) });
-	const instant_arm = descriptor_arm('instant', { precision: Schema.optionalKey(Precision) });
-	const time_arm = descriptor_arm('time', { precision: Schema.optionalKey(Schema.Literals(['hour', 'minute'])) });
-	const enum_arm = descriptor_arm('enum', { values: Strings, many: Bool, transitions: Schema.optionalKey(Schema.Record(Schema.String, Strings)) });
+	const text_markdown_fields = { format: Schema.Literal('markdown'), max: Num, images: Str };
+	const text_plain_fields = {
+		format: Schema.optionalKey(Schema.Literals(['email', 'phone', 'url', 'zone', 'cel', 'policy'])),
+		max: Num
+	};
+	const int_fields = { min: Num, max: Num };
+	const number_fields = { min: Num, max: Num };
+	const decimal_fields = { scale: Schema.Number, precision: Num, min: Num, max: Num };
+	const date_fields = { precision: Schema.optionalKey(DatePrecision) };
+	const instant_fields = { precision: Schema.optionalKey(Precision) };
+	const time_fields = { precision: Schema.optionalKey(Schema.Literals(['hour', 'minute'])) };
+	const enum_fields = { values: Strings, transitions: Schema.optionalKey(Schema.Record(Schema.String, Strings)) };
 	const ARMS = [
-		text_arm,
-		int_arm,
-		number_arm,
-		decimal_arm,
+		descriptor_arm('text', text_markdown_fields),
+		descriptor_arm('text', text_plain_fields),
+		descriptor_arm('int', int_fields),
+		descriptor_arm('number', number_fields),
+		descriptor_arm('decimal', decimal_fields),
 		descriptor_arm('money', { currency: Str, scale: Num }),
 		descriptor_arm('currency', {}),
-		bool_arm,
-		descriptor_arm('point', {}),
-		date_arm,
-		instant_arm,
-		time_arm,
+		descriptor_arm('bool', {}),
+		scalar_descriptor_arm('point', {}),
+		descriptor_arm('date', date_fields),
+		descriptor_arm('instant', instant_fields),
+		descriptor_arm('time', time_fields),
 		descriptor_arm('period', { of: Schema.Literal('date'), precision: Schema.optionalKey(DatePrecision) }),
 		descriptor_arm('period', { of: Schema.Literal('instant'), precision: Schema.optionalKey(Precision) }),
-		enum_arm,
-		descriptor_arm('state', {
+		descriptor_arm('enum', enum_fields),
+		scalar_descriptor_arm('state', {
 			initial: Schema.String,
 			states: Schema.Record(
 				Schema.String,
@@ -235,17 +264,17 @@ export const KindSchema: Schema.Codec<Kind> = /* @__PURE__ */ (() => {
 				)
 			)
 		}),
-		descriptor_arm('seq', {
+		scalar_descriptor_arm('seq', {
 			pattern: Schema.optionalKey(Schema.TemplateLiteral([Schema.String, '{', Schema.String, '}', Schema.String])),
 			per: Schema.optionalKey(Strings),
 			start: Schema.optionalKey(Schema.Record(Schema.String, Schema.Int))
 		}),
-		descriptor_arm('sum', {
+		scalar_descriptor_arm('sum', {
 			of: Schema.TemplateLiteral([Schema.String, '.', Schema.String]),
 			where: Schema.optionalKey(WhereLiteral),
 			money: Schema.optionalKey(Schema.Struct({ currency: Str }))
 		}),
-		descriptor_arm('count', { of: Schema.String, where: Schema.optionalKey(WhereLiteral) }),
+		scalar_descriptor_arm('count', { of: Schema.String, where: Schema.optionalKey(WhereLiteral) }),
 		descriptor_arm('json', { shape: Schema.optionalKey(Nested) }),
 		descriptor_arm('file', {
 			accept: Schema.Array(Schema.TemplateLiteral([Schema.String, '/', Schema.String])).annotate({
@@ -258,8 +287,8 @@ export const KindSchema: Schema.Codec<Kind> = /* @__PURE__ */ (() => {
 				message: "Expected a file size like '10MiB', '512KiB', '1GiB', or '10MB' (no space)"
 			})
 		}),
-		descriptor_arm('vector', { dim: Schema.Number, metric: Schema.Literals(['l2', 'cosine', 'ip']) }),
-		descriptor_arm('custom', { of: Schema.String, many: Bool }),
+		scalar_descriptor_arm('vector', { dim: Schema.Number, metric: Schema.Literals(['l2', 'cosine', 'ip']) }),
+		descriptor_arm('custom', { of: Schema.String }),
 		descriptor_arm('ref', {
 			to: Schema.Union([Schema.String, Schema.Array(Schema.String)]),
 			inverse: Str,
@@ -271,7 +300,18 @@ export const KindSchema: Schema.Codec<Kind> = /* @__PURE__ */ (() => {
 		descriptor_arm('union', { by: Schema.String, arms: Schema.Record(Schema.String, Fields) }),
 		descriptor_arm('union', {
 			of: Schema.Array(
-				Schema.Union([text_arm, int_arm, number_arm, decimal_arm, bool_arm, date_arm, instant_arm, time_arm, enum_arm])
+				Schema.Union([
+					scalar_descriptor_arm('text', text_markdown_fields),
+					scalar_descriptor_arm('text', text_plain_fields),
+					scalar_descriptor_arm('int', int_fields),
+					scalar_descriptor_arm('number', number_fields),
+					scalar_descriptor_arm('decimal', decimal_fields),
+					scalar_descriptor_arm('bool', {}),
+					scalar_descriptor_arm('date', date_fields),
+					scalar_descriptor_arm('instant', instant_fields),
+					scalar_descriptor_arm('time', time_fields),
+					scalar_descriptor_arm('enum', enum_fields)
+				])
 			)
 		}),
 		descriptor_arm('record', { of: Nested })
@@ -684,7 +724,7 @@ export const KIND: { readonly [K in FieldKind]: Entry<K> } = {
 				return { ...arm, properties: { ...arm.properties, [k.by]: { type: 'string', const: tag } },
 					required: [...new Set([k.by, ...(arm.required ?? [])])] };
 			}) },
-		signature: (k) => 'of' in k ? 'union<undefined>' : 'union',
+		signature: (k) => ('of' in k ? `union<${k.of.map((arm) => kind_signature(arm)).join(' | ')}>` : 'union'),
 		json: (k) => ({
 			anyOf: 'of' in k ? k.of.map(json_schema) : Object.entries(k.arms).map(([tag, fields]) =>
 				json_schema({ kind: 'object', fields: { ...fields, [k.by]: { kind: 'enum', values: [tag] } } })

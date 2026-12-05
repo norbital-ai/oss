@@ -393,7 +393,7 @@ it.live('clicking a sortable header cycles sort and persists it in the URL', () 
 	})
 );
 
-it.live('whole-column drag marks body cells and drops cleanly over another column cell', () =>
+it.live('whole-column pointer drag marks body slot cells and swaps live across columns', () =>
 	Effect.gen(function* () {
 		const { target } = yield* browser(() =>
 			show(
@@ -405,17 +405,70 @@ it.live('whole-column drag marks body cells and drops cleanly over another colum
 			)
 		);
 		const nameTh = element<HTMLElement>(target, 'thead th[data-column="name"]');
-		const codeTd = element<HTMLElement>(target, 'tbody td[data-column-cell="code"]');
-		nameTh.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }));
+		nameTh.dispatchEvent(
+			new PointerEvent('pointerdown', {
+				bubbles: true,
+				cancelable: true,
+				button: 0,
+				clientX: 40,
+				clientY: 16,
+				pointerId: 1
+			})
+		);
+		window.dispatchEvent(
+			new PointerEvent('pointermove', {
+				bubbles: true,
+				clientX: 200,
+				clientY: 16,
+				pointerId: 1
+			})
+		);
 		yield* browser(() => settle());
-		assert.equal(target.querySelectorAll('tbody td[data-column-cell="name"][data-column-dragging]').length, 2);
-		codeTd.dispatchEvent(new Event('dragover', { bubbles: true, cancelable: true }));
-		codeTd.dispatchEvent(new Event('drop', { bubbles: true, cancelable: true }));
-		nameTh.dispatchEvent(new Event('dragend', { bubbles: true }));
-		yield* browser(() => settle());
+		assert.equal(
+			target.querySelectorAll('tbody td[data-column-cell="name"][data-column-slot]').length,
+			2
+		);
 		assert.deepEqual(
 			[...target.querySelectorAll<HTMLElement>('thead th[data-column]')].map((th) => th.dataset.column),
 			['code', 'name']
 		);
+		window.dispatchEvent(
+			new PointerEvent('pointerup', {
+				bubbles: true,
+				clientX: 200,
+				clientY: 16,
+				pointerId: 1
+			})
+		);
+		yield* browser(() => settle());
+		assert.equal(target.querySelectorAll('[data-column-slot]').length, 0);
+		assert.deepEqual(
+			[...target.querySelectorAll<HTMLElement>('thead th[data-column]')].map((th) => th.dataset.column),
+			['code', 'name']
+		);
+	})
+);
+
+it.live('selected rows swap --row-bg classes cleanly without conflicting default card class', () =>
+	Effect.gen(function* () {
+		const { target } = yield* browser(() =>
+			show([
+				{ id: 'run-a', name: 'January' },
+				{ id: 'run-b', name: 'February' }
+			])
+		);
+		const rows = [...target.querySelectorAll<HTMLTableRowElement>('tbody tr')];
+		assert.equal(rows.length, 2);
+		const first = required(rows[0]);
+		const second = required(rows[1]);
+		assert.ok(first.className.includes('[--row-bg:var(--color-card)]'));
+		assert.ok(!first.className.includes('[--row-bg:color-mix(in_oklab,var(--color-brand)_9%'));
+		required(target.querySelectorAll<HTMLInputElement>('tbody input[type=checkbox]')[0]).click();
+		yield* browser(() => settle());
+		assert.equal(element<HTMLTableElement>(target, 'table').getAttribute('data-selecting'), 'true');
+		assert.ok(first.className.includes('[--row-bg:color-mix(in_oklab,var(--color-brand)_9%'));
+		assert.ok(!first.className.includes('[--row-bg:var(--color-card)]'));
+		assert.ok(!first.className.includes('hover:[--row-bg:color-mix(in_oklab,var(--color-muted)_45%'));
+		assert.ok(second.className.includes('[--row-bg:var(--color-card)]'));
 	})
 );

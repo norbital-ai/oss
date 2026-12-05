@@ -67,7 +67,7 @@ const hidden = (note: Written) =>
 const prose = (text: string) => text.replace(/```[\s\S]*?```|`[^`\n]*`|^>.*$/gm, '');
 const instant = (at: string) => new Date(at).toISOString();
 
-export const gitlab: ChatPlatform = {
+export const gitlab: ChatPlatform<'history'> = {
 	id: 'gitlab',
 	name: { en: 'GitLab', zh: 'GitLab' },
 	description: { en: 'Merge request and issue comments', zh: '合并请求和议题评论' },
@@ -115,7 +115,7 @@ export const gitlab: ChatPlatform = {
 			mentioned: named.test(prose(text)),
 			...(note.updated_at === note.created_at ? {} : { version: instant(note.updated_at) })
 		});
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'history'> = {
 			account: me.username,
 			async deliver(request, body) {
 				standardWebhook(request.headers, body, key, 'v1');

@@ -7,7 +7,8 @@ Use `query` for every read. Exact shape: `import('@norbital-ai/fuselage').ReadRe
 - JSON tree: roots map to models, relations are nested keys (`{ orders: { fields: ['number'], customer: { fields: ['name'] } } }`; no dotted path keys). Selecting a ref in `fields` returns its ID; naming the relation returns its row(s).
 - Root takes `output` (default `'default'`), `after`, `as_of`; layers take `where`, `fields`, `order_by`, `limit`, `search`, `aggregate`. Native views (`Table`, `Board`, `Map`, `RecordShell`, pickers) pick `default` if held else first granted named output; `ctx.query` names its output explicitly.
 - Answer per root: `{ rows, next, total }` (`total` counts all matches; index search & nested many-layers use `aggregate` instead).
-- Pass explicit `limit` (default cap 10,000) and narrow named `outputs`; paginate chronologically with monotonic UUIDv7 `order_by: { id: 'desc' }` (or `'asc'`), following `next` via `after` until `null` for complete sets. Filter and project in SQL, never in memory.
+- Pass explicit `limit` (default cap 10,000; un-limited 1-arg reads matching >10,000 rows fail `too_large` rather than silently truncating) and narrow named `outputs`; filter and project in SQL, never in memory.
+- For large scans in automations and syncs, use the 2-arg keyset-batched `ctx.query(req, onBatch, { initial? })` (`id > lastId`, batch limit default 250 max 1,000, durable checkpointing in `sys_run.progress`, automatic batch-salted `ctx.act` idempotency) — never write manual `ctx.query` / `ctx.act` loops (`fuselage check` rejects `check/read-in-loop` and `check/act-in-loop`).
 - Caller read authority: Page = caller; Automation = its `policies`; Effect = its writer; Transform/verdict `ctx.query` = workspace whole rows; File sync = caller; Remote sync = trusted workspace.
 
 ## Reactivity, clocks & operands

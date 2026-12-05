@@ -22,8 +22,7 @@
 		/** What the shell hands Studio; a change updates the mounted Studio in place. */
 		props: StudioProps;
 	} = $props();
-	let loading = $state(true);
-	let failed = $state(false);
+	let status = $state<'loading' | 'ready' | 'failed'>('loading');
 	let mounted: StudioMount | undefined;
 	const open = (path: string, target: HTMLElement) =>
 		Effect.gen(function* () {
@@ -32,17 +31,17 @@
 			);
 			const view = yield* Effect.try(() => mount_studio(module, target, props));
 			mounted = view;
-			loading = false;
+			status = 'ready';
 			return view;
 		});
 	const slot = attach((target: HTMLDivElement) => {
 		// read once: a later boot naming a newer bundle must not remount Studio over unsaved edits
 		const path = untrack(() => bundle);
 		if (path === undefined) {
-			loading = false;
+			status = 'failed';
 			return Effect.void;
 		}
-		loading = true;
+		status = 'loading';
 		return Effect.acquireRelease(open(path, target), (view) =>
 			Effect.promise(() => view.unmount()).pipe(
 				Effect.ensuring(
@@ -57,8 +56,7 @@
 				Effect.logWarning(cause).pipe(
 					Effect.andThen(
 						Effect.sync(() => {
-							loading = false;
-							failed = true;
+							status = 'failed';
 						})
 					)
 				)
@@ -71,7 +69,7 @@
 	);
 </script>
 
-{#if bundle === undefined || failed}
+{#if bundle === undefined || status === 'failed'}
 	<EmptyState
 		size="fill"
 		tone="danger"
@@ -81,7 +79,7 @@
 {:else}
 	<div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
 		<div class="flex min-h-0 min-w-0 flex-1 flex-col" {@attach slot}></div>
-		{#if loading}
+		{#if status === 'loading'}
 			<div
 				class="pointer-events-none absolute inset-0 grid place-items-center bg-background"
 				role="status"

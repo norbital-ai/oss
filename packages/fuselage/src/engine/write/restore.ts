@@ -82,9 +82,15 @@ export const restorePreview = Effect.fn('Fuselage.restorePreview')(function* (
 				message: 'Under approval: it changes only through its approval request.'
 			}
 		};
-	const liveRevision =
-		caps?.revision ??
-		Number((yield* readRows(e.db, cat, [[model, id]])).get(k(model, id))?.['revision']);
+	let liveRevision: number;
+	if (caps !== null) {
+		liveRevision = caps.revision;
+	} else {
+		const stored = (yield* readRows(e.db, cat, [[model, id]])).get(k(model, id));
+		if (stored === undefined) return gone;
+		liveRevision = Number(stored['revision']);
+	}
+	if (!Number.isSafeInteger(liveRevision)) return gone;
 	if (!Number.isSafeInteger(revision) || revision < 1 || revision >= liveRevision)
 		return refused('invalid_input', `Revision ${revision} is not a past revision of this record.`);
 	const history = (reader: typeof caller) =>
@@ -179,7 +185,13 @@ FROM kept, ${q(table)} t WHERE t.id::text = $3`,
 	const state = stateField(m, model);
 	for (const [name, f] of c.model.fields) {
 		// the engine's rollback restores a `seq` number too: a reverted `per` change keeps its old number, not a redraw
-		if (SYSTEM_COLUMN_SET.has(name) || f.computed || (f.derived && !(caps === null && f.kind === 'seq')) || name.includes('.')) continue;
+		if (
+			SYSTEM_COLUMN_SET.has(name) ||
+			f.computed ||
+			(f.derived && !(caps === null && m.models[model]?.fields[name]?.kind === 'seq')) ||
+			name.includes('.')
+		)
+			continue;
 		const cols = f.arms === undefined ? [f.column] : f.arms.map((arm) => `${f.column}__${arm}`);
 		const present = cols.filter((col) => Object.hasOwn(past, col));
 		if (present.length === 0 || !Object.hasOwn(live, name)) continue; // not historied, or not visible

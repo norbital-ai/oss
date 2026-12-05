@@ -30,10 +30,11 @@
 	} = $props();
 	const say = $derived(sayOf(t, locale));
 	const c = $derived(status);
+	const account = $derived(c !== null && 'account' in c ? c.account : undefined);
 	const active = $derived(providerOf(c));
 	// `account` is the status line's "Connected as"; the same fact under `about` would be its second copy
 	const facts = $derived<(readonly [string, Json])[]>(
-		Object.entries(aboutOf(c)).filter(([k, v]) => k !== 'account' || v !== c?.account)
+		Object.entries(aboutOf(c)).filter(([k, v]) => k !== 'account' || v !== account)
 	);
 	// a conversation provider tests only when it says it can; any other driver runs its definition's own test
 	const testable = $derived(
@@ -88,7 +89,7 @@
 							confirm_action({
 								title: t('Disconnect {name}?').replace(
 									'{name}',
-									active === undefined ? (c?.account ?? '') : say(active.label)
+									active === undefined ? (account ?? '') : say(active.label)
 								),
 								body: t('This logs the account out and deletes its stored credentials.'),
 								confirm_label: t('Disconnect'),

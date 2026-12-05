@@ -76,7 +76,7 @@ const verify = (header: string | null, body: string, secret: string) => {
 		throw new Unverified('bad signature');
 };
 
-export const novu: ChatPlatform = {
+export const novu: ChatPlatform<'webhook'> = {
 	id: 'novu',
 	name: { en: 'Novu', zh: 'Novu' },
 	description: {
@@ -138,7 +138,7 @@ export const novu: ChatPlatform = {
 			reply_to: message.replyTo?.messageId ?? null,
 			files: files(message)
 		});
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'webhook'> = {
 			account: agentIdentifier,
 			async deliver(request, body) {
 				if (request.method === 'GET') {

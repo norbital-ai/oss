@@ -97,9 +97,9 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		/** A host-backed page may supply its own cursor controls in place of the default range and pager. */
 		footer?: Snippet;
 		/** For a supplied row array, the caller owns filtering, sorting and paging; display those rows verbatim. */
-		controlled?: boolean;
+		controlled?: S extends readonly Values[] ? boolean : never;
 		/** A controlled local matrix inside another surface: content height, no card, toolbar or footer. */
-		embedded?: boolean;
+		embedded?: S extends readonly Values[] ? boolean : never;
 		/** Semantic row treatment, shared by the grid and narrow layout. */
 		row_class?: (row: R) => string | undefined;
 		/** An overlay at the row's right edge, sticky while scrolling; revealed on hover or keyboard focus. */
@@ -113,11 +113,11 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		/** A row click. Default: a model row opens its record sheet; other rows do not open. */
 		on_open?: (row: R) => void;
 		/** Local arrays only: editable when given; each change is a fresh array. */
-		on_change?: (next: R[]) => void;
+		on_change?: S extends readonly Values[] ? (next: R[]) => void : never;
 		/** Local arrays with `on_change`: the New button appends the row this returns. */
-		add?: () => R;
+		add?: S extends readonly Values[] ? () => R : never;
 		/** Local arrays with `on_change`: each row gets a Remove action. */
-		remove?: boolean;
+		remove?: S extends readonly Values[] ? boolean : never;
 	};
 	const localSource = <R extends Values>(value: TableSource<R>): value is readonly R[] =>
 		Array.isArray(value);
@@ -136,15 +136,18 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	import { format_value as show, recordText } from '../kinds/kind.js';
 	import { fork } from '../effect/index.js';
 	import { getAllContexts, onDestroy, untrack } from 'svelte';
-	import { SvelteSet } from 'svelte/reactivity';
+	import { MediaQuery, SvelteSet } from 'svelte/reactivity';
 	import {
 		create_selection,
 		create_swipe_actions,
 		create_table_columns,
 		Debounced,
 		register_control,
-		watch as onChange_
+		rubber_band,
+		watch as onChange_,
+		type ReorderDragState
 	} from '../behaviors/index.js';
+	import { motion_duration } from '../behaviors/motion.js';
 	import { currentSearchParams, replaceSearchParams } from '../utilities/url.js';
 	import { Button } from '../primitives/button/index.js';
 	import { confirm_action } from '../primitives/dialog/confirm.js';
@@ -184,6 +187,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	import { mapped, queryState, type Reading, type ReadState } from '../read/state.js';
 	import { viewState } from '../filter/view-state.svelte.js';
 	import ViewToolbar, { selectionEnabled } from '../model/ViewToolbar.svelte';
+	import BulkActions from '../model/BulkActions.svelte';
 	import ReadGate from '../read/ReadGate.svelte';
 	import Value from '../cell/Value.svelte';
 	import Overflow from '../cell/Overflow.svelte';
@@ -203,17 +207,17 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		layout = 'responsive',
 		toolbar = {},
 		footer: customFooter,
-		controlled = false,
-		embedded = false,
+		controlled: rawControlled,
+		embedded: rawEmbedded,
 		row_class,
 		row_trailing,
 		actions = [],
 		key,
 		empty,
 		on_open,
-		on_change,
-		add,
-		remove
+		on_change: rawOnChange,
+		add: rawAdd,
+		remove: rawRemove
 	}: TableProps<S, RowIn<S>, ColumnsIn<S>> = $props();
 	const client = $derived(optional_fuselage_of(ctx));
 	if (untrack(() => client === undefined && !localSource(of)))
@@ -230,6 +234,13 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	const input = $derived<S>(of);
 	const tableSource = $derived(tableInput<ReadRow>(of));
 	const kind = $derived(tableSource._tag === 'read' ? 'q' : tableSource._tag);
+	const controlled = $derived(kind === 'local' && rawControlled === true);
+	const embedded = $derived(kind === 'local' && rawEmbedded === true);
+	const on_change = $derived<((next: RowIn<S>[]) => void) | undefined>(
+		kind === 'local' ? rawOnChange : undefined
+	);
+	const add = $derived<(() => RowIn<S>) | undefined>(kind === 'local' ? rawAdd : undefined);
+	const remove = $derived(kind === 'local' && rawRemove === true);
 	const name = $derived(tableSource._tag === 'model' ? tableSource.name : '');
 	const model = $derived(
 		tableSource._tag === 'model'
@@ -401,6 +412,165 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	// `create_table_columns` (persisted per table in this browser, with fixed-layout width locking) ──
 	const SIZES = [10, 25, 50, 100, 200] as const;
 	const hasActions = $derived(actions.length > 0 || (kind === 'local' && !!on_change && !!remove));
+	/** A finger scrolls wide tables sideways: touch moves columns from ColumnMenu rather than dragging headers. */
+	const touch = new MediaQuery('pointer: coarse');
+	let scrollPortEl = $state.raw<HTMLElement | null>(null);
+	let tableEl = $state.raw<HTMLTableElement | null>(null);
+	type ColumnDragState =
+		| {
+				readonly kind: 'dragging';
+				readonly el: HTMLDivElement;
+				visualX: number;
+				visualY: number;
+		  }
+		| {
+				readonly kind: 'settling';
+				readonly field: string;
+				readonly el: HTMLDivElement;
+		  };
+	let columnDrag = $state.raw<ColumnDragState | null>(null);
+	const flipPrevLeft = new Map<string, number>();
+	const flipAnims = new Map<string, Animation[]>();
+	// Matches `--ease-spring-snappy` in base.css (WAAPI easing rejects CSS var() tokens).
+	const FLIP_EASE =
+		'linear(0, 0.0987, 0.2846, 0.4696, 0.6231, 0.7399, 0.8243, 0.8832, 0.9234, 0.9502, 0.9679, 0.9795, 0.987, 0.9918, 0.9948, 0.9967, 1)';
+
+	function cancelFlipAnims(field: string) {
+		const list = flipAnims.get(field);
+		if (list === undefined) return;
+		for (const anim of list) anim.cancel();
+		flipAnims.delete(field);
+	}
+
+	function clearDragOverlay() {
+		if (columnDrag !== null) {
+			columnDrag.el.remove();
+			columnDrag = null;
+		}
+		if (typeof document !== 'undefined') document.body.style.cursor = '';
+	}
+
+	function captureFlipPositions(_next: readonly string[], draggingField: string | null) {
+		flipPrevLeft.clear();
+		if (motion_duration(170) === 0) return;
+		for (const field of cols.order) {
+			if (field === draggingField) continue;
+			const th = cols.header_el(field);
+			if (th !== undefined) flipPrevLeft.set(field, th.getBoundingClientRect().left);
+		}
+		for (const field of cols.order) {
+			if (field === draggingField) continue;
+			cancelFlipAnims(field);
+		}
+	}
+
+	function runFlipAnimation(next: readonly string[], draggingField: string | null) {
+		const duration = motion_duration(170);
+		if (duration === 0 || tableEl === null) {
+			flipPrevLeft.clear();
+			return;
+		}
+		for (const field of next) {
+			if (field === draggingField) continue;
+			const before = flipPrevLeft.get(field);
+			const th = cols.header_el(field);
+			if (before === undefined || th === undefined) continue;
+			const deltaX = before - th.getBoundingClientRect().left;
+			if (Math.abs(deltaX) < 0.5) continue;
+			const cells = tableEl.querySelectorAll<HTMLElement>(
+				`tbody td[data-column-cell="${CSS.escape(field)}"]`
+			);
+			const targets: HTMLElement[] = [th, ...cells];
+			const anims: Animation[] = [];
+			for (const el of targets) {
+				if (typeof el.animate !== 'function') continue;
+				anims.push(
+					el.animate(
+						[
+							{ transform: `translate3d(${deltaX}px, 0, 0)` },
+							{ transform: 'translate3d(0, 0, 0)' }
+						],
+						{ duration, easing: FLIP_EASE }
+					)
+				);
+			}
+			if (anims.length > 0) {
+				flipAnims.set(field, anims);
+				const last = anims.at(-1);
+				if (last !== undefined) {
+					last.onfinish = () => {
+						if (flipAnims.get(field) === anims) flipAnims.delete(field);
+					};
+				}
+			}
+		}
+		flipPrevLeft.clear();
+	}
+
+	function buildColumnOverlay(state: ReorderDragState, th: HTMLElement): HTMLDivElement | null {
+		if (typeof document === 'undefined' || tableEl === null) return null;
+		const scrollRect = scrollPortEl?.getBoundingClientRect();
+		const tableRect = tableEl.getBoundingClientRect();
+		const width = Math.max(64, Math.round(state.width || th.getBoundingClientRect().width));
+		const maxHeight =
+			scrollRect !== undefined ? Math.min(tableRect.height, scrollRect.height) : tableRect.height;
+
+		const overlay = document.createElement('div');
+		overlay.setAttribute('data-column-drag-overlay', state.key);
+		overlay.className =
+			'pointer-events-none fixed top-0 left-0 z-[9999] overflow-hidden rounded-none border border-[color-mix(in_oklab,var(--color-brand)_50%,var(--color-border))] bg-card text-xs text-foreground shadow-deep will-change-transform';
+		overlay.style.width = `${width}px`;
+		if (maxHeight > 0) overlay.style.maxHeight = `${Math.round(maxHeight)}px`;
+
+		const head = document.createElement('div');
+		head.className =
+			'flex h-8 items-center border-b border-border bg-surface-table-header px-3 font-medium text-foreground';
+		const labelWrap = th.firstElementChild?.cloneNode(true);
+		if (labelWrap instanceof HTMLElement) {
+			labelWrap.classList.add('w-full');
+			head.append(labelWrap);
+		} else {
+			head.textContent = th.querySelector('[data-column-label]')?.textContent ?? th.textContent ?? '';
+		}
+		overlay.append(head);
+
+		const cells = tableEl.querySelectorAll<HTMLElement>(
+			`tbody td[data-column-cell="${CSS.escape(state.key)}"]`
+		);
+		let added = 0;
+		for (const cellEl of cells) {
+			if (added >= 30) break;
+			const cellRect = cellEl.getBoundingClientRect();
+			if (scrollRect !== undefined && (cellRect.bottom < scrollRect.top || cellRect.top > scrollRect.bottom)) {
+				continue;
+			}
+			const item = document.createElement('div');
+			const rowEl = cellEl.closest('tr');
+			const rowSelected = rowEl?.hasAttribute('data-selected') ?? false;
+			item.className = [
+				'flex items-center border-b border-border/70 px-3 last:border-b-0',
+				numeric(state.key) ? 'justify-end font-mono tabular-nums' : '',
+				rowSelected ? 'bg-[color-mix(in_oklab,var(--color-brand)_9%,var(--color-card))]' : 'bg-card'
+			]
+				.filter(Boolean)
+				.join(' ');
+			item.style.height = `${Math.max(28, Math.round(cellRect.height || 36))}px`;
+			const inner = cellEl.firstElementChild?.cloneNode(true);
+			if (inner instanceof HTMLElement) {
+				inner.classList.add('min-w-0', 'w-full');
+				item.append(inner);
+			} else {
+				item.textContent = cellEl.textContent?.trim() ?? '';
+			}
+			overlay.append(item);
+			added++;
+		}
+
+		document.body.append(overlay);
+		overlay.style.transform = `translate3d(${Math.round(state.origin_left)}px, ${Math.round(state.origin_top)}px, 0)`;
+		return overlay;
+	}
+
 	const cols = create_table_columns({
 		storage_key: () => `ui.table.${urlKey}`,
 		columns: () =>
@@ -412,8 +582,71 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		default_size: () => page_size,
 		selectable: () => selectable,
 		has_actions: () => hasActions,
-		active: () => grid && shownRows.length > 0
+		active: () => grid && shownRows.length > 0,
+		drag_disabled: () => touch.current,
+		on_before_swap: captureFlipPositions,
+		on_after_swap: runFlipAnimation,
+		on_drag_start: (state, th) => {
+			clearDragOverlay();
+			const el = buildColumnOverlay(state, th);
+			if (el === null) return;
+			if (typeof document !== 'undefined') document.body.style.cursor = 'grabbing';
+			columnDrag = {
+				kind: 'dragging',
+				el,
+				visualX: state.origin_left,
+				visualY: state.origin_top
+			};
+		},
+		on_drag_move: (state) => {
+			const active = columnDrag;
+			if (active === null || active.kind !== 'dragging') return;
+			const { min_x, max_x } = cols.partition_bounds(state.key);
+			const rawX = state.pointer_x - state.grab_offset_x;
+			let visualX = rawX;
+			if (rawX < min_x) visualX = min_x + rubber_band(rawX - min_x, 16);
+			else if (rawX > max_x) visualX = max_x + rubber_band(rawX - max_x, 16);
+			const visualY = state.origin_top + rubber_band(state.pointer_y - state.start_y, 6);
+			active.visualX = visualX;
+			active.visualY = visualY;
+			active.el.style.transform = `translate3d(${Math.round(visualX)}px, ${Math.round(visualY)}px, 0)`;
+		},
+		on_drag_end: (state) => {
+			if (typeof document !== 'undefined') document.body.style.cursor = '';
+			const active = columnDrag;
+			if (active === null || active.kind !== 'dragging') return;
+			const settling: ColumnDragState = { kind: 'settling', field: state.key, el: active.el };
+			columnDrag = settling;
+			const destRect = cols.header_el(state.key)?.getBoundingClientRect();
+			const settleMs = motion_duration(140);
+			const finish = () => {
+				if (columnDrag === settling) columnDrag = null;
+				active.el.remove();
+			};
+			if (settleMs === 0 || destRect === undefined || typeof active.el.animate !== 'function') {
+				finish();
+				return;
+			}
+			const anim = active.el.animate(
+				[
+					{
+						transform: `translate3d(${Math.round(active.visualX)}px, ${Math.round(active.visualY)}px, 0)`,
+						boxShadow: 'var(--shadow-deep)'
+					},
+					{
+						transform: `translate3d(${Math.round(destRect.left)}px, ${Math.round(destRect.top)}px, 0)`,
+						boxShadow: 'none'
+					}
+				],
+				{ duration: settleMs, easing: FLIP_EASE, fill: 'forwards' }
+			);
+			anim.onfinish = finish;
+			anim.oncancel = finish;
+		}
 	});
+	const activeSlotField = $derived(
+		cols.dragging ?? (columnDrag?.kind === 'settling' ? columnDrag.field : null)
+	);
 	const size = $derived(cols.size);
 	// ── view state in the URL ──
 	let st = $state<TableState>(
@@ -425,7 +658,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	let qText = $state(untrack(() => st.q));
 	// a search index the toolbar runs (`/<index>` and its input): its nearest rows, in its order, in place of the page
 	let probe = $state<{ index: string; input: Json } | null>(null);
-	let notice = $state<string | null>(null);
+	type TableNotice = { readonly kind: 'info' | 'error'; readonly message: string };
+	let notice = $state<TableNotice | null>(null);
 	onChange_(
 		() => (controlled ? null : writeTableState(currentSearchParams(), urlKey, st)),
 		(next) => {
@@ -441,6 +675,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		}
 	);
 	const restart = (patch: Partial<TableState>) => {
+		notice = null;
 		st = { ...st, ...patch, after: null };
 		back = [];
 		clearSelection();
@@ -516,8 +751,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		() => pageState,
 		(s) => {
 			if (s.kind === 'error' && s.code === 'bad_cursor') {
-				notice = msg(text, 'table.bad_cursor');
 				restart({});
+				notice = { kind: 'info', message: msg(text, 'table.bad_cursor') };
 			}
 		}
 	);
@@ -717,6 +952,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	onDestroy(() => {
 		matchingRequest = null;
 		if (pressTimer !== null) clearTimeout(pressTimer);
+		clearDragOverlay();
+		for (const field of [...flipAnims.keys()]) cancelFlipAnims(field);
 	});
 	function startCardPress(row: ReadRow) {
 		if (!selectable || !recordRow(row)) return;
@@ -752,12 +989,13 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 					Effect.tap((answer) =>
 						Effect.sync(() => {
 							if (!current()) return;
+							notice = null;
 							for (const { id } of answer[model]?.rows ?? []) if (matchedId(id)) selected.add(id);
 						})
 					),
 					Effect.catch((error) =>
 						Effect.sync(() => {
-							if (current()) notice = error.message;
+							if (current()) notice = { kind: 'error', message: error.message };
 						})
 					),
 					Effect.ensuring(
@@ -882,45 +1120,6 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		if (current === null) vs.setOrder([{ field: f, dir: 'asc' }]);
 		else if (current === 'asc') vs.setOrder([{ field: f, dir: 'desc' }]);
 		else vs.setOrder([]);
-	}
-	/** Builds an off-screen snapshot of the whole column (header + visible cells) for native drag reordering. */
-	function startColumnDrag(e: DragEvent, field: string, baseStart: (e: DragEvent) => void) {
-		baseStart(e);
-		if (e.defaultPrevented || !(e.currentTarget instanceof HTMLElement) || e.dataTransfer === null)
-			return;
-		const th = e.currentTarget;
-		const table = th.closest('table');
-		if (table === null || typeof document === 'undefined') return;
-		const rect = th.getBoundingClientRect();
-		const width = Math.max(64, Math.round(rect.width));
-		const ghost = document.createElement('div');
-		ghost.className =
-			'pointer-events-none fixed -top-[9999px] -left-[9999px] z-[9999] overflow-hidden rounded-md border border-border bg-card text-xs text-foreground shadow-deep opacity-95';
-		ghost.style.width = `${width}px`;
-		const head = document.createElement('div');
-		head.className =
-			'flex h-8 items-center truncate border-b border-border bg-surface-table-header px-3 font-medium text-muted-foreground';
-		head.textContent = th.querySelector('[data-column-label]')?.textContent ?? th.textContent ?? '';
-		ghost.append(head);
-		const cells = table.querySelectorAll<HTMLElement>(`tbody td[data-column-cell="${CSS.escape(field)}"]`);
-		const limit = Math.min(cells.length, 10);
-		for (let idx = 0; idx < limit; idx++) {
-			const cellEl = cells[idx];
-			if (cellEl === undefined) continue;
-			const item = document.createElement('div');
-			item.className = 'flex h-9 items-center truncate border-b border-border/60 px-3 last:border-b-0';
-			item.textContent = cellEl.textContent?.trim() ?? '';
-			ghost.append(item);
-		}
-		document.body.append(ghost);
-		const ox = Math.min(width - 12, Math.max(12, Math.round(e.clientX - rect.left)));
-		const oy = Math.min(24, Math.max(8, Math.round(e.clientY - rect.top)));
-		try {
-			e.dataTransfer.setDragImage(ghost, ox, oy);
-		} catch {
-			// Synthetic DragEvent in unit tests may not support setDragImage.
-		}
-		requestAnimationFrame(() => ghost.remove());
 	}
 	/** Sets a native tooltip only when cell text actually overflows its box, avoiding stray popups on short cells. */
 	function syncOverflowTitle(el: HTMLElement, textValue: string) {
@@ -1167,7 +1366,20 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 						mobileSelectMode = active;
 						if (!active) clearSelection();
 					}}
-				/>{:else}<span class="px-1 tabular-nums" data-range>{range}</span>{/if}
+				>
+					{#snippet actions()}
+						{#if kind === 'model'}
+							<BulkActions
+								{ctx}
+								{model}
+								{catalog}
+								config={toolbar}
+								selected={[...selected]}
+								on_settled={clearSelection}
+							/>
+						{/if}
+					{/snippet}
+				</SelectionBar>{:else}<span class="px-1 tabular-nums" data-range>{range}</span>{/if}
 			{#if paged}<TablePager
 					{ctx}
 					{size}
@@ -1207,7 +1419,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	{#if !embedded}<ViewToolbar
 			{ctx}
 			config={toolbar}
-			{model}
+			model={model || undefined}
 			view={canFilter ? vs : undefined}
 			{catalog}
 			{source}
@@ -1229,7 +1441,12 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 					}
 				: undefined}
 		/>{/if}
-	{#if notice}<p role="status" class="text-muted-foreground text-sm">{notice}</p>{/if}
+	{#if notice}<p
+			role={notice.kind === 'error' ? 'alert' : 'status'}
+			class={notice.kind === 'error' ? 'text-destructive text-sm' : 'text-muted-foreground text-sm'}
+		>
+			{notice.message}
+		</p>{/if}
 
 	{#snippet content(rows: readonly ReadRow[])}
 		{#if rows.length === 0}
@@ -1290,6 +1507,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 				{#if grid}
 					<!-- svelte-ignore a11y_no_static_element_interactions -->
 					<div
+						bind:this={scrollPortEl}
+						{@attach cols.scroll_port}
 						class={embedded
 							? 'min-w-0 overflow-x-auto [overflow-anchor:none]'
 							: 'min-h-0 flex-1 overflow-auto rounded-t-md [overflow-anchor:none]'}
@@ -1303,12 +1522,14 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 						}}
 					>
 						<table
+							bind:this={tableEl}
+							{@attach cols.table_node}
 							class={[
 								'min-w-full border-separate border-spacing-0 text-xs [overflow-wrap:normal] [&_td]:h-9 [&_td]:border-b [&_td]:border-border/70 [&_tbody>tr:last-child>td]:border-b-0 [&_td]:px-3 [&_td]:py-0 [&_td]:whitespace-nowrap [&_th]:h-8 [&_th]:border-b [&_th]:px-3 [&_th]:text-left [&_th]:text-xs [&_th]:text-muted-foreground [&_th]:font-medium',
 								cols.locked ? 'table-fixed' : 'w-max'
 							]}
 							style={cols.locked ? `width:${cols.total_width}px` : undefined}
-							data-selecting={selected.size > 0 || undefined}
+							data-selecting={selected.size > 0 ? 'true' : undefined}
 						>
 							{#if cols.locked}
 								<colgroup>
@@ -1325,17 +1546,17 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 									{#each ordered as c, ci (colOf(c).field)}
 										{@const f = colOf(c).field}
 										{@const isPinned = ci < pinCount}
-										{@const dropEdge = cols.drop_edge(f)}
+										{@const isSlot = activeSlotField === f}
 										{@const colW = cols.locked ? cols.resolved_width(f) : cols.width_of(f)}
 										{@const sortDir = sortDirOf(f)}
 										{@const canSortCol = sortableSet.has(f)}
 										{@const hAttrs = cols.header_attrs(f)}
-										<!-- drag a header onto another to move the whole column; click a sortable header to sort -->
+										<!-- drag a header horizontally to reorder the whole column live; click a sortable header to sort -->
 										<th
 											{...hAttrs}
-											ondragstart={(e) => startColumnDrag(e, f, hAttrs.ondragstart)}
 											onclick={(e) => {
 												if (
+													cols.just_dragged() ||
 													!canSortCol ||
 													(e.target instanceof Element &&
 														e.target.closest('button, input, [data-column-resize]'))
@@ -1349,19 +1570,21 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 													? 'descending'
 													: undefined}
 											class={[
-												'group bg-surface-table-header relative cursor-grab select-none active:cursor-grabbing data-[dragging]:opacity-35',
+												'group bg-surface-table-header select-none',
+												isPinned ? 'sticky z-10' : 'relative',
+												!touch.current && 'cursor-grab active:cursor-grabbing',
 												canSortCol && 'hover:text-foreground',
 												sortDir !== null && 'text-foreground!',
-												isPinned && 'sticky z-10',
-												isPinned && ci === pinCount - 1 && PIN_EDGE,
-												dropEdge === 'start' && 'shadow-[inset_2px_0_0_0_var(--color-brand)]',
-												dropEdge === 'end' && 'shadow-[inset_-2px_0_0_0_var(--color-brand)]',
+												isPinned && ci === pinCount - 1 && !isSlot && PIN_EDGE,
+												isSlot &&
+													'bg-[color-mix(in_oklab,var(--color-brand)_6%,var(--color-card))]! after:pointer-events-none after:absolute after:inset-0 after:border-t-[1.5px] after:border-x-[1.5px] after:border-dashed after:border-t-[color-mix(in_oklab,var(--color-brand)_68%,var(--color-border))] after:border-x-[color-mix(in_oklab,var(--color-brand)_60%,var(--color-border))] [&>*]:invisible',
 												numeric(f) && 'text-right'
 											]}
 											style={[sized(colW), isPinned ? `left:${cols.left_of(ci)}px` : '']
 												.filter(Boolean)
 												.join(';') || undefined}
 											data-column={f}
+											data-column-slot={isSlot || undefined}
 											data-sort-dir={sortDir ?? undefined}
 											{@attach cols.header(f)}
 										>
@@ -1426,7 +1649,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 										<th class="bg-surface-table-header sticky right-0 z-20 w-0 p-0!">
 											{#if selectable}
 												<div
-													class="pointer-events-none absolute top-1/2 right-3 flex -translate-y-1/2 items-center bg-gradient-to-l from-surface-table-header via-surface-table-header/95 to-transparent py-1 pl-4 opacity-0 transition-opacity group-hover/thead:pointer-events-auto group-hover/thead:opacity-100 group-focus-within/thead:pointer-events-auto group-focus-within/thead:opacity-100"
+													class="pointer-events-none absolute top-1/2 right-3 flex -translate-y-1/2 items-center bg-gradient-to-l from-surface-table-header via-surface-table-header/95 to-transparent py-1 pl-4 opacity-0 transition-opacity group-hover/thead:pointer-events-auto group-hover/thead:opacity-100 group-focus-within/thead:pointer-events-auto group-focus-within/thead:opacity-100 in-data-[selecting=true]:pointer-events-auto in-data-[selecting=true]:opacity-100"
 													data-select-header
 												>
 													<input
@@ -1462,9 +1685,10 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 									{@const isSelected = recordRow(row) && selected.has(row.id)}
 									<tr
 										class={[
-											'group/row [--row-bg:var(--color-card)] hover:[--row-bg:color-mix(in_oklab,var(--color-muted)_45%,var(--color-card))] [&>td]:bg-[var(--row-bg)] [&>td]:transition-colors',
-											isSelected &&
-												'[--row-bg:color-mix(in_oklab,var(--color-brand)_9%,var(--color-card))] hover:[--row-bg:color-mix(in_oklab,var(--color-brand)_14%,var(--color-card))]',
+											'group/row [&>td]:bg-[var(--row-bg)] [&>td]:transition-colors',
+											isSelected
+												? '[--row-bg:color-mix(in_oklab,var(--color-brand)_9%,var(--color-card))] hover:[--row-bg:color-mix(in_oklab,var(--color-brand)_14%,var(--color-card))]'
+												: '[--row-bg:var(--color-card)] hover:[--row-bg:color-mix(in_oklab,var(--color-muted)_45%,var(--color-card))]',
 											(opens || selectable) &&
 												'focus-visible:[&>td]:bg-accent cursor-pointer outline-none',
 											row_class?.(row),
@@ -1501,23 +1725,26 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 											{@const col = colOf(c)}
 											{@const w = cols.locked ? cols.resolved_width(col.field) : cols.width_of(col.field)}
 											{@const isPinned = ci < pinCount}
-											{@const isDraggingCol = cols.dragging === col.field}
-											{@const dropEdge = cols.drop_edge(col.field)}
-											{@const cellShadows = [
-												ci === 0 && isSelected ? 'inset 2.5px 0 0 0 var(--color-brand)' : '',
-												isPinned && ci === pinCount - 1 ? 'inset -1px 0 0 0 var(--color-border)' : '',
-												dropEdge === 'start' ? 'inset 2px 0 0 0 var(--color-brand)' : '',
-												dropEdge === 'end' ? 'inset -2px 0 0 0 var(--color-brand)' : ''
-											]
-												.filter(Boolean)
-												.join(', ')}
+											{@const isSlot = activeSlotField === col.field}
+											{@const cellShadows = isSlot
+												? ''
+												: [
+														ci === 0 && isSelected ? 'inset 2.5px 0 0 0 var(--color-brand)' : '',
+														isPinned && ci === pinCount - 1
+															? 'inset -1px 0 0 0 var(--color-border)'
+															: ''
+													]
+														.filter(Boolean)
+														.join(', ')}
 											<td
-												{...cols.cell_drop_attrs(col.field)}
 												data-column-cell={col.field}
-												data-column-dragging={isDraggingCol || undefined}
+												data-column-slot={isSlot || undefined}
+												data-column-dragging={isSlot || undefined}
 												class={[
 													isPinned && 'sticky z-[1]',
-													isDraggingCol && 'opacity-35',
+													isSlot && !isPinned && 'relative',
+													isSlot &&
+														'bg-[color-mix(in_oklab,var(--color-brand)_6%,var(--color-card))]! after:pointer-events-none after:absolute after:inset-0 after:border-x-[1.5px] after:border-dashed after:border-x-[color-mix(in_oklab,var(--color-brand)_60%,var(--color-border))] group-last/row:after:border-b-[1.5px] group-last/row:after:border-b-[color-mix(in_oklab,var(--color-brand)_60%,var(--color-border))] [&>*]:invisible',
 													numeric(col.field) && 'text-right font-mono tabular-nums',
 													ci === 0 && 'text-[13px] font-medium',
 													embedded && 'align-middle',
@@ -1582,7 +1809,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 												{#if selectable && recordRow(row)}
 													<div
 														class={[
-															'pointer-events-none absolute top-1/2 flex -translate-y-1/2 items-center bg-gradient-to-l from-[var(--row-bg)] via-[var(--row-bg)] to-transparent py-1.5 pl-5 opacity-0 transition-opacity group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100',
+															'pointer-events-none absolute top-1/2 flex -translate-y-1/2 items-center bg-gradient-to-l from-[var(--row-bg)] via-[var(--row-bg)] to-transparent py-1.5 pl-5 opacity-0 transition-opacity group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 in-data-[selecting=true]:pointer-events-auto in-data-[selecting=true]:opacity-100',
 															row_trailing ? 'right-10' : 'right-3'
 														]}
 														data-row-select

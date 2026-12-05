@@ -2,7 +2,7 @@ import { Effect, Result, Schema } from 'effect';
 import type { AgentRow } from '../../protocol/wire.ts';
 import type { ShellApi } from '../api-types.ts';
 
-export const EXPORT_PAGE_SIZE = 200;
+const EXPORT_PAGE_SIZE = 200;
 
 export const refused = (
 	answer: Result.Result<

@@ -77,7 +77,7 @@ const answered = async <A extends { code?: number | undefined; msg?: string | un
 	return answer;
 };
 
-export const lark: ChatPlatform = {
+export const lark: ChatPlatform<'history'> = {
 	id: 'lark',
 	name: { en: 'Lark / Feishu', zh: '飞书 / Lark' },
 	description: { en: 'Lark and Feishu chats', zh: '飞书与 Lark 会话' },
@@ -156,10 +156,14 @@ export const lark: ChatPlatform = {
 		const answersBot = async (parent: string) => {
 			const found = await answered(
 				client.im.v1.message.get({ path: { message_id: parent } })
-			).catch(() => null);
+			).catch((error: unknown) => {
+				if (error instanceof PlatformError && error.status === 404) return null;
+				console.warn(`[providers] Lark parent message ${parent} lookup failed`, error);
+				throw error;
+			});
 			return found?.data?.items?.[0]?.sender?.id === appId;
 		};
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'history'> = {
 			account: bot?.app_name ?? openId,
 			async deliver(request, body) {
 				const { encrypt } = await parseJson(

@@ -42,6 +42,11 @@ export default bind_system_model('sys_envoy')({
 		created_at: { kind: 'instant', default: { var: 'now' } },
 		revision: { kind: 'int', default: 1 }
 	},
+	constraints: {
+		triage_coherence: {
+			check: { or: [{ triage: { eq: true } }, { triage_scope: { eq: 'all' } }] }
+		}
+	},
 	table: { primary: 'uuid' },
 	outputs: { default: { fields: 'all' } },
 	create: {

@@ -222,52 +222,55 @@ export function bind_hold(options: BindHoldOptions): Attachment<HTMLElement> {
 		const delay = options.delay ?? 500;
 		const tolerance = options.tolerance ?? 8;
 		const keys = options.keys ?? [' ', 'Enter'];
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		let active = false;
-		let held = false;
+		type HoldPhase =
+			| { readonly kind: 'idle' }
+			| {
+					readonly kind: 'pressing';
+					readonly input: HoldInput;
+					readonly timer: ReturnType<typeof setTimeout>;
+					readonly startX: number;
+					readonly startY: number;
+			  }
+			| { readonly kind: 'held'; readonly input: HoldInput };
+		let phase: HoldPhase = { kind: 'idle' };
 		let suppressClick = false;
-		let input: HoldInput = 'mouse';
-		let startX = 0;
-		let startY = 0;
 
-		const clearTimer = () => {
-			if (timer !== undefined) {
-				clearTimeout(timer);
-				timer = undefined;
-			}
+		const resetPhase = () => {
+			if (phase.kind === 'pressing') clearTimeout(phase.timer);
+			phase = { kind: 'idle' };
 		};
 
 		const finish = (event: Event, canceled: boolean) => {
-			if (!active) return;
-			clearTimer();
-			active = false;
-			if (held || canceled) suppressClick = true;
-			const wasHeld = held;
-			held = false;
-			options.on_end?.({ event, input, held: wasHeld, canceled });
+			if (phase.kind === 'idle') return;
+			const prev = phase;
+			resetPhase();
+			const wasHeld = prev.kind === 'held';
+			if (wasHeld || canceled) suppressClick = true;
+			options.on_end?.({ event, input: prev.input, held: wasHeld, canceled });
+		};
+
+		const beginPress = (event: PointerEvent | KeyboardEvent, input: HoldInput, startX: number, startY: number) => {
+			resetPhase();
+			options.on_start?.({ event, input });
+			const timer = setTimeout(() => {
+				if (phase.kind !== 'pressing' || phase.timer !== timer) return;
+				phase = { kind: 'held', input };
+				options.on_hold({ event, input });
+			}, delay);
+			phase = { kind: 'pressing', input, timer, startX, startY };
 		};
 
 		const onPointerDown = (event: PointerEvent) => {
 			if (event.button !== 0 || options.disabled?.()) return;
 			suppressClick = false;
-			active = true;
-			held = false;
-			input = event.pointerType === 'touch' || event.pointerType === 'pen' ? event.pointerType : 'mouse';
-			startX = event.clientX;
-			startY = event.clientY;
-			options.on_start?.({ event, input });
-			clearTimer();
-			timer = setTimeout(() => {
-				timer = undefined;
-				if (!active) return;
-				held = true;
-				options.on_hold({ event, input });
-			}, delay);
+			const input: HoldInput =
+				event.pointerType === 'touch' || event.pointerType === 'pen' ? event.pointerType : 'mouse';
+			beginPress(event, input, event.clientX, event.clientY);
 		};
 
 		const onPointerMove = (event: PointerEvent) => {
-			if (!active || input === 'keyboard') return;
-			if (Math.hypot(event.clientX - startX, event.clientY - startY) > tolerance) {
+			if (phase.kind !== 'pressing' || phase.input === 'keyboard') return;
+			if (Math.hypot(event.clientX - phase.startX, event.clientY - phase.startY) > tolerance) {
 				finish(event, true);
 			}
 		};
@@ -277,26 +280,18 @@ export function bind_hold(options: BindHoldOptions): Attachment<HTMLElement> {
 
 		const onKeydown = (event: KeyboardEvent) => {
 			if (event.repeat || options.disabled?.()) return;
-			if (event.key === 'Escape' && active) {
+			if (event.key === 'Escape' && phase.kind !== 'idle') {
 				finish(event, true);
 				return;
 			}
 			if (!keys.includes(event.key)) return;
-			active = true;
-			held = false;
-			input = 'keyboard';
-			options.on_start?.({ event, input });
-			clearTimer();
-			timer = setTimeout(() => {
-				timer = undefined;
-				if (!active) return;
-				held = true;
-				options.on_hold({ event, input });
-			}, delay);
+			beginPress(event, 'keyboard', 0, 0);
 		};
 
 		const onKeyup = (event: KeyboardEvent) => {
-			if (active && input === 'keyboard' && keys.includes(event.key)) finish(event, false);
+			if (phase.kind !== 'idle' && phase.input === 'keyboard' && keys.includes(event.key)) {
+				finish(event, false);
+			}
 		};
 
 		const onBlur = (event: FocusEvent) => finish(event, true);
@@ -317,7 +312,7 @@ export function bind_hold(options: BindHoldOptions): Attachment<HTMLElement> {
 		el.addEventListener('click', onClick, true);
 
 		return () => {
-			clearTimer();
+			resetPhase();
 			el.removeEventListener('pointerdown', onPointerDown);
 			window.removeEventListener('pointermove', onPointerMove);
 			window.removeEventListener('pointerup', onPointerUp);

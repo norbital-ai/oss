@@ -208,7 +208,7 @@ export const diagnose = Effect.fn('fuselage.diagnose')(function* (
 	root: string,
 	options: { readonly types?: boolean } = {}
 ) {
-	const result = yield* check(root, options);
+	const result = yield* check(root);
 	return {
 		stages: result.stages,
 		advice: result.advice,

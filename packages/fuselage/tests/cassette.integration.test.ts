@@ -123,6 +123,7 @@ describe('Fakes.ai.cassette', () => {
 						TestWorkspace.layer({
 							manifest,
 							ports: Ai.fromAbi({ system1: off, system2: off, embed: off }),
+							// @ts-expect-error Ai port and fakes.ai are mutually exclusive at compile time and refused at runtime
 							fakes: { ai: { cassette: {} } }
 						})
 					)

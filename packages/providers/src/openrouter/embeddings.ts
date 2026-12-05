@@ -9,7 +9,7 @@ import { jsonApi } from '../transport.ts';
 import { models, type ModelCatalogue } from './models.ts';
 
 /** One embedding input: text, or a stored file's bytes (an image; embed models are multimodal). */
-export type EmbedInput =
+type EmbedInput =
 	| string
 	| {
 			readonly $file: { readonly name: string; readonly mime: string; readonly bytes: Uint8Array };

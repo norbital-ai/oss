@@ -139,7 +139,7 @@ const manifest = Result.getOrThrow(
 const guest = program(`export default {
 	model: {
 		sent_emails: { bodies: { syncs: { mail: {
-			write: function* ({op,row},ctx) { if(op!=='create'||row.to==='nobody')return null;return {$id:yield* ctx.send({to:[row.to],subject:row.subject,text:row.body,thread:row.id})}; },
+			write: function* (changes,ctx) { const acks=[]; for (const {op,row} of changes) { if(op!=='create'||row.to==='nobody'){acks.push(null);continue;} acks.push({$id:yield* ctx.send({to:[row.to],subject:row.subject,text:row.body,thread:row.id})}); } return acks; },
 			read: function* ({deliveries}) { return {rows:deliveries.filter((e)=>e.kind!=='message').map((e)=>({$id:e.message,...(e.kind==='sent'?{sent_at:e.at}:e.kind==='delivered'?{delivered_at:e.at}:e.kind==='opened'?{opened_at:e.at}:e.kind==='replied'?{replied_at:e.at}:e.kind==='auto_replied'?{failed_reason:'auto: '+e.reply.subject}:{failed_reason:e.kind==='deferred'?'deferred '+(e.code??''):e.reason})}))}; }
 		} } } },
 		supplier_mail: { bodies: { syncs: { inbox: { read: function* ({deliveries}) {return {rows:deliveries.filter((d)=>d.kind==='message').map(({message:m})=>({$id:m.id,$version:m.version,...(m.deleted?{$deleted:true}:{message_id:m.id,subject:m.subject,files:m.attachments})}))};} } } } }
@@ -551,7 +551,7 @@ describe('delivery status', () => {
 						status: 'queued',
 						delivery: [
 							{ kind: 'queued' },
-							{ kind: 'deferred', code: '451 4.3.2', reason: 'mailbox busy', permanent: false }
+							{ kind: 'deferred', code: '451 4.3.2', reason: 'mailbox busy' }
 						]
 					});
 					expect((yield* f.row(id))['failed_reason']).toBe('deferred 451 4.3.2');

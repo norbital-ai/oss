@@ -12,7 +12,7 @@ import { exprFields, judgeErase } from '../identity/erase.ts';
 import type { ActRequest } from '../services.ts';
 import { readRows } from './rows.ts';
 import { k, refused, type Taker, type WriteEngine } from './shared.ts';
-import type { Commit, Write } from './commit.ts';
+import type { Erasure, Write } from './commit.ts';
 import { writerOf } from '../runs/queue.ts';
 import { Flattener } from './flatten.ts';
 export const erase = Effect.fn('Fuselage.erase')(function* (
@@ -26,38 +26,33 @@ export const erase = Effect.fn('Fuselage.erase')(function* (
 		b = r.bindings,
 		c = r.model,
 		model = m.models[c];
-	const none = (outcome: Outcome): Outcome => outcome;
 	if (model === undefined || m.exposures[c] === undefined)
 		return yield* Effect.fail(FuselageError.make('unknown_model', 'decode', `unknown model '${c}'`));
-	if (!auth.admin) return none(refused('forbidden', 'Only an administrator can erase.'));
+	if (!auth.admin) return refused('forbidden', 'Only an administrator can erase.');
 	// decode: `{ target }` removes, `{ target, set }` anonymises stored authored fields
 	const input = r.input;
 	if (!Predicate.isObject(input) || Object.keys(input).some((x) => x !== 'target' && x !== 'set'))
-		return none(refused('invalid_input', 'erase takes { target } or { target, set }.'));
+		return refused('invalid_input', 'erase takes { target } or { target, set }.');
 	const target = input['target'];
 	const ids = EffectArray.isArray<typeof target>(target) ? target : [target];
 	if (ids.length === 0 || !ids.every((x): x is string => typeof x === 'string'))
-		return none(refused('invalid_input', 'target is an id or a list of ids.', ['target']));
+		return refused('invalid_input', 'target is an id or a list of ids.', ['target']);
 	const set = input['set'];
 	let values: RowData = {};
 	if (set !== undefined) {
 		if (!Predicate.isObject(set) || Object.keys(set).length === 0)
-			return none(refused('invalid_input', 'set names the fields to anonymise.', ['set']));
+			return refused('invalid_input', 'set names the fields to anonymise.', ['set']);
 		const f = new Flattener(m, cat, () => '');
 		f.update(c, 'any', ids[0], set, null, []);
 		const other = Object.keys(set).find((x) => model.fields[x] === undefined);
 		if (other !== undefined)
-			return none(
-				refused('invalid_input', `'${other}' is not a stored authored field.`, ['set', other])
-			);
+			return refused('invalid_input', `'${other}' is not a stored authored field.`, ['set', other]);
 		const problem = f.problems[0];
 		if (problem !== undefined)
-			return none(
-				refused(
-					'invalid_input',
-					f.problems.map((p) => `${p.path.join('.')}: ${p.message}`).join('; '),
-					problem.path
-				)
+			return refused(
+				'invalid_input',
+				f.problems.map((p) => `${p.path.join('.')}: ${p.message}`).join('; '),
+				problem.path
 			);
 		const change = f.items[0]?.change;
 		if (change?.op !== 'update')
@@ -76,15 +71,15 @@ export const erase = Effect.fn('Fuselage.erase')(function* (
 	const stored_: RowData[] = [];
 	for (const id of ids) {
 		const row = rows.get(k(c, id));
-		if (row === undefined) return none(refused('not_found', `No ${c} has this id.`, ['target']));
+		if (row === undefined) return refused('not_found', `No ${c} has this id.`, ['target']);
 		const observed = r.observed?.[id];
 		if (observed !== undefined && row['revision'] !== observed)
-			return none({ kind: 'conflict', records: [{ model: c, id }] });
+			return { kind: 'conflict', records: [{ model: c, id }] } satisfies Outcome;
 		stored_.push(row);
 	}
 	const verdict = yield* judgeErase(m, auth, c, stored_, req, b);
-	if (!verdict.ok) return none({ kind: 'refused', code: verdict.code, message: verdict.message });
-	let writes: Write[], spec: NonNullable<Commit['erase']>;
+	if (!verdict.ok) return { kind: 'refused', code: verdict.code, message: verdict.message } satisfies Outcome;
+	let writes: Write[], spec: Erasure;
 	if (req.mode === 'remove') {
 		writes = stored_.map((row) => ({
 			model: c,
@@ -128,7 +123,7 @@ export const erase = Effect.fn('Fuselage.erase')(function* (
 			writes,
 			runs: [],
 			output: null,
-			erase: spec
+			erasures: [spec]
 		}
 	});
 	return {

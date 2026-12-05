@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from '@effect/vitest';
+import { Result } from 'effect';
 import { label, label_expression, label_paths } from '../src/lang/label.ts';
 
 describe('std/label', () => {
 	it('evaluates CEL from the record and reports the fields needed to read it', () => {
 		const expression = "record.code + ' · ' + (record.name != null ? record.name : 'Unnamed')";
-		assert.deepEqual(label_paths(expression), ['code', 'name']);
+		assert.deepEqual(label_paths(expression), Result.succeed(['code', 'name']));
 		assert.equal(label({ code: 'Q-7', name: 'Acme' }, expression), 'Q-7 · Acme');
 		assert.equal(label({ code: 'Q-7', name: null }, expression), 'Q-7 · Unnamed');
 		assert.equal(label({ customer: { name: 'Acme' } }, 'record.customer.name'), 'Acme');
@@ -20,10 +21,11 @@ describe('std/label', () => {
 			),
 			'Q-7 · Acme'
 		);
-		assert.deepEqual(label_paths("[record.code].map(x, x + record.name).join('')"), [
-			'code',
-			'name'
-		]);
+		assert.deepEqual(
+			label_paths("[record.code].map(x, x + record.name).join('')"),
+			Result.succeed(['code', 'name'])
+		);
+		assert.ok(Result.isFailure(label_paths('record.name +')));
 		assert.ok('error' in label_expression('record.name +'));
 		assert.ok('error' in label_expression('42'));
 		assert.equal(label({}, 'record.missing'), null);

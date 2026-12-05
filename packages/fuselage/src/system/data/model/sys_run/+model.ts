@@ -12,9 +12,30 @@ export default bind_system_model('sys_run')({
 		input: { kind: 'json' },
 		due_at: { kind: 'instant' },
 		key: { kind: 'text', optional: true },
-		cause: { kind: 'text' },
+		cause: {
+			kind: 'enum',
+			values: [
+				'cron',
+				'effect',
+				'event',
+				'schedule',
+				'wake',
+				'start',
+				'retry',
+				'handoff',
+				'continue',
+				'provider',
+				'platform',
+				'manual',
+				'direct'
+			]
+		},
 		depth: { kind: 'int' },
-		state: { kind: 'text', default: 'queued' },
+		state: {
+			kind: 'enum',
+			values: ['queued', 'running', 'waiting', 'succeeded', 'failed', 'stopped', 'skipped'],
+			default: 'queued'
+		},
 		attempts: { kind: 'int', default: 0 },
 		leases: { kind: 'int', default: 0 },
 		run_key: { kind: 'text', optional: true },

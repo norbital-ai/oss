@@ -152,9 +152,10 @@ const TERMINALS = JSON.stringify([...TERMINAL]),
 	RANKS = JSON.stringify(RANK);
 
 function report_delivery(m: EngineManifest, c: Chain, changed: string, event: DeliveryEntry, extra: Obj = {}): void {
+	const replySuffix = 'reply' in event && event.reply !== undefined ? `:${event.reply}` : '';
 	reportRowsPiece(m, c,
 		() => `SELECT r.integration::text AS instance, r.id::text AS message,
-		${c.p(`report:${event.kind}:${event.at}${event.reply === undefined ? '' : `:${event.reply}`}`)} || ':' || r.id AS delivery,
+		${c.p(`report:${event.kind}:${event.at}${replySuffix}`)} || ':' || r.id AS delivery,
 		${c.p({ ...event, ...extra })}::jsonb || jsonb_build_object('message', r.id) AS body
 		FROM ${changed} r WHERE r.before IS DISTINCT FROM r.status OR ${c.p(event.kind)} IN ('replied', 'auto_replied')`,
 		event.at
@@ -163,9 +164,13 @@ function report_delivery(m: EngineManifest, c: Chain, changed: string, event: De
 
 /** A delivery report and its sync hints share the caller's captured statement, including inbound reply admission. */
 export function delivery_piece(m: EngineManifest, c: Chain, where: string, event: DeliveryEntry, extra: Obj = {}): string {
-	const same = [{ kind: event.kind, at: event.at,
-		...(event.code === undefined ? {} : { code: event.code }),
-		...(event.reply === undefined ? {} : { reply: event.reply }) }];
+	const same = [{
+		kind: event.kind,
+		at: event.at,
+		...('code' in event && event.code !== undefined ? { code: event.code } : {}),
+		...('reply' in event && event.reply !== undefined ? { reply: event.reply } : {})
+	}];
+	const reason = 'reason' in event ? (event.reason ?? null) : null;
 	const current = c.cte('delivery_before',
 		`SELECT id, status FROM sys_message WHERE ${where} AND direction = 'outbound'
 		AND NOT coalesce(delivery, '[]'::jsonb) @> ${c.p(same)}::jsonb ORDER BY seq DESC LIMIT 1 FOR UPDATE`);
@@ -174,7 +179,7 @@ export function delivery_piece(m: EngineManifest, c: Chain, where: string, event
 		`UPDATE sys_message s SET delivery = coalesce(s.delivery, '[]'::jsonb) || jsonb_build_array(${c.p(entry(event))}::jsonb),
 		status = ${AFTER('s.status', `${kind}::text`, c.p(TERMINALS), c.p(RANKS))},
 		sent_at = CASE WHEN ${kind} IN ('sent', 'delivered', 'read', 'opened', 'replied') THEN coalesce(s.sent_at, ${c.p(event.at)}::timestamptz) ELSE s.sent_at END,
-		error = CASE WHEN ${kind} IN ('bounced', 'failed', 'complained', 'deferred') THEN coalesce(${c.p(event.reason ?? null)}, s.error) ELSE s.error END,
+		error = CASE WHEN ${kind} IN ('bounced', 'failed', 'complained', 'deferred') THEN coalesce(${c.p(reason)}, s.error) ELSE s.error END,
 		presume_at = CASE WHEN ${kind} IN ('sent', 'deferred', 'auto_replied') THEN s.presume_at END
 		FROM ${current} WHERE s.id = ${current}.id`,
 		`s.id, s.integration, ${current}.status AS before, s.status`
@@ -399,21 +404,30 @@ function makeOutbound(cfg: OutboundConfig) {
 			attempts >= MAX_ATTEMPTS;
 		const status = !final ? 'queued' : unsure ? 'uncertain' : 'failed';
 		// a retry is `deferred` on the timeline while the queue keeps the row `queued`; `uncertain` may have sent, so it records nothing
+		const failureCode = fenced
+			? { code: 'fenced' }
+			: refusal?.code === undefined
+				? {}
+				: { code: refusal.code };
 		const e: DeliveryEntry | null =
 			status === 'uncertain'
 				? null
-				: {
-						kind: status === 'queued' ? 'deferred' : 'failed',
-						at: now,
-						provider: 'fuselage',
-						reason: error.slice(0, 500),
-						permanent: status === 'failed',
-						...(fenced
-							? { code: 'fenced' }
-							: refusal?.code === undefined
-								? {}
-								: { code: refusal.code })
-					};
+				: status === 'queued'
+					? {
+							kind: 'deferred',
+							at: now,
+							provider: 'fuselage',
+							reason: error.slice(0, 500),
+							...failureCode
+						}
+					: {
+							kind: 'failed',
+							at: now,
+							provider: 'fuselage',
+							reason: error.slice(0, 500),
+							permanent: true,
+							...failureCode
+						};
 		const changed = yield* mutateMessage(
 			owned(sql(
 				`UPDATE sys_message SET status = $2, error = $3, next_attempt_at = $4::timestamptz, delivery = delivery || coalesce($5::jsonb, '[]'::jsonb) WHERE id = $1`,
@@ -600,7 +614,7 @@ function makeOutbound(cfg: OutboundConfig) {
 			record(
 				'integration = $1 AND provider_id = $2',
 				[instance, provider_id],
-				report.reason === undefined && (report.kind === 'bounced' || report.kind === 'failed')
+				(report.kind === 'bounced' || report.kind === 'failed') && report.reason === undefined
 					? { ...report, reason: report.code ?? report.kind }
 					: report
 			),

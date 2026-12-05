@@ -3,8 +3,8 @@ import { createHmac } from 'node:crypto';
 import { Clock, Effect, FiberHandle, Option, Schedule, Predicate, Schema } from 'effect';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import {
+	type DeliveryReport,
 	type DriverOpen,
-	type InstanceState,
 	type LinkStatus,
 	OAUTH_CALLBACK,
 	type OutboundAttachment
@@ -37,6 +37,7 @@ import {
 	Cursor,
 	Mailbox,
 	Wire,
+	canSend,
 	mailCall,
 	type Login,
 	type MailNet,
@@ -364,8 +365,8 @@ const mailboxOf = Effect.fn('Mailbox.input')(function* (
 		pixelKey,
 		...(authServer === null ? {} : { authServer: authServer.toLowerCase() })
 	};
-	if (method === 'password')
-		return {
+	if (method === 'password') {
+		const base = {
 			...common,
 			method,
 			user: get('username') ?? address,
@@ -373,33 +374,34 @@ const mailboxOf = Effect.fn('Mailbox.input')(function* (
 			imap: {
 				host: yield* field(input, 'imapHost', 'The IMAP server'),
 				port: yield* port('imapPort', 993, 'The IMAP port')
-			},
-			...(personal
-				? {}
-				: {
-						smtp: {
-							host: yield* field(input, 'smtpHost', 'The SMTP server'),
-							port: yield* port('smtpPort', 587, 'The SMTP port')
-						}
-					})
+			}
 		};
+		return personal
+			? base
+			: {
+					...base,
+					smtp: {
+						host: yield* field(input, 'smtpHost', 'The SMTP server'),
+						port: yield* port('smtpPort', 587, 'The SMTP port')
+					}
+				};
+	}
 	if (known === undefined)
 		return yield* Effect.fail(
 			new PairingInvalid({ message: 'The sign-in method has no mail servers' })
 		);
-	const servers = personal ? { imap: known.imap } : known;
-	if (method === 'google') return { ...common, method, user: address, ...servers };
-	return {
-		...common,
-		method,
-		user: address,
-		...servers,
-		oauth: {
-			clientId: yield* field(input, 'clientId', 'The client ID'),
-			clientSecret: yield* field(input, 'clientSecret', 'The client secret'),
-			tenant: yield* field(input, 'tenant', 'The directory (tenant) ID', /^[\w.-]+$/)
-		}
+	if (method === 'google')
+		return personal
+			? { ...common, method, user: address, imap: known.imap }
+			: { ...common, method, user: address, imap: known.imap, smtp: known.smtp };
+	const oauth = {
+		clientId: yield* field(input, 'clientId', 'The client ID'),
+		clientSecret: yield* field(input, 'clientSecret', 'The client secret'),
+		tenant: yield* field(input, 'tenant', 'The directory (tenant) ID', /^[\w.-]+$/)
 	};
+	return personal
+		? { ...common, method, user: address, imap: known.imap, oauth }
+		: { ...common, method, user: address, imap: known.imap, smtp: known.smtp, oauth };
 });
 
 const UserInfo = Schema.Struct({ email: Schema.NonEmptyString });
@@ -452,14 +454,26 @@ const open = Effect.fn('Mailbox.open')(function* (
 	const net: MailNet = { tcp: ctx.tcp, plain: options.plain === true },
 		personal = ctx.personal;
 	const stored = yield* hostCall('read mailbox credentials', () => ctx.credentials.load());
-	let box = Option.getOrNull(Schema.decodeUnknownOption(Mailbox)(stored.get('credential')));
+	type PendingPairing = {
+		readonly state: string;
+		readonly verifier: string;
+		readonly url: string;
+		readonly draft: Mailbox;
+		readonly at: number;
+	};
+	type Phase =
+		| { readonly state: 'unpaired' }
+		| { readonly state: 'pairing'; readonly pending: PendingPairing; readonly box: Mailbox | null }
+		| { readonly state: 'connecting'; readonly box: Mailbox }
+		| { readonly state: 'connected'; readonly box: Mailbox }
+		| { readonly state: 'reconnecting'; readonly box: Mailbox; readonly detail: string }
+		| { readonly state: 'error'; readonly error: string; readonly box: Mailbox | null };
+	const initialBox = Option.getOrNull(Schema.decodeUnknownOption(Mailbox)(stored.get('credential')));
+	let phase: Phase =
+		initialBox === null ? { state: 'unpaired' } : { state: 'connecting', box: initialBox };
+	const currentBox = (): Mailbox | null => ('box' in phase ? phase.box : null);
 	let tokens = Option.getOrNull(Schema.decodeUnknownOption(Tokens)(stored.get('token')));
 	let cursor = Option.getOrNull(Schema.decodeUnknownOption(Cursor)(stored.get('state')));
-	let pending: { state: string; verifier: string; url: string; draft: Mailbox; at: number } | null =
-		null;
-	let problem: string | null = null,
-		live: InstanceState = 'connecting',
-		detail: string | null = null;
 	let reconciling: Reconcile | null = null;
 	const supervisor = yield* FiberHandle.make<void>();
 	const completion = yield* callbackCompletion;
@@ -483,8 +497,9 @@ const open = Effect.fn('Mailbox.open')(function* (
 	const midOf = (mailbox: Mailbox, local: string) => `<${local}@${domainOf(mailbox)}>`;
 	const macOf = (mailbox: Mailbox, local: string) =>
 		createHmac('sha256', mailbox.pixelKey).update(local).digest('base64url').slice(0, 22);
-	const need = () =>
-		box === null
+	const need = (): Effect.Effect<Mailbox, ProviderRefused> => {
+		const box = currentBox();
+		return box === null
 			? Effect.fail(
 					new ProviderRefused({
 						message: 'this email integration is not connected',
@@ -492,34 +507,58 @@ const open = Effect.fn('Mailbox.open')(function* (
 					})
 				)
 			: Effect.succeed(box);
+	};
+	const needSendable = () =>
+		need().pipe(
+			Effect.flatMap((box) =>
+				canSend(box)
+					? Effect.succeed(box)
+					: Effect.fail(
+							new ProviderRefused({
+								message: 'This mailbox only synchronizes messages.',
+								permanent: true
+							})
+						)
+			)
+		);
 	const report = () =>
 		Effect.gen(function* () {
-			const current = box;
-			const status: LinkStatus =
-				pending !== null
-					? { state: 'pairing' }
-					: problem !== null
-						? { state: 'error', error: problem }
-						: current === null
-							? { state: 'unpaired' }
-							: {
-									state: live,
-									account: current.address,
-									...(detail === null ? {} : { detail }),
-									about: {
-										address: current.address,
-										server: personal
-											? current.imap.host
-											: `${current.imap.host} · ${current.smtp?.host}`,
-										folder: current.folder,
-										openTracking: current.tracking ? 'on' : 'off'
-									}
-								};
-			if (pending !== null) {
-				const value = pending.url;
-				yield* Effect.sync(() =>
-					ctx.pairing({ kind: 'oauth', value, label: METHODS[method].signIn })
-				);
+			let status: LinkStatus;
+			switch (phase.state) {
+				case 'unpaired':
+					status = { state: 'unpaired' };
+					break;
+				case 'pairing': {
+					const value = phase.pending.url;
+					yield* Effect.sync(() =>
+						ctx.pairing({ kind: 'oauth', value, label: METHODS[method].signIn })
+					);
+					status = { state: 'pairing' };
+					break;
+				}
+				case 'error':
+					status = { state: 'error', error: phase.error };
+					break;
+				case 'connecting':
+					status = { state: 'connecting', account: phase.box.address };
+					break;
+				case 'reconnecting':
+					status = { state: 'reconnecting', account: phase.box.address, detail: phase.detail };
+					break;
+				case 'connected':
+					status = {
+						state: 'connected',
+						account: phase.box.address,
+						about: {
+							address: phase.box.address,
+							server: canSend(phase.box)
+								? `${phase.box.imap.host} · ${phase.box.smtp.host}`
+								: phase.box.imap.host,
+							folder: phase.box.folder,
+							openTracking: phase.box.tracking ? 'on' : 'off'
+						}
+					};
+					break;
 			}
 			yield* hostCall('report mailbox status', () => ctx.status(status));
 		});
@@ -543,14 +582,16 @@ const open = Effect.fn('Mailbox.open')(function* (
 		);
 	type Holder = Effect.Success<ReturnType<typeof tokenHolder>>;
 	let holder: Holder | null =
-		box === null || box.method === 'password' ? null : yield* makeHolder(box, tokens, true);
+		initialBox === null || initialBox.method === 'password'
+			? null
+			: yield* makeHolder(initialBox, tokens, true);
 	const login = Effect.fn('Mailbox.login')(function* (
 		mailbox: Mailbox,
 		draft?: Tokens | null
 	): Effect.fn.Return<Login, ProviderFailure> {
 		if (mailbox.method === 'password') return { user: mailbox.user, pass: mailbox.password };
 		const active =
-			draft === undefined && mailbox === box && holder !== null
+			draft === undefined && mailbox === currentBox() && holder !== null
 				? holder
 				: yield* makeHolder(mailbox, draft ?? null, false);
 		return { user: mailbox.user, accessToken: (yield* withFetch(ctx, active.get())).access };
@@ -567,8 +608,15 @@ const open = Effect.fn('Mailbox.open')(function* (
 					client.mailboxOpen(mailbox.folder, { readOnly: true })
 				);
 				if (!personal) {
+					if (!canSend(mailbox))
+						return yield* Effect.fail(
+							new ProviderRefused({
+								message: 'This mailbox only synchronizes messages.',
+								permanent: true
+							})
+						);
 					const transport = yield* smtp(mailbox, auth, net);
-					yield* mailCall(`SMTP ${mailbox.smtp?.host}`, () => transport.verify());
+					yield* mailCall(`SMTP ${mailbox.smtp.host}`, () => transport.verify());
 				}
 			})
 		);
@@ -615,14 +663,19 @@ const open = Effect.fn('Mailbox.open')(function* (
 			);
 			if (read.kind === 'report') {
 				const at = new Date(yield* Clock.currentTimeMillis).toISOString();
+				const deliveryReport: DeliveryReport =
+					read.report.kind === 'bounced'
+						? { ...read.report, at, provider: id }
+						: read.report.kind === 'deferred'
+							? { ...read.report, at, provider: id }
+							: { ...read.report, at, provider: id };
 				for (const provider_id of read.ids)
 					yield* hostCall('store mail report', () =>
-						ctx.emit({ kind: 'delivery', provider_id, report: { ...read.report, at, provider: id } })
+						ctx.emit({ kind: 'delivery', provider_id, report: deliveryReport })
 					);
 				return;
 			}
 			const message = wireOf(mailbox, read, receivedAt);
-			if (message === null) return;
 			yield* hostCall('store mailbox message', () =>
 				ctx.emit({
 					kind: 'messages',
@@ -653,11 +706,11 @@ const open = Effect.fn('Mailbox.open')(function* (
 			);
 			if (read.kind === 'report') return null;
 			const message = wireOf(mailbox, read, receivedAt);
-			return message === null ? null : { id: read.id, thread: read.thread, message };
+			return { id: read.id, thread: read.thread, message };
 		});
 	const start = () =>
 		Effect.gen(function* () {
-			const mailbox = box;
+			const mailbox = currentBox();
 			if (mailbox === null) return;
 			yield* FiberHandle.run(
 				supervisor,
@@ -682,15 +735,13 @@ const open = Effect.fn('Mailbox.open')(function* (
 							reconciling = next;
 						}),
 					connected: Effect.suspend(() => {
-						live = 'connected';
-						detail = null;
+						phase = { state: 'connected', box: mailbox };
 						return report();
 					})
 				}).pipe(
 					Effect.tapError((error) =>
 						Effect.suspend(() => {
-							live = 'reconnecting';
-							detail = error.message;
+							phase = { state: 'reconnecting', box: mailbox, detail: error.message };
 							return report();
 						})
 					),
@@ -706,10 +757,14 @@ const open = Effect.fn('Mailbox.open')(function* (
 					}),
 					Effect.catchTag('OAuthRefused', (error) =>
 						Effect.suspend(() => {
-							problem =
-								method === 'password'
-									? `The mail server refused the sign-in for ${mailbox.address} (${error.message}). Enter the current password and connect again.`
-									: `The sign-in for ${mailbox.address} was revoked or has expired (${error.message}). Connect and sign in again.`;
+							phase = {
+								state: 'error',
+								box: mailbox,
+								error:
+									method === 'password'
+										? `The mail server refused the sign-in for ${mailbox.address} (${error.message}). Enter the current password and connect again.`
+										: `The sign-in for ${mailbox.address} was revoked or has expired (${error.message}). Connect and sign in again.`
+							};
 							return report();
 						})
 					),
@@ -732,11 +787,9 @@ const open = Effect.fn('Mailbox.open')(function* (
 						])
 					)
 				);
-				box = mailbox;
 				tokens = token;
 				cursor = null;
-				problem = null;
-				live = 'connecting';
+				phase = { state: 'connecting', box: mailbox };
 				holder = mailbox.method === 'password' ? null : yield* makeHolder(mailbox, token, true);
 				yield* report();
 			}).pipe(Effect.uninterruptible);
@@ -753,7 +806,7 @@ const open = Effect.fn('Mailbox.open')(function* (
 	const callback = (query: URLSearchParams) =>
 		completion.run(
 			query.get('state') ?? '',
-			() => pending,
+			() => (phase.state === 'pairing' ? phase.pending : null),
 			() =>
 				page(
 					400,
@@ -761,7 +814,8 @@ const open = Effect.fn('Mailbox.open')(function* (
 				),
 			(pairing) =>
 				Effect.gen(function* () {
-					pending = null;
+					const existing = currentBox();
+					phase = existing === null ? { state: 'unpaired' } : { state: 'connecting', box: existing };
 					return yield* Effect.gen(function* () {
 						const error = query.get('error');
 						if (error !== null)
@@ -792,21 +846,25 @@ const open = Effect.fn('Mailbox.open')(function* (
 					}).pipe(
 						Effect.catch((error) =>
 							Effect.gen(function* () {
-								problem = `${error.message}. Check the app registration and connect again.`;
+								const message = `${error.message}. Check the app registration and connect again.`;
+								phase = { state: 'error', error: message, box: currentBox() };
 								yield* report();
-								return page(400, `Not connected: ${problem}`);
+								return page(400, `Not connected: ${message}`);
 							}).pipe(Effect.uninterruptible)
 						)
 					);
 				})
 		);
 	yield* report();
-	if (box !== null) yield* start();
+	if (currentBox() !== null) yield* start();
 	return {
 		pair: (input: Json) =>
 			completion.reset(
 				Effect.gen(function* () {
-					pending = null;
+					const existing = currentBox();
+					if (phase.state === 'pairing')
+						phase =
+							existing === null ? { state: 'unpaired' } : { state: 'connecting', box: existing };
 					const draft = yield* mailboxOf(
 						method,
 						input,
@@ -821,44 +879,40 @@ const open = Effect.fn('Mailbox.open')(function* (
 					}
 					const pairing = attempt(yield* hostCall('read pairing state', () => ctx.state())),
 						client = yield* clientOf(draft);
-					pending = {
-						state: pairing.state,
-						verifier: pairing.verifier,
-						at: yield* Clock.currentTimeMillis,
-						draft,
-						url: authorizeUrl(
-							appOf(draft, personal),
-							client.id,
-							ctx.redirect_url,
-							pairing.state,
-							pairing.challenge,
-							draft.address === '' ? undefined : draft.address
-						)
+					phase = {
+						state: 'pairing',
+						box: currentBox(),
+						pending: {
+							state: pairing.state,
+							verifier: pairing.verifier,
+							at: yield* Clock.currentTimeMillis,
+							draft,
+							url: authorizeUrl(
+								appOf(draft, personal),
+								client.id,
+								ctx.redirect_url,
+								pairing.state,
+								pairing.challenge,
+								draft.address === '' ? undefined : draft.address
+							)
+						}
 					};
-					problem = null;
 					yield* report();
 				})
 			),
 		unpair: () =>
 			completion.reset(
-				FiberHandle.clear(supervisor).pipe(
+				Effect.gen(function* () {
+					yield* FiberHandle.clear(supervisor);
+					const existing = currentBox();
 					// the provider forgets the grant too (Microsoft has no per-token revocation; its tokens just go)
-					Effect.andThen(
-						box === null || box.method === 'password'
-							? Effect.void
-							: withFetch(ctx, revoke(appOf(box, personal), tokens))
-					),
-					Effect.tap(() =>
-						Effect.sync(() => {
-							pending = null;
-							problem = null;
-							box = null;
-							tokens = null;
-							cursor = null;
-							holder = null;
-						})
-					)
-				)
+					if (existing !== null && existing.method !== 'password')
+						yield* withFetch(ctx, revoke(appOf(existing, personal), tokens));
+					phase = { state: 'unpaired' };
+					tokens = null;
+					cursor = null;
+					holder = null;
+				})
 			),
 		close: FiberHandle.clear(supervisor),
 		reconcile: (thread: string, since: string) =>
@@ -874,7 +928,7 @@ const open = Effect.fn('Mailbox.open')(function* (
 							permanent: true
 						})
 					);
-				const mailbox = yield* need(),
+				const mailbox = yield* needSendable(),
 					wire = yield* Schema.decodeUnknownEffect(Wire)(message).pipe(
 						Effect.mapError(
 							() => new ProviderRefused({ message: 'Invalid email message', permanent: true })
@@ -904,7 +958,11 @@ const open = Effect.fn('Mailbox.open')(function* (
 						error._tag !== 'OAuthRefused'
 							? Effect.void
 							: Effect.gen(function* () {
-									problem = `The sign-in for ${mailbox.address} was revoked or has expired (${error.message}). Connect and sign in again.`;
+									phase = {
+										state: 'error',
+										box: mailbox,
+										error: `The sign-in for ${mailbox.address} was revoked or has expired (${error.message}). Connect and sign in again.`
+									};
 									yield* FiberHandle.clear(supervisor);
 									yield* report();
 								})
@@ -922,7 +980,7 @@ const open = Effect.fn('Mailbox.open')(function* (
 								permanent: true
 							})
 						);
-					const mailbox = yield* need(),
+					const mailbox = yield* needSendable(),
 						local = yield* hostCall('read pairing state', () => ctx.state()),
 						mid = midOf(mailbox, local),
 						auth = yield* login(mailbox);
@@ -975,7 +1033,7 @@ const open = Effect.fn('Mailbox.open')(function* (
 					return yield* callback(url.searchParams);
 				const hit = /^\/open\/([\w-]{1,64})\.([\w-]{22})\.gif$/.exec(rest);
 				if (request.method === 'GET' && hit !== null) {
-					const mailbox = box,
+					const mailbox = currentBox(),
 						local = hit[1],
 						mac = hit[2];
 					if (

@@ -5,7 +5,7 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 <script lang="ts" module>
 	import type { Snippet } from 'svelte';
 	import { TAB_LEVEL, tabLevel, tabVariant, type TabLevel } from './level.js';
-	import { RAIL_LIST, RAIL_TYPE, TAB_ICON, TAB_LIST, TAB_TRACK, TAB_TRIGGER, TAB_TYPE } from './style.js';
+	import { RAIL_LIST, RAIL_TYPE, TAB_ICON, TAB_LIST, TAB_TRIGGER, TAB_TYPE } from './style.js';
 
 	let nextTabsId = 0;
 
@@ -181,7 +181,6 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 				class={cn(
 					'relative flex min-w-0 flex-nowrap items-center',
 					leading ? 'ml-auto min-w-0 flex-1' : 'flex-1',
-					TAB_TRACK,
 					TAB_LIST[variant],
 					'overflow-x-clip',
 					vertical && [RAIL, RAIL_LIST[variant]]

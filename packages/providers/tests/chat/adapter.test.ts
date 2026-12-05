@@ -111,15 +111,11 @@ describe('a platform with a change log', () => {
 });
 
 describe('a platform', () => {
-	it.live('that claims more than it implements cannot connect', () =>
+	it.live('omits reconcile for change-log platforms', () =>
 		Effect.gen(function* () {
 			const log: ChangeLog = { pending: [], asked: [] };
-			const h = yield* host(
-				chatProvider({ ...logged(log), consistency: 'history' }),
-				fetch
-			);
-			const refused = yield* Effect.flip(required(h.link.pair)({}));
-			expect(refused.message).toContain('declares history');
+			const h = yield* host(chatProvider(logged(log)), fetch);
+			expect(h.link.reconcile).toBeUndefined();
 		})
 	);
 	it('is offered once, says how it reaches the platform, and has its tests', () => {

@@ -26,7 +26,10 @@ export default bind_system_model('sys_invitation')({
 		revision: { kind: 'int', default: 1 }
 	},
 	constraints: {
-		addressed: { check: { or: [{ email: { is_null: false } }, { phone: { is_null: false } }] } }
+		addressed: { check: { or: [{ email: { is_null: false } }, { phone: { is_null: false } }] } },
+		exclusive_outcome: {
+			check: { or: [{ accepted_at: { is_null: true } }, { revoked_at: { is_null: true } }] }
+		}
 	},
 	table: { primary: 'text' },
 	outputs: { default: { fields: 'all' } },

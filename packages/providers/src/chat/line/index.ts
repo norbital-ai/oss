@@ -122,7 +122,7 @@ const parse = async (
 	return null;
 };
 
-export const line: ChatPlatform = {
+export const line: ChatPlatform<'webhook'> = {
 	id: 'line',
 	name: { en: 'LINE', zh: 'LINE' },
 	description: { en: 'LINE official accounts', zh: 'LINE 官方账号' },
@@ -149,7 +149,7 @@ export const line: ChatPlatform = {
 			for await (const chunk of await blobs.getMessageContent(id)) chunks.push(Buffer.from(chunk));
 			return new Uint8Array(Buffer.concat(chunks));
 		};
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'webhook'> = {
 			account: bot.basicId,
 			async deliver(request, body) {
 				signed(request.headers.get('x-line-signature'), hmac(channelSecret, body, 'base64'));

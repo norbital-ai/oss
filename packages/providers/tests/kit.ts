@@ -242,6 +242,12 @@ export const required = <A>(value: A | null | undefined): A => {
 	if (value === null || value === undefined) throw new Error('A required fixture value is missing.');
 	return value;
 };
+/** The authorize URL an OAuth pairing published. */
+export const oauthUrl = (h: Host): URL => {
+	const pairing = required(h.pairing);
+	if (pairing.kind !== 'oauth') throw new Error(`Expected oauth pairing, got ${pairing.kind}.`);
+	return new URL(pairing.value);
+};
 /** Turns the event loop until `ok` holds, reading no clock; a mechanism that never gets there fails by the test's timeout. */
 export const until = (ok: () => boolean) =>
 	Effect.gen(function* () {

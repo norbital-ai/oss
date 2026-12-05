@@ -71,8 +71,11 @@ it.live('an entry is an icon, one quiet line, its reason quoted and its notes be
 						notes: [{ kind: 'fields', text: 'Title, Crew' }],
 						mark: { text: 'Current' },
 						current: true,
-						onpick: () => {
-							picked++;
+						interaction: {
+							kind: 'pick',
+							onpick: () => {
+								picked++;
+							}
 						}
 					}
 				]
@@ -113,9 +116,12 @@ it.live('domain entries support icon, title, badge mark, disclosure toggle and b
 						title: '1 Jan 2026',
 						line: ['Base salary · 3,300'],
 						mark: { text: 'In force', variant: 'brand' },
-						expanded: false,
-						ontoggle: () => {
-							toggled++;
+						interaction: {
+							kind: 'expand',
+							expanded: false,
+							ontoggle: () => {
+								toggled++;
+							}
 						}
 					},
 					{
@@ -137,9 +143,53 @@ it.live('domain entries support icon, title, badge mark, disclosure toggle and b
 		assert.equal(textOf(required(items[0]).querySelector('[data-mark]')), 'In force');
 		const toggle = required(required(items[0]).querySelector<HTMLButtonElement>('[data-toggle]'));
 		assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+		const node = required(toggle.querySelector<HTMLElement>('[data-timeline-node]'));
+		const stepIcon = required(node.querySelector<HTMLElement>('[data-step-icon]'));
+		assert.ok(stepIcon.classList.contains('group-hover/entry:hidden'));
+		const chevron = required(node.querySelector<SVGElement>('svg[data-icon="right"]'));
+		assert.ok(chevron.classList.contains('hidden'));
+		assert.ok(chevron.classList.contains('group-hover/entry:block'));
+		assert.ok(!chevron.classList.contains('rotate-90'));
+		assert.equal(toggle.querySelectorAll('svg[data-icon="right"]').length, 1);
 		toggle.click();
 		assert.equal(toggled, 1);
 		assert.equal(textOf(required(items[1]).querySelector('[data-title]')), '1 Jan 2025');
+		assert.equal(required(items[1]).querySelector('svg[data-icon="right"]'), null);
+		await unmount(view);
+		target.remove();
+	})
+);
+
+it.live('expanded entry rotates its in-node hover chevron', () =>
+	browser(async () => {
+		const target = document.body.appendChild(document.createElement('div'));
+		const view = mount(Timeline, {
+			target,
+			props: {
+				label: 'Changes',
+				entries: [
+					{
+						key: 'open',
+						icon: 'lucide:calendar',
+						title: '18 Mar 2024',
+						interaction: {
+							kind: 'expand',
+							expanded: true,
+							ontoggle: () => {}
+						}
+					}
+				]
+			}
+		});
+		flushSync();
+		const toggle = required(target.querySelector<HTMLButtonElement>('[data-toggle]'));
+		assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+		const chevron = required(
+			toggle.querySelector<SVGElement>('[data-timeline-node] svg[data-icon="right"]')
+		);
+		assert.ok(chevron.classList.contains('hidden'));
+		assert.ok(chevron.classList.contains('group-hover/entry:block'));
+		assert.ok(chevron.classList.contains('rotate-90'));
 		await unmount(view);
 		target.remove();
 	})
@@ -181,8 +231,11 @@ it.live('groups consecutive entries sharing a group label under one day header o
 						icon: 'lucide:phone',
 						title: 'Follow-up call',
 						line: ['Call'],
-						onpick: () => {
-							picked = 'a1';
+						interaction: {
+							kind: 'pick',
+							onpick: () => {
+								picked = 'a1';
+							}
 						}
 					},
 					{

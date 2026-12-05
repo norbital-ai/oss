@@ -134,10 +134,19 @@
 	const decodeStoredImportStart = (raw: unknown) =>
 		Option.getOrNull(Schema.decodeUnknownOption(ImportStartSchema)(raw));
 
-	// ── the open instance: its detail view, and creation sheet ──
-	let open = $state<string | null>(null);
-	let creating = $state(false);
-	let creating_definition = $state<string | null>(null);
+	// ── the active view/sheet state: list, create picker, create configure, or manage instance ──
+	type CreateStatus =
+		| { readonly status: 'idle' }
+		| { readonly status: 'submitting' }
+		| { readonly status: 'failed'; readonly message: string };
+	type IntegrationView =
+		| { readonly kind: 'list' }
+		| { readonly kind: 'create_pick' }
+		| { readonly kind: 'create_configure'; readonly definition: string; readonly request: CreateStatus }
+		| { readonly kind: 'manage'; readonly instanceId: string };
+	let view = $state<IntegrationView>({ kind: 'list' });
+	const open = $derived(view.kind === 'manage' ? view.instanceId : null);
+	const creating = $derived(view.kind === 'create_pick' || view.kind === 'create_configure');
 	let pickedNewDef = $state<string | undefined>(undefined);
 	const chosenNewDef = $derived(pickedNewDef ?? workspaceDefinitions[0]?.name);
 	const newDefRadio = create_radio_group({
@@ -149,17 +158,28 @@
 		},
 		control: { id: 'settings-new-connection-definition', label: 'Choose integration' }
 	});
-	const new_definition = $derived(
-		workspaceDefinitions.find((item) => item.name === creating_definition)
+	const new_definition = $derived.by(() => {
+		if (view.kind !== 'create_configure') return undefined;
+		const definition = view.definition;
+		return workspaceDefinitions.find((item) => item.name === definition);
+	});
+	const create_busy = $derived(
+		view.kind === 'create_configure' && view.request.status === 'submitting'
 	);
-	let create_busy = $state(false);
-	let create_error = $state<string | null>(null);
+	const create_error = $derived(
+		view.kind === 'create_configure' && view.request.status === 'failed'
+			? view.request.message
+			: null
+	);
 
 	/** A definition's own create step makes the row as the generic form does, then opens its management view. */
 	const create_connection = (integration: string) => (input: { name: string; configuration?: Json }) =>
 		Effect.suspend(() => {
-			create_busy = true;
-			create_error = null;
+			view = {
+				kind: 'create_configure',
+				definition: integration,
+				request: { status: 'submitting' }
+			};
 			return fuselage
 				.act({
 					'sys_integration.create': [
@@ -174,20 +194,24 @@
 					Effect.flatMap((outcome) => instanceMade(outcome, t('This connection could not be made.'))),
 					Effect.tap((id) =>
 						Effect.sync(() => {
-							creating = false;
-							creating_definition = null;
-							open = id;
+							view = { kind: 'manage', instanceId: id };
 						})
 					),
 					Effect.andThen(reload()),
 					Effect.catch((cause) =>
 						Effect.sync(() => {
-							create_error = cause.message;
+							view = {
+								kind: 'create_configure',
+								definition: integration,
+								request: { status: 'failed', message: cause.message }
+							};
 						})
 					),
 					Effect.ensuring(
 						Effect.sync(() => {
-							create_busy = false;
+							if (view.kind === 'create_configure' && view.request.status === 'submitting') {
+								view = { ...view, request: { status: 'idle' } };
+							}
 						})
 					)
 				);
@@ -197,18 +221,19 @@
 	const installDefinition = (def: Definition) =>
 		Effect.gen(function* () {
 			if (hasRequiredConfig(def)) {
-				creating_definition = def.name;
-				creating = true;
+				view = { kind: 'create_configure', definition: def.name, request: { status: 'idle' } };
 				return null;
 			}
 			const entry = integration_setups?.[def.name];
 			if (entry !== undefined) {
-				const companion = yield* Effect.tryPromise(() => entry.load()).pipe(
-					Effect.catch(() => Effect.succeed(undefined))
-				);
-				if (companion?.configuration_tab === undefined && companion?.create !== undefined) {
-					creating_definition = def.name;
-					creating = true;
+				const companion = yield* Effect.tryPromise({
+					try: () => entry.load(),
+					catch: (cause) => ({
+						message: `${t('This integration’s setup could not be loaded:')} ${cause instanceof Error ? cause.message : String(cause)}`
+					})
+				});
+				if (companion.configuration_tab === undefined && companion.create !== undefined) {
+					view = { kind: 'create_configure', definition: def.name, request: { status: 'idle' } };
 					return null;
 				}
 			}
@@ -243,7 +268,7 @@
 			Effect.flatMap((outcome) =>
 				outcome.kind === 'committed'
 					? Effect.sync(() => {
-							if (open === i.id) open = null;
+							if (open === i.id) view = { kind: 'list' };
 						}).pipe(Effect.andThen(reload()))
 					: Effect.fail({ message: t('The request failed.') })
 			)
@@ -253,8 +278,7 @@
 	watch([() => configuration, () => settings], ([intent, current]) => {
 		if (intent?.request.capability === 'integration.create' && connections && configured !== intent.key) {
 			configured = intent.key;
-			creating_definition = null;
-			creating = true;
+			view = { kind: 'create_pick' };
 			return;
 		}
 		if (
@@ -273,7 +297,7 @@
 			)
 		) {
 			configured = intent.key;
-			open = record;
+			view = { kind: 'manage', instanceId: record };
 		}
 	});
 	const current = $derived(settings.instances.find((i) => i.id === open));
@@ -305,7 +329,7 @@
 						? fuselage.act({ 'sys_integration.delete': [{ target: { id: i.id, revision: i.revision } }] }).pipe(
 								Effect.tap((outcome) =>
 									Effect.sync(() => {
-										if (outcome.kind === 'committed') open = null;
+										if (outcome.kind === 'committed') view = { kind: 'list' };
 									})
 								),
 								Effect.andThen(reload())
@@ -399,10 +423,8 @@
 				<Button
 					variant="outline"
 					onclick={() => {
-						creating_definition = null;
 						pickedNewDef = undefined;
-						create_error = null;
-						creating = true;
+						view = { kind: 'create_pick' };
 					}}
 				>
 					<Icon name="lucide:plus" class="size-4" />{t('Add connection')}
@@ -449,7 +471,7 @@
 									client={(id) => api.integration(id)}
 									setup={integration_setups?.[instance.integration]}
 									meta={sharedEnvoys.length > 0 ? envoyMeta : undefined}
-									on_manage={() => (open = instance.id)}
+									on_manage={() => (view = { kind: 'manage', instanceId: instance.id })}
 									on_resume={() => resumeInstance(instance)}
 									on_delete={() => deleteInstanceDirect(instance)}
 									on_state_change={(state, previous) => {
@@ -497,13 +519,16 @@
 		{#snippet newConnectionFooter()}
 			{#if new_definition === undefined && workspaceDefinitions.length > 0}
 				<div class="ml-auto flex items-center gap-2">
-					<Button variant="ghost" onclick={() => (creating = false)}>{t('Cancel')}</Button>
+					<Button variant="ghost" onclick={() => (view = { kind: 'list' })}>{t('Cancel')}</Button>
 					<Button
 						disabled={chosenNewDef === undefined}
 						onclick={() => {
 							if (chosenNewDef !== undefined) {
-								creating_definition = chosenNewDef;
-								create_error = null;
+								view = {
+									kind: 'create_configure',
+									definition: chosenNewDef,
+									request: { status: 'idle' }
+								};
 							}
 						}}
 					>
@@ -515,11 +540,9 @@
 		<Sheet
 			open={creating}
 			on_open_change={(next) => {
-				creating = next;
-				if (!next) {
-					creating_definition = null;
+				if (!next && creating) {
 					pickedNewDef = undefined;
-					create_error = null;
+					view = { kind: 'list' };
 				}
 			}}
 			title={t('New connection')}
@@ -582,13 +605,16 @@
 							<Button
 								variant="ghost"
 								onclick={() => {
-									creating_definition = null;
-									create_error = null;
+									view = { kind: 'create_pick' };
 								}}>{t('Change')}</Button
 							>
 						</Inline>
 						{#key new_definition.name}
-							{#await integration_setups?.[new_definition.name]?.load().catch(() => undefined) then companion}
+							{#await integration_setups?.[new_definition.name]?.load()}
+								<div role="status" aria-busy="true" class="flex items-center gap-2 text-sm text-muted-foreground">
+									<Spinner class="size-4" /><span>{t('Loading…')}</span>
+								</div>
+							{:then companion}
 								{#if companion?.configuration_tab === undefined && companion?.create !== undefined}
 									<companion.create
 										integration={new_definition.name}
@@ -612,9 +638,7 @@
 											if (outcome.kind !== 'committed') return;
 											const record = outcome.records.find((row) => row.model === 'sys_integration');
 											if (record === undefined) return;
-											creating = false;
-											creating_definition = null;
-											open = record.id;
+											view = { kind: 'manage', instanceId: record.id };
 											fork(reload());
 										}}
 									>
@@ -635,6 +659,11 @@
 										{/if}
 									</Form>
 								{/if}
+							{:catch cause}
+								<p role="alert" class="text-sm text-destructive">
+									{t('This integration’s setup could not be loaded:')}
+									{cause instanceof Error ? cause.message : String(cause)}
+								</p>
 							{/await}
 						{/key}
 					{/if}
@@ -649,7 +678,7 @@
 			{t}
 			{locale}
 			{configuration}
-			on_manage={(instance) => (open = instance)}
+			on_manage={(instance) => (view = { kind: 'manage', instanceId: instance })}
 			{reload}
 		/>
 	{/if}
@@ -695,7 +724,7 @@
 					<Button
 						variant="ghost"
 						onclick={() => {
-							open = null;
+							view = { kind: 'list' };
 						}}>{t(connections ? 'Back to connections' : 'Back to envoys')}</Button
 					>
 					<h3 class="text-base font-medium">{i.name}</h3>
@@ -1037,7 +1066,11 @@
 					{:else}
 						{@render instanceTabs()}
 					{/if}
-				{:catch}
+				{:catch cause}
+					<p role="alert" class="mb-3 text-sm text-destructive">
+						{t('This integration’s setup could not be loaded:')}
+						{cause instanceof Error ? cause.message : String(cause)}
+					</p>
 					{@render instanceTabs()}
 				{/await}
 			</div>

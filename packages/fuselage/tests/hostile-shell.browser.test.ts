@@ -188,7 +188,7 @@ const navProps = (value: string) => ({
 	t,
 	environment: 'staging',
 	// the host words its own action
-	notice: { text: value, tone: 'warning' as const, href: '/billing', action: 'Open billing' },
+	notice: { text: value, tone: 'warning' as const, link: { href: '/billing', action: 'Open billing' } },
 	on_navigate: () => {},
 	on_sign_out: () => Effect.void,
 	on_search: () => {},
@@ -200,12 +200,22 @@ for (const width of WIDTHS)
 		it(`the sidebar keeps its width and one line a row for ${label(value)} (${width}px)`, async () => {
 			const target = await show(width, Nav, navProps(value), { width: 256, height: 800 });
 			// every branch open
+			const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 			for (let pass = 0; pass < 4; pass++) {
 				for (const toggle of all(target, 'button[aria-expanded="false"]:not([aria-haspopup])'))
 					toggle.click();
 				await tick();
 			}
-			await Promise.all(target.getAnimations({ subtree: true }).map((animation) => animation.finished));
+			await frame();
+			for (let i = 0; i < 10; i++) {
+				const running = target
+					.getAnimations({ subtree: true })
+					.filter((animation) => animation.playState === 'running' || animation.pending);
+				if (running.length === 0) break;
+				await Promise.allSettled(running.map((animation) => animation.finished));
+				await tick();
+				await frame();
+			}
 			expect(misrendered(target)).toEqual([]);
 			expect(wider(target, 'nav *', target)).toEqual([]);
 			expect(taller(target, 'nav li > :is(a, button), nav li > div > :is(a, button)', 40)).toEqual([]);
@@ -502,7 +512,7 @@ for (const width of WIDTHS)
 				commit: 'head',
 				files: {},
 				changes: [],
-				sections: null,
+				manifest: { status: 'unbuilt' },
 				log: [],
 				preview: null,
 				releases: [],

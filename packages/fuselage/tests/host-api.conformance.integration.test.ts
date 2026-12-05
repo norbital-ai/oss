@@ -174,7 +174,7 @@ const history = async (m: EngineManifest): Promise<string> => {
 	if (existsSync(at)) rmSync(at, { recursive: true, force: true });
 	const scratch = mkdtempSync(join(tmpdir(), 'fuselage-host-api-history-'));
 	await native.runPromise(
-		prepare_migrations(scratch, m, 'generate').pipe(Effect.provide(Pristine.layer))
+		prepare_migrations(scratch, m, { kind: 'generate' }).pipe(Effect.provide(Pristine.layer))
 	);
 	// written whole, then renamed: a parallel process never reads half a history
 	const temporary = `${at}.${randomUUID()}`;

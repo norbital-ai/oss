@@ -14,4 +14,21 @@ language packs load with the first editor shown, never with a page's startup.
 	const view = import('./code-editor-view.svelte');
 </script>
 
-{#await view then { default: View }}<View {...props} />{/await}
+{#await view then { default: View }}
+	<View {...props} />
+{:catch error}
+	<div role="alert" class="flex flex-col gap-1">
+		<p class="text-xs text-destructive">
+			{error instanceof Error ? error.message : String(error)}
+		</p>
+		<textarea
+			id={props.id}
+			aria-label={props['aria-label']}
+			aria-labelledby={props['aria-labelledby']}
+			readonly={props.readonly}
+			value={props.value}
+			oninput={(e) => props.on_change?.(e.currentTarget.value)}
+			class="min-h-24 w-full rounded-control border bg-surface-input p-2 font-mono text-xs"
+		></textarea>
+	</div>
+{/await}

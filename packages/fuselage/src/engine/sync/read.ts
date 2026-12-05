@@ -36,16 +36,12 @@ import { syncActor, syncs_of, type RemoteSync, type SyncEngine } from './index.t
 import { remoteVersionNewer } from './version.ts';
 
 type Obj = { readonly [k: string]: Json };
-/** Rows a single SQL act commits at most; larger returns and streams flush in `PAGE_ROWS` chunks. */
+/** Rows a single SQL act commits at most; larger returns flush in `PAGE_ROWS` chunks. */
 const PAGE_ROWS = 1000;
-/** Maximum rows a single `read` return value may carry directly (larger sets stream via `ctx.stream` / `ctx.paginate`). */
+/** Maximum rows a single `read` return value may carry directly. */
 const RESULT_MAX_ROWS = LIMITS.act.rows;
-/** Maximum total rows streamed within a single `read` invocation before requiring a continuation. */
-const STREAM_MAX_ROWS = 100_000;
-/** Flush batches per invocation before signalling `{ yield: true }` so streams checkpoint well inside crossing/CPU caps. */
-const STREAM_YIELD_FLUSHES = Math.max(1, Math.floor(LIMITS.crossings.syncRead / 4));
 /** Pages a run reads before it queues its continuation. */
-export const PAGES = 1000;
+const PAGES = 1000;
 const HealthSchema = Schema.Struct({
 	state: Schema.Literals(['ready', 'attention']),
 	code: Schema.optionalKey(Schema.String),
@@ -89,26 +85,7 @@ const ResultSchema = Schema.Struct({
 	more: Schema.optionalKey(Schema.Boolean),
 	snapshot: Schema.optionalKey(Schema.Literals(['begin', 'end'])),
 	retained: Schema.optionalKey(Schema.Literal(false)),
-	health: Schema.optionalKey(HealthSchema),
-	$stream_yield: Schema.optionalKey(Schema.Literal(true))
-});
-const StreamRowsSchema = Schema.Array(SyncRowSchema);
-const StreamCursorSchema = Schema.Struct({
-	$stream_cursor: Schema.Literal(1),
-	cursor: Schema.Json,
-	stream: Schema.Json,
-	next_cursor: Schema.optionalKey(Schema.Json)
-});
-type StreamCursor = typeof StreamCursorSchema.Type;
-const decodeStreamCursor = (cursor: Json): StreamCursor | undefined => {
-	const parsed = Schema.decodeUnknownOption(StreamCursorSchema)(cursor);
-	return parsed._tag === 'Some' ? parsed.value : undefined;
-};
-const encodeStreamCursor = (cursor: Json, stream: Json, nextCursor?: Json): Json => ({
-	$stream_cursor: 1,
-	cursor,
-	stream,
-	...(nextCursor === undefined ? {} : { next_cursor: nextCursor })
+	health: Schema.optionalKey(HealthSchema)
 });
 /** One page as the run commits it: what `read` returned, its defaults filled from the driver's page and the cursor. */
 type Page = {
@@ -592,14 +569,13 @@ export function makeRead(e: SyncEngine) {
 			driver.read === 'deliveries'
 		);
 	};
-	/** One page: the driver's pushed items from `cursor` (a pushing driver), the inbox's deliveries, then the guest `read`,
-	 * buffering streamed rows on the host and flushing full `PAGE_ROWS` chunks atomically with zero-data-loss checkpoints. */
+	/** One page: the driver's pushed items from `cursor`, the inbox's deliveries, then the guest `read`,
+	 * buffering rows on the host and flushing full `PAGE_ROWS` chunks cleanly. */
 	const read = Effect.fn('Syncs.read')(function* (
 		x: Session,
 		partition: string,
 		state: State,
 		outerCursor: Json,
-		streamState: Json | undefined,
 		unchanged: boolean
 	) {
 		const s = x.s,
@@ -621,32 +597,11 @@ export function makeRead(e: SyncEngine) {
 		const inbox = receives(inst) ? yield* deliveries(x) : { ids: [], deliveries: [] };
 		let liveState = state;
 		const buf = new Map<string, { readonly row: Obj; readonly seq: number }>();
-		const batchCheckpoints = new Map<number, Json>();
 		const flushedRids = new Set<string>();
 		let batchSeq = 0,
-			flushCalls = 0,
 			flushedChunks = 0,
-			streamedTotal = 0,
 			cycleStarted = false,
-			snapshotBeginSeen = false,
-			latestCheckpoint: Json | undefined = undefined;
-		const safeFlushedCheckpoint = (): Json | undefined => {
-			let minRemaining = Number.POSITIVE_INFINITY;
-			for (const entry of buf.values()) if (entry.seq < minRemaining) minRemaining = entry.seq;
-			const completedSeq = minRemaining === Number.POSITIVE_INFINITY ? batchSeq : minRemaining - 1;
-			let bestSeq = -1;
-			let bestCp: Json | undefined = undefined;
-			for (const [seq, cp] of batchCheckpoints) {
-				if (seq <= completedSeq) {
-					if (seq > bestSeq) {
-						bestSeq = seq;
-						bestCp = cp;
-					}
-					batchCheckpoints.delete(seq);
-				}
-			}
-			return bestCp;
-		};
+			snapshotBeginSeen = false;
 		const flushFull = Effect.fn('Syncs.flushFull')(function* (keepTail: boolean) {
 			const limit = keepTail ? PAGE_ROWS + 1 : PAGE_ROWS;
 			while (buf.size >= limit) {
@@ -660,16 +615,13 @@ export function makeRead(e: SyncEngine) {
 				}
 				const openCycle = !cycleStarted && (snapshotBeginSeen || liveState.cursor === null);
 				if (openCycle) cycleStarted = true;
-				const safeCp = safeFlushedCheckpoint();
-				const flushCursor =
-					safeCp !== undefined ? encodeStreamCursor(outerCursor, safeCp) : liveState.cursor;
 				liveState = yield* commitChunk(
 					x,
 					partition,
 					liveState,
 					{
 						rows: chunk,
-						cursor: flushCursor,
+						cursor: liveState.cursor,
 						more: true,
 						...(openCycle ? { snapshot: 'begin' as const } : {})
 					},
@@ -709,42 +661,6 @@ export function makeRead(e: SyncEngine) {
 				if (buf.size >= (keepTail ? PAGE_ROWS + 1 : PAGE_ROWS)) yield* flushFull(keepTail);
 			}
 		});
-		const onStreamFlush = (call: {
-			readonly rows: readonly Json[];
-			readonly checkpoint?: Json | undefined;
-			readonly snapshot?: 'begin' | undefined;
-			readonly done?: boolean | undefined;
-		}) =>
-			Effect.gen(function* () {
-				const decoded = yield* Schema.decodeUnknownEffect(StreamRowsSchema)(call.rows, {
-					errors: 'all',
-					onExcessProperty: 'error'
-				}).pipe(
-					Effect.mapError((error) =>
-						FuselageError.make('bad_answer', 'guest', `${s.name}: stream ${error.message}`)
-					)
-				);
-				if (streamedTotal + decoded.length > STREAM_MAX_ROWS)
-					return yield* Effect.fail(
-						FuselageError.make(
-							'too_large',
-							'guest',
-							`${s.name}: stream exceeded ${STREAM_MAX_ROWS} rows in one invocation`
-						)
-					);
-				streamedTotal += decoded.length;
-				if (call.snapshot === 'begin') snapshotBeginSeen = true;
-				batchSeq++;
-				if (decoded.length > 0) yield* bufferRows(decoded, batchSeq, false);
-				// record this batch's checkpoint ONLY after every row of this batch has entered the buffer,
-				// so a mid-batch flush can never persist this batch's checkpoint while its tail rows remain uncommitted
-				if (call.checkpoint !== undefined) {
-					latestCheckpoint = call.checkpoint;
-					batchCheckpoints.set(batchSeq, call.checkpoint);
-				}
-				flushCalls++;
-				return { yield: call.done !== true && flushCalls >= STREAM_YIELD_FLUSHES };
-			});
 		const answer = yield* integrationBody(e, {
 			id: x.id(),
 			actor: x.actor,
@@ -764,9 +680,7 @@ export function makeRead(e: SyncEngine) {
 			],
 			instance: inst.id,
 			configuration: inst.configuration,
-			held: inst,
-			...(streamState === undefined ? {} : { streamState }),
-			onStreamFlush
+			held: inst
 		});
 		const result = yield* Schema.decodeUnknownEffect(ResultSchema)(answer, {
 			errors: 'all',
@@ -789,7 +703,6 @@ export function makeRead(e: SyncEngine) {
 			finalPage: Omit<Page, 'rows' | 'cursor'>,
 			finalConsumed: readonly string[]
 		) {
-			// capture any rids flushed mid-body before `snapshot: 'begin'` was known so they are retagged to the new cycle
 			const retag =
 				finalPage.snapshot === 'begin' && !cycleStarted && flushedRids.size > 0
 					? [...flushedRids]
@@ -825,8 +738,6 @@ export function makeRead(e: SyncEngine) {
 		return {
 			page,
 			resultCursor: result.cursor,
-			streamYield: result.$stream_yield === true,
-			latestCheckpoint: () => latestCheckpoint,
 			consumed: inbox.ids,
 			hasBuffered: buf.size > 0 || flushedChunks > 0,
 			liveState: () => liveState,
@@ -880,32 +791,16 @@ export function makeRead(e: SyncEngine) {
 				wrote++;
 				continue;
 			}
-			const envelope = decodeStreamCursor(state.cursor);
-			const outerCursor = envelope !== undefined ? envelope.cursor : state.cursor;
-			const r = yield* read(x, partition, state, outerCursor, envelope?.stream, unchanged);
+			const outerCursor = state.cursor;
+			const r = yield* read(x, partition, state, outerCursor, unchanged);
 			state = r.liveState();
 			const { page, consumed } = r;
 			// only the first page learns it: the next one follows this page's own commit
 			unchanged = false;
-			if (r.streamYield) {
-				const nextCursor = r.resultCursor !== undefined ? r.resultCursor : envelope?.next_cursor;
-				const checkpoint = r.latestCheckpoint() ?? envelope?.stream ?? null;
-				const yieldCursor = encodeStreamCursor(outerCursor, checkpoint, nextCursor);
-				const committed = yield* r.commitStream(yieldCursor, { ...page, more: true }, consumed);
-				state = committed.state;
-				wrote += committed.chunks;
-				continue;
-			}
-			const finalCursor =
-				r.resultCursor !== undefined
-					? r.resultCursor
-					: envelope?.next_cursor !== undefined
-						? envelope.next_cursor
-						: page.cursor;
+			const finalCursor = r.resultCursor !== undefined ? r.resultCursor : page.cursor;
 			// nothing arrived and nothing moved: no write, so a quiet source leaves the database asleep
 			if (
 				stored?.digest === digest &&
-				envelope === undefined &&
 				!r.hasBuffered &&
 				page.rows.length === 0 &&
 				consumed.length === 0 &&
@@ -917,7 +812,7 @@ export function makeRead(e: SyncEngine) {
 			)
 				return finished();
 			if (page.retained === false) {
-				if (outerCursor === null && envelope === undefined)
+				if (outerCursor === null)
 					return yield* Effect.fail(
 						FuselageError.make(
 							'no_progress',

@@ -103,9 +103,7 @@ async function show(
 async function openEditor(target: HTMLElement) {
 	element<HTMLInputElement>(target, 'thead input[type=checkbox]').click();
 	await settle();
-	element<HTMLButtonElement>(target, '[data-view-actions]').click();
-	await settle();
-	element<HTMLButtonElement>(document, '[data-menu-item="update"] button').click();
+	element<HTMLButtonElement>(target, '[data-table-footer] [data-bulk-edit]').click();
 	await settle();
 }
 async function choose(name: string) {
@@ -207,8 +205,7 @@ it.live(
 			yield* browser(settle);
 			assert.equal(calls.length, 1);
 			assert.match(
-				required(document.querySelector('[data-menu-item="update"] [data-menu-error]'))
-					.textContent ?? '',
+				required(document.querySelector('[data-bulk-error]')).textContent ?? '',
 				/locked/
 			);
 			assert.match(

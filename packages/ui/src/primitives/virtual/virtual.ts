@@ -2,28 +2,6 @@
 // CommandMenu, Transcript, HRMS MonthBoard): pure, over fixed strides or measured item sizes, so it is
 // tested without a DOM.
 
-/** Prefix sums: `offsets[i]` is item `i`'s start offset, `offsets[n]` the total extent. */
-export function offsets(heights: readonly number[]): [number, ...number[]] {
-	const out: [number, ...number[]] = [0];
-	let total = 0;
-	for (const h of heights) out.push((total += h));
-	return out;
-}
-
-/** The first index whose item ends strictly past `pos`. */
-function rowAt(offs: readonly number[], pos: number): number {
-	let lo = 0,
-		hi = offs.length - 1;
-	while (lo < hi) {
-		const mid = (lo + hi) >> 1;
-		const end = offs[mid + 1];
-		if (end === undefined) throw new RangeError('The virtual row has no end offset.');
-		if (end > pos) hi = mid;
-		else lo = mid + 1;
-	}
-	return lo;
-}
-
 /**
  * Binary Indexed (Fenwick) tree over measured item sizes: O(N) build, O(log N) point update,
  * O(log N) prefix sum, O(log N) binary-lifted offset lookup, and O(1) total extent.
@@ -120,32 +98,10 @@ export class SizeTree {
 
 /**
  * The rendered slice `[start, end)` for a viewport at `top` (list coordinates) `viewport` px wide/tall,
- * with `overscanBefore` items before the leading edge and `overscanAfter` items past the trailing edge.
- * Lists that sit strictly beyond the viewport + overscan return an empty slice (`start === end`) so
- * off-screen sections mount zero DOM nodes while preserving total spacer height.
+ * backed by a `SizeTree`, with `overscanBefore` items before the leading edge and `overscanAfter` items
+ * past the trailing edge. Lists that sit strictly beyond the viewport + overscan return an empty slice
+ * (`start === end`) so off-screen sections mount zero DOM nodes while preserving total spacer height.
  */
-export function windowOf(
-	offs: readonly number[],
-	top: number,
-	viewport: number,
-	overscanBefore = 10,
-	overscanAfter = overscanBefore
-): { start: number; end: number } {
-	const n = offs.length - 1;
-	if (n <= 0) return { start: 0, end: 0 };
-	const total = offs[n] ?? 0;
-	if (viewport > 0 && total > 0) {
-		const avg = total / n;
-		if (top + viewport < -overscanAfter * avg) return { start: 0, end: 0 };
-		if (top > total + overscanBefore * avg) return { start: n, end: n };
-	}
-	return {
-		start: Math.max(0, rowAt(offs, top) - overscanBefore),
-		end: Math.min(n, rowAt(offs, top + viewport) + 1 + overscanAfter)
-	};
-}
-
-/** O(log N) equivalent of `windowOf` backed by a `SizeTree`. */
 export function treeWindowOf(
 	tree: SizeTree,
 	top: number,

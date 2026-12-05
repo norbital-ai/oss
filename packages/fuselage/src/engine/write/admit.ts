@@ -7,8 +7,8 @@ import { FuselageError } from '../../protocol/errors.ts';
 import { SYSTEM } from '../../system/index.ts';
 import { PERSONAL_CONNECTIONS } from '../access/authority.ts';
 import { catalog_of } from '../access/pred.ts';
+import { compareFlows, Snapshot } from '../approvals/snapshot.ts';
 import { holders, type Holder } from '../approvals/lock.ts';
-import { Snapshot } from '../approvals/snapshot.ts';
 import {
 	LIMITS,
 	type Authority,
@@ -206,7 +206,6 @@ export const judge = Effect.fn('Fuselage.judge')(function* (
 		};
 	if (arms.some((arm) => !arm.check)) return { guest: false, verdict: { kind: 'allow' } };
 	const port = yield* guest_port(e.guest);
-	let approve: Judgement | undefined, refusal: Judgement | undefined;
 	const targets = arms.map((arm) => `${arm.policy}.${model}.${verb}`);
 	const invocation = {
 		id: `${seed}:policy:${model}.${verb}`,
@@ -227,35 +226,45 @@ export const judge = Effect.fn('Fuselage.judge')(function* (
 	);
 	for (const table of bridge.tables?.() ?? []) reads?.tables.add(table);
 	reads?.fingerprints.push(...(bridge.fingerprints?.() ?? []));
+	let allowed = false,
+		approve: { kind: 'approve'; flow: Snapshot } | undefined,
+		refusal: { kind: 'refuse'; outcome: Outcome } | undefined,
+		fault: { kind: 'refuse'; outcome: Outcome } | undefined;
 	for (const [index, target] of targets.entries()) {
 		const g = outcomes[index];
 		if (g === undefined)
 			return yield* FuselageError.make('bad_answer', 'guest', `${target}: the guest answered no verdict.`);
-		if (g.kind === 'failed')
-			return { guest: true, verdict: { kind: 'refuse', outcome: yield* guestFailure(g.error) } };
-		if (g.kind === 'refused')
-			return {
-				guest: true,
-				verdict: {
-					kind: 'refuse',
-					outcome: {
-						kind: 'refused',
-						code: 'refused',
-						message: g.message,
-						...(g.key === undefined ? {} : { key: g.key }),
-						...(g.values === undefined ? {} : { values: g.values }),
-						rule: target
-					}
+		// Order-independent fault absorption: record any guest failure and finish checking all arms.
+		if (g.kind === 'failed') {
+			fault ??= { kind: 'refuse', outcome: yield* guestFailure(g.error) };
+			continue;
+		}
+		// `yield* ctx.refuse(...)` maps to bottom `refuse` in the join-semilattice (never overrides `allow` or `approve`).
+		if (g.kind === 'refused') {
+			refusal ??= {
+				kind: 'refuse',
+				outcome: {
+					kind: 'refused',
+					code: 'refused',
+					message: g.message,
+					...(g.key === undefined ? {} : { key: g.key }),
+					...(g.values === undefined ? {} : { values: g.values }),
+					rule: target
 				}
 			};
+			continue;
+		}
 		const data = yield* Schema.decodeUnknownEffect(VerdictSchema)(g.output).pipe(
 			Effect.mapError((error) =>
 				FuselageError.make('bad_answer', 'guest', `${target}: ${error.message}`, error)
 			)
 		);
-		if (data.kind === 'allow') return { guest: true, verdict: { kind: 'allow' } };
-		if (data.kind === 'approve') approve ??= { kind: 'approve', flow: data.flow };
-		else
+		if (data.kind === 'allow') {
+			allowed = true;
+		} else if (data.kind === 'approve') {
+			if (approve === undefined || compareFlows(data.flow, approve.flow) < 0)
+				approve = { kind: 'approve', flow: data.flow };
+		} else {
 			refusal ??= {
 				kind: 'refuse',
 				outcome: {
@@ -268,17 +277,24 @@ export const judge = Effect.fn('Fuselage.judge')(function* (
 					...data.at
 				}
 			};
+		}
 	}
+	if (fault !== undefined) return { guest: true, verdict: fault };
 	return {
 		guest: true,
-		verdict:
-			approve ??
-			refusal ?? { kind: 'refuse', outcome: refused('forbidden', 'You may not make this change.') }
+		verdict: allowed
+			? { kind: 'allow' }
+			: (approve ??
+				refusal ?? { kind: 'refuse', outcome: refused('forbidden', 'You may not make this change.') })
 	};
 });
 
 /** One `holders` read per plan in the usual act: a ref asked again is answered from the requests already found. */
-export const heldBy = (db: TenantDb, actor: Authority['actor']): PlanInput['held'] => {
+export const heldBy = (
+	db: TenantDb,
+	actor: Authority['actor'],
+	previewBy?: string
+): PlanInput['held'] => {
 	const asked = new Set<string>(),
 		found = new Map<string, Holder>();
 	return Effect.fnUntraced(function* (refs: readonly (readonly [string, string])[]) {
@@ -288,7 +304,7 @@ export const heldBy = (db: TenantDb, actor: Authority['actor']): PlanInput['held
 			).values()
 		];
 		for (const [c, id] of fresh) asked.add(k(c, id));
-		for (const h of yield* holders(db, fresh, actor)) {
+		for (const h of yield* holders(db, fresh, actor, previewBy)) {
 			const known = found.get(h.id);
 			found.set(h.id, known === undefined ? h : { ...known, refs: [...known.refs, ...h.refs] });
 		}

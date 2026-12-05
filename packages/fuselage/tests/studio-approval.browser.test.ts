@@ -32,7 +32,7 @@ const view = (change: StudioChangeSet, approvals: StudioView['approvals'] = []):
 	commit: 'head',
 	files: {},
 	changes: [],
-	sections: null,
+	manifest: { status: 'unbuilt' },
 	log: [],
 	preview: null,
 	releases: [],
@@ -109,7 +109,10 @@ it('offers Preview, Merge and Deny, and previewing does not decide the request',
 	const target = document.body.appendChild(document.createElement('div'));
 	const dispose = mount_edge(ManagedRuntime.make(TestClock.layer()));
 	const requests: unknown[] = [];
-	const change = { ...open, preview: { url: 'about:blank', commit: 'head', artifact: 'bundle', stale: false } };
+	const change: StudioChangeSet = {
+		...open,
+		preview: { status: 'active', url: 'about:blank', commit: 'head', artifact: 'bundle', stale: false }
+	};
 	const shown = mount(StudioApproval, { target, props: {
 		t: (key: string) => key, step,
 		studio: view(change, held),

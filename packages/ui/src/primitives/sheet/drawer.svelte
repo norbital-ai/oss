@@ -11,12 +11,31 @@ the route changes. It has no header: the navigation, flush to its edges in the s
 		/** The current route (pathname + search); the drawer closes when it changes. */
 		path: string;
 	};
+
+	type Clicked = Pick<
+		MouseEvent,
+		'button' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'defaultPrevented' | 'target'
+	>;
+
+	/** Whether a click inside a drawer navigates in place (a plain click on a link), so the drawer should close. */
+	export function navigates(event: Clicked): boolean {
+		if (
+			event.defaultPrevented ||
+			event.button !== 0 ||
+			event.metaKey ||
+			event.ctrlKey ||
+			event.shiftKey ||
+			event.altKey
+		)
+			return false;
+		const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+		return !!link && (link.getAttribute('target') ?? '_self') === '_self';
+	}
 </script>
 
 <script lang="ts">
 	import { watch } from '../../behaviors/index.js';
 	import { cn } from '../utils.js';
-	import { navigates } from './dismiss.js';
 	import Sheet from './sheet.svelte';
 
 	let {

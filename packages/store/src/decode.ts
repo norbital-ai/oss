@@ -1,7 +1,7 @@
 // Read literals → the read IR. This is decode: an unknown key or operator fails `invalid` with its path, never a
 // silently ignored filter. Field names are checked against the model; exposure is the compiler's (it knows who reads).
 // Browser-safe.
-import { Array as EffectArray, Effect, Predicate, Result, Option, Schema } from 'effect';
+import { Array as EffectArray, Effect, Predicate, Result } from 'effect';
 import { KIND, UUID_PATTERN, is_plain_date } from './lang/kind.ts';
 import { ELEMENT } from './ir.ts';
 import { compile_var, duration_seconds, member_admits } from './lang/vars.ts';
@@ -21,20 +21,20 @@ import type {
 import { STORE_LIMITS } from './limits.ts';
 import { StoreError } from './errors.ts';
 import type { Json } from './values.ts';
-import type { Catalog, FieldInfo, ModelInfo } from './catalog.ts';
-import { KindSpec, SEMANTIC, SYSTEM_COLUMN_SET, exposure_of, family, field_info } from './catalog.ts';
+import type { Catalog, FieldInfo, KindSpec, ModelInfo } from './catalog.ts';
+import { SEMANTIC, SYSTEM_COLUMN_SET, exposure_of, family, field_info } from './catalog.ts';
 
 /**
  * A value position's operand as a literal writes it: a same-row column, or a `{ var }` CEL expression (lang/vars)
  * whose type and actor members the position admits. A read never carries a time variable: its edge evaluates it.
  */
-export type WireOperand = { field: string } | { var: string };
+type WireOperand = { field: string } | { var: string };
 type Obj = { readonly [k: string]: unknown };
 const invalid = (message: string) => Effect.fail(StoreError.of('invalid', 'decode', message));
 const WHERE_MAX_DEPTH = STORE_LIMITS.where.depth,
 	WHERE_MAX_LIST = STORE_LIMITS.where.list,
 	ORDER_MAX_KEYS = STORE_LIMITS.orderKeys;
-export const is_operand = (v: unknown): v is WireOperand => {
+export const is_operand = (v: unknown): v is { field: string } | { var: string } => {
 	if (!Predicate.isObject(v)) return false;
 	const ks = Object.keys(v);
 	return ks.length === 1 && (ks[0] === 'field' || ks[0] === 'var');
@@ -129,7 +129,7 @@ const literal = (f: FieldInfo, v: unknown, path: string): Effect.Effect<Json, St
 	return typeof r === 'string' ? invalid(`${path}: '${f.name}' takes ${r}`) : Effect.succeed(r.ok);
 };
 /** Normalize the authored wire shape once; interiors match one discriminator. */
-export function tagged_operand(o: WireOperand): Operand {
+function tagged_operand(o: WireOperand): Operand {
 	return 'field' in o ? { _tag: 'Field', field: o.field } : { _tag: 'Var', text: o.var };
 }
 
@@ -140,22 +140,23 @@ const operand = (
 	o: WireOperand,
 	path: string,
 	list: boolean,
-	kind = f.kind
+	kind?: 'date' | 'instant'
 ): Effect.Effect<Operand, StoreError> => {
 	const refuse = invalid(`${path}: '${f.name}' does not take ${JSON.stringify(o)}`);
+	const effective = kind === undefined ? f : field_info(f.name, { kind });
 	if ('field' in o) {
 		const g =
 			!list && typeof o.field === 'string' && !o.field.includes('.')
 				? info.fields.get(o.field)
 				: undefined;
-		return g !== undefined && family(g) === family({ ...f, kind })
+		return g !== undefined && family(g) === family(effective)
 			? Effect.succeed(tagged_operand(o))
 			: refuse;
 	}
 	if (typeof o.var !== 'string') return refuse;
 	const c = compile_var(
 		o.var,
-		list ? 'list' : kind === 'date' ? 'date' : kind === 'instant' ? 'instant' : 'text'
+		list ? 'list' : effective.kind === 'date' ? 'date' : effective.kind === 'instant' ? 'instant' : 'text'
 	);
 	if ('error' in c) return invalid(`${path}: '${f.name}' ${c.error}`);
 	if (c.time)
@@ -169,7 +170,7 @@ const val = (
 	f: FieldInfo,
 	v: unknown,
 	path: string,
-	kind?: string
+	kind?: 'date' | 'instant'
 ): Effect.Effect<Arg, StoreError> => {
 	if (Predicate.isObject(v) && Object.keys(v).some((k) => CLOCK_KEYS.includes(k)))
 		return invalid(
@@ -177,7 +178,7 @@ const val = (
 		);
 	return is_operand(v)
 		? operand(info, f, v, path, false, kind)
-		: Effect.map(literal(kind === undefined ? f : { ...f, kind }, v, path), (value): Arg => ({
+		: Effect.map(literal(kind === undefined ? f : field_info(f.name, { kind }), v, path), (value): Arg => ({
 				_tag: 'Lit',
 				value
 			}));
@@ -355,7 +356,6 @@ const fieldOp = Effect.fnUntraced(function* (
 /** A shape's structure under a json value's declared `shape`. */
 const shaped = (k: KindSpec): KindSpec =>
 	k.kind === 'json' && k.many !== true && k.shape !== undefined ? shaped(k.shape) : k;
-const nested_kind = (value: unknown): KindSpec | undefined => Option.getOrUndefined(Schema.decodeUnknownOption(KindSpec)(value));
 const SCALAR_OPS = ['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'in', 'like', 'is_null'];
 /**
  * One key of a predicate at `path` inside an inline value of shape `k` (relative to `field`, which is `ELEMENT` inside
@@ -389,7 +389,7 @@ const shapeOp: (
 		return test({ op, arg: yield* jsonOf(v, at) });
 	// An object's declared fields (or a record's keys) keep their meaning even when named `not`, `and` or `eq`.
 	if (k.many !== true && (k.kind === 'object' || k.kind === 'record')) {
-		const sub = k.kind === 'object' ? (k.fields?.[op] ?? k.rest) : nested_kind(k.of);
+		const sub = k.kind === 'object' ? (k.fields?.[op] ?? k.rest) : k.of;
 		if (sub !== undefined) return yield* shapeWhere(field, sub, v, [...path, op], at, depth + 1);
 	}
 	// A discriminated union: filter on the discriminator (`k.by`) as an enum, or scope to an arm (`k.arms[op]`) guarded by `t: 'arm'`.
@@ -464,7 +464,7 @@ export function inline_leaf(f: FieldInfo, path: readonly string[]): FieldInfo | 
 			at?.kind === 'object'
 				? (at.fields?.[step] ?? at.rest)
 				: at?.kind === 'record'
-					? nested_kind(at.of)
+					? at.of
 					: at?.kind === 'union' && at.by === step && at.arms !== undefined
 						? { kind: 'enum', values: Object.keys(at.arms) }
 						: undefined;
@@ -630,7 +630,7 @@ export const where: (
 					for (const [op, lit] of cmps) {
 						if (!isCmp(op)) return yield* invalid(`${qa}.${op}: unknown operator`);
 						// sum and avg compare numeric literals
-						const litKind = q === 'avg' ? { ...g, kind: 'decimal' } : g;
+						const litKind: FieldInfo = q === 'avg' ? field_info(g.name, { kind: 'decimal' }) : g;
 						of.push({
 							t: 'agg',
 							rel: key,
@@ -924,12 +924,20 @@ export const select: (
 				const projected = Predicate.isObject(arm) ? selection(arm.select, arm.with) : undefined;
 				targetSelects[name] = yield* select(cat, name, projected, depth + 1);
 			}
-			relations[key] = {
-				target,
-				...(one.targets.length > 1 ? { targets: one.targets, targetSelects } : {}),
-				many: false,
-				select: targetSelects[target] ?? { fields: null, relations: {} }
-			};
+			relations[key] =
+				one.targets.length > 1
+					? {
+							target,
+							targets: one.targets,
+							targetSelects,
+							many: false,
+							select: targetSelects[target] ?? { fields: null, relations: {} }
+						}
+					: {
+							target,
+							many: false,
+							select: targetSelects[target] ?? { fields: null, relations: {} }
+						};
 		} else if (Predicate.isObject(v) && many !== undefined) {
 			const { select: sub, where: w, order_by, ...paged } = v;
 			relations[key] = {
@@ -1091,16 +1099,17 @@ export const semantic = Effect.fn('Store.decode.semantic')(function* (
 	const { to, where: w, select: s, ...paged } = q;
 	const record = Predicate.isObject(to) && Predicate.isObject(to.record) ? to.record : undefined;
 	const id = record?.id;
-	const text = typeof to === 'string' && to.trim() !== '' ? to : undefined;
-	if (text === undefined && typeof id !== 'string')
-		return yield* invalid('similar takes { to: text | { record: { id } } }');
+	let input: Json;
+	if (typeof to === 'string' && to.trim() !== '') input = to;
+	else if (typeof id === 'string') input = { record: { id } };
+	else return yield* invalid('similar takes { to: text | { record: { id } } }');
 	const p = yield* page(paged);
 	if (p._tag !== 'Limit' || p.after !== undefined) return yield* invalid('similar takes { limit }');
 	const ir: ReadIR = {
 		kind: 'similar',
 		model,
 		index: SEMANTIC,
-		input: text ?? { record: { id: typeof id === 'string' ? id : '' } },
+		input,
 		limit: p.limit,
 		...(w === undefined ? {} : { where: yield* where(cat, model, w) }),
 		...(s === undefined ? {} : { select: yield* select(cat, model, s) })

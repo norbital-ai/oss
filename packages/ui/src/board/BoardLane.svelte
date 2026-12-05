@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	import type { Json, UiContext } from '../client/contract.js';
+	import type { Json, ReadError, UiContext } from '../client/contract.js';
 	import type { ModelKey, RowOf, Values } from '../model/types.js';
 	import type { BoardProps } from './Board.svelte';
 
@@ -50,9 +50,11 @@
 	import { observe_once } from '../effect/index.js';
 	import { recordText } from '../kinds/kind.js';
 	import { Button } from '../primitives/button/index.js';
+	import Alert from '../primitives/alert/alert.svelte';
 	import Checkbox from '../primitives/checkbox/checkbox.svelte';
 	import Glyph from '../primitives/icon/Glyph.svelte';
 	import * as Popover from '../primitives/popover/index.js';
+	import { ui_text } from '../primitives/utils.js';
 	import { virtual_list } from '../primitives/virtual/virtual.svelte.js';
 	import { LIVE_PAGE_ROWS } from '../read/paging.js';
 	import ReadGate from '../read/ReadGate.svelte';
@@ -85,6 +87,7 @@
 
 	const fuselage = $derived(fuselage_of(ctx));
 	const kinds = $derived(ctx.ui.kinds);
+	const uiText = ui_text();
 	/** A finger scrolls the lane: a card moves from its menu, not by a drag. */
 	const touch = new MediaQuery('pointer: coarse');
 	const open = (id: string) => (on_open ? on_open(id) : open_record(of, id));
@@ -102,16 +105,35 @@
 	]);
 	const queryScope = $derived(JSON.stringify({ of, where, order_by, search, fields, page_size }));
 
+	type TailState =
+		| {
+				readonly kind: 'idle';
+				readonly chunks: readonly (readonly CardRow[])[];
+				readonly next: string | null;
+		  }
+		| {
+				readonly kind: 'loading';
+				readonly chunks: readonly (readonly CardRow[])[];
+				readonly cursor: string;
+				readonly next: string | null;
+				readonly attempt: number;
+		  }
+		| {
+				readonly kind: 'error';
+				readonly chunks: readonly (readonly CardRow[])[];
+				readonly cursor: string;
+				readonly error: ReadError;
+				readonly attempt: number;
+		  };
+	const EMPTY_TAIL: TailState = { kind: 'idle', chunks: [], next: null };
+
 	let pageCount = $state(1);
 	let settledHead = $state.raw<{
 		readonly scope: string;
 		readonly rows: readonly CardRow[];
 		readonly next: string | null;
 	} | null>(null);
-	let tailChunks = $state.raw<readonly (readonly CardRow[])[]>([]);
-	let tailNext = $state<string | null>(null);
-	let tailCursor = $state<string | null>(null);
-	let tailLoading = $state(false);
+	let tail = $state.raw<TailState>(EMPTY_TAIL);
 	let gridWidth = $state(0);
 
 	// A new filter, sort, search or model starts the lane cleanly from page 1.
@@ -120,10 +142,7 @@
 		() => {
 			pageCount = 1;
 			settledHead = null;
-			tailChunks = [];
-			tailNext = null;
-			tailCursor = null;
-			tailLoading = false;
+			tail = EMPTY_TAIL;
 			laneWin.reset();
 			gridWin.reset();
 		},
@@ -188,9 +207,10 @@
 
 	// Beyond LIVE_PAGE_ROWS, fetch additional pages once by keyset cursor and append into the unified list.
 	const tailRead = observe_once(() => {
-		const cursor = tailCursor;
+		const currentTail = tail;
 		const scope = queryScope;
-		if (cursor === null) return null;
+		if (currentTail.kind !== 'loading') return null;
+		const { cursor, attempt } = currentTail;
 		return untrack(() =>
 			fuselage
 				.model_query(
@@ -205,25 +225,33 @@
 					),
 					'list'
 				)
-				.pipe(Effect.map((answer) => ({ scope, cursor, page: page_of(answer, of) })))
+				.pipe(Effect.map((answer) => ({ scope, cursor, attempt, page: page_of(answer, of) })))
 		);
 	});
 
 	watchSource(
 		() => ({ current: tailRead.current, error: tailRead.error }),
 		({ current, error }) => {
-			if (current !== undefined && current.scope === queryScope && current.cursor === tailCursor) {
-				if (current.page !== undefined) {
-					tailChunks = [...tailChunks, current.page.rows];
-					tailNext = current.page.next;
-				} else {
-					tailNext = null;
-				}
-				tailLoading = false;
-				tailCursor = null;
-			} else if (error !== undefined && tailCursor !== null) {
-				tailLoading = false;
-				tailCursor = null;
+			if (tail.kind !== 'loading') return;
+			if (
+				current !== undefined &&
+				current.scope === queryScope &&
+				current.cursor === tail.cursor &&
+				current.attempt === tail.attempt
+			) {
+				tail = {
+					kind: 'idle',
+					chunks: current.page !== undefined ? [...tail.chunks, current.page.rows] : tail.chunks,
+					next: current.page?.next ?? null
+				};
+			} else if (error !== undefined) {
+				tail = {
+					kind: 'error',
+					chunks: tail.chunks,
+					cursor: tail.cursor,
+					error,
+					attempt: tail.attempt
+				};
 			}
 		}
 	);
@@ -239,7 +267,7 @@
 		(headState.kind === 'loading' &&
 			settledHead !== null &&
 			settledHead.scope === queryScope) ||
-			tailLoading
+			tail.kind === 'loading'
 	);
 	const displayState: ReadState<readonly CardRow[]> = $derived(
 		activeHead !== null
@@ -249,7 +277,11 @@
 				: headState
 	);
 	const more = $derived(
-		tailChunks.length > 0 || tailLoading ? tailNext : (activeHead?.next ?? null)
+		tail.kind === 'error'
+			? null
+			: tail.chunks.length > 0 || tail.kind === 'loading'
+				? tail.next
+				: (activeHead?.next ?? null)
 	);
 
 	const cards = $derived.by(() => {
@@ -263,7 +295,7 @@
 			}
 		};
 		if (activeHead !== null) push(activeHead.rows);
-		for (const chunk of tailChunks) push(chunk);
+		for (const chunk of tail.chunks) push(chunk);
 		return out;
 	});
 
@@ -291,13 +323,28 @@
 	const reportRows = () => on_rows?.(lanePageKey, cards);
 
 	const load = () => {
-		if (more === null || loadingMore) return;
+		if (more === null || loadingMore || tail.kind === 'error') return;
 		if (pageCount * page_size < LIVE_PAGE_ROWS) {
 			pageCount += 1;
 		} else {
-			tailLoading = true;
-			tailCursor = more;
+			tail = {
+				kind: 'loading',
+				chunks: tail.chunks,
+				cursor: more,
+				next: more,
+				attempt: 1
+			};
 		}
+	};
+	const retryTail = () => {
+		if (tail.kind !== 'error') return;
+		tail = {
+			kind: 'loading',
+			chunks: tail.chunks,
+			cursor: tail.cursor,
+			next: tail.cursor,
+			attempt: tail.attempt + 1
+		};
 	};
 
 	const prefetchThreshold = $derived(Math.max(8, Math.ceil(page_size * 0.6)));
@@ -386,10 +433,11 @@
 		draggable={grid || touch.current ? undefined : 'true'}
 		{@attach attachMeasure ? laneWin.measure(row.id) : () => {}}
 		class={[
-			'group bg-surface-raised text-card-foreground hover:border-border-control data-[dragging]:opacity-40 relative flex w-full flex-col gap-1 overflow-clip rounded-control border p-[12px] text-left text-sm transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+			'group text-card-foreground data-[dragging]:opacity-40 relative flex w-full flex-col gap-1 overflow-clip rounded-control border p-[12px] text-left text-sm transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
 			grid ? 'min-h-24 cursor-pointer' : touch.current ? 'mb-2 cursor-pointer' : 'mb-2 cursor-grab active:cursor-grabbing',
-			isSelected &&
-				'border-brand/60 bg-[color-mix(in_oklab,var(--color-brand)_9%,var(--color-surface-raised))] shadow-[inset_2.5px_0_0_var(--color-brand)]'
+			isSelected
+				? 'border-brand/60 bg-[color-mix(in_oklab,var(--color-brand)_9%,var(--color-surface-raised))] shadow-[inset_2.5px_0_0_var(--color-brand)]'
+				: 'bg-surface-raised hover:border-border-control'
 		]}
 		data-board-card={row.id}
 		title={approvalTip(row)}
@@ -542,7 +590,31 @@
 					></div>{/if}
 			</div>
 		{/if}
-		{#if more !== null}
+		{#if tail.kind === 'error'}
+			{@const errorCode =
+				tail.error._tag === 'ReadFailed' ? tail.error.code : String(tail.error.status)}
+			<Alert
+				variant="destructive"
+				class={grid ? 'col-span-full' : undefined}
+				data-lane-tail-error
+			>
+				<Glyph name="alert" class="size-4" />
+				<div class="flex flex-1 flex-col gap-1.5 text-xs">
+					<p class="break-words">
+						{msg(fuselage, 'view.error', {
+							what: label(fuselage, of),
+							code: errorCode,
+							message: tail.error.message
+						})}
+					</p>
+					<div>
+						<Button variant="outline" onclick={retryTail} data-lane-retry>
+							{uiText('retry')}
+						</Button>
+					</div>
+				</div>
+			</Alert>
+		{:else if more !== null}
 			<Button
 				variant="ghost"
 				class={grid ? 'col-span-full' : undefined}

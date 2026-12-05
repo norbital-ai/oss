@@ -147,7 +147,12 @@ export const upload = Effect.fn('Callables.upload')(function* (u: Upload) {
 				: `${u.field} accepts ${parsers !== null ? acceptOf(parsers) : kind.accept.join(', ')}.`
 		);
 	// bytes the host stored never entered this cell, so only the field's own cap applies to them
-	const max = u.stored === undefined ? Math.min(size_bytes(kind.max), LIMITS.storedFileBytes) : size_bytes(kind.max);
+	const limit = size_bytes(kind.max);
+	if (!Number.isFinite(limit) || limit <= 0)
+		return yield* Effect.fail(
+			FuselageError.make('invalid_spec', 'decode', `Invalid file size limit '${kind.max}'.`)
+		);
+	const max = u.stored === undefined ? Math.min(limit, LIMITS.storedFileBytes) : limit;
 	if (size > max)
 		return refuse(
 			'invalid_input',

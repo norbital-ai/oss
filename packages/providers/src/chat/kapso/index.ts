@@ -170,7 +170,7 @@ const parse = (
 	};
 };
 
-export const kapso: ChatPlatform = {
+export const kapso: ChatPlatform<'history'> = {
 	id: 'kapso',
 	driver: 'whatsapp',
 	name: { en: 'WhatsApp (Kapso)', zh: 'WhatsApp（Kapso）' },
@@ -210,7 +210,7 @@ export const kapso: ChatPlatform = {
 			if (!response.ok) throw new PlatformError('Kapso media', response.status);
 			return new Uint8Array(await response.arrayBuffer());
 		};
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'history'> = {
 			account: phoneNumberId,
 			async deliver(request, body) {
 				signed(

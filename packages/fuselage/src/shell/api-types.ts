@@ -35,7 +35,7 @@ import { Retention } from '../engine/runs/retention.ts';
 import { FileRef as ConversationFile } from '../engine/agent/schema.ts';
 import type { InboxRequest } from '../engine/approvals/inbox.ts';
 import { Snapshot as ApprovalSnapshot } from '../engine/approvals/snapshot.ts';
-import type { RunView } from '../engine/runs/rows.ts';
+import { RunCause, RunState, type RunView } from '../engine/runs/rows.ts';
 import { RunAttempt, RunError } from '../engine/runs/attempt.ts';
 import {
 	AgentConversation,
@@ -201,8 +201,12 @@ const NavNodeAnswer: Schema.Decoder<NavNode> = Schema.Union([
 export const ShellNoticeSchema = Schema.Struct({
 	text: Schema.String,
 	tone: Schema.optionalKey(Schema.Literals(['info', 'warning'])),
-	href: Optional,
-	action: Optional
+	link: Schema.optionalKey(
+		Schema.Struct({
+			href: Schema.String,
+			action: Optional
+		})
+	)
 });
 export const ShellMetaAnswer = Schema.Struct({
 	client: Schema.optionalKey(Schema.String),
@@ -384,22 +388,40 @@ export const SignInMethodsAnswer: Schema.Decoder<SignInMethods> = Schema.Struct(
 	locale: Schema.String
 });
 export const VerifiedAnswer = Schema.Struct({ user: Schema.String });
-const RunViewFields = {
+const RunViewBaseFields = {
 	id: Schema.String,
 	automation: Schema.String,
-	cause: Schema.String,
+	cause: RunCause,
 	trigger: Schema.NullOr(RunTriggerViewSchema),
-	status: Schema.String,
+	status: RunState,
 	due_at: Schema.String,
 	started: Schema.NullOr(Schema.String),
 	progress: Schema.Json,
-	error: Schema.NullOr(RunError),
-	attempt_count: Schema.Number,
-	result: Schema.optionalKey(Schema.Json),
-	input: Schema.optionalKey(Schema.Json),
-	attempts: Schema.optionalKey(Schema.Array(RunAttempt))
+	attempt_count: Schema.Number
 };
-export const RunViewAnswer: Schema.Decoder<RunView> = Schema.Struct(RunViewFields);
+const RunViewFullFields = {
+	...RunViewBaseFields,
+	detail: Schema.Literal('full'),
+	error: Schema.NullOr(RunError),
+	result: Schema.optionalKey(Schema.Json),
+	input: Schema.Json,
+	attempts: Schema.Array(RunAttempt)
+};
+const RunViewBriefFields = {
+	...RunViewBaseFields,
+	detail: Schema.Literal('brief'),
+	error: Schema.NullOr(RunError)
+};
+const RunViewSummaryFields = {
+	...RunViewBaseFields,
+	detail: Schema.Literal('summary'),
+	error: Schema.NullOr(Schema.Struct({ code: Schema.String }))
+};
+export const RunViewAnswer: Schema.Decoder<RunView> = Schema.Union([
+	Schema.Struct(RunViewFullFields),
+	Schema.Struct(RunViewBriefFields),
+	Schema.Struct(RunViewSummaryFields)
+]);
 export const LogRowAnswer: Schema.Decoder<LogRow> = Schema.Struct({
 	id: Schema.String,
 	at: Schema.String,
@@ -412,8 +434,7 @@ export const LogRowAnswer: Schema.Decoder<LogRow> = Schema.Struct({
 	attributes: Schema.Json
 });
 export const RunLogAnswer = Schema.Union([Schema.String, Schema.Array(LogRowAnswer)]);
-export const RunDetailAnswer: Schema.Decoder<RunDetail> = Schema.Struct({
-	...RunViewFields,
+const RunDetailExtras = {
 	logs: Schema.optionalKey(RunLogAnswer),
 	log_access: Schema.optionalKey(Schema.String),
 	files: Schema.optionalKey(
@@ -426,7 +447,12 @@ export const RunDetailAnswer: Schema.Decoder<RunDetail> = Schema.Struct({
 			})
 		)
 	)
-});
+};
+export const RunDetailAnswer: Schema.Decoder<RunDetail> = Schema.Union([
+	Schema.Struct({ ...RunViewFullFields, ...RunDetailExtras }),
+	Schema.Struct({ ...RunViewBriefFields, ...RunDetailExtras }),
+	Schema.Struct({ ...RunViewSummaryFields, ...RunDetailExtras })
+]);
 /** The models the member may pick and the one a new conversation runs; the MCP servers its policies name. */
 export const AgentModels = Schema.Struct({
 	models: Schema.Array(AiModelSchema),

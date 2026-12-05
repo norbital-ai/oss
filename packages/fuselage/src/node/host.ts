@@ -1,7 +1,7 @@
 // `fuselage dev --host`'s in-process host: one release served over a host file's facilities through this
 // release's own HOST_API: integration links, activation, deadline wakes and the cron clock. fuselage-server makes the same
 // calls on a release's cell.
-import { Effect, FiberSet, Option, Result, Schema } from 'effect';
+import { Deferred, Effect, FiberSet, Option, Result, Schema } from 'effect';
 import {
 	type ActiveWorkspace,
 	type Facilities,
@@ -55,7 +55,7 @@ export type Generation = { readonly workspace: ActiveWorkspace; readonly links: 
 /** One release served until the scope closes: its links, the activation, deadline wakes and crons. */
 export const serve_release = Effect.fn('fuselage.serve_release')(function* (options: ServeOptions) {
 	const { facilities, serving, release, public_url } = options;
-	const generation = Promise.withResolvers<ActiveWorkspace>();
+	const generation = yield* Deferred.make<ActiveWorkspace>();
 	const runtime = yield* FiberSet.makeRuntimePromise<never>();
 	const run = <A, E>(effect: Effect.Effect<A, E>) =>
 		runtime(Effect.result(effect)).then(Result.getOrThrow);
@@ -69,10 +69,14 @@ export const serve_release = Effect.fn('fuselage.serve_release')(function* (opti
 					public_url,
 					providers: serving.providers ?? [],
 					...(serving.oauth === undefined ? {} : { oauth: serving.oauth }),
-					enter: (work) => generation.promise.then(work),
+					enter: (work) => run(Deferred.await(generation)).then(work),
 					admit: (work) =>
-						generation.promise.then((workspace) =>
-							run(options.admit(Effect.promise(() => work(workspace))))
+						run(
+							Deferred.await(generation).pipe(
+								Effect.flatMap((workspace) =>
+									options.admit(Effect.promise(() => work(workspace)))
+								)
+							)
 						),
 					fetch: globalThis.fetch,
 					tcp: is_off(facilities.ports.outbound)
@@ -92,15 +96,15 @@ export const serve_release = Effect.fn('fuselage.serve_release')(function* (opti
 				{ signal }
 			)
 		),
-		(links) => Effect.tryPromise(() => links.close()).pipe(Effect.ignore)
+		(links) => Effect.tryPromise(() => links.close()).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
 	);
 	const deadlines = yield* scope_deadlines({
 		wake: () => Effect.gen(function* () {
-			const current = yield* call(() => generation.promise);
+			const current = yield* Deferred.await(generation);
 			yield* options.admit(call((signal) => current.wake({ signal })));
 		}),
 		// The active wake owns compute admission; a pulse only transfers a due notification to it.
-		pulse: () => call(() => generation.promise).pipe(
+		pulse: () => Deferred.await(generation).pipe(
 			Effect.flatMap((current) => call((signal) => current.pulse({ signal })))
 		)
 	});
@@ -133,9 +137,9 @@ export const serve_release = Effect.fn('fuselage.serve_release')(function* (opti
 				{ signal }
 			)
 		),
-		(workspace) => Effect.tryPromise(() => workspace.close()).pipe(Effect.ignore)
+		(workspace) => Effect.tryPromise(() => workspace.close()).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
 	);
-	generation.resolve(workspace);
+	yield* Deferred.succeed(generation, workspace);
 	yield* call((signal) => links.resume({ signal }));
 	const crons = yield* call(() => workspace.crons());
 	yield* cron_clock({

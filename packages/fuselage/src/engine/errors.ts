@@ -24,7 +24,7 @@ export class SerializationReplay extends Schema.TaggedError<SerializationReplay>
 	'SerializationReplay',
 	{}
 ) {}
-export const IDENTITY_REFUSALS = [
+const IDENTITY_REFUSALS = [
 	'forbidden',
 	'not_found',
 	'rate_limited',

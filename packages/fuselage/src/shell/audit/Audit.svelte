@@ -83,8 +83,7 @@ sits under the table there. -->
 	let anchor = $state(Date.now());
 	let filtersOpen = $state(false);
 	let selected = $state<AuditSummary | null>(null);
-	let copied = $state(false);
-	let copyError = $state<string | null>(null);
+	let copyState = $state<'idle' | 'copied' | { readonly error: string }>('idle');
 	const words = new Debounced(
 		() => ({
 			text: text.trim(),
@@ -331,8 +330,7 @@ sits under the table there. -->
 	});
 	const choose = (row: AuditRow) => {
 		selected = answer?.rows.find((item) => item.id === row.id) ?? null;
-		copied = false;
-		copyError = null;
+		copyState = 'idle';
 	};
 	const previous = () => {
 		cursor = {
@@ -357,13 +355,12 @@ sits under the table there. -->
 	const clipboard = create_clipboard({
 		text: () => (detail === null || detail === undefined ? '' : JSON.stringify(detail, null, 2)),
 		on_copy: (ok) => {
-			copied = ok;
-			copyError = ok ? null : t('Could not copy. Select and copy the payload below.');
+			copyState = ok ? 'copied' : { error: t('Could not copy. Select and copy the payload below.') };
 		}
 	});
 	const copy = Effect.fn('Audit.copy')(function* () {
 		if (detail === null || detail === undefined) return;
-		copyError = null;
+		copyState = 'idle';
 		yield* Effect.promise(() => clipboard.copy());
 	});
 
@@ -747,7 +744,7 @@ sits under the table there. -->
 						<div class="flex items-center justify-between gap-2">
 							<span class="text-meta">{t('Payload')}</span>
 							<Button variant="outline" onclick={() => fork(copy())}>
-								<Icon name={copied ? 'lucide:check' : 'lucide:copy'} class="size-3.5" />{copied
+								<Icon name={copyState === 'copied' ? 'lucide:check' : 'lucide:copy'} class="size-3.5" />{copyState === 'copied'
 									? t('Copied')
 									: t('Copy event JSON')}
 							</Button>
@@ -758,7 +755,7 @@ sits under the table there. -->
 					</div>
 				</details>
 			{/if}
-			{#if copyError !== null}<p role="alert" class="text-xs text-destructive">{copyError}</p>{/if}
+			{#if typeof copyState === 'object'}<p role="alert" class="text-xs text-destructive">{copyState.error}</p>{/if}
 		</section>
 	</DetailSheet>
 {/if}

@@ -19,28 +19,43 @@ export type LogRow = Omit<LogEvent, 'attributes'> & {
 	readonly id: string;
 	readonly attributes: Json;
 };
+type LogCursorFilter =
+	| {
+			/** rows older than this id */
+			readonly before?: string;
+			readonly after?: never;
+	  }
+	| {
+			/** rows newer than this id (the tail) */
+			readonly after: string;
+			readonly before?: never;
+	  };
+type LogSeverityFilter =
+	| {
+			/** exactly this severity */
+			readonly level?: LogLevel;
+			readonly min?: never;
+	  }
+	| {
+			/** this severity or worse */
+			readonly min: LogLevel;
+			readonly level?: never;
+	  };
 /** A filter over the tenant's stored log events; every given condition must hold. */
-export type LogQuery = {
-	/** rows older than this id */
-	readonly before?: string;
-	/** rows newer than this id (the tail) */
-	readonly after?: string;
-	/** exactly this severity */
-	readonly level?: LogLevel;
-	/** this severity or worse */
-	readonly min?: LogLevel;
-	/** the event name or its attributes */
-	readonly text?: string;
-	readonly conversation?: string;
-	readonly run?: string;
-	/** events naming this automation */
-	readonly automation?: string;
-	/** instants bounding `at`: `since` inclusive, `until` exclusive */
-	readonly since?: string;
-	readonly until?: string;
-	/** rows per page, 1 to 200 (default 200) */
-	readonly limit?: number;
-};
+export type LogQuery = LogCursorFilter &
+	LogSeverityFilter & {
+		/** the event name or its attributes */
+		readonly text?: string;
+		readonly conversation?: string;
+		readonly run?: string;
+		/** events naming this automation */
+		readonly automation?: string;
+		/** instants bounding `at`: `since` inclusive, `until` exclusive */
+		readonly since?: string;
+		readonly until?: string;
+		/** rows per page, 1 to 200 (default 200) */
+		readonly limit?: number;
+	};
 /**
  * The workspace's log facility, held by the host: each event written as it happens, and pages queried back newest first.
  * The host owns identity, time, caps and scope: an event names no tenant, and a query reads only this workspace's log.

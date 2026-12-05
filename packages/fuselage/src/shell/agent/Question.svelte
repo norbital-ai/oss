@@ -19,26 +19,36 @@
 	} = $props();
 	let selected = $state<string | null>(null);
 	let custom = $state('');
-	let busy = $state(false);
-	let accepted = $state(false);
-	let failed = $state<string | null>(null);
+	let submission = $state<
+		| { readonly kind: 'idle' }
+		| { readonly kind: 'submitting' }
+		| { readonly kind: 'accepted' }
+		| { readonly kind: 'failed'; readonly message: string }
+	>({ kind: 'idle' });
+	const busy = $derived(submission.kind === 'submitting');
 	const answer = $derived(custom.trim() || selected || '');
-	const response = $derived(answered || accepted);
-	watch(() => active, (waiting) => { if (waiting) { accepted = false; failed = null; } });
+	const response = $derived(answered || submission.kind === 'accepted');
+	watch(() => active, (waiting) => { if (waiting) submission = { kind: 'idle' }; });
 	const submit = () => Effect.suspend(() => {
-		if (!active || busy || response || answer === '') return Effect.void;
+		if (!active || submission.kind === 'submitting' || response || answer === '') return Effect.void;
 		const text = answer;
-		busy = true;
-		failed = null;
+		submission = { kind: 'submitting' };
 		return api.agent.post(conversation, text, true, [], undefined, undefined, id).pipe(
 			Effect.match({
-				onFailure: (error) => { failed = error.message; },
+				onFailure: (error) => { submission = { kind: 'failed', message: error.message }; },
 				onSuccess: (outcome) => {
-					if (outcome.kind === 'committed') accepted = true;
-					else failed = outcome.kind === 'refused' ? outcome.message : t('The request failed.');
+					submission =
+						outcome.kind === 'committed'
+							? { kind: 'accepted' }
+							: {
+									kind: 'failed',
+									message: outcome.kind === 'refused' ? outcome.message : t('The request failed.')
+								};
 				}
 			}),
-			Effect.ensuring(Effect.sync(() => { busy = false; }))
+			Effect.ensuring(Effect.sync(() => {
+				if (submission.kind === 'submitting') submission = { kind: 'idle' };
+			}))
 		);
 	});
 </script>
@@ -71,7 +81,7 @@
 				<Button type="submit" class="h-7 px-3 text-xs" disabled={busy || answer === ''}>{t(busy ? 'Sending…' : 'Send answer')}</Button>
 				<span class="text-xs text-muted-foreground" role="status">{t('Waiting for your answer')}</span>
 			</div>
-			{#if failed !== null}<p class="mt-2 shrink-0 text-xs text-destructive" role="alert">{failed}</p>{/if}
+			{#if submission.kind === 'failed'}<p class="mt-2 shrink-0 text-xs text-destructive" role="alert">{submission.message}</p>{/if}
 		</form>
 	{:else}
 		<Scroll name={t('Question details')} axis="both" fade={false} class="min-h-0 flex-initial overflow-y-auto overscroll-contain pr-1" data-question-details>

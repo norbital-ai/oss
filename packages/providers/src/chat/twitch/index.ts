@@ -104,7 +104,7 @@ const whisper = (event: Whisper, sent_at: string): Incoming => ({
 	text: event.whisper.text
 });
 
-export const twitch: ChatPlatform = {
+export const twitch: ChatPlatform<'webhook'> = {
 	id: 'twitch',
 	name: { en: 'Twitch', zh: 'Twitch' },
 	description: { en: 'Twitch channel chat and whispers', zh: 'Twitch 频道聊天和私聊' },
@@ -203,7 +203,7 @@ export const twitch: ChatPlatform = {
 		const bot = data[0];
 		if (bot === undefined) throw new PlatformError(`no Twitch user ${botUsername}`, 404);
 		const me = bot.id;
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'webhook'> = {
 			account: bot.login,
 			async deliver(request, body) {
 				const header = (name: string) => request.headers.get(`twitch-eventsub-message-${name}`);

@@ -5,9 +5,9 @@ import assert from 'node:assert/strict';
 import { it } from '@effect/vitest';
 import { vi } from 'vitest';
 import { browser } from './view-fixture.ts';
-import { Effect, Layer, ManagedRuntime, Result, Schema, Stream, SubscriptionRef } from 'effect';
+import { Deferred, Effect, Layer, ManagedRuntime, Result, Schema, Stream, SubscriptionRef } from 'effect';
 // after `./dom.ts`: the edge's reactive watchers and the harness share svelte's client runtime
-const { attach, fork, mount_edge, reactive_query, run, running_fibers } =
+const { async_action, attach, fork, mount_edge, reactive_query, run, running_fibers } =
 	await import('../src/effect/index.ts');
 const { flushSync, mount, unmount } = await import('svelte');
 const { default: Harness } = await import('./effect-live-harness.svelte');
@@ -392,5 +392,50 @@ it.live('inline {#await reactive_query(...)} settles without looping and follows
 			await dispose();
 		}
 		assert.equal(released, subscriptions);
+	})
+);
+
+it.live('async_action tracks discriminated phases and interrupts superseded runs', () =>
+	browser(async () => {
+		const dispose = edge();
+		const firstGate = await run(Deferred.make<string>());
+		let firstInterrupted = false;
+		const action = async_action((mode: 'first' | 'ok' | 'fail') => {
+			if (mode === 'first') {
+				return Deferred.await(firstGate).pipe(
+					Effect.onInterrupt(() =>
+						Effect.sync(() => {
+							firstInterrupted = true;
+						})
+					)
+				);
+			}
+			return mode === 'ok'
+				? Effect.succeed('saved')
+				: Effect.fail(new Nope({ why: 'rejected' }));
+		});
+		try {
+			const phase = () => action.phase;
+			assert.deepEqual(phase(), { status: 'idle' });
+			action.run('first');
+			assert.deepEqual(phase(), { status: 'running' });
+			// Supersede first run: first is interrupted and cannot overwrite second
+			action.run('ok');
+			await settle();
+			assert.equal(firstInterrupted, true);
+			assert.deepEqual(phase(), { status: 'succeeded', value: 'saved' });
+			action.run('fail');
+			await settle();
+			const afterFail = phase();
+			assert.equal(afterFail.status, 'failed');
+			if (afterFail.status === 'failed') assert.equal(afterFail.error.why, 'rejected');
+			action.reset();
+			assert.deepEqual(phase(), { status: 'idle' });
+			// Also verify reactive_query exposes its discriminated .state
+			const q = reactive_query(Effect.succeed(7), Stream.succeed(Result.succeed(7)));
+			assert.equal(q.state.status, 'initial');
+		} finally {
+			await dispose();
+		}
 	})
 );

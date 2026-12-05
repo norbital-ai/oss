@@ -377,48 +377,68 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		sameRecord && parent !== undefined ? parent.live : loaded.kind === 'ready' ? loaded.value : null
 	);
 	const complete = $derived(live === null ? null : fuselage.project_record(readOf, live));
-	// ── the scrubber (owner only): the revision the body shows, read as of that revision; null is live ──
-	let viewing = $state<number | null>(null);
-	let past = $state<StoredRecord | null>(null);
-	let historical = $state<HistorySnapshot | null>(null);
-	let historyError = $state<string | null>(null);
+	// ── the scrubber (owner only): the revision the body shows, read as of that revision; live when idle ──
+	type HistoryScrub =
+		| { readonly kind: 'live' }
+		| { readonly kind: 'loading'; readonly revision: number; readonly request: number }
+		| {
+				readonly kind: 'snapshot';
+				readonly revision: number;
+				readonly snapshot: HistorySnapshot;
+				readonly projection: StoredRecord | null;
+				readonly restoreError: string | null;
+		  }
+		| { readonly kind: 'error'; readonly revision: number | null; readonly message: string };
+
+	let scrubState = $state.raw<HistoryScrub>({ kind: 'live' });
 	let asked = 0;
+	const viewing = $derived(
+		scrubState.kind === 'loading' || scrubState.kind === 'snapshot' ? scrubState.revision : null
+	);
+	const past = $derived(scrubState.kind === 'snapshot' ? scrubState.projection : null);
+	const historical = $derived(scrubState.kind === 'snapshot' ? scrubState.snapshot : null);
+	const historyError = $derived(
+		scrubState.kind === 'error'
+			? scrubState.message
+			: scrubState.kind === 'snapshot'
+				? scrubState.restoreError
+				: null
+	);
 	const latest = $derived(typeof live?.['revision'] === 'number' ? live['revision'] : 0);
 	function pick(r: number | null) {
-		const n = ++asked;
-		historyError = null;
+		const request = ++asked;
 		if (r === null || r >= latest || id === undefined) {
-			viewing = null;
-			past = null;
-			historical = null;
+			scrubState = { kind: 'live' };
 			return;
 		}
-		viewing = r;
-		const back = () => {
-			if (n === asked) {
-				viewing = null;
-				past = null;
-				historical = null;
-			}
-		};
+		scrubState = { kind: 'loading', revision: r, request };
 		fork(
 			fuselage.history(of, id, { at: { revision: r }, view: true }).pipe(
 				Effect.tap((value) =>
 					Effect.sync(() => {
-						if (n !== asked) return;
-						if (value === null) back();
-						else {
-							historical = value;
-							// an invalid revision's captured data is shown, never projected into the representation
-							past = value.incompatible.length === 0 ? value.projection : null;
+						if (request !== asked) return;
+						if (value === null) {
+							scrubState = { kind: 'live' };
+						} else {
+							scrubState = {
+								kind: 'snapshot',
+								revision: r,
+								snapshot: value,
+								// an invalid revision's captured data is shown, never projected into the representation
+								projection: value.incompatible.length === 0 ? value.projection : null,
+								restoreError: null
+							};
 						}
 					})
 				)
 			),
 			() => {
-				if (n !== asked) return;
-				back();
-				historyError = msg(fuselage, 'record.historyFailed');
+				if (request !== asked) return;
+				scrubState = {
+					kind: 'error',
+					revision: r,
+					message: msg(fuselage, 'record.historyFailed')
+				};
 			}
 		);
 	}
@@ -473,7 +493,12 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				)
 			),
 			(error) => {
-				historyError = fuselage.t(error.message);
+				const message = fuselage.t(error.message);
+				if (scrubState.kind === 'snapshot' && scrubState.revision === p.revision) {
+					scrubState = { ...scrubState, restoreError: message };
+				} else {
+					scrubState = { kind: 'error', revision: p.revision, message };
+				}
 			}
 		);
 	}
@@ -798,6 +823,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 					Effect.sync(() => {
 						if (request !== capabilityRequest || target !== localController) return;
 						if (value !== null && (value.model !== of || value.id !== id)) {
+							target.fail_capabilities();
 							permissionError = formText('conflict');
 							return;
 						}
@@ -822,6 +848,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 									target.capabilities = value;
 									return;
 								}
+								target.fail_capabilities();
 								permissionError = formText('conflict');
 								return;
 							}
@@ -831,8 +858,10 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				)
 			),
 			() => {
-				if (request === capabilityRequest && target === localController)
+				if (request === capabilityRequest && target === localController) {
+					target.fail_capabilities();
 					permissionError = msg(fuselage, 'record.permissionsFailed');
+				}
 			}
 		);
 	});
@@ -860,16 +889,30 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			!localController.spec.readonly &&
 			localController.can_submit
 	);
-	let autoSaveSaved = $state(false);
-	let autoSaveFailedSig = $state<string | null>(null);
-	let autoSavePendingTimer = $state(false);
-	let autoSaveTimer: ReturnType<typeof setTimeout> | undefined;
+	type AutoSavePhase =
+		| { readonly phase: 'idle' }
+		| {
+				readonly phase: 'scheduled';
+				readonly sig: string;
+				readonly timer: ReturnType<typeof setTimeout>;
+		  }
+		| { readonly phase: 'saving'; readonly sig: string }
+		| { readonly phase: 'saved' }
+		| { readonly phase: 'failed'; readonly sig: string };
+	let autoSave = $state.raw<AutoSavePhase>({ phase: 'idle' });
+	const autoSaveFailedSig = $derived(autoSave.phase === 'failed' ? autoSave.sig : null);
+	const clearAutoSaveTimer = () => {
+		if (autoSave.phase === 'scheduled') {
+			clearTimeout(autoSave.timer);
+			autoSave = { phase: 'idle' };
+		}
+	};
 
 	changes(
 		() => `${of}/${id ?? ''}`,
 		() => {
-			autoSaveSaved = false;
-			autoSaveFailedSig = null;
+			clearAutoSaveTimer();
+			autoSave = { phase: 'idle' };
 		}
 	);
 	changes(
@@ -921,7 +964,11 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	changes(
 		() => draftSignature,
 		(sig) => {
-			if (autoSaveFailedSig !== null && sig !== autoSaveFailedSig) autoSaveFailedSig = null;
+			if (autoSave.phase === 'failed' && sig !== autoSave.sig) {
+				autoSave = { phase: 'idle' };
+			} else if (autoSave.phase === 'saved' && sig !== '') {
+				autoSave = { phase: 'idle' };
+			}
 		}
 	);
 	function runAutoSave(sig: string): void {
@@ -937,6 +984,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		)
 			return;
 		latchedAutoSave = true;
+		clearAutoSaveTimer();
+		autoSave = { phase: 'saving', sig };
 		fork(
 			target.submit().pipe(
 				Effect.tap((outcome) =>
@@ -946,10 +995,11 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 							outcome === null ||
 							(outcome.kind !== 'committed' && outcome.kind !== 'pending_approval')
 						) {
-							autoSaveFailedSig = sig;
+							autoSave = { phase: 'failed', sig };
 						} else if (outcome.kind === 'committed') {
-							autoSaveFailedSig = null;
-							autoSaveSaved = true;
+							autoSave = { phase: 'saved' };
+						} else {
+							autoSave = { phase: 'idle' };
 						}
 					})
 				)
@@ -965,15 +1015,11 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			canSave: localController?.can_save ?? false,
 			approval:
 				(localController?.requesting_approval ?? false) || (localController?.resubmitting ?? false),
-			failed: autoSaveFailedSig,
+			failedSig: autoSaveFailedSig,
 			formDisabled: (nativeSubmit?.entries ?? []).some((entry) => entry.writable && entry.disabled)
 		}),
 		(state) => {
-			if (autoSaveTimer !== undefined) {
-				clearTimeout(autoSaveTimer);
-				autoSaveTimer = undefined;
-			}
-			autoSavePendingTimer = false;
+			clearAutoSaveTimer();
 			if (
 				state.delay === null ||
 				!state.enabled ||
@@ -982,34 +1028,31 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				!state.canSave ||
 				state.approval ||
 				state.formDisabled ||
-				state.sig === state.failed
+				state.sig === state.failedSig
 			)
 				return;
-			autoSavePendingTimer = true;
 			const sig = state.sig;
-			autoSaveTimer = setTimeout(() => {
-				autoSaveTimer = undefined;
-				autoSavePendingTimer = false;
-				runAutoSave(sig);
-			}, state.delay);
-			return () => {
-				if (autoSaveTimer !== undefined) {
-					clearTimeout(autoSaveTimer);
-					autoSaveTimer = undefined;
+			const timer = setTimeout(() => {
+				if (autoSave.phase === 'scheduled' && autoSave.timer === timer) {
+					runAutoSave(sig);
 				}
-				autoSavePendingTimer = false;
+			}, state.delay);
+			autoSave = { phase: 'scheduled', sig, timer };
+			return () => {
+				if (autoSave.phase === 'scheduled' && autoSave.timer === timer) {
+					clearTimeout(timer);
+					autoSave = { phase: 'idle' };
+				}
 			};
 		}
 	);
 	onDestroy(() => {
 		destroyed = true;
-		if (autoSaveTimer !== undefined) {
-			clearTimeout(autoSaveTimer);
-			autoSaveTimer = undefined;
-		}
+		const failedSig = untrack(() => (autoSave.phase === 'failed' ? autoSave.sig : null));
+		clearAutoSaveTimer();
 		if (!latchedAutoSave) return;
 		const sig = untrack(() => pendingDraftSignature(localController));
-		if (sig !== '' && sig !== untrack(() => autoSaveFailedSig)) runAutoSave(sig);
+		if (sig !== '' && sig !== failedSig) runAutoSave(sig);
 	});
 	const ownAutoSave: AutoSaveState = {
 		get active() {
@@ -1018,14 +1061,15 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		get status() {
 			const d = localController;
 			if (autoSaveDelay === null || d === null || mode === 'create') return 'idle';
-			if (d.pending) return 'saving';
+			if (d.pending || autoSave.phase === 'saving') return 'saving';
 			if (d.errors.size > 0 || d.semantic_errors.length > 0) return 'invalid';
-			if (d.notice !== null && d.notice.tone !== 'info') return 'error';
-			if (d.dirty || autoSavePendingTimer) return 'pending';
-			return autoSaveSaved ? 'saved' : 'idle';
+			if (autoSave.phase === 'failed' || (d.notice !== null && d.notice.tone !== 'info'))
+				return 'error';
+			if (d.dirty || autoSave.phase === 'scheduled') return 'pending';
+			return autoSave.phase === 'saved' ? 'saved' : 'idle';
 		},
 		retry() {
-			autoSaveFailedSig = null;
+			if (autoSave.phase === 'failed') autoSave = { phase: 'idle' };
 			const sig = draftSignature;
 			if (sig !== '') runAutoSave(sig);
 			else if (localController !== null && localController.dirty) fork(localController.submit());
@@ -1561,24 +1605,30 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	{/if}
 {/snippet}
 
-{#snippet pastPill(revision: number)}
+{#snippet pastPill(state: Extract<HistoryScrub, { kind: 'loading' | 'snapshot' }>)}
 	<!-- a past revision is read-only; back to current is the live, editable record -->
 	<div
 		class="border-brand/25 bg-brand/10 text-brand-text flex w-fit max-w-full items-center gap-2 rounded-full border py-0.5 pr-1 pl-2.5 text-xs"
 		role="status"
-		data-record-past={revision}
+		data-record-past={state.revision}
 	>
 		<Glyph name="history" class="size-3.5 shrink-0" />
 		<span class="truncate">
-			{msg(fuselage, 'record.viewingRevision', {
-				n: String(revision),
-				when: format({ kind: 'instant' }, String(historical?.at ?? ''), {
-					locale: fuselage.locale,
-					zone: kinds.zone
-				})
-			})}
+			{#if state.kind === 'loading'}
+				{msg(fuselage, 'record.historyLoading')}
+			{:else}
+				{msg(fuselage, 'record.viewingRevision', {
+					n: String(state.revision),
+					when: format({ kind: 'instant' }, String(state.snapshot.at ?? ''), {
+						locale: fuselage.locale,
+						zone: kinds.zone
+					})
+				})}
+			{/if}
 		</span>
-		{#if historical !== null && historical.incompatible.length > 0}<Badge variant="warning">
+		{#if state.kind === 'snapshot' && state.snapshot.incompatible.length > 0}<Badge
+				variant="warning"
+			>
 				{msg(fuselage, 'record.historyInvalid')}
 			</Badge>{/if}
 		<button
@@ -1594,7 +1644,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				class="bg-brand/15 hover:bg-brand/25 focus-visible:ring-ring/40 shrink-0 rounded-full px-2 py-0.5 font-medium focus-visible:ring-2 focus-visible:outline-none"
 				data-record-restore
 				onclick={() => {
-					previewOf = viewing;
+					previewOf = state.revision;
 					confirming = true;
 				}}
 			>
@@ -1828,7 +1878,11 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 					</div>
 				</header>{/if}
 		{:else if toSheet === undefined}<header class="shrink-0">{@render frameHead()}</header>{/if}
-		{#if owner && viewing !== null}<div class="shrink-0">{@render pastPill(viewing)}</div>{/if}
+		{#if owner && (scrubState.kind === 'loading' || scrubState.kind === 'snapshot')}<div
+				class="shrink-0"
+			>
+				{@render pastPill(scrubState)}
+			</div>{/if}
 		{#if owner && historyError !== null}<Alert variant="destructive" class="shrink-0" role="alert">
 				{historyError}
 			</Alert>{/if}
@@ -1839,8 +1893,9 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			data-record-main
 		>
 			{#if permissionError}<Alert variant="destructive" role="alert">{permissionError}</Alert>{/if}
-			{#if owner && historical !== null && (historical.incompatible.length > 0 || past === null)}{@render historicalRecord(
-					historical
+			{#if owner && scrubState.kind === 'loading'}{@render skeleton()}
+			{:else if owner && scrubState.kind === 'snapshot' && (scrubState.snapshot.incompatible.length > 0 || scrubState.projection === null)}{@render historicalRecord(
+					scrubState.snapshot
 				)}
 			{:else}{@render content()}{/if}
 		</fieldset>

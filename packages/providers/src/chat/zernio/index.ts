@@ -73,7 +73,7 @@ const split = (thread: string) => {
 	};
 };
 
-export const zernio: ChatPlatform = {
+export const zernio: ChatPlatform<'history'> = {
 	id: 'zernio',
 	name: { en: 'Zernio', zh: 'Zernio' },
 	description: {
@@ -127,7 +127,7 @@ export const zernio: ChatPlatform = {
 				files: (message.attachments ?? []).flatMap((one, index) => file(id, one, index))
 			};
 		};
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'history'> = {
 			account: null,
 			async deliver(request, body) {
 				signed(

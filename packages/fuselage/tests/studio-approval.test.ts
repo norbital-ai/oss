@@ -14,7 +14,7 @@ const studio: StudioView = {
 	commit: 'head',
 	files: {},
 	changes: [],
-	sections: null,
+	manifest: { status: 'unbuilt' },
 	log: [],
 	preview: null,
 	releases: [],
@@ -31,6 +31,7 @@ const studio: StudioView = {
 			commits: ['Add notes'],
 			behind: 0,
 			preview: {
+				status: 'active',
 				url: 'about:blank',
 				commit: 'head',
 				artifact: 'artifact',

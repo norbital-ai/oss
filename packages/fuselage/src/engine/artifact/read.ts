@@ -131,6 +131,7 @@ export const artifact_hash = Effect.fn('fuselage.artifactHash')(function* (
 
 // `hash` covers the body as written: a decoded struct takes its schema's key order, the order `fuselage build` writes
 const decodeArtifactJson = Schema.decodeUnknownResult(Schema.fromJsonString(ArtifactJson));
+const decodeJsonUnknown = Schema.decodeUnknownResult(Schema.fromJsonString(Schema.Unknown));
 /** A file of the artifact, whole; one that cannot be read refuses activation. */
 const file = (path: string) =>
 	Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFile(path)).pipe(
@@ -179,13 +180,9 @@ export const read_artifact = Effect.fn('fuselage.readArtifact')(function* (
 	const manifestText = yield* text(join(dir, 'manifest.json'));
 	const manifest = yield* Effect.fromResult(
 		Result.flatMap(
-			Result.try({
-				try: (): unknown => JSON.parse(manifestText),
-				catch: (e) =>
-					new ManifestInvalid({
-						issues: [`manifest.json: ${e instanceof Error ? e.message : 'not JSON'}`]
-					})
-			}),
+			decodeJsonUnknown(manifestText).pipe(
+				Result.mapError((e) => new ManifestInvalid({ issues: [`manifest.json: ${e.message}`] }))
+			),
 			decode_manifest
 		)
 	);
@@ -438,10 +435,11 @@ export const pack_asset_loader = Effect.fn('fuselage.packAssetLoader')(function*
 		},
 		now
 	);
-	/** The assets left to store, one per path: set once the rows are in. */
-	let pending: SeedFile[] | undefined;
-	const keys = new Map<string, string>();
-	let answer: 'loaded' | 'hadRows' | undefined;
+	type AssetLoaderPhase =
+		| { readonly _tag: 'Rows' }
+		| { readonly _tag: 'Assets'; readonly pending: SeedFile[]; readonly keys: Map<string, string> }
+		| { readonly _tag: 'Done'; readonly outcome: 'loaded' | 'hadRows' };
+	let phase: AssetLoaderPhase = { _tag: 'Rows' };
 	const store = (path: string, asset: SeedAsset) =>
 		Effect.gen(function* () {
 			const bytes = yield* pack.asset(path);
@@ -461,7 +459,7 @@ export const pack_asset_loader = Effect.fn('fuselage.packAssetLoader')(function*
 					})
 				)).key;
 		});
-	const record = Effect.suspend(() =>
+	const record = (keys: ReadonlyMap<string, string>) =>
 		db.write({
 			text: `INSERT INTO sys_file (id, name, mime, size, key, sha256, field, created_at)
 		SELECT x.id, x.name, x.mime, x.size, x.key, x.sha256, x.field, $2::timestamptz
@@ -480,20 +478,24 @@ export const pack_asset_loader = Effect.fn('fuselage.packAssetLoader')(function*
 				),
 				now
 			]
-		})
-	);
+		});
 	const step = Effect.gen(function* () {
-		if (answer !== undefined) return answer;
-		if (pending === undefined) {
+		if (phase._tag === 'Done') return phase.outcome;
+		if (phase._tag === 'Rows') {
 			const loaded = yield* rows.step;
 			if (loaded === 'more') return loaded;
 			if (loaded === 'hadRows' || seeded.files.size === 0) {
-				answer = loaded;
-				return answer;
+				phase = { _tag: 'Done', outcome: loaded };
+				return loaded;
 			}
-			pending = [...new Map([...seeded.files.values()].map((f) => [f.path, f])).values()];
+			phase = {
+				_tag: 'Assets',
+				pending: [...new Map([...seeded.files.values()].map((f) => [f.path, f])).values()],
+				keys: new Map()
+			};
 			return 'more' as const;
 		}
+		const { pending, keys } = phase;
 		// Bound both requests and retained media in a Cell entry; a larger single asset still runs alone.
 		const batch: SeedFile[] = [];
 		let bytes = 0;
@@ -516,9 +518,9 @@ export const pack_asset_loader = Effect.fn('fuselage.packAssetLoader')(function*
 			pending.length -= batch.length;
 			return 'more' as const;
 		}
-		yield* record;
-		answer = 'loaded';
-		return answer;
+		yield* record(keys);
+		phase = { _tag: 'Done', outcome: 'loaded' };
+		return 'loaded' as const;
 	});
 	return { step };
 });

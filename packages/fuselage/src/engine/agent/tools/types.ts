@@ -105,6 +105,7 @@ export type Spec = { confirm?: true };
 /** The catalogue note's lines by key: `skill:`, `model:`, `automation:`, `sync:`, `act:` and `tool:` (an MCP tool). */
 export type CatalogueIndex = { readonly [key: string]: string };
 
+// fuselage-check:allow flat-optional-bag -- mode is turn mode orthogonal to optional host ports and turn metadata
 export type ToolContext = {
 	engine: Engine;
 	conv: ConversationRow;

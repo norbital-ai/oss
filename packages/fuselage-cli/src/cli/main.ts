@@ -23,7 +23,7 @@ import {
 	type Log
 } from './build.ts';
 import { testWorkspace } from './test.ts';
-import { seedWorkspace } from './seed.ts';
+import { seedWorkspace, type SeedTarget } from './seed.ts';
 
 const print = (errors: readonly CheckDiagnostic[]) =>
 	Effect.forEach(errors, (error) =>
@@ -314,22 +314,26 @@ const seedCommand = Command.make(
 	},
 	({ dir, json, bank, tree, target, tenant }) =>
 		Effect.gen(function* () {
-			if (Option.isSome(target) !== Option.isSome(tenant))
-				return yield* new ToolFailure({ message: 'fuselage seed: --target and --tenant go together' });
-			const secret = process.env['NORBITAL_OPS_SECRET'];
-			if (Option.isSome(target) && (secret === undefined || secret === ''))
-				return yield* new ToolFailure({ message: 'fuselage seed: NORBITAL_OPS_SECRET is unset' });
+			let seedTarget: SeedTarget | undefined;
+			if (Option.isSome(target) || Option.isSome(tenant)) {
+				if (Option.isNone(target) || Option.isNone(tenant))
+					return yield* new ToolFailure({
+						message: 'fuselage seed: --target and --tenant go together'
+					});
+				const secret = process.env['NORBITAL_OPS_SECRET'];
+				if (secret === undefined || secret === '')
+					return yield* new ToolFailure({ message: 'fuselage seed: NORBITAL_OPS_SECRET is unset' });
+				seedTarget = {
+					url: target.value,
+					tenant: tenant.value,
+					secret,
+					scope: process.env['NORBITAL_OPS_SCOPE'] ?? 'local'
+				};
+			}
 			yield* seedWorkspace(
 				resolve(dir),
 				resolve(bank),
-				Option.isNone(target) || Option.isNone(tenant)
-					? undefined
-					: {
-							url: target.value,
-							tenant: tenant.value,
-							secret: secret ?? '',
-							scope: process.env['NORBITAL_OPS_SCOPE'] ?? 'local'
-						},
+				seedTarget,
 				log,
 				Option.getOrUndefined(tree)
 			).pipe(Effect.catchTag('AuthorErrors', reported(json)));
@@ -346,7 +350,7 @@ const testArgv = (rest: readonly string[]): string[] => {
  * release that never enters a release). Every verb runs in the workspace or takes its directory first; `templates`
  * runs from a template repository root. Exit codes: 0 ok, 1 author error, 2 tool failure.
  */
-export const fuselageCommand = Command.make('fuselage').pipe(
+const fuselageCommand = Command.make('fuselage').pipe(
 	Command.withSubcommands([
 		devCommand,
 		syncCommand,

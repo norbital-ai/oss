@@ -3,18 +3,19 @@
 // by a malformed answer and never words a retry as a failure.
 import { required } from './support/required.ts';
 import { describe, expect, it } from '@effect/vitest';
-import type { InstanceStatus } from '@norbital-ai/host-api';
+import type { InstanceStatus, LinkStatus } from '@norbital-ai/host-api';
 import { decode_status, local_text } from '../src/protocol/instance-status.ts';
 import { statusLabel, driverLabel } from '../src/shell/integration/setup.ts';
 
 const t = (k: string) => k;
-const status = (over: Partial<InstanceStatus>): InstanceStatus => ({
+const status = (
+	over: (LinkStatus & { readonly stored?: boolean }) | { readonly stored?: boolean } = {}
+): InstanceStatus => ({
 	instance: 'c',
 	integration: 'whatsapp',
 	driver: 'whatsapp',
-	state: 'unpaired',
 	stored: false,
-	...over
+	...('state' in over ? over : { state: 'unpaired' as const, ...over })
 });
 
 describe('a host answer, decoded', () => {
@@ -25,8 +26,7 @@ describe('a host answer, decoded', () => {
 			driver: 'whatsapp',
 			state: 'pairing',
 			stored: true,
-			pairing: { kind: 'qr', value: '2@abc,DEF+ghi==', expires_at: '2026-09-29T12:00:00.000Z' },
-			account: '+65 9123'
+			pairing: { kind: 'qr', value: '2@abc,DEF+ghi==', expires_at: '2026-09-29T12:00:00.000Z' }
 		});
 		expect(c).toMatchObject({
 			instance: 'field_ops_whatsapp',
@@ -34,8 +34,20 @@ describe('a host answer, decoded', () => {
 			driver: 'whatsapp',
 			state: 'pairing',
 			stored: true,
-			account: '+65 9123',
 			pairing: { kind: 'qr', value: '2@abc,DEF+ghi==', expires_at: '2026-09-29T12:00:00.000Z' }
+		});
+		const connected = decode_status({
+			instance: 'field_ops_whatsapp',
+			integration: 'whatsapp',
+			driver: 'whatsapp',
+			state: 'connected',
+			stored: true,
+			account: '+65 9123'
+		});
+		expect(connected).toMatchObject({
+			instance: 'field_ops_whatsapp',
+			state: 'connected',
+			account: '+65 9123'
 		});
 	});
 
@@ -106,7 +118,7 @@ describe('how a state reads', () => {
 	});
 
 	it('reserves the alarm for the one terminal state', () => {
-		expect(statusLabel(status({ state: 'error' }), t)).toBe('Needs attention');
+		expect(statusLabel(status({ state: 'error', error: 'Logged out' }), t)).toBe('Needs attention');
 	});
 
 	it('distinguishes "never paired" from "paired but not open", and says who it is connected as', () => {

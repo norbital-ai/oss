@@ -47,12 +47,30 @@ export const checkpoint = (x: string) =>
 const held = (records: string, c: string, id: string) =>
 	`EXISTS (SELECT 1 FROM jsonb_array_elements(${records}) r WHERE r ->> 'collection' = ${c} AND r ->> 'id' = ${id})`;
 
-/** The current step's approvers (`team` among its teams, member `id` among its users) in Pending, the requester in ChangesRequested (alias `a`). */
-const eligible = (team: string, id: string, ref: string) =>
-	`coalesce((a.state = 'Pending' AND a.requestor <> ${ref} AND a.requestor_user IS DISTINCT FROM ${id}::text
-			AND (a.route -> 'steps' -> a.step -> 'teams' ?| ARRAY(SELECT jsonb_array_elements_text(${team}::jsonb))
-			OR a.route -> 'steps' -> a.step -> 'users' ? ${id}::text))
-			OR (a.state = 'ChangesRequested' AND a.requestor = ${ref}), false)`;
+/**
+ * Unified eligibility predicate (isomorphic to `route.ts` `canApprove` & `isExactRequester`):
+ * - Pending: non-requester (never previewed by requester) who can sign an unsatisfied gate, respecting `distinct_approvers`.
+ * - ChangesRequested: exact requester with no active preview (`previewBy IS NULL`).
+ */
+const eligible = (team: string, id: string, ref: string, previewBy: string) =>
+	`coalesce((a.state = 'Pending' AND ${id}::text IS NOT NULL
+			AND a.requestor <> ${ref} AND a.requestor_user IS DISTINCT FROM ${id}::text
+			AND (${previewBy}::text IS NULL OR (a.requestor <> ('member:' || ${previewBy}::text) AND a.requestor_user IS DISTINCT FROM ${previewBy}::text))
+			AND (NOT coalesce((a.route ->> 'distinct_approvers')::boolean, false)
+				OR (NOT EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(a.route -> '__fuselageGateSigners', '[]'::jsonb)) gs WHERE gs ? ${id}::text)
+					AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(a.route -> '__fuselagePriorSigners', '[]'::jsonb)) ps WHERE (ps -> 'signers') ? ${id}::text)))
+			AND (CASE WHEN (a.route -> 'steps' -> a.step) ? 'all' THEN
+				EXISTS (SELECT 1 FROM jsonb_array_elements(a.route -> 'steps' -> a.step -> 'all') WITH ORDINALITY AS gate(g, ord)
+					WHERE (gate.g -> 'teams' ?| ARRAY(SELECT jsonb_array_elements_text(${team}::jsonb)) OR gate.g -> 'users' ? ${id}::text)
+					AND coalesce(jsonb_array_length(a.route -> '__fuselageGateSigners' -> (gate.ord - 1)::int), 0) < coalesce((gate.g ->> 'required')::int, 1)
+					AND NOT coalesce((a.route -> '__fuselageGateSigners' -> (gate.ord - 1)::int) ? ${id}::text, false))
+			ELSE
+				((a.route -> 'steps' -> a.step -> 'teams' ?| ARRAY(SELECT jsonb_array_elements_text(${team}::jsonb))
+					OR a.route -> 'steps' -> a.step -> 'users' ? ${id}::text)
+				AND coalesce(jsonb_array_length(a.route -> '__fuselageGateSigners' -> 0), 0) < coalesce((a.route -> 'steps' -> a.step ->> 'required')::int, 1)
+				AND NOT coalesce((a.route -> '__fuselageGateSigners' -> 0) ? ${id}::text, false))
+			END))
+			OR (a.state = 'ChangesRequested' AND ${previewBy}::text IS NULL AND a.requestor = ${ref}), false)`;
 /** The actor's own team and member id, as `eligible` compares them (static identities have neither). */
 const own = (actor: EngineActor) =>
 	actor.kind === 'member'
@@ -70,14 +88,15 @@ export function lockPieces(
 	actor: EngineActor,
 	source: string,
 	excludeRequest?: string,
-	deferCheckpoint?: string
+	deferCheckpoint?: string,
+	previewBy?: string
 ): string {
 	const { team, id } = own(actor);
 	c.cte('ap_touch', touched(m, cat, c, source, excludeRequest !== undefined));
 	c.cte(
 		'ap_hit',
 		`SELECT a.id, a.state, a.step, a.route, a.requestor_user, a.records,
-		${eligible(c.p(team), id === null ? c.p(null) : c.shared('by', id), c.shared('actor', actor_ref(actor)))} AS eligible
+		${eligible(c.p(team), id === null ? c.p(null) : c.shared('by', id), c.shared('actor', actor_ref(actor)), c.p(previewBy ?? null))} AS eligible
 	FROM fus_approvals a WHERE ${open_sql('a.state')}
 		${excludeRequest === undefined ? '' : `AND a.id <> ${c.p(excludeRequest)}::uuid`}
 		AND EXISTS (SELECT 1 FROM jsonb_array_elements(a.records) r JOIN ap_touch t ON t.c = r ->> 'collection' AND t.id = r ->> 'id')
@@ -151,17 +170,24 @@ export type Holder = typeof Holder.Type;
 export const holders = Effect.fn('Approvals.holders')(function* (
 	db: Pick<TenantDbShape, 'rows'>,
 	refs: readonly (readonly [string, string])[],
-	actor: EngineActor
+	actor: EngineActor,
+	previewBy?: string
 ) {
 	if (refs.length === 0) return [];
 	const { team, id } = own(actor);
 	return yield* db.rows(Holder, {
-		text: `SELECT a.id::text AS id, ${eligible('$2', '$3', '$4')} AS eligible, a.route ? '__fuselageReadGuards' AS "readGuarded", a.state, a.requestor = $4 AS requester,
+		text: `SELECT a.id::text AS id, ${eligible('$2', '$3', '$4', '$5')} AS eligible, a.route ? '__fuselageReadGuards' AS "readGuarded", a.state, ($5::text IS NULL AND a.requestor = $4) AS requester,
 		a.collection AS model, a.record, a.action, hit.refs FROM fus_approvals a
 	CROSS JOIN LATERAL (SELECT jsonb_agg(DISTINCT jsonb_build_array(t.c, t.id)) AS refs FROM jsonb_array_elements(a.records) r
 		JOIN jsonb_to_recordset($1::jsonb) AS t(c text, id text) ON t.c = r ->> 'collection' AND t.id = r ->> 'id') hit
 	WHERE ${open_sql('a.state')} AND hit.refs IS NOT NULL`,
-		params: [JSON.stringify(refs.map(([c, id]) => ({ c, id }))), JSON.stringify(team), id, actor_ref(actor)]
+		params: [
+			JSON.stringify(refs.map(([c, id]) => ({ c, id }))),
+			JSON.stringify(team),
+			id,
+			actor_ref(actor),
+			previewBy ?? null
+		]
 	});
 });
 

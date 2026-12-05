@@ -28,7 +28,7 @@ const make = (loopback: boolean): Effect.Effect<McpPort, never, Scope.Scope> => 
 		)
 	);
 	const run = yield* FiberSet.makeRuntimePromise();
-	const fetch = public_fetch(run, loopback ? { allowLoopback: true, loopbackOnly: true } : {});
+	const fetch = public_fetch(run, loopback ? { reach: 'loopback_only' } : {});
 	const session = (id: string) => {
 		const client = sessions.get(id);
 		return client === undefined

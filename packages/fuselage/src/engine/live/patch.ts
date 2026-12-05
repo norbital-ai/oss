@@ -43,9 +43,132 @@ function replace(value: Json, path: readonly string[], depth: number, answer: Js
 }
 const baselineContains = (plan: Leaf, c: Captured, snapshots: Snapshots): boolean => {
 	const snapshot = snapshots.get(plan.key);
-	return plan.kind === 'read' && plan.counters.length > 0 && c.model === plan.model &&
+	return plan.kind === 'read' && c.model === plan.model &&
 		snapshot !== undefined && visibleIn(c.transaction, snapshot);
 };
+
+/** Computes minimal field-level diff between `previous` and `next` row objects (`diffRow`). */
+export function diffRow(
+	previous: ViewRow,
+	next: ViewRow
+): { readonly set: { readonly [key: string]: Json }; readonly unset: readonly string[] } {
+	const set: Record<string, Json> = {};
+	const unset: string[] = [];
+	for (const key of Object.keys(next)) {
+		const val = next[key];
+		if (val !== undefined && (!Object.hasOwn(previous, key) || !same(previous[key], val)))
+			set[key] = val;
+	}
+	for (const key of Object.keys(previous)) {
+		if (!Object.hasOwn(next, key) || next[key] === undefined) unset.push(key);
+	}
+	return { set, unset };
+}
+
+/**
+ * Coalesces a flush batch of PatchOps so repeated field patches, metadata updates, or patch-then-remove
+ * on the same `(path, id/key)` collapse to at most 1 net op while preserving index-sensitive order.
+ */
+export function coalesceOps(ops: readonly PatchOp[]): readonly PatchOp[] {
+	if (ops.length === 0) return ops;
+	const out: PatchOp[] = [];
+	const pathKey = (p: readonly string[]) => p.join('\u0000');
+	const rowIdOf = (op: PatchOp): string | undefined => {
+		if (op.op === 'patch' || op.op === 'remove') return op.id;
+		if (op.op === 'upsert' && object(op.row) && typeof op.row['id'] === 'string') return op.row['id'];
+		return undefined;
+	};
+	for (const op of ops) {
+		const pk = pathKey(op.path);
+		if (op.op === 'patch') {
+			if (Object.keys(op.set).length === 0 && (op.unset?.length ?? 0) === 0) continue;
+			let merged = false;
+			for (let j = out.length - 1; j >= 0; j--) {
+				const prev = out[j];
+				if (prev === undefined || pathKey(prev.path) !== pk) continue;
+				if (prev.op === 'patch' && prev.id === op.id) {
+					const set: Record<string, Json> = { ...prev.set };
+					const unsetSet = new Set(prev.unset ?? []);
+					for (const [k, v] of Object.entries(op.set)) {
+						set[k] = v;
+						unsetSet.delete(k);
+					}
+					for (const k of op.unset ?? []) {
+						delete set[k];
+						unsetSet.add(k);
+					}
+					const unset = [...unsetSet];
+					if (Object.keys(set).length === 0 && unset.length === 0) {
+						out.splice(j, 1);
+					} else {
+						out[j] = {
+							op: 'patch',
+							path: prev.path,
+							id: prev.id,
+							set,
+							...(unset.length > 0 ? { unset } : {})
+						};
+					}
+					merged = true;
+					break;
+				}
+				if (prev.op === 'upsert' && object(prev.row) && prev.row['id'] === op.id) {
+					const nextRow: Record<string, Json> = { ...prev.row, ...op.set };
+					for (const k of op.unset ?? []) delete nextRow[k];
+					out[j] = { ...prev, row: nextRow };
+					merged = true;
+					break;
+				}
+				if (prev.op === 'remove' && prev.id === op.id) break;
+			}
+			if (!merged) out.push(op);
+			continue;
+		}
+		if (op.op === 'upsert') {
+			const id = rowIdOf(op);
+			if (id !== undefined) {
+				for (let j = out.length - 1; j >= 0; j--) {
+					const prev = out[j];
+					if (
+						prev !== undefined &&
+						pathKey(prev.path) === pk &&
+						(prev.op === 'patch' || prev.op === 'upsert' || prev.op === 'remove') &&
+						rowIdOf(prev) === id
+					)
+						out.splice(j, 1);
+				}
+			}
+			out.push(op);
+			continue;
+		}
+		if (op.op === 'remove') {
+			// Drop any earlier patch, upsert, or duplicate remove for this `(path, id)` since the row is being removed.
+			for (let j = out.length - 1; j >= 0; j--) {
+				const prev = out[j];
+				if (
+					prev !== undefined &&
+					pathKey(prev.path) === pk &&
+					(prev.op === 'patch' || prev.op === 'upsert' || prev.op === 'remove') &&
+					rowIdOf(prev) === op.id
+				)
+					out.splice(j, 1);
+			}
+			out.push(op);
+			continue;
+		}
+		if (op.op === 'meta' || op.op === 'unset') {
+			for (let j = out.length - 1; j >= 0; j--) {
+				const prev = out[j];
+				if (prev !== undefined && pathKey(prev.path) === pk && (prev.op === 'meta' || prev.op === 'unset') && prev.key === op.key)
+					out.splice(j, 1);
+			}
+			out.push(op);
+			continue;
+		}
+		out.push(op);
+	}
+	return out;
+}
 
 export function resolve(
 	plan: ViewPlan,
@@ -56,9 +179,11 @@ export function resolve(
 	path: readonly string[] = []
 ): readonly Resolved[] | undefined {
 	if (!plan.models.has(c.model)) return [];
+	if (plan.kind === 'opaque') return undefined;
+	if (plan.kind === 'history')
+		return plan.target.model === c.model && plan.target.id !== c.id ? [] : undefined;
 	if (plan.kind === 'request') {
-		if (plan.target?.model === c.model && plan.target.id !== c.id) return [];
-		if (plan.roots === undefined || !object(value)) return undefined;
+		if (!object(value)) return undefined;
 		const out: Resolved[] = [];
 		for (const root of plan.roots) {
 			const child = value[root.key];
@@ -142,9 +267,20 @@ function rows(
 	if (plan.kind === 'get') {
 		if (same(value, row)) return { value, ops: [], bytes: 0 };
 		if (before !== undefined && !same(value, before)) return undefined;
+		if (row === null) {
+			return { value: null, ops: [{ op: 'remove', path, id }], bytes: size(null) - size(value) };
+		}
+		if (object(value) && value['id'] === id) {
+			const { set, unset } = diffRow(value, row);
+			return {
+				value: row,
+				ops: [{ op: 'patch', path, id, set, ...(unset.length > 0 ? { unset } : {}) }],
+				bytes: size(row) - size(value)
+			};
+		}
 		return {
 			value: row,
-			ops: row === null ? [{ op: 'remove', path, id }] : [{ op: 'upsert', path, index: 0, row }],
+			ops: [{ op: 'upsert', path, index: 0, row }],
 			bytes: size(row) - size(value)
 		};
 	}
@@ -190,7 +326,8 @@ function rows(
 		if (!same(previous, row)) {
 			items[i] = row;
 			bytes += size(row) - size(previous);
-			ops.push({ op: 'upsert', path, index: i, row });
+			const { set, unset } = diffRow(previous, row);
+			ops.push({ op: 'patch', path, id, set, ...(unset.length > 0 ? { unset } : {}) });
 		}
 		return { value: answer, ops, bytes };
 	}
@@ -244,11 +381,11 @@ export function apply(work: PatchWork, change: Resolved, row: ViewRow | null | u
 }
 export function arrivals(plan: ViewPlan, c: Captured): readonly Json[] {
 	if (!plan.models.has(c.model) || c.op !== 'create' || c.new === null) return [];
-	if (plan.kind === 'request') return plan.roots?.flatMap((root) => arrivals(root.plan, c)) ?? [];
+	if (plan.kind === 'request') return plan.roots.flatMap((root) => arrivals(root.plan, c));
 	if (plan.kind !== 'read' || c.model !== plan.model) return [];
 	const row = plan.arrivals?.(c.new);
 	return row === undefined ? [] : [row];
 }
 export function keys(plan: ViewPlan): readonly string[] {
-	return [plan.key, ...(plan.kind === 'request' ? plan.roots?.flatMap((root) => keys(root.plan)) ?? [] : [])];
+	return [plan.key, ...(plan.kind === 'request' ? plan.roots.flatMap((root) => keys(root.plan)) : [])];
 }

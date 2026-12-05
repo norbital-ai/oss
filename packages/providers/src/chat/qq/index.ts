@@ -113,7 +113,7 @@ const parsed = async (body: string): Promise<Hook | null> => {
 	}
 };
 
-export const qq: ChatPlatform = {
+export const qq: ChatPlatform<'webhook'> = {
 	id: 'qq',
 	name: { en: 'QQ', zh: 'QQ' },
 	description: { en: 'QQ bots', zh: 'QQ 机器人' },
@@ -161,7 +161,7 @@ export const qq: ChatPlatform = {
 		const content = (url: string) => downloadFile(host.fetch, url);
 		await accessToken();
 		const answering = recent<{ readonly id: string; readonly at: number; seq: number }>();
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'webhook'> = {
 			account: appId,
 			async deliver(request, body) {
 				const signature = request.headers.get('x-signature-ed25519'),

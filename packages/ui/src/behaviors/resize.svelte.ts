@@ -75,7 +75,7 @@ export function create_resize(options: ResizeOptions) {
 		try {
 			target?.setPointerCapture?.(event.pointerId);
 		} catch {
-			// Synthetic DOM events without pointer capture.
+			// fuselage-check:allow empty-catch -- setPointerCapture throws on synthetic DOM events without an active pointer
 		}
 
 		const move = (m: PointerEvent) => {
@@ -94,7 +94,7 @@ export function create_resize(options: ResizeOptions) {
 			try {
 				if (target?.hasPointerCapture?.(event.pointerId)) target.releasePointerCapture(event.pointerId);
 			} catch {
-				// Ignore in synthetic DOMs.
+				// fuselage-check:allow empty-catch -- releasePointerCapture throws on synthetic DOMs or already-released pointer ids
 			}
 			dragging = false;
 			options.on_dragging?.(false);
@@ -214,7 +214,7 @@ export function create_resize_box(options: ResizeBoxOptions) {
 				try {
 					target?.setPointerCapture?.(down.pointerId);
 				} catch {
-					// Synthetic DOM events.
+					// fuselage-check:allow empty-catch -- setPointerCapture throws on synthetic DOM events without an active pointer
 				}
 				const move = (m: PointerEvent) => {
 					const dw = mode === 'y' ? 0 : (m.clientX - down.clientX) / zoom;
@@ -230,7 +230,7 @@ export function create_resize_box(options: ResizeBoxOptions) {
 					try {
 						if (target?.hasPointerCapture?.(down.pointerId)) target.releasePointerCapture(down.pointerId);
 					} catch {
-						// Ignore.
+						// fuselage-check:allow empty-catch -- releasePointerCapture throws on synthetic DOMs or already-released pointer ids
 					}
 					dragging = false;
 					if (commit) options.on_commit?.(latest);

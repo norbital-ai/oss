@@ -2,7 +2,6 @@ import { describe, expect, it } from '@effect/vitest';
 import { Effect, Exit, Schema } from 'effect';
 import { database, exec, script } from './support.ts';
 import { INTROSPECT, IntrospectRow, archive_of, check_file, check_squash_sources, checksum_of, generate, generate_squash, lock_of, migration_status, pending, physical_hash, physical_definitions_of, read_lock, read_physical_definitions, read_snapshot, schema, schema_snapshot, snapshot_of, table, verify, verify_squash, type Applied, type MigrationFile, type StoreError } from '../src/index.ts';
-import { compare_physical } from '../src/migrate.ts';
 
 const originals: readonly MigrationFile[] = [
 	{ name: '0001_entry.sql', sql: 'create table entry (id uuid primary key, value text);' },
@@ -293,9 +292,7 @@ describe('replay proofs and planning status', () => {
 						)
 					)
 				).toContain('invalid compressed physical definition');
-				expect(yield* failure(compare_physical(prefix2.slice(1), physical_hash(prefix2)))).toContain(
-					'live schema differs'
-				);
+				expect(physical_hash(prefix2.slice(1))).not.toBe(physical_hash(prefix2));
 				expect(INTROSPECT).toContain('not t.tgisinternal');
 				expect(INTROSPECT).toContain('pg_get_triggerdef');
 				expect(INTROSPECT).toContain("x.deptype = 'e'");
@@ -565,7 +562,7 @@ describe('safe baseline authoring', () => {
 						(line) => line.startsWith('table orphan_view v ') && line.includes('definition')
 					)
 				).toBe(true);
-				expect(yield* failure(compare_physical(before, physical_hash(empty)))).toContain('differs');
+				expect(physical_hash(before)).not.toBe(physical_hash(empty));
 				yield* script(pg, 'alter sequence counter_id_seq increment by 7');
 				const after = yield* inspect();
 				expect(after.filter((line) => line.startsWith('column counter.id '))).toEqual(
@@ -574,7 +571,7 @@ describe('safe baseline authoring', () => {
 				expect(after.find((line) => line.startsWith('sequence counter.id '))).toContain(
 					'increment 7'
 				);
-				expect(yield* failure(compare_physical(after, physical_hash(before)))).toContain('differs');
+				expect(physical_hash(after)).not.toBe(physical_hash(before));
 			})
 		)
 	);

@@ -28,7 +28,7 @@ import type {
 	PlannedCommit,
 	ReadsShape
 } from '../services.ts';
-import type { Commit, Write } from './commit.ts';
+import type { CommitApproval, CommitResubmit, Write } from './commit.ts';
 import type { Item } from './flatten.ts';
 import type { ImportPlan } from './import.ts';
 import type { Fingerprint } from './sql.ts';
@@ -55,7 +55,7 @@ export interface ApprovalHook {
 		readonly seed: string;
 		readonly snapshot: StepsSnapshot;
 		readonly records: readonly HeldRecord[];
-	}): Effect.Effect<NonNullable<Commit['approval']> | Outcome, EngineError>;
+	}): Effect.Effect<Omit<CommitApproval, 'kind'> | Outcome, EngineError>;
 	resubmit(act: {
 		readonly request: string;
 		readonly authority: Authority;
@@ -67,7 +67,7 @@ export interface ApprovalHook {
 			readonly fields: readonly string[];
 		}[];
 		readonly records: readonly HeldRecord[];
-	}): Effect.Effect<NonNullable<Commit['resubmit']>, EngineError>;
+	}): Effect.Effect<Omit<CommitResubmit, 'kind'>, EngineError>;
 }
 export type WriteEngine = {
 	log?: InvocationEvents;
@@ -155,8 +155,7 @@ export type DraftPlan = {
 };
 export type RoutedPlan = {
 	guest: boolean;
-	approval: Commit['approval'];
-	resubmit: Commit['resubmit'];
+	mode?: CommitApproval | CommitResubmit;
 };
 
 type RefusalCode = Extract<Outcome, { kind: 'refused' }>['code'];

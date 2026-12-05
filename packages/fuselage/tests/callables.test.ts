@@ -29,7 +29,7 @@ describe('decodeInput', () => {
 				},
 				{ payload: [ID], opaque: { customer: ID } }
 			)
-		).toEqual({ problems: [], refs: [{ model: 'customers', id: ID, field: 'payload.0' }] });
+		).toEqual({ ok: true, problems: [], refs: [{ model: 'customers', id: ID, field: 'payload.0' }] });
 	});
 	it('collects references in the open keys of an object', () => {
 		expect(
@@ -43,7 +43,7 @@ describe('decodeInput', () => {
 				},
 				{ customers: { label: 'Team', lead: ID } }
 			)
-		).toEqual({ problems: [], refs: [{ model: 'customers', id: ID, field: 'customers.lead' }] });
+		).toEqual({ ok: true, problems: [], refs: [{ model: 'customers', id: ID, field: 'customers.lead' }] });
 	});
 	it('reports every offender at once, refuses excess keys, and collects refs', () => {
 		const spec = {
@@ -62,7 +62,7 @@ describe('decodeInput', () => {
 				who: ID,
 				shape: { type: 'box', side: 2 }
 			})
-		).toEqual({ problems: [], refs: [{ model: 'customers', id: ID, field: 'who' }] });
+		).toEqual({ ok: true, problems: [], refs: [{ model: 'customers', id: ID, field: 'who' }] });
 		expect(
 			decodeInput(spec, {
 				title: 'long',
@@ -106,6 +106,7 @@ describe('decodeInput', () => {
 				required: ['ok']
 			})
 		).toEqual({
+			ok: false,
 			problems: [{ path: 'union', message: 'is required' }],
 			refs: [
 				{ model: 'customers', id: ID, field: 'list.1' },
@@ -118,7 +119,7 @@ describe('decodeInput', () => {
 				{ list: { kind: 'json', shape: spec.union, many: true } },
 				{ list: [null, 1, ID] }
 			)
-		).toEqual({ problems: [], refs: [] });
+		).toEqual({ ok: true, problems: [], refs: [] });
 		expect(
 			decodeInput(
 				{ list: spec.required, tagged: spec.tagged },

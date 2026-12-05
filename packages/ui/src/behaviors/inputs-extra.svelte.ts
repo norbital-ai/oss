@@ -48,8 +48,7 @@ export function create_token_input(options: TokenInputOptions = {}) {
 	let internal = $state<readonly string[]>(options.default_value ?? []);
 	let inputText = $state('');
 	let activeIndex = $state<number | null>(null);
-	let editingIndex = $state<number | null>(null);
-	let editingText = $state('');
+	let editing = $state<{ readonly index: number; text: string } | null>(null);
 	let error = $state<string | null>(null);
 	let inputEl = $state<HTMLInputElement | null>(null);
 	const chipEls = new Map<number, HTMLElement>();
@@ -116,7 +115,7 @@ export function create_token_input(options: TokenInputOptions = {}) {
 		const next = tokens.filter((_, i) => i !== index);
 		emit(next);
 		if (removed !== undefined) announce(`Removed ${removed}`);
-		if (editingIndex === index) editingIndex = null;
+		if (editing?.index === index) editing = null;
 		if (activeIndex !== null) {
 			if (next.length === 0) {
 				activeIndex = null;
@@ -133,16 +132,15 @@ export function create_token_input(options: TokenInputOptions = {}) {
 		if (disabled) return;
 		const existing = tokens[index];
 		if (existing === undefined) return;
-		editingIndex = index;
-		editingText = existing;
+		editing = { index, text: existing };
 	}
 
 	function commit_edit(): void {
-		const idx = editingIndex;
-		if (idx === null) return;
-		const trimmed = editingText.trim();
-		editingIndex = null;
-		editingText = '';
+		const current = editing;
+		if (current === null) return;
+		const idx = current.index;
+		const trimmed = current.text.trim();
+		editing = null;
 		if (trimmed === '') {
 			remove_at(idx);
 			return;
@@ -158,8 +156,7 @@ export function create_token_input(options: TokenInputOptions = {}) {
 	}
 
 	function cancel_edit(): void {
-		editingIndex = null;
-		editingText = '';
+		editing = null;
 	}
 
 	function focusChip(index: number): void {
@@ -230,13 +227,13 @@ export function create_token_input(options: TokenInputOptions = {}) {
 			return activeIndex;
 		},
 		get editing_index() {
-			return editingIndex;
+			return editing?.index ?? null;
 		},
 		get editing_text() {
-			return editingText;
+			return editing?.text ?? '';
 		},
 		set editing_text(v: string) {
-			editingText = v;
+			if (editing !== null) editing.text = v;
 		},
 		get error() {
 			return error;
@@ -298,13 +295,13 @@ export function create_token_input(options: TokenInputOptions = {}) {
 			return {
 				tabindex: activeIndex === index ? 0 : -1,
 				'data-active': activeIndex === index ? '' : undefined,
-				'data-editing': editingIndex === index ? '' : undefined,
+				'data-editing': editing?.index === index ? '' : undefined,
 				onfocus: () => {
 					activeIndex = index;
 				},
 				ondblclick: () => start_edit(index),
 				onkeydown: (event: KeyboardEvent) => {
-					if (editingIndex === index) return;
+					if (editing?.index === index) return;
 					if (event.key === 'ArrowLeft') {
 						event.preventDefault();
 						focusChip(Math.max(0, index - 1));
@@ -395,16 +392,21 @@ function detectTrigger(text: string, caret: number, triggers: readonly string[])
  * and Norbius control registration.
  */
 export function create_trigger_menu<T extends TriggerMenuItem = TriggerMenuItem>(options: TriggerMenuOptions<T>) {
-	let match = $state<TriggerMatch | null>(null);
-	let path = $state.raw<readonly T[]>([]);
-	let activeIndex = $state(0);
+	type TriggerSession = {
+		readonly match: TriggerMatch;
+		readonly path: readonly T[];
+		readonly activeIndex: number;
+		readonly anchorRect: VirtualAnchor;
+	};
+	let session = $state.raw<TriggerSession | null>(null);
 	let fieldEl = $state<HTMLInputElement | HTMLTextAreaElement | null>(null);
-	let anchorRect = $state<VirtualAnchor | null>(null);
 
-	const rawItems = $derived(match === null ? [] : options.items(match.trigger, match.query, path));
+	const rawItems = $derived(
+		session === null ? [] : options.items(session.match.trigger, session.match.query, session.path)
+	);
 	const filtered = $derived.by((): readonly T[] => {
-		if (match === null) return [];
-		const q = match.query.trim();
+		if (session === null) return [];
+		const q = session.match.query.trim();
 		if (q === '') return rawItems;
 		return rawItems
 			.map((item) => ({
@@ -416,43 +418,48 @@ export function create_trigger_menu<T extends TriggerMenuItem = TriggerMenuItem>
 			.map((entry) => entry.item);
 	});
 
-	const open = $derived(match !== null && filtered.length > 0);
+	const open = $derived(session !== null && filtered.length > 0);
 	const clampedIndex = $derived(
-		filtered.length === 0 ? -1 : Math.max(0, Math.min(activeIndex, filtered.length - 1))
+		session === null || filtered.length === 0
+			? -1
+			: Math.max(0, Math.min(session.activeIndex, filtered.length - 1))
 	);
 
 	function close(): void {
-		match = null;
-		path = [];
-		activeIndex = 0;
+		session = null;
 	}
 
 	function syncFromField(el: HTMLInputElement | HTMLTextAreaElement): void {
 		const caret = el.selectionStart ?? el.value.length;
 		const found = detectTrigger(el.value, caret, options.triggers);
 		if (found === null) {
-			if (match !== null) close();
+			if (session !== null) close();
 			return;
 		}
-		if (match === null || match.trigger !== found.trigger || match.start !== found.start) {
-			path = [];
-			activeIndex = 0;
-		}
-		match = found;
+		const prev =
+			session !== null &&
+			session.match.trigger === found.trigger &&
+			session.match.start === found.start
+				? session
+				: null;
 		const box = el.getBoundingClientRect();
-		anchorRect = {
-			getBoundingClientRect: () => new DOMRect(box.left, box.bottom, 1, 1)
+		session = {
+			match: found,
+			path: prev !== null ? prev.path : [],
+			activeIndex: prev !== null ? prev.activeIndex : 0,
+			anchorRect: {
+				getBoundingClientRect: () => new DOMRect(box.left, box.bottom, 1, 1)
+			}
 		};
 	}
 
 	function select(item: T): void {
-		if (item.disabled || match === null) return;
+		if (item.disabled || session === null) return;
 		if (item.children !== undefined && item.children.length > 0) {
-			path = [...path, item];
-			activeIndex = 0;
+			session = { ...session, path: [...session.path, item], activeIndex: 0 };
 			return;
 		}
-		const currentMatch = match;
+		const currentMatch = session.match;
 		const insertText = item.insert ?? `${currentMatch.trigger}${item.label} `;
 		options.on_select(item, currentMatch, insertText);
 		close();
@@ -460,11 +467,11 @@ export function create_trigger_menu<T extends TriggerMenuItem = TriggerMenuItem>
 
 	function step(delta: 1 | -1): void {
 		const len = filtered.length;
-		if (len === 0) return;
+		if (len === 0 || session === null) return;
 		for (let i = 1; i <= len; i++) {
 			const idx = (clampedIndex + delta * i + len) % len;
 			if (!filtered[idx]?.disabled) {
-				activeIndex = idx;
+				session = { ...session, activeIndex: idx };
 				return;
 			}
 		}
@@ -472,7 +479,7 @@ export function create_trigger_menu<T extends TriggerMenuItem = TriggerMenuItem>
 
 	const floating = create_floating({
 		open: () => open,
-		anchor: () => anchorRect,
+		anchor: () => session?.anchorRect ?? null,
 		side: 'bottom',
 		align: 'start',
 		on_dismiss: close
@@ -486,7 +493,12 @@ export function create_trigger_menu<T extends TriggerMenuItem = TriggerMenuItem>
 				kind: 'trigger-menu',
 				...(meta.label !== undefined ? { label: meta.label } : {}),
 				element: () => fieldEl,
-				state: () => ({ open, trigger: match?.trigger ?? null, query: match?.query ?? '', count: filtered.length }),
+				state: () => ({
+					open,
+					trigger: session?.match.trigger ?? null,
+					query: session?.match.query ?? '',
+					count: filtered.length
+				}),
 				items: () => filtered.filter((i) => !i.disabled).map((i) => ({ value: i.id, label: i.label })),
 				actions: {
 					select: (id) => {
@@ -511,13 +523,13 @@ export function create_trigger_menu<T extends TriggerMenuItem = TriggerMenuItem>
 			return open;
 		},
 		get match() {
-			return match;
+			return session?.match ?? null;
 		},
 		get items() {
 			return filtered;
 		},
 		get path() {
-			return path;
+			return session?.path ?? [];
 		},
 		get active_index() {
 			return clampedIndex;
@@ -528,9 +540,8 @@ export function create_trigger_menu<T extends TriggerMenuItem = TriggerMenuItem>
 		close,
 		select,
 		pop_level() {
-			if (path.length > 0) {
-				path = path.slice(0, -1);
-				activeIndex = 0;
+			if (session !== null && session.path.length > 0) {
+				session = { ...session, path: session.path.slice(0, -1), activeIndex: 0 };
 			}
 		},
 		field,
@@ -568,10 +579,14 @@ export function create_trigger_menu<T extends TriggerMenuItem = TriggerMenuItem>
 							event.preventDefault();
 							select(item);
 						}
-					} else if (event.key === 'Backspace' && path.length > 0 && match?.query === '') {
+					} else if (
+						event.key === 'Backspace' &&
+						session !== null &&
+						session.path.length > 0 &&
+						session.match.query === ''
+					) {
 						event.preventDefault();
-						path = path.slice(0, -1);
-						activeIndex = 0;
+						session = { ...session, path: session.path.slice(0, -1), activeIndex: 0 };
 					} else if (event.key === 'Escape') {
 						event.preventDefault();
 						close();
@@ -588,7 +603,9 @@ export function create_trigger_menu<T extends TriggerMenuItem = TriggerMenuItem>
 				'aria-disabled': item.disabled ? (true as const) : undefined,
 				'data-highlighted': active ? '' : undefined,
 				onpointerenter: () => {
-					if (!item.disabled) activeIndex = index;
+					if (!item.disabled && session !== null) {
+						session = { ...session, activeIndex: index };
+					}
 				},
 				onmousedown: (event: MouseEvent) => {
 					event.preventDefault();
@@ -762,8 +779,8 @@ function matchesAccept(file: File, accept: readonly string[]): boolean {
  * accept MIME/extension, max size and max count filtering, and file-input bridge.
  */
 export function create_file_dropzone(options: FileDropzoneOptions) {
-	let depth = 0;
-	let dragging = $state(false);
+	let depth = $state(0);
+	const dragging = $derived(depth > 0);
 	let inputEl = $state<HTMLInputElement | null>(null);
 	const disabled = $derived(options.disabled?.() ?? false);
 
@@ -799,22 +816,19 @@ export function create_file_dropzone(options: FileDropzoneOptions) {
 			if (disabled) return;
 			event.preventDefault();
 			depth += 1;
-			dragging = true;
 		};
 		const onOver = (event: DragEvent) => {
 			if (disabled) return;
 			event.preventDefault();
-			dragging = true;
+			if (depth === 0) depth = 1;
 			if (event.dataTransfer != null) event.dataTransfer.dropEffect = 'copy';
 		};
 		const onLeave = () => {
 			depth = Math.max(0, depth - 1);
-			if (depth === 0) dragging = false;
 		};
 		const onDrop = (event: DragEvent) => {
 			event.preventDefault();
 			depth = 0;
-			dragging = false;
 			if (!disabled && event.dataTransfer?.files && event.dataTransfer.files.length > 0) {
 				process(event.dataTransfer.files);
 			}
@@ -824,6 +838,7 @@ export function create_file_dropzone(options: FileDropzoneOptions) {
 		el.addEventListener('dragleave', onLeave);
 		el.addEventListener('drop', onDrop);
 		return () => {
+			depth = 0;
 			el.removeEventListener('dragenter', onEnter);
 			el.removeEventListener('dragover', onOver);
 			el.removeEventListener('dragleave', onLeave);

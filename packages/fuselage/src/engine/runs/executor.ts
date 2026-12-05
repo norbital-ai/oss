@@ -24,7 +24,7 @@ import { WorkspaceAlertsService } from '../alerts.ts';
 import { Automations, Deadlines, Identity, Live, Manifest, RunEnds, RunHandlers, type AutomationJob, type RunHandler } from '../services.ts';
 import { retryDelay } from '../queue.ts';
 import { Chain } from '../write/sql.ts';
-import type { RunAttempt } from './attempt.ts';
+import type { RunAttempt, RunError } from './attempt.ts';
 import { effectImages, EffectInput } from './input.ts';
 import { QUEUED, type Ledger } from './ledger.ts';
 import { PRUNE, type makePruner } from './prune.ts';
@@ -122,16 +122,23 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 	 * `work` with the lease of each of `rows` renewed while it runs (a claimed batch waiting its turn included); a renewal
 	 * that fails is retried at the next beat, inside the lease.
 	 */
-	const leased = <A, E, R>(rows: readonly Row[], work: Effect.Effect<A, E, R>) => Effect.scoped(Effect.andThen(Effect.forkScoped(Effect.gen(function* () {
-		for (;;) {
-			yield* Effect.sleep(HEARTBEAT_MS);
-			const c = new Chain();
-			yield* db.write({
-				text: `UPDATE sys_run s SET started_at = ${c.p(iso(yield* Clock.currentTimeMillis))}::timestamptz WHERE s.state = 'running' AND ${attemptOf(c, rows)}`,
-				params: c.params
-			}).pipe(Effect.catch((cause) => Effect.logWarning('A run lease did not renew.', cause)));
-		}
-	})), work));
+	const leased = <A, E, R>(rows: readonly Row[], work: Effect.Effect<A, E, R>) =>
+		Effect.scoped(
+			Effect.andThen(
+				Effect.forkScoped(
+					Effect.gen(function* () {
+						const c = new Chain();
+						yield* db
+							.write({
+								text: `UPDATE sys_run s SET started_at = ${c.p(iso(yield* Clock.currentTimeMillis))}::timestamptz WHERE s.state = 'running' AND ${attemptOf(c, rows)}`,
+								params: c.params
+							})
+							.pipe(Effect.catch((cause) => Effect.logWarning('A run lease did not renew.', cause)));
+					}).pipe(Effect.repeat(Schedule.spaced(HEARTBEAT_MS)), Effect.delay(HEARTBEAT_MS))
+				),
+				work
+			)
+		);
 	const settle = Effect.fn('Runs.settle')(function* (
 		rows: readonly Row[], head: Row, spec: ExecutionSpec | undefined,
 		outcome: GuestOutcome, now: number, warnings: readonly string[], job?: AutomationJob
@@ -144,7 +151,7 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 		const wait = retryDelay(head.attempts, duration(policy?.backoff ?? '10s'), 3_600_000, jitter),
 			due = retry ? due_at(at, at + wait) : null;
 		const state = retry ? 'queued' : outcome.kind === 'ok' ? 'succeeded' : 'failed';
-		const error =
+		const error: RunError | null =
 			outcome.kind === 'ok'
 				? null
 				: outcome.kind === 'refused'
@@ -159,24 +166,33 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 							...(outcome.records === undefined ? {} : { records: outcome.records }),
 							...(outcome.invocation === undefined ? {} : { invocation: outcome.invocation })
 						}
-					: {
-						code: outcome.error.code,
-						message: outcome.error.message,
-						...(outcome.error.cause instanceof DbError ? {
-							sqlstate: outcome.error.cause.sqlstate,
-							...(outcome.error.cause.outcome_unknown === true ? { outcome_unknown: outcome.error.cause.outcome_unknown } : {})
-						} : {})
-					};
-		const result: RunAttempt = {
+					: outcome.error.cause instanceof DbError
+						? {
+								code: outcome.error.code,
+								message: outcome.error.message,
+								sqlstate: outcome.error.cause.sqlstate,
+								...(outcome.error.cause.outcome_unknown === true ? { outcome_unknown: true as const } : {})
+							}
+						: {
+								code: outcome.error.code,
+								message: outcome.error.message
+							};
+		const attemptMeta = {
 			attempt: head.attempts,
 			at: iso(at),
-			state,
-			...(outcome.kind === 'ok' ? { output: outcome.output } : error === null ? {} : { error }),
 			...(warnings.length === 0 ? {} : { warnings }),
 			...(head.cause === 'cron' && now - Date.parse(head.due_at) > 60_000
-				? { missed: true }
+				? { missed: true as const }
 				: {})
 		};
+		const result: RunAttempt =
+			outcome.kind === 'ok'
+				? { ...attemptMeta, state: 'succeeded', output: outcome.output }
+				: {
+						...attemptMeta,
+						state: retry ? 'queued' : 'failed',
+						...(error === null ? {} : { error })
+					};
 		const c = new Chain();
 		// only this attempt settles its row: a stopped run, or one its lease handed to a later attempt, stays as it is
 		runPiece(c,
@@ -282,8 +298,8 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 					text: `SELECT min(due_at)::text FROM sys_run WHERE state = 'queued'`,
 					params: []
 				})
-				.pipe(Effect.catch(() => Effect.succeed(null)));
-			yield* deadlines.settle(nextQueued);
+				.pipe(Effect.tapCause(Effect.logWarning), Effect.result);
+			if (nextQueued._tag === 'Success') yield* deadlines.settle(nextQueued.success);
 		}
 		// a failed automation is a workspace log line: the host's own reactions (and an administrator) read it there
 		if (state === 'failed' && head.automation in m.automations) {
@@ -325,7 +341,10 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 	 * The attempt ended at `ctx.wait`: the run waits, holding no lane, until its deadline or a wake; one that was woken
 	 * while the attempt ended is queued at once. Its attempts count afresh, so every resumption keeps its retries.
 	 */
-	const suspend = Effect.fn('Runs.suspend')(function* (rows: readonly Row[], waiting: NonNullable<AutomationJob['waiting']>) {
+	const suspend = Effect.fn('Runs.suspend')(function* (
+		rows: readonly Row[],
+		waiting: Extract<NonNullable<AutomationJob['suspension']>, { readonly _tag: 'Waiting' }>
+	) {
 		const c = new Chain(),
 			now = c.p(iso(yield* Clock.currentTimeMillis)),
 			woken = `s.wait->'woke' IS NOT NULL`;
@@ -346,6 +365,30 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 			Effect.catch((cause) => Effect.logError('A run did not start waiting; its lease will reclaim it.', { run: rows[0]?.id, cause }).pipe(Effect.as(undefined)))
 		);
 		return answer === undefined ? null : answer.due !== null ? Date.parse(answer.due) : waiting.due;
+	});
+	/**
+	 * A long 2-arg `ctx.query(req, onBatch)` yielded a durable continuation slice: requeue immediately with
+	 * `progress -> '$scan'` preserved and attempts reset so the next slice starts with a fresh crossing/CPU budget.
+	 */
+	const requeueContinuation = Effect.fn('Runs.requeueContinuation')(function* (rows: readonly Row[]) {
+		const at = yield* Clock.currentTimeMillis;
+		const c = new Chain();
+		runPiece(
+			c,
+			'continued',
+			`UPDATE sys_run s SET state = 'queued', attempts = 0, started_at = NULL, due_at = ${c.p(iso(at))}::timestamptz WHERE s.state = 'running' AND ${attemptOf(c, rows)}`,
+			{ returning: 's.id' }
+		);
+		const answer = yield* nativeCommit(db.write, live.publish, c, CapturedResult).pipe(
+			Effect.retry({ schedule: Schedule.exponential('1 second'), times: 4, while: is_transient }),
+			Effect.catch((cause) =>
+				Effect.logError('A continued scan run did not requeue; its lease will reclaim it.', {
+					run: rows[0]?.id,
+					cause
+				}).pipe(Effect.as(undefined))
+			)
+		);
+		return answer === undefined ? null : at;
 	});
 	const execute = Effect.fn('Runs.execute')(function* (rows: readonly Row[], ledger: Ledger = QUEUED) {
 			const head = rows[0];
@@ -446,8 +489,13 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 					};
 					activeJob = job;
 					outcome = yield* automations.invoke(head, holder, input, job).pipe(Effect.ensuring(Effect.sync(() => halts.delete(head.id))));
-					if (job.waiting !== undefined) {
-						const due = yield* suspend(rows, job.waiting);
+					if (job.suspension !== undefined) {
+						if (job.suspension._tag === 'Waiting') {
+							const due = yield* suspend(rows, job.suspension);
+							if (due !== null) dues.push(due);
+							return dues;
+						}
+						const due = yield* requeueContinuation(rows);
 						if (due !== null) dues.push(due);
 						return dues;
 					}

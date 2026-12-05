@@ -44,6 +44,10 @@ describe('web_search', () => {
 		});
 		vi.stubGlobal('fetch', async () => new Response('', { status: 429 }));
 		expect(await call({ query: 'iuran' })).toEqual({ error: 'search 429' });
+		vi.stubGlobal('fetch', async () => new Response('<html>bad gateway</html>', { status: 200 }));
+		expect(await call({ query: 'iuran' })).toMatchObject({
+			error: expect.stringMatching(/^search answered invalid JSON:/)
+		});
 		vi.unstubAllGlobals();
 	});
 });

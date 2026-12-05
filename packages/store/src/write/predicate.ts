@@ -1,7 +1,7 @@
 // An own-row predicate (a check, a partial unique's `where`, a roll-up's `where`, a write's condition) → SQL over one
 // row: literals and the row's own fields only, never a relation. With `fields` it is DDL: literals typed and inlined,
 // two-valued; else literals are bound through `bind`.
-import { Effect, Predicate } from 'effect';
+import { Effect } from 'effect';
 import { literal as quote_literal } from '../sql.ts';
 import { isArray } from 'effect/Array';
 import type { Json } from '../values.ts';
@@ -15,26 +15,37 @@ import { database_value, period_test } from '../read/values.ts';
 export type Binder = { p(v: Json): string };
 const derive = (message: string) => Effect.fail(StoreError.of('invalid_where', 'derive', message));
 
+/** How `own_pred_sql` renders literals: inlined and typed for DDL, or parameter-bound through a `Binder`. */
+export type OwnPredOptions =
+	| {
+			readonly mode: 'ddl';
+			readonly fields: ReadonlyMap<string, FieldInfo>;
+			readonly twoValued?: boolean;
+	  }
+	| {
+			readonly mode: 'params';
+			readonly bind: Binder;
+			readonly twoValued?: boolean;
+	  };
+
 export const own_pred_sql: (
 	p: Pred,
 	row: string,
-	c: Binder,
-	twoValued?: boolean,
-	fields?: ReadonlyMap<string, FieldInfo>
+	options: OwnPredOptions
 ) => Effect.Effect<string, StoreError> = Effect.fn('Store.own_pred_sql')(function* (
 	p: Pred,
 	row: string,
-	c: Binder,
-	twoValued = false,
-	fields?: ReadonlyMap<string, FieldInfo>
+	options: OwnPredOptions
 ) {
-	const ddl = fields !== undefined;
+	const ddl = options.mode === 'ddl';
+	const twoValued = options.twoValued ?? false;
+	const fields = options.mode === 'ddl' ? options.fields : undefined;
 	const col = (field: string) => {
 		const name = fields?.get(field)?.column ?? field;
 		return row === '' ? q(name) : row.endsWith('.') ? `${row}${q(name)}` : `(${row}).${q(name)}`;
 	};
 	const literal = (value: Json, type?: string): string => {
-		if (!ddl) return c.p(database_value(value));
+		if (options.mode === 'params') return options.bind.p(database_value(value));
 		if (value === null) return 'null';
 		if (typeof value === 'boolean') return String(value);
 		return `${quote_literal(String(typeof value === 'object' ? JSON.stringify(value) : value))}::${type ?? 'text'}`;
@@ -46,7 +57,7 @@ export const own_pred_sql: (
 				? Effect.succeed(literal(database_value(arg.value), type))
 				: derive("a same-row where takes literals and the row's own fields only");
 	const leaf = (sql: string) => (twoValued ? `coalesce(${sql}, false)` : ddl ? sql : `(${sql})`);
-	const child = (pred: Pred) => own_pred_sql(pred, row, c, twoValued, fields);
+	const child = (pred: Pred) => own_pred_sql(pred, row, options);
 	const OPS = {
 		eq: '=',
 		ne: ddl ? 'is distinct from' : 'IS DISTINCT FROM',
@@ -80,8 +91,8 @@ export const own_pred_sql: (
 		case 'in': {
 			if (!isArray<typeof p.args>(p.args))
 				return yield* derive('a same-row where takes literal lists only');
-			if (fields !== undefined) {
-				const type = fields.get(p.field)?.pg ?? 'text';
+			if (options.mode === 'ddl') {
+				const type = options.fields.get(p.field)?.pg ?? 'text';
 				if (!twoValued)
 					return `${col(p.field)}${p.negated ? ' not' : ''} in (${p.args.map((value) => literal(database_value(value), type)).join(', ')})`;
 				const hit = leaf(
@@ -90,12 +101,12 @@ export const own_pred_sql: (
 				return p.negated ? `not ${hit}` : hit;
 			}
 			return leaf(
-				`${col(p.field)}::text ${p.negated ? 'NOT ' : ''}IN (SELECT jsonb_array_elements_text(${c.p(p.args.map((value) => database_value(value)))}::jsonb))`
+				`${col(p.field)}::text ${p.negated ? 'NOT ' : ''}IN (SELECT jsonb_array_elements_text(${options.bind.p(p.args.map((value) => database_value(value)))}::jsonb))`
 			);
 		}
 		case 'like':
 			return leaf(
-				`${col(p.field)} ${ddl ? 'ilike' : 'ILIKE'} ${ddl ? quote_literal(p.pattern) : c.p(p.pattern)}`
+				`${col(p.field)} ${options.mode === 'ddl' ? `ilike ${quote_literal(p.pattern)}` : `ILIKE ${options.bind.p(p.pattern)}`}`
 			);
 		case 'text': {
 			const normalize = (value: string) =>
@@ -110,9 +121,10 @@ export const own_pred_sql: (
 				: leaf(`${col(p.field)} < now() - ${literal(p.seconds, 'float8')} * interval '1 second'`);
 		case 'has': {
 			const values = [p.arg];
-			const array = ddl
-				? `array[${values.map((value) => literal(value, 'text')).join(', ')}]::text[]`
-				: `ARRAY(SELECT jsonb_array_elements_text(${c.p(values)}::jsonb))`;
+			const array =
+				options.mode === 'ddl'
+					? `array[${values.map((value) => literal(value, 'text')).join(', ')}]::text[]`
+					: `ARRAY(SELECT jsonb_array_elements_text(${options.bind.p(values)}::jsonb))`;
 			return leaf(`${col(p.field)} @> ${array}`);
 		}
 		case 'period': {

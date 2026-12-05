@@ -534,7 +534,7 @@
 	>
 		{#if notice !== undefined}
 			<a
-				href={notice.href === undefined ? undefined : based(notice.href)}
+				href={notice.link === undefined ? undefined : based(notice.link.href)}
 				target="_self"
 				title={expanded ? undefined : notice.text}
 				aria-label={expanded ? undefined : notice.text}
@@ -547,8 +547,8 @@
 			>
 				<Icon name="lucide:circle-alert" class="size-3.5 shrink-0" />
 				{#if expanded}<span class="min-w-0 flex-1 wrap-anywhere">{notice.text}</span
-					>{#if notice.href !== undefined}<span class="shrink-0 font-medium underline"
-							>{notice.action ?? t('Open')}</span
+					>{#if notice.link !== undefined}<span class="shrink-0 font-medium underline"
+							>{notice.link.action ?? t('Open')}</span
 						>{/if}{/if}
 			</a>
 		{/if}
@@ -844,6 +844,20 @@
 								}}
 							/>
 						</div>
+					{:catch error}
+						<p class="px-2 pb-1 text-xs text-destructive" role="alert">
+							{error instanceof Error ? error.message : t('Could not load teams.')}
+						</p>
+						<Button
+							type="button"
+							variant="ghost"
+							class="h-8 w-full justify-start px-2 text-xs font-normal"
+							onclick={() => {
+								if (load_teams !== undefined) teams = load_teams();
+							}}
+						>
+							<Icon name="lucide:refresh-cw" class="size-3.5" /><span>{t('Try again')}</span>
+						</Button>
 					{/await}
 				{/if}
 				{#if previewing}

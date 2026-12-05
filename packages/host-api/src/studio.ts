@@ -62,13 +62,26 @@ export const StudioManifest = Schema.Struct({
 	automations: Schema.Record(Schema.String, Schema.Unknown)
 });
 export type StudioManifest = typeof StudioManifest.Type;
-/** A changed file and what its diff needs: the head's `text` (absent: deleted, or not text) and the base's `baseline` (absent: added, or not text), each cut at the host's one-file text bound. */
-export type StudioFileChange = {
-	path: string;
-	change: 'added' | 'modified' | 'deleted';
-	text?: string;
-	baseline?: string;
-};
+/** A changed file and what its diff needs: `added` may carry head `text`, `deleted` may carry base `baseline`, and `modified` may carry both, each cut at the host's one-file text bound. */
+export const StudioFileChange = Schema.Union([
+	Schema.Struct({
+		path: Schema.String,
+		change: Schema.Literal('added'),
+		text: Schema.optionalKey(Schema.String)
+	}),
+	Schema.Struct({
+		path: Schema.String,
+		change: Schema.Literal('deleted'),
+		baseline: Schema.optionalKey(Schema.String)
+	}),
+	Schema.Struct({
+		path: Schema.String,
+		change: Schema.Literal('modified'),
+		text: Schema.optionalKey(Schema.String),
+		baseline: Schema.optionalKey(Schema.String)
+	})
+]);
+export type StudioFileChange = typeof StudioFileChange.Type;
 /**
  * One file of a commit (`StudioPort.file`): its text, or `binary` (not UTF-8 text) with its size. A text past the host's
  * one-file bound is cut there, and `truncated` says so: `limit` the bound, `bytes` the whole file (the editor is then
@@ -86,25 +99,40 @@ export type StudioFile = typeof StudioFile.Type;
 export type StudioLogLine = { at: string; level: 'info' | 'warn' | 'error'; message: string };
 /** One diagnostic of the last build (`fuselage build --json`'s `errors`); `severity` defaults to `error`. */
 export type StudioDiagnostic = CheckDiagnostic & { severity?: 'error' | 'warn' };
+/** How a Version was created: an ordinary deploy/merge, a rollback to an earlier `commit`, or the undo snapshot taken before a rollback. */
+export const StudioReleaseOrigin = Schema.Union([
+	Schema.Struct({ kind: Schema.Literal('release') }),
+	Schema.Struct({ kind: Schema.Literal('rollback'), commit: Schema.String }),
+	Schema.Struct({ kind: Schema.Literal('undo') })
+]);
+export type StudioReleaseOrigin = typeof StudioReleaseOrigin.Type;
+/**
+ * Whether live can roll back to this Version:
+ * - `restorable`: rolling back keeps data up to `checkpoint` with no schema loss.
+ * - `discards`: its schema differs from live's, so rolling back keeps `checkpoint` and discards writes after `since`.
+ * - `replaced`: its data point belonged to a database a reset has since replaced, so it can no longer be restored.
+ * - `unavailable`: no restorable data checkpoint exists for this Version.
+ */
+export const StudioReleaseRestore = Schema.Union([
+	Schema.Struct({ state: Schema.Literal('restorable'), checkpoint: Schema.String }),
+	Schema.Struct({ state: Schema.Literal('discards'), checkpoint: Schema.String, since: Schema.String }),
+	Schema.Struct({ state: Schema.Literal('replaced') }),
+	Schema.Struct({ state: Schema.Literal('unavailable') })
+]);
+export type StudioReleaseRestore = typeof StudioReleaseRestore.Type;
 /**
  * A Version: every merge or rollback live ran, newest first, restorable. `rollback` deploys one again as a new
- * Version, source and data together. `checkpoint`: the instant whose data rolling back to it keeps (`null`: none to roll
- * back to). `rollback`: the commit this Version rolled back to. `undo`: the state live was in just before a rollback,
- * so rolling back to it undoes that rollback. `discards`: its schema differs from live's, so rolling back to it
- * discards the data written after this instant (a fork at its latest point). `replaced`: its data point belonged to a
- * database a reset has since replaced, so it can no longer be rolled back to (`checkpoint` is then `null`).
+ * Version, source and data together.
  */
-export type StudioRelease = {
-	commit: string;
-	at: string;
-	message: string;
-	current: boolean;
-	checkpoint?: string | null;
-	rollback?: string;
-	undo?: true;
-	discards?: string;
-	replaced?: true;
-};
+export const StudioRelease = Schema.Struct({
+	commit: Schema.String,
+	at: Schema.String,
+	message: Schema.String,
+	current: Schema.Boolean,
+	origin: StudioReleaseOrigin,
+	restore: StudioReleaseRestore
+});
+export type StudioRelease = typeof StudioRelease.Type;
 /** A build of a commit, newest first: `deployed` once a Version ran it, `live` while live serves it. */
 export type StudioBuild = {
 	commit: string;
@@ -118,32 +146,68 @@ export type StudioBuild = {
 };
 /** A tenant environment the host routes (`live`, a change's preview, …): `release` is the artifact it serves, `''` when unrouted. */
 export type StudioEnvironment = { name: string; release: string; url: string | null };
+const previewBase = {
+	commit: Schema.String,
+	artifact: Schema.String,
+	stale: Schema.Boolean,
+	destructive: Schema.optionalKey(Schema.Array(Schema.String)),
+	impact: Schema.optionalKey(MigrationImpact)
+};
 /**
  * A change's preview: its own copy-on-write fork of live's data, taken when the change was opened, serving the
- * build of `commit` (`stale` once the head moved past it, while the newer head builds). `url` is `null` while it is
- * `shelved`: idle for two hours, its fork was deleted; opening the change again re-forks live and reuses the build.
+ * build of `commit` (`stale` once the head moved past it, while the newer head builds). `active` carries its live `url`;
+ * `shelved` has no active fork (idle for two hours; opening the change again re-forks live and reuses the build).
  * `destructive`: the schema steps merging that build applies (a merge must accept them); `impact`: what applying its
  * migrations did on the fork (each step's rows, the duration: the merge's expected downtime).
  */
-export type StudioPreview = {
-	url: string | null;
-	commit: string;
-	artifact: string;
-	stale: boolean;
-	shelved?: true;
-	destructive?: readonly string[];
-	impact?: MigrationImpact;
-};
+export const StudioPreview = Schema.Union([
+	Schema.Struct({ status: Schema.Literal('active'), url: Schema.String, ...previewBase }),
+	Schema.Struct({ status: Schema.Literal('shelved'), ...previewBase })
+]);
+export type StudioPreview = typeof StudioPreview.Type;
+/**
+ * A change's background merge status:
+ * - `scheduled`: waits until `run_at`.
+ * - `queued`: waits its turn (ordered by `at`).
+ * - `running`: actively merging `head`.
+ * - `failed`: the merge attempt failed with `error`.
+ * - `bounced`: a queued/running merge bounced back to Editing on rebase conflict or replayed-tree check failure.
+ */
+export const StudioMergeStatus = Schema.Union([
+	Schema.Struct({
+		state: Schema.Literal('scheduled'),
+		at: Schema.String,
+		head: Schema.String,
+		run_at: Schema.String
+	}),
+	Schema.Struct({ state: Schema.Literal('queued'), at: Schema.String, head: Schema.String }),
+	Schema.Struct({ state: Schema.Literal('running'), at: Schema.String, head: Schema.String }),
+	Schema.Struct({
+		state: Schema.Literal('failed'),
+		at: Schema.String,
+		head: Schema.String,
+		error: Schema.String
+	}),
+	Schema.Struct({
+		state: Schema.Literal('bounced'),
+		kind: Schema.Literals(['conflict', 'check_failed']),
+		message: Schema.String
+	})
+]);
+export type StudioMergeStatus = typeof StudioMergeStatus.Type;
+// fuselage-check:allow flat-optional-bag -- public StudioChangeSet wire ABI with independently optional draft, merge, and diagnostic metadata across open and merged states
 /**
  * A Change: a named set of edits on `branch`, from live, with its own preview. `base` is where it left live (the
  * diff's other side) and `behind` how many live commits it lacks (a merge takes them in). `merge` is a merge running in
- * the background, or the reason the last one failed; a clean merge moves live and records a Version.
+ * the background, scheduled, failed, or bounced back to Editing; a clean merge moves live and records a Version.
  */
 export type StudioChangeSet = {
 	id: string;
 	title: string;
 	state: 'open' | 'merged';
 	opened_by: string;
+	/** Current active draft owner (admin or agent id); transferred atomically on Bulletin Takeover. */
+	active_owner?: string;
 	contributors: readonly string[];
 	branch: string;
 	base: string;
@@ -156,14 +220,7 @@ export type StudioChangeSet = {
 	files?: readonly { path: string; change: 'added' | 'modified' | 'deleted' }[];
 	behind: number;
 	preview: StudioPreview | null;
-	merge?: {
-		/** `queued` waits its turn: `at` is when it asked, and order among the queued is by `at`. */
-		state: 'scheduled' | 'queued' | 'running' | 'failed';
-		at: string;
-		head: string;
-		error?: string;
-		run_at?: string;
-	};
+	merge?: StudioMergeStatus;
 	log: readonly StudioLogLine[];
 	created_at: string;
 	updated_at: string;
@@ -503,7 +560,6 @@ export type StudioInspectInput = typeof StudioInspectInput.Type;
 
 const number = Schema.Number.check(Schema.isFinite());
 const count = number.check(Schema.isGreaterThanOrEqualTo(0));
-const optionalText = Schema.optionalKey(Schema.String);
 const line = Schema.Struct({
 	at: Schema.String,
 	level: Schema.Literals(['info', 'warn', 'error']),
@@ -523,26 +579,6 @@ const build = Schema.Struct({
 	lines: count,
 	diagnostics: count
 });
-const release = Schema.Struct({
-	commit: Schema.String,
-	at: Schema.String,
-	message: Schema.String,
-	current: Schema.Boolean,
-	checkpoint: Schema.optionalKey(Schema.NullOr(Schema.String)),
-	rollback: optionalText,
-	undo: Schema.optionalKey(Schema.Literal(true)),
-	discards: optionalText,
-	replaced: Schema.optionalKey(Schema.Literal(true))
-});
-/** A change's preview as the monitoring snapshot reports it (`shelved` a plain flag). */
-const monitoredPreview = Schema.Struct({
-	url: Schema.NullOr(Schema.String),
-	commit: Schema.String,
-	artifact: Schema.String,
-	stale: Schema.Boolean,
-	shelved: Schema.optionalKey(Schema.Boolean),
-	destructive: Schema.optionalKey(Schema.Array(Schema.String))
-});
 const change = Schema.Struct({
 	id: Schema.String,
 	title: Schema.String,
@@ -551,16 +587,8 @@ const change = Schema.Struct({
 	created_at: Schema.String,
 	updated_at: Schema.String,
 	behind: Schema.optionalKey(count),
-	merge: Schema.optionalKey(
-		Schema.Struct({
-			state: Schema.Literals(['scheduled', 'queued', 'running', 'failed']),
-			at: Schema.String,
-			head: Schema.String,
-			error: optionalText,
-			run_at: Schema.optionalKey(Schema.String)
-		})
-	),
-	preview: Schema.NullOr(monitoredPreview)
+	merge: Schema.optionalKey(StudioMergeStatus),
+	preview: Schema.NullOr(StudioPreview)
 });
 const chart = Schema.Struct({
 	title: Schema.String,
@@ -616,7 +644,7 @@ export const StudioInspection = Schema.Struct({
 			commit: Schema.String,
 			message: Schema.String,
 			builds: Schema.Array(build),
-			releases: Schema.Array(release),
+			releases: Schema.Array(StudioRelease),
 			environments: Schema.Array(
 				Schema.Struct({
 					name: Schema.String,
@@ -741,23 +769,38 @@ export type StudioInspection = typeof StudioInspection.Type;
 
 const optional = Schema.optionalKey(Schema.String),
 	strings = Schema.Array(Schema.String),
-	flag = Schema.optionalKey(Schema.Literal(true)),
 	nullableText = Schema.NullOr(Schema.String);
-type StudioSection = 'models' | 'apps' | 'kiosks' | 'policies' | 'automations' | 'secrets';
-/** A declaration: its path-derived name, the source file it comes from, and where it opens (an app or a kiosk). */
-type StudioEntry = { name: string; path: string; href?: string };
+const entries = Schema.Array(Schema.Struct({ name: Schema.String, path: Schema.String, href: optional }));
 /**
- * What the browser gets: the state with the manifest cut to each Manifest chip's entries. `sections` is `null` before a
- * build, and also when the build is `stale`: a declaration whose source file the workbench no longer holds fails the
- * whole projection closed, so the pane never links into files that are gone.
+ * Projected manifest state for the browser: `unbuilt` before a build, `stale` when a declaration's source file is no
+ * longer in the workbench (failing the projection closed so the pane never links into missing files), or `ready` with
+ * each section's entries.
+ */
+export const StudioManifestView = Schema.Union([
+	Schema.Struct({ status: Schema.Literal('unbuilt') }),
+	Schema.Struct({ status: Schema.Literal('stale') }),
+	Schema.Struct({
+		status: Schema.Literal('ready'),
+		sections: Schema.Struct({
+			models: entries,
+			apps: entries,
+			kiosks: entries,
+			policies: entries,
+			automations: entries,
+			secrets: entries
+		})
+	})
+]);
+export type StudioManifestView = typeof StudioManifestView.Type;
+/**
+ * What the browser gets: the state with the manifest projected to `StudioManifestView`.
  */
 export type StudioView = Omit<StudioState, 'manifest'> & {
-	sections: { readonly [s in StudioSection]: readonly StudioEntry[] } | null;
-	stale?: true;
+	readonly manifest: StudioManifestView;
 };
 /** Projects a `StudioState` into the browser's `StudioView`, listing each section's declarations by source path. */
 export function studio_view({ manifest: m, ...rest }: StudioState): StudioView {
-	if (m === null) return { ...rest, sections: null };
+	if (m === null) return { ...rest, manifest: { status: 'unbuilt' } };
 	const at = (o: object, path: (name: string) => string) =>
 		Object.keys(o)
 			.sort()
@@ -775,18 +818,10 @@ export function studio_view({ manifest: m, ...rest }: StudioState): StudioView {
 		secrets: at(m.workspace.secrets ?? {}, () => 'src/+secrets.ts')
 	};
 	const stale = Object.values(sections).some((es) => es.some((e) => !(e.path in rest.files)));
-	return stale ? { ...rest, sections: null, stale: true } : { ...rest, sections };
+	return stale
+		? { ...rest, manifest: { status: 'stale' } }
+		: { ...rest, manifest: { status: 'ready', sections } };
 }
-const preview = Schema.Struct({
-	url: nullableText,
-	commit: Schema.String,
-	artifact: Schema.String,
-	stale: Schema.Boolean,
-	shelved: flag,
-	destructive: Schema.optionalKey(strings),
-	impact: Schema.optionalKey(MigrationImpact)
-});
-const entries = Schema.Array(Schema.Struct({ name: Schema.String, path: Schema.String, href: optional }));
 /** `StudioView` as the browser decodes it from the shell's Studio routes. */
 export const StudioView: Schema.Decoder<StudioView> = Schema.Struct({
 	commit: Schema.String,
@@ -807,35 +842,16 @@ export const StudioView: Schema.Decoder<StudioView> = Schema.Struct({
 	message: optional,
 	zone: optional,
 	files: Schema.Record(Schema.String, Schema.Struct({ bytes: Schema.Number })),
-	changes: Schema.Array(
-		Schema.Struct({
-			path: Schema.String,
-			change: Schema.Literals(['added', 'modified', 'deleted']),
-			text: optional,
-			baseline: optional
-		})
-	),
+	changes: Schema.Array(StudioFileChange),
 	log: Schema.Array(LogLine),
 	preview: nullableText,
-	releases: Schema.Array(
-		Schema.Struct({
-			commit: Schema.String,
-			at: Schema.String,
-			message: Schema.String,
-			current: Schema.Boolean,
-			checkpoint: Schema.optionalKey(nullableText),
-			rollback: optional,
-			undo: flag,
-			discards: optional,
-			replaced: flag
-		})
-	),
+	releases: Schema.Array(StudioRelease),
 	environments: Schema.optionalKey(
 		Schema.Array(Schema.Struct({ name: Schema.String, release: Schema.String, url: nullableText }))
 	),
 	change: optional,
 	branch: optional,
-	preview_of: Schema.optionalKey(preview),
+	preview_of: Schema.optionalKey(StudioPreview),
 	preview_control: Schema.optionalKey(
 		Schema.Struct({
 			holder: Schema.Literals(['norbius', 'person']),
@@ -861,6 +877,7 @@ export const StudioView: Schema.Decoder<StudioView> = Schema.Struct({
 				title: Schema.String,
 				state: Schema.Literals(['open', 'merged']),
 				opened_by: Schema.String,
+				active_owner: optional,
 				contributors: strings,
 				branch: Schema.String,
 				base: Schema.String,
@@ -878,16 +895,8 @@ export const StudioView: Schema.Decoder<StudioView> = Schema.Struct({
 					Schema.Array(Schema.Struct({ commit: Schema.String, message: Schema.String }))
 				),
 				behind: Schema.Number,
-				preview: Schema.NullOr(preview),
-				merge: Schema.optionalKey(
-					Schema.Struct({
-						state: Schema.Literals(['scheduled', 'queued', 'running', 'failed']),
-						at: Schema.String,
-						head: Schema.String,
-						error: optional,
-						run_at: optional
-					})
-				),
+				preview: Schema.NullOr(StudioPreview),
+				merge: Schema.optionalKey(StudioMergeStatus),
 				log: Schema.Array(LogLine),
 				created_at: Schema.String,
 				updated_at: Schema.String,
@@ -929,17 +938,7 @@ export const StudioView: Schema.Decoder<StudioView> = Schema.Struct({
 			latest: Schema.String
 		})
 	),
-	sections: Schema.NullOr(
-		Schema.Struct({
-			models: entries,
-			apps: entries,
-			kiosks: entries,
-			policies: entries,
-			automations: entries,
-			secrets: entries
-		})
-	),
-	stale: flag
+	manifest: StudioManifestView
 });
 
 /** What a save changes, in plain words, from its drafts (`null`: deleted) over the tree they change. */
@@ -961,4 +960,111 @@ export function suggest_message(
 		return `${text === null ? 'Remove' : path in files ? 'Update' : 'Add'} ${name}`;
 	});
 	return words.length <= 2 ? words.join(', ') : `${words[0]} and ${words.length - 1} more files`;
+}
+
+// ── Unified Foundry / Review Desk / Norbius Action Matrix (RFC 2 Pillar 2) ──
+/** The 5 active states of a Change plus terminal Discarded. */
+export type StudioLifecycleState =
+	| 'live'
+	| 'editing'
+	| 'committed'
+	| 'verified'
+	| 'merging'
+	| 'discarded';
+/** Actors operating on a Change across Foundry, Review Desk, Norbius, and Bulletin. */
+export type StudioActorKind = 'admin' | 'member' | 'norbius' | 'bulletin_agent';
+/** Normalized action verbs guarded by `canAct`. */
+export type StudioAction =
+	| 'edit'
+	| 'commit'
+	| 'diagnose'
+	| 'test'
+	| 'preview'
+	| 'merge'
+	| 'request_merge'
+	| 'discard'
+	| 'takeover'
+	| 'rollback';
+/**
+ * Discriminated state projection evaluated by `isPreChecked` and `canAct`.
+ * Intentionally excludes preview-shelving and `behind` count so shelved previews or moved live never deadlock merge.
+ */
+export type StudioChangeGateView =
+	| { readonly state: 'live' }
+	| { readonly state: 'editing'; readonly has_conflicts: boolean }
+	| {
+			readonly state: 'committed';
+			readonly diag_passed: boolean;
+			readonly tests_passed: boolean;
+			readonly has_conflicts: boolean;
+	  }
+	| { readonly state: 'verified' }
+	| { readonly state: 'merging' }
+	| { readonly state: 'discarded' };
+
+/**
+ * Pure pre-check predicate: true iff the view is in the `verified` state
+ * (clean committed head that passed diagnose and tests with zero conflicts).
+ */
+export const isPreChecked = (
+	view: StudioChangeGateView
+): view is Extract<StudioChangeGateView, { readonly state: 'verified' }> => view.state === 'verified';
+
+/**
+ * Single authoritative action gate shared by Foundry UI, Review Desk, Norbius tools, and backend mutations.
+ * Returns `{ allowed: true }` or `{ allowed: false; reason: string }`.
+ */
+export function canAct(
+	actor: StudioActorKind,
+	view: StudioChangeGateView,
+	action: StudioAction
+): { readonly allowed: true } | { readonly allowed: false; readonly reason: string } {
+	const ok = { allowed: true as const };
+	const deny = (reason: string) => ({ allowed: false as const, reason });
+	if (actor === 'member') return deny('Only workspace administrators or authorized agents may modify source.');
+	if (view.state === 'discarded') return deny('This change has been discarded.');
+	switch (action) {
+		case 'edit':
+			return view.state === 'merging'
+				? deny('Wait for the active merge to finish before editing.')
+				: ok;
+		case 'commit':
+			return view.state === 'editing'
+				? ok
+				: deny('There are no uncommitted edits to commit.');
+		case 'diagnose':
+		case 'test':
+			return view.state === 'merging'
+				? deny('Checks cannot run while a merge is in progress.')
+				: ok;
+		case 'preview':
+			return view.state === 'committed' || view.state === 'verified'
+				? ok
+				: deny('Commit edits before opening an on-demand preview.');
+		case 'merge':
+			if (actor !== 'admin')
+				return deny('Only a workspace administrator may merge directly into live.');
+			return isPreChecked(view)
+				? ok
+				: deny('Commit all working changes and pass diagnose and tests with zero conflicts before merging.');
+		case 'request_merge':
+			if (actor === 'bulletin_agent')
+				return deny('Bulletin agents mark their card ready for Review Desk rather than requesting inline approval.');
+			return isPreChecked(view)
+				? ok
+				: deny('Commit all working changes and pass diagnose and tests before requesting merge.');
+		case 'discard':
+			if (actor !== 'admin') return deny('Only an administrator may discard a change.');
+			return view.state === 'editing' || view.state === 'committed' || view.state === 'verified'
+				? ok
+				: deny('Only open, non-merging changes may be discarded.');
+		case 'takeover':
+			if (actor !== 'admin') return deny('Only an administrator may take over an agent change.');
+			return view.state === 'editing' || view.state === 'committed' || view.state === 'verified'
+				? ok
+				: deny('Only an open change can be taken over in Foundry.');
+		case 'rollback':
+			if (actor !== 'admin') return deny('Only an administrator may roll back live.');
+			return view.state === 'live' ? ok : deny('Return to live before rolling back to an earlier release.');
+	}
 }

@@ -39,7 +39,7 @@ const received = Schema.decodeUnknownResult(
 	})
 );
 
-export const dial: ChatPlatform = {
+export const dial: ChatPlatform<'history'> = {
 	id: 'dial',
 	name: { en: 'Dial', zh: 'Dial' },
 	description: { en: 'SMS and iMessage', zh: '短信和 iMessage' },
@@ -83,7 +83,7 @@ export const dial: ChatPlatform = {
 				}
 			}))
 		});
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'history'> = {
 			account: own.number,
 			async deliver(request, body) {
 				const signature = request.headers.get('x-dial-signature') ?? '';

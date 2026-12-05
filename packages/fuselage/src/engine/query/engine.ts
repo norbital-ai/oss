@@ -30,7 +30,7 @@ import { SqlReadCapture, TenantDb as TenantDbService } from '../db/tenant-db.ts'
 import { storable } from '../db/wire.ts';
 import { Ai, Logs, type LogsShape } from '../ports.ts';
 
-import { decodeInput, type Decoded } from '../callables/decode.ts';
+import { decodeInput, type DecodedCustom } from '../callables/decode.ts';
 
 import { agentRead } from '../agent/reads.ts';
 import { runList } from '../runs/rows.ts';
@@ -64,7 +64,7 @@ const jsonArray = (value: Json | undefined): value is readonly Json[] => Array.i
 export type IndexBodies = {
 	probe(
 		input: Json,
-		custom: NonNullable<Decoded['custom']>
+		custom: readonly DecodedCustom[]
 	): Effect.Effect<{ vector: readonly number[]; where?: Json }, EngineError>;
 	rerank?: (
 		input: Json,
@@ -208,16 +208,20 @@ export function readTargets(cat: Catalog, ir: ReadIR, authority?: Authority): Re
 	if (ir.kind === 'read') for (const t of sortTargets(cat, ir.model, ir.order)) add(t);
 	return out;
 }
-type Plan = {
-	compiled?: Compiled;
-	similar?: {
-		bodies: IndexBodies;
-		input: Json;
-		limit: number;
-		keep?: ReadonlySet<string>;
+type CompiledPlan = {
+	readonly _tag: 'compiled';
+	readonly compiled: Compiled;
+	readonly similar?: {
+		readonly bodies: IndexBodies;
+		readonly input: Json;
+		readonly limit: number;
+		readonly keep?: ReadonlySet<string>;
 	};
-	answer?: Effect.Effect<Json, EngineError>;
 };
+type Plan =
+	| { readonly _tag: 'answer'; readonly answer: Effect.Effect<Json, EngineError> }
+	| CompiledPlan
+	| { readonly _tag: 'merged'; readonly at: { readonly s: number; readonly n: number } };
 const decodeSemanticInput = Schema.decodeUnknownEffect(
 	Schema.Union([Schema.String, Schema.Struct({ record: Schema.Struct({ id: Schema.String }) })])
 );
@@ -226,7 +230,7 @@ const isRow = (v: Json): v is { readonly [k: string]: Json } =>
 const decodeCursorKey = Schema.decodeUnknownEffect(Schema.Array(Schema.NullOr(Schema.String)));
 
 /** Compiled read statements one reader keeps (`read_engine`); the oldest goes first. */
-export const COMPILED_ENTRIES = 256;
+const COMPILED_ENTRIES = 256;
 export function read_engine(config: ReadEngineConfig): ReadEngine & {
 	catalog: Catalog;
 } {
@@ -316,7 +320,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		reader: Reader,
 		bindings: Bindings,
 		from: Entry
-	) {
+	): Effect.fn.Return<Plan, EngineError> {
 		if (config.ready !== undefined) yield* config.ready;
 		for (const model of config.held ?? []) approvals.add(model);
 		if (ir.kind === 'request')
@@ -331,13 +335,13 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 			const d = config.delegate?.[ir.kind];
 			if (d === undefined)
 				return yield* FuselageError.make('unsupported', 'decode', `this host answers no '${ir.kind}' read`);
-			return { answer: d(ir, reader, bindings, from) };
+			return { _tag: 'answer', answer: d(ir, reader, bindings, from) };
 		}
 		if (
 			(ir.kind === 'read' && ir.page._tag === 'Limit' && ir.page.limit === 0) ||
 			(ir.kind === 'similar' && ir.limit === 0)
 		)
-			return { answer: Effect.succeed({ rows: [], next: null }) };
+			return { _tag: 'answer', answer: Effect.succeed({ rows: [], next: null }) };
 		// `$similar` in a predicate: every distinct (model, text) embedded once, together, before the statement
 		if (
 			(ir.kind === 'read' || ir.kind === 'aggregate' || ir.kind === 'similar') &&
@@ -399,6 +403,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 			if (text === '')
 				return yield* FuselageError.make('invalid', 'decode', '/semantic needs something to search for');
 			return {
+				_tag: 'compiled',
 				compiled: yield* compile(cat, ir, reader, bindings, {
 					field: SEMANTIC,
 					vector: yield* embed(text),
@@ -413,6 +418,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 				)
 			);
 			return {
+				_tag: 'compiled',
 				compiled: yield* compile(
 					cat,
 					ir,
@@ -424,19 +430,20 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 				)
 			};
 		}
-		if (ir.kind !== 'similar') return { compiled: yield* compile(cat, ir, reader, bindings) };
+		if (ir.kind !== 'similar')
+			return { _tag: 'compiled', compiled: yield* compile(cat, ir, reader, bindings) };
 		const bodies = config.index?.(ir.model, ir.index, bindings);
 		const spec = config.manifest.models[ir.model]?.search?.indexes?.[ir.index];
 		if (bodies === undefined || spec === undefined)
 			return yield* FuselageError.make('invalid', 'decode', `'${ir.model}' has no search index '${ir.index}'`);
 		const decoded = decodeInput(spec.input, ir.input, config.manifest.custom_fields ?? {});
-		if (decoded.problems.length > 0)
+		if (!decoded.ok)
 			return yield* FuselageError.make(
 				'invalid_input',
 				'decode',
 				decoded.problems.map((problem) => `${problem.path}: ${problem.message}`).join('; ')
 			);
-		const input = decoded.value ?? null;
+		const input = decoded.value;
 		const probe = yield* bodies.probe(input, decoded.custom ?? []);
 		const candidates =
 			bodies.rerank === undefined
@@ -471,6 +478,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 						}
 					};
 		return {
+			_tag: 'compiled',
 			compiled: yield* compile(cat, wide, reader, bindings, {
 				field: ir.index,
 				vector: probe.vector,
@@ -496,14 +504,13 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		};
 	});
 	const finish = Effect.fn('Fuselage.finish')(function* (
-		p: Plan,
+		p: CompiledPlan,
 		ir: ReadIR,
 		rows: readonly {
 			readonly [c: string]: Json;
 		}[]
 	) {
 		const c = p.compiled;
-		if (c === undefined) return yield* FuselageError.make('corrupt', 'decode', 'The statement read has no compiled plan.');
 		const counted = total_of(rows.map((r) => r['j'] ?? null));
 		const total = counted.total === undefined ? {} : { total: counted.total };
 		const answered = counted.rows.filter(isRow);
@@ -584,7 +591,19 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 				if (ir.kind !== 'request') return next();
 				return Object.fromEntries(
 					ir.roots.map((r) => {
-						if ('read' in r) return [r.root, next()];
+						if ('read' in r) {
+							const value = next();
+							if (
+								r.strict === true &&
+								Predicate.isObject(value) &&
+								((typeof value['total'] === 'number' && value['total'] > LIMITS.page.max) ||
+									(value['next'] !== null && value['next'] !== undefined))
+							)
+								throw too_large(
+									`'${r.root}' matches more than ${LIMITS.page.max} rows or exceeds the single-read byte cap; specify limit or use batched ctx.query(req, onBatch)`
+								);
+							return [r.root, value];
+						}
 						const keep = r.fields === undefined ? undefined : new Set(['id', ...r.fields]);
 						const rows = r.as_of.flatMap((): Json[] => {
 							const row = next();
@@ -649,18 +668,21 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		}
 		// probes first (they may cross into the guest), then one round trip for every statement
 		const plans = yield* Effect.all(
-			irs.map((ir, k): Effect.Effect<Plan, EngineError> =>
-				merged.has(k) ? Effect.succeed({}) : plan(ir, reader, bindings, from)
-			),
+			irs.map((ir, k): Effect.Effect<Plan, EngineError> => {
+				const at = merged.get(k);
+				return at !== undefined
+					? Effect.succeed<Plan>({ _tag: 'merged', at })
+					: plan(ir, reader, bindings, from);
+			}),
 			{ concurrency: 'unbounded' }
 		);
 		const statements: Sql[] = plans.flatMap((p) =>
-			p.compiled === undefined ? [] : [composable(p.compiled.sql)]
+			p._tag === 'compiled' ? [composable(p.compiled.sql)] : []
 		);
 		const ctes = plans.flatMap((p, k) =>
-			p.compiled === undefined
-				? []
-				: [((ir) => (ir !== undefined && 'cte' in ir ? ir.cte : undefined))(irs[k])]
+			p._tag === 'compiled'
+				? [((ir) => (ir !== undefined && 'cte' in ir ? ir.cte : undefined))(irs[k])]
+				: []
 		);
 		const base = statements.length;
 		statements.push(...mergedSql);
@@ -675,24 +697,26 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 			const value = yield* decodeValue(Schema.String, result);
 			const snapshot = yield* Effect.try({ try: () => readSnapshot(value), catch: (error) =>
 				error instanceof FuselageError ? error : FuselageError.make('corrupt', 'decode', 'The read snapshot did not decode.', error) });
-			for (const [index, ir] of irs.entries())
-				if (plans[index]?.compiled !== undefined || merged.has(index)) snapshots.set(JSON.stringify(ir), snapshot);
+			for (const [index, ir] of irs.entries()) {
+				const p = plans[index];
+				if (p !== undefined && (p._tag === 'compiled' || p._tag === 'merged'))
+					snapshots.set(JSON.stringify(ir), snapshot);
+			}
 		}
 		let i = 0;
 		const answers = yield* Effect.all(
 			plans.map(
 				Effect.fnUntraced(function* (p: Plan, k: number) {
-					const at = merged.get(k);
 					const ir = irs[k];
 					if (ir === undefined) return yield* FuselageError.make('corrupt', 'decode', 'The read plan has no source.');
 					return yield* Effect.gen(function* () {
-						if (at === undefined) {
-							if (p.answer !== undefined) return yield* p.answer;
+						if (p._tag === 'answer') return yield* p.answer;
+						if (p._tag === 'compiled') {
 							const result = results[i++];
 							if (result === undefined) return yield* FuselageError.make('corrupt', 'decode', 'The read returned no statement answer.');
 							return yield* finish(p, ir, result.rows);
 						}
-						const result = results[base + at.s]?.rows[at.n];
+						const result = results[base + p.at.s]?.rows[p.at.n];
 						if (result === undefined) return yield* FuselageError.make('corrupt', 'decode', 'The grouped get returned no row envelope.');
 						const { j } = yield* Schema.decodeUnknownEffect(Schema.Struct({ j: Schema.NullOr(Schema.Record(Schema.String, Schema.Json)) }))(result).pipe(
 							Effect.mapError((error) => FuselageError.make('corrupt', 'decode', 'The grouped get returned an invalid row.', error)));
@@ -1042,7 +1066,16 @@ export const readableBy = (
 	viewGet(m, authority, model, id).pipe(
 		Effect.flatMap((ir) => read([ir], { as: 'caller', authority }, b)),
 		Effect.map(([row]) => row !== null && row !== undefined),
-		Effect.catchTag('FuselageError', () => Effect.succeed(false))
+		Effect.catchIf(
+			(error): error is FuselageError =>
+				error._tag === 'FuselageError' &&
+				(error.code === 'forbidden' ||
+					error.code === 'not_found' ||
+					error.code === 'invalid' ||
+					error.code === 'invalid_where' ||
+					error.code === 'unknown_model'),
+			() => Effect.succeed(false)
+		)
 	);
 
 /** No acquired Callables/Agents dependency: search bodies run in the guest. */

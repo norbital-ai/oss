@@ -23,12 +23,17 @@ type OutputResolver = (
 	resolve: (kind: OutputKind) => OutputValueContract
 ) => OutputValueContract;
 
-const flags = (kind: Kind) => ({
-	...(kind.many === undefined ? {} : { many: kind.many }),
-	...(kind.optional === undefined ? {} : { optional: kind.optional }),
-	...(kind.min_items === undefined ? {} : { min_items: kind.min_items }),
-	...(kind.max_items === undefined ? {} : { max_items: kind.max_items })
-});
+const flags = (kind: Kind) =>
+	kind.many === true
+		? {
+				many: true as const,
+				...(kind.optional === undefined ? {} : { optional: kind.optional }),
+				...(kind.min_items === undefined ? {} : { min_items: kind.min_items }),
+				...(kind.max_items === undefined ? {} : { max_items: kind.max_items })
+			}
+		: {
+				...(kind.optional === undefined ? {} : { optional: kind.optional })
+			};
 /** Metadata retains native scalar validation, never defaults, labels, migration/workflow data or predicates. */
 function atom(kind: Kind): OutputValueContract {
 	const { default: _default, was: _was, key: _key, label: _label, help: _help, hidden: _hidden, ...plain } = kind;

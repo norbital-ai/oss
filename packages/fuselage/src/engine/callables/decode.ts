@@ -15,14 +15,26 @@ import { clock_default, compile_var, evaluate_var } from '@norbital-ai/store/var
 import { customShape, kindChildren } from './kinds.ts';
 
 export type InputSpec = Fields;
-export type Decoded = {
-	value: Value | undefined;
-	problems: { path: string; message: string }[];
-	refs: { model: string; id: string; field: string; where?: Where }[];
-	custom?: readonly { name: string; value: Json; path: string }[];
-	/** Every stored file the input names, by its path. */
-	files?: readonly { id: string; field: string }[];
-};
+export type DecodedProblem = { readonly path: string; readonly message: string };
+export type DecodedRef = { readonly model: string; readonly id: string; readonly field: string; readonly where?: Where };
+export type DecodedCustom = { readonly name: string; readonly value: Json; readonly path: string };
+export type DecodedFile = { readonly id: string; readonly field: string };
+export type Decoded =
+	| {
+			readonly ok: true;
+			readonly value: Value;
+			readonly problems: readonly [];
+			readonly refs: readonly DecodedRef[];
+			readonly custom?: readonly DecodedCustom[];
+			/** Every stored file the input names, by its path. */
+			readonly files?: readonly DecodedFile[];
+	  }
+	| {
+			readonly ok: false;
+			readonly value?: undefined;
+			readonly problems: readonly [DecodedProblem, ...DecodedProblem[]];
+			readonly refs: readonly DecodedRef[];
+	  };
 const format = SchemaIssue.makeFormatterStandardSchemaV1({
 	leafHook: (issue) => {
 		if (issue._tag === 'MissingKey') return 'is required';
@@ -37,7 +49,7 @@ const format = SchemaIssue.makeFormatterStandardSchemaV1({
 	}
 });
 /** A many-valued object's items each carry a distinct, non-empty key; offenders by path. */
-function keyProblems(kind: Kind, raw: unknown, at: string, out: Decoded['problems']): void {
+function keyProblems(kind: Kind, raw: unknown, at: string, out: DecodedProblem[]): void {
 	const join = (k: string) => (at ? `${at}.${k}` : k);
 	if (kind.many === true) {
 		if (!EffectArray.isArray(raw)) return;
@@ -73,7 +85,7 @@ export function decodeInput(
 	custom_fields?: import('../manifest.ts').EngineManifest['custom_fields']
 ): Decoded {
 	const original = spec ?? {};
-	const declarations: Decoded['problems'] = [];
+	const declarations: DecodedProblem[] = [];
 	const shapeOf = (name: string) => customShape(custom_fields, name);
 	const expand = (kind: Kind, path: string, seen: ReadonlySet<string>): Kind => {
 		const fields = (input: InputSpec) =>
@@ -97,11 +109,41 @@ export function decodeInput(
 					return kind;
 				}
 				const resolvedShape = expand(shape, path, new Set([...seen, kind.of]));
-				const resolved: Kind =
-					kind.many === true ? { ...resolvedShape, many: true } : resolvedShape;
-				const { optional: _optional, default: _default, ...body } = resolved;
-				const { kind: _kind, of: _of, many: _many, ...common } = kind;
-				return { ...body, ...common };
+				const { optional: _optional, default: _default, ...body } = resolvedShape;
+				const {
+					kind: _kind,
+					of: _of,
+					many: _many,
+					min_items: _min,
+					max_items: _max,
+					key: _key,
+					...meta
+				} = kind;
+				if (kind.many === true) {
+					if (
+						body.kind === 'state' ||
+						body.kind === 'seq' ||
+						body.kind === 'sum' ||
+						body.kind === 'count' ||
+						body.kind === 'point' ||
+						body.kind === 'vector'
+					) {
+						declarations.push({
+							path,
+							message: `Custom field '${kind.of}' (${body.kind}) cannot be many-valued.`
+						});
+						return kind;
+					}
+					return {
+						...body,
+						...meta,
+						many: true,
+						...(kind.min_items === undefined ? {} : { min_items: kind.min_items }),
+						...(kind.max_items === undefined ? {} : { max_items: kind.max_items }),
+						...(kind.key === undefined ? {} : { key: kind.key })
+					};
+				}
+				return { ...body, ...meta };
 			}
 			case 'record':
 				return { ...kind, of: expand(kind.of, path, seen) };
@@ -131,18 +173,19 @@ export function decodeInput(
 		spec = Object.fromEntries(
 			Object.entries(original).map(([name, kind]) => [name, expand(kind, name, new Set())])
 		);
-		if (declarations.length > 0) return { value: undefined, problems: declarations, refs: [] };
+		const [firstDecl, ...restDecl] = declarations;
+		if (firstDecl !== undefined) return { ok: false, problems: [firstDecl, ...restDecl], refs: [] };
 	}
 	const codec = input_schema({ kind: 'object', fields: spec ?? {} });
 	const result = Schema.decodeUnknownResult(codec, { errors: 'all', onExcessProperty: 'error' })(
 		input ?? {}
 	);
-	const keyed: Decoded['problems'] = [];
+	const keyed: DecodedProblem[] = [];
 	keyProblems({ kind: 'object', fields: spec ?? {} }, input ?? {}, '', keyed);
 
-	const refs: Decoded['refs'] = [];
-	const custom: NonNullable<Decoded['custom']>[number][] = [];
-	const files: { id: string; field: string }[] = [];
+	const refs: DecodedRef[] = [];
+	const custom: DecodedCustom[] = [];
+	const files: DecodedFile[] = [];
 	const traversal = {
 		...(custom_fields === undefined ? {} : { custom_fields }),
 		union: (arms: readonly Kind[], value: unknown, path: string): Kind | undefined =>
@@ -200,11 +243,21 @@ export function decodeInput(
 			(a, b) =>
 				fields.indexOf(a.path.split('.')[0] ?? '') - fields.indexOf(b.path.split('.')[0] ?? '')
 		);
-		return { value: undefined, refs, problems };
+		const [firstProblem, ...restProblems] = problems;
+		return {
+			ok: false,
+			refs,
+			problems:
+				firstProblem === undefined
+					? [{ path: 'input', message: 'invalid input' }]
+					: [firstProblem, ...restProblems]
+		};
 	}
-	if (keyed.length > 0) return { value: undefined, refs, problems: keyed };
+	const [firstKeyed, ...restKeyed] = keyed;
+	if (firstKeyed !== undefined) return { ok: false, refs, problems: [firstKeyed, ...restKeyed] };
 	visit({ kind: 'object', fields: original }, result.success, '');
 	return {
+		ok: true,
 		value: result.success,
 		problems: [],
 		refs,
@@ -224,12 +277,17 @@ export const decodeAutomationInput = (
 ): Decoded => {
 	const fields = spec ?? {};
 	const decoded = decodeInput(automation_fields(fields), input);
+	const rowProblems: DecodedProblem[] = [];
 	for (const [name, kind] of Object.entries(fields)) {
 		const values = Predicate.isObject(input) ? input[name] : undefined;
 		if (kind.kind === 'rows' && EffectArray.isArray(values) && values.length > LIMITS.page.max)
-			decoded.problems.push({ path: name, message: `select at most ${LIMITS.page.max} rows` });
+			rowProblems.push({ path: name, message: `select at most ${LIMITS.page.max} rows` });
 	}
-	return decoded;
+	const [first, ...rest] = rowProblems;
+	if (first === undefined) return decoded;
+	return decoded.ok
+		? { ok: false, refs: decoded.refs, problems: [first, ...rest] }
+		: { ok: false, refs: decoded.refs, problems: [...decoded.problems, first, ...rest] };
 };
 
 /**

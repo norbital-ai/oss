@@ -157,8 +157,7 @@ const workspace = Layer.effectContext(
 								? {
 										text: 'Your trial ends in 3 days.',
 										tone: 'warning',
-										href: '/billing',
-										action: 'Upgrade'
+										link: { href: '/billing', action: 'Upgrade' }
 									}
 								: null
 					}
@@ -185,8 +184,7 @@ layer(workspace)('shell administration', (it) => {
 			expect(b.notice).toEqual({
 				text: 'Your trial ends in 3 days.',
 				tone: 'warning',
-				href: '/billing',
-				action: 'Upgrade'
+				link: { href: '/billing', action: 'Upgrade' }
 			});
 			yield* op(admin, 'invite', { email: 'rep@acme.example', team: teamId });
 			rep = yield* signIn('rep@acme.example');

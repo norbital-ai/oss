@@ -5,13 +5,29 @@ import { resolve_json_schema, type JsonSchema } from './json-schema.js';
 
 /** Stable row identities by JSON Pointer; a tuple names a composite identity. */
 export type ArrayKeys = Readonly<Record<string, string | readonly string[]>>;
-/** One matched list row, retaining each version's original index and missing side. */
-export type DataPair = {
-	before: Value | undefined;
-	value: Value | undefined;
-	beforeIndex: number | undefined;
-	index: number | undefined;
-};
+/** One matched, added, or removed list row, retaining each present side's original index. */
+export type DataPair =
+	| {
+			readonly kind: 'matched';
+			readonly before: Value;
+			readonly value: Value;
+			readonly beforeIndex: number;
+			readonly index: number;
+	  }
+	| {
+			readonly kind: 'added';
+			readonly before: undefined;
+			readonly value: Value;
+			readonly beforeIndex: undefined;
+			readonly index: number;
+	  }
+	| {
+			readonly kind: 'removed';
+			readonly before: Value;
+			readonly value: undefined;
+			readonly beforeIndex: number;
+			readonly index: undefined;
+	  };
 
 /** Structures only: decimals remain opaque leaves. */
 export function dataEntries(value: Value | undefined): Readonly<Record<string, Value>> | undefined {
@@ -381,29 +397,62 @@ export function pair_data_rows(
 	const oldKeys = fields?.length ? identities(before, fields) : undefined;
 	const nextKeys = fields?.length ? identities(value, fields) : undefined;
 	if (oldKeys === undefined || nextKeys === undefined)
-		return Array.from({ length: Math.max(before.length, value.length) }, (_, index) => ({
-			before: before[index],
-			value: value[index],
-			beforeIndex: index < before.length ? index : undefined,
-			index: index < value.length ? index : undefined
-		}));
+		return Array.from({ length: Math.max(before.length, value.length) }, (_, index): DataPair => {
+			const hasBefore = index < before.length;
+			const hasValue = index < value.length;
+			if (hasBefore && hasValue) {
+				return {
+					kind: 'matched',
+					before: before[index],
+					value: value[index],
+					beforeIndex: index,
+					index
+				};
+			}
+			if (hasValue) {
+				return {
+					kind: 'added',
+					before: undefined,
+					value: value[index],
+					beforeIndex: undefined,
+					index
+				};
+			}
+			return {
+				kind: 'removed',
+				before: before[index],
+				value: undefined,
+				beforeIndex: index,
+				index: undefined
+			};
+		});
 	const positions = new Map(oldKeys.map((held, index) => [held, index]));
 	const kept = new Set(nextKeys);
 	return [
-		...value.map((held, index) => {
+		...value.map((held, index): DataPair => {
 			const beforeIndex = positions.get(nextKeys[index]);
-			return {
-				before: beforeIndex === undefined ? undefined : before[beforeIndex],
-				value: held,
-				beforeIndex,
-				index
-			};
+			return beforeIndex === undefined
+				? {
+						kind: 'added',
+						before: undefined,
+						value: held,
+						beforeIndex: undefined,
+						index
+					}
+				: {
+						kind: 'matched',
+						before: before[beforeIndex],
+						value: held,
+						beforeIndex,
+						index
+					};
 		}),
-		...before.flatMap((held, beforeIndex) =>
+		...before.flatMap((held, beforeIndex): DataPair[] =>
 			kept.has(oldKeys[beforeIndex])
 				? []
 				: [
 						{
+							kind: 'removed',
 							before: held,
 							value: undefined,
 							beforeIndex,
@@ -432,7 +481,7 @@ export function data_changed(
 				pair.before,
 				pair.value,
 				arrayKeys,
-				pointerTo(pointer, pair.index ?? pair.beforeIndex ?? 0)
+				pointerTo(pointer, pair.index ?? pair.beforeIndex)
 			)
 		);
 	const old = dataEntries(before),

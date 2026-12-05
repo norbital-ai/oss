@@ -1,6 +1,6 @@
 // What both database adapters share: values cross as JSON, so every row
 // value is parsed from Postgres text the same way on PGlite and node-postgres, and every parameter is sent as text.
-import { Predicate } from 'effect';
+import { Predicate, Schema } from 'effect';
 import { q, literal as quote_literal, type Json } from '@norbital-ai/store';
 import * as EffectArray from 'effect/Array';
 import type { DbBatch, Lock, Sql } from './db.ts';
@@ -34,8 +34,9 @@ function array(s: string, each: (x: string) => Json): Json {
 	return out;
 }
 const text = (s: string): Json => s;
-/** The server's json text: JSON by construction. */
-const json = (s: string): Json => JSON.parse(s);
+const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
+/** The server's json text: decoded through Schema.Json at the driver boundary. */
+const json = (s: string): Json => decodeJson(s);
 const SCALAR: { readonly [oid: number]: (s: string) => Json } = {
 	16: (s) => s === 't',
 	20: int,
@@ -123,23 +124,29 @@ export const copiedBatch = (batch: DbBatch): DbBatch => {
 	const rollback = batch.rollback;
 	if (mode !== undefined && mode !== 'SHARE ROW EXCLUSIVE')
 		throw DbError.make('22023', 'an unsupported database lock mode was requested');
+	if (mode !== undefined && tables === undefined)
+		throw DbError.make('22023', 'a database lock mode requires tables');
 	if (rollback !== undefined && rollback !== true)
 		throw DbError.make('22023', 'a database dry-run uses rollback: true');
 	const copiedName = (name: string): string => {
 		if (typeof name !== 'string') throw DbError.make('22023', 'a database lock needs string names');
 		return name;
 	};
+	const copiedLock: Lock | undefined =
+		lock === undefined
+			? undefined
+			: tables !== undefined
+				? {
+						tables: Array.from(tables, copiedName),
+						...(mode === undefined ? {} : { mode }),
+						...(advisory === undefined ? {} : { advisory: Array.from(advisory, copiedName) })
+					}
+				: advisory === undefined
+					? {}
+					: { advisory: Array.from(advisory, copiedName) };
 	return {
 		statements,
-		...(lock === undefined
-			? {}
-			: {
-					lock: {
-						...(tables === undefined ? {} : { tables: Array.from(tables, copiedName) }),
-						...(advisory === undefined ? {} : { advisory: Array.from(advisory, copiedName) }),
-						...(mode === undefined ? {} : { mode })
-					}
-				}),
+		...(copiedLock === undefined ? {} : { lock: copiedLock }),
 		...(rollback === true ? { rollback: true } : {})
 	};
 };

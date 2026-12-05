@@ -14,12 +14,27 @@ export default bind_system_model('sys_message')({
 		/** The integration instance it travels on; deleted with it. */
 		integration: { kind: 'ref', to: 'sys_integration', optional: true, on_delete: 'cascade' },
 		seq: { kind: 'int' },
-		role: { kind: 'text', optional: true },
+		role: { kind: 'enum', values: ['user', 'assistant', 'system', 'tool'], optional: true },
 		content: { kind: 'json', optional: true },
 		preview: { kind: 'text', optional: true },
 		text: { kind: 'text', optional: true },
-		state: { kind: 'text', optional: true },
-		mode: { kind: 'text', optional: true },
+		state: {
+			kind: 'enum',
+			values: [
+				'pending',
+				'queued',
+				'scheduled',
+				'consumed',
+				'cancelled',
+				'confirm',
+				'approved',
+				'streaming',
+				'running',
+				'job'
+			],
+			optional: true
+		},
+		mode: { kind: 'enum', values: ['agent', 'plan', 'compact'], optional: true },
 		as: { kind: 'json', optional: true },
 		author: { kind: 'text', optional: true },
 		meta: { kind: 'json', optional: true },
@@ -30,8 +45,8 @@ export default bind_system_model('sys_message')({
 		read_by: { kind: 'text', optional: true },
 		delivered_turn: { kind: 'text', optional: true },
 		about: { kind: 'json', optional: true },
-		direction: { kind: 'text', optional: true },
-		origin: { kind: 'text', optional: true },
+		direction: { kind: 'enum', values: ['inbound', 'outbound'], optional: true },
+		origin: { kind: 'enum', values: ['live', 'sync'], optional: true },
 		provider_id: { kind: 'text', optional: true },
 		version: { kind: 'text', optional: true },
 		sender: { kind: 'text', optional: true },
@@ -46,7 +61,25 @@ export default bind_system_model('sys_message')({
 		reply_to: { kind: 'text', optional: true },
 		deleted_at: { kind: 'instant', optional: true },
 		edited_at: { kind: 'instant', optional: true },
-		status: { kind: 'text', optional: true },
+		status: {
+			kind: 'enum',
+			values: [
+				'queued',
+				'sending',
+				'sent',
+				'uncertain',
+				'deferred',
+				'delivered',
+				'read',
+				'opened',
+				'replied',
+				'bounced',
+				'failed',
+				'complained',
+				'skipped'
+			],
+			optional: true
+		},
 		attempts: { kind: 'int', default: 0 },
 		next_attempt_at: { kind: 'instant', optional: true },
 		claimed_at: { kind: 'instant', optional: true },
@@ -61,6 +94,17 @@ export default bind_system_model('sys_message')({
 		presume_at: { kind: 'instant', optional: true }
 	},
 
+	constraints: {
+		directed_integration: {
+			check: { or: [{ direction: { is_null: true } }, { integration: { is_null: false } }] }
+		},
+		delivery_status_outbound: {
+			check: { or: [{ status: { is_null: true } }, { direction: { eq: 'outbound' } }] }
+		},
+		origin_directed: {
+			check: { or: [{ origin: { is_null: true } }, { direction: { is_null: false } }] }
+		}
+	},
 	table: {
 		primary: 'text',
 		identity: 'seq'

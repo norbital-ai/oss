@@ -219,11 +219,18 @@ export async function scriptedFuselage(script: Script) {
 		)
 	);
 	const native = await runtime.runPromise(Client);
-	const { decode: _decode, options: _options, record_capabilities: _capabilities, ...core } = native;
+	const {
+		decode: _decode,
+		options: _options,
+		record_capabilities: _capabilities,
+		delete_verdict: _delete_verdict,
+		...core
+	} = native;
 	const fuselage: ReturnType<typeof view_client> = {
 		...view_client(core, read_catalog, script.catalog ?? {}),
 		clock: () => ({ today: '2026-01-02', now: '2026-01-02T03:04:05.000Z' }),
 		...(script.capabilities === undefined ? {} : { record_capabilities: native.record_capabilities }),
+		...(script.delete_verdict === undefined ? {} : { delete_verdict: native.delete_verdict }),
 		...(script.t === undefined ? {} : { t: script.t }),
 		...(script.runs === undefined ? {} : { runs: script.runs })
 	};

@@ -88,7 +88,7 @@ const deletion = (id: string, sent_at: string): Incoming => ({
 	deleted: true
 });
 
-export const gmail: ChatPlatform = {
+export const gmail: ChatPlatform<'changes'> = {
 	id: 'gmail',
 	name: { en: 'Gmail', zh: 'Gmail' },
 	description: { en: 'A Gmail mailbox, as conversations', zh: '以会话形式使用 Gmail 邮箱' },
@@ -179,10 +179,16 @@ export const gmail: ChatPlatform = {
 		const account = emailAddress.toLowerCase();
 		const watch = () => api(Schema.Unknown, 'watch', { topicName });
 		await watch();
-		const renewal = setInterval(() => void watch().catch(() => undefined), RENEW_MS);
+		const renewal = setInterval(
+			() =>
+				void watch().catch((error) => {
+					console.warn('[providers] Gmail watch renewal failed', error);
+				}),
+			RENEW_MS
+		);
 		renewal.unref();
 
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'changes'> = {
 			account,
 			async deliver(request) {
 				const idToken = /^Bearer (\S+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
@@ -228,7 +234,10 @@ export const gmail: ChatPlatform = {
 					)
 						continue;
 					// a mail that cannot be parsed must not hold the cursor back for good
-					const mail = await parsed(message).catch(() => null);
+					const mail = await parsed(message).catch((error) => {
+						console.warn(`[providers] Gmail message ${id} failed to parse; skipping`, error);
+						return null;
+					});
 					if (mail !== null) messages.push(incoming(message, mail, account, attachment(id)));
 				}
 				const now = new Date().toISOString();

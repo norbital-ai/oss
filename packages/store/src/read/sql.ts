@@ -170,16 +170,16 @@ export class Build {
 			: Effect.succeed({ text, params: this.params });
 	}
 }
-/** How a level compiles: `scoped` conjoins the reader's scope; `exposed` holds names to the output's exposure. */
-export type Level = { scoped: boolean; exposed: boolean };
-export const RAW: Level = { scoped: false, exposed: false };
+/** How a level compiles: `'scoped'` conjoins the reader's scope and holds names to the output's exposure; `'raw'` bypasses both. */
+type Level = 'raw' | 'scoped';
+export const RAW = 'raw' as const;
 
 /** What a layer exposes, named in a refusal so a caller (often a model) can correct the read in one step. */
 const readableFields = (c: ExposureInfo, lv: Level) =>
-	[...c.model.fields.keys()].filter((k) => !lv.exposed || exposed_field(c, k));
+	[...c.model.fields.keys()].filter((k) => lv !== 'scoped' || exposed_field(c, k));
 const fieldOf = (b: Build, c: ExposureInfo, name: string, lv: Level): Fx<FieldInfo> => {
 	const f = c.model.fields.get(name);
-	if (f !== undefined && !(lv.exposed && !exposed_field(c, name))) {
+	if (f !== undefined && !(lv === 'scoped' && !exposed_field(c, name))) {
 		b.touch(c.model.name, name);
 		return Effect.succeed(f);
 	}
@@ -213,7 +213,7 @@ const scope = Effect.fnUntraced(function* (
 	lv: Level,
 	output = b.outputOf(c.path)
 ) {
-	const arms = lv.scoped ? b.scope?.rows(c.path, output) : undefined;
+	const arms = lv === 'scoped' ? b.scope?.rows(c.path, output) : undefined;
 	if (arms === undefined) return null;
 	if (arms.length === 0) return 'false';
 	return `(${(yield* Effect.forEach(arms, (arm) => pred(b, c, a, arm, RAW))).join(' OR ')})`;
@@ -263,14 +263,14 @@ const level = (
 ): Fx<ExposureInfo> => {
 	const layer = b.cat.layers.get(`${c.path}.${rel}`);
 	if (layer !== undefined && layer.name === target) return Effect.succeed(layer);
-	if (lv.exposed && !exposed_relation(c, rel))
+	if (lv === 'scoped' && !exposed_relation(c, rel))
 		return invalid(
 			`'${c.path}' declares no read layer '${rel}': a read selects, filters and sorts only across the layers its model's read declares`
 		);
 	const root = b.cat.exposures.get(target);
 	if (root !== undefined) return Effect.succeed(root);
 	const model = b.cat.models.get(target);
-	return lv.exposed || model === undefined
+	return lv === 'scoped' || model === undefined
 		? exposure_of(b.cat, target)
 		: Effect.succeed({ name: target, path: target, model, fields: 'all', relations: 'all' });
 };
@@ -356,7 +356,7 @@ const labelValue = Effect.fnUntraced(function* (
 	const [field = path, ...tail] = path.split('.');
 	if (!c.model.fields.has(field))
 		return yield* invalid(`${c.name}.record_label: unknown field '${path}'`);
-	if (lv.exposed && !exposed_field(c, field)) return undefined;
+	if (lv === 'scoped' && !exposed_field(c, field)) return undefined;
 	const f = yield* fieldOf(b, c, field, lv);
 	const column = `${a}.${q(f.column)}`;
 	const value = f.pg === 'numeric' ? `to_jsonb((${column})::text)` : wire(f, column, a);
@@ -374,7 +374,7 @@ const recordLabel = Effect.fnUntraced(function* (
 	const label = c.model.record_label;
 	if (label === undefined) return undefined;
 	if (label.stored) {
-		if (lv.exposed && !label.fields.every((field) => exposed_field(c, field))) return undefined;
+		if (lv === 'scoped' && !label.fields.every((field) => exposed_field(c, field))) return undefined;
 		b.touch(c.model.name, RECORD_LABEL_COLUMN);
 		return `${a}.${q(RECORD_LABEL_COLUMN)}`;
 	}
@@ -394,12 +394,12 @@ const recordLabel = Effect.fnUntraced(function* (
 		const target = rel.targets[0];
 		if (rel.targets.length !== 1 || target === undefined)
 			return yield* invalid(`${c.name}.record_label: '${field}' must name one target`);
-		if (lv.exposed && !exposed_relation(c, field)) return undefined;
+		if (lv === 'scoped' && !exposed_relation(c, field)) return undefined;
 		const declared = layers.get(`${c.path}.${field}`);
 		const model = b.cat.models.get(target);
 		if (model === undefined)
 			return yield* invalid(`${c.name}.record_label: unknown target '${target}'`);
-		if (lv.exposed && declared === undefined) return undefined;
+		if (lv === 'scoped' && declared === undefined) return undefined;
 		const t: ExposureInfo = declared ?? {
 			name: target,
 			path: target,
@@ -438,7 +438,7 @@ const labelReferences = Effect.fnUntraced(function* (
 	const out: { from: string; where: string; label: string; document: string }[] = [];
 	if (
 		link === undefined ||
-		(lv.exposed && ![link.model, link.record].every((f) => exposed_field(c, f)))
+		(lv === 'scoped' && ![link.model, link.record].every((f) => exposed_field(c, f)))
 	)
 		return out;
 	for (const target of link.targets) {
@@ -454,7 +454,7 @@ const labelReferences = Effect.fnUntraced(function* (
 		];
 		for (const [output, t] of outputs) {
 			if (t === undefined) continue;
-			const arms = lv.scoped ? b.scope?.rows(target, output) : undefined;
+			const arms = lv === 'scoped' ? b.scope?.rows(target, output) : undefined;
 			if (arms?.length === 0) continue;
 			const x = b.alias();
 			const label = yield* recordLabel(
@@ -504,7 +504,7 @@ const exposedAll = (
 	lv: Level,
 	what: string
 ): Fx<void> => {
-	const hidden = fields.find((f) => lv.exposed && !exposed_field(c, f));
+	const hidden = fields.find((f) => lv === 'scoped' && !exposed_field(c, f));
 	return hidden === undefined
 		? Effect.void
 		: forbidden(`${what} on '${c.name}' covers '${hidden}', which this caller does not read`);
@@ -516,7 +516,7 @@ const exposedAll = (
 const searchDoc = Effect.fnUntraced(function* (b: Build, c: ExposureInfo, a: string, lv: Level) {
 	const own = c.model.search.filter((f) => f !== RECORD_LABEL_COLUMN && !c.model.one.has(f)),
 		// a field outside the reader's exposure is in no document it matches, on any row
-		hidden = own.filter((f) => lv.exposed && !exposed_field(c, f)),
+		hidden = own.filter((f) => lv === 'scoped' && !exposed_field(c, f)),
 		readable = own.filter((f) => !hidden.includes(f));
 	const stored = `${a}.${q(SEARCH_COLUMN)}`;
 	const label = c.model.record_label;
@@ -543,8 +543,20 @@ const searchDoc = Effect.fnUntraced(function* (b: Build, c: ExposureInfo, a: str
 });
 const OPS = { eq: '=', ne: 'IS DISTINCT FROM', lt: '<', lte: '<=', gt: '>', gte: '>=' } as const;
 /** `Pred` → a boolean SQL expression over alias `a` of model `c`. */
-export const pred: (b: Build, c: ExposureInfo, a: string, p: Pred, lv: Level) => Fx<string> =
-	Effect.fnUntraced(function* (b: Build, c: ExposureInfo, a: string, p: Pred, lv: Level) {
+export const pred: (
+	b: Build,
+	c: ExposureInfo,
+	a: string,
+	p: Pred,
+	lv: 'raw' | 'scoped'
+) => Fx<string> =
+	Effect.fnUntraced(function* (
+		b: Build,
+		c: ExposureInfo,
+		a: string,
+		p: Pred,
+		lv: 'raw' | 'scoped'
+	) {
 		switch (p.t) {
 			case 'const':
 				return p.value ? 'true' : 'false';
@@ -637,7 +649,6 @@ export const pred: (b: Build, c: ExposureInfo, a: string, p: Pred, lv: Level) =>
 				if (p.near !== undefined)
 					return `(${metres(b, x, p.near[0])} <= ${b.bind(p.near[1], 'float8')})`;
 				const s = p.within;
-				if (s === undefined) return yield* invalid(`'${p.field}' takes near or within`);
 				if ('bbox' in s) {
 					const [u, v] = s.bbox;
 					return `(${lat} BETWEEN ${b.bind(Math.min(u.lat, v.lat), 'float8')} AND ${b.bind(Math.max(u.lat, v.lat), 'float8')} AND ${lng} BETWEEN ${b.bind(Math.min(u.lng, v.lng), 'float8')} AND ${b.bind(Math.max(u.lng, v.lng), 'float8')})`;
@@ -783,14 +794,14 @@ export const items: (
 	c: ExposureInfo,
 	a: string,
 	s: SelectIR,
-	lv: Level,
+	lv: 'raw' | 'scoped',
 	one?: boolean
 ) => Fx<string[]> = Effect.fnUntraced(function* (
 	b: Build,
 	c: ExposureInfo,
 	a: string,
 	s: SelectIR,
-	lv: Level,
+	lv: 'raw' | 'scoped',
 	one: boolean = false
 ) {
 	const key = c.model.key;
@@ -835,7 +846,7 @@ const root = Effect.fnUntraced(function* (
 	const link = c.model.label_link;
 	const label =
 		link === undefined ||
-		(lv.exposed && ![link.model, link.record].every((f) => exposed_field(c, f)))
+		(lv === 'scoped' && ![link.model, link.record].every((f) => exposed_field(c, f)))
 			? []
 			: [
 					`coalesce(${[...references.map((ref) => `(SELECT ${ref.label} FROM ${ref.from} WHERE ${ref.where} LIMIT 1)`), `${a}.${q(link.record)}::text`].join(', ')}) AS "$label"`
@@ -881,8 +892,6 @@ const arm = Effect.fnUntraced(function* (
 		return `(SELECT COALESCE(jsonb_agg(to_jsonb(r) - '$n' ORDER BY r."$n"), '[]'::jsonb) FROM (SELECT ${m.cols.join(', ')}, row_number() OVER (ORDER BY ${g}) AS "$n" ${from} GROUP BY ${g} ORDER BY ${g} LIMIT ${take}) r)`;
 	}
 	const p = r.page;
-	if (p === undefined)
-		return yield* invalid('a many-relation arm states { limit } or { all: true }');
 	if (p._tag === 'Limit' && p.after !== undefined)
 		return yield* invalid(`relation arm '${rel}' takes no cursor`);
 	const limit = p._tag === 'All' ? STORE_LIMITS.page.relationArm + 1 : p.limit;
@@ -925,7 +934,7 @@ const order_by = Effect.fnUntraced(function* (
 			const [head = field, ...rest] = field.split('.');
 			const inline = own ? undefined : c.model.fields.get(head);
 			const leaf = inline?.shape === undefined ? undefined : inline_leaf(inline, rest);
-			if (!own && leaf === undefined && lv.exposed) yield* readable(b, c, field, lv);
+			if (!own && leaf === undefined && lv === 'scoped') yield* readable(b, c, field, lv);
 			// a related key is a scalar subselect over the same joins and scopes as a filter; a missing or unseen target is null
 			const { expr, f } = own
 				? { expr: yield* col(b, c, a, field, lv), f: yield* fieldOf(b, c, field, lv) }
@@ -969,7 +978,7 @@ const readable = Effect.fnUntraced(function* (b: Build, c: ExposureInfo, p: stri
 		if (rel === undefined || target === undefined || rel.targets.length > 1)
 			return yield* bad(`'${x.path}.${s}' is not a relation this caller reads`);
 		const t = yield* level(b, x, s, target, lv).pipe(Effect.catch((error) => bad(error.message)));
-		if (lv.scoped && b.scope?.rows(t.path, b.outputOf(t.path))?.length === 0)
+		if (lv === 'scoped' && b.scope?.rows(t.path, b.outputOf(t.path))?.length === 0)
 			return yield* bad(`'${t.path}' is not read by this caller`);
 		x = t;
 	}
@@ -1042,21 +1051,28 @@ const start = Effect.fnUntraced(function* (
 ) {
 	const cat = yield* catalog_for(base, model, output);
 	const c = yield* exposure_of(cat, model);
-	const scoped = options.scope !== undefined;
-	const lv: Level = { scoped, exposed: scoped };
+	const lv: Level = options.scope !== undefined ? 'scoped' : 'raw';
 	if (options.scope?.rows(model, output)?.length === 0)
 		return yield* forbidden(`no held policy grants reading '${model}' as its '${output}' output`);
 	return { c, b: new Build(cat, options, { root: model, output }), lv };
 });
 const pageLimit = (p: PageIR): number | 'all' => (p._tag === 'All' ? 'all' : p.limit);
 /** A probe resolved before compiling: the vector a similarity read orders by, and how many rows it takes. */
-export type Probe = {
-	field: string;
-	vector: readonly number[];
-	where?: Pred;
-	take: number;
-	from?: string;
-};
+export type Probe =
+	| {
+			readonly field: typeof SEMANTIC;
+			readonly vector: readonly number[];
+			readonly take: number;
+			readonly from?: string | undefined;
+			readonly where?: never;
+	  }
+	| {
+			readonly field: string;
+			readonly vector: readonly number[];
+			readonly where?: Pred | undefined;
+			readonly take: number;
+			readonly from?: never;
+	  };
 
 /** `read`, `get`, `aggregate` or `similar` (with its probe resolved) as one statement. */
 export const compile = Effect.fn('Store.compile')(function* (
@@ -1238,7 +1254,7 @@ export const compile = Effect.fn('Store.compile')(function* (
 	}
 	const groups = ir.first_per ?? [];
 	for (const field of groups) {
-		if (lv.exposed && !exposed_field(c, field))
+		if (lv === 'scoped' && !exposed_field(c, field))
 			return yield* invalid(`first_per '${field}' must be readable`);
 	}
 	const groupOrder: Order = groups.map((field) => ({

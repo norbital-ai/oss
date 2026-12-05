@@ -110,12 +110,19 @@
 	if (scope?.historical) form.mode = 'view';
 	provideForm(form);
 	onDestroy(form.add_validation(() => (readonly ? [] : (validate?.(form.row) ?? []))));
+	const needsCapabilities = $derived(
+		!matching &&
+			asked !== true &&
+			!scope?.historical &&
+			spec.target.of === 'model' &&
+			spec.target.mode === 'update' &&
+			spec.target.id !== undefined &&
+			fuselage.record_capabilities !== undefined
+	);
+	if (untrack(() => needsCapabilities)) form.expect_capabilities();
 	const capabilities = observe_once(() =>
-		matching ||
-		asked === true ||
-		scope?.historical ||
+		!needsCapabilities ||
 		spec.target.of !== 'model' ||
-		spec.target.mode !== 'update' ||
 		spec.target.id === undefined ||
 		fuselage.record_capabilities === undefined
 			? null
@@ -130,6 +137,7 @@
 				return;
 			}
 			if (cause !== undefined) {
+				form.fail_capabilities();
 				form.notice = {
 					tone: 'danger',
 					text: msg(fuselage, 'record.permissionsFailed')
@@ -144,6 +152,7 @@
 					value.id !== spec.target.id ||
 					value.revision !== record?.['revision'])
 			) {
+				form.fail_capabilities();
 				form.notice = { tone: 'warning', text: t('conflict') };
 				return;
 			}
@@ -218,7 +227,7 @@
 	novalidate
 	aria-busy={form.pending}
 >
-	{#if !matching && asked !== true && !scope?.historical && update && fuselage.record_capabilities !== undefined && form.capabilities === undefined && form.notice === null}
+	{#if needsCapabilities && form.capabilities_state.status === 'loading'}
 		<div role="status" aria-busy="true"><Spinner /></div>
 	{:else}
 		<div
@@ -227,7 +236,7 @@
 		>
 			<!-- a column the body's height bounds: open sections share it and scroll inside themselves -->
 			<div class="flex h-full min-h-0 flex-col gap-4" data-form-content>
-				{#if form.capabilities === null}<Alert variant="secondary">{t('not_found')}</Alert>{/if}
+				{#if form.capabilities_state.status === 'not_found'}<Alert variant="secondary">{t('not_found')}</Alert>{/if}
 				{#if children}
 					{@render children(form)}
 				{:else if sections && sections.length > 0}

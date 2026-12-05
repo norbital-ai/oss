@@ -31,27 +31,54 @@ const HolderSchema = Schema.Struct({
 	platform: Schema.optionalKey(Schema.Boolean),
 	teamTree: Schema.optionalKey(Schema.Array(Schema.String))
 });
+export const RunCause = Schema.Literals([
+	'cron',
+	'effect',
+	'event',
+	'schedule',
+	'wake',
+	'start',
+	'retry',
+	'handoff',
+	'continue',
+	'provider',
+	'platform',
+	'manual',
+	'direct'
+]);
+export type RunCause = typeof RunCause.Type;
+export const RunState = Schema.Literals([
+	'queued',
+	'running',
+	'waiting',
+	'succeeded',
+	'failed',
+	'stopped',
+	'skipped'
+]);
+export type RunState = typeof RunState.Type;
 export const RowSchema = Schema.Struct({
 	id: Schema.String,
 	automation: Schema.String,
 	input: Schema.Json,
 	due_at: Schema.String,
 	run_key: Schema.NullOr(Schema.String),
-	cause: Schema.String,
+	cause: RunCause,
 	depth: Schema.Number,
 	attempts: Schema.Number,
 	leases: Schema.Number,
 	actor: Schema.NullOr(Schema.String),
 	starter: Schema.NullOr(HolderSchema),
 	trigger: Schema.NullOr(RunTriggerSchema),
-	wait: Schema.optionalKey(Schema.Json)
+	wait: Schema.optionalKey(Schema.Json),
+	progress: Schema.optionalKey(Schema.Json)
 });
 export type Row = typeof RowSchema.Type;
 export const RunViewRow = Schema.Struct({
 	id: Schema.String,
 	automation: Schema.String,
-	cause: Schema.String,
-	state: Schema.String,
+	cause: RunCause,
+	state: RunState,
 	due_at: Schema.String,
 	started: Schema.NullOr(Schema.String),
 	progress: Schema.Json,
@@ -94,21 +121,45 @@ export function readsRunResult(
 		(starter !== undefined && canonical(starter) === canonical(authority.actor))
 	);
 }
-export type RunView = {
-	id: string;
-	automation: string;
-	cause: string;
-	trigger: RunTriggerView | null;
-	status: string;
-	due_at: string;
-	started: string | null;
-	progress: Json;
-	error: RunViewRow['error'];
-	attempt_count: number;
-	result?: Json;
-	input?: Json;
-	attempts?: readonly RunAttempt[];
+/** Whether `authority` may inspect full details (input, result, attempts, logs) or stop `row`. */
+export function canInspectRun(
+	authority: Authority,
+	row: Pick<RunViewRow, 'automation' | 'starter' | 'cause' | 'actor'>
+): boolean {
+	// a run the person started by hand answers them with its declared result, whatever policies it ran under; an
+	// effect's input holds the write's whole images, so its writer sees what any causing actor does
+	return (
+		(readsRunResult(authority, row) && (row.cause !== 'effect' || authority.admin)) ||
+		(row.cause === 'start' && row.actor === actor_ref(authority.actor))
+	);
+}
+type RunViewBase = {
+	readonly id: string;
+	readonly automation: string;
+	readonly cause: RunCause;
+	readonly trigger: RunTriggerView | null;
+	readonly status: RunState;
+	readonly due_at: string;
+	readonly started: string | null;
+	readonly progress: Json;
+	readonly attempt_count: number;
 };
+export type RunView =
+	| (RunViewBase & {
+			readonly detail: 'full';
+			readonly error: RunViewRow['error'];
+			readonly result?: Json;
+			readonly input: Json;
+			readonly attempts: readonly RunAttempt[];
+	  })
+	| (RunViewBase & {
+			readonly detail: 'brief';
+			readonly error: RunViewRow['error'];
+	  })
+	| (RunViewBase & {
+			readonly detail: 'summary';
+			readonly error: { readonly code: string } | null;
+	  });
 export const RUN_VIEW_COLUMNS = `id, automation, cause, state, due_at::text AS due_at, started_at::text AS started, progress, output, error, attempts, results, input, actor, starter, trigger,
 	(SELECT coalesce(u.name, u.email) FROM sys_user u WHERE u.id::text = coalesce(trigger->'actor'->>'id', trigger->'actor'->>'member')) AS trigger_name`;
 const triggerView = (row: RunViewRow): RunTriggerView | null =>
@@ -121,12 +172,7 @@ const triggerView = (row: RunViewRow): RunTriggerView | null =>
 			}
 		: row.trigger;
 export function run_view(authority: Authority, row: RunViewRow, brief = false): RunView | null {
-	const show = (view: RunView): RunView => {
-		if (!brief) return view;
-		const { input: _input, result: _result, attempts: _attempts, ...shown } = view;
-		return shown;
-	};
-	const base = {
+	const base: RunViewBase = {
 		id: row.id,
 		automation: row.automation,
 		cause: row.cause,
@@ -136,28 +182,26 @@ export function run_view(authority: Authority, row: RunViewRow, brief = false): 
 		started: row.started === null ? null : storedInstant(row.started),
 		progress: (() => {
 			const p = row.progress;
-			if (typeof p !== 'object' || p === null || Array.isArray(p) || !Object.hasOwn(p, '$stream'))
+			if (typeof p !== 'object' || p === null || Array.isArray(p) || !Object.hasOwn(p, '$scan'))
 				return p;
-			const entries = Object.entries(p).filter(([k]) => k !== '$stream');
+			const entries = Object.entries(p).filter(([k]) => k !== '$scan');
 			return entries.length === 0 ? null : Object.fromEntries(entries);
 		})(),
 		attempt_count: row.attempts
 	};
-	// a run the person started by hand answers them with its declared result, whatever policies it ran under; an
-	// effect's input holds the write's whole images, so its writer sees what any causing actor does
-	if (
-		(readsRunResult(authority, row) && (row.cause !== 'effect' || authority.admin)) ||
-		(row.cause === 'start' && row.actor === actor_ref(authority.actor))
-	)
-		return show({
-			...base,
-			error: row.error,
-			...(row.output === null ? {} : { result: row.output }),
-			input: row.input,
-			attempts: row.results
-		});
+	if (canInspectRun(authority, row))
+		return brief
+			? { ...base, detail: 'brief', error: row.error }
+			: {
+					...base,
+					detail: 'full',
+					error: row.error,
+					...(row.output === null ? {} : { result: row.output }),
+					input: row.input,
+					attempts: row.results
+				};
 	return row.actor === actor_ref(authority.actor)
-		? show({ ...base, error: row.error === null ? null : { code: row.error.code } })
+		? { ...base, detail: 'summary', error: row.error === null ? null : { code: row.error.code } }
 		: null;
 }
 /** The list's admission matches its SQL head before applying per-row result visibility. */

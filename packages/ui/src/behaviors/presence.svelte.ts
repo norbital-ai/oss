@@ -113,8 +113,8 @@ function waitAnimations(el: HTMLElement, onDone: () => void): () => void {
  * In environments without animations (or under reduced motion), unmounts synchronously.
  */
 export function create_presence(options: PresenceOptions) {
-	let present = $state(untrack(() => options.open()));
 	let phase = $state<PresenceState>(untrack(() => (options.open() ? 'open' : 'closed')));
+	const present = $derived(phase !== 'closed');
 	let node: HTMLElement | null = null;
 	let cancelPending: (() => void) | null = null;
 
@@ -127,7 +127,6 @@ export function create_presence(options: PresenceOptions) {
 		const open = options.open();
 		stopPending();
 		if (open) {
-			present = true;
 			phase = 'entering';
 			if (node === null || reducedMotion()) {
 				phase = 'open';
@@ -166,7 +165,6 @@ export function create_presence(options: PresenceOptions) {
 		}
 
 		if (node === null || reducedMotion()) {
-			present = false;
 			phase = 'closed';
 			options.on_complete?.(false);
 			return;
@@ -179,7 +177,6 @@ export function create_presence(options: PresenceOptions) {
 		cancelPending = waitAnimations(el, () => {
 			el.removeAttribute('data-ending-style');
 			if (!options.open()) {
-				present = false;
 				phase = 'closed';
 				options.on_complete?.(false);
 			}

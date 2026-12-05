@@ -591,7 +591,16 @@ describe('Studio outcomes outside the folded steps', () => {
 		const state = {
 			change_sets: [change],
 			environments: [{ name: 'live', release: 'r1', url: 'https://live.test/' }],
-			releases: [{ commit: 'c1', at: '', message: 'Build portal', current: true }]
+			releases: [
+				{
+					commit: 'c1',
+					at: '',
+					message: 'Build portal',
+					current: true,
+					origin: { kind: 'release' as const },
+					restore: { state: 'unavailable' as const }
+				}
+			]
 		};
 		expect(currentPreview(preview, state)).toMatchObject({
 			url: 'https://live.test/',

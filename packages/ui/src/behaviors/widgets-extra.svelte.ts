@@ -6,6 +6,7 @@
 // - Color math (`parse_color`, `format_color`, `rgb_to_hsl`, `hsl_to_rgb`, `rgb_to_hsv`, `hsv_to_rgb`, `contrast_ratio`, `mix_colors`) & `create_color_picker`
 // - `create_image_cropper`: aspect-locked crop rect move/resize, zoom, rotation & pixel conversion
 // - `create_waterfall` & `create_timeline`: trace/Gantt waterfall & activity timeline behaviors
+import { Result, Schema } from 'effect';
 import type { Attachment } from 'svelte/attachments';
 import { announce } from './announce.svelte.js';
 import { create_area, create_move } from './canvas.svelte.js';
@@ -15,10 +16,14 @@ import { bind_drag } from './drag.svelte.js';
 import { create_floating, type FloatingAlign, type FloatingSide } from './floating.svelte.js';
 import { create_hover_intent } from './hover-intent.svelte.js';
 import { create_presence } from './presence.svelte.js';
+import { PersistedState } from './reactive.svelte.js';
 import { create_resize_box } from './resize.svelte.js';
 import { create_roving_focus } from './roving-focus.svelte.js';
 import { create_slider } from './slider.svelte.js';
 import { create_tree, type TreeNode } from './tree.svelte.js';
+
+const PanelSizesSchema = Schema.Array(Schema.Finite);
+const decodePanelSizes = Schema.decodeUnknownResult(Schema.fromJsonString(PanelSizesSchema));
 
 /** Configuration for one pane inside `create_panel_group`. */
 export type PanelSpec = {
@@ -49,45 +54,29 @@ export function create_panel_group(options: PanelGroupOptions) {
 	const horizontal = (options.direction ?? 'horizontal') === 'horizontal';
 	const defaults = options.panels.map((p) => p.default_size);
 
-	function loadInitial(): readonly number[] {
-		if (options.storage_key !== undefined && typeof window !== 'undefined') {
-			try {
-				const raw = window.localStorage.getItem(options.storage_key);
-				if (raw !== null) {
-					const parsed: unknown = JSON.parse(raw);
-					if (
-						Array.isArray(parsed) &&
-						parsed.length === options.panels.length &&
-						parsed.every((n): n is number => typeof n === 'number' && Number.isFinite(n))
-					) {
-						return parsed;
+	const store =
+		options.storage_key === undefined
+			? null
+			: new PersistedState<readonly number[]>(options.storage_key, defaults, {
+					serializer: {
+						serialize: (value) => JSON.stringify(value),
+						deserialize: (raw) => {
+							const decoded = decodePanelSizes(raw);
+							return Result.isSuccess(decoded) && decoded.success.length === options.panels.length
+								? decoded.success
+								: defaults;
+						}
 					}
-				}
-			} catch {
-				// Ignore corrupt storage.
-			}
-		}
-		return defaults;
-	}
+				});
 
-	let sizes = $state.raw<readonly number[]>(loadInitial());
+	let sizes = $state.raw<readonly number[]>(store === null ? defaults : store.current);
 	let activeHandle = $state<number | null>(null);
 	let containerEl: HTMLElement | null = null;
-
-	function persistSizes(next: readonly number[]): void {
-		if (options.storage_key !== undefined && typeof window !== 'undefined') {
-			try {
-				window.localStorage.setItem(options.storage_key, JSON.stringify(next));
-			} catch {
-				// Ignore quota errors.
-			}
-		}
-	}
 
 	function commit(next: readonly number[], persist = true): void {
 		sizes = next;
 		options.on_layout?.(next);
-		if (persist) persistSizes(next);
+		if (persist && store !== null) store.current = next;
 	}
 
 	function resizePair(
@@ -154,7 +143,7 @@ export function create_panel_group(options: PanelGroupOptions) {
 			on_end: (_event, canceled) => {
 				activeHandle = null;
 				if (canceled) commit(startSizes, true);
-				else persistSizes(sizes);
+				else if (store !== null) store.current = sizes;
 			}
 		});
 	}
@@ -542,45 +531,82 @@ export type NavigationMenuBehavior = ReturnType<typeof create_navigation_menu>;
  * click toggle, keyboard roving focus across top-level triggers and Escape/outside dismissal.
  */
 export function create_navigation_menu(options: NavigationMenuOptions) {
-	let active = $state<string | null>(null);
+	type NavHoverState =
+		| { readonly status: 'closed' }
+		| { readonly status: 'opening'; readonly id: string; readonly timer: ReturnType<typeof setTimeout> }
+		| { readonly status: 'open'; readonly id: string }
+		| { readonly status: 'closing'; readonly id: string; readonly timer: ReturnType<typeof setTimeout> };
+
+	let hover = $state.raw<NavHoverState>({ status: 'closed' });
 	let rootEl = $state<HTMLElement | null>(null);
-	let openTimer: ReturnType<typeof setTimeout> | undefined;
-	let closeTimer: ReturnType<typeof setTimeout> | undefined;
 	const openDelay = options.open_delay ?? 150;
 	const closeDelay = options.close_delay ?? 200;
 
-	function clearTimers(): void {
-		if (openTimer !== undefined) clearTimeout(openTimer);
-		if (closeTimer !== undefined) clearTimeout(closeTimer);
-		openTimer = undefined;
-		closeTimer = undefined;
+	const active = $derived(
+		hover.status === 'open' || hover.status === 'closing' ? hover.id : null
+	);
+
+	function cancelTimer(): void {
+		if (hover.status === 'opening' || hover.status === 'closing') {
+			clearTimeout(hover.timer);
+		}
+	}
+
+	function setClosed(): void {
+		cancelTimer();
+		hover = { status: 'closed' };
+	}
+
+	function setOpen(id: string): void {
+		cancelTimer();
+		hover = { status: 'open', id };
+	}
+
+	function keepOpen(): void {
+		if (hover.status === 'closing') {
+			clearTimeout(hover.timer);
+			hover = { status: 'open', id: hover.id };
+		} else if (hover.status === 'opening') {
+			clearTimeout(hover.timer);
+			hover = { status: 'closed' };
+		}
 	}
 
 	function scheduleOpen(id: string): void {
-		clearTimers();
-		if (active !== null || openDelay <= 0) {
-			active = id;
+		if (hover.status === 'open' || hover.status === 'closing' || openDelay <= 0) {
+			setOpen(id);
 			return;
 		}
-		openTimer = setTimeout(() => {
-			openTimer = undefined;
-			active = id;
+		cancelTimer();
+		const timer = setTimeout(() => {
+			if (hover.status === 'opening' && hover.timer === timer) {
+				hover = { status: 'open', id };
+			}
 		}, openDelay);
+		hover = { status: 'opening', id, timer };
 	}
 
 	function scheduleClose(): void {
-		clearTimers();
-		if (closeDelay <= 0) {
-			active = null;
+		if (hover.status === 'closed') return;
+		if (hover.status === 'opening') {
+			setClosed();
 			return;
 		}
-		closeTimer = setTimeout(() => {
-			closeTimer = undefined;
-			active = null;
+		const id = hover.id;
+		if (closeDelay <= 0) {
+			setClosed();
+			return;
+		}
+		cancelTimer();
+		const timer = setTimeout(() => {
+			if (hover.status === 'closing' && hover.timer === timer) {
+				hover = { status: 'closed' };
+			}
 		}, closeDelay);
+		hover = { status: 'closing', id, timer };
 	}
 
-	$effect(() => () => clearTimers());
+	$effect(() => () => cancelTimer());
 
 	const roving = create_roving_focus({
 		items: options.items,
@@ -593,10 +619,7 @@ export function create_navigation_menu(options: NavigationMenuOptions) {
 		escape: true,
 		outside: true,
 		ignore: () => (rootEl !== null ? [rootEl] : []),
-		on_dismiss: () => {
-			clearTimers();
-			active = null;
-		}
+		on_dismiss: setClosed
 	});
 
 	if (options.control !== undefined) {
@@ -610,15 +633,9 @@ export function create_navigation_menu(options: NavigationMenuOptions) {
 				state: () => ({ open_item: active, items: options.items() }),
 				actions: {
 					open: (id) => {
-						if (typeof id === 'string') {
-							clearTimers();
-							active = id;
-						}
+						if (typeof id === 'string') setOpen(id);
 					},
-					close: () => {
-						clearTimers();
-						active = null;
-					}
+					close: setClosed
 				}
 			})
 		);
@@ -638,14 +655,8 @@ export function create_navigation_menu(options: NavigationMenuOptions) {
 		is_open(id: string): boolean {
 			return active === id;
 		},
-		open(id: string): void {
-			clearTimers();
-			active = id;
-		},
-		close(): void {
-			clearTimers();
-			active = null;
-		},
+		open: setOpen,
+		close: setClosed,
 		root,
 		item: roving.item,
 		root_attrs() {
@@ -666,14 +677,14 @@ export function create_navigation_menu(options: NavigationMenuOptions) {
 				onfocus: rov.onfocus,
 				onpointerenter: () => scheduleOpen(id),
 				onclick: () => {
-					clearTimers();
-					active = isOpen ? null : id;
+					if (isOpen) setClosed();
+					else setOpen(id);
 				}
 			};
 		},
 		content_attrs() {
 			return {
-				onpointerenter: () => clearTimers(),
+				onpointerenter: keepOpen,
 				onpointerleave: () => scheduleClose()
 			};
 		}

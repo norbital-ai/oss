@@ -3,12 +3,11 @@ import type { SocketOptions } from 'nodemailer/lib/mailer';
 import { createStreamsTransport } from 'imapflow';
 import { Effect } from 'effect';
 import type { OutboundAttachment, TcpSocket } from '@norbital-ai/host-api';
-import { ProviderRefused } from '../errors.ts';
 import {
 	mailCall,
 	streamsSocket,
+	type FullMailbox,
 	type Login,
-	type Mailbox,
 	type MailNet,
 	type Server,
 	type Wire
@@ -83,15 +82,8 @@ const connect = async (server: Server, name: string, net: MailNet, signal: Abort
 			);
 };
 
-export const smtp = (box: Mailbox, auth: Login, net: MailNet) =>
+export const smtp = (box: FullMailbox, auth: Login, net: MailNet) =>
 	Effect.gen(function* () {
-		if (box.smtp === undefined)
-			return yield* Effect.fail(
-				new ProviderRefused({
-					message: 'This mailbox only synchronizes messages.',
-					permanent: true
-				})
-			);
 		const server = box.smtp,
 			name = box.address.slice(box.address.lastIndexOf('@') + 1);
 		const signal = yield* Effect.abortSignal;
@@ -123,13 +115,14 @@ export const smtp = (box: Mailbox, auth: Login, net: MailNet) =>
 					greetingTimeout: 30000,
 					socketTimeout: 60000,
 					auth:
-						auth.accessToken === undefined
-							? { user: auth.user, pass: auth.pass ?? '' }
+						'pass' in auth
+							? { user: auth.user, pass: auth.pass }
 							: { type: 'OAuth2', user: auth.user, accessToken: auth.accessToken }
 				})
 			),
 			(transport) =>
 				Effect.tryPromise(() => Promise.all([...sockets].map((socket) => socket.close()))).pipe(
+					Effect.tapCause(Effect.logWarning),
 					Effect.ignore,
 					Effect.ensuring(Effect.sync(() => transport.close()))
 				)
@@ -137,7 +130,7 @@ export const smtp = (box: Mailbox, auth: Login, net: MailNet) =>
 	});
 
 export const submit = (
-	box: Mailbox,
+	box: FullMailbox,
 	auth: Login,
 	net: MailNet,
 	wire: Wire,
@@ -150,7 +143,7 @@ export const submit = (
 			const transport = yield* smtp(box, auth, net);
 			const reply_to = msgid(wire.reply_to) ? wire.reply_to : undefined,
 				references = (wire.references ?? []).filter(msgid);
-			yield* mailCall(`SMTP ${box.smtp?.host}`, () =>
+			yield* mailCall(`SMTP ${box.smtp.host}`, () =>
 				transport.sendMail({
 					from: { name: box.fromName ?? '', address: box.address },
 					to: [...wire.to],

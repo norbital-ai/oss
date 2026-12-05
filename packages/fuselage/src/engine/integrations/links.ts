@@ -340,23 +340,24 @@ export const integration_links = (
 			const verified =
 				driver_name(x.definition) !== 'sqlserver' ||
 				(Predicate.isObject(x.status) && x.status['databaseVerified'] === true);
-			const base: LinkStatus & { since?: string; pairing?: Pairing | null } =
+			const base: LinkStatus =
 				held !== undefined
-					? { ...held.status, since: held.since, pairing: held.pairing }
+					? held.status
 					: Option.isSome(stored) &&
 						  DURABLE.has(stored.value.state) &&
 						  (stored.value.state !== 'connected' || verified)
 						? stored.value
 						: { state: 'unpaired' };
-			const about = base.about;
-			return {
-				...base,
+			const about = base.state === 'connected' ? base.about : undefined;
+			const meta = {
 				instance,
 				integration: x.integration,
 				driver: driver_name(x.definition),
 				conversation: conversational(x.definition),
 				stored: held === undefined ? x.stored : held.values.size > 0,
-				...(held === undefined ? {} : { provider: held.provider.id }),
+				...(held === undefined
+					? {}
+					: { since: held.since, pairing: held.pairing, provider: held.provider.id }),
 				...(!x.personal && held?.provider.test !== undefined && base.state === 'connected'
 					? { test: held.provider.test }
 					: {}),
@@ -374,6 +375,20 @@ export const integration_links = (
 						: {})
 				}
 			};
+			switch (base.state) {
+				case 'unpaired':
+					return { ...base, ...meta };
+				case 'connecting':
+					return { ...base, ...meta };
+				case 'pairing':
+					return { ...base, ...meta };
+				case 'connected':
+					return { ...base, ...meta };
+				case 'reconnecting':
+					return { ...base, ...meta };
+				case 'error':
+					return { ...base, ...meta };
+			}
 		};
 		const state = (instance: string) =>
 			row(instance).pipe(Effect.map((x) => (x === undefined ? undefined : view(instance, x))));
@@ -489,10 +504,10 @@ export const integration_links = (
 				if (!DURABLE.has(decoded.state)) return;
 				const durable = {
 					state: decoded.state,
-					account: decoded.account ?? null,
-					error: decoded.error ?? null,
-					code: decoded.code ?? null,
-					last_disconnect: decoded.last_disconnect ?? null,
+					account: 'account' in decoded ? (decoded.account ?? null) : null,
+					error: decoded.state === 'error' ? decoded.error : null,
+					code: decoded.state === 'error' ? (decoded.code ?? null) : null,
+					last_disconnect: 'last_disconnect' in decoded ? (decoded.last_disconnect ?? null) : null,
 					// on the row, because delivery runs in the workspace and the provider is known only here
 					idempotent_sends: held.provider.idempotent_sends ?? null
 				};
@@ -545,16 +560,18 @@ export const integration_links = (
 		const reconciling = (held: Held) =>
 			Effect.gen(function* () {
 				yield* held.flow.connects.await;
-				for (;;) {
-					yield* held.flow.connects.close;
-					yield* logged(reconcilePass(held));
-					yield* Effect.sleep(RECONCILE_GAP_MS);
-					const now = yield* Clock.currentTimeMillis;
-					yield* Effect.raceFirst(
-						held.flow.connects.await,
-						Effect.sleep((((reconcileAt - now) % DAY) + DAY) % DAY)
-					);
-				}
+				yield* Effect.forever(
+					Effect.gen(function* () {
+						yield* held.flow.connects.close;
+						yield* logged(reconcilePass(held));
+						yield* Effect.sleep(RECONCILE_GAP_MS);
+						const now = yield* Clock.currentTimeMillis;
+						yield* Effect.raceFirst(
+							held.flow.connects.await,
+							Effect.sleep((((reconcileAt - now) % DAY) + DAY) % DAY)
+						);
+					})
+				);
 			});
 		const checkedStart = (provider: Provider, value: Json | null) =>
 			Effect.gen(function* () {
@@ -1429,6 +1446,7 @@ export const integration_links = (
 						live.has(instance) && conversational(x.definition)
 							? yield* linked(instance).pipe(
 									Effect.flatMap((held) => held.calls.discover),
+									Effect.tapCause(Effect.logWarning),
 									Effect.catch(() =>
 										Effect.succeed<readonly { readonly id: string; readonly label: string }[]>([])
 									)
@@ -1446,23 +1464,19 @@ export const integration_links = (
 						Effect.gen(function* () {
 							const db = yield* TenantDb;
 							const [seenRows, convRows] = yield* Effect.all([
-								db
-									.rows(SeenRow, {
-										text: `SELECT thread, kind, title, sender, sender_name, last_at::text AS last_at
-											   FROM fus_seen_thread WHERE instance = $1 ORDER BY last_at DESC LIMIT 200`,
-										params: [instance]
-									})
-									.pipe(Effect.catch(() => Effect.succeed<readonly (typeof SeenRow.Type)[]>([]))),
-								db
-									.rows(SeenRow, {
-										text: `SELECT c.thread, coalesce(c.kind, 'dm') AS kind, c.title,
-											   (SELECT m.sender FROM sys_message m WHERE m.conversation = c.id AND m.direction = 'inbound' ORDER BY m.seq DESC LIMIT 1) AS sender,
-											   (SELECT m.sender_name FROM sys_message m WHERE m.conversation = c.id AND m.direction = 'inbound' ORDER BY m.seq DESC LIMIT 1) AS sender_name,
-											   c.updated_at::text AS last_at
-											   FROM sys_conversation c WHERE c.integration = $1 AND c.thread IS NOT NULL ORDER BY c.updated_at DESC LIMIT 200`,
-										params: [instance]
-									})
-									.pipe(Effect.catch(() => Effect.succeed<readonly (typeof SeenRow.Type)[]>([])))
+								db.rows(SeenRow, {
+									text: `SELECT thread, kind, title, sender, sender_name, last_at::text AS last_at
+										   FROM fus_seen_thread WHERE instance = $1 ORDER BY last_at DESC LIMIT 200`,
+									params: [instance]
+								}),
+								db.rows(SeenRow, {
+									text: `SELECT c.thread, coalesce(c.kind, 'dm') AS kind, c.title,
+										   (SELECT m.sender FROM sys_message m WHERE m.conversation = c.id AND m.direction = 'inbound' ORDER BY m.seq DESC LIMIT 1) AS sender,
+										   (SELECT m.sender_name FROM sys_message m WHERE m.conversation = c.id AND m.direction = 'inbound' ORDER BY m.seq DESC LIMIT 1) AS sender_name,
+										   c.updated_at::text AS last_at
+										   FROM sys_conversation c WHERE c.integration = $1 AND c.thread IS NOT NULL ORDER BY c.updated_at DESC LIMIT 200`,
+									params: [instance]
+								})
 							]);
 							return { seen: seenRows, stored: convRows };
 						})

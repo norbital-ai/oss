@@ -5,7 +5,7 @@
 import { parse as protocolResults, PGlite, protocol } from '@electric-sql/pglite';
 import { btree_gist } from '@electric-sql/pglite/contrib/btree_gist';
 import { vector } from '@electric-sql/pglite-pgvector';
-import { Context, Duration, Effect, Layer, Option, Schema, type Scope } from 'effect';
+import { Context, Duration, Effect, Layer, Option, Predicate, Schema, type Scope } from 'effect';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -182,11 +182,20 @@ const DUMP_IDLE_MILLIS = 7 * 86_400_000;
 // The machine's dump, else initdb once and keep it (written whole, then renamed, so no process reads half of one). A
 // read marks the dump used; a new one removes the dumps idle past `DUMP_IDLE_MILLIS`, so builds that come and go
 // (every relink is another key) do not pile up.
+const isMissing = (error: unknown): boolean =>
+	Predicate.hasProperty(error, 'code') && error.code === 'ENOENT';
 const dump = Effect.gen(function* () {
 	const file = yield* Effect.tryPromise({ try: pristineFile, catch: db_error });
 	const kept = yield* Effect.tryPromise(() => readFile(file)).pipe(Effect.option);
 	if (Option.isSome(kept)) {
-		yield* Effect.tryPromise(() => utimes(file, new Date(), new Date())).pipe(Effect.ignore);
+		yield* Effect.tryPromise({
+			try: () => utimes(file, new Date(), new Date()),
+			catch: (cause) => cause
+		}).pipe(
+			Effect.catchIf(isMissing, () => Effect.void),
+			Effect.tapCause(Effect.logWarning),
+			Effect.ignore
+		);
 		return new Blob([new Uint8Array(kept.value)]);
 	}
 	const blob = yield* initdb;
@@ -199,7 +208,10 @@ const dump = Effect.gen(function* () {
 			for (const name of await readdir(dirname(file))) {
 				const other = join(dirname(file), name),
 					// another process may remove it first
-					info = await stat(other).catch(() => undefined);
+					info = await stat(other).catch((error: unknown) => {
+						if (isMissing(error)) return undefined;
+						throw error;
+					});
 				if (other !== file && info !== undefined && Date.now() - info.mtimeMs > DUMP_IDLE_MILLIS)
 					await rm(other, { force: true });
 			}
@@ -311,14 +323,12 @@ export const PgliteDb = {
 								// A queued callback must observe cancellation; a running native statement must finish
 								// before its callback can throw and the driver can complete rollback.
 								Effect.ensuring(
-									Effect.tryPromise({
-										try: () =>
-											pending.then(
-												() => undefined,
-												() => undefined
-											),
-										catch: db_error
-									}).pipe(Effect.ignore)
+									Effect.promise(() =>
+										pending.then(
+											() => undefined,
+											() => undefined
+										)
+									)
 								)
 							);
 						})

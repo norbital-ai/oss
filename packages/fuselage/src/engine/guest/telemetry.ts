@@ -20,7 +20,12 @@ export const readLog = (logs: LogsShape, query: LogQuery) =>
 		);
 /** A run's latest log lines, oldest first; a store that cannot answer says so in place of the lines, never as an empty log. */
 export const runLog = (logs: LogsShape, run: string, after?: string) =>
-	readLog(logs, { run, limit: LIMITS.runLog.lines, ...(after === undefined ? {} : { after }) }).pipe(
+	readLog(
+		logs,
+		after === undefined
+			? { run, limit: LIMITS.runLog.lines }
+			: { run, limit: LIMITS.runLog.lines, after }
+	).pipe(
 		Effect.map((lines) => lines.toReversed()),
 		Effect.catch((error) => Effect.succeed(error.message))
 	);

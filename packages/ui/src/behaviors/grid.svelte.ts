@@ -400,37 +400,43 @@ export type InlineEdit = ReturnType<typeof create_inline_edit>;
  * commits, Escape reverts and focus restores to the originating cell.
  */
 export function create_inline_edit(options: InlineEditOptions) {
-	let editing = $state<string | null>(null);
-	let draft = $state('');
-	let originEl: HTMLElement | null = null;
-	let selectAllOnMount = false;
+	let session = $state<{
+		readonly id: string;
+		draft: string;
+		readonly originEl: HTMLElement | null;
+		readonly selectAll: boolean;
+	} | null>(null);
 
-	function restoreOrigin(): void {
-		const el = originEl;
-		originEl = null;
+	function restoreOrigin(el: HTMLElement | null): void {
 		if (el !== null && el.isConnected) {
 			queueMicrotask(() => el.focus({ preventScroll: true }));
 		}
 	}
 
-	function begin(id: string, reason: InlineEditReason, initial?: string, origin?: HTMLElement | null): void {
+	function begin(id: string, _reason: InlineEditReason, initial?: string, origin?: HTMLElement | null): void {
 		if (options.disabled?.(id)) return;
-		originEl = origin ?? (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null);
-		editing = id;
-		draft = initial ?? options.value(id);
-		selectAllOnMount = initial === undefined;
+		const originEl =
+			origin ??
+			(typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+				? document.activeElement
+				: null);
+		session = {
+			id,
+			draft: initial ?? options.value(id),
+			originEl,
+			selectAll: initial === undefined
+		};
 	}
 
 	function end(reason: InlineEditReason, save = true): boolean {
-		const id = editing;
-		if (id === null) return false;
+		const active = session;
+		if (active === null) return false;
 		if (save) {
-			const ok = options.commit(id, draft, reason);
+			const ok = options.commit(active.id, active.draft, reason);
 			if (ok === false) return false;
 		}
-		editing = null;
-		draft = '';
-		if (reason !== 'focus-out') restoreOrigin();
+		session = null;
+		if (reason !== 'focus-out') restoreOrigin(active.originEl);
 		return true;
 	}
 
@@ -440,22 +446,22 @@ export function create_inline_edit(options: InlineEditOptions) {
 
 	const input: Attachment<HTMLInputElement | HTMLTextAreaElement> = (el) => {
 		el.focus({ preventScroll: true });
-		if (selectAllOnMount) el.select();
+		if (session?.selectAll) el.select();
 		else el.setSelectionRange(el.value.length, el.value.length);
 	};
 
 	return {
 		get editing() {
-			return editing;
+			return session?.id ?? null;
 		},
 		get draft() {
-			return draft;
+			return session?.draft ?? '';
 		},
 		set draft(value: string) {
-			draft = value;
+			if (session !== null) session.draft = value;
 		},
 		is_editing(id: string): boolean {
-			return editing === id;
+			return session?.id === id;
 		},
 		begin,
 		commit: (reason: InlineEditReason = 'imperative') => end(reason, true),
@@ -463,13 +469,13 @@ export function create_inline_edit(options: InlineEditOptions) {
 		input,
 		cell_attrs(id: string) {
 			return {
-				'data-editing': editing === id ? '' : undefined,
+				'data-editing': session?.id === id ? '' : undefined,
 				ondblclick: (event: MouseEvent) => {
 					const target = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
 					begin(id, 'double-click', undefined, target);
 				},
 				onkeydown: (event: KeyboardEvent) => {
-					if (editing === id || event.isComposing) return;
+					if (session?.id === id || event.isComposing) return;
 					const target = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
 					if (event.key === 'F2' || event.key === 'Enter') {
 						event.preventDefault();
@@ -485,10 +491,14 @@ export function create_inline_edit(options: InlineEditOptions) {
 		},
 		input_attrs() {
 			return {
-				value: draft,
+				value: session?.draft ?? '',
 				oninput: (event: Event) => {
-					if (event.currentTarget instanceof HTMLInputElement || event.currentTarget instanceof HTMLTextAreaElement) {
-						draft = event.currentTarget.value;
+					if (
+						session !== null &&
+						(event.currentTarget instanceof HTMLInputElement ||
+							event.currentTarget instanceof HTMLTextAreaElement)
+					) {
+						session.draft = event.currentTarget.value;
 					}
 				},
 				onkeydown: (event: KeyboardEvent) => {
@@ -502,7 +512,7 @@ export function create_inline_edit(options: InlineEditOptions) {
 						event.stopPropagation();
 						cancel('escape-key');
 					} else if (event.key === 'Tab') {
-						const id = editing;
+						const id = session?.id ?? null;
 						if (id !== null && end('tab-key', true)) {
 							event.preventDefault();
 							options.on_tab?.(id, event.shiftKey ? -1 : 1);
@@ -510,7 +520,7 @@ export function create_inline_edit(options: InlineEditOptions) {
 					}
 				},
 				onblur: () => {
-					if (editing !== null) end('focus-out', true);
+					if (session !== null) end('focus-out', true);
 				}
 			};
 		}

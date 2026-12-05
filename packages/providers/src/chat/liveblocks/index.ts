@@ -28,7 +28,7 @@ const plain = (body: CommentBody) =>
 		)
 		.join('\n');
 
-export const liveblocks: ChatPlatform = {
+export const liveblocks: ChatPlatform<'history'> = {
 	id: 'liveblocks',
 	name: { en: 'Liveblocks', zh: 'Liveblocks' },
 	description: { en: 'Room comment threads', zh: '房间评论串' },
@@ -77,7 +77,7 @@ export const liveblocks: ChatPlatform = {
 						}))
 					})
 		});
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'history'> = {
 			account: botUserId,
 			async deliver(request, body) {
 				let event: WebhookEvent;

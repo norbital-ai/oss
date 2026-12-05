@@ -423,10 +423,9 @@ const MAX_REDIRECTS = 5,
 	TIMEOUT_MS = 30_000;
 
 type PublicRequestOptions = {
-	resolve?: Resolve;
-	request?: RequestPage;
-	allowLoopback?: boolean;
-	loopbackOnly?: boolean;
+	readonly resolve?: Resolve;
+	readonly request?: RequestPage;
+	readonly reach?: 'public' | 'public_or_loopback' | 'loopback_only';
 };
 
 /** One request under the policy, every redirect hop re-checked; its caller owns the wall and interruption. */
@@ -450,14 +449,15 @@ const guarded = (
 			try: () => new URL(request.url),
 			catch: () => FacilityFailure.invalid('The request URL is invalid.')
 		});
+		const reach = options.reach ?? 'public';
 		let method = request.method.toUpperCase(),
 			body = request.body;
 		for (let hop = 0; hop <= limits.redirects; hop++) {
-			if (options.loopbackOnly === true && !isLoopbackName(unbracket(target.hostname)))
+			if (reach === 'loopback_only' && !isLoopbackName(unbracket(target.hostname)))
 				return yield* Effect.fail(
 					FacilityFailure.invalid(`This host reaches loopback only, not ${target.hostname}.`)
 				);
-			const addresses = yield* public_addresses(target, options.resolve, options.allowLoopback);
+			const addresses = yield* public_addresses(target, options.resolve, reach !== 'public');
 			const response = yield* send(
 				target,
 				addresses,
@@ -503,7 +503,7 @@ export const http_port: HttpPort = {
 /** Outbound HTTP to this machine only (the test kit): every hop to another host is refused. */
 export const loopback_http_port: HttpPort = {
 	fetch: (request, limits, signal) =>
-		Effect.runPromise(guarded(request, limits, { allowLoopback: true, loopbackOnly: true }), {
+		Effect.runPromise(guarded(request, limits, { reach: 'loopback_only' }), {
 			signal
 		})
 };

@@ -10,7 +10,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Diagnostic, DiagnosticCategory, Project } from '@typescript/native/unstable/async';
 import type { SourceFile } from '@typescript/native/unstable/ast';
-import { Duration, Effect, Hash, Schema } from 'effect';
+import { Duration, Effect, Hash, Predicate, Schema } from 'effect';
 import { componentOf, redirectOf, redirectText, shadow, shims, type Shadow } from './svelte.ts';
 
 /** An editor's position: workspace-relative path, 1-based line and column. A dependency's path is `node_modules/…`. */
@@ -19,6 +19,7 @@ export type LangPosition = {
 	readonly line: number;
 	readonly column: number;
 };
+/** A TypeScript language-service diagnostic positioned in a workspace file or dependency. */
 export type LangDiagnostic = LangPosition & {
 	readonly code: number;
 	readonly category: 'error' | 'warning' | 'suggestion' | 'message';
@@ -34,6 +35,7 @@ const DIAGNOSTICS = 500;
 
 // ── a workspace held in a process: its virtual root ──
 
+/** A workspace held in a TypeScript API server process: its virtual root, source files, Svelte shadows, directory index and lifecycle state. */
 export type Held = {
 	readonly tenant: string;
 	readonly key: string;
@@ -262,8 +264,10 @@ export function filesystem(roots: ReadonlyMap<string, Held>) {
 						if (kind?.isFile()) files.add(e.name);
 						else if (kind?.isDirectory()) directories.add(e.name);
 					}
-				} catch {
-					// a missing directory lists as empty
+				} catch (cause) {
+					const code = Predicate.hasProperty(cause, 'code') ? cause.code : undefined;
+					if (code !== 'ENOENT' && code !== 'ENOTDIR')
+						Effect.runSync(Effect.logWarning(`filesystem could not list ${real}`, cause));
 				}
 			return { files: [...files], directories: [...directories] };
 		},
@@ -460,7 +464,9 @@ export const check_workspace = Effect.fn('fuselage.check_workspace')(function* (
 				})
 			),
 		(api) =>
-			Effect.promise(() => api.close().catch(() => undefined)).pipe(
+			Effect.tryPromise({ try: () => api.close(), catch: (cause) => cause }).pipe(
+				Effect.tapCause(Effect.logWarning),
+				Effect.ignore,
 				Effect.timeoutOption(Duration.seconds(5))
 			)
 	);

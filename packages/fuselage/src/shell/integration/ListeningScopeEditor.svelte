@@ -5,7 +5,6 @@
 	conflict badges when multiple envoys share one channel.
 -->
 <script lang="ts">
-	import { Effect } from 'effect';
 	import { observe_once } from '@norbital-ai/ui/effect';
 	import { Badge, Button, Checkbox, Combobox, Icon, Input, Spinner } from '@norbital-ai/ui';
 	import { Cluster, Inline, Stack } from '@norbital-ai/ui/layout';
@@ -59,21 +58,23 @@
 	const isEmail = $derived(driver === 'email');
 	const dmMode = $derived<Mode>(value?.dm?.mode ?? 'all');
 	const groupMode = $derived<Mode>(value?.groups?.mode ?? 'all');
-	const selectedTeams = $derived<readonly string[]>(value?.dm?.teams ?? []);
-	const selectedMembers = $derived<readonly string[]>(value?.dm?.members ?? []);
-	const selectedHandles = $derived<readonly string[]>(value?.dm?.handles ?? []);
-	const selectedGroups = $derived<readonly GroupEntry[]>(value?.groups?.threads ?? []);
+	const selectedTeams = $derived<readonly string[]>(
+		value?.dm?.mode === 'selected' ? (value.dm.teams ?? []) : []
+	);
+	const selectedMembers = $derived<readonly string[]>(
+		value?.dm?.mode === 'selected' ? (value.dm.members ?? []) : []
+	);
+	const selectedHandles = $derived<readonly string[]>(
+		value?.dm?.mode === 'selected' ? (value.dm.handles ?? []) : []
+	);
+	const selectedGroups = $derived<readonly GroupEntry[]>(
+		value?.groups?.mode === 'selected' ? (value.groups.threads ?? []) : []
+	);
 	const selectedGroupIds = $derived(new Set(selectedGroups.map((g) => g.id)));
 
-	const emptyThreads: {
-		readonly groups: readonly { readonly id: string; readonly label: string; readonly last_at?: string }[];
-		readonly dms: readonly { readonly id: string; readonly handle: string; readonly label: string; readonly last_at?: string }[];
-	} = { groups: [], dms: [] };
 	const threads = observe_once(() => {
 		const id = instance;
-		return id === ''
-			? null
-			: client.threads().pipe(Effect.catch(() => Effect.succeed(emptyThreads)));
+		return id === '' ? null : client.threads();
 	});
 
 	let handleDraft = $state('');
@@ -412,11 +413,26 @@
 						</Button>
 					</div>
 
+					{#if threads.error !== undefined}
+						<div class="flex flex-wrap items-center justify-between gap-2 rounded-control border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert">
+							<span class="min-w-0 flex-1">{threads.error.message}</span>
+							<Button
+								type="button"
+								variant="outline"
+								class="h-7 px-2 text-xs"
+								disabled={disabled || threads.loading}
+								onclick={() => threads.refetch()}
+							>
+								{t('Try again')}
+							</Button>
+						</div>
+					{/if}
+
 					{#if threads.loading && allGroupChoices.length === 0}
 						<Inline gap="xs" align="center" class="py-2 text-meta">
 							<Spinner class="size-3.5" /><span>{t('Loading groups…')}</span>
 						</Inline>
-					{:else if allGroupChoices.length === 0}
+					{:else if allGroupChoices.length === 0 && threads.error === undefined}
 						<p class="py-1 text-meta">
 							{t('No groups found yet. Pair the channel, send a message in a group, or add a group ID below.')}
 						</p>

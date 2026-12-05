@@ -2,6 +2,7 @@
 // ports served around them. Every port is Promise + AbortSignal; a throw is a facility failure (`FacilityFailure`,
 // `Unavailable`), never a release's own class. Every key of `Facilities` is required: `satisfies Facilities` turns a
 // missing one into a type error, `off` is the only way to leave a member out, and `mail` has no `off`.
+import { Cache, Effect, Option } from 'effect';
 import type { AiPort, EmbeddingsPort } from './ai.ts';
 import type { AuditPort } from './audit.ts';
 import type { HostTenantDb } from './db.ts';
@@ -93,22 +94,57 @@ export type PreviewPdfOptions = { page?: PaperSize; landscape?: boolean };
  */
 export type ConvertSource =
 	{ readonly markdown: string } | { readonly html: string } | { readonly layout_html: string };
+type IngestCommonOptions = {
+	readonly password?: string;
+	/** A path inside an archive (zip, tar, tar.gz; on into one inside it): that file read as its own type; a folder lists its files. */
+	readonly entry?: string;
+};
 /**
  * How an ingest reads: `pictures: false` reads a PDF's text alone, `page` one PDF page as a picture, `password` opens a
  * locked PDF or Office file for this read; for audio, `diarize` tells speakers apart (default true), `language` a
  * BCP 47 hint, `speakers` how many there are when known, `prompt` context such as names and vocabulary.
  */
-export type IngestOptions = {
-	pictures?: boolean;
-	page?: number;
-	password?: string;
-	/** A path inside an archive (zip, tar, tar.gz; on into one inside it): that file read as its own type; a folder lists its files. */
-	entry?: string;
-	diarize?: boolean;
-	language?: string;
-	speakers?: number;
-	prompt?: string;
-};
+export type IngestOptions = IngestCommonOptions &
+	(
+		| {
+				readonly pictures?: boolean;
+				readonly page?: never;
+				readonly diarize?: never;
+				readonly language?: never;
+				readonly speakers?: never;
+				readonly prompt?: never;
+		  }
+		| {
+				readonly page: number;
+				readonly pictures?: never;
+				readonly diarize?: never;
+				readonly language?: never;
+				readonly speakers?: never;
+				readonly prompt?: never;
+		  }
+		| {
+				readonly diarize?: boolean;
+				readonly language?: string;
+				readonly speakers?: number;
+				readonly prompt?: string;
+				readonly pictures?: never;
+				readonly page?: never;
+		  }
+	);
+/**
+ * A file submitted to `ConvertPort.ingest`: either raw `bytes` the caller holds or a stored `key` the host resolves
+ * to bytes so nothing large crosses into a cell.
+ */
+export type IngestFile = {
+	readonly sha256: string;
+	readonly name: string;
+	readonly mime: string;
+	/** Whose it is: a burst of one tenant's files waits behind that tenant's own. */
+	readonly lane?: string;
+} & (
+	| { readonly bytes: Uint8Array | ReadableStream<Uint8Array>; readonly key?: never }
+	| { readonly key: string; readonly bytes?: never }
+);
 /**
  * The document converter behind `ctx.convert.document` (optional; absent → `unavailable`). `targets` is what this host
  * serves, checked at start against `workspace.convert.to`. `reference` is the bytes of a styling document (docx, pptx, odt).
@@ -131,16 +167,7 @@ export interface ConvertPort {
 		signal: AbortSignal
 	): Promise<Uint8Array>;
 	ingest?(
-		file: {
-			sha256: string;
-			name: string;
-			mime: string;
-			/** Bytes the caller holds, or else `key`: a stored file the host reads, so nothing large crosses into a cell. */
-			bytes?: Uint8Array | ReadableStream<Uint8Array>;
-			key?: string;
-			/** Whose it is: a burst of one tenant's files waits behind that tenant's own. */
-			lane?: string;
-		},
+		file: IngestFile,
 		options: IngestOptions,
 		signal: AbortSignal
 	): Promise<Ingested | { readonly unsupported: string }>;
@@ -215,20 +242,34 @@ export function six_digits(): string {
  * tests). `fixed` is `123456`.
  */
 export function logged_phone(log: (line: string) => void, fixed = false): PhoneVerifier {
-	const codes = new Map<string, { code: string; until: number }>();
+	const codes = Effect.runSync(
+		Cache.make<string, string>({
+			capacity: 1024,
+			lookup: () => Effect.succeed(''),
+			timeToLive: SIGN_IN_CODE_MS
+		})
+	);
 	return {
 		via: ['sms', 'whatsapp'],
-		async start(to, via) {
-			const code = fixed ? '123456' : six_digits();
-			codes.set(to, { code, until: Date.now() + SIGN_IN_CODE_MS });
-			log(`${via} → ${to}: Your Norbital code is ${code}. (sign-in code ${code})`);
-		},
-		async check(to, code) {
-			const held = codes.get(to);
-			if (held === undefined || held.until <= Date.now() || held.code !== code) return false;
-			codes.delete(to);
-			return true;
-		}
+		start: (to, via, signal) =>
+			Effect.runPromise(
+				Effect.gen(function* () {
+					const code = fixed ? '123456' : six_digits();
+					yield* Cache.set(codes, to, code);
+					log(`${via} → ${to}: Your Norbital code is ${code}. (sign-in code ${code})`);
+				}),
+				{ signal }
+			),
+		check: (to, code, signal) =>
+			Effect.runPromise(
+				Effect.gen(function* () {
+					const held = yield* Cache.getOption(codes, to);
+					if (Option.isNone(held) || held.value !== code) return false;
+					yield* Cache.invalidate(codes, to);
+					return true;
+				}),
+				{ signal }
+			)
 	};
 }
 /** Turnstile-style bot protection: the public site key the widget renders, and the server-side check. */

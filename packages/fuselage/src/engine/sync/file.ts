@@ -226,6 +226,8 @@ const ReadResult = Schema.Struct({
 	related: Schema.optionalKey(Schema.Record(Schema.String, Rows))
 });
 const WriteResult = Schema.Union([
+	Schema.Undefined,
+	Schema.Null,
 	Schema.Struct({
 		document: Schema.Union([
 			Schema.Struct({ markdown: Schema.String }),
@@ -309,19 +311,21 @@ const body = Effect.fn('FileSyncs.body')(function* (
 										answered.failure.message
 									)
 						)
-					: x._tag === 'stream.flush' && onStreamRows !== undefined
+					: x._tag === 'file.emit' && onStreamRows !== undefined
 						? onStreamRows(x.rows).pipe(
-								Effect.as<CrossAnswer>({ ok: true, value: { yield: false } }),
+								Effect.as<CrossAnswer>({ ok: true, value: null }),
 								Effect.catch((error) =>
 									Effect.succeed(
 										refused(error instanceof FuselageError ? error.code : 'internal', error.message)
 									)
 								)
 							)
-						: (kind === 'parse' && x._tag === 'files.get') ||
-							  (kind === 'syncWrite' && (x._tag === 'files.get' || x._tag === 'files.image'))
-							? facilities.dispatch(x)
-							: Effect.succeed(refused('unsupported', `a sync body cannot ${x._tag}`))
+						: x._tag === 'scan.checkpoint'
+							? Effect.succeed<CrossAnswer>({ ok: true, value: { yield: false } })
+							: (kind === 'parse' && x._tag === 'files.get') ||
+								  (kind === 'syncWrite' && (x._tag === 'files.get' || x._tag === 'files.image'))
+								? facilities.dispatch(x)
+								: Effect.succeed(refused('unsupported', `a sync body cannot ${x._tag}`))
 			);
 		})
 	};
@@ -452,21 +456,14 @@ const importFile = Effect.fn('FileSyncs.import')(function* (
 	const records = decoded.records;
 
 	// `read` turns records into rows; without it each record is its row (matched by the model's key)
-	const streamedRead: Obj[] = [];
 	const read: typeof ReadResult.Type =
 		s.entry.read === true
-			? yield* body('syncRead', target, { records, context }, caller, (chunk) =>
-					Schema.decodeUnknownEffect(Rows)(chunk).pipe(
-						Effect.mapError(bad_answer(`${target}'s read stream`)),
-						Effect.tap((decoded) => Effect.sync(() => streamedRead.push(...decoded))),
-						Effect.asVoid
-					)
-				).pipe(
+			? yield* body('syncRead', target, { records, context }, caller).pipe(
 					Effect.flatMap(Schema.decodeUnknownEffect(ReadResult)),
 					Effect.mapError((e) => (Schema.isSchemaError(e) ? bad_answer(`${target}'s read`)(e) : e))
 				)
 			: { rows: records.map((r) => ({ ...rowOf(m, s.model, r), $at: r['$at'] ?? 0 })) };
-	const combinedRows = streamedRead.length > 0 ? [...streamedRead, ...read.rows] : read.rows;
+	const combinedRows = read.rows;
 	const found = [...decoded.findings, ...(read.findings ?? [])];
 	if (found.some((x) => x.severity === 'refuse')) return { applied: false, findings: found };
 
@@ -476,6 +473,17 @@ const importFile = Effect.fn('FileSyncs.import')(function* (
 		at = kept.map((r) => (typeof r['$at'] === 'number' ? r['$at'] : 0)),
 		rows = kept.map(({ $at: _at, $deleted: _deleted, ...r }) => r),
 		gone = combinedRows.filter((r) => r['$deleted'] === true);
+	if (rows.length > LIMITS.act.rows)
+		return {
+			applied: false,
+			findings: [
+				{
+					at: 0,
+					message: `File import exceeds the atomic single-transaction cap of ${LIMITS.act.rows} rows (${rows.length} rows).`,
+					severity: 'refuse'
+				}
+			]
+		};
 	if ((read.scope !== undefined || gone.length > 0) && key.length === 0)
 		return yield* Effect.fail(
 			FuselageError.make(
@@ -501,66 +509,7 @@ const importFile = Effect.fn('FileSyncs.import')(function* (
 					}
 				}
 			: { model: model, verb: 'create' as const, input: list };
-	const FILE_COMMIT_CHUNK = 1_000;
-	if (rows.length > FILE_COMMIT_CHUNK && prune.length === 0 && related.length === 0) {
-		let created = 0,
-			updated = 0,
-			deleted = 0;
-		for (let offset = 0; offset < rows.length; offset += FILE_COMMIT_CHUNK) {
-			const chunk = rows.slice(offset, offset + FILE_COMMIT_CHUNK);
-			const chunkKey = `${caller.key}:chunk:${offset}`;
-			const { outcome } = yield* calls.acts({
-				name: `${s.model}.sync.${s.sync}`,
-				acts: [verbOf(s.model, chunk)],
-				key: chunkKey,
-				issuedAt: caller.bindings.now,
-				authority: caller.authority,
-				bindings: caller.bindings,
-				invocationId: chunkKey,
-				from: 'Server'
-			});
-			if (outcome.kind === 'refused' || outcome.kind === 'conflict') {
-				const field = outcome.kind === 'refused' ? outcome.field : undefined,
-					k = field === undefined ? undefined : columns[field];
-				return {
-					applied: false,
-					findings: [
-						{
-							at:
-								outcome.kind === 'refused' && outcome.row !== undefined
-									? (at[offset + outcome.row] ?? 0)
-									: 0,
-							...(field === undefined
-								? {}
-								: { field: k === undefined ? field : headerOf(field, captions) }),
-							message:
-								outcome.kind === 'refused'
-									? outcome.message
-									: 'Another change touched these rows; import again.',
-							severity: 'refuse'
-						}
-					]
-				};
-			}
-			if (outcome.kind === 'pending_approval') return { pending_approval: true, findings: found };
-			if (outcome.kind !== 'committed')
-				return yield* Effect.fail(
-					FuselageError.make(outcome.kind, 'commit', `The import ended ${outcome.kind}.`)
-				);
-			const main = EffectArray.isArray<Json | undefined>(outcome.output) ? outcome.output[0] : null;
-			const actions = (
-				Predicate.isObject(main) && EffectArray.isArray(main['rows']) ? main['rows'] : []
-			)
-				.filter((x) => Predicate.isObject(x))
-				.map((r) => r['action']);
-			created += EffectArray.isArray<typeof main>(main)
-				? main.length
-				: actions.filter((x) => x === 'created').length;
-			updated += actions.filter((x) => x === 'updated').length;
-			deleted += actions.filter((x) => x === 'deleted').length;
-		}
-		return { applied: true, created, updated, deleted, findings: found };
-	}
+	// Atomic single-transaction commit (bounded by LIMITS.act.rows = 10,000; parts() chunks SQL statements inside 1 tx).
 	const acts = [
 		...(rows.length === 0 && prune.length === 0
 			? []
@@ -676,7 +625,7 @@ const exportFile = Effect.fn('FileSyncs.export')(function* (
 					caller,
 					(chunk) =>
 						Schema.decodeUnknownEffect(Rows)(chunk).pipe(
-							Effect.mapError(bad_answer(`${target}'s write stream`)),
+							Effect.mapError(bad_answer(`${target}'s emit`)),
 							Effect.tap((decoded) => Effect.sync(() => streamedExport.push(...decoded))),
 							Effect.asVoid
 						)
@@ -685,7 +634,7 @@ const exportFile = Effect.fn('FileSyncs.export')(function* (
 					Effect.mapError((e) => (Schema.isSchemaError(e) ? bad_answer(`${target}'s write`)(e) : e))
 				)
 			: null;
-	if (written !== null && 'document' in written && input.mode === 'export') {
+	if (written !== null && written !== undefined && 'document' in written && input.mode === 'export') {
 		const to =
 			CONVERT_TARGETS.find((target) => target === input.to) ??
 			(input.to === undefined ? m.workspace.convert?.to[0] : undefined);
@@ -724,11 +673,13 @@ const exportFile = Effect.fn('FileSyncs.export')(function* (
 						Effect.mapError((error) => FuselageError.make('internal', 'decode', error.message, error))
 					)).rows;
 				})
-			: 'document' in written
-				? []
-				: streamedExport.length > 0
-					? [...streamedExport, ...written]
-					: written;
+			: written === undefined
+				? streamedExport
+				: 'document' in written
+					? []
+					: streamedExport.length > 0
+						? [...streamedExport, ...written]
+						: written;
 	const writable = parsersOf(s.entry).flatMap((p) => FORMATS.filter((x) => x === p));
 	const requested = input.to;
 	const format =

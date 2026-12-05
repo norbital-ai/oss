@@ -8,7 +8,7 @@
 <script lang="ts">
 	import { tourAnchor } from '../shell/tour-dom.ts';
 	import { Effect } from 'effect';
-	import type { ComponentProps, Snippet } from 'svelte';
+	import { untrack, type ComponentProps, type Snippet } from 'svelte';
 	import { fork } from '@norbital-ai/ui/effect';
 	import { watch } from '@norbital-ai/ui/behaviors';
 	import { Button, confirm_action, Icon, Sheet, Tabs } from '@norbital-ai/ui';
@@ -147,31 +147,42 @@
 	const setupClient = $derived(id === null ? null : client(id));
 	const storedStatus = $derived(decodeStoredStatus(instance?.status));
 
-	let panel = $state<'pair' | 'manage' | null>(null);
-	let sheetTab = $state<'connection' | 'settings' | 'history'>('connection');
-	let setupFooter = $state<Snippet | null>(null);
-	let busy = $state(false);
-	let error = $state<string | null>(null);
-	let pairedNow = $state(false);
-	let disconnectedLocally = $state(false);
+	type SheetTab = 'connection' | 'settings' | 'history';
+	type PanelState =
+		| null
+		| {
+				readonly kind: 'pair' | 'manage';
+				readonly tab: SheetTab;
+				readonly footer: Snippet | null;
+		  };
+	type OperationState =
+		| { readonly _tag: 'idle' }
+		| { readonly _tag: 'busy' }
+		| { readonly _tag: 'failed'; readonly message: string };
+
+	let panel = $state<PanelState>(null);
+	let op = $state<OperationState>({ _tag: 'idle' });
+	let transition = $state<'none' | 'paired_now' | 'disconnected_locally'>('none');
+
+	const busy = $derived(op._tag === 'busy');
+	const error = $derived(op._tag === 'failed' ? op.message : null);
+	const sheetTab = $derived<SheetTab>(panel?.tab ?? 'connection');
+	const setupFooter = $derived<Snippet | null>(panel?.footer ?? null);
+	const setSetupFooter = (snippet: Snippet | null): void => {
+		untrack(() => {
+			if (panel !== null && panel.footer !== snippet) panel = { ...panel, footer: snippet };
+		});
+	};
 
 	const hasSettingsTab = $derived(settings !== undefined || manage !== undefined);
 	const hasHistoryTab = $derived(history !== undefined);
 	const hasSheetTabs = $derived(hasSettingsTab || hasHistoryTab);
 
 	watch(
-		() => panel,
-		(next) => {
-			if (next === null) setupFooter = null;
-		}
-	);
-
-	watch(
 		() => id,
 		() => {
-			error = null;
-			pairedNow = false;
-			disconnectedLocally = false;
+			if (op._tag === 'failed') op = { _tag: 'idle' };
+			transition = 'none';
 			if (id === null) panel = null;
 		}
 	);
@@ -182,32 +193,38 @@
 		status: InstanceStatus | null
 	) => {
 		if (state === 'connected') {
-			disconnectedLocally = false;
 			if (previous !== undefined && previous !== 'connected' && previous !== 'reconnecting') {
-				pairedNow = true;
-				if (panel === 'pair') panel = null;
+				transition = 'paired_now';
+				if (panel?.kind === 'pair') panel = null;
+			} else if (transition === 'disconnected_locally') {
+				transition = 'none';
 			}
-		} else {
-			pairedNow = false;
-			if (state === 'pairing' || state === 'connecting') disconnectedLocally = false;
+		} else if (state === 'pairing' || state === 'connecting') {
+			transition = 'none';
+		} else if (transition === 'paired_now') {
+			transition = 'none';
 		}
 		on_state_change?.(state, previous, status);
 	};
 
 	const settle = <A,>(work: Effect.Effect<A, { readonly message: string }>) =>
 		Effect.suspend(() => {
-			busy = true;
-			error = null;
+			op = { _tag: 'busy' };
 			return work.pipe(
-				Effect.catch((cause) =>
+				Effect.matchEffect({
+					onFailure: (cause) =>
+						Effect.sync(() => {
+							releaseSignIn();
+							op = { _tag: 'failed', message: cause.message };
+						}),
+					onSuccess: () =>
+						Effect.sync(() => {
+							op = { _tag: 'idle' };
+						})
+				}),
+				Effect.onInterrupt(() =>
 					Effect.sync(() => {
-						releaseSignIn();
-						error = cause.message;
-					})
-				),
-				Effect.ensuring(
-					Effect.sync(() => {
-						busy = false;
+						op = { _tag: 'idle' };
 					})
 				)
 			);
@@ -222,9 +239,8 @@
 						Effect.sync(() => {
 							if (createdId !== null) {
 								made = createdId;
-								disconnectedLocally = false;
-								sheetTab = 'connection';
-								panel = 'pair';
+								transition = 'none';
+								panel = { kind: 'pair', tab: 'connection', footer: panel?.footer ?? null };
 							}
 						})
 					)
@@ -239,11 +255,9 @@
 	): void {
 		const target = id;
 		if (target === null || busy || readonly) return;
-		error = null;
-		pairedNow = false;
-		disconnectedLocally = false;
-		sheetTab = 'connection';
-		panel = 'pair';
+		op = { _tag: 'idle' };
+		transition = 'none';
+		panel = { kind: 'pair', tab: 'connection', footer: panel?.footer ?? null };
 		const offered = effectiveProviders.filter((p) => p.available !== false);
 		const sole = effectiveProviders.length === 1 ? offered[0] : undefined;
 		if (sole !== undefined && sole.setup.kind === 'oauth') {
@@ -283,8 +297,7 @@
 									yield* source === null
 										? client(target).unpair().pipe(Effect.asVoid)
 										: source.unpair();
-									pairedNow = false;
-									if (connected) disconnectedLocally = true;
+									transition = connected ? 'disconnected_locally' : 'none';
 									panel = null;
 								})
 							)
@@ -312,8 +325,7 @@
 										Effect.sync(() => {
 											made = null;
 											panel = null;
-											pairedNow = false;
-											disconnectedLocally = false;
+											transition = 'none';
 										})
 									)
 								)
@@ -334,11 +346,14 @@
 			on_manage();
 			return;
 		}
-		if (panel === 'manage') {
+		if (panel?.kind === 'manage') {
 			panel = null;
 		} else {
-			sheetTab = hasSettingsTab ? 'settings' : 'connection';
-			panel = 'manage';
+			panel = {
+				kind: 'manage',
+				tab: hasSettingsTab ? 'settings' : 'connection',
+				footer: panel?.footer ?? null
+			};
 		}
 	}
 
@@ -362,8 +377,7 @@
 				startConnect(effectiveProviders, source);
 				break;
 			case 'continue':
-				sheetTab = 'connection';
-				panel = 'pair';
+				panel = { kind: 'pair', tab: 'connection', footer: panel?.footer ?? null };
 				break;
 			case 'cancel':
 				unpairConnection(false, displayName, source);
@@ -393,11 +407,7 @@
 {/snippet}
 
 {#snippet card(source: IntegrationSetupProps | null)}
-	{@const rawStatus = source?.status ?? null}
-	{@const status =
-		rawStatus !== null && disconnectedLocally && rawStatus.state === 'unpaired' && rawStatus.code === undefined
-			? { ...rawStatus, code: 'disconnected' }
-			: rawStatus}
+	{@const status = source?.status ?? null}
 	{@const effectiveProviders =
 		status?.providers !== undefined && status.providers.length > 0 ? status.providers : providers}
 	{@const offered = effectiveProviders.filter((p) => p.available !== false)}
@@ -422,21 +432,32 @@
 				: ''}
 	{@const working = busy || source?.busy === true}
 	{@const effectiveStored =
-		disconnectedLocally && (storedStatus === null || storedStatus.state === 'unpaired')
+		transition === 'disconnected_locally' &&
+		(status === null ? storedStatus === null || storedStatus.state === 'unpaired' : status.state === 'unpaired')
 			? { ...(storedStatus ?? {}), state: 'unpaired' as const, code: 'disconnected' }
 			: storedStatus}
-	{@const snapshot = resolveConnectionState({
-		installed: id !== null,
-		active: instance !== null && instance.id === id ? (instance.active ?? true) : true,
-		status,
-		storedStatus: effectiveStored,
-		busy: working,
-		error: error ?? source?.error ?? null,
-		available,
-		setupOpen: panel !== null,
-		canResume: on_resume !== undefined,
-		readonly
-	})}
+	{@const snapshot = resolveConnectionState(
+		id === null
+			? {
+					installed: false,
+					busy: working,
+					error: error ?? source?.error ?? null,
+					available,
+					readonly
+				}
+			: {
+					installed: true,
+					active: instance !== null && instance.id === id ? (instance.active ?? true) : true,
+					status,
+					storedStatus: effectiveStored,
+					busy: working,
+					error: error ?? source?.error ?? null,
+					available,
+					setupOpen: panel !== null,
+					canResume: on_resume !== undefined,
+					readonly
+				}
+	)}
 	{@const activeProvider = picked ?? offered[0]}
 
 	<Surface
@@ -466,7 +487,7 @@
 							{displayName}
 						</p>
 						{#if snapshot.phase === 'connected' && snapshot.account !== null && snapshot.account !== ''}
-							<p class="truncate text-meta" data-connection-success={pairedNow ? '' : undefined}>
+							<p class="truncate text-meta" data-connection-success={transition === 'paired_now' ? '' : undefined}>
 								{snapshot.account}
 							</p>
 						{:else if !available}
@@ -506,7 +527,7 @@
 						size="icon"
 						hint={t('Manage')}
 						aria-label={t('Manage')}
-						aria-expanded={panel === 'manage'}
+						aria-expanded={panel?.kind === 'manage'}
 						data-manage
 						onclick={openManage}
 					>
@@ -532,7 +553,7 @@
 		</div>
 
 		{#if presentation === 'inline' && panel !== null && source !== null}
-			<div class="border-t border-border pt-4" data-connector-panel={panel}>
+			<div class="border-t border-border pt-4" data-connector-panel={panel.kind}>
 				<Stack gap="md">
 					<Setup {...source} {setup} error={error ?? source.error} controls={false} />
 					{#if manage !== undefined}
@@ -620,7 +641,7 @@
 						{setup}
 						error={error ?? source.error}
 						controls={false}
-						on_footer={(snippet) => (setupFooter = snippet)}
+						on_footer={setSetupFooter}
 					/>
 				</div>
 			</Scroll>
@@ -667,13 +688,15 @@
 			{/snippet}
 
 			{#if panel !== null}
-				<div class="flex min-h-0 min-w-0 flex-1 flex-col" data-connector-panel={panel}>
+				<div class="flex min-h-0 min-w-0 flex-1 flex-col" data-connector-panel={panel.kind}>
 					{#if hasSheetTabs}
 						<Tabs
 							orientation="horizontal"
 							value={sheetTab}
 							on_value_change={(next) => {
-								if (next === 'connection' || next === 'settings' || next === 'history') sheetTab = next;
+								if (next === 'connection' || next === 'settings' || next === 'history') {
+									if (panel !== null && panel.tab !== next) panel = { ...panel, tab: next };
+								}
 							}}
 							tabs={[
 								{

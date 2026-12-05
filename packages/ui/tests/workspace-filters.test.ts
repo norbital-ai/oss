@@ -26,7 +26,9 @@ describe('release log windows', () => {
 		commit,
 		at,
 		message: '',
-		current
+		current,
+		origin: { kind: 'release' as const },
+		restore: { state: 'unavailable' as const }
 	});
 	const releases = [
 		release('aaa', '2026-10-01T00:00:00.000Z'),

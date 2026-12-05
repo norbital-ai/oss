@@ -20,7 +20,7 @@ import {
 } from '@norbital-ai/fuselage/tooling';
 import { canonical } from '@norbital-ai/store';
 import { clock_default, duration_seconds } from '@norbital-ai/store/vars';
-import { label_expression, label_paths } from '@norbital-ai/store/label';
+import { label_paths } from '@norbital-ai/store/label';
 
 export type Finding = { code: string; path: string; message: string; line?: number };
 const isList = <T>(v: T | readonly T[]): v is readonly T[] => Array.isArray(v);
@@ -183,8 +183,61 @@ const nestedArc = (k: unknown): boolean => {
 	);
 };
 
+/** Collects plain text fields compared with `eq` or `in` against non-empty string literal(s) inside a predicate. */
+const collectTextComparisons = (
+	pred: unknown,
+	fields: EngineManifest['models'][string]['fields'],
+	found: Map<string, Set<string>>
+): void => {
+	if (!Predicate.isObject(pred)) return;
+	for (const [key, value] of Object.entries(pred)) {
+		if (key === 'and' || key === 'or') {
+			if (Array.isArray(value))
+				for (const branch of value) collectTextComparisons(branch, fields, found);
+			continue;
+		}
+		if (key === 'not') {
+			collectTextComparisons(value, fields, found);
+			continue;
+		}
+		const spec = fields[key];
+		if (spec === undefined || spec.kind !== 'text' || spec.format !== undefined || spec.many === true)
+			continue;
+		const add = (lit: string) => {
+			if (lit === '') return;
+			const set = found.get(key) ?? new Set<string>();
+			set.add(lit);
+			found.set(key, set);
+		};
+		if (typeof value === 'string') {
+			add(value);
+		} else if (Array.isArray(value)) {
+			for (const item of value) if (typeof item === 'string') add(item);
+		} else if (Predicate.isObject(value)) {
+			if (typeof value['eq'] === 'string') add(value['eq']);
+			if (Array.isArray(value['in']))
+				for (const item of value['in']) if (typeof item === 'string') add(item);
+		}
+	}
+};
+
 function modelRules({ m, bodies, at }: RuleContext): void {
 	for (const [model, spec] of Object.entries(m.models)) {
+		const textLiterals = new Map<string, Set<string>>();
+		for (const idx of spec.indexes ?? [])
+			if (idx.where !== undefined) collectTextComparisons(idx.where, spec.fields, textLiterals);
+		for (const pred of Object.values(spec.check ?? {}))
+			collectTextComparisons(pred, spec.fields, textLiterals);
+		for (const [f, vals] of textLiterals) {
+			const values = [...vals];
+			const listed = values.map((v) => `'${v}'`).join(', ');
+			at(
+				'schema/text-should-be-enum',
+				'model',
+				model,
+				`${f}: text field compared against closed literal(s) (${listed}); declare it { kind: 'enum', values: [${listed}] }`
+			);
+		}
 		for (const [f, k] of Object.entries(spec.fields)) {
 			const range = (message: string) => at('model/range', 'model', model, `${f}: ${message}`);
 			// an arc's `{ model, id }` is stored as `{ collection, id }` only in its own columns: inside an inline value
@@ -314,11 +367,9 @@ function modelRules({ m, bodies, at }: RuleContext): void {
 		}
 		// a label is what a person reads for the row: an id or a foreign key would show as a uuid
 		const identifier = spec.record_label;
-		if (typeof identifier === 'string') {
-			const program = label_expression(identifier);
-			if ('error' in program) at('model/label', 'model', model, program.error);
-		}
-		for (const l of label_paths(identifier)) {
+		const parsedLabel = label_paths(identifier);
+		if (Result.isFailure(parsedLabel)) at('model/label', 'model', model, parsedLabel.failure);
+		for (const l of Result.isSuccess(parsedLabel) ? parsedLabel.success : []) {
 			const [field = l, ...tail] = l.split('.');
 			const relation = m.relationships[`${model}.${field}`];
 			if (relation === undefined) {
@@ -590,6 +641,13 @@ function grantRules({ m, at }: RuleContext): void {
 							at('access/move', 'policy', p, `${c}: moves.${field} lists '${edge}', which ${c} does not declare`);
 					}
 				}
+			if ((g.update !== undefined || g.delete !== undefined) && grantedOutputs(g).length === 0)
+				at(
+					'access/blind-write-policy',
+					'policy',
+					p,
+					`${c}: grants update/delete without reading any output of ${c}; add outputs so the write can reach rows`
+				);
 			const admitted = grantColumns(g.create, c);
 			if (admitted === undefined) continue;
 			const filled = declared.create?.filled?.[c] ?? [];
@@ -929,10 +987,10 @@ function syncRules({ m, at }: RuleContext): void {
 			if (sync.with === 'file') {
 				if (sync.policies !== undefined)
 					bad('file', "a file's rows enter as the member importing; policies are a remote sync's");
-				if (sync.every !== undefined || sync.partitions !== undefined || sync.write_batch !== undefined)
+				if (sync.every !== undefined || sync.partitions !== undefined || sync.batch !== undefined)
 					bad(
 						'file',
-						"a file sync runs on upload and export; every, partitions and write_batch are a remote sync's"
+						"a file sync runs on upload and export; every, partitions and batch are a remote sync's"
 					);
 				for (const p of sync.parser ?? [])
 					if (typeof p === 'string') {
@@ -968,15 +1026,26 @@ function syncRules({ m, at }: RuleContext): void {
 					'file',
 					"parser, schema and context are a file sync's; a remote read returns rows itself"
 				);
-			if (sync.every !== undefined && !/^[1-9]\d*(s|min|h|d)$/.test(sync.every))
-				bad('every', `'${sync.every}' is not a duration ('15min', '1h')`);
+			if (sync.every !== undefined) {
+				const match = /^([1-9]\d*)(s|min|h|d)$/.exec(sync.every);
+				if (match === null) {
+					bad('every', `'${sync.every}' is not a duration ('15min', '1h')`);
+				} else {
+					const n = Number(match[1]);
+					const unit = match[2];
+					const ms =
+						unit === 's' ? n * 1_000 : unit === 'min' ? n * 60_000 : unit === 'h' ? n * 3_600_000 : n * 86_400_000;
+					if (ms < 5 * 60_000)
+						bad('every', `'${sync.every}' is below the minimum sync cadence ('5min')`);
+				}
+			}
 			if (sync.partitions !== undefined && d.configuration?.[sync.partitions] === undefined)
 				bad('partitions', `'${sync.partitions}' is no configuration field of '${sync.with}'`);
 			if (
-				sync.write_batch !== undefined &&
-				(!Number.isInteger(sync.write_batch) || sync.write_batch < 1 || sync.write_batch > 500)
+				sync.batch !== undefined &&
+				(!Number.isInteger(sync.batch) || sync.batch < 1 || sync.batch > 500)
 			)
-				bad('write_batch', 'write_batch must be an integer between 1 and 500');
+				bad('batch', 'batch must be an integer between 1 and 500');
 		}
 }
 
@@ -1044,6 +1113,32 @@ export function checkAdvice(
 	for (const c of Object.keys(m.exposures))
 		if (!read.has(c) && !layered.has(c))
 			at('access/unread', 'model', c, 'no policy reads this model; only an administrator sees its rows');
+	for (const [model, spec] of Object.entries(m.models)) {
+		const enumSiblings = Object.entries(spec.fields)
+			.filter(([, field]) => field.kind === 'enum')
+			.map(([fieldName]) => fieldName);
+		if (enumSiblings.length === 0) continue;
+		for (const [f, k] of Object.entries(spec.fields)) {
+			const resolved = k.kind === 'custom' ? m.custom_fields[k.of]?.shape : k;
+			const objectShape =
+				resolved?.kind === 'object'
+					? resolved
+					: resolved?.kind === 'json' && resolved.shape?.kind === 'object'
+						? resolved.shape
+						: undefined;
+			if (objectShape === undefined) continue;
+			const inner = Object.values(objectShape.fields);
+			if (inner.length >= 6 && inner.every((sub) => sub.optional === true)) {
+				const by = enumSiblings[0] ?? 'kind';
+				at(
+					'schema/flat-optional-custom-field',
+					'model',
+					model,
+					`${f}: object field has ${inner.length} all-optional inner fields beside sibling enum '${by}'; consider a discriminated { kind: 'union', by: '${by}', arms: { ... } } shape`
+				);
+			}
+		}
+	}
 	return out;
 }
 
@@ -1098,13 +1193,16 @@ function visitorShape(
 					bad(`${c}: a ${options.title} may only read or create, never ${k}`);
 			for (const [output, read] of grantedOutputs(g)) {
 				const fields = outputFields(m, c, output);
-				const label = label_paths(m.models[c]?.record_label).map(
-					(path) => path.split('.')[0] ?? path
-				);
+				const parsedLabel = label_paths(m.models[c]?.record_label);
+				const label = Result.isSuccess(parsedLabel)
+					? parsedLabel.success.map((path) => path.split('.')[0] ?? path)
+					: [];
 				if (fields === undefined)
 					bad(
 						`${c}: output '${output}' reads every field; a ${options.title} reads a named output that lists its fields`
 					);
+				else if (Result.isFailure(parsedLabel))
+					bad(`${c}: invalid record_label: ${parsedLabel.failure}`);
 				else if (label.some((l) => !fields.includes(l)))
 					bad(`${c}: output '${output}' lists the label (${label.join(', ')})`);
 				// an anonymous visitor reads back only what it owns: a `sys_user` ref holding `actor.id`

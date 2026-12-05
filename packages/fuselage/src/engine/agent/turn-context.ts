@@ -323,19 +323,20 @@ export const makeBuildToolContext = (deps: BuildToolContextDeps) => {
 								readonly password?: string;
 								readonly entry?: string;
 							} = {}
-						) =>
-							ingester(
+						) => {
+							const common = {
+								...(read.password === undefined ? {} : { password: read.password }),
+								...(read.entry === undefined ? {} : { entry: read.entry })
+							};
+							return ingester(
 								{ sha256: file.sha256, name: file.name, mime: file.mime, key: file.key },
-								{
-									...(read.page !== undefined
-										? { page: read.page }
-										: file.size > TEXT_FIRST_BYTES
-											? { pictures: false }
-											: {}),
-									...(read.password === undefined ? {} : { password: read.password }),
-									...(read.entry === undefined ? {} : { entry: read.entry })
-								}
-							).pipe(Port.call('ingest', JOBS.ingestMs))
+								read.page !== undefined
+									? { ...common, page: read.page }
+									: file.size > TEXT_FIRST_BYTES
+										? { ...common, pictures: false }
+										: common
+							).pipe(Port.call('ingest', JOBS.ingestMs));
+						}
 					}),
 			// every inward agent reads the source (models, policies) for exact shapes; a public envoy's or external member's turn does not
 			workspace: external ? undefined : config.workspace,
@@ -369,8 +370,8 @@ export const makeBuildToolContext = (deps: BuildToolContextDeps) => {
 					)
 					.pipe(Effect.asVoid),
 			ask: (text) => {
-				if (current.question !== null) return false;
-				current.question = text;
+				if (current.phase._tag === 'Asking') return false;
+				current.phase = { _tag: 'Asking', question: text };
 				return true;
 			},
 			messages: Effect.fn('Agents.messages')(function* (o: { limit: number; before?: number }) {

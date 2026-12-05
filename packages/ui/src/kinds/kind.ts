@@ -69,25 +69,6 @@ export function currencyOf(
 	return typeof v === 'string' ? v : fallback;
 }
 
-// ── durations: whole seconds, typed as `1h 30m`, `90m`, `45s` or a bare number of minutes ──
-const UNITS: readonly [string, number][] = [
-	['d', 86_400],
-	['h', 3_600],
-	['m', 60],
-	['s', 1]
-];
-export function formatDuration(seconds: number): string {
-	if (seconds === 0) return '0m';
-	let rest = Math.abs(seconds);
-	const parts: string[] = [];
-	for (const [u, n] of UNITS)
-		if (rest >= n) {
-			parts.push(`${Math.floor(rest / n)}${u}`);
-			rest %= n;
-		}
-	return (seconds < 0 ? '-' : '') + parts.join(' ');
-}
-
 // ── points: "lat, lng" typed, or picked; never needs a provider ──
 export function parsePoint(text: string): Point | null {
 	const m = /^\s*(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)\s*$/.exec(text);
@@ -103,7 +84,7 @@ const validPoint = (p: Point) =>
 export const formatPoint = (p: Point) => `${p.lat.toFixed(6)}, ${p.lng.toFixed(6)}`;
 
 // ── files: `accept` and `max` are checked before bytes leave the browser (the host checks again) ──
-export function sizeBytes(size: string): number {
+function sizeBytes(size: string): number {
 	const m = /^(\d+)(KiB|MiB|GiB|KB|MB|GB)$/.exec(size);
 	if (m === null) return Infinity;
 	const unit = m[2];
@@ -458,7 +439,6 @@ export function problem(kind: Kind, value: Value | undefined): string | null {
 			: null;
 	switch (kind.kind) {
 		case 'text':
-			if (kind.many) return Arr.isArray<Value>(v) ? null : 'expected a list of text';
 			if (typeof v !== 'string') return 'expected text';
 			if (kind.max !== undefined && v.length > kind.max) return `is over ${kind.max} characters`;
 			if (kind.format === 'email' && !/^[^@\s]+@[^@\s]+$/.test(v))
@@ -481,12 +461,8 @@ export function problem(kind: Kind, value: Value | undefined): string | null {
 			return /^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? null : 'expected a date (YYYY-MM-DD)';
 		case 'instant':
 			return Number.isNaN(Date.parse(String(v))) ? 'expected an instant' : null;
-		case 'enum': {
-			const ok = (x: Value) => kind.values.includes(String(x));
-			return (kind.many ? Arr.isArray<Value>(v) && v.every(ok) : ok(v))
-				? null
-				: `expected one of ${kind.values.join(', ')}`;
-		}
+		case 'enum':
+			return kind.values.includes(String(v)) ? null : `expected one of ${kind.values.join(', ')}`;
 		case 'period': {
 			if (!value_object(v)) return 'expected a period';
 			const [a, b] = kind.of === 'date' ? [v['from'], v['to']] : [v['start'], v['end']];
@@ -556,10 +532,6 @@ export function initial(kind: Kind): Value {
 	switch (kind.kind) {
 		case 'state':
 			return kind.initial;
-		case 'text':
-			return kind.many ? [] : null;
-		case 'enum':
-			return kind.many ? [] : null;
 		case 'object':
 			return kind.optional
 				? null

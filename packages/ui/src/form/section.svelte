@@ -126,7 +126,7 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 	import { bind_findable, create_disclosure, PersistedState } from '../behaviors/index.js';
 	import { contentMotion } from './content-motion.js';
 	import Icon from '@iconify/svelte';
-	import { flushSync, untrack } from 'svelte';
+	import { flushSync, onDestroy, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import Tooltip from '../primitives/tooltip/tooltip.svelte';
 	import { cn, use_controls } from '../primitives/utils.js';
@@ -209,8 +209,20 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 	const floor = $derived(
 		min_height ?? `min(${headingHeight + contentHeight + (titled ? 16 : 0)}px, 16rem)`
 	);
-	/** The body still showing while it shrinks closed: `aria-expanded` follows the click, `hidden` the motion's end. */
-	let closing = $state(false);
+	/** Active disclosure height motion: `aria-expanded` follows the click, `hidden` the motion's end. */
+	type MotionState =
+		| { readonly phase: 'settled' }
+		| { readonly phase: 'opening'; readonly cancel: () => void }
+		| { readonly phase: 'closing'; readonly cancel: () => void };
+	let motionState = $state<MotionState>({ phase: 'settled' });
+	const cancelMotion = () => {
+		if (motionState.phase !== 'settled') {
+			const cancel = motionState.cancel;
+			motionState = { phase: 'settled' };
+			cancel();
+		}
+	};
+	onDestroy(cancelMotion);
 	const moving = (target: HTMLElement | null): target is HTMLElement =>
 		target != null &&
 		!target.hidden &&
@@ -218,7 +230,9 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 		typeof target.animate === 'function' &&
 		!window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 	/** The body's height and opacity from one end to the other; a paused timeline ends on time regardless. */
-	function slide(target: HTMLElement, opening: boolean, done: () => void) {
+	function startSlide(target: HTMLElement, phase: 'opening' | 'closing') {
+		cancelMotion();
+		const opening = phase === 'opening';
 		// closing starts from the height shown, which a bounded column may hold below the content's
 		const full = opening ? target.scrollHeight : target.offsetHeight;
 		// the body's own resize motion (`contentMotion`) sits out the toggle: two height animations fight
@@ -227,31 +241,35 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 			{ height: '0px', opacity: 0, overflow: 'clip' },
 			{ height: `${full}px`, opacity: 1, overflow: 'clip' }
 		];
-		const motion = target.animate(opening ? ends : [...ends].reverse(), {
+		const animation = target.animate(opening ? ends : [...ends].reverse(), {
 			duration: 160,
 			easing: 'cubic-bezier(0.2, 0.9, 0.2, 1)'
 		});
-		let ended = false;
-		const end = () => {
-			if (ended) return;
-			ended = true;
+		let settled = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const finish = () => {
+			if (settled) return;
+			settled = true;
+			if (timer !== undefined) clearTimeout(timer);
 			delete target.dataset['moving'];
-			motion.cancel();
-			done();
+			animation.cancel();
+			if (motionState.phase === phase && motionState.cancel === finish) {
+				motionState = { phase: 'settled' };
+			}
 		};
-		void motion.finished.then(end, end);
-		setTimeout(end, 220);
+		motionState = { phase, cancel: finish };
+		void animation.finished.then(finish, finish);
+		timer = setTimeout(finish, 220);
 	}
 	function setSectionOpen(opening: boolean) {
+		cancelMotion();
 		persistedOpen.current = opening;
 		if (opening) {
-			closing = false;
 			// shown and animated in the same frame: the body never paints at full height before growing
 			flushSync();
-			if (moving(body)) slide(body, true, () => {});
+			if (moving(body)) startSlide(body, 'opening');
 		} else if (moving(body)) {
-			closing = true;
-			slide(body, false, () => (closing = false));
+			startSlide(body, 'closing');
 		}
 	}
 	const disclosure = create_disclosure({
@@ -261,9 +279,10 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 		on_open_change: setSectionOpen
 	});
 	const findable = bind_findable({
-		open: () => shown || closing,
+		open: () => shown || motionState.phase === 'closing',
 		findable: () => canCollapse,
 		on_reveal: () => {
+			cancelMotion();
 			persistedOpen.current = true;
 		}
 	});

@@ -111,7 +111,7 @@ export function xlsxSheets(zip: Uint8Array): string[] {
 }
 
 /** Excel's own grid, and the cells (gap fillers included) one read may hold: a few hundred crafted bytes claim more. */
-export const XLSX_LIMITS = { rows: 1_048_576, columns: 16_384, cells: 2_000_000 } as const;
+const XLSX_LIMITS = { rows: 1_048_576, columns: 16_384, cells: 2_000_000 } as const;
 export function xlsxCells(zip: Uint8Array, sheet = 0): Cell[][] {
 	const entries = xlsxEntries(zip);
 	const read = (name: string) => entries.get(name)?.() ?? '';

@@ -36,11 +36,9 @@
 	const label = (file: AttachmentFile) =>
 		file.name.includes('.') ? file.name.split('.').at(-1)?.toUpperCase() ?? t('File') : t('File');
 	const failed_images = new SvelteSet<AttachmentFile>();
-	let shown = $state<AttachmentFile | null>(null);
-	let preview_error = $state(false);
+	let shown = $state<{ readonly file: AttachmentFile; error: boolean } | null>(null);
 	function open(file: AttachmentFile): void {
-		preview_error = false;
-		shown = file;
+		shown = { file, error: false };
 	}
 	// A draft's object URL belongs to the mounted preview, including the full-size dialog.
 	function media_source(file: AttachmentFile, full = false) {
@@ -109,14 +107,15 @@
 </div>
 
 <Dialog.Root open={shown !== null} on_open_change={(open) => { if (!open) shown = null; }}>
-	<Dialog.Content class="{shown !== null && mime(shown) === 'application/pdf' ? 'w-[calc(100vw-2rem)] max-w-4xl' : 'w-auto max-w-[calc(100vw-2rem)]'} gap-2 p-3 pt-10">
+	<Dialog.Content class="{shown !== null && mime(shown.file) === 'application/pdf' ? 'w-[calc(100vw-2rem)] max-w-4xl' : 'w-auto max-w-[calc(100vw-2rem)]'} gap-2 p-3 pt-10">
 		{#if shown !== null}
-			{@const file = shown}
+			{@const preview = shown}
+			{@const file = preview.file}
 			<Dialog.Title class="sr-only">{file.name}</Dialog.Title>
-			{#if preview_error}<p role="alert" class="p-4 text-sm text-muted-foreground">{t('This preview could not load. Download the file to open it.')}</p>
+			{#if preview.error}<p role="alert" class="p-4 text-sm text-muted-foreground">{t('This preview could not load. Download the file to open it.')}</p>
 			{:else if mime(file) === 'application/pdf'}
 				<iframe {@attach media_source(file, true)} title={file.name} class="h-[75dvh] w-full rounded border-0 bg-background"></iframe>
-			{:else}<img {@attach media_source(file, true)} alt={file.name} class="max-h-[calc(100dvh-9rem)] max-w-full rounded object-contain" onerror={() => preview_error = true} />{/if}
+			{:else}<img {@attach media_source(file, true)} alt={file.name} class="max-h-[calc(100dvh-9rem)] max-w-full rounded object-contain" onerror={() => { preview.error = true; }} />{/if}
 			<a href={href(file)} {@attach download_source(file)} target="_blank" rel="noreferrer" download={file.name} class="flex min-w-0 items-center gap-2 rounded px-1 py-1 text-xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"><span class="min-w-0 truncate">{file.name}</span><Icon name="lucide:download" class="ml-auto size-4 shrink-0" /><span>{t('Download')}</span></a>
 		{/if}
 	</Dialog.Content>

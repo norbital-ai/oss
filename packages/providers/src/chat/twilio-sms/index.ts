@@ -29,7 +29,7 @@ const message = (
 	files: readonly IncomingFile[] = []
 ): Incoming => ({ id, thread: from, sent_at, from: { handle: from, name: null }, text, files });
 
-export const twilioSms: ChatPlatform = {
+export const twilioSms: ChatPlatform<'history'> = {
 	id: 'twilio-sms',
 	name: { en: 'SMS (Twilio)', zh: '短信（Twilio）' },
 	description: {
@@ -71,7 +71,7 @@ export const twilioSms: ChatPlatform = {
 			if (new URL(url).origin !== API) throw new PlatformError('media is not on Twilio', 400);
 			return new Uint8Array(await (await call(url)).arrayBuffer());
 		};
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'history'> = {
 			account: phoneNumber || messagingServiceSid,
 			async deliver(request, body) {
 				const params = new URLSearchParams(body);

@@ -99,4 +99,14 @@ describe('read layers by path', () => {
 			}
 		})
 	);
+
+	it.effect('fails schema_invalid when a declared exposure omits its root layer', () =>
+		Effect.sync(() => {
+			expect(() =>
+				catalog_of(shop, {
+					order: { outputs: { default: { 'order.customer': { fields: ['name'] } } } }
+				})
+			).toThrow(/root layer 'order'/);
+		})
+	);
 });

@@ -777,7 +777,7 @@ export const make_identity_host = Effect.fn('Fuselage.identityHost')(function* (
  */
 export const SESSION_MEMO_MS = 5_000;
 /** Tokens a session memo keeps; the oldest goes first. */
-export const SESSION_MEMO_ENTRIES = 1_024;
+const SESSION_MEMO_ENTRIES = 1_024;
 type Remembered = { readonly at: number; readonly stamp: number; readonly session: Effect.Success<ReturnType<typeof lookup>> };
 const remembered = new WeakMap<TenantDb, Map<string, Remembered>>();
 /** The current session, read again once `SESSION_MEMO_MS` passes or a statement on people or sessions finishes. */
@@ -821,6 +821,8 @@ const lookup = Effect.fn('Fuselage.lookup')(function* (
 			params: [hash, now.toISOString()]
 		}
 	]);
+	if (rows === undefined)
+		return yield* Effect.fail(DbError.make('XX000', 'The database did not answer the session lookup read.'));
 	const r = yield* identityRow(
 		Schema.UndefinedOr(
 			Schema.Struct({
@@ -834,7 +836,7 @@ const lookup = Effect.fn('Fuselage.lookup')(function* (
 				last_seen: Schema.NullOr(Schema.String)
 			})
 		),
-		rows?.rows[0]
+		rows.rows[0]
 	);
 	if (r === undefined) return null;
 	if (

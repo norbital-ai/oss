@@ -22,7 +22,7 @@ import { PublicBoot, PublicHydration, PublicReads, toPublicBoot } from './public
 type PageMode = PublicPageRoute & { readonly key: string };
 
 /** Route eligibility is pure and uses the same resolver as browser navigation. */
-export function render_mode(manifest: ShellManifest, path: string): PageMode | null {
+function render_mode(manifest: ShellManifest, path: string): PageMode | null {
 	const selected = route(manifest, new URL(path, 'http://fuselage.local'));
 	if (selected.kind === 'page' && audience_of(manifest.apps[selected.app]) !== 'members')
 		return { kind: 'app', app: selected.app, key: `app/${selected.app}/${selected.page}` };
@@ -249,7 +249,11 @@ export const public_pages = (artifact: Artifact) =>
 					FiberSet.run(
 						requests,
 						render(request).pipe(
-							Effect.catch((error) => Effect.succeed(Option.some(response_error(error))))
+							Effect.catch((error) =>
+								(error instanceof FuselageError ? Effect.void : Effect.logWarning(error)).pipe(
+									Effect.as(Option.some(response_error(error)))
+								)
+							)
 						)
 					).pipe(
 						Effect.flatMap((fiber) =>

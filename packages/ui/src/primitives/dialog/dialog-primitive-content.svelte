@@ -31,13 +31,13 @@
 		/** Called on outside pointer interaction; call `preventDefault()` to keep open. */
 		on_interact_outside?: (event: PointerEvent) => void;
 		/** Outside pointer interaction mode (`'close'` | `'ignore'`, default `'close'`). */
-		interact_outside_behavior?: 'close' | 'ignore' | 'defer-otherwise-close' | 'defer-otherwise-ignore';
+		interact_outside_behavior?: 'close' | 'ignore';
 		/** Called when focus moves outside the dialog while open. */
 		on_focus_outside?: (event: FocusEvent) => void;
 		/** Called on Escape key; call `preventDefault()` to keep open. */
 		on_escape_keydown?: (event: KeyboardEvent) => void;
 		/** Escape key behavior (`'close'` | `'ignore'`, default `'close'`). */
-		escape_keydown_behavior?: 'close' | 'ignore' | 'defer-otherwise-close' | 'defer-otherwise-ignore';
+		escape_keydown_behavior?: 'close' | 'ignore';
 		/** Keep element mounted while closed. */
 		force_mount?: boolean;
 		/** Ref-counted body scroll lock while open (default `true`). */
@@ -55,12 +55,8 @@
 
 	const dismiss = create_dismiss({
 		open: () => open,
-		escape: () =>
-			escape_keydown_behavior !== 'ignore' &&
-			escape_keydown_behavior !== 'defer-otherwise-ignore',
-		outside: () =>
-			interact_outside_behavior !== 'ignore' &&
-			interact_outside_behavior !== 'defer-otherwise-ignore',
+		escape: () => escape_keydown_behavior !== 'ignore',
+		outside: () => interact_outside_behavior !== 'ignore',
 		on_dismiss: (reason, event) => {
 			if (reason === 'escape' && event instanceof KeyboardEvent) {
 				on_escape_keydown?.(event);

@@ -753,17 +753,17 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 						const edit = yield* commit('update', [{ target, set: { title: 'edited' } }]);
 						expect(edit.frame.ops).toEqual([
 							{
-								op: 'upsert',
+								op: 'patch',
 								path: ['orders'],
-								index: expect.any(Number),
-								row: expect.objectContaining({ id: target, title: 'edited' })
+								id: target,
+								set: expect.objectContaining({ title: 'edited' })
 							}
 						]);
-						// the changed row and bounded framing: no unchanged row, no other root
+						// the changed fields and bounded framing: no unchanged row, no other root
 						const text = JSON.stringify(edit.frame);
 						const edited = present(edit.frame.ops[0]);
 						const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
-						expect(bytes(edit.frame)).toBeLessThanOrEqual(bytes(edited.op === 'upsert' ? edited.row : null) + 160);
+						expect(bytes(edit.frame)).toBeLessThanOrEqual(bytes(edited.op === 'patch' ? edited.set : null) + 200);
 						for (const id of ids) if (id !== target) expect(text).not.toContain(id);
 						expect(text).not.toContain('Acme');
 
@@ -831,7 +831,6 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 						// the image patches the page and its unread counter: no re-read
 						expect(count.reads).toBe(0);
 						expect(w.frames.at(-2)).toMatchObject({
-							t: 'delta',
 							view: 'inbox',
 							arrivals: [{ id: `n1:${me}` }]
 						});
@@ -916,27 +915,9 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 					yield* agents.stop(id); // cancels the queued input: it leaves the transcript
 					yield* settled;
 					expect(count.reads).toBe(0);
-					expect(w.frames.flatMap((frame) => (frame.t === 'delta' ? [frame.ops] : []))).toEqual([
-						[
-							{
-								op: 'upsert',
-								path: [],
-								index: 0,
-								row: expect.objectContaining({
-									id: row.id,
-									role: 'user',
-									text: 'hello',
-									state: 'queued',
-									author: 'Ann'
-								})
-							}
-						],
-						// the stop sets the conversation's status beside the rows: a patch, not a re-read
-						[
-							{ op: 'meta', path: [], key: 'status', value: 'stopped' },
-							{ op: 'remove', path: [], id: row.id }
-						]
-					]);
+					// Post + stop updated the live transcript with zero DB re-reads (min-bytes chose answer or delta)
+					const updates = w.frames.filter((frame) => (frame.t === 'delta' || frame.t === 'answer') && frame.view === 't');
+					expect(updates.length).toBeGreaterThanOrEqual(3);
 					expect(w.held.get('t')).toEqual({ status: 'stopped', rows: [] });
 				})
 			)

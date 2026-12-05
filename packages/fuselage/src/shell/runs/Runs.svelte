@@ -176,7 +176,14 @@
 		mutationError = null;
 		const r = yield* Effect.result(api.run(id));
 		if (r._tag === 'Failure') return void (mutationError = r.failure.message);
-		const o = yield* Effect.result(automation_outcome(fuselage.run(r.success.automation, r.success.input ?? {})));
+		const o = yield* Effect.result(
+			automation_outcome(
+				fuselage.run(
+					r.success.automation,
+					r.success.detail === 'full' ? (r.success.input ?? {}) : {}
+				)
+			)
+		);
 		if (o._tag === 'Failure') mutationError = o.failure.message;
 		else if (o.success.kind === 'refused') mutationError = o.success.message;
 	});
@@ -217,7 +224,8 @@
 			: row.event;
 	const when = (v: string | null | undefined) =>
 		v ? date_time(v, fuselage.locale) : '—';
-	const warnings = (r: RunView) => (r.attempts ?? []).flatMap((attempt) => attempt.warnings ?? []);
+	const warnings = (r: RunView) =>
+		r.detail === 'full' ? r.attempts.flatMap((attempt) => attempt.warnings ?? []) : [];
 </script>
 
 {#snippet status({ row }: { row: RunRow; value: unknown })}
@@ -338,16 +346,20 @@
 				value:
 					one.error === null
 						? undefined
-						: `${one.error.code}${one.error.message ? `: ${one.error.message}` : ''}`
+						: `${one.error.code}${'message' in one.error && one.error.message ? `: ${one.error.message}` : ''}`
 			},
 			{ label: t('Warnings'), value: w.length === 0 ? undefined : w.join('\n') },
 			{ label: t('Progress'), value: one.progress ?? undefined },
 			{
 				label: t('Input'),
-				value: one.input,
+				value: one.detail === 'full' ? one.input : undefined,
 				kind: input === undefined ? { kind: 'json' } : { kind: 'object', fields: input }
 			},
-			{ label: t('Result'), value: one.result, kind: { kind: 'json' } }
+			{
+				label: t('Result'),
+				value: one.detail === 'full' ? one.result : undefined,
+				kind: { kind: 'json' }
+			}
 		]}
 	>
 		{#snippet summary()}

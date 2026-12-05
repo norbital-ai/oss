@@ -94,10 +94,7 @@ const appOf = (oauth: NonNullable<ReturnType<typeof http_oauth>>): OAuthApp => (
 	tokenUrl: oauth.token,
 	scopes: oauth.scopes ?? []
 });
-const unavailable = (error: { readonly message: string }) =>
-	new ProviderUnavailable({ message: error.message });
-
-export function httpProvider(options: Pick<DriversOptions, 'fetch'> = {}): ProviderDef {
+function httpProvider(options: Pick<DriversOptions, 'fetch'> = {}): ProviderDef {
 	const setup = (d: Definition): SetupDescription =>
 		http_oauth(d) !== undefined
 			? {
@@ -176,7 +173,11 @@ export function httpProvider(options: Pick<DriversOptions, 'fetch'> = {}): Provi
 							operation,
 							http,
 							{ secrets }
-						).pipe(Effect.mapError(unavailable));
+						).pipe(
+							Effect.catchTag('Unavailable', (error) =>
+								Effect.fail(new ProviderUnavailable({ message: error.message }))
+							)
+						);
 					}),
 				pair: Effect.fn('HTTP.pair')(function* (input: Json) {
 					if (oauth === undefined) {

@@ -378,7 +378,9 @@ export const resendInvitation = Effect.fn('Fuselage.resendInvitation')(function*
 	}), "(SELECT coalesce(jsonb_agg(jsonb_build_object('email', n->>'email', 'phone', n->>'phone')), '[]'::jsonb) FROM u) AS rows");
 	const row = result.rows[0];
 	if (row === undefined) return yield* Effect.fail(refuse('not_found', 'No open invitation.'));
-	yield* deliver(h, addressesOf(row) ?? [], id);
+	const addresses = addressesOf(row);
+	if (addresses === null) return yield* Effect.fail(refuse('check', ADDRESS_HINT));
+	yield* deliver(h, addresses, id);
 	return null;
 });
 /**

@@ -689,7 +689,10 @@ ON CONFLICT (conversation, member) DO UPDATE SET channel = excluded.channel, cre
 			const listed = (listing: Ai['Service']['catalog'] | undefined) =>
 				listing === undefined
 					? Effect.succeed(undefined)
-					: listing.pipe(Effect.catch(() => Effect.succeed(undefined)));
+					: listing.pipe(
+							Effect.tapCause(Effect.logWarning),
+							Effect.catch(() => Effect.succeed(undefined))
+						);
 			const cat = yield* listed(config.ai?.catalog);
 			return {
 				...(cat ?? {

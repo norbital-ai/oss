@@ -4,12 +4,26 @@
 // auto-replies are ordinary mail here: fuselage tells them apart (RFC 3834).
 import PostalMime from 'postal-mime';
 import { Clock, Effect } from 'effect';
-import type { DeliveryReport } from '@norbital-ai/host-api';
 import type { Obj } from '../util.ts';
 
 /** A file a message's structure names, its bytes not read. */
 export type Named = { name: string; mime: string; bytes: number };
-export type Report = Pick<DeliveryReport, 'kind' | 'code' | 'reason' | 'permanent' | 'presumed'>;
+type Report =
+	| {
+			readonly kind: 'bounced';
+			readonly permanent: boolean;
+			readonly code?: string;
+			readonly reason?: string;
+	  }
+	| {
+			readonly kind: 'deferred';
+			readonly code?: string;
+			readonly reason?: string;
+	  }
+	| {
+			readonly kind: 'delivered';
+			readonly presumed?: true;
+	  };
 export type Read =
 	| { kind: 'mail'; message: Obj; bins: Uint8Array[]; from: string; id: string; thread: string }
 	/** `ids`: the Message-IDs (ours, on `domain`) the report may be about, most certain first. */
@@ -74,9 +88,9 @@ function dsn(status: string): Report | null {
 		...(reason === undefined ? {} : { reason: reason.slice(0, 500) })
 	};
 	if (action === 'failed') return { kind: 'bounced', permanent: !st?.startsWith('4'), ...facts };
-	if (action === 'delayed') return { kind: 'deferred', permanent: false, ...facts };
+	if (action === 'delayed') return { kind: 'deferred', ...facts };
 	// `relayed`/`expanded`: handed on to a system that reports no further, so delivery is inferred
-	return { kind: 'delivered', ...(action === 'delivered' ? {} : { presumed: true }), ...facts };
+	return { kind: 'delivered', ...(action === 'delivered' ? {} : { presumed: true }) };
 }
 
 /** A daemon's prose: the first enhanced or reply code in it, delayed when it says so, else a bounce. */
@@ -93,7 +107,6 @@ function ndr(subject: string, body: string): Report {
 	return delayed
 		? {
 				kind: 'deferred',
-				permanent: false,
 				...(code === undefined ? {} : { code }),
 				reason: line.slice(0, 500)
 			}
@@ -197,7 +210,10 @@ export const readMail = Effect.fn('Mailbox.readMail')(function* (
 						forceRfc822Attachments: true,
 						attachmentEncoding: 'arraybuffer'
 					})
-				).pipe(Effect.orElseSucceed(() => null));
+				).pipe(
+					Effect.tapCause(Effect.logWarning),
+					Effect.orElseSucceed(() => null)
+				);
 	if (e === null) {
 		const bytes = typeof source === 'string' ? new TextEncoder().encode(source) : source,
 			text = decode(bytes),

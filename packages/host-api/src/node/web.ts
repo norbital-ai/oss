@@ -2,12 +2,13 @@ import { Effect } from 'effect';
 import { FacilityFailure, type PortFailure, type WebPage } from '../index.ts';
 import { read_public_page } from './net.ts';
 import { extractDocumentText } from './documents.ts';
+/** A fetched public web page or document with its final URL, extracted text body, content type, SHA-256 digest and optional page count. */
 export type PublicPage = {
-	url: string;
-	body: string;
-	contentType?: string;
-	sha256?: string;
-	pageCount?: number;
+	readonly url: string;
+	readonly body: string;
+	readonly contentType: string;
+	readonly sha256: string;
+	readonly pageCount?: number;
 };
 export const readPublicPage: (
 	url: string,
@@ -74,15 +75,13 @@ export const publicWeb = (
 					// last part must still be found
 					.slice(0, 1_000_000);
 				const html =
-					options.raw === true && /html|xml/i.test(page.contentType ?? 'text/html')
-						? page.body
-						: undefined;
+					options.raw === true && /html|xml/i.test(page.contentType) ? page.body : undefined;
 				return {
 					url: page.url,
 					title,
 					text,
-					...(page.contentType === undefined ? {} : { content_type: page.contentType }),
-					...(page.sha256 === undefined ? {} : { sha256: page.sha256 }),
+					content_type: page.contentType,
+					sha256: page.sha256,
 					...(page.pageCount === undefined ? {} : { pages: page.pageCount }),
 					...(html === undefined ? {} : { html, links: linksOf(html, page.url) })
 				};

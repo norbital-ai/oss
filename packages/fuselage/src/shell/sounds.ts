@@ -92,7 +92,9 @@ export function createSounds(enabled: () => boolean, changed: (status: SoundStat
 			closed = true;
 			if (audio !== undefined) {
 				audio.onstatechange = null;
-				void audio.close().catch(() => {});
+				void audio.close().catch((cause: unknown) => {
+					console.debug('[fuselage] AudioContext close failed:', cause);
+				});
 			}
 		}
 	};

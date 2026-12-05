@@ -56,7 +56,7 @@ export type AuditIntent = {
 	readonly outcomeKey?: string;
 	readonly digest?: string;
 };
-export const prepareAudit = Effect.fn('Audit.prepare')(function* (
+const prepareAudit = Effect.fn('Audit.prepare')(function* (
 	intent: AuditIntent,
 	acknowledge: readonly string[] = []
 ) {
@@ -145,7 +145,7 @@ const statusOf = (value: unknown): AuditEvent['status'] => {
 	return 'committed';
 };
 /** Recovery scans unresolved host intents, so late tenant commits cannot fall behind a sequence checkpoint. */
-export const settleAudit = Effect.fn('Audit.settle')(function* (
+const settleAudit = Effect.fn('Audit.settle')(function* (
 	db: TenantDbShape,
 	event: AuditEvent
 ) {

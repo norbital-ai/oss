@@ -63,7 +63,7 @@ const threadOf = ({ channel_id, root_id }: Post) =>
 	root_id ? `${channel_id}:${root_id}` : channel_id;
 const inOrder = ({ order, posts }: Posts) => order.flatMap((id) => posts[id] ?? []);
 
-export const mattermost: ChatPlatform = {
+export const mattermost: ChatPlatform<'history'> = {
 	id: 'mattermost',
 	name: { en: 'Mattermost', zh: 'Mattermost' },
 	description: { en: 'Mattermost posts and threads', zh: 'Mattermost 消息与主题' },
@@ -130,7 +130,13 @@ export const mattermost: ChatPlatform = {
 				return;
 			}
 			const root =
-				group && post.root_id ? await api(Post, `posts/${post.root_id}`).catch(() => null) : null;
+				group && post.root_id
+					? await api(Post, `posts/${post.root_id}`).catch((error: unknown) => {
+							if (error instanceof PlatformError && error.status === 404) return null;
+							console.warn(`[providers] Mattermost root post ${post.root_id} lookup failed`, error);
+							throw error;
+						})
+					: null;
 			await host.receive([
 				{
 					...message,
@@ -162,7 +168,10 @@ export const mattermost: ChatPlatform = {
 						attempt = 0;
 					} else await receive(frame);
 				};
-				work().catch(() => opened.close());
+				work().catch((error) => {
+					console.warn('[providers] Mattermost socket handler failed; reconnecting', error);
+					opened.close();
+				});
 			});
 			// a connection that fails closes too
 			opened.addEventListener('close', () => {
@@ -178,7 +187,7 @@ export const mattermost: ChatPlatform = {
 			else if (socket?.readyState === WebSocket.OPEN)
 				socket.send(JSON.stringify({ seq: 2, action: 'ping' }));
 		}, PING_MS);
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'history'> = {
 			account: me.username,
 			deliver() {
 				return Promise.reject(new Unverified('Mattermost delivers over its socket'));

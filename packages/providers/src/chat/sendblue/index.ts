@@ -50,7 +50,7 @@ const parse = (raw: Raw, line: string, fetch: ChatHost['fetch']): Incoming | nul
 	};
 };
 
-export const sendblue: ChatPlatform = {
+export const sendblue: ChatPlatform<'history'> = {
 	id: 'sendblue',
 	name: { en: 'iMessage (Sendblue)', zh: 'iMessage（Sendblue）' },
 	description: { en: 'iMessage, SMS and RCS', zh: 'iMessage、短信和 RCS' },
@@ -78,7 +78,7 @@ export const sendblue: ChatPlatform = {
 			throw error;
 		};
 
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'history'> = {
 			account: fromNumber,
 			async deliver(request, body) {
 				signed(request.headers.get('sb-signing-secret'), webhookSecret);
@@ -89,7 +89,14 @@ export const sendblue: ChatPlatform = {
 					typeof message.reply_to === 'string' &&
 					(await client.messages.retrieve(message.reply_to).then(
 						(found) => found.data?.is_outbound === true,
-						() => false
+						(error: unknown) => {
+							if (error instanceof Sendblue.APIError && error.status === 404) return false;
+							console.warn(
+								`[providers] Sendblue reply target ${message.reply_to} lookup failed`,
+								error
+							);
+							return refused(error);
+						}
 					));
 				return { messages: [{ ...message, replied_to }] };
 			},

@@ -1,11 +1,12 @@
 import { actor_ref } from '../access/actor.ts';
-import { Option, Schema } from 'effect';
+import { Result, Schema } from 'effect';
 import { ApprovalStateSchema } from '../../protocol/approval-view.ts';
+import { FuselageError } from '../../protocol/errors.ts';
 import type { Sql } from '@norbital-ai/host-api';
 import type { Authority, RowData } from '../contracts.ts';
 
-import { canApprove, canSupersede, rolesOf } from './route.ts';
-import { Snapshot } from './snapshot.ts';
+import { canApprove, canSupersede, isExactRequester, rolesOf } from './route.ts';
+import { StoredSnapshot } from './snapshot.ts';
 import { decisionsFor } from './machine.ts';
 import { open_sql } from './sql.ts';
 
@@ -44,24 +45,29 @@ const Open = Schema.Struct({
 	requestor: Schema.String,
 	user: Schema.NullOr(Schema.String),
 	step: Schema.Number,
-	route: Snapshot,
+	route: StoredSnapshot,
 	at: Schema.String,
 	by: Schema.String,
 	label: Schema.NullOr(Schema.String),
 	decided: Schema.Boolean
 });
-const decodeOpen = Schema.decodeUnknownOption(Open);
+const decodeOpen = Schema.decodeUnknownResult(Open);
 export function inboxRequests(rows: readonly RowData[], auth: Authority): InboxRequest[] {
 	const actor = auth.actor;
 	if (actor.kind !== 'member' || actor.external) return [];
-	const me = actor_ref(actor),
-		requests: InboxRequest[] = [];
+	const requests: InboxRequest[] = [];
 	for (const raw of rows) {
-		// a malformed stored row names nobody
-		const row = Option.getOrUndefined(decodeOpen(raw));
-		if (row === undefined) continue;
+		const decoded = decodeOpen(raw);
+		if (Result.isFailure(decoded))
+			throw FuselageError.make(
+				'corrupt',
+				'decode',
+				`The stored approval inbox row failed to decode: ${decoded.failure.message}`,
+				decoded.failure
+			);
+		const row = decoded.success;
 		const moves = decisionsFor(row.state, rolesOf(row, auth));
-		const mine = row.requestor === me;
+		const mine = isExactRequester(row, auth);
 		if (moves.length === 0 && !mine && !row.decided) continue;
 		requests.push({
 			id: row.id,

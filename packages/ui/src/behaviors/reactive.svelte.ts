@@ -1,5 +1,6 @@
 // Reactive Svelte-5 helpers replacing external utility packages (`watch`, `watch.pre`, `Debounced`,
 // `use_debounce`, `PersistedState`). Zero external dependencies, strict types.
+import { Schema } from 'effect';
 import { untrack } from 'svelte';
 
 /** Options controlling whether `watch` skips its initial run (`lazy`) or only runs once (`once`). */
@@ -52,15 +53,9 @@ function runWatch<V>(
 	}
 }
 
-function makeReader<T>(
-	source: Getter<T> | readonly Getter<unknown>[]
-): () => T {
-	if (typeof source === 'function') return source;
-	return () => {
-		const values = source.map((fn) => fn());
-		// Tuple return from multi-getter array matches the overload signature.
-		return Object.assign(values);
-	};
+function readTuple<T>(getters: readonly Getter<unknown>[]): T;
+function readTuple(getters: readonly Getter<unknown>[]): unknown {
+	return getters.map((fn) => fn());
 }
 
 /**
@@ -82,7 +77,11 @@ export function watch<T>(
 	callback: WatchCallback<T>,
 	options?: WatchOptions
 ): void {
-	runWatch(false, makeReader(source), callback, options);
+	if (typeof source === 'function') {
+		runWatch(false, source, callback, options);
+	} else {
+		runWatch(false, () => readTuple<T>(source), callback, options);
+	}
 }
 
 /** Pre-DOM variant of `watch` backed by `$effect.pre`. */
@@ -101,7 +100,11 @@ export function watch_pre<T>(
 	callback: WatchCallback<T>,
 	options?: WatchOptions
 ): void {
-	runWatch(true, makeReader(source), callback, options);
+	if (typeof source === 'function') {
+		runWatch(true, source, callback, options);
+	} else {
+		runWatch(true, () => readTuple<T>(source), callback, options);
+	}
 }
 
 watch.pre = watch_pre;
@@ -194,6 +197,8 @@ export function use_debounce<A extends readonly unknown[]>(
 export type PersistedStateOptions<T> = {
 	/** Browser storage backend (`'local'` default, or `'session'`). */
 	readonly storage?: 'local' | 'session';
+	/** Optional Effect Schema validating deserialized values at the storage boundary. */
+	readonly schema?: Schema.Codec<T>;
 	/** Custom serializer; defaults to JSON. */
 	readonly serializer?: {
 		readonly serialize: (value: T) => string;
@@ -201,7 +206,8 @@ export type PersistedStateOptions<T> = {
 	};
 };
 
-function defaultDeserialize<T>(raw: string): T {
+function defaultDeserialize<T>(raw: string): T;
+function defaultDeserialize(raw: string): unknown {
 	return JSON.parse(raw);
 }
 
@@ -221,7 +227,11 @@ export class PersistedState<T> {
 		this.#key = initialKey;
 		this.#storage = options.storage ?? 'local';
 		this.#serialize = options.serializer?.serialize ?? JSON.stringify;
-		this.#deserialize = options.serializer?.deserialize ?? defaultDeserialize;
+		this.#deserialize =
+			options.serializer?.deserialize ??
+			(options.schema !== undefined
+				? Schema.decodeUnknownSync(Schema.fromJsonString(options.schema))
+				: defaultDeserialize);
 		this.#value = $state.raw(this.#read(initialValue));
 		if (typeof key === 'function') {
 			watch(
@@ -268,7 +278,7 @@ export class PersistedState<T> {
 		try {
 			store.setItem(this.#key, this.#serialize(value));
 		} catch {
-			// Quota exceeded or blocked storage keeps the in-memory state working.
+			// fuselage-check:allow empty-catch -- storage quota or security error keeps in-memory persisted state working
 		}
 	}
 }

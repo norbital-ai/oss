@@ -38,7 +38,7 @@ const boot = {
 	name: 'Ann',
 	admin: true,
 	preview: { team: 'ops', name: 'Operations', by: 'u2' },
-	notice: { text: 'Trial ends', tone: 'warning', href: '/billing', action: 'Upgrade' },
+	notice: { text: 'Trial ends', tone: 'warning', link: { href: '/billing', action: 'Upgrade' } },
 	workspaces: [{ handle: 'beta', name: 'Beta', href: '/beta' }],
 	nav: [
 		{
@@ -270,11 +270,10 @@ const build = {
 	diagnostics: 1
 } as const;
 const preview = {
-	url: null,
+	status: 'shelved',
 	commit: 'c1',
 	artifact: 'a1',
 	stale: false,
-	shelved: true,
 	destructive: ['drop x'],
 	impact: { duration_ms: 5, steps: [{ id: 's', hazard: 'drop', rows: 1, summary: 'Drops x' }] }
 } as const;
@@ -295,11 +294,8 @@ const studio = {
 			at: '2026-01-01',
 			message: 'First',
 			current: true,
-			checkpoint: null,
-			rollback: 'c-1',
-			undo: true,
-			discards: '2026-01-02',
-			replaced: true
+			origin: { kind: 'rollback', commit: 'c-1' },
+			restore: { state: 'discards', checkpoint: 'cp1', since: '2026-01-02' }
 		}
 	],
 	environments: [{ name: 'live', release: 'r1', url: null }],
@@ -328,8 +324,7 @@ const studio = {
 				state: 'failed',
 				at: '2026-01-01',
 				head: 'c1',
-				error: 'conflict',
-				run_at: '2026-01-02'
+				error: 'conflict'
 			},
 			log: [line],
 			created_at: '2026-01-01',
@@ -350,15 +345,17 @@ const studio = {
 			destructive: ['drop x']
 		}
 	],
-	sections: {
-		models: [],
-		apps: entries,
-		kiosks: [],
-		policies: [],
-		automations: [],
-		secrets: []
-	},
-	stale: true
+	manifest: {
+		status: 'ready',
+		sections: {
+			models: [],
+			apps: entries,
+			kiosks: [],
+			policies: [],
+			automations: [],
+			secrets: []
+		}
+	}
 } satisfies StudioView;
 const files = [
 	{ text: 'x', truncated: { limit: 1, bytes: 2 } },

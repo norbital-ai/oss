@@ -38,7 +38,11 @@ export const release = (root: string) =>
 			Effect.gen(function* () {
 				const work = `${kept}.${randomUUID()}`;
 				yield* Effect.addFinalizer(() =>
-					fs.remove(work, { recursive: true, force: true }).pipe(Effect.ignore)
+					fs.remove(work, { recursive: true, force: true }).pipe(
+						Effect.catchTag('PlatformError', (error) =>
+							error.reason._tag === 'NotFound' ? Effect.void : Effect.logWarning(error)
+						)
+					)
 				);
 				yield* fs.makeDirectory(work, { recursive: true });
 				for (const entry of yield* fs.readDirectory(root))

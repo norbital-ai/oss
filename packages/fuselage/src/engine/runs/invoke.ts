@@ -254,17 +254,9 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 				const record = job?.record ?? Effect.succeed(true);
 				// a run that waited runs again from the start on its first clock, its crossings answered from its journal
 				const waited = Option.getOrUndefined(Schema.decodeUnknownOption(WaitState)(run.wait ?? null));
-				const restoredStream: Json | undefined =
-					job !== undefined && run.attempts > 1
-						? (yield* db
-								.rows(Schema.Struct({ stream: Schema.NullOr(Schema.Json) }), {
-									text: `SELECT progress -> '$stream' AS stream FROM sys_run WHERE id = $1`,
-									params: [run.id]
-								})
-								.pipe(
-									Effect.map((rows) => rows[0]?.stream ?? undefined),
-									Effect.catch(() => Effect.succeed(undefined))
-								))
+				const restoredScan: Json | undefined =
+					job !== undefined && Predicate.isObject(run.progress) && !EffectArray.isArray(run.progress)
+						? (run.progress['$scan'] ?? undefined)
 						: undefined;
 				const journal: WaitState['journal'][number][] = [];
 				let replay = 0,
@@ -458,7 +450,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 								'overflow',
 								`A waiting run keeps at most ${LIMITS.waitBytes / 1_048_576} MiB of the answers it had before the wait.`
 							);
-						job.waiting = { state, due: until };
+						job.suspension = { _tag: 'Waiting', state, due: until };
 						return cross_failure('waiting', 'The run waits.');
 					});
 				/** A facility call, gated by its `facts`; `key` names an infer's session. */
@@ -732,12 +724,14 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 							...(job === undefined ? {} : { onMessage: transcribe })
 						})(call, [...records, ...tools].map(traced)).pipe(
 							Effect.ensuring(
-								job === undefined ? Effect.void : db
-									.write({
-										text: "UPDATE sys_conversation SET status = 'idle', updated_at = now() WHERE id = $1",
-										params: [session]
-									})
-									.pipe(Effect.ignore)
+								job === undefined
+									? Effect.void
+									: db
+											.write({
+												text: "UPDATE sys_conversation SET status = 'idle', updated_at = now() WHERE id = $1",
+												params: [session]
+											})
+											.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
 							)
 						);
 					}).pipe(
@@ -752,6 +746,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 						)
 					);
 				let selfScheduled = 0;
+				let scanBatches = 0;
 				const crossing = (
 					call: Exclude<
 						CrossCall,
@@ -762,7 +757,8 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 				): Effect.Effect<CrossAnswer, EngineError> => {
 					const work = Effect.gen(function* (): Effect.fn.Return<CrossAnswer, EngineError> {
 						if (job?.stopped() === true) return cross_failure('stopped', 'The run was stopped.');
-						if (job?.waiting !== undefined) return cross_failure('waiting', 'The run waits.');
+						if (job?.suspension?._tag === 'Waiting') return cross_failure('waiting', 'The run waits.');
+						if (job?.suspension?._tag === 'Continued') return cross_failure('continued', 'The run yielded to continue its scan.');
 						if ((EFFECTS.has(call._tag) || call._tag.startsWith('ai.')) && !(yield* record))
 							return cross_failure('stopped', 'This cron slot already ran.');
 						switch (call._tag) {
@@ -804,14 +800,16 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 								yield* (yield* RunUnits).next();
 								return { ok: true, value: null };
 							}
-							case 'stream.flush': {
+							case 'scan.checkpoint': {
+								// Chunk-scoped readGuards: clear prior batch read fingerprints so long scans stay O(1) in guard count.
+								priorReads.reset();
 								if (job === undefined) return { ok: true, value: { yield: false } };
 								if (call.checkpoint !== undefined) {
 									const c = new Chain();
 									runPiece(
 										c,
-										'stream_checkpoint',
-										`UPDATE sys_run SET progress = CASE WHEN state = 'running' THEN coalesce(progress, '{}'::jsonb) || jsonb_build_object('$stream', ${c.p(call.checkpoint)}::jsonb) ELSE progress END WHERE id IN (SELECT jsonb_array_elements_text(${c.p(job.ids)}::jsonb))`
+										'scan_checkpoint',
+										`UPDATE sys_run SET progress = CASE WHEN state = 'running' THEN coalesce(progress, '{}'::jsonb) || jsonb_build_object('$scan', ${c.p(call.checkpoint)}::jsonb) ELSE progress END WHERE id IN (SELECT jsonb_array_elements_text(${c.p(job.ids)}::jsonb))`
 									);
 									const result = yield* nativeCommit(db.write, live.publish, c, CapturedResult);
 									if (result.captured.some((row) => row.new?.['state'] === 'stopped')) {
@@ -820,6 +818,11 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 									}
 								}
 								yield* (yield* RunUnits).next();
+								scanBatches++;
+								if (call.more === true && scanBatches >= LIMITS.scanContinuationBatches) {
+									job.suspension = { _tag: 'Continued' };
+									return { ok: true, value: { yield: true } };
+								}
 								return { ok: true, value: { yield: false } };
 							}
 							case 'act': {
@@ -1051,6 +1054,8 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 									call.operation
 								);
 							}
+							case 'file.emit':
+								return cross_failure('unsupported', 'file.emit is only available in file sync exports.');
 							default: {
 								const facts = factsOf(call);
 								if (facts.stores && !(yield* record))
@@ -1090,7 +1095,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 								tz: b.tz,
 								seed: run.id,
 								attempt: run.attempts,
-								...(restoredStream === undefined ? {} : { $stream: restoredStream }),
+								...(restoredScan === undefined ? {} : { $scan: restoredScan }),
 								...(modelEffect === undefined &&
 								m.automations[run.automation] !== undefined
 									? {
@@ -1151,7 +1156,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 											// a job's crossings are journaled until it waits, so a later attempt can answer them again
 											Effect.tap((answer) =>
 												Effect.sync(() => {
-													if (job === undefined || job.waiting !== undefined || journalBytes > LIMITS.waitBytes) return;
+													if (job === undefined || job.suspension?._tag === 'Waiting' || journalBytes > LIMITS.waitBytes) return;
 													const entry = journalEntry(call, answer);
 													journalBytes += entry.a.length + (entry.b?.reduce((sum, b) => sum + b.length, 0) ?? 0);
 													journal.push(entry);

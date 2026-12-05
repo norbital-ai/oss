@@ -60,14 +60,16 @@
 				)
 			),
 			// A dropped SSE socket should not clobber a loaded status with a terminal red error.
-			client.watch().pipe(Stream.catch(() => Stream.empty))
+			client.watch().pipe(
+				Stream.tapError((e) => Effect.logWarning(e)),
+				Stream.catch(() => Stream.empty)
+			)
 		)
 	);
 	let mutation = $state.raw<{
 		owner: typeof client;
 		token: symbol;
-		busy: boolean;
-		error: string | null;
+		state: { readonly _tag: 'busy' } | { readonly _tag: 'failed'; readonly error: string };
 	} | null>(null);
 	let response = $state.raw<{
 		owner: typeof client;
@@ -80,10 +82,11 @@
 			: (feed.current ?? null)
 	);
 	const error = $derived(
-		(mutation?.owner === client ? mutation.error : null) ??
-			(feed.error === undefined ? null : failure(feed.error))
+		(mutation?.owner === client && mutation.state._tag === 'failed'
+			? mutation.state.error
+			: null) ?? (feed.error === undefined ? null : failure(feed.error))
 	);
-	const busy = $derived(mutation?.owner === client && mutation.busy);
+	const busy = $derived(mutation?.owner === client && mutation.state._tag === 'busy');
 	watch.pre(
 		() => status,
 		(current, previous) => on_state_change?.(current?.state, previous?.state, current)
@@ -103,18 +106,21 @@
 		const token = Symbol();
 		return Effect.gen(function* () {
 			if (client !== owner) return false;
-			mutation = { owner, token, busy: true, error: null };
+			mutation = { owner, token, state: { _tag: 'busy' } };
 			const result = yield* Effect.result(operation);
 			if (client !== owner || mutation?.token !== token) return false;
-			if (result._tag === 'Success')
+			if (result._tag === 'Success') {
 				response = { owner, observed: feed.result, status: result.success };
-			else mutation = { owner, token, busy: true, error: failure(result.failure) };
-			return result._tag === 'Success';
+				mutation = null;
+				return true;
+			}
+			mutation = { owner, token, state: { _tag: 'failed', error: failure(result.failure) } };
+			return false;
 		}).pipe(
-			Effect.ensuring(
+			Effect.onInterrupt(() =>
 				Effect.sync(() => {
-					if (client === owner && mutation?.token === token)
-						mutation = { ...mutation, busy: false };
+					if (client === owner && mutation?.token === token && mutation.state._tag === 'busy')
+						mutation = null;
 				})
 			)
 		);

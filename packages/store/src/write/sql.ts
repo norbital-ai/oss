@@ -559,14 +559,12 @@ SELECT (SELECT n FROM seen) AS matched, coalesce((SELECT jsonb_agg(to_jsonb(w)) 
 		return yield* invalid(`an update of '${c.name}' sets something`);
 	const plain: { [column: string]: Json } = {};
 	const sets: string[] = [];
-	const changes = new Map<string, string[]>();
 	for (const field of clocks) {
 		if (Object.hasOwn(w.set, field.name))
 			return yield* invalid(
 				`'${c.name}.${field.name}' cannot take both a value and the database clock`
 			);
 		sets.push(`${q(field.column)} = now()`);
-		changes.set(field.name, [`a.${q(field.column)} IS DISTINCT FROM now()`]);
 	}
 	for (const [name, v] of entries) {
 		const f = yield* writable(c, name);
@@ -576,9 +574,6 @@ SELECT (SELECT n FROM seen) AS matched, coalesce((SELECT jsonb_agg(to_jsonb(w)) 
 			if (!isChange(cell)) plain[column] = cell;
 			const value = yield* assignedValue(b, f, column, cell);
 			sets.push(`${q(column)} = ${value}`);
-			const changed = changes.get(name) ?? [];
-			changed.push(`a.${q(column)} IS DISTINCT FROM ${value}`);
-			changes.set(name, changed);
 		}
 	}
 	const audit = audited(c)

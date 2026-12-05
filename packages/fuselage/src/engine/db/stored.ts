@@ -120,7 +120,7 @@ function stored_value(field: Pick<FieldInfo, 'pg'>, value: Json): Json {
 }
 
 /** Exact numeric values share the same native/wire normalization as stored cells. */
-export function storedDecimal(value: Json | undefined): BigDecimal.BigDecimal | undefined {
+function storedDecimal(value: Json | undefined): BigDecimal.BigDecimal | undefined {
 	if (value == null) return undefined;
 	const stored = stored_value({ pg: 'numeric' }, value);
 	return typeof stored === 'string' ? Option.getOrUndefined(BigDecimal.fromString(stored)) : undefined;

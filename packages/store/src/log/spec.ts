@@ -5,14 +5,9 @@ import { canonical } from '../hash.ts';
 
 const Strings = Schema.Array(Schema.String);
 const Path = Schema.Array(Schema.String);
-/** An append-only JSON log's native contract. Hosts own storage and execution, never schema SQL. */
-export const AppendOnlyLogSpec = Schema.Struct({
+const LogCommon = {
 	format: Schema.Literal(1),
 	namespace: Schema.String,
-	/** Empty for one dedicated standalone database; scoped logs partition by the first column. */
-	scope: Strings,
-	/** A scoped log retires its partition and tenant together; the final scope column is the environment. */
-	retirement: Schema.Boolean,
 	retention: Schema.Struct({ days: Schema.Int, batch: Schema.Int }),
 	envelope: Schema.Struct({
 		id: Path,
@@ -31,7 +26,23 @@ export const AppendOnlyLogSpec = Schema.Struct({
 		unresolved: Strings,
 		terminalSuffix: Schema.String
 	})
-});
+};
+/** An append-only JSON log's native contract. Hosts own storage and execution, never schema SQL. */
+export const AppendOnlyLogSpec = Schema.Union([
+	Schema.Struct({
+		...LogCommon,
+		/** Empty for one dedicated standalone database. */
+		scope: Schema.Tuple([]),
+		retirement: Schema.Literal(false)
+	}),
+	Schema.Struct({
+		...LogCommon,
+		/** Partitioned logs scope by partition, tenant and environment columns. */
+		scope: Schema.Tuple([Schema.String, Schema.String, Schema.String]),
+		/** A scoped log retires its partition and tenant together; the final scope column is the environment. */
+		retirement: Schema.Literal(true)
+	})
+]);
 export type AppendOnlyLogSpec = typeof AppendOnlyLogSpec.Type;
 
 const name = /^[a-z][a-z0-9_]{0,62}$/;
@@ -66,10 +77,6 @@ export const log_spec = (input: AppendOnlyLogSpec) =>
 			new Set(spec.scope).size !== spec.scope.length
 		)
 			return yield* invalid('scope columns must be distinct identifiers outside the log envelope');
-		if (spec.retirement && spec.scope.length !== 3)
-			return yield* invalid('retirement requires partition, tenant and environment scope columns');
-		if (!spec.retirement && spec.scope.length !== 0)
-			return yield* invalid('standalone logs have no scope columns');
 		if (
 			spec.retention.days < 1 ||
 			spec.retention.days > 3650 ||

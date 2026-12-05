@@ -10,7 +10,6 @@ export const TAB_ICON = 'size-3.5 shrink-0';
 // Track inset belongs to each variant: default tracks match every workspace control/surface at `rounded-md` (6px) with
 // symmetric `p-0.5` (2px) inset around `rounded-badge` (4px) triggers (`4px + 2px = 6px` concentric, 32px total height);
 // underline strips align flush with their panel edge and round the top corners of each trigger at `rounded-t-md` (6px).
-export const TAB_TRACK = '';
 export const TAB_LIST: Record<TabVariant, string> = {
 	default: 'gap-0.5 rounded-control bg-surface-track p-0.5',
 	underline: 'gap-1 rounded-none border-b px-0 py-0',

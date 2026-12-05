@@ -323,12 +323,12 @@ layer(workspace, { excludeTestServices: true })('p3 gaps', (it) => {
 					.pipe(Effect.provide(context));
 				expect(r.outcome.kind).toBe('committed');
 				yield* live.settled.pipe(Effect.provide(context));
-				expect(yield* Queue.take(queue)).toEqual({
-					t: 'delta',
-					view: 'v',
-					v: r.v,
-					ops: [{ op: 'remove', path: [], id }]
-				});
+				const nextFrame = yield* Queue.take(queue);
+				expect(nextFrame).toMatchObject({ view: 'v', v: r.v });
+				if (nextFrame.t === 'delta')
+					expect(nextFrame.ops).toEqual([{ op: 'remove', path: [], id }]);
+				else
+					expect(nextFrame).toMatchObject({ t: 'answer', value: { rows: [], next: null } });
 			})
 		);
 	});

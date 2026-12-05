@@ -2,7 +2,7 @@
 // UI control by its visible label or ref, and drive it safely with native events or semantic actions.
 // No selector, script or password/file field enters this module, and approvals, `data-agent-hidden`
 // elements and `data-agent-confirm` mutations stay under the person's explicit authority.
-import { fork, run } from '@norbital-ai/ui/effect';
+import { fork } from '@norbital-ai/ui/effect';
 import { confirm_action } from '@norbital-ai/ui';
 import {
 	describe_controls,
@@ -140,14 +140,14 @@ export function pageMark(text: string): HTMLElement | null {
 }
 
 /** Whether something else, such as Norbius's panel, sits over the middle of `el`. */
-export function pageCovered(el: HTMLElement): boolean {
+function pageCovered(el: HTMLElement): boolean {
 	const box = el.getBoundingClientRect(),
 		top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
 	return top === null || !(el.contains(top) || top.contains(el));
 }
 
 /** Brings something to the person's eye: scrolled to, then ringed for a few seconds. */
-export function ringOn(el: HTMLElement): void {
+function ringOn(el: HTMLElement): void {
 	el.scrollIntoView({ block: 'center', behavior: 'smooth' });
 	el.animate(
 		{ outline: ['3px solid var(--primary)', '3px solid transparent'], outlineOffset: ['3px', '3px'] },
@@ -220,7 +220,12 @@ export function clientPageAction({ api, eligible, navigate, open_external, close
 	/** The page settles first: what it then shows reaches Norbius with the answer. */
 	const answerPage = (step: string, result: PageResult) =>
 		setTimeout(() => {
-			void run(api.page_result(step, { ...result, screen: pageScreen() })).catch(() => {});
+			fork(
+				api.page_result(step, { ...result, screen: pageScreen() }).pipe(
+					Effect.asVoid,
+					Effect.catch((error) => Effect.logWarning('Failed to report page action result', error))
+				)
+			);
 		}, 700);
 	return {
 		arrived(step) {
@@ -433,11 +438,17 @@ export function clientPageAction({ api, eligible, navigate, open_external, close
 				);
 			};
 			const claim = () =>
-				void run(api.claim_page_action(step))
-					.then((answer) => {
-						if (answer.kind === 'committed' && claimedBy(answer.output)) act();
-					})
-					.catch(() => {});
+				fork(
+					api.claim_page_action(step).pipe(
+						Effect.tap((answer) =>
+							Effect.sync(() => {
+								if (answer.kind === 'committed' && claimedBy(answer.output)) act();
+							})
+						),
+						Effect.asVoid,
+						Effect.catch((error) => Effect.logWarning('Failed to claim page action', error))
+					)
+				);
 			// a hidden tab claims once the person looks at it again, unless a visible tab took the step first
 			if (document.visibilityState === 'visible') return claim();
 			const shown = () => {

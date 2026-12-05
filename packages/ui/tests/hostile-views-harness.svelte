@@ -119,8 +119,8 @@
 		label={value}
 		entries={[
 			{ key: 'a', group: value, title: value, line: [value, value], quote: value, mark: { text: value }, notes: [{ kind: 'changed', text: value }] },
-			{ key: 'b', group: value, line: [value, value], mark: { text: value, variant: 'outline' }, onpick: () => {} },
-			{ key: 'c', group: value, title: value, mark: { text: value, variant: 'outline' }, expanded: false, ontoggle: () => {} }
+			{ key: 'b', group: value, line: [value, value], mark: { text: value, variant: 'outline' }, interaction: { kind: 'pick', onpick: () => {} } },
+			{ key: 'c', group: value, title: value, mark: { text: value, variant: 'outline' }, interaction: { kind: 'expand', expanded: false, ontoggle: () => {} } }
 		]}
 	/></div>
 {/snippet}

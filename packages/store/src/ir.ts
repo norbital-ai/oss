@@ -67,8 +67,14 @@ export type Pred =
 	| {
 			readonly t: 'geo';
 			readonly field: string;
-			readonly near?: readonly [Point, number] | undefined;
-			readonly within?: Shape | undefined;
+			readonly near: readonly [Point, number];
+			readonly within?: never;
+	  }
+	| {
+			readonly t: 'geo';
+			readonly field: string;
+			readonly within: Shape;
+			readonly near?: never;
 	  }
 	/** A one-relation `is`; on a polymorphic ref, one arm (`target`). */
 	| { readonly t: 'one'; readonly rel: string; readonly target: string; readonly pred: Pred }
@@ -157,20 +163,54 @@ export type SelectIR = {
 	readonly whole?: true | undefined;
 	readonly relations: { readonly [rel: string]: RelSelectIR };
 };
-export type RelSelectIR = {
-	readonly target: string;
-	/** A polymorphic relation's every target, read as one row of whichever it holds (`model` names it). */
-	readonly targets?: readonly string[] | undefined;
-	/** A polymorphic arm may project each target's own columns and nested relations. */
-	readonly targetSelects?: { readonly [target: string]: SelectIR } | undefined;
-	readonly many: boolean;
-	readonly select: SelectIR;
-	readonly where?: Pred | undefined;
-	readonly order?: Order | undefined;
-	readonly page?: PageIR | undefined;
-	/** A many-relation's rows measured per parent row instead of listed: one row, or with `by` its buckets (`page`). */
-	readonly aggregate?: Measures | undefined;
-};
+export type RelSelectIR =
+	| {
+			readonly target: string;
+			readonly many: false;
+			readonly select: SelectIR;
+			readonly where?: Pred | undefined;
+			readonly targets?: never;
+			readonly targetSelects?: never;
+			readonly order?: never;
+			readonly page?: never;
+			readonly aggregate?: never;
+	  }
+	| {
+			readonly target: string;
+			/** A polymorphic relation's every target, read as one row of whichever it holds (`model` names it). */
+			readonly targets: readonly string[];
+			/** A polymorphic arm may project each target's own columns and nested relations. */
+			readonly targetSelects?: { readonly [target: string]: SelectIR } | undefined;
+			readonly many: false;
+			readonly select: SelectIR;
+			readonly where?: never;
+			readonly order?: never;
+			readonly page?: never;
+			readonly aggregate?: never;
+	  }
+	| {
+			readonly target: string;
+			readonly many: true;
+			readonly select: SelectIR;
+			readonly where?: Pred | undefined;
+			readonly order?: Order | undefined;
+			readonly page: PageIR;
+			readonly aggregate?: never;
+			readonly targets?: never;
+			readonly targetSelects?: never;
+	  }
+	| {
+			readonly target: string;
+			readonly many: true;
+			readonly select: SelectIR;
+			readonly where?: Pred | undefined;
+			readonly page?: PageIR | undefined;
+			/** A many-relation's rows measured per parent row instead of listed: one row, or with `by` its buckets (`page`). */
+			readonly aggregate: Measures;
+			readonly order?: never;
+			readonly targets?: never;
+			readonly targetSelects?: never;
+	  };
 /** What an aggregate measures: its buckets, a count, and per-field sums, averages, minimums and maximums. */
 export type Measures = {
 	readonly by: readonly Bucket[];

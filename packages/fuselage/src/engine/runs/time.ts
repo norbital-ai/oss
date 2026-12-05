@@ -6,7 +6,7 @@ import { FuselageError } from '../../protocol/errors.ts';
 import { compile_var, evaluate_var, type ActorVars } from '@norbital-ai/store/vars';
 
 export const BUCKET_MS = 300_000;
-export const EXACT_FLOOR_MS = 1_000;
+const EXACT_FLOOR_MS = 1_000;
 export function duration(value: string): number {
 	const seconds = duration_seconds(value, true);
 	if (seconds === undefined)
@@ -25,7 +25,7 @@ export const schedule_due_at = (
 ): number => (precision === 'exact' ? Math.max(Math.ceil(at / 1_000) * 1_000, now) : due_at(now, at));
 export const iso = (ms: number): string => new Date(ms).toISOString();
 /** What an edge evaluates a read's time variables at: its day and instant, and its actor where it is known. */
-export type VarsAt = {
+type VarsAt = {
 	readonly today: string;
 	readonly now: string;
 	readonly actor?: ActorVars;

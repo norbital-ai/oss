@@ -75,23 +75,33 @@ export function decodeStoredStatus(raw: Json | null | undefined): StoredStatus |
 }
 
 /** Inputs to `resolveConnectionState` combining durable row state, live status and local UI flags. */
-export type ConnectionFsmInput = {
-	readonly installed: boolean;
-	readonly active?: boolean | undefined;
-	readonly status: InstanceStatus | null;
-	/** Fallback durable status from the `sys_integration` row while live status loads. */
-	readonly storedStatus?: StoredStatus | null | undefined;
-	readonly busy?: boolean | undefined;
-	readonly error?: string | null | undefined;
-	/** `false` when the host has no available provider for this integration. */
-	readonly available?: boolean | undefined;
-	/** Whether the pairing/setup sheet is currently open. */
-	readonly setupOpen?: boolean | undefined;
-	/** Whether the caller can resume a paused instance. */
-	readonly canResume?: boolean | undefined;
-	/** Whether the caller has permission to mutate this connection. */
-	readonly readonly?: boolean | undefined;
-};
+export type ConnectionFsmInput =
+	| {
+			readonly installed: false;
+			readonly busy?: boolean | undefined;
+			readonly error?: string | null | undefined;
+			/** `false` when the host has no available provider for this integration. */
+			readonly available?: boolean | undefined;
+			/** Whether the caller has permission to mutate this connection. */
+			readonly readonly?: boolean | undefined;
+	  }
+	| {
+			readonly installed: true;
+			readonly active?: boolean | undefined;
+			readonly status: InstanceStatus | null;
+			/** Fallback durable status from the `sys_integration` row while live status loads. */
+			readonly storedStatus?: StoredStatus | null | undefined;
+			readonly busy?: boolean | undefined;
+			readonly error?: string | null | undefined;
+			/** `false` when the host has no available provider for this integration. */
+			readonly available?: boolean | undefined;
+			/** Whether the pairing/setup sheet is currently open. */
+			readonly setupOpen?: boolean | undefined;
+			/** Whether the caller can resume a paused instance. */
+			readonly canResume?: boolean | undefined;
+			/** Whether the caller has permission to mutate this connection. */
+			readonly readonly?: boolean | undefined;
+	  };
 
 /**
  * Pure FSM resolver: maps durable row + live host status + interaction flags into the card's
@@ -101,17 +111,6 @@ export function resolveConnectionState(input: ConnectionFsmInput): ConnectionSna
 	const busy = input.busy === true;
 	const available = input.available !== false;
 	const locked = input.readonly === true;
-	const liveState = input.status?.state ?? input.storedStatus?.state;
-	const code = input.status !== null ? (input.status.code ?? null) : (input.storedStatus?.code ?? null);
-	const account =
-		input.status !== null
-			? (input.status.account ?? null)
-			: (input.storedStatus?.account ?? null);
-	const linkError =
-		input.error ??
-		(input.status !== null
-			? (input.status.error ?? null)
-			: (input.storedStatus?.error ?? null));
 
 	if (!input.installed) {
 		return {
@@ -128,6 +127,27 @@ export function resolveConnectionState(input: ConnectionFsmInput): ConnectionSna
 			}
 		};
 	}
+
+	const liveState = input.status?.state ?? input.storedStatus?.state;
+	const code =
+		input.status !== null && input.status.state === 'error'
+			? (input.status.code ?? null)
+			: (input.storedStatus?.code ?? null);
+	const account =
+		input.status !== null
+			? 'account' in input.status
+				? (input.status.account ?? null)
+				: null
+			: (input.storedStatus?.account ?? null);
+	const linkError =
+		input.error ??
+		(input.status !== null
+			? input.status.state === 'error'
+				? input.status.error
+				: null
+			: (input.storedStatus?.error ?? null));
+	const detail =
+		input.status !== null && 'detail' in input.status ? (input.status.detail ?? null) : null;
 
 	if (input.active === false) {
 		return {
@@ -180,7 +200,7 @@ export function resolveConnectionState(input: ConnectionFsmInput): ConnectionSna
 			label,
 			tone: 'info',
 			account,
-			detail: input.status?.detail ?? null,
+			detail,
 			cta:
 				input.setupOpen === true
 					? {
@@ -204,7 +224,7 @@ export function resolveConnectionState(input: ConnectionFsmInput): ConnectionSna
 			label: 'Connected',
 			tone: 'success',
 			account,
-			detail: input.status?.detail ?? null,
+			detail,
 			cta: {
 				action: 'disconnect',
 				label: busy ? 'Disconnecting…' : 'Disconnect',

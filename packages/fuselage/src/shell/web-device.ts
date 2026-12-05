@@ -12,8 +12,16 @@ export class DeviceFailure extends Schema.TaggedError<DeviceFailure>()('DeviceFa
 }) {}
 export const attempt = <A>(operation: string, f: () => Promise<A>) =>
 	Effect.tryPromise({ try: f, catch: (cause) => new DeviceFailure({ operation, cause }) });
+/**
+ * Best-effort suppression strictly for non-critical browser notification, push subscription, and notice-service
+ * lifecycle calls in `device-session.ts`. Always logs the failure cause as a warning before ignoring; never use
+ * for persistence, auth, or workspace data mutations.
+ */
 export const quietly = <A, E>(effect: Effect.Effect<A, E>) =>
-	effect.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
+	effect.pipe(
+		Effect.tapCause((cause) => Effect.logWarning('Best-effort device notification/push failed', cause)),
+		Effect.ignore
+	);
 
 /** The browser's notifications, raised by the page: a click focuses it and opens the notice's path. */
 export const webNotifications = (): DeviceNotifications => {

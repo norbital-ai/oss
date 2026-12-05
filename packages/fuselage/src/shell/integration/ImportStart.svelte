@@ -37,7 +37,7 @@
 			try {
 				date = importDate(new Date().toISOString(), timeZone);
 			} catch {
-				/* Keep editable until valid. */
+				// fuselage-check:allow empty-catch -- invalid or partial IANA timeZone falls back to UTC date until valid
 			}
 			on_change({ kind, date: value.kind === 'since' ? value.date : date, zone: timeZone });
 		}

@@ -493,6 +493,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 					array_keys?.[path] ?? (kind?.many === true ? kind.key : undefined)
 				)
 			: list.map((item, index) => ({
+					kind: 'added' as const,
 					before: undefined,
 					value: item,
 					beforeIndex: undefined,
@@ -508,7 +509,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 					pair.before,
 					pair.value,
 					array_keys,
-					pointer(path, pair.index ?? pair.beforeIndex ?? 0)
+					pointer(path, pair.index ?? pair.beforeIndex)
 				)
 		)
 	);
@@ -799,7 +800,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 		{@const previous = recordList ? dataEntries(pair.before)?.[field] : pair.before}
 		{@const next = recordList ? dataEntries(pair.value)?.[field] : pair.value}
 		{@const nativeKind = recordList ? itemObjectKind?.fields[field] : itemKind}
-		{@const index = pair.index ?? pair.beforeIndex ?? 0}
+		{@const index = pair.index ?? pair.beforeIndex}
 		{@const indexed = node(
 			structuredSchema(
 				schemaAt(index),

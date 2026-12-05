@@ -142,10 +142,12 @@ const replicaUnchanged = (c: Pick<Chain, 'p'>, row: Outbox): string => {
 };
 const Ack = Schema.NullOr(
 	Schema.Struct({
+		id: Schema.optionalKey(Schema.String),
 		$id: Schema.optionalKey(Schema.String),
 		$version: Schema.optionalKey(Schema.String)
 	})
 );
+const BatchWriteResult = Schema.Union([Schema.Undefined, Schema.Null, Schema.Array(Ack)]);
 
 /** A connection flushes ordinary answers together; refusals retain their atomic rollback path. */
 type DeliverySettlement = { readonly row: Outbox } & (
@@ -333,19 +335,21 @@ export function makeDeliver(e: SyncEngine) {
 			runs: [],
 			output: null,
 			restored: plan.restored,
-			rollback: true,
-			before: (c) => {
-				c.cte(
-					'sync_lease',
-					`SELECT id FROM sys_outbox WHERE ${claimedBy(c, r)} AND ${GATED} FOR UPDATE`
-				);
-				c.assert('(SELECT count(*) FROM sync_lease) = 1', 'conflict');
-				c.assert(replicaUnchanged(c, r), 'conflict');
-				c.assert(`EXISTS (SELECT 1 FROM sys_integration WHERE id = ${c.p(r.instance)}
+			mode: {
+				kind: 'rollback',
+				before: (c) => {
+					c.cte(
+						'sync_lease',
+						`SELECT id FROM sys_outbox WHERE ${claimedBy(c, r)} AND ${GATED} FOR UPDATE`
+					);
+					c.assert('(SELECT count(*) FROM sync_lease) = 1', 'conflict');
+					c.assert(replicaUnchanged(c, r), 'conflict');
+					c.assert(`EXISTS (SELECT 1 FROM sys_integration WHERE id = ${c.p(r.instance)}
 					AND active AND integration = ${c.p(sync.definition)})`, 'conflict');
-				c.assert(r.op === 'delete'
-					? `NOT EXISTS (SELECT 1 FROM ${q(r.model)} WHERE id = ${c.p(r.record)})`
-					: `EXISTS (SELECT 1 FROM ${q(r.model)} WHERE id = ${c.p(r.record)} AND revision = ${c.p(r.record_revision)})`, 'conflict');
+					c.assert(r.op === 'delete'
+						? `NOT EXISTS (SELECT 1 FROM ${q(r.model)} WHERE id = ${c.p(r.record)})`
+						: `EXISTS (SELECT 1 FROM ${q(r.model)} WHERE id = ${c.p(r.record)} AND revision = ${c.p(r.record_revision)})`, 'conflict');
+				}
 			},
 			pieces: (c) => {
 				capturePiece(c,
@@ -467,45 +471,6 @@ export function makeDeliver(e: SyncEngine) {
 			pending.set(r.id, { row: r, status: 'queued',
 				at: iso(Math.max(now + delay, retryAfterOf(db, r.instance))), message: error.message });
 		});
-		const attempt = Effect.fn('Syncs.write')(function* (claimed: Outbox) {
-			const r = owned.get(claimed.id);
-			if (r === undefined || !(yield* admitted(r))) return;
-			const s = syncs_of(m).get(r.sync);
-			if (s === undefined || !s.write) {
-				pending.set(r.id, { row: r, status: 'skipped', message: 'This sync is no longer declared.' });
-				return;
-			}
-			const [inst] = yield* instancesOf(m, db, { ids: [r.instance] });
-			if (inst === undefined) {
-				pending.set(r.id, { row: r, status: 'skipped', message: 'The integration instance was removed.' });
-				return;
-			}
-			if (inst.integration !== s.definition || r.model !== s.model) {
-				pending.set(r.id, { row: r, status: 'skipped', message: 'The sync integration or model changed.' });
-				return;
-			}
-			if (!inst.active) {
-				pending.set(r.id, { row: r, status: 'queued', at: iso(yield* Clock.currentTimeMillis), message: 'The integration instance is inactive.' });
-				return;
-			}
-			const result = yield* integrationBody(e, {
-				id: `${r.id}:${r.attempts}`, kind: 'syncWrite', target: s.target,
-				actor: syncActor(s, r.instance, r.id), instance: r.instance, key: r.key,
-				configuration: inst.configuration,
-				fence: admitted(r, s.definition).pipe(Effect.flatMap((active) => active ? Effect.void
-					: Effect.fail(FuselageError.make('fenced', 'admission', 'This delivery claim has expired.')))),
-				args: [{ op: r.delivery_op, instance: r.instance, ...syncChange(m, r.model, r.image, r.changed),
-					$id: r.remote_id, $version: r.remote_version }, { $ctx: true }]
-			}).pipe(Effect.flatMap((value) => Schema.decodeUnknownEffect(Ack)(value).pipe(
-				Effect.mapError((error) => FuselageError.make('bad_answer', 'guest', `${s.name}: write returns { $id?, $version? } or null.`, error))
-			)), Effect.result);
-			if (result._tag === 'Success') {
-				pending.set(r.id, { row: r, status: 'acked', result: result.success });
-				return;
-			}
-			if (!(yield* admitted(r, s.definition))) return;
-			yield* failRow(r, inst, result.failure);
-		});
 		const attemptBatch = Effect.fn('Syncs.writeBatch')(function* (group: readonly Outbox[]) {
 			const readyRows: Outbox[] = [];
 			for (const claimed of group) {
@@ -562,21 +527,55 @@ export function makeDeliver(e: SyncEngine) {
 				args: [changes, { $ctx: true }]
 			}).pipe(
 				Effect.flatMap((value) =>
-					Schema.decodeUnknownEffect(Schema.Array(Ack))(value).pipe(
+					Schema.decodeUnknownEffect(BatchWriteResult)(value).pipe(
 						Effect.mapError((error) =>
-							FuselageError.make('bad_answer', 'guest', `${s.name}: batched write returns an array of { $id?, $version? } or null.`, error)
+							FuselageError.make(
+								'bad_answer',
+								'guest',
+								`${s.name}: write returns an array of { id?, $id?, $version? } | null, or void.`,
+								error
+							)
 						),
-						Effect.flatMap((acks) =>
-							acks.length === readyRows.length
-								? Effect.succeed(acks)
-								: Effect.fail(
-										FuselageError.make(
-											'bad_answer',
-											'guest',
-											`${s.name}: batched write returned ${acks.length} results for ${readyRows.length} changes.`
-										)
-									)
-						)
+						Effect.flatMap((rawAcks) => {
+							if (rawAcks === undefined || rawAcks === null)
+								return Effect.succeed<readonly (typeof Ack.Type)[]>(readyRows.map(() => null));
+							const keyed = rawAcks.some((a) => a !== null && a.id !== undefined);
+							if (keyed) {
+								const byRecord = new Map<string, typeof Ack.Type>();
+								const known = new Set(readyRows.map((r) => r.record));
+								for (const ack of rawAcks) {
+									if (ack === null) continue;
+									if (ack.id === undefined)
+										return Effect.fail(
+											FuselageError.make(
+												'bad_answer',
+												'guest',
+												`${s.name}: keyed write acknowledgements must each include id.`
+											)
+										);
+									if (!known.has(ack.id))
+										return Effect.fail(
+											FuselageError.make(
+												'bad_answer',
+												'guest',
+												`${s.name}: write acknowledged unknown record id '${ack.id}'.`
+											)
+										);
+									byRecord.set(ack.id, ack);
+								}
+								return Effect.succeed(readyRows.map((r) => byRecord.get(r.record) ?? null));
+							}
+							if (rawAcks.length === readyRows.length) return Effect.succeed(rawAcks);
+							if (rawAcks.length === 0)
+								return Effect.succeed<readonly (typeof Ack.Type)[]>(readyRows.map(() => null));
+							return Effect.fail(
+								FuselageError.make(
+									'bad_answer',
+									'guest',
+									`${s.name}: write returned ${rawAcks.length} results for ${readyRows.length} changes.`
+								)
+							);
+						})
 					)
 				),
 				Effect.result
@@ -597,12 +596,7 @@ export function makeDeliver(e: SyncEngine) {
 				const row = rows[i];
 				if (row === undefined) break;
 				const s = syncs_of(m).get(row.sync);
-				const size = s?.writeBatch;
-				if (size === undefined || size <= 1) {
-					yield* attempt(row);
-					i++;
-					continue;
-				}
+				const size = s?.batch ?? 100;
 				const group: Outbox[] = [row];
 				const seenRecords = new Set<string>([row.record]);
 				i++;
@@ -638,7 +632,7 @@ export function makeDeliver(e: SyncEngine) {
 				500,
 				Math.max(
 					DELIVERY_BATCH,
-					...[...syncs_of(m).values()].map((s) => s.writeBatch ?? 0)
+					...[...syncs_of(m).values()].map((s) => s.batch)
 				)
 			);
 			let delivered = 0,

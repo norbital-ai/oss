@@ -208,7 +208,7 @@ it.effect(
 			const order = { account: { spot: { near: { lat: 1.3291, lng: 103.769 } } } };
 			const keys = orderKeys(order);
 			assert.deepEqual(keys, [
-				{ field: 'account.spot', dir: 'asc', near: { lat: 1.3291, lng: 103.769 } }
+				{ field: 'account.spot', near: { lat: 1.3291, lng: 103.769 } }
 			]);
 			assert.deepEqual(parseOrder(orderText(keys), sortable(catalog.jobs, true, catalog)), {
 				keys,
@@ -248,8 +248,8 @@ it.effect(
 				cond('window', 'contains', { var: 'today' }),
 				{ t: 'many', rel: 'lines', q: 'some', of: [cond('qty', 'gt', { lit: 2 })] },
 				{ t: 'many', rel: 'lines', q: 'none', of: [] },
-				{ t: 'many', rel: 'lines', q: 'count', of: [], op: 'gte', n: 3 },
-				{ t: 'many', rel: 'lines', q: 'sum', of: [], op: 'gt', n: 100, field: 'amount' },
+				{ t: 'many', rel: 'lines', q: 'count', op: 'gte', n: 3 },
+				{ t: 'many', rel: 'lines', q: 'sum', op: 'gt', n: 100, field: 'amount' },
 				{
 					t: 'group',
 					join: 'or',

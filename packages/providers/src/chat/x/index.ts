@@ -220,7 +220,7 @@ const parse = (event: Activity, me: string): readonly Incoming[] => {
 	});
 };
 
-export const x: ChatPlatform = {
+export const x: ChatPlatform<'history'> = {
 	id: 'x',
 	name: { en: 'X', zh: 'X' },
 	description: {
@@ -236,7 +236,7 @@ export const x: ChatPlatform = {
 		const api = await xApi(settings, host),
 			account = await xAccount(api),
 			me = account.id;
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'history'> = {
 			account: account.username ?? me,
 			async deliver(request, body) {
 				const challenge = xChallenge(request, body, settings['apiSecret'] ?? '');

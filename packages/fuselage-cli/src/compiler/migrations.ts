@@ -161,23 +161,25 @@ const SchemaName = Schema.Struct({ name: Schema.String });
 const OTHER_SCHEMAS = `select nspname as name from pg_namespace
 	where nspname not like 'pg\\_%' and nspname not in ('information_schema', current_schema())`;
 
+/** How `prepare_migrations` handles `migrations/`: `generate` writes the next migration (optionally squashing or accepting destructive steps) and proves the history; `verify` checks an already-locked history. */
+export type MigrationMode =
+	| {
+			readonly kind: 'generate';
+			readonly squash?: string;
+			readonly accept?: true | readonly string[];
+	  }
+	| { readonly kind: 'verify' };
+
 /** Generation writes its SQL, snapshot, proof and lock together, only once the whole history is proved and accepted. */
 export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(function* (
 	root: string,
 	manifest: EngineManifest | SchemaSlice,
-	mode: 'generate' | 'verify',
-	options: { readonly squash?: string; readonly accept?: true | readonly string[] } = {}
+	mode: MigrationMode
 ) {
-	if (mode !== 'generate' && options.squash !== undefined)
-		return yield* FuselageError.make(
-			'migration_invalid',
-			'admission',
-			'squash generation requires fuselage build --squash=<name>'
-		);
 	const fs = yield* FileSystem.FileSystem;
 	const path = yield* Path.Path;
 	const directory = path.join(root, 'migrations');
-	if (mode === 'verify' && !(yield* fs.exists(directory))) return;
+	if (mode.kind === 'verify' && !(yield* fs.exists(directory))) return;
 	const lockFile = path.join(directory, 'migrations.lock.json');
 	const physicalFile = path.join(directory, 'physical.json');
 	const physicalText = (yield* fs.exists(physicalFile))
@@ -208,7 +210,7 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 			: yield* read_physical_definitions(physicalText).pipe(Effect.mapError(from_store));
 	// a rebased history's own files have no proof yet: its last proved prefix is what it holds
 	const heldLines = held?.[files.findLast((file) => held[file.name] !== undefined)?.name ?? ''];
-	if (mode === 'generate' && (previous === null || canonical(previous.original) !== canonical(next))) {
+	if (mode.kind === 'generate' && (previous === null || canonical(previous.original) !== canonical(next))) {
 		if (previous === null && files.length > 0)
 			return yield* FuselageError.make(
 				'migration_invalid',
@@ -221,9 +223,7 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 			{
 				number: files.length + 1,
 				name: files.length === 0 ? 'initial' : 'schema',
-				...(options.accept !== undefined && options.accept !== true
-					? { accept: options.accept }
-					: {})
+				...(mode.accept !== undefined && mode.accept !== true ? { accept: mode.accept } : {})
 			},
 			migration_objects
 		).pipe(Effect.catchTag('StoreError', (e) => Effect.fail(from_store(e))));
@@ -253,7 +253,7 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 		// a Studio build runs on a copy of live's data, and its merge approval accepts these steps: a generated file a failed
 		// build would discard could never carry its accept lines otherwise
 		const accepted =
-			options.accept === true || process.env['FUSELAGE_ACCEPT_DESTRUCTIVE'] === '1'
+			mode.accept === true || process.env['FUSELAGE_ACCEPT_DESTRUCTIVE'] === '1'
 				? upgraded.sql.replace(/^-- step (\S+) \(destructive\)\s*$/gm, '$&\n-- accept: $1')
 				: upgraded.sql;
 		const file = path.join(directory, upgraded.name);
@@ -275,7 +275,7 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 		);
 	const snapshot = snapshotText;
 	let heldPhysical: PhysicalDefinitions | undefined;
-	if (mode === 'verify') {
+	if (mode.kind === 'verify') {
 		if (oldLock === undefined || oldLock.physical === undefined || physicalText === undefined)
 			return yield* FuselageError.make(
 				'migration_changed',
@@ -285,6 +285,7 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 		yield* pending(files, oldLock, [], snapshot, squashes).pipe(Effect.mapError(from_store));
 		heldPhysical = yield* read_physical_definitions(physicalText).pipe(Effect.mapError(from_store));
 	}
+	const squash = mode.kind === 'generate' ? mode.squash : undefined;
 	const key = sha256_hex(
 		canonical({
 			proofVersion: 8,
@@ -305,7 +306,7 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 		oldLock !== undefined &&
 		Result.isSuccess(yield* Effect.result(pending(files, oldLock, [], snapshot, squashes)));
 	if (
-		options.squash === undefined &&
+		squash === undefined &&
 		proved &&
 		(yield* fs.exists(cache)) &&
 		(yield* fs.readFileString(cache)) === key
@@ -388,7 +389,7 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 				);
 			if (heldLines !== undefined) bodies.push(...runtimeTriggers(heldLines, actual, expected, statements));
 			// a check passing here would cache this proof, and the next build would skip generating what the runtime needs
-			if (mode === 'verify' && bodies.length > 0)
+			if (mode.kind === 'verify' && bodies.length > 0)
 				return yield* FuselageError.make(
 					'migration_changed',
 					'admission',
@@ -443,7 +444,7 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 				definitions[file.name] = lines;
 			}
 			let archived: SquashReceipt | undefined;
-			if (options.squash !== undefined) {
+			if (squash !== undefined) {
 				const prefix: MigrationFile[] = [];
 				for (const file of files) {
 					const checked = yield* Effect.result(check_squash_sources([...prefix, file]));
@@ -468,13 +469,13 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 						'admission',
 						'a squash cannot replace history that creates rows; schema equality does not prove data equivalence'
 					);
-				const slug = `squash_${options.squash}_${archive_of(prefix).slice(0, 12)}`
+				const slug = `squash_${squash}_${archive_of(prefix).slice(0, 12)}`
 					.replace(/[^a-z0-9]+/gi, '_')
 					.replace(/^_+|_+$/g, '')
 					.toLowerCase();
 				// A procedural/data suffix stays byte-for-byte. Replay the DDL prefix to preserve its historical definitions.
 				const proposed: MigrationFile = complete
-					? (yield* generate_squash(prefix, next, { name: options.squash }, migration_objects).pipe(
+					? (yield* generate_squash(prefix, next, { name: squash }, migration_objects).pipe(
 							Effect.catchTag('StoreError', (e) => Effect.fail(from_store(e)))
 						)).file
 					: {
@@ -510,7 +511,7 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 		}).pipe(Effect.provide(Pristine.layer))
 	);
 	if (
-		mode === 'verify' &&
+		mode.kind === 'verify' &&
 		canonical(yield* read_lock(proof.lock).pipe(Effect.mapError(from_store))) !== canonical(oldLock)
 	)
 		return yield* FuselageError.make(
@@ -518,7 +519,7 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 			'admission',
 			'migration replay proofs changed; run fuselage build and review migrations.lock.json'
 		);
-	if (mode === 'verify') {
+	if (mode.kind === 'verify') {
 		if (canonical(heldPhysical) !== canonical(proof.definitions))
 			return yield* FuselageError.make(
 				'migration_changed',
@@ -526,7 +527,7 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 				'migration physical definitions changed; run fuselage build and review physical.json'
 			);
 	}
-	if (mode === 'generate') {
+	if (mode.kind === 'generate') {
 		if (proof.archived !== undefined) {
 			const archive = path.join(directory, 'archive', proof.archived.archive);
 			yield* fs.makeDirectory(archive, { recursive: true });

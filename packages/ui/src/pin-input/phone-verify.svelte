@@ -39,14 +39,29 @@ which signs the viewer in, signing a newcomer up where the workspace allows it, 
 	let { ctx, session, label, id = 'phone-verify' }: PhoneVerifyProps = $props();
 	const t = ui_text();
 
+	type VerifyState =
+		| {
+				readonly phase: 'phone';
+				readonly sending: boolean;
+				readonly error: string | null;
+		  }
+		| {
+				readonly phase: 'verify';
+				readonly sent_to: string;
+				readonly popover_open: boolean;
+				readonly code: string;
+				readonly busy: 'idle' | 'resending' | 'verifying';
+				readonly error: string | null;
+		  };
+
 	let phone = $state<string | null>(null);
-	let code = $state('');
-	/** A code is out for `phone`; `open` shows its popover. */
-	let sent = $state(false);
-	let open = $state(false);
-	let busy = $state(false);
-	let error = $state<string | null>(null);
+	let verifyState = $state<VerifyState>({ phase: 'phone', sending: false, error: null });
 	let row = $state<HTMLElement | null>(null);
+
+	const busy = $derived(verifyState.phase === 'phone' ? verifyState.sending : verifyState.busy !== 'idle');
+	const phoneError = $derived(verifyState.phase === 'phone' ? verifyState.error : null);
+	const verifyError = $derived(verifyState.phase === 'verify' ? verifyState.error : null);
+	const popoverOpen = $derived(verifyState.phase === 'verify' && verifyState.popover_open);
 
 	let request: FiberHandle.FiberHandle | undefined;
 	const lifetime = attach(() =>
@@ -60,49 +75,79 @@ which signs the viewer in, signing a newcomer up where the workspace allows it, 
 			yield* Effect.never;
 		})
 	);
-	const start = (work: Said, success: () => void, rejected: () => void = () => {}) => {
-		if (request === undefined || busy) return;
-		busy = true;
-		error = null;
+	const runRequest = (work: Said, onSuccess: () => void, onFailure: (message: string) => void) => {
+		if (request === undefined) return;
 		fork(
 			FiberHandle.run(
 				request,
 				work.pipe(
-					Effect.tap(() => Effect.sync(success)),
-					Effect.catch((failure) =>
-						Effect.sync(() => {
-							error = failure.message;
-							rejected();
-						})
-					),
-					Effect.ensuring(
-						Effect.sync(() => {
-							busy = false;
-						})
-					)
+					Effect.tap(() => Effect.sync(onSuccess)),
+					Effect.catch((failure) => Effect.sync(() => onFailure(failure.message)))
 				)
 			)
 		);
 	};
 	function send() {
-		if (phone !== null)
-			start(session.send_code(phone), () => {
-				sent = open = true;
-				code = '';
-			});
-	}
-	function verify() {
-		if (phone !== null && code.length === 6 && !busy)
-			start(
-				session.verify(phone, code),
+		if (phone === null || request === undefined || busy) return;
+		const target = phone;
+		if (verifyState.phase === 'phone') {
+			verifyState = { phase: 'phone', sending: true, error: null };
+			runRequest(
+				session.send_code(target),
 				() => {
-					sent = open = false;
-					code = '';
+					verifyState = {
+						phase: 'verify',
+						sent_to: target,
+						popover_open: true,
+						code: '',
+						busy: 'idle',
+						error: null
+					};
 				},
-				() => {
-					code = '';
+				(message) => {
+					verifyState = { phase: 'phone', sending: false, error: message };
 				}
 			);
+		} else {
+			const sentTo = verifyState.sent_to;
+			verifyState = { ...verifyState, busy: 'resending', error: null };
+			runRequest(
+				session.send_code(sentTo),
+				() => {
+					verifyState = {
+						phase: 'verify',
+						sent_to: sentTo,
+						popover_open: true,
+						code: '',
+						busy: 'idle',
+						error: null
+					};
+				},
+				(message) => {
+					if (verifyState.phase === 'verify' && verifyState.sent_to === sentTo) {
+						verifyState = { ...verifyState, busy: 'idle', error: message };
+					}
+				}
+			);
+		}
+	}
+	function verify(submitted?: string) {
+		if (verifyState.phase !== 'verify' || verifyState.busy !== 'idle' || request === undefined) return;
+		const submittedCode = submitted ?? verifyState.code;
+		if (submittedCode.length !== 6) return;
+		const sentTo = verifyState.sent_to;
+		verifyState = { ...verifyState, code: submittedCode, busy: 'verifying', error: null };
+		runRequest(
+			session.verify(sentTo, submittedCode),
+			() => {
+				verifyState = { phase: 'phone', sending: false, error: null };
+			},
+			(message) => {
+				if (verifyState.phase === 'verify' && verifyState.sent_to === sentTo) {
+					verifyState = { ...verifyState, code: '', busy: 'idle', error: message };
+				}
+			}
+		);
 	}
 </script>
 
@@ -117,38 +162,60 @@ which signs the viewer in, signing a newcomer up where the workspace allows it, 
 					{id}
 					value={phone}
 					disabled={busy}
-					invalid={error !== null && !open}
+					invalid={phoneError !== null}
 					on_change={(v) => {
 						phone = typeof v === 'string' ? v : null;
-						sent = open = false;
-						code = '';
+						verifyState = { phase: 'phone', sending: false, error: null };
 					}}
 				/>
 			</div>
-			<Button disabled={phone === null || busy} onclick={() => (sent ? (open = true) : send())}>
-				{#if busy && !open}<Spinner class="h-4 w-4" />{/if}{sent ? t('enterCode') : t('send_code')}
+			<Button
+				disabled={phone === null || busy}
+				onclick={() => {
+					if (verifyState.phase === 'verify') verifyState = { ...verifyState, popover_open: true };
+					else send();
+				}}
+			>
+				{#if verifyState.phase === 'phone' && verifyState.sending}<Spinner class="h-4 w-4" />{/if}{verifyState.phase ===
+				'verify'
+					? t('enterCode')
+					: t('send_code')}
 			</Button>
 		</Cluster>
 	</div>
-	{#if error !== null && !open}<p role="alert" class="text-sm text-destructive">{error}</p>{/if}
+	{#if phoneError !== null}<p role="alert" class="text-sm text-destructive">{phoneError}</p>{/if}
 </Stack>
 
-<Popover.Root bind:open>
+<Popover.Root
+	open={popoverOpen}
+	on_open_change={(next) => {
+		if (verifyState.phase === 'verify') verifyState = { ...verifyState, popover_open: next };
+	}}
+>
 	<Popover.Content custom_anchor={row} side="bottom" align="start" same_width side_offset={8}>
 		<Stack gap="md">
 			<Stack gap="xs">
 				<p class="text-sm font-semibold">{t('enterCode')}</p>
-				<p class="text-caption">{t('codeSent').replace('{phone}', phone ?? '')}</p>
+				<p class="text-caption">
+					{t('codeSent').replace('{phone}', verifyState.phase === 'verify' ? verifyState.sent_to : '')}
+				</p>
 			</Stack>
 			<PinInput
 				aria-label={t('code')}
-				bind:value={code}
+				value={verifyState.phase === 'verify' ? verifyState.code : ''}
+				on_value_change={(next) => {
+					if (verifyState.phase === 'verify') verifyState = { ...verifyState, code: next };
+				}}
 				disabled={busy}
-				aria-invalid={error !== null}
+				aria-invalid={verifyError !== null}
 				on_complete={verify}
 			/>
-			{#if error !== null}<p role="alert" class="text-sm text-destructive">{error}</p>{/if}
-			<Button class="w-full" disabled={code.length !== 6 || busy} onclick={verify}>
+			{#if verifyError !== null}<p role="alert" class="text-sm text-destructive">{verifyError}</p>{/if}
+			<Button
+				class="w-full"
+				disabled={verifyState.phase !== 'verify' || verifyState.code.length !== 6 || busy}
+				onclick={() => verify()}
+			>
 				{#if busy}<Spinner class="h-4 w-4" />{/if}{t('verify')}
 			</Button>
 			<Cluster gap="md" justify="between">
@@ -165,9 +232,7 @@ which signs the viewer in, signing a newcomer up where the workspace allows it, 
 					disabled={busy}
 					class="text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
 					onclick={() => {
-						sent = open = false;
-						code = '';
-						error = null;
+						verifyState = { phase: 'phone', sending: false, error: null };
 					}}
 				>
 					{t('changeNumber')}

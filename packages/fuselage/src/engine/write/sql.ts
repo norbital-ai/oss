@@ -468,6 +468,11 @@ export function makeReadGuards(sourceEpoch: string) {
 		},
 		consume(consumed: number): void {
 			for (const [key, entry] of published) if (entry.generation <= consumed) published.delete(key);
+		},
+		/** Clears retained read guards at a batched scan checkpoint boundary so `MAX_GUARDS` stays O(1) per batch. */
+		reset(): void {
+			published = new Map();
+			inconsistent = false;
 		}
 	};
 }

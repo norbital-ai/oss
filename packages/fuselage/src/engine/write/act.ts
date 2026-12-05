@@ -87,7 +87,7 @@ export const act = Effect.fn('Fuselage.act')(function* (e: WriteEngine, r: ActRe
 			if (e.log === undefined) return;
 			yield* e.log.emit(severity, event, { callable: `${r.model}.${r.verb}`, ...attributes });
 		});
-	const o = yield* r.verb === 'erase' ? erase(e, r, take) : pipeline(e, r, take);
+	const o = yield* r.verb === 'erase' ? erase(e, r, take) : pipeline(e, r);
 	if (!took && e.log !== undefined && (o.kind === 'refused' || o.kind === 'conflict')) {
 		yield* e.log.emit('warn', 'act.refused', {
 			callable: `${r.model}.${r.verb}`,
@@ -99,9 +99,8 @@ export const act = Effect.fn('Fuselage.act')(function* (e: WriteEngine, r: ActRe
 
 const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 	engine: WriteEngine,
-	r: ActRequest,
-	_take: Taker
-) {
+	r: ActRequest
+): Effect.fn.Return<Outcome, EngineError> {
 	const e = {
 		...engine,
 		...(Object.hasOwn(SYSTEM.exposures, r.model) ? { manifest: layered(engine.manifest) } : {})
@@ -111,7 +110,6 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 		b = r.bindings;
 	const { sync, sink, pending } = r.mode;
 	const auth = r.authority;
-	const none = (outcome: Outcome): Outcome => outcome;
 	const spec = m.exposures[r.model];
 	if (spec === undefined)
 		return yield* Effect.fail(
@@ -129,11 +127,10 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 	if (
 		sel === undefined ||
 		(r.verb === 'upsert' &&
-			(r.on_conflict === undefined ||
-				(byId ? sync === undefined && spec.update === undefined : key0.length === 0))) ||
+			(r.on_conflict === undefined || (sync === undefined && spec.update === undefined))) ||
 		(r.verb === 'import' && key0.length === 0)
 	)
-		return none(refused('forbidden', `${r.model} does not accept ${r.verb}.`));
+		return refused('forbidden', `${r.model} does not accept ${r.verb}.`);
 	let imp: ImportPlan | undefined;
 	if (r.verb === 'import') {
 		if (
@@ -141,43 +138,39 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 			(auth.models[r.model]?.create.length ?? 0) === 0 &&
 			(auth.models[r.model]?.update.length ?? 0) === 0
 		)
-			return none(refused('forbidden', 'You may not make this change.'));
+			return refused('forbidden', 'You may not make this change.');
 		const planned = yield* importPlan(m, r.model, r.input, key0);
-		if ('kind' in planned) return none(planned);
+		if ('kind' in planned) return planned;
 		const refs = yield* importRefs(e.db, m, cat, r.model, planned.rows, auth, b);
-		if ('kind' in refs) return none(refs);
+		if ('kind' in refs) return refs;
 		imp = { ...planned, rows: refs };
 	}
 	const mint = minter(r.invocationId, b.now);
 	const f = new Flattener(m, cat, mint);
 	const inputs = imp?.rows ?? (Schema.is(Rows)(r.input) ? r.input : undefined);
 	if (inputs === undefined)
-		return none(refused('invalid_input', `${r.model}.${r.verb} takes an array of rows.`));
+		return refused('invalid_input', `${r.model}.${r.verb} takes an array of rows.`);
 	let inputBytes = 2;
 	for (const [index, input] of inputs.entries()) {
 		inputBytes += utf8Bytes(JSON.stringify(input)) + (index === 0 ? 0 : 1);
 		if (inputBytes > LIMITS.act.inputBytes)
-			return none(
-				refused(
-					'overflow',
-					`An act writes at most ${LIMITS.act.inputBytes / 1_048_576} MiB of input; split the work into smaller acts.`
-				)
+			return refused(
+				'overflow',
+				`An act writes at most ${LIMITS.act.inputBytes / 1_048_576} MiB of input; split the work into smaller acts.`
 			);
 	}
 	if (inputs.length > LIMITS.act.rows)
-		return none(
-			refused(
-				'overflow',
-				`An act writes at most ${LIMITS.act.rows} rows; split the work into smaller acts.`
-			)
+		return refused(
+			'overflow',
+			`An act writes at most ${LIMITS.act.rows} rows; split the work into smaller acts.`
 		);
 	if (byId) {
 		const invalid = inputs.findIndex((x) => !Predicate.isObject(x));
-		if (invalid >= 0) return none(refused('invalid_input', 'Expected an object.', [invalid]));
+		if (invalid >= 0) return refused('invalid_input', 'Expected an object.', [invalid]);
 		const badId = inputs.findIndex(
 			(x) => Predicate.isObject(x) && x['id'] !== undefined && typeof x['id'] !== 'string'
 		);
-		if (badId >= 0) return none(refused('invalid_input', 'Expected an id.', [badId, 'id']));
+		if (badId >= 0) return refused('invalid_input', 'Expected an id.', [badId, 'id']);
 	}
 	const upserted: (string | null)[] = [];
 	const onFile = byId
@@ -198,7 +191,7 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 			)
 		: -1;
 	if (missing >= 0 && sync === undefined)
-		return none(refused('not_found', `No ${r.model} has this id.`, [missing, 'id']));
+		return refused('not_found', `No ${r.model} has this id.`, [missing, 'id']);
 	inputs.forEach((x, i) => {
 		const path = [i];
 		if (
@@ -215,7 +208,7 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 					path: [...path, 'id'],
 					message: 'a created row names a uuid it minted (new_id)'
 				});
-		} else if (r.verb === 'create' || (imp !== undefined && imp.on_conflict === undefined))
+		} else if (r.verb === 'create')
 			f.create(r.model, sel, x, path);
 		else if (imp !== undefined)
 			f.create(r.model, sel, x, path, undefined, {
@@ -265,31 +258,27 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 	sync?.deletes.forEach((id, i) => f.delete(r.model, id, null, ['deletes', i]));
 	const [first] = f.problems;
 	if (first !== undefined) {
-		return none(
-			refused(
-				'invalid_input',
-				f.problems.map((p) => `${p.path.join('.') || 'input'}: ${p.message}`).join('; '),
-				first.path
-			)
+		return refused(
+			'invalid_input',
+			f.problems.map((p) => `${p.path.join('.') || 'input'}: ${p.message}`).join('; '),
+			first.path
 		);
 	}
 	if (m.workspace.memberships && !membershipWriter(auth.actor, auth.admin)) {
 		const protectedModels = membershipModels(m.workspace);
 		const touched = f.items.find((item) => protectedModels.includes(item.change.model));
 		if (touched)
-			return none(
-				refused(
-					'forbidden',
-					'Only an administrator or a membership automation can change grants.',
-					touched.change.path
-				)
+			return refused(
+				'forbidden',
+				'Only an administrator or a membership automation can change grants.',
+				touched.change.path
 			);
 	}
 	const teams = f.items.filter((item) => item.change.model === 'sys_team');
 	const [team] = teams;
 	if (team !== undefined) {
 		if (!auth.admin)
-			return none(refused('forbidden', 'Only an administrator can change teams.', team.change.path));
+			return refused('forbidden', 'Only an administrator can change teams.', team.change.path);
 		// ponytail: the remembered graph; a cycle closed from two activations at once passes, and every walk of the graph ends on one
 		const parents = new Map(Object.entries((yield* teamGraph(e.db)).teams).map(([id, t]) => [id, t.parent]));
 		for (const { change: c } of teams) {
@@ -298,12 +287,12 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 		}
 		const looped = teams.find(({ change: c }) => c.op !== 'delete' && cyclic((id) => parents.get(id), named(c)));
 		if (looped !== undefined)
-			return none(refused('invalid_input', 'A team cannot sit under itself.', [...looped.change.path, 'parent']));
+			return refused('invalid_input', 'A team cannot sit under itself.', [...looped.change.path, 'parent']);
 	}
 	const owned = syncOwnership(m, r, f.items);
-	if (owned !== null) return none(owned);
+	if (owned !== null) return owned;
 	if (f.items.length > LIMITS.changesPerAct)
-		return none(refused('overflow', `An act writes at most ${LIMITS.changesPerAct} rows.`));
+		return refused('overflow', `An act writes at most ${LIMITS.changesPerAct} rows.`);
 	const own = yield* memo_reads(yield* coalescing(e.db));
 	const matching = f.items.some((item) => item.change.op === 'upsert')
 		? resolveUpserts(
@@ -318,7 +307,7 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 	);
 	if (imp?.prune !== undefined) {
 		const ids = pruneIds;
-		if (!Array.isArray(ids)) return none(ids);
+		if (!Array.isArray(ids)) return ids;
 		for (const id of ids) f.delete(r.model, id, null, ['prune']);
 	}
 	const visibility = new Map<string, boolean>();
@@ -387,9 +376,9 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 			if (id === null) continue;
 			const row = onFile.get(k(r.model, id));
 			if (row === undefined) continue;
-			if (!readable(r.model, row)) return none(missing_record());
+			if (!readable(r.model, row)) return missing_record();
 			if (!auth.admin && (auth.models[r.model]?.update.length ?? 0) === 0)
-				return none(refused('forbidden', 'You may not make this change.'));
+				return refused('forbidden', 'You may not make this change.');
 		}
 	for (const it of f.items) {
 		const c = it.change;
@@ -399,25 +388,23 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 			c.op === 'delete' ? 'delete' : actionOf(c, pre) === 'update' ? 'update' : undefined;
 		if (verb !== undefined) {
 			if (row === undefined || (!nested && !readable(c.model, row)))
-				return none(missing_record(c.path));
+				return missing_record(c.path);
 			if (
 				!nested &&
 				(auth.models[c.model]?.[verb].length ?? 0) > 0 &&
 				!writableBy(auth, verb, c.model, row, writable)
 			)
-				return none(refused('forbidden', 'You may not change this record.', c.path));
+				return refused('forbidden', 'You may not change this record.', c.path);
 			if (it.belongs === 'parent' && (it.parent === undefined || row[it.parent.fk] !== it.parent.id))
-				return none(refused('not_found', 'The record does not belong here.', c.path));
+				return refused('not_found', 'The record does not belong here.', c.path);
 		}
 		for (const ref of it.refs) {
 			const target = pre.get(k(ref.to, ref.id));
 			if (target === undefined || !readable(ref.to, target))
-				return none(
-					refused(
-						'not_found',
-						`No readable ${ref.to} has this id: whoever writes this link must be able to read it.`,
-						[...c.path, ref.field]
-					)
+				return refused(
+					'not_found',
+					`No readable ${ref.to} has this id: whoever writes this link must be able to read it.`,
+					[...c.path, ref.field]
 				);
 		}
 		const state = stateField(m, c.model);
@@ -430,12 +417,10 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 			row !== undefined &&
 			!admitMove(auth, c.model, state, String(row[state]), next)
 		)
-			return none(
-				refused('forbidden', `You may not move ${state} to '${next}'.`, [...c.path, state])
-			);
+			return refused('forbidden', `You may not move ${state} to '${next}'.`, [...c.path, state]);
 	}
 	const admitted = auth.admin ? undefined : admit(cat, auth, r.model, f.items, pre);
-	if (admitted !== undefined && 'kind' in admitted) return none(admitted);
+	if (admitted !== undefined && 'kind' in admitted) return admitted;
 	if (
 		!auth.admin &&
 		sync === undefined &&
@@ -468,12 +453,10 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 							`${c.model}.${name}`
 						))
 					)
-						return none(
-							refused('not_found', 'No file of yours, or that you can read, has this id.', [
-								...c.path,
-								name
-							])
-						);
+						return refused('not_found', 'No file of yours, or that you can read, has this id.', [
+							...c.path,
+							name
+						]);
 				}
 			}
 		}
@@ -488,7 +471,7 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 			c.op === 'update' || c.op === 'delete' ? (c.revision ?? r.observed?.[c.id] ?? null) : null;
 		if (seen === null || seen === row['revision']) continue;
 		if (typeof row['revision'] !== 'number' || seen > row['revision'] || !UUID_PATTERN.test(c.id))
-			return none({ kind: 'conflict', records: [{ model: c.model, id: c.id }] });
+			return { kind: 'conflict', records: [{ model: c.model, id: c.id }] };
 		moved.push({
 			item: it,
 			c: c.model,
@@ -524,7 +507,7 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 		);
 		const stale = moved.find(({ c, id }) => !accepted.has(k(c, id)));
 		if (stale !== undefined)
-			return none({ kind: 'conflict', records: [{ model: stale.c, id: stale.id }] });
+			return { kind: 'conflict', records: [{ model: stale.c, id: stale.id }] };
 		for (const { item, now, c, id } of moved) {
 			if (item.change.op === 'update' || item.change.op === 'delete')
 				item.change = { ...item.change, revision: now };
@@ -553,8 +536,11 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 		revision: w.op === 'create' ? 1 : w.revision + 1
 	}));
 	const request =
-		planned.commit.approval?.request_id ??
-		(planned.commit.resubmit?.pending === true ? planned.commit.resubmit.request : undefined);
+		planned.commit.mode?.kind === 'approval'
+			? planned.commit.mode.request_id
+			: planned.commit.mode?.kind === 'resubmit' && planned.commit.mode.pending
+				? planned.commit.mode.request
+				: undefined;
 	return request === undefined
 		? {
 				kind: 'committed' as const,
@@ -588,7 +574,7 @@ const plan = Effect.fn('Fuselage.plan')(function* (
 		own,
 		visibility,
 		admitted,
-		held: heldBy(own, r.authority.actor)
+		held: heldBy(own, r.authority.actor, r.authority.preview?.by)
 	};
 	const prepared = yield* prepareChanges(context);
 	if ('outcome' in prepared) return prepared;
@@ -603,8 +589,8 @@ const plan = Effect.fn('Fuselage.plan')(function* (
 		auth = r.authority,
 		b = r.bindings;
 	const { unchanged, report } = draft,
-		{ approval, resubmit } = routed;
-	const writes = approval !== undefined && r.verb === 'delete' ? [] : draft.writes;
+		{ mode } = routed;
+	const writes = mode?.kind === 'approval' && r.verb === 'delete' ? [] : draft.writes;
 	const { importRows, upsertOutput, readTables, guestTables, fingerprints } = prepared,
 		{ sync } = r.mode;
 	const resolvedImportIndices = new Set(importRows.map((row) => row.index));
@@ -624,6 +610,7 @@ const plan = Effect.fn('Fuselage.plan')(function* (
 			now: b.now,
 			today: b.today,
 			actor: auth.actor,
+			...(auth.preview === undefined ? {} : { previewBy: auth.preview.by }),
 			writer: writerOf(r.authority),
 			writes: plain,
 			runs: queued,
@@ -642,8 +629,7 @@ const plan = Effect.fn('Fuselage.plan')(function* (
 							}
 						: null),
 			...(plain.length === 0 && unchanged.length > 0 ? { unchanged } : {}),
-			...(approval === undefined ? {} : { approval }),
-			...(resubmit === undefined ? {} : { resubmit }),
+			...(mode === undefined ? {} : { mode }),
 			...((r.on_conflict === 'keep' || imp?.on_conflict === 'keep') &&
 			plain.some((w) => w.op === 'create')
 				? { kept: true as const }

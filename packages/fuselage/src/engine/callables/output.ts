@@ -42,8 +42,25 @@ export function output_contract(manifest: EngineManifest, output: OutputKind | u
 						if (relation.optional === true) member = { kind: 'nullable', value: member };
 					} else if (declared !== undefined) member = resolve(declared);
 					else if (computed !== undefined) {
-						member = computed.kind === 'decimal'
-							? resolve({ kind: 'decimal', scale: computed.scale ?? 0 }) : resolve({ kind: computed.kind });
+						const computedKind = ((): OutputKind => {
+							switch (computed.kind) {
+								case 'decimal':
+									return { kind: 'decimal', scale: computed.scale ?? 0 };
+								case 'text':
+									return { kind: 'text' };
+								case 'int':
+									return { kind: 'int' };
+								case 'money':
+									return { kind: 'money' };
+								case 'bool':
+									return { kind: 'bool' };
+								case 'date':
+									return { kind: 'date' };
+								case 'instant':
+									return { kind: 'instant' };
+							}
+						})();
+						member = resolve(computedKind);
 						if (model === undefined || nullable_of_expr(computed.expr, model)) member = { kind: 'nullable', value: member };
 					} else if (name === 'revision') member = resolve({ kind: 'int' });
 					else if (name === 'created_at' || name === 'updated_at') member = resolve({ kind: 'instant' });

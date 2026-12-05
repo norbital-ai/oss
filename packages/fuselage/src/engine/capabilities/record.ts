@@ -200,7 +200,7 @@ export const record_capabilities = Effect.fn('Fuselage.recordCapabilities')(func
 		if (target === undefined) return yield* FuselageError.make('invalid_spec', 'admission', `The owned reference ${model}.${fk} has no target.`);
 		owned.push([target, value]);
 	}
-	const holding = yield* holders(e.db, owned, authority.actor);
+	const holding = yield* holders(e.db, owned, authority.actor, authority.preview?.by);
 	if (holding.some((h) => !h.eligible || h.readGuarded)) restrictions.push('under_approval');
 	const synced = sync_owned(m, model);
 	const remote = synced === undefined ? [] : Object.keys(stored.fields).filter((field) => !synced.local.includes(field));
@@ -227,7 +227,6 @@ export const record_capabilities = Effect.fn('Fuselage.recordCapabilities')(func
 			m.relationships[`${model}.${field}`] === undefined
 		)
 			continue;
-		const value = visible[field];
 		const reasons = [...restrictions, ...parentReasons];
 		if (!granted(field)) reasons.push('no_grant');
 		if (remote.includes(field)) reasons.push('sync_owned');

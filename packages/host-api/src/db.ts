@@ -12,11 +12,17 @@ export type Rows = {
 	readonly affected: number;
 };
 /** Taken before the statement, in sorted order; advisory keys are hashed by the adapter (`pg_advisory_xact_lock`). */
-export type Lock = {
-	tables?: readonly string[];
-	mode?: 'SHARE ROW EXCLUSIVE';
-	advisory?: readonly string[];
-};
+export type Lock =
+	| {
+			readonly tables: readonly string[];
+			readonly mode?: 'SHARE ROW EXCLUSIVE';
+			readonly advisory?: readonly string[];
+	  }
+	| {
+			readonly tables?: undefined;
+			readonly mode?: never;
+			readonly advisory?: readonly string[];
+	  };
 /** Complete database work, prepared before a connection is acquired; no application callback runs inside it. */
 export type DbBatch = {
 	readonly statements: readonly Sql[];

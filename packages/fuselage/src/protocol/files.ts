@@ -26,7 +26,7 @@ import { ImagePreviews } from './image-previews.ts';
 const INLINE = /^(?:image\/(?:png|jpeg|gif|webp|avif|heic|heif)|audio\/|video\/|application\/pdf$)/;
 const INLINE_MEDIA = /^(?:image\/(?:png|jpeg|gif|webp|avif|heic|heif)|audio\/|video\/)/;
 /** A stored file's name and how it opens; the rest of what it says about itself (a sender's MIME type) is not trusted. */
-export const fileHeaders = (mime: string, name: string) => ({
+const fileHeaders = (mime: string, name: string) => ({
 	'content-disposition': `${INLINE.test(mime) ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(name)}`,
 	'x-content-type-options': 'nosniff',
 	...(INLINE_MEDIA.test(mime) ? {} : { 'content-security-policy': "sandbox; default-src 'none'" })
@@ -177,7 +177,11 @@ export const files_routes = (request: HttpServerRequest.HttpServerRequest) =>
 				: HttpServerResponse.uint8Array(image.bytes, { headers })
 		);
 	}).pipe(
-		Effect.catch((error) => Effect.succeed(Option.some(response_error(error)))),
+		Effect.catch((error) =>
+			(error instanceof FuselageError ? Effect.void : Effect.logWarning(error)).pipe(
+				Effect.as(Option.some(response_error(error)))
+			)
+		),
 		Effect.catchCause((cause) =>
 			Effect.logWarning(cause).pipe(Effect.as(Option.some(response_error(cause))))
 		)

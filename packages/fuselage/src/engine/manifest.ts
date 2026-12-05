@@ -7,7 +7,7 @@
 import { Predicate, Result, Schema } from 'effect';
 import { SkillSchema } from '@norbital-ai/host-api';
 import { FieldData, OutputData } from '../decl/field-data.ts';
-import type { FieldKind } from '../decl/fields.ts';
+import type { Kind } from '@norbital-ai/store/kind';
 import { layer_models, column_layers } from '../decl/model.ts';
 import { ModelData, RelationshipData, SyncData, split_model } from '../decl/model-data.ts';
 import type { Role } from '../decl/layout.ts';
@@ -499,7 +499,7 @@ export const layers = memo(
 	}
 );
 
-export type StateKind = Extract<FieldKind, { kind: 'state' }>;
+export type StateKind = Extract<Kind, { kind: 'state' }>;
 /** `model`'s state field (`fuselage check` admits at most one): its name and its states. */
 export function stateField(
 	m: EngineManifest,

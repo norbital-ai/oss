@@ -26,7 +26,7 @@ import { createHash } from 'node:crypto';
 import type { GroupMetadata } from '@whiskeysockets/baileys';
 import { FirstSyncs, ProviderRuntime, type ProviderDef } from '../abi.ts';
 import { LinkClosed, PairingInvalid, ProviderUnavailable } from '../errors.ts';
-import { hostCall, str, type Obj } from '../util.ts';
+import { hostCall, str } from '../util.ts';
 
 /** The part of a Baileys socket this adapter uses, read structurally. */
 export type WaSocket = {
@@ -214,20 +214,50 @@ type Supervisor = Data.TaggedEnum<{
 	Idle: {};
 	Pairing: {};
 	Connecting: {};
+	RestartingAfterPairing: {};
 	CatchingUp: {};
 	Connected: {};
 	Backoff: {};
+	Closing: {};
 	Terminal: { readonly code: string; readonly error: string };
 }>;
 const Supervisor = Data.taggedEnum<Supervisor>();
 const TRANSITIONS: { readonly [Phase in Supervisor['_tag']]: readonly Supervisor['_tag'][] } = {
-	Idle: ['Idle', 'Connecting', 'Pairing', 'Terminal'],
-	Pairing: ['Pairing', 'Connecting', 'CatchingUp', 'Backoff', 'Terminal', 'Idle'],
-	Connecting: ['Pairing', 'CatchingUp', 'Backoff', 'Terminal', 'Idle', 'Connecting'],
-	CatchingUp: ['Connected', 'Backoff', 'Terminal', 'Connecting', 'Idle'],
-	Connected: ['Backoff', 'Terminal', 'Connecting', 'Idle'],
-	Backoff: ['Connecting', 'Terminal', 'Idle'],
-	Terminal: ['Idle', 'Terminal']
+	Idle: ['Idle', 'Connecting', 'Pairing', 'Closing', 'Terminal'],
+	Pairing: [
+		'Pairing',
+		'Connecting',
+		'RestartingAfterPairing',
+		'CatchingUp',
+		'Backoff',
+		'Closing',
+		'Terminal',
+		'Idle'
+	],
+	Connecting: [
+		'Pairing',
+		'RestartingAfterPairing',
+		'CatchingUp',
+		'Backoff',
+		'Closing',
+		'Terminal',
+		'Idle',
+		'Connecting'
+	],
+	RestartingAfterPairing: ['Connecting', 'Closing', 'Terminal', 'Idle'],
+	CatchingUp: [
+		'Connected',
+		'RestartingAfterPairing',
+		'Backoff',
+		'Closing',
+		'Terminal',
+		'Connecting',
+		'Idle'
+	],
+	Connected: ['Backoff', 'RestartingAfterPairing', 'Closing', 'Terminal', 'Connecting', 'Idle'],
+	Backoff: ['Connecting', 'Closing', 'Terminal', 'Idle'],
+	Closing: ['Idle', 'Closing', 'Terminal'],
+	Terminal: ['Idle', 'Closing', 'Terminal']
 };
 type Classified =
 	| { kind: 'terminal'; code: string; error: string; clear?: true }
@@ -479,12 +509,10 @@ const link = Effect.fn('WhatsApp.open')(function* (
 		);
 	let current: Opened | undefined,
 		phase: Supervisor = Supervisor.Idle(),
-		closing = false,
 		account: string | null = null,
 		lid: string | undefined,
 		attempt = 0,
-		openedAt = 0,
-		restartingAfterPairing = false;
+		openedAt = 0;
 	// ponytail: in memory per link, the last 20 keys per chat; a reconnect forgets them (their ticks wait for the next message)
 	const unread = new Map<string, MessageKey[]>();
 	/** Sockets that announced `available` (WhatsApp shows typing only from an online account) and the DMs whose typing they watch. */
@@ -501,6 +529,7 @@ const link = Effect.fn('WhatsApp.open')(function* (
 		);
 	const terminal = (code: string, error: string, last_disconnect?: Json) =>
 		Effect.gen(function* () {
+			if (phase._tag === 'Closing' || phase._tag === 'Terminal') return;
 			yield* transition(Supervisor.Terminal({ code, error }));
 			yield* status({
 				state: 'error',
@@ -576,7 +605,10 @@ const link = Effect.fn('WhatsApp.open')(function* (
 				);
 				// Keep SDK metadata, including its addressing mode and expiration, intact after validation.
 				return value;
-			}).pipe(Effect.tapCause(Effect.logWarning)),
+			}).pipe(
+				Effect.tapCause(Effect.logWarning),
+				Effect.orElseSucceed(() => undefined)
+			),
 		{
 			capacity: 2000,
 			timeToLive: (exit) =>
@@ -597,13 +629,13 @@ const link = Effect.fn('WhatsApp.open')(function* (
 				while: (error) => error._tag !== 'Fenced' && !ctx.signal.aborted
 			})
 		);
-	const groupOf = (jid: string) =>
-		Cache.get(groups, jid).pipe(Effect.orElseSucceed(() => undefined));
+	const groupOf = (jid: string) => Cache.get(groups, jid);
 	const resolvePhone = (socket: WaSocket, jid: string) => {
 		const mapping = socket.signalRepository?.lidMapping;
 		return mapping === undefined
 			? Effect.succeed(jid)
 			: hostCall('resolve WhatsApp phone', () => mapping.getPNForLID(jid)).pipe(
+					Effect.tapCause(Effect.logWarning),
 					Effect.orElseSucceed(() => null)
 				);
 	};
@@ -680,26 +712,23 @@ const link = Effect.fn('WhatsApp.open')(function* (
 				...(lid === undefined ? {} : { lid })
 			});
 			if (found === null) return null;
-			// Suppress echoes of messages Fuselage itself sent through this link; human-sent fromMe messages flow as outbound.
-			if (found['direction'] === 'outbound' && (yield* Cache.has(fuselageSent, String(found['id']))))
-				return null;
-			const sent_at = str(found['sent_at']);
 			if (
 				ctx.import_start?.kind === 'since' &&
-				sent_at !== null &&
-				Date.parse(sent_at) < Date.parse(ctx.import_start.at)
+				Date.parse(found.sent_at) < Date.parse(ctx.import_start.at)
 			)
 				return null;
 			// a revoke names only its target: the engine tombstones the row, or holds the id so a later copy never lands
-			if (found['deleted'] === true) {
+			if (found.deleted === true) {
 				const revoke: Json = {
-					id: String(found['id']),
+					id: found.id,
 					deleted: true,
-					...(sent_at === null ? {} : { source_at: sent_at })
+					source_at: found.sent_at
 				};
 				return { message: revoke, bins: undefined };
 			}
-			const group = found['group'] === true ? yield* groupOf(String(found['thread'])) : undefined;
+			// Suppress echoes of messages Fuselage itself sent through this link; human-sent fromMe messages flow as outbound.
+			if (found.direction === 'outbound' && (yield* Cache.has(fuselageSent, found.id))) return null;
+			const group = found.group ? yield* groupOf(found.thread) : undefined;
 			const participants =
 				group?.participants === undefined || !ctx.personal
 					? undefined
@@ -716,41 +745,43 @@ const link = Effect.fn('WhatsApp.open')(function* (
 								}),
 							{ concurrency: 'unbounded' }
 						);
-			const sender = Predicate.isObject(found['from']) ? str(found['from']['handle']) : null;
-			const phone = sender?.endsWith('@lid') ? yield* resolvePhone(got.socket, sender) : sender;
+			const sender = found.from.handle;
+			const phone = sender.endsWith('@lid') ? yield* resolvePhone(got.socket, sender) : sender;
 			const media = yield* hostCall('read WhatsApp media', () => got.media(raw, live));
-			if (found['text'] === '' && media === null) return null;
-			const from = found['from'];
-			const message = yield* Schema.decodeUnknownEffect(InboundMessage)({
-				...found,
-				source_at: found['sent_at'],
-				...(phone?.endsWith('@s.whatsapp.net') && typeof from === 'object' && from !== null
-					? {
-							from: { ...from, handle: phone },
-							...(found['group'] === true
-								? {}
-								: { thread: phone.replace(/:\d+(?=@s\.whatsapp\.net$)/, '') })
-						}
-					: {}),
-				...(group?.subject ? { title: group.subject } : {}),
-				...(participants === undefined ? {} : { participants }),
-				...(media === null
-					? {}
-					: {
-							attachments: [
+			if (found.text === '' && media === null) return null;
+			const resolvedFrom =
+				phone?.endsWith('@s.whatsapp.net') ? { ...found.from, handle: phone } : found.from;
+			const resolvedThread =
+				phone?.endsWith('@s.whatsapp.net') && !found.group
+					? phone.replace(/:\d+(?=@s\.whatsapp\.net$)/, '')
+					: found.thread;
+			const message: typeof InboundMessage.Type = {
+				id: found.id,
+				thread: resolvedThread,
+				sent_at: found.sent_at,
+				source_at: found.sent_at,
+				from: resolvedFrom,
+				text: found.text,
+				group: found.group,
+				attachments:
+					media === null
+						? []
+						: [
 								{
 									name: media.name,
 									mime: media.mime,
 									bytes: media.bytes,
 									...(media.data === null ? {} : { bin: 0 })
 								}
-							]
-						})
-			}).pipe(
-				Effect.mapError(
-					() => new ProviderUnavailable({ message: 'WhatsApp message failed validation' })
-				)
-			);
+							],
+				invocation: found.invocation,
+				direction: found.direction,
+				...(found.reply_to === undefined ? {} : { reply_to: found.reply_to }),
+				...(found.mentions === undefined ? {} : { mentions: found.mentions }),
+				...(found.version === undefined ? {} : { version: found.version }),
+				...(group?.subject ? { title: group.subject } : {}),
+				...(participants === undefined ? {} : { participants })
+			};
 			return { message, ...(media?.data ? { bins: [media.data] } : {}) };
 		});
 	const imported = (got: Opened, raws: readonly unknown[], backfill: boolean) =>
@@ -796,7 +827,19 @@ const link = Effect.fn('WhatsApp.open')(function* (
 		Stream.runForEach((chunk) =>
 			imported(chunk.got, chunk.messages, chunk.history).pipe(
 				Effect.tapCause(Effect.logWarning),
-				Effect.ignore
+				Effect.catch((error) =>
+					error._tag === 'Fenced'
+						? terminal('replaced', error.message)
+						: phase._tag === 'Closing' || phase._tag === 'Terminal' || current !== chunk.got
+							? Effect.void
+							: hostCall('end WhatsApp socket after history failure', () =>
+									Promise.resolve(
+										chunk.got.socket.end(
+											Object.assign(new Error(error.message), { output: { statusCode: 428 } })
+										)
+									)
+								).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
+				)
 			)
 		),
 		Effect.forkScoped
@@ -805,15 +848,15 @@ const link = Effect.fn('WhatsApp.open')(function* (
 	const session = (phone?: string) =>
 		Effect.scoped(
 			Effect.gen(function* () {
+				const restarting = phase._tag === 'RestartingAfterPairing';
 				yield* transition(Supervisor.Connecting());
 				yield* status({
 					state: 'connecting',
-					detail: restartingAfterPairing
+					detail: restarting
 						? 'restarting after pairing'
 						: `opening the socket (attempt ${attempt + 1})`,
 					...(account === null ? {} : { account })
 				});
-				restartingAfterPairing = false;
 				const syncedGate = yield* Deferred.make<void>(),
 					held = yield* FiberHandle.make<void>(),
 					catchUp = yield* FiberHandle.make<void>();
@@ -838,7 +881,35 @@ const link = Effect.fn('WhatsApp.open')(function* (
 						},
 						get: store.get,
 						set: (data) => sdk(store.set(data)),
-						update: (creds) => sdk(store.update(creds))
+						update: (creds) =>
+							sdk(
+								store.update(creds).pipe(
+									Effect.tapError((error) =>
+										error._tag === 'LinkClosed'
+											? Effect.void
+											: Effect.logWarning(error).pipe(
+													Effect.andThen(
+														Effect.suspend(() => {
+															const active = current;
+															return phase._tag === 'Closing' ||
+																phase._tag === 'Terminal' ||
+																active === undefined
+																? Effect.void
+																: hostCall('end WhatsApp socket after credential write failure', () =>
+																		Promise.resolve(
+																			active.socket.end(
+																				Object.assign(new Error(error.message), {
+																					output: { statusCode: 428 }
+																				})
+																			)
+																		)
+																	).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
+														})
+													)
+												)
+									)
+								)
+							)
 					},
 					personal: ctx.personal,
 					fullHistory:
@@ -848,7 +919,7 @@ const link = Effect.fn('WhatsApp.open')(function* (
 						sdk(
 							Effect.gen(function* () {
 								const got = current;
-								if (closing || got === undefined || phase._tag === 'Terminal')
+								if (phase._tag === 'Closing' || got === undefined || phase._tag === 'Terminal')
 									return yield* Effect.fail(
 										new LinkClosed({ message: 'the WhatsApp link is closing' })
 									);
@@ -859,7 +930,7 @@ const link = Effect.fn('WhatsApp.open')(function* (
 						sdk(
 							Effect.gen(function* () {
 								const got = current;
-								if (closing || got === undefined || phase._tag === 'Terminal')
+								if (phase._tag === 'Closing' || got === undefined || phase._tag === 'Terminal')
 									return yield* Effect.fail(
 										new LinkClosed({ message: 'the WhatsApp link is closing' })
 									);
@@ -956,7 +1027,7 @@ const link = Effect.fn('WhatsApp.open')(function* (
 							'presence.update'
 						])
 							got.socket.ev.on(type, (value: unknown) => {
-								if (current !== got || closing) return;
+								if (current !== got || phase._tag === 'Closing') return;
 								// The scoped SDK runner starts synchronous invalidation before the next receipt callback.
 								if (type === 'group-participants.update') {
 									const decoded = Schema.decodeUnknownOption(Schema.Struct({ id: Schema.String }))(
@@ -1006,11 +1077,9 @@ const link = Effect.fn('WhatsApp.open')(function* (
 										codeAsked = true;
 										const code = yield* hostCall('request WhatsApp pairing code', () =>
 											got.socket.requestPairingCode(phone)
-										).pipe(Effect.orElseSucceed(() => qr));
-										yield* transition(Supervisor.Pairing());
-										yield* Effect.sync(() =>
-											ctx.pairing({ kind: code === qr ? 'qr' : 'code', value: code })
 										);
+										yield* transition(Supervisor.Pairing());
+										yield* Effect.sync(() => ctx.pairing({ kind: 'code', value: code }));
 										yield* status({ state: 'pairing' });
 									}
 								}
@@ -1025,7 +1094,10 @@ const link = Effect.fn('WhatsApp.open')(function* (
 											repository?.lidMapping?.getLIDForPN(got.socket.user?.id ?? '') ??
 											repository?.getLIDForPN?.(got.socket.user?.id ?? '') ??
 											Promise.resolve(null)
-									).pipe(Effect.orElseSucceed(() => null));
+									).pipe(
+										Effect.tapCause(Effect.logWarning),
+										Effect.orElseSucceed(() => null)
+									);
 									lid = got.socket.user?.lid ?? mapped ?? undefined;
 									yield* status({
 										state: 'connecting',
@@ -1116,7 +1188,7 @@ const link = Effect.fn('WhatsApp.open')(function* (
 			session(phone).pipe(
 				Effect.tapError((error) =>
 					Effect.gen(function* () {
-						if (phase._tag === 'Terminal' || closing) return;
+						if (phase._tag === 'Terminal' || phase._tag === 'Closing') return;
 						const action: Classified =
 							error._tag === 'WhatsAppDisconnected'
 								? classify(error.code, store.paired)
@@ -1130,7 +1202,7 @@ const link = Effect.fn('WhatsApp.open')(function* (
 							);
 						} else if (action.kind === 'restart') {
 							yield* store.flush;
-							restartingAfterPairing = true;
+							yield* transition(Supervisor.RestartingAfterPairing());
 						} else {
 							yield* transition(Supervisor.Backoff());
 							yield* status({
@@ -1148,7 +1220,10 @@ const link = Effect.fn('WhatsApp.open')(function* (
 						}
 					})
 				),
-				Effect.retry({ schedule: backoff, while: () => !closing && phase._tag !== 'Terminal' }),
+				Effect.retry({
+					schedule: backoff,
+					while: () => phase._tag !== 'Closing' && phase._tag !== 'Terminal'
+				}),
 				Effect.tapCause(Effect.logWarning),
 				Effect.ignore
 			)
@@ -1170,16 +1245,14 @@ const link = Effect.fn('WhatsApp.open')(function* (
 					);
 				yield* FiberHandle.clear(supervisor);
 				yield* store.clear;
-				closing = false;
 				attempt = 0;
-				restartingAfterPairing = false;
 				account = null;
 				yield* transition(Supervisor.Idle());
 				yield* start(phone ?? undefined);
 			}),
 		unpair: () =>
 			Effect.gen(function* () {
-				closing = true;
+				yield* transition(Supervisor.Closing());
 				const socket = current?.socket;
 				if (socket !== undefined)
 					yield* hostCall('log out WhatsApp', () => socket.logout()).pipe(
@@ -1191,13 +1264,26 @@ const link = Effect.fn('WhatsApp.open')(function* (
 				yield* store.settled;
 			}),
 		close: Effect.gen(function* () {
-			closing = true;
+			yield* transition(Supervisor.Closing());
 			yield* FiberSet.awaitEmpty(callbacks).pipe(Effect.timeoutOption(options.grace_ms ?? 10000));
 			yield* FiberHandle.clear(supervisor);
 			yield* Queue.end(acknowledged);
-			yield* Fiber.join(historyWorker);
+			yield* Fiber.join(historyWorker).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
 			yield* FiberSet.clear(callbacks);
-			yield* store.flush.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
+			yield* store.flush.pipe(
+				Effect.catch((error) =>
+					error._tag === 'LinkClosed'
+						? Effect.void
+						: Effect.logWarning(error).pipe(
+								Effect.andThen(
+									status({ state: 'error', code: 'credsNotPersisted', error: error.message }).pipe(
+										Effect.tapCause(Effect.logWarning),
+										Effect.ignore
+									)
+								)
+							)
+				)
+			);
 		}),
 		send: (message: Json, files: readonly OutboundAttachment[] = []) =>
 			Effect.gen(function* () {
@@ -1285,10 +1371,7 @@ const link = Effect.fn('WhatsApp.open')(function* (
 					(phase._tag !== 'Connected' && phase._tag !== 'CatchingUp')
 				)
 					return [];
-				const emptyGroups: Record<string, GroupMetadata> = {};
-				const map = yield* hostCall('list WhatsApp groups', () => fetchAll.call(socket)).pipe(
-					Effect.catch(() => Effect.succeed(emptyGroups))
-				);
+				const map = yield* hostCall('list WhatsApp groups', () => fetchAll.call(socket));
 				return Object.entries(map)
 					.map(([id, meta]) => ({
 						id,
@@ -1304,7 +1387,7 @@ const link = Effect.fn('WhatsApp.open')(function* (
 
 type Report = Extract<DriverEvent, { kind: 'delivery' }>['report'];
 /** WhatsApp's `WebMessageInfo.Status`: ERROR, PENDING, SERVER_ACK, DELIVERY_ACK, READ, PLAYED. */
-const RECEIPT: { readonly [status: number]: Report['kind'] } = {
+const RECEIPT: { readonly [status: number]: 'failed' | 'sent' | 'delivered' | 'read' } = {
 	0: 'failed',
 	2: 'sent',
 	3: 'delivered',
@@ -1327,15 +1410,16 @@ export function baileysReceipt(
 		status = u['update']['status'];
 	const kind = typeof status === 'number' ? RECEIPT[status] : undefined;
 	if (id === null || kind === undefined) return null;
-	return {
-		provider_id: id,
-		report: {
-			kind,
-			at: new Date(now).toISOString(),
-			provider: 'baileys',
-			...(kind === 'failed' ? { reason: 'WhatsApp reported an error' } : {})
-		}
-	};
+	const at = new Date(now).toISOString();
+	const report: Report =
+		kind === 'failed'
+			? { kind: 'failed', at, provider: 'baileys', reason: 'WhatsApp reported an error' }
+			: kind === 'sent'
+				? { kind: 'sent', at, provider: 'baileys' }
+				: kind === 'delivered'
+					? { kind: 'delivered', at, provider: 'baileys' }
+					: { kind: 'read', at, provider: 'baileys' };
+	return { provider_id: id, report };
 }
 /** One `message-receipt.update` entry (a group member's receipt on a message we sent) → its delivery report, or `null`. */
 export function baileysGroupReceipt(
@@ -1352,23 +1436,43 @@ export function baileysGroupReceipt(
 	const id = str(u['key']['id']),
 		r = u['receipt'];
 	const set = (k: string) => r[k] !== undefined && r[k] !== null;
-	const kind =
-		set('readTimestamp') || set('playedTimestamp')
-			? 'read'
-			: set('receiptTimestamp')
-				? 'delivered'
-				: undefined;
-	return id === null || kind === undefined
-		? null
-		: { provider_id: id, report: { kind, at: new Date(now).toISOString(), provider: 'baileys' } };
+	if (id === null) return null;
+	const at = new Date(now).toISOString();
+	if (set('readTimestamp') || set('playedTimestamp'))
+		return { provider_id: id, report: { kind: 'read', at, provider: 'baileys' } };
+	if (set('receiptTimestamp'))
+		return { provider_id: id, report: { kind: 'delivered', at, provider: 'baileys' } };
+	return null;
 }
+
+export type WhatsAppRevoke = {
+	readonly id: string;
+	readonly sent_at: string;
+	readonly deleted: true;
+};
+export type WhatsAppParsedMessage = {
+	readonly id: string;
+	readonly thread: string;
+	readonly sent_at: string;
+	readonly from: { readonly handle: string; readonly name: string | null };
+	readonly text: string;
+	readonly group: boolean;
+	readonly attachments: readonly [];
+	readonly direction: 'inbound' | 'outbound';
+	readonly invocation: 'direct' | 'mention' | 'reply' | 'ambient';
+	readonly deleted?: undefined;
+	readonly reply_to?: string | null;
+	readonly mentions?: readonly string[];
+	readonly version?: string;
+};
+export type WhatsAppMessage = WhatsAppRevoke | WhatsAppParsedMessage;
 
 /** One Baileys `WAMessage` (read structurally) → the 2-way wire message, or `null` (a receipt or empty message). */
 export function whatsappMessage(
 	msg: unknown,
 	self: string | undefined,
 	options: { lid?: string } = {}
-): Obj | null {
+): WhatsAppMessage | null {
 	if (!Predicate.isObject(msg) || !Predicate.isObject(msg['key'])) return null;
 	const key = msg['key'],
 		jid = str(key['remoteJid']),
@@ -1388,6 +1492,8 @@ export function whatsappMessage(
 				: jid,
 		name: str(msg['pushName'])?.trim() ?? null
 	};
+	const attachments: readonly [] = [];
+	const direction: 'inbound' | 'outbound' = key['fromMe'] === true ? 'outbound' : 'inbound';
 	const base = {
 		thread:
 			!group && from.handle.endsWith('@s.whatsapp.net')
@@ -1396,8 +1502,8 @@ export function whatsappMessage(
 		sent_at,
 		from,
 		group,
-		attachments: [],
-		direction: key['fromMe'] === true ? 'outbound' : 'inbound'
+		attachments,
+		direction
 	};
 	// a sender's revoke tombstones the message (sparse: the engine tombstones or holds the id); an edit converges its
 	// text (the target id is the edited message's)
@@ -1643,7 +1749,19 @@ export const baileysSocket: WaOpen = async (c) => {
 	socket.ev.on('creds.update', () => {
 		void encode(creds)
 			.then((stored) => c.store.update(stored))
-			.catch((error) => console.warn('[providers] WhatsApp creds not persisted', error));
+			.catch((error) => {
+				if (error instanceof LinkClosed) return;
+				console.warn('[providers] WhatsApp creds not persisted', error);
+				void Promise.resolve(
+					socket.end(
+						Object.assign(error instanceof Error ? error : new Error(String(error)), {
+							output: { statusCode: 428 }
+						})
+					)
+				).catch((endError) =>
+					console.warn('[providers] WhatsApp socket did not end after creds failure', endError)
+				);
+			});
 	});
 	return {
 		socket,

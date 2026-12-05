@@ -44,12 +44,14 @@ import type {
 } from './tools.ts';
 
 // ── what the host hands over ──
-/** A host banner above every page; `href` is its one action. */
+/** A host banner above every page; `link` is its one optional action link. */
 export type ShellNotice = {
-	text: string;
-	tone?: 'info' | 'warning';
-	href?: string;
-	action?: string;
+	readonly text: string;
+	readonly tone?: 'info' | 'warning';
+	readonly link?: {
+		readonly href: string;
+		readonly action?: string;
+	};
 };
 /** Another workspace the caller belongs to, for the shell's switcher. */
 export type WorkspaceLink = { handle: string; name: string; href: string };
@@ -501,6 +503,14 @@ export const MigrationCarry = Schema.Struct({
 	line: Schema.Array(Migrations)
 });
 export type MigrationCarry = typeof MigrationCarry.Type;
+const carriedBase = {
+	path: Schema.String,
+	target: Schema.String,
+	clashes: Schema.Array(Schema.String),
+	snapshot: Schema.String,
+	lock: Schema.String,
+	at: Schema.Number
+};
 /**
  * One of the author's migrations set on top of live: `path` the author's, `target` its place after live's. Its file is
  * `text`, or, where the author edited what the generator wrote, the host's three-way merge of `merge.theirs` (the
@@ -508,18 +518,13 @@ export type MigrationCarry = typeof MigrationCarry.Type;
  * `clashes` say, in plain words, why it must stop for the author. `snapshot` and `lock` are the `migrations/` files after
  * it, and `at` the line's commit that brought it.
  */
-export const CarriedMigration = Schema.Struct({
-	path: Schema.String,
-	target: Schema.String,
-	text: Schema.optionalKey(Schema.String),
-	merge: Schema.optionalKey(
-		Schema.Struct({ base: Schema.String, ours: Schema.String, theirs: Schema.String })
-	),
-	clashes: Schema.Array(Schema.String),
-	snapshot: Schema.String,
-	lock: Schema.String,
-	at: Schema.Number
-});
+export const CarriedMigration = Schema.Union([
+	Schema.Struct({ ...carriedBase, text: Schema.String }),
+	Schema.Struct({
+		...carriedBase,
+		merge: Schema.Struct({ base: Schema.String, ours: Schema.String, theirs: Schema.String })
+	})
+]);
 export type CarriedMigration = typeof CarriedMigration.Type;
 /**
  * The versioned boundary a host drives one release through: Promise + AbortSignal calls with Schema JSON answers,

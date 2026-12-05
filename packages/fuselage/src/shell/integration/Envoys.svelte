@@ -6,7 +6,7 @@
 <script lang="ts">
 	import { tourAnchor } from '../tour-dom.ts';
 	import { Effect } from 'effect';
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import { create_radio_group, watch } from '@norbital-ai/ui/behaviors';
 	import type { SystemUiIntent } from '../../protocol/system-ui.ts';
 	import { fork, observe_once } from '@norbital-ai/ui/effect';
@@ -165,13 +165,6 @@
 		}))
 	];
 
-	let creating = $state(false);
-	let newName = $state('');
-	let editing = $state<string | null>(null);
-	let editTab = $state('settings');
-	let attaching = $state<Envoy | null>(null);
-	let pending_envoy = $state<string | null>(null);
-
 	type PairingTarget = {
 		readonly instanceId: string;
 		readonly envoyId: string;
@@ -179,20 +172,24 @@
 		readonly driver: string;
 		readonly icon: string;
 	};
-	let pairingTarget = $state<PairingTarget | null>(null);
-	let pairFooter = $state<Snippet | null>(null);
+	type EnvoySheet =
+		| { readonly kind: 'create'; readonly name: string }
+		| { readonly kind: 'edit'; readonly envoyId: string; readonly tab: 'settings' | 'channels' }
+		| { readonly kind: 'attach'; readonly envoy: Envoy; readonly fromEdit?: boolean }
+		| { readonly kind: 'pair'; readonly target: PairingTarget; readonly footer: Snippet | null };
+	let sheet = $state<EnvoySheet | null>(null);
+	const setPairFooter = (snippet: Snippet | null): void => {
+		untrack(() => {
+			if (sheet?.kind === 'pair' && sheet.footer !== snippet) sheet = { ...sheet, footer: snippet };
+		});
+	};
+	let pending_envoy = $state<string | null>(null);
 
-	watch(
-		() => pairingTarget?.instanceId ?? null,
-		(next) => {
-			if (next === null) pairFooter = null;
-		}
-	);
-
+	const editingId = $derived(sheet?.kind === 'edit' ? sheet.envoyId : null);
 	const createChannelOptions = $derived(buildChannelOptions(new Set()));
 	const attachChannelOptions = $derived(
 		buildChannelOptions(
-			new Set(attaching === null ? [] : bindingsOf(attaching.id).map((b) => b.integration))
+			new Set(sheet?.kind === 'attach' ? bindingsOf(sheet.envoy.id).map((b) => b.integration) : [])
 		)
 	);
 
@@ -221,7 +218,7 @@
 		control: { id: 'envoy-attach-channel', label: 'Choose a channel' }
 	});
 
-	const editing_envoy = $derived(settings.envoys.find((envoy) => envoy.id === editing));
+	const editing_envoy = $derived(settings.envoys.find((envoy) => envoy.id === editingId));
 	const editing_bindings = $derived(
 		editing_envoy === undefined ? [] : bindingsOf(editing_envoy.id)
 	);
@@ -231,7 +228,7 @@
 	let savingBinding = $state<string | null>(null);
 
 	watch(
-		() => editing,
+		() => editingId,
 		() => {
 			scopeDrafts = {};
 		}
@@ -345,7 +342,7 @@
 									Effect.flatMap((outcome) =>
 										outcome.kind === 'committed'
 											? Effect.sync(() => {
-													if (editing === envoy.id) editing = null;
+													if (sheet?.kind === 'edit' && sheet.envoyId === envoy.id) sheet = null;
 												}).pipe(Effect.andThen(reload()))
 											: Effect.fail({ message: t('The request failed.') })
 									)
@@ -386,9 +383,8 @@
 		() => configuration?.key,
 		() => {
 			if (configuration?.request.capability !== 'envoy.create') return;
-			newName = '';
 			chosenCreateKey = undefined;
-			creating = true;
+			sheet = { kind: 'create', name: '' };
 		}
 	);
 
@@ -449,13 +445,14 @@
 				Effect.tap(() => reload()),
 				Effect.tap(({ instanceId, connected, name, driver, icon }) =>
 					Effect.sync(() => {
-						attaching = null;
 						if (!connected) {
-							editing = null;
-							pairingTarget = { instanceId, envoyId: envoy.id, name, driver, icon };
+							sheet = {
+								kind: 'pair',
+								target: { instanceId, envoyId: envoy.id, name, driver, icon },
+								footer: null
+							};
 						} else {
-							editTab = 'channels';
-							editing = envoy.id;
+							sheet = { kind: 'edit', envoyId: envoy.id, tab: 'channels' };
 						}
 					})
 				),
@@ -470,9 +467,8 @@
 	};
 
 	const openCreate = () => {
-		newName = '';
 		chosenCreateKey = undefined;
-		creating = true;
+		sheet = { kind: 'create', name: '' };
 	};
 </script>
 
@@ -586,13 +582,12 @@
 							? () =>
 									Effect.sync(() => {
 										chosenAttachKey = undefined;
-										attaching = envoy;
+										sheet = { kind: 'attach', envoy };
 										return null;
 									})
 							: undefined}
 						on_manage={() => {
-							editTab = 'settings';
-							editing = envoy.id;
+							sheet = { kind: 'edit', envoyId: envoy.id, tab: 'settings' };
 						}}
 						on_state_change={(state, previous) => {
 							if (
@@ -637,9 +632,9 @@
 </Stack>
 
 <Sheet
-	open={creating}
+	open={sheet?.kind === 'create'}
 	on_open_change={(next) => {
-		creating = next;
+		if (!next && sheet?.kind === 'create') sheet = null;
 	}}
 	title={t('New envoy')}
 	memory="settings-new-envoy"
@@ -659,8 +654,8 @@
 				const record = outcome.records.find((r) => r.model === 'sys_envoy');
 				const selectedKey = createKey;
 				const selectedOptions = createChannelOptions;
-				const createdName = newName;
-				creating = false;
+				const createdName = sheet?.kind === 'create' ? sheet.name : '';
+				sheet = null;
 				if (record !== undefined && selectedKey !== undefined)
 					attachOption({ id: record.id, name: createdName }, selectedOptions, selectedKey);
 				else fork(reload());
@@ -678,7 +673,7 @@
 						policies={settings.policies}
 						{t}
 						on_name_change={(name) => {
-							newName = name;
+							if (sheet?.kind === 'create') sheet = { kind: 'create', name };
 						}}
 					/>
 				</Stack>
@@ -688,13 +683,20 @@
 </Sheet>
 
 {#snippet attachFooter()}
-	{#if attaching !== null && attachChannelOptions.length > 0}
-		{@const targetEnvoy = attaching}
+	{#if sheet?.kind === 'attach' && attachChannelOptions.length > 0}
+		{@const activeAttach = sheet}
 		<div class="ml-auto flex items-center gap-2">
-			<Button variant="ghost" onclick={() => (attaching = null)}>{t('Cancel')}</Button>
+			<Button
+				variant="ghost"
+				onclick={() => {
+					sheet = activeAttach.fromEdit
+						? { kind: 'edit', envoyId: activeAttach.envoy.id, tab: 'channels' }
+						: null;
+				}}>{t('Cancel')}</Button
+			>
 			<Button
 				disabled={attachKey === undefined || pending_envoy !== null}
-				onclick={() => attachOption(targetEnvoy, attachChannelOptions, attachKey)}
+				onclick={() => attachOption(activeAttach.envoy, attachChannelOptions, attachKey)}
 			>
 				{t('Install channel')}
 			</Button>
@@ -703,15 +705,19 @@
 {/snippet}
 
 <Sheet
-	open={attaching !== null}
+	open={sheet?.kind === 'attach'}
 	on_open_change={(next) => {
-		if (!next) attaching = null;
+		if (!next && sheet?.kind === 'attach') {
+			sheet = sheet.fromEdit
+				? { kind: 'edit', envoyId: sheet.envoy.id, tab: 'channels' }
+				: null;
+		}
 	}}
-	title={attaching === null ? t('Install channel') : `${attaching.name} · ${t('Install channel')}`}
+	title={sheet?.kind === 'attach' ? `${sheet.envoy.name} · ${t('Install channel')}` : t('Install channel')}
 	memory="settings-envoy-channel"
-	footer={attaching !== null && attachChannelOptions.length > 0 ? attachFooter : undefined}
+	footer={sheet?.kind === 'attach' && attachChannelOptions.length > 0 ? attachFooter : undefined}
 >
-	{#if attaching !== null}
+	{#if sheet?.kind === 'attach'}
 		<Stack gap="md">
 			<p class="text-meta">
 				{t('Attach an existing channel to share it across envoys, or add a new provider.')}
@@ -721,8 +727,9 @@
 	{/if}
 </Sheet>
 
-{#if pairingTarget !== null}
-	{@const target = pairingTarget}
+{#if sheet?.kind === 'pair'}
+	{@const pairSheet = sheet}
+	{@const target = pairSheet.target}
 	<IntegrationSetup
 		client={api.integration(target.instanceId)}
 		on_state_change={(state, previous) => {
@@ -739,10 +746,8 @@
 				previous !== 'connected' &&
 				previous !== 'reconnecting'
 			) {
-				pairingTarget = null;
 				toast.success(t('Connected'));
-				editTab = 'channels';
-				editing = target.envoyId;
+				sheet = { kind: 'edit', envoyId: target.envoyId, tab: 'channels' };
 			}
 		}}
 		{t}
@@ -751,7 +756,8 @@
 		{#snippet children(source)}
 			{@const isConnecting =
 				source.status?.state === 'connecting' || source.status?.state === 'pairing'}
-			{@const hasFooter = isConnecting || pairFooter !== null}
+			{@const currentFooter = sheet?.kind === 'pair' ? sheet.footer : null}
+			{@const hasFooter = isConnecting || currentFooter !== null}
 			{#snippet pairSheetFooter()}
 				<Cluster gap="sm" align="center">
 					{#if isConnecting}
@@ -765,14 +771,14 @@
 						</Button>
 					{/if}
 				</Cluster>
-				{#if pairFooter !== null}
-					{@render pairFooter()}
+				{#if currentFooter !== null}
+					{@render currentFooter()}
 				{/if}
 			{/snippet}
 			<Sheet
 				open={true}
 				on_open_change={(next) => {
-					if (!next) pairingTarget = null;
+					if (!next && sheet?.kind === 'pair') sheet = null;
 				}}
 				title={target.name}
 				memory={`integration-${target.driver}`}
@@ -790,7 +796,7 @@
 					<Setup
 						{...source}
 						controls={false}
-						on_footer={(snippet) => (pairFooter = snippet)}
+						on_footer={setPairFooter}
 					/>
 				</div>
 			</Sheet>
@@ -801,7 +807,7 @@
 <Sheet
 	open={editing_envoy !== undefined}
 	on_open_change={(next) => {
-		if (!next) editing = null;
+		if (!next && sheet?.kind === 'edit') sheet = null;
 	}}
 	title={editing_envoy?.name ?? t('Envoy')}
 	memory="settings-envoy-edit"
@@ -817,7 +823,7 @@
 					id={envoy.id}
 					submit={t('Save')}
 					on_outcome={() => {
-						editing = null;
+						sheet = null;
 						fork(reload());
 					}}
 				>
@@ -847,7 +853,7 @@
 						variant="outline"
 						onclick={() => {
 							chosenAttachKey = undefined;
-							attaching = envoy;
+							sheet = { kind: 'attach', envoy, fromEdit: true };
 						}}
 						data-add-envoy-channel
 					>
@@ -865,7 +871,7 @@
 						<Button
 							onclick={() => {
 								chosenAttachKey = undefined;
-								attaching = envoy;
+								sheet = { kind: 'attach', envoy, fromEdit: true };
 							}}
 						>
 							{t('Add channel')}
@@ -917,13 +923,16 @@
 											<Button
 												variant="outline"
 												onclick={() => {
-													editing = null;
-													pairingTarget = {
-														instanceId: channel.id,
-														envoyId: envoy.id,
-														name: channel.name,
-														driver,
-														icon: offer?.workspace[0]?.icon ?? driverIcon(driver)
+													sheet = {
+														kind: 'pair',
+														target: {
+															instanceId: channel.id,
+															envoyId: envoy.id,
+															name: channel.name,
+															driver,
+															icon: offer?.workspace[0]?.icon ?? driverIcon(driver)
+														},
+														footer: null
 													};
 												}}
 											>
@@ -933,7 +942,7 @@
 											<Button
 												variant="outline"
 												onclick={() => {
-													editing = null;
+													sheet = null;
 													on_manage(channel.id);
 												}}
 											>
@@ -993,7 +1002,13 @@
 		<div class="flex min-h-0 flex-1 flex-col" data-envoy-settings={envoy.id}>
 			<Tabs
 				orientation="horizontal"
-				bind:value={editTab}
+				bind:value={
+					() => (sheet?.kind === 'edit' ? sheet.tab : 'settings'),
+					(next) => {
+						if (sheet?.kind === 'edit')
+							sheet = { ...sheet, tab: next === 'channels' ? 'channels' : 'settings' };
+					}
+				}
 				tabs={[
 					{
 						name: 'settings',

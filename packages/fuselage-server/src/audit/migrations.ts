@@ -89,10 +89,14 @@ export const audit_migration_proof = (
 				inspect = { text: log_introspect(spec), params: [] };
 			const lines = (db: RawDb) =>
 				db.read([inspect]).pipe(
-					Effect.flatMap(([rows]) =>
-						Schema.decodeUnknownEffect(Schema.Array(IntrospectRow))(rows?.rows ?? [])
-					),
 					Effect.mapError((cause) => invalid(cause.message)),
+					Effect.flatMap(([result]) =>
+						result === undefined
+							? Effect.fail(invalid('introspection query returned no result set'))
+							: Schema.decodeUnknownEffect(Schema.Array(IntrospectRow))(result.rows).pipe(
+									Effect.mapError((cause) => invalid(cause.message))
+								)
+					),
 					Effect.map((rows) => rows.map(({ line }) => line))
 				);
 			// A preinstalled extension is a declared retained prerequisite, not evidence of an existing log schema.
@@ -148,11 +152,14 @@ export const apply_audit_migrations = (db: RawDb, migrations: AuditMigrations) =
 				statements: [{ text: APPLIED, params: [] }, inspect],
 				lock: advisory
 			});
+			const [appliedResult, inspectResult] = rows;
+			if (appliedResult === undefined || inspectResult === undefined)
+				return yield* invalid('audit migration status transaction returned missing result sets');
 			const applied = yield* Schema.decodeUnknownEffect(Schema.Array(AppliedRow))(
-				rows[0]?.rows ?? []
+				appliedResult.rows
 			).pipe(Effect.mapError((cause) => invalid(cause.message)));
 			const lines = (yield* Schema.decodeUnknownEffect(Schema.Array(IntrospectRow))(
-				rows[1]?.rows ?? []
+				inspectResult.rows
 			).pipe(Effect.mapError((cause) => invalid(cause.message)))).map(({ line }) => line);
 			const status = yield* migration_status(migrations.files, lock, applied, {
 				snapshot: migrations.snapshot,

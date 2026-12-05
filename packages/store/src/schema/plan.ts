@@ -15,30 +15,53 @@ export type StepClass = 'additive' | 'rename' | 'backfill' | 'validating' | 'des
 export type StepRisk =
 	'access-exclusive-lock' | 'writes-blocked' | 'table-scan' | 'table-rewrite' | 'index-rebuild';
 /**
- * `drop` then `create`: a removed object only drops, a new one only creates, a changed one does both. A rename step
- * carries its one statement instead; a proven lossless storage widening carries `alter`.
+ * One migration step: `drop`, `create`, `replace` (`drop` then `create`), `rename` (one RENAME statement), or `widen`
+ * (a proven lossless storage widening via `alter`).
  */
-export type Step = {
-	id: string;
-	class: StepClass;
-	drop: SchemaObject | null;
-	create: SchemaObject | null;
-	rename?: string;
-	alter?: string;
-	risks?: readonly StepRisk[];
-};
+export type Step =
+	| {
+			readonly kind: 'drop';
+			readonly id: string;
+			readonly class: StepClass;
+			readonly drop: SchemaObject;
+	  }
+	| {
+			readonly kind: 'create';
+			readonly id: string;
+			readonly class: StepClass;
+			readonly create: SchemaObject;
+	  }
+	| {
+			readonly kind: 'replace';
+			readonly id: string;
+			readonly class: StepClass;
+			readonly drop: SchemaObject | null;
+			readonly create: SchemaObject;
+	  }
+	| {
+			readonly kind: 'rename';
+			readonly id: string;
+			readonly class: 'rename';
+			readonly rename: string;
+	  }
+	| {
+			readonly kind: 'widen';
+			readonly id: string;
+			readonly class: 'additive';
+			readonly alter: string;
+			readonly risks: readonly StepRisk[];
+	  };
 export type Plan = {
 	from: string | null;
 	to: string;
 	schema: SchemaSpec;
 	steps: readonly Step[];
 };
-/** One statement of a plan, in the order it runs; `violations` counts the rows it would refuse, first. */
+/** One statement of a plan, in the order it runs; `validation` counts the rows it would refuse, first. */
 export type PlannedStatement = {
 	readonly step: string;
 	readonly sql: string;
-	readonly violations?: string;
-	readonly name?: string;
+	readonly validation?: { readonly sql: string; readonly name: string };
 	readonly risks?: readonly StepRisk[];
 };
 
@@ -184,17 +207,15 @@ function renameSql(
 		.filter(([n]) => !replacedTables.has(n))
 		.flatMap(([n, o]): Step[] => [
 			{
+				kind: 'rename',
 				id: `rename:${o}->${n}`,
 				class: 'rename',
-				drop: null,
-				create: null,
 				rename: `alter table ${q(o)} rename to ${q(n)}`
 			},
 			{
+				kind: 'rename',
 				id: `rename:${n}.${primary(o)}->${primary(n)}`,
 				class: 'rename',
-				drop: null,
-				create: null,
 				rename: `alter table ${q(n)} rename constraint ${q(primary(o))} to ${q(primary(n))}`
 			}
 		]);
@@ -202,10 +223,9 @@ function renameSql(
 		for (const [n, o] of fields) {
 			if (replacedTables.has(t) || replacedCols.has(`${t}.${n}`)) continue;
 			steps.push({
+				kind: 'rename',
 				id: `rename:${t}.${o}->${n}`,
 				class: 'rename',
-				drop: null,
-				create: null,
 				rename: `alter table ${q(t)} rename column ${q(o)} to ${q(n)}`
 			});
 		}
@@ -312,7 +332,7 @@ export const plannerWithObjects = (objects: typeof schemaObjectsForClassificatio
 			...renameSql(r, replacedTables, replacedCols),
 			...[...before.values()]
 				.filter((o) => !afterById.has(o.id) && o.drop !== null)
-				.map((o): Step => ({ id: `drop:${o.id}`, class: dropClass(o), drop: o, create: null })),
+				.map((o): Step => ({ kind: 'drop', id: `drop:${o.id}`, class: dropClass(o), drop: o })),
 			...after
 				.filter((o) => changed.has(o.id) && !widened.has(o.id))
 				.map((o): Step => {
@@ -330,6 +350,7 @@ export const plannerWithObjects = (objects: typeof schemaObjectsForClassificatio
 						o.create[0]?.startsWith(header);
 					const drop = old === undefined || old.drop === null || rowGuard ? null : old;
 					return {
+						kind: 'replace',
 						id: `replace:${o.id}`,
 						class: worst(drop === null ? 'additive' : dropClass(drop), createClass(o)),
 						drop,
@@ -339,16 +360,15 @@ export const plannerWithObjects = (objects: typeof schemaObjectsForClassificatio
 			...after
 				.filter((o) => widened.has(o.id))
 				.map((o): Step => ({
+					kind: 'widen',
 					id: `widen:${o.id}`,
 					class: 'additive',
-					drop: null,
-					create: null,
 					alter: `alter table ${q(o.table)} alter column ${q(o.deps[0] ?? '')} type ${o.shape}`,
 					risks: WIDENING_RISKS
 				})),
 			...after
 				.filter((o) => !before.has(o.id))
-				.map((o): Step => ({ id: `create:${o.id}`, class: createClass(o), drop: null, create: o }))
+				.map((o): Step => ({ kind: 'create', id: `create:${o.id}`, class: createClass(o), create: o }))
 		];
 		const p: Plan = {
 			from: applied === null ? null : fingerprint(applied),
@@ -377,9 +397,17 @@ export const destructive_steps = <E = never>(
  */
 export function statements(p: Plan, reassert: readonly SchemaObject[] = []): PlannedStatement[] {
 	const drops = p.steps
-		.flatMap((s) => (s.drop === null ? [] : [{ step: s.id, o: s.drop }]))
+		.flatMap((s) =>
+			s.kind === 'drop'
+				? [{ step: s.id, o: s.drop }]
+				: s.kind === 'replace' && s.drop !== null
+					? [{ step: s.id, o: s.drop }]
+					: []
+		)
 		.sort((a, b) => RANK[b.o.rank] - RANK[a.o.rank]);
-	const planned = p.steps.flatMap((s) => (s.create === null ? [] : [{ step: s.id, o: s.create }]));
+	const planned = p.steps.flatMap((s) =>
+		s.kind === 'create' || s.kind === 'replace' ? [{ step: s.id, o: s.create }] : []
+	);
 	const creates = [
 		...planned,
 		...reassert
@@ -407,24 +435,16 @@ export function statements(p: Plan, reassert: readonly SchemaObject[] = []): Pla
 	for (const item of creates) schedule(item);
 	const out: PlannedStatement[] = [
 		...drops.flatMap(({ step, o }) => (o.drop === null ? [] : [{ step, sql: o.drop }])),
-		...p.steps.flatMap((s) => (s.rename === undefined ? [] : [{ step: s.id, sql: s.rename }])),
+		...p.steps.flatMap((s) => (s.kind === 'rename' ? [{ step: s.id, sql: s.rename }] : [])),
 		...p.steps.flatMap((s) =>
-			s.alter === undefined
-				? []
-				: [
-						{
-							step: s.id,
-							sql: s.alter,
-							...(s.risks === undefined ? {} : { risks: s.risks })
-						}
-					]
+			s.kind === 'widen' ? [{ step: s.id, sql: s.alter, risks: s.risks }] : []
 		),
 		...ordered.flatMap(({ step, o }) =>
 			o.create.map((sql, i): PlannedStatement => ({
 				step,
 				sql,
 				...(i === 0 && o.violations !== undefined
-					? { violations: o.violations, name: o.meta?.name ?? o.id }
+					? { validation: { sql: o.violations, name: o.meta?.name ?? o.id } }
 					: {}),
 				...(o.rank === 'column' &&
 				(o.shape === 'identity' ||
@@ -442,7 +462,7 @@ export function statements(p: Plan, reassert: readonly SchemaObject[] = []): Pla
 			risks.add('writes-blocked');
 			risks.add('table-scan');
 		}
-		if (s.violations !== undefined) risks.add('table-scan');
+		if (s.validation !== undefined) risks.add('table-scan');
 		if (/^\s*update\b/i.test(s.sql)) {
 			risks.add('writes-blocked');
 			risks.add('table-scan');
@@ -450,7 +470,3 @@ export function statements(p: Plan, reassert: readonly SchemaObject[] = []): Pla
 		return risks.size === 0 ? s : { ...s, risks: [...risks] };
 	});
 }
-
-/** The destructive steps `accept` does not name: `true` accepts them all. */
-export const unaccepted = (p: Plan, accept: true | readonly string[] = []): readonly Step[] =>
-	p.steps.filter((s) => s.class === 'destructive' && accept !== true && !accept.includes(s.id));

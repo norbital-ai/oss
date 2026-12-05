@@ -50,7 +50,7 @@ const refused = (error: Failed): never => {
 /** What a person wrote themselves: a mention in code or a quote invokes nobody. */
 const prose = (text: string) => text.replace(/```[\s\S]*?```|`[^`\n]*`|^>.*$/gm, '');
 
-export const linear: ChatPlatform = {
+export const linear: ChatPlatform<'history'> = {
 	id: 'linear',
 	name: { en: 'Linear', zh: 'Linear' },
 	description: { en: 'Issue comment threads', zh: '议题评论串' },
@@ -70,7 +70,7 @@ export const linear: ChatPlatform = {
 		const name = me.displayName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 		const named = new RegExp(`(?<![\\w.-])@${name}(?![\\w-])`, 'i');
 		const said = (text: string) => ({ text, group: true, mentioned: named.test(prose(text)) });
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'history'> = {
 			account: me.displayName,
 			async deliver(request, body) {
 				signed(request.headers.get('linear-signature'), hmac(webhookSecret, body, 'hex'));

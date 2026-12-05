@@ -8,41 +8,200 @@
 import { Effect, Schema } from 'effect';
 import * as ReadonlyArray from 'effect/Array';
 import { StoreError } from './errors.ts';
-import { label_paths } from './lang/label.ts';
+import { label_expression } from './lang/label.ts';
 
-export type FieldInfo = {
-	name: string;
-	kind: string;
-	column: string;
-	pg: string;
-	many?: true;
-	email?: true;
-	phone?: true;
-	/** A source policy handle (`format: 'policy'`): a write naming an undeclared one is refused. */
-	policy?: true;
-	period_of?: 'date' | 'instant';
-	metric?: 'l2' | 'cosine' | 'ip';
-	dim?: number;
-	/** Declared enum values or state names (membership); the model an id points at. */
-	values?: readonly string[];
-	/** A standalone writer enforces these state transitions and entry stamps over the stored pre-image. */
-	state?: {
-		readonly initial: string;
-		readonly states: {
-			readonly [name: string]: {
-				readonly to?: readonly string[];
-				readonly stamp?: string;
-			};
+export type StateSpec = {
+	readonly initial: string;
+	readonly states: {
+		readonly [name: string]: {
+			readonly to?: readonly string[];
+			readonly stamp?: string;
 		};
 	};
-	of?: string;
-	/** An exclusive arc: the arm models; its value is a `RecordRef`. */
-	arms?: readonly string[];
-	computed?: true;
-	derived?: true;
-	/** An inline value's declared shape (`json`, `list`, `object`, `record`): what its path predicates walk. */
-	shape?: KindSpec;
 };
+type FieldProvenance =
+	| { readonly computed?: never; readonly derived?: never }
+	| { readonly computed: true; readonly derived?: never }
+	| { readonly derived: true; readonly computed?: never };
+type FieldBase = {
+	readonly name: string;
+	readonly column: string;
+	readonly pg: string;
+} & FieldProvenance;
+type TextFormat =
+	| { readonly email: true; readonly phone?: never; readonly policy?: never }
+	| { readonly phone: true; readonly email?: never; readonly policy?: never }
+	| { readonly policy: true; readonly email?: never; readonly phone?: never }
+	| { readonly email?: never; readonly phone?: never; readonly policy?: never };
+type FieldKindInfo =
+	| ({
+			readonly kind: 'text';
+			readonly many?: true;
+			readonly of?: string;
+			readonly period_of?: never;
+			readonly metric?: never;
+			readonly dim?: never;
+			readonly values?: never;
+			readonly state?: never;
+			readonly arms?: never;
+			readonly shape?: never;
+	  } & TextFormat)
+	| {
+			readonly kind: 'enum';
+			readonly many?: true;
+			readonly values?: readonly string[];
+			readonly email?: never;
+			readonly phone?: never;
+			readonly policy?: never;
+			readonly period_of?: never;
+			readonly metric?: never;
+			readonly dim?: never;
+			readonly state?: never;
+			readonly of?: never;
+			readonly arms?: never;
+			readonly shape?: never;
+	  }
+	| {
+			readonly kind: 'state';
+			readonly values?: readonly string[];
+			/** A standalone writer enforces these state transitions and entry stamps over the stored pre-image. */
+			readonly state?: StateSpec;
+			readonly many?: never;
+			readonly email?: never;
+			readonly phone?: never;
+			readonly policy?: never;
+			readonly period_of?: never;
+			readonly metric?: never;
+			readonly dim?: never;
+			readonly of?: never;
+			readonly arms?: never;
+			readonly shape?: never;
+	  }
+	| {
+			readonly kind: 'period';
+			readonly period_of: 'date' | 'instant';
+			readonly shape?: KindSpec;
+			readonly many?: never;
+			readonly email?: never;
+			readonly phone?: never;
+			readonly policy?: never;
+			readonly metric?: never;
+			readonly dim?: never;
+			readonly values?: never;
+			readonly state?: never;
+			readonly of?: never;
+			readonly arms?: never;
+	  }
+	| {
+			readonly kind: 'vector';
+			readonly metric: 'l2' | 'cosine' | 'ip';
+			readonly dim?: number;
+			readonly shape?: KindSpec;
+			readonly many?: never;
+			readonly email?: never;
+			readonly phone?: never;
+			readonly policy?: never;
+			readonly period_of?: never;
+			readonly values?: never;
+			readonly state?: never;
+			readonly of?: never;
+			readonly arms?: never;
+	  }
+	| {
+			readonly kind: 'id';
+			readonly of?: string;
+			readonly shape?: KindSpec;
+			readonly many?: never;
+			readonly email?: never;
+			readonly phone?: never;
+			readonly policy?: never;
+			readonly period_of?: never;
+			readonly metric?: never;
+			readonly dim?: never;
+			readonly values?: never;
+			readonly state?: never;
+			readonly arms?: never;
+	  }
+	| {
+			readonly kind: 'ref';
+			/** An exclusive arc: the arm models; its value is a `RecordRef`. */
+			readonly arms: readonly string[];
+			readonly shape?: never;
+			readonly many?: never;
+			readonly email?: never;
+			readonly phone?: never;
+			readonly policy?: never;
+			readonly period_of?: never;
+			readonly metric?: never;
+			readonly dim?: never;
+			readonly values?: never;
+			readonly state?: never;
+			readonly of?: never;
+	  }
+	| {
+			readonly kind: 'ref';
+			/** An inline value's declared shape (`many: true` ref list). */
+			readonly shape?: KindSpec;
+			readonly arms?: never;
+			readonly many?: never;
+			readonly email?: never;
+			readonly phone?: never;
+			readonly policy?: never;
+			readonly period_of?: never;
+			readonly metric?: never;
+			readonly dim?: never;
+			readonly values?: never;
+			readonly state?: never;
+			readonly of?: never;
+	  }
+	// fuselage-check:allow flat-optional-bag -- discriminated union arm using optional never exclusions for strict variant separation
+	| {
+			readonly kind: 'json' | 'object' | 'record' | 'union';
+			/** An inline value's declared shape (`json`, `list`, `object`, `record`): what its path predicates walk. */
+			readonly shape: KindSpec;
+			readonly many?: never;
+			readonly email?: never;
+			readonly phone?: never;
+			readonly policy?: never;
+			readonly period_of?: never;
+			readonly metric?: never;
+			readonly dim?: never;
+			readonly values?: never;
+			readonly state?: never;
+			readonly of?: never;
+			readonly arms?: never;
+	  }
+	// fuselage-check:allow flat-optional-bag -- discriminated union arm using optional never exclusions for strict variant separation
+	| {
+			readonly kind:
+				| 'int'
+				| 'count'
+				| 'number'
+				| 'decimal'
+				| 'money'
+				| 'sum'
+				| 'currency'
+				| 'bool'
+				| 'date'
+				| 'instant'
+				| 'time'
+				| 'file'
+				| 'custom'
+				| 'point';
+			readonly shape?: KindSpec;
+			readonly many?: never;
+			readonly email?: never;
+			readonly phone?: never;
+			readonly policy?: never;
+			readonly period_of?: never;
+			readonly metric?: never;
+			readonly dim?: never;
+			readonly values?: never;
+			readonly state?: never;
+			readonly of?: never;
+			readonly arms?: never;
+	  };
+export type FieldInfo = FieldBase & FieldKindInfo;
 export type OneRel = { name: string; targets: readonly string[] };
 /**
  * A many-relation: rows of `child` whose `column` holds this row's key, or with `through`, the rows of `child` a join
@@ -122,7 +281,7 @@ export const EMBEDDING_COLUMN = 'fus_embedding',
 /** The hidden vector column maintained by a host's custom search index. */
 export const index_column = (index: string): string => `$idx_${index}`;
 /** The audit columns (`audit: true`), every write's revision first. */
-export const AUDIT_COLUMNS = [
+const AUDIT_COLUMNS = [
 	'revision',
 	'created_at',
 	'created_by',
@@ -132,56 +291,162 @@ export const AUDIT_COLUMNS = [
 /** The columns a reader always names: the key `id` and the audit columns. */
 export const SYSTEM_COLUMNS = ['id', ...AUDIT_COLUMNS] as const;
 export const SYSTEM_COLUMN_SET: ReadonlySet<string> = new Set(SYSTEM_COLUMNS);
-/** A field kind literal as the catalog reads it: a table's `FieldSpec` and the browser exposure's alike. */
-export type KindSpec = {
-	readonly kind: string;
+type KindSpecBase = {
 	readonly optional?: boolean;
-	/** A ref's target, or several (polymorphic). */
-	readonly to?: string | readonly string[];
-	/** A ref's many side on each target. */
-	readonly inverse?: string;
 	readonly many?: boolean;
-	readonly format?: string;
-	readonly of?: unknown;
-	readonly metric?: 'l2' | 'cosine' | 'ip';
-	readonly dim?: number;
-	readonly pattern?: string;
-	readonly values?: readonly string[];
-	readonly initial?: string;
-	readonly states?: {
-		readonly [s: string]: {
-			readonly to?: readonly string[];
-			readonly stamp?: string;
-		};
-	};
-	/** An object's fields, a json value's shape, an object's other keys, a union's discriminator and arms: an inline value's structure. */
-	readonly fields?: { readonly [name: string]: KindSpec };
-	readonly shape?: KindSpec;
-	readonly rest?: KindSpec;
-	readonly by?: string;
-	readonly arms?: { readonly [arm: string]: { readonly [name: string]: KindSpec } };
 };
+/** A field kind literal as the catalog reads it: a table's `FieldSpec` and the browser exposure's alike. */
+export type KindSpec = KindSpecBase &
+	(
+		| { readonly kind: 'text'; readonly format?: string }
+		| {
+				readonly kind:
+					| 'int'
+					| 'number'
+					| 'decimal'
+					| 'money'
+					| 'currency'
+					| 'bool'
+					| 'point'
+					| 'date'
+					| 'instant'
+					| 'time'
+					| 'file';
+		  }
+		| { readonly kind: 'period'; readonly of?: 'date' | 'instant' }
+		| { readonly kind: 'enum'; readonly values?: readonly string[] }
+		| {
+				readonly kind: 'state';
+				readonly initial?: string;
+				readonly states?: {
+					readonly [s: string]: {
+						readonly to?: readonly string[];
+						readonly stamp?: string;
+					};
+				};
+				readonly values?: readonly string[];
+		  }
+		| { readonly kind: 'seq'; readonly pattern?: string }
+		| { readonly kind: 'sum' | 'count' | 'custom' | 'id'; readonly of?: string }
+		| { readonly kind: 'json'; readonly shape?: KindSpec }
+		| { readonly kind: 'vector'; readonly dim?: number; readonly metric?: 'l2' | 'cosine' | 'ip' }
+		| {
+				readonly kind: 'ref';
+				/** A ref's target, or several (polymorphic). */
+				readonly to?: string | readonly string[];
+				/** A ref's many side on each target. */
+				readonly inverse?: string;
+		  }
+		| {
+				readonly kind: 'object';
+				readonly fields?: { readonly [name: string]: KindSpec };
+				readonly rest?: KindSpec;
+		  }
+		| {
+				readonly kind: 'union';
+				readonly by: string;
+				readonly arms: { readonly [arm: string]: { readonly [name: string]: KindSpec } };
+				readonly of?: never;
+		  }
+		| {
+				readonly kind: 'union';
+				readonly of: readonly KindSpec[];
+				readonly by?: never;
+				readonly arms?: never;
+		  }
+		| { readonly kind: 'record'; readonly of: KindSpec }
+	);
 /** The exact projection the catalog consumes; other declaration metadata is intentionally not retained here. */
 export const KindSpec: Schema.Codec<KindSpec> = /* @__PURE__ */ (() => {
 	const Nested = Schema.suspend((): Schema.Codec<KindSpec> => KindSpec);
 	const Strings = Schema.Array(Schema.String);
-	return Schema.Struct({
-		kind: Schema.String,
-		optional: Schema.optionalKey(Schema.Boolean), to: Schema.optionalKey(Schema.Union([Schema.String, Strings])),
-		inverse: Schema.optionalKey(Schema.String), many: Schema.optionalKey(Schema.Boolean),
-		format: Schema.optionalKey(Schema.String), of: Schema.optionalKey(Schema.Unknown),
-		metric: Schema.optionalKey(Schema.Literals(['l2', 'cosine', 'ip'])), dim: Schema.optionalKey(Schema.Number),
-		pattern: Schema.optionalKey(Schema.String), values: Schema.optionalKey(Strings), initial: Schema.optionalKey(Schema.String),
-		states: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({
-			to: Schema.optionalKey(Strings), stamp: Schema.optionalKey(Schema.String)
-		}))),
-		fields: Schema.optionalKey(Schema.Record(Schema.String, Nested)),
-		shape: Schema.optionalKey(Nested), rest: Schema.optionalKey(Nested),
-		by: Schema.optionalKey(Schema.String),
-		arms: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, Nested)))
-	});
+	const Bool = Schema.optionalKey(Schema.Boolean);
+	const Str = Schema.optionalKey(Schema.String);
+	const base = { optional: Bool, many: Bool };
+	return Schema.Union([
+		Schema.Struct({ kind: Schema.Literal('text'), ...base, format: Str }),
+		Schema.Struct({
+			kind: Schema.Literals([
+				'int',
+				'number',
+				'decimal',
+				'money',
+				'currency',
+				'bool',
+				'point',
+				'date',
+				'instant',
+				'time',
+				'file'
+			]),
+			...base
+		}),
+		Schema.Struct({
+			kind: Schema.Literal('period'),
+			...base,
+			of: Schema.optionalKey(Schema.Literals(['date', 'instant']))
+		}),
+		Schema.Struct({ kind: Schema.Literal('enum'), ...base, values: Schema.optionalKey(Strings) }),
+		Schema.Struct({
+			kind: Schema.Literal('state'),
+			...base,
+			initial: Str,
+			states: Schema.optionalKey(
+				Schema.Record(
+					Schema.String,
+					Schema.Struct({ to: Schema.optionalKey(Strings), stamp: Str })
+				)
+			),
+			values: Schema.optionalKey(Strings)
+		}),
+		Schema.Struct({ kind: Schema.Literal('seq'), ...base, pattern: Str }),
+		Schema.Struct({
+			kind: Schema.Literals(['sum', 'count', 'custom', 'id']),
+			...base,
+			of: Str
+		}),
+		Schema.Struct({ kind: Schema.Literal('json'), ...base, shape: Schema.optionalKey(Nested) }),
+		Schema.Struct({
+			kind: Schema.Literal('vector'),
+			...base,
+			dim: Schema.optionalKey(Schema.Number),
+			metric: Schema.optionalKey(Schema.Literals(['l2', 'cosine', 'ip']))
+		}),
+		Schema.Struct({
+			kind: Schema.Literal('ref'),
+			...base,
+			to: Schema.optionalKey(Schema.Union([Schema.String, Strings])),
+			inverse: Str
+		}),
+		Schema.Struct({
+			kind: Schema.Literal('object'),
+			...base,
+			fields: Schema.optionalKey(Schema.Record(Schema.String, Nested)),
+			rest: Schema.optionalKey(Nested)
+		}),
+		Schema.Struct({
+			kind: Schema.Literal('union'),
+			...base,
+			by: Schema.String,
+			arms: Schema.Record(Schema.String, Schema.Record(Schema.String, Nested))
+		}),
+		Schema.Struct({
+			kind: Schema.Literal('union'),
+			...base,
+			of: Schema.Array(Nested)
+		}),
+		Schema.Struct({ kind: Schema.Literal('record'), ...base, of: Nested })
+	]);
 })();
-const INLINE = new Set(['json', 'object', 'record', 'union']);
+const COMPUTED_KIND_LITERALS = Schema.Literals([
+	'text',
+	'int',
+	'decimal',
+	'money',
+	'bool',
+	'date',
+	'instant'
+]);
 /** What the catalog reads of a table: its fields and computed fields, its key and audit columns, and its search. */
 const CatalogStrings = Schema.Array(Schema.String);
 const CatalogIndex = Schema.Struct({
@@ -194,7 +459,7 @@ export const CatalogTable = Schema.Struct({
 	fields: Schema.Record(Schema.String, KindSpec),
 	record_label: Schema.optional(Schema.String),
 	label_link: Schema.optional(Schema.Struct({ model: Schema.String, record: Schema.String, targets: CatalogStrings })),
-	computed: Schema.optional(Schema.Record(Schema.String, Schema.Struct({ kind: Schema.String }))),
+	computed: Schema.optional(Schema.Record(Schema.String, Schema.Struct({ kind: COMPUTED_KIND_LITERALS }))),
 	key: Schema.optional(Schema.Union([Schema.Literals(['uuid', 'text', 'identity']), Schema.NonEmptyArray(Schema.String)])),
 	audit: Schema.optional(Schema.Literal(true)),
 	through: Schema.optional(Schema.Record(Schema.String, Schema.Struct({ table: Schema.String, from: Schema.String, to: Schema.String }))),
@@ -243,46 +508,110 @@ const PG: { readonly [kind: string]: string } = {
 	vector: 'vector'
 };
 
+type FieldInfoOverrides = {
+	readonly computed?: true;
+	readonly of?: string;
+	readonly pg?: string;
+	readonly column?: string;
+};
 /** A field of kind `k` as the compilers read it: its column, Postgres type and options. */
-export function field_info(name: string, k: KindSpec, extra: Partial<FieldInfo> = {}): FieldInfo {
-	const kind = k.kind === 'seq' ? (k.pattern === undefined ? 'int' : 'text') : k.kind;
-	const nativeMany = k.many === true && (kind === 'text' || kind === 'enum');
-	const pg =
-		k.many === true && !nativeMany
-			? 'jsonb'
-			: kind === 'period'
-				? k.of === 'date'
-					? 'daterange'
-					: 'tstzrange'
-				: k.many
-					? 'text[]'
-					: (PG[kind] ?? 'text');
-	return {
-		name,
-		kind,
-		column: name,
-		pg,
-		...(nativeMany ? { many: true } : {}),
-		...(k.format === 'email' ? { email: true } : {}),
-		...(k.format === 'phone' ? { phone: true } : {}),
-		...(k.format === 'policy' ? { policy: true } : {}),
-		...(kind === 'period' ? { period_of: k.of === 'date' ? 'date' : 'instant' } : {}),
-		...(kind === 'vector'
-			? { metric: k.metric ?? 'l2', ...(k.dim === undefined ? {} : { dim: k.dim }) }
-			: {}),
-		...(k.kind === 'seq' || k.kind === 'sum' || k.kind === 'count' ? { derived: true } : {}),
-		...(k.values !== undefined
-			? { values: k.values }
-			: k.states !== undefined
-				? { values: Object.keys(k.states) }
-				: {}),
-		...(kind === 'state' && k.initial !== undefined && k.states !== undefined
-			? { state: { initial: k.initial, states: k.states } }
-			: {}),
-		...(kind === 'id' && typeof k.of === 'string' ? { of: k.of } : {}),
-		...(INLINE.has(kind) || (k.many === true && !nativeMany) ? { shape: k } : {}),
-		...extra
-	};
+export function field_info(name: string, k: KindSpec, extra: FieldInfoOverrides = {}): FieldInfo {
+	const column = extra.column ?? name;
+	const nativeMany = k.many === true && (k.kind === 'text' || k.kind === 'enum');
+	const jsonMany = k.many === true && !nativeMany;
+	const provenance: FieldProvenance =
+		k.kind === 'seq' || k.kind === 'sum' || k.kind === 'count'
+			? { derived: true }
+			: extra.computed === true
+				? { computed: true }
+				: {};
+	const base = (pg: string): FieldBase => ({ name, column, pg: extra.pg ?? pg, ...provenance });
+	switch (k.kind) {
+		case 'seq':
+			return k.pattern === undefined
+				? { ...base(jsonMany ? 'jsonb' : 'int8'), kind: 'int', ...(jsonMany ? { shape: k } : {}) }
+				: { ...base(k.many === true ? 'text[]' : 'text'), kind: 'text', ...(k.many === true ? { many: true } : {}) };
+		case 'text': {
+			const fmt: TextFormat =
+				k.format === 'email'
+					? { email: true }
+					: k.format === 'phone'
+						? { phone: true }
+						: k.format === 'policy'
+							? { policy: true }
+							: {};
+			return {
+				...base(nativeMany ? 'text[]' : 'text'),
+				kind: 'text',
+				...(nativeMany ? { many: true } : {}),
+				...(extra.of === undefined ? {} : { of: extra.of }),
+				...fmt
+			};
+		}
+		case 'enum':
+			return {
+				...base(nativeMany ? 'text[]' : 'text'),
+				kind: 'enum',
+				...(nativeMany ? { many: true } : {}),
+				...(k.values === undefined ? {} : { values: k.values })
+			};
+		case 'state':
+			return {
+				...base('text'),
+				kind: 'state',
+				...(k.values !== undefined
+					? { values: k.values }
+					: k.states !== undefined
+						? { values: Object.keys(k.states) }
+						: {}),
+				...(k.initial !== undefined && k.states !== undefined
+					? { state: { initial: k.initial, states: k.states } }
+					: {})
+			};
+		case 'period': {
+			const period_of = k.of === 'date' ? 'date' : 'instant';
+			return {
+				...base(jsonMany ? 'jsonb' : period_of === 'date' ? 'daterange' : 'tstzrange'),
+				kind: 'period',
+				period_of,
+				...(jsonMany ? { shape: k } : {})
+			};
+		}
+		case 'vector':
+			return {
+				...base(jsonMany ? 'jsonb' : 'vector'),
+				kind: 'vector',
+				metric: k.metric ?? 'l2',
+				...(k.dim === undefined ? {} : { dim: k.dim }),
+				...(jsonMany ? { shape: k } : {})
+			};
+		case 'id': {
+			const of = extra.of ?? k.of;
+			return {
+				...base(jsonMany ? 'jsonb' : 'uuid'),
+				kind: 'id',
+				...(of === undefined ? {} : { of }),
+				...(jsonMany ? { shape: k } : {})
+			};
+		}
+		case 'ref':
+			return {
+				...base(jsonMany ? 'jsonb' : 'text'),
+				kind: 'ref',
+				...(jsonMany ? { shape: k } : {})
+			};
+		case 'json':
+		case 'object':
+		case 'record':
+		case 'union':
+			return { ...base('jsonb'), kind: k.kind, shape: k };
+		default:
+			return {
+				...base(jsonMany ? 'jsonb' : (PG[k.kind] ?? 'text')),
+				kind: k.kind,
+				...(jsonMany ? { shape: k } : {})
+			};
+	}
 }
 
 /** The Postgres type of a table's single key column, as an FK to it is typed. */
@@ -311,7 +640,7 @@ export function catalog_of(
 		const f = new Map<string, FieldInfo>();
 		// a declared key is fields of its own; else the key is an `id` column of the declared type
 		if (!ReadonlyArray.isArray<CatalogTable['key']>(spec.key))
-			f.set('id', { ...field_info('id', { kind: 'id', of: name }), pg: key_pg(spec) });
+			f.set('id', field_info('id', { kind: 'id', of: name }, { pg: key_pg(spec) }));
 		if (spec.audit === true)
 			for (const s of AUDIT_COLUMNS)
 				f.set(
@@ -344,15 +673,18 @@ export function catalog_of(
 				fk,
 				targets.length > 1
 					? { name: fk, kind: 'ref', column: fk, pg: 'uuid', arms: targets }
-					: { ...field_info(fk, { kind: 'id', of: targets[0] }), pg: key_pg(specs[targets[0] ?? '']) }
+					: field_info(
+							fk,
+							targets[0] === undefined ? { kind: 'id' } : { kind: 'id', of: targets[0] },
+							{ pg: key_pg(specs[targets[0] ?? '']) }
+						)
 			);
 			if (targets.length > 1)
 				for (const t of targets)
-					own.set(`${fk}.${t}`, {
-						...field_info(`${fk}.${t}`, { kind: 'id', of: t }),
-						pg: key_pg(specs[t]),
-						column: `${fk}__${t}`
-					});
+					own.set(
+						`${fk}.${t}`,
+						field_info(`${fk}.${t}`, { kind: 'id', of: t }, { pg: key_pg(specs[t]), column: `${fk}__${t}` })
+					);
 			one.get(from)?.set(fk, { name: fk, targets });
 			if (rel.inverse !== undefined)
 				for (const t of targets)
@@ -364,7 +696,8 @@ export function catalog_of(
 		}
 	for (const [from, spec] of Object.entries(specs))
 		for (const [name, m] of Object.entries(spec.through ?? {})) {
-			const target = specs[m.table]?.fields[m.to]?.to;
+			const toField = specs[m.table]?.fields[m.to];
+			const target = toField?.kind === 'ref' ? toField.to : undefined;
 			if (typeof target === 'string')
 				many.get(from)?.set(name, { name, child: target, column: m.to, through: m });
 		}
@@ -373,9 +706,18 @@ export function catalog_of(
 			const spec = specs[name];
 			const semantic = spec?.search?.semantic;
 			const expression = spec?.record_label;
-			const paths = label_paths(expression);
-			const label_fields = [...new Set(paths.map((path) => path.split('.')[0] ?? path))];
-			const stored = !paths.some((path) => path.includes('.') && one.get(name)?.has(path.split('.')[0] ?? path));
+			let record_label: ModelInfo['record_label'];
+			if (expression !== undefined) {
+				const compiled = label_expression(expression);
+				if ('error' in compiled)
+					throw StoreError.of('schema_invalid', 'decode', `${name}.record_label: ${compiled.error}`);
+				const paths = compiled.paths;
+				const label_fields = [...new Set(paths.map((path) => path.split('.')[0] ?? path))];
+				const stored = !paths.some(
+					(path) => path.includes('.') && one.get(name)?.has(path.split('.')[0] ?? path)
+				);
+				record_label = { expression, paths, fields: label_fields, stored };
+			}
 			return [
 				name,
 				{
@@ -390,11 +732,7 @@ export function catalog_of(
 						...(expression === undefined ? [] : [RECORD_LABEL_COLUMN])
 					],
 					...(spec?.label_link === undefined ? {} : { label_link: spec.label_link }),
-					...(expression === undefined
-						? {}
-						: {
-								record_label: { expression, paths, fields: label_fields, stored }
-							}),
+					...(record_label === undefined ? {} : { record_label }),
 					indexes: spec?.search?.indexes ?? {},
 					...(semantic === undefined
 						? {}
@@ -421,13 +759,23 @@ export function catalog_of(
 		if (!byName.has(root)) continue;
 		const { default: defaultOutput, ...named } = spec.outputs;
 		const declared = levels(byName, root, defaultOutput);
-		if (declared === undefined) continue;
+		if (declared === undefined)
+			throw StoreError.of(
+				'schema_invalid',
+				'decode',
+				`exposure '${root}' default output must declare its root layer '${root}'`
+			);
 		exposed.set(root, declared.root);
 		for (const [path, info] of declared.layers) layers.set(path, info);
 		for (const [name, read] of Object.entries(named)) {
 			const output = levels(byName, root, read);
-			if (output !== undefined)
-				outputs.set(root, (outputs.get(root) ?? new Map()).set(name, output));
+			if (output === undefined)
+				throw StoreError.of(
+					'schema_invalid',
+					'decode',
+					`exposure '${root}' output '${name}' must declare its root layer '${root}'`
+				);
+			outputs.set(root, (outputs.get(root) ?? new Map()).set(name, output));
 		}
 	}
 	return { models: byName, exposures: exposed, layers, outputs };
@@ -517,9 +865,6 @@ export function family(f: FieldInfo): string {
 	if (['text', 'enum', 'state', 'currency'].includes(f.kind)) return 'text';
 	return f.kind === 'id' ? `id:${f.of ?? ''}` : f.kind;
 }
-
-/** Quotes an identifier; every name reaching SQL has been checked against the catalog first. */
-
 
 /** The model a read names; an unknown name is `invalid`. */
 export const exposure_of = (cat: Catalog, name: string): Effect.Effect<ExposureInfo, StoreError> => {

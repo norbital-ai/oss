@@ -194,7 +194,7 @@ export function parse_number(text: string, locale?: string): number | null {
 			decimal = parts.find((p) => p.type === 'decimal')?.value ?? '.';
 			group = parts.find((p) => p.type === 'group')?.value ?? ',';
 		} catch {
-			// Fall back to ASCII separators.
+			// fuselage-check:allow empty-catch -- invalid BCP 47 locale tag falls back to ASCII decimal and group separators
 		}
 	}
 	let normalized = trimmed.replaceAll('\u00a0', '').replaceAll('\u202f', '').replaceAll(' ', '');

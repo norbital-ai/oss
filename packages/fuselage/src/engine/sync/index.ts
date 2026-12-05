@@ -68,8 +68,8 @@ export type RemoteSync = {
 	readonly every: string;
 	/** The configuration field whose values partition its read (one cursor each). */
 	readonly partitions: string | undefined;
-	/** Opt-in batched outbound delivery size (`batch(size, fn)`). */
-	readonly writeBatch: number | undefined;
+	/** Outbound `sync.write` batch size (`1..500`, default `100`). */
+	readonly batch: number;
 	readonly entry: SyncEntry;
 };
 export const EVERY = '15min';
@@ -96,7 +96,7 @@ export const syncs_of = (m: EngineManifest): ReadonlyMap<string, RemoteSync> => 
 								write: entry.write === true,
 								every: entry.every ?? EVERY,
 								partitions: entry.partitions,
-								writeBatch: entry.write_batch,
+								batch: entry.batch ?? 100,
 								entry
 							}
 						]
@@ -108,16 +108,17 @@ export const syncs_of = (m: EngineManifest): ReadonlyMap<string, RemoteSync> => 
 	}
 	return x;
 };
-const DIVISORS = { minute: [1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30], hour: [1, 2, 3, 4, 6, 8, 12] };
+const DIVISORS = { minute: [5, 6, 10, 12, 15, 20, 30], hour: [1, 2, 3, 4, 6, 8, 12] };
 /**
- * `every` as the host's clock fires it: a cron. An interval that does not divide the hour or the day runs at the
- * largest one that does below it (`'7min'` every 6 minutes, `'5h'` every 4 hours); whole days run from midnight.
+ * `every` as the host's clock fires it: a cron. Minimum cadence is 5 minutes so idle databases can suspend.
+ * An interval that does not divide the hour or the day runs at the largest one that does below it
+ * (`'7min'` every 6 minutes, `'5h'` every 4 hours); whole days run from midnight.
  */
 export const everyCron = (every: string): string => {
-	const minutes = Math.max(1, Math.floor(duration(every) / 60_000));
+	const minutes = Math.max(5, Math.floor(duration(every) / 60_000));
 	if (minutes < 60) {
-		const n = DIVISORS.minute.filter((d) => d <= minutes).at(-1) ?? 1;
-		return n === 1 ? '* * * * *' : `*/${n} * * * *`;
+		const n = DIVISORS.minute.filter((d) => d <= minutes).at(-1) ?? 5;
+		return `*/${n} * * * *`;
 	}
 	const hours = Math.floor(minutes / 60);
 	if (hours < 24) {

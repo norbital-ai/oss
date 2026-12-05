@@ -112,7 +112,7 @@ describe('WhatsApp (Baileys) messages', () => {
 			from: { handle: '6591234567:14@s.whatsapp.net', name: 'Ben' }
 		});
 		expect(
-			required(whatsappMessage(
+			whatsappMessage(
 				wa(g, {
 					extendedTextMessage: {
 						text: '@bot done',
@@ -120,8 +120,8 @@ describe('WhatsApp (Baileys) messages', () => {
 					}
 				}),
 				self
-			))['invocation']
-		).toBe('mention');
+			)
+		).toMatchObject({ invocation: 'mention' });
 		expect(
 			whatsappMessage(
 				wa(g, {
@@ -134,7 +134,7 @@ describe('WhatsApp (Baileys) messages', () => {
 			)
 		).toMatchObject({ invocation: 'reply', reply_to: 'X' });
 		expect(
-			required(whatsappMessage(
+			whatsappMessage(
 				wa(g, {
 					extendedTextMessage: {
 						text: 'ok',
@@ -142,19 +142,23 @@ describe('WhatsApp (Baileys) messages', () => {
 					}
 				}),
 				self
-			))['invocation']
-		).toBe('ambient');
+			)
+		).toMatchObject({ invocation: 'ambient' });
 	});
 	it('a mention by our LID addresses us too, which is what WhatsApp actually sends', () => {
 		// WhatsApp addresses a linked device by LID, so `mentionedJid` carries the LID and not the phone JID the number
 		// prints as. Matching only the phone JID reads every real mention as ambient — the linked device never wakes.
 		const g = { remoteJid: '1203@g.us', participant: '6591234567:14@s.whatsapp.net' };
-		const mentioned = (jid: string) =>
-			required(whatsappMessage(
-				wa(g, { extendedTextMessage: { text: '@bot done', contextInfo: { mentionedJid: [jid] } } }),
-				self,
-				{ lid: MY_LID }
-			))['invocation'];
+		const mentioned = (jid: string) => {
+			const msg = required(
+				whatsappMessage(
+					wa(g, { extendedTextMessage: { text: '@bot done', contextInfo: { mentionedJid: [jid] } } }),
+					self,
+					{ lid: MY_LID }
+				)
+			);
+			return msg.deleted === true ? null : msg.invocation;
+		};
 		expect(mentioned('6580000000@s.whatsapp.net')).toBe('mention');
 		expect(mentioned(MY_LID)).toBe('mention');
 		expect(mentioned('999999999999@lid')).toBe('ambient');
@@ -485,7 +489,9 @@ describe('the WhatsApp Web link', () => {
 			yield* TestClock.adjust('999 millis');
 			expect(f.opened).toHaveLength(1);
 			yield* TestClock.adjust('1 millis');
-			yield* TestClock.withLive(until(() => h.status?.detail?.includes('no network') === true));
+			yield* TestClock.withLive(
+				until(() => h.status?.state === 'reconnecting' && h.status.detail?.includes('no network') === true)
+			);
 			yield* TestClock.adjust('1999 millis');
 			expect(f.opened).toHaveLength(1);
 			yield* TestClock.adjust('1 millis');
@@ -514,7 +520,9 @@ describe('the WhatsApp Web link', () => {
 				const h = yield* host(f.provider, fakeFetch([]), { creds: CREDS });
 				yield* Effect.promise(() => started.promise);
 				yield* TestClock.adjust('30 millis');
-				yield* TestClock.withLive(until(() => h.status?.detail?.includes('deadline') === true));
+				yield* TestClock.withLive(
+					until(() => h.status?.state === 'reconnecting' && h.status.detail?.includes('deadline') === true)
+				);
 				lateOpen.resolve();
 				yield* TestClock.withLive(until(() => f.opened.some((socket) => socket.ended)));
 				yield* TestClock.adjust('1 second');

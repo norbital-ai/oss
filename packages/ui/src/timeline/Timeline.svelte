@@ -145,10 +145,11 @@ always-visible content below.
 					e.status === 'future' ||
 					row.nextEntry?.status === 'future' ||
 					row.nextEntry?.status === 'active'}
-				{@const expandable = e.expanded !== undefined && e.ontoggle !== undefined}
-				{@const showItem = item !== undefined && (e.expanded === undefined || e.expanded)}
+				{@const expand = e.interaction?.kind === 'expand' ? e.interaction : null}
+				{@const pick = e.interaction?.kind === 'pick' ? e.interaction : null}
+				{@const showItem = item !== undefined && (expand === null || expand.expanded)}
 				<li
-					class={['relative flex gap-2.5 pb-3 last:pb-0', e.status === 'future' && 'opacity-65']}
+					class={['relative flex flex-col pb-3 last:pb-0', e.status === 'future' && 'opacity-65']}
 					data-action={e.action}
 					data-status={e.status}
 					data-tone={e.tone}
@@ -162,60 +163,50 @@ always-visible content below.
 								future ? 'border-border border-l border-dashed' : 'bg-border'
 							]}
 						></span>{/if}
-					<span
-						class={[
-							'bg-background relative grid size-5 shrink-0 place-items-center rounded-full border',
-							nodeClass(e)
-						]}
-						data-icon-action={e.action}
-					>
-						{#if e.status === 'active'}<span
-								class="bg-brand/30 absolute inset-0 animate-ping rounded-full motion-reduce:animate-none"
-								aria-hidden="true"
-							></span><span class="bg-brand size-2 rounded-full" aria-hidden="true"></span>
-						{:else if e.icon !== undefined}<Icon name={e.icon} class="size-3" />
-						{:else}<Glyph name={TIMELINE_ICON[e.action ?? 'step']} class="size-3" />{/if}
-					</span>
-					<div class="min-w-0 flex-1">
-						<div class="flex min-w-0 items-start gap-2">
-							{#if expandable}
-								<button
-									type="button"
-									aria-expanded={e.expanded ? 'true' : 'false'}
-									aria-current={e.current ? 'true' : undefined}
-									data-toggle
-									class="hover:bg-muted focus-visible:ring-ring/40 -mx-1.5 -my-0.5 flex min-w-0 flex-1 items-start gap-1.5 rounded-md px-1.5 py-0.5 text-left focus-visible:ring-2 focus-visible:outline-none"
-									onclick={e.ontoggle}
+					<div class="flex min-w-0 items-start gap-2">
+						{#if expand !== null}
+							<button
+								type="button"
+								aria-expanded={expand.expanded ? 'true' : 'false'}
+								aria-current={e.current ? 'true' : undefined}
+								data-toggle
+								class="group/entry focus-visible:ring-ring/40 flex min-w-0 flex-1 items-start gap-2.5 rounded-md text-left focus-visible:ring-2 focus-visible:outline-none"
+								onclick={expand.ontoggle}
+							>
+								{@render node(e, expand.expanded)}
+								<span
+									class="group-hover/entry:bg-muted -mx-1.5 -my-0.5 min-w-0 flex-1 rounded-md px-1.5 py-0.5"
 								>
-									<Glyph
-										name="right"
-										class={e.expanded
-											? 'text-muted-foreground mt-0.5 size-3.5 shrink-0 rotate-90 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none'
-											: 'text-muted-foreground mt-0.5 size-3.5 shrink-0 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none'}
-									/>
-									<span class="min-w-0 flex-1">{@render header(e)}</span>
-								</button>
-							{:else if e.onpick}
+									{@render header(e)}
+								</span>
+							</button>
+						{:else if pick !== null}
+							<div class="flex min-w-0 flex-1 items-start gap-2.5">
+								{@render node(e, null)}
 								<button
 									type="button"
 									aria-current={e.current ? 'true' : undefined}
 									data-pick
 									class="hover:bg-muted focus-visible:ring-ring/40 -mx-1.5 -my-0.5 min-w-0 flex-1 rounded-md px-1.5 py-0.5 text-left focus-visible:ring-2 focus-visible:outline-none"
-									onclick={e.onpick}
+									onclick={pick.onpick}
 								>
 									{@render header(e)}
 								</button>
-							{:else}
+							</div>
+						{:else}
+							<div class="flex min-w-0 flex-1 items-start gap-2.5">
+								{@render node(e, null)}
 								<div class="min-w-0 flex-1">{@render header(e)}</div>
-							{/if}
-							{#if trailing}<div class="shrink-0">{@render trailing(e)}</div>{/if}
-						</div>
-						{#if showItem}
-							<div transition:disclosure_slide class="mt-2 min-w-0" data-timeline-body>
-								{@render item(e)}
 							</div>
 						{/if}
+						{#if trailing}<div class="shrink-0">{@render trailing(e)}</div>{/if}
 					</div>
+					{#if showItem}
+						<!-- Align body directly with the entry header (size-5 node + gap-2.5 = 1.875rem). -->
+						<div transition:disclosure_slide class="mt-2 min-w-0 ps-[1.875rem]" data-timeline-body>
+							{@render item(e)}
+						</div>
+					{/if}
 				</li>
 			{/if}
 		{/each}
@@ -224,6 +215,43 @@ always-visible content below.
 		{/if}
 	</ol>
 {/if}
+
+{#snippet nodeGlyph(e: T)}
+	{#if e.status === 'active'}<span
+			class="bg-brand/30 absolute inset-0 animate-ping rounded-full motion-reduce:animate-none"
+			aria-hidden="true"
+		></span><span class="bg-brand size-2 rounded-full" aria-hidden="true"></span>
+	{:else if e.icon !== undefined}<Icon name={e.icon} class="size-3" />
+	{:else}<Glyph name={TIMELINE_ICON[e.action ?? 'step']} class="size-3" />{/if}
+{/snippet}
+
+{#snippet node(e: T, expanded: boolean | null)}
+	<span
+		class={[
+			'bg-background relative grid size-5 shrink-0 place-items-center rounded-full border',
+			nodeClass(e)
+		]}
+		data-timeline-node
+		data-icon-action={e.action}
+	>
+		{#if expanded !== null}
+			<span
+				class="grid place-items-center group-hover/entry:hidden group-focus-visible/entry:hidden [@media(hover:none)]:hidden"
+				data-step-icon
+			>
+				{@render nodeGlyph(e)}
+			</span>
+			<Glyph
+				name="right"
+				class={expanded
+					? 'hidden size-3.5 rotate-90 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none group-hover/entry:block group-focus-visible/entry:block [@media(hover:none)]:block'
+					: 'hidden size-3.5 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none group-hover/entry:block group-focus-visible/entry:block [@media(hover:none)]:block'}
+			/>
+		{:else}
+			{@render nodeGlyph(e)}
+		{/if}
+	</span>
+{/snippet}
 
 {#snippet header(e: T)}
 	{@const parts = e.line ?? []}

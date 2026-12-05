@@ -6,7 +6,7 @@ import { Effect, Result } from 'effect';
 import * as NodeServices from '@effect/platform-node/NodeServices';
 import { describe, expect } from 'vitest';
 import { it } from '@effect/vitest';
-import { checkRules } from '../src/compiler/check/rules.ts';
+import { checkAdvice, checkRules } from '../src/compiler/check/rules.ts';
 import { sourceRules } from '../src/compiler/check/source.ts';
 import { messageRules } from '../src/compiler/check/messages.ts';
 import type { Discovered } from '../src/compiler/discover.ts';
@@ -522,7 +522,7 @@ describe('fuselage check', () => {
 		expect(
 			checkRules(m, { automations: [] }, (_r, n) => n).map((f) => `${f.code} ${f.message}`)
 		).toEqual([
-			"sync/file customers.ofx: a file sync runs on upload and export; every, partitions and write_batch are a remote sync's",
+			"sync/file customers.ofx: a file sync runs on upload and export; every, partitions and batch are a remote sync's",
 			"sync/parser customers.ofx: 'numbers' is no built-in parser (xlsx, csv, tsv, json, ics, txt)",
 			"sync/parser customers.ofx: a custom parser lists its file extensions ('.ofx')",
 			"sync/every customers.crm: 'often' is not a duration ('15min', '1h')",
@@ -751,7 +751,7 @@ describe('fuselage check', () => {
 				})
 			).toEqual(['check/try-yield src/lib/bad.ts:2']);
 		});
-		it('a read inside a row loop of a model, policy or sync body (check/read-in-loop)', () => {
+		it('a read inside a row loop of any server module (check/read-in-loop)', () => {
 			const loop =
 				'export default model("o", { update: function* (changes, ctx) {\n\tfor (const c of changes) yield* ctx.query({});\n\tchanges.map(function* () { yield* ctx\n\t\t.query({}); });\n} });';
 			const once =
@@ -764,7 +764,20 @@ describe('fuselage check', () => {
 				})
 			).toEqual([
 				'check/read-in-loop src/data/model/o/+model.ts:2',
-				'check/read-in-loop src/data/model/o/+model.ts:3'
+				'check/read-in-loop src/data/model/o/+model.ts:3',
+				'check/read-in-loop src/lib/helper.ts:2',
+				'check/read-in-loop src/lib/helper.ts:3'
+			]);
+		});
+		it('an act inside a loop without keyed external I/O (check/act-in-loop) and nested batched query (check/nested-batch-query)', () => {
+			expect(
+				codes({
+					'src/automation/+bad.automation.ts':
+						'export default automation({ body: function* (_, ctx) {\n\tfor (const x of xs) yield* ctx.act({ "o.update": [x] });\n\tfor (const x of xs) { yield* ctx.request("x", {}); yield* ctx.act({ "o.update": [x] }, { key: x.id }); }\n\tyield* ctx.query({ o: {} }, function* (rows) {\n\t\tyield* ctx.query({ p: {} }, function* (inner) { void inner; });\n\t});\n} });'
+				})
+			).toEqual([
+				'check/nested-batch-query src/automation/+bad.automation.ts:5',
+				'check/act-in-loop src/automation/+bad.automation.ts:2'
 			]);
 		});
 		it('set ?? before (check/set-before)', () => {
@@ -1420,6 +1433,374 @@ describe('fuselage check', () => {
 				<p>{items.current?.items.rows.length ?? 0} / {history.current?.length ?? 0}</p>
 				<button onclick={async () => { await ctx.query({ items: { limit: 1 } }); }}>Check</button>
 			`)
+		).toEqual([]);
+	});
+
+	it('flags plain text fields compared against closed literals in index/check predicates (schema/text-should-be-enum)', () => {
+		const m: EngineManifest = {
+			...emptyManifest,
+			models: {
+				orders: {
+					description: 'Orders',
+					fields: {
+						status_text: { kind: 'text' },
+						tier_text: { kind: 'text' },
+						real_enum: { kind: 'enum', values: ['open', 'closed'] },
+						email_text: { kind: 'text', format: 'email' },
+						policy_text: { kind: 'text', format: 'policy' },
+						body_md: { kind: 'text', format: 'markdown' },
+						empty_only: { kind: 'text' },
+						nullable_text: { kind: 'text', optional: true },
+						other_text: { kind: 'text' }
+					},
+					indexes: [
+						{ on: ['status_text'], where: { status_text: { eq: 'open' } } },
+						{ on: ['real_enum'], where: { real_enum: { eq: 'open' } } },
+						{ on: ['email_text'], where: { email_text: { eq: 'ops@example.com' } } },
+						{ on: ['policy_text'], where: { policy_text: { eq: 'sales_rep' } } },
+						{ on: ['body_md'], where: { body_md: { eq: '# Heading' } } },
+						{ on: ['empty_only'], where: { empty_only: { eq: '' } } },
+						{ on: ['nullable_text'], where: { nullable_text: { is_null: false } } }
+					],
+					check: {
+						valid_tier: {
+							or: [
+								{ tier_text: { in: ['gold', 'silver'] } },
+								{ other_text: { eq: { field: 'email_text' } } }
+							]
+						}
+					}
+				}
+			}
+		};
+		const found = checkRules(m, { automations: [] }, (_r, n) => n).filter(
+			(f) => f.code === 'schema/text-should-be-enum'
+		);
+		expect(found.map((f) => f.message)).toEqual([
+			"orders: status_text: text field compared against closed literal(s) ('open'); declare it { kind: 'enum', values: ['open'] }",
+			"orders: tier_text: text field compared against closed literal(s) ('gold', 'silver'); declare it { kind: 'enum', values: ['gold', 'silver'] }"
+		]);
+	});
+
+	it('flags >= 6 all-optional object/custom fields beside a sibling enum (schema/flat-optional-custom-field)', () => {
+		const sixOptional = {
+			a: { kind: 'text', optional: true },
+			b: { kind: 'text', optional: true },
+			c: { kind: 'int', optional: true },
+			d: { kind: 'bool', optional: true },
+			e: { kind: 'date', optional: true },
+			f: { kind: 'text', optional: true }
+		} as const;
+		const m: EngineManifest = {
+			...emptyManifest,
+			custom_fields: {
+				flat_bag: {
+					description: 'Flat optional bag',
+					shape: { kind: 'object', fields: sixOptional }
+				},
+				mixed_bag: {
+					description: 'Has one required inner field',
+					shape: {
+						kind: 'object',
+						fields: { ...sixOptional, req: { kind: 'text' } }
+					}
+				}
+			},
+			models: {
+				bad_direct: {
+					description: 'Direct flat object beside enum',
+					fields: {
+						kind: { kind: 'enum', values: ['a', 'b'] },
+						details: { kind: 'object', fields: sixOptional }
+					}
+				},
+				bad_custom: {
+					description: 'Custom flat object beside enum',
+					fields: {
+						log_kind: { kind: 'enum', values: ['fuel', 'service'] },
+						payload: { kind: 'custom', of: 'flat_bag' }
+					}
+				},
+				ok_no_enum: {
+					description: 'No sibling enum',
+					fields: {
+						details: { kind: 'object', fields: sixOptional }
+					}
+				},
+				ok_five_fields: {
+					description: 'Fewer than 6 optional fields',
+					fields: {
+						kind: { kind: 'enum', values: ['a', 'b'] },
+						details: {
+							kind: 'object',
+							fields: {
+								a: { kind: 'text', optional: true },
+								b: { kind: 'text', optional: true },
+								c: { kind: 'text', optional: true },
+								d: { kind: 'text', optional: true },
+								e: { kind: 'text', optional: true }
+							}
+						}
+					}
+				},
+				ok_required_inner: {
+					description: 'Not all optional',
+					fields: {
+						kind: { kind: 'enum', values: ['a', 'b'] },
+						payload: { kind: 'custom', of: 'mixed_bag' }
+					}
+				},
+				ok_union: {
+					description: 'Discriminated union',
+					fields: {
+						kind: { kind: 'enum', values: ['a', 'b'] },
+						details: {
+							kind: 'union',
+							by: 'kind',
+							arms: { a: { x: { kind: 'text' } }, b: { y: { kind: 'int' } } }
+						}
+					}
+				}
+			}
+		};
+		const found = checkAdvice(m, (_r, n) => n).filter(
+			(f) => f.code === 'schema/flat-optional-custom-field'
+		);
+		expect(found.map((f) => f.path)).toEqual(['bad_direct', 'bad_custom']);
+		expect(found[0]?.message).toContain("kind: 'union'");
+		expect(found[1]?.message).toContain("by: 'log_kind'");
+	});
+
+	it('flags unknown static <Field name="..."> in +representation.svelte (check/unknown-field-name)', () => {
+		const m: EngineManifest = {
+			...emptyManifest,
+			models: {
+				orders: {
+					description: 'Orders',
+					fields: { title: { kind: 'text' } },
+					computed: { display_code: { kind: 'text', expr: { field: 'title' } } }
+				},
+				order_lines: {
+					description: 'Order lines',
+					fields: { qty: { kind: 'int' } }
+				},
+				customers: {
+					description: 'Customers',
+					fields: { name: { kind: 'text' } }
+				}
+			},
+			relationships: {
+				'orders.customer': { to: 'customers' },
+				'order_lines.order': { to: 'orders', inverse: 'lines', owned: true }
+			}
+		};
+		const found = sourceRules(
+			m,
+			new Map([
+				[
+					'src/data/model/orders/+representation.svelte',
+					[
+						'<Field {ctx} name="title" />',
+						'<Field {ctx} name="display_code" />',
+						'<Field {ctx} name="customer" />',
+						'<Field {ctx} name="lines" />',
+						'<Field {ctx} name="order_lines" />',
+						'<Field {ctx} name="created_at" />',
+						'<Field {ctx} name={dynamicName} />',
+						'<Field {ctx} name="ghost_field" />',
+						'<!-- fuselage-check:allow unknown-field-name -->',
+						'<Field {ctx} name="suppressed_field" />',
+						'<Form {ctx} of={{ automation: "close_order" }}><Field {ctx} name="reason" /></Form>'
+					].join('\n')
+				],
+				[
+					'src/data/model/orders/order_lines/+representation.svelte',
+					['<Field {ctx} name="qty" />', '<Field {ctx} name="missing_col" />'].join('\n')
+				]
+			]),
+			[]
+		).filter((f) => f.code === 'check/unknown-field-name');
+		expect(found.map((f) => `${f.path}:${f.line}`)).toEqual([
+			'src/data/model/orders/+representation.svelte:8',
+			'src/data/model/orders/order_lines/+representation.svelte:2'
+		]);
+	});
+
+	it('flags throw statements directly inside generator bodies in server files (check/throw-in-body)', () => {
+		const found = sourceRules(
+			emptyManifest,
+			new Map([
+				[
+					'src/data/model/orders/+model.ts',
+					[
+						'function plainHelper(x: number) { if (x < 0) throw new Error("ok in plain fn"); }',
+						'export default model("orders", {',
+						'\tcreate: function* (rows, ctx) {',
+						'\t\tconst mapped = rows.map((r) => { if (!r) throw new Error("ok in arrow callback"); return r; });',
+						'\t\tif (mapped.length === 0) throw new Error("bad in generator");',
+						'\t\t// fuselage-check:allow throw-in-body',
+						'\t\tthrow new Error("suppressed");',
+						'\t}',
+						'});'
+					].join('\n')
+				],
+				[
+					'src/automation/+sync.automation.ts',
+					[
+						'export default automation({',
+						'\trun: function* (_, ctx) {',
+						'\t\tconst runInner = Effect.gen(function* () {',
+						'\t\t\tthrow new Error("bad in Effect.gen");',
+						'\t\t});',
+						'\t\treturn yield* runInner;',
+						'\t}',
+						'});'
+					].join('\n')
+				],
+				[
+					'src/data/model/orders/+erp.sync.ts',
+					[
+						'export default sync("orders", "erp", {',
+						'\tread: function* () {',
+						'\t\tthrow new Error("bad in sync generator");',
+						'\t}',
+						'});'
+					].join('\n')
+				]
+			]),
+			[]
+		).filter((f) => f.code === 'check/throw-in-body');
+		expect(found.map((f) => `${f.path}:${f.line}`)).toEqual([
+			'src/data/model/orders/+model.ts:5',
+			'src/automation/+sync.automation.ts:4',
+			'src/data/model/orders/+erp.sync.ts:3'
+		]);
+	});
+
+	it('flags discarded yield*/await ctx.act(...) outcomes in Svelte files (check/act-outcome-ignored)', () => {
+		const found = sourceRules(
+			emptyManifest,
+			new Map([
+				[
+					'src/app/sales/+orders.page.svelte',
+					[
+						'<script lang="ts">',
+						'\tfunction save() {',
+						'\t\treturn Effect.gen(function* () {',
+						'\t\t\tyield* ctx.act({ "orders.update": [] });',
+						'\t\t\tconst outcome = yield* ctx.act({ "orders.update": [] });',
+						'\t\t\tyield* ctx.act({ "orders.update": [] }).pipe(Effect.tap(() => Effect.void));',
+						'\t\t\t// fuselage-check:allow act-outcome-ignored',
+						'\t\t\tyield* ctx.act({ "orders.delete": [] });',
+						'\t\t\treturn yield* ctx.act({ "orders.create": [] });',
+						'\t\t});',
+						'\t}',
+						'\tasync function saveAsync() {',
+						'\t\tawait ctx.act({ "orders.update": [] });',
+						'\t\tconst res = await ctx.act({ "orders.update": [] });',
+						'\t\thandle(await ctx.act({ "orders.update": [] }));',
+						'\t}',
+						'</script>'
+					].join('\n')
+				],
+				[
+					'src/data/model/orders/+representation.svelte',
+					[
+						'<script lang="ts">',
+						'\tconst run = function* () {',
+						'\t\tif (ready) yield* ctx.act({ "orders.update": [] });',
+						'\t};',
+						'</script>'
+					].join('\n')
+				],
+				[
+					'src/automation/+job.automation.ts',
+					'export default automation({ run: function* (_, ctx) { yield* ctx.act({ "orders.update": [] }); } });'
+				]
+			]),
+			[]
+		).filter((f) => f.code === 'check/act-outcome-ignored');
+		expect(found.map((f) => `${f.path}:${f.line}`)).toEqual([
+			'src/app/sales/+orders.page.svelte:4',
+			'src/app/sales/+orders.page.svelte:13',
+			'src/data/model/orders/+representation.svelte:3'
+		]);
+	});
+
+	it('flags unreferenced message keys while respecting literals, template prefixes, manifest, conventions and suppression (check/unused-message-key)', () => {
+		const m: EngineManifest = {
+			...emptyManifest,
+			models: {
+				orders: {
+					description: 'Orders',
+					fields: { title: { kind: 'text' } },
+					messages: { unique_code: 'errors.duplicate_code' }
+				}
+			},
+			apps: {
+				sales: {
+					title: 'app.sales.title',
+					description: 'Sales',
+					icon: 'lucide:box',
+					pages: { home: { title: 'app.sales.home' } }
+				}
+			},
+			messages: {
+				'app.sales.title': 'Sales',
+				'app.sales.home': 'Home',
+				'models.orders.label': 'Orders',
+				'models.orders.fields.title': 'Title',
+				Save: 'Save',
+				'errors.duplicate_code': 'Duplicate code',
+				'errors.not_found': 'Not found',
+				'btn.submit': 'Submit',
+				'markup.heading': 'Heading',
+				'orphan.suppressed': 'Suppressed',
+				'orphan.unused': 'Never referenced'
+			}
+		};
+		const catalog = [
+			"import { messages } from '@norbital-ai/fuselage';",
+			'export default messages({',
+			"\t'app.sales.title': 'Sales',",
+			"\t'app.sales.home': 'Home',",
+			"\t'models.orders.label': 'Orders',",
+			"\t'models.orders.fields.title': 'Title',",
+			"\t'Save': 'Save',",
+			"\t'errors.duplicate_code': 'Duplicate code',",
+			"\t'errors.not_found': 'Not found',",
+			"\t'btn.submit': 'Submit',",
+			"\t'markup.heading': 'Heading',",
+			'\t// fuselage-check:allow unused-message-key',
+			"\t'orphan.suppressed': 'Suppressed',",
+			"\t'orphan.unused': 'Never referenced'",
+			'});'
+		].join('\n');
+		const found = sourceRules(
+			m,
+			new Map([
+				['src/i18n/+messages.ts', catalog],
+				[
+					'src/app/sales/+home.page.svelte',
+					[
+						'<script lang="ts">',
+						"\tconst label = ctx.t('btn.submit');",
+						'\tconst err = (code: string) => ctx.t(`errors.${code}`);',
+						'</script>',
+						"<h1>{ctx.t('markup.heading')}</h1>"
+					].join('\n')
+				]
+			]),
+			[{ role: 'messages', name: '', path: 'src/i18n/+messages.ts' }]
+		).filter((f) => f.code === 'check/unused-message-key');
+		expect(found.map((f) => `${f.path}:${f.line} ${f.message}`)).toEqual([
+			"src/i18n/+messages.ts:14 src/i18n/+messages.ts:14: message key 'orphan.unused' is never referenced in workspace sources"
+		]);
+		// When m.messages is absent, no check/unused-message-key findings are emitted
+		expect(
+			sourceRules(emptyManifest, new Map([['src/lib/a.ts', 'export const x = 1;']]), []).filter(
+				(f) => f.code === 'check/unused-message-key'
+			)
 		).toEqual([]);
 	});
 });

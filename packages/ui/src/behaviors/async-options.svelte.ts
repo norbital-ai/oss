@@ -48,8 +48,11 @@ function normalizePage<T>(page: AsyncOptionsPage<T>): { items: readonly T[]; has
 export function create_async_options<T>(options: AsyncOptionsOptions<T>) {
 	let query = $state(options.initial_query ?? '');
 	let items = $state.raw<readonly T[]>([]);
-	let status = $state<AsyncOptionsStatus>('idle');
-	let error = $state<unknown>(undefined);
+	let loadState = $state<
+		| { readonly kind: 'idle' }
+		| { readonly kind: 'loading' }
+		| { readonly kind: 'error'; readonly error: unknown }
+	>({ kind: 'idle' });
 	let hasMore = $state(false);
 
 	let page = 0;
@@ -74,8 +77,7 @@ export function create_async_options<T>(options: AsyncOptionsOptions<T>) {
 		const seq = ++requestSeq;
 		const ac = new AbortController();
 		controller = ac;
-		status = 'loading';
-		error = undefined;
+		loadState = { kind: 'loading' };
 
 		try {
 			const result = normalizePage(await options.load(nextQuery, { signal: ac.signal, page: nextPage }));
@@ -83,11 +85,10 @@ export function create_async_options<T>(options: AsyncOptionsOptions<T>) {
 			items = append ? [...items, ...result.items] : [...result.items];
 			hasMore = result.has_more;
 			page = nextPage;
-			status = 'idle';
+			loadState = { kind: 'idle' };
 		} catch (err) {
 			if (ac.signal.aborted || seq !== requestSeq) return;
-			error = err;
-			status = 'error';
+			loadState = { kind: 'error', error: err };
 		} finally {
 			if (controller === ac) controller = null;
 		}
@@ -99,7 +100,7 @@ export function create_async_options<T>(options: AsyncOptionsOptions<T>) {
 			void execute(nextQuery, 0, false);
 			return;
 		}
-		status = 'loading';
+		loadState = { kind: 'loading' };
 		timer = setTimeout(() => {
 			timer = undefined;
 			void execute(nextQuery, 0, false);
@@ -112,7 +113,7 @@ export function create_async_options<T>(options: AsyncOptionsOptions<T>) {
 	}
 
 	function load_more(): void {
-		if (!hasMore || status === 'loading') return;
+		if (!hasMore || loadState.kind === 'loading') return;
 		void execute(query, page + 1, true);
 	}
 
@@ -125,8 +126,7 @@ export function create_async_options<T>(options: AsyncOptionsOptions<T>) {
 		requestSeq++;
 		query = options.initial_query ?? '';
 		items = [];
-		status = 'idle';
-		error = undefined;
+		loadState = { kind: 'idle' };
 		hasMore = false;
 		page = 0;
 	}
@@ -148,14 +148,14 @@ export function create_async_options<T>(options: AsyncOptionsOptions<T>) {
 		get items() {
 			return items;
 		},
-		get status() {
-			return status;
+		get status(): AsyncOptionsStatus {
+			return loadState.kind;
 		},
 		get loading() {
-			return status === 'loading';
+			return loadState.kind === 'loading';
 		},
 		get error() {
-			return error;
+			return loadState.kind === 'error' ? loadState.error : undefined;
 		},
 		get has_more() {
 			return hasMore;

@@ -19,14 +19,14 @@ export type {
 export { app, group, messages, secrets, workspace } from './decl/runtime/app.ts';
 export { automation } from './decl/runtime/automation.ts';
 export { seeder } from './decl/seeder.ts';
-export { batch, sync } from './decl/runtime/sync.ts';
-export type { FuselageStream, PaginatePage, StreamActResult } from './decl/stream.ts';
+export { sync } from './decl/runtime/sync.ts';
+export type { SyncChange, SyncWriteAck } from './decl/runtime/sync.ts';
 export { id_of, new_id } from './decl/id.ts';
 export { model } from './decl/model.ts';
 export { instance_id, integration, is_instance } from './decl/runtime/integration.ts';
 
 export type { Actor } from './decl/access/actor.ts';
-export type { ApprovalFlow, Verdict } from './decl/access/policy.ts';
+export type { ApprovalFlow, ApprovalGate, ApprovalStepInput, Verdict } from './decl/access/policy.ts';
 export type {
 	ActInput,
 	ActOutput,
@@ -42,10 +42,12 @@ export type {
 	ListRow,
 	IndexSearch,
 	Page,
+	BatchedQuery,
 	PolicyCtx,
 	ReadAnswer,
 	ReadRequest,
 	ReadRequestBase,
+	SnapshotQuery,
 	StoredTree,
 	UpdateInput,
 	WorkspaceQuery,

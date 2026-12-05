@@ -1,8 +1,7 @@
 // Effects and automations send notices through ctx.notify. Recipient expansion and attachment preparation
 // belong here; the captured notice writer queues each inbox push and connection delivery with its inserted row.
 import { memberTeams } from '../identity/teams.ts';
-import { Clock, Effect, Predicate, Schema } from 'effect';
-import * as EffectArray from 'effect/Array';
+import { Clock, Effect, Schema } from 'effect';
 import { CONVERT_TARGETS, DbError, type WorkspaceNote } from '@norbital-ai/host-api';
 import { LIMITS, type RowData } from '../contracts.ts';
 import type { EngineManifest } from '../manifest.ts';
@@ -255,6 +254,17 @@ export const prepareNoticeFiles = Effect.fn('Fuselage.prepareNoticeFiles')(funct
 });
 
 
+const StoredAddressee = Schema.Union([
+	Schema.Struct({ team: Schema.NonEmptyString }),
+	Schema.Struct({ user: Schema.NonEmptyString }),
+	Schema.Struct({ policy: Schema.NonEmptyString })
+]);
+const StoredRecipient = Schema.Struct({
+	channel: Schema.String,
+	recipients: Schema.Array(StoredAddressee)
+});
+const StoredAttachments = Schema.Array(Schema.Union([FileLink, Document]));
+
 /**
  * The messages channel notices send (`notifications.deliver`): one per recipient member with a handle on the channel's
  * conversation, each under a stable id, so `ctx.notify` answers them before delivery and a retried delivery queues none
@@ -270,7 +280,7 @@ export const notice_sends = Effect.fn('Fuselage.noticeSends')(function* (
 		signupPolicies = m.workspace.signup?.policies ?? [];
 	const [notes, users] = yield* db.read([
 		sql(
-			`SELECT n.id,n.recipient,n.title,n.body,n.link,n.attachments,i.integration,i.owner
+			`SELECT n.id,n.recipient,n.title,n.body,n.link,coalesce(n.attachments,'[]'::jsonb) AS attachments,i.integration,i.owner
 			FROM sys_notification n LEFT JOIN sys_integration i ON i.id=n.recipient->>'channel'
 			WHERE n.member IS NULL AND n.id IN (SELECT jsonb_array_elements_text($1::jsonb))`,
 			JSON.stringify(ids)
@@ -283,8 +293,8 @@ export const notice_sends = Effect.fn('Fuselage.noticeSends')(function* (
 	if (notes === undefined || users === undefined)
 		return yield* Effect.fail(DbError.make('XX000', 'The database did not answer the notification delivery reads.'));
 	const notices = yield* decodeRows(Schema.Struct({
-		id: Schema.String, recipient: Schema.Json, title: Schema.String,
-		body: Schema.NullOr(Schema.String), link: Schema.NullOr(NoticeLink), attachments: Schema.Json,
+		id: Schema.String, recipient: StoredRecipient, title: Schema.String,
+		body: Schema.NullOr(Schema.String), link: Schema.NullOr(NoticeLink), attachments: StoredAttachments,
 		integration: Schema.NullOr(Schema.String), owner: Schema.NullOr(Schema.String)
 	}), notes);
 	const recipients = yield* decodeRows(Schema.Struct({
@@ -295,11 +305,8 @@ export const notice_sends = Effect.fn('Fuselage.noticeSends')(function* (
 	const sends: { readonly slot: string; readonly message: RowData; readonly id: string }[] = [];
 	let skipped = 0;
 	for (const n of notices) {
-		const to = Predicate.isObject(n['recipient']) ? n['recipient'] : {};
-		const slot = String(to['channel'] ?? ''),
-			list = EffectArray.isArray(to['recipients'])
-				? to['recipients'].filter((x) => Predicate.isObject(x))
-				: [];
+		const slot = n.recipient.channel,
+			list = n.recipient.recipients;
 		const def = n.integration === null ? undefined : definitionOf(m, n.integration);
 		const conv = def === undefined ? undefined : conversationOf(def);
 		if (n.owner !== null || def === undefined || conv === undefined) {
@@ -307,17 +314,17 @@ export const notice_sends = Effect.fn('Fuselage.noticeSends')(function* (
 			continue;
 		}
 		const members = recipients.filter((u) =>
-			list.some(
-				(r) =>
-					r['user'] === u['id'] ||
-					(typeof r['team'] === 'string' && u.teams.includes(r['team'])) ||
-					(typeof r['policy'] === 'string' &&
-						(u.teams.some(team => (graph.teams[team]?.policies ?? []).includes(String(r['policy']))) ||
-							(u['signup'] === true && signupPolicies.includes(r['policy']))))
+			list.some((r) =>
+				'user' in r
+					? r.user === u.id
+					: 'team' in r
+						? u.teams.includes(r.team)
+						: u.teams.some((team) => (graph.teams[team]?.policies ?? []).includes(r.policy)) ||
+							(u.signup && signupPolicies.includes(r.policy))
 			)
 		);
-		const title = String(n['title']),
-			bodyText = typeof n['body'] === 'string' && n['body'] !== '' ? String(n['body']) : title;
+		const title = n.title,
+			bodyText = n.body !== null && n.body !== '' ? n.body : title;
 		const resolvedUrl =
 			n.link === null
 				? null
@@ -352,13 +359,13 @@ export const notice_sends = Effect.fn('Fuselage.noticeSends')(function* (
 			}
 			const message: RowData =
 				conv.kind === 'email'
-					? { to: [handle], subject: title, text, attachments: n['attachments'] ?? [] }
+					? { to: [handle], subject: title, text, attachments: n.attachments }
 					: {
 							to: handle,
 							text: chatText,
-							attachments: n['attachments'] ?? []
+							attachments: n.attachments
 						};
-			sends.push({ slot, message, id: stableId('notice', String(n['id']), String(u['id'])) });
+			sends.push({ slot, message, id: stableId('notice', n.id, u.id) });
 		}
 	}
 	return { sends, skipped };

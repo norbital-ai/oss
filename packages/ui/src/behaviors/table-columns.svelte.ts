@@ -1,11 +1,15 @@
 // Headless data-table column layout behavior: persisted column order, user/author/auto-locked
 // pixel widths (preventing column width drift while scrolling virtualized rows), pinned left
-// offsets, hidden columns, page size and guarded drag-and-drop column reordering.
+// offsets, hidden columns, page size and pointer-capture live-draft column reordering.
 import { Result, Schema } from 'effect';
-import { untrack } from 'svelte';
+import { flushSync, untrack } from 'svelte';
 import type { Attachment } from 'svelte/attachments';
 import { PersistedState, watch } from './reactive.svelte.js';
-import { create_reorder } from './reorder.svelte.js';
+import {
+	create_reorder,
+	type HorizontalItemBox,
+	type ReorderDragState
+} from './reorder.svelte.js';
 
 const Strings = Schema.mutable(Schema.Array(Schema.String));
 const TableLayoutSchema = Schema.Struct({
@@ -38,14 +42,26 @@ export type TableColumnsOptions = {
 	readonly sizes?: readonly number[];
 	/** Author default page size when none is persisted. */
 	readonly default_size?: () => number;
-	/** Whether a leading checkbox column is rendered (reserves 32px for pinned offsets). */
+	/** Whether a leading checkbox column is rendered. */
 	readonly selectable?: () => boolean;
 	/** Whether a trailing row-actions column is rendered. */
 	readonly has_actions?: () => boolean;
 	/** Whether the grid layout is actively rendered with rows (gates initial width capture). */
 	readonly active?: () => boolean;
+	/** Disable pointer column drag (e.g. on coarse touch pointers so horizontal scroll stays native). */
+	readonly drag_disabled?: () => boolean;
 	/** Minimum column width in px when locking auto-measured columns (default `64`). */
 	readonly min_width?: number;
+	/** Called synchronously before a live swap, keyboard move or pin toggle mutates visible order. */
+	readonly on_before_swap?: (next: readonly string[], draggingField: string | null) => void;
+	/** Called synchronously after a live swap, keyboard move or pin toggle flushes to the DOM. */
+	readonly on_after_swap?: (next: readonly string[], draggingField: string | null) => void;
+	/** Called when pointer column drag starts past the movement threshold. */
+	readonly on_drag_start?: (state: ReorderDragState, el: HTMLElement) => void;
+	/** Called on each animation frame while pointer dragging a column. */
+	readonly on_drag_move?: (state: ReorderDragState) => void;
+	/** Called when pointer column drag ends (committed or canceled). */
+	readonly on_drag_end?: (state: ReorderDragState, canceled: boolean) => void;
 };
 
 /** Return value of `create_table_columns`. */
@@ -89,6 +105,8 @@ export function create_table_columns(options: TableColumnsOptions) {
 
 	const headerEls = new Map<string, HTMLElement>();
 	let actionsHeaderEl = $state.raw<HTMLElement | null>(null);
+	let scrollEl: HTMLElement | null = null;
+	let tableEl: HTMLElement | null = null;
 
 	watch(
 		options.storage_key,
@@ -121,7 +139,7 @@ export function create_table_columns(options: TableColumnsOptions) {
 	const specByField = $derived(new Map(columnSpecs.map((c, i) => [c.field, { spec: c, index: i }])));
 	const rankByField = $derived(new Map(arranged.map((f, i) => [f, i])));
 
-	const orderedFields = $derived.by(() => {
+	const committedFields = $derived.by(() => {
 		const sorted = [...columnSpecs].sort((a, b) => {
 			const ra = rankByField.get(a.field) ?? arranged.length + (specByField.get(a.field)?.index ?? 0);
 			const rb = rankByField.get(b.field) ?? arranged.length + (specByField.get(b.field)?.index ?? 0);
@@ -137,6 +155,53 @@ export function create_table_columns(options: TableColumnsOptions) {
 		return [...leading, ...rest];
 	});
 
+	const explicitWidth = (field: string): number | undefined =>
+		widths[field] ?? specByField.get(field)?.spec.width;
+
+	const resolvedWidth = (field: string): number | undefined =>
+		explicitWidth(field) ?? autoWidths[field];
+
+	const measuredWidth = (field: string): number => resolvedWidth(field) ?? measured[field] ?? 120;
+
+	function layoutBoxes(fields: readonly string[]): HorizontalItemBox[] {
+		const scrollRect = scrollEl?.getBoundingClientRect();
+		const tableLeft = tableEl?.getBoundingClientRect().left ?? scrollRect?.left ?? 0;
+		const pinnedBase = scrollRect?.left ?? tableLeft;
+		let prefix = 0;
+		return fields.map((field) => {
+			const width = measuredWidth(field);
+			const isPinned = pinnedSet.has(field);
+			const left = (isPinned ? pinnedBase : tableLeft) + prefix;
+			prefix += width;
+			return { key: field, left, width };
+		});
+	}
+
+	const reorder = create_reorder({
+		items: () => committedFields,
+		orientation: 'horizontal',
+		live: true,
+		hysteresis: 6,
+		item_boxes: layoutBoxes,
+		scroll_inset_start: () => pinnedWidth,
+		auto_scroll_disabled: () => reorder.dragging !== null && pinnedSet.has(reorder.dragging),
+		disabled: () => resizingField !== null || (options.drag_disabled?.() ?? false),
+		ignore: 'button, a, input, [data-column-resize], [role="separator"]',
+		can_drop: (from, to) => pinnedSet.has(from) === pinnedSet.has(to),
+		label: (f) => specByField.get(f)?.spec.label ?? f,
+		...(options.on_before_swap === undefined ? {} : { on_before_swap: options.on_before_swap }),
+		...(options.on_after_swap === undefined ? {} : { on_after_swap: options.on_after_swap }),
+		...(options.on_drag_start === undefined ? {} : { on_drag_start: options.on_drag_start }),
+		...(options.on_drag_move === undefined ? {} : { on_drag_move: options.on_drag_move }),
+		...(options.on_drag_end === undefined ? {} : { on_drag_end: options.on_drag_end }),
+		on_reorder: (_from, _to, next) => {
+			arranged = [...next, ...hidden];
+			persist();
+		}
+	});
+
+	const orderedFields = $derived<readonly string[]>(reorder.live_items);
+
 	const pinCount = $derived.by(() => {
 		let n = 0;
 		for (const f of orderedFields) {
@@ -146,11 +211,14 @@ export function create_table_columns(options: TableColumnsOptions) {
 		return n;
 	});
 
-	const explicitWidth = (field: string): number | undefined =>
-		widths[field] ?? specByField.get(field)?.spec.width;
-
-	const resolvedWidth = (field: string): number | undefined =>
-		explicitWidth(field) ?? autoWidths[field];
+	const pinnedWidth = $derived.by(() => {
+		let sum = 0;
+		for (let i = 0; i < pinCount; i++) {
+			const f = orderedFields[i];
+			if (f !== undefined) sum += measuredWidth(f);
+		}
+		return sum;
+	});
 
 	const hasActions = $derived(options.has_actions?.() ?? false);
 
@@ -176,18 +244,26 @@ export function create_table_columns(options: TableColumnsOptions) {
 		return offsets;
 	});
 
-	const reorder = create_reorder({
-		items: () => orderedFields,
-		orientation: 'horizontal',
-		disabled: () => resizingField !== null,
-		ignore: 'button, a, input, [data-column-resize], [role="separator"]',
-		can_drop: (from, to) => pinnedSet.has(from) === pinnedSet.has(to),
-		label: (f) => specByField.get(f)?.spec.label ?? f,
-		on_reorder: (_from, _to, next) => {
-			arranged = [...next, ...hidden];
-			persist();
+	function partition_bounds(field: string): { readonly min_x: number; readonly max_x: number } {
+		const isPinned = pinnedSet.has(field);
+		const scrollRect = scrollEl?.getBoundingClientRect();
+		const tableLeft = tableEl?.getBoundingClientRect().left ?? scrollRect?.left ?? 0;
+		const pinnedBase = scrollRect?.left ?? tableLeft;
+		const width = measuredWidth(field);
+		const columnsTotalWidth = orderedFields.reduce((sum, f) => sum + measuredWidth(f), 0);
+		const rawMin = isPinned ? pinnedBase : tableLeft + pinnedWidth;
+		const rawMax = isPinned
+			? pinnedBase + pinnedWidth - width
+			: tableLeft + columnsTotalWidth - width;
+		if (scrollRect === undefined) {
+			return { min_x: rawMin, max_x: Math.max(rawMin, rawMax) };
 		}
-	});
+		const visMin = isPinned ? scrollRect.left : scrollRect.left + pinnedWidth;
+		const visMax = scrollRect.right - width;
+		const min_x = Math.max(rawMin, visMin);
+		const max_x = Math.max(min_x, Math.min(rawMax, visMax));
+		return { min_x, max_x };
+	}
 
 	// Capture initial natural header widths once per unmeasured column so scrolling never shifts widths.
 	$effect(() => {
@@ -215,8 +291,10 @@ export function create_table_columns(options: TableColumnsOptions) {
 	});
 
 	function header(field: string): Attachment<HTMLElement> {
+		const dragAttach = reorder.item(field);
 		return (el) => {
 			headerEls.set(field, el);
+			const stopDrag = dragAttach(el);
 			const sync = () => {
 				const w = Math.round(el.getBoundingClientRect().width);
 				if (w > 0 && untrack(() => measured[field]) !== w) {
@@ -228,6 +306,7 @@ export function create_table_columns(options: TableColumnsOptions) {
 			ro?.observe(el);
 			return () => {
 				ro?.disconnect();
+				stopDrag?.();
 				if (headerEls.get(field) === el) headerEls.delete(field);
 			};
 		};
@@ -237,6 +316,20 @@ export function create_table_columns(options: TableColumnsOptions) {
 		actionsHeaderEl = el;
 		return () => {
 			if (actionsHeaderEl === el) actionsHeaderEl = null;
+		};
+	};
+
+	const scroll_port: Attachment<HTMLElement> = (el) => {
+		scrollEl = el;
+		return () => {
+			if (scrollEl === el) scrollEl = null;
+		};
+	};
+
+	const table_node: Attachment<HTMLElement> = (el) => {
+		tableEl = el;
+		return () => {
+			if (tableEl === el) tableEl = null;
 		};
 	};
 
@@ -254,8 +347,17 @@ export function create_table_columns(options: TableColumnsOptions) {
 	}
 
 	function toggle_pin(field: string): void {
-		pinned = pinnedSet.has(field) ? pinned.filter((x) => x !== field) : [...pinned, field];
+		const nextPinned = pinnedSet.has(field) ? pinned.filter((x) => x !== field) : [...pinned, field];
+		const nextPinnedSet = new Set(nextPinned);
+		const nextVisible = [
+			...committedFields.filter((f) => nextPinnedSet.has(f)),
+			...committedFields.filter((f) => !nextPinnedSet.has(f))
+		];
+		options.on_before_swap?.(nextVisible, null);
+		pinned = nextPinned;
 		persist();
+		flushSync();
+		options.on_after_swap?.(nextVisible, null);
 	}
 
 	function toggle_hidden(field: string): void {
@@ -292,6 +394,9 @@ export function create_table_columns(options: TableColumnsOptions) {
 		get pin_count() {
 			return pinCount;
 		},
+		get pinned_width() {
+			return pinnedWidth;
+		},
 		get locked() {
 			return locked;
 		},
@@ -304,26 +409,20 @@ export function create_table_columns(options: TableColumnsOptions) {
 		get dragging() {
 			return reorder.dragging;
 		},
-		get over() {
-			return reorder.over;
+		get drag_state() {
+			return reorder.drag_state;
 		},
+		just_dragged: () => reorder.just_dragged(),
 		is_pinned: (field: string) => pinnedSet.has(field),
 		is_hidden: (field: string) => hiddenSet.has(field),
 		is_resized: (field: string) => widths[field] !== undefined,
 		width_of: explicitWidth,
 		resolved_width: resolvedWidth,
-		measured_width: (field: string) => resolvedWidth(field) ?? measured[field] ?? 120,
+		measured_width: measuredWidth,
 		left_of: (index: number) => leftOffsets[index] ?? 0,
-		drop_edge: (field: string) => reorder.drop_edge(field),
+		header_el: (field: string) => headerEls.get(field),
+		partition_bounds,
 		header_attrs: (field: string) => reorder.item_attrs(field),
-		cell_drop_attrs: (field: string) => {
-			const attrs = reorder.item_attrs(field);
-			return {
-				ondragover: attrs.ondragover,
-				ondragleave: attrs.ondragleave,
-				ondrop: attrs.ondrop
-			};
-		},
 		move_by: (field: string, delta: number) => reorder.move_by(field, delta),
 		set_width,
 		reset_width,
@@ -332,6 +431,8 @@ export function create_table_columns(options: TableColumnsOptions) {
 		set_size,
 		set_resizing,
 		header,
-		actions_header
+		actions_header,
+		scroll_port,
+		table_node
 	};
 }

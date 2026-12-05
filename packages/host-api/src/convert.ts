@@ -8,6 +8,7 @@ import {
 	type ConvertSource,
 	type ConvertTarget,
 	HOST_LIMITS,
+	type IngestOptions,
 	type PreviewPdfOptions
 } from './facilities.ts';
 import { ingest_answer, type Ingested } from './media.ts';
@@ -52,7 +53,10 @@ const readEvents = <A>(response: Response, seen: Seen<A>, Result?: Schema.Decode
 	Effect.gen(function* () {
 		const body = response.body;
 		if (!response.ok || body === null) {
-			yield* Port.attempt('convert', () => body?.cancel() ?? Promise.resolve()).pipe(Effect.ignore);
+			yield* Port.attempt('convert', () => body?.cancel() ?? Promise.resolve()).pipe(
+				Effect.tapCause(Effect.logWarning),
+				Effect.ignore
+			);
 			return yield* new FacilityFailure({
 				kind: 'upstream',
 				message: `the converter answered ${response.status}`,
@@ -124,7 +128,7 @@ const submit = <A>(
 			base = config.url.replace(/\/$/, ''),
 			headers = { authorization: `Bearer ${config.key}` };
 		const seen: Seen<A> = {};
-		let unsupported: string | undefined, unavailable: string | undefined;
+		let refusal: { readonly unsupported: string } | { readonly unavailable: string } | undefined;
 		yield* Port.attempt('convert', (signal) =>
 			fetcher(`${base}${path}`, {
 				method: 'POST',
@@ -138,9 +142,11 @@ const submit = <A>(
 					? Effect.tryPromise({ try: () => response.json(), catch: failure }).pipe(
 							Effect.flatMap(Schema.decodeUnknownEffect(Refusal)),
 							Effect.mapError(failure),
-							Effect.map((refusal) => {
-								if (response.status === 415) unsupported = refusal.message;
-								else unavailable = refusal.message;
+							Effect.map((decoded) => {
+								refusal =
+									response.status === 415
+										? { unsupported: decoded.message }
+										: { unavailable: decoded.message };
 							})
 						)
 					: readEvents(response, seen, Result)
@@ -149,8 +155,7 @@ const submit = <A>(
 				seen.job === undefined ? Effect.fail(error) : Effect.logWarning(error)
 			)
 		);
-		if (unsupported !== undefined) return { unsupported };
-		if (unavailable !== undefined) return { unavailable };
+		if (refusal !== undefined) return refusal;
 		yield* resumeEvents(config, seen, Result);
 		return seen.result === undefined
 			? yield* Effect.fail(failure(new Error(seen.job?.error ?? 'the conversion failed')))
@@ -235,7 +240,7 @@ const ingestJob = (
 		readonly lane?: string;
 	},
 	bytes: Uint8Array | ReadableStream<Uint8Array>,
-	{ password, ...options }: object & { readonly password?: string }
+	{ password, ...options }: IngestOptions
 ) =>
 	Effect.gen(function* () {
 		const fetcher = config.fetch ?? fetch,

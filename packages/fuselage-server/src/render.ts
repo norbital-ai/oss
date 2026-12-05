@@ -10,10 +10,20 @@ export const chromium_render = (
 ): RenderPort & { close(): Promise<void> } => {
 	let browser: Promise<Browser> | undefined;
 	const origin = new URL(public_url).origin;
+	const open = (): Promise<Browser> => {
+		if (browser !== undefined) return browser;
+		const launching = (cdp === null ? chromium.launch() : chromium.connectOverCDP(cdp)).catch(
+			(error: unknown) => {
+				if (browser === launching) browser = undefined;
+				throw error;
+			}
+		);
+		browser = launching;
+		return launching;
+	};
 	return {
 		pdf: async ({ path, authorization }, signal) => {
-			browser ??= cdp === null ? chromium.launch() : chromium.connectOverCDP(cdp);
-			const context = await (await browser).newContext();
+			const context = await (await open()).newContext();
 			const abort = () => void context.close();
 			signal.addEventListener('abort', abort, { once: true });
 			try {
@@ -38,7 +48,9 @@ export const chromium_render = (
 			}
 		},
 		close: async () => {
-			if (browser !== undefined) await (await browser).close();
+			const current = browser;
+			browser = undefined;
+			if (current !== undefined) await (await current).close();
 		}
 	};
 };

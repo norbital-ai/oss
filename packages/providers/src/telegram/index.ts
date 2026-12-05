@@ -30,7 +30,7 @@ const Answer = Schema.Struct({
 const Sent = Schema.Struct({ message_id: Schema.Number });
 const File = Schema.Struct({ file_path: Schema.String });
 const Message = Schema.Struct({ to: Schema.NonEmptyString, text: Schema.String });
-type Bot = { id?: number; username?: string };
+type Bot = { readonly id: number; readonly username?: string };
 const UpdateMessage = Schema.StructWithRest(
 	Schema.Struct({
 		message_id: Schema.Number,
@@ -120,7 +120,7 @@ export function telegram(o: { readonly api?: string } = {}): ProviderDef {
 		open: Effect.fn('Telegram.open')(function* (ctx: DriverOpen) {
 			const stored = yield* storedCredential(ctx, Credential);
 			let token: string | null = Option.isSome(stored) ? stored.value.token : null;
-			let bot: Bot = {};
+			let bot: Bot | null = null;
 			const secret = (value: string) =>
 				createHash('sha256').update(`fuselage-telegram\u0000${value}`).digest('hex');
 			const call = <A>(
@@ -165,8 +165,8 @@ export function telegram(o: { readonly api?: string } = {}): ProviderDef {
 				hostCall('report Telegram status', () =>
 					ctx.status({
 						state: 'connected',
-						account: bot.username === undefined ? null : `@${bot.username}`,
-						about: bot.username === undefined ? {} : { botName: `@${bot.username}` }
+						account: bot?.username === undefined ? null : `@${bot.username}`,
+						about: bot?.username === undefined ? {} : { botName: `@${bot.username}` }
 					})
 				);
 			const activate = Effect.fn('Telegram.activate')(function* (value: string) {
@@ -258,8 +258,9 @@ export function telegram(o: { readonly api?: string } = {}): ProviderDef {
 					const payload = yield* Effect.tryPromise({
 						try: () => request.json(),
 						catch: () => new ProviderUnavailable({ message: 'Telegram update is not JSON' })
-					}).pipe(Effect.orElseSucceed(() => null));
-					const parsed = telegramUpdate(payload, bot);
+					}).pipe(Effect.result);
+					if (payload._tag === 'Failure') return new Response(null, { status: 400 });
+					const parsed = telegramUpdate(payload.success, bot);
 					if (parsed === null) return new Response(null, { status: 200 });
 					const bins: Uint8Array[] = [];
 					let message: Json = parsed.message;
@@ -315,7 +316,7 @@ export type TelegramMedia = { fileId: string; name: string; mime: string; bytes?
 /** One Bot API update → the wire message (`message` or `edited_message`), or `null` for updates the link ignores. */
 export function telegramUpdate(
 	update: unknown,
-	bot: Bot
+	bot: Bot | null
 ): { message: Obj; media: TelegramMedia | null } | null {
 	const decoded = Update(update);
 	if (decoded._tag === 'None') return null;
@@ -426,8 +427,9 @@ function said(msg: Readonly<Record<string, unknown>>): string {
 function invocationOf(
 	msg: typeof UpdateMessage.Type,
 	text: string,
-	bot: Bot
+	bot: Bot | null
 ): 'mention' | 'reply' | 'ambient' {
+	if (bot === null) return 'ambient';
 	const handle = bot.username === undefined ? undefined : `@${bot.username.toLowerCase()}`;
 	for (const e of (Array.isArray(msg['entities'])
 		? msg['entities']
@@ -444,5 +446,5 @@ function invocationOf(
 		if (e['type'] === 'bot_command' && handle !== undefined && part.endsWith(handle))
 			return 'mention';
 	}
-	return bot.id !== undefined && msg.reply_to_message?.from?.id === bot.id ? 'reply' : 'ambient';
+	return msg.reply_to_message?.from?.id === bot.id ? 'reply' : 'ambient';
 }

@@ -30,6 +30,8 @@ export const LIMITS = {
 	/** Read crossings per invocation: `write` for one create/update transform, reading the whole batch;
 	 * `sync` for every other synchronous body; `syncRead` for background remote sync reads; `automation` for runs. */
 	crossings: { sync: 40, syncRead: 200, write: 10, automation: 10_000 },
+	/** Maximum 2-arg `ctx.query(req, onBatch)` batches executed in one attempt before yielding a durable continuation. */
+	scanContinuationBatches: 200,
 	/** Rows per write-callback invocation: a batch of N rows is ⌈N/1000⌉ calls per verb per model, one 3 s budget each. */
 	writeChunk: 1_000,
 	readBytes: 32 * MiB,
@@ -252,7 +254,7 @@ export type Invocation = {
 		key?: string;
 		configuration?: Json;
 		/** Restored durable stream checkpoints (`{ done, checkpoints }`) passed by `syncRead` and `automation`. */
-		$stream?: Json;
+		$scan?: Json;
 		/** File sync read context flag. */
 		fileImport?: true;
 		/** Only the member's file-sync export writer may read bytes and derive images. */

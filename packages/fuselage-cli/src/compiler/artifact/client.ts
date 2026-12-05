@@ -586,7 +586,11 @@ export const buildClient = Effect.fn('fuselage.buildClient')(function* (
 			: undefined;
 	const overlay = yield* fs
 		.readFileString(join(root, '.norbital', 'overlay.stamp'))
-		.pipe(Effect.orElseSucceed(() => ''));
+		.pipe(
+			Effect.catchTag('PlatformError', (error) =>
+				error.reason._tag === 'NotFound' ? Effect.succeed('') : Effect.fail(error)
+			)
+		);
 	const layer =
 		prepared ??
 		(platform?.out === out && (yield* fs.exists(join(out, PLATFORM)))

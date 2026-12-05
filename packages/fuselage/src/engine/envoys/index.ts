@@ -222,17 +222,16 @@ export const envoys = Effect.fn('Envoys.make')(function* (cfg: EnvoysConfig) {
 		return { queued: true, outcomes };
 	});
 
-	const track = (work: Effect.Effect<unknown, EngineError>) =>
-		FiberSet.run(inflight, work.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)).pipe(
-			Effect.asVoid
-		);
-
 	const drain = Effect.fn('Envoys.drain')(function* (conversation: string) {
 		const r = yield* cfg.agents.drain(conversation, { onWrite: live(conversation) });
 		return { ran: r.ran, sent: yield* ship(conversation) };
 	});
 
-	const kick = (conversation: string) => track(drain(conversation));
+	const kick = (conversation: string) =>
+		FiberSet.run(
+			inflight,
+			drain(conversation).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
+		).pipe(Effect.asVoid);
 
 	/** Chat replies leave while the turn works: each finished assistant row is shipped as it is written (live updates). */
 	const live = (conversation: string) => (row: { role: string | null }) =>

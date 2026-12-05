@@ -276,62 +276,86 @@ type InverseSpec<I, T> = I extends GrantKey
 				? `error: inverse '${I & string}' is already a ref of ${T & string}`
 				: string
 		: string;
-interface RefFor<R, T = TargetsOf<R>> {
-	many?: true;
-	min_items?: number;
-	max_items?: number;
+type RefBase<T> = {
 	kind: 'ref';
 	to: TargetName | readonly [TargetName, TargetName, ...TargetName[]];
-	inverse?: R extends { inverse: infer I } ? InverseSpec<I, T> : string;
 	optional?: true;
-	owned?: true;
-	default?: {
-		var: [T] extends ['sys_user'] ? 'actor.id' | 'actor.party' : 'actor.party';
-	};
-	// `owned` implies cascade; `set_null` needs an optional ref
-	on_delete?: R extends { owned: true }
-		? 'cascade'
-		: R extends { optional: true }
-			? 'restrict' | 'cascade' | 'set_null'
-			: 'restrict' | 'cascade';
 	// an FK to an instance is pinned to one definition, and then holds that definition's `InstanceId`
 	where?: [T] extends ['sys_integration']
 		? { integration: { eq: IntegrationName } }
 		: [T] extends [TargetName]
 			? StaticWhere<T, false>
 			: never;
-}
+};
+type RefFor<R, T = TargetsOf<R>> = R extends { many: true }
+	? RefBase<T> & {
+			many: true;
+			min_items?: number;
+			max_items?: number;
+			inverse?: never;
+			owned?: never;
+			on_delete?: never;
+			default?: never;
+		}
+	: RefBase<T> & {
+			many?: never;
+			min_items?: never;
+			max_items?: never;
+			inverse?: R extends { inverse: infer I } ? InverseSpec<I, T> : string;
+			owned?: true;
+			default?: {
+				var: [T] extends ['sys_user'] ? 'actor.id' | 'actor.party' : 'actor.party';
+			};
+			// `owned` implies cascade; `set_null` needs an optional ref
+			on_delete?: R extends { owned: true }
+				? 'cascade'
+				: R extends { optional: true }
+					? 'restrict' | 'cascade' | 'set_null'
+					: 'restrict' | 'cascade';
+		};
+type RefFieldBase = {
+	kind: 'ref';
+	/** The target model, or two or more for an arc (the value is then a `RecordRef`). */
+	to: string | readonly string[];
+	optional?: true;
+	/** Which target rows the ref may name: a static predicate over the target's own fields (`{ integration: { eq } }` for an instance). */
+	where?: Readonly<Record<string, Json>>;
+};
 /**
  * A `ref` field: a foreign key on this model pointing `to` another model (or, as a tuple, to one of several: a polymorphic
  * arc), optionally named back from the target as the many-relation `inverse`. A many-to-many is a model with two refs.
  */
-export type RefField = {
-	many?: true;
-	min_items?: number;
-	max_items?: number;
-	kind: 'ref';
-	/** The target model, or two or more for an arc (the value is then a `RecordRef`). */
-	to: string | readonly string[];
-	/** The many-relation on the target that lists this model's rows (`customer.orders`). */
-	inverse?: string;
-	optional?: true;
-	/**
-	 * Composition: the child is written through its parent's write layers and deleted with it; its key never changes.
-	 * A child written or read through its parent is judged by the root model's grant alone (its own policy is not
-	 * consulted on that path); its transforms and constraints still run, after the parent's, batched per child model.
-	 */
-	owned?: true;
-	/**
-	 * What deleting the target does: refuse (`restrict`, default), delete this row (`cascade`), or clear an optional ref
-	 * (`set_null`); `owned` always cascades. The database runs it, cascades included: never loop deletes in a callback.
-	 * There is no update action.
-	 */
-	on_delete?: 'restrict' | 'cascade' | 'set_null';
-	/** Which target rows the ref may name: a static predicate over the target's own fields (`{ integration: { eq } }` for an instance). */
-	where?: Readonly<Record<string, Json>>;
-	/** Filled from the writer when omitted: their member id (`sys_user` refs) or their party. */
-	default?: { var: 'actor.id' | 'actor.party' };
-};
+export type RefField =
+	| (RefFieldBase & {
+			many?: never;
+			min_items?: never;
+			max_items?: never;
+			/** The many-relation on the target that lists this model's rows (`customer.orders`). */
+			inverse?: string;
+			/**
+			 * Composition: the child is written through its parent's write layers and deleted with it; its key never changes.
+			 * A child written or read through its parent is judged by the root model's grant alone (its own policy is not
+			 * consulted on that path); its transforms and constraints still run, after the parent's, batched per child model.
+			 */
+			owned?: true;
+			/**
+			 * What deleting the target does: refuse (`restrict`, default), delete this row (`cascade`), or clear an optional ref
+			 * (`set_null`); `owned` always cascades. The database runs it, cascades included: never loop deletes in a callback.
+			 * There is no update action.
+			 */
+			on_delete?: 'restrict' | 'cascade' | 'set_null';
+			/** Filled from the writer when omitted: their member id (`sys_user` refs) or their party. */
+			default?: { var: 'actor.id' | 'actor.party' };
+	  })
+	| (RefFieldBase & {
+			many: true;
+			min_items?: number;
+			max_items?: number;
+			inverse?: never;
+			owned?: never;
+			on_delete?: never;
+			default?: never;
+	  });
 
 // ── exposure: what callers read and send, as layer maps ──
 /**

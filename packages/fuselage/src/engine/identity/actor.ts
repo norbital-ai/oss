@@ -303,15 +303,22 @@ export class Authorities {
 				]);
 				if (keys === undefined)
 					return yield* FuselageError.make('corrupt', 'decode', 'The API key query returned no result.');
-				const k = keys.rows[0];
-				if (k === undefined || typeof k['id'] !== 'string' || typeof k['revision'] !== 'number')
-					return null;
-				const team = typeof k['team'] === 'string' ? k['team'] : undefined;
+				const raw = keys.rows[0];
+				if (raw === undefined) return null;
+				const k = yield* Schema.decodeUnknownEffect(
+					Schema.Struct({
+						id: Schema.String,
+						team: Schema.NullOr(Schema.String),
+						revision: Schema.Number
+					})
+				)(raw).pipe(
+					Effect.mapError((error) => FuselageError.make('corrupt', 'decode', error.message, error))
+				);
 				const graph = yield* teamGraph(db),
-					policies = team === undefined ? [] : (graph.teams[team]?.policies ?? []);
+					policies = k.team === null ? [] : (graph.teams[k.team]?.policies ?? []);
 				return yield* this.compile(
-					{ actor: { kind: 'api_key', key: k['id'] }, admin: false, policies },
-					`api_key:${k['id']}:${k['revision']}:${graph.revision}`
+					{ actor: { kind: 'api_key', key: k.id }, admin: false, policies },
+					`api_key:${k.id}:${k.revision}:${graph.revision}`
 				);
 			}.bind(this)
 		);

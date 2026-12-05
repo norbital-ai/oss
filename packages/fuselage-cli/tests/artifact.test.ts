@@ -92,7 +92,7 @@ const prepared = await Effect.runPromise(
 		const generate = (m: EngineManifest) =>
 			Effect.gen(function* () {
 				const dir = yield* fs.makeTempDirectory({ prefix: 'fuselage-artifact-migrations-' });
-				yield* prepare_migrations(dir, m, 'generate');
+				yield* prepare_migrations(dir, m, { kind: 'generate' });
 				return join(dir, 'migrations');
 			});
 		return { plain: yield* generate(manifest), public: yield* generate(publicManifest) };

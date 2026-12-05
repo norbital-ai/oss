@@ -58,7 +58,7 @@ const refused = (error: Failed): never => {
 /** What a person wrote themselves: a mention in code or a quote invokes nobody. */
 const prose = (text: string) => text.replace(/```[\s\S]*?```|`[^`\n]*`|^>.*$/gm, '');
 
-export const github: ChatPlatform = {
+export const github: ChatPlatform<'history'> = {
 	id: 'github',
 	name: { en: 'GitHub', zh: 'GitHub' },
 	description: { en: 'Pull request and issue comments', zh: '拉取请求和议题评论' },
@@ -90,7 +90,7 @@ export const github: ChatPlatform = {
 			...(comment.updated_at === comment.created_at ? {} : { version: comment.updated_at })
 		});
 		const others = (comment: Comment) => comment.user?.id !== me.id;
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'history'> = {
 			account: me.login,
 			async deliver(request, body) {
 				signed(

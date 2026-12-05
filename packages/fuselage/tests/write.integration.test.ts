@@ -699,7 +699,7 @@ describe('engine/write: locks and queued pieces', () => {
 						automation: 'remind',
 						input: { a: 1 },
 						due_at: NOW,
-						cause: 'act',
+						cause: 'schedule',
 						depth: 0,
 						key: 'once'
 					}

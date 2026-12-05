@@ -4,6 +4,7 @@ A view's selection line: the page's checkbox (a card list has no header), then t
 matching row" and clear; with nothing selected, the range.
 -->
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import type { UiContext } from '../client/contract.js';
 	import { words_of } from '../client/context.js';
 	import { Button } from '../primitives/button/index.js';
@@ -21,7 +22,8 @@ matching row" and clear; with nothing selected, the range.
 		on_page,
 		on_matching,
 		on_clear,
-		on_toggle_mode
+		on_toggle_mode,
+		actions
 	}: {
 		/** The page context (`ctx`), passed whole. */
 		ctx: UiContext;
@@ -45,6 +47,8 @@ matching row" and clear; with nothing selected, the range.
 		on_clear: () => void;
 		/** Enter or exit mobile selection mode. */
 		on_toggle_mode?: (active: boolean) => void;
+		/** Contextual bulk actions rendered beside the selected count in the footer. */
+		actions?: Snippet;
 	} = $props();
 	const text = $derived(words_of(ctx));
 </script>
@@ -54,6 +58,7 @@ matching row" and clear; with nothing selected, the range.
 		<span class="text-foreground font-medium tabular-nums" data-selected-count
 			>{msg(text, 'table.selected', { n: count })}</span
 		>
+		{#if actions}{@render actions()}{/if}
 		<label
 			class="hover:text-foreground inline-flex cursor-pointer items-center gap-1 rounded-sm px-1 py-0.5 transition-colors md:hidden"
 		>

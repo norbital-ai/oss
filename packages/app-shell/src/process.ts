@@ -61,5 +61,13 @@ export const probe = (command: string, args: ReadonlyArray<string>, cwd: string)
 		})
 	).pipe(
 		Effect.timeoutOrElse({ duration: '30 seconds', orElse: () => Effect.succeed(undefined) }),
-		Effect.catch(() => Effect.succeed(undefined))
+		Effect.catchTag('PlatformError', (error) =>
+			error.reason._tag === 'NotFound' &&
+			error.reason.module === 'ChildProcess' &&
+			error.reason.method === 'spawn'
+				? Effect.succeed(undefined)
+				: Effect.logWarning(`probe \`${describe(command, args)}\` failed: ${error.message}`).pipe(
+						Effect.as(undefined)
+					)
+		)
 	);

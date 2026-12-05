@@ -385,7 +385,7 @@ describe('an instance status', () => {
 		const s = decode({
 			instance: 'i',
 			driver: 'email',
-			state: 'connected',
+			state: 'reconnecting',
 			account: 5,
 			last_disconnect: { code: 401 },
 			providers: [{ id: 'p', label: 'P', setup: { kind: 'none' } }, { id: 'q' }],
@@ -403,7 +403,15 @@ describe('an instance status', () => {
 		expect(s._tag === 'Some' && ('account' in s.value || 'test' in s.value)).toBe(false);
 		expect(
 			decode({ instance: 'i', driver: 'email', state: 'pairing', pairing: { kind: 'qr' } })
-		).toMatchObject({ value: { pairing: { kind: 'qr', value: null } } });
+		).toMatchObject({ value: { pairing: null } });
+		expect(
+			decode({
+				instance: 'i',
+				driver: 'email',
+				state: 'pairing',
+				pairing: { kind: 'qr', value: 'qr-data' }
+			})
+		).toMatchObject({ value: { pairing: { kind: 'qr', value: 'qr-data' } } });
 		expect(decode({ instance: 'i', driver: 7, state: 'connected' })._tag).toBe('None');
 	});
 });
@@ -462,7 +470,7 @@ const migrations = await Effect.runPromise(
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
 		const dir = yield* fs.makeTempDirectory({ prefix: 'fuselage-artifact-migrations-' });
-		yield* prepare_migrations(dir, workspace, 'generate');
+		yield* prepare_migrations(dir, workspace, { kind: 'generate' });
 		return join(dir, 'migrations');
 	}).pipe(Effect.provide(Pristine.layer), Effect.provide(NodeServices.layer))
 );

@@ -5,14 +5,11 @@ import { UI_TEXT, ui_messages_for, ui_text_for, use_ui_zh, type UiTextKey } from
 import { PERSONAL_LOCALES } from '../decl/preferences.ts';
 
 export const LOCALES = PERSONAL_LOCALES;
-type FrameworkLocale = (typeof LOCALES)[number];
 /** Whether Fuselage ships built-in framework translations for this locale (`en`, `zh`, and their subtags). */
 export const is_native_locale = (locale: string): boolean => {
 	const base = locale.trim().toLowerCase().split('-')[0] ?? '';
 	return base === 'en' || base === 'zh';
 };
-/** Each framework locale's name in its own language. */
-export const LANGUAGE: { readonly [l in FrameworkLocale]: string } = { en: 'English', zh: '中文' };
 const LANGUAGE_OVERRIDES: { readonly [code: string]: string } = { en: 'English', zh: '中文' };
 /** A BCP-47 language tag's native endonym (e.g. `'en'` → `'English'`, `'zh'` → `'中文'`, `'ja'` → `'日本語'`). */
 export function languageLabel(code: string): string {
@@ -49,6 +46,7 @@ export const setLocale = (locale: string): Effect.Effect<void> =>
 		try: () => localStorage.setItem(CHOICE, locale),
 		catch: (cause) => ({ _tag: 'LocaleStorageFailed' as const, cause })
 	}).pipe(
+		Effect.tapError((error) => Effect.logWarning('Failed to persist locale preference', error)),
 		Effect.catch(() => Effect.void),
 		Effect.andThen(Effect.sync(() => location.reload()))
 	);

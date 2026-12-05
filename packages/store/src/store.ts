@@ -276,7 +276,10 @@ function patchCodec(k: Kind): Codec {
 			]);
 }
 
-// ── query literals ──
+const PageAnswer = Schema.Struct({
+	rows: Schema.Array(Schema.Unknown),
+	next: Schema.NullOr(Schema.String)
+});
 type Paged =
 	| { readonly limit: number; readonly after?: string; readonly all?: never }
 	| { readonly all: true; readonly limit?: never; readonly after?: never };
@@ -346,8 +349,13 @@ export function store<const S extends SchemaSpec & AnySchema>(s: S) {
 			)
 		);
 	};
-	const target = (table: string, t: { readonly key?: object; readonly where?: object }) =>
-		t.key !== undefined ? keyed(table, t.key) : decodeWhere(cat, table, t.where ?? {});
+	const target = (
+		table: string,
+		t:
+			| { readonly key: object; readonly where?: never }
+			| { readonly where: object; readonly key?: never }
+	) =>
+		'key' in t && t.key !== undefined ? keyed(table, t.key) : decodeWhere(cat, table, t.where);
 	/** A row's values as the wire carries them, each validated by its kind first; an inline change as it is. */
 	const wired = (
 		table: string,
@@ -395,9 +403,11 @@ export function store<const S extends SchemaSpec & AnySchema>(s: S) {
 					}
 					if (!isInput(input))
 						return yield* invalid(`'${table}.${name}' does not encode as a wire value`);
-					const wire = yield* Schema.decodeUnknownEffect(codec, { onExcessProperty: 'error' })(
+					const wire = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(codec), {
+						onExcessProperty: 'error'
+					})(
 						// JSON drops absent members, as the wire does
-						JSON.parse(JSON.stringify(input))
+						JSON.stringify(input)
 					).pipe(
 						Effect.flatMap((v) => Schema.encodeEffect(codec)(v)),
 						Effect.mapError((e) =>
@@ -437,11 +447,16 @@ export function store<const S extends SchemaSpec & AnySchema>(s: S) {
 			return statement(compiled.sql, (answered) =>
 				Effect.gen(function* () {
 					const page = yield* answer(ir, compiled, yield* column(answered, 'j'));
-					const listed =
-						Predicate.isObject(page) && EffectArray.isArray(page['rows']) ? page['rows'] : [];
-					const next =
-						Predicate.isObject(page) && typeof page['next'] === 'string' ? page['next'] : null;
-					return { rows: yield* decode(listed), next };
+					const decoded = yield* Schema.decodeUnknownEffect(PageAnswer)(page).pipe(
+						Effect.mapError((e) =>
+							StoreError.of(
+								'internal',
+								'decode',
+								`a '${ir.model}' page answer is malformed: ${e.message}`
+							)
+						)
+					);
+					return { rows: yield* decode(decoded.rows), next: decoded.next };
 				})
 			);
 		});
@@ -465,8 +480,20 @@ export function store<const S extends SchemaSpec & AnySchema>(s: S) {
 						c.sql,
 						(answered) =>
 							Effect.gen(function* () {
+								if (answered.length !== 1)
+									return yield* Effect.fail(
+										StoreError.of(
+											'internal',
+											'decode',
+											`a '${w.table}' write returned ${answered.length} result rows`
+										)
+									);
 								const [row] = answered;
-								const refused = row?.['refused'];
+								if (row === undefined)
+									return yield* Effect.fail(
+										StoreError.of('internal', 'decode', `a '${w.table}' write returned no result row`)
+									);
+								const refused = row['refused'];
 								if (refused !== undefined && refused !== null) {
 									const reason = typeof refused === 'number' ? c.refusals[refused] : undefined;
 									return yield* Effect.fail(
@@ -479,9 +506,31 @@ export function store<const S extends SchemaSpec & AnySchema>(s: S) {
 											: StoreError.of(reason.code, 'admission', reason.message)
 									);
 								}
-								const j = row?.['j'] ?? [];
-								const count = EffectArray.isArray<typeof j>(j) ? j.length : 0;
-								if (c.observed && Number(row?.['matched'] ?? 0) > count)
+								const j = row['j'];
+								if (!EffectArray.isArray<typeof j>(j))
+									return yield* Effect.fail(
+										StoreError.of(
+											'internal',
+											'decode',
+											`a '${w.table}' write result lacks its 'j' array`
+										)
+									);
+								const rawMatched = row['matched'];
+								const matched =
+									typeof rawMatched === 'number'
+										? rawMatched
+										: typeof rawMatched === 'string' && /^\d+$/.test(rawMatched)
+											? Number(rawMatched)
+											: Number.NaN;
+								if (!Number.isFinite(matched) || matched < 0)
+									return yield* Effect.fail(
+										StoreError.of(
+											'internal',
+											'decode',
+											`a '${w.table}' write result lacks a finite 'matched' count`
+										)
+									);
+								if (c.observed && matched > j.length)
 									return yield* Effect.fail(
 										StoreError.of(
 											'stale',
@@ -640,11 +689,31 @@ export function store<const S extends SchemaSpec & AnySchema>(s: S) {
 		query: Only<Q, RollupQuery<S, Tb, readonly Sortable<S, Tb>[]>>
 	): Effect.Effect<Statement<readonly RollupResult<S, Tb, Q>[]>, StoreError> {
 		return Effect.gen(function* () {
-			const sql = yield* compileRollup(cat, {
-				...query,
-				table,
-				where: query.where === undefined ? undefined : yield* decodeWhere(cat, table, query.where)
-			});
+			const wherePred =
+				query.where === undefined ? undefined : yield* decodeWhere(cat, table, query.where);
+			const sql = yield* compileRollup(
+				cat,
+				'latest_per' in query && query.latest_per !== undefined
+					? {
+							table,
+							by: query.by,
+							time: query.time,
+							value: query.value,
+							combine: query.combine,
+							where: wherePred,
+							latest_per: query.latest_per,
+							carry: query.carry
+						}
+					: {
+							table,
+							by: query.by,
+							time: query.time,
+							value: query.value,
+							combine: query.combine,
+							where: wherePred,
+							step_millis: query.step_millis
+						}
+			);
 			const spec = s.tables[table];
 			const fields: Record<string, Codec> = Object.fromEntries(
 				query.by.map((name): [string, Codec] => {
@@ -830,10 +899,15 @@ export function store<const S extends SchemaSpec & AnySchema>(s: S) {
 			const keys = Schema.Array(
 				Schema.Struct(rowFields(s, cat, table, { fields: [], relations: {} }))
 			);
-			const kept =
+			const keep =
 				t.keep === undefined
 					? undefined
-					: yield* listRead(table, { order_by: t.keep.order_by, limit: t.keep.limit });
+					: {
+							order:
+								(yield* listRead(table, { order_by: t.keep.order_by, limit: t.keep.limit }))
+									.order ?? [],
+							limit: t.keep.limit
+						};
 			const absent =
 				t.absent === undefined
 					? undefined
@@ -851,8 +925,7 @@ export function store<const S extends SchemaSpec & AnySchema>(s: S) {
 					table,
 					where: yield* target(table, t),
 					observed: t.observed,
-					keep:
-						kept === undefined ? undefined : { order: kept.order ?? [], limit: t.keep?.limit ?? 0 },
+					keep,
 					absent
 				},
 				undefined,

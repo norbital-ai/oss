@@ -289,7 +289,9 @@ const EXPECTED: { [table: string]: Shape } = {
 			'(isfinite(archived_at))',
 			'(isfinite(created_at))',
 			'(isfinite(lease_until))',
-			'(isfinite(updated_at))'
+			'(isfinite(updated_at))',
+			"(kind in ('dm', 'group', 'email', 'task'))",
+			"(status in ('idle', 'running', 'stopped'))"
 		]
 	},
 	sys_envoy: {
@@ -313,6 +315,7 @@ const EXPECTED: { [table: string]: Shape } = {
 		},
 		indexes: ['using gin (fus_search)', 'using gin (policies)'],
 		checks: [
+			"((coalesce(triage = true, false) or coalesce(triage_scope = 'all'::text, false)))",
 			"(audience in ('private', 'public'))",
 			"(delegation in ('enabled', 'disabled'))",
 			"(dm in ('union', 'envoy'))",
@@ -453,6 +456,7 @@ const EXPECTED: { [table: string]: Shape } = {
 			'(team) references sys_team (id) on delete restrict on update restrict'
 		],
 		checks: [
+			'((accepted_at is null or revoked_at is null))',
 			'((email is not null or phone is not null))',
 			"((party is null or store_json_valid(party, '{kind:json,optional:true}'::jsonb) is true))",
 			'(isfinite(accepted_at))',
@@ -527,9 +531,13 @@ const EXPECTED: { [table: string]: Shape } = {
 			"((as is null or store_json_valid(as, '{kind:json,optional:true}'::jsonb) is true))",
 			"((content is null or store_json_valid(content, '{kind:json,optional:true}'::jsonb) is true))",
 			"((delivery is null or store_json_valid(delivery, '{default:[],kind:json}'::jsonb) is true))",
+			'((direction is null or integration is not null))',
 			"((email is null or store_json_valid(email, '{kind:json,optional:true}'::jsonb) is true))",
 			"((message is null or store_json_valid(message, '{kind:json,optional:true}'::jsonb) is true))",
 			"((meta is null or store_json_valid(meta, '{kind:json,optional:true}'::jsonb) is true))",
+			'((origin is null or direction is not null))',
+			"((status is null or coalesce(direction = 'outbound'::text, false)))",
+			"(direction in ('inbound', 'outbound'))",
 			'(isfinite(claimed_at))',
 			'(isfinite(created_at))',
 			'(isfinite(deleted_at))',
@@ -537,7 +545,12 @@ const EXPECTED: { [table: string]: Shape } = {
 			'(isfinite(next_attempt_at))',
 			'(isfinite(presume_at))',
 			'(isfinite(sent_at))',
-			'(isfinite(source_at))'
+			'(isfinite(source_at))',
+			"(mode in ('agent', 'plan', 'compact'))",
+			"(origin in ('live', 'sync'))",
+			"(role in ('user', 'assistant', 'system', 'tool'))",
+			"(state in ('pending', 'queued', 'scheduled', 'consumed', 'cancelled', 'confirm', 'approved', 'streaming', 'running', 'job'))",
+			"(status in ('queued', 'sending', 'sent', 'uncertain', 'deferred', 'delivered', 'read', 'opened', 'replied', 'bounced', 'failed', 'complained', 'skipped'))"
 		]
 	},
 	sys_notification: {
@@ -671,9 +684,11 @@ const EXPECTED: { [table: string]: Shape } = {
 			"((starter is null or store_json_valid(starter, '{kind:json,optional:true}'::jsonb) is true))",
 			"((trigger is null or store_json_valid(trigger, '{kind:json,optional:true}'::jsonb) is true))",
 			"((wait is null or store_json_valid(wait, '{kind:json,optional:true}'::jsonb) is true))",
+			"(cause in ('cron', 'effect', 'event', 'schedule', 'wake', 'start', 'retry', 'handoff', 'continue', 'provider', 'platform', 'manual', 'direct'))",
 			'(isfinite(due_at))',
 			'(isfinite(finished_at))',
-			'(isfinite(started_at))'
+			'(isfinite(started_at))',
+			"(state in ('queued', 'running', 'waiting', 'succeeded', 'failed', 'stopped', 'skipped'))"
 		]
 	},
 	sys_session: {

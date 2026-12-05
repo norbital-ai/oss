@@ -76,7 +76,13 @@ export const webSearch = (config: { endpoint: string; credential: string }): Hos
 		}).catch((cause: unknown) => ({ cause }));
 		if ('cause' in response) return { error: `search failed: ${String(response.cause)}` };
 		if (!response.ok) return { error: `search ${response.status}` };
-		const answer = Schema.decodeUnknownOption(Results)(await response.json());
+		let payload: unknown;
+		try {
+			payload = await response.json();
+		} catch (cause: unknown) {
+			return { error: `search answered invalid JSON: ${String(cause)}` };
+		}
+		const answer = Schema.decodeUnknownOption(Results)(payload);
 		if (Option.isNone(answer)) return { error: 'search answered an unknown shape' };
 		const seen = new Set<string>();
 		return {

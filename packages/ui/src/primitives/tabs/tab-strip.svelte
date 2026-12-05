@@ -5,23 +5,21 @@ switch a view the caller renders. Its type follows the enclosing `Tabs` level, o
 -->
 <script lang="ts" module>
 	import type { TabLevel } from './level.js';
-	/** One strip item: a link with `href`, a button without. */
-	export type TabStripItem = {
+	type TabStripBaseItem = {
 		name: string;
 		title: string;
 		icon?: string;
 		/** A semantic status color, when the icon represents state. */
 		icon_class?: string;
-		href?: string;
 		count?: number;
 	};
-	export type TabStripProps = {
-		/** The items, in order; those that do not fit move to a More menu. */
-		items: readonly TabStripItem[];
+	export type TabStripLinkItem = TabStripBaseItem & { href: string };
+	export type TabStripButtonItem = TabStripBaseItem & { href?: never };
+	/** One strip item: a link with `href`, or a button without. */
+	export type TabStripItem = TabStripLinkItem | TabStripButtonItem;
+	type TabStripCommonProps = {
 		/** The active item's `name`. */
 		value: string | undefined;
-		/** Called with the button item the user selects (links navigate instead). */
-		on_value_change?: (value: string) => void;
 		/** The strip's accessible name. */
 		label: string;
 		/** The type's level (1 default, 2 underline, 3 chips); omitted, one below the enclosing `Tabs`. */
@@ -29,6 +27,20 @@ switch a view the caller renders. Its type follows the enclosing `Tabs` level, o
 		/** Classes on the list. */
 		class?: string;
 	};
+	export type TabStripProps = TabStripCommonProps &
+		(
+			| {
+					/** Link items, in order; those that do not fit move to a More menu. */
+					items: readonly TabStripLinkItem[];
+					on_value_change?: never;
+			  }
+			| {
+					/** Button items, in order; those that do not fit move to a More menu. */
+					items: readonly TabStripButtonItem[];
+					/** Called with the button item the user selects. */
+					on_value_change?: (value: string) => void;
+			  }
+		);
 </script>
 
 <script lang="ts">
@@ -37,7 +49,7 @@ switch a view the caller renders. Its type follows the enclosing `Tabs` level, o
 	import Icon from '../icon/icon-wrapper.svelte';
 	import { cn, ui_text } from '../utils.js';
 	import { TAB_LEVEL, tabLevel, tabVariant } from './level.js';
-	import { TAB_ICON, TAB_LIST, TAB_TRACK, TAB_TRIGGER, TAB_TYPE } from './style.js';
+	import { TAB_ICON, TAB_LIST, TAB_TRIGGER, TAB_TYPE } from './style.js';
 	import { create_overflow, create_roving_focus, register_control } from '../../behaviors/index.js';
 	import OverflowTrigger from './overflow-trigger.svelte';
 
@@ -45,9 +57,9 @@ switch a view the caller renders. Its type follows the enclosing `Tabs` level, o
 	const parent = getContext<{ level: TabLevel } | undefined>(TAB_LEVEL);
 	const t = ui_text();
 	const variant = $derived(tabVariant(level ?? tabLevel(parent?.level, undefined).level));
-	const links = $derived(items.some((item) => item.href !== undefined));
+	const links = $derived(items.length > 0 && items.every((item) => item.href !== undefined));
 	const trigger = $derived(cn(TAB_TRIGGER, TAB_TYPE[variant]));
-	const strip = create_overflow({
+	const strip = create_overflow<TabStripItem>({
 		items: () => items,
 		key: (item) => item.name,
 		active: () => value
@@ -85,7 +97,6 @@ switch a view the caller renders. Its type follows the enclosing `Tabs` level, o
 	const listClass = $derived(
 		cn(
 			'relative flex w-full min-w-0 flex-nowrap items-center overflow-x-clip',
-			TAB_TRACK,
 			TAB_LIST[variant],
 			className
 		)
@@ -109,7 +120,7 @@ switch a view the caller renders. Its type follows the enclosing `Tabs` level, o
 	onkeydown={links ? undefined : roving.root_attrs().onkeydown}
 >
 	{#each strip.visible as item (item.name)}
-		{#if links}
+		{#if item.href !== undefined}
 			<a
 				href={item.href}
 				aria-current={item.name === value ? 'page' : undefined}
@@ -136,7 +147,7 @@ switch a view the caller renders. Its type follows the enclosing `Tabs` level, o
 			<OverflowTrigger active={strip.active_in_hidden} label={t('moreTabs')} class={trigger} />
 			<Popover.Content align="end" class="flex w-56 flex-col gap-0.5 p-1">
 				{#each strip.hidden as item (item.name)}
-					{#if links}
+					{#if item.href !== undefined}
 						<a
 							href={item.href}
 							aria-current={item.name === value ? 'page' : undefined}

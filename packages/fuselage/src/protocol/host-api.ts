@@ -353,7 +353,7 @@ const portLayers = ({ units, ...ports }: HostPorts) =>
 		units === undefined
 			? Layer.empty
 			: Layer.succeed(RunUnits, {
-					next: () => Effect.tryPromise(() => units.next()).pipe(Effect.ignore)
+					next: () => Effect.tryPromise(() => units.next()).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
 				})
 	);
 const identityLayer = (

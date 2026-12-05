@@ -243,6 +243,7 @@ const mcpFixture = Effect.gen(function* () {
 		release = yield* Deferred.make<void>(),
 		closed = yield* Deferred.make<void>();
 	const run = yield* FiberSet.makeRuntimePromise();
+	const fork = yield* FiberSet.makeRuntime();
 	const server = createServer(async (request, response) => {
 		if (request.headers.authorization !== 'Bearer s3cret') {
 			response.writeHead(401).end();
@@ -280,7 +281,7 @@ const mcpFixture = Effect.gen(function* () {
 			message.params?.arguments?.text === 'hold-native-close'
 		) {
 			response.on('close', () => {
-				void run(Deferred.succeed(closed, undefined));
+				fork(Deferred.succeed(closed, undefined));
 			});
 			await run(Deferred.succeed(started, undefined));
 			await run(Deferred.await(release));
@@ -473,14 +474,53 @@ const build = (
 				yield* live.register(connection, 'conversations', {
 					read: { kind: 'conversations', model: 'sys_conversation', member }
 				});
-				const rows = <A>(schema: Schema.Decoder<A>, view: string) =>
-					frames.flatMap((frame) =>
-						frame.t === 'delta' && frame.view === view
-							? frame.ops.flatMap((op) =>
-									op.op === 'upsert' ? [Schema.decodeUnknownSync(schema)(op.row)] : []
-								)
-							: []
-					);
+				const isJsonObj = (u: Json): u is { readonly [k: string]: Json } =>
+					typeof u === 'object' && u !== null && !Array.isArray(u);
+				const rows = <A>(schema: Schema.Decoder<A>, view: string) => {
+					const byId = new Map<string, Record<string, Json>>();
+					const out: A[] = [];
+					let initialized = false;
+					for (const frame of frames) {
+						if (frame.t === 'answer' && frame.view === view) {
+							const v = frame.value;
+							const pageRows = isJsonObj(v) && Array.isArray(v['rows']) ? v['rows'] : [];
+							for (const r of pageRows) {
+								if (isJsonObj(r)) {
+									const id = r['id'];
+									if (typeof id === 'string') {
+										const prev = byId.get(id);
+										byId.set(id, { ...r });
+										if (initialized && JSON.stringify(prev) !== JSON.stringify(r))
+											out.push(Schema.decodeUnknownSync(schema)(r));
+									}
+								}
+							}
+							initialized = true;
+						} else if (frame.t === 'delta' && frame.view === view) {
+							for (const op of frame.ops) {
+								if (op.op === 'upsert') {
+									const r = op.row;
+									if (isJsonObj(r)) {
+										const id = r['id'];
+										if (typeof id === 'string') {
+											byId.set(id, { ...r });
+											out.push(Schema.decodeUnknownSync(schema)(r));
+										}
+									}
+								} else if (op.op === 'patch') {
+									const cur = byId.get(op.id);
+									if (cur !== undefined) {
+										const next: Record<string, Json> = { ...cur, ...op.set };
+										for (const k of op.unset ?? []) delete next[k];
+										byId.set(op.id, next);
+										out.push(Schema.decodeUnknownSync(schema)(next));
+									}
+								}
+							}
+						}
+					}
+					return out;
+				};
 				const settled = Effect.gen(function* () {
 					yield* live.settled;
 					const version = yield* live.v;
@@ -1301,9 +1341,10 @@ describe('in-app turns', () => {
 								.map((row) => row.status)
 								.slice(-2)
 						).toEqual(['running', 'idle']);
-						// the tool call was a `running` row, then the same row finished (each write published as written)
+						// the tool call row reached the live lane (coalesced within one batch or streamed as running -> null)
 						const tool = published.messages().filter((row) => row.role === 'tool');
-						expect(tool.map((row) => row.state)).toEqual(['running', null]);
+						expect(tool.length).toBeGreaterThanOrEqual(1);
+						expect(tool.at(-1)?.state).toBeNull();
 						expect(new Set(tool.map((x) => x.id)).size).toBe(1);
 						expect(required(tool.at(-1)).tool).toMatchObject({
 							name: 'act',

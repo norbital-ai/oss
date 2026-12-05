@@ -60,9 +60,14 @@ const manifest: EngineManifest = {
 };
 const source = `export default { model: { contacts: { bodies: { syncs: { crm: {
 	read: function* ({cursor}, ctx) { return yield* ctx.request({method:'GET',path:'/contacts',query:{cursor:JSON.stringify(cursor)}}); },
-	write: function* ({op,row,$id,$version,changed}, ctx) {
-		if(op === 'update' && changed.every((field) => field === 'note')) return null;
-		return yield* ctx.request({method:op === 'create' ? 'POST' : op === 'delete' ? 'DELETE' : 'PATCH',path:$id ? '/contacts/'+$id : '/contacts',headers:$version ? {'If-Match':$version} : {},body:{name:row.name}});
+	write: function* (changes, ctx) {
+		const acks = [];
+		for (const {op,row,$id,$version,changed} of changes) {
+			if(op === 'update' && changed.every((field) => field === 'note')) { acks.push(null); continue; }
+			const res = yield* ctx.request({method:op === 'create' ? 'POST' : op === 'delete' ? 'DELETE' : 'PATCH',path:$id ? '/contacts/'+$id : '/contacts',headers:$version ? {'If-Match':$version} : {},body:{name:row.name}});
+			acks.push(res);
+		}
+		return acks;
 	}
 } } } } }, automation: { annotate: { body: function* (_, ctx) {
 	const page = yield* ctx.query({contacts:{where:{name:{eq:'Observed contact'}},fields:['name','revision']}});
@@ -258,9 +263,13 @@ describe('durable model sync', () => {
 			};
 			const f = yield* setupFor(typed, `export default { model: { contacts: { bodies: { syncs: { crm: {
 	read: function* () { return { rows: [], cursor: null, more: false }; },
-	write: function* ({ op, row, changed }, ctx) {
-		return yield* ctx.request({ method: 'POST', path: '/contacts',
-			body: { name: [op, typeof row.visits, row.visits, 'fus_search' in row, changed.join('+')].join(' ') } });
+	write: function* (changes, ctx) {
+		const acks = [];
+		for (const { op, row, changed } of changes) {
+			acks.push(yield* ctx.request({ method: 'POST', path: '/contacts',
+				body: { name: [op, typeof row.visits, row.visits, 'fus_search' in row, changed.join('+')].join(' ') } }));
+		}
+		return acks;
 	}
 } } } } } };`);
 			yield* f.act('create', [{ name: 'Typed', visits: 0 }]);
@@ -676,9 +685,13 @@ describe('durable model sync', () => {
 					const result = yield* ctx.request({op:'values',values:{cursor}});
 					return {rows:result.rows,cursor:'last-good'};
 				},
-				write: function* ({row}, ctx) {
-					const result = yield* ctx.request({op:'values',values:{name:row.name}});
-					return {$id:result.rows[0].id};
+				write: function* (changes, ctx) {
+					const acks = [];
+					for (const {row} of changes) {
+						const result = yield* ctx.request({op:'values',values:{name:row.name}});
+						acks.push({$id:result.rows[0].id});
+					}
+					return acks;
 				}
 			} } } } } };`
 					);

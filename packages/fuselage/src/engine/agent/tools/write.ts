@@ -44,7 +44,7 @@ const runEnd = (e: Engine, a: Authority, run: string) =>
 					const view = run_view(a, row.value);
 					return {
 						status: state,
-						...(view?.result === undefined ? {} : { result: view.result })
+						...(view?.detail === 'full' && view.result !== undefined ? { result: view.result } : {})
 					};
 				}
 				if (!runPending(state))

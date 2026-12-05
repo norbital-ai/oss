@@ -47,37 +47,3 @@ export function begin_workspace_navigation(message: string): () => void {
 	navigation?.addEventListener('navigate', navigating);
 	return stop;
 }
-
-/** A normal link retains its browser navigation, modifiers and cancellation; only its waiting state changes. */
-export function workspace_navigation(node: HTMLAnchorElement, message: string) {
-	let stop: (() => void) | undefined;
-	const click = (event: MouseEvent) => {
-		if (
-			event.defaultPrevented ||
-			event.button !== 0 ||
-			event.metaKey ||
-			event.ctrlKey ||
-			event.shiftKey ||
-			event.altKey ||
-			(node.target !== '' && node.target !== '_self') ||
-			node.hasAttribute('download')
-		)
-			return;
-		stop?.();
-		const close = begin_workspace_navigation(message);
-		stop = close;
-		queueMicrotask(() => {
-			if (event.defaultPrevented) close();
-		});
-	};
-	node.addEventListener('click', click);
-	return {
-		update(next: string) {
-			message = next;
-		},
-		destroy() {
-			node.removeEventListener('click', click);
-			stop?.();
-		}
-	};
-}

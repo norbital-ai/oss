@@ -33,5 +33,5 @@ export { memory_audit } from './audit.ts';
 export { release } from './release.ts';
 export { prune } from './checkpoint.ts';
 // a host's tests generate a fixture's migration history as `fuselage build` does
-export { prepare_migrations } from '../compiler/migrations.ts';
+export { prepare_migrations, type MigrationMode } from '../compiler/migrations.ts';
 export { runAutomation, settledRun } from './runs.ts';

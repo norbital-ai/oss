@@ -84,7 +84,7 @@ export const COLUMN_PARENT_CONTEXT = Symbol('norbital-column-parent');
 
 /**
  * The gap scale. Every stacking primitive spends it; it is exported for the same reason
- * `INSET_MX_CLASS` is — a box that cannot be a primitive still owes the same rhythm.
+ * `INSET_X_CLASS` is — a box that cannot be a primitive still owes the same rhythm.
  */
 export const GAP_CLASSES: Record<LayoutGap, string> = {
 	none: 'gap-0',
@@ -118,8 +118,8 @@ export type ScrollAxis = 'x' | 'y' | 'both';
  * This token exists for the boxes `Scroll` cannot be: it fills its parent unconditionally, so a
  * pane bounded by its own `max-height` (a popover, a collapsible) or by a fixed height (a chip
  * reel) cannot be one — and neither can an element a third-party component or a ProseMirror
- * editor owns. Those honour the same contract by naming it, the way `INSET_MX_CLASS` lets chrome
- * that cannot pad itself still keep the app inset.
+ * editor owns. Those honour the same contract by naming it, the way `INSET_X_CLASS` lets chrome
+ * that cannot use `Bound` still keep the app inset.
  */
 export const SCROLL_AXIS_CLASSES: Record<ScrollAxis, string> = {
 	// No static `overscroll-contain` here: Chrome halts scroll chaining at any contain'ed scroll
@@ -155,5 +155,3 @@ export const SCROLL_PORT_CONTEXT = Symbol('layout.scroll-port');
 export type ScrollPort = { readonly element: HTMLElement | null };
 /** Full-bleed chrome with its own vertical rhythm (`PageHeader`). */
 export const INSET_X_CLASS = 'px-4 sm:px-6';
-/** Chrome that draws its own background and so cannot pad itself (tab list). */
-export const INSET_MX_CLASS = 'mx-4 sm:mx-6';

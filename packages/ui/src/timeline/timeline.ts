@@ -26,6 +26,11 @@ export const TIMELINE_ICON: Readonly<Record<TimelineAction, GlyphName>> = {
 	rollback: 'rotateCcw',
 	step: 'fieldTime'
 };
+/** Interactive affordance on a timeline entry: in-place disclosure (`expand`) or selecting/opening (`pick`). */
+export type TimelineInteraction =
+	| { readonly kind: 'expand'; readonly expanded: boolean; readonly ontoggle: () => void }
+	| { readonly kind: 'pick'; readonly onpick: () => void };
+
 /** One entry on a vertical timeline: an icon node, a header line (title and/or quiet metadata parts), and optional payload or body below. */
 export type TimelineEntry = {
 	/** Stable list key for this entry. */
@@ -52,12 +57,8 @@ export type TimelineEntry = {
 	readonly mark?: { readonly text: string; readonly warn?: boolean; readonly variant?: BadgeVariant };
 	/** The entry the view shows now. */
 	readonly current?: boolean;
-	/** Disclosure state when the entry expands in place; omit for always-open or header-only entries. */
-	readonly expanded?: boolean;
-	/** Toggles an expandable entry in place. */
-	readonly ontoggle?: () => void;
-	/** Picking the entry (opens a record or selects a revision). */
-	readonly onpick?: () => void;
+	/** Interactive affordance: either in-place disclosure (`expand`) or picking the entry (`pick`). */
+	readonly interaction?: TimelineInteraction;
 	/** The entry's own `data-*` hooks. */
 	readonly data?: Readonly<Record<`data-${string}`, string | number | boolean>>;
 };

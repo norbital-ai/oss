@@ -1,6 +1,6 @@
 // Administrator settings reads and decoded identity/secret operations.
 import { sql } from '../../engine/db/sql.ts';
-import { Effect, Option, Schema } from 'effect';
+import { Effect, Schema } from 'effect';
 import type { EngineError } from '../../engine/errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import type { SecretsShape } from '../../engine/secrets.ts';
@@ -15,10 +15,8 @@ import {
 	type IntegrationScope
 } from '../../decl/runtime/integration.ts';
 import {
-	decodeClassifierConfig,
-	decodeListeningScope,
-	type ClassifierConfig,
-	type ListeningScope
+	ClassifierConfig,
+	ListeningScope
 } from '../../engine/integrations/scope.ts';
 import type { Fields } from '@norbital-ai/store/kind';
 import { SYSTEM } from '../../system/index.ts';
@@ -47,8 +45,8 @@ const InstanceRow = Schema.Struct({
 	integration: Schema.String,
 	owner: nullableText,
 	active: Schema.Boolean,
-	listen: Schema.NullOr(Schema.Json),
-	classifier: Schema.NullOr(Schema.Json),
+	listen: Schema.NullOr(ListeningScope),
+	classifier: Schema.NullOr(ClassifierConfig),
 	status: Schema.Json,
 	configuration: Schema.Json,
 	revision: Schema.Number
@@ -57,7 +55,7 @@ const EnvoyChannelRow = Schema.Struct({
 	id: Schema.String,
 	envoy: Schema.String,
 	integration: Schema.String,
-	scope: Schema.NullOr(Schema.Json),
+	scope: Schema.NullOr(ListeningScope),
 	group_messages: Schema.NullOr(Schema.Literals(['disabled', 'mention_or_reply', 'all'])),
 	active: Schema.Boolean,
 	revision: Schema.Number
@@ -65,13 +63,13 @@ const EnvoyChannelRow = Schema.Struct({
 const EnvoyRow = Schema.Struct({
 	id: Schema.String,
 	name: Schema.String,
-	audience: Schema.String,
+	audience: Schema.Literals(['public', 'private']),
 	task: Schema.String,
 	policies: Schema.Array(Schema.String),
-	group_messages: Schema.String,
-	delegation: Schema.String,
+	group_messages: Schema.Literals(['disabled', 'mention_or_reply', 'all']),
+	delegation: Schema.Literals(['enabled', 'disabled']),
 	triage: Schema.Boolean,
-	dm: Schema.String,
+	dm: Schema.Literals(['union', 'envoy']),
 	active: Schema.Boolean
 });
 const decode = <A>(schema: Schema.Decoder<A>, rows: unknown) =>
@@ -253,31 +251,26 @@ export const settings = Effect.fn('shell.settings')(function* (
 		envoys: runtimeEnvoys.map((e) => ({
 			id: e.id,
 			name: e.name,
-			audience: e.audience === 'public' ? ('public' as const) : ('private' as const),
+			audience: e.audience,
 			task: e.task,
 			policies: e.policies,
-			group_messages:
-				e.group_messages === 'disabled' || e.group_messages === 'all'
-					? e.group_messages
-					: ('mention_or_reply' as const),
-			delegation: e.delegation === 'enabled' ? ('enabled' as const) : ('disabled' as const),
+			group_messages: e.group_messages,
+			delegation: e.delegation,
 			triage: e.triage,
-			dm: e.dm === 'envoy' ? ('envoy' as const) : ('union' as const),
+			dm: e.dm,
 			active: e.active
 		})),
 		envoy_channels: runtimeChannels.map((c) => ({
 			id: c.id,
 			envoy: c.envoy,
 			integration: c.integration,
-			scope: Option.getOrElse(decodeListeningScope(c.scope), () => null),
+			scope: c.scope,
 			group_messages: c.group_messages,
 			active: c.active,
 			revision: c.revision
 		})),
 		instances: (yield* decode(InstanceRow, instances?.rows ?? [])).map((i) => ({
 			...i,
-			listen: Option.getOrElse(decodeListeningScope(i.listen), () => null),
-			classifier: Option.getOrElse(decodeClassifierConfig(i.classifier), () => null),
 			configuration: i.configuration ?? {},
 			delivery: delivery.get(i.id) ?? idle
 		})),

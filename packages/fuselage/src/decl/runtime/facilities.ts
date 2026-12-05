@@ -23,6 +23,7 @@ import type {
 	InstanceId,
 	IntegrationName,
 	Is,
+	IsUnion,
 	PolicyName
 } from '../names.ts';
 import type {
@@ -44,8 +45,7 @@ import type {
 	AutomationSpecOf,
 	DeclaredConvertTarget,
 	EmbeddingModelName,
-	IntegrationOf,
-	IsUnion
+	IntegrationOf
 } from './names.ts';
 
 // ── runs ──
@@ -117,37 +117,69 @@ export type RunTriggerView =
 			readonly name: string | null;
 			readonly agent?: true;
 	  };
-/**
- * A run as the run ledger shows it: cause and trigger, status, due and start time, progress, result
- * and error. `trigger` is null on an effect's or platform run.
- */
-export type RunRow<O = unknown> = {
+type RunRowBase = {
 	readonly id: Id<'sys_run'>;
 	readonly automation: string;
 	readonly cause: RunCause;
 	readonly trigger: RunTriggerView | null;
-	readonly status: RunStatus;
 	readonly due_at: Instant;
-	readonly started: Instant | null;
 	readonly progress: { readonly ratio: number | null; readonly text: string | null } | null;
-	readonly result?: O;
-	readonly error: {
-		readonly code: string;
-		readonly message?: string;
-		readonly field?: string;
-		readonly row?: number;
-		readonly rows?: readonly number[];
-		readonly rule?: string;
-		readonly data?: { readonly request_id: RequestId };
-		readonly records?: readonly {
-			readonly model: string;
-			readonly id: string;
-			readonly fields: readonly string[];
-		}[];
-		readonly invocation?: string;
-	} | null;
 	readonly attempt_count: number;
 };
+/** Structured failure detail recorded on a failed or stopped run. */
+export type RunError =
+	| {
+			readonly code: 'conflict';
+			readonly message?: string;
+			readonly records: readonly {
+				readonly model: string;
+				readonly id: string;
+				readonly fields: readonly string[];
+			}[];
+	  }
+	| {
+			readonly code: 'unknown';
+			readonly message?: string;
+			readonly invocation: string;
+	  }
+	| {
+			readonly code: string;
+			readonly message?: string;
+			readonly field?: string;
+			readonly row?: number;
+			readonly rows?: readonly number[];
+			readonly rule?: string;
+			readonly data?: { readonly request_id: RequestId };
+	  };
+/**
+ * A run as the run ledger shows it: cause and trigger, status, due and start time, progress, result
+ * and error. `trigger` is null on an effect's or platform run.
+ */
+export type RunRow<O = unknown> =
+	| (RunRowBase & {
+			readonly status: 'queued' | 'skipped';
+			readonly started: null;
+			readonly result?: never;
+			readonly error: null;
+	  })
+	| (RunRowBase & {
+			readonly status: 'running' | 'waiting';
+			readonly started: Instant;
+			readonly result?: never;
+			readonly error: null;
+	  })
+	| (RunRowBase & {
+			readonly status: 'succeeded';
+			readonly started: Instant | null;
+			readonly result?: O;
+			readonly error: null;
+	  })
+	| (RunRowBase & {
+			readonly status: 'failed' | 'stopped';
+			readonly started: Instant | null;
+			readonly result?: never;
+			readonly error: RunError;
+	  });
 /** The input declared by an automation. Sync controls are native operations, never authored starts. */
 export type StartInput<A> = A extends AutomationName
 	? AutomationSpecOf<A> extends { input: infer I }

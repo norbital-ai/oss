@@ -7,6 +7,29 @@ and goes full screen from its header.
 -->
 <script lang="ts" module>
 	import type { Snippet } from 'svelte';
+	import { writable } from 'svelte/store';
+
+	/** Open sheets, innermost last; Esc closes only the last. */
+	export const openSheets: object[] = [];
+
+	/** Bumped on every push and pop so a sheet's depth and topmost state stay reactive. */
+	export const sheetRevision = writable(0);
+
+	/** Push a sheet without ever leaving a duplicate in the stack. */
+	export const pushSheet = (sheet: object): void => {
+		const index = openSheets.indexOf(sheet);
+		if (index >= 0) openSheets.splice(index, 1);
+		openSheets.push(sheet);
+		sheetRevision.update((value) => value + 1);
+	};
+
+	/** Remove a sheet by identity; an absent sheet never removes the topmost other one. */
+	export const popSheet = (sheet: object): void => {
+		const index = openSheets.indexOf(sheet);
+		if (index < 0) return;
+		openSheets.splice(index, 1);
+		sheetRevision.update((value) => value + 1);
+	};
 
 	/** The props of `Sheet`: `open`, the side, the title or header, actions and body. */
 	export type SheetProps = {
@@ -51,12 +74,6 @@ and goes full screen from its header.
 	import { TAB_LEVEL } from '../tabs/level.js';
 	import { cn, ui_text } from '../utils.js';
 	import { watchKeyboard } from './keyboard.js';
-	import {
-		openSheets,
-		popSheet,
-		pushSheet,
-		sheetRevision,
-	} from './dismiss.js';
 
 	let {
 		open = $bindable(false),
@@ -70,7 +87,17 @@ and goes full screen from its header.
 		class: className,
 		memory
 	}: SheetProps = $props();
-	let shown = $state(open);
+	type Presence =
+		| { readonly kind: 'closed' }
+		| { readonly kind: 'open' }
+		| {
+				readonly kind: 'leaving';
+				readonly gen: number;
+				readonly animations: readonly Animation[];
+				readonly notify: boolean;
+		  };
+	let presence = $state.raw<Presence>(open ? { kind: 'open' } : { kind: 'closed' });
+	const shown = $derived(presence.kind !== 'closed');
 	let depth = $state(0);
 	const t = ui_text();
 	const me = {};
@@ -92,23 +119,28 @@ and goes full screen from its header.
 	setContext(TAB_LEVEL, undefined);
 	setContext('ui.views.record', undefined);
 
+	/** A close this sheet was asked for (not the owner closing it): the owner hears after the panel has left. */
+	let pendingNotify = false;
+	let leaveGen = 0;
+
 	// closing never asks: a form keeps its draft in this browser, and reopening the record resumes it
 	const close = () => {
-		asked = true;
+		pendingNotify = true;
 		open = false;
 	};
-	let leaving: Animation[] = [];
 	function cancelLeaving() {
-		for (const anim of leaving) anim.cancel();
-		leaving = [];
-		closing = false;
+		leaveGen += 1;
+		if (presence.kind === 'leaving') {
+			for (const anim of presence.animations) anim.cancel();
+		}
+		pendingNotify = false;
 	}
 	watch(
 		() => open,
 		(isOpen) => {
 			if (!isOpen) return void leave();
 			cancelLeaving();
-			shown = true;
+			presence = { kind: 'open' };
 			watchKeyboard();
 			pushSheet(me);
 			depth = openSheets.length - 1;
@@ -123,20 +155,16 @@ and goes full screen from its header.
 	/** A phone's sheet rises from the bottom; a wide screen's slides in from its edge. */
 	const shift = () => ({ x: wide.current ? (right ? 16 : -16) : 0, y: wide.current ? 0 : 16 });
 	let scrim = $state<HTMLElement | null>(null);
-	let closing = false;
-	/** A close this sheet was asked for (not the owner closing it): the owner hears after the panel has left. */
-	let asked = false;
 	/** A phone's sheet drops away; a wide screen's slides out to its edge. In a DOM without WAAPI it closes at once. */
 	async function leave() {
-		if (closing || !shown) return;
-		closing = true;
+		if (presence.kind !== 'open') return;
+		const notify = pendingNotify;
+		pendingNotify = false;
+		const gen = ++leaveGen;
 		const finish = () => {
-			closing = false;
-			if (!open) shown = false;
-			if (asked) {
-				asked = false;
-				on_open_change?.(false);
-			}
+			if (gen !== leaveGen) return;
+			presence = { kind: 'closed' };
+			if (notify) on_open_change?.(false);
 		};
 		const { x, y } = shift();
 		const frames = [
@@ -160,10 +188,9 @@ and goes full screen from its header.
 					})
 				: null;
 		if (still.current || (moves === null && fades === null)) return finish();
-		const active = [moves, fades].filter((a): a is Animation => a !== null);
-		leaving = active;
-		await Promise.allSettled(active.map((a) => a.finished));
-		if (leaving === active) leaving = [];
+		const animations = [moves, fades].filter((a): a is Animation => a !== null);
+		presence = { kind: 'leaving', gen, animations, notify };
+		await Promise.allSettled(animations.map((a) => a.finished));
 		finish();
 	}
 	// its width and full-screen state, as this browser last left a sheet of this name

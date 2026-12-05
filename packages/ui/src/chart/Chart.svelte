@@ -8,7 +8,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 <script lang="ts" module>
 	import type { Json, UiContext } from '../client/contract.js';
 	import type { ModelKey } from '../model/types.js';
-	import type { ViewSource } from '../read/source.js';
+	import type { ViewSource } from './series.js';
 	/** `of` is a model, an aggregate's page of buckets, a declared query's rows or page, or rows; `y` names numbers (`count`, `sum.amount`). */
 	type ChartProps = {
 		/** The page context (`ctx`), passed whole. */
@@ -50,9 +50,8 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 	import { curveStepAfter } from 'd3-shape';
 	import { fuselage_of } from '../client/context.js';
 	import { humanize, msg } from '../text/messages.js';
-	import { series } from './series.js';
+	import { series, sourceState, type SourceRows } from './series.js';
 	import ReadGate from '../read/ReadGate.svelte';
-	import { sourceState, type SourceRows } from '../read/source.js';
 	import type { ReadState } from '../read/state.js';
 
 	let {
@@ -80,10 +79,12 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 		tickLabelProps: { stroke: 'none', strokeWidth: 0, 'font-family': chartFont }
 	};
 	const xAxis = { ...axis, tickSpacing: 80 };
+	type PlotMeasure =
+		| { readonly status: 'pending' }
+		| { readonly status: 'measured'; readonly width: number; readonly height: number }
+		| { readonly status: 'settled_empty' };
 	let plotEl = $state<HTMLDivElement | null>(null);
-	let plotWidth = $state(0);
-	let plotHeight = $state(0);
-	let measureSettled = $state(false);
+	let plotMeasure = $state.raw<PlotMeasure>({ status: 'pending' });
 	$effect(() => {
 		const el = plotEl;
 		if (el === null) return;
@@ -91,12 +92,10 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 		let frame = 0;
 		const measure = () => {
 			const rect = el.getBoundingClientRect();
-			const w = Math.round(rect.width || el.clientWidth);
-			const h = Math.round(rect.height || el.clientHeight);
-			if (w > 0) plotWidth = w;
-			if (h > 0) plotHeight = h;
-			if (w > 0 && h > 0) {
-				measureSettled = true;
+			const width = Math.round(rect.width || el.clientWidth);
+			const height = Math.round(rect.height || el.clientHeight);
+			if (width > 0 && height > 0) {
+				plotMeasure = { status: 'measured', width, height };
 				return true;
 			}
 			return false;
@@ -110,7 +109,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 		const retry = (remaining: number) => {
 			if (cancelled || measure()) return;
 			if (remaining <= 0) {
-				measureSettled = true;
+				if (plotMeasure.status === 'pending') plotMeasure = { status: 'settled_empty' };
 				return;
 			}
 			frame = requestAnimationFrame(() => retry(remaining - 1));
@@ -133,9 +132,11 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 		};
 	});
 	const chartSize = $derived(
-		plotWidth > 0 && plotHeight > 0 ? { width: plotWidth, height: plotHeight } : {}
+		plotMeasure.status === 'measured'
+			? { width: plotMeasure.width, height: plotMeasure.height }
+			: {}
 	);
-	const plotBusy = $derived(!measureSettled && (plotWidth === 0 || plotHeight === 0));
+	const plotBusy = $derived(plotMeasure.status === 'pending');
 	const ys = $derived(typeof y === 'string' ? [y] : [...y]);
 	// a model chart's `y` names a measure the aggregate answers, never a bare field
 	const unmeasured = $derived(
@@ -240,7 +241,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 												right: 28,
 												left: Math.min(
 													320,
-													(plotWidth > 0 ? plotWidth : Infinity) * 0.4,
+													(plotMeasure.status === 'measured' ? plotMeasure.width : Infinity) * 0.4,
 													Math.max(80, ...data.map((row) => String(row[x] ?? '').length * 7 + 16))
 												)
 											}

@@ -26,17 +26,22 @@
 	} = $props();
 
 	const view = observe_once(() => api.invitation(id));
-	let busy = $state(false);
-	let error = $state<string | null>(null);
+	let submission = $state<
+		| { readonly kind: 'idle' }
+		| { readonly kind: 'submitting' }
+		| { readonly kind: 'failed'; readonly message: string }
+	>({ kind: 'idle' });
+	const busy = $derived(submission.kind === 'submitting');
 
 	const accept = Effect.fn('Invite.accept')(function* () {
-		if (busy) return;
-		busy = true;
-		error = null;
+		if (submission.kind === 'submitting') return;
+		submission = { kind: 'submitting' };
 		const r = yield* Effect.result(api.accept(id));
-		busy = false;
-		if (r._tag === 'Success') location.assign(based('/'));
-		else error = r.failure.message;
+		if (r._tag === 'Success') {
+			location.assign(based('/'));
+		} else {
+			submission = { kind: 'failed', message: r.failure.message };
+		}
 	});
 </script>
 
@@ -64,7 +69,9 @@
 				{view.current.email ?? view.current.phone}.
 			{/if}
 		</p>
-		<p role="alert" class="access-error text-sm text-destructive">{error ?? ''}</p>
+		<p role="alert" class="access-error text-sm text-destructive">
+			{submission.kind === 'failed' ? submission.message : ''}
+		</p>
 		{#if view.loading || view.current?.status === 'open'}
 			<Button
 				class="access-action w-full"

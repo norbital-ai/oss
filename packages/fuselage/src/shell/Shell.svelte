@@ -219,13 +219,22 @@
 	/** The page's URL as the workspace names it: without the base path the host serves it under. */
 	const here = () => logical(location.href) ?? new URL(location.href);
 	let url = $state(here());
-	let boot = $state<ShellBoot | null>(null);
+	type BootFailure = { readonly code: string; readonly message: string; readonly status: number };
+	type BootLifecycle =
+		| { readonly status: 'booting'; readonly guest: ShellBoot['workspace'] | null }
+		| { readonly status: 'ready'; readonly boot: ShellBoot; readonly fuselage: ShellFuselage }
+		| {
+				readonly status: 'failed';
+				readonly failure: BootFailure;
+				readonly guest: ShellBoot['workspace'] | null;
+		  };
+	let bootState = $state.raw<BootLifecycle>({ status: 'booting', guest: null });
+	const boot = $derived(bootState.status === 'ready' ? bootState.boot : null);
+	const fuselage = $derived(bootState.status === 'ready' ? bootState.fuselage : null);
+	const failure = $derived(bootState.status === 'failed' ? bootState.failure : null);
 	/** A later boot's answer for the host's sidebar notice, read again as a notice arrives (a maintenance scheduled). */
 	let refreshed = $state<Pick<ShellBoot, 'notice'> | null>(null);
 	const configuration = $derived(boot?.admin === true ? systemUiIntent(url) : null);
-	// a signed-out caller's boot is refused, but names the workspace the access pages show
-	let guest = $state<ShellBoot['workspace'] | null>(null);
-	let fuselage = $state.raw<ShellFuselage | null>(null);
 	const personalRead = $derived(
 		fuselage === null || boot?.actor?.kind !== 'member'
 			? null
@@ -269,12 +278,13 @@
 	);
 	const personal = $derived(personalRead?.current?.sys_user.rows[0]);
 	const workspace = $derived(
-		boot === null
-			? guest
-			: {
-					...boot.workspace,
-					name: personalRead?.current?.sys_workspace.rows[0]?.name ?? boot.workspace.name
+		bootState.status === 'ready'
+			? {
+					...bootState.boot.workspace,
+					name:
+						personalRead?.current?.sys_workspace.rows[0]?.name ?? bootState.boot.workspace.name
 				}
+			: bootState.guest
 	);
 	const languages = $derived(workspace?.languages ?? config.manifest.workspace.languages);
 	const viewerBoot = $derived(
@@ -424,13 +434,14 @@
 	// Memoize the shell's view and page contexts against `fuselage`/`boot` so URL and `?record=` stack
 	// updates never hand fresh object references to mounted pages or underlying record sheets.
 	const sharedViewContext = $derived(
-		fuselage === null || boot === null ? null : view_client(fuselage, boot.read_catalog, boot.catalog)
+		bootState.status === 'ready'
+			? view_client(bootState.fuselage, bootState.boot.read_catalog, bootState.boot.catalog)
+			: null
 	);
 	const viewContext = () => {
 		if (sharedViewContext === null) throw new Error('The workspace shell has not booted.');
 		return sharedViewContext;
 	};
-	let failure = $state<{ code: string; message: string; status: number } | null>(null);
 	let agentRequest = $state<AgentRequest | null>(null);
 	// Norbius is `?agent=<conversation>` (`new`: a new one) beside any `?record=` stack, as the record sheets are: opening
 	// it pushes the param, closing removes it, a switch of conversation replaces it; a reload, back, forward or a shared
@@ -488,7 +499,7 @@
 	const ui: UiContext['ui'] = {
 		landmarks: {
 			get activeToolbar() {
-				return tourToolbar;
+				return tourPresentation?.toolbar ?? null;
 			},
 			anchor(key) {
 				return tourAnchor(key ? 'page:' + url.pathname + '#' + key : undefined);
@@ -687,15 +698,19 @@
 	/** The member's page while their standing is asked again: hidden, never painted, until it is confirmed. */
 	let concealed = $state(false);
 	let requestDeny: ((error: ShellError) => void) | null = null;
+	const lastGuest = () =>
+		bootState.status === 'ready' ? bootState.boot.workspace : bootState.guest;
 	/** A confirmed denial: the page, its client's rows and retained answers go, and the denial shows. */
 	const deny = (error: ShellError) =>
 		Effect.gen(function* () {
 			const closing = pageScope;
 			pageScope = null;
-			boot = null;
-			fuselage = null;
 			concealed = false;
-			failure = { code: error.code, message: error.message, status: error.status };
+			bootState = {
+				status: 'failed',
+				failure: { code: error.code, message: error.message, status: error.status },
+				guest: lastGuest()
+			};
 			if (closing !== null) yield* Scope.close(closing, Exit.void);
 		});
 	const load = (app: string | undefined, kiosk: string | null) =>
@@ -703,23 +718,30 @@
 			const result = yield* Effect.result(api.boot(app, kiosk ?? undefined));
 			if (result._tag === 'Failure') {
 				// a failure that names no workspace keeps the one the last boot named
-				guest = result.failure.workspace ?? boot?.workspace ?? guest;
-				boot = null;
-				if (result.failure.status === 401 && !printing && !is_open_route(config.manifest, current))
+				const nextGuest = result.failure.workspace ?? lastGuest();
+				if (result.failure.status === 401 && !printing && !is_open_route(config.manifest, current)) {
+					bootState = { status: 'booting', guest: nextGuest };
 					navigate(`/sign-in?next=${encodeURIComponent(url.pathname + url.search)}`, true);
-				else if (
+				} else if (
 					!(
 						(result.failure.status === 401 &&
 							(current.kind === 'sign_in' || current.kind === 'invite')) ||
 						((result.failure.status === 402 || result.failure.status === 403) &&
 							current.kind === 'sign_in')
 					)
-				)
-					failure = {
-						code: result.failure.code,
-						message: result.failure.message,
-						status: result.failure.status
+				) {
+					bootState = {
+						status: 'failed',
+						failure: {
+							code: result.failure.code,
+							message: result.failure.message,
+							status: result.failure.status
+						},
+						guest: nextGuest
 					};
+				} else {
+					bootState = { status: 'booting', guest: nextGuest };
+				}
 				return;
 			}
 			if (pageScope !== null) yield* Scope.close(pageScope, Exit.void);
@@ -738,6 +760,7 @@
 					const next = route(config.manifest, url, boot?.host_surfaces);
 					return next.kind === 'kiosk' ? next.kiosk : null;
 				},
+				billing_paused: () => { billingPaused = true; },
 				...(config.fetch === undefined ? {} : { fetch: config.fetch }),
 				...(config.open_stream === undefined ? {} : { open_stream: config.open_stream })
 			}).pipe(Effect.provideService(Scope.Scope, scope));
@@ -746,11 +769,9 @@
 			const live = result.success.workspace.live;
 			if (live !== undefined && window.self === window.top && !url.searchParams.has('frame'))
 				return void location.replace(`${live.replace(/\/$/, '')}/studio`);
-			failure = null;
 			running ??= result.success.client;
-			boot = result.success;
 			refreshed = null;
-			fuselage = client;
+			bootState = { status: 'ready', boot: result.success, fuselage: client };
 			environment =
 				result.success.surfaces.inbox && !embeddedCommandCenter
 					? yield* deviceSession(client.device, {
@@ -797,10 +818,14 @@
 			// a malformed host answer while booting is the same unexpected-response failure the shell API reports
 			Effect.catchTag('ProtocolFailed', () =>
 				Effect.sync(() => {
-					failure = {
-						code: 'protocol',
-						message: 'The server returned an unexpected response. Reload the page and try again.',
-						status: 200
+					bootState = {
+						status: 'failed',
+						failure: {
+							code: 'protocol',
+							message: 'The server returned an unexpected response. Reload the page and try again.',
+							status: 200
+						},
+						guest: lastGuest()
 					};
 				})
 			)
@@ -854,9 +879,9 @@
 			api.meta().pipe(
 				Effect.map((next) => {
 					refreshed = next;
-				})
-			),
-			() => {}
+				}),
+				Effect.catch((error) => Effect.logWarning('Failed to refresh workspace notice', error))
+			)
 		);
 	};
 
@@ -913,11 +938,19 @@
 
 	const sign_out = Effect.fn('Shell.sign_out')(function* () {
 		if (environment !== null) yield* environment.sign_out;
-		yield* Effect.result(api.sign_out());
+		const r = yield* Effect.result(api.sign_out());
+		if (r._tag === 'Failure') {
+			toast.error(t(r.failure.message));
+			return;
+		}
 		location.assign(based('/sign-in'));
 	});
 	const endPreview = Effect.fn('Shell.endPreview')(function* () {
-		yield* Effect.result(api.preview(null));
+		const r = yield* Effect.result(api.preview(null));
+		if (r._tag === 'Failure') {
+			toast.error(t(r.failure.message));
+			return;
+		}
 		location.reload();
 	});
 	// ⌘K (Ctrl+K) opens Norbius, or closes it when open; ⌘/ (Ctrl+/) opens the finder; ⌘B (Ctrl+B) folds the sidebar
@@ -969,35 +1002,35 @@
 	// the sidebar on wide screens; on narrow ones ui's Drawer, which closes once its user navigates (owner rule)
 	const expanded = new PersistedState('workspace-shell.sidebar-expanded', true);
 	let navOpen = $state(false);
-	let tourMenu = $state<{ open: 'more' | 'account' | null; groups?: readonly string[] } | null>(
-		null
-	);
-	let tourPanel = $state<{ panel: 'envoys' | 'connections' } | null>(null);
-	let tourScope = $state<{ open: boolean } | null>(null);
-	let tourNav = $state(false);
-	let tourToolbar = $state<{ key: string | null } | null>(null);
+	type TourPresentation = {
+		readonly menu: { readonly open: 'more' | 'account' | null; readonly groups?: readonly string[] };
+		readonly panel: { readonly panel: 'envoys' | 'connections' } | null;
+		readonly scope: { readonly open: boolean };
+		readonly nav: boolean;
+		readonly toolbar: { readonly key: string | null };
+	};
+	let tourPresentation = $state<TourPresentation | null>(null);
 	/** The mounted walkthrough, which Norbius starts with a person's goal; absent where no tour is offered. */
 	let tour = $state<{ begin(goal: string): void; start(): void } | null>(null);
 	function presentTour(target: TourTarget | null, finish = false, navigateTo?: string) {
 		if (finish) {
 			// Release controlled menus without closing the destination the user just learned.
-			if (tourNav && !narrow.current) expanded.current = true;
-			tourNav = false;
-			tourMenu = null;
-			tourPanel = null;
-			tourScope = null;
-			tourToolbar = null;
+			if (tourPresentation?.nav && !narrow.current) expanded.current = true;
+			tourPresentation = null;
 			return;
 		}
-		tourNav =
+		const nav =
 			!!target &&
 			!target.path &&
 			(!!target.groups || !!target.menu || target.id === 'more' || target.id === 'account');
-		if (narrow.current) navOpen = tourNav;
-		tourMenu = { open: target?.menu ?? null, ...(target?.groups ? { groups: target.groups } : {}) };
-		tourToolbar = { key: target?.toolbar ?? null };
-		tourScope = { open: target?.scope === true };
-		tourPanel = target?.panel ? { panel: target.panel } : null;
+		if (narrow.current) navOpen = nav;
+		tourPresentation = {
+			nav,
+			menu: { open: target?.menu ?? null, ...(target?.groups ? { groups: target.groups } : {}) },
+			toolbar: { key: target?.toolbar ?? null },
+			scope: { open: target?.scope === true },
+			panel: target?.panel ? { panel: target.panel } : null
+		};
 		const destination = target?.path ?? navigateTo;
 		if (destination && url.pathname + url.search + url.hash !== destination)
 			navigate(destination);
@@ -1080,13 +1113,15 @@
 	);
 	// an administrator's team preview from the account menu: the teams Settings lists
 	const teams = Effect.fn('Shell.teams')(function* () {
-		const r = yield* Effect.result(api.settings());
-		return r._tag === 'Success'
-			? r.success.teams.map((x) => ({ id: String(x['id']), name: String(x['name'] ?? x['id']) }))
-			: [];
+		const res = yield* api.settings();
+		return res.teams.map((x) => ({ id: String(x['id']), name: String(x['name'] ?? x['id']) }));
 	});
 	const previewTeam = Effect.fn('Shell.previewTeam')(function* (team: string) {
-		yield* Effect.result(api.preview({ team }));
+		const r = yield* Effect.result(api.preview({ team }));
+		if (r._tag === 'Failure') {
+			toast.error(t(r.failure.message));
+			return;
+		}
 		location.reload();
 	});
 	// the 48rem breakpoint base.css restates: below it the sidebar is a drawer
@@ -1197,8 +1232,15 @@
 	</div>
 {/snippet}
 
-{#snippet failedFeature()}
-	<Center><p role="alert">{t('The page could not be rendered.')}</p></Center>
+{#snippet failedFeature(error?: unknown)}
+	<Center>
+		<p role="alert">
+			{t('The page could not be rendered.')}
+			{#if error !== undefined}
+				{error instanceof Error ? error.message : String(error)}
+			{/if}
+		</p>
+	</Center>
 {/snippet}
 
 {#snippet content()}
@@ -1275,8 +1317,8 @@
 						<DeviceWall {requires} {access} native={device.geolocation?.source === 'native'} {t}>
 							<Bound size="fill" inset><Page ctx={pageContext()} /></Bound>
 						</DeviceWall>
-					{:catch}
-						{@render failedFeature()}
+					{:catch error}
+						{@render failedFeature(error)}
 					{/await}
 				{/if}
 				{#snippet failed(error)}
@@ -1295,23 +1337,23 @@
 			{@render openingFeature()}
 		{:then { default: Inbox }}
 			<Inbox ctx={pageContext()} {fuselage} {t} on_count={(n) => (waiting = n)} />
-		{:catch}
-			{@render failedFeature()}
+		{:catch error}
+			{@render failedFeature(error)}
 		{/await}
 	{:else if current.kind === 'connections' && (boot?.personal_connections?.length ?? 0) > 0 && fuselage}
 		{#await import('./integration/PersonalConnections.svelte')}
 			{@render openingFeature()}
 		{:then { default: PersonalConnections }}
 			<PersonalConnections ctx={pageContext()} {t} />
-		{:catch}
-			{@render failedFeature()}
+		{:catch error}
+			{@render failedFeature(error)}
 		{/await}
 	{:else if current.kind === 'settings' && boot?.surfaces.settings && fuselage}
 		{#await import('./settings/Settings.svelte')}
 			{@render openingFeature()}
 		{:then { default: Settings }}
 			<Settings
-				{tourPanel}
+				tourPanel={tourPresentation?.panel ?? null}
 				ctx={pageContext()}
 				{configuration}
 				{api}
@@ -1322,8 +1364,8 @@
 				read_catalog={boot.read_catalog}
 				integration_setups={config.integration_setups}
 			/>
-		{:catch}
-			{@render failedFeature()}
+		{:catch error}
+			{@render failedFeature(error)}
 		{/await}
 	{:else if current.kind === 'command_center' && commandTabs.length > 0 && boot !== null && fuselage}
 		{#await import('./command-center/CommandCenter.svelte')}
@@ -1361,13 +1403,15 @@
 					? (conversation) => agent.open({ conversation })
 					: null}
 			/>
-		{:catch}
-			{@render failedFeature()}
+		{:catch error}
+			{@render failedFeature(error)}
 		{/await}
 	{:else if current.kind === 'studio' && boot?.surfaces.studio}
 		<div class="contents" {@attach tourAnchor('studio', '[role="tab"][id$="-tab-sandbox"]')}>
 		<StudioSlot
-			bundle={boot.studio_bundle === undefined ? undefined : based(boot.studio_bundle)}
+			bundle={boot.studio_bundle === undefined
+				? undefined
+				: new URL(based(boot.studio_bundle), location.origin).href}
 			props={{
 				t,
 				locale,
@@ -1400,6 +1444,8 @@
 			{#each records as r, i (`${i}:${r.model}/${r.id}`)}
 				<RecordSheet ctx={pageContext()} model={r.model} id={r.id} on_close={() => closeRecord(i)} />
 			{/each}
+		{:catch error}
+			{@render failedFeature(error)}
 		{/await}
 	{/if}
 {/snippet}
@@ -1430,6 +1476,14 @@
 		{:else if boot !== null && fuselage !== null}
 			{#await import('./RecordPrint.svelte') then { default: RecordPrint }}
 				<RecordPrint ctx={pageContext()} model={printed.model} id={printed.id} />
+			{:catch error}
+				<span
+					hidden
+					{@attach () => {
+						console.error('Failed to load RecordPrint:', error);
+						document.documentElement.dataset['fuselagePrint'] = 'failed';
+					}}
+				></span>
 			{/await}
 		{/if}
 	{:else if failure !== null}
@@ -1505,6 +1559,11 @@
 				{@const siteKey = boot.visitor.site_key}
 				{#await import('./auth/Turnstile.svelte') then { default: Turnstile }}
 					<Turnstile site_key={siteKey} queue={challenge} />
+				{:catch error}
+					<p class="p-4 text-center text-sm text-destructive" role="alert">
+						{t('The security check could not be loaded.')}
+						{error instanceof Error ? error.message : String(error)}
+					</p>
 				{/await}
 			{/if}
 		</Cover>
@@ -1519,7 +1578,7 @@
 		{#snippet navigation(open: boolean)}
 			{#if model !== null}
 				<Nav
-					{tourMenu}
+					tourMenu={tourPresentation?.menu ?? null}
 					pinned={device.pinned === true || previewEnv}
 					app_only={previewEnv}
 					{model}
@@ -1611,10 +1670,10 @@
 				<!-- Sidebar: 16rem, or a 3rem icon rail; the rail on its edge toggles it (⌘B) -->
 				<aside
 					class="group relative shrink-0 border-r transition-[width] duration-200 ease-linear"
-					data-state={expanded.current || tourNav ? 'expanded' : 'collapsed'}
-					style="width: {expanded.current || tourNav ? '16rem' : '3rem'}"
+					data-state={expanded.current || tourPresentation?.nav ? 'expanded' : 'collapsed'}
+					style="width: {expanded.current || tourPresentation?.nav ? '16rem' : '3rem'}"
 				>
-					{@render navigation(expanded.current || tourNav)}
+					{@render navigation(expanded.current || tourPresentation?.nav === true)}
 					<button
 						type="button"
 						tabindex={-1}
@@ -1636,7 +1695,7 @@
 						{@attach tourAnchor(current.kind === 'page' ? 'page:' + url.pathname : undefined, 'h1')}
 					>
 						<AppHeader
-							scope_reveal={tourScope}
+							scope_reveal={tourPresentation?.scope ?? null}
 							compact
 							src={hero?.src ?? null}
 							icon={hero?.icon ?? null}
@@ -1780,6 +1839,16 @@
 					on_open_record={(c, id) => open_record(c, id)}
 					on_ask={boot.surfaces.agent ? (prompt) => agent.open({ prompt }) : null}
 				/>
+			{:catch error}
+				<span
+					hidden
+					{@attach () => {
+						toast.error(
+							`${t('The page could not be rendered.')} ${error instanceof Error ? error.message : String(error)}`
+						);
+						finding = false;
+					}}
+				></span>
 			{/await}
 		{/if}
 		{#if boot.surfaces.inbox && fuselage !== null}
@@ -1821,8 +1890,8 @@
 							on_conversation={agentConversation}
 							storage_key={agentMemory}
 						/>
-					{:catch}
-						{@render failedFeature()}
+					{:catch error}
+						{@render failedFeature(error)}
 					{/await}
 				{/if}
 			</Sheet>
@@ -1847,6 +1916,8 @@
 								}}
 						{t}
 					/>
+				{:catch error}
+					{@render failedFeature(error)}
 				{/await}
 			{/if}
 		</Sheet>
@@ -1859,6 +1930,16 @@
 					draft={feedbackDraft}
 					on_close={() => (feedbackOpen = false)}
 				/>
+			{:catch error}
+				<span
+					hidden
+					{@attach () => {
+						toast.error(
+							`${t('The page could not be rendered.')} ${error instanceof Error ? error.message : String(error)}`
+						);
+						feedbackOpen = false;
+					}}
+				></span>
 			{/await}
 		{/if}
 	{/if}

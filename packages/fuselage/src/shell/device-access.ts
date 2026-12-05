@@ -7,23 +7,35 @@ export type DeviceAccessState = {
 	readonly state: Access | 'unsupported';
 	readonly settings: boolean;
 };
+export class DeviceAccessFailure extends Schema.TaggedError<DeviceAccessFailure>()(
+	'DeviceAccessFailure',
+	{
+		operation: Schema.String,
+		message: Schema.String
+	}
+) {}
 export type DeviceAccess = {
 	check(requirement: DeviceRequirement): Effect.Effect<DeviceAccessState>;
-	request(requirement: DeviceRequirement): Effect.Effect<void>;
-	open_settings(requirement: DeviceRequirement): Effect.Effect<void>;
+	request(requirement: DeviceRequirement): Effect.Effect<void, DeviceAccessFailure>;
+	open_settings(requirement: DeviceRequirement): Effect.Effect<void, DeviceAccessFailure>;
 };
-class DeviceAccessFailure extends Schema.TaggedError<DeviceAccessFailure>()('DeviceAccessFailure', {
-	operation: Schema.String
-}) {}
-const attempt = <A>(operation: string, promise: () => Promise<A>, fallback: A) =>
+const invoke = <A>(operation: string, promise: () => Promise<A>) =>
 	Effect.tryPromise({
 		try: promise,
-		catch: () => new DeviceAccessFailure({ operation })
-	}).pipe(Effect.catch(() => Effect.succeed(fallback)));
+		catch: (cause) =>
+			new DeviceAccessFailure({
+				operation,
+				message: cause instanceof Error ? cause.message : String(cause)
+			})
+	}).pipe(Effect.tapError((error) => Effect.logWarning(`Device access ${operation} failed`, error)));
+const probe = <A>(operation: string, promise: () => Promise<A>, fallback: A) =>
+	invoke(operation, promise).pipe(
+		Effect.catchTag('DeviceAccessFailure', () => Effect.succeed(fallback))
+	);
 const query = (name: PermissionName) =>
 	typeof navigator === 'undefined' || navigator.permissions === undefined
 		? Effect.succeed<Access | null>(null)
-		: attempt<PermissionStatus | null>(
+		: probe<PermissionStatus | null>(
 				'permissions.query',
 				() => navigator.permissions.query({ name }),
 				null
@@ -54,14 +66,14 @@ export function deviceAccess(device: DeviceApi): DeviceAccess {
 			const permission = native(requirement);
 			if (permission !== undefined)
 				return {
-					state: yield* attempt<Access>('native.status', () => permission.status(), 'prompt'),
+					state: yield* probe<Access>('native.status', () => permission.status(), 'prompt'),
 					settings: true
 				};
 			if (requirement === 'location' || requirement === 'location:background') {
 				if (geo === undefined) return { state: 'unsupported' as const, settings: false };
 				const backgroundPermission = geo.background;
 				if (geo.source === 'native' && backgroundPermission !== undefined) {
-					const background = yield* attempt(
+					const background = yield* probe(
 						'background.status',
 						() => backgroundPermission.status(),
 						{ enabled: false, always: false }
@@ -94,11 +106,11 @@ export function deviceAccess(device: DeviceApi): DeviceAccess {
 				settings: false
 			};
 		});
-	const request = (requirement: DeviceRequirement) =>
+	const request = (requirement: DeviceRequirement): Effect.Effect<void, DeviceAccessFailure> =>
 		Effect.gen(function* () {
 			const permission = native(requirement);
 			if (permission !== undefined) {
-				yield* attempt<Access>('native.request', () => permission.request(), 'prompt');
+				yield* invoke<Access>('native.request', () => permission.request());
 				return;
 			}
 			if (requirement === 'location' || requirement === 'location:background') {
@@ -106,41 +118,32 @@ export function deviceAccess(device: DeviceApi): DeviceAccess {
 				return;
 			}
 			if (requirement === 'notifications') {
-				if (notify)
-					yield* attempt(
-						'notifications.request',
-						() => Notification.requestPermission(),
-						'default'
-					);
+				if (notify) yield* invoke('notifications.request', () => Notification.requestPermission());
 				return;
 			}
 			if (!camera) return;
-			const stream = yield* attempt<MediaStream | null>(
-				'camera.request',
-				() => navigator.mediaDevices.getUserMedia({ video: true }),
-				null
+			const stream = yield* invoke<MediaStream>('camera.request', () =>
+				navigator.mediaDevices.getUserMedia({ video: true })
 			);
-			if (stream !== null) {
-				proven.add('camera');
-				for (const track of stream.getTracks()) track.stop();
-			}
+			proven.add('camera');
+			for (const track of stream.getTracks()) track.stop();
 		});
-	const open_settings = (requirement: DeviceRequirement) => {
+	const open_settings = (requirement: DeviceRequirement): Effect.Effect<void, DeviceAccessFailure> => {
 		const permission = native(requirement);
 		if (permission !== undefined)
-			return attempt('native.open_settings', () => permission.open_settings(), undefined);
+			return invoke('native.open_settings', () => permission.open_settings()).pipe(Effect.asVoid);
 		const background = geo?.background;
 		return (requirement === 'location' || requirement === 'location:background') &&
 			background !== undefined
-			? attempt('background.open_settings', () => background.open_settings(), undefined)
+			? invoke('background.open_settings', () => background.open_settings()).pipe(Effect.asVoid)
 			: Effect.void;
 	};
 	const table: Record<
 		DeviceRequirement,
 		{
 			check: Effect.Effect<DeviceAccessState>;
-			request: Effect.Effect<void>;
-			open_settings: Effect.Effect<void>;
+			request: Effect.Effect<void, DeviceAccessFailure>;
+			open_settings: Effect.Effect<void, DeviceAccessFailure>;
 		}
 	> = {
 		camera: {

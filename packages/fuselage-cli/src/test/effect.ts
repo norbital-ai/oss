@@ -90,8 +90,15 @@ export type TestOptions<P extends TestPorts = never> = Pick<
 		  }
 		| {
 				artifact?: never;
-				root?: string;
-				manifest?: EngineManifest;
+				root: string;
+				manifest?: never;
+				guest?: never;
+				transforms?: never;
+		  }
+		| {
+				artifact?: never;
+				root?: never;
+				manifest: EngineManifest;
 				guest?: GuestProgram;
 				transforms?: Iterable<string>;
 		  }
@@ -260,9 +267,16 @@ const readTestPack = (root: string, manifest: EngineManifest) =>
 						})
 					);
 				yield* fs.makeDirectory(dirname(shared), { recursive: true });
-				yield* fs
-					.rename(temporary, shared)
-					.pipe(Effect.catch(() => fs.remove(temporary, { recursive: true, force: true })));
+				yield* fs.rename(temporary, shared).pipe(
+					Effect.catch((error) =>
+						fs.remove(temporary, { recursive: true, force: true }).pipe(
+							Effect.tapCause(Effect.logWarning),
+							Effect.ignore,
+							Effect.andThen(fs.exists(join(shared, 'test', 'pack.json'))),
+							Effect.flatMap((raced) => (raced ? Effect.void : Effect.fail(error)))
+						)
+					)
+				);
 				yield* prune(dirname(shared), KEPT_SEEDS);
 			});
 		return yield* read_pack(join(shared, 'test'));
@@ -292,37 +306,50 @@ const migrated = (db: TenantDbShape, m: EngineManifest, migrations: MigrationBun
 export class TestWorkspace extends Context.Service<TestWorkspace, Kit>()(
 	'@norbital-ai/fuselage-cli/test/TestWorkspace'
 ) {
-	static readonly layer = <P extends TestPorts>(
+	static readonly layer = <P extends TestPorts = never>(
 		options: TestOptions<P>
 	): Layer.Layer<TestWorkspace | WorkspaceServices, KitFailure> =>
 		Layer.effectContext(
 			Effect.gen(function* () {
 				const {
-					root,
+					artifact,
+					root: _root,
+					manifest: _manifest,
+					guest: _guest,
+					transforms: _transforms,
 					db: injected,
 					pack,
+					seed,
 					guest_cpu_ms,
 					guest_meter,
 					guest_crossed,
 					...engine
 				} = options;
-				let { manifest, guest, transforms } = options;
-				const artifact = options.artifact;
-				let migrations = artifact?.migrations;
-				if (artifact !== undefined) ({ manifest, guest } = artifact);
-				// a template's tests seed from its own `test` pack (`seed/test/`) unless they pass rows or 'none'; the public
-				// `base` and the bank's `sample` are product seeds, never test fixtures
-				const testRoot =
-					options.seed === undefined &&
-					root !== undefined &&
-					(yield* FileSystem.FileSystem.pipe(
-						Effect.flatMap((fs) => fs.exists(join(root, 'seed', 'test'))),
-						Effect.provide(node),
-						Effect.mapError(invalid)
-					))
-						? root
-						: undefined;
-				if (root !== undefined) {
+				if (pack !== undefined && seed !== undefined)
+					return yield* Effect.fail(
+						new KitInvalid({ message: 'TestWorkspace: pack and seed are mutually exclusive' })
+					);
+				let manifest: EngineManifest;
+				let guest: GuestProgram | undefined;
+				let transforms: Iterable<string> | undefined;
+				let migrations: MigrationBundle | undefined;
+				let testRoot: string | undefined;
+				if (options.artifact !== undefined) {
+					({ manifest, guest, migrations } = options.artifact);
+				} else if (options.root !== undefined) {
+					const root = options.root;
+					// a template's tests seed from its own `test` pack (`seed/test/`) unless they pass rows, a pack, or 'none';
+					// the public `base` and the bank's `sample` are product seeds, never test fixtures
+					if (
+						seed === undefined &&
+						pack === undefined &&
+						(yield* FileSystem.FileSystem.pipe(
+							Effect.flatMap((fs) => fs.exists(join(root, 'seed', 'test'))),
+							Effect.provide(node),
+							Effect.mapError(invalid)
+						))
+					)
+						testRoot = root;
 					const built = yield* checked(root);
 					if (built.errors.length > 0 || built.manifest === undefined)
 						return yield* Effect.fail(
@@ -338,43 +365,41 @@ export class TestWorkspace extends Context.Service<TestWorkspace, Kit>()(
 							Effect.provide(node),
 							Effect.mapError(invalid)
 						);
+				} else {
+					({ manifest, guest, transforms } = options);
 				}
-				if (manifest === undefined)
-					return yield* Effect.fail(
-						new KitInvalid({ message: 'TestWorkspace takes a root or a manifest' })
-					);
+				const base = {
+					...engine,
+					manifest,
+					guest,
+					transforms,
+					artifact,
+					db: (m: EngineManifest) =>
+						injected === undefined
+							? TestDb.layer(m, migrations)
+							: Layer.effect(
+									TenantDb,
+									Effect.gen(function* () {
+										const db = yield* TenantDb;
+										yield* migrated(db, m, migrations);
+										return db;
+									})
+								).pipe(Layer.provide(injected)),
+					// the kit's own runner: guest code runs in this process's `node:vm` contexts
+					guests: node_guests({
+						...(guest_cpu_ms == null ? {} : { cpu_ms: guest_cpu_ms }),
+						...(guest_meter == null ? {} : { meter: guest_meter }),
+						...(guest_crossed == null ? {} : { crossed: guest_crossed })
+					}),
+					audit: memory_audit()
+				};
+				const seedRoot = testRoot;
 				const context = yield* Layer.build(
-					test_engine({
-						...engine,
-						manifest,
-						guest,
-						transforms,
-						artifact,
-						db: (m) =>
-							injected === undefined
-								? TestDb.layer(m, migrations)
-								: Layer.effect(
-										TenantDb,
-										Effect.gen(function* () {
-											const db = yield* TenantDb;
-											yield* migrated(db, m, migrations);
-											return db;
-										})
-									).pipe(Layer.provide(injected)),
-						// the kit's own runner: guest code runs in this process's `node:vm` contexts
-						guests: node_guests({
-							...(guest_cpu_ms == null ? {} : { cpu_ms: guest_cpu_ms }),
-							...(guest_meter == null ? {} : { meter: guest_meter }),
-							...(guest_crossed == null ? {} : { crossed: guest_crossed })
-						}),
-						audit: memory_audit(),
-						pack:
-							pack !== undefined
-								? () => Effect.succeed(pack)
-								: testRoot === undefined
-									? undefined
-									: (m) => testPack(testRoot, m)
-					})
+					pack !== undefined
+						? test_engine<P>({ ...base, pack: () => Effect.succeed(pack) })
+						: seedRoot !== undefined
+							? test_engine<P>({ ...base, pack: (m) => testPack(seedRoot, m) })
+							: test_engine<P>({ ...base, ...(seed === undefined ? {} : { seed }) })
 				);
 				return Context.add(context, TestWorkspace, Context.get(context, TestEngine));
 			})

@@ -219,7 +219,15 @@ export const AdminAi = Layer.effect(
 				return actor;
 			});
 		const safeListing = (listing: typeof ai.catalog) =>
-			listing.pipe(Effect.catch(() => Effect.succeed({ models: [], default: '' })));
+			listing.pipe(
+				Effect.tapCause(Effect.logWarning),
+				Effect.catch(() => Effect.succeed({ models: [], default: '' }))
+			);
+		const persistSpend = (costUsd: number, member: string | null) =>
+			recordSpend(db, costUsd, member).pipe(
+				Effect.tapCause(Effect.logWarning),
+				Effect.mapError((error) => new FacilityFailure({ kind: 'upstream', message: error.message }))
+			);
 		const resolveClass = Effect.fn('AdminAi.resolveClass')(function* (
 			model: string,
 			s: AgentSettings
@@ -264,10 +272,7 @@ export const AdminAi = Layer.effect(
 											: undefined;
 							const result = yield* ai.ask(request, chosen);
 							if (Number.isFinite(result.cost_usd) && result.cost_usd > 0) {
-								yield* recordSpend(db, result.cost_usd, actor?.member ?? null).pipe(
-									Effect.tapCause(Effect.logWarning),
-									Effect.ignore
-								);
+								yield* persistSpend(result.cost_usd, actor?.member ?? null);
 								if (Option.isSome(alerts)) yield* alerts.value.checkAiSpend;
 							}
 							return result;
@@ -287,12 +292,10 @@ export const AdminAi = Layer.effect(
 								typeof event.response.usage.cost === 'number' &&
 								Number.isFinite(event.response.usage.cost) &&
 								event.response.usage.cost > 0
-									? recordSpend(db, event.response.usage.cost, actor?.member ?? null).pipe(
+									? persistSpend(event.response.usage.cost, actor?.member ?? null).pipe(
 											Effect.andThen(
 												Option.isSome(alerts) ? alerts.value.checkAiSpend : Effect.void
-											),
-											Effect.tapCause(Effect.logWarning),
-											Effect.ignore
+											)
 										)
 									: Effect.void
 							)

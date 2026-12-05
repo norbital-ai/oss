@@ -1,6 +1,7 @@
 /** `HostApi.schema.carry`: an author's `migrations/` set on top of live's, every carried file replayed on PGlite. */
 import { Effect } from 'effect';
 import { describe, expect, it } from '@effect/vitest';
+import type { CarriedMigration } from '@norbital-ai/host-api';
 import { PgliteDb, Pristine } from '@norbital-ai/host-api/node';
 import {
 	build,
@@ -18,6 +19,16 @@ import { carry_migrations } from '../src/engine/schema/carry.ts';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
 import { migration_lines, migration_objects } from '../src/engine/schema/migrations.ts';
 
+const carriedText = (step: CarriedMigration | undefined): string => {
+	expect(step).toBeDefined();
+	if (step === undefined || !('text' in step)) throw new Error('expected text migration');
+	return step.text;
+};
+const carriedMerge = (step: CarriedMigration | undefined) => {
+	expect(step).toBeDefined();
+	if (step === undefined || !('merge' in step)) throw new Error('expected merge migration');
+	return step.merge;
+};
 const notes = (fields: SchemaSpec['tables'][string]['fields']): SchemaSpec => ({
 	tz: 'UTC',
 	currency: null,
@@ -91,7 +102,7 @@ describe('schema.carry', () => {
 					clashes: [],
 					at: 0
 				});
-				const sql = step?.text ?? '';
+				const sql = carriedText(step);
 				expect(sql).toContain('-- 0003_schema.sql:');
 				// the table's history schema lists every column, whoever added it
 				expect(sql).toMatch(/fus_history_register\('notes','[^']*"archived"[^']*"priority"/);
@@ -119,10 +130,11 @@ describe('schema.carry', () => {
 				live: migrationsOf([first, merged], ben),
 				line: [migrationsOf([first, { ...written, sql: mine }], cai)]
 			});
-			expect(step?.text).toBeUndefined();
-			expect(step?.merge?.base).toBe(written.sql);
-			expect(step?.merge?.theirs).toBe(mine);
-			expect(step?.merge?.ours).toMatch(/fus_history_register\('notes','[^']*"level"[^']*"priority"/);
+			expect(step !== undefined && 'text' in step).toBe(false);
+			const mergedStep = carriedMerge(step);
+			expect(mergedStep.base).toBe(written.sql);
+			expect(mergedStep.theirs).toBe(mine);
+			expect(mergedStep.ours).toMatch(/fus_history_register\('notes','[^']*"level"[^']*"priority"/);
 			expect(step?.clashes).toEqual([]);
 		})
 	);
@@ -156,8 +168,8 @@ describe('schema.carry', () => {
 				[
 					first,
 					merged,
-					fileOf('0003_schema.sql', steps[0]?.text),
-					fileOf('0004_schema.sql', steps[1]?.text)
+					fileOf('0003_schema.sql', carriedText(steps[0])),
+					fileOf('0004_schema.sql', carriedText(steps[1]))
 				],
 				(yield* read_snapshot(steps[1]?.snapshot ?? '')).schema
 			);
@@ -208,7 +220,7 @@ describe('schema.carry', () => {
 			expect(step?.clashes).toEqual([
 				'Your data step uses notes.size, which changed on live after your work started.'
 			]);
-			expect(step?.merge?.theirs).toContain('"score" = "size" + 1');
+			expect(carriedMerge(step).theirs).toContain('"score" = "size" + 1');
 		})
 	);
 	it.live('carries what no schema explains as it stands: a file by hand, in its place in the line', () =>
@@ -231,7 +243,7 @@ describe('schema.carry', () => {
 				clashes: []
 			});
 			yield* proved(
-				[first, merged, fileOf('0003_tidy.sql', step?.text)],
+				[first, merged, fileOf('0003_tidy.sql', carriedText(step))],
 				(yield* read_snapshot(step?.snapshot ?? '')).schema
 			);
 		})
@@ -258,8 +270,8 @@ describe('schema.carry', () => {
 				'migrations/0003_schema.sql',
 				'migrations/0004_schema.sql'
 			]);
-			expect(steps[0]?.text).toContain('add column "a"');
-			expect(steps[1]?.merge?.theirs).toContain('add column "b"');
+			expect(carriedText(steps[0])).toContain('add column "a"');
+			expect(carriedMerge(steps[1]).theirs).toContain('add column "b"');
 		})
 	);
 	it.live('a file deleted and generated again under its number speaks for the new schema', () =>
@@ -281,8 +293,8 @@ describe('schema.carry', () => {
 				]
 			});
 			expect(step?.at).toBe(2);
-			expect(step?.text).toContain('add column "b"');
-			expect(step?.text).not.toContain('add column "a"');
+			expect(carriedText(step)).toContain('add column "b"');
+			expect(carriedText(step)).not.toContain('add column "a"');
 		})
 	);
 	it.live('fails when the generator cannot write the author’s migration on live', () =>

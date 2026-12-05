@@ -1,5 +1,38 @@
 import type { UsageChartProps } from '../chart/UsageChart.svelte';
-import type { ReleaseBuild, ReleaseEnvironment, ReleaseVersion } from '../releases/model.js';
+
+/** The monitoring fields shared by Workspace Studio and Command Center. */
+export type ReleaseBuild = Readonly<{
+	commit: string;
+	at: string;
+	status: 'built' | 'failed';
+	message: string;
+	deployed: boolean;
+	live: boolean;
+	lines: number;
+	diagnostics: number;
+}>;
+/** How a release version was created: an ordinary deploy/merge, a rollback to an earlier `commit`, or the undo snapshot taken before a rollback. */
+export type ReleaseOrigin =
+	| Readonly<{ kind: 'release' }>
+	| Readonly<{ kind: 'rollback'; commit: string }>
+	| Readonly<{ kind: 'undo' }>;
+/** Whether live can roll back to a release version. */
+export type ReleaseRestore =
+	| Readonly<{ state: 'restorable'; checkpoint: string }>
+	| Readonly<{ state: 'discards'; checkpoint: string; since: string }>
+	| Readonly<{ state: 'replaced' }>
+	| Readonly<{ state: 'unavailable' }>;
+/** A published commit, its current-live status, provenance, and rollback state. */
+export type ReleaseVersion = Readonly<{
+	commit: string;
+	at: string;
+	message: string;
+	current: boolean;
+	origin: ReleaseOrigin;
+	restore: ReleaseRestore;
+}>;
+/** An environment's selected release and its optional public URL. */
+export type ReleaseEnvironment = Readonly<{ name: string; release: string; url: string | null }>;
 
 /** The time window shown by workspace monitoring. */
 export type WorkspaceRange = '24h' | '7d' | '30d';
@@ -24,6 +57,30 @@ export type WorkspaceMember = Readonly<{
 	active: boolean;
 	last_seen: string | null;
 }>;
+/** Background merge status for a workspace change. */
+export type WorkspaceChangeMerge =
+	| Readonly<{ state: 'scheduled'; at: string; head: string; run_at: string }>
+	| Readonly<{ state: 'queued'; at: string; head: string }>
+	| Readonly<{ state: 'running'; at: string; head: string }>
+	| Readonly<{ state: 'failed'; at: string; head: string; error: string }>
+	| Readonly<{ state: 'bounced'; kind: 'conflict' | 'check_failed'; message: string }>;
+/** Preview state for a workspace change. */
+export type WorkspaceChangePreview =
+	| Readonly<{
+			status: 'active';
+			url: string;
+			commit: string;
+			artifact: string;
+			stale: boolean;
+			destructive?: readonly string[];
+	  }>
+	| Readonly<{
+			status: 'shelved';
+			commit: string;
+			artifact: string;
+			stale: boolean;
+			destructive?: readonly string[];
+	  }>;
 export type WorkspaceChange = Readonly<{
 	id: string;
 	title: string;
@@ -32,21 +89,8 @@ export type WorkspaceChange = Readonly<{
 	created_at: string;
 	updated_at: string;
 	behind?: number;
-	merge?: Readonly<{
-		state: 'scheduled' | 'queued' | 'running' | 'failed';
-		at: string;
-		head: string;
-		error?: string;
-		run_at?: string;
-	}>;
-	preview: Readonly<{
-		url: string | null;
-		commit: string;
-		artifact: string;
-		stale: boolean;
-		shelved?: boolean;
-		destructive?: readonly string[];
-	}> | null;
+	merge?: WorkspaceChangeMerge;
+	preview: WorkspaceChangePreview | null;
 }>;
 type BuildLine = Readonly<{ at: string; level: 'info' | 'warn' | 'error'; message: string }>;
 export type WorkspaceChart = Omit<UsageChartProps, 'ctx'> & Readonly<{ group?: string }>;

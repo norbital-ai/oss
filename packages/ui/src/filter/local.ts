@@ -1,7 +1,7 @@
 // Filtering and sorting loaded local rows, with their inferred exposure.
 import type { Value } from '@norbital-ai/store/kind';
 import { BigDecimal, Option } from 'effect';
-import { type Node, type FilterClock, complete, taggedArg } from './node.js';
+import { type Node, type FilterClock, complete, isManyScope, taggedArg } from './node.js';
 import { value_object, type Kind } from '../kinds/kind.js';
 import { evaluated, bound } from './where.js';
 import type { SortKey } from './order.js';
@@ -57,17 +57,20 @@ export function matches(
 		if (!Array.isArray(related) || !related.every(value_object))
 			throw new Error('Related data must be loaded before applying this filter.');
 		const children = related.filter(value_object);
-		const hit = (child: { readonly [key: string]: Value }) =>
-			n.of.every((node) => matches(child, node, clock));
-		if (n.q === 'some') return children.some(hit);
-		if (n.q === 'none') return !children.some(hit);
-		if (n.q === 'every') return children.every(hit);
-		if (n.op === undefined || n.n === undefined || n.n === null) return false;
+		if (isManyScope(n)) {
+			const hit = (child: { readonly [key: string]: Value }) =>
+				n.of.every((node) => matches(child, node, clock));
+			if (n.q === 'some') return children.some(hit);
+			if (n.q === 'none') return !children.some(hit);
+			return children.every(hit);
+		}
+		if (n.n === null) return false;
 		let value: Value = children.length,
 			target: Value = n.n;
 		if (n.q !== 'count') {
+			const fieldName = n.field;
 			const values = children
-				.map((child) => (n.field === undefined ? null : (child[n.field] ?? null)))
+				.map((child) => child[fieldName] ?? null)
 				.filter((v) => v !== null);
 			if (n.q === 'sum' || n.q === 'avg') {
 				if (n.q === 'avg' && values.length === 0) return false;
@@ -199,7 +202,8 @@ export function sortRows<R extends { readonly [f: string]: Value }>(
 			const a = at(x) ?? null,
 				b = at(y) ?? null;
 			const c = a === b ? 0 : a === null ? 1 : b === null ? -1 : cmpVal(a, b);
-			if (c !== 0) return k.dir === 'asc' ? c : -c;
+			const dir = k.near !== undefined ? 'asc' : k.dir;
+			if (c !== 0) return dir === 'asc' ? c : -c;
 		}
 		return 0;
 	});
@@ -213,11 +217,10 @@ export function localExposure(
 ): ModelExposure {
 	const kindOf = (f: string): Kind => {
 		const v = rows.map((r) => r[f] ?? null).find((x) => x !== null);
-		return {
-			kind: typeof v === 'number' ? 'number' : typeof v === 'boolean' ? 'bool' : 'text',
-			optional: true,
-			label: labels(f)
-		};
+		const label = labels(f);
+		if (typeof v === 'number') return { kind: 'number', optional: true, label };
+		if (typeof v === 'boolean') return { kind: 'bool', optional: true, label };
+		return { kind: 'text', optional: true, label };
 	};
 	return {
 		label: [],

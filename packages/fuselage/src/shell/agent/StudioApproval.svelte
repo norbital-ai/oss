@@ -7,7 +7,13 @@
 	import { fork } from '@norbital-ai/ui/effect';
 	import { Alert, Button, Icon, PreviewFrame } from '@norbital-ai/ui';
 	import { Inline, Scroll } from '@norbital-ai/ui/layout';
-	import { impact_lines, step_name, type StudioChangeSet, type StudioView } from '@norbital-ai/host-api';
+	import {
+		impact_lines,
+		step_name,
+		type StudioChangeSet,
+		type StudioPreview,
+		type StudioView
+	} from '@norbital-ai/host-api';
 	import type { AgentRow } from '../../protocol/wire.ts';
 	import type { ShellApi } from '../api-types.ts';
 	import { date_time } from '../i18n.ts';
@@ -85,32 +91,68 @@
 		if (approvedChangeId !== undefined) return sets.find((c) => c.id === approvedChangeId);
 		if (resultChangeId !== undefined) return sets.find((c) => c.id === resultChangeId);
 		if (resultCommit !== undefined && step.tool?.studio === 'merge')
-			return sets.find((c) => c.head.startsWith(resultCommit) || c.merge?.head.startsWith(resultCommit));
+			return sets.find(
+				(c) =>
+					c.head.startsWith(resultCommit) ||
+					(c.merge !== undefined && c.merge.state !== 'bounced' && c.merge.head.startsWith(resultCommit))
+			);
 		return undefined;
 	});
 	const change = $derived(held?.op.op === 'change.merge' ? matchedChange : undefined);
 	const preview = $derived(change?.preview);
-	let previewing = $state(false);
-	let requestedPreview = $state.raw<StudioChangeSet['preview']>(null);
+	type ActiveStudioPreview = Extract<StudioPreview, { readonly status: 'active' }>;
+	let previewModal = $state<
+		{ readonly status: 'closed' } | { readonly status: 'open'; readonly data: ActiveStudioPreview }
+	>({ status: 'closed' });
+	type ApprovalPhase =
+		| { readonly status: 'pending' }
+		| { readonly status: 'submitting' }
+		| { readonly status: 'action_failed'; readonly error: string }
+		| { readonly status: 'rejected' }
+		| { readonly status: 'approved_applying' }
+		| { readonly status: 'merged' }
+		| { readonly status: 'merge_failed'; readonly error: string };
+	let phase = $state<ApprovalPhase>({ status: 'pending' });
+	const decided = $derived(
+		phase.status === 'rejected' ||
+			phase.status === 'approved_applying' ||
+			phase.status === 'merged' ||
+			phase.status === 'merge_failed'
+	);
+	const busy = $derived(phase.status === 'submitting');
 	const showPreview = Effect.fn('StudioApproval.preview')(function* () {
 		const request = held;
-		if (request?.op.op !== 'change.merge' || busy) return;
+		if (request?.op.op !== 'change.merge' || phase.status === 'submitting') return;
 		const changeId = request.op.id;
-		busy = true;
-		failed = null;
+		phase = { status: 'submitting' };
 		yield* Effect.gen(function* () {
-			const found = preview?.url != null && !preview.stale && !preview.shelved
-				? preview
-				: (yield* api.studio_run({ op: 'preview', id: changeId }))
-						.change_sets?.find((c) => c.id === changeId)?.preview;
-			if (found?.url == null || found.stale || found.shelved || found.commit !== request.head) {
-				failed = t('This request has no current preview. Ask for a new merge request.');
+			const found =
+				preview?.status === 'active' && !preview.stale
+					? preview
+					: (yield* api.studio_run({ op: 'preview', id: changeId })).change_sets?.find(
+							(c) => c.id === changeId
+						)?.preview;
+			if (found?.status !== 'active' || found.stale || found.commit !== request.head) {
+				phase = {
+					status: 'action_failed',
+					error: t('This request has no current preview. Ask for a new merge request.')
+				};
 				return;
 			}
-			requestedPreview = found;
-			previewing = true;
-		}).pipe(Effect.catch((cause) => Effect.sync(() => { failed = cause.message; })),
-			Effect.ensuring(Effect.sync(() => { busy = false; })));
+			previewModal = { status: 'open', data: found };
+			phase = { status: 'pending' };
+		}).pipe(
+			Effect.catch((cause) =>
+				Effect.sync(() => {
+					phase = { status: 'action_failed', error: cause.message };
+				})
+			),
+			Effect.ensuring(
+				Effect.sync(() => {
+					if (phase.status === 'submitting') phase = { status: 'pending' };
+				})
+			)
+		);
 	});
 	// the checkpoint's time from Studio's own record, in the workspace's zone: never the agent's wording of it
 	const when = (at: string) =>
@@ -133,60 +175,74 @@
 			? studio?.releases.find((r) => r.commit === op.commit)
 			: undefined;
 	});
+	const checkpointAt = $derived(
+		checkpoint === undefined
+			? undefined
+			: checkpoint.restore.state === 'restorable' || checkpoint.restore.state === 'discards'
+				? checkpoint.restore.checkpoint
+				: checkpoint.at
+	);
 	const short_summary = $derived(summary === undefined || summary === null ? '' : summary.length <= 240 ? summary : `${summary.slice(0, 240).replace(/\s+\S*$/, '')}…`);
 	const destructive = $derived([...new Set(held?.destructive ?? [])]);
 	const impact_details = $derived(impact === undefined ? [] : impact_lines(impact, t));
 	const data_details = $derived([...new Set(impact === undefined ? destructive.map(step_name) : impact_details.slice(0, -2))]);
-	let decided = $state<'approved' | 'rejected' | null>(null);
-	/** Keep the outcome once this approval's live switch-over settles. */
-	let ended = $state<{ readonly error?: string } | null>(null);
-	const settle = (found: StudioChangeSet | undefined) => {
-		if (found?.state === 'merged') ended = {};
-		else if (found?.merge?.state === 'failed')
-			ended = { error: found.merge.error ?? t('the merge did not reach live') };
+	const settlePhase = (found: StudioChangeSet | undefined): ApprovalPhase => {
+		if (found?.state === 'merged') return { status: 'merged' };
+		if (found?.merge?.state === 'failed') return { status: 'merge_failed', error: found.merge.error };
+		if (found?.merge?.state === 'bounced') return { status: 'merge_failed', error: found.merge.message };
+		return { status: 'approved_applying' };
 	};
 	// The same Studio view serves a new approval, an already-running merge and its eventual result.
 	$effect(() => {
-		if (ended !== null || !isMerge) return;
-		if (decided === null && !busy && held === undefined &&
-			(matchedChange?.merge !== undefined || matchedChange?.state === 'merged'))
-			decided = 'approved';
-		if (decided === 'approved') settle(matchedChange);
+		if (!isMerge) return;
+		if (phase.status === 'merged' || phase.status === 'merge_failed' || phase.status === 'rejected') return;
+		if (
+			(phase.status === 'pending' || phase.status === 'action_failed') &&
+			held === undefined &&
+			(matchedChange?.merge !== undefined || matchedChange?.state === 'merged')
+		) {
+			phase = settlePhase(matchedChange);
+		} else if (phase.status === 'approved_applying') {
+			const next = settlePhase(matchedChange);
+			if (next.status !== 'approved_applying') phase = next;
+		}
 	});
-	let busy = $state(false);
-	let failed = $state<string | null>(null);
 	const decide = (kind: 'approved' | 'rejected') =>
 		Effect.suspend(() => {
-			if (id === undefined || busy) return Effect.void;
-			busy = true;
-			failed = null;
+			if (id === undefined || phase.status === 'submitting') return Effect.void;
+			phase = { status: 'submitting' };
 			const op = held?.op;
 			return api.studio_run({ op: 'approval.decide', id, kind }).pipe(
 				Effect.match({
 					onFailure: (cause) => {
-						failed = cause.message;
+						phase = { status: 'action_failed', error: cause.message };
 					},
 					onSuccess: (view) => {
-						decided = kind;
-						if (kind === 'approved' && op?.op === 'change.merge') {
+						if (kind === 'rejected') {
+							phase = { status: 'rejected' };
+							return;
+						}
+						if (op?.op === 'change.merge') {
 							approvedChangeId = op.id;
-							settle(view.change_sets?.find((change) => change.id === op.id));
+							phase = settlePhase(view.change_sets?.find((c) => c.id === op.id));
+						} else {
+							phase = { status: 'merged' };
 						}
 					}
 				}),
 				Effect.ensuring(
 					Effect.sync(() => {
-						busy = false;
+						if (phase.status === 'submitting') phase = { status: 'pending' };
 					})
 				)
 			);
 		});
 </script>
 
-{#if held !== undefined || decided !== null}
+{#if held !== undefined || decided}
 	<section class="flex min-h-0 flex-col overflow-hidden rounded-md border border-border/70 bg-background" style="max-height: min(32rem, 60dvh)" data-approval={id} aria-label={t('Workspace update')}>
 		<p class="shrink-0 px-3 pt-3 pb-2 text-sm font-medium">
-			{t(decided !== null ? 'Workspace update' : step.tool?.studio === 'rollback' ? 'Restore this version?' : 'Apply these changes?')}
+			{t(decided ? 'Workspace update' : step.tool?.studio === 'rollback' ? 'Restore this version?' : 'Apply these changes?')}
 		</p>
 		<Scroll name={t('Change details')} axis="both" fade={false} class="min-h-0 flex-initial space-y-3 overflow-y-auto overscroll-contain px-3 pb-3 text-sm">
 			{#if summary !== undefined && summary !== null && summary !== ''}
@@ -204,9 +260,9 @@
 					</details>
 				{:else}<p class="whitespace-pre-wrap wrap-anywhere" data-role="summary">{summary}</p>{/if}
 			{/if}
-			{#if checkpoint !== undefined}
+			{#if checkpoint !== undefined && checkpointAt !== undefined}
 				<p class="text-xs text-muted-foreground">
-					{t('Restore to')} <time datetime={checkpoint.checkpoint ?? checkpoint.at}>{when(checkpoint.checkpoint ?? checkpoint.at)}</time> — {checkpoint.message}
+					{t('Restore to')} <time datetime={checkpointAt}>{when(checkpointAt)}</time> — {checkpoint.message}
 				</p>
 			{/if}
 			{#if destructive.length > 0}
@@ -215,8 +271,8 @@
 					<Alert.Description>{t('Some stored data will be removed or changed. Review the data changes before applying.')}</Alert.Description>
 				</Alert.Root>
 			{/if}
-			{#if checkpoint?.discards !== undefined}
-				<p class="text-sm text-destructive" role="alert">{t('Data written after')} {when(checkpoint.discards)} {t('will be discarded.')}</p>
+			{#if checkpoint?.restore.state === 'discards'}
+				<p class="text-sm text-destructive" role="alert">{t('Data written after')} {when(checkpoint.restore.since)} {t('will be discarded.')}</p>
 			{:else if checkpoint !== undefined}
 				<p class="text-xs text-muted-foreground">{t('Your current data will be kept.')}</p>
 			{/if}
@@ -237,22 +293,22 @@
 					<li class="flex items-start gap-2"><Icon name="lucide:timer" class="mt-px size-3.5 shrink-0" />{impact_details.at(-2)}</li>
 					<li class="flex items-start gap-2"><Icon name="lucide:history" class="mt-px size-3.5 shrink-0" />{impact_details.at(-1)}</li>
 				</ul>
-			{:else if decided === null && held !== undefined}
+			{:else if !decided && held !== undefined}
 				<p class="text-xs text-muted-foreground">{t('This updates the workspace for everyone.')}</p>
 			{/if}
 		</Scroll>
 		<div class="shrink-0 border-t border-border/60 px-3 py-2.5">
-			{#if decided === 'approved'}
+			{#if phase.status === 'approved_applying' || phase.status === 'merged' || phase.status === 'merge_failed'}
 				<Inline gap="sm" align="center" class="min-h-8 text-sm" role="status" data-outcome>
-					<Icon name={ended?.error !== undefined ? 'lucide:circle-alert' : ended === null && isMerge ? 'lucide:loader-circle' : 'lucide:circle-check'} class="size-4 shrink-0 {ended === null && isMerge ? 'animate-spin motion-reduce:animate-none' : ''}" />
-					{#if ended?.error !== undefined}
-						<span class="min-w-0 whitespace-normal text-destructive">{t('The update failed:')} {ended.error}</span>
-					{:else if ended !== null || !isMerge}
+					<Icon name={phase.status === 'merge_failed' ? 'lucide:circle-alert' : phase.status === 'approved_applying' ? 'lucide:loader-circle' : 'lucide:circle-check'} class="size-4 shrink-0 {phase.status === 'approved_applying' ? 'animate-spin motion-reduce:animate-none' : ''}" />
+					{#if phase.status === 'merge_failed'}
+						<span class="min-w-0 whitespace-normal text-destructive">{t('The update failed:')} {phase.error}</span>
+					{:else if phase.status === 'merged'}
 						<span class="min-w-0 whitespace-normal">{t('Changes applied.')}</span>
 						<Button variant="outline" class="shrink-0" onclick={() => location.reload()} data-view-live>{t('View workspace')}</Button>
 					{:else}<span class="min-w-0 whitespace-normal">{t('Applying changes… You can keep using the app.')}</span>{/if}
 				</Inline>
-			{:else if decided === 'rejected'}
+			{:else if phase.status === 'rejected'}
 				<p class="flex min-h-8 items-center text-sm text-muted-foreground" role="status">{t('Changes rejected.')}</p>
 			{:else if held !== undefined}
 				<Inline gap="xs" align="center">
@@ -261,12 +317,19 @@
 					<Button variant="ghost" disabled={busy} onclick={() => fork(decide('rejected'))}>{t(held.op.op === 'change.merge' ? 'Deny' : 'Cancel')}</Button>
 				</Inline>
 			{/if}
-			{#if failed !== null}<p class="mt-2 text-sm text-destructive" role="alert">{failed}</p>{/if}
+			{#if phase.status === 'action_failed'}<p class="mt-2 text-sm text-destructive" role="alert">{phase.error}</p>{/if}
 		</div>
 	</section>
 {/if}
 
-{#if previewing && held !== undefined && requestedPreview?.url != null}
-	<PreviewFrame src={requestedPreview.url} version={requestedPreview.artifact} label={change?.title}
-		{t} bind:expanded={previewing} on_close={() => (previewing = false)} />
+{#if previewModal.status === 'open' && held !== undefined}
+	<PreviewFrame src={previewModal.data.url} version={previewModal.data.artifact} label={change?.title}
+		{t}
+		bind:expanded={
+			() => previewModal.status === 'open',
+			(open) => {
+				if (!open) previewModal = { status: 'closed' };
+			}
+		}
+		on_close={() => (previewModal = { status: 'closed' })} />
 {/if}

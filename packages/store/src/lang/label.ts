@@ -6,11 +6,11 @@ import { Result, Schema } from 'effect';
 import { label_expression } from './label-expression.ts';
 export { label_expression, label_text_sql } from './label-expression.ts';
 
-/** The fields a record-label expression reads. */
-export function label_paths(expression: string | undefined): readonly string[] {
-	if (expression === undefined) return [];
+/** The fields a record-label expression reads, or its compilation error. */
+export function label_paths(expression: string | undefined): Result.Result<readonly string[], string> {
+	if (expression === undefined) return Result.succeed([]);
 	const compiled = label_expression(expression);
-	return 'error' in compiled ? [] : compiled.paths;
+	return 'error' in compiled ? Result.fail(compiled.error) : Result.succeed(compiled.paths);
 }
 
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;

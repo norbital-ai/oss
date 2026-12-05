@@ -96,7 +96,7 @@ const parse = (
 	};
 };
 
-export const whatsappCloud: ChatPlatform = {
+export const whatsappCloud: ChatPlatform<'webhook'> = {
 	id: 'whatsapp-cloud',
 	driver: 'whatsapp',
 	name: { en: 'WhatsApp Business Cloud', zh: 'WhatsApp Business Cloud' },
@@ -127,7 +127,7 @@ export const whatsappCloud: ChatPlatform = {
 				throw new Error('a media URL off Meta’s hosts gets no token');
 			return download(host.fetch, url, auth);
 		};
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'webhook'> = {
 			account: phoneNumberId,
 			async deliver(request, body) {
 				const handshake = verified(request, body, verifyToken, appSecret);

@@ -139,14 +139,12 @@
 		OLDER = 50;
 	let live = $state<AgentRow[]>([]),
 		older = $state<AgentRow[]>([]);
-	/** The open conversation is an envoy's integration thread: read-only. */
-	let thread = $state(false);
-	/** The open conversation is an automation's inference transcript: read-only, like a thread. */
-	let automation = $state(false);
-	/** Administrator inspection of somebody else's in-app session. */
-	let inspecting = $state(false);
+	/** Mutually exclusive access mode of the open conversation (writable, envoy thread, automation transcript, or admin inspection). */
+	let access = $state<'writable' | 'thread' | 'automation' | 'inspecting'>('writable');
+	const thread = $derived(access === 'thread');
+	const automation = $derived(access === 'automation');
 	let transcriptStatus = $state<AgentConversation['status']>('idle');
-	const read_only = $derived(thread || automation || inspecting);
+	const read_only = $derived(access !== 'writable');
 	/** The conversation's files (`sys_conversation.inputs` / `outputs`): what came in, and what its work made. */
 	type ConversationFiles = NonNullable<AgentRow['files']>;
 	let inputs = $state<ConversationFiles>([]);
@@ -440,9 +438,7 @@
 		() => conversation,
 		(id) => {
 			on_conversation?.(id);
-			thread = false;
-			automation = false;
-			inspecting = false;
+			access = 'writable';
 			transcriptStatus = 'idle';
 			notify = false;
 			// the last opened one outlives the tab; a new session (or one no longer found) forgets it
@@ -456,9 +452,14 @@
 			if (value === undefined) return;
 			live = [...value.rows];
 			from = value.from ?? null;
-			thread = value.thread === true;
-			automation = value.automation === true;
-			inspecting = value.read_only === true;
+			access =
+				value.automation === true
+					? 'automation'
+					: value.read_only === true
+						? 'inspecting'
+						: value.thread === true
+							? 'thread'
+							: 'writable';
 			transcriptStatus = value.status ?? 'idle';
 			notify = value.notify === true;
 			inputs = (value.inputs ?? []).map((file) => ({
@@ -881,10 +882,13 @@
 		);
 	}
 	let starting = $state(false);
-	/** Staging asks before a stop, and before deleting a plan that is running. */
-	let confirming = $state<'stop' | 'plan' | 'delete' | null>(null);
-	/** The conversation a confirmed delete removes. */
-	let deleting = $state<string | null>(null);
+	/** Staging asks before a stop, before deleting a plan while it runs, and before deleting a conversation. */
+	let confirming = $state<
+		| { readonly kind: 'stop' }
+		| { readonly kind: 'plan' }
+		| { readonly kind: 'delete'; readonly id: string }
+		| null
+	>(null);
 	const drafting = $derived(current?.plan?.status === 'draft');
 	const planning = $derived(mode === 'plan' || drafting);
 
@@ -898,45 +902,57 @@
 		else drafts.set(conversation, $state.snapshot({ text: draft, files: attached, stored_files, revising, mode }));
 	}
 	watch(() => [draft, attached, stored_files, revising, mode], save_draft);
-	let restart_from = $state<AgentRow | null>(null);
-	let restart_pending = $state(false);
-	let restart_error = $state<string | null>(null);
+	let restart = $state<
+		| { readonly status: 'idle' }
+		| { readonly status: 'pending'; readonly row: AgentRow }
+		| { readonly status: 'failed'; readonly row: AgentRow; readonly error: string }
+	>({ status: 'idle' });
 	function restart_chat(row: AgentRow): void {
-		if (restart_pending) return;
+		if (restart.status === 'pending') return;
 		const original = conversation;
-		restart_from = row;
-		restart_pending = true;
-		restart_error = null;
-		dispatch(Effect.gen(function* () {
-			const answer = yield* Effect.result(api.agent.restart(row.id));
-			const problem = refused(answer);
-			if (problem !== null) {
-				restart_error = problem;
-				return;
-			}
-			if (answer._tag !== 'Success' || answer.success.kind !== 'committed') {
-				restart_error = t('The chat could not be restarted.');
-				return;
-			}
-			const decoded = Schema.decodeUnknownResult(RestartChat)(answer.success.output);
-			if (decoded._tag === 'Failure') {
-				restart_error = t('The new chat could not be opened. Find it in your conversations.');
-				return;
-			}
-			if (conversation !== original) return;
-			const result = decoded.success;
-			select(result.conversation);
-			pageConversationStarted(result.conversation);
-			draft = result.message.text ?? '';
-			stored_files = [...(result.message.files ?? [])];
-			mode = result.mode === 'plan' || result.mode === 'compact' ? result.mode : null;
-			restart_from = null;
-			save_draft();
-			yield* Effect.promise(async () => {
-				await tick();
-				picker?.form?.querySelector('textarea')?.focus();
-			});
-		}).pipe(Effect.ensuring(Effect.sync(() => { restart_pending = false; }))));
+		restart = { status: 'pending', row };
+		dispatch(
+			Effect.gen(function* () {
+				const answer = yield* Effect.result(api.agent.restart(row.id));
+				const problem = refused(answer);
+				if (problem !== null) {
+					restart = { status: 'failed', row, error: problem };
+					return;
+				}
+				if (answer._tag !== 'Success' || answer.success.kind !== 'committed') {
+					restart = { status: 'failed', row, error: t('The chat could not be restarted.') };
+					return;
+				}
+				const decoded = Schema.decodeUnknownResult(RestartChat)(answer.success.output);
+				if (decoded._tag === 'Failure') {
+					restart = {
+						status: 'failed',
+						row,
+						error: t('The new chat could not be opened. Find it in your conversations.')
+					};
+					return;
+				}
+				if (conversation !== original) return;
+				const result = decoded.success;
+				select(result.conversation);
+				pageConversationStarted(result.conversation);
+				draft = result.message.text ?? '';
+				stored_files = [...(result.message.files ?? [])];
+				mode = result.mode === 'plan' || result.mode === 'compact' ? result.mode : null;
+				restart = { status: 'idle' };
+				save_draft();
+				yield* Effect.promise(async () => {
+					await tick();
+					picker?.form?.querySelector('textarea')?.focus();
+				});
+			}).pipe(
+				Effect.ensuring(
+					Effect.sync(() => {
+						if (restart.status === 'pending') restart = { status: 'idle' };
+					})
+				)
+			)
+		);
 	}
 
 	function reviseInline(row: AgentRow, text: string): void {
@@ -1141,7 +1157,7 @@
 								? Effect.sync(signal)
 								: Effect.void
 						),
-						Effect.catch(() => Effect.void)
+						Effect.catch((cause) => Effect.logWarning('Studio event stream failed', cause))
 					)
 				],
 				{ concurrency: 'unbounded', discard: true }
@@ -1254,7 +1270,7 @@
 				c.archived === true
 					? { label: t('Unarchive'), run: () => manage('unarchive', c.id) }
 					: { label: t('Archive'), run: () => manage('archive', c.id) },
-				{ label: t('Delete conversation'), run: () => ((deleting = c.id), (confirming = 'delete')) }
+				{ label: t('Delete conversation'), run: () => (confirming = { kind: 'delete', id: c.id }) }
 			]}
 		/>{/if}
 {/snippet}
@@ -1414,7 +1430,7 @@
 							running={status === 'running'}
 							on_revise={() => (mode = 'plan')}
 							on_execute={() => plan(true)}
-							on_discard={() => (status === 'running' ? (confirming = 'plan') : plan(false))}
+							on_discard={() => (status === 'running' ? (confirming = { kind: 'plan' }) : plan(false))}
 							{t}
 						/>{/if}
 					<Transcript
@@ -1457,9 +1473,9 @@
 						{revision_pending}
 						on_restart={restart_chat}
 						restart={{
-							from: restart_from?.id ?? null,
-							pending: restart_pending,
-							error: restart_error
+							from: restart.status === 'idle' ? null : restart.row.id,
+							pending: restart.status === 'pending',
+							error: restart.status === 'failed' ? restart.error : null
 						}}
 					/>
 				</div>
@@ -1469,9 +1485,9 @@
 					class="shrink-0 border-t border-border px-4 py-3 text-center text-xs text-muted-foreground"
 					data-agent-read-only
 				>
-					{automation
+					{access === 'automation'
 						? t("Read-only — an automation run's transcript, recorded as it ran.")
-						: inspecting
+						: access === 'inspecting'
 							? t("Read-only — another member's conversation.")
 							: t('Read-only — {envoy} answers this channel conversation.').replace(
 									'{envoy}',
@@ -1487,7 +1503,7 @@
 					{revision_pending} {drafting} {empty} {error} {models} chosen_model={chosenModel} on_pick_model={pickModel}
 					{meter} {catalog} {read} {nav} {entries} file_href={fileHref}
 					on_attach={attach} on_send={send} on_revise_inline={reviseInline} on_dequeue={dequeue} on_cancel_local={cancelLocal}
-					on_open_rail={openRail} on_stop={() => (confirming = 'stop')} on_resume={() => control(false)} on_export={exportConversation} />
+					on_open_rail={openRail} on_stop={() => (confirming = { kind: 'stop' })} on_resume={() => control(false)} on_export={exportConversation} />
 			{/if}
 		</div>
 		<SessionRail {ctx} {rail} bind:rail_el={railEl} bind:focus bind:navigating {conversation} {rows} {inputs} {outputs} {thread} {automation}
@@ -1508,16 +1524,16 @@
 	<Dialog.Content class="max-w-sm">
 		<Dialog.Header>
 			<Dialog.Title
-				>{confirming === 'plan'
+				>{confirming?.kind === 'plan'
 					? t('Delete this plan?')
-					: confirming === 'delete'
+					: confirming?.kind === 'delete'
 						? t('Delete this conversation?')
 						: t('Stop this response?')}</Dialog.Title
 			>
 			<Dialog.Description
-				>{confirming === 'plan'
+				>{confirming?.kind === 'plan'
 					? t('The agent stops working from it. Conversation history stays available.')
-					: confirming === 'delete'
+					: confirming?.kind === 'delete'
 						? t('Removes the conversation and its messages for good. This cannot be undone.')
 						: t(
 								'The current response will stop. Completed work is kept; queued messages are cancelled.'
@@ -1526,9 +1542,9 @@
 		</Dialog.Header>
 		<Dialog.Footer>
 			<Button variant="outline" onclick={() => (confirming = null)}
-				>{confirming === 'plan'
+				>{confirming?.kind === 'plan'
 					? t('Keep plan')
-					: confirming === 'delete'
+					: confirming?.kind === 'delete'
 						? t('Keep conversation')
 						: t('Keep working')}</Button
 			>
@@ -1537,14 +1553,14 @@
 				onclick={() => {
 					const c = confirming;
 					confirming = null;
-					if (c === 'plan') plan(false);
-					else if (c === 'delete' && deleting !== null) manage('delete', deleting);
-					else control(true);
+					if (c?.kind === 'plan') plan(false);
+					else if (c?.kind === 'delete') manage('delete', c.id);
+					else if (c?.kind === 'stop') control(true);
 				}}
 				data-confirm
-				>{confirming === 'plan'
+				>{confirming?.kind === 'plan'
 					? t('Delete plan')
-					: confirming === 'delete'
+					: confirming?.kind === 'delete'
 						? t('Delete conversation')
 						: t('Stop response')}</Button
 			>

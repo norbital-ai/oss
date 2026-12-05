@@ -4,7 +4,7 @@
 	import type { Snippet } from 'svelte';
 	import type { Json } from '../client/contract.js';
 	import type { Row, Values } from './types.js';
-	import type { Fields, Value } from '../kinds/kind.js';
+	import type { Fields } from '../kinds/kind.js';
 	import type { ModelExposure, ParserExposure } from '../kinds/context.js';
 	import { formSpec } from '../form/draft.js';
 	import { presentation } from '../kinds/registry.js';
@@ -142,12 +142,8 @@
 	import { FiberSet, Predicate, Schema } from 'effect';
 	
 	import { fork, attach } from '../effect/index.js';
-	import { by_id, first_of, page_of, request_json } from '../read/request.js';
 	import { Button } from '../primitives/button/index.js';
-	import { confirm_action } from '../primitives/dialog/confirm.js';
-	import Checkbox from '../primitives/checkbox/checkbox.svelte';
 	import * as Popover from '../primitives/popover/index.js';
-	import BulkRelation, { childFields, NO_LINKS, type Links } from './BulkRelation.svelte';
 	import { getAllContexts, tick, untrack, onDestroy } from 'svelte';
 	import Editor from '../kinds/editor.svelte';
 	import { enum_text, initial, likeWhere, problems } from '../kinds/kind.js';
@@ -193,7 +189,7 @@
 		model,
 		view,
 		catalog,
-		source = model,
+		source = model ?? '',
 		author,
 		hidden_author,
 		sortable = [],
@@ -208,8 +204,8 @@
 		ctx: UiContext;
 		viewKey?: string;
 		config?: Toolbar<R> | undefined;
-		/** The model the defaults come from; `''` for a source without one. */
-		model: string;
+		/** The model the defaults come from; omitted for a source without one. */
+		model?: string;
 		view?: ViewState;
 		catalog: { readonly [c: string]: ModelExposure };
 		/** The view popover's model (a local array's `$local`). */
@@ -235,9 +231,9 @@
 	const words = $derived(words_of(ctx));
 	const kinds = $derived(ctx.ui.kinds);
 	const cfg = $derived(config === false ? null : (config ?? {}));
-	const x = $derived(catalog[model] ?? kinds.catalog?.[model]);
+	const x = $derived(model === undefined ? undefined : (catalog[model] ?? kinds.catalog?.[model]));
 	const title = $derived(
-		cfg?.title === false ? '' : (cfg?.title ?? (model === '' ? '' : label(words, model)))
+		cfg?.title === false ? '' : (cfg?.title ?? (model === undefined ? '' : label(words, model)))
 	);
 	const about = $derived(
 		cfg?.error ?? (cfg?.description === false ? '' : (cfg?.description ?? x?.description ?? ''))
@@ -254,7 +250,7 @@
 			: (x?.label ?? []).filter((f) => likeWhere(x, [f], 'x') !== undefined)
 	);
 	// a local array (a custom view's rows) searches its own columns, even when it names the model its menu acts on
-	const local = $derived(model === '' || source !== model);
+	const local = $derived(model === undefined || source !== model);
 	const lexical = $derived(local || lexicalFields.length > 0);
 	const indexes = $derived(
 		offered && !local
@@ -271,7 +267,7 @@
 	const filterCopy = $derived(filterText(words));
 	// a model's declared search fields; a local array searches the columns it shows (the roster's people)
 	const fieldsSearched = $derived(
-		local
+		local || model === undefined
 			? Object.keys(catalog[source]?.fields ?? {}).map((f) =>
 					pathLabel(catalog, source, f, fieldWords)
 				)
@@ -357,18 +353,20 @@
 		cfg?.new !== false &&
 			(on_add !== undefined ||
 				typeof cfg?.new === 'function' ||
-				(model !== '' && x?.create !== undefined))
+				(model !== undefined && x?.create !== undefined))
 	);
 	// the page's contexts ride into the shell's sheet, which mounts outside the page (its create scope)
 	const contexts = getAllContexts();
 	// svelte-ignore state_referenced_locally
-	onDestroy(model === '' ? () => {} : offerContexts(model, contexts));
+	onDestroy(model === undefined ? () => {} : offerContexts(model, contexts));
 	const create = () =>
 		on_add
 			? on_add()
 			: typeof cfg?.new === 'function'
 				? cfg.new()
-				: open_record(model, 'new', contexts);
+				: model !== undefined
+					? open_record(model, 'new', contexts)
+					: undefined;
 	const searchHint = $derived.by(() => {
 		const f = fieldsSearched.slice(0, 3);
 		return f.length === 0
@@ -410,70 +408,8 @@
 	const told = (text: string, name: string, of: readonly unknown[]) =>
 		of.length > 1 ? `${text} · ${humanize(name)}` : text;
 	const importKey = (sync: string) => `import:${sync}`;
-	const canDelete = $derived(
-		selected !== undefined && cfg?.actions !== false && cfg?.delete !== false && x?.delete === true
-	);
-	const editFields = $derived(editableFields(x));
-	const editRelations = $derived(editableRelations(x));
-	const canUpdate = $derived(
-		selected !== undefined &&
-			cfg?.actions !== false &&
-			(editFields.length > 0 || editRelations.length > 0)
-	);
-	let editValues = $state<Values>({});
-	let editLinks = $state<Readonly<Record<string, Links>>>({});
-	// the one selected record, the only parent existing children may be linked to, unlinked from or deleted under
-	const editParent = $derived(picked.length === 1 ? picked[0] : undefined);
-	const editSet = $derived(
-		Object.fromEntries<Value>([
-			...editFields.flatMap<readonly [string, Value]>((field) =>
-				Object.hasOwn(editValues, field.name) ? [[field.name, editValues[field.name] ?? null]] : []
-			),
-			...editRelations.flatMap<readonly [string, Value]>(({ name }) => {
-				const links = editLinks[name];
-				if (links === undefined) return [];
-				const actions = Object.fromEntries(
-					Object.entries(links).filter(
-						([op, list]) => list.length > 0 && (op === 'create' || editParent !== undefined)
-					)
-				);
-				return Object.keys(actions).length === 0 ? [] : [[name, actions]];
-			})
-		])
-	);
-	const editProblems = $derived(
-		new Map([
-			...editFields.flatMap((field) =>
-				Object.hasOwn(editSet, field.name)
-					? [...problems(field.kind, editSet[field.name], field.name)]
-					: []
-			),
-			...editRelations.flatMap(({ name, child }) => {
-				const fields = childFields(kinds.catalog, child);
-				return (editLinks[name]?.create ?? []).flatMap((row, i) =>
-					fields.flatMap((field) => [
-						...problems(field.kind, row[field.name], `${name}.create.${i}.${field.name}`)
-					])
-				);
-			})
-		])
-	);
-	const editReady = $derived(
-		canUpdate && picked.length > 0 && Object.keys(editSet).length > 0 && editProblems.size === 0
-	);
-	const editorId = $props.id();
-	function chooseEdit(field: (typeof editFields)[number], chosen: boolean) {
-		editValues = chosen
-			? { ...editValues, [field.name]: initial(field.kind) }
-			: Object.fromEntries(Object.entries(editValues).filter(([name]) => name !== field.name));
-	}
-	function chooseLinks(name: string, chosen: boolean) {
-		editLinks = chosen
-			? { ...editLinks, [name]: NO_LINKS }
-			: Object.fromEntries(Object.entries(editLinks).filter(([rel]) => rel !== name));
-	}
-	type Group = 'bulk' | 'actions' | 'import' | 'general';
-	// Every menu row carries its words and handler; bulk update opens its native editor inline.
+	type Group = 'actions' | 'import' | 'general';
+	// Every menu row carries its words and handler; bulk edit/delete live in the selection footer/dock.
 	type Entry = {
 		key: string;
 		landmark?: string;
@@ -485,9 +421,7 @@
 		why: string | null;
 		button: string;
 		act: () => Effect.Effect<unknown, Error> | void;
-		saved?: string;
 		danger?: true;
-		form?: { callable: string };
 		/** A file sync's import: its run's progress and findings show on this row. */
 		sync?: string;
 	};
@@ -495,6 +429,7 @@
 		const ids = [...picked];
 		const selectFirst = msg(words, 'view.selectRows');
 		const run = msg(words, 'view.run');
+		const modelName = model;
 		return [
 			...items.map((item): Entry => ({
 				key: `item:${item.name}`,
@@ -510,69 +445,73 @@
 				act: () => item.run([...picked]),
 				...(item.description === undefined ? {} : { hint: item.description })
 			})),
-			...remotes.map((r): Entry => ({
-				key: `sync:${r.name}`,
-				group: 'import',
-				glyph: 'sync',
-				text: told(msg(words, 'view.sync'), r.name, remotes),
-				hint: msg(words, 'view.syncFrom', {
-					source: humanize(r.with)
-				}),
-				why: null,
-				button: msg(words, 'view.syncButton'),
-				act: () => fuselage.sync_control(model, r.name, {})
-			})),
-			...files.flatMap((f): Entry[] => [
-				...(f.import
-					? [
-							{
-								key: importKey(f.name),
-								group: 'import',
-								glyph: 'upload',
-								text: told(msg(words, 'view.import'), f.name, files),
-								why: null,
-								button: msg(words, 'view.upload'),
-								act: () => void pickers[f.name]?.click(),
-								sync: f.name
-							} satisfies Entry,
-							// the import's sheet: an export of what the page shows, a run whose file RunStatus links
-							{
-								key: `template:${f.name}`,
-								group: 'import',
-								glyph: 'download',
-								text: told(msg(words, 'view.template'), f.name, files),
-								hint: msg(words, 'view.templateHint'),
-								why: null,
-								button: msg(words, 'view.download'),
-								act: () => fuselage.sync_control(model, f.name, { mode: 'template', ...scoped() })
-							} satisfies Entry
-						]
-					: []),
-				...f.export.map((to): Entry => ({
-					key: `export:${f.name}:${to}`,
-					group: 'import',
-					glyph: 'download',
-					text: told(
-						f.export.length > 1
-							? msg(words, 'view.exportAs', { format: to.toUpperCase() })
-							: msg(words, 'view.export'),
-						f.name,
-						files
-					),
-					hint: msg(words, 'view.exportHint'),
-					why: null,
-					button: msg(words, 'view.download'),
-					act: () => {
-						const where = shown();
-						return fuselage.sync_control(model, f.name, {
-							mode: 'export',
-							to,
-							...scoped(),
-							...(where === undefined ? {} : { where })
-						});
-					}
-				}))
-			]),
+			...(modelName === undefined
+				? []
+				: remotes.map((r): Entry => ({
+						key: `sync:${r.name}`,
+						group: 'import',
+						glyph: 'sync',
+						text: told(msg(words, 'view.sync'), r.name, remotes),
+						hint: msg(words, 'view.syncFrom', {
+							source: humanize(r.with)
+						}),
+						why: null,
+						button: msg(words, 'view.syncButton'),
+						act: () => fuselage.sync_control(modelName, r.name, {})
+					}))),
+			...(modelName === undefined
+				? []
+				: files.flatMap((f): Entry[] => [
+						...(f.import
+							? [
+									{
+										key: importKey(f.name),
+										group: 'import',
+										glyph: 'upload',
+										text: told(msg(words, 'view.import'), f.name, files),
+										why: null,
+										button: msg(words, 'view.upload'),
+										act: () => void pickers[f.name]?.click(),
+										sync: f.name
+									} satisfies Entry,
+									// the import's sheet: an export of what the page shows, a run whose file RunStatus links
+									{
+										key: `template:${f.name}`,
+										group: 'import',
+										glyph: 'download',
+										text: told(msg(words, 'view.template'), f.name, files),
+										hint: msg(words, 'view.templateHint'),
+										why: null,
+										button: msg(words, 'view.download'),
+										act: () => fuselage.sync_control(modelName, f.name, { mode: 'template', ...scoped() })
+									} satisfies Entry
+								]
+							: []),
+						...f.export.map((to): Entry => ({
+							key: `export:${f.name}:${to}`,
+							group: 'import',
+							glyph: 'download',
+							text: told(
+								f.export.length > 1
+									? msg(words, 'view.exportAs', { format: to.toUpperCase() })
+									: msg(words, 'view.export'),
+								f.name,
+								files
+							),
+							hint: msg(words, 'view.exportHint'),
+							why: null,
+							button: msg(words, 'view.download'),
+							act: () => {
+								const where = shown();
+								return fuselage.sync_control(modelName, f.name, {
+									mode: 'export',
+									to,
+									...scoped(),
+									...(where === undefined ? {} : { where })
+								});
+							}
+						}))
+					])),
 			...(canExport
 				? [
 						{
@@ -586,50 +525,12 @@
 							act: exportCsv
 						} satisfies Entry
 					]
-				: []),
-			...(canUpdate
-				? [
-						{
-							key: 'update',
-							group: 'bulk',
-							glyph: 'play',
-							text: msg(words, 'view.editSelected'),
-							hint: msg(words, 'view.editSelectedHint'
-							),
-							why: picked.length === 0 ? selectFirst : null,
-							button: msg(words, 'view.editButton'),
-							act: () => {
-								if (form === `${model}.update`) form = null;
-								else {
-									editValues = {};
-									editLinks = {};
-									form = `${model}.update`;
-								}
-							},
-							form: { callable: `${model}.update` }
-						} satisfies Entry
-					]
-				: []),
-			...(canDelete
-				? [
-						{
-							key: 'delete',
-							group: 'bulk',
-							glyph: 'trash',
-							text: msg(words, 'table.delete'),
-							why: picked.length === 0 ? selectFirst : null,
-							button: msg(words, 'view.deleteButton'),
-							act: remove,
-							danger: true
-						} satisfies Entry
-					]
 				: [])
 		];
 	});
 	const groups = $derived(
 		(
 			[
-				['bulk', msg(words, 'view.group.bulk')],
 				['actions', msg(words, 'view.group.actions')],
 				['import', msg(words, 'view.group.import')],
 				['general', msg(words, 'view.group.general')]
@@ -651,15 +552,6 @@
 	// the icon reads as on while a search holds the view
 	const searching = $derived(text !== '' || index !== null);
 	let pickers = $state<{ [sync: string]: HTMLInputElement | undefined }>({});
-	let form = $state<string | null>(null);
-	watch(
-		() => JSON.stringify([model, picked]),
-		() => {
-			form = null;
-			editValues = {};
-			editLinks = {};
-		}
-	);
 	let runs = $state<{ automation: string; id: string }[]>([]);
 	// each row's state, as a query's is: running, done (briefly), or failed with its message until it runs again
 	type Status = { state: 'pending' } | { state: 'done' } | { state: 'failed'; message: string };
@@ -735,8 +627,7 @@
 		'_tag' in error && typeof error._tag === 'string' ? error._tag : undefined;
 	function perform<A, E extends Error>(
 		key: string,
-		action: () => Effect.Effect<A, E> | void,
-		saved?: string
+		action: () => Effect.Effect<A, E> | void
 	): void {
 		if (status[key]?.state === 'pending' || fibers === null) return;
 		const owned = fibers;
@@ -757,7 +648,7 @@
 				const finish = (value: unknown) =>
 					Effect.sync(() => {
 						if (isOutcome(value)) {
-							say(value, saved);
+							say(value);
 							// a running act is not a failure: its toast says it goes on in the background
 							if (!ok(value) && value.kind !== 'running') {
 								mark(key, { state: 'failed', message: outcomeText(words, value) });
@@ -793,7 +684,7 @@
 	type Finding = { at: number; field: string | null; message: string; severity: 'warn' | 'refuse' };
 	let imported = $state<{ sync: string; id: string } | null>(null);
 	const importRun = live(() =>
-		imported === null || fuselage.runs === undefined
+		imported === null || model === undefined || fuselage.runs === undefined
 			? null
 			: fuselage.runs(`${model}.sync.${imported.sync}`, {
 					where: { id: { eq: imported.id } },
@@ -872,8 +763,8 @@
 		cfg?.context === undefined ? {} : { context: cfg.context };
 	/** What the page shows: the author's scope and the viewer's filter. */
 	const shown = () => and(and(author, hidden_author), view?.where);
-	function startImport(sync: string, file: string) {
-		const h = fuselage.sync_control(model, sync, { mode: 'import', file, ...scoped() });
+	function startImport(modelName: string, sync: string, file: string) {
+		const h = fuselage.sync_control(modelName, sync, { mode: 'import', file, ...scoped() });
 		if (fuselage.runs === undefined) return track(h); // no run reads here: RunStatus says so
 		return actOutcome(h).pipe(
 			Effect.map((outcome) => {
@@ -885,11 +776,12 @@
 	}
 	function importFile(sync: string, file: File | undefined) {
 		const upload = kinds.upload;
-		if (file === undefined || upload === undefined) return;
+		const modelName = model;
+		if (file === undefined || upload === undefined || modelName === undefined) return;
 		imported = null;
 		perform(importKey(sync), () =>
-			upload(file, `${model}.$import.${sync}`).pipe(
-				Effect.flatMap((ref) => startImport(sync, ref.id)),
+			upload(file, `${modelName}.$import.${sync}`).pipe(
+				Effect.flatMap((ref) => startImport(modelName, sync, ref.id)),
 				Effect.ensuring(
 					Effect.sync(() => {
 						const picker = pickers[sync];
@@ -900,131 +792,20 @@
 		);
 	}
 
-	/**
-	 * Asks in-app first, then deletes each record on its own so one refusal keeps only that record: the outcome says how
-	 * many were deleted and why the first kept one was refused ("3 deleted, 1 kept: …").
-	 */
-	/** An audited record is written at the revision it was read at; nothing else of the row is a target. */
-	const stamp = $derived(x?.audit === false ? [] : ['revision']);
-	const targetOf = (row: { readonly id: string; readonly [field: string]: Value }) => {
-		const revision = row['revision'];
-		return { id: row.id, ...(typeof revision === 'number' ? { revision } : {}) };
-	};
-	function remove(): void {
-		const target = [...picked];
-		// a delete the viewer may only propose is held for approval, not done: the question says so
-		const verdict = fuselage.delete_verdict;
-		const held =
-			verdict === undefined
-				? Effect.succeed(false)
-				: verdict(model, target).pipe(
-						Effect.map((v) => v === 'approve'),
-						Effect.catch(() => Effect.succeed(false))
-					);
-		fork(
-			held.pipe(
-				Effect.flatMap((approval) =>
-					confirm_action({
-						title:
-							target.length === 1
-								? msg(words, 'table.confirmDeleteOne')
-								: msg(words, 'table.confirmDelete', { n: target.length }),
-						body: msg(words, approval ? 'view.deleteApproval' : 'view.deleteBody'),
-						confirm_label: msg(words, 'view.deleteButton'),
-						cancel_label: msg(words, 'record.cancel'),
-						destructive: true
-					})
-				),
-				Effect.tap((confirmed) =>
-					Effect.sync(() => {
-						if (confirmed)
-							perform(
-								'delete',
-								() =>
-									// ponytail: one act per record, in order; batch when bulk deletes outgrow it
-									Effect.forEach(target, (id) =>
-										fuselage.query(by_id(model, id, stamp)).pipe(Effect.flatMap((answer) => {
-											const row = first_of(answer, model);
-											return row === null
-												? Effect.succeed<Outcome>({ kind: 'refused', code: 'not_found', message: msg(words, 'record.not_found') })
-												: actOutcome(fuselage.act({ [`${model}.delete`]: [{ target: targetOf(row) }] }));
-										}))
-									).pipe(
-										// some went: the view refreshes (and drops the selection) though the outcome is a refusal
-										Effect.tap((outcomes) =>
-											Effect.sync(() => {
-												const kept = outcomes.filter((o) => !ok(o)).length;
-												if (kept > 0 && kept < outcomes.length) on_settled?.();
-											})
-										),
-										Effect.map((outcomes): Outcome => {
-											const kept = outcomes.filter((o) => !ok(o));
-											const first = kept[0];
-											if (first === undefined)
-												return (
-													outcomes.find((o) => o.kind === 'pending_approval') ?? {
-														kind: 'committed',
-														output: null,
-														records: []
-													}
-												);
-											return {
-												kind: 'refused',
-												code: 'kept',
-												message: msg(words, 'view.deleteKept',
-													{
-														deleted: outcomes.length - kept.length,
-														kept: kept.length,
-														reason: outcomeText(words, first)
-													}
-												)
-											};
-										})
-									),
-								msg(words, 'view.deleted', { n: target.length })
-							);
-					})
-				)
-			)
-		);
-	}
-
-	function updateSelected() {
-		if (!editReady) return;
-		const target = [...picked],
-			set = editSet;
-		perform('update', () =>
-			fuselage.query(request_json({ [model]: { where: { id: { in: target } }, fields: stamp, limit: target.length } })).pipe(
-					Effect.flatMap((answer) => {
-						const rows = page_of(answer, model)?.rows ?? [];
-						return rows.length !== target.length
-							? Effect.succeed<Outcome>({ kind: 'refused', code: 'not_found', message: msg(words, 'record.not_found') })
-							: actOutcome(fuselage.act({ [`${model}.update`]: rows.map((row) => ({ target: targetOf(row), set })) }));
-					}),
-					Effect.tap((outcome) =>
-						Effect.sync(() => {
-							if (ok(outcome)) {
-								form = null;
-								editValues = {};
-								editLinks = {};
-								menuOpen = false;
-							}
-						})
-					)
-				)
-		);
-	}
 	// a download the browser builds: the rows in view, the view's columns; enums in their words, dates as ISO text,
 	// behind a BOM so Excel reads UTF-8 (Chinese included)
 	function exportCsv() {
 		return Effect.gen(function* () {
 			if (exporter === undefined) return;
-			const rows = unref(kinds.catalog, model, exporter.fields, yield* exporter.read(), true);
+			const rawRows = yield* exporter.read();
+			const rows =
+				model === undefined ? rawRows : unref(kinds.catalog, model, exporter.fields, rawRows, true);
 			const cell = (s: string) => (/[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s);
 			const kindOf = (f: string) =>
-				exporter.kinds?.[f] ?? (kinds.catalog?.[model] ?? catalog[source])?.fields[f];
+				exporter.kinds?.[f] ??
+				((model === undefined ? undefined : kinds.catalog?.[model]) ?? catalog[source])?.fields[f];
 			const enumWords = (f: string) => (v: string) =>
-				enum_text(v, { t: (k) => words.t(k), model, field: f });
+				enum_text(v, { t: (k) => words.t(k), ...(model === undefined ? {} : { model }), field: f });
 			const text =
 				CSV_BOM +
 				[
@@ -1035,7 +816,7 @@
 				]
 					.map((line) => line.map(cell).join(','))
 					.join('\r\n');
-			download_text_file({ name: `${model || 'rows'}.csv`, content: text });
+			download_text_file({ name: `${model ?? 'rows'}.csv`, content: text });
 		});
 	}
 	const named = record_labels(() => fuselage, () => kinds.catalog ?? catalog);
@@ -1077,7 +858,6 @@
 		watching(e) && importStatus !== undefined && status[e.key]?.state !== 'failed'
 			? importStatus
 			: status[e.key]}
-	{@const open = e.form !== undefined && form === e.form.callable}
 	<!-- one row: the icon in its tile, the name over its description (or why it cannot run, or its error), its button -->
 	<div
 		class="flex min-w-0 items-center gap-3 rounded-md px-2 py-2"
@@ -1111,15 +891,14 @@
 				>{/if}
 		</span>
 		<Button
-			variant={e.danger ? 'destructive' : open ? 'secondary' : 'outline'}
+			variant={e.danger ? 'destructive' : 'outline'}
 			class="shrink-0 px-2.5"
 			{@attach ctx.ui.landmarks?.anchor(e.landmark)}
 			aria-label={e.text}
-			aria-expanded={e.form === undefined ? undefined : open}
 			aria-busy={st?.state === 'pending'}
 			disabled={e.why !== null || st?.state === 'pending'}
 			title={e.why ?? undefined}
-			onclick={() => (e.form === undefined ? perform(e.key, e.act, e.saved) : e.act())}
+			onclick={() => perform(e.key, e.act)}
 		>
 			{#if st?.state === 'pending'}<Spinner
 					class="size-3.5"
@@ -1136,7 +915,11 @@
 				{#each findings as f, i (i)}
 					{@const at = [
 						f.at === 0 ? '' : msg(words, 'view.row', { row: f.at }),
-						f.field === null ? '' : pathLabel(catalog, model, f.field, fieldWords)
+						f.field === null
+							? ''
+							: model === undefined
+								? f.field
+								: pathLabel(catalog, model, f.field, fieldWords)
 					]
 						.filter((x) => x !== '')
 						.join(' · ')}
@@ -1183,7 +966,7 @@
 							cfg.error ? 'text-destructive' : 'text-muted-foreground'
 						]}
 						aria-label={msg(words, 'view.about', {
-							what: title || label(words, model)
+							what: title || (model === undefined ? '' : label(words, model))
 						})}
 						title={about}
 						data-view-about><Glyph name="info" /></Popover.Trigger
@@ -1214,10 +997,8 @@
 						box?.focus();
 					}}
 				>
-					<div
-						class="border-input bg-background focus-within:ring-ring/50 flex min-h-8 flex-wrap items-center gap-1 rounded-sm border px-2 shadow-xs focus-within:ring-[3px]"
-					>
-						<Glyph name="search" class="text-muted-foreground size-4 shrink-0" />
+					<div class="flex min-h-9 flex-wrap items-center gap-1.5 px-2.5">
+						<Glyph name="search" class="text-muted-foreground size-3.5 shrink-0" />
 						{#if index !== null}
 							<span
 								class="bg-accent inline-flex h-6 shrink-0 items-center gap-1 rounded-full pr-1 pl-2 text-xs"
@@ -1232,42 +1013,10 @@
 								>
 							</span>
 						{/if}
-						{#if chosen?.input !== undefined}
-							<!-- a search index: its input fields' own editors under the chip, two to a row (a custom datatype's editor
-								     takes the row), run on submit as the view's `{ search: { <index>: input } }` read -->
-							<form
-								class="grid basis-full grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] items-start gap-2 pt-1 pb-2"
-								data-similar-input={index}
-								onsubmit={(e) => {
-									e.preventDefault();
-									if (ready) on_probe?.({ index: index ?? '', input: values });
-								}}
-							>
-								{#each Object.entries(chosen.input) as [f, k] (f)}
-									<div
-										class="grid min-w-0 gap-1 text-xs {k.kind === 'custom' ? 'col-span-full' : ''}"
-										data-similar-field={f}
-									>
-										<span class="text-muted-foreground">{k.label ?? humanize(f)}</span>
-										<Editor {ctx}
-											kind={k}
-											value={values[f] ?? null}
-											on_change={(v) => (values = { ...values, [f]: v })}
-											name={f}
-										/>
-									</div>
-								{/each}
-								<Button
-									type="submit"
-									class="col-span-full justify-self-end"
-									disabled={!ready}
-									data-similar-run><Glyph name="search" />{t('searchRun')}</Button
-								>
-							</form>
-						{:else}
+						{#if chosen?.input === undefined}
 							<input
 								bind:this={box}
-								class="h-8 min-w-0 flex-1 bg-transparent text-xs outline-none"
+								class="placeholder:text-muted-foreground h-9 min-w-0 flex-1 bg-transparent text-xs outline-none"
 								type="search"
 								role="combobox"
 								aria-autocomplete="list"
@@ -1291,10 +1040,42 @@
 							/>
 						{/if}
 					</div>
-					{#if picking}
+					{#if chosen?.input !== undefined}
+						<!-- a search index: its input fields' own editors under the chip, two to a row (a custom datatype's editor
+							     takes the row), run on submit as the view's `{ search: { <index>: input } }` read -->
+						<form
+							class="border-border grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] items-start gap-2 border-t px-2.5 py-2.5"
+							data-similar-input={index}
+							onsubmit={(e) => {
+								e.preventDefault();
+								if (ready) on_probe?.({ index: chosen.name, input: values });
+							}}
+						>
+							{#each Object.entries(chosen.input) as [f, k] (f)}
+								<div
+									class="grid min-w-0 gap-1 text-xs {k.kind === 'custom' ? 'col-span-full' : ''}"
+									data-similar-field={f}
+								>
+									<span class="text-muted-foreground">{k.label ?? humanize(f)}</span>
+									<Editor {ctx}
+										kind={k}
+										value={values[f] ?? null}
+										on_change={(v) => (values = { ...values, [f]: v })}
+										name={f}
+									/>
+								</div>
+							{/each}
+							<Button
+								type="submit"
+								class="col-span-full justify-self-end"
+								disabled={!ready}
+								data-similar-run><Glyph name="search" />{t('searchRun')}</Button
+							>
+						</form>
+					{:else if picking}
 						<div
 							id={searchListbox.id}
-							class="grid min-w-0 gap-0.5"
+							class="border-border grid min-w-0 gap-0.5 border-t p-1.5"
 							role="listbox"
 							data-search-indexes
 						>
@@ -1331,10 +1112,10 @@
 								</button>
 							{/each}
 						</div>
-					{:else if index === null && text === ''}
+					{:else if index === null && text === '' && ((lexical && fieldsSearched.length > 0) || indexes.length > 0)}
 						<!-- what this box searches, and the commands `/` offers -->
 						<div
-							class="text-muted-foreground grid min-w-0 gap-1.5 px-1 pb-1 text-xs"
+							class="border-border text-muted-foreground grid min-w-0 gap-1.5 border-t px-2.5 py-2 text-xs"
 							data-search-help
 						>
 							{#if lexical && fieldsSearched.length > 0}
@@ -1411,130 +1192,6 @@
 							</p>
 							{#each grp.of as e (e.key)}
 								{@render menuRow(e)}
-								{#if e.form !== undefined && form === e.form.callable}
-									<div class="border-border mx-1 mb-1 rounded-md border p-2">
-										<form
-											class="grid gap-3"
-											data-bulk-update
-											onsubmit={(event) => {
-												event.preventDefault();
-												if (event.currentTarget.querySelector('[aria-invalid="true"]') === null)
-													updateSelected();
-											}}
-										>
-											<p class="text-meta" data-bulk-update-count>
-												{msg(words, 'table.selected', { n: picked.length })}.
-												{msg(words, 'view.editOnlyChosen')}
-											</p>
-											{#each editFields as field (field.name)}
-												{@const chosen = Object.hasOwn(editValues, field.name)}
-												<div class="grid min-w-0 gap-1.5" data-bulk-update-field={field.name}>
-													<div
-														class="flex min-h-11 items-center gap-2 text-sm font-medium @xl:min-h-8"
-													>
-														<Checkbox
-															id={`${editorId}-${field.name}-choose`}
-															checked={chosen}
-															disabled={status['update']?.state === 'pending'}
-															on_checked_change={(checked) => chooseEdit(field, checked)}
-															data-bulk-update-choose={field.name}
-														/>
-														<label
-															class="flex min-h-11 flex-1 items-center @xl:min-h-8"
-															for={`${editorId}-${field.name}-choose`}
-															id={`${editorId}-${field.name}-label`}
-														>
-															{field.kind.label ?? pathLabel(catalog, model, field.name, fieldWords)}
-														</label>
-													</div>
-													{#if chosen}
-														<label class="sr-only" for={`${editorId}-${field.name}`}
-															>{field.kind.label ??
-																pathLabel(catalog, model, field.name, fieldWords)}</label
-														>
-														<Editor {ctx}
-															kind={field.kind}
-															value={editValues[field.name] ?? null}
-															on_change={(value) =>
-																(editValues = { ...editValues, [field.name]: value })}
-															name={field.name}
-															id={`${editorId}-${field.name}`}
-															labelledby={`${editorId}-${field.name}-label`}
-															row={editSet}
-															relation={field.relation}
-															errors={editProblems}
-															disabled={status['update']?.state === 'pending'}
-														/>
-														{#if field.kind.optional}
-															<Button
-																type="button"
-																variant="ghost"
-																class="justify-self-start"
-																disabled={status['update']?.state === 'pending'}
-																onclick={() => (editValues = { ...editValues, [field.name]: null })}
-															>
-																{msg(words, 'view.clearValue')}
-															</Button>
-														{/if}
-														{#if editProblems.get(field.name)}
-															<p role="alert" class="text-destructive text-xs">
-																{words.t(editProblems.get(field.name) ?? '')}
-															</p>
-														{/if}
-													{/if}
-												</div>
-											{/each}
-											{#each editRelations as { name, child } (name)}
-												{@const chosen = Object.hasOwn(editLinks, name)}
-												<div class="grid min-w-0 gap-1.5" data-bulk-update-field={name}>
-													<div
-														class="flex min-h-11 items-center gap-2 text-sm font-medium @xl:min-h-8"
-													>
-														<Checkbox
-															id={`${editorId}-${name}-choose`}
-															checked={chosen}
-															disabled={status['update']?.state === 'pending'}
-															on_checked_change={(checked) => chooseLinks(name, checked)}
-															data-bulk-update-choose={name}
-														/>
-														<label
-															class="flex min-h-11 flex-1 items-center @xl:min-h-8"
-															for={`${editorId}-${name}-choose`}
-														>
-															{pathLabel(catalog, model, name, fieldWords)}
-														</label>
-													</div>
-													{#if chosen}
-														<BulkRelation {ctx}
-															{name}
-															{child}
-															parent_id={editParent}
-															value={editLinks[name] ?? NO_LINKS}
-															on_change={(next) => (editLinks = { ...editLinks, [name]: next })}
-															id={`${editorId}-${name}`}
-															errors={editProblems}
-															disabled={status['update']?.state === 'pending'}
-														/>
-													{/if}
-												</div>
-											{/each}
-											<Button
-												type="submit"
-												class="justify-self-end"
-												disabled={!editReady || status['update']?.state === 'pending'}
-												aria-busy={status['update']?.state === 'pending'}
-												data-bulk-update-submit
-											>
-												{#if status['update']?.state === 'pending'}<Spinner
-														label={msg(words, 'view.running')}
-													/>{/if}
-												{msg(words, 'view.applySelected', {
-													n: picked.length
-												})}
-											</Button>
-										</form>
-									</div>
-								{/if}
 							{/each}
 						{/each}
 					</Popover.Content>

@@ -52,21 +52,37 @@ export function resolver(files: ReadonlyMap<string, Uint8Array>) {
 		[p, `${p}.js`, `${p}.mjs`, `${p}.cjs`, `${p}.json`, `${p}.node`].find(has);
 	const asIndex = (p: string) =>
 		[`${p}/index.js`, `${p}/index.mjs`, `${p}/index.cjs`, `${p}/index.json`].find(has);
-	const manifest = (dir: string): { readonly [key: string]: unknown } | undefined => {
-		const bytes = files.get(`${dir}/package.json`);
-		if (bytes === undefined) return undefined;
+	type ManifestResult =
+		| { readonly kind: 'ok'; readonly json: { readonly [key: string]: unknown } }
+		| { readonly kind: 'missing' }
+		| { readonly kind: 'error'; readonly message: string };
+	const manifest = (dir: string): ManifestResult => {
+		const path = `${dir}/package.json`;
+		const bytes = files.get(path);
+		if (bytes === undefined) return { kind: 'missing' };
 		try {
 			const parsed: unknown = JSON.parse(decode(bytes));
-			return record(parsed) ? parsed : undefined;
-		} catch {
-			return undefined;
+			return record(parsed)
+				? { kind: 'ok', json: parsed }
+				: { kind: 'error', message: `Invalid package.json at '${path}': expected a JSON object` };
+		} catch (cause) {
+			return {
+				kind: 'error',
+				message: `Invalid package.json at '${path}': ${cause instanceof Error ? cause.message : String(cause)}`
+			};
 		}
 	};
 	const at = (dir: string, entry: string) =>
 		asFile(posix.join(dir, entry)) ?? asIndex(posix.join(dir, entry));
 	/** A package's `sub` path (`''` for its root): `exports` first, then `module` (for import) and `main`. */
-	const asPackage = (dir: string, sub: string, mode: Mode): string | undefined => {
-		const json = manifest(dir);
+	const asPackage = (
+		dir: string,
+		sub: string,
+		mode: Mode
+	): string | { readonly error: string } | undefined => {
+		const found = manifest(dir);
+		if (found.kind === 'error') return { error: found.message };
+		const json = found.kind === 'ok' ? found.json : undefined;
 		const exports = json?.['exports'];
 		if (exports !== undefined && exports !== null) {
 			const keyed = record(exports) && Object.keys(exports).some((k) => k.startsWith('.'));
@@ -90,7 +106,7 @@ export function resolver(files: ReadonlyMap<string, Uint8Array>) {
 		if (BUILTINS.has(name)) return { builtin: name };
 		if (specifier.startsWith('node:') || isBuiltin(name))
 			return { error: `'${specifier}' is not available in run_js` };
-		let path: string | undefined;
+		let path: string | { readonly error: string } | undefined;
 		if (/^\.{0,2}\//.test(specifier)) {
 			const resolved = posix.resolve(posix.dirname(importer), specifier);
 			if (resolved !== APP && !resolved.startsWith(`${APP}/`))
@@ -111,6 +127,7 @@ export function resolver(files: ReadonlyMap<string, Uint8Array>) {
 			}
 		}
 		if (path === undefined) return { error: `Cannot find module '${specifier}'` };
+		if (typeof path === 'object') return path;
 		if (path.endsWith('.node'))
 			return { error: `'${specifier}' is a native addon; not available in run_js` };
 		return { path };

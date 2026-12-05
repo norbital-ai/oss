@@ -81,19 +81,21 @@ const RISK: Readonly<Record<StepRisk, string>> = {
 	'index-rebuild': 'may rebuild affected indexes'
 };
 const validated = (s: PlannedStatement): string =>
-	s.violations === undefined
+	s.validation === undefined
 		? `${s.sql};`
-		: [validation(s.name ?? s.step, s.violations), `${s.sql};`].join('\n');
+		: [validation(s.validation.name, s.validation.sql), `${s.sql};`].join('\n');
 
 /** Keep diff objects independent; a newly created table can declare its columns and constraints together. */
 function compactStatements(p: Plan): PlannedStatement[] {
 	const sql = statements(p);
 	const objects = new Map(
-		p.steps.flatMap((s) => (s.create === null ? [] : [[s.id, s.create] as const]))
+		p.steps.flatMap((s) =>
+			s.kind === 'create' || s.kind === 'replace' ? [[s.id, s.create] as const] : []
+		)
 	);
 	const fresh = new Map(
 		p.steps.flatMap((s) =>
-			s.create?.rank === 'table' && s.drop === null ? [[s.create.table, s.id] as const] : []
+			s.kind === 'create' && s.create.rank === 'table' ? [[s.create.table, s.id] as const] : []
 		)
 	);
 	const definitions = new Map<string, string[]>();
@@ -181,9 +183,12 @@ export const generateWithPlan = (planner: typeof classificationPlan) =>
 		}
 		const data = shapeSteps(before, next);
 		const dataAt = groups.findIndex(({ id, list }) => {
-			const create = p.steps.find((step) => step.id === id)?.create;
+			const found = p.steps.find((step) => step.id === id);
+			const create =
+				found !== undefined && (found.kind === 'create' || found.kind === 'replace')
+					? found.create
+					: undefined;
 			return (
-				create !== null &&
 				create !== undefined &&
 				['notNull', 'constraint'].includes(create.rank) &&
 				list.some((statement) => create.create.includes(statement.sql))

@@ -62,12 +62,68 @@ const Input = Schema.Struct({
 	close: Schema.optionalKey(Schema.Boolean)
 });
 
+type BrowserNav =
+	| { readonly kind: 'none' }
+	| { readonly kind: 'workspace'; readonly workspace: typeof Workspace.Type }
+	| { readonly kind: 'url'; readonly url: string }
+	| { readonly kind: 'go'; readonly go: 'back' | 'forward' | 'reload' };
+type BrowserOperation =
+	| { readonly kind: 'close' }
+	| {
+			readonly kind: 'visit';
+			readonly nav: BrowserNav;
+			readonly steps: typeof Input.Type['steps'];
+			readonly download: string | undefined;
+			readonly evaluate: string | undefined;
+			readonly screenshot: boolean | undefined;
+			readonly find: string | undefined;
+			readonly from: number | undefined;
+	  };
+
+const parseOperation = (
+	i: typeof Input.Type
+): BrowserOperation | { readonly error: string } => {
+	if (i.close === true) {
+		if (
+			i.workspace !== undefined ||
+			i.url !== undefined ||
+			i.go !== undefined ||
+			i.steps !== undefined ||
+			i.download !== undefined ||
+			i.evaluate !== undefined ||
+			i.screenshot !== undefined ||
+			i.find !== undefined ||
+			i.from !== undefined
+		)
+			return { error: 'close cannot be combined with navigation or page operations' };
+		return { kind: 'close' };
+	}
+	const navs: BrowserNav[] = [];
+	if (i.workspace !== undefined) navs.push({ kind: 'workspace', workspace: i.workspace });
+	if (i.url !== undefined) navs.push({ kind: 'url', url: i.url });
+	if (i.go !== undefined) navs.push({ kind: 'go', go: i.go });
+	if (navs.length > 1) return { error: 'specify at most one of workspace, url, or go' };
+	return {
+		kind: 'visit',
+		nav: navs[0] ?? { kind: 'none' },
+		steps: i.steps,
+		download: i.download,
+		evaluate: i.evaluate,
+		screenshot: i.screenshot,
+		find: i.find,
+		from: i.from
+	};
+};
+
 /** An automation's browser identity: stable per automation (its sealed sign-ins), one tab per run. */
 export const automationBrowserProfile = (automation: string, run: string): string =>
 	`${BROWSER_RUN_PROFILE}${automation}\u0000${run}`;
 
+type BrowserProfileActor =
+	| EngineActor
+	| Exclude<HostToolContext['actor'], { readonly kind: 'envoy' }>;
 /** One browser identity per person; each conversation gets its own session (tab) inside it. */
-export const browser_profile = (actor: EngineActor, conversation: string): string | undefined =>
+export const browser_profile = (actor: BrowserProfileActor, conversation: string): string | undefined =>
 	actor.kind === 'member'
 		? person_browser_profile(actor.id, conversation)
 		: actor.kind === 'system'
@@ -77,11 +133,7 @@ export const browser_profile = (actor: EngineActor, conversation: string): strin
 				: undefined;
 /** Host tools serve staff members and the system identity's runs; an envoy turn holds none. */
 const profileOf = ({ actor, conversation }: HostToolContext): string | undefined =>
-	actor.kind === 'member'
-		? person_browser_profile(actor.id, conversation)
-		: actor.kind === 'system'
-			? `${BROWSER_RUN_PROFILE}${conversation}`
-			: undefined;
+	actor.kind === 'envoy' ? undefined : browser_profile(actor, conversation);
 
 /** Input refusals and facility failures are answers the model can act on, never thrown. */
 const tool = <A, I>(
@@ -139,56 +191,64 @@ export const browserTools = (browser: Browser['Service']): readonly HostTool[] =
 		parseOptions: CLOSED,
 		call: (i, profile, context) =>
 			Effect.gen(function* () {
-				if (i.close === true) {
+				const op = parseOperation(i);
+				if ('error' in op) return op;
+				if (op.kind === 'close') {
 					yield* browser.close(profile);
 					return { closed: true };
 				}
 				let page: BrowserSnapshot | undefined;
-				if (i.workspace !== undefined) {
+				if (op.nav.kind === 'workspace') {
 					if (browser.openWorkspace === undefined)
 						return { error: 'This host cannot open workspace pages.' };
-					page = yield* browser.openWorkspace(profile, i.workspace, {
+					page = yield* browser.openWorkspace(profile, op.nav.workspace, {
 						actor: context.actor,
 						conversation: context.conversation,
 						...(context.agent === undefined ? {} : { agent: context.agent })
 					});
-				} else if (i.url !== undefined)
-					page = yield* browser.navigate(profile, { url: i.url }, i.find);
-				else if (i.go !== undefined) page = yield* browser.navigate(profile, { go: i.go }, i.find);
-				if (i.steps !== undefined) {
+				} else if (op.nav.kind === 'url')
+					page = yield* browser.navigate(profile, { url: op.nav.url }, op.find);
+				else if (op.nav.kind === 'go')
+					page = yield* browser.navigate(profile, { go: op.nav.go }, op.find);
+				if (op.steps !== undefined) {
 					page = yield* browser.act(
 						profile,
-						yield* Schema.decodeUnknownEffect(Schema.Array(BrowserStepSchema))(i.steps)
+						yield* Schema.decodeUnknownEffect(Schema.Array(BrowserStepSchema))(op.steps)
 					);
 				}
-				if (i.download !== undefined && context.keep === undefined)
+				if (op.download !== undefined && context.keep === undefined)
 					return { error: 'files are kept only in a conversation with a person' };
 				const saved =
-					i.download === undefined
+					op.download === undefined
 						? undefined
-						: yield* browser.download(profile, i.download).pipe(
+						: yield* browser.download(profile, op.download).pipe(
 								Effect.map((file) => {
 									context.keep?.(file);
 									return { saved: file.name, mime: file.mime, bytes: file.bytes };
 								})
 							);
 				const value =
-					i.evaluate === undefined
+					op.evaluate === undefined
 						? undefined
-						: { value: yield* browser.evaluate(profile, i.evaluate) };
+						: { value: yield* browser.evaluate(profile, op.evaluate) };
 				// a workspace page and an asked-for screenshot arrive as an image: the person sees it and the model reads it next step
-				if (i.screenshot === true || i.workspace !== undefined)
+				if (op.screenshot === true) {
+					const bytes = yield* browser.screenshot(profile);
+					context.attach({ mime: 'image/png', bytes });
+				} else if (op.nav.kind === 'workspace') {
 					yield* browser.screenshot(profile).pipe(
 						Effect.tap((bytes) => Effect.sync(() => context.attach({ mime: 'image/png', bytes }))),
+						Effect.tapCause(Effect.logWarning),
 						Effect.catch(() => Effect.void)
 					);
+				}
 				if (value !== undefined || saved !== undefined) return { ...saved, ...value };
-				const narrowed = i.find !== undefined || i.from !== undefined;
-				return page !== undefined && !(narrowed && i.steps !== undefined)
+				const narrowed = op.find !== undefined || op.from !== undefined;
+				return page !== undefined && !(narrowed && op.steps !== undefined)
 					? page
 					: yield* browser.snapshot(profile, {
-							...(i.find === undefined ? {} : { find: i.find }),
-							...(i.from === undefined ? {} : { from: i.from })
+							...(op.find === undefined ? {} : { find: op.find }),
+							...(op.from === undefined ? {} : { from: op.from })
 						});
 			})
 	})

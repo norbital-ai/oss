@@ -42,7 +42,6 @@ export {
 	semantic,
 	similar
 } from './decode.ts';
-export { postgres_maintenance, sqlite_ownership } from './database.ts';
 export { StoreError } from './errors.ts';
 export { sha256, to_hex, sha256_hex, canonical } from './hash.ts';
 export {
@@ -72,7 +71,7 @@ export {
 	type Sql
 } from './read/sql.ts';
 export { database_value, cells, comparable } from './read/values.ts';
-export { type Binder, own_pred_sql } from './write/predicate.ts';
+export { type Binder, type OwnPredOptions, own_pred_sql } from './write/predicate.ts';
 export {
 	FieldSpec,
 	COMPUTED_KINDS,

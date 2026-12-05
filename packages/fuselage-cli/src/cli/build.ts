@@ -97,7 +97,7 @@ export const holdingBuildSlot = <A, E, R>(
 		dir: process.env['FUSELAGE_BUILD_SLOTS_DIR'],
 		slots: Number.parseInt(process.env['FUSELAGE_BUILD_SLOTS'] ?? '2', 10)
 	}
-): Effect.Effect<A, E, R | FileSystem.FileSystem | Path.Path> => {
+): Effect.Effect<A, E | PlatformError, R | FileSystem.FileSystem | Path.Path> => {
 	const slotsDir = config.dir?.trim();
 	if (slotsDir === undefined || slotsDir.length === 0) return build;
 	const count =
@@ -107,36 +107,31 @@ export const holdingBuildSlot = <A, E, R>(
 	return Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem,
 			path = yield* Path.Path;
-		yield* fs.makeDirectory(slotsDir, { recursive: true }).pipe(Effect.orDie);
-		const acquire: Effect.Effect<string> = Effect.gen(function* () {
+		yield* fs.makeDirectory(slotsDir, { recursive: true });
+		const tryClaim = (slot: string): Effect.Effect<boolean, PlatformError> =>
+			fs.writeFileString(slot, String(process.pid), { flag: 'wx' }).pipe(
+				Effect.as(true),
+				Effect.catchTag('PlatformError', (error) =>
+					error.reason._tag === 'AlreadyExists' ? Effect.succeed(false) : Effect.fail(error)
+				)
+			);
+		const acquire: Effect.Effect<string, PlatformError> = Effect.gen(function* () {
 			for (let i = 0; i < count; i++) {
 				const slot = path.join(slotsDir, `slot-${i}.lock`);
-				const claimed = yield* fs
-					.writeFileString(slot, String(process.pid), { flag: 'wx' })
-					.pipe(
-						Effect.as(true),
-						Effect.catch(() =>
-							fs.readFileString(slot).pipe(
-								Effect.orElseSucceed(() => ''),
-								Effect.flatMap((holder) => {
-									const pid = Number(holder.trim());
-									return Number.isInteger(pid) && pid > 0 && alive(pid)
-										? Effect.succeed(false)
-										: fs
-												.remove(slot, { force: true })
-												.pipe(
-													Effect.ignore,
-													Effect.andThen(
-														fs
-															.writeFileString(slot, String(process.pid), { flag: 'wx' })
-															.pipe(Effect.as(true), Effect.catch(() => Effect.succeed(false)))
-													)
-												);
-								})
-							)
-						)
-					);
-				if (claimed) return slot;
+				if (yield* tryClaim(slot)) return slot;
+				const holder = yield* fs.readFileString(slot).pipe(
+					Effect.catchTag('PlatformError', (error) =>
+						error.reason._tag === 'NotFound' ? Effect.succeed('') : Effect.fail(error)
+					)
+				);
+				const pid = Number(holder.trim());
+				if (Number.isInteger(pid) && pid > 0 && alive(pid)) continue;
+				yield* fs.remove(slot, { force: true }).pipe(
+					Effect.catchTag('PlatformError', (error) =>
+						error.reason._tag === 'NotFound' ? Effect.void : Effect.fail(error)
+					)
+				);
+				if (yield* tryClaim(slot)) return slot;
 			}
 			yield* Effect.sleep('250 millis');
 			return yield* acquire;
@@ -144,7 +139,12 @@ export const holdingBuildSlot = <A, E, R>(
 		return yield* Effect.acquireUseRelease(
 			acquire,
 			() => build,
-			(slot) => fs.remove(slot, { force: true }).pipe(Effect.ignore)
+			(slot) =>
+				fs.remove(slot, { force: true }).pipe(
+					Effect.catchTag('PlatformError', (error) =>
+						error.reason._tag === 'NotFound' ? Effect.void : Effect.logWarning(error)
+					)
+				)
 		);
 	});
 };
@@ -159,41 +159,66 @@ const holdingBuild = <A, E, R>(dir: string, build: Effect.Effect<A, E, R>) =>
 			path = yield* Path.Path,
 			marker = path.join(dir, '.norbital', '.building');
 		yield* fs.makeDirectory(path.dirname(marker), { recursive: true });
-		const hold: Effect.Effect<void> = fs
+		const hold: Effect.Effect<void, PlatformError> = fs
 			.writeFileString(marker, String(process.pid), { flag: 'wx' })
 			.pipe(
-				Effect.catch(() =>
-					fs.readFileString(marker).pipe(
-						Effect.orElseSucceed(() => ''),
-						Effect.flatMap((holder) =>
-							alive(Number(holder))
-								? Effect.sleep('250 millis')
-								: fs.remove(marker, { force: true }).pipe(Effect.ignore)
+				Effect.catchTag('PlatformError', (error) => {
+					if (error.reason._tag !== 'AlreadyExists') return Effect.fail(error);
+					return fs.readFileString(marker).pipe(
+						Effect.catchTag('PlatformError', (readError) =>
+							readError.reason._tag === 'NotFound' ? Effect.succeed('') : Effect.fail(readError)
 						),
+						Effect.flatMap((holder) => {
+							const pid = Number(holder.trim());
+							return Number.isInteger(pid) && pid > 0 && alive(pid)
+								? Effect.sleep('250 millis')
+								: fs.remove(marker, { force: true }).pipe(
+										Effect.catchTag('PlatformError', (removeError) =>
+											removeError.reason._tag === 'NotFound'
+												? Effect.void
+												: Effect.fail(removeError)
+										)
+									);
+						}),
 						Effect.andThen(Effect.suspend(() => hold))
-					)
-				),
-				Effect.orDie
+					);
+				})
 			);
 		return yield* Effect.acquireUseRelease(
 			hold,
 			() => holdingBuildSlot(build),
-			() => fs.remove(marker, { force: true }).pipe(Effect.ignore)
+			() =>
+				fs.remove(marker, { force: true }).pipe(
+					Effect.catchTag('PlatformError', (error) =>
+						error.reason._tag === 'NotFound' ? Effect.void : Effect.logWarning(error)
+					)
+				)
 		);
 	});
 export type BuildOptions = {
 	log?: Log;
-	squash?: string;
-	changed?: readonly string[];
-	/** A watch's last good build, before the edits in `changed`. */
-	previous?: Built;
 	/** `fuselage dev` serves the internal SPA from source: an edit in its graph alone keeps the browser build. */
 	spaServed?: boolean;
 	/** A layer `fuselage platform` wrote: read here, its files left for the host to add to the bundle. */
 	platform?: string;
-	/** Migration mode during compilation (default `'generate'`; watch mode uses `'verify'` so background saves never mutate `migrations/`). */
-	migrations?: 'generate' | 'verify';
-};
+} & (
+	| {
+			/** Migration mode during compilation (default `'generate'`). */
+			migrations?: 'generate';
+			squash?: string;
+			incremental?: never;
+	  }
+	| {
+			/** Watch mode uses `'verify'` so background saves never mutate `migrations/`. */
+			migrations: 'verify';
+			squash?: never;
+			/** A watch's last good build and the paths edited since it. */
+			incremental?: {
+				readonly changed: readonly string[];
+				readonly previous: Built;
+			};
+	  }
+);
 export type BuildFailure =
 	| AuthorErrors
 	| FuselageError
@@ -214,19 +239,26 @@ const buildOnce = Effect.fn('fuselage.buildWorkspace')(function* (
 		norbital = path.join(root, '.norbital'),
 		next = path.join(norbital, '.next'),
 		out = path.join(next, 'bundle'),
-		{ previous, changed } = options,
-		edited = (test: (file: string) => boolean) =>
-			previous === undefined || changed === undefined || changed.some(test);
+		previous = options.incremental?.previous,
+		changed = options.incremental?.changed,
+		edited = (test: (file: string) => boolean) => changed === undefined || changed.some(test);
 	// a `.svelte` file reaches the manifest by its path alone and never the guest, and compilation reads no seed
 	const compiled =
 		previous !== undefined &&
 		!edited((file) => !file.endsWith('.svelte') && !file.startsWith('seed/')) &&
 		JSON.stringify(files) === JSON.stringify(previous.files)
 			? previous.compiled
-			: yield* compile(root, {
-					migrations: options.migrations ?? 'generate',
-					...(options.squash === undefined ? {} : { squash: options.squash })
-				}).pipe(
+			: yield* compile(
+					root,
+					options.migrations === 'verify'
+						? { migrations: { kind: 'verify' } }
+						: {
+								migrations: {
+									kind: 'generate',
+									...(options.squash === undefined ? {} : { squash: options.squash })
+								}
+							}
+				).pipe(
 					Effect.flatMap(({ errors, manifest, guest }) =>
 						errors.length > 0 || manifest === undefined || guest === undefined
 							? Effect.fail(authorErrors(errors))
@@ -340,7 +372,7 @@ export const generateMigrations = (
 				path = yield* Path.Path,
 				root = yield* fs.realPath(dir),
 				bundle = path.join(root, '.norbital', 'bundle');
-			const { errors, manifest } = yield* compile(root, { migrations: 'generate' });
+			const { errors, manifest } = yield* compile(root, { migrations: { kind: 'generate' } });
 			if (errors.length > 0 || manifest === undefined)
 				return yield* Effect.fail(authorErrors(errors));
 			if (yield* fs.exists(path.join(bundle, 'artifact.json'))) return;
@@ -360,7 +392,13 @@ const seedWorkspace = Effect.fn('fuselage.seedWorkspace')(function* (
 		stamp = yield* seedInputs(root, schema);
 	if (
 		(yield* fs.exists(path.join(seedOut, 'base', 'pack.json'))) &&
-		(yield* fs.readFileString(stampFile).pipe(Effect.catch(() => Effect.succeed('')))) === stamp
+		(yield* fs
+			.readFileString(stampFile)
+			.pipe(
+				Effect.catchTag('PlatformError', (error) =>
+					error.reason._tag === 'NotFound' ? Effect.succeed('') : Effect.fail(error)
+				)
+			)) === stamp
 	)
 		return { packs: { base: (yield* read_pack_source(path.join(seedOut, 'base'))).meta } };
 	yield* fs.remove(stampFile, { force: true });
@@ -387,9 +425,8 @@ export const watchRebuildOptions = (
 	previous?: Built
 ): BuildOptions => ({
 	log: options.log,
-	changed,
 	migrations: 'verify',
-	...(previous === undefined ? {} : { previous }),
+	...(previous === undefined ? {} : { incremental: { changed, previous } }),
 	...(options.spaServed === undefined ? {} : { spaServed: options.spaServed })
 });
 /**
@@ -448,7 +485,12 @@ export const watchWorkspace = Effect.fn('fuselage.watchWorkspace')(function* (
 						Effect.all([
 							fs.exists(path.join(root, file)),
 							fs.exists(path.join(root, '.norbital', 'source', file))
-						]).pipe(Effect.orElseSucceed(() => [true, true] as const)),
+						]).pipe(
+							Effect.tapError((error) =>
+								Effect.logWarning(`Failed to stat edited file ${file}`, error)
+							),
+							Effect.orElseSucceed(() => [true, true] as const)
+						),
 						([now, before]) => now || before
 					)
 				);
@@ -472,7 +514,12 @@ export const watchWorkspace = Effect.fn('fuselage.watchWorkspace')(function* (
 							)
 						),
 						(pairs) => pairs.every(([now, before]) => now && before)
-					).pipe(Effect.orElseSucceed(() => false));
+					).pipe(
+						Effect.tapError((error) =>
+							Effect.logWarning('Failed to check edited files against previous build', error)
+						),
+						Effect.orElseSucceed(() => false)
+					);
 					if (allExisted) return;
 				}
 				yield* buildWorkspace(root, watchRebuildOptions(options, changed, previous)).pipe(

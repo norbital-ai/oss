@@ -161,7 +161,7 @@ export const driverIcon = (driver: string): string => DRIVER_ICONS[driver] ?? 'l
 
 /** The state line every instance shows, so two providers never word the same state differently. */
 export const statusLabel = (
-	c: Pick<InstanceStatus, 'state' | 'account' | 'stored' | 'code'> | null,
+	c: InstanceStatus | null,
 	t: (key: string) => string
 ): string => {
 	if (c === null) return t('Asking the host…');
@@ -179,8 +179,7 @@ export const statusLabel = (
 			return t('Connecting');
 		case 'error':
 			return t('Needs attention');
-		default:
-			if (c.code === 'disconnected') return t('Disconnected');
+		case 'unpaired':
 			return c.stored ? t('Paired, not connected') : t('Not paired');
 	}
 };

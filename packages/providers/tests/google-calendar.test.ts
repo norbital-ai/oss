@@ -8,7 +8,7 @@ import { TestClock } from 'effect/testing';
 import type { DriverEvent, DriverOpen, DriverPage } from '@norbital-ai/host-api';
 import type { Json } from 'effect/Schema';
 import { googleCalendar } from '../src/google-calendar/index.ts';
-import { required, fakeFetch, host, json, until, type Host, type HostOptions, type Route } from './kit.ts';
+import { required, fakeFetch, host, json, oauthUrl, until, type Host, type HostOptions, type Route } from './kit.ts';
 
 const NOW = Date.parse('2026-10-12T08:00:00Z');
 const HOOK = 'https://host.example/acme/hooks/integration/desk',
@@ -723,7 +723,7 @@ describe('the Google Calendar sign-in', () => {
 				: call.url.includes('/calendarList')
 					? json({ items: [{ id: 'ana@example.com', summary: 'Ana', primary: true }] })
 					: undefined;
-	const authorize = (h: Host) => new URL(required(required(h.pairing).value));
+	const authorize = oauthUrl;
 
 	it.effect(
 		"publishes the authorize URL of the definition's client: PKCE, offline access, the host's one redirect URI",
@@ -1189,7 +1189,7 @@ describe('the Google Calendar call', () => {
 				{}
 			);
 			yield* required(f.link.pair)({});
-			const state = required(new URL(required(required(f.h.pairing).value)).searchParams.get('state'));
+			const state = required(oauthUrl(f.h).searchParams.get('state'));
 			yield* required(f.link.webhook)(new Request(`${REDIRECT}?state=${state}&code=c1`));
 			expect(f.h.status).toEqual({ state: 'connected', account: 'ana@example.com' });
 			expect(f.h.values.get('token')).toMatchObject({ scope: `${READ} ${WRITE}` });

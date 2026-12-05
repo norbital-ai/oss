@@ -10,7 +10,7 @@ import * as ReadonlyArray from 'effect/Array';
 import { sha256, to_hex, canonical } from '../hash.ts';
 import type { Json } from '../values.ts';
 import type { Catalog } from '../catalog.ts';
-import { catalog_of, index_column, RECORD_LABEL_COLUMN } from '../catalog.ts';
+import { catalog_of, field_info, index_column, RECORD_LABEL_COLUMN } from '../catalog.ts';
 import { where } from '../decode.ts';
 import { own_pred_sql } from '../write/predicate.ts';
 import { json_path } from '../read/values.ts';
@@ -51,38 +51,65 @@ export const RANK = {
 	fk: 8,
 	index: 9
 } as const;
-const SchemaObjectSchema = Schema.Struct({
-	id: Schema.String,
-	rank: Schema.Literals([
-		'extension',
-		'function',
-		'table',
-		'column',
-		'backfill',
-		'default',
-		'notNull',
-		'constraint',
-		'fk',
-		'index'
-	]),
-	table: Schema.String,
+type SchemaObjectBase = {
+	readonly id: string;
+	readonly table: string;
 	/** Own columns this object reads: a replaced column replaces its dependants. */
-	deps: Schema.Array(Schema.String),
-	create: Schema.Array(Schema.String),
+	readonly deps: readonly string[];
+	readonly create: readonly string[];
 	/** What a change of rebuilds the object, when not all of `create` (a column's default is its own object). */
-	shape: Schema.optionalKey(Schema.String),
+	readonly shape?: string;
 	/** `null`: never dropped (extensions, a host's own objects). */
-	drop: Schema.NullOr(Schema.String),
-	/** Dropping it loses data (a table, a stored column): the destructive class. */
-	stored: Schema.optionalKey(Schema.Literal(true)),
-	/** Derived on create (a generated or roll-up column): the backfill class on a populated table. */
-	derived: Schema.optionalKey(Schema.Literal(true)),
-	/** `select count(*)::int as n …`: rows the new object would refuse (the validating class). */
-	violations: Schema.optionalKey(Schema.String)
-});
-export type SchemaObject = typeof SchemaObjectSchema.Type & {
-	readonly meta?: ConstraintMeta & { name: string };
+	readonly drop: string | null;
 };
+type SchemaObjectKind =
+	| {
+			readonly rank: 'extension' | 'function' | 'default' | 'index' | 'table';
+			readonly stored?: never;
+			readonly derived?: never;
+			readonly violations?: never;
+			readonly meta?: never;
+	  }
+	| {
+			readonly rank: 'table' | 'column';
+			/** Dropping it loses data (a table, a stored column): the destructive class. */
+			readonly stored: true;
+			readonly derived?: never;
+			readonly violations?: never;
+			readonly meta?: never;
+	  }
+	| {
+			readonly rank: 'column' | 'backfill';
+			/** Derived on create (a generated or roll-up column): the backfill class on a populated table. */
+			readonly derived: true;
+			readonly stored?: never;
+			readonly violations?: never;
+			readonly meta?: never;
+	  }
+	| {
+			readonly rank: 'column' | 'backfill';
+			readonly stored?: never;
+			readonly derived?: never;
+			readonly violations?: never;
+			readonly meta?: never;
+	  }
+	| {
+			readonly rank: 'notNull';
+			readonly stored?: never;
+			readonly derived?: never;
+			/** `select count(*)::int as n …`: rows the new object would refuse (the validating class). */
+			readonly violations?: string;
+			readonly meta?: never;
+	  }
+	| {
+			readonly rank: 'constraint' | 'fk';
+			readonly stored?: never;
+			readonly derived?: never;
+			/** `select count(*)::int as n …`: rows the new object would refuse (the validating class). */
+			readonly violations?: string;
+			readonly meta?: ConstraintMeta & { readonly name: string };
+	  };
+export type SchemaObject = SchemaObjectBase & SchemaObjectKind;
 
 const fail = (message: string) => Effect.fail(StoreError.of('schema', 'derive', message));
 const hash8 = (s: string): string => to_hex(sha256(s)).slice(0, 8);
@@ -133,7 +160,7 @@ const AUDIT =
 
 // ── columns ──
 type Col = { name: string; type: string; kind: string; optional: boolean };
-export const PG: Record<string, string> = {
+const PG: Record<string, string> = {
 	text: 'text',
 	int: 'int',
 	number: 'double precision',
@@ -156,7 +183,7 @@ export const PG: Record<string, string> = {
 	ref: 'uuid'
 };
 /** A stored field's column type; inline unions and records live inside a shaped json value. */
-export function col_type(k: FieldSpec): string | undefined {
+function col_type(k: FieldSpec): string | undefined {
 	if (k.many === true && k.kind !== 'text' && k.kind !== 'enum') return 'jsonb';
 	if (k.kind === 'int' && k.storage === 'int64') return 'bigint';
 	if (k.kind === 'period') return k.of === 'date' ? 'daterange' : 'tstzrange';
@@ -354,7 +381,7 @@ const staticSql = Effect.fnUntraced(function* (
 			{ ...field, pg: t.cols.get(name)?.type ?? field.pg }
 		])
 	);
-	const sql = yield* own_pred_sql(pred, row, { p: () => 'null' }, !plain, fields);
+	const sql = yield* own_pred_sql(pred, row, { mode: 'ddl', fields, twoValued: !plain });
 	return pred.t === 'const' || pred.t === 'and' || pred.t === 'or' || pred.t === 'not'
 		? sql
 		: `(${sql})`;
@@ -1618,14 +1645,13 @@ const record_labelObjects = Effect.fnUntraced(function* (t: Table, tz: string) {
 			if (column === undefined)
 				return yield* fail(`${t.model}.record_label: unknown field '${field}'`);
 			const value = computed === undefined ? q(field) : (yield* exprSql(computed.expr, t, tz)).sql;
+			const info =
+				t.catalog.models.get(t.model)?.fields.get(field) ??
+				field_info(field, { kind: 'text' }, { pg: column.type });
 			const encoded =
 				column.type === 'numeric'
 					? `to_jsonb((${value})::text)`
-					: wire(
-							{ name: field, column: field, kind: column.kind, pg: column.type },
-							value,
-							'label_inputs'
-						);
+					: wire(info, value, 'label_inputs');
 			return `${lit(field)}, ${encoded}`;
 		})
 	);

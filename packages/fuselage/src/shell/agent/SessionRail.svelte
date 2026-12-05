@@ -103,6 +103,7 @@
 			.map((w) => w.id)
 			.join(' ')
 	);
+	type RunSlot = { readonly view: RunView | undefined; readonly failed: boolean };
 	/** The rail follows the same live runs view as the command center. */
 	const runs = liveEdge(() => {
 		if (!rail || runIds === '') return null;
@@ -110,17 +111,29 @@
 			fuselage
 				.observe({ read: { m: 'runs', a: [{ id, limit: 1 }] } }, RunsReadAnswer)
 				.pipe(
-					Stream.map(({ rows }) => ({ id, view: rows[0] })),
-					Stream.catch(() => Stream.succeed({ id, view: undefined }))
+					Stream.map(({ rows }) => ({ id, kind: 'ok' as const, view: rows[0] })),
+					Stream.catch((cause) =>
+						Stream.fromEffect(
+							Effect.logWarning(`Failed to observe run ${id}`, cause).pipe(
+								Effect.as({ id, kind: 'error' as const })
+							)
+						)
+					)
 				)
 		);
 		return Stream.mergeAll(streams, { concurrency: 'unbounded' }).pipe(
 			Stream.scan(
-				() => new Map<string, RunView>(),
-				(current, { id, view }) => {
+				() => new Map<string, RunSlot>(),
+				(current, update) => {
 					const next = new Map(current);
-					if (view === undefined) next.delete(id);
-					else next.set(id, view);
+					const prior = current.get(update.id);
+					if (update.kind === 'error') {
+						next.set(update.id, { view: prior?.view, failed: true });
+					} else if (update.view === undefined) {
+						next.delete(update.id);
+					} else {
+						next.set(update.id, { view: update.view, failed: false });
+					}
 					return next;
 				}
 			)
@@ -153,12 +166,9 @@
 	<aside
 		bind:this={rail_el}
 		transition:motion={{ x: 6, duration: 160 }}
-		inert={!rail}
 		class="absolute top-2.5 right-2.5 bottom-2.5 z-30 flex w-[calc(100%-1.25rem)] max-w-[23rem] shrink-0 {focus === null
 			? '@5xl:relative @5xl:inset-auto @5xl:my-2.5 @5xl:mr-2.5 @5xl:w-[21rem] @5xl:max-w-none'
-			: 'max-w-[30rem] @5xl:relative @5xl:inset-auto @5xl:my-2.5 @5xl:mr-2.5 @5xl:w-[30rem] @5xl:max-w-none'} flex-col overflow-hidden rounded-xl border border-border bg-popover shadow-deep {!rail
-			? 'pointer-events-none'
-			: ''}"
+			: 'max-w-[30rem] @5xl:relative @5xl:inset-auto @5xl:my-2.5 @5xl:mr-2.5 @5xl:w-[30rem] @5xl:max-w-none'} flex-col overflow-hidden rounded-xl border border-border bg-popover shadow-deep"
 		aria-label={t('Session')}
 		data-agent-rail
 	>
@@ -295,7 +305,9 @@
 						<h3 class="mb-2 text-sm text-muted-foreground">{t('Automations')}</h3>
 						<ul class="grid gap-1">
 							{#each tasks.filter((task) => task.kind === 'run') as task (task.id)}
-								{@const run = runs.current?.get(task.id)}
+								{@const slot = runs.current?.get(task.id)}
+								{@const run = slot?.view}
+								{@const failed = slot?.failed === true}
 								{@const state = run === undefined ? null : runState(run.status)}
 								<li
 									class="flex min-h-10 min-w-0 items-center gap-2 text-sm"
@@ -308,10 +320,12 @@
 											? t('Automation run')
 											: humanise(run.automation.replaceAll('.', ' '))}</span
 									>
-									<span class="shrink-0 text-xs text-muted-foreground"
-										>{state === null
-											? t('Loading…')
-											: t(ORB[state === 'running' ? 'working' : state].label)}</span
+									<span class="shrink-0 text-xs {failed ? 'text-destructive' : 'text-muted-foreground'}"
+										>{failed && state === null
+											? t('Status unavailable')
+											: state === null
+												? t('Loading…')
+												: t(ORB[state === 'running' ? 'working' : state].label)}</span
 									>
 									{#if state === 'running'}<Button
 											size="icon"

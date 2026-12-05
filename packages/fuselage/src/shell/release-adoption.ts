@@ -82,7 +82,16 @@ export const adopt_release = Effect.fn('shell.adopt_release')(function* (o: {
 			);
 			return yield* check;
 		}
-		if (step === 'retry' && failed !== null) remember(attempt(o.running, failed));
+		if (step === 'retry' && failed !== null) {
+			const saved = remember(attempt(o.running, failed));
+			if (Result.isFailure(saved)) {
+				yield* Effect.logWarning(
+					'Skipping release retry reload because sessionStorage could not persist the retry guard',
+					saved.failure
+				);
+				return;
+			}
+		}
 		yield* o.reload;
 	});
 	yield* Stream.merge(

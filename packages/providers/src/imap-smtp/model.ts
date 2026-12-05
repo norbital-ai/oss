@@ -17,7 +17,7 @@ export const streamsSocket = (connecting: Promise<TcpSocket>) => ({
 });
 export const Server = Schema.Struct({ host: Schema.NonEmptyString, port: Schema.Number });
 export type Server = typeof Server.Type;
-const fields = {
+const baseFields = {
 	address: Schema.NonEmptyString,
 	user: Schema.NonEmptyString,
 	fromName: Schema.NullOr(Schema.String),
@@ -25,7 +25,6 @@ const fields = {
 	tracking: Schema.Boolean,
 	quietHours: Schema.Number,
 	imap: Server,
-	smtp: Schema.optionalKey(Server),
 	/** The server name in this mailbox's `Authentication-Results`, where its host is none Norbital knows. */
 	authServer: Schema.optionalKey(Schema.NonEmptyString),
 	pixelKey: Schema.NonEmptyString
@@ -35,13 +34,29 @@ const OAuth = Schema.Struct({
 	clientSecret: Schema.NonEmptyString,
 	tenant: Schema.optionalKey(Schema.String)
 });
-export const Mailbox = Schema.Union([
-	Schema.Struct({ ...fields, method: Schema.Literal('password'), password: Schema.NonEmptyString }),
-	Schema.Struct({ ...fields, method: Schema.Literal('microsoft'), oauth: OAuth }),
+const AuthVariants = [
+	{ method: Schema.Literal('password'), password: Schema.NonEmptyString },
+	{ method: Schema.Literal('microsoft'), oauth: OAuth },
 	// Google signs in with the host's OAuth client (`DriverOpen.oauth_client`), so the mailbox keeps none
-	Schema.Struct({ ...fields, method: Schema.Literal('google') })
+	{ method: Schema.Literal('google') }
+] as const;
+/** A send+receive mailbox (always carries an SMTP server). */
+export const FullMailbox = Schema.Union([
+	Schema.Struct({ ...baseFields, smtp: Server, ...AuthVariants[0] }),
+	Schema.Struct({ ...baseFields, smtp: Server, ...AuthVariants[1] }),
+	Schema.Struct({ ...baseFields, smtp: Server, ...AuthVariants[2] })
 ]);
+export type FullMailbox = typeof FullMailbox.Type;
+/** A sync-only (personal) mailbox with IMAP only and no SMTP server. */
+export const SyncOnlyMailbox = Schema.Union([
+	Schema.Struct({ ...baseFields, smtp: Schema.optionalKey(Schema.Never), ...AuthVariants[0] }),
+	Schema.Struct({ ...baseFields, smtp: Schema.optionalKey(Schema.Never), ...AuthVariants[1] }),
+	Schema.Struct({ ...baseFields, smtp: Schema.optionalKey(Schema.Never), ...AuthVariants[2] })
+]);
+export type SyncOnlyMailbox = typeof SyncOnlyMailbox.Type;
+export const Mailbox = Schema.Union([FullMailbox, SyncOnlyMailbox]);
 export type Mailbox = typeof Mailbox.Type;
+export const canSend = (box: Mailbox): box is FullMailbox => box.smtp !== undefined;
 export const Cursor = Schema.Struct({
 	validity: Schema.String,
 	uid: Schema.Number,
@@ -63,11 +78,9 @@ export const Wire = Schema.Struct({
 	references: Schema.optionalKey(Schema.Array(Schema.String))
 });
 export type Wire = typeof Wire.Type;
-export type Login = {
-	readonly user: string;
-	readonly pass?: string;
-	readonly accessToken?: string;
-};
+export type Login =
+	| { readonly user: string; readonly pass: string }
+	| { readonly user: string; readonly accessToken: string };
 
 const Failure = Schema.Struct({
 	authenticationFailed: Schema.optionalKey(Schema.Boolean),

@@ -248,12 +248,10 @@ describe('next guest runner', () => {
 					today: base.ctx.today,
 					keys: [
 						'actor',
-						'from',
 						'history',
 						'invocation_id',
 						'now',
 						'query',
-						'stream',
 						'today',
 						'today_in',
 						'tz'
@@ -474,13 +472,11 @@ describe('next guest runner', () => {
 						'actor',
 						'admin',
 						'approving',
-						'from',
 						'invocation_id',
 						'now',
 						'policies',
 						'query',
 						'refuse',
-						'stream',
 						'today',
 						'today_in',
 						'tz'
@@ -1337,7 +1333,7 @@ import { automation } from '@norbital-ai/fuselage';
 const description = 'Source evaluation';
 function* sourceBody(input) {
  class SourceMarker {}
- if (input.fail) throw new Error('mapped source failure');
+ if (input.fail) throw new Error('mapped source failure'); // fuselage-check:allow throw-in-body -- intentional throw to verify source-map stack traces
  return { value: input.value, bodyName: sourceBody.name, className: SourceMarker.name };
 }
 export default automation({ description, on: [{ cron: '0 0 * * *' }], policies: ['runner'], run: sourceBody });`

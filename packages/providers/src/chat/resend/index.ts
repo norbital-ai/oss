@@ -29,7 +29,7 @@ const answered = async <A>(call: Promise<Answer<A>>) => {
 	);
 };
 
-export const resend: ChatPlatform = {
+export const resend: ChatPlatform<'history'> = {
 	id: 'resend',
 	name: { en: 'Resend', zh: 'Resend' },
 	description: { en: 'A Resend inbox, as conversations', zh: '以会话形式使用 Resend 收件箱' },
@@ -89,7 +89,7 @@ export const resend: ChatPlatform = {
 				if (!page.has_more || after === undefined) return found;
 			}
 		};
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'history'> = {
 			account,
 			async deliver(request, body) {
 				const header = (name: string) => request.headers.get(name) ?? '';

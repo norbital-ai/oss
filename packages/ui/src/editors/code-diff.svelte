@@ -15,4 +15,13 @@ the first diff shown, never with a page's startup.
 	const view = import('./code-diff-view.svelte');
 </script>
 
-{#await view then { default: View }}<View bind:open {...props} />{/await}
+{#await view then { default: View }}
+	<View bind:open {...props} />
+{:catch error}
+	<p
+		role="alert"
+		class="rounded-control border border-destructive/30 px-3 py-2 text-xs text-destructive"
+	>
+		{props.path}: {error instanceof Error ? error.message : String(error)}
+	</p>
+{/await}

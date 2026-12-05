@@ -178,7 +178,7 @@ layer(
 				});
 				const [file, options] = seen[0] ?? [];
 				expect(file).toMatchObject({ name: 'call.mp3', mime: 'audio/mpeg' });
-				expect([...(file?.bytes ?? [])]).toEqual([...audio]);
+				expect(file?.bytes instanceof Uint8Array ? [...file.bytes] : []).toEqual([...audio]);
 				expect(options).toEqual({ diarize: true, speakers: 2, language: 'en' });
 				seen.length = 0;
 				const owned = yield* run((file) => ({ file, options: { for: 'listen' } }), {
@@ -189,8 +189,18 @@ layer(
 					expect.objectContaining({ name: 'image-1.png', mime: 'image/png', bytes: PNG.byteLength })
 				]);
 				seen.length = 0;
-				yield* run((file) => ({ file, options: { for: 'listen', pictures: false, page: 2 } }), { ingest: port });
-				expect(seen[0]?.[1]).toEqual({ pictures: false, page: 2 });
+				yield* run((file) => ({ file, options: { for: 'listen', pictures: false } }), { ingest: port });
+				expect(seen[0]?.[1]).toEqual({ pictures: false });
+				seen.length = 0;
+				yield* run((file) => ({ file, options: { for: 'listen', page: 2 } }), { ingest: port });
+				expect(seen[0]?.[1]).toEqual({ page: 2 });
+				seen.length = 0;
+				expect(
+					(yield* run((file) => ({ file, options: { for: 'listen', pictures: false, page: 2 } }), {
+						ingest: port
+					})).output
+				).toMatchObject({ kind: 'invalid' });
+				expect(seen).toEqual([]);
 				expect(
 					(yield* run((file) => ({ file, options: {} }), {
 						ingest: () => Effect.succeed({ unsupported: 'no parser for CAD drawings' })

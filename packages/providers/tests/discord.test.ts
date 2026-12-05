@@ -133,7 +133,7 @@ describe('Discord', () => {
 			});
 			expect(h.status).toMatchObject({
 				state: 'connecting',
-				about: { inviteUrl: expect.stringContaining('client_id=100') }
+				account: 'crewbot'
 			});
 		})
 	);
@@ -181,7 +181,7 @@ describe('Discord', () => {
 				expect(h.status).toMatchObject({
 					state: 'connected',
 					account: 'crewbot',
-					about: { guilds: 2 }
+					about: { guilds: 2, inviteUrl: expect.stringContaining('client_id=100') }
 				});
 				s.fire('message', {
 					data: JSON.stringify(msg({ mentions: [{ id: '100' }], content: '<@100> status' }))

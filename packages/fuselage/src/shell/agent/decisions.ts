@@ -4,13 +4,21 @@ import type { LogRow } from '@norbital-ai/host-api';
 import type { AgentRow } from '../../protocol/wire.ts';
 
 /** One `decision.made` event's attributes as the decision matrix reads them (`decisionEvent`); a missing answer is a dash. */
-const DecisionAnswer = Schema.Struct({
-	type: Schema.optionalKey(Schema.String),
-	choice: Schema.optionalKey(Schema.String),
-	score: Schema.optionalKey(Schema.Number),
-	noul: Schema.optionalKey(Schema.Number),
-	confidence: Schema.optionalKey(Schema.Number)
-});
+const DecisionAnswer = Schema.Union([
+	Schema.Struct({
+		type: Schema.Literal('choice'),
+		choice: Schema.String
+	}),
+	Schema.Struct({
+		type: Schema.Literal('score'),
+		score: Schema.Number,
+		confidence: Schema.Number
+	}),
+	Schema.Struct({
+		type: Schema.Literal('noul'),
+		noul: Schema.Number
+	})
+]);
 type DecisionAnswer = typeof DecisionAnswer.Type;
 const Said = Schema.Struct({
 	from: Schema.optionalKey(Schema.String),
@@ -39,16 +47,17 @@ const NO_DECISION: DecisionAttributes = {};
 /** An event that is no decision the matrix can read shows as an empty one. */
 export const decision_of = (a: Json): DecisionAttributes =>
 	Option.getOrElse(Schema.decodeUnknownOption(DecisionAttributes)(a), () => NO_DECISION);
-export const answer_of = (a: DecisionAnswer | undefined) =>
-	a === undefined
-		? '—'
-		: a.type === 'choice'
-			? String(a.choice ?? '—')
-			: a.type === 'score'
-				? `${a.score ?? 0} (${a.confidence ?? 0})`
-				: a.type === 'noul'
-					? String(a.noul ?? 0)
-					: '—';
+export const answer_of = (a: DecisionAnswer | undefined): string => {
+	if (a === undefined) return '—';
+	switch (a.type) {
+		case 'choice':
+			return a.choice;
+		case 'score':
+			return `${a.score} (${a.confidence})`;
+		case 'noul':
+			return String(a.noul);
+	}
+};
 export type Decided = { event: LogRow; d: DecisionAttributes };
 
 /**

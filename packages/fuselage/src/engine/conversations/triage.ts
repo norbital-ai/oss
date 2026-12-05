@@ -172,7 +172,7 @@ type TriageConfig = {
 	readonly media: { readonly files: Files['Service']; readonly images: Images['Service'] };
 	readonly clock: Effect.Effect<string>;
 	readonly announce: (at: string) => Effect.Effect<void>;
-	readonly typing?: (conversation: string, on: boolean) => Effect.Effect<void, EngineError>;
+	readonly typing?: (conversation: string, on: boolean) => Effect.Effect<void, unknown>;
 };
 
 const queuedRunWhere = (convParam: string) =>
@@ -182,7 +182,6 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 	const { manifest: m, db } = cfg.engine;
 	const logs = yield* Logs;
 	const { serial } = yield* keyedSerial();
-	const decisions = yield* FiberSet.make<void, never>();
 	const turns = yield* FiberSet.make<void, never>();
 	const hasSystem1 = cfg.ai !== undefined;
 
@@ -235,13 +234,29 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 			!group && proven && sender !== ''
 				? yield* directoryMatchesForHandles(db, m.workspace, handle, [sender], now)
 				: { members: [], teams: [] };
-		const candidates: EnvoyBindingCandidate[] = bindings.map((row) => ({
-			id: row.id,
-			envoy: row.envoy,
-			audience: row.audience,
-			scope: Option.getOrElse(decodeListeningScope(row.scope), () => null),
-			group_messages: row.group_messages
-		}));
+		const candidates: EnvoyBindingCandidate[] = [];
+		for (const row of bindings) {
+			const decoded = decodeListeningScope(row.scope);
+			if (Option.isNone(decoded)) {
+				yield* Effect.logWarning('Corrupt listening scope on envoy channel binding', {
+					binding: row.id,
+					envoy: row.envoy,
+					conversation: conv.id
+				});
+				return yield* FuselageError.make(
+					'corrupt',
+					'decode',
+					`envoy channel binding '${row.id}' has an invalid listening scope`
+				);
+			}
+			candidates.push({
+				id: row.id,
+				envoy: row.envoy,
+				audience: row.audience,
+				scope: decoded.value,
+				group_messages: row.group_messages
+			});
+		}
 		const matched = resolveEnvoyBinding(candidates, {
 			group,
 			thread: conv.thread,
@@ -886,6 +901,7 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 		).pipe(
 			Effect.timeoutOption('4 seconds'),
 			Effect.map((result) => (Option.isSome(result) ? result.value : undefined)),
+			Effect.tapCause(Effect.logWarning),
 			Effect.catch(() => Effect.succeed(undefined))
 		);
 		const attachmentState = (r: (typeof unsettled)[number]) =>
@@ -1158,8 +1174,8 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 
 	return {
 		release,
-		decided: FiberSet.awaitEmpty(decisions),
-		settled: Effect.andThen(FiberSet.awaitEmpty(decisions), FiberSet.awaitEmpty(turns)),
+		decided: Effect.void,
+		settled: FiberSet.awaitEmpty(turns),
 		handlers: { [CHANNEL_TRIAGE]: run },
 		retries: { [CHANNEL_TRIAGE]: { attempts: 3, backoff: '10s' } }
 	};
@@ -1195,9 +1211,7 @@ export const ChannelTriageLive = Layer.effect(
 					]);
 					const row = rows?.rows[0];
 					if (typeof row?.['integration'] === 'string' && typeof row['thread'] === 'string')
-						yield* links
-							.typing(row['integration'], row['thread'], on)
-							.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
+						yield* links.typing(row['integration'], row['thread'], on);
 				})
 		});
 		yield* handlers.register(api.handlers, api.retries);

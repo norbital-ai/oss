@@ -37,10 +37,8 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 		on_search?(query: string): void;
 		/** Called as the list opens or closes. */
 		on_open_change?(open: boolean): void;
-		/** The list shows the loading message in place of options. */
-		loading?: boolean;
-		/** The list shows the failure message in place of options. */
-		failed?: boolean;
+		/** Async list status: `'loading'` shows the loading message, `'failed'` shows the failure message. */
+		status?: 'idle' | 'loading' | 'failed';
 		/** `ghost`: no border, fill or shadow; for a combobox in chrome or a toolbar, not a form. Same size either way. */
 		variant?: 'default' | 'ghost';
 		/** The trigger's id, for a `<label for>`; an enclosing `Field` supplies one. */
@@ -120,8 +118,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 		searchable,
 		on_search,
 		on_open_change,
-		loading = false,
-		failed = false,
+		status = 'idle',
 		variant = 'default',
 		id: ownId,
 		readonly: ownReadonly,
@@ -157,7 +154,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 			disabled: () => disabled || readonly,
 			state: () => ({
 				open,
-				value: isMultiple(props) ? props.value : props.value,
+				value: props.value,
 				count: options.length
 			}),
 			items: () => options.map((o) => ({ value: o.value, label: o.label })),
@@ -509,11 +506,11 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 					{/if}
 				{:else}
 					<li
-						class={!loading && !failed && empty ? undefined : 'p-2 text-xs text-muted-foreground'}
+						class={status === 'idle' && empty ? undefined : 'p-2 text-xs text-muted-foreground'}
 					>
-						{#if !loading && !failed && empty}{@render empty()}{:else}{loading
+						{#if status === 'idle' && empty}{@render empty()}{:else}{status === 'loading'
 								? t('search')
-								: failed
+								: status === 'failed'
 									? t('optionsUnavailable')
 									: t('noResults')}{/if}
 					</li>

@@ -252,24 +252,26 @@ export const makeExecuteCalls = (deps: TurnCallsDeps) => {
 			}
 		}
 		if (waiting) {
-			current.reply = null;
+			current.phase = { _tag: 'Idle' };
 			return true;
 		}
 		// Channels receive the same question in plain words; the shell retains its choices as controls.
-		if (current.question !== null) {
-			const question = current.question;
+		if (current.phase._tag === 'Asking') {
+			const question = current.phase.question;
 			const text = [
 				question.question,
 				...question.options.map((option, index) => `${index + 1}. ${option}`)
 			].join('\n\n');
-			current.question = null;
-			current.reply = yield* io.reply(null, { text, toolCalls: [] }, text, {
-				tag: 'reply',
-				receipts: [...current.receipts],
-				asked: true,
-				question,
-				usage: { ...current.usage, context: current.lastInput, window, model: conv.model }
-			});
+			current.phase = {
+				_tag: 'Replied',
+				row: yield* io.reply(null, { text, toolCalls: [] }, text, {
+					tag: 'reply',
+					receipts: [...current.receipts],
+					asked: true,
+					question,
+					usage: { ...current.usage, context: current.lastInput, window, model: conv.model }
+				})
+			};
 			current.receipts.length = 0;
 			return yield* settle(id);
 		}

@@ -10,7 +10,7 @@ import { mount_edge, run } from '@norbital-ai/ui/effect';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { beforeEach, afterEach, expect, it, vi } from '@effect/vitest';
 import type { Json } from '../src/decl/values.ts';
-import type { ImportStartInput, InstanceStatus, ProviderChoice } from '@norbital-ai/host-api';
+import type { ImportStartInput, InstanceStatus, LinkStatus, ProviderChoice } from '@norbital-ai/host-api';
 import Setup from '../src/shell/integration/Setup.svelte';
 import type { IntegrationSetupEntry } from '../src/shell/integration/setup.ts';
 import { reactive } from './support/reactive.svelte.ts';
@@ -68,15 +68,17 @@ const LINKED_CODE: ProviderChoice = {
 	}
 };
 const HOOK = 'https://host.example/acme/hooks/integration/support';
-const base = (more: Partial<InstanceStatus> = {}): InstanceStatus => ({
+type StatusMetaOverride = Partial<
+	Pick<InstanceStatus, 'stored' | 'provider' | 'providers' | 'pairing' | 'import_start' | 'about'>
+>;
+const base = (more?: (LinkStatus & StatusMetaOverride) | StatusMetaOverride): InstanceStatus => ({
 	instance: 'support',
 	integration: 'whatsapp',
 	driver: 'whatsapp',
-	state: 'unpaired',
 	stored: false,
 	providers: [OFFICIAL, LINKED, LINKED_CODE],
 	about: { webhook_url: HOOK },
-	...more
+	...(more !== undefined && 'state' in more ? more : { state: 'unpaired' as const, ...more })
 });
 
 function show(props: {

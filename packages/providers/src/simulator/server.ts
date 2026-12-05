@@ -134,6 +134,7 @@ export async function startSimulator(port = 0) {
 	const replyTo = (channel: SimulatedMessage['channel'], account: string, peer: string) => {
 		const key = replyKey(channel, account, peer);
 		if (replyListeners.has(key)) return undefined;
+		// fuselage-check:allow promise-with-resolvers -- plain Node http.createServer callback outside Effect runtime (imports Schema only)
 		const { promise, resolve } = Promise.withResolvers<string[]>();
 		const listen = (text: string) => finish([text]);
 		const finish = (replies: string[]) => {

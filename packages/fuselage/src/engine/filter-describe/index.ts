@@ -176,7 +176,8 @@ const OPS_BY_KIND: Readonly<Record<string, readonly Op[]>> = {
 function spans(kind: 'date' | 'instant', today: string, tz: string): FilterValue[] {
 	const end = (date: string): Json => (kind === 'date' ? date : midnight(date, tz));
 	const range = (lo: string, hi: string): FilterArg => ({ range: [end(lo), end(hi)] });
-	const at = (unit: string, shift: number) => startOfDate({ unit, shift }, today);
+	const at = (unit: 'week' | 'month' | 'quarter' | 'year', shift: number) =>
+		startOfDate({ unit, shift }, today);
 	const out: FilterValue[] = [];
 	if (kind === 'date') {
 		const off = (n: number): Json =>
@@ -190,7 +191,7 @@ function spans(kind: 'date' | 'instant', today: string, tz: string): FilterValue
 		] as const)
 			out.push({ label, arg: { range: [off(a), off(b)] } });
 	}
-	for (const unit of ['week', 'month', 'quarter', 'year']) {
+	for (const unit of ['week', 'month', 'quarter', 'year'] as const) {
 		out.push({ label: `this ${unit}`, arg: range(at(unit, 0), at(unit, 1)) });
 		out.push({ label: `last ${unit}`, arg: range(at(unit, -1), at(unit, 0)) });
 		if (unit === 'week') out.push({ label: `next ${unit}`, arg: range(at(unit, 1), at(unit, 2)) });
@@ -768,6 +769,17 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 					});
 					// Expand shaped inline JSON fields (`object` and discriminated `union`) up to depth 2 for manual picker parity
 					if (s !== undefined && !f.many && ['json', 'object', 'union'].includes(f.kind)) {
+						const childField = (
+							child: Kind
+						): Pick<FieldInfo, 'kind' | 'many' | 'period_of' | 'email'> => {
+							const kind =
+								child.kind === 'seq'
+									? child.pattern === undefined
+										? 'int'
+										: 'text'
+									: child.kind;
+							return child.many === true ? { kind, many: true } : { kind };
+						};
 						const pushInline = (
 							basePath: readonly FilterStep[],
 							baseLabel: string,
@@ -781,7 +793,7 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 									const nextPath: readonly FilterStep[] = [...basePath, { k: 'field', name: kName }];
 									const nextLabel = `${baseLabel} › ${human(kName)}`;
 									const childInfo = fieldOptions(
-										child.many === true ? { kind: child.kind, many: true } : { kind: child.kind },
+										childField(child),
 										child,
 										child.optional === true,
 										b.tz,
@@ -813,7 +825,7 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 										const nextPath: readonly FilterStep[] = [...armPath, { k: 'field', name: kName }];
 										const nextLabel = `${armLabel} › ${human(kName)}`;
 										const childInfo = fieldOptions(
-											child.many === true ? { kind: child.kind, many: true } : { kind: child.kind },
+											childField(child),
 											child,
 											child.optional === true,
 											b.tz,
@@ -1133,7 +1145,10 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 			if (!reads(a, target)) continue;
 			const x = (yield* viewOf(a, target)).cat.exposures.get(target);
 			if (x === undefined) continue;
-			const labelField = label_paths(m.models[target]?.record_label)[0] ?? 'name';
+			const decodedLabel = label_paths(m.models[target]?.record_label);
+			if (Result.isFailure(decodedLabel))
+				return yield* FuselageError.make('corrupt', 'decode', `Invalid record_label for '${target}': ${decodedLabel.failure}`);
+			const labelField = decodedLabel.success[0] ?? 'name';
 			const textFields = [
 				...new Set([
 					...(exposed_field(x, labelField) && x.model.fields.get(labelField)?.kind === 'text'
@@ -1193,7 +1208,10 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 				const targetView = (yield* viewOf(a, parsed.model)).cat.exposures.get(parsed.model);
 				if (targetView === undefined)
 					return { error: `Model '${parsed.model}' is not readable by this caller.` };
-				const labelField = label_paths(m.models[parsed.model]?.record_label)[0] ?? 'name';
+				const decodedLabel = label_paths(m.models[parsed.model]?.record_label);
+				if (Result.isFailure(decodedLabel))
+					return { error: `Invalid record_label for '${parsed.model}': ${decodedLabel.failure}` };
+				const labelField = decodedLabel.success[0] ?? 'name';
 				const textFields = [
 					...new Set([
 						...(exposed_field(targetView, labelField) &&
@@ -1301,14 +1319,24 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 					];
 		});
 
+	type Subject =
+		| { readonly ok: false; readonly fail: Failed }
+		| { readonly ok: true; readonly kind: 'model' }
+		| {
+				readonly ok: true;
+				readonly kind: 'local';
+				readonly fields: Field[];
+				readonly local: readonly LocalFilterField[];
+		  };
+
 	const subject = (
 		o: { model: string; authority: Authority; localFields?: readonly LocalFilterField[] },
 		today: string
-	): { fields?: Field[]; local?: readonly LocalFilterField[]; fail?: Failed } => {
+	): Subject => {
 		if (o.model !== '$local')
 			return !cat.exposures.has(o.model) || !reads(o.authority, o.model)
-				? { fail: { ok: false, code: 'not_found', message: 'Not found or no access.' } }
-				: {};
+				? { ok: false, fail: { ok: false, code: 'not_found', message: 'Not found or no access.' } }
+				: { ok: true, kind: 'model' };
 		const fields = o.localFields;
 		if (
 			fields === undefined ||
@@ -1321,8 +1349,8 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 					!['text', 'number', 'bool'].includes(f.kind)
 			)
 		)
-			return { fail: { ok: false, code: 'invalid', message: 'Invalid local filter fields.' } };
-		return { fields: localFields(fields, today), local: fields };
+			return { ok: false, fail: { ok: false, code: 'invalid', message: 'Invalid local filter fields.' } };
+		return { ok: true, kind: 'local', fields: localFields(fields, today), local: fields };
 	};
 
 	const describe = Effect.fn('Agents.describe')(function* (o: {
@@ -1349,21 +1377,27 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 		if (o.text.trim() === '' || o.text.length > FILTER_MAX_TEXT)
 			return fail(`A description is 1–${FILTER_MAX_TEXT} characters.`);
 		const subjectOf = subject(o, o.bindings.today);
-		if (subjectOf.fail !== undefined) return subjectOf.fail;
-		const local = o.model === '$local';
-		const modelContext = local ? undefined : yield* schemaOf(o.model, o.authority);
-		const schemaPayload: Json = local
-			? {
-					model: '$local',
-					fields: Object.fromEntries(
-						(subjectOf.local ?? []).map((f) => [
-							f.name,
-							{ label: f.label, kind: f.kind, ...(f.optional ? { optional: true } : {}) }
-						])
-					),
-					sortable_keys: (subjectOf.local ?? []).map((f) => f.name)
-				}
-			: (modelContext?.schema ?? {});
+		if (!subjectOf.ok) return subjectOf.fail;
+		const context =
+			subjectOf.kind === 'local'
+				? {
+						kind: 'local' as const,
+						local: subjectOf.local,
+						schema: {
+							model: '$local',
+							fields: Object.fromEntries(
+								subjectOf.local.map((f) => [
+									f.name,
+									{ label: f.label, kind: f.kind, ...(f.optional ? { optional: true } : {}) }
+								])
+							),
+							sortable_keys: subjectOf.local.map((f) => f.name)
+						} satisfies Json
+					}
+				: {
+						kind: 'model' as const,
+						...(yield* schemaOf(o.model, o.authority))
+					};
 
 		const validate = (raw: Json): Effect.Effect<CrossAnswer> =>
 			Effect.gen(function* () {
@@ -1386,27 +1420,24 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 					...(hasWhere ? { where: raw['where'] } : {}),
 					...(hasOrder ? { order_by: raw['order_by'] } : {})
 				};
-				if (local) {
-					const err = validateLocal(subjectOf.local ?? [], candidate);
+				if (context.kind === 'local') {
+					const err = validateLocal(context.local, candidate);
 					return err === undefined
 						? { ok: true, value: candidate }
 						: { ok: false, error: { kind: 'invalid', message: err } };
 				}
-				const view = modelContext?.view;
-				if (view === undefined)
-					return { ok: false, error: { kind: 'invalid', message: `'${o.model}' is not accessible.` } };
 				const decoded = yield* Effect.result(
-					decodeDescribed(view, o.authority, o.model, candidate, o.bindings)
+					decodeDescribed(context.view, o.authority, o.model, candidate, o.bindings)
 				);
 				if (Result.isFailure(decoded))
 					return { ok: false, error: { kind: 'invalid', message: decoded.failure.message } };
-				const uiErr = checkUiCompatible(view, o.model, candidate);
+				const uiErr = checkUiCompatible(context.view, o.model, candidate);
 				if (uiErr !== undefined)
 					return { ok: false, error: { kind: 'invalid', message: uiErr } };
 				return { ok: true, value: candidate };
 			});
 
-		const system = `${FILTER_SYSTEM_PROMPT}\n\n## Exposed schema\n\`\`\`json\n${JSON.stringify(schemaPayload)}\n\`\`\``;
+		const system = `${FILTER_SYSTEM_PROMPT}\n\n## Exposed schema\n\`\`\`json\n${JSON.stringify(context.schema)}\n\`\`\``;
 		const prompt = JSON.stringify({
 			description: o.text.trim(),
 			today: o.bindings.today,
@@ -1414,7 +1445,7 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 			locale: m.workspace.locale,
 			weekStartsOn: 'Monday'
 		});
-		const tools: InferTool[] = local ? [] : [makeLookupTool(o.authority, o.bindings)];
+		const tools: InferTool[] = context.kind === 'local' ? [] : [makeLookupTool(o.authority, o.bindings)];
 		const activeLookups = new Map<string, { model: string; query?: string }>();
 		let currentThinkId: string | undefined;
 		let needsAdjust = false;
@@ -1610,10 +1641,14 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 		localFields?: readonly LocalFilterField[];
 	}): Effect.fn.Return<FilterOptions, FuselageError> {
 		const subjectOf = subject(o, o.bindings.today);
-		if (subjectOf.fail !== undefined) return subjectOf.fail;
+		if (!subjectOf.ok) return subjectOf.fail;
 		return {
 			ok: true,
-			fields: catalogue(subjectOf.fields ?? (yield* fieldsOf(o.model, o.authority, o.bindings)))
+			fields: catalogue(
+				subjectOf.kind === 'local'
+					? subjectOf.fields
+					: yield* fieldsOf(o.model, o.authority, o.bindings)
+			)
 		};
 	});
 

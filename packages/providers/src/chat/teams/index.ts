@@ -70,7 +70,7 @@ const threadOf = (serviceUrl: string, conversation: string) => `${serviceUrl}|${
 const idOf = (conversation: string, id: string) =>
 	`${conversation.replace(/;messageid=\d+/, '')}:${id}`;
 
-export const teams: ChatPlatform = {
+export const teams: ChatPlatform<'webhook'> = {
 	id: 'teams',
 	name: { en: 'Microsoft Teams', zh: 'Microsoft Teams' },
 	description: { en: 'Team chats and direct messages', zh: '团队聊天与私信' },
@@ -215,7 +215,7 @@ export const teams: ChatPlatform = {
 			if (type === 'messageUpdate') return { ...message, version: sent_at };
 			return type === 'message' ? message : null;
 		};
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'webhook'> = {
 			account: appId,
 			async deliver(request, body) {
 				let activity: Activity;

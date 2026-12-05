@@ -127,16 +127,27 @@ export const cookie_names = (secure: boolean, path = '') =>
  */
 export const cookie_site = (secure: boolean): string =>
 	secure ? 'SameSite=None; Secure; Partitioned' : 'SameSite=Lax';
+const readHeader = (
+	headers: Headers | Readonly<Record<string, string | undefined>>,
+	name: string
+): string | null =>
+	headers instanceof Headers ? headers.get(name) : (headers[name] ?? null);
 /**
  * A browser write another site started (a forged form post or fetch): refused before it reaches a handler. A request from
  * a page of this workspace, framed or not, is `same-origin`; a server calling a webhook sends neither header.
  */
-export function cross_site(request: Request, publicUrl: string): boolean {
+export function cross_site(
+	request: {
+		readonly method: string;
+		readonly headers: Headers | Readonly<Record<string, string | undefined>>;
+	},
+	publicUrl: string
+): boolean {
 	if (request.method === 'GET' || request.method === 'HEAD' || request.method === 'OPTIONS')
 		return false;
-	const site = request.headers.get('sec-fetch-site');
-	if (site !== null) return site === 'cross-site' || site === 'same-site';
-	const origin = request.headers.get('origin');
+	const site = readHeader(request.headers, 'sec-fetch-site');
+	if (site === 'cross-site' || site === 'same-site') return true;
+	const origin = readHeader(request.headers, 'origin');
 	return origin !== null && origin !== new URL(publicUrl).origin;
 }
 /** The public app a visitor page's requests run under; it only ever narrows the caller to that app's visitor. */

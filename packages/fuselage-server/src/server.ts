@@ -9,6 +9,7 @@ import {
 	ByteSize,
 	Clock,
 	Context,
+	Deferred,
 	Effect,
 	FiberSet,
 	FileSystem,
@@ -94,7 +95,7 @@ const call = <A>(work: (signal: AbortSignal) => Promise<A>) =>
 	});
 
 /** The client address: the TCP peer, stepping right to left through X-Forwarded-For while the hop is trusted. */
-export const client_address = (
+const client_address = (
 	peer: string,
 	forwardedFor: string | undefined,
 	trusted: readonly string[]
@@ -159,7 +160,6 @@ export const ServerLive = (options: ServeOptions) =>
 			const log = options.log ?? ((line: string) => console.log(`[fuselage] ${line}`));
 			const fs = yield* FileSystem.FileSystem;
 			const listening = `http://${options.host.includes(':') ? `[${options.host}]` : options.host}:${options.port}`;
-			const admitted = yield* envelope(options.maxConcurrent ?? 8);
 			const hostFile = yield* host_file_of(options.workspace, options.hostFile);
 			if (Option.isNone(hostFile))
 				return yield* refuse(
@@ -230,7 +230,10 @@ export const ServerLive = (options: ServeOptions) =>
 				yield* call((signal) => branch.identity.founder(founder, { signal, at }));
 
 			// the generation every link, deadline and cron enters once it is active
-			const generation = Promise.withResolvers<ActiveWorkspace>();
+			const generation = yield* Deferred.make<{
+				readonly workspace: ActiveWorkspace;
+				readonly admitted: Effect.Success<ReturnType<typeof envelope>>;
+			}>();
 			const runtime = yield* FiberSet.makeRuntimePromise<never>();
 			const run = <A, E>(effect: Effect.Effect<A, E>) =>
 				runtime(Effect.result(effect)).then(Result.getOrThrow);
@@ -245,10 +248,15 @@ export const ServerLive = (options: ServeOptions) =>
 							public_url,
 							providers: serving.providers ?? [],
 							...(serving.oauth === undefined ? {} : { oauth: serving.oauth }),
-							enter: (work) => generation.promise.then(work),
+							enter: (work) =>
+								run(Deferred.await(generation)).then(({ workspace }) => work(workspace)),
 							admit: (work) =>
-								generation.promise.then((workspace) =>
-									run(admitted.admit(1, Effect.promise(() => work(workspace))))
+								run(
+									Deferred.await(generation).pipe(
+										Effect.flatMap(({ workspace, admitted }) =>
+											admitted.admit(1, Effect.promise(() => work(workspace)))
+										)
+									)
 								),
 							fetch: is_off(outbound)
 								? globalThis.fetch
@@ -269,18 +277,22 @@ export const ServerLive = (options: ServeOptions) =>
 						{ signal }
 					)
 				),
-				(links) => Effect.tryPromise(() => links.close()).pipe(Effect.ignore)
+				(links) =>
+					Effect.tryPromise(() => links.close()).pipe(
+						Effect.tapCause(Effect.logWarning),
+						Effect.ignore
+					)
 			);
 			const deadlines = yield* scope_deadlines({
 				wake: () =>
 					Effect.gen(function* () {
-						const current = yield* call(() => generation.promise);
-						yield* admitted.admit(1, call((signal) => current.wake({ signal })));
+						const { workspace, admitted } = yield* Deferred.await(generation);
+						yield* admitted.admit(1, call((signal) => workspace.wake({ signal })));
 					}),
 				// the active wake owns admission; a pulse only hands a due notification to it
 				pulse: () =>
-					call(() => generation.promise).pipe(
-						Effect.flatMap((current) => call((signal) => current.pulse({ signal })))
+					Deferred.await(generation).pipe(
+						Effect.flatMap(({ workspace }) => call((signal) => workspace.pulse({ signal })))
 					)
 			});
 			const mcp = yield* mcp_port;
@@ -314,9 +326,14 @@ export const ServerLive = (options: ServeOptions) =>
 						{ signal }
 					)
 				),
-				(workspace) => Effect.tryPromise(() => workspace.close()).pipe(Effect.ignore)
+				(workspace) =>
+					Effect.tryPromise(() => workspace.close()).pipe(
+						Effect.tapCause(Effect.logWarning),
+						Effect.ignore
+					)
 			);
-			generation.resolve(workspace);
+			const admitted = yield* envelope(options.maxConcurrent ?? 8);
+			yield* Deferred.succeed(generation, { workspace, admitted });
 			yield* call((signal) => links.resume({ signal }));
 			const crons = yield* call(() => workspace.crons());
 			yield* cron_clock({
@@ -332,7 +349,9 @@ export const ServerLive = (options: ServeOptions) =>
 					if (path === '/__fuselage/integrations' || path.startsWith('/__fuselage/integrations/'))
 						return (yield* call(() => links.admin(request))) ?? missing();
 					const guest = yield* call(() => api.needs_guest(request.clone())).pipe(
-						Effect.orElseSucceed(() => true)
+						Effect.catch((error) =>
+							Effect.logWarning(`needs_guest failed: ${error.message}`).pipe(Effect.as(true))
+						)
 					);
 					const handle = call(() => workspace.handle(request, { address }));
 					const handled = yield* guest ? admitted.admit(0, handle) : handle;
@@ -403,7 +422,6 @@ export const ServerLive = (options: ServeOptions) =>
 					)
 				)
 			);
-			yield* Effect.addFinalizer(() => admitted.drain(10_000).pipe(Effect.asVoid));
 			const url =
 				http.address._tag !== 'UnixPathAddress'
 					? `http://${options.host.includes(':') ? `[${options.host}]` : options.host}:${http.address.port}`

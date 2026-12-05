@@ -41,18 +41,24 @@ approval request. Shared by `ApprovalPanel` and `RecordShell`'s footer.
 	const decisionText = (d: Move['decision']) =>
 		catalogText(fuselage, `approval.decision.${d}`, DECISION_TEXT[d]);
 
-	let chosen = $state<{ request: string; move: Move } | null>(null);
-	let reason = $state('');
-	let busy = $state(false);
-	let notice = $state<{ request: string; text: string; failed: boolean } | null>(null);
+	type Phase =
+		| { readonly kind: 'idle' }
+		| { readonly kind: 'confirming'; readonly request: string; readonly move: Move; readonly reason: string }
+		| { readonly kind: 'submitting'; readonly request: string; readonly move: Move; readonly reason: string };
 
-	const decision = $derived(chosen !== null && chosen.request === request.id ? chosen.move : null);
+	let phase = $state<Phase>({ kind: 'idle' });
+	let notice = $state<{ readonly request: string; readonly text: string; readonly tone: 'status' | 'error' } | null>(null);
+
+	const active = $derived(phase.kind !== 'idle' && phase.request === request.id ? phase : null);
+	const busy = $derived(phase.kind === 'submitting');
 	const currentNotice = $derived(notice !== null && notice.request === request.id ? notice : null);
 
-	function decide(v: ApprovalView, move: Move) {
-		if (busy || (move.reason === 'required' && reason.trim() === '')) return;
-		busy = true;
+	function decide(v: ApprovalView) {
+		if (phase.kind !== 'confirming' || phase.request !== v.id) return;
+		const { move, reason } = phase;
 		const note = reason.trim();
+		if (move.reason === 'required' && note === '') return;
+		phase = { kind: 'submitting', request: v.id, move, reason };
 		fork(
 			actOutcome(
 				fuselage.approvals.decide(v.id, {
@@ -62,29 +68,31 @@ approval request. Shared by `ApprovalPanel` and `RecordShell`'s footer.
 			).pipe(
 				Effect.tap((outcome) =>
 					Effect.sync(() => {
+						const failed =
+							outcome.kind !== 'committed' &&
+							outcome.kind !== 'pending_approval' &&
+							outcome.kind !== 'running';
 						notice = {
 							request: v.id,
 							text: outcomeText(fuselage, outcome),
-							failed:
-								outcome.kind !== 'committed' &&
-								outcome.kind !== 'pending_approval' &&
-								outcome.kind !== 'running'
+							tone: failed ? 'error' : 'status'
 						};
 						if (outcome.kind === 'committed') {
-							reason = '';
-							chosen = null;
+							phase = { kind: 'idle' };
 						}
 						on_outcome?.(outcome);
 					})
 				),
 				Effect.ensuring(
 					Effect.sync(() => {
-						busy = false;
+						if (phase.kind === 'submitting' && phase.request === v.id) {
+							phase = { kind: 'confirming', request: v.id, move, reason };
+						}
 					})
 				)
 			),
 			(error) => {
-				notice = { request: v.id, text: fuselage.t(error.message), failed: true };
+				notice = { request: v.id, text: fuselage.t(error.message), tone: 'error' };
 			}
 		);
 	}
@@ -93,14 +101,14 @@ approval request. Shared by `ApprovalPanel` and `RecordShell`'s footer.
 {#if request.moves.length > 0 || currentNotice !== null}
 	<div
 		class={inline
-			? decision !== null || currentNotice !== null
+			? active !== null || currentNotice !== null
 				? 'flex w-full flex-col gap-2 border-t pt-2 text-sm'
 				: 'inline-flex flex-wrap items-center gap-2'
 			: 'flex flex-col gap-2'}
 		data-view="approval-controls"
 	>
 		{#if request.moves.length > 0}
-			{#if decision === null}
+			{#if active === null}
 				<div class="flex flex-wrap gap-2">
 					{#each decisions(request) as move (move.decision)}
 						<Button
@@ -109,8 +117,7 @@ approval request. Shared by `ApprovalPanel` and `RecordShell`'s footer.
 							disabled={busy}
 							data-decision={move.decision}
 							onclick={() => {
-								chosen = { request: request.id, move };
-								reason = '';
+								phase = { kind: 'confirming', request: request.id, move, reason: '' };
 								notice = null;
 							}}>{decisionText(move.decision)}</Button
 						>
@@ -119,23 +126,30 @@ approval request. Shared by `ApprovalPanel` and `RecordShell`'s footer.
 			{:else}
 				<form
 					class="flex flex-col gap-2"
-					data-decision={decision.decision}
+					data-decision={active.move.decision}
 					onsubmit={(e) => {
 						e.preventDefault();
-						decide(request, decision);
+						decide(request);
 					}}
 				>
 					<label for={`${ids}-reason`} class="text-label"
-						>{decisionText(decision.decision)} · {decision.reason === 'required'
+						>{decisionText(active.move.decision)} · {active.move.reason === 'required'
 							? msg(fuselage, 'approval.reasonRequired')
 							: msg(fuselage, 'approval.reasonOptional')}</label
 					>
 					<Textarea
 						id={`${ids}-reason`}
 						rows={inline ? 2 : 3}
-						required={decision.reason === 'required'}
+						required={active.move.reason === 'required'}
 						disabled={busy}
-						bind:value={reason}
+						bind:value={
+							() => active.reason,
+							(next) => {
+								if (phase.kind === 'confirming' && phase.request === request.id) {
+									phase = { ...phase, reason: String(next ?? '') };
+								}
+							}
+						}
 					/>
 					<div class="flex flex-wrap justify-between gap-2">
 						<Button
@@ -144,22 +158,22 @@ approval request. Shared by `ApprovalPanel` and `RecordShell`'s footer.
 							disabled={busy}
 							data-back
 							onclick={() => {
-								chosen = null;
+								phase = { kind: 'idle' };
 							}}>{msg(fuselage, 'approval.back')}</Button
 						>
 						<Button
 							type="submit"
-							variant={decision.decision === 'reject' ? 'destructive' : 'default'}
-							disabled={busy || (decision.reason === 'required' && reason.trim() === '')}
-							data-confirm>{decisionText(decision.decision)}</Button
+							variant={active.move.decision === 'reject' ? 'destructive' : 'default'}
+							disabled={busy || (active.move.reason === 'required' && active.reason.trim() === '')}
+							data-confirm>{decisionText(active.move.decision)}</Button
 						>
 					</div>
 				</form>
 			{/if}
 		{/if}
 		{#if currentNotice}<p
-				role={currentNotice.failed ? 'alert' : 'status'}
-				class={currentNotice.failed ? 'text-destructive text-xs' : 'text-muted-foreground text-xs'}
+				role={currentNotice.tone === 'error' ? 'alert' : 'status'}
+				class={currentNotice.tone === 'error' ? 'text-destructive text-xs' : 'text-muted-foreground text-xs'}
 				data-view="approval-notice"
 			>
 				{currentNotice.text}

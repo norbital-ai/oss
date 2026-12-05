@@ -58,7 +58,10 @@ export function page_views(f: typeof fetch = (input, init) => fetch(input, init)
 			credentials: 'same-origin',
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({ views })
-		}).catch(() => undefined);
+		}).catch((cause: unknown) => {
+			if (!(cause instanceof DOMException && cause.name === 'AbortError'))
+				console.debug('[fuselage] Usage telemetry flush failed:', cause);
+		});
 	};
 	const left = () => {
 		if (open === null) return;

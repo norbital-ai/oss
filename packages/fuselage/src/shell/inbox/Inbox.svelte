@@ -46,12 +46,28 @@
 		}, InboxReadAnswer)
 	);
 	const requests = $derived(inbox.current?.requests ?? null);
-	let message = $state<string | null>(null);
-	let chosen = $state<{ request: InboxRequest; move: Decision } | null>(null);
-	let reason = $state('');
-	let busy = $state(false);
-	const reasonId = $props.id();
 	type Decision = InboxRequest['moves'][number];
+	type DecisionFlow =
+		| { readonly status: 'idle'; readonly error: string | null }
+		| { readonly status: 'submitting' }
+		| {
+				readonly status: 'prompt';
+				readonly request: InboxRequest;
+				readonly move: Decision;
+				readonly reason: string;
+				readonly error: string | null;
+		  }
+		| {
+				readonly status: 'prompt_submitting';
+				readonly request: InboxRequest;
+				readonly move: Decision;
+				readonly reason: string;
+		  };
+	let flow = $state<DecisionFlow>({ status: 'idle', error: null });
+	const busy = $derived(flow.status === 'submitting' || flow.status === 'prompt_submitting');
+	const promptOpen = $derived(flow.status === 'prompt' || flow.status === 'prompt_submitting');
+	const pageError = $derived(flow.status === 'idle' ? flow.error : null);
+	const reasonId = $props.id();
 	const LABEL: { readonly [D in Decision['decision']]: string } = {
 		approve: 'Approve',
 		reject: 'Reject',
@@ -78,8 +94,10 @@
 		note: string = ''
 	) {
 		if (busy || (move.reason === 'required' && note.trim() === '')) return;
-		busy = true;
-		message = null;
+		const fromPrompt = flow.status === 'prompt';
+		flow = fromPrompt
+			? { status: 'prompt_submitting', request: r, move, reason: note }
+			: { status: 'submitting' };
 		yield* Effect.gen(function* () {
 			const result = yield* Effect.result(
 				fuselage.approvals.decide(r.id, {
@@ -87,22 +105,31 @@
 					...(note.trim() ? { reason: note.trim() } : {})
 				})
 			);
-			message =
-				result._tag === 'Success'
-					? null
-					: result.failure._tag === 'ActRefused'
-						? t(result.failure.message)
-						: result.failure._tag === 'ActConflict'
-							? t('This request is no longer pending.')
-							: t('The outcome is unknown; refresh to see it.');
 			if (result._tag === 'Success') {
-				chosen = null;
-				reason = '';
+				flow = { status: 'idle', error: null };
+				return;
 			}
+			const error =
+				result.failure._tag === 'ActRefused'
+					? t(result.failure.message)
+					: result.failure._tag === 'ActConflict'
+						? t('This request is no longer pending.')
+						: t('The outcome is unknown; refresh to see it.');
+			flow = fromPrompt
+				? { status: 'prompt', request: r, move, reason: note, error }
+				: { status: 'idle', error };
 		}).pipe(
 			Effect.ensuring(
 				Effect.sync(() => {
-					busy = false;
+					if (flow.status === 'submitting') flow = { status: 'idle', error: null };
+					else if (flow.status === 'prompt_submitting')
+						flow = {
+							status: 'prompt',
+							request: flow.request,
+							move: flow.move,
+							reason: flow.reason,
+							error: null
+						};
 				})
 			)
 		);
@@ -110,9 +137,7 @@
 	const choose = (request: InboxRequest, move: Decision) => {
 		if (busy) return;
 		if (move.reason === 'required') {
-			chosen = { request, move };
-			reason = '';
-			message = null;
+			flow = { status: 'prompt', request, move, reason: '', error: null };
 		} else fork(decide(request, move));
 	};
 	const keepWhileBusy = (event: Event) => {
@@ -186,7 +211,7 @@
 	icon="concept:approvals"
 	banner={approvalsBanner}
 	description={t('Requests awaiting your decision and requests you made.')}
-	error={message ?? inbox.error?.message ?? null}
+	error={pageError ?? inbox.error?.message ?? null}
 >
 	{#if requests === null}
 		<TableSkeleton />
@@ -219,9 +244,9 @@
 </SystemPage>
 
 <Dialog.Root
-	open={chosen !== null}
+	open={promptOpen}
 	on_open_change={(open) => {
-		if (!open && !busy) chosen = null;
+		if (!open && flow.status === 'prompt') flow = { status: 'idle', error: null };
 	}}
 >
 	<Dialog.Content
@@ -230,35 +255,46 @@
 		on_escape_keydown={keepWhileBusy}
 		on_interact_outside={keepWhileBusy}
 	>
-		{#if chosen !== null}
+		{#if flow.status === 'prompt' || flow.status === 'prompt_submitting'}
+			{@const active = flow}
 			<Dialog.Header>
-				<Dialog.Title>{t(LABEL[chosen.move.decision])}</Dialog.Title>
+				<Dialog.Title>{t(LABEL[active.move.decision])}</Dialog.Title>
 				<Dialog.Description>{t('Add a reason for this decision.')}</Dialog.Description>
 			</Dialog.Header>
 			<form
 				class="flex flex-col gap-3"
 				onsubmit={(event) => {
 					event.preventDefault();
-					const current = chosen;
-					if (current !== null) fork(decide(current.request, current.move, reason));
+					if (flow.status === 'prompt') fork(decide(flow.request, flow.move, flow.reason));
 				}}
 			>
 				<div class="flex flex-col gap-1.5">
 					<label for={reasonId} class="text-label">{t('Reason')}</label>
-					<Textarea id={reasonId} rows={3} required disabled={busy} bind:value={reason} />
+					<Textarea
+						id={reasonId}
+						rows={3}
+						required
+						disabled={busy}
+						bind:value={
+							() => (flow.status === 'prompt' || flow.status === 'prompt_submitting' ? flow.reason : ''),
+							(next) => {
+								if (flow.status === 'prompt') flow = { ...flow, reason: next };
+							}
+						}
+					/>
 				</div>
-				{#if message}<p role="alert" class="text-sm text-destructive">{message}</p>{/if}
+				{#if active.status === 'prompt' && active.error !== null}<p role="alert" class="text-sm text-destructive">{active.error}</p>{/if}
 				<Dialog.Footer>
 					<Button
 						type="button"
 						variant="ghost"
 						disabled={busy}
 						onclick={() => {
-							chosen = null;
+							flow = { status: 'idle', error: null };
 						}}>{t('Cancel')}</Button
 					>
-					<Button type="submit" disabled={busy || reason.trim() === ''}
-						>{t(LABEL[chosen.move.decision])}</Button
+					<Button type="submit" disabled={busy || active.reason.trim() === ''}
+						>{t(LABEL[active.move.decision])}</Button
 					>
 				</Dialog.Footer>
 			</form>

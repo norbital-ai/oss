@@ -14,11 +14,20 @@ export type RollupIR = {
 	readonly value: string;
 	readonly combine?: 'sum' | 'max' | undefined;
 	readonly where?: Pred | undefined;
-	readonly step_millis?: number | undefined;
-	readonly latest_per?: readonly string[] | undefined;
-	readonly carry?:
-		{ readonly from: string; readonly until: string; readonly step_millis: number } | undefined;
-};
+} & (
+	| {
+			readonly step_millis?: number | undefined;
+			readonly latest_per?: never;
+			readonly carry?: never;
+	  }
+	| {
+			readonly latest_per: readonly string[];
+			readonly step_millis?: never;
+			readonly carry?:
+				| { readonly from: string; readonly until: string; readonly step_millis: number }
+				| undefined;
+	  }
+);
 
 export const compileRollup = Effect.fn('Store.rollup')(function* (cat: Catalog, query: RollupIR) {
 	const c = yield* exposure_of(cat, query.table),
@@ -47,7 +56,7 @@ export const compileRollup = Effect.fn('Store.rollup')(function* (cat: Catalog, 
 		return yield* invalid('a rollup step is a positive number of milliseconds');
 	if (
 		query.carry !== undefined &&
-		(query.latest_per === undefined || Date.parse(query.carry.until) < Date.parse(query.carry.from))
+		Date.parse(query.carry.until) < Date.parse(query.carry.from)
 	)
 		return yield* invalid('a carried rollup requires source keys and an ordered time range');
 	if (

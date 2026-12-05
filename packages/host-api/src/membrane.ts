@@ -74,6 +74,9 @@ const decodeFn = Schema.decodeUnknownSync(Schema.Struct({ $fn: Id })),
 	),
 	decodeError = Schema.decodeUnknownSync(
 		Schema.Struct({ $error: Schema.Record(Schema.String, Schema.Unknown) })
+	),
+	decodeObj = Schema.decodeUnknownSync(
+		Schema.Struct({ $obj: Schema.Record(Schema.String, Schema.Unknown) })
 	);
 const MARKERS = [
 	'$fn',
@@ -365,8 +368,7 @@ export const membrane = (send: (message: Message) => unknown): Membrane => {
 			const entries: ReadonlySet<unknown> = value;
 			return new Set(Array.from(entries, decode));
 		}
-		const data: unknown = Reflect.get(value, '$obj');
-		if (Object.hasOwn(value, '$obj')) return isObject(data) ? literal(data) : {};
+		if (Object.hasOwn(value, '$obj')) return literal(decodeObj(value).$obj);
 		if (Object.hasOwn(value, '$fn')) return mirrorFn(decodeFn(value).$fn);
 		if (Object.hasOwn(value, '$back')) {
 			const own = exported.get(decodeBack(value).$back);

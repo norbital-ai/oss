@@ -122,7 +122,7 @@ for the chosen scope. Every view stays bounded inside its viewport so tables and
 		{ value: '', label: t('All releases') },
 		...releases.map((r) => ({
 			value: r.at,
-			label: `${(r.rollback ?? r.commit).slice(0, 8)} · ${when(r.at)}${r.current ? ` · ${t('serving')}` : ''}`,
+			label: `${(r.origin.kind === 'rollback' ? r.origin.commit : r.commit).slice(0, 8)} · ${when(r.at)}${r.current ? ` · ${t('serving')}` : ''}`,
 			keywords: `${r.commit} ${r.message}`
 		}))
 	]);

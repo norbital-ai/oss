@@ -120,24 +120,48 @@ const PackageVersion = Schema.fromJsonString(
 );
 const readPackageVersion = Effect.fn('fuselage.readPackageVersion')(function* (file: string) {
 	const fs = yield* FileSystem.FileSystem;
-	return yield* fs.readFileString(file).pipe(
-		Effect.flatMap(Schema.decodeUnknownEffect(PackageVersion)),
-		Effect.map((pkg) => pkg.version ?? ''),
-		Effect.orElseSucceed(() => '')
-	);
+	const pkg = yield* fs
+		.readFileString(file)
+		.pipe(Effect.flatMap(Schema.decodeUnknownEffect(PackageVersion)));
+	return pkg.version ?? '';
 });
+const errorCode = (cause: unknown): string | undefined =>
+	typeof cause === 'object' && cause !== null && 'code' in cause && typeof cause.code === 'string'
+		? cause.code
+		: undefined;
 const dependencyVersion = Effect.fn('fuselage.dependencyVersion')(function* (
 	root: string,
 	name: '@norbital-ai/fuselage' | '@norbital-ai/ui'
 ) {
-	const workspaceVersion = yield* readPackageVersion(join(root, 'node_modules', name, 'package.json'));
-	if (workspaceVersion !== '') return workspaceVersion;
+	const workspaceVersion = yield* readPackageVersion(
+		join(root, 'node_modules', name, 'package.json')
+	).pipe(
+		Effect.catchTag('PlatformError', (error) =>
+			error.reason._tag === 'NotFound' ? Effect.succeed(undefined) : Effect.fail(error)
+		)
+	);
+	if (workspaceVersion !== undefined && workspaceVersion !== '') return workspaceVersion;
 	if (name === '@norbital-ai/fuselage')
 		return yield* readPackageVersion(join(FUSELAGE_PACKAGE, 'package.json'));
-	const resolved = yield* Effect.try(() =>
-		createRequire(join(FUSELAGE_PACKAGE, 'package.json')).resolve(`${name}/package.json`)
-	).pipe(Effect.orElseSucceed(() => ''));
-	return resolved === '' ? '' : yield* readPackageVersion(resolved);
+	const require = createRequire(join(FUSELAGE_PACKAGE, 'package.json'));
+	const resolved = yield* Effect.try({
+		try: () => {
+			try {
+				return require.resolve(`${name}/package.json`);
+			} catch (error) {
+				if (errorCode(error) !== 'ERR_PACKAGE_PATH_NOT_EXPORTED') throw error;
+				return join(dirname(require.resolve(name)), '..', 'package.json');
+			}
+		},
+		catch: (cause) => cause
+	}).pipe(
+		Effect.catch((cause) =>
+			errorCode(cause) === 'MODULE_NOT_FOUND'
+				? Effect.succeed(undefined)
+				: Effect.fail(new BuildError({ cause }))
+		)
+	);
+	return resolved === undefined ? '' : yield* readPackageVersion(resolved);
 });
 /** What invalidates the client and public-page builds: manifest entries, discovered paths, contract, package versions, and `bun.lock`. */
 export const clientKey = Effect.fn('fuselage.clientKey')(function* (
@@ -213,7 +237,13 @@ export const writeArtifact = Effect.fn('fuselage.writeArtifact')(function* (
 	const changed = options.changed;
 	const graph =
 		changed === undefined ||
-		(yield* fs.readFileString(keyFile).pipe(Effect.orElseSucceed(() => ''))) !== key
+		(yield* fs
+			.readFileString(keyFile)
+			.pipe(
+				Effect.catchTag('PlatformError', (error) =>
+					error.reason._tag === 'NotFound' ? Effect.succeed('') : Effect.fail(error)
+				)
+			)) !== key
 			? undefined
 			: yield* fs
 					.readFileString(graphFile)

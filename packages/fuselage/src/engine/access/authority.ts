@@ -3,7 +3,7 @@ import { membershipModels, membershipWriter } from '../identity/teams.ts';
 // columns they admit per write path and whether a `check` judges them, and an administrator (or a platform run) bypasses
 // authored policy. A grant names outputs and filters their rows; it never changes an output's fields. Plus what a write
 // and a read consult of it: `moves` and the read scope; the write judge itself is `write/act.ts`'s.
-import { Effect } from 'effect';
+import { Effect, Result } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import type { Arm, Authority, DeleteArm, EngineActor, LimitRule, WriteArm } from '../contracts.ts';
 import {
@@ -39,7 +39,7 @@ const KERNEL = '$directory';
 /** The synthetic policy tag for `capabilities.personal_connections`: own-row access on allowed personal integrations. */
 export const PERSONAL_CONNECTIONS = '$personal_connections';
 /** The `sys_user` output the kernel directory grants: id and name. */
-export const DIRECTORY_OUTPUT = 'directory';
+const DIRECTORY_OUTPUT = 'directory';
 
 type Mutable = {
 	read: { [output: string]: { [path: string]: Arm[] } };
@@ -491,10 +491,10 @@ export function actorVarsOf(authority: Authority): ActorVars {
 	};
 }
 /** Actor variables have one interpretation across SQL, live evaluation and write admission. */
-export const operand_value = (operand: Var, authority: Authority): Json => {
+export const operand_value = (operand: Var, authority: Authority): Result.Result<Json, FuselageError> => {
 	const c = compile_var(operand.text);
-	if ('error' in c) throw FuselageError.make('invalid', 'decode', c.error);
-	return evaluate_var(c, { actor: actorVarsOf(authority) });
+	if ('error' in c) return Result.fail(FuselageError.make('invalid', 'decode', c.error));
+	return Result.succeed(evaluate_var(c, { actor: actorVarsOf(authority) }));
 };
 
 /**

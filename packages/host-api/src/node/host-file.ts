@@ -56,7 +56,12 @@ const LogRow = Schema.Struct({
 const DriverPage = Schema.Struct({
 	items: Schema.Array(Schema.Json), cursor: Schema.Json, more: Schema.Boolean,
 	snapshot: Schema.optionalKey(Schema.Literals(['begin', 'end'])), retained: Schema.optionalKey(Schema.Literal(false)),
-	health: Schema.optionalKey(Schema.Struct({ state: Schema.Literals(['ready', 'attention']), code: Schema.optionalKey(Schema.String), message: Schema.optionalKey(Schema.String) }))
+	health: Schema.optionalKey(
+		Schema.Union([
+			Schema.Struct({ state: Schema.Literal('ready') }),
+			Schema.Struct({ state: Schema.Literal('attention'), code: Schema.optionalKey(Schema.String), message: Schema.optionalKey(Schema.String) })
+		])
+	)
 });
 const ReconcilePage = Schema.Struct({ messages: Schema.Array(Schema.Json), complete: Schema.Boolean, since: Schema.optionalKey(Schema.String), bins: Schema.optionalKey(Schema.Array(Schema.Uint8Array)) });
 
@@ -282,9 +287,9 @@ export const load_host = Effect.fn('HostApi.load_host')(function* (file: string)
 		Effect.flatMap((module) =>
 			Effect.try({
 				try: () => host_module(module),
-				catch: () =>
+				catch: (cause) =>
 					FacilityFailure.invalid(
-						`${file} must default-export its Facilities (every group, \`off\` where left out).`
+						`${file} must default-export its Facilities (every group, \`off\` where left out): ${cause instanceof Error ? cause.message : String(cause)}`
 					)
 			})
 		)

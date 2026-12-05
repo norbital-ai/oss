@@ -318,6 +318,7 @@ export function wechat(): ProviderDef {
 						catch: () => new ProviderUnavailable({ message: 'WeChat ciphertext was refused' })
 					}).pipe(
 						Effect.map(Option.some),
+						Effect.tapCause(Effect.logWarning),
 						Effect.orElseSucceed(() => Option.none())
 					);
 					if (Option.isNone(plain)) return new Response(null, { status: 401 });
@@ -389,7 +390,7 @@ export const xmlField = (xml: string, tag: string): string | null => {
 };
 
 /** The file a message names by `MediaId`, which the link downloads before it emits the event. */
-export type WechatMedia = { id: string; name: string; mime: string };
+type WechatMedia = { id: string; name: string; mime: string };
 const lines = (...parts: readonly (string | null)[]) =>
 	parts.filter((part) => part !== null && part !== '').join('\n');
 
@@ -397,7 +398,7 @@ const lines = (...parts: readonly (string | null)[]) =>
  * One decrypted message → the wire message and its file; `null` for events (follow, menu clicks), which are no message.
  * The platform redelivers for three retries: `MsgId` keys them, `FromUserName` and `CreateTime` where a push has none.
  */
-export function wechatMessage(xml: string): { message: Obj; media: WechatMedia | null } | null {
+function wechatMessage(xml: string): { message: Obj; media: WechatMedia | null } | null {
 	const type = xmlField(xml, 'MsgType'),
 		from = xmlField(xml, 'FromUserName'),
 		at = Number(xmlField(xml, 'CreateTime')),

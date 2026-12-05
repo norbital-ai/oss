@@ -39,5 +39,13 @@ low-contrast code in dark mode is one that simply does not scan.
 		<span class="inline-block animate-pulse bg-muted" style="width:{size}px;height:{size}px"></span>
 	{:then url}
 		<img src={url} {alt} width={size} height={size} class={className} />
+	{:catch error}
+		<div
+			role="alert"
+			class="inline-flex items-center justify-center rounded-md border border-destructive/40 bg-destructive/5 px-3 text-center text-xs text-destructive"
+			style="width:{size}px;height:{size}px"
+		>
+			{error instanceof Error && error.message !== '' ? error.message : 'Could not render QR code.'}
+		</div>
 	{/await}
 {/if}

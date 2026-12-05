@@ -148,53 +148,106 @@ export type ProviderChoice = typeof ProviderChoice.Type;
 /** A connected instance's test send: a short test message, to the handle the operator types in `to` (absent: to the connected account itself). */
 export const TestSend = Schema.Struct({ to: Schema.optionalKey(SetupField) });
 export type TestSend = typeof TestSend.Type;
-/** What the provider wants from the operator, when it wants something. `value` is the payload to draw (a QR, a code). */
-export const Pairing = Schema.Struct({
-	/**
-	 * `qr`: scan `value`; `code`: show `value` for the operator to type; `credential`: collect a secret and send it back;
-	 * `form`: collect `fields` and send them back as one object; `oauth`: open `value` (the provider's authorize URL) in a
-	 * popup, where the operator signs in; the provider's redirect lands on the host's one OAuth callback.
-	 */
-	kind: Schema.Literals(['qr', 'code', 'credential', 'form', 'oauth']),
-	value: Schema.NullOr(Schema.String).pipe(
-		Schema.catchDecoding(() => Effect.succeedSome(null)),
-		Schema.withDecodingDefaultKey(Effect.succeed(null))
-	),
-	/** The provider's own deadline for `value` (ISO), when it publishes one. */
-	expires_at: tolerant(Schema.String),
-	/** What to call the field, for `credential` (a Telegram bot token is not "credential"); `oauth`: the sign-in button. */
-	label: tolerant(Schema.String),
-	/** `form`: what to collect, sent back as `{ [name]: value }`. */
-	fields: Schema.optionalKey(listOf(SetupField))
-});
-export type Pairing = typeof Pairing.Type;
-const LinkStatusFields = {
-	state: InstanceState,
-	/** The verified identity it is connected as (a number with its device suffix stripped, a mailbox, a bot). */
-	account: tolerant(Schema.NullOr(Schema.String)),
-	/** Operator-readable context for a non-terminal state. */
-	detail: tolerant(Schema.String),
-	/** The recovery `error` needs, operator action. */
-	error: tolerant(Schema.String),
-	/** A terminal error's kind (`replaced`, `loggedOut`, `forbidden`, …), for a notice that names its action. */
-	code: tolerant(Schema.String),
-	/** The provider's last disconnect (its code, tag and instant). */
-	last_disconnect: Schema.optionalKey(Schema.Json),
-	/**
-	 * Facts the connected view shows generically: `webhook_url`, `address` (email), `botName`, `workspace`/`team` (Slack),
-	 * `guilds`/`inviteUrl` (Discord), `account` (WeChat), `from` (Twilio number).
-	 */
-	about: Schema.optionalKey(Schema.Json)
-};
-/** What a link reports of itself (`DriverOpen.status`): where it is, as whom, and the facts the connected view shows. */
-export const LinkStatus = Schema.Struct(LinkStatusFields);
-export type LinkStatus = typeof LinkStatus.Type;
 /**
- * One instance as the shell shows it (`GET`/`stream` of `/__fuselage/integrations/<instance>`): its link's status and the
- * host's choices. A malformed member is dropped; a malformed state, instance or driver refuses the whole answer.
+ * What the provider wants from the operator, when it wants something:
+ * - `qr`: scan `value`
+ * - `code`: show `value` for the operator to type
+ * - `credential`: collect a secret (called `label`) and send it back
+ * - `form`: collect `fields` and send them back as `{ [name]: value }`
+ * - `oauth`: open `value` (the provider's authorize URL) in a popup (`label` for the sign-in button)
  */
-export const InstanceStatus = Schema.Struct({
-	...LinkStatusFields,
+export const Pairing = Schema.Union([
+	Schema.Struct({
+		kind: Schema.Literal('qr'),
+		value: Schema.String,
+		/** The provider's own deadline for `value` (ISO), when it publishes one. */
+		expires_at: tolerant(Schema.String)
+	}),
+	Schema.Struct({
+		kind: Schema.Literal('code'),
+		value: Schema.String,
+		/** The provider's own deadline for `value` (ISO), when it publishes one. */
+		expires_at: tolerant(Schema.String)
+	}),
+	Schema.Struct({
+		kind: Schema.Literal('credential'),
+		/** What to call the field (a Telegram bot token is not "credential"). */
+		label: tolerant(Schema.String),
+		expires_at: tolerant(Schema.String)
+	}),
+	Schema.Struct({
+		kind: Schema.Literal('form'),
+		/** What to collect, sent back as `{ [name]: value }`. */
+		fields: listOf(SetupField),
+		label: tolerant(Schema.String),
+		expires_at: tolerant(Schema.String)
+	}),
+	Schema.Struct({
+		kind: Schema.Literal('oauth'),
+		/** The provider's authorize URL to open in a popup. */
+		value: Schema.String,
+		/** The sign-in button label. */
+		label: tolerant(Schema.String),
+		expires_at: tolerant(Schema.String)
+	})
+]);
+export type Pairing = typeof Pairing.Type;
+const LinkStatusVariants = [
+	Schema.Struct({
+		state: Schema.Literal('unpaired'),
+		/** Operator-readable context for a non-terminal state. */
+		detail: tolerant(Schema.String),
+		/** The provider's last disconnect (its code, tag and instant). */
+		last_disconnect: Schema.optionalKey(Schema.Json)
+	}),
+	Schema.Struct({
+		state: Schema.Literal('connecting'),
+		/** The verified identity it is connecting as, when known. */
+		account: tolerant(Schema.NullOr(Schema.String)),
+		/** Operator-readable context for a non-terminal state. */
+		detail: tolerant(Schema.String)
+	}),
+	Schema.Struct({
+		state: Schema.Literal('pairing'),
+		/** Operator-readable context for a non-terminal state. */
+		detail: tolerant(Schema.String)
+	}),
+	Schema.Struct({
+		state: Schema.Literal('connected'),
+		/** The verified identity it is connected as (a number with its device suffix stripped, a mailbox, a bot). */
+		account: tolerant(Schema.NullOr(Schema.String)),
+		/** Operator-readable context for a non-terminal state. */
+		detail: tolerant(Schema.String),
+		/**
+		 * Facts the connected view shows generically: `webhook_url`, `address` (email), `botName`, `workspace`/`team` (Slack),
+		 * `guilds`/`inviteUrl` (Discord), `account` (WeChat), `from` (Twilio number).
+		 */
+		about: Schema.optionalKey(Schema.Json)
+	}),
+	Schema.Struct({
+		state: Schema.Literal('reconnecting'),
+		/** The verified identity it is reconnecting as, when known. */
+		account: tolerant(Schema.NullOr(Schema.String)),
+		/** Operator-readable context for a non-terminal state. */
+		detail: tolerant(Schema.String),
+		/** The provider's last disconnect (its code, tag and instant). */
+		last_disconnect: Schema.optionalKey(Schema.Json)
+	}),
+	Schema.Struct({
+		state: Schema.Literal('error'),
+		/** The recovery `error` needs, operator action. */
+		error: Schema.String,
+		/** A terminal error's kind (`replaced`, `loggedOut`, `forbidden`, …), for a notice that names its action. */
+		code: tolerant(Schema.String),
+		account: tolerant(Schema.NullOr(Schema.String)),
+		/** The provider's last disconnect (its code, tag and instant). */
+		last_disconnect: Schema.optionalKey(Schema.Json)
+	})
+] as const;
+/** What a link reports of itself (`DriverOpen.status`): where it is, as whom, and the facts the connected view shows. */
+export const LinkStatus = Schema.Union(LinkStatusVariants);
+export type LinkStatus = typeof LinkStatus.Type;
+const InstanceStatusMeta = {
 	instance: Schema.String,
 	integration: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed(''))),
 	/** A driver's name: one of the release's kinds or one a definition declares. */
@@ -214,8 +267,22 @@ export const InstanceStatus = Schema.Struct({
 	providers: Schema.optionalKey(listOf(ProviderChoice)),
 	import_start: Schema.optionalKey(Schema.NullOr(ImportStart)),
 	/** Present when the connected provider can send a test message: the shell offers Test, asking for `to` when it names one. */
-	test: tolerant(TestSend)
-});
+	test: tolerant(TestSend),
+	/** Host-provided and provider-provided facts (`webhook_url`, `redirect_url`, `address`, `botName`, …). */
+	about: Schema.optionalKey(Schema.Json)
+};
+/**
+ * One instance as the shell shows it (`GET`/`stream` of `/__fuselage/integrations/<instance>`): its link's status and the
+ * host's choices. A malformed member is dropped; a malformed state, instance or driver refuses the whole answer.
+ */
+export const InstanceStatus = Schema.Union([
+	Schema.Struct({ ...LinkStatusVariants[0].fields, ...InstanceStatusMeta }),
+	Schema.Struct({ ...LinkStatusVariants[1].fields, ...InstanceStatusMeta }),
+	Schema.Struct({ ...LinkStatusVariants[2].fields, ...InstanceStatusMeta }),
+	Schema.Struct({ ...LinkStatusVariants[3].fields, ...InstanceStatusMeta }),
+	Schema.Struct({ ...LinkStatusVariants[4].fields, ...InstanceStatusMeta }),
+	Schema.Struct({ ...LinkStatusVariants[5].fields, ...InstanceStatusMeta })
+]);
 export type InstanceStatus = typeof InstanceStatus.Type;
 /** One instance as a host's operator observes it (`WorkspaceBranch.integrations`): never its account, pairing or values. */
 export const InstanceAdmin = Schema.Struct({
@@ -261,19 +328,28 @@ export const REPORTED_KINDS = [
 	'failed',
 	'complained'
 ] as const;
-/** What a provider reports about one message it sent, keyed by the `provider_id` its `send` returned. */
-export type DeliveryReport = {
-	kind: (typeof REPORTED_KINDS)[number];
-	at: string;
-	provider: string;
-	code?: string;
-	reason?: string;
-	permanent?: boolean;
-	presumed?: boolean;
-	approximate?: boolean;
+type DeliveryReportBase = {
+	readonly at: string;
+	readonly provider: string;
 	/** Bounded to 4 KB by the release. */
-	raw?: Json;
+	readonly raw?: Json;
 };
+/** What a provider reports about one message it sent, keyed by the `provider_id` its `send` returned. */
+export type DeliveryReport =
+	| (DeliveryReportBase & { readonly kind: 'sent' })
+	| (DeliveryReportBase & { readonly kind: 'delivered'; readonly presumed?: boolean })
+	| (DeliveryReportBase & { readonly kind: 'read' | 'opened'; readonly approximate?: boolean })
+	| (DeliveryReportBase & {
+			readonly kind: 'deferred' | 'complained';
+			readonly code?: string;
+			readonly reason?: string;
+	  })
+	| (DeliveryReportBase & {
+			readonly kind: 'bounced' | 'failed';
+			readonly code?: string;
+			readonly reason?: string;
+			readonly permanent?: boolean;
+	  });
 
 // ── the driver contract ──
 /**
@@ -311,7 +387,9 @@ export type DriverPage = {
 	more: boolean;
 	snapshot?: 'begin' | 'end';
 	retained?: false;
-	health?: { state: 'ready' | 'attention'; code?: string; message?: string };
+	health?:
+		| { readonly state: 'ready' }
+		| { readonly state: 'attention'; readonly code?: string; readonly message?: string };
 };
 /**
  * The platform's current view of one thread since an instant (`Link.reconcile`). `messages` is what a `messages` event
@@ -355,7 +433,6 @@ export interface LinksPort {
 	 */
 	changed?(instance: string): void;
 }
-/** An authorization server whose OAuth client a host may provide, so a workspace need not register its own. */
 /** The host path an OAuth provider redirects back to after a link's consent. */
 export const OAUTH_CALLBACK = '/hooks/oauth/callback';
 /** An OAuth provider a host holds a client for. */

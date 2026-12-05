@@ -134,31 +134,26 @@ const selectAll = async (target: ParentNode) => {
 };
 
 it.live(
-	'declared update, delete and file syncs appear; update and delete wait for a selection, import does not',
+	'actions menu keeps file syncs and actions; bulk update and delete appear in the table footer on selection',
 	() =>
 		Effect.gen(function* () {
 			const { target } = yield* browser(() => show({ catalog: declared }));
+			assert.equal(target.querySelector('[data-table-footer] [data-bulk-edit]'), null);
+			assert.equal(target.querySelector('[data-table-footer] [data-bulk-delete]'), null);
 			yield* browser(() => open(target));
-			assert.deepEqual(keys(), [
-				'update',
-				'delete',
-				'import:sheet',
-				'template:sheet',
-				'export:sheet:xlsx'
-			]);
-			assert.ok(textOf(row('update')).includes('Update selected records'));
-			assert.ok(textOf(row('delete')).includes('Delete selected records'));
-			for (const key of ['update', 'delete']) {
-				assert.equal(button(key).disabled, true);
-				assert.ok(textOf(row(key)).includes('Select records first'));
-			}
+			assert.deepEqual(keys(), ['import:sheet', 'template:sheet', 'export:sheet:xlsx']);
 			for (const key of ['import:sheet', 'template:sheet', 'export:sheet:xlsx'])
 				assert.equal(button(key).disabled, false);
 			element<HTMLButtonElement>(target, '[data-view-actions]').click();
 			yield* browser(() => selectAll(target));
-			yield* browser(() => open(target));
-			assert.equal(button('update').disabled, false);
-			assert.equal(button('delete').disabled, false);
+			assert.equal(
+				element<HTMLButtonElement>(target, '[data-table-footer] [data-bulk-edit]').disabled,
+				false
+			);
+			assert.equal(
+				element<HTMLButtonElement>(target, '[data-table-footer] [data-bulk-delete]').disabled,
+				false
+			);
 		})
 );
 
@@ -217,8 +212,7 @@ it.live('bulk delete confirms, deletes each record, and reports a partial refusa
 			})
 		);
 		yield* browser(() => selectAll(target));
-		yield* browser(() => open(target));
-		button('delete').click();
+		element<HTMLButtonElement>(target, '[data-table-footer] [data-bulk-delete]').click();
 		yield* browser(settle);
 		const asked = required(confirmDialog());
 		assert.equal(asked.title, 'Delete 2 records?');
@@ -254,8 +248,7 @@ it.live(
 			);
 			element<HTMLInputElement>(target, '[data-table-wide] tbody input[type=checkbox]').click();
 			yield* browser(settle);
-			yield* browser(() => open(target));
-			button('delete').click();
+			element<HTMLButtonElement>(target, '[data-table-footer] [data-bulk-delete]').click();
 			yield* browser(settle);
 			const asked = yield* browser(() => vi.waitFor(() => required(confirmDialog())));
 			assert.equal(asked.title, 'Delete 1 record?');

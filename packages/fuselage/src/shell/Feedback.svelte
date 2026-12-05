@@ -41,19 +41,26 @@
 	// svelte-ignore state_referenced_locally
 	let text = $state(draft);
 	let images = $state<File[]>([]);
-	let sending = $state(false);
-	let error = $state<string | null>(null);
+	let submission = $state<
+		| { readonly kind: 'idle' }
+		| { readonly kind: 'sending' }
+		| { readonly kind: 'failed'; readonly message: string }
+	>({ kind: 'idle' });
+	const sending = $derived(submission.kind === 'sending');
 	let picker = $state<HTMLInputElement | null>(null);
 	const send = Effect.fn('Feedback.send')(function* () {
-		sending = true;
-		error = null;
+		if (submission.kind === 'sending') return;
+		submission = { kind: 'sending' };
 		const sent = yield* Effect.result(
 			Effect.forEach(images, (image) => api.agent.upload(image)).pipe(
 				Effect.flatMap((files) => api.feedback(text, files, route))
 			)
 		);
-		sending = false;
-		if (sent._tag === 'Failure') return void (error = t(sent.failure.message));
+		if (sent._tag === 'Failure') {
+			submission = { kind: 'failed', message: t(sent.failure.message) };
+			return;
+		}
+		submission = { kind: 'idle' };
 		toast.success(t('Feedback sent'));
 		on_close();
 	});
@@ -115,7 +122,7 @@
 						<Icon name="lucide:image-plus" class="size-4" />{t('Add images')}
 					</Button>
 				</Inline>
-				{#if error !== null}<p role="alert" class="text-sm text-destructive">{error}</p>{/if}
+				{#if submission.kind === 'failed'}<p role="alert" class="text-sm text-destructive">{submission.message}</p>{/if}
 				<Dialog.Footer>
 					<Button type="submit" disabled={sending || (text.trim() === '' && images.length === 0)}>
 						{#if sending}<Spinner class="size-3.5" />{/if}{t('Send')}

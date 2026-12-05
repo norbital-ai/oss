@@ -29,7 +29,7 @@ import path from 'node:path';
 import process from 'node:process';
 import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
 import * as NodeServices from '@effect/platform-node/NodeServices';
-import { Console, Effect, FileSystem, Runtime, Schema } from 'effect';
+import { Console, Effect, FileSystem, Runtime, Schedule, Schema } from 'effect';
 import { ChildProcess } from 'effect/process';
 import { assertDeclarationEmit } from './lib/declaration-emit.ts';
 
@@ -48,17 +48,33 @@ const alive = (pid: number) => {
  */
 const holdBuilding = Effect.fn('buildPackage.holdBuilding')(function* (file: string) {
 	const fs = yield* FileSystem.FileSystem;
-	for (;;) {
-		const held = yield* fs.writeFileString(file, String(process.pid), { flag: 'wx' }).pipe(
-			Effect.as(true),
-			Effect.orElseSucceed(() => false)
-		);
-		if (held) return;
-		const holder = Number(yield* fs.readFileString(file).pipe(Effect.orElseSucceed(() => '')));
-		if (!Number.isSafeInteger(holder) || holder <= 0 || !alive(holder))
-			yield* fs.remove(file, { force: true }).pipe(Effect.orElseSucceed(() => undefined));
-		else yield* Effect.sleep('250 millis');
-	}
+	const tryHold = fs.writeFileString(file, String(process.pid), { flag: 'wx' }).pipe(
+		Effect.as(true),
+		Effect.catchIf(
+			(error) => error.reason._tag === 'AlreadyExists',
+			() =>
+				Effect.gen(function* () {
+					const raw = yield* fs.readFileString(file).pipe(
+						Effect.catchIf(
+							(error) => error.reason._tag === 'NotFound',
+							() => Effect.succeed<string | undefined>(undefined)
+						)
+					);
+					if (raw !== undefined) {
+						const holder = Number(raw);
+						if (!Number.isSafeInteger(holder) || holder <= 0 || !alive(holder))
+							yield* fs.remove(file, { force: true });
+					}
+					return false;
+				})
+		)
+	);
+	yield* tryHold.pipe(
+		Effect.repeat({
+			schedule: Schedule.spaced('250 millis'),
+			until: (held) => held
+		})
+	);
 });
 
 /** A refusal this program reports itself, as one `[build]` message. */

@@ -62,13 +62,19 @@ export type PageControlsOptions = {
 };
 
 /** Structured result returned by `invoke_control`. */
-export type ControlInvokeResult = {
-	readonly ok: boolean;
-	readonly id?: string;
-	readonly label?: string;
-	readonly confirm?: string;
-	readonly error?: string;
-};
+export type ControlInvokeResult =
+	| {
+			readonly ok: true;
+			readonly id: string;
+			readonly label?: string;
+	  }
+	| {
+			readonly ok: false;
+			readonly id?: string;
+			readonly label?: string;
+			readonly confirm?: string;
+			readonly error: string;
+	  };
 
 /** Emitted change record for `observe_controls` and `create_ui_history`. */
 export type ControlChange = {

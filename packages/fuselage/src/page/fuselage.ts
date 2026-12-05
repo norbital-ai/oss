@@ -131,6 +131,7 @@ export type FuselageConfig = {
 	describe?: boolean;
 	contract?: string;
 	on_notice?: (notice: Row) => void;
+	on_billing_paused?: () => void;
 };
 type Row = { readonly [field: string]: Json };
 type ErrorFrame = Extract<Frame, { t: 'error' }>;
@@ -146,18 +147,27 @@ type ViewConsumer = {
 	readonly delivered: SubscriptionRef.SubscriptionRef<number>;
 	readonly validate: (value: Json) => ReadFailed | undefined;
 };
+type ViewPhase =
+	| { readonly _tag: 'unregistered'; readonly cached: Json | undefined }
+	| { readonly _tag: 'pending'; readonly cached: Json | undefined }
+	| { readonly _tag: 'synced'; readonly v: number; readonly server: Json };
+type ConnectionState =
+	| { readonly _tag: 'idle' }
+	| { readonly _tag: 'connecting' }
+	| { readonly _tag: 'live'; readonly conn: string; readonly led: boolean }
+	| { readonly _tag: 'closed'; readonly release: string };
 type View = {
 	id: string;
 	key: string;
 	read: WireRead;
-	server: Json | undefined;
-	v: number;
+	phase: ViewPhase;
 	consumers: Set<ViewConsumer>;
 	holders: Set<string>;
 	size: number;
-	registered: boolean;
 	state: SubscriptionRef.SubscriptionRef<ViewState>;
 };
+const viewServer = (view: View): Json | undefined =>
+	view.phase._tag === 'synced' ? view.phase.server : view.phase.cached;
 const VIEWS = 500;
 const HELD = 16 * 1024 * 1024;
 export const page_live_mode = (): NonNullable<PageSnapshotHost['fuselage_live_mode']> =>
@@ -273,6 +283,12 @@ type Container = 'page' | 'get';
 function changed(target: Json, o: PatchOp, kind: Container): Json | undefined {
 	if (kind === 'get') {
 		if (o.op === 'remove') return isRecord(target) && target['id'] === o.id ? null : undefined;
+		if (o.op === 'patch') {
+			if (!isRecord(target) || target['id'] !== o.id) return undefined;
+			const next: Record<string, Json> = { ...target, ...o.set };
+			for (const k of o.unset ?? []) delete next[k];
+			return next;
+		}
 		const row = o.op === 'upsert' && o.index === 0 ? o.row : undefined;
 		return isRecord(row) && (target === null || (isRecord(target) && target['id'] === row['id']))
 			? row
@@ -281,6 +297,14 @@ function changed(target: Json, o: PatchOp, kind: Container): Json | undefined {
 	const rows = isRecord(target) ? target['rows'] : undefined;
 	if (!isRecord(target) || !jsonArray(rows)) return undefined;
 	switch (o.op) {
+		case 'patch': {
+			const i = rows.findIndex((other) => isRecord(other) && other['id'] === o.id);
+			const current = i < 0 ? undefined : rows[i];
+			if (!isRecord(current)) return undefined;
+			const updated: Record<string, Json> = { ...current, ...o.set };
+			for (const k of o.unset ?? []) delete updated[k];
+			return { ...target, rows: rows.with(i, updated) };
+		}
 		case 'upsert': {
 			const row = o.row,
 				id = isRecord(row) ? row['id'] : undefined;
@@ -415,15 +439,22 @@ export const create_fuselage = (config: FuselageConfig) =>
 			: '';
 		const keyOf = (read: WireRead) =>
 			shared ? `s${sha256_hex(`${group}${canonical(read)}`)}` : canonical(read);
-		let conn: string | null = null,
+		let connState: ConnectionState = { _tag: 'idle' },
 			applied = 0,
 			n = 0,
 			generation = 0;
-		let closed: string | null = null,
-			decoder: Catalog | undefined;
-		// this tab's part in the shared connection, and whether `conn` is its own (it leads) rather than one it heard
-		let link: SharedSource | undefined,
-			led = false;
+		let decoder: Catalog | undefined;
+		// this tab's part in the shared connection
+		let link: SharedSource | undefined;
+		const syncStatus = () =>
+			SubscriptionRef.set(
+				status,
+				connState._tag === 'closed'
+					? 'closed'
+					: views.size === 0
+						? 'idle'
+						: connState._tag
+			);
 		let noticeVersion = -1;
 		const noticeIds = new Set<string>();
 		const validate = (view: View, value: Json): ReadFailed | undefined => {
@@ -434,7 +465,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 			return undefined;
 		};
 		const shown = (view: View) => {
-			let value = view.server;
+			let value = viewServer(view);
 			if (value !== undefined)
 				for (const paint of paints)
 					if (isRow(value) && rootsOf(view.read).includes(paint.model)) {
@@ -502,36 +533,36 @@ export const create_fuselage = (config: FuselageConfig) =>
 		const others = (view: View) => view.consumers.size === 0 && view.holders.size > 0;
 		/** Past `HELD` of images kept for other tabs alone, this one goes; a tab attaching it registers it again. */
 		const fits = (view: View) => {
-			if (view.server === undefined || !others(view)) return;
+			if (viewServer(view) === undefined || !others(view)) return;
 			let held = 0;
 			for (const other of views.values())
-				if (other.server !== undefined && others(other)) held += other.size;
-			if (held > HELD) view.server = undefined;
+				if (viewServer(other) !== undefined && others(other)) held += other.size;
+			if (held > HELD) view.phase = { _tag: 'unregistered', cached: undefined };
 		};
 		/** The view is no longer registered: its consumers hear why, and a later one registers it again. */
 		const failed = (frame: ErrorFrame) =>
 			Effect.gen(function* () {
 				const view = views.get(frame.view);
 				if (view === undefined) return;
-				view.server = undefined;
+				view.phase = { _tag: 'unregistered', cached: undefined };
 				yield* retained.drop(view.key);
-				view.registered = false;
 				yield* notify(view, new ReadFailed({ code: frame.code, message: frame.message }));
 			});
 		/** The leading tab passes each frame on once applied: a tab attaching meanwhile has its image before any later one. */
 		const relay = (frame: Frame, data: string) =>
 			Effect.sync(() => {
-				if (led) link?.relay(data, frame.t === 'hello');
+				if (connState._tag === 'live' && connState.led) link?.relay(data, frame.t === 'hello');
 			});
 		const register = (add: readonly View[], drop: readonly string[] = []) =>
 			Effect.gen(function* () {
-				if (conn === null || (add.length === 0 && drop.length === 0)) return;
+				const current = connState;
+				if (current._tag !== 'live' || (add.length === 0 && drop.length === 0)) return;
+				const { conn, led } = current;
 				// a tab that has just taken the shared connection over registers every view on its own hello
 				if (link?.leads === true && !led) return;
 				const registeredGeneration = generation;
 				for (const view of add) {
-					view.registered = true;
-					view.v = -1;
+					view.phase = { _tag: 'pending', cached: viewServer(view) };
 				}
 				// a following tab's views are the leading tab's to register
 				if (link !== undefined && !led)
@@ -542,11 +573,14 @@ export const create_fuselage = (config: FuselageConfig) =>
 				const body: LiveBody = {
 					conn,
 					drop,
-					add: add.map((view) => ({
-						view: view.id,
-						read: view.read,
-						...(view.server === undefined ? {} : { known: sha256_hex(JSON.stringify(view.server)) })
-					}))
+					add: add.map((view) => {
+						const image = viewServer(view);
+						return {
+							view: view.id,
+							read: view.read,
+							...(image === undefined ? {} : { known: sha256_hex(JSON.stringify(image)) })
+						};
+					})
 				};
 				const answer = yield* transport.request('POST', PATHS.live, body).pipe(
 					Effect.flatMap((response) => {
@@ -572,8 +606,11 @@ export const create_fuselage = (config: FuselageConfig) =>
 					)
 				) {
 					generation++;
-					conn = null;
-					for (const view of views.values()) view.registered = false;
+					if (connState._tag !== 'closed') {
+						connState = views.size === 0 ? { _tag: 'idle' } : { _tag: 'connecting' };
+					}
+					for (const view of views.values())
+						view.phase = { _tag: 'unregistered', cached: viewServer(view) };
 					yield* Queue.offer(reconnects, undefined);
 					return;
 				}
@@ -596,12 +633,10 @@ export const create_fuselage = (config: FuselageConfig) =>
 					id,
 					key,
 					read,
-					server: yield* retained.take(key),
-					v: -1,
+					phase: { _tag: 'unregistered', cached: yield* retained.take(key) },
 					consumers: new Set(),
 					holders: new Set(),
 					size: 0,
-					registered: false,
 					state
 				};
 				views.set(id, view);
@@ -610,9 +645,12 @@ export const create_fuselage = (config: FuselageConfig) =>
 		const release = (view: View) =>
 			Effect.gen(function* () {
 				views.delete(view.id);
-				yield* retained.save(view.key, closed === null ? view.server : undefined);
-				if (view.registered) yield* register([], [view.id]);
-				if (views.size === 0 && closed === null) yield* SubscriptionRef.set(status, 'idle');
+				yield* retained.save(
+					view.key,
+					connState._tag === 'closed' ? undefined : viewServer(view)
+				);
+				if (view.phase._tag !== 'unregistered') yield* register([], [view.id]);
+				if (views.size === 0 && connState._tag !== 'closed') yield* syncStatus();
 			});
 		const settle = (view: View) =>
 			Effect.suspend(() =>
@@ -654,7 +692,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 		const hold = (item: Hold) =>
 			Effect.gen(function* () {
 				const leader = link;
-				if (!led || leader === undefined) return;
+				if (connState._tag !== 'live' || !connState.led || leader === undefined) return;
 				if ('gone' in item) return yield* unhold(item.gone, [...views.keys()], true);
 				if ('detach' in item) return yield* unhold(item.tab, item.detach, false);
 				const fresh: View[] = [];
@@ -673,12 +711,17 @@ export const create_fuselage = (config: FuselageConfig) =>
 						continue;
 					}
 					view.holders.add(item.tab);
-					if (view.registered && view.v >= 0 && view.server !== undefined) {
-						const image: Frame = { t: 'answer', view: view.id, v: view.v, value: view.server };
+					if (view.phase._tag === 'synced') {
+						const image: Frame = {
+							t: 'answer',
+							view: view.id,
+							v: view.phase.v,
+							value: view.phase.server
+						};
 						const data = JSON.stringify(image);
 						view.size = data.length;
 						leader.send(item.tab, data);
-					} else if (!view.registered || view.v >= 0) fresh.push(view);
+					} else if (view.phase._tag === 'unregistered') fresh.push(view);
 				}
 				yield* register(fresh).pipe(Effect.forkScoped({ startImmediately: true }));
 			});
@@ -691,7 +734,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 				// a view held for other tabs alone notifies there
 				!others(view) &&
 				view.read.m === 'inbox' &&
-				frame.v > view.v &&
+				(view.phase._tag !== 'synced' || frame.v > view.phase.v) &&
 				frame.v >= noticeVersion
 			) {
 				if (frame.v > noticeVersion) {
@@ -713,16 +756,17 @@ export const create_fuselage = (config: FuselageConfig) =>
 						generation++;
 						noticeVersion = frame.v;
 						noticeIds.clear();
-						conn = frame.conn;
 						// the leading tab's own stream, not one it heard while it followed
-						led = link === undefined || link.own === data;
+						connState = {
+							_tag: 'live',
+							conn: frame.conn,
+							led: link === undefined || link.own === data
+						};
 						applied = frame.v;
-						closed = null;
 						yield* SubscriptionRef.set(status, 'live');
 						for (const item of views.values()) {
 							if (hasCursor(item.read)) continue;
-							item.registered = false;
-							item.v = -1;
+							item.phase = { _tag: 'unregistered', cached: viewServer(item) };
 						}
 						yield* register([...views.values()].filter((item) => !hasCursor(item.read))).pipe(
 							Effect.forkScoped({ startImmediately: true })
@@ -731,16 +775,15 @@ export const create_fuselage = (config: FuselageConfig) =>
 					case 'answer':
 						receiveNotices(frame, view);
 						if (view !== undefined) {
-							if (frame.v < view.v) return yield* advance(frame.v);
+							if (view.phase._tag === 'synced' && frame.v < view.phase.v)
+								return yield* advance(frame.v);
 							const failure = validate(view, frame.value);
 							if (failure !== undefined) {
 								yield* notify(view, failure);
-								view.server = undefined;
-								view.registered = false;
+								view.phase = { _tag: 'unregistered', cached: undefined };
 								return yield* advance(frame.v);
 							}
-							view.server = frame.value;
-							view.v = frame.v;
+							view.phase = { _tag: 'synced', v: frame.v, server: frame.value };
 							view.size = data.length;
 							fits(view);
 							yield* notify(view);
@@ -748,23 +791,22 @@ export const create_fuselage = (config: FuselageConfig) =>
 						return yield* advance(frame.v);
 					case 'same':
 						if (view !== undefined) {
-							if (frame.v < view.v) return yield* advance(frame.v);
-							const image = view.server;
+							if (view.phase._tag === 'synced' && frame.v < view.phase.v)
+								return yield* advance(frame.v);
+							const image = viewServer(view);
 							const text = image === undefined ? '' : JSON.stringify(image);
 							if (image === undefined || sha256_hex(text) !== frame.known) {
-								view.server = undefined;
-								view.registered = false;
+								view.phase = { _tag: 'unregistered', cached: undefined };
 								// never waited on: the other views' frames go on while this one registers again
 								yield* register([view]).pipe(Effect.forkScoped({ startImmediately: true }));
 								return;
 							}
 							const failure = validate(view, image);
 							if (failure !== undefined) {
-								view.server = undefined;
-								view.registered = false;
+								view.phase = { _tag: 'unregistered', cached: undefined };
 								yield* notify(view, failure);
 							} else {
-								view.v = frame.v;
+								view.phase = { _tag: 'synced', v: frame.v, server: image };
 								view.size = text.length;
 								fits(view);
 								yield* notify(view);
@@ -774,27 +816,24 @@ export const create_fuselage = (config: FuselageConfig) =>
 					case 'delta': {
 						// its base is the image the view's previous frame left, whatever its `v`; a view with no image, or one
 						// waiting for the whole answer of its registration, ignores it
-						if (view === undefined || view.server === undefined || view.v === -1)
+						if (view === undefined || view.phase._tag !== 'synced')
 							return yield* advance(frame.v);
-						const next = patched(view.server, frame.ops, 'page');
+						const next = patched(view.phase.server, frame.ops, 'page');
 						if (next === undefined) {
-							view.server = undefined;
-							view.registered = false;
+							view.phase = { _tag: 'unregistered', cached: undefined };
 							yield* register([view]).pipe(Effect.forkScoped({ startImmediately: true }));
 							return;
 						}
 						const failure = validate(view, next);
 						if (failure !== undefined) {
 							yield* notify(view, failure);
-							view.server = undefined;
-							view.registered = false;
+							view.phase = { _tag: 'unregistered', cached: undefined };
 							yield* register([view]).pipe(Effect.forkScoped({ startImmediately: true }));
 							return;
 						}
 						receiveNotices(frame, view);
-						view.server = next;
-						view.v = frame.v;
-						view.size += data.length;
+						view.phase = { _tag: 'synced', v: frame.v, server: next };
+						view.size = JSON.stringify(next).length;
 						fits(view);
 						yield* notify(view);
 						return yield* advance(frame.v);
@@ -804,10 +843,11 @@ export const create_fuselage = (config: FuselageConfig) =>
 					case 'v':
 						return yield* advance(frame.v);
 					case 'close':
-						closed = frame.release;
+						connState = { _tag: 'closed', release: frame.release };
 						yield* retained.clear;
-						for (const current of views.values()) current.server = undefined;
-						yield* SubscriptionRef.set(status, 'closed');
+						for (const current of views.values())
+							current.phase = { _tag: 'unregistered', cached: undefined };
+						yield* syncStatus();
 						return;
 				}
 			});
@@ -829,12 +869,12 @@ export const create_fuselage = (config: FuselageConfig) =>
 					return source;
 				},
 				Effect.gen(function* () {
-					conn = null;
-					led = false;
+					if (connState._tag !== 'closed') {
+						connState = views.size === 0 ? { _tag: 'idle' } : { _tag: 'connecting' };
+					}
 					generation++;
 					for (const view of views.values()) {
-						view.registered = false;
-						view.v = -1;
+						view.phase = { _tag: 'unregistered', cached: viewServer(view) };
 						view.holders.clear();
 					}
 					// what was held for other tabs alone waits out the grace: they attach again on the next leader's hello
@@ -842,10 +882,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 						if (view.consumers.size === 0 && !FiberMap.hasUnsafe(grace, view.id))
 							yield* linger(view);
 					for (const waiter of waiters.keys()) yield* Deferred.succeed(waiter, undefined);
-					yield* SubscriptionRef.set(
-						status,
-						closed !== null ? 'closed' : views.size === 0 ? 'idle' : 'connecting'
-					);
+					yield* syncStatus();
 				}),
 				config.signals ?? pageSignals(),
 				Queue.take(reconnects)
@@ -863,13 +900,18 @@ export const create_fuselage = (config: FuselageConfig) =>
 						yield* SubscriptionRef.set(consumer.delivered, Infinity);
 				views.clear();
 				for (const waiter of waiters.keys()) yield* Deferred.succeed(waiter, undefined);
-				yield* SubscriptionRef.set(status, 'idle');
+				connState = { _tag: 'idle' };
+				yield* syncStatus();
 			})
 		);
 		const caughtUp = (version: number, initiatingFiber?: number) =>
 			Effect.gen(function* () {
-				if (live_mode === 'snapshot') return yield* refresh(initiatingFiber).pipe(Effect.ignore);
-				if (conn !== null && applied < version) {
+				if (live_mode === 'snapshot')
+					return yield* refresh(initiatingFiber).pipe(
+						Effect.tapError(Effect.logWarning),
+						Effect.ignore
+					);
+				if (connState._tag === 'live' && applied < version) {
 					const waiter = yield* Deferred.make<void>();
 					waiters.set(waiter, version);
 					yield* Deferred.await(waiter).pipe(
@@ -882,13 +924,18 @@ export const create_fuselage = (config: FuselageConfig) =>
 					);
 				}
 				const activeCursors = [...views.values()].filter(
-					(view) => view.consumers.size > 0 && hasCursor(view.read) && view.v < version
+					(view) =>
+						view.consumers.size > 0 &&
+						hasCursor(view.read) &&
+						(view.phase._tag !== 'synced' || view.phase.v < version)
 				);
 				if (activeCursors.length > 0)
-					yield* refresh_lock
-						.withPermit(Effect.forEach(activeCursors, (view) => Effect.result(read_view(view))))
-						.pipe(Effect.ignore);
-				if (conn !== null || activeCursors.length > 0) yield* visible(initiatingFiber);
+					yield* refresh_lock.withPermit(
+						Effect.forEach(activeCursors, (view) => Effect.result(read_view(view)), {
+							discard: true
+						})
+					);
+				if (connState._tag === 'live' || activeCursors.length > 0) yield* visible(initiatingFiber);
 			});
 		const answer = (read: WireRead) =>
 			Effect.gen(function* () {
@@ -920,12 +967,16 @@ export const create_fuselage = (config: FuselageConfig) =>
 					yield* notify(view, failure);
 					return yield* Effect.fail(failure);
 				}
+				const currentServer = viewServer(view);
 				const unchanged =
 					current.error === undefined &&
-					view.server !== undefined &&
-					JSON.stringify(view.server) === JSON.stringify(result.success);
-				if (!unchanged) view.server = result.success;
-				view.v = applied;
+					currentServer !== undefined &&
+					JSON.stringify(currentServer) === JSON.stringify(result.success);
+				view.phase = {
+					_tag: 'synced',
+					v: applied,
+					server: unchanged ? currentServer : result.success
+				};
 				if (!unchanged) yield* notify(view);
 			});
 		const refresh = (initiating_fiber?: number) =>
@@ -941,7 +992,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 					return;
 				}
 				if (active.length === 0) return;
-				if (closed !== null)
+				if (connState._tag === 'closed')
 					return yield* Effect.fail(
 						new ReadFailed({
 							code: 'closed',
@@ -962,7 +1013,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 							Effect.map((state) => ({ view, sequence: state.sequence }))
 						)
 					);
-					if (conn === null) yield* Queue.offer(reconnects, undefined);
+					if (connState._tag !== 'live') yield* Queue.offer(reconnects, undefined);
 					else yield* register(liveViews);
 					const updated = yield* Effect.forEach(
 						before,
@@ -1066,16 +1117,16 @@ export const create_fuselage = (config: FuselageConfig) =>
 							yield* refresh_lock.withPermit(Effect.result(read_view(current)));
 					} else if (hasCursor(current.read)) {
 						if (current.consumers.size === 1) {
-							if (current.server === undefined || current.v < applied || current.v < 0)
+							if (current.phase._tag !== 'synced' || current.phase.v < applied)
 								yield* refresh_lock.withPermit(Effect.result(read_view(current)));
 							else if ((yield* SubscriptionRef.get(current.state)).value === undefined)
 								yield* notify(current);
 						}
 					} else {
-						if (closed === null)
-							yield* SubscriptionRef.set(status, conn === null ? 'connecting' : 'live');
+						if (connState._tag === 'idle') connState = { _tag: 'connecting' };
+						yield* syncStatus();
 						yield* RcRef.get(connection);
-						if (!current.registered)
+						if (current.phase._tag === 'unregistered')
 							yield* register([current]).pipe(Effect.forkScoped({ startImmediately: true }));
 					}
 					return SubscriptionRef.changes(current.state).pipe(
@@ -1151,7 +1202,11 @@ export const create_fuselage = (config: FuselageConfig) =>
 				if (reply.outcome.kind === 'committed' || reply.outcome.kind === 'pending_approval')
 					yield* caughtUp(reply.v, initiatingFiber);
 				return reply.outcome;
-			}).pipe(Effect.catch(() => Effect.succeed({ kind: 'unknown' as const, invocation: key })));
+			}).pipe(
+				Effect.catchTag('TransportFailed', () =>
+					Effect.succeed({ kind: 'unknown' as const, invocation: key })
+				)
+			);
 		/** A queue admission commits exactly the receipt of the runs this client allocated; anything else is a failure. */
 		const admit = (
 			body: Readonly<Record<string, Json>>,
@@ -1531,7 +1586,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 			t: (key: string, vars?: Readonly<Record<string, string | number>>) =>
 				message_text(config.messages, key, vars),
 			get closed() {
-				return closed;
+				return connState._tag === 'closed' ? connState.release : null;
 			},
 			sync: SubscriptionRef.changes(status)
 		};

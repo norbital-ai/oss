@@ -161,20 +161,24 @@ export function create_shortcuts(
 		const target = options.target ? options.target() : typeof window !== 'undefined' ? window : null;
 		if (target === null) return;
 		const list = typeof bindings === 'function' ? bindings() : bindings;
-		let pendingIndex = 0;
-		let pendingCandidates: { readonly binding: ShortcutBinding; readonly steps: readonly ParsedShortcut[] }[] = [];
-		let timer: ReturnType<typeof setTimeout> | undefined;
+		type CompiledBinding = {
+			readonly binding: ShortcutBinding;
+			readonly steps: readonly ParsedShortcut[];
+		};
+		let chord: {
+			readonly candidates: readonly CompiledBinding[];
+			readonly step: number;
+			readonly timer: ReturnType<typeof setTimeout>;
+		} | null = null;
 
 		const resetChord = () => {
-			pendingIndex = 0;
-			pendingCandidates = [];
-			if (timer !== undefined) {
-				clearTimeout(timer);
-				timer = undefined;
+			if (chord !== null) {
+				clearTimeout(chord.timer);
+				chord = null;
 			}
 		};
 
-		const compiled = list.map((binding) => ({
+		const compiled: readonly CompiledBinding[] = list.map((binding) => ({
 			binding,
 			steps: parseSequence(binding.keys)
 		}));
@@ -184,29 +188,32 @@ export function create_shortcuts(
 			const editable = isEditableTarget(raw.target);
 
 			// Continue active chord sequence if any.
-			if (pendingCandidates.length > 0) {
-				const nextMatched = pendingCandidates.filter((cand) => {
-					const step = cand.steps[pendingIndex];
+			if (chord !== null) {
+				const active = chord;
+				const nextMatched = active.candidates.filter((cand) => {
+					const step = cand.steps[active.step];
 					return step !== undefined && matchesStep(raw, step);
 				});
 				if (nextMatched.length > 0) {
-					const finished = nextMatched.find((cand) => cand.steps.length === pendingIndex + 1);
+					const finished = nextMatched.find((cand) => cand.steps.length === active.step + 1);
 					if (finished !== undefined) {
 						resetChord();
 						if (finished.binding.prevent_default !== false) raw.preventDefault();
 						finished.binding.handler(raw);
 						return;
 					}
-					pendingCandidates = nextMatched;
-					pendingIndex += 1;
-					if (timer !== undefined) clearTimeout(timer);
-					timer = setTimeout(resetChord, chordTimeout);
+					clearTimeout(active.timer);
+					chord = {
+						candidates: nextMatched,
+						step: active.step + 1,
+						timer: setTimeout(resetChord, chordTimeout)
+					};
 					return;
 				}
 				resetChord();
 			}
 
-			const chordStarts: { readonly binding: ShortcutBinding; readonly steps: readonly ParsedShortcut[] }[] = [];
+			const chordStarts: CompiledBinding[] = [];
 			for (const entry of compiled) {
 				const { binding, steps } = entry;
 				const on =
@@ -224,9 +231,11 @@ export function create_shortcuts(
 			}
 
 			if (chordStarts.length > 0) {
-				pendingCandidates = chordStarts;
-				pendingIndex = 1;
-				timer = setTimeout(resetChord, chordTimeout);
+				chord = {
+					candidates: chordStarts,
+					step: 1,
+					timer: setTimeout(resetChord, chordTimeout)
+				};
 			}
 		};
 

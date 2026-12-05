@@ -71,7 +71,7 @@ const Event = Schema.Struct({
 	)
 });
 
-export const notion: ChatPlatform = {
+export const notion: ChatPlatform<'webhook'> = {
 	id: 'notion',
 	name: { en: 'Notion', zh: 'Notion' },
 	description: { en: 'Page and block comments', zh: '页面和块评论' },
@@ -150,7 +150,7 @@ export const notion: ChatPlatform = {
 				}))
 			};
 		};
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'webhook'> = {
 			account: me.bot?.workspace_name ?? me.name,
 			async deliver(request, body) {
 				const signature = request.headers.get('x-notion-signature');

@@ -19,13 +19,16 @@ export interface DeadlineTimer<Subject> {
 	readonly retire: (key: string) => Effect.Effect<boolean>;
 	readonly armedFor: Effect.Effect<number | undefined>;
 }
+type ActivePhase =
+	| { readonly tag: 'waking'; readonly deferred: boolean }
+	| { readonly tag: 'waking_and_pulsing' }
+	| { readonly tag: 'draining_pulse'; readonly mergeAnnouncements: boolean }
+	| { readonly tag: 'retired_waking' }
+	| { readonly tag: 'retired_waking_and_pulsing' }
+	| { readonly tag: 'retired_pulsing' };
 type ActiveDeadline<Subject> = {
 	readonly entry: DeadlineEntry<Subject>;
-	retired: boolean;
-	waking: boolean;
-	pulsing: boolean;
-	deferred: boolean;
-	mergeAnnouncements: boolean;
+	phase: ActivePhase;
 };
 type Due<Subject> = {
 	readonly entry: DeadlineEntry<Subject>;
@@ -57,7 +60,7 @@ export const DeadlineTimer = {
 		}));
 		const eligible = (key: string) => {
 			const owner = active.get(key);
-			return owner === undefined || (owner.waking && !owner.pulsing && !owner.retired && !owner.deferred);
+			return owner === undefined || (owner.phase.tag === 'waking' && !owner.phase.deferred);
 		};
 		const arm: Effect.Effect<void> = Effect.gen(function* () {
 			if (stopped) return;
@@ -85,8 +88,19 @@ export const DeadlineTimer = {
 			if ((held.get(entry.key)?.at ?? Infinity) > entry.at)
 				held.set(entry.key, { subject: entry.subject, at: entry.at });
 		};
-		const release = (due: Due<Subject>) => {
-			if (!due.owner.waking && !due.owner.pulsing) active.delete(due.entry.key);
+		const applyWakeCompletion = (due: Due<Subject>, completion: DeadlineCompletion) => {
+			const callbackAt =
+				completion.callbackAtEpochMs != null && Number.isFinite(completion.callbackAtEpochMs)
+					? completion.callbackAtEpochMs
+					: undefined;
+			const announced = held.get(due.entry.key)?.at;
+			const at = completion.mergeAnnouncements
+				? callbackAt === undefined
+					? announced
+					: Math.min(callbackAt, announced ?? Infinity)
+				: callbackAt;
+			if (at === undefined) held.delete(due.entry.key);
+			else held.set(due.entry.key, { subject: due.entry.subject, at });
 		};
 		const runWake = (due: Due<Subject>) => Effect.uninterruptible(Effect.gen(function* () {
 			const result = yield* Effect.suspend(() => callbacks.wake(due.entry)).pipe(
@@ -98,19 +112,28 @@ export const DeadlineTimer = {
 			};
 			yield* change(() => {
 				if (stopped || active.get(due.entry.key) !== due.owner) return;
-				due.owner.waking = false;
-				due.owner.mergeAnnouncements = completion.mergeAnnouncements;
-				if (!due.owner.retired) {
-					const callbackAt = completion.callbackAtEpochMs != null && Number.isFinite(completion.callbackAtEpochMs)
-						? completion.callbackAtEpochMs : undefined;
-					const announced = held.get(due.entry.key)?.at;
-					const at = completion.mergeAnnouncements
-						? callbackAt === undefined ? announced : Math.min(callbackAt, announced ?? Infinity)
-						: callbackAt;
-					if (at === undefined) held.delete(due.entry.key);
-					else held.set(due.entry.key, { subject: due.entry.subject, at });
+				switch (due.owner.phase.tag) {
+					case 'waking':
+						applyWakeCompletion(due, completion);
+						active.delete(due.entry.key);
+						break;
+					case 'waking_and_pulsing':
+						applyWakeCompletion(due, completion);
+						due.owner.phase = {
+							tag: 'draining_pulse',
+							mergeAnnouncements: completion.mergeAnnouncements
+						};
+						break;
+					case 'retired_waking':
+						active.delete(due.entry.key);
+						break;
+					case 'retired_waking_and_pulsing':
+						due.owner.phase = { tag: 'retired_pulsing' };
+						break;
+					case 'draining_pulse':
+					case 'retired_pulsing':
+						break;
 				}
-				release(due);
 			});
 		}));
 		const runPulse = (due: Due<Subject>) => Effect.uninterruptible(Effect.gen(function* () {
@@ -121,12 +144,25 @@ export const DeadlineTimer = {
 			const accepted = Exit.isSuccess(result) && result.value;
 			yield* change(() => {
 				if (stopped || active.get(due.entry.key) !== due.owner) return;
-				due.owner.pulsing = false;
-				if (!accepted && !due.owner.retired && (due.owner.waking || due.owner.mergeAnnouncements)) {
-					keep(due.entry);
-					due.owner.deferred = due.owner.waking;
+				switch (due.owner.phase.tag) {
+					case 'waking_and_pulsing':
+						if (!accepted) keep(due.entry);
+						due.owner.phase = { tag: 'waking', deferred: !accepted };
+						break;
+					case 'draining_pulse':
+						if (!accepted && due.owner.phase.mergeAnnouncements) keep(due.entry);
+						active.delete(due.entry.key);
+						break;
+					case 'retired_waking_and_pulsing':
+						due.owner.phase = { tag: 'retired_waking' };
+						break;
+					case 'retired_pulsing':
+						active.delete(due.entry.key);
+						break;
+					case 'waking':
+					case 'retired_waking':
+						break;
 				}
-				release(due);
 			});
 		}));
 		const dispatch = (token: number): Effect.Effect<void> => Effect.uninterruptible(Effect.gen(function* () {
@@ -141,11 +177,12 @@ export const DeadlineTimer = {
 				held.delete(taken.key);
 				const owner = active.get(taken.key);
 				if (owner !== undefined) {
-					owner.pulsing = true;
+					owner.phase = { tag: 'waking_and_pulsing' };
 					return { entry: { ...taken, subject: owner.entry.subject }, owner, pulse: true };
 				}
 				const admitted: ActiveDeadline<Subject> = {
-					entry: taken, retired: false, waking: true, pulsing: false, deferred: false, mergeAnnouncements: true
+					entry: taken,
+					phase: { tag: 'waking', deferred: false }
 				};
 				active.set(taken.key, admitted);
 				return { entry: taken, owner: admitted, pulse: false };
@@ -167,7 +204,21 @@ export const DeadlineTimer = {
 				held.delete(key);
 				const owner = active.get(key);
 				if (owner === undefined) return true;
-				owner.retired = true;
+				switch (owner.phase.tag) {
+					case 'waking':
+						owner.phase = { tag: 'retired_waking' };
+						break;
+					case 'waking_and_pulsing':
+						owner.phase = { tag: 'retired_waking_and_pulsing' };
+						break;
+					case 'draining_pulse':
+						owner.phase = { tag: 'retired_pulsing' };
+						break;
+					case 'retired_waking':
+					case 'retired_waking_and_pulsing':
+					case 'retired_pulsing':
+						break;
+				}
 				return false;
 			}),
 			armedFor: Effect.sync(() => armedFor)

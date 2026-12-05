@@ -80,10 +80,19 @@ const open_audit = (directory: string) =>
 		yield* native(() => mkdir(directory, { recursive: true }));
 		const scope = yield* native(() => realpath(directory));
 		// a new directory starts from the machine's initdb dump (~13× cheaper than initdb)
-		const fresh = yield* Effect.promise(() =>
+		const fresh = yield* native(() =>
 			access(join(scope, 'PG_VERSION')).then(
 				() => false,
-				() => true
+				(error: unknown) => {
+					if (
+						typeof error === 'object' &&
+						error !== null &&
+						'code' in error &&
+						error.code === 'ENOENT'
+					)
+						return true;
+					throw error;
+				}
 			)
 		);
 		const loadDataDir = fresh
@@ -119,7 +128,14 @@ const open_audit = (directory: string) =>
 			const commands = yield* log_statements(migrations.spec);
 			const opened: Opened = { pg, scope, commands };
 			return opened;
-		}).pipe(Effect.onError(() => Effect.ignore(Effect.tryPromise(() => pg.close()))));
+		}).pipe(
+			Effect.onError(() =>
+				Effect.tryPromise(() => pg.close()).pipe(
+					Effect.tapCause(Effect.logWarning),
+					Effect.ignore
+				)
+			)
+		);
 	});
 
 /** A separate, scope-owned local audit database. No tenant adapter or ambient transaction enters this driver. */

@@ -226,33 +226,38 @@
 			: [];
 
 	// ── the open row (one sheet at a time) and the create dialog ──
-	type Open = { kind: 'key' | 'remote' | 'secret'; id: string };
+	type Open =
+		| { readonly kind: 'key'; readonly id: string }
+		| { readonly kind: 'remote'; readonly id: string }
+		| { readonly kind: 'secret'; readonly id: string; value: string };
 	let open = $state<Open | null>(null);
-	const show = (kind: Open['kind']) => (row: { id: string }) => {
+	const show = (kind: 'key' | 'remote') => (row: { id: string }) => {
 		open = { kind, id: row.id };
 	};
-	let creating = $state(false);
-	let submitting = $state(false);
-	let form = $state({ keyName: '', keyTeam: '' });
-	/** A new or rotated key, shown once in the dialog. */
-	let issued = $state<string | null>(null);
+	type KeyDialog =
+		| { readonly kind: 'form'; keyName: string; keyTeam: string; submitting: boolean }
+		| { readonly kind: 'issued'; readonly key: string };
+	/** API key issuance or one-time display of a newly issued/rotated key. */
+	let keyDialog = $state<KeyDialog | null>(null);
 	const Issued = Schema.Struct({ key: Schema.String });
 	/** `issueKey` and `rotateKey` answer the new key, shown once. */
 	const keyOf = (v: Json | undefined) =>
 		Option.getOrNull(Option.map(Schema.decodeUnknownOption(Issued)(v), (answer) => answer.key));
 	function create(): void {
-		if (submitting) return;
-		submitting = true;
+		if (keyDialog?.kind !== 'form' || keyDialog.submitting) return;
+		const { keyName, keyTeam } = keyDialog;
+		keyDialog.submitting = true;
 		fork(
-			op('issueKey', { name: form.keyName, team: form.keyTeam || null }).pipe(
+			op('issueKey', { name: keyName, team: keyTeam || null }).pipe(
 				Effect.tap((v) =>
 					Effect.sync(() => {
-						if (v !== undefined) issued = keyOf(v);
+						const key = v === undefined ? null : keyOf(v);
+						if (key !== null) keyDialog = { kind: 'issued', key };
 					})
 				),
 				Effect.ensuring(
 					Effect.sync(() => {
-						submitting = false;
+						if (keyDialog?.kind === 'form') keyDialog.submitting = false;
 					})
 				)
 			)
@@ -261,14 +266,11 @@
 	const rotate = Effect.fn('Settings.rotate')(function* (id: string) {
 		const key = keyOf(yield* op('rotateKey', { id }));
 		if (key !== null) {
-			issued = key;
-			creating = true;
+			keyDialog = { kind: 'issued', key };
 		}
 	});
 	function closeDialog(): void {
-		creating = false;
-		issued = null;
-		form = { keyName: '', keyTeam: '' };
+		keyDialog = null;
 	}
 
 	// the workspace's logo, when the host lets an administrator edit it; a saved change reloads the shell's branding
@@ -304,7 +306,6 @@
 		}
 	});
 	const hasWorkspaceModel = $derived(fuselage.catalog['sys_workspace'] !== undefined);
-	let secretValue = $state('');
 	let integrationTab = $state<string | undefined>(undefined);
 	watch(
 		() => tourPanel,
@@ -328,14 +329,11 @@
 				? 'connections'
 				: SYSTEM_UI[request.capability].tab;
 		if (request.capability === 'api_key.create') {
-			form = { keyName: '', keyTeam: '' };
-			issued = null;
-			creating = true;
+			keyDialog = { kind: 'form', keyName: '', keyTeam: '', submitting: false };
 		} else if (request.capability === 'api_key.manage') open = { kind: 'key', id: request.record };
 		else if (request.capability === 'mcp.configure') open = { kind: 'remote', id: request.record };
 		else if (request.capability === 'secret.set') {
-			open = { kind: 'secret', id: request.record };
-			secretValue = '';
+			open = { kind: 'secret', id: request.record, value: '' };
 		}
 	});
 	// the assistant's runtime settings (Organization): read with the model catalogue, saved as one settings verb
@@ -361,7 +359,11 @@
 		spentNow = $state(0);
 	const loadAssistant = Effect.fn('Settings.assistant')(function* () {
 		const r = yield* Effect.result(api.agent.models());
-		const admin = r._tag === 'Success' ? r.success.admin : undefined;
+		if (r._tag === 'Failure') {
+			mutationError = r.failure.message;
+			return;
+		}
+		const admin = r.success.admin;
 		if (admin === undefined) return;
 		catalog = admin.catalog;
 		deciders = admin.deciders;
@@ -919,7 +921,7 @@
 				toolbar={{
 					title: t('API keys'),
 					description: t('Keys for programmatic access. A new key is shown once.'),
-					new: () => (creating = true)
+					new: () => (keyDialog = { kind: 'form', keyName: '', keyTeam: '', submitting: false })
 				}}
 				columns={[
 					{ field: 'name', label: t('Name') },
@@ -995,8 +997,7 @@
 			of={secrets}
 			key="secrets"
 			on_open={(x) => {
-				open = { kind: 'secret', id: x.id };
-				secretValue = '';
+				open = { kind: 'secret', id: x.id, value: '' };
 			}}
 			toolbar={{
 				title: t('Secrets'),
@@ -1050,14 +1051,14 @@
 				acts={r.secrets.map((name) => ({
 					label: t('Set {name}').replace('{name}', name),
 					run: () => {
-						open = { kind: 'secret', id: name };
-						secretValue = '';
+						open = { kind: 'secret', id: name, value: '' };
 					}
 				}))}
 			/>
 		{/if}
 	{:else if open.kind === 'secret'}
-		{@const x = secrets.find((y) => y.id === open?.id)}
+		{@const secretSheet = open}
+		{@const x = secrets.find((y) => y.id === secretSheet.id)}
 		{#if x !== undefined}
 			<DetailSheet {ctx} memory="setting"
 				title={x.label}
@@ -1073,10 +1074,10 @@
 					onsubmit={(e) => {
 						e.preventDefault();
 						fork(
-							op('setSecret', { name: x.name, value: secretValue }).pipe(
+							op('setSecret', { name: x.name, value: secretSheet.value }).pipe(
 								Effect.tap(() =>
 									Effect.sync(() => {
-										secretValue = '';
+										secretSheet.value = '';
 									})
 								)
 							)
@@ -1090,10 +1091,10 @@
 							type="password"
 							autocomplete="off"
 							required
-							bind:value={secretValue}
+							bind:value={secretSheet.value}
 						/></label
 					>
-					<Button type="submit" disabled={secretValue === ''}>{t('Set')}</Button>
+					<Button type="submit" disabled={secretSheet.value === ''}>{t('Set')}</Button>
 				</form>
 			</DetailSheet>
 		{/if}
@@ -1101,7 +1102,7 @@
 {/if}
 <!-- The API key secret is shown once. -->
 <Dialog.Root
-	open={creating}
+	open={keyDialog !== null}
 	on_open_change={(o) => {
 		if (!o) closeDialog();
 	}}
@@ -1109,14 +1110,15 @@
 	<Dialog.Content class="max-w-md">
 		<Dialog.Header>
 			<Dialog.Title>{t('Issue key')}</Dialog.Title>
-			{#if issued !== null}<Dialog.Description
+			{#if keyDialog?.kind === 'issued'}<Dialog.Description
 					>{t('Copy this key now; it is not shown again:')}</Dialog.Description
 				>{/if}
 		</Dialog.Header>
-		{#if issued !== null}
-			<Input readonly value={issued} class="font-mono" aria-label={t('API key')} />
+		{#if keyDialog?.kind === 'issued'}
+			<Input readonly value={keyDialog.key} class="font-mono" aria-label={t('API key')} />
 			<Dialog.Footer><Button onclick={closeDialog}>{t('Done')}</Button></Dialog.Footer>
-		{:else if s !== null}
+		{:else if keyDialog?.kind === 'form' && s !== null}
+			{@const dialogForm = keyDialog}
 			<form
 				class="flex flex-col gap-3"
 				onsubmit={(e) => {
@@ -1129,20 +1131,20 @@
 					placeholder={t('Key name')}
 					aria-label={t('Key name')}
 					required
-					bind:value={form.keyName}
+					bind:value={dialogForm.keyName}
 				/>
 				<Combobox
 					clearable
 					placeholder={t('No team')}
 					aria-label={t('Team')}
 					options={teams}
-					value={form.keyTeam || null}
-					on_change={(v) => (form.keyTeam = v ?? '')}
+					value={dialogForm.keyTeam || null}
+					on_change={(v) => (dialogForm.keyTeam = v ?? '')}
 				/>
 				{#if error !== null}<p role="alert" class="text-sm text-destructive">{error}</p>{/if}
 				<Dialog.Footer>
 					<Button variant="outline" onclick={closeDialog}>{t('Cancel')}</Button>
-					<Button type="submit" disabled={submitting}>{t('Issue key')}</Button>
+					<Button type="submit" disabled={dialogForm.submitting}>{t('Issue key')}</Button>
 				</Dialog.Footer>
 			</form>
 		{/if}

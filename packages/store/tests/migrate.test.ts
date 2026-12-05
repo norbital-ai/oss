@@ -1,8 +1,9 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Exit, Schema } from 'effect';
-import { INTROSPECT, IntrospectRow, MIGRATIONS_TABLE, MIGRATION_ROLE, MIGRATION_ROLE_ENTER, MIGRATION_ROLE_EXIT, MIGRATION_ROLE_PREPARE, build, check_file, checksum_of, destructive_steps, destroy_namespace, executable, generate, is_extension_statement, lock_of, migration_guard, pending, plan, read_lock, read_snapshot, schema, schema_snapshot, snapshot_of, table, verify, type FieldSpec, type MigrationFile, type StoreError } from '../src/index.ts';
+import { INTROSPECT, IntrospectRow, MIGRATIONS_TABLE, MIGRATION_ROLE, MIGRATION_ROLE_ENTER, MIGRATION_ROLE_EXIT, MIGRATION_ROLE_PREPARE, build, check_file, checksum_of, destructive_steps, destroy_namespace, executable, generate, is_extension_statement, lock_of, migration_guard, pending, plan, read_lock, read_snapshot, schema, schema_snapshot, snapshot_of, table, verify, type FieldSpec, type MigrationFile, type Plan, type StoreError } from '../src/index.ts';
 import { database, script } from './support.ts';
-import { unaccepted } from '../src/schema/plan.ts';
+
+const destructiveOf = (p: Plan) => p.steps.filter((s) => s.class === 'destructive');
 
 const before = schema({
 	company: table({ fields: { title: { kind: 'text', default: '"company"' } } }),
@@ -222,7 +223,7 @@ describe('editable migration files', () => {
 					number: 2,
 					name: 'rename owners'
 				});
-				expect(unaccepted(rename.plan)).toEqual([]);
+				expect(destructiveOf(rename.plan)).toEqual([]);
 				expect(yield* destructive_steps(before, renamed)).toEqual([]);
 				expect(rename.file.sql).toContain(
 					'rename column "owner__company" to "about__organization"'
@@ -319,8 +320,8 @@ describe('editable migration files', () => {
 					number: 3,
 					name: 'rename_b_to_c'
 				});
-				expect(unaccepted(m2.plan)).toEqual([]);
-				expect(unaccepted(m3.plan)).toEqual([]);
+				expect(destructiveOf(m2.plan)).toEqual([]);
+				expect(destructiveOf(m3.plan)).toEqual([]);
 				expect(yield* destructive_steps(stageA, stageB)).toEqual([]);
 				expect(yield* destructive_steps(stageB, stageC)).toEqual([]);
 
@@ -486,7 +487,7 @@ describe('editable migration files', () => {
 					const migration = yield* generate(yield* read_snapshot(initial.snapshot), next, {
 						number: 2,
 						name: 'audit',
-						accept: unaccepted(change).map((step) => step.id)
+						accept: destructiveOf(change).map((step) => step.id)
 					});
 					yield* script(pg, initial.file.sql);
 					yield* script(pg, migration.file.sql);
@@ -544,7 +545,7 @@ describe('editable migration files', () => {
 			const accepted = yield* generate(snapshot, next, {
 				number: 1,
 				name: 'remove',
-				accept: unaccepted(generated.plan).map((step) => step.id)
+				accept: destructiveOf(generated.plan).map((step) => step.id)
 			});
 			expect(yield* check_file(accepted.file)).toEqual(accepted.file);
 		})
@@ -581,7 +582,7 @@ describe('editable migration files', () => {
 				const accepted = yield* generate(snapshot, schema({}), {
 					number: 1,
 					name: 'remove',
-					accept: unaccepted(generated.plan).map((step) => step.id)
+					accept: destructiveOf(generated.plan).map((step) => step.id)
 				});
 				expect(yield* check_file(accepted.file)).toEqual(accepted.file);
 			})

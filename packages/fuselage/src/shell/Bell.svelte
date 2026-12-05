@@ -87,8 +87,33 @@
 		}
 	);
 
+	let actionError = $state<string | null>(null);
 	const mark_read = (ids: readonly string[]) => {
-		if (ids.length > 0) fork(api.mark_notices_read(ids), () => {});
+		if (ids.length === 0) return;
+		actionError = null;
+		fork(
+			api.mark_notices_read(ids).pipe(
+				Effect.tapError((error) => Effect.logWarning('Failed to mark notices read', error)),
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						actionError = error.message;
+					})
+				)
+			)
+		);
+	};
+	const mark_all_read = () => {
+		actionError = null;
+		fork(
+			api.mark_all_notices_read().pipe(
+				Effect.tapError((error) => Effect.logWarning('Failed to mark all notices read', error)),
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						actionError = error.message;
+					})
+				)
+			)
+		);
 	};
 	function toggleExpand(rowKey: string, group: NoticeGroup): void {
 		mark_read(group.unread);
@@ -110,7 +135,7 @@
 				return;
 			}
 		} catch {
-			// fall through to external open
+			// fuselage-check:allow empty-catch -- malformed URL falls through to external window.open
 		}
 		window.open(target.href, '_blank', 'noopener,noreferrer');
 	}
@@ -125,7 +150,7 @@
 				return;
 			}
 		} catch {
-			// allow default external anchor behavior
+			// fuselage-check:allow empty-catch -- malformed URL falls through to default external anchor navigation
 		}
 		open = false;
 	}
@@ -467,15 +492,15 @@
 					type="button"
 					variant="ghost"
 					class="px-2 text-tiny"
-					onclick={() => fork(api.mark_all_notices_read(), () => {})}>{t('Mark all read')}</Button
+					onclick={mark_all_read}>{t('Mark all read')}</Button
 				>
 			{/if}
 		</Inline>
-		{#if notices.error !== undefined}<p
+		{#if notices.error !== undefined || actionError !== null}<p
 				class="border-b px-3 py-2 text-tiny text-destructive"
 				role="alert"
 			>
-				{notices.error.message}
+				{notices.error?.message ?? actionError}
 			</p>{/if}
 		<Scroll name={t('Notifications')} class="max-h-[min(24rem,calc(100dvh-8rem))]" fade={false}>
 			{#if $notices === undefined && notices.error === undefined}

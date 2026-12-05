@@ -77,6 +77,7 @@ import {
 	value_at,
 	wrap
 } from '../src/behaviors/index.ts';
+import { resolve_horizontal_swap } from '../src/behaviors/reorder.svelte.ts';
 
 it('scores fuzzy text matches and extracts highlight ranges and segments', () => {
 	expect(fuzzy_score('', 'Invoice')).toBe(1);
@@ -522,6 +523,54 @@ it('covers UI SDK platform, locale, IME, number math, create_popup, create_table
 		expect(reordered).toEqual([]);
 		reorder.move_by('c2', -1); // allowed within unpinned group
 		expect(reordered).toEqual([['p1', 'c2', 'c1']]);
+
+		// Variable-width horizontal swap hysteresis: zero oscillation for narrow-past-wide and wide-past-narrow
+		const allowAll = (a: string, b: string) => a !== b;
+		const narrowWide = resolve_horizontal_swap(
+			['code', 'desc', 'amt'],
+			[
+				{ key: 'code', left: 0, width: 64 },
+				{ key: 'desc', left: 64, width: 320 },
+				{ key: 'amt', left: 384, width: 100 }
+			],
+			'code',
+			167, // floatRight = 231 > desc.mid (224) + 6 (230)
+			64,
+			allowAll,
+			6
+		);
+		expect(narrowWide.changed).toBe(true);
+		expect(narrowWide.next).toEqual(['desc', 'code', 'amt']);
+		// Holding the exact same floatLeft after swap must NEVER oscillate back left.
+		const afterNarrowWide = resolve_horizontal_swap(
+			narrowWide.next,
+			[
+				{ key: 'desc', left: 0, width: 320 },
+				{ key: 'code', left: 320, width: 64 },
+				{ key: 'amt', left: 384, width: 100 }
+			],
+			'code',
+			167,
+			64,
+			allowAll,
+			6
+		);
+		expect(afterNarrowWide.changed).toBe(false);
+		// Partition guard prevents crossing pinned boundary.
+		const blockedPin = resolve_horizontal_swap(
+			['pin', 'a', 'b'],
+			[
+				{ key: 'pin', left: 0, width: 100 },
+				{ key: 'a', left: 100, width: 100 },
+				{ key: 'b', left: 200, width: 100 }
+			],
+			'a',
+			0,
+			100,
+			(from, to) => (from === 'pin') === (to === 'pin'),
+			6
+		);
+		expect(blockedPin.changed).toBe(false);
 
 		// create_table_columns owns persisted order, widths, pinning and O(1) left offsets
 		const cols = create_table_columns({

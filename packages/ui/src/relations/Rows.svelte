@@ -3,10 +3,45 @@
 An editable list of child rows inside a parent's form: add, edit and remove rows, reported as the relation operations of the parent's one act.
 -->
 <script lang="ts" module>
+	import { equal_json } from '@norbital-ai/store/kind';
 	import type { UiContext } from '../client/contract.js';
-	import type { Row } from '../model/types.js';
-	import type { RowsOps } from './operations.js';
+	import type { Row, Values } from '../model/types.js';
 	import type { Col } from '../table/Table.svelte';
+
+	export type RowsOps = {
+		create?: Values[];
+		update?: { target: string; set: Values }[];
+		delete?: string[];
+	};
+
+	export function rowsOps(
+		loaded: readonly Row[],
+		current: readonly Values[],
+		removed: readonly string[]
+	): RowsOps {
+		const byId = new Map(loaded.map((r) => [r.id, r]));
+		const create: Values[] = [],
+			update: { target: string; set: Values }[] = [];
+		for (const r of current) {
+			const was = typeof r['id'] === 'string' ? byId.get(r['id']) : undefined;
+			if (was === undefined) {
+				const { id: _, ...values } = r;
+				create.push(values);
+				continue;
+			}
+			const set = Object.fromEntries(
+				Object.entries(r).filter(([k, v]) => k !== 'id' && !equal_json(v, was[k] ?? null))
+			);
+			if (Object.keys(set).length > 0) update.push({ target: was.id, set });
+		}
+		const del = removed.filter((id) => byId.has(id));
+		return {
+			...(create.length ? { create } : {}),
+			...(update.length ? { update } : {}),
+			...(del.length ? { delete: del } : {})
+		};
+	}
+
 	/** The props of `Rows`. */
 	type RowsProps = {
 		/** The page context (`ctx`), passed whole. */
@@ -29,7 +64,6 @@ An editable list of child rows inside a parent's form: add, edit and remove rows
 <script lang="ts">
 	// A child relation edited inside its parent's form and sent in the same act (AM-10) as explicit `create`, `update`
 	// and `delete` entries recorded from the viewer's own actions, never deletes by omission (model-write-contract).
-	import { rowsOps } from './operations.js';
 	import { watch } from '../behaviors/index.js';
 	import Table from '../table/Table.svelte';
 

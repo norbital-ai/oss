@@ -1,7 +1,7 @@
 // `Pred` → JS: the second evaluator, for live routing and tests. It must answer exactly as the SQL compiler does
 // (`sql.ts`); a randomized test holds the two equal. A null never matches (SQL's unknown collapses to false), `ne` and
 // negated membership use "distinct from", and `not` negates the collapsed value.
-import { DateTime, Predicate } from 'effect';
+import { DateTime, Predicate, Result } from 'effect';
 import { equal_json } from '@norbital-ai/store/kind';
 import type { Authority, Bindings, RowData } from '../contracts.ts';
 
@@ -25,7 +25,7 @@ const jsonArray = (value: Json | undefined): value is readonly Json[] => Array.i
 const day = (d: string) => new Date(`${d}T00:00:00Z`);
 /** The first day of the calendar unit holding `today` (weeks start Monday), moved `shift` units: a filter's literal bound. */
 export function startOfDate(
-	o: { unit: string; shift?: number | undefined },
+	o: { unit: 'week' | 'month' | 'quarter' | 'year'; shift?: number | undefined },
 	today: string
 ): string {
 	const d = day(today),
@@ -56,7 +56,9 @@ export function operand(
 	switch (o._tag) {
 		case 'Var': {
 			if (authority == null) throw invalid('a requestor variable needs a caller');
-			return operand_value(o, authority);
+			const resolved = operand_value(o, authority);
+			if (Result.isFailure(resolved)) throw resolved.failure;
+			return resolved.success;
 		}
 		case 'Field':
 			throw invalid('a field operand has no value of its own');

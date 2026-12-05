@@ -12,16 +12,16 @@ import {
 	HISTORY_SCHEMA_PURGE
 } from './history.ts';
 
-type Private = {
+type PrivateBase = {
 	name: string;
-	rank: 'table' | 'function';
 	why: string;
 	sql: readonly string[];
-	tables?: readonly string[];
-	functions?: readonly string[];
 	/** Native source migrations carry these definitions and must prove them independently of the host registry. */
 	source?: true;
 };
+type Private =
+	| (PrivateBase & { rank: 'table'; tables?: readonly string[] })
+	| (PrivateBase & { rank: 'function'; functions?: readonly string[] });
 
 const FUSELAGE_SEQ =
 	'create table if not exists fus_seq (model text not null, field text not null, scope text not null, value int not null, primary key (model, field, scope))';

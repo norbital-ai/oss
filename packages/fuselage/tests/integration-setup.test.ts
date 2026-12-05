@@ -12,7 +12,7 @@ import { ActRefused } from '../src/decl/errors.ts';
 import type { Json } from '../src/decl/values.ts';
 import IntegrationSetup from '../src/page/IntegrationSetup.svelte';
 import type { IntegrationClient } from '../src/page/integrations.ts';
-import type { InstanceStatus } from '@norbital-ai/host-api';
+import type { InstanceStatus, LinkStatus } from '@norbital-ai/host-api';
 import { reactive } from './support/reactive.svelte.ts';
 
 const mounted: (() => Promise<void>)[] = [];
@@ -103,7 +103,15 @@ const fixture = (over: Partial<Client> = {}) => {
 		ready: Deferred.await(watching),
 		paired: Deferred.await(pairing),
 		unpaired: Deferred.await(unpairing),
-		push: (s: Partial<InstanceStatus>) => push?.({ ...status, ...s })
+		push: (s: LinkStatus & { readonly stored?: boolean }) =>
+			push?.({
+				instance: status.instance,
+				integration: status.integration,
+				driver: status.driver,
+				stored: status.stored,
+				...(status.providers === undefined ? {} : { providers: status.providers }),
+				...s
+			})
 	};
 };
 const show = async (client: Client, ready: Effect.Effect<void> = Effect.void) => {

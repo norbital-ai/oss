@@ -1507,8 +1507,10 @@ describe('Studio port boundary', () => {
 			releases: []
 		};
 		const v = studio_view(state);
+		expect(v.manifest.status).toBe('ready');
+		if (v.manifest.status !== 'ready') throw new Error('expected ready manifest');
 		const names = Object.fromEntries(
-			Object.entries(required(v.sections)).map(([s, es]) => [s, es.map((e) => e.name)])
+			Object.entries(v.manifest.sections).map(([s, es]) => [s, es.map((e) => e.name)])
 		);
 		expect(names).toEqual({
 			models: ['a', 'b'],
@@ -1518,18 +1520,17 @@ describe('Studio port boundary', () => {
 			automations: ['nightly'],
 			secrets: ['API']
 		});
-		expect(required(v.sections).models).toEqual([
+		expect(v.manifest.sections.models).toEqual([
 			{ name: 'a', path: 'src/data/model/a/+model.ts' },
 			{ name: 'b', path: 'src/data/model/b/+model.ts' }
 		]);
-		expect(v.sections?.policies).toEqual([
+		expect(v.manifest.sections.policies).toEqual([
 			{ name: 'rep', path: 'src/access_control/policy/+rep.policy.ts' }
 		]);
-		expect(required(v.sections).apps).toEqual([
+		expect(v.manifest.sections.apps).toEqual([
 			{ name: 'x', path: 'src/app/x/+app.ts', href: '/app/x' }
 		]);
-		expect('manifest' in v).toBe(false);
-		expect(v.stale).toBeUndefined();
+		expect('models' in v.manifest).toBe(false);
 	});
 	it('fails a manifest older than the source closed: no partial sections when a declared file is gone', () => {
 		const manifest = Result.getOrThrow(
@@ -1561,7 +1562,7 @@ describe('Studio port boundary', () => {
 			preview: null,
 			releases: []
 		});
-		expect([v.sections, v.stale]).toEqual([null, true]);
+		expect(v.manifest).toEqual({ status: 'stale' });
 		expect(
 			studio_view({
 				commit: 'h',
@@ -1572,7 +1573,7 @@ describe('Studio port boundary', () => {
 				preview: null,
 				releases: []
 			})
-		).toMatchObject({ sections: null });
+		).toMatchObject({ manifest: { status: 'unbuilt' } });
 	});
 	it('suggests a save description from the drafts; a save carries it as its message', () => {
 		const files = {

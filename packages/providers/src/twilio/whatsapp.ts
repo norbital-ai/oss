@@ -38,7 +38,7 @@ export const twilio = <A>(
 };
 const API = 'https://api.twilio.com/2010-04-01';
 const MEDIA_MAX = 16 * 1024 * 1024;
-const STATUS: { readonly [s: string]: DeliveryReport['kind'] } = {
+const STATUS: { readonly [s: string]: 'sent' | 'delivered' | 'read' | 'failed' | 'bounced' } = {
 	sent: 'sent',
 	delivered: 'delivered',
 	read: 'read',
@@ -289,6 +289,7 @@ export function twilioWhatsapp(): ProviderDef {
 						)
 					).pipe(
 						Effect.map((row) => Date.parse(row.date_sent ?? '')),
+						Effect.tapCause(Effect.logWarning),
 						Effect.orElseSucceed(() => Number.NaN)
 					);
 					const bins: Uint8Array[] = [],
@@ -365,20 +366,26 @@ const mediaName = (index: number, mime: string) =>
 
 /** A status callback → the report: Twilio's `ErrorCode` (e.g. 63016, outside the 24-hour window) and message as code and reason. */
 function twilioReport(
-	kind: DeliveryReport['kind'],
+	kind: 'sent' | 'delivered' | 'read' | 'failed' | 'bounced',
 	p: { readonly [k: string]: string },
 	now: number
 ): DeliveryReport {
-	const code = str(p['ErrorCode']);
-	return {
-		kind,
-		at: new Date(now).toISOString(),
-		provider: 'twilio',
-		raw: p,
-		...(code === null
-			? {}
-			: { code, reason: str(p['ErrorMessage']) ?? `Twilio error ${code}`, permanent: true })
-	};
+	const at = new Date(now).toISOString();
+	if (kind === 'failed' || kind === 'bounced') {
+		const code = str(p['ErrorCode']);
+		return {
+			kind,
+			at,
+			provider: 'twilio',
+			raw: p,
+			...(code === null
+				? {}
+				: { code, reason: str(p['ErrorMessage']) ?? `Twilio error ${code}`, permanent: true })
+		};
+	}
+	if (kind === 'sent') return { kind: 'sent', at, provider: 'twilio', raw: p };
+	if (kind === 'delivered') return { kind: 'delivered', at, provider: 'twilio', raw: p };
+	return { kind: 'read', at, provider: 'twilio', raw: p };
 }
 
 /** `X-Twilio-Signature`: base64 HMAC-SHA1 under the auth token over the URL and each form parameter's name and value, sorted by name. */

@@ -61,7 +61,7 @@ const API = 'https://backend.blooio.com/v2/api',
 const chatOf = (thread: string) =>
 	encodeURIComponent(thread.startsWith(GROUP) ? thread.slice(GROUP.length) : thread);
 
-export const blooio: ChatPlatform = {
+export const blooio: ChatPlatform<'history'> = {
 	id: 'blooio',
 	name: { en: 'iMessage (Blooio)', zh: 'iMessage（Blooio）' },
 	description: { en: 'iMessage, RCS and SMS', zh: 'iMessage、RCS 和短信' },
@@ -82,7 +82,7 @@ export const blooio: ChatPlatform = {
 		};
 		const me = await json(Me, await call('/me'));
 		const file = (url: string) => fileOf(url, host.fetch);
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'history'> = {
 			account: fromNumber || (me.devices[0]?.phone_number ?? null),
 			async deliver(request, body) {
 				const signature = new URLSearchParams(

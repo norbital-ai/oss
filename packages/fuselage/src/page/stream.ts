@@ -123,6 +123,8 @@ export function sharedSource(url: string, open: () => EventSourceLike): SharedSo
 			alive?.();
 		}
 	};
+	const isAbortError = (err: unknown): boolean =>
+		typeof err === 'object' && err !== null && 'name' in err && err.name === 'AbortError';
 	// a holding tab's lock passes to the leader only when that tab closes or dies
 	const watch = (tab: string) => {
 		if (watched.has(tab)) return;
@@ -132,7 +134,11 @@ export function sharedSource(url: string, open: () => EventSourceLike): SharedSo
 				watched.delete(tab);
 				if (source !== undefined) self.onhold?.({ gone: tab });
 			})
-			.catch(() => undefined);
+			.catch((err: unknown) => {
+				watched.delete(tab);
+				if (isAbortError(err)) return;
+				if (typeof console !== 'undefined') console.warn('fuselage live tab watch lock failed', err);
+			});
 	};
 	channel.onmessage = (event: MessageEvent<unknown>) => {
 		const message = decodeMessage(event.data);
@@ -155,6 +161,11 @@ export function sharedSource(url: string, open: () => EventSourceLike): SharedSo
 			}
 		} else if ('to' in m && m.to === me) deliver(m.frame);
 	};
+	const onLockFailure = (err: unknown) => {
+		if (isAbortError(err)) return;
+		if (typeof console !== 'undefined') console.warn('fuselage live lock failed', err);
+		self.onerror?.(new Event('error'));
+	};
 	navigator.locks
 		.request(
 			`${name}#${me}`,
@@ -164,7 +175,7 @@ export function sharedSource(url: string, open: () => EventSourceLike): SharedSo
 					alive = resolve;
 				})
 		)
-		.catch(() => undefined);
+		.catch(onLockFailure);
 	navigator.locks
 		.request(
 			name,
@@ -187,7 +198,7 @@ export function sharedSource(url: string, open: () => EventSourceLike): SharedSo
 					source.onerror = (event) => self.onerror?.(event);
 				})
 		)
-		.catch(() => undefined);
+		.catch(onLockFailure);
 	post({ ask: me });
 	return self;
 }

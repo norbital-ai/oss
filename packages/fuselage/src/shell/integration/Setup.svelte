@@ -134,7 +134,7 @@
 					>
 						{statusLabel(status, t)}
 					</p>
-					{#if connecting && status?.detail !== undefined}<p class="text-meta wrap-anywhere">
+					{#if connecting && status !== null && status.state !== 'error' && status.detail !== undefined}<p class="text-meta wrap-anywhere">
 							{formatDetail(status.detail)}
 						</p>{/if}
 				</Stack>
@@ -166,13 +166,13 @@
 		{#if error !== null}<p role="alert" class="text-sm text-destructive" data-connection-error>
 				{error}
 			</p>{/if}
-		{#if !connecting && status?.detail !== undefined && status.detail.trim() !== ''}<p
+		{#if !connecting && status !== null && status.state !== 'error' && status.detail !== undefined && status.detail.trim() !== ''}<p
 				class="text-meta"
 				aria-live="polite"
 			>
 				{formatDetail(status.detail)}
 			</p>{/if}
-		{#if status?.state === 'error' && status.error !== undefined}<p
+		{#if status?.state === 'error'}<p
 				role="alert"
 				class="text-sm text-destructive"
 			>

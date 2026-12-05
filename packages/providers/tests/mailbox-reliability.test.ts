@@ -214,6 +214,8 @@ describe('deletes', () => {
 		f.server.deliver(message('reply', `References: ${thread}\n`), ago(DAY));
 		f.server.deliver(message('other'), ago(DAY));
 		const h = yield* f.open({ validity: '7', uid: 3 });
+		// Wait for the initial connect drain's UID search to clear before callers mutate the server.
+		yield* until(() => f.server.searches.length > 0);
 		return { ...f, h };
 	});
 	const since = () => ago(7 * DAY).toISOString();

@@ -40,9 +40,11 @@
 									on_ended(kind);
 								})
 							),
-							Effect.asVoid
-						),
-					() => {}
+							Effect.asVoid,
+							Effect.catch((error) =>
+								Effect.logWarning(`Failed to read transcript tail for conversation ${id}`, error)
+							)
+						)
 				);
 			}
 		}

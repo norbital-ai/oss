@@ -7,12 +7,10 @@ import type { InputKind } from '../../decl/fields.ts';
 import type { Json } from '../../decl/values.ts';
 
 /** One difference between two JSON values, at a keyed pointer. */
-export type JsonChange = {
-	readonly path: string;
-	readonly kind: 'added' | 'removed' | 'changed';
-	readonly before?: Json;
-	readonly after?: Json;
-};
+export type JsonChange =
+	| { readonly path: string; readonly kind: 'added'; readonly after: Json }
+	| { readonly path: string; readonly kind: 'removed'; readonly before: Json }
+	| { readonly path: string; readonly kind: 'changed'; readonly before: Json; readonly after: Json };
 /** The kind of a part nothing declares: any JSON, unkeyed. */
 export const ANY: Kind = { kind: 'json' };
 type Obj = { readonly [key: string]: Json };

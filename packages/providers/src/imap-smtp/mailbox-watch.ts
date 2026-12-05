@@ -80,7 +80,7 @@ export const imap = (box: Mailbox, auth: Login, net: MailNet) =>
 	});
 
 /** What the watch remembers of a message: enough to name it once it has gone. */
-export type Seen = { readonly id: string; readonly thread: string };
+type Seen = { readonly id: string; readonly thread: string };
 export type Reconcile = (
 	thread: string,
 	since: string
@@ -212,7 +212,11 @@ export const mailboxWatch = Effect.fn('Mailbox.watch')(function* (options: Watch
 					const from = options.cursor();
 					if (from === null) return false;
 					const found = yield* mailCall('search IMAP messages', () => search(`${from.uid + 1}:*`));
-					const ids = (found || [])
+					if (!found)
+						return yield* Effect.fail(
+							new ProviderUnavailable({ message: 'the mail server refused the message search' })
+						);
+					const ids = found
 						.filter((uid) => uid > from.uid)
 						.sort((left, right) => left - right);
 					const recent = options.personal ? ids.slice(-25) : ids.slice(0, 25);
@@ -240,7 +244,11 @@ export const mailboxWatch = Effect.fn('Mailbox.watch')(function* (options: Watch
 						const pending = yield* mailCall('search IMAP history', () =>
 							search(`${start + 1}:${current.uid}`)
 						);
-						history = (pending || [])
+						if (!pending)
+							return yield* Effect.fail(
+								new ProviderUnavailable({ message: 'the mail server refused the history search' })
+							);
+						history = pending
 							.filter((uid) => uid > start && uid <= current.uid)
 							.sort((left, right) => left - right);
 						historyAt = 0;

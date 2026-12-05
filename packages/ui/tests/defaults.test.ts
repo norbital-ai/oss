@@ -619,12 +619,22 @@ test('form one-shot reads retain missing/error feedback and supplied rows avoid 
 	const { fuselage } = await fake([], {
 		get: (_c, id) => {
 			calls.push(id);
-			return Response.json(
-				{ error: { code: 'unavailable', message: 'unavailable' } },
-				{ status: 503 }
-			);
+			return id === 'missing'
+				? null
+				: Response.json(
+						{ error: { code: 'unavailable', message: 'unavailable' } },
+						{ status: 503 }
+					);
 		}
 	});
+	const errored = await show(
+		{ part: 'form', props: { of: 'jobs', id: 'broken', fields: ['title'] } },
+		fuselage,
+		jobs
+	);
+	assert.ok(errored.querySelector('[data-read="error"]'));
+	assert.match(errored.textContent ?? '', /unavailable/);
+	await settle();
 	const missing = await show(
 		{ part: 'form', props: { of: 'jobs', id: 'missing', fields: ['title'] } },
 		fuselage,
@@ -632,7 +642,7 @@ test('form one-shot reads retain missing/error feedback and supplied rows avoid 
 	);
 	assert.match(missing.textContent ?? '', /Not found|notFound/);
 	await settle();
-	assert.deepEqual(calls, ['missing']);
+	assert.deepEqual(calls, ['broken', 'missing']);
 	const supplied = await show(
 		{
 			part: 'form',
@@ -647,7 +657,7 @@ test('form one-shot reads retain missing/error feedback and supplied rows avoid 
 		jobs
 	);
 	assert.equal(supplied.querySelector('input')?.value, 'Provided');
-	assert.deepEqual(calls, ['missing']);
+	assert.deepEqual(calls, ['broken', 'missing']);
 });
 
 test('period labels retain month/year precision, including lists and open ends', () => {

@@ -118,11 +118,12 @@ export type RunHandle = Effect.Effect<ActSuccess, ActFailure> & {
 /** In-request automation output, with no durable run identity. */
 export type CallHandle = Effect.Effect<Value | undefined, ActFailure> & { readonly mode: 'call'; readonly automation: string };
 export type AutomationHandle = RunHandle | CallHandle;
+export type RunStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'stopped' | 'skipped';
 /** A run row as its viewer may read it. */
 export type RunRow = {
 	id: string;
 	automation: string;
-	status: string;
+	status: RunStatus;
 	progress?: Value;
 	error?: { code: string; message?: string | undefined } | null;
 	attempt_count?: number;
@@ -140,6 +141,14 @@ export type ApprovalStep = {
 	readonly users: readonly string[];
 };
 type ApprovalWho = { ref: string; name: string | null };
+/** Pending, ChangesRequested, Approved, Rejected, Superseded or Withdrawn. */
+export type ApprovalStatus =
+	| 'Pending'
+	| 'ChangesRequested'
+	| 'Approved'
+	| 'Rejected'
+	| 'Superseded'
+	| 'Withdrawn';
 /** One approval request as its participants and authorized record readers see it; the host decides every move. */
 export type ApprovalView = {
 	id: string;
@@ -149,8 +158,7 @@ export type ApprovalView = {
 	/** The record's label as its request or resubmission left it (a record its rollback removed keeps a name), or null. */
 	label: string | null;
 	at: string;
-	/** Pending, ChangesRequested, Approved, Rejected, Superseded or Withdrawn. */
-	status: string;
+	status: ApprovalStatus;
 	/** The current step (from 0). */
 	step: number;
 	steps: readonly ApprovalStep[];

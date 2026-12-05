@@ -1,7 +1,7 @@
 // The agent engine's pure parts: bounded tool results, context projection and native AI streams.
 import { describe, expect, it } from '@effect/vitest';
 import { TestClock } from 'effect/testing';
-import { Cause, Deferred, Effect, Exit, Fiber, Result, Schema, Stream } from 'effect';
+import { Cause, Deferred, Effect, Exit, Fiber, Option, Result, Schema, Stream } from 'effect';
 import {
 	type AiRequest,
 	type AiResponse,
@@ -16,6 +16,7 @@ import type { FacilityCall } from '../src/engine/services.ts';
 import {
 	applyEdit,
 	DEFAULT_STEPS,
+	EditOp,
 	infer_facility,
 	MODEL_FILES,
 	modelCall,
@@ -842,7 +843,9 @@ describe('the AI port under the 20 s idle wall', () => {
 				]
 			})
 		).toThrow("/leave/A/code: repeats the key 'A'");
-		expect(() => edit(d, { path: '/tags', set: [], remove: true })).toThrow('exactly one');
+		expect(Schema.decodeUnknownOption(EditOp)({ path: '/tags', set: [], remove: true })).toEqual(
+			Option.none()
+		);
 		expect(() => edit(d, { path: '', remove: true })).toThrow('cannot remove the whole answer');
 	});
 
@@ -917,9 +920,8 @@ describe('the AI port under the 20 s idle wall', () => {
 					role: 'tool',
 					content: { id: 'r1', result: { value: 'keep' } }
 				});
-				expect(yield* infer_facility(p)(at({ prompt: 'q', initial }))).toMatchObject({
-					ok: false,
-					error: { kind: 'invalid' }
+				expect(yield* Effect.flip(infer_facility(p)(at({ prompt: 'q', initial })))).toMatchObject({
+					kind: 'invalid'
 				});
 			})
 	);

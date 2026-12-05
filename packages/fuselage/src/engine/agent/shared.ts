@@ -239,6 +239,19 @@ export type CheckProgress = {
 	lastFailing: number;
 };
 
+export type TurnCut = { readonly row: MessageRow; readonly note: string | undefined } & ModelCarry;
+
+export type TurnPhase =
+	| { readonly _tag: 'Idle' }
+	| { readonly _tag: 'Cut'; readonly cut: TurnCut }
+	| { readonly _tag: 'Streaming'; readonly streamer: Streamer; readonly cut: TurnCut | null }
+	| { readonly _tag: 'Asking'; readonly question: AgentQuestion }
+	| { readonly _tag: 'Replied'; readonly row: MessageRow };
+
+export type CompactionState =
+	| { readonly _tag: 'Available'; readonly count: number }
+	| { readonly _tag: 'Failed'; readonly count: number };
+
 export type TurnState = {
 	model: string;
 	/** Who the turn serves (`audienceOf`), once its first step resolved its sender. */
@@ -252,19 +265,15 @@ export type TurnState = {
 	/** Steps of this turn the provider stalled on (silent or dropped), asked again. */
 	stalls: number;
 	nudgedCut: boolean;
-	compactions: number;
-	compactFailed: boolean;
+	compaction: CompactionState;
 	lastInput: number;
 	cached: number;
 	as: As | null;
 	mode: 'agent' | 'plan' | 'compact';
 	force: boolean;
-	question: AgentQuestion | null;
-	cut: ({ readonly row: MessageRow; readonly note: string | undefined } & ModelCarry) | null;
-	reply: MessageRow | null;
+	phase: TurnPhase;
 	heard: boolean;
 	typingIn: { integration: string; thread: string } | null;
-	streaming: Streamer | null;
 	inputs: string[];
 	usage: Usage;
 	receipts: ToolContext['receipts'];

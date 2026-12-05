@@ -136,8 +136,8 @@ export function create_drawer(options: DrawerOptions = {}) {
 
 	let internalOpen = $state(false);
 	let internalSnap = $state(snaps.length - 1);
-	let dragOffset = $state(0);
-	let dragging = $state(false);
+	let dragOffset = $state<number | null>(null);
+	const dragging = $derived(dragOffset !== null);
 	let surfaceEl = $state<HTMLElement | null>(null);
 
 	const open = $derived(options.open ? options.open() : internalOpen);
@@ -149,8 +149,7 @@ export function create_drawer(options: DrawerOptions = {}) {
 	function setOpen(next: boolean): void {
 		if (next === open) return;
 		if (!options.open) internalOpen = next;
-		dragOffset = 0;
-		dragging = false;
+		dragOffset = null;
 		options.on_open_change?.(next);
 	}
 
@@ -184,7 +183,6 @@ export function create_drawer(options: DrawerOptions = {}) {
 			const rect = surfaceEl?.getBoundingClientRect();
 			surfaceSize = Math.max(120, vertical ? (rect?.height ?? 400) : (rect?.width ?? 400));
 			tracker.reset();
-			dragging = true;
 			dragOffset = 0;
 			return true;
 		},
@@ -195,10 +193,9 @@ export function create_drawer(options: DrawerOptions = {}) {
 			dragOffset = raw < 0 ? rubber_band(raw, surfaceSize * 0.4) * dismissSign : raw * dismissSign;
 		},
 		on_end: (_event, canceled) => {
-			const currentRaw = dragOffset * dismissSign;
+			const currentRaw = (dragOffset ?? 0) * dismissSign;
 			const vel = tracker.velocity();
-			dragging = false;
-			dragOffset = 0;
+			dragOffset = null;
 			if (canceled) return;
 
 			// Compute effective fraction remaining after drag + momentum projection.
@@ -255,7 +252,7 @@ export function create_drawer(options: DrawerOptions = {}) {
 			return dragging;
 		},
 		get offset() {
-			return dragOffset;
+			return dragOffset ?? 0;
 		},
 		get snap_index() {
 			return snapIndex;
@@ -276,7 +273,7 @@ export function create_drawer(options: DrawerOptions = {}) {
 				'data-side': side,
 				'data-dragging': dragging ? '' : undefined,
 				'data-state': open ? ('open' as const) : ('closed' as const),
-				style: dragOffset !== 0 ? `transform:${axisProp}(${Math.round(dragOffset)}px);` : undefined
+				style: dragOffset !== null && dragOffset !== 0 ? `transform:${axisProp}(${Math.round(dragOffset)}px);` : undefined
 			};
 		}
 	};

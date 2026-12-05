@@ -5,7 +5,7 @@ import { reviewChange } from '../approvals/review.ts';
 import type { DeleteArm, Outcome, WriteArm } from '../contracts.ts';
 import type { EngineError } from '../errors.ts';
 import { judge } from './admit.ts';
-import type { Commit } from './commit.ts';
+import type { CommitApproval, CommitResubmit } from './commit.ts';
 import {
 	APPROVED,
 	holdRefs,
@@ -35,7 +35,7 @@ export const routeChanges = Effect.fn('Fuselage.routeChanges')(function* (
 		{ writes, unchanged } = draft;
 	let guest = prepared.guest;
 	const stop = (outcome: Outcome): StoppedPlan => ({ guest, outcome });
-	let approval: Commit['approval'], resubmit: Commit['resubmit'];
+	let mode: CommitApproval | CommitResubmit | undefined;
 	const records = (model: string): HeldRecord[] =>
 		writes
 			.filter(({ write }) => write.model === model)
@@ -138,24 +138,27 @@ export const routeChanges = Effect.fn('Fuselage.routeChanges')(function* (
 		const snapshot =
 			judged.verdict.kind === 'approve' ? judged.verdict.flow : { kind: 'allow' as const };
 		guest = true;
-		resubmit = yield* e.approval.resubmit({
-			request: request.id,
-			authority: auth,
-			bindings: b,
-			snapshot,
-			changed: writes.map(({ write }) => ({
-				model: write.model,
-				id: write.id,
-				fields:
-					write.op === 'delete'
-						? []
-						: Object.keys(write.op === 'create' ? write.values : write.set)
-			})),
-			records:
-				records(request.model).length > 0
-					? records(request.model)
-					: [{ id: request.record, action: request.action, values }]
-		});
+		mode = {
+			kind: 'resubmit',
+			...(yield* e.approval.resubmit({
+				request: request.id,
+				authority: auth,
+				bindings: b,
+				snapshot,
+				changed: writes.map(({ write }) => ({
+					model: write.model,
+					id: write.id,
+					fields:
+						write.op === 'delete'
+							? []
+							: Object.keys(write.op === 'create' ? write.values : write.set)
+				})),
+				records:
+					records(request.model).length > 0
+						? records(request.model)
+						: [{ id: request.record, action: request.action, values }]
+			}))
+		};
 	} else if (flow !== undefined && held[0] !== undefined) {
 		return stop({
 			kind: 'refused',
@@ -182,7 +185,7 @@ export const routeChanges = Effect.fn('Fuselage.routeChanges')(function* (
 			records: records(r.model)
 		});
 		if ('kind' in route) return stop(route);
-		approval = route;
+		mode = { kind: 'approval', ...route };
 	}
-	return { guest, approval, resubmit };
+	return mode === undefined ? { guest } : { guest, mode };
 });

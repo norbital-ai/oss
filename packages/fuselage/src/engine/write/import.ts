@@ -26,7 +26,7 @@ const decodeConflict = Schema.decodeUnknownOption(ImportConflict);
 export type ImportPlan = {
 	rows: readonly Json[];
 	/** Required on a keyed model; `refuse` refuses a row already on file. */
-	on_conflict?: typeof ImportConflict.Type;
+	on_conflict: typeof ImportConflict.Type;
 	/** `skip` only updates rows already on file (enrichment). */
 	on_missing?: 'create' | 'skip';
 	dry_run?: true;
@@ -85,7 +85,7 @@ export const importPlan = Effect.fnUntraced(function* (
 	}
 	return {
 		rows,
-		...(Option.isSome(conflict) ? { on_conflict: conflict.value } : {}),
+		on_conflict: conflict.value,
 		...(on_missing === undefined ? {} : { on_missing }),
 		...(dry_run === true ? { dry_run } : {}),
 		...(where === undefined

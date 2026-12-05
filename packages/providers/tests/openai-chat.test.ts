@@ -5,8 +5,7 @@ import { Deferred, Effect, Exit, Fiber, FiberSet, Schema, Stream } from 'effect'
 import { TestClock } from 'effect/testing';
 import { type AiRequest, type OpenAiChat, Port } from '@norbital-ai/host-api';
 import { pixelSize } from '@norbital-ai/host-api';
-import { fileParts } from '../src/openai/files.ts';
-import { open_ai_chat, session_of } from '../src/openai/index.ts';
+import { fileParts, open_ai_chat, session_of } from '../src/openai/index.ts';
 import { open_router_chat } from '../src/openrouter/chat.ts';
 import { ai_models } from '../src/openrouter/models.ts';
 

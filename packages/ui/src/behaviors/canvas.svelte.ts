@@ -324,10 +324,9 @@ export type SpansBehavior<S extends Span = Span> = ReturnType<typeof create_span
 export function create_spans<S extends Span = Span>(options: SpansOptions<S>) {
 	const step = options.step ?? 15;
 	const minDuration = options.min_duration ?? step;
-	let draft = $state.raw<readonly S[] | null>(null);
-	let activeId = $state<string | null>(null);
+	let editing = $state.raw<{ readonly activeId: string; readonly draft: readonly S[] } | null>(null);
 
-	const spans = $derived(draft ?? options.spans());
+	const spans = $derived(editing?.draft ?? options.spans());
 	const snapUnit = (v: number) =>
 		Math.max(options.min, Math.min(options.max, Math.round((v - options.min) / step) * step + options.min));
 
@@ -341,19 +340,16 @@ export function create_spans<S extends Span = Span>(options: SpansOptions<S>) {
 		const updated: S = { ...existing, track: patch.track ?? existing.track, start, end };
 		const next = list.map((s) => (s.id === id ? updated : s));
 		if (commitNow) {
-			draft = null;
-			activeId = null;
+			editing = null;
 			options.on_commit(next, action, id);
 		} else {
-			draft = next;
-			activeId = id;
+			editing = { activeId: id, draft: next };
 		}
 	}
 
 	function remove(id: string): void {
 		const next = spans.filter((s) => s.id !== id);
-		draft = null;
-		activeId = null;
+		editing = null;
 		options.on_commit(next, 'delete', id);
 	}
 
@@ -370,7 +366,7 @@ export function create_spans<S extends Span = Span>(options: SpansOptions<S>) {
 		return {
 			tabindex: 0,
 			'data-span-id': span.id,
-			'data-dragging': activeId === span.id ? '' : undefined,
+			'data-dragging': editing?.activeId === span.id ? '' : undefined,
 			onkeydown: (event: KeyboardEvent) => {
 				const tracks = options.tracks();
 				const tIdx = tracks.indexOf(span.track);
@@ -407,14 +403,13 @@ export function create_spans<S extends Span = Span>(options: SpansOptions<S>) {
 			return spans;
 		},
 		get active() {
-			return activeId;
+			return editing?.activeId ?? null;
 		},
 		update_span: updateSpan,
 		create,
 		remove,
 		cancel() {
-			draft = null;
-			activeId = null;
+			editing = null;
 		},
 		span_attrs
 	};
@@ -638,8 +633,11 @@ export type ConnectBehavior = ReturnType<typeof create_connect>;
  * Headless node-graph port wiring behavior (pointer drag from port to port + keyboard Enter pick/connect).
  */
 export function create_connect(options: ConnectOptions) {
-	let draft = $state<ConnectDraft | null>(null);
-	let pendingFrom = $state<string | null>(null);
+	type ConnectMode =
+		| { readonly kind: 'idle' }
+		| { readonly kind: 'pointer'; readonly draft: ConnectDraft }
+		| { readonly kind: 'keyboard'; readonly from: string };
+	let mode = $state.raw<ConnectMode>({ kind: 'idle' });
 	const portEls = new Map<string, HTMLElement>();
 
 	const allow = (from: string, to: string) => from !== to && (options.can_connect?.(from, to) ?? true);
@@ -657,15 +655,18 @@ export function create_connect(options: ConnectOptions) {
 		const drag = bind_drag({
 			threshold: 2,
 			on_start: (down) => {
-				draft = { from: id, x: down.clientX, y: down.clientY, over: null };
+				mode = { kind: 'pointer', draft: { from: id, x: down.clientX, y: down.clientY, over: null } };
 				return true;
 			},
 			on_move: (sample) => {
-				draft = { from: id, x: sample.x, y: sample.y, over: hitPort(sample.x, sample.y, id) };
+				mode = {
+					kind: 'pointer',
+					draft: { from: id, x: sample.x, y: sample.y, over: hitPort(sample.x, sample.y, id) }
+				};
 			},
 			on_end: (_event, canceled) => {
-				const target = draft?.over ?? null;
-				draft = null;
+				const target = mode.kind === 'pointer' ? mode.draft.over : null;
+				mode = { kind: 'idle' };
 				if (!canceled && target !== null && allow(id, target)) {
 					options.on_connect(id, target);
 					announce(`Connected ${id} to ${target}`);
@@ -683,24 +684,29 @@ export function create_connect(options: ConnectOptions) {
 	}
 
 	function port_attrs(id: string) {
+		const isConnecting =
+			(mode.kind === 'pointer' && mode.draft.from === id) ||
+			(mode.kind === 'keyboard' && mode.from === id);
+		const isTarget = mode.kind === 'pointer' && mode.draft.over === id;
 		return {
 			tabindex: 0,
-			'data-connecting': draft?.from === id || pendingFrom === id ? '' : undefined,
-			'data-connect-target': draft?.over === id ? '' : undefined,
+			'data-connecting': isConnecting ? '' : undefined,
+			'data-connect-target': isTarget ? '' : undefined,
 			onkeydown: (event: KeyboardEvent) => {
-				if (event.key === 'Escape' && pendingFrom !== null) {
+				if (event.key === 'Escape' && mode.kind === 'keyboard') {
 					event.preventDefault();
-					pendingFrom = null;
+					mode = { kind: 'idle' };
 				} else if (event.key === 'Enter' || event.key === ' ') {
 					event.preventDefault();
-					if (pendingFrom === null) {
-						pendingFrom = id;
-					} else if (allow(pendingFrom, id)) {
-						options.on_connect(pendingFrom, id);
-						announce(`Connected ${pendingFrom} to ${id}`);
-						pendingFrom = null;
+					if (mode.kind !== 'keyboard') {
+						mode = { kind: 'keyboard', from: id };
+					} else if (allow(mode.from, id)) {
+						const from = mode.from;
+						mode = { kind: 'idle' };
+						options.on_connect(from, id);
+						announce(`Connected ${from} to ${id}`);
 					} else {
-						pendingFrom = null;
+						mode = { kind: 'idle' };
 					}
 				}
 			}
@@ -709,10 +715,10 @@ export function create_connect(options: ConnectOptions) {
 
 	return {
 		get draft() {
-			return draft;
+			return mode.kind === 'pointer' ? mode.draft : null;
 		},
 		get pending_from() {
-			return pendingFrom;
+			return mode.kind === 'keyboard' ? mode.from : null;
 		},
 		port,
 		port_attrs
@@ -749,81 +755,94 @@ export function create_swipe_actions(options: SwipeActionsOptions = {}) {
 	const threshold = tray * (options.open_ratio ?? 0.5);
 	const fullPx = options.full_swipe_px ?? 220;
 
-	let open = $state<SwipeOpen | null>(null);
-	let offset = $state<{ readonly key: string; readonly x: number } | null>(null);
+	type SwipeState =
+		| { readonly kind: 'closed' }
+		| { readonly kind: 'open'; readonly key: string; readonly side: SwipeSide }
+		| { readonly kind: 'dragging'; readonly key: string; readonly x: number; readonly prev: SwipeOpen | null };
+
+	let state = $state.raw<SwipeState>({ kind: 'closed' });
+
+	const currentOpen = (): SwipeOpen | null =>
+		state.kind === 'open' ? { key: state.key, side: state.side } : null;
 
 	function close(): void {
-		open = null;
-		offset = null;
+		state = { kind: 'closed' };
 	}
 
 	function row(key: string): Attachment<HTMLElement> {
 		let baseOffset = 0;
+		let prevOpen: SwipeOpen | null = null;
 		return bind_drag({
 			threshold: 8,
 			on_start: () => {
-				baseOffset = open?.key === key ? (open.side === 'start' ? tray : -tray) : 0;
+				prevOpen = currentOpen();
+				baseOffset = prevOpen?.key === key ? (prevOpen.side === 'start' ? tray : -tray) : 0;
 				return true;
 			},
 			on_move: (sample) => {
-				if (Math.abs(sample.dy) > Math.abs(sample.dx) * 1.5 && offset === null) return;
+				if (Math.abs(sample.dy) > Math.abs(sample.dx) * 1.5 && state.kind !== 'dragging') return;
 				const raw = baseOffset + sample.dx;
 				const damped =
 					Math.abs(raw) > tray
 						? Math.sign(raw) * (tray + (Math.abs(raw) - tray) * 0.35)
 						: raw;
-				offset = { key, x: Math.round(damped) };
+				state = { kind: 'dragging', key, x: Math.round(damped), prev: prevOpen };
 			},
 			on_end: (_event, canceled) => {
-				const cur = offset?.key === key ? offset.x : 0;
-				offset = null;
-				if (canceled) return;
+				if (state.kind !== 'dragging' || state.key !== key) return;
+				const cur = state.x;
+				const prev = state.prev;
+				if (canceled) {
+					state = prev === null ? { kind: 'closed' } : { kind: 'open', key: prev.key, side: prev.side };
+					return;
+				}
 				if (Math.abs(cur) >= fullPx && options.on_full_swipe !== undefined) {
 					const side: SwipeSide = cur > 0 ? 'start' : 'end';
-					open = null;
+					state = { kind: 'closed' };
 					options.on_full_swipe(key, side);
 					return;
 				}
-				if (cur >= threshold) open = { key, side: 'start' };
-				else if (cur <= -threshold) open = { key, side: 'end' };
-				else if (open?.key === key) open = null;
+				if (cur >= threshold) state = { kind: 'open', key, side: 'start' };
+				else if (cur <= -threshold) state = { kind: 'open', key, side: 'end' };
+				else state = { kind: 'closed' };
 			}
 		});
 	}
 
 	function row_attrs(key: string) {
 		const x =
-			offset?.key === key
-				? offset.x
-				: open?.key === key
-					? open.side === 'start'
+			state.kind === 'dragging' && state.key === key
+				? state.x
+				: state.kind === 'open' && state.key === key
+					? state.side === 'start'
 						? tray
 						: -tray
 					: 0;
+		const openSide = state.kind === 'open' && state.key === key ? state.side : undefined;
 		return {
-			'data-swipe-open': open?.key === key ? open.side : undefined,
+			'data-swipe-open': openSide,
 			style: `--swipe-x:${x}px;`,
 			onkeydown: (event: KeyboardEvent) => {
-				if (event.key === 'Escape' && open?.key === key) {
+				if (event.key === 'Escape' && state.kind === 'open' && state.key === key) {
 					event.preventDefault();
 					close();
 				} else if (event.key === 'ArrowRight' && event.shiftKey) {
 					event.preventDefault();
-					open = { key, side: 'start' };
+					state = { kind: 'open', key, side: 'start' };
 				} else if (event.key === 'ArrowLeft' && event.shiftKey) {
 					event.preventDefault();
-					open = { key, side: 'end' };
+					state = { kind: 'open', key, side: 'end' };
 				}
 			}
 		};
 	}
 
 	return {
-		get open() {
-			return open;
+		get open(): SwipeOpen | null {
+			return state.kind === 'open' ? { key: state.key, side: state.side } : null;
 		},
 		get offset() {
-			return offset;
+			return state.kind === 'dragging' ? { key: state.key, x: state.x } : null;
 		},
 		close,
 		row,

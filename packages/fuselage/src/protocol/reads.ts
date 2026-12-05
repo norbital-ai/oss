@@ -103,7 +103,13 @@ export type ReadIR =
  * reads as the act will leave it (only its bridge answers one).
  */
 export type RequestRoot =
-	| { readonly root: string; readonly read: ReadIR; readonly prospective?: true | undefined }
+	| {
+			readonly root: string;
+			readonly read: ReadIR;
+			readonly prospective?: true | undefined;
+			/** Un-limited 1-arg snapshot read: exceeding `READ_LIMIT` fails `too_large` instead of truncating. */
+			readonly strict?: true | undefined;
+	  }
 	| {
 			readonly root: string;
 			readonly as_of: readonly Extract<ReadIR, { kind: 'history' }>[];
@@ -306,17 +312,16 @@ export const request = Effect.fn('Fuselage.read.request')(function* (
 											...(layer.aggregate.by === undefined ? {} : { limit })
 										})
 									);
-						relations[rel] = {
-							target,
-							many: true,
-							select: yield* sub(child, target),
-							page: yield* store(page({ limit })),
-							...(filter === undefined ? {} : { where: filter }),
-							...(layer.order_by === undefined
-								? {}
-								: { order: yield* store(order(layer.order_by, cat, target)) }),
-							...(measured?.kind === 'aggregate'
+						const childSelect = yield* sub(child, target);
+						const childPage = yield* store(page({ limit }));
+						relations[rel] =
+							measured?.kind === 'aggregate'
 								? {
+										target,
+										many: true,
+										select: childSelect,
+										page: childPage,
+										...(filter === undefined ? {} : { where: filter }),
 										aggregate: {
 											by: measured.by,
 											...(measured.count === undefined ? {} : { count: measured.count }),
@@ -326,8 +331,16 @@ export const request = Effect.fn('Fuselage.read.request')(function* (
 											...(measured.max === undefined ? {} : { max: measured.max })
 										}
 									}
-								: {})
-						};
+								: {
+										target,
+										many: true,
+										select: childSelect,
+										page: childPage,
+										...(filter === undefined ? {} : { where: filter }),
+										...(layer.order_by === undefined
+											? {}
+											: { order: yield* store(order(layer.order_by, cat, target)) })
+									};
 					}
 					// `{}` reads every field the layer exposes
 					return fields === undefined
@@ -405,7 +418,13 @@ export const request = Effect.fn('Fuselage.read.request')(function* (
 				...(top.order_by === undefined ? {} : { order: yield* store(order(top.order_by, cat, root)) }),
 				...(typeof top.search === 'string' && top.search !== '' ? { search: top.search } : {})
 			};
-			return { root, read: listed, ...(asOf === 'act' ? { prospective: true as const } : {}) };
+			const strict = top.limit === undefined && top.after === undefined;
+			return {
+				root,
+				read: listed,
+				...(asOf === 'act' ? { prospective: true as const } : {}),
+				...(strict ? { strict: true as const } : {})
+			};
 		})
 	);
 	return { kind: 'request', roots };

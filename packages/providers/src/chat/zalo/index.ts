@@ -49,7 +49,7 @@ const parse = (message: Message, photo: (url: string) => Promise<Uint8Array>): I
 	};
 };
 
-export const zalo: ChatPlatform = {
+export const zalo: ChatPlatform<'webhook'> = {
 	id: 'zalo',
 	name: { en: 'Zalo', zh: 'Zalo' },
 	description: { en: 'Zalo bots', zh: 'Zalo 机器人' },
@@ -96,7 +96,7 @@ export const zalo: ChatPlatform = {
 			}),
 			'getMe'
 		);
-		const connection: ChatConnection = {
+		const connection: ChatConnection<'webhook'> = {
 			account: me.account_name ?? me.id,
 			async deliver(request, body) {
 				signed(request.headers.get('x-bot-api-secret-token'), webhookSecret);

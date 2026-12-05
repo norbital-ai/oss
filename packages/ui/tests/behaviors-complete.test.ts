@@ -429,7 +429,7 @@ it('exercises P0/P1/P2 interactive behaviors, agent observability and upgraded U
 			// Blocked without allow_confirm because element carries data-agent-confirm
 			const blocked = invoke_control('custom:counter', 'set', [42]);
 			expect(blocked.ok).toBe(false);
-			expect(blocked.confirm).toBe('Confirm counter update?');
+			if (!blocked.ok) expect(blocked.confirm).toBe('Confirm counter update?');
 
 			// Allowed with explicit allow_confirm under agent source
 			const okRes = with_source('agent', () =>

@@ -71,7 +71,7 @@ export function is_instance<const D extends string>(
 
 // ── drivers: a static contract each; the host implements one with its providers, registered by the driver's name ──
 /** The member handle a conversation's senders are matched by (`sys_user.<kind>`). */
-export const HANDLE_KINDS = ['phone', 'email', 'telegram', 'slack', 'discord'] as const;
+const HANDLE_KINDS = ['phone', 'email', 'telegram', 'slack', 'discord'] as const;
 export type HandleKind = (typeof HANDLE_KINDS)[number];
 /**
  * A driver's contract: `read`, what it supplies a sync's `read` (`cursor`: the sync pages itself; `deliveries`: inbound
@@ -221,20 +221,20 @@ export type DeliveryEvent<E extends DeliveryKind = DeliveryKind, K = 'email'> = 
 	readonly code?: string;
 	/** The reason as the server or provider gave it. */
 	readonly reason?: string;
-	/** bounced / failed / deferred: whether retrying can never help (a hard bounce). */
-	readonly permanent?: boolean;
-	/** delivered by inference, not confirmation. */
-	readonly presumed?: boolean;
-	/** opened: a pixel is prefetched or blocked, so an open is a hint. */
-	readonly approximate?: boolean;
 	/** The provider's own payload, bounded (≤ 4 KB), for support. */
 	readonly raw?: Json;
 } & (E extends 'replied' | 'auto_replied'
 	? { readonly reply: Inbound<K> }
 	: // fuselage fills a failure's reason from its code when the provider gave none
 		E extends 'bounced' | 'failed'
-		? { readonly reason: string }
-		: {});
+		? { readonly reason: string; /** Whether retrying can never help (a hard bounce). */ readonly permanent?: boolean }
+		: E extends 'deferred'
+			? { /** Whether retrying can never help (a hard bounce). */ readonly permanent?: boolean }
+			: E extends 'delivered'
+				? { /** Delivered by inference, not confirmation. */ readonly presumed?: boolean }
+				: E extends 'opened'
+					? { /** A pixel is prefetched or blocked, so an open is a hint. */ readonly approximate?: boolean }
+					: {});
 
 // ── driver-owned read payloads ──
 /** A verified webhook delivery the inbox stored for an instance (deduplicated by its delivery id), oldest first. */
@@ -403,13 +403,19 @@ export const IntegrationSpec = Schema.Struct({
 	 * is stored and the delivery is still answered 200. With `handle`, each verified delivery runs that body instead
 	 * (`WebhookBody`), holding `policies`. `standard` is Standard Webhooks (`webhook-*` and Svix's `svix-*` headers).
 	 */
-	webhook: Schema.optionalKey(Schema.Struct({
-		verify: Schema.Struct({ scheme: Schema.String, secret: Schema.String }),
-		/** The policies the handler holds; required with `handle`. */
-		policies: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
-		/** The manifest's mark of a handler body (the body itself is the guest's). */
-		handle: Schema.optionalKey(Schema.Literal(true))
-	})),
+	webhook: Schema.optionalKey(
+		Schema.Struct({
+			verify: Schema.Struct({ scheme: Schema.String, secret: Schema.String }),
+			/** The policies the handler holds; required with `handle`. */
+			policies: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
+			/** The manifest's mark of a handler body (the body itself is the guest's). */
+			handle: Schema.optionalKey(Schema.Literal(true))
+		}).check(
+			Schema.makeFilter(
+				(w) => w.handle !== true || w.policies !== undefined || 'webhook.handle requires webhook.policies'
+			)
+		)
+	),
 	/**
 	 * At most this many requests through one instance (`'10/s'`, `'600/min'`): every sync `read`, `write` and
 	 * `ctx.request` waits its turn; a `429` with `Retry-After` is honoured on top. Request drivers only.

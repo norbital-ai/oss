@@ -69,6 +69,8 @@ import {
 	type ImagesPort,
 	type Ingested,
 	IngestedSchema,
+	type IngestFile,
+	type IngestOptions,
 	is_off,
 	type KeysPort,
 	type LinksPort,
@@ -91,7 +93,7 @@ import {
 	type WebReadPort
 } from '@norbital-ai/host-api';
 import { LIMITS } from './contracts.ts';
-import type { ConvertTarget, IngestOptions } from '../decl/runtime/facilities.ts';
+import type { ConvertTarget } from '../decl/runtime/facilities.ts';
 import type { Json, Point } from '../decl/values.ts';
 import type { NoticeLink } from '../protocol/schema.ts';
 import { sendRefusal } from './conversations/status.ts';
@@ -165,14 +167,8 @@ export class Convert extends Context.Service<
 			options: Pick<ConvertSettings, 'page' | 'landscape'>
 		) => Effect.Effect<Uint8Array, PortFailure>;
 		readonly ingest?: (
-			file: {
-				readonly sha256: string;
-				readonly name: string;
-				readonly mime: string;
-				readonly bytes?: Uint8Array;
-				readonly key?: string;
-			},
-			options: Omit<IngestOptions, 'for'>
+			file: IngestFile,
+			options: IngestOptions
 		) => Effect.Effect<Ingested | { readonly unsupported: string }, PortFailure>;
 	}
 >()('fuselage/Convert') {
@@ -384,7 +380,10 @@ export class Logs extends Context.Service<Logs, LogsShape>()('fuselage/Logs') {
 	static fromAbi(port: LogPort): Layer.Layer<Logs> {
 		return Layer.succeed(Logs, {
 			write: (event) =>
-				Effect.try({ try: () => port.write(event), catch: (error) => error }).pipe(Effect.ignore),
+				Effect.try({ try: () => port.write(event), catch: (error) => error }).pipe(
+					Effect.tapError((error) => Effect.logWarning('Runtime log write failed', error)),
+					Effect.ignore
+				),
 			query: lift('logs', port.query.bind(port))
 		});
 	}
@@ -1002,13 +1001,11 @@ export class Docs extends Context.Service<
 	{ readonly corpus: Effect.Effect<DocsCorpus, PortFailure> }
 >()('fuselage/Docs') {
 	static fromAbi(port: ArtifactPort): Layer.Layer<Docs> {
+		const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 		const read = (file: string) =>
 			Port.attempt('docs', (signal) => port.read(`../docs/${file}`, signal)).pipe(
 				Effect.flatMap((bytes) =>
-					Effect.try({
-						try: (): unknown => JSON.parse(new TextDecoder().decode(bytes)),
-						catch: Port.failure('docs')
-					})
+					decodeJson(new TextDecoder().decode(bytes)).pipe(Effect.mapError(Port.failure('docs')))
 				)
 			);
 		return Layer.effect(

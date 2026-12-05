@@ -66,12 +66,17 @@ and the browser's location also set the point.
 	const point = $derived(((v) => (isPoint(v) ? v : null))(value));
 
 	type Hit = { point: Point; address: string };
+	type SearchState =
+		| { readonly _tag: 'idle' }
+		| { readonly _tag: 'searching' }
+		| { readonly _tag: 'results'; readonly hits: readonly Hit[] }
+		| { readonly _tag: 'failed' };
 	let text = $state(''),
 		open = $state(false),
 		looked = $state<string | null>(null);
-	let hits = $state<readonly Hit[]>([]),
-		searching = $state(false),
-		failed = $state(false);
+	let search = $state.raw<SearchState>({ _tag: 'idle' });
+	const hits = $derived<readonly Hit[]>(search._tag === 'results' ? search.hits : []);
+	const searching = $derived(search._tag === 'searching');
 	const lb = create_listbox({
 		id: `${uid}-places`,
 		items: () => hits.map((hit, i) => ({ value: String(i), label: hit.address })),
@@ -111,8 +116,7 @@ and the browser's location also set the point.
 	function typed(q: string) {
 		text = q;
 		looked = null;
-		hits = [];
-		searching = false;
+		search = { _tag: 'idle' };
 		const n = ++asked;
 		const at = parsePoint(q);
 		if (at !== null) {
@@ -147,7 +151,7 @@ and the browser's location also set the point.
 			Effect.sleep(350).pipe(
 				Effect.tap(() =>
 					Effect.sync(() => {
-						searching = true;
+						if (n === asked) search = { _tag: 'searching' };
 					})
 				),
 				Effect.flatMap(() => {
@@ -157,25 +161,22 @@ and the browser's location also set the point.
 				Effect.tap((found) =>
 					Effect.sync(() => {
 						if (n !== asked) return;
-						hits = [...found.slice(0, 5)];
-						failed = false;
-						if (hits[0] !== undefined) {
+						const nextHits = [...found.slice(0, 5)];
+						search = { _tag: 'results', hits: nextHits };
+						if (nextHits[0] !== undefined) {
 							lb.highlight('0');
-							on_change(hits[0].point);
+							on_change(nextHits[0].point);
 						}
 					})
 				),
 				Effect.catch(() =>
 					Effect.sync(() => {
-						if (n === asked) {
-							hits = [];
-							failed = true;
-						}
+						if (n === asked) search = { _tag: 'failed' };
 					})
 				),
 				Effect.ensuring(
 					Effect.sync(() => {
-						if (n === asked) searching = false;
+						if (n === asked && search._tag === 'searching') search = { _tag: 'idle' };
 					})
 				)
 			)
@@ -187,7 +188,7 @@ and the browser's location also set the point.
 	}
 	function choose(hit: Hit) {
 		asked++;
-		hits = [];
+		search = { _tag: 'idle' };
 		text = hit.address;
 		on_change(hit.point);
 		on_address?.(hit.address);
@@ -197,7 +198,7 @@ and the browser's location also set the point.
 	/** A point from the map or the device: set it, then name it when the geocoder can. */
 	function set(p: Point) {
 		const n = ++asked;
-		hits = [];
+		search = { _tag: 'idle' };
 		on_change(p);
 		looked = null;
 		text = formatPoint(p);
@@ -221,15 +222,13 @@ and the browser's location also set the point.
 			if (nextHit !== undefined) on_change(nextHit.point);
 		} else if (e.key === 'Enter') {
 			lb.input_attrs(true).onkeydown(e);
-		} else if (e.key === 'Escape') hits = [];
+		} else if (e.key === 'Escape') search = { _tag: 'idle' };
 	}
 
 	const canLocate = typeof navigator !== 'undefined' && 'geolocation' in navigator;
-	let locating = $state(false),
-		locateError = $state(false);
+	let locationState = $state<'idle' | 'locating' | 'denied'>('idle');
 	function locate() {
-		locating = true;
-		locateError = false;
+		locationState = 'locating';
 		const location = Effect.callback<Point, GeolocationPositionError>((resume) => {
 			let cancelled = false;
 			navigator.geolocation.getCurrentPosition(
@@ -253,15 +252,20 @@ and the browser's location also set the point.
 		});
 		start(
 			location.pipe(
-				Effect.tap((point) => Effect.sync(() => set(point))),
+				Effect.tap((point) =>
+					Effect.sync(() => {
+						locationState = 'idle';
+						set(point);
+					})
+				),
 				Effect.catch(() =>
 					Effect.sync(() => {
-						locateError = true;
+						locationState = 'denied';
 					})
 				),
 				Effect.ensuring(
 					Effect.sync(() => {
-						locating = false;
+						if (locationState === 'locating') locationState = 'idle';
 					})
 				)
 			)
@@ -278,7 +282,7 @@ and the browser's location also set the point.
 			data-point-picker
 			onclick={() => {
 				text = shown;
-				hits = [];
+				search = { _tag: 'idle' };
 			}}
 			class={cn(SELECT_TRIGGER, !shown && 'text-muted-foreground')}
 		>
@@ -320,13 +324,13 @@ and the browser's location also set the point.
 						type="button"
 						class="border-input hover:bg-accent grid size-8 shrink-0 place-items-center rounded-md border"
 						onclick={locate}
-						disabled={disabled || locating}
+						disabled={disabled || locationState === 'locating'}
 						aria-label={t('useMyLocation')}
 						title={t('useMyLocation')}
 					>
 						<Icon
-							icon={locating ? 'lucide:loader-circle' : 'lucide:locate-fixed'}
-							class={cn('size-4', locating && 'animate-spin')}
+							icon={locationState === 'locating' ? 'lucide:loader-circle' : 'lucide:locate-fixed'}
+							class={cn('size-4', locationState === 'locating' && 'animate-spin')}
 						/>
 					</button>
 				{/if}
@@ -365,12 +369,12 @@ and the browser's location also set the point.
 						</li>
 					{/each}
 				</ul>
-			{:else if failed}<p class="text-xs text-muted-foreground">
+			{:else if search._tag === 'failed'}<p class="text-xs text-muted-foreground">
 					{t('addressSearchUnavailable')}
 				</p>{/if}
 			{#if map}<PointMap value={point} on_pick={set} {disabled} class="h-48 sm:h-56" />{/if}
 			{#if point !== null}<p class="text-meta tabular-nums">{formatPoint(point)}</p>{/if}
-			{#if locateError}<p class="text-xs text-muted-foreground">{t('locationDenied')}</p>{/if}
+			{#if locationState === 'denied'}<p class="text-xs text-muted-foreground">{t('locationDenied')}</p>{/if}
 		</Popover.Content>
 	</Popover.Root>
 </div>

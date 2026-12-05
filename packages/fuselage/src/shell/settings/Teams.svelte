@@ -55,14 +55,20 @@
 	const GAP_X = 36;
 	const LEVEL_Y = 148;
 
-	let creating = $state(false);
-	let createParent = $state<string | null>(null);
-	let editing = $state<string | null>(null);
+	let sheet = $state<
+		| { readonly kind: 'create'; readonly parent: string | null }
+		| { readonly kind: 'edit'; readonly id: string }
+		| null
+	>(null);
 	let error = $state<string | null>(null);
 	let layoutRevision = $state(0);
 
-	const editing_team = $derived(settings.teams.find((team) => team.id === editing));
-	const sheetOpen = $derived(creating || editing_team !== undefined);
+	const editing_team = $derived.by(() => {
+		if (sheet?.kind !== 'edit') return undefined;
+		const id = sheet.id;
+		return settings.teams.find((team) => team.id === id);
+	});
+	const sheetOpen = $derived(sheet?.kind === 'create' || editing_team !== undefined);
 
 	const memberCounts = $derived.by(() => {
 		const counts = new Map<string, number>();
@@ -73,21 +79,15 @@
 	});
 
 	const openCreate = (parentId: string | null = null) => {
-		editing = null;
-		createParent = parentId;
-		creating = true;
+		sheet = { kind: 'create', parent: parentId };
 		error = null;
 	};
 	const openEdit = (id: string) => {
-		creating = false;
-		createParent = null;
-		editing = id;
+		sheet = { kind: 'edit', id };
 		error = null;
 	};
 	const closeSheet = () => {
-		creating = false;
-		createParent = null;
-		editing = null;
+		sheet = null;
 		error = null;
 	};
 	const saved = (kind: string) => {
@@ -191,7 +191,7 @@
 			data: {
 				team,
 				members: memberCounts.get(team.id) ?? 0,
-				selected: editing === team.id,
+				selected: sheet?.kind === 'edit' && sheet.id === team.id,
 				t,
 				onEdit: openEdit,
 				onAddChild: (parentId: string) => openCreate(parentId)
@@ -398,14 +398,14 @@
 	}}
 >
 	{#if error !== null}<p class="mb-3 text-sm text-destructive" role="alert">{error}</p>{/if}
-	{#if creating}
+	{#if sheet?.kind === 'create'}
 		<Form
 			{ctx}
 			of="sys_team"
 			mode="create"
 			size="content"
 			submit={t('Create team')}
-			values={createParent === null ? {} : { parent: createParent }}
+			values={sheet.parent === null ? {} : { parent: sheet.parent }}
 			on_outcome={(outcome) => saved(outcome.kind)}
 		>
 			{@render fields(null)}

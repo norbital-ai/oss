@@ -5,10 +5,8 @@ import { vi } from 'vitest';
 import {
 	directionalOverscan,
 	fixedWindowOf,
-	offsets,
 	SizeTree,
-	treeWindowOf,
-	windowOf
+	treeWindowOf
 } from '../src/primitives/virtual/virtual.ts';
 import type { VirtualRange } from '../src/primitives/virtual/virtual.svelte.ts';
 import type { KindsHost } from '../src/kinds/context.ts';
@@ -29,19 +27,60 @@ const { default: Board } = await import('../src/board/Board.svelte');
 const { default: LocalBoard } = await import('../src/board/LocalBoard.svelte');
 const { createRawSnippet } = await import('svelte');
 
+/** Naive prefix-sum oracle for verifying `SizeTree` and `treeWindowOf`. */
+function prefixOffsets(heights: readonly number[]): [number, ...number[]] {
+	const out: [number, ...number[]] = [0];
+	let total = 0;
+	for (const h of heights) out.push((total += h));
+	return out;
+}
+
+function oracleWindowOf(
+	offs: readonly number[],
+	top: number,
+	viewport: number,
+	overscanBefore = 10,
+	overscanAfter = overscanBefore
+): { start: number; end: number } {
+	const n = offs.length - 1;
+	if (n <= 0) return { start: 0, end: 0 };
+	const total = offs[n] ?? 0;
+	if (viewport > 0 && total > 0) {
+		const avg = total / n;
+		if (top + viewport < -overscanAfter * avg) return { start: 0, end: 0 };
+		if (top > total + overscanBefore * avg) return { start: n, end: n };
+	}
+	const rowAt = (pos: number): number => {
+		let lo = 0;
+		let hi = n;
+		while (lo < hi) {
+			const mid = (lo + hi) >> 1;
+			const end = offs[mid + 1];
+			if (end === undefined) throw new RangeError('The virtual row has no end offset.');
+			if (end > pos) hi = mid;
+			else lo = mid + 1;
+		}
+		return lo;
+	};
+	return {
+		start: Math.max(0, rowAt(top) - overscanBefore),
+		end: Math.min(n, rowAt(top + viewport) + 1 + overscanAfter)
+	};
+}
+
 it('SizeTree matches prefix offsets across point updates and binary-lifted lookups', () => {
 	const heights = [20, 60, 35, 40, 120, 25, 50, 30];
 	const tree = new SizeTree();
 	tree.rebuild(heights.length, (i) => heights[i] ?? 0);
 
 	const checkAll = () => {
-		const expected = offsets(heights);
+		const expected = prefixOffsets(heights);
 		assert.equal(tree.total, expected.at(-1));
 		for (let i = 0; i <= heights.length; i++) {
 			assert.equal(tree.offset(i), expected[i]);
 		}
 		for (let y = -10; y <= (expected.at(-1) ?? 0) + 20; y += 7) {
-			assert.deepEqual(treeWindowOf(tree, y, 80, 2, 4), windowOf(expected, y, 80, 2, 4));
+			assert.deepEqual(treeWindowOf(tree, y, 80, 2, 4), oracleWindowOf(expected, y, 80, 2, 4));
 		}
 	};
 
@@ -55,13 +94,14 @@ it('SizeTree matches prefix offsets across point updates and binary-lifted looku
 	checkAll();
 });
 
-it('windowOf and fixedWindowOf return empty slices when completely off-screen and expand directionally on fast scroll', () => {
-	const offs = offsets(Array.from({ length: 25 }, () => 40)); // total 1000
+it('treeWindowOf and fixedWindowOf return empty slices when completely off-screen and expand directionally on fast scroll', () => {
+	const tree = new SizeTree();
+	tree.rebuild(25, () => 40); // total 1000
 	// Strictly below viewport + overscan -> 0 mounted items, before=0, after=total
-	assert.deepEqual(windowOf(offs, -2000, 400, 4, 4), { start: 0, end: 0 });
+	assert.deepEqual(treeWindowOf(tree, -2000, 400, 4, 4), { start: 0, end: 0 });
 	assert.deepEqual(fixedWindowOf(25, 40, -2000, 400, 4, 4), { start: 0, end: 0 });
 	// Strictly above viewport + overscan -> 0 mounted items, start=end=n
-	assert.deepEqual(windowOf(offs, 2000, 400, 4, 4), { start: 25, end: 25 });
+	assert.deepEqual(treeWindowOf(tree, 2000, 400, 4, 4), { start: 25, end: 25 });
 	assert.deepEqual(fixedWindowOf(25, 40, 2000, 400, 4, 4), { start: 25, end: 25 });
 	// Asymmetric overscan expands only the leading edge
 	assert.deepEqual(fixedWindowOf(100, 40, 400, 200, 2, 12), { start: 8, end: 28 });
