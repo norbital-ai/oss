@@ -98,11 +98,18 @@ const lower = (
 				const options = yield* decode(
 					Schema.Struct({
 						at: Schema.optionalKey(
-							Schema.Union([Schema.String, Schema.Struct({ var: Schema.String })])
+							Schema.Union([
+								Schema.String,
+								Schema.Struct({
+									day: Schema.String,
+									time: Schema.optionalKey(Schema.String),
+									zone: Schema.optionalKey(Schema.String)
+								})
+							])
 						),
 						key: Schema.optionalKey(Schema.String),
 						conflict: Schema.optionalKey(Schema.Literals(['replace', 'earliest', 'keep'])),
-						precision: Schema.optionalKey(Schema.Literals(['exact', 'bucket']))
+						grain: Schema.optionalKey(Schema.String)
 					}),
 					args[2] ?? {}
 				);
@@ -112,21 +119,6 @@ const lower = (
 				const automation = yield* decode(Schema.String, args[0]);
 				const key = yield* decode(Schema.String, args[1]);
 				return { _tag: 'unschedule', automation, key };
-			}
-			case 'wake': {
-				const at = yield* decode(
-					Schema.NullOr(Schema.Union([Schema.String, Schema.Struct({ var: Schema.String })])),
-					args[0] ?? null
-				);
-				const options = yield* decode(
-					Schema.Struct({
-						key: Schema.optionalKey(Schema.String),
-						input: Schema.optionalKey(Schema.Json),
-						conflict: Schema.optionalKey(Schema.Literals(['replace', 'earliest']))
-					}),
-					args[1] ?? {}
-				);
-				return { _tag: 'wake', at, ...options };
 			}
 			case 'request':
 				return {
@@ -148,8 +140,6 @@ const lower = (
 					: { _tag: 'send', to: null, message: args[0] ?? null };
 			case 'progress':
 				return { _tag: 'progress', progress: args[0] ?? null };
-			case 'wait':
-				return { _tag: 'wait', on: args[0] ?? null };
 			case 'scan.checkpoint': {
 				const payload = yield* decode(
 					Schema.Struct({

@@ -100,12 +100,15 @@ const starterOf = (a: Authority): Json => holderOf(a);
 /** A start's trigger (`sys_run.trigger`): the person, and the agent conversation they started it through; a run's code is a schedule. */
 export const triggerOf = (
 	a: Authority,
-	agent: { readonly conversation: string } | undefined
+	agent: { readonly conversation: string } | undefined,
+	now: string
 ): RunTrigger =>
 	a.actor.kind === 'system'
 		? {
 				kind: 'system',
 				cause: 'schedule',
+				key: null,
+				at: now,
 				by: {
 					automation:
 						'automation' in a.actor.by
@@ -570,7 +573,7 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 		});
 		// the starter: a sync runs as them; an automation run records them as its trigger and runs as the system
 		const starter = starterOf(r.authority),
-			trigger = triggerOf(r.authority, r.agent ?? r.authority.agent);
+			trigger = triggerOf(r.authority, r.agent ?? r.authority.agent, r.bindings.now);
 		const actor = actor_ref(r.authority.actor);
 		const chain = new Chain();
 		const inserted = enqueue(

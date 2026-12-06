@@ -437,10 +437,6 @@ const lift = (call: Call, raw: unknown): unknown => {
 							}
 						}
 					: {}),
-				// a job's run waits durably and stages atomic wakeups; a call or an effect has no run to wait or wake in
-				...(kind === 'automation' && Predicate.isObject(raw['run']) && raw['run']['id'] !== undefined
-					? { wait: cross('wait'), wake: cross('wake') }
-					: {}),
 				send: cross('send'),
 				progress: cross('progress'),
 				request: cross('request', 'facility'),

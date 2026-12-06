@@ -26,7 +26,7 @@ import {
 	scope_of,
 	type IntegrationSpec
 } from '../../decl/runtime/integration.ts';
-import type { Json } from '../../decl/values.ts';
+import { Instant, type Json } from '../../decl/values.ts';
 import { under } from '../../protocol/wire.ts';
 import {
 	FacilityFailure,
@@ -1070,7 +1070,7 @@ export const integration_links = (
 						syncs.hint(instance, {
 							kind: 'webhook',
 							id: verified.delivery,
-							at: new Date(now).toISOString(),
+							at: Instant.fromEpochMillis(now),
 							body: verified.body ?? null,
 							headers: shown
 						})

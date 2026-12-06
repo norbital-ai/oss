@@ -48,12 +48,13 @@ const CONTRACT: { readonly [role: string]: { readonly [namespace: string]: reado
 			'automation',
 			'AutomationCtx',
 			'EffectCtx',
-			'EventTrigger',
-			'WakeTrigger',
-			'Wake',
-			'WakeAt',
-			'WakeCancelOptions',
-			'WakeOptions',
+			'WriteTrigger',
+			'TimeTrigger',
+			'CronTrigger',
+			'ScheduleTrigger',
+			'LocalTime',
+			'Grain',
+			'Zone',
 			'Schedule',
 			'ScheduleOptions',
 			'Unschedule',
@@ -284,26 +285,38 @@ export default automation({
 });
 \`\`\`
 
-The default mode is a durable job (\`mode?: 'job'\`). \`mode: 'call'\` is a synchronous page RPC returning its typed \`output\` in the request. The agent starts an automation only after the person confirms each start; \`agent: 'never'\` keeps it from the agent. Jobs alone accept \`on\`, \`batch\`, \`retry\`, \`concurrency\`, \`ctx.wait\`, and \`ctx.wake\`.
+The default mode is a durable job (\`mode?: 'job'\`). \`mode: 'call'\` is a synchronous page RPC returning its typed \`output\` in the request. The agent starts an automation only after the person confirms each start; \`agent: 'never'\` keeps it from the agent. Jobs alone accept \`on\`, \`batch\`, \`retry\`, and \`concurrency\`.
 
-For data-derived deadlines (SLA breaches, late attendance, overdue invoices, effective-date boundaries), never write a polling cron (\`*/5 * * * *\`). Combine write listeners, top-level \`batch\` (fixed tumbling window — never starves; \`'0s'\` for immediate queue deduplication), and \`ctx.wake(nextAt | null)\` (exact 1s precision, committed atomically on settle, zero runs when idle):
+For data-derived deadlines (SLA breaches, overdue tasks, expiring documents, recurring anniversaries, stale heartbeats), never write a polling cron (\`*/5 * * * *\`). Declare time triggers directly in \`on\` (compiled to PostgreSQL triggers over \`fus_timer\` — zero DB wakes while idle, 1-second resolution unless \`grain\` is set):
 
 \`\`\`ts
 export default automation({
-	description: 'Watch open deadlines with zero polling.',
-	on: [{ model: 'tickets', verbs: ['create', 'update', 'delete'] }],
-	batch: '2s',
+	description: 'Watch open task deadlines and SLA breaches with zero polling.',
+	on: [
+		{
+			model: 'tasks',
+			at: 'due_on',
+			offset: ['-1d', '0d', '3d'],
+			time: '09:00',
+			zone: 'owner.time_zone',
+			where: { status: { eq: 'open' } }
+		},
+		{
+			model: 'tickets',
+			at: 'sla_due_at',
+			where: { status: { eq: 'open' } }
+		}
+	],
 	policies: ['ops'],
 	run: function* (_, ctx) {
-		const { tickets: due } = yield* ctx.query({ tickets: { where: { due_at: { lte: ctx.now } }, limit: 200 } });
+		if (ctx.trigger.kind !== 'system' || ctx.trigger.cause !== 'time') return;
+		const { model, ids, rung } = ctx.trigger;
 		// ...act or notify on due rows...
-		const { tickets: next } = yield* ctx.query({
-			tickets: { where: { due_at: { gt: ctx.now } }, fields: ['due_at'], order_by: { due_at: 'asc' }, limit: 1 }
-		});
-		yield* ctx.wake(next.rows[0]?.due_at ?? null);
 	}
 });
 \`\`\`
+
+Write triggers in \`on\` (\`{ model, verbs, changed?, where?, enters? }\`) can pair with top-level \`batch\` (fixed tumbling window; \`'0s'\` for immediate queue deduplication). Dynamic look-ahead schedules that cannot be expressed from a stored row column use \`yield* ctx.schedule(name, input, { at, key, conflict })\` and \`yield* ctx.unschedule(name, key)\` (both staged on the run and committed atomically on settle). Crons accept \`zone: '<IANA>' | { model, field }\` (for per-entity time zones).
 
 A model answers \`yield* ctx.ai.sys_2.infer({ system: '<role>', prompt: '<task>', output: { kind: 'object', fields: { <field>: { kind: 'text' } } } })\` with the \`output\`'s value (text when absent).
 
@@ -311,9 +324,9 @@ Runtime accounts are durable \`sys_integration\` rows, created in Settings or th
 
 For a daily channel message, read the intended active workspace account (\`owner\` null; linked to envoys via \`sys_envoy_channel\`) and use \`yield* ctx.send(instance_id('whatsapp', account), { to: '<recipient handle or conversation id>', text: '<message>' })\` in the cron body. Import \`instance_id\` from \`@norbital-ai/fuselage\`. Refuse when the account is missing or ambiguous; never silently choose another account. Sends are durably queued, and the provider's acknowledgement and retry outcome appear on the message. Retries of an automation may repeat committed sends: do not promise exactly-once delivery. The recipient's later replies route through the matching \`sys_envoy_channel\` binding on that account and the same conversation, with delivered messages in context.
 
-Time is \`ctx.today\`, a \`PlainDate\`, and \`ctx.now\`, an ISO instant string; do date and duration math with Effect's \`DateTime\` and \`Duration\` (\`DateTime.add(DateTime.makeUnsafe(ctx.today), { months: 1 })\`, \`DateTime.formatIsoDateUtc\`). A model's \`effect\` has the same two.
+Time is \`ctx.today\` (branded \`PlainDate\`), \`ctx.now\` (branded \`Instant\`), \`ctx.tz\` (\`IanaZone\`), and \`ctx.today_in(zone)\`. Construct or parse values with \`PlainDate.make\` / \`PlainDate.parse\` / \`PlainDate.unsafe\` and \`Instant.make\` / \`Instant.parse\` / \`Instant.unsafe\` / \`Instant.fromEpochMillis\`; do date and duration math with Effect's \`DateTime\` and \`Duration\` (\`PlainDate.unsafe(DateTime.formatIsoDateUtc(DateTime.add(DateTime.makeUnsafe(ctx.today), { months: 1 })))\`). A model's \`effect\` has the same clock properties.
 
-In a test, \`t.clock.set('<instant>')\` then \`const { failed } = yield* t.run_due()\` fires what is due at that instant. Assert \`expect(failed).toEqual([])\` first: a run that failed says why there, and nothing else will.`,
+In a test, \`t.clock.set('<instant>')\` then \`const { failed } = yield* t.run_due()\` fires what is due at that instant; \`yield* t.walk({ from, days }, fn?)\` walks every scheduled wake across a range, and \`yield* t.quiet(automation?)\` asserts no wake is armed. Assert \`expect(failed).toEqual([])\` first: a run that failed says why there, and nothing else will.`,
 	model: `\`src/data/model/<name>/+model.ts\`. A model takes only the writes it declares (\`delete: {}\` must be declared here before any policy can grant \`delete\`):
 
 \`\`\`ts

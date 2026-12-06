@@ -13,7 +13,9 @@ export type MigrationStepImpact = typeof MigrationStepImpact.Type;
 /** What applying pending migrations did where it ran: each step's impact and the whole migrate's duration (live's expected downtime). */
 export const MigrationImpact = /*#__PURE__*/ Schema.Struct({
 	duration_ms: Schema.Number,
-	steps: Schema.Array(MigrationStepImpact)
+	steps: Schema.Array(MigrationStepImpact),
+	/** Earliest due instant in `sys_run` / `fus_timer` after reconciling triggers at migration, when present. */
+	next_due: Schema.optionalKey(Schema.NullOr(Schema.String))
 });
 export type MigrationImpact = typeof MigrationImpact.Type;
 

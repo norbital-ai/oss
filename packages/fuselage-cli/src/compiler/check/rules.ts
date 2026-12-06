@@ -9,9 +9,15 @@ import { LIMITS, size_bytes, stateField } from '@norbital-ai/fuselage/engine';
 import type { EngineManifest, GrantData } from '@norbital-ai/fuselage/engine';
 import {
 	FieldsSchema,
+	is_zone,
 	layer_models,
 	parse_cron,
 	parse_rate,
+	parseGrainSeconds,
+	parseOffset,
+	parsePeriod,
+	resolveAtField,
+	resolveZoneSpec,
 	DRIVERS,
 	allows_personal,
 	allows_workspace,
@@ -730,24 +736,162 @@ function automationRules({ m, bodies, at }: RuleContext): void {
 				name,
 				'declare its run body inline: automation({ …, run: function* (input, ctx) { … } })'
 			);
+		const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+		const hasRelOrActorInWhere = (model: string, pred: unknown): string | undefined => {
+			if (!Predicate.isObject(pred)) return undefined;
+			const spec = m.models[model] ?? SYSTEM.models[model];
+			for (const [k, v] of Object.entries(pred)) {
+				if (k === 'and' || k === 'or') {
+					if (Array.isArray(v)) {
+						for (const item of v) {
+							const bad = hasRelOrActorInWhere(model, item);
+							if (bad !== undefined) return bad;
+						}
+					}
+					continue;
+				}
+				if (k === 'not') {
+					const bad = hasRelOrActorInWhere(model, v);
+					if (bad !== undefined) return bad;
+					continue;
+				}
+				if (k === 'var' && typeof v === 'string') {
+					return `where cannot reference variable '${v}'; only static local stored fields are allowed`;
+				}
+				if (Predicate.isObject(v) && typeof v['var'] === 'string') {
+					return `where cannot reference variable '${v['var']}'; only static local stored fields are allowed`;
+				}
+				if (spec !== undefined && spec.fields[k] === undefined && m.relationships[`${model}.${k}`] === undefined && !SYSTEM_COLUMNS.includes(k)) {
+					return `where names '${k}', which is not a local stored field of '${model}'`;
+				}
+				if (Predicate.isObject(v)) {
+					for (const subVal of Object.values(v)) {
+						if (Predicate.isObject(subVal) && typeof subVal['var'] === 'string') {
+							return `where cannot reference variable '${subVal['var']}'; only static local stored fields are allowed`;
+						}
+					}
+				}
+			}
+			return undefined;
+		};
 		let hasWriteTrigger = false;
 		for (const on of a.on ?? []) {
-			if ('model' in on) {
-				hasWriteTrigger = true;
-				if ((m.models[on.model] ?? SYSTEM.models[on.model]) === undefined)
-					at('automation/write', 'automation', name, `on: there is no model '${on.model}'`);
+			if ('cron' in on) {
+				if (on.zone === undefined) {
+					const parsed = parse_cron(on.cron, m.workspace.tz);
+					if (Result.isFailure(parsed))
+						at('automation/cron', 'automation', name, `'${on.cron}': ${parsed.failure.message}`);
+				} else if (typeof on.zone === 'string') {
+					if (!is_zone(on.zone))
+						at('automation/cron', 'automation', name, `cron zone '${on.zone}' is not a valid IANA time zone`);
+					else {
+						const parsed = parse_cron(on.cron, on.zone);
+						if (Result.isFailure(parsed))
+							at('automation/cron', 'automation', name, `'${on.cron}': ${parsed.failure.message}`);
+					}
+				} else {
+					const target = m.models[on.zone.model] ?? SYSTEM.models[on.zone.model];
+					const field = target?.fields[on.zone.field];
+					if (target === undefined)
+						at('automation/cron', 'automation', name, `cron zone model '${on.zone.model}' does not exist`);
+					else if (field === undefined || field.kind !== 'text' || field.format !== 'zone')
+						at('automation/cron', 'automation', name, `cron zone '${on.zone.model}.${on.zone.field}' must be a text field with format: 'zone'`);
+					const parsed = parse_cron(on.cron, m.workspace.tz);
+					if (Result.isFailure(parsed))
+						at('automation/cron', 'automation', name, `'${on.cron}': ${parsed.failure.message}`);
+				}
+				if (on.rest !== undefined) {
+					const secs = duration_seconds(on.rest, true);
+					if (secs === undefined || secs <= 0)
+						at('automation/cron', 'automation', name, `cron rest '${on.rest}' must be a positive duration`);
+				}
 				continue;
 			}
-			const parsed = parse_cron(on.cron, on.tz ?? m.workspace.tz);
-			if (Result.isFailure(parsed))
-				at('automation/cron', 'automation', name, `'${on.cron}': ${parsed.failure.message}`);
+			if ('at' in on) {
+				const modelSpec = m.models[on.model] ?? SYSTEM.models[on.model];
+				if (modelSpec === undefined) {
+					at('automation/time', 'automation', name, `on: there is no model '${on.model}'`);
+					continue;
+				}
+				const resolved = resolveAtField(m, on.model, on.at);
+				if (resolved === undefined) {
+					at('automation/time', 'automation', name, `on.at: '${on.model}.${on.at}' must be a date, instant, or period bound (.from/.to/.start/.end)`);
+					continue;
+				}
+				const isDate =
+					resolved.atKind === 'date' ||
+					resolved.atKind === 'date_from' ||
+					resolved.atKind === 'date_to';
+				const rawOffsets: readonly string[] = on.offset === undefined ? [] : typeof on.offset === 'string' ? [on.offset] : on.offset;
+				for (const raw of rawOffsets) {
+					if (raw !== '0' && parseOffset(raw, isDate) === undefined) {
+						at(
+							'automation/time',
+							'automation',
+							name,
+							`on.offset '${raw}' is not valid for ${isDate ? 'date (d/w/mo/y)' : 'instant (s/min/h/d)'} field '${on.model}.${on.at}'`
+						);
+					}
+				}
+				if (!isDate) {
+					if (on.time !== undefined)
+						at('automation/time', 'automation', name, `on.time is only allowed on date triggers, not instant '${on.model}.${on.at}'`);
+					if (on.zone !== undefined)
+						at('automation/time', 'automation', name, `on.zone is only allowed on date triggers, not instant '${on.model}.${on.at}'`);
+					if (on.every !== undefined)
+						at('automation/time', 'automation', name, `on.every is only allowed on date triggers, not instant '${on.model}.${on.at}'`);
+				} else {
+					if (on.time !== undefined && !TIME_RE.test(on.time))
+						at('automation/time', 'automation', name, `on.time '${on.time}' must be HH:MM (00:00..23:59)`);
+					if (on.zone !== undefined && resolveZoneSpec(m, on.model, on.zone) === undefined)
+						at('automation/time', 'automation', name, `on.zone '${on.zone}' must be an IANA zone or a path (<=2 refs) to a format:'zone' field`);
+					if (on.every !== undefined && parsePeriod(on.every) === undefined)
+						at('automation/time', 'automation', name, `on.every '${on.every}' must be 1..999 d|w|mo|y`);
+				}
+				if (on.grain !== undefined && parseGrainSeconds(on.grain) === undefined)
+					at('automation/time', 'automation', name, `on.grain '${on.grain}' must be 1..999 s|min|h`);
+				if (on.where !== undefined) {
+					const localErr = hasRelOrActorInWhere(on.model, on.where);
+					if (localErr !== undefined) at('automation/time', 'automation', name, localErr);
+					else {
+						const parsed = Effect.runSync(Effect.result(toPred(m, on.model, on.where)));
+						if (Result.isFailure(parsed))
+							at('automation/time', 'automation', name, `on.where: ${parsed.failure.message}`);
+					}
+				}
+				continue;
+			}
+			// Write trigger
+			hasWriteTrigger = true;
+			const modelSpec = m.models[on.model] ?? SYSTEM.models[on.model];
+			if (modelSpec === undefined) {
+				at('automation/write', 'automation', name, `on: there is no model '${on.model}'`);
+				continue;
+			}
+			if (on.changed !== undefined) {
+				for (const f of on.changed) {
+					if (modelSpec.fields[f] === undefined && m.relationships[`${on.model}.${f}`] === undefined)
+						at('automation/write', 'automation', name, `on.changed: '${f}' is not a field of '${on.model}'`);
+				}
+			}
+			if (on.enters === true && on.where === undefined)
+				at('automation/write', 'automation', name, `on.enters requires on.where`);
+			if (on.where !== undefined) {
+				const localErr = hasRelOrActorInWhere(on.model, on.where);
+				if (localErr !== undefined) at('automation/write', 'automation', name, localErr);
+				else {
+					const parsed = Effect.runSync(Effect.result(toPred(m, on.model, on.where)));
+					if (Result.isFailure(parsed))
+						at('automation/write', 'automation', name, `on.where: ${parsed.failure.message}`);
+				}
+			}
 		}
 		if (a.mode !== 'call' && a.batch !== undefined) {
 			const seconds = duration_seconds(a.batch, true);
 			if (seconds === undefined || seconds < 0)
 				at('automation/write', 'automation', name, `batch: '${a.batch}' must be a non-negative duration`);
 			if (!hasWriteTrigger)
-				at('automation/write', 'automation', name, `batch: requires at least one { model, verbs } write trigger in on`);
+				at('automation/write', 'automation', name, `batch: requires at least one write trigger in on`);
 		}
 	}
 }

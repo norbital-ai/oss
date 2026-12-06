@@ -68,6 +68,7 @@ import type { FileRef, Id, Json } from '../decl/values.ts';
 import { compile_authority, type Holder } from '../engine/access/authority.ts';
 import { RateWindows } from '../engine/access/rate.ts';
 import { triggers_of } from '../engine/runs/queue.ts';
+import { reconcileTimers } from '../engine/runs/timers.ts';
 import { AgentHost } from '../engine/agent/index.ts';
 import { with_browser } from '../engine/agent/browser.ts';
 import { SmartThrottle } from '../engine/agent/throttle.ts';
@@ -287,7 +288,10 @@ type Fakes = {
 		readonly blobs: Map<string, Uint8Array>;
 		readonly origin: Map<string, Uint8Array>;
 	};
-	readonly deadlines: { readonly announced: { scope: string; at: string }[] };
+	readonly deadlines: {
+		readonly announced: { scope: string; at: string }[];
+		readonly settled: { scope: string; at: string | null }[];
+	};
 	readonly sent: TransportMessage[];
 	readonly links: FakeLinks;
 	/** The runtime log the kit's host holds: every event written, oldest first, `id` its position. */
@@ -430,6 +434,16 @@ type Kit = {
 	 * the runs that failed in this call, each with its own error.
 	 */
 	run_due(): Effect.Effect<{ readonly failed: readonly FailedRun[] }, EngineError>;
+	/** True when no `fus_timer` row and no queued/running `sys_run` row is pending (optionally filtered to one automation). */
+	quiet(automation?: string): Effect.Effect<boolean, EngineError>;
+	/**
+	 * Steps the virtual clock day-by-day from `from` (ISO date or instant) for `days` days, running `run_due()` at each day
+	 * and invoking `fn(dayIso, index)` if supplied. Answers all failed runs accumulated across the walk.
+	 */
+	walk(
+		options: { readonly from: string; readonly days: number },
+		fn?: (day: string, index: number) => Effect.Effect<void, EngineError>
+	): Effect.Effect<{ readonly failed: readonly FailedRun[] }, EngineError>;
 	/**
 	 * The host dies as `runId` ends, before its end is recorded: nothing more reaches the database, no retry runs, and the
 	 * run stays `running` for its lease to reclaim (`run_due` past the lease) to rerun from the start. Every other run in
@@ -1034,7 +1048,7 @@ export const test_engine = <P extends TestPorts = never>(
 			const f: Fakes = {
 				audit: auditStore.records,
 				files: { blobs: new Map(), origin: new Map() },
-				deadlines: { announced: [] },
+				deadlines: { announced: [], settled: [] },
 				sent: [],
 				links: {
 					sent: [],
@@ -1234,7 +1248,10 @@ export const test_engine = <P extends TestPorts = never>(
 						Effect.sync(() => {
 							f.deadlines.announced.push({ scope, at });
 						}),
-					settle: () => Effect.void,
+					settle: (scope, at) =>
+						Effect.sync(() => {
+							f.deadlines.settled.push({ scope, at });
+						}),
 					teardown: () => Effect.void
 				})
 			);
@@ -1298,7 +1315,10 @@ export const test_engine = <P extends TestPorts = never>(
 						}
 					};
 					yield* load_pack(db, m, source_of(pack), now);
-				} else yield* restore(m, db, restore_source(seed), now);
+				} else {
+					yield* restore(m, db, restore_source(seed), now);
+					yield* reconcileTimers(m, db, now);
+				}
 			}
 			const engineContext = yield* Layer.build(EngineLive(m).pipe(Layer.provideMerge(base)));
 			const runs = Context.get(engineContext, Runs),
@@ -1798,6 +1818,32 @@ export const test_engine = <P extends TestPorts = never>(
 									})
 								);
 						}
+					}).pipe(Effect.provide(hostContext)),
+				quiet: (automation?: string) =>
+					db
+						.value(Schema.Boolean, {
+							text: `SELECT (
+								NOT EXISTS (SELECT 1 FROM fus_timer WHERE ($1::text IS NULL OR automation = $1))
+								AND NOT EXISTS (SELECT 1 FROM sys_run WHERE state IN ('queued', 'running') AND ($1::text IS NULL OR automation = $1))
+							) AS quiet`,
+							params: [automation ?? null]
+						})
+						.pipe(Effect.provide(hostContext)),
+				walk: (options, fn) =>
+					Effect.gen(function* () {
+						const failed: FailedRun[] = [];
+						const startMs = /^\d{4}-\d{2}-\d{2}$/.test(options.from)
+							? Date.parse(`${options.from}T23:59:59.000Z`)
+							: Date.parse(options.from);
+						for (let i = 0; i < options.days; i++) {
+							const stepIso = new Date(startMs + i * 86_400_000).toISOString();
+							now = stepIso;
+							wakeDue();
+							const step = yield* kit.run_due();
+							failed.push(...step.failed);
+							if (fn !== undefined) yield* fn(stepIso.slice(0, 10), i);
+						}
+						return { failed };
 					}).pipe(Effect.provide(hostContext)),
 				crash: (runId) =>
 					Effect.gen(function* () {

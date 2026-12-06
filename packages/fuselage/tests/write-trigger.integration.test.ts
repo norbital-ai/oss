@@ -130,9 +130,9 @@ layer(workspace)('write triggers', (it) => {
 			// no cron: the founder's and the invitee's creates each queued one run in their own statement
 			expect(
 				yield* ids(`SELECT coalesce(array_agg(trigger->>'cause' || ':' || state ORDER BY due_at, id), '{}') FROM sys_run WHERE automation = 'provision'`)
-			).toEqual(['event:succeeded', 'event:succeeded']);
+			).toEqual(['write:succeeded', 'write:succeeded']);
 			expect(yield* ids('SELECT coalesce(array_agg("user" ORDER BY "user"), \'{}\') FROM profiles')).toEqual(
-				[`event:sys_user:create:${boss}`, `event:sys_user:create:${rep}`].sort()
+				[`write:sys_user:create:${boss}`, `write:sys_user:create:${rep}`].sort()
 			);
 			// the accepting member could not have written it
 			expect(
@@ -160,7 +160,7 @@ layer(workspace)('write triggers', (it) => {
 					text: `SELECT coalesce(array_agg("user"), '{}') FROM profiles WHERE "user" LIKE '%' || $1`,
 					params: [kit]
 				})
-			).toEqual([`event:sys_user:create:${kit}`]);
+			).toEqual([`write:sys_user:create:${kit}`]);
 		})
 	);
 

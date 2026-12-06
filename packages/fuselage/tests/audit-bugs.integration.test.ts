@@ -126,7 +126,7 @@ describe('bug 35: the stopping set is cleared on every exit', () => {
 						leases: 0,
 						actor: null,
 						starter: null,
-						trigger: { kind: 'system', cause: 'cron' }
+						trigger: { kind: 'system', cause: 'cron', zone: 'UTC', at: NOW }
 					};
 					// an idle cron slot: nothing written, so the executor returns before it settles the run
 					return yield* execute([row], { record: Effect.succeed(false), written: () => false });

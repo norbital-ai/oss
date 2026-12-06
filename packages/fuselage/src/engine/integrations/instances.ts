@@ -421,12 +421,16 @@ export const writeStatus = (instance: string, patch: { readonly [key: string]: J
 		capturePiece(c,
 			'status',
 			'sys_integration',
-			`UPDATE sys_integration i SET status = ${merged} || ${since}, revision = i.revision + 1 WHERE i.id = ${c.p(instance)} AND ${merged} IS DISTINCT FROM coalesce(i.status, '{}'::jsonb)`
+			`UPDATE sys_integration i SET status = ${merged} || ${since}, revision = i.revision + 1 WHERE i.id = ${c.p(instance)} AND ${merged} IS DISTINCT FROM coalesce(i.status, '{}'::jsonb)`,
+			{
+				returning: (before, after) =>
+					`coalesce(${after}.id, ${before}.id) AS id, to_jsonb(${before}) AS o, to_jsonb(${after}) AS n`
+			}
 		);
 		// a status that changed is a `sys_integration` update to its listeners, so a notice needs no sweep
 		const listening = triggers_of(manifest).writes.filter((w) => w.model === 'sys_integration');
 		if (listening.length > 0)
-			queue_events(c, listening, `${c.p(at)}::timestamptz`, `(SELECT 'sys_integration'::text AS c, id, 'update'::text AS op FROM status)`, 0);
+			queue_events(c, listening, `${c.p(at)}::timestamptz`, `(SELECT 'sys_integration'::text AS c, id, 'update'::text AS op, o, n FROM status)`, 0);
 		if (patch.state === 'connected')
 			enqueue(
 				c,

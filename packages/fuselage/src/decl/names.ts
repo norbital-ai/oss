@@ -5,6 +5,7 @@ import type { InitialStampFields } from '@norbital-ai/store/kind';
 import type { SystemNames } from '../system/names.ts';
 import type { BuiltinFields } from './builtin-fields.ts';
 import type { KeyFor, Simplify, ValueOf } from './fields.ts';
+import type { Zone } from './values.ts';
 import type { ExposureSpec, ModelSpec, NullableOfExpr } from './model.ts';
 import type { RelationshipData } from './model-data.ts';
 import type { ApprovalStep } from './access/policy.ts';
@@ -313,6 +314,52 @@ export type PeriodField<M> = OfKind<M, { kind: 'period' }>;
 export type FileField<M> = OfKind<M, { kind: 'file' }>;
 /** The `vector` fields of model `M`. */
 export type VectorField<M> = OfKind<M, { kind: 'vector' }>;
+/** Date fields and date-period bounds (`due_on`, `effective_range.from`, `effective_range.to`) of model `M`. */
+export type DateField<M> = {
+	[K in keyof Columns<M> & string]: Columns<M>[K] extends { kind: 'date' }
+		? K
+		: Columns<M>[K] extends { kind: 'period'; of: 'date' }
+			? `${K}.from` | `${K}.to`
+			: never;
+}[keyof Columns<M> & string];
+/** Instant fields and instant-period bounds (`last_ping_at`, `updated_at`, `slot.start`, `slot.end`) of model `M`. */
+export type InstantField<M> = {
+	[K in keyof Columns<M> & string]: Columns<M>[K] extends { kind: 'instant' }
+		? K
+		: Columns<M>[K] extends { kind: 'period'; of: 'instant' }
+			? `${K}.start` | `${K}.end`
+			: never;
+}[keyof Columns<M> & string];
+/** Own `zone` fields (`{ kind: 'text', format: 'zone' }`) of model `M`. */
+export type ZoneField<M> = {
+	[K in keyof OwnColumns<M> & string]: OwnColumns<M>[K] extends { kind: 'text'; format: 'zone' }
+		? K
+		: never;
+}[keyof OwnColumns<M> & string];
+type SingleTargetRef<M> = {
+	[R in keyof OneRels<M> & string]: [OneTarget<M, R>] extends [TargetName]
+		? IsUnion<OneTarget<M, R>> extends true
+			? never
+			: [R, OneTarget<M, R>]
+		: never;
+}[keyof OneRels<M> & string];
+type ZonePath1<M> =
+	| ZoneField<M>
+	| (SingleTargetRef<M> extends infer Pair
+			? Pair extends [infer R extends string, infer T extends TargetName]
+				? `${R}.${ZoneField<T>}`
+				: never
+			: never);
+type ZonePathOf<M> =
+	| ZonePath1<M>
+	| (SingleTargetRef<M> extends infer Pair
+			? Pair extends [infer R extends string, infer T extends TargetName]
+				? `${R}.${ZonePath1<T>}`
+				: never
+			: never);
+type ZonePathIndex = { [M in TargetName]: ZonePathOf<M> };
+/** A zone field on `M` or reached through up to two single-target refs (`time_zone`, `owner.time_zone`, `employment_id.entity_id.time_zone`). */
+export type ZonePath<M> = M extends TargetName ? ZonePathIndex[M] : never;
 /** The fields of `M` a text search reads: `text` and `enum`. */
 export type SearchableField<M> = OfKind<M, { kind: 'text' | 'enum' }>;
 /** Fields a read returns only when its `select` names them (a `get` returns them too): json, custom and file. */
@@ -448,6 +495,18 @@ export type IndexInput<M, I> = IndexesOf<M>[I & keyof IndexesOf<M>] extends { in
 export type HasSemantic<M> = ModelOf<M> extends { search: { semantic: object } } ? true : false;
 
 // ── rows ──
+/** The value of one column or FK of `M` when written (accepts `IanaZone` literals for `format: 'zone'` fields). */
+export type WriteColumnValue<M, P> = P extends keyof Columns<M>
+	? Columns<M>[P] extends { kind: 'text'; format: 'zone' }
+		? Columns<M>[P] extends { many: true }
+			? Columns<M>[P] extends { optional: true }
+				? readonly Zone[] | null
+				: readonly Zone[]
+			: Columns<M>[P] extends { optional: true }
+				? Zone | null
+				: Zone
+		: ColumnValue<M, P>
+	: ColumnValue<M, P>;
 /** The value of one column or FK of `M`. */
 export type ColumnValue<M, P> = P extends keyof OneRels<M>
 	? FkValue<OneRels<M>[P]>

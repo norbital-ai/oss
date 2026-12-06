@@ -827,33 +827,47 @@ describe('fuselage check', () => {
 				})
 			).toEqual(['check/act-split src/lib/bad.ts:3']);
 		});
-		it('ctx.wait outside a job automation (check/wait-job)', () => {
-			const body =
-				'export default automation({ run: function* (_, ctx) {\n\tyield* ctx.wait({ until: "2026-01-01T00:00:00Z" });\n} });';
+		it('validates time trigger and write trigger manifest rules', () => {
 			const m: EngineManifest = {
 				...emptyManifest,
+				policies: { p: { description: 'P', grants: {} } },
+				models: {
+					tasks: {
+						description: 'Tasks',
+						fields: {
+							due_on: { kind: 'date' },
+							status: { kind: 'enum', values: ['open', 'done'] }
+						}
+					}
+				},
 				automations: {
-					job: { description: 'j', policies: ['p'] },
-					call: { description: 'c', policies: ['p'], mode: 'call' }
+					bad_batch: {
+						description: 'Batch without write trigger',
+						policies: ['p'],
+						on: [{ model: 'tasks', at: 'due_on' }],
+						batch: '2s'
+					},
+					bad_enters: {
+						description: 'Enters without where',
+						policies: ['p'],
+						on: [{ model: 'tasks', changed: ['status'], enters: true }]
+					},
+					bad_time: {
+						description: 'Bad time field and offset',
+						policies: ['p'],
+						on: [{ model: 'tasks', at: 'due_on', time: '25:00', grain: '0s' }]
+					}
 				}
 			};
 			expect(
-				codes(
-					{
-						'src/automation/+job.automation.ts': body,
-						'src/automation/+call.automation.ts': body,
-						'src/data/model/x/+model.ts':
-							'const e = function* (_, ctx) {\n\tyield* ctx.wait({ until: u });\n};'
-					},
-					m,
-					[
-						{ role: 'automation', name: 'job', path: 'src/automation/+job.automation.ts' },
-						{ role: 'automation', name: 'call', path: 'src/automation/+call.automation.ts' }
-					]
-				)
+				checkRules(m, { automations: ['bad_batch', 'bad_enters', 'bad_time'] }, (_, name) => name)
+					.map((f) => `${f.code}:${f.path}`)
+					.sort()
 			).toEqual([
-				'check/wait-job src/automation/+call.automation.ts:2',
-				'check/wait-job src/data/model/x/+model.ts:2'
+				'automation/time:bad_time',
+				'automation/time:bad_time',
+				'automation/write:bad_batch',
+				'automation/write:bad_enters'
 			]);
 		});
 		it('catches invalid <Chart of="model"> measures and bare-string order_by arrays', () => {

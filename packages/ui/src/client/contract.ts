@@ -118,7 +118,7 @@ export type RunHandle = Effect.Effect<ActSuccess, ActFailure> & {
 /** In-request automation output, with no durable run identity. */
 export type CallHandle = Effect.Effect<Value | undefined, ActFailure> & { readonly mode: 'call'; readonly automation: string };
 export type AutomationHandle = RunHandle | CallHandle;
-export type RunStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'stopped' | 'skipped';
+export type RunStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'stopped' | 'skipped';
 /** A run row as its viewer may read it. */
 export type RunRow = {
 	id: string;

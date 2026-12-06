@@ -40,7 +40,7 @@ describe('built-in retention', () => {
 		)
 	);
 
-	it.live('finished runs past 90 days go; running, waiting and recent ones stay', () =>
+	it.live('finished runs past 90 days go; running, queued and recent ones stay', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { t, pruner } = yield* workspace;
@@ -48,12 +48,12 @@ describe('built-in retention', () => {
 					('old_done', 'x', '{}', '2026-01-01', 'cron', 0, 'succeeded', '2026-01-01'),
 					('old_failed', 'x', '{}', '2026-01-01', 'cron', 0, 'failed', '2026-01-02'),
 					('old_running', 'x', '{}', '2026-01-01', 'cron', 0, 'running', NULL),
-					('old_waiting', 'x', '{}', '2027-01-01', 'cron', 0, 'waiting', NULL),
+					('old_queued', 'x', '{}', '2027-01-01', 'cron', 0, 'queued', NULL),
 					('young_done', 'x', '{}', '2026-09-01', 'cron', 0, 'succeeded', '2026-09-01')`);
 				yield* pruner.prune(Date.parse(NOW));
 				expect(yield* ids(t, `SELECT id FROM sys_run WHERE automation = 'x' ORDER BY id`)).toEqual([
+					'old_queued',
 					'old_running',
-					'old_waiting',
 					'young_done'
 				]);
 			})

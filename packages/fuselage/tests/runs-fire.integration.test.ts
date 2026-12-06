@@ -92,7 +92,7 @@ const manifest = {
 		},
 		peek: {
 			description: 'Counts the quotes',
-			on: [{ cron: '@daily', tz: 'Asia/Singapore' }],
+			on: [{ cron: '@daily', zone: 'Asia/Singapore' }],
 			output: { kind: 'int' },
 			policies: ['ops']
 		},
@@ -213,7 +213,7 @@ layer(Fixture, { excludeTestServices: true })('crons on the host clock', (it) =>
 						attempts: 1,
 						at_slot: true,
 						starter: null,
-						trigger: { kind: 'system', cause: 'cron' }
+						trigger: { kind: 'system', cause: 'cron', zone: 'UTC', at: SLOT }
 					}
 				]);
 				// the run held `ops` as the system; its body read the cron as its trigger
@@ -296,7 +296,7 @@ layer(Fixture, { excludeTestServices: true })('crons on the host clock', (it) =>
 					);
 				});
 			const heard = sql(
-				`SELECT trigger FROM sys_run WHERE automation = 'heard' AND cause = 'event'`
+				`SELECT trigger FROM sys_run WHERE automation = 'heard' AND cause = 'write'`
 			);
 			const earlier = (yield* heard).length;
 			expect(yield* fire('products.sync.erp', atMinutes(100))).toEqual({ ran: true });
@@ -306,7 +306,7 @@ layer(Fixture, { excludeTestServices: true })('crons on the host clock', (it) =>
 			const runs = yield* heard;
 			expect(runs).toHaveLength(earlier + 1);
 			expect(runs).toContainEqual({
-				trigger: { kind: 'system', cause: 'event', model: 'sys_integration', verb: 'update', records: ['erp1'] }
+				trigger: { kind: 'system', cause: 'write', model: 'sys_integration', verb: 'update', records: ['erp1'] }
 			});
 			const [integration] = yield* sql(
 				`SELECT revision, status FROM sys_integration WHERE id = 'erp1'`

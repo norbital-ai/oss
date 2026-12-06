@@ -57,10 +57,15 @@ export const EngineActorSchema = Schema.Union([
 	Schema.Struct({ kind: Schema.Literal('system'), run: Schema.String, by: RunBy })
 ]);
 const SystemTrigger = [
-	Schema.Struct({ kind: Schema.Literal('system'), cause: Schema.Literal('cron') }),
 	Schema.Struct({
 		kind: Schema.Literal('system'),
-		cause: Schema.Literals(['effect', 'event']),
+		cause: Schema.Literal('cron'),
+		zone: Schema.String,
+		at: Schema.String
+	}),
+	Schema.Struct({
+		kind: Schema.Literal('system'),
+		cause: Schema.Literals(['effect', 'write']),
 		model: Schema.String,
 		verb: Schema.Literals(['create', 'update', 'delete']),
 		records: Schema.Array(Schema.String),
@@ -68,13 +73,18 @@ const SystemTrigger = [
 	}),
 	Schema.Struct({
 		kind: Schema.Literal('system'),
-		cause: Schema.Literal('wake'),
-		key: Schema.NullOr(Schema.String),
-		scheduled_at: Schema.String
+		cause: Schema.Literal('time'),
+		model: Schema.String,
+		field: Schema.String,
+		records: Schema.Array(Schema.String),
+		offset: Schema.String,
+		at: Schema.String
 	}),
 	Schema.Struct({
 		kind: Schema.Literal('system'),
 		cause: Schema.Literal('schedule'),
+		key: Schema.NullOr(Schema.String),
+		at: Schema.String,
 		by: Schema.optionalKey(
 			Schema.Union([
 				Schema.Struct({ automation: Schema.String, run: Schema.String }),

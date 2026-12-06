@@ -7,6 +7,7 @@ import { SYSTEM } from '../../system/index.ts';
 import { Effect, FileSystem, Schema, Stream } from 'effect';
 import { literal } from '@norbital-ai/store';
 import { enqueue } from '../runs/queue.ts';
+import { reconcileTimers } from '../runs/timers.ts';
 import { CapturedResult, nativeCommit } from '../db/captured.ts';
 import { Chain } from './sql.ts';
 import type { Json } from '../../decl/values.ts';
@@ -39,7 +40,7 @@ export type Pack = {
 export const IDENTITY = ['sys_team', 'sys_user', 'sys_integration'] as const;
 const IDENTITY_COLUMNS = {
 	sys_team: ['id', 'name', 'parent', 'policies'],
-	sys_user: ['id', 'name', 'email', 'kind', 'active', 'admin', 'team', 'phone', 'telegram', 'slack', 'discord'],
+	sys_user: ['id', 'name', 'email', 'kind', 'active', 'admin', 'team', 'phone', 'telegram', 'slack', 'discord', 'time_zone'],
 	sys_integration: ['id', 'integration', 'name', 'owner', 'active', 'configuration']
 } satisfies Record<(typeof IDENTITY)[number], readonly string[]>;
 /**
@@ -358,6 +359,7 @@ export const packLoader = Effect.fn('Fuselage.packLoader')(function* (
 		}
 		if (yield* restore.step) return 'more' as const;
 		yield* embed;
+		yield* reconcileTimers(m, db, now);
 		phase = 'loaded';
 		return 'loaded' as const;
 	});

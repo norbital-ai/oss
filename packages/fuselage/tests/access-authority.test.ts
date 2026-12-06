@@ -307,7 +307,7 @@ describe('engine/access: Authority', () => {
 				check: false
 			}
 		]);
-		expect(required(admin.models.sys_user).update).toEqual([{ policy: '$personal', columns: { sys_user: ['name', 'preferences'] }, check: false }]); // protected identity fields keep their native admin verbs
+		expect(required(admin.models.sys_user).update).toEqual([{ policy: '$personal', columns: { sys_user: ['name', 'preferences', 'time_zone'] }, check: false }]); // protected identity fields keep their native admin verbs
 	});
 
 	it("update reaches its own policy's default scope, else that policy's named outputs; never another policy's", () => {

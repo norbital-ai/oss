@@ -148,8 +148,6 @@ const MESSAGES = {
 	'run.start': 'Start',
 	'run.starting': 'Starting…',
 	'run.unavailable': 'Run {id} started; its status is not readable here.',
-	'run.waiting': 'Waiting for an event to resume it',
-	'run.waitingUntil': 'Resumes {at}',
 	'summary.files': '{count} files',
 	'summary.noFiles': 'No files',
 	'summary.none': 'None',

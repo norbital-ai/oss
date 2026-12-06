@@ -40,7 +40,7 @@ const GUEST_SOURCE = /\/build\/engine\/(?:guest\/prelude|agent\/run-js-node)\.js
 const SQL_SOURCE =
 	/\/build\/(?:schema\/(?:json|rules)|migration-introspect|engine\/schema\/audit-sql)\.js$/;
 /** Pure JSON data modules packed once with DEFLATE to keep `build/cell.js` well under budget. */
-const JSON_SOURCE = /\/build\/(?:engine\/agent\/skills\.generated|system\/index)\.js$/;
+const JSON_SOURCE = /\/build\/(?:engine\/agent\/skills\.generated|system\/index|(?:shell\/)?i18n-zh)\.js$/;
 const stripped = (source: string) => {
 	// a function body (the prelude returns its hooks), so a top-level `return` parses
 	const { code, errors } = minifySync('guest.js', `function __guest(){${source}\n}`, {

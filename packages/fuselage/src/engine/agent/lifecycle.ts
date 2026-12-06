@@ -286,7 +286,7 @@ ON CONFLICT (once) DO NOTHING`
 			sql(
 				`SELECT r.id::text AS id, r.automation, r.state, r.error->>'message' AS error,
 				coalesce(r.trigger->'agent'->>'conversation', r.input->>'conversation') AS conversation
-				FROM sys_run r WHERE r.id::text IN (SELECT jsonb_array_elements_text($1::jsonb)) AND r.state NOT IN ('queued', 'running', 'waiting')
+				FROM sys_run r WHERE r.id::text IN (SELECT jsonb_array_elements_text($1::jsonb)) AND r.state NOT IN ('queued', 'running')
 				AND ((r.trigger->'agent'->>'conversation' IS NOT NULL
 				AND NOT EXISTS (SELECT 1 FROM sys_message m WHERE m.conversation = r.trigger->'agent'->>'conversation' AND m.meta->>'run' = r.id::text))
 				OR (r.automation = '${TURN_RUN}' AND r.state = 'failed'))`,

@@ -180,6 +180,7 @@ it.effect('the declaration functions are documented, and spec parameters list th
 		'instance_id',
 		'integration',
 		'is_instance',
+		'is_zone',
 		'mcp',
 		'messages',
 		'model',

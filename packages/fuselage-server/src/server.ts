@@ -433,6 +433,13 @@ export const ServerLive = (options: ServeOptions) =>
 			const admitted = yield* envelope(options.maxConcurrent ?? 8);
 			yield* Deferred.succeed(generation, { workspace, admitted });
 			yield* call((signal) => links.resume({ signal }));
+			// Kick one startup wake so lazy `runs.boot` recovers crashed runs, fires overdue `fus_timer`/`sys_run` rows,
+			// and settles in-memory `scope_deadlines` with the next future timer without waiting for an HTTP request.
+			yield* Effect.forkScoped(
+				admitted
+					.admit(1, call((signal) => workspace.wake({ signal })))
+					.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
+			);
 			const crons = yield* call(() => workspace.crons());
 			yield* cron_clock({
 				crons: Effect.succeed(crons),

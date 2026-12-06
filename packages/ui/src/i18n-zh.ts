@@ -164,8 +164,6 @@ export const VIEW_ZH = {
 	'ui.run.attempt': '第 {n} 次尝试',
 	'ui.run.download': '下载 {name}',
 	'ui.run.none': '暂无运行记录',
-	'ui.run.waiting': '等待事件以继续',
-	'ui.run.waitingUntil': '将于 {at} 继续',
 	'ui.view.group.actions': '操作',
 	'ui.view.deleteBody': '此操作无法撤销。',
 	'ui.view.deleteApproval': '此操作需要审批；批准前记录将保留。',

@@ -21,6 +21,8 @@ export const CommitAnswer = Schema.Struct({
 	outcome: Schema.NullOr(WriteOutcome),
 	captured: Schema.Array(Captured),
 	next_due: Schema.NullOr(Schema.String),
+	timer_disarmed: Schema.optionalKey(Schema.Boolean),
+	settled_due: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	changed_instances: Schema.Array(Schema.String),
 	approval_decided: Schema.optionalKey(Schema.Number),
 	read_guards_applied: Schema.optionalKey(Schema.Boolean),

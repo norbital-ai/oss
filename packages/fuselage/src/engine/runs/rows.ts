@@ -12,9 +12,9 @@ import { storedInstant } from '@norbital-ai/host-api';
 import type { Chain } from '../write/sql.ts';
 import { RunAttempt, RunError } from './attempt.ts';
 
-/** A suspended run still owns work; only its eventual settlement completes a watcher. */
+/** A queued or running run still owns work; only its eventual settlement completes a watcher. */
 export const runPending = (state: string): boolean =>
-	state === 'queued' || state === 'running' || state === 'waiting';
+	state === 'queued' || state === 'running';
 
 /** Native run captures include the same timestamp and trigger-name projection as an authorized read. */
 export const runPiece = (c: Chain, name: string, statement: string, options: { readonly returning?: string } = {}): string =>
@@ -46,7 +46,6 @@ export const RowSchema = Schema.Struct({
 	actor: Schema.NullOr(Schema.String),
 	starter: Schema.NullOr(HolderSchema),
 	trigger: Schema.NullOr(RunTriggerSchema),
-	wait: Schema.optionalKey(Schema.Json),
 	progress: Schema.optionalKey(Schema.Json)
 });
 export type Row = typeof RowSchema.Type;

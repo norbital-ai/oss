@@ -13,16 +13,27 @@ export function duration(value: string): number {
 		throw FuselageError.make('invalid', 'decode', `'${value}' is not a duration`);
 	return seconds * 1_000;
 }
+/** Retry backoff scheduling: exact under 5 minutes, 5-minute buckets beyond. */
 export const due_at = (now: number, at: number): number =>
 	at - now < BUCKET_MS ? at : Math.ceil(at / BUCKET_MS) * BUCKET_MS;
-/** Exact 1-second resolution wakeup with a minimum future floor so `ctx.wake` never tight-loops synchronously. */
-export const exact_due_at = (now: number, at: number): number =>
-	Math.max(Math.ceil(at / 1_000) * 1_000, now + EXACT_FLOOR_MS);
+/** Schedule due time: exact (1s resolution, never earlier than `at`) unless `grainSeconds > 0`, which rounds up to the next grain multiple. */
 export const schedule_due_at = (
 	now: number,
 	at: number,
-	precision: 'exact' | 'bucket' = 'bucket'
-): number => (precision === 'exact' ? Math.max(Math.ceil(at / 1_000) * 1_000, now) : due_at(now, at));
+	grainSeconds: number = 0
+): number => {
+	const target =
+		grainSeconds > 0
+			? Math.ceil(at / (grainSeconds * 1_000)) * (grainSeconds * 1_000)
+			: Math.ceil(at / 1_000) * 1_000;
+	return Math.max(target, now);
+};
+/** Self-continuation floor so rapid self-schedules cannot spin synchronously. */
+export const self_schedule_due_at = (
+	now: number,
+	at: number,
+	grainSeconds: number = 0
+): number => Math.max(schedule_due_at(now, at, grainSeconds), now + EXACT_FLOOR_MS);
 export const iso = (ms: number): string => new Date(ms).toISOString();
 /** What an edge evaluates a read's time variables at: its day and instant, and its actor where it is known. */
 type VarsAt = {
@@ -32,10 +43,7 @@ type VarsAt = {
 };
 /**
  * A read's time variables at the edge — a `{ var }` CEL expression reading `today` (the workspace-zone date) or `now`
- * (the instant): `{ var: 'today - days(7)' }`, `{ var: 'start_of_month(today)' }` — as the literals they are at `at`. The
- * wire and the store never carry a time variable: the agent's read and a described filter materialize before lowering;
- * a page materializes at `fuselage.clock`. An actor-only variable stays for the read to bind; a faulty one stays for
- * the read to refuse.
+ * (the instant): `{ var: 'today - days(7)' }`, `{ var: 'start_of_month(today)' }` — as the literals they are at `at`.
  */
 export function materialize(v: Json, at: VarsAt): Json {
 	if (v === null || typeof v !== 'object') return v;

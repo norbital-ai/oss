@@ -122,7 +122,7 @@ type Dec = Decimal;
 type Flat<T> = { [K in keyof T]: T[K] };
 is<Eq<keyof CreateInput<'orders'>, 'customer' | 'note' | 'due' | 'lines'>>();
 is<Eq<CreateInput<'orders'>['customer'], Id<'customers'>>>();
-is<Eq<CreateInput<'orders'>['due'], PlainDate | DateLiteral | null | undefined>>();
+is<Eq<CreateInput<'orders'>['due'], PlainDate | null | undefined>>();
 is<
 	Eq<
 		Flat<NonNullable<CreateInput<'orders'>['lines']>[number]>,

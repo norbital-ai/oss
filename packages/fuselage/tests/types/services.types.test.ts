@@ -191,7 +191,15 @@ is<Eq<Answer<LiveShape['register']>, Effect.Effect<void, EngineError>>>();
 is<Eq<Answer<LiveShape['authorityOf']>, Effect.Effect<Option.Option<Authority>>>>();
 
 // ── runs, handlers, the bottom services ──
-is<Eq<WakeShape, { readonly at: (at: string) => Effect.Effect<void> }>>();
+is<
+	Eq<
+		WakeShape,
+		{
+			readonly at: (at: string) => Effect.Effect<void>;
+			readonly settle: (at: string | null) => Effect.Effect<void>;
+		}
+	>
+>();
 is<Eq<Args<TurnsShape['drain']>, [conversation: string, via: TurnVia]>>();
 is<Eq<TurnVia, 'Agent' | 'Envoy'>>();
 is<
@@ -265,7 +273,7 @@ is<
 is<
 	Eq<
 		Exclude<CrossCall['_tag'], FacilityCall['_tag']>,
-		'read' | 'act' | 'schedule' | 'unschedule' | 'wake' | 'notify' | 'send' | 'request' | 'progress' | 'wait' | 'scan.checkpoint' | 'file.emit'
+		'read' | 'act' | 'schedule' | 'unschedule' | 'notify' | 'send' | 'request' | 'progress' | 'scan.checkpoint' | 'file.emit'
 	>
 >();
 is<

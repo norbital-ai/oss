@@ -308,7 +308,11 @@ export function describeWorkspace(
 		const spec = m.automations[name];
 		if (spec === undefined) return name;
 		const on = (spec.on ?? []).map((x) =>
-			'cron' in x ? `cron ${x.cron}` : `on ${x.model} ${x.verbs.join('|')}`
+			'cron' in x
+				? `cron ${x.cron}`
+				: 'at' in x
+					? `at ${x.model}.${x.at}`
+					: `on ${x.model} ${(x.verbs ?? ['create', 'update', 'delete']).join('|')}`
 		);
 		return `${automationSignature(m, name)} "${spec.description}"${on.length === 0 ? '' : ` · ${on.join(', ')}`}${spec.agent === undefined ? '' : ` · agent ${spec.agent}`}`;
 	};
@@ -527,7 +531,7 @@ const RunsNode = Schema.Struct({
 	id: Schema.optionalKey(Schema.String),
 	automation: Schema.optionalKey(Schema.String),
 	status: Schema.optionalKey(
-		Schema.Literals(['queued', 'running', 'waiting', 'succeeded', 'failed', 'cancelled', 'skipped'])
+		Schema.Literals(['queued', 'running', 'succeeded', 'failed', 'cancelled', 'skipped'])
 	),
 	cause: Schema.optionalKey(Schema.String),
 	since: Schema.optionalKey(Instant),

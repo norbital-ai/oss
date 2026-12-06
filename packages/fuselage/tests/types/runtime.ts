@@ -268,19 +268,13 @@ automation({
 		const trigger = ctx.trigger;
 		if (trigger.kind === 'person')
 			void (trigger.actor satisfies Exclude<Actor, { kind: 'system' }>);
-		else void (trigger.cause satisfies 'cron' | 'webhook' | 'effect' | 'event' | 'schedule' | 'wake');
+		else void (trigger.cause satisfies 'cron' | 'webhook' | 'effect' | 'write' | 'time' | 'schedule');
 		void (ctx.trigger.id satisfies Id<'sys_run'>);
-		// B2d reactive deadlines: ctx.wake, ctx.unschedule, schedule conflict/precision
-		yield* ctx.wake(ctx.now);
-		yield* ctx.wake(null);
-		yield* ctx.wake({ var: 'now + minutes(10)' }, { key: 'horizon', conflict: 'earliest' });
-		yield* ctx.wake(null, { key: 'horizon' });
-		// @ts-expect-error B2e wake rejects input on an automation that declares none
-		yield* ctx.wake(ctx.now, { input: { bad: true } });
+		// B2d reactive schedules: ctx.schedule (Instant | LocalTime, conflict, grain) & ctx.unschedule
 		yield* ctx.unschedule('nightly', 'horizon');
 		// @ts-expect-error B2f unschedule rejects unknown automation
 		yield* ctx.unschedule('nigthly', 'horizon');
-		yield* ctx.schedule('nightly', {}, { at: { var: 'now + minutes(5)' }, key: 'k', conflict: 'earliest', precision: 'exact' });
+		yield* ctx.schedule('nightly', {}, { at: { day: ctx.today, time: '09:00', zone: 'Asia/Singapore' }, key: 'k', conflict: 'earliest', grain: '5min' });
 		// @ts-expect-error B2b an approval role resolves only in a model effect's approval event
 		yield* ctx.notify({ title: 'x', to: ['requester'] });
 		// @ts-expect-error B2c server code starts runs only with schedule
@@ -545,9 +539,9 @@ automation({
 // prettier-ignore
 automation({ description: 'x', mode: 'call', policies: ['sales_rep'], input: { rows: { kind: 'rows', of: 'missing_model' } }, run: function* () {} });
 
-// ── reactive deadlines: top-level `batch`, narrowed `ctx.trigger`, typed `ctx.wake` input, no `wake`/`batch` on `mode: 'call'` ──
+// ── reactive triggers: top-level `batch`, narrowed `ctx.trigger` (`write` / `schedule`) ──
 automation({
-	description: 'Watch orders with batch window and typed wake input',
+	description: 'Watch orders with batch window and typed schedule',
 	input: { order: { kind: 'ref', to: 'orders', optional: true } },
 	on: [
 		{ model: 'orders', verbs: ['create', 'update'] },
@@ -556,25 +550,24 @@ automation({
 	batch: '2s',
 	policies: ['sales_rep'],
 	run: function* (input, ctx) {
-		if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'event') {
+		if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'write') {
 			is<Eq<typeof ctx.trigger.model, 'orders' | 'customers'>>();
 			if (ctx.trigger.model === 'orders') {
 				is<Eq<typeof ctx.trigger.records, readonly Id<'orders'>[]>>();
 				const first = ctx.trigger.records[0];
 				if (first !== undefined) {
-					yield* ctx.wake(ctx.now, { key: `order:${first}`, input: { order: first } });
-					// @ts-expect-error wake input field type must match declared input
-					yield* ctx.wake(ctx.now, { key: `order:${first}`, input: { order: 123 } });
+					yield* ctx.schedule('render', { order: first }, { key: `order:${first}`, at: ctx.now });
+					// @ts-expect-error schedule input field type must match declared input
+					yield* ctx.schedule('render', { order: 123 }, { key: `order:${first}` });
 				}
 			}
 			void (ctx.trigger.overflow satisfies true | undefined);
 		}
-		if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'wake') {
+		if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'schedule') {
 			is<Eq<typeof ctx.trigger.key, string | null>>();
-			is<Eq<typeof ctx.trigger.scheduled_at, Instant>>();
+			is<Eq<typeof ctx.trigger.at, Instant>>();
 			void input.order;
 		}
-		yield* ctx.wake(null);
 	}
 });
 automation({

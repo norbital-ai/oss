@@ -31,6 +31,8 @@ export default bind_system_model('sys_user')({
 		slack: { kind: 'text', optional: true },
 		/** Their Discord user id (a snowflake), as `slack` for a Discord connection. */
 		discord: { kind: 'text', optional: true },
+		/** Their preferred IANA time zone (`Asia/Singapore`, …); null falls back to the workspace's zone. */
+		time_zone: { kind: 'text', format: 'zone', optional: true },
 		revision: { kind: 'int', default: 1 },
 		created_at: { kind: 'instant', default: { var: 'now' } },
 		/** Their last visit of their own, to the hour; an impersonator or an agent is not them. */
@@ -49,9 +51,9 @@ export default bind_system_model('sys_user')({
 	outputs: {
 		default: { fields: 'all' },
 		directory: { fields: ['name'] },
-		personal: { fields: ['name', 'preferences', 'revision'] }
+		personal: { fields: ['name', 'preferences', 'time_zone', 'revision'] }
 	},
-	update: { fields: ['name', 'preferences'] },
+	update: { fields: ['name', 'preferences', 'time_zone'] },
 	indexes: {
 		by_expression: { on: [{ lower: 'email' }], unique: true },
 		by_phone_key: { on: ['phone_key'], unique: true },

@@ -41,9 +41,9 @@ const touched = (m: EngineManifest, cat: Catalog, c: Chain, source: string, deci
 		)
 	].join(' UNION ');
 };
-/** A checkpoint entry for each row `x` of `source`: its revision before this statement (null: it did not exist). */
+/** A checkpoint entry for each row `x` of `source`: its revision and row image before this statement (null: it did not exist). */
 export const checkpoint = (x: string) =>
-	`jsonb_build_object('collection', ${x}.c, 'id', ${x}.id, 'op', ${x}.op, 'before', CASE WHEN ${x}.o IS NULL THEN NULL ELSE coalesce((${x}.o->>'revision')::int, ${x}.revision - 1) END)`;
+	`jsonb_build_object('collection', ${x}.c, 'id', ${x}.id, 'op', ${x}.op, 'before', CASE WHEN ${x}.o IS NULL THEN NULL ELSE coalesce((${x}.o->>'revision')::int, ${x}.revision - 1) END, 'o', ${x}.o)`;
 const held = (records: string, c: string, id: string) =>
 	`EXISTS (SELECT 1 FROM jsonb_array_elements(${records}) r WHERE r ->> 'collection' = ${c} AND r ->> 'id' = ${id})`;
 

@@ -124,9 +124,9 @@ export const RETENTION_DEFAULTS: Retention = Schema.decodeUnknownSync(Retention)
 export const RunCause = Schema.Literals([
 	'cron',
 	'effect',
-	'event',
+	'write',
+	'time',
 	'schedule',
-	'wake',
 	'start',
 	'retry',
 	'handoff',
@@ -141,7 +141,6 @@ export type RunCause = typeof RunCause.Type;
 export const RunState = Schema.Literals([
 	'queued',
 	'running',
-	'waiting',
 	'succeeded',
 	'failed',
 	'stopped',

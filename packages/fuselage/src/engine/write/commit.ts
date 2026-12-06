@@ -23,6 +23,8 @@ import { toOwnSql } from '../access/pred.ts';
 import type { Where } from '@norbital-ai/store/kind';
 import { q, cells, null_row_sql, type Catalog } from '@norbital-ai/store';
 import { enqueue, next_due, PARTS, PARTS_TABLE, queue_effects, type Writer } from '../runs/queue.ts';
+import { compileTimers, settledTimerDueSql, timerDisarmedSql } from '../runs/timers.ts';
+import { is_zone } from '../../decl/zones.ts';
 import { syncOutboxPiece } from '../sync/write.ts';
 import { purgeProposals } from '../approvals/erase.ts';
 import {
@@ -621,8 +623,43 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 			...(hit === null ? [] : [`SELECT id,records FROM ${hit}`]),
 			...(mode.kind === 'approval' ? ['SELECT id,records FROM ap_state'] : [])
 		];
-		queue_effects(m, c, x.now, x.writer, own, x.key, requests.length === 0 ? null : c.cte('effect_requests', requests.join(' UNION ALL ')),
-			part === undefined ? undefined : { index: part.index, last: part.last });
+		const touchedModels = part === undefined ? new Set(pieces.map((p) => p.table)) : undefined;
+		const allWrites = part?.act ?? x.writes;
+		const dynamicCrons = compileTimers(m).dynamicCrons;
+		let writtenZones: Map<string, Set<string>> | undefined;
+		if (dynamicCrons.length > 0) {
+			for (const dc of dynamicCrons) {
+				for (const w of allWrites) {
+					if (w.model !== dc.model || w.op === 'delete') continue;
+					const src = w.op === 'create' ? w.values : w.set;
+					const val = src[dc.column] ?? src[dc.field];
+					if (typeof val === 'string' && is_zone(val)) {
+						writtenZones ??= new Map();
+						const key = `${dc.model}.${dc.column}`;
+						let set = writtenZones.get(key);
+						if (set === undefined) {
+							set = new Set();
+							writtenZones.set(key, set);
+						}
+						set.add(val);
+					}
+				}
+			}
+		}
+		queue_effects(
+			m,
+			c,
+			x.now,
+			x.writer,
+			own,
+			x.key,
+			requests.length === 0 ? null : c.cte('effect_requests', requests.join(' UNION ALL ')),
+			part === undefined ? undefined : { index: part.index, last: part.last },
+			{
+				...(touchedModels === undefined ? {} : { touchedModels }),
+				...(writtenZones === undefined ? {} : { writtenZones })
+			}
+		);
 	}
 	// a sync write is irreversible: a record an approval request holds queues only once it is approved (approvals.ts),
 	// generic rollback skips this hook; the sync rollback owner explicitly queues its peers' recovery images
@@ -675,6 +712,7 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 	json_build_object('model', c, 'id', id, 'op', op, 'revision', revision, 'transaction', pg_current_xact_id()::text,
 	'old', ${storedImageSql(cat, tables, 'o')}, 'new', ${storedImageSql(cat, tables, 'n')}, 'cause', cause) AS v FROM allp
 	UNION ALL SELECT 1, e.ord, e.v::json FROM jsonb_array_elements(${captureRows(c)}) WITH ORDINALITY AS e(v, ord)) x) AS captured, ${next_due(c)} AS next_due,
+	${timerDisarmedSql(c)} AS timer_disarmed, (${settledTimerDueSql(c, next_due(c))})::text AS settled_due,
 	(SELECT coalesce(jsonb_agg(id), '[]'::jsonb) FROM allp WHERE c = 'sys_integration'
 	AND (o IS NULL OR n IS NULL OR (o->'configuration', o->'active', o->'integration', o->'import_start')
 	IS DISTINCT FROM (n->'configuration', n->'active', n->'integration', n->'import_start'))) AS changed_instances, ${x.readGuards === undefined ? 'false' : GATED} AS read_guards_applied${mode.kind === 'approvalDecision' ? ', (SELECT count(*) FROM up)::int AS approval_decided' : ''}${
@@ -968,6 +1006,9 @@ export const runCommit = Effect.fn('Fuselage.runCommit')(function* (
 							parts
 								.flatMap((part) => (part === undefined || part.next_due === null ? [] : [part.next_due]))
 								.sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null,
+						...(parts.some((part) => part?.timer_disarmed === true)
+							? { timer_disarmed: true, settled_due: last.settled_due ?? null }
+							: {}),
 						changed_instances: [...new Set(parts.flatMap((part) => part?.changed_instances ?? []))],
 						...(last.audited === undefined
 							? {}
@@ -1052,12 +1093,13 @@ export const executeCommit = Effect.fn('Fuselage.executeCommit')(function* (
 
 /** SQL owns what was queued and which links changed; publish only after its successful commit. */
 export const committed: (
-	answer: Pick<CommitAnswer, 'captured' | 'next_due' | 'changed_instances'>
+	answer: Pick<CommitAnswer, 'captured' | 'next_due' | 'changed_instances' | 'timer_disarmed' | 'settled_due'>
 ) => Effect.Effect<number, never, Live | Wake | Links> = Effect.fn('Fuselage.committed')(function* (
-	answer: Pick<CommitAnswer, 'captured' | 'next_due' | 'changed_instances'>
+	answer: Pick<CommitAnswer, 'captured' | 'next_due' | 'changed_instances' | 'timer_disarmed' | 'settled_due'>
 ) {
 	const live = yield* Live;
-	if (answer.next_due !== null) yield* (yield* Wake).at(answer.next_due);
+	if (answer.timer_disarmed === true) yield* (yield* Wake).settle(answer.settled_due ?? null);
+	else if (answer.next_due !== null) yield* (yield* Wake).at(answer.next_due);
 	if (answer.changed_instances.length > 0) {
 		const links = yield* Links;
 		yield* Effect.forEach(answer.changed_instances, (instance) => links.changed(instance), {

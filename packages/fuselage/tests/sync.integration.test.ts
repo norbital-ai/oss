@@ -3,7 +3,7 @@ import { describe, expect, it } from '@effect/vitest';
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Schema, Scope } from 'effect';
 import { afterAll } from 'vitest';
 import { DbError, FacilityFailure, type Lock, type RawDb } from '@norbital-ai/host-api';
-import type { Json } from '../src/decl/values.ts';
+import { Instant, type Json } from '../src/decl/values.ts';
 import { TenantDb, type TenantDbShape } from '../src/engine/db/tenant-db.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { Identity, RunHandlers, Runs, Callables } from '../src/engine/services.ts';
@@ -842,7 +842,7 @@ describe('durable model sync', () => {
 					const delivery = {
 						kind: 'webhook' as const,
 						id: 'delivery',
-						at: new Date(f.t.clock.now()).toISOString(),
+						at: Instant.unsafe(f.t.clock.now()),
 						headers: {},
 						body: {}
 					};

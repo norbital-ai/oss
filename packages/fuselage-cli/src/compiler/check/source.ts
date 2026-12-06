@@ -1,7 +1,7 @@
 // The source checks: foot-guns whose types pass and whose runtime is wrong, read from each `src/**` module's syntax
 // (a component's `<script>` blocks included) with the parser the bundle stage uses, plus static Svelte markup guards.
 // A `try` around a `yield*`, a read in a write callback's loop, `set ?? before`, a retried run's unkeyed `act`, two
-// acts one after another (separate commits), a `ctx.wait` outside a job, and UX/layout invariants on `.svelte` files.
+// acts one after another (separate commits) and UX/layout invariants on `.svelte` files.
 import { Result } from 'effect';
 import { parse as parseSvelte, type AST } from 'svelte/compiler';
 import { parseSync, Visitor, type ESTree } from 'vite';
@@ -1188,8 +1188,6 @@ export function sourceRules(
 		const isCatalog = catalogPaths.has(path);
 		const retried =
 			file?.role === 'automation' && m.automations[file.name]?.retry !== undefined;
-		// only a job's run waits: a call, an effect or any other body has no run to wait in
-		const waits = file?.role === 'automation' && m.automations[file.name]?.mode !== 'call';
 		const isServer = !path.endsWith('.svelte') && !path.startsWith('src/agent/skill/');
 		const lines = text.split('\n');
 		const lineOf = (at: number) => text.slice(0, at).split('\n').length;
@@ -1326,10 +1324,6 @@ export function sourceRules(
 					}
 					if (EXTERNAL_IO.test(callee)) externalIo.push(n.start);
 					if (callee === 'ctx.act') actCalls.push({ span: n, keyed: n.arguments.length >= 2 });
-					if (callee === 'ctx.wait' && !waits)
-						at('wait-job', n, 'ctx.wait waits in a job automation only: a call, an effect or another body has no run to wait in');
-					if (callee === 'ctx.wake' && !waits)
-						at('wake-job', n, 'ctx.wake wakes a job automation only: a call, an effect or another body has no run to wake');
 					if (callee === 'ctx.act' && retried && n.arguments.length === 1)
 						at('act-retry-key', n, 'a retried run repeats an act without a key: pass { key }');
 					if (path.endsWith('.svelte') && callee === '$derived' && n.arguments.length === 1) {

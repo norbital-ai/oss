@@ -25,10 +25,10 @@ export const settledRun = Effect.fnUntraced(function* (
 	const row = rows[0];
 	if (row === undefined)
 		return yield* Effect.fail(new KitInvalid({ message: 'Fixture run is missing.' }));
-	if (['queued', 'running', 'waiting'].includes(row.state))
+	if (['queued', 'running'].includes(row.state))
 		return yield* Effect.fail(
 			new KitInvalid({
-				message: `Run ${id} is ${row.state}; advance the test clock or provide its awaited event before asserting settlement.`
+				message: `Run ${id} is ${row.state}; advance the test clock before asserting settlement.`
 			})
 		);
 	return row;

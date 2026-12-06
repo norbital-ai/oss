@@ -33,6 +33,7 @@ import * as HttpServerResponse from 'effect/http/HttpServerResponse';
 import type { Json } from '../decl/values.ts';
 import { RateWindows } from '../engine/access/rate.ts';
 import { triggers_of } from '../engine/runs/queue.ts';
+import { branchNextDue } from '../engine/runs/timers.ts';
 import { captureIdentity, restoreIdentity } from '../engine/identity/maintenance.ts';
 import {
 	founder_bootstrap,
@@ -644,6 +645,7 @@ const branch = Effect.fn('fuselage.hostApi.branch')(function* (ports: BranchPort
 				)
 		).pipe(Effect.map(({ step }): PackLoad => ({ step: (options) => run(step, options.signal) })));
 	const branched: WorkspaceBranch = {
+		next_due: ({ signal }) => run(branchNextDue(db), signal),
 		schema: {
 			migrate: ({ signal }) => run(apply_migrations(db, m, artifact.migrations), signal)
 		},

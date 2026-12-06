@@ -99,17 +99,6 @@ it.live('a run behind a crashed run waits for its lease, then both run', () =>
 			const held = yield* states;
 			expect(stateOf(held, first.output.id)).toBe('running');
 			expect(stateOf(held, second.output.id)).toBe('queued');
-			// a waiting run past its deadline with no room is no reason to wake either
-			yield* t.db.write({
-				text: `UPDATE sys_run SET state = 'waiting', due_at = $2::timestamptz WHERE id = $1`,
-				params: [second.output.id, '2026-09-25T09:59:00.000Z']
-			});
-			expect((yield* t.run_due()).failed).toEqual([]);
-			expect(stateOf(yield* states, second.output.id)).toBe('waiting');
-			yield* t.db.write({
-				text: `UPDATE sys_run SET state = 'queued' WHERE id = $1`,
-				params: [second.output.id]
-			});
 			t.clock.advance('31min');
 			expect((yield* t.run_due()).failed).toEqual([]);
 			const ran = yield* states;

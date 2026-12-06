@@ -1,6 +1,6 @@
-// Reactive deadlines (`ctx.wake`, `ctx.unschedule`, `batch`, exact precision, atomic settlement):
+// Reactive schedules (`ctx.schedule`, `ctx.unschedule`, `batch`, exact 1s resolution, atomic settlement):
 // proves zero-polling horizon chaining, exact 1s deadlines without 5-min bucketing or depth cliffs, atomic discard on
-// failure, keyed timer upsert/earliest/cancel, coalesced single- and cross-model event bursts, and downtime catch-up.
+// failure, keyed timer upsert/earliest/cancel, coalesced single- and cross-model write bursts, and downtime catch-up.
 import { Context, Effect, Layer, Schema } from 'effect';
 import { describe, expect, it } from '@effect/vitest';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
@@ -120,30 +120,31 @@ const guestSource = `export default {
 			}
 			if (due.length > 0) {
 				const cause = ctx.trigger.kind === 'system' ? ctx.trigger.cause : 'person';
-				const sched = ctx.trigger.kind === 'system' && ctx.trigger.cause === 'wake' ? ctx.trigger.scheduled_at : '';
+				const sched = ctx.trigger.kind === 'system' && ctx.trigger.cause === 'schedule' ? ctx.trigger.at : '';
 				yield* ctx.act({
 					'shifts.update': due.map((s) => ({ target: { id: s.id, revision: s.revision }, set: { done: true } })),
 					'logs.create': due.map((s) => ({ note: 'fired:' + s.code + ':' + cause + ':' + sched }))
 				});
 			}
-			yield* ctx.wake(nextMs === null ? null : new Date(nextMs).toISOString());
+			if (nextMs === null) yield* ctx.unschedule('horizon', 'next');
+			else yield* ctx.schedule('horizon', {}, { at: new Date(nextMs).toISOString(), key: 'next' });
 		} },
 		fail_wake: { body: function* (input, ctx) {
-			yield* ctx.wake(input.at);
+			yield* ctx.schedule('fail_wake', { at: input.at }, { at: input.at, key: 'staged' });
 			return yield* ctx.refuse('boom');
 		} },
 		keyed: { body: function* (input, ctx) {
-			if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'wake') {
-				yield* ctx.act({ 'logs.create': [{ note: 'keyed:' + ctx.trigger.key + ':' + (input.label ?? '') + ':' + ctx.trigger.scheduled_at }] });
+			if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'schedule') {
+				yield* ctx.act({ 'logs.create': [{ note: 'keyed:' + ctx.trigger.key + ':' + (input.label ?? '') + ':' + ctx.trigger.at }] });
 				return;
 			}
 			if (input.op === 'cancel') {
-				yield* ctx.wake(null, { key: input.key });
+				yield* ctx.unschedule('keyed', input.key);
 				return;
 			}
-			yield* ctx.wake(input.at, {
+			yield* ctx.schedule('keyed', { label: input.label ?? '' }, {
+				at: input.at,
 				key: input.key,
-				input: { label: input.label ?? '' },
 				...(input.conflict ? { conflict: input.conflict } : {})
 			});
 		} },
@@ -152,7 +153,7 @@ const guestSource = `export default {
 			yield* ctx.act({ 'logs.create': [{ note: 'cancelled:' + input.key + ':' + String(res.cancelled) }] });
 		} },
 		burst: { body: function* (_, ctx) {
-			if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'event') {
+			if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'write') {
 				yield* ctx.act({
 					'logs.create': [{
 						note: 'burst:' + ctx.trigger.model + ':' + ctx.trigger.verb + ':' + ctx.trigger.records.length + ':' + String(ctx.trigger.overflow === true)
@@ -195,8 +196,8 @@ const fixture = (now = '2026-09-25T10:00:00.000Z') =>
 		return { t, ops, start, notes, queued };
 	});
 
-describe('reactive deadlines (ctx.wake, ctx.unschedule, batch)', () => {
-	it.live('chains exact 1s horizon wakeups across closely spaced deadlines and clears to idle', () =>
+describe('reactive schedules (ctx.schedule, ctx.unschedule, batch)', () => {
+	it.live('chains exact 1s horizon schedules across closely spaced deadlines and clears to idle', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { t, ops, notes, queued } = yield* fixture();
@@ -213,29 +214,29 @@ describe('reactive deadlines (ctx.wake, ctx.unschedule, batch)', () => {
 				const afterCreate = yield* queued('horizon');
 				expect(afterCreate).toHaveLength(1);
 				const firstQueued = afterCreate[0];
-				expect(firstQueued?.cause).toBe('wake');
-				expect(firstQueued?.key).toBe('fuselage.wake:horizon');
+				expect(firstQueued?.cause).toBe('schedule');
+				expect(firstQueued?.key).toBe('next');
 				expect(Date.parse(firstQueued?.due_at ?? '')).toBe(Date.parse('2026-09-25T10:02:13.000Z'));
 
 				// Advance to exact S1 deadline (10:02:13)
 				t.clock.advance('133s');
 				yield* t.run_due();
-				expect(yield* notes()).toContain('fired:S1:wake:2026-09-25T10:02:13.000Z');
+				expect(yield* notes()).toContain('fired:S1:schedule:2026-09-25T10:02:13.000Z');
 				const afterFirst = yield* queued('horizon');
 				expect(afterFirst).toHaveLength(1);
 				expect(Date.parse(afterFirst[0]?.due_at ?? '')).toBe(Date.parse('2026-09-25T10:04:07.000Z'));
 
-				// Simulate downtime across S2 (wake late at 10:06:00) — catches up immediately with original scheduled_at
+				// Simulate downtime across S2 (wake late at 10:06:00) — catches up immediately with original scheduled `at`
 				t.clock.advance('227s');
 				yield* t.run_due();
-				expect(yield* notes()).toContain('fired:S2:wake:2026-09-25T10:04:07.000Z');
-				// All done → ctx.wake(null) clears horizon to completely idle
+				expect(yield* notes()).toContain('fired:S2:schedule:2026-09-25T10:04:07.000Z');
+				// All done → ctx.unschedule clears horizon to completely idle
 				expect(yield* queued('horizon')).toEqual([]);
 			})
 		)
 	);
 
-	it.live('discards staged ctx.wake atomically when a run refuses or fails', () =>
+	it.live('discards staged ctx.schedule atomically when a run refuses or fails', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { t, start, queued } = yield* fixture();
@@ -246,7 +247,7 @@ describe('reactive deadlines (ctx.wake, ctx.unschedule, batch)', () => {
 		)
 	);
 
-	it.live('supports keyed timers with typed input, conflict earliest, ctx.wake(null), and ctx.unschedule', () =>
+	it.live('supports keyed timers with typed input, conflict earliest, and ctx.unschedule', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { t, start, notes, queued } = yield* fixture();
@@ -264,7 +265,7 @@ describe('reactive deadlines (ctx.wake, ctx.unschedule, batch)', () => {
 				});
 				yield* t.run_due();
 				const mid = yield* queued('keyed');
-				expect(Date.parse(mid.find((r) => r.key === 'fuselage.wake:keyed:b')?.due_at ?? '')).toBe(
+				expect(Date.parse(mid.find((r) => r.key === 'b')?.due_at ?? '')).toBe(
 					Date.parse('2026-09-25T10:03:00.000Z')
 				);
 
@@ -274,13 +275,13 @@ describe('reactive deadlines (ctx.wake, ctx.unschedule, batch)', () => {
 					label: 'beta-early',
 					conflict: 'earliest'
 				});
-				// Cancel 'a' via ctx.wake(null, { key: 'a' }) and 'c' via ctx.unschedule('keyed', 'c')
+				// Cancel 'a' via self unschedule and 'c' via cross-automation ctx.unschedule
 				yield* start('keyed', { op: 'cancel', key: 'a' });
 				yield* start('canceller', { key: 'c' });
 				yield* t.run_due();
 
 				const remaining = yield* queued('keyed');
-				expect(remaining.map((r) => r.key)).toEqual(['fuselage.wake:keyed:b']);
+				expect(remaining.map((r) => r.key)).toEqual(['b']);
 
 				t.clock.advance('300s');
 				yield* t.run_due();

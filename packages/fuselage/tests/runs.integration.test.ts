@@ -171,6 +171,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
 type Body = (
 	input: Json,
 	ctx: {
+		now: string;
 		attempt: number;
 		act(
 			acts: Readonly<Record<string, Json>>,
@@ -185,12 +186,10 @@ type Body = (
 			name: string,
 			input: Json,
 			options?: {
-				at?:
-					| string
-					| {
-							var: string;
-					  };
+				at?: string | { readonly day: string; readonly time?: string; readonly zone?: string };
 				key?: string;
+				conflict?: 'replace' | 'keep' | 'earliest';
+				grain?: string;
 			}
 		): Effect.Effect<Json, FuselageError>;
 		notify(notices: Json): Effect.Effect<Json, FuselageError>;
@@ -250,6 +249,7 @@ function fakeGuest(
 						error: FuselageError.make('missing_body', 'guest', inv.target)
 					};
 				return yield* body(inv.input, {
+					now: inv.ctx.now,
 					attempt: inv.ctx.attempt ?? 1,
 					act: (acts, options) =>
 						Effect.gen(function* () {
@@ -968,7 +968,7 @@ describe('a run is the system holding its policies; its trigger records who star
 				const w = yield* world(base, {
 					// the writer holds no start grant: its effect's code schedules all the same
 					'quotes.effect.create': (input, ctx) =>
-						Effect.forEach(effectTargets(input), (row) => ctx.schedule('retitle', { quote: row.id, revision: row.revision })),
+						Effect.forEach(effectTargets(input), (row) => ctx.schedule('retitle', { quote: row.id, revision: row.revision }), { discard: true }),
 					'quotes.effect.update': () => Effect.void,
 					retitle: (input, ctx) =>
 						ctx.act({ 'quotes.update': [{ target: quote(input), set: { title: 'retitled' } }] })
@@ -1021,7 +1021,7 @@ describe('a run is the system holding its policies; its trigger records who star
 				expect(runs.map((c) => c.ctx.run?.trigger)).toEqual([
 					{ kind: 'system', cause: 'effect', model: 'quotes', verb: 'create', records: [id] },
 					{ kind: 'person', actor: starter.actor, agent: { conversation: 'c1' } },
-					{ kind: 'system', cause: 'schedule' }
+					{ kind: 'system', cause: 'schedule', key: null, at: expect.any(String) }
 				]);
 				expect(
 					yield* w.sql(
@@ -1059,7 +1059,7 @@ describe('re-queues, attempts and notices', () => {
 								yield* ctx.schedule(
 									'classify',
 									{},
-									{ at: { var: 'now + minutes(1)' }, key: 'classify_retry' }
+									{ at: new Date(Date.parse(ctx.now) + 60_000).toISOString(), key: 'classify_retry' }
 								);
 						}),
 					flaky: (input, ctx) =>
@@ -1416,7 +1416,7 @@ describe('leases, settles, keys and wakes', () => {
 	it.effect('a run that schedules itself at once runs one deeper each time, whatever its input, so the loop ends at the chain depth', () =>
 		Effect.gen(function* () {
 			const w = yield* world(base, {
-				classify: (_, ctx) => ctx.schedule('classify', { n: randomUUID() }, { at: { var: 'now' } })
+				classify: (_, ctx) => ctx.schedule('classify', { n: randomUUID() })
 			});
 			yield* queue(w, 'loop', 'classify', T0);
 			yield* w.r.tick;

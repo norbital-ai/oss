@@ -343,7 +343,7 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 				chain,
 				createListeners,
 				`${chain.p(o.now)}::timestamptz`,
-				`(SELECT 'sys_message'::text AS c, id, 'create'::text AS op FROM jsonb_array_elements_text(${chain.p(o.workspaceDispatchIds)}::jsonb) AS t(id))`,
+				`(SELECT 'sys_message'::text AS c, t.id, 'create'::text AS op, NULL::jsonb AS o, to_jsonb(m) AS n FROM jsonb_array_elements_text(${chain.p(o.workspaceDispatchIds)}::jsonb) AS t(id) LEFT JOIN sys_message m ON m.id = t.id)`,
 				0
 			);
 		if (o.moreBacklog)

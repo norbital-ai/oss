@@ -301,7 +301,7 @@ export function conversations(cfg: ConversationsConfig) {
 				c,
 				nonCreate,
 				`${c.p(now)}::timestamptz`,
-				`(SELECT 'sys_message'::text AS c, ${c.p(id)}::text AS id, CASE WHEN inserted THEN 'create'::text WHEN ${deleted ? 'true' : 'false'} THEN 'delete'::text ELSE 'update'::text END AS op FROM ${msg})`,
+				`(SELECT 'sys_message'::text AS c, ${c.p(id)}::text AS id, CASE WHEN inserted THEN 'create'::text WHEN ${deleted ? 'true' : 'false'} THEN 'delete'::text ELSE 'update'::text END AS op, o, n FROM ${msg})`,
 				0
 			);
 	}
@@ -501,7 +501,7 @@ export function conversations(cfg: ConversationsConfig) {
 					// a bare revoke: tombstone the row, or hold the id so the message never lands
 					c.cte(
 						'msg',
-						`SELECT * FROM ${messagePiece(c, `UPDATE sys_message SET deleted_at = ${c.p(now)}::timestamptz, ${TOMBSTONE} WHERE id = ${c.p(id)} AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM source)`, 'false AS inserted')}`
+						`SELECT * FROM ${messagePiece(c, `UPDATE sys_message SET deleted_at = ${c.p(now)}::timestamptz, ${TOMBSTONE} WHERE id = ${c.p(id)} AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM source)`, (before, after) => `false AS inserted, to_jsonb(${before}) AS o, to_jsonb(${after}) AS n`)}`
 					);
 					messagePiece(
 						c,
@@ -575,7 +575,7 @@ export function conversations(cfg: ConversationsConfig) {
 			WHERE sys_message.deleted_at IS NULL AND (excluded.version > sys_message.version OR (sys_message.source_at IS NULL AND excluded.source_at IS NOT NULL))`
 		}
 		`,
-						'(xmax = 0) AS inserted',
+						(before, after) => `(xmax = 0) AS inserted, to_jsonb(${before}) AS o, to_jsonb(${after}) AS n`,
 						`(SELECT coalesce(jsonb_agg(f.e - 'message' ORDER BY f.at), '[]'::jsonb)
 						FROM jsonb_array_elements(coalesce((SELECT inputs FROM conv),
 							(SELECT inputs FROM sys_conversation WHERE id = ${c.p(conv)}), '[]'::jsonb)) WITH ORDINALITY AS f(e, at)

@@ -462,6 +462,8 @@ export type WorkspaceBranch = {
 			options: Signal & { readonly accept?: true | readonly string[] }
 		): Promise<MigrationImpact>;
 	};
+	/** Earliest due instant in `sys_run` / `fus_timer` on this branch (for hosts persisting deadlines across cutover/seed/restore). */
+	next_due?(options: Signal): Promise<string | null>;
 	readonly packs: {
 		/**
 		 * A seed pack by name (`base` from the release, or a host-streamed private seed pack such as `'__private'` served

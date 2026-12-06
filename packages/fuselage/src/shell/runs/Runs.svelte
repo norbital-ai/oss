@@ -109,15 +109,15 @@
 			: trigger.kind === 'person'
 				? `${trigger.name ?? trigger.ref}${trigger.agent ? ` · ${t('via Norbius')}` : ''}`
 				: `${t('System')} · ${
-						trigger.cause === 'effect' || trigger.cause === 'event'
+						trigger.cause === 'effect' || trigger.cause === 'write'
 							? `${trigger.model}.${trigger.verb}`
-							: trigger.cause === 'wake'
-								? trigger.key === null
-									? t('wake')
-									: `${t('wake')} · ${trigger.key}`
+							: trigger.cause === 'time'
+								? `${trigger.model}.${trigger.field}${trigger.offset === '0' ? '' : ` (${trigger.offset})`}`
 								: trigger.cause === 'schedule'
 									? trigger.by === undefined
-										? t('schedule')
+										? trigger.key === null
+											? t('schedule')
+											: `${t('schedule')} · ${trigger.key}`
 										: automationName(trigger.by.automation)
 									: words(trigger.cause)
 					}`;
@@ -165,7 +165,7 @@
 	const error = $derived(mutationError ?? runs.error?.message ?? detail.error?.message ?? null);
 
 	const stoppable = (status: string) =>
-		status === 'queued' || status === 'running' || status === 'waiting';
+		status === 'queued' || status === 'running';
 	const retryable = (status: string) => status === 'failed' || status === 'stopped';
 	const stop = Effect.fn('Runs.stop')(function* (id: string) {
 		mutationError = null;
@@ -245,9 +245,6 @@
 				value={ratio}
 			></progress>{/if}
 		{#if stage}<span class="truncate text-xs text-muted-foreground" title={stage}>{stage}</span>{/if}
-		{#if row.status === 'waiting'}<span class="truncate text-xs text-muted-foreground"
-				>{Number.isNaN(Date.parse(row.due_at)) ? t('until an event') : t('until {at}').replace('{at}', when(row.due_at))}</span
-			>{/if}
 		{#if row.error_code}<span class="truncate text-xs text-destructive">{row.error_code}</span>{/if}
 	</span>
 {/snippet}

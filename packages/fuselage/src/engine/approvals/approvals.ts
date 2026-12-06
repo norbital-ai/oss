@@ -69,6 +69,8 @@ import {
 import { checked, compileCommit, committed, runCommit, type Commit, type CommitAnswer, type Write } from '../write/commit.ts';
 import { Chain, GATED, minter, decided } from '../write/sql.ts';
 import { EFFECT_DEPTH_MESSAGE, effectRun, enqueue, settleApprovalEffects, writerOf } from '../runs/queue.ts';
+import { compileTimers } from '../runs/timers.ts';
+import { is_zone } from '../../decl/zones.ts';
 import { syncOutboxPiece } from '../sync/write.ts';
 import type { ApprovalEffectEvent } from '../../protocol/effect-events.ts';
 import {
@@ -744,6 +746,32 @@ ON CONFLICT (once) DO NOTHING`
 						once: `${refreshKey}:requester`,
 						attachments: []
 					}];
+		// Collect live zone values on held dynamic-zone cron records when approving so `armTimers` arms their crons.
+		let approvedWrittenZones: Map<string, Set<string>> | undefined;
+		if (stands) {
+			const dynamicCrons = compileTimers(m).dynamicCrons;
+			for (const dc of dynamicCrons) {
+				const ids = a.records
+					.filter((r) => r.model === dc.model && r.op !== 'delete')
+					.map((r) => r.id);
+				if (ids.length === 0) continue;
+				const zoneRows = yield* db.rows(Schema.Struct({ zone: Schema.NullOr(Schema.String) }), {
+					text: `SELECT DISTINCT ${q(dc.column)} AS zone FROM ${q(table(dc.model))} WHERE id::text IN (SELECT jsonb_array_elements_text($1::jsonb)) AND ${q(dc.column)} IS NOT NULL`,
+					params: [JSON.stringify(ids)]
+				});
+				for (const { zone } of zoneRows) {
+					if (zone === null || !is_zone(zone)) continue;
+					approvedWrittenZones ??= new Map();
+					const key = `${dc.model}.${dc.column}`;
+					let set = approvedWrittenZones.get(key);
+					if (set === undefined) {
+						set = new Set();
+						approvedWrittenZones.set(key, set);
+					}
+					set.add(zone);
+				}
+			}
+		}
 		const mint = minter(`approval:${a.id}:${a.log.length}`, now);
 		const shown = face(a.route, next);
 		const commit: Commit = {
@@ -819,7 +847,7 @@ ON CONFLICT (once) DO NOTHING`
 						preserve_local: true,
 						missing_only: true
 					});
-				if (!open) settleApprovalEffects(m, c, a.id, stands, now, writerOf(auth).depth);
+				if (!open) settleApprovalEffects(m, c, a.id, stands, now, writerOf(auth).depth, approvedWrittenZones);
 				if (stepAdvanced)
 					notifySubscribedApprovers(c, 'ap_next_notify', 'EXISTS (SELECT 1 FROM up)', {
 						stepName: a.route.steps[next.step]?.name ?? 'Approval',

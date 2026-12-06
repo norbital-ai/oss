@@ -66,6 +66,7 @@ export const Checkpoint = Schema.Struct({
 	model: Schema.String,
 	id: Schema.String,
 	op: Schema.Literals(['create', 'update', 'delete']),
-	before: Schema.NullOr(Schema.Number)
+	before: Schema.NullOr(Schema.Number),
+	o: Schema.optionalKey(Schema.NullOr(Schema.Json))
 }).pipe(Schema.encodeKeys({ model: 'collection' }));
 export type Checkpoint = typeof Checkpoint.Type;

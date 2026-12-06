@@ -249,6 +249,15 @@ const REGISTRY = (): readonly Private[] => [
 			`create index if not exists fus_approvals__log on fus_approvals using gin (log jsonb_path_ops)`,
 			`create index if not exists fus_approvals__target on fus_approvals (collection, record, at desc)`
 		]
+	},
+	{
+		name: 'fus_timer',
+		rank: 'table',
+		why: 'armed time-trigger and dynamic-zone cron timers; internal scheduler bookkeeping, never queried as a model',
+		sql: [
+			`create table if not exists fus_timer (kind text not null check (kind in ('time', 'cron')), automation text not null, trigger text not null, row_id text not null, rung int not null, step int, instant timestamptz not null, due_at timestamptz not null, primary key (kind, automation, trigger, row_id, rung))`,
+			`create index if not exists fus_timer__due_at on fus_timer (due_at)`
+		]
 	}
 ];
 

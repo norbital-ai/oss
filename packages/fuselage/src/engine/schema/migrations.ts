@@ -41,6 +41,8 @@ import { audit_triggers } from './audit.ts';
 import { engineOwned, engineOwns, seq_counter_objects, source_objects } from './engine.ts';
 import { history_schema_objects } from './history.ts';
 import { engineBeside, fingerprint, readAppliedRecord, schema_slice, type AppliedSchemaRecord, type SchemaSlice } from './plan.ts';
+import { reconcileTimers } from '../runs/timers.ts';
+import { iso } from '../runs/time.ts';
 
 const MigrationFileSchema = Schema.Struct({ name: Schema.String, sql: Schema.String });
 /** Schema of a workspace's committed `migrations/` folder as one bundle: SQL files, squashes, snapshot, lock and physical definitions. */
@@ -430,10 +432,16 @@ export const apply_migrations = /*#__PURE__*/ (() =>
 				const rows = (hazard === 'destructive' ? (count ?? written) : (written ?? count)) ?? 0;
 				report.push({ id, hazard, rows, summary: impact_text({ id, hazard, rows }) });
 			}
-			if (file === undefined)
+			if (file === undefined) {
+				const nextDue =
+					'workspace' in next
+						? yield* reconcileTimers(next, db, iso(yield* Clock.currentTimeMillis))
+						: undefined;
 				return {
 					duration_ms: (yield* Clock.currentTimeMillis) - started,
-					steps: report
+					steps: report,
+					...(nextDue === undefined ? {} : { next_due: nextDue })
 				} satisfies MigrationImpact;
+			}
 		}
 	}))();

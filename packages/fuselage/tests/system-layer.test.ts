@@ -662,7 +662,6 @@ const EXPECTED: { [table: string]: Shape } = {
 			actor: 'text',
 			starter: 'jsonb',
 			trigger: 'jsonb',
-			wait: 'jsonb',
 			fus_record_label:
 				'text generated always as (fus_record_label_sys_run_HASH(automation)) stored',
 			fus_search:
@@ -672,7 +671,6 @@ const EXPECTED: { [table: string]: Shape } = {
 		indexes: [
 			'(automation, state)',
 			"(due_at) where (state = 'queued'::text)",
-			"(due_at) where (state = 'waiting'::text)",
 			'using gin (fus_search)'
 		],
 		checks: [
@@ -683,12 +681,11 @@ const EXPECTED: { [table: string]: Shape } = {
 			"((results is null or store_json_valid(results, '{default:[],kind:json}'::jsonb) is true))",
 			"((starter is null or store_json_valid(starter, '{kind:json,optional:true}'::jsonb) is true))",
 			"((trigger is null or store_json_valid(trigger, '{kind:json,optional:true}'::jsonb) is true))",
-			"((wait is null or store_json_valid(wait, '{kind:json,optional:true}'::jsonb) is true))",
-			"(cause in ('cron', 'effect', 'event', 'schedule', 'wake', 'start', 'retry', 'handoff', 'continue', 'provider', 'platform', 'manual', 'direct'))",
+			"(cause in ('cron', 'effect', 'write', 'time', 'schedule', 'start', 'retry', 'handoff', 'continue', 'provider', 'platform', 'manual', 'direct'))",
 			'(isfinite(due_at))',
 			'(isfinite(finished_at))',
 			'(isfinite(started_at))',
-			"(state in ('queued', 'running', 'waiting', 'succeeded', 'failed', 'stopped', 'skipped'))"
+			"(state in ('queued', 'running', 'succeeded', 'failed', 'stopped', 'skipped'))"
 		]
 	},
 	sys_session: {
@@ -810,6 +807,7 @@ const EXPECTED: { [table: string]: Shape } = {
 		columns: {
 			email: 'text',
 			name: 'text not null',
+			time_zone: 'text',
 			preferences: "jsonb not null default {}",
 			kind: 'text not null default staff',
 			active: 'boolean not null default true',
@@ -840,7 +838,8 @@ const EXPECTED: { [table: string]: Shape } = {
 			"(email ~ '^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')",
 			'(isfinite(created_at))',
 			'(isfinite(last_seen))',
-			"(kind in ('staff', 'external', 'anonymous'))"
+			"(kind in ('staff', 'external', 'anonymous'))",
+			"(time_zone ~ '^[A-Za-z_]+(/[A-Za-z0-9_+\\-]+)*$')"
 		]
 	}
 };

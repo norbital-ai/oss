@@ -2887,9 +2887,9 @@ describe('native automation and sync controls', () => {
 	);
 });
 describe('wait', () => {
-	it.effect('keeps a suspended run pending and follows its eventual result', () =>
+	it.effect('keeps a queued run pending and follows its eventual result', () =>
 		Effect.gen(function* () {
-			let state = 'waiting';
+			let state = 'queued';
 			const read = yield* Deferred.make<void>();
 			const runEnds = yield* PubSub.unbounded<readonly string[]>();
 			const x = yield* ctx(

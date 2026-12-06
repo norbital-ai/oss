@@ -281,16 +281,21 @@ export type AutomationExecution = {
 	readonly attempts: number;
 	readonly starter: Holder | null;
 	readonly trigger?: import('./contracts.ts').RunTrigger | null;
-	/** A run that waited: its journal and what woke it (`sys_run.wait`). */
-	readonly wait?: Json;
 	/** Persisted progress (`sys_run.progress`), including `$scan` for resumed batched scans. */
 	readonly progress?: Json;
 };
-export type StagedWake = {
-	readonly key: string | null;
-	readonly at: number | null;
+export type StagedSchedule = {
+	readonly automation: string;
 	readonly input: Json;
-	readonly conflict: 'replace' | 'earliest';
+	readonly at: number;
+	readonly key: string | undefined;
+	readonly conflict: 'replace' | 'earliest' | 'keep';
+	readonly grainSeconds: number;
+	readonly depth: number;
+	readonly actor: string;
+	readonly starter: Json;
+	readonly trigger: import('./contracts.ts').RunTrigger;
+	readonly self: boolean;
 };
 export type AutomationJob = {
 	/** Decoded effect event from the durable input; absent for automations. */
@@ -302,17 +307,14 @@ export type AutomationJob = {
 	readonly stop: () => void;
 	readonly dues: number[];
 	readonly warnings: string[];
-	/** Staged `ctx.wake` timer mutations, flushed atomically with `succeeded` settlement. */
-	readonly wakes: Map<string, StagedWake>;
+	/** Staged `ctx.schedule` mutations, flushed atomically with `succeeded` settlement. */
+	readonly schedules: StagedSchedule[];
 	/** Set when `ctx.unschedule` cancelled a queued run so deadlines re-settle. */
 	cancelled?: boolean;
 	/**
-	 * Durable attempt suspension: `Waiting` set by `ctx.wait` (`due` is its deadline, `runs/wait.ts`),
-	 * or `Continued` set by `scan.checkpoint` when a 2-arg `ctx.query(req, onBatch)` yields a continuation slice.
+	 * Durable attempt suspension: `Continued` set by `scan.checkpoint` when a 2-arg `ctx.query(req, onBatch)` yields a continuation slice.
 	 */
-	suspension?:
-		| { readonly _tag: 'Waiting'; readonly state: import('./runs/wait.ts').WaitState; readonly due: number | null }
-		| { readonly _tag: 'Continued' };
+	suspension?: { readonly _tag: 'Continued' };
 };
 export type AutomationsShape = {
 	readonly park: Effect.Effect<void>;
@@ -494,7 +496,7 @@ export type RunsShape = {
 		id: string
 	) => Effect.Effect<Option.Option<RunView>, EngineError>;
 	/**
-	 * When a claim next has work: the earliest queued run or waiting deadline whose automation has room, or the
+	 * When a claim next has work: the earliest queued run or armed timer whose automation has room, or the
 	 * earliest running lease to run out (a crashed run's reclaim). `null`: nothing will be due.
 	 */
 	readonly next: Effect.Effect<string | null, EngineError>;
@@ -513,7 +515,10 @@ export type DeadlinesShape = {
 export class Deadlines extends Context.Service<Deadlines, DeadlinesShape>()('fuselage/Deadlines') {}
 
 /** The bottom service every area wakes the queue through: the host's deadline and the open tick's nudge. */
-export type WakeShape = { readonly at: (at: string) => Effect.Effect<void> };
+export type WakeShape = {
+	readonly at: (at: string) => Effect.Effect<void>;
+	readonly settle: (at: string | null) => Effect.Effect<void>;
+};
 export class Wake extends Context.Service<Wake, WakeShape>()('fuselage/Wake') {}
 /**
  * The ids of runs that reached an end (succeeded, failed, stopped), published as each end is written: what an agent's run
@@ -852,22 +857,18 @@ export type CrossCall =
 			readonly _tag: 'schedule';
 			readonly automation: string;
 			readonly input: Json;
-			readonly at?: string | { readonly var: string } | undefined;
+			readonly at?:
+				| string
+				| { readonly day: string; readonly time?: string | undefined; readonly zone?: string | undefined }
+				| undefined;
 			readonly key?: string | undefined;
 			readonly conflict?: 'replace' | 'earliest' | 'keep' | undefined;
-			readonly precision?: 'exact' | 'bucket' | undefined;
+			readonly grain?: string | undefined;
 	  }
 	| {
 			readonly _tag: 'unschedule';
 			readonly automation: string;
 			readonly key: string;
-	  }
-	| {
-			readonly _tag: 'wake';
-			readonly at: string | { readonly var: string } | null;
-			readonly key?: string | undefined;
-			readonly input?: Json | undefined;
-			readonly conflict?: 'replace' | 'earliest' | undefined;
 	  }
 	/** Attachments may carry the run's bytes (`TransientFile`), in `bins`. */
 	| ({ readonly _tag: 'notify'; readonly notices: Json } & Bins)
@@ -877,8 +878,6 @@ export type CrossCall =
 	| { readonly _tag: 'request'; readonly to: string | null; readonly operation: Json }
 	/** `ctx.progress` (automations only). */
 	| { readonly _tag: 'progress'; readonly progress: Json }
-	/** `ctx.wait` (a job's run only): what it waits on, decoded by the run (`runs/wait.ts`). */
-	| { readonly _tag: 'wait'; readonly on: Json }
 	/** `scan.checkpoint`: durable checkpoint + chunk-scoped readGuard reset at each 2-arg `ctx.query(req, onBatch)` boundary. */
 	| {
 			readonly _tag: 'scan.checkpoint';

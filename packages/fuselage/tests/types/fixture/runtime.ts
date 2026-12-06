@@ -122,7 +122,7 @@ export const follow_up = automation({
 					title: `Order ${o.number} is still open`,
 					link: { model: 'orders', id: o.id }
 				});
-		yield* ctx.schedule('nightly', {}, { at: { var: 'now + days(1)' }, key: 'chase' });
+		yield* ctx.schedule('nightly', {}, { at: { day: ctx.today, time: '09:00' }, key: 'chase' });
 	}
 });
 

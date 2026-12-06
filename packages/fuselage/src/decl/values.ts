@@ -1,7 +1,15 @@
-// Value types and literal grammars. Type-only: a row is JSON. A decimal is its exact text, a date `YYYY-MM-DD` and an
-// instant ISO UTC text; their arithmetic is Effect's `BigDecimal` and `DateTime`.
-import type { Decimal, Duration, Instant, Offset, PlainDate } from '@norbital-ai/store';
-export type { Decimal, Duration, Instant, Offset, PlainDate };
+// Value types and literal grammars. A row is JSON; `PlainDate` and `Instant` are branded ISO text made via parsing,
+// and `Zone` is the closed union of IANA time zones. Arithmetic is Effect's `BigDecimal` and `DateTime`.
+import {
+	Instant,
+	PlainDate,
+	type Decimal,
+	type Duration,
+	type Offset
+} from '@norbital-ai/store';
+import { is_zone, ZONES, type IanaZone, type Zone, type ZoneValue } from './zones.ts';
+
+export { Instant, PlainDate, is_zone, ZONES, type Decimal, type Duration, type IanaZone, type Offset, type Zone, type ZoneValue };
 export declare const brand: unique symbol;
 
 /** A `time` field's value: a validated time-of-day string. */
@@ -34,8 +42,6 @@ export type FileRef = {
 export type CurrencyCode = Uppercase<string>;
 /** A key of `src/i18n/+messages.ts` or, outside catalog mode, a literal string. */
 export type Msg = string;
-/** An IANA time zone name (`Asia/Singapore`). */
-export type IanaZone = string;
 /** An approval request's id (`PendingApproval.request_id`, `ApprovalHeld`). */
 export type RequestId = string;
 /** A MIME type or wildcard a `file` field accepts (`image/*`, `application/pdf`). */
@@ -45,6 +51,69 @@ export type MimePattern = `${string}/${string}`;
 export type Size = `${bigint}${'KiB' | 'MiB'}`;
 /** A rate literal: a count per unit or per duration (`'60/min'`, `'5/10min'`). */
 export type Rate = `${bigint}/${'s' | 'min' | 'h' | 'd' | Duration}`;
+
+type Digit = '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9';
+type NonZeroDigit = '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9';
+type Hour24 =
+	| '00' | '01' | '02' | '03' | '04' | '05' | '06' | '07' | '08' | '09'
+	| '10' | '11' | '12' | '13' | '14' | '15' | '16' | '17' | '18' | '19'
+	| '20' | '21' | '22' | '23';
+type Ten0To5 = '0' | '1' | '2' | '3' | '4' | '5';
+type IsPos999<S extends string> = S extends `${NonZeroDigit}${infer R1}`
+	? R1 extends ''
+		? true
+		: R1 extends `${Digit}${infer R2}`
+			? R2 extends ''
+				? true
+				: R2 extends Digit
+					? true
+					: false
+			: false
+	: false;
+type IsMinute60<M extends string> = M extends `${Ten0To5}${infer D}` ? (D extends Digit ? true : false) : false;
+
+/** A local time of day, `00:00` to `23:59` (validated at declaration/schedule sites via `CheckTimeOfDay`). */
+export type TimeOfDay = `${string}:${string}`;
+/** Type-level validator for `HH:MM` (O(1) union size). */
+export type CheckTimeOfDay<S> = string extends S
+	? TimeOfDay
+	: S extends `${infer H}:${infer M}`
+		? H extends Hour24
+			? IsMinute60<M> extends true
+				? S
+				: `error: invalid minute '${M}' (expected 00..59)`
+			: `error: invalid hour '${H}' (expected 00..23)`
+		: `error: time must be HH:MM (00:00..23:59)`;
+/** An offset from a date, in calendar units of the row's zone: `-60d`, `0d`, `1w`, `12mo`, `1y`. */
+export type DateOffset = `${bigint}${'d' | 'w' | 'mo' | 'y'}`;
+/** An offset from an instant, in absolute units: `30min`, `-2h`, `1d`. */
+export type InstantOffset = `${bigint}${'s' | 'min' | 'h' | 'd'}`;
+/** A recurrence's period: 1 to 999 calendar units, never zero or negative. */
+export type Period = `${bigint}${'d' | 'w' | 'mo' | 'y'}`;
+/** Type-level validator for `Period` (1..999 d|w|mo|y, never 0 or negative). */
+export type CheckPeriod<S> = string extends S
+	? Period
+	: S extends `${infer N}${'mo' | 'd' | 'w' | 'y'}`
+		? IsPos999<N> extends true
+			? S
+			: `error: period '${S}' must be 1..999 d|w|mo|y`
+		: `error: period must be 1..999 d|w|mo|y`;
+/** How late an instant may run so nearby instants share one wake: 1 to 999 seconds, minutes or hours, never zero. */
+export type Grain = `${bigint}${'s' | 'min' | 'h'}`;
+/** Type-level validator for `Grain` (1..999 s|min|h, never 0 or negative). */
+export type CheckGrain<S> = string extends S
+	? Grain
+	: S extends `${infer N}${'min' | 's' | 'h'}`
+		? IsPos999<N> extends true
+			? S
+			: `error: grain '${S}' must be 1..999 s|min|h`
+		: `error: grain must be 1..999 s|min|h`;
+/** A local day and time in a zone, resolved via Postgres `AT TIME ZONE` (DST gap moves to first instant after). */
+export type LocalTime<T extends string = TimeOfDay> = {
+	readonly day: PlainDate;
+	readonly time?: CheckTimeOfDay<T>;
+	readonly zone?: Zone;
+};
 
 export type { Json } from '@norbital-ai/store';
 export type NonEmpty<T> = readonly [T, ...T[]];

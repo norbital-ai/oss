@@ -41,6 +41,7 @@ import type {
 	SystemModelName,
 	SubLayer,
 	WritableField,
+	WriteColumnValue,
 	WritePath
 } from './names.ts';
 import type { StartInput } from './runtime/facilities.ts';
@@ -390,9 +391,9 @@ type OptionalOf<T, Cols extends string> = {
 }[Cols];
 /** Required columns required, omittable or `filled` ones optional. */
 type Values<T, Cols extends string, Opt> = {
-	readonly [F in Exclude<Cols, Opt>]: ColumnValue<T, F>;
+	readonly [F in Exclude<Cols, Opt>]: WriteColumnValue<T, F>;
 } & {
-	readonly [F in Cols & Opt]?: ColumnValue<T, F>;
+	readonly [F in Cols & Opt]?: WriteColumnValue<T, F>;
 };
 type CreateLayer<
 	C,
@@ -427,7 +428,7 @@ type ChildChanges<C, Q extends string, T, S, Child extends string = PathModel<C,
 	? {}
 	: { readonly link?: readonly WriteTarget<Child>[]; readonly unlink?: readonly WriteTarget<Child>[] });
 type UpdateLayer<C, P extends string, T = PathModel<C, P>> = {
-	readonly [F in LayerColumn<C, 'update', P>]?: ColumnValue<T, F>;
+	readonly [F in LayerColumn<C, 'update', P>]?: WriteColumnValue<T, F>;
 } & {
 	readonly [S in SubLayer<WritePath<C, 'update'>, P>]?: ChildChanges<C, `${P}.${S}`, T, S>;
 };
@@ -692,7 +693,7 @@ export type Change<Before, Set, After> = {
  * Rows of other models a write callback carries into its own commit: creates, and updates naming the revision they read
  * (a newer one is a conflict). They are the carrier's own complete logic, written straight to storage: the carrier's
  * grant admits them, and the carried model's policies, verdicts, callbacks and effects never run for them, nor do write
- * triggers or waits fire. Storage still holds: native constraints, foreign keys, uniqueness, locks and state rules,
+ * triggers or schedules fire. Storage still holds: native constraints, foreign keys, uniqueness, locks and state rules,
  * history and audit, all in the root write's one transaction (rolled back with it). Models never call each other
  * implicitly: rows a person writes through a parent's layer are input, and run their own model's callbacks and effects.
  */

@@ -20,7 +20,9 @@ import type {
 	PlainDate,
 	PlainTime,
 	Point,
-	Vector
+	Vector,
+	Zone,
+	ZoneValue
 } from './values.ts';
 
 /**
@@ -211,8 +213,10 @@ type FieldValue<K> = K extends { kind: 'object' | 'union' | 'record' }
 							? { readonly [key: string]: ValueOf<O> }
 							: never
 	: PlainFieldValue<K>;
-type PlainFieldValue<K> = K extends { kind: 'text' }
-	? string
+type PlainFieldValue<K> = K extends { kind: 'text'; format: 'zone' }
+	? ZoneValue
+	: K extends { kind: 'text' }
+		? string
 	: K extends { kind: 'state'; states: infer S }
 		? keyof S & string
 		: K extends { kind: 'int' | 'count' | 'number' }
@@ -294,7 +298,9 @@ export type Literal<K> = K extends { kind: 'decimal' | 'money' | 'sum' }
 			? Instant | `${DateLiteral}T${string}`
 			: K extends { kind: 'time' }
 				? PlainTime | `${number}:${number}`
-				: Base<K>;
+				: K extends { kind: 'text'; format: 'zone' }
+					? Zone
+					: Base<K>;
 /** A clock default's shift: one span, whole days or weeks of `today`, also minutes or hours of `now`. */
 type Shift<U extends string> = '' | ` ${'+' | '-'} ${U}(${number})`;
 type DefaultOf<K> = K extends { kind: 'date' }

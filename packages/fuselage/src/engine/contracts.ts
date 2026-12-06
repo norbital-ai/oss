@@ -47,11 +47,9 @@ export const LIMITS = {
 	page: { max: 10_000, all: 50_000, allBytes: 8 * MiB, relationArm: 10_000 },
 	statement: { shapes: 500, params: 30_000 },
 	fileBytes: 4 * MiB,
-	/** A waiting run's row: what it waits on and the answers of the crossings it made before (`ctx.wait`). */
-	waitBytes: 4 * MiB,
-	/** Maximum distinct record ids carried inline on a coalesced event trigger before setting `overflow: true`. */
+	/** Maximum distinct record ids carried inline on a coalesced write or time trigger before setting `overflow: true` or splitting. */
 	triggerRecords: 2_000,
-	/** Tight-loop breaker for `ctx.wake`: clamps consecutive sub-gap wakeups back to `backoffMs`. */
+	/** Tight-loop breaker for self-schedules: clamps consecutive sub-gap self-schedules back to `backoffMs`. */
 	wakeSpin: { limit: 30, windowMs: 60_000, gapMs: 2_000, backoffMs: 60_000 },
 	/** An outbound conversation message's attachments together, read for its provider; more refuses the message (permanent). */
 	messageAttachmentBytes: 20 * MiB

@@ -14,6 +14,8 @@ export const ArtifactHeader = Schema.Struct({
 	name: Schema.String,
 	/** The schema fingerprint the release's migrations record. */
 	schema: Schema.String,
+	/** Digest of the manifest's compiled time triggers and dynamic-zone crons (absent on releases before time triggers). */
+	timers: Schema.optionalKey(Schema.String),
 	/** An optional compiler proof: immutable public files and declared public SSR routes. */
 	client: Schema.optionalKey(
 		Schema.Struct({

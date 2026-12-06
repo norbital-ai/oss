@@ -77,7 +77,7 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 			const checkSelect = `(EXISTS (SELECT 1 FROM sys_run WHERE state = 'running')
 				OR EXISTS (SELECT 1 FROM sys_conversation c WHERE c.status = 'running' AND (c.run IS NOT NULL OR (c.lease_until < ${checkAt}::timestamptz AND NOT EXISTS (SELECT 1 FROM sys_run r WHERE r.automation = '${TURN_RUN}' AND r.state IN ('queued', 'running') AND r.input->>'conversation' = c.id::text))))
 				OR ${missingBackfill}) AS dirty,
-				(SELECT min(due_at) FROM sys_run WHERE state = 'queued')::text AS next`;
+				least((SELECT min(due_at) FROM sys_run WHERE state = 'queued'), (SELECT min(due_at) FROM fus_timer))::text AS next`;
 			const checked = yield* db.one(
 				BootCheck,
 				writeSyncs.length === 0 ? { text: `SELECT ${checkSelect}`, params: check.params } : check.sql(checkSelect)
@@ -105,7 +105,7 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 			enqueueBackfills(m, c, nowIso);
 			const result = yield* nativeCommit(db.write, live.publish, c,
 				BootResult,
-					`least((SELECT min(due_at) FROM sys_run WHERE state = 'queued'), (SELECT min(due_at) FROM lost WHERE state = 'queued'), ${next_due(c)})::text AS next,
+					`least((SELECT min(due_at) FROM sys_run WHERE state = 'queued'), (SELECT min(due_at) FROM fus_timer), (SELECT min(due_at) FROM lost WHERE state = 'queued'), ${next_due(c)})::text AS next,
 					(SELECT coalesce(jsonb_agg(id), '[]'::jsonb) FROM lost WHERE state = 'failed') AS failed,
 					(SELECT coalesce(jsonb_agg(id), '[]'::jsonb) FROM released) AS released`
 			);
@@ -137,14 +137,14 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 				'claimed',
 				`WITH busy AS (${busy}),
 				ranked AS (SELECT q.id, q.automation, row_number() OVER (PARTITION BY q.automation ORDER BY q.due_at, q.id) AS n
-					FROM sys_run q WHERE q.state IN ('queued', 'waiting') AND q.due_at <= ${due}::timestamptz
+					FROM sys_run q WHERE q.state = 'queued' AND q.due_at <= ${due}::timestamptz
 					AND (NOT ${c.p(pruned)} OR q.automation <> ${c.p(PRUNE)})),
 				queue_head AS MATERIALIZED (SELECT q.id FROM sys_run q JOIN ranked r ON r.id = q.id LEFT JOIN busy b ON b.automation = r.automation
 					WHERE r.n <= ${room(c, 'r')} FOR UPDATE OF q SKIP LOCKED)
 				UPDATE sys_run q SET state = 'running', attempts = q.attempts + 1, started_at = ${due}::timestamptz,
 					run_key = coalesce(q.key, q.run_key),
 					key = CASE WHEN q.automation IN (SELECT jsonb_array_elements_text(${authored}::jsonb)) OR starts_with(q.key, '${DRAIN_KEY_PREFIX}') THEN NULL ELSE q.key END
-				WHERE q.id IN (SELECT id FROM queue_head) AND q.state IN ('queued', 'waiting')`,
+				WHERE q.id IN (SELECT id FROM queue_head) AND q.state = 'queued'`,
 				{ returning: 'q.*' }
 			);
 			c.cte(
@@ -161,9 +161,10 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 				(SELECT coalesce(jsonb_agg(id), '[]'::jsonb) FROM lost WHERE state = 'failed') AS failed,
 				least(
 					(SELECT min(q.due_at) FROM sys_run q LEFT JOIN post_busy b ON b.automation = q.automation
-						WHERE q.state IN ('queued', 'waiting') AND q.due_at < 'infinity'
+						WHERE q.state = 'queued' AND q.due_at < 'infinity'
 							AND q.id NOT IN (SELECT id FROM claimed)
 							AND ${room(c, 'q')} > 0),
+					(SELECT min(due_at) FROM fus_timer),
 					(SELECT min(l.due_at) FROM lost l LEFT JOIN post_busy b ON b.automation = l.automation
 						WHERE l.state = 'queued' AND ${room(c, 'l')} > 0),
 					least(
@@ -180,7 +181,7 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 			return answer;
 		});
 	/**
-	 * When a claim next has work: the earliest queued run or waiting deadline with room, or the earliest lease to run
+	 * When a claim next has work: the earliest queued run or armed timer with room, or the earliest lease to run
 	 * out. A run whose automation has no room is no reason to wake; its turn comes when the run ahead of it settles or
 	 * loses its lease (a crashed one: at its lease's end).
 	 */
@@ -188,7 +189,8 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 		const c = new Chain();
 		return yield* db.value(Schema.NullOr(Schema.String), {
 			text: `WITH busy AS (${busy}) SELECT least(
-				(SELECT min(q.due_at) FROM sys_run q LEFT JOIN busy b ON b.automation = q.automation WHERE q.state IN ('queued', 'waiting') AND q.due_at < 'infinity' AND ${room(c, 'q')} > 0),
+				(SELECT min(q.due_at) FROM sys_run q LEFT JOIN busy b ON b.automation = q.automation WHERE q.state = 'queued' AND q.due_at < 'infinity' AND ${room(c, 'q')} > 0),
+				(SELECT min(due_at) FROM fus_timer),
 				(SELECT min(started_at) FROM sys_run WHERE state = 'running') + interval '${RUN_LEASE_MS} milliseconds')::text AS next`,
 			params: c.params
 		});
@@ -216,7 +218,7 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 			runPiece(c, 'stopped', `UPDATE sys_run SET state = 'stopped',
 				key = CASE WHEN automation = ${c.p(SYNC_BACKFILL)} THEN key ELSE NULL END,
 				finished_at = $2::timestamptz, error = jsonb_build_object('code', 'stopped', 'message', 'The run was stopped.')
-				WHERE id = $1 AND state IN ('queued', 'running', 'waiting')`,
+				WHERE id = $1 AND state IN ('queued', 'running')`,
 				{ returning: RUN_VIEW_COLUMNS });
 			const result = yield* nativeCommit(db.write, live.publish, c,
 				StopResult,

@@ -35,6 +35,7 @@ import { makeRunExecutor } from './executor.ts';
 import { makeRunStore } from './store.ts';
 import { cronLedger } from './ledger.ts';
 import { triggers_of } from './queue.ts';
+import { dispatchTimers } from './timers.ts';
 import { iso } from './time.ts';
 import { notice_push } from './push.ts';
 import { notice_mail } from './mail.ts';
@@ -52,7 +53,7 @@ export const WakeLive = Layer.effect(
 	Wake,
 	Effect.gen(function* () {
 		const deadlines = yield* Deadlines;
-		return { at: deadlines.announce };
+		return { at: deadlines.announce, settle: deadlines.settle };
 	})
 ).pipe(
 	Layer.provideMerge(
@@ -205,6 +206,8 @@ export const RunsLive = Layer.effect(
 					const scan = (token: object) => Effect.gen(function* () {
 						for (;;) {
 							yield* pulseGate.withPermit(Effect.sync(() => { requested = false; }));
+							const tickNow = yield* Clock.currentTimeMillis;
+							yield* dispatchTimers(m, db, live.publish, tickNow);
 							const claimed = yield* claim(yield* Clock.currentTimeMillis, pruned);
 							lastNext = claimed.runs.length === 0 ? claimed.next : undefined;
 							yield* start(claimed.runs);
@@ -256,7 +259,8 @@ export const RunsLive = Layer.effect(
 		/** Cron `id` at `slot`: the run id is their digest, so a repeat meets the row its first effect wrote. */
 		const fire = Effect.fn('Runs.fire')(function* (id: string, slot: string) {
 			const at = Date.parse(slot);
-			if (!crons.some((entry) => entry.id === id) || !Number.isFinite(at))
+			const cronEntry = crons.find((entry) => entry.id === id);
+			if (cronEntry === undefined || !Number.isFinite(at))
 				return yield* Effect.fail(
 					FuselageError.make('invalid_input', 'admission', `no cron '${id}' fires at '${slot}'`)
 				);
@@ -286,7 +290,7 @@ export const RunsLive = Layer.effect(
 				leases: 0,
 				actor: null,
 				starter: null,
-				trigger: { kind: 'system', cause: 'cron' }
+				trigger: { kind: 'system', cause: 'cron', zone: cronEntry.zone, at: iso(at) }
 			};
 			const ledger = yield* cronLedger(run, now).pipe(
 				Effect.provideService(TenantDb, db), Effect.provideService(Live, live)

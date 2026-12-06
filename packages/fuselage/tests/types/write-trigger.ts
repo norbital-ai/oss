@@ -12,7 +12,7 @@ automation({
 	on: [{ model: 'sys_user', verbs: ['create', 'update'] }, { model: 'sys_invitation', verbs: ['create'] }],
 	run: function* (_, ctx) {
 		const t = ctx.trigger;
-		if (t.kind === 'system' && t.cause === 'event') {
+		if (t.kind === 'system' && t.cause === 'write') {
 			if (t.model === 'sys_user') {
 				expectTypeOf(t.records).toEqualTypeOf<readonly Id<'sys_user'>[]>();
 				expectTypeOf(t.verb).toEqualTypeOf<'create' | 'update'>();
@@ -45,8 +45,8 @@ automation({
 	on: [{ cron: '@daily' }],
 	run: function* (_, ctx) {
 		const t = ctx.trigger;
-		// @ts-expect-error no listener declared: no event trigger
-		if (t.kind === 'system' && t.cause === 'event') void t.records;
+		// @ts-expect-error no listener declared: no write trigger
+		if (t.kind === 'system' && t.cause === 'write') void t.records;
 	}
 });
 

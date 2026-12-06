@@ -58,7 +58,8 @@ const manifest = {
 } satisfies EngineManifest;
 const guestSource = `export default {
 	model: { quotes: { bodies: { effect: { create: function* (changes, ctx) {
-		yield* ctx.schedule('remind', { ids: changes.map((change) => change.after.id) }, { at: { var: 'now + hours(1)' } });
+		const at = new Date(Date.parse(ctx.now) + 3_600_000).toISOString();
+		yield* ctx.schedule('remind', { ids: changes.map((change) => change.after.id) }, { at });
 	} } } } },
 	automation: { remind: { body: function* (input, ctx) {
 		const { quotes } = yield* ctx.query({ quotes: { where: { id: { in: input.ids } } } });

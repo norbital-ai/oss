@@ -141,6 +141,12 @@ export const serve_release = Effect.fn('fuselage.serve_release')(function* (opti
 	);
 	yield* Deferred.succeed(generation, workspace);
 	yield* call((signal) => links.resume({ signal }));
+	// Kick one startup wake so lazy `runs.boot` runs overdue `fus_timer`/`sys_run` rows and arms `scope_deadlines`.
+	yield* Effect.forkScoped(
+		options
+			.admit(call((signal) => workspace.wake({ signal })))
+			.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
+	);
 	const crons = yield* call(() => workspace.crons());
 	yield* cron_clock({
 		crons: Effect.succeed(crons),

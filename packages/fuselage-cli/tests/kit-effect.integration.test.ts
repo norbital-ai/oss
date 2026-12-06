@@ -523,13 +523,12 @@ it.live(
 );
 
 it.live(
-	'the run helper distinguishes settlement, failure and a durable wait from queue admission',
+	'the run helper distinguishes settlement and failure from queue admission',
 	() =>
 		Effect.gen(function* () {
 			const guest = yield* program(`export default { automation: {
 			finish: { body: function* () { return 'done'; } },
-			fail: { body: function* () { throw new Error('expected failure'); } },
-			wait: { body: function* (input, ctx) { yield* ctx.wait({ until: input.until }); return 'resumed'; } }
+			fail: { body: function* () { throw new Error('expected failure'); } }
 		} };`);
 			const automation = {
 				description: 'Fixture',
@@ -541,8 +540,7 @@ it.live(
 				...manifest,
 				automations: {
 					finish: automation,
-					fail: automation,
-					wait: { ...automation, input: { until: { kind: 'instant' } } }
+					fail: automation
 				}
 			} satisfies EngineManifest;
 			const t = Context.get(
@@ -559,18 +557,6 @@ it.live(
 			expect(yield* runAutomation(t, caller.run('fail', {}, JobResult))).toMatchObject({
 				state: 'failed',
 				error: { message: expect.stringContaining('expected failure') }
-			});
-			const queued = yield* caller.run('wait', { until: '2026-11-02T00:00:00.000Z' }, JobResult);
-			if (queued.kind !== 'committed')
-				return yield* Effect.fail(new KitInvalid({ message: 'Wait fixture was not admitted.' }));
-			expect(yield* settledRun(t, queued.output.id).pipe(Effect.flip)).toMatchObject({
-				_tag: 'KitInvalid',
-				message: expect.stringContaining('waiting')
-			});
-			t.clock.advance('1d');
-			expect(yield* settledRun(t, queued.output.id)).toMatchObject({
-				state: 'succeeded',
-				output: 'resumed'
 			});
 		}).pipe(Effect.scoped)
 );

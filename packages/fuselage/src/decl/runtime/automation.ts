@@ -1,4 +1,4 @@
-// An automation's source path supplies its name. The run body infers its input and output from its literal.
+// An automation's source path supplies its name. The run body infers its input, output, and narrowed `ctx.trigger` from its literal.
 import { Schema } from 'effect';
 import type { Actor } from '../access/actor.ts';
 import { attached, type AgentUse, type Body } from '../body.ts';
@@ -11,29 +11,53 @@ import type {
 	OutputKind,
 	ValueOf
 } from '../fields.ts';
-import type { ModelName, PolicyName, ReadableName, Row } from '../names.ts';
-import type { Duration, IanaZone, Id, Instant, NonEmpty, RequestId } from '../values.ts';
-import type { Where } from '../where.ts';
-import type { ApprovalStateSchema } from '../../protocol/approval-view.ts';
-type ApprovalState = typeof ApprovalStateSchema.Type;
+import type {
+	DateField,
+	FieldName,
+	InstantField,
+	ModelName,
+	PolicyName,
+	ReadableName,
+	Row,
+	ZoneField,
+	ZonePath
+} from '../names.ts';
+import type {
+	CheckGrain,
+	CheckPeriod,
+	CheckTimeOfDay,
+	DateOffset,
+	Duration,
+	Grain,
+	Id,
+	InstantOffset,
+	NonEmpty,
+	Period,
+	RequestId,
+	TimeOfDay,
+	Zone
+} from '../values.ts';
+import type { StaticWhere } from '../where.ts';
 import type { ApprovalEffectEvent } from '../../protocol/effect-events.ts';
 import type {
 	Ai,
 	ApprovalRecipient,
 	Browser,
 	Convert,
+	CronTrigger,
 	Files,
 	Geo,
 	Notify,
 	Recipient,
 	Request,
 	RunTrigger,
-	EventTrigger,
 	Schedule,
-	Unschedule,
-	Wake,
+	ScheduleTrigger,
 	Send,
-	Web
+	TimeTrigger,
+	Unschedule,
+	Web,
+	WriteTrigger
 } from './facilities.ts';
 import type { AutomationInputFields, AutomationInputOf, ValidAutomationInputs } from './automation-input.ts';
 
@@ -51,25 +75,119 @@ export const DeclaredDuration = Schema.TemplateLiteral([
 	Schema.BigInt,
 	Schema.Literals(['s', 'min', 'h', 'd'])
 ]);
-/** A cron schedule. */
-const CronTriggerSpec = Schema.Struct({
+export const DeclaredDateOffset = Schema.TemplateLiteral([
+	Schema.BigInt,
+	Schema.Literals(['d', 'w', 'mo', 'y'])
+]);
+export const DeclaredInstantOffset = Schema.TemplateLiteral([
+	Schema.BigInt,
+	Schema.Literals(['s', 'min', 'h', 'd'])
+]);
+export const DeclaredOffset = Schema.Union([DeclaredDateOffset, DeclaredInstantOffset]);
+export const DeclaredPeriod = Schema.TemplateLiteral([
+	Schema.BigInt,
+	Schema.Literals(['d', 'w', 'mo', 'y'])
+]);
+export const DeclaredGrain = Schema.TemplateLiteral([
+	Schema.BigInt,
+	Schema.Literals(['s', 'min', 'h'])
+]);
+const CronZoneSpec = Schema.Union([
+	Schema.String,
+	Schema.Struct({ model: Schema.String, field: Schema.String })
+]);
+/** A calendar schedule: fixed zone (workspace default) or one fire per distinct zone held by `{ model, field }`. */
+export const CronTriggerSpec = Schema.Struct({
 	cron: Schema.String,
-	tz: Schema.optionalKey(Schema.String),
+	zone: Schema.optionalKey(CronZoneSpec),
 	rest: Schema.optionalKey(DeclaredDuration)
 });
-/** A committed write to a model, template or system (`sys_user`, `sys_invitation`, …): see `AutomationSpec.on`. */
-const WriteTriggerSpec = Schema.Struct({
+/** An instant a row asks for: a date/instant field (or period bound) with optional offsets, recurrence, local time, zone, grain and local `where`. */
+export const TimeTriggerSpec = Schema.Struct({
 	model: Schema.String,
-	verbs: Schema.NonEmptyArray(Schema.Literals(['create', 'update', 'delete']))
+	at: Schema.String,
+	offset: Schema.optionalKey(Schema.Union([DeclaredOffset, Schema.NonEmptyArray(DeclaredOffset)])),
+	every: Schema.optionalKey(DeclaredPeriod),
+	time: Schema.optionalKey(Schema.String),
+	zone: Schema.optionalKey(Schema.String),
+	grain: Schema.optionalKey(DeclaredGrain),
+	where: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json))
 });
-export const TriggerSpec = Schema.Union([CronTriggerSpec, WriteTriggerSpec]);
+/** A committed write to a model, optionally filtered by `verbs`, `changed` fields, local `where`, and `enters`. */
+export const WriteTriggerSpec = Schema.Struct({
+	model: Schema.String,
+	verbs: Schema.optionalKey(Schema.NonEmptyArray(Schema.Literals(['create', 'update', 'delete']))),
+	changed: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
+	where: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
+	enters: Schema.optionalKey(Schema.Literal(true))
+});
+// TimeTriggerSpec precedes WriteTriggerSpec so `{ model, at, ... }` decodes as a time trigger.
+export const TriggerSpec = Schema.Union([CronTriggerSpec, TimeTriggerSpec, WriteTriggerSpec]);
 export type Trigger = typeof TriggerSpec.Type;
 type WriteVerb = 'create' | 'update' | 'delete';
-type ValidTrigger<T> = T extends { cron: infer S }
-	? { cron: Cron<S>; tz?: IanaZone; rest?: Duration }
-	: T extends { model: unknown }
-		? { model: ReadableName; verbs: NonEmpty<WriteVerb> }
-		: Trigger;
+type Offsets<O extends string> = O | NonEmpty<O>;
+type Without<K extends string> = { readonly [P in K]?: never };
+type WriteKeys = 'verbs' | 'changed' | 'enters';
+type TimeKeys = 'at' | 'offset' | 'time' | 'every' | 'grain';
+type CronKeys = 'cron' | 'rest';
+
+type CronZoneModel = {
+	[M in ReadableName]: [ZoneField<M>] extends [never]
+		? never
+		: { readonly model: M; readonly field: ZoneField<M> };
+}[ReadableName];
+type ValidCronTrigger<T> = T extends { cron: infer S }
+	? Without<WriteKeys | TimeKeys | 'model' | 'where' | 'batch'> & {
+			readonly cron: Cron<S>;
+			readonly zone?: Zone | CronZoneModel;
+			readonly rest?: Duration;
+	  }
+	: never;
+type ValidDateTrigger<M extends ReadableName, T = {}> = Without<WriteKeys | CronKeys | 'batch'> & {
+	readonly model: M;
+	readonly at: DateField<M>;
+	readonly offset?: Offsets<DateOffset>;
+	readonly every?: T extends { every: infer E } ? CheckPeriod<E> : Period;
+	readonly time?: T extends { time: infer TM } ? CheckTimeOfDay<TM> : TimeOfDay;
+	readonly zone?: Zone | ZonePath<M>;
+	readonly grain?: T extends { grain: infer G } ? CheckGrain<G> : Grain;
+	readonly where?: StaticWhere<M>;
+};
+type ValidInstantTrigger<M extends ReadableName, T = {}> = Without<WriteKeys | CronKeys | 'batch'> & {
+	readonly model: M;
+	readonly at: InstantField<M>;
+	readonly offset?: Offsets<InstantOffset>;
+	readonly every?: never;
+	readonly time?: never;
+	readonly zone?: never;
+	readonly grain?: T extends { grain: infer G } ? CheckGrain<G> : Grain;
+	readonly where?: StaticWhere<M>;
+};
+type ValidTimeTrigger<T> = T extends { model: infer M extends ReadableName; at: infer A extends string }
+	? A extends DateField<M>
+		? ValidDateTrigger<M, T>
+		: A extends InstantField<M>
+			? ValidInstantTrigger<M, T>
+			: ValidDateTrigger<M, T> | ValidInstantTrigger<M, T>
+	: { readonly model: ReadableName; readonly at: string };
+type ValidWriteTriggerFor<M extends ReadableName, T = {}> = Without<TimeKeys | CronKeys | 'zone' | 'batch'> & {
+	readonly model: M;
+	readonly verbs?: NonEmpty<WriteVerb>;
+	readonly changed?: NonEmpty<FieldName<M>>;
+	readonly where?: StaticWhere<M>;
+	readonly enters?: T extends { where: object } ? true : 'error: enters requires where';
+};
+type ValidWriteTrigger<T> = T extends { model: infer M extends ReadableName }
+	? ValidWriteTriggerFor<M, T>
+	: { readonly model: ReadableName };
+
+type ValidTrigger<T> = T extends { cron: unknown }
+	? ValidCronTrigger<T>
+	: T extends { at: unknown }
+		? ValidTimeTrigger<T>
+		: T extends { model: unknown }
+			? ValidWriteTrigger<T>
+			: { readonly cron: string } | { readonly model: ReadableName };
 
 type Attempts = 2 | 3 | 4 | 5 | 6 | 7 | 8;
 type Max =
@@ -95,45 +213,30 @@ type AutomationSpecBase = {
 /**
  * An automation literal's data: what the manifest holds (the `run` body is not data).
  *
- * `mode?: 'job'` (the default) queues a durable run and supports triggers (`on`), `batch`, `retry` and `concurrency`.
- * `mode: 'call'` is the page RPC: a page's `run` executes it in the request and answers its declared output (the one
- * request/response path from a page to server code). Server code never starts a call; it calls the same `src/lib`
- * function directly.
+ * `mode?: 'job'` (the default) queues a durable run and supports triggers (`on`), top-level `batch`, `retry` and `concurrency`.
+ * `mode: 'call'` is the page RPC: a page's `run` executes it in the request and answers its declared output.
  */
 export type AutomationSpec =
 	| (AutomationSpecBase & {
 			mode?: 'job';
 			/**
-			 * What starts it besides an explicit start; absent means started only. `{ cron }` fires on a schedule.
-			 * `{ model, verbs }` fires after a committed write of one of `verbs` to `model`, a template model or a system one
-			 * alike (`sys_user`: a sign-up, an accepted invitation, a team or handle change; `sys_invitation`: sent, resent,
-			 * accepted, revoked; `sys_integration`: a connection's status or health changed, so a notice needs no sweep). The run executes as the reserved system identity with `policies`, never the writer's
-			 * authority, so the follow-up needs nothing from the person who wrote. One committed statement queues one run per
-			 * automation and verb, in that statement (durable, never per row); `ctx.trigger` is
-			 * `{ kind: 'system', cause: 'event', model, verb, records, overflow? }` with the written ids, and the body reads the rows it needs.
-			 * Add top-level `batch` (e.g. `batch: '2s'` or `batch: '0s'`) to collapse write bursts across statements into one queued run per automation.
-			 * The run takes no input. A write held for approval emits when the approving decision commits it, with each held
-			 * record's net verb; a rejected or withdrawn one emits nothing. Every write a run makes, identity ones included,
-			 * chains one deeper; a write that would queue a run past depth 8 (`LIMITS.writeDepth`) is refused.
-			 * A model's own reaction to its writes stays its `effect`.
-			 * @example on: [{ model: 'sys_user', verbs: ['create', 'update'] }]
+			 * What starts it besides an explicit start or `ctx.schedule`:
+			 * - Write trigger `{ model, verbs?, changed?, where?, enters? }` (with optional top-level `batch` to coalesce bursts).
+			 * - Time trigger `{ model, at, offset?, every?, time?, zone?, grain?, where? }` armed/disarmed inside writes (`fus_timer`).
+			 * - Calendar trigger `{ cron, zone?, rest? }` in a fixed zone or per distinct zone of `{ model, field }`.
 			 */
 			on?: readonly Trigger[];
 			/**
-			 * Fixed batch window for `{ model, verbs }` write triggers (e.g. `'2s'`, or `'0s'` for immediate queue deduplication).
-			 * The first write opens the window (`due_at = now + batch`); subsequent writes before it fires merge into that same
-			 * queued run without pushing `due_at` later (never starves). Deduped ids accumulate up to `LIMITS.triggerRecords`;
-			 * cross-model/verb bursts or overflow set `ctx.trigger.overflow = true` with empty `records`.
+			 * Fixed batch window for write triggers (e.g. `'2s'`, or `'0s'` for immediate queue deduplication across models).
+			 * Only allowed when `on` contains at least one write trigger.
 			 */
 			batch?: Duration;
 			/**
-			 * Retries of a failed run, only for a transient failure: a refusal or a bug is final. `attempts` counts every run,
-			 * the first included, so `1` never retries. `backoff` (default `10s`) doubles each attempt, up to an hour, with jitter.
+			 * Retries of a failed run, only for a transient failure: a refusal or a bug is final.
 			 */
 			retry?: { attempts: Attempts; backoff?: Duration };
 			/**
-			 * At most `max` runs of this automation at once (1 to 64); absent, one. The rest wait queued. A host runs as many
-			 * runs at once as the sum of its automations' `max`.
+			 * At most `max` runs of this automation at once (1 to 64); absent, one.
 			 */
 			concurrency?: { max: Max };
 	  })
@@ -144,10 +247,17 @@ export type AutomationSpec =
 			retry?: never;
 			concurrency?: never;
 	  });
-type HasWriteTrigger<S> = S extends { on: readonly (infer T)[] }
-	? Extract<T, { model: unknown }> extends never
+type IsWriteTrigger<T> = T extends { cron: unknown }
+	? false
+	: T extends { at: unknown }
 		? false
-		: true
+		: T extends { model: unknown }
+			? true
+			: false;
+type HasWriteTrigger<S> = S extends { on: readonly (infer T)[] }
+	? true extends IsWriteTrigger<T>
+		? true
+		: false
 	: false;
 type AutomationFor<S, Body> = S extends { mode: 'call' }
 	? {
@@ -167,7 +277,9 @@ type AutomationFor<S, Body> = S extends { mode: 'call' }
 			on?: S extends { on: infer O extends readonly Trigger[] }
 				? { [I in keyof O]: ValidTrigger<O[I]> }
 				: never;
-			batch?: HasWriteTrigger<S> extends true ? Duration : never;
+			batch?: HasWriteTrigger<S> extends true
+				? Duration
+				: { readonly error: 'batch requires at least one write trigger in on' };
 			policies: NonEmpty<PolicyName>;
 			retry?: { attempts: Attempts; backoff?: Duration };
 			concurrency?: { max: Max };
@@ -176,69 +288,42 @@ type AutomationFor<S, Body> = S extends { mode: 'call' }
 	  };
 
 // ── the run's input and ctx ──
-/** What `run` receives: the declared input (a cron run without one receives `{}`). */
+/** What `run` receives: the declared input (a triggered run without one receives `{}`). */
 export type RunInput<S> = Simplify<S extends { input: infer I } ? AutomationInputOf<I> : {}>;
 /** What `run` returns: the declared output. */
 export type RunOutput<S> = S extends { output: infer O } ? ValueOf<O> : void;
 
-type WakeInputOf<S> = S extends { input: infer I extends AutomationInputFields }
-	? AutomationInputOf<I, false>
-	: { readonly [key: string]: never };
 /**
- * `run`'s ctx: reads (`ctx.query`), writes and schedules as its `policies`; the only place for I/O. A failed
- * `yield*` ends the body: `try`/`catch` never sees it (`fuselage check` refuses one), so recover with `Effect.catch` or
- * `Effect.catchTag` on the yielded Effect (`yield* ctx.browser.download(url, options).pipe(Effect.catch(...))`). `actor`
- * is the reserved system identity; `trigger` records who or what started the run and, for a job, its run `id`. Code
- * acting for a starter checks it explicitly (`trigger.kind === 'person'`, then their id, party or teams against the
- * rows it touches).
+ * `run`'s ctx: reads (`ctx.query`), writes (`ctx.act`), timers (`ctx.schedule` / `ctx.unschedule`), and facilities as
+ * its `policies`. `actor` is the reserved system identity; `trigger` records who or what started the run and, for a
+ * job, its run `id`.
  */
 export type AutomationCtx<S = AutomationSpec> = RunCtx<Extract<Actor, { kind: 'system' }>, true, Recipient> & {
 	readonly trigger: TriggerOf<S> & (S extends { mode: 'call' } ? {} : { readonly id: Id<'sys_run'> });
-} & (S extends { mode: 'call' } ? {} : { wait: Wait; wake: Wake<WakeInputOf<S>> });
-/** What woke a wait: its deadline `until` (`at`), a write on the waited model (`records`), or the approval's decision. */
-export type Woke<M extends string = never> =
-	| { readonly kind: 'time'; readonly at: Instant }
-	| { readonly kind: 'event'; readonly model: M; readonly records: readonly Id<M>[] }
-	| { readonly kind: 'approval'; readonly request: RequestId; readonly state: ApprovalState };
-/**
- * Waits durably, holding no lane and waking nothing while it waits: until the instant `until`; until a write commits
- * to `model` (one of `verbs`, any by default) whose written rows match `where`, read as the run's policies; or until
- * approval request `approval` is decided. An event wait may take `until` too, and answers `time` when it passes first.
- * A wait already met answers at once: a decided approval, a passed `until`; a write counts from the wait on.
- *
- * The run resumes across restarts and releases by running its body again from the start with the same input, clock
- * (`ctx.now` stays the run's first) and random seed: every call before the wait answers what it answered then
- * (reads, acts, sends, inference) without running again, so the code before a wait must make the same calls. A body
- * changed under a waiting run fails it (`diverged`). At most `LIMITS.waitBytes` (4 MiB) of earlier answers are kept.
- * Job runs only: a call or a model effect has no run to wait in.
- * @example
- * const held = yield* ctx.act({ 'quotes.update': [{ target: quote, set: { state: 'review' } }] });
- * if (held.kind === 'pending_approval') {
- * 	const until = DateTime.formatIso(DateTime.add(DateTime.makeUnsafe(ctx.now), { days: 3 }));
- * 	const woke = yield* ctx.wait({ approval: held.request_id, until });
- * 	if (woke.kind === 'time') yield* ctx.schedule('remind_reviewers', { quote: quote.id });
- * }
- */
-export interface Wait {
-	(on: { readonly until: Instant }): Eff<Extract<Woke, { kind: 'time' }>>;
-	<const M extends ReadableName>(on: {
-		readonly model: M;
-		readonly where?: Where<M>;
-		readonly verbs?: NonEmpty<WriteVerb>;
-		readonly until?: Instant;
-	}): Eff<Exclude<Woke<M>, { kind: 'approval' }>>;
-	(on: { readonly approval: RequestId; readonly until?: Instant }): Eff<Exclude<Woke, { kind: 'event' }>>;
-}
-/** The triggers a run of `S` can carry: a call is person-triggered; a job carries an event only from a declared listener. */
+};
+
+type OffsetOf<T> = T extends { offset: infer O }
+	? O extends readonly (infer E extends string)[]
+		? E
+		: O extends string
+			? O
+			: '0'
+	: '0';
+type DeclaredTriggerOf<T> = T extends { cron: unknown }
+	? CronTrigger
+	: T extends { model: infer M extends string; at: infer F extends string }
+		? TimeTrigger<M, F, OffsetOf<T>>
+		: T extends { model: infer M extends string }
+			? WriteTrigger<M, T extends { verbs: readonly (infer V extends WriteVerb)[] } ? V : WriteVerb>
+			: never;
+/** The triggers a run of `S` can carry: a call is person-triggered; a job narrows cron/time/write to what `on` declares. */
 type TriggerOf<S> = S extends { mode: 'call' }
 	? Extract<RunTrigger, { kind: 'person' }>
 	:
-			| Exclude<RunTrigger, { cause: 'event' }>
-			| (S extends { on: readonly (infer T)[] }
-					? T extends { model: infer M extends string; verbs: readonly (infer V extends WriteVerb)[] }
-						? EventTrigger<M, V>
-						: never
-					: never);
+			| Extract<RunTrigger, { kind: 'person' }>
+			| ScheduleTrigger
+			| (S extends { on: readonly (infer T)[] } ? DeclaredTriggerOf<T> : never);
+
 type RunCtx<A, Tools extends boolean, To> = Omit<Clock, 'actor'> &
 	CallerQuery & { invocation_id: string } & {
 		actor: A;
@@ -275,16 +360,7 @@ export type EffectEvent<M = ModelName> =
 	});
 /**
  * A model `effect`'s ctx (`create.effect`, `update.effect`, `delete.effect`): an automation run's facilities, as the
- * writer whose committed write ran it (member, envoy, visitor or automation run, with that authority); an effect holds
- * no policy of its own and its `ai` has no host tools. Each committed batch queues one durable run
- * `<model>.effect.<verb>` in the write's own statement, retried for over an hour on a transient failure and never rate
- * limited; a failure never undoes the write. Changes carry `before`, `set`, `after` and `changed(...)` over the root
- * fields of the writer's output (`default` when held, else the first named output it holds; a writer holding no read
- * output of the model sees its rows as stored). An effect's writes run effects one level deeper; a write that would
- * queue one past depth 8 (`LIMITS.writeDepth`) is refused. `ctx.notify` may also address the approval's `'requester'`
- * and `'approvers'`; they resolve only when `ctx.event.kind === 'approval'`. A write held for approval freezes its changes
- * and writer until final approval releases them; rejection discards them. The writer sees its effect run's status and
- * error code; an administrator also sees its input.
+ * writer whose committed write ran it.
  */
 export type EffectCtx<M = ModelName> = RunCtx<Actor, false, Recipient | ApprovalRecipient> & {
 	/** Approval moves have no committed change list; their frozen data is carried here. */
@@ -328,29 +404,21 @@ export type Automation<S> = {
 };
 
 /**
- * `src/automation/+<a>.automation.ts`: a job on a trigger, or a call (a page's request/response), executed by
- * the reserved system identity with the declared `policies` (`ctx.trigger` records who started it), with typed `input` and `output`, retries and concurrency. `run` is a generator in the literal; `ctx` carries reads (`ctx.query`), `act`, `schedule`, `unschedule`, `wake` (exact self-wakeups on jobs, committed atomically on settle), `wait`, files, AI and the other facilities.
- * A person's permission to start a job does not grant the job that person's authority. Check `ctx.trigger`
- * explicitly when business rules depend on the starter. A retried run's `act` answers from its earlier commit;
- * `ctx.send` and external requests can repeat.
- * Every declared automation the caller may start appears in the native Command Center Queue, with this typed
- * input rendered by `Form`; a page form is optional, not required. A start queues a run and is followed by the native
- * run status — the page does not poll or reimplement the queue.
- * @param spec Input/output contracts, execution policies, trigger and generator body.
- * @returns Declaration metadata with an attached run body; declaring it does not start a job.
+ * `src/automation/+<a>.automation.ts`: a job on triggers (`on`: writes, row instants, or calendars), or a call
+ * (a page's request/response), executed by the reserved system identity with the declared `policies`.
+ * @param spec The automation's declaration (`description`, `policies`, optional `mode`, `input`, `output`, `on`, `batch`, `retry`, `concurrency`) and `run` generator body.
  * @example
  * export default automation({
- * 	description: 'Recompute and fire exact quote-expiry notices with zero polling.',
- * 	on: [{ model: 'quotes', verbs: ['create', 'update', 'delete'] }],
- * 	batch: '2s',
- * 	policies: ['quote_watch'],
+ * 	description: 'Remind open follow-up tasks around their due date',
+ * 	policies: ['sales_rep'],
+ * 	on: [{ model: 'tasks', at: 'due_on', offset: ['-1d', '0d', '3d'], time: '09:00', zone: 'owner.time_zone', where: { status: { eq: 'open' } } }],
  * 	run: function* (_, ctx) {
- * 		const { quotes: due } = yield* ctx.query({ quotes: { where: { valid_until: { lte: ctx.now } }, limit: 50 } });
- * 		// ...notify due quotes...
- * 		const { quotes: next } = yield* ctx.query({ quotes: { where: { valid_until: { gt: ctx.now } }, order_by: { valid_until: 'asc' }, limit: 1 } });
- * 		yield* ctx.wake(next.rows[0]?.valid_until ?? null);
+ * 		if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'time') {
+ * 			void ctx.trigger.records;
+ * 		}
  * 	}
  * });
+ * @returns The declared automation and its attached generator body.
  */
 export function automation<
 	const I extends AutomationInputFields = {},

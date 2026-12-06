@@ -1,16 +1,86 @@
 // Value types the store's literals and rows are made of: JSON. A decimal is its exact text, a date and an instant their
-// ISO text; arithmetic on them is Effect's `BigDecimal` and `DateTime`.
+// branded ISO text; arithmetic on them is Effect's `BigDecimal` and `DateTime`.
 /** A JSON value. Structural, so `Predicate.isObject` narrows it to its object and list arms. */
 export type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
 export type { Duration, Offset } from './lang/vars.ts';
-// Plain text, not brands: decode checks the spelling at every boundary.
+export declare const brand: unique symbol;
+
 /** A decimal's exact text (`'12.50'`). */
 export type Decimal = string;
-/** A calendar day, `YYYY-MM-DD`. */
-export type PlainDate = string;
-/** An instant, ISO UTC text (`2026-01-05T09:30:00.000Z`). */
-export type Instant = string;
-export declare const brand: unique symbol;
+/** A calendar day, `YYYY-MM-DD`, branded: a plain string becomes a `PlainDate` only through `PlainDate.make` / `PlainDate.parse`. */
+export type PlainDate = string & { readonly [brand]: 'PlainDate' };
+/** An instant, canonical ISO UTC text (`2026-01-05T09:30:00.000Z`), branded: a plain string becomes an `Instant` only through `Instant.make` / `Instant.parse`. */
+export type Instant = string & { readonly [brand]: 'Instant' };
+
+const PLAIN_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const ISO_INSTANT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+function validCalendarDate(text: string): boolean {
+	const match = PLAIN_DATE_RE.exec(text);
+	if (match === null) return false;
+	const year = Number(match[1]);
+	const month = Number(match[2]);
+	const day = Number(match[3]);
+	if (year < 1 || month < 1 || month > 12 || day < 1 || day > 31) return false;
+	const check = new Date(0);
+	check.setUTCFullYear(year, month - 1, day);
+	return (
+		check.getUTCFullYear() === year &&
+		check.getUTCMonth() === month - 1 &&
+		check.getUTCDate() === day
+	);
+}
+
+function isPlainDate(text: string): text is PlainDate {
+	return validCalendarDate(text);
+}
+
+function isInstant(text: string): text is Instant {
+	return ISO_INSTANT_RE.test(text) && validCalendarDate(text.slice(0, 10)) && Number.isFinite(Date.parse(text));
+}
+
+/** Parsed calendar date helpers (`YYYY-MM-DD`). */
+export const PlainDate = {
+	parse(text: string): PlainDate | undefined {
+		return isPlainDate(text) ? text : undefined;
+	},
+	make<const S extends `${number}-${number}-${number}`>(text: S): PlainDate {
+		const raw: string = text;
+		if (!isPlainDate(raw))
+			throw new RangeError(`'${raw}' is not a valid calendar date (YYYY-MM-DD)`);
+		return raw;
+	},
+	unsafe(text: string): PlainDate {
+		if (!isPlainDate(text))
+			throw new RangeError(`'${text}' is not a valid calendar date (YYYY-MM-DD)`);
+		return text;
+	}
+} as const;
+
+/** Parsed instant helpers (canonical UTC ISO text). */
+export const Instant = {
+	parse(text: string): Instant | undefined {
+		if (!isInstant(text)) return undefined;
+		const canonical = new Date(Date.parse(text)).toISOString();
+		return isInstant(canonical) ? canonical : undefined;
+	},
+	make<const S extends `${number}-${number}-${number}T${string}`>(text: S): Instant {
+		const parsed = Instant.parse(text);
+		if (parsed === undefined) throw new RangeError(`'${text}' is not a valid ISO instant`);
+		return parsed;
+	},
+	unsafe(text: string): Instant {
+		const parsed = Instant.parse(text);
+		if (parsed === undefined) throw new RangeError(`'${text}' is not a valid ISO instant`);
+		return parsed;
+	},
+	fromEpochMillis(ms: number): Instant {
+		if (!Number.isFinite(ms)) throw new RangeError(`'${ms}' is not a finite epoch timestamp`);
+		const canonical = new Date(ms).toISOString();
+		if (!isInstant(canonical)) throw new RangeError(`'${ms}' is not a valid epoch timestamp`);
+		return canonical;
+	}
+} as const;
 
 /** A row id, branded by its table so an id of one table never passes for another's. */
 export type Id<T extends string> = string & { readonly [brand]: T };

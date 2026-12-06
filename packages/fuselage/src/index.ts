@@ -67,23 +67,31 @@ export type {
 } from './decl/names.ts';
 /** For the generated `.norbital/names.ts` only: its declarations' compile-time verdict. */
 export type { Check, Verify } from './decl/verify.ts';
+export { Instant, PlainDate, is_zone } from './decl/values.ts';
 export type {
 	CurrencyCode,
+	DateOffset,
 	Decimal,
 	Duration,
 	FileRef,
+	Grain,
 	Id,
-	Instant,
+	InstantOffset,
 	Json,
-	PlainDate,
+	LocalTime,
+	Period,
 	PlainTime,
-	Point
+	Point,
+	TimeOfDay,
+	IanaZone,
+	Zone,
+	ZoneValue
 } from './decl/values.ts';
 export type { LayerWhere, Where } from './decl/where.ts';
 export type { AutomationCtx, EffectCtx } from './decl/runtime/automation.ts';
 export type {
 	ApprovalRecipient,
-	EventTrigger,
+	CronTrigger,
 	ImageFacts,
 	Notice,
 	NoticeAttachment,
@@ -92,13 +100,11 @@ export type {
 	Recipient,
 	Schedule,
 	ScheduleOptions,
+	ScheduleTrigger,
 	StartInput,
+	TimeTrigger,
 	Unschedule,
-	Wake,
-	WakeAt,
-	WakeCancelOptions,
-	WakeOptions,
-	WakeTrigger
+	WriteTrigger
 } from './decl/runtime/facilities.ts';
 export type { Model, ModelLiteral, ModelLiteralInput } from './decl/model.ts';
 export type {
