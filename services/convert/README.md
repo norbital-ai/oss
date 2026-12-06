@@ -21,7 +21,17 @@ Compose runs the same installer before starting its replicas. Norbital hosts mou
 
 ## API
 
-Every route except `/healthz` takes `Authorization: Bearer <key>`. A key sees only the jobs it submitted.
+Every route except `/healthz` takes one of two credentials, and a caller sees only the jobs it submitted:
+
+- **An API key**, `Authorization: Bearer <key>` (`CONVERT_API_KEYS`): a shared secret sent with every request.
+- **A signed request** (`CONVERT_CLIENT_KEYS`), for callers that should hold nothing the server could reuse:
+  `Authorization: ML-DSA-65 <unix ms>.<nonce>.<signature>`. The signature (base64url; ML-DSA-65, a post-quantum
+  signature) is over six lines joined by `\n`: `convert`, the method, the path with its query, the time, the nonce
+  (16 to 64 characters of `A-Z a-z 0-9 _ -`) and the body's SHA-256 in hex, which is also sent as `x-body-sha256`
+  (required with a JSON body, empty without a body). The server lists public keys only; a request more than a minute
+  old, or one sent a second time, answers `401`, and a body that is not the one signed answers `400`.
+  `docker run --rm ghcr.io/norbital-ai/convert node src/server.ts keygen` prints a new key: the seed stays with the
+  client, the public key goes in `CONVERT_CLIENT_KEYS`. A server started with client keys alone answers no API key.
 
 **One call.** `POST /v1/convert` queues the job and answers with a Server-Sent Events stream: `event: job` on every
 state change (`queued` → `running` → `succeeded` | `failed`), then `event: result` with `{ mime, to, bytes }` (base64)
@@ -172,7 +182,8 @@ curl -N -H 'authorization: Bearer my-key' -H 'content-type: application/json' \
 
 | Variable              | Default            |                                                               |
 | --------------------- | ------------------ | ------------------------------------------------------------- |
-| `CONVERT_API_KEYS`    | required           | comma-separated keys; the server refuses to start without one |
+| `CONVERT_API_KEYS`    | one of the two     | comma-separated API keys                                      |
+| `CONVERT_CLIENT_KEYS` | one of the two     | comma-separated ML-DSA-65 public keys of clients that sign; the server refuses to start with neither |
 | `CONVERT_CONCURRENCY` | CPU count          | conversions one replica runs at once                          |
 | `CONVERT_MAX_QUEUED`  | 100000             | queued jobs before `429`; so is a volume with under 1 GiB free |
 | `CONVERT_MAX_BYTES`   | 20 MiB             | request body limit (`413`)                                    |

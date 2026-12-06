@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -71,6 +71,49 @@ test('a key is required on every route but the health check', async () => {
 		(await s.submit({ from: 'markdown', to: 'pdf', source: '# x' }, 'wrong')).status,
 		401
 	);
+});
+
+test('a listed client signs its requests: each is answered once, and only as it was signed', async () => {
+	const client = () => {
+		const { privateKey, publicKey } = generateKeyPairSync('ml-dsa-65');
+		return { key: privateKey, listed: publicKey.export({ format: 'raw-public' }).toString('base64url') };
+	};
+	const mine = client(),
+		other = client();
+	// no API key at all: this server answers signatures alone
+	const s = await start({ keys: [], clients: [mine.listed, other.listed], convert: echo });
+	/** One request's headers as a client signs it: the lines written out, as `src/server.ts` words them. */
+	const signed = (method: string, target: string, body?: string, by = mine.key) => {
+		const at = Date.now(),
+			nonce = crypto.randomUUID().replaceAll('-', ''),
+			stated = body === undefined ? '' : createHash('sha256').update(body).digest('hex');
+		const text = `convert\n${method}\n${target}\n${at}\n${nonce}\n${stated}`;
+		return {
+			authorization: `ML-DSA-65 ${at}.${nonce}.${sign(null, Buffer.from(text), by).toString('base64url')}`,
+			...(body === undefined ? {} : { 'x-body-sha256': stated })
+		};
+	};
+	const body = JSON.stringify({ from: 'markdown', to: 'pdf', source: '# x' });
+	const post = (headers: Record<string, string>, sent = body) =>
+		fetch(`${s.url}/v1/jobs`, { method: 'POST', headers, body: sent });
+	// a shared secret, and a key the server does not list
+	assert.equal((await post({ authorization: 'Bearer k1' })).status, 401);
+	assert.equal((await post(signed('POST', '/v1/jobs', body, client().key))).status, 401);
+	// what was signed asks once: overheard and sent again, it is refused
+	const once = signed('POST', '/v1/jobs', body);
+	const answered = await post(once);
+	assert.equal(answered.status, 202);
+	assert.equal((await post(once)).status, 401);
+	// signed for another route, carrying another body than the one signed, or a body whose digest was never stated
+	assert.equal((await post(signed('POST', '/v1/convert', body))).status, 401);
+	assert.equal((await post(signed('POST', '/v1/jobs', body), body.replace('# x', '# y'))).status, 400);
+	assert.equal((await post(signed('POST', '/v1/jobs'))).status, 400);
+	// a client sees its own jobs, never another's
+	const { id } = job(await answered.json());
+	const read = (by: typeof mine.key) =>
+		fetch(`${s.url}/v1/jobs/${id}`, { headers: signed('GET', `/v1/jobs/${id}`, undefined, by) });
+	assert.equal((await read(mine.key)).status, 200);
+	assert.equal((await read(other.key)).status, 404);
 });
 
 test('submits, watches to the end and fetches the converted bytes', async () => {

@@ -1,4 +1,4 @@
-// Norbital Convert: Markdown or HTML to pdf, docx, pptx, odt, epub or html over HTTP, behind API keys.
+// Norbital Convert: Markdown or HTML to pdf, docx, pptx, odt, epub or html over HTTP, behind API keys or client signatures.
 //
 //   POST /v1/convert            { from, to, source, page?, landscape?, reference? } → Server-Sent Events: the job on
 //                               every change, then `event: result` { mime, to, bytes (base64) } once it succeeds
@@ -19,11 +19,26 @@
 //   GET  /v1/kept/:sha256       200 while that file is kept, 404 when it must be sent
 //   GET  /healthz               unauthenticated liveness and queue depth
 //
+// Every route but /healthz takes one of two credentials, whichever the server is started with:
+// - an API key, `authorization: Bearer <key>` (CONVERT_API_KEYS): a shared secret sent with every request;
+// - a signed request, `authorization: ML-DSA-65 <unix ms>.<nonce>.<signature>` (CONVERT_CLIENT_KEYS): the signature
+//   (base64url, ML-DSA-65: a post-quantum signature) by a client whose public key is listed, over these lines:
+//   `convert`, the method, the path with its query, the time, the nonce and the `x-body-sha256` header (the body's
+//   SHA-256 in hex, required with a JSON body; empty without one). The server holds public keys alone: nothing here can
+//   ask as that client, and a request more than a minute old or sent a second time is refused.
+//
 // Every replica serves every route and pulls from the shared queue, so any load balancer in front spreads the HTTP and
 // the queue spreads the work. A key sees only the jobs it submitted. A burst waits in the queue on the disk: this server
 // holds no file and no answer, and each ingest runs in a process of its own (job.ts). It refuses only when the volume is
 // nearly full.
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import {
+	createHash,
+	createPublicKey,
+	generateKeyPairSync,
+	randomUUID,
+	timingSafeEqual,
+	verify
+} from 'node:crypto';
 import {
 	createReadStream,
 	createWriteStream,
@@ -70,7 +85,10 @@ import { openQueue, type Job } from './queue.ts';
 import { route } from './route.ts';
 
 export type Options = {
-	keys: readonly string[];
+	/** API keys: shared secrets a caller sends as `Bearer`. */
+	keys?: readonly string[];
+	/** Clients that sign their requests: each one's ML-DSA-65 public key, base64url of the raw key. */
+	clients?: readonly string[];
 	database: string;
 	convert: Converter;
 	ingest?: Reads;
@@ -93,6 +111,8 @@ const SWEEP_EVERY = 60;
 /** A watcher's check; a job this replica runs wakes it sooner. */
 const WATCH_MS = 1000;
 const PREVIEW_BYTES = 8 * 1024 * 1024;
+/** How far a signed request's own time may be from this server's. */
+const SIGNED_WINDOW_MS = 60_000;
 const digest = (s: string) => createHash('sha256').update(s).digest();
 const settled = (j: Job) => j.state === 'succeeded' || j.state === 'failed';
 const TargetSchema = Schema.declare(
@@ -174,8 +194,20 @@ export function service(o: Options) {
 		pollMs = 500,
 		reserveBytes = 1024 ** 3
 	} = o;
-	if (o.keys.length === 0) throw new Error('CONVERT_API_KEYS names no key.');
-	const keys = o.keys.map(digest);
+	if ((o.keys ?? []).length + (o.clients ?? []).length === 0)
+		throw new Error('CONVERT_API_KEYS and CONVERT_CLIENT_KEYS name no key.');
+	const keys = (o.keys ?? []).map(digest);
+	const clients = (o.clients ?? []).map((key) => ({
+		id: createHash('sha256').update(key).digest('hex').slice(0, 32),
+		key: createPublicKey({
+			key: Buffer.from(key, 'base64url'),
+			format: 'raw-public',
+			asymmetricKeyType: 'ml-dsa-65'
+		})
+	}));
+	// ponytail: each replica remembers its own nonces, so a captured request can be sent once more to another replica
+	// inside its minute. Claim nonces in the shared queue if replicas ever sit on a network others can listen to.
+	const used = new Map<string, number>();
 	const queue = openQueue(o.database);
 	/** Beside the queue on the volume every replica mounts: a raw file waits here for its job, at any size. */
 	const spool = join(dirname(o.database), 'spool');
@@ -300,12 +332,31 @@ export function service(o: Options) {
 		}).pipe(Effect.repeat(Schedule.spaced(LEASE_MS / 3)), Effect.asVoid, Effect.delay(LEASE_MS / 3))
 	);
 
-	/** The caller's key as its owner id, or undefined; each key is compared in constant time. */
+	/**
+	 * The caller as its owner id: the API key it sent (each compared in constant time), or the listed client that signed
+	 * this request. Undefined for neither, and for a signature that is stale or was sent before.
+	 */
 	function owner(req: IncomingMessage) {
-		const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
-		if (!m) return undefined;
-		const d = digest(m[1]!);
-		return keys.some((k) => timingSafeEqual(k, d)) ? d.toString('hex').slice(0, 32) : undefined;
+		const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
+		if (bearer) {
+			const d = digest(bearer[1]!);
+			return keys.some((k) => timingSafeEqual(k, d)) ? d.toString('hex').slice(0, 32) : undefined;
+		}
+		const [, at, nonce, signature] =
+			/^ML-DSA-65 (\d{1,15})\.([\w-]{16,64})\.([\w-]+)$/.exec(req.headers.authorization ?? '') ?? [];
+		if (at === undefined || nonce === undefined || signature === undefined) return undefined;
+		const now = Date.now();
+		for (const [one, until] of used) if (until < now) used.delete(one);
+		if (Math.abs(now - Number(at)) > SIGNED_WINDOW_MS || used.has(nonce)) return undefined;
+		const stated = req.headers['x-body-sha256'];
+		const text = Buffer.from(
+			['convert', req.method, req.url, at, nonce, typeof stated === 'string' ? stated : ''].join('\n')
+		);
+		const signed = Buffer.from(signature, 'base64url');
+		const client = clients.find(({ key }) => verify(null, text, key, signed));
+		if (client === undefined) return undefined;
+		used.set(nonce, Number(at) + SIGNED_WINDOW_MS);
+		return client.id;
 	}
 
 	const send = (
@@ -353,7 +404,16 @@ export function service(o: Options) {
 			};
 			const end = () => {
 				cleanup();
-				resume(Effect.succeed(Buffer.concat(chunks)));
+				const bytes = Buffer.concat(chunks);
+				// a signature covers the digest its caller stated: a body that is not that one was changed on the way
+				resume(
+					!(req.headers.authorization ?? '').startsWith('ML-DSA-65 ') ||
+						createHash('sha256').update(bytes).digest('hex') === req.headers['x-body-sha256']
+						? Effect.succeed(bytes)
+						: Effect.fail(
+								new HttpFailed({ status: 400, message: 'The body does not match x-body-sha256.' })
+							)
+				);
 			};
 			req.on('data', data);
 			req.once('end', end);
@@ -461,8 +521,8 @@ export function service(o: Options) {
 					return send(
 						res,
 						401,
-						{ error: 'An API key is required: Authorization: Bearer <key>.' },
-						{ 'www-authenticate': 'Bearer' }
+						{ error: 'An API key (Authorization: Bearer <key>) or a signed request (Authorization: ML-DSA-65 <ms>.<nonce>.<signature>) is required.' },
+						{ 'www-authenticate': 'Bearer, ML-DSA-65' }
 					);
 				if (req.method === 'POST' && url.pathname === '/v1/convert/preview') {
 					if (stopping) return send(res, 503, { error: 'This replica is shutting down.' });
@@ -540,8 +600,15 @@ export function service(o: Options) {
 								),
 							catch: httpFailed
 						});
+						const read = hash.digest('hex'),
+							stated = req.headers['x-body-sha256'];
+						// a caller that held the file whole signed its digest: another body was changed on the way
+						if (typeof stated === 'string' && stated !== read) {
+							rmSync(path, { force: true });
+							return send(res, 400, { error: 'The body does not match x-body-sha256.' });
+						}
 						if (kept !== undefined) {
-							if (hash.digest('hex') !== sha256) {
+							if (read !== sha256) {
 								rmSync(path, { force: true });
 								return send(res, 400, { error: 'The body does not match sha256.' });
 							}
@@ -671,18 +738,27 @@ export function service(o: Options) {
 	};
 }
 
-if (import.meta.main) {
+// `keygen`: a new client key. The seed stays with the client, which signs with it; the public key goes in
+// CONVERT_CLIENT_KEYS.
+if (import.meta.main && process.argv[2] === 'keygen') {
+	const { privateKey, publicKey } = generateKeyPairSync('ml-dsa-65');
+	console.log(`credential (keep secret): ${privateKey.export({ format: 'raw-seed' }).toString('base64url')}`);
+	console.log(`CONVERT_CLIENT_KEYS:      ${publicKey.export({ format: 'raw-public' }).toString('base64url')}`);
+} else if (import.meta.main) {
 	const env = process.env;
 	const int = (name: string) => (env[name] ? Number(env[name]) : undefined);
+	const list = (value: string | undefined) =>
+		(value ?? '')
+			.split(',')
+			.map((k) => k.trim())
+			.filter(Boolean);
 	const timeoutMs = (int('CONVERT_TIMEOUT_S') ?? 60) * 1000;
 	const document = pandoc({ timeoutMs, heap: env['CONVERT_PANDOC_HEAP'] ?? '512m' });
 	const executable = env['CONVERT_CHROMIUM_EXECUTABLE'];
 	const print = executable ? layoutPdf({ executable, timeoutMs }) : null;
 	const svc = service({
-		keys: (env['CONVERT_API_KEYS'] ?? '')
-			.split(',')
-			.map((k) => k.trim())
-			.filter(Boolean),
+		keys: list(env['CONVERT_API_KEYS']),
+		clients: list(env['CONVERT_CLIENT_KEYS']),
 		database: join(env['CONVERT_DATA'] ?? '/var/lib/convert', 'jobs.db'),
 		convert: (request, reference) => request.from === 'layout-html' && print ? print(request, reference) : document(request, reference),
 		ingest: spawned((int('CONVERT_INGEST_TIMEOUT_S') ?? 1800) * 1000),

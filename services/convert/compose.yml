@@ -26,7 +26,9 @@ services:
       graph:
         condition: service_completed_successfully
     environment:
-      CONVERT_API_KEYS: ${CONVERT_API_KEYS:?comma-separated API keys}
+      # one of the two (README, API): API keys, or the public keys of clients that sign their requests
+      CONVERT_API_KEYS: ${CONVERT_API_KEYS:-}
+      CONVERT_CLIENT_KEYS: ${CONVERT_CLIENT_KEYS:-}
       CONVERT_CONCURRENCY: ${CONVERT_CONCURRENCY:-2}
     volumes:
       - convert-data:/var/lib/convert
