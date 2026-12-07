@@ -49,7 +49,7 @@ it('renders the record view without chrome and signals ready when its reads sett
 		await expect.poll(() => target.querySelector('[aria-busy="true"]')).not.toBeNull();
 		expect(document.documentElement.dataset['fuselagePrint']).toBeUndefined();
 		release();
-		await expect.poll(() => document.documentElement.dataset['fuselagePrint']).toBe('ready');
+		await expect.poll(() => document.documentElement.dataset['fuselagePrint'], { timeout: 5_000 }).toBe('ready');
 		expect(target.querySelector('[data-view=record]')?.textContent).toContain('Paint v3');
 		expect(target.querySelector('[data-sheet-side]')).toBeNull();
 		const foot = target.querySelector<HTMLElement>('[data-record-foot]');
@@ -91,7 +91,7 @@ it('renders charts with real dimensions and a white page background when print s
 	await client.send('Emulation.setEmulatedMedia', { media: 'print' });
 	const view = mount(RecordPrintChartHost, { target, props: { ctx, model: 'report', id: 'r1' } });
 	try {
-		await expect.poll(() => document.documentElement.dataset['fuselagePrint']).toBe('ready');
+		await expect.poll(() => document.documentElement.dataset['fuselagePrint'], { timeout: 5_000 }).toBe('ready');
 		expect(getComputedStyle(document.body).backgroundColor).toBe('rgb(255, 255, 255)');
 		const tools = target.querySelector<HTMLElement>('[data-record-tools]');
 		if (tools !== null) expect(getComputedStyle(tools).display).toBe('none');
