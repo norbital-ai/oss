@@ -63,17 +63,19 @@ export const wecom: ChatPlatform<'webhook'> = {
 			throw new PlatformError(`WeCom ${answer.errcode}: ${answer.errmsg ?? 'refused'}`, 502);
 		};
 		const tokens = await Effect.runPromise(
-			tokenCache(() =>
-				loadToken(async () => {
-					const { access_token, expires_in } = await answered(
-						Schema.Struct({
-							access_token: Schema.String,
-							expires_in: Schema.optionalKey(Schema.Number)
-						}),
-						await host.fetch(url('/cgi-bin/gettoken', { corpid: corpId, corpsecret: corpSecret }))
-					);
-					return { token: access_token, ttl: (expires_in ?? TOKEN_LIFE_S) * 1000 - TOKEN_EARLY_MS };
-				})
+			tokenCache(
+				() =>
+					loadToken(async () => {
+						const { access_token, expires_in } = await answered(
+							Schema.Struct({
+								access_token: Schema.String,
+								expires_in: Schema.optionalKey(Schema.Number)
+							}),
+							await host.fetch(url('/cgi-bin/gettoken', { corpid: corpId, corpsecret: corpSecret }))
+						);
+						return { token: access_token, ttl: (expires_in ?? TOKEN_LIFE_S) * 1000 - TOKEN_EARLY_MS };
+					}),
+				host.clock
 			)
 		);
 		const accessToken = () => Effect.runPromise(tokens.get());
@@ -83,11 +85,17 @@ export const wecom: ChatPlatform<'webhook'> = {
 				query.get('msg_signature'),
 				wechatSignature(token, query.get('timestamp') ?? '', query.get('nonce') ?? '', encrypted)
 			);
-			try {
-				return wechatDecrypt(encrypted, encodingAESKey, corpId);
-			} catch {
-				throw new Unverified('not this app');
-			}
+			return Effect.runSync(
+				Effect.try({
+					try: () => wechatDecrypt(encrypted, encodingAESKey, corpId),
+					catch: (cause) => cause
+				}).pipe(
+					Effect.tapError((cause) =>
+						Effect.logWarning('[providers] WeCom webhook decrypt failed', cause)
+					),
+					Effect.mapError(() => new Unverified('not this app'))
+				)
+			);
 		};
 		const media = async (id: string) => {
 			const response = await host.fetch(

@@ -64,12 +64,13 @@ export type Route =
 	| { ok: false; message: string };
 /** The format of a file by its mime type, then its name's extension; never a guess at contents. */
 export function route(name: string, mime: string): Route {
-	const type = mime.split(';')[0]!.trim().toLowerCase();
+	const type = (mime.split(';')[0] ?? '').trim().toLowerCase();
 	const dot = name.lastIndexOf('.');
 	const ext = dot === -1 ? '' : name.slice(dot + 1).toLowerCase();
 	const media = /^(audio|video)\/([\w.+-]+)$/.exec(type);
+	const subtype = media?.[2] ?? '';
 	if (type.startsWith('audio/') || (AUDIO.test(ext) && (type === '' || type === 'application/octet-stream' || media)))
-		return media?.[1] === 'video' && !CONTAINER.test(media[2] === 'quicktime' ? 'mov' : media[2]!)
+		return media?.[1] === 'video' && !CONTAINER.test(subtype === 'quicktime' ? 'mov' : subtype)
 			? { ok: false, message: NO_PARSER }
 			: { ok: true, ext, kind: 'audio', reader: 'audio', mime: type };
 	const found =
@@ -77,9 +78,9 @@ export function route(name: string, mime: string): Route {
 		ALIAS[type] ??
 		(type === '' || type === 'application/octet-stream' ? (ALIAS[ext] ?? ext) : undefined);
 	const format = found === undefined ? undefined : FORMATS[found];
-	if (!format || type.startsWith('video/'))
+	if (found === undefined || format === undefined || type.startsWith('video/'))
 		return { ok: false, message: NO_PARSER };
-	return { ok: true, ext: found!, ...format };
+	return { ok: true, ext: found, ...format };
 }
 
 /** A file these readers take goes to an engine from the disk: its bytes are never read here. */

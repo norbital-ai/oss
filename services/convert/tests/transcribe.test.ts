@@ -70,7 +70,8 @@ test('a recording is heard chunk by chunk over the fake model, merged, sorted, i
 	];
 	const fake: typeof fetch = async (_url, init) => {
 		calls.push(String(init?.body ?? ''));
-		const answer = answers[calls.length - 1]!;
+		const answer = answers[calls.length - 1];
+		if (answer === undefined) throw new Error(`unexpected call ${calls.length}`);
 		return Response.json({
 			id: `gen-${calls.length}`,
 			choices: [{ message: { content: JSON.stringify({ language: 'en', ...answer }) } }],
@@ -82,7 +83,7 @@ test('a recording is heard chunk by chunk over the fake model, merged, sorted, i
 	const out = await Effect.runPromise(ingest({ name: 'site.m4a', mime: 'audio/mp4', bytes: media('tone.m4a', 30) }));
 	if (out.kind !== 'document') throw new Error('a transcript is a document');
 	assert.equal(calls.length, 2);
-	assert.match(calls[1]!, /Speakers heard so far/);
+	assert.match(calls[1] ?? '', /Speakers heard so far/);
 	// The transcript rides in the HTML, one section per segment; the model's usage is the job's meta, not the parse.
 	assert.deepEqual(out.html.split('\n'), [
 		'<section data-speaker="S1" data-start="1" data-end="8"><time>00:00:01</time> first line</section>',

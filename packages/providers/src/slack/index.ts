@@ -1,6 +1,6 @@
 // Slack app on `chatProvider`: Events API webhook, replay-checked HMAC, files upload v2, channel discovery, and history reconciliation.
 import { createHmac } from 'node:crypto';
-import { Option, Predicate, Schema } from 'effect';
+import { Effect, Option, Predicate, Schema } from 'effect';
 import type { Json } from 'effect/Schema';
 import type { ProviderDef } from '../abi.ts';
 import {
@@ -283,47 +283,56 @@ const platform: ChatPlatform<'history'> = {
 				// one answer per read, with no cursor: a delete cannot move anything under it
 				const whole = (page: typeof History.Type) =>
 					page.has_more !== true && !page.response_metadata?.next_cursor;
-				try {
-					if (parent !== undefined) {
-						const page = await replies(parent);
-						return { messages: wire(page.messages), complete: whole(page) };
-					}
-					// ponytail: one page of 999, and the newest 10 reply threads; past that it repairs what it shows and deletes nothing
-					const page = await read('conversations.history', { limit: '999' });
-					const messages = wire(page.messages.toReversed());
-					// a first reply missed while down opens a thread the engine cannot name yet, so it never asks for it
-					for (const started of page.messages
-						.filter((message) => Number(message['latest_reply']) >= Number(oldest))
-						.slice(0, REPLY_THREADS))
-						messages.push(...wire((await replies(String(started['ts']))).messages));
-					return { messages, complete: whole(page) };
-				} catch (error) {
-					// the engine ends its pass on a refusal: a thread the bot cannot read costs only that thread
-					if (isRefused(error)) return { messages: [], complete: false };
-					throw error;
-				}
+				return Effect.runPromise(
+					Effect.tryPromise({
+						try: async () => {
+							if (parent !== undefined) {
+								const page = await replies(parent);
+								return { messages: wire(page.messages), complete: whole(page) };
+							}
+							// ponytail: one page of 999, and the newest 10 reply threads; past that it repairs what it shows and deletes nothing
+							const page = await read('conversations.history', { limit: '999' });
+							const messages = wire(page.messages.toReversed());
+							// a first reply missed while down opens a thread the engine cannot name yet, so it never asks for it
+							for (const started of page.messages
+								.filter((message) => Number(message['latest_reply']) >= Number(oldest))
+								.slice(0, REPLY_THREADS))
+								messages.push(...wire((await replies(String(started['ts']))).messages));
+							return { messages, complete: whole(page) };
+						},
+						catch: (error) => error
+					}).pipe(
+						// the engine ends its pass on a refusal: a thread the bot cannot read costs only that thread
+						Effect.catchIf(isRefused, () => Effect.succeed({ messages: [], complete: false }))
+					)
+				);
 			},
-			async discover() {
-				try {
-					const page = await apiCall(
-						host,
-						Channels,
-						botToken,
-						'conversations.list',
-						new URLSearchParams({
-							types: 'public_channel,private_channel',
-							exclude_archived: 'true',
-							limit: '200'
-						})
-					);
-					return (page.channels ?? []).map((ch) => ({
-						id: ch.id,
-						label: ch.name !== undefined && ch.name !== '' ? `#${ch.name}` : ch.id
-					}));
-				} catch (error) {
-					if (isRefused(error)) return [];
-					throw error;
-				}
+			discover() {
+				return Effect.runPromise(
+					Effect.tryPromise({
+						try: () =>
+							apiCall(
+								host,
+								Channels,
+								botToken,
+								'conversations.list',
+								new URLSearchParams({
+									types: 'public_channel,private_channel',
+									exclude_archived: 'true',
+									limit: '200'
+								})
+							),
+						catch: (error) => error
+					}).pipe(
+						Effect.map((page) =>
+							(page.channels ?? []).map((ch) => ({
+								id: ch.id,
+								label: ch.name !== undefined && ch.name !== '' ? `#${ch.name}` : ch.id
+							}))
+						),
+						Effect.catchIf(isRefused, () => Effect.succeed([]))
+					)
+				);
 			}
 		};
 		return connection;

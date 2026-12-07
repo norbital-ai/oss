@@ -157,11 +157,22 @@ writes `{ model, id }`. Cleared text writes `null`.
 		props: Pick<StructuredDataProps, 'kind' | 'schema' | 'mode' | 'value' | 'row'>;
 	} | undefined => {
 		if (kind.kind === 'custom' && custom && !raw_json)
-			return { key: 'custom', props: { kind: custom.shape, value, mode: 'edit', row } };
+			return {
+				key: 'custom',
+				props: {
+					kind:
+						kind.optional && !custom.shape.optional
+							? { ...custom.shape, optional: true }
+							: custom.shape,
+					value,
+					mode: 'edit',
+					row
+				}
+			};
 		if (kind.kind === 'json' && !raw_json) {
 			if (json_schema !== undefined) return { key: 'json-schema', props: { schema: json_schema, value, mode: 'edit', row } };
 			if (!kind.shape && is_json_schema_document(v)) return { key: 'schema-document', props: { schema: v, mode: 'schema' } };
-			if (kind.shape) return { key: 'json-shape', props: { kind: kind.shape, value, mode: 'edit', row } };
+			if (kind.shape) return { key: 'json-shape', props: { kind, value, mode: 'edit', row } };
 		}
 		if (plan.editor === 'schema') return { key: 'kind-schema', props: { kind, value, mode: 'edit', row } };
 		if (plan.editor === 'json' && !raw_json) return { key: 'inferred', props: { value, mode: 'edit', row } };

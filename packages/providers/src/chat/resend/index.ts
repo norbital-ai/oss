@@ -1,6 +1,7 @@
 // Resend, through its Inboxes API with Resend's own SDK. An inbox keeps threads: Resend threads a reply itself, so no
 // message-id map of ours exists, and a thread can be read back. Receiving alone keeps neither, so it is not offered. The
 // inbox API names no way to read an attachment's bytes, so a file arrives as its name and size.
+import { Effect } from 'effect';
 import type { InboxMessage, Response as Answer } from 'resend';
 import type { ChatConnection, ChatPlatform, Incoming } from '../adapter.ts';
 import { retry_after_ms } from '../../errors.ts';
@@ -93,22 +94,26 @@ export const resend: ChatPlatform<'history'> = {
 			account,
 			async deliver(request, body) {
 				const header = (name: string) => request.headers.get(name) ?? '';
-				const verified = () => {
-					try {
-						return client.webhooks.verify({
-							payload: body,
-							headers: {
-								id: header('svix-id'),
-								timestamp: header('svix-timestamp'),
-								signature: header('svix-signature')
-							},
-							webhookSecret
-						});
-					} catch {
-						throw new Unverified('bad signature');
-					}
-				};
-				const event = verified();
+				const event = await Effect.runPromise(
+					Effect.try({
+						try: () =>
+							client.webhooks.verify({
+								payload: body,
+								headers: {
+									id: header('svix-id'),
+									timestamp: header('svix-timestamp'),
+									signature: header('svix-signature')
+								},
+								webhookSecret
+							}),
+						catch: (cause) => cause
+					}).pipe(
+						Effect.tapError((cause) =>
+							Effect.logWarning('[providers] Resend webhook verification failed', cause)
+						),
+						Effect.mapError(() => new Unverified('bad signature'))
+					)
+				);
 				if (event.type !== 'inbox.email.received' || event.data.inbox_id !== box.id)
 					return nothing();
 				const { thread_id: threadId, email_id: emailId } = event.data;

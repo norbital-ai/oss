@@ -4,8 +4,8 @@ An example untethered host: one Fuselage workspace's built release served from o
 workspace's host file. `fuselage-server [workspace]` serves `<workspace>/.norbital/bundle` (or `--artifact=<dir>`) with
 `<workspace>/norbital.host.ts` (or `--host=<file>`); a workspace without a host file is Colony's to serve. Flags:
 `--listen` (default `127.0.0.1`), `--port` (default `3100`), `--trust-proxy=<cidrs>`, `--founder=<address>`,
-`--seed=<pack>`. It consumes shared Host API ports and providers, never Fuselage: like Colony, it evaluates the release's own
-Fuselage — the workspace's installed `@norbital-ai/fuselage` `build/cell.js` — in a cell (`vm_cell`, a `node:vm` context) and
+`--seed=<pack>`. It consumes shared Host API ports and providers, never Fuselage: like Colony, it loads the release's own
+Fuselage — the workspace's installed `@norbital-ai/fuselage` native ESM `build/host-api.js` (or legacy HOST_API v1 `build/cell.js` in `vm_cell`) — and
 drives it only through HOST_API: verify, branch and migrate, integration links, activation, then deadline wakes and the
 cron clock. `fuselage dev` loads the same host file the same way and makes the same calls on its in-process Fuselage. The
 example's audit store (`src/audit`, a separate PGlite database), keys, outbound network and local files are this

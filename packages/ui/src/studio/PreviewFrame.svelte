@@ -58,9 +58,12 @@
 	} = $props();
 
 	let pane = $state('preview');
-	$effect(() => {
-		if (src === null) pane = 'tests';
-	});
+	watch(
+		() => src,
+		(next) => {
+			if (next === null) pane = 'tests';
+		}
+	);
 	const testColor = $derived(
 		tests?.state === 'running'
 			? 'text-info'

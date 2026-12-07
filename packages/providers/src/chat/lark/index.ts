@@ -1,7 +1,7 @@
 // Lark and Feishu, through their own SDK's client and message normalizer. Deliveries are event webhooks, so the app needs
 // an Encrypt Key: that is what the signature covers. A recall names no sender or thread. No event for an edit exists in
 // the SDK, so `history` carries those, and a send's `uuid` makes a resend safe for the hour Lark keeps it.
-import { Predicate, Schema } from 'effect';
+import { Effect, Predicate, Schema } from 'effect';
 import { parse as parseJson } from '../http.ts';
 import { createHash } from 'node:crypto';
 import type { normalize } from '@larksuiteoapi/node-sdk';
@@ -171,12 +171,20 @@ export const lark: ChatPlatform<'history'> = {
 					body
 				);
 				if (encrypt === undefined) throw new Unverified('not encrypted');
-				let plain: typeof Envelope.Type;
-				try {
-					plain = await parseJson(Envelope, cipher.decrypt(encrypt));
-				} catch {
-					throw new Unverified('not this app');
-				}
+				const plain = await Effect.runPromise(
+					Effect.try({
+						try: () => cipher.decrypt(encrypt),
+						catch: (cause) => cause
+					}).pipe(
+						Effect.flatMap((decrypted) =>
+							Schema.decodeUnknownEffect(Schema.fromJsonString(Envelope))(decrypted)
+						),
+						Effect.tapError((cause) =>
+							Effect.logWarning('[providers] Lark webhook decrypt/decode failed', cause)
+						),
+						Effect.mapError(() => new Unverified('not this app'))
+					)
+				);
 				if (plain.type === 'url_verification') {
 					if (plain.token === undefined || !same(plain.token, verificationToken))
 						throw new Unverified('bad token');

@@ -5,6 +5,7 @@
 <script lang="ts">
 	import { Effect, Option, Schema } from 'effect';
 	import { fork } from '@norbital-ai/ui/effect';
+	import { watch } from '@norbital-ai/ui/behaviors';
 	import { Alert, Button, Icon, PreviewFrame } from '@norbital-ai/ui';
 	import { Inline, Scroll } from '@norbital-ai/ui/layout';
 	import {
@@ -193,20 +194,23 @@
 		return { status: 'approved_applying' };
 	};
 	// The same Studio view serves a new approval, an already-running merge and its eventual result.
-	$effect(() => {
-		if (!isMerge) return;
-		if (phase.status === 'merged' || phase.status === 'merge_failed' || phase.status === 'rejected') return;
-		if (
-			(phase.status === 'pending' || phase.status === 'action_failed') &&
-			held === undefined &&
-			(matchedChange?.merge !== undefined || matchedChange?.state === 'merged')
-		) {
-			phase = settlePhase(matchedChange);
-		} else if (phase.status === 'approved_applying') {
-			const next = settlePhase(matchedChange);
-			if (next.status !== 'approved_applying') phase = next;
+	watch(
+		[() => isMerge, () => held, () => matchedChange, () => phase.status] as const,
+		([merge, activeHeld, found, status]) => {
+			if (!merge) return;
+			if (status === 'merged' || status === 'merge_failed' || status === 'rejected') return;
+			if (
+				(status === 'pending' || status === 'action_failed') &&
+				activeHeld === undefined &&
+				(found?.merge !== undefined || found?.state === 'merged')
+			) {
+				phase = settlePhase(found);
+			} else if (status === 'approved_applying') {
+				const next = settlePhase(found);
+				if (next.status !== 'approved_applying') phase = next;
+			}
 		}
-	});
+	);
 	const decide = (kind: 'approved' | 'rejected') =>
 		Effect.suspend(() => {
 			if (id === undefined || phase.status === 'submitting') return Effect.void;

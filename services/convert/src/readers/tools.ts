@@ -16,7 +16,11 @@ const io = <A>(work: () => Promise<A>) =>
 /** A directory for one read, gone with the scope. */
 export const scratch = Effect.acquireRelease(
 	io(() => mkdtemp(join(tmpdir(), 'convert-'))),
-	(dir) => Effect.ignore(io(() => rm(dir, { recursive: true, force: true })))
+	(dir) =>
+		io(() => rm(dir, { recursive: true, force: true })).pipe(
+			Effect.tapCause((cause) => Effect.logWarning('convert temp cleanup failed', cause)),
+			Effect.ignore
+		)
 );
 /** The file under `name` in a directory of its own: a link to it on the disk, or its bytes written there. */
 export const named = (file: { readonly bytes: Uint8Array; readonly path?: string }, name: string) =>

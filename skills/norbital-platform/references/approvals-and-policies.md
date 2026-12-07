@@ -14,15 +14,19 @@ Access control is source. Exact shapes: `Parameters<typeof import('@norbital-ai/
 
 1. Write `fields` trees check natively before guest code (`forbidden` if outside).
 2. Declarative `where` predicates on `create`/`update`/`delete` evaluate natively (short-circuiting to `allow` when no `verdict` is declared, or refusing with `refuse ?? 'forbidden'` without booting a guest isolate). Each remaining admitting policy's `verdict` inspects `{ before, set, after, changed }` (workspace `ctx.query`, prefetch before mapping, no writes/I/O).
-3. Any `ctx.allow()` executes; else first `ctx.approve(...)` in team policy order commits provisionally; refusals use `yield* ctx.refuse('<catalogue key>', { row?, field?, values? })`.
+3. Admitting policies' verdicts combine commutatively: any `ctx.allow()` executes; else the least restrictive `ctx.approve(...)` flow (`compareFlows`: fewest total signatures, then fewest steps, then canonical order) commits provisionally; refusals use `yield* ctx.refuse('<catalogue key>', { row?, field?, values? })`.
 4. Provisional commits validate normally: `with` rows are held/rolled back with the root; `on_approved` rows commit atomically on final approval (if that fails, request stays pending).
 
 `+workspace.ts` `limits: { <policy>: { … } }` throttle holders (`act`, `read`, `upload`, `convert`, `agent`, visitor `register`, envoy; `{ rate, per: 'ip' }` for public policies only). Defaults: members `act 600/min`, `read 3000/min`, `upload 120/min`, `convert 30/min`, `agent 100/h`; visitors/IP `act 120/h`, `read 600/min`, `upload 20/h`, `register 20/h`. Exceeded → `429 rate_limited` + `Retry-After`. Never throttles automation bodies.
 
 ## Approval flows & requests
 
-- `ctx.approve({ steps: [{ name, teams?: [<sys_team id>], users?: [<sys_user id>] }], superseded_by?: [<sys_team id>] })`; a step names teams, users or both, each an id the verdict reads from a row (a record's reviewing team or assigned approver: `teams: [row.review_team]`, `users: [row.approver_id]`). Branch in code; no runtime route models or second decision engine. Approval is a separate lock, never a business state named `approved`.
-- Flows snapshot on open (releases never rewrite open flows) and re-evaluate on resubmit (changed steps restart at step 1). Steps run in order; any listed team member or user decides.
+- `ctx.approve({ steps: [...], superseded_by?: [<sys_team id>], distinct_approvers?: boolean })`. Each step is either:
+  - a single gate naming `{ name, teams?: [<sys_team id>], users?: [<sys_user id>], required?: number }` (default `required: 1` for M-of-N quorums),
+  - a policy gate `{ name, policy: '<policy>', no_approver?: '<message key>', required?: number }` that resolves every `sys_team` holding `policy` internally when the request opens or resubmits (refusing with `no_approver` if no team holds it; use `teams_holding(ctx, '<policy>')` from `@norbital-ai/fuselage` when a verdict needs to query and filter policy-holding teams before passing `teams: [...]`), or
+  - parallel-AND sub-gates `{ name, all: [{ name?, teams?, users?, policy?, no_approver?, required? }, ...] }` where every sub-gate must meet its `required` quorum before the step completes.
+  Set `distinct_approvers: true` so no user may sign more than one gate or step. Branch in code; no runtime route models or second decision engine. Approval is a separate lock, never a business state named `approved`.
+- Flows snapshot on open (releases never rewrite open flows) and re-evaluate on resubmit (changed steps restart at step 1). Steps run in order; eligible team members or users decide each gate.
 - Held writes return `pending_approval` (`request_id`, `records`). Submitters cannot review their own requests (even if admin or on the team). Resubmitting keeps the request pending even if policy now allows directly.
 
 | State | Decision | Result |

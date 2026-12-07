@@ -143,7 +143,15 @@ export const UI_TEXT = {
 	peakPerStep: 'peak/interval',
 	maximum: 'max',
 	overTime: 'over time',
-	unavailable: 'Unavailable'
+	unavailable: 'Unavailable',
+	open: 'Open',
+	pdfPreview: 'PDF preview',
+	downloadPdf: 'Download PDF',
+	openPdfNewTab: 'Open PDF in new tab',
+	pdfPreviewError: 'Unable to preview PDF',
+	loadingPdf: 'Loading PDF…',
+	noPdfAvailable: 'No PDF available',
+	noPdfAvailableHint: 'Provide PDF bytes or a document URL to preview.'
 } as const;
 /** A key of the kit's own chrome strings. */
 export type UiTextKey = keyof typeof UI_TEXT;

@@ -4,7 +4,7 @@
 	method's own fields, QR, pairing code, or OAuth sign-in. Secrets are masked and cleared once sent.
 -->
 <script lang="ts">
-	import { untrack, type Snippet } from 'svelte';
+	import type { Snippet } from 'svelte';
 	import { everySecond } from '../seconds.ts';
 	import { Effect } from 'effect';
 	import { fork } from '@norbital-ai/ui/effect';
@@ -168,13 +168,14 @@
 				(providers.length > 1 && c?.stored !== true && !waiting) ||
 				cancel !== undefined)
 	);
-	$effect(() => {
-		const report = on_footer;
-		if (report === undefined) return;
-		const next = hasFooter ? sheetFooter : null;
-		untrack(() => report(next));
-		return () => untrack(() => report(null));
-	});
+	watch(
+		[() => on_footer, () => hasFooter],
+		([report, active]) => {
+			if (report === undefined) return;
+			report(active ? sheetFooter : null);
+			return () => report(null);
+		}
+	);
 </script>
 
 {#snippet sheetFooter()}

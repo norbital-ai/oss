@@ -4,7 +4,7 @@
 // permission a bot does not hold by default and per-thread ids a delivery does not leave here, so this is webhook-only.
 import { loadToken, tokenCache } from '../token.ts';
 import { Effect, Schema } from 'effect';
-import { parse as parseJson, json } from '../http.ts';
+import { json } from '../http.ts';
 import type { ChatConnection, ChatPlatform, Incoming, IncomingFile } from '../adapter.ts';
 import { nothing, PlatformError, Unverified } from '../adapter.ts';
 
@@ -89,31 +89,44 @@ export const teams: ChatPlatform<'webhook'> = {
 			await import('@microsoft/teams.apps/dist/middleware/auth/inbound-activity-token-validator.js');
 		const validator = new InboundActivityTokenValidator(appId, appTenantId || undefined);
 		const tokens = await Effect.runPromise(
-			tokenCache(() =>
-				loadToken(async () => {
-					const response = await host.fetch(
-						`https://login.microsoftonline.com/${encodeURIComponent(appTenantId || DEFAULT_TENANT)}/oauth2/v2.0/token`,
-						{
-							method: 'POST',
-							headers: { 'content-type': 'application/x-www-form-urlencoded' },
-							body: new URLSearchParams({
-								client_id: appId,
-								client_secret: appPassword,
-								grant_type: 'client_credentials',
-								scope: BOT_SCOPE
+			tokenCache(
+				() =>
+					loadToken(async () => {
+						const response = await host.fetch(
+							`https://login.microsoftonline.com/${encodeURIComponent(appTenantId || DEFAULT_TENANT)}/oauth2/v2.0/token`,
+							{
+								method: 'POST',
+								headers: { 'content-type': 'application/x-www-form-urlencoded' },
+								body: new URLSearchParams({
+									client_id: appId,
+									client_secret: appPassword,
+									grant_type: 'client_credentials',
+									scope: BOT_SCOPE
+								})
+							}
+						);
+						const raw = await Effect.runPromise(
+							Effect.tryPromise({
+								try: (): Promise<unknown> => response.json(),
+								catch: (cause) => cause
+							}).pipe(
+								Effect.tapError((cause) =>
+									Effect.logWarning('[providers] Teams token response was not JSON', cause)
+								),
+								Effect.orElseSucceed(() => ({}))
+							)
+						);
+						const answer = await Schema.decodeUnknownPromise(
+							Schema.Struct({
+								access_token: Schema.optionalKey(Schema.String),
+								expires_in: Schema.optionalKey(Schema.Number)
 							})
-						}
-					);
-					const answer = await Schema.decodeUnknownPromise(
-						Schema.Struct({
-							access_token: Schema.optionalKey(Schema.String),
-							expires_in: Schema.optionalKey(Schema.Number)
-						})
-					)(await response.json().catch(() => ({})));
-					if (!response.ok || answer.access_token === undefined)
-						throw new PlatformError(`Teams token answered ${response.status}`, response.status);
-					return { token: answer.access_token, ttl: (answer.expires_in ?? 0) * 1000 - TOKEN_EARLY_MS };
-				})
+						)(raw);
+						if (!response.ok || answer.access_token === undefined)
+							throw new PlatformError(`Teams token answered ${response.status}`, response.status);
+						return { token: answer.access_token, ttl: (answer.expires_in ?? 0) * 1000 - TOKEN_EARLY_MS };
+					}),
+				host.clock
 			)
 		);
 		const accessToken = () => Effect.runPromise(tokens.get());
@@ -218,15 +231,25 @@ export const teams: ChatPlatform<'webhook'> = {
 		const connection: ChatConnection<'webhook'> = {
 			account: appId,
 			async deliver(request, body) {
-				let activity: Activity;
-				try {
-					activity = await parseJson(Activity, body);
-					await validator.check(request.headers.get('authorization') ?? '', {
-						...(activity.serviceUrl === undefined ? {} : { serviceUrl: activity.serviceUrl })
-					});
-				} catch {
-					throw new Unverified('bad token');
-				}
+				const activity = await Effect.runPromise(
+					Schema.decodeUnknownEffect(Schema.fromJsonString(Activity))(body).pipe(
+						Effect.tap((decoded) =>
+							Effect.tryPromise({
+								try: () =>
+									validator.check(request.headers.get('authorization') ?? '', {
+										...(decoded.serviceUrl === undefined
+											? {}
+											: { serviceUrl: decoded.serviceUrl })
+									}),
+								catch: (cause) => cause
+							})
+						),
+						Effect.tapError((cause) =>
+							Effect.logWarning('[providers] Teams webhook verification failed', cause)
+						),
+						Effect.mapError(() => new Unverified('bad token'))
+					)
+				);
 				const message = parse(activity);
 				return message === null ? nothing() : { messages: [message] };
 			},

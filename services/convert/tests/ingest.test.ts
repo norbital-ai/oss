@@ -49,9 +49,11 @@ function allowed(html: string) {
 	const ATTRS: Record<string, string[]> = { td: CELL, th: CELL, img: ['src', 'alt'] };
 	const TAGS = /^(h[1-6]|p|ul|ol|li|table|thead|tbody|tr|th|td|pre|code|br|strong|em|time|img|section)$/;
 	for (const m of html.matchAll(/<\/?([a-z0-9]+)([^>]*)>/g)) {
-		assert.match(m[1]!, TAGS, m[0]);
-		const names = [...m[2]!.matchAll(/([a-z-]+)="/g)].map((a) => a[1]!);
-		const ok = m[1] === 'section' ? names.every((n) => /^data-(page|slide|speaker|start|end)$/.test(n)) : names.every((n) => ATTRS[m[1]!]?.includes(n));
+		const tag = m[1] ?? '';
+		const rawAttrs = m[2] ?? '';
+		assert.match(tag, TAGS, m[0]);
+		const names = [...rawAttrs.matchAll(/([a-z-]+)="/g)].map((a) => a[1] ?? '');
+		const ok = tag === 'section' ? names.every((n) => /^data-(page|slide|speaker|start|end)$/.test(n)) : names.every((n) => ATTRS[tag]?.includes(n));
 		assert.ok(ok, m[0]);
 	}
 	let inPre = false;
@@ -350,7 +352,8 @@ test('a large archive is read from the disk: memory stays flat whatever its size
 	const directory = Buffer.concat(entries.map((e) => Buffer.concat([u32(0x02014b50), u16(20), u16(20), u16(0), u16(0), u16(0), u16(0), u32(e.crc), u32(e.size), u32(e.size), u16(e.name.length), u16(0), u16(0), u16(0), u16(0), u32(0), u32(e.at), e.name])));
 	put(Buffer.concat([directory, u32(0x06054b50), u16(0), u16(0), u16(2), u16(2), u32(directory.length), u32(at), u16(0)]));
 	closeSync(fd);
-	const gc = runInNewContext('gc', {}, { contextName: 'gc' }) as () => void;
+	const gc: unknown = runInNewContext('gc', {}, { contextName: 'gc' });
+	if (typeof gc !== 'function') throw new Error('gc is not exposed');
 	const read = (entry?: string) =>
 		Effect.runPromise(Effect.result(ingest({ name: 'big.zip', mime: 'application/zip', path, bytes: new Uint8Array(), ...(entry === undefined ? {} : { options: { entry } }) })));
 	await read('small.txt'); // the readers' modules load once, before the baseline
@@ -407,8 +410,8 @@ test('POST /v1/ingest streams the job, then the ingest; unsupported files are re
 	assert.equal(res.headers.get('content-type'), 'text/event-stream');
 	const events = (await res.text()).split('\n\n').filter((e) => e.startsWith('event: '));
 	assert.deepEqual([...new Set(events.map((e) => e.split('\n')[0]))], ['event: job', 'event: result']);
-	assert.match(events.at(-2)!, /"state":"succeeded","to":"ingest"/);
-	const result = Schema.decodeUnknownSync(Schema.fromJsonString(Result))(events.at(-1)!.split('data: ')[1]);
+	assert.match(events.at(-2) ?? '', /"state":"succeeded","to":"ingest"/);
+	const result = Schema.decodeUnknownSync(Schema.fromJsonString(Result))(events.at(-1)?.split('data: ')[1]);
 	assert.deepEqual(result.kind === 'document' && result.html, '<pre>\nhello\n</pre>');
 	assert.equal(result.meta.stats.bytes, 5);
 

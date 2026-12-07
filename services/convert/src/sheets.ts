@@ -52,26 +52,30 @@ export function parseCsv(source: string): string[][] {
 		return Math.min(...c) > 0 ? Math.min(...c) + (c.every((n) => n === c[0]) ? 1000 : 0) : 0;
 	};
 	const delim = [',', ';', '\t', '|'].reduce((best, d) => (score(d) > score(best) ? d : best), ',');
-	const rows: string[][] = [[]];
+	let row: string[] = [];
+	const rows: string[][] = [row];
 	let field = '',
 		quoted = false;
 	for (let i = 0; i < source.length; i++) {
-		const c = source[i]!;
+		const c = source.charAt(i);
 		if (quoted) {
-			if (c === '"' && source[i + 1] === '"') field += source[++i];
+			if (c === '"' && source[i + 1] === '"') field += source.charAt(++i);
 			else if (c === '"') quoted = false;
 			else field += c;
 		} else if (c === '"') quoted = true;
-		else if (c === delim) rows.at(-1)!.push(field), (field = '');
-		else if (c === '\n' || c === '\r') {
-			if (c === '\r' && source[i + 1] === '\n') i++;
-			rows.at(-1)!.push(field);
+		else if (c === delim) {
+			row.push(field);
 			field = '';
-			rows.push([]);
+		} else if (c === '\n' || c === '\r') {
+			if (c === '\r' && source[i + 1] === '\n') i++;
+			row.push(field);
+			field = '';
+			row = [];
+			rows.push(row);
 		} else field += c;
 	}
-	if (field !== '' || rows.at(-1)!.length > 0) rows.at(-1)!.push(field);
-	if (rows.at(-1)!.length === 0) rows.pop();
+	if (field !== '' || row.length > 0) row.push(field);
+	if (row.length === 0) rows.pop();
 	return rows;
 }
 

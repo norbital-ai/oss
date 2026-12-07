@@ -6,16 +6,18 @@ toolbar (Download and Open in new tab) and automatic `URL.createObjectURL` clean
 <script lang="ts">
 	import { Button, Icon, Spinner } from '../primitives/index.js';
 	import EmptyState from '../primitives/empty-state/EmptyState.svelte';
+	import { cn, ui_text } from '../primitives/utils.js';
 	import { download_blob } from '../utilities/download.js';
 
 	let {
 		bytes = null,
 		url = null,
-		title = 'PDF preview',
+		title,
 		filename = 'document.pdf',
 		loading = false,
 		error = null,
-		height = '32rem'
+		height = '32rem',
+		class: className
 	}: {
 		/** Raw PDF document bytes; converted to an object URL that revokes automatically on change or teardown. */
 		bytes?: Uint8Array | null;
@@ -31,7 +33,12 @@ toolbar (Download and Open in new tab) and automatic `URL.createObjectURL` clean
 		error?: string | null;
 		/** CSS height of the preview surface (e.g. `'32rem'`, `'100%'`). Default `'32rem'`. */
 		height?: string;
+		/** Additional CSS classes applied to the preview container. */
+		class?: string;
 	} = $props();
+
+	const t = ui_text();
+	const resolvedTitle = $derived(title ?? t('pdfPreview'));
 
 	let objectUrl = $state<string | null>(null);
 	$effect(() => {
@@ -88,27 +95,31 @@ toolbar (Download and Open in new tab) and automatic `URL.createObjectURL` clean
 </script>
 
 <div
-	class="flex min-w-0 flex-col overflow-hidden rounded-md border border-border bg-card"
+	class={cn(
+		'flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border border-border bg-card',
+		className
+	)}
+	style:height={height}
 	data-pdf-preview
 >
 	<div
-		class="flex min-h-10 items-center justify-between gap-2 border-b border-border bg-card px-3 py-1.5"
+		class="flex min-h-10 shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3 py-1.5"
 		data-pdf-toolbar
 	>
 		<div class="flex min-w-0 items-center gap-2">
 			<Icon name="lucide:file-text" class="size-4 shrink-0 text-muted-foreground" />
-			<span class="truncate text-xs font-medium text-foreground">{title}</span>
+			<span class="truncate text-xs font-medium text-foreground">{resolvedTitle}</span>
 		</div>
 		<div class="flex shrink-0 items-center gap-1">
 			<Button
 				variant="ghost"
 				disabled={viewState.kind !== 'ready'}
 				onclick={handleDownload}
-				aria-label="Download PDF"
+				aria-label={t('downloadPdf')}
 				data-pdf-download
 			>
 				<Icon name="lucide:download" class="size-3.5" />
-				<span>Download</span>
+				<span>{t('download')}</span>
 			</Button>
 			{#if viewState.kind === 'ready'}
 				<Button
@@ -116,25 +127,25 @@ toolbar (Download and Open in new tab) and automatic `URL.createObjectURL` clean
 					href={viewState.src}
 					target="_blank"
 					rel="noopener noreferrer"
-					aria-label="Open PDF in new tab"
+					aria-label={t('openPdfNewTab')}
 					data-pdf-open
 				>
 					<Icon name="lucide:external-link" class="size-3.5" />
-					<span>Open</span>
+					<span>{t('open')}</span>
 				</Button>
 			{:else}
-				<Button variant="ghost" disabled aria-label="Open PDF in new tab" data-pdf-open>
+				<Button variant="ghost" disabled aria-label={t('openPdfNewTab')} data-pdf-open>
 					<Icon name="lucide:external-link" class="size-3.5" />
-					<span>Open</span>
+					<span>{t('open')}</span>
 				</Button>
 			{/if}
 		</div>
 	</div>
 
-	<div class="relative min-w-0 flex-1 bg-muted/30" style:height={height}>
+	<div class="relative flex min-h-0 min-w-0 flex-1 flex-col bg-muted/30">
 		{#if viewState.kind === 'error'}
 			<EmptyState
-				title="Unable to preview PDF"
+				title={t('pdfPreviewError')}
 				hint={viewState.message}
 				icon="alert"
 				tone="danger"
@@ -148,20 +159,20 @@ toolbar (Download and Open in new tab) and automatic `URL.createObjectURL` clean
 				class="flex h-full w-full flex-col items-center justify-center gap-2 p-4 text-center"
 			>
 				<Spinner class="size-5" />
-				<p class="text-meta">Loading PDF…</p>
+				<p class="text-meta">{t('loadingPdf')}</p>
 			</div>
 		{:else if viewState.kind === 'ready'}
 			<!-- Document previews stay on paper white in both themes: they are content, not chrome. -->
 			<iframe
-				{title}
+				title={resolvedTitle}
 				src={viewState.src}
-				class="block h-full w-full border-0 bg-white"
+				class="block min-h-0 w-full flex-1 border-0 bg-white"
 				data-pdf-frame
 			></iframe>
 		{:else}
 			<EmptyState
-				title="No PDF available"
-				hint="Provide PDF bytes or a document URL to preview."
+				title={t('noPdfAvailable')}
+				hint={t('noPdfAvailableHint')}
 				icon="file"
 				size="fill"
 			/>

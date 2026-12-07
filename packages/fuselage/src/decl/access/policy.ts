@@ -365,8 +365,9 @@ type WriteColumns<C, O extends 'create' | 'update', P extends string = C & strin
  * A create or update grant: the `fields` it admits and one nested tree per child relation, as the model's write tree
  * (every declared field when `fields` is omitted; checked before the `verdict` runs, without guest code), and the
  * `verdict` that judges the whole batch (allow when omitted), so `{}` admits every declared field. A relation cannot be
- * named `verdict` or `moves`. Among the holder's policies any `allow` executes; otherwise the first `approve` in the
- * team's policy order holds the write for its flow; otherwise it is refused with the first refusal.
+ * named `verdict` or `moves`. Verdicts across the holder's admitting policies combine commutatively: any `allow`
+ * executes; otherwise the least restrictive `approve` flow (`compareFlows`: fewest total signatures, then fewest
+ * steps, then canonical order) holds the write; otherwise it is refused.
  */
 export type WriteGrant<C extends ModelName, O extends 'create' | 'update'> = (WriteColumns<C, O> | { fields?: never }) & {
 	/** Declarative predicate evaluated natively (`after` on create, `before` on update), without booting a guest isolate when no `verdict` is declared. */

@@ -37,13 +37,32 @@ export { progressOf, progressText } from './runs/facts.js';
 export type {
 	Col,
 	ColumnsIn,
-	MatrixAggregationCell,
-	MatrixAggregationMetric,
-	MatrixAggregationResult,
 	RowIn,
 	SelectionMatrixAggregation,
 	TableProps
 } from './table/Table.svelte';
+export {
+	/** Exact `BigDecimal` matrix aggregator for money columns, grouped per currency without mixing currencies. */
+	sum_money,
+	/** Exact `BigDecimal` matrix aggregator for plain numeric or decimal columns. */
+	sum_number,
+	/** Exact `BigDecimal` matrix aggregator for quantity columns, grouped per display unit. */
+	sum_quantity_by_unit,
+	/** A selected cell handed to a column's matrix aggregator. */
+	type MatrixAggregationCell,
+	/** Optional runtime context passed by `<Table>` to a column's matrix aggregator. */
+	type MatrixAggregationContext,
+	/** One discrete aggregation entry rendered in the table footer for the selected cell matrix. */
+	type MatrixAggregationMetric,
+	/** One or more metrics (or null/undefined to omit) produced by a column's matrix aggregator. */
+	type MatrixAggregationResult,
+	/** Options for `sum_money`. */
+	type SumMoneyOptions,
+	/** Options for `sum_number`. */
+	type SumNumberOptions,
+	/** Options for `sum_quantity_by_unit`. */
+	type SumQuantityByUnitOptions
+} from './table/aggregations.js';
 // The parts the built-in views are assembled from, for a page composing its own.
 /** A paged view's page size, previous and next, and "Page X of Y". */
 export { default as TablePager } from './table/TablePager.svelte';

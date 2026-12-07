@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { Effect } from 'effect';
+	import { Cause, Effect } from 'effect';
 	import { tick, onDestroy } from 'svelte';
 	import type { Attachment } from 'svelte/attachments';
-	import { fork, run } from '@norbital-ai/ui/effect';
+	import { fork } from '@norbital-ai/ui/effect';
 	import { create_disclosure, create_dismiss, create_focus_trap, disclosure_slide, watch } from '@norbital-ai/ui/behaviors';
 	import { Button, Icon, Timeline, type TimelineEntry } from '@norbital-ai/ui';
 	import type { SyncStatus } from '../page/fuselage.ts';
@@ -265,7 +265,7 @@
 		const mine = serial;
 		let checking = false;
 		let pending = false;
-		const check = async () => {
+		const check = () => {
 			if (mine !== serial || phase.kind !== 'stepping') return;
 			const session = phase.plan.session;
 			if (checking) {
@@ -273,41 +273,53 @@
 				return;
 			}
 			checking = true;
-			try {
-				const answer = await run(
-					api.tourMove({
+			fork(
+				api
+					.tourMove({
 						session,
 						tab,
 						revision,
 						path: pathname(),
 						direction: 'check'
 					})
-				);
-				if (mine === serial && answer.target?.id !== id) paused();
-			} catch (cause) {
-				if (mine === serial) {
-					if (billingPause(cause)) stop();
-					else {
-						console.warn('[tour] step verification check failed', cause);
-						paused();
-					}
-				}
-			} finally {
-				checking = false;
-				if (pending && mine === serial) {
-					pending = false;
-					void check();
-				}
-			}
+					.pipe(
+						Effect.tap((answer) =>
+							Effect.sync(() => {
+								if (mine === serial && answer.target?.id !== id) paused();
+							})
+						),
+						Effect.asVoid,
+						Effect.catch((cause) =>
+							Effect.sync(() => {
+								if (mine === serial) {
+									if (billingPause(cause)) stop();
+									else {
+										console.warn('[tour] step verification check failed', cause);
+										paused();
+									}
+								}
+							})
+						),
+						Effect.ensuring(
+							Effect.sync(() => {
+								checking = false;
+								if (pending && mine === serial) {
+									pending = false;
+									check();
+								}
+							})
+						)
+					)
+			);
 		};
 		target = element;
-		recheck = () => void check();
+		recheck = () => check();
 		measure();
 	}
 	function billingPause(cause: unknown) {
 		return typeof cause === 'object' && cause !== null && 'status' in cause && cause.status === 402;
 	}
-	async function prepare(replanning = false) {
+	function prepare(replanning = false) {
 		const mine = ++serial;
 		clear();
 		discard();
@@ -317,54 +329,67 @@
 		phase = { kind: 'planning', expectedPath: path, replanning };
 		planSteps = [];
 		planStepsDisclosure.show();
-		await tick();
-		endButton?.focus();
-		const request =
-			goal.trim() ||
-			(cn
-				? '带我熟悉工作区，并找到第一个有用的操作。'
-				: 'Show me what is in my workspace and one useful first action.');
-		asked = goal.trim();
-		try {
-			const response = await run(
-				api.tourPlan({ tab, locale, page: pathname(), goal: request }, (step) => {
-					if (mine === serial) upsertPlanStep(step);
-				})
-			);
-			if (mine !== serial) {
-				if (response.outcome === 'route')
-					fork(
-						api
-							.tourMove({
-								session: response.session,
-								tab,
-								revision: 0,
-								path: pathname(),
-								direction: 'end'
-							})
-							.pipe(
-								Effect.asVoid,
-								Effect.catch((cause) =>
-									Effect.logWarning('Failed to discard stale tour session', cause)
+		fork(
+			Effect.gen(function* () {
+				yield* Effect.promise(() => tick());
+				if (mine !== serial) return;
+				endButton?.focus();
+				const request =
+					goal.trim() ||
+					(cn
+						? '带我熟悉工作区，并找到第一个有用的操作。'
+						: 'Show me what is in my workspace and one useful first action.');
+				asked = goal.trim();
+				const response = yield* api.tourPlan(
+					{ tab, locale, page: pathname(), goal: request },
+					(step) => {
+						if (mine === serial) upsertPlanStep(step);
+					}
+				);
+				if (mine !== serial) {
+					if (response.outcome === 'route')
+						fork(
+							api
+								.tourMove({
+									session: response.session,
+									tab,
+									revision: 0,
+									path: pathname(),
+									direction: 'end'
+								})
+								.pipe(
+									Effect.asVoid,
+									Effect.catch((cause) =>
+										Effect.logWarning('Failed to discard stale tour session', cause)
+									)
 								)
-							)
-					);
-				return;
-			}
-			planStepsDisclosure.hide();
-			expires = performance.now() + TOUR_SESSION_TTL_MS;
-			// Desktop chrome is already mounted. Hidden future menus and routes are checked after their reveal.
-			if (response.outcome !== 'route') {
-				phase = { kind: 'rejected', plan: response, expectedPath: path };
-				return;
-			}
-			if (
-				response.checks.some(
-					(check) =>
-						(!check.sidebar || matchMedia('(min-width:48rem)').matches) &&
-						!resolveLandmark(check.id)
-				)
-			) {
+						);
+					return;
+				}
+				planStepsDisclosure.hide();
+				expires = performance.now() + TOUR_SESSION_TTL_MS;
+				// Desktop chrome is already mounted. Hidden future menus and routes are checked after their reveal.
+				if (response.outcome !== 'route') {
+					phase = { kind: 'rejected', plan: response, expectedPath: path };
+					return;
+				}
+				if (
+					response.checks.some(
+						(check) =>
+							(!check.sidebar || matchMedia('(min-width:48rem)').matches) &&
+							!resolveLandmark(check.id)
+					)
+				) {
+					phase = {
+						kind: 'route-outline',
+						plan: response,
+						expectedPath: path,
+						replanning,
+						moving: false
+					};
+					paused();
+					return;
+				}
 				phase = {
 					kind: 'route-outline',
 					plan: response,
@@ -372,32 +397,30 @@
 					replanning,
 					moving: false
 				};
-				paused();
-				return;
-			}
-			phase = {
-				kind: 'route-outline',
-				plan: response,
-				expectedPath: path,
-				replanning,
-				moving: false
-			};
-		} catch (cause) {
-			if (mine === serial && billingPause(cause)) {
-				stop();
-				return;
-			}
-			if (mine === serial) {
-				console.warn('[tour] route planning failed', cause);
-				planStepsDisclosure.hide();
-				phase = {
-					kind: 'failed',
-					message: cn
-						? '找不到可用的路线。请尝试其他目标。'
-						: 'Norbius could not prepare an available route. Try another goal.'
-				};
-			}
-		}
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Cause.hasInterruptsOnly(cause)
+						? Effect.void
+						: Effect.sync(() => {
+								const squashed = Cause.squash(cause);
+								if (mine === serial && billingPause(squashed)) {
+									stop();
+									return;
+								}
+								if (mine === serial) {
+									console.warn('[tour] route planning failed', cause);
+									planStepsDisclosure.hide();
+									phase = {
+										kind: 'failed',
+										message: cn
+											? '找不到可用的路线。请尝试其他目标。'
+											: 'Norbius could not prepare an available route. Try another goal.'
+									};
+								}
+							})
+				)
+			)
+		);
 	}
 	/** The shell's launcher (or Norbius chat) opens the walkthrough at its question, optionally pre-filled with a goal. */
 	export function start(initialGoal = '') {
@@ -425,7 +448,7 @@
 	/** The same goal planned again from where the member is now. */
 	function retry() {
 		goal = asked;
-		void prepare(true);
+		prepare(true);
 	}
 	/** Ends the walkthrough and hands its goal on: to Norbius to build, or to the administrators as feedback. */
 	function handoff(to: (goal: string) => void) {
@@ -448,7 +471,7 @@
 			})
 		)
 	);
-	async function move(direction: 'back' | 'next' | 'repeat') {
+	function move(direction: 'back' | 'next' | 'repeat') {
 		if ((phase.kind !== 'route-outline' && phase.kind !== 'stepping') || phase.moving) return;
 		const mine = ++serial,
 			route = phase.plan,
@@ -456,97 +479,114 @@
 			session = route.session;
 		phase = { ...phase, moving: true };
 		clear();
-		try {
-			const result = await run(
-				api.tourMove({ session, tab, revision, path: pathname(), direction })
-			);
-			if (mine !== serial) return;
-			const dest = result.target;
-			if (
-				!dest ||
-				path !== expectedPath ||
-				(phase.kind !== 'route-outline' && phase.kind !== 'stepping') ||
-				phase.plan !== route ||
-				route.steps[result.index]?.id !== dest.id
-			) {
-				paused();
-				return;
-			}
-			revision = result.revision;
-			const originPathname = originPath.split(/[?#]/)[0] ?? '/';
-			const nextUrl =
-				dest.path ??
-				(result.path !== undefined
-					? result.path === originPathname
-						? originPath
-						: result.path
-					: path);
-			phase = { ...phase, expectedPath: nextUrl };
-			present(dest, false, nextUrl !== path ? nextUrl : undefined);
-			await tick();
-			const deadline = performance.now() + 3000;
-			let el: HTMLElement | null = null;
-			do {
-				await nextFrame();
+		fork(
+			Effect.gen(function* () {
+				const result = yield* api.tourMove({
+					session,
+					tab,
+					revision,
+					path: pathname(),
+					direction
+				});
 				if (mine !== serial) return;
-				el = resolveLandmark(dest.id);
-				el?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-				if (el && uncovered(el)) break;
-				el = null;
-			} while (performance.now() < deadline);
-			if (!el || path !== expectedPath) {
-				// A tenant can mark visible setup instructions for an empty page. Text stays in this tab.
-				const prerequisite =
-					path === expectedPath && dest.path === pathname()
-						? Array.from(document.querySelectorAll<HTMLElement>('[data-tour-prerequisite]'))
-								.find((note) => note.checkVisibility() && note.getClientRects().length)
-								?.innerText.trim()
-								.slice(0, 400)
-						: undefined;
-				paused(
-					prerequisite ||
-						(cn
-							? '此控件尚未就绪。请先完成页面上的必要选择，然后重新规划。'
-							: 'This control is unavailable here. Finish any required selections on the page, then plan again.')
-				);
-				return;
-			}
-			const ack = await run(
-				api.tourMove({ session, tab, revision, path: pathname(), direction: 'ack' })
-			);
-			if (mine !== serial) return;
-			if (ack.target?.id !== dest.id || ack.index !== result.index || path !== expectedPath) {
-				paused();
-				return;
-			}
-			revision = ack.revision;
-			phase = {
-				kind: 'stepping',
-				plan: route,
-				index: ack.index,
-				rect: null,
-				expectedPath: nextUrl,
-				replanning: wasReplanning,
-				moving: false
-			};
-			watchTarget(dest.id, el);
-			endButton?.focus({ preventScroll: true });
-		} catch (cause) {
-			if (mine === serial) {
-				if (billingPause(cause)) stop();
-				else {
-					console.warn('[tour] step move failed', cause);
+				const dest = result.target;
+				if (
+					!dest ||
+					path !== expectedPath ||
+					(phase.kind !== 'route-outline' && phase.kind !== 'stepping') ||
+					phase.plan !== route ||
+					route.steps[result.index]?.id !== dest.id
+				) {
 					paused();
+					return;
 				}
-			}
-		} finally {
-			if (
-				mine === serial &&
-				(phase.kind === 'route-outline' || phase.kind === 'stepping') &&
-				phase.moving
+				revision = result.revision;
+				const originPathname = originPath.split(/[?#]/)[0] ?? '/';
+				const nextUrl =
+					dest.path ??
+					(result.path !== undefined
+						? result.path === originPathname
+							? originPath
+							: result.path
+						: path);
+				phase = { ...phase, expectedPath: nextUrl };
+				present(dest, false, nextUrl !== path ? nextUrl : undefined);
+				yield* Effect.promise(() => tick());
+				const deadline = performance.now() + 3000;
+				let el: HTMLElement | null = null;
+				do {
+					yield* Effect.promise(nextFrame);
+					if (mine !== serial) return;
+					el = resolveLandmark(dest.id);
+					el?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+					if (el && uncovered(el)) break;
+					el = null;
+				} while (performance.now() < deadline);
+				if (!el || path !== expectedPath) {
+					// A tenant can mark visible setup instructions for an empty page. Text stays in this tab.
+					const prerequisite =
+						path === expectedPath && dest.path === pathname()
+							? Array.from(document.querySelectorAll<HTMLElement>('[data-tour-prerequisite]'))
+									.find((note) => note.checkVisibility() && note.getClientRects().length)
+									?.innerText.trim()
+									.slice(0, 400)
+							: undefined;
+					paused(
+						prerequisite ||
+							(cn
+								? '此控件尚未就绪。请先完成页面上的必要选择，然后重新规划。'
+								: 'This control is unavailable here. Finish any required selections on the page, then plan again.')
+					);
+					return;
+				}
+				const ack = yield* api.tourMove({
+					session,
+					tab,
+					revision,
+					path: pathname(),
+					direction: 'ack'
+				});
+				if (mine !== serial) return;
+				if (ack.target?.id !== dest.id || ack.index !== result.index || path !== expectedPath) {
+					paused();
+					return;
+				}
+				revision = ack.revision;
+				phase = {
+					kind: 'stepping',
+					plan: route,
+					index: ack.index,
+					rect: null,
+					expectedPath: nextUrl,
+					replanning: wasReplanning,
+					moving: false
+				};
+				watchTarget(dest.id, el);
+				endButton?.focus({ preventScroll: true });
+			}).pipe(
+				Effect.catch((cause) =>
+					Effect.sync(() => {
+						if (mine === serial) {
+							if (billingPause(cause)) stop();
+							else {
+								console.warn('[tour] step move failed', cause);
+								paused();
+							}
+						}
+					})
+				),
+				Effect.ensuring(
+					Effect.sync(() => {
+						if (
+							mine === serial &&
+							(phase.kind === 'route-outline' || phase.kind === 'stepping') &&
+							phase.moving
+						)
+							phase = { ...phase, moving: false };
+					})
+				)
 			)
-				phase = { ...phase, moving: false };
-		}
+		);
 	}
 	function inCutout(e: PointerEvent) {
 		if (!rect || !target || !uncovered(target)) return false;
@@ -559,7 +599,7 @@
 		const same = down && down === target && inCutout(e);
 		down = null;
 		if (same && phase.kind === 'stepping' && phase.index < phase.plan.steps.length - 1)
-			void move('next');
+			move('next');
 		else dismissOnClick = backdropDown && !inCutout(e);
 	}
 	const dismiss = create_dismiss({
@@ -761,7 +801,7 @@
 						class="flex min-h-0 flex-1 flex-col"
 						onsubmit={(e) => {
 							e.preventDefault();
-							void prepare();
+							prepare();
 						}}
 					>
 						<label class="font-medium" for="tour-goal">
@@ -780,7 +820,7 @@
 								disabled={busy}
 								onclick={() => {
 									goal = '';
-									void prepare();
+									prepare();
 								}}
 							>
 								{cn ? '随便看看' : 'Just show me around'}
@@ -887,12 +927,12 @@
 								variant="outline"
 								class="min-w-18"
 								disabled={busy}
-								onclick={() => void move('back')}
+								onclick={() => move('back')}
 							>
 								{cn ? '上一步' : 'Back'}
 							</Button>{/if}
 						{#if stepIndex < routePlan.steps.length - 1}
-							<Button class="min-w-18" disabled={busy} onclick={() => void move('next')}>
+							<Button class="min-w-18" disabled={busy} onclick={() => move('next')}>
 								{stepIndex < 0 ? (cn ? '开始' : 'Start') : cn ? '下一步' : 'Next'}
 							</Button>
 						{:else}
@@ -900,7 +940,7 @@
 								variant="outline"
 								class="min-w-18"
 								disabled={busy}
-								onclick={() => void move('repeat')}
+								onclick={() => move('repeat')}
 							>
 								{cn ? '再看一遍' : 'Repeat'}
 							</Button>

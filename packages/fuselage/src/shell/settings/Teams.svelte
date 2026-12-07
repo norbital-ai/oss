@@ -20,6 +20,7 @@
 	} from '@xyflow/svelte';
 	import { Effect } from 'effect';
 	import { fork } from '@norbital-ai/ui/effect';
+	import { watch } from '@norbital-ai/ui/behaviors';
 	import {
 		Button,
 		Combobox,
@@ -180,43 +181,51 @@
 	let nodes = $state.raw<Node<TeamNodeData>[]>([]);
 	let edges = $state.raw<Edge[]>([]);
 
-	$effect(() => {
-		void layoutRevision;
-		const positions = layoutTeams(settings.teams);
-		const byId = new Set(settings.teams.map((team) => team.id));
-		nodes = settings.teams.map((team) => ({
-			id: team.id,
-			type: 'team',
-			position: positions.get(team.id) ?? { x: 0, y: 0 },
-			data: {
-				team,
-				members: memberCounts.get(team.id) ?? 0,
-				selected: sheet?.kind === 'edit' && sheet.id === team.id,
-				t,
-				onEdit: openEdit,
-				onAddChild: (parentId: string) => openCreate(parentId)
-			}
-		}));
-		edges = settings.teams.flatMap((team): Edge[] =>
-			team.parent !== null && byId.has(team.parent) && team.parent !== team.id
-				? [
-						{
-							id: `${team.parent}->${team.id}`,
-							source: team.parent,
-							target: team.id,
-							type: 'smoothstep',
-							markerEnd: {
-								type: MarkerType.ArrowClosed,
-								width: 14,
-								height: 14,
-								color: 'var(--muted-foreground)'
-							},
-							style: 'stroke: var(--border-control, var(--border)); stroke-width: 1.5px;'
-						}
-					]
-				: []
-		);
-	});
+	watch(
+		[
+			() => settings.teams,
+			() => layoutRevision,
+			() => memberCounts,
+			() => (sheet?.kind === 'edit' ? sheet.id : null),
+			() => t
+		] as const,
+		([teams, , counts, selectedId, translate]) => {
+			const positions = layoutTeams(teams);
+			const byId = new Set(teams.map((team) => team.id));
+			nodes = teams.map((team) => ({
+				id: team.id,
+				type: 'team',
+				position: positions.get(team.id) ?? { x: 0, y: 0 },
+				data: {
+					team,
+					members: counts.get(team.id) ?? 0,
+					selected: selectedId === team.id,
+					t: translate,
+					onEdit: openEdit,
+					onAddChild: (parentId: string) => openCreate(parentId)
+				}
+			}));
+			edges = teams.flatMap((team): Edge[] =>
+				team.parent !== null && byId.has(team.parent) && team.parent !== team.id
+					? [
+							{
+								id: `${team.parent}->${team.id}`,
+								source: team.parent,
+								target: team.id,
+								type: 'smoothstep',
+								markerEnd: {
+									type: MarkerType.ArrowClosed,
+									width: 14,
+									height: 14,
+									color: 'var(--muted-foreground)'
+								},
+								style: 'stroke: var(--border-control, var(--border)); stroke-width: 1.5px;'
+							}
+						]
+					: []
+			);
+		}
+	);
 
 	const reparent = (connection: Connection) => {
 		const { source, target } = connection;

@@ -381,7 +381,7 @@ describe('Gmail', () => {
 	it.live('renews its watch every day until it closes', () =>
 		Effect.gen(function* () {
 			const api = yield* platformApi(answer());
-			vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+			vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
 			yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
 			const connection = yield* Effect.promise(() =>
 				gmail.connect(settings, { fetch, webhook_url: HOOK, receive: () => Promise.resolve() })

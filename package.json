@@ -28,7 +28,7 @@
 		"check": "bun run packages:build && bun run lint && bun run types:compat && bun run test && bun run build && bun run publication:check",
 		"format": "prettier --write .",
 		"format:check": "prettier --check .",
-		"lint": "turbo lint --concurrency=1 && node packages/fuselage-cli/src/test/lint.ts packages scripts",
+		"lint": "turbo lint --concurrency=1 && node packages/fuselage-cli/src/test/lint.ts packages scripts services/convert/src && bun run --cwd services/convert lint",
 		"packages:build": "turbo run build --filter=@norbital-ai/ui...",
 		"publication:check": "node scripts/validate-package-publication.ts",
 		"test": "NODE_OPTIONS=\"--no-experimental-webstorage --expose-gc\" vitest run",

@@ -1,7 +1,7 @@
 // Mattermost, through its REST API and event socket: no Mattermost SDK is installed. Events arrive on the socket, which
 // has no acknowledgement or replay: a store that refuses a post can only reconnect, and `history` finds what was missed.
 // `deliver` refuses everything, since the server is never given a webhook.
-import { Schema } from 'effect';
+import { Clock, Effect, Fiber, Schema } from 'effect';
 import { parse as parseJson, json, request as requestHttp } from '../http.ts';
 import type { ChatConnection, ChatPlatform, Incoming } from '../adapter.ts';
 import { PlatformError, Unverified } from '../adapter.ts';
@@ -146,16 +146,18 @@ export const mattermost: ChatPlatform<'history'> = {
 				}
 			]);
 		};
+		const withClock = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E> =>
+			host.clock === undefined ? effect : Effect.provideService(effect, Clock.Clock, host.clock);
 		const now = () => host.now?.() ?? Date.now();
 		const inflight = new Set<Promise<void>>();
 		let closed = false,
 			attempt = 0,
 			heard = now(),
 			socket: WebSocket | null = null,
-			timer: ReturnType<typeof setTimeout> | undefined;
+			reconnectFiber: Fiber.Fiber<void> | undefined;
 		const open = () => {
 			if (closed) return;
-			timer = undefined;
+			reconnectFiber = undefined;
 			const opened = new WebSocket(`${base.replace(/^http/, 'ws')}/api/v4/websocket`);
 			socket = opened;
 			opened.addEventListener('open', () =>
@@ -165,18 +167,23 @@ export const mattermost: ChatPlatform<'history'> = {
 			);
 			opened.addEventListener('message', ({ data }) => {
 				heard = now();
-				const task = (async () => {
-					try {
-						const frame = await parseJson(Frame, String(data));
-						if (frame.seq_reply === 1) {
-							if (frame.status !== 'OK') throw new Error('Mattermost refused the socket');
-							attempt = 0;
-						} else await receive(frame);
-					} catch (error) {
-						console.warn('[providers] Mattermost socket handler failed; reconnecting', error);
-						opened.close();
-					}
-				})().finally(() => {
+				const task = Effect.runPromise(
+					Schema.decodeUnknownEffect(Schema.fromJsonString(Frame))(String(data)).pipe(
+						Effect.flatMap((frame) => {
+							if (frame.seq_reply === 1) {
+								if (frame.status !== 'OK')
+									return Effect.fail(new Error('Mattermost refused the socket'));
+								attempt = 0;
+								return Effect.void;
+							}
+							return Effect.tryPromise({ try: () => receive(frame), catch: (error) => error });
+						}),
+						Effect.tapError((error) =>
+							Effect.logWarning('[providers] Mattermost socket handler failed; reconnecting', error)
+						),
+						Effect.catch(() => Effect.sync(() => opened.close()))
+					)
+				).finally(() => {
 					inflight.delete(task);
 				});
 				inflight.add(task);
@@ -184,17 +191,28 @@ export const mattermost: ChatPlatform<'history'> = {
 			// a connection that fails closes too
 			opened.addEventListener('close', () => {
 				if (closed || socket !== opened) return;
-				const wait = BACKOFF_MS * 2 ** attempt++ + Math.random() * BACKOFF_MS;
-				timer = setTimeout(open, Math.min(wait, BACKOFF_MAX_MS));
+				const wait = Math.min(BACKOFF_MS * 2 ** attempt++ + Math.random() * BACKOFF_MS, BACKOFF_MAX_MS);
+				reconnectFiber = Effect.runFork(
+					withClock(Effect.sleep(wait).pipe(Effect.andThen(Effect.sync(open))))
+				);
 			});
 		};
 		open();
 		// a socket that silently died sends no `close`: only a ping that goes unanswered shows it
-		const heartbeat = setInterval(() => {
-			if (now() - heard > SILENT_MS) socket?.close();
-			else if (socket?.readyState === WebSocket.OPEN)
-				socket.send(JSON.stringify({ seq: 2, action: 'ping' }));
-		}, PING_MS);
+		const heartbeat = Effect.runFork(
+			withClock(
+				Effect.sleep(PING_MS).pipe(
+					Effect.andThen(
+						Effect.sync(() => {
+							if (now() - heard > SILENT_MS) socket?.close();
+							else if (socket?.readyState === WebSocket.OPEN)
+								socket.send(JSON.stringify({ seq: 2, action: 'ping' }));
+						})
+					),
+					Effect.forever
+				)
+			)
+		);
 		const connection: ChatConnection<'history'> = {
 			account: me.username,
 			deliver() {
@@ -263,8 +281,15 @@ export const mattermost: ChatPlatform<'history'> = {
 			},
 			async close() {
 				closed = true;
-				clearInterval(heartbeat);
-				clearTimeout(timer);
+				await Effect.runPromise(
+					Effect.all(
+						[
+							Fiber.interrupt(heartbeat),
+							...(reconnectFiber === undefined ? [] : [Fiber.interrupt(reconnectFiber)])
+						],
+						{ discard: true }
+					)
+				);
 				socket?.close();
 				await Promise.allSettled(inflight);
 			}

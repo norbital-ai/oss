@@ -151,27 +151,29 @@ export const velt: ChatPlatform<'history'> = {
 		};
 		// one token, for the organization last asked of: a token is scoped to one
 		const tokens = await Effect.runPromise(
-			tokenCache((organization: string) =>
-				loadToken(async () => {
-					const made = await Schema.decodeUnknownPromise(
-						Schema.Union([
-							Schema.Struct({
-								token: Schema.optionalKey(Schema.String)
-							}),
-							Schema.Undefined
-						])
-					)(
-						await post('/v2/auth/generate_token', {
-							userId: botUserId,
-							userProperties: { name: botUserName },
-							permissions: {
-								resources: [{ type: 'organization', id: organization, accessRole: 'editor' }]
-							}
-						})
-					);
-					if (made?.token === undefined) throw new Error('Velt answered no token');
-					return { token: made.token, ttl: TOKEN_MS };
-				})
+			tokenCache(
+				(organization: string) =>
+					loadToken(async () => {
+						const made = await Schema.decodeUnknownPromise(
+							Schema.Union([
+								Schema.Struct({
+									token: Schema.optionalKey(Schema.String)
+								}),
+								Schema.Undefined
+							])
+						)(
+							await post('/v2/auth/generate_token', {
+								userId: botUserId,
+								userProperties: { name: botUserName },
+								permissions: {
+									resources: [{ type: 'organization', id: organization, accessRole: 'editor' }]
+								}
+							})
+						);
+						if (made?.token === undefined) throw new Error('Velt answered no token');
+						return { token: made.token, ttl: TOKEN_MS };
+					}),
+				host.clock
 			)
 		);
 		const token = (organization: string) => Effect.runPromise(tokens.get(organization));

@@ -41,6 +41,7 @@
 	<Field {ctx} name="notes" />
 	<Field {ctx} name="status" />
 	<Field {ctx} name="urgent" />
+	<Field {ctx} name="consent" />
 	<Field {ctx} name="customer_id" />
 	<Field {ctx} name="owner_id" />
 	<!-- an explicit readonly={false} (a template's "not locked yet") never lifts a viewed form's readonly -->

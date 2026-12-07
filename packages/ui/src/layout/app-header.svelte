@@ -67,6 +67,7 @@
 </script>
 
 <script lang="ts">
+	import { watch } from '../behaviors/index.js';
 	import Icon from '../primitives/icon/icon-wrapper.svelte';
 	import Image from '../primitives/image/image.svelte';
 	import * as Popover from '../primitives/popover/index.js';
@@ -94,9 +95,12 @@
 
 	// the copy sits on the dark scrim on the desktop hero always, on the phone's bar only over a banner
 	let scopeOpen = $state(false);
-	$effect(() => {
-		if (scope_reveal) scopeOpen = scope_reveal.open;
-	});
+	watch(
+		() => (scope_reveal ? scope_reveal.open : undefined),
+		(open) => {
+			if (open !== undefined) scopeOpen = open;
+		}
+	);
 	const scrim = $derived(!compact || src != null);
 	// dark tokens for controls on the scrim. `text-foreground` too: a control that sets no colour (a picker's
 	// value, an input's text) inherits the page's computed dark text, not the scope's token

@@ -1,6 +1,6 @@
 // WeChat Official Account on `chatProvider`: Safe-mode AES webhook, single-flight token cache, and customer-service send.
 import { createDecipheriv, createHash } from 'node:crypto';
-import { Option, Schema } from 'effect';
+import { Effect, Option, Schema } from 'effect';
 import type { Json } from 'effect/Schema';
 import type { ProviderDef } from '../abi.ts';
 import {
@@ -14,6 +14,7 @@ import {
 	type Incoming
 } from '../chat/adapter.ts';
 import { decodeJson } from '../chat/http.ts';
+import { loadToken, tokenCache } from '../chat/token.ts';
 import { blobOf, same } from '../util.ts';
 
 const API = 'https://api.weixin.qq.com';
@@ -154,32 +155,11 @@ const platform: ChatPlatform<'webhook'> = {
 	async connect({ appId = '', appSecret = '', token = '', encodingAesKey = '' }, host) {
 		if (!appId || !appSecret || !token || !encodingAesKey)
 			throw new PlatformError('WeChat credentials are incomplete', 400);
-		const now = () => host.now?.() ?? Date.now();
-		let gen = 0;
-		let cached: { readonly token: string; readonly expiresAt: number } | null = null;
-		let inflight: Promise<string> | null = null;
-		const invalidate = () => {
-			gen += 1;
-			cached = null;
-			inflight = null;
-		};
-		const accessToken = (fresh = false): Promise<string> => {
-			if (fresh) invalidate();
-			if (cached !== null && now() < cached.expiresAt) return Promise.resolve(cached.token);
-			if (inflight !== null) return inflight;
-			const current = gen;
-			const run: Promise<string> = Promise.resolve().then(async () => {
-				try {
-					const got = await fetchToken(host, appId, appSecret);
-					if (gen === current) cached = { token: got.token, expiresAt: now() + got.ttl };
-					return got.token;
-				} finally {
-					if (inflight === run) inflight = null;
-				}
-			});
-			inflight = run;
-			return run;
-		};
+		const tokens = await Effect.runPromise(
+			tokenCache(() => loadToken(() => fetchToken(host, appId, appSecret)), host.clock)
+		);
+		const accessToken = (fresh = false) =>
+			Effect.runPromise(fresh ? Effect.andThen(tokens.invalidate, tokens.get()) : tokens.get());
 		const download = async (url: string | URL, signal: AbortSignal): Promise<Download> => {
 			const response = await host.fetch(url, { signal });
 			if (response.status >= 400) throw new PlatformError('WeChat media request failed', 502);
@@ -227,7 +207,7 @@ const platform: ChatPlatform<'webhook'> = {
 			account: appId,
 			about: { account: appId },
 			async unpair() {
-				invalidate();
+				await Effect.runPromise(tokens.invalidate);
 			},
 			async deliver(request, body) {
 				const q = new URL(request.url).searchParams,
@@ -244,12 +224,17 @@ const platform: ChatPlatform<'webhook'> = {
 					!same(q.get('msg_signature') ?? '', wechatSignature(token, ts, nonce, encrypted))
 				)
 					throw new Unverified('bad signature');
-				let plain: string;
-				try {
-					plain = wechatDecrypt(encrypted, encodingAesKey, appId);
-				} catch {
-					throw new Unverified('WeChat ciphertext was refused');
-				}
+				const plain = await Effect.runPromise(
+					Effect.try({
+						try: () => wechatDecrypt(encrypted, encodingAesKey, appId),
+						catch: (cause) => cause
+					}).pipe(
+						Effect.tapError((cause) =>
+							Effect.logWarning('[providers] WeChat webhook decrypt failed', cause)
+						),
+						Effect.mapError(() => new Unverified('WeChat ciphertext was refused'))
+					)
+				);
 				const parsed = wechatMessage(plain);
 				if (parsed === null) return nothing(new Response('success'));
 				const { message, media: file } = parsed;

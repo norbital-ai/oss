@@ -161,8 +161,8 @@
 
 	let { config }: { config: ShellMountConfig } = $props();
 
-	// svelte-ignore state_referenced_locally
 	let billingPaused = $state(false);
+	// svelte-ignore state_referenced_locally
 	const api = shell_api(config.fetch, {
 		billing_paused: () => { billingPaused = true; },
 		after_mutation: () =>

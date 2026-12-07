@@ -1,6 +1,6 @@
 // Scoped child-process runner shared across conversion, ingest workers, readers and audio normalisation.
 import { spawn, type ChildProcess } from 'node:child_process';
-import { Effect, Schema } from 'effect';
+import { Deferred, Effect, Schema } from 'effect';
 
 export class ProcessFailed extends Schema.TaggedError<ProcessFailed>()('ProcessFailed', {
 	kind: Schema.Literals(['spawn', 'timeout', 'exit']),
@@ -20,20 +20,36 @@ export type ProcessOptions = {
 	readonly maxStderrChars?: number;
 };
 
-const killChild = (child: ChildProcess, detached: boolean) => {
-	if (detached && child.pid !== undefined) {
-		try {
-			process.kill(-child.pid, 'SIGKILL');
-			return;
-		} catch {
-			// Process group already exited; fall back to direct child kill.
-		}
-	}
-	try {
-		child.kill('SIGKILL');
-	} catch {
-		// Child already exited.
-	}
+const isMissingProcess = (cause: unknown): boolean =>
+	typeof cause === 'object' && cause !== null && 'code' in cause && cause.code === 'ESRCH';
+
+const killDirect = (child: ChildProcess): Effect.Effect<void> =>
+	Effect.try({
+		try: () => {
+			child.kill('SIGKILL');
+		},
+		catch: (cause) => cause
+	}).pipe(
+		Effect.catchIf(isMissingProcess, () => Effect.void),
+		Effect.tapError((cause) => Effect.logWarning('Failed to kill child process', cause)),
+		Effect.ignore
+	);
+
+const killChild = (child: ChildProcess, detached: boolean): Effect.Effect<void> => {
+	if (!detached || child.pid === undefined) return killDirect(child);
+	const pid = child.pid;
+	return Effect.try({
+		try: () => {
+			process.kill(-pid, 'SIGKILL');
+		},
+		catch: (cause) => cause
+	}).pipe(
+		Effect.catchIf(isMissingProcess, () => killDirect(child)),
+		Effect.tapError((cause) =>
+			Effect.logWarning('Failed to kill detached child process group', cause)
+		),
+		Effect.catch(() => killDirect(child))
+	);
 };
 
 /**
@@ -103,7 +119,7 @@ export const runProcess = (
 					const onStdout = (chunk: Buffer) => {
 						stdoutBytes += chunk.length;
 						if (stdoutBytes > maxStdoutBytes) {
-							killChild(child, detached);
+							child.stdout?.off('data', onStdout);
 							resume(
 								Effect.fail(
 									new ProcessFailed({
@@ -158,20 +174,22 @@ export const runProcess = (
 					});
 				}),
 			(child) =>
-				Effect.callback<void>((resume) => {
-					if (closed) return resume(Effect.void);
-					child.once('close', () => resume(Effect.void));
-					killChild(child, detached);
-				}).pipe(
-					Effect.andThen(
-						Effect.sync(() => {
-							child.stderr?.off('data', onStderr);
-							child.off('error', onError);
-							child.off('close', onClose);
-							child.stdin?.off('error', onStdinError);
-						})
-					)
-				)
+				Effect.gen(function* () {
+					if (!closed) {
+						const exited = yield* Deferred.make<void>();
+						const onExit = () => {
+							Deferred.doneUnsafe(exited, Effect.void);
+						};
+						child.once('close', onExit);
+						yield* killChild(child, detached);
+						if (!closed) yield* Deferred.await(exited);
+						child.off('close', onExit);
+					}
+					child.stderr?.off('data', onStderr);
+					child.off('error', onError);
+					child.off('close', onClose);
+					child.stdin?.off('error', onStdinError);
+				})
 		);
 
 		if (options.timeoutMs === undefined) return exec;

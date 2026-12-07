@@ -330,7 +330,11 @@ export function transcriber(c: TranscriberConfig): Transcriber {
 						catch: (e) => upstream(e instanceof Error ? e.message : String(e))
 					});
 				}),
-			(dir) => Effect.ignore(Effect.tryPromise(() => rm(dir, { recursive: true, force: true })))
+			(dir) =>
+				Effect.tryPromise(() => rm(dir, { recursive: true, force: true })).pipe(
+					Effect.tapCause((cause) => Effect.logWarning('convert temp cleanup failed', cause)),
+					Effect.ignore
+				)
 		);
 	return Effect.fn('Convert.transcribe')(function* (bytes: Uint8Array, options: TranscribeOptions) {
 		const audio = yield* normalise(bytes);

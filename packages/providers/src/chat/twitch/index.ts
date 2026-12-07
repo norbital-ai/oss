@@ -137,27 +137,29 @@ export const twitch: ChatPlatform<'webhook'> = {
 		if (webhookSecret.length < 10 || webhookSecret.length > 100)
 			throw new PlatformError('the EventSub secret must be 10 to 100 characters', 400);
 		const tokens = await Effect.runPromise(
-			tokenCache(() =>
-				loadToken(async () => {
-					const response = await host.fetch(TOKEN, {
-						method: 'POST',
-						body: new URLSearchParams({
-							client_id: clientId,
-							client_secret: clientSecret,
-							grant_type: 'client_credentials'
-						})
-					});
-					if (!response.ok)
-						throw new PlatformError(`Twitch answered ${response.status}`, response.status);
-					const made = await json(
-						Schema.Struct({
-							access_token: Schema.String,
-							expires_in: Schema.optionalKey(Schema.Number)
-						}),
-						response
-					);
-					return { token: made.access_token, ttl: (made.expires_in ?? 3600) * 1000 - EARLY_MS };
-				})
+			tokenCache(
+				() =>
+					loadToken(async () => {
+						const response = await host.fetch(TOKEN, {
+							method: 'POST',
+							body: new URLSearchParams({
+								client_id: clientId,
+								client_secret: clientSecret,
+								grant_type: 'client_credentials'
+							})
+						});
+						if (!response.ok)
+							throw new PlatformError(`Twitch answered ${response.status}`, response.status);
+						const made = await json(
+							Schema.Struct({
+								access_token: Schema.String,
+								expires_in: Schema.optionalKey(Schema.Number)
+							}),
+							response
+						);
+						return { token: made.access_token, ttl: (made.expires_in ?? 3600) * 1000 - EARLY_MS };
+					}),
+				host.clock
 			)
 		);
 		const helix = async (path: string, token: string, body?: object): Promise<Response> => {

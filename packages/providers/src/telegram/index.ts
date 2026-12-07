@@ -1,6 +1,6 @@
 // Telegram bot pairing and delivery on `chatProvider` through the instance's guarded fetch.
 import { createHash } from 'node:crypto';
-import { Predicate, Schema } from 'effect';
+import { Effect, Option, Predicate, Schema } from 'effect';
 import type { Json } from 'effect/Schema';
 import type { ProviderDef } from '../abi.ts';
 import {
@@ -64,6 +64,7 @@ const Update = Schema.decodeUnknownOption(
 	})
 );
 
+const decodeBody = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const secretOf = (value: string) =>
 	createHash('sha256').update(`fuselage-telegram\u0000${value}`).digest('hex');
 
@@ -144,20 +145,30 @@ export function telegram(o: { readonly api?: string } = {}): ProviderDef {
 		},
 		async connect({ token = '' }, host) {
 			if (!token) throw new PlatformError('The bot token is required', 400);
-			let bot: Bot;
-			try {
-				bot = await call(host, BotSchema, token, 'getMe', {});
-				await call(host, Schema.Boolean, token, 'setWebhook', {
-					url: host.webhook_url,
-					secret_token: secretOf(token),
-					allowed_updates: ['message', 'edited_message']
-				});
-			} catch (error) {
-				const message = `${error instanceof Error ? error.message : 'failed'} — pair again with a working token`;
-				throw error instanceof PlatformError
-					? new PlatformError(message, error.status, error.retry_after_ms, error.code)
-					: new PlatformError(message, 502);
-			}
+			const bot = await Effect.runPromise(
+				Effect.tryPromise({
+					try: () => call(host, BotSchema, token, 'getMe', {}),
+					catch: (error) => error
+				}).pipe(
+					Effect.tap(() =>
+						Effect.tryPromise({
+							try: () =>
+								call(host, Schema.Boolean, token, 'setWebhook', {
+									url: host.webhook_url,
+									secret_token: secretOf(token),
+									allowed_updates: ['message', 'edited_message']
+								}),
+							catch: (error) => error
+						})
+					),
+					Effect.mapError((error) => {
+						const message = `${error instanceof Error ? error.message : 'failed'} — pair again with a working token`;
+						return error instanceof PlatformError
+							? new PlatformError(message, error.status, error.retry_after_ms, error.code)
+							: new PlatformError(message, 502);
+					})
+				)
+			);
 			const handle = bot.username === undefined ? null : `@${bot.username}`;
 			const connection: ChatConnection<'webhook'> = {
 				account: handle,
@@ -168,13 +179,9 @@ export function telegram(o: { readonly api?: string } = {}): ProviderDef {
 				async deliver(request, body) {
 					if (!same(request.headers.get('x-telegram-bot-api-secret-token') ?? '', secretOf(token)))
 						throw new Unverified('bad secret');
-					let payload: unknown;
-					try {
-						payload = JSON.parse(body);
-					} catch {
-						throw new BadRequest('Telegram update is not JSON');
-					}
-					const parsed = parseUpdate(payload, bot);
+					const payload = decodeBody(body);
+					if (Option.isNone(payload)) throw new BadRequest('Telegram update is not JSON');
+					const parsed = parseUpdate(payload.value, bot);
 					if (parsed === null) return nothing();
 					const { media, message } = parsed;
 					return {

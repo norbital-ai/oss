@@ -1,6 +1,8 @@
 // Code Mode pure-JS core (cell-safe, zero Node/TypeScript imports):
 // direct tool filter, permission-scope derivation, typed SDK `.d.ts` generator, and result static linter.
+import type { Kind } from '@norbital-ai/store/kind';
 import type { Json } from '../../decl/values.ts';
+import { automation_fields } from '../../decl/runtime/automation-input.ts';
 import { tables_of } from '../../protocol/catalog.ts';
 import { exposed } from '../access/authority.ts';
 import { layered, layers, type EngineManifest } from '../manifest.ts';
@@ -240,7 +242,12 @@ function jsonSchemaToTs(schema: Json | undefined, depth = 0): string {
 
 const KNOWN_RETURNS: Readonly<Record<string, string>> = {
 	read: 'Promise<Record<string, { rows: Array<Record<string, any>>; next?: string | null; total?: number; aggregate?: unknown }>>',
-	act: 'Promise<{ kind: string; records?: Array<{ model: string; id: string; revision?: number; [k: string]: any }>; request_id?: string; [k: string]: any }>',
+	act: 'Promise<{ kind: "committed" | "pending_approval" | "refused" | string; records?: Array<{ model: string; id: string; revision?: number; [k: string]: any }>; request_id?: string; [k: string]: any }>',
+	run: 'Promise<{ id?: string; status?: string; output?: any; [k: string]: any }>',
+	sync: 'Promise<{ status?: string; pages?: number; rows?: number; file?: string; [k: string]: any }>',
+	decide: 'Promise<{ id?: string; state?: string; [k: string]: any }>',
+	invite: 'Promise<{ invited?: Array<Record<string, any>>; [k: string]: any }>',
+	document: 'Promise<{ file: string; name: string; mime: string; bytes?: number; [k: string]: any }>',
 	describe_workspace: 'Promise<string>',
 	workspace_read: 'Promise<{ path: string; content: string; lines: number } | string>',
 	workspace_grep: 'Promise<string | { matchingLines: number; matchingFiles: number }>',
@@ -261,14 +268,14 @@ const KNOWN_RETURNS: Readonly<Record<string, string>> = {
 
 const COMPACT_PARAM_OVERRIDES: Readonly<Record<string, string>> = {
 	read: 'input: { request: Record<string, { where?: Record<string, any>; fields?: string[]; order_by?: any; limit?: number; after?: string; search?: any; aggregate?: { count?: boolean; sum?: string[]; avg?: string[]; min?: string[]; max?: string[]; by?: any }; as_of?: string; output?: string; history?: boolean; approvals?: boolean; [relation: string]: any }> }',
-	act: 'input: { acts: Record<string, any>; key?: string; input_file?: string }',
+	act: 'input: { acts: Record<string, any>; key?: string; input_file?: never } | { input_file: string; key?: string; acts?: never }',
 	describe_workspace: 'input?: { names?: string[] }',
 	read_file:
 		'input: { id: string; path?: string; offset?: number; limit?: number; text?: string; image?: number; page?: number; crops?: Array<[number, number, number, number]>; password?: string }',
 	skill:
 		'input: { name?: string; section?: string; sections?: string[]; file?: string; files?: string[]; requests?: Array<{ name: string; section?: string; sections?: string[]; file?: string; files?: string[] }> }',
-	run: 'input: { automation: string; input?: any; key?: string; input_file?: string }',
-	sync: 'input: { model: string; sync: string; input?: any; key?: string }',
+	run: 'input: { automation: string; input?: Record<string, any>; input_file?: never; key?: string } | { automation: string; input_file: string; input?: never; key?: string }',
+	sync: 'input: { model: string; sync: string; input?: { instance?: string; partition?: string } | { mode: "import"; file: string; context?: Record<string, any> } | { mode: "template" | "export"; to?: string; where?: Record<string, any>; context?: Record<string, any> }; key?: string }',
 	decide: 'input: { request_id: string; decision: "approve" | "reject" | "request_changes" | "withdraw"; reason?: string }',
 	invite: 'input: { members: Array<{ email?: string; phone?: string; team?: string }> }',
 	document: 'input: { to: string; name: string; markdown: string; page?: string; landscape?: boolean }',
@@ -313,8 +320,19 @@ const SYSTEM_WRITE_CALLABLES = [
 
 const SYSTEM_BASE_FIELDS = ['id', 'revision', 'created_at', 'updated_at', 'created_by', 'updated_by'] as const;
 
+function safeKeyOf(name: string): string {
+	return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) ? name : JSON.stringify(name);
+}
+
 function fieldKindToTs(
-	field: { readonly kind: string; readonly many?: boolean; readonly values?: readonly string[] } | undefined,
+	field:
+		| {
+				readonly kind: string;
+				readonly many?: boolean;
+				readonly values?: readonly string[];
+				readonly to?: string | readonly string[];
+		  }
+		| undefined,
 	forRow = false
 ): string {
 	if (field === undefined) return 'any';
@@ -322,17 +340,21 @@ function fieldKindToTs(
 		case 'text':
 		case 'date':
 		case 'instant':
+		case 'time':
 		case 'currency':
 		case 'seq':
-			return 'string | null';
+			return field.many === true ? 'Array<string> | null' : 'string | null';
 		case 'ref': {
 			const many = field.many === true;
+			const base = Array.isArray(field.to)
+				? `{ model: ${field.to.map((m) => JSON.stringify(m)).join(' | ')}; id: string }`
+				: 'string';
 			if (forRow) {
 				return many
-					? 'Array<string | Record<string, any>> | string | null'
-					: 'string | Record<string, any> | null';
+					? `Array<${base} | Record<string, any>> | ${base} | null`
+					: `${base} | Record<string, any> | null`;
 			}
-			return many ? 'Array<string> | string | null' : 'string | null';
+			return many ? `Array<${base}> | ${base} | null` : `${base} | null`;
 		}
 		case 'file': {
 			const many = field.many === true;
@@ -340,20 +362,24 @@ function fieldKindToTs(
 		}
 		case 'number':
 		case 'int':
+		case 'count':
+			return field.many === true ? 'Array<number> | null' : 'number | null';
+		case 'sum':
 		case 'decimal':
 		case 'money':
-		case 'sum':
-		case 'count':
-			return 'number | null';
+			return field.many === true ? 'Array<string | number> | null' : 'string | number | null';
 		case 'bool':
-			return 'boolean | null';
+			return field.many === true ? 'Array<boolean> | null' : 'boolean | null';
+		case 'point':
+			return '{ lat: number; lng: number } | null';
 		case 'enum':
 		case 'state': {
 			const values = field.values;
 			if (Array.isArray(values) && values.length > 0) {
-				return `${values.map((v) => JSON.stringify(v)).join(' | ')} | null`;
+				const lit = values.map((v) => JSON.stringify(v)).join(' | ');
+				return field.many === true ? `Array<${lit}> | null` : `${lit} | null`;
 			}
-			return 'string | null';
+			return field.many === true ? 'Array<string> | null' : 'string | null';
 		}
 		case 'json':
 		case 'object':
@@ -365,6 +391,119 @@ function fieldKindToTs(
 	}
 }
 
+function inputKindToTs(
+	kind: Kind,
+	customFields: EngineManifest['custom_fields'],
+	depth = 0
+): string {
+	if (depth > 5) return 'any';
+	let base: string;
+	switch (kind.kind) {
+		case 'text':
+		case 'date':
+		case 'instant':
+		case 'time':
+		case 'currency':
+		case 'seq':
+			base = 'string';
+			break;
+		case 'int':
+		case 'number':
+		case 'count':
+			base = 'number';
+			break;
+		case 'sum':
+		case 'decimal':
+		case 'money':
+			base = 'string | number';
+			break;
+		case 'bool':
+			base = 'boolean';
+			break;
+		case 'point':
+			base = '{ lat: number; lng: number }';
+			break;
+		case 'period':
+			base =
+				kind.of === 'date'
+					? '{ from: string; to?: string | null }'
+					: '{ start: string; end?: string | null }';
+			break;
+		case 'enum':
+			base =
+				kind.values.length > 0 ? kind.values.map((v) => JSON.stringify(v)).join(' | ') : 'string';
+			break;
+		case 'state': {
+			const keys = Object.keys(kind.states);
+			base = keys.length > 0 ? keys.map((v) => JSON.stringify(v)).join(' | ') : 'string';
+			break;
+		}
+		case 'ref':
+			base = Array.isArray(kind.to)
+				? `{ model: ${kind.to.map((m) => JSON.stringify(m)).join(' | ')}; id: string }`
+				: 'string';
+			break;
+		case 'file':
+			base = 'string';
+			break;
+		case 'vector':
+			base = 'Array<number>';
+			break;
+		case 'object': {
+			const entries = Object.entries(kind.fields)
+				.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+				.map(([k, f]) => {
+					const opt = f.optional === true || 'default' in f ? '?' : '';
+					const t = inputKindToTs(f, customFields, depth + 1);
+					return `${safeKeyOf(k)}${opt}: ${f.optional === true ? `${t} | null` : t}`;
+				});
+			if (kind.rest !== undefined) {
+				entries.push(`[k: string]: ${inputKindToTs(kind.rest, customFields, depth + 1)}`);
+			}
+			base = entries.length === 0 ? 'Record<string, any>' : `{ ${entries.join('; ')} }`;
+			break;
+		}
+		case 'record':
+			base = `Record<string, ${inputKindToTs(kind.of, customFields, depth + 1)}>`;
+			break;
+		case 'union': {
+			if ('of' in kind) {
+				const parts = kind.of.map((arm) => inputKindToTs(arm, customFields, depth + 1));
+				base = parts.length > 0 ? parts.join(' | ') : 'any';
+			} else {
+				const arms = Object.entries(kind.arms)
+					.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+					.map(([tag, fields]) => {
+						const props = [
+							`${safeKeyOf(kind.by)}: ${JSON.stringify(tag)}`,
+							...Object.entries(fields)
+								.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+								.map(([k, f]) => {
+									const opt = f.optional === true || 'default' in f ? '?' : '';
+									const t = inputKindToTs(f, customFields, depth + 1);
+									return `${safeKeyOf(k)}${opt}: ${f.optional === true ? `${t} | null` : t}`;
+								})
+						];
+						return `{ ${props.join('; ')} }`;
+					});
+				base = arms.length > 0 ? arms.join(' | ') : 'any';
+			}
+			break;
+		}
+		case 'json':
+			base = kind.shape !== undefined ? inputKindToTs(kind.shape, customFields, depth + 1) : 'any';
+			break;
+		case 'custom': {
+			const def = customFields?.[kind.of];
+			base = def !== undefined ? inputKindToTs(def.shape, customFields, depth + 1) : 'any';
+			break;
+		}
+		default:
+			base = 'any';
+	}
+	return 'many' in kind && kind.many === true ? `Array<${base}>` : base;
+}
+
 function buildManifestTypes(manifest: EngineManifest): {
 	readonly decls: string;
 	readonly readParam: string;
@@ -372,6 +511,9 @@ function buildManifestTypes(manifest: EngineManifest): {
 	readonly actParam: string;
 	readonly actCallables: readonly string[];
 	readonly runParam?: string;
+	readonly runSignatures: readonly string[];
+	readonly syncParam?: string;
+	readonly syncSignatures: readonly string[];
 } {
 	const full = layered(manifest);
 	const layerTargets = layers(manifest);
@@ -504,7 +646,7 @@ function buildManifestTypes(manifest: EngineManifest): {
 			actCallables.push(`${name}.create`, `${name}.import`);
 			actEntries.push(`  readonly ${JSON.stringify(`${name}.create`)}?: Array<${writeRowType}>;`);
 			actEntries.push(
-				`  readonly ${JSON.stringify(`${name}.import`)}?: Array<${writeRowType}> | { rows: Array<${writeRowType}>; on_conflict?: any };`
+				`  readonly ${JSON.stringify(`${name}.import`)}?: Array<${writeRowType}> | { rows: Array<${writeRowType}>; on_conflict?: "update" | "keep" | "refuse"; on_missing?: "create" | "skip"; prune?: boolean; dry_run?: boolean };`
 			);
 		}
 		if (workspaceExp?.update !== undefined) {
@@ -534,11 +676,62 @@ function buildManifestTypes(manifest: EngineManifest): {
 		actEntries.push(`  readonly ${JSON.stringify(callable)}?: Array<Record<string, any>>;`);
 	}
 
-	const automationNames = Object.keys(manifest.automations ?? {}).sort();
-	const runParam =
-		automationNames.length > 0
-			? `input: { automation: ${automationNames.map((a) => JSON.stringify(a)).join(' | ')}; input?: any; key?: string; input_file?: string }`
-			: undefined;
+	const automationNames = Object.keys(manifest.automations ?? {})
+		.filter((name) => manifest.automations[name]?.agent !== 'never')
+		.sort();
+	const runArms: string[] = [];
+	const runSignatures: string[] = [];
+	for (const name of automationNames) {
+		const spec = manifest.automations[name];
+		if (spec === undefined) continue;
+		const fields = automation_fields(spec.input);
+		const fieldEntries = Object.entries(fields).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+		if (fieldEntries.length === 0) {
+			runArms.push(
+				`  | ({ automation: ${JSON.stringify(name)}; key?: string } & ({ input?: Record<string, never>; input_file?: never } | { input_file: string; input?: never }))`
+			);
+			runSignatures.push(`${name}({})`);
+		} else {
+			let hasRequired = false;
+			const props = fieldEntries.map(([k, f]) => {
+				const optional = f.optional === true || 'default' in f;
+				if (!optional) hasRequired = true;
+				const tsType = inputKindToTs(f, manifest.custom_fields);
+				return `${safeKey(k)}${optional ? '?' : ''}: ${f.optional === true ? `${tsType} | null` : tsType}`;
+			});
+			const inputObj = `{ ${props.join('; ')} }`;
+			runArms.push(
+				hasRequired
+					? `  | ({ automation: ${JSON.stringify(name)}; key?: string } & ({ input: ${inputObj}; input_file?: never } | { input_file: string; input?: never }))`
+					: `  | ({ automation: ${JSON.stringify(name)}; key?: string } & ({ input?: ${inputObj}; input_file?: never } | { input_file: string; input?: never }))`
+			);
+			runSignatures.push(`${name}(${inputObj})`);
+		}
+	}
+	const runParam = runArms.length > 0 ? 'input: CodeModeRunInput' : undefined;
+
+	const syncArms: string[] = [];
+	const syncSignatures: string[] = [];
+	for (const modelName of Object.keys(manifest.exposures ?? {}).sort()) {
+		const syncs = manifest.exposures[modelName]?.syncs;
+		if (syncs === undefined) continue;
+		for (const syncName of Object.keys(syncs).sort()) {
+			const spec = syncs[syncName];
+			if (spec === undefined) continue;
+			if (spec.with === 'file') {
+				syncArms.push(
+					`  | { model: ${JSON.stringify(modelName)}; sync: ${JSON.stringify(syncName)}; input: { mode: "import"; file: string; context?: Record<string, any> } | { mode: "template" | "export"; to?: string; where?: Record<string, any>; context?: Record<string, any> }; key?: string }`
+				);
+				syncSignatures.push(`${modelName}.${syncName}(file)`);
+			} else if (spec.read === true) {
+				syncArms.push(
+					`  | { model: ${JSON.stringify(modelName)}; sync: ${JSON.stringify(syncName)}; input?: { instance?: string; partition?: string }; key?: string }`
+				);
+				syncSignatures.push(`${modelName}.${syncName}(remote)`);
+			}
+		}
+	}
+	const syncParam = syncArms.length > 0 ? 'input: CodeModeSyncInput' : undefined;
 
 	const decls = [
 		'interface CodeModeModelRows {',
@@ -554,7 +747,8 @@ function buildManifestTypes(manifest: EngineManifest): {
 		'interface CodeModeModelFields {',
 		...fieldUnionEntries,
 		'}',
-		'type CodeModeReadBase<F extends string = string> = { where?: Record<string, any>; order_by?: any; limit?: number; after?: string; search?: any; as_of?: string; output?: string; history?: boolean; approvals?: boolean } & ({ fields?: Array<F>; aggregate?: never } | { aggregate: { count?: boolean; sum?: Array<F>; avg?: Array<F>; min?: Array<F>; max?: Array<F>; by?: any }; fields?: never });',
+		'type CodeModeSortKey<F extends string = string> = F | Partial<Record<F, "asc" | "desc" | { near: { lat: number; lng: number } } | Record<string, any>>> | Record<string, Record<string, any>>;',
+		'type CodeModeReadBase<F extends string = string> = { where?: Record<string, any>; order_by?: CodeModeSortKey<F> | Array<CodeModeSortKey<F>>; limit?: number; after?: string; search?: string | { text: string; fields?: Array<F>; mode?: string } | Record<string, any>; as_of?: string; output?: string; history?: boolean; approvals?: boolean } & ({ fields?: Array<F>; aggregate?: never } | { aggregate: { count?: boolean; sum?: Array<F>; avg?: Array<F>; min?: Array<F>; max?: Array<F>; by?: any }; fields?: never });',
 		'type CodeModeLedgerLogs = { level?: string; text?: string; run?: string; automation?: string; conversation?: string; since?: string; until?: string; limit?: number; after?: string; fields?: never; where?: never; order_by?: never };',
 		'type CodeModeLedgerRuns = { id?: string; automation?: string; status?: string; cause?: string; since?: string; until?: string; limit?: number; after?: string; state?: never; fields?: never; where?: never; order_by?: never };',
 		'type CodeModeLedgerApprovals = { model?: string; ids?: Array<string>; all?: boolean; fields?: never; where?: never; limit?: never; after?: never };',
@@ -568,7 +762,9 @@ function buildManifestTypes(manifest: EngineManifest): {
 		'}',
 		'interface CodeModeActs {',
 		...actEntries,
-		'}'
+		'}',
+		...(runArms.length > 0 ? ['type CodeModeRunInput =', ...runArms, ';'] : []),
+		...(syncArms.length > 0 ? ['type CodeModeSyncInput =', ...syncArms, ';'] : [])
 	].join('\n');
 
 	return {
@@ -576,9 +772,13 @@ function buildManifestTypes(manifest: EngineManifest): {
 		readParam: 'input: { request: Pick<CodeModeReadRequest, K> }',
 		readReturn:
 			'Promise<{ [P in K]: { rows: Array<CodeModeAllRows[P]>; next?: string | null; total?: number; aggregate?: any } }>',
-		actParam: 'input: { acts: CodeModeActs; key?: string; input_file?: string }',
+		actParam:
+			'input: { acts: CodeModeActs; key?: string; input_file?: never } | { input_file: string; key?: string; acts?: never }',
 		actCallables,
-		...(runParam === undefined ? {} : { runParam })
+		runSignatures,
+		syncSignatures,
+		...(runParam === undefined ? {} : { runParam }),
+		...(syncParam === undefined ? {} : { syncParam })
 	};
 }
 
@@ -611,7 +811,9 @@ export function buildSdkDeclarations(
 		} else if (t.name === 'act' && manifestTypes !== undefined) {
 			checkerMethod = `  readonly act: (${manifestTypes.actParam}) => ${KNOWN_RETURNS['act']};`;
 		} else if (t.name === 'run' && manifestTypes?.runParam !== undefined) {
-			checkerMethod = `  readonly run: (${manifestTypes.runParam}) => Promise<any>;`;
+			checkerMethod = `  readonly run: (${manifestTypes.runParam}) => ${KNOWN_RETURNS['run']};`;
+		} else if (t.name === 'sync' && manifestTypes?.syncParam !== undefined) {
+			checkerMethod = `  readonly sync: (${manifestTypes.syncParam}) => ${KNOWN_RETURNS['sync']};`;
 		} else if (t.name === 'workspace_read') {
 			checkerMethod =
 				'  readonly workspace_read: { (input: { path: string; offset?: undefined; limit?: undefined }): Promise<{ path: string; content: string; lines: number }>; (input: { path: string; offset?: number; limit?: number }): Promise<string> };';
@@ -674,15 +876,25 @@ export function buildSdkDeclarations(
 		manifestTypes !== undefined && manifestTypes.actCallables.length > 0
 			? `Exact \`tools.act\` callable keys (FLAT \`"<model>.<verb>"\` keys inside \`acts\`, NEVER nested objects): ${manifestTypes.actCallables.join(', ')}.`
 			: '';
+	const runSigsLine =
+		manifestTypes !== undefined && manifestTypes.runSignatures.length > 0
+			? `Exact \`tools.run\` automation input shapes (\`rows\` fields take \`Array<string>\` of record UUIDs, never row objects; \`input_file\` replaces \`input\`): ${manifestTypes.runSignatures.join('; ')}.`
+			: '';
+	const syncSigsLine =
+		manifestTypes !== undefined && manifestTypes.syncSignatures.length > 0
+			? `Exact \`tools.sync\` targets (remote: \`{ instance?, partition? }\`; file: \`{ mode: "import", file, context? }\` or \`{ mode: "template"|"export", to?, where?, context? }\`): ${manifestTypes.syncSignatures.join(', ')}.`
+			: '';
 	const promptSummary = [
 		'## Code Mode tools (call via `tools` inside `run_js`; all methods are async and throw on error; TypeScript syntax allowed and statically checked against the workspace schema before execution):',
 		...promptLines,
 		'Exact tool call shapes (return values are unwrapped directly — NO `.result` wrapper):',
-		'- Read models & ledger roots in ONE call (`"$logs"`, `"$runs"`, `"$approvals"`, `"$audit"`): combine all independent models and ledgers into a SINGLE `tools.read({ request: { companies: { fields: ["name"], owner: { fields: ["name"] }, limit: 100 }, "$runs": { automation: "name", limit: 20 }, "$logs": { level: "error", limit: 20 } } })` — never split independent roots across multiple `tools.read` calls or separate turns. Each root returns `{ rows, next, total? }`.',
+		'- Read models & ledger roots in ONE call (`"$logs"`, `"$runs"`, `"$approvals"`, `"$audit"`): combine all independent models and ledgers into a SINGLE `tools.read({ request: { companies: { fields: ["name"], where: { status: { eq: "active" } }, order_by: { created_at: "desc" }, owner: { fields: ["name"] }, limit: 100 }, "$runs": { automation: "name", limit: 20 }, "$logs": { level: "error", limit: 20 } } })` — never split independent roots across multiple `tools.read` calls or separate turns. Filter operators: `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in`, `contains`, `starts_with`, `is_null`, `has` (and `and`/`or`/`not`). `order_by` takes `"field"` or `{ field: "asc"|"desc" }` (or array), NEVER `{ field, dir }`. Each root returns `{ rows, next, total? }`.',
 		'- Relations vs `fields`: `fields: [...]` accepts scalar, computed, and exposed own FK columns (returning the FK id string — NEVER inverse/many relation names or unexposed columns), and NEVER combine `fields` with `aggregate` on the same layer (`aggregate` answers measures, not rows; a normal read already returns `total`). Request linked record fields as nested sibling keys declared in the model output (e.g. `projects: { fields: ["name", "status"], company: { fields: ["name"] } }`).',
 		'- Ledger query filters & row shapes (ledgers take FLAT filter keys directly — NEVER `where`, `fields`, `order_by`, or `state`): `$logs` `{ level?, text?, run?, automation?, conversation?, since?, until?, limit?, after? }` → `{ at, level, event, attributes, run, conversation }`; `$runs` `{ id?, automation?, status?, cause?, since?, until?, limit?, after? }` (use `status`, NOT `state`) → `{ id, automation, status, cause, started_at, finished_at, error }`; `$audit` `{ id?, text?, actor_id?, category?, action?, status?, model?, record?, run?, since?, until?, limit?, after? }`; `$approvals` `{ model?, ids?, all? }`.',
 		'- Batch writes via `tools.act`: `await tools.act({ acts: { "<model>.create": [{ field: value }], "<model>.update": [{ target: { id, revision }, set: { field: value } }], "<model>.delete": [{ target: { id, revision } }] } });` — for file fields, always pass the stored file UUID `id` (never a filename).',
 		...(actKeysLine ? [`- ${actKeysLine}`] : []),
+		...(runSigsLine ? [`- ${runSigsLine}`] : []),
+		...(syncSigsLine ? [`- ${syncSigsLine}`] : []),
 		'- Files, OCR, skills & documents: `tools.read_file({ id })` reads/attaches uploaded PDFs, images, spreadsheets, and docs; image bytes are side-channeled directly into your next step\'s vision input (with automatic 2×2 high-res quadrant tiles, never inside JS variables). For dense fine print (vendor addresses, tax/GST registration numbers, small tables), zoom with `tools.read_file({ id, crops: [[left, top, right, bottom]] })` (0..1 coords) before reporting. `tools.document({ to: "pdf"|"docx"|"pptx", name, markdown })` generates polished documents; `const dl = await tools.download({ url })` saves public URLs (`dl.file` is the file id); load skills via `tools.skill({ requests: [{ name: "research" }] })` WITHOUT guessing section names (omit `sections` to read the whole skill); returning `{ files: [{ name, text | base64 }] }` from `run_js` also stores files.',
 		'- Multi-line input blocks: put raw multi-line markdown or text (e.g. for `tools.document`) in `// @input: <name> <<\'END\'` ... `END` and read it as `inputs.<name>` with no escaping needed. Always edit workspace source files with your direct file-edit tools (`workspace_edit`/`workspace_write`/`workspace_patch`/`workspace_move`), never inside `run_js`.',
 		'Composition & efficiency: ALWAYS prefer composing multi-step host calls inside ONE `run_js` script over spamming separate tool calls turn-by-turn. Call `describe_workspace` first before querying unfamiliar models or summarizing workspace models/policies/automations; coalesce all independent model + ledger reads into ONE `tools.read({ request: { ... } })`; include every field you expect to inspect on the first read and filter/join/slice in JS (avoid re-reading the same file or table in a later turn); parallelize independent `tools.workspace_read`, `tools.workspace_grep`, `tools.describe_workspace`, `tools.web_search`, `tools.read_file`, or HTTP fetches with `Promise.all` / `Promise.allSettled` inside ONE `run_js` script; when delegating parallel work, spawn multiple root `task` calls in the same step and never poll them in a loop.',

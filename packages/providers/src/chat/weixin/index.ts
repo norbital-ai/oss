@@ -3,9 +3,8 @@
 // host's dedupe absorbs what repeats. Its `getupdates` shows no deletes, so it is no change log, and it offers no history.
 // A reply carries the `context_token` of the person's last message; after a restart iLink may refuse a send until they
 // write again.
-import { Schema } from 'effect';
+import { Clock, Effect, Fiber, Option, Schedule, Schema } from 'effect';
 import { createDecipheriv, randomBytes } from 'node:crypto';
-import { setTimeout as sleep } from 'node:timers/promises';
 import type { ChatConnection, ChatPlatform, Incoming, IncomingFile } from '../adapter.ts';
 import { PlatformError, Unverified, recent } from '../adapter.ts';
 
@@ -186,55 +185,79 @@ export const weixin: ChatPlatform<'webhook'> = {
 	async connect({ accountId = '', token = '', baseUrl = '' }, host) {
 		const base = (baseUrl.trim() || BASE).replace(/\/$/, ''),
 			closing = new AbortController(),
-			now = () => host.now?.() ?? Date.now();
+			now = () => host.now?.() ?? Date.now(),
+			withClock = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E> =>
+				host.clock === undefined ? effect : Effect.provideService(effect, Clock.Clock, host.clock);
 		/** One iLink call. `idle` answers a deadline passing, which ends a long poll without being a failure. */
-		const post = async (path: string, body: object, ms: number, idle = false): Promise<Answer> => {
-			const deadline = new AbortController(),
-				timer = setTimeout(() => deadline.abort(), ms);
-			try {
-				const response = await host.fetch(`${base}/ilink/bot/${path}`, {
-					method: 'POST',
-					headers: {
-						'Content-Type': 'application/json',
-						'iLink-App-Id': 'bot',
-						'iLink-App-ClientVersion': '1',
-						AuthorizationType: 'ilink_bot_token',
-						'X-WECHAT-UIN': Buffer.from(String(randomBytes(4).readUInt32BE(0))).toString('base64'),
-						Authorization: `Bearer ${token.trim()}`
-					},
-					body: JSON.stringify({ ...body, base_info: { channel_version: '0.1.0' } }),
-					signal: AbortSignal.any([closing.signal, deadline.signal])
-				});
-				let parsedBody: unknown;
-				try {
-					parsedBody = await response.json();
-				} catch (error) {
-					if (!response.ok) parsedBody = {};
-					else
-						throw new PlatformError(
-							`iLink returned malformed JSON: ${error instanceof Error ? error.message : String(error)}`,
-							502
+		const post = (path: string, body: object, ms: number, idle = false): Promise<Answer> =>
+			Effect.runPromise(
+				withClock(
+					Effect.gen(function* () {
+						const response = yield* Effect.tryPromise({
+							try: (signal) =>
+								host.fetch(`${base}/ilink/bot/${path}`, {
+									method: 'POST',
+									headers: {
+										'Content-Type': 'application/json',
+										'iLink-App-Id': 'bot',
+										'iLink-App-ClientVersion': '1',
+										AuthorizationType: 'ilink_bot_token',
+										'X-WECHAT-UIN': Buffer.from(String(randomBytes(4).readUInt32BE(0))).toString('base64'),
+										Authorization: `Bearer ${token.trim()}`
+									},
+									body: JSON.stringify({ ...body, base_info: { channel_version: '0.1.0' } }),
+									signal
+								}),
+							catch: (error) => error
+						});
+						const parsedBody: unknown = yield* Effect.tryPromise({
+							try: (): Promise<unknown> => response.json(),
+							catch: (error) => error
+						}).pipe(
+							Effect.catch((error) =>
+								!response.ok
+									? Effect.logWarning('[providers] iLink error response was not JSON', error).pipe(
+											Effect.as({})
+										)
+									: Effect.fail(
+											new PlatformError(
+												`iLink returned malformed JSON: ${error instanceof Error ? error.message : String(error)}`,
+												502
+											)
+										)
+							)
 						);
-				}
-				const answer = await Schema.decodeUnknownPromise(Answer)(parsedBody);
-				if (!response.ok)
-					throw new PlatformError(
-						answer.errmsg ?? `iLink answered ${response.status}`,
-						response.status
-					);
-				if ((answer.ret ?? 0) !== 0 || (answer.errcode ?? 0) !== 0)
-					throw new PlatformError(
-						answer.errmsg ?? `iLink answered ret=${answer.ret} errcode=${answer.errcode}`,
-						502
-					);
-				return answer;
-			} catch (error) {
-				if (idle && deadline.signal.aborted) return {};
-				throw error;
-			} finally {
-				clearTimeout(timer);
-			}
-		};
+						const answer = yield* Schema.decodeUnknownEffect(Answer)(parsedBody);
+						if (!response.ok)
+							return yield* Effect.fail(
+								new PlatformError(
+									answer.errmsg ?? `iLink answered ${response.status}`,
+									response.status
+								)
+							);
+						if ((answer.ret ?? 0) !== 0 || (answer.errcode ?? 0) !== 0)
+							return yield* Effect.fail(
+								new PlatformError(
+									answer.errmsg ?? `iLink answered ret=${answer.ret} errcode=${answer.errcode}`,
+									502
+								)
+							);
+						return answer;
+					}).pipe(
+						Effect.timeoutOption(ms),
+						Effect.flatMap(
+							Option.match({
+								onNone: () =>
+									idle
+										? Effect.succeed<Answer>({})
+										: Effect.fail(new PlatformError('iLink request timed out', 504)),
+								onSome: Effect.succeed
+							})
+						)
+					)
+				),
+				{ signal: closing.signal }
+			);
 		const read = async (url: string) => {
 			const response = await host.fetch(url);
 			if (!response.ok) throw new PlatformError('file unavailable', response.status);
@@ -245,44 +268,55 @@ export const weixin: ChatPlatform<'webhook'> = {
 			post('getupdates', { get_updates_buf: cursor }, ms, true);
 		// no other call needs nothing but the token, and what it brings is the first batch
 		let first: Answer | null = await poll('', PROVE_MS);
-		const loop = async () => {
-			let cursor = '',
-				wait = POLL_MS,
-				failures = 0;
-			while (!closing.signal.aborted)
-				try {
-					const answer: Answer = first ?? (await poll(cursor, wait));
-					first = null;
-					for (const raw of answer.msgs ?? [])
-						if (raw.from_user_id && raw.context_token)
-							tokens.set(raw.from_user_id, raw.context_token);
-					await host.receive((answer.msgs ?? []).flatMap((raw) => parse(raw, read, now) ?? []));
-					cursor = answer.get_updates_buf || cursor;
-					wait = answer.longpolling_timeout_ms || wait;
-					failures = 0;
-				} catch (error) {
-					if (closing.signal.aborted) break;
-					console.warn('[providers] Weixin long-poll error', error);
-					if (error instanceof PlatformError && (error.status === 401 || error.status === 403)) {
-						await host
-							.fail?.(error.message)
-							.catch((statusError) =>
-								console.warn('[providers] Weixin failed to report auth error', statusError)
+		const isAuthFailure = (error: unknown): error is PlatformError =>
+			error instanceof PlatformError && (error.status === 401 || error.status === 403);
+		let cursor = '',
+			wait = POLL_MS;
+		const step = Effect.tryPromise({
+			try: async () => {
+				const answer: Answer = first ?? (await poll(cursor, wait));
+				first = null;
+				for (const raw of answer.msgs ?? [])
+					if (raw.from_user_id && raw.context_token)
+						tokens.set(raw.from_user_id, raw.context_token);
+				await host.receive((answer.msgs ?? []).flatMap((raw) => parse(raw, read, now) ?? []));
+				cursor = answer.get_updates_buf || cursor;
+				wait = answer.longpolling_timeout_ms || wait;
+			},
+			catch: (error) => error
+		}).pipe(
+			Effect.tapError((error) =>
+				closing.signal.aborted
+					? Effect.void
+					: Effect.logWarning('[providers] Weixin long-poll error', error)
+			),
+			Effect.retry({
+				schedule: Schedule.min([Schedule.exponential('1 second'), Schedule.spaced('30 seconds')]),
+				while: (error) => !closing.signal.aborted && !isAuthFailure(error)
+			})
+		);
+		const fiber = Effect.runFork(
+			withClock(
+				step.pipe(
+					Effect.forever,
+					Effect.catch((error) => {
+						if (closing.signal.aborted) return Effect.void;
+						if (isAuthFailure(error)) {
+							return Effect.tryPromise({
+								try: () => host.fail?.(error.message) ?? Promise.resolve(),
+								catch: (statusError) => statusError
+							}).pipe(
+								Effect.tapError((statusError) =>
+									Effect.logWarning('[providers] Weixin failed to report auth error', statusError)
+								),
+								Effect.ignore
 							);
-						break;
-					}
-					failures += 1;
-					try {
-						await sleep(Math.min(500 * 2 ** failures, 30_000), undefined, {
-							signal: closing.signal
-						});
-					} catch (sleepError) {
-						if (closing.signal.aborted) break;
-						console.warn('[providers] Weixin backoff wait interrupted unexpectedly', sleepError);
-					}
-				}
-		};
-		const running = loop();
+						}
+						return Effect.void;
+					})
+				)
+			)
+		);
 		const connection: ChatConnection<'webhook'> = {
 			account: accountId,
 			async deliver() {
@@ -309,7 +343,7 @@ export const weixin: ChatPlatform<'webhook'> = {
 			},
 			async close() {
 				closing.abort();
-				await running;
+				await Effect.runPromise(Fiber.interrupt(fiber));
 			}
 		};
 		return connection;

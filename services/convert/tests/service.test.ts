@@ -128,7 +128,7 @@ test('submits, watches to the end and fetches the converted bytes', async () => 
 	assert.equal(res.status, 202);
 	const submitted = job(await res.json());
 	assert.equal(submitted.state, 'queued');
-	assert.equal((await s.watch(submitted.id)).at(-1)!.state, 'succeeded');
+	assert.equal((await s.watch(submitted.id)).at(-1)?.state, 'succeeded');
 	const out = await s.call(`/v1/jobs/${submitted.id}/result`);
 	assert.equal(out.headers.get('content-type'), 'application/pdf');
 	assert.equal(await out.text(), 'pdf:# Report:A3:true:0');
@@ -240,7 +240,7 @@ test('a watcher on the replica that runs the job hears it settle at once, not on
 	const s = await start({ convert: echo });
 	const t0 = Date.now();
 	const { id } = job(await (await s.submit({ from: 'markdown', to: 'html', source: 'x' })).json());
-	assert.equal((await s.watch(id)).at(-1)!.state, 'succeeded');
+	assert.equal((await s.watch(id)).at(-1)?.state, 'succeeded');
 	assert.ok(Date.now() - t0 < 150, `${Date.now() - t0} ms`);
 });
 
@@ -257,7 +257,7 @@ test('one call: /v1/convert queues the job and streams its states, then the byte
 		[...new Set(events.map((e) => e.split('\n')[0]))],
 		['event: job', 'event: result']
 	);
-	assert.match(events.at(-2)!, /"state":"succeeded"/);
+	assert.match(events.at(-2) ?? '', /"state":"succeeded"/);
 	const result = Schema.decodeUnknownSync(
 		Schema.fromJsonString(
 			Schema.Struct({
@@ -337,7 +337,8 @@ test('a failed conversion settles failed with the reason', async () => {
 		convert: () => Effect.fail(new ConversionFailed({ message: 'bad input' }))
 	});
 	const { id } = job(await (await s.submit({ from: 'markdown', to: 'odt', source: 'x' })).json());
-	assert.deepEqual((({ state, error }) => ({ state, error }))((await s.watch(id)).at(-1)!), {
+	const settled = (await s.watch(id)).at(-1);
+	assert.deepEqual(settled ? { state: settled.state, error: settled.error } : undefined, {
 		state: 'failed',
 		error: 'bad input'
 	});
@@ -374,7 +375,7 @@ test('replicas share one queue: a job submitted to an idle replica is run by ano
 	const { id } = job(
 		await (await front.submit({ from: 'markdown', to: 'epub', source: 'x' })).json()
 	);
-	assert.equal((await front.watch(id)).at(-1)!.state, 'succeeded');
+	assert.equal((await front.watch(id)).at(-1)?.state, 'succeeded');
 	assert.equal(ran, 1);
 	assert.equal(await (await front.call(`/v1/jobs/${id}/result`)).text(), 'epub:x:::0');
 });
@@ -387,7 +388,7 @@ test('a job whose replica died is queued again, then failed after three attempts
 		q.recover();
 	}
 	assert.equal(q.get('o', job.id)?.state, 'failed');
-	assert.match(q.get('o', job.id)!.error!, /stopped 3 times/);
+	assert.match(q.get('o', job.id)?.error ?? '', /stopped 3 times/);
 	q.finish(job.id, 'w3', { mime: 'application/pdf' });
 	assert.equal(q.get('o', job.id)?.state, 'failed');
 	q.close();

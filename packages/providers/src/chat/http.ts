@@ -1,4 +1,4 @@
-import { Schema } from 'effect';
+import { Effect, Schema } from 'effect';
 import type { ChatHost, IncomingFile } from './adapter.ts';
 import { PlatformError } from './adapter.ts';
 import { retry_after_ms } from '../errors.ts';
@@ -26,25 +26,35 @@ export const decode = <A>(
 	value: unknown,
 	errorMessage: string
 ): Promise<A> =>
-	Schema.decodeUnknownPromise(schema)(value).catch(() => {
-		throw new PlatformError(errorMessage, 502);
-	});
+	Effect.runPromise(
+		Schema.decodeUnknownEffect(schema)(value).pipe(
+			Effect.tapError((cause) => Effect.logWarning(`[providers] ${errorMessage}`, cause)),
+			Effect.mapError(() => new PlatformError(errorMessage, 502))
+		)
+	);
 
 /** Reads a JSON response body and decodes it with `schema`, mapping invalid JSON or schema mismatch to `PlatformError(..., 502)`. */
-export const decodeJson = async <A>(
+export const decodeJson = <A>(
 	schema: Schema.Decoder<A>,
 	response: Response,
 	errorMessage: string,
 	nonJsonMessage = errorMessage
-): Promise<A> => {
-	let raw: unknown;
-	try {
-		raw = await response.json();
-	} catch {
-		throw new PlatformError(nonJsonMessage, 502);
-	}
-	return decode(schema, raw, errorMessage);
-};
+): Promise<A> =>
+	Effect.runPromise(
+		Effect.tryPromise({
+			try: (): Promise<unknown> => response.json(),
+			catch: (cause) => cause
+		}).pipe(
+			Effect.tapError((cause) => Effect.logWarning(`[providers] ${nonJsonMessage}`, cause)),
+			Effect.mapError(() => new PlatformError(nonJsonMessage, 502)),
+			Effect.flatMap((raw) =>
+				Schema.decodeUnknownEffect(schema)(raw).pipe(
+					Effect.tapError((cause) => Effect.logWarning(`[providers] ${errorMessage}`, cause)),
+					Effect.mapError(() => new PlatformError(errorMessage, 502))
+				)
+			)
+		)
+	);
 
 export const download = async (
 	fetch: ChatHost['fetch'],

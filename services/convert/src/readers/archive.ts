@@ -10,6 +10,7 @@ import { open, writeFile } from 'node:fs/promises';
 import { Transform, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGunzip, createInflateRaw } from 'node:zlib';
+import { Effect } from 'effect';
 
 const MiB = 1024 * 1024;
 /**
@@ -25,16 +26,26 @@ const utf8 = new TextDecoder();
 const u16 = (b: Uint8Array, at: number) => (b[at] ?? 0) | ((b[at + 1] ?? 0) << 8);
 const u32 = (b: Uint8Array, at: number) => (u16(b, at) | (u16(b, at + 2) << 16)) >>> 0;
 /** `length` bytes at `position` of the file. */
-const range = async (file: string, position: number, length: number) => {
-	const handle = await open(file, 'r');
-	try {
-		const bytes = new Uint8Array(length);
-		const { bytesRead } = await handle.read(bytes, 0, length, position);
-		return bytes.subarray(0, bytesRead);
-	} finally {
-		await handle.close();
-	}
-};
+const range = (file: string, position: number, length: number): Promise<Uint8Array> =>
+	Effect.runPromise(
+		Effect.acquireUseRelease(
+			Effect.tryPromise({ try: () => open(file, 'r'), catch: (cause) => cause }),
+			(handle) =>
+				Effect.tryPromise({
+					try: async () => {
+						const bytes = new Uint8Array(length);
+						const { bytesRead } = await handle.read(bytes, 0, length, position);
+						return bytes.subarray(0, bytesRead);
+					},
+					catch: (cause) => cause
+				}),
+			(handle) =>
+				Effect.tryPromise({ try: () => handle.close(), catch: (cause) => cause }).pipe(
+					Effect.tapError((cause) => Effect.logWarning('archive file handle close failed', cause)),
+					Effect.ignore
+				)
+		)
+	);
 /** A stream that passes at most `max` bytes, failing past them. */
 const capped = (max: number, what: string) => {
 	let seen = 0;
@@ -223,23 +234,35 @@ const extract = async (file: string, format: string, path: string, to: string): 
 		await zipExtract(file, entry, to);
 		return true;
 	}
-	let found = false;
-	const fd = openSync(to, 'w');
-	try {
-		await tarPipe(
-			file,
-			format,
-			tarWalk((entry) => {
-				if (found || entry.path !== path) return undefined;
-				if (entry.size > ARCHIVE.entryBytes) throw new ArchiveError(`${path} is over ${ARCHIVE.entryBytes / MiB} MiB unpacked`);
-				found = true;
-				return { write: (chunk) => void writeSync(fd, chunk), end: () => {} };
-			})
-		);
-	} finally {
-		closeSync(fd);
-	}
-	return found;
+	return Effect.runPromise(
+		Effect.acquireUseRelease(
+			Effect.try({ try: () => openSync(to, 'w'), catch: (cause) => cause }),
+			(fd) =>
+				Effect.tryPromise({
+					try: async () => {
+						let found = false;
+						await tarPipe(
+							file,
+							format,
+							tarWalk((entry) => {
+								if (found || entry.path !== path) return undefined;
+								if (entry.size > ARCHIVE.entryBytes)
+									throw new ArchiveError(`${path} is over ${ARCHIVE.entryBytes / MiB} MiB unpacked`);
+								found = true;
+								return { write: (chunk) => void writeSync(fd, chunk), end: () => {} };
+							})
+						);
+						return found;
+					},
+					catch: (cause) => cause
+				}),
+			(fd) =>
+				Effect.try({ try: () => closeSync(fd), catch: (cause) => cause }).pipe(
+					Effect.tapError((cause) => Effect.logWarning('archive extract fd close failed', cause)),
+					Effect.ignore
+				)
+		)
+	);
 };
 
 /**

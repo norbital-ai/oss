@@ -1312,4 +1312,196 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 		);
 		expect(pipeOk.ok).toBe(true);
 	});
+
+	it('statically enforces per-automation tools.run input schemas, tools.sync targets, decimal/money act writes, and exposes full signatures in promptSummary', () => {
+		const baseQuoteModel = manifest.models['quotes'];
+		const baseQuoteExposure = manifest.exposures['quotes'];
+		if (baseQuoteModel === undefined || baseQuoteExposure === undefined)
+			throw new Error('expected quotes fixture');
+		const richManifest: EngineManifest = {
+			...manifest,
+			models: {
+				...manifest.models,
+				quotes: {
+					...baseQuoteModel,
+					fields: {
+						...baseQuoteModel.fields,
+						total: { kind: 'money' },
+						rate: { kind: 'decimal', scale: 4 }
+					}
+				}
+			},
+			exposures: {
+				...manifest.exposures,
+				quotes: {
+					...baseQuoteExposure,
+					syncs: {
+						erp: { with: 'erp', read: true },
+						push_only: { with: 'erp' },
+						sheet: { with: 'file' }
+					}
+				}
+			},
+			automations: {
+				allocate: {
+					description: 'Allocate quotes',
+					policies: ['ops'],
+					input: {
+						quotes: { kind: 'rows', of: 'quotes' },
+						mode: { kind: 'enum', values: ['fifo', 'pro_rata'] },
+						amount: { kind: 'decimal', scale: 2 },
+						note: { kind: 'text', optional: true }
+					}
+				},
+				refresh: {
+					description: 'Refresh summary',
+					policies: ['ops']
+				},
+				hidden_internal: {
+					description: 'Internal only',
+					policies: ['ops'],
+					agent: 'never'
+				}
+			}
+		};
+		const sampleTools = fixedTools('staff', false, { source: true, delegation: false });
+		const { checkerDts, promptSummary } = buildSdkDeclarations(sampleTools, {
+			manifest: richManifest,
+			http: false,
+			hasFiles: true
+		});
+
+		expect(promptSummary).toContain('allocate(');
+		expect(promptSummary).toContain('"fifo" | "pro_rata"');
+		expect(promptSummary).toContain('quotes.erp(remote)');
+		expect(promptSummary).toContain('quotes.sheet(file)');
+		expect(promptSummary).not.toContain('quotes.push_only');
+		expect(promptSummary).not.toContain('hidden_internal');
+
+		// Valid automation calls (required input, input_file, no-input automation)
+		expect(
+			linter(
+				`return await tools.run({ automation: 'allocate', input: { quotes: ['id-1'], mode: 'fifo', amount: '125.50' } });`,
+				{ sdkDts: checkerDts, http: false }
+			).ok
+		).toBe(true);
+		expect(
+			linter(
+				`return await tools.run({ automation: 'allocate', input_file: 'file-id-1' });`,
+				{ sdkDts: checkerDts, http: false }
+			).ok
+		).toBe(true);
+		expect(
+			linter(`return await tools.run({ automation: 'refresh' });`, {
+				sdkDts: checkerDts,
+				http: false
+			}).ok
+		).toBe(true);
+
+		// Invalid automation calls caught statically before execution
+		expect(
+			linter(
+				`return await tools.run({ automation: 'allocate', input: { quotes: ['id-1'], mode: 'fifo', amount: '10', bogus: true } });`,
+				{ sdkDts: checkerDts, http: false }
+			).ok
+		).toBe(false);
+		expect(
+			linter(
+				`return await tools.run({ automation: 'allocate', input: { quotes: ['id-1'], mode: 'wrong_enum', amount: '10' } });`,
+				{ sdkDts: checkerDts, http: false }
+			).ok
+		).toBe(false);
+		expect(
+			linter(
+				`return await tools.run({ automation: 'allocate', input: { quotes: [{ id: 'id-1' }], mode: 'fifo', amount: '10' } });`,
+				{ sdkDts: checkerDts, http: false }
+			).ok
+		).toBe(false);
+		expect(
+			linter(`return await tools.run({ automation: 'allocate' });`, {
+				sdkDts: checkerDts,
+				http: false
+			}).ok
+		).toBe(false);
+		expect(
+			linter(`return await tools.run({ automation: 'refresh', input: { extra: 1 } });`, {
+				sdkDts: checkerDts,
+				http: false
+			}).ok
+		).toBe(false);
+		expect(
+			linter(`return await tools.run({ automation: 'hidden_internal' });`, {
+				sdkDts: checkerDts,
+				http: false
+			}).ok
+		).toBe(false);
+
+		// Valid & invalid tools.sync calls
+		expect(
+			linter(
+				`return await tools.sync({ model: 'quotes', sync: 'erp', input: { partition: 'main' } });`,
+				{ sdkDts: checkerDts, http: false }
+			).ok
+		).toBe(true);
+		expect(
+			linter(
+				`return await tools.sync({ model: 'quotes', sync: 'sheet', input: { mode: 'import', file: 'file-1' } });`,
+				{ sdkDts: checkerDts, http: false }
+			).ok
+		).toBe(true);
+		expect(
+			linter(
+				`return await tools.sync({ model: 'quotes', sync: 'sheet', input: { mode: 'import' } });`,
+				{ sdkDts: checkerDts, http: false }
+			).ok
+		).toBe(false);
+		expect(
+			linter(`return await tools.sync({ model: 'quotes', sync: 'nonexistent' });`, {
+				sdkDts: checkerDts,
+				http: false
+			}).ok
+		).toBe(false);
+		expect(
+			linter(`return await tools.sync({ model: 'quotes', sync: 'push_only' });`, {
+				sdkDts: checkerDts,
+				http: false
+			}).ok
+		).toBe(false);
+
+		// Valid decimal/money writes, input_file mutual exclusivity & order_by forms
+		expect(
+			linter(
+				`
+				const q = await tools.read({ request: { quotes: { fields: ['title'], order_by: { title: 'asc' } } } });
+				const a = await tools.act({ acts: { 'quotes.create': [{ title: 'T', total: '99.50', rate: '1.2500' }] } });
+				return { n: q.quotes.rows.length, kind: a.kind };
+				`,
+				{ sdkDts: checkerDts, http: false }
+			).ok
+		).toBe(true);
+		expect(
+			linter(`return await tools.act({ input_file: 'file-acts-1' });`, {
+				sdkDts: checkerDts,
+				http: false
+			}).ok
+		).toBe(true);
+		expect(
+			linter(
+				`return await tools.act({ acts: { 'quotes.create': [{ title: 'T' }] }, input_file: 'file-acts-1' });`,
+				{ sdkDts: checkerDts, http: false }
+			).ok
+		).toBe(false);
+		expect(
+			linter(
+				`return await tools.act({ acts: { 'quotes.create': [{ title: 'T', total: { amount: '99.50', currency: 'USD' } }] } });`,
+				{ sdkDts: checkerDts, http: false }
+			).ok
+		).toBe(false);
+		expect(
+			linter(`return await tools.run({ automation: 'refresh', input: {}, input_file: 'file-1' });`, {
+				sdkDts: checkerDts,
+				http: false
+			}).ok
+		).toBe(false);
+	});
 });

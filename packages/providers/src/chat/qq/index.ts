@@ -3,11 +3,11 @@
 // A reply names the message it answers, for five minutes, each with a new `msg_seq`. Past that, or after a restart, a
 // send goes out as a message of the bot's own, which QQ limits.
 import { loadToken, tokenCache } from '../token.ts';
-import { Effect, Schema } from 'effect';
-import { parse as parseJson, download as downloadFile } from '../http.ts';
+import { Cache, Clock, Duration, Effect, Option, Schema } from 'effect';
+import { download as downloadFile } from '../http.ts';
 import { createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 import type { ChatConnection, ChatPlatform, Incoming } from '../adapter.ts';
-import { PlatformError, Unverified, nothing, recent } from '../adapter.ts';
+import { PlatformError, Unverified, nothing } from '../adapter.ts';
 
 const API = 'https://api.sgroup.qq.com';
 const TOKEN = 'https://bots.qq.com/app/getAppAccessToken';
@@ -105,13 +105,16 @@ const parse = (
 		})
 	};
 };
-const parsed = async (body: string): Promise<Hook | null> => {
-	try {
-		return await parseJson(Hook, body);
-	} catch {
-		return null;
-	}
-};
+const parsed = (body: string): Promise<Hook | null> =>
+	Effect.runPromise(
+		Schema.decodeUnknownEffect(Schema.fromJsonString(Hook))(body).pipe(
+			Effect.tapError((cause) =>
+				Effect.logWarning('[providers] QQ webhook payload failed to parse', cause)
+			),
+			Effect.option,
+			Effect.map(Option.getOrNull)
+		)
+	);
 
 export const qq: ChatPlatform<'webhook'> = {
 	id: 'qq',
@@ -133,34 +136,58 @@ export const qq: ChatPlatform<'webhook'> = {
 				type: 'pkcs8'
 			}),
 			publicKey = createPublicKey(privateKey);
+		const readJsonFallback = (response: Response, what: string): Promise<unknown> =>
+			Effect.runPromise(
+				Effect.tryPromise({
+					try: (): Promise<unknown> => response.json(),
+					catch: (cause) => cause
+				}).pipe(
+					Effect.tapError((cause) =>
+						Effect.logWarning(`[providers] QQ ${what} response was not JSON`, cause)
+					),
+					Effect.orElseSucceed(() => ({}))
+				)
+			);
 		const tokens = await Effect.runPromise(
-			tokenCache(() =>
-				loadToken(async () => {
-					const response = await host.fetch(TOKEN, {
-						method: 'POST',
-						headers: { 'content-type': 'application/json' },
-						body: JSON.stringify({ appId, clientSecret })
-					});
-					const answer = await Schema.decodeUnknownPromise(
-						Schema.Struct({
-							access_token: Schema.optionalKey(Schema.String),
-							expires_in: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number])),
-							message: Schema.optionalKey(Schema.String)
-						})
-					)(await response.json().catch(() => ({})));
-					if (answer.access_token === undefined)
-						throw new PlatformError(
-							answer.message ?? 'QQ refused the app credentials',
-							response.ok ? 401 : response.status
-						);
-					return { token: answer.access_token, ttl: Number(answer.expires_in) * 1000 - 300_000 };
-				})
+			tokenCache(
+				() =>
+					loadToken(async () => {
+						const response = await host.fetch(TOKEN, {
+							method: 'POST',
+							headers: { 'content-type': 'application/json' },
+							body: JSON.stringify({ appId, clientSecret })
+						});
+						const answer = await Schema.decodeUnknownPromise(
+							Schema.Struct({
+								access_token: Schema.optionalKey(Schema.String),
+								expires_in: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number])),
+								message: Schema.optionalKey(Schema.String)
+							})
+						)(await readJsonFallback(response, 'token'));
+						if (answer.access_token === undefined)
+							throw new PlatformError(
+								answer.message ?? 'QQ refused the app credentials',
+								response.ok ? 401 : response.status
+							);
+						return { token: answer.access_token, ttl: Number(answer.expires_in) * 1000 - 300_000 };
+					}),
+				host.clock
 			)
 		);
 		const accessToken = () => Effect.runPromise(tokens.get());
 		const content = (url: string) => downloadFile(host.fetch, url);
 		await accessToken();
-		const answering = recent<{ readonly id: string; readonly at: number; seq: number }>();
+		const runWithClock = <A, E>(effect: Effect.Effect<A, E>) =>
+			Effect.runPromise(
+				host.clock === undefined ? effect : Effect.provideService(effect, Clock.Clock, host.clock)
+			);
+		const answering = await runWithClock(
+			Cache.make<string, { readonly id: string; seq: number }>({
+				capacity: 1000,
+				timeToLive: Duration.millis(REPLY_MS),
+				lookup: () => Effect.die('reply cache is populated via Cache.set')
+			})
+		);
 		const connection: ChatConnection<'webhook'> = {
 			account: appId,
 			async deliver(request, body) {
@@ -192,7 +219,7 @@ export const qq: ChatPlatform<'webhook'> = {
 						? parse(hook.t, await Schema.decodeUnknownPromise(Event)(hook.d), content)
 						: null;
 				if (message !== null)
-					answering.set(message.thread, { id: message.id, at: Date.now(), seq: 0 });
+					await runWithClock(Cache.set(answering, message.thread, { id: message.id, seq: 0 }));
 				return {
 					messages: message === null ? [] : [message],
 					response: Response.json({ op: 12, d: {} })
@@ -202,11 +229,10 @@ export const qq: ChatPlatform<'webhook'> = {
 				const at = thread.indexOf(':'),
 					to = SEND_TO[thread.slice(0, at)];
 				if (to === undefined) throw new PlatformError(`no QQ thread: ${thread}`, 400);
-				const reply = answering.get(thread);
-				const answers =
-					reply === undefined || Date.now() - reply.at > REPLY_MS
-						? {}
-						: { msg_id: reply.id, msg_seq: ++reply.seq };
+				const reply = await runWithClock(Cache.getOption(answering, thread));
+				const answers = Option.isSome(reply)
+					? { msg_id: reply.value.id, msg_seq: ++reply.value.seq }
+					: {};
 				const response = await host.fetch(
 					`${API}${to}/${encodeURIComponent(thread.slice(at + 1))}/messages`,
 					{
@@ -224,7 +250,7 @@ export const qq: ChatPlatform<'webhook'> = {
 						code: Schema.optionalKey(Schema.Number),
 						message: Schema.optionalKey(Schema.String)
 					})
-				)(await response.json().catch(() => ({})));
+				)(await readJsonFallback(response, 'send'));
 				if (!response.ok || (sent.code ?? 0) !== 0)
 					throw new PlatformError(
 						sent.message ?? `QQ answered ${response.status}`,

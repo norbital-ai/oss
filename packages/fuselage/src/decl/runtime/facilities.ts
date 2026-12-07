@@ -597,6 +597,13 @@ type InferBase = {
 	prompt: string;
 	files?: readonly FileRef[];
 	/**
+	 * Names this inference's transcript: an administrator reads it in the agent panel, read-only, as
+	 * `<automation> · <label>` (e.g. `MY · contribution`).
+	 */
+	label?: string;
+};
+type InferRules = {
+	/**
 	 * CEL over `output`'s top-level fields that every submission must also hold, with what to tell the model when one does
 	 * not; checked at `submit` and again when the budget is spent, where a draft still breaking one fails the call `invalid`
 	 * with its message. This is how an automation makes an unfinished review fail instead of returning its `initial` draft
@@ -604,53 +611,52 @@ type InferBase = {
 	 * `{ expression: "coverage.all(c, c.status != 'pending')", message: 'every coverage item is reviewed' }`.
 	 */
 	rules?: readonly { readonly expression: string; readonly message: string }[];
-	/**
-	 * Names this inference's transcript: an administrator reads it in the agent panel, read-only, as
-	 * `<automation> · <label>` (e.g. `MY · contribution`).
-	 */
-	label?: string;
 };
-type InferModeBranch<Tools> =
+type InferStructured<O> = [O] extends [{ readonly kind: 'text' }] ? false : true;
+type InferModeBranch<Tools, Structured extends boolean> =
 	| {
-			/** Single-shot fast path: native `response_format: json_schema` (or plain text), no tools, no `initial` draft, at most 16 files. */
+			/** Single-shot fast path: native `response_format: json_schema` (or plain text), no tools, no `initial` draft, at most 16 files and 20 MiB. */
 			mode: 'single';
 			initial?: never;
 			steps?: never;
 			tools?: never;
 	  }
 	| ({
-			/** Multi-turn tool loop: read-only tools / `run_js` / `initial` draft / >16 batched files, finishing via `submit` or `refuse`. */
+			/** Multi-turn tool loop: read-only tools / `run_js` / `initial` draft / batched files, finishing via `submit` or `refuse`. */
 			mode: 'multi';
-			initial?: Json;
 			/**
 			 * The most model turns that may call tools, 1–1000 (default `40`), per batch of files. Once spent, or after 24 of the
 			 * batch's 30 minutes, up to 3 final turns offer only `submit` / `refuse` (none for a text answer); without a valid
 			 * answer the call fails `invalid`.
 			 */
 			steps?: number;
-	  } & (Tools extends true
-			? {
-					/**
-					 * Read-only tools the model may invoke inside `run_js`: host tools the automation's policies name (host tools must
-					 * declare `read_only: true`), and `'read'`, workspace records read as those policies (granted outputs and row scopes
-					 * as for `ctx.query`; a bounded page per call; batch up to 8).
-					 * @example Three-way matching: check an invoice against its open PO and goods receipts before answering.
-					 * ```ts
-					 * const match = yield* ctx.ai.sys_2.infer({
-					 *   mode: 'multi',
-					 *   prompt: `Match invoice ${inv.number} from ${inv.supplier}: ${JSON.stringify(inv.lines)}. Read open purchase_orders
-					 *     and goods_receipts for this supplier; compare quantities and unit prices line by line.`,
-					 *   output: { kind: 'object', fields: { matched: { kind: 'bool' }, po: { kind: 'text', optional: true },
-					 *     variances: { kind: 'text', many: true } } },
-					 *   tools: ['read'],
-					 *   steps: 6
-					 * });
-					 * ```
-					 */
-					tools?: readonly ('read' | HostToolName)[];
-				}
-			: {}));
-type InferRequest<O, Tools> = InferBase & { output?: Out<O> } & InferModeBranch<Tools>;
+	  } & (Structured extends true ? { initial?: Json } : { initial?: never }) &
+			(Tools extends true
+				? {
+						/**
+						 * Read-only tools the model may invoke inside `run_js`: host tools the automation's policies name (host tools must
+						 * declare `read_only: true`), and `'read'`, workspace records read as those policies (granted outputs and row scopes
+						 * as for `ctx.query`; a bounded page per call; batch up to 8).
+						 * @example Three-way matching: check an invoice against its open PO and goods receipts before answering.
+						 * ```ts
+						 * const match = yield* ctx.ai.sys_2.infer({
+						 *   mode: 'multi',
+						 *   prompt: `Match invoice ${inv.number} from ${inv.supplier}: ${JSON.stringify(inv.lines)}. Read open purchase_orders
+						 *     and goods_receipts for this supplier; compare quantities and unit prices line by line.`,
+						 *   output: { kind: 'object', fields: { matched: { kind: 'bool' }, po: { kind: 'text', optional: true },
+						 *     variances: { kind: 'text', many: true } } },
+						 *   tools: ['read'],
+						 *   steps: 6
+						 * });
+						 * ```
+						 */
+						tools?: readonly ('read' | HostToolName)[];
+					}
+				: {}));
+type InferRequest<O, Tools> = InferBase & { output?: Out<O> } & (InferStructured<NoInfer<O>> extends true
+		? InferRules
+		: { rules?: never }) &
+	InferModeBranch<Tools, InferStructured<NoInfer<O>>>;
 /**
  * An `output` given as data rather than declared: a JSON Schema (draft 2020-12) for the structure and CEL `rules` for the
  * logic between its parts, each read over the schema's top-level properties (`has(a.x) ? !has(a.y) : true`). Every
@@ -661,9 +667,10 @@ type InferSchemaOutput = {
 	readonly json_schema: Json;
 	readonly rules?: readonly { readonly expression: string; readonly message: string }[];
 };
-type InferSchemaRequest<Tools> = InferBase & {
-	output: InferSchemaOutput;
-} & InferModeBranch<Tools>;
+type InferSchemaRequest<Tools> = InferBase &
+	InferRules & {
+		output: InferSchemaOutput;
+	} & InferModeBranch<Tools, true>;
 interface Infer<Tools> {
 	(request: InferSchemaRequest<Tools>): Eff<Json, Failure>;
 	<const O extends InputKind = { kind: 'text' }>(

@@ -23,6 +23,18 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	import type { Where } from '@norbital-ai/store/kind';
 	import type { Toolbar, ToolbarItem } from '../model/ViewToolbar.svelte';
 	import type { Kind } from '../kinds/kind.js';
+	import type {
+		MatrixAggregationCell,
+		MatrixAggregationContext,
+		MatrixAggregationMetric,
+		MatrixAggregationResult
+	} from './aggregations.js';
+	export type {
+		MatrixAggregationCell,
+		MatrixAggregationContext,
+		MatrixAggregationMetric,
+		MatrixAggregationResult
+	} from './aggregations.js';
 
 	type TableData<R extends Values> = SourceData<R>;
 	/** A table's source: a model name, a native `fuselage.query` read request of one root, or a local row array. */
@@ -72,26 +84,11 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		/** The handler; a returned Effect is run, and its failure is toasted. */
 		run: (row: R) => Effect.Effect<unknown, Error> | void;
 	};
-	/** One discrete aggregation entry rendered in the table footer for the selected cell matrix. */
-	export type MatrixAggregationMetric = {
-		readonly label: string;
-		readonly value: string;
-	};
-	/** One or more metrics (or null/undefined to omit) produced by a column's matrix aggregator. */
-	export type MatrixAggregationResult =
-		| MatrixAggregationMetric
-		| readonly MatrixAggregationMetric[]
-		| null
-		| undefined;
-	/** A selected cell handed to a column's matrix aggregator. */
-	export type MatrixAggregationCell<R, V> = {
-		readonly row: R;
-		readonly value: V;
-	};
 	/** Explicit per-column matrix aggregators keyed by column field name. */
 	export type SelectionMatrixAggregation<R, K> = {
 		readonly [F in keyof K & string]?: (
-			cells: readonly MatrixAggregationCell<R, K[F] | undefined>[]
+			cells: readonly MatrixAggregationCell<R, K[F] | undefined>[],
+			context?: MatrixAggregationContext
 		) => MatrixAggregationResult;
 	};
 	/** Typed by the source `of` names, including the native row and authored column field types. */
@@ -2235,7 +2232,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	function runColumnAggregation<F extends keyof ColumnsIn<S> & string>(
 		aggregations: SelectionMatrixAggregation<RowIn<S>, ColumnsIn<S>>,
 		field: F,
-		selectedRows: readonly ReadRow[]
+		selectedRows: readonly ReadRow[],
+		context: MatrixAggregationContext
 	): readonly MatrixAggregationMetric[] {
 		const fn = aggregations[field];
 		if (fn === undefined) return [];
@@ -2245,7 +2243,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 				return { row, value: partial[field] };
 			}
 		);
-		const out = fn(cells);
+		const out = fn(cells, context);
 		if (out === null || out === undefined) return [];
 		return isMetricList(out) ? out : [out];
 	}
@@ -2256,6 +2254,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		const metrics: MatrixAggregationMetric[] = [];
 		const aggregations = selection_matrix_aggregation;
 		if (aggregations !== undefined && count >= 1) {
+			const locale = client?.locale ?? kinds.locale;
+			const context: MatrixAggregationContext = locale === undefined ? {} : { locale };
 			const keys = aggregationKeys(aggregations);
 			const selectedRows: ReadRow[] = [];
 			for (let r = b.top; r <= b.bottom; r++) {
@@ -2268,7 +2268,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 				const colField = colOf(col).field;
 				const key = keys.find((k) => k === colField);
 				if (key === undefined) continue;
-				for (const metric of runColumnAggregation(aggregations, key, selectedRows)) {
+				for (const metric of runColumnAggregation(aggregations, key, selectedRows, context)) {
 					metrics.push(metric);
 				}
 			}

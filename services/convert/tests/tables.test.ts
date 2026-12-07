@@ -37,7 +37,7 @@ const tablesOf = (html: string) => {
 	let depth = 0;
 	for (const line of html.split('\n')) {
 		if (line === '<table>' && depth++ === 0) out.push([]);
-		if (depth > 0) out.at(-1)!.push(line);
+		if (depth > 0) out.at(-1)?.push(line);
 		if (line === '</table>') depth--;
 	}
 	return out;
@@ -50,7 +50,8 @@ const counted = (text: string) => {
 	for (const w of text.match(/[\p{L}\p{N}]+/gu) ?? []) m.set(w, (m.get(w) ?? 0) + 1);
 	return [...m].sort();
 };
-const unescape = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&(amp|lt|gt|quot);/g, (_, e: string) => ({ amp: '&', lt: '<', gt: '>', quot: '"' })[e]!);
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"' };
+const unescape = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&(amp|lt|gt|quot);/g, (m, e: string) => ENTITIES[e] ?? m);
 /** Every word of the PDF's text layer is in the HTML exactly as often: none dropped, none doubled. */
 function sameWords(name: string, html: string) {
 	const layer = execFileSync('pdftotext', ['-q', fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url)), '-']).toString('utf8');
@@ -72,7 +73,7 @@ test('ruled and unruled PDF tables come out cell-exact, in place', async () => {
 		assert.deepEqual(tablesOf((await pdf(name)).html), [table(...rows)], name);
 	const lines = (await pdf('ruled.pdf')).html.split('\n');
 	assert.deepEqual(lines.slice(0, 4), ['<section data-page="1">', '<h1>Schedule</h1>', lines[2], '<table>'], 'heading, paragraph, then the table where it stood');
-	assert.match(lines[2]!, /^<p>Delta sigma .* cable\.<\/p>$/);
+	assert.match(lines[2] ?? '', /^<p>Delta sigma .* cable\.<\/p>$/);
 });
 
 test('a missing inner rule merges cells; a grid inside a cell nests', async () => {
@@ -93,8 +94,8 @@ test('a table running onto the next page with the same columns is one table', as
 	const out = await pdf('spanning.pdf');
 	const [one, ...rest] = tablesOf(out.html);
 	assert.equal(rest.length, 0);
-	assert.equal(one!.filter((l) => l === '<tr>').length, 91);
-	assert.deepEqual(one!.slice(-6), ['<td>R-090</td>', one!.at(-5), '<td>270.00</td>', '</tr>', '</tbody>', '</table>']);
+	assert.equal(one?.filter((l) => l === '<tr>').length, 91);
+	assert.deepEqual(one?.slice(-6), ['<td>R-090</td>', one?.at(-5), '<td>270.00</td>', '</tr>', '</tbody>', '</table>']);
 	assert.equal(out.meta.stats.pages, 3);
 });
 
@@ -145,7 +146,7 @@ test('unruled detection is conservative: prose in two columns, a chart axis and 
 test('reading order: two prose columns read one after the other; label and value pairs stay on their lines', () => {
 	const piece = (text: string, x0: number, y: number) => {
 		const words = text.split(' ').map((t, i) => word(t, x0 + i * 30, y));
-		return { x0, x1: words.at(-1)!.x1, y0: y - 2.5, y1: y + 7.5, words };
+		return { x0, x1: words.at(-1)?.x1 ?? x0, y0: y - 2.5, y1: y + 7.5, words };
 	};
 	const page = [
 		piece('Title over both columns here', 50, 760),
@@ -170,24 +171,24 @@ test('reading order: two prose columns read one after the other; label and value
 /** An 8-bit PNG as pixels, its row filters undone. */
 const decode = (bytes: Uint8Array) => {
 	const b = Buffer.from(bytes);
-	const [width, height, type] = [b.readUInt32BE(16), b.readUInt32BE(20), b[25]!];
-	const channels = [1, 0, 3, 0, 2, 0, 4][type]!;
+	const [width, height, type] = [b.readUInt32BE(16), b.readUInt32BE(20), b[25] ?? 0];
+	const channels = [1, 0, 3, 0, 2, 0, 4][type] ?? 0;
 	const idat: Buffer[] = [];
 	for (let at = 8; at < b.length; at += 12 + b.readUInt32BE(at)) if (b.toString('latin1', at + 4, at + 8) === 'IDAT') idat.push(b.subarray(at + 8, at + 8 + b.readUInt32BE(at)));
 	const raw = inflateSync(Buffer.concat(idat));
 	const data = new Uint8Array(width * height * channels),
 		stride = width * channels;
 	for (let y = 0; y < height; y++) {
-		const filter = raw[y * (stride + 1)]!,
+		const filter = raw[y * (stride + 1)] ?? 0,
 			row = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
 		for (let i = 0; i < stride; i++) {
-			const left = i < channels ? 0 : data[y * stride + i - channels]!,
-				up = y === 0 ? 0 : data[(y - 1) * stride + i]!,
-				corner = y === 0 || i < channels ? 0 : data[(y - 1) * stride + i - channels]!,
+			const left = i < channels ? 0 : (data[y * stride + i - channels] ?? 0),
+				up = y === 0 ? 0 : (data[(y - 1) * stride + i] ?? 0),
+				corner = y === 0 || i < channels ? 0 : (data[(y - 1) * stride + i - channels] ?? 0),
 				guess = left + up - corner,
 				[l, u, c] = [Math.abs(guess - left), Math.abs(guess - up), Math.abs(guess - corner)];
-			const predicted = [0, left, up, (left + up) >> 1, l <= u && l <= c ? left : u <= c ? up : corner][filter]!;
-			data[y * stride + i] = row[i]! + predicted;
+			const predicted = [0, left, up, (left + up) >> 1, l <= u && l <= c ? left : u <= c ? up : corner][filter] ?? 0;
+			data[y * stride + i] = (row[i] ?? 0) + predicted;
 		}
 	}
 	return { width, height, channels, data };
@@ -195,20 +196,20 @@ const decode = (bytes: Uint8Array) => {
 /** Where the red block (the stored picture's top-left corner) sits in the returned picture. */
 const red = (bytes: string) => {
 	const p = decode(Buffer.from(bytes, 'base64'));
-	const at = (x: number, y: number) => p.data[(y * p.width + x) * p.channels]! > 200 && p.data[(y * p.width + x) * p.channels + 1]! < 80;
+	const at = (x: number, y: number) => (p.data[(y * p.width + x) * p.channels] ?? 0) > 200 && (p.data[(y * p.width + x) * p.channels + 1] ?? 255) < 80;
 	const corner = ['TL', 'TR', 'BL', 'BR'].find((_, i) => at(i % 2 ? p.width - 3 : 2, i < 2 ? 2 : p.height - 3));
 	return { width: p.width, height: p.height, corner };
 };
 
 test('a picture painted under a quarter-turn matrix comes back as the page shows it, after the text above it', async () => {
 	const out = await pdf('rotated-image.pdf');
-	assert.deepEqual(red(out.images[0]!.bytes), { width: 200, height: 400, corner: 'BL' });
+	assert.deepEqual(red(out.images[0]?.bytes ?? ''), { width: 200, height: 400, corner: 'BL' });
 	assert.deepEqual(out.html.split('\n').slice(1, 3), ['<p>A picture turned a quarter.</p>', '<img src="image-1.png" alt="">']);
 });
 
 test('a scan on a page with /Rotate comes back upright, and a table on such a page reads upright too', async () => {
 	const scan = await pdf('rotated-scan.pdf');
-	const turned = red(scan.images[0]!.bytes);
+	const turned = red(scan.images[0]?.bytes ?? '');
 	assert.equal(turned.corner, 'BL');
 	assert.ok(Math.abs(turned.width - 1654) <= 2 && Math.abs(turned.height - 2340) <= 2, `${turned.width}×${turned.height}`);
 	const [one] = tablesOf((await pdf('rotated-table.pdf')).html);
@@ -220,7 +221,7 @@ const TRIALS = new URL('../../../../.tmp/demo-files/trials.pdf', import.meta.url
 test.skipIf(!existsSync(TRIALS))('the real trials.pdf scan is one upright picture', async () => {
 	const out = await pdf('trials.pdf', readFileSync(TRIALS));
 	assert.deepEqual(out.html.split('\n'), ['<section data-page="1">', '<img src="image-1.png" alt="">', '</section>']);
-	const { width, height } = red(out.images[0]!.bytes);
+	const { width, height } = red(out.images[0]?.bytes ?? '');
 	assert.ok(width < height, `${width}×${height}`);
 });
 
@@ -268,7 +269,7 @@ test('a picture drawn on a sheet comes back as an image, anchored at its cell in
 		sheets: [{ name: 'Sites', columns: ['Site', 'Area'], rows: [['North', 12.5], ['South', 8]], images: [{ name: 'image-1.png', row: 1, col: 2 }] }]
 	});
 	assert.deepEqual(out.images.map((i) => [i.name, i.mime]), [['image-1.png', 'image/png']]);
-	assert.equal(decode(Buffer.from(out.images[0]!.bytes, 'base64')).width, 40);
+	assert.equal(decode(Buffer.from(out.images[0]?.bytes ?? '', 'base64')).width, 40);
 });
 
 test('csv and tsv: delimiter sniffed, quotes, typed values, header detected; json passes through', async () => {

@@ -169,6 +169,7 @@ and the browser's location also set the point.
 						}
 					})
 				),
+				Effect.tapError((cause) => Effect.logWarning('Address search failed', cause)),
 				Effect.catch(() =>
 					Effect.sync(() => {
 						if (n === asked) search = { _tag: 'failed' };
@@ -258,6 +259,7 @@ and the browser's location also set the point.
 						set(point);
 					})
 				),
+				Effect.tapError((cause) => Effect.logWarning('Geolocation lookup failed', cause)),
 				Effect.catch(() =>
 					Effect.sync(() => {
 						locationState = 'denied';

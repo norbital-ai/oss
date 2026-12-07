@@ -79,14 +79,22 @@ const seedInputs = Effect.fn('fuselage.seedInputs')(function* (root: string, sch
  * build or finds a part whose digest no longer matches (a later build swapped it in), and reads again.
  */
 /** Whether `pid` names a running process (`EPERM` means the process exists under another UID). */
-const alive = (pid: number) => {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (cause) {
-		return Predicate.hasProperty(cause, 'code') && cause.code === 'EPERM';
-	}
-};
+const alive = (pid: number): Effect.Effect<boolean> =>
+	Effect.try({
+		try: () => {
+			process.kill(pid, 0);
+			return true;
+		},
+		catch: (cause) => cause
+	}).pipe(
+		Effect.catch((cause) =>
+			Predicate.hasProperty(cause, 'code') && cause.code === 'EPERM'
+				? Effect.succeed(true)
+				: Predicate.hasProperty(cause, 'code') && cause.code === 'ESRCH'
+					? Effect.succeed(false)
+					: Effect.logWarning(`alive(${pid}): unexpected kill error`, cause).pipe(Effect.as(false))
+		)
+	);
 /** Acquires one exclusive pid-lock file from `lockFiles`, taking over stale dead-pid files, then runs `body`. */
 const holdingPidLocks = <A, E, R>(
 	lockFiles: readonly string[],
@@ -113,7 +121,7 @@ const holdingPidLocks = <A, E, R>(
 					)
 				);
 				const pid = Number(holder.trim());
-				if (Number.isInteger(pid) && pid > 0 && alive(pid)) continue;
+				if (Number.isInteger(pid) && pid > 0 && (yield* alive(pid))) continue;
 				yield* fs.remove(lock, { force: true }).pipe(
 					Effect.catchTag('PlatformError', (error) =>
 						error.reason._tag === 'NotFound' ? Effect.void : Effect.fail(error)

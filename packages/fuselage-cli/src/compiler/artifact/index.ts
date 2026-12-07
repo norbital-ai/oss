@@ -145,16 +145,17 @@ const dependencyVersion = Effect.fn('fuselage.dependencyVersion')(function* (
 		return yield* readPackageVersion(join(FUSELAGE_PACKAGE, 'package.json'));
 	const require = createRequire(join(FUSELAGE_PACKAGE, 'package.json'));
 	const resolved = yield* Effect.try({
-		try: () => {
-			try {
-				return require.resolve(`${name}/package.json`);
-			} catch (error) {
-				if (errorCode(error) !== 'ERR_PACKAGE_PATH_NOT_EXPORTED') throw error;
-				return join(dirname(require.resolve(name)), '..', 'package.json');
-			}
-		},
+		try: () => require.resolve(`${name}/package.json`),
 		catch: (cause) => cause
 	}).pipe(
+		Effect.catchIf(
+			(cause) => errorCode(cause) === 'ERR_PACKAGE_PATH_NOT_EXPORTED',
+			() =>
+				Effect.try({
+					try: () => join(dirname(require.resolve(name)), '..', 'package.json'),
+					catch: (cause) => cause
+				})
+		),
 		Effect.catch((cause) =>
 			errorCode(cause) === 'MODULE_NOT_FOUND'
 				? Effect.succeed(undefined)

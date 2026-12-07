@@ -477,14 +477,15 @@ function ruleChecker(
 
 /**
  * `ctx.ai.sys_2.infer` for automations: a prompt, optional files and an `output`, continued across cut steps while it
- * progresses (`STALL_MS` of silence ends it). Files are FileRefs the host loads. Structured `output` — a declared kind
- * or `{ json_schema, rules }` — runs in two tiers:
- * - `DirectInfer`: zero-VM fast path when no `tools`, `initial`, or `> MODEL_FILES.count` (16) files are passed. Uses
- *   native `response_format: json_schema` single-shot when no refusal path is needed, or direct `submit` / `refuse`.
- * - `CodeModeInfer`: when read-only `tools`, `initial`, or `> MODEL_FILES.count` files are passed, runs confined
- *   read-only `run_js` (with only admitted read-only tools under the run's policies) plus `submit` / `refuse`. More
- *   files than `MODEL_FILES` are read in batches, carrying state across batches via `initial`, with only the last
- *   submission checked.
+ * progresses (`STALL_MS` of silence ends it). Files are FileRefs the host loads. Callers explicitly choose `mode`:
+ * - `mode: 'single'` (`SingleInfer`): single-shot native `response_format: json_schema` (or plain text) with zero
+ *   tools; forbids `tools`, `steps`, `initial`, `validate`, `> MODEL_FILES.count` (16) files, or total loaded file
+ *   bytes exceeding `MODEL_FILES.bytes` (20 MiB). Never batches.
+ * - `mode: 'multi'`: multi-turn tool loop using `CodeModeInfer` (confined read-only `run_js` with admitted read-only
+ *   tools plus `submit` / `refuse`, when `options.guest` is bound and `tools`, `initial`, or multiple file batches are
+ *   used) or `DirectInfer` (direct read-only tools plus `submit` / `refuse`). More files or bytes than `MODEL_FILES`
+ *   are read in batches, carrying state across batches via `input.draft` (in `CodeModeInfer`) or inline prompt JSON
+ *   (in `DirectInfer`), with only the last submission checked.
  * Every submission is checked against `output` and every CEL rule (the schema's and the request's own `rules`); one
  * that does not match gets every offending field (and broken rule) back and the loop goes on until one matches.
  * `steps` bounds tool turns per batch (default `DEFAULT_STEPS = 40`): once spent, up to `FINAL_TURNS` (3) turns offer
@@ -566,7 +567,7 @@ export function infer_facility(
 	ai: Ai['Service'] | undefined,
 	options: {
 		load?: (fileId: string) => Effect.Effect<{ mime: string; bytes: Uint8Array }, PortFailure>;
-		/** Guest isolate runner for `CodeModeInfer` (automation `ctx.ai.sys_2.infer` with tools, `initial`, or >16 files). */
+		/** Guest isolate runner for `CodeModeInfer` (automation `ctx.ai.sys_2.infer` in `mode: 'multi'` with tools, `initial`, or multiple file batches). */
 		guest?: GuestIsolates['Service'];
 		/** Optional TypeScript + AST static linter for `CodeModeInfer` scripts. */
 		linter?: CodeModeScriptLinter;
@@ -645,8 +646,8 @@ export function infer_facility(
 		if (typeof ruled === 'string') return invalid(ruled);
 
 		// Explicit mode dispatch:
-		// - `mode: 'single'`: single-shot native `response_format: json_schema` (or plain text); forbids tools, initial, >16 files and validate.
-		// - `mode: 'multi'`: multi-turn tool loop (`CodeModeInfer` when guest is bound for tools/initial/>16 files, else direct tools + `submit`/`refuse`).
+		// - `mode: 'single'`: single-shot native `response_format: json_schema` (or plain text); forbids tools, initial, >16 files, >20 MiB total files, and validate.
+		// - `mode: 'multi'`: multi-turn tool loop (`CodeModeInfer` when guest is bound for tools/initial/multi-batch files, else direct tools + `submit`/`refuse`).
 		if (a.mode === 'single') {
 			if (tools.length > 0)
 				return invalid("tools are not permitted in mode 'single'; use mode 'multi'");
@@ -657,11 +658,71 @@ export function infer_facility(
 			if (options.validate !== undefined)
 				return invalid("validate requires mode 'multi'");
 		}
+		type LoadedFile = { mime: string; bytes: Uint8Array };
+		let firstBatch: LoadedFile[] = [];
+		let pendingFile: LoadedFile | undefined = undefined;
+		let nextRef = 0;
+		const loadNextBatch = Effect.fnUntraced(function* (
+			loader: NonNullable<typeof options.load>
+		): Effect.fn.Return<LoadedFile[], PortFailure> {
+			const batchFiles: LoadedFile[] = [];
+			let batchBytes = 0;
+			if (pendingFile !== undefined) {
+				batchFiles.push(pendingFile);
+				batchBytes = pendingFile.bytes.length;
+				pendingFile = undefined;
+			}
+			while (
+				nextRef < refs.length &&
+				batchFiles.length < MODEL_FILES.count &&
+				batchBytes <= MODEL_FILES.bytes
+			) {
+				const ref = refs[nextRef];
+				if (ref === undefined) break;
+				const file = yield* loader(ref.id);
+				nextRef++;
+				if (batchFiles.length > 0 && batchBytes + file.bytes.length > MODEL_FILES.bytes) {
+					pendingFile = file;
+					break;
+				}
+				batchFiles.push(file);
+				batchBytes += file.bytes.length;
+			}
+			return batchFiles;
+		});
+		if (refs.length > 0) {
+			const loader = options.load;
+			if (loader === undefined)
+				return {
+					ok: false,
+					error: { kind: 'unavailable', facility: 'files', reason: 'the host provides no file reads' }
+				};
+			if (a.mode === 'single') {
+				let totalBytes = 0;
+				for (const ref of refs) {
+					const file = yield* loader(ref.id);
+					if (totalBytes + file.bytes.length > MODEL_FILES.bytes)
+						return invalid(
+							`mode 'single' reads at most ${MODEL_FILES.count} files and ${MODEL_FILES.bytes / MiB} MiB; use mode 'multi' to read larger file sets in batches`
+						);
+					firstBatch.push(file);
+					totalBytes += file.bytes.length;
+				}
+				nextRef = refs.length;
+			} else {
+				firstBatch = yield* loadNextBatch(loader);
+				if (!structured && firstBatch.length < refs.length)
+					return invalid(
+						`a text answer reads at most ${MODEL_FILES.count} files and ${MODEL_FILES.bytes / MiB} MiB; ask for a structured output to read more`
+					);
+			}
+		}
+		const multiBatch = firstBatch.length < refs.length;
 		const mode: InferMode =
 			a.mode === 'single'
 				? { _tag: 'SingleInfer' }
 				: options.guest !== undefined &&
-					  (tools.length > 0 || a.initial !== undefined || refs.length > MODEL_FILES.count)
+					  (tools.length > 0 || a.initial !== undefined || multiBatch)
 					? {
 							_tag: 'CodeModeInfer',
 							guest: options.guest,
@@ -786,7 +847,7 @@ export function infer_facility(
 			return problems.length === 0
 				? { ok: true, value }
 				: invalid(
-						`the answer does not match the output: ${problems.join('; ')}. Fix these fields and return or submit the corrected value`
+						`the answer does not match the output: ${problems.join('; ')}. ${useNativeJsonSchema ? 'Fix these fields and return the corrected JSON value' : 'Fix these fields and return or submit the corrected value'}`
 					);
 		});
 
@@ -1175,43 +1236,62 @@ export function infer_facility(
 								? useNativeJsonSchema
 									? 'Return ONLY valid JSON matching the required schema.'
 									: `Return valid JSON or call ${SUBMIT} with { value } matching the required schema.`
-								: `${feedback}. Return or ${SUBMIT} the corrected JSON value.`
+								: useNativeJsonSchema
+									? `${feedback}. Return ONLY the corrected JSON value matching the required schema.`
+									: `${feedback}. Return or ${SUBMIT} the corrected JSON value.`
 					}
 				);
 			}
 		});
 
-		const ask = (lead: string) => {
+		const ask = (lead: string, priorDraftInLead = false) => {
 			const draftNote =
-				structured && mode._tag === 'CodeModeInfer' && hasDraft
-					? 'An initial draft is available in `run_js` as `input.draft`.'
+				structured && hasDraft
+					? mode._tag === 'CodeModeInfer'
+						? 'An initial draft is available in `run_js` as `input.draft`.'
+						: priorDraftInLead
+							? ''
+							: `Initial draft JSON:\n\`\`\`json\n${JSON.stringify(draft)}\n\`\`\``
 					: '';
 			return [a.prompt ?? '', lead.trim(), draftNote].filter((part) => part.length > 0).join('\n\n');
 		};
 
 		const answering = Effect.gen(function* (): Effect.fn.Return<CrossAnswer, PortFailure> {
 			if (refs.length === 0) return yield* read([], ask(''), true);
+			if (mode._tag === 'SingleInfer') {
+				const files = firstBatch;
+				firstBatch = [];
+				return yield* read(files, ask(''), true);
+			}
+			const loader = options.load;
+			if (loader === undefined)
+				return {
+					ok: false,
+					error: { kind: 'unavailable', facility: 'files', reason: 'the host provides no file reads' }
+				};
 			let from = 0;
 			while (from < refs.length) {
-				const batchFiles: { mime: string; bytes: Uint8Array }[] = [];
-				let bytes = 0;
-				while (from + batchFiles.length < refs.length && batchFiles.length < MODEL_FILES.count) {
-					const loader = options.load;
-					if (loader === undefined) return invalid('the host provides no file reads');
-					const ref = refs[from + batchFiles.length];
-					if (ref === undefined) break;
-					const file = yield* loader(ref.id);
-					if (batchFiles.length > 0 && bytes + file.bytes.length > MODEL_FILES.bytes) break;
-					batchFiles.push(file);
-					bytes += file.bytes.length;
+				let batchFiles: LoadedFile[];
+				if (from === 0) {
+					batchFiles = firstBatch;
+					firstBatch = [];
+				} else {
+					batchFiles = yield* loadNextBatch(loader);
 				}
-				const to = from + batchFiles.length,
-					final = to === refs.length;
-				const lead =
-					refs.length <= batchFiles.length
+				if (batchFiles.length === 0) break;
+				const to = from + batchFiles.length;
+				const final = to >= refs.length;
+				const priorNote =
+					from === 0
 						? ''
-						: `You are reading ${refs.length} source files in batches; these are files ${from + 1}–${to}.${from === 0 ? '' : ' Prior batches are in `input.draft`: preserve and merge with what these files add.'} ${final ? `These are the last files: call \`${SUBMIT}\` when complete.` : `Merge these files into the draft and call \`${SUBMIT}\` to advance to the next batch.`}\n\n`;
-				const answer = yield* read(batchFiles, ask(lead), final);
+						: mode._tag === 'CodeModeInfer'
+							? ' Prior batches are in `input.draft`: preserve and merge with what these files add.'
+							: ` Prior batches produced this draft JSON — preserve and merge with what these files add:\n\`\`\`json\n${JSON.stringify(draft)}\n\`\`\``;
+				const lead = !multiBatch
+					? ''
+					: `You are reading ${refs.length} source files in batches; these are files ${from + 1}–${to}.${priorNote} ${final ? `These are the last files: call \`${SUBMIT}\` when complete.` : `Merge these files into the draft and call \`${SUBMIT}\` to advance to the next batch.`}\n\n`;
+				const answer = yield* read(batchFiles, ask(lead, from > 0), final);
+				batchFiles = [];
 				if (!answer.ok || final) return answer;
 				draft = answer.value;
 				hasDraft = true;

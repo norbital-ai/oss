@@ -1,9 +1,9 @@
-// One workspace's built release served from this process, as Colony serves one: the release's own Fuselage (its
-// `build/cell.js`) evaluated in a cell (`vm_cell`) and driven only through HOST_API — verify, branch and migrate, links,
-// activate — over the facilities of its host file (`norbital.host.ts`). This process owns admission, the deadline and
+// One workspace's built release served from this process, as Colony serves one: the release's own Fuselage (v2 native
+// ESM `build/host-api.js`, or legacy v1 `build/cell.js` in `vm_cell`) driven only through HOST_API — verify, branch and
+// migrate, links, activate — over the facilities of its host file (`norbital.host.ts`). This process owns admission, the deadline and
 // cron clocks, the static pages and the HTTP listener around the `ActiveWorkspace` the release answers.
 import { BlockList, isIP } from 'node:net';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -385,21 +385,19 @@ export const ServerLive = (options: ServeOptions) =>
 									await walk(root, acc);
 									return acc.sort();
 								},
-								read: async (rel: string) => {
+								read: (rel: string) => {
 									const clean = rel.replace(/^\/+/, '');
-									if (clean.includes('..')) return null;
-									try {
-										return await readFile(join(root, clean), 'utf8');
-									} catch (error: unknown) {
-										if (
-											typeof error === 'object' &&
-											error !== null &&
-											'code' in error &&
-											(error.code === 'ENOENT' || error.code === 'EISDIR')
-										)
-											return null;
-										throw error;
-									}
+									return run(
+										clean.includes('..')
+											? Effect.succeed(null)
+											: fs.readFileString(join(root, clean)).pipe(
+													Effect.catchIf(
+														(error) =>
+															error.reason._tag === 'NotFound' || error.reason._tag === 'BadResource',
+														() => Effect.succeed(null)
+													)
+												)
+									);
 								}
 							};
 						})()

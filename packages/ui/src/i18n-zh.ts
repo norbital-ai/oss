@@ -146,7 +146,15 @@ export const UI_ZH: { readonly [k in UiTextKey]: string } = {
 	peakPerStep: '单时段峰值',
 	maximum: '最大值',
 	overTime: '随时间变化',
-	unavailable: '不可用'
+	unavailable: '不可用',
+	open: '打开',
+	pdfPreview: 'PDF 预览',
+	downloadPdf: '下载 PDF',
+	openPdfNewTab: '在新标签页中打开 PDF',
+	pdfPreviewError: '无法预览 PDF',
+	loadingPdf: '正在加载 PDF…',
+	noPdfAvailable: '暂无可预览的 PDF',
+	noPdfAvailableHint: '请提供 PDF 文件数据或文档链接以预览。'
 };
 
 /** The kit's model-view messages in Chinese. */

@@ -13,20 +13,28 @@ export type MailNet = {
 export const streamsSocket = (connecting: Promise<TcpSocket>) => ({
 	connecting,
 	opened: connecting.then((socket) => ({ readable: socket.readable, writable: socket.writable })),
-	close: async () => {
-		let socket: TcpSocket;
-		try {
-			socket = await connecting;
-		} catch (error) {
-			console.warn('[providers] IMAP socket close skipped (connect failed)', error);
-			return;
-		}
-		try {
-			await socket.close();
-		} catch (error) {
-			console.warn('[providers] IMAP socket close failed', error);
-		}
-	}
+	close: () =>
+		Effect.runPromise(
+			Effect.tryPromise({
+				try: () => connecting,
+				catch: (error) => error
+			}).pipe(
+				Effect.tapError((error) =>
+					Effect.logWarning('[providers] IMAP socket close skipped (connect failed)', error)
+				),
+				Effect.flatMap((socket) =>
+					Effect.tryPromise({
+						try: () => socket.close(),
+						catch: (error) => error
+					}).pipe(
+						Effect.tapError((error) =>
+							Effect.logWarning('[providers] IMAP socket close failed', error)
+						)
+					)
+				),
+				Effect.ignore
+			)
+		)
 });
 export const Server = Schema.Struct({ host: Schema.NonEmptyString, port: Schema.Number });
 export type Server = typeof Server.Type;

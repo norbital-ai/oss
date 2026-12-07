@@ -6,10 +6,11 @@
 <script lang="ts">
 	import { Effect } from 'effect';
 	import { Badge, Button, EmptyState, Icon, Input, Spinner, TableSkeleton, toast } from '@norbital-ai/ui';
+	import { watch } from '@norbital-ai/ui/behaviors';
 	import { fork, observe_once } from '@norbital-ai/ui/effect';
 	import { Scroll } from '@norbital-ai/ui/layout';
 	import { date_time } from '../i18n.ts';
-	import type { ShellApi, WorkspaceAlerts, WorkspaceAlertsState } from '../api-types.ts';
+	import type { ShellApi, WorkspaceAlerts } from '../api-types.ts';
 
 	let {
 		api,
@@ -40,21 +41,21 @@
 	let integrationFailed = $state(true);
 	let aiSpendEnabled = $state(true);
 	let aiSpendThreshold = $state('80');
-	let hydrated: WorkspaceAlertsState | undefined = undefined;
 
-	$effect(() => {
-		const current = alertsState.current;
-		if (current === undefined || current === hydrated) return;
-		hydrated = current;
-		enabled = current.settings.enabled;
-		emailsText = current.settings.emails.join(', ');
-		notifyAdmins = current.settings.notify_admins;
-		cooldownMinutes = String(current.settings.cooldown_minutes);
-		automationFailed = current.settings.automation_failed;
-		integrationFailed = current.settings.integration_failed;
-		aiSpendEnabled = current.settings.ai_spend_threshold_pct !== null;
-		aiSpendThreshold = String(current.settings.ai_spend_threshold_pct ?? 80);
-	});
+	watch(
+		() => alertsState.current,
+		(current, previous) => {
+			if (current === undefined || current === previous) return;
+			enabled = current.settings.enabled;
+			emailsText = current.settings.emails.join(', ');
+			notifyAdmins = current.settings.notify_admins;
+			cooldownMinutes = String(current.settings.cooldown_minutes);
+			automationFailed = current.settings.automation_failed;
+			integrationFailed = current.settings.integration_failed;
+			aiSpendEnabled = current.settings.ai_spend_threshold_pct !== null;
+			aiSpendThreshold = String(current.settings.ai_spend_threshold_pct ?? 80);
+		}
+	);
 
 	const normalizedEmails = $derived(
 		emailsText

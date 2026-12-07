@@ -222,6 +222,8 @@ export type ChatPlatform<C extends Consistency = Consistency> = C extends 'chang
 /** What a connection gets from its host. `receive` is for a platform that pushes over a socket or a long poll: it stores
  * before it resolves, and a rejection means the platform's message must not be acknowledged. */
 export type ChatHost = Pick<DriverOpen, 'fetch' | 'webhook_url'> & {
+	/** Host Effect Clock for deterministic Cache TTLs and timers under TestClock. */
+	readonly clock?: Clock.Clock;
 	/** Current time in milliseconds from the host's Effect Clock (deterministic under TestClock). */
 	now?(): number;
 	receive(messages: readonly Incoming[]): Promise<void>;
@@ -361,6 +363,7 @@ export const chatProvider = (platform: ChatPlatform): ProviderDef => ({
 		const makeHost = (): ChatHost => ({
 			fetch: ctx.fetch,
 			webhook_url: ctx.webhook_url,
+			clock,
 			now: () => clock.currentTimeMillisUnsafe(),
 			receive: store,
 			fail: (message) => ctx.status({ state: 'error', error: message })

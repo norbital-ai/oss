@@ -89,11 +89,13 @@ export function html(source: string, images: Images): Block[] {
 				if (rows.some((r) => r.length > 0)) out.push({ t: 'table', rows });
 			} else if (tag === 'img') {
 				const m = DATA_IMAGE.exec(attr(n, 'src') ?? '');
-				if (m) {
+				const mime = m?.[1];
+				const data = m?.[2];
+				if (mime !== undefined && data !== undefined) {
 					flush();
 					out.push({
 						t: 'img',
-						src: images.add(Buffer.from(m[2]!, 'base64'), m[1]!.toLowerCase()),
+						src: images.add(Buffer.from(data, 'base64'), mime.toLowerCase()),
 						alt: attr(n, 'alt') ?? ''
 					});
 				}

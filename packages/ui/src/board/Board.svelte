@@ -495,23 +495,25 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 		return null;
 	});
 	const canQuickAdd = $derived(quickAddField !== null);
-	let quickAddLane = $state<string | null>(null);
-	let quickAddText = $state('');
-	let quickAddBusy = $state(false);
+	type QuickAddState =
+		| { readonly kind: 'closed' }
+		| { readonly kind: 'editing'; readonly lane: string; readonly text: string }
+		| { readonly kind: 'submitting'; readonly lane: string; readonly text: string };
+	let quickAdd = $state<QuickAddState>({ kind: 'closed' });
 	function openQuickAdd(laneKey: string): void {
 		if (!canQuickAdd) return;
-		quickAddLane = laneKey;
-		quickAddText = '';
+		quickAdd = { kind: 'editing', lane: laneKey, text: '' };
 	}
 	function cancelQuickAdd(): void {
-		quickAddLane = null;
-		quickAddText = '';
+		quickAdd = { kind: 'closed' };
 	}
 	function submitQuickAdd(laneValue: import('@norbital-ai/store/kind').Value): void {
 		const titleField = quickAddField;
-		const text = quickAddText.trim();
-		if (titleField === null || text === '' || quickAddBusy) return;
-		quickAddBusy = true;
+		if (titleField === null || quickAdd.kind !== 'editing') return;
+		const text = quickAdd.text.trim();
+		if (text === '') return;
+		const laneKey = quickAdd.lane;
+		quickAdd = { kind: 'submitting', lane: laneKey, text: quickAdd.text };
 		fork(
 			actOutcome(
 				fuselage.act({
@@ -521,21 +523,27 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 				Effect.tap((outcome) =>
 					Effect.sync(() => {
 						if (outcome.kind === 'committed') {
-							quickAddText = '';
-							quickAddLane = null;
+							if (quickAdd.kind === 'submitting' && quickAdd.lane === laneKey) {
+								quickAdd = { kind: 'closed' };
+							}
 							invalidateCounts();
 						} else {
 							notify(fuselage, outcome);
-							if (outcome.kind === 'pending_approval') {
-								quickAddText = '';
-								quickAddLane = null;
+							if (
+								outcome.kind === 'pending_approval' &&
+								quickAdd.kind === 'submitting' &&
+								quickAdd.lane === laneKey
+							) {
+								quickAdd = { kind: 'closed' };
 							}
 						}
 					})
 				),
 				Effect.ensuring(
 					Effect.sync(() => {
-						quickAddBusy = false;
+						if (quickAdd.kind === 'submitting' && quickAdd.lane === laneKey) {
+							quickAdd = { kind: 'editing', lane: quickAdd.lane, text: quickAdd.text };
+						}
 					})
 				)
 			),
@@ -688,7 +696,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 	data-view="board"
 	data-selecting={selected.size > 0 ? 'true' : undefined}
 	onkeydown={(e) => {
-		if (e.key === 'Escape' && quickAddLane !== null) {
+		if (e.key === 'Escape' && quickAdd.kind !== 'closed') {
 			e.preventDefault();
 			cancelQuickAdd();
 			return;
@@ -973,7 +981,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 								</div>
 								{#if canQuickAdd && quickAddField !== null}
 									<div class="shrink-0 pt-1">
-										{#if quickAddLane === laneKey}
+										{#if quickAdd.kind !== 'closed' && quickAdd.lane === laneKey}
 											<form
 												class="flex items-center gap-1"
 												onsubmit={(e) => {
@@ -983,8 +991,17 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 											>
 												<input
 													type="text"
-													bind:value={quickAddText}
-													disabled={quickAddBusy}
+													value={quickAdd.text}
+													oninput={(e) => {
+														if (quickAdd.kind === 'editing') {
+															quickAdd = {
+																kind: 'editing',
+																lane: quickAdd.lane,
+																text: e.currentTarget.value
+															};
+														}
+													}}
+													disabled={quickAdd.kind === 'submitting'}
 													placeholder={label(fuselage, of, quickAddField)}
 													aria-label={label(fuselage, of, quickAddField)}
 													data-lane-quick-add={laneKey}

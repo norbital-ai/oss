@@ -12,7 +12,7 @@
 //   { $obj: fields }            a data object that has one of these keys itself
 // No Node here: in a cell this runs over the cell's globals.
 import { Schema } from 'effect';
-/** A body's unread bytes where the cell's globals hold them (Fuselage's `cell-globals.ts`, by this registry key). */
+/** Registry key where legacy v1 cell globals attach unread Request/Response body bytes. */
 const BODY_BYTES = Symbol.for('norbital.fuselage.bodyBytes');
 const isObject = (value: unknown): value is object => typeof value === 'object' && value !== null;
 

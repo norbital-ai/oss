@@ -137,8 +137,9 @@ export type Arm = { policy: string; where: Pred; history?: true };
 /**
  * A create or update arm: the columns it admits per write path (checked before any guest code) and whether its policy
  * declares a `verdict` (`policy.<p>.grants.<model>.<op>.verdict`, invocation kind `policy`); without one the arm allows. The
- * verdicts of every admitting arm combine: any `allow` executes; else the first `approve` in the team's policy order
- * holds the batch for its flow; else the first `refuse` refuses it.
+ * verdicts of every admitting arm combine commutatively: any `allow` executes; else the least restrictive `approve`
+ * flow (`compareFlows`: fewest total signatures, then fewest steps, then canonical order) holds the batch; else it
+ * is refused.
  */
 export type WriteArm = {
 	policy: string;
