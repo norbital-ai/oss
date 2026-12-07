@@ -1,14 +1,17 @@
-// fuselage-server serves a built release through the release's own cell: a fixture workspace's kit release checkpoint, its
-// Fuselage the oss checkout's built package (`build/cell.js`). The cell passes the host-api conformance kit over this host's
-// own adapters (its `vm_cell`, PGlite and keys), serves the shell manifest over the example host file, and a cell
-// speaking another HOST_API, above or below this host's, is refused.
+// fuselage-server serves a built release through HOST_API: a fixture workspace's kit release checkpoint on the oss
+// checkout's v2 ESM host-api (`build/host-api.js`) plus a synthetic v1 cell fixture for `HOST_PROTOCOLS[1]`.
 import { symlinkSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from '@effect/vitest';
 import * as NodeServices from '@effect/platform-node/NodeServices';
 import { Context, Effect, FiberSet, FileSystem, Layer, Path, Schedule, Schema, Scope } from 'effect';
-import { conformance, HOST_API_VERSION, SUPPORTED_HOST_API_VERSIONS } from '@norbital-ai/host-api';
+import {
+	CELL_ABI_VERSION,
+	conformance,
+	HOST_API_VERSION,
+	SUPPORTED_HOST_API_VERSIONS
+} from '@norbital-ai/host-api';
 import {
 	artifact_port,
 	esm_api,
@@ -89,23 +92,117 @@ const hostEnv = (dir: string) =>
 		});
 	});
 
-/** `cell` (a release's `build/cell.js`) whose `open` answers HOST_API `version`: the same release on another protocol. */
-const speaking = (cell: string, version: number) => `${cell}
-;(() => {
-	const cell = globalThis.__fuselage_cell;
-	Object.defineProperty(globalThis, '__fuselage_cell', {
-		value: { ...cell, open: (kernel) => {
-			const end = cell.open(kernel);
-			return { ...end, api: { ...end.api, fields: { ...end.api.fields, version: ${version} } } };
-		} },
-		configurable: true
-	});
-})();
+/** Self-contained synthetic v1 cell bundle speaking `CELL_ABI_VERSION` and `HOST_API` `version`. */
+const syntheticCell = (version: number, contract: string, manifestName = 'Cell fixture') => `
+globalThis.__fuselage_cell = {
+	abi: ${CELL_ABI_VERSION},
+	open(kernel) {
+		let nextId = 1;
+		const fns = new Map();
+		const exportFn = (fn) => {
+			const id = nextId++;
+			fns.set(id, fn);
+			return { $fn: id };
+		};
+		const noop = () => undefined;
+		const encoder = (text) => {
+			const out = new Uint8Array(text.length);
+			for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i);
+			return out;
+		};
+		const manifestBody = encoder(JSON.stringify({ name: ${JSON.stringify(manifestName)} }));
+		const branchHandle = {
+			schema: { migrate: exportFn(() => ({ steps: [], duration_ms: 0 })) },
+			packs: {
+				load: exportFn(() => ({ step: exportFn(() => 'loaded') })),
+				restore: exportFn(() => ({ step: exportFn(() => 'loaded') })),
+				capture: exportFn(() => ({ model: '', rows: [], assets: [], next: null })),
+				counts: exportFn(() => ({}))
+			},
+			identity: { founder: exportFn(() => ({ _tag: 'Founded', user: 'u1' })), capture: exportFn(() => ''), restore: exportFn(noop) },
+			integrations: { unpair_sessions: exportFn(noop), status: exportFn(() => ({ state: 'not_found' })), configure: exportFn(() => ({ state: 'not_found' })), restore: exportFn(noop) }
+		};
+		const linksHandle = {
+			port: { send: exportFn(noop), typing: exportFn(noop), request: exportFn(noop), read: exportFn(noop), changed: exportFn(noop) },
+			credentials: { open: exportFn(noop), read: exportFn(noop), write: exportFn(noop) },
+			resume: exportFn(noop),
+			open: exportFn(() => 0),
+			close: exportFn(noop),
+			hook: exportFn(() => null),
+			admin: exportFn(() => null)
+		};
+		const workspaceHandle = {
+			handle: exportFn((req) => {
+				const url = req && req.$request && req.$request.url ? String(req.$request.url) : '';
+				if (url.endsWith('/manifest.webmanifest')) {
+					return {
+						$response: {
+							status: 200,
+							statusText: 'OK',
+							headers: [['content-type', 'application/manifest+json']],
+							body: manifestBody
+						}
+					};
+				}
+				return null;
+			}),
+			render: exportFn(() => null),
+			wake: exportFn(noop),
+			pulse: exportFn(() => false),
+			crons: exportFn(() => []),
+			fire: exportFn(() => ({ ran: false })),
+			park: exportFn(noop),
+			close: exportFn(noop),
+			notify: exportFn(() => false),
+			task: exportFn(() => 'conv-1'),
+			identity: { authority: exportFn(() => null), mint: exportFn(() => null) }
+		};
+		const api = {
+			$handle: 0,
+			fields: {
+				guest_execution: 'source',
+				version: ${version},
+				contract: ${JSON.stringify(contract)},
+				cookies: { session: 'fuselage_session', preview: 'fuselage_preview' },
+				cookie_site: ['SameSite=Lax', 'SameSite=Lax; Secure'],
+				needs_guest: exportFn(() => false),
+				verify: exportFn(noop),
+				describe: exportFn(() => ({ zone: 'UTC', skills: [], pages: [], secrets: [], issues: [], studio: { workspace: {}, models: {}, apps: {}, policies: {}, automations: {} } })),
+				frame_policy: exportFn(() => "frame-ancestors 'none'"),
+				schema: {
+					slice: exportFn(() => ({})),
+					destructive: exportFn(() => []),
+					carry: exportFn(() => [])
+				},
+				activate: exportFn(() => workspaceHandle),
+				branch: exportFn(() => branchHandle),
+				links: exportFn(() => linksHandle)
+			}
+		};
+		return {
+			api,
+			receive(message) {
+				if (!Array.isArray(message) || message[0] !== 'call') return undefined;
+				const fn = fns.get(message[1]);
+				if (!fn) return ['fail', { message: 'missing fn' }];
+				const callId = message[3];
+				Promise.resolve()
+					.then(() => fn(...(message[2] ?? [])))
+					.then(
+						(value) => kernel.send(['resolve', callId, value]),
+						(err) => kernel.send(['reject', callId, { message: String(err) }])
+					);
+				return undefined;
+			},
+			fire() {}
+		};
+	}
+};
 `;
 
-describe('a release served through its cell', () => {
+describe('a release served through its runtime', () => {
 	it.live(
-		"passes the host-api conformance kit over this host's cell, PGlite databases and keys",
+		"passes the host-api conformance kit over this host's ESM runtime, PGlite databases and keys",
 		() =>
 			Effect.gen(function* () {
 				const fs = yield* FileSystem.FileSystem,
@@ -118,13 +215,6 @@ describe('a release served through its cell', () => {
 				yield* fs.writeFileString(path.join(tampered, 'guest.mjs'), '// changed after the build\n', {
 					flag: 'a'
 				});
-				const cell = yield* Effect.acquireRelease(
-					fs
-						.readFileString(path.join(FUSELAGE, 'build', 'cell.js'))
-						.pipe(Effect.map((source) => vm_cell(source, () => {}))),
-					(cell) => Effect.sync(() => cell.close())
-				);
-				expect(cell.api.version).toBe(1);
 				const mod: unknown = yield* Effect.promise(
 					() => import(pathToFileURL(path.join(FUSELAGE, 'build', 'host-api.js')).href)
 				);
@@ -132,34 +222,39 @@ describe('a release served through its cell', () => {
 					typeof mod === 'object' && mod !== null && 'HOST_API' in mod ? mod.HOST_API : mod
 				);
 				expect(esm.version).toBe(2);
+				expect(typeof esm.codeModeLinter).toBe('function');
+				const cell = yield* Effect.acquireRelease(
+					Effect.sync(() => vm_cell(syntheticCell(1, esm.contract), () => {})),
+					(cell) => Effect.sync(() => cell.close())
+				);
+				expect(cell.api.version).toBe(1);
+				expect(cell.api.codeModeLinter).toBeUndefined();
 				const scope = yield* Scope.Scope;
 				const run = yield* FiberSet.makeRuntimePromise<Pristine>();
-				for (const api of [cell.api, esm]) {
-					for (const check of conformance({
-						api,
-						release: { id: `kit-v${api.version}`, artifact: artifact_port(bundle, docs) },
-						tampered: { id: `kit-tampered-v${api.version}`, artifact: artifact_port(tampered, docs) },
-						branches: {
-							// the example host's tenant database: a PGlite over host-api's adapter, as the Host API port
-							database: () =>
-								run(
-									PgliteDb.open().pipe(
-										Scope.provide(scope),
-										Effect.map((client) => {
-											const raw = PgliteDb.make(client);
-											return { raw, port: tenant_db_port(raw) };
-										})
-									)
-								),
-							keys: keys_port(randomBytes(32)),
-							instance: { integration: 'erp', configuration: {} }
-						}
-					}))
-						yield* Effect.tryPromise({
-							try: check.run,
-							catch: (cause) => new Error(`[v${api.version}] ${check.name}: ${String(cause)}`)
-						});
-				}
+				for (const check of conformance({
+					api: esm,
+					release: { id: 'kit-v2', artifact: artifact_port(bundle, docs) },
+					tampered: { id: 'kit-tampered-v2', artifact: artifact_port(tampered, docs) },
+					branches: {
+						// the example host's tenant database: a PGlite over host-api's adapter, as the Host API port
+						database: () =>
+							run(
+								PgliteDb.open().pipe(
+									Scope.provide(scope),
+									Effect.map((client) => {
+										const raw = PgliteDb.make(client);
+										return { raw, port: tenant_db_port(raw) };
+									})
+								)
+							),
+						keys: keys_port(randomBytes(32)),
+						instance: { integration: 'erp', configuration: {} }
+					}
+				}))
+					yield* Effect.tryPromise({
+						try: check.run,
+						catch: (cause) => new Error(`[v2] ${check.name}: ${String(cause)}`)
+					});
 			}).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Pristine.layer]))
 	);
 
@@ -191,22 +286,22 @@ describe('a release served through its cell', () => {
 			);
 			expect(v2Manifest.name).toBe('Cell fixture');
 
-			// v1 cell (`build/cell.js`, no `build/host-api.js`)
+			// v1 cell (`build/cell.js`, no `build/host-api.js`) using a synthetic v1 cell fixture
+			const header = Schema.decodeUnknownSync(
+				Schema.fromJsonString(Schema.Struct({ contract: Schema.String }))
+			)(yield* fs.readFileString(path.join(built, 'bundle', 'artifact.json')));
 			const v1Workspace = path.join(dir, 'v1-workspace'),
 				v1Build = path.join(v1Workspace, 'node_modules', '@norbital-ai', 'fuselage', 'build');
 			yield* fs.makeDirectory(v1Build, { recursive: true });
-			yield* fs.copyFile(path.join(FUSELAGE, 'build', 'cell.js'), path.join(v1Build, 'cell.js'));
+			yield* fs.writeFileString(path.join(v1Build, 'cell.js'), syntheticCell(1, header.contract));
 			yield* fs.copy(path.join(FUSELAGE, 'build', 'docs'), path.join(v1Build, 'docs'));
-			symlinkSync(path.join(FUSELAGE, 'build', 'node'), path.join(v1Build, 'node'), 'dir');
-			symlinkSync(path.join(FUSELAGE, 'build', 'engine'), path.join(v1Build, 'engine'), 'dir');
 			yield* fs.copyFile(EXAMPLE, path.join(v1Workspace, 'norbital.host.ts'));
 			for (const name of [
 				'@norbital-ai/fuselage-server',
 				'@norbital-ai/host-api',
 				'@effect/platform-node',
 				'effect',
-				'pg',
-				'typescript'
+				'pg'
 			]) {
 				const target = path.join(v1Workspace, 'node_modules', name);
 				yield* fs.makeDirectory(path.dirname(target), { recursive: true });
@@ -249,7 +344,9 @@ describe('a release served through its cell', () => {
 			const fs = yield* FileSystem.FileSystem,
 				path = yield* Path.Path;
 			const { dir, built } = yield* fixture;
-			const cell = yield* fs.readFileString(path.join(FUSELAGE, 'build', 'cell.js'));
+			const header = Schema.decodeUnknownSync(
+				Schema.fromJsonString(Schema.Struct({ contract: Schema.String }))
+			)(yield* fs.readFileString(path.join(built, 'bundle', 'artifact.json')));
 			const supported = SUPPORTED_HOST_API_VERSIONS.join(', ');
 			const linkServerDeps = (workspace: string) =>
 				Effect.gen(function* () {
@@ -281,7 +378,7 @@ describe('a release served through its cell', () => {
 				const cellWorkspace = path.join(dir, `cell-speaks-${version}`),
 					cellBuild = path.join(cellWorkspace, 'node_modules', '@norbital-ai', 'fuselage', 'build');
 				yield* fs.makeDirectory(cellBuild, { recursive: true });
-				yield* fs.writeFileString(path.join(cellBuild, 'cell.js'), speaking(cell, version));
+				yield* fs.writeFileString(path.join(cellBuild, 'cell.js'), syntheticCell(version, header.contract));
 				yield* linkServerDeps(cellWorkspace);
 				yield* hostEnv(cellWorkspace);
 				const cellRefusal = yield* Effect.flip(

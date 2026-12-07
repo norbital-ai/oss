@@ -961,7 +961,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 			{#if readonly}
 				<span
 					data-calendar-readonly
-					class="border-border bg-muted/60 text-muted-foreground ml-2 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium"
+					class="border-border bg-muted/60 text-muted-foreground ml-2 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-micro font-medium"
 				>
 					<Icon icon="lucide:lock" class="size-3" />
 					Read-only
@@ -999,7 +999,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 								)}
 							>
 								<div>{d.toLocaleDateString(locale, { weekday: 'short' })}</div>
-								<div class="text-[11px] font-normal opacity-80">{d.getDate()}</div>
+								<div class="text-micro font-normal opacity-80">{d.getDate()}</div>
 							</div>
 						{/each}
 					</div>
@@ -1015,7 +1015,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 						<div class="border-border flex flex-col justify-center border-r px-3 py-2">
 							<span class="truncate text-xs font-medium">{res.label}</span>
 							{#if res.sublabel}
-								<span class="text-muted-foreground truncate text-[11px]">{res.sublabel}</span>
+								<span class="text-muted-foreground truncate text-micro">{res.sublabel}</span>
 							{/if}
 						</div>
 						<div class="relative min-h-12">
@@ -1437,7 +1437,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 				</div>
 
 				{#if dialog._tag === 'edit' && !dialog.editable && dialog.locked_reason !== null}
-					<p class="text-muted-foreground flex items-center gap-1 text-[11px]" data-event-popover-locked>
+					<p class="text-muted-foreground flex items-center gap-1 text-micro" data-event-popover-locked>
 						<Icon icon="lucide:lock" class="size-3 shrink-0" />
 						<span>{dialog.locked_reason}</span>
 					</p>

@@ -39,8 +39,6 @@ export const is_operand = (v: unknown): v is { field: string } | { var: string }
 	const ks = Object.keys(v);
 	return ks.length === 1 && (ks[0] === 'field' || ks[0] === 'var');
 };
-/** A read compares against values: its caller materializes time before decoding. */
-const CLOCK_KEYS = ['today', 'now', 'startOf'];
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** `{ member, field }`: a keyed read's reference to an earlier member's values (`MemberRef`). */
 const isMemberRef = (v: unknown): v is { readonly member: string; readonly field: string } =>
@@ -171,18 +169,13 @@ const val = (
 	v: unknown,
 	path: string,
 	kind?: 'date' | 'instant'
-): Effect.Effect<Arg, StoreError> => {
-	if (Predicate.isObject(v) && Object.keys(v).some((k) => CLOCK_KEYS.includes(k)))
-		return invalid(
-			`${path}: a read takes a value, not ${JSON.stringify(v)}; materialize time before reading`
-		);
-	return is_operand(v)
+): Effect.Effect<Arg, StoreError> =>
+	is_operand(v)
 		? operand(info, f, v, path, false, kind)
 		: Effect.map(literal(kind === undefined ? f : field_info(f.name, { kind }), v, path), (value): Arg => ({
 				_tag: 'Lit',
 				value
 			}));
-};
 export const argument_list = (value: Extract<Pred, { t: 'in' }>['args']): value is readonly Json[] =>
 	EffectArray.isArray(value);
 

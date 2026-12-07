@@ -150,6 +150,38 @@ export const allowedModel = (s: AgentSettings, model: string) => {
 	return first === undefined || s.models.includes(model) ? model : first;
 };
 
+type ModelListing = { readonly models: readonly { readonly id: string }[]; readonly default?: string };
+
+/**
+ * Resolves a model class (`'fast'`, `'default'`, `'strong'`) against administrator settings and catalogs.
+ * Returns `undefined` when no catalog-listed override applies so callers pick their own fallback.
+ */
+export const resolveModelClass = (
+	model: string,
+	s: AgentSettings,
+	catalog: ModelListing | undefined,
+	deciders?: ModelListing
+): string | undefined => {
+	if (catalog === undefined) return undefined;
+	const has = (id: string | null | undefined): id is string =>
+		id != null && catalog.models.some((m) => m.id === id);
+	if (model === 'fast') {
+		if (has(s.system1)) return s.system1;
+		if (deciders !== undefined) {
+			if (has(deciders.default)) return deciders.default;
+			const listedDecider = deciders.models.find((m) => has(m.id));
+			if (listedDecider !== undefined) return listedDecider.id;
+		}
+		return undefined;
+	}
+	if (model === 'strong') {
+		if (has(s.strong)) return s.strong;
+		if (has(s.system2)) return s.system2;
+		return undefined;
+	}
+	return has(s.system2) ? s.system2 : undefined;
+};
+
 const spendLimitError = (tripped: 'workspace' | 'member') =>
 	new FacilityFailure({
 		kind: 'invalid',
@@ -206,24 +238,13 @@ export const AdminAi = Layer.effect(
 			if (model === 'default' && s.system2 === null) return model;
 			if (model === 'strong' && s.strong == null && s.system2 === null) return model;
 			const cat = yield* safeListing(ai.catalog);
-			const has = (id: string | null | undefined): id is string =>
-				id != null && cat.models.some((m) => m.id === id);
-			if (model === 'fast') {
-				if (has(s.system1)) return s.system1;
-				if (Ai.hasSystem1(ai)) {
-					const dec = yield* safeListing(ai.deciders);
-					if (has(dec.default)) return dec.default;
-					const listedDecider = dec.models.find((m) => has(m.id));
-					if (listedDecider !== undefined) return listedDecider.id;
-				}
-				return model;
+			const direct = resolveModelClass(model, s, cat);
+			if (direct !== undefined) return direct;
+			if (model === 'fast' && Ai.hasSystem1(ai)) {
+				const dec = yield* safeListing(ai.deciders);
+				return resolveModelClass(model, s, cat, dec) ?? model;
 			}
-			if (model === 'strong') {
-				if (has(s.strong)) return s.strong;
-				if (has(s.system2)) return s.system2;
-				return model;
-			}
-			return has(s.system2) ? s.system2 : model;
+			return model;
 		});
 		return {
 			...ai,

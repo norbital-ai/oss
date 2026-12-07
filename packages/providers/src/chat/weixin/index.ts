@@ -144,7 +144,11 @@ const fileOf = (
 		}
 	];
 };
-const parse = (raw: Raw, read: (url: string) => Promise<Uint8Array>): Incoming | null => {
+const parse = (
+	raw: Raw,
+	read: (url: string) => Promise<Uint8Array>,
+	now: () => number
+): Incoming | null => {
 	const id = raw.message_id ?? raw.client_id ?? raw.seq,
 		user = raw.from_user_id,
 		items = raw.item_list ?? [];
@@ -158,7 +162,7 @@ const parse = (raw: Raw, read: (url: string) => Promise<Uint8Array>): Incoming |
 	return {
 		id: String(id),
 		thread: user,
-		sent_at: new Date(raw.create_time_ms ?? Date.now()).toISOString(),
+		sent_at: new Date(raw.create_time_ms ?? now()).toISOString(),
 		from: { handle: user, name: null },
 		text,
 		files,
@@ -181,7 +185,8 @@ export const weixin: ChatPlatform<'webhook'> = {
 	],
 	async connect({ accountId = '', token = '', baseUrl = '' }, host) {
 		const base = (baseUrl.trim() || BASE).replace(/\/$/, ''),
-			closing = new AbortController();
+			closing = new AbortController(),
+			now = () => host.now?.() ?? Date.now();
 		/** One iLink call. `idle` answers a deadline passing, which ends a long poll without being a failure. */
 		const post = async (path: string, body: object, ms: number, idle = false): Promise<Answer> => {
 			const deadline = new AbortController(),
@@ -251,7 +256,7 @@ export const weixin: ChatPlatform<'webhook'> = {
 					for (const raw of answer.msgs ?? [])
 						if (raw.from_user_id && raw.context_token)
 							tokens.set(raw.from_user_id, raw.context_token);
-					await host.receive((answer.msgs ?? []).flatMap((raw) => parse(raw, read) ?? []));
+					await host.receive((answer.msgs ?? []).flatMap((raw) => parse(raw, read, now) ?? []));
 					cursor = answer.get_updates_buf || cursor;
 					wait = answer.longpolling_timeout_ms || wait;
 					failures = 0;
@@ -267,9 +272,14 @@ export const weixin: ChatPlatform<'webhook'> = {
 						break;
 					}
 					failures += 1;
-					await sleep(Math.min(500 * 2 ** failures, 30_000), undefined, {
-						signal: closing.signal
-					}).catch(() => undefined);
+					try {
+						await sleep(Math.min(500 * 2 ** failures, 30_000), undefined, {
+							signal: closing.signal
+						});
+					} catch (sleepError) {
+						if (closing.signal.aborted) break;
+						console.warn('[providers] Weixin backoff wait interrupted unexpectedly', sleepError);
+					}
 				}
 		};
 		const running = loop();

@@ -180,7 +180,7 @@ the limits are the trigger's hint); files dropped anywhere on the field upload t
 	<div
 		{@attach dropzone.zone}
 		class={cn(
-			'flex min-h-8 min-w-0 flex-wrap items-center gap-1 rounded-control border border-border-control bg-surface-input p-1 shadow-xs transition-colors',
+			'flex min-h-8 min-w-0 flex-wrap items-center gap-1 rounded-control border border-border-control bg-surface-input p-1 transition-colors',
 			dropzone.dragging && 'border-brand bg-brand-muted/30',
 			invalid && 'border-destructive',
 			disabled && 'opacity-50'

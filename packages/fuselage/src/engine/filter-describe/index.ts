@@ -1514,6 +1514,7 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 				_tag: 'ai.sys_2.infer',
 				args: [
 					{
+						mode: 'multi',
 						model: 'default',
 						system,
 						prompt,
@@ -1669,7 +1670,11 @@ const decodeDescribed = Effect.fnUntraced(function* (
 	const where =
 		q.where === undefined
 			? undefined
-			: yield* decodeWhere(cat, model, materialize(q.where, at)).pipe(Effect.mapError(from_store));
+			: yield* Effect.fromResult(materialize(q.where, at)).pipe(
+					Effect.flatMap((materialized) =>
+						decodeWhere(cat, model, materialized).pipe(Effect.mapError(from_store))
+					)
+				);
 	const keys =
 		q.order_by === undefined
 			? []

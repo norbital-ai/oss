@@ -160,6 +160,10 @@ export function filesystem(roots: ReadonlyMap<string, Held>) {
 		)
 	];
 	const inside = (path: string, root: string) => path === root || path.startsWith(`${root}/`);
+	const isMissingFsError = (cause: unknown): boolean => {
+		const code = Predicate.hasProperty(cause, 'code') ? cause.code : undefined;
+		return code === 'ENOENT' || code === 'ENOTDIR';
+	};
 	/** Canonical installed dependencies remain readable; a package symlink cannot grant access outside node_modules. */
 	const disk = (path: string): string | undefined => {
 		path = resolve(path);
@@ -180,9 +184,13 @@ export function filesystem(roots: ReadonlyMap<string, Held>) {
 			packages.add(real.slice(0, end + '/node_modules'.length));
 			canonical.set(path, real);
 			return real;
-		} catch {
-			if (absent.size >= ABSENT_PATHS) absent.clear();
-			absent.add(path);
+		} catch (cause) {
+			if (isMissingFsError(cause)) {
+				if (absent.size >= ABSENT_PATHS) absent.clear();
+				absent.add(path);
+			} else {
+				Effect.runSync(Effect.logWarning(`filesystem could not resolve ${path}`, cause));
+			}
 			return undefined;
 		}
 	};
@@ -191,7 +199,9 @@ export function filesystem(roots: ReadonlyMap<string, Held>) {
 		if (real === undefined) return null;
 		try {
 			return readFileSync(real, 'utf8');
-		} catch {
+		} catch (cause) {
+			if (!isMissingFsError(cause))
+				Effect.runSync(Effect.logWarning(`filesystem could not read ${real}`, cause));
 			return null;
 		}
 	};
@@ -213,7 +223,9 @@ export function filesystem(roots: ReadonlyMap<string, Held>) {
 		try {
 			const real = disk(path);
 			return real === undefined ? undefined : statSync(real);
-		} catch {
+		} catch (cause) {
+			if (!isMissingFsError(cause))
+				Effect.runSync(Effect.logWarning(`filesystem could not stat ${path}`, cause));
 			return undefined;
 		}
 	};
@@ -265,8 +277,7 @@ export function filesystem(roots: ReadonlyMap<string, Held>) {
 						else if (kind?.isDirectory()) directories.add(e.name);
 					}
 				} catch (cause) {
-					const code = Predicate.hasProperty(cause, 'code') ? cause.code : undefined;
-					if (code !== 'ENOENT' && code !== 'ENOTDIR')
+					if (!isMissingFsError(cause))
 						Effect.runSync(Effect.logWarning(`filesystem could not list ${real}`, cause));
 				}
 			return { files: [...files], directories: [...directories] };

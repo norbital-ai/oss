@@ -485,14 +485,14 @@ export const OlderPage = Schema.Struct({
 
 /** Complete native live-read envelopes; the stream validates every initial and patched image. */
 export const ConversationsReadAnswer = Schema.Struct({ rows: Schema.Array(AgentConversation) });
+export const TranscriptAccess = Schema.Literals(['writable', 'thread', 'automation', 'inspecting']);
+export type TranscriptAccess = typeof TranscriptAccess.Type;
 export const TranscriptReadAnswer = Schema.Struct({
 	rows: Schema.Array(AgentRow),
 	status: Schema.optionalKey(Transcript.fields.status),
 	notify: Schema.optionalKey(Schema.Boolean),
 	from: Schema.optionalKey(Schema.Number),
-	thread: Schema.optionalKey(Schema.Literal(true)),
-	automation: Schema.optionalKey(Schema.Literal(true)),
-	read_only: Schema.optionalKey(Schema.Literal(true)),
+	access: TranscriptAccess,
 	inputs: Schema.optionalKey(Schema.Array(ConversationFile)),
 	outputs: Schema.optionalKey(Schema.Array(ConversationFile))
 });

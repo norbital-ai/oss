@@ -137,15 +137,32 @@ export type RunView =
 	  });
 export const RUN_VIEW_COLUMNS = `id, automation, cause, state, due_at::text AS due_at, started_at::text AS started, progress, output, error, attempts, results, input, actor, starter, trigger,
 	(SELECT coalesce(u.name, u.email) FROM sys_user u WHERE u.id::text = coalesce(trigger->'actor'->>'id', trigger->'actor'->>'member')) AS trigger_name`;
-const triggerView = (row: RunViewRow): RunTriggerView | null =>
-	row.trigger?.kind === 'person'
-		? {
-				kind: 'person',
-				ref: actor_ref(row.trigger.actor),
-				name: row.trigger_name,
-				...(row.trigger.agent === undefined ? {} : { agent: true as const })
-			}
-		: row.trigger;
+const triggerView = (row: RunViewRow): RunTriggerView | null => {
+	if (row.trigger?.kind === 'person')
+		return {
+			kind: 'person',
+			ref: actor_ref(row.trigger.actor),
+			name: row.trigger_name,
+			...(row.trigger.agent === undefined ? {} : { agent: row.trigger.agent })
+		};
+	if (
+		row.trigger === null &&
+		row.automation === 'agent.turn' &&
+		typeof row.input === 'object' &&
+		row.input !== null &&
+		!Array.isArray(row.input) &&
+		'conversation' in row.input &&
+		typeof row.input.conversation === 'string'
+	)
+		return {
+			kind: 'system',
+			cause: 'schedule',
+			key: null,
+			at: storedInstant(row.due_at),
+			by: { conversation: row.input.conversation }
+		};
+	return row.trigger;
+};
 export function run_view(authority: Authority, row: RunViewRow, brief = false): RunView | null {
 	const base: RunViewBase = {
 		id: row.id,

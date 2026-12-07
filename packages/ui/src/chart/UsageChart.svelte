@@ -196,7 +196,7 @@
 		{#if hover !== null && length > 0}
 			<!-- Beside the sample under the pointer, over the plot: reading a point never moves the chart. -->
 			<div
-				class="pointer-events-none absolute top-0 z-10 flex flex-col gap-0.5 rounded-md border border-border bg-popover px-2.5 py-1.5 text-xs tabular-nums shadow-md"
+				class="pointer-events-none absolute top-0 z-10 flex flex-col gap-0.5 rounded-md border border-border bg-popover px-2.5 py-1.5 text-xs tabular-nums"
 				data-usage-chart-readout
 				style:left={hoverFraction <= 0.5 ? `calc(${hoverFraction * 100}% + 10px)` : undefined}
 				style:right={hoverFraction > 0.5 ? `calc(${(1 - hoverFraction) * 100}% + 10px)` : undefined}

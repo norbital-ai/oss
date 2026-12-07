@@ -889,7 +889,8 @@ describe('model effects and starts', () => {
 					cause: 'effect',
 					model: 'quotes',
 					verb: 'delete',
-					records: [first]
+					records: [first],
+					by: { automation: 'quotes.effect.delete', run: expect.any(String) }
 				});
 				expect(
 					yield* w.sql(`SELECT state, cause FROM sys_run WHERE automation = 'classify'`)
@@ -1019,10 +1020,24 @@ describe('a run is the system holding its policies; its trigger records who star
 				// every run is the system identity, whoever triggered it
 				expect(runs.map((c) => c.ctx.actor.kind)).toEqual(['system', 'system', 'system']);
 				expect(runs.map((c) => c.ctx.run?.trigger)).toEqual([
-					{ kind: 'system', cause: 'effect', model: 'quotes', verb: 'create', records: [id] },
+					{
+						kind: 'system',
+						cause: 'effect',
+						model: 'quotes',
+						verb: 'create',
+						records: [id],
+						by: { automation: 'quotes.effect.create', run: expect.any(String) }
+					},
 					{ kind: 'person', actor: starter.actor, agent: { conversation: 'c1' } },
 					{ kind: 'system', cause: 'schedule', key: null, at: expect.any(String) }
 				]);
+				const listed = yield* w.r.view(yield* w.e.authority(starter), manual);
+				expect(listed._tag === 'Some' ? listed.value.trigger : null).toEqual({
+					kind: 'person',
+					ref: expect.stringMatching(/^member:/),
+					name: expect.any(String),
+					agent: { conversation: 'c1' }
+				});
 				expect(
 					yield* w.sql(
 						`SELECT cause, state, error->>'code' AS code, trigger->>'kind' AS kind FROM sys_run WHERE automation = 'retitle' ORDER BY cause DESC, id = 'orphan'`

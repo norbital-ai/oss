@@ -92,6 +92,7 @@ export const to_hex = (bytes: Uint8Array): string => {
 	for (const b of bytes) out += HEX[b];
 	return out;
 };
+/** Computes the synchronous SHA-256 digest of a UTF-8 string or byte buffer as 64 lowercase hexadecimal characters. */
 export const sha256_hex = (input: string | Uint8Array): string => to_hex(sha256(input));
 /** Canonical JSON: keys sorted, absent members dropped, so equal values hash equal whatever their key order. */
 export const canonical = (v: unknown): string =>

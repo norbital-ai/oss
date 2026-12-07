@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import { fileURLToPath } from 'node:url';
-import { Effect, FileSystem, Path, Queue, Schema, Stream } from 'effect';
+import { Effect, FileSystem, Path, Predicate, Queue, Schema, Stream } from 'effect';
 import { watch } from 'node:fs';
 import { createHash } from 'node:crypto';
 import {
@@ -78,15 +78,63 @@ const seedInputs = Effect.fn('fuselage.seedInputs')(function* (root: string, sch
  * replaced whole and written last. A reader that resolves `release.json` and then reads its parts either sees that
  * build or finds a part whose digest no longer matches (a later build swapped it in), and reads again.
  */
-/** Whether `pid` names a running process. */
+/** Whether `pid` names a running process (`EPERM` means the process exists under another UID). */
 const alive = (pid: number) => {
 	try {
 		process.kill(pid, 0);
 		return true;
-	} catch {
-		return false;
+	} catch (cause) {
+		return Predicate.hasProperty(cause, 'code') && cause.code === 'EPERM';
 	}
 };
+/** Acquires one exclusive pid-lock file from `lockFiles`, taking over stale dead-pid files, then runs `body`. */
+const holdingPidLocks = <A, E, R>(
+	lockFiles: readonly string[],
+	body: Effect.Effect<A, E, R>
+): Effect.Effect<A, E | PlatformError, R | FileSystem.FileSystem | Path.Path> =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem,
+			path = yield* Path.Path;
+		for (const dir of new Set(lockFiles.map((file) => path.dirname(file))))
+			yield* fs.makeDirectory(dir, { recursive: true });
+		const tryClaim = (lock: string): Effect.Effect<boolean, PlatformError> =>
+			fs.writeFileString(lock, String(process.pid), { flag: 'wx' }).pipe(
+				Effect.as(true),
+				Effect.catchTag('PlatformError', (error) =>
+					error.reason._tag === 'AlreadyExists' ? Effect.succeed(false) : Effect.fail(error)
+				)
+			);
+		const acquire: Effect.Effect<string, PlatformError> = Effect.gen(function* () {
+			for (const lock of lockFiles) {
+				if (yield* tryClaim(lock)) return lock;
+				const holder = yield* fs.readFileString(lock).pipe(
+					Effect.catchTag('PlatformError', (error) =>
+						error.reason._tag === 'NotFound' ? Effect.succeed('') : Effect.fail(error)
+					)
+				);
+				const pid = Number(holder.trim());
+				if (Number.isInteger(pid) && pid > 0 && alive(pid)) continue;
+				yield* fs.remove(lock, { force: true }).pipe(
+					Effect.catchTag('PlatformError', (error) =>
+						error.reason._tag === 'NotFound' ? Effect.void : Effect.fail(error)
+					)
+				);
+				if (yield* tryClaim(lock)) return lock;
+			}
+			yield* Effect.sleep('250 millis');
+			return yield* acquire;
+		});
+		return yield* Effect.acquireUseRelease(
+			acquire,
+			() => body,
+			(lock) =>
+				fs.remove(lock, { force: true }).pipe(
+					Effect.catchTag('PlatformError', (error) =>
+						error.reason._tag === 'NotFound' ? Effect.void : Effect.logWarning(error)
+					)
+				)
+		);
+	});
 /**
  * Optional cross-process concurrency cap (`FUSELAGE_BUILD_SLOTS_DIR` + `FUSELAGE_BUILD_SLOTS`, set by `env start`'s watcher
  * supervisor) so steady-state rebuilds across all running template watchers stay bounded (default 2).
@@ -104,49 +152,12 @@ export const holdingBuildSlot = <A, E, R>(
 		config.slots !== undefined && Number.isInteger(config.slots) && config.slots > 0
 			? config.slots
 			: 2;
-	return Effect.gen(function* () {
-		const fs = yield* FileSystem.FileSystem,
-			path = yield* Path.Path;
-		yield* fs.makeDirectory(slotsDir, { recursive: true });
-		const tryClaim = (slot: string): Effect.Effect<boolean, PlatformError> =>
-			fs.writeFileString(slot, String(process.pid), { flag: 'wx' }).pipe(
-				Effect.as(true),
-				Effect.catchTag('PlatformError', (error) =>
-					error.reason._tag === 'AlreadyExists' ? Effect.succeed(false) : Effect.fail(error)
-				)
-			);
-		const acquire: Effect.Effect<string, PlatformError> = Effect.gen(function* () {
-			for (let i = 0; i < count; i++) {
-				const slot = path.join(slotsDir, `slot-${i}.lock`);
-				if (yield* tryClaim(slot)) return slot;
-				const holder = yield* fs.readFileString(slot).pipe(
-					Effect.catchTag('PlatformError', (error) =>
-						error.reason._tag === 'NotFound' ? Effect.succeed('') : Effect.fail(error)
-					)
-				);
-				const pid = Number(holder.trim());
-				if (Number.isInteger(pid) && pid > 0 && alive(pid)) continue;
-				yield* fs.remove(slot, { force: true }).pipe(
-					Effect.catchTag('PlatformError', (error) =>
-						error.reason._tag === 'NotFound' ? Effect.void : Effect.fail(error)
-					)
-				);
-				if (yield* tryClaim(slot)) return slot;
-			}
-			yield* Effect.sleep('250 millis');
-			return yield* acquire;
-		});
-		return yield* Effect.acquireUseRelease(
-			acquire,
-			() => build,
-			(slot) =>
-				fs.remove(slot, { force: true }).pipe(
-					Effect.catchTag('PlatformError', (error) =>
-						error.reason._tag === 'NotFound' ? Effect.void : Effect.logWarning(error)
-					)
-				)
-		);
-	});
+	return Effect.flatMap(Path.Path, (path) =>
+		holdingPidLocks(
+			Array.from({ length: count }, (_, i) => path.join(slotsDir, `slot-${i}.lock`)),
+			build
+		)
+	);
 };
 /**
  * One build of a workspace at a time: `.norbital/.building` holds the building process's pid, created exclusively. A
@@ -154,47 +165,9 @@ export const holdingBuildSlot = <A, E, R>(
  * dead holder's marker is taken over.
  */
 const holdingBuild = <A, E, R>(dir: string, build: Effect.Effect<A, E, R>) =>
-	Effect.gen(function* () {
-		const fs = yield* FileSystem.FileSystem,
-			path = yield* Path.Path,
-			marker = path.join(dir, '.norbital', '.building');
-		yield* fs.makeDirectory(path.dirname(marker), { recursive: true });
-		const hold: Effect.Effect<void, PlatformError> = fs
-			.writeFileString(marker, String(process.pid), { flag: 'wx' })
-			.pipe(
-				Effect.catchTag('PlatformError', (error) => {
-					if (error.reason._tag !== 'AlreadyExists') return Effect.fail(error);
-					return fs.readFileString(marker).pipe(
-						Effect.catchTag('PlatformError', (readError) =>
-							readError.reason._tag === 'NotFound' ? Effect.succeed('') : Effect.fail(readError)
-						),
-						Effect.flatMap((holder) => {
-							const pid = Number(holder.trim());
-							return Number.isInteger(pid) && pid > 0 && alive(pid)
-								? Effect.sleep('250 millis')
-								: fs.remove(marker, { force: true }).pipe(
-										Effect.catchTag('PlatformError', (removeError) =>
-											removeError.reason._tag === 'NotFound'
-												? Effect.void
-												: Effect.fail(removeError)
-										)
-									);
-						}),
-						Effect.andThen(Effect.suspend(() => hold))
-					);
-				})
-			);
-		return yield* Effect.acquireUseRelease(
-			hold,
-			() => holdingBuildSlot(build),
-			() =>
-				fs.remove(marker, { force: true }).pipe(
-					Effect.catchTag('PlatformError', (error) =>
-						error.reason._tag === 'NotFound' ? Effect.void : Effect.logWarning(error)
-					)
-				)
-		);
-	});
+	Effect.flatMap(Path.Path, (path) =>
+		holdingPidLocks([path.join(dir, '.norbital', '.building')], holdingBuildSlot(build))
+	);
 export type BuildOptions = {
 	log?: Log;
 	/** `fuselage dev` serves the internal SPA from source: an edit in its graph alone keeps the browser build. */

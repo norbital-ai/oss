@@ -127,7 +127,14 @@ it('renders a Code Mode run_js step as one contiguous linear rail with collapsed
 	host.remove();
 });
 
-it('renders dynamic flat ResultView for composed { table, totals } with zero nested accordions and JSON toggle', async () => {
+it('renders dynamic flat ResultView for single-encoded wire run_js output (with optional logs/warnings) and JSON toggle', async () => {
+	const payload = JSON.stringify({
+		table: [
+			{ company: 'Client', score: 20, risk: 'high risk' },
+			{ company: 'Two jobs', score: 80, risk: 'watch' }
+		],
+		totals: { contacts: 3, projects: 4, activities: 2 }
+	});
 	const step: AgentRow = {
 		id: 'cm-res',
 		seq: 1,
@@ -136,20 +143,12 @@ it('renders dynamic flat ResultView for composed { table, totals } with zero nes
 		state: null,
 		tag: null,
 		tool: {
-			behavior: {},
+			behavior: { data: true },
 			name: 'run_js',
 			failed: false,
 			ms: 42,
 			args: JSON.stringify({ code: 'return { table: [], totals: {} };' }),
-			result: JSON.stringify(
-				JSON.stringify({
-					table: [
-						{ company: 'Client', score: 20, risk: 'high risk' },
-						{ company: 'Two jobs', score: 80, risk: 'watch' }
-					],
-					totals: { contacts: 3, projects: 4, activities: 2 }
-				})
-			),
+			result: `${payload}\n\nLogs:\ncomputed 2 rows`,
 			trace: []
 		}
 	};
@@ -169,6 +168,73 @@ it('renders dynamic flat ResultView for composed { table, totals } with zero nes
 	resultPane.querySelector<HTMLButtonElement>('[data-result-raw-toggle]')?.click();
 	await tick();
 	expect(resultPane.querySelector('[data-result-json]')?.textContent).toContain('"contacts": 3');
+	// Plain single-encoded JSON (no Logs suffix) — the exact shape `clip(formatCodeModeSuccess(...))` emits
+	const plainStep: AgentRow = {
+		...step,
+		id: 'cm-plain',
+		tool: {
+			behavior: { data: true },
+			name: 'run_js',
+			failed: false,
+			ms: 42,
+			args: JSON.stringify({ code: 'return { table: [], totals: {} };' }),
+			result: payload,
+			trace: []
+		}
+	};
+	await unmount(view);
+	const view2 = mount(Steps, {
+		target: host,
+		props: { ctx: { ui: { kinds: {} } }, steps: [plainStep], t: (key: string) => key, opened: new SvelteSet(['cm-plain']) }
+	});
+	await tick();
+	expect(host.querySelector('[data-step-pane="data"] [data-result-view="composed"]')).not.toBeNull();
+	await unmount(view2);
+	host.remove();
+});
+
+it('renders wait steps in a compact tool view instead of raw StructuredData tables or Null fields', async () => {
+	const step: AgentRow = {
+		id: 'wait-1',
+		seq: 1,
+		role: 'tool',
+		text: '',
+		state: null,
+		tag: null,
+		tool: {
+			behavior: {},
+			name: 'wait',
+			failed: false,
+			ms: 120_000,
+			args: JSON.stringify({ jobs: ['77d0e0c3-6534-548d-a30a-3de6343bfd1f'], seconds: 120 }),
+			result: JSON.stringify({
+				settled: null,
+				running: [
+					{
+						id: '77d0e0c3-6534-548d-a30a-3de6343bfd1f',
+						automation: 'statutory_research',
+						cause: 'start',
+						status: 'running',
+						error: null
+					}
+				]
+			})
+		}
+	};
+	const host = document.body.appendChild(document.createElement('div'));
+	const view = mount(Steps, {
+		target: host,
+		props: { ctx: { ui: { kinds: {} } }, steps: [step], t: (key: string) => key, opened: new SvelteSet(['wait-1']) }
+	});
+	await tick();
+	const waitView = host.querySelector('[data-tool-view="wait"]');
+	expect(waitView).not.toBeNull();
+	expect(waitView?.textContent).toContain('Statutory research');
+	expect(waitView?.textContent).toContain('running');
+	expect(waitView?.textContent).toContain('77d0e0c3');
+	expect(waitView?.textContent).not.toContain('Settled');
+	expect(waitView?.textContent).not.toContain('Null');
+	expect(host.querySelector('[data-step-pane="data"]')).toBeNull();
 	await unmount(view);
 	host.remove();
 });

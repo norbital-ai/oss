@@ -20,6 +20,7 @@
 		type UiContext
 	} from '@norbital-ai/ui';
 	import type { AgentRow } from '../../protocol/wire.ts';
+	import { humanise } from '../i18n.ts';
 	import ResultView from './ResultView.svelte';
 	import {
 		compressTraceFlow,
@@ -53,20 +54,19 @@
 		if (tool.failed || out['error'] !== undefined) {
 			return { answer: undefined, consoleText: '' };
 		}
-		if (typeof data === 'string') {
-			const logsIdx = data.indexOf('\n\nLogs:\n');
-			const beforeLogs = logsIdx === -1 ? data : data.slice(0, logsIdx);
-			const consoleText = logsIdx === -1 ? '' : data.slice(logsIdx + '\n\nLogs:\n'.length);
-			const warnIdx = beforeLogs.indexOf('\n\nWarnings:\n');
-			const head = warnIdx === -1 ? beforeLogs : beforeLogs.slice(0, warnIdx);
-			if (head === '' || head.startsWith('Logs:\n')) {
-				const pureLogs = head.startsWith('Logs:\n') ? head.slice('Logs:\n'.length) : consoleText;
-				return { answer: undefined, consoleText: pureLogs };
-			}
-			const decoded = parse(head);
-			return { answer: decoded !== null ? decoded : head, consoleText };
+		const source = typeof data === 'string' ? data : (tool.result ?? '');
+		if (source === '') return { answer: undefined, consoleText: '' };
+		const logsIdx = source.indexOf('\n\nLogs:\n');
+		const beforeLogs = logsIdx === -1 ? source : source.slice(0, logsIdx);
+		const consoleText = logsIdx === -1 ? '' : source.slice(logsIdx + '\n\nLogs:\n'.length);
+		const warnIdx = beforeLogs.indexOf('\n\nWarnings:\n');
+		const head = (warnIdx === -1 ? beforeLogs : beforeLogs.slice(0, warnIdx)).trim();
+		if (head === '' || head === 'null' || head.startsWith('Logs:\n')) {
+			const pureLogs = head.startsWith('Logs:\n') ? head.slice('Logs:\n'.length) : consoleText;
+			return { answer: undefined, consoleText: pureLogs };
 		}
-		return { answer: undefined, consoleText: '' };
+		const decoded = parse(head);
+		return { answer: decoded !== null ? decoded : head, consoleText };
 	});
 	let rawResult = $state(false);
 	/** A compact diff's two sides: kept and `-` lines before, kept and `+` lines after; an `@@` line stands in both. */
@@ -334,7 +334,9 @@
 			<ul class="grid gap-1 rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-1.5 text-micro" data-tool-diagnostics>
 				{#each diagnostics as diag, idx (idx)}
 					<li class="flex min-w-0 gap-2 text-destructive">
-						<span class="shrink-0 font-mono">{text(diag['code'])}</span>
+						<span class="shrink-0 font-mono">
+							{text(diag['code'])}{typeof diag['line'] === 'number' ? ` L${diag['line']}` : ''}
+						</span>
 						<span class="min-w-0 break-words">{text(diag['message'])}</span>
 					</li>
 				{/each}
@@ -404,6 +406,94 @@
 					{/if}
 				</div>
 			</details>
+		{/if}
+	</div>
+{:else if tool.name === 'wait'}
+	{@const settled = object(out['settled']) ? out['settled'] : null}
+	{@const activeItems = [...list(out['running']), ...list(out['pending'])]}
+	{@const runningCount = typeof out['running'] === 'number' ? out['running'] : 0}
+	{@const report = text(out['report'])}
+	{@const waitError = text(out['error'])}
+	{@const note = text(out['note'])}
+	{@const itemLabel = (item: Obj) => {
+		const rawName = text(item['automation']) || text(item['tool']) || text(item['name']);
+		if (rawName !== '') return humanise(rawName);
+		const id = text(item['id']);
+		return id !== '' ? id.slice(0, 8) : t('Background task');
+	}}
+	{@const itemError = (item: Obj) => {
+		const e = item['error'];
+		if (typeof e === 'string') return e;
+		if (object(e)) return text(e['message']);
+		return '';
+	}}
+	<div class="grid min-w-0 grid-cols-1 gap-1 py-0.5 text-micro" data-tool-view="wait">
+		{#if settled !== null}
+			{@const status = text(settled['status']) || 'done'}
+			{@const errMsg = itemError(settled)}
+			{@const failedItem = status === 'failed' || errMsg !== ''}
+			{@const id = text(settled['id'])}
+			<div class="flex min-w-0 items-center gap-2 py-0.5" data-wait-settled>
+				<Icon
+					name={failedItem ? 'lucide:circle-alert' : 'lucide:check'}
+					class="size-3.5 shrink-0 {failedItem ? 'text-destructive' : 'text-muted-foreground'}"
+				/>
+				<span class="min-w-0 truncate font-medium {failedItem ? 'text-destructive' : 'text-foreground'}">
+					{itemLabel(settled)}
+				</span>
+				<span
+					class="shrink-0 rounded px-1.5 py-0 font-mono text-tiny {failedItem
+						? 'bg-destructive/10 text-destructive'
+						: 'bg-muted text-muted-foreground'}"
+				>
+					{status}
+				</span>
+				{#if id !== ''}
+					<span class="ml-auto shrink-0 font-mono text-tiny text-muted-foreground/70" title={id}>
+						{id.slice(0, 8)}
+					</span>
+				{/if}
+			</div>
+			{#if errMsg !== ''}
+				<p class="min-w-0 break-words pl-5.5 text-destructive">{errMsg}</p>
+			{/if}
+		{/if}
+		{#if activeItems.length > 0}
+			<ul class="grid min-w-0 gap-1" data-wait-running>
+				{#each activeItems as item, idx (text(item['id']) || idx)}
+					{@const status = text(item['status']) || 'running'}
+					{@const id = text(item['id'])}
+					{@const cause = text(item['cause'])}
+					<li class="flex min-w-0 items-center gap-2 py-0.5">
+						<Icon name="lucide:clock" class="size-3.5 shrink-0 text-muted-foreground" />
+						<span class="min-w-0 truncate font-medium text-foreground">{itemLabel(item)}</span>
+						<span class="shrink-0 rounded bg-muted px-1.5 py-0 font-mono text-tiny text-muted-foreground">
+							{status}
+						</span>
+						{#if cause !== ''}
+							<span class="shrink-0 text-muted-foreground/75">{cause}</span>
+						{/if}
+						{#if id !== ''}
+							<span class="ml-auto shrink-0 font-mono text-tiny text-muted-foreground/70" title={id}>
+								{id.slice(0, 8)}
+							</span>
+						{/if}
+					</li>
+				{/each}
+			</ul>
+		{/if}
+		{#if report !== '' || runningCount > 0}
+			<p class="text-muted-foreground" data-wait-subagent>
+				{report === 'arrived'
+					? t('Report arrived')
+					: `${runningCount} ${t('running')}`}
+			</p>
+		{/if}
+		{#if waitError !== ''}
+			<p class="min-w-0 break-words text-destructive">{waitError}</p>
+		{/if}
+		{#if note !== ''}
+			<p class="min-w-0 break-words text-muted-foreground">{note}</p>
 		{/if}
 	</div>
 {:else if tool.name === 'describe_workspace'}

@@ -4,6 +4,7 @@ import type {
 	EngineActorSchema,
 	RunTriggerSchema,
 	RunTriggerViewSchema,
+	TriggerBySchema,
 	WriteOutcome,
 	Outcome as ActOutcomeSchema,
 	Written as WrittenSchema
@@ -127,6 +128,8 @@ export type MemberActor = Extract<EngineActor, { kind: 'member' }>;
 export type EngineActor = typeof EngineActorSchema.Type;
 /** The decl `RunTrigger` with names erased (`sys_run.trigger`): who or what started an automation run. */
 export type RunTrigger = typeof RunTriggerSchema.Type;
+/** Caller reference on a system trigger (`effect`, `write`, `schedule`). */
+export type TriggerBy = typeof TriggerBySchema.Type;
 /** A run's trigger as the ledger shows it (decl `RunTriggerView`): a person by actor ref and display name. */
 export type RunTriggerView = typeof RunTriggerViewSchema.Type;
 /** One read arm of one layer of one output: its policy's row filter; arms of every held policy union. */
@@ -184,10 +187,16 @@ export type Authority = {
 	/** Set on a render grant's requests (`RenderGrants`): the run's reads, every write and start stripped. */
 	render?: true;
 	/**
-	 * Set inside an automation or effect run (runs/index.ts `invoke`): the run's chain depth and the holder it runs as,
-	 * which the model effects its writes queue run as, one deeper (`writerOf`).
+	 * Set inside an automation or effect run (runs/index.ts `invoke`): the run's chain depth, identity and the holder
+	 * it runs as, which the model effects and write triggers its writes queue chain from (`writerOf`).
 	 */
-	run?: { readonly depth: number; readonly holder: Holder };
+	run?: {
+		readonly depth: number;
+		readonly holder: Holder;
+		readonly id?: string;
+		readonly automation?: string;
+		readonly durable?: boolean;
+	};
 	models: { readonly [model: string]: ModelAuthority };
 	automations: readonly string[];
 	capabilities: {

@@ -1,5 +1,5 @@
-// Composable clipboard behavior with async Clipboard API + legacy textarea fallback and
-// auto-resetting `copied` state. Used directly by `CopyText` and exported for tenant copy buttons.
+// Composable clipboard behavior with async Clipboard API and auto-resetting `copied` state.
+// Used directly by `CopyText` and exported for tenant copy buttons.
 import { onDestroy } from 'svelte';
 
 /** Options for `create_clipboard`. */
@@ -15,26 +15,8 @@ export type ClipboardOptions = {
 /** Return value of `create_clipboard`. */
 export type Clipboard = ReturnType<typeof create_clipboard>;
 
-function legacyCopy(value: string): boolean {
-	if (typeof document === 'undefined') return false;
-	const area = document.createElement('textarea');
-	area.value = value;
-	area.setAttribute('readonly', '');
-	area.style.position = 'fixed';
-	area.style.inset = '0 auto auto -9999px';
-	document.body.appendChild(area);
-	area.select();
-	try {
-		return document.execCommand('copy');
-	} catch {
-		return false;
-	} finally {
-		area.remove();
-	}
-}
-
 /**
- * Headless clipboard copy behavior with transient `copied` indicator and embedded-frame fallback.
+ * Headless clipboard copy behavior with transient `copied` indicator.
  */
 export function create_clipboard(options: ClipboardOptions) {
 	let copied = $state(false);
@@ -49,15 +31,13 @@ export function create_clipboard(options: ClipboardOptions) {
 	async function copy(override?: string): Promise<boolean> {
 		const value = override ?? (typeof options.text === 'function' ? options.text() : options.text);
 		let ok = false;
-		try {
-			if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+		if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+			try {
 				await navigator.clipboard.writeText(value);
 				ok = true;
-			} else {
-				ok = legacyCopy(value);
+			} catch (error) {
+				console.warn('[ui] Clipboard write failed', error);
 			}
-		} catch {
-			ok = legacyCopy(value);
 		}
 		if (disposed) return ok;
 		if (timer !== undefined) clearTimeout(timer);

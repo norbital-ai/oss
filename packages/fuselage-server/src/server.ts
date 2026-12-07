@@ -32,8 +32,11 @@ import {
 	ArtifactHeader,
 	client_page,
 	type HostApi,
+	type HostApiV1,
+	type HostApiV2,
 	HOST_LIMITS,
 	HostApiFailure,
+	type HostProtocolRegistry,
 	is_off,
 	off,
 	type Release,
@@ -44,6 +47,7 @@ import {
 } from '@norbital-ai/host-api';
 import {
 	artifact_port,
+	cell_api,
 	cell_version,
 	cron_clock,
 	esm_api,
@@ -73,6 +77,8 @@ export type ServeOptions = {
 	readonly founder?: string;
 	/** A seed pack of the release by name (`base`), loaded into an empty database. */
 	readonly seed?: string;
+	/** Optional draft workspace directory exposed through `WorkspacePort`. */
+	readonly draftDir?: string;
 	readonly maxConcurrent?: number;
 	readonly log?: (line: string) => void;
 };
@@ -83,6 +89,38 @@ export class ServerError extends Schema.TaggedError<ServerError>()('ServerError'
 	message: Schema.String
 }) {}
 const refuse = (message: string) => new ServerError({ code: 'invalid_spec', message });
+
+/** Exhaustive compile-time-checked protocol dispatch across all supported HOST_API major versions. */
+const HOST_PROTOCOLS = {
+	1: {
+		version: 1,
+		decode: (raw: unknown) => cell_api(raw),
+		adapt: (api: HostApiV1): HostApi => api
+	},
+	2: {
+		version: 2,
+		decode: (raw: unknown) => esm_api(raw),
+		adapt: (api: HostApiV2): HostApi => api
+	}
+} as const satisfies HostProtocolRegistry<HostApi>;
+
+const dispatchProtocol = (raw: unknown, minVersion: number, supported: string): HostApi => {
+	const version = cell_version(raw);
+	if (version === undefined)
+		throw refuse(
+			`The release did not declare a HOST_API version; this server serves HOST_API ${supported}`
+		);
+	if (!supports(version) || version < minVersion)
+		throw refuse(
+			`The release speaks HOST_API ${version}; this server serves HOST_API ${supported}`
+		);
+	switch (version) {
+		case 1:
+			return HOST_PROTOCOLS[1].adapt(HOST_PROTOCOLS[1].decode(raw));
+		case 2:
+			return HOST_PROTOCOLS[2].adapt(HOST_PROTOCOLS[2].decode(raw));
+	}
+};
 
 /** One HOST_API call; a rejection is the release's encoded `HostApiFailure`, anything else an internal failure. */
 const call = <A>(work: (signal: AbortSignal) => Promise<A>) =>
@@ -192,18 +230,12 @@ export const ServerLive = (options: ServeOptions) =>
 					catch: (cause) => refuse(`The release's host-api module did not load: ${String(cause)}`)
 				});
 				const raw = typeof mod === 'object' && mod !== null && 'HOST_API' in mod ? mod.HOST_API : mod;
-				const version = cell_version(raw);
-				if (version === undefined)
-					return yield* refuse(
-						`The release did not declare a HOST_API version; this server serves HOST_API ${supported}`
-					);
-				if (!supports(version) || version < 2)
-					return yield* refuse(
-						`The release speaks HOST_API ${version}; this server serves HOST_API ${supported}`
-					);
 				api = yield* Effect.try({
-					try: () => esm_api(raw),
-					catch: (cause) => refuse(`The release's host-api export is invalid: ${String(cause)}`)
+					try: () => dispatchProtocol(raw, 2, supported),
+					catch: (cause) =>
+						cause instanceof ServerError
+							? cause
+							: refuse(`The release's host-api export is invalid: ${String(cause)}`)
 				});
 			} else {
 				const source = yield* fs
@@ -215,16 +247,20 @@ export const ServerLive = (options: ServeOptions) =>
 					);
 				const cell = yield* Effect.acquireRelease(
 					Effect.try({
-						try: () => vm_cell(source, (_error, line) => log(`[cell] ${line}`)),
-						catch: (cause) => refuse(`The release's cell did not open: ${String(cause)}`)
+						try: () =>
+							vm_cell(
+								source,
+								(_error, line) => log(`[cell] ${line}`),
+								(decoded) => dispatchProtocol(decoded, 1, supported)
+							),
+						catch: (cause) =>
+							cause instanceof ServerError
+								? cause
+								: refuse(`The release's cell did not open: ${String(cause)}`)
 					}),
 					(cell) => Effect.sync(() => cell.close())
 				);
 				api = cell.api;
-				if (!supports(api.version))
-					return yield* refuse(
-						`The release speaks HOST_API ${api.version}; this server serves HOST_API ${supported}`
-					);
 			}
 			if (api.contract !== header.contract)
 				return yield* refuse('The release was not built by its pinned Fuselage; rebuild it with that release');
@@ -328,7 +364,7 @@ export const ServerLive = (options: ServeOptions) =>
 					)
 			});
 			const mcp = yield* mcp_port;
-			const draftDir = process.env.FUSELAGE_DRAFT_DIR?.trim();
+			const draftDir = options.draftDir?.trim();
 			const draftPort: import('@norbital-ai/host-api').WorkspacePort | undefined =
 				draftDir !== undefined && draftDir !== ''
 					? (() => {
@@ -354,42 +390,21 @@ export const ServerLive = (options: ServeOptions) =>
 									if (clean.includes('..')) return null;
 									try {
 										return await readFile(join(root, clean), 'utf8');
-									} catch {
-										return null;
+									} catch (error: unknown) {
+										if (
+											typeof error === 'object' &&
+											error !== null &&
+											'code' in error &&
+											(error.code === 'ENOENT' || error.code === 'EISDIR')
+										)
+											return null;
+										throw error;
 									}
 								}
 							};
 						})()
 					: undefined;
-			const codeModeLinter = yield* Effect.tryPromise({
-				try: async () => {
-					const mod: unknown = await import(
-						pathToFileURL(join(fuselage, 'node', 'code-mode-ts-lint.js')).href
-					);
-					if (
-						typeof mod !== 'object' ||
-						mod === null ||
-						!('createTsCodeModeLinter' in mod) ||
-						typeof mod.createTsCodeModeLinter !== 'function'
-					) {
-						throw new Error('code-mode-ts-lint.js does not export createTsCodeModeLinter');
-					}
-					const fn: unknown = mod.createTsCodeModeLinter();
-					if (typeof fn !== 'function') {
-						throw new Error('createTsCodeModeLinter did not return a function');
-					}
-					return (
-						code: string,
-						opts: {
-							readonly sdkDts: string;
-							readonly http: boolean;
-							readonly allowMultiMutation?: boolean;
-							readonly inputNames?: readonly string[];
-						}
-					) => fn(code, opts);
-				},
-				catch: (cause) => refuse(`Failed to load Code Mode linter: ${String(cause)}`)
-			});
+			const codeModeLinter = api.codeModeLinter;
 			const workspace = yield* Effect.acquireRelease(
 				call((signal) =>
 					api.activate(
@@ -418,7 +433,7 @@ export const ServerLive = (options: ServeOptions) =>
 							agent: {
 								...(serving.host_tools === undefined ? {} : { host_tools: serving.host_tools }),
 								...(draftPort === undefined ? {} : { draft: async () => draftPort }),
-								codeModeLinter
+								...(codeModeLinter === undefined ? {} : { codeModeLinter })
 							}
 						},
 						{ signal }

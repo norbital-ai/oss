@@ -138,27 +138,26 @@ export const routeChanges = Effect.fn('Fuselage.routeChanges')(function* (
 		const snapshot =
 			judged.verdict.kind === 'approve' ? judged.verdict.flow : { kind: 'allow' as const };
 		guest = true;
-		mode = {
-			kind: 'resubmit',
-			...(yield* e.approval.resubmit({
-				request: request.id,
-				authority: auth,
-				bindings: b,
-				snapshot,
-				changed: writes.map(({ write }) => ({
-					model: write.model,
-					id: write.id,
-					fields:
-						write.op === 'delete'
-							? []
-							: Object.keys(write.op === 'create' ? write.values : write.set)
-				})),
-				records:
-					records(request.model).length > 0
-						? records(request.model)
-						: [{ id: request.record, action: request.action, values }]
-			}))
-		};
+		const resubmitted = yield* e.approval.resubmit({
+			request: request.id,
+			authority: auth,
+			bindings: b,
+			snapshot,
+			changed: writes.map(({ write }) => ({
+				model: write.model,
+				id: write.id,
+				fields:
+					write.op === 'delete'
+						? []
+						: Object.keys(write.op === 'create' ? write.values : write.set)
+			})),
+			records:
+				records(request.model).length > 0
+					? records(request.model)
+					: [{ id: request.record, action: request.action, values }]
+		});
+		if ('kind' in resubmitted) return stop(resubmitted);
+		mode = { kind: 'resubmit', ...resubmitted };
 	} else if (flow !== undefined && held[0] !== undefined) {
 		return stop({
 			kind: 'refused',

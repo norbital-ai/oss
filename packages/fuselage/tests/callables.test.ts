@@ -1,5 +1,6 @@
 // Pure parts of the callables area: typed-input decode and the due time.
 import { describe, expect, it } from '@effect/vitest';
+import { Result } from 'effect';
 import { due_at as roundedDueAt, materialize } from '../src/engine/runs/time.ts';
 const due_at = (now: string, at?: string | { var: string }) => {
 	const ms = Date.parse(now);
@@ -8,7 +9,7 @@ const due_at = (now: string, at?: string | { var: string }) => {
 			? now
 			: typeof at === 'string'
 				? at
-				: materialize(at, { now, today: now.slice(0, 10) });
+				: Result.getOrThrow(materialize(at, { now, today: now.slice(0, 10) }));
 	return new Date(roundedDueAt(ms, Date.parse(String(when)))).toISOString();
 };
 import { decodeInput as decode } from '../src/engine/callables/decode.ts';

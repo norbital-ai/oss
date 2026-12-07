@@ -3,7 +3,7 @@ import { Effect } from 'effect';
 import './dom.ts';
 import assert from 'node:assert/strict';
 import { it, afterEach, vi } from '@effect/vitest';
-import { download_text_file } from '../src/utilities/download.ts';
+import { download_blob, download_text_file } from '../src/utilities/download.ts';
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -52,6 +52,30 @@ it.live('one CSV remains a direct download with its BOM and releases its URL aft
 	})
 );
 
+it.live('download_blob downloads binary Uint8Array slices and Blobs with sanitized names and revokes URLs', () =>
+	Effect.gen(function* () {
+		const probe = capture();
+		const full = new Uint8Array([0x00, 0x25, 0x50, 0x44, 0x46, 0x99]);
+		const slice = full.subarray(1, 5);
+		download_blob(slice, { name: '../reports/invoice.pdf', mime: 'application/pdf' });
+		assert.deepEqual(probe.clicks, ['invoice.pdf']);
+		const pdfBlob = probe.blobs[0];
+		assert.ok(pdfBlob);
+		assert.equal(pdfBlob.type, 'application/pdf');
+		assert.deepEqual(new Uint8Array(yield* browser(() => pdfBlob.arrayBuffer())), slice);
+
+		const existing = new Blob(['raw-data'], { type: 'text/plain' });
+		download_blob(existing, { name: '..' });
+		assert.deepEqual(probe.clicks, ['invoice.pdf', 'download']);
+		const secondBlob = probe.blobs[1];
+		assert.ok(secondBlob);
+		assert.equal(secondBlob.type, 'text/plain');
+
+		yield* browser(() => vi.advanceTimersByTimeAsync(1000));
+		assert.equal(probe.revoked.length, 2);
+	})
+);
+
 it.live('a refused click preserves its error and still removes the link and releases its URL', () =>
 	Effect.gen(function* () {
 		const probe = capture();
@@ -67,5 +91,29 @@ it.live('a refused click preserves its error and still removes the link and rele
 		assert.deepEqual(probe.revoked, []);
 		yield* browser(() => vi.advanceTimersByTimeAsync(1000));
 		assert.deepEqual(probe.revoked, ['blob:download-probe']);
+	})
+);
+
+it.live('download_blob downloads binary Uint8Array slices and Blobs with sanitized names and revokes URLs', () =>
+	Effect.gen(function* () {
+		const probe = capture();
+		const full = new Uint8Array([0x00, 0x25, 0x50, 0x44, 0x46, 0x99]);
+		const slice = full.subarray(1, 5);
+		download_blob(slice, { name: '../reports/invoice.pdf', mime: 'application/pdf' });
+		assert.deepEqual(probe.clicks, ['invoice.pdf']);
+		const pdfBlob = probe.blobs[0];
+		assert.ok(pdfBlob);
+		assert.equal(pdfBlob.type, 'application/pdf');
+		assert.deepEqual(new Uint8Array(yield* browser(() => pdfBlob.arrayBuffer())), slice);
+
+		const existing = new Blob(['raw-data'], { type: 'text/plain' });
+		download_blob(existing, { name: '..' });
+		assert.deepEqual(probe.clicks, ['invoice.pdf', 'download']);
+		const secondBlob = probe.blobs[1];
+		assert.ok(secondBlob);
+		assert.equal(secondBlob.type, 'text/plain');
+
+		yield* browser(() => vi.advanceTimersByTimeAsync(1000));
+		assert.equal(probe.revoked.length, 2);
 	})
 );

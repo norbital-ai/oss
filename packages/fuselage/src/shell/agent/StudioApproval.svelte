@@ -179,7 +179,7 @@
 		checkpoint === undefined
 			? undefined
 			: checkpoint.restore.state === 'restorable' || checkpoint.restore.state === 'discards'
-				? checkpoint.restore.checkpoint
+				? checkpoint.restore.at
 				: checkpoint.at
 	);
 	const short_summary = $derived(summary === undefined || summary === null ? '' : summary.length <= 240 ? summary : `${summary.slice(0, 240).replace(/\s+\S*$/, '')}…`);

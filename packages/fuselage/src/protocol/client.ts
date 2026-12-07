@@ -40,6 +40,12 @@ export function browserTransport(options: {
 				return new Uint8Array(yield* response.arrayBuffer);
 			return yield* json(response);
 		});
+	const bytes = (response: HttpClientResponse.HttpClientResponse) =>
+		Effect.gen(function* () {
+			if (response.status >= 200 && response.status < 300)
+				return new Uint8Array(yield* response.arrayBuffer);
+			return yield* json(response);
+		});
 	const once = <A, E>(
 		request: HttpClientRequest.HttpClientRequest,
 		read: (response: HttpClientResponse.HttpClientResponse) => Effect.Effect<A, E>,
@@ -134,6 +140,8 @@ export function browserTransport(options: {
 			),
 			pdf
 		);
+	const requestBytes = (path: string) =>
+		execute(HttpClientRequest.get(`${options.base ?? ''}${path}`), bytes, true);
 	const requestSse = (
 		path: string,
 		body: Json,
@@ -192,5 +200,5 @@ export function browserTransport(options: {
 				)
 			)
 		);
-	return { request, requestPdf, requestSse, upload };
+	return { request, requestBytes, requestPdf, requestSse, upload };
 }

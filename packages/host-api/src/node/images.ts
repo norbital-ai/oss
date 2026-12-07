@@ -1,26 +1,17 @@
 /// <reference types="node" />
 // Image decoding for same-graph hosts (`ImagesPort`): one worker per call (image-worker.ts), never on the host's
 // event loop; the worker is bounded here too, since the host owns its CPU and heap whatever engine asks.
-import { Worker } from 'node:worker_threads';
-import { Effect, Predicate, Schema, Semaphore } from 'effect';
+import { Effect, Schema, Semaphore } from 'effect';
 import {
-	FacilityFailure,
 	HOST_LIMITS,
 	type ImageCrop as CropBox,
 	ImageMetadataSchema,
 	type ImagePreviewMime,
-	type ImagesPort,
-	Port
+	type ImagesPort
 } from '../index.ts';
+import { runWorker, upstreamFailure } from './worker.ts';
 
-const failed = (error: unknown) =>
-	new FacilityFailure({
-		kind: 'upstream',
-		message:
-			Predicate.isObject(error) && 'message' in error && Predicate.isString(error.message)
-				? error.message
-				: 'the image worker failed'
-	});
+const failed = (error: unknown) => upstreamFailure(error, 'the image worker failed');
 const bytesSchema = Schema.declare(
 	(value: unknown): value is Uint8Array => value instanceof Uint8Array
 );
@@ -61,50 +52,19 @@ const image = <A>(
 				return yield* Effect.fail(
 					failed(new Error('the image exceeds the stored file size limit'))
 				);
-			let listening = false;
-			const worker = yield* Effect.acquireRelease(
-				Effect.try({
-					try: () => {
-						const started = new Worker(
-							new URL(
-								'./image-worker' + (import.meta.url.endsWith('.ts') ? '.ts' : '.js'),
-								import.meta.url
-							),
-							{
-								workerData: { bytes, ...options },
-								resourceLimits: { maxOldGenerationSizeMb: 256, stackSizeMb: 4 }
-							}
-						);
-						// an interrupted call stops listening before the worker ends: log unexpected errors without crashing the process
-						started.on('error', (cause: Error) => {
-							if (!listening) Effect.runSync(Effect.logWarning('unexpected image worker error', cause));
-						});
-						return started;
-					},
-					catch: failed
-				}),
-				(worker) =>
-					Effect.tryPromise({ try: () => worker.terminate(), catch: failed }).pipe(
-						Effect.tapCause(Effect.logWarning),
-						Effect.orDie
-					)
-			);
-			const answer = yield* Effect.callback<unknown, FacilityFailure>((resume) => {
-				listening = true;
-				const message = (value: unknown) => resume(Effect.succeed(value));
-				const error = (cause: Error) => resume(Effect.fail(failed(cause)));
-				const exit = () =>
-					resume(Effect.fail(failed(new Error('the image worker ended without an answer'))));
-				worker.once('message', message);
-				worker.once('error', error);
-				worker.once('exit', exit);
-				return Effect.sync(() => {
-					listening = false;
-					worker.off('message', message);
-					worker.off('error', error);
-					worker.off('exit', exit);
-				});
-			}).pipe(Port.call('files.image', HOST_LIMITS.callMs.image));
+			const answer = yield* runWorker({
+				url: new URL(
+					'./image-worker' + (import.meta.url.endsWith('.ts') ? '.ts' : '.js'),
+					import.meta.url
+				),
+				workerData: { bytes, ...options },
+				maxOldGenerationSizeMb: 256,
+				facility: 'files.image',
+				wallMs: HOST_LIMITS.callMs.image,
+				fallbackError: 'the image worker failed',
+				unexpectedErrorLabel: 'unexpected image worker error',
+				earlyExitMessage: 'the image worker ended without an answer'
+			});
 			return yield* Schema.decodeUnknownEffect(decoder)(answer).pipe(
 				Effect.mapError(() => failed(new Error('the image worker returned an invalid answer')))
 			);

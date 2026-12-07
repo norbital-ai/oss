@@ -20,27 +20,6 @@ const refuseCleartext = (config: AppConfig) => {
 		: Effect.fail(new AppShellFailure({ message: `A store build needs https, not ${plain}.` }));
 };
 
-/** Every variable in `names`, or a failure naming the missing ones and what they are for. */
-const required = Effect.fn('AppShell.required')(function* <Name extends string>(
-	names: ReadonlyArray<Name>,
-	purpose: string
-) {
-	const found = new Map<Name, string>();
-	const missing: Array<Name> = [];
-	for (const name of names) {
-		const value = yield* env(name);
-		if (value === undefined) missing.push(name);
-		else found.set(name, value);
-	}
-	if (missing.length > 0)
-		return yield* new AppShellFailure({ message: `${purpose} needs ${missing.join(', ')}.` });
-	return (name: Name): string => {
-		const value = found.get(name);
-		if (value === undefined) throw new Error(`${purpose} missing ${name}`);
-		return value;
-	};
-});
-
 export const APP_STORE_CONNECT = [
 	'APP_STORE_CONNECT_KEY_ID',
 	'APP_STORE_CONNECT_ISSUER_ID',
@@ -54,20 +33,45 @@ export const ANDROID_SIGNING = [
 ] as const;
 export const GOOGLE_PLAY = ['GOOGLE_PLAY_SERVICE_ACCOUNT_FILE'] as const;
 
+const AppStoreConnectConfig = Config.all({
+	keyId: Config.String('APP_STORE_CONNECT_KEY_ID'),
+	issuerId: Config.String('APP_STORE_CONNECT_ISSUER_ID'),
+	keyFile: Config.String('APP_STORE_CONNECT_KEY_FILE')
+});
+const AndroidSigningConfig = Config.all({
+	keystoreFile: Config.String('ANDROID_KEYSTORE_FILE'),
+	keystorePassword: Config.String('ANDROID_KEYSTORE_PASSWORD'),
+	keyAlias: Config.String('ANDROID_KEY_ALIAS'),
+	keyPassword: Config.String('ANDROID_KEY_PASSWORD')
+});
+const GooglePlayConfig = Config.all({
+	serviceAccountFile: Config.String('GOOGLE_PLAY_SERVICE_ACCOUNT_FILE')
+});
+
+const loadConfig = <A>(config: Config.Config<A>, purpose: string) =>
+	config.pipe(
+		Effect.mapError((error) => new AppShellFailure({ message: `${purpose}: ${error.message}` }))
+	);
+
 /** `xcodebuild` authentication with an App Store Connect API key; optional for a local export, required to upload. */
 const appStoreConnectFlags = Effect.fn('AppShell.appStoreConnectFlags')(function* (
 	upload: boolean
 ) {
-	const values = yield* Effect.forEach(APP_STORE_CONNECT, env);
-	if (!upload && values.every((value) => value === undefined)) return [];
-	const vars = yield* required(APP_STORE_CONNECT, 'App Store Connect authentication');
+	const optional = yield* Config.all(
+		APP_STORE_CONNECT.map((name) => Config.option(Config.String(name)))
+	);
+	if (!upload && optional.every(Option.isNone)) return [];
+	const { keyFile, keyId, issuerId } = yield* loadConfig(
+		AppStoreConnectConfig,
+		'App Store Connect authentication'
+	);
 	return [
 		'-authenticationKeyPath',
-		vars('APP_STORE_CONNECT_KEY_FILE'),
+		keyFile,
 		'-authenticationKeyID',
-		vars('APP_STORE_CONNECT_KEY_ID'),
+		keyId,
 		'-authenticationKeyIssuerID',
-		vars('APP_STORE_CONNECT_ISSUER_ID')
+		issuerId
 	];
 });
 
@@ -155,8 +159,10 @@ const ios = Effect.fn('AppShell.ios')(function* (
 const androidBundle = Effect.fn('AppShell.androidBundle')(function* (appDir: string) {
 	const fs = yield* FileSystem.FileSystem;
 	const path = yield* Path.Path;
-	const vars = yield* required(ANDROID_SIGNING, 'Android release signing');
-	const keystore = vars('ANDROID_KEYSTORE_FILE');
+	const { keystoreFile: keystore } = yield* loadConfig(
+		AndroidSigningConfig,
+		'Android release signing'
+	);
 	if (!(yield* fs.exists(keystore)))
 		return yield* new AppShellFailure({
 			message: `ANDROID_KEYSTORE_FILE ${keystore} does not exist.`
@@ -202,8 +208,10 @@ export const deploy = Effect.fn('AppShell.deploy')(function* (
 			yield* ios(appDir, config, 'upload');
 			continue;
 		}
-		const vars = yield* required(GOOGLE_PLAY, 'Google Play upload');
-		const accountFile = vars('GOOGLE_PLAY_SERVICE_ACCOUNT_FILE');
+		const { serviceAccountFile: accountFile } = yield* loadConfig(
+			GooglePlayConfig,
+			'Google Play upload'
+		);
 		const bundleFile = yield* androidBundle(appDir);
 		const versionCode = yield* uploadToInternalTrack({
 			packageName: config.id,

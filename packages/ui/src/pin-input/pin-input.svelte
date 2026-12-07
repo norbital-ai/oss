@@ -98,10 +98,10 @@ A one-time code in separate digit cells: the sign-in code step. Digits only, `on
 				data-pin-cell={cell.index}
 				data-active={cell.is_active ? '' : undefined}
 				class={cn(
-					'flex size-11 items-center justify-center rounded-control border border-border-control bg-surface-input text-base font-medium tabular-nums shadow-xs transition-[border-color,box-shadow,background-color] outline-none',
+					'flex size-11 items-center justify-center rounded-control border border-border-control bg-surface-input text-base font-medium tabular-nums transition-[border-color,box-shadow,background-color] outline-none',
 					cell.is_active && 'border-ring ring-[3px] ring-ring/50 ring-inset',
 					invalid && 'border-destructive ring-ring-destructive ring-inset',
-					disabled && 'cursor-not-allowed bg-muted opacity-50 shadow-none',
+					disabled && 'cursor-not-allowed bg-muted opacity-50',
 					cell_class
 				)}
 			>

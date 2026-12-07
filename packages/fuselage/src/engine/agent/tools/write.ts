@@ -189,7 +189,7 @@ export const perform = Effect.fn('AgentTool.perform')(function* (
 		const decoded = yield* decode(InviteInput);
 		const result = yield* inviteMany(
 			x.engine.identity,
-			x.authority,
+			{ ...x.authority, agent: { conversation: x.conv.id } },
 			decoded.members
 		);
 		const records = result.ids.map((id) => ({ model: 'sys_invitation', id }));
@@ -200,7 +200,7 @@ export const perform = Effect.fn('AgentTool.perform')(function* (
 		const d = yield* decode(Decide);
 		return yield* x.engine.approvals.decide({
 			...d,
-			authority: x.authority,
+			authority: { ...x.authority, agent: { conversation: x.conv.id } },
 			now: x.bindings.now
 		});
 	}
@@ -235,7 +235,7 @@ export const perform = Effect.fn('AgentTool.perform')(function* (
 	if (write.acts === undefined || Object.keys(write.acts).length === 0)
 		return { error: 'An act needs a non-empty map of generated writes.' };
 	const common = {
-		authority: x.authority,
+		authority: { ...x.authority, agent: { conversation: x.conv.id } },
 		bindings: x.bindings,
 		invocationId: `${x.turn}:${callId}`,
 		key: requestId(x, callId, write.key),

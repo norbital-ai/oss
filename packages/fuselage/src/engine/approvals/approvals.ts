@@ -25,7 +25,7 @@ import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
 import { capturePiece } from '../db/captured.ts';
 import { storedCaptures, storedRowSql } from '../db/stored.ts';
 import type { EngineManifest } from '../manifest.ts';
-import { teamGraph, teamPolicies } from '../identity/graph.ts';
+import { teamGraph, teamPolicies, type TeamGraph } from '../identity/graph.ts';
 import type { Lock } from '@norbital-ai/host-api';
 import {
 	LIMITS,
@@ -43,6 +43,7 @@ import { noticePiece } from '../notifications/queue.ts';
 import { catalog_of } from '../access/pred.ts';
 import { canonical, q, RECORD_LABEL_COLUMN } from '@norbital-ai/store';
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
+import { message_text } from '../../decl/errors/refusal.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import {
 	act,
@@ -57,7 +58,6 @@ import {
 	type ApprovalHook,
 	type CarriedWrite,
 	type HeldRecord,
-	type StepsSnapshot,
 	type WriteEngine
 } from '../write/act.ts';
 import { coalescing } from '../query/engine.ts';
@@ -84,7 +84,15 @@ import {
 	unknownTeam
 } from './route.ts';
 import { memberTeams } from '../identity/teams.ts';
-import { Checkpoint, stepGates, StoredSnapshot } from './snapshot.ts';
+import {
+	Checkpoint,
+	stepGates,
+	StoredSnapshot,
+	type GateSnapshot,
+	type RouteSnapshot,
+	type Snapshot,
+	type StepSnapshot
+} from './snapshot.ts';
 import { readGuardBaseline } from './read-guards.ts';
 import { checkpoint } from './lock.ts';
 import {
@@ -177,7 +185,7 @@ const conflict = (id: string): Decision => ({
 	records: [{ model: 'approval_request', id }]
 });
 /** The `approval_request` columns a state of `route` shows: its steps' names, the current step's approvers, the superseders. */
-const face = (route: StepsSnapshot, next: Step) => {
+const face = (route: Snapshot, next: Step) => {
 	const open = OPEN.includes(next.state),
 		step = route.steps[next.step],
 		gates = step === undefined ? [] : stepGates(step);
@@ -189,9 +197,87 @@ const face = (route: StepsSnapshot, next: Step) => {
 		superseders: open ? route.superseded_by : []
 	};
 };
+/** Resolves any `{ policy }` gate in `route` to the concrete `sys_team` ids holding that policy via `teamPolicies(graph)`. */
+const resolveRoute = (
+	route: RouteSnapshot,
+	graph: TeamGraph,
+	messages: EngineManifest['messages']
+): Snapshot | Refusal => {
+	const policies = teamPolicies(graph);
+	const teamsForPolicy = (policy: string): readonly string[] =>
+		Object.entries(policies)
+			.filter(([, held]) => held.includes(policy))
+			.map(([id]) => id)
+			.sort();
+	const noApprover = (stepName: string, policy: string, key?: string): Refusal =>
+		key !== undefined
+			? {
+					kind: 'refused',
+					code: 'refused',
+					message: message_text(messages, key),
+					key
+				}
+			: refused(
+					'refused',
+					`No team holds the '${policy}' policy required to approve step '${stepName}'.`
+				);
+	const steps: StepSnapshot[] = [];
+	for (const step of route.steps) {
+		if (step.all !== undefined) {
+			const gates: GateSnapshot[] = [];
+			for (const gate of step.all) {
+				if (gate.policy !== undefined) {
+					const teams = teamsForPolicy(gate.policy);
+					if (teams.length === 0) return noApprover(step.name, gate.policy, gate.no_approver);
+					gates.push({
+						...(gate.name === undefined ? {} : { name: gate.name }),
+						teams,
+						users: [],
+						required: gate.required
+					});
+				} else {
+					gates.push({
+						...(gate.name === undefined ? {} : { name: gate.name }),
+						teams: gate.teams,
+						users: gate.users,
+						required: gate.required
+					});
+				}
+			}
+			steps.push({
+				name: step.name,
+				teams: [...new Set(gates.flatMap((g) => g.teams))].sort(),
+				users: [...new Set(gates.flatMap((g) => g.users))].sort(),
+				all: gates
+			});
+		} else if (step.policy !== undefined) {
+			const teams = teamsForPolicy(step.policy);
+			if (teams.length === 0) return noApprover(step.name, step.policy, step.no_approver);
+			steps.push({
+				name: step.name,
+				teams,
+				users: [],
+				...(step.required === undefined ? {} : { required: step.required })
+			});
+		} else {
+			steps.push({
+				name: step.name,
+				teams: step.teams,
+				users: step.users,
+				...(step.required === undefined ? {} : { required: step.required })
+			});
+		}
+	}
+	return {
+		kind: 'steps',
+		steps,
+		superseded_by: route.superseded_by,
+		...(route.distinct_approvers === undefined ? {} : { distinct_approvers: route.distinct_approvers })
+	};
+};
 /** C12 strengthened: a users-only gate whose non-requester distinct users are fewer than `required` can never be approved. */
 const unsatisfiableQuorum = (
-	route: StepsSnapshot,
+	route: Snapshot,
 	requestor: string,
 	user: string | null
 ): string | undefined => {
@@ -294,7 +380,7 @@ ON CONFLICT (once) DO NOTHING`
 	};
 	const approvalEffects = (
 		a: Pick<Stored, 'id' | 'model' | 'user' | 'action'>,
-		route: StepsSnapshot,
+		route: Snapshot,
 		move: ApprovalMove | 'request',
 		next: Step,
 		records: ApprovalEffectEvent['records'],
@@ -375,8 +461,11 @@ ON CONFLICT (once) DO NOTHING`
 
 	const hook: ApprovalHook = {
 		route: Effect.fn('Approvals.route')(function* (act) {
-			const route = act.snapshot;
-			const unknown = unknownTeam(yield* teamGraph(db), route);
+			const graph = yield* teamGraph(db);
+			const resolved = resolveRoute(act.snapshot, graph, m.messages);
+			if (resolved.kind === 'refused') return resolved;
+			const route = resolved;
+			const unknown = unknownTeam(graph, route);
 			if (unknown !== undefined)
 				return yield* Effect.fail(
 					FuselageError.make(
@@ -493,8 +582,12 @@ ON CONFLICT (once) DO NOTHING`
 						'This request depends on earlier reads. Reject it and start a fresh request.'
 					)
 				);
-			const routeBase = act.snapshot.kind === 'allow' ? a.route : act.snapshot;
-			const unknown = unknownTeam(yield* teamGraph(db), routeBase);
+			const graph = yield* teamGraph(db);
+			const resolved =
+				act.snapshot.kind === 'allow' ? a.route : resolveRoute(act.snapshot, graph, m.messages);
+			if (resolved.kind === 'refused') return resolved;
+			const routeBase = resolved;
+			const unknown = unknownTeam(graph, routeBase);
 			if (unknown !== undefined)
 				return yield* Effect.fail(
 					FuselageError.make(

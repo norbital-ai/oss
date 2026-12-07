@@ -620,6 +620,23 @@ test('a burst from one tenant queues behind itself, and its interactive work goe
 	q.close();
 });
 
+test('invalid ingest/raw options JSON or schema answers 400', async () => {
+	const { call } = await start({ convert: echo });
+	const badJson = await call('/v1/ingest/raw?name=a.txt&mime=text/plain&options=%7Bnot-json', {
+		method: 'POST',
+		body: 'x'
+	});
+	assert.equal(badJson.status, 400);
+	const badSchema = await call(
+		`/v1/ingest/raw?name=a.txt&mime=text/plain&options=${encodeURIComponent(JSON.stringify({ page: 'nope' }))}`,
+		{
+			method: 'POST',
+			body: 'x'
+		}
+	);
+	assert.equal(badSchema.status, 400);
+});
+
 test('a read past its wall is killed alone: its job fails, and the server answers on', async () => {
 	const fifo = join(dir, `hung-${n++}`);
 	execFileSync('mkfifo', [fifo]);

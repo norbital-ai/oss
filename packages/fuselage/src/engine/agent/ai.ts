@@ -349,24 +349,47 @@ const StructuredOutput = Schema.Union([
 	StructuredKind
 ]);
 const InferArgsCommon = {
-	tools: Schema.optionalKey(Schema.Array(Schema.String)),
 	model: Schema.optionalKey(Schema.String),
 	system: Schema.optionalKey(Schema.String),
 	prompt: Schema.optionalKey(Schema.String),
 	files: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String }))),
-	steps: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_STEPS }))),
 	label: Schema.optionalKey(Schema.String)
 };
-/** `ai.sys_2.infer`'s arguments; `tools` names the host tools a run lends it (the run's gate, `runs/index.ts`). */
+const InferModeSingle = {
+	mode: Schema.Literal('single'),
+	tools: Schema.optionalKey(Schema.Never),
+	steps: Schema.optionalKey(Schema.Never),
+	initial: Schema.optionalKey(Schema.Never)
+};
+const InferModeMulti = {
+	mode: Schema.Literal('multi'),
+	tools: Schema.optionalKey(Schema.Array(Schema.String)),
+	steps: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_STEPS })))
+};
+/** `ai.sys_2.infer`'s arguments; `mode` explicitly chooses `'single'` (1-shot) or `'multi'` (multi-turn tool loop). */
 export const InferArgs = Schema.Union([
 	Schema.Struct({
 		...InferArgsCommon,
+		...InferModeSingle,
+		output: StructuredOutput,
+		rules: Schema.optionalKey(Rules)
+	}),
+	Schema.Struct({
+		...InferArgsCommon,
+		...InferModeSingle,
+		output: Schema.optionalKey(TextKind),
+		rules: Schema.optionalKey(Schema.Never)
+	}),
+	Schema.Struct({
+		...InferArgsCommon,
+		...InferModeMulti,
 		output: StructuredOutput,
 		rules: Schema.optionalKey(Rules),
 		initial: Schema.optionalKey(Schema.Json)
 	}),
 	Schema.Struct({
 		...InferArgsCommon,
+		...InferModeMulti,
 		output: Schema.optionalKey(TextKind),
 		rules: Schema.optionalKey(Schema.Never),
 		initial: Schema.optionalKey(Schema.Never)
@@ -525,12 +548,19 @@ export type InferProgress =
 	  };
 
 type InferMode =
+	| { readonly _tag: 'SingleInfer' }
 	| { readonly _tag: 'DirectInfer' }
 	| {
 			readonly _tag: 'CodeModeInfer';
 			readonly guest: GuestIsolates['Service'];
 			readonly linter?: CodeModeScriptLinter | undefined;
 	  };
+
+/** Per-tool execution metadata recorded alongside an `infer_facility` transcript row (never sent to the model). */
+export type InferMessageMeta = {
+	readonly ms?: number;
+	readonly trace?: readonly ScriptTraceEntry[];
+};
 
 export function infer_facility(
 	ai: Ai['Service'] | undefined,
@@ -550,7 +580,12 @@ export function infer_facility(
 		/** Live progress milestones (model turn start, tool call start/end) for streaming caller feedback. */
 		onProgress?: (event: InferProgress) => Effect.Effect<void>;
 		/** Each message of the transcript as it is written: the host keeps the inference's whole conversation. */
-		onMessage?: (message: AiMessage, index: number, behavior: ToolBehavior) => Effect.Effect<void>;
+		onMessage?: (
+			message: AiMessage,
+			index: number,
+			behavior: ToolBehavior,
+			meta?: InferMessageMeta
+		) => Effect.Effect<void>;
 	} = {}
 ) {
 	return Effect.fn('Ai.inferFacility')(function* (
@@ -609,18 +644,30 @@ export function infer_facility(
 		);
 		if (typeof ruled === 'string') return invalid(ruled);
 
-		// Two-tier dispatch:
-		// - CodeModeInfer: automation `ai.infer` with read-only tools, `initial` draft, or >16 batched files (when guest available)
-		// - DirectInfer: zero-VM fast path (native `response_format: json_schema`, or direct `lookup` + `submit` for `filter-describe`)
+		// Explicit mode dispatch:
+		// - `mode: 'single'`: single-shot native `response_format: json_schema` (or plain text); forbids tools, initial, >16 files and validate.
+		// - `mode: 'multi'`: multi-turn tool loop (`CodeModeInfer` when guest is bound for tools/initial/>16 files, else direct tools + `submit`/`refuse`).
+		if (a.mode === 'single') {
+			if (tools.length > 0)
+				return invalid("tools are not permitted in mode 'single'; use mode 'multi'");
+			if (refs.length > MODEL_FILES.count)
+				return invalid(
+					`mode 'single' reads at most ${MODEL_FILES.count} files; use mode 'multi' to read larger file sets in batches`
+				);
+			if (options.validate !== undefined)
+				return invalid("validate requires mode 'multi'");
+		}
 		const mode: InferMode =
-			options.guest !== undefined &&
-			(tools.length > 0 || a.initial !== undefined || refs.length > MODEL_FILES.count)
-				? {
-						_tag: 'CodeModeInfer',
-						guest: options.guest,
-						...(options.linter === undefined ? {} : { linter: options.linter })
-					}
-				: { _tag: 'DirectInfer' };
+			a.mode === 'single'
+				? { _tag: 'SingleInfer' }
+				: options.guest !== undefined &&
+					  (tools.length > 0 || a.initial !== undefined || refs.length > MODEL_FILES.count)
+					? {
+							_tag: 'CodeModeInfer',
+							guest: options.guest,
+							...(options.linter === undefined ? {} : { linter: options.linter })
+						}
+					: { _tag: 'DirectInfer' };
 
 		let draft: Json = a.initial !== undefined ? structuredClone(a.initial) : null;
 		let hasDraft = a.initial !== undefined;
@@ -684,25 +731,22 @@ export function infer_facility(
 			input: object({ code: { type: 'string' } }, ['code'])
 		};
 
-		// Native `response_format: json_schema` single-shot fast path when DirectInfer has no tools and no domain validator requiring `refuse` tool.
+		// Single-shot mode uses native `response_format: json_schema` (when structured) and zero tools;
+		// multi-turn mode always runs the `submit`/`refuse` tool loop.
 		const useNativeJsonSchema =
-			mode._tag === 'DirectInfer' &&
-			structured &&
-			tools.length === 0 &&
-			options.validate === undefined &&
-			shape !== undefined;
+			mode._tag === 'SingleInfer' && structured && shape !== undefined;
 
 		const finishing: readonly Pick<InferTool, 'name' | 'description' | 'input' | 'behavior'>[] =
-			useNativeJsonSchema
+			mode._tag === 'SingleInfer'
 				? []
 				: structured
 					? [submitTool, refuseTool]
 					: [refuseTool];
 		const workingTools: readonly Pick<InferTool, 'name' | 'description' | 'input' | 'behavior'>[] =
-			mode._tag === 'CodeModeInfer'
-				? [runJsInferTool, ...finishing]
-				: useNativeJsonSchema
-					? []
+			mode._tag === 'SingleInfer'
+				? []
+				: mode._tag === 'CodeModeInfer'
+					? [runJsInferTool, ...finishing]
 					: [...tools, ...finishing];
 
 		const twice = workingTools.find(
@@ -747,6 +791,7 @@ export function infer_facility(
 		});
 
 		const recorded = new WeakMap<AiMessage[], number>();
+		const toolMeta = new Map<string, InferMessageMeta>();
 		const record = (messages: AiMessage[]) =>
 			Effect.suspend(() => {
 				const from = recorded.get(messages) ?? 0;
@@ -755,16 +800,21 @@ export function infer_facility(
 					? Effect.void
 					: Effect.forEach(
 							messages.slice(from),
-							(message) =>
-								onMessage(
-									message,
-									messageIndex++,
+							(message) => {
+								const behavior =
 									message.role === 'tool' &&
-										isObj(message.content) &&
-										typeof message.content['name'] === 'string'
+									isObj(message.content) &&
+									typeof message.content['name'] === 'string'
 										? (behaviorOf.get(message.content['name']) ?? {})
-										: {}
-								),
+										: {};
+								const meta =
+									message.role === 'tool' &&
+									isObj(message.content) &&
+									typeof message.content['id'] === 'string'
+										? toolMeta.get(message.content['id'])
+										: undefined;
+								return onMessage(message, messageIndex++, behavior, meta);
+							},
 							{ discard: true }
 						);
 			});
@@ -782,6 +832,28 @@ export function infer_facility(
 			| { readonly _tag: 'Working'; readonly turns: number }
 			| { readonly _tag: 'Draining'; readonly finals: number }
 			| { readonly _tag: 'Done' };
+
+		const schemaBlock = structured
+			? `\n\nRequired JSON Schema:\n\`\`\`json\n${JSON.stringify(shape)}\n\`\`\`${rulesText}`
+			: '';
+		const sdkBlock =
+			mode._tag === 'CodeModeInfer' && sdk !== undefined && sdk.promptSummary !== ''
+				? `\n\n[Code Mode — Read-Only Tools]\n${sdk.promptSummary}`
+				: '';
+		const modeInstructions = !structured
+			? sdkBlock !== ''
+				? `Use \`${RUN_JS}\` to call read-only tools.`
+				: mode._tag === 'SingleInfer'
+					? ''
+					: `Use available tools if needed, or call \`${REFUSE}\` if the request cannot be fulfilled.`
+			: mode._tag === 'CodeModeInfer'
+				? `Use \`${RUN_JS}\` to query read-only tools, compute, or transform \`input.draft\`, then call \`${SUBMIT}\` (with \`{ value }\` or omitting \`value\` to submit the last JSON returned by \`${RUN_JS}\`). Call \`${REFUSE}\` if the request cannot be fulfilled.`
+				: mode._tag === 'SingleInfer'
+					? 'Return ONLY a JSON value matching the required schema.'
+					: `Use available tools if needed, then call \`${SUBMIT}\` with \`{ value }\` (or return the JSON directly). If the request cannot be fulfilled, call \`${REFUSE}\` with a clear explanation.`;
+		const systemPrompt = [a.system, `${modeInstructions}${sdkBlock}${schemaBlock}`.trim()]
+			.filter((part): part is string => typeof part === 'string' && part.length > 0)
+			.join('\n\n');
 
 		const batch = Effect.fn('Ai.inferBatch')(function* (
 			files: { mime: string; bytes: Uint8Array }[],
@@ -819,7 +891,7 @@ export function infer_facility(
 						ai,
 						{
 							model: a.model ?? 'default',
-							...(a.system === undefined ? {} : { system: a.system }),
+							...(systemPrompt === '' ? {} : { system: systemPrompt }),
 							messages: [...messages],
 							...(offeredTools.length === 0 ? {} : { tools: offeredTools }),
 							...(useNativeJsonSchema && shape !== undefined ? { output: shape } : {}),
@@ -892,7 +964,10 @@ export function infer_facility(
 					const completed = yield* run_calls<CrossAnswer, PortFailure, never>(
 						calls,
 						Effect.fn('Ai.inferCall')(function* (c, callInvalid, stopped) {
-							let result: Json, submitted: CrossAnswer | undefined;
+							const callStarted = clock.currentTimeMillisUnsafe();
+							let result: Json,
+								submitted: CrossAnswer | undefined,
+								callTrace: readonly ScriptTraceEntry[] | undefined;
 							if (!stopped && options.onProgress !== undefined)
 								yield* options.onProgress({
 									kind: 'tool_start',
@@ -963,6 +1038,7 @@ export function infer_facility(
 											})
 										)
 									);
+									if (outcome.trace.length > 0) callTrace = outcome.trace;
 									if (outcome.kind === 'confirm') {
 										// Fail-closed safety net: ai.infer must never pause for confirmation
 										result = { error: 'Confirmation-gated actions are forbidden inside ai.infer.' };
@@ -1018,6 +1094,8 @@ export function infer_facility(
 												.call(c.input)
 												.pipe(Effect.catch((e) => Effect.succeed({ error: e.message })));
 							}
+							const ms = Math.max(0, clock.currentTimeMillisUnsafe() - callStarted);
+							toolMeta.set(c.id, { ms, ...(callTrace === undefined ? {} : { trace: callTrace }) });
 							messages.push({
 								role: 'tool',
 								content: { id: c.id, name: c.name, result: bound(result) }
@@ -1104,28 +1182,11 @@ export function infer_facility(
 		});
 
 		const ask = (lead: string) => {
-			if (!structured) {
-				const codeHint =
-					mode._tag === 'CodeModeInfer' && sdk !== undefined && sdk.promptSummary !== ''
-						? `\n\n[Code Mode]\nUse \`${RUN_JS}\` to call read-only tools:\n${sdk.promptSummary}`
-						: '';
-				return `${a.prompt ?? ''}${codeHint}`;
-			}
-			const schemaBlock = `\n\nRequired JSON Schema:\n\`\`\`json\n${JSON.stringify(shape, null, 2)}\n\`\`\`${rulesText}`;
-			if (mode._tag === 'CodeModeInfer') {
-				const sdkBlock =
-					sdk !== undefined && sdk.promptSummary !== ''
-						? `\n\n[Code Mode — Read-Only Tools]\n${sdk.promptSummary}`
-						: '';
-				const draftNote = hasDraft
-					? ' An initial draft is available in `run_js` as `input.draft`.'
+			const draftNote =
+				structured && mode._tag === 'CodeModeInfer' && hasDraft
+					? 'An initial draft is available in `run_js` as `input.draft`.'
 					: '';
-				return `${a.prompt ?? ''}\n\n${lead}Use \`${RUN_JS}\` to query read-only tools, compute, or transform \`input.draft\`, then call \`${SUBMIT}\` (with \`{ value }\` or omitting \`value\` to submit the last JSON returned by \`${RUN_JS}\`). Call \`${REFUSE}\` if the request cannot be fulfilled.${draftNote}${sdkBlock}${schemaBlock}`;
-			}
-			if (useNativeJsonSchema) {
-				return `${a.prompt ?? ''}\n\n${lead}Return ONLY a JSON value matching the required schema.${schemaBlock}`;
-			}
-			return `${a.prompt ?? ''}\n\n${lead}Use available tools if needed, then call \`${SUBMIT}\` with \`{ value }\` (or return the JSON directly). If the request cannot be fulfilled, call \`${REFUSE}\` with a clear explanation.${schemaBlock}`;
+			return [a.prompt ?? '', lead.trim(), draftNote].filter((part) => part.length > 0).join('\n\n');
 		};
 
 		const answering = Effect.gen(function* (): Effect.fn.Return<CrossAnswer, PortFailure> {

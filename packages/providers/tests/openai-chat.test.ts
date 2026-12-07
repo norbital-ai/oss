@@ -325,7 +325,7 @@ describe('open_ai_chat', () => {
 							fetched.resolve();
 							return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
 						};
-						const fiber = yield* open_ai_chat(
+						const fiber = yield* open_router_chat(
 							{
 								endpoint: 'https://openrouter.ai/api/v1/',
 								credential: 'or-secret',

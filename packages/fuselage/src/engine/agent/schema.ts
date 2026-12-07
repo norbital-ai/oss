@@ -284,23 +284,25 @@ export const listed = (
 	workspace = false
 ): boolean =>
 	r !== null &&
-	(r['parent'] ?? null) === null &&
-	((r['run'] ?? null) !== null || r['kind'] === TASK
-		? admin
-		: (r['integration'] ?? null) === null &&
-			(r['owner'] === member || (workspace && admin && r['owner'] != null)));
+	((r['parent'] ?? null) === null
+		? (r['run'] ?? null) !== null || r['kind'] === TASK
+			? admin
+			: (r['integration'] ?? null) === null &&
+				(r['owner'] === member || (workspace && admin && r['owner'] != null))
+		: workspace && admin);
 /** SQL visibility of a public envoy's conversation, using the reader's `c` alias. */
 export const PUBLIC_ENVOY = `(EXISTS (SELECT 1 FROM sys_envoy e WHERE e.id::text = c.envoy AND e.active AND e.audience = 'public') OR (c.envoy IS NULL AND EXISTS (SELECT 1 FROM sys_envoy_channel ec JOIN sys_envoy e ON e.id = ec.envoy WHERE ec.integration = c.integration AND ec.active AND e.active AND e.audience = 'public')))`;
 /**
  * Which conversations other than a member's own a reader may see (`c` the `sys_conversation` row; each value a SQL
- * placeholder): an automation's transcript or a system agent's task for an administrator, an envoy's channel thread for staff when the envoy is
- * public, or for anyone who posted in it. Opening one (`conversationFor`) and listing them (the `conversations` read) share it.
+ * placeholder): an automation's transcript, a system agent's task, or a delegated sub-agent thread for an administrator,
+ * an envoy's channel thread for staff when the envoy is public, or for anyone who posted in it. Opening one
+ * (`conversationFor`) and listing them (the `conversations` read) share it.
  */
 export const sharedConversations = (p: {
 	readonly member: string;
 	readonly admin: string;
 	readonly staff: string;
-}) => `((c.run IS NOT NULL OR c.kind = '${TASK}') AND ${p.admin}) OR
+}) => `((c.run IS NOT NULL OR c.kind = '${TASK}' OR c.parent IS NOT NULL) AND ${p.admin}) OR
    (c.integration IS NOT NULL AND ${p.member} IS NOT NULL AND ((${p.staff} AND ${PUBLIC_ENVOY}) OR
     EXISTS (SELECT 1 FROM sys_message m WHERE m.conversation = c.id AND ${p.member} IN (m.author, m."as"->>'member', m."as"->'envoy'->>'member'))))`;
 export const ConversationListRow = Schema.Struct({
@@ -313,7 +315,9 @@ export const ConversationListRow = Schema.Struct({
 	plan: Schema.optionalKey(Schema.Json),
 	envoy: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	integration: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	parent: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	run: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	task_run: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	thread: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	peer: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -332,8 +336,11 @@ export const conversationRow = (r: typeof ConversationListRow.Type): { [k: strin
 	// ones. `integration` (the instance) is null exactly when the conversation is the member's own.
 	envoy: r['envoy'] ?? null,
 	integration: r['integration'] ?? null,
+	parent: r['parent'] ?? null,
 	// an automation run's inference transcript: labelled by its title, read-only
 	run: r['run'] ?? null,
+	// the automation run that spawned a system agent task (`ctx.ai.sys_2.task`)
+	task_run: r['task_run'] ?? null,
 	// a system agent's conversation (`task`), or an instance thread's own facts: a direct message or a group chat, and
 	// the provider's thread (the peer or the group)
 	kind: r['integration'] == null && r['kind'] !== TASK ? null : (r['kind'] ?? null),
@@ -568,6 +575,14 @@ export function transcriptRow(r: MessageRow, staff: boolean, thread: boolean): A
 				: undefined,
 		// a live change the host holds for the person (`approval.decide`): its id, never clipped
 		approval = outcome.approval?.id,
+		// a walkthrough launched from chat: its goal, never clipped
+		walkthrough =
+			step?.name === 'walkthrough' &&
+			Predicate.isObject(stepOutcomeSource) &&
+			stepOutcomeSource['walkthrough'] === true &&
+			typeof stepOutcomeSource['goal'] === 'string'
+				? stepOutcomeSource['goal']
+				: undefined,
 		// a source edit's compact diffs, kept whole for the panel while the result itself may be clipped
 		changes = changesOf(step);
 	return {
@@ -623,6 +638,7 @@ export function transcriptRow(r: MessageRow, staff: boolean, thread: boolean): A
 									result: clip(step.result, studio === 'logs' || step.behavior?.data === true ? 20000 : 600)
 								}),
 						...(completed.preview === undefined ? {} : { preview: completed.preview }),
+						...(r.copied_from != null || walkthrough === undefined ? {} : { walkthrough }),
 						...(r.copied_from != null || approval === undefined ? {} : { approval }),
 						...(about === undefined ? {} : { about }),
 						...(changes === undefined ? {} : { changes }),

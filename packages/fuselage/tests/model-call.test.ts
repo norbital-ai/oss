@@ -291,7 +291,7 @@ describe('monthly spend caps and accounting across infer_facility, sys_1, and em
 				expect(harness.spent().workspace).toBeCloseTo(0.6);
 				// 2. infer_facility call succeeds and records $0.50 -> total $1.10 >= $1.00 cap
 				const infer = infer_facility(ai);
-				expect(yield* infer({ _tag: 'ai.sys_2.infer', args: [{ prompt: 'hi' }] })).toEqual({
+				expect(yield* infer({ _tag: 'ai.sys_2.infer', args: [{ mode: 'single', prompt: 'hi' }] })).toEqual({
 					ok: true,
 					value: 'infer-ok'
 				});
@@ -299,7 +299,7 @@ describe('monthly spend caps and accounting across infer_facility, sys_1, and em
 				// 3. Subsequent sys_1, infer_facility, and embed calls are all blocked without reaching host
 				const askBlocked = yield* Effect.flip(ai.ask(decision));
 				expect(askBlocked).toMatchObject({ kind: 'invalid', message: expect.stringContaining('spending limit') });
-				const inferBlocked = yield* infer({ _tag: 'ai.sys_2.infer', args: [{ prompt: 'again' }] });
+				const inferBlocked = yield* infer({ _tag: 'ai.sys_2.infer', args: [{ mode: 'single', prompt: 'again' }] });
 				expect(inferBlocked).toMatchObject({ ok: false, error: { kind: 'invalid', message: expect.stringContaining('spending limit') } });
 				const embedBlocked = yield* Effect.flip(ai.embed(['hello'], 'default'));
 				expect(embedBlocked).toMatchObject({ kind: 'invalid', message: expect.stringContaining('spending limit') });
@@ -327,7 +327,7 @@ describe('monthly spend caps and accounting across infer_facility, sys_1, and em
 				// Member-attributed facility infer records $0.50 for alice, tripping alice's $0.50 cap
 				const infer = infer_facility(ai);
 				expect(
-					yield* infer({ _tag: 'ai.sys_2.infer', args: [{ prompt: 'hi' }] }).pipe(
+					yield* infer({ _tag: 'ai.sys_2.infer', args: [{ mode: 'single', prompt: 'hi' }] }).pipe(
 						Effect.provideService(SpendActor, { member: 'alice', policies: [] })
 					)
 				).toEqual({ ok: true, value: 'infer-ok' });

@@ -8,20 +8,20 @@ import { Schema } from 'effect';
 import {
 	Answer,
 	CELL_ABI_VERSION,
+	type CodeModeLinter,
 	type HostApi,
+	type HostApiV1,
+	type HostApiV2,
 	type Kernel,
 	membrane,
 	type Message
 } from '../index.ts';
 
 const fn = <F>() => Schema.declare((u: unknown): u is F => typeof u === 'function');
-/** HOST_API as `open` answers it; the answers of its functions are the cell's own (never trusted further). */
-const CellApi = Schema.Struct({
+const commonApiFields = {
 	guest_execution: Schema.Literal('source'),
-	version: Schema.Number,
 	contract: Schema.String,
 	cookies: Schema.Struct({ session: Schema.String, preview: Schema.String }),
-	cookie_site: Schema.Tuple([Schema.String, Schema.String]),
 	needs_guest: fn<HostApi['needs_guest']>(),
 	verify: fn<HostApi['verify']>(),
 	describe: fn<HostApi['describe']>(),
@@ -31,29 +31,24 @@ const CellApi = Schema.Struct({
 		destructive: fn<HostApi['schema']['destructive']>(),
 		carry: fn<HostApi['schema']['carry']>()
 	}),
-	activate: fn<HostApi['activate']>(),
-	branch: fn<HostApi['branch']>(),
 	links: fn<HostApi['links']>()
+};
+/** HOST_API v1 as `open` answers it; the answers of its functions are the cell's own (never trusted further). */
+const CellApi = Schema.Struct({
+	...commonApiFields,
+	version: Schema.Literal(1),
+	cookie_site: Schema.Tuple([Schema.String, Schema.String]),
+	activate: fn<HostApiV1['activate']>(),
+	branch: fn<HostApiV1['branch']>()
 });
 /** Native ESM `HOST_API` module export (HOST_API v2); the answers of its functions remain the release's own. */
 const EsmApi = Schema.Struct({
-	guest_execution: Schema.Literal('source'),
+	...commonApiFields,
 	version: Schema.Literal(2),
-	contract: Schema.String,
-	cookies: Schema.Struct({ session: Schema.String, preview: Schema.String }),
-	cookie_site: fn<HostApi['cookie_site']>(),
-	needs_guest: fn<HostApi['needs_guest']>(),
-	verify: fn<HostApi['verify']>(),
-	describe: fn<HostApi['describe']>(),
-	frame_policy: fn<HostApi['frame_policy']>(),
-	schema: Schema.Struct({
-		slice: fn<HostApi['schema']['slice']>(),
-		destructive: fn<HostApi['schema']['destructive']>(),
-		carry: fn<HostApi['schema']['carry']>()
-	}),
-	activate: fn<HostApi['activate']>(),
-	branch: fn<HostApi['branch']>(),
-	links: fn<HostApi['links']>()
+	cookie_site: fn<HostApiV2['cookie_site']>(),
+	codeModeLinter: Schema.optionalKey(fn<CodeModeLinter>()),
+	activate: fn<HostApiV2['activate']>(),
+	branch: fn<HostApiV2['branch']>()
 });
 const decodeApi = Schema.decodeUnknownSync(CellApi);
 const decodeEsmApi = Schema.decodeUnknownSync(EsmApi);
@@ -63,13 +58,13 @@ export const cell_version = (decoded: unknown): number | undefined => {
 	const result = decodeVersion(decoded);
 	return result._tag === 'Some' ? result.value.version : undefined;
 };
-/** A v1 cell's `api`, decoded by the kernel's side of the membrane, as the `HostApi` it marshals. */
-export const cell_api = (decoded: unknown): HostApi => {
+/** A v1 cell's `api`, decoded by the kernel's side of the membrane, as the `HostApiV1` it marshals. */
+export const cell_api = (decoded: unknown): HostApiV1 => {
 	const { cookie_site, ...api } = decodeApi(decoded);
 	return { ...api, cookie_site: (secure) => cookie_site[secure ? 1 : 0] };
 };
-/** Validates a v2 native ESM `HOST_API` module export as a `HostApi`. */
-export const esm_api = (raw: unknown): HostApi => decodeEsmApi(raw);
+/** Validates a v2 native ESM `HOST_API` module export as a `HostApiV2`. */
+export const esm_api = (raw: unknown): HostApiV2 => decodeEsmApi(raw);
 
 // The context's own copy of what crosses in, so the cell's `instanceof` holds; what crosses out is `structuredClone`d.
 const COPY = new vm.Script(
@@ -103,7 +98,11 @@ const MAX_DELAY = 2 ** 31 - 1;
 export type VmCell = { readonly api: HostApi; close(): void };
 
 /** `source` (a release's `build/cell.js`) opened in a fresh `node:vm` context; `log` takes its console lines. */
-export const vm_cell = (source: string, log: (error: boolean, line: string) => void): VmCell => {
+export const vm_cell = (
+	source: string,
+	log: (error: boolean, line: string) => void,
+	decodeApi: (decoded: unknown) => HostApi = cell_api
+): VmCell => {
 	const context = vm.createContext({});
 	const copy = decodeCallback(COPY.runInContext(context));
 	new vm.Script(source, { filename: 'fuselage:cell' }).runInContext(context);
@@ -116,6 +115,12 @@ export const vm_cell = (source: string, log: (error: boolean, line: string) => v
 		if (end === undefined) throw new Error('The cell is not open.');
 		return structuredClone(end.receive(copy(message)));
 	});
+	const close = () => {
+		for (const timer of timers.values()) clearTimeout(timer);
+		timers.clear();
+		end = undefined;
+		side.close(new Error('The cell was closed.'));
+	};
 	const kernel: Kernel = {
 		// the answer's array may be this realm's (the cell decodes it again); what it carries must be the cell's
 		send: (message) => decodeAnswer(copy(side.receive(structuredClone(message)))),
@@ -138,13 +143,11 @@ export const vm_cell = (source: string, log: (error: boolean, line: string) => v
 	};
 	const opened = Schema.decodeUnknownSync(End)(cell.open(kernel));
 	end = opened;
-	return {
-		api: cell_api(side.decode(structuredClone(opened.api))),
-		close: () => {
-			for (const timer of timers.values()) clearTimeout(timer);
-			timers.clear();
-			end = undefined;
-			side.close(new Error('The cell was closed.'));
-		}
-	};
+	try {
+		const decoded = side.decode(structuredClone(opened.api));
+		return { api: decodeApi(decoded), close };
+	} catch (cause) {
+		close();
+		throw cause;
+	}
 };

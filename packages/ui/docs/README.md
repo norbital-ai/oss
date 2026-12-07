@@ -138,9 +138,10 @@ readonly fields. Check each field to include it, enter its value, then apply onc
 Unchecked fields stay untouched; explicit false, zero and null values are retained. The native update
 enforces every record's grants and state restrictions and reports refusals or pending approval in the menu.
 
-`toolbar.controls` holds scope controls beside the label. `toolbar.trailing` accepts a compact
-snippet at the right edge, before New, for task controls such as a tooltip icon button. Keep page
-operations in the actions menu unless the task needs a direct control.
+`toolbar.controls` holds view-local controls beside the title. `toolbar.trailing` accepts a compact
+snippet flushed to the right edge, before New, for view switchers, tab-local period/date scope pickers,
+or task controls such as a tooltip icon button. Keep page operations in the actions menu unless the
+task needs a direct control.
 
 ## Form invariants
 
@@ -193,6 +194,11 @@ without a count. Authored board lanes also constrain that read, so it cannot sel
 Selection survives paging and clears when its model, scope, filter, sort or search changes, or a successful action
 settles. Changing a table's page size also clears it. Clearing or changing a board's selection scope discards an earlier
 select-all response that arrives later.
+
+In addition to row checkboxes, every `Table` supports 2D cell-matrix selection (pointer drag or Shift+click) for TSV
+copy (`⌘C`) while preserving single-click row opening (`inline_edit` stays opt-in). Pass explicit
+`selection_matrix_aggregation` per column to render discrete aggregation metrics inline in the pagination
+footer; unconfigured columns show no footer clutter or implicit totals.
 
 See [native record history](./record-history.md) for the shared revision scrubber and related-record timeline.
 

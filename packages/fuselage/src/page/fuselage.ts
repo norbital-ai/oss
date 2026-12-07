@@ -1512,6 +1512,28 @@ export const create_fuselage = (config: FuselageConfig) =>
 					),
 			file_url: (ref: { readonly id: string }, options: FileUrlOptions = {}) =>
 				stored_file_url(base, ref.id, options),
+			file_bytes: (
+				ref: { readonly id: string },
+				options: FileUrlOptions = {}
+			): Effect.Effect<Uint8Array, ReadFailed | TransportFailed> =>
+				Effect.gen(function* () {
+					const response = yield* transport.requestBytes(stored_file_url('', ref.id, options));
+					if (response.body instanceof Uint8Array) return response.body;
+					const refusal = errorOf(response.body);
+					if (Option.isSome(refusal)) return yield* new ReadFailed(refusal.value.error);
+					const code = refusal_of_status(response.status);
+					if (code !== null)
+						return yield* new ReadFailed({
+							code,
+							message:
+								response.status === 404
+									? 'The file was not found.'
+									: response.status === 403 || response.status === 401
+										? 'You do not have permission to read this file.'
+										: 'The file could not be read.'
+						});
+					return yield* new TransportFailed({ status: response.status });
+				}),
 			preview_pdf: (source: ConvertSource, options: PreviewPdfOptions = {}) =>
 				Effect.gen(function* () {
 					const response = yield* post(

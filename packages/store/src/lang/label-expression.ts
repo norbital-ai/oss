@@ -1,10 +1,10 @@
 // One CEL program for browser labels and native materialization. SQL operands stay JSON until an operator needs a scalar.
 import { Environment, type ASTNode } from '@marcbachmann/cel-js';
 import { Result } from 'effect';
+import { literal } from '../sql.ts';
+import { BoundedLru } from './cache.ts';
 import { children } from './cel-ast.ts';
 import { UUID_PATTERN, type Value } from './kind.ts';
-
-const literal = (text: string): string => `'${text.replaceAll("'", "''")}'`;
 
 const string = (sql: string) => `(${sql} #>> '{}')`;
 const bool = (sql: string) =>
@@ -44,6 +44,18 @@ export type LabelProgram = {
 	readonly sql: (read: (path: string) => string, fenced?: boolean) => string;
 };
 
+/** ISO-8601 instant pattern shared by native SQL (`~`) and browser label formatting. */
+export const LABEL_INSTANT_PATTERN =
+	/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}([.]\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+
+/** Format a matched ISO instant in UTC: `YYYY-MM-DD` at UTC midnight, otherwise `YYYY-MM-DD HH:mm`. */
+export const format_label_instant = (value: string): string => {
+	const iso = new Date(value).toISOString();
+	return iso.endsWith('T00:00:00.000Z')
+		? iso.slice(0, 10)
+		: `${iso.slice(0, 10)} ${iso.slice(11, 16)}`;
+};
+
 /**
  * Native label text uses the same scalar/fallback rules as the browser; `from` supplies a materializer's row; `fenced`
  * evaluates the expression once (see `LabelProgram.sql`).
@@ -55,25 +67,21 @@ export const label_text_sql = (
 ): string => `SELECT CASE
 		WHEN value ~* '${UUID_PATTERN.source}' THEN NULL
 		WHEN left(value, 1) IN ('{', '[') AND pg_input_is_valid(value, 'jsonb') THEN NULL
-		WHEN value ~ '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}([.]\\d+)?)?(Z|[+-]\\d{2}:\\d{2})$' THEN
+		WHEN value ~ ${literal(LABEL_INSTANT_PATTERN.source)} THEN
 			CASE WHEN (value::timestamptz AT TIME ZONE 'UTC')::time = '00:00:00'::time THEN to_char(value::timestamptz AT TIME ZONE 'UTC', 'YYYY-MM-DD')
 			ELSE to_char(value::timestamptz AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') END
 		ELSE nullif(btrim(value), '') END
 		FROM (SELECT (${expression} #>> '{}') AS value${from === undefined ? '' : ` FROM ${from}`}${fenced ? ' OFFSET 0' : ''}) label_value`;
-const LABEL_CACHE_MAX = 4_096;
-const cache = new Map<string, LabelProgram | { readonly error: string }>();
+const cache = new BoundedLru<string, LabelProgram | { readonly error: string }>(4_096);
 
 /** Compile pure CEL over `record` (bare field names also work). Unsupported native operators fail at authoring. */
 export function label_expression(expression: string): LabelProgram | { readonly error: string } {
 	const hit = cache.get(expression);
-	if (hit !== undefined) {
-		cache.delete(expression);
-		cache.set(expression, hit);
-		return hit;
-	}
+	if (hit !== undefined) return hit;
 	const result = Result.try(() => {
 		const env = new Environment({ homogeneousAggregateLiterals: false });
-		const ast = env.parse(expression).ast;
+		const program = env.parse(expression);
+		const ast = program.ast;
 		const paths = new Set<string>();
 		const walk = (node: ASTNode, bound: readonly string[] = []) => {
 			const path = pathOf(node);
@@ -99,13 +107,12 @@ export function label_expression(expression: string): LabelProgram | { readonly 
 		env.registerVariable('record', 'map<string, dyn>');
 		for (const root of new Set([...paths].map((p) => p.split('.')[0] ?? '')))
 			if (root !== 'record') env.registerVariable(root, 'dyn');
-		const checked = env.check(expression);
+		const checked = program.check();
 		if (!checked.valid) throw checked.error;
 		if (checked.type !== 'dyn' && checked.type !== 'string')
 			throw new Error(
 				`A label must return text, got ${checked.type}. Use string(value) for numbers.`
 			);
-		const program = env.parse(expression);
 		const sql = (read: (path: string) => string, fenced = false) => {
 			let serial = 0;
 			const emit = (n: ASTNode, locals: ReadonlyMap<string, string> = new Map()): string => {
@@ -269,10 +276,6 @@ export function label_expression(expression: string): LabelProgram | { readonly 
 	const compiled = Result.isSuccess(result)
 		? result.success
 		: { error: result.failure instanceof Error ? result.failure.message : String(result.failure) };
-	if (cache.size >= LABEL_CACHE_MAX) {
-		const oldest = cache.keys().next();
-		if (!oldest.done) cache.delete(oldest.value);
-	}
 	cache.set(expression, compiled);
 	return compiled;
 }

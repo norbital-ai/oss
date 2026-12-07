@@ -1,6 +1,35 @@
 import { Result } from 'effect';
+import { getContext } from 'svelte';
 import { value_object, type Value } from '../kinds/kind.js';
 import { canMutateHistory } from '../utilities/url.js';
+
+const CREATE_VALUES = Symbol('norbital.ui.create_values');
+const ON_CREATED = Symbol('norbital.ui.on_created');
+
+/** Options passed as the third argument to `open_record` to prefill create sheets, hook creation, or carry extra Svelte contexts. */
+export type OpenRecordOptions = {
+	/** Initial field values for a create sheet, read via `create_values()`. */
+	readonly values?: Readonly<Record<string, unknown>>;
+	/** Callback invoked with the newly created record's id, read via `on_created_callback()`. */
+	readonly on_created?: (id: string) => void;
+	/** Additional opener contexts (e.g. `getAllContexts()`) merged alongside `values` and `on_created`. */
+	readonly contexts?: ReadonlyMap<unknown, unknown>;
+};
+
+const isContextMap = (
+	carry: ReadonlyMap<unknown, unknown> | OpenRecordOptions
+): carry is ReadonlyMap<unknown, unknown> => carry instanceof Map;
+
+const resolveCarry = (
+	carry: ReadonlyMap<unknown, unknown> | OpenRecordOptions | undefined
+): ReadonlyMap<unknown, unknown> | null => {
+	if (carry === undefined) return null;
+	if (isContextMap(carry)) return carry;
+	const merged = new Map<unknown, unknown>(carry.contexts ?? []);
+	if (carry.values !== undefined) merged.set(CREATE_VALUES, carry.values);
+	if (carry.on_created !== undefined) merged.set(ON_CREATED, carry.on_created);
+	return merged.size === 0 ? null : merged;
+};
 
 let carried: { record: string; contexts: ReadonlyMap<unknown, unknown> } | null = null;
 /** The history entry's create prefill (`remember_create`): a reload keeps what the opener's contexts gave the form. */
@@ -14,15 +43,17 @@ const entryState = (): { readonly [key: string]: unknown } => {
 /**
  * Opens the shell's record sheet: `?record=<model>/<id|new>`, the form the shell's `fuselage.href` writes and reads,
  * stacked on any sheet already open.
- * The sheet mounts outside the page, so `contexts` (the opener's `getAllContexts()`, taken at its init) carry the page's
- * scope into it: a create opened from a scoped page keeps its presets and narrowed pickers. They live in memory only.
+ * Pass either a `ReadonlyMap` of opener contexts (`getAllContexts()`) or an `OpenRecordOptions` object
+ * (`{ values?, on_created?, contexts? }`) to carry create prefill values, a creation callback, and/or page scope
+ * into the mounted sheet. Carried data lives in memory only.
  */
 export function open_record(
 	model: string,
 	id: string | 'new',
-	contexts?: ReadonlyMap<unknown, unknown>
+	carry?: ReadonlyMap<unknown, unknown> | OpenRecordOptions
 ): void {
-	carried = contexts === undefined ? null : { record: `${model}/${id}`, contexts };
+	const contexts = resolveCarry(carry);
+	carried = contexts === null ? null : { record: `${model}/${id}`, contexts };
 	if (!canMutateHistory()) return;
 	const url = new URL(location.href),
 		key = `${model}/${id}`;
@@ -36,6 +67,20 @@ export function open_record(
 		url.searchParams.append('record', r);
 	history.pushState(entryState(), '', url);
 	dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+}
+/**
+ * Reads the create-sheet prefill values carried by `open_record(model, 'new', { values })` from the
+ * current Svelte component context; returns `{}` when none were provided.
+ */
+export function create_values<T = Record<string, unknown>>(): Partial<T> {
+	return getContext<Partial<T> | undefined>(CREATE_VALUES) ?? {};
+}
+/**
+ * Reads the `on_created` callback carried by `open_record(model, 'new', { on_created })` from the
+ * current Svelte component context, or `undefined` when none was provided.
+ */
+export function on_created_callback(): ((id: string) => void) | undefined {
+	return getContext<((id: string) => void) | undefined>(ON_CREATED);
 }
 /** Keeps a create sheet's prefill (its relation to a party, say) in this history entry, so a reload restores it. */
 export function remember_create(model: string, values: { readonly [field: string]: Value }): void {

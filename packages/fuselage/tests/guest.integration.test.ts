@@ -27,7 +27,7 @@ const invocation: Invocation = {
 	}
 };
 const threeCalls = program(
-	'export default { automation: { a: { body: function* (_, ctx) { for (let i = 0; i < 3; i++) yield* ctx.ai.sys_2.infer({ prompt: "p" + i }); return "done"; } } } };'
+	'export default { automation: { a: { body: function* (_, ctx) { for (let i = 0; i < 3; i++) yield* ctx.ai.sys_2.infer({ mode: "single", prompt: "p" + i }); return "done"; } } } };'
 );
 /** The host's runtime log as a test holds it: every event written, in order. */
 const eventLog = (ids: Parameters<Telemetry['Service']['open']>[0]) =>

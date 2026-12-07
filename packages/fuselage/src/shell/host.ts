@@ -1369,14 +1369,6 @@ WHERE u.id = $1`,
 				if (!budget.ok) return rateLimitedResponse(budget.retryAfter);
 				const agents = yield* Effect.serviceOption(Agents);
 				if (Option.isNone(agents)) return refused('unavailable', 'Norbius is unavailable.', 503);
-				const targets = catalogue.map(({ id, label, parent }) => ({ id, label, parent }));
-				const prompt = JSON.stringify({
-					brief: m.agent.internal?.slice(0, 4000),
-					goal: input.goal,
-					locale: input.locale,
-					current: catalogue.find((t) => t.path === input.page)?.id ?? null,
-					targets
-				});
 				const actorId = auth.actor.id;
 				const zh = input.locale.toLowerCase().startsWith('zh');
 				const labelOf = (en: string, cnText: string) => (zh ? cnText : en);
@@ -1393,114 +1385,167 @@ WHERE u.id = $1`,
 							),
 							status: 'done'
 						});
-						emit({
-							id: 'plan',
-							label: labelOf('Understanding request…', '正在理解你的目标…'),
-							status: 'running'
-						});
-						let phase: 'plan' | 'reason' | 'draft' = 'plan';
-						let partial = '';
-						let lastMatched = '';
+						let activeThink: { id: string; doneLabel: string } | undefined;
+						const finishThink = () => {
+							if (activeThink !== undefined) {
+								emit({ id: activeThink.id, label: activeThink.doneLabel, status: 'done' });
+								activeThink = undefined;
+							}
+						};
+						const toolLabels = new Map<string, { doneLabel: string; detail?: string }>();
+						const readDetail = (toolInput: unknown, key: string): string | undefined => {
+							if (typeof toolInput !== 'object' || toolInput === null || Array.isArray(toolInput))
+								return undefined;
+							const v: unknown = Reflect.get(toolInput, key);
+							if (typeof v === 'string' && v.trim() !== '') return v.trim().slice(0, 80);
+							if (Array.isArray(v)) {
+								const joined = v
+									.filter((x): x is string => typeof x === 'string' && x.trim() !== '')
+									.join(', ');
+								return joined === '' ? undefined : joined.slice(0, 80);
+							}
+							return undefined;
+						};
 						const replyResult = yield* Effect.result(
-							agents.value.guide(prompt, actorId, current.policies, {
-								onReasoning: () => {
-									if (phase === 'plan') {
-										phase = 'reason';
-										emit({
-											id: 'plan',
-											label: labelOf('Understood request', '已理解目标'),
-											status: 'done'
-										});
-										emit({
-											id: 'reason',
-											label: labelOf('Finding the best route…', '正在查找合适路线…'),
-											status: 'running'
-										});
-									}
-								},
-								onDelta: (chunk) => {
-									partial += chunk;
-									if (phase !== 'draft') {
-										if (phase === 'plan') {
-											emit({
-												id: 'plan',
-												label: labelOf('Understood request', '已理解目标'),
-												status: 'done'
-											});
-										} else {
-											emit({
-												id: 'reason',
-												label: labelOf('Found candidate route', '已找到候选路线'),
-												status: 'done'
-											});
+							agents.value.guide({
+								authority: current,
+								goal: input.goal,
+								locale: input.locale,
+								page: input.page,
+								catalogue,
+								onProgress: (event) =>
+									Effect.sync(() => {
+										if (event.kind === 'thinking') {
+											finishThink();
+											const id = `think:${event.turn}`;
+											const runningLabel =
+												event.turn === 1
+													? labelOf('Understanding request…', '正在理解你的目标…')
+													: labelOf('Planning route…', '正在规划路线…');
+											const doneLabel =
+												event.turn === 1
+													? labelOf('Understood request', '已理解目标')
+													: labelOf('Planned next step', '已确定下一步');
+											activeThink = { id, doneLabel };
+											emit({ id, label: runningLabel, status: 'running' });
+											return;
 										}
-										phase = 'draft';
+										if (event.kind === 'tool_start') {
+											finishThink();
+											let runningLabel: string;
+											let doneLabel: string;
+											let detail: string | undefined;
+											switch (event.name) {
+												case 'describe_workspace':
+													runningLabel = labelOf('Inspecting workspace…', '正在检查工作区…');
+													doneLabel = labelOf('Inspected workspace', '已检查工作区');
+													detail = readDetail(event.input, 'names');
+													break;
+												case 'workspace_grep':
+													runningLabel = labelOf('Searching workspace source…', '正在搜索工作区源码…');
+													doneLabel = labelOf('Searched workspace source', '已搜索工作区源码');
+													detail = readDetail(event.input, 'pattern');
+													break;
+												case 'workspace_read':
+													runningLabel = labelOf('Reading workspace source…', '正在查看工作区源码…');
+													doneLabel = labelOf('Read workspace source', '已查看工作区源码');
+													detail = readDetail(event.input, 'path');
+													break;
+												case 'workspace_glob':
+												case 'workspace_list_dir':
+													runningLabel = labelOf('Listing workspace source…', '正在查看工作区文件…');
+													doneLabel = labelOf('Listed workspace source', '已查看工作区文件');
+													detail = readDetail(event.input, 'path') ?? readDetail(event.input, 'pattern');
+													break;
+												case 'skill':
+													runningLabel = labelOf('Reading workspace guidance…', '正在查阅工作区说明…');
+													doneLabel = labelOf('Read workspace guidance', '已查阅工作区说明');
+													detail = readDetail(event.input, 'name');
+													break;
+												case 'submit': {
+													runningLabel = labelOf('Drafting walkthrough steps…', '正在生成引导步骤…');
+													doneLabel = labelOf('Drafted walkthrough steps', '已生成引导步骤');
+													const matched = matchedStreamTargets(
+														JSON.stringify(event.input),
+														catalogue,
+														input.locale
+													);
+													detail = matched.length > 0 ? matched.join(' · ') : undefined;
+													break;
+												}
+												default:
+													runningLabel = labelOf('Checking workspace…', '正在检查工作区…');
+													doneLabel = labelOf('Checked workspace', '已检查工作区');
+											}
+											toolLabels.set(event.id, {
+												doneLabel,
+												...(detail === undefined ? {} : { detail })
+											});
+											emit({
+												id: event.id,
+												label: runningLabel,
+												...(detail === undefined ? {} : { detail }),
+												status: 'running'
+											});
+											return;
+										}
+										const saved = toolLabels.get(event.id);
+										const label = !event.ok
+											? event.name === 'submit'
+												? labelOf('Adjusting walkthrough steps…', '正在调整引导步骤…')
+												: labelOf('Check returned no match', '检查未找到匹配')
+											: (saved?.doneLabel ?? labelOf('Checked workspace', '已检查工作区'));
 										emit({
-											id: 'draft',
-											label: labelOf('Drafting walkthrough steps…', '正在生成引导步骤…'),
-											status: 'running'
+											id: event.id,
+											label,
+											...(saved?.detail === undefined ? {} : { detail: saved.detail }),
+											status: event.ok ? 'done' : 'error'
 										});
-									}
-									const matched = matchedStreamTargets(partial, catalogue, input.locale);
-									const detail = matched.join(' · ');
-									if (detail !== '' && detail !== lastMatched) {
-										lastMatched = detail;
-										emit({
-											id: 'draft',
-											label: labelOf('Drafting walkthrough steps…', '正在生成引导步骤…'),
-											detail,
-											status: 'running'
-										});
-									}
-								}
+									})
 							})
 						);
 						if (Result.isFailure(replyResult)) {
 							const err = replyResult.failure;
-							emit({
-								id: phase,
-								label: labelOf('Could not plan route', '规划路线失败'),
-								status: 'error'
-							});
+							if (activeThink !== undefined) {
+								emit({
+									id: activeThink.id,
+									label: labelOf('Could not plan route', '规划路线失败'),
+									status: 'error'
+								});
+								activeThink = undefined;
+							} else {
+								emit({
+									id: 'plan',
+									label: labelOf('Could not plan route', '规划路线失败'),
+									status: 'error'
+								});
+							}
+							const code = err._tag === 'FuselageError' ? err.code : 'upstream';
+							const status =
+								code === 'rate_limited'
+									? 429
+									: code === 'unavailable'
+										? 503
+										: code === 'invalid'
+											? 422
+											: 502;
 							Queue.offerUnsafe(queue, {
 								t: 'error',
-								code: 'upstream',
+								code,
 								message: err instanceof Error ? err.message : String(err),
-								status: 502
+								status
 							});
 							yield* Queue.end(queue);
 							return;
 						}
-						if (phase === 'plan') {
-							emit({
-								id: 'plan',
-								label: labelOf('Understood request', '已理解目标'),
-								status: 'done'
-							});
-						} else if (phase === 'reason') {
-							emit({
-								id: 'reason',
-								label: labelOf('Found candidate route', '已找到候选路线'),
-								status: 'done'
-							});
-						} else {
-							emit({
-								id: 'draft',
-								label: labelOf('Drafted walkthrough steps', '已生成引导步骤'),
-								...(lastMatched !== '' ? { detail: lastMatched } : {}),
-								status: 'done'
-							});
-						}
+						finishThink();
 						emit({
 							id: 'verify',
 							label: labelOf('Verifying permissions and route…', '正在校验权限与路线…'),
 							status: 'running'
 						});
-						const parsed = Option.getOrNull(
-							Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))(replyResult.success)
-						);
 						const fresh = (yield* guideSurface(actorId)).catalogue;
-						const outline = verifiedOutline(parsed, fresh, input.locale, input.goal);
+						const outline = verifiedOutline(replyResult.success, fresh, input.locale, input.goal);
 						if (!outline) {
 							yield* Effect.logInfo('tour.preflight.refused');
 							emit({

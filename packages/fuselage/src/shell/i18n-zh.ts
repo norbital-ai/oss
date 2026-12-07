@@ -963,6 +963,9 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	Steer: '引导',
 	'Steering · next step': '引导中 · 下一步',
 	retried: '已重试',
+	'Background task': '后台任务',
+	'Report arrived': '子任务报告已到达',
+	running: '运行中',
 	Inspect: '查看',
 	Structured: '结构化',
 	JSON: 'JSON',
@@ -1283,5 +1286,21 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Keyboard shortcuts': '键盘快捷键',
 	'Press ? anywhere to toggle this list.': '随时按 ? 切换此列表。',
 	'No keyboard shortcuts on this view.': '此视图暂无键盘快捷键。',
-	selected: '已选'
+	selected: '已选',
+	'Search queue…': '搜索队列…',
+	'Search queue': '搜索队列',
+	'Expand all': '全部展开',
+	'Collapse all': '全部收起',
+	'No queue activity yet.': '暂无队列活动。',
+	'Automation runs, Norbius sessions, envoy threads and inference transcripts appear here.':
+		'自动化运行、Norbius 会话、使者对话和推理记录将显示在此处。',
+	'Activity at': '活动时间',
+	'Nested steps': '嵌套步骤',
+	'Called by': '调用链路',
+	'Child activity': '子活动',
+	Subagent: '子代理',
+	Infer: '推理',
+	Web: '网页',
+	root: '个根项',
+	roots: '个根项'
 };

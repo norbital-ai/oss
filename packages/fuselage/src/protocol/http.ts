@@ -779,16 +779,20 @@ const lower = Effect.fn('protocol.lower_read')(function* (
 						params: [id, Math.floor(n) - 1]
 					})
 				: Option.none();
+		const access =
+			conversation.run != null
+				? ('automation' as const)
+				: conversation.owner !== null &&
+					  (authority.actor.kind !== 'member' || conversation.owner !== authority.actor.id)
+					? ('inspecting' as const)
+					: conversation.integration !== null
+						? ('thread' as const)
+						: ('writable' as const);
 		return {
 			kind: 'transcript',
 			model: 'sys_message',
 			conversation: id,
-			thread: conversation.integration !== null,
-			...(conversation.run == null ? {} : { automation: true }),
-			...(conversation.owner !== null &&
-			(authority.actor.kind !== 'member' || conversation.owner !== authority.actor.id)
-				? { read_only: true as const }
-				: {}),
+			access,
 			...(Option.isSome(start) ? { from: start.value.seq } : {})
 		};
 	}

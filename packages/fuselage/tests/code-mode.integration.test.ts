@@ -11,6 +11,7 @@ import { describe, expect, it } from '@effect/vitest';
 import { Context, Effect, Layer, Schema, Stream } from 'effect';
 import type { AiEvent, AiRequest, AiResponse } from '@norbital-ai/host-api';
 import { Port } from '@norbital-ai/host-api';
+import { exposed } from '../src/engine/access/authority.ts';
 import { Authorities } from '../src/engine/identity/actor.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { Ai } from '../src/engine/ports.ts';
@@ -528,12 +529,32 @@ describe('code-mode static script & result linter', () => {
 			{ sdkDts: checkerDts, http: false }
 		);
 		expect(badRuns.ok).toBe(false);
+		if (!badRuns.ok) {
+			expect(badRuns.diagnostics.some((d) => d.code === 'code-mode/ledger-filter' && d.message.includes('status'))).toBe(true);
+			expect(badRuns.diagnostics.some((d) => d.code === 'TS2322' && d.message.includes("type 'never'"))).toBe(false);
+		}
+
+		const badLedgerWhere = linter(
+			`const r = await tools.read({ request: { "$runs": { where: { automation: { eq: "x" } } } } }); return { n: r["$runs"].rows.length };`,
+			{ sdkDts: checkerDts, http: false }
+		);
+		expect(badLedgerWhere.ok).toBe(false);
+		if (!badLedgerWhere.ok) {
+			expect(
+				badLedgerWhere.diagnostics.some(
+					(d) => d.code === 'code-mode/ledger-filter' && d.message.includes("'$runs'") && d.message.includes("'where'")
+				)
+			).toBe(true);
+		}
 
 		const badLogs = linter(
 			`const r = await tools.read({ request: { "$logs": { fields: ["event"], limit: 10 } } }); return { n: r["$logs"].rows.length };`,
 			{ sdkDts: checkerDts, http: false }
 		);
 		expect(badLogs.ok).toBe(false);
+		if (!badLogs.ok) {
+			expect(badLogs.diagnostics.some((d) => d.code === 'code-mode/ledger-filter' && d.message.includes("'$logs'"))).toBe(true);
+		}
 
 		const goodLedgersAndFiles = linter(
 			`
@@ -544,9 +565,54 @@ describe('code-mode static script & result linter', () => {
 			{ sdkDts: checkerDts, http: false }
 		);
 		expect(goodLedgersAndFiles.ok).toBe(true);
-		expect(promptSummary).toContain('NEVER relation/ref names');
+		expect(promptSummary).toContain('NEVER inverse/many relation names');
 		expect(promptSummary).toContain('use `status`, NOT `state`');
 		expect(promptSummary).toContain('crops: [[left, top, right, bottom]]');
+		expect(promptSummary).toContain('SINGLE `tools.read');
+	});
+
+	it('narrows tools.workspace_read return type by unpaged vs paged input overloads', () => {
+		const wsTools = [
+			...sampleTools,
+			{
+				name: 'workspace_read',
+				description: 'Read a workspace source file or directory.',
+				input: {
+					type: 'object',
+					required: ['path'],
+					properties: {
+						path: { type: 'string' },
+						offset: { type: 'integer' },
+						limit: { type: 'integer' }
+					}
+				},
+				behavior: { pure: true, data: true }
+			}
+		] as const;
+		const { checkerDts } = buildSdkDeclarations(wsTools, { manifest });
+
+		// Unpaged workspace_read narrows to { path, content, lines } — accessing .content passes TS without casts
+		const unpaged = linter(
+			`
+			const [a, b] = await Promise.all([
+				tools.workspace_read({ path: "src/a.ts" }),
+				tools.workspace_read({ path: "src/b.ts" })
+			]);
+			return { a: a.content, b: b.content, lines: a.lines + b.lines };
+			`,
+			{ sdkDts: checkerDts, http: false }
+		);
+		expect(unpaged.ok).toBe(true);
+
+		// Paged workspace_read returns string
+		const paged = linter(
+			`
+			const chunk = await tools.workspace_read({ path: "src/a.ts", offset: 10, limit: 20 });
+			return { snippet: chunk.slice(0, 100) };
+			`,
+			{ sdkDts: checkerDts, http: false }
+		);
+		expect(paged.ok).toBe(true);
 	});
 
 	it('statically enforces declared output relation layers, exposed nested fields, and aggregate-vs-fields exclusivity', () => {
@@ -624,6 +690,83 @@ describe('code-mode static script & result linter', () => {
 			{ sdkDts: checkerDts, http: false }
 		);
 		expect(good.ok).toBe(true);
+
+		// When a model exposes `fields: 'all'`, own FK columns (e.g. `finding_id`) are valid in `fields`,
+		// while inverse/many relations (`law_changes`) are still rejected.
+		const fkAllManifest: EngineManifest = {
+			...relManifest,
+			models: {
+				...relManifest.models,
+				findings: {
+					description: 'A finding',
+					record_label: 'record.title',
+					fields: { title: { kind: 'text' } }
+				},
+				changes: {
+					description: 'A change',
+					record_label: 'record.effective_from',
+					fields: { effective_from: { kind: 'date' } }
+				}
+			},
+			relationships: {
+				...relManifest.relationships,
+				'changes.finding_id': { to: 'findings', on_delete: 'cascade', inverse: 'law_changes' }
+			},
+			exposures: {
+				...relManifest.exposures,
+				findings: { outputs: { default: { findings: { fields: 'all' } } } },
+				changes: {
+					outputs: {
+						default: {
+							changes: { fields: 'all' },
+							'changes.finding_id': { fields: ['title'] }
+						}
+					}
+				}
+			}
+		};
+		const fkDts = buildSdkDeclarations(sampleTools, { manifest: fkAllManifest }).checkerDts;
+		const exposedChanges = exposed(fkAllManifest, 'changes', 'changes', 'changes', 'default');
+		expect(exposedChanges).toContain('finding_id');
+		expect(
+			linter(
+				`const r = await tools.read({ request: { changes: { fields: ${JSON.stringify(exposedChanges)}, limit: 10 } } }); return { n: r.changes.rows.length, fk: r.changes.rows[0]?.finding_id };`,
+				{ sdkDts: fkDts, http: false }
+			).ok
+		).toBe(true);
+		expect(
+			linter(
+				`const r = await tools.read({ request: { findings: { fields: ["title", "law_changes"], limit: 10 } } }); return { n: r.findings.rows.length };`,
+				{ sdkDts: fkDts, http: false }
+			).ok
+		).toBe(false);
+		// System models also derive their fields from `tables_of` + `exposed`
+		const exposedTeam = exposed(fkAllManifest, 'sys_team', 'sys_team', 'sys_team', 'default');
+		expect(
+			linter(
+				`const r = await tools.read({ request: { sys_team: { fields: ${JSON.stringify(exposedTeam)}, limit: 10 } } }); return { n: r.sys_team.rows.length };`,
+				{ sdkDts: fkDts, http: false }
+			).ok
+		).toBe(true);
+		// Cached oldProgram reuse stays strictly isolated across valid/invalid/valid calls and distinct inputNames
+		expect(
+			linter(
+				`const r = await tools.read({ request: { changes: { fields: ["effective_from"], limit: 5 } } }); return { ok: r.changes.rows.length, x: inputs.note };`,
+				{ sdkDts: fkDts, http: false, inputNames: ['note'] }
+			).ok
+		).toBe(true);
+		expect(
+			linter(
+				`const r = await tools.read({ request: { changes: { fields: ["not_a_real_col"], limit: 5 } } }); return { ok: r.changes.rows.length };`,
+				{ sdkDts: fkDts, http: false }
+			).ok
+		).toBe(false);
+		expect(
+			linter(
+				`const r = await tools.read({ request: { changes: { fields: ["effective_from"], limit: 5 } } }); return { ok: r.changes.rows.length };`,
+				{ sdkDts: fkDts, http: false }
+			).ok
+		).toBe(true);
 	});
 });
 

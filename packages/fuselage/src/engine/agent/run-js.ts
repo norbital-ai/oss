@@ -26,6 +26,7 @@ import { fromBase64 } from '../crypto.ts';
 import { PRELUDE } from '../guest/prelude.ts';
 import type { Bundler, GuestIsolates, Http } from '../ports.ts';
 import type { FuselageError } from '../../protocol/errors.ts';
+import { isValidUtf8 } from './ingest.ts';
 import {
 	explainInputBlockCollision,
 	parseInputBlocks
@@ -539,14 +540,6 @@ const TEXT: { readonly [ext: string]: string } = {
 	md: 'text/markdown',
 	markdown: 'text/markdown'
 };
-const isUtf8 = (bytes: Uint8Array) => {
-	try {
-		new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-		return true;
-	} catch {
-		return false;
-	}
-};
 /**
  * What a returned file is, by its bytes (the name only tells office documents and text kinds apart): media, an office
  * document or a PDF, an archive, or UTF-8 text. An executable or any other binary is refused.
@@ -571,7 +564,7 @@ export function output_type(
 	const archive = ARCHIVES.find(([magic]) => starts(head, magic));
 	if (archive !== undefined) return { mime: archive[1] };
 	if (ascii(head, 257, 5) === 'ustar') return { mime: 'application/x-tar' };
-	if (!binary && isUtf8(bytes)) return { mime: TEXT[ext] ?? 'text/plain' };
+	if (!binary && isValidUtf8(bytes)) return { mime: TEXT[ext] ?? 'text/plain' };
 	return { refused: 'not a recognized file type' };
 }
 

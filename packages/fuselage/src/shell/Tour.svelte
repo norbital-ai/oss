@@ -95,11 +95,55 @@
 		expires = 0;
 	let originPath = '';
 	let target: HTMLElement | null = null,
-		spotRadius = $state('0.5rem'),
-		panelAbove = $state(false);
+		spotRadius = $state('0.5rem');
+	type PanelCorner = 'bottom-end' | 'top-end' | 'bottom-start' | 'top-start';
+	const CORNERS: readonly PanelCorner[] = ['bottom-end', 'top-end', 'bottom-start', 'top-start'];
+	const PANEL_EDGE = 12;
+	const COLLISION_PAD = 12;
+	let panelCorner = $state<PanelCorner>('bottom-end');
+	let panelEl = $state.raw<HTMLElement | undefined>(undefined);
 	let overlay: HTMLElement | undefined,
 		launcher: HTMLElement | null = null,
 		endButton = $state.raw<HTMLButtonElement | undefined>(undefined);
+	function overlapArea(
+		a: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number },
+		b: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }
+	): number {
+		const x = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+		const y = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+		return x * y;
+	}
+	function choosePanelCorner(r: DOMRect): PanelCorner {
+		const measured = panelEl?.getBoundingClientRect();
+		const panelW = measured && measured.width > 0 ? measured.width : Math.min(368, innerWidth - 24);
+		const panelH = measured && measured.height > 0 ? measured.height : Math.min(296, innerHeight * 0.48);
+		const padded = {
+			left: r.left - COLLISION_PAD,
+			top: r.top - COLLISION_PAD,
+			right: r.right + COLLISION_PAD,
+			bottom: r.bottom + COLLISION_PAD
+		};
+		const boxFor = (corner: PanelCorner) => {
+			const left = corner.endsWith('start')
+				? PANEL_EDGE
+				: Math.max(PANEL_EDGE, innerWidth - PANEL_EDGE - panelW);
+			const top = corner.startsWith('top')
+				? PANEL_EDGE
+				: Math.max(PANEL_EDGE, innerHeight - PANEL_EDGE - panelH);
+			return { left, top, right: left + panelW, bottom: top + panelH };
+		};
+		let best: PanelCorner = 'bottom-end';
+		let bestArea = Infinity;
+		for (const corner of CORNERS) {
+			const area = overlapArea(boxFor(corner), padded);
+			if (area === 0) return corner;
+			if (area < bestArea) {
+				bestArea = area;
+				best = corner;
+			}
+		}
+		return best;
+	}
 	let frame = 0,
 		down: HTMLElement | null = null,
 		backdropDown = false,
@@ -151,7 +195,7 @@
 		clear();
 		discard(finish ? (wasReplanning ? 'recovered' : 'finished') : undefined);
 		present(null, finish);
-		panelAbove = false;
+		panelCorner = 'bottom-end';
 		phase = { kind: 'idle' };
 		planSteps = [];
 		planStepsDisclosure.hide();
@@ -168,7 +212,7 @@
 		clear();
 		discard('unavailable');
 		present(null);
-		panelAbove = false;
+		panelCorner = 'bottom-end';
 		phase = { kind: 'failed', message };
 	}
 	watch(
@@ -214,8 +258,8 @@
 				const parsed = parseFloat(getComputedStyle(element).borderRadius);
 				spotRadius = Number.isFinite(parsed) && parsed > 0 ? `${Math.round(parsed + 2)}px` : '0.5rem';
 			}
-			const above = r.y + r.height / 2 > innerHeight / 2;
-			if (above !== panelAbove) panelAbove = above;
+			const nextCorner = choosePanelCorner(r);
+			if (nextCorner !== panelCorner) panelCorner = nextCorner;
 			frame = requestAnimationFrame(measure);
 		};
 		const mine = serial;
@@ -268,7 +312,7 @@
 		clear();
 		discard();
 		present(null);
-		panelAbove = false;
+		panelCorner = 'bottom-end';
 		originPath = path;
 		phase = { kind: 'planning', expectedPath: path, replanning };
 		planSteps = [];
@@ -355,10 +399,11 @@
 			}
 		}
 	}
-	/** The shell's launcher (beside the bell, and on the home page) opens the walkthrough at its question; focus returns to it. */
-	export function start() {
+	/** The shell's launcher (or Norbius chat) opens the walkthrough at its question, optionally pre-filled with a goal. */
+	export function start(initialGoal = '') {
 		launcher = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		again();
+		goal = initialGoal.trim().slice(0, 600);
 		void tick().then(() => {
 			document.getElementById('tour-goal')?.focus();
 		});
@@ -369,7 +414,7 @@
 		clear();
 		discard();
 		present(null);
-		panelAbove = false;
+		panelCorner = 'bottom-end';
 		originPath = path;
 		phase = { kind: 'prompting', expectedPath: path };
 		planSteps = [];
@@ -628,8 +673,9 @@
 			></div>
 		{/if}
 		<section
+			bind:this={panelEl}
 			class="panel animate-[norbital-fade-in_var(--motion-fast)_var(--ease-out)] motion-reduce:animate-none rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-deep"
-			class:above={panelAbove}
+			data-tour-corner={panelCorner}
 		>
 			<div class="flex shrink-0 items-center justify-between gap-4">
 				<strong>Norbius</strong>
@@ -919,8 +965,18 @@
 		flex-direction: column;
 		overflow: hidden;
 	}
-	.panel.above {
+	.panel[data-tour-corner='top-end'] {
 		bottom: auto;
 		top: max(0.75rem, env(safe-area-inset-top));
+	}
+	.panel[data-tour-corner='bottom-start'] {
+		inset-inline-end: auto;
+		inset-inline-start: max(0.75rem, env(safe-area-inset-left));
+	}
+	.panel[data-tour-corner='top-start'] {
+		bottom: auto;
+		top: max(0.75rem, env(safe-area-inset-top));
+		inset-inline-end: auto;
+		inset-inline-start: max(0.75rem, env(safe-area-inset-left));
 	}
 </style>

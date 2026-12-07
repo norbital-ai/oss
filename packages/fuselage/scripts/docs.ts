@@ -73,7 +73,20 @@ const CONTRACT: { readonly [role: string]: { readonly [namespace: string]: reado
 	page: {
 		fuselage: ['app', 'group'],
 		'fuselage/page': ['PageFuselage', 'PageSnapshotHost'],
-		ui: ['Table', 'Col', 'Form', 'Field', 'Section', 'RecordShell', 'Board', 'Chart', 'Surface']
+		ui: [
+			'Table',
+			'Col',
+			'SelectionMatrixAggregation',
+			'MatrixAggregationCell',
+			'MatrixAggregationMetric',
+			'Form',
+			'Field',
+			'Section',
+			'RecordShell',
+			'Board',
+			'Chart',
+			'Surface'
+		]
 	},
 	behaviors: {
 		ui: ['Surface'],
@@ -390,7 +403,7 @@ export default app({
 \`\`\`
 
 Common UI props (host renders \`AppShell\` automatically — pages never import it):
-- \`<Table {ctx} of="<model>" where? order_by? columns? actions? toolbar? empty? on_open? />\` — \`actions\` takes \`RowAction<R>[]\` (\`{ label, confirm?, run(row) }\`, where \`run\` returns an \`Effect\` or \`void\`).
+- \`<Table {ctx} of="<model>" where? order_by? columns? actions? toolbar? empty? on_open? selection_matrix_aggregation? inline_edit? />\` — 2D cell-matrix drag/Shift selection and TSV copy are always enabled on every table (browse-first single click still opens records; \`inline_edit\` stays opt-in). Pass explicit \`selection_matrix_aggregation={{ <col>: (cells) => ({ label, value }) }}\` (or a list of metrics / \`null\`) to render discrete matrix aggregations in the pagination footer — there is no implicit column summation. \`actions\` takes \`RowAction<R>[]\` (\`{ label, confirm?, run(row) }\`, where \`run\` returns an \`Effect\` or \`void\`).
 - \`<Board {ctx} of="<model>" by="<state_field>" card={['<f1>', '<f2>']} lanes? where? order_by? toolbar? on_open? />\` — \`card\` is a tuple of ≤4 field names or a snippet \`[{ row }]\`.
 - \`<RecordShell {ctx} of="<model>" mode={view.mode} {...record === null ? {} : { id: record.id }}>\` wrapping \`<Form {ctx} of="<model>" ...>\` with \`<Section icon="lucide:<icon>" title="...">\`, \`<Field {ctx} name="..." />\`, and child \`<Table {ctx} of="<child>" where={{ <parent>: { eq: record.id } }} />\` (see the representation starter below).
 - \`<Button variant? size? onclick? disabled?>\`, \`<Badge>\`, \`<StateBadge>\`, \`<Tabs tabs={[{ name, title, body }]} bind:value />\`, \`<Sheet bind:open title="..." side? />\`, \`<Dialog.Root>\`, \`<Popover.Root>\`, \`<Tooltip>\`, \`<Combobox>\`, \`<Accordion.Root>\`, \`<EmptyState>\`.

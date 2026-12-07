@@ -300,6 +300,11 @@ const VIEWS: { readonly [tool: string]: (a: Args) => StepView } = {
 		verb: 'Looked up the workspace',
 		target: Arr.isArray(a['names']) ? a['names'].map(str).join(', ') : ''
 	}),
+	walkthrough: (a) => ({
+		icon: 'lucide:compass',
+		verb: 'Started a walkthrough',
+		target: str(a['goal'])
+	}),
 	browser: (a) => ({
 		icon: 'lucide:globe',
 		verb: typeof a['download'] === 'string' ? 'Downloaded' : 'Used the browser',

@@ -56,6 +56,11 @@ export const EngineActorSchema = Schema.Union([
 	...Requestor.members,
 	Schema.Struct({ kind: Schema.Literal('system'), run: Schema.String, by: RunBy })
 ]);
+export const TriggerBySchema = Schema.Union([
+	Schema.Struct({ automation: Schema.String, run: Schema.String }),
+	Schema.Struct({ automation: Schema.String, invocation: Schema.String }),
+	Schema.Struct({ conversation: Schema.String })
+]);
 const SystemTrigger = [
 	Schema.Struct({
 		kind: Schema.Literal('system'),
@@ -69,7 +74,8 @@ const SystemTrigger = [
 		model: Schema.String,
 		verb: Schema.Literals(['create', 'update', 'delete']),
 		records: Schema.Array(Schema.String),
-		overflow: Schema.optionalKey(Schema.Literal(true))
+		overflow: Schema.optionalKey(Schema.Literal(true)),
+		by: Schema.optionalKey(TriggerBySchema)
 	}),
 	Schema.Struct({
 		kind: Schema.Literal('system'),
@@ -85,12 +91,7 @@ const SystemTrigger = [
 		cause: Schema.Literal('schedule'),
 		key: Schema.NullOr(Schema.String),
 		at: Schema.String,
-		by: Schema.optionalKey(
-			Schema.Union([
-				Schema.Struct({ automation: Schema.String, run: Schema.String }),
-				Schema.Struct({ automation: Schema.String, invocation: Schema.String })
-			])
-		)
+		by: Schema.optionalKey(TriggerBySchema)
 	})
 ] as const;
 /** An automation run's trigger (`RunTrigger`, `sys_run.trigger`). */
@@ -108,7 +109,7 @@ export const RunTriggerViewSchema = Schema.Union([
 		kind: Schema.Literal('person'),
 		ref: Schema.String,
 		name: Schema.NullOr(Schema.String),
-		agent: Schema.optionalKey(Schema.Literal(true))
+		agent: Schema.optionalKey(Schema.Struct({ conversation: Schema.String }))
 	}),
 	...SystemTrigger
 ]);
@@ -569,6 +570,8 @@ export const AgentRow = Schema.Struct({
 			result: Schema.optionalKey(Schema.String),
 			/** The preview URL the result names in full (a `preview` role's), never clipped. */
 			preview: Schema.optionalKey(Schema.String),
+			/** The walkthrough goal a `walkthrough` tool call opens in the shell's Show me around card, never clipped. */
+			walkthrough: Schema.optionalKey(Schema.String),
 			/** The held request the result names (a `publish` or `rollback` role's): the person approves it on the card. */
 			approval: Schema.optionalKey(Schema.String),
 			/** What a Studio result says it shows (environment, release, commit, message, branch, url, viewport, capturedAt), for its caption. */
@@ -632,8 +635,12 @@ export const AgentConversation = Schema.Struct({
 	thread: Schema.NullOr(Schema.String),
 	/** A linked DM sender's name, or the in-app owner during workspace inspection; null otherwise. */
 	peer: Schema.NullOr(Schema.String),
+	/** The parent conversation when this is a delegated sub-agent thread; null on top-level conversations. */
+	parent: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	/** The automation run whose inference this transcript records: read-only, an administrator's to read. */
-	run: Schema.optionalKey(Schema.NullOr(Schema.String))
+	run: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	/** The automation run that started a system agent `task` conversation, when started by `ctx.ai.sys_2.task`. */
+	task_run: Schema.optionalKey(Schema.NullOr(Schema.String))
 });
 export type AgentConversation = typeof AgentConversation.Type;
 

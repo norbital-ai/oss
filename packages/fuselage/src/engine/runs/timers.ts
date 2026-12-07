@@ -346,7 +346,7 @@ export function compileTimers(m: EngineManifest): CompiledTimers {
 						model: trigger.zone.model,
 						field: trigger.zone.field,
 						column: fieldInfo.column,
-						restMs: trigger.rest === undefined ? undefined : duration(trigger.rest)
+						restMs: trigger.rest === undefined ? undefined : Result.getOrThrow(duration(trigger.rest))
 					});
 				}
 				continue;

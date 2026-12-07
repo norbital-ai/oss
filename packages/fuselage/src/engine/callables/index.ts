@@ -109,15 +109,18 @@ export const triggerOf = (
 				cause: 'schedule',
 				key: null,
 				at: now,
-				by: {
-					automation:
-						'automation' in a.actor.by
-							? a.actor.by.automation
-							: 'platform' in a.actor.by
-								? a.actor.by.platform
-								: a.actor.by.sync,
-					run: a.actor.run
-				}
+				by:
+					agent !== undefined
+						? { conversation: agent.conversation }
+						: {
+								automation:
+									'automation' in a.actor.by
+										? a.actor.by.automation
+										: 'platform' in a.actor.by
+											? a.actor.by.platform
+											: a.actor.by.sync,
+								run: a.actor.run
+							}
 			}
 		: {
 				kind: 'person',

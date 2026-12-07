@@ -1735,7 +1735,7 @@ export const test_engine = <P extends TestPorts = never>(
 						wakeDue();
 					},
 					advance: (value) => {
-						now = new Date(Date.parse(now) + duration(value)).toISOString();
+						now = new Date(Date.parse(now) + Result.getOrThrow(duration(value))).toISOString();
 						wakeDue();
 					}
 				},

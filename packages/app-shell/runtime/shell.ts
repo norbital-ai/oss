@@ -8,7 +8,7 @@ import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { LocalNotifications } from '@capacitor/local-notifications';
-import { Cause, Effect, Exit, FiberSet, Schema } from 'effect';
+import { Cause, Effect, Exit, FiberSet, Option, Schema } from 'effect';
 import { backgroundLocation, installLocation, installLocationTransport } from './location.ts';
 import { NorbitalShell } from './plugin.ts';
 
@@ -32,15 +32,31 @@ const Registration = Schema.Struct({
 const Extra = Schema.Struct({ path: Schema.optionalKey(Schema.String) });
 
 class ShellFailure extends Schema.TaggedError<ShellFailure>()('NorbitalShell.Failure', {
+	code: Schema.optionalKey(Schema.String),
 	message: Schema.String
 }) {}
 class DeviceFailure extends Schema.TaggedError<DeviceFailure>()('NorbitalShell.DeviceFailure', {
 	cause: Schema.Defect()
 }) {}
+const NativeFailure = Schema.Struct({
+	code: Schema.optionalKey(Schema.String),
+	message: Schema.optionalKey(Schema.String)
+});
 const native = <A>(work: () => Promise<A>) =>
 	Effect.tryPromise({
 		try: work,
-		catch: () => new ShellFailure({ message: 'The native app could not complete this operation.' })
+		catch: (cause) => {
+			const decoded = Schema.decodeUnknownOption(NativeFailure)(cause);
+			return new ShellFailure({
+				...(Option.isSome(decoded) && decoded.value.code !== undefined
+					? { code: decoded.value.code }
+					: {}),
+				message:
+					Option.isSome(decoded) && decoded.value.message !== undefined && decoded.value.message !== ''
+						? decoded.value.message
+						: 'The native app could not complete this operation.'
+			});
+		}
 	});
 
 type Access = 'granted' | 'prompt' | 'denied';

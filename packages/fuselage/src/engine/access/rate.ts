@@ -3,7 +3,7 @@
 // are resolved through the trusted-proxy list; IPv6 counts by its /64; an address never reaches a bucket key in plain text.
 // Limits charge requests (HTTP acts, reads, uploads, agent posts, sign-in, envoy traffic) and an automation's manual starts
 // (its own `limit`, callables/index.ts); cron and model effect runs and run bodies' acts are never limited.
-import { Schema } from 'effect';
+import { Result, Schema } from 'effect';
 import type { Chain } from '../write/sql.ts';
 import { hmacSha256, toBase64url } from '../crypto.ts';
 import type { Authority } from '../contracts.ts';
@@ -18,7 +18,7 @@ type RateVerdict = { ok: true } | { ok: false; retryAfter: number };
 export function parse_rate(rate: string): { limit: number; windowMs: number } {
 	const [n, unit] = rate.split('/');
 	if (n === undefined || unit === undefined) throw new Error('A rate needs a count and window separated by /.');
-	return { limit: Number(n), windowMs: duration(/^\d/.test(unit) ? unit : `1${unit}`) };
+	return { limit: Number(n), windowMs: Result.getOrThrow(duration(/^\d/.test(unit) ? unit : `1${unit}`)) };
 }
 const windowStart = (nowMs: number, windowMs: number) => nowMs - (nowMs % windowMs);
 /**

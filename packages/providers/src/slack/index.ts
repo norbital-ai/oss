@@ -16,6 +16,7 @@ import {
 	type IncomingFile,
 	type Tombstone
 } from '../chat/adapter.ts';
+import { decode, decodeJson } from '../chat/http.ts';
 import { same, str } from '../util.ts';
 
 const API = 'https://slack.com/api';
@@ -29,7 +30,10 @@ const TRANSIENT = new Set([
 const SKEW_S = 300;
 const MEDIA_MAX = 20 * 1024 * 1024;
 const REPLY_THREADS = 10;
-const Answer = Schema.Struct({ ok: Schema.Boolean, error: Schema.optionalKey(Schema.String) });
+const Answer = Schema.StructWithRest(
+	Schema.Struct({ ok: Schema.Boolean, error: Schema.optionalKey(Schema.String) }),
+	[Schema.Record(Schema.String, Schema.Unknown)]
+);
 const Auth = Schema.Struct({
 	user_id: Schema.String,
 	team: Schema.String,
@@ -80,15 +84,12 @@ const apiCall = async <A>(
 		},
 		body: body instanceof URLSearchParams ? body : JSON.stringify(body)
 	});
-	let payload: unknown;
-	try {
-		payload = await response.json();
-	} catch {
-		throw new PlatformError(`Slack ${method}: response was not JSON`, 502);
-	}
-	const answer = await Schema.decodeUnknownPromise(Answer)(payload).catch(() => {
-		throw new PlatformError(`Slack ${method}: malformed answer`, 502);
-	});
+	const answer = await decodeJson(
+		Answer,
+		response,
+		`Slack ${method}: malformed answer`,
+		`Slack ${method}: response was not JSON`
+	);
 	if (!answer.ok)
 		throw new PlatformError(
 			`Slack ${method}: ${answer.error ?? response.status}`,
@@ -96,9 +97,7 @@ const apiCall = async <A>(
 			undefined,
 			answer.error
 		);
-	return Schema.decodeUnknownPromise(schema)(payload).catch(() => {
-		throw new PlatformError(`Slack ${method}: malformed result`, 502);
-	});
+	return decode(schema, answer, `Slack ${method}: malformed result`);
 };
 
 const platform: ChatPlatform<'history'> = {

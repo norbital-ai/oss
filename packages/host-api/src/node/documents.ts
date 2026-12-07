@@ -1,14 +1,12 @@
 import { createHash } from 'node:crypto';
-import { Worker as NodeWorker } from 'node:worker_threads';
 import { Effect, Schema, Semaphore } from 'effect';
-import { FacilityFailure } from '../index.ts';
+import { FacilityFailure, Port } from '../index.ts';
+import { runWorker, upstreamFailure } from './worker.ts';
 
 const DOCUMENT_WORKERS = Semaphore.makeUnsafe(4);
-const failure = (error: unknown) =>
-	new FacilityFailure({
-		kind: 'upstream',
-		message: error instanceof Error ? error.message : String(error)
-	});
+const DOCUMENT_WALL_MS = 10_000;
+const DOCUMENT_TIMEOUT_MESSAGE = 'Document extraction exceeded ten seconds.';
+const failure = (error: unknown) => upstreamFailure(error);
 const Extracted = Schema.Struct({
 	body: Schema.NonEmptyString,
 	pageCount: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))
@@ -20,38 +18,19 @@ export const OfficeResult = Schema.TaggedUnion({
 });
 /** One answer from a scoped parser worker (`office` or `pdf`); ending the scope terminates it. */
 const inWorker = (kind: 'office' | 'pdf', workerData: unknown) =>
-	Effect.gen(function* () {
-		const worker = yield* Effect.acquireRelease(
-			Effect.try({
-				try: () =>
-					new NodeWorker(
-						new URL(
-							`./${kind}-worker.${import.meta.url.endsWith('.ts') ? 'ts' : 'js'}`,
-							import.meta.url
-						),
-						{ workerData, resourceLimits: { maxOldGenerationSizeMb: 128, stackSizeMb: 4 } }
-					),
-				catch: failure
-			}),
-			(worker) =>
-				Effect.tryPromise({ try: () => worker.terminate(), catch: failure }).pipe(
-					Effect.tapCause(Effect.logWarning),
-					Effect.ignore
-				)
-		);
-		return yield* Effect.callback<unknown, FacilityFailure>((resume) => {
-			const message = (value: unknown) => resume(Effect.succeed(value));
-			const error = (cause: unknown) => resume(Effect.fail(failure(cause)));
-			const exit = () => error(new Error('Document extraction ended without a complete result.'));
-			worker.once('message', message);
-			worker.once('error', error);
-			worker.once('exit', exit);
-			return Effect.sync(() => {
-				worker.off('message', message);
-				worker.off('error', error);
-				worker.off('exit', exit);
-			});
-		});
+	runWorker({
+		url: new URL(
+			`./${kind}-worker.${import.meta.url.endsWith('.ts') ? 'ts' : 'js'}`,
+			import.meta.url
+		),
+		workerData,
+		maxOldGenerationSizeMb: 128,
+		facility: `documents.${kind}`,
+		wallMs: DOCUMENT_WALL_MS,
+		timeoutMessage: DOCUMENT_TIMEOUT_MESSAGE,
+		fallbackError: 'Document extraction failed.',
+		unexpectedErrorLabel: `unexpected ${kind} document worker error`,
+		earlyExitMessage: 'Document extraction ended without a complete result.'
 	});
 /** Parser CPU and memory are bounded in a scoped worker; cancelling a request terminates it. */
 export const extractDocumentText = Effect.fn('server.extractDocumentText')(function* (
@@ -112,16 +91,5 @@ export const extractDocumentText = Effect.fn('server.extractDocumentText')(funct
 				return { ...decoded, sha256 };
 			})
 		)
-	).pipe(
-		Effect.timeoutOrElse({
-			duration: '10 seconds',
-			orElse: () =>
-				Effect.fail(
-					new FacilityFailure({
-						kind: 'timeout',
-						message: 'Document extraction exceeded ten seconds.'
-					})
-				)
-		})
-	);
+	).pipe(Port.call('documents.extract', DOCUMENT_WALL_MS, DOCUMENT_TIMEOUT_MESSAGE));
 });

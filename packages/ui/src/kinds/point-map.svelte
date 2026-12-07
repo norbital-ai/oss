@@ -136,20 +136,22 @@ style error leaves the rest of the field working.
 	});
 </script>
 
-<div
-	class={cn(
-		'relative isolate z-0 h-56 overflow-clip rounded-md border border-input bg-background sm:h-64',
-		disabled && 'pointer-events-none opacity-60 saturate-50',
-		className
-	)}
-	aria-disabled={disabled || undefined}
->
-	<div class="size-full" {@attach mount} aria-label={on_pick ? t('pickOnMap') : undefined}></div>
-	{#if mapState._tag === 'failed'}
-		<p
-			class="absolute inset-x-2 top-2 z-10 rounded-sm bg-background/95 p-2 text-xs text-muted-foreground shadow-sm"
-		>
-			{t('mapUnavailable')}
-		</p>
-	{/if}
+<div class="@container">
+	<div
+		class={cn(
+			'relative isolate z-0 h-56 overflow-clip rounded-md border border-input bg-background @sm:h-64',
+			disabled && 'pointer-events-none opacity-60 saturate-50',
+			className
+		)}
+		aria-disabled={disabled || undefined}
+	>
+		<div class="size-full" {@attach mount} aria-label={on_pick ? t('pickOnMap') : undefined}></div>
+		{#if mapState._tag === 'failed'}
+			<p
+				class="absolute inset-x-2 top-2 z-10 rounded-sm border border-border bg-background/95 p-2 text-xs text-muted-foreground"
+			>
+				{t('mapUnavailable')}
+			</p>
+		{/if}
+	</div>
 </div>

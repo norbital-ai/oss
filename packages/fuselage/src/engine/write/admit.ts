@@ -9,7 +9,7 @@ import { PERSONAL_CONNECTIONS } from '../access/authority.ts';
 import { catalog_of } from '../access/pred.ts';
 import { evaluate, type EvalEnv } from '../query/eval.ts';
 import { resolverOf } from '../query/reader.ts';
-import { compareFlows, Snapshot } from '../approvals/snapshot.ts';
+import { compareFlows, RouteSnapshot } from '../approvals/snapshot.ts';
 import { holders, type Holder } from '../approvals/lock.ts';
 import {
 	LIMITS,
@@ -182,7 +182,7 @@ const VerdictSchema = Schema.Union([
 			})
 		)
 	}),
-	Schema.Struct({ kind: Schema.Literal('approve'), flow: Snapshot })
+	Schema.Struct({ kind: Schema.Literal('approve'), flow: RouteSnapshot })
 ]);
 
 const SQL_PREDS = new Set(['path', 'each', 'arm', 'search', 'similar', 'one', 'many', 'count', 'agg']);
@@ -413,7 +413,7 @@ export const judge = Effect.fn('Fuselage.judge')(function* (
 	for (const table of bridge.tables?.() ?? []) reads?.tables.add(table);
 	reads?.fingerprints.push(...(bridge.fingerprints?.() ?? []));
 	let allowed = false,
-		approve: { kind: 'approve'; flow: Snapshot } | undefined,
+		approve: { kind: 'approve'; flow: RouteSnapshot } | undefined,
 		fault: { kind: 'refuse'; outcome: Outcome } | undefined;
 	for (const [index, target] of targets.entries()) {
 		const g = outcomes[index];

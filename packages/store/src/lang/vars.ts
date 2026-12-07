@@ -3,6 +3,7 @@
 // per read and never per row: `today - days(7)`, `start_of_month(today)`, `now - hours(1)`. Helpers: minutes, hours,
 // days, weeks, months and years spans (`±` on a date or an instant), and start_of_week/start_of_month/start_of_quarter/start_of_year of a date.
 import { Environment, type ASTNode, type ParseResult } from '@marcbachmann/cel-js';
+import { BoundedLru } from './cache.ts';
 import { children } from './cel-ast.ts';
 import { DateTime } from 'effect';
 import * as Result from 'effect/Result';
@@ -177,7 +178,7 @@ function reads(node: ASTNode, out: { ids: Set<string>; actor: Set<string> }): vo
 	for (const x of children(node)) reads(x, out);
 }
 const first = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n', 1).join('');
-const cache = new Map<string, CompiledVar | { readonly error: string }>();
+const cache = new BoundedLru<string, CompiledVar | { readonly error: string }>(4_096);
 
 /** Checks `text` for a position taking `result` (any type when absent): the program, or the syntax or type fault. */
 export function compile_var(
@@ -191,7 +192,7 @@ export function compile_var(
 	let out: CompiledVar | { readonly error: string };
 	if (Result.isFailure(parsed)) out = { error: first(parsed.failure) };
 	else {
-		const checked = env.check(text);
+		const checked = parsed.success.check();
 		const type = checked.valid ? (checked.type ?? 'dyn') : undefined;
 		if (!checked.valid) out = { error: first(checked.error) };
 		else if (result !== undefined && type !== CEL[result])
@@ -212,7 +213,6 @@ export function compile_var(
 			};
 		}
 	}
-	if (cache.size >= 4_096) cache.clear();
 	cache.set(key, out);
 	return out;
 }

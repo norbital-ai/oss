@@ -901,9 +901,9 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 					});
 					const w = yield* watcher(rep);
 					yield* register(w, 't', {
-						read: { kind: 'transcript', model: 'sys_message', conversation: id, thread: false }
+						read: { kind: 'transcript', model: 'sys_message', conversation: id, access: 'writable' }
 					});
-					expect(w.held.get('t')).toEqual({ status: 'idle', rows: [] });
+					expect(w.held.get('t')).toEqual({ status: 'idle', rows: [], access: 'writable' });
 					count.reset();
 					const row = yield* agents.post({
 						conversation: id,
@@ -918,7 +918,7 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 					// Post + stop updated the live transcript with zero DB re-reads (min-bytes chose answer or delta)
 					const updates = w.frames.filter((frame) => (frame.t === 'delta' || frame.t === 'answer') && frame.view === 't');
 					expect(updates.length).toBeGreaterThanOrEqual(3);
-					expect(w.held.get('t')).toEqual({ status: 'stopped', rows: [] });
+					expect(w.held.get('t')).toEqual({ status: 'stopped', rows: [], access: 'writable' });
 				})
 			)
 		);
@@ -947,11 +947,11 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 								kind: 'transcript',
 								model: 'sys_message',
 								conversation: id,
-								thread: false,
+								access: 'writable',
 								from: seqA + 1
 							}
 						});
-						expect(w.held.get('w')).toEqual({ status: 'idle', rows: [], from: seqA + 1 });
+						expect(w.held.get('w')).toEqual({ status: 'idle', rows: [], from: seqA + 1, access: 'writable' });
 						const second = yield* agents.post({
 							conversation: id,
 							as: { member: 'someone' },

@@ -550,7 +550,8 @@ const SETTINGS_TABS = ['organization', 'integrations', 'secrets'] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 /**
  * The command center's tabs, each a deep link `/command-center/<tab>`: workspace telemetry & activity (when the host
- * provides `StudioPort.inspect`), runtime logs, the audit trail, automation runs, AI transcripts, people and alerts.
+ * provides `StudioPort.inspect`), runtime logs, the audit trail, the unified queue (automations, runs & AI sessions),
+ * people and alerts.
  */
 const COMMAND_CENTER_TABS = [
 	'telemetry',
@@ -558,7 +559,6 @@ const COMMAND_CENTER_TABS = [
 	'logs',
 	'audit',
 	'automations',
-	'inference',
 	'people',
 	'alerts'
 ] as const;
@@ -581,8 +581,9 @@ export function preview_route(r: Route, preview: boolean): Route {
 
 /**
  * The command center tabs a viewer gets, in order: Telemetry and Activity appear for administrators on a host that
- * serves workspace inspection (`s.studio`); Logs, Audit, AI transcripts (with Norbius), People and Alerts are an
- * administrator's; automation runs are every staff member's. Empty: no command center.
+ * serves workspace inspection (`s.studio`); Logs, Audit, People and Alerts are an administrator's; the Queue (runs,
+ * automations, and for administrators all AI sessions & transcripts in one causation tree) is every staff member's.
+ * Empty: no command center.
  */
 export function command_center_tabs(
 	s: Surfaces,
@@ -596,11 +597,9 @@ export function command_center_tabs(
 			? true
 			: tab === 'telemetry' || tab === 'activity'
 				? lead && s.studio
-				: tab === 'inference'
-					? lead && s.agent
-					: tab === 'people'
-						? lead && !preview
-						: lead
+				: tab === 'people'
+					? lead && !preview
+					: lead
 	);
 }
 

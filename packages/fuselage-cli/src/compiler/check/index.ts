@@ -10,7 +10,7 @@ import { builtinModules } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import { dirname, extname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Effect, FileSystem, Option, Result, Schema } from 'effect';
+import { Deferred, Effect, Exit, FileSystem, Option, Result, Schedule, Schema } from 'effect';
 import { Worker } from 'node:worker_threads';
 import { build, type Rolldown } from 'vite';
 import {
@@ -52,8 +52,7 @@ export type CheckResult = {
 const GUEST_BYTES = 8 * 1024 * 1024,
 	EVAL_CPU_MS = 100,
 	// the worker's reference workload's CPU on an unloaded fast core: the speed the evaluation budget is graded at
-	REFERENCE_MS = 7,
-	FROZEN = Date.UTC(2000, 0, 1);
+	REFERENCE_MS = 7;
 /** Fuselage's root module, src or the published build (`fuselage.ts`). */
 const FUSELAGE_INDEX = join(FUSELAGE, `index${EXT}`);
 const ENTRY = 'virtual:fuselage-guest',
@@ -494,39 +493,6 @@ const bundle = Effect.fn('fuselage.bundle')(function* (
 	};
 });
 
-// The evaluation context: a frozen clock and a seeded `Math.random` (mulberry32), installed before the module runs.
-const FREEZE = `{ const T = ${FROZEN}, D = Date;
-	globalThis.Date = class extends D { constructor(...a) { if (a.length === 0) super(T); else super(...a); } static now() { return T; } };
-	let s = 0x2545f491; Math.random = () => { s = s + 0x6d2b79f5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }`;
-// Declarations are data (functions drop out of JSON). A model's bodies (its merged syncs' included) become `true` markers in
-// its literal (`split_model` reads them), a sync keeps only its declared names, and a policy's verdicts `verdict: true`; which write callbacks and automation bodies exist is
-// read beside them. A ctx-bearing body must be a generator.
-const SERIALIZE = `(() => { const d = globalThis.__ns.default, bodies = { transforms: [], automations: [], models: [] };
-	const generator = (body) => {
-		if (typeof body !== 'function') return;
-		const original = body[Symbol.for('norbital.fuselage.generator')] ?? body;
-		if (Object.prototype.toString.call(original) !== '[object GeneratorFunction]') throw new Error('a ctx-bearing body must be a generator function, function* (…): ' + String(original).slice(0, 120));
-	};
-	const mark = (o) => { for (const [k, v] of Object.entries(o ?? {})) if (typeof v === 'function') o[k] = true; else if (v !== null && typeof v === 'object') mark(v); };
-	const hasBody = (o) => typeof o === 'function' || o !== null && typeof o === 'object' && Object.values(o).some(hasBody);
-	for (const [n, m] of Object.entries(d.model ?? {})) {
-		if (Object.hasOwn(m?.spec ?? {}, 'actions')) throw new Error('model ' + JSON.stringify(n) + ' cannot declare named actions');
-		const b = m?.bodies ?? {};
-		if (hasBody(b)) bodies.models.push(n);
-		if (Object.hasOwn(m?.spec ?? {}, 'queries')) throw new Error('model ' + JSON.stringify(n) + ' cannot declare queries: read layers, then transform them in src/lib');
-		for (const body of [b.create, b.update, b.delete, ...Object.values(b.effect ?? {})]) generator(body);
-		for (const s of Object.values(b.syncs ?? {})) { generator(s?.read); generator(s?.write); for (const p of Object.values(s?.parse ?? {})) generator(p); }
-		for (const verb of ['create', 'update', 'delete']) if (typeof b[verb] === 'function') bodies.transforms.push(n + '.' + verb);
-		mark(m?.spec);
-		d.model[n] = { name: m?.name, spec: m?.spec };
-	}
-	for (const [n, s] of Object.entries(d.sync ?? {})) d.sync[n] = { model: s?.model, name: s?.name };
-	for (const [n, a] of Object.entries(d.automation ?? {})) { generator(a?.body); if (typeof a?.body === 'function') bodies.automations.push(n); }
-	for (const i of Object.values(d.integration_definition ?? {})) { generator(i?.bodies?.test); if (typeof i?.spec?.test === 'function') i.spec.test = true; }
-	for (const f of Object.values(d.custom_field ?? {})) if (typeof f?.check === 'function' && f.spec) f.spec.check = true; // the write path calls the guest's validate
-	for (const p of Object.values(d.policy ?? {})) for (const g of Object.values(p?.grants ?? {})) for (const op of ['create', 'update', 'delete']) if (typeof g?.[op]?.verdict === 'function') { generator(g[op].verdict); g[op].verdict = true; }
-	return JSON.stringify({ roles: d, bodies }); })()`;
-
 /** The worker's one answer: the declarations' JSON, the module's CPU and its reference workload's, or why evaluating it failed. */
 export const EvaluateOutput = Schema.Union([
 	Schema.Struct({ json: Schema.String, cpuMs: Schema.Number, referenceMs: Schema.Number }),
@@ -546,45 +512,60 @@ export const evaluationCpuMs = (cpuMs: number, referenceMs: number): number =>
 // One evaluation on its own worker thread. The runaway guard reads the worker thread's own CPU, never wall time: a busy
 // machine stretches wall time without the module doing more work.
 const evaluate = (script: string, assets: GuestProgram['assets']) =>
-	Effect.callback<{ json: string; cpuMs: number; referenceMs: number }, EvalError>((resume) => {
-		const input: EvaluateInput = {
-			prelude: PRELUDE,
-			freeze: FREEZE,
-			script,
-			serialize: SERIALIZE,
-			...(assets === undefined ? {} : { assets })
-		};
-		const worker = new Worker(WORKER, { workerData: input, stdout: true, stderr: true });
-		const fail = (message: string) =>
-			resume(Effect.fail(new EvalError({ cause: new Error(message) })));
-		const guard = setInterval(() => {
-			worker.cpuUsage().then(
-				(used) => {
-					if ((used.user + used.system) / 1000 <= 100 * EVAL_CPU_MS) return;
-					clearInterval(guard);
-					fail('module evaluation timed out');
-					void worker.terminate();
-				},
-				() => {} // the worker already ended; its message or error answers
+	Effect.scoped(
+		Effect.gen(function* () {
+			const input: EvaluateInput = {
+				prelude: PRELUDE,
+				script,
+				...(assets === undefined ? {} : { assets })
+			};
+			const worker = yield* Effect.acquireRelease(
+				Effect.sync(() => new Worker(WORKER, { workerData: input, stdout: true, stderr: true })),
+				(w) =>
+					Effect.tryPromise(() => w.terminate()).pipe(
+						Effect.tapCause(Effect.logWarning),
+						Effect.ignore
+					)
 			);
-		}, 250);
-		worker.once('message', (message: unknown) => {
-			clearInterval(guard);
-			void worker.terminate();
-			const output = Schema.decodeUnknownOption(EvaluateOutput)(message);
-			if (Option.isNone(output)) fail('the evaluation answered nothing readable');
-			else if ('error' in output.value) fail(output.value.error);
-			else resume(Effect.succeed(output.value));
-		});
-		worker.once('error', (error: Error) => {
-			clearInterval(guard);
-			fail(error.message);
-		});
-		return Effect.sync(() => {
-			clearInterval(guard);
-			void worker.terminate();
-		});
-	});
+			const done = yield* Deferred.make<
+				{ readonly json: string; readonly cpuMs: number; readonly referenceMs: number },
+				EvalError
+			>();
+			const fail = (message: string) =>
+				Deferred.doneUnsafe(done, Exit.fail(new EvalError({ cause: new Error(message) })));
+			worker.once('message', (message: unknown) => {
+				const output = Schema.decodeUnknownOption(EvaluateOutput)(message);
+				if (Option.isNone(output)) fail('the evaluation answered nothing readable');
+				else if ('error' in output.value) fail(output.value.error);
+				else Deferred.doneUnsafe(done, Exit.succeed(output.value));
+			});
+			worker.once('error', (error: Error) => {
+				fail(error.message);
+			});
+			worker.once('exit', (code) => {
+				if (!Deferred.isDoneUnsafe(done))
+					fail(`module evaluation exited unexpectedly (${code})`);
+			});
+			const checkCpu = Effect.tryPromise(() => worker.cpuUsage()).pipe(
+				Effect.tap((used) =>
+					(used.user + used.system) / 1000 > 100 * EVAL_CPU_MS
+						? Effect.sync(() => fail('module evaluation timed out'))
+						: Effect.void
+				),
+				Effect.catch((error) =>
+					Deferred.isDoneUnsafe(done)
+						? Effect.void
+						: Effect.logWarning('worker.cpuUsage() failed during evaluation guard', error)
+				)
+			);
+			yield* checkCpu.pipe(
+				Effect.delay('250 millis'),
+				Effect.repeat(Schedule.spaced('250 millis')),
+				Effect.forkScoped
+			);
+			return yield* Deferred.await(done);
+		})
+	);
 
 /** An import the guest lacks: every binding the bundle imports from it throws when called. */
 const missing = (node: ImportDeclaration): string => {

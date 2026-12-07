@@ -129,7 +129,7 @@
 			class={cn(
 				compact ? 'size-8 rounded-md' : 'size-11 rounded-md',
 				// a phone's one line gives the icon's room to the lane
-				compact && actions !== undefined && 'max-sm:hidden',
+				compact && actions !== undefined && '@max-sm:hidden',
 				scrim ? 'bg-background text-foreground ring-1 ring-border' : 'bg-muted text-foreground'
 			)}
 		>
@@ -165,7 +165,7 @@
 			{#if title}
 				<h1
 					class={cn(
-						'truncate text-base font-semibold tracking-tight',
+						'truncate text-base font-semibold',
 						scrim ? 'text-white' : 'text-foreground'
 					)}
 				>
@@ -175,7 +175,7 @@
 			{#if description}
 				<p
 					class={cn(
-						'line-clamp-2 text-xs leading-snug sm:line-clamp-1',
+						'line-clamp-2 text-xs leading-snug @sm:line-clamp-1',
 						scrim ? 'text-white/80' : 'text-muted-foreground'
 					)}
 				>
@@ -194,8 +194,8 @@
 	-->
 	<header
 		class={cn(
-			'relative shrink-0 overflow-clip pt-[env(safe-area-inset-top)] pr-[max(0.5rem,env(safe-area-inset-right))] pl-[max(0.5rem,env(safe-area-inset-left))]',
-			scrim ? 'bg-neutral-900' : 'border-b bg-background',
+			'@container relative shrink-0 overflow-clip pt-[env(safe-area-inset-top)] pr-[max(0.5rem,env(safe-area-inset-right))] pl-[max(0.5rem,env(safe-area-inset-left))]',
+			scrim ? 'bg-surface-scrim' : 'border-b bg-background',
 			className
 		)}
 		data-layout="app-media-header"
@@ -213,7 +213,7 @@
 		<Inline
 			gap="sm"
 			justify="between"
-			class={cn('relative min-h-11 py-0.5', leading === undefined && 'pl-4 sm:pl-6')}
+			class={cn('relative min-h-11 py-0.5', leading === undefined && 'pl-4 @sm:pl-6')}
 		>
 			{#if leading}<Inline gap="none" class={cn(onScrim)}>{@render leading()}</Inline>{/if}
 			<Inline gap="xs" size="fill" class="min-w-24">{@render identity()}</Inline>
@@ -266,7 +266,7 @@
 	-->
 	<!-- The neutral background is the base wash while the image loads, or when it fails. -->
 	<div
-		class={cn('relative min-h-28 shrink-0 overflow-clip bg-neutral-900', className)}
+		class={cn('@container relative min-h-28 shrink-0 overflow-clip bg-surface-scrim', className)}
 		data-layout="app-media-header"
 	>
 		{@render banner()}

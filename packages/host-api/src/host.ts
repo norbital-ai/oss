@@ -167,6 +167,37 @@ export type PageView = {
 	readonly route: string;
 	readonly dwell_ms: number;
 };
+/** One static diagnostic returned by a Code Mode script linter. */
+export type CodeModeLintDiagnostic = {
+	readonly code: string;
+	readonly severity: 'error' | 'warning';
+	readonly line: number;
+	readonly column: number;
+	readonly message: string;
+};
+/** Options for linting a Code Mode script against a workspace's generated SDK declarations. */
+export type CodeModeLintOptions = {
+	readonly sdkDts: string;
+	readonly http: boolean;
+	readonly allowMultiMutation?: boolean;
+	readonly inputNames?: readonly string[];
+};
+/** Result of linting and transpiling a Code Mode script. */
+export type CodeModeLintResult =
+	| {
+			readonly ok: true;
+			readonly js: string;
+			readonly warnings: readonly CodeModeLintDiagnostic[];
+	  }
+	| {
+			readonly ok: false;
+			readonly diagnostics: readonly CodeModeLintDiagnostic[];
+	  };
+/** TypeScript + AST static linter for Code Mode scripts (sync or async across cell boundaries). */
+export type CodeModeLinter = (
+	code: string,
+	options: CodeModeLintOptions
+) => CodeModeLintResult | Promise<CodeModeLintResult>;
 /** The agent's host parts; the release's own source (`workspace_grep`) and attachments are the release's. */
 export type AgentPorts = {
 	/** The person's current working source (the default for source tools); none where they author nothing. */
@@ -192,59 +223,7 @@ export type AgentPorts = {
 	 */
 	readonly events?: (since: string) => Promise<readonly WorkspaceNote[]>;
 	/** Host-provided TypeScript + AST static linter for Code Mode scripts (sync or async across cell boundaries). */
-	readonly codeModeLinter?: (
-		code: string,
-		options: {
-			readonly sdkDts: string;
-			readonly http: boolean;
-			readonly allowMultiMutation?: boolean;
-			readonly inputNames?: readonly string[];
-		}
-	) =>
-		| {
-				readonly ok: true;
-				readonly js: string;
-				readonly warnings: readonly {
-					readonly code: string;
-					readonly severity: 'error' | 'warning';
-					readonly line: number;
-					readonly column: number;
-					readonly message: string;
-				}[];
-		  }
-		| {
-				readonly ok: false;
-				readonly diagnostics: readonly {
-					readonly code: string;
-					readonly severity: 'error' | 'warning';
-					readonly line: number;
-					readonly column: number;
-					readonly message: string;
-				}[];
-		  }
-		| Promise<
-				| {
-						readonly ok: true;
-						readonly js: string;
-						readonly warnings: readonly {
-							readonly code: string;
-							readonly severity: 'error' | 'warning';
-							readonly line: number;
-							readonly column: number;
-							readonly message: string;
-						}[];
-				  }
-				| {
-						readonly ok: false;
-						readonly diagnostics: readonly {
-							readonly code: string;
-							readonly severity: 'error' | 'warning';
-							readonly line: number;
-							readonly column: number;
-							readonly message: string;
-						}[];
-				  }
-		  >;
+	readonly codeModeLinter?: CodeModeLinter;
 };
 /**
  * One serving generation of an environment: the host's `facilities` and what it serves around them. Every member is
@@ -364,8 +343,8 @@ export type CronEntry = { readonly id: string; readonly cron: string; readonly z
  * rests, and while the workspace is not in use the host need not fire it before this instant.
  */
 export type CronFired = { readonly ran: boolean; readonly until?: string };
-/** A release activated for one workspace: the routes it serves, its renders, crons and lifecycle as the host drives them. */
-export type ActiveWorkspace = {
+/** A release activated for one workspace (HOST_API v1): `stopTask` and `ingest_delta` are optional. */
+export type ActiveWorkspaceV1 = {
 	/**
 	 * The release's routes for this generation, the request as the workspace sees it (no host prefix): the shell host
 	 * (`/__fuselage/session/*`, `/__fuselage/shell*`, the PWA manifest), files, the data protocol and `/hooks/<path>` automation
@@ -423,6 +402,15 @@ export type ActiveWorkspace = {
 		): Promise<MintedSession | null>;
 	};
 };
+/** A release activated for one workspace (HOST_API v2): `stopTask` and `ingest_delta` are required. */
+export type ActiveWorkspaceV2 = Omit<ActiveWorkspaceV1, 'stopTask' | 'ingest_delta'> & {
+	/** Stops a running system task's conversation immediately. */
+	stopTask(conversation: string, options: Signal): Promise<void>;
+	/** Ingests live deltas captured on another node and fans them out to this generation's local subscribers. */
+	ingest_delta(captured: readonly Json[]): Promise<void>;
+};
+/** A release activated for one workspace across any supported HOST_API major version. */
+export type ActiveWorkspace = ActiveWorkspaceV1;
 /** A seed asset a restore reads: its path in the pack, digest, size and media type. */
 export type SeedAsset = {
 	readonly path: string;
@@ -451,8 +439,8 @@ export type PackStep = typeof PackStep.Type;
 export type PackLoad = {
 	step(options: Signal): Promise<PackStep>;
 };
-/** A branch of a workspace database the host prepared: its schema migration, seed pack loads and identity. */
-export type WorkspaceBranch = {
+/** A branch of a workspace database the host prepared (HOST_API v1): `next_due` is optional. */
+export type WorkspaceBranchV1 = {
 	readonly schema: {
 		/**
 		 * Engine tables, then the release's schema plan (destructive steps only when accepted). Answers what it
@@ -530,6 +518,13 @@ export type WorkspaceBranch = {
 		): Promise<void>;
 	};
 };
+/** A branch of a workspace database the host prepared (HOST_API v2): `next_due` is required. */
+export type WorkspaceBranchV2 = Omit<WorkspaceBranchV1, 'next_due'> & {
+	/** Earliest due instant in `sys_run` / `fus_timer` on this branch (for hosts persisting deadlines across cutover/seed/restore). */
+	next_due(options: Signal): Promise<string | null>;
+};
+/** A branch of a workspace database across any supported HOST_API major version. */
+export type WorkspaceBranch = WorkspaceBranchV1;
 /** A workspace's integration links: their port, sealed credentials, hooks and the open count the host reads to idle them. */
 export type WorkspaceLinks = {
 	/** Relayed, not interpreted: hand it to `activate` as `links`; its failures are the release's own. */
@@ -588,11 +583,7 @@ export const CarriedMigration = Schema.Union([
 	})
 ]);
 export type CarriedMigration = typeof CarriedMigration.Type;
-/**
- * The versioned boundary a host drives one release through: Promise + AbortSignal calls with Schema JSON answers,
- * so hosts and releases on different module graphs interoperate.
- */
-export type HostApi = HostApiCore & {
+type HostApiBase = Omit<HostApiCore, 'version'> & {
 	/** Whether a request may run a guest body, so the host admits only these under its compute envelope. */
 	needs_guest(request: Request): Promise<boolean>;
 	readonly schema: {
@@ -611,13 +602,37 @@ export type HostApi = HostApiCore & {
 		 */
 		carry(input: MigrationCarry, options: Signal): Promise<readonly CarriedMigration[]>;
 	};
+	links(host: LinkHost, options: Signal): Promise<WorkspaceLinks>;
+};
+/** HOST_API v1 wire contract (cell-based runtime): `stopTask`, `ingest_delta` and `next_due` are optional. */
+export type HostApiV1 = HostApiBase & {
+	readonly version: 1;
+	readonly codeModeLinter?: undefined;
 	/**
 	 * Applies the artifact's verified migration files (checksummed, one transaction each under the `fuselage:schema`
 	 * advisory lock, ledger and receipt committed with the file) and activates the release. Refuses a bundle whose
 	 * recorded needs name a facility left `off`, live schema drift from the verified lock (even when every applied
 	 * checksum matches), and a database with no migration ledger: an existing schema is never adopted.
 	 */
-	activate(ports: HostPorts, options: Signal): Promise<ActiveWorkspace>;
-	branch(ports: BranchPorts, options: Signal): Promise<WorkspaceBranch>;
-	links(host: LinkHost, options: Signal): Promise<WorkspaceLinks>;
+	activate(ports: HostPorts, options: Signal): Promise<ActiveWorkspaceV1>;
+	branch(ports: BranchPorts, options: Signal): Promise<WorkspaceBranchV1>;
 };
+/** HOST_API v2 wire contract (native ESM runtime): `stopTask`, `ingest_delta` and `next_due` are required, and `codeModeLinter` may be exposed directly on the contract. */
+export type HostApiV2 = HostApiBase & {
+	readonly version: 2;
+	/** Optional release-provided Code Mode TypeScript + AST static linter so hosts never import package internals. */
+	readonly codeModeLinter?: CodeModeLinter;
+	/**
+	 * Applies the artifact's verified migration files (checksummed, one transaction each under the `fuselage:schema`
+	 * advisory lock, ledger and receipt committed with the file) and activates the release. Refuses a bundle whose
+	 * recorded needs name a facility left `off`, live schema drift from the verified lock (even when every applied
+	 * checksum matches), and a database with no migration ledger: an existing schema is never adopted.
+	 */
+	activate(ports: HostPorts, options: Signal): Promise<ActiveWorkspaceV2>;
+	branch(ports: BranchPorts, options: Signal): Promise<WorkspaceBranchV2>;
+};
+/**
+ * The versioned boundary a host drives one release through: Promise + AbortSignal calls with Schema JSON answers,
+ * so hosts and releases on different module graphs interoperate.
+ */
+export type HostApi = HostApiV1 | HostApiV2;

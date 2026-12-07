@@ -56,7 +56,7 @@ matching row" and clear; with nothing selected, the range.
 	const text = $derived(words_of(ctx));
 </script>
 
-<div class="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 px-1" data-selection>
+<div class="@container flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 px-1" data-selection>
 	{#if count > 0}
 		<span class="text-foreground font-medium tabular-nums" data-selected-count
 			>{msg(text, 'table.selected', { n: count })}</span
@@ -121,7 +121,7 @@ matching row" and clear; with nothing selected, the range.
 		{#if on_toggle_mode}
 			<Button
 				variant="link"
-				class="text-muted-foreground hover:text-foreground h-auto gap-1 px-0 text-xs md:hidden"
+				class="text-muted-foreground hover:text-foreground h-auto gap-1 px-0 text-xs @md:hidden"
 				onclick={() => on_toggle_mode(true)}
 				data-select-mode
 			>

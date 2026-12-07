@@ -1043,21 +1043,27 @@
 	let tourPresentation = $state<TourPresentation | null>(null);
 	/** The lazily loaded walkthrough component and instance; zero bytes downloaded until clicked. */
 	let TourComponent = $state<(typeof import('./Tour.svelte'))['default'] | null>(null);
-	let tour = $state<{ start(): void } | null>(null);
+	let tour = $state<{ start(initialGoal?: string): void } | null>(null);
 	const tourAvailable = $derived(
 		!billingPaused && !embeddedCommandCenter && canShowTour(boot) && sync !== 'closed'
 	);
-	const openTour = () => {
+	const openTour = (initialGoal?: string) => {
 		if (!tourAvailable) return;
 		if (tour !== null) {
-			tour.start();
+			tour.start(initialGoal);
 			return;
 		}
 		void import('./Tour.svelte').then(async (mod) => {
 			TourComponent = mod.default;
 			await tick();
-			tour?.start();
+			tour?.start(initialGoal);
 		});
+	};
+	const openTourFromChat = (goal: string) => {
+		if (!tourAvailable) return;
+		agent.close();
+		// Closing the panel drops `?agent=` from the URL; wait a tick so Tour captures the settled path.
+		void tick().then(() => openTour(goal));
 	};
 	function presentTour(target: TourTarget | null, finish = false, navigateTo?: string) {
 		if (finish) {
@@ -1253,7 +1259,7 @@
 				{t}
 				on_navigate={navigate}
 				on_ask={boot?.surfaces.agent ? (prompt) => agent.open({ prompt }) : null}
-				on_tour={tourAvailable ? openTour : null}
+				on_tour={tourAvailable ? () => openTour() : null}
 			/>
 		{/if}
 	{:else if current.kind === 'page' || current.kind === 'kiosk'}
@@ -1659,7 +1665,7 @@
 					title={t('Show me around')}
 					aria-label={t('Show me around')}
 					data-tour-launcher
-					onclick={openTour}
+					onclick={() => openTour()}
 					class={cn(
 						'grid size-8 place-items-center rounded-md p-0 hover:bg-accent',
 						header && 'size-11'
@@ -1891,6 +1897,7 @@
 							admin={boot.admin}
 							envoys={boot.envoys}
 							on_conversation={agentConversation}
+							on_walkthrough={tourAvailable ? openTourFromChat : null}
 							storage_key={agentMemory}
 						/>
 					{:catch error}

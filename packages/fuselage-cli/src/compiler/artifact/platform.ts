@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, posix } from 'node:path';
 import { Effect, FileSystem, Option, Schema } from 'effect';
-import type { InlineConfig, Plugin, Rolldown } from 'vite';
+import { parseAst, type InlineConfig, type Plugin, type Rolldown } from 'vite';
 import { EDITOR_SINGLETONS } from '../editor-dependencies.ts';
 import { tree } from '@norbital-ai/fuselage/artifact';
 import { sha256_hex } from '@norbital-ai/store';
@@ -31,7 +31,6 @@ const SPECIFIERS = [
 		'/attachments',
 		'/easing',
 		'/events',
-		'/legacy',
 		'/motion',
 		'/reactivity',
 		'/reactivity/window',
@@ -40,7 +39,6 @@ const SPECIFIERS = [
 		'/internal/client',
 		'/internal/disclose-version',
 		'/internal/flags/async',
-		'/internal/flags/legacy',
 		'/internal/flags/tracing'
 	].map((sub) => `svelte${sub}`),
 	'@iconify/svelte',
@@ -50,46 +48,92 @@ const SPECIFIERS = [
 	...EDITOR_SINGLETONS
 ];
 
-/** A named import, of a first-party package's entry (ui's, host-api's, store's), an effect index or a module beside the importer. */
-const NAMED_IMPORT =
-	/import\s*\{([^}]*)\}\s*from\s*["']((?:@norbital-ai\/(?:ui|host-api|store)(?:\/[a-z-]+)?)|effect(?:\/[a-z]+)?|\.\.?\/[^"']+\.js)["'];?/g;
-/** What `import { type X } from` compiles to: it binds nothing, and these side-effect-free packages need no evaluation. */
-const EMPTY_IMPORT =
-	/import\s*\{\s*\}\s*from\s*["'](?:@norbital-ai\/(?:ui|host-api|store)(?:\/[a-z-]+)?|effect(?:\/[a-z]+)?)["'];?/g;
-const REEXPORT = /export\s*(?:\*\s*as\s+([\w$]+)|\{([^}]*)\})\s*from\s*["'](\.[^"']+)["']/g;
-const STAR = /export\s*\*\s*from\s*["'](\.[^"']+)["']/g;
-/** A binding a module declares itself: `export const|let|var|function|class name` or a local `export { … }` list. */
-const declares = (code: string, name: string) =>
-	new RegExp(
-		`export\\s+(?:const|let|var|async\\s+function\\*?|function\\*?|class)\\s+${name.replace(/\$/g, '\\$')}\\b`
-	).test(code) ||
-	[...code.matchAll(/export\s*\{([^}]*)\}(?!\s*from)/g)].some(([, list]) =>
-		bindings(list ?? '').some(({ local }) => local === name)
-	);
-/** `local` ← `imported`, as an import or export list spells each binding. */
-const bindings = (list: string) =>
-	list.split(',').flatMap((part) => {
-		const [imported = '', local = imported] = part.trim().split(/\s+as\s+/);
-		return imported === '' ? [] : [{ imported, local: local.trim() }];
-	});
+/** Specifiers whose named imports may be rewritten to their defining modules. */
+const REWRITABLE_SPECIFIER =
+	/^(?:@norbital-ai\/(?:ui|host-api|store)(?:\/[a-z-]+)?|effect(?:\/[a-z]+)?|\.\.?\/[^"']+\.js)$/;
+/** Side-effect-free first-party packages whose empty `import {} from …` (type-only remnants) can be elided. */
+const SIDE_EFFECT_FREE_SPECIFIER =
+	/^(?:@norbital-ai\/(?:ui|host-api|store)(?:\/[a-z-]+)?|effect(?:\/[a-z]+)?)$/;
+
+type AstProgram = ReturnType<typeof parseAst>;
+type AstStatement = AstProgram['body'][number];
+type AstBindingPattern = Extract<
+	AstStatement,
+	{ readonly type: 'VariableDeclaration' }
+>['declarations'][number]['id'];
+type AstPattern = NonNullable<
+	Extract<AstBindingPattern, { readonly type: 'ArrayPattern' }>['elements'][number]
+>;
+type AstNameNode = { readonly type: 'Identifier'; readonly name: string } | { readonly type: 'Literal'; readonly value: unknown };
+
+const astName = (node: AstNameNode): string =>
+	node.type === 'Identifier' ? node.name : String(node.value);
+
+const collectBoundNames = (pattern: AstPattern, out: Set<string>): void => {
+	switch (pattern.type) {
+		case 'Identifier':
+			out.add(pattern.name);
+			return;
+		case 'AssignmentPattern':
+			collectBoundNames(pattern.left, out);
+			return;
+		case 'RestElement':
+			collectBoundNames(pattern.argument, out);
+			return;
+		case 'ArrayPattern':
+			for (const element of pattern.elements)
+				if (element !== null) collectBoundNames(element, out);
+			return;
+		case 'ObjectPattern':
+			for (const prop of pattern.properties)
+				if (prop.type === 'RestElement') collectBoundNames(prop.argument, out);
+				else collectBoundNames(prop.value, out);
+			return;
+	}
+};
+
 /**
  * What a module re-exports by name (the module it comes from and the binding there, `*` a namespace), the modules it
- * re-exports wholesale (`export * from`), and its code.
+ * re-exports wholesale (`export * from`), and the bindings it declares locally — parsed via Rollup/Rolldown's ESTree AST.
  */
 const reexports = (file: string) => {
 	const names = new Map<string, Readonly<{ from: string; name: string }>>();
-	const code = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-	for (const [, namespace, list, from] of code.matchAll(REEXPORT))
-		if (from === undefined) continue;
-		else if (namespace !== undefined)
-			names.set(namespace, { from: join(dirname(file), from), name: '*' });
-		else
-			for (const { imported, local } of bindings(list ?? ''))
-				names.set(local, { from: join(dirname(file), from), name: imported });
-	const stars = [...code.matchAll(STAR)].flatMap(([, from]) =>
-		from === undefined ? [] : [join(dirname(file), from)]
-	);
-	return { names, stars, code };
+	const stars: string[] = [];
+	const declared = new Set<string>();
+	const ast = parseAst(readFileSync(file, 'utf8'));
+	for (const node of ast.body) {
+		if (node.type === 'ExportAllDeclaration') {
+			const from = node.source.value;
+			if (!from.startsWith('.')) continue;
+			const resolved = join(dirname(file), from);
+			if (node.exported !== null)
+				names.set(astName(node.exported), { from: resolved, name: '*' });
+			else stars.push(resolved);
+		} else if (node.type === 'ExportNamedDeclaration') {
+			if (node.source !== null) {
+				const from = node.source.value;
+				if (!from.startsWith('.')) continue;
+				const resolved = join(dirname(file), from);
+				for (const spec of node.specifiers)
+					names.set(astName(spec.exported), { from: resolved, name: astName(spec.local) });
+			} else {
+				if (node.declaration !== null) {
+					if (node.declaration.type === 'VariableDeclaration') {
+						for (const decl of node.declaration.declarations)
+							collectBoundNames(decl.id, declared);
+					} else if (
+						(node.declaration.type === 'FunctionDeclaration' ||
+							node.declaration.type === 'ClassDeclaration') &&
+						node.declaration.id !== null
+					) {
+						declared.add(node.declaration.id.name);
+					}
+				}
+				for (const spec of node.specifiers) declared.add(astName(spec.exported));
+			}
+		}
+	}
+	return { names, stars, declared };
 };
 type Seen = Map<string, ReturnType<typeof reexports>>;
 const origin = (
@@ -106,7 +150,7 @@ const origin = (
 		return next.name === '*'
 			? { file: next.from, name: '*' }
 			: (origin(next.from, next.name, seen) ?? { file: next.from, name: next.name });
-	if (declares(module.code, name)) return { file, name };
+	if (module.declared.has(name)) return { file, name };
 	for (const star of module.stars) {
 		const found = origin(star, name, seen);
 		if (found !== undefined) return found;
@@ -164,10 +208,31 @@ export const directImports = (allowed?: ReadonlyMap<string, string>): Plugin => 
 		enforce: 'post',
 		// repository-health:allow EFF3 -- Vite resolves through its Promise plugin ABI.
 		async transform(code, id) {
-			if (!id.startsWith('/')) return null;
-			let out = code.replace(EMPTY_IMPORT, '');
-			for (const [statement, list, specifier] of code.matchAll(NAMED_IMPORT)) {
-				if (list === undefined || specifier === undefined) continue;
+			if (!id.startsWith('/') || !code.includes('import')) return null;
+			let ast: AstProgram;
+			try {
+				ast = this.parse(code);
+			} catch {
+				// Non-JS modules (CSS, JSON, assets) reach post-transform; leave them untouched.
+				return null;
+			}
+			const edits: { readonly start: number; readonly end: number; readonly replacement: string }[] = [];
+			for (const node of ast.body) {
+				if (node.type !== 'ImportDeclaration') continue;
+				const specifier = node.source.value;
+				if (node.specifiers.length === 0) {
+					if (
+						SIDE_EFFECT_FREE_SPECIFIER.test(specifier) &&
+						code.slice(node.start, node.source.start).includes('{')
+					)
+						edits.push({ start: node.start, end: node.end, replacement: '' });
+					continue;
+				}
+				if (
+					!REWRITABLE_SPECIFIER.test(specifier) ||
+					!node.specifiers.every((spec) => spec.type === 'ImportSpecifier')
+				)
+					continue;
 				const target =
 					allowed !== undefined
 						? resolveBarrel(specifier)
@@ -175,32 +240,38 @@ export const directImports = (allowed?: ReadonlyMap<string, string>): Plugin => 
 							? join(dirname(id), specifier)
 							: (await this.resolve(specifier, id))?.id;
 				if (target === undefined) continue;
-				const parsed = bindings(list);
 				const rewritten: string[] = [];
 				const kept: string[] = [];
 				let changed = false;
-				for (const binding of parsed) {
-					const at = barrelOrigin(target, binding.imported, barrels);
+				for (const spec of node.specifiers) {
+					if (spec.type !== 'ImportSpecifier') continue;
+					const imported = astName(spec.imported);
+					const local = spec.local.name;
+					const at = barrelOrigin(target, imported, barrels);
 					if (at.file !== target && (allowed === undefined || allowed.has(at.file))) {
 						changed = true;
 						rewritten.push(
 							at.name === '*'
-								? `import * as ${binding.local} from ${JSON.stringify(at.file)};`
-								: `import { ${at.name} as ${binding.local} } from ${JSON.stringify(at.file)};`
+								? `import * as ${local} from ${JSON.stringify(at.file)};`
+								: `import { ${at.name} as ${local} } from ${JSON.stringify(at.file)};`
 						);
 					} else {
-						kept.push(
-							binding.imported === binding.local
-								? binding.imported
-								: `${binding.imported} as ${binding.local}`
-						);
+						kept.push(imported === local ? imported : `${imported} as ${local}`);
 					}
 				}
 				if (!changed) continue;
 				if (kept.length > 0)
 					rewritten.push(`import { ${kept.join(', ')} } from ${JSON.stringify(specifier)};`);
-				out = out.replace(statement, rewritten.join('\n'));
+				edits.push({ start: node.start, end: node.end, replacement: rewritten.join('\n') });
 			}
+			if (edits.length === 0) return null;
+			let out = '';
+			let cursor = 0;
+			for (const edit of edits) {
+				out += code.slice(cursor, edit.start) + edit.replacement;
+				cursor = edit.end;
+			}
+			out += code.slice(cursor);
 			return out === code ? null : { code: out, map: null };
 		}
 	};
@@ -211,8 +282,36 @@ export const directImports = (allowed?: ReadonlyMap<string, string>): Plugin => 
  * map or set — a cache) or exports a value compared by identity (a `Symbol()`, `{}` or an instance). A copy of any other
  * module is safe; a table built from constants (`new Set([...])`) is copied with it.
  */
-const SHARED =
-	/^(?:let |(?:export )?const [\w$]+ = (?:\/\*#__PURE__\*\/)?new (?:WeakMap|WeakSet\b|Map\(\)|Set\(\))|export const [\w$]+ = (?:\/\*#__PURE__\*\/)?(?:Symbol\(|\{\}|new [A-Z]))/m;
+const hasSharedState = (code: string): boolean => {
+	const ast = parseAst(code);
+	for (const stmt of ast.body) {
+		const exported = stmt.type === 'ExportNamedDeclaration';
+		const decl = exported ? stmt.declaration : stmt;
+		if (decl === null || decl.type !== 'VariableDeclaration') continue;
+		if (decl.kind === 'let') return true;
+		if (decl.kind !== 'const') continue;
+		for (const declarator of decl.declarations) {
+			const init = declarator.init;
+			if (init === null) continue;
+			if (init.type === 'NewExpression' && init.callee.type === 'Identifier') {
+				const name = init.callee.name;
+				if (name === 'WeakMap' || name === 'WeakSet') return true;
+				if ((name === 'Map' || name === 'Set') && init.arguments.length === 0) return true;
+				if (exported && /^[A-Z]/.test(name)) return true;
+			}
+			if (exported) {
+				if (
+					init.type === 'CallExpression' &&
+					init.callee.type === 'Identifier' &&
+					init.callee.name === 'Symbol'
+				)
+					return true;
+				if (init.type === 'ObjectExpression' && init.properties.length === 0) return true;
+			}
+		}
+	}
+	return false;
+};
 
 /** One svelte and one ui, the shell's: a package that would resolve its own copy reaches the shell's instead. */
 export const shellRuntime = (id: string, importer: string | undefined) =>
@@ -339,7 +438,7 @@ export const platformConfig = Effect.fn('fuselage.platformConfig')(function* (
 		if (
 			file.endsWith('.js') &&
 			(file.startsWith('internal/') || !file.includes('/')) &&
-			SHARED.test(yield* fs.readFileString(join(effect, file)))
+			hasSharedState(yield* fs.readFileString(join(effect, file)))
 		)
 			modules.push(join(effect, file));
 	for (const id of modules) {

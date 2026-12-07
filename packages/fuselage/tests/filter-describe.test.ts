@@ -181,9 +181,7 @@ const query = (where: Json, order_by?: Json, authority = caller(), raw = false) 
 		const ir = yield* lower_read(manifest, 'query', [
 			{
 				jobs: {
-					where: raw
-						? where
-						: yield* Effect.try({ try: () => materialize(where, AT), catch: (error) => error }),
+					where: raw ? where : yield* Effect.fromResult(materialize(where, AT)),
 					fields: ['id'],
 					limit: 1,
 					output: viewOutput(manifest, authority, 'jobs') ?? 'default',

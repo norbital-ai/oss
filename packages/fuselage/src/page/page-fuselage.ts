@@ -221,6 +221,15 @@ export interface PageFuselage {
 	 * URL keeps its app or kiosk scope.
 	 */
 	file_url(ref: Pick<FileRef, 'id'>, options?: FileUrlOptions): string;
+	/**
+	 * Fetches a stored file's raw bytes as a `Uint8Array` (the original, or an image preview with
+	 * `{ preview: 64 | 512 | 1024 }`). Uses the viewer's session, returns typed `ReadFailed | TransportFailed`
+	 * failures, and cancels the underlying request cleanly when the calling fiber is interrupted.
+	 */
+	file_bytes(
+		ref: Pick<FileRef, 'id'>,
+		options?: FileUrlOptions
+	): PageCall<Uint8Array, ReadFailed | TransportFailed>;
 	/** Approval requests: decide the current step, read one request's view, or list the requests the viewer may see. */
 	approvals: {
 		/**

@@ -310,7 +310,7 @@
 							>{step.label}</span
 						>
 						{#if step.detail}
-							<p class="text-muted-foreground mt-0.5 break-words text-[11px]">{step.detail}</p>
+							<p class="text-muted-foreground mt-0.5 break-words text-micro">{step.detail}</p>
 						{/if}
 					</div>
 				</li>

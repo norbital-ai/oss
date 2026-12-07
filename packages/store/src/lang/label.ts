@@ -3,7 +3,11 @@
 // terms are dropped and the rest joined with ' · '. Without a usable label, the record's id is its identifier.
 import { UUID_PATTERN, type Value } from './kind.ts';
 import { Result, Schema } from 'effect';
-import { label_expression } from './label-expression.ts';
+import {
+	format_label_instant,
+	LABEL_INSTANT_PATTERN,
+	label_expression
+} from './label-expression.ts';
 export { label_expression, label_text_sql } from './label-expression.ts';
 
 /** The fields a record-label expression reads, or its compilation error. */
@@ -12,8 +16,6 @@ export function label_paths(expression: string | undefined): Result.Result<reado
 	const compiled = label_expression(expression);
 	return 'error' in compiled ? Result.fail(compiled.error) : Result.succeed(compiled.paths);
 }
-
-const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 /** The locale-free text of one value: an instant as `YYYY-MM-DD HH:mm` UTC (a UTC midnight as its day), a decimal as its exact text, a relation as its own `label`; anything structured is no title. */
 function text(v: Value | undefined): string | null {
@@ -24,12 +26,7 @@ function text(v: Value | undefined): string | null {
 	}
 	const s = String(v).trim();
 	if (s === '' || UUID_PATTERN.test(s) || (/^[{[]/.test(s) && isJsonContainer(s))) return null;
-	if (INSTANT.test(s)) {
-		const iso = new Date(s).toISOString();
-		return iso.endsWith('T00:00:00.000Z')
-			? iso.slice(0, 10)
-			: `${iso.slice(0, 10)} ${iso.slice(11, 16)}`;
-	}
+	if (LABEL_INSTANT_PATTERN.test(s)) return format_label_instant(s);
 	return s;
 }
 

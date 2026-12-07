@@ -34,7 +34,16 @@ export type { SourceColumns, SourceRow, ViewSource } from './model/types.js';
 export { default as ApprovalPanel } from './approval/ApprovalPanel.svelte';
 export { default as RunStatus } from './runs/RunStatus.svelte';
 export { progressOf, progressText } from './runs/facts.js';
-export type { Col, ColumnsIn, RowIn, TableProps } from './table/Table.svelte';
+export type {
+	Col,
+	ColumnsIn,
+	MatrixAggregationCell,
+	MatrixAggregationMetric,
+	MatrixAggregationResult,
+	RowIn,
+	SelectionMatrixAggregation,
+	TableProps
+} from './table/Table.svelte';
 // The parts the built-in views are assembled from, for a page composing its own.
 /** A paged view's page size, previous and next, and "Page X of Y". */
 export { default as TablePager } from './table/TablePager.svelte';
@@ -73,7 +82,15 @@ export { default as ToolbarSearch } from './model/toolbar/ToolbarSearch.svelte';
 /** The toolbar's condition, description and sort controls for a saved model filter. */
 export { default as FilterEditor, type FilterValue } from './filter/FilterEditor.svelte';
 export type { FilterVariables } from './filter/operators.js';
-export { carried_contexts, on_page_contexts, open_record, page_contexts } from './record/navigation.js';
+export {
+	carried_contexts,
+	create_values,
+	on_created_callback,
+	on_page_contexts,
+	open_record,
+	page_contexts,
+	type OpenRecordOptions
+} from './record/navigation.js';
 export { use_enum_text } from './model/context.js';
 export { provide_representations } from './record/context.js';
 export {
@@ -102,6 +119,9 @@ export { label, singular } from './text/messages.js';
 
 /** Uses the shared localized feedback for a custom action's typed outcome. */
 export { notify as notify_outcome } from './actions/outcome.js';
+export { download_blob, type DownloadBlobOptions } from './utilities/download.js';
+/** Lightweight zero-dependency PDF preview with native browser frame, hairline toolbar, and object-URL cleanup. */
+export { default as PdfPreview } from './media/PdfPreview.svelte';
 export { begin_workspace_navigation } from './utilities/workspace-navigation.js';
 export { files_summary, joined_summary, notes_summary } from './utilities/summary.js';
 export {

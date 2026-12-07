@@ -411,7 +411,7 @@ revision returns to the live record.
 	}}
 >
 	<Popover.Trigger
-		class="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring/40 relative grid size-8 max-sm:size-11 shrink-0 place-items-center rounded-md outline-none focus-visible:ring-2"
+		class="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring/40 relative grid size-8 @max-sm:size-11 shrink-0 place-items-center rounded-md outline-none focus-visible:ring-2"
 		aria-label={msg(fuselage, 'record.history')}
 		title={msg(fuselage, 'record.revisionOf', {
 			n: viewing ?? latest,

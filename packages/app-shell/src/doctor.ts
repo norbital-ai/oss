@@ -5,12 +5,14 @@ import { NATIVE_PACKAGES } from './generate.ts';
 import { AppShellFailure, probe } from './process.ts';
 import { ANDROID_SIGNING, APP_STORE_CONNECT, env, GOOGLE_PLAY } from './release.ts';
 
-/** `required` blocks `generate` / `run`; `release` blocks `build` / `deploy` only. */
-type Check = {
+type CheckBase = {
 	readonly name: string;
 	readonly level: 'required' | 'release';
-	readonly problem?: string;
 };
+/** `required` blocks `generate` / `run`; `release` blocks `build` / `deploy` only. */
+type Check =
+	| (CheckBase & { readonly status: 'ok' })
+	| (CheckBase & { readonly status: 'missing'; readonly problem: string });
 
 const Version = Schema.Struct({ version: Schema.String });
 
@@ -23,7 +25,11 @@ export const doctor = Effect.fn('AppShell.doctor')(function* (appDir: string) {
 	const path = yield* Path.Path;
 	const checks: Array<Check> = [];
 	const check = (name: string, level: Check['level'], problem: string | undefined) =>
-		checks.push(problem === undefined ? { name, level } : { name, level, problem });
+		checks.push(
+			problem === undefined
+				? { status: 'ok', name, level }
+				: { status: 'missing', name, level, problem }
+		);
 
 	const config = yield* loadApp(appDir).pipe(Effect.result);
 	check(
@@ -127,11 +133,11 @@ export const doctor = Effect.fn('AppShell.doctor')(function* (appDir: string) {
 
 	for (const item of checks)
 		yield* Console.log(
-			item.problem === undefined
+			item.status === 'ok'
 				? `ok    ${item.name}`
 				: `${item.level === 'required' ? 'MISS' : 'miss'}  ${item.name}: ${item.problem}`
 		);
-	const blocking = checks.filter((item) => item.level === 'required' && item.problem !== undefined);
+	const blocking = checks.filter((item) => item.level === 'required' && item.status === 'missing');
 	if (blocking.length > 0)
 		return yield* new AppShellFailure({ message: `${blocking.length} required checks failed` });
 });

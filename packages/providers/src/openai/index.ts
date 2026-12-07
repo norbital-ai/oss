@@ -3,7 +3,7 @@
 // (`modelCall`) cuts a long generation into a continued step instead of a `timeout`; tool calls assemble from
 // their pieces and usage comes from the last chunk. A refusal rejects with the HTTP `status` (the engine spots context
 // overflow by it). An endpoint that ignores `stream` and answers `application/json` is read whole.
-import { Clock, Effect, Exit, Fiber, Hash, Option, Queue, Schema, Stream } from 'effect';
+import { Clock, Effect, Exit, Hash, Option, Queue, Schema, Stream } from 'effect';
 import { encode } from 'effect/encoding/Base64';
 import { HttpClient, HttpClientRequest } from 'effect/http';
 import {
@@ -48,6 +48,10 @@ export type OpenAiChatConfig = {
 	strict?: boolean;
 	/** The provider's charge for one call (`usage.cost`, USD) under its generation id, awaited before `infer` resolves. */
 	meter?: (cost_usd: number, generationId: string) => Promise<void> | void;
+	/** Optional post-stream cost reconciliation hook (e.g. OpenRouter `/generation`) called on aborted streams when `usage.cost` was not streamed. */
+	reconcileCost?: (
+		generationId: string
+	) => Effect.Effect<number | undefined, never, HttpClient.HttpClient>;
 	/** A model's listed price, for an endpoint that reports no charge of its own: the call costs its tokens at that price. */
 	price?: (model: string) => AiPrice | undefined;
 };
@@ -254,26 +258,6 @@ const Chunk = Schema.Struct({
 });
 const decodeChunk = Schema.decodeUnknownEffect(Schema.fromJsonString(Chunk));
 const parseJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
-const OPENROUTER_RECONCILE_MS = 1_500;
-const OpenRouterGeneration = Schema.Struct({
-	data: Schema.optional(
-		Schema.Struct({
-			total_cost: Schema.optional(Schema.NullOr(Schema.Number))
-		})
-	),
-	total_cost: Schema.optional(Schema.NullOr(Schema.Number))
-});
-const decodeOpenRouterGeneration = Schema.decodeUnknownEffect(
-	Schema.fromJsonString(OpenRouterGeneration)
-);
-const isOpenRouterEndpoint = (baseUrl: string): boolean => {
-	try {
-		const host = new URL(baseUrl).hostname.toLowerCase();
-		return host === 'openrouter.ai' || host.endsWith('.openrouter.ai');
-	} catch {
-		return baseUrl.toLowerCase().includes('openrouter.ai');
-	}
-};
 
 /**
  * Model inference over an OpenAI-compatible endpoint: each request is one streamed completion whose text deltas arrive
@@ -293,7 +277,6 @@ export function open_ai_chat(config: OpenAiChatConfig, options: HttpOptions = {}
 				const calls: Call[] = [];
 				const model = config.models[request.model] ?? request.model;
 				const baseUrl = config.endpoint.replace(/\/$/, '');
-				const isOpenRouter = isOpenRouterEndpoint(baseUrl);
 				const body = yield* Effect.try({
 					try: () => {
 						const messages = messagesOf(request);
@@ -314,9 +297,7 @@ export function open_ai_chat(config: OpenAiChatConfig, options: HttpOptions = {}
 						const reasoningHint =
 							request.reasoning_effort === undefined
 								? {}
-								: isOpenRouter
-									? { reasoning: { effort: request.reasoning_effort } }
-									: { reasoning_effort: request.reasoning_effort };
+								: { reasoning_effort: request.reasoning_effort };
 						return {
 							...reasoningHint,
 							...config.body,
@@ -385,43 +366,13 @@ export function open_ai_chat(config: OpenAiChatConfig, options: HttpOptions = {}
 								1_000_000);
 					return { input, output, cost };
 				};
-				const reconcileOpenRouterCost = (generationId: string) =>
-					Effect.gen(function* () {
-						const queryReq = HttpClientRequest.get(
-							`${baseUrl}/generation?id=${encodeURIComponent(generationId)}`,
-							{
-								headers:
-									config.credential === undefined
-										? {}
-										: { authorization: `Bearer ${config.credential}` }
-							}
-						);
-						const fetchCost = Effect.gen(function* () {
-							const genRes = yield* HttpClient.execute(queryReq);
-							if (genRes.status < 200 || genRes.status >= 300) return undefined;
-							const raw = yield* genRes.text;
-							const decoded = yield* decodeOpenRouterGeneration(raw);
-							const exact = decoded.data?.total_cost ?? decoded.total_cost;
-							return typeof exact === 'number' && Number.isFinite(exact) && exact >= 0
-								? exact
-								: undefined;
-						});
-						const child = yield* Effect.forkDetach(Effect.interruptible(fetchCost));
-						return yield* Fiber.join(child).pipe(
-							Port.call('ai.generation', OPENROUTER_RECONCILE_MS),
-							Effect.onError(() => Fiber.interrupt(child))
-						);
-					}).pipe(
-						Effect.tapCause(Effect.logWarning),
-						Effect.catch(() => Effect.succeed(undefined))
-					);
 				const settleMeter = (aborted: boolean) =>
 					Effect.gen(function* () {
 						if (metered || config.meter === undefined) return;
 						let { cost } = computeCost(aborted);
 						const meterId = id !== '' ? id : aborted ? fallbackId : '';
-						if (aborted && usage.cost === undefined && isOpenRouter && id !== '') {
-							const exact = yield* reconcileOpenRouterCost(id);
+						if (aborted && usage.cost === undefined && config.reconcileCost !== undefined && id !== '') {
+							const exact = yield* config.reconcileCost(id);
 							if (exact !== undefined) cost = exact;
 						}
 						if (cost === undefined || meterId === '') return;

@@ -1,12 +1,12 @@
 // One conversion: pandoc reads Markdown or HTML and writes the target; a PDF is typeset by Typst. `--sandbox` confines
 // pandoc to the files on its command line (no local reads, no fetched resources), `+RTS -M` caps its heap, and the
 // process is killed at the timeout.
-import { spawn } from 'node:child_process';
 import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Effect, Schema } from 'effect';
+import { runProcess } from './process.ts';
 
 export const TARGETS = {
 	pdf: 'application/pdf',
@@ -38,7 +38,7 @@ export class ConversionFailed extends Schema.TaggedError<ConversionFailed>()('Co
 }) {}
 export const processFailure = (
 	code: number | null,
-	signal: NodeJS.Signals | null,
+	signal: string | null,
 	killed: boolean,
 	stderr: string,
 	timeout: number
@@ -98,7 +98,23 @@ export const pandoc = ({ timeoutMs, heap }: { timeoutMs: number; heap: string })
 						))
 					)
 						args.push(`--reference-doc=${A4}`);
-					yield* run(args, request.source, dir, timeoutMs);
+					yield* runProcess('pandoc', args, {
+						cwd: dir,
+						input: request.source,
+						timeoutMs
+					}).pipe(
+						Effect.mapError((failure) =>
+							failure.kind === 'spawn'
+								? new ConversionFailed({ message: failure.message })
+								: processFailure(
+										failure.code,
+										failure.signal,
+										failure.kind === 'timeout',
+										failure.stderr,
+										timeoutMs
+									)
+						)
+					);
 					return new Uint8Array(
 						yield* Effect.tryPromise({ try: (signal) => readFile(out, { signal }), catch: failed })
 					);
@@ -107,77 +123,3 @@ export const pandoc = ({ timeoutMs, heap }: { timeoutMs: number; heap: string })
 				Effect.tryPromise({ try: () => rm(dir, { recursive: true, force: true }), catch: failed })
 		);
 	});
-
-const run = Effect.fn('Convert.process')(function* (
-	args: string[],
-	input: string,
-	cwd: string,
-	timeout: number
-) {
-	let closed = false;
-	let spawnError: Error | undefined;
-	let stderr = '';
-	const data = (chunk: Buffer) => {
-		stderr = (stderr + chunk.toString()).slice(-2000);
-	};
-	const recordError = (cause: Error) => {
-		spawnError = cause;
-	};
-	const recordClose = () => {
-		closed = true;
-	};
-	// A rejected pipe reports the process's own diagnostic on close.
-	const pipeError = () => {};
-	return yield* Effect.acquireUseRelease(
-		Effect.try({
-			try: () => {
-				const child = spawn('pandoc', args, {
-					cwd,
-					timeout,
-					killSignal: 'SIGKILL',
-					stdio: ['pipe', 'ignore', 'pipe']
-				});
-				child.once('close', recordClose);
-				child.on('error', recordError);
-				child.stderr.on('data', data);
-				child.stdin.on('error', pipeError);
-				return child;
-			},
-			catch: failed
-		}),
-		(child) =>
-			Effect.callback<void, ConversionFailed>((resume) => {
-				const error = (cause: Error) => resume(Effect.fail(failed(cause)));
-				const close = (code: number | null, signal: NodeJS.Signals | null) =>
-					resume(
-						code === 0
-							? Effect.void
-							: Effect.fail(processFailure(code, signal, child.killed, stderr, timeout))
-					);
-				if (spawnError !== undefined) return error(spawnError);
-				if (closed) return close(child.exitCode, child.signalCode);
-				child.once('error', error);
-				child.once('close', close);
-				child.stdin.end(input);
-				return Effect.sync(() => {
-					child.off('error', error);
-					child.off('close', close);
-				});
-			}),
-		(child) =>
-			Effect.callback<void>((resume) => {
-				if (closed) return resume(Effect.void);
-				child.once('close', () => resume(Effect.void));
-				child.kill('SIGKILL');
-			}).pipe(
-				Effect.andThen(
-					Effect.sync(() => {
-						child.stderr.off('data', data);
-						child.off('error', recordError);
-						child.off('close', recordClose);
-						child.stdin.off('error', pipeError);
-					})
-				)
-			)
-	);
-});

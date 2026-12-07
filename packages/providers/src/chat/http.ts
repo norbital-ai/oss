@@ -20,6 +20,32 @@ export const json = async <A>(schema: Schema.Decoder<A>, response: Response): Pr
 export const parse = <A>(schema: Schema.Codec<A>, text: string): Promise<A> =>
 	Schema.decodeUnknownPromise(Schema.fromJsonString(schema))(text);
 
+/** Decodes an unknown value with `schema`, mapping schema failures to `PlatformError(..., 502)`. */
+export const decode = <A>(
+	schema: Schema.Decoder<A>,
+	value: unknown,
+	errorMessage: string
+): Promise<A> =>
+	Schema.decodeUnknownPromise(schema)(value).catch(() => {
+		throw new PlatformError(errorMessage, 502);
+	});
+
+/** Reads a JSON response body and decodes it with `schema`, mapping invalid JSON or schema mismatch to `PlatformError(..., 502)`. */
+export const decodeJson = async <A>(
+	schema: Schema.Decoder<A>,
+	response: Response,
+	errorMessage: string,
+	nonJsonMessage = errorMessage
+): Promise<A> => {
+	let raw: unknown;
+	try {
+		raw = await response.json();
+	} catch {
+		throw new PlatformError(nonJsonMessage, 502);
+	}
+	return decode(schema, raw, errorMessage);
+};
+
 export const download = async (
 	fetch: ChatHost['fetch'],
 	url: string,

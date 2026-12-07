@@ -178,7 +178,7 @@ reason and confirm.
 {#if current !== null}
 	{@const v = current}
 	{@const steps = nodes(v)}
-	<div class="flex flex-col gap-4 text-sm" data-view="approval" data-status={v.status}>
+	<div class="@container flex flex-col gap-4 text-sm" data-view="approval" data-status={v.status}>
 		{#if requests.length > 1}
 			<div class="flex flex-wrap items-center gap-2">
 				<label for={`${ids}-scope`} class="text-label"
@@ -227,7 +227,7 @@ reason and confirm.
 							close_delay={150}
 							aria-label={`${node.label}: ${lookText(node.look)}`}
 							data-node={node.look}
-							class="focus-visible:ring-ring/40 relative z-10 grid size-7 shrink-0 place-items-center rounded-full border-2 focus-visible:ring-2 focus-visible:outline-none max-sm:size-11 {NODE[
+							class="focus-visible:ring-ring/40 relative z-10 grid size-7 shrink-0 place-items-center rounded-full border-2 focus-visible:ring-2 focus-visible:outline-none @max-sm:size-11 {NODE[
 								node.look
 							]}"
 							onpointerdown={() => {

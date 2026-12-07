@@ -45,7 +45,7 @@ import {
 import { type EngineError } from '../errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { decodeInput } from '../callables/decode.ts';
-import { enqueue, next_due, queue_events, triggers_of } from '../runs/queue.ts';
+import { enqueue, next_due, queue_writes, triggers_of } from '../runs/queue.ts';
 import type { Item } from '../write/flatten.ts';
 import { Chain } from '../write/sql.ts';
 import { validate_database_request, validate_database_result } from './database.ts';
@@ -430,7 +430,7 @@ export const writeStatus = (instance: string, patch: { readonly [key: string]: J
 		// a status that changed is a `sys_integration` update to its listeners, so a notice needs no sweep
 		const listening = triggers_of(manifest).writes.filter((w) => w.model === 'sys_integration');
 		if (listening.length > 0)
-			queue_events(c, listening, `${c.p(at)}::timestamptz`, `(SELECT 'sys_integration'::text AS c, id, 'update'::text AS op, o, n FROM status)`, 0);
+			queue_writes(c, listening, `${c.p(at)}::timestamptz`, `(SELECT 'sys_integration'::text AS c, id, 'update'::text AS op, o, n FROM status)`, 0);
 		if (patch.state === 'connected')
 			enqueue(
 				c,

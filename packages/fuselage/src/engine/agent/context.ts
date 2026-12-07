@@ -114,7 +114,7 @@ const SOURCE = `# Source
 This workspace's source is yours to change. Edits stay in your working tree until you commit them; a merge takes commits live once the person approves it. Data a merge depends on travels as a migration in your commits, never as a write on live.`;
 
 const CODE_MODE = `# Code Mode
-Compose data reads, joins, file/skill lookups, analysis, checks, tests, and writes in \`run_js\` using the typed global \`tools\` (listed in [Catalogue]). Use direct \`describe_workspace\` for schema overview, \`workspace_*\` tools to search/read/edit workspace source files, and direct \`task\` / \`ask\` / \`wait\` / \`update_plan\` / \`connect\` for subagents, inter-agent questions, async waits, plans, and connection pairing. Filter and aggregate inside \`run_js\` and return only compact structured results; scripts and outputs are statically linted.`;
+Prefer composing multi-step tool calls in ONE \`run_js\` script over spamming separate tool calls turn-by-turn. Coalesce independent model and ledger reads into ONE \`tools.read({ request: { ... } })\` call, parallelize independent lookups/reads with \`Promise.all\`, and filter/join/slice inside \`run_js\` to return only compact structured results (scripts and outputs are statically linted). Use direct \`describe_workspace\` for schema overview, \`workspace_*\` tools to edit (or read 1–2) source files, and direct \`task\` / \`ask\` / \`wait\` / \`update_plan\` / \`connect\` for subagents, questions, waits, plans, and connections.`;
 
 /** What an envoy with a blank name is called: an empty name is never put in a sentence. */
 const UNNAMED_ENVOY = 'the assistant';

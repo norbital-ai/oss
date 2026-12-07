@@ -57,6 +57,7 @@ import { availableParallelism, hostname } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import {
+	Cache,
 	Cause,
 	Clock,
 	Context,
@@ -65,24 +66,28 @@ import {
 	FiberSet,
 	Layer,
 	ManagedRuntime,
+	Option,
+	PubSub,
+	Ref,
 	Result,
 	Schedule,
-	Schema
+	Schema,
+	Semaphore
 } from 'effect';
-import {
-	PAPER,
-	STYLED,
-	TARGETS,
-	pandoc,
-	type Converter,
-	type Request,
-	type Target
-} from './convert.ts';
+import { TARGETS, pandoc, type Converter } from './convert.ts';
 import type { Reads } from './job.ts';
 import { spawned } from './job.ts';
 import { layoutPdf } from './layout-pdf.ts';
 import { openQueue, type Job } from './queue.ts';
 import { route } from './route.ts';
+import {
+	AudioOptions,
+	ConvertBody,
+	IngestBody,
+	isIngest,
+	StoredIngest,
+	StoredRequest
+} from './schemas.ts';
 
 export type Options = {
 	/** API keys: shared secrets a caller sends as `Bearer`. */
@@ -115,58 +120,6 @@ const PREVIEW_BYTES = 8 * 1024 * 1024;
 const SIGNED_WINDOW_MS = 60_000;
 const digest = (s: string) => createHash('sha256').update(s).digest();
 const settled = (j: Job) => j.state === 'succeeded' || j.state === 'failed';
-const TargetSchema = Schema.declare(
-	(value: unknown): value is Target => typeof value === 'string' && Object.hasOwn(TARGETS, value)
-);
-const PaperSchema = Schema.declare(
-	(value: unknown): value is keyof typeof PAPER =>
-		typeof value === 'string' && Object.hasOwn(PAPER, value)
-);
-const StoredRequest = Schema.fromJsonString(
-	Schema.Struct({
-		from: Schema.Literals(['markdown', 'html', 'layout-html']),
-		to: TargetSchema,
-		source: Schema.NonEmptyString,
-		page: Schema.optionalKey(PaperSchema),
-		landscape: Schema.optionalKey(Schema.Boolean)
-	}).check(
-		Schema.makeFilter((request) => {
-			if (request.to === 'pdf') return;
-			if (request.from === 'layout-html') return 'Layout HTML requires PDF';
-			if (request.page !== undefined || request.landscape !== undefined)
-				return 'page and landscape are PDF options';
-		})
-	)
-);
-const AudioOptions = Schema.Struct({
-	diarize: Schema.optionalKey(Schema.Boolean),
-	language: Schema.optionalKey(Schema.String),
-	speakers: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 }))),
-	prompt: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4000))),
-	pictures: Schema.optionalKey(Schema.Boolean),
-	page: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
-	/** A locked PDF's or Office file's password: on the raw route its header, never the URL a log keeps. */
-	password: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(255))),
-	/** A path inside an archive: that file read as its own type. */
-	entry: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(1024)))
-});
-const StoredIngest = Schema.fromJsonString(
-	Schema.Struct({
-		op: Schema.Literal('ingest'),
-		name: Schema.String,
-		mime: Schema.String,
-		options: Schema.optionalKey(AudioOptions),
-		spool: Schema.String
-	})
-);
-const IngestBody = Schema.Struct({
-	op: Schema.optionalKey(Schema.Literal('ingest')),
-	name: Schema.NonEmptyString,
-	mime: Schema.String,
-	bytes: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9+/=\s]*$/)),
-	options: Schema.optionalKey(AudioOptions)
-});
-const isIngest = Schema.is(Schema.Struct({ op: Schema.Literal('ingest') }));
 class HttpFailed extends Schema.TaggedError<HttpFailed>()('HttpFailed', {
 	status: Schema.Literals([400, 413, 500]),
 	message: Schema.String
@@ -179,11 +132,17 @@ const httpFailed = (cause: unknown) =>
 		status: cause instanceof RangeError ? 413 : cause instanceof SyntaxError ? 400 : 500,
 		message: cause instanceof Error ? cause.message : String(cause)
 	});
-const Work = Context.Service<{
+type WorkService = {
 	readonly conversions: FiberSet.FiberSet<void, never>;
 	readonly requests: FiberSet.FiberSet<void, never>;
 	readonly maintenance: FiberSet.FiberSet<void, never>;
-}>('convert/Work');
+	readonly events: PubSub.PubSub<void>;
+	readonly nonces: Cache.Cache<string, boolean>;
+	readonly slots: Semaphore.Semaphore;
+	readonly active: Ref.Ref<number>;
+	readonly stopping: Ref.Ref<boolean>;
+};
+const Work = Context.Service<WorkService>('convert/Work');
 export function service(o: Options) {
 	const {
 		concurrency = availableParallelism(),
@@ -205,9 +164,6 @@ export function service(o: Options) {
 			asymmetricKeyType: 'ml-dsa-65'
 		})
 	}));
-	// ponytail: each replica remembers its own nonces, so a captured request can be sent once more to another replica
-	// inside its minute. Claim nonces in the shared queue if replicas ever sit on a network others can listen to.
-	const used = new Map<string, number>();
 	const queue = openQueue(o.database);
 	/** Beside the queue on the volume every replica mounts: a raw file waits here for its job, at any size. */
 	const spool = join(dirname(o.database), 'spool');
@@ -236,35 +192,50 @@ export function service(o: Options) {
 				return {
 					conversions: yield* FiberSet.make<void, never>(),
 					requests: yield* FiberSet.make<void, never>(),
-					maintenance: yield* FiberSet.make<void, never>()
+					maintenance: yield* FiberSet.make<void, never>(),
+					// Local work wakes streams immediately; WATCH_MS bounds the delay for writes from other SQLite replicas.
+					events: yield* PubSub.sliding<void>(16),
+					// ponytail: each replica remembers its own nonces, so a captured request can be sent once more to another
+					// replica inside its minute. Claim nonces in the shared queue if replicas ever sit on a network others can listen to.
+					nonces: yield* Cache.make<string, boolean>({
+						capacity: 100_000,
+						timeToLive: SIGNED_WINDOW_MS,
+						lookup: () => Effect.succeed(true)
+					}),
+					slots: yield* Semaphore.make(concurrency),
+					active: yield* Ref.make(0),
+					stopping: yield* Ref.make(false)
 				};
 			})
 		)
 	);
-	const run = runtime.runSync(
+	const { work, run } = runtime.runSync(
 		Effect.gen(function* () {
 			const work = yield* Work;
 			return {
-				conversion: yield* FiberSet.runtime(work.conversions)<never>(),
-				request: yield* FiberSet.runtime(work.requests)<never>(),
-				maintenance: yield* FiberSet.runtime(work.maintenance)<never>()
+				work,
+				run: {
+					conversion: yield* FiberSet.runtime(work.conversions)<never>(),
+					request: yield* FiberSet.runtime(work.requests)<never>(),
+					maintenance: yield* FiberSet.runtime(work.maintenance)<never>()
+				}
 			};
 		})
 	);
 	const worker = `${hostname()}:${process.pid}:${Math.random().toString(36).slice(2, 8)}`;
-	let active = 0,
-		stopping = false;
-	/** Local work wakes these streams immediately. WATCH_MS bounds the delay for writes from other SQLite replicas. */
-	const watchers = new Set<() => void>();
-	const changed = () => watchers.forEach((w) => w());
 
 	/** Fills this replica's free slots from the queue. */
-	function pump() {
-		while (!stopping && active < concurrency) {
+	const pump: Effect.Effect<void> = Effect.gen(function* () {
+		while (!(yield* Ref.get(work.stopping))) {
+			const acquired = yield* work.slots.takeIfAvailable(1);
+			if (!acquired) return;
 			const claimed = queue.claim(worker, LEASE_MS);
-			if (!claimed) return;
-			active++;
-			changed();
+			if (!claimed) {
+				yield* work.slots.release(1);
+				return;
+			}
+			yield* Ref.update(work.active, (n) => n + 1);
+			yield* PubSub.publish(work.events, undefined);
 			const conversion = Effect.gen(function* () {
 				const out = join(results, claimed.id),
 					ingest = Schema.decodeUnknownResult(StoredIngest)(claimed.request);
@@ -297,23 +268,19 @@ export function service(o: Options) {
 							})
 					}),
 					Effect.ensuring(
-						Effect.sync(() => {
-							active--;
-							changed();
-							pump();
-						})
+						Ref.update(work.active, (n) => n - 1).pipe(
+							Effect.andThen(work.slots.release(1)),
+							Effect.andThen(PubSub.publish(work.events, undefined)),
+							Effect.andThen(pump)
+						)
 					)
 				)
 			);
 		}
-	}
+	});
 	let sweeps = 0;
 	const claiming = run.maintenance(
-		Effect.sync(pump).pipe(
-			Effect.repeat(Schedule.spaced(pollMs)),
-			Effect.asVoid,
-			Effect.delay(pollMs)
-		)
+		pump.pipe(Effect.repeat(Schedule.spaced(pollMs)), Effect.asVoid, Effect.delay(pollMs))
 	);
 	const leases = run.maintenance(
 		Effect.gen(function* () {
@@ -336,18 +303,19 @@ export function service(o: Options) {
 	 * The caller as its owner id: the API key it sent (each compared in constant time), or the listed client that signed
 	 * this request. Undefined for neither, and for a signature that is stale or was sent before.
 	 */
-	function owner(req: IncomingMessage) {
+	const owner = Effect.fn('Convert.owner')(function* (req: IncomingMessage) {
 		const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
-		if (bearer) {
-			const d = digest(bearer[1]!);
+		const token = bearer?.[1];
+		if (token !== undefined) {
+			const d = digest(token);
 			return keys.some((k) => timingSafeEqual(k, d)) ? d.toString('hex').slice(0, 32) : undefined;
 		}
 		const [, at, nonce, signature] =
 			/^ML-DSA-65 (\d{1,15})\.([\w-]{16,64})\.([\w-]+)$/.exec(req.headers.authorization ?? '') ?? [];
 		if (at === undefined || nonce === undefined || signature === undefined) return undefined;
-		const now = Date.now();
-		for (const [one, until] of used) if (until < now) used.delete(one);
-		if (Math.abs(now - Number(at)) > SIGNED_WINDOW_MS || used.has(nonce)) return undefined;
+		const now = yield* Clock.currentTimeMillis;
+		if (Math.abs(now - Number(at)) > SIGNED_WINDOW_MS || (yield* Cache.has(work.nonces, nonce)))
+			return undefined;
 		const stated = req.headers['x-body-sha256'];
 		const text = Buffer.from(
 			['convert', req.method, req.url, at, nonce, typeof stated === 'string' ? stated : ''].join('\n')
@@ -355,9 +323,9 @@ export function service(o: Options) {
 		const signed = Buffer.from(signature, 'base64url');
 		const client = clients.find(({ key }) => verify(null, text, key, signed));
 		if (client === undefined) return undefined;
-		used.set(nonce, Number(at) + SIGNED_WINDOW_MS);
+		yield* Cache.set(work.nonces, nonce, true);
 		return client.id;
-	}
+	});
 
 	const send = (
 		res: ServerResponse,
@@ -434,89 +402,78 @@ export function service(o: Options) {
 			)
 		);
 
-	function parse(b: unknown): { request: Request; reference: Uint8Array | null } | string {
-		const object = Schema.decodeUnknownResult(Schema.Record(Schema.String, Schema.Unknown))(b);
-		if (Result.isFailure(object)) return 'The body is a JSON object.';
-		const { from, to, source, page, landscape, reference } = object.success;
-		if (from !== 'markdown' && from !== 'html' && from !== 'layout-html')
-			return "from is 'markdown', 'html' or 'layout-html'.";
-		if (!Schema.is(TargetSchema)(to)) return `to is one of ${Object.keys(TARGETS).join(', ')}.`;
-		if (typeof source !== 'string' || source === '')
-			return 'source is the non-empty document text.';
-		const target = to;
-		if (from === 'layout-html' && target !== 'pdf') return 'Layout HTML requires PDF.';
-		if (page !== undefined && (target !== 'pdf' || !Schema.is(PaperSchema)(page)))
-			return `page is a pdf's, one of ${Object.keys(PAPER).join(', ')}.`;
-		if (landscape !== undefined && (target !== 'pdf' || typeof landscape !== 'boolean'))
-			return "landscape is a pdf's, true or false.";
-		if (reference !== undefined && (!STYLED.includes(target) || typeof reference !== 'string'))
-			return `reference is base64 of a ${STYLED.join(', ')} that styles one.`;
-		return {
-			request: {
-				from,
-				to: target,
-				source,
-				...(page === undefined ? {} : { page }),
-				...(landscape === undefined ? {} : { landscape })
-			},
-			reference: typeof reference === 'string' ? Buffer.from(reference, 'base64') : null
-		};
-	}
-
-	function watch(
-		req: IncomingMessage,
-		res: ServerResponse,
-		who: string,
-		id: string,
-		withResult: boolean
-	) {
-		res.writeHead(200, {
-			'content-type': 'text/event-stream',
-			'cache-control': 'no-cache',
-			'x-accel-buffering': 'no'
+	const disconnectedOf = (res: ServerResponse) =>
+		Effect.callback<void>((resume) => {
+			if (res.destroyed || res.writableEnded) return resume(Effect.void);
+			const close = () => resume(Effect.void);
+			res.once('close', close);
+			return Effect.sync(() => {
+				res.off('close', close);
+			});
 		});
-		let last = '';
-		const close = () => {
-			watchers.delete(check);
-			clearInterval(tick);
-			clearInterval(ping);
-			res.end();
-		};
-		const check = () => {
-			const job = queue.get(who, id);
-			if (!job) return close();
-			const text = JSON.stringify(job);
-			if (text !== last) res.write(`event: job\ndata: ${(last = text)}\n\n`);
-			if (!settled(job)) return;
-			const out = withResult ? queue.result(who, id) : undefined;
-			if (!out) return close();
-			watchers.delete(check);
-			clearInterval(tick);
-			void readFile(join(results, id)).then((bytes) => {
-				res.write(
-					`event: result\ndata: ${out.target === 'ingest' ? bytes.toString('utf8') : JSON.stringify({ mime: out.mime, to: out.target, bytes: bytes.toString('base64') })}\n\n`
-				);
-				close();
-			}, close);
-		};
-		watchers.add(check);
-		const tick = setInterval(check, WATCH_MS),
-			ping = setInterval(() => res.write(': ping\n\n'), 15_000);
-		res.on('close', close);
-		check();
-	}
+
+	const watch = (res: ServerResponse, who: string, id: string, withResult: boolean) =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				res.writeHead(200, {
+					'content-type': 'text/event-stream',
+					'cache-control': 'no-cache',
+					'x-accel-buffering': 'no'
+				});
+				const subscription = yield* PubSub.subscribe(work.events);
+				yield* Effect.sync(() => {
+					if (!res.writableEnded) res.write(': ping\n\n');
+				}).pipe(Effect.repeat(Schedule.spaced('15 seconds')), Effect.delay('15 seconds'), Effect.forkScoped);
+				let last = '';
+				while (!res.destroyed && !res.writableEnded) {
+					const job = queue.get(who, id);
+					if (!job) return;
+					const text = JSON.stringify(job);
+					if (text !== last) res.write(`event: job\ndata: ${(last = text)}\n\n`);
+					if (settled(job)) {
+						const out = withResult ? queue.result(who, id) : undefined;
+						if (!out) return;
+						const bytes = yield* Effect.tryPromise(() => readFile(join(results, id))).pipe(
+							Effect.matchEffect({
+								onSuccess: (buf) => Effect.succeed(Option.some(buf)),
+								onFailure: (error) =>
+									Effect.logWarning(`Failed to read result for job ${id}`, error).pipe(
+										Effect.as(Option.none<Buffer>())
+									)
+							})
+						);
+						if (Option.isSome(bytes) && !res.destroyed && !res.writableEnded) {
+							res.write(
+								`event: result\ndata: ${out.target === 'ingest' ? bytes.value.toString('utf8') : JSON.stringify({ mime: out.mime, to: out.target, bytes: bytes.value.toString('base64') })}\n\n`
+							);
+						}
+						return;
+					}
+					yield* PubSub.take(subscription).pipe(Effect.timeoutOption(WATCH_MS));
+				}
+			})
+		).pipe(
+			Effect.raceFirst(disconnectedOf(res)),
+			Effect.ensuring(
+				Effect.sync(() => {
+					if (!res.writableEnded) res.end();
+				})
+			)
+		);
 
 	const server = createServer((req, res) => {
 		run.request(
 			Effect.gen(function* () {
 				const url = new URL(req.url ?? '/', 'http://convert');
-				if (req.method === 'GET' && url.pathname === '/healthz')
-					return send(res, stopping ? 503 : 200, {
-						ok: !stopping,
+				if (req.method === 'GET' && url.pathname === '/healthz') {
+					const isStopping = yield* Ref.get(work.stopping);
+					return send(res, isStopping ? 503 : 200, {
+						ok: !isStopping,
 						queued: queue.depth(),
-						running: active
+						running: yield* Ref.get(work.active)
 					});
-				const who = owner(req);
+				}
+				const who = yield* owner(req);
 				if (!who)
 					return send(
 						res,
@@ -525,38 +482,50 @@ export function service(o: Options) {
 						{ 'www-authenticate': 'Bearer, ML-DSA-65' }
 					);
 				if (req.method === 'POST' && url.pathname === '/v1/convert/preview') {
-					if (stopping) return send(res, 503, { error: 'This replica is shutting down.' });
-					const parsed = parse(yield* body(req, maxBytes));
-					if (typeof parsed === 'string') return send(res, 400, { error: parsed });
-					if (parsed.request.to !== 'pdf') return send(res, 400, { error: 'Preview requires PDF.' });
+					if (yield* Ref.get(work.stopping))
+						return send(res, 503, { error: 'This replica is shutting down.' });
+					const decoded = Schema.decodeUnknownResult(ConvertBody)(yield* body(req, maxBytes));
+					if (Result.isFailure(decoded)) return send(res, 400, { error: decoded.failure.message });
+					const { reference, ...request } = decoded.success;
+					if (request.to !== 'pdf') return send(res, 400, { error: 'Preview requires PDF.' });
 					if (res.destroyed) return;
-					if (stopping) return send(res, 503, { error: 'This replica is shutting down.' });
-					if (active >= concurrency || queue.depth() > 0)
+					if (yield* Ref.get(work.stopping))
+						return send(res, 503, { error: 'This replica is shutting down.' });
+					if (queue.depth() > 0)
 						return send(res, 429, { error: 'The converter is busy.' }, { 'retry-after': '5' });
-					active++;
-					const disconnected = Effect.callback<void>((resume) => {
-						const close = () => resume(Effect.void);
-						res.once('close', close);
-						return Effect.sync(() => { res.off('close', close); });
-					});
-					yield* o.convert(parsed.request, parsed.reference).pipe(
-						Effect.tap((bytes) => Effect.sync(() => {
-							if (bytes.byteLength > PREVIEW_BYTES)
-								return send(res, 413, { error: 'The PDF is too large.' });
-							res.writeHead(200, {
-								'content-type': 'application/pdf',
-								'content-length': String(bytes.byteLength),
-								'cache-control': 'private, no-store'
-							}).end(bytes);
-						})),
-						Effect.raceFirst(disconnected),
-						Effect.ensuring(Effect.sync(() => { active--; pump(); }))
+					const ref = reference === undefined ? null : Buffer.from(reference, 'base64');
+					const ran = yield* work.slots.withPermitsIfAvailable(1)(
+						Ref.update(work.active, (n) => n + 1).pipe(
+							Effect.andThen(
+								o.convert(request, ref).pipe(
+									Effect.tap((bytes) =>
+										Effect.sync(() => {
+											if (bytes.byteLength > PREVIEW_BYTES)
+												return send(res, 413, { error: 'The PDF is too large.' });
+											res
+												.writeHead(200, {
+													'content-type': 'application/pdf',
+													'content-length': String(bytes.byteLength),
+													'cache-control': 'private, no-store'
+												})
+												.end(bytes);
+										})
+									),
+									Effect.raceFirst(disconnectedOf(res))
+								)
+							),
+							Effect.ensuring(Ref.update(work.active, (n) => n - 1))
+						)
 					);
+					if (Option.isNone(ran))
+						return send(res, 429, { error: 'The converter is busy.' }, { 'retry-after': '5' });
+					yield* pump;
 					return;
 				}
 				const keptFile = /^\/v1\/kept\/([0-9a-f]{64})$/.exec(url.pathname);
-				if (req.method === 'GET' && keptFile) {
-					const kept = keptPath(who, keptFile[1]!);
+				const keptSha = keptFile?.[1];
+				if (req.method === 'GET' && keptSha !== undefined) {
+					const kept = keptPath(who, keptSha);
 					if (!existsSync(kept)) return send(res, 404, { error: 'not kept' });
 					const now = new Date();
 					utimesSync(kept, now, now);
@@ -564,17 +533,31 @@ export function service(o: Options) {
 				}
 				// a file as the body, for a job: base64 in JSON cannot hold one past a few hundred MiB
 				if (req.method === 'POST' && url.pathname === '/v1/ingest/raw') {
-					if (stopping) return send(res, 503, { error: 'This replica is shutting down.' });
+					if (yield* Ref.get(work.stopping))
+						return send(res, 503, { error: 'This replica is shutting down.' });
 					if (queue.depth() >= maxQueued || !roomy())
 						return send(res, 429, { error: 'The queue is full.' }, { 'retry-after': '30' });
 					const name = url.searchParams.get('name') ?? '',
 						mime = url.searchParams.get('mime') ?? '',
 						options = url.searchParams.get('options'),
-						password = req.headers['x-ingest-password'],
-						asked = Schema.decodeUnknownSync(AudioOptions)({
-							...(options === null ? {} : JSON.parse(options)),
-							...(typeof password === 'string' ? { password: Buffer.from(password, 'base64').toString('utf8') } : {})
-						}),
+						password = req.headers['x-ingest-password'];
+					const decodedOptions =
+						options === null
+							? Result.succeed({})
+							: Schema.decodeUnknownResult(
+									Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+								)(options);
+					if (Result.isFailure(decodedOptions))
+						return send(res, 400, { error: 'Invalid options JSON.' });
+					const decodedAsked = Schema.decodeUnknownResult(AudioOptions)({
+						...decodedOptions.success,
+						...(typeof password === 'string'
+							? { password: Buffer.from(password, 'base64').toString('utf8') }
+							: {})
+					});
+					if (Result.isFailure(decodedAsked))
+						return send(res, 400, { error: 'Invalid ingest options.' });
+					const asked = decodedAsked.success,
 						where = route(name, mime);
 					if (!where.ok) return send(res, 415, { error: 'unsupported', message: where.message });
 					if (where.kind === 'audio' && !o.transcribes)
@@ -625,14 +608,15 @@ export function service(o: Options) {
 						// a page looked at waits behind no bulk read of its tenant's
 						asked.page === undefined ? 1 : 0
 					);
-					pump();
+					yield* pump;
 					return send(res, 202, job, { location: `/v1/jobs/${job.id}` });
 				}
 				if (
 					req.method === 'POST' &&
 					(url.pathname === '/v1/jobs' || url.pathname === '/v1/convert' || url.pathname === '/v1/ingest')
 				) {
-					if (stopping) return send(res, 503, { error: 'This replica is shutting down.' });
+					if (yield* Ref.get(work.stopping))
+						return send(res, 503, { error: 'This replica is shutting down.' });
 					if (queue.depth() >= maxQueued || !roomy())
 						return send(res, 429, { error: 'The queue is full.' }, { 'retry-after': '30' });
 					const raw = yield* body(req, url.pathname === '/v1/convert' ? maxBytes : maxIngestBytes);
@@ -649,32 +633,34 @@ export function service(o: Options) {
 						const path = join(spool, randomUUID());
 						yield* Effect.tryPromise({ try: () => writeFile(path, bytes), catch: httpFailed });
 						const job = queue.submit(who, 'ingest', JSON.stringify({ op: 'ingest', ...stored, spool: path }), null);
-						pump();
-						if (url.pathname === '/v1/ingest') return watch(req, res, who, job.id, true);
+						yield* pump;
+						if (url.pathname === '/v1/ingest') return yield* watch(res, who, job.id, true);
 						return send(res, 202, job, { location: `/v1/jobs/${job.id}` });
 					}
-					if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return send(res, 400, { error: 'The body is a JSON object.' });
+					if (raw === null || typeof raw !== 'object' || Array.isArray(raw))
+						return send(res, 400, { error: 'The body is a JSON object.' });
 					if (Buffer.byteLength(JSON.stringify(raw)) > maxBytes)
 						return send(res, 413, { error: `The request is larger than ${maxBytes} bytes.` });
-					const parsed = parse(raw);
-					if (typeof parsed === 'string') return send(res, 400, { error: parsed });
+					const decoded = Schema.decodeUnknownResult(ConvertBody)(raw);
+					if (Result.isFailure(decoded)) return send(res, 400, { error: decoded.failure.message });
+					const { reference, ...request } = decoded.success;
 					const job = queue.submit(
 						who,
-						parsed.request.to,
-						JSON.stringify(parsed.request),
-						parsed.reference
+						request.to,
+						JSON.stringify(request),
+						reference === undefined ? null : Buffer.from(reference, 'base64')
 					);
-					pump();
-					if (url.pathname === '/v1/convert') return watch(req, res, who, job.id, true);
+					yield* pump;
+					if (url.pathname === '/v1/convert') return yield* watch(res, who, job.id, true);
 					return send(res, 202, job, { location: `/v1/jobs/${job.id}` });
 				}
 				const m = /^\/v1\/jobs\/([0-9a-f-]{36})(\/events|\/result)?$/.exec(url.pathname);
-				if (req.method !== 'GET' || !m) return send(res, 404, { error: 'No such route.' });
-				const id = m[1]!,
-					part = m[2];
+				const id = m?.[1];
+				if (req.method !== 'GET' || id === undefined) return send(res, 404, { error: 'No such route.' });
+				const part = m?.[2];
 				const job = queue.get(who, id);
 				if (!job) return send(res, 404, { error: 'No such job.' });
-				if (part === '/events') return watch(req, res, who, id, url.searchParams.has('result'));
+				if (part === '/events') return yield* watch(res, who, id, url.searchParams.has('result'));
 				if (part === undefined) return send(res, 200, job);
 				const out = queue.result(who, id);
 				if (!out) return send(res, 409, { error: `The job is ${job.state}.`, job });
@@ -707,9 +693,8 @@ export function service(o: Options) {
 			return Effect.runPromise(
 				Effect.flatMap(runtime.contextEffect, (context) =>
 					Effect.gen(function* () {
-						stopping = true;
+						yield* Ref.set(work.stopping, true);
 						yield* Fiber.interrupt(claiming);
-						const work = yield* Work;
 						yield* FiberSet.awaitEmpty(work.conversions);
 						yield* Fiber.interrupt(leases);
 						yield* Effect.callback<void, CloseFailed>((resume) => {
@@ -756,6 +741,11 @@ if (import.meta.main && process.argv[2] === 'keygen') {
 	const document = pandoc({ timeoutMs, heap: env['CONVERT_PANDOC_HEAP'] ?? '512m' });
 	const executable = env['CONVERT_CHROMIUM_EXECUTABLE'];
 	const print = executable ? layoutPdf({ executable, timeoutMs }) : null;
+	const concurrency = int('CONVERT_CONCURRENCY');
+	const maxQueued = int('CONVERT_MAX_QUEUED');
+	const maxBytes = int('CONVERT_MAX_BYTES');
+	const maxIngestBytes = int('CONVERT_INGEST_MAX_BYTES');
+	const retainS = int('CONVERT_RETAIN_S');
 	const svc = service({
 		keys: list(env['CONVERT_API_KEYS']),
 		clients: list(env['CONVERT_CLIENT_KEYS']),
@@ -763,15 +753,11 @@ if (import.meta.main && process.argv[2] === 'keygen') {
 		convert: (request, reference) => request.from === 'layout-html' && print ? print(request, reference) : document(request, reference),
 		ingest: spawned((int('CONVERT_INGEST_TIMEOUT_S') ?? 1800) * 1000),
 		transcribes: Boolean(env['CONVERT_AI_API_KEY'] && env['CONVERT_TRANSCRIBE_MODEL']),
-		...(int('CONVERT_CONCURRENCY') === undefined
-			? {}
-			: { concurrency: int('CONVERT_CONCURRENCY')! }),
-		...(int('CONVERT_MAX_QUEUED') === undefined ? {} : { maxQueued: int('CONVERT_MAX_QUEUED')! }),
-		...(int('CONVERT_MAX_BYTES') === undefined ? {} : { maxBytes: int('CONVERT_MAX_BYTES')! }),
-		...(int('CONVERT_INGEST_MAX_BYTES') === undefined
-			? {}
-			: { maxIngestBytes: int('CONVERT_INGEST_MAX_BYTES')! }),
-		...(int('CONVERT_RETAIN_S') === undefined ? {} : { retainMs: int('CONVERT_RETAIN_S')! * 1000 })
+		...(concurrency === undefined ? {} : { concurrency }),
+		...(maxQueued === undefined ? {} : { maxQueued }),
+		...(maxBytes === undefined ? {} : { maxBytes }),
+		...(maxIngestBytes === undefined ? {} : { maxIngestBytes }),
+		...(retainS === undefined ? {} : { retainMs: retainS * 1000 })
 	});
 	const port = int('PORT') ?? 8080;
 	svc.server.listen(port, () => console.log(`convert listening on :${port}`));

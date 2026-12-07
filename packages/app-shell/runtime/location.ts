@@ -4,7 +4,7 @@ import type {
 	BackgroundGeolocationPlugin,
 	Location
 } from '@capacitor-community/background-geolocation';
-import { Clock, Deferred, Effect, Fiber, FiberSet, Option, Schema } from 'effect';
+import { Clock, Deferred, Effect, FiberMap, FiberSet, Option, Schema } from 'effect';
 import { NorbitalShell } from './plugin.ts';
 
 class LocationFailure extends Schema.TaggedError<LocationFailure>()(
@@ -85,7 +85,8 @@ export const installLocation = (background: boolean) =>
 		};
 		if (navigator.geolocation === undefined)
 			Object.defineProperty(navigator, 'geolocation', { value: geo, configurable: true });
-		const watches = new Map<number, Fiber.Fiber<unknown, unknown>>();
+		const watches = yield* FiberMap.make<number>();
+		const runWatch = yield* FiberMap.runtime(watches)();
 		let next = 0;
 		const fail = (
 			callback: PositionErrorCallback | null | undefined,
@@ -99,18 +100,8 @@ export const installLocation = (background: boolean) =>
 				POSITION_UNAVAILABLE: 2,
 				TIMEOUT: 3
 			});
-		const stopWatch = (id: number) => {
-			const fiber = watches.get(id);
-			watches.delete(id);
-			return fiber === undefined ? Effect.void : Fiber.interrupt(fiber);
-		};
 		const clearWatch = (id: number) => {
-			run(stopWatch(id));
-		};
-		const stopWatches = () => {
-			const fibers = [...watches.values()];
-			watches.clear();
-			return Fiber.interruptAll(fibers);
+			run(FiberMap.remove(watches, id));
 		};
 		const watch = (
 			success: PositionCallback,
@@ -143,7 +134,7 @@ export const installLocation = (background: boolean) =>
 								distanceFilter: 0
 							},
 							(point, problem) => {
-								if (!watches.has(id)) return;
+								if (!FiberMap.hasUnsafe(watches, id)) return;
 								if (problem !== undefined) {
 									const denied = problem.code === 'NOT_AUTHORIZED';
 									if (denied) clearWatch(id);
@@ -168,13 +159,12 @@ export const installLocation = (background: boolean) =>
 				Effect.scoped,
 				Effect.catch((problem) =>
 					Effect.sync(() => {
-						if (!watches.delete(id)) return;
+						if (!FiberMap.hasUnsafe(watches, id)) return;
 						fail(error, problem.denied, problem.message);
 					})
 				)
 			);
-			const fiber = run(effect);
-			watches.set(id, fiber);
+			runWatch(id, effect);
 			return id;
 		};
 		Object.defineProperty(geo, 'watchPosition', {
@@ -201,7 +191,7 @@ export const installLocation = (background: boolean) =>
 									false
 								)
 							),
-							stopWatch
+							(id) => FiberMap.remove(watches, id)
 						);
 						return yield* Deferred.await(answer);
 					})
@@ -233,7 +223,7 @@ export const installLocation = (background: boolean) =>
 			}
 		});
 		const pagehide = () => {
-			run(stopWatches());
+			run(FiberMap.clear(watches));
 		};
 		yield* Effect.acquireRelease(
 			Effect.sync(() => window.addEventListener('pagehide', pagehide)),
@@ -241,7 +231,7 @@ export const installLocation = (background: boolean) =>
 		);
 		yield* Effect.addFinalizer(() =>
 			Effect.gen(function* () {
-				yield* stopWatches();
+				yield* FiberMap.clear(watches);
 				for (const [name, descriptor] of [
 					['watchPosition', original.watch],
 					['getCurrentPosition', original.current],

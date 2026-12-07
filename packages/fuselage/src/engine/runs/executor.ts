@@ -178,7 +178,8 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 		const retry = retriable(outcome) && head.attempts < (policy?.attempts ?? 1);
 		const at = yield* Clock.currentTimeMillis,
 			jitter = 0.5 + (yield* Random.next);
-		const wait = retryDelay(head.attempts, duration(policy?.backoff ?? '10s'), 3_600_000, jitter),
+		const backoffMs = yield* Effect.fromResult(duration(policy?.backoff ?? '10s'));
+		const wait = retryDelay(head.attempts, backoffMs, 3_600_000, jitter),
 			due = retry ? due_at(at, at + wait) : null;
 		const state = retry ? 'queued' : outcome.kind === 'ok' ? 'succeeded' : 'failed';
 		const error: RunError | null =

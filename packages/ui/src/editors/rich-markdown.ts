@@ -45,7 +45,7 @@ export const rich_markdown = (
 		editorProps: {
 			attributes: {
 				class:
-					'rich-markdown prose prose-sm max-w-none dark:prose-invert min-h-full flex-1 focus:outline-none',
+					'rich-markdown prose prose-sm max-w-none min-h-full flex-1 focus:outline-none',
 				role: 'textbox',
 				'aria-multiline': 'true',
 				...(options.label === undefined ? {} : { 'aria-label': options.label }),

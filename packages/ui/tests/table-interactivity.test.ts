@@ -497,7 +497,7 @@ describe('Table desktop file-drop onto writable file cells', () => {
 	);
 });
 
-describe('Table per-currency footer summaries (Sum / Avg / Count)', () => {
+describe('Table universal cell-matrix selection and explicit selection_matrix_aggregation', () => {
 	const catalog: NonNullable<KindsHost['catalog']> = {
 		expenses: {
 			record_label: 'record.title',
@@ -518,8 +518,9 @@ describe('Table per-currency footer summaries (Sum / Avg / Count)', () => {
 		{ id: 'e3', revision: 1, title: 'Travel', currency: 'EUR', amount: '400.00', qty: 3, rate: '2.00' }
 	];
 
-	it.live('buckets money strictly by currency (never summing USD + EUR) and cycles off → sum → avg → count → off', () =>
+	it.live('enables 2D matrix selection on browse-first tables without inline edit and runs only explicit selection_matrix_aggregation in the footer', () =>
 		Effect.gen(function* () {
+			const opened: string[] = [];
 			const { target } = yield* browser(() =>
 				mountModelTable({
 					model: 'expenses',
@@ -527,58 +528,64 @@ describe('Table per-currency footer summaries (Sum / Avg / Count)', () => {
 					rows,
 					props: {
 						columns: ['title', 'amount', 'qty', 'rate'],
-						toolbar: { title: false, search: false, filter: false, export: false, new: false }
+						on_open: (row) => opened.push(String(row['id'])),
+						toolbar: { title: false, search: false, filter: false, export: false, new: false },
+						selection_matrix_aggregation: {
+							amount: (cells) => {
+								const buckets = new Map<string, number>();
+								for (const cell of cells) {
+									const cur = String(cell.row['currency'] ?? '');
+									const n = Number(cell.value);
+									if (!Number.isFinite(n)) continue;
+									buckets.set(cur, (buckets.get(cur) ?? 0) + n);
+								}
+								if (buckets.size === 0) return null;
+								return {
+									label: 'Amount sum',
+									value: [...buckets.entries()]
+										.map(([cur, total]) => `${cur} ${total.toFixed(2)}`)
+										.join(' · ')
+								};
+							}
+						}
 					}
 				})
 			);
 
-			const summaryFoot = element<HTMLElement>(target, 'tfoot[data-table-summary]');
-			expect(summaryFoot.dataset['summaryActive']).toBeUndefined();
-			expect(summaryFoot.querySelector('[data-column-summary="title"]')).toBeNull();
+			expect(target.querySelector('tfoot[data-table-summary]')).toBeNull();
 
-			const amountBtn = element<HTMLButtonElement>(summaryFoot, '[data-column-summary="amount"]');
-			const qtyBtn = element<HTMLButtonElement>(summaryFoot, '[data-column-summary="qty"]');
-			const rateBtn = element<HTMLButtonElement>(summaryFoot, '[data-column-summary="rate"]');
-
-			expect(amountBtn.dataset['summaryMode']).toBe('off');
-
-			// Click 1 -> sum: USD 1,200.00 · EUR 400.00 (never 1,600.00)
-			amountBtn.click();
+			// Single click on a browse-first table still opens the record
+			const titleCells = target.querySelectorAll<HTMLTableCellElement>('tbody td[data-column-cell="title"]');
+			required(titleCells[0]).click();
 			yield* browser(settle);
-			expect(summaryFoot.dataset['summaryActive']).toBe('true');
-			expect(amountBtn.dataset['summaryMode']).toBe('sum');
-			expect(textOf(amountBtn)).toContain('USD 1,200.00 · EUR 400.00');
-			expect(textOf(amountBtn)).not.toContain('1,600');
+			expect(opened).toEqual(['e1']);
 
-			// Click 2 -> avg: USD 600.00 · EUR 400.00
-			amountBtn.click();
+			// Drag across amount column (3 rows) -> selects 3×1 matrix without opening or exposing inline edit
+			const amountCells = target.querySelectorAll<HTMLTableCellElement>('tbody td[data-column-cell="amount"]');
+			required(amountCells[0]).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+			required(amountCells[1]).dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }));
+			required(amountCells[2]).dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }));
+			window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
 			yield* browser(settle);
-			expect(amountBtn.dataset['summaryMode']).toBe('avg');
-			expect(textOf(amountBtn)).toContain('USD 600.00 · EUR 400.00');
 
-			// Click 3 -> count: 3
-			amountBtn.click();
-			yield* browser(settle);
-			expect(amountBtn.dataset['summaryMode']).toBe('count');
-			expect(textOf(amountBtn)).toContain('3');
+			expect(opened).toEqual(['e1']);
+			const rangeBar = element<HTMLElement>(target, '[data-table-footer] [data-cell-range-bar]');
+			expect(rangeBar.querySelector('[data-cell-matrix-label]')).toBeNull();
+			expect(rangeBar.querySelector('[data-ask-norbius]')).toBeNull();
+			expect(rangeBar.querySelector('[data-cell-edit-btn]')).toBeNull();
+			expect(textOf(element(rangeBar, '[data-cell-aggregation="Amount sum"]'))).toContain(
+				'USD 1200.00 · EUR 400.00'
+			);
 
-			// Click 4 -> off
-			amountBtn.click();
+			// Drag across unconfigured column (rate) -> matrix selection works with NO footer clutter or implicit sum
+			const rateCells = target.querySelectorAll<HTMLTableCellElement>('tbody td[data-column-cell="rate"]');
+			required(rateCells[0]).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+			required(rateCells[1]).dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }));
+			window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
 			yield* browser(settle);
-			expect(amountBtn.dataset['summaryMode']).toBe('off');
-			expect(summaryFoot.dataset['summaryActive']).toBeUndefined();
 
-			// Verify int & decimal columns sum/avg/count
-			qtyBtn.click();
-			rateBtn.click();
-			yield* browser(settle);
-			expect(textOf(qtyBtn)).toContain('9');
-			expect(textOf(rateBtn)).toContain('6');
-
-			qtyBtn.click();
-			yield* browser(settle);
-			expect(qtyBtn.dataset['summaryMode']).toBe('avg');
-			expect(textOf(qtyBtn)).toContain('3');
+			expect(target.querySelector('[data-cell-range-bar]')).toBeNull();
+			expect(target.querySelectorAll('tbody td[data-cell-selected]').length).toBe(2);
 		})
 	);
 });
@@ -629,7 +636,7 @@ describe('Table SelectionBar Ask Norbius for rows and cell ranges', () => {
 			element<HTMLButtonElement>(target, '[data-selection] [data-ask-norbius]').click();
 			expect(asked[0]).toEqual({ model: 'deals', ids: ['d1', 'd2'] });
 
-			// Clear row selection, select 2 cells in column 'stage' -> Ask Norbius
+			// Clear row selection, select 2 cells in column 'stage' -> no Ask Norbius clutter in cell-range bar
 			element<HTMLButtonElement>(target, '[data-select-clear]').click();
 			yield* browser(settle);
 			const stageCells = target.querySelectorAll<HTMLTableCellElement>('tbody td[data-column-cell="stage"]');
@@ -638,12 +645,8 @@ describe('Table SelectionBar Ask Norbius for rows and cell ranges', () => {
 			window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
 			yield* browser(settle);
 
-			element<HTMLButtonElement>(target, '[data-cell-range-bar] [data-ask-norbius]').click();
-			expect(asked[1]).toEqual({
-				model: 'deals',
-				ids: ['d1', 'd2'],
-				summary: 'deals · 2 cells'
-			});
+			expect(target.querySelector('[data-cell-range-bar] [data-ask-norbius]')).toBeNull();
+			expect(target.querySelectorAll('tbody td[data-cell-selected]').length).toBe(2);
 		})
 	);
 });

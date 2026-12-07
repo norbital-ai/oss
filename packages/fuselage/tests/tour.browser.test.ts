@@ -343,8 +343,8 @@ it('Norbius starts the same walkthrough with the person’s goal', async () => {
 		}
 	});
 	try {
-		view.start();
-		await page.getByRole('textbox').fill('Where do I enter trials?');
+		view.start('Where do I enter trials?');
+		await expect.element(page.getByRole('textbox')).toHaveValue('Where do I enter trials?');
 		await page.getByRole('button', { name: 'Plan' }).click();
 		await expect.element(page.getByRole('button', { name: 'Start' })).toBeVisible();
 		expect(goals).toEqual(['Where do I enter trials?']);
@@ -536,6 +536,88 @@ it('repeats from the original page, restores previous pages on Back, and stays a
 		container.remove();
 		moreBtn.remove();
 		settingsHeading.remove();
+		await dispose();
+	}
+});
+
+it('stays at bottom-right for non-colliding bottom-left targets and auto-avoids 2D collisions', async () => {
+	await page.viewport(1200, 800);
+	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
+	const container = document.body.appendChild(document.createElement('div'));
+	const makeEl = (id: string, style: string) => {
+		const el = document.body.appendChild(document.createElement('button'));
+		el.textContent = id;
+		el.style.cssText = `position:fixed;${style}`;
+		const remove = tourAnchor(id)(el);
+		return { el, cleanup: () => { remove?.(); el.remove(); } };
+	};
+	const bottomLeft = makeEl('bl', 'left:16px;bottom:16px;width:120px;height:40px;');
+	const bottomRight = makeEl('br', 'right:24px;bottom:24px;width:160px;height:60px;');
+	const fullRight = makeEl('fr', 'right:210px;top:24px;bottom:24px;width:180px;');
+	const targets: readonly TourTarget[] = [
+		{ id: 'bl', label: 'Bottom left' },
+		{ id: 'br', label: 'Bottom right' },
+		{ id: 'fr', label: 'Full right' }
+	];
+	const steps = targets.map((t) => ({ id: t.id, caption: t.label }));
+	let index = -1;
+	let revision = 0;
+	const api = shell_api(async () => Response.json(null));
+	const view = mount(Tour, {
+		target: container,
+		props: {
+			locale: 'en',
+			path: '/',
+			t: (k: string) => k,
+			present: () => {},
+			admin: false,
+			on_build: null,
+			on_feedback: null,
+			api: {
+				...api,
+				tourPlan: () =>
+					Effect.succeed({ outcome: 'route' as const, note: '', session: 'col', checks: [], steps }),
+				tourMove: (input: { readonly direction: string }) => {
+					if (input.direction === 'next') index++;
+					if (input.direction === 'end') return Effect.succeed({ index: -1, revision, target: null });
+					revision++;
+					return Effect.succeed({ index, revision, target: targets[index] ?? null });
+				}
+			}
+		}
+	});
+	const panel = () => document.querySelector<HTMLElement>('[data-tour-overlay] .panel');
+	const panelRect = () => {
+		const el = panel();
+		expect(el).not.toBeNull();
+		return el ? el.getBoundingClientRect() : new DOMRect();
+	};
+	const overlaps = (a: DOMRect, b: DOMRect) =>
+		a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+	try {
+		view.start('test');
+		await page.getByRole('button', { name: 'Plan' }).click();
+		await page.getByRole('button', { name: 'Start' }).click();
+		// Step 1: bottom-left target does not collide with bottom-right card — card stays at bottom-end
+		await expect.element(page.getByText('Step 1 of 3')).toBeVisible();
+		expect(panel()?.dataset.tourCorner).toBe('bottom-end');
+		expect(overlaps(panelRect(), bottomLeft.el.getBoundingClientRect())).toBe(false);
+		// Step 2: bottom-right target collides with bottom-end — card moves to top-end
+		await page.getByRole('button', { name: 'Next' }).click();
+		await expect.element(page.getByText('Step 2 of 3')).toBeVisible();
+		expect(panel()?.dataset.tourCorner).toBe('top-end');
+		expect(overlaps(panelRect(), bottomRight.el.getBoundingClientRect())).toBe(false);
+		// Step 3: full-height right target collides with both right corners — card moves to bottom-start
+		await page.getByRole('button', { name: 'Next' }).click();
+		await expect.element(page.getByText('Step 3 of 3')).toBeVisible();
+		expect(panel()?.dataset.tourCorner).toBe('bottom-start');
+		expect(overlaps(panelRect(), fullRight.el.getBoundingClientRect())).toBe(false);
+	} finally {
+		await unmount(view);
+		bottomLeft.cleanup();
+		bottomRight.cleanup();
+		fullRight.cleanup();
+		container.remove();
 		await dispose();
 	}
 });

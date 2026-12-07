@@ -153,7 +153,7 @@ export class ViewCompiler {
 				matches: (row) => row['conversation'] === read.conversation && (read.from === undefined || Number(row['seq']) >= read.from),
 				project: (row) => {
 					const value = Schema.decodeUnknownOption(Message)(row);
-					return Option.isNone(value) ? undefined : transcriptRow(value.value, isStaff(authority), read.thread);
+					return Option.isNone(value) ? undefined : transcriptRow(value.value, isStaff(authority), read.access === 'thread');
 				}
 			}, LIMITS.page.all, 'seq'), bounded: false,
 				place: (rows, row) => {
@@ -202,6 +202,8 @@ export class ViewCompiler {
 										)
 											return undefined;
 										if (read.workspace && row['owner'] != null && row['peer'] === undefined)
+											return undefined;
+										if (row['kind'] === 'task' && row['task_run'] === undefined)
 											return undefined;
 										return Option.getOrUndefined(
 											Option.map(

@@ -4,6 +4,7 @@
 // Registered functions keep the `registerFunction` signatures, so hr's law seed (`.age_on(`, `.birthday(`) runs
 // unchanged; object roots are `map<string, dyn>` for them, and their member paths are checked here instead.
 import { Environment, type ASTNode, type ParseResult } from '@marcbachmann/cel-js';
+import { BoundedLru } from './cache.ts';
 import { children } from './cel-ast.ts';
 import * as Result from 'effect/Result';
 import * as BigDecimal from 'effect/BigDecimal';
@@ -112,7 +113,7 @@ class CelDecimal {
 const DIV_SCALE = 12; // ponytail: `/` on decimals rounds to 12 places half-up; a formula needing more calls round() itself
 const NUMERIC = new Set<string>(['int', 'decimal', 'money', 'number', 'count', 'sum']);
 const EXACT = new Set<string>(['decimal', 'money', 'sum']);
-const internals = new WeakMap<object, { env: Environment; cache: Map<string, ParseResult> }>();
+const internals = new WeakMap<object, { env: Environment; cache: BoundedLru<string, ParseResult> }>();
 /** A null literal is a dyn value for checking, then evaluates to null; cel-js 8 rejects it beside a concrete branch. */
 const NULL_ROOT = '__cel_null';
 
@@ -220,7 +221,7 @@ export function context(
 		);
 	const read: Readers<Mode> = numbers === 'float' ? FLOAT : DECIMAL;
 	const ctx = { roots, numbers, read, derive: opts.derive };
-	internals.set(ctx, { env, cache: new Map() });
+	internals.set(ctx, { env, cache: new BoundedLru(65_536) });
 	return ctx;
 }
 
@@ -307,7 +308,6 @@ export function compile<R extends Roots, M extends Mode, T extends FormulaResult
 			error: `expected ${result === 'bool' ? 'a yes/no' : `a ${result}`} result, got ${type}`
 		};
 	const compiled: Compiled<R, M, T> = { text, result, context: ctx, program };
-	if (own.cache.size >= 65_536) own.cache.clear();
 	own.cache.set(key, program);
 	return compiled;
 }

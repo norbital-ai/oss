@@ -1,0 +1,402 @@
+import { randomUUID } from 'node:crypto';
+import { expect, layer } from '@effect/vitest';
+import { Effect, Layer, Option } from 'effect';
+import type { Json } from '../src/decl/values.ts';
+import type { EngineActor } from '../src/engine/contracts.ts';
+import type { EngineManifest } from '../src/engine/manifest.ts';
+import { compile_authority } from '../src/engine/access/authority.ts';
+import { Approvals, Callables } from '../src/engine/services.ts';
+import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
+import { program } from '../../fuselage-cli/src/test/guest.ts';
+import { manifest as base } from './write-fixture.ts';
+import { one_act } from './support/act-one.ts';
+import { teams_sql } from './support/teams.ts';
+
+const requesterId = '0199b000-0000-7000-8000-000000000001';
+const financeAId = '0199b000-0000-7000-8000-000000000002';
+const financeBId = '0199b000-0000-7000-8000-000000000003';
+const legalId = '0199b000-0000-7000-8000-000000000004';
+const bystanderId = '0199b000-0000-7000-8000-000000000005';
+
+const manifest: EngineManifest = {
+	...base,
+	messages: {
+		'errors.no_auditor_team': 'Assign a team with the auditor policy before submitting.'
+	},
+	models: {
+		claims: {
+			description: 'Claims',
+			record_label: 'record.title',
+			fields: {
+				title: { kind: 'text' },
+				route: { kind: 'text' },
+				amount: { kind: 'money' }
+			}
+		}
+	},
+	relationships: {},
+	exposures: {
+		claims: {
+			outputs: { default: { claims: { fields: 'all' } } },
+			create: { columns: { claims: ['title', 'route', 'amount'] } },
+			update: { columns: { claims: ['title', 'route', 'amount'] } }
+		}
+	},
+	policies: {
+		// Deliberately NO `sys_team` read grant: proves `{ policy }` resolves internally via `teamPolicies(db)`.
+		requester: {
+			description: 'Submits claims without sys_team read access',
+			grants: {
+				claims: {
+					outputs: { default: {} },
+					create: { verdict: true },
+					update: { verdict: true }
+				}
+			}
+		},
+		finance_approver: {
+			description: 'Approves finance claims',
+			grants: {
+				claims: { outputs: { default: {} } },
+				approval_request: { outputs: { default: {} } }
+			}
+		},
+		legal_approver: {
+			description: 'Approves legal claims',
+			grants: {
+				claims: { outputs: { default: {} } },
+				approval_request: { outputs: { default: {} } }
+			}
+		},
+		auditor: {
+			description: 'No team holds this policy by default',
+			grants: {
+				claims: { outputs: { default: {} } }
+			}
+		},
+		bystander: {
+			description: 'Cannot approve',
+			grants: {
+				claims: { outputs: { default: {} } },
+				approval_request: { outputs: { default: {} } }
+			}
+		}
+	}
+};
+
+const source = `import { teams_holding } from '@norbital-ai/fuselage';
+export default {
+	policy: {
+		requester: {
+			grants: {
+				claims: {
+					create: {
+						verdict: function* (changes, ctx) {
+							const route = changes[0]?.after.route;
+							if (route === 'policy')
+								return ctx.approve({ steps: [{ name: 'Finance review', policy: 'finance_approver' }] });
+							if (route === 'missing_custom')
+								return ctx.approve({
+									steps: [{ name: 'Audit review', policy: 'auditor', no_approver: 'errors.no_auditor_team' }]
+								});
+							if (route === 'missing_default')
+								return ctx.approve({ steps: [{ name: 'Audit review', policy: 'auditor' }] });
+							if (route === 'explicit_subset')
+								return ctx.approve({ steps: [{ name: 'Finance A only', teams: ['finance_a'] }] });
+							if (route === 'parallel_mixed')
+								return ctx.approve({
+									steps: [{
+										name: 'Joint sign-off',
+										all: [
+											{ name: 'Finance policy', policy: 'finance_approver' },
+											{ name: 'Legal explicit', teams: ['legal_team'] }
+										]
+									}]
+								});
+							if (route === 'teams_holding_subset') {
+								const holders = yield* teams_holding(ctx, 'finance_approver');
+								const onlyB = holders.filter((id) => id === 'finance_b');
+								return ctx.approve({ steps: [{ name: 'Finance B subset', teams: onlyB }] });
+							}
+							return ctx.allow();
+						}
+					},
+					update: {
+						verdict: function* (changes, ctx) {
+							const route = changes[0]?.after.route;
+							if (route === 'policy')
+								return ctx.approve({ steps: [{ name: 'Finance review', policy: 'finance_approver' }] });
+							if (route === 'missing_custom')
+								return ctx.approve({
+									steps: [{ name: 'Audit review', policy: 'auditor', no_approver: 'errors.no_auditor_team' }]
+								});
+							return ctx.allow();
+						}
+					}
+				}
+			}
+		}
+	}
+};`;
+
+const member = (id: string, team: string): Extract<EngineActor, { kind: 'member' }> => ({
+	kind: 'member',
+	id,
+	email: null,
+	phone: null,
+	external: false,
+	teams: [team],
+	team_path: [team],
+	admin: false,
+	party: null
+});
+
+const workspace = Layer.unwrap(
+	program(source).pipe(
+		Effect.map((guest) => TestWorkspace.layer({ manifest, guest, now: '2026-10-24T08:00:00.000Z' }))
+	)
+);
+
+const TEAMS = {
+	requesters: { policies: ['requester'] },
+	finance_a: { policies: ['finance_approver'] },
+	finance_b: { policies: ['finance_approver'] },
+	legal_team: { policies: ['legal_approver'] },
+	bystanders: { policies: ['bystander'] }
+};
+
+const fixture = Effect.gen(function* () {
+	const t = yield* TestWorkspace;
+	const writes = yield* Callables;
+	const approvals = yield* Approvals;
+	yield* t.db.write({ text: teams_sql(TEAMS), params: [] });
+	yield* t.db.write({
+		text: `INSERT INTO sys_user (id,name,kind,team) VALUES
+			($1,'Requester','staff','requesters'),
+			($2,'Finance A','staff','finance_a'),
+			($3,'Finance B','staff','finance_b'),
+			($4,'Legal','staff','legal_team'),
+			($5,'Bystander','staff','bystanders')
+			ON CONFLICT (id) DO NOTHING`,
+		params: [requesterId, financeAId, financeBId, legalId, bystanderId]
+	});
+	const as = (id: string, team: string, policies: readonly string[]) =>
+		compile_authority(manifest, { actor: member(id, team), policies, admin: false }, id);
+	const requester = yield* as(requesterId, 'requesters', ['requester']);
+	const financeA = yield* as(financeAId, 'finance_a', ['finance_approver']);
+	const financeB = yield* as(financeBId, 'finance_b', ['finance_approver']);
+	const legal = yield* as(legalId, 'legal_team', ['legal_approver']);
+	const bystander = yield* as(bystanderId, 'bystanders', ['bystander']);
+	const runAct = (verb: 'create' | 'update', input: Json) => {
+		const key = randomUUID();
+		const now = t.clock.now();
+		return writes.acts(
+			one_act({
+				model: 'claims',
+				verb,
+				input,
+				key,
+				invocationId: key,
+				issuedAt: now,
+				authority: requester,
+				bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
+			})
+		).pipe(Effect.map((answer) => answer.outcome));
+	};
+	const create = (title: string, route: string, amount = '100.00') =>
+		runAct('create', [{ title, route, amount }]);
+	const update = (id: string, revision: number, set: Record<string, Json>) =>
+		runAct('update', [{ target: { id, revision }, set }]);
+	return { t, approvals, requester, financeA, financeB, legal, bystander, create, update };
+});
+
+layer(workspace)('approval { policy } gates and teams_holding', (it) => {
+	it.effect(
+		'{ policy } resolves teams internally without caller sys_team read grant, snapshots them, and lets holding team members approve',
+		() =>
+			Effect.gen(function* () {
+				const { t, approvals, financeA, financeB, bystander, create } = yield* fixture;
+				const res = yield* create('Travel claim', 'policy');
+				expect(res.kind).toBe('pending_approval');
+				if (res.kind !== 'pending_approval') return;
+
+				const readable = () => Effect.succeed(true);
+				const view = Option.getOrUndefined(yield* approvals.view(res.request_id, financeA, readable));
+				expect(view).toBeDefined();
+				expect(view?.steps).toEqual([
+					{ name: 'Finance review', teams: ['finance_a', 'finance_b'], users: [] }
+				]);
+
+				// Non-holding team cannot approve.
+				const denied = yield* approvals.decide({
+					request_id: res.request_id,
+					decision: 'approve',
+					authority: bystander,
+					now: t.clock.now()
+				});
+				expect(denied.kind).toBe('refused');
+
+				// Member of resolved policy-holding team approves cleanly.
+				const approved = yield* approvals.decide({
+					request_id: res.request_id,
+					decision: 'approve',
+					authority: financeB,
+					now: t.clock.now()
+				});
+				expect(approved).toEqual({
+					kind: 'decided',
+					request_id: res.request_id,
+					status: 'Approved'
+				});
+			})
+	);
+
+	it.effect('{ policy } refuses cleanly with no_approver message key or clean default when no team holds it', () =>
+		Effect.gen(function* () {
+			const { create } = yield* fixture;
+			const custom = yield* create('No auditor custom', 'missing_custom');
+			expect(custom).toMatchObject({
+				kind: 'refused',
+				code: 'refused',
+				key: 'errors.no_auditor_team',
+				message: 'Assign a team with the auditor policy before submitting.'
+			});
+
+			const fallback = yield* create('No auditor default', 'missing_default');
+			expect(fallback).toMatchObject({
+				kind: 'refused',
+				code: 'refused'
+			});
+			if (fallback.kind === 'refused') {
+				expect(fallback.message).toContain('auditor');
+			}
+		})
+	);
+
+	it.effect('resubmit re-resolves { policy } gates and refuses cleanly when policy has no holding team', () =>
+		Effect.gen(function* () {
+			const { t, approvals, financeA, create, update } = yield* fixture;
+			const res = yield* create('Resubmit claim', 'policy');
+			if (res.kind !== 'pending_approval') throw new Error(res.kind);
+			const claim = res.records[0];
+			if (claim === undefined) throw new Error('expected claim');
+
+			// Request changes so requester can edit and resubmit.
+			const asked = yield* approvals.decide({
+				request_id: res.request_id,
+				decision: 'request_changes',
+				reason: 'Clarify route',
+				authority: financeA,
+				now: t.clock.now()
+			});
+			expect(asked).toMatchObject({ kind: 'decided', status: 'ChangesRequested' });
+
+			// Resubmitting to a route whose policy has no teams refuses with no_approver.
+			const refused = yield* update(claim.id, claim.revision, { route: 'missing_custom' });
+			expect(refused).toMatchObject({
+				kind: 'refused',
+				code: 'refused',
+				key: 'errors.no_auditor_team',
+				message: 'Assign a team with the auditor policy before submitting.'
+			});
+
+			// Resubmitting with the valid policy route succeeds and moves back to Pending.
+			const resubmitted = yield* update(claim.id, claim.revision, { amount: '120.00' });
+			expect(resubmitted.kind).toBe('pending_approval');
+			const view = Option.getOrUndefined(
+				yield* approvals.view(res.request_id, financeA, () => Effect.succeed(true))
+			);
+			expect(view?.status).toBe('Pending');
+			expect(view?.steps).toEqual([
+				{ name: 'Finance review', teams: ['finance_a', 'finance_b'], users: [] }
+			]);
+		})
+	);
+
+	it.effect('explicit teams subsets and parallel all gates mixing { policy } and explicit teams work together', () =>
+		Effect.gen(function* () {
+			const { t, approvals, financeA, financeB, legal, create } = yield* fixture;
+
+			// 1. Explicit team subset excludes finance_b.
+			const subset = yield* create('Subset claim', 'explicit_subset');
+			if (subset.kind !== 'pending_approval') throw new Error(subset.kind);
+			const bDenied = yield* approvals.decide({
+				request_id: subset.request_id,
+				decision: 'approve',
+				authority: financeB,
+				now: t.clock.now()
+			});
+			expect(bDenied.kind).toBe('refused');
+			const aOk = yield* approvals.decide({
+				request_id: subset.request_id,
+				decision: 'approve',
+				authority: financeA,
+				now: t.clock.now()
+			});
+			expect(aOk).toMatchObject({ kind: 'decided', status: 'Approved' });
+
+			// 2. Parallel `all` mixing `{ policy: 'finance_approver' }` and explicit `teams: ['legal_team']`.
+			const parallel = yield* create('Parallel mixed claim', 'parallel_mixed');
+			if (parallel.kind !== 'pending_approval') throw new Error(parallel.kind);
+			const view = Option.getOrUndefined(
+				yield* approvals.view(parallel.request_id, financeA, () => Effect.succeed(true))
+			);
+			expect(view?.steps).toEqual([
+				{
+					name: 'Joint sign-off',
+					teams: ['finance_a', 'finance_b', 'legal_team'],
+					users: [],
+					all: [
+						{ name: 'Finance policy', teams: ['finance_a', 'finance_b'], users: [], required: 1 },
+						{ name: 'Legal explicit', teams: ['legal_team'], users: [], required: 1 }
+					]
+				}
+			]);
+
+			const firstGate = yield* approvals.decide({
+				request_id: parallel.request_id,
+				decision: 'approve',
+				authority: financeB,
+				now: t.clock.now()
+			});
+			expect(firstGate).toMatchObject({ kind: 'decided', status: 'Pending' });
+
+			const secondGate = yield* approvals.decide({
+				request_id: parallel.request_id,
+				decision: 'approve',
+				authority: legal,
+				now: t.clock.now()
+			});
+			expect(secondGate).toMatchObject({ kind: 'decided', status: 'Approved' });
+		})
+	);
+
+	it.effect('teams_holding helper queries policy-holding teams and lets verdicts filter to a subset', () =>
+		Effect.gen(function* () {
+			const { t, approvals, financeA, financeB, create } = yield* fixture;
+			const res = yield* create('Filtered policy holders', 'teams_holding_subset');
+			if (res.kind !== 'pending_approval') throw new Error(res.kind);
+
+			const view = Option.getOrUndefined(
+				yield* approvals.view(res.request_id, financeB, () => Effect.succeed(true))
+			);
+			expect(view?.steps).toEqual([{ name: 'Finance B subset', teams: ['finance_b'], users: [] }]);
+
+			const aDenied = yield* approvals.decide({
+				request_id: res.request_id,
+				decision: 'approve',
+				authority: financeA,
+				now: t.clock.now()
+			});
+			expect(aDenied.kind).toBe('refused');
+
+			const bOk = yield* approvals.decide({
+				request_id: res.request_id,
+				decision: 'approve',
+				authority: financeB,
+				now: t.clock.now()
+			});
+			expect(bOk).toMatchObject({ kind: 'decided', status: 'Approved' });
+		})
+	);
+});

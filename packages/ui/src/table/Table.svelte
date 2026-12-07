@@ -1,6 +1,6 @@
 <!--
 @component
-A paged, searchable, filterable grid of a model's records, a read's rows or a local array, with its toolbar; on a phone it becomes a card list.
+A paged, searchable, filterable grid of a model's records, a read's rows or a local array, with its toolbar, always-on 2D cell-matrix selection (TSV copy & explicit `selection_matrix_aggregation`), and optional `inline_edit`; on a phone it becomes a card list.
 @example
 <Table {ctx} of="invoice" columns={['number', 'customer', 'total']} />
 -->
@@ -72,6 +72,28 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		/** The handler; a returned Effect is run, and its failure is toasted. */
 		run: (row: R) => Effect.Effect<unknown, Error> | void;
 	};
+	/** One discrete aggregation entry rendered in the table footer for the selected cell matrix. */
+	export type MatrixAggregationMetric = {
+		readonly label: string;
+		readonly value: string;
+	};
+	/** One or more metrics (or null/undefined to omit) produced by a column's matrix aggregator. */
+	export type MatrixAggregationResult =
+		| MatrixAggregationMetric
+		| readonly MatrixAggregationMetric[]
+		| null
+		| undefined;
+	/** A selected cell handed to a column's matrix aggregator. */
+	export type MatrixAggregationCell<R, V> = {
+		readonly row: R;
+		readonly value: V;
+	};
+	/** Explicit per-column matrix aggregators keyed by column field name. */
+	export type SelectionMatrixAggregation<R, K> = {
+		readonly [F in keyof K & string]?: (
+			cells: readonly MatrixAggregationCell<R, K[F] | undefined>[]
+		) => MatrixAggregationResult;
+	};
 	/** Typed by the source `of` names, including the native row and authored column field types. */
 	export type TableProps<S = TableSource, R extends Values = RowIn<S>, K = ColumnsIn<S>> = {
 		/** The page context (`ctx`), passed whole. */
@@ -119,8 +141,9 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		/** Local arrays with `on_change`: each row gets a Remove action. */
 		remove?: S extends readonly Values[] ? boolean : never;
 		/**
-		 * Opt-in spreadsheet-style inline cell editing, 2D matrix selection, fill-handle drag, and Excel TSV paste.
-		 * Default `false` keeps `<Table>` browse-first (1-click row opens the record; checkboxes handle row bulk actions).
+		 * Opt-in spreadsheet-style inline cell editing, fill-handle drag, and Excel TSV paste.
+		 * Default `false` keeps `<Table>` browse-first (1-click row opens the record; checkboxes handle row bulk actions;
+		 * pointer-drag and Shift-extended 2D cell-matrix selection + TSV copy remain available on every table).
 		 * Pass `true` (explicit Save/⌘S) or `{ save: 'auto', auto_save_ms?: number }` for high-frequency tabular entry.
 		 */
 		inline_edit?:
@@ -133,6 +156,11 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		group_by?: string;
 		/** Optional integer or numeric rank field enabling drag-and-keyboard row reordering via atomic updates. */
 		reorder_by?: string;
+		/**
+		 * Explicit per-column aggregations for the selected 2D cell matrix, rendered discretely in the pagination footer.
+		 * Columns without an entry do not compute implicit aggregations.
+		 */
+		selection_matrix_aggregation?: SelectionMatrixAggregation<R, K>;
 	};
 	const localSource = <R extends Values>(value: TableSource<R>): value is readonly R[] =>
 		Array.isArray(value);
@@ -179,13 +207,11 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	import { virtual_list } from '../primitives/virtual/virtual.svelte.js';
 	import { narrowViewport } from '../primitives/utils.js';
 	import {
-		currencyOf,
 		edgesFrom,
 		enum_text,
 		fileProblem,
 		format,
 		likeWhere,
-		minorDigits,
 		picker_read,
 		problems,
 		shownKind,
@@ -261,7 +287,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		remove: rawRemove,
 		inline_edit = false,
 		group_by,
-		reorder_by
+		reorder_by,
+		selection_matrix_aggregation
 	}: TableProps<S, RowIn<S>, ColumnsIn<S>> = $props();
 	const client = $derived(optional_fuselage_of(ctx));
 	if (untrack(() => client === undefined && !localSource(of)))
@@ -344,6 +371,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 			row_trailing ||
 			actions.length ||
 			on_open ||
+			selection_matrix_aggregation !== undefined ||
 			columns.some((column) => colOf(column).cell !== undefined) ||
 			fields.some(
 				(field) => field.includes('.') || kinds.catalog?.[model]?.fields[field]?.kind === 'custom'
@@ -1287,6 +1315,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	let activeCell = $state<GridCell | null>(null);
 	type DragMode =
 		| { readonly kind: 'none' }
+		| { readonly kind: 'pending_range'; readonly anchor: GridCell }
 		| { readonly kind: 'range'; readonly moved: boolean }
 		| { readonly kind: 'fill' };
 	let dragMode = $state<DragMode>({ kind: 'none' });
@@ -2049,6 +2078,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		if (dragMode.kind === 'fill') {
 			dragMode = { kind: 'none' };
 			fillCellSelection();
+		} else if (dragMode.kind === 'pending_range') {
+			dragMode = { kind: 'none' };
 		} else if (dragMode.kind === 'range') {
 			suppressNextCellClick = dragMode.moved;
 			dragMode = { kind: 'none' };
@@ -2196,35 +2227,53 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		event.preventDefault();
 		applyPastedText(raw);
 	}
+	const isMetricList = (
+		value: MatrixAggregationMetric | readonly MatrixAggregationMetric[]
+	): value is readonly MatrixAggregationMetric[] => Array.isArray(value);
+	const aggregationKeys = <M extends object>(map: M): (keyof M & string)[] =>
+		Object.keys(map).filter((k): k is keyof M & string => Object.hasOwn(map, k));
+	function runColumnAggregation<F extends keyof ColumnsIn<S> & string>(
+		aggregations: SelectionMatrixAggregation<RowIn<S>, ColumnsIn<S>>,
+		field: F,
+		selectedRows: readonly ReadRow[]
+	): readonly MatrixAggregationMetric[] {
+		const fn = aggregations[field];
+		if (fn === undefined) return [];
+		const cells: MatrixAggregationCell<RowIn<S>, ColumnsIn<S>[F] | undefined>[] = selectedRows.map(
+			(row) => {
+				const partial: Partial<ColumnsIn<S>> = row;
+				return { row, value: partial[field] };
+			}
+		);
+		const out = fn(cells);
+		if (out === null || out === undefined) return [];
+		return isMetricList(out) ? out : [out];
+	}
 	const cellRangeSummary = $derived.by(() => {
 		const b = cellRange.bounds;
 		if (b === null) return null;
 		const count = (b.bottom - b.top + 1) * (b.right - b.left + 1);
-		if (count <= 1) return { count, sum: null };
-		let sum = 0;
-		let nums = 0;
-		for (let r = b.top; r <= b.bottom; r++) {
-			const row = shownRows[r];
-			if (row === undefined) continue;
+		const metrics: MatrixAggregationMetric[] = [];
+		const aggregations = selection_matrix_aggregation;
+		if (aggregations !== undefined && count >= 1) {
+			const keys = aggregationKeys(aggregations);
+			const selectedRows: ReadRow[] = [];
+			for (let r = b.top; r <= b.bottom; r++) {
+				const row = shownRows[r];
+				if (row !== undefined) selectedRows.push(row);
+			}
 			for (let c = b.left; c <= b.right; c++) {
 				const col = ordered[c];
 				if (col === undefined) continue;
-				const v = valueAt(presentRow(row), colOf(col).field);
-				const n =
-					typeof v === 'number'
-						? v
-						: typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v.trim())
-							? Number(v)
-							: value_object(v) && 'amount' in v
-								? Number(v['amount'])
-								: Number.NaN;
-				if (Number.isFinite(n)) {
-					sum += n;
-					nums++;
+				const colField = colOf(col).field;
+				const key = keys.find((k) => k === colField);
+				if (key === undefined) continue;
+				for (const metric of runColumnAggregation(aggregations, key, selectedRows)) {
+					metrics.push(metric);
 				}
 			}
 		}
-		return { count, sum: nums > 0 ? sum : null };
+		return { count, metrics };
 	});
 	const clearCellSelection = () => {
 		activeCell = null;
@@ -2277,7 +2326,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	const ACTS_EDGE = 'sticky right-0 shadow-[inset_1px_0_0_0_var(--color-border)]';
 
 	const opens = $derived(kind === 'model' || on_open !== undefined);
-	const cellGridInteractive = $derived(inlineEditEnabled || !opens);
+	/** Single-click selects a cell directly on inline-editable or non-openable tables; browse-first openable tables drag-select matrices while single-click still opens the row. */
+	const cellClickSelects = $derived(inlineEditEnabled || !opens);
 	const open = (row: ReadRow) =>
 		on_open
 			? on_open(row)
@@ -2662,122 +2712,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		);
 	}
 
-	// ── quiet per-currency footer summaries (`Sum` / `Avg` / `Count`) ──
-	type SummaryMode = 'off' | 'sum' | 'avg' | 'count';
-	const SUMMARY_CYCLE: readonly SummaryMode[] = ['off', 'sum', 'avg', 'count'];
-	let columnSummaries = $state.raw<ReadonlyMap<string, Exclude<SummaryMode, 'off'>>>(new Map());
-	const hasActiveSummary = $derived(columnSummaries.size > 0);
-	function summaryModeOf(field: string): SummaryMode {
-		return columnSummaries.get(field) ?? 'off';
-	}
-	function cycleColumnSummary(field: string) {
-		const current = summaryModeOf(field);
-		const nextMode =
-			SUMMARY_CYCLE[(SUMMARY_CYCLE.indexOf(current) + 1) % SUMMARY_CYCLE.length] ?? 'off';
-		const next = new Map(columnSummaries);
-		if (nextMode === 'off') next.delete(field);
-		else next.set(field, nextMode);
-		columnSummaries = next;
-	}
-	function isSummaryColumn(field: string): boolean {
-		const raw = kindOf(field) ?? catalog[source]?.fields[field];
-		if (raw === undefined || raw.many === true) return false;
-		const k = shownKind(raw);
-		return (
-			k.kind === 'int' ||
-			k.kind === 'decimal' ||
-			k.kind === 'money' ||
-			k.kind === 'number' ||
-			k.kind === 'sum'
-		);
-	}
-	const hasSummaryColumns = $derived(ordered.some((c) => isSummaryColumn(colOf(c).field)));
-	function summaryTextOf(field: string, mode: Exclude<SummaryMode, 'off'>): string {
-		const raw = kindOf(field) ?? catalog[source]?.fields[field];
-		if (raw === undefined) return '—';
-		const k = shownKind(raw);
-		const locale = client?.locale ?? kinds.locale ?? 'en';
-		if (k.kind === 'money') {
-			const buckets = new Map<string, { sum: number; count: number }>();
-			for (const row of shownRows) {
-				const displayed = presentRow(row);
-				const val = valueAt(displayed, field);
-				const amount = parseNumericValue(val);
-				if (amount === null) continue;
-				const objCurrency =
-					value_object(val) && typeof val['currency'] === 'string' && val['currency'].trim() !== ''
-						? val['currency'].trim()
-						: undefined;
-				const currency = objCurrency ?? currencyOf(k, displayed, kinds.currency) ?? '';
-				const prev = buckets.get(currency);
-				if (prev === undefined) buckets.set(currency, { sum: amount, count: 1 });
-				else buckets.set(currency, { sum: prev.sum + amount, count: prev.count + 1 });
-			}
-			if (buckets.size === 0) return mode === 'count' ? '0' : '—';
-			if (mode === 'count') {
-				let totalCount = 0;
-				for (const b of buckets.values()) totalCount += b.count;
-				return new Intl.NumberFormat(locale).format(totalCount);
-			}
-			const parts: string[] = [];
-			for (const [currency, bucket] of buckets.entries()) {
-				const num = mode === 'sum' ? bucket.sum : bucket.sum / bucket.count;
-				const digits = currency !== '' ? minorDigits(currency) : 2;
-				parts.push(
-					format(k, num.toFixed(digits), {
-						locale,
-						...(currency !== '' ? { currency } : {})
-					})
-				);
-			}
-			return parts.join(' · ');
-		}
-		let sum = 0;
-		let totalCount = 0;
-		for (const row of shownRows) {
-			const num = parseNumericValue(valueAt(presentRow(row), field));
-			if (num === null) continue;
-			sum += num;
-			totalCount++;
-		}
-		if (mode === 'count') return new Intl.NumberFormat(locale).format(totalCount);
-		if (totalCount === 0) return '—';
-		const val = mode === 'sum' ? sum : sum / totalCount;
-		const maxDigits =
-			mode === 'avg'
-				? 2
-				: k.kind === 'int'
-					? 0
-					: k.kind === 'decimal' && k.scale !== undefined
-						? k.scale
-						: 4;
-		return new Intl.NumberFormat(locale, { maximumFractionDigits: maxDigits }).format(val);
-	}
-
-	// ── Ask Norbius selection handoff (row selection + cell-range selection) ──
+	// ── Ask Norbius selection handoff (row selection) ──
 	const selectedIds = $derived<readonly string[]>([...selected].map((id) => String(id)));
-	const rangeSelectionInfo = $derived.by((): { readonly ids: readonly string[]; readonly cells: number } => {
-		const b = cellRange.bounds;
-		if (b !== null) {
-			const ids = new Set<string>();
-			for (let r = b.top; r <= b.bottom; r++) {
-				const row = shownRows[r];
-				if (row !== undefined && recordRow(row)) ids.add(row.id);
-			}
-			return {
-				ids: [...ids],
-				cells: (b.bottom - b.top + 1) * (b.right - b.left + 1)
-			};
-		}
-		if (activeCell !== null) {
-			const row = shownRows[activeCell.row];
-			return {
-				ids: row !== undefined && recordRow(row) ? [row.id] : [],
-				cells: 1
-			};
-		}
-		return { ids: [], cells: 0 };
-	});
 
 	// ── keyboard shortcut discovery (`?`) ──
 	register_shortcut_scope('table', 'Table', () =>
@@ -2928,9 +2864,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 				</SelectionBar>{:else}<span class="px-1 tabular-nums" data-range>{range}</span>{/if}
 			{#if selected.size === 0 && (cellRangeSummary !== null || activeCell !== null)}
 				{@const cellCount = cellRangeSummary?.count ?? 1}
-				{@const rBounds = cellRange.bounds}
-				{@const matrixRows = rBounds !== null ? rBounds.bottom - rBounds.top + 1 : 1}
-				{@const matrixCols = rBounds !== null ? rBounds.right - rBounds.left + 1 : 1}
+				{@const metrics = cellRangeSummary?.metrics ?? []}
 				{@const editCell = singleColSelection?.cells[0]}
 				{@const editCol = editCell !== undefined ? ordered[editCell.col] : undefined}
 				{@const editRow = editCell !== undefined ? shownRows[editCell.row] : undefined}
@@ -2938,96 +2872,81 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 					editRow !== undefined && editCol !== undefined
 						? inlineEditReason(editRow, colOf(editCol).field)
 						: 'unsupported'}
-				<span class="bg-border h-3 w-px shrink-0" aria-hidden="true"></span>
-				<span class="inline-flex flex-wrap items-center gap-1.5 text-xs" data-cell-range-bar>
-					<span class="text-foreground font-medium tabular-nums" data-cell-matrix-label
-						>{cellCount === 1 ? '1 cell' : `${matrixRows}×${matrixCols} matrix`}</span
-					>
-					{#if cellRangeSummary?.sum !== null && cellRangeSummary?.sum !== undefined}
-						<span class="font-mono tabular-nums"
-							>· Sum {cellRangeSummary.sum.toLocaleString()}</span
-						>
-					{/if}
-					{#if singleColSelection !== null && kind === 'model'}
-						{#if editBlock === null}
-							{@const colField = editCol !== undefined ? colOf(editCol).field : ''}
+				{@const hasEditControl =
+					inlineEditEnabled && singleColSelection !== null && kind === 'model' && editBlock !== 'unsupported'}
+				{@const hasFillControl =
+					fillPlan !== null && (fillPlan.compatible > 0 || fillPlan.mismatched > 0 || fillPlan.locked > 0)}
+				{#if metrics.length > 0 || hasEditControl || hasFillControl}
+					<span class="bg-border h-3 w-px shrink-0" aria-hidden="true"></span>
+					<span class="inline-flex flex-wrap items-center gap-1.5 text-xs" data-cell-range-bar>
+						{#each metrics as metric, mi (`${metric.label}:${mi}`)}
+							<span
+								class="inline-flex items-baseline gap-1 font-mono tabular-nums"
+								data-cell-aggregation={metric.label}
+							>
+								{#if mi > 0}<span class="text-muted-foreground font-sans" aria-hidden="true">·</span>{/if}
+								<span class="text-muted-foreground font-sans text-micro">{metric.label}</span>
+								<span class="text-foreground font-medium">{metric.value}</span>
+							</span>
+						{/each}
+						{#if hasEditControl}
+							{#if editBlock === null}
+								{@const colField = editCol !== undefined ? colOf(editCol).field : ''}
+								<Button
+									variant="outline"
+									class={[
+										'h-6 gap-1 px-2 text-xs',
+										isColumnConditional(colField) && 'border-dashed'
+									]}
+									data-cell-edit-btn
+									onclick={() => editActiveSelection()}
+								>
+									<Glyph name="pencil" class="size-3" />
+									{cellCount > 1 ? `Edit ${cellCount} cells` : msg(text, 'view.editButton')}
+								</Button>
+							{:else}
+								<span
+									data-cell-readonly-badge
+									class="border-border bg-muted/50 text-muted-foreground inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-micro"
+								>
+									<Glyph name="lock" class="size-2.5" />
+									{editBlock}
+								</span>
+							{/if}
+						{/if}
+						{#if fillPlan !== null && fillPlan.compatible > 0}
+							{@const sourcePreview = fullText(fillPlan.anchorRow, fillPlan.anchorField)}
 							<Button
 								variant="outline"
 								class={[
-									'h-6 gap-1 px-2 text-xs',
-									isColumnConditional(colField) && 'border-dashed'
+									'h-6 px-2 text-xs',
+									isColumnConditional(fillPlan.anchorField) && 'border-dashed'
 								]}
-								data-cell-edit-btn
-								onclick={() => editActiveSelection()}
+								title={sourcePreview ? `Fill ${fillPlan.compatible} compatible cells with top-left value "${sourcePreview}"` : undefined}
+								data-cell-fill-btn
+								onclick={fillCellSelection}
 							>
-								<Glyph name="pencil" class="size-3" />
-								{cellCount > 1 ? `Edit ${cellCount} cells` : msg(text, 'view.editButton')}
+								Fill {fillPlan.compatible} from top-left (⌘D)
 							</Button>
-						{:else if editBlock !== 'unsupported'}
-							<span
-								data-cell-readonly-badge
-								class="border-border bg-muted/50 text-muted-foreground inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px]"
-							>
-								<Glyph name="lock" class="size-2.5" />
-								{editBlock}
+						{/if}
+						{#if fillPlan !== null && (fillPlan.mismatched > 0 || fillPlan.locked > 0)}
+							<span class="text-muted-foreground inline-flex items-center gap-1.5 text-micro tabular-nums" data-cell-skipped-count>
+								{#if fillPlan.mismatched > 0}
+									<span class="inline-flex items-center gap-1">
+										<span class="border-brand/70 inline-block size-2.5 rounded-[2px] border border-dotted" aria-hidden="true"></span>
+										{fillPlan.mismatched} type mismatch
+									</span>
+								{/if}
+								{#if fillPlan.locked > 0}
+									<span class="inline-flex items-center gap-1">
+										<Glyph name="lock" class="size-2.5 opacity-70" />
+										{fillPlan.locked} locked
+									</span>
+								{/if}
 							</span>
 						{/if}
-					{/if}
-					{#if fillPlan !== null && fillPlan.compatible > 0}
-						{@const sourcePreview = fullText(fillPlan.anchorRow, fillPlan.anchorField)}
-						<Button
-							variant="outline"
-							class={[
-								'h-6 px-2 text-xs',
-								isColumnConditional(fillPlan.anchorField) && 'border-dashed'
-							]}
-							title={sourcePreview ? `Fill ${fillPlan.compatible} compatible cells with top-left value "${sourcePreview}"` : undefined}
-							data-cell-fill-btn
-							onclick={fillCellSelection}
-						>
-							Fill {fillPlan.compatible} from top-left (⌘D)
-						</Button>
-					{/if}
-					{#if fillPlan !== null && (fillPlan.mismatched > 0 || fillPlan.locked > 0)}
-						<span class="text-muted-foreground inline-flex items-center gap-1.5 text-[11px] tabular-nums" data-cell-skipped-count>
-							{#if fillPlan.mismatched > 0}
-								<span class="inline-flex items-center gap-1">
-									<span class="border-brand/70 inline-block size-2.5 rounded-[2px] border border-dotted" aria-hidden="true"></span>
-									{fillPlan.mismatched} type mismatch
-								</span>
-							{/if}
-							{#if fillPlan.locked > 0}
-								<span class="inline-flex items-center gap-1">
-									<Glyph name="lock" class="size-2.5 opacity-70" />
-									{fillPlan.locked} locked
-								</span>
-							{/if}
-						</span>
-					{/if}
-					<Button variant="outline" class="h-6 gap-1 px-2 text-xs" onclick={copyCellSelection}>
-						<Glyph name="copy" class="size-3" />{msg(text, 'table.copy')}
-					</Button>
-					{#if model !== '' && rangeSelectionInfo.ids.length > 0 && ctx.ui.ask_agent !== undefined}
-						{@const askAgent = ctx.ui.ask_agent}
-						<Button
-							variant="ghost"
-							class="text-muted-foreground hover:text-foreground h-6 gap-1 px-2 text-xs"
-							onclick={() =>
-								askAgent({
-									model,
-									ids: rangeSelectionInfo.ids,
-									summary: `${model} · ${rangeSelectionInfo.cells} cells`
-								})}
-							data-ask-norbius
-						>
-							<Glyph name="sparkles" class="size-3.5 shrink-0" />
-							{msg(text, 'view.askNorbius')}
-						</Button>
-					{/if}
-					<Button variant="link" class="h-auto px-0 text-xs" onclick={clearCellSelection}>
-						{msg(text, 'table.clearSelection')}
-					</Button>
-				</span>
+					</span>
+				{/if}
 			{/if}
 			{#if stagedCount > 0 || errorCount > 0}
 				<span class="bg-border h-3 w-px shrink-0" aria-hidden="true"></span>
@@ -3648,7 +3567,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 													/>
 													<span class="truncate">{item.label}</span>
 													<span
-														class="bg-muted text-muted-foreground rounded-full px-1.5 py-0.5 text-[11px] font-normal tabular-nums"
+														class="bg-muted text-muted-foreground rounded-full px-1.5 py-0.5 text-micro font-normal tabular-nums"
 														data-group-count>{item.count}</span
 													>
 												</button>
@@ -3884,30 +3803,56 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 												}}
 												ondrop={(e) => handleFileDrop(e, row, col.field)}
 												onmousedown={(e) => {
-													if (!cellGridInteractive || e.button !== 0 || isCellEditing || isPopoverOpen || isEditableTarget(e.target)) return;
+													if (e.button !== 0 || isCellEditing || isPopoverOpen || isEditableTarget(e.target)) return;
 													if (e.target instanceof Element && e.target.closest('button, a, [data-cell-popover], [data-row-reorder]')) return;
 													if (!selecting && !e.metaKey && !e.ctrlKey) e.preventDefault();
 												}}
 												onpointerdown={(e) => {
-													if (!cellGridInteractive || e.button !== 0 || isCellEditing || isPopoverOpen || isEditableTarget(e.target)) return;
+													if (e.button !== 0 || isCellEditing || isPopoverOpen || isEditableTarget(e.target)) return;
 													if (e.target instanceof Element && e.target.closest('button, a, [data-cell-popover], [data-row-reorder]')) return;
 													if (selecting || e.metaKey || e.ctrlKey) return;
-													e.preventDefault();
-													if (canReorderRows) e.stopPropagation();
-													e.currentTarget.focus({ preventScroll: true });
-													suppressNextCellClick = false;
-													dragMode = e.shiftKey ? { kind: 'none' } : { kind: 'range', moved: false };
-													rangeAttrs.onpointerdown(e);
-													activeCell = gridCoord;
+													if (cellClickSelects) {
+														e.preventDefault();
+														if (canReorderRows) e.stopPropagation();
+														e.currentTarget.focus({ preventScroll: true });
+														suppressNextCellClick = false;
+														dragMode = e.shiftKey ? { kind: 'none' } : { kind: 'range', moved: false };
+														rangeAttrs.onpointerdown(e);
+														activeCell = gridCoord;
+													} else if (e.shiftKey && (activeCell !== null || cellRange.range !== null)) {
+														e.preventDefault();
+														if (canReorderRows) e.stopPropagation();
+														suppressNextCellClick = true;
+														const anchor = cellRange.range?.anchor ?? activeCell ?? gridCoord;
+														cellRange.start(anchor);
+														cellRange.extend(gridCoord);
+														activeCell = anchor;
+														e.currentTarget.focus({ preventScroll: true });
+													} else if (!e.shiftKey) {
+														if (canReorderRows) e.stopPropagation();
+														suppressNextCellClick = false;
+														dragMode = { kind: 'pending_range', anchor: gridCoord };
+													}
 												}}
-												onpointerenter={() => {
-													if (cellGridInteractive && (cellRange.dragging || dragMode.kind === 'fill')) {
+												onpointerenter={(e) => {
+													if (dragMode.kind === 'pending_range') {
+														if (
+															gridCoord.row !== dragMode.anchor.row ||
+															gridCoord.col !== dragMode.anchor.col
+														) {
+															const anchor = dragMode.anchor;
+															dragMode = { kind: 'range', moved: true };
+															cellRange.start(anchor);
+															cellRange.extend(gridCoord);
+															activeCell = anchor;
+															e.currentTarget.focus({ preventScroll: true });
+														}
+													} else if (cellRange.dragging || dragMode.kind === 'range' || dragMode.kind === 'fill') {
 														if (dragMode.kind === 'range') dragMode = { kind: 'range', moved: true };
 														cellRange.extend(gridCoord);
 													}
 												}}
 												onclick={(e) => {
-													if (!cellGridInteractive) return;
 													if (isCellEditing || isPopoverOpen || isEditableTarget(e.target)) {
 														e.stopPropagation();
 														return;
@@ -3918,13 +3863,17 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 														suppressNextCellClick = false;
 														return;
 													}
-													if (!selecting && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
-														e.stopPropagation();
-														if (activeCell?.row !== i || activeCell?.col !== ci) {
-															activeCell = gridCoord;
-															cellRange.start(gridCoord);
-															e.currentTarget.focus({ preventScroll: true });
+													if (cellClickSelects) {
+														if (!selecting && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+															e.stopPropagation();
+															if (activeCell?.row !== i || activeCell?.col !== ci) {
+																activeCell = gridCoord;
+																cellRange.start(gridCoord);
+																e.currentTarget.focus({ preventScroll: true });
+															}
 														}
+													} else if (!selecting && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+														if (activeCell !== null || cellRange.range !== null) clearCellSelection();
 													}
 												}}
 												ondblclick={(e) => {
@@ -4180,17 +4129,17 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 																			{/if}
 																		</div>
 																		{#if activeEdit.widget === 'state'}
-																			<p class="text-muted-foreground border-t pt-1 text-[10px]">
+																			<p class="text-muted-foreground border-t pt-1 text-tiny">
 																				Only legal state transitions shown
 																			</p>
 																		{/if}
 																	</div>
 																{:else if editorKind !== undefined}
 																	<div class="flex flex-col gap-2">
-																		<div class="text-muted-foreground flex items-center justify-between text-[11px] font-medium">
+																		<div class="text-muted-foreground flex items-center justify-between text-micro font-medium">
 																			<span>{colLabel(c)}{activeEdit.targets.length > 1 ? ` · ${activeEdit.targets.length} cells` : ''}</span>
 																			{#if isColumnConditional(activeEdit.field)}
-																				<span class="border-brand/60 text-brand-text rounded border border-dashed px-1 text-[10px]">Approval</span>
+																				<span class="border-brand/60 text-brand-text rounded border border-dashed px-1 text-tiny">Approval</span>
 																			{/if}
 																		</div>
 																		<Editor
@@ -4293,7 +4242,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 																type="button"
 																data-row-open
 																aria-label={`${msg(text, 'table.open')} ${fullText(row, col.field)}`}
-																class="border-border bg-card text-muted-foreground hover:text-foreground hover:border-foreground/30 inline-flex h-5 cursor-pointer items-center gap-1 rounded border px-1.5 text-[11px] font-medium shadow-2xs"
+																class="border-border bg-card text-muted-foreground hover:text-foreground hover:border-foreground/30 inline-flex h-5 cursor-pointer items-center gap-1 rounded border px-1.5 text-micro font-medium"
 																onclick={(e) => {
 																	e.stopPropagation();
 																	open(row);
@@ -4403,81 +4352,6 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 										></td>
 									</tr>{/if}
 							</tbody>
-							{#if hasSummaryColumns}
-								<tfoot
-									data-table-summary
-									data-summary-active={hasActiveSummary || undefined}
-									class={[
-										'bg-surface-table-header/95 sticky bottom-0 z-10 transition-opacity duration-150 motion-reduce:transition-none',
-										hasActiveSummary
-											? 'opacity-100'
-											: 'opacity-0 group-hover/table:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100'
-									]}
-								>
-									<tr>
-										{#each ordered as c, ci (colOf(c).field)}
-											{@const f = colOf(c).field}
-											{@const isPinned = ci < pinCount}
-											{@const w = cols.locked ? cols.resolved_width(f) : cols.width_of(f)}
-											{@const summarizable = isSummaryColumn(f)}
-											{@const mode = summaryModeOf(f)}
-											<td
-												class={[
-													'bg-surface-table-header/95 h-7! border-t border-b-0! border-border px-3 py-0',
-													isPinned ? 'sticky z-[1]' : 'relative',
-													isPinned && ci === pinCount - 1 && PIN_EDGE,
-													summarizable && 'text-right font-mono tabular-nums'
-												]}
-												style={[sized(w), isPinned ? `left:${cols.left_of(ci)}px` : '']
-													.filter(Boolean)
-													.join(';') || undefined}
-											>
-												{#if summarizable}
-													<button
-														type="button"
-														data-column-summary={f}
-														data-summary-mode={mode}
-														aria-label={`${colLabel(c)} summary: ${mode}`}
-														class={[
-															'inline-flex h-full w-full cursor-pointer items-center justify-end gap-1 truncate text-right font-mono text-[11px] tabular-nums transition-colors outline-none focus-visible:underline',
-															mode === 'off'
-																? 'text-muted-foreground/65 hover:text-foreground'
-																: 'text-foreground font-medium'
-														]}
-														onclick={() => cycleColumnSummary(f)}
-													>
-														{#if mode === 'off'}
-															<span class="font-sans text-[11px] font-normal">Σ</span>
-														{:else}
-															<span class="text-muted-foreground font-sans text-[10px] font-normal uppercase">{mode}</span>
-															<span class="truncate">{summaryTextOf(f, mode)}</span>
-														{/if}
-													</button>
-												{/if}
-											</td>
-										{/each}
-										{#if cols.locked}<td
-												aria-hidden="true"
-												data-table-filler
-												class="bg-surface-table-header/95 h-7! border-t border-r-0! border-b-0! border-border p-0!"
-											></td>{/if}
-										{#if hasOverlay}<td
-												aria-hidden="true"
-												class={[
-													'bg-surface-table-header/95 sticky right-0 z-[2] h-7! border-t border-b-0! border-border p-0!',
-													selectable ? 'w-9' : 'w-0'
-												]}
-											></td>{/if}
-										{#if hasActions}<td
-												aria-hidden="true"
-												class={[
-													'bg-surface-table-header/95 z-[1] h-7! border-t border-b-0! border-border p-0!',
-													ACTS_EDGE
-												]}
-											></td>{/if}
-									</tr>
-								</tfoot>
-							{/if}
 						</table>
 					</div>
 				{:else}
@@ -4519,7 +4393,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 										/>
 										<span class="truncate">{item.label}</span>
 										<span
-											class="bg-muted text-muted-foreground rounded-full px-1.5 py-0.5 text-[11px] font-normal tabular-nums"
+											class="bg-muted text-muted-foreground rounded-full px-1.5 py-0.5 text-micro font-normal tabular-nums"
 											data-group-count>{item.count}</span
 										>
 									</button>

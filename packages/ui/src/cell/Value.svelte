@@ -192,7 +192,7 @@
 				>{:else if rest.length > 0}
 				<Popover.Root>
 					<Popover.Trigger
-						class="bg-muted text-muted-foreground hover:text-foreground shrink-0 rounded-full px-1.5 text-xs leading-5 tabular-nums max-sm:min-h-6"
+						class="bg-muted text-muted-foreground hover:text-foreground shrink-0 rounded-full px-1.5 text-xs leading-5 tabular-nums @max-sm:min-h-6"
 						aria-label={text('table.moreLinks', 'Show all {n} linked', {
 							n: ref.items.length
 						})}

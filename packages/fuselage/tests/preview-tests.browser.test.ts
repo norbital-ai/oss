@@ -11,6 +11,7 @@ const failed: StudioTestRun = {
 	commit: 'abcdef1234567890',
 	state: 'failed',
 	started_at: '2026-10-30T12:00:00Z',
+	finished_at: '2026-10-30T12:00:01Z',
 	summary: { files: 1, total: 1, passed: 0, failed: 1, skipped: 0, duration_ms: 12 },
 	files: [
 		{
@@ -83,22 +84,26 @@ it('the preview Tests tab shows parsed failures and preserves the preview iframe
 	}
 });
 it('running, passed and empty results use distinct text and status colors', async () => {
-	for (const [state, label, color] of [
-		['running', 'Running tests', 'text-info'],
-		['passed', 'Tests passed', 'text-success'],
-		['empty', 'No tests ran', 'text-muted-foreground']
-	] as const) {
+	const base = { id: 'run', commit: 'abcdef1234567890', started_at: '2026-10-30T12:00:00Z', files: [] };
+	const emptySummary = { files: 0, total: 0, passed: 0, failed: 0, skipped: 0, duration_ms: 0 };
+	const runs: readonly (readonly [StudioTestRun, string, string])[] = [
+		[{ ...base, state: 'running' }, 'Running tests', 'text-info'],
+		[
+			{ ...base, state: 'passed', finished_at: '2026-10-30T12:00:01Z', summary: emptySummary },
+			'Tests passed',
+			'text-success'
+		],
+		[
+			{ ...base, state: 'empty', finished_at: '2026-10-30T12:00:01Z', summary: emptySummary },
+			'No tests ran',
+			'text-muted-foreground'
+		]
+	];
+	for (const [run, label, color] of runs) {
 		const target = document.body.appendChild(document.createElement('div'));
 		const view = mount(TestResults, {
 			target,
-			props: {
-				run: {
-					...failed,
-					state,
-					files: [],
-					summary: { files: 0, total: 0, passed: 0, failed: 0, skipped: 0, duration_ms: 0 }
-				}
-			}
+			props: { run }
 		});
 		try {
 			await expect

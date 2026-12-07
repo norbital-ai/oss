@@ -69,6 +69,7 @@ const publicServerContext = (boot: PublicBoot, now: string, lookup: Lookup) => {
 			now,
 			today: DateTime.formatIsoDate(DateTime.makeZonedUnsafe(now, { timeZone: boot.workspace.tz }))
 		}),
+		file_bytes: unavailable,
 		preview_pdf: unavailable,
 		record_capabilities: unavailable,
 		delete_verdict: unavailable,

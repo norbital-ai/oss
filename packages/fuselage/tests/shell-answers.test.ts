@@ -295,7 +295,7 @@ const studio = {
 			message: 'First',
 			current: true,
 			origin: { kind: 'rollback', commit: 'c-1' },
-			restore: { state: 'discards', checkpoint: 'cp1', since: '2026-01-02' }
+			restore: { state: 'discards', at: 'cp1', since: '2026-01-02' }
 		}
 	],
 	environments: [{ name: 'live', release: 'r1', url: null }],

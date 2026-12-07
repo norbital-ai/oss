@@ -49,6 +49,7 @@ import { FuselageError, CODES, PHASES } from './errors.ts';
 import type { Authority as EngineAuthority } from '../engine/contracts.ts';
 import {
 	type ActiveWorkspace,
+	type ActiveWorkspaceV2,
 	Authority,
 	type BranchPorts,
 	db_error,
@@ -57,8 +58,8 @@ import {
 	type FilesPort,
 	type FounderAnswer,
 	HOST_API_VERSION,
-	type HostApi,
 	type HostApiFailure,
+	type HostApiV2,
 	type HostCredentials,
 	HostFailure,
 	type HostPorts,
@@ -72,9 +73,10 @@ import {
 	type Release,
 	type ReleaseFacts,
 	SchemaSlice,
-	type WorkspaceBranch,
+	type WorkspaceBranchV2,
 	type WorkspaceLinks
 } from '@norbital-ai/host-api';
+import { createTsCodeModeLinter } from '../node/code-mode-ts-lint.ts';
 import { unmet } from '../facilities/needs.ts';
 import { TenantDb, type TenantDbShape } from '../engine/db/tenant-db.ts';
 import { Captured } from '../engine/db/captured.ts';
@@ -539,7 +541,7 @@ const activate = Effect.fn('fuselage.hostApi.activate')(function* (ports: HostPo
 					const since = new Date((yield* Clock.currentTimeMillis) - 86_400_000).toISOString();
 					yield* announce(yield* Port.attempt('agent.events', () => events(since)));
 				}).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
-	const served: ActiveWorkspace = {
+	const served: ActiveWorkspaceV2 = {
 		handle: (request, { address }) =>
 			respond(
 				Effect.flatMap(FuselageHost, (host) => host.handle(incoming(request, address))),
@@ -644,7 +646,7 @@ const branch = Effect.fn('fuselage.hostApi.branch')(function* (ports: BranchPort
 					Effect.provide(Files.fromAbi(files))
 				)
 		).pipe(Effect.map(({ step }): PackLoad => ({ step: (options) => run(step, options.signal) })));
-	const branched: WorkspaceBranch = {
+	const branched: WorkspaceBranchV2 = {
 		next_due: ({ signal }) => run(branchNextDue(db), signal),
 		schema: {
 			migrate: ({ signal }) => run(apply_migrations(db, m, artifact.migrations), signal)
@@ -927,13 +929,14 @@ class LinkManagerService extends Context.Service<
 	import('../engine/integrations/links.ts').LinkManager
 >()('fuselage/HostApiLinks') {}
 
-/** This release's `HostApi` implementation, the one value a host imports from a release. */
-export const HOST_API: HostApi = {
+/** This release's `HostApiV2` implementation, the one value a host imports from a release. */
+export const HOST_API: HostApiV2 = {
 	guest_execution: 'source',
 	version: HOST_API_VERSION,
 	contract: CONTRACT,
 	cookies: { session: COOKIES.session, preview: COOKIES.preview },
 	cookie_site: cookie_site,
+	codeModeLinter: createTsCodeModeLinter(),
 	needs_guest: (request) =>
 		hostRun(needs_guest(HttpServerRequest.fromWeb(request.clone())), request.signal),
 	verify: (release, options) => hostRun(Effect.asVoid(artifactOf(release)), options.signal),

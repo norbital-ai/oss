@@ -1,7 +1,7 @@
 // Shared leaf types and pure helpers for the write planner: keys, refusals, callback answers, tree shaping, and rules.
 import { Effect, Predicate } from 'effect';
 import { canonical, type Catalog, type Pred, type SelectIR } from '@norbital-ai/store';
-import type { ApprovalSnapshot } from '../../decl/access/policy.ts';
+import type { RouteApprovalSnapshot } from '../../decl/access/policy.ts';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { sync_owned } from '../access/authority.ts';
@@ -37,8 +37,8 @@ export const jsonArray = (value: Json | undefined): value is readonly Json[] => 
 
 /** The generated verbs: `import` and `erase` included. */
 export type Verb = 'create' | 'update' | 'delete' | 'upsert' | 'import' | 'erase';
-/** The snapshot that opens or resumes a request. */
-export type StepsSnapshot = Extract<ApprovalSnapshot, { kind: 'steps' }>;
+/** The snapshot that opens or resumes a request (may contain unresolved `{ policy }` gates until routed). */
+export type StepsSnapshot = Extract<RouteApprovalSnapshot, { kind: 'steps' }>;
 export type HeldRecord = {
 	readonly id: string;
 	readonly action: 'create' | 'update' | 'delete';
@@ -67,7 +67,7 @@ export interface ApprovalHook {
 			readonly fields: readonly string[];
 		}[];
 		readonly records: readonly HeldRecord[];
-	}): Effect.Effect<Omit<CommitResubmit, 'kind'>, EngineError>;
+	}): Effect.Effect<Omit<CommitResubmit, 'kind'> | Outcome, EngineError>;
 }
 export type WriteEngine = {
 	log?: InvocationEvents;

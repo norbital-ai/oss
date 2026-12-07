@@ -1038,7 +1038,7 @@ describe('next guest runner', () => {
 			const { bridge, started } = yield* slow(60, () => 'found');
 			const o = yield* answeredLate(
 				runIn(
-					automation('function* (_, ctx) { return yield* ctx.ai.sys_2.infer({ prompt: "q" }); }'),
+					automation('function* (_, ctx) { return yield* ctx.ai.sys_2.infer({ mode: "single", prompt: "q" }); }'),
 					invocation(),
 					bridge,
 					{ call_wall_ms: 20 }

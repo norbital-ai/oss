@@ -215,7 +215,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 						<button
 							type="button"
 							data-chart-copy
-							class="border-border text-muted-foreground hover:text-foreground inline-flex h-6 items-center gap-1 rounded border px-1.5 text-[11px] opacity-0 transition-opacity group-hover/chart:opacity-100 focus-visible:opacity-100"
+							class="border-border text-muted-foreground hover:text-foreground inline-flex h-6 items-center gap-1 rounded border px-1.5 text-micro opacity-0 transition-opacity group-hover/chart:opacity-100 focus-visible:opacity-100"
 							onclick={() => copyChartTsv(data)}
 						>
 							<Glyph name="copy" class="size-3" />
@@ -235,7 +235,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 							aria-pressed={active}
 							onclick={() => on_select({ x: key, row })}
 							class={[
-								'rounded-full border px-2 py-0.5 text-[11px] transition-colors',
+								'rounded-full border px-2 py-0.5 text-micro transition-colors',
 								active
 									? 'border-brand bg-brand/15 text-brand-text font-medium'
 									: 'border-border text-muted-foreground hover:border-foreground/30 hover:text-foreground'

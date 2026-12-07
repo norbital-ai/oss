@@ -270,7 +270,7 @@
 							{...deviceToggle.item_attrs(preset.name)}
 							{@attach deviceToggle.item(preset.name)}
 							class="grid size-6 place-items-center rounded {on
-								? 'bg-background text-foreground shadow-xs'
+								? 'bg-background text-foreground'
 								: 'hover:text-foreground'}"
 							aria-label={t(preset.name)}
 							title={t(preset.name)}
@@ -400,7 +400,7 @@
 								<Stack
 									gap="xs"
 									align="center"
-									class="max-w-64 rounded-lg border border-border bg-card px-4 py-3 text-center shadow-xs"
+									class="max-w-64 rounded-lg border border-border bg-card px-4 py-3 text-center"
 								>
 									{#if loadState.kind === 'failed'}
 										<Icon name="lucide:circle-alert" class="size-4 text-destructive" />

@@ -123,6 +123,15 @@ export const connectTool = defineTool('connect', {
 	})
 });
 
+export const walkthroughTool = defineTool('walkthrough', {
+	policy: { audiences: ['staff'], child: false, scripts: false },
+	description:
+		"Open the interactive 'Show me around' walkthrough card in the person's open browser tab with their goal pre-filled so they can plan and step through the UI. Use when an in-app staff member asks to be shown where something is or walked through doing something in the app.",
+	parameters: Schema.Struct({
+		goal: Schema.NonEmptyString
+	})
+});
+
 export const syncTool = defineTool('sync', {
 	policy: { audiences: PEOPLE },
 	behavior: { data: true },
@@ -350,7 +359,7 @@ export const runJsTool = defineTool('run_js', {
 		'Each call is a fresh program; nothing carries over from earlier calls.',
 		'Call tools through `tools` using only exact paths and signatures from the [Catalogue] (`tools.<name>(input)`). Imports, direct filesystem access, and timers are unavailable: there is no `setTimeout` or sleep.',
 		'Prefer an explicit `return`; if omitted, the final top-level expression becomes the result. Filter and aggregate in code and return compact JSON (≤24 KiB).',
-		'Await every call whose completion matters; run independent calls concurrently with `Promise.all` or `Promise.allSettled`.',
+		'Compose related host calls in ONE script rather than issuing separate tool turns: combine independent models and ledgers (`$runs`, `$logs`, `$audit`, `$approvals`) into one `tools.read({ request: { ... } })`, fetch every needed field once, and parallelize other independent `tools.*` calls with `Promise.all` or `Promise.allSettled`.',
 		"Put multi-line markdown or text for structured calls in an input block and read it as `inputs.<name>`; nothing in it needs escaping. Pick a tag that doesn't appear in the text. To end the text with a newline, leave an empty line before the closing tag.",
 		"// @input: report <<'END'",
 		'# Q3 Summary',
@@ -421,6 +430,7 @@ const ALL_TOOLS = [
 	decideTool,
 	inviteTool,
 	connectTool,
+	walkthroughTool,
 	syncTool,
 	updatePlanTool,
 	skillTool,

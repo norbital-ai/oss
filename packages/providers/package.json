@@ -1,7 +1,7 @@
 {
 	"name": "@norbital-ai/providers",
-	"version": "0.0.6",
-	"description": "Fuselage's built-in integration drivers (WhatsApp via Web or Twilio, Telegram, Slack, Discord, WeChat, IMAP + SMTP mailboxes, Google Calendar), registered by a host.",
+	"version": "0.0.7",
+	"description": "Fuselage's built-in integration drivers (HTTP, SQL Server, OpenAI/OpenRouter, chat platforms including WhatsApp, Telegram, Slack, Discord, WeChat, Mattermost, Weixin, IMAP + SMTP mailboxes, Google Calendar, and web/APNs push), registered by a host.",
 	"type": "module",
 	"sideEffects": false,
 	"license": "AGPL-3.0-only",
@@ -63,7 +63,6 @@
 		"@linear/sdk": "104.0.0",
 		"@linqapp/sdk": "0.86.5",
 		"@liveblocks/node": "3.25.2",
-		"@microsoft/teams.api": "2.2.1",
 		"@microsoft/teams.apps": "2.2.1",
 		"@octokit/rest": "22.0.1",
 		"@photon-ai/advanced-imessage": "2.5.0",
@@ -90,22 +89,23 @@
 		"provenance": true
 	},
 	"peerDependencies": {
-		"@getdial/sdk": "0.19.1",
-		"@googleapis/chat": "44.7.0",
-		"@larksuiteoapi/node-sdk": "1.76.0",
-		"@line/bot-sdk": "11.0.0",
-		"@linear/sdk": "76.0.0",
-		"@linqapp/sdk": "0.47.1",
-		"@liveblocks/node": "3.24.5",
-		"@microsoft/teams.apps": "2.1.1",
+		"@getdial/sdk": "0.46.1",
+		"@googleapis/chat": "51.4.1",
+		"@larksuiteoapi/node-sdk": "1.77.0",
+		"@line/bot-sdk": "11.4.0",
+		"@linear/sdk": "104.0.0",
+		"@linqapp/sdk": "0.86.5",
+		"@liveblocks/node": "3.25.2",
+		"@microsoft/teams.apps": "2.2.1",
 		"@octokit/rest": "22.0.1",
-		"@spectrum-ts/core": "10.0.0",
-		"@spectrum-ts/imessage": "10.0.0",
-		"@xdevplatform/chat-xdk": "0.4.3",
-		"@xdevplatform/xdk": "0.6.6",
-		"google-auth-library": "10.5.0",
-		"resend": "6.37.0",
-		"sendblue": "3.21.2"
+		"@photon-ai/advanced-imessage": "2.5.0",
+		"@spectrum-ts/core": "12.16.0",
+		"@spectrum-ts/imessage": "12.16.0",
+		"@xdevplatform/chat-xdk": "0.7.7",
+		"@xdevplatform/xdk": "0.9.0",
+		"google-auth-library": "11.3.4",
+		"resend": "6.41.0",
+		"sendblue": "3.24.2"
 	},
 	"peerDependenciesMeta": {
 		"@getdial/sdk": {
@@ -133,6 +133,9 @@
 			"optional": true
 		},
 		"@octokit/rest": {
+			"optional": true
+		},
+		"@photon-ai/advanced-imessage": {
 			"optional": true
 		},
 		"@spectrum-ts/core": {

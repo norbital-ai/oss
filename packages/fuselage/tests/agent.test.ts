@@ -488,7 +488,7 @@ describe('the AI port under the 20 s idle wall', () => {
 			const infer = infer_facility(p, { wallMs: 20 });
 			const call: Extract<FacilityCall, { _tag: 'ai.sys_2.infer' }> = {
 				_tag: 'ai.sys_2.infer',
-				args: [{ prompt: 'q' }]
+				args: [{ mode: 'single', prompt: 'q' }]
 			};
 			expect(yield* elapsed(infer(call), 21)).toEqual({
 				ok: true,
@@ -501,7 +501,10 @@ describe('the AI port under the 20 s idle wall', () => {
 			]);
 			const json = infer_facility(port([stalls('{"n":'), done('42}')]).p, { wallMs: 20 });
 			expect(
-				yield* elapsed(json({ ...call, args: [{ prompt: 'q', output: { kind: 'json' } }] }), 21)
+				yield* elapsed(
+					json({ ...call, args: [{ mode: 'single', prompt: 'q', output: { kind: 'json' } }] }),
+					21
+				)
 			).toEqual({ ok: true, value: { n: 42 } });
 			// no step budget and no time limit: a model that keeps streaming and never finishes runs until its caller's wall ends it
 			const never = infer_facility(port(Array.from({ length: 200 }, () => stalls('a'))).p, {
@@ -510,7 +513,9 @@ describe('the AI port under the 20 s idle wall', () => {
 			expect(
 				yield* elapsed(
 					Effect.flip(
-						never({ ...call, args: [{ prompt: 'q' }] }).pipe(Port.call('the inference', 400))
+						never({ ...call, args: [{ mode: 'single', prompt: 'q' }] }).pipe(
+							Port.call('the inference', 400)
+						)
 					),
 					401
 				)
@@ -526,6 +531,8 @@ describe('the AI port under the 20 s idle wall', () => {
 		args: []
 	};
 	const at = (o: Json) => ({ ...call, args: [o] });
+	const single = (o: Record<string, Json>) => at({ mode: 'single', ...o });
+	const multi = (o: Record<string, Json>) => at({ mode: 'multi', ...o });
 	const tool =
 		(name: string, input: Json, id = name) =>
 		(): Stream.Stream<AiEvent, PortFailure> =>
@@ -560,7 +567,39 @@ describe('the AI port under the 20 s idle wall', () => {
 	} as const;
 
 	it.effect(
-		'sys_2.infer: DirectInfer without tools uses native json_schema output and feeds validation problems back by path',
+		'sys_2.infer: explicit mode distinguishes single-shot native JSON from multi-turn tool loop and refuses illegal combinations',
+		() =>
+			Effect.gen(function* () {
+				// missing mode is refused at schema decode
+				yield* Effect.flip(infer_facility(port([]).p)(at({ prompt: 'q', output })));
+				// single mode forbids tools, steps, initial, >16 files and validate
+				yield* Effect.flip(infer_facility(port([]).p)(single({ prompt: 'q', output, tools: ['read'] })));
+				yield* Effect.flip(infer_facility(port([]).p)(single({ prompt: 'q', output, steps: 2 })));
+				yield* Effect.flip(infer_facility(port([]).p)(single({ prompt: 'q', output, initial: {} })));
+				expect(
+					yield* infer_facility(port([]).p, {
+						validate: (v) => Effect.succeed({ ok: true, value: v })
+					})(single({ prompt: 'q', output }))
+				).toMatchObject({ ok: false, error: { kind: 'invalid', message: expect.stringContaining('multi') } });
+				const manyFiles = Array.from({ length: 17 }, (_, i) => ({ id: `f${i}` }));
+				expect(
+					yield* infer_facility(port([]).p, {
+						load: () => Effect.succeed({ mime: 'text/plain', bytes: new Uint8Array([1]) })
+					})(single({ prompt: 'q', output, files: manyFiles }))
+				).toMatchObject({ ok: false, error: { kind: 'invalid', message: expect.stringContaining('multi') } });
+				// multi mode with zero extra tools still runs the submit/refuse tool loop (never silently drops to 1-shot native JSON)
+				const { p, requests } = port([tool('submit', { value: { n: 7 } }, 's1')]);
+				expect(yield* infer_facility(p)(multi({ prompt: 'q', output }))).toEqual({
+					ok: true,
+					value: { n: 7 }
+				});
+				expect(required(requests[0]).output).toBeUndefined();
+				expect((required(requests[0]).tools ?? []).map((t) => t.name)).toEqual(FINISHING_TOOLS);
+			})
+	);
+
+	it.effect(
+		'sys_2.infer: mode single uses native json_schema output and feeds validation problems back by path',
 		() =>
 			Effect.gen(function* () {
 				const { p, requests } = port([
@@ -568,7 +607,7 @@ describe('the AI port under the 20 s idle wall', () => {
 					done('{}'),
 					done('{"n":3,"note":"seen"}')
 				]);
-				expect(yield* infer_facility(p)(at({ prompt: 'q', output }))).toEqual({
+				expect(yield* infer_facility(p)(single({ prompt: 'q', output }))).toEqual({
 					ok: true,
 					value: { n: 3, note: 'seen' }
 				});
@@ -580,8 +619,8 @@ describe('the AI port under the 20 s idle wall', () => {
 				};
 				expect(required(requests[0]).tools).toBeUndefined();
 				expect(required(requests[0]).output).toEqual(expectedSchema);
-				// the shape to build is also in the prompt, as JSON Schema
-				expect(promptSchema(requests[0]?.messages[0]?.content)).toEqual(expectedSchema);
+				// the shape to build is also in the system prompt, as JSON Schema
+				expect(promptSchema(requests[0]?.system)).toEqual(expectedSchema);
 				expect(required(requests[1]).messages.at(-1)).toMatchObject({
 					role: 'user',
 					content: expect.stringContaining('/n: expected a number')
@@ -608,7 +647,7 @@ describe('the AI port under the 20 s idle wall', () => {
 					done('{"n":3}')
 				]);
 				expect(
-					yield* elapsed(infer_facility(p, { wallMs: 20 })(at({ prompt: 'q', output })), 41)
+					yield* elapsed(infer_facility(p, { wallMs: 20 })(single({ prompt: 'q', output })), 41)
 				).toEqual({ ok: true, value: { n: 3 } });
 				expect(requests).toHaveLength(3);
 				// silence alone asks again unchanged; silence while writing a call asks for smaller calls
@@ -647,7 +686,7 @@ describe('the AI port under the 20 s idle wall', () => {
 					done(JSON.stringify(draft('yes', '95 percent'))),
 					done(JSON.stringify(draft('True', '95')))
 				]);
-				expect(yield* infer_facility(p)(at({ prompt: 'q', output: quoted }))).toEqual({
+				expect(yield* infer_facility(p)(single({ prompt: 'q', output: quoted }))).toEqual({
 					ok: true,
 					value: { ok: true, pct: 95, parts: [{ n: 3, flags: [false, true] }] }
 				});
@@ -662,7 +701,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				]);
 				expect(
 					yield* infer_facility(codePort.p, { guest })(
-						at({ prompt: 'q', initial: {}, output: quoted })
+						multi({ prompt: 'q', initial: {}, output: quoted })
 					)
 				).toEqual({
 					ok: true,
@@ -691,11 +730,11 @@ describe('the AI port under the 20 s idle wall', () => {
 					done(JSON.stringify({ ...answer, metadata: { source: 'pcn', rogue: true } })),
 					done(JSON.stringify(answer))
 				]);
-				expect(yield* infer_facility(p)(at({ prompt: 'q', output: declared }))).toEqual({
+				expect(yield* infer_facility(p)(single({ prompt: 'q', output: declared }))).toEqual({
 					ok: true,
 					value: answer
 				});
-				expect(promptSchema(requests[0]?.messages[0]?.content)).toEqual({
+				expect(promptSchema(requests[0]?.system)).toEqual({
 					type: 'object',
 					properties: { intent: { type: 'string' }, summary: { type: 'string' } },
 					required: ['intent', 'summary'],
@@ -718,7 +757,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				]);
 				expect(
 					yield* infer_facility(closed.p)(
-						at({
+						single({
 							prompt: 'q',
 							output: { kind: 'object', fields: declared.fields }
 						})
@@ -728,7 +767,7 @@ describe('the AI port under the 20 s idle wall', () => {
 					value: { intent: answer.intent, summary: answer.summary }
 				});
 				expect(closed.requests).toHaveLength(2);
-				expect(promptSchema(closed.requests[0]?.messages[0]?.content)).toMatchObject({
+				expect(promptSchema(closed.requests[0]?.system)).toMatchObject({
 					additionalProperties: false
 				});
 				expect(closed.requests[1]?.messages.at(-1)?.content).toContain(
@@ -748,7 +787,7 @@ describe('the AI port under the 20 s idle wall', () => {
 					tool('submit', {}, 's1')
 				]);
 				expect(
-					yield* infer_facility(p, { guest })(at({ prompt: 'research', initial, output }))
+					yield* infer_facility(p, { guest })(multi({ prompt: 'research', initial, output }))
 				).toEqual({
 					ok: true,
 					value: { n: 3, note: 'keep' }
@@ -760,7 +799,7 @@ describe('the AI port under the 20 s idle wall', () => {
 					content: { id: 'r1', result: expect.stringContaining('"note":"keep"') }
 				});
 				expect(
-					yield* Effect.flip(infer_facility(p, { guest })(at({ prompt: 'q', initial })))
+					yield* Effect.flip(infer_facility(p, { guest })(multi({ prompt: 'q', initial })))
 				).toMatchObject({
 					kind: 'invalid'
 				});
@@ -794,7 +833,7 @@ describe('the AI port under the 20 s idle wall', () => {
 			]);
 			expect(
 				yield* infer_facility(p, { guest })(
-					at({ prompt: 'q', initial: { n: 2, note: 'keep' }, output, tools: ['read'] }),
+					multi({ prompt: 'q', initial: { n: 2, note: 'keep' }, output, tools: ['read'] }),
 					[records]
 				)
 			).toEqual({ ok: true, value: { n: 2, note: 'keep' } });
@@ -810,7 +849,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				tool('submit', { value: { n: 5 } }, 's1')
 			]);
 			expect(
-				yield* infer_facility(direct.p)(at({ prompt: 'q', output, tools: ['read'] }), [records])
+				yield* infer_facility(direct.p)(multi({ prompt: 'q', output, tools: ['read'] }), [records])
 			).toEqual({ ok: true, value: { n: 5 } });
 			expect(required(required(direct.requests[0]).tools).map((t) => t.name)).toEqual([
 				'read',
@@ -871,7 +910,7 @@ describe('the AI port under the 20 s idle wall', () => {
 							})
 						)
 				]);
-				expect(yield* infer_facility(unpaid.p)(at({ prompt: 'research', output }))).toMatchObject({
+				expect(yield* infer_facility(unpaid.p)(single({ prompt: 'research', output }))).toMatchObject({
 					ok: false,
 					error: { kind: 'upstream', status: 402 }
 				});
@@ -900,7 +939,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				expect(
 					yield* elapsed(
 						infer_facility(p)(
-							at({ prompt: 'research', initial: { n: 2, note: 'keep' }, output, tools: ['browse'] }),
+							multi({ prompt: 'research', initial: { n: 2, note: 'keep' }, output, tools: ['browse'] }),
 							[browse]
 						),
 						1_001
@@ -911,7 +950,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				// six retries backing off from 1 s (1 + 2 + … + 32 = 63 s) before the failure ends the inference
 				const exhausted = port(Array.from({ length: 7 }, () => fail));
 				expect(
-					yield* elapsed(infer_facility(exhausted.p)(at({ prompt: 'research', output })), 63_001)
+					yield* elapsed(infer_facility(exhausted.p)(single({ prompt: 'research', output })), 63_001)
 				).toMatchObject({ ok: false, error: { kind: 'upstream' } });
 				expect(exhausted.requests).toHaveLength(7);
 				const capacity: Step = () =>
@@ -924,7 +963,7 @@ describe('the AI port under the 20 s idle wall', () => {
 					);
 				const mixed = port([capacity, capacity, capacity, fail, fail, fail, fail]);
 				expect(
-					yield* elapsed(infer_facility(mixed.p)(at({ prompt: 'research', output })), 63_001)
+					yield* elapsed(infer_facility(mixed.p)(single({ prompt: 'research', output })), 63_001)
 				).toMatchObject({
 					ok: false,
 					error: { kind: 'upstream' }
@@ -955,7 +994,7 @@ describe('the AI port under the 20 s idle wall', () => {
 					);
 				const { p, requests } = port([reasons]);
 				expect(
-					yield* elapsed(infer_facility(p, { wallMs: 30 })(at({ prompt: 'q', output })), 101)
+					yield* elapsed(infer_facility(p, { wallMs: 30 })(single({ prompt: 'q', output })), 101)
 				).toEqual({ ok: true, value: { n: 5 } });
 				expect(requests).toHaveLength(1);
 			})
@@ -967,7 +1006,7 @@ describe('the AI port under the 20 s idle wall', () => {
 			Effect.gen(function* () {
 				// one impossible field does not end the inference, which would cost the automation that owns it the whole answer
 				const { p, requests } = port([done('{"n":3.5}'), done('{"n":4}')]);
-				expect(yield* infer_facility(p)(at({ prompt: 'q', output }))).toEqual({
+				expect(yield* infer_facility(p)(single({ prompt: 'q', output }))).toEqual({
 					ok: true,
 					value: { n: 4 }
 				});
@@ -988,7 +1027,7 @@ describe('the AI port under the 20 s idle wall', () => {
 					done('Sure! Here is the verdict: suspicious.'),
 					done('{"n":3}')
 				]);
-				expect(yield* infer_facility(p)(at({ prompt: 'q', output }))).toEqual({
+				expect(yield* infer_facility(p)(single({ prompt: 'q', output }))).toEqual({
 					ok: true,
 					value: { n: 3 }
 				});
@@ -999,7 +1038,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				expect(
 					yield* infer_facility(
 						port([done('prose'), done('more prose'), done('still prose'), done('never json')]).p
-					)(at({ prompt: 'q', output }))
+					)(single({ prompt: 'q', output }))
 				).toMatchObject({
 					ok: false,
 					error: {
@@ -1016,7 +1055,7 @@ describe('the AI port under the 20 s idle wall', () => {
 			Effect.gen(function* () {
 				const bad = () => done(JSON.stringify({ n: 'x' }));
 				const { p, requests } = port([bad(), bad(), bad(), bad()]);
-				expect(yield* infer_facility(p)(at({ prompt: 'q', output }))).toMatchObject({
+				expect(yield* infer_facility(p)(single({ prompt: 'q', output }))).toMatchObject({
 					ok: false,
 					error: { kind: 'invalid', message: expect.stringContaining('/n: expected a number') }
 				});
@@ -1046,7 +1085,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				]);
 				expect(
 					yield* infer_facility(p, { guest })(
-						at({ prompt: 'q', initial: { findings: [] }, output: listed })
+						multi({ prompt: 'q', initial: { findings: [] }, output: listed })
 					)
 				).toEqual({ ok: true, value: { findings: [{ title: 'EPF' }] } });
 				expect(requests).toHaveLength(3);
@@ -1058,7 +1097,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				const lost = () => tool('run_js', { code: "throw new Error('broken');" }, 'r');
 				expect(
 					yield* infer_facility(port([lost(), lost(), lost(), lost()]).p, { guest })(
-						at({ prompt: 'q', initial: { findings: 'bad' }, output: listed, steps: 1 })
+						multi({ prompt: 'q', initial: { findings: 'bad' }, output: listed, steps: 1 })
 					)
 				).toMatchObject({ ok: false, error: { kind: 'invalid' } });
 			}).pipe(Effect.provide(guestLayer))
@@ -1069,7 +1108,7 @@ describe('the AI port under the 20 s idle wall', () => {
 		() =>
 			Effect.gen(function* () {
 				const { p, requests } = port([done(''), done('hi')]);
-				expect(yield* infer_facility(p)(at({ prompt: 'q' }))).toEqual({
+				expect(yield* infer_facility(p)(single({ prompt: 'q' }))).toEqual({
 					ok: true,
 					value: 'hi'
 				});
@@ -1079,7 +1118,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				});
 				expect(
 					yield* infer_facility(port([done(''), done(''), done(''), done('')]).p)(
-						at({ prompt: 'q' })
+						single({ prompt: 'q' })
 					)
 				).toMatchObject({ ok: false, error: { kind: 'invalid' } });
 			})
@@ -1093,25 +1132,25 @@ describe('the AI port under the 20 s idle wall', () => {
 				const { p: refusedNative } = port([
 					done(JSON.stringify({ $refuse: 'Cannot sort by pay because pay is on child records.' }))
 				]);
-				expect(yield* infer_facility(refusedNative)(at({ prompt: 'q', output }))).toEqual({
+				expect(yield* infer_facility(refusedNative)(single({ prompt: 'q', output }))).toEqual({
 					ok: false,
 					error: { kind: 'invalid', message: 'Cannot sort by pay because pay is on child records.' }
 				});
-				// tool-based structured refusal (e.g. with validate) passes message straight back
+				// tool-based structured refusal (mode: 'multi') passes message straight back
 				const { p: refusedStructured } = port([
 					tool('refuse', { message: 'Cannot sort by pay because pay is on child records.' }, 'r1')
 				]);
 				expect(
 					yield* infer_facility(refusedStructured, {
 						validate: (v) => Effect.succeed({ ok: true, value: v })
-					})(at({ prompt: 'q', output }))
+					})(multi({ prompt: 'q', output }))
 				).toEqual({
 					ok: false,
 					error: { kind: 'invalid', message: 'Cannot sort by pay because pay is on child records.' }
 				});
-				// unstructured refusal also works
+				// unstructured refusal also works in mode: 'multi'
 				const { p: refusedText } = port([tool('refuse', { message: 'Missing invoice total.' }, 'r1')]);
-				expect(yield* infer_facility(refusedText)(at({ prompt: 'q' }))).toEqual({
+				expect(yield* infer_facility(refusedText)(multi({ prompt: 'q' }))).toEqual({
 					ok: false,
 					error: { kind: 'invalid', message: 'Missing invoice total.' }
 				});
@@ -1123,7 +1162,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				expect(
 					yield* infer_facility(retried, {
 						validate: (v) => Effect.succeed({ ok: true, value: v })
-					})(at({ prompt: 'q', output }))
+					})(multi({ prompt: 'q', output }))
 				).toEqual({
 					ok: false,
 					error: { kind: 'invalid', message: 'Field not exposed.' }
@@ -1144,7 +1183,7 @@ describe('the AI port under the 20 s idle wall', () => {
 									? { ok: true, value: v }
 									: { ok: false, error: { kind: 'invalid', message: 'n must be 10' } }
 							)
-					})(at({ prompt: 'q', output }))
+					})(multi({ prompt: 'q', output }))
 				).toEqual({ ok: true, value: { n: 10 } });
 				expect(required(valRequests[1]).messages.at(-1)).toMatchObject({
 					content: { id: 's1', result: { error: 'n must be 10' } }
@@ -1183,9 +1222,9 @@ describe('the AI port under the 20 s idle wall', () => {
 					done(JSON.stringify({ test: { status: 'unable', reason: 'VTs connected' } }))
 				]);
 				expect(
-					yield* infer_facility(p)(at({ prompt: 'q', output: { json_schema, rules } }))
+					yield* infer_facility(p)(single({ prompt: 'q', output: { json_schema, rules } }))
 				).toEqual({ ok: true, value: { test: { status: 'unable', reason: 'VTs connected' } } });
-				expect(required(required(requests[0]).messages[0]).content).toContain('an unperformed test has no reading');
+				expect(required(requests[0]).system).toContain('an unperformed test has no reading');
 				const back = JSON.stringify(required(requests[1]).messages.at(-1));
 				expect(back).toContain('/test/reading');
 				expect(back).toContain('reason');
@@ -1193,7 +1232,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				// a rule that does not compile is the caller's, refused before any model call
 				expect(
 					yield* infer_facility(port([]).p)(
-						at({
+						single({
 							prompt: 'q',
 							output: { json_schema, rules: [{ expression: 'test.(', message: 'x' }] }
 						})
@@ -1224,7 +1263,7 @@ describe('the AI port under the 20 s idle wall', () => {
 						});
 				const clean = port([both('return { n: 3 };', '1')]);
 				expect(
-					yield* infer_facility(clean.p, { guest })(at({ prompt: 'q', initial: {}, output }))
+					yield* infer_facility(clean.p, { guest })(multi({ prompt: 'q', initial: {}, output }))
 				).toEqual({
 					ok: true,
 					value: { n: 3 }
@@ -1235,7 +1274,7 @@ describe('the AI port under the 20 s idle wall', () => {
 					both('return { n: 4 };', '2')
 				]);
 				expect(
-					yield* infer_facility(fixed.p, { guest })(at({ prompt: 'q', initial: {}, output }))
+					yield* infer_facility(fixed.p, { guest })(multi({ prompt: 'q', initial: {}, output }))
 				).toEqual({
 					ok: true,
 					value: { n: 4 }
@@ -1272,7 +1311,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				]);
 				const files = Array.from({ length: MODEL_FILES.count + 2 }, (_, i) => ({ id: `f${i}` }));
 				expect(
-					yield* infer_facility(p, { load, guest })(at({ prompt: 'q', files, output: { json_schema } }))
+					yield* infer_facility(p, { load, guest })(multi({ prompt: 'q', files, output: { json_schema } }))
 				).toEqual({ ok: true, value: { rows: ['a', 'b'] } });
 				expect(requests.map((r) => r.files?.length)).toEqual([
 					MODEL_FILES.count,
@@ -1314,7 +1353,7 @@ describe('the AI port under the 20 s idle wall', () => {
 					tool('submit', { value: { n: 3 } }, 's1')
 				]);
 				expect(
-					yield* infer_facility(p)(at({ prompt: 'q', output, tools: ['browse'] }), [browse])
+					yield* infer_facility(p)(multi({ prompt: 'q', output, tools: ['browse'] }), [browse])
 				).toEqual({ ok: true, value: { n: 3 } });
 				expect(seen).toEqual([{ url: 'https://x' }]);
 				expect(required(required(requests[0]).tools).map((t) => t.name)).toEqual([
@@ -1336,16 +1375,41 @@ describe('the AI port under the 20 s idle wall', () => {
 					),
 					tool('submit', {}, 's1')
 				]);
+				const recordedMeta: Array<{ name: string; ms?: number; traceTools?: readonly string[] }> = [];
 				expect(
-					yield* infer_facility(codeMode.p, { guest })(
-						at({ prompt: 'q', output, tools: ['browse'] }),
-						[browse]
-					)
+					yield* infer_facility(codeMode.p, {
+						guest,
+						onMessage: (message, _idx, _behavior, meta) =>
+							Effect.sync(() => {
+								const content = message.content;
+								if (
+									message.role === 'tool' &&
+									typeof content === 'object' &&
+									content !== null &&
+									!Array.isArray(content) &&
+									'name' in content &&
+									typeof content.name === 'string'
+								) {
+									recordedMeta.push({
+										name: content.name,
+										...(meta?.ms === undefined ? {} : { ms: meta.ms }),
+										...(meta?.trace === undefined
+											? {}
+											: { traceTools: meta.trace.map((t) => t.tool) })
+									});
+								}
+							})
+					})(multi({ prompt: 'q', output, tools: ['browse'] }), [browse])
 				).toEqual({ ok: true, value: { n: 3 } });
 				expect(seen).toEqual([{ url: 'https://x' }, { url: 'https://y' }]);
 				expect(required(required(codeMode.requests[0]).tools).map((t) => t.name)).toEqual(
 					CODE_MODE_TOOLS
 				);
+				expect(recordedMeta[0]).toMatchObject({
+					name: 'run_js',
+					traceTools: ['browse']
+				});
+				expect(typeof recordedMeta[0]?.ms).toBe('number');
 			}).pipe(Effect.provide(guestLayer))
 	);
 
@@ -1379,13 +1443,13 @@ describe('the AI port under the 20 s idle wall', () => {
 				const { seen, browse } = browsing();
 				const { p, requests } = port([]);
 				for (const tools of [[{ ...browse, name: 'submit' }], [{ ...browse, name: 'refuse' }], [browse, browse]])
-					expect(yield* infer_facility(p)(at({ prompt: 'q', output, tools: ['browse'] }), tools)).toEqual({
+					expect(yield* infer_facility(p)(multi({ prompt: 'q', output, tools: ['browse'] }), tools)).toEqual({
 						ok: false,
 						error: { kind: 'invalid', message: expect.stringContaining('two tools are named') }
 					});
 				for (const forbidden of ['act', 'workspace_edit', 'ask'])
 					expect(
-						yield* infer_facility(p)(at({ prompt: 'q', output, tools: [forbidden] }), [
+						yield* infer_facility(p)(multi({ prompt: 'q', output, tools: [forbidden] }), [
 							{ ...browse, name: forbidden }
 						])
 					).toEqual({
@@ -1408,7 +1472,7 @@ describe('the AI port under the 20 s idle wall', () => {
 					submitThree
 				]);
 				expect(
-					yield* infer_facility(p)(at({ prompt: 'q', output, tools: ['browse'], steps: 2 }), [
+					yield* infer_facility(p)(multi({ prompt: 'q', output, tools: ['browse'], steps: 2 }), [
 						browse
 					])
 				).toEqual({ ok: true, value: { n: 3 } });
@@ -1443,7 +1507,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				]);
 				expect(
 					yield* infer_facility(p, { guest })(
-						at({ prompt: 'q', output, initial: {}, tools: ['browse'], steps: 8 }),
+						multi({ prompt: 'q', output, initial: {}, tools: ['browse'], steps: 8 }),
 						[browse]
 					)
 				).toEqual({ ok: true, value: { n: 3 } });
@@ -1467,7 +1531,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				expect(
 					yield* elapsed(
 						infer_facility(held.p)(
-							at({ prompt: 'q', initial: { n: 3 }, output, tools: ['browse'] }),
+							multi({ prompt: 'q', initial: { n: 3 }, output, tools: ['browse'] }),
 							[hangs]
 						),
 						STALL_MS + 1
@@ -1476,7 +1540,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				const empty = port([tool('browse', { url: 'https://a' }, 'b1')]);
 				expect(
 					yield* elapsed(
-						infer_facility(empty.p)(at({ prompt: 'q', output, tools: ['browse'] }), [hangs]),
+						infer_facility(empty.p)(multi({ prompt: 'q', output, tools: ['browse'] }), [hangs]),
 						STALL_MS + 1
 					)
 				).toEqual({
@@ -1504,7 +1568,7 @@ describe('the AI port under the 20 s idle wall', () => {
 			]);
 			expect(
 				yield* elapsed(
-					infer_facility(p)(at({ prompt: 'q', output, tools: ['browse'] }), [slow]),
+					infer_facility(p)(multi({ prompt: 'q', output, tools: ['browse'] }), [slow]),
 					12 * 60_000 + 1
 				)
 			).toEqual({ ok: true, value: { n: 3 } });
@@ -1525,7 +1589,7 @@ describe('the AI port under the 20 s idle wall', () => {
 					tool('browse', {}, 'b4')
 				]);
 				expect(
-					yield* infer_facility(one.p)(at({ prompt: 'q', output, tools: ['browse'], steps: 1 }), [
+					yield* infer_facility(one.p)(multi({ prompt: 'q', output, tools: ['browse'], steps: 1 }), [
 						spent.browse
 					])
 				).toEqual({
@@ -1544,7 +1608,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				]);
 				expect(
 					yield* infer_facility(two.p, { guest })(
-						at({ prompt: 'q', output, tools: ['browse'], steps: 2 }),
+						multi({ prompt: 'q', output, tools: ['browse'], steps: 2 }),
 						[held.browse]
 					)
 				).toEqual({ ok: true, value: { n: 3 } });
@@ -1552,7 +1616,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				expect(two.requests).toHaveLength(3);
 
 				expect(
-					yield* Effect.flip(infer_facility(port([]).p)(at({ prompt: 'q', output, steps: 0 })))
+					yield* Effect.flip(infer_facility(port([]).p)(multi({ prompt: 'q', output, steps: 0 })))
 				).toMatchObject({ kind: 'invalid' });
 			}).pipe(Effect.provide(guestLayer))
 	);
@@ -1568,7 +1632,7 @@ describe('the AI port under the 20 s idle wall', () => {
 					)
 				);
 				expect(
-					yield* infer_facility(loop.p)(at({ prompt: 'q', output, tools: ['browse'] }), [
+					yield* infer_facility(loop.p)(multi({ prompt: 'q', output, tools: ['browse'] }), [
 						runaway.browse
 					])
 				).toEqual({
@@ -1591,7 +1655,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				]);
 				expect(
 					yield* infer_facility(deep.p)(
-						at({ prompt: 'q', output, tools: ['browse'], steps: DEFAULT_STEPS + 5 }),
+						multi({ prompt: 'q', output, tools: ['browse'], steps: DEFAULT_STEPS + 5 }),
 						[explicit.browse]
 					)
 				).toEqual({ ok: true, value: { n: 3 } });
@@ -1627,7 +1691,7 @@ describe('the AI port under the 20 s idle wall', () => {
 					tool('submit', {}, 's1')
 				]);
 				expect(
-					yield* infer_facility(p, { guest })(at({ prompt: 'q', initial, output: leave }))
+					yield* infer_facility(p, { guest })(multi({ prompt: 'q', initial, output: leave }))
 				).toEqual({
 					ok: true,
 					value: {
@@ -1641,7 +1705,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				});
 				expect(initial.leave).toHaveLength(3);
 				// the output says which lists are keyed, and by what
-				expect(required(required(requests[0]).messages[0]).content).toContain('Keyed by \\"code\\"');
+				expect(required(requests[0]).system).toContain('Keyed by \\"code\\"');
 			}).pipe(Effect.provide(guestLayer))
 	);
 
@@ -1689,7 +1753,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				]);
 				expect(
 					yield* infer_facility(p, { guest })(
-						at({ prompt: 'q', initial, output: review, rules, steps: 2 })
+						multi({ prompt: 'q', initial, output: review, rules, steps: 2 })
 					)
 				).toEqual({
 					ok: false,
@@ -1699,7 +1763,7 @@ describe('the AI port under the 20 s idle wall', () => {
 					}
 				});
 				expect(requests).toHaveLength(5);
-				expect(required(required(requests[0]).messages[0]).content).toContain('every area is reviewed');
+				expect(required(requests[0]).system).toContain('every area is reviewed');
 				expect(required(requests[1]).messages.at(-1)).toMatchObject({
 					content: {
 						id: 's1',
@@ -1726,7 +1790,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				]);
 				expect(
 					yield* infer_facility(repaired.p, { guest })(
-						at({ prompt: 'q', initial, output: review, rules, steps: 2 })
+						multi({ prompt: 'q', initial, output: review, rules, steps: 2 })
 					)
 				).toMatchObject({ ok: true });
 				expect(required(required(repaired.requests.at(-1)).tools).map((t) => t.name)).toEqual(
@@ -1744,7 +1808,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				]);
 				expect(
 					yield* infer_facility(finished.p, { guest })(
-						at({ prompt: 'q', initial, output: review, rules })
+						multi({ prompt: 'q', initial, output: review, rules })
 					)
 				).toEqual({
 					ok: true,

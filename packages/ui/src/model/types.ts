@@ -25,17 +25,15 @@ type Loose = {
 			order_by: OrderBy;
 		};
 	};
-	actions: { [a: string]: Values };
 	automations: { [a: string]: Values };
 };
 type Shape = {
 	models: {
 		[c: string]: { row: Values; record: Values; insert: Values; where: unknown; order_by: unknown };
 	};
-	actions: { [a: string]: unknown };
 	automations: { [a: string]: Values };
 };
-type Unusable = { models: {}; actions: {}; automations: {} };
+type Unusable = { models: {}; automations: {} };
 type Names = Workspace extends { names: infer N }
 	? [N] extends [never]
 		? Loose

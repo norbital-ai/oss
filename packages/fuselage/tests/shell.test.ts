@@ -1031,14 +1031,13 @@ describe('preview environments drop the meta tools', () => {
 	it('the command center includes host metrics & activity when Studio is served, and keeps host-agnostic tabs untethered', () => {
 		const admin = member([], {}, true).actor,
 			staff = member([]).actor;
-		// tethered (Studio served): includes telemetry (Metrics) & activity alongside logs, audit, queue, AI, people, alerts
+		// tethered (Studio served): includes telemetry (Metrics) & activity alongside logs, audit, unified queue, people, alerts
 		expect(command_center_tabs(surfaces(m, admin, true, true), true, false)).toEqual([
 			'telemetry',
 			'activity',
 			'logs',
 			'audit',
 			'automations',
-			'inference',
 			'people',
 			'alerts'
 		]);
@@ -1047,7 +1046,6 @@ describe('preview environments drop the meta tools', () => {
 			'logs',
 			'audit',
 			'automations',
-			'inference',
 			'people',
 			'alerts'
 		]);

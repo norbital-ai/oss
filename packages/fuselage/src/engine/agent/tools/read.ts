@@ -1,6 +1,6 @@
-import { Effect, Option, Predicate, Schema } from 'effect';
+import { Effect, Option, Predicate, Result, Schema } from 'effect';
 import * as EffectArray from 'effect/Array';
-import { AuditQuery, type PortFailure } from '@norbital-ai/host-api';
+import { AuditQuery, Port, SKILL_FILE, type PortFailure } from '@norbital-ai/host-api';
 import { describe_kind, kind_label, kind_signature } from '@norbital-ai/store/kind';
 import { EFFECT_VERBS } from '../../../decl/model.ts';
 import { driver_of } from '../../../decl/runtime/integration.ts';
@@ -19,20 +19,23 @@ import { lower_read, readableBy } from '../../query/engine.ts';
 import { RUN_VIEW_COLUMNS, RunViewRow, run_view, visible_run_names } from '../../runs/rows.ts';
 import { materializeEach } from '../../runs/time.ts';
 import type { InferTool, ToolAnswer } from '../ai.ts';
-import { bounded, size } from '../context.ts';
+import { BOUNDS, bounded, size } from '../context.ts';
 import { isList, isObj } from '../json.ts';
-import { HistoryRevisions, recordsTool } from './definitions.ts';
+import { describeTool, HistoryRevisions, recordsTool, skillTool } from './definitions.ts';
 import {
 	before,
 	callablesFor,
 	clippedView,
+	documentAnswer,
 	err,
 	guard,
 	ok,
 	outputLayers,
 	readOutputs,
 	readPaths,
-	skillOf
+	section,
+	skillOf,
+	textAnswer
 } from './helpers.ts';
 import {
 	APPROVE,
@@ -41,6 +44,7 @@ import {
 	OVERVIEW_BYTES,
 	ReadInput,
 	ReadOptions,
+	type AddTool,
 	type AgentTool,
 	type CatalogueIndex,
 	type ReadToolContext,
@@ -391,30 +395,33 @@ export function readTool(x: ReadToolContext) {
 		a = x.authority,
 		paths = readPaths(e.manifest, a);
 	if (paths.length === 0) return undefined;
-	const materialize = (node: Json): Json => {
-		if (!isObj(node)) return node;
-		return Object.fromEntries(
-			Object.entries<Json>(node).map(([key, value]) => [
-				key,
+	const materialize = (node: Json): Result.Result<Json, FuselageError> => {
+		if (!isObj(node)) return Result.succeed(node);
+		const entries: [string, Json][] = [];
+		for (const [key, value] of Object.entries<Json>(node)) {
+			const next =
 				key === 'where' && isObj(value)
 					? materializeEach(value, { ...x.bindings, actor: actorVarsOf(a) })
 					: Object.hasOwn(ReadOptions.fields, key)
-						? value
-						: materialize(value)
-			])
-		);
+						? Result.succeed(value)
+						: materialize(value);
+			if (Result.isFailure(next)) return next;
+			entries.push([key, next.success]);
+		}
+		return Result.succeed(Object.fromEntries(entries));
 	};
 	const answer = (request: ReadRequestJson) =>
-		Effect.try({
-			try: () =>
-				Object.fromEntries(
-					Object.entries(request).map(([root, node]) => [root, materialize(node)])
-				),
-			catch: (cause) =>
-				cause instanceof FuselageError
-					? cause
-					: FuselageError.make('internal', 'decode', 'Could not decode this read.', cause)
-		}).pipe(
+		Effect.fromResult(
+			(() => {
+				const entries: [string, Json][] = [];
+				for (const [root, node] of Object.entries(request)) {
+					const next = materialize(node);
+					if (Result.isFailure(next)) return next;
+					entries.push([root, next.success]);
+				}
+				return Result.succeed(Object.fromEntries(entries));
+			})()
+		).pipe(
 			Effect.flatMap((materialized) => lower_read(e.manifest, 'query', [materialized])),
 			Effect.flatMap(readAs(x))
 		);
@@ -989,4 +996,303 @@ export function catalogueNote(
 		...sec(changed),
 		...(removed.length === 0 ? [] : [`Removed: ${removed.map(name).join(', ')}`])
 	].join('\n');
+}
+
+export function bindDescribeWorkspaceTool(
+	x: Pick<ToolContext, 'authority' | 'bindings' | 'inApp' | 'child' | 'workspace'> & {
+		readonly engine: Pick<ToolContext['engine'], 'manifest' | 'read'> & {
+			readonly db: Pick<ToolContext['engine']['db'], 'read'>;
+		};
+	},
+	read: ReturnType<typeof readTool>,
+	add: AddTool
+): void {
+	const e = x.engine,
+		a = x.authority;
+	add(describeTool, function* (i) {
+		const names = i.names ?? [];
+		const setup = !names.includes('system')
+			? undefined
+			: !x.inApp || x.child || !a.admin || a.actor.kind !== 'member' || a.actor.external
+				? 'system: nothing you may set up.'
+				: yield* Effect.map(
+						e.db.read([
+							{
+								text: `SELECT i.id, i.name, i.integration,
+									coalesce((SELECT array_agg(ec.envoy::text ORDER BY ec.envoy) FROM sys_envoy_channel ec WHERE ec.integration = i.id AND ec.active), ARRAY[]::text[]) AS envoys
+									FROM sys_integration i ORDER BY i.name`,
+								params: []
+							},
+							{
+								text: 'SELECT id, name, audience, policies, active FROM sys_envoy ORDER BY name',
+								params: []
+							}
+						]),
+						([connected, envoys]) =>
+							[
+								'# System',
+								`connections: ${JSON.stringify(connected?.rows ?? [])}`,
+								`envoys: ${JSON.stringify(envoys?.rows ?? [])}`,
+								`secrets: ${Object.keys(e.manifest.workspace.secrets ?? {}).join(', ') || 'none'}`,
+								`mcp: ${Object.keys(e.manifest.mcp).join(', ') || 'none'}`
+							].join('\n')
+					);
+		if (setup !== undefined && names.length === 1) return ok(setup);
+		const workspace = x.workspace;
+		const source =
+			workspace === undefined
+				? null
+				: yield* Port.attempt('workspace', () => workspace.read('src/i18n/+messages.ts')).pipe(
+						Effect.tapCause(Effect.logWarning),
+						Effect.orElseSucceed(() => null)
+					);
+		const roots =
+			names.length > 0 ? [] : readPaths(e.manifest, a).filter((path) => !path.includes('.'));
+		const counted =
+			roots.length === 0 || read === undefined
+				? undefined
+				: yield* read.run({
+						request: Object.fromEntries(roots.map((root) => [root, { limit: 1 }]))
+					});
+		const whole =
+			counted === undefined || !('result' in counted)
+				? undefined
+				: 'full' in counted
+					? counted.full
+					: counted.result;
+		const totals = new Map(
+			roots.flatMap((root) => {
+				const total = isObj(whole) && isObj(whole[root]) ? whole[root]['total'] : undefined;
+				return typeof total === 'number' ? [[root, total] as const] : [];
+			})
+		);
+		const described = describeWorkspace(
+			e.manifest,
+			a,
+			messageCatalogue(source),
+			names.filter((name) => name !== 'system'),
+			totals
+		);
+		return ok(setup === undefined ? described : `${described}\n\n${setup}`);
+	});
+}
+
+export function bindSkillTool(skillsMap: ToolContext['skills'], add: AddTool): void {
+	const skills = Object.entries(skillsMap);
+	if (skills.length === 0) return;
+	type SkillReq = {
+		readonly name: string;
+		readonly section?: string | undefined;
+		readonly sections?: readonly string[] | undefined;
+		readonly file?: string | undefined;
+		readonly files?: readonly string[] | undefined;
+	};
+	const readOneSkill = Effect.fn('AgentTool.skillOne')(function* (req: SkillReq) {
+		const t = skills.find(([n]) => n === req.name)?.[1];
+		if (t === undefined)
+			return err(`No skill '${req.name}'. Skills: ${skills.map(([n]) => n).join(', ')}`);
+		const modes = [
+			req.file !== undefined,
+			req.files !== undefined,
+			req.section !== undefined,
+			req.sections !== undefined
+		].filter(Boolean).length;
+		if (modes > 1) return err('Give only one of section, sections, file, or files.');
+		const s = skillOf(t.text);
+		const own = t.files.filter(
+			(f) => f !== SKILL_FILE && !f.split('/').includes('node_modules')
+		);
+		const resolveSkillFile = (requested: string): string | undefined => {
+			if (t.files.includes(requested)) return requested;
+			const needle = requested.trim().toLowerCase();
+			return own.find(
+				(f) =>
+					f.toLowerCase() === needle ||
+					f.toLowerCase() === `references/${needle}` ||
+					f.toLowerCase() === `references/${needle}.md` ||
+					f.toLowerCase() === `${needle}.md`
+			);
+		};
+		if (req.files !== undefined) {
+			const unique = [...new Set(req.files)];
+			if (unique.length === 0)
+				return err(
+					`Give at least one file in ${req.name}. Files: ${own.slice(0, 50).join(', ')}`
+				);
+			const resolved: string[] = [];
+			const missing: string[] = [];
+			for (const requested of unique) {
+				const found = resolveSkillFile(requested);
+				if (found === undefined || found === SKILL_FILE) missing.push(requested);
+				else resolved.push(found);
+			}
+			if (resolved.length === 0)
+				return err(
+					`No file(s) ${missing.map((f) => `'${f}'`).join(', ')} in ${req.name}. Files: ${own.slice(0, 50).join(', ')}`
+				);
+			const decoder = new TextDecoder();
+			const loaded = yield* Effect.forEach(
+				resolved,
+				(file) =>
+					t.read(file).pipe(Effect.map((bytes) => ({ file, text: decoder.decode(bytes) }))),
+				{ concurrency: 'unbounded' }
+			);
+			return documentAnswer(
+				{
+					skill: req.name,
+					files: loaded.map(({ file }) => file),
+					...(missing.length === 0
+						? {}
+						: {
+								missing,
+								available: own.slice(0, 50)
+							}),
+					text: loaded.map(({ file, text }) => `<!-- ${file} -->\n${text}`).join('\n\n')
+				},
+				'text'
+			);
+		}
+		if (req.file !== undefined && req.file !== SKILL_FILE) {
+			const found = resolveSkillFile(req.file);
+			if (found === undefined || found === SKILL_FILE)
+				return err(
+					`No file '${req.file}' in ${req.name}. Files: ${own.slice(0, 50).join(', ')}`
+				);
+			const bytes = yield* t.read(found);
+			return documentAnswer({ file: found, text: new TextDecoder().decode(bytes) }, 'text');
+		}
+		const files = own.length === 0 ? {} : { files: own.slice(0, 50) };
+		if (req.sections !== undefined) {
+			const unique = [...new Set(req.sections)];
+			if (unique.length === 0)
+				return err(`Give at least one section in ${req.name}. Sections: ${s.sections.join(', ')}`);
+			const decoder = new TextDecoder();
+			const foundParts: { readonly key: string; readonly text: string }[] = [];
+			const missing: string[] = [];
+			for (const asked of unique) {
+				const part = section(s.body, asked);
+				if (part !== undefined) {
+					foundParts.push({ key: asked, text: part });
+					continue;
+				}
+				const refFile = resolveSkillFile(asked);
+				if (refFile !== undefined && refFile !== SKILL_FILE) {
+					const bytes = yield* t.read(refFile);
+					foundParts.push({ key: refFile, text: decoder.decode(bytes) });
+				} else missing.push(asked);
+			}
+			if (foundParts.length === 0)
+				return ok({
+					error: `No section(s) ${missing.map((m) => `'${m}'`).join(', ')} in ${req.name}.`,
+					sections: s.sections,
+					...files
+				});
+			return documentAnswer(
+				{
+					skill: req.name,
+					sections: foundParts.map((p) => p.key),
+					...(missing.length === 0 ? {} : { missing, available: s.sections }),
+					text: foundParts.map((p) => `<!-- ${p.key} -->\n${p.text}`).join('\n\n')
+				},
+				'text'
+			);
+		}
+		if (req.section === undefined) {
+			const parts = s.body.split(/^(?=##\s)/m);
+			let body = '',
+				shown = 0;
+			for (const part of parts) {
+				if (shown > 0 && size(body + part) > BOUNDS.resultBytes - 2000) break;
+				body += part;
+				shown++;
+			}
+			const rest = parts
+				.slice(shown)
+				.map((p) => /^##\s+(.+)$/m.exec(p)?.[1]?.trim())
+				.filter((name): name is string => name !== undefined);
+			return documentAnswer(
+				{
+					description: s.description,
+					sections: s.sections,
+					body,
+					...files,
+					...(rest.length === 0 ? {} : { more: `read each with section: ${rest.join(', ')}` })
+				},
+				'body'
+			);
+		}
+		const part = section(s.body, req.section);
+		if (part !== undefined) return textAnswer(part);
+		const refFile = resolveSkillFile(req.section);
+		if (refFile !== undefined && refFile !== SKILL_FILE) {
+			const bytes = yield* t.read(refFile);
+			return documentAnswer({ file: refFile, text: new TextDecoder().decode(bytes) }, 'text');
+		}
+		return ok({ error: `No section '${req.section}'.`, sections: s.sections, ...files });
+	});
+
+	add(skillTool, function* (i) {
+		if (i.requests !== undefined) {
+			if (
+				i.name !== undefined ||
+				i.section !== undefined ||
+				i.sections !== undefined ||
+				i.file !== undefined ||
+				i.files !== undefined
+			)
+				return err('Give either requests or name (not both).');
+			if (i.requests.length === 0)
+				return err(`Give at least one skill request. Skills: ${skills.map(([n]) => n).join(', ')}`);
+			if (i.requests.length === 1 && i.requests[0] !== undefined)
+				return yield* readOneSkill(i.requests[0]);
+			const answers = yield* Effect.forEach(
+				i.requests,
+				(req) => readOneSkill(req).pipe(Effect.map((answer) => ({ req, answer }))),
+				{ concurrency: 'unbounded' }
+			);
+			const blocks: string[] = [];
+			const items: Json[] = [];
+			for (const { req, answer } of answers) {
+				const payload =
+					'result' in answer
+						? 'full' in answer && answer.full !== undefined
+							? answer.full
+							: answer.result
+						: null;
+				if (typeof payload === 'string') {
+					items.push({ skill: req.name, ok: true });
+					blocks.push(
+						`<!-- skill:${req.name}${req.section ? `#${req.section}` : ''} -->\n${payload}`
+					);
+				} else if (isObj(payload) && typeof payload['error'] === 'string') {
+					items.push({ skill: req.name, error: payload['error'] });
+				} else if (isObj(payload)) {
+					const content =
+						typeof payload['text'] === 'string'
+							? payload['text']
+							: typeof payload['body'] === 'string'
+								? payload['body']
+								: JSON.stringify(payload);
+					items.push({
+						skill: req.name,
+						ok: true,
+						...(Array.isArray(payload['files']) ? { files: payload['files'] } : {}),
+						...(Array.isArray(payload['sections']) ? { sections: payload['sections'] } : {}),
+						...(Array.isArray(payload['missing']) ? { missing: payload['missing'] } : {})
+					});
+					blocks.push(`<!-- skill:${req.name} -->\n${content}`);
+				}
+			}
+			return documentAnswer({ items, text: blocks.join('\n\n') }, 'text');
+		}
+		if (i.name === undefined)
+			return err(`Give name or requests. Skills: ${skills.map(([n]) => n).join(', ')}`);
+		return yield* readOneSkill({
+			name: i.name,
+			section: i.section,
+			sections: i.sections,
+			file: i.file,
+			files: i.files
+		});
+	});
 }

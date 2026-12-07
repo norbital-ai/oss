@@ -1,8 +1,8 @@
 <!--
-	The command center's Automations: every run, newest first, with who or what triggered it, in ui's `Table` (search, filter and sort, CSV), the live
-	`runs` read (a `sys_run` change re-answers it; only an open running run's log polls). A queued or running run has Stop; a failed or stopped one has Retry, a new run
-	of its automation with the same input. Run now starts any automation the member may start that needs no input. Opening a row shows the run as `runs.view` redacts it (`?run=<id>`), read once again whenever that run's live row
-	changes.
+	The command center's unified Queue: automation runs, platform jobs, Norbius sessions, envoy threads, system tasks
+	and inference transcripts, chained by caller into root-grouped trees. Only root calls appear at top level; expanding
+	a root reveals the exact nested execution chain. Opening a run opens its detail sheet (`?run=<id>`, with clickable
+	caller breadcrumb and child activity); opening a conversation/inference opens its transcript in Norbius.
 -->
 <script lang="ts">
 	import { watch } from '@norbital-ai/ui/behaviors';
@@ -20,12 +20,13 @@
 		EmptyState,
 		Form,
 		Icon,
+		Input,
 		Show,
-		Table,
 		TableSkeleton,
 		type UiContext
 	} from '@norbital-ai/ui';
 	import { Cluster } from '@norbital-ai/ui/layout';
+	import { SvelteSet } from 'svelte/reactivity';
 	import type { LogRow } from '@norbital-ai/host-api';
 	import { LIMITS } from '../../engine/contracts.ts';
 	import type { RunView } from '../../engine/runs/rows.ts';
@@ -33,17 +34,27 @@
 	import Acts from '../Acts.svelte';
 	import DetailSheet from '../DetailSheet.svelte';
 	import type { ShellFuselage } from '../runtime.ts';
-	import { RunsReadAnswer, type ShellApi } from '../api-types.ts';
+	import { ConversationsReadAnswer, RunsReadAnswer, type ShellApi } from '../api-types.ts';
 	import { date_time, humanise_word } from '../i18n.ts';
+	import {
+		ancestorsOf,
+		buildQueueTree,
+		flattenQueueTree,
+		runKey,
+		type QueueCategory,
+		type QueueNode
+	} from './queue-tree.ts';
 
 	let {
 		ctx,
 		api,
 		fuselage,
 		t,
+		admin = false,
 		startable = [],
 		run = null,
 		on_run,
+		on_conversation = null,
 		initial_automation = null,
 		on_automation_close
 	}: {
@@ -51,6 +62,7 @@
 		api: ShellApi;
 		fuselage: ShellFuselage;
 		t: (key: string) => string;
+		admin?: boolean;
 		startable?: readonly {
 			readonly name: string;
 			readonly description: string;
@@ -58,6 +70,8 @@
 		}[];
 		run?: string | null;
 		on_run: (id: string | null) => void;
+		/** Opens a session or inference transcript in Norbius; `null` without Norbius. */
+		on_conversation?: ((id: string) => void) | null;
 		initial_automation?: string | null;
 		on_automation_close?: () => void;
 	} = $props();
@@ -65,6 +79,15 @@
 	const runs = observe(() =>
 		fuselage.observe({ read: { m: 'runs', a: [{ limit: 500, brief: true }] } }, RunsReadAnswer)
 	);
+	const conversations = observe(() =>
+		admin && on_conversation !== null
+			? fuselage.observe(
+					{ read: { m: 'conversations', a: [{ scope: 'workspace' }] } },
+					ConversationsReadAnswer
+				)
+			: null
+	);
+
 	// Run metadata follows the live row. Its external log store supplies only newly appended lines between row changes.
 	const detail = observe(() => {
 		if (run === null) return null;
@@ -74,26 +97,37 @@
 			.pipe(
 				Stream.changesWith((a, b) => equal_json(a.rows, b.rows)),
 				Stream.switchMap((answer) =>
-					Stream.fromEffect(api.run(id)).pipe(Stream.flatMap((detail) => {
-						const access = detail.log_access;
-						if (!answer.rows.some((row) => row.status === 'running') || detail.logs === undefined || access === undefined)
-							return Stream.succeed(detail);
-						let lines = typeof detail.logs === 'string' ? [] : detail.logs;
-						let after = lines.at(-1)?.id;
-						const tail = Stream.tick(LIMITS.runLog.pollMs).pipe(
-							Stream.drop(1),
-							Stream.mapEffect(() => api.run_log(id, access, after).pipe(Effect.map((appended) => {
-								if (typeof appended === 'string') return { ...detail, logs: appended };
-								after = appended.at(-1)?.id ?? after;
-								lines = [...lines, ...appended].slice(-LIMITS.runLog.lines);
-								return { ...detail, logs: lines };
-							})))
-						);
-						return Stream.succeed(detail).pipe(Stream.concat(tail));
-					}))
+					Stream.fromEffect(api.run(id)).pipe(
+						Stream.flatMap((detail) => {
+							const access = detail.log_access;
+							if (
+								!answer.rows.some((row) => row.status === 'running') ||
+								detail.logs === undefined ||
+								access === undefined
+							)
+								return Stream.succeed(detail);
+							let lines = typeof detail.logs === 'string' ? [] : detail.logs;
+							let after = lines.at(-1)?.id;
+							const tail = Stream.tick(LIMITS.runLog.pollMs).pipe(
+								Stream.drop(1),
+								Stream.mapEffect(() =>
+									api.run_log(id, access, after).pipe(
+										Effect.map((appended) => {
+											if (typeof appended === 'string') return { ...detail, logs: appended };
+											after = appended.at(-1)?.id ?? after;
+											lines = [...lines, ...appended].slice(-LIMITS.runLog.lines);
+											return { ...detail, logs: lines };
+										})
+									)
+								)
+							);
+							return Stream.succeed(detail).pipe(Stream.concat(tail));
+						})
+					)
 				)
 			);
 	});
+
 	/** A state, cause or namespace handle in words through the shell's copy: `succeeded` → Succeeded, `cron` → Cron. */
 	const words = (handle: string) => t(humanise_word(handle));
 	/** An automation's catalog label, else its handle in words (`source_health` → Source health). */
@@ -102,6 +136,7 @@
 			s = t(key);
 		return s !== key ? s : words(name);
 	};
+
 	// who or what started a run: a person (and Norbius when it started it for them), else the system and why
 	const triggerOf = (trigger: RunView['trigger']) =>
 		trigger === null
@@ -118,54 +153,194 @@
 										? trigger.key === null
 											? t('schedule')
 											: `${t('schedule')} · ${trigger.key}`
-										: automationName(trigger.by.automation)
+										: 'automation' in trigger.by
+											? automationName(trigger.by.automation)
+											: t('Norbius')
 									: words(trigger.cause)
 					}`;
-	// the queue holds every run: an authored automation (a source handle never holds a dot), a model's effect or sync
-	// (`<model>.effect.<verb>`, `<model>.sync.<sync>`), else platform work named by its area (`fuselage.notify`, `agent.turn`)
-	const named = (automation: string) => {
-		const scoped = /^([^.]+)\.(effect|sync)\.(.+)$/.exec(automation);
-		if (scoped !== null) return { namespace: scoped[2] ?? '', name: `${scoped[1]}.${scoped[3]}` };
-		const dot = automation.indexOf('.');
-		return dot === -1
-			? { namespace: 'automation', name: automation }
-			: { namespace: automation.slice(0, dot), name: automation.slice(dot + 1) };
-	};
-	const NAMESPACE_ICONS: Readonly<Record<string, string>> = {
+
+	const CATEGORY_ICONS: Readonly<Record<QueueCategory, string>> = {
+		norbius: 'lucide:monitor',
+		envoy: 'lucide:send',
+		system: 'lucide:bot',
+		subagent: 'lucide:git-branch',
+		infer: 'lucide:workflow',
 		automation: 'concept:automations',
 		effect: 'concept:writes',
 		sync: 'concept:integrations',
-		fuselage: 'lucide:zap',
 		agent: 'concept:agents',
+		fuselage: 'lucide:zap',
 		envoys: 'lucide:send',
 		notifications: 'lucide:bell',
 		integrations: 'concept:integrations',
-		link: 'lucide:link'
+		link: 'lucide:link',
+		other: 'lucide:box'
 	};
-	const runRow = (r: RunView) => {
-		const { namespace, name } = named(r.automation);
-		return {
-			id: r.id,
-			namespace,
-			name: namespace === 'automation' ? automationName(name) : name,
-			trigger: triggerOf(r.trigger),
-			cause: words(r.cause),
-			status: r.status,
-			due_at: r.due_at,
-			started: r.started,
-			progress: r.progress,
-			error_code: r.error?.code ?? null,
-			attempt_count: r.attempt_count
-		};
+	const CATEGORY_LABELS: Readonly<Record<QueueCategory, string>> = {
+		norbius: 'Norbius',
+		envoy: 'Envoy',
+		system: 'Task',
+		subagent: 'Subagent',
+		infer: 'Infer',
+		automation: 'Automation',
+		effect: 'Effect',
+		sync: 'Sync',
+		agent: 'Agent',
+		fuselage: 'Fuselage',
+		envoys: 'Envoys',
+		notifications: 'Notifications',
+		integrations: 'Integrations',
+		link: 'Link',
+		other: 'Run'
 	};
-	type RunRow = ReturnType<typeof runRow>;
-	const rows = $derived(runs.current?.rows.map(runRow) ?? null);
-	const one = $derived($detail ?? null);
-	let mutationError = $state<string | null>(null);
-	const error = $derived(mutationError ?? runs.error?.message ?? detail.error?.message ?? null);
 
-	const stoppable = (status: string) =>
-		status === 'queued' || status === 'running';
+	const labelOf = (node: QueueNode): string =>
+		node.kind === 'run'
+			? node.namespace === 'automation'
+				? automationName(node.rawName)
+				: node.rawName
+			: (node.conversation.title ?? t('Conversation'));
+
+	const callerOf = (node: QueueNode): string => {
+		if (node.kind === 'run') return triggerOf(node.run.trigger);
+		const c = node.conversation;
+		if (c.peer !== null) return c.peer;
+		if (c.envoy !== null || c.integration !== null)
+			return [c.envoy, c.integration, c.kind].filter((part) => part !== null).join(' · ');
+		if (c.run != null) {
+			const parent = tree.byKey.get(runKey(c.run));
+			return parent !== undefined ? labelOf(parent) : c.run;
+		}
+		if (c.task_run != null) {
+			const parent = tree.byKey.get(runKey(c.task_run));
+			return parent !== undefined ? labelOf(parent) : c.task_run;
+		}
+		return '—';
+	};
+
+	const causeOf = (node: QueueNode): string =>
+		node.kind === 'run'
+			? words(node.run.cause)
+			: node.category === 'norbius'
+				? t('Web')
+				: t(CATEGORY_LABELS[node.category]);
+
+	type ScopeFilter = 'all' | 'ai' | 'automations' | 'system';
+	let scope = $state<ScopeFilter>('all');
+	let search = $state('');
+	const expanded = new SvelteSet<string>();
+
+	const ready = $derived(
+		runs.current !== undefined &&
+			(!(admin && on_conversation !== null) || conversations.current !== undefined)
+	);
+	const tree = $derived(
+		buildQueueTree(runs.current?.rows ?? [], conversations.current?.rows ?? [])
+	);
+
+	const matchesScope = (node: QueueNode): boolean => {
+		if (scope === 'all') return true;
+		if (scope === 'ai')
+			return (
+				node.kind === 'conversation' ||
+				node.category === 'agent' ||
+				node.category === 'envoys'
+			);
+		if (scope === 'automations')
+			return node.kind === 'run' && (node.category === 'automation' || node.category === 'effect');
+		return (
+			node.kind === 'run' &&
+			node.category !== 'automation' &&
+			node.category !== 'effect' &&
+			node.category !== 'agent'
+		);
+	};
+
+	const matchesSearch = (node: QueueNode, needle: string): boolean => {
+		const hay = [
+			CATEGORY_LABELS[node.category],
+			labelOf(node),
+			callerOf(node),
+			causeOf(node),
+			node.status,
+			node.id,
+			node.kind === 'run' ? (node.run.error?.code ?? '') : ''
+		]
+			.join(' ')
+			.toLowerCase();
+		return hay.includes(needle);
+	};
+
+	const visible = $derived.by(() => {
+		const needle = search.trim().toLowerCase();
+		const hasFilter = scope !== 'all' || needle.length > 0;
+		return flattenQueueTree(
+			tree.roots,
+			expanded,
+			hasFilter
+				? (node) => matchesScope(node) && (needle.length === 0 || matchesSearch(node, needle))
+				: undefined
+		);
+	});
+
+	const hasExpandable = $derived(tree.roots.some((r) => r.children.length > 0));
+	const allExpanded = $derived(
+		hasExpandable &&
+			Array.from(tree.byKey.values())
+				.filter((n) => n.children.length > 0)
+				.every((n) => expanded.has(n.key))
+	);
+	function toggleAll(): void {
+		if (allExpanded) {
+			expanded.clear();
+		} else {
+			for (const node of tree.byKey.values()) {
+				if (node.children.length > 0) expanded.add(node.key);
+			}
+		}
+	}
+	function toggleNode(key: string): void {
+		if (expanded.has(key)) expanded.delete(key);
+		else expanded.add(key);
+	}
+	function openNode(node: QueueNode): void {
+		if (node.kind === 'run') on_run(node.id);
+		else on_conversation?.(node.id);
+	}
+
+	const one = $derived($detail ?? null);
+	const oneAncestors = $derived(one === null ? [] : ancestorsOf(tree, runKey(one.id)));
+	const oneChildren = $derived(
+		one === null ? [] : (tree.byKey.get(runKey(one.id))?.children ?? [])
+	);
+	/** Fallback direct caller link when the parent fell outside the loaded window. */
+	const oneFallbackCaller = $derived.by((): { kind: 'conversation' | 'run'; id: string; label: string } | null => {
+		if (one === null || oneAncestors.length > 0 || one.trigger === null) return null;
+		if (one.trigger.kind === 'person' && one.trigger.agent !== undefined)
+			return { kind: 'conversation', id: one.trigger.agent.conversation, label: t('Norbius') };
+		if (one.trigger.kind === 'system' && 'by' in one.trigger && one.trigger.by !== undefined) {
+			if ('conversation' in one.trigger.by)
+				return { kind: 'conversation', id: one.trigger.by.conversation, label: t('Norbius') };
+			if ('run' in one.trigger.by)
+				return {
+					kind: 'run',
+					id: one.trigger.by.run,
+					label: automationName(one.trigger.by.automation)
+				};
+		}
+		return null;
+	});
+
+	let mutationError = $state<string | null>(null);
+	const error = $derived(
+		mutationError ??
+			runs.error?.message ??
+			conversations.error?.message ??
+			detail.error?.message ??
+			null
+	);
+
+	const stoppable = (status: string) => status === 'queued' || status === 'running';
 	const retryable = (status: string) => status === 'failed' || status === 'stopped';
 	const stop = Effect.fn('Runs.stop')(function* (id: string) {
 		mutationError = null;
@@ -222,66 +397,10 @@
 		typeof row.attributes.line === 'string'
 			? row.attributes.line
 			: row.event;
-	const when = (v: string | null | undefined) =>
-		v ? date_time(v, fuselage.locale) : '—';
+	const when = (v: string | null | undefined) => (v ? date_time(v, fuselage.locale) : '—');
 	const warnings = (r: RunView) =>
 		r.detail === 'full' ? r.attempts.flatMap((attempt) => attempt.warnings ?? []) : [];
 </script>
-
-{#snippet status({ row }: { row: RunRow; value: unknown })}
-	{@const ratio = progressOf(row)}
-	{@const stage = progressText(row)}
-	<span class="flex min-w-0 items-center gap-2" data-status={row.status}>
-		<span
-			class={row.status === 'failed'
-				? 'text-destructive'
-				: row.status === 'running'
-					? 'text-foreground'
-					: 'text-muted-foreground'}>{words(row.status)}</span
-		>
-		{#if row.status === 'running' && ratio !== null}<progress
-				class="h-1 w-16"
-				max="1"
-				value={ratio}
-			></progress>{/if}
-		{#if stage}<span class="truncate text-xs text-muted-foreground" title={stage}>{stage}</span>{/if}
-		{#if row.error_code}<span class="truncate text-xs text-destructive">{row.error_code}</span>{/if}
-	</span>
-{/snippet}
-{#snippet namespace({ row }: { row: RunRow; value: unknown })}
-	<Badge
-		variant={row.namespace === 'automation' ? 'brand' : 'outline'}
-		class="gap-1"
-		data-namespace={row.namespace}
-		><Icon
-			name={NAMESPACE_ICONS[row.namespace] ?? 'lucide:box'}
-			class="size-3"
-		/>{words(row.namespace)}</Badge
-	>
-{/snippet}
-{#snippet at({ value }: { row: RunRow; value: unknown })}<time class="tabular-nums"
-		>{when(typeof value === 'string' ? value : null)}</time
-	>{/snippet}
-{#snippet actions({ row }: { row: RunRow; value: unknown })}<Acts acts={acts(row)} />{/snippet}
-
-{#snippet runNowControls()}
-	<Cluster gap="xs" data-run-now>
-		<Combobox
-			class="w-56"
-			options={startable.map((a) => ({
-				value: a.name,
-				label: automationName(a.name),
-				description: a.description
-			}))}
-			value={chosen}
-			placeholder={t('Choose an automation')}
-			on_change={(next) => (chosen = next)}
-		/>
-		<Button disabled={chosen === null} onclick={() => chosen !== null && fork(runNow(chosen))}
-			>{t('Run now')}</Button
-		>
-	</Cluster>
-{/snippet}
 
 <div class="flex flex-col gap-3">
 	{#if error !== null}<p
@@ -290,37 +409,220 @@
 		>
 			{error}
 		</p>{/if}
-	{#if rows === null}
+
+	<div class="flex flex-wrap items-center justify-between gap-2">
+		<div class="flex flex-wrap items-center gap-2">
+			<div class="w-56">
+				<Input
+					type="search"
+					placeholder={t('Search queue…')}
+					aria-label={t('Search queue')}
+					bind:value={search}
+				/>
+			</div>
+			<div class="inline-flex items-center rounded-md border border-border bg-muted/30 p-0.5 text-xs">
+				{#each (['all', 'ai', 'automations', 'system'] as const) as item (item)}
+					<button
+						type="button"
+						class="rounded-sm px-2 py-1 font-medium transition-colors {scope === item
+							? 'bg-background text-foreground shadow-xs'
+							: 'text-muted-foreground hover:text-foreground'}"
+						onclick={() => (scope = item)}
+					>
+						{item === 'all'
+							? t('All')
+							: item === 'ai'
+								? t('AI')
+								: item === 'automations'
+									? t('Automations')
+									: t('System')}
+					</button>
+				{/each}
+			</div>
+			{#if hasExpandable}
+				<Button variant="ghost" onclick={toggleAll}>
+					<Icon
+						name={allExpanded ? 'lucide:chevrons-down-up' : 'lucide:chevrons-up-down'}
+						class="size-3.5"
+					/>
+					{allExpanded ? t('Collapse all') : t('Expand all')}
+				</Button>
+			{/if}
+		</div>
+
+		{#if startable.length > 0}
+			<Cluster gap="xs" data-run-now>
+				<Combobox
+					class="w-56"
+					options={startable.map((a) => ({
+						value: a.name,
+						label: automationName(a.name),
+						description: a.description
+					}))}
+					value={chosen}
+					placeholder={t('Choose an automation')}
+					on_change={(next) => (chosen = next)}
+				/>
+				<Button disabled={chosen === null} onclick={() => chosen !== null && fork(runNow(chosen))}
+					>{t('Run now')}</Button
+				>
+			</Cluster>
+		{/if}
+	</div>
+
+	{#if !ready}
 		<div role="status" aria-busy="true" aria-label={t('Loading…')}>
 			<TableSkeleton />
 		</div>
+	{:else if visible.length === 0}
+		<EmptyState
+			variant="inset"
+			icon="play"
+			title={t('No queue activity yet.')}
+			hint={t('Automation runs, Norbius sessions, envoy threads and inference transcripts appear here.')}
+		/>
 	{:else}
-		<Table {ctx}
-			of={rows}
-			key="runs"
-			on_open={(r) => on_run(r.id)}
-			toolbar={{ export: true, ...(startable.length > 0 ? { trailing: runNowControls } : {}) }}
-			columns={[
-				{ field: 'namespace', label: t('Namespace'), cell: namespace },
-				{ field: 'name', label: t('Name') },
-				{ field: 'status', label: t('Status'), cell: status },
-				{ field: 'trigger', label: t('Triggered by') },
-				{ field: 'cause', label: t('Cause') },
-				{ field: 'due_at', label: t('Due'), cell: at },
-				{ field: 'started', label: t('Started'), cell: at },
-				{ field: 'attempt_count', label: t('Attempts') },
-				{ field: 'id', label: t('Actions'), hide: 'narrow', cell: actions }
-			]}
-		>
-			{#snippet empty()}
-				<EmptyState
-					variant="inset"
-					icon="play"
-					title={t('No runs yet.')}
-					hint={t('Automation runs appear here.')}
-				/>
-			{/snippet}
-		</Table>
+		<div class="overflow-x-auto rounded-lg border border-border bg-card">
+			<table class="w-full border-collapse text-left text-xs">
+				<thead class="border-b border-border bg-muted/40 text-muted-foreground">
+					<tr>
+						<th class="px-3 py-2 font-medium">{t('Activity')}</th>
+						<th class="px-3 py-2 font-medium">{t('Status')}</th>
+						<th class="px-3 py-2 font-medium">{t('Triggered by')}</th>
+						<th class="px-3 py-2 font-medium">{t('Cause')}</th>
+						<th class="px-3 py-2 font-medium">{t('Activity at')}</th>
+						<th class="px-3 py-2 text-right font-medium">{t('Actions')}</th>
+					</tr>
+				</thead>
+				<tbody class="divide-y divide-border/70">
+					{#each visible as item (item.node.key)}
+						{@const node = item.node}
+						{@const ratio = node.kind === 'run' ? progressOf(node.run) : null}
+						{@const stage = node.kind === 'run' ? progressText(node.run) : null}
+						{@const isBrand = node.category === 'norbius' || node.category === 'automation'}
+						<tr
+							class="cursor-pointer transition-colors hover:bg-muted/40"
+							data-queue-row={node.key}
+							data-category={node.category}
+							data-depth={item.depth}
+							onclick={() => openNode(node)}
+							onkeydown={(event) => {
+								if (event.key === 'Enter' || event.key === ' ') {
+									event.preventDefault();
+									openNode(node);
+								}
+							}}
+							tabindex="0"
+						>
+							<td class="max-w-md px-3 py-2">
+								<div
+									class="flex min-w-0 items-center gap-1.5"
+									style="padding-left: {item.depth * 1.25}rem;"
+								>
+									{#if item.hasChildren}
+										<button
+											type="button"
+											class="inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+											aria-expanded={item.expanded}
+											aria-label={item.expanded ? t('Collapse') : t('Expand')}
+											onclick={(event) => {
+												event.stopPropagation();
+												toggleNode(node.key);
+											}}
+										>
+											<Icon
+												name={item.expanded ? 'lucide:chevron-down' : 'lucide:chevron-right'}
+												class="size-3.5"
+											/>
+										</button>
+									{:else}
+										<span class="inline-block size-5 shrink-0"></span>
+									{/if}
+									<Badge
+										variant={isBrand ? 'brand' : 'outline'}
+										class="shrink-0 gap-1"
+										data-namespace={node.category}
+									>
+										<Icon name={CATEGORY_ICONS[node.category]} class="size-3" />
+										{t(CATEGORY_LABELS[node.category])}
+									</Badge>
+									<span class="truncate font-medium text-foreground" title={labelOf(node)}>
+										{labelOf(node)}
+									</span>
+									{#if node.descendantCount > 0}
+										<span
+											class="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground"
+											title={t('Nested steps')}
+										>
+											+{node.descendantCount}
+										</span>
+									{/if}
+								</div>
+							</td>
+							<td class="whitespace-nowrap px-3 py-2">
+								<span class="flex min-w-0 items-center gap-2" data-status={node.status}>
+									<span
+										class={node.status === 'failed'
+											? 'text-destructive'
+											: node.status === 'running'
+												? 'text-foreground'
+												: 'text-muted-foreground'}
+									>
+										{words(node.status)}
+									</span>
+									{#if node.status === 'running' && ratio !== null}
+										<progress class="h-1 w-16" max="1" value={ratio}></progress>
+									{/if}
+									{#if stage}
+										<span class="max-w-32 truncate text-xs text-muted-foreground" title={stage}
+											>{stage}</span
+										>
+									{/if}
+									{#if node.kind === 'run' && node.run.error?.code}
+										<span class="max-w-32 truncate text-xs text-destructive"
+											>{node.run.error.code}</span
+										>
+									{/if}
+								</span>
+							</td>
+							<td class="max-w-48 truncate px-3 py-2 text-muted-foreground" title={callerOf(node)}>
+								{callerOf(node)}
+							</td>
+							<td class="whitespace-nowrap px-3 py-2 text-muted-foreground">
+								{causeOf(node)}
+							</td>
+							<td class="whitespace-nowrap px-3 py-2 tabular-nums text-muted-foreground">
+								<time>{when(item.depth === 0 && !item.expanded ? node.latestAt : node.at)}</time>
+							</td>
+							<td
+								class="whitespace-nowrap px-3 py-2 text-right"
+								onclick={(event) => event.stopPropagation()}
+							>
+								{#if node.kind === 'run'}
+									<Acts acts={acts(node.run)} />
+								{:else if on_conversation !== null}
+									<Button
+										variant="ghost"
+										onclick={() => on_conversation?.(node.id)}
+									>
+										{t('Open')}
+									</Button>
+								{/if}
+							</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+			<div class="flex items-center justify-between border-t border-border bg-muted/20 px-3 py-1.5 text-[11px] text-muted-foreground">
+				<span>
+					{tree.roots.length}
+					{tree.roots.length === 1 ? t('root') : t('roots')}
+					·
+					{visible.length}
+					{visible.length === 1 ? t('row') : t('rows')}
+				</span>
+			</div>
+		</div>
 	{/if}
 </div>
 
@@ -360,6 +662,65 @@
 		]}
 	>
 		{#snippet summary()}
+			{#if oneAncestors.length > 0 || oneFallbackCaller !== null}
+				<div class="grid gap-1.5" data-run-caller-chain>
+					<p class="text-meta">{t('Called by')}</p>
+					<div class="flex flex-wrap items-center gap-1 text-xs">
+						{#if oneAncestors.length > 0}
+							{#each oneAncestors as ancestor, index (ancestor.key)}
+								{#if index > 0}
+									<Icon name="lucide:chevron-right" class="size-3 text-muted-foreground" />
+								{/if}
+								<button
+									type="button"
+									class="inline-flex items-center gap-1 rounded-md border border-border bg-muted/40 px-2 py-0.5 text-foreground hover:bg-muted"
+									onclick={() => openNode(ancestor)}
+								>
+									<Icon name={CATEGORY_ICONS[ancestor.category]} class="size-3" />
+									<span class="max-w-44 truncate">{labelOf(ancestor)}</span>
+								</button>
+							{/each}
+						{:else if oneFallbackCaller !== null}
+							<button
+								type="button"
+								class="inline-flex items-center gap-1 rounded-md border border-border bg-muted/40 px-2 py-0.5 text-foreground hover:bg-muted"
+								onclick={() =>
+									oneFallbackCaller.kind === 'run'
+										? on_run(oneFallbackCaller.id)
+										: on_conversation?.(oneFallbackCaller.id)}
+							>
+								<Icon
+									name={oneFallbackCaller.kind === 'run' ? 'concept:automations' : 'lucide:monitor'}
+									class="size-3"
+								/>
+								<span>{oneFallbackCaller.label}</span>
+							</button>
+						{/if}
+					</div>
+				</div>
+			{/if}
+			{#if oneChildren.length > 0}
+				<div class="grid gap-1.5" data-run-children>
+					<p class="text-meta">{t('Child activity')}</p>
+					<ul class="grid gap-1">
+						{#each oneChildren as child (child.key)}
+							<li>
+								<button
+									type="button"
+									class="flex w-full items-center justify-between gap-2 rounded-md border border-border px-2.5 py-1.5 text-left text-xs hover:bg-muted/40"
+									onclick={() => openNode(child)}
+								>
+									<span class="flex min-w-0 items-center gap-1.5">
+										<Icon name={CATEGORY_ICONS[child.category]} class="size-3.5 shrink-0" />
+										<span class="truncate font-medium">{labelOf(child)}</span>
+									</span>
+									<span class="shrink-0 text-muted-foreground">{words(child.status)}</span>
+								</button>
+							</li>
+						{/each}
+					</ul>
+				</div>
+			{/if}
 			{#if one?.files?.length}
 				<div class="grid gap-2" data-run-output-files>
 					<p class="text-meta">{t('Files')}</p>

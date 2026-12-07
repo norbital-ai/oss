@@ -199,6 +199,40 @@ Edits a date period (inclusive) or an instant period (closed-open), both ends pi
 			></Popover.Trigger
 		>
 		<Popover.Content align="start" class="w-auto max-w-[calc(100vw-1rem)] p-3">
+			{@const startLabel =
+				unitPick.from !== null
+					? format(
+							{ kind: 'date', precision: unit },
+							unitStart(unitPick.from, unit),
+							{ locale }
+						)
+					: '—'}
+			{@const endLabel =
+				unitPick._tag === 'start' && endDay !== null
+					? format({ kind: 'date', precision: unit }, unitStart(endDay, unit), { locale })
+					: '…'}
+			<div
+				class="mb-2 flex items-center justify-between gap-2 border-b border-border pb-2 text-xs"
+				data-period-range-status={unitPick._tag}
+			>
+				<span
+					class={cn(
+						'rounded-sm px-1.5 py-0.5 tabular-nums',
+						unitPick._tag === 'start'
+							? 'bg-accent text-foreground font-medium'
+							: 'text-muted-foreground'
+					)}>{startLabel}</span
+				>
+				<span class="text-muted-foreground" aria-hidden="true">→</span>
+				<span
+					class={cn(
+						'rounded-sm px-1.5 py-0.5 tabular-nums',
+						unitPick._tag === 'end'
+							? 'bg-accent text-foreground font-medium'
+							: 'text-muted-foreground'
+					)}>{endLabel}</span
+				>
+			</div>
 			<UnitPicker
 				{ctx}
 				{unit}

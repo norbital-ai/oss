@@ -131,37 +131,43 @@ const cloudflare = (site_key: string, secret: string): Challenge => ({
 	}
 });
 const RANK = { info: 0, warn: 1, error: 2 } as const;
+const LOG_CAPACITY = 10_000;
 /** The runtime log in this process's memory (the last 10,000 events), each also one line through `log`. */
 // ponytail: memory only, gone with the process; a durable store is the next host's
 const memoryLog = (log: (line: string) => void): Facilities['logs']['runtime'] => {
-	const rows: LogRow[] = [];
+	const ring: (LogRow | undefined)[] = new Array(LOG_CAPACITY);
 	let next = 0;
 	return {
 		write: (event) => {
-			rows.push({ ...event, id: String(++next).padStart(12, '0') });
-			if (rows.length > 10_000) rows.shift();
+			const index = next % LOG_CAPACITY;
+			ring[index] = { ...event, id: String(++next).padStart(12, '0') };
 			log(JSON.stringify(event));
 		},
 		query: async (q) => {
 			const text = q.text?.toLowerCase();
-			return rows
-				.filter(
-					(row) =>
-						(q.before === undefined || row.id < q.before) &&
-						(q.after === undefined || row.id > q.after) &&
-						(q.level === undefined || row.severity === q.level) &&
-						(q.min === undefined || RANK[row.severity] >= RANK[q.min]) &&
-						(q.run === undefined || row.run === q.run) &&
-						(q.conversation === undefined || row.conversation === q.conversation) &&
-						(q.since === undefined || row.at >= q.since) &&
-						(q.until === undefined || row.at < q.until) &&
-						(q.automation === undefined ||
-							JSON.stringify(row.attributes).includes(JSON.stringify(q.automation))) &&
-						(text === undefined ||
-							`${row.event} ${JSON.stringify(row.attributes)}`.toLowerCase().includes(text))
+			const limit = q.limit ?? 200;
+			const count = Math.min(next, LOG_CAPACITY);
+			const out: LogRow[] = [];
+			for (let offset = 1; offset <= count && out.length < limit; offset++) {
+				const row = ring[(next - offset) % LOG_CAPACITY];
+				if (row === undefined) continue;
+				if (
+					(q.before === undefined || row.id < q.before) &&
+					(q.after === undefined || row.id > q.after) &&
+					(q.level === undefined || row.severity === q.level) &&
+					(q.min === undefined || RANK[row.severity] >= RANK[q.min]) &&
+					(q.run === undefined || row.run === q.run) &&
+					(q.conversation === undefined || row.conversation === q.conversation) &&
+					(q.since === undefined || row.at >= q.since) &&
+					(q.until === undefined || row.at < q.until) &&
+					(q.automation === undefined ||
+						JSON.stringify(row.attributes).includes(JSON.stringify(q.automation))) &&
+					(text === undefined ||
+						`${row.event} ${JSON.stringify(row.attributes)}`.toLowerCase().includes(text))
 				)
-				.reverse()
-				.slice(0, q.limit ?? 200);
+					out.push(row);
+			}
+			return out;
 		}
 	};
 };
@@ -331,6 +337,7 @@ export const host: (
 						})
 				};
 				const ios = apns(db, config.apns);
+				const webPush = vapid === null ? undefined : push(db, vapid, config.public_url);
 				return {
 					send: (_kind, message, signal) =>
 						run(
@@ -339,9 +346,9 @@ export const host: (
 								Effect.flatMap((input) =>
 									input.subscription.kind === 'apns'
 										? ios.send({ _tag: 'Push', ...input })
-										: vapid === null
+										: webPush === undefined
 											? Port.unavailable('push', 'This host has no VAPID keys.')
-											: push(db, vapid, config.public_url).send({ _tag: 'Push', ...input })
+											: webPush.send({ _tag: 'Push', ...input })
 								)
 							),
 							{ signal }
@@ -380,8 +387,10 @@ export const host: (
 			: yield* nominatim(config.providers.GEO.endpoint);
 	const web = config.providers.WEB === undefined ? undefined : publicWeb();
 	const search = config.providers.SEARCH;
-	const render = config.render === null ? undefined : chromium_render(config.public_url, config.render.cdp);
-	if (render !== undefined) yield* Effect.addFinalizer(() => Effect.promise(() => render.close()));
+	const render =
+		config.render === null
+			? undefined
+			: yield* chromium_render(config.public_url, config.render.cdp);
 	const serving: Serving = {
 		providers: yield* to_drivers(drivers(), run),
 		...(config.google_oauth === null ? {} : { oauth: { google: config.google_oauth } }),
@@ -397,7 +406,7 @@ export const host: (
 		...(web === undefined
 			? {}
 			: { web: { read: (url, signal, o) => run(web.read(url, o), { signal }) } }),
-		...(render === undefined ? {} : { render: { pdf: render.pdf } }),
+		...(render === undefined ? {} : { render }),
 		...(search === undefined
 			? {}
 			: {

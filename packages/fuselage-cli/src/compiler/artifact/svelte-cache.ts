@@ -4,7 +4,7 @@
 // so a rebuild compiles only what changed. A hit returns the very object the compiler returned (its code, map and the
 // component CSS the virtual style module reads from `meta`), so the output is unchanged.
 import type { Options } from '@sveltejs/vite-plugin-svelte';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Schema } from 'effect';
@@ -78,7 +78,7 @@ export async function cachedSvelte(options: Partial<Options>, dir: string): Prom
 			const result = await compile.call(this, code, id, meta);
 			if (result !== undefined && result !== null && typeof result === 'object') {
 				// written whole, then renamed: a concurrent build never reads half an entry
-				const temporary = `${file}.${process.pid}`;
+				const temporary = `${file}.${process.pid}.${randomUUID()}`;
 				writeFileSync(temporary, JSON.stringify(result));
 				renameSync(temporary, file);
 			}

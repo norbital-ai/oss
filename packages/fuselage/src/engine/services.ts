@@ -52,6 +52,7 @@ import type { EngineManifest } from './manifest.ts';
 import type { Transport } from './ports.ts';
 import type { Holder } from './access/authority.ts';
 import type { As, ConversationRow, MessageRow } from './agent/schema.ts';
+import type { GuideAnswer, GuideRequest } from './agent/guide.ts';
 import type { ApprovalView, DecideInput, Decision } from './approvals/approvals.ts';
 import type { RunView } from './runs/rows.ts';
 import type { Commit, RateCharge } from './write/commit.ts';
@@ -746,16 +747,8 @@ export type AgentsShape = {
 		about: { readonly model: string; readonly id: string } | null
 	) => Effect.Effect<void, EngineError>;
 	readonly mark_read: (id: string, member: string) => Effect.Effect<void, EngineError>;
-	/** Static, tool-free planning from the member’s eligible controls. */
-	readonly guide: (
-		input: string,
-		member: string,
-		policies: readonly string[],
-		options?: {
-			readonly onDelta?: (text: string) => void;
-			readonly onReasoning?: (text: string) => void;
-		}
-	) => Effect.Effect<string, EngineError>;
+	/** Multi-turn walkthrough planning using read-only workspace tools and deterministic schema output. */
+	readonly guide: (request: GuideRequest) => Effect.Effect<GuideAnswer, EngineError>;
 	readonly confirm: (
 		messageId: string,
 		approve: boolean,

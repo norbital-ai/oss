@@ -1,20 +1,16 @@
 <!--
 	The workspace's command center: operations across the workspace, one tab each (a deep link `/command-center/<tab>`).
 	Metrics (`telemetry`) and Activity (`activity`) read the host's `StudioPort.inspect` when served (e.g. Colony);
-	Logs reads Fuselage's own `Logs` port directly; Audit is the audit trail; Queue lists every automation run; AI lists
-	workspace conversations, readable envoy threads and automation transcripts; People manages members and invitations;
-	Alerts configures workspace alert notifications.
+	Logs reads Fuselage's own `Logs` port directly; Audit is the audit trail; Queue unifies automation runs, platform
+	jobs, Norbius sessions, envoy threads and inference transcripts in one root-grouped causation tree; People manages
+	members and invitations; Alerts configures workspace alert notifications.
 -->
 <script lang="ts">
 	import { primaryTabAnchor, tourAnchor } from '../tour-dom.ts';
-	import { date_time } from '../i18n.ts';
 	import {
-		Badge,
 		Combobox,
 		EmptyState,
-		Icon,
 		LogView,
-		Table,
 		TableSkeleton,
 		Tabs,
 		WorkspaceOperations,
@@ -24,11 +20,10 @@
 		type WorkspaceScope
 	} from '@norbital-ai/ui';
 	import { watch } from '@norbital-ai/ui/behaviors';
-	import { fork, observe, observe_once } from '@norbital-ai/ui/effect';
+	import { fork, observe_once } from '@norbital-ai/ui/effect';
 	import { AppHeader, Stack } from '@norbital-ai/ui/layout';
 	import { MediaQuery } from 'svelte/reactivity';
-	import type { AgentConversation } from '../../protocol/wire.ts';
-	import { ConversationsReadAnswer, type ShellApi } from '../api-types.ts';
+	import type { ShellApi } from '../api-types.ts';
 	import type { ShellFuselage } from '../runtime.ts';
 	import type { CommandCenterTab, ShellBoot } from '../nav.ts';
 	import Audit from '../audit/Audit.svelte';
@@ -131,53 +126,12 @@
 		}))
 	);
 
-	// Workspace administration is separate from the member's own Norbius selector.
-	const conversations = observe(() =>
-		active === 'inference'
-			? fuselage.observe(
-					{ read: { m: 'conversations', a: [{ scope: 'workspace' }] } },
-					ConversationsReadAnswer
-				)
-			: null
-	);
-	const AI_ICONS = {
-		web: 'lucide:monitor',
-		envoy: 'lucide:send',
-		infer: 'lucide:workflow',
-		// a system agent's task: no person attends it
-		system: 'lucide:bot'
-	} as const;
-	const categoryOf = (c: AgentConversation): keyof typeof AI_ICONS =>
-		c.run != null ? 'infer' : c.kind === 'task' ? 'system' : c.envoy !== null ? 'envoy' : 'web';
-	const transcripts = $derived(
-		(conversations.current?.rows ?? []).map((c) => ({
-			id: c.id,
-			category: categoryOf(c),
-			title: c.title ?? t('Conversation'),
-			// an envoy thread: its envoy, instance and kind; an automation's: its run
-			source:
-				c.run ??
-				c.peer ??
-				[c.envoy, c.integration, c.kind].filter((part) => part !== null).join(' · '),
-			status: t(
-				c.archived
-					? 'Archived'
-					: c.status === 'running'
-						? 'Running'
-						: c.status === 'stopped'
-							? 'Stopped'
-							: 'Idle'
-			),
-			at: date_time(c.at, fuselage.locale)
-		}))
-	);
 	const TITLES: { readonly [k in CommandCenterTab]: string } = {
 		telemetry: 'Metrics',
 		activity: 'Activity',
 		logs: 'Logs',
 		audit: 'Audit',
 		automations: 'Queue',
-		inference: 'AI',
 		people: 'People',
 		alerts: 'Alerts'
 	};
@@ -187,7 +141,6 @@
 		logs: 'lucide:scroll-text',
 		audit: 'concept:access',
 		automations: 'concept:automations',
-		inference: 'lucide:sparkles',
 		people: 'lucide:users',
 		alerts: 'lucide:bell-ring'
 	};
@@ -232,36 +185,6 @@
 		{/if}
 	</div>
 {/snippet}
-{#snippet aiCategory({ row }: { row: (typeof transcripts)[number]; value: unknown })}
-	<Badge
-		variant={row.category === 'web' ? 'brand' : 'outline'}
-		class="gap-1"
-		data-ai-category={row.category}
-		><Icon name={AI_ICONS[row.category]} class="size-3" />{row.category}</Badge
-	>
-{/snippet}
-{#snippet inference()}
-	{#if conversations.error !== undefined}<p role="alert" class="text-xs text-destructive">
-			{conversations.error.message}
-		</p>{/if}
-	<Table {ctx}
-		of={transcripts}
-		key="inference"
-		on_open={(row) => on_conversation?.(row.id)}
-		toolbar={{ export: true }}
-		columns={[
-			{ field: 'category', label: t('Category'), cell: aiCategory },
-			{ field: 'title', label: t('Conversation') },
-			{ field: 'source', label: t('Source') },
-			{ field: 'status', label: t('Status') },
-			{ field: 'at', label: t('Last active') }
-		]}
-	>
-		{#snippet empty()}
-			<EmptyState variant="inset" icon="history" title={t('No AI transcripts yet.')} />
-		{/snippet}
-	</Table>
-{/snippet}
 {#snippet body()}
 	<div class="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 pb-4">
 		{#if active === 'telemetry' || active === 'activity'}
@@ -291,14 +214,14 @@
 				{api}
 				{fuselage}
 				{t}
+				{admin}
 				{startable}
 				{run}
 				{on_run}
+				{on_conversation}
 				initial_automation={automation}
 				{on_automation_close}
 			/>
-		{:else if active === 'inference'}
-			{@render inference()}
 		{:else if active === 'people'}
 			<People {ctx} {api} {t} locale={fuselage.locale} {configuration} />
 		{:else if active === 'alerts'}

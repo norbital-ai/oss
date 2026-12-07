@@ -8,7 +8,7 @@
 // Every active connection of the integration reads independently and receives committed changes. The id map and
 // outbox carry the connection per replica; an inbound change fans out to peers. Its own connection receives only a
 // correction when an older uncertain outbound delivery could overwrite that inbound image.
-import { Clock, Context, Effect, Layer, Option, Schema } from 'effect';
+import { Clock, Context, Effect, Layer, Option, Result, Schema } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { bindingsAt } from '../query/reader.ts';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
@@ -115,7 +115,7 @@ const DIVISORS = { minute: [5, 6, 10, 12, 15, 20, 30], hour: [1, 2, 3, 4, 6, 8, 
  * (`'7min'` every 6 minutes, `'5h'` every 4 hours); whole days run from midnight.
  */
 export const everyCron = (every: string): string => {
-	const minutes = Math.max(5, Math.floor(duration(every) / 60_000));
+	const minutes = Math.max(5, Math.floor(Result.getOrThrow(duration(every)) / 60_000));
 	if (minutes < 60) {
 		const n = DIVISORS.minute.filter((d) => d <= minutes).at(-1) ?? 5;
 		return `*/${n} * * * *`;

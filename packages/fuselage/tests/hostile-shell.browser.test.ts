@@ -658,12 +658,13 @@ const conversationOf = (value: string) => {
 					answers: [
 						{
 							rows,
+							access: 'writable',
 							inputs: [{ id: 'input', name: `${value}.pdf`, mime: 'application/pdf' }],
 							outputs: [{ id: 'output', name: `${value}.md`, mime: 'text/markdown' }]
 						}
 					]
 				})
-			: Response.json({ answers: [{ rows: kid, status: 'running' }] });
+			: Response.json({ answers: [{ rows: kid, status: 'running', access: 'writable' }] });
 	};
 	return fetch;
 };

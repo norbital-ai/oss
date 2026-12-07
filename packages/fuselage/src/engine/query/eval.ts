@@ -47,10 +47,9 @@ export function midnight(date: string, tz: string): string {
 		DateTime.makeZonedUnsafe(`${date}T00:00:00`, { timeZone: tz, adjustForTimeZone: true, disambiguation: 'compatible' })
 	);
 }
-/** Resolve a tagged dynamic operand once against this invocation's fixed bindings. */
+/** Resolve a tagged dynamic operand once against this invocation's caller authority. */
 export function operand(
 	o: Operand,
-	bindings: Bindings,
 	authority: Authority | null | undefined
 ): Json {
 	switch (o._tag) {
@@ -205,7 +204,7 @@ export function evaluate(env: EvalEnv, c: string, p: Pred, row: RowData): boolea
 					? p.arg.value
 					: p.arg._tag === 'Field'
 						? field(env, c, row, p.arg.field)
-						: operand(p.arg, env.bindings, env.authority);
+						: operand(p.arg, env.authority);
 			return cmp(comparison, p.op, field(env, c, row, p.field), rhs);
 		}
 		case 'like': {
@@ -230,7 +229,7 @@ export function evaluate(env: EvalEnv, c: string, p: Pred, row: RowData): boolea
 			if (argument_list(p.args)) list = p.args;
 			else {
 				if (p.args._tag === 'Member') throw invalid('a composed member is decided by a read, not in memory');
-				list = operand(p.args, env.bindings, env.authority);
+				list = operand(p.args, env.authority);
 			}
 			const found =
 				a !== null &&
@@ -252,14 +251,14 @@ export function evaluate(env: EvalEnv, c: string, p: Pred, row: RowData): boolea
 						? p.arg.value
 						: p.arg._tag === 'Field'
 							? field(env, c, row, p.arg.field)
-							: operand(p.arg, env.bindings, env.authority);
+							: operand(p.arg, env.authority);
 				if (arg === null) return false;
 				const value = comparable(arg), x = f.period_of === 'date' ? value : instantOrder(value);
 				if (typeof x !== 'string' && typeof x !== 'bigint') throw invalid('a period compares with a date or instant');
 				return r.lo <= x && below(x, r.hi);
 			}
 			const end = (e: Arg): Json =>
-				e._tag === 'Lit' ? e.value : operand(e, env.bindings, env.authority);
+				e._tag === 'Lit' ? e.value : operand(e, env.authority);
 			const [lo, hi] = f.period_of === 'date' ? ['from', 'to'] : ['start', 'end'];
 			const o = range(f, { [lo]: end(p.lo), [hi]: end(p.hi) });
 			if (o === null || (o.hi !== null && (f.period_of === 'date' ? o.lo >= o.hi : o.lo > o.hi))) return false;

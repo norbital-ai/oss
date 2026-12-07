@@ -14,21 +14,38 @@ export type Instant = string & { readonly [brand]: 'Instant' };
 
 const PLAIN_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const ISO_INSTANT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+const DAY_MS = 86_400_000;
 
-function validCalendarDate(text: string): boolean {
+function parseDateParts(text: string): readonly [number, number, number] | undefined {
 	const match = PLAIN_DATE_RE.exec(text);
-	if (match === null) return false;
+	if (match === null) return undefined;
 	const year = Number(match[1]);
 	const month = Number(match[2]);
 	const day = Number(match[3]);
-	if (year < 1 || month < 1 || month > 12 || day < 1 || day > 31) return false;
+	if (year < 1 || month < 1 || month > 12 || day < 1 || day > 31) return undefined;
 	const check = new Date(0);
 	check.setUTCFullYear(year, month - 1, day);
-	return (
-		check.getUTCFullYear() === year &&
-		check.getUTCMonth() === month - 1 &&
-		check.getUTCDate() === day
-	);
+	if (
+		check.getUTCFullYear() !== year ||
+		check.getUTCMonth() !== month - 1 ||
+		check.getUTCDate() !== day
+	)
+		return undefined;
+	return [year, month, day] as const;
+}
+
+function validCalendarDate(text: string): boolean {
+	return parseDateParts(text) !== undefined;
+}
+
+function toUtcEpochDays(date: PlainDate): number {
+	const parts = parseDateParts(date);
+	if (parts === undefined)
+		throw new RangeError(`'${date}' is not a valid calendar date (YYYY-MM-DD)`);
+	const [year, month, day] = parts;
+	const d = new Date(0);
+	d.setUTCFullYear(year, month - 1, day);
+	return Math.round(d.getTime() / DAY_MS);
 }
 
 function isPlainDate(text: string): text is PlainDate {
@@ -41,19 +58,38 @@ function isInstant(text: string): text is Instant {
 
 /** Parsed calendar date helpers (`YYYY-MM-DD`). */
 export const PlainDate = {
+	/** Parses a `YYYY-MM-DD` string into a `PlainDate`, or `undefined` when invalid. */
 	parse(text: string): PlainDate | undefined {
 		return isPlainDate(text) ? text : undefined;
 	},
+	/** Validates a literal `YYYY-MM-DD` string into a branded `PlainDate`, throwing `RangeError` when invalid. */
 	make<const S extends `${number}-${number}-${number}`>(text: S): PlainDate {
 		const raw: string = text;
 		if (!isPlainDate(raw))
 			throw new RangeError(`'${raw}' is not a valid calendar date (YYYY-MM-DD)`);
 		return raw;
 	},
+	/** Validates an arbitrary `YYYY-MM-DD` string into a branded `PlainDate`, throwing `RangeError` when invalid. */
 	unsafe(text: string): PlainDate {
 		if (!isPlainDate(text))
 			throw new RangeError(`'${text}' is not a valid calendar date (YYYY-MM-DD)`);
 		return text;
+	},
+	/** Adds an integer number of UTC calendar days to `date`, throwing `RangeError` for non-integer, non-finite, or out-of-range offsets. */
+	addDays(date: PlainDate, days: number): PlainDate {
+		if (!Number.isInteger(days))
+			throw new RangeError(`'${days}' is not an integer day offset`);
+		const epochDays = toUtcEpochDays(date) + days;
+		const next = new Date(epochDays * DAY_MS);
+		const year = next.getUTCFullYear();
+		if (!Number.isFinite(year) || year < 1 || year > 9999)
+			throw new RangeError(`Resulting calendar date is outside 0001-01-01..9999-12-31`);
+		const formatted = `${String(year).padStart(4, '0')}-${String(next.getUTCMonth() + 1).padStart(2, '0')}-${String(next.getUTCDate()).padStart(2, '0')}`;
+		return PlainDate.unsafe(formatted);
+	},
+	/** Returns the exact integer number of calendar days between `a` and `b` (`a - b`). */
+	diffDays(a: PlainDate, b: PlainDate): number {
+		return toUtcEpochDays(a) - toUtcEpochDays(b);
 	}
 } as const;
 

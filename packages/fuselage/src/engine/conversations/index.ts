@@ -13,7 +13,7 @@
 import { sql } from '../db/sql.ts';
 import { Clock, Effect, Layer, Option, Predicate, Schema } from 'effect';
 import { SecureRandom } from 'effect/crypto';
-import { enqueue, next_due, queue_events, triggers_of } from '../runs/queue.ts';
+import { enqueue, next_due, queue_writes, triggers_of } from '../runs/queue.ts';
 import type { Json } from '../../decl/values.ts';
 import { DbError, type DriverEvent, ImportStart, Port, type ReconcilePage } from '@norbital-ai/host-api';
 import { Files, Logs, type LogsShape } from '../ports.ts';
@@ -297,7 +297,7 @@ export function conversations(cfg: ConversationsConfig) {
 			.map((w) => ({ ...w, verbs: w.verbs.filter((v) => v !== 'create') }))
 			.filter((w) => w.verbs.length > 0);
 		if (nonCreate.length > 0)
-			queue_events(
+			queue_writes(
 				c,
 				nonCreate,
 				`${c.p(now)}::timestamptz`,

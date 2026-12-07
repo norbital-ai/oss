@@ -2,14 +2,23 @@
 // most 3 s (once per burst) so multi-line messages arrive together before starting a turn.
 // Channel connections (WhatsApp, email, Slack, Discord, Telegram, etc.) use `ChannelTriage`
 // (`conversations/triage.ts`) instead.
-import { Clock, Context, Effect, FiberSet, Layer, Option, RcMap, Schema, Semaphore } from 'effect';
-import { type DecisionRequest, Port, uuidv7 } from '@norbital-ai/host-api';
+import { Clock, Context, Effect, FiberSet, Layer, RcMap, Schema, Semaphore } from 'effect';
+import { type DecisionRequest, uuidv7 } from '@norbital-ai/host-api';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { filesOf, msg as messagePiece, post as postMessage, preview } from '../conversations/store.ts';
+import {
+	askTriage,
+	completenessQuestions,
+	holdLevels,
+	holdSeconds,
+	isPartialDecision,
+	prepareTriageAttachments,
+	WINDOW_ROWS
+} from '../conversations/triage-shared.ts';
 import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
-import { ask, decisionEvent, decisionUsage, failed } from '../decision.ts';
+import { decisionEvent, decisionUsage, failed } from '../decision.ts';
 import type { EngineError } from '../errors.ts';
 import type { EngineManifest } from '../manifest.ts';
 import { Ai, Files, Images, Logs } from '../ports.ts';
@@ -18,7 +27,6 @@ import { enqueue, next_due } from '../runs/queue.ts';
 import { runPiece } from '../runs/rows.ts';
 import { Live, Manifest, RunHandlers, Turns, Wake, type LiveShape } from '../services.ts';
 import { Chain } from '../write/sql.ts';
-import { triageAttachments } from './attachments.ts';
 import { personMessage } from './queue.ts';
 import { FileRef, rowsOf, type As } from './schema.ts';
 import { enqueueTurn, TurnHandlers } from './turns.ts';
@@ -29,19 +37,8 @@ const THROTTLE_RUN = 'agent.triage';
 export const HOLD_MAX_MS = 3000;
 /** A burst nothing decided by then is taken over by the host's queue: the process died, or the decision failed. */
 export const TAKEOVER_MS = 15_000;
-const WINDOW_ROWS = 30;
-/** Below this the decider is guessing, and a guessed hold is only delay. */
-const PARTIAL_MIN_PROBABILITY = 0.7;
 const AGENT_NAME = 'Norbius';
-
-const COMPLETENESS = {
-	complete: 'it can be acted on as sent: a question, request or statement, however short or casual',
-	partial:
-		'it is visibly unfinished: it stops mid-sentence, ends on a connective or a colon, or announces a next part that has not arrived'
-};
-
-/** The score's levels: one per second of hold, so its continuous `score` is the hold in seconds. */
-const HOLD_LEVELS = Array.from({ length: HOLD_MAX_MS / 1000 + 1 }, (_, i) => `${i} s`);
+const HOLD_LEVELS = holdLevels(HOLD_MAX_MS);
 
 type ThrottleConfig = {
 	engine: { manifest: EngineManifest; db: TenantDbShape; live: Pick<LiveShape, 'publish'> };
@@ -240,26 +237,12 @@ export const smartThrottle = Effect.fn('SmartThrottle.make')(function* (cfg: Thr
 			windowRows?.rows ?? []
 		);
 		const at = (r: { readonly at: number }) => new Date(r.at).toISOString();
-		const prepared = yield* triageAttachments(db, { ...cfg.media, logs }, pending, {
-			now,
-			conversation
-		}).pipe(
-			Effect.timeoutOption('4 seconds'),
-			Effect.map((result) => (Option.isSome(result) ? result.value : undefined)),
-			Effect.tapCause(Effect.logWarning),
-			Effect.catch(() => Effect.succeed(undefined))
+		const { attachmentState, imageParts } = yield* prepareTriageAttachments(
+			db,
+			{ ...cfg.media, logs },
+			pending,
+			{ now, conversation }
 		);
-		const attachmentState = (r: (typeof pending)[number]) =>
-			prepared?.get(r.id) ?? {
-				attachments: r.files.map((f) => ({
-					name: f.name ?? 'file',
-					mime: f.mime ?? '',
-					unread: true
-				})),
-				parts: [],
-				unread: r.files.length > 0
-			};
-		const imageParts = pending.flatMap((r) => attachmentState(r).parts);
 		const textState: Json = {
 			directive: preview(m.agent.internal ?? ''),
 			conversation: 'in-app',
@@ -283,34 +266,10 @@ export const smartThrottle = Effect.fn('SmartThrottle.make')(function* (cfg: Thr
 		};
 		const req: DecisionRequest = {
 			state: imageParts.length > 0 ? [JSON.stringify(textState), ...imageParts] : textState,
-			questions: {
-				text: {
-					type: 'choice',
-					instructions:
-						'Read the pending messages as one text, in order, after the earlier ones: has it ended?',
-					criteria: COMPLETENESS
-				},
-				hold: {
-					type: 'score',
-					instructions: 'If it is partial, how many seconds until its next part is likely to arrive?',
-					criteria: HOLD_LEVELS
-				}
-			}
+			questions: completenessQuestions(HOLD_LEVELS)
 		};
 		const decisionStarted = yield* Clock.currentTimeMillis;
-		const d = yield* (cfg.ai === undefined ? Port.unavailable('ai') : ask(cfg.ai, req)).pipe(
-			Effect.catch((error) =>
-				Effect.succeed(
-					error._tag === 'Unavailable'
-						? { kind: 'unavailable' as const, facility: error.facility, reason: error.reason }
-						: {
-								kind: error.kind,
-								message: error.message,
-								...(error.status === undefined ? {} : { status: error.status })
-							}
-				)
-			)
-		);
+		const d = yield* askTriage(cfg.ai, req);
 		const call = uuidv7(),
 			bad = failed(d);
 		yield* decisionUsage(logs, 'triage', req, d, {
@@ -320,11 +279,7 @@ export const smartThrottle = Effect.fn('SmartThrottle.make')(function* (cfg: Thr
 			turn: null,
 			duration_ms: (yield* Clock.currentTimeMillis) - decisionStarted
 		});
-		const text = bad ? undefined : d.answers['text'];
-		const partial =
-			text?.type === 'choice' &&
-			text.choice === 'partial' &&
-			(text.probabilities['partial'] ?? 0) >= PARTIAL_MIN_PROBABILITY;
+		const partial = isPartialDecision(d, bad);
 		const action = partial ? 'wait' : 'respond';
 		const event = {
 			...decisionEvent('triage', { ...req, state: textState }, d),
@@ -344,11 +299,7 @@ export const smartThrottle = Effect.fn('SmartThrottle.make')(function* (cfg: Thr
 			attributes: event
 		});
 		if (action === 'wait') {
-			const score = bad ? undefined : d.answers['hold'];
-			const seconds = Math.min(
-				HOLD_MAX_MS / 1000,
-				Math.max(1, score?.type === 'score' ? score.score : 1)
-			);
+			const seconds = holdSeconds(d, bad, HOLD_MAX_MS);
 			const until = new Date(Date.parse(now) + Math.round(seconds * 1000)).toISOString();
 			const chain = new Chain();
 			chain.params.push(conversation, now, until);

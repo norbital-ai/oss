@@ -34,7 +34,7 @@ import { IdentityRefusal } from '../errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { answer, Chain, GATED, gate } from '../write/sql.ts';
 import { history_piece } from '../write/commit.ts';
-import { enqueue, queue_events, triggers_of, type WriteTrigger } from '../runs/queue.ts';
+import { enqueue, queue_writes, triggers_of, type WriteTrigger } from '../runs/queue.ts';
 import {
 	ADDRESS_HINT,
 	addressKey,
@@ -391,7 +391,7 @@ export function identityHistory(
 	// an update that moves only bookkeeping (`last_seen`, the revision and its stamps) is no event
 	const bookkeeping = "ARRAY['last_seen','revision','updated_at','updated_by']";
 	if (listening.length > 0)
-		queue_events(s, listening, `${s.p(at.toISOString())}::timestamptz`,
+		queue_writes(s, listening, `${s.p(at.toISOString())}::timestamptz`,
 			`(SELECT * FROM ${source} x WHERE x.op <> 'update' OR (x.o - ${bookkeeping}) IS DISTINCT FROM (x.n - ${bookkeeping}))`, depth);
 }
 /** The actor a history row names: `member:<id>` (as the write area's `actor_ref`), or the host. */

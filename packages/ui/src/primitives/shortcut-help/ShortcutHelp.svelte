@@ -68,7 +68,7 @@ shortcuts registered by currently mounted surfaces via `register_shortcut_scope`
 			<div class="flex max-h-[60dvh] flex-col gap-4 overflow-y-auto pr-1">
 				{#each scopes as scope (scope.id)}
 					<section class="flex flex-col gap-1.5" data-shortcut-scope={scope.id}>
-						<h3 class="text-muted-foreground text-xs font-medium tracking-wide uppercase">
+						<h3 class="text-overline">
 							{scope.title}
 						</h3>
 						<ul class="divide-border/60 flex flex-col divide-y">
@@ -78,7 +78,7 @@ shortcuts registered by currently mounted surfaces via `register_shortcut_scope`
 									<span class="flex shrink-0 items-center gap-1">
 										{#each keySteps(entry.keys) as step, i (i)}
 											<kbd
-												class="border-border bg-muted text-foreground inline-flex min-w-5 items-center justify-center rounded border px-1.5 py-0.5 font-mono text-[11px] leading-none font-medium"
+												class="border-border bg-muted text-foreground inline-flex min-w-5 items-center justify-center rounded border px-1.5 py-0.5 font-mono text-micro leading-none font-medium"
 												>{step}</kbd
 											>
 										{/each}

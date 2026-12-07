@@ -146,12 +146,16 @@ export const mattermost: ChatPlatform<'history'> = {
 				}
 			]);
 		};
+		const now = () => host.now?.() ?? Date.now();
+		const inflight = new Set<Promise<void>>();
 		let closed = false,
 			attempt = 0,
-			heard = Date.now(),
+			heard = now(),
 			socket: WebSocket | null = null,
 			timer: ReturnType<typeof setTimeout> | undefined;
 		const open = () => {
+			if (closed) return;
+			timer = undefined;
 			const opened = new WebSocket(`${base.replace(/^http/, 'ws')}/api/v4/websocket`);
 			socket = opened;
 			opened.addEventListener('open', () =>
@@ -160,22 +164,26 @@ export const mattermost: ChatPlatform<'history'> = {
 				)
 			);
 			opened.addEventListener('message', ({ data }) => {
-				heard = Date.now();
-				const work = async () => {
-					const frame = await parseJson(Frame, String(data));
-					if (frame.seq_reply === 1) {
-						if (frame.status !== 'OK') throw new Error('Mattermost refused the socket');
-						attempt = 0;
-					} else await receive(frame);
-				};
-				work().catch((error) => {
-					console.warn('[providers] Mattermost socket handler failed; reconnecting', error);
-					opened.close();
+				heard = now();
+				const task = (async () => {
+					try {
+						const frame = await parseJson(Frame, String(data));
+						if (frame.seq_reply === 1) {
+							if (frame.status !== 'OK') throw new Error('Mattermost refused the socket');
+							attempt = 0;
+						} else await receive(frame);
+					} catch (error) {
+						console.warn('[providers] Mattermost socket handler failed; reconnecting', error);
+						opened.close();
+					}
+				})().finally(() => {
+					inflight.delete(task);
 				});
+				inflight.add(task);
 			});
 			// a connection that fails closes too
 			opened.addEventListener('close', () => {
-				if (closed) return;
+				if (closed || socket !== opened) return;
 				const wait = BACKOFF_MS * 2 ** attempt++ + Math.random() * BACKOFF_MS;
 				timer = setTimeout(open, Math.min(wait, BACKOFF_MAX_MS));
 			});
@@ -183,7 +191,7 @@ export const mattermost: ChatPlatform<'history'> = {
 		open();
 		// a socket that silently died sends no `close`: only a ping that goes unanswered shows it
 		const heartbeat = setInterval(() => {
-			if (Date.now() - heard > SILENT_MS) socket?.close();
+			if (now() - heard > SILENT_MS) socket?.close();
 			else if (socket?.readyState === WebSocket.OPEN)
 				socket.send(JSON.stringify({ seq: 2, action: 'ping' }));
 		}, PING_MS);
@@ -258,6 +266,7 @@ export const mattermost: ChatPlatform<'history'> = {
 				clearInterval(heartbeat);
 				clearTimeout(timer);
 				socket?.close();
+				await Promise.allSettled(inflight);
 			}
 		};
 		return connection;

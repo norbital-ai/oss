@@ -614,7 +614,7 @@ it.live('Table SelectionBar forwards Ask Norbius for row & cell-range selection 
 		element<HTMLButtonElement>(target, '[data-selection] [data-ask-norbius]').click();
 		assert.deepEqual(asked, [{ model: 'orders', ids: ['o1'] }]);
 
-		// Clear row selection and select a 2x2 cell range
+		// Clear row selection and select a 2x2 cell range -> matrix stays selected with no Ask Norbius clutter
 		element<HTMLButtonElement>(target, '[data-select-clear]').click();
 		yield* browser(settle);
 		const firstCell = required(target.querySelectorAll<HTMLTableCellElement>('tbody td[data-column-cell="code"]')[0]);
@@ -624,11 +624,7 @@ it.live('Table SelectionBar forwards Ask Norbius for row & cell-range selection 
 		window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
 		yield* browser(settle);
 
-		element<HTMLButtonElement>(target, '[data-cell-range-bar] [data-ask-norbius]').click();
-		assert.deepEqual(asked[1], {
-			model: 'orders',
-			ids: ['o1', 'o2'],
-			summary: 'orders · 4 cells'
-		});
+		assert.equal(target.querySelector('[data-cell-range-bar] [data-ask-norbius]'), null);
+		assert.equal(target.querySelectorAll('tbody td[data-cell-selected]').length, 4);
 	})
 );

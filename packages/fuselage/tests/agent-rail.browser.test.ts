@@ -163,6 +163,7 @@ const fixture = (preview = false, studio?: () => StudioView) => {
 				answers: [
 					{
 						rows,
+						access: 'writable',
 						inputs: [
 							{
 								id: 'input',
@@ -193,7 +194,7 @@ const fixture = (preview = false, studio?: () => StudioView) => {
 			});
 		const child = children.find((child) => child.id === id);
 		if (child === undefined) throw new Error(`Unexpected rail read: ${String(id)}`);
-		return Response.json({ answers: [{ rows: child.rows, status: child.status }] });
+		return Response.json({ answers: [{ rows: child.rows, status: child.status, access: 'writable' }] });
 	};
 	return fetch;
 };

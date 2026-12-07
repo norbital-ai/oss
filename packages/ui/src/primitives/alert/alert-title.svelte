@@ -17,7 +17,7 @@
 	role="heading"
 	aria-level={level}
 	bind:this={ref}
-	class={cn('mb-1 leading-none font-medium tracking-tight', className)}
+	class={cn('mb-1 leading-none font-medium', className)}
 	{...restProps}
 >
 	{@render children?.()}

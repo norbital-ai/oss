@@ -49,10 +49,10 @@ export const s3Files: (
 		);
 	const [id, secret] = [credential.slice(0, colon), credential.slice(colon + 1)];
 	const credentials = { accessKeyId: id, secretAccessKey: secret, region };
-	const object = (key: string) => {
-		if (!/^[\w-]+(\.\w+)?$/.test(key)) throw new Error('not a file key');
-		return new URL(`${base.pathname.replace(/\/$/, '')}/${key}`, base);
-	};
+	const object = (key: string): Effect.Effect<URL, PortFailure> =>
+		/^[\w-]+(\.\w+)?$/.test(key)
+			? Effect.succeed(new URL(`${base.pathname.replace(/\/$/, '')}/${key}`, base))
+			: Effect.fail(Port.failure('files')(new Error('not a file key')));
 	const call = Effect.fn('s3.request')(function* (
 		method: 'PUT' | 'GET' | 'DELETE' | 'POST',
 		key: string,
@@ -60,10 +60,7 @@ export const s3Files: (
 		mime?: string,
 		query: Readonly<Record<string, string>> = {}
 	) {
-		const url = yield* Effect.try({
-			try: () => object(key),
-			catch: Port.failure('files')
-		});
+		const url = yield* object(key);
 		const signed = sign_s3_v4({
 			credentials,
 			method,
@@ -116,7 +113,7 @@ export const s3Files: (
 			}),
 		url: (key, expiresInS) =>
 			Effect.gen(function* () {
-				const url = yield* Effect.try({ try: () => object(key), catch: Port.failure('files') });
+				const url = yield* object(key);
 				return sign_s3_v4({
 					credentials,
 					method: 'GET',

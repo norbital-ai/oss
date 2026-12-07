@@ -9,6 +9,7 @@ import { request as httpsRequest } from 'node:https';
 import { Duration, Effect, type Scope } from 'effect';
 import { DOWNLOAD, type Downloaded, FacilityFailure, media_type, type PortFailure } from '../index.ts';
 import { pinned_lookup, public_destination, type Address } from './net.ts';
+import { upstreamFailure } from './worker.ts';
 
 /** Where a download streams: an upload begun once the body is media, its parts in order, then completed or aborted. */
 export type DownloadSink<U> = {
@@ -30,11 +31,7 @@ export type DownloadOptions = {
 /** A part is sent once it reaches this size (S3's smallest part but the last). */
 const DOWNLOAD_PART_BYTES = 5 * 1024 * 1024;
 
-const upstream = (error: unknown) =>
-	new FacilityFailure({
-		kind: 'upstream',
-		message: error instanceof Error ? error.message : 'the download failed'
-	});
+const upstream = (error: unknown) => upstreamFailure(error, 'the download failed');
 const decoded = (text: string): string => {
 	try {
 		return decodeURIComponent(text);

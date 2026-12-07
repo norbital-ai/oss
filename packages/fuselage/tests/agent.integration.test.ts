@@ -475,7 +475,7 @@ const build = (
 				);
 				const connection = yield* Deferred.await(hello);
 				yield* live.register(connection, 'messages', {
-					read: { kind: 'transcript', model: 'sys_message', conversation, thread: false }
+					read: { kind: 'transcript', model: 'sys_message', conversation, access: 'writable' }
 				});
 				yield* live.register(connection, 'conversations', {
 					read: { kind: 'conversations', model: 'sys_conversation', member }

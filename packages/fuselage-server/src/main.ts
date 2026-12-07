@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { Console, Effect, Layer, Option } from 'effect';
+import { Config, Console, Effect, FileSystem, Layer, Option, Schema } from 'effect';
 import { Argument, Command, Flag } from 'effect/cli';
 import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
 import * as NodeServices from '@effect/platform-node/NodeServices';
@@ -46,6 +46,7 @@ const command = Command.make(
 	(flags) =>
 		Effect.gen(function* () {
 			const root = resolve(flags.workspace);
+			const draftDir = yield* Config.option(Config.String('FUSELAGE_DRAFT_DIR'));
 			yield* Layer.launch(
 				ServerLive({
 					workspace: root,
@@ -55,13 +56,24 @@ const command = Command.make(
 					port: flags.port,
 					trustProxy: Option.isNone(flags.trustProxy) ? [] : yield* cidrs(flags.trustProxy.value),
 					...(Option.isNone(flags.founder) ? {} : { founder: flags.founder.value }),
-					...(Option.isNone(flags.seed) ? {} : { seed: flags.seed.value })
+					...(Option.isNone(flags.seed) ? {} : { seed: flags.seed.value }),
+					...(Option.isNone(draftDir) ? {} : { draftDir: draftDir.value })
 				})
 			);
 		})
 );
+const PackageVersion = Schema.fromJsonString(Schema.Struct({ version: Schema.String }));
+const readVersion = Effect.flatMap(FileSystem.FileSystem, (fs) =>
+	fs
+		.readFileString(fileURLToPath(new URL('../package.json', import.meta.url)))
+		.pipe(
+			Effect.flatMap(Schema.decodeUnknownEffect(PackageVersion)),
+			Effect.map(({ version }) => version)
+		)
+);
 export const main = (argv: readonly string[]) =>
-	Command.runWith(command, { version: '1.0.0' })(argv).pipe(
+	readVersion.pipe(
+		Effect.flatMap((version) => Command.runWith(command, { version })(argv)),
 		Effect.as(0),
 		Effect.catchTag('ServerError', (error) => Console.error(error.message).pipe(Effect.as(1))),
 		Effect.catch((error) => Console.error(error).pipe(Effect.as(2)))

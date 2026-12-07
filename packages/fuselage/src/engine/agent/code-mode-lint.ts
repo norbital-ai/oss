@@ -1,6 +1,8 @@
 // Code Mode pure-JS core (cell-safe, zero Node/TypeScript imports):
 // direct tool filter, permission-scope derivation, typed SDK `.d.ts` generator, and result static linter.
 import type { Json } from '../../decl/values.ts';
+import { tables_of } from '../../protocol/catalog.ts';
+import { exposed } from '../access/authority.ts';
 import { layered, layers, type EngineManifest } from '../manifest.ts';
 import { isObj } from './json.ts';
 import type { AgentTool } from './tools/types.ts';
@@ -23,6 +25,7 @@ export const CODE_MODE_DIRECT_TOOLS: ReadonlySet<string> = new Set([
 	'wait',
 	'update_plan',
 	'connect',
+	'walkthrough',
 	'workspace_read',
 	'workspace_grep',
 	'workspace_glob',
@@ -47,6 +50,7 @@ export const CODE_MODE_SCRIPT_EXCLUDED: ReadonlySet<string> = new Set([
 	'wait',
 	'update_plan',
 	'connect',
+	'walkthrough',
 	'workspace_write',
 	'workspace_edit',
 	'workspace_patch',
@@ -310,7 +314,8 @@ const SYSTEM_WRITE_CALLABLES = [
 const SYSTEM_BASE_FIELDS = ['id', 'revision', 'created_at', 'updated_at', 'created_by', 'updated_by'] as const;
 
 function fieldKindToTs(
-	field: EngineManifest['models'][string]['fields'][string] | undefined
+	field: { readonly kind: string; readonly many?: boolean; readonly values?: readonly string[] } | undefined,
+	forRow = false
 ): string {
 	if (field === undefined) return 'any';
 	switch (field.kind) {
@@ -320,9 +325,17 @@ function fieldKindToTs(
 		case 'currency':
 		case 'seq':
 			return 'string | null';
-		case 'ref':
+		case 'ref': {
+			const many = field.many === true;
+			if (forRow) {
+				return many
+					? 'Array<string | Record<string, any>> | string | null'
+					: 'string | Record<string, any> | null';
+			}
+			return many ? 'Array<string> | string | null' : 'string | null';
+		}
 		case 'file': {
-			const many = 'many' in field && field.many === true;
+			const many = field.many === true;
 			return many ? 'Array<string> | string | null' : 'string | null';
 		}
 		case 'number':
@@ -336,7 +349,7 @@ function fieldKindToTs(
 			return 'boolean | null';
 		case 'enum':
 		case 'state': {
-			const values = 'values' in field ? field.values : undefined;
+			const values = field.values;
 			if (Array.isArray(values) && values.length > 0) {
 				return `${values.map((v) => JSON.stringify(v)).join(' | ')} | null`;
 			}
@@ -362,6 +375,8 @@ function buildManifestTypes(manifest: EngineManifest): {
 } {
 	const full = layered(manifest);
 	const layerTargets = layers(manifest);
+	// Single source of truth: `tables_of` + `exposed` match `catalog()` / `describe_workspace` / runtime queries.
+	const tables = tables_of(manifest.models, manifest.relationships);
 	const modelNames = Object.keys(full.models).sort();
 	const rowEntries: string[] = [];
 	const fieldUnionEntries: string[] = [];
@@ -369,11 +384,32 @@ function buildManifestTypes(manifest: EngineManifest): {
 	const actEntries: string[] = [];
 	const actCallables: string[] = [];
 
+	// Relations per model (own + inverse) so nested child keys are allowed on act payloads.
+	const relsByModel = new Map<string, Set<string>>();
+	for (const [key, rel] of Object.entries(full.relationships ?? {})) {
+		const dot = key.indexOf('.');
+		if (dot > 0) {
+			const from = key.slice(0, dot);
+			const name = key.slice(dot + 1);
+			const set = relsByModel.get(from) ?? new Set<string>();
+			set.add(name);
+			relsByModel.set(from, set);
+		}
+		if (rel.inverse !== undefined) {
+			const targets = typeof rel.to === 'string' ? [rel.to] : rel.to;
+			for (const to of targets) {
+				const set = relsByModel.get(to) ?? new Set<string>();
+				set.add(rel.inverse);
+				relsByModel.set(to, set);
+			}
+		}
+	}
+
 	const allModelFields = (modelName: string): string[] => {
-		const m = full.models[modelName];
-		if (m === undefined) return [...SYSTEM_BASE_FIELDS];
-		const fieldNames = Object.keys(m.fields).sort();
-		const computedNames = Object.keys(m.computed ?? {}).sort();
+		const table = tables[modelName];
+		if (table === undefined) return [...SYSTEM_BASE_FIELDS];
+		const fieldNames = Object.keys(table.fields).sort();
+		const computedNames = Object.keys(table.computed ?? {}).sort();
 		return [...new Set([...SYSTEM_BASE_FIELDS, ...fieldNames, ...computedNames])];
 	};
 
@@ -401,32 +437,11 @@ function buildManifestTypes(manifest: EngineManifest): {
 		return `(${base} & { ${childProps.join('; ')} })`;
 	};
 
-	// Relations per model so nested child keys are allowed on act payloads
-	const relsByModel = new Map<string, Set<string>>();
-	for (const [key, rel] of Object.entries(full.relationships ?? {})) {
-		const dot = key.indexOf('.');
-		if (dot > 0) {
-			const from = key.slice(0, dot);
-			const name = key.slice(dot + 1);
-			const set = relsByModel.get(from) ?? new Set<string>();
-			set.add(name);
-			relsByModel.set(from, set);
-		}
-		if (rel.inverse !== undefined) {
-			const targets = typeof rel.to === 'string' ? [rel.to] : rel.to;
-			for (const to of targets) {
-				const set = relsByModel.get(to) ?? new Set<string>();
-				set.add(rel.inverse);
-				relsByModel.set(to, set);
-			}
-		}
-	}
-
 	for (const name of modelNames) {
-		const model = full.models[name];
-		if (model === undefined) continue;
-		const fieldNames = Object.keys(model.fields).sort();
-		const computedNames = Object.keys(model.computed ?? {}).sort();
+		const table = tables[name];
+		if (table === undefined) continue;
+		const fieldNames = Object.keys(table.fields).sort();
+		const computedNames = Object.keys(table.computed ?? {}).sort();
 		const allFieldNames = allModelFields(name);
 		const safeModel = safeKey(name);
 
@@ -435,7 +450,7 @@ function buildManifestTypes(manifest: EngineManifest): {
 			'revision?: number',
 			'created_at?: string',
 			'updated_at?: string',
-			...fieldNames.map((f) => `${safeKey(f)}?: ${fieldKindToTs(model.fields[f])}`),
+			...fieldNames.map((f) => `${safeKey(f)}?: ${fieldKindToTs(table.fields[f], true)}`),
 			...computedNames.map((f) => `${safeKey(f)}?: any`),
 			'[relation: string]: any'
 		];
@@ -446,8 +461,8 @@ function buildManifestTypes(manifest: EngineManifest): {
 		if (exp !== undefined) {
 			const rootNode = makeNode();
 			const targets = layerTargets[name] ?? {};
-			for (const outputLayers of Object.values(exp.outputs)) {
-				for (const [layerPath, spec] of Object.entries(outputLayers)) {
+			for (const [outputName, outputLayers] of Object.entries(exp.outputs)) {
+				for (const layerPath of Object.keys(outputLayers)) {
 					const parts = layerPath.split('.');
 					if (parts[0] !== name) continue;
 					let cur = rootNode;
@@ -460,11 +475,8 @@ function buildManifestTypes(manifest: EngineManifest): {
 						cur = next;
 					}
 					const targetModel = targets[layerPath] ?? name;
-					const allowed =
-						spec.fields === 'all'
-							? allModelFields(targetModel)
-							: [...SYSTEM_BASE_FIELDS, ...spec.fields];
-					for (const f of allowed) cur.fields.add(f);
+					for (const f of SYSTEM_BASE_FIELDS) cur.fields.add(f);
+					for (const f of exposed(manifest, name, layerPath, targetModel, outputName)) cur.fields.add(f);
 				}
 			}
 			readRequestEntries.push(
@@ -478,12 +490,12 @@ function buildManifestTypes(manifest: EngineManifest): {
 
 		// Only advertise workspace-declared callables in promptSummary; system models keep their explicit list below.
 		const workspaceExp = manifest.exposures[name];
-		const rels = [...(relsByModel.get(name) ?? [])];
+		const rels = [...(relsByModel.get(name) ?? [])].filter((r) => !(r in table.fields));
 		const writeProps = [
 			'$id?: string',
 			'id?: string',
 			'revision?: number',
-			...fieldNames.map((f) => `${safeKey(f)}?: ${fieldKindToTs(model.fields[f])}`),
+			...fieldNames.map((f) => `${safeKey(f)}?: ${fieldKindToTs(table.fields[f])}`),
 			...rels.map((r) => `${safeKey(r)}?: any`)
 		];
 		const targetType = '{ id: string; revision?: number; [k: string]: any }';
@@ -600,6 +612,9 @@ export function buildSdkDeclarations(
 			checkerMethod = `  readonly act: (${manifestTypes.actParam}) => ${KNOWN_RETURNS['act']};`;
 		} else if (t.name === 'run' && manifestTypes?.runParam !== undefined) {
 			checkerMethod = `  readonly run: (${manifestTypes.runParam}) => Promise<any>;`;
+		} else if (t.name === 'workspace_read') {
+			checkerMethod =
+				'  readonly workspace_read: { (input: { path: string; offset?: undefined; limit?: undefined }): Promise<{ path: string; content: string; lines: number }>; (input: { path: string; offset?: number; limit?: number }): Promise<string> };';
 		} else {
 			const paramSig =
 				COMPACT_PARAM_OVERRIDES[t.name] ??
@@ -611,7 +626,10 @@ export function buildSdkDeclarations(
 		const promptParam =
 			COMPACT_PARAM_OVERRIDES[t.name] ??
 			`input${OPTIONAL_ONLY_INPUT(t.input) ? '?' : ''}: ${jsonSchemaToTs(t.input)}`;
-		const promptRet = KNOWN_RETURNS[t.name] ?? 'Promise<any>';
+		const promptRet =
+			t.name === 'workspace_read'
+				? 'Promise<{ path: string; content: string; lines: number }> (unpaged file) | Promise<string> (with offset/limit or dir)'
+				: (KNOWN_RETURNS[t.name] ?? 'Promise<any>');
 		const firstLine = t.description.split('\n')[0]?.trim().slice(0, 120) ?? '';
 		const expr = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(t.name)
 			? `tools.${t.name}`
@@ -660,14 +678,14 @@ export function buildSdkDeclarations(
 		'## Code Mode tools (call via `tools` inside `run_js`; all methods are async and throw on error; TypeScript syntax allowed and statically checked against the workspace schema before execution):',
 		...promptLines,
 		'Exact tool call shapes (return values are unwrapped directly — NO `.result` wrapper):',
-		'- Read models or ledger roots (`"$logs"`, `"$runs"`, `"$approvals"`, `"$audit"`): `const { companies, "$logs": logs } = await tools.read({ request: { companies: { fields: ["name"], owner: { fields: ["name"] }, limit: 100 }, "$logs": { level: "error", limit: 20 } } });` → each root is `{ rows, next, total? }`.',
-		'- Relations vs scalar `fields`: `fields: [...]` accepts ONLY scalar/computed columns — NEVER relation/ref names (`owner`, `company`, `company_id`, `team`), and NEVER combine `fields` with `aggregate` on the same layer (`aggregate` answers measures, not rows; a normal read already returns `total`). Request linked records as nested sibling keys declared in the model output (e.g. `projects: { fields: ["name", "status"], company: { fields: ["name"] } }`).',
-		'- Ledger query filters & row shapes (ledgers NEVER accept `fields`): `$logs` filters `{ level?, text?, run?, automation?, conversation?, since?, until?, limit?, after? }` → `{ at, level, event, attributes, run, conversation }`; `$runs` filters `{ id?, automation?, status?, cause?, since?, until?, limit?, after? }` (use `status`, NOT `state`) → `{ id, automation, status, cause, started_at, finished_at, error }`; `$audit` filters `{ id?, text?, actor_id?, category?, action?, status?, model?, record?, run?, since?, until?, limit?, after? }`; `$approvals` filters `{ model?, ids?, all? }`.',
+		'- Read models & ledger roots in ONE call (`"$logs"`, `"$runs"`, `"$approvals"`, `"$audit"`): combine all independent models and ledgers into a SINGLE `tools.read({ request: { companies: { fields: ["name"], owner: { fields: ["name"] }, limit: 100 }, "$runs": { automation: "name", limit: 20 }, "$logs": { level: "error", limit: 20 } } })` — never split independent roots across multiple `tools.read` calls or separate turns. Each root returns `{ rows, next, total? }`.',
+		'- Relations vs `fields`: `fields: [...]` accepts scalar, computed, and exposed own FK columns (returning the FK id string — NEVER inverse/many relation names or unexposed columns), and NEVER combine `fields` with `aggregate` on the same layer (`aggregate` answers measures, not rows; a normal read already returns `total`). Request linked record fields as nested sibling keys declared in the model output (e.g. `projects: { fields: ["name", "status"], company: { fields: ["name"] } }`).',
+		'- Ledger query filters & row shapes (ledgers take FLAT filter keys directly — NEVER `where`, `fields`, `order_by`, or `state`): `$logs` `{ level?, text?, run?, automation?, conversation?, since?, until?, limit?, after? }` → `{ at, level, event, attributes, run, conversation }`; `$runs` `{ id?, automation?, status?, cause?, since?, until?, limit?, after? }` (use `status`, NOT `state`) → `{ id, automation, status, cause, started_at, finished_at, error }`; `$audit` `{ id?, text?, actor_id?, category?, action?, status?, model?, record?, run?, since?, until?, limit?, after? }`; `$approvals` `{ model?, ids?, all? }`.',
 		'- Batch writes via `tools.act`: `await tools.act({ acts: { "<model>.create": [{ field: value }], "<model>.update": [{ target: { id, revision }, set: { field: value } }], "<model>.delete": [{ target: { id, revision } }] } });` — for file fields, always pass the stored file UUID `id` (never a filename).',
 		...(actKeysLine ? [`- ${actKeysLine}`] : []),
 		'- Files, OCR, skills & documents: `tools.read_file({ id })` reads/attaches uploaded PDFs, images, spreadsheets, and docs; image bytes are side-channeled directly into your next step\'s vision input (with automatic 2×2 high-res quadrant tiles, never inside JS variables). For dense fine print (vendor addresses, tax/GST registration numbers, small tables), zoom with `tools.read_file({ id, crops: [[left, top, right, bottom]] })` (0..1 coords) before reporting. `tools.document({ to: "pdf"|"docx"|"pptx", name, markdown })` generates polished documents; `const dl = await tools.download({ url })` saves public URLs (`dl.file` is the file id); load skills via `tools.skill({ requests: [{ name: "research" }] })` WITHOUT guessing section names (omit `sections` to read the whole skill); returning `{ files: [{ name, text | base64 }] }` from `run_js` also stores files.',
 		'- Multi-line input blocks: put raw multi-line markdown or text (e.g. for `tools.document`) in `// @input: <name> <<\'END\'` ... `END` and read it as `inputs.<name>` with no escaping needed. Always edit workspace source files with your direct file-edit tools (`workspace_edit`/`workspace_write`/`workspace_patch`/`workspace_move`), never inside `run_js`.',
-		'Composition & efficiency: call `describe_workspace` first before querying unfamiliar models or summarizing workspace models/policies/automations; when scanning >3 source files to audit/summarize them, batch `tools.workspace_read` with `Promise.all` inside ONE `run_js` script and return compact summaries instead of emitting dozens of individual direct `workspace_read` calls; parallelize independent reads/fetches inside ONE `run_js` script with `Promise.all` or `Promise.allSettled`; when delegating parallel work, spawn multiple root `task` calls in the same step and never poll them in a loop.',
+		'Composition & efficiency: ALWAYS prefer composing multi-step host calls inside ONE `run_js` script over spamming separate tool calls turn-by-turn. Call `describe_workspace` first before querying unfamiliar models or summarizing workspace models/policies/automations; coalesce all independent model + ledger reads into ONE `tools.read({ request: { ... } })`; include every field you expect to inspect on the first read and filter/join/slice in JS (avoid re-reading the same file or table in a later turn); parallelize independent `tools.workspace_read`, `tools.workspace_grep`, `tools.describe_workspace`, `tools.web_search`, `tools.read_file`, or HTTP fetches with `Promise.all` / `Promise.allSettled` inside ONE `run_js` script; when delegating parallel work, spawn multiple root `task` calls in the same step and never poll them in a loop.',
 		'Static lint rules enforced before running: await/return every `tools.*` call; never call mutating writes inside loops (batch into one `tools.act({ acts: { "<model>.create": [...] } })`); no empty catch; prefer an explicit `return` (or final top-level expression) with a compact filtered/aggregated JSON result (≤24 KiB).',
 		'Permission pause: whenever a script encounters an unapproved confirmation-gated call (`tools.act`, `tools.run`, `tools.decide`, `tools.invite`, `http` send, `tools.mcp__*`), `run_js` pauses at the host bridge with the exact concrete payload and asks the user to Approve once or Allow similar for this session; already-allowed scopes run through automatically without pausing.'
 	].join('\n');

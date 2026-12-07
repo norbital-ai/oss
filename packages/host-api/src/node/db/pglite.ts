@@ -220,18 +220,13 @@ const dump = Effect.gen(function* () {
 	});
 	return blob;
 });
-let pristineDump: Effect.Effect<Blob, DbError> | undefined;
-const pristine = Effect.suspend(() =>
-	pristineDump === undefined
-		? Effect.map(Effect.cached(dump), (cached) => (pristineDump ??= cached))
-		: Effect.succeed(pristineDump)
-);
-
+/** Shared Effect-cached pristine dump (immutable Blob, coalesced across concurrent callers and scopes). */
+const cachedDump = Effect.runSync(Effect.cached(dump));
 /** One initdb per machine and PGlite build: an in-memory database starts from this dump (~13× cheaper than initdb). */
 export class Pristine extends Context.Service<Pristine, Effect.Effect<Blob, DbError>>()(
 	'host-api/PglitePristine'
 ) {
-	static readonly layer = Layer.effect(Pristine, pristine);
+	static readonly layer = Layer.succeed(Pristine, cachedDump);
 }
 
 /**

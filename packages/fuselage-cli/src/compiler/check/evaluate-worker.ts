@@ -6,16 +6,15 @@ import { parentPort, workerData } from 'node:worker_threads';
 import * as Schema from 'effect/Schema';
 // the hooks alone: the `./node` barrel loads every port (PGlite, the bundler, the type service) into each worker
 import { asset_hook, digest, random_stream } from '@norbital-ai/host-api/node/guest-hooks';
+import { freezeContext, serializeDeclarations } from './evaluate-helpers.ts';
 import type { EvaluateOutput } from './index.ts';
 
 const Input = Schema.Struct({
 	prelude: Schema.String,
-	freeze: Schema.String,
 	script: Schema.String,
-	serialize: Schema.String,
 	assets: Schema.optionalKey(Schema.Record(Schema.String, Schema.Uint8Array))
 });
-/** What `fuselage check` hands the worker: the texts it evaluates in order, and the guest's `?bytes` assets. */
+/** What `fuselage check` hands the worker: the prelude, module script, and the guest's `?bytes` assets. */
 export type EvaluateInput = typeof Input.Type;
 
 const port = parentPort;
@@ -113,15 +112,15 @@ try {
 	const prelude = evaluate(`(function ($0, $1, $2, $3) {\n${input.prelude}\n})`);
 	if (typeof prelude !== 'function') throw new Error('the guest prelude is not a function');
 	prelude(() => {}, random_stream('fuselage:check'), digest, asset_hook(input.assets));
-	evaluate(input.freeze);
+	freezeContext();
 	const before = reference();
 	const from = cpu();
-	Reflect.set(globalThis, '__ns', evaluate(input.script));
+	const ns = evaluate(input.script);
 	// the module's microtasks drain before its CPU is read, as a guest turn drains them
 	await new Promise((resolve) => turn(resolve));
 	const cpuMs = ms(cpu(from));
 	answer({
-		json: String(evaluate(input.serialize)),
+		json: serializeDeclarations(ns),
 		cpuMs,
 		referenceMs: Math.min(before, reference())
 	});

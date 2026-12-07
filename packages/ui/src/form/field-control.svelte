@@ -128,7 +128,7 @@
 					>{/if}
 			</svelte:element>
 			{#if showDirty}<span
-					class="size-1.5 shrink-0 rounded-full bg-amber-500"
+					class="size-1.5 shrink-0 rounded-full bg-warning"
 					title={t('unsaved')}
 					aria-label={t('unsaved')}
 					data-field-dirty-mark

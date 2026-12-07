@@ -19,7 +19,9 @@ import {
 } from './helpers.ts';
 import { GENERATED, HIT_CHARS, type AddTool, type ToolContext } from './types.ts';
 
-export function visibleSource(x: ToolContext): WorkspacePort | undefined {
+export function visibleSource(
+	x: Pick<ToolContext, 'authority' | 'draft' | 'workspace'>
+): WorkspacePort | undefined {
 	const a = x.authority;
 	const ws = x.draft ?? x.workspace;
 	if (ws === undefined) return undefined;
@@ -35,7 +37,7 @@ export function visibleSource(x: ToolContext): WorkspacePort | undefined {
 }
 
 export function bindSourceTools(
-	x: ToolContext,
+	x: Pick<ToolContext, 'authority' | 'search'>,
 	source: WorkspacePort | undefined,
 	add: AddTool
 ): void {

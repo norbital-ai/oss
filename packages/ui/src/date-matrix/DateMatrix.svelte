@@ -1022,7 +1022,7 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 				{#if isReadonlyTable}
 					<span
 						data-view-locked
-						class="border-border bg-muted/50 text-muted-foreground inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium"
+						class="border-border bg-muted/50 text-muted-foreground inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-micro font-medium"
 					>
 						<Glyph name="lock" class="size-2.5 shrink-0" />
 						<span>Read-only</span>
@@ -1145,7 +1145,7 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 								{/if}
 							</div>
 							{#if col.sublabel}
-								<div class="text-[10px] font-normal opacity-75">{col.sublabel}</div>
+								<div class="text-tiny font-normal opacity-75">{col.sublabel}</div>
 							{/if}
 						</th>
 					{/each}
@@ -1157,7 +1157,7 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 						<td class="bg-card sticky left-0 z-10 border-r px-3 py-1">
 							<div class="truncate text-[13px] font-medium">{row.label}</div>
 							{#if row.sublabel}
-								<div class="text-muted-foreground truncate text-[11px]">{row.sublabel}</div>
+								<div class="text-muted-foreground truncate text-micro">{row.sublabel}</div>
 							{/if}
 						</td>
 						{#each columns as col, c (col.id)}
@@ -1276,7 +1276,7 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 										]}
 									/>
 								{:else if badgeClass !== null}
-									<span class={['inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium', badgeClass]}>
+									<span class={['inline-flex items-center rounded px-1.5 py-0.5 text-micro font-medium', badgeClass]}>
 										{val}
 									</span>
 								{:else}
@@ -1333,7 +1333,7 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 						]}
 					>
 						<span>{col.label}</span>
-						{#if col.sublabel}<span class="text-[10px] opacity-75">{col.sublabel}</span>{/if}
+						{#if col.sublabel}<span class="text-tiny opacity-75">{col.sublabel}</span>{/if}
 					</button>
 				{/each}
 			</div>
@@ -1391,7 +1391,7 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 					</Button>
 				{/if}
 				{#if rangeSummary.locked > 0}
-					<span class="inline-flex items-center gap-1 text-[11px] tabular-nums">
+					<span class="inline-flex items-center gap-1 text-micro tabular-nums">
 						<Glyph name="lock" class="size-2.5 opacity-70" />
 						{rangeSummary.locked} locked
 					</span>

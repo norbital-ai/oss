@@ -15,6 +15,8 @@ export function layoutPdf({
 }): Converter {
 	const lane = Semaphore.makeUnsafe(1);
 	const failed = () => new ConversionFailed({ message: 'The layout PDF could not be rendered.' });
+	const logFailure = (stage: string) => (cause: unknown) =>
+		Effect.logWarning(`layoutPdf ${stage} failed`, cause).pipe(Effect.andThen(Effect.fail(failed())));
 	const render = Effect.fn('Convert.layoutPdf')(function* (request: Request) {
 		if (request.from !== 'layout-html' || request.to !== 'pdf')
 			return yield* new ConversionFailed({ message: 'Layout HTML requires PDF.' });
@@ -31,8 +33,8 @@ export function layoutPdf({
 						)
 					});
 				},
-				catch: failed
-			}),
+				catch: (cause) => cause
+			}).pipe(Effect.catch(logFailure('launch'))),
 			(browser) =>
 				Effect.tryPromise({
 					try: async () => {
@@ -72,10 +74,22 @@ export function layoutPdf({
 							})
 						);
 					},
-					catch: failed
-				}),
-			(browser) => Effect.promise(() => browser.close().catch(() => {}))
-		).pipe(Effect.timeoutOrElse({ duration: timeoutMs, orElse: () => Effect.fail(failed()) }));
+					catch: (cause) => cause
+				}).pipe(Effect.catch(logFailure('render'))),
+			(browser) =>
+				Effect.tryPromise({ try: () => browser.close(), catch: (cause) => cause }).pipe(
+					Effect.tapCause(Effect.logWarning),
+					Effect.ignore
+				)
+		).pipe(
+			Effect.timeoutOrElse({
+				duration: timeoutMs,
+				orElse: () =>
+					Effect.logWarning(`layoutPdf timed out after ${timeoutMs} ms`).pipe(
+						Effect.andThen(Effect.fail(failed()))
+					)
+			})
+		);
 	});
 	return (request) => lane.withPermit(render(request));
 }

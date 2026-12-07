@@ -1,7 +1,7 @@
 // The agent catalogue coordinator: binds native tools, file/source tools, run_js, sub-agents,
 // MCP servers and host tools under the current actor and audience.
 import { Effect, Option, Result, Schema } from 'effect';
-import { Port, SKILL_FILE } from '@norbital-ai/host-api';
+import { Port } from '@norbital-ai/host-api';
 import type { Json } from '../../decl/values.ts';
 import { readsAny } from '../access/authority.ts';
 import { confirmed_send } from '../conversations/status.ts';
@@ -16,7 +16,7 @@ import {
 	CODE_MODE_SCRIPT_EXCLUDED
 } from './code-mode-lint.ts';
 import { hiddenEditToolsForModel } from './model-policy.ts';
-import { BOUNDS, filesOf, size } from './context.ts';
+import { filesOf } from './context.ts';
 import { isList, isObj } from './json.ts';
 import { ambient, authorOf } from './schema.ts';
 import {
@@ -24,7 +24,6 @@ import {
 	agentReadTool,
 	connectTool,
 	decideTool,
-	describeTool,
 	fixedTools,
 	geocodeTool,
 	historyTool,
@@ -32,34 +31,29 @@ import {
 	offers,
 	readMessagesTool,
 	runAutomationTool,
-	skillTool,
 	syncTool,
-	updatePlanTool
+	updatePlanTool,
+	walkthroughTool
 } from './tools/definitions.ts';
 import { bindFileTools, canRead, inputOfFile, sourceFile } from './tools/files.ts';
 import {
 	callablesFor,
 	decodeView,
-	documentAnswer,
 	err,
 	guard,
 	ok,
 	readOutputs,
-	readPaths,
 	receipt,
 	requestId,
-	section,
-	skillOf,
-	sweeping,
-	textAnswer
+	sweeping
 } from './tools/helpers.ts';
 import { bindContributedTools } from './tools/host.ts';
 import { jobFailed } from './tools/jobs.ts';
 import {
+	bindDescribeWorkspaceTool,
+	bindSkillTool,
 	catalogueIndex,
-	describeWorkspace,
 	ledgerRoots,
-	messageCatalogue,
 	readAs,
 	readTool,
 	withExtras
@@ -238,71 +232,25 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 			return { result: merge('result'), full: merge('full'), bounded: true };
 		});
 
-	add(describeTool, function* (i) {
-		const names = i.names ?? [];
-		const setup = !names.includes('system')
-			? undefined
-			: !x.inApp || x.child || !a.admin || a.actor.kind !== 'member' || a.actor.external
-				? 'system: nothing you may set up.'
-				: yield* Effect.map(
-						x.engine.db.read([
-							{
-								text: `SELECT i.id, i.name, i.integration,
-									coalesce((SELECT array_agg(ec.envoy::text ORDER BY ec.envoy) FROM sys_envoy_channel ec WHERE ec.integration = i.id AND ec.active), ARRAY[]::text[]) AS envoys
-									FROM sys_integration i ORDER BY i.name`,
-								params: []
-							},
-							{
-								text: 'SELECT id, name, audience, policies, active FROM sys_envoy ORDER BY name',
-								params: []
-							}
-						]),
-						([connected, envoys]) =>
-							[
-								'# System',
-								`connections: ${JSON.stringify(connected?.rows ?? [])}`,
-								`envoys: ${JSON.stringify(envoys?.rows ?? [])}`,
-								`secrets: ${Object.keys(e.manifest.workspace.secrets ?? {}).join(', ') || 'none'}`,
-								`mcp: ${Object.keys(e.manifest.mcp).join(', ') || 'none'}`
-							].join('\n')
-					);
-		if (setup !== undefined && names.length === 1) return ok(setup);
-		const workspace = x.workspace;
-		const source =
-			workspace === undefined
-				? null
-				: yield* Port.attempt('workspace', () => workspace.read('src/i18n/+messages.ts')).pipe(
-						Effect.tapCause(Effect.logWarning),
-						Effect.orElseSucceed(() => null)
-					);
-		const roots =
-			names.length > 0 ? [] : readPaths(e.manifest, a).filter((path) => !path.includes('.'));
-		const counted =
-			roots.length === 0 || read === undefined
-				? undefined
-				: yield* read.run({
-						request: Object.fromEntries(roots.map((root) => [root, { limit: 1 }]))
-					});
-		const whole =
-			counted === undefined || !('result' in counted)
-				? undefined
-				: 'full' in counted
-					? counted.full
-					: counted.result;
-		const totals = new Map(
-			roots.flatMap((root) => {
-				const total = isObj(whole) && isObj(whole[root]) ? whole[root]['total'] : undefined;
-				return typeof total === 'number' ? [[root, total] as const] : [];
-			})
-		);
-		const described = describeWorkspace(
-			e.manifest,
-			a,
-			messageCatalogue(source),
-			names.filter((name) => name !== 'system'),
-			totals
-		);
-		return ok(setup === undefined ? described : `${described}\n\n${setup}`);
+	bindDescribeWorkspaceTool(x, read, add);
+
+	add(walkthroughTool, function* (i) {
+		if (
+			!x.inApp ||
+			x.child ||
+			x.conv.owner === null ||
+			x.conv.integration !== null ||
+			x.conv.envoy !== null ||
+			x.conv.run != null ||
+			!staff
+		)
+			return err('Walkthroughs are only available in an active in-app workspace tab.');
+		if (a.preview !== undefined)
+			return err('Walkthroughs are unavailable while previewing another role.');
+		const goal = i.goal.trim();
+		if (goal === '') return err('Give a non-empty goal for the walkthrough.');
+		if (goal.length > 600) return err('Keep the walkthrough goal within 600 characters.');
+		return ok({ walkthrough: true, goal });
 	});
 
 	const sync_controls =
@@ -572,223 +520,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 		});
 	}
 
-	const skills = Object.entries(x.skills);
-	if (skills.length > 0) {
-		type SkillReq = {
-			readonly name: string;
-			readonly section?: string | undefined;
-			readonly sections?: readonly string[] | undefined;
-			readonly file?: string | undefined;
-			readonly files?: readonly string[] | undefined;
-		};
-		const readOneSkill = Effect.fn('AgentTool.skillOne')(function* (req: SkillReq) {
-			const t = skills.find(([n]) => n === req.name)?.[1];
-			if (t === undefined)
-				return err(`No skill '${req.name}'. Skills: ${skills.map(([n]) => n).join(', ')}`);
-			const modes = [
-				req.file !== undefined,
-				req.files !== undefined,
-				req.section !== undefined,
-				req.sections !== undefined
-			].filter(Boolean).length;
-			if (modes > 1) return err('Give only one of section, sections, file, or files.');
-			const s = skillOf(t.text);
-			const own = t.files.filter(
-				(f) => f !== SKILL_FILE && !f.split('/').includes('node_modules')
-			);
-			const resolveSkillFile = (requested: string): string | undefined => {
-				if (t.files.includes(requested)) return requested;
-				const needle = requested.trim().toLowerCase();
-				return own.find(
-					(f) =>
-						f.toLowerCase() === needle ||
-						f.toLowerCase() === `references/${needle}` ||
-						f.toLowerCase() === `references/${needle}.md` ||
-						f.toLowerCase() === `${needle}.md`
-				);
-			};
-			if (req.files !== undefined) {
-				const unique = [...new Set(req.files)];
-				if (unique.length === 0)
-					return err(
-						`Give at least one file in ${req.name}. Files: ${own.slice(0, 50).join(', ')}`
-					);
-				const resolved: string[] = [];
-				const missing: string[] = [];
-				for (const requested of unique) {
-					const found = resolveSkillFile(requested);
-					if (found === undefined || found === SKILL_FILE) missing.push(requested);
-					else resolved.push(found);
-				}
-				if (resolved.length === 0)
-					return err(
-						`No file(s) ${missing.map((f) => `'${f}'`).join(', ')} in ${req.name}. Files: ${own.slice(0, 50).join(', ')}`
-					);
-				const decoder = new TextDecoder();
-				const loaded = yield* Effect.forEach(
-					resolved,
-					(file) =>
-						t.read(file).pipe(Effect.map((bytes) => ({ file, text: decoder.decode(bytes) }))),
-					{ concurrency: 'unbounded' }
-				);
-				return documentAnswer(
-					{
-						skill: req.name,
-						files: loaded.map(({ file }) => file),
-						...(missing.length === 0
-							? {}
-							: {
-									missing,
-									available: own.slice(0, 50)
-								}),
-						text: loaded.map(({ file, text }) => `<!-- ${file} -->\n${text}`).join('\n\n')
-					},
-					'text'
-				);
-			}
-			if (req.file !== undefined && req.file !== SKILL_FILE) {
-				const found = resolveSkillFile(req.file);
-				if (found === undefined || found === SKILL_FILE)
-					return err(
-						`No file '${req.file}' in ${req.name}. Files: ${own.slice(0, 50).join(', ')}`
-					);
-				const bytes = yield* t.read(found);
-				return documentAnswer({ file: found, text: new TextDecoder().decode(bytes) }, 'text');
-			}
-			const files = own.length === 0 ? {} : { files: own.slice(0, 50) };
-			if (req.sections !== undefined) {
-				const unique = [...new Set(req.sections)];
-				if (unique.length === 0)
-					return err(`Give at least one section in ${req.name}. Sections: ${s.sections.join(', ')}`);
-				const decoder = new TextDecoder();
-				const foundParts: { readonly key: string; readonly text: string }[] = [];
-				const missing: string[] = [];
-				for (const asked of unique) {
-					const part = section(s.body, asked);
-					if (part !== undefined) {
-						foundParts.push({ key: asked, text: part });
-						continue;
-					}
-					const refFile = resolveSkillFile(asked);
-					if (refFile !== undefined && refFile !== SKILL_FILE) {
-						const bytes = yield* t.read(refFile);
-						foundParts.push({ key: refFile, text: decoder.decode(bytes) });
-					} else missing.push(asked);
-				}
-				if (foundParts.length === 0)
-					return ok({
-						error: `No section(s) ${missing.map((m) => `'${m}'`).join(', ')} in ${req.name}.`,
-						sections: s.sections,
-						...files
-					});
-				return documentAnswer(
-					{
-						skill: req.name,
-						sections: foundParts.map((p) => p.key),
-						...(missing.length === 0 ? {} : { missing, available: s.sections }),
-						text: foundParts.map((p) => `<!-- ${p.key} -->\n${p.text}`).join('\n\n')
-					},
-					'text'
-				);
-			}
-			if (req.section === undefined) {
-				const parts = s.body.split(/^(?=##\s)/m);
-				let body = '',
-					shown = 0;
-				for (const part of parts) {
-					if (shown > 0 && size(body + part) > BOUNDS.resultBytes - 2000) break;
-					body += part;
-					shown++;
-				}
-				const rest = parts
-					.slice(shown)
-					.map((p) => /^##\s+(.+)$/m.exec(p)?.[1]?.trim())
-					.filter((name): name is string => name !== undefined);
-				return documentAnswer(
-					{
-						description: s.description,
-						sections: s.sections,
-						body,
-						...files,
-						...(rest.length === 0 ? {} : { more: `read each with section: ${rest.join(', ')}` })
-					},
-					'body'
-				);
-			}
-			const part = section(s.body, req.section);
-			if (part !== undefined) return textAnswer(part);
-			const refFile = resolveSkillFile(req.section);
-			if (refFile !== undefined && refFile !== SKILL_FILE) {
-				const bytes = yield* t.read(refFile);
-				return documentAnswer({ file: refFile, text: new TextDecoder().decode(bytes) }, 'text');
-			}
-			return ok({ error: `No section '${req.section}'.`, sections: s.sections, ...files });
-		});
-
-		add(skillTool, function* (i) {
-			if (i.requests !== undefined) {
-				if (
-					i.name !== undefined ||
-					i.section !== undefined ||
-					i.sections !== undefined ||
-					i.file !== undefined ||
-					i.files !== undefined
-				)
-					return err('Give either requests or name (not both).');
-				if (i.requests.length === 0)
-					return err(`Give at least one skill request. Skills: ${skills.map(([n]) => n).join(', ')}`);
-				if (i.requests.length === 1 && i.requests[0] !== undefined)
-					return yield* readOneSkill(i.requests[0]);
-				const answers = yield* Effect.forEach(
-					i.requests,
-					(req) =>
-						readOneSkill(req).pipe(Effect.map((answer) => ({ req, answer }))),
-					{ concurrency: 'unbounded' }
-				);
-				const blocks: string[] = [];
-				const items: Json[] = [];
-				for (const { req, answer } of answers) {
-					const payload =
-						'result' in answer
-							? 'full' in answer && answer.full !== undefined
-								? answer.full
-								: answer.result
-							: null;
-					if (typeof payload === 'string') {
-						items.push({ skill: req.name, ok: true });
-						blocks.push(`<!-- skill:${req.name}${req.section ? `#${req.section}` : ''} -->\n${payload}`);
-					} else if (isObj(payload) && typeof payload['error'] === 'string') {
-						items.push({ skill: req.name, error: payload['error'] });
-					} else if (isObj(payload)) {
-						const content =
-							typeof payload['text'] === 'string'
-								? payload['text']
-								: typeof payload['body'] === 'string'
-									? payload['body']
-									: JSON.stringify(payload);
-						items.push({
-							skill: req.name,
-							ok: true,
-							...(Array.isArray(payload['files']) ? { files: payload['files'] } : {}),
-							...(Array.isArray(payload['sections']) ? { sections: payload['sections'] } : {}),
-							...(Array.isArray(payload['missing']) ? { missing: payload['missing'] } : {})
-						});
-						blocks.push(`<!-- skill:${req.name} -->\n${content}`);
-					}
-				}
-				return documentAnswer({ items, text: blocks.join('\n\n') }, 'text');
-			}
-			if (i.name === undefined)
-				return err(`Give name or requests. Skills: ${skills.map(([n]) => n).join(', ')}`);
-			return yield* readOneSkill({
-				name: i.name,
-				section: i.section,
-				sections: i.sections,
-				file: i.file,
-				files: i.files
-			});
-		});
-	}
+	bindSkillTool(x.skills, add);
 
 	add(historyTool, function* (i) {
 		return ok(
@@ -982,7 +714,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 		agent,
 		staff,
 		source,
-		skills,
+		skills: Object.entries(x.skills),
 		entries,
 		mcpEntries,
 		getSelf: () => self,

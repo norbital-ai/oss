@@ -16,16 +16,15 @@
 // - Deterministic fallback when System 1 is not bound: all unsettled rows pass to workspace
 //   listeners, and Envoy answers addressed live inbound rows.
 import { Clock, Effect, FiberSet, Layer, Option, Schema } from 'effect';
-import { type DecisionRequest, Port, uuidv7 } from '@norbital-ai/host-api';
+import { type DecisionRequest, uuidv7 } from '@norbital-ai/host-api';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { envoyName } from '../agent/context.ts';
-import { triageAttachments } from '../agent/attachments.ts';
 import { FileRef } from '../agent/schema.ts';
 import { keyedSerial } from '../agent/throttle.ts';
 import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
-import { ask, decisionEvent, decisionUsage, failed } from '../decision.ts';
+import { decisionEvent, decisionUsage, failed } from '../decision.ts';
 import { directoryMatchesForHandles } from '../envoys/senders.ts';
 import { envoySpec, type EnvoySpec } from '../envoys/spec.ts';
 import type { EngineError } from '../errors.ts';
@@ -40,7 +39,7 @@ import {
 } from '../integrations/scope.ts';
 import type { EngineManifest } from '../manifest.ts';
 import { Ai, Files, Images, Logs } from '../ports.ts';
-import { enqueue, next_due, queue_events, triggers_of } from '../runs/queue.ts';
+import { enqueue, next_due, queue_writes, triggers_of } from '../runs/queue.ts';
 import { runPiece } from '../runs/rows.ts';
 import {
 	ChannelTriage as ChannelTriageTag,
@@ -62,10 +61,17 @@ import {
 	preview,
 	triageKey
 } from './store.ts';
+import {
+	askTriage,
+	completenessQuestions,
+	holdLevels,
+	holdSeconds,
+	isPartialDecision,
+	prepareTriageAttachments,
+	WINDOW_ROWS
+} from './triage-shared.ts';
 
-const WINDOW_ROWS = 30;
 const BATCH_LIMIT = 50;
-const PARTIAL_MIN_PROBABILITY = 0.7;
 const EXCHANGE_MS = 10 * 60_000;
 const EXCHANGE_QUESTION_MS = 30 * 60_000;
 
@@ -82,13 +88,7 @@ const WORKSPACE_RELEVANCE = {
 	ignore: 'it is unrelated noise, small talk, or filler that needs no workspace update'
 };
 
-const COMPLETENESS = {
-	complete: 'it can be acted on as sent: a question, request or statement, however short or casual',
-	partial:
-		'it is visibly unfinished: it stops mid-sentence, ends on a connective or a colon, or announces a next part that has not arrived'
-};
-
-const HOLD_LEVELS = Array.from({ length: CHANNEL_HOLD_MAX_MS / 1000 + 1 }, (_, i) => `${i} s`);
+const HOLD_LEVELS = holdLevels(CHANNEL_HOLD_MAX_MS);
 
 const names = (text: string, name: string): boolean =>
 	name.trim() !== '' &&
@@ -339,7 +339,7 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 				   AND m.role IS NULL AND m.deleted_at IS NULL`
 			);
 		if (o.workspaceDispatchIds.length > 0 && createListeners.length > 0)
-			queue_events(
+			queue_writes(
 				chain,
 				createListeners,
 				`${chain.p(o.now)}::timestamptz`,
@@ -893,28 +893,12 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 		}
 
 		const at = (r: { readonly at: number }) => new Date(r.at).toISOString();
-		const prepared = yield* triageAttachments(
+		const { attachmentState, imageParts } = yield* prepareTriageAttachments(
 			db,
 			{ ...cfg.media, logs },
-			unsettled.map((r) => ({ id: r.id, files: r.files })),
+			unsettled,
 			{ now, conversation }
-		).pipe(
-			Effect.timeoutOption('4 seconds'),
-			Effect.map((result) => (Option.isSome(result) ? result.value : undefined)),
-			Effect.tapCause(Effect.logWarning),
-			Effect.catch(() => Effect.succeed(undefined))
 		);
-		const attachmentState = (r: (typeof unsettled)[number]) =>
-			prepared?.get(r.id) ?? {
-				attachments: r.files.map((f) => ({
-					name: f.name ?? 'file',
-					mime: f.mime ?? '',
-					unread: true
-				})),
-				parts: [],
-				unread: r.files.length > 0
-			};
-		const imageParts = unsettled.flatMap((r) => attachmentState(r).parts);
 
 		const convKindLabel =
 			matchedEnvoy !== undefined
@@ -956,18 +940,7 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 			}
 		}
 		if (holdable) {
-			questions['text'] = {
-				type: 'choice',
-				instructions:
-					'Read the pending messages as one text, in order, after the earlier ones: has it ended?',
-				criteria: COMPLETENESS
-			};
-			questions['hold'] = {
-				type: 'score',
-				instructions:
-					'If it is partial, how many seconds until its next part is likely to arrive?',
-				criteria: HOLD_LEVELS
-			};
+			Object.assign(questions, completenessQuestions(HOLD_LEVELS));
 		}
 
 		const textState: Json = {
@@ -1011,19 +984,7 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 		};
 
 		const decisionStarted = yield* Clock.currentTimeMillis;
-		const d = yield* ask(cfg.ai, req).pipe(
-			Effect.catch((error) =>
-				Effect.succeed(
-					error._tag === 'Unavailable'
-						? { kind: 'unavailable' as const, facility: error.facility, reason: error.reason }
-						: {
-								kind: error.kind,
-								message: error.message,
-								...(error.status === undefined ? {} : { status: error.status })
-							}
-				)
-			)
-		);
+		const d = yield* askTriage(cfg.ai, req);
 		const call = uuidv7();
 		const bad = failed(d);
 		yield* decisionUsage(logs, 'triage', req, d, {
@@ -1049,13 +1010,7 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 		});
 		const anyKeep = unsettled.some((_, i) => envoyKeep[i] === true || workspaceKeep[i] === true);
 
-		const textAnswer = bad ? undefined : d.answers['text'];
-		const partial =
-			holdable &&
-			anyKeep &&
-			textAnswer?.type === 'choice' &&
-			textAnswer.choice === 'partial' &&
-			(textAnswer.probabilities['partial'] ?? 0) >= PARTIAL_MIN_PROBABILITY;
+		const partial = holdable && anyKeep && isPartialDecision(d, bad);
 
 		const action: Action = partial ? 'wait' : anyKeep ? 'respond' : 'ignore';
 		const event: Json = {
@@ -1079,11 +1034,7 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 		});
 
 		if (action === 'wait') {
-			const score = bad ? undefined : d.answers['hold'];
-			const seconds = Math.min(
-				CHANNEL_HOLD_MAX_MS / 1000,
-				Math.max(1, score?.type === 'score' ? score.score : 1)
-			);
+			const seconds = holdSeconds(d, bad, CHANNEL_HOLD_MAX_MS);
 			const until = new Date(Date.parse(now) + Math.round(seconds * 1000)).toISOString();
 			const holdChain = new Chain();
 			enqueue(

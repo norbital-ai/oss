@@ -1,6 +1,6 @@
 // The protocol's version. HOST_API is one integer: it is bumped on any change a host or a release on the other side
 // could misread, and on nothing else, so equal numbers interoperate whatever Fuselage release answers.
-import type { HostApi } from './host.ts';
+import type { HostApiV1, HostApiV2 } from './host.ts';
 
 /** Every HOST_API major version this host contract package speaks; adding a new version requires every host registry to handle it. */
 export const SUPPORTED_HOST_API_VERSIONS = [1, 2] as const;
@@ -12,8 +12,8 @@ export const HOST_API_VERSION = 2 as const;
 
 /** Typed map from HOST_API major version to its frozen wire contract. */
 export type HostApiByVersion = {
-	readonly 1: HostApi;
-	readonly 2: HostApi;
+	readonly 1: HostApiV1;
+	readonly 2: HostApiV2;
 };
 
 /** Declarative protocol adapter for one HOST_API major version. */

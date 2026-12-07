@@ -106,7 +106,7 @@ const fake = (host: Host): typeof globalThis.fetch => {
 			return Response.json({ answers: [{ rows: [conversation(host.status), ...host.forks.map((fork) => fork.conversation)] }] });
 		const fork = host.forks.find((fork) => fork.conversation.id === read?.a[0]);
 		return Response.json({
-			answers: [{ rows: fork?.rows ?? host.rows, status: fork === undefined ? host.status : 'idle', inputs: [], outputs: [], ...(host.read_only ? { read_only: true } : {}) }]
+			answers: [{ rows: fork?.rows ?? host.rows, status: fork === undefined ? host.status : 'idle', inputs: [], outputs: [], access: host.read_only ? 'inspecting' : 'writable' }]
 		});
 	};
 };

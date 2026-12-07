@@ -1,7 +1,7 @@
 // Host-side TypeScript static analyzer and AST linter for Code Mode scripts.
-// Lives under `src/node/` so the cell bundle (`build/cell.js`) never imports `typescript` or `node:fs`.
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { Effect, Predicate } from 'effect';
 import ts from 'typescript';
 import {
 	FORBIDDEN_GLOBALS,
@@ -36,7 +36,10 @@ function loadLibFile(fileName: string): ts.SourceFile | undefined {
 		const sf = ts.createSourceFile(fileName, content, ts.ScriptTarget.ES2024, true);
 		libCache.set(fileName, sf);
 		return sf;
-	} catch {
+	} catch (cause) {
+		const code = Predicate.hasProperty(cause, 'code') ? cause.code : undefined;
+		if (code !== 'ENOENT')
+			Effect.runSync(Effect.logWarning(`code-mode linter could not read ${full}`, cause));
 		return undefined;
 	}
 }
@@ -102,15 +105,86 @@ const isConsoleCall = (call: ts.CallExpression): boolean =>
 const isMutatingMethod = (method: string): boolean =>
 	MUTATING_SDK_METHODS.has(method) || method.startsWith('mcp__');
 
+const LEDGER_ALLOWED_KEYS: Readonly<Record<string, { readonly allowed: string; readonly forbidden: ReadonlySet<string> }>> = {
+	$logs: {
+		allowed: 'level, text, run, automation, conversation, since, until, limit, after',
+		forbidden: new Set(['where', 'fields', 'order_by'])
+	},
+	$runs: {
+		allowed: 'id, automation, status, cause, since, until, limit, after',
+		forbidden: new Set(['where', 'fields', 'order_by', 'state'])
+	},
+	$audit: {
+		allowed: 'id, text, actor_id, category, action, status, model, record, run, since, until, limit, after',
+		forbidden: new Set(['where', 'fields', 'order_by'])
+	},
+	$approvals: {
+		allowed: 'model, ids, all',
+		forbidden: new Set(['where', 'fields', 'limit', 'after', 'order_by'])
+	}
+};
+
+function propKeyName(name: ts.PropertyName): string | undefined {
+	if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNoSubstitutionTemplateLiteral(name)) {
+		return name.text;
+	}
+	return undefined;
+}
+
+function checkLedgerReadKeys(
+	call: ts.CallExpression,
+	scriptSf: ts.SourceFile,
+	posOf: (sf: ts.SourceFile, start: number) => { readonly line: number; readonly column: number },
+	diagnostics: CodeModeDiagnostic[],
+	ledgerDiagnosticLines: Set<number>
+): void {
+	const firstArg = call.arguments[0];
+	if (firstArg === undefined || !ts.isObjectLiteralExpression(firstArg)) return;
+	const reqProp = firstArg.properties.find(
+		(p): p is ts.PropertyAssignment => ts.isPropertyAssignment(p) && propKeyName(p.name) === 'request'
+	);
+	if (reqProp === undefined || !ts.isObjectLiteralExpression(reqProp.initializer)) return;
+	for (const rootProp of reqProp.initializer.properties) {
+		if (!ts.isPropertyAssignment(rootProp) || !ts.isObjectLiteralExpression(rootProp.initializer)) continue;
+		const rootName = propKeyName(rootProp.name);
+		if (rootName === undefined) continue;
+		const spec = LEDGER_ALLOWED_KEYS[rootName];
+		if (spec === undefined) continue;
+		for (const fieldProp of rootProp.initializer.properties) {
+			if (!ts.isPropertyAssignment(fieldProp) && !ts.isShorthandPropertyAssignment(fieldProp)) continue;
+			const key = propKeyName(fieldProp.name);
+			if (key === undefined || !spec.forbidden.has(key)) continue;
+			const { line, column } = posOf(scriptSf, fieldProp.getStart(scriptSf));
+			ledgerDiagnosticLines.add(line);
+			const extra =
+				key === 'state' && rootName === '$runs'
+					? " Use `status` instead of `state`."
+					: key === 'where'
+						? ' Pass flat filter keys directly (no `where` wrapper).'
+						: '';
+			diagnostics.push({
+				code: 'code-mode/ledger-filter',
+				severity: 'error',
+				line,
+				column,
+				message: `Ledger '${rootName}' does not accept '${key}'.${extra} Allowed flat keys: ${spec.allowed}.`
+			});
+		}
+	}
+}
+
 function looksLikeCursorPagination(call: ts.CallExpression): boolean {
 	return /\bafter\b/.test(call.getText());
 }
+
+const PROGRAM_CACHE_LIMIT = 16;
 
 /** Creates a fast, cached TypeScript + AST static linter for Code Mode scripts. */
 export function createTsCodeModeLinter(): (
 	code: string,
 	options: Parameters<CodeModeScriptLinter>[1]
 ) => CodeModeScriptLintResult {
+	const programCache = new Map<string, { readonly dtsSf: ts.SourceFile; program: ts.Program }>();
 	return (code, options): CodeModeScriptLintResult => {
 		const wrapped = `async function __codeModeMain(input: CodeModeInput) {\n${code}\n}\n`;
 		const scriptName = 'script.ts';
@@ -121,12 +195,16 @@ export function createTsCodeModeLinter(): (
 			options.inputNames !== undefined && options.inputNames.length > 0
 				? `\ndeclare const inputs: { ${options.inputNames.map((name) => `readonly ${name}: string;`).join(' ')} };`
 				: '';
-		const dtsSf = ts.createSourceFile(
-			dtsName,
-			`${options.sdkDts}${inputsDecl}`,
-			ts.ScriptTarget.ES2024,
-			true
-		);
+		const dtsText = `${options.sdkDts}${inputsDecl}`;
+		const cached = programCache.get(dtsText);
+		let dtsSf: ts.SourceFile;
+		if (cached !== undefined) {
+			programCache.delete(dtsText);
+			programCache.set(dtsText, cached);
+			dtsSf = cached.dtsSf;
+		} else {
+			dtsSf = ts.createSourceFile(dtsName, dtsText, ts.ScriptTarget.ES2024, true);
+		}
 
 		const host: ts.CompilerHost = {
 			getSourceFile: (fileName) => {
@@ -145,21 +223,37 @@ export function createTsCodeModeLinter(): (
 			readFile: () => undefined
 		};
 
-		const program = ts.createProgram([dtsName, scriptName], COMPILER_OPTIONS, host);
+		const program = ts.createProgram(
+			[dtsName, scriptName],
+			COMPILER_OPTIONS,
+			host,
+			cached?.program
+		);
+		if (cached !== undefined) {
+			cached.program = program;
+		} else {
+			if (programCache.size >= PROGRAM_CACHE_LIMIT) {
+				const oldest = programCache.keys().next().value;
+				if (oldest !== undefined) programCache.delete(oldest);
+			}
+			programCache.set(dtsText, { dtsSf, program });
+		}
 
 		const diagnostics: CodeModeDiagnostic[] = [];
+		const ledgerDiagnosticLines = new Set<number>();
 		const posOf = (sf: ts.SourceFile, start: number) => {
 			const lc = sf.getLineAndCharacterOfPosition(start);
 			return { line: Math.max(1, lc.line), column: lc.character + 1 };
 		};
 
 		// 1. TypeScript syntax & semantic diagnostics
+		const tsDiagnostics: CodeModeDiagnostic[] = [];
 		for (const d of [
 			...program.getSyntacticDiagnostics(scriptSf),
 			...program.getSemanticDiagnostics(scriptSf)
 		]) {
 			const { line, column } = posOf(scriptSf, d.start ?? 0);
-			diagnostics.push({
+			tsDiagnostics.push({
 				code: `TS${d.code}`,
 				severity: 'error',
 				line,
@@ -344,6 +438,9 @@ export function createTsCodeModeLinter(): (
 								});
 							}
 						}
+						if (method === 'read') {
+							checkLedgerReadKeys(node, scriptSf, posOf, diagnostics, ledgerDiagnosticLines);
+						}
 						if (method === 'read' && loopDepth > 0 && !looksLikeCursorPagination(node)) {
 							diagnostics.push({
 								code: 'code-mode/no-read-in-loop',
@@ -399,8 +496,17 @@ export function createTsCodeModeLinter(): (
 			}
 		}
 
-		const errors = diagnostics.filter((d) => d.severity === 'error');
-		const warnings = diagnostics.filter((d) => d.severity === 'warning');
+		const filteredTs = tsDiagnostics.filter(
+			(d) =>
+				!(
+					d.code === 'TS2322' &&
+					d.message.includes("not assignable to type 'never'") &&
+					ledgerDiagnosticLines.has(d.line)
+				)
+		);
+		const allDiagnostics = [...filteredTs, ...diagnostics];
+		const errors = allDiagnostics.filter((d) => d.severity === 'error');
+		const warnings = allDiagnostics.filter((d) => d.severity === 'warning');
 		if (errors.length > 0) {
 			return { ok: false, diagnostics: [...errors, ...warnings] };
 		}

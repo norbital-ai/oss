@@ -23,7 +23,7 @@ import { mcpSessions } from './mcp.ts';
 import type { AgentStore } from './messages.ts';
 import type { Queue as AgentMessageQueue } from './queue.ts';
 import { inApp, TASK, transcriptRow, type As, type MessageRow, type Meta, type Plan } from './schema.ts';
-import { agentSettings, allowedModel, overLimit, overTaskLimit } from './settings.ts';
+import { agentSettings, allowedModel, overLimit, overTaskLimit, resolveModelClass } from './settings.ts';
 import {
 	AGENT_LIMITS,
 	checkFailing,
@@ -402,17 +402,10 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 			// a conversation on a class (`fast`, `default`, `strong`) resolves its concrete model and window from the catalog
 			const concrete = catalog?.models.some((x) => x.id === conv.model)
 				? conv.model
-				: conv.model === 'strong' &&
-					  settings.strong != null &&
-					  catalog?.models.some((x) => x.id === settings.strong)
-					? settings.strong
-					: conv.model === 'fast' &&
-						  settings.system1 !== null &&
-						  catalog?.models.some((x) => x.id === settings.system1)
-						? settings.system1
-						: catalog?.models.some((x) => x.id === settings.system2)
-							? settings.system2
-							: (catalog?.default ?? conv.model);
+				: (resolveModelClass(conv.model, settings, catalog) ??
+					(catalog?.models.some((x) => x.id === settings.system2) ? settings.system2 : undefined) ??
+					catalog?.default ??
+					conv.model);
 			// `/compact` checkpoints under the agent's own prefix
 			const { ctx, envoy } = yield* buildContext(
 				conv,

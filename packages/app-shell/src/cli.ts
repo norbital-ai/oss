@@ -7,7 +7,7 @@ import * as NodeServices from '@effect/platform-node/NodeServices';
 import { resolve } from 'node:path';
 import { doctor } from './doctor.ts';
 import { generate } from './generate.ts';
-import { init } from './init.ts';
+import { init, ownPackage } from './init.ts';
 import { AppShellFailure } from './process.ts';
 import { build, deploy, PLATFORMS, run } from './release.ts';
 
@@ -50,7 +50,8 @@ const appShell = Command.make('norbital-app').pipe(
 );
 
 NodeRuntime.runMain(
-	Command.runWith(appShell, { version: '0.0.1' })(process.argv.slice(2)).pipe(
+	ownPackage.pipe(
+		Effect.flatMap(({ version }) => Command.runWith(appShell, { version })(process.argv.slice(2))),
 		Effect.provide(FetchHttpClient.layer),
 		Effect.provide(NodeServices.layer)
 	)

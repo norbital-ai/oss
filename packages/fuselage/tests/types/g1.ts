@@ -158,7 +158,7 @@ model('orders', {
 		...m.orders.spec.create,
 		transform: function* (inputs, ctx) {
 			// @ts-expect-error T5 a transform has no I/O facility
-			return (yield* ctx.ai.sys_2.infer({ prompt: 'x' }), inputs.map(({ set }) => set));
+			return (yield* ctx.ai.sys_2.infer({ mode: 'single', prompt: 'x' }), inputs.map(({ set }) => set));
 		}
 	}
 });

@@ -605,7 +605,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 			const badge = document.createElement('span');
 			badge.textContent = `${dragged.ids.length} cards`;
 			badge.className =
-				'bg-brand text-primary-foreground pointer-events-none absolute top-2 right-2 rounded-full px-2 py-0.5 text-[11px] font-medium shadow-xs';
+				'bg-brand text-brand-foreground pointer-events-none absolute top-2 right-2 rounded-full px-2 py-0.5 text-micro font-medium';
 			copy.append(badge);
 		}
 		host.replaceChildren(copy);
@@ -825,7 +825,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 								>
 									{#if dot}<span class={['size-1.5 shrink-0 rounded-full', dot]} aria-hidden="true"></span>{/if}
 									<span class="truncate">{lane.label}</span>
-									{#if search === '' && lane.count !== null}<span class="text-muted-foreground text-[11px] tabular-nums"
+									{#if search === '' && lane.count !== null}<span class="text-muted-foreground text-micro tabular-nums"
 											>{lane.count}</span
 										>{/if}
 								</button>

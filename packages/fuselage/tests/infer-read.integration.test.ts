@@ -105,7 +105,7 @@ const manifest = {
 } satisfies EngineManifest;
 const guest = program(`import { Effect, Result } from 'effect';
 const output = { kind: 'object', fields: { matched: { kind: 'bool' }, po: { kind: 'text' } } };
-const infer = (ctx, inv) => Effect.result(ctx.ai.sys_2.infer({ prompt: 'Match invoice ' + inv.number, output, tools: ['read'], steps: 2 }));
+const infer = (ctx, inv) => Effect.result(ctx.ai.sys_2.infer({ mode: 'multi', prompt: 'Match invoice ' + inv.number, output, tools: ['read'], steps: 2 }));
 export default {
 model: { invoices: { bodies: { effect: { create: function* (changes, ctx) {
 	yield* ctx.schedule('match', { ids: changes.map((change) => change.after.id) });
@@ -274,7 +274,8 @@ describe("sys_2.infer tools: ['read']", () => {
 					const offered = required(required(ai.requests[0]).tools);
 					// CodeModeInfer offers `run_js` plus finishing tools (`submit`, `refuse`); `tools.read` is inside `run_js`
 					expect(offered.map((tool) => tool.name)).toEqual(['run_js', 'submit', 'refuse']);
-					expect(required(required(ai.requests[0]).messages[0]).content).toContain('tools.read');
+					// Static Code Mode instructions, SDK summary and compact JSON Schema sit in `system` for prompt-cache reuse.
+					expect(required(ai.requests[0]).system).toContain('tools.read');
 					// one bounded page of the matcher's `matching` output: the Acme order only, no margin
 					const [pageRaw] = toolResults(required(ai.requests[1]));
 					const rows = Schema.decodeUnknownSync(

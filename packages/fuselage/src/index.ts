@@ -6,7 +6,7 @@
 // `secrets`; an environment (local, staging, production, and a tenant inside one) is an operator concern, never a
 // workspace setting.
 export { custom_field } from './decl/custom-field.ts';
-export { policy } from './decl/access/policy.ts';
+export { policy, teams_holding } from './decl/access/policy.ts';
 export { mcp } from './decl/runtime/agent.ts';
 export type {
 	WorkspaceTheme,
@@ -119,5 +119,27 @@ export type { Finding, Health, SyncCtx, SyncRow } from './decl/runtime/sync.ts';
 export type { DatabaseRequest, DatabaseResult } from '@norbital-ai/host-api';
 export type { CustomFieldView, RecordView } from './shell/runtime.ts'; // a representation's and a custom field's view props
 
+export {
+	ClassifierConfigSchema,
+	ImportStartSchema,
+	files_of,
+	handle_key,
+	message_import_allows,
+	message_import_where,
+	parse_classifier,
+	parse_import_start,
+	type ClassifierConfig,
+	type FilesOfOptions,
+	type ImportStart,
+	type MessageAttachment,
+	type MessageImportAccount,
+	type MessageImportClause,
+	type MessageImportCtx,
+	type MessageImportOptions,
+	type MessageImportSource,
+	type MessageImportWhere
+} from './decl/message-import.ts';
+/** Computes the synchronous SHA-256 digest of a UTF-8 string or byte buffer as 64 lowercase hex characters. */
+export { sha256_hex } from '@norbital-ai/store/hash';
 export { input_schema, type Kind, type Value } from '@norbital-ai/store/kind'; // field kinds: the authoring language
 export { compile, context, evaluate, formula } from '@norbital-ai/store/formula'; // user-edited CEL rules

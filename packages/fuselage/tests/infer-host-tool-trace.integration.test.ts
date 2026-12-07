@@ -108,7 +108,7 @@ const manifest = {
 } satisfies EngineManifest;
 const guest = program(`import { Effect, Result } from 'effect';
 const output = { kind: 'object', fields: { matched: { kind: 'bool' }, po: { kind: 'text' } } };
-const infer = (ctx, inv) => Effect.result(ctx.ai.sys_2.infer({ prompt: 'Match invoice ' + inv.number, output, tools: ['web_search'], steps: 2, label: inv.number }));
+const infer = (ctx, inv) => Effect.result(ctx.ai.sys_2.infer({ mode: 'multi', prompt: 'Match invoice ' + inv.number, output, tools: ['web_search'], steps: 2, label: inv.number }));
 export default {
 model: {
 	invoices: { bodies: { effect: { create: function* (changes, ctx) {
@@ -117,7 +117,7 @@ model: {
 	ledgers: { bodies: { effect: { create: function* (changes, ctx) {
 		for (const change of changes) {
 			if (change.after.title !== 'admin-probe') continue;
-			const r = yield* Effect.result(ctx.ai.sys_2.infer({ prompt: 'Admin tool check', output, tools: ['web_search'] }));
+			const r = yield* Effect.result(ctx.ai.sys_2.infer({ mode: 'multi', prompt: 'Admin tool check', output, tools: ['web_search'] }));
 			yield* ctx.act({ 'ledgers.update': [{ target: change.after, set: { note: Result.isFailure(r) ? r.failure._tag + ': ' + r.failure.reason : 'allowed' } }] });
 		}
 	} } } }
@@ -131,7 +131,7 @@ automation: {
 		}
 	} },
 	probe: { body: function* (input, ctx) {
-		const r = yield* Effect.result(ctx.ai.sys_2.infer({ prompt: 'Probe ' + input.tool, output, tools: [input.tool] }));
+		const r = yield* Effect.result(ctx.ai.sys_2.infer({ mode: 'multi', prompt: 'Probe ' + input.tool, output, tools: [input.tool] }));
 		const summary = Result.isFailure(r) ? r.failure._tag + ': ' + r.failure.reason : 'allowed';
 		yield* ctx.act({ 'ledgers.create': [{ title: input.tool + ' => ' + summary }] });
 	} }

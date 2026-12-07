@@ -6,8 +6,10 @@
 // (or one volume per host, each its own queue); a queue across hosts is a Postgres table with FOR UPDATE SKIP LOCKED.
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { Schema } from 'effect';
 
-export type State = 'queued' | 'running' | 'succeeded' | 'failed';
+const StateSchema = Schema.Literals(['queued', 'running', 'succeeded', 'failed']);
+export type State = typeof StateSchema.Type;
 export type Job = {
 	id: string;
 	state: State;
@@ -16,16 +18,31 @@ export type Job = {
 	created: string;
 	updated: string;
 };
-type Claimed = { id: string; request: string; reference: Uint8Array | null };
-
-type Row = {
-	id: string;
-	state: State;
-	target: string;
-	error: string | null;
-	created: number;
-	updated: number;
-};
+const RowSchema = Schema.Struct({
+	id: Schema.String,
+	state: StateSchema,
+	target: Schema.String,
+	error: Schema.NullOr(Schema.String),
+	created: Schema.Number,
+	updated: Schema.Number
+});
+type Row = typeof RowSchema.Type;
+const ResultRowSchema = Schema.Struct({
+	mime: Schema.String,
+	target: Schema.String
+});
+const ClaimedSchema = Schema.Struct({
+	id: Schema.String,
+	request: Schema.String,
+	reference: Schema.NullOr(Schema.Uint8Array)
+});
+const PurgedRowSchema = Schema.Struct({ id: Schema.String });
+const DepthRowSchema = Schema.Struct({ n: Schema.Number });
+const decodeRow = Schema.decodeUnknownSync(RowSchema);
+const decodeResultRow = Schema.decodeUnknownSync(ResultRowSchema);
+const decodeClaimed = Schema.decodeUnknownSync(ClaimedSchema);
+const decodePurgedRows = Schema.decodeUnknownSync(Schema.Array(PurgedRowSchema));
+const decodeDepthRow = Schema.decodeUnknownSync(DepthRowSchema);
 const job = (r: Row): Job => ({
 	id: r.id,
 	state: r.state,
@@ -41,13 +58,11 @@ export function openQueue(file: string, maxAttempts = 3) {
 		PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;
 		CREATE TABLE IF NOT EXISTS job (
 			id TEXT PRIMARY KEY, owner TEXT NOT NULL, state TEXT NOT NULL, target TEXT NOT NULL, request TEXT NOT NULL,
-			reference BLOB, result BLOB, mime TEXT, error TEXT, attempts INTEGER NOT NULL DEFAULT 0, worker TEXT,
-			lease_until INTEGER, created INTEGER NOT NULL, updated INTEGER NOT NULL);
-		CREATE INDEX IF NOT EXISTS job_state ON job (state, created);`);
-	if (db.prepare(`SELECT 1 FROM pragma_table_info('job') WHERE name = 'lane'`).get() === undefined)
-		db.exec(`ALTER TABLE job ADD COLUMN lane TEXT NOT NULL DEFAULT '';
-			ALTER TABLE job ADD COLUMN priority INTEGER NOT NULL DEFAULT 1;`);
-	db.exec(`CREATE INDEX IF NOT EXISTS job_lane ON job (state, lane);`);
+			reference BLOB, mime TEXT, error TEXT, attempts INTEGER NOT NULL DEFAULT 0, worker TEXT,
+			lease_until INTEGER, lane TEXT NOT NULL DEFAULT '', priority INTEGER NOT NULL DEFAULT 1,
+			created INTEGER NOT NULL, updated INTEGER NOT NULL);
+		CREATE INDEX IF NOT EXISTS job_state ON job (state, created);
+		CREATE INDEX IF NOT EXISTS job_lane ON job (state, lane);`);
 	const q = {
 		insert: db.prepare(
 			`INSERT INTO job (id, owner, state, target, request, reference, lane, priority, created, updated) VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?)`
@@ -89,14 +104,17 @@ export function openQueue(file: string, maxAttempts = 3) {
 			return job({ id, state: 'queued', target: to, error: null, created: now, updated: now });
 		},
 		get: (owner: string, id: string) => {
-			const r = q.get.get(id, owner) as Row | undefined;
-			return r && job(r);
+			const raw = q.get.get(id, owner);
+			return raw === undefined ? undefined : job(decodeRow(raw));
 		},
-		result: (owner: string, id: string) =>
-			q.result.get(id, owner) as { mime: string; target: string } | undefined,
+		result: (owner: string, id: string) => {
+			const raw = q.result.get(id, owner);
+			return raw === undefined ? undefined : decodeResultRow(raw);
+		},
 		claim: (worker: string, leaseMs: number) => {
 			const now = Date.now();
-			return q.claim.get(worker, now + leaseMs, now) as Claimed | undefined;
+			const raw = q.claim.get(worker, now + leaseMs, now);
+			return raw === undefined ? undefined : decodeClaimed(raw);
 		},
 		/** Only the replica still holding the lease writes the outcome; a job recovered from under it is not overwritten. */
 		finish(
@@ -121,8 +139,8 @@ export function openQueue(file: string, maxAttempts = 3) {
 			q.recover.run(now, maxAttempts, maxAttempts, now);
 		},
 		/** Settled jobs past `before` gone: their ids, for their results on the disk. */
-		purge: (before: number) => (q.purge.all(before) as { id: string }[]).map((row) => row.id),
-		depth: () => (q.depth.get() as { n: number }).n,
+		purge: (before: number) => decodePurgedRows(q.purge.all(before)).map((row) => row.id),
+		depth: () => decodeDepthRow(q.depth.get()).n,
 		close: () => db.close()
 	};
 }

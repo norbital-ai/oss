@@ -44,9 +44,10 @@ const mixed = automation({
 		const id = ids[0];
 		if (id !== undefined) yield* ctx.schedule('render', { order: id });
 		yield* ctx.schedule('nightly', {});
-		yield* ctx.ai.sys_2.infer({ prompt: 'x', tools: ['browser'] });
-		yield* ctx.ai.sys_2.infer({ prompt: 'x', tools: ['read', 'browser'] });
+		yield* ctx.ai.sys_2.infer({ mode: 'multi', prompt: 'x', tools: ['browser'] });
+		yield* ctx.ai.sys_2.infer({ mode: 'multi', prompt: 'x', tools: ['read', 'browser'] });
 		const n: number = yield* ctx.ai.sys_2.infer({
+			mode: 'single',
 			prompt: 'count',
 			model: 'fast',
 			output: { kind: 'int' }
@@ -262,7 +263,7 @@ automation({
 	policies: ['sales_rep'],
 	run: function* (_, ctx) {
 		// B2 a run holds its policies: host tools and record reads are its own
-		yield* ctx.ai.sys_2.infer({ prompt: 'x', tools: ['browser', 'read'] });
+		yield* ctx.ai.sys_2.infer({ mode: 'multi', prompt: 'x', tools: ['browser', 'read'] });
 		is<Eq<typeof ctx.actor.kind, 'system'>>();
 		// B2a who started it is the run's trigger, a person or the system
 		const trigger = ctx.trigger;
@@ -329,7 +330,15 @@ automation({
 		// @ts-expect-error B12 a notice with a non-string team ID
 		yield* ctx.notify({ to: [{ team: 42 }], title: 'x' });
 		// @ts-expect-error B13 an AI model class that does not exist
-		yield* ctx.ai.sys_2.infer({ prompt: 'x', model: 'gpt-5' });
+		yield* ctx.ai.sys_2.infer({ mode: 'single', prompt: 'x', model: 'gpt-5' });
+		// @ts-expect-error B14 mode is explicit (no implicit single vs multi)
+		yield* ctx.ai.sys_2.infer({ prompt: 'x' });
+		// @ts-expect-error B15 single mode forbids tools
+		yield* ctx.ai.sys_2.infer({ mode: 'single', prompt: 'x', tools: ['read'] });
+		// @ts-expect-error B16 single mode forbids steps
+		yield* ctx.ai.sys_2.infer({ mode: 'single', prompt: 'x', steps: 2 });
+		// @ts-expect-error B17 single mode forbids initial draft
+		yield* ctx.ai.sys_2.infer({ mode: 'single', prompt: 'x', initial: {} });
 	}
 });
 

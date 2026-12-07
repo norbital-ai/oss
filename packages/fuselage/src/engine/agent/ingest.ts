@@ -28,15 +28,20 @@ export const unparsed = (name: string, mime: string, size: number) =>
 
 /** An unknown type at most this large is looked at: UTF-8 text without a NUL is read as text. */
 export const TEXT_SNIFF_BYTES = 16 * 1024 * 1024;
-export const isUtf8Text = (bytes: Uint8Array) => {
-	// a control character other than tab, line feed, form feed, carriage return or escape is binary
-	if (bytes.some((b) => b < 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0c && b !== 0x0d && b !== 0x1b)) return false;
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
+/** Whether `bytes` is valid UTF-8. */
+export const isValidUtf8 = (bytes: Uint8Array): boolean => {
 	try {
-		new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+		utf8Decoder.decode(bytes);
 		return true;
 	} catch {
 		return false;
 	}
+};
+export const isUtf8Text = (bytes: Uint8Array) => {
+	// a control character other than tab, line feed, form feed, carriage return or escape is binary
+	if (bytes.some((b) => b < 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0c && b !== 0x0d && b !== 0x1b)) return false;
+	return isValidUtf8(bytes);
 };
 const ARCHIVES: ReadonlySet<string> = new Set([
 	'application/zip',

@@ -4,8 +4,9 @@
 // `Verdict` (an approval flow among them), capabilities and manual starts. A read grant never changes an output's shape:
 // a narrower audience gets a narrower named output. Rate limits are the workspace's (`workspace({ limits })`).
 // Everything a grant says is typed from the model's own declaration; nothing else type-checks.
-import { Schema } from 'effect';
-import type { CreateVerdict, DeleteVerdict, MessageKey, UpdateVerdict } from '../ctx.ts';
+import { Effect, Schema } from 'effect';
+import type { CreateVerdict, DeleteVerdict, MessageKey, SnapshotQuery, UpdateVerdict } from '../ctx.ts';
+import type { ReadFailed } from '../errors.ts';
 import type { Checked, Exact } from '../fields.ts';
 import type {
 	AppName,
@@ -19,6 +20,7 @@ import type {
 	OutputName,
 	PathModel,
 	PersonalIntegrationName,
+	PolicyName,
 	ReadPath,
 	ReadableName,
 	SyncKey,
@@ -51,13 +53,36 @@ type EdgeStates<S, Keys extends keyof S & string = keyof S & string> = {
 export type WriteField<C, O extends 'create' | 'update', P = C> = LayerColumn<C, O, P>;
 
 // ── approval flows ──
-/** A single approval gate: `required` (default 1) distinct eligible members of `teams ∪ users`. */
+/**
+ * A single approval gate: `required` (default 1) distinct eligible members of `teams ∪ users`, or `{ policy }`
+ * to resolve every `sys_team` holding that policy internally when the request opens or resubmits.
+ */
 export type ApprovalGate = {
+	/** Optional label for this sub-gate inside a parallel `all` step. */
 	readonly name?: string;
+	/** Minimum distinct eligible approvers required for this gate (default 1). */
 	readonly required?: number;
 } & (
-	| { readonly teams: NonEmpty<Id<'sys_team'>>; readonly users?: NonEmpty<Id<'sys_user'>> }
-	| { readonly teams?: NonEmpty<Id<'sys_team'>>; readonly users: NonEmpty<Id<'sys_user'>> }
+	| {
+			readonly teams: NonEmpty<Id<'sys_team'>>;
+			readonly users?: NonEmpty<Id<'sys_user'>>;
+			readonly policy?: never;
+			readonly no_approver?: never;
+	  }
+	| {
+			readonly teams?: NonEmpty<Id<'sys_team'>>;
+			readonly users: NonEmpty<Id<'sys_user'>>;
+			readonly policy?: never;
+			readonly no_approver?: never;
+	  }
+	| {
+			/** Policy handle whose holding teams are resolved internally when the request opens or resubmits. */
+			readonly policy: PolicyName;
+			readonly teams?: never;
+			readonly users?: never;
+			/** Optional message key refused with when no team holds `policy`. */
+			readonly no_approver?: MessageKey;
+	  }
 );
 /** One sequential step: a single gate (optionally M-of-N via `required`), or parallel-AND `all` gates. */
 export type ApprovalStepInput =
@@ -65,9 +90,9 @@ export type ApprovalStepInput =
 	| { readonly name: string; readonly all: NonEmpty<ApprovalGate> };
 /**
  * Who decides a write, in step order: each step names teams, members (`sys_team` and `sys_user` ids the verdict reads
- * at runtime), an optional `required` M-of-N quorum, or parallel-AND `all` sub-gates. The requester never decides their
- * own request. When `distinct_approvers: true`, no user may sign more than one gate or step. Superseders may decide any
- * step with a reason.
+ * at runtime), a `{ policy }` shorthand resolved internally from `sys_team`, an optional `required` M-of-N quorum,
+ * or parallel-AND `all` sub-gates. The requester never decides their own request. When `distinct_approvers: true`,
+ * no user may sign more than one gate or step. Superseders may decide any step with a reason.
  */
 export type ApprovalFlow = {
 	readonly steps: NonEmpty<ApprovalStepInput>;
@@ -79,11 +104,20 @@ const GateData = Schema.Struct({
 	name: Schema.optionalKey(Schema.String),
 	teams: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
 	users: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
+	policy: Schema.optionalKey(Schema.String),
+	no_approver: Schema.optionalKey(Schema.String),
 	required: Schema.optionalKey(PositiveInt)
 }).check(
 	Schema.makeFilter((gate) => {
+		if (gate.policy !== undefined) {
+			if (gate.policy.trim() === '') return 'A policy gate needs a policy name.';
+			if (gate.teams !== undefined || gate.users !== undefined)
+				return 'A policy gate cannot also name teams or users.';
+			return true;
+		}
+		if (gate.no_approver !== undefined) return 'no_approver is only valid on a policy gate.';
 		if (gate.teams === undefined && gate.users === undefined)
-			return 'A gate needs a team or a user.';
+			return 'A gate needs a team, a user, or a policy.';
 		const req = gate.required ?? 1;
 		if ((gate.teams === undefined || gate.teams.length === 0) && gate.users !== undefined) {
 			const uniqueUsers = new Set(gate.users).size;
@@ -101,17 +135,32 @@ const FlowData = Schema.Struct({
 			),
 			teams: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
 			users: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
+			policy: Schema.optionalKey(Schema.String),
+			no_approver: Schema.optionalKey(Schema.String),
 			required: Schema.optionalKey(PositiveInt),
 			all: Schema.optionalKey(Schema.NonEmptyArray(GateData))
 		}).check(
 			Schema.makeFilter((step) => {
 				if (step.all !== undefined) {
-					if (step.teams !== undefined || step.users !== undefined || step.required !== undefined)
-						return 'A parallel `all` step cannot also set top-level teams, users, or required.';
+					if (
+						step.teams !== undefined ||
+						step.users !== undefined ||
+						step.policy !== undefined ||
+						step.no_approver !== undefined ||
+						step.required !== undefined
+					)
+						return 'A parallel `all` step cannot also set top-level teams, users, policy, no_approver, or required.';
 					return true;
 				}
+				if (step.policy !== undefined) {
+					if (step.policy.trim() === '') return 'A policy step needs a policy name.';
+					if (step.teams !== undefined || step.users !== undefined)
+						return 'A policy step cannot also name teams or users.';
+					return true;
+				}
+				if (step.no_approver !== undefined) return 'no_approver is only valid on a policy step.';
 				if (step.teams === undefined && step.users === undefined)
-					return 'A step needs a team, a user, or parallel `all` gates.';
+					return 'A step needs a team, a user, a policy, or parallel `all` gates.';
 				const req = step.required ?? 1;
 				if ((step.teams === undefined || step.teams.length === 0) && step.users !== undefined) {
 					const uniqueUsers = new Set(step.users).size;
@@ -160,6 +209,60 @@ export type ApprovalSnapshot = {
 	readonly distinct_approvers?: boolean;
 };
 
+/** One parallel sub-gate crossing the guest verdict boundary before policy targets resolve to teams. */
+export type RouteGateSnapshot = ApprovalGateSnapshot & {
+	readonly policy?: string;
+	readonly no_approver?: string;
+};
+/** One step crossing the guest verdict boundary before policy targets resolve to teams. */
+export type RouteStepSnapshot =
+	| {
+			readonly name: string;
+			readonly teams: readonly string[];
+			readonly users: readonly string[];
+			readonly required?: number;
+			readonly policy?: string;
+			readonly no_approver?: string;
+			readonly all?: never;
+	  }
+	| {
+			readonly name: string;
+			readonly teams: readonly string[];
+			readonly users: readonly string[];
+			readonly required?: never;
+			readonly policy?: never;
+			readonly no_approver?: never;
+			readonly all: readonly RouteGateSnapshot[];
+	  };
+/** An authored flow snapshot crossing the guest verdict boundary before policy gates resolve to teams. */
+export type RouteApprovalSnapshot = {
+	readonly kind: 'steps';
+	readonly steps: readonly RouteStepSnapshot[];
+	readonly superseded_by: readonly string[];
+	readonly distinct_approvers?: boolean;
+};
+
+const teamsHoldingImpl = Effect.fnUntraced(function* (
+	ctx: SnapshotQuery,
+	policy: PolicyName
+): Effect.fn.Return<readonly Id<'sys_team'>[], ReadFailed> {
+	const { sys_team } = yield* ctx.query({
+		sys_team: { where: { policies: { has: policy } }, fields: ['id'] }
+	});
+	return [...sys_team.rows.map((team) => team.id)].sort();
+});
+
+/**
+ * Returns the sorted `sys_team` ids holding `policy` via `ctx.query`. Use in verdicts that want policy
+ * holders and then filter down to a subset before passing `teams: [...]`.
+ */
+export function teams_holding(
+	ctx: SnapshotQuery,
+	policy: PolicyName
+): Effect.Effect<readonly Id<'sys_team'>[], ReadFailed> {
+	return teamsHoldingImpl(ctx, policy);
+}
+
 // ── verdicts: what a write `verdict` returns ──
 /**
  * A verdict as it crosses the guest edge (JSON): execute, refuse the batch (`at`: its row and root column), or hold it
@@ -173,7 +276,7 @@ export type VerdictData =
 			readonly values?: { readonly [name: string]: string | number };
 			readonly at?: { readonly row?: number; readonly field?: string };
 	  }
-	| { readonly kind: 'approve'; readonly flow: ApprovalSnapshot };
+	| { readonly kind: 'approve'; readonly flow: RouteApprovalSnapshot };
 /** A verdict's answer: only `ctx.allow()` and `ctx.approve(…)` make one; a plain object is never one. */
 export class Verdict {
 	readonly #verdict = true;
@@ -191,11 +294,13 @@ export class Verdict {
 				kind: 'steps',
 				steps: decoded.steps.map((step) => {
 					if (step.all !== undefined) {
-						const gates: ApprovalGateSnapshot[] = step.all.map((g) => ({
+						const gates: RouteGateSnapshot[] = step.all.map((g) => ({
 							...(g.name === undefined ? {} : { name: g.name }),
 							teams: sortedUnique(g.teams),
 							users: sortedUnique(g.users),
-							required: g.required ?? 1
+							required: g.required ?? 1,
+							...(g.policy === undefined ? {} : { policy: g.policy }),
+							...(g.no_approver === undefined ? {} : { no_approver: g.no_approver })
 						}));
 						return {
 							name: step.name,
@@ -209,7 +314,9 @@ export class Verdict {
 						name: step.name,
 						teams: sortedUnique(step.teams),
 						users: sortedUnique(step.users),
-						...(req > 1 ? { required: req } : {})
+						...(req > 1 ? { required: req } : {}),
+						...(step.policy === undefined ? {} : { policy: step.policy }),
+						...(step.no_approver === undefined ? {} : { no_approver: step.no_approver })
 					};
 				}),
 				superseded_by: sortedUnique(decoded.superseded_by),

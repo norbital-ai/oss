@@ -54,7 +54,7 @@ level, message and source). It fills its parent.
 		type="button"
 		aria-pressed={follow}
 		onclick={() => (follow = !follow)}
-		class={cn('h-8 max-sm:min-h-11 rounded border px-2 text-xs', follow && 'bg-foreground text-background')}
+		class={cn('h-8 @max-sm:min-h-11 rounded border px-2 text-xs', follow && 'bg-foreground text-background')}
 		>{follow ? 'Following' : 'Follow'}</button
 	>
 {/snippet}

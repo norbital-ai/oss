@@ -2,11 +2,11 @@
 // from fuselage-server's speech facility. ffmpeg normalises the recording to mono 16 kHz 32 kbps mp3; it is heard in 300 s
 // chunks overlapping by 15 s, one JSON-schema request each, the speakers so far in the prompt so labels carry, and the
 // overlaps merged. A video container is heard from its audio track.
-import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Schedule, Schema } from 'effect';
+import { runProcess } from './process.ts';
 
 export type Segment = { speaker: string; start: number; end: number; text: string };
 export type Speaker = { label: string; description: string };
@@ -224,13 +224,6 @@ export const parseHeard = Effect.fn('Convert.parseHeard')(function* (body: unkno
 	};
 });
 
-const run = (binary: string, args: string[], signal: AbortSignal) =>
-	new Promise<string>((resolve, reject) =>
-		execFile(binary, args, { signal, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) =>
-			error ? reject(new Error(`${binary} could not read the audio: ${stderr.trim() || error.message}`)) : resolve(stdout)
-		)
-	);
-
 export type TranscriberConfig = {
 	baseUrl: string;
 	apiKey: string;
@@ -287,22 +280,57 @@ export function transcriber(c: TranscriberConfig): Transcriber {
 		);
 	const normalise = (bytes: Uint8Array) =>
 		Effect.acquireUseRelease(
-			Effect.promise(() => mkdtemp(join(tmpdir(), 'convert-audio-'))),
+			Effect.tryPromise({
+				try: () => mkdtemp(join(tmpdir(), 'convert-audio-')),
+				catch: (e) => upstream(e instanceof Error ? e.message : String(e))
+			}),
 			(dir) =>
-				Effect.tryPromise({
-					try: async (signal) => {
-						await writeFile(join(dir, 'in'), bytes);
-						await run(
-							c.ffmpeg ?? 'ffmpeg',
-							['-hide_banner', '-loglevel', 'error', '-nostdin', '-i', join(dir, 'in'), '-vn', '-ac', '1', '-ar', '16000',
-								'-c:a', 'libmp3lame', '-b:a', '32k', '-write_xing', '0', '-id3v2_version', '0', '-f', 'mp3', join(dir, 'audio.mp3')],
-							signal
-						);
-						return readFile(join(dir, 'audio.mp3'));
-					},
-					catch: (e) => upstream(e instanceof Error ? e.message : String(e))
+				Effect.gen(function* () {
+					const binary = c.ffmpeg ?? 'ffmpeg';
+					yield* Effect.tryPromise({
+						try: () => writeFile(join(dir, 'in'), bytes),
+						catch: (e) => upstream(e instanceof Error ? e.message : String(e))
+					});
+					yield* runProcess(
+						binary,
+						[
+							'-hide_banner',
+							'-loglevel',
+							'error',
+							'-nostdin',
+							'-i',
+							join(dir, 'in'),
+							'-vn',
+							'-ac',
+							'1',
+							'-ar',
+							'16000',
+							'-c:a',
+							'libmp3lame',
+							'-b:a',
+							'32k',
+							'-write_xing',
+							'0',
+							'-id3v2_version',
+							'0',
+							'-f',
+							'mp3',
+							join(dir, 'audio.mp3')
+						],
+						{ captureStdout: true, maxStdoutBytes: 1024 * 1024 }
+					).pipe(
+						Effect.mapError((failure) =>
+							upstream(
+								`${binary} could not read the audio: ${failure.stderr.trim() || failure.message}`
+							)
+						)
+					);
+					return yield* Effect.tryPromise({
+						try: () => readFile(join(dir, 'audio.mp3')),
+						catch: (e) => upstream(e instanceof Error ? e.message : String(e))
+					});
 				}),
-			(dir) => Effect.promise(() => rm(dir, { recursive: true, force: true }))
+			(dir) => Effect.ignore(Effect.tryPromise(() => rm(dir, { recursive: true, force: true })))
 		);
 	return Effect.fn('Convert.transcribe')(function* (bytes: Uint8Array, options: TranscribeOptions) {
 		const audio = yield* normalise(bytes);

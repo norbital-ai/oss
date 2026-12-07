@@ -141,10 +141,10 @@
 					align="center"
 					class="access-brand w-fit rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
 				>
-					<Frame as="span" ratio="square" class="access-mark shadow-xs">
+					<Frame as="span" ratio="square" class="access-mark">
 						<img src={logo} alt="" aria-hidden="true" class="size-full" />
 					</Frame>
-					<span class="text-sm font-semibold tracking-tight">Norbital</span>
+					<span class="text-sm font-semibold">Norbital</span>
 					{#if badge !== null}
 						<Badge
 							variant={badge === 'staging' ? 'warning' : 'outline'}

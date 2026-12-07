@@ -52,16 +52,21 @@ const validImportStart = (input: ImportStartInput, provider: ProviderChoice): bo
 					(input.values[field.name] ?? field.options?.[0]?.value ?? '').trim() !== ''
 			)
 		);
-	try {
-		new Intl.DateTimeFormat('en', { timeZone: input.zone });
-		return (
-			input.kind === 'now' ||
-			(/^\d{4}-\d{2}-\d{2}$/.test(input.date) &&
-				new Date(`${input.date}T00:00:00Z`).toISOString().slice(0, 10) === input.date)
-		);
-	} catch {
-		return false;
-	}
+	const namedZone = DateTime.zoneMakeNamed(input.zone);
+	if (Option.isNone(namedZone)) return false;
+	if (input.kind === 'now') return true;
+	if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) return false;
+	return Option.match(
+		DateTime.makeZoned(`${input.date}T00:00:00`, {
+			timeZone: namedZone.value,
+			adjustForTimeZone: true,
+			disambiguation: 'compatible'
+		}),
+		{
+			onNone: () => false,
+			onSome: (at) => DateTime.formatIsoDate(at) === input.date
+		}
+	);
 };
 
 /** Resolves an editable `ImportStartInput` into the durable `ImportStart` stored on `sys_integration.import_start`. */
@@ -88,17 +93,13 @@ export const toImportStart = (
 				: now;
 		return { kind: 'since', at: new Date(ms).toISOString(), zone: input.zone, origin: 'now' };
 	}
-	try {
-		const at = DateTime.makeZonedUnsafe(`${input.date}T00:00:00`, {
-			timeZone: namedZone,
-			adjustForTimeZone: true,
-			disambiguation: 'compatible'
-		});
-		if (DateTime.formatIsoDate(at) !== input.date) return null;
-		return { kind: 'since', at: DateTime.formatIso(at), zone: input.zone, origin: 'date' };
-	} catch {
-		return null;
-	}
+	const at = DateTime.makeZoned(`${input.date}T00:00:00`, {
+		timeZone: namedZone,
+		adjustForTimeZone: true,
+		disambiguation: 'compatible'
+	});
+	if (Option.isNone(at) || DateTime.formatIsoDate(at.value) !== input.date) return null;
+	return { kind: 'since', at: DateTime.formatIso(at.value), zone: input.zone, origin: 'date' };
 };
 
 export const importStartLabel = (

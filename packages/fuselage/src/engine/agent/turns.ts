@@ -10,7 +10,8 @@ export const TURN_RUN = 'agent.turn';
 export const enqueueTurn = (chain: Chain, conversation: string, due: string, when = 'true') =>
 	enqueue(chain, {
 		select: `SELECT '${TURN_RUN}'::text AS automation,
-        jsonb_build_object('conversation', ${chain.p(conversation)}::text) AS input, ${chain.p(due)}::timestamptz AS due_at, 'schedule'::text AS cause, 0 AS depth
+        jsonb_build_object('conversation', ${chain.p(conversation)}::text) AS input, ${chain.p(due)}::timestamptz AS due_at, 'schedule'::text AS cause, 0 AS depth,
+        jsonb_build_object('kind', 'system', 'cause', 'schedule', 'key', NULL, 'at', ${chain.p(due)}::text, 'by', jsonb_build_object('conversation', ${chain.p(conversation)}::text)) AS trigger
         WHERE ${when} AND NOT EXISTS (SELECT 1 FROM sys_run WHERE automation = '${TURN_RUN}' AND state = 'queued' AND input->>'conversation' = ${chain.p(conversation)})`
 	});
 

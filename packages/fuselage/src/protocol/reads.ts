@@ -60,11 +60,7 @@ export type ReadIR =
 			readonly kind: 'transcript';
 			readonly model: 'sys_message';
 			readonly conversation: string;
-			readonly thread: boolean;
-			/** An automation run's inference transcript: read-only. */
-			readonly automation?: true | undefined;
-			/** Another member's in-app conversation opened for administrator inspection. */
-			readonly read_only?: true | undefined;
+			readonly access: 'writable' | 'thread' | 'automation' | 'inspecting';
 			readonly from?: number | undefined;
 	  }
 	/** The shell inbox: own notices, with an optional caller-filtered open request list. */

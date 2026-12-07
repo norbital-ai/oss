@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /// <reference types="node" />
-import { Effect, Console, Option, Predicate, Schema } from 'effect';
+import { Console, Deferred, Effect, Exit, Option, Predicate, Schema } from 'effect';
 import { Argument, Command, Flag } from 'effect/cli';
 import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
 import * as NodeServices from '@effect/platform-node/NodeServices';
@@ -123,14 +123,10 @@ const watching = (dir: string) =>
 			);
 			if (first !== undefined) yield* serve(first);
 			yield* watchWorkspace(root, options, serve, first).pipe(
-				// the realm's overlay replaced this workspace's packages: exit, and the realm restarts this process on the new Fuselage
+				// the realm's overlay replaced this workspace's packages: close scopes and let NodeRuntime exit cleanly
 				Effect.raceFirst(overlaid(root))
 			);
 		})
-	).pipe(
-		// ended by the overlay: exit, so the realm's loop restarts it; the page dev server's watchers would otherwise keep
-		// this process alive, serving nothing
-		Effect.andThen(Effect.sync(() => process.exit(0)))
 	);
 /**
  * `fuselage build`: the release, built once in the template's CI and run unchanged in every environment.
@@ -190,12 +186,20 @@ const buildCommand = Command.make(
 );
 /** Settles once `env link` writes `.norbital/overlay.stamp`: the installed first-party packages changed. */
 const overlaid = (root: string) =>
-	Effect.callback<void>((resume) => {
-		const watcher = watch(join(root, '.norbital'), (_event, file) => {
-			if (file === 'overlay.stamp') resume(Effect.void);
-		});
-		return Effect.sync(() => watcher.close());
-	});
+	Effect.scoped(
+		Effect.gen(function* () {
+			const done = yield* Deferred.make<void>();
+			yield* Effect.acquireRelease(
+				Effect.sync(() =>
+					watch(join(root, '.norbital'), (_event, file) => {
+						if (file === 'overlay.stamp') Deferred.doneUnsafe(done, Exit.void);
+					})
+				),
+				(watcher) => Effect.sync(() => watcher.close())
+			);
+			return yield* Deferred.await(done);
+		})
+	);
 /**
  * `fuselage dev`: the workspace's `norbital.host.ts` (or `--host=<file>`) serves it untethered with that file's Facilities,
  * pages hot reloaded from source. Neither, or `--tethered` (which ignores any host file): tethered, it builds on save,

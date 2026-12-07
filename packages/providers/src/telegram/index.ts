@@ -13,6 +13,7 @@ import {
 	type ChatHost,
 	type Incoming
 } from '../chat/adapter.ts';
+import { decode, decodeJson } from '../chat/http.ts';
 import { blobOf, same, str, type Obj } from '../util.ts';
 
 const API = 'https://api.telegram.org';
@@ -81,23 +82,13 @@ export function telegram(o: { readonly api?: string } = {}): ProviderDef {
 				? { body }
 				: { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
 		});
-		let raw: unknown;
-		try {
-			raw = await response.json();
-		} catch {
-			throw new PlatformError(`Telegram ${method}: invalid response`, 502);
-		}
-		const answer = await Schema.decodeUnknownPromise(Answer)(raw).catch(() => {
-			throw new PlatformError(`Telegram ${method}: invalid response`, 502);
-		});
+		const answer = await decodeJson(Answer, response, `Telegram ${method}: invalid response`);
 		if (!answer.ok)
 			throw new PlatformError(
 				`Telegram ${method}: ${answer.description ?? response.status}`,
 				answer.error_code ?? response.status
 			);
-		return Schema.decodeUnknownPromise(schema)(answer.result).catch(() => {
-			throw new PlatformError(`Telegram ${method}: invalid result`, 502);
-		});
+		return decode(schema, answer.result, `Telegram ${method}: invalid result`);
 	};
 	return chatProvider({
 		driver: 'telegram',

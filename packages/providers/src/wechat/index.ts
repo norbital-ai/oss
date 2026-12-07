@@ -13,6 +13,7 @@ import {
 	type ChatPlatform,
 	type Incoming
 } from '../chat/adapter.ts';
+import { decodeJson } from '../chat/http.ts';
 import { blobOf, same } from '../util.ts';
 
 const API = 'https://api.weixin.qq.com';
@@ -39,15 +40,7 @@ type Download = { readonly type: string; readonly body: Uint8Array };
 
 const apiCall = async (host: ChatHost, url: string | URL, init?: RequestInit) => {
 	const response = await host.fetch(url, init);
-	let raw: unknown;
-	try {
-		raw = await response.json();
-	} catch {
-		throw new PlatformError('WeChat response is malformed', 502);
-	}
-	const answer = await Schema.decodeUnknownPromise(Answer)(raw).catch(() => {
-		throw new PlatformError('WeChat response is malformed', 502);
-	});
+	const answer = await decodeJson(Answer, response, 'WeChat response is malformed');
 	if (response.status >= 400)
 		throw new PlatformError(`WeChat ${response.status}: ${answer.errmsg ?? ''}`, response.status);
 	return answer;
@@ -274,14 +267,8 @@ const platform: ChatPlatform<'webhook'> = {
 												bytes: 0,
 												// the platform gives up after five seconds and delivers again: a file not held by then stays named
 												fetch: async () => {
-													const ac = new AbortController();
-													const timer = setTimeout(() => ac.abort(), MEDIA_TIMEOUT_MS);
-													try {
-														const got = await media(file.id, ac.signal);
-														return { bytes: got.body, mime: got.type.split(';')[0] || file.mime };
-													} finally {
-														clearTimeout(timer);
-													}
+													const got = await media(file.id, AbortSignal.timeout(MEDIA_TIMEOUT_MS));
+													return { bytes: got.body, mime: got.type.split(';')[0] || file.mime };
 												}
 											}
 										]

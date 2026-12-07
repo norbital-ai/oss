@@ -4,7 +4,7 @@ import { access, mkdir, realpath } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
-import { Effect, Option, Result, Schema } from 'effect';
+import { Effect, Exit, FiberSet, Option, Ref, Result, Schema, Scope } from 'effect';
 import {
 	AuditEvent,
 	AuditPendingQuery,
@@ -141,24 +141,27 @@ const open_audit = (directory: string) =>
 
 /** A separate, scope-owned local audit database. No tenant adapter or ambient transaction enters this driver. */
 export const local_audit = Effect.fn('server.local_audit')(function* (dataDir: string) {
-	let disposed = false;
-	let opened: Opened | undefined;
-	const active = new Set<Promise<unknown>>();
+	// Acquire the DB child scope before FiberSet so LIFO teardown drains active queries before PGlite closes,
+	// while still opening the audit directory lazily on first use.
+	const dbScope = yield* Effect.acquireRelease(Scope.make(), (s) => Scope.close(s, Exit.void));
+	const runtime = yield* FiberSet.makeRuntimePromise();
+	const closed = yield* Ref.make(false);
+	yield* Effect.addFinalizer(() => Ref.set(closed, true));
 	const open = yield* Effect.cached(
-		Effect.uninterruptible(open_audit(resolve(dataDir))).pipe(
-			Effect.tap((value) =>
-				Effect.sync(() => {
-					opened = value;
-				})
-			)
-		)
+		Effect.acquireRelease(open_audit(resolve(dataDir)), ({ pg }) =>
+			native(() => pg.close()).pipe(Effect.orDie)
+		).pipe(Effect.provideService(Scope.Scope, dbScope))
 	);
 	/** The port's one adapter: a call runs once, failing with its own typed error. */
 	const use = <A, E>(signal: AbortSignal, body: (opened: Opened) => Effect.Effect<A, E>): Promise<A> => {
-		const work = Effect.runPromise(
+		if (Ref.getUnsafe(closed))
+			return Promise.reject(
+				new Unavailable({ facility: 'audit', reason: 'The local audit database is closed.' })
+			);
+		return runtime(
 			Effect.result(
 				Effect.gen(function* () {
-					if (disposed)
+					if (yield* Ref.get(closed))
 						return yield* Effect.fail(
 							new Unavailable({ facility: 'audit', reason: 'The local audit database is closed.' })
 						);
@@ -170,12 +173,6 @@ export const local_audit = Effect.fn('server.local_audit')(function* (dataDir: s
 			),
 			{ signal }
 		).then(Result.getOrThrow);
-		active.add(work);
-		void work.then(
-			() => active.delete(work),
-			() => active.delete(work)
-		);
-		return work;
 	};
 	const port: AuditPort = {
 		mode: 'durable',
@@ -284,15 +281,5 @@ export const local_audit = Effect.fn('server.local_audit')(function* (dataDir: s
 				})
 			)
 	};
-	yield* Effect.addFinalizer(() =>
-		Effect.gen(function* () {
-			disposed = true;
-			yield* Effect.promise(() => Promise.allSettled([...active]));
-			if (opened !== undefined) {
-				const { pg } = opened;
-				yield* native(() => pg.close());
-			}
-		}).pipe(Effect.uninterruptible, Effect.orDie)
-	);
 	return port;
 });

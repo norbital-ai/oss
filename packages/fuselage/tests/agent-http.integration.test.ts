@@ -98,11 +98,15 @@ const build = Effect.gen(function* () {
 		infer: (req) =>
 			Stream.unwrap(
 				Effect.sync(() => {
+					const first = req.messages[0]?.content;
 					const last = req.messages.at(-1)?.content;
 					if (req.system?.startsWith('You are Norbius guiding')) {
-						expect(req.tools ?? []).toHaveLength(0);
+						const names = (req.tools ?? []).map((tool) => tool.name);
+						expect(names).toContain('describe_workspace');
+						expect(names).toContain('submit');
+						expect(names).not.toContain('act');
 						const id =
-							typeof last === 'string' && last.includes('missing landmark')
+							typeof first === 'string' && first.includes('missing landmark')
 								? 'missing-target'
 								: 'organization';
 						return Stream.fromIterable<AiEvent>([

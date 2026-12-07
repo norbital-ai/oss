@@ -137,7 +137,13 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	import Alert from '../primitives/alert/alert.svelte';
 	import { fields_text, format, type Value as FieldValue } from '../kinds/kind.js';
 	import { recordText } from '../kinds/record-text.js';
-	import { open_record, remember_create, remembered_create } from './navigation.js';
+	import {
+		create_values,
+		on_created_callback,
+		open_record,
+		remember_create,
+		remembered_create
+	} from './navigation.js';
 	import { provide_model } from '../model/context.js';
 	import { provideRecordView, representations } from './context.js';
 	import { fuselage_of } from '../client/context.js';
@@ -257,6 +263,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		readonly error: unknown;
 		refetch(): Effect.Effect<void>;
 	};
+	const carriedCreateValues = create_values<Record<string, FieldValue | undefined>>();
+	const carriedOnCreated = on_created_callback();
 	const parent = getContext<
 		| {
 				readonly of: string;
@@ -759,6 +767,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			// a create's prefill (the opener's contexts) is kept in the history entry: a reload has no contexts to carry it
 			const given: Readonly<Record<string, FieldValue | undefined>> = {
 				...(mode === 'create' ? remembered_create(of) : {}),
+				...(mode === 'create' ? carriedCreateValues : {}),
 				...values
 			};
 			const prefill = Object.fromEntries(
@@ -1092,6 +1101,9 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			submitted = { model: of, record: id ?? mine?.id, request_id: o.request_id };
 		}
 		if (!destroyed && (!auto || o.kind === 'pending_approval')) controller?.view();
+		if (mode === 'create' && mine !== undefined && carriedOnCreated !== undefined) {
+			carriedOnCreated(mine.id);
+		}
 		if (on_done) on_done(o);
 		else if (mode === 'create' && mine !== undefined) open_record(of, mine.id);
 	}
@@ -1853,7 +1865,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 					style="width:{w * 4}px"
 				></div>{/each}
 		</div>
-		<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+		<div class="grid grid-cols-1 gap-3 @sm:grid-cols-2">
 			{#each [0, 1, 2, 3, 4, 5] as i (i)}<div class="flex flex-col gap-1.5">
 					<div class="bg-muted h-3 w-20 animate-pulse rounded motion-reduce:animate-none"></div>
 					<div class="bg-muted h-4 w-3/4 animate-pulse rounded motion-reduce:animate-none"></div>
@@ -1924,7 +1936,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 
 {#if framed}
 	<article
-		class="flex h-full min-h-0 min-w-0 flex-col gap-3 overflow-hidden"
+		class="@container flex h-full min-h-0 min-w-0 flex-col gap-3 overflow-hidden"
 		data-view="record"
 		use:contentMotion
 		data-model={of}
@@ -1986,7 +1998,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	</article>
 {:else}
 	<!-- A nested shell supplies body/tabs and contributes chrome, without another native frame or footer. -->
-	<div class="flex h-full min-h-0 min-w-0 flex-col gap-3">
+	<div class="@container flex h-full min-h-0 min-w-0 flex-col gap-3">
 		{#if permissionError}<Alert variant="destructive" role="alert">{permissionError}</Alert>{/if}
 		{@render content()}
 	</div>

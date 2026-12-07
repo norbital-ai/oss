@@ -31,7 +31,7 @@ until it arrives the text is plain and the block is `aria-busy`.
 	{...rest}
 	class={cn(
 		// a wide table scrolls across inside itself; the page keeps the one vertical scroll
-		'prose prose-sm max-w-none min-w-0 dark:prose-invert [overflow-wrap:anywhere] [&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere] [&_table]:block [&_table]:w-max [&_table]:max-w-full [&_table]:overflow-x-auto [&_table]:[overflow-wrap:normal]',
+		'prose prose-sm max-w-none min-w-0 [overflow-wrap:anywhere] [&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere] [&_table]:block [&_table]:w-max [&_table]:max-w-full [&_table]:overflow-x-auto [&_table]:[overflow-wrap:normal]',
 		html === undefined && 'whitespace-pre-wrap',
 		className
 	)}

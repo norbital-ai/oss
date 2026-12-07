@@ -4,6 +4,12 @@ import { NATIVE_PACKAGES } from './generate.ts';
 import { AppShellFailure } from './process.ts';
 
 const Own = Schema.Struct({ name: Schema.String, version: Schema.String });
+/** Reads this package's own `name` and `version` from `package.json`. */
+export const ownPackage = Effect.flatMap(FileSystem.FileSystem, (fs) =>
+	fs
+		.readFileString(fileURLToPath(new URL('../package.json', import.meta.url)))
+		.pipe(Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Own))))
+);
 
 const starterConfig = (
 	id: string,
@@ -33,9 +39,7 @@ export const init = Effect.fn('AppShell.init')(
 	function* (appDir: string) {
 		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
-		const own = yield* fs
-			.readFileString(fileURLToPath(new URL('../package.json', import.meta.url)))
-			.pipe(Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Own))));
+		const own = yield* ownPackage;
 		const slug = path
 			.basename(path.resolve(appDir))
 			.toLowerCase()

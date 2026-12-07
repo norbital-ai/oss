@@ -109,6 +109,7 @@
 		nav = [],
 		entries = [],
 		on_conversation,
+		on_walkthrough = null,
 		storage_key
 	}: {
 		ctx: UiContext;
@@ -131,6 +132,9 @@
 		/** The open conversation changed (`null`: a new one), for the shell's `?agent=`. */ on_conversation?: (
 			id: string | null
 		) => void;
+		/** Opens the shell's Show me around card pre-filled with a goal when Norbius starts a walkthrough in chat. */ on_walkthrough?:
+			| ((goal: string) => void)
+			| null;
 		/** The `localStorage` key of the last opened conversation, one per workspace and member; none: nothing is remembered. */ storage_key?:
 			string | undefined;
 	} = $props();
@@ -446,6 +450,10 @@
 	);
 	let notify = $state(false);
 	let notify_pending = $state(false);
+	// Track seen walkthrough tool rows per conversation so reloading or switching chats never replays old walkthroughs.
+	let seenWalkthroughConv: string | null = null;
+	let freshWalkthroughConv: string | null = null;
+	const seenWalkthroughs = new Set<string>();
 	watch(
 		() => conversation,
 		(id) => {
@@ -453,6 +461,13 @@
 			access = 'writable';
 			transcriptStatus = 'idle';
 			notify = false;
+			seenWalkthroughs.clear();
+			if (id !== null && id === freshWalkthroughConv) {
+				seenWalkthroughConv = id;
+				freshWalkthroughConv = null;
+			} else {
+				seenWalkthroughConv = null;
+			}
 			// the last opened one outlives the tab; a new session (or one no longer found) forgets it
 			writePreference(storage_key, id);
 		}
@@ -464,14 +479,7 @@
 			if (value === undefined) return;
 			live = [...value.rows];
 			from = value.from ?? null;
-			access =
-				value.automation === true
-					? 'automation'
-					: value.read_only === true
-						? 'inspecting'
-						: value.thread === true
-							? 'thread'
-							: 'writable';
+			access = value.access;
 			transcriptStatus = value.status ?? 'idle';
 			notify = value.notify === true;
 			inputs = (value.inputs ?? []).map((file) => ({
@@ -485,6 +493,28 @@
 				mime: file.mime ?? ''
 			}));
 			outbox.arrived(value.rows);
+			if (conversation !== null) {
+				if (seenWalkthroughConv !== conversation) {
+					seenWalkthroughConv = conversation;
+					for (const row of value.rows) {
+						if (row.tool?.walkthrough !== undefined) seenWalkthroughs.add(row.id);
+					}
+				} else if (value.access === 'writable' && on_walkthrough !== null) {
+					let launch: string | undefined;
+					for (const row of value.rows) {
+						if (
+							row.tool?.walkthrough !== undefined &&
+							row.tool.running !== true &&
+							!row.tool.failed &&
+							!seenWalkthroughs.has(row.id)
+						) {
+							seenWalkthroughs.add(row.id);
+							launch = row.tool.walkthrough;
+						}
+					}
+					if (launch !== undefined) on_walkthrough(launch);
+				}
+			}
 		}
 	);
 	// the shell's `?agent=` moved (back, forward, a link) while the panel is open
@@ -617,6 +647,7 @@
 					yield* Effect.sync(() => {
 						drafts.delete(null);
 						if (conversation === target) {
+							freshWalkthroughConv = startedId;
 							conversation = startedId;
 							picked = null;
 						}
@@ -1142,13 +1173,17 @@
 			});
 		const url = based(`${SHELL}/studio/events`);
 		const read = api.studio().pipe(
-			Effect.match({
-				onSuccess: (state) => {
-					studioView = state;
-				},
-				onFailure: (error) => {
-					if (error.status === 401 || error.status === 403) studioView = undefined;
-				}
+			Effect.matchEffect({
+				onSuccess: (state) =>
+					Effect.sync(() => {
+						studioView = state;
+					}),
+				onFailure: (error) =>
+					error.status === 401 || error.status === 403
+						? Effect.sync(() => {
+								studioView = undefined;
+							})
+						: Effect.logWarning(`Studio state read failed (${error.status}): ${error.message}`)
 			})
 		);
 		if (typeof EventSource === 'undefined') return read;

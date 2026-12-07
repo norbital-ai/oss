@@ -74,6 +74,14 @@ virtualized vertical scrolling never shifts column widths, resizing works smooth
 wider without stretching siblings, and column order and widths persist per table key in browser
 storage.
 
+**2D cell-matrix selection is always on; editing and aggregations are explicit.** Every `Table`
+supports pointer-drag and Shift-extended 2D cell-matrix selection with spreadsheet TSV copy (`⌘C`),
+while keeping single-click row opening on browse-first tables (`inline_edit` remains strictly opt-in).
+Footer aggregations are never computed implicitly across numeric columns: callers pass explicit
+`selection_matrix_aggregation` callbacks per column (`(cells) => { label, value }`) to render discrete,
+domain-safe metrics (such as currency-bucketed sums or unit-bucketed quantities) inline in the
+pagination footer.
+
 **Compose behaviors, never hand-roll.** Every interactive UI pattern lives once in
 `@norbital-ai/ui/behaviors` (focus traps, LIFO dismiss, floating/popups, roving focus, typeahead,
 selection, virtualizer, drag/reorder/resize, table columns, numeric math, IME/RTL/locale helpers,

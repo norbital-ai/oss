@@ -16,7 +16,7 @@ import { WriteOutcome } from '../../protocol/schema.ts';
 import type { ReadIR } from '../../protocol/reads.ts';
 import { type Holder } from '../access/authority.ts';
 import { AgentHost } from '../agent/index.ts';
-import { inferArgsOf, infer_facility, type InferTool } from '../agent/ai.ts';
+import { inferArgsOf, infer_facility, type InferMessageMeta, type InferTool } from '../agent/ai.ts';
 import { automationBrowserProfile } from '../agent/browser.ts';
 import { SaidContent, StepContent } from '../agent/schema.ts';
 import { type AiMessage, Port, type PortFailure, type ToolBehavior } from '@norbital-ai/host-api';
@@ -224,7 +224,8 @@ function scheduledBy(
 				cause: 'effect',
 				model: effect.model,
 				verb: effect.verb,
-				records: images.value.ids
+				records: images.value.ids,
+				by: { automation: run.automation, run: run.id }
 			}
 		: {
 				kind: 'system',
@@ -333,8 +334,11 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 				const stagedSchedules: StagedSchedule[] = [];
 				const now = yield* Clock.currentTimeMillis,
 					b = bindingsAt(now, m.workspace.tz),
-					// the run's writes queue model effects one deeper, as this holder (`writerOf`)
-					authority = { ...(yield* identity.authority(holder)), run: { depth: run.depth, holder } };
+					// the run's writes queue model effects and write triggers one deeper, chained back to this run (`writerOf`)
+					authority = {
+						...(yield* identity.authority(holder)),
+						run: { depth: run.depth, holder, id: run.id, automation: run.automation, durable: job !== undefined }
+					};
 				// One optimistic read boundary per confirmed commit, retained across failures within this attempt.
 				const priorReads = makeReadGuards(activation.release);
 				// Only native write admission is sequenced; inference and other facilities remain parallel.
@@ -689,7 +693,12 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 						// a tool row carries the call's input as the panel shows a step (its query, address or path), as an
 						// agent's does; the model's own messages keep it once, in its call
 						const asked = new Map<string, string>(), parents = new Map<string, string>();
-						const transcribe = (message: AiMessage, index: number, behavior: ToolBehavior) => {
+						const transcribe = (
+							message: AiMessage,
+							index: number,
+							behavior: ToolBehavior,
+							meta?: InferMessageMeta
+						) => {
 							// the message's content decoded as a transcript row's, by its role
 							const step =
 									message.role === 'tool'
@@ -704,7 +713,17 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 							const args = step === undefined ? undefined : asked.get(step.id);
 							const parent = step === undefined ? undefined : parents.get(step.id);
 							if (message.role === 'tool' && (step === undefined || parent === undefined)) return Effect.logWarning('An inference tool result has no valid assistant call.');
-							const content: Json = step === undefined ? message.content : { ...step, behavior, ...(args === undefined ? {} : { args }), ...(parent === undefined ? {} : { assistant: parent }) };
+							const content: Json =
+								step === undefined
+									? message.content
+									: {
+											...step,
+											behavior,
+											...(args === undefined ? {} : { args }),
+											...(parent === undefined ? {} : { assistant: parent }),
+											...(meta?.ms === undefined ? {} : { ms: meta.ms }),
+											...(meta?.trace === undefined || meta.trace.length === 0 ? {} : { trace: meta.trace })
+										};
 							const text =
 								typeof words === 'string'
 									? words

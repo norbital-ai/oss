@@ -1,16 +1,27 @@
 import type { UsageChartProps } from '../chart/UsageChart.svelte';
 
 /** The monitoring fields shared by Foundry and Command Center. */
-export type ReleaseBuild = Readonly<{
-	commit: string;
-	at: string;
-	status: 'built' | 'failed';
-	message: string;
-	deployed: boolean;
-	live: boolean;
-	lines: number;
-	diagnostics: number;
-}>;
+export type ReleaseBuild =
+	| Readonly<{
+			commit: string;
+			at: string;
+			status: 'built';
+			message: string;
+			deployed: boolean;
+			live: boolean;
+			lines: number;
+			diagnostics: number;
+	  }>
+	| Readonly<{
+			commit: string;
+			at: string;
+			status: 'failed';
+			message: string;
+			deployed: boolean;
+			live: false;
+			lines: number;
+			diagnostics: number;
+	  }>;
 /** How a release version was created: an ordinary deploy/merge, a rollback to an earlier `commit`, or the undo snapshot taken before a rollback. */
 export type ReleaseOrigin =
 	| Readonly<{ kind: 'release' }>
@@ -18,8 +29,8 @@ export type ReleaseOrigin =
 	| Readonly<{ kind: 'undo' }>;
 /** Whether live can roll back to a release version. */
 export type ReleaseRestore =
-	| Readonly<{ state: 'restorable'; checkpoint: string }>
-	| Readonly<{ state: 'discards'; checkpoint: string; since: string }>
+	| Readonly<{ state: 'restorable'; at: string }>
+	| Readonly<{ state: 'discards'; at: string; since: string }>
 	| Readonly<{ state: 'replaced' }>
 	| Readonly<{ state: 'unavailable' }>;
 /** A published commit, its current-live status, provenance, and rollback state. */

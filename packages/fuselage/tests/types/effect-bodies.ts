@@ -153,9 +153,9 @@ const promiseRead: Promise<unknown> = automationCtx.query({ orders: {} });
 declare const effectCtx: EffectCtx;
 is<Eq<typeof effectCtx.actor, Actor>>();
 // @ts-expect-error E9 an effect has no host tools
-void effectCtx.ai.sys_2.infer({ prompt: 'x', tools: ['browser'] });
+void effectCtx.ai.sys_2.infer({ mode: 'multi', prompt: 'x', tools: ['browser'] });
 // @ts-expect-error E9 nor record reads
-void effectCtx.ai.sys_2.infer({ prompt: 'x', tools: ['read'] });
+void effectCtx.ai.sys_2.infer({ mode: 'multi', prompt: 'x', tools: ['read'] });
 
 // ── literal reads keep their output inference and their real ReadFailed channel ──
 const literalRead = automationCtx.query({ orders: { fields: ['number'], limit: 1 } });

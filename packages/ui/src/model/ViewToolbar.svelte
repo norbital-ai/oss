@@ -1021,7 +1021,7 @@
 				<span
 					data-view-locked
 					title={locked}
-					class="border-border bg-muted/50 text-muted-foreground inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium"
+					class="border-border bg-muted/50 text-muted-foreground inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-micro font-medium"
 				>
 					<Glyph name="lock" class="size-2.5 shrink-0" />
 					<span>{locked}</span>
