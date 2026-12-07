@@ -727,6 +727,7 @@ export const judgeSubmitted = Effect.fn('Fuselage.judgeSubmitted')(function* (
 						!saving.has(k(item.change.model, named(item.change)))
 				);
 			if (arms === undefined || roots.length === 0) continue;
+			if (arms.some((arm) => !arm.check && arm.where === undefined)) continue;
 			const { input, missing } = yield* changeInputs(context, r.model, verb, roots, items, reads);
 			if (missing !== undefined) return { guest, outcome: missing_record(missing.change.path) };
 			const judged = yield* judge(
