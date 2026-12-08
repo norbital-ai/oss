@@ -17,12 +17,13 @@ import {
 import { TestClock } from 'effect/testing';
 import { Live, Manifest, Reads, type ReadsShape } from '../src/engine/services.ts';
 import { get, read, request, type ReadIR } from '../src/protocol/reads.ts';
-import { catalog_for } from '@norbital-ai/store';
+import { catalog_for, encode_cursor } from '@norbital-ai/store';
 import type { Json } from '../src/decl/values.ts';
 import { compile_authority } from '../src/engine/access/authority.ts';
 import { catalog_of } from '../src/engine/access/pred.ts';
 import type { Authority, Captured, EngineActor } from '../src/engine/contracts.ts';
 import { LIVE, LiveHubLive } from '../src/engine/live/hub.ts';
+import { imageOps } from '../src/engine/live/patch.ts';
 import { create_fuselage, patched, type FuselageConfig, type SyncStatus } from '../src/page/fuselage.ts';
 import { liveStream, type EventSourceLike } from '../src/page/stream.ts';
 import { redact, status_of, type Frame } from '../src/protocol/wire.ts';
@@ -258,12 +259,9 @@ describe('engine/live connection recovery', () => {
 			hub.publish([cap(null, { id: 'u1', name: title }, 'sys_user')]);
 			yield* hub.settled;
 			yield* TestClock.adjust(0);
-			expect(frames).toContainEqual(
-				expect.objectContaining({
-					t: 'answer',
-					value: page(order({ title }))
-				})
-			);
+			// the re-read reaches the stream as the one field it changed
+			expect(frames.filter((f) => f.t === 'delta').map((f) => f.view)).toEqual(['orders']);
+			expect(held(frames, 'orders')).toEqual(page(order({ title })));
 		})
 	);
 
@@ -442,7 +440,11 @@ describe('engine/live: routing on pre- and post-images', () => {
 						authority: rep
 					}
 				]);
-				expect(answers(frames)).toEqual(['record', 'other', 'table']);
+				// a re-read record is answered whole; a re-read page sends the rows it changed when that is smaller
+				expect(answers(frames)).toEqual(['record', 'other']);
+				expect(patches(frames)).toEqual([
+					['table', [{ op: 'patch', path: [], id: 'o1', set: { $sync: { mail: { status: 'ok' } } } }]]
+				]);
 			})
 	);
 	it.effect(
@@ -465,8 +467,10 @@ describe('engine/live: routing on pre- and post-images', () => {
 				hub.publish([notice('new-arrival'), notice('private', 'u2')]);
 				yield* hub.settled;
 				yield* TestClock.adjust(0);
-				expect(frames.find((f) => f.t === 'answer')).toMatchObject({
+				// the re-read inbox is unchanged: its arrivals cross on an empty delta
+				expect(frames.find((f) => f.t === 'delta')).toMatchObject({
 					view: 'inbox',
+					ops: [],
 					arrivals: [{ id: 'new-arrival', title: 'new-arrival' }]
 				});
 			})
@@ -779,6 +783,69 @@ describe('engine/live: deltas from the RETURNING image', () => {
 		})
 	);
 
+	it.effect('a cursor page is live: a row after its cursor is placed, one before it is an earlier page’s', () =>
+		Effect.gen(function* () {
+			// newest first, the page after O(2) at 04:00 (its cursor holds the store's text keys); the last page, room for one
+			const later = {
+				order_by: { created_at: 'desc' },
+				select: { title: true, created_at: true },
+				limit: 3,
+				after: encode_cursor('h', ['2026-09-25 04:00:00+00', O(2)])
+			};
+			const held3 = page(
+				{ id: O(3), title: 't3', created_at: $t(3) },
+				{ id: O(4), title: 't4', created_at: $t(2) }
+			);
+			const oldest = yield* after(later, held3, [cap(null, row(5, { created_at: at(1) }))]);
+			expect(oldest.frames).toEqual([
+				{
+					t: 'delta',
+					view: 'v',
+					v: 1,
+					ops: [{ op: 'upsert', path: [], index: 2, row: { id: O(5), title: 't5', created_at: $t(1) } }]
+				}
+			]);
+			expect(oldest.asked).toEqual([]);
+			const between = yield* after(later, held3, [
+				cap(null, row(6, { created_at: '2026-09-25T03:30:00+00:00' }))
+			]);
+			expect(between.frames).toEqual([
+				{
+					t: 'delta',
+					view: 'v',
+					v: 1,
+					ops: [
+						{
+							op: 'upsert',
+							path: [],
+							index: 0,
+							row: { id: O(6), title: 't6', created_at: '2026-09-25T03:30:00.000Z' }
+						}
+					]
+				}
+			]);
+			const earlier = yield* after(later, held3, [cap(null, row(7, { created_at: at(6) }))]);
+			expect(earlier.frames).toEqual([]);
+			expect(earlier.asked).toEqual([]);
+			// a row of this page that moves before the cursor leaves it
+			const moved = yield* after(later, held3, [
+				cap(row(3, { created_at: at(3) }), row(3, { created_at: at(5) }))
+			]);
+			expect(held(moved.frames, 'v', held3)).toEqual(page({ id: O(4), title: 't4', created_at: $t(2) }));
+			expect(moved.asked).toEqual([]);
+		})
+	);
+
+	it.effect('the first row of each group is placed only by the store: a change re-reads the view', () =>
+		Effect.gen(function* () {
+			const grouped = { select: { title: true }, first_per: ['region'], all: true };
+			const reread = page({ id: O(2), title: 't2' });
+			const x = yield* after(grouped, page({ id: O(1), title: 't1' }), [cap(null, row(2))], admin, () => reread);
+			expect(x.asked).toEqual([expect.objectContaining({ kind: 'read', first_per: ['region'] })]);
+			expect(held(x.frames, 'v', page({ id: O(1), title: 't1' }))).toEqual(reread);
+		})
+	);
+
 	// a view whose narrow read falls back to a whole re-read is one conservative view, not two
 	it.effect('a by-id read that cannot patch falls back to one re-read, counted once', () =>
 		Effect.gen(function* () {
@@ -867,6 +934,26 @@ describe('engine/live: deltas from the RETURNING image', () => {
 	);
 });
 
+describe('engine/live: a re-read as a delta', () => {
+	it('rebuilds the re-read image from the last one by row id, root by root; a changed record is no delta', () => {
+		const customers = { rows: [{ id: 'x' }], next: null };
+		const before = {
+			orders: { rows: [{ id: 'a', t: 1 }, { id: 'b', t: 2 }, { id: 'c', t: 3 }], next: 'n1', total: 3 },
+			customers
+		};
+		const after = {
+			orders: { rows: [{ id: 'c', t: 3 }, { id: 'a', t: 9 }, { id: 'd', t: 4 }], next: null, total: 3 },
+			customers
+		};
+		const ops = imageOps(before, after);
+		expect(ops?.every((op) => op.path[0] === 'orders')).toBe(true);
+		expect(patched(before, ops ?? [], 'page')).toEqual(after);
+		expect(imageOps(before, before)).toEqual([]);
+		expect(imageOps({ id: 'a', t: 1 }, { id: 'a', t: 2 })).toBeUndefined();
+		expect(imageOps({ rows: [{ id: 'a' }, { id: 'a' }], next: null }, { rows: [], next: null })).toBeUndefined();
+	});
+});
+
 describe('engine/live: a view sorted by a related field', () => {
 	const O = (n: number) => `0199a000-0000-7000-8000-00000000000${n}`;
 	const row = (n: number, over: { [k: string]: Json } = {}) =>
@@ -916,7 +1003,11 @@ describe('engine/live: a view sorted by a related field', () => {
 					order: [{ field: 'customer.name', dir: 'asc' }]
 				})
 			]);
-			expect(x.frames).toEqual([{ t: 'answer', view: 'v', v: 1, value: swapped }]);
+			// the re-read crosses as the row it moved
+			expect(x.frames).toEqual([
+				{ t: 'delta', view: 'v', v: 1, ops: [{ op: 'upsert', path: [], index: 0, row: { id: O(2), title: 't2' } }] }
+			]);
+			expect(held(x.frames, 'v', two)).toEqual(swapped);
 			expect(x.sweep.conservative).toBe(1);
 		})
 	);
@@ -953,7 +1044,7 @@ describe('engine/live: a view sorted by a related field', () => {
 
 describe('engine/live: registration and budgets', () => {
 	it.effect(
-		'literal time and read requests need no live options; cursor pages remain refused',
+		'literal time and read requests need no live options; a cursor page registers like any read',
 		() =>
 			Effect.gen(function* () {
 				const { hub, connect, disconnect } = yield* setup();
@@ -968,13 +1059,9 @@ describe('engine/live: registration and budgets', () => {
 				});
 				const cursor = yield* read(cat, 'orders', { limit: 5 });
 				if (cursor.kind !== 'read') throw new Error('The fixture requires a model read');
-				expect(
-					yield* Effect.flip(
-						hub.register(c, 'p', {
-							read: { ...cursor, page: { _tag: 'Limit', limit: 5, after: 'x' } }
-						})
-					)
-				).toMatchObject({ code: 'invalid' });
+				yield* hub.register(c, 'p', {
+					read: { ...cursor, page: { _tag: 'Limit', limit: 5, after: encode_cursor('h', ['0199a000-0000-7000-8000-000000000001']) } }
+				});
 				yield* disconnect(c);
 			})
 	);
@@ -1752,6 +1839,59 @@ describe('$fuselage client without a server', () => {
 					expect(c.sources).toHaveLength(1);
 				})
 			)
+	);
+	it.effect('a cursor page registers on the stream like any read and takes its deltas', () =>
+		Effect.gen(function* () {
+			const c = yield* client();
+			const later: { readonly read: WireRead } = {
+				read: { m: 'query', a: [{ orders: { limit: 2, after: 'c1' } }] }
+			};
+			const view = yield* observe(c.fuselage.observe(later, OrdersAnswer));
+			yield* c.opened;
+			yield* c.push({ t: 'hello', conn: 'c1', v: 0 });
+			expect((yield* c.registration).add).toEqual([{ view: 'v1', read: later.read }]);
+			yield* c.push({ t: 'answer', view: 'v1', v: 0, value: { orders: { rows: [order()], next: null } } });
+			yield* view.next;
+			yield* c.push({
+				t: 'delta',
+				view: 'v1',
+				v: 1,
+				ops: [{ op: 'patch', path: ['orders'], id: 'o1', set: { title: 'chair' } }]
+			});
+			expect((yield* view.next).orders.rows).toEqual([order({ title: 'chair' })]);
+		})
+	);
+	it.effect('a view a passing failure unregistered registers again on a backoff; a refusal stays', () =>
+		Effect.gen(function* () {
+			const posts: string[] = [];
+			let code = 'internal';
+			const fetch: typeof globalThis.fetch = async (_input, init) => {
+				const body = Schema.decodeUnknownSync(Schema.fromJsonString(LiveBody))(
+					await new Response(init?.body).text()
+				);
+				const added = body.add ?? [];
+				posts.push(...added.map(({ view }) => `${view}:${code}`));
+				return Response.json({ errors: added.map(({ view }) => ({ view, code, message: 'failed' })) });
+			};
+			const c = yield* client({ fetch });
+			yield* observe(c.fuselage.observe(all_orders, Schema.Unknown));
+			yield* c.opened;
+			yield* c.push({ t: 'hello', conn: 'c1', v: 0 });
+			// each step lets the registration's reply arrive before the backoff's clock moves
+			const wait = (registrations: number) =>
+				Effect.gen(function* () {
+					for (let i = 0; i < 40 && posts.length < registrations; i++) {
+						yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)));
+						yield* TestClock.adjust('500 millis');
+					}
+				});
+			yield* wait(2);
+			expect(posts).toEqual(['v1:internal', 'v1:internal']);
+			code = 'invalid';
+			yield* wait(3);
+			yield* wait(4);
+			expect(posts).toEqual(['v1:internal', 'v1:internal', 'v1:invalid']);
+		})
 	);
 	it.effect('an inactive image is kept 5 minutes at most', () =>
 		Effect.gen(function* () {

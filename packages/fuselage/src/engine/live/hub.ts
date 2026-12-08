@@ -486,6 +486,7 @@ export const liveHub = (
 				return;
 			}
 			retained += bytes - view.bytes;
+			const previous = view.value;
 			view.bytes = bytes;
 			view.valueBytes = text === null ? Math.max(0, view.valueBytes + (delta?.bytes ?? 0)) : bytesOf(text);
 			view.value = value;
@@ -512,6 +513,18 @@ export const liveHub = (
 					yield* conn.send(deltaFrame);
 					return;
 				}
+			}
+			// a re-read reaches the client as the rows it changed, by id, whenever those ops are no larger than the value
+			const ops = text === null || previous === undefined ? undefined : patch.imageOps(previous, value);
+			if (text !== null && ops !== undefined && carried(ops) && bytesOf(JSON.stringify(ops)) <= bytesOf(text)) {
+				yield* conn.send({
+					t: 'delta',
+					view: view.id,
+					v: routed,
+					ops,
+					...(arrivals?.length ? { arrivals } : {})
+				});
+				return;
 			}
 			yield* conn.send({
 				t: 'answer',

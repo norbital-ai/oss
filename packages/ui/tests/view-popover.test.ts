@@ -1096,7 +1096,7 @@ it.live(
 				}
 			}
 			globalThis.IntersectionObserver = FixtureObserver;
-			// page 1 answers a cursor; page 2 is read live as every row up to it (pageRead), and is the lane's last
+			// page 1 answers a cursor; page 2 is read live as every row up to it (the lane's growing head), and is the lane's last
 			const s = yield* browser(() =>
 				scripted({
 					read: (c, o) => {

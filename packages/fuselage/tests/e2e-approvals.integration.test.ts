@@ -9,6 +9,7 @@ import type { Authority, ActOutcome as Outcome } from '../src/engine/contracts.t
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { Authorities } from '../src/engine/identity/actor.ts';
 import { ActReply, type Frame } from '../src/protocol/schema.ts';
+import { patched } from '../src/page/fuselage.ts';
 import {
 	NativeReadRow,
 	TestWorkspace,
@@ -192,10 +193,17 @@ const setup = Effect.gen(function* () {
 			});
 			return {
 				fiber,
-				value: () => {
-					const frame = frames.findLast((frame) => frame.t === 'answer' && frame.view === 'inbox');
-					return frame?.t === 'answer' ? frame.value : undefined;
-				}
+				// the inbox as its client holds it: the last answer, with each delta after it applied
+				value: () =>
+					frames.reduce<Json | undefined>(
+						(image, frame) =>
+							frame.t === 'answer' && frame.view === 'inbox'
+								? frame.value
+								: frame.t === 'delta' && frame.view === 'inbox'
+									? patched(image, frame.ops, 'page')
+									: image,
+						undefined
+					)
 			};
 		});
 	return {

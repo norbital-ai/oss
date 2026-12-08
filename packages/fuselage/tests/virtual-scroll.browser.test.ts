@@ -39,12 +39,17 @@ function visibleItemsIn(port: Element, selector: string): Element[] {
 	return out;
 }
 
-function queryLimit(read: { readonly a: readonly unknown[] }, model: string, fallback: number): number {
+/** A query's option for `model` (`limit`, `after`, …) as it was sent. */
+function queryOption(read: { readonly a: readonly unknown[] }, model: string, key: string): unknown {
 	const q = read.a[0];
-	if (typeof q !== 'object' || q === null || Array.isArray(q) || !(model in q)) return fallback;
+	if (typeof q !== 'object' || q === null || Array.isArray(q) || !(model in q)) return undefined;
 	const spec = Reflect.get(q, model);
-	if (typeof spec !== 'object' || spec === null || Array.isArray(spec)) return fallback;
-	const limit = Reflect.get(spec, 'limit');
+	if (typeof spec !== 'object' || spec === null || Array.isArray(spec)) return undefined;
+	return Reflect.get(spec, key);
+}
+
+function queryLimit(read: { readonly a: readonly unknown[] }, model: string, fallback: number): number {
+	const limit = queryOption(read, model, 'limit');
 	return typeof limit === 'number' ? limit : fallback;
 }
 
@@ -74,12 +79,12 @@ it('virtualizes Table smoothly across rapid scrolls and flips pages without skel
 		catalog,
 		answer: async (read) => {
 			if (read.m !== 'query') return { rows: [], next: null };
-			const limit = queryLimit(read, 'items', 200);
-			if (limit > 200) {
+			// page 2 is its own live read: the rows after page 1's cursor, held until the test releases it
+			if (queryOption(read, 'items', 'after') === 'p2') {
 				await new Promise<void>((resolve) => {
 					page2Gate.release = resolve;
 				});
-				return { items: { rows: makeRows(1, 250), next: null, total: 250 } };
+				return { items: { rows: makeRows(201, 50), next: null, total: 250 } };
 			}
 			return { items: { rows: makeRows(1, 200), next: 'p2', total: 250 } };
 		}

@@ -35,11 +35,11 @@
 </script>
 
 <script lang="ts" generics="C extends ModelKey">
-	// One lane: a single growing live head (up to LIVE_PAGE_ROWS) plus one-shot cursor tail beyond it,
+	// One lane: a single growing live head (up to LIVE_PAGE_ROWS) plus live cursor pages beyond it,
 	// windowed by a single virtual_list per lane (or chunked virtual rows in expanded grid mode).
 	// Existing cards stay mounted while additional pages load, eliminating inter-page flicker and
 	// quadratic overlapping subscriptions.
-	import { Effect, Equal } from 'effect';
+	import { Equal } from 'effect';
 	import { untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import ApprovalAccent from '../approval/ApprovalAccent.svelte';
@@ -47,7 +47,6 @@
 	import { watch as watchSource } from '../behaviors/index.js';
 	import Value from '../cell/Value.svelte';
 	import { fuselage_of } from '../client/context.js';
-	import { observe_once } from '../effect/index.js';
 	import { recordText } from '../kinds/record-text.js';
 	import { Button } from '../primitives/button/index.js';
 	import Alert from '../primitives/alert/alert.svelte';
@@ -56,7 +55,6 @@
 	import * as Popover from '../primitives/popover/index.js';
 	import { ui_text } from '../primitives/utils.js';
 	import { virtual_list } from '../primitives/virtual/virtual.svelte.js';
-	import { LIVE_PAGE_ROWS } from '../read/paging.js';
 	import ReadGate from '../read/ReadGate.svelte';
 	import { page_of, request_json } from '../read/request.js';
 	import { mapped, queryState, type ReadState } from '../read/state.js';
@@ -105,27 +103,12 @@
 	]);
 	const queryScope = $derived(JSON.stringify({ of, where, order_by, search, fields, page_size }));
 
-	type TailState =
-		| {
-				readonly kind: 'idle';
-				readonly chunks: readonly (readonly CardRow[])[];
-				readonly next: string | null;
-		  }
-		| {
-				readonly kind: 'loading';
-				readonly chunks: readonly (readonly CardRow[])[];
-				readonly cursor: string;
-				readonly next: string | null;
-				readonly attempt: number;
-		  }
-		| {
-				readonly kind: 'error';
-				readonly chunks: readonly (readonly CardRow[])[];
-				readonly cursor: string;
-				readonly error: ReadError;
-				readonly attempt: number;
-		  };
-	const EMPTY_TAIL: TailState = { kind: 'idle', chunks: [], next: null };
+	/** The rows the live head reads; past them the lane reads on page by page by cursor. */
+	const LIVE_PAGE_ROWS = 1_000;
+	type TailStatus =
+		| { readonly kind: 'idle' }
+		| { readonly kind: 'loading' }
+		| { readonly kind: 'error'; readonly error: ReadError };
 
 	let pageCount = $state(1);
 	let settledHead = $state.raw<{
@@ -133,7 +116,9 @@
 		readonly rows: readonly CardRow[];
 		readonly next: string | null;
 	} | null>(null);
-	let tail = $state.raw<TailState>(EMPTY_TAIL);
+	/** How many pages the lane has read past its live head. */
+	let tailPages = $state(0);
+	let tailAttempt = $state(0);
 	let gridWidth = $state(0);
 
 	// A new filter, sort, search or model starts the lane cleanly from page 1.
@@ -142,7 +127,8 @@
 		() => {
 			pageCount = 1;
 			settledHead = null;
-			tail = EMPTY_TAIL;
+			tailPages = 0;
+			tailReads.clear();
 			laneWin.reset();
 			gridWin.reset();
 		},
@@ -205,15 +191,23 @@
 		}
 	);
 
-	// Beyond LIVE_PAGE_ROWS, fetch additional pages once by keyset cursor and append into the unified list.
-	const tailRead = observe_once(() => {
-		const currentTail = tail;
-		const scope = queryScope;
-		if (currentTail.kind !== 'loading') return null;
-		const { cursor, attempt } = currentTail;
-		return untrack(() =>
-			fuselage
-				.model_query(
+	const activeHead = $derived(
+		headState.kind === 'ready'
+			? headState.value
+			: settledHead !== null && settledHead.scope === queryScope
+				? settledHead
+				: null
+	);
+	// Beyond LIVE_PAGE_ROWS each page is a live read after the page before it as that page now ends (the head's `next`,
+	// then each tail page's): a page that grows or shrinks re-reads the pages after it, so no row falls between two.
+	const tailReads = new Map<string, typeof headQuery>();
+	const tailRead = (cursor: string) => {
+		const key = `${queryScope}\u0000${cursor}`;
+		const held = tailReads.get(key);
+		if (held !== undefined) return held;
+		const read = untrack(() =>
+			mapped(
+				fuselage.model_query(
 					of,
 					request_json(
 						listRequest(
@@ -224,50 +218,34 @@
 						)
 					),
 					'list'
-				)
-				.pipe(Effect.map((answer) => ({ scope, cursor, attempt, page: page_of(answer, of) })))
+				),
+				(answer) => page_of(answer, of)
+			)
 		);
-	});
-
-	watchSource(
-		() => ({ current: tailRead.current, error: tailRead.error }),
-		({ current, error }) => {
-			if (tail.kind !== 'loading') return;
-			if (
-				current !== undefined &&
-				current.scope === queryScope &&
-				current.cursor === tail.cursor &&
-				current.attempt === tail.attempt
-			) {
-				tail = {
-					kind: 'idle',
-					chunks: current.page !== undefined ? [...tail.chunks, current.page.rows] : tail.chunks,
-					next: current.page?.next ?? null
-				};
-			} else if (error !== undefined) {
-				tail = {
-					kind: 'error',
-					chunks: tail.chunks,
-					cursor: tail.cursor,
-					error,
-					attempt: tail.attempt
-				};
+		tailReads.set(key, read);
+		return read;
+	};
+	const tail = $derived.by(
+		(): { readonly pages: readonly (readonly CardRow[])[]; readonly next: string | null; readonly status: TailStatus } => {
+			void tailAttempt;
+			const pages: (readonly CardRow[])[] = [];
+			let next = activeHead?.next ?? null;
+			for (let i = 0; i < tailPages && next !== null; i++) {
+				const read = tailRead(next);
+				if (read.error !== undefined) return { pages, next, status: { kind: 'error', error: read.error } };
+				const page = read.current;
+				if (page === undefined) return { pages, next: read.loading ? next : null, status: { kind: read.loading ? 'loading' : 'idle' } };
+				pages.push(page.rows);
+				next = page.next;
 			}
+			return { pages, next, status: { kind: 'idle' } };
 		}
-	);
-
-	const activeHead = $derived(
-		headState.kind === 'ready'
-			? headState.value
-			: settledHead !== null && settledHead.scope === queryScope
-				? settledHead
-				: null
 	);
 	const loadingMore = $derived(
 		(headState.kind === 'loading' &&
 			settledHead !== null &&
 			settledHead.scope === queryScope) ||
-			tail.kind === 'loading'
+			tail.status.kind === 'loading'
 	);
 	const displayState: ReadState<readonly CardRow[]> = $derived(
 		activeHead !== null
@@ -276,13 +254,7 @@
 				? { kind: 'ready', value: headState.value.rows }
 				: headState
 	);
-	const more = $derived(
-		tail.kind === 'error'
-			? null
-			: tail.chunks.length > 0 || tail.kind === 'loading'
-				? tail.next
-				: (activeHead?.next ?? null)
-	);
+	const more = $derived(tail.status.kind === 'error' ? null : tail.next);
 
 	const cards = $derived.by(() => {
 		const seen = new Set<string>();
@@ -295,7 +267,7 @@
 			}
 		};
 		if (activeHead !== null) push(activeHead.rows);
-		for (const chunk of tail.chunks) push(chunk);
+		for (const page of tail.pages) push(page);
 		return out;
 	});
 
@@ -323,28 +295,14 @@
 	const reportRows = () => on_rows?.(lanePageKey, cards);
 
 	const load = () => {
-		if (more === null || loadingMore || tail.kind === 'error') return;
-		if (pageCount * page_size < LIVE_PAGE_ROWS) {
-			pageCount += 1;
-		} else {
-			tail = {
-				kind: 'loading',
-				chunks: tail.chunks,
-				cursor: more,
-				next: more,
-				attempt: 1
-			};
-		}
+		if (more === null || loadingMore) return;
+		if (pageCount * page_size < LIVE_PAGE_ROWS) pageCount += 1;
+		else tailPages += 1;
 	};
+	/** A failed tail page is read again by a fresh consumer, and so are the pages after it. */
 	const retryTail = () => {
-		if (tail.kind !== 'error') return;
-		tail = {
-			kind: 'loading',
-			chunks: tail.chunks,
-			cursor: tail.cursor,
-			next: tail.cursor,
-			attempt: tail.attempt + 1
-		};
+		tailReads.clear();
+		tailAttempt += 1;
 	};
 
 	const prefetchThreshold = $derived(Math.max(8, Math.ceil(page_size * 0.6)));
@@ -590,9 +548,9 @@
 					></div>{/if}
 			</div>
 		{/if}
-		{#if tail.kind === 'error'}
-			{@const errorCode =
-				tail.error._tag === 'ReadFailed' ? tail.error.code : String(tail.error.status)}
+		{#if tail.status.kind === 'error'}
+			{@const error = tail.status.error}
+			{@const errorCode = error._tag === 'ReadFailed' ? error.code : String(error.status)}
 			<Alert
 				variant="destructive"
 				class={grid ? 'col-span-full' : undefined}
@@ -604,7 +562,7 @@
 						{msg(fuselage, 'view.error', {
 							what: label(fuselage, of),
 							code: errorCode,
-							message: tail.error.message
+							message: error.message
 						})}
 					</p>
 					<div>

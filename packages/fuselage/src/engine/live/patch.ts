@@ -65,6 +65,67 @@ export function diffRow(
 	return { set, unset };
 }
 
+/** A page's ops from one image to the next: its keys beside `rows`, then its rows by id (`undefined`: ids not unique). */
+function pageOps(before: Page, after: Page, path: readonly string[]): PatchOp[] | undefined {
+	const ops: PatchOp[] = [];
+	for (const [key, value] of Object.entries(after))
+		if (key !== 'rows' && !same(before[key], value)) ops.push({ op: 'meta', path, key, value });
+	for (const key of Object.keys(before))
+		if (key !== 'rows' && !Object.hasOwn(after, key)) ops.push({ op: 'unset', path, key });
+	const unique = (rows: readonly ViewRow[]) => {
+		const ids = new Set<string>();
+		for (const row of rows) {
+			const id = row['id'];
+			if (typeof id !== 'string' || ids.has(id)) return undefined;
+			ids.add(id);
+		}
+		return ids;
+	};
+	const kept = unique(after.rows);
+	if (kept === undefined || unique(before.rows) === undefined) return undefined;
+	const rows: ViewRow[] = [];
+	for (const row of before.rows) {
+		const id = String(row['id']);
+		if (kept.has(id)) rows.push(row);
+		else ops.push({ op: 'remove', path, id });
+	}
+	for (const [index, row] of after.rows.entries()) {
+		const id = String(row['id']), current = rows[index];
+		if (current?.['id'] === id) {
+			if (!same(current, row)) {
+				const { set, unset } = diffRow(current, row);
+				ops.push({ op: 'patch', path, id, set, ...(unset.length > 0 ? { unset } : {}) });
+			}
+			continue;
+		}
+		const at = rows.findIndex((other) => other['id'] === id);
+		if (at >= 0) rows.splice(at, 1);
+		rows.splice(index, 0, row);
+		ops.push({ op: 'upsert', path, index, row });
+	}
+	return ops;
+}
+/**
+ * The ops that turn a view's whole image into a re-read one: each page by row id, a request root by root
+ * (`undefined`: no delta expresses the change, as for a changed record or aggregate).
+ */
+export function imageOps(before: Json, after: Json, path: readonly string[] = []): PatchOp[] | undefined {
+	if (same(before, after)) return [];
+	if (isPage(before) && isPage(after)) return pageOps(before, after, path);
+	if (!object(before) || !object(after) || isPage(before) || isPage(after)) return undefined;
+	const keys = Object.keys(after);
+	if (keys.length !== Object.keys(before).length) return undefined;
+	const ops: PatchOp[] = [];
+	for (const key of keys) {
+		const from = before[key], to = after[key];
+		if (from === undefined || to === undefined) return undefined;
+		const nested = imageOps(from, to, [...path, key]);
+		if (nested === undefined) return undefined;
+		ops.push(...nested);
+	}
+	return ops;
+}
+
 /**
  * Coalesces a flush batch of PatchOps so repeated field patches, metadata updates, or patch-then-remove
  * on the same `(path, id/key)` collapse to at most 1 net op while preserving index-sensitive order.
@@ -336,6 +397,16 @@ function rows(
 	if (previous !== undefined) remove(previous, i);
 	const index = plan.place(items, row);
 	if (index === undefined) return undefined;
+	// before a cursor page's first row: on this page only if it sorts after the cursor, else an earlier page's
+	if (index === 0 && plan.after !== undefined) {
+		const later = c.model === plan.model && c.new !== null ? plan.after(c.new) : undefined;
+		if (later === undefined) return undefined;
+		if (!later) {
+			if (previous === undefined) return { value: answer, ops, bytes };
+			if (more) return undefined;
+			return { value: answer, ops: [...ops, { op: 'remove', path, id }], bytes };
+		}
+	}
 	const identicalAtSameIndex = previous !== undefined && index === i && same(previous, row);
 	if (plan.bounded) {
 		if (index >= plan.limit) return { value: answer, ops, bytes };

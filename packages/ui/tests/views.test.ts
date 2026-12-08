@@ -1,5 +1,5 @@
 import './dom.ts';
-import { required, textOf, browser } from './view-fixture.ts';
+import { required, browser } from './view-fixture.ts';
 import assert from 'node:assert/strict';
 import { it } from '@effect/vitest';
 import { and, compact } from '../src/filter/scope.ts';
@@ -12,15 +12,12 @@ import { readState, failed } from '../src/read/state.ts';
 import { rowsOps } from '../src/relations/Rows.svelte';
 import { series } from '../src/chart/series.ts';
 import { withOutputs } from '../src/client/context.ts';
-import type { HistoryEntry, Query, QueryAnswer } from '../src/client/contract.ts';
-import { reactive } from './kit-state.svelte.js';
+import type { HistoryEntry } from '../src/client/contract.ts';
 import { listRequest, unref, refOf, label_read } from '../src/relations/select.ts';
 import { recordText } from '../src/kinds/record-text.ts';
 import { Effect } from 'effect';
 import { format_value as show } from '../src/kinds/kind.ts';
-import { jsonRecord, viewFixture } from './view-fixture.ts';
 import type { KindsHost } from '../src/kinds/context.ts';
-import type { Json } from '@norbital-ai/store';
 
 const fuselage = { t: (k: string) => k };
 
@@ -102,69 +99,6 @@ it.effect('table cursor and search round-trip through the URL', () =>
 			).map((r) => r.id),
 			['a']
 		);
-	})
-);
-
-it.live('a later page stays live through Query state; a restored cursor reads once', () =>
-	Effect.gen(function* () {
-		const lived: Json[] = [];
-		const { fuselage } = yield* browser(() =>
-			viewFixture({
-				catalog: { c: { label: [], fields: {}, audit: false } },
-				read: (_model, options) =>
-					options.after === undefined
-						? {
-								rows: Array.from({ length: options.limit ?? 0 }, (_, i) => ({ id: String(i) })),
-								next: 'n'
-							}
-						: { rows: [{ id: 'once' }], next: null },
-				changes: (read) => {
-					lived.push(jsonRecord(read.a[0]).c ?? null);
-					return () => {};
-				}
-			})
-		);
-		const { flushSync, mount, tick, unmount } = yield* browser(() => import('svelte'));
-		const { default: Harness } = yield* browser(() => import('./paging-harness.svelte'));
-		const settle = async () => {
-			for (let i = 0; i < 5; i++) {
-				flushSync();
-				await tick();
-				await new Promise((resolve) => setTimeout(resolve, 0));
-			}
-		};
-		const state = reactive<{
-			of: string;
-			read(limit: number, after?: string): Query<QueryAnswer>;
-			index: number | null;
-			after: string | null;
-		}>({
-			of: 'c',
-			read: (limit: number, after?: string) =>
-				fuselage.query({ c: after === undefined ? { limit } : { limit, after } }),
-			index: 0,
-			after: null
-		});
-		const target = document.body.appendChild(document.createElement('div'));
-		const app = mount(Harness, { target, props: state });
-		const shown = () => textOf(target.querySelector('output'));
-		try {
-			yield* browser(settle);
-			assert.equal(shown(), Array.from({ length: 25 }, (_, i) => String(i)).join(','));
-			state.index = 2;
-			state.after = 'c2';
-			yield* browser(settle);
-			assert.deepEqual(lived.at(-1), { limit: 75 });
-			assert.equal(shown(), Array.from({ length: 25 }, (_, i) => String(50 + i)).join(','));
-			state.index = null;
-			state.after = 'c9';
-			yield* browser(settle);
-			assert.equal(lived.length, 2);
-			assert.equal(shown(), 'once');
-		} finally {
-			yield* browser(() => unmount(app));
-			target.remove();
-		}
 	})
 );
 

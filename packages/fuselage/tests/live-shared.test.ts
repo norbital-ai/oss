@@ -11,6 +11,7 @@ import type { Authority, Captured, EngineActor } from '../src/engine/contracts.t
 import { liveHub, scopeKey, type LiveHubOptions } from '../src/engine/live/hub.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import type { Frame } from '../src/protocol/wire.ts';
+import { patched } from '../src/page/fuselage.ts';
 
 const manifest: EngineManifest = {
 	needs: [],
@@ -424,9 +425,13 @@ describe('LiveHub shared view snapshots & cross-node delta hooks', () => {
 				expect(broadcast).toHaveLength(1); // still 1 — no broadcast loop!
 				expect(dbReads).toBe(3);
 
-				const answers = c1.frames.filter((f) => f.t === 'answer');
-				const latest = answers.at(-1);
-				expect(latest?.t === 'answer' && latest.value).toEqual({
+				// each re-read reaches the stream as the field it changed
+				const latest = c1.frames.reduce<Json | undefined>(
+					(image, f) =>
+						f.t === 'answer' ? f.value : f.t === 'delta' ? patched(image, f.ops, 'page') : image,
+					undefined
+				);
+				expect(latest).toEqual({
 					rows: [{ id: 'o1', title: 'v3', owner: 'u1', team: 'team-a', revision: 1 }],
 					next: null
 				});

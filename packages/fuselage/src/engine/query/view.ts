@@ -2,7 +2,7 @@
 import { Effect, Option, Predicate, Schema } from 'effect';
 
 import { equal_json } from '@norbital-ai/store/kind';
-import { argument_list, catalog_for, exposure_of, default_fields, type Catalog, type Pred, type SelectIR } from '@norbital-ai/store';
+import { argument_list, catalog_for, decode_cursor_payload, exposure_of, default_fields, type Catalog, type Pred, type SelectIR } from '@norbital-ai/store';
 import type { ReadIR } from '../../protocol/reads.ts';
 import { FuselageError, from_store } from '../../protocol/errors.ts';
 import type { Json } from '../../decl/values.ts';
@@ -70,6 +70,8 @@ export type ReadView = Common & Rows & {
 	readonly counters: readonly Counter[];
 	readonly metadata: readonly Metadata[];
 	readonly arrivals?: (row: RowData) => ViewRow | undefined;
+	/** A cursor page holds only the rows after its cursor: whether a stored image sorts after it (`undefined`: re-read). */
+	readonly after?: (image: RowData) => boolean | undefined;
 };
 type OpaqueView = Common & { readonly kind: 'opaque' };
 type HistoryView = Common & {
@@ -245,8 +247,9 @@ export class ViewCompiler {
 				return page.value.rows.flatMap((row) => Predicate.isObject(row['trigger']) && row['trigger']['ref'] === `member:${capture.id}` && typeof row['id'] === 'string' ? [row['id']] : []);
 			} };
 			case 'get': case 'read': {
-				if (read.kind === 'read' && read.page._tag === 'Limit' && read.page.after !== undefined)
-					return yield* FuselageError.make('invalid', 'decode', 'a cursor page read is not liveable');
+				// a first row per group, or rows in search-rank order, is placed only by the store: every change re-reads
+				if (read.kind === 'read' && ((read.first_per?.length ?? 0) > 0 || (read.search !== undefined &&
+					((read.order?.length ?? 0) === 0 || /^\/semantic(\s|$)/.test(read.search))))) return opaque();
 				const { cat } = this, model = read.model, output = read.output;
 				const predicates = readPredicates(authority, model, output ?? 'default');
 				const where = read.kind === 'get' ? undefined : read.where;
@@ -341,8 +344,31 @@ export class ViewCompiler {
 					}
 					return rows.length;
 				};
+				// a cursor holds the store's `seek` keys (the sort keys, then `id`) as text; nulls sort last ascending, first descending
+				const cursor = read.page._tag === 'Limit' && read.page.after !== undefined ? decode_cursor_payload(read.page.after) : null;
+				const after = (keys: readonly (string | null)[]) => (image: RowData): boolean | undefined => {
+					if (keys.length !== order.length) return undefined;
+					for (const [index, key] of order.entries()) {
+						if ('near' in key && key.near !== undefined) return undefined;
+						const field = projected.model.fields.get(key.field), bound = keys[index];
+						if (field === undefined || field.arms !== undefined || bound === undefined) return undefined;
+						const value = image[field.column];
+						if (value === undefined) return undefined;
+						if (value === null || bound === null) {
+							if (value === null && bound === null) continue;
+							return (value === null) === (key.dir === 'asc');
+						}
+						const typed = field.pg === 'bool' ? bound === 'true' : bound;
+						if (field.pg === 'text' && value !== typed) return undefined;
+						const delta = storedOrder(field, value, typed);
+						if (delta === undefined) return undefined;
+						if (delta !== 0) return (delta > 0) === (key.dir === 'asc');
+					}
+					return false;
+				};
 				const select: SelectIR = { fields, relations: read.select.relations };
 				return { ...common, models, kind: 'read', model, matches, project, related: dependencies, limit: read.page._tag === 'Limit' ? read.page.limit : LIMITS.page.all,
+					...(cursor === null ? {} : { after: cursor === undefined ? () => undefined : after(cursor.k) }),
 					bounded: false, counters: total ? [{ key: 'total', includes: matches }] : [], metadata: [], place,
 					kept: (_before, _after, capture) => capture.old !== null && capture.new !== null && order.every(({ field }) => {
 						const head = field.split('.')[0];

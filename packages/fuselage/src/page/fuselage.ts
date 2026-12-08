@@ -10,6 +10,7 @@ import {
 	Queue,
 	RcRef,
 	Result,
+	Schedule,
 	Schema,
 	Semaphore,
 	Stream,
@@ -168,6 +169,11 @@ const viewServer = (view: View): Json | undefined =>
 	view.phase._tag === 'synced' ? view.phase.server : view.phase.cached;
 const VIEWS = 500;
 const HELD = 16 * 1024 * 1024;
+/** Failures that pass: a view they unregistered registers again, on the stream's own capped backoff. */
+const TRANSIENT: ReadonlySet<string> = new Set(['transport', 'internal', 'busy']);
+const transient = (error: ReadFailed | TransportFailed) =>
+	error._tag === 'TransportFailed' || TRANSIENT.has(error.code);
+const REREGISTER = Schedule.min([Schedule.exponential('500 millis'), Schedule.spaced('30 seconds')]);
 export const page_live_mode = (): NonNullable<PageSnapshotHost['fuselage_live_mode']> =>
 	typeof window !== 'undefined' &&
 	Object.getOwnPropertyDescriptor(window, 'fuselage_live_mode')?.value === 'snapshot'
@@ -267,16 +273,6 @@ const RELATION_OPS = ['create', 'update', 'delete', 'upsert', 'link', 'unlink'];
 const PAINTED = new Set(['create', 'update', 'delete']);
 
 const isRecord = (v: Json | undefined): v is Row => isRow(v) && !jsonArray(v);
-const hasCursor = (read: WireRead): boolean => {
-	if (read.m !== 'query') return false;
-	const request = read.a[0];
-	return (
-		isRecord(request) &&
-		Object.values(request).some(
-			(root) => isRecord(root) && root['after'] !== undefined && root['after'] !== null
-		)
-	);
-};
 type Container = 'page' | 'get';
 function changed(target: Json, o: PatchOp, kind: Container): Json | undefined {
 	if (kind === 'get') {
@@ -415,6 +411,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 		const paints = new Set<Paint>();
 		const waiters = new Map<Deferred.Deferred<void>, number>();
 		const grace = yield* FiberMap.make<string, void, never>();
+		const retries = yield* FiberMap.make<string, void, never>();
 		const reconnects = yield* Queue.sliding<void>(1);
 		const holds = yield* Queue.unbounded<Hold>();
 		const status = yield* SubscriptionRef.make<SyncStatus>('idle');
@@ -536,7 +533,23 @@ export const create_fuselage = (config: FuselageConfig) =>
 				if (viewServer(other) !== undefined && others(other)) held += other.size;
 			if (held > HELD) view.phase = { _tag: 'unregistered', cached: undefined };
 		};
-		/** The view is no longer registered: its consumers hear why, and a later one registers it again. */
+		/** One registration of a view a failure unregistered: done at its next answer, failing while its failure passes. */
+		const reregister = (view: View) =>
+			Effect.gen(function* () {
+				if (views.get(view.id) !== view || view.phase._tag !== 'unregistered') return;
+				const { sequence } = yield* SubscriptionRef.get(view.state);
+				yield* register([view]);
+				const next = yield* SubscriptionRef.changes(view.state).pipe(
+					Stream.filter((state) => state.sequence > sequence),
+					Stream.runHead
+				);
+				const error = Option.isSome(next) ? next.value.error : undefined;
+				if (error !== undefined && transient(error)) return yield* Effect.fail(error);
+			});
+		/**
+		 * The view is no longer registered: its consumers hear why. A failure that passes (`TRANSIENT`) registers it again on
+		 * a backoff until it answers; any other waits for a later consumer.
+		 */
 		const failed = (frame: ErrorFrame) =>
 			Effect.gen(function* () {
 				const view = views.get(frame.view);
@@ -544,13 +557,27 @@ export const create_fuselage = (config: FuselageConfig) =>
 				view.phase = { _tag: 'unregistered', cached: undefined };
 				yield* retained.drop(view.key);
 				yield* notify(view, new ReadFailed({ code: frame.code, message: frame.message }));
+				if (TRANSIENT.has(frame.code))
+					yield* FiberMap.run(
+						retries,
+						view.id,
+						Effect.sleep('500 millis').pipe(
+							Effect.andThen(
+								reregister(view).pipe(Effect.retry({ schedule: REREGISTER, while: transient }))
+							),
+							// the failure that ends the retries stays on the view, where its consumers read it
+							Effect.tapCause(Effect.logWarning),
+							Effect.ignore
+						),
+						{ onlyIfMissing: true }
+					);
 			});
 		/** The leading tab passes each frame on once applied: a tab attaching meanwhile has its image before any later one. */
 		const relay = (frame: Frame, data: string) =>
 			Effect.sync(() => {
 				if (connState._tag === 'live' && connState.led) link?.relay(data, frame.t === 'hello');
 			});
-		const register = (add: readonly View[], drop: readonly string[] = []) =>
+		const register = (add: readonly View[], drop: readonly string[] = []): Effect.Effect<void> =>
 			Effect.gen(function* () {
 				const current = connState;
 				if (current._tag !== 'live' || (add.length === 0 && drop.length === 0)) return;
@@ -672,6 +699,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 		const release = (view: View) =>
 			Effect.gen(function* () {
 				views.delete(view.id);
+				yield* FiberMap.remove(retries, view.id);
 				yield* retained.save(
 					view.key,
 					connState._tag === 'closed' ? undefined : viewServer(view)
@@ -791,13 +819,9 @@ export const create_fuselage = (config: FuselageConfig) =>
 						};
 						applied = frame.v;
 						yield* SubscriptionRef.set(status, 'live');
-						for (const item of views.values()) {
-							if (hasCursor(item.read)) continue;
+						for (const item of views.values())
 							item.phase = { _tag: 'unregistered', cached: viewServer(item) };
-						}
-						yield* register([...views.values()].filter((item) => !hasCursor(item.read))).pipe(
-							Effect.forkScoped({ startImmediately: true })
-						);
+						yield* register([...views.values()]).pipe(Effect.forkScoped({ startImmediately: true }));
 						return;
 					case 'answer':
 						receiveNotices(frame, view);
@@ -950,19 +974,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 						)
 					);
 				}
-				const activeCursors = [...views.values()].filter(
-					(view) =>
-						view.consumers.size > 0 &&
-						hasCursor(view.read) &&
-						(view.phase._tag !== 'synced' || view.phase.v < version)
-				);
-				if (activeCursors.length > 0)
-					yield* refresh_lock.withPermit(
-						Effect.forEach(activeCursors, (view) => Effect.result(read_view(view)), {
-							discard: true
-						})
-					);
-				if (connState._tag === 'live' || activeCursors.length > 0) yield* visible(initiatingFiber);
+				if (connState._tag === 'live') yield* visible(initiatingFiber);
 			});
 		const answer = (read: WireRead) =>
 			Effect.gen(function* () {
@@ -1026,48 +1038,34 @@ export const create_fuselage = (config: FuselageConfig) =>
 							message: 'The workspace release has changed. Reopen the page.'
 						})
 					);
-				const cursorViews = active.filter((view) => hasCursor(view.read));
-				const liveViews = active.filter((view) => !hasCursor(view.read));
-				const cursorResults =
-					cursorViews.length === 0
-						? []
-						: yield* refresh_lock.withPermit(
-								Effect.forEach(cursorViews, (view) => Effect.result(read_view(view)))
-							);
-				if (liveViews.length > 0) {
-					const before = yield* Effect.forEach(liveViews, (view) =>
-						SubscriptionRef.get(view.state).pipe(
-							Effect.map((state) => ({ view, sequence: state.sequence }))
-						)
+				const before = yield* Effect.forEach(active, (view) =>
+					SubscriptionRef.get(view.state).pipe(
+						Effect.map((state) => ({ view, sequence: state.sequence }))
+					)
+				);
+				if (connState._tag !== 'live') yield* Queue.offer(reconnects, undefined);
+				else yield* register(active);
+				const updated = yield* Effect.forEach(
+					before,
+					({ view, sequence }) =>
+						SubscriptionRef.changes(view.state).pipe(
+							Stream.filter((state) => state.sequence > sequence),
+							Stream.take(1),
+							Stream.runHead
+						),
+					{ concurrency: 'unbounded' }
+				).pipe(Effect.timeoutOption('5 seconds'));
+				if (Option.isNone(updated))
+					return yield* Effect.fail(
+						new ReadFailed({
+							code: 'transport',
+							message: 'The workspace did not finish refreshing. Try again.'
+						})
 					);
-					if (connState._tag !== 'live') yield* Queue.offer(reconnects, undefined);
-					else yield* register(liveViews);
-					const updated = yield* Effect.forEach(
-						before,
-						({ view, sequence }) =>
-							SubscriptionRef.changes(view.state).pipe(
-								Stream.filter((state) => state.sequence > sequence),
-								Stream.take(1),
-								Stream.runHead
-							),
-						{ concurrency: 'unbounded' }
-					).pipe(Effect.timeoutOption('5 seconds'));
-					if (Option.isNone(updated))
-						return yield* Effect.fail(
-							new ReadFailed({
-								code: 'transport',
-								message: 'The workspace did not finish refreshing. Try again.'
-							})
-						);
-					yield* visible(initiating_fiber);
-					for (const state of updated.value)
-						if (Option.isSome(state) && state.value.error !== undefined)
-							return yield* Effect.fail(state.value.error);
-				} else {
-					yield* visible(initiating_fiber);
-				}
-				for (const result of cursorResults)
-					if (Result.isFailure(result)) return yield* Effect.fail(result.failure);
+				yield* visible(initiating_fiber);
+				for (const state of updated.value)
+					if (Option.isSome(state) && state.value.error !== undefined)
+						return yield* Effect.fail(state.value.error);
 			});
 		if (live_mode === 'snapshot' && typeof window !== 'undefined') {
 			const owned_refresh = () => Effect.fiberId.pipe(Effect.flatMap(refresh));
@@ -1142,13 +1140,6 @@ export const create_fuselage = (config: FuselageConfig) =>
 					if (live_mode === 'snapshot') {
 						if (current.consumers.size === 1)
 							yield* refresh_lock.withPermit(Effect.result(read_view(current)));
-					} else if (hasCursor(current.read)) {
-						if (current.consumers.size === 1) {
-							if (current.phase._tag !== 'synced' || current.phase.v < applied)
-								yield* refresh_lock.withPermit(Effect.result(read_view(current)));
-							else if ((yield* SubscriptionRef.get(current.state)).value === undefined)
-								yield* notify(current);
-						}
 					} else {
 						if (connState._tag === 'idle') connState = { _tag: 'connecting' };
 						yield* syncStatus();

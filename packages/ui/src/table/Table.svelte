@@ -236,7 +236,6 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	import { localExposure, matches, sortRows } from '../filter/local.js';
 	import { orderOf, sortable } from '../filter/order.js';
 	import { and, compact } from '../filter/scope.js';
-	import { pageRead } from '../read/paging.js';
 	import { filesOf, like, valueAt } from '../cell/value.js';
 	import { humanize, label, lowerLead, msg, catalogText } from '../text/messages.js';
 	import { label_read, label_wave, labelled, listRequest, refOf, unref } from '../relations/select.js';
@@ -893,26 +892,22 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 				),
 				(answer) => page_of(answer, name)
 			);
-		// a later page stays live (its index is the pages behind it; a cursor restored from the URL has none)
+		// every page is live, a later one (a cursor restored from the URL too) as the rows after its cursor
 		if (kind === 'model')
-			return pageRead(
-				name,
-				(limit, at) =>
-					host().source_query(
-						input,
-						request_json(
-							listRequest(
-								kinds.catalog,
-								name,
-								{ ...searched, order_by: order, limit, after: at, fields: queryProjection },
-								queryFields,
-								queryRefs
-							)
+			return mapped(
+				host().source_query(
+					input,
+					request_json(
+						listRequest(
+							kinds.catalog,
+							name,
+							{ ...searched, order_by: order, limit: size, after, fields: queryProjection },
+							queryFields,
+							queryRefs
 						)
-					),
-				size,
-				back.length > 0 ? back.length : null,
-				after
+					)
+				),
+				(answer) => page_of(answer, name)
 			);
 		if (tableSource._tag === 'read')
 			return mapped(tableSource.read, (answer) => answer[model] ?? []);
