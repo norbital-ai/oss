@@ -271,6 +271,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				readonly id: string | undefined;
 				readonly loaded: ReadState<Row | null>;
 				readonly live: Row | null;
+				readonly output: string | undefined;
 				readonly approvals: Approvals;
 				readonly auto_save?: AutoSaveState;
 				scrub?: Scrub;
@@ -349,6 +350,9 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		get live() {
 			return live;
 		},
+		get output() {
+			return readOutput;
+		},
 		get approvals() {
 			return requests;
 		},
@@ -378,18 +382,36 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	);
 
 	// read in this component, the query is live: it follows the record's revisions until the shell unmounts.
+	// A row the view output misses opens in the first other output the caller holds that has it (a broader policy's
+	// narrower output beside the member's own rows): each is read at once, an earlier one still loading is waited for.
 	// A same-record representation shell inherits its owner's loaded row directly so its footer never flickers on mount.
-	const record = $derived(
+	const records = $derived(
 		!sameRecord && mode !== 'create' && readId !== undefined
-			? mapped(fuselage.query(by_id(readOf, readId)), (answer) => first_of(answer, readOf))
-			: null
+			? [undefined, ...(kinds.catalog?.[readOf]?.outputs ?? [])].map((output) => ({
+					output,
+					record: mapped(fuselage.query(by_id(readOf, readId, undefined, output)), (answer) =>
+						first_of(answer, readOf)
+					)
+				}))
+			: []
 	);
-	const ownLoaded = $derived(queryState(record));
-	const loaded = $derived(sameRecord && parent !== undefined ? parent.loaded : ownLoaded);
+	const found = $derived.by(() => {
+		for (const { output, record } of records) {
+			const state = queryState(record);
+			if (state.kind === 'loading' || (state.kind === 'ready' && state.value !== null))
+				return { output, state };
+		}
+		return { output: undefined, state: queryState(records[0]?.record ?? null) };
+	});
+	const loaded = $derived(sameRecord && parent !== undefined ? parent.loaded : found.state);
 	const live = $derived(
 		sameRecord && parent !== undefined ? parent.live : loaded.kind === 'ready' ? loaded.value : null
 	);
-	const complete = $derived(live === null ? null : fuselage.project_record(readOf, live));
+	// the output the row was read through (absent: the view output)
+	const readOutput = $derived(sameRecord && parent !== undefined ? parent.output : found.output);
+	const complete = $derived(
+		live === null ? null : fuselage.project_record(readOf, live, readOutput)
+	);
 	// ── the scrubber (owner only): the revision the body shows, read as of that revision; live when idle ──
 	type HistoryScrub =
 		| { readonly kind: 'live' }

@@ -6,13 +6,14 @@ import type { Page } from '../model/types.js';
 
 /** Every list's largest page: a read request's `limit` cap and default (an export reads up to it). */
 export const READ_LIMIT = 10_000;
-/** One layer of a read request: its filter, fields, order and page (`after` on a root only), and a search. */
+/** One layer of a read request: its filter, fields, order and page (`after` and `output` on a root only), and a search. */
 export type Layer = {
 	readonly where?: Json | undefined;
 	readonly fields?: readonly string[] | undefined;
 	readonly order_by?: Json | undefined;
 	readonly limit?: number | undefined;
 	readonly after?: string | undefined;
+	readonly output?: string | undefined;
 	readonly search?: Json | undefined;
 };
 /** A read request as views build it: root and layer paths to their layers. */
@@ -38,13 +39,14 @@ export function request_json(request: Request): { readonly [root: string]: { rea
 		));
 	return tree;
 }
-/** The request reading one record of `of` by id (at most one row). */
+/** The request reading one record of `of` by id (at most one row), through `output` when named. */
 export const by_id = (
 	of: string,
 	id: string,
-	fields?: readonly string[]
+	fields?: readonly string[],
+	output?: string
 ): { readonly [path: string]: Json } =>
-	request_json({ [of]: { where: { id: { eq: id } }, limit: 1, fields } });
+	request_json({ [of]: { where: { id: { eq: id } }, limit: 1, fields, output } });
 /** Root `of`'s page of a request answer; `undefined` when the answer has no such root. */
 export const page_of = <R>(answer: QueryAnswer<R>, of: string): Page<R> | undefined => answer[of];
 /** Root `of`'s first row of a request answer (a `by_id` read's record), or `null`. */

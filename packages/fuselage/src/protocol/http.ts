@@ -55,7 +55,7 @@ import { isStaff, transcriptRow } from '../engine/agent/schema.ts';
 import { mcpServers } from '../engine/agent/mcp.ts';
 import { agentSettings, allowedModel, spent } from '../engine/agent/settings.ts';
 import { previewPdf } from '../engine/facilities.ts';
-import { lower_read, readableBy, viewGet } from '../engine/query/engine.ts';
+import { lower_read, readableBy, viewRow } from '../engine/query/engine.ts';
 import { readsAny } from '../engine/access/authority.ts';
 import { client_contract } from '../engine/access/operation-outputs.ts';
 import { delete_verdict, transformBridge } from '../engine/write/act.ts';
@@ -1277,9 +1277,8 @@ export const FuselageRoutes = {
 				authority,
 				b,
 				(c, i): Effect.Effect<RowData | null, EngineError> =>
-					viewGet(m, authority, c, i).pipe(
-						Effect.flatMap((read) => reads.run([read], { as: 'caller', authority }, b)),
-						Effect.map(([row]) => (Schema.is(JsonObject)(row) ? row : null))
+					viewRow(reads.run, m, authority, b)(c, i).pipe(
+						Effect.map((row) => (Schema.is(JsonObject)(row) ? row : null))
 					),
 				parent
 			);

@@ -70,6 +70,8 @@ export type ModelExposure = {
 	children?: Readonly<Record<string, Pick<ChildInput, 'model' | 'parent' | 'owned'>>>;
 	/** The named read output the caller's views read (absent: `default`); its fields, relations and layers are these. */
 	output?: string;
+	/** The other outputs the caller reads this model through: a record view reads a row `output` misses in the first that holds it. */
+	outputs?: readonly string[];
 	create?: {
 		columns: readonly string[];
 		filled?: readonly string[];

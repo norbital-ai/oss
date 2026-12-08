@@ -253,8 +253,11 @@ export type ViewFuselage = {
 	model_query<C extends ModelKey>(model: C, request: Readonly<Record<string, Json>>, mode: 'record'): Query<QueryAnswer<RecordOf<C> & Row>>;
 	/** Internal source-linked model branch; a request or local source keeps its own original producer instead. */
 	source_query<S extends ViewSource>(source: S, request: Readonly<Record<string, Json>>): Query<QueryAnswer<SourceRow<S> & Partial<SourceColumns<S>>>>;
-	/** Internal projection for an authored representation; null leaves narrower authorized data with the native view. */
-	project_record<C extends ModelKey>(model: C, record: Row): (RecordOf<C> & Row) | null;
+	/**
+	 * Internal projection for an authored representation of a row read through `output` (absent: the view output); null
+	 * leaves narrower authorized data with the native view.
+	 */
+	project_record<C extends ModelKey>(model: C, record: Row, output?: string): (RecordOf<C> & Row) | null;
 	/** Without `by`, one row over the scope (`Values`); with `by`, a page of buckets (`Page<Values>`). */
 	aggregate(model: string, args: Values & { readonly by: Value }): Query<Page<Values>>;
 	aggregate(model: string, args: Value): Query<Values | Page<Values>>;

@@ -460,6 +460,15 @@ export function viewOutput(m: EngineManifest, auth: Authority, model: string): s
 	if (auth.admin) return DEFAULT_OUTPUT;
 	return outputsOf(m, model).find((o) => grantedArms(auth, model, o) !== undefined);
 }
+/**
+ * The outputs a caller's record views try one row of `model` through, in order: its view output first, then every other
+ * output it holds. A row only a broader policy's named output grants (a crew's board beside the member's own rows in
+ * `default`) opens in that output.
+ */
+export function recordOutputs(m: EngineManifest, auth: Authority, model: string): readonly string[] {
+	if (auth.admin) return [DEFAULT_OUTPUT];
+	return outputsOf(m, model).filter((o) => grantedArms(auth, model, o) !== undefined);
+}
 
 /** The root arms whose output grant includes history. */
 export const historyArms = (authority: Authority, model: string, output: string) =>
