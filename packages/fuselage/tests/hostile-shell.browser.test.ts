@@ -967,7 +967,7 @@ for (const width of WIDTHS)
 // ── the walkthrough ──
 for (const width of WIDTHS)
 	for (const value of SHOWN)
-		for (const outcome of ['route', 'missing'] as const)
+		for (const outcome of ['workaround', 'missing'] as const)
 			it(`a walkthrough's panel keeps a ${outcome} plan inside it for ${label(value)} (${width}px)`, async () => {
 				await page.viewport(width, 780);
 				const dispose = mount_edge(ManagedRuntime.make(Layer.empty));

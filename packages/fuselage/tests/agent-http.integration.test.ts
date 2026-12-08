@@ -115,7 +115,6 @@ const build = Effect.gen(function* () {
 								response: reply(
 									JSON.stringify({
 										outcome: 'route',
-										message: '',
 										steps: [{ id, caption: 'Workspace identity' }]
 									})
 								)

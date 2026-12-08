@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { Cause, Effect } from 'effect';
-	import { tick, onDestroy } from 'svelte';
+	import { Cause, Clock, Effect } from 'effect';
+	import { tick, onDestroy, onMount } from 'svelte';
 	import type { Attachment } from 'svelte/attachments';
 	import { fork } from '@norbital-ai/ui/effect';
 	import { create_disclosure, create_dismiss, create_focus_trap, disclosure_slide, watch } from '@norbital-ai/ui/behaviors';
@@ -9,8 +9,13 @@
 	import type { ShellApi } from './api-types.ts';
 	import {
 		TOUR_SESSION_TTL_MS,
+		clearSavedTour,
+		loadSavedTour,
+		saveTourState,
+		type SavedTourState,
 		type TourPlan,
 		type TourPlanStep,
+		type TourSurface,
 		type TourTarget
 	} from './tour.ts';
 	import { resolveLandmark, uncovered } from './tour-dom.ts';
@@ -24,7 +29,8 @@
 		present,
 		admin,
 		on_build,
-		on_feedback
+		on_feedback,
+		storageKey
 	}: {
 		api: ShellApi;
 		locale: string;
@@ -38,21 +44,36 @@
 		on_build: ((goal: string) => void) | null;
 		/** Opens Feedback for the workspace's administrators with the goal as its draft; absent where the host takes none. */
 		on_feedback: ((draft: string) => void) | null;
+		/** Member-scoped localStorage key for preserving tour state across accidental tab close/reload until End. */
+		storageKey?: string | undefined;
 	} = $props();
 	const cn = $derived(locale.startsWith('zh'));
-	const tab = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
-		byte.toString(16).padStart(2, '0')
-	).join('');
-	type RoutePlan = Extract<typeof TourPlan.Type, { readonly outcome: 'route' }>;
+	const randomTab = () =>
+		Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+			byte.toString(16).padStart(2, '0')
+		).join('');
+	let tab = randomTab();
+	type RoutePlan = Extract<typeof TourPlan.Type, { readonly outcome: 'route' | 'workaround' }>;
 	type RejectedPlan = Extract<typeof TourPlan.Type, { readonly outcome: 'missing' | 'gibberish' }>;
 	type TourPhase =
 		| { readonly kind: 'idle' }
-		| { readonly kind: 'prompting'; readonly expectedPath: string }
-		| { readonly kind: 'planning'; readonly expectedPath: string; readonly replanning: boolean }
-		| { readonly kind: 'failed'; readonly message: string }
-		| { readonly kind: 'rejected'; readonly plan: RejectedPlan; readonly expectedPath: string }
+		| { readonly kind: 'prompting'; readonly surface: TourSurface; readonly expectedPath: string }
+		| {
+				readonly kind: 'planning';
+				readonly surface: TourSurface;
+				readonly expectedPath: string;
+				readonly replanning: boolean;
+		  }
+		| { readonly kind: 'failed'; readonly surface: TourSurface; readonly message: string }
+		| {
+				readonly kind: 'rejected';
+				readonly surface: TourSurface;
+				readonly plan: RejectedPlan;
+				readonly expectedPath: string;
+		  }
 		| {
 				readonly kind: 'route-outline';
+				readonly surface: TourSurface;
 				readonly plan: RoutePlan;
 				readonly expectedPath: string;
 				readonly replanning: boolean;
@@ -60,6 +81,7 @@
 		  }
 		| {
 				readonly kind: 'stepping';
+				readonly surface: TourSurface;
 				readonly plan: RoutePlan;
 				readonly index: number;
 				readonly rect: DOMRect | null;
@@ -68,14 +90,18 @@
 				readonly moving: boolean;
 		  };
 	let phase = $state.raw<TourPhase>({ kind: 'idle' });
-	const open = $derived(phase.kind !== 'idle');
+	const open = $derived(phase.kind !== 'idle' && phase.surface === 'open');
+	const minimized = $derived(phase.kind !== 'idle' && phase.surface === 'minimized');
 	const busy = $derived(
 		phase.kind === 'planning' ||
 			((phase.kind === 'route-outline' || phase.kind === 'stepping') && phase.moving)
 	);
-	const rect = $derived(phase.kind === 'stepping' ? phase.rect : null);
+	const rect = $derived(phase.kind === 'stepping' && phase.surface === 'open' ? phase.rect : null);
 	const expectedPath = $derived(
 		phase.kind === 'idle' || phase.kind === 'failed' ? null : phase.expectedPath
+	);
+	const isMoving = $derived(
+		(phase.kind === 'route-outline' || phase.kind === 'stepping') && phase.moving
 	);
 	let goal = $state(''),
 		/** The goal as planned: the tunnel shows it instead of asking again. */
@@ -102,6 +128,7 @@
 	const COLLISION_PAD = 12;
 	let panelCorner = $state<PanelCorner>('bottom-end');
 	let panelEl = $state.raw<HTMLElement | undefined>(undefined);
+	let stepsScrollEl = $state.raw<HTMLElement | undefined>(undefined);
 	let overlay: HTMLElement | undefined,
 		launcher: HTMLElement | null = null,
 		endButton = $state.raw<HTMLButtonElement | undefined>(undefined);
@@ -148,13 +175,89 @@
 		down: HTMLElement | null = null,
 		backdropDown = false,
 		dismissOnClick = false;
-	const pathname = () => path.split(/[?#]/)[0] ?? '/';
+	const pathnameOf = (value: string) => value.split(/[?#]/)[0] ?? '/';
+	const pathname = () => pathnameOf(path);
 	let recheck: (() => void) | null = null;
 	const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 	const unavailable = () =>
 		cn
 			? '此步骤已无法验证。请重新规划路线。'
 			: 'This step could not be verified. Plan again from here.';
+	function persist() {
+		if (!storageKey) return;
+		if (phase.kind === 'idle') {
+			clearSavedTour(storageKey);
+			return;
+		}
+		if (phase.kind === 'prompting' && goal.trim() === '') {
+			clearSavedTour(storageKey);
+			return;
+		}
+		if ((phase.kind === 'route-outline' || phase.kind === 'stepping') && phase.moving) return;
+		const fallbackExpiry = Date.now() + TOUR_SESSION_TTL_MS;
+		let savedPhase: SavedTourState['phase'];
+		let savedGoal = goal;
+		let savedRevision = revision;
+		let savedExpiry = expires > Date.now() ? expires : fallbackExpiry;
+		switch (phase.kind) {
+			case 'prompting':
+				savedPhase = { kind: 'prompting', surface: phase.surface, expectedPath: phase.expectedPath };
+				savedRevision = 0;
+				savedExpiry = fallbackExpiry;
+				break;
+			case 'planning':
+				// An interrupted SSE plan restores to the prompt with the member's goal intact.
+				savedPhase = { kind: 'prompting', surface: phase.surface, expectedPath: phase.expectedPath };
+				savedGoal = asked || goal;
+				savedRevision = 0;
+				savedExpiry = fallbackExpiry;
+				break;
+			case 'failed':
+				savedPhase = { kind: 'failed', surface: phase.surface, message: phase.message };
+				savedRevision = 0;
+				savedExpiry = fallbackExpiry;
+				break;
+			case 'rejected':
+				savedPhase = {
+					kind: 'rejected',
+					surface: phase.surface,
+					plan: phase.plan,
+					expectedPath: phase.expectedPath
+				};
+				savedRevision = 0;
+				savedExpiry = fallbackExpiry;
+				break;
+			case 'route-outline':
+				savedPhase = {
+					kind: 'route-outline',
+					surface: phase.surface,
+					plan: phase.plan,
+					expectedPath: phase.expectedPath,
+					replanning: phase.replanning
+				};
+				break;
+			case 'stepping':
+				savedPhase = {
+					kind: 'stepping',
+					surface: phase.surface,
+					plan: phase.plan,
+					index: phase.index,
+					expectedPath: phase.expectedPath,
+					replanning: phase.replanning
+				};
+				break;
+		}
+		saveTourState(storageKey, {
+			version: 1,
+			tab,
+			goal: savedGoal,
+			asked,
+			revision: savedRevision,
+			originPath: originPath || path,
+			expiresAt: savedExpiry,
+			phase: savedPhase
+		});
+	}
 	function clear() {
 		cancelAnimationFrame(frame);
 		recheck = null;
@@ -185,7 +288,7 @@
 			);
 		revision = 0;
 	}
-	function stop(restore = true, finish = false) {
+	function stop(restoreFocus = true, finish = false) {
 		const destination = finish ? target : null;
 		const wasReplanning =
 			phase.kind === 'planning' || phase.kind === 'route-outline' || phase.kind === 'stepping'
@@ -199,7 +302,11 @@
 		phase = { kind: 'idle' };
 		planSteps = [];
 		planStepsDisclosure.hide();
-		if (restore) {
+		goal = '';
+		asked = '';
+		expires = 0;
+		if (storageKey) clearSavedTour(storageKey);
+		if (restoreFocus) {
 			void tick().then(() => {
 				if (open) return;
 				if (destination?.isConnected) destination.focus({ preventScroll: true });
@@ -207,19 +314,153 @@
 			});
 		}
 	}
+	function minimize(restoreFocus = true) {
+		if (phase.kind === 'idle' || phase.surface === 'minimized') return;
+		if (phase.kind === 'prompting' && goal.trim() === '') {
+			stop(restoreFocus);
+			return;
+		}
+		if (phase.kind === 'stepping') {
+			clear();
+			present(null, true);
+		}
+		panelCorner = 'bottom-end';
+		phase = { ...phase, surface: 'minimized' };
+		persist();
+		if (restoreFocus) {
+			void tick().then(() => {
+				if (!open) launcher?.focus();
+			});
+		}
+	}
+	function resumeStep() {
+		if (phase.kind !== 'stepping') return;
+		const mine = ++serial,
+			route = phase.plan,
+			stepIndex = phase.index,
+			targetPath = phase.expectedPath,
+			wasReplanning = phase.replanning,
+			session = route.session;
+		if (Date.now() >= expires) {
+			paused();
+			return;
+		}
+		phase = { ...phase, surface: 'open', rect: null, moving: true };
+		clear();
+		fork(
+			Effect.gen(function* () {
+				const answer = yield* api.tourMove({
+					session,
+					tab,
+					revision,
+					path: pathnameOf(targetPath),
+					direction: 'check'
+				});
+				if (mine !== serial) return;
+				const dest = answer.target;
+				if (
+					!dest ||
+					phase.kind !== 'stepping' ||
+					phase.plan !== route ||
+					answer.index !== stepIndex ||
+					route.steps[stepIndex]?.id !== dest.id
+				) {
+					paused();
+					return;
+				}
+				present(dest, false, targetPath !== path ? targetPath : undefined);
+				yield* Effect.promise(() => tick());
+				const deadline = performance.now() + 3000;
+				let el: HTMLElement | null = null;
+				do {
+					yield* Effect.promise(nextFrame);
+					if (mine !== serial) return;
+					if (path !== targetPath) continue;
+					el = resolveLandmark(dest.id);
+					el?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+					if (el && uncovered(el)) break;
+					el = null;
+				} while (performance.now() < deadline);
+				if (!el || path !== targetPath) {
+					paused();
+					return;
+				}
+				const nextSurface = phase.kind === 'stepping' ? phase.surface : 'open';
+				phase = {
+					kind: 'stepping',
+					surface: nextSurface,
+					plan: route,
+					index: stepIndex,
+					rect: null,
+					expectedPath: targetPath,
+					replanning: wasReplanning,
+					moving: false
+				};
+				persist();
+				if (nextSurface === 'open') {
+					watchTarget(dest.id, el);
+					endButton?.focus({ preventScroll: true });
+				}
+			}).pipe(
+				Effect.catch((cause) =>
+					Effect.sync(() => {
+						if (mine === serial) {
+							if (billingPause(cause)) stop();
+							else {
+								console.warn('[tour] step restore failed', cause);
+								paused();
+							}
+						}
+					})
+				),
+				Effect.ensuring(
+					Effect.sync(() => {
+						if (mine === serial && phase.kind === 'stepping' && phase.moving) {
+							phase = { ...phase, moving: false };
+							persist();
+						}
+					})
+				)
+			)
+		);
+	}
+	function restore() {
+		if (phase.kind === 'idle' || phase.surface === 'open') return;
+		if ((phase.kind === 'route-outline' || phase.kind === 'stepping') && Date.now() >= expires) {
+			phase = { ...phase, surface: 'open' };
+			paused();
+			return;
+		}
+		phase = { ...phase, surface: 'open' };
+		persist();
+		if (phase.kind === 'stepping') {
+			resumeStep();
+			return;
+		}
+		if (phase.kind === 'route-outline' && path !== phase.expectedPath) {
+			present(null, false, phase.expectedPath);
+		}
+		void tick().then(() => {
+			if (!open) return;
+			if (phase.kind === 'prompting') document.getElementById('tour-goal')?.focus();
+			else endButton?.focus({ preventScroll: true });
+		});
+	}
 	function paused(message = unavailable()) {
+		const surface: TourSurface = phase.kind === 'idle' ? 'open' : phase.surface;
 		serial++;
 		clear();
 		discard('unavailable');
 		present(null);
 		panelCorner = 'bottom-end';
-		phase = { kind: 'failed', message };
+		phase = { kind: 'failed', surface, message };
+		persist();
 	}
 	watch(
 		() => path,
 		(current) => {
-			if (open && expectedPath !== null && current !== expectedPath) paused();
-			else recheck?.();
+			if (open && expectedPath !== null && current !== expectedPath && !isMoving) paused();
+			else if (open) recheck?.();
 		},
 		{ lazy: true }
 	);
@@ -227,22 +468,73 @@
 	watch(
 		() => sync,
 		(state) => {
-			if (state === 'live') recheck?.();
+			if (state === 'live' && open) recheck?.();
 		},
 		{ lazy: true }
 	);
+	function scrollActiveStep() {
+		const container = stepsScrollEl;
+		if (!container) return;
+		const activeItem = container.querySelector<HTMLElement>(
+			'[data-timeline-entry][data-status="active"]'
+		);
+		if (!activeItem) return;
+		const containerRect = container.getBoundingClientRect();
+		const itemRect = activeItem.getBoundingClientRect();
+		const itemTop = itemRect.top - containerRect.top + container.scrollTop;
+		const targetTop = Math.max(0, itemTop - (container.clientHeight - itemRect.height) / 2);
+		const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+		container.scrollTo({ top: targetTop, behavior: reduced ? 'instant' : 'smooth' });
+	}
+	watch(
+		[() => open, () => (phase.kind === 'stepping' ? phase.index : -1)],
+		([isOpen, stepIndex]) => {
+			if (!isOpen || stepIndex < 0) return;
+			void tick().then(() => scrollActiveStep());
+		}
+	);
+	onMount(() => {
+		if (!storageKey || phase.kind !== 'idle') return;
+		const saved = loadSavedTour(storageKey);
+		if (!saved) return;
+		tab = saved.tab;
+		goal = saved.goal;
+		asked = saved.asked;
+		revision = saved.revision;
+		originPath = saved.originPath;
+		expires = saved.expiresAt;
+		switch (saved.phase.kind) {
+			case 'prompting':
+			case 'failed':
+			case 'rejected':
+				phase = saved.phase;
+				break;
+			case 'route-outline':
+				phase = { ...saved.phase, moving: false };
+				if (saved.phase.surface === 'open' && path !== saved.phase.expectedPath) {
+					present(null, false, saved.phase.expectedPath);
+				}
+				break;
+			case 'stepping':
+				phase = { ...saved.phase, rect: null, moving: false };
+				if (saved.phase.surface === 'open') resumeStep();
+				break;
+		}
+	});
 	onDestroy(() => {
-		if (open) stop(false);
+		// Unmounting (e.g. tab close or reload) must preserve state unless the member explicitly clicks End.
+		serial++;
+		clear();
 	});
 	function watchTarget(id: string, element: HTMLElement) {
 		const measure = () => {
+			if (phase.kind !== 'stepping' || phase.surface !== 'open') return;
 			if (
-				phase.kind !== 'stepping' ||
-				performance.now() >= expires ||
+				Date.now() >= expires ||
 				resolveLandmark(id) !== element ||
 				!uncovered(element)
 			) {
-				if (phase.kind === 'stepping') paused();
+				paused();
 				return;
 			}
 			const r = element.getBoundingClientRect();
@@ -266,7 +558,7 @@
 		let checking = false;
 		let pending = false;
 		const check = () => {
-			if (mine !== serial || phase.kind !== 'stepping') return;
+			if (mine !== serial || phase.kind !== 'stepping' || phase.surface !== 'open') return;
 			const session = phase.plan.session;
 			if (checking) {
 				pending = true;
@@ -326,14 +618,16 @@
 		present(null);
 		panelCorner = 'bottom-end';
 		originPath = path;
-		phase = { kind: 'planning', expectedPath: path, replanning };
+		phase = { kind: 'planning', surface: 'open', expectedPath: path, replanning };
 		planSteps = [];
 		planStepsDisclosure.show();
+		asked = goal.trim();
+		persist();
 		fork(
 			Effect.gen(function* () {
 				yield* Effect.promise(() => tick());
 				if (mine !== serial) return;
-				endButton?.focus();
+				if (open) endButton?.focus();
 				const request =
 					goal.trim() ||
 					(cn
@@ -347,7 +641,7 @@
 					}
 				);
 				if (mine !== serial) {
-					if (response.outcome === 'route')
+					if (response.outcome === 'route' || response.outcome === 'workaround')
 						fork(
 							api
 								.tourMove({
@@ -366,14 +660,17 @@
 						);
 					return;
 				}
+				const surface: TourSurface = phase.kind === 'planning' ? phase.surface : 'open';
 				planStepsDisclosure.hide();
-				expires = performance.now() + TOUR_SESSION_TTL_MS;
+				expires = (yield* Clock.currentTimeMillis) + TOUR_SESSION_TTL_MS;
 				// Desktop chrome is already mounted. Hidden future menus and routes are checked after their reveal.
-				if (response.outcome !== 'route') {
-					phase = { kind: 'rejected', plan: response, expectedPath: path };
+				if (response.outcome !== 'route' && response.outcome !== 'workaround') {
+					phase = { kind: 'rejected', surface, plan: response, expectedPath: originPath };
+					persist();
 					return;
 				}
 				if (
+					surface === 'open' &&
 					response.checks.some(
 						(check) =>
 							(!check.sidebar || matchMedia('(min-width:48rem)').matches) &&
@@ -382,8 +679,9 @@
 				) {
 					phase = {
 						kind: 'route-outline',
+						surface,
 						plan: response,
-						expectedPath: path,
+						expectedPath: originPath,
 						replanning,
 						moving: false
 					};
@@ -392,11 +690,13 @@
 				}
 				phase = {
 					kind: 'route-outline',
+					surface,
 					plan: response,
-					expectedPath: path,
+					expectedPath: originPath,
 					replanning,
 					moving: false
 				};
+				persist();
 			}).pipe(
 				Effect.catchCause((cause) =>
 					Cause.hasInterruptsOnly(cause)
@@ -410,23 +710,32 @@
 								if (mine === serial) {
 									console.warn('[tour] route planning failed', cause);
 									planStepsDisclosure.hide();
+									const surface: TourSurface = phase.kind === 'planning' ? phase.surface : 'open';
 									phase = {
 										kind: 'failed',
+										surface,
 										message: cn
 											? '找不到可用的路线。请尝试其他目标。'
 											: 'Norbius could not prepare an available route. Try another goal.'
 									};
+									persist();
 								}
 							})
 				)
 			)
 		);
 	}
-	/** The shell's launcher (or Norbius chat) opens the walkthrough at its question, optionally pre-filled with a goal. */
+	/** The shell's launcher (or Norbius chat) opens the walkthrough, restoring a minimized tour unless a new goal is passed. */
 	export function start(initialGoal = '') {
 		launcher = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		const trimmed = initialGoal.trim().slice(0, 600);
+		if (trimmed === '' && phase.kind !== 'idle') {
+			if (phase.surface === 'minimized') restore();
+			return;
+		}
 		again();
-		goal = initialGoal.trim().slice(0, 600);
+		goal = trimmed;
+		persist();
 		void tick().then(() => {
 			document.getElementById('tour-goal')?.focus();
 		});
@@ -439,11 +748,13 @@
 		present(null);
 		panelCorner = 'bottom-end';
 		originPath = path;
-		phase = { kind: 'prompting', expectedPath: path };
+		phase = { kind: 'prompting', surface: 'open', expectedPath: path };
 		planSteps = [];
 		planStepsDisclosure.hide();
 		goal = '';
 		asked = '';
+		expires = 0;
+		persist();
 	}
 	/** The same goal planned again from where the member is now. */
 	function retry() {
@@ -552,8 +863,11 @@
 					return;
 				}
 				revision = ack.revision;
+				const nextSurface: TourSurface =
+					phase.kind === 'route-outline' || phase.kind === 'stepping' ? phase.surface : 'open';
 				phase = {
 					kind: 'stepping',
+					surface: nextSurface,
 					plan: route,
 					index: ack.index,
 					rect: null,
@@ -561,8 +875,11 @@
 					replanning: wasReplanning,
 					moving: false
 				};
-				watchTarget(dest.id, el);
-				endButton?.focus({ preventScroll: true });
+				persist();
+				if (nextSurface === 'open') {
+					watchTarget(dest.id, el);
+					endButton?.focus({ preventScroll: true });
+				}
 			}).pipe(
 				Effect.catch((cause) =>
 					Effect.sync(() => {
@@ -581,8 +898,10 @@
 							mine === serial &&
 							(phase.kind === 'route-outline' || phase.kind === 'stepping') &&
 							phase.moving
-						)
+						) {
 							phase = { ...phase, moving: false };
+							persist();
+						}
 					})
 				)
 			)
@@ -605,7 +924,7 @@
 	const dismiss = create_dismiss({
 		open: () => open,
 		outside: false,
-		on_dismiss: () => stop()
+		on_dismiss: () => minimize()
 	});
 	const focusTrap = create_focus_trap({
 		active: () => open,
@@ -625,18 +944,43 @@
 			if (overlay === el) overlay = undefined;
 		};
 	};
+	const bindMinimized: Attachment<HTMLElement> = (el) => {
+		el.showPopover?.();
+		return () => {
+			el.hidePopover?.();
+		};
+	};
+	const minimizedSummary = $derived.by(() => {
+		switch (phase.kind) {
+			case 'idle':
+				return '';
+			case 'planning':
+				return cn ? '正在规划…' : 'Planning…';
+			case 'stepping':
+				return cn
+					? `第 ${phase.index + 1}/${phase.plan.steps.length} 步`
+					: `Step ${phase.index + 1} of ${phase.plan.steps.length}`;
+			case 'route-outline':
+				return cn
+					? `共 ${phase.plan.steps.length} 步`
+					: `${phase.plan.steps.length} ${phase.plan.steps.length === 1 ? 'step' : 'steps'}`;
+			case 'prompting':
+				return cn ? '草稿' : 'Draft';
+			case 'rejected':
+			case 'failed':
+				return cn ? '已暂停' : 'Paused';
+		}
+	});
 </script>
 
 <svelte:document
 	onvisibilitychange={() => {
-		if (document.hidden) {
-			if (open) stop(false);
-		} else recheck?.();
+		if (!document.hidden && open) recheck?.();
 	}}
 />
 <svelte:window
 	onpageshow={(event) => {
-		if (event.persisted) recheck?.();
+		if (event.persisted && open) recheck?.();
 	}}
 />
 {#snippet planTimeline()}
@@ -699,7 +1043,7 @@
 			onclick={(e) => {
 				e.stopPropagation();
 				e.preventDefault();
-				if (dismissOnClick) stop();
+				if (dismissOnClick) minimize();
 			}}
 		></div>
 		{#if rect}
@@ -717,15 +1061,25 @@
 			class="panel animate-[norbital-fade-in_var(--motion-fast)_var(--ease-out)] motion-reduce:animate-none rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-deep"
 			data-tour-corner={panelCorner}
 		>
-			<div class="flex shrink-0 items-center justify-between gap-4">
+			<div class="flex shrink-0 items-center justify-between gap-2">
 				<strong>Norbius</strong>
-				<button
-					bind:this={endButton}
-					class="rounded px-2 py-1 text-sm focus-visible:ring-2"
-					onclick={() => stop()}
-				>
-					{cn ? '结束' : 'End'}
-				</button>
+				<div class="flex items-center gap-1">
+					<button
+						type="button"
+						class="rounded px-2 py-1 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2"
+						onclick={() => minimize()}
+					>
+						{cn ? '收起' : 'Minimize'}
+					</button>
+					<button
+						bind:this={endButton}
+						type="button"
+						class="rounded px-2 py-1 text-sm focus-visible:ring-2"
+						onclick={() => stop()}
+					>
+						{cn ? '结束' : 'End'}
+					</button>
+				</div>
 			</div>
 			{#if asked && phase.kind !== 'prompting'}<p
 					class="mt-1 h-4 shrink-0 truncate text-xs leading-4 text-muted-foreground"
@@ -812,6 +1166,7 @@
 							class="mt-2 h-8 min-w-0 rounded-md border border-input bg-background px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
 							placeholder={cn ? '例如：为员工提交报销' : 'For example: record a claim for someone'}
 							bind:value={goal}
+							oninput={() => persist()}
 							maxlength={600}
 						/>
 						<div class="mt-auto flex shrink-0 justify-end gap-2 pt-3">
@@ -901,8 +1256,12 @@
 								: `Step ${stepIndex + 1} of ${routePlan.steps.length}`}
 						{/if}
 					</p>
-					<div class="min-h-0 flex-1 overflow-y-auto pr-1">
-						{#if routePlan.note && stepIndex < 0}
+					<div
+						bind:this={stepsScrollEl}
+						class="min-h-0 flex-1 overflow-y-auto pr-1"
+						data-tour-steps
+					>
+						{#if routePlan.outcome === 'workaround' && stepIndex < 0}
 							<div class="mb-3 border-l-2 pl-2" data-tour-note>
 								<p class="font-medium">
 									{cn ? '没有直接完成此目标的方法。' : 'There’s no direct way to do this here.'}
@@ -953,9 +1312,49 @@
 			</div>
 		</section>
 	</div>
+{:else if minimized}
+	<div
+		popover="manual"
+		{@attach bindMinimized}
+		data-tour-minimized
+		class="tour-minimized animate-[norbital-fade-in_var(--motion-fast)_var(--ease-out)] motion-reduce:animate-none flex max-w-[calc(100vw-1.5rem)] items-center gap-1 rounded-full border border-border bg-popover p-1 pl-3 text-sm text-popover-foreground shadow-deep"
+		role="region"
+		aria-label={cn ? '已收起的 Norbius 导览' : 'Minimized Norbius walkthrough'}
+	>
+		<button
+			type="button"
+			class="inline-flex min-w-0 items-center gap-2 rounded-full py-1 pr-2 text-left focus-visible:ring-2"
+			onclick={() => restore()}
+		>
+			{#if phase.kind === 'planning'}
+				<Icon
+					name="lucide:loader-circle"
+					class="size-3.5 shrink-0 animate-spin text-muted-foreground"
+				/>
+			{:else}
+				<Icon name="lucide:compass" class="size-3.5 shrink-0 text-primary" />
+			{/if}
+			<span class="shrink-0 font-medium">Norbius</span>
+			<span class="truncate text-xs text-muted-foreground tabular-nums">{minimizedSummary}</span>
+		</button>
+		<button
+			type="button"
+			class="shrink-0 rounded-full px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2"
+			onclick={() => stop()}
+		>
+			{cn ? '结束' : 'End'}
+		</button>
+	</div>
 {/if}
 
 <style>
+	.tour-minimized {
+		position: fixed;
+		inset: auto;
+		inset-inline-end: max(0.75rem, env(safe-area-inset-right));
+		bottom: max(0.75rem, env(safe-area-inset-bottom));
+		margin: 0;
+	}
 	.tour-overlay {
 		position: fixed;
 		inset: 0;

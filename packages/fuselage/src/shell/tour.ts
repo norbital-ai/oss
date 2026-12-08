@@ -1,6 +1,7 @@
 import { Option, Schema } from 'effect';
 import { shell_zh } from './i18n.ts';
 import { command_center_tabs, type NavNode, type ShellBoot } from './nav.ts';
+import { readPreference, writePreference } from './preferences.ts';
 
 export type TourMenu = 'more' | 'account';
 const Absent = Schema.optionalKey(Schema.Never);
@@ -210,23 +211,37 @@ function unavailableShellGoal(goal: string, catalogue: readonly TourTarget[]): b
 }
 
 const TourChecks = Schema.Array(Schema.Struct({ id: Schema.String, sidebar: Schema.Boolean }));
-/**
- * What Norbius made of a goal, one of three. A `route`: steps to walk, with a `note` only when they serve the goal
- * another way than directly. A `missing` request: a real one no route serves; its `message` says what is missing, and
- * the member is offered Norbius to build it (an administrator) or feedback (anyone else). `gibberish`: no request this
- * workspace could serve; its `message` says why, and nothing is offered.
- */
-export const TourPlan = Schema.Union([
-	Schema.Struct({
-		outcome: Schema.Literal('route'),
-		note: Schema.String,
-		session: Schema.String,
-		steps: Schema.Array(TourStep),
-		// The host identifies controls which should already exist on the initiating screen.
-		checks: TourChecks
-	}),
+const WalkableTourPlanFields = {
+	session: Schema.String,
+	steps: Schema.Array(TourStep),
+	// The host identifies controls which should already exist on the initiating screen.
+	checks: TourChecks
+};
+export const DirectRoutePlan = Schema.Struct({
+	outcome: Schema.Literal('route'),
+	...WalkableTourPlanFields
+});
+export const WorkaroundRoutePlan = Schema.Struct({
+	outcome: Schema.Literal('workaround'),
+	note: Schema.NonEmptyString,
+	...WalkableTourPlanFields
+});
+export const WalkableTourPlan = Schema.Union([DirectRoutePlan, WorkaroundRoutePlan]);
+export const RejectedTourPlan = Schema.Union([
 	Schema.Struct({ outcome: Schema.Literal('missing'), message: Schema.String }),
 	Schema.Struct({ outcome: Schema.Literal('gibberish'), message: Schema.String })
+]);
+/**
+ * What Norbius made of a goal, one of four mutually exclusive shapes:
+ * - `route`: direct steps to walk — carries no workaround note.
+ * - `workaround`: no direct target exists, so a required `note` explains the indirect path alongside `steps`.
+ * - `missing`: a real request no route serves (`message` only, never `steps`); offered to build (admin) or feedback.
+ * - `gibberish`: not a request this workspace could serve (`message` only, never `steps`).
+ */
+export const TourPlan = Schema.Union([
+	DirectRoutePlan,
+	WorkaroundRoutePlan,
+	...RejectedTourPlan.members
 ]);
 /** One live or completed progress step streamed while `POST /__fuselage/shell/tour/plan` runs. */
 const TourPlanStepSchema = Schema.Struct({
@@ -361,33 +376,152 @@ export function preflight(
 	return steps;
 }
 
-const GuideReply = Schema.Struct({
-	outcome: Schema.Literals(['route', 'missing', 'gibberish']),
-	message: Schema.String,
+const DirectRouteReply = Schema.Struct({
+	outcome: Schema.Literal('route'),
 	steps: Schema.Unknown
 });
+const WorkaroundReply = Schema.Struct({
+	outcome: Schema.Literal('workaround'),
+	note: Schema.String,
+	steps: Schema.Unknown
+});
+const RejectedReply = Schema.Struct({
+	outcome: Schema.Literals(['missing', 'gibberish']),
+	message: Schema.String
+});
+const hasOnlyKeys = (value: unknown, allowed: readonly string[]): boolean => {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+	const keys = Object.keys(value);
+	return keys.length === allowed.length && keys.every((key) => allowed.includes(key));
+};
+export type VerifiedOutline =
+	| { readonly outcome: 'route'; readonly steps: TourStep[] }
+	| { readonly outcome: 'workaround'; readonly note: string; readonly steps: TourStep[] }
+	| { readonly outcome: 'missing'; readonly message: string }
+	| { readonly outcome: 'gibberish'; readonly message: string };
 /**
- * Admit the whole reply: a route only when every step verifies, a missing or gibberish goal as its message alone. A
- * named shell control this member cannot reach is missing whatever the model proposed instead.
+ * Admit the whole reply only in its own strict shape: a direct `route` carries only `steps`, a `workaround` carries a
+ * non-empty `note` and `steps`, and `missing`/`gibberish` carry only `message` (never `steps`). A named shell control
+ * this member cannot reach is `missing` whatever the model proposed instead.
  */
 export function verifiedOutline(
 	reply: unknown,
 	catalogue: readonly TourTarget[],
 	locale: string,
 	goal: string
-) {
-	const decoded = Schema.decodeUnknownOption(GuideReply)(reply);
-	if (decoded._tag === 'None') return null;
-	const { outcome, steps: proposal } = decoded.value;
-	const message = decoded.value.message.trim().slice(0, 400);
-	if (unavailableShellGoal(goal, catalogue)) return { outcome: 'missing' as const, message: '' };
-	if (outcome !== 'route') return { outcome, message };
-	const steps = preflight(proposal, catalogue, locale, goal);
-	return steps ? { outcome, note: message, steps } : null;
+): VerifiedOutline | null {
+	if (!reply || typeof reply !== 'object' || Array.isArray(reply)) return null;
+	const outcome = Reflect.get(reply, 'outcome');
+	if (outcome === 'route') {
+		if (!hasOnlyKeys(reply, ['outcome', 'steps'])) return null;
+		const decoded = Schema.decodeUnknownOption(DirectRouteReply)(reply);
+		if (decoded._tag === 'None') return null;
+		if (unavailableShellGoal(goal, catalogue)) return { outcome: 'missing', message: '' };
+		const steps = preflight(decoded.value.steps, catalogue, locale, goal);
+		return steps ? { outcome: 'route', steps } : null;
+	}
+	if (outcome === 'workaround') {
+		if (!hasOnlyKeys(reply, ['outcome', 'note', 'steps'])) return null;
+		const decoded = Schema.decodeUnknownOption(WorkaroundReply)(reply);
+		if (decoded._tag === 'None') return null;
+		const note = decoded.value.note.trim().slice(0, 400);
+		if (!note) return null;
+		if (unavailableShellGoal(goal, catalogue)) return { outcome: 'missing', message: '' };
+		const steps = preflight(decoded.value.steps, catalogue, locale, goal);
+		return steps ? { outcome: 'workaround', note, steps } : null;
+	}
+	if (outcome === 'missing' || outcome === 'gibberish') {
+		if (!hasOnlyKeys(reply, ['outcome', 'message'])) return null;
+		const decoded = Schema.decodeUnknownOption(RejectedReply)(reply);
+		if (decoded._tag === 'None') return null;
+		if (unavailableShellGoal(goal, catalogue)) return { outcome: 'missing', message: '' };
+		const message = decoded.value.message.trim().slice(0, 400);
+		if (!message) return null;
+		return { outcome: decoded.value.outcome, message };
+	}
+	return null;
 }
 
 /** A tour's session is held from planning until it is ended or expires. */
 export const TOUR_SESSION_TTL_MS = 900_000;
+
+export const TourSurfaceSchema = Schema.Literals(['open', 'minimized']);
+export type TourSurface = typeof TourSurfaceSchema.Type;
+export const SavedTourPhase = Schema.Union([
+	Schema.Struct({
+		kind: Schema.Literal('prompting'),
+		surface: TourSurfaceSchema,
+		expectedPath: Schema.String
+	}),
+	Schema.Struct({
+		kind: Schema.Literal('failed'),
+		surface: TourSurfaceSchema,
+		message: Schema.String
+	}),
+	Schema.Struct({
+		kind: Schema.Literal('rejected'),
+		surface: TourSurfaceSchema,
+		plan: RejectedTourPlan,
+		expectedPath: Schema.String
+	}),
+	Schema.Struct({
+		kind: Schema.Literal('route-outline'),
+		surface: TourSurfaceSchema,
+		plan: WalkableTourPlan,
+		expectedPath: Schema.String,
+		replanning: Schema.Boolean
+	}),
+	Schema.Struct({
+		kind: Schema.Literal('stepping'),
+		surface: TourSurfaceSchema,
+		plan: WalkableTourPlan,
+		index: Schema.Int,
+		expectedPath: Schema.String,
+		replanning: Schema.Boolean
+	})
+]);
+export const SavedTourState = Schema.Struct({
+	version: Schema.Literal(1),
+	tab: Schema.String,
+	goal: Schema.String,
+	asked: Schema.String,
+	revision: Schema.Int,
+	originPath: Schema.String,
+	expiresAt: Schema.Number,
+	phase: SavedTourPhase
+});
+export type SavedTourState = typeof SavedTourState.Type;
+const SavedTourJson = Schema.fromJsonString(SavedTourState);
+const decodeSavedTour = Schema.decodeUnknownOption(SavedTourJson);
+const encodeSavedTour = Schema.encodeSync(SavedTourJson);
+
+export function loadSavedTour(key: string, now = Date.now()): SavedTourState | null {
+	const raw = readPreference(key);
+	if (raw === null) return null;
+	const decoded = decodeSavedTour(raw);
+	if (Option.isNone(decoded) || decoded.value.expiresAt <= now) {
+		writePreference(key, null);
+		return null;
+	}
+	const saved = decoded.value;
+	if (
+		saved.phase.kind === 'stepping' &&
+		(saved.phase.index < 0 || saved.phase.index >= saved.phase.plan.steps.length)
+	) {
+		writePreference(key, null);
+		return null;
+	}
+	return saved;
+}
+export function hasSavedTour(key: string, now = Date.now()): boolean {
+	return loadSavedTour(key, now) !== null;
+}
+export function saveTourState(key: string, state: SavedTourState): void {
+	writePreference(key, encodeSavedTour(state));
+}
+export function clearSavedTour(key: string): void {
+	writePreference(key, null);
+}
 
 /** Scoped to one active workspace release. Each async reveal must acknowledge under fresh grants. */
 export class TourSessions {

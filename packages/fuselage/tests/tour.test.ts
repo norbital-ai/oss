@@ -1,13 +1,17 @@
 import { expect, it } from '@effect/vitest';
 import { Schema } from 'effect';
 import {
-	verifiedOutline,
+	clearSavedTour,
+	hasSavedTour,
 	initialChecks,
+	loadSavedTour,
 	matchedStreamTargets,
 	preflight,
+	saveTourState,
 	TourMove,
 	TourSessions,
 	tourTargets,
+	verifiedOutline,
 	type TourTarget
 } from '../src/shell/tour.ts';
 import { use_framework_zh } from '../src/shell/i18n.ts';
@@ -132,7 +136,7 @@ it('filters tenant controls and metrics using the member’s actual grants', () 
 		key === 'app.dashboard' || key === 'page.dashboard' ? 'Dashboard' : key
 	);
 	const outline = verifiedOutline(
-		{ outcome: 'route', message: '', steps: [{ id: 'page:/app/hr_controller/dashboard', caption: 'Open the dashboard.' }] },
+		{ outcome: 'route', steps: [{ id: 'page:/app/hr_controller/dashboard', caption: 'Open the dashboard.' }] },
 		dashboard, 'en', 'Show me the HR dashboard'
 	);
 	expect(outline?.outcome === 'route' ? outline.steps.map((step) => step.id) : []).toEqual([
@@ -159,25 +163,44 @@ it('filters tenant controls and metrics using the member’s actual grants', () 
 	).toContain('page:/app/time#import');
 });
 
-it('admits each of the three answers only in its own shape, and a named unavailable shell control as missing', () => {
+it('admits each of the four outcomes only in its own strict shape and rejects contradictory payloads', () => {
 	const dashboard = { id: 'page:/app/hr_controller/dashboard', label: 'HR dashboard', path: '/app/hr_controller/dashboard' };
 	const step = { id: dashboard.id, caption: 'Here are your workforce metrics.' };
 	const ask = (goal: string, reply: unknown) => verifiedOutline(reply, [dashboard], 'en', goal);
-	const route = { outcome: 'route', message: '', steps: [step] };
-	// a route verifies every step; its message is the note on a way round, empty for a direct route
-	expect(ask('Show attendance metrics on the HR dashboard', route)).toEqual({ outcome: 'route', note: '', steps: [step] });
-	expect(ask('Export payroll to my bank', { ...route, message: ' No bank file here; open the HR dashboard instead. ' })).toEqual({
-		outcome: 'route', note: 'No bank file here; open the HR dashboard instead.', steps: [step]
-	});
+	const route = { outcome: 'route', steps: [step] };
+	// a direct route carries steps only — never a note or message
+	expect(ask('Show attendance metrics on the HR dashboard', route)).toEqual({ outcome: 'route', steps: [step] });
+	expect(ask('Show me around', { ...route, note: 'There is no direct way.' })).toBeNull();
+	expect(ask('Show me around', { ...route, message: 'Here is a summary.' })).toBeNull();
 	expect(ask('x', { ...route, steps: [step, { id: 'missing', caption: 'Invalid target' }] })).toBeNull();
 	expect(ask('x', { ...route, steps: [] })).toBeNull();
-	// missing and gibberish are their message alone, whatever the model listed
-	expect(ask('Track inventory', { outcome: 'missing', message: 'No inventory records yet.', steps: [step] })).toEqual({
-		outcome: 'missing', message: 'No inventory records yet.'
+	// a workaround requires a non-empty note and valid steps
+	expect(
+		ask('Export payroll to my bank', {
+			outcome: 'workaround',
+			note: ' No bank file here; open the HR dashboard instead. ',
+			steps: [step]
+		})
+	).toEqual({
+		outcome: 'workaround',
+		note: 'No bank file here; open the HR dashboard instead.',
+		steps: [step]
 	});
-	expect(ask('asdf qwer', { outcome: 'gibberish', message: 'That is not a request.', steps: [] })).toEqual({
-		outcome: 'gibberish', message: 'That is not a request.'
+	expect(ask('Export payroll', { outcome: 'workaround', note: '   ', steps: [step] })).toBeNull();
+	expect(ask('Export payroll', { outcome: 'workaround', note: 'Use dashboard.', steps: [] })).toBeNull();
+	expect(ask('Export payroll', { outcome: 'workaround', message: 'Wrong key', steps: [step] })).toBeNull();
+	// missing and gibberish carry message alone and reject steps
+	expect(ask('Track inventory', { outcome: 'missing', message: 'No inventory records yet.' })).toEqual({
+		outcome: 'missing',
+		message: 'No inventory records yet.'
 	});
+	expect(ask('Track inventory', { outcome: 'missing', message: 'No inventory records yet.', steps: [step] })).toBeNull();
+	expect(ask('Track inventory', { outcome: 'missing', message: '   ' })).toBeNull();
+	expect(ask('asdf qwer', { outcome: 'gibberish', message: 'That is not a request.' })).toEqual({
+		outcome: 'gibberish',
+		message: 'That is not a request.'
+	});
+	expect(ask('asdf qwer', { outcome: 'gibberish', message: 'Not a request.', steps: [] })).toBeNull();
 	// a named shell control this member cannot reach is missing, whatever the model proposed
 	const denied = 'Show me the administrator workspace metrics in Command center.';
 	expect(ask(denied, route)).toEqual({ outcome: 'missing', message: '' });
@@ -186,6 +209,60 @@ it('admits each of the three answers only in its own shape, and a named unavaila
 	expect(ask('x', { outcome: 'alternative', message: '', steps: [step] })).toBeNull();
 	expect(ask('x', { steps: [step] })).toBeNull();
 	expect(ask('x', null)).toBeNull();
+});
+
+it('persists, reloads, expires, and clears saved tour state safely', () => {
+	const store = new Map<string, string>();
+	const original = globalThis.localStorage;
+	Object.defineProperty(globalThis, 'localStorage', {
+		configurable: true,
+		value: {
+			getItem: (k: string) => store.get(k) ?? null,
+			setItem: (k: string, v: string) => void store.set(k, v),
+			removeItem: (k: string) => void store.delete(k)
+		}
+	});
+	try {
+		const key = 'fuselage.tour.state:fleet:u1';
+		const state = {
+			version: 1 as const,
+			tab: 'tab-1',
+			goal: 'Show me around',
+			asked: 'Show me around',
+			revision: 2,
+			originPath: '/app/live',
+			expiresAt: 2000,
+			phase: {
+				kind: 'stepping' as const,
+				surface: 'minimized' as const,
+				plan: {
+					outcome: 'route' as const,
+					session: 's1',
+					steps: [{ id: 'more', caption: 'Open More' }],
+					checks: []
+				},
+				index: 0,
+				expectedPath: '/app/live',
+				replanning: false
+			}
+		};
+		saveTourState(key, state);
+		expect(hasSavedTour(key, 1000)).toBe(true);
+		expect(loadSavedTour(key, 1000)).toEqual(state);
+		// Expired state is rejected and cleared
+		expect(loadSavedTour(key, 2000)).toBeNull();
+		expect(store.has(key)).toBe(false);
+		// Corrupted JSON is rejected and cleared
+		store.set(key, '{bad json');
+		expect(loadSavedTour(key, 1000)).toBeNull();
+		expect(store.has(key)).toBe(false);
+		// Explicit clear removes saved state
+		saveTourState(key, state);
+		clearSavedTour(key);
+		expect(hasSavedTour(key, 1000)).toBe(false);
+	} finally {
+		Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: original });
+	}
 });
 
 it('extracts only verified unique destination labels from a streaming JSON reply', () => {

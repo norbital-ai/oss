@@ -147,7 +147,7 @@
 	import { awaitingAfter, type Awaiting as AwaitingKind } from './agent/chime.ts';
 	import { createSounds, SOUNDS, type SoundKind, type SoundStatus } from './sounds.ts';
 	import { systemUiIntent } from '../protocol/system-ui.ts';
-	import type { TourTarget } from './tour.ts';
+	import { hasSavedTour, type TourTarget } from './tour.ts';
 	import { tourAnchor } from './tour-dom.ts';
 	import Nav from './Nav.svelte';
 	import Home from './Home.svelte';
@@ -1047,6 +1047,30 @@
 	const tourAvailable = $derived(
 		!billingPaused && !embeddedCommandCenter && canShowTour(boot) && sync !== 'closed'
 	);
+	const tourStorageKey = $derived(
+		boot?.actor?.kind === 'member' && !boot.actor.external && boot.preview === null && boot.visitor === null
+			? `fuselage.tour.state:${boot.workspace.handle ?? boot.workspace.name}:${boot.actor.id}`
+			: undefined
+	);
+	let loadingTour = false;
+	const loadTourComponent = () => {
+		if (TourComponent !== null || loadingTour) return;
+		loadingTour = true;
+		void import('./Tour.svelte')
+			.then((mod) => {
+				TourComponent = mod.default;
+			})
+			.finally(() => {
+				loadingTour = false;
+			});
+	};
+	watch(
+		[() => tourAvailable, () => tourStorageKey],
+		([available, key]) => {
+			if (available && key !== undefined && TourComponent === null && hasSavedTour(key))
+				loadTourComponent();
+		}
+	);
 	const openTour = (initialGoal?: string) => {
 		if (!tourAvailable) return;
 		if (tour !== null) {
@@ -1768,6 +1792,7 @@
 						{sync}
 						present={presentTour}
 						admin={boot.admin}
+						storageKey={tourStorageKey}
 						on_build={boot.admin && boot.surfaces.studio && boot.surfaces.agent
 							? (goal) =>
 									agent.open({

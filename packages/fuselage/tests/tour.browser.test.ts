@@ -33,10 +33,13 @@ it('keeps the primary tab targeted when its page mounts nested metrics tabs', ()
 	}
 });
 
-type Plan = { outcome: 'route'; note: string } | { outcome: 'missing' | 'gibberish'; message: string };
+type Plan =
+	| { outcome: 'route' }
+	| { outcome: 'workaround'; note: string }
+	| { outcome: 'missing' | 'gibberish'; message: string };
 async function setup(
 	mounted: boolean,
-	plan: Plan = { outcome: 'route', note: '' },
+	plan: Plan = { outcome: 'route' },
 	member: { admin?: boolean; on_build?: (goal: string) => void; on_feedback?: (draft: string) => void } = {}
 ) {
 	await page.viewport(1100, 780);
@@ -71,7 +74,7 @@ async function setup(
 				...api,
 				tourPlan: () =>
 					Effect.succeed(
-						plan.outcome !== 'route'
+						plan.outcome !== 'route' && plan.outcome !== 'workaround'
 							? plan
 							: {
 									...plan,
@@ -195,7 +198,6 @@ it.each([390, 1100])(
 			tourPlan: () =>
 				Effect.succeed({
 					outcome: 'route' as const,
-					note: '',
 					session: 'menu',
 					checks: [{ id: 'more', sidebar: true }],
 					steps: targets.map((t) => ({ id: t.id, caption: t.label }))
@@ -247,8 +249,16 @@ it('opens at the question and, once planned, shows the route instead of asking a
 	}
 });
 
-it('says plainly that there is no direct way before offering the alternative route', async () => {
-	const f = await setup(true, { outcome: 'route', note: 'Open More and use Organization instead.' });
+it('says plainly that there is no direct way only for workaround outcomes, never direct routes', async () => {
+	const direct = await setup(true, { outcome: 'route' });
+	try {
+		await direct.ask('Show me around');
+		await expect.element(page.getByRole('button', { name: 'Start' })).toBeVisible();
+		expect(document.querySelector('[data-tour-note]')).toBeNull();
+	} finally {
+		await direct.cleanup();
+	}
+	const f = await setup(true, { outcome: 'workaround', note: 'Open More and use Organization instead.' });
 	try {
 		await f.ask('Rename the workspace from the dashboard');
 		await expect.element(page.getByText('There’s no direct way to do this here.')).toBeVisible();
@@ -333,7 +343,6 @@ it('Norbius starts the same walkthrough with the person’s goal', async () => {
 					goals.push(input.goal);
 					return Effect.succeed({
 						outcome: 'route' as const,
-						note: '',
 						session: 'agent',
 						checks: [],
 						steps: [{ id: 'more', caption: 'Open More' }]
@@ -410,7 +419,6 @@ it('streams live planning steps while Norbius prepares a route and collapses the
 			deferred,
 			Effect.succeed({
 				outcome: 'route',
-				note: '',
 				session: 'streamed',
 				checks: [],
 				steps: [{ id: 'more', caption: 'Open More' }]
@@ -474,7 +482,6 @@ it('repeats from the original page, restores previous pages on Back, and stays a
 					sessions.start('rep', 'member', input.tab, steps, Date.now(), input.page);
 					return Effect.succeed({
 						outcome: 'route' as const,
-						note: '',
 						session: 'rep',
 						checks: [{ id: 'more', sidebar: true }],
 						steps
@@ -576,7 +583,7 @@ it('stays at bottom-right for non-colliding bottom-left targets and auto-avoids 
 			api: {
 				...api,
 				tourPlan: () =>
-					Effect.succeed({ outcome: 'route' as const, note: '', session: 'col', checks: [], steps }),
+					Effect.succeed({ outcome: 'route' as const, session: 'col', checks: [], steps }),
 				tourMove: (input: { readonly direction: string }) => {
 					if (input.direction === 'next') index++;
 					if (input.direction === 'end') return Effect.succeed({ index: -1, revision, target: null });
@@ -618,6 +625,186 @@ it('stays at bottom-right for non-colliding bottom-left targets and auto-avoids 
 		bottomRight.cleanup();
 		fullRight.cleanup();
 		container.remove();
+		await dispose();
+	}
+});
+
+it('minimizes without ending, preserves state across unmount/reload, and clears only on End', async () => {
+	await page.viewport(1100, 780);
+	const storageKey = 'fuselage.tour.test:persist';
+	localStorage.removeItem(storageKey);
+	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
+	const container = document.createElement('div');
+	const moreBtn = document.createElement('button');
+	moreBtn.textContent = 'More';
+	moreBtn.style.cssText = 'position:fixed;left:40px;top:80px;width:90px;height:40px';
+	const orgBtn = document.createElement('button');
+	orgBtn.textContent = 'Organization';
+	orgBtn.style.cssText = 'position:fixed;left:180px;top:80px;width:120px;height:40px';
+	document.body.replaceChildren(container, moreBtn, orgBtn);
+	const removeMore = tourAnchor('more')(moreBtn);
+	const removeOrg = tourAnchor('org')(orgBtn);
+	const targets: TourTarget[] = [
+		{ id: 'more', label: 'More' },
+		{ id: 'org', label: 'Organization' }
+	];
+	const sessions = new TourSessions();
+	const moves: string[] = [];
+	const api = {
+		...shell_api(async () => Response.json(null)),
+		tourPlan: (input: { readonly tab: string; readonly page: string }) => {
+			const steps = [
+				{ id: 'more', caption: 'Open More' },
+				{ id: 'org', caption: 'Open Organization' }
+			];
+			sessions.start('persist', 'member', input.tab, steps, Date.now(), input.page);
+			return Effect.succeed({
+				outcome: 'route' as const,
+				session: 'persist',
+				checks: [{ id: 'more', sidebar: true }],
+				steps
+			});
+		},
+		tourMove: (m: typeof TourMove.Type) => {
+			moves.push(m.direction);
+			const position = sessions.move('member', m, targets, Date.now());
+			return position
+				? Effect.succeed(position)
+				: Effect.fail(new ShellError({ status: 403, code: 'forbidden', message: 'Denied' }));
+		}
+	};
+	const mountTour = () =>
+		mount(Tour, {
+			target: container,
+			props: {
+				locale: 'en',
+				path: '/',
+				t: (k: string) => k,
+				present: () => {},
+				admin: false,
+				on_build: null,
+				on_feedback: null,
+				storageKey,
+				api
+			}
+		});
+	let view = mountTour();
+	try {
+		view.start();
+		await page.getByRole('textbox', { name: 'What would you like to do?' }).fill('Show me organization');
+		await page.getByRole('button', { name: 'Plan' }).click();
+		await page.getByRole('button', { name: 'Start' }).click();
+		await expect.element(page.getByText('Step 1 of 2')).toBeVisible();
+		// Minimize collapses overlay into non-blocking pill without ending session
+		await page.getByRole('button', { name: 'Minimize' }).click();
+		await expect.element(page.getByRole('dialog', { name: 'Norbius walkthrough' })).not.toBeInTheDocument();
+		await expect.element(page.getByRole('region', { name: 'Minimized Norbius walkthrough' })).toBeVisible();
+		expect(moves).not.toContain('end');
+		// Clicking launcher (start()) restores the minimized tour instead of wiping it
+		view.start();
+		await expect.element(page.getByRole('dialog', { name: 'Norbius walkthrough' })).toBeVisible();
+		await expect.element(page.getByRole('button', { name: 'Next' })).toBeEnabled();
+		// Simulate accidental tab close (unmount without clicking End) and reopen in a fresh component
+		await unmount(view);
+		expect(moves).not.toContain('end');
+		expect(localStorage.getItem(storageKey)).not.toBeNull();
+		view = mountTour();
+		await expect.element(page.getByRole('dialog', { name: 'Norbius walkthrough' })).toBeVisible();
+		await expect.element(page.getByText('Step 1 of 2')).toBeVisible();
+		await expect.element(page.getByRole('button', { name: 'Next' })).toBeEnabled();
+		// Advancing still works seamlessly on the restored server session
+		await page.getByRole('button', { name: 'Next' }).click();
+		await expect.element(page.getByText('Step 2 of 2')).toBeVisible();
+		// Clicking End terminates the session and clears persisted state
+		await page.getByRole('button', { name: 'End' }).click();
+		await expect.element(page.getByRole('dialog', { name: 'Norbius walkthrough' })).not.toBeInTheDocument();
+		expect(localStorage.getItem(storageKey)).toBeNull();
+		expect(moves).toContain('end');
+	} finally {
+		await unmount(view);
+		localStorage.removeItem(storageKey);
+		removeMore?.();
+		removeOrg?.();
+		container.remove();
+		moreBtn.remove();
+		orgBtn.remove();
+		await dispose();
+	}
+});
+
+it('auto-scrolls the steps list as Next and Back advance through a long tour', async () => {
+	await page.viewport(1100, 780);
+	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
+	const container = document.createElement('div');
+	const targetBtn = document.createElement('button');
+	targetBtn.textContent = 'Target';
+	targetBtn.style.cssText = 'position:fixed;left:40px;top:80px;width:90px;height:40px';
+	document.body.replaceChildren(container, targetBtn);
+	const stepCount = 10;
+	const cleanups = Array.from({ length: stepCount }, (_, i) => tourAnchor(`s${i}`)(targetBtn));
+	const targets: TourTarget[] = Array.from({ length: stepCount }, (_, i) => ({
+		id: `s${i}`,
+		label: `Step ${i + 1}`
+	}));
+	const steps = targets.map((t, i) => ({
+		id: t.id,
+		caption: `Walkthrough step ${i + 1} with enough descriptive guidance to wrap onto two lines.`
+	}));
+	let index = -1;
+	let revision = 0;
+	const api = shell_api(async () => Response.json(null));
+	const view = mount(Tour, {
+		target: container,
+		props: {
+			locale: 'en',
+			path: '/',
+			t: (k: string) => k,
+			present: () => {},
+			admin: false,
+			on_build: null,
+			on_feedback: null,
+			api: {
+				...api,
+				tourPlan: () =>
+					Effect.succeed({ outcome: 'route' as const, session: 'scroll', checks: [], steps }),
+				tourMove: (input: { readonly direction: string }) => {
+					if (input.direction === 'next') index++;
+					else if (input.direction === 'back') index--;
+					else if (input.direction === 'end')
+						return Effect.succeed({ index: -1, revision, target: null });
+					revision++;
+					return Effect.succeed({ index, revision, target: targets[index] ?? null });
+				}
+			}
+		}
+	});
+	try {
+		view.start('Show me everything');
+		await page.getByRole('button', { name: 'Plan' }).click();
+		await page.getByRole('button', { name: 'Start' }).click();
+		await expect.element(page.getByText('Step 1 of 10')).toBeVisible();
+		const scroller = () => document.querySelector<HTMLElement>('[data-tour-steps]');
+		expect(scroller()?.scrollHeight ?? 0).toBeGreaterThan(scroller()?.clientHeight ?? 0);
+		for (let step = 2; step <= 8; step++) {
+			await page.getByRole('button', { name: 'Next' }).click();
+			await expect.element(page.getByText(`Step ${step} of 10`)).toBeVisible();
+		}
+		await expect.poll(() => scroller()?.scrollTop ?? 0).toBeGreaterThan(0);
+		await expect
+			.poll(() => {
+				const el = scroller();
+				const active = el?.querySelector<HTMLElement>('[data-timeline-entry][data-status="active"]');
+				if (!el || !active) return false;
+				const c = el.getBoundingClientRect();
+				const a = active.getBoundingClientRect();
+				return a.top >= c.top - 2 && a.bottom <= c.bottom + 2;
+			})
+			.toBe(true);
+	} finally {
+		await unmount(view);
+		for (const remove of cleanups) remove?.();
+		container.remove();
+		targetBtn.remove();
 		await dispose();
 	}
 });

@@ -1564,7 +1564,7 @@ WHERE u.id = $1`,
 						}
 						yield* Effect.logInfo('tour.' + outline.outcome);
 						// a goal with no route has nothing to walk: no session
-						if (outline.outcome !== 'route') {
+						if (outline.outcome !== 'route' && outline.outcome !== 'workaround') {
 							emit({
 								id: 'verify',
 								label:

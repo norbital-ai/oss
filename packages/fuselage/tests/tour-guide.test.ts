@@ -167,8 +167,8 @@ describe('multi-turn walkthrough guide planner', () => {
 							name: 'submit',
 							input: {
 								value: {
-									outcome: 'route',
-									message:
+									outcome: 'workaround',
+									note:
 										'Built-in audio transcription runs on meeting recordings and WhatsApp voice notes; open Integrations or Foundry to add another service.',
 									steps: [
 										{
@@ -197,8 +197,8 @@ describe('multi-turn walkthrough guide planner', () => {
 				})
 			});
 
-			expect(answer.outcome).toBe('route');
-			expect(answer.steps).toEqual([
+			expect(answer.outcome).toBe('workaround');
+			expect(answer.outcome === 'workaround' ? answer.steps : []).toEqual([
 				{
 					id: 'shared',
 					caption: 'Connect WhatsApp voice notes or review workspace connections here.'
@@ -237,7 +237,6 @@ describe('multi-turn walkthrough guide planner', () => {
 								input: {
 									value: {
 										outcome: 'route',
-										message: '',
 										steps: [{ id: 'invented:audio', caption: 'Open audio settings.' }]
 									}
 								}
@@ -256,7 +255,6 @@ describe('multi-turn walkthrough guide planner', () => {
 							input: {
 								value: {
 									outcome: 'route',
-									message: '',
 									steps: [{ id: 'page:/app/crm/companies', caption: 'Open Leads & clients.' }]
 								}
 							}
@@ -278,12 +276,93 @@ describe('multi-turn walkthrough guide planner', () => {
 
 			expect(turn).toBe(2);
 			expect(answer.outcome).toBe('route');
-			expect(answer.steps).toEqual([
+			expect(answer.outcome === 'route' ? answer.steps : []).toEqual([
 				{ id: 'page:/app/crm/companies', caption: 'Open Leads & clients.' }
 			]);
 			const feedback = JSON.stringify(seenRequests[1]?.messages ?? []);
 			expect(feedback).toContain('invented:audio');
 			expect(feedback).toContain('page:/app/crm/companies');
+		})
+	);
+
+	it.effect('rejects contradictory submissions (route with message or missing with steps) and repairs them', () =>
+		Effect.gen(function* () {
+			let turn = 0;
+			const ai = makeAi(() => {
+				turn++;
+				if (turn === 1) {
+					return responseOf({
+						content: '',
+						tool_calls: [
+							{
+								id: 'bogus-1',
+								name: 'submit',
+								input: {
+									value: {
+										outcome: 'route',
+										message: 'Here is a quick tour of your CRM.',
+										steps: [{ id: 'page:/app/crm/companies', caption: 'Open Leads & clients.' }]
+									}
+								}
+							}
+						],
+						finish: 'tool',
+						usage: { input: 80, output: 20 }
+					});
+				}
+				if (turn === 2) {
+					return responseOf({
+						content: '',
+						tool_calls: [
+							{
+								id: 'bogus-2',
+								name: 'submit',
+								input: {
+									value: {
+										outcome: 'missing',
+										message: 'No way to do that.',
+										steps: [{ id: 'page:/app/crm/companies', caption: 'Open Leads & clients.' }]
+									}
+								}
+							}
+						],
+						finish: 'tool',
+						usage: { input: 90, output: 20 }
+					});
+				}
+				return responseOf({
+					content: '',
+					tool_calls: [
+						{
+							id: 'clean',
+							name: 'submit',
+							input: {
+								value: {
+									outcome: 'route',
+									steps: [{ id: 'page:/app/crm/companies', caption: 'Open Leads & clients.' }]
+								}
+							}
+						}
+					],
+					finish: 'tool',
+					usage: { input: 100, output: 20 }
+				});
+			});
+
+			const plan = makeGuidePlanner(makeConfig(ai), {});
+			const answer = yield* plan({
+				authority: authority(true),
+				goal: 'show me around the app',
+				locale: 'en',
+				page: '/',
+				catalogue
+			});
+
+			expect(turn).toBe(3);
+			expect(answer).toEqual({
+				outcome: 'route',
+				steps: [{ id: 'page:/app/crm/companies', caption: 'Open Leads & clients.' }]
+			});
 		})
 	);
 
@@ -313,8 +392,7 @@ describe('multi-turn walkthrough guide planner', () => {
 							input: {
 								value: {
 									outcome: 'missing',
-									message: 'Access control policies are only available to administrators.',
-									steps: []
+									message: 'Access control policies are only available to administrators.'
 								}
 							}
 						}
