@@ -33,17 +33,12 @@ const refused = (code: 'not_found' | 'invalid_input', message: string): Previewe
 const Row = Schema.Record(Schema.String, Schema.Json);
 const Probe = Schema.Struct({ kept: Row, differs: Schema.Array(Schema.String) });
 
-/**
- * What restoring `target` writes and leaves. `authority` null is the engine's own rollback of an approval request
- *: the workspace's stored past, every own stored field, no grant or state edge to honour. Only that
- * internal rollback may count targets its same plan will recreate as present.
- */
+/** What restoring `target` writes and leaves, as `authority` may restore it (an approval's rollback is `approvals/rollback.ts`). */
 export const restorePreview = Effect.fn('Fuselage.restorePreview')(function* (
 	e: Pick<WriteEngine, 'manifest' | 'db' | 'guest' | 'bridge'>,
 	target: RestoreTarget,
-	authority: Authority | null,
-	bindings: Bindings,
-	prospectiveTargets?: ReadonlySet<string>
+	authority: Authority,
+	bindings: Bindings
 ): Effect.fn.Return<Previewed, EngineError> {
 	const m = e.manifest,
 		cat = catalog_of(m),
@@ -51,8 +46,7 @@ export const restorePreview = Effect.fn('Fuselage.restorePreview')(function* (
 		c = cat.exposures.get(model);
 	const gone = refused('not_found', 'Not found or no access.');
 	if (c === undefined || m.models[model] === undefined || !UUID_PATTERN.test(id)) return gone;
-	const caller =
-		authority === null ? ({ as: 'workspace' } as const) : ({ as: 'caller', authority } as const);
+	const caller = { as: 'caller', authority } as const;
 	const getOf = (col: string, i: string) =>
 		lower_read(m, 'get', [col, i]);
 	const asRow = (answer: readonly Json[]): RowData | null => {
@@ -68,12 +62,9 @@ export const restorePreview = Effect.fn('Fuselage.restorePreview')(function* (
 	const getIR = yield* getOf(model, id);
 	const live = yield* readable(model, id);
 	if (live === null) return gone;
-	const caps =
-		authority === null
-			? null
-			: yield* record_capabilities({ ...e, manifest: m }, model, id, authority, bindings, readable);
-	if (authority !== null && caps === null) return gone;
-	if (caps?.update.reasons.includes('under_approval'))
+	const caps = yield* record_capabilities({ ...e, manifest: m }, model, id, authority, bindings, readable);
+	if (caps === null) return gone;
+	if (caps.update.reasons.includes('under_approval'))
 		return {
 			ok: false,
 			outcome: {
@@ -82,18 +73,11 @@ export const restorePreview = Effect.fn('Fuselage.restorePreview')(function* (
 				message: 'Under approval: it changes only through its approval request.'
 			}
 		};
-	let liveRevision: number;
-	if (caps !== null) {
-		liveRevision = caps.revision;
-	} else {
-		const stored = (yield* readRows(e.db, cat, [[model, id]])).get(k(model, id));
-		if (stored === undefined) return gone;
-		liveRevision = Number(stored['revision']);
-	}
+	const liveRevision = caps.revision;
 	if (!Number.isSafeInteger(liveRevision)) return gone;
 	if (!Number.isSafeInteger(revision) || revision < 1 || revision >= liveRevision)
 		return refused('invalid_input', `Revision ${revision} is not a past revision of this record.`);
-	const history = (reader: typeof caller) =>
+	const history = (reader: typeof caller | { readonly as: 'workspace' }) =>
 		read_history(
 			e.db,
 			m,
@@ -165,7 +149,7 @@ FROM kept, ${q(table)} t WHERE t.id::text = $3`,
 		skipped: RestorePreview['skipped'][number][] = [];
 	for (const field of snapshot.incompatible) {
 		// A current narrow output must not reveal an old value the caller cannot read.
-		if (authority !== null && !Object.hasOwn(visibleSnapshot.values, field)) continue;
+		if (!Object.hasOwn(visibleSnapshot.values, field)) continue;
 		skipped.push({
 			field,
 			reason: 'incompatible',
@@ -184,14 +168,7 @@ FROM kept, ${q(table)} t WHERE t.id::text = $3`,
 			});
 	const state = stateField(m, model);
 	for (const [name, f] of c.model.fields) {
-		// the engine's rollback restores a `seq` number too: a reverted `per` change keeps its old number, not a redraw
-		if (
-			SYSTEM_COLUMN_SET.has(name) ||
-			f.computed ||
-			(f.derived && !(caps === null && m.models[model]?.fields[name]?.kind === 'seq')) ||
-			name.includes('.')
-		)
-			continue;
+		if (SYSTEM_COLUMN_SET.has(name) || f.computed || f.derived || name.includes('.')) continue;
 		const cols = f.arms === undefined ? [f.column] : f.arms.map((arm) => `${f.column}__${arm}`);
 		const present = cols.filter((col) => Object.hasOwn(past, col));
 		if (present.length === 0 || !Object.hasOwn(live, name)) continue; // not historied, or not visible
@@ -213,11 +190,9 @@ FROM kept, ${q(table)} t WHERE t.id::text = $3`,
 			skip('definition_changed');
 			continue;
 		}
-		const cap = caps?.fields[name];
+		const cap = caps.fields[name];
 		let approval = false;
-		if (caps === null) {
-			// the engine's rollback: every own stored field, whatever the grants and state edges say
-		} else if (name === state) {
+		if (name === state) {
 			const to = String(restored);
 			if (!(caps.moves[name] ?? []).includes(to)) {
 				if (!(caps.proposal_moves[name] ?? []).includes(to)) {
@@ -250,7 +225,7 @@ FROM kept, ${q(table)} t WHERE t.id::text = $3`,
 				approval = true;
 			}
 		}
-		// ordinary restore never writes the target; rollback can recreate it in the same decision
+		// a restore never writes the target
 		const relation = c.model.one.get(name);
 		if (restored !== null && relation !== undefined) {
 			const target = relation.targets[0];
@@ -262,11 +237,7 @@ FROM kept, ${q(table)} t WHERE t.id::text = $3`,
 						  typeof restored['id'] === 'string'
 						? [restored['model'], restored['id']]
 						: null;
-			if (
-				ref === null ||
-				(!(authority === null && prospectiveTargets?.has(k(...ref)) === true) &&
-					!(yield* readRows(e.db, cat, [ref])).has(k(...ref)))
-			) {
+			if (ref === null || !(yield* readRows(e.db, cat, [ref])).has(k(...ref))) {
 				skip('deleted_target');
 				continue;
 			}

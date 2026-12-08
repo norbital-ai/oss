@@ -68,8 +68,14 @@ const computedHistoryKind = (spec: typeof ComputedHistoryKind.Type): FieldSpec =
 			return { kind: 'instant' };
 	}
 };
-/** Computed values are displayed as written, without executing an archived expression or tenant renderer. */
+const kindsOf = new WeakMap<HistorySchema, Readonly<Record<string, FieldSpec>>>();
+/**
+ * Computed values are displayed as written, without executing an archived expression or tenant renderer. Decoded once
+ * per version a read decoded: a fold asks for them at every revision of every record it folds.
+ */
 export function historyKinds(version: HistorySchema): Readonly<Record<string, FieldSpec>> {
+	const known = kindsOf.get(version);
+	if (known !== undefined) return known;
 	const kinds: Record<string, FieldSpec> = {};
 	for (const [name, archived] of Object.entries(version.definition.fields)) {
 		const kind = decode_kind(historical_descriptor(archived));
@@ -79,6 +85,7 @@ export function historyKinds(version: HistorySchema): Readonly<Record<string, Fi
 		const spec = Schema.decodeUnknownResult(ComputedHistoryKind)(archived);
 		if (Result.isSuccess(spec)) kinds[name] = computedHistoryKind(spec.success);
 	}
+	kindsOf.set(version, kinds);
 	return kinds;
 }
 

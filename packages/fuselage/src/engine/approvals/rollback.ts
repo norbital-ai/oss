@@ -1,23 +1,25 @@
 // A rejected request's rollback: every record it holds back to its checkpoint, as ordinary
 // writes of the decision's own statement, recorded `restored` from the checkpoint revision (0: the request created it).
-// A record it updated is restored (per-record restore, restore.ts); one it created is deleted; one it deleted is
+// A record it updated is restored to its stored past; one it created is deleted; one it deleted is
 // re-created from its history. A field restore must skip (a link to a since-deleted target) is reported, never fatal.
+// Planned in bulk whatever the request holds: one read per wave, each set-based over every held record of a model.
 import { Array, Effect, Predicate, Schema } from 'effect';
 import { FuselageError } from '../../protocol/errors.ts';
 import { coalescing } from '../query/engine.ts';
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
 import type { Json } from '../../decl/values.ts';
-import type { Bindings } from '../contracts.ts';
+import type { Bindings, RowData } from '../contracts.ts';
 import type { EngineError } from '../errors.ts';
 import type { EngineManifest } from '../manifest.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
 import { catalog_of } from '../access/pred.ts';
-import { SYSTEM_COLUMN_SET } from '@norbital-ai/store';
+import { q, SYSTEM_COLUMN_SET } from '@norbital-ai/store';
 import { storedRow } from '../db/stored.ts';
-import { read_history } from '../query/history.ts';
+import { read_histories } from '../query/history.ts';
+import { HistorySnapshotSchema } from '../../protocol/record-contracts.ts';
+import { decodeValue } from '../write/flatten.ts';
 import { k, readRows } from '../write/act.ts';
 import type { Write } from '../write/commit.ts';
-import { restorePreview } from '../write/restore.ts';
 import { Checkpoint } from './snapshot.ts';
 
 export type RolledBack = {
@@ -27,6 +29,26 @@ export type RolledBack = {
 };
 export type Skipped = { model: string; id: string; field: string; reason: string };
 
+const Row = Schema.Record(Schema.String, Schema.Json);
+const Probe = Schema.Struct({ id: Schema.String, kept: Row, differs: Schema.Array(Schema.String) });
+const decodeSnapshot = Schema.decodeUnknownEffect(HistorySnapshotSchema);
+/**
+ * Each past row's values that still cast to their column (a jsonb column takes any value), and the columns where it
+ * differs from the live row: one statement over every record of `table`.
+ */
+const probed = (db: Pick<TenantDbShape, 'rows'>, table: string, pasts: readonly { id: string; past: RowData }[]) =>
+	db.rows(Probe, {
+		text: `WITH p AS MATERIALIZED (SELECT p.id, p.past FROM jsonb_to_recordset($1::jsonb) AS p(id text, past jsonb)),
+e AS (SELECT p.id, e.k, e.v FROM p CROSS JOIN LATERAL jsonb_each(p.past) e(k, v)
+	JOIN pg_attribute a ON a.attrelid = $2::regclass AND a.attname = e.k AND a.attnum > 0 AND NOT a.attisdropped
+	WHERE a.atttypid = 'jsonb'::regtype OR jsonb_typeof(e.v) NOT IN ('string', 'number', 'boolean')
+		OR pg_input_is_valid(e.v #>> '{}', format_type(a.atttypid, a.atttypmod))),
+kept AS (SELECT p.id, coalesce(jsonb_object_agg(e.k, e.v) FILTER (WHERE e.k IS NOT NULL), '{}'::jsonb) AS j FROM p LEFT JOIN e ON e.id = p.id GROUP BY p.id)
+SELECT kept.id, kept.j AS kept, (SELECT coalesce(jsonb_agg(d.key), '[]'::jsonb) FROM jsonb_each(to_jsonb(jsonb_populate_record(t, kept.j))) d
+	WHERE to_jsonb(t) -> d.key IS DISTINCT FROM d.value) AS differs
+FROM kept JOIN ${q(table)} t ON t.id::text = kept.id`,
+		params: [JSON.stringify(pasts), q(table)]
+	});
 
 export const rollbackPlan = Effect.fn('Approvals.rollbackPlan')(function* (
 	m: EngineManifest,
@@ -66,26 +88,27 @@ export const rollbackPlan = Effect.fn('Approvals.rollbackPlan')(function* (
 			revision: now === undefined ? null : Number(now['revision'])
 		};
 	});
-	const recreations = new Map<
-		string,
-		{ readonly past: Readonly<Record<string, Json>>; readonly revision: number }
-	>();
+	const revisionOf = (r: Checkpoint) => Number(live.get(k(r.model, r.id))?.['revision']);
 	// only a uuid-keyed record keeps history to re-create it from
 	const gone = entries.filter((r) => r.before !== null && !live.has(k(r.model, r.id)) && UUID_PATTERN.test(r.id));
-	const [pasts, lasts] = yield* Effect.all([
-		Effect.forEach(gone, (r) => read_history(
-			own,
-			m,
-			{
-				kind: 'history',
-				model: r.model,
-				id: r.id,
-				at: { _tag: 'Revision', revision: r.before ?? 0 },
-				full: true
-			},
-			{ as: 'workspace' },
-			bindings
-		), { concurrency: 'unbounded' }),
+	// a live record its request changed goes back to its stored past, read as history holds it at the checkpoint
+	const moved = entries.filter((r) => r.before !== null && live.has(k(r.model, r.id)) && revisionOf(r) !== r.before);
+	const byModel = (rows: readonly Checkpoint[]) => [...Map.groupBy(rows, (r) => r.model)];
+	const histories = (rows: readonly Checkpoint[], as: 'full' | 'view') =>
+		Effect.map(
+			Effect.forEach(
+				byModel(rows),
+				([model, held]) =>
+					read_histories(own, m, model, held.map((r) => ({ id: r.id, revision: r.before ?? 0 })), as).pipe(
+						Effect.map((folded) => [...folded].map(([id, value]) => [k(model, id), value] as const))
+					),
+				{ concurrency: 'unbounded' }
+			),
+			(folded) => new Map(folded.flat())
+		);
+	const [pasts, views, lasts] = yield* Effect.all([
+		histories(gone, 'full'),
+		histories(moved, 'view'),
 		gone.length === 0
 			? Effect.succeed([])
 			: own.read([{
@@ -97,8 +120,12 @@ export const rollbackPlan = Effect.fn('Approvals.rollbackPlan')(function* (
 			)(rows?.rows ?? []).pipe(Effect.mapError((error) => FuselageError.make('corrupt', 'decode', error.message, error)))))
 	], { concurrency: 'unbounded' });
 	const last = new Map(lasts.map((row) => [k(row.c, row.id), row.n]));
-	for (const [index, r] of gone.entries()) {
-		const past = pasts[index];
+	const recreations = new Map<
+		string,
+		{ readonly past: Readonly<Record<string, Json>>; readonly revision: number }
+	>();
+	for (const r of gone) {
+		const past = pasts.get(k(r.model, r.id));
 		if (!Predicate.isObject(past) || Array.isArray(past)) continue;
 		recreations.set(k(r.model, r.id), {
 			past: storedRow(cat, r.model, past),
@@ -110,26 +137,57 @@ export const rollbackPlan = Effect.fn('Approvals.rollbackPlan')(function* (
 		restored: { model: string; id: string; revision: number }[] = [],
 		rolled_back: RolledBack[] = [],
 		skipped: Skipped[] = [...removed];
-	// every restore preview, and every recreated row's link targets, read in one wave each
-	const previews = new Map(yield* Effect.forEach(
-		entries.filter((r) => r.before !== null && live.has(k(r.model, r.id)) && Number(live.get(k(r.model, r.id))?.['revision']) !== r.before),
-		(r) => Effect.map(restorePreview(
-			{ manifest: m, db: own },
-			{ model: r.model, record: r.id, revision: r.before ?? 0 },
-			null,
-			bindings,
-			prospectiveTargets
-		), (previewed) => [k(r.model, r.id), previewed] as const),
-		{ concurrency: 'unbounded' }
-	));
-	const linked = [...recreations].flatMap(([key, { past }]) => {
-		const r = first.get(key), model = r === undefined ? undefined : cat.models.get(r.model);
-		return Object.entries(past).flatMap(([column, value]) => {
-			const target = model?.one.get(column)?.targets[0];
-			return target !== undefined && typeof value === 'string' ? [[target, value] as const] : [];
-		});
-	});
-	const targets = yield* readRows(own, cat, linked);
+	// a moved record's past as its stored row: a revision history cannot rebuild leaves the request held
+	const snapshots = new Map<string, typeof HistorySnapshotSchema.Type>();
+	for (const r of moved) {
+		const raw = views.get(k(r.model, r.id));
+		if (r.before === null || !Number.isSafeInteger(r.before) || r.before < 1 || r.before >= revisionOf(r))
+			skipped.push({ model: r.model, id: r.id, field: '*', reason: `Revision ${r.before} is not a past revision of this record.` });
+		else if (!Predicate.isObject(raw) || Array.isArray(raw))
+			skipped.push({ model: r.model, id: r.id, field: '*', reason: `Revision ${r.before} cannot be rebuilt from this record's history.` });
+		else
+			snapshots.set(k(r.model, r.id), yield* decodeSnapshot(raw).pipe(
+				Effect.mapError((error) => FuselageError.make('invalid_input', 'decode', error.message))
+			));
+	}
+	const restoring = moved.filter((r) => snapshots.has(k(r.model, r.id)));
+	const pastOf = (r: Checkpoint) => storedRow(cat, r.model, snapshots.get(k(r.model, r.id))?.compatible ?? {});
+	// every past row probed and every link a restore or a re-creation names read, in one wave
+	const links = [
+		...[...recreations].flatMap(([key, { past }]) => {
+			const r = first.get(key), model = r === undefined ? undefined : cat.models.get(r.model);
+			return Object.entries(past).flatMap(([column, value]) => {
+				const target = model?.one.get(column)?.targets[0];
+				return target !== undefined && typeof value === 'string' ? [[target, value] as const] : [];
+			});
+		}),
+		...restoring.flatMap((r) => {
+			const model = cat.models.get(r.model), past = snapshots.get(k(r.model, r.id))?.compatible ?? {};
+			return [...(model?.one ?? [])].flatMap(([name, relation]) => {
+				const value = past[name], target = relation.targets[0];
+				return typeof value === 'string' && target !== undefined
+					? [[target, value] as const]
+					: Predicate.isObject(value) && typeof value['model'] === 'string' && typeof value['id'] === 'string'
+						? [[value['model'], value['id']] as const]
+						: [];
+			});
+		})
+	];
+	const [targets, probes] = yield* Effect.all([
+		readRows(own, cat, links),
+		Effect.map(
+			Effect.forEach(
+				byModel(restoring),
+				([model, held]) =>
+					probed(own, cat.exposures.get(model)?.model.name ?? model, held.map((r) => ({ id: r.id, past: pastOf(r) }))).pipe(
+						Effect.map((rows) => rows.map((row) => [k(model, row.id), row] as const))
+					),
+				{ concurrency: 'unbounded' }
+			),
+			(rows) => new Map(rows.flat())
+		)
+	], { concurrency: 'unbounded' });
+	const exists = (target: string, id: string) => targets.has(k(target, id)) || prospectiveTargets.has(k(target, id));
 	for (const r of entries) {
 		const model = cat.models.get(r.model);
 		if (model === undefined) continue;
@@ -147,28 +205,51 @@ export const rollbackPlan = Effect.fn('Approvals.rollbackPlan')(function* (
 			continue;
 		}
 		if (now !== undefined) {
-			if (Number(now['revision']) === r.before) continue;
-			const previewed = previews.get(k(r.model, r.id));
-			if (previewed === undefined) continue;
-			if (!previewed.ok) {
-				skipped.push({
-					model: r.model,
-					id: r.id,
-					field: '*',
-					reason: previewed.outcome.message
-				});
-				continue;
+			const snapshot = snapshots.get(k(r.model, r.id)),
+				probe = probes.get(k(r.model, r.id));
+			if (snapshot === undefined || probe === undefined) continue;
+			const past = pastOf(r);
+			for (const field of snapshot.incompatible)
+				skipped.push({ model: r.model, id: r.id, field, reason: 'incompatible' });
+			const columns = new Set([...model.fields.values()].map((f) => f.column));
+			for (const [key, value] of Object.entries(past))
+				if (!columns.has(key) && !key.startsWith('fus_') && value !== null)
+					skipped.push({ model: r.model, id: r.id, field: key, reason: 'definition_changed' });
+			const set: Record<string, Json> = {};
+			for (const [name, f] of model.fields) {
+				// the engine's rollback restores every own stored field, a `seq` number too: a reverted `per` change keeps its old number
+				if (SYSTEM_COLUMN_SET.has(name) || f.computed || (f.derived && m.models[r.model]?.fields[name]?.kind !== 'seq') || name.includes('.'))
+					continue;
+				const cols = f.arms === undefined ? [f.column] : f.arms.map((arm) => `${f.column}__${arm}`);
+				const present = cols.filter((col) => Object.hasOwn(past, col));
+				if (present.length === 0 || !cols.some((col) => Object.hasOwn(now, col))) continue; // not historied
+				const skip = (reason: string) => skipped.push({ model: r.model, id: r.id, field: name, reason });
+				if (present.some((col) => !Object.hasOwn(probe.kept, col))) {
+					skip('definition_changed');
+					continue;
+				}
+				if (!cols.some((col) => probe.differs.includes(col))) continue;
+				const value = snapshot.compatible[name] ?? null;
+				if (decodeValue(f, value, m.models[r.model]?.fields[name]) !== null) {
+					skip('definition_changed');
+					continue;
+				}
+				const relation = model.one.get(name), target = relation?.targets[0];
+				if (value !== null && relation !== undefined) {
+					const ref = typeof value === 'string' && target !== undefined
+						? [target, value] as const
+						: Predicate.isObject(value) && typeof value['model'] === 'string' && typeof value['id'] === 'string'
+							? [value['model'], value['id']] as const
+							: null;
+					if (ref === null || !exists(...ref)) {
+						skip('deleted_target');
+						continue;
+					}
+				}
+				set[name] = value;
 			}
-			for (const s of previewed.preview.skipped)
-				skipped.push({ model: r.model, id: r.id, field: s.field, reason: s.reason });
-			if (previewed.preview.changes.length === 0) continue;
-			writes.push({
-				model: r.model,
-				id: r.id,
-				op: 'update',
-				set: Object.fromEntries(previewed.preview.changes.map((c) => [c.field, c.restored])),
-				revision: Number(now['revision'])
-			});
+			if (Object.keys(set).length === 0) continue;
+			writes.push({ model: r.model, id: r.id, op: 'update', set, revision: Number(now['revision']) });
 			restored.push({ model: r.model, id: r.id, revision: r.before });
 			rolled_back.push({ model: r.model, id: r.id, action: 'restored' });
 			continue;
@@ -180,7 +261,7 @@ export const rollbackPlan = Effect.fn('Approvals.rollbackPlan')(function* (
 			continue;
 		}
 		const values: Record<string, Json> = {};
-		const links: (readonly [string, string, string])[] = [];
+		const linked: (readonly [string, string, string])[] = [];
 		for (const [column, value] of Object.entries(recreation.past)) {
 			if (SYSTEM_COLUMN_SET.has(column) || column.startsWith('fus_')) continue;
 			const f = model.fields.get(column);
@@ -188,11 +269,11 @@ export const rollbackPlan = Effect.fn('Approvals.rollbackPlan')(function* (
 			const one = model.one.get(column);
 			const target = one?.targets[0];
 			if (target !== undefined && typeof value === 'string')
-				links.push([column, target, value]);
+				linked.push([column, target, value]);
 			values[column] = value;
 		}
-		for (const [column, target, id] of links)
-			if (!targets.has(k(target, id)) && !prospectiveTargets.has(k(target, id))) {
+		for (const [column, target, id] of linked)
+			if (!exists(target, id)) {
 				values[column] = null;
 				skipped.push({
 					model: r.model,
