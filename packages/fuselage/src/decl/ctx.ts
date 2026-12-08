@@ -201,7 +201,7 @@ type RootRequest<C, O = 'default'> = {
 	aggregate?: Omit<Measures<C, O>, 'where'> & { by?: Bucket<C, O> | readonly Bucket<C, O>[] };
 	/**
 	 * An ISO instant: the root and its layers as they stood then (folded from history). In a write callback, `'act'`:
-	 * the stored rows overlaid with this act's own rows.
+	 * the stored rows overlaid with the rows of every key of this act (`WriteCtx.query`).
 	 */
 	as_of?: string;
 };
@@ -722,7 +722,7 @@ export type DeleteAnswer =
 	| (Carried & { readonly length?: never } & ({ readonly with: CarriedWrites } | { readonly on_approved: CarriedWrites }));
 /**
  * What a write callback sees: the clock, the writer's policies, the workspace reads (unmasked; `as_of: 'act'` sees
- * this act's rows) and `refuse`. A callback crosses into the host at most 10 times per call (`LIMITS.crossings.write`),
+ * the act's rows, every key's) and `refuse`. A callback crosses into the host at most 10 times per call (`LIMITS.crossings.write`),
  * whatever the batch size: read for the whole batch at once (`yield* ctx.query({ customers: …, prices: … })` is one
  * read), never inside a loop over the rows (`fuselage check` refuses a read in a loop). Verdicts, effects and approval
  * callbacks read the same way: once per dependency wave, each request counting toward the limit.
@@ -744,7 +744,10 @@ export interface WriteCtx<in out M> extends Clock, SnapshotQuery {
 	refuse: Refuse<{ field?: WritableField<M>; row?: number }>;
 	/**
 	 * Workspace reads (1-arg bounded snapshots only). A root with `as_of: 'act'` reads the stored rows overlaid with
-	 * this act's own rows: what the model will hold once the act commits.
+	 * the rows of every key of this act (each `model.verb` of one `ctx.act`): its creates, its updates' after-images,
+	 * its deletes gone — what the model will hold once the act commits. This callback's own key reads as it stands
+	 * when the callback runs; every other key as it was written, before its own callbacks transform its rows or carry
+	 * rows of their own, whatever order the keys are planned in.
 	 */
 	query: SnapshotQuery['query'];
 }

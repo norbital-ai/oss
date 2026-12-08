@@ -18,6 +18,7 @@ import {
 	carried,
 	changeDepth,
 	changeToken,
+	copied,
 	descendantOf,
 	guest_context,
 	guest_port,
@@ -26,11 +27,14 @@ import {
 	k,
 	missing_record,
 	refused,
+	stagedRows,
 	syncOwnership,
 	withoutId,
+	type ActRows,
 	type ImportRow,
 	type PlanInput,
 	type PreparedPlan,
+	type Staging,
 	type StoppedPlan
 } from './shared.ts';
 import { minter, type Fingerprint } from './sql.ts';
@@ -199,24 +203,16 @@ const resolveLevel = Effect.fn('Fuselage.resolveLevel')(function* (
 	return items;
 });
 
+/** Judges the act's changes and resolves their roots (`Staging`); its `plan` runs the callbacks, level by level. */
 export const prepareChanges = Effect.fn('Fuselage.prepareChanges')(function* (
 	context: PlanInput
-): Effect.fn.Return<PreparedPlan | StoppedPlan, EngineError> {
+): Effect.fn.Return<Staging<PreparedPlan | StoppedPlan> | StoppedPlan, EngineError> {
 	const { e, r, cat, pre, own } = context;
 	const m = e.manifest,
 		auth = r.authority,
 		b = r.bindings;
 	const { submitted } = context;
-	let items: Item[] = submitted.map((item) => ({
-		...item,
-		change:
-			item.change.op === 'update'
-				? { ...item.change, set: { ...item.change.set } }
-				: item.change.op === 'delete'
-					? { ...item.change }
-					: { ...item.change, values: { ...item.change.values } },
-		...(item.parent === undefined ? {} : { parent: { ...item.parent } })
-	}));
+	let items: Item[] = submitted.map(copied);
 	const identities = new Map(submitted.map((item) => [changeToken(item), item.change.id]));
 	const supplied = new Map(submitted.map((item) => [changeToken(item), item.supplied]));
 	const importRows: ImportRow[] = [];
@@ -228,174 +224,181 @@ export const prepareChanges = Effect.fn('Fuselage.prepareChanges')(function* (
 	if ('outcome' in judged) return judged;
 	let runs = judged.guest;
 	const flow = judged.flow;
-	for (let level = 0; level <= LIMITS.writeDepth; level++) {
-		const resolved = yield* resolveLevel(context, items, level, {
-			identities,
-			importRows,
-			upsertOutput
-		});
-		if ('kind' in resolved) return { guest: runs, outcome: resolved };
-		items = resolved;
-		const groups = Map.groupBy(
-			items.filter((item) => changeDepth(item) === level && !carried(r, item)),
-			(item) => canonical([item.change.model, item.change.op])
-		);
-		for (const roots of groups.values()) {
-			const first = roots[0];
-			if (first === undefined || first.change.op === 'upsert') continue;
-			const model = first.change.model,
-				verb = first.change.op;
-			if (!hasCallback(m, model, verb)) continue;
-			const port = yield* guest_port(e.guest);
-			for (let offset = 0; offset < roots.length; offset += LIMITS.writeChunk) {
-				const chunk = roots.slice(offset, offset + LIMITS.writeChunk),
-					seed = `${r.invocationId}:${model}:${verb}:${level}:${offset / LIMITS.writeChunk}`;
-				const { input, missing } = yield* changeInputs(context, model, verb, chunk, items, {
-					readTables,
-					fingerprints
-				});
-				if (missing !== undefined) return { guest: runs, outcome: missing_record(missing.change.path) };
-				const from = chunk[0]?.change.path ?? [];
-				const invocation: Invocation = {
-					id: seed,
-					kind: verb,
-					target: model,
-					input,
-					ctx: {
-						...guest_context(auth.actor, b, seed),
-						policies: auth.policies,
-						admin: auth.admin
-					},
-					budget: { crossings: LIMITS.crossings.write, readBytes: LIMITS.readBytes }
-				};
-				const original = e.bridge?.(invocation, own) ?? transformBridge(m, own, invocation);
-				const bridge = prospectiveBridge(e, cat, b, auth.actor, items, pre, original);
-				const g = yield* port.invoke(invocation, bridge);
-				runs = true;
-				for (const table of original.tables?.() ?? []) {
-					readTables.add(table);
-					guestTables.add(table);
-				}
-				fingerprints.push(...(original.fingerprints?.() ?? []));
-				if (g.kind === 'refused') {
-					const at = g.row === undefined ? undefined : chunk[g.row];
-					const row = at?.change.path.find((part) => typeof part === 'number');
-					return {
-						guest: true,
-						outcome: {
-							kind: 'refused',
-							code: 'refused',
-							message: g.message,
-							...(g.key === undefined ? {} : { key: g.key }),
-							...(g.values === undefined ? {} : { values: g.values }),
-							rule: `${model}.${verb}`,
-							...(g.field === undefined ? {} : { field: g.field }),
-							...(typeof row === 'number' ? { row } : {})
-						}
+	const state = { identities, importRows, upsertOutput };
+	const rooted = yield* resolveLevel(context, items, 0, state);
+	if ('kind' in rooted) return { guest: runs, outcome: rooted };
+	items = rooted;
+	const plan = Effect.fn('Fuselage.prepareStaged')(function* (
+		siblings: readonly ActRows[]
+	): Effect.fn.Return<PreparedPlan | StoppedPlan, EngineError> {
+		for (let level = 0; level <= LIMITS.writeDepth; level++) {
+			if (level > 0) {
+				const resolved = yield* resolveLevel(context, items, level, state);
+				if ('kind' in resolved) return { guest: runs, outcome: resolved };
+				items = resolved;
+			}
+			const groups = Map.groupBy(
+				items.filter((item) => changeDepth(item) === level && !carried(r, item)),
+				(item) => canonical([item.change.model, item.change.op])
+			);
+			for (const roots of groups.values()) {
+				const first = roots[0];
+				if (first === undefined || first.change.op === 'upsert') continue;
+				const model = first.change.model,
+					verb = first.change.op;
+				if (!hasCallback(m, model, verb)) continue;
+				const port = yield* guest_port(e.guest);
+				for (let offset = 0; offset < roots.length; offset += LIMITS.writeChunk) {
+					const chunk = roots.slice(offset, offset + LIMITS.writeChunk),
+						seed = `${r.invocationId}:${model}:${verb}:${level}:${offset / LIMITS.writeChunk}`;
+					const { input, missing } = yield* changeInputs(context, model, verb, chunk, items, {
+						readTables,
+						fingerprints
+					});
+					if (missing !== undefined) return { guest: runs, outcome: missing_record(missing.change.path) };
+					const from = chunk[0]?.change.path ?? [];
+					const invocation: Invocation = {
+						id: seed,
+						kind: verb,
+						target: model,
+						input,
+						ctx: {
+							...guest_context(auth.actor, b, seed),
+							policies: auth.policies,
+							admin: auth.admin
+						},
+						budget: { crossings: LIMITS.crossings.write, readBytes: LIMITS.readBytes }
 					};
-				}
-				if (g.kind === 'failed') return { guest: true, outcome: yield* guestFailure(g.error) };
-				const answer = answerOf(verb, g.output, chunk.length, m, model);
-				if (typeof answer === 'string')
-					return yield* FuselageError.make('transform_shape', 'guest', answer);
-				const carries = [
-					...answer.with.map((write) => [CARRIED, write] as const),
-					...(flow === undefined
-						? answer.on_approved.map((write) => [APPROVED, write] as const)
-						: [])
-				];
-				if (carries.length > 0 && level === LIMITS.writeDepth)
-					return yield* FuselageError.make(
-						'transform_shape',
-						'guest',
-						`a write nested ${LIMITS.writeDepth} deep carries no further writes`
-					);
-				const again = new Flattener(m, cat, minter(seed, b.now), identities);
-				for (const [index, item] of chunk.entries()) {
-					const c = item.change;
-					if (c.op === 'create')
-						again.create(model, 'any', withoutId(answer.sets[index]), c.path, item.parent);
-					else if (c.op === 'update')
-						again.update(model, 'any', c.id, answer.sets[index], c.revision, c.path, item.parent);
-				}
-				for (const [segment, write] of carries) {
-					if (m.models[write.model] === undefined)
+					const original = e.bridge?.(invocation, own) ?? transformBridge(m, own, invocation);
+					const bridge = prospectiveBridge(e, cat, b, auth.actor, [{ items, pre }, ...siblings], original);
+					const g = yield* port.invoke(invocation, bridge);
+					runs = true;
+					for (const table of original.tables?.() ?? []) {
+						readTables.add(table);
+						guestTables.add(table);
+					}
+					fingerprints.push(...(original.fingerprints?.() ?? []));
+					if (g.kind === 'refused') {
+						const at = g.row === undefined ? undefined : chunk[g.row];
+						const row = at?.change.path.find((part) => typeof part === 'number');
+						return {
+							guest: true,
+							outcome: {
+								kind: 'refused',
+								code: 'refused',
+								message: g.message,
+								...(g.key === undefined ? {} : { key: g.key }),
+								...(g.values === undefined ? {} : { values: g.values }),
+								rule: `${model}.${verb}`,
+								...(g.field === undefined ? {} : { field: g.field }),
+								...(typeof row === 'number' ? { row } : {})
+							}
+						};
+					}
+					if (g.kind === 'failed') return { guest: true, outcome: yield* guestFailure(g.error) };
+					const answer = answerOf(verb, g.output, chunk.length, m, model);
+					if (typeof answer === 'string')
+						return yield* FuselageError.make('transform_shape', 'guest', answer);
+					const carries = [
+						...answer.with.map((write) => [CARRIED, write] as const),
+						...(flow === undefined
+							? answer.on_approved.map((write) => [APPROVED, write] as const)
+							: [])
+					];
+					if (carries.length > 0 && level === LIMITS.writeDepth)
+						return yield* FuselageError.make(
+							'transform_shape',
+							'guest',
+							`a write nested ${LIMITS.writeDepth} deep carries no further writes`
+						);
+					const again = new Flattener(m, cat, minter(seed, b.now), identities);
+					for (const [index, item] of chunk.entries()) {
+						const c = item.change;
+						if (c.op === 'create')
+							again.create(model, 'any', withoutId(answer.sets[index]), c.path, item.parent);
+						else if (c.op === 'update')
+							again.update(model, 'any', c.id, answer.sets[index], c.revision, c.path, item.parent);
+					}
+					for (const [segment, write] of carries) {
+						if (m.models[write.model] === undefined)
+							return yield* FuselageError.make(
+								'transform_payload',
+								'guest',
+								`${write.model}: no such model`
+							);
+						const at = [...from, segment, write.model, write.op, write.index];
+						if (write.op === 'create') again.create(write.model, 'any', write.row, at);
+						else again.update(write.model, 'any', write.target, write.set, null, at);
+					}
+					if (again.problems.length)
 						return yield* FuselageError.make(
 							'transform_payload',
 							'guest',
-							`${write.model}: no such model`
+							again.problems
+								.map((problem) => `${problem.path.join('.')}: ${problem.message}`)
+								.join('; ')
 						);
-					const at = [...from, segment, write.model, write.op, write.index];
-					if (write.op === 'create') again.create(write.model, 'any', write.row, at);
-					else again.update(write.model, 'any', write.target, write.set, null, at);
-				}
-				if (again.problems.length)
-					return yield* FuselageError.make(
-						'transform_payload',
-						'guest',
-						again.problems
-							.map((problem) => `${problem.path.join('.')}: ${problem.message}`)
-							.join('; ')
+					const owners = new Map(chunk.toReversed().map((root) => [changeToken(root), root]));
+					const replacements: Item[] = again.items.map((item) => {
+						const owner = owners.get(changeToken(item));
+						return {
+							...item,
+							supplied: supplied.get(changeToken(item)) ?? [],
+							...(owner?.belongs === undefined ? {} : { belongs: owner.belongs })
+						};
+					});
+					const replacedPaths = new Set(
+						verb === 'delete' ? [] : chunk.map((item) => canonical(item.change.path))
 					);
-				const owners = new Map(chunk.toReversed().map((root) => [changeToken(root), root]));
-				const replacements: Item[] = again.items.map((item) => {
-					const owner = owners.get(changeToken(item));
-					return {
-						...item,
-						supplied: supplied.get(changeToken(item)) ?? [],
-						...(owner?.belongs === undefined ? {} : { belongs: owner.belongs })
-					};
-				});
-				const replacedPaths = new Set(
-					verb === 'delete' ? [] : chunk.map((item) => canonical(item.change.path))
-				);
-				items = [
-					...items.filter(
-						(item) =>
-							!replacedPaths.has(canonical(item.change.path)) &&
-							!item.change.path.some((_, index) =>
-								replacedPaths.has(canonical(item.change.path.slice(0, index)))
-							)
-					),
-					...replacements
-				];
-				for (const item of replacements) identities.set(changeToken(item), item.change.id);
-				if (items.length > LIMITS.changesPerAct)
-					return {
-						guest: true,
-						outcome: refused('overflow', `An act writes at most ${LIMITS.changesPerAct} rows.`)
-					};
-				const more = yield* readRows(
-					own,
-					cat,
-					replacements.flatMap((item) =>
-						item.change.op === 'update' || item.change.op === 'delete'
-							? pre.has(k(item.change.model, item.change.id))
-								? []
-								: [[item.change.model, item.change.id] as const]
-							: []
-					)
-				);
-				for (const [key, row] of more) pre.set(key, row);
+					items = [
+						...items.filter(
+							(item) =>
+								!replacedPaths.has(canonical(item.change.path)) &&
+								!item.change.path.some((_, index) =>
+									replacedPaths.has(canonical(item.change.path.slice(0, index)))
+								)
+						),
+						...replacements
+					];
+					for (const item of replacements) identities.set(changeToken(item), item.change.id);
+					if (items.length > LIMITS.changesPerAct)
+						return {
+							guest: true,
+							outcome: refused('overflow', `An act writes at most ${LIMITS.changesPerAct} rows.`)
+						};
+					const more = yield* readRows(
+						own,
+						cat,
+						replacements.flatMap((item) =>
+							item.change.op === 'update' || item.change.op === 'delete'
+								? pre.has(k(item.change.model, item.change.id))
+									? []
+									: [[item.change.model, item.change.id] as const]
+								: []
+						)
+					);
+					for (const [key, row] of more) pre.set(key, row);
+				}
 			}
 		}
-	}
-	for (const [model, transform] of Object.entries(ENGINE_TRANSFORMS)) {
-		if (!items.some((item) => item.change.model === model)) continue;
-		const t = yield* transform(e.db, m, items, pre);
-		if ('kind' in t) return { guest: runs, outcome: t };
-		items = [...t];
-	}
-	const owned = syncOwnership(m, r, items);
-	if (owned !== null) return { guest: runs, outcome: owned };
-	return {
-		guest: runs,
-		items,
-		flow,
-		importRows,
-		upsertOutput,
-		readTables,
-		guestTables,
-		fingerprints
-	};
+		for (const [model, transform] of Object.entries(ENGINE_TRANSFORMS)) {
+			if (!items.some((item) => item.change.model === model)) continue;
+			const t = yield* transform(e.db, m, items, pre);
+			if ('kind' in t) return { guest: runs, outcome: t };
+			items = [...t];
+		}
+		const owned = syncOwnership(m, r, items);
+		if (owned !== null) return { guest: runs, outcome: owned };
+		return {
+			guest: runs,
+			items,
+			flow,
+			importRows,
+			upsertOutput,
+			readTables,
+			guestTables,
+			fingerprints
+		};
+	});
+	return { rows: stagedRows(items, pre), plan };
 });

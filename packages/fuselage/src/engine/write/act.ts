@@ -1,6 +1,7 @@
 // The act planner, in rule order: decode → the records named and the columns admitted per write path → observed-revision
-// checks → the policies' checks on the submitted trees → batched per-verb callbacks → defaults and model rules → the
-// approval route → the planned commit, which `Callables.acts` commits in one statement.
+// checks → the policies' checks on the submitted trees → the staged rows (every act of a batch stages before any plans
+// on) → batched per-verb callbacks → defaults and model rules → the approval route → the planned commit, which
+// `Callables.acts` commits in one statement.
 import { Effect, Predicate, Schema } from 'effect';
 import { type Catalog } from '@norbital-ai/store';
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
@@ -37,10 +38,12 @@ import {
 	refused,
 	stateField,
 	syncOwnership,
+	type ActRows,
 	type Admitted,
 	type PlanInput,
 	type Planned,
 	type ReadVisibility,
+	type Staging,
 	type StoppedPlan,
 	type Taker,
 	type WriteEngine
@@ -65,6 +68,7 @@ export {
 	type Need,
 	type Probe,
 	type StepsSnapshot,
+	type Staging,
 	type Taker,
 	type Verb,
 	type WriteEngine
@@ -76,10 +80,14 @@ export { pureVectors } from './validate.ts';
 const Rows = Schema.Array(Schema.Json);
 
 /**
- * Plans one act (a generated verb) into its mode's sink, or answers the outcome that stops it. `Callables.acts` commits
- * what it plans, so a verb answers alike whoever calls it.
+ * Stages one act (a generated verb), or answers the outcome that stops it; its `plan` plans the rest into its mode's
+ * sink. `Callables.acts` stages every act of a batch before planning any, and commits what they plan, so a verb answers
+ * alike whoever calls it.
  */
-export const act = Effect.fn('Fuselage.act')(function* (e: WriteEngine, r: ActRequest) {
+export const stage = Effect.fn('Fuselage.stage')(function* (
+	e: WriteEngine,
+	r: ActRequest
+): Effect.fn.Return<Outcome | Staging<Outcome>, EngineError> {
 	let took = false;
 	const take: Taker = (severity, event, attributes) =>
 		Effect.gen(function* () {
@@ -87,20 +95,29 @@ export const act = Effect.fn('Fuselage.act')(function* (e: WriteEngine, r: ActRe
 			if (e.log === undefined) return;
 			yield* e.log.emit(severity, event, { callable: `${r.model}.${r.verb}`, ...attributes });
 		});
-	const o = yield* r.verb === 'erase' ? erase(e, r, take) : pipeline(e, r);
-	if (!took && e.log !== undefined && (o.kind === 'refused' || o.kind === 'conflict')) {
-		yield* e.log.emit('warn', 'act.refused', {
-			callable: `${r.model}.${r.verb}`,
-			code: o.kind === 'refused' ? o.code : 'conflict'
-		});
-	}
-	return o;
+	const settled = Effect.fnUntraced(function* (o: Outcome) {
+		if (!took && e.log !== undefined && (o.kind === 'refused' || o.kind === 'conflict'))
+			yield* e.log.emit('warn', 'act.refused', {
+				callable: `${r.model}.${r.verb}`,
+				code: o.kind === 'refused' ? o.code : 'conflict'
+			});
+		return o;
+	});
+	const staged = yield* r.verb === 'erase' ? erase(e, r, take) : pipeline(e, r);
+	if ('kind' in staged) return yield* settled(staged);
+	return { rows: staged.rows, plan: (siblings) => Effect.flatMap(staged.plan(siblings), settled) };
+});
+
+/** Plans one act alone into its mode's sink, or answers the outcome that stops it. */
+export const act = Effect.fn('Fuselage.act')(function* (e: WriteEngine, r: ActRequest) {
+	const staged = yield* stage(e, r);
+	return 'kind' in staged ? staged : yield* staged.plan([]);
 });
 
 const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 	engine: WriteEngine,
 	r: ActRequest
-): Effect.fn.Return<Outcome, EngineError> {
+): Effect.fn.Return<Outcome | Staging<Outcome>, EngineError> {
 	const e = {
 		...engine,
 		...(Object.hasOwn(SYSTEM.exposures, r.model) ? { manifest: layered(engine.manifest) } : {})
@@ -517,7 +534,7 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 			if (fields.length > 0) movedFields.push({ model: c, id, fields });
 		}
 	}
-	const planned = yield* plan(
+	const staged = yield* plan(
 		e,
 		r,
 		cat,
@@ -531,27 +548,36 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 		scope.fingerprints,
 		scopeTables
 	);
-	if ('outcome' in planned) return planned.outcome;
-	sink(movedFields.length === 0 ? planned : { ...planned, moved: movedFields });
-	const records = planned.commit.writes.map((w) => ({
-		model: w.model,
-		id: w.id,
-		revision: w.op === 'create' ? 1 : w.revision + 1
-	}));
-	const request =
-		planned.commit.mode?.kind === 'approval'
-			? planned.commit.mode.request_id
-			: planned.commit.mode?.kind === 'resubmit' && planned.commit.mode.pending
-				? planned.commit.mode.request
-				: undefined;
-	return request === undefined
-		? {
-				kind: 'committed' as const,
-				output: planned.commit.output,
-				records,
-				...(planned.commit.unchanged === undefined ? {} : { unchanged: planned.commit.unchanged })
-			}
-		: { kind: 'pending_approval' as const, request_id: request, records };
+	if ('outcome' in staged) return staged.outcome;
+	return {
+		rows: staged.rows,
+		plan: Effect.fn('Fuselage.planStaged')(function* (
+			siblings: readonly ActRows[]
+		): Effect.fn.Return<Outcome, EngineError> {
+			const planned = yield* staged.plan(siblings);
+			if ('outcome' in planned) return planned.outcome;
+			sink(movedFields.length === 0 ? planned : { ...planned, moved: movedFields });
+			const records = planned.commit.writes.map((w) => ({
+				model: w.model,
+				id: w.id,
+				revision: w.op === 'create' ? 1 : w.revision + 1
+			}));
+			const request =
+				planned.commit.mode?.kind === 'approval'
+					? planned.commit.mode.request_id
+					: planned.commit.mode?.kind === 'resubmit' && planned.commit.mode.pending
+						? planned.commit.mode.request
+						: undefined;
+			return request === undefined
+				? {
+						kind: 'committed' as const,
+						output: planned.commit.output,
+						records,
+						...(planned.commit.unchanged === undefined ? {} : { unchanged: planned.commit.unchanged })
+					}
+				: { kind: 'pending_approval' as const, request_id: request, records };
+		})
+	};
 });
 
 const plan = Effect.fn('Fuselage.plan')(function* (
@@ -567,7 +593,7 @@ const plan = Effect.fn('Fuselage.plan')(function* (
 	admitted?: Admitted,
 	seen: readonly Fingerprint[] = [],
 	seenTables: ReadonlySet<string> = new Set()
-): Effect.fn.Return<Planned, EngineError> {
+): Effect.fn.Return<StoppedPlan | Staging<Planned>, EngineError> {
 	const context: PlanInput = {
 		e,
 		r,
@@ -580,77 +606,84 @@ const plan = Effect.fn('Fuselage.plan')(function* (
 		admitted,
 		held: heldBy(own, r.authority.actor, r.authority.preview?.by)
 	};
-	const prepared = yield* prepareChanges(context);
-	if ('outcome' in prepared) return prepared;
-	const draft = yield* materializeChanges(context, prepared);
-	if ('outcome' in draft) return draft;
-	const routed = yield* routeChanges(context, prepared, draft);
-	if ('outcome' in routed) return routed;
-	const indexed = yield* indexChanges(context, draft.writes, routed.guest);
-	if (typeof indexed !== 'boolean') return indexed;
-	const guest = indexed,
-		m = e.manifest,
-		auth = r.authority,
-		b = r.bindings;
-	const { unchanged, report } = draft,
-		{ mode } = routed;
-	const writes = mode?.kind === 'approval' && r.verb === 'delete' ? [] : draft.writes;
-	const { importRows, upsertOutput, readTables, guestTables, fingerprints } = prepared,
-		{ sync } = r.mode;
-	const resolvedImportIndices = new Set(importRows.map((row) => row.index));
-	const stop = (outcome: Outcome): StoppedPlan => ({ guest, outcome });
-	const embed = embedWrites(
-		m,
-		writes.map(({ write, item }) => (carried(r, item) ? { ...write, carried: true as const } : write))
-	);
-	const plain = embed.writes;
-	const queued = embed.stale ? [embedQueued(minter(`${r.invocationId}:embed`, b.now)(), b.now)] : [];
-	if (utf8Bytes(JSON.stringify(plain)) > LIMITS.changeSetBytes)
-		return stop(refused('overflow', 'The change is too large for one act.'));
-	// Lock only tables participating in callback/verdict/visibility read fingerprints; write-only tables rely on
-	// row-level locks + revision CAS (and PostgreSQL's implicit ROW EXCLUSIVE, which conflicts with any
-	// concurrent reader's SHARE ROW EXCLUSIVE). Because plain writers do not unconditionally take
-	// per-record advisory locks, fingerprinted tables keep SHARE ROW EXCLUSIVE for full phantom safety.
-	const tables = [...new Set([...readTables, ...seenTables])].sort();
-	return {
-		guest,
-		commit: {
-			now: b.now,
-			today: b.today,
-			actor: auth.actor,
-			...(auth.preview === undefined ? {} : { previewBy: auth.preview.by }),
-			writer: writerOf(r.authority),
-			writes: plain,
-			runs: queued,
-			output:
-				upserted ??
-				(r.verb === 'upsert'
-					? upsertOutput
-					: imp !== undefined
-						? {
-								rows: [
-									...importRows,
-									...report.filter(
-										(row) => row.index === null || !resolvedImportIndices.has(row.index)
-									)
-								].sort((a, b) => (a.index ?? Infinity) - (b.index ?? Infinity))
-							}
-						: null),
-			...(plain.length === 0 && unchanged.length > 0 ? { unchanged } : {}),
-			...(mode === undefined ? {} : { mode }),
-			...((r.on_conflict === 'keep' || imp?.on_conflict === 'keep') &&
-			plain.some((w) => w.op === 'create')
-				? { kept: true as const }
+	const staged = yield* prepareChanges(context);
+	if ('outcome' in staged) return staged;
+	const finish = Effect.fn('Fuselage.planPrepared')(function* (
+		siblings: readonly ActRows[]
+	): Effect.fn.Return<Planned, EngineError> {
+		const prepared = yield* staged.plan(siblings);
+		if ('outcome' in prepared) return prepared;
+		const draft = yield* materializeChanges(context, prepared);
+		if ('outcome' in draft) return draft;
+		const routed = yield* routeChanges(context, prepared, draft);
+		if ('outcome' in routed) return routed;
+		const indexed = yield* indexChanges(context, draft.writes, routed.guest);
+		if (typeof indexed !== 'boolean') return indexed;
+		const guest = indexed,
+			m = e.manifest,
+			auth = r.authority,
+			b = r.bindings;
+		const { unchanged, report } = draft,
+			{ mode } = routed;
+		const writes = mode?.kind === 'approval' && r.verb === 'delete' ? [] : draft.writes;
+		const { importRows, upsertOutput, readTables, guestTables, fingerprints } = prepared,
+			{ sync } = r.mode;
+		const resolvedImportIndices = new Set(importRows.map((row) => row.index));
+		const stop = (outcome: Outcome): StoppedPlan => ({ guest, outcome });
+		const embed = embedWrites(
+			m,
+			writes.map(({ write, item }) => (carried(r, item) ? { ...write, carried: true as const } : write))
+		);
+		const plain = embed.writes;
+		const queued = embed.stale ? [embedQueued(minter(`${r.invocationId}:embed`, b.now)(), b.now)] : [];
+		if (utf8Bytes(JSON.stringify(plain)) > LIMITS.changeSetBytes)
+			return stop(refused('overflow', 'The change is too large for one act.'));
+		// Lock only tables participating in callback/verdict/visibility read fingerprints; write-only tables rely on
+		// row-level locks + revision CAS (and PostgreSQL's implicit ROW EXCLUSIVE, which conflicts with any
+		// concurrent reader's SHARE ROW EXCLUSIVE). Because plain writers do not unconditionally take
+		// per-record advisory locks, fingerprinted tables keep SHARE ROW EXCLUSIVE for full phantom safety.
+		const tables = [...new Set([...readTables, ...seenTables])].sort();
+		return {
+			guest,
+			commit: {
+				now: b.now,
+				today: b.today,
+				actor: auth.actor,
+				...(auth.preview === undefined ? {} : { previewBy: auth.preview.by }),
+				writer: writerOf(r.authority),
+				writes: plain,
+				runs: queued,
+				output:
+					upserted ??
+					(r.verb === 'upsert'
+						? upsertOutput
+						: imp !== undefined
+							? {
+									rows: [
+										...importRows,
+										...report.filter(
+											(row) => row.index === null || !resolvedImportIndices.has(row.index)
+										)
+									].sort((a, b) => (a.index ?? Infinity) - (b.index ?? Infinity))
+								}
+							: null),
+				...(plain.length === 0 && unchanged.length > 0 ? { unchanged } : {}),
+				...(mode === undefined ? {} : { mode }),
+				...((r.on_conflict === 'keep' || imp?.on_conflict === 'keep') &&
+				plain.some((w) => w.op === 'create')
+					? { kept: true as const }
+					: {}),
+				...(r.restored === undefined ? {} : { restored: [{ model: r.model, ...r.restored }] }),
+				...(fingerprints.length > 0 || seen.length > 0
+					? { fingerprints: [...fingerprints, ...seen] }
+					: {}),
+				...(sync === undefined ? {} : { pieces: sync.pieces })
+			},
+			...(tables.length > 0
+				? { lock: { tables, mode: 'SHARE ROW EXCLUSIVE' as const } }
 				: {}),
-			...(r.restored === undefined ? {} : { restored: [{ model: r.model, ...r.restored }] }),
-			...(fingerprints.length > 0 || seen.length > 0
-				? { fingerprints: [...fingerprints, ...seen] }
-				: {}),
-			...(sync === undefined ? {} : { pieces: sync.pieces })
-		},
-		...(tables.length > 0
-			? { lock: { tables, mode: 'SHARE ROW EXCLUSIVE' as const } }
-			: {}),
-		...(guestTables.size === 0 ? {} : { reads: [...guestTables] })
-	};
+			...(guestTables.size === 0 ? {} : { reads: [...guestTables] })
+		};
+	});
+	return { rows: staged.rows, plan: finish };
 });

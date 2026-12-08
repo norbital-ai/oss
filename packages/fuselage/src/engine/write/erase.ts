@@ -11,7 +11,8 @@ import { catalog_of } from '../access/pred.ts';
 import { exprFields, judgeErase } from '../identity/erase.ts';
 import type { ActRequest } from '../services.ts';
 import { readRows } from './rows.ts';
-import { k, refused, type Taker, type WriteEngine } from './shared.ts';
+import { k, refused, type Staging, type Taker, type WriteEngine } from './shared.ts';
+import type { EngineError } from '../errors.ts';
 import type { Erasure, Write } from './commit.ts';
 import { writerOf } from '../runs/queue.ts';
 import { Flattener } from './flatten.ts';
@@ -19,7 +20,7 @@ export const erase = Effect.fn('Fuselage.erase')(function* (
 	e: WriteEngine,
 	r: ActRequest,
 	take: Taker
-) {
+): Effect.fn.Return<Outcome | Staging<Outcome>, EngineError> {
 	const m = e.manifest,
 		cat = catalog_of(m),
 		auth = r.authority,
@@ -79,7 +80,7 @@ export const erase = Effect.fn('Fuselage.erase')(function* (
 	}
 	const verdict = yield* judgeErase(m, auth, c, stored_, req, b);
 	if (!verdict.ok) return { kind: 'refused', code: verdict.code, message: verdict.message } satisfies Outcome;
-	let writes: Write[], spec: Erasure;
+	let writes: Extract<Write, { op: 'update' | 'delete' }>[], spec: Erasure;
 	if (req.mode === 'remove') {
 		writes = stored_.map((row) => ({
 			model: c,
@@ -113,24 +114,41 @@ export const erase = Effect.fn('Fuselage.erase')(function* (
 			purge: readers(model.computed ?? {}, Object.keys(values))
 		};
 	}
-	yield* take('info', 'act.settled', { erased: writes.length });
-	r.mode.sink({
-		commit: {
-			now: b.now,
-			today: b.today,
-			actor: auth.actor,
-			writer: writerOf(auth),
-			writes,
-			runs: [],
-			output: null,
-			erasures: [spec]
-		}
-	});
 	return {
-		kind: 'committed',
-		output: null,
-		records: stored_.map((row) => ({ model: c, id: String(row['id']), revision: Number(row['revision']) + 1 }))
-	} satisfies Outcome;
+		// the act's other keys read the erased rows gone, the anonymised ones with their fields set
+		rows: {
+			items: writes.map((write) => ({
+				change:
+					write.op === 'update'
+						? { model: c, id: write.id, path: ['target'], op: 'update', set: write.set, revision: write.revision }
+						: { model: c, id: write.id, path: ['target'], op: 'delete', revision: write.revision },
+				supplied: [],
+				refs: []
+			})),
+			pre: new Map(stored_.map((row) => [k(c, String(row['id'])), row]))
+		},
+		plan: () =>
+			Effect.gen(function* () {
+				yield* take('info', 'act.settled', { erased: writes.length });
+				r.mode.sink({
+					commit: {
+						now: b.now,
+						today: b.today,
+						actor: auth.actor,
+						writer: writerOf(auth),
+						writes,
+						runs: [],
+						output: null,
+						erasures: [spec]
+					}
+				});
+				return {
+					kind: 'committed',
+					output: null,
+					records: stored_.map((row) => ({ model: c, id: String(row['id']), revision: Number(row['revision']) + 1 }))
+				} satisfies Outcome;
+			})
+	};
 });
 /** The anonymised fields plus every computed field that reads one of them, transitively. */
 function readers(

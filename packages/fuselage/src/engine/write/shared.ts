@@ -125,6 +125,42 @@ export type ReadVisibility = {
 	/** Tables touched by those visibility reads, for the commit's SHARE ROW EXCLUSIVE lock. */
 	tables?: Set<string>;
 };
+/** One key's rows as an `as_of: 'act'` root overlays them: its changes, and the stored rows its updates start from. */
+export type ActRows = { readonly items: readonly Item[]; readonly pre: ReadonlyMap<string, RowData> };
+/**
+ * A key of an act staged: judged and its roots resolved, before any of its callbacks runs. `rows` is what the act's
+ * other keys read of it `as_of: 'act'`; `plan` plans the rest, its callbacks reading `siblings` (the other keys'
+ * staged rows) beside its own.
+ */
+export type Staging<A> = {
+	readonly rows: ActRows;
+	readonly plan: (siblings: readonly ActRows[]) => Effect.Effect<A, EngineError>;
+};
+/** An item with its own change: planning replaces a change, never edits one in place. */
+export const copied = (item: Item): Item => ({
+	...item,
+	change:
+		item.change.op === 'update'
+			? { ...item.change, set: { ...item.change.set } }
+			: item.change.op === 'delete'
+				? { ...item.change }
+				: { ...item.change, values: { ...item.change.values } },
+	...(item.parent === undefined ? {} : { parent: { ...item.parent } })
+});
+/**
+ * A key's rows as they stand before any of its callbacks runs, for the act's other keys to read: its own copy, so its
+ * further planning never changes what they read, with the stored rows its updates start from.
+ */
+export const stagedRows = (items: readonly Item[], pre: ReadonlyMap<string, RowData>): ActRows => ({
+	items: items.map(copied),
+	pre: new Map(
+		items.flatMap(({ change }) => {
+			const key = k(change.model, change.id),
+				row = change.op === 'update' ? pre.get(key) : undefined;
+			return row === undefined ? [] : [[key, row] as const];
+		})
+	)
+});
 export type StoppedPlan = { guest: boolean; outcome: Outcome };
 export type Planned = StoppedPlan | (PlannedCommit & { guest: boolean });
 export type ImportRow = { index: number | null; id: string | null; action: string };

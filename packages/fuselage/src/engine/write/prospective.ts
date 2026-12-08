@@ -1,5 +1,6 @@
-// A write callback's `as_of: 'act'` read roots: stored rows overlaid with the act's own rows (what the model will hold
-// once the act commits), answered inside the act's one planning scope; every other read goes to the act's workspace bridge.
+// A write callback's `as_of: 'act'` read roots: stored rows overlaid with the rows of every key of the act (what the model
+// will hold once the act commits), answered inside the act's one planning scope; every other read goes to the act's
+// workspace bridge.
 import { Effect, Predicate } from 'effect';
 import type { Sql } from '@norbital-ai/host-api';
 import type { Bindings, CrossAnswer, EngineActor, RowData } from '../contracts.ts';
@@ -24,21 +25,23 @@ import { read_engine } from '../query/engine.ts';
 import { compile } from '@norbital-ai/store';
 import { withDefaults, type Item } from './flatten.ts';
 import { database_value } from '@norbital-ai/store';
-import { k, type WriteEngine } from './shared.ts';
+import { k, type ActRows, type WriteEngine } from './shared.ts';
 import { isObj } from '../agent/json.ts';
 
-/** A write callback's bridge: an `as_of: 'act'` root overlays `staged` (the act's rows when the callback runs) on stored rows. */
+/**
+ * A write callback's bridge: an `as_of: 'act'` root overlays `act` on stored rows: the calling key's rows as they stand
+ * when the callback runs, and each other key's as it staged them (`stagedRows`).
+ */
 export function prospectiveBridge(
 	e: WriteEngine,
 	cat: Catalog,
 	b: Bindings,
 	actor: EngineActor,
-	staged: readonly Item[],
-	pre: ReadonlyMap<string, RowData>,
+	act: readonly ActRows[],
 	originalBridge: ReturnType<NonNullable<WriteEngine['bridge']>>
 ): ReturnType<NonNullable<WriteEngine['bridge']>> {
 	const m = e.manifest;
-	/** One read of a root with `as_of: 'act'`: the stored rows overlaid with the act's own (`staged`). */
+	/** One read of a root with `as_of: 'act'`: the stored rows overlaid with every key's (`act`). */
 	const overlay = (nativeRead: ListRead) =>
 		Effect.gen(function* (): Effect.fn.Return<CrossAnswer, EngineError> {
 			// The original bridge captures the stored source baseline for the act's native lock/fingerprint contract.
@@ -55,15 +58,16 @@ export function prospectiveBridge(
 			if (first === undefined)
 				return yield* FuselageError.make('prepared_read', 'guest', 'The prospective read has no baseline answer.');
 			if (first.ok !== true) return first;
-			const groups = new Map<string, Item[]>();
-			for (const item of staged) {
-				const source = cat.exposures.get(item.change.model);
-				if (source === undefined)
-					return yield* FuselageError.make('prepared_read', 'guest', 'A prospective source has no declared model.');
-				const rows = groups.get(source.model.name) ?? [];
-				rows.push(item);
-				groups.set(source.model.name, rows);
-			}
+			const groups = new Map<string, { item: Item; pre: ActRows['pre'] }[]>();
+			for (const { items, pre } of act)
+				for (const item of items) {
+					const source = cat.exposures.get(item.change.model);
+					if (source === undefined)
+						return yield* FuselageError.make('prepared_read', 'guest', 'A prospective source has no declared model.');
+					const rows = groups.get(source.model.name) ?? [];
+					rows.push({ item, pre });
+					groups.set(source.model.name, rows);
+				}
 			const sources = new Map(
 				[...groups.keys()].map((model, index) => [model, `__fuselage_prepared_${index}`])
 			);
@@ -110,7 +114,7 @@ export function prospectiveBridge(
 						)
 					);
 				const rows: RowData[] = [];
-				for (const item of group) {
+				for (const { item, pre } of group) {
 					if (item.change.op === 'delete') continue;
 					if (item.change.op !== 'create' && item.change.op !== 'update')
 						return yield* Effect.fail(
@@ -158,7 +162,7 @@ export function prospectiveBridge(
 						throw FuselageError.make('prepared_read', 'guest', 'A prospective source lost its row identities.');
 					params.push(JSON.stringify(rows));
 					const argument = `$${params.length}::jsonb`;
-					params.push(JSON.stringify(group.map((item) => item.change.id)));
+					params.push(JSON.stringify(group.map(({ item }) => item.change.id)));
 					const identities = `$${params.length}::jsonb`;
 					return `${q(source)} AS (SELECT original.* FROM ${q(model)} original WHERE NOT (original.id::text IN (SELECT jsonb_array_elements_text(${identities}))) UNION ALL SELECT * FROM jsonb_populate_recordset(${null_row_sql(model, cat.models.get(model)?.fields.keys() ?? [])},${argument}))`;
 				});

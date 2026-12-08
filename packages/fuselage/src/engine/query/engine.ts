@@ -1368,7 +1368,10 @@ class CoalescedRead extends Request.Class<
 	readonly Rows[],
 	DbError
 > {}
-/** Same-macrotask reads cross once; participants synchronize concurrent act steps. */
+/**
+ * Same-macrotask reads cross once; participants synchronize concurrent act steps, each ending its part with `done`.
+ * `join` counts the participants of a next part, once every part before it is done.
+ */
 export const coalescing = Effect.fn('Fuselage.coalescing')(function* (
 	db: TenantDb,
 	participants?: number
@@ -1415,7 +1418,11 @@ export const coalescing = Effect.fn('Fuselage.coalescing')(function* (
 		done: Effect.gen(function* () {
 			active--;
 			if (waiting !== undefined && waiting.size >= active) yield* ready.open;
-		})
+		}),
+		join: (count: number) =>
+			Effect.sync(() => {
+				active += count;
+			})
 	};
 });
 /** A many-relation arm asked for `all` holds at most `LIMITS.page.relationArm` rows, at any depth. */

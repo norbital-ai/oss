@@ -69,8 +69,7 @@ it.effect(
 				catalog(manifest),
 				bindings,
 				admin.actor,
-				staged,
-				new Map(),
+				[{ items: staged, pre: new Map() }],
 				original
 			);
 			// an `as_of: 'act'` root of a read request: every row of the model as the act leaves it

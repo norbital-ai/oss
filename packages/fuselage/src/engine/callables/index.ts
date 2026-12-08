@@ -56,7 +56,7 @@ import { readsAny, viewOutput } from '../access/authority.ts';
 import * as ir from '../../protocol/reads.ts';
 import { constraintIndex } from '../schema/plan.ts';
 import { coalescing } from '../query/engine.ts';
-import { act, dry_run, transformBridge, type Verb, type WriteEngine } from '../write/act.ts';
+import { dry_run, stage, transformBridge, type Staging, type Verb, type WriteEngine } from '../write/act.ts';
 import { checked, compileCommit, executeCommit, compile_outcome_record, CommitAnswer, committed, type Commit, type RateCharge } from '../write/commit.ts';
 import { settleCommit } from '../write/result.ts';
 import { canonical, DEFAULT_OUTPUT, sha256_hex } from '@norbital-ai/store';
@@ -146,11 +146,13 @@ export type BatchEngine = WriteEngine & {
 	readonly publish: (answer: CommitAnswer) => Effect.Effect<number>;
 };
 /**
- * The one act pipeline: every generated verb, however it is called, is a batch planned by `act` and committed here.
+ * The one act pipeline: every generated verb, however it is called, is a batch planned by `stage` and committed here.
  * Each act records into the one commit; the first (in order) that does not commit is the outcome, recorded (it ran
- * guest code). Independent acts are planned at once over one coalesced reader — one round trip, one statement per step
- * for the whole batch. A batch that creates a row under a writer-minted `id` is planned in order instead, each act
- * seeing the rows the acts before it create, so a later act's ref may name one.
+ * guest code). Every act is staged (judged, its roots resolved) before any act's callbacks run, so each callback's
+ * `as_of: 'act'` root reads every act's rows, whatever order they are planned in. Independent acts are staged, then
+ * planned, at once over one coalesced reader — one round trip, one statement per step for the whole batch. A batch that
+ * creates a row under a writer-minted `id` is staged and planned in order instead, each act seeing the rows the acts
+ * before it create, so a later act's ref may name one.
  */
 export const commitActs = (
 	e: BatchEngine,
@@ -159,8 +161,11 @@ export const commitActs = (
 ): Effect.Effect<CallResult, import('../errors.ts').EngineError> => {
 	const m = e.manifest,
 		cat = catalog_of(m);
-	/** One generated verb through the act pipeline, its planned commit recorded (`sink`), its creates readable by later acts. */
-	const recordVerb = Effect.fn('Callables.recordVerb')(function* (
+	/**
+	 * One generated verb staged through the act pipeline, its creates readable by later acts; its plan records its
+	 * planned commit (`sink`).
+	 */
+	const stageVerb = Effect.fn('Callables.stageVerb')(function* (
 		model: string,
 		verb: Verb,
 		input: Json,
@@ -169,10 +174,10 @@ export const commitActs = (
 		on_conflict: NativeWriteConflict | undefined,
 		batch: { db: TenantDbShape; into: (planned: Recorder['commits'][number]) => void },
 		one: Pick<ActsRequest, 'restored' | 'sync'>
-	): Effect.fn.Return<Outcome, import('../errors.ts').EngineError> {
+	): Effect.fn.Return<Outcome | Staging<Outcome>, import('../errors.ts').EngineError> {
 		let planned: Planned | undefined;
 		const guest = e.guest;
-		const outcome = yield* act(
+		const staged = yield* stage(
 			{
 				...e,
 				db: batch.db,
@@ -205,30 +210,37 @@ export const commitActs = (
 					sink: (value) => {
 						planned = value;
 						batch.into(value);
-						for (const write of value.commit.writes)
-							if (write.op === 'create')
-								rec.pending.set(`${write.model}\u0000${write.id}`, {
-									...storedRow(cat, write.model, write.values),
-									id: write.id,
-									revision: 1,
-									created_by: actor_id(c.authority.actor)
-								});
 					}
 				}
 			}
 		);
-		// The recorder already simulates successful writes until its outer statement; a routed one too (it commits there).
-		if (outcome.kind === 'pending_approval' && planned !== undefined)
-			return {
-				kind: 'committed',
-				output: planned.commit.output,
-				records: planned.commit.writes.map((write) => ({
-					model: write.model,
-					id: write.id,
-					revision: write.op === 'create' ? 1 : write.revision + 1
-				}))
-			};
-		return outcome;
+		if ('kind' in staged) return staged;
+		for (const { change } of staged.rows.items)
+			if (change.op === 'create')
+				rec.pending.set(`${change.model}\u0000${change.id}`, {
+					...storedRow(cat, change.model, change.values),
+					id: change.id,
+					revision: 1,
+					created_by: actor_id(c.authority.actor)
+				});
+		return {
+			rows: staged.rows,
+			plan: (siblings) =>
+				Effect.map(staged.plan(siblings), (outcome): Outcome =>
+					// The recorder already simulates successful writes until its outer statement; a routed one too (it commits there).
+					outcome.kind === 'pending_approval' && planned !== undefined
+						? {
+								kind: 'committed',
+								output: planned.commit.output,
+								records: planned.commit.writes.map((write) => ({
+									model: write.model,
+									id: write.id,
+									revision: write.op === 'create' ? 1 : write.revision + 1
+								}))
+							}
+						: outcome
+				)
+		};
 	});
 
 	/** One act of recorded writes under one idempotency key: `body` records into the recorder, committed as one statement. */
@@ -445,13 +457,14 @@ export const commitActs = (
 			// a writer-minted id is the only way a later act names a row an earlier one creates
 			const ordered = r.acts.length > 1 && r.acts.some((act) => act.verb === 'create' &&
 				EffectArray.isArray(act.input) && act.input.some((row) => Predicate.isObject(row) && typeof row['id'] === 'string'));
+			const concurrency = ordered ? 1 : 'unbounded';
 			const db = yield* coalescing(e.db, ordered ? undefined : r.acts.length);
 			const plans: (Recorder['commits'][number] | undefined)[] = r.acts.map(() => undefined);
 			// each act its own invocation: its minted ids are its own (two creates of one model mint apart)
-			const outcomes = yield* Effect.forEach(
+			const staged = yield* Effect.forEach(
 				r.acts,
 				(a, i) =>
-					recordVerb(
+					stageVerb(
 						a.model,
 						a.verb,
 						a.input,
@@ -466,7 +479,20 @@ export const commitActs = (
 						},
 						r
 					).pipe(Effect.ensuring(db.done)),
-				{ concurrency: ordered ? 1 : 'unbounded' }
+				{ concurrency }
+			);
+			// every staged act plans the rest, its callbacks reading the other acts' staged rows
+			const planning = staged.flatMap((one) => ('kind' in one ? [] : [one]));
+			yield* db.join(planning.length);
+			const outcomes = yield* Effect.forEach(
+				staged,
+				(one) =>
+					'kind' in one
+						? Effect.succeed(one)
+						: one
+								.plan(planning.flatMap((other) => (other === one ? [] : [other.rows])))
+								.pipe(Effect.ensuring(db.done)),
+				{ concurrency }
 			);
 			const bad = outcomes.find((o) => o.kind !== 'committed');
 			if (bad !== undefined) return { outcome: bad, guest: rec.guest && !preview };
