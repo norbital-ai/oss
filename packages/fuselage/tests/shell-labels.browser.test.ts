@@ -34,7 +34,8 @@ afterEach(async () => {
 async function show(
 	view: 'runs' | 'audit' | 'inbox',
 	answer: Json,
-	api: Partial<Pick<typeof nativeApi, 'audit' | 'settings'>> = {}
+	api: Partial<Pick<typeof nativeApi, 'audit' | 'settings'>> = {},
+	on_request?: (id: string | null) => void
 ) {
 	const runtime = ManagedRuntime.make(Layer.empty),
 		dispose = mount_edge(runtime);
@@ -76,7 +77,7 @@ async function show(
 	document.body.replaceChildren(target);
 	const mounted = mount(ShellView, {
 		target,
-		props: { api: { ...nativeApi, ...api }, fuselage, t, view }
+		props: { api: { ...nativeApi, ...api }, fuselage, t, view, ...(on_request === undefined ? {} : { on_request }) }
 	});
 	close = async () => {
 		await unmount(mounted);
@@ -173,6 +174,7 @@ it('the approvals table heads its record kind in words and shows the model’s l
 				model: 'orders',
 				record: 'o1',
 				action: 'update',
+				rows: 1,
 				requestor: 'member:u1',
 				step: 0,
 				at: '2026-11-13T00:00:00Z',
@@ -192,4 +194,41 @@ it('the approvals table heads its record kind in words and shows the model’s l
 	expect(heads).not.toContain('Model');
 	expect(heads).toContain('Record type');
 	expect(cells(target)).toContain('Sales orders');
+});
+
+it('a request holding many rows is listed as its verb and count, and opens as itself', async () => {
+	const opened: (string | null)[] = [];
+	const target = await show(
+		'inbox',
+		{
+			rows: [],
+			unread: 0,
+			requests: [
+				{
+					id: 'r2',
+					model: 'orders',
+					record: 'o1',
+					action: 'import',
+					rows: 60,
+					requestor: 'member:u1',
+					step: 0,
+					at: '2026-11-13T00:00:00Z',
+					by: 'Ada',
+					label: 'TR-1',
+					status: 'Pending',
+					steps: [{ name: 'Commercial review', teams: ['commercial_managers'], users: [] }],
+					mine: false,
+					canDecide: true,
+					canSupersede: false,
+					moves: []
+				}
+			]
+		},
+		{},
+		(id) => opened.push(id)
+	);
+	await expect.element(page.getByText('Import · 60 Sales orders', { exact: true }).first()).toBeVisible();
+	expect(cells(target)).not.toContain('TR-1');
+	await page.getByText('Import · 60 Sales orders', { exact: true }).first().click();
+	expect(opened).toEqual(['r2']);
 });

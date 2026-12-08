@@ -10,9 +10,15 @@
 		api,
 		fuselage,
 		t,
-		view
-	}: { api: ShellApi; fuselage: ShellFuselage; t: (key: string) => string; view: 'runs' | 'audit' | 'inbox' } =
-		$props();
+		view,
+		on_request = () => {}
+	}: {
+		api: ShellApi;
+		fuselage: ShellFuselage;
+		t: (key: string) => string;
+		view: 'runs' | 'audit' | 'inbox';
+		on_request?: (id: string | null) => void;
+	} = $props();
 	// svelte-ignore state_referenced_locally
 	const ui = view_client(fuselage, {}, {});
 	const ctx: UiContext = { ui: { fuselage: ui, kinds: { locale: 'en', zone: 'UTC' } } };
@@ -23,5 +29,5 @@
 {:else if view === 'audit'}
 	<Audit {ctx} {api} {t} admin locale="en" catalog={fuselage.catalog} />
 {:else}
-	<Inbox {ctx} {fuselage} {t} />
+	<Inbox {ctx} {fuselage} {t} request={null} {on_request} />
 {/if}

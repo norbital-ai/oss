@@ -12,6 +12,7 @@ import { browser, required, textOf, viewFixture, type ViewScript } from './view-
 const { flushSync, mount, tick, unmount } = await import('svelte');
 const { default: Harness } = await import('./view-harness.svelte');
 const { default: ApprovalPanel } = await import('../src/approval/ApprovalPanel.svelte');
+const { heldRows, requestTitle } = await import('../src/approval/row.ts');
 const settle = async () => {
 	flushSync();
 	for (let i = 0; i < 5; i++) {
@@ -505,5 +506,110 @@ it.live('a resubmitted request keeps its earlier rounds in the pane: changes ask
 			textOf(history),
 			/Requested changes · Sam.*“Add the quote”.*Resubmitted · Bob.*Changed: Title/s
 		);
+	})
+);
+
+const shifts = {
+	shifts: {
+		record_label: 'record.code',
+		label: ['code'],
+		fields: {
+			code: { kind: 'text' },
+			hours: { kind: 'int' },
+			shift_definition_id: { kind: 'ref', to: 'shift_definitions' }
+		},
+		relations: { shift_definition_id: { targets: ['shift_definitions'] } }
+	},
+	shift_definitions: { record_label: 'record.code', label: ['code'], fields: { code: { kind: 'text' } } }
+} as const;
+const bulk: ApprovalView = {
+	...request,
+	id: 'r2',
+	model: 'shifts',
+	record: 's1',
+	action: 'import',
+	moves: [
+		{ decision: 'approve', reason: 'optional' },
+		{ decision: 'reject', reason: 'required' }
+	],
+	records: [
+		{
+			model: 'shifts',
+			id: 's1',
+			op: 'update',
+			changes: [{ field: 'shift_definition_id', before: 'd-morn', after: 'd-rest' }]
+		},
+		{ model: 'shifts', id: 's2', op: 'update', changes: [{ field: 'hours', before: 8, after: 10 }] },
+		{ model: 'shifts', id: 's3', op: 'create' }
+	]
+};
+const heldPanel = (requests: readonly ApprovalView[]) =>
+	Effect.gen(function* () {
+		const { fuselage } = yield* browser(() =>
+			viewFixture({
+				catalog: shifts,
+				read: (model) =>
+					model === 'shift_definitions'
+						? { rows: [{ id: 'd-morn', revision: 1, code: 'MORN' }, { id: 'd-rest', revision: 1, code: 'REST' }], next: null, total: 2 }
+						: {
+								rows: [
+									{ id: 's1', revision: 2, code: 'D-01', hours: 8, shift_definition_id: 'd-rest' },
+									{ id: 's2', revision: 2, code: 'D-02', hours: 10, shift_definition_id: 'd-morn' },
+									{ id: 's3', revision: 1, code: 'D-03', hours: 6, shift_definition_id: 'd-morn' }
+								],
+								next: null,
+								total: 3
+							}
+			})
+		);
+		const target = document.body.appendChild(document.createElement('div'));
+		const app = mount(Harness, {
+			target,
+			props: { fuselage, catalog: shifts, part: 'approval', view: ApprovalPanel, props: { requests } }
+		});
+		mounted.push(async () => {
+			await unmount(app);
+			target.remove();
+		});
+		yield* browser(async () => {
+			for (let i = 0; i < 4; i++) await settle();
+		});
+		return { target, fuselage };
+	});
+
+it.live('a request holding many rows lists each with what it does, a change as before → after, and is decided whole', () =>
+	Effect.gen(function* () {
+		const { target, fuselage } = yield* heldPanel([bulk]);
+		assert.equal(requestTitle(fuselage, bulk.model, bulk.action, heldRows(bulk).length), 'Import · 3 Shifts');
+		const rows = element<HTMLElement>(target, '[data-view=approval-rows]');
+		assert.equal(rows.querySelectorAll('tbody tr').length, 3);
+		assert.deepEqual(
+			[...rows.querySelectorAll<HTMLElement>('[data-held-op]')].map((cell) => [cell.dataset['heldOp'], textOf(element(cell, 'span')).trim()]),
+			[
+				['update', 'Changed'],
+				['update', 'Changed'],
+				['create', 'New']
+			]
+		);
+		const shift = element<HTMLElement>(rows, '[data-changed=shift_definition_id]');
+		assert.equal(textOf(element(shift, '[data-before]')).trim(), 'MORN');
+		assert.equal(textOf(element(shift, '[data-after]')).trim(), 'REST');
+		const hours = element<HTMLElement>(rows, '[data-changed=hours]');
+		assert.deepEqual([textOf(element(hours, '[data-before]')).trim(), textOf(element(hours, '[data-after]')).trim()], ['8', '10']);
+		assert.equal(
+			textOf(element(target, '[data-view=approval-applies-all]')).trim(),
+			'Approving applies all 3 Shifts; rejecting rolls all 3 back.'
+		);
+		assert.deepEqual(decisions(target).map((b) => textOf(b).trim()), ['Approve', 'Reject']);
+	})
+);
+
+it.live('a one-row request shows no held rows and no whole-request line', () =>
+	Effect.gen(function* () {
+		const { target, fuselage } = yield* heldPanel([{ ...bulk, action: 'update', records: [{ model: 'shifts', id: 's1', op: 'update' }] }]);
+		assert.equal(requestTitle(fuselage, 'shifts', 'update', 1), null);
+		assert.equal(target.querySelector('[data-view=approval-rows]'), null);
+		assert.equal(target.querySelector('[data-view=approval-applies-all]'), null);
+		assert.deepEqual(decisions(target).map((b) => textOf(b).trim()), ['Approve', 'Reject']);
 	})
 );

@@ -1,7 +1,8 @@
 <!--
 @component
 The approval decision buttons (`Approve`, `Reject`, `Request changes`, `Withdraw`) and two-step reason form for one
-approval request. Shared by `ApprovalPanel` and `RecordShell`'s footer.
+approval request; a request holding many rows says a decision takes them all. Shared by `ApprovalPanel` and
+`RecordShell`'s footer.
 -->
 <script lang="ts">
 	import { Effect } from 'effect';
@@ -11,7 +12,8 @@ approval request. Shared by `ApprovalPanel` and `RecordShell`'s footer.
 	import { Button } from '../primitives/button/index.js';
 	import Textarea from '../primitives/textarea/textarea.svelte';
 	import { fork } from '../effect/index.js';
-	import { catalogText, msg } from '../text/messages.js';
+	import { catalogText, label, msg } from '../text/messages.js';
+	import { heldRows } from './row.js';
 
 	let {
 		ctx,
@@ -27,6 +29,7 @@ approval request. Shared by `ApprovalPanel` and `RecordShell`'s footer.
 
 	const fuselage = $derived(fuselage_of(ctx));
 	const ids = $props.id();
+	const held = $derived(heldRows(request).length);
 	type Move = ApprovalView['moves'][number];
 
 	const DECISIONS = ['approve', 'reject', 'request_changes', 'withdraw'] as const;
@@ -108,6 +111,10 @@ approval request. Shared by `ApprovalPanel` and `RecordShell`'s footer.
 		data-view="approval-controls"
 	>
 		{#if request.moves.length > 0}
+			<!-- no partial decision: the request is decided whole -->
+			{#if held > 1}<p class="text-caption" data-view="approval-applies-all">
+					{msg(fuselage, 'approval.appliesAll', { n: held, rows: label(fuselage, request.model) })}
+				</p>{/if}
 			{#if active === null}
 				<div class="flex flex-wrap gap-2">
 					{#each decisions(request) as move (move.decision)}

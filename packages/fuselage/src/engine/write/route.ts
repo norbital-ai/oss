@@ -177,6 +177,7 @@ export const routeChanges = Effect.fn('Fuselage.routeChanges')(function* (
 			model: r.model,
 			record: root.id,
 			action: root.op,
+			verb: r.verb === 'upsert' || r.verb === 'import' ? r.verb : root.op,
 			authority: auth,
 			bindings: b,
 			seed: `${r.invocationId}:${r.key}`,
