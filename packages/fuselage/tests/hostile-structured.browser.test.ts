@@ -481,6 +481,13 @@ const sample = <A>(all: readonly A[], count: number): A[] =>
 
 beforeAll(async () => {
 	await page.viewport(1100, 900);
+	// the page's fonts load once, before any case draws: a font that arrives after the first paint swaps every line it
+	// sets, and that swap is the page's, not the renderer's (a cold browser draws the fallback first)
+	const faces: FontFace[] = [];
+	document.fonts.forEach((face) => faces.push(face));
+	await Promise.all(faces.map((face) => face.load()));
+	expect(faces.map((face) => face.status).filter((status) => status !== 'loaded')).toEqual([]);
+	expect(faces.length).toBeGreaterThan(0);
 });
 
 type Mounted = { root: HTMLElement; props: { errors: ReadonlyMap<string, string> | undefined }; shifts(): string[]; done(): Promise<void> };
@@ -516,7 +523,6 @@ async function show(item: Case, width: number, editing: boolean): Promise<Mounte
 			})
 		: undefined;
 	observer?.observe({ type: 'layout-shift' });
-	// the page's fonts load once, with the first text drawn: that swap is the page's, not the renderer's
 	await document.fonts.ready;
 	await settle();
 	return {
