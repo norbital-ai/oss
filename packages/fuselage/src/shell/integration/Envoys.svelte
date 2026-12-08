@@ -85,7 +85,10 @@
 			.filter((ec) => ec.integration === integrationId && ec.envoy !== excludeEnvoyId)
 			.map((ec) => envoyNameOf(ec.envoy));
 
-	const providers = $derived((offers.current ?? []).filter((offer) => offer.workspace.length > 0));
+	// an envoy answers on a workspace account: a member's own account is never one
+	const providers = $derived(
+		(offers.current ?? []).filter((offer) => offer.scope === 'workspace' && offer.providers.length > 0)
+	);
 	const conversationDefs = $derived(
 		new Set(settings.integrations.filter((d) => d.conversation).map((d) => d.name))
 	);
@@ -148,7 +151,7 @@
 					instance,
 					driver,
 					label: instance.name,
-					icon: offer?.workspace[0]?.icon ?? driverIcon(driver),
+					icon: offer?.providers[0]?.icon ?? driverIcon(driver),
 					description: parts.join(' · '),
 					shared: peers.length > 0
 				};
@@ -159,7 +162,7 @@
 			integration: offer.integration,
 			driver: offer.driver,
 			label: driverLabel(offer.driver),
-			icon: offer.workspace[0]?.icon ?? driverIcon(offer.driver),
+			icon: offer.providers[0]?.icon ?? driverIcon(offer.driver),
 			description: offer.description,
 			shared: false
 		}))
@@ -560,13 +563,13 @@
 						name={envoy.name}
 						icon={channel === undefined
 							? 'lucide:bot'
-							: (offer?.workspace[0]?.icon ?? driverIcon(channelDriver))}
+							: (offer?.providers[0]?.icon ?? driverIcon(channelDriver))}
 						description={envoy.task !== ''
 							? envoy.task
 							: channel === undefined
 								? t('No channel yet')
 								: (offer?.description ?? '')}
-						providers={offer?.workspace ?? []}
+						providers={offer?.providers ?? []}
 						providers_ready={!offers.loading}
 						instance={channel === undefined
 							? null
@@ -576,6 +579,7 @@
 									active: envoy.active && channel.active && (primaryBinding?.active ?? true)
 								}}
 						client={(id) => api.integration(id)}
+						delivery={channel?.delivery}
 						create={channel === undefined
 							? () =>
 									Effect.sync(() => {
@@ -894,7 +898,7 @@
 								<div class="flex flex-wrap items-start justify-between gap-3 border-b border-border/70 pb-3">
 									<Inline gap="sm" align="center" class="min-w-0">
 										<span class="grid size-8 shrink-0 place-items-center rounded-control border border-border bg-background">
-											<Icon name={offer?.workspace[0]?.icon ?? driverIcon(driver)} class="size-4" />
+											<Icon name={offer?.providers[0]?.icon ?? driverIcon(driver)} class="size-4" />
 										</span>
 										<div class="min-w-0">
 											<div class="flex flex-wrap items-center gap-2">
@@ -928,7 +932,7 @@
 															envoyId: envoy.id,
 															name: channel.name,
 															driver,
-															icon: offer?.workspace[0]?.icon ?? driverIcon(driver)
+															icon: offer?.providers[0]?.icon ?? driverIcon(driver)
 														},
 														footer: null
 													};

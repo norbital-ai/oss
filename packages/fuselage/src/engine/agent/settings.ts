@@ -30,7 +30,7 @@ export const SpendActor = Context.Reference<
 
 const SPEND_MONTH_SQL = `to_char(date_trunc('month', now() AT TIME ZONE 'UTC'), 'YYYY-MM')`;
 
-export const agentSettings = (db: TenantDbShape) =>
+export const agentSettings = (db: Pick<TenantDbShape, 'one'>) =>
 	db
 		.one(Schema.Struct({ value: Schema.fromJsonString(AgentSettings) }), {
 			text: `SELECT value FROM sys_config WHERE key = '${AGENT_KEY}'`,

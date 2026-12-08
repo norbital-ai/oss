@@ -910,18 +910,23 @@ describe('the built-in layer is compiled as a workspace is', () => {
 						})
 					)
 				).toEqual(JSON.parse(JSON.stringify(SYSTEM)));
-				// fuselage's conversation definitions: one per conversation driver, each its driver's name
+				// fuselage's conversation definitions: one workspace definition per conversation driver, named for it, and a
+				// member's own account of each personal-capable one, `personal_<driver>`
 				expect(
-					Object.entries(SYSTEM.integrations).map(([name, d]) => `${name}:${driver_name(d)}`)
+					Object.entries(SYSTEM.integrations).map(
+						([name, d]) => `${name}:${driver_name(d)}:${d.scope ?? 'workspace'}`
+					)
 				).toEqual([
-					'chat:chat',
-					'discord:discord',
-					'email:email',
-					'github:http',
-					'slack:slack',
-					'telegram:telegram',
-					'wechat:wechat',
-					'whatsapp:whatsapp'
+					'chat:chat:workspace',
+					'discord:discord:workspace',
+					'email:email:workspace',
+					'github:http:workspace',
+					'personal_email:email:personal',
+					'personal_whatsapp:whatsapp:personal',
+					'slack:slack:workspace',
+					'telegram:telegram:workspace',
+					'wechat:wechat:workspace',
+					'whatsapp:whatsapp:workspace'
 				]);
 			}).pipe(Effect.provide(Platform))
 	);
@@ -1134,9 +1139,16 @@ describe('a seed pack seeds runtime accounts of defined integrations', () => {
 	it('admits an arbitrary runtime account id; refuses named metadata, envoy deployment, an unknown definition and a row without an id', () => {
 		const id = '0199a000-0000-7000-8000-000000000001';
 		expect(
-			decode({ id, integration: 'whatsapp', name: 'Sales line', owner: 'u1', active: false })
+			decode({ id, integration: 'personal_whatsapp', name: 'Sales line', owner: 'u1', active: false })
 		).toBeNull();
 		expect(decode({ id: 'mail', integration: 'email', name: 'Mail' })).toBeNull();
+		// an instance is of its definition's one kind: the workspace's has no owner, a member's own names them
+		expect(decode({ id, integration: 'whatsapp', name: 'Sales line', owner: 'u1' })).toMatch(
+			/'whatsapp' is a workspace integration: its instance has no owner/
+		);
+		expect(decode({ id, integration: 'personal_email', name: 'Mail' })).toMatch(
+			/'personal_email' is a personal integration: its instance names its member as owner/
+		);
 		expect(decode({ id, integration: 'whatsapp', name: 'x', named: true })).toMatch(
 			/'named' is not seeded/
 		);

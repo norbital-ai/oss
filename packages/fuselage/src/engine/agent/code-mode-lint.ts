@@ -5,13 +5,14 @@ import type { Kind } from '@norbital-ai/store/kind';
 import type { Json } from '../../decl/values.ts';
 import { automation_fields } from '../../decl/runtime/automation-input.ts';
 import { tables_of } from '../../protocol/catalog.ts';
+import { sessionScoped } from '../../protocol/schema.ts';
 import { exposed } from '../access/authority.ts';
 import { layered, layers, type EngineManifest } from '../manifest.ts';
 import { isObj } from './json.ts';
 import type { AgentTool } from './tools/types.ts';
 
-/** Script methods that write (the no-mutation-in-loop lint rule): record writes, automation starts, decisions, syncs. */
-export const MUTATING_SDK_METHODS: ReadonlySet<string> = new Set(['act', 'run', 'decide', 'invite', 'sync']);
+/** Script methods that write (the no-mutation-in-loop lint rule): record writes, automation starts, decisions, settings, syncs. */
+export const MUTATING_SDK_METHODS: ReadonlySet<string> = new Set(['act', 'run', 'decide', 'settings', 'sync']);
 
 export const FORBIDDEN_GLOBALS: ReadonlySet<string> = new Set([
 	'require',
@@ -78,7 +79,7 @@ export function permissionScopesOf(name: string, input: Json): readonly string[]
 	if (name === 'http' || (name === 'run_js' && isObj(input) && input['http'] === 'send')) {
 		return ['http:send'];
 	}
-	if (name === 'invite') return [name];
+	if (name === 'settings' && isObj(input) && typeof input['op'] === 'string') return [`settings:${input['op']}`];
 	if (name.startsWith('mcp__')) {
 		const parts = name.split('__');
 		if (parts.length >= 2 && parts[1]) return [`mcp:${parts[1]}`];
@@ -99,10 +100,10 @@ export function permissionScopeOf(name: string, input: Json): string {
 
 /**
  * The atomic scope keys a session grant ("allow similar") of a stored scope string covers, a compound
- * `act:a.create,b.update` split. An automation start (`run:`) covers none: the person confirms every start.
+ * `act:a.create,b.update` split. A scope `sessionScoped` refuses covers none: the person confirms each such call.
  */
 export function expandPermissionScope(scope: string): readonly string[] {
-	if (scope.startsWith('run:')) return [];
+	if (!sessionScoped(scope)) return [];
 	if (scope.startsWith('act:')) {
 		const parts = scope
 			.slice(4)
@@ -193,7 +194,6 @@ const KNOWN_RETURNS: Readonly<Record<string, string>> = {
 	run: 'Promise<CodeModeStarted | { kind: string; [k: string]: any }>',
 	sync: 'Promise<CodeModeStarted>',
 	decide: 'Promise<{ id?: string; state?: string; [k: string]: any }>',
-	invite: 'Promise<{ invited?: Array<Record<string, any>>; [k: string]: any }>',
 	document: 'Promise<{ files: Array<CodeModeFile> }>',
 	read_file: 'Promise<Record<string, any> | string>',
 	history: 'Promise<{ hits: Array<Record<string, any>> }>',
@@ -208,11 +208,12 @@ const KNOWN_RETURNS: Readonly<Record<string, string>> = {
 const GENERIC_READ =
 	'<A = {}>(input: { request: { [P in keyof A]: CodeModeReadRoots[P & string] & { aggregate?: A[P] } } }) => Promise<{ [P in keyof A]: CodeModeAnswer<A[P], Record<string, any>> }>';
 
-/** The generic inputs of the methods whose schemas are open (`checkerDts` types `read`, `act`, `run` and `sync` by the workspace). */
+/** The generic inputs of the methods whose schemas are open (`checkerDts` types `read`, `act`, `run` and `sync` by the workspace; `settings` takes an op's own input). */
 const GENERIC_PARAMS: Readonly<Record<string, string>> = {
 	act: 'input: { acts: Record<string, any>; key?: string; input_file?: never } | { input_file: string; key?: string; acts?: never }',
 	run: 'input: { automation: string; input?: Record<string, any>; input_file?: never; key?: string } | { automation: string; input_file: string; input?: never; key?: string }',
-	sync: 'input: { model: string; sync: string; input: { mode: "import"; file: string; context?: Record<string, any> } | { mode: "template" | "export"; to?: string; where?: Record<string, any>; context?: Record<string, any> }; key?: string }'
+	sync: 'input: { model: string; sync: string; input: { mode: "import"; file: string; context?: Record<string, any> } | { mode: "template" | "export"; to?: string; where?: Record<string, any>; context?: Record<string, any> }; key?: string }',
+	settings: 'input: { op: string; input: Record<string, any> }'
 };
 
 const OPTIONAL_ONLY_INPUT = (schema: Json | undefined): boolean =>

@@ -274,22 +274,25 @@ export function skillOf(text: string): { description: string; body: string } {
 	return { description, body: fm === null ? text : text.slice(fm[0].length) };
 }
 
+/** The built-in models an administrator reads without a grant: members, teams, invitations, connections, the workspace. */
+const ADMIN_READS: ReadonlySet<string> = new Set([
+	'sys_user',
+	'sys_team',
+	'sys_invitation',
+	'sys_integration',
+	'sys_workspace'
+]);
+
 /**
  * The read outputs of `root` the actor may read (`default` first, then the named ones in declaration order). An
- * administrator reads every workspace model and the member directory; another built-in model only through a grant.
+ * administrator reads every workspace model and `ADMIN_READS`; another built-in model only through a grant.
  */
 export function readOutputs(m: EngineManifest, a: Authority, root: string): readonly string[] {
 	if (root === 'sys_run') return [];
 	return outputsOf(m, root).filter((output) => {
 		const arms = a.models[root]?.read[output]?.[root] ?? [];
 		return Object.hasOwn(SYSTEM.models, root)
-			? arms.some(
-					(arm) =>
-						arm.policy !== '$admin' ||
-						root === 'sys_user' ||
-						root === 'sys_integration' ||
-						root === 'sys_workspace'
-				)
+			? arms.some((arm) => arm.policy !== '$admin' || ADMIN_READS.has(root))
 			: arms.length > 0;
 	});
 }
@@ -362,7 +365,7 @@ export const workspaceScope = (
 	syncs: new Set(syncs.map((one) => `${one.model}.${one.sync}`))
 });
 
-export function callablesFor(m: EngineManifest, a: Authority, identity = false): Map<string, Spec> {
+export function callablesFor(m: EngineManifest, a: Authority): Map<string, Spec> {
 	const acts = new Map<string, Spec>();
 	for (const [c, spec] of Object.entries(m.exposures)) {
 		const ca = a.models[c];
@@ -382,8 +385,6 @@ export function callablesFor(m: EngineManifest, a: Authority, identity = false):
 				);
 		}
 	}
-	if (identity && a.admin && a.actor.kind === 'member' && !a.actor.external)
-		acts.set('sys_invitation.create', { confirm: true });
 	if (mayDecide(m, a)) acts.set(APPROVE, { confirm: true });
 	return acts;
 }

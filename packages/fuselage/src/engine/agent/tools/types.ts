@@ -11,10 +11,9 @@ import {
 	type WorkspacePort
 } from '@norbital-ai/host-api';
 import type { Json } from '../../../decl/values.ts';
-import type { AgentQuestion } from '../../../protocol/schema.ts';
+import type { AgentQuestion, SetNotificationPreferences } from '../../../protocol/schema.ts';
 import type { Authority, Bindings } from '../../contracts.ts';
 import type { EngineError } from '../../errors.ts';
-import { InvitationInput } from '../../identity/members.ts';
 import type { SkillSpec } from '../../manifest.ts';
 import type { Geo, LogsShape } from '../../ports.ts';
 import { LayerRequestSchema } from '../../../protocol/read-request.ts';
@@ -180,6 +179,16 @@ export type ToolContext = {
 		member: string,
 		via: NotifyChannel | undefined
 	): Effect.Effect<NotifySubscription, EngineError>;
+	/** Sets `member`'s own notice preferences (`settings` op `notifications`); answers what is now set. */
+	preferences(
+		member: string,
+		input: typeof SetNotificationPreferences.Type
+	): Effect.Effect<{ readonly channel: NotifyChannel; readonly approvals: boolean }, EngineError>;
+	/** The AI models the host lists: what an administrator's Assistant settings may pick (System 1's are `deciders`). */
+	aiModels: Effect.Effect<{
+		readonly models: readonly { readonly id: string }[];
+		readonly deciders: { readonly models: readonly { readonly id: string }[] };
+	}>;
 	subagent: {
 		/** Starts a sub-agent of `agent` on `prompt`, or with `task` sends that one `prompt`: its id and whether it was already working, or why not. */
 		task(o: {
@@ -299,9 +308,33 @@ export const RunInput = Schema.Struct({
 	)
 });
 
-export const InviteInput = Schema.Struct({
-	members: Schema.Array(InvitationInput).check(Schema.isMinLength(1), Schema.isMaxLength(1000))
+/**
+ * The Settings page's operations (`SettingsOp`) an administrator's Norbius may make, each on a card: never a secret, an
+ * API key, a member's handles or a spending limit.
+ */
+export const ADMIN_SETTINGS = [
+	'inviteMany',
+	'revokeInvitation',
+	'resendInvitation',
+	'deactivate',
+	'reactivate',
+	'setAdmin',
+	'assign_team',
+	'setSignup',
+	'set_agent',
+	'set_retention'
+] as const;
+
+/** A `settings` call: the person's own `notifications`, or one of `ADMIN_SETTINGS` with the Settings page's input. */
+export const SettingsInput = Schema.Struct({
+	op: Schema.Literals(['notifications', ...ADMIN_SETTINGS]),
+	input: ToolJson
 });
+
+export type AdminSetting = (typeof ADMIN_SETTINGS)[number];
+
+/** A `settings` call a card holds: an administrator's. */
+export const AdminSettingsInput = Schema.Struct({ op: Schema.Literals(ADMIN_SETTINGS), input: ToolJson });
 
 export const Decide = Schema.Struct({
 	request_id: Schema.String,

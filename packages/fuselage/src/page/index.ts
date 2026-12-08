@@ -45,6 +45,7 @@ export interface PageContext
 			| 'integration'
 			| 'integration_offers'
 			| 'integration_setup'
+			| 'integration_sync_health'
 			| 'personal_connections'
 			| 'runs'
 		> {}

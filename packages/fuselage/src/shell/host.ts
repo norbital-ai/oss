@@ -954,7 +954,7 @@ WHERE u.id = $1`,
 							channel:
 								memberRow?.channel ??
 								(deliverableEmail !== null ? 'email' : smsAvailable && deliverablePhone !== null ? 'sms' : 'email'),
-							approvals: memberRow?.approvals ?? false,
+							approvals: memberRow?.approvals ?? true,
 							email: deliverableEmail,
 							phone: deliverablePhone,
 							sms_available: smsAvailable

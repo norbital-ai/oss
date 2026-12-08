@@ -6,6 +6,8 @@ import type { EngineManifest } from '../src/engine/manifest.ts';
 import { decode_manifest } from '../src/engine/manifest.ts';
 import { navigation_paths, route } from '../src/shell/nav.ts';
 import type { Json } from '../src/decl/values.ts';
+import { allows_personal, allows_workspace, scope_of } from '../src/decl/runtime/integration.ts';
+import { SYSTEM } from '../src/system/index.ts';
 
 const userId = Schema.decodeUnknownSync(id_of('sys_user'));
 const integrationId = Schema.decodeUnknownSync(id_of('sys_integration'));
@@ -37,7 +39,7 @@ const manifest: EngineManifest = Result.getOrThrow(
 			connector: {
 				description: 'Connect personal WhatsApp and calendar',
 				grants: {},
-				capabilities: { personal_connections: ['whatsapp', 'gcal'] }
+				capabilities: { personal_connections: ['personal_whatsapp', 'gcal'] }
 			},
 			reader: {
 				description: 'Read all integration rows',
@@ -72,7 +74,7 @@ const Integrations = Schema.Struct({
 });
 
 layer(TestWorkspace.layer({ manifest }))('personal connections and integration scope', (it) => {
-	it.effect('enforces integration.scope for personal, workspace-default, and both definitions', () =>
+	it.effect("enforces integration.scope: a definition is the workspace's or each member's, never both", () =>
 		Effect.gen(function* () {
 			const t = yield* TestWorkspace;
 			const alice = t.member(['connector']);
@@ -107,7 +109,7 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 				)
 			).toMatchObject({ _tag: 'ActRefused' });
 
-			// built-in whatsapp has scope: 'both': allows both owner = null and owner = member
+			// built-in whatsapp is the workspace's number: owner = null only; a member's own is personal_whatsapp, owner = member only
 			expect(
 				(
 					yield* admin.act({
@@ -116,14 +118,32 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 				).kind
 			).toBe('committed');
 			expect(
-				(
-					yield* admin.act({
+				yield* Effect.flip(
+					admin.act({
 						'sys_integration.create': [
 							{ integration: 'whatsapp', name: 'Alice WA', owner: userId(alice.id) }
 						]
 					})
+				)
+			).toMatchObject({ _tag: 'ActRefused' });
+			expect(
+				(
+					yield* admin.act({
+						'sys_integration.create': [
+							{ integration: 'personal_whatsapp', name: 'Alice WA', owner: userId(alice.id) }
+						]
+					})
 				).kind
 			).toBe('committed');
+			expect(
+				yield* Effect.flip(
+					admin.act({
+						'sys_integration.create': [
+							{ integration: 'personal_whatsapp', name: 'Shared WA', owner: null }
+						]
+					})
+				)
+			).toMatchObject({ _tag: 'ActRefused' });
 		})
 	);
 
@@ -142,7 +162,7 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 				// Bob creates his own whatsapp and gcal accounts
 				const createdWa = yield* bobCaller.act({
 					'sys_integration.create': [
-						{ integration: 'whatsapp', name: 'Bob WA', owner: userId(bob.id) }
+						{ integration: 'personal_whatsapp', name: 'Bob WA', owner: userId(bob.id) }
 					]
 				});
 				expect(createdWa.kind).toBe('committed');
@@ -158,7 +178,7 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 				// Carol creates her own whatsapp account
 				const carolWa = yield* carolCaller.act({
 					'sys_integration.create': [
-						{ integration: 'whatsapp', name: 'Carol WA', owner: userId(carol.id) }
+						{ integration: 'personal_whatsapp', name: 'Carol WA', owner: userId(carol.id) }
 					]
 				});
 				expect(carolWa.kind).toBe('committed');
@@ -175,14 +195,14 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 					})
 				);
 				expect(carolRows.sys_integration.rows.map((r) => [r.integration, r.owner])).toEqual([
-					['whatsapp', carol.id]
+					['personal_whatsapp', carol.id]
 				]);
 
 				// Refused creates: workspace owner=null, other owner, unallowed integration (email), envoy field, external actor
 				expect(
 					yield* Effect.flip(
 						bobCaller.act({
-							'sys_integration.create': [{ integration: 'whatsapp', name: 'Shared', owner: null }]
+							'sys_integration.create': [{ integration: 'personal_whatsapp', name: 'Shared', owner: null }]
 						})
 					)
 				).toMatchObject({ _tag: 'ActRefused' });
@@ -190,7 +210,7 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 					yield* Effect.flip(
 						bobCaller.act({
 							'sys_integration.create': [
-								{ integration: 'whatsapp', name: 'For Carol', owner: userId(carol.id) }
+								{ integration: 'personal_whatsapp', name: 'For Carol', owner: userId(carol.id) }
 							]
 						})
 					)
@@ -204,7 +224,7 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 				).toMatchObject({ _tag: 'ActRefused' });
 				const withEnvoy: Record<string, Json> = {
 					'sys_integration.create': [
-						{ integration: 'whatsapp', name: 'Envoy WA', owner: bob.id, envoy: 'e1' }
+						{ integration: 'personal_whatsapp', name: 'Envoy WA', owner: bob.id, envoy: 'e1' }
 					]
 				};
 				expect(yield* Effect.flip(bobCaller.act(withEnvoy))).toMatchObject({
@@ -214,7 +234,7 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 					yield* Effect.flip(
 						extCaller.act({
 							'sys_integration.create': [
-								{ integration: 'whatsapp', name: 'Ext WA', owner: userId(external.id) }
+								{ integration: 'personal_whatsapp', name: 'Ext WA', owner: userId(external.id) }
 							]
 						})
 					)
@@ -339,6 +359,24 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 				).toBe('committed');
 			})
 	);
+});
+
+describe('integration scope is one kind', () => {
+	it('refuses a definition declared for both the workspace and its members, and keeps every built-in one kind', () => {
+		const both = { ...manifest, integrations: { mail: { description: 'x', driver: 'email', scope: 'both' } } };
+		expect(Result.isFailure(decode_manifest(both))).toBe(true);
+		const kinds = Object.entries(SYSTEM.integrations).map(([name, d]) => [
+			name,
+			scope_of(d),
+			allows_workspace(d),
+			allows_personal(d)
+		]);
+		expect(kinds.filter(([, , workspace, personal]) => workspace === personal)).toEqual([]);
+		expect(kinds.filter(([, scope]) => scope === 'personal').map(([name]) => name)).toEqual([
+			'personal_email',
+			'personal_whatsapp'
+		]);
+	});
 });
 
 describe('shell personal connections route', () => {

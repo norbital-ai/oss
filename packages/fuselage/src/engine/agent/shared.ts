@@ -153,6 +153,28 @@ export class Unusable extends Schema.TaggedError<Unusable>()('Unusable', {
 export const AI_GAUGE_USD = 5;
 export const DEFAULT_MODEL = 'default';
 export const NO_AI = 'the host provides no ai';
+
+/**
+ * System 2's listed models and default, and System 1's (`deciders`): each provider's catalogue, else the classes the
+ * host maps. A listing that fails is logged and reads as none.
+ */
+export const modelCatalog = Effect.fn('Agents.models')(function* (ai: Ai['Service'] | undefined) {
+	const listed = (listing: Ai['Service']['catalog'] | undefined) =>
+		listing === undefined
+			? Effect.succeed(undefined)
+			: listing.pipe(
+					Effect.tapCause(Effect.logWarning),
+					Effect.catch(() => Effect.succeed(undefined))
+				);
+	const cat = yield* listed(ai?.catalog);
+	return {
+		...(cat ?? {
+			models: (ai?.models ?? []).map((id) => ({ id, label: id })),
+			default: DEFAULT_MODEL
+		}),
+		deciders: (yield* listed(ai?.deciders)) ?? { models: [], default: '' }
+	};
+});
 export const CONV_COLS =
 	'id, title, owner, envoy, integration, thread, kind, parent, status, model, plan';
 export const TurnInput = Schema.Struct({ conversation: Schema.String });

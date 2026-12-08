@@ -448,6 +448,20 @@ export function collapseScriptTrace(trace: readonly ScriptTraceEntry[]): readonl
 	}));
 }
 
+/** An administrator's settings change on its card (`settings:<op>`), by its Settings page operation. */
+const SETTINGS_WORDS: { readonly [op: string]: string } = {
+	inviteMany: 'Invite members',
+	revokeInvitation: 'Revoke an invitation',
+	resendInvitation: 'Resend an invitation',
+	deactivate: 'Deactivate a member',
+	reactivate: 'Reactivate a member',
+	setAdmin: "Change a member's administrator access",
+	assign_team: "Change a member's team",
+	setSignup: 'Open or close sign-up',
+	set_agent: 'Change Assistant settings',
+	set_retention: 'Change data retention'
+};
+
 /** Human-readable permission scope label for confirmation tooltips (e.g. `act:activities.create` → `Create activities`). */
 export function scopeWords(scope: string | undefined): string {
 	if (scope === undefined || scope.trim() === '') return '';
@@ -463,7 +477,7 @@ export function scopeWords(scope: string | undefined): string {
 	if (scope.startsWith('run:')) return `Run ${handle_words(scope.slice(4))}`;
 	if (scope.startsWith('decide:')) return `${humanise(scope.slice(7))} approval`;
 	if (scope === 'http:send') return 'Send HTTP requests';
-	if (scope === 'invite') return 'Invite members';
+	if (scope.startsWith('settings:')) return SETTINGS_WORDS[scope.slice(9)] ?? `Change ${handle_words(scope.slice(9))}`;
 	if (scope.startsWith('mcp:')) return `${humanise(scope.slice(4))} tools`;
 	if (scope.startsWith('tool:')) return handle_words(scope.slice(5));
 	return handle_words(scope);

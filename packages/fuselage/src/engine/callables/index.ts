@@ -2,11 +2,12 @@ import { actor_id, actor_ref } from '../access/actor.ts';
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
 // Generated-verb batches and queued run starts are reachable only by policy. A batch plans guarded generated verbs and
 // commits their writes in one statement under its idempotency key. A start queues runs without executing them.
-import { Array as EffectArray, Effect, Layer, Predicate, Result, Schema } from 'effect';
+import { Array as EffectArray, Effect, Layer, Option, Predicate, Result, Schema } from 'effect';
 
 import { audited, auditContext } from '../audit-operation.ts';
 import { Audit } from '../audit.ts';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
+import { Transport } from '../ports.ts';
 import { CapturedResult, nativeCommit } from '../db/captured.ts';
 import { storedRow } from '../db/stored.ts';
 import {
@@ -783,12 +784,13 @@ export const CallablesLive = Layer.effect(
 		const live = yield* Live,
 			wake = yield* Wake,
 			links = yield* Links,
-			telemetry = yield* Telemetry;
+			telemetry = yield* Telemetry,
+			transport = Option.getOrUndefined(yield* Effect.serviceOption(Transport));
 		const native: WriteEngine & { read: ReadsShape['run'] } = {
 			manifest,
 			db,
 			guest,
-			approval: approval_hook(manifest, db, live.publish),
+			approval: approval_hook(manifest, db, live.publish, transport?.sms !== false),
 			bridge: (invocation, over = db) => transformBridge(manifest, over, invocation),
 			read: reader.run
 		};

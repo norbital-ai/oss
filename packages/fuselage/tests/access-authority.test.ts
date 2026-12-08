@@ -495,7 +495,7 @@ describe('engine/access: Authority', () => {
 						connector: {
 							description: 'Personal connections',
 							grants: {},
-							capabilities: { personal_connections: ['whatsapp', 'gcal'] }
+							capabilities: { personal_connections: ['personal_whatsapp', 'gcal'] }
 						}
 					}
 				};
@@ -504,7 +504,7 @@ describe('engine/access: Authority', () => {
 					{ actor: member(), admin: false, policies: ['connector'] },
 					'staff'
 				);
-				expect(staff.capabilities.personal_connections).toEqual(['whatsapp', 'gcal']);
+				expect(staff.capabilities.personal_connections).toEqual(['personal_whatsapp', 'gcal']);
 				const sys = required(staff.models.sys_integration);
 				expect(sys.read.default?.sys_integration).toEqual([
 					{
@@ -513,7 +513,7 @@ describe('engine/access: Authority', () => {
 							t: 'and',
 							of: [
 								{ t: 'cmp', field: 'owner', op: 'eq', arg: { _tag: 'Var', text: 'actor.id' } },
-								{ t: 'in', field: 'integration', negated: false, args: ['whatsapp', 'gcal'] }
+								{ t: 'in', field: 'integration', negated: false, args: ['personal_whatsapp', 'gcal'] }
 							]
 						}
 					}

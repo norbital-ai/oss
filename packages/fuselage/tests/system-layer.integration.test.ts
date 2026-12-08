@@ -260,7 +260,7 @@ describe('sys_integration: ordinary acts and the engine transform', () => {
 					configuration: { region: 'sg' }
 				});
 				const personal = yield* created({
-					integration: 'whatsapp',
+					integration: 'personal_whatsapp',
 					name: "Ada's phone",
 					owner: ada
 				});
@@ -382,11 +382,11 @@ describe('sys_integration: ordinary acts and the engine transform', () => {
 						delete: [delete_arm()]
 					})
 				});
-				const mine = yield* created({ integration: 'email', name: 'Ada mail', owner: ada });
+				const mine = yield* created({ integration: 'personal_email', name: 'Ada mail', owner: ada });
 				expect(
 					yield* run({
 						verb: 'create',
-						input: [{ integration: 'whatsapp', name: 'My phone', owner: ada }],
+						input: [{ integration: 'personal_whatsapp', name: 'My phone', owner: ada }],
 						authority: caller
 					})
 				).toMatchObject({ kind: 'committed' });
@@ -394,7 +394,7 @@ describe('sys_integration: ordinary acts and the engine transform', () => {
 				expect(
 					yield* run({
 						verb: 'create',
-						input: [{ integration: 'email', name: 'Bob mail', owner: ada, configuration: {} }],
+						input: [{ integration: 'personal_email', name: 'Bob mail', owner: ada, configuration: {} }],
 						authority: caller
 					})
 				).toMatchObject({ kind: 'refused', code: 'forbidden', field: 'configuration' });

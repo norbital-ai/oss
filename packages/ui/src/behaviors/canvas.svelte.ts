@@ -7,6 +7,7 @@
 // - `create_connect`: port-to-port edge wiring on node graphs
 // - `create_swipe_actions`: row swipe-to-reveal & full-swipe action with keyboard fallback
 // - `bind_scroll_picker`: scroll-snap wheel picker exposing `--picker-offset`
+import { untrack } from 'svelte';
 import type { Attachment } from 'svelte/attachments';
 import { announce } from './announce.svelte.js';
 import { bind_drag } from './drag.svelte.js';
@@ -856,6 +857,12 @@ export type ScrollPickerOptions = {
 	readonly on_select: (index: number) => void;
 	/** Scroll axis (default `'vertical'`). */
 	readonly orientation?: 'vertical' | 'horizontal';
+	/**
+	 * The option held at the center: scrolled there on attach (at once) and whenever it changes (smoothly), and never
+	 * reported back through `on_select`. The scroller is positioned (`relative`) so an option is measured by its layout
+	 * offset, which an opening popover's scale does not skew.
+	 */
+	readonly selected?: () => number;
 };
 
 /**
@@ -869,8 +876,24 @@ export function bind_scroll_picker(options: ScrollPickerOptions): Attachment<HTM
 		let settleTimer: ReturnType<typeof setTimeout> | undefined;
 		let lastIndex = -1;
 
+		const center = (index: number) => {
+			const child = el.children[index];
+			if (!(child instanceof HTMLElement)) return;
+			const first = lastIndex === -1;
+			lastIndex = index;
+			const offset = horizontal
+				? child.offsetLeft + child.offsetWidth / 2 - el.clientWidth / 2
+				: child.offsetTop + child.offsetHeight / 2 - el.clientHeight / 2;
+			el.scrollTo({
+				[horizontal ? 'left' : 'top']: offset,
+				behavior: first ? 'instant' : 'smooth'
+			});
+		};
+
 		const measure = (commit: boolean) => {
 			const rect = el.getBoundingClientRect();
+			// an unrendered scroller has no center to report
+			if ((horizontal ? rect.width : rect.height) === 0) return;
 			const center = horizontal ? rect.left + rect.width / 2 : rect.top + rect.height / 2;
 			const half = Math.max(1, (horizontal ? rect.width : rect.height) / 2);
 			let bestIndex = -1;
@@ -906,6 +929,11 @@ export function bind_scroll_picker(options: ScrollPickerOptions): Attachment<HTM
 			}, 90);
 		};
 
+		$effect(() => {
+			const index = options.selected?.();
+			if (index === undefined || index === lastIndex) return;
+			untrack(() => center(index));
+		});
 		measure(false);
 		el.addEventListener('scroll', onScroll, { passive: true });
 		return () => {

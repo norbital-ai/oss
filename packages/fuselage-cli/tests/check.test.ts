@@ -1312,7 +1312,7 @@ describe('fuselage check', () => {
 				sales: {
 					description: 'Sales',
 					grants: {},
-					capabilities: { personal_connections: ['whatsapp', 'email', 'gcal'] }
+					capabilities: { personal_connections: ['personal_whatsapp', 'personal_email', 'gcal'] }
 				}
 			}
 		};
@@ -1337,15 +1337,16 @@ describe('fuselage check', () => {
 					bad: {
 						description: 'Bad',
 						grants: {},
-						capabilities: { personal_connections: ['desk_mail', 'telegram', 'ghost'] }
+						// a workspace integration is never a member's own: the built-in shared channels included
+						capabilities: { personal_connections: ['desk_mail', 'telegram', 'whatsapp', 'email', 'ghost'] }
 					}
 				}
-			}).map((f) => f.code)
-		).toEqual([
-			'access/personal-connection',
-			'access/personal-connection',
-			'access/personal-connection'
-		]);
+			}).map((f) => f.message)
+		).toEqual(
+			['desk_mail', 'telegram', 'whatsapp', 'email', 'ghost'].map(
+				(name) => `bad: '${name}' is not a personal integration (scope: 'personal')`
+			)
+		);
 	});
 
 	it('enforces explicit non-empty title, description, valid type, and uniqueness on workspace.connections', () => {
@@ -1375,7 +1376,8 @@ describe('fuselage check', () => {
 					connections: [
 						{ type: 'email', title: '   ', description: 'Valid desc' },
 						{ type: 'email', title: 'Dup', description: '' },
-						{ type: 'ghost', title: 'Ghost', description: 'Unknown' }
+						{ type: 'ghost', title: 'Ghost', description: 'Unknown' },
+						{ type: 'personal_email', title: 'My mail', description: 'A member’s own mailbox' }
 					]
 				}
 			}).map((f) => f.message)
@@ -1383,7 +1385,8 @@ describe('fuselage check', () => {
 			"workspace: connection 'email' must declare a non-empty title",
 			"workspace: connection 'email' is declared more than once",
 			"workspace: connection 'email' must declare a non-empty description",
-			"workspace: 'ghost' is not a workspace-capable integration"
+			"workspace: 'ghost' is not a workspace integration (a personal one is granted by capabilities.personal_connections)",
+			"workspace: 'personal_email' is not a workspace integration (a personal one is granted by capabilities.personal_connections)"
 		]);
 	});
 

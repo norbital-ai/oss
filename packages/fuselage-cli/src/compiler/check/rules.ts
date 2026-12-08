@@ -920,7 +920,7 @@ function policyRules({ m, bodies, at }: RuleContext): void {
 					'access/personal-connection',
 					'policy',
 					p,
-					`'${integration}' is not a personal-capable integration`
+					`'${integration}' is not a personal integration (scope: 'personal')`
 				);
 		}
 		for (const [key, v] of Object.entries(m.workspace.limits?.[p] ?? {})) {
@@ -954,7 +954,7 @@ function policyRules({ m, bodies, at }: RuleContext): void {
 				'access/workspace-connection',
 				'workspace',
 				'',
-				`'${entry.type}' is not a workspace-capable integration`
+				`'${entry.type}' is not a workspace integration (a personal one is granted by capabilities.personal_connections)`
 			);
 		if (seenConnections.has(entry.type))
 			at(
@@ -1088,8 +1088,8 @@ function integrationRules({ m, at }: RuleContext): void {
 			declared.set(d.driver.name, (declared.get(d.driver.name) ?? new Set()).add(canonical(driver_of(d))));
 	for (const [name, d] of Object.entries(m.integrations)) {
 		const bad = (code: string, message: string) => at(`integration/${code}`, 'integration_definition', name, message);
-		if ((d.scope === 'personal' || d.scope === 'both') && driver_of(d).personal !== true)
-			bad('scope', `scope: '${d.scope}' requires a driver that supports personal accounts`);
+		if (d.scope === 'personal' && driver_of(d).personal !== true)
+			bad('scope', "scope: 'personal' requires a driver that supports personal accounts");
 		if (typeof d.driver !== 'string') {
 			const { name: driver, ...contract } = d.driver;
 			if (Object.hasOwn(DRIVERS, driver))

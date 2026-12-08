@@ -1,8 +1,13 @@
 // Connection lifecycle finite-state machine shared by connection cards, Settings and Envoys.
-// Every card resolves deterministically to one phase, one status badge and one primary CTA button.
+// Every card resolves deterministically to one phase, one status badge and one primary CTA button, lists only its page's
+// kind of integration, and summarizes a connected account's health from what the host already keeps.
 import { Option, Schema } from 'effect';
 import { InstanceState, type InstanceStatus } from '@norbital-ai/host-api';
+import type { IntegrationScope } from '../decl/runtime/integration.ts';
 import type { Json } from '../decl/values.ts';
+import type { SyncHealth } from '../engine/sync/health-schema.ts';
+import type { IntegrationOffer } from '../protocol/schema.ts';
+import type { Delivery } from '../shell/settings/data.ts';
 
 /**
  * The lifecycle phases of a connection card:
@@ -264,3 +269,161 @@ export function resolveConnectionState(input: ConnectionFsmInput): ConnectionSna
 		}
 	};
 }
+
+/**
+ * The definitions a connections page lists, only its own kind: the personal page the member's own accounts (`named`: what
+ * their policies grant, else the accounts they hold), the workspace page the workspace's accounts and the definitions
+ * declared for it. A definition of the other kind is never listed, whatever a page names.
+ */
+export function listedConnections(
+	scope: IntegrationScope,
+	offers: readonly Pick<IntegrationOffer, 'integration' | 'scope' | 'declared'>[],
+	rows: readonly { readonly integration: string }[],
+	named: readonly string[] | undefined
+): readonly string[] {
+	const own = new Set(offers.filter((offer) => offer.scope === scope).map((offer) => offer.integration));
+	const candidates =
+		named ??
+		(scope === 'personal'
+			? rows.map((row) => row.integration)
+			: [
+					...rows.map((row) => row.integration),
+					...offers.filter((offer) => offer.declared === true).map((offer) => offer.integration)
+				]);
+	return [...new Set(candidates)].filter((name) => own.has(name));
+}
+
+// what `sys_integration.status` keeps beside its link state: when that state began, and its syncs' worst health with
+// when each failing sync began failing (`engine/sync/read.ts` settle)
+const StoredHealthSchema = Schema.Struct({
+	since: Schema.optionalKey(Schema.String),
+	health: Schema.optionalKey(
+		Schema.Struct({
+			state: Schema.Literals(['ready', 'attention']),
+			code: Schema.optionalKey(Schema.String),
+			message: Schema.optionalKey(Schema.String)
+		})
+	),
+	failing: Schema.optionalKey(Schema.Record(Schema.String, Schema.String))
+});
+
+/** One health fact's value: the card formats instants in the viewer's locale. */
+export type HealthValue =
+	| { readonly kind: 'instant'; readonly at: string }
+	| { readonly kind: 'count'; readonly count: number }
+	| { readonly kind: 'seconds'; readonly seconds: number }
+	| { readonly kind: 'text'; readonly text: string };
+/** What a health fact is about: the account's link, its syncs, or its sends over the last day. */
+export type HealthGroup = 'connection' | 'sync' | 'sends';
+/** One line of a connection's health details: an English `label` for `t(...)` and its value. */
+export type HealthFact = { readonly group: HealthGroup; readonly label: string; readonly value: HealthValue };
+/** The card's one line: what is wrong first, else what the account last did. */
+export type HealthLine =
+	| { readonly kind: 'sync_failing'; readonly since: string | null }
+	| { readonly kind: 'sends_failed'; readonly count: number }
+	| { readonly kind: 'sends_retrying'; readonly count: number }
+	| { readonly kind: 'sent'; readonly count: number }
+	| { readonly kind: 'healthy'; readonly since: string | null };
+/** A connected account's health: a tone for its dot, one line, and the facts its details list. */
+export type ConnectionHealth = {
+	readonly tone: Extract<ConnectionTone, 'success' | 'warning' | 'destructive'>;
+	readonly line: HealthLine;
+	readonly facts: readonly HealthFact[];
+};
+/** What a connected account's health is read from; nothing here is tracked for the card alone. */
+export type ConnectionHealthInput = {
+	/** The row's durable `sys_integration.status`: when its link state began, its syncs' `health` and `failing`. */
+	readonly stored: Json | null | undefined;
+	/** The live link status, once the host answered. */
+	readonly live: InstanceStatus | null;
+	/** Its outbound deliveries over the last day, where the page reads them (an administrator's Settings). */
+	readonly delivery?: Delivery | undefined;
+	/** Its syncs' read and write health, once the details asked for it. */
+	readonly sync?: SyncHealth | undefined;
+};
+
+/**
+ * A connected account's health: a failing sync first, then failed and retrying sends, else what it sent or how long it has
+ * been connected. Its facts hold only what is known: a sync's facts once it has read, written or failed.
+ */
+export function connectionHealth(input: ConnectionHealthInput): ConnectionHealth {
+	const stored =
+		input.stored === null || input.stored === undefined
+			? null
+			: Option.getOrNull(Schema.decodeUnknownOption(StoredHealthSchema)(input.stored));
+	const since = input.live?.since ?? stored?.since ?? null;
+	const health = stored?.health;
+	const failingSince =
+		Object.values(stored?.failing ?? {}).toSorted((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
+	const sync = input.sync;
+	const synced =
+		sync !== undefined &&
+		(sync.last_read_at !== null ||
+			sync.pending + sync.dead + sync.failed > 0 ||
+			sync.initialization !== null);
+	const sends = input.delivery;
+	const facts: HealthFact[] = [
+		...(since === null ? [] : [fact('connection', 'Connected since', { kind: 'instant', at: since })]),
+		...(health?.state === 'attention'
+			? [
+					...(failingSince === null
+						? []
+						: [fact('sync', 'Failing since', { kind: 'instant', at: failingSince })]),
+					fact('sync', 'Error', { kind: 'text', text: health.message ?? health.code ?? 'Needs attention' })
+				]
+			: []),
+		...(sync === undefined || !synced
+			? []
+			: [
+					...(sync.last_read_at === null
+						? []
+						: [fact('sync', 'Last read', { kind: 'instant', at: sync.last_read_at })]),
+					...(sync.lag_seconds === null
+						? []
+						: [fact('sync', 'Read lag', { kind: 'seconds', seconds: Math.max(0, Math.round(sync.lag_seconds)) })]),
+					...(sync.last_change_at === null
+						? []
+						: [fact('sync', 'Last change', { kind: 'instant', at: sync.last_change_at })]),
+					...(sync.last_hint_at === null
+						? []
+						: [fact('sync', 'Last webhook', { kind: 'instant', at: sync.last_hint_at })]),
+					fact('sync', 'Pending writes', { kind: 'count', count: sync.pending }),
+					fact('sync', 'Failed writes', { kind: 'count', count: sync.failed }),
+					fact('sync', 'Dead letters', { kind: 'count', count: sync.dead }),
+					...(sync.initialization === null
+						? []
+						: [
+								fact('sync', 'Initial sync', {
+									kind: 'text',
+									text: sync.initialization.message ?? 'Initial sync could not finish.'
+								})
+							])
+				]),
+		...(sends === undefined
+			? []
+			: [
+					fact('sends', 'Sent', { kind: 'count', count: sends.sent }),
+					fact('sends', 'Queued', { kind: 'count', count: sends.pending }),
+					fact('sends', 'Retrying', { kind: 'count', count: sends.retrying }),
+					fact('sends', 'Failed', { kind: 'count', count: sends.failed }),
+					fact('sends', 'Skipped', { kind: 'count', count: sends.skipped }),
+					...(sends.nextRetry === null
+						? []
+						: [fact('sends', 'Next retry', { kind: 'instant', at: sends.nextRetry })]),
+					...(sends.lastError === null
+						? []
+						: [fact('sends', 'Last error', { kind: 'text', text: sends.lastError })])
+				])
+	];
+	if (health?.state === 'attention')
+		return { tone: 'destructive', line: { kind: 'sync_failing', since: failingSince }, facts };
+	if (sends !== undefined && sends.failed > 0)
+		return { tone: 'destructive', line: { kind: 'sends_failed', count: sends.failed }, facts };
+	if (sends !== undefined && sends.retrying > 0)
+		return { tone: 'warning', line: { kind: 'sends_retrying', count: sends.retrying }, facts };
+	if (sends !== undefined && sends.sent > 0)
+		return { tone: 'success', line: { kind: 'sent', count: sends.sent }, facts };
+	return { tone: 'success', line: { kind: 'healthy', since }, facts };
+}
+
+const fact = (group: HealthGroup, label: string, value: HealthValue): HealthFact => ({ group, label, value });

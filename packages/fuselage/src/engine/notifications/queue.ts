@@ -6,6 +6,11 @@ export const NOTICE_DELIVER = 'notifications.deliver';
 export const NOTICE_PUSH = 'fuselage.push';
 export const NOTICE_MAIL = 'fuselage.mail';
 export const NOTICE_SMS = 'fuselage.sms';
+/** SQL: member `u` has an address mail reaches (no RFC 2606 placeholder domain). */
+export const MAILABLE =
+	"u.email IS NOT NULL AND u.email <> '' AND lower(split_part(u.email, '@', 2)) !~ '(^|\\.)(invalid|example|test|localhost|example\\.(com|net|org))$'";
+/** SQL: member `u` has a mobile number a text reaches (E.164). */
+export const TEXTABLE = "u.phone IS NOT NULL AND u.phone ~ '^\\+[1-9][0-9]{7,14}$'";
 
 /** A notice and the delivery jobs for its actual inserted rows share one captured statement. */
 export function noticePiece(c: Chain, name: string, statement: string): string {
@@ -15,10 +20,8 @@ export function noticePiece(c: Chain, name: string, statement: string): string {
 	for (const [automation, where] of Object.entries({
 		[NOTICE_DELIVER]: "coalesce(n.image->'recipient'->>'channel', 'inbox') <> 'inbox' AND n.member IS NULL",
 		[NOTICE_PUSH]: "coalesce(n.image->'recipient'->>'channel', 'inbox') = 'inbox' AND EXISTS (SELECT 1 FROM fus_push_subscriptions)",
-		[NOTICE_MAIL]:
-			"coalesce(n.image->'recipient'->>'channel', 'inbox') = 'inbox' AND (n.image->'recipient'->>'email')::boolean IS TRUE AND n.member IS NOT NULL AND EXISTS (SELECT 1 FROM sys_user u WHERE u.id = n.member AND u.active AND u.email IS NOT NULL AND u.email <> '' AND lower(split_part(u.email, '@', 2)) !~ '(^|\\.)(invalid|example|test|localhost|example\\.(com|net|org))$')",
-		[NOTICE_SMS]:
-			"coalesce(n.image->'recipient'->>'channel', 'inbox') = 'inbox' AND (n.image->'recipient'->>'sms')::boolean IS TRUE AND n.member IS NOT NULL AND EXISTS (SELECT 1 FROM sys_user u WHERE u.id = n.member AND u.active AND u.phone IS NOT NULL AND u.phone ~ '^\\+[1-9][0-9]{7,14}$')"
+		[NOTICE_MAIL]: `coalesce(n.image->'recipient'->>'channel', 'inbox') = 'inbox' AND (n.image->'recipient'->>'email')::boolean IS TRUE AND n.member IS NOT NULL AND EXISTS (SELECT 1 FROM sys_user u WHERE u.id = n.member AND u.active AND ${MAILABLE})`,
+		[NOTICE_SMS]: `coalesce(n.image->'recipient'->>'channel', 'inbox') = 'inbox' AND (n.image->'recipient'->>'sms')::boolean IS TRUE AND n.member IS NOT NULL AND EXISTS (SELECT 1 FROM sys_user u WHERE u.id = n.member AND u.active AND ${TEXTABLE})`
 	}))
 		enqueue(c, {
 			select: `SELECT ${c.p(automation)}::text AS automation, jsonb_build_object('ids', jsonb_agg(n.id)) AS input,

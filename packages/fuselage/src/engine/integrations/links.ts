@@ -19,8 +19,6 @@ import {
 import { SecureRandom } from 'effect/crypto';
 import { bindingsAt } from '../query/reader.ts';
 import {
-	allows_personal,
-	allows_workspace,
 	driver_name,
 	driver_of,
 	scope_of,
@@ -1148,20 +1146,18 @@ export const integration_links = (
 						([integration, definition]): IntegrationOffer => {
 							const custom = !Object.hasOwn(SYSTEM.integrations, integration);
 							const declaredEntry = declaredConnections.get(integration);
-							const isConversation = conversational(definition);
+							const scope = scope_of(definition);
 							return {
 								integration,
 								driver: driver_name(definition),
 								...(declaredEntry === undefined ? {} : { title: declaredEntry.title }),
 								description: declaredEntry?.description ?? definition.description,
-								scope: scope_of(definition),
+								scope,
 								custom,
-								declared:
-									allows_workspace(definition) && (custom || declaredEntry !== undefined),
+								declared: scope === 'workspace' && (custom || declaredEntry !== undefined),
 								configuration: definition.configuration ?? {},
-								conversation: isConversation,
-								personal: allows_personal(definition) ? offered(definition, true) : [],
-								workspace: allows_workspace(definition) ? offered(definition, false) : []
+								conversation: conversational(definition),
+								providers: offered(definition, scope === 'personal')
 							};
 						}
 					);

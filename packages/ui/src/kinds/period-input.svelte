@@ -1,11 +1,78 @@
 <!--
 @component
-Edits a date period (inclusive) or an instant period (closed-open), both ends picked in `precision`.
+Edits a date period (inclusive) or an instant period (closed-open), both ends picked in `precision`. An instant period
+picked by the hour or minute opens on its times: a wheel for each end, with a day stepper (and the calendar behind its
+day) to move the end across days.
 -->
 <script lang="ts" module>
+	import type { CalendarDate, Time, ZonedDateTime } from '@internationalized/date';
 	import type { UiContext } from '../client/contract.js';
 	import type { Value } from './kind.js';
 	import type { Precision } from './precision.js';
+
+	/** An instant period's ends while their times are picked, in the viewer's zone. */
+	export type PeriodEnds = {
+		readonly start: ZonedDateTime | undefined;
+		readonly end: ZonedDateTime | undefined;
+	};
+	/** One end of a period. */
+	export type PeriodEnd = 'start' | 'end';
+	const ENDS: readonly PeriodEnd[] = ['start', 'end'];
+
+	const atTime = (day: ZonedDateTime, hour: number, minute: number) =>
+		day.set({ hour, minute, second: 0, millisecond: 0 });
+
+	/** The end, or else its time of day next after the start: an end at or before the start runs into the next day. */
+	export function follow(
+		start: ZonedDateTime | undefined,
+		end: ZonedDateTime | undefined
+	): ZonedDateTime | undefined {
+		if (start === undefined || end === undefined || end.compare(start) > 0) return end;
+		const same = atTime(start, end.hour, end.minute);
+		return same.compare(start) > 0 ? same : same.add({ days: 1 });
+	}
+
+	/** Where an end stands, or rests while empty: the start on this hour of `now`'s day, the end an hour after the start. */
+	export function resting(ends: PeriodEnds, which: PeriodEnd, now: ZonedDateTime): ZonedDateTime {
+		const hour = atTime(now, now.hour, 0);
+		return which === 'start'
+			? (ends.start ?? ends.end?.subtract({ hours: 1 }) ?? hour)
+			: (ends.end ?? (ends.start ?? hour).add({ hours: 1 }));
+	}
+
+	/** A time picked for one end, on that end's day: the other end stays, unless the end would no longer follow the start. */
+	export function withTime(
+		ends: PeriodEnds,
+		which: PeriodEnd,
+		time: Time,
+		now: ZonedDateTime
+	): PeriodEnds {
+		const at = atTime(resting(ends, which, now), time.hour, time.minute);
+		return which === 'start'
+			? { start: at, end: follow(at, ends.end) }
+			: { start: ends.start, end: follow(ends.start, at) };
+	}
+
+	/** One end moved by whole days: the start carries the end (the period keeps its length); the end moves alone, never to or before the start. */
+	export function withDays(
+		ends: PeriodEnds,
+		which: PeriodEnd,
+		days: number,
+		now: ZonedDateTime
+	): PeriodEnds {
+		const at = resting(ends, which, now).add({ days });
+		return which === 'start'
+			? { start: at, end: ends.end?.add({ days }) }
+			: { start: ends.start, end: follow(ends.start, at) };
+	}
+
+	/** One end moved to a day picked on the calendar, as stepping there would (a date's `compare` counts the days between). */
+	export const withDay = (
+		ends: PeriodEnds,
+		which: PeriodEnd,
+		day: CalendarDate,
+		now: ZonedDateTime
+	): PeriodEnds => withDays(ends, which, day.compare(resting(ends, which, now)), now);
 
 	/** A date period `{ from, to | null }` (inclusive) or an instant period `{ start, end | null }` (closed-open). */
 	export type PeriodInputProps = {
@@ -36,7 +103,15 @@ Edits a date period (inclusive) or an instant period (closed-open), both ends pi
 <script lang="ts">
 	import { Result } from 'effect';
 	import Icon from '@iconify/svelte';
-	import { getLocalTimeZone, parseAbsolute, type DateValue } from '@internationalized/date';
+	import {
+		getLocalTimeZone,
+		now,
+		parseAbsolute,
+		toCalendarDate,
+		toTime,
+		ZonedDateTime as Zoned,
+		type DateValue
+	} from '@internationalized/date';
 	import { create_calendar, create_date_field, type CalendarRange } from '../behaviors/index.js';
 	import { cn, narrowViewport, ui_text, use_controls } from '../primitives/utils.js';
 	import CalendarGrid from './calendar-grid.svelte';
@@ -46,6 +121,7 @@ Edits a date period (inclusive) or an instant period (closed-open), both ends pi
 	import { format, value_object } from './kind.js';
 	import { datePrecision, unitEnd, unitNext, unitStart, type DatePrecision } from './precision.js';
 	import Show from './show.svelte';
+	import TimeWheel from './time-wheel.svelte';
 	import UnitPicker from './unit-picker.svelte';
 	import { fieldPopoverAlignment } from './popover-alignment.svelte.js';
 
@@ -131,6 +207,13 @@ Edits a date period (inclusive) or an instant period (closed-open), both ends pi
 	let unitPick = $state<UnitRangePick>({ _tag: 'start', from: null });
 	let placeholder = $state<DateValue | undefined>();
 
+	/** Both ends as typed or picked at a time, stored as the kind stores them. */
+	function emitTimes(next: { start: DateValue | undefined; end: DateValue | undefined }) {
+		const from = dateText(of, next.start && snapHour(next.start, precision)),
+			to = dateText(of, next.end && snapHour(next.end, precision));
+		on_change(from === null && to === null ? null : { [a]: from, [b]: to });
+	}
+
 	function change(next: { start: DateValue | undefined; end: DateValue | undefined }) {
 		if (picker && next.start !== undefined && next.end === undefined) return;
 		if (days !== null) {
@@ -140,9 +223,7 @@ Edits a date period (inclusive) or an instant period (closed-open), both ends pi
 			);
 			return;
 		}
-		const from = dateText(of, next.start && snapHour(next.start, precision)),
-			to = dateText(of, next.end && snapHour(next.end, precision));
-		on_change(from === null && to === null ? null : { [a]: from, [b]: to });
+		emitTimes(next);
 	}
 
 	const startField = create_date_field({
@@ -160,6 +241,43 @@ Edits a date period (inclusive) or an instant period (closed-open), both ends pi
 		disabled: () => disabled,
 		on_change: (end) => change({ start: range.start, end })
 	});
+
+	const zoned = (s: string | null) => {
+		const at = dateValue('instant', s);
+		return at instanceof Zoned ? at : undefined;
+	};
+	/** The ends the time wheels edit, each on its own (an end with no start still shows). */
+	const ends = $derived<PeriodEnds>({ start: zoned(str(v[a])), end: zoned(str(v[b])) });
+	/** The moment the times opened: where empty ends rest. */
+	let openedAt = $state(now(getLocalTimeZone()));
+	/** The end whose day the calendar is picking, if any. */
+	let dayPick = $state<PeriodEnd | null>(null);
+	let dayPlaceholder = $state<DateValue | undefined>();
+	const dayCalendar = create_calendar({
+		mode: 'single',
+		value: () => (dayPick === null ? undefined : toCalendarDate(resting(ends, dayPick, openedAt))),
+		placeholder: () => dayPlaceholder,
+		on_placeholder_change: (next) => (dayPlaceholder = next),
+		locale: () => locale,
+		disabled: () => disabled,
+		min: () =>
+			dayPick === 'end' && ends.start !== undefined ? toCalendarDate(ends.start) : undefined,
+		on_select: (picked) => {
+			if (dayPick === null) return;
+			emitTimes(withDay(ends, dayPick, toCalendarDate(picked), openedAt));
+			dayPick = null;
+		}
+	});
+	const dayText = (at: ZonedDateTime) =>
+		new Intl.DateTimeFormat(locale, {
+			weekday: 'short',
+			day: 'numeric',
+			month: 'short',
+			...(at.year === openedAt.year ? {} : { year: 'numeric' }),
+			timeZone: at.timeZone
+		}).format(at.toDate());
+	const STEP =
+		'grid size-7 [--hit-target:2rem] place-items-center rounded-control text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50';
 
 	const calendar = create_calendar({
 		mode: 'range',
@@ -261,7 +379,10 @@ Edits a date period (inclusive) or an instant period (closed-open), both ends pi
 	<Popover.Root
 		bind:open={calendarOpen}
 		on_open_change={(open) => {
-			if (open) calendar.reset_pending();
+			if (open) {
+				calendar.reset_pending();
+				openedAt = now(getLocalTimeZone());
+			}
 		}}
 	>
 		{#if picker}
@@ -308,9 +429,9 @@ Edits a date period (inclusive) or an instant period (closed-open), both ends pi
 				<Popover.Trigger
 					{disabled}
 					class="ml-auto grid size-6 [--hit-target:1.5rem] place-items-center rounded-control text-muted-foreground hover:bg-accent hover:text-foreground"
-					aria-label={t('openCalendar')}
+					aria-label={t(days === null ? 'pickTimes' : 'openCalendar')}
 				>
-					<Icon icon="lucide:calendar-range" class="size-4" />
+					<Icon icon={days === null ? 'lucide:clock' : 'lucide:calendar-range'} class="size-4" />
 				</Popover.Trigger>
 			</div>
 		{/if}
@@ -321,8 +442,79 @@ Edits a date period (inclusive) or an instant period (closed-open), both ends pi
 			collision_padding={narrowViewport.current ? 0 : 8}
 			align={calendarAlignment.current}
 			class="w-auto max-w-[calc(100vw-1rem)] p-3 max-sm:max-w-[100vw] max-sm:p-0"
+			on_open_auto_focus={() => {
+				if (days === null)
+					requestAnimationFrame(() =>
+						calendarContent
+							?.querySelector<HTMLElement>('[data-wheel]')
+							?.focus({ preventScroll: true })
+					);
+			}}
 		>
-			<CalendarGrid {calendar} {locale} range />
+			{#if days === null}
+				<div class="flex flex-wrap justify-center gap-4 max-sm:p-3" data-period-times>
+					{#each ENDS as which (which)}
+						{@const at = ends[which]}
+						{@const rest = resting(ends, which, openedAt)}
+						{@const back = withDays(ends, which, -1, openedAt)[which]}
+						<div class="grid justify-items-center gap-2" data-period-end={which}>
+							<span class="text-xs text-muted-foreground">{t(which === 'start' ? 'from' : 'to')}</span>
+							<div class="flex items-center gap-0.5">
+								<button
+									type="button"
+									class={STEP}
+									aria-label={t('previousDay')}
+									disabled={disabled || back === undefined || back.compare(rest) === 0}
+									data-day-step="-1"
+									onclick={() => emitTimes(withDays(ends, which, -1, openedAt))}
+								>
+									<Icon icon="lucide:chevron-left" class="size-3.5" />
+								</button>
+								<Popover.Root
+									open={dayPick === which}
+									on_open_change={(open) => {
+										dayPick = open ? which : null;
+										dayPlaceholder = undefined;
+									}}
+								>
+									<Popover.Trigger
+										{disabled}
+										class={cn(
+											'h-7 min-w-24 rounded-control px-2 text-xs font-medium tabular-nums hover:bg-accent',
+											at === undefined && 'text-muted-foreground'
+										)}
+										title={t('openCalendar')}
+										data-period-day={which}>{dayText(rest)}</Popover.Trigger
+									>
+									<Popover.Content side_offset={4} class="w-auto p-3">
+										<CalendarGrid calendar={dayCalendar} {locale} />
+									</Popover.Content>
+								</Popover.Root>
+								<button
+									type="button"
+									class={STEP}
+									aria-label={t('nextDay')}
+									{disabled}
+									data-day-step="1"
+									onclick={() => emitTimes(withDays(ends, which, 1, openedAt))}
+								>
+									<Icon icon="lucide:chevron-right" class="size-3.5" />
+								</button>
+							</div>
+							<TimeWheel
+								aria-label={t(which === 'start' ? 'from' : 'to')}
+								value={at === undefined ? undefined : toTime(at)}
+								rest={toTime(rest)}
+								precision={precision === 'hour' ? 'hour' : 'minute'}
+								{disabled}
+								on_change={(time) => emitTimes(withTime(ends, which, time, openedAt))}
+							/>
+						</div>
+					{/each}
+				</div>
+			{:else}
+				<CalendarGrid {calendar} {locale} range />
+			{/if}
 		</Popover.Content>
 	</Popover.Root>
 {/if}

@@ -481,6 +481,24 @@ export const ScriptTraceEntry = Schema.Struct({
 	summary: Schema.optionalKey(Schema.String)
 });
 export type ScriptTraceEntry = typeof ScriptTraceEntry.Type;
+/** The built-in models whose writes set the workspace up: a card for one is never allowed for the session. */
+const SETUP_MODELS = ['sys_team', 'sys_envoy', 'sys_envoy_channel', 'sys_integration', 'sys_workspace'];
+/**
+ * Whether a card's "Allow similar" may grant its permission scope (`act:a.create,b.update`, `run:…`, `settings:…`) for
+ * the rest of the session: never an automation start, an administrator's settings change, or a write to the setup
+ * models. The engine expands a grant and the panel offers the button by this one rule.
+ */
+export const sessionScoped = (scope: string): boolean =>
+	!scope.startsWith('run:') &&
+	!scope.startsWith('settings:') &&
+	!(
+		scope.startsWith('act:') &&
+		scope
+			.slice(4)
+			.split(',')
+			.map((callable) => callable.trim())
+			.some((callable) => SETUP_MODELS.includes(callable.slice(0, callable.lastIndexOf('.'))))
+	);
 /** One transcript row as the agent panel shows it (`pending` awaits a triage decision); a held call (`state: 'confirm'`) carries the call it would make. */
 export const AgentRow = Schema.Struct({
 	id: Schema.String,
@@ -756,7 +774,8 @@ const MarkNotices = Schema.Union([
 	Schema.Struct({ all: Schema.Literal(true) }),
 	Schema.Struct({ ids: Schema.Array(Schema.String) })
 ]);
-const SetNotificationPreferences = Schema.Struct({
+/** A staff member's own notice preferences, each key left out unchanged: the channel and whether approval requests reach them there. */
+export const SetNotificationPreferences = Schema.Struct({
 	channel: Schema.optionalKey(NotificationChannel),
 	approvals: Schema.optionalKey(Schema.Boolean)
 });
@@ -818,8 +837,8 @@ export type OwnCall = typeof OwnCall.Type;
 
 // ── integration offers: a definition's providers as the shell offers them ──
 /**
- * One definition a member may connect (`GET /__fuselage/integrations`): its providers for a member's own account
- * (`personal`) and for a workspace instance (`workspace`), each possibly empty on this host.
+ * One definition a member may connect (`GET /__fuselage/integrations`): whose accounts it makes (`scope`) and the
+ * providers this host offers for them, possibly none.
  */
 export const IntegrationOffer = Schema.Struct({
 	integration: Schema.String,
@@ -827,18 +846,17 @@ export const IntegrationOffer = Schema.Struct({
 	/** Explicit display title declared in `+workspace.ts` `connections` for built-in workspace connections. */
 	title: Schema.optionalKey(Schema.String),
 	description: Schema.String,
-	/** Where instances may be created (`'workspace'`, `'personal'`, or `'both'`). */
-	scope: Schema.optionalKey(IntegrationScope),
+	/** The workspace's accounts (Settings → Integrations → Connections) or each member's own (`/connections`), never both. */
+	scope: IntegrationScope,
 	/** `true` for workspace-declared integrations (`src/integration/`), `false` for Fuselage built-ins. */
 	custom: Schema.optionalKey(Schema.Boolean),
 	/** `true` when declared as a workspace connection (`src/integration/*` non-personal or listed in `workspace.connections`). */
 	declared: Schema.optionalKey(Schema.Boolean),
 	/** Runtime configuration fields declared on the integration definition. */
 	configuration: Schema.optionalKey(Schema.Record(Schema.String, KindSchema)),
-	/** It carries a conversation, so an envoy can answer on it. */
+	/** It carries a conversation, so an envoy can answer on a workspace account of it. */
 	conversation: Schema.Boolean,
-	personal: listOf(ProviderChoice),
-	workspace: listOf(ProviderChoice)
+	providers: listOf(ProviderChoice)
 });
 export type IntegrationOffer = typeof IntegrationOffer.Type;
 

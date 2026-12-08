@@ -1,27 +1,32 @@
 import { Clock, Effect, Option, PubSub, Result, Schema } from 'effect';
 import type { Json } from '../../../decl/values.ts';
 import { FuselageError } from '../../../protocol/errors.ts';
+import { applyWorkspaceSettings, WorkspaceSettingsOp } from '../../../shell/settings/data.ts';
+import { Audit } from '../../audit.ts';
+import { audited, auditContext } from '../../audit-operation.ts';
 import { exposed } from '../../access/authority.ts';
 import { decode_acts } from '../../callables/parse.ts';
 import type { Authority } from '../../contracts.ts';
-import { inviteMany } from '../../identity/members.ts';
 import { layers } from '../../manifest.ts';
 import { lower_read } from '../../query/engine.ts';
+import { retentionState } from '../../runs/retention.ts';
 import { RUN_VIEW_COLUMNS, RunViewRow, run_view, runPending } from '../../runs/rows.ts';
 import { iso, schedule_due_at } from '../../runs/time.ts';
 import { isList, isObj } from '../json.ts';
+import { agentSettings } from '../settings.ts';
 import type { AgentEngine as Engine } from '../index.ts';
 import { outputLayers, readOutputs, receipt, requestId } from './helpers.ts';
 import type { Jobs } from './jobs.ts';
 import { readAs, StoredReadBack } from './read.ts';
 import {
+	AdminSettingsInput,
 	AUTOMATION,
 	CLOSED,
 	Decide,
-	InviteInput,
 	RunInput,
 	WHOLE_ROWS,
 	WriteInput,
+	type AdminSetting,
 	type ToolContext
 } from './types.ts';
 
@@ -224,7 +229,46 @@ export const connectionFact = Effect.fnUntraced(function* (e: Pick<Engine, 'db'>
 	return row === undefined ? { error: `No connection '${id}'.` } : connectionOf(row);
 });
 
-const PERFORMED = ['act', 'run', 'decide', 'invite'] as const;
+/** Why `set_agent` refuses a spending limit: the administrator alone sets one. */
+const SPENDING = 'Spending limits are set by an administrator in Settings → Organization → Assistant, never here.';
+
+/**
+ * The Settings page's operation a `settings` call of `ADMIN_SETTINGS` makes. `set_agent` and `set_retention` take only
+ * the keys they change, the rest kept as stored; `set_agent` takes no spending limit.
+ */
+export const settingsOp = Effect.fn('AgentTool.settingsOp')(function* (
+	db: Engine['db'],
+	op: AdminSetting,
+	input: Json
+) {
+	const names = (keys: readonly string[], given: Json | undefined) =>
+		isObj(given) && keys.some((key) => Object.hasOwn(given, key));
+	if (
+		op === 'set_agent' &&
+		isObj(input) &&
+		(names(['monthly', 'member', 'policies'], input) || names(['monthly', 'task'], input['system']))
+	)
+		return yield* Effect.fail(FuselageError.make('invalid_input', 'decode', SPENDING));
+	const merged: Json = !isObj(input)
+		? input
+		: op === 'set_agent'
+			? yield* Effect.map(agentSettings(db), (stored) => ({
+					...stored,
+					...input,
+					system: { ...stored.system, ...(isObj(input['system']) ? input['system'] : {}) }
+				}))
+			: op === 'set_retention'
+				? yield* Effect.map(retentionState(db), ({ settings }) => ({ ...settings, ...input }))
+				: input;
+	return yield* Schema.decodeUnknownEffect(
+		WorkspaceSettingsOp,
+		CLOSED
+	)({ op, input: merged }).pipe(
+		Effect.mapError((error) => FuselageError.make('invalid_input', 'decode', error.message))
+	);
+});
+
+const PERFORMED = ['act', 'run', 'decide', 'settings'] as const;
 
 export const performed = (name: string): name is (typeof PERFORMED)[number] =>
 	PERFORMED.some((operation) => operation === name);
@@ -247,23 +291,28 @@ export const perform = Effect.fn('AgentTool.perform')(function* (
 		)(payload).pipe(
 			Effect.mapError((error) => FuselageError.make('invalid_input', 'decode', error.message))
 		);
-	if (operation === 'invite') {
+	if (operation === 'settings') {
+		const identity = x.engine.identity;
 		if (
-			x.engine.identity === undefined ||
+			identity === undefined ||
 			!x.authority.admin ||
 			x.authority.actor.kind !== 'member' ||
 			x.authority.actor.external
 		)
-			return { error: 'Only an active workspace administrator may invite members.' };
-		const decoded = yield* decode(InviteInput);
-		const result = yield* inviteMany(
-			x.engine.identity,
-			{ ...x.authority, agent: { conversation: x.conv.id } },
-			decoded.members
-		);
-		const records = result.ids.map((id) => ({ model: 'sys_invitation', id }));
+			return { error: 'Only an active workspace administrator changes workspace settings.' };
+		const { op, input } = yield* decode(AdminSettingsInput);
+		const change = yield* settingsOp(x.engine.db, op, input);
+		const authority = { ...x.authority, agent: { conversation: x.conv.id } };
+		// audited as the Settings page's own operation (`POST /settings`): one event, the identity writes inside it
+		const output = yield* audited(
+			identity.db,
+			{ category: 'identity', action: change.op, ...auditContext(authority, change) },
+			applyWorkspaceSettings(identity, x.engine.manifest, authority, change)
+		).pipe(Effect.provideService(Audit, identity.audit ?? (yield* Audit)));
+		if (output === null || !('ids' in output)) return { kind: 'committed', output };
+		const records = output.ids.map((id) => ({ model: 'sys_invitation', id }));
 		x.receipts.push({ outcome: 'committed', callable: 'sys_invitation.create', records });
-		return { kind: 'committed', records, output: result };
+		return { kind: 'committed', records, output };
 	}
 	if (operation === 'decide') {
 		const d = yield* decode(Decide);

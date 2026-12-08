@@ -293,8 +293,9 @@ layer(workspace, { excludeTestServices: true })('an approval flow in the policy 
 						unread: 1,
 						requests: [{ id: rejected, status: 'Rejected' }]
 					});
+					// the reviewer's alert of the rejected request stays; the erased record's went with it
 					expect(reviewer.value()).toMatchObject({
-						rows: [],
+						rows: [{ title: expect.stringMatching(/^Approval needed/) }],
 						requests: [{ id: rejected, status: 'Rejected' }]
 					});
 					expect(yield* held(id)).toBeUndefined();

@@ -9,7 +9,7 @@ export const RETENTION_KEY = 'retention';
 export const RETENTION_PASS_KEY = 'retention.pass';
 
 /** The settings and the last pass's day (`null` before the first), in one read. */
-export const retentionState = (db: TenantDbShape) =>
+export const retentionState = (db: Pick<TenantDbShape, 'one'>) =>
 	db
 		.one(Schema.Struct({ settings: Schema.fromJsonString(Retention), pass: Schema.NullOr(Schema.String) }), {
 			text: `SELECT coalesce((SELECT value FROM sys_config WHERE key = '${RETENTION_KEY}'), '{}') AS settings,

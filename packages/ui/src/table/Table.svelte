@@ -2856,7 +2856,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 							{msg(text, 'table.copy')}
 						</Button>
 					{/snippet}
-				</SelectionBar>{:else}<span class="px-1 tabular-nums" data-range>{range}</span>{/if}
+				</SelectionBar>{:else}<span class="px-1 whitespace-nowrap tabular-nums" data-range>{range}</span>{/if}
 			{#if selected.size === 0 && (cellRangeSummary !== null || activeCell !== null)}
 				{@const cellCount = cellRangeSummary?.count ?? 1}
 				{@const metrics = cellRangeSummary?.metrics ?? []}

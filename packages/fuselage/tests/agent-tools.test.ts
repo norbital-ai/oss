@@ -56,6 +56,7 @@ import {
 } from '../src/engine/agent/tools.ts';
 import { compile_authority } from '../src/engine/access/authority.ts';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
+import { setNotificationPreferences } from '../src/engine/notifications/preferences.ts';
 import { credentials } from '../src/engine/integrations/credentials.ts';
 import { Secrets } from '../src/engine/secrets.ts';
 import { layered, type EngineManifest } from '../src/engine/manifest.ts';
@@ -181,10 +182,11 @@ const ctx = (
 			calls = Context.get(native, Callables),
 			approvals = Context.get(native, Approvals),
 			files = Context.get(native, Files);
+		const tenant = TenantDb.typed({ ...db, ...engine.db });
 		const x: ToolContext = {
 			engine: {
 				manifest: m,
-				db: TenantDb.typed({ ...db, ...engine.db }),
+				db: tenant,
 				live: Context.get(native, Live),
 				calls: {
 					...calls,
@@ -247,6 +249,9 @@ const ctx = (
 			history: () => Effect.succeed([]),
 			heard: Effect.never,
 			notify: () => Effect.succeed({ reached: [], missing: [] }),
+			preferences: (who, input) =>
+				setNotificationPreferences(tenant, true, who, input, '2026-09-26T00:00:00.000Z'),
+			aiModels: Effect.succeed({ models: [{ id: 'model-a' }], deciders: { models: [{ id: 'fast-a' }] } }),
 			subagent: {
 				task: () => Effect.succeed({ id: 'child', running: false }),
 				read: () => Effect.succeed(null),
@@ -1649,6 +1654,87 @@ describe('reading the source is every staff member’s; changing it is an admini
 				});
 			})
 	);
+	it.effect('an administrator reads the teams and invitations a setting names; a member reads the teams alone', () =>
+		Effect.gen(function* () {
+			const admin = yield* ctx(),
+				team = randomUUID();
+			yield* admin.engine.db.write({
+				text: `INSERT INTO sys_team (id, name) VALUES ($1, 'Field crew')`,
+				params: [team]
+			});
+			const request = { sys_team: { where: { id: { eq: team } }, fields: ['name'] } };
+			expect(yield* result(admin, 'read', { request: { ...request, sys_invitation: { limit: 1 } } })).toMatchObject({
+				result: { sys_team: { rows: [{ id: team, name: 'Field crew' }], total: 1 }, sys_invitation: { rows: [] } }
+			});
+			const staff = yield* ctx({
+				authority: yield* compile_authority(manifest, { actor: member().actor, policies: [], admin: false }, 'm')
+			});
+			expect(yield* result(staff, 'read', { request })).toMatchObject({
+				result: { sys_team: { rows: [{ id: team, name: 'Field crew' }] } }
+			});
+			expect(yield* result(staff, 'read', { request: { sys_invitation: {} } })).toEqual({
+				result: { error: expect.stringContaining("You read no 'sys_invitation'") }
+			});
+			yield* admin.engine.db.write({ text: 'DELETE FROM sys_team WHERE id = $1', params: [team] });
+		})
+	);
+});
+describe('settings: one\'s own notices at once, workspace settings an in-app administrator\'s', () => {
+	it.effect('sets the asker\'s own notice preferences with no card, and no one else\'s', () =>
+		Effect.gen(function* () {
+			const me = randomUUID(),
+				other = randomUUID(),
+				x = yield* ctx({ authority: member({ id: me }) });
+			yield* x.engine.db.write({
+				text: `INSERT INTO sys_user (id, email, name) VALUES ($1, $2, 'Me'), ($3, $4, 'Other')`,
+				params: [me, `${me}@acme.co`, other, `${other}@acme.co`]
+			});
+			const stored = x.engine.db.rows(
+				Schema.Struct({ member: Schema.String, channel: Schema.String, approvals: Schema.Boolean }),
+				{
+					text: 'SELECT member, channel, approvals FROM fus_notification_preferences WHERE member IN ($1, $2)',
+					params: [me, other]
+				}
+			);
+			expect(yield* result(x, 'settings', { op: 'notifications', input: { approvals: true } })).toEqual({
+				result: { channel: 'email', approvals: true }
+			});
+			expect(yield* stored).toEqual([{ member: me, channel: 'email', approvals: true }]);
+			// its input names no member: another person's preferences are beyond it
+			expect(
+				yield* result(x, 'settings', { op: 'notifications', input: { member: other, approvals: false } })
+			).toEqual({ result: { error: expect.stringContaining('member') } });
+			// text messages need a mobile number on the account, which only the account page verifies
+			expect(yield* result(x, 'settings', { op: 'notifications', input: { channel: 'sms' } })).toEqual({
+				result: { error: 'Add a mobile number to your account before using SMS notifications.' }
+			});
+			expect(yield* stored).toEqual([{ member: me, channel: 'email', approvals: true }]);
+			// a member changes no workspace setting
+			expect(yield* result(x, 'settings', { op: 'assign_team', input: { id: other, team: null } })).toEqual({
+				result: { error: 'Only a workspace administrator changes workspace settings.' }
+			});
+			yield* x.engine.db.write({ text: 'DELETE FROM sys_user WHERE id IN ($1, $2)', params: [me, other] });
+		})
+	);
+	it.effect('is offered to an in-app staff member alone: never a system agent, a sub-agent or an envoy', () =>
+		Effect.gen(function* () {
+			const has = { source: false, delegation: false };
+			expect(fixedTools('staff', false, has).map((tool) => tool.name)).toContain('settings');
+			for (const audience of ['system', 'channel', 'member'] as const)
+				expect(fixedTools(audience, false, has).map((tool) => tool.name)).not.toContain('settings');
+			expect((yield* catalogue(yield* ctx())).api).toContain('readonly settings:');
+			for (const [audience, child] of [
+				['system', false],
+				['channel', false],
+				['member', false],
+				['staff', true]
+			] as const) {
+				expect((yield* catalogue(yield* ctx({ audience, child }))).api).not.toContain('readonly settings:');
+				expect(yield* names(yield* ctx({ audience, child }))).not.toContain('settings');
+			}
+			expect(yield* names(yield* ctx({ inApp: false }))).not.toContain('settings');
+		})
+	);
 });
 describe('describe_workspace', () => {
 	const lab: EngineManifest = {
@@ -1894,6 +1980,35 @@ it.effect(
 			expect(yield* result(x, 'describe_workspace', { names: ['system'] })).toEqual({
 				result: expect.stringContaining('mcp: none')
 			});
+			// each envoy with its settings and revision, and each channel binding a card may update or delete
+			const envoy = randomUUID(),
+				instance = randomUUID(),
+				binding = randomUUID();
+			yield* x.engine.db.write({
+				text: `INSERT INTO sys_integration (id, integration, name) VALUES ($1, 'telegram', 'Desk')`,
+				params: [instance]
+			});
+			yield* x.engine.db.write({
+				text: `INSERT INTO sys_envoy (id, name, task, triage) VALUES ($1, 'Front desk', 'Greet guests', true)`,
+				params: [envoy]
+			});
+			yield* x.engine.db.write({
+				text: `INSERT INTO sys_envoy_channel (id, envoy, integration, group_messages) VALUES ($1, $2, $3, 'all')`,
+				params: [binding, envoy, instance]
+			});
+			const system = yield* described(x, 'system');
+			expect(system).toContain(
+				`envoys: [{"id":"${envoy}","name":"Front desk","audience":"private","task":"Greet guests","policies":[],"group_messages":"mention_or_reply","delegation":"disabled","triage":true,"dm":"union","active":true,"revision":1}]`
+			);
+			expect(system).toContain(
+				`envoy channels: [{"id":"${binding}","envoy":"${envoy}","integration":"${instance}","scope":null,"group_messages":"all","active":true,"revision":1}]`
+			);
+			// the Assistant's and retention's current values, and the models a setting may name
+			expect(system).toContain('assistant: {"system1":null,"system2":null,"models":[],"system":{"automations":true}}');
+			expect(system).toContain("System 1 models: fast-a\nSystem 2 and members' models: model-a");
+			expect(system).toContain('retention: {"every_days":1,"hour":3,"notifications_days":30,"runs_days":90}');
+			yield* x.engine.db.write({ text: 'DELETE FROM sys_envoy WHERE id = $1', params: [envoy] });
+			yield* x.engine.db.write({ text: 'DELETE FROM sys_integration WHERE id = $1', params: [instance] });
 			const ordinary = yield* ctx({ authority: member() });
 			expect(yield* result(ordinary, 'describe_workspace', { names: ['system'] })).toEqual({
 				result: 'system: nothing you may set up.'
@@ -3746,7 +3861,7 @@ describe('a sub-agent', () => {
 					'act',
 					'run',
 					'decide',
-					'invite',
+					'settings',
 					'page',
 					'connect',
 					'download'
@@ -3792,7 +3907,7 @@ describe('a sub-agent', () => {
 					'act',
 					'run',
 					'decide',
-					'invite',
+					'settings',
 					'page',
 					'connect',
 					'download'
@@ -4585,14 +4700,14 @@ describe('connect: the agent makes the connection, the person pairs it on a card
 			const una = '0199a000-0000-4000-8000-0000000c0a01';
 			const x = yield* ctx({ turn: 'connect-mine', authority: member({ admin: true, id: una }) }, { manifest: layered(manifest) });
 			yield* user(x, una, 'una@example.test', true);
-			const held = Schema.decodeUnknownSync(Held)(yield* result(x, 'connect', { integration: 'email', owner: 'me' }));
+			const held = Schema.decodeUnknownSync(Held)(yield* result(x, 'connect', { integration: 'personal_email', owner: 'me' }));
 			expect(yield* row(x, held.input.instance)).toEqual([
-				{ integration: 'email', owner: una }
+				{ integration: 'personal_email', owner: una }
 			]);
 			// there is no way to name someone else as the owner
 			expect(
 				yield* result(x, 'connect', {
-					integration: 'email',
+					integration: 'personal_email',
 					owner: '0199a000-0000-4000-8000-0000000c0a02'
 				})
 			).toEqual({

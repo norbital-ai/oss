@@ -1,4 +1,4 @@
-<!-- @component Built-in Fuselage Shell route `/connections`: personal accounts synced for the signed-in member. -->
+<!-- @component Built-in Fuselage Shell route `/connections`: the signed-in member's own accounts (personal integrations only). -->
 <script lang="ts">
 	import type { ShellPageContext } from '../runtime.ts';
 	import Connections from '../../page/Connections.svelte';
@@ -19,7 +19,7 @@
 	title={t('My connections')}
 	icon="concept:integrations"
 	banner={integrationsBanner}
-	description={t('Personal accounts synced for you. They never send messages on your behalf.')}
+	description={t('Your own accounts: you connect them, and they sync for you alone. They never send messages on your behalf.')}
 >
 	<Connections {ctx} scope="personal" translate={t} />
 </SystemPage>

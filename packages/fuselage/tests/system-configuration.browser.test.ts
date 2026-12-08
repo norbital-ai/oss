@@ -101,9 +101,9 @@ it.each(['secret', 'key', 'mcp', 'integration'] as const)(
 						integration: 'erp',
 						driver: 'http' as const,
 						description: 'Fixture ERP',
+						scope: 'workspace' as const,
 						conversation: false,
-						personal: [],
-						workspace: status.providers ?? []
+						providers: status.providers ?? []
 					}
 				]),
 			integration: (instance: string) => ({
@@ -894,11 +894,11 @@ it('envoys render as plugin cards with the shared FSM and channel-card creation 
 						name: 'whatsapp',
 						driver: 'whatsapp',
 						description: 'WhatsApp channel',
-						scope: 'both' as const,
+						scope: 'workspace' as const,
 						custom: false,
 						declared: true,
 						conversation: true,
-						personal: true,
+						personal: false,
 						sends: true,
 						syncs: false,
 						configuration: {}
@@ -967,12 +967,11 @@ it('envoys render as plugin cards with the shared FSM and channel-card creation 
 					integration: 'whatsapp',
 					driver: 'whatsapp' as const,
 					description: 'WhatsApp channel',
-					scope: 'both' as const,
+					scope: 'workspace' as const,
 					custom: false,
 					declared: true,
 					conversation: true,
-					personal: [],
-					workspace: [
+					providers: [
 						{
 							id: 'baileys',
 							name: 'WhatsApp',

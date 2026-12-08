@@ -22,6 +22,7 @@ import { storedField, storedRowSql } from '../db/stored.ts';
 import { jsonArray } from './shared.ts';
 export { SYNC_SEED };
 import { decodeConfiguration, definitionOf } from '../integrations/instances.ts';
+import { scope_of } from '../../decl/runtime/integration.ts';
 import { catalog_of } from '../access/pred.ts';
 import { null_row_sql, q } from '@norbital-ai/store';
 /** A seed pack's decoded `pack.json`: its name, hash, starting automations, row counts per model and asset list. */
@@ -45,7 +46,9 @@ const IDENTITY_COLUMNS = {
 } satisfies Record<(typeof IDENTITY)[number], readonly string[]>;
 /**
  * A pack's teams are its workspace's starting teams: each holds declared policies and sits under a team of the same pack,
- * and a seeded member's `team` is one of them. An instance seed is a run-time instance of a defined integration. Credentials and envoy deployment are configured at runtime, never seeded.
+ * and a seeded member's `team` is one of them. An instance seed is a run-time instance of a defined integration, of its one
+ * kind: a workspace integration's has no owner, a personal one's names its member. Credentials and envoy deployment are
+ * configured at runtime, never seeded.
  * The seeded instances come back as they are stored: their configuration decoded, its defaults filled.
  */
 export function decode_identity(m: EngineManifest, rows: Pack['rows']): Pack['rows'] {
@@ -100,6 +103,12 @@ export function decode_identity(m: EngineManifest, rows: Pack['rows']): Pack['ro
 		const def =
 			definitionOf(m, String(row['integration'])) ??
 			fail(`no integration '${String(row['integration'])}' is defined`);
+		if ((scope_of(def) === 'personal') !== ((row['owner'] ?? null) !== null))
+			fail(
+				scope_of(def) === 'personal'
+					? `'${String(row['integration'])}' is a personal integration: its instance names its member as owner`
+					: `'${String(row['integration'])}' is a workspace integration: its instance has no owner`
+			);
 		const configuration = decodeConfiguration(def, row['configuration'] ?? {});
 		return 'problem' in configuration
 			? fail(configuration.problem)

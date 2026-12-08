@@ -389,14 +389,16 @@ describe('notifications from durable model effects', () => {
 					text: 'SELECT count(*)::int FROM fus_approval_effect WHERE request=$1::uuid', params: [saved.request_id]
 				})).toBe(1);
 				expect((yield* f.t.run_due()).failed).toEqual([]);
-				expect(yield* f.notes()).toEqual([]);
+				// only the approver's alert of the request, named by its record: the held write's effect waits for the decision
+				const alert = { title: `Approval needed · held-${decision}`, member: recipient };
+				expect(yield* f.notes()).toEqual([alert]);
 				expect(yield* Context.get(f.context, Approvals).decide({ request_id: saved.request_id, decision,
 					reason: 'Reviewed', authority: reviewer, now: f.t.clock.now() })).toMatchObject({ kind: 'decided' });
 				expect((yield* f.t.run_due()).failed).toEqual([]);
 				// the effect's own notice, once, beside the requester's decision notice
 				expect(yield* f.notes()).toEqual(decision === 'approve'
-					? [{ title: 'Approved order', member: recipient }, { title: 'Approved · held-approve', member: requester }]
-					: [{ title: 'Rejected · held-reject', member: requester }]);
+					? [alert, { title: 'Approved order', member: recipient }, { title: 'Approved · held-approve', member: requester }]
+					: [alert, { title: 'Rejected · held-reject', member: requester }]);
 				expect(yield* f.t.db.value(Schema.Number, {
 					text: 'SELECT count(*)::int FROM fus_approval_effect WHERE request=$1::uuid', params: [saved.request_id]
 				})).toBe(0);
@@ -567,6 +569,73 @@ describe('notifications from durable model effects', () => {
 				text: expect.stringContaining('/inbox?record=orders/')
 			});
 			expect(sent.some((m) => 'to' in m && m.to === 'quiet@acme.io')).toBe(false);
+		}))
+	);
+
+	it.live('alerts approvers who never set their preferences in the inbox and by email; one who turned alerts off is not', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const sent: TransportMessage[] = [];
+			const transport: Transport['Service'] = {
+				send: Effect.fn(function* (message) {
+					sent.push(message);
+					return { provider_id: `${message._tag}-${sent.length}` };
+				})
+			};
+			const quiet = '0199a000-0000-7000-8000-000000000024';
+			const f = yield* setup('function* () {}', undefined, transport);
+			yield* f.t.db.write({
+				text: `UPDATE sys_user SET email = 'default-approver@acme.io' WHERE id = $1`,
+				params: [recipient]
+			});
+			yield* f.t.db.write({
+				text: `INSERT INTO sys_user(id,name,email,kind,team,admin) VALUES ($1,'Quiet Reviewer','quiet@acme.io','staff','reviewers',false)`,
+				params: [quiet]
+			});
+			yield* f.t.db.write({
+				text: `INSERT INTO fus_notification_preferences(member,channel,approvals) VALUES ($1,'email',false)`,
+				params: [quiet]
+			});
+			const saved = (yield* f.writes.acts(one_act(f.request('default-alert-order', author)))).outcome;
+			if (saved.kind !== 'pending_approval') throw new Error(JSON.stringify(saved));
+			yield* f.t.run_due();
+
+			expect(yield* f.notes()).toEqual([{ title: 'Approval needed · default-alert-order', member: recipient }]);
+			expect(sent).toHaveLength(1);
+			expect(sent[0]).toMatchObject({
+				_tag: 'Mail',
+				to: 'default-approver@acme.io',
+				subject: expect.stringContaining('Approval needed'),
+				link: expect.stringContaining('/inbox?record=orders/')
+			});
+		}))
+	);
+
+	it.live('texts an approver who never set their preferences and has only a mobile number, as their account menu shows', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const sent: TransportMessage[] = [];
+			const transport: Transport['Service'] = {
+				sms: true,
+				send: Effect.fn(function* (message) {
+					sent.push(message);
+					return { provider_id: `${message._tag}-${sent.length}` };
+				})
+			};
+			const f = yield* setup('function* () {}', undefined, transport);
+			yield* f.t.db.write({
+				text: `UPDATE sys_user SET phone = '+6591234569' WHERE id = $1`,
+				params: [recipient]
+			});
+			const saved = (yield* f.writes.acts(one_act(f.request('phone-alert-order', author)))).outcome;
+			if (saved.kind !== 'pending_approval') throw new Error(JSON.stringify(saved));
+			yield* f.t.run_due();
+
+			expect(yield* f.notes()).toEqual([{ title: 'Approval needed · phone-alert-order', member: recipient }]);
+			expect(sent).toHaveLength(1);
+			expect(sent[0]).toMatchObject({
+				_tag: 'Sms',
+				to: '+6591234569',
+				text: expect.stringContaining('/inbox?record=orders/')
+			});
 		}))
 	);
 });

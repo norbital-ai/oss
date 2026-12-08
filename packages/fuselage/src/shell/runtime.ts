@@ -714,6 +714,8 @@ export function shell_fuselage(
 				}),
 			/** A definition's own setup component (`integration/<name>/+integration.svelte`), loaded only when its UI opens. */
 			integration_setup: (name: string) => options.integration_setups?.[name]?.load,
+			/** An instance's sync health (last read, lag, pending and stopped writes), for whoever may manage it. */
+			integration_sync_health: (instance: string) => api.instance_sync_health(instance),
 			/** Personal integration definitions this caller may connect in `/connections` or `<Connections scope="personal" />`. */
 			personal_connections: boot.personal_connections ?? [],
 			/** The path of an app page, optionally opening a record: `fuselage.href(app, page?, record?)`. */

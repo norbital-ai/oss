@@ -3,8 +3,9 @@ export type { CalendarEvent } from '@norbital-ai/host-api';
 // One path-bound integration per `src/integration/<name>/+integration.ts`.
 // A definition is the connection only: one driver (a Fuselage kind or one it declares), its typed configuration and
 // credential, OAuth, the HTTP base and auth, webhook verification and handler, a request rate and an inline `test` body.
-// What a connection exchanges is declared on the models it syncs (`model(…).syncs`, `./sync.ts`). Fuselage's conversation
-// definitions (whatsapp, email, telegram, slack, discord, wechat, chat) and built-in `github` (`http`) are this same declaration in its system layer.
+// What a connection exchanges is declared on the models it syncs (`model(…).syncs`, `./sync.ts`). Fuselage's workspace
+// conversation definitions (whatsapp, email, telegram, slack, discord, wechat, chat), its personal ones (personal_email,
+// personal_whatsapp) and built-in `github` (`http`) are this same declaration in its system layer.
 import type { Actor, Handle } from '../access/actor.ts';
 import { Record as EffectRecord, Schema } from 'effect';
 import { FieldData } from '../field-data.ts';
@@ -338,18 +339,22 @@ export type RequesterOf<D> = Requester<IntegrationSpecOf<D>>;
 /** An instance's decoded configuration for definition `D`: every defaulted field present, an `optional` one without a default absent or null. */
 export type ConfigurationOf<D> = ConfigurationIn<IntegrationSpecOf<D>>;
 
-/** Where instances of an integration may be created: workspace-owned (`owner = null`), member-owned (`owner = me`), or both. */
-export const IntegrationScope = Schema.Literals(['workspace', 'personal', 'both']);
+/**
+ * Whose instances of an integration are: the workspace's (`owner = null`: one shared account an administrator sets up) or
+ * each member's own (`owner = me`: set up by that member). Never both: a shared account and a member's own are different
+ * integrations, labelled and listed apart.
+ */
+export const IntegrationScope = Schema.Literals(['workspace', 'personal']);
 export type IntegrationScope = typeof IntegrationScope.Type;
 /** The effective scope of an integration definition (`'workspace'` when omitted). */
 export const scope_of = (def: Pick<IntegrationSpec, 'scope'>): IntegrationScope =>
 	def.scope ?? 'workspace';
 /** Whether a member may create a personal (`owner != null`) instance of `def`. */
 export const allows_personal = (def: Pick<IntegrationSpec, 'scope' | 'driver'>): boolean =>
-	driver_of(def).personal === true && (scope_of(def) === 'personal' || scope_of(def) === 'both');
+	scope_of(def) === 'personal' && driver_of(def).personal === true;
 /** Whether an administrator may create a workspace (`owner = null`) instance of `def`. */
 export const allows_workspace = (def: Pick<IntegrationSpec, 'scope'>): boolean =>
-	scope_of(def) === 'workspace' || scope_of(def) === 'both';
+	scope_of(def) === 'workspace';
 
 // ── the literal ──
 type HttpAuth<C> =
@@ -358,7 +363,7 @@ type HttpAuth<C> =
 export const IntegrationSpec = Schema.Struct({
 	description: Schema.String,
 	driver: DriverSpec,
-	/** Whether instances are workspace-owned (`'workspace'`, default), member-owned (`'personal'`), or `'both'`. */
+	/** Whether instances are the workspace's (`'workspace'`, default) or each member's own (`'personal'`), never both. */
 	scope: Schema.optionalKey(IntegrationScope),
 	/** Safe settings each instance edits at run time (with history), decoded against these fields. */
 	configuration: Schema.optionalKey(Schema.Record(Schema.String, FieldData)),
@@ -543,8 +548,9 @@ export type Integration<N extends string, S> = {
 };
 
 /**
- * `src/integration/<name>/+integration.ts`: one external system's connection: its driver, `scope` (`'workspace'`, default,
- * `'personal'` for member-owned accounts on `personal`-capable drivers, or `'both'`), configuration, credential,
+ * `src/integration/<name>/+integration.ts`: one external system's connection: its driver, `scope` (`'workspace'`, default:
+ * one shared account an administrator connects; or `'personal'`: each member's own account on a `personal`-capable
+ * driver, never both), configuration, credential,
  * OAuth client, HTTP base and auth, webhook verification and handler, and request `rate`, with an optional `test` body
  * run when an instance is paired. Its durable instances (connections) are runtime `sys_integration` rows made by people or the
  * agent; source never declares one, and a release neither provisions nor deletes them. Each row's configuration is

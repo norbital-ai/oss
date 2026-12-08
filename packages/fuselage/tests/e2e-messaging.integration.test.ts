@@ -385,12 +385,15 @@ describe('connections through the engine entry', () => {
 					yield* t.run_due();
 					const [rows] = yield* t.db.read([
 						{
-							text: `SELECT member, title, link->>'model' AS c, read_at FROM sys_notification WHERE link->>'model' = 'orders' ORDER BY member`,
+							text: `SELECT member, title, link->>'model' AS c, read_at FROM sys_notification WHERE link->>'model' = 'orders' ORDER BY member, title`,
 							params: []
 						}
 					]);
+					// the workspace's own notice beside the native alert every approver gets by default
 					expect(present(rows).rows).toEqual([
+						{ member: 'u-fay', title: 'Approval needed · desk', c: 'orders', read_at: null },
 						{ member: 'u-fay', title: 'Awaiting your decision', c: 'orders', read_at: null },
+						{ member: 'u-fin', title: 'Approval needed · desk', c: 'orders', read_at: null },
 						{ member: 'u-fin', title: 'Awaiting your decision', c: 'orders', read_at: null }
 					]);
 				})

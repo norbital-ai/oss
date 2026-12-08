@@ -3,6 +3,7 @@ import { Deferred, Effect, Option, Schema } from 'effect';
 import { type Sql, uuidv7 } from '@norbital-ai/host-api';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
+import type { SetNotificationPreferences } from '../../protocol/schema.ts';
 import type { Bindings } from '../contracts.ts';
 import {
 	cancel as cancelMessage,
@@ -13,6 +14,7 @@ import {
 import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
 import { sql } from '../db/sql.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
+import { setNotificationPreferences } from '../notifications/preferences.ts';
 import { leaseUntil } from '../queue.ts';
 import { isDeliverableEmail } from '../runs/mail.ts';
 import { next_due } from '../runs/queue.ts';
@@ -453,6 +455,14 @@ ON CONFLICT (conversation, member) DO UPDATE SET channel = excluded.channel, cre
 		return { reached, missing } satisfies NotifySubscription;
 	});
 
+	/** Sets `member`'s own notice preferences (the `settings` tool's `notifications`), as their account page does. */
+	const preferences = Effect.fn('Agents.preferences')(function* (
+		member: string,
+		input: typeof SetNotificationPreferences.Type
+	) {
+		return yield* setNotificationPreferences(db, sms, member, input, (yield* bindings).now);
+	});
+
 	const confirmations = new Map<string, Set<Deferred.Deferred<void>>>();
 	const withConfirmation = <A, E, R>(conversationId: string, work: Effect.Effect<A, E, R>) =>
 		Effect.acquireUseRelease(
@@ -592,6 +602,7 @@ ON CONFLICT (conversation, member) DO UPDATE SET channel = excluded.channel, cre
 		closeJob,
 		jobsDied,
 		subscribe,
+		preferences,
 		withConfirmation,
 		declinePending,
 		modelRows

@@ -23,7 +23,7 @@ Your capabilities are exactly the tools offered in this conversation; each tool 
 | Group | Does |
 | --- | --- |
 | `read`, `act` | one read request (including `$runs`, `$approvals`, `$logs`, `$audit`, `history`, `approvals`) or one atomic verb map under native verdicts/approvals |
-| `run`, `decide`, `invite`, `sync` | start an automation, decide an approval, invite members, or run a model's file sync (import, template, export) |
+| `run`, `decide`, `settings`, `sync` | start an automation, decide an approval, change the person's own notices or (administrators) workspace settings and invitations, or run a model's file sync (import, template, export) |
 | `read_file`, `read_output` | read/grep/crop conversation, message attachment (`sys_conversation.inputs`), record or `reference` repository files; the whole of a result the transcript cut, by its call id |
 | `history`, `read_messages`, `geocode`, `document`, `download` | prior conversations, channel messages across permitted `sys_message` connections/threads (with `id`, delivery timeline & `files`), places, file generation, media fetch |
 | `workspace_logs`, `workspace_history` | staff: a preview's runtime log; commits, diffs, merges, builds and Versions |
@@ -43,7 +43,7 @@ Your capabilities are exactly the tools offered in this conversation; each tool 
 
 ## Native system configuration
 
-Administrators inspect `describe_workspace { names: ['system'] }`, perform known record writes or invitations via `run_js` (`tools.act` / `tools.invite`), and use the direct `connect` tool to present a private credential card for integration setup or pairing.
+Administrators inspect `describe_workspace { names: ['system'] }`, perform known record writes, invitations or workspace settings via `run_js` (`tools.act` / `tools.settings`), and use the direct `connect` tool to present a private credential card for integration setup or pairing.
 
 - Configure envoy and integration instance separately via `tools.act`, then call `connect` for pairing.
 - Direct administrators to native Settings for secrets, API keys, and MCP server credentials — never collect secrets/API keys in chat, tool args or source (sealed store only; bodies read `Config.Redacted(name)`).

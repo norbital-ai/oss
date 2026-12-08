@@ -41,6 +41,8 @@ expectTypeOf<IntegrationName>().toEqualTypeOf<
 	| 'discord'
 	| 'github'
 	| 'wechat'
+	| 'personal_email'
+	| 'personal_whatsapp'
 >();
 // a definition name is no instance
 expectTypeOf<IntegrationOf<'kingdee'>>().toBeNever();
@@ -249,8 +251,8 @@ policy({
 // @ts-expect-error only declared sync reads are startable
 policy({ description: 'x', grants: {}, capabilities: { syncs: ['products.stock'] } });
 
-// integration.scope and policy.capabilities.personal_connections
-expectTypeOf<PersonalIntegrationName>().toEqualTypeOf<'calendar' | 'whatsapp' | 'email'>();
+// integration.scope and policy.capabilities.personal_connections: a definition is the workspace's or each member's, never both
+expectTypeOf<PersonalIntegrationName>().toEqualTypeOf<'calendar' | 'personal_whatsapp' | 'personal_email'>();
 expectTypeOf<WorkspaceIntegrationName>().toEqualTypeOf<
 	| 'erp'
 	| 'kingdee'
@@ -265,19 +267,28 @@ expectTypeOf<WorkspaceIntegrationName>().toEqualTypeOf<
 	| 'wechat'
 >();
 integration('calendar', { description: 'x', driver: 'calendar', scope: 'personal' });
+// @ts-expect-error there is no 'both': a shared mailbox and members' own are two definitions
 integration('support_mail', { description: 'x', driver: 'email', scope: 'both' });
 // @ts-expect-error HTTP driver does not support personal accounts
 integration('erp', { description: 'x', driver: 'http', scope: 'personal' });
 // @ts-expect-error database driver does not support personal accounts
-integration('kingdee', { description: 'x', driver: 'sqlserver', scope: 'both' });
+integration('kingdee', { description: 'x', driver: 'sqlserver', scope: 'personal' });
 policy({
 	description: 'x',
 	grants: {},
-	capabilities: { personal_connections: ['whatsapp', 'email', 'calendar'] }
+	capabilities: { personal_connections: ['personal_whatsapp', 'personal_email', 'calendar'] }
+});
+// @ts-expect-error the built-in whatsapp is the workspace's number; a member's own is personal_whatsapp
+policy({ description: 'x', grants: {}, capabilities: { personal_connections: ['whatsapp'] } });
+workspace({
+	tz: 'UTC',
+	locale: 'en',
+	// @ts-expect-error a personal integration is never a workspace connection
+	connections: [{ type: 'personal_email', title: 'My mail', description: 'A member’s own mailbox.' }]
 });
 // @ts-expect-error workspace-only integrations cannot be granted as personal connections
 policy({ description: 'x', grants: {}, capabilities: { personal_connections: ['kingdee'] } });
-// @ts-expect-error custom email without scope: 'personal' | 'both' defaults to workspace
+// @ts-expect-error custom email without scope: 'personal' is the workspace's
 policy({ description: 'x', grants: {}, capabilities: { personal_connections: ['support_mail'] } });
 // @ts-expect-error telegram is workspace-only
 policy({ description: 'x', grants: {}, capabilities: { personal_connections: ['telegram'] } });

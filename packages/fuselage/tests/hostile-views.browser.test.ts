@@ -189,6 +189,8 @@ for (const anywhere of [true, false])
 					faults.push(...oversize(target, value, '[data-part=board] [data-board-card]', { height: 200 }));
 					faults.push(...oversize(target, value, '[data-table-list] > li', { height: 120 }));
 					faults.push(...oversize(target, value, '[data-filter-chip]', { width, height: 28 }));
+					// a footer's range is one line: a selectable table's bar is a size container, which has no width of its own
+					faults.push(...oversize(target, value, '[data-range]', { height: 28 }));
 					// a heading is one line and no wider than the cells under it may grow; a card list never scrolls sideways
 					faults.push(...oversize(target, value, '[data-part=table] thead th', { width: Math.max(440, width / 2), height: 44 }));
 					for (const list of target.querySelectorAll<HTMLElement>('[data-table-list]'))

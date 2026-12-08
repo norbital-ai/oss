@@ -835,7 +835,17 @@ for (const width of WIDTHS)
 						name: value,
 						description: value,
 						providers: status.providers ?? [],
-						instance: { id: 'erp', status: { state, account: value, error: value, detail: value } },
+						instance: {
+							id: 'erp',
+							status: {
+								state,
+								account: value,
+								error: value,
+								detail: value,
+								health: { state: 'attention', message: value },
+								failing: { 'orders.sync.erp': '2026-12-01T00:00:00.000Z' }
+							}
+						},
 						client: () => ({
 							...integration_client('erp'),
 							status: () => Effect.succeed(status),
@@ -843,6 +853,15 @@ for (const width of WIDTHS)
 						}),
 						on_delete: () => Effect.void,
 						presentation: 'inline' as const,
+						delivery: {
+							sent: 1,
+							pending: 0,
+							retrying: 0,
+							failed: 1,
+							skipped: 0,
+							nextRetry: null,
+							lastError: value
+						},
 						t
 					},
 					{ width: 360 }
@@ -852,8 +871,18 @@ for (const width of WIDTHS)
 				await settled(target);
 				expect(misrendered(target)).toEqual([]);
 				expect(sideways(target)).toEqual([]);
-				// a card in a grid of cards: its name, account, description and error are clamped
+				// a card in a grid of cards: its name, account, description, error and health line are clamped
 				expect(box(card).height).toBeLessThanOrEqual(260);
+				if (state === 'connected') {
+					// its health details hold the sync's error and the last send error in their place
+					required(card.querySelector<HTMLButtonElement>('[data-connection-health]')).click();
+					await expect.poll(() => document.querySelector('[data-connection-health-details]')).not.toBeNull();
+					const details = required(document.querySelector<HTMLElement>('[data-connection-health-details]'));
+					await settled(target);
+					expect(misrendered(details)).toEqual([]);
+					expect(sideways(details)).toEqual([]);
+					document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+				}
 				required(card.querySelector<HTMLButtonElement>('[data-manage]')).click();
 				await expect.poll(() => card.querySelector('[data-connector-panel]')).not.toBeNull();
 				await settled(target);

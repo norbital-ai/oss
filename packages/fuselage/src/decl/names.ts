@@ -102,13 +102,13 @@ export type IntegrationSpecOf<D> = D extends keyof Definitions
 /** The declared scope of integration definition `D` (`'workspace'` when omitted). */
 type IntegrationScopeOf<D> =
 	IntegrationSpecOf<D> extends { scope: infer S extends string } ? S : 'workspace';
-/** Integration definitions a member may connect as a personal account (`scope: 'personal' | 'both'`). */
+/** Integration definitions a member connects as their own account (`scope: 'personal'`). */
 export type PersonalIntegrationName = {
-	[D in IntegrationName]: IntegrationScopeOf<D> extends 'personal' | 'both' ? D : never;
+	[D in IntegrationName]: IntegrationScopeOf<D> extends 'personal' ? D : never;
 }[IntegrationName];
-/** Integration definitions an administrator may connect for the workspace (`scope: 'workspace' | 'both'`). */
+/** Integration definitions an administrator connects for the workspace (`scope: 'workspace'`, the default). */
 export type WorkspaceIntegrationName = {
-	[D in IntegrationName]: IntegrationScopeOf<D> extends 'workspace' | 'both' ? D : never;
+	[D in IntegrationName]: IntegrationScopeOf<D> extends 'workspace' ? D : never;
 }[IntegrationName];
 declare const definition: unique symbol;
 /** A `sys_integration` id known to be an instance of definition `D`: what an FK pinned to `D` holds. */

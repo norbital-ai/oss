@@ -37,7 +37,7 @@ import {
 } from '@norbital-ai/host-api';
 import { AGENT_LIMITS, callKey, FIXED, type AgentHostConfig } from '../src/engine/agent/index.ts';
 import { conversationRow, transcriptRow } from '../src/engine/agent/schema.ts';
-import { saveAgentSettings, SYSTEM_AGENTS } from '../src/engine/agent/settings.ts';
+import { agentSettings, saveAgentSettings, SYSTEM_AGENTS } from '../src/engine/agent/settings.ts';
 import { COMPACT_FORMAT, RESULT_BYTES, STATE_NOTE } from '../src/engine/agent/context.ts';
 import { requestEvidence } from '../src/engine/agent/request.ts';
 import type { MessageRow } from '../src/engine/agent/schema.ts';
@@ -626,11 +626,14 @@ const quotes = (t: Kit, title: string) =>
 	});
 
 describe('in-app turns', () => {
-	it.live('the invite tool holds native invitations for the administrator and confirms once', () =>
+	it.live('settings holds native invitations for the administrator and confirms once', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { agent, user, authority, t } = yield* setup([
-					useJs('invite', { members: [{ email: 'invited-by-norbius@example.test', team: 'rep' }] }),
+					useJs('settings', {
+						op: 'inviteMany',
+						input: { invitations: [{ email: 'invited-by-norbius@example.test', team: 'rep' }] }
+					}),
 					say('Invitation created.')
 				]);
 				const ann = yield* user('invite-admin', { admin: true });
@@ -668,6 +671,110 @@ describe('in-app turns', () => {
 						yield* agent.confirm(held.id, true, yield* authority(ann)).pipe(Effect.flip)
 					).toMatchObject({ _tag: 'AgentRefusal' });
 				expect(yield* invitations).toHaveLength(1);
+			})
+		)
+	);
+	it.live('a settings change or a team write is never allowed for the session: each waits for its own card', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const bob = { id: '' };
+				const setAdmin =
+					(admin: boolean): Step =>
+					(request) =>
+						useJs('settings', { op: 'setAdmin', input: { id: bob.id, admin } })(request);
+				const { agent, user, authority, t } = yield* setup([
+					setAdmin(true),
+					say('Bob administers.'),
+					setAdmin(false),
+					say('Asked.'),
+					useJs('act', { acts: { 'sys_team.create': [{ name: 'Night crew' }] } }),
+					say('Team made.'),
+					useJs('act', { acts: { 'sys_team.create': [{ name: 'Day crew' }] } }),
+					say('Asked.')
+				]);
+				const ann = yield* user('session-admin', { admin: true });
+				bob.id = yield* user('session-bob');
+				const c = yield* agent.start({ owner: ann });
+				const card = (text: string) =>
+					Effect.gen(function* () {
+						yield* agent.post({ conversation: c, as: { member: ann }, text });
+						yield* agent.drain(c);
+						return (yield* agent.transcript(c)).find((row) => row.state === 'confirm');
+					});
+				const admin = t.db.rows(Schema.Struct({ admin: Schema.Boolean }), {
+					text: 'SELECT admin FROM sys_user WHERE id = $1',
+					params: [bob.id]
+				});
+				const first = required(yield* card('Make Bob an administrator'));
+				expect(first.meta).toMatchObject({ tag: 'confirm', scope: 'settings:setAdmin' });
+				yield* agent.confirm(first.id, true, yield* authority(ann), { session: true });
+				yield* agent.drain(c);
+				expect(yield* admin).toEqual([{ admin: true }]);
+				// "Allow similar" granted nothing: the next change waits for its own card
+				const again = required(yield* card('Undo that'));
+				expect(again.meta).toMatchObject({ scope: 'settings:setAdmin' });
+				yield* agent.confirm(again.id, false, yield* authority(ann));
+				yield* agent.drain(c);
+				expect(yield* admin).toEqual([{ admin: true }]);
+				const team = required(yield* card('Make a night crew team'));
+				expect(team.meta).toMatchObject({ scope: 'act:sys_team.create' });
+				yield* agent.confirm(team.id, true, yield* authority(ann), { session: true });
+				yield* agent.drain(c);
+				expect((yield* card('And a day crew'))?.meta).toMatchObject({ scope: 'act:sys_team.create' });
+				expect(
+					yield* t.db.rows(Schema.Struct({ name: Schema.String }), {
+						text: `SELECT name FROM sys_team WHERE name IN ('Night crew', 'Day crew')`,
+						params: []
+					})
+				).toEqual([{ name: 'Night crew' }]);
+			})
+		)
+	);
+	it.live("an Assistant change keeps the spending limits and names a listed model; a member's is refused", () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { agent, user, authority, t } = yield* setup([
+					useJs('settings', { op: 'set_agent', input: { monthly: 1000 } }),
+					useJs('settings', { op: 'set_agent', input: { system2: 'no-such-model' } }),
+					useJs('settings', { op: 'set_agent', input: { system2: 'default', system: { automations: false } } }),
+					say('Set.'),
+					useJs('settings', { op: 'set_retention', input: { runs_days: 30 } }),
+					say('Refused.')
+				]);
+				const before = yield* agentSettings(t.db);
+				yield* Effect.addFinalizer(() => saveAgentSettings(t.db, before).pipe(Effect.orDie));
+				yield* saveAgentSettings(t.db, { ...before, monthly: 50 });
+				const ann = yield* user('assistant-admin', { admin: true });
+				const c = yield* agent.start({ owner: ann });
+				yield* agent.post({ conversation: c, as: { member: ann }, text: 'Use the default model' });
+				yield* agent.drain(c);
+				// a spending limit and an unlisted model answer before any card
+				expect(toolResults(required(sharedAi.requests[1])).at(-1)).toMatchObject({
+					error: expect.stringContaining('Spending limits are set by an administrator in Settings')
+				});
+				expect(toolResults(required(sharedAi.requests[2])).at(-1)).toMatchObject({
+					error: expect.stringContaining("The host lists no model 'no-such-model'")
+				});
+				const held = (yield* agent.transcript(c)).filter((row) => row.state === 'confirm');
+				expect(held.map((row) => (row.meta?.tag === 'confirm' ? row.meta.scope : undefined))).toEqual([
+					'settings:set_agent'
+				]);
+				yield* agent.confirm(required(held[0]).id, true, yield* authority(ann));
+				yield* agent.drain(c);
+				expect(yield* agentSettings(t.db)).toMatchObject({
+					monthly: 50,
+					system2: 'default',
+					system: { automations: false, monthly: SYSTEM_AGENTS.monthly, task: SYSTEM_AGENTS.task }
+				});
+				// a member changes no workspace setting
+				const bob = yield* user('assistant-member');
+				const mine = yield* agent.start({ owner: bob });
+				yield* agent.post({ conversation: mine, as: { member: bob }, text: 'Keep runs a month' });
+				yield* agent.drain(mine);
+				expect(toolResults(required(sharedAi.requests.at(-1))).at(-1)).toMatchObject({
+					error: expect.stringContaining('Only a workspace administrator changes workspace settings.')
+				});
+				expect((yield* agent.transcript(mine)).some((row) => row.state === 'confirm')).toBe(false);
 			})
 		)
 	);
@@ -1254,7 +1361,7 @@ describe('in-app turns', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { agent, user } = yield* setup([
-					useJs('invite', { members: [] }),
+					useJs('settings', { op: 'inviteMany', input: { invitations: [] } }),
 					say('Nothing to do.')
 				]);
 				const ann = yield* user('empty-act', { admin: true });
@@ -1300,7 +1407,7 @@ describe('in-app turns', () => {
 					id: randomUUID(),
 					name: 'run_js',
 					input: {
-						code: `return await tools.invite(${JSON.stringify({ members: [{ email, team: 'rep' }] })});`
+						code: `return await tools.settings(${JSON.stringify({ op: 'inviteMany', input: { invitations: [{ email, team: 'rep' }] } })});`
 					}
 				});
 				const both: Step = () =>
@@ -3266,7 +3373,7 @@ describe('system agent tasks', () => {
 				).toBe('task');
 				// no person attends: no plan card, and the automation start is refused in words
 				const [first, second] = taskAi.requests;
-				for (const waits of ['update_plan', 'run', 'ask', 'decide', 'invite', 'sync'])
+				for (const waits of ['update_plan', 'run', 'ask', 'decide', 'settings', 'sync'])
 					expect(toolNames(first)).not.toContain(waits);
 				// it holds what its host offered it, though no policy names the tool: the host's script tool is in its Code Mode API
 				expect(first?.system).toContain('readonly task_report:');

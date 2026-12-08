@@ -56,7 +56,8 @@ matching row" and clear; with nothing selected, the range.
 	const text = $derived(words_of(ctx));
 </script>
 
-<div class="@container flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 px-1" data-selection>
+<!-- a size container has no width of its own: in a footer's row it takes the room beside the pager, at least 12rem -->
+<div class="@container flex min-w-0 flex-1 basis-48 flex-wrap items-center gap-x-2.5 gap-y-1 px-1" data-selection>
 	{#if count > 0}
 		<span class="text-foreground font-medium tabular-nums" data-selected-count
 			>{msg(text, 'table.selected', { n: count })}</span
@@ -117,7 +118,7 @@ matching row" and clear; with nothing selected, the range.
 			data-select-done>{msg(text, 'view.done')}</Button
 		>
 	{:else}
-		<span class="tabular-nums" data-range>{range}</span>
+		<span class="whitespace-nowrap tabular-nums" data-range>{range}</span>
 		{#if on_toggle_mode}
 			<Button
 				variant="link"

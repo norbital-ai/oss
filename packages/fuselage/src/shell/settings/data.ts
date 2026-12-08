@@ -331,7 +331,8 @@ export const settings = Effect.fn('shell.settings')(function* (
 
 const invite = members.InvitationInput;
 const id = { id: Schema.NonEmptyString };
-export const SettingsOp = Schema.Union([
+/** The Settings page's operations but the secrets: an administrator's Norbius makes some of them too (its `settings`). */
+export const WorkspaceSettingsOp = Schema.Union([
 	Schema.Struct({
 		op: Schema.Literal('setSignup'),
 		input: Schema.Struct({ open: Schema.Boolean })
@@ -381,6 +382,12 @@ export const SettingsOp = Schema.Union([
 			)
 		})
 	}),
+	Schema.Struct({ op: Schema.Literal('set_agent'), input: AgentSettings }),
+	Schema.Struct({ op: Schema.Literal('set_retention'), input: Retention })
+]);
+export type WorkspaceSettingsOp = typeof WorkspaceSettingsOp.Type;
+export const SettingsOp = Schema.Union([
+	...WorkspaceSettingsOp.members,
 	Schema.Struct({
 		op: Schema.Literal('setSecret'),
 		input: Schema.Struct({ name: Schema.NonEmptyString, value: Schema.NonEmptyString })
@@ -388,9 +395,7 @@ export const SettingsOp = Schema.Union([
 	Schema.Struct({
 		op: Schema.Literal('clearSecret'),
 		input: Schema.Struct({ name: Schema.NonEmptyString })
-	}),
-	Schema.Struct({ op: Schema.Literal('set_agent'), input: AgentSettings }),
-	Schema.Struct({ op: Schema.Literal('set_retention'), input: Retention })
+	})
 ]);
 export type SettingsOp = typeof SettingsOp.Type;
 /** Settings dispatch uses the decoded union; identity owns authorization and database errors. */
@@ -401,9 +406,9 @@ export const applySettings = Effect.fn('shell.settings_op')(function* (
 	op: SettingsOp,
 	secrets: SecretsShape
 ) {
-	yield* requireAdmin(auth);
 	const secret = (name: string, effect: Effect.Effect<void, EngineError>) =>
 		Effect.gen(function* () {
+			yield* requireAdmin(auth);
 			if (m.workspace.secrets?.[name] === undefined)
 				return yield* Effect.fail(
 					FuselageError.make('not_found', 'decode', `'${name}' is no declared secret.`)
@@ -411,6 +416,23 @@ export const applySettings = Effect.fn('shell.settings_op')(function* (
 			yield* effect;
 			return null;
 		});
+	switch (op.op) {
+		case 'setSecret':
+			return yield* secret(op.input.name, secrets.set('workspace', op.input.name, op.input.value));
+		case 'clearSecret':
+			return yield* secret(op.input.name, secrets.clear('workspace', op.input.name));
+		default:
+			return yield* applyWorkspaceSettings(h, m, auth, op);
+	}
+});
+/** An administrator's settings operation but a secret's, from the Settings page or their Norbius. */
+export const applyWorkspaceSettings = Effect.fn('shell.workspace_settings_op')(function* (
+	h: IdentityHost,
+	m: EngineManifest,
+	auth: Authority,
+	op: WorkspaceSettingsOp
+) {
+	yield* requireAdmin(auth);
 	switch (op.op) {
 		case 'setSignup':
 			return yield* members.setSignup(h, auth, op.input.open);
@@ -438,10 +460,6 @@ export const applySettings = Effect.fn('shell.settings_op')(function* (
 			return yield* members.rotateKey(h, auth, op.input.id);
 		case 'revokeKey':
 			return yield* members.revokeKey(h, auth, op.input.id);
-		case 'setSecret':
-			return yield* secret(op.input.name, secrets.set('workspace', op.input.name, op.input.value));
-		case 'clearSecret':
-			return yield* secret(op.input.name, secrets.clear('workspace', op.input.name));
 		case 'set_agent': {
 			const unknown = Object.keys(op.input.policies).filter((p) => m.policies[p] === undefined);
 			if (unknown.length > 0)

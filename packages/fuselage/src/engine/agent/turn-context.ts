@@ -31,6 +31,7 @@ import {
 	approvedSessionScopes,
 	callKey,
 	j,
+	modelCatalog,
 	writesOf,
 	type AgentConfig,
 	type DrainOptions,
@@ -429,6 +430,8 @@ export const makeBuildToolContext = (deps: BuildToolContextDeps) => {
 			}),
 			heard: queue.heard(id),
 			notify: (member, via) => store.subscribe(id, member, via),
+			preferences: store.preferences,
+			aiModels: modelCatalog(config.ai),
 			subagent: {
 				// a sub-agent runs detached: this turn goes on (or ends), and its report arrives as a message here;
 				// `task` names one of this conversation's to send it `prompt`, which a running turn takes at its next step

@@ -162,7 +162,7 @@
 			{ field: 'status', label: value }
 		]}
 		initial_filter={{ name: { eq: value } }}
-		toolbar={{ title: value, description: value }}
+		toolbar={{ title: value, description: value, select: true }}
 		actions={[{ label: value, run: () => {} }]}
 		key="hostile-table"
 	/>

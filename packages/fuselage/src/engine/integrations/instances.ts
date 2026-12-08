@@ -121,9 +121,9 @@ export function instanceTransform(
 			return refuse(c.path, 'integration', `No integration '${name}' is defined.`);
 		const owner = pre === undefined ? (values['owner'] ?? null) : (pre['owner'] ?? null);
 		if (pre === undefined && owner !== null && !allows_personal(def))
-			return refuse(c.path, 'owner', `'${name}' cannot be connected as a personal account.`);
+			return refuse(c.path, 'owner', `'${name}' is a workspace integration: it is never a member's own account.`);
 		if (pre === undefined && owner === null && !allows_workspace(def))
-			return refuse(c.path, 'owner', `'${name}' is a personal-only integration and requires an owner.`);
+			return refuse(c.path, 'owner', `'${name}' is a personal integration: each member connects their own.`);
 		const start = values['import_start'];
 		if (start !== undefined && start !== null) {
 			const decoded = Schema.decodeUnknownOption(ImportStart)(start);

@@ -8,6 +8,7 @@
 	import { fly } from 'svelte/transition';
 	import { create_clipboard, create_inline_edit, motion_duration, snappy_spring, watch } from '@norbital-ai/ui/behaviors';
 	import type { AgentConversation, AgentRow } from '../../protocol/wire.ts';
+	import { sessionScoped } from '../../protocol/schema.ts';
 	import type { OutboxRow } from './outbox.svelte.ts';
 	import type { LogRow, StudioView } from '@norbital-ai/host-api';
 	import type { ShellApi } from '../api-types.ts';
@@ -896,7 +897,7 @@
 														disabled={busy}
 														onclick={() => confirm(row, false)}>{t('Decline')}</Button
 													>
-													{#if !call.scope?.startsWith('run:')}
+													{#if call.scope === undefined || sessionScoped(call.scope)}
 														<Button
 															variant="outline"
 															class="h-7 px-2.5 text-xs"

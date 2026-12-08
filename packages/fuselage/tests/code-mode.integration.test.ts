@@ -33,6 +33,7 @@ import {
 	workspaceTypes,
 	type WorkspaceScope
 } from '../src/engine/agent/code-mode-lint.ts';
+import { sessionScoped } from '../src/protocol/schema.ts';
 import type { AgentTool } from '../src/engine/agent/tools/types.ts';
 import {
 	explainInputBlockCollision,
@@ -522,6 +523,23 @@ describe('code-mode static script & result linter', () => {
 		// "allow similar" never covers an automation start: the person confirms every one
 		expect(expandPermissionScope('run:recalc')).toEqual([]);
 		expect(scopeMatches(new Set(expandPermissionScope('run:recalc')), 'run', { automation: 'recalc' })).toBe(false);
+		// nor a settings change or a write to teams, envoys, their channels, connections or the workspace, alone or in a batch
+		expect(permissionScopeOf('settings', { op: 'assign_team', input: { id: 'u', team: null } })).toBe('settings:assign_team');
+		for (const scope of [
+			'settings:assign_team',
+			'act:sys_team.update',
+			'act:sys_envoy.create',
+			'act:sys_envoy_channel.delete',
+			'act:sys_integration.update',
+			'act:sys_workspace.update',
+			'act:quotes.create,sys_team.create'
+		]) {
+			expect(sessionScoped(scope)).toBe(false);
+			expect(expandPermissionScope(scope)).toEqual([]);
+		}
+		expect(scopeMatches(new Set(expandPermissionScope('act:sys_team.update')), 'act', { acts: { 'sys_team.update': [] } })).toBe(false);
+		expect(sessionScoped('act:quotes.create')).toBe(true);
+		expect(sessionScoped('act:sys_user.update')).toBe(true);
 	});
 
 	it('enforces manifest-strict model names, field names, and callable shapes at static lint time', () => {

@@ -3,6 +3,8 @@
 import { Effect, Option, Result, Schema } from 'effect';
 import { Port } from '@norbital-ai/host-api';
 import type { Json } from '../../decl/values.ts';
+import { FuselageError } from '../../protocol/errors.ts';
+import { SetNotificationPreferences } from '../../protocol/schema.ts';
 import { confirmed_send } from '../conversations/status.ts';
 import type { EngineError } from '../errors.ts';
 import { layered } from '../manifest.ts';
@@ -22,11 +24,11 @@ import {
 	fixedTools,
 	geocodeTool,
 	historyTool,
-	inviteTool,
 	notifyMeTool,
 	offers,
 	readMessagesTool,
 	runAutomationTool,
+	settingsTool,
 	syncTool,
 	updatePlanTool,
 	walkthroughTool
@@ -71,7 +73,7 @@ import {
 	type HostGives,
 	type ToolContext
 } from './tools/types.ts';
-import { connectionOf, connectionRow, perform, runJob } from './tools/write.ts';
+import { connectionOf, connectionRow, perform, runJob, settingsOp } from './tools/write.ts';
 
 export { ToolAnswer } from './ai.ts';
 export { JOBS, jobs } from './tools/jobs.ts';
@@ -80,7 +82,6 @@ const ConversationInputsRow = Schema.Struct({ id: Schema.String, inputs: Schema.
 export {
 	CLOSED,
 	Decide,
-	InviteInput,
 	OVERVIEW_BYTES,
 	RunInput,
 	TEXT_FIRST_BYTES,
@@ -116,7 +117,7 @@ const InstanceRow = systemRow('sys_integration', ['id']);
 export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolContext) {
 	const e = x.engine,
 		a = x.authority,
-		acts = callablesFor(e.manifest, a, x.inApp && !x.child && e.identity !== undefined),
+		acts = callablesFor(e.manifest, a),
 		agent = x.mode === 'agent',
 		staff = a.actor.kind === 'member' && !a.actor.external,
 		has: HostGives = { source: (x.draft ?? x.workspace) !== undefined, delegation: x.delegation };
@@ -321,7 +322,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 			if (list.length === 0) return err('An act needs a non-empty map of generated writes.');
 			const inputs: Record<string, Json> = {};
 			for (const [callable, input] of list) {
-				if (!acts.has(callable) || callable === APPROVE || callable === 'sys_invitation.create')
+				if (!acts.has(callable) || callable === APPROVE)
 					return err(
 						`You may not write '${callable}'. Read describe_workspace for your generated writes.`
 					);
@@ -378,10 +379,48 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 			return ok(yield* perform(x, 'decide', i, id));
 		});
 
-	if (agent && acts.has('sys_invitation.create'))
-		add(inviteTool, function* (i) {
-			if (!x.approved('invite', i)) return { confirm: true, input: i } as const;
-			return ok(yield* perform(x, 'invite', i, 'invite'));
+	// one's own notices change at once; an administrator's workspace settings each wait for the person's card
+	if (agent && x.inApp && !x.child && staff && me !== null)
+		add(settingsTool, function* (i, id) {
+			if (i.op === 'notifications')
+				return ok(
+					yield* x.preferences(
+						me,
+						yield* Schema.decodeUnknownEffect(SetNotificationPreferences, CLOSED)(i.input).pipe(
+							Effect.mapError((error) => FuselageError.make('invalid_input', 'decode', error.message))
+						)
+					)
+				);
+			if (!a.admin || e.identity === undefined)
+				return err('Only a workspace administrator changes workspace settings.');
+			const change = yield* settingsOp(e.db, i.op, i.input);
+			if (change.op === 'set_agent') {
+				// a model the host lists, as the Settings page offers them: System 1's deciders, the catalogue for the rest
+				const given = isObj(i.input) ? i.input : {},
+					listed = yield* x.aiModels,
+					ids = (models: readonly { readonly id: string }[]) => new Set(models.map((m) => m.id)),
+					system1 = ids(listed.deciders.models),
+					system2 = ids(listed.models),
+					{ input } = change;
+				const unlisted = (
+					[
+						['system1', system1],
+						['system2', system2],
+						['strong', system2]
+					] as const
+				)
+					.flatMap(([key, offered]) => {
+						const id = input[key];
+						return Object.hasOwn(given, key) && id != null && !offered.has(id) ? [id] : [];
+					})
+					.concat(Object.hasOwn(given, 'models') ? input.models.filter((model) => !system2.has(model)) : []);
+				if (unlisted.length > 0)
+					return err(
+						`The host lists no model ${unlisted.map((model) => `'${model}'`).join(', ')}: describe_workspace 'system' lists them.`
+					);
+			}
+			if (!x.approved('settings', i)) return { confirm: true, input: i } as const;
+			return ok(yield* perform(x, 'settings', i, id));
 		});
 
 	if (agent && x.inApp && !x.child && me !== null)
@@ -770,7 +809,8 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 				return signature === undefined ? [] : [[name, signature] as const];
 			})
 		),
-		file_syncs
+		file_syncs,
+		!x.inApp || x.child || !staff ? 'none' : a.admin && e.identity !== undefined ? 'workspace' : 'own'
 	);
 
 	return {

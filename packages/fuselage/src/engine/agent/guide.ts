@@ -10,7 +10,7 @@ import type { EngineError } from '../errors.ts';
 import { infer_facility, type InferProgress, type InferTool, type ToolAnswer } from './ai.ts';
 import { isObj } from './json.ts';
 import { SpendActor } from './settings.ts';
-import { DEFAULT_MODEL, type AgentConfig } from './shared.ts';
+import { DEFAULT_MODEL, modelCatalog, type AgentConfig } from './shared.ts';
 import { AUTHORING_SKILLS } from './skills.ts';
 import { workspaceTypes } from './code-mode-lint.ts';
 import { callablesFor, workspaceScope } from './tools/helpers.ts';
@@ -225,7 +225,7 @@ export type GuidePlannerConfig = Pick<
 	'ai' | 'bindings' | 'workspace' | 'draft' | 'search' | 'skills' | 'wall_ms'
 > & {
 	readonly engine: Pick<AgentConfig['engine'], 'manifest' | 'read'> & {
-		readonly db: Pick<AgentConfig['engine']['db'], 'read'>;
+		readonly db: Pick<AgentConfig['engine']['db'], 'read' | 'one'>;
 	};
 };
 
@@ -304,7 +304,8 @@ export function makeGuidePlanner(
 					bindings,
 					inApp: true,
 					child: false,
-					workspace: staff ? config.workspace : undefined
+					workspace: staff ? config.workspace : undefined,
+					aiModels: modelCatalog(config.ai)
 				},
 				read,
 				add,

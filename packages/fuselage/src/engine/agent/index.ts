@@ -88,8 +88,8 @@ const IdRow = Schema.Struct({ id: Schema.String });
 import {
 	AgentDrains,
 	AgentHost,
-	DEFAULT_MODEL,
 	formatExportTranscript,
+	modelCatalog,
 	j,
 	type AgentConfig,
 	type DrainOptions
@@ -593,23 +593,7 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 		guide: makeGuidePlanner(config, workspaceSkills),
 		/** The agent's live surface: the model classes and the MCP servers this actor may use. */
 		surface: (a: Authority) => ({ models: config.ai?.models ?? [], mcp: mcpServers(m, a) }),
-		models: Effect.fn('Agents.models')(function* () {
-			const listed = (listing: Ai['Service']['catalog'] | undefined) =>
-				listing === undefined
-					? Effect.succeed(undefined)
-					: listing.pipe(
-							Effect.tapCause(Effect.logWarning),
-							Effect.catch(() => Effect.succeed(undefined))
-						);
-			const cat = yield* listed(config.ai?.catalog);
-			return {
-				...(cat ?? {
-					models: (config.ai?.models ?? []).map((id) => ({ id, label: id })),
-					default: DEFAULT_MODEL
-				}),
-				deciders: (yield* listed(config.ai?.deciders)) ?? { models: [], default: '' }
-			};
-		}),
+		models: () => modelCatalog(config.ai),
 		exportTranscript: Effect.fn('Agents.exportTranscript')(function* (id: string) {
 			const conv = yield* store.conversation(id);
 			const rows = yield* store.transcript(id);

@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 // Connection card FSM and UI: every state (Not yet installed → Not connected → Connecting/Pairing →
-// Connected → Disconnected → Error / Paused) renders its status badge and dynamic CTA button;
+// Connected → Disconnected → Error / Paused) renders its status badge and dynamic CTA button; a connected card shows
+// its health (a failing sync, then failed and retrying sends, else what it did) and its details; each connections page
+// lists only its own kind of integration;
 // Install creates the record without dumping raw forms; Connect opens setup in a Sheet (or reserves
 // OAuth for a single one-click OAuth provider); Disconnect confirms in-app and transitions to Disconnected;
 // Uninstall confirms in-app and returns to Not yet installed.
@@ -14,7 +16,13 @@ import type { Json } from '../src/decl/values.ts';
 import type { InstanceStatus, LinkStatus, ProviderChoice } from '@norbital-ai/host-api';
 import type { IntegrationClient } from '../src/page/integrations.ts';
 import IntegrationCard from '../src/page/IntegrationCard.svelte';
-import { resolveConnectionState } from '../src/page/connection-fsm.ts';
+import {
+	connectionHealth,
+	listedConnections,
+	resolveConnectionState
+} from '../src/page/connection-fsm.ts';
+import type { SyncHealth } from '../src/engine/sync/health-schema.ts';
+import type { Delivery } from '../src/shell/settings/data.ts';
 
 const views: (() => Promise<void>)[] = [];
 let dispose: (() => Promise<void>) | undefined;
@@ -57,6 +65,8 @@ function show(props: {
 	presentation?: 'sheet' | 'inline';
 	withDelete?: boolean;
 	withTabs?: boolean;
+	delivery?: Delivery;
+	sync?: SyncHealth;
 }) {
 	const calls: string[] = [];
 	const paired: Json[] = [];
@@ -114,6 +124,16 @@ function show(props: {
 			presentation: props.presentation ?? 'sheet',
 			...(settingsSnippet === undefined ? {} : { settings: settingsSnippet }),
 			...(historySnippet === undefined ? {} : { history: historySnippet }),
+			...(props.delivery === undefined ? {} : { delivery: props.delivery }),
+			...(props.sync === undefined
+				? {}
+				: {
+						sync_health: () =>
+							Effect.sync(() => {
+								calls.push('sync health');
+								return required(props.sync);
+							})
+					}),
 			create: () =>
 				Effect.sync(() => {
 					calls.push('create');
@@ -371,4 +391,143 @@ it('opens Connection on Connect, Settings on Manage, and pins the sheet footer t
 	required(el.querySelector<HTMLButtonElement>('[data-manage]')).click();
 	await settle();
 	expect(tab('Settings').getAttribute('aria-selected')).toBe('true');
+});
+
+const offer = (integration: string, scope: 'workspace' | 'personal', declared = false) => ({
+	integration,
+	scope,
+	declared
+});
+
+it('each connections page lists only its own kind of integration', () => {
+	const offers = [
+		offer('email', 'workspace', true),
+		offer('whatsapp', 'workspace', true),
+		offer('kingdee', 'workspace', true),
+		offer('telegram', 'workspace'),
+		offer('personal_email', 'personal'),
+		offer('personal_whatsapp', 'personal'),
+		offer('google_calendar', 'personal')
+	];
+	// what a member's policies grant, a workspace name among them by mistake, is listed only for its kind
+	expect(
+		listedConnections('personal', offers, [], ['personal_whatsapp', 'whatsapp', 'google_calendar'])
+	).toEqual(['personal_whatsapp', 'google_calendar']);
+	// with nothing granted, the member's own accounts; a leftover member-owned row of a workspace definition is not one
+	expect(
+		listedConnections('personal', offers, [{ integration: 'personal_email' }, { integration: 'email' }], undefined)
+	).toEqual(['personal_email']);
+	// the workspace page: its accounts and the declared workspace definitions, never a personal one
+	expect(
+		listedConnections(
+			'workspace',
+			offers,
+			[{ integration: 'telegram' }, { integration: 'personal_email' }],
+			undefined
+		)
+	).toEqual(['telegram', 'email', 'whatsapp', 'kingdee']);
+	expect(listedConnections('workspace', offers, [], ['personal_email', 'kingdee'])).toEqual(['kingdee']);
+});
+
+const DELIVERY: Delivery = {
+	sent: 0,
+	pending: 0,
+	retrying: 0,
+	failed: 0,
+	skipped: 0,
+	nextRetry: null,
+	lastError: null
+};
+const SYNC: SyncHealth = {
+	pending: 0,
+	dead: 0,
+	failed: 0,
+	initialization: null,
+	last_read_at: null,
+	last_change_at: null,
+	last_hint_at: null,
+	lag_seconds: null,
+	webhooks_quiet: false
+};
+
+it("summarizes a connected account's health from what the host keeps: a failing sync first, then sends", () => {
+	const since = '2026-12-01T00:00:00.000Z';
+	expect(connectionHealth({ stored: { state: 'connected', since }, live: null })).toEqual({
+		tone: 'success',
+		line: { kind: 'healthy', since },
+		facts: [{ group: 'connection', label: 'Connected since', value: { kind: 'instant', at: since } }]
+	});
+	// a failing sync outranks every send; it failed since its earliest failing sync began
+	const failing = connectionHealth({
+		stored: {
+			state: 'connected',
+			since,
+			health: { state: 'attention', code: 'unreachable', message: 'The server refused the login.' },
+			failing: { 'orders.sync.erp': '2026-12-08T10:00:00.000Z', 'stock.sync.erp': '2026-12-08T09:00:00.000Z' }
+		},
+		live: null,
+		delivery: { ...DELIVERY, failed: 3 }
+	});
+	expect(failing.tone).toBe('destructive');
+	expect(failing.line).toEqual({ kind: 'sync_failing', since: '2026-12-08T09:00:00.000Z' });
+	expect(failing.facts.filter((f) => f.group === 'sync')).toEqual([
+		{ group: 'sync', label: 'Failing since', value: { kind: 'instant', at: '2026-12-08T09:00:00.000Z' } },
+		{ group: 'sync', label: 'Error', value: { kind: 'text', text: 'The server refused the login.' } }
+	]);
+	expect(
+		connectionHealth({ stored: null, live: null, delivery: { ...DELIVERY, sent: 9, failed: 2, retrying: 1 } }).line
+	).toEqual({ kind: 'sends_failed', count: 2 });
+	const retrying = connectionHealth({ stored: null, live: null, delivery: { ...DELIVERY, sent: 9, retrying: 1 } });
+	expect([retrying.tone, retrying.line]).toEqual(['warning', { kind: 'sends_retrying', count: 1 }]);
+	expect(connectionHealth({ stored: null, live: null, delivery: { ...DELIVERY, sent: 9 } }).line).toEqual({
+		kind: 'sent',
+		count: 9
+	});
+	// a sync's facts appear once it has read, written or failed; an account that never synced shows none
+	expect(connectionHealth({ stored: null, live: null, sync: SYNC }).facts).toEqual([]);
+	expect(
+		connectionHealth({
+			stored: null,
+			live: null,
+			sync: { ...SYNC, last_read_at: since, lag_seconds: 41.6, pending: 2 }
+		}).facts.map((f) => [f.label, f.value])
+	).toEqual([
+		['Last read', { kind: 'instant', at: since }],
+		['Read lag', { kind: 'seconds', seconds: 42 }],
+		['Pending writes', { kind: 'count', count: 2 }],
+		['Failed writes', { kind: 'count', count: 0 }],
+		['Dead letters', { kind: 'count', count: 0 }]
+	]);
+});
+
+it('a connected card shows its health line and reads its sync health when the details open', async () => {
+	const { el, calls } = show({
+		providers: [LINKED],
+		instance: { id: 'phone', status: { state: 'connected', account: '6591234567' } },
+		connection: { state: 'connected', stored: true, account: '6591234567' },
+		delivery: { ...DELIVERY, sent: 12, failed: 2, lastError: 'The number is not on WhatsApp.' },
+		sync: { ...SYNC, last_read_at: '2026-12-08T09:00:00.000Z' }
+	});
+	await vi.waitFor(() => expect(phase(el)).toBe('connected'));
+	const line = required(el.querySelector<HTMLButtonElement>('[data-connection-health]'));
+	expect(line.getAttribute('data-connection-health')).toBe('destructive');
+	expect(line.textContent?.trim()).toBe('2 failed to send in the last day');
+	expect(calls).toEqual([]);
+	line.click();
+	await vi.waitFor(() => expect(calls).toEqual(['sync health']));
+	await vi.waitFor(() => {
+		const details = required(document.querySelector<HTMLElement>('[data-connection-health-details]'));
+		expect(details.textContent).toContain('Last read');
+		expect(details.textContent).toContain('The number is not on WhatsApp.');
+	});
+});
+
+it('a card shows no health until it is connected', async () => {
+	const { el } = show({
+		providers: [LINKED],
+		instance: { id: 'phone', status: { state: 'unpaired' } },
+		delivery: { ...DELIVERY, failed: 2 }
+	});
+	await vi.waitFor(() => expect(phase(el)).toBe('not_connected'));
+	expect(el.querySelector('[data-connection-health]')).toBeNull();
 });

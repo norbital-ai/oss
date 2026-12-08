@@ -1,7 +1,8 @@
 <!--
 	@component Reusable plugin-style connection grid driven by Fuselage's shared connection FSM.
-	Supports `scope="personal"` (member-owned accounts, defaulting to `ctx.personal_connections`) and
-	`scope="workspace"` (declared workspace accounts, `owner = null`).
+	Lists one kind of integration, never both: `scope="personal"` the member's own accounts (personal integrations,
+	defaulting to `ctx.personal_connections`) or `scope="workspace"` the workspace's shared accounts (`owner = null`, the
+	declared workspace integrations). Each connected card shows its health.
 	Handles querying `sys_integration`, `integration_offers()`, install/uninstall/resume, and full-height
 	Connection / Settings (Import start, Configuration, Listening scope, Classifier) / History tabs inside each card's Sheet.
 -->
@@ -24,6 +25,7 @@
 	import { classifierConfigOf, listeningScopeOf } from '../engine/integrations/scope.ts';
 	import type { ShellFuselage } from '../shell/runtime.ts';
 	import IntegrationCard from './IntegrationCard.svelte';
+	import { listedConnections } from './connection-fsm.ts';
 	import ClassifierEditor from '../shell/integration/ClassifierEditor.svelte';
 	import ConfigurationFields from '../shell/integration/ConfigurationFields.svelte';
 	import ConnectionHistory from '../shell/integration/ConnectionHistory.svelte';
@@ -42,6 +44,7 @@
 			| 'integration'
 			| 'integration_offers'
 			| 'integration_setup'
+			| 'integration_sync_health'
 			| 'personal_connections'
 		>;
 
@@ -194,25 +197,16 @@
 		(accounts?.current?.['sys_integration']?.rows ?? []).filter(isAccountRow)
 	);
 
-	const listedPersonal = $derived<readonly string[]>(
-		integrations !== undefined
-			? [...integrations]
-			: ctx.personal_connections.length > 0
-				? ctx.personal_connections
-				: [...new Set(rows.map((row) => row.integration))]
-	);
-
-	const listedWorkspace = $derived<readonly string[]>(
-		integrations !== undefined
-			? [...integrations]
-			: [
-					...new Set([
-						...rows.map((row) => row.integration),
-						...(offers.current ?? [])
-							.filter((offer) => offer.declared === true)
-							.map((offer) => offer.integration)
-					])
-				]
+	const listed = $derived(
+		listedConnections(
+			scope,
+			offers.current ?? [],
+			rows,
+			integrations ??
+				(scope === 'personal' && ctx.personal_connections.length > 0
+					? ctx.personal_connections
+					: undefined)
+		)
 	);
 
 	const displayNameOf = (integration: string, fallback?: string): string => {
@@ -229,8 +223,7 @@
 		const override = labels?.[integration]?.icon;
 		if (override !== undefined && override !== '') return override;
 		const offer = offerOf(integration);
-		const pool = scope === 'personal' ? offer?.personal : offer?.workspace;
-		return pool?.[0]?.icon ?? driverIcon(offer?.driver ?? integration);
+		return offer?.providers[0]?.icon ?? driverIcon(offer?.driver ?? integration);
 	};
 
 	const displayDescOf = (integration: string): string => {
@@ -328,9 +321,7 @@
 	{@const pool =
 		source.status?.providers && source.status.providers.length > 0
 			? source.status.providers
-			: scope === 'personal'
-				? (offer?.personal ?? [])
-				: (offer?.workspace ?? [])}
+			: (offer?.providers ?? [])}
 	{@const importProvider =
 		pool.find((p) => p.id === source.status?.provider && p.import_start !== undefined) ??
 		pool.find((p) => p.import_start !== undefined)}
@@ -454,7 +445,7 @@
 {/snippet}
 
 <Stack gap="md" data-connections={scope}>
-	{#if accounts?.loading && accounts.current === undefined}
+	{#if (accounts?.loading && accounts.current === undefined) || offers.loading}
 		<Inline gap="sm" align="center" aria-busy="true">
 			<Spinner />
 			<span class="text-sm text-muted-foreground">{t('Loading…')}</span>
@@ -469,8 +460,10 @@
 		</Alert.Root>
 	{/if}
 
-	{#if scope === 'personal'}
-		{#if listedPersonal.length === 0}
+	{#if offers.current === undefined}
+		<!-- which kind each definition is comes with the offers: nothing is listed before them -->
+	{:else if scope === 'personal'}
+		{#if listed.length === 0}
 			<EmptyState
 				variant="inset"
 				icon="link"
@@ -479,12 +472,12 @@
 			/>
 		{:else}
 			<Grid minimum="card" gap="md">
-				{#each listedPersonal as kind (kind)}
+				{#each listed as kind (kind)}
 					{@const account = rows.find((row) => row.integration === kind) ?? null}
 					{@const offer = offerOf(kind)}
 					{@const hasConfig = Object.keys(offer?.configuration ?? {}).length > 0 && canUpdate}
 					{@const isConversation = offer?.conversation === true}
-					{@const hasImportStart = (offer?.personal ?? []).some((p) => p.import_start !== undefined) && canUpdate}
+					{@const hasImportStart = (offer?.providers ?? []).some((p) => p.import_start !== undefined) && canUpdate}
 					{@const hasSettings = account !== null && (hasConfig || (isConversation && canUpdate) || hasImportStart || manage !== undefined)}
 					{#snippet personalSettings({ source, close, uninstall: onUninstall }: { source: IntegrationSetupProps; close: () => void; uninstall?: () => void })}
 						{#if account !== null}
@@ -502,7 +495,7 @@
 						name={displayNameOf(kind, account?.name)}
 						icon={displayIconOf(kind)}
 						description={displayDescOf(kind)}
-						providers={offer?.personal ?? []}
+						providers={offer?.providers ?? []}
 						providers_ready={!offers.loading}
 						instance={account === null
 							? null
@@ -514,6 +507,9 @@
 						on_resume={account !== null && canUpdate ? () => resume(account) : undefined}
 						settings={hasSettings ? personalSettings : undefined}
 						history={account !== null && isConversation ? personalHistory : undefined}
+						sync_health={account !== null && canUpdate
+							? () => ctx.integration_sync_health(account.id)
+							: undefined}
 						readonly={me === null || (!canCreate && !canUpdate)}
 						locale={ctx.locale}
 						{t}
@@ -521,21 +517,21 @@
 				{/each}
 			</Grid>
 		{/if}
-	{:else if listedWorkspace.length === 0 && rows.length === 0}
+	{:else if listed.length === 0}
 		<EmptyState
 			variant="inset"
 			icon="link"
-			title={empty_title ?? t('Connections')}
+			title={empty_title ?? t('Workspace connections')}
 			hint={empty_hint ?? t('Choose an integration, name the account, then pair its provider.')}
 		/>
 	{:else}
 		<Grid minimum="card" gap="md">
-			{#each listedWorkspace as kind (kind)}
+			{#each listed as kind (kind)}
 				{@const existing = rows.filter((row) => row.integration === kind)}
 				{@const offer = offerOf(kind)}
 				{@const hasConfig = Object.keys(offer?.configuration ?? {}).length > 0 && admin && canUpdate}
 				{@const isConversation = offer?.conversation === true}
-				{@const hasImportStart = (offer?.workspace ?? []).some((p) => p.import_start !== undefined) && admin && canUpdate}
+				{@const hasImportStart = (offer?.providers ?? []).some((p) => p.import_start !== undefined) && admin && canUpdate}
 				{@const hasSettings = hasConfig || (isConversation && admin && canUpdate) || hasImportStart || manage !== undefined}
 				{#if existing.length > 0}
 					{#each existing as account (account.id)}
@@ -550,7 +546,7 @@
 							name={account.name}
 							icon={displayIconOf(kind)}
 							description={displayDescOf(kind)}
-							providers={offer?.workspace ?? []}
+							providers={offer?.providers ?? []}
 							providers_ready={!offers.loading}
 							instance={{ id: account.id, status: account.status, active: account.active }}
 							client={(id) => ctx.integration(id)}
@@ -559,6 +555,7 @@
 							on_resume={admin && canUpdate ? () => resume(account) : undefined}
 							settings={hasSettings ? workspaceSettings : undefined}
 							history={isConversation ? workspaceHistory : undefined}
+							sync_health={admin ? () => ctx.integration_sync_health(account.id) : undefined}
 							readonly={!admin}
 							locale={ctx.locale}
 							{t}
@@ -570,7 +567,7 @@
 						name={displayNameOf(kind)}
 						icon={displayIconOf(kind)}
 						description={displayDescOf(kind)}
-						providers={offer?.workspace ?? []}
+						providers={offer?.providers ?? []}
 						providers_ready={!offers.loading}
 						instance={null}
 						client={(id) => ctx.integration(id)}

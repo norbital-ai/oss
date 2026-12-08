@@ -1142,7 +1142,7 @@ layer(Layer.effect(Fixture, open(manifest, calDrivers)), LIVE)('integration link
 							ok(
 								yield* act((yield* t.as(t.admin)).authority, 'sys_integration.create', [
 									{
-										integration: 'whatsapp',
+										integration: 'personal_whatsapp',
 										name: 'Alice’s phone',
 										owner: alice.id
 									}
@@ -1507,13 +1507,25 @@ layer(Layer.effect(Fixture, open(manifest, calDrivers)), LIVE)('integration link
 						expect(yield* links.state('cal2')).toMatchObject({ state: 'connected' });
 						const offers = yield* links.offers;
 						expect(offers.find((o) => o.integration === 'cal')).toMatchObject({
+							scope: 'workspace',
 							custom: true,
 							declared: true
 						});
 						expect(offers.find((o) => o.integration === 'slack')).toMatchObject({
+							scope: 'workspace',
 							custom: false,
 							declared: false
 						});
+						// a member's own account is its own definition: offered as personal, never declared for the workspace
+						expect(
+							offers
+								.filter((o) => o.integration === 'whatsapp' || o.integration.startsWith('personal_'))
+								.map((o) => [o.integration, o.scope, o.declared])
+						).toEqual([
+							['personal_email', 'personal', false],
+							['personal_whatsapp', 'personal', false],
+							['whatsapp', 'workspace', false]
+						]);
 						yield* links.close;
 					})
 				)

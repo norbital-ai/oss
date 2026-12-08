@@ -1,4 +1,5 @@
-<!-- The administrator's workspace connections or envoy channels, using the shared plugin-card FSM and admin detail tabs. -->
+<!-- The administrator's workspace connections (workspace integrations only; a member's own accounts are theirs, at
+`/connections`) or envoy channels, using the shared plugin-card FSM and admin detail tabs. -->
 <script lang="ts">
 	import { fork, observe_once } from '@norbital-ai/ui/effect';
 	import { Effect, Option, Schema } from 'effect';
@@ -414,9 +415,9 @@
 		<Stack gap="lg" data-workspace-connections>
 			<div class="flex flex-wrap items-center justify-between gap-3">
 				<Stack gap="xs" class="min-w-0">
-					<h3 class="text-sm font-medium text-foreground">{t('Connections')}</h3>
+					<h3 class="text-sm font-medium text-foreground">{t('Workspace connections')}</h3>
 					<p class="text-meta">
-						{t('Choose an integration, name the account, then pair its provider.')}
+						{t('Accounts the whole workspace shares, set up once by an administrator. Members connect their own accounts under My connections.')}
 					</p>
 				</Stack>
 				<Button
@@ -438,7 +439,7 @@
 				<EmptyState
 					variant="inset"
 					icon="link"
-					title={t('Connections')}
+					title={t('Workspace connections')}
 					hint={t('Choose an integration, name the account, then pair its provider.')}
 				/>
 			{:else}
@@ -464,12 +465,16 @@
 									driver={def?.driver ?? instance.integration}
 									name={instance.name}
 									description={def?.description ?? ''}
-									providers={offer?.workspace ?? []}
+									providers={offer?.providers ?? []}
 									providers_ready={!offers.loading}
 									instance={{ id: instance.id, status: instance.status, active: instance.active }}
 									client={(id) => api.integration(id)}
 									setup={integration_setups?.[instance.integration]}
 									meta={sharedEnvoys.length > 0 ? envoyMeta : undefined}
+									delivery={def?.conversation === true ? instance.delivery : undefined}
+									sync_health={def?.syncs === true
+										? () => api.instance_sync_health(instance.id)
+										: undefined}
 									on_manage={() => (view = { kind: 'manage', instanceId: instance.id })}
 									on_resume={() => resumeInstance(instance)}
 									on_delete={() => deleteInstanceDirect(instance)}
@@ -499,7 +504,7 @@
 									driver={def.driver}
 									name={defTitle(def)}
 									description={def.description}
-									providers={offer?.workspace ?? []}
+									providers={offer?.providers ?? []}
 									providers_ready={!offers.loading}
 									instance={null}
 									client={(id) => api.integration(id)}
@@ -760,7 +765,7 @@
 							driver={d?.driver ?? i.integration}
 							name={i.name}
 							description={d?.description ?? ''}
-							providers={i.owner === null ? (offer?.workspace ?? []) : (offer?.personal ?? [])}
+							providers={offer?.providers ?? []}
 							providers_ready={!offers.loading}
 							instance={{ id: i.id, status: i.status, active: i.active }}
 							client={(id) => api.integration(id)}
@@ -899,8 +904,7 @@
 				{/snippet}
 				{#snippet settingsTab()}
 					{@const offer = offerOf(i.integration)}
-					{@const providerPool = i.owner === null ? (offer?.workspace ?? []) : (offer?.personal ?? [])}
-					{@const importProvider = providerPool.find((p) => p.import_start !== undefined)}
+					{@const importProvider = offer?.providers.find((p) => p.import_start !== undefined)}
 					{#snippet importStartEditor(field: FieldEditor)}
 						{#if importProvider !== undefined}
 							{@const stored = decodeStoredImportStart(field.value)}

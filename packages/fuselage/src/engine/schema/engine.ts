@@ -178,7 +178,7 @@ const REGISTRY = (): readonly Private[] => [
 	{
 		name: 'fus_notification_preferences',
 		rank: 'table',
-		why: "a member's transactional notification channel (email or SMS) and opt-in approval alert subscription",
+		why: "a member's transactional notification channel (email or SMS) and whether approval alerts reach them (on unless turned off)",
 		sql: [
 			`create table if not exists fus_notification_preferences (member text primary key references sys_user(id) on delete cascade, channel text not null default 'email' check (channel in ('email', 'sms')), approvals boolean not null default false, updated_at timestamptz not null default now())`
 		]

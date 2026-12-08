@@ -1,7 +1,8 @@
 <!--
 	@component One connection as a plugin-style card driven by the shared connection FSM:
 	icon + title + status badge (Not yet installed → Not connected → Connecting/Pairing → Connected / Disconnected / Error)
-	+ concise description + a single primary CTA whose label and action follow the current state, plus a Manage/Settings
+	+ concise description + a connected account's health (a dot and one line opening its details: link, syncs, sends)
+	+ a single primary CTA whose label and action follow the current state, plus a Manage/Settings
 	action for installed records. Pairing, settings, and message history open cleanly inside a full-height tabbed Sheet
 	(or inline inside Settings detail tabs) with zero layout shift between tabs.
 -->
@@ -11,7 +12,7 @@
 	import { untrack, type ComponentProps, type Snippet } from 'svelte';
 	import { fork } from '@norbital-ai/ui/effect';
 	import { watch } from '@norbital-ai/ui/behaviors';
-	import { Button, confirm_action, Icon, Sheet, Tabs } from '@norbital-ai/ui';
+	import { Button, confirm_action, format, Icon, Popover, Sheet, Spinner, Tabs } from '@norbital-ai/ui';
 	import { Cluster, Inline, Scroll, Stack, Surface } from '@norbital-ai/ui/layout';
 	import type { Json } from '../decl/values.ts';
 	import type { InstanceState, InstanceStatus, ProviderChoice } from '@norbital-ai/host-api';
@@ -19,11 +20,17 @@
 	import Setup from '../shell/integration/Setup.svelte';
 	import { importStartLabel } from '../shell/integration/import-start.ts';
 	import type { IntegrationClient } from './integrations.ts';
+	import type { SyncHealth } from '../engine/sync/health-schema.ts';
+	import type { Delivery } from '../shell/settings/data.ts';
 	import {
+		connectionHealth,
 		decodeStoredStatus,
 		resolveConnectionState,
 		type ConnectionAction,
-		type ConnectionTone
+		type ConnectionTone,
+		type HealthGroup,
+		type HealthLine,
+		type HealthValue
 	} from './connection-fsm.ts';
 	import { shell_zh } from '../shell/i18n.ts';
 	import {
@@ -59,7 +66,9 @@
 		locale = 'en',
 		setup,
 		on_state_change,
-		readonly = false
+		readonly = false,
+		delivery,
+		sync_health
 	}: {
 		/** Stable walkthrough target for this connection when its setup is available. */
 		tourId?: string;
@@ -113,6 +122,10 @@
 		on_state_change?: ComponentProps<typeof IntegrationSetup>['on_state_change'];
 		/** Disables mutating CTA actions for read-only viewers. */
 		readonly?: boolean;
+		/** The account's outbound deliveries over the last day, where the page reads them; its health line counts them. */
+		delivery?: Delivery | undefined;
+		/** Reads the account's sync health when its health details open; omit where the viewer may not manage it. */
+		sync_health?: (() => Effect.Effect<SyncHealth, { readonly message: string }>) | undefined;
 	} = $props();
 
 	const t = $derived(
@@ -135,6 +148,79 @@
 	};
 
 	const say = $derived(sayOf(t, locale));
+
+	type SyncRead =
+		| { readonly _tag: 'idle' }
+		| { readonly _tag: 'loading' }
+		| { readonly _tag: 'loaded'; readonly health: SyncHealth }
+		| { readonly _tag: 'failed'; readonly message: string };
+	let syncRead = $state<SyncRead>({ _tag: 'idle' });
+	/** Each time the details open, the syncs' health is read afresh. */
+	function readSync(): void {
+		if (sync_health === undefined) return;
+		syncRead = { _tag: 'loading' };
+		fork(
+			sync_health().pipe(
+				Effect.match({
+					onFailure: (cause) => {
+						syncRead = { _tag: 'failed', message: cause.message };
+					},
+					onSuccess: (health) => {
+						syncRead = { _tag: 'loaded', health };
+					}
+				})
+			)
+		);
+	}
+	const HEALTH_GROUPS: readonly { readonly group: HealthGroup; readonly title: string }[] = [
+		{ group: 'connection', title: 'Connection' },
+		{ group: 'sync', title: 'Sync' },
+		{ group: 'sends', title: 'Sends in the last day' }
+	];
+	const relative = $derived(new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }));
+	/** How long ago `at` was, in the largest whole unit. */
+	const ago = (at: string): string => {
+		const seconds = Math.round((Date.parse(at) - Date.now()) / 1000);
+		const units: readonly [Intl.RelativeTimeFormatUnit, number][] = [
+			['day', 86_400],
+			['hour', 3_600],
+			['minute', 60]
+		];
+		const unit = units.find(([, size]) => Math.abs(seconds) >= size);
+		return unit === undefined
+			? relative.format(0, 'second')
+			: relative.format(Math.round(seconds / unit[1]), unit[0]);
+	};
+	const lineOf = (line: HealthLine): string => {
+		switch (line.kind) {
+			case 'sync_failing':
+				return line.since === null
+					? t('Sync failing')
+					: t('Sync failing · {when}').replace('{when}', ago(line.since));
+			case 'sends_failed':
+				return t('{count} failed to send in the last day').replace('{count}', String(line.count));
+			case 'sends_retrying':
+				return t('{count} retrying to send').replace('{count}', String(line.count));
+			case 'sent':
+				return t('{count} sent in the last day').replace('{count}', String(line.count));
+			case 'healthy':
+				return line.since === null
+					? t('Healthy')
+					: t('Healthy · connected {when}').replace('{when}', ago(line.since));
+		}
+	};
+	const valueOf = (value: HealthValue): string => {
+		switch (value.kind) {
+			case 'instant':
+				return format({ kind: 'instant' }, value.at, { locale });
+			case 'count':
+				return String(value.count);
+			case 'seconds':
+				return t('{seconds} s').replace('{seconds}', String(value.seconds));
+			case 'text':
+				return value.text;
+		}
+	};
 	let made = $state<string | null>(null);
 	watch(
 		() => instance?.id ?? null,
@@ -459,6 +545,15 @@
 				}
 	)}
 	{@const activeProvider = picked ?? offered[0]}
+	{@const health =
+		snapshot.phase === 'connected' && id !== null
+			? connectionHealth({
+					stored: instance !== null && instance.id === id ? instance.status : null,
+					live: status,
+					delivery,
+					sync: syncRead._tag === 'loaded' ? syncRead.health : undefined
+				})
+			: null}
 
 	<Surface
 		as="section"
@@ -500,6 +595,52 @@
 
 			{#if displayDescription !== ''}
 				<p class="line-clamp-2 text-meta">{displayDescription}</p>
+			{/if}
+
+			{#if health !== null}
+				{@const line = lineOf(health.line)}
+				<Popover.Root
+					on_open_change={(open) => {
+						if (open) readSync();
+					}}
+				>
+					<Popover.Trigger
+						class="inline-flex min-w-0 max-w-full items-center gap-1.5 self-start rounded-sm text-xs text-muted-foreground outline-hidden hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+						aria-label={t('Health details')}
+						title={line}
+						data-connection-health={health.tone}
+					>
+						<span class="size-1.5 shrink-0 rounded-full {DOT_CLASS[health.tone]}" aria-hidden="true"></span>
+						<span class="truncate">{line}</span>
+					</Popover.Trigger>
+					<Popover.Content align="start" class="w-72 max-w-[calc(100vw-2rem)] p-3" data-connection-health-details>
+						<Stack gap="md">
+							{#each HEALTH_GROUPS as { group, title } (group)}
+								{@const facts = health.facts.filter((fact) => fact.group === group)}
+								{#if facts.length > 0}
+									<Stack gap="xs">
+										<h4 class="text-overline">{t(title)}</h4>
+										<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+											{#each facts as fact (fact.label)}
+												<dt class="text-muted-foreground">{t(fact.label)}</dt>
+												<dd class="line-clamp-3 text-right break-words text-foreground tabular-nums">
+													{valueOf(fact.value)}
+												</dd>
+											{/each}
+										</dl>
+									</Stack>
+								{/if}
+							{/each}
+							{#if syncRead._tag === 'loading'}
+								<p role="status" aria-busy="true" class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+									<Spinner class="size-3.5" />{t('Loading…')}
+								</p>
+							{:else if syncRead._tag === 'failed'}
+								<p role="alert" class="line-clamp-3 text-xs break-words text-destructive">{syncRead.message}</p>
+							{/if}
+						</Stack>
+					</Popover.Content>
+				</Popover.Root>
 			{/if}
 
 			{#if meta !== undefined}

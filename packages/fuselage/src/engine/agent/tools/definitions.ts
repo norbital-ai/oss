@@ -11,10 +11,10 @@ import { JOBS } from './jobs.ts';
 import {
 	CLOSED,
 	Decide,
-	InviteInput,
 	READ_LINES,
 	ReadInput,
 	RunInput,
+	SettingsInput,
 	ToolJson,
 	WriteInput,
 	type AgentTool,
@@ -79,7 +79,7 @@ export const describeTool = defineTool('describe_workspace', {
 	caller: 'direct',
 	behavior: { data: true },
 	description:
-		"Apps, models, automations and row counts. names gives each name's facts and its exact TypeScript declaration (read request, rows, writes, run input); 'system' lists native setup, connections and secret names.",
+		"Apps, models, automations and row counts. names gives each name's facts and its exact TypeScript declaration (read request, rows, writes, run input); 'system' lists native setup: connections, envoys, Assistant, retention, secret names.",
 	parameters: Schema.Struct({ names: Schema.optionalKey(Schema.Array(Schema.String)) })
 });
 
@@ -98,7 +98,7 @@ export const runAutomationTool = defineTool('run', {
 	policy: { audiences: PEOPLE, child: false },
 	behavior: { data: true },
 	description:
-		'Run an automation from describe_workspace; the person confirms each start. Calls return output; a job ends after the runs it schedules at once. input_file replaces input. Reuse key only to retry the same job.',
+		'Run an automation from describe_workspace; the person confirms each start. Calls return output; a job ends after the runs it schedules at once. Reuse key only to retry the same job.',
 	parameters: RunInput
 });
 
@@ -107,17 +107,17 @@ export const decideTool = defineTool('decide', {
 	policy: { audiences: PEOPLE, child: false },
 	behavior: { data: true },
 	description:
-		'Decide an approval request as its authorized approver: request_id, decision and optional reason. The person confirms in the app.',
+		'Decide an approval request as its authorized approver; the person confirms in the app.',
 	parameters: Decide
 });
 
-export const inviteTool = defineTool('invite', {
+export const settingsTool = defineTool('settings', {
 	caller: 'script',
-	policy: { audiences: PEOPLE, child: false },
+	policy: { audiences: ['staff'], child: false },
 	behavior: { data: true },
 	description:
-		'Invite members as a workspace administrator: members is a list of email or phone and optional team. The person confirms in the app.',
-	parameters: InviteInput
+		"Change a setting by op (the catalogue lists yours): your own notifications at once; an administrator's members, invitations, sign-up, Assistant and retention, each confirmed by the person.",
+	parameters: SettingsInput
 });
 
 export const connectTool = defineTool('connect', {
@@ -345,10 +345,7 @@ export const taskTool = defineTool('task', {
 	description: `Manage background subagents (≤4 running). action: 'start' (default) launches or resumes (with task_id) a 'general' or active envoy subagent and returns task_id immediately (result wakes you later; subagents cannot run approval-gated tools); 'read' inspects status, recent messages/steps, writes and source diffs; 'stop' stops a running task.`,
 	parameters: Schema.Struct({
 		action: Schema.optionalKey(Schema.Literals(['start', 'read', 'stop'])),
-		task_id: Schema.optionalKey(Schema.String).annotate({
-			description:
-				"Task id: required for 'read'/'stop'; optional for 'start' to resume an existing session"
-		}),
+		task_id: Schema.optionalKey(Schema.String),
 		description: Schema.optionalKey(Schema.String).annotate({
 			description: "Short (3-5 words) description (for 'start')"
 		}),
@@ -374,6 +371,7 @@ export const runJsTool = defineTool('run_js', {
 		'Run JavaScript or TypeScript in a confined V8 runtime that calls the Code Mode API (`tools.<name>(input)`) and HTTP; only what the script returns comes back.',
 		'Write plain JavaScript/TypeScript and send it exactly as written: no code fence, and no JSON or other wrapper around it.',
 		'Each call is a fresh program; nothing carries over. No imports, filesystem or timers (no `setTimeout` or sleep).',
+		"file '<skill>/<path>' runs that skill's script instead, with args, the files at /in/<name> and the skill at /app; what it writes to /out becomes the person's files.",
 		'Prefer an explicit `return`; else the last top-level expression is the result.',
 		"Put multi-line markdown or text for structured calls in an input block and read it as `inputs.<name>`; nothing in it needs escaping. Pick a tag that doesn't appear in the text. To end the text with a newline, leave an empty line before the closing tag.",
 		"// @input: report <<'END'",
@@ -381,7 +379,7 @@ export const runJsTool = defineTool('run_js', {
 		'Revenue: `$120k` (C:\\reports\\q3)',
 		'END',
 		'await tools.document({ to: "pdf", name: "q3-summary.pdf", markdown: inputs.report })',
-		"A write not yet allowed (`tools.act`, `tools.run`…) ends the script there and asks the person; approved, only it runs and its answer is the result, so put writes last. Similar writes may be allowed for the session; automation starts never. Limits: 3 s CPU, 256 MiB, 60 s wall, ≤200 tool calls."
+		"A write not yet allowed (`tools.act`, `tools.run`…) ends the script there and asks the person; approved, only it runs and its answer is the result, so put writes last. Similar writes may be allowed for the session. Limits: 3 s CPU, 256 MiB, 60 s wall, ≤200 tool calls."
 	].join('\n'),
 	parameters: Schema.Struct({
 		code: Schema.optionalKey(Schema.String),
@@ -444,7 +442,7 @@ const ALL_TOOLS = [
 	actTool,
 	runAutomationTool,
 	decideTool,
-	inviteTool,
+	settingsTool,
 	connectTool,
 	walkthroughTool,
 	notifyMeTool,

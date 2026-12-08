@@ -125,7 +125,8 @@ const stubDb: GuidePlannerConfig['engine']['db'] = {
 		Effect.succeed([
 			{ rows: [], affected: 0 },
 			{ rows: [], affected: 0 }
-		])
+		]),
+	one: () => Effect.succeedNone
 };
 
 const makeConfig = (ai: Ai['Service']): GuidePlannerConfig => ({

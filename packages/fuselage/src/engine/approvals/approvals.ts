@@ -22,6 +22,7 @@ import {
 	type Readable
 } from '../services.ts';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
+import { Transport } from '../ports.ts';
 import { capturePiece } from '../db/captured.ts';
 import { storedCaptures, storedRowSql } from '../db/stored.ts';
 import type { EngineManifest } from '../manifest.ts';
@@ -39,7 +40,7 @@ import {
 } from '../contracts.ts';
 import type { EngineError } from '../errors.ts';
 import type { NoticeInsert } from '../notifications/notify.ts';
-import { noticePiece } from '../notifications/queue.ts';
+import { MAILABLE, noticePiece, TEXTABLE } from '../notifications/queue.ts';
 import { catalog_of } from '../access/pred.ts';
 import { canonical, q, RECORD_LABEL_COLUMN } from '@norbital-ai/store';
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
@@ -162,6 +163,8 @@ export type DecideInput = {
 };
 type ApprovalsOptions = {
 	publication: Live['Service']['publish'];
+	/** Whether the host sends texts (`Transport.sms`): an approver's default channel may then be SMS. */
+	sms: boolean;
 	sourceEpoch?: string;
 	bindings(at?: string): Effect.Effect<Bindings>;
 	/** Publishes a decision's captured rows, and wakes the queue (the act path's own `committed`). */
@@ -335,7 +338,11 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 	 * The request, a resubmit, a step's approval handing it to the next step and the standing decision are events for the
 	 * verb's effect, separate from committed row changes.
 	 */
-	/** Notifies active staff approvers who opted into approval alerts via their preferred transactional channel. */
+	/**
+	 * Alerts the step's active staff approvers in their inbox and on their transactional channel, by default: a member who
+	 * turned approval alerts off (`fus_notification_preferences.approvals`) is not. The channel is the one they chose,
+	 * else what their account menu shows: email to an address mail reaches, else SMS to their mobile when the host texts.
+	 */
 	const notifySubscribedApprovers = (
 		c: Chain,
 		name: string,
@@ -349,15 +356,22 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 			record: string;
 			action: string;
 			label?: string | undefined;
+			/** SQL for the record's label when it is known only to this write (a request being opened). */
+			labelSql?: string | undefined;
 			oncePrefix: string;
 			now: string;
 		}
 	) => {
 		if (params.teams.length === 0 && params.users.length === 0) return;
 		const direct = memberTeams(m.workspace, c.shared('now', params.now));
-		const display = params.label ?? params.model;
-		const title = `Approval needed · ${display}`;
-		const body = `${params.stepName}: ${params.action} on ${display} awaits your decision.`;
+		const display =
+			params.label !== undefined
+				? `${c.p(params.label)}::text`
+				: params.labelSql !== undefined
+					? `coalesce(${params.labelSql}, ${c.p(params.model)}::text)`
+					: `${c.p(params.model)}::text`;
+		const title = `${c.p('Approval needed · ')}::text || ${display}`;
+		const body = `${c.p(`${params.stepName}: ${params.action} on `)}::text || ${display} || ' awaits your decision.'`;
 		const link = { model: params.model, id: params.record, label: 'Review approval' };
 		noticePiece(
 			c,
@@ -365,12 +379,14 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 			`INSERT INTO sys_notification (id, recipient, member, title, body, link, once, attachments, at)
 SELECT ${c.p(params.oncePrefix)} || ':' || u.id,
 	jsonb_build_object('channel', 'inbox', 'recipients', jsonb_build_array(jsonb_build_object('user', u.id)),
-		'email', p.channel = 'email', 'sms', p.channel = 'sms'),
-	u.id, ${c.p(title)}, ${c.p(body)}, ${c.p(link)}::jsonb,
+		'email', ch.channel = 'email', 'sms', ch.channel = 'sms'),
+	u.id, ${title}, ${body}, ${c.p(link)}::jsonb,
 	${c.p(params.oncePrefix)} || ':' || u.id, '[]'::jsonb, ${c.shared('now', params.now)}::timestamptz
 FROM sys_user u
-JOIN fus_notification_preferences p ON p.member = u.id AND p.approvals IS TRUE
-WHERE u.active AND u.kind = 'staff'
+LEFT JOIN fus_notification_preferences p ON p.member = u.id
+CROSS JOIN LATERAL (SELECT coalesce(p.channel, CASE WHEN ${MAILABLE} THEN 'email'
+	WHEN ${options.sms ? TEXTABLE : 'false'} THEN 'sms' ELSE 'email' END) AS channel) ch
+WHERE u.active AND u.kind = 'staff' AND p.approvals IS NOT FALSE
 	AND (${params.requesterUser === null ? 'true' : `u.id IS DISTINCT FROM ${c.p(params.requesterUser)}`})
 	AND (u.id IN (SELECT jsonb_array_elements_text(${c.p([...params.users])}::jsonb))
 		OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(${c.p([...params.teams])}::jsonb) t(team) WHERE t.team = ANY(${direct})))
@@ -536,7 +552,7 @@ ON CONFLICT (once) DO NOTHING`
 		${records},
 		jsonb_build_array(${labelled(c, entry, act.model, act.record)}), ${c.p(b.now)}::timestamptz
 	WHERE ${GATED}${held === null ? '' : ` AND NOT EXISTS (SELECT 1 FROM ${held})`} ON CONFLICT (id) DO NOTHING`,
-						{ returning: 'id,records' }
+						{ returning: 'id,records,log' }
 					);
 					capturePiece(c,
 						'ap_request',
@@ -561,6 +577,7 @@ ON CONFLICT (once) DO NOTHING`
 						model: act.model,
 						record: act.record,
 						action: act.action,
+						labelSql: `(SELECT log->0->>'label' FROM ap_state)`,
 						oncePrefix: `approval-needed:${request_id}:0:0`,
 						now: b.now
 					});
@@ -1292,8 +1309,12 @@ const approvedWrites = Effect.fn('Approvals.approvedWrites')(function* (
 	return planned.flatMap((commit) => (commit === undefined ? [] : [commit]));
 });
 /** Source routing is a direct planner dependency; it never acquires Approvals or Callables. */
-export const approval_hook = (manifest: EngineManifest, db: TenantDbShape, publication: Live['Service']['publish']): ApprovalHook =>
-	makeApprovals(manifest, db, { publication, bindings: (at) => bindingOf(manifest, at) }).hook;
+export const approval_hook = (
+	manifest: EngineManifest,
+	db: TenantDbShape,
+	publication: Live['Service']['publish'],
+	sms: boolean
+): ApprovalHook => makeApprovals(manifest, db, { publication, sms, bindings: (at) => bindingOf(manifest, at) }).hook;
 export const ApprovalsLive = Layer.effect(
 	Approvals,
 	Effect.gen(function* () {
@@ -1303,9 +1324,11 @@ export const ApprovalsLive = Layer.effect(
 			db = yield* TenantDb,
 			live = yield* Live,
 			guest = yield* Guest,
+			transport = Option.getOrUndefined(yield* Effect.serviceOption(Transport)),
 			context = yield* Effect.context<Effect.Services<ReturnType<typeof committed>>>();
 		const area = makeApprovals(manifest, db, {
 			publication: live.publish,
+			sms: transport?.sms !== false,
 			sourceEpoch: activation.release,
 			bindings: (at) => bindingOf(manifest, at),
 			approved: (request, authority, bindings) =>

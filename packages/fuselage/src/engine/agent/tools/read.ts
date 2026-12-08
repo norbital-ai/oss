@@ -15,11 +15,13 @@ import type { EngineError } from '../../errors.ts';
 import { readLog, runLog } from '../../guest/telemetry.ts';
 import { layered, layers, type EngineManifest } from '../../manifest.ts';
 import { lower_read, readableBy } from '../../query/engine.ts';
+import { retentionState } from '../../runs/retention.ts';
 import { RUN_VIEW_COLUMNS, RunViewRow, run_view, visible_run_names } from '../../runs/rows.ts';
 import { materializeEach } from '../../runs/time.ts';
 import type { InferTool, ToolAnswer } from '../ai.ts';
 import { size } from '../context.ts';
 import { isList, isObj } from '../json.ts';
+import { agentSettings } from '../settings.ts';
 import { describeTool, HistoryRevisions, recordsTool, skillTool } from './definitions.ts';
 import {
 	before,
@@ -925,6 +927,7 @@ export const withExtras = Effect.fn('AgentTool.readExtras')(function* (
 /**
  * The catalogue's lines by key, one per thing this actor may use: skills, models, native operations, automations (each
  * with the `run` input the checker types, `signatures`), file syncs and MCP tools (each with its description's first line).
+ * `settings` is what this actor's `settings` changes: nothing, their own notices, or an administrator's workspace too.
  */
 export function catalogueIndex(
 	m: EngineManifest,
@@ -933,7 +936,8 @@ export function catalogueIndex(
 	mcp: readonly AgentTool[],
 	acts: ReadonlyMap<string, Spec>,
 	signatures: ReadonlyMap<string, string>,
-	syncs: readonly FileSync[]
+	syncs: readonly FileSync[],
+	settings: 'none' | 'own' | 'workspace'
 ): CatalogueIndex {
 	const index: { [key: string]: string } = {};
 	for (const [name, skill] of Object.entries(skills))
@@ -944,7 +948,6 @@ export function catalogueIndex(
 		const dot = callable.lastIndexOf('.'),
 			model = callable.slice(0, dot);
 		if (callable === APPROVE) index['native:decide'] = 'decide(request_id, decision, reason?)';
-		else if (callable === 'sys_invitation.create') index['native:invite'] = 'invite(members)';
 		else if (m.models[model] === undefined) index[`native:${callable}`] = callable;
 		else writes.set(model, [...(writes.get(model) ?? []), callable.slice(dot + 1)]);
 	}
@@ -969,7 +972,13 @@ export function catalogueIndex(
 			'Workspace display settings: read sys_workspace, then act sys_workspace.update with its id and revision to change name. Administrator only; no source change. Private sys_config is not an editable model.';
 	if (a.actor.kind === 'member' && readOutputs(m, a, 'sys_user').includes('personal'))
 		index['native:personal'] =
-			'Personal settings: read sys_user output personal (your id is actor.id), then act sys_user.update with its id and revision. preferences.appearance is light, dark or system; preferences.locale is en or zh; preferences.sounds is a boolean. Merge the existing preferences when changing a key. No source edit or browser tool is needed.';
+			`Personal settings: read sys_user output personal (your id is actor.id), then act sys_user.update with its id and revision to change name, time_zone (IANA, e.g. Asia/Singapore; null follows the workspace's) or preferences, merging the existing ones: appearance light, dark or system; locale one of ${(m.workspace.languages ?? ['en']).join(', ')}; sounds a boolean. Email and mobile number change only on the account page, which verifies them.` +
+			(settings === 'none'
+				? ''
+				: " Notices: settings { op: 'notifications', input: { channel?: 'email' | 'sms', approvals?: boolean } } sets where the person's notices go and whether approval requests reach them there.");
+	if (settings === 'workspace')
+		index['native:settings'] =
+			"Workspace settings: settings { op, input } with the Settings page's input, each on the person's card: inviteMany { invitations: [{ email?, phone?, team? }] }; revokeInvitation, resendInvitation { id } (sys_invitation); deactivate, reactivate { id }; setAdmin { id, admin }; assign_team { id, team: sys_team id | null } (sys_user); setSignup { open }; set_agent { system1?, system2?, models?, system?: { automations } } (System 1 and 2, the models members may pick, system agents on or off); set_retention { every_days?, hour?, notifications_days?, runs_days? }. describe_workspace 'system' gives the current values and model ids. Spending limits, secrets, API keys and billing the administrator sets in Settings; walkthrough shows the way.";
 	for (const tool of mcp) index[`mcp:${tool.name}`] = `${tool.name} — ${before(tool.description, '\n').trim()}`;
 	return index;
 }
@@ -1017,9 +1026,9 @@ export function catalogueNote(
 }
 
 export function bindDescribeWorkspaceTool(
-	x: Pick<ToolContext, 'authority' | 'bindings' | 'inApp' | 'child' | 'workspace'> & {
+	x: Pick<ToolContext, 'authority' | 'bindings' | 'inApp' | 'child' | 'workspace' | 'aiModels'> & {
 		readonly engine: Pick<ToolContext['engine'], 'manifest' | 'read'> & {
-			readonly db: Pick<ToolContext['engine']['db'], 'read'>;
+			readonly db: Pick<ToolContext['engine']['db'], 'read' | 'one'>;
 		};
 	},
 	read: ReturnType<typeof readTool>,
@@ -1035,8 +1044,8 @@ export function bindDescribeWorkspaceTool(
 			? undefined
 			: !x.inApp || x.child || !a.admin || a.actor.kind !== 'member' || a.actor.external
 				? 'system: nothing you may set up.'
-				: yield* Effect.map(
-						e.db.read([
+				: yield* Effect.gen(function* () {
+						const [connected, envoys, channels] = yield* e.db.read([
 							{
 								text: `SELECT i.id, i.name, i.integration,
 									coalesce((SELECT array_agg(ec.envoy::text ORDER BY ec.envoy) FROM sys_envoy_channel ec WHERE ec.integration = i.id AND ec.active), ARRAY[]::text[]) AS envoys
@@ -1044,19 +1053,32 @@ export function bindDescribeWorkspaceTool(
 								params: []
 							},
 							{
-								text: 'SELECT id, name, audience, policies, active FROM sys_envoy ORDER BY name',
+								text: 'SELECT id, name, audience, task, policies, group_messages, delegation, triage, dm, active, revision FROM sys_envoy ORDER BY name',
+								params: []
+							},
+							{
+								text: 'SELECT id, envoy, integration, scope, group_messages, active, revision FROM sys_envoy_channel ORDER BY envoy, integration',
 								params: []
 							}
-						]),
-						([connected, envoys]) =>
-							[
-								'# System',
-								`connections: ${JSON.stringify(connected?.rows ?? [])}`,
-								`envoys: ${JSON.stringify(envoys?.rows ?? [])}`,
-								`secrets: ${Object.keys(e.manifest.workspace.secrets ?? {}).join(', ') || 'none'}`,
-								`mcp: ${Object.keys(e.manifest.mcp).join(', ') || 'none'}`
-							].join('\n')
-					);
+						]);
+						const agent = yield* agentSettings(e.db),
+							{ settings: retention } = yield* retentionState(e.db),
+							offered = yield* x.aiModels,
+							ids = (models: readonly { readonly id: string }[]) =>
+								models.map((model) => model.id).join(', ') || 'none';
+						return [
+							'# System',
+							`connections: ${JSON.stringify(connected?.rows ?? [])}`,
+							`envoys: ${JSON.stringify(envoys?.rows ?? [])}`,
+							`envoy channels: ${JSON.stringify(channels?.rows ?? [])}`,
+							`assistant: ${JSON.stringify({ system1: agent.system1, system2: agent.system2, models: agent.models, system: { automations: agent.system.automations } })}`,
+							`System 1 models: ${ids(offered.deciders.models)}`,
+							`System 2 and members' models: ${ids(offered.models)}`,
+							`retention: ${JSON.stringify(retention)}`,
+							`secrets: ${Object.keys(e.manifest.workspace.secrets ?? {}).join(', ') || 'none'}`,
+							`mcp: ${Object.keys(e.manifest.mcp).join(', ') || 'none'}`
+						].join('\n');
+					});
 		if (setup !== undefined && names.length === 1) return ok(setup);
 		const workspace = x.workspace;
 		const source =
