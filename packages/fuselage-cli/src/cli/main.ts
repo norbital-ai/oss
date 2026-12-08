@@ -294,9 +294,9 @@ const testCommand = Command.make(
  *
  * Decodes the public rows joined with the private ones, checks `start` names automations and every named asset
  * exists, then restores them into a scratch database before sending anything, so a seed the host would refuse fails
- * here and leaves the environment as it was. The target resets the environment to public ∪ private rows: assets go to
- * its object store, rows in the request; the host keeps neither. A host's reset runs it for every template whose
- * seeder names a bank tree. Exit 0 ok, 1 author errors, 2 tool failure.
+ * here and leaves the environment as it was. The target resets the environment to public ∪ private rows: assets and
+ * the rows (in packs) go to its object store by digest, never its disk. A host's reset runs it for every template
+ * whose seeder names a bank tree. Exit 0 ok, 1 author errors, 2 tool failure.
  */
 const seedCommand = Command.make(
 	'seed',

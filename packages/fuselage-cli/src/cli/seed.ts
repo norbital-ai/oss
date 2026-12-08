@@ -1,9 +1,9 @@
 /// <reference types="node" />
 // `fuselage seed`: a bank tree's private rows, read into memory through `seed/+seeder.ts`, decoded, and
-// sent to one environment of a host as signed operations: each asset (`seed.asset`, kept once by its digest), then
-// the rows (`seed`), which the host restores over a reset of the environment. Nothing is written to either disk. The rows
-// are first restored into a scratch database as the host restores them: a seed the host would refuse mid-restore fails
-// before anything is sent, so the environment stays as it was.
+// sent to one environment of a host as signed operations: each asset and each pack of the rows (`seed.asset`, kept once
+// by its digest), then the `seed` naming the packs, which the host restores over a reset of the environment. Nothing is
+// written to either disk. The rows are first restored into a scratch database as the host restores them: a seed the
+// host would refuse mid-restore fails before anything is sent, so the environment stays as it was.
 import { createHash } from 'node:crypto';
 import { Clock, Effect, FileSystem, Schedule, Schema } from 'effect';
 import * as NodeServices from '@effect/platform-node/NodeServices';
@@ -15,6 +15,7 @@ import { compile } from '../compiler/check/index.ts';
 import { seedRows, type Seeding } from '../compiler/artifact/seed.ts';
 import type { CheckDiagnostic } from '@norbital-ai/host-api';
 import { authorErrors, ToolFailure, type Log } from './build.ts';
+import { seedPacks } from './seed-packs.ts';
 
 /** The host and the signing key its operations verify: `scope` is the host's deployment environment. */
 export type SeedTarget = {
@@ -95,27 +96,37 @@ const rehearse = (manifest: EngineManifest, seeding: Seeding) =>
 		)
 	);
 
-/** Sends `seeding` to `target` once it restores: its assets first, then the rows the host restores into the environment. */
+/**
+ * Sends `seeding` to `target` once it restores: its assets and its rows' packs first, then the `seed` naming the packs,
+ * which the host restores into the environment.
+ */
 export const pushSeed = Effect.fn('fuselage.pushSeed')(function* (
 	manifest: EngineManifest,
 	seeding: Seeding,
 	target: SeedTarget
 ) {
 	yield* rehearse(manifest, seeding);
+	const packs = seedPacks(seeding.rows);
 	yield* Effect.forEach(
-		seeding.assets,
+		[
+			...seeding.assets.map((asset) => ({
+				sha256: asset.sha256,
+				bytes: seeding.bytes(asset.path)
+			})),
+			...packs
+		],
 		(asset) =>
 			call(target, 'seed.asset', {
 				tenant: target.tenant,
 				sha256: asset.sha256,
-				bytes: Buffer.from(seeding.bytes(asset.path)).toString('base64')
+				bytes: Buffer.from(asset.bytes).toString('base64')
 				// the host stores an asset under its digest, so a put its object store failed is simply sent again
 			}).pipe(Effect.retry({ times: 3, schedule: Schedule.exponential('1 second') })),
 		{ concurrency: 4, discard: true }
 	);
 	return yield* call(target, 'seed', {
 		tenant: target.tenant,
-		rows: seeding.rows,
+		packs: packs.map((pack) => pack.sha256),
 		start: seeding.start,
 		assets: seeding.assets
 	});

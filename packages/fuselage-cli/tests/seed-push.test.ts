@@ -3,6 +3,7 @@
 import { Effect, Result } from 'effect';
 import { expect } from 'vitest';
 import { it } from '@effect/vitest';
+import { OP_HEADERS } from '@norbital-ai/host-api/node';
 import { decode_projected_manifest } from '../../fuselage/src/engine/manifest.ts';
 import { pushSeed } from '../src/cli/seed.ts';
 import type { Seeding } from '../src/compiler/artifact/seed.ts';
@@ -35,9 +36,9 @@ const seeding = (hotline: string | null): Seeding => ({
 
 it.live('a seed that does not restore is refused before the host is called', () =>
 	Effect.gen(function* () {
-		const calls: string[] = [];
-		const fetched: typeof fetch = async (input) => {
-			calls.push(String(input));
+		const calls: (string | null)[] = [];
+		const fetched: typeof fetch = async (_input, init) => {
+			calls.push(new Headers(init?.headers).get(OP_HEADERS.op));
 			return Response.json({ value: null });
 		};
 		const original = globalThis.fetch;
@@ -47,7 +48,8 @@ it.live('a seed that does not restore is refused before the host is called', () 
 		expect(refused.message).toMatch(/^the seed does not restore: /);
 		expect(calls).toEqual([]);
 		yield* pushSeed(manifest, seeding(null), target);
-		expect(calls).toEqual(['http://host.test/__colony/ops']);
+		// the rows go ahead as a pack, which the seed names
+		expect(calls).toEqual(['seed.asset', 'seed']);
 	}).pipe(Effect.scoped)
 );
 
