@@ -102,11 +102,12 @@ export function view_client(
 		);
 	const project_record = <C extends ModelKey>(
 		model: C,
-		record: Row
+		record: Row,
+		output?: string
 	): ModelRow<C, 'record'> | null => {
-		const output = catalog[model]?.output ?? 'default';
-		if (read_catalog[model]?.[output]?.[model] === undefined) return null;
-		const decoded = Schema.decodeUnknownResult(model_row(model, 'record', output))(record);
+		const read = output ?? catalog[model]?.output ?? 'default';
+		if (read_catalog[model]?.[read]?.[model] === undefined) return null;
+		const decoded = Schema.decodeUnknownResult(model_row(model, 'record', read))(record);
 		return Result.isSuccess(decoded) ? decoded.success : null;
 	};
 

@@ -64,7 +64,7 @@ import {
 	type RebindInput
 } from '@norbital-ai/store';
 import { catalog_of } from '../access/pred.ts';
-import { grantedArms, outputsOf, viewOutput } from '../access/authority.ts';
+import { grantedArms, outputsOf, recordOutputs } from '../access/authority.ts';
 import { actor_ref } from '../access/actor.ts';
 import { composable, isComposable, readOptions, resolverOf } from './reader.ts';
 const jsonArray = (value: Json | undefined): value is readonly Json[] => Array.isArray(value);
@@ -1497,12 +1497,27 @@ export const lower_read = Effect.fn('Fuselage.lower_read')(function* (
 	);
 });
 
-/** One record as the caller's generic views read it: through its view output (`default` when held). */
-export const viewGet = (m: EngineManifest, authority: Authority, model: string, id: string) =>
-	Effect.map(lower_read(m, 'get', [model, id]), (read): ReadIR => {
-		const output = viewOutput(m, authority, model);
-		return read.kind === 'get' && output !== undefined ? { ...read, output } : read;
-	});
+/**
+ * One record as the caller's generic views read it: through the first output it holds that reads the row, its view
+ * output (`default` when held) first, all in one crossing; `null` when none does.
+ */
+export const viewRow = (
+	read: ReadsShape['run'],
+	m: EngineManifest,
+	authority: Authority,
+	b: Bindings
+) => (model: string, id: string) =>
+	lower_read(m, 'get', [model, id]).pipe(
+		Effect.flatMap((ir) => {
+			const outputs = recordOutputs(m, authority, model);
+			return read(
+				ir.kind === 'get' && outputs.length > 0 ? outputs.map((output) => ({ ...ir, output })) : [ir],
+				{ as: 'caller', authority },
+				b
+			);
+		}),
+		Effect.map((rows) => rows.find((row) => row !== null && row !== undefined) ?? null)
+	);
 /** Whether the caller may read that record, as an approval's reader asks: a refusal is a no. */
 export const readableBy = (
 	read: ReadsShape['run'],
@@ -1510,9 +1525,8 @@ export const readableBy = (
 	authority: Authority,
 	b: Bindings
 ) => (model: string, id: string) =>
-	viewGet(m, authority, model, id).pipe(
-		Effect.flatMap((ir) => read([ir], { as: 'caller', authority }, b)),
-		Effect.map(([row]) => row !== null && row !== undefined),
+	viewRow(read, m, authority, b)(model, id).pipe(
+		Effect.map((row) => row !== null),
 		Effect.catchIf(
 			(error): error is FuselageError =>
 				error._tag === 'FuselageError' &&

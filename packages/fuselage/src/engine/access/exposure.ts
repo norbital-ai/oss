@@ -7,7 +7,7 @@ import { relations as manifestRelations } from '../manifest.ts';
 import { nullable_of_expr, type LayerColumns } from '../../decl/model.ts';
 import { FieldsSchema } from '../../protocol/public-page.ts';
 import { SYSTEM } from '../../system/index.ts';
-import { grantedArms, historyArms, sync_owned, viewOutput } from './authority.ts';
+import { grantedArms, historyArms, recordOutputs, sync_owned, viewOutput } from './authority.ts';
 import { label_paths } from '@norbital-ai/store/label';
 import { catalog_of } from './pred.ts';
 import { default_fields, type ExposureInfo, type OutputInfo } from '@norbital-ai/store';
@@ -325,7 +325,8 @@ const verbGrant = (
 /**
  * The caller's models for ui: the model's label and search fields, the fields, one-relations and layers of the output
  * the caller's views read (`default` when granted, else the first named output it holds; `output` names a named one),
- * and the create/update columns the caller holds.
+ * the other outputs it holds (`outputs`: a record view reads a row its view output misses through them), and the
+ * create/update columns the caller holds.
  */
 export const exposure = Effect.fn('fuselage.exposure')(function* (
 	m: EngineManifest,
@@ -488,9 +489,11 @@ export const exposure = Effect.fn('fuselage.exposure')(function* (
 					]
 				: [];
 		const redacted = Object.fromEntries(redactedEntries);
+		const others = recordOutputs(m, a, c).slice(1);
 		out[c] = {
 			...(yield* labelMetadata(model, label_readable)),
 			...(output === undefined || output === 'default' ? {} : { output }),
+			...(others.length === 0 ? {} : { outputs: others }),
 			...(model.search?.semantic === undefined ? {} : { semantic: true as const }),
 			...(catalogued.models.get(c)?.audit === true &&
 			(a.admin || (output !== undefined && historyArms(a, c, output).length > 0))

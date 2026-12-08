@@ -83,6 +83,8 @@ const exposure = {
 	children: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct(childIdentity))),
 	/** The named read output the caller's views read this model as (absent: `default`). */
 	output: Schema.optionalKey(Schema.String),
+	/** The other outputs the caller reads this model through: a record view reads a row `output` misses in the first that holds it. */
+	outputs: Schema.optionalKey(strings),
 	create: Schema.optionalKey(
 		Schema.Struct({
 			columns: strings,
