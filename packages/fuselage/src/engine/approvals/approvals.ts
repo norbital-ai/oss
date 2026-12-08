@@ -364,12 +364,14 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 	) => {
 		if (params.teams.length === 0 && params.users.length === 0) return;
 		const direct = memberTeams(m.workspace, c.shared('now', params.now));
+		// a record without a label is named by its model, as the workspace's catalogue says it ("Person-day")
+		const named = m.messages?.[`models.${params.model}.singular`] ?? params.model;
 		const display =
 			params.label !== undefined
 				? `${c.p(params.label)}::text`
 				: params.labelSql !== undefined
-					? `coalesce(${params.labelSql}, ${c.p(params.model)}::text)`
-					: `${c.p(params.model)}::text`;
+					? `coalesce(${params.labelSql}, ${c.p(named)}::text)`
+					: `${c.p(named)}::text`;
 		const title = `${c.p('Approval needed · ')}::text || ${display}`;
 		const body = `${c.p(`${params.stepName}: ${params.action} on `)}::text || ${display} || ' awaits your decision.'`;
 		const link = { model: params.model, id: params.record, label: 'Review approval' };

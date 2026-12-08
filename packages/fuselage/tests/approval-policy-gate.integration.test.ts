@@ -219,6 +219,11 @@ layer(workspace)('approval { policy } gates and teams_holding', (it) => {
 				const res = yield* create('Travel claim', 'policy');
 				expect(res.kind).toBe('pending_approval');
 				if (res.kind !== 'pending_approval') return;
+				// the approvers' alert names the record by its label
+				const [alerts] = yield* t.db.read([
+					{ text: `SELECT DISTINCT title FROM sys_notification WHERE title LIKE 'Approval needed%'`, params: [] }
+				]);
+				expect(alerts?.rows).toEqual([{ title: 'Approval needed · Travel claim' }]);
 
 				const readable = () => Effect.succeed(true);
 				const view = Option.getOrUndefined(yield* approvals.view(res.request_id, financeA, readable));
