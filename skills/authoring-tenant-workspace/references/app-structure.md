@@ -13,6 +13,7 @@ Pick the simplest native primitive that fits the data shape; add custom UI only 
 | One record: data entry or fixed structured view | `+representation.svelte` inside `RecordShell` | Lifecycle moves go in `RecordShell` `actions` / `footer_actions`. |
 | Parent and owned children forming one entity | In-place matrix (`ChildGrid save="parent"`, `Rows`, or an editable matrix via `Form` `acts`) | One entity, one Save: never a nested `Table` opening child sheets, never per-row immediate `ctx.act()`. |
 | Dated series, effective-dated history, change logs | `Timeline` from `@norbital-ai/ui` | The same primitive `RecordShell` History and `ApprovalPanel` use; never a generic table or a per-template layout. |
+| Structured objects and runtime JSON Schemas | `StructuredData` (default) or custom `+renderer.svelte` (when domain UX earns it) | Keep workspace UI uniform and predictable: `StructuredData` handles separated flat blocks, nested tables, unions, and runtime schemas inline (showing all declared schema fields with `required` marking requiredness, never modals for inline declarations); reach for a custom `+renderer.svelte` composed from `@norbital-ai/ui` primitives only when richer domain interaction (e.g. masked/copyable account strip, interactive picker) genuinely improves the task. |
 
 ## File placement and co-location
 

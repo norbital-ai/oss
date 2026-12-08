@@ -98,9 +98,11 @@ export type {
 	NoticeLink,
 	Notify,
 	Recipient,
+	Request,
 	Schedule,
 	ScheduleOptions,
 	ScheduleTrigger,
+	Send,
 	StartInput,
 	TimeTrigger,
 	Unschedule,
@@ -113,7 +115,9 @@ export type {
 	Integration,
 	IntegrationLiteral,
 	IntegrationLiteralInput,
-	IntegrationScope
+	IntegrationScope,
+	RequestOf,
+	SendInput
 } from './decl/runtime/integration.ts';
 export type { Finding, Health, SyncCtx, SyncRow } from './decl/runtime/sync.ts';
 export type { DatabaseRequest, DatabaseResult } from '@norbital-ai/host-api';

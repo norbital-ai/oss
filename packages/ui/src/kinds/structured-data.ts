@@ -1,7 +1,8 @@
 import { item_kind, view_schema } from '@norbital-ai/store/kind';
 import { Array as Arr, Schema } from 'effect';
 import { value_object, type Kind, type Value } from './kind.js';
-import { resolve_json_schema, type JsonSchema } from './json-schema.js';
+import { jsonSchemaInitial, resolve_json_schema, type JsonSchema } from './json-schema.js';
+import { humanize } from '../text/messages.js';
 
 /** Stable row identities by JSON Pointer; a tuple names a composite identity. */
 export type ArrayKeys = Readonly<Record<string, string | readonly string[]>>;
@@ -199,46 +200,54 @@ function intersectPlan(left: JsonSchema, right: JsonSchema): JsonSchema | undefi
 	return merged;
 }
 
+/** A selectable branch of a JSON Schema `oneOf`/`anyOf` composition. */
+export type SchemaVariant = {
+	readonly index: number;
+	readonly label: string;
+	readonly schema: SchemaObject;
+};
+
+function schemaCompatible(raw: JsonSchema, held: Value, root: JsonSchema, depth: number): boolean | undefined {
+	if (depth >= 24) return undefined;
+	const current = resolve_json_schema(raw, root);
+	if (typeof current === 'boolean') return current === false ? false : undefined;
+	let evidence = false;
+	if (current.const !== undefined || Object.hasOwn(current, 'const')) {
+		if (!data_equal(current.const, held)) return false;
+		evidence = true;
+	}
+	if (current.enum !== undefined) {
+		if (!current.enum.some((item) => data_equal(item, held))) return false;
+		evidence = true;
+	}
+	if (current.type !== undefined) {
+		const type = observedType(held);
+		if (
+			!schemaTypes(current).some(
+				(allowed) => allowed === type || (allowed === 'number' && type === 'integer')
+			)
+		)
+			return false;
+		evidence = true;
+	}
+	const entries = dataEntries(held);
+	if (entries !== undefined) {
+		if (current.required?.some((key) => !Object.hasOwn(entries, key))) return false;
+		for (const [key, child] of Object.entries(current.properties ?? {})) {
+			if (!Object.hasOwn(entries, key)) continue;
+			const match = schemaCompatible(child, entries[key], root, depth + 1);
+			if (match === false) return false;
+			if (match === true) evidence = true;
+		}
+	}
+	return evidence ? true : undefined;
+}
+
 /**
  * A display-only schema plan. Original schemas remain the validator/authoring contract; this folds local structural
  * intersections and chooses a variant only when observed type/const/enum discriminants select exactly one arm.
  */
 export function structuredSchema(schema: JsonSchema, root: JsonSchema, value?: Value): JsonSchema {
-	function compatible(raw: JsonSchema, held: Value, depth: number): boolean | undefined {
-		if (depth >= 24) return undefined;
-		const current = resolve_json_schema(raw, root);
-		if (typeof current === 'boolean') return current === false ? false : undefined;
-		let evidence = false;
-		if (current.const !== undefined || Object.hasOwn(current, 'const')) {
-			if (!data_equal(current.const, held)) return false;
-			evidence = true;
-		}
-		if (current.enum !== undefined) {
-			if (!current.enum.some((item) => data_equal(item, held))) return false;
-			evidence = true;
-		}
-		if (current.type !== undefined) {
-			const type = observedType(held);
-			if (
-				!schemaTypes(current).some(
-					(allowed) => allowed === type || (allowed === 'number' && type === 'integer')
-				)
-			)
-				return false;
-			evidence = true;
-		}
-		const entries = dataEntries(held);
-		if (entries !== undefined) {
-			if (current.required?.some((key) => !Object.hasOwn(entries, key))) return false;
-			for (const [key, child] of Object.entries(current.properties ?? {})) {
-				if (!Object.hasOwn(entries, key)) continue;
-				const match = compatible(child, entries[key], depth + 1);
-				if (match === false) return false;
-				if (match === true) evidence = true;
-			}
-		}
-		return evidence ? true : undefined;
-	}
 	function plan(
 		raw: JsonSchema,
 		held: Value | undefined,
@@ -264,17 +273,120 @@ export function structuredSchema(schema: JsonSchema, root: JsonSchema, value?: V
 		const variants = current.oneOf ?? current.anyOf;
 		if (variants === undefined) return current;
 		const candidates = variants.map((branch) => plan(branch, held, depth + 1, nextSeen));
-		const matches = candidates.filter((branch) => compatible(branch, held, depth + 1) === true);
+		const matches = candidates.filter((branch) => schemaCompatible(branch, held, root, depth + 1) === true);
 		// Unknown arms can still match; selecting a known arm beside one would hide a possible shape.
 		if (
 			matches.length !== 1 ||
-			candidates.some((branch) => compatible(branch, held, depth + 1) === undefined)
+			candidates.some((branch) => schemaCompatible(branch, held, root, depth + 1) === undefined)
 		)
 			return current;
 		const { oneOf: _oneOf, anyOf: _anyOf, ...base } = current;
 		return intersectPlan(base, matches[0]) ?? current;
 	}
 	return plan(schema, value, 0, new Set());
+}
+
+const variantDiscriminator = (arm: SchemaObject, root: JsonSchema): string | undefined => {
+	if (arm.title?.trim()) return arm.title.trim();
+	if (typeof arm.const === 'string' && arm.const.trim() !== '') return humanize(arm.const);
+	for (const [, prop] of Object.entries(arm.properties ?? {})) {
+		const resolved = resolve_json_schema(prop, root);
+		if (typeof resolved === 'boolean') continue;
+		if (typeof resolved.const === 'string' && resolved.const.trim() !== '')
+			return humanize(resolved.const);
+		if (resolved.enum?.length === 1 && typeof resolved.enum[0] === 'string')
+			return humanize(resolved.enum[0]);
+	}
+	return undefined;
+};
+
+const variantSignature = (arm: SchemaObject, root: JsonSchema): string | undefined => {
+	const disc = variantDiscriminator(arm, root);
+	if (disc !== undefined) return `d:${disc}`;
+	const types = schemaTypes(arm).filter((t) => t !== 'null');
+	if (types.length === 1) return `t:${types[0]}`;
+	return undefined;
+};
+
+/**
+ * Selectable non-null arms of a `oneOf`/`anyOf` schema. Returns an empty list when arms are ambiguous
+ * (for example, two untitled, undiscriminated object arms) so the renderer stays conservative.
+ */
+export function schema_variants(schema: JsonSchema, root: JsonSchema = schema): readonly SchemaVariant[] {
+	const resolved = structuredSchema(schema, root);
+	if (typeof resolved === 'boolean') return [];
+	const rawArms = resolved.oneOf ?? resolved.anyOf;
+	if (!rawArms || rawArms.length < 2) return [];
+	const { oneOf: _oneOf, anyOf: _anyOf, ...base } = resolved;
+	const resolvedArms: SchemaObject[] = [];
+	for (const rawArm of rawArms) {
+		const planned = structuredSchema(rawArm, root);
+		if (typeof planned === 'boolean') return [];
+		const types = schemaTypes(planned);
+		if (types.length === 1 && types[0] === 'null') continue;
+		const merged = intersectPlan(planned, base);
+		if (merged === undefined || typeof merged === 'boolean') return [];
+		resolvedArms.push(merged);
+	}
+	if (resolvedArms.length < 2) return [];
+	const signatures = resolvedArms.map((arm) => variantSignature(arm, root));
+	if (signatures.some((sig) => sig === undefined)) return [];
+	if (new Set(signatures).size !== signatures.length) return [];
+	const typeLabel = (type: string) =>
+		type === 'string'
+			? 'Text'
+			: type === 'boolean'
+				? 'Boolean'
+				: type === 'integer'
+					? 'Integer'
+					: humanize(type);
+	return resolvedArms.map((arm, index) => {
+		const types = schemaTypes(arm).filter((t) => t !== 'null');
+		const label = variantDiscriminator(arm, root) ?? (types[0] ? typeLabel(types[0]) : `Option ${index + 1}`);
+		return { index, label, schema: arm };
+	});
+}
+
+/** Index of the uniquely matching variant for `value`, or `-1` when none or more than one matches. */
+export function active_schema_variant(
+	variants: readonly SchemaVariant[],
+	value: Value | undefined,
+	root: JsonSchema
+): number {
+	if (value === undefined || variants.length === 0) return -1;
+	const matches = variants.filter((v) => schemaCompatible(v.schema, value, root, 0) === true);
+	return matches.length === 1 ? (matches[0]?.index ?? -1) : -1;
+}
+
+/** Initial value when adding an optional field or switching to a JSON Schema variant. */
+export function schema_field_initial(
+	schema: JsonSchema,
+	root: JsonSchema = schema,
+	depth = 0
+): Value {
+	if (depth >= 12) return null;
+	const resolved = structuredSchema(schema, root);
+	if (typeof resolved === 'boolean') return null;
+	if (resolved.default !== undefined) return resolved.default;
+	if (resolved.const !== undefined) return resolved.const;
+	if (resolved.enum !== undefined && resolved.enum.length > 0) return resolved.enum[0] ?? null;
+	const types = schemaTypes(resolved).filter((t) => t !== 'null');
+	const primary = types[0] ?? (resolved.properties ? 'object' : resolved.items ? 'array' : undefined);
+	if (primary === 'object') {
+		const out: Record<string, Value> = {};
+		const required = new Set(resolved.required ?? []);
+		for (const [key, prop] of Object.entries(resolved.properties ?? {})) {
+			const child = structuredSchema(prop, root);
+			if (typeof child === 'boolean') continue;
+			if (child.const !== undefined) out[key] = child.const;
+			else if (child.default !== undefined) out[key] = child.default;
+			else if (required.has(key)) out[key] = schema_field_initial(child, root, depth + 1);
+		}
+		return out;
+	}
+	if (primary === 'array') return [];
+	if (primary === 'boolean') return false;
+	return jsonSchemaInitial(resolved, root);
 }
 
 /**

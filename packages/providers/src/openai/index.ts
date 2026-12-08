@@ -165,7 +165,8 @@ function messagesOf(r: AiRequest): Wire[] {
 				out.push({
 					role: 'tool',
 					tool_call_id: id,
-					content: JSON.stringify(step?.result ?? null)
+					// text goes as text: a string encoded again reached the model as one line of \" and \n
+					content: typeof step?.result === 'string' ? step.result : JSON.stringify(step?.result ?? null)
 				});
 		} else if (m.role === 'assistant') {
 			const said = Option.getOrUndefined(saidOf(m.content)),

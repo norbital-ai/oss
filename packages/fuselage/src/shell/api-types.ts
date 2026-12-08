@@ -396,7 +396,7 @@ const RunViewBaseFields = {
 	trigger: Schema.NullOr(RunTriggerViewSchema),
 	status: RunState,
 	due_at: Schema.String,
-	started: Schema.NullOr(Schema.String),
+	alive_at: Schema.NullOr(Schema.String),
 	progress: Schema.Json,
 	attempt_count: Schema.Number
 };

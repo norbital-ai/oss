@@ -274,9 +274,9 @@ describe("sys_2.infer tools: ['read']", () => {
 					const offered = required(required(ai.requests[0]).tools);
 					// CodeModeInfer offers `run_js` plus finishing tools (`submit`, `refuse`); `tools.read` is inside `run_js`
 					expect(offered.map((tool) => tool.name)).toEqual(['run_js', 'submit', 'refuse']);
-					// Static Code Mode instructions, SDK summary and compact JSON Schema sit in `system` for prompt-cache reuse.
-					expect(required(ai.requests[0]).system).toContain('tools.read');
-					// one bounded page of the matcher's `matching` output: the Acme order only, no margin
+					// Static Code Mode instructions, the read-only tools' API and compact JSON Schema sit in `system` for prompt-cache reuse.
+					expect(required(ai.requests[0]).system).toContain('readonly read:');
+					// one page of the matcher's `matching` output: the Acme order only, no margin
 					const [pageRaw] = toolResults(required(ai.requests[1]));
 					const rows = Schema.decodeUnknownSync(
 						Schema.fromJsonString(

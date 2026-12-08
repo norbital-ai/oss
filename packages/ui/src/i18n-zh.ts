@@ -139,6 +139,7 @@ export const UI_ZH: { readonly [k in UiTextKey]: string } = {
 	additionalProperties: '其他属性',
 	addProperty: '添加属性',
 	propertyName: '属性名称',
+	variant: '类型',
 	peak: '峰值',
 	peakCapacity: '峰值为容量的 {n}%',
 	total: '总计',

@@ -54,13 +54,6 @@ import type {
 } from './names.ts';
 
 // ── runs ──
-/** Where a run stands. */
-export type RunStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'stopped' | 'skipped';
-/**
- * Why a run started; `effect`: a model's `effect` after a committed write; `write`: a write trigger; `time`: a time
- * trigger on a row's date or instant; `handoff`: an act that outlived the person-wait, held by its run.
- */
-export type RunCause = 'cron' | 'effect' | 'write' | 'time' | 'schedule' | 'start' | 'retry' | 'handoff';
 /**
  * Who or what triggered an automation run (`sys_run.trigger`, `ctx.trigger`). It never grants authority: every run
  * executes as the reserved system identity holding its automation's `policies`. A `person` started it by hand (Run now,
@@ -131,78 +124,6 @@ export type ScheduleTrigger = {
 	readonly at: Instant;
 	readonly by?: TriggerBy;
 };
-/** A run's trigger as the run ledger shows it: a person by reference and display name, preserving the calling agent conversation. */
-export type RunTriggerView =
-	| Exclude<RunTrigger, { kind: 'person' }>
-	| {
-			readonly kind: 'person';
-			readonly ref: string;
-			readonly name: string | null;
-			readonly agent?: { readonly conversation: string };
-	  };
-type RunRowBase = {
-	readonly id: Id<'sys_run'>;
-	readonly automation: string;
-	readonly cause: RunCause;
-	readonly trigger: RunTriggerView | null;
-	readonly due_at: Instant;
-	readonly progress: { readonly ratio: number | null; readonly text: string | null } | null;
-	readonly attempt_count: number;
-};
-/** Structured failure detail recorded on a failed or stopped run. */
-export type RunError =
-	| {
-			readonly code: 'conflict';
-			readonly message?: string;
-			readonly records: readonly {
-				readonly model: string;
-				readonly id: string;
-				readonly fields: readonly string[];
-			}[];
-	  }
-	| {
-			readonly code: 'unknown';
-			readonly message?: string;
-			readonly invocation: string;
-	  }
-	| {
-			readonly code: string;
-			readonly message?: string;
-			readonly field?: string;
-			readonly row?: number;
-			readonly rows?: readonly number[];
-			readonly rule?: string;
-			readonly data?: { readonly request_id: RequestId };
-	  };
-/**
- * A run as the run ledger shows it: cause and trigger, status, due and start time, progress, result
- * and error. `trigger` is null on an effect's or platform run.
- */
-export type RunRow<O = unknown> =
-	| (RunRowBase & {
-			readonly status: 'queued' | 'skipped';
-			readonly started: null;
-			readonly result?: never;
-			readonly error: null;
-	  })
-	| (RunRowBase & {
-			readonly status: 'running';
-			readonly started: Instant;
-			readonly result?: never;
-			readonly error: null;
-	  })
-	| (RunRowBase & {
-			readonly status: 'succeeded';
-			readonly started: Instant | null;
-			readonly result?: O;
-			readonly error: null;
-	  })
-	| (RunRowBase & {
-			readonly status: 'failed' | 'stopped';
-			readonly started: Instant | null;
-			readonly result?: never;
-			readonly error: RunError;
-	  });
 /** The input declared by an automation. Sync controls are native operations, never authored starts. */
 export type StartInput<A> = A extends AutomationName
 	? AutomationSpecOf<A> extends { input: infer I }
@@ -385,7 +306,8 @@ type SendPayload<N> =
  * attempts, and pairing releases the queue, after a host restart too; order holds per account and conversation. Read
  * the message's status and `sent_at` under an explicit output grant before recording delivery or a Sent timestamp. A
  * provider timeout leaves the send `uncertain`; it is repeated only where the provider dedupes (`idempotent_sends`), and
- * a retried run may repeat its committed sends. A confirmed send joins the conversation, so a reply continues it.
+ * a retried run may repeat its committed sends. A confirmed send joins the conversation, so a reply continues it. The
+ * payload is `SendInput<'<integration>'>` of the instance's definition.
  * @example
  * yield* ctx.send(instance_id('whatsapp', account), { to: manager_phone, text: summary });
  */
@@ -404,7 +326,7 @@ type RequestPayload<N, O> =
  * request through one `http` or `sqlserver` instance, an HTTP op (its path under the definition's base URL) or a
  * structured database program, with the credential host-side; it fails with a `FacilityFailure`, or `Unavailable`
  * while the instance is unpaired. Decode the provider's answer once. A later write of a row read before the request
- * carries that row's observed revision to `ctx.act`.
+ * carries that row's observed revision to `ctx.act`. The op is `RequestOf<'<integration>'>` of the instance's definition.
  */
 export interface Request {
 	<const N extends string, const O extends InputKind = { kind: 'json' }>(
@@ -612,7 +534,7 @@ type InferRules = {
 	 */
 	rules?: readonly { readonly expression: string; readonly message: string }[];
 };
-type InferStructured<O> = [O] extends [{ readonly kind: 'text' }] ? false : true;
+type InferStructured<O> = [O] extends [{ readonly kind: 'text'; readonly many?: never }] ? false : true;
 type InferModeBranch<Tools, Structured extends boolean> =
 	| {
 			/** Single-shot fast path: native `response_format: json_schema` (or plain text), no tools, no `initial` draft, at most 16 files and 20 MiB. */

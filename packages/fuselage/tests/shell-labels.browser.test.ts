@@ -99,7 +99,7 @@ it('the queue names an automation, its state and its cause in words', async () =
 				trigger: { kind: 'system', cause: 'cron', zone: 'UTC', at: '2026-11-13T00:00:00Z' },
 				status: 'succeeded',
 				due_at: '2026-11-13T00:00:00Z',
-				started: '2026-11-13T00:00:01Z',
+				alive_at: '2026-11-13T00:00:01Z',
 				progress: null,
 				detail: 'brief',
 				error: null,

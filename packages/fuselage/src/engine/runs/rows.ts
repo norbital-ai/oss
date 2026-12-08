@@ -19,7 +19,7 @@ export const runPending = (state: string): boolean =>
 /** Native run captures include the same timestamp and trigger-name projection as an authorized read. */
 export const runPiece = (c: Chain, name: string, statement: string, options: { readonly returning?: string } = {}): string =>
 	capturePiece(c, name, 'sys_run', statement, { ...options, image: (alias) =>
-		`to_jsonb(${alias}) || jsonb_build_object('due_at', ${alias}.due_at::text, 'started', ${alias}.started_at::text,
+		`to_jsonb(${alias}) || jsonb_build_object('due_at', ${alias}.due_at::text, 'alive_at', ${alias}.started_at::text,
 		'trigger_name', (SELECT coalesce(u.name, u.email) FROM sys_user u
 		WHERE u.id::text = coalesce(${alias}.trigger->'actor'->>'id', ${alias}.trigger->'actor'->>'member')))`
 	});
@@ -55,7 +55,8 @@ export const RunViewRow = Schema.Struct({
 	cause: RunCause,
 	state: RunState,
 	due_at: Schema.String,
-	started: Schema.NullOr(Schema.String),
+	/** `started_at`, the running attempt's lease stamp: its claim, then each renewal. */
+	alive_at: Schema.NullOr(Schema.String),
 	progress: Schema.Json,
 	output: Schema.Json,
 	error: Schema.NullOr(RunError),
@@ -115,7 +116,8 @@ type RunViewBase = {
 	readonly trigger: RunTriggerView | null;
 	readonly status: RunState;
 	readonly due_at: string;
-	readonly started: string | null;
+	/** While it runs: when its host last renewed its hold on it (every 10 minutes); null once it ends. Never its start. */
+	readonly alive_at: string | null;
 	readonly progress: Json;
 	readonly attempt_count: number;
 };
@@ -135,7 +137,7 @@ export type RunView =
 			readonly detail: 'summary';
 			readonly error: { readonly code: string } | null;
 	  });
-export const RUN_VIEW_COLUMNS = `id, automation, cause, state, due_at::text AS due_at, started_at::text AS started, progress, output, error, attempts, results, input, actor, starter, trigger,
+export const RUN_VIEW_COLUMNS = `id, automation, cause, state, due_at::text AS due_at, started_at::text AS alive_at, progress, output, error, attempts, results, input, actor, starter, trigger,
 	(SELECT coalesce(u.name, u.email) FROM sys_user u WHERE u.id::text = coalesce(trigger->'actor'->>'id', trigger->'actor'->>'member')) AS trigger_name`;
 const triggerView = (row: RunViewRow): RunTriggerView | null => {
 	if (row.trigger?.kind === 'person')
@@ -171,7 +173,7 @@ export function run_view(authority: Authority, row: RunViewRow, brief = false): 
 		trigger: triggerView(row),
 		status: row.state,
 		due_at: storedInstant(row.due_at),
-		started: row.started === null ? null : storedInstant(row.started),
+		alive_at: row.state === 'running' && row.alive_at !== null ? storedInstant(row.alive_at) : null,
 		progress: (() => {
 			const p = row.progress;
 			if (typeof p !== 'object' || p === null || Array.isArray(p) || !Object.hasOwn(p, '$scan'))

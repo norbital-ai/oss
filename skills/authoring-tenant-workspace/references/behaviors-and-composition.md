@@ -35,7 +35,7 @@ Reuse styled controls for common chrome before writing bespoke markup — in par
 
 ## 3. Composable headless behaviors (`@norbital-ai/ui/behaviors`)
 
-Every built-in `@norbital-ai/ui` component runs on these Svelte-5 runes behaviors — use the exact same primitives in custom widgets. Inspect full parameter types anytime with `await tools.skill({ name: 'fuselage-contract', file: 'behaviors.md' })` inside `run_js` or `workspace_lang`.
+Every built-in `@norbital-ai/ui` component runs on these Svelte-5 runes behaviors — use the exact same primitives in custom widgets. Inspect full parameter types anytime with `skill({ name: 'fuselage-contract', file: 'behaviors.md' })` or `workspace_lang`.
 
 ### Navigation, lists, menus, search & trees
 
@@ -91,7 +91,7 @@ Every built-in `@norbital-ai/ui` component runs on these Svelte-5 runes behavior
 
 ## 4. Svelte 5 authoring pattern
 
-Import behaviors from `@norbital-ai/ui/behaviors`, pass getter thunks (`items: () => ...`, `value: () => ...`) so Svelte 5 tracks reactive changes without capturing initial props, spread returned `*_attrs()` onto elements, and bind DOM lifecycle attachments with `{@attach ...}`. See `await tools.skill({ name: 'fuselage-contract', file: 'behaviors.md' })` inside `run_js` for the complete working Svelte 5 composition example and every exported signature.
+Import behaviors from `@norbital-ai/ui/behaviors`, pass getter thunks (`items: () => ...`, `value: () => ...`) so Svelte 5 tracks reactive changes without capturing initial props, spread returned `*_attrs()` onto elements, and bind DOM lifecycle attachments with `{@attach ...}`. See `skill({ name: 'fuselage-contract', file: 'behaviors.md' })` for the complete working Svelte 5 composition example and every exported signature.
 
 ## 5. Composition checklist
 

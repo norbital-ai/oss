@@ -89,7 +89,7 @@ export const blooio: ChatPlatform<'history'> = {
 					request.headers.get('x-blooio-signature')?.replaceAll(',', '&')
 				);
 				const at = signature.get('t') ?? '';
-				if (!fresh(at)) throw new Unverified('stale timestamp');
+				if (!fresh(at, 300, host.now?.())) throw new Unverified('stale timestamp');
 				signed(signature.get('v1'), hmac(webhookSecret, `${at}.${body}`, 'hex'));
 				const envelope = await parseJson(
 					Schema.Struct({ event: Schema.optionalKey(Schema.String) }),

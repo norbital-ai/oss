@@ -13,7 +13,6 @@ import {
 import type { Json } from '../../../decl/values.ts';
 import { layered } from '../../manifest.ts';
 import { row as systemRow } from '../../system/rows.ts';
-import { bounded } from '../context.ts';
 import { FIXED_NAMES } from './definitions.ts';
 import { conversationFiles, namedFiles, recordFile, storeFile } from './files.ts';
 import { attach, err, mcpName, ok, validatorFor } from './helpers.ts';
@@ -99,10 +98,11 @@ export const bindContributedTools = Effect.fn('AgentTool.bindContributed')(funct
 			!Predicate.isObject(tool.input)
 		)
 			continue;
-		const definition = {
+		const definition: AgentTool = {
 			name,
 			description: tool.description,
 			input: tool.input,
+			caller: 'script',
 			behavior: {}
 		};
 		mcpTools.push(definition);
@@ -172,7 +172,7 @@ export const bindContributedTools = Effect.fn('AgentTool.bindContributed')(funct
 	});
 
 	for (const host of [...activeBrowserTools, ...activeHostTools]) {
-		const { name, description, input: schema, behavior } = host;
+		const { name, description, input: schema, output, caller, behavior } = host;
 		if (
 			(yield* rejected(name, `host tool '${name}'`)) ||
 			!Predicate.isObject(schema) ||
@@ -186,10 +186,11 @@ export const bindContributedTools = Effect.fn('AgentTool.bindContributed')(funct
 			)
 		)
 			continue;
-		hostOffered.push({ name, description, input: schema, behavior });
+		const declared = output === undefined ? {} : { output };
+		hostOffered.push({ name, description, input: schema, caller, behavior, ...declared });
 		if (!(agent || host.read_only === true)) continue;
 		add(
-			{ name, description, input: schema, behavior, decode: Effect.succeed },
+			{ name, description, input: schema, caller, behavior, ...declared, decode: Effect.succeed },
 			function* (given, id) {
 				const input = validatorFor(x.validators, schema)(given);
 				if (typeof input === 'string') return err(input);
@@ -246,7 +247,7 @@ export const bindContributedTools = Effect.fn('AgentTool.bindContributed')(funct
 						behavior,
 						...(host.studio === undefined ? {} : { studio: host.studio }),
 						alert: (jobIdStr: string, result: Json) =>
-							`[job ${jobIdStr} finished] ${name}: ${JSON.stringify(bounded(result).value)}`
+							`[job ${jobIdStr} finished] ${name}: ${JSON.stringify(result)}`
 					}
 				);
 				const inline = yield* x.jobs.wait([job], x.inlineMs ?? JOBS.inlineMs);

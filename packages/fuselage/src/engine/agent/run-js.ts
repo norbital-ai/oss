@@ -7,7 +7,6 @@
 // The files a run returns are classified by their bytes, and an executable or an unrecognized binary is never kept.
 import { originalPositionFor, TraceMap } from '@jridgewell/trace-mapping';
 import { Array as EffectArray, Clock, Effect, Option, Predicate, Result, Schema } from 'effect';
-import { equal_json } from '@norbital-ai/store/kind';
 import type { Json } from '../../decl/values.ts';
 import type { ScriptTraceEntry } from '../../protocol/schema.ts';
 import {
@@ -54,7 +53,7 @@ export const RUN_JS = {
 	inBytes: 64 * MiB,
 	/** A bundle, a cold bundler included. */
 	bundleMs: 60_000,
-	/** How many calls one run's `tool(name, input)` makes; which tools it reaches is each tool's `ToolPolicy.scripts`. */
+	/** How many calls one run's `tool(name, input)` makes; it reaches the tools whose `caller` is `script`. */
 	toolCalls: 200
 } as const;
 
@@ -68,6 +67,14 @@ const TOOL =
 export const FILE_SHAPE = '{ id, name, type, size, bytes: Uint8Array }';
 // the files cross as bytes, never text: a property a file or the list lacks throws, naming the shape
 const FILES = `const fileShape = '${FILE_SHAPE}'; const strict = (target, what) => new Proxy(target, { get(t, k) { if (typeof k === 'string' && !(k in t) && k !== 'toJSON' && k !== 'then') throw new TypeError(\`\${what} has no '\${k}': \${Array.isArray(t) ? \`it is an array of \${t.length} \${fileShape}\` : \`each file is \${fileShape}\`}\`); return t[k]; } }); input.files = strict((await globalThis[Symbol.for('norbital.fuselage.call')]('files', [])).map((f, i) => strict(f, \`input.files[\${i}]\`)), 'input.files'); `;
+/** A type error at `tools.<direct tool>` says where that tool is called: in the turn, as its own tool call. */
+const directCall = (message: string, direct: ((name: string) => boolean) | undefined): string => {
+	const name = /^Property '([^']+)' does not exist on type 'CodeModeTools'/.exec(message)?.[1];
+	return name !== undefined && direct?.(name) === true
+		? `'${name}' is not a script tool: call it directly, as its own tool call in this step.`
+		: message;
+};
+
 const headOf = (http: boolean, tool: boolean, files = false, inputsJson?: string) =>
 	`${http ? HTTP : ''}${tool ? TOOL : ''}${inputsJson === undefined ? '' : `const inputs = Object.freeze(${inputsJson}); `}export default { run: async (input) => { ${files ? FILES : ''}`;
 
@@ -165,7 +172,7 @@ export type Tool = (
 	name: string,
 	input: unknown
 ) => Effect.Effect<
-	| { readonly result: Json; readonly bounded?: boolean; readonly full?: Json }
+	| { readonly result: Json }
 	| {
 			readonly confirm: true;
 			readonly input?: Json;
@@ -299,8 +306,7 @@ const inlineAnswer = (
 	onConfirm?: (pending: PendingInnerConfirm) => void,
 	onTrace?: (entry: ScriptTraceEntry) => void,
 	nextSeq?: () => number,
-	httpSendNeedsConfirm?: boolean,
-	onFull?: (full: Json) => void
+	httpSendNeedsConfirm?: boolean
 ) =>
 	Effect.gen(function* () {
 		const startedAt = yield* Clock.currentTimeMillis;
@@ -323,14 +329,6 @@ const inlineAnswer = (
 					return refuse('__confirm_pause__');
 				}
 				return refuse("this call needs the person's confirmation: make it as its own tool call");
-			}
-			if (
-				answer.bounded === true &&
-				answer.full !== undefined &&
-				!equal_json(answer.result, answer.full) &&
-				onFull !== undefined
-			) {
-				onFull(answer.full);
 			}
 			// a failed call throws at its line with the tool's own words, never a value the script reads on past
 			const failed = Predicate.isObject(answer.result) && typeof answer.result['error'] === 'string' ? answer.result['error'] : undefined;
@@ -598,6 +596,10 @@ export type RunJs = {
 	readonly keep: Keep;
 	/** Generated SDK `.d.ts` declarations for TypeScript static checking. */
 	readonly sdkDts?: string | undefined;
+	/** Each workspace name's declaration (`declarationOf`), attached to a type error at a call that uses the name. */
+	readonly declarationOf?: ((name: string) => string | undefined) | undefined;
+	/** Whether a tool is called directly in the turn, never as `tools.<name>` in a script. */
+	readonly direct?: ((name: string) => boolean) | undefined;
 	/** Host-provided TypeScript + AST static linter for Code Mode scripts. */
 	readonly linter?: CodeModeScriptLinter | undefined;
 	/** When true, non-read HTTP sends pause at the bridge for confirmation. */
@@ -653,8 +655,6 @@ export type RunJsOutcome =
 			readonly kind: 'done';
 			readonly value: Json;
 			readonly trace: readonly ScriptTraceEntry[];
-			readonly bounded?: true;
-			readonly full?: Json;
 	  }
 	| {
 			readonly kind: 'confirm';
@@ -712,8 +712,17 @@ export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn
 				column: d.column,
 				message: d.code.startsWith('TS1')
 					? explainInputBlockCollision(blocksOk, d.message)
-					: d.message
+					: directCall(d.message, run.direct)
 			}));
+			// a type error at a `tools.*` call carries the exact declaration of every name that call used
+			const declarations = Object.fromEntries(
+				[...new Set(linted.diagnostics.flatMap((d) => (d.severity === 'error' ? (d.names ?? []) : [])))].flatMap(
+					(name) => {
+						const declaration = run.declarationOf?.(name);
+						return declaration === undefined ? [] : [[name, declaration] as const];
+					}
+				)
+			);
 			const baseError = `Static analysis failed (${diagnostics.length} issue${diagnostics.length === 1 ? '' : 's'}); script was not executed.`;
 			return {
 				kind: 'done',
@@ -722,7 +731,8 @@ export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn
 					error: diagnostics.some((d) => d.code.startsWith('TS1'))
 						? explainInputBlockCollision(blocksOk, baseError)
 						: baseError,
-					diagnostics
+					diagnostics,
+					...(Object.keys(declarations).length === 0 ? {} : { declarations })
 				} satisfies Json
 			};
 		}
@@ -735,7 +745,6 @@ export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn
 		blocksOk.inputs === undefined ? undefined : JSON.stringify(blocksOk.inputs);
 	const head = headOf(run.http !== undefined, run.tool !== undefined, files.length > 0, inputsJson);
 	let pendingConfirm: PendingInnerConfirm | undefined;
-	let innerFull: Json | undefined;
 	const outcome = yield* execute(
 		run.guest,
 		`${head}${codeToRun}\n} };`,
@@ -765,10 +774,7 @@ export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn
 							trace.push(entry);
 						},
 						() => ++traceSeq,
-						run.httpSendNeedsConfirm,
-						(full) => {
-							innerFull = full;
-						}
+						run.httpSendNeedsConfirm
 					),
 		{
 			thrown: (name, message, stack) =>
@@ -835,28 +841,6 @@ export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn
 			answer = { ...answer, files: keptFiles.kept };
 		}
 	}
-	// When an inner bounded tool (e.g. `tools.read`) already clipped cells and produced `full`, preserve its
-	// bounded output and full payload so `read_output` can page through the unclipped result without result-lint
-	// truncating away the `read_output` hint.
-	if (innerFull !== undefined) {
-		const warnings = scriptWarnings.map((w) => ({
-			code: w.code,
-			message: `(line ${w.line}) ${w.message}`
-		}));
-		return {
-			kind: 'done',
-			trace,
-			bounded: true,
-			full: innerFull,
-			value: formatCodeModeSuccess({
-				value: answer,
-				...(warnings.length === 0 ? {} : { warnings }),
-				...(printedOut.console === undefined ? {} : { logs: printedOut.console }),
-				...(printedOut.dropped === undefined ? {} : { dropped: printedOut.dropped }),
-				...(keptFiles?.refused.refused === undefined ? {} : { refused: keptFiles.refused.refused })
-			})
-		};
-	}
 	const resultLint = lintCodeModeResult(answer, {
 		hasConsole: 'console' in printedOut,
 		hasFiles: keptFiles !== undefined && keptFiles.kept.length > 0,
@@ -878,8 +862,7 @@ export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn
 					severity: d.severity,
 					...(d.path === undefined ? {} : { path: d.path }),
 					message: d.message
-				})),
-				preview: resultLint.preview
+				}))
 			} satisfies Json
 		};
 	}

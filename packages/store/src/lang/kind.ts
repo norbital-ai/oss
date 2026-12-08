@@ -690,7 +690,7 @@ export const KIND: { readonly [K in FieldKind]: Entry<K> } = {
 	file: {
 		schema: () => FileInput,
 		view: (_k, { common }) => ({ ...common, type: 'object' }),
-		label: (_k, many) => `file reference, as a message lists it${many}`,
+		label: (_k, many) => `file id${many}`,
 		traits: OPAQUE
 	},
 	point: {

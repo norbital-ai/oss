@@ -8,7 +8,6 @@ import { inviteMany } from '../../identity/members.ts';
 import { layers } from '../../manifest.ts';
 import { lower_read } from '../../query/engine.ts';
 import { RUN_VIEW_COLUMNS, RunViewRow, run_view, runPending } from '../../runs/rows.ts';
-import { bounded } from '../context.ts';
 import { isList, isObj } from '../json.ts';
 import type { AgentEngine as Engine } from '../index.ts';
 import { outputLayers, readOutputs, receipt, requestId } from './helpers.ts';
@@ -104,7 +103,7 @@ export const runJob = Effect.fn('AgentTool.runJob')(function* (
 				const said =
 					r['status'] === 'held'
 						? `held for approval (request ${String(r['request'])})`
-						: `${String(r['status'] ?? 'succeeded')}${r['result'] === undefined ? '' : `: ${JSON.stringify(bounded(r['result'] ?? null).value).slice(0, 600)}`}`;
+						: `${String(r['status'] ?? 'succeeded')}${r['result'] === undefined ? '' : `: ${JSON.stringify(r['result'])}`}`;
 				return `[job ${id} done] ${label} run ${run} → ${said}`;
 			}
 		}

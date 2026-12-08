@@ -51,10 +51,10 @@ export const FuselageHostLive = Layer.effect(
 		const outbound = yield* Outbound,
 			runs = yield* Runs,
 			agents = yield* Agents,
-			{ overran } = yield* Activation;
+			{ overran, scope } = yield* Activation;
 		// a cold start makes no trip to the database: this waits for the first thing that needs it
 		(yield* TenantDb).owe(
-			Effect.andThen(outbound.activate, runs.boot(overran)).pipe(
+			Effect.andThen(outbound.activate, runs.boot(overran, scope)).pipe(
 				Effect.flatMap(agents.gaveUp),
 				Effect.catch((error) => (error._tag === 'DbError' ? Effect.fail(error) : Effect.die(error)))
 			)

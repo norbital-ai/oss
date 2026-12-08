@@ -136,6 +136,7 @@ export const UI_TEXT = {
 	additionalProperties: 'Additional properties',
 	addProperty: 'Add property',
 	propertyName: 'Property name',
+	variant: 'Variant',
 	peak: 'peak',
 	peakCapacity: 'peak {n}% of capacity',
 	total: 'total',

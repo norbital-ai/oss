@@ -162,6 +162,7 @@ export const twitch: ChatPlatform<'webhook'> = {
 				host.clock
 			)
 		);
+		const now = () => host.now?.() ?? Date.now();
 		const helix = async (path: string, token: string, body?: object): Promise<Response> => {
 			const response = await host.fetch(`${API}${path}`, {
 				method: body === undefined ? 'GET' : 'POST',
@@ -177,7 +178,7 @@ export const twitch: ChatPlatform<'webhook'> = {
 			throw new PlatformError(
 				`${path} answered ${response.status}`,
 				response.status,
-				reset > 0 ? Math.max(0, reset * 1000 - Date.now()) : undefined
+				reset > 0 ? Math.max(0, reset * 1000 - now()) : undefined
 			);
 		};
 		/** With the app's token; one Twitch refuses is dropped and minted again, once. */
@@ -214,7 +215,7 @@ export const twitch: ChatPlatform<'webhook'> = {
 				signed(header('signature'), `sha256=${hmac(webhookSecret, id + timestamp + body, 'hex')}`);
 				// its fractions run to nanoseconds, past what a Date reads
 				const at = Date.parse(timestamp.replace(/\.(\d{3})\d+/, '.$1'));
-				if (Number.isNaN(at) || Date.now() - at > MAX_AGE_MS) throw new Unverified('stale');
+				if (Number.isNaN(at) || now() - at > MAX_AGE_MS) throw new Unverified('stale');
 				const payload = await parseJson(Notification, body),
 					kind = header('type');
 				if (kind === 'webhook_callback_verification')

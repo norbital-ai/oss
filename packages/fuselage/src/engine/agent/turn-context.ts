@@ -393,7 +393,7 @@ export const makeBuildToolContext = (deps: BuildToolContextDeps) => {
 				const [result] = yield* db.read([
 					sql(
 						`SELECT meta->'full' AS full FROM sys_message WHERE conversation = $1 AND role = 'tool'
-					AND ($2::text IS NULL OR content->>'id' = $2) AND meta->>'tag' IN ('output', 'confirm') AND meta ? 'full' ORDER BY seq DESC LIMIT 1`,
+					AND content->>'id' = $2 AND meta->>'tag' IN ('output', 'confirm') AND meta ? 'full' ORDER BY seq DESC LIMIT 1`,
 						id,
 						call
 					)

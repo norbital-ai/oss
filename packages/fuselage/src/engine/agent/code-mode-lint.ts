@@ -1,5 +1,5 @@
-// Code Mode pure-JS core (cell-safe, zero Node/TypeScript imports):
-// direct tool filter, permission-scope derivation, typed SDK `.d.ts` generator, and result static linter.
+// Code Mode pure-JS core (cell-safe, zero Node/TypeScript imports): permission-scope derivation, the Code Mode API
+// (`codeModeApi`), the checker's `.d.ts` and each name's declaration (`workspaceTypes`, `checkerDts`), and the result lint.
 import type { Kind } from '@norbital-ai/store/kind';
 import type { Json } from '../../decl/values.ts';
 import { automation_fields } from '../../decl/runtime/automation-input.ts';
@@ -9,70 +9,8 @@ import { layered, layers, type EngineManifest } from '../manifest.ts';
 import { isObj } from './json.ts';
 import type { AgentTool } from './tools/types.ts';
 
-/**
- * Direct tools exposed to the model in Code Mode v1:
- * - `run_js` (the V8 Code Mode sandbox)
- * - `describe_workspace` (schema map)
- * - Inter/intra-agent communication, turn control & private credential pairing:
- *   `task` (subagents/envoys), `ask` (question to person or delegating parent agent),
- *   `wait` (async job wait), `update_plan` (live step plan), `connect` (credential card)
- * - Workspace source navigation & modification (`workspace_*`).
- * Every other capability is exposed on the typed `tools` namespace inside `run_js`.
- */
-export const CODE_MODE_DIRECT_TOOLS: ReadonlySet<string> = new Set([
-	'run_js',
-	'describe_workspace',
-	'task',
-	'ask',
-	'wait',
-	'update_plan',
-	'connect',
-	'walkthrough',
-	'workspace_read',
-	'workspace_grep',
-	'workspace_glob',
-	'workspace_list_dir',
-	'workspace_lang',
-	'workspace_write',
-	'workspace_edit',
-	'workspace_patch',
-	'workspace_move'
-]);
-
-/**
- * Direct tools that must NEVER run inside `run_js`:
- * - Turn control, subagents, and interactive cards (`run_js`, `task`, `ask`, `wait`, `update_plan`, `connect`)
- * - File-editing tools (`workspace_write`, `workspace_edit`, `workspace_patch`, `workspace_move`):
- *   always explicit top-level tool calls so models never double-escape file contents in JS and use their trained edit format.
- */
-export const CODE_MODE_SCRIPT_EXCLUDED: ReadonlySet<string> = new Set([
-	'run_js',
-	'task',
-	'ask',
-	'wait',
-	'update_plan',
-	'connect',
-	'walkthrough',
-	'workspace_write',
-	'workspace_edit',
-	'workspace_patch',
-	'workspace_move'
-]);
-
-/** SDK methods that mutate external or workspace state (subject to no-mutation-in-loop lint rule). */
-export const MUTATING_SDK_METHODS: ReadonlySet<string> = new Set([
-	'act',
-	'run',
-	'decide',
-	'invite',
-	'sync',
-	'workspace_commit',
-	'workspace_migrate',
-	'workspace_revert',
-	'workspace_install',
-	'workspace_merge',
-	'workspace_rollback'
-]);
+/** Script methods that write (the no-mutation-in-loop lint rule): record writes, automation starts, decisions, syncs. */
+export const MUTATING_SDK_METHODS: ReadonlySet<string> = new Set(['act', 'run', 'decide', 'invite', 'sync']);
 
 export const FORBIDDEN_GLOBALS: ReadonlySet<string> = new Set([
 	'require',
@@ -94,6 +32,8 @@ export type CodeModeDiagnostic = {
 	readonly line: number;
 	readonly column: number;
 	readonly message: string;
+	/** The names the failing `tools.<method>(…)` call used (its automation, act models, read roots, sync, MCP tool). */
+	readonly names?: readonly string[];
 };
 
 export type ResultLintDiagnostic = {
@@ -175,6 +115,10 @@ export function scopeMatches(granted: ReadonlySet<string>, name: string, input: 
 	return permissionScopesOf(name, input).every((s) => granted.has(s));
 }
 
+function safeKeyOf(name: string): string {
+	return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) ? name : JSON.stringify(name);
+}
+
 /** Converts a JSON Schema object (as emitted by `model_schema`) into a compact TypeScript type string. */
 function jsonSchemaToTs(schema: Json | undefined, depth = 0): string {
 	if (!isObj(schema) || depth > 5) return 'unknown';
@@ -222,9 +166,8 @@ function jsonSchemaToTs(schema: Json | undefined, depth = 0): string {
 			const entries: string[] = [];
 			if (props !== undefined) {
 				for (const [k, v] of Object.entries(props)) {
-					const safeKey = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(k) ? k : JSON.stringify(k);
 					const opt = required.has(k) ? '' : '?';
-					entries.push(`${safeKey}${opt}: ${jsonSchemaToTs(v, depth + 1)}`);
+					entries.push(`${safeKeyOf(k)}${opt}: ${jsonSchemaToTs(v, depth + 1)}`);
 				}
 			}
 			const additional = schema['additionalProperties'];
@@ -248,40 +191,18 @@ const KNOWN_RETURNS: Readonly<Record<string, string>> = {
 	decide: 'Promise<{ id?: string; state?: string; [k: string]: any }>',
 	invite: 'Promise<{ invited?: Array<Record<string, any>>; [k: string]: any }>',
 	document: 'Promise<{ file: string; name: string; mime: string; bytes?: number; [k: string]: any }>',
-	describe_workspace: 'Promise<string>',
-	workspace_read: 'Promise<{ path: string; content: string; lines: number } | string>',
-	workspace_grep: 'Promise<string | { matchingLines: number; matchingFiles: number }>',
-	workspace_glob: 'Promise<string>',
-	workspace_list_dir: 'Promise<string>',
-	skill: 'Promise<string | { body?: string; text?: string; sections?: string[]; files?: string[]; [k: string]: any }>',
 	read_file: 'Promise<Record<string, any> | string>',
-	workspace_diagnose: 'Promise<{ failing?: number; listed?: Array<Record<string, any>>; [k: string]: any }>',
-	workspace_test: 'Promise<{ state?: string; failing?: number; summary?: string; [k: string]: any }>',
-	workspace_lang: 'Promise<Record<string, any>>',
-	workspace_history: 'Promise<Record<string, any>>',
 	history: 'Promise<{ hits: Array<Record<string, any>> }>',
 	read_messages: 'Promise<{ messages: Array<Record<string, any>> }>',
-	download: 'Promise<{ saved: string; mime: string; bytes: number; file: string }>',
-	browser: 'Promise<Record<string, any>>',
-	web_search: 'Promise<Record<string, any>>'
+	download: 'Promise<{ saved: string; mime: string; bytes: number; file: string }>'
 };
 
-const COMPACT_PARAM_OVERRIDES: Readonly<Record<string, string>> = {
-	read: 'input: { request: Record<string, { where?: Record<string, any>; fields?: string[]; order_by?: any; limit?: number; after?: string; search?: any; aggregate?: { count?: boolean; sum?: string[]; avg?: string[]; min?: string[]; max?: string[]; by?: any }; as_of?: string; output?: string; history?: boolean; approvals?: boolean; [relation: string]: any }> }',
+/** The generic inputs of the methods whose schemas are open (`checkerDts` types `read`, `act`, `run` and `sync` by the workspace). */
+const GENERIC_PARAMS: Readonly<Record<string, string>> = {
+	read: 'input: { request: CodeModeReadRoots }',
 	act: 'input: { acts: Record<string, any>; key?: string; input_file?: never } | { input_file: string; key?: string; acts?: never }',
-	describe_workspace: 'input?: { names?: string[] }',
-	read_file:
-		'input: { id: string; path?: string; offset?: number; limit?: number; text?: string; image?: number; page?: number; crops?: Array<[number, number, number, number]>; password?: string }',
-	skill:
-		'input: { name?: string; section?: string; sections?: string[]; file?: string; files?: string[]; requests?: Array<{ name: string; section?: string; sections?: string[]; file?: string; files?: string[] }> }',
 	run: 'input: { automation: string; input?: Record<string, any>; input_file?: never; key?: string } | { automation: string; input_file: string; input?: never; key?: string }',
-	sync: 'input: { model: string; sync: string; input?: { instance?: string; partition?: string } | { mode: "import"; file: string; context?: Record<string, any> } | { mode: "template" | "export"; to?: string; where?: Record<string, any>; context?: Record<string, any> }; key?: string }',
-	decide: 'input: { request_id: string; decision: "approve" | "reject" | "request_changes" | "withdraw"; reason?: string }',
-	invite: 'input: { members: Array<{ email?: string; phone?: string; team?: string }> }',
-	document: 'input: { to: string; name: string; markdown: string; page?: string; landscape?: boolean }',
-	workspace_diagnose: 'input?: { path?: string }',
-	workspace_test: 'input?: Record<string, never>',
-	workspace_list_dir: 'input?: { path?: string }'
+	sync: 'input: { model: string; sync: string; input: { mode: "import"; file: string; context?: Record<string, any> } | { mode: "template" | "export"; to?: string; where?: Record<string, any>; context?: Record<string, any> }; key?: string }'
 };
 
 const OPTIONAL_ONLY_INPUT = (schema: Json | undefined): boolean =>
@@ -320,16 +241,14 @@ const SYSTEM_WRITE_CALLABLES = [
 
 const SYSTEM_BASE_FIELDS = ['id', 'revision', 'created_at', 'updated_at', 'created_by', 'updated_by'] as const;
 
-function safeKeyOf(name: string): string {
-	return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) ? name : JSON.stringify(name);
-}
-
 function fieldKindToTs(
 	field:
 		| {
 				readonly kind: string;
 				readonly many?: boolean;
 				readonly values?: readonly string[];
+				readonly states?: Record<string, unknown>;
+				readonly pattern?: string;
 				readonly to?: string | readonly string[];
 		  }
 		| undefined,
@@ -342,8 +261,11 @@ function fieldKindToTs(
 		case 'instant':
 		case 'time':
 		case 'currency':
-		case 'seq':
 			return field.many === true ? 'Array<string> | null' : 'string | null';
+		case 'seq': {
+			const base = field.pattern === undefined ? 'number' : 'string';
+			return field.many === true ? `Array<${base}> | null` : `${base} | null`;
+		}
 		case 'ref': {
 			const many = field.many === true;
 			const base = Array.isArray(field.to)
@@ -366,17 +288,27 @@ function fieldKindToTs(
 			return field.many === true ? 'Array<number> | null' : 'number | null';
 		case 'sum':
 		case 'decimal':
-		case 'money':
-			return field.many === true ? 'Array<string | number> | null' : 'string | number | null';
+		case 'money': {
+			// a read answers exact decimal text; a write takes text or a number
+			const value = forRow ? 'string' : 'string | number';
+			return field.many === true ? `Array<${value}> | null` : `${value} | null`;
+		}
 		case 'bool':
 			return field.many === true ? 'Array<boolean> | null' : 'boolean | null';
 		case 'point':
 			return '{ lat: number; lng: number } | null';
-		case 'enum':
-		case 'state': {
+		case 'enum': {
 			const values = field.values;
 			if (Array.isArray(values) && values.length > 0) {
 				const lit = values.map((v) => JSON.stringify(v)).join(' | ');
+				return field.many === true ? `Array<${lit}> | null` : `${lit} | null`;
+			}
+			return field.many === true ? 'Array<string> | null' : 'string | null';
+		}
+		case 'state': {
+			const keys = field.states === undefined ? [] : Object.keys(field.states);
+			if (keys.length > 0) {
+				const lit = keys.map((v) => JSON.stringify(v)).join(' | ');
 				return field.many === true ? `Array<${lit}> | null` : `${lit} | null`;
 			}
 			return field.many === true ? 'Array<string> | null' : 'string | null';
@@ -404,8 +336,10 @@ function inputKindToTs(
 		case 'instant':
 		case 'time':
 		case 'currency':
-		case 'seq':
 			base = 'string';
+			break;
+		case 'seq':
+			base = kind.pattern === undefined ? 'number' : 'string';
 			break;
 		case 'int':
 		case 'number':
@@ -444,7 +378,7 @@ function inputKindToTs(
 				: 'string';
 			break;
 		case 'file':
-			base = 'string';
+			base = '{ id: string; name: string; mime: string; size?: number }';
 			break;
 		case 'vector':
 			base = 'Array<number>';
@@ -504,17 +438,55 @@ function inputKindToTs(
 	return 'many' in kind && kind.many === true ? `Array<${base}>` : base;
 }
 
-function buildManifestTypes(manifest: EngineManifest): {
+/** The read types every Code Mode API shares: a layer's request and sort keys, and the ledger roots' filters and rows. */
+const READ_TYPES = [
+	'type CodeModeSortDir = "asc" | "desc";',
+	'type CodeModeSortKey<F extends string = string> = F | { [K in F]?: CodeModeSortDir | { near: { lat: number; lng: number } } | { [field: string]: CodeModeSortDir | { [field: string]: CodeModeSortDir } } } | { [path: `${string}.${string}`]: CodeModeSortDir };',
+	'type CodeModeReadBase<F extends string = string> = { where?: Record<string, any>; order_by?: CodeModeSortKey<F> | Array<CodeModeSortKey<F>>; limit?: number; after?: string; search?: string | { text: string; fields?: Array<F>; mode?: string } | Record<string, any>; as_of?: string; output?: string; history?: boolean; approvals?: boolean } & ({ fields?: Array<F>; aggregate?: never } | { aggregate: { count?: boolean; sum?: Array<F>; avg?: Array<F>; min?: Array<F>; max?: Array<F>; by?: any }; fields?: never });',
+	'type CodeModeLedgerLogs = { level?: string; text?: string; run?: string; automation?: string; conversation?: string; since?: string; until?: string; limit?: number; after?: string; fields?: never; where?: never; order_by?: never };',
+	'type CodeModeLedgerRuns = { id?: string; automation?: string; status?: string; cause?: string; since?: string; until?: string; limit?: number; after?: string; state?: never; fields?: never; where?: never; order_by?: never };',
+	'type CodeModeLedgerApprovals = { model?: string; ids?: Array<string>; all?: boolean; fields?: never; where?: never; limit?: never; after?: never };',
+	'type CodeModeLedgerAudit = { id?: string; text?: string; actor_id?: string; category?: string; action?: string; status?: string; model?: string; record?: string; run?: string; since?: string; until?: string; limit?: number; after?: string; fields?: never; where?: never; order_by?: never };',
+	'type CodeModeRead = CodeModeReadBase & { [relation: string]: unknown };',
+	'type CodeModeReadRoots = { [model: string]: CodeModeRead } & { "$runs"?: CodeModeLedgerRuns; "$approvals"?: CodeModeLedgerApprovals; "$logs"?: CodeModeLedgerLogs; "$audit"?: CodeModeLedgerAudit };',
+	'interface CodeModeLedgerRows {',
+	'  "$logs": { at: string; level: string; event: string; attributes?: Record<string, any>; run?: string | null; conversation?: string | null; [k: string]: any };',
+	'  "$runs": { id: string; automation: string; status: string; cause: string; due: string; alive_at: string | null; finished: string | null; attempt_count: number; error: { code: string; message?: string } | null; progress: any; input?: any; result?: any; attempts?: any[]; logs?: any };',
+	'  "$approvals": { id: string; model: string; state: string; created_at?: string; [k: string]: any };',
+	'  "$audit": { id: string; at: string; category: string; action: string; status: string; model?: string | null; record?: string | null; summary?: string; [k: string]: any };',
+	'}'
+].join('\n');
+
+/** A workspace's Code Mode types: the checker's declarations, and each name's slice of them. */
+export type WorkspaceTypes = {
+	/** The workspace's declarations: rows, fields, read requests, acts, and automation and file sync inputs. */
 	readonly decls: string;
-	readonly readParam: string;
-	readonly readReturn: string;
-	readonly actParam: string;
-	readonly actCallables: readonly string[];
-	readonly runParam?: string;
-	readonly runSignatures: readonly string[];
-	readonly syncParam?: string;
-	readonly syncSignatures: readonly string[];
-} {
+	/** The slice of `decls` a model, an automation or a file sync (`<model>.<sync>`) declares, by that name. */
+	readonly slices: ReadonlyMap<string, string>;
+	/** Each automation's `run` input on one line, `<name>({ field: type, … })`, as the catalogue lists it. */
+	readonly signatures: ReadonlyMap<string, string>;
+	readonly automations: boolean;
+	readonly syncs: boolean;
+};
+
+/**
+ * What one actor reaches of the workspace: the outputs it reads per model, its write callables (`<model>.<verb>`), the
+ * automations it may start and the file syncs (`<model>.<sync>`) it may run. A declaration shows no more than this.
+ */
+export type WorkspaceScope = {
+	readonly outputs: (model: string) => readonly string[];
+	/** The columns its create and update grants write, or `all`. */
+	readonly writable: (model: string) => ReadonlySet<string> | 'all';
+	readonly acts: ReadonlySet<string>;
+	readonly automations: ReadonlySet<string>;
+	readonly syncs: ReadonlySet<string>;
+};
+
+/**
+ * The workspace's Code Mode types as one actor reaches them (`scope`): one generator for the checker, the catalogue's
+ * automation lines and `declarationOf`.
+ */
+export function workspaceTypes(manifest: EngineManifest, scope: WorkspaceScope): WorkspaceTypes {
 	const full = layered(manifest);
 	const layerTargets = layers(manifest);
 	// Single source of truth: `tables_of` + `exposed` match `catalog()` / `describe_workspace` / runtime queries.
@@ -524,7 +496,12 @@ function buildManifestTypes(manifest: EngineManifest): {
 	const fieldUnionEntries: string[] = [];
 	const readRequestEntries: string[] = [];
 	const actEntries: string[] = [];
-	const actCallables: string[] = [];
+	const slices = new Map<string, string>();
+	const slice = (name: string, text: string) => {
+		const had = slices.get(name);
+		slices.set(name, had === undefined ? text : `${had}\n${text}`);
+	};
+	const block = (head: string, lines: readonly string[]) => [head, ...lines, '}'].join('\n');
 
 	// Relations per model (own + inverse) so nested child keys are allowed on act payloads.
 	const relsByModel = new Map<string, Set<string>>();
@@ -547,21 +524,10 @@ function buildManifestTypes(manifest: EngineManifest): {
 		}
 	}
 
-	const allModelFields = (modelName: string): string[] => {
-		const table = tables[modelName];
-		if (table === undefined) return [...SYSTEM_BASE_FIELDS];
-		const fieldNames = Object.keys(table.fields).sort();
-		const computedNames = Object.keys(table.computed ?? {}).sort();
-		return [...new Set([...SYSTEM_BASE_FIELDS, ...fieldNames, ...computedNames])];
-	};
-
 	const formatUnion = (items: Iterable<string>): string => {
 		const list = [...new Set(items)].sort();
 		return list.length > 0 ? list.map((f) => JSON.stringify(f)).join(' | ') : 'string';
 	};
-
-	const safeKey = (name: string): string =>
-		/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) ? name : JSON.stringify(name);
 
 	type LayerNode = {
 		readonly fields: Set<string>;
@@ -575,35 +541,45 @@ function buildManifestTypes(manifest: EngineManifest): {
 		if (node.children.size === 0 || depth > 5) return base;
 		const childProps = [...node.children.entries()]
 			.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-			.map(([rel, child]) => `${safeKey(rel)}?: ${renderLayerNode(child, 'string', depth + 1)}`);
+			.map(([rel, child]) => `${safeKeyOf(rel)}?: ${renderLayerNode(child, 'string', depth + 1)}`);
 		return `(${base} & { ${childProps.join('; ')} })`;
 	};
 
 	for (const name of modelNames) {
 		const table = tables[name];
-		if (table === undefined) continue;
+		const outputs = scope.outputs(name);
+		const writes = (verb: string) => scope.acts.has(`${name}.${verb}`);
+		if (table === undefined || (outputs.length === 0 && !['create', 'update', 'delete', 'import'].some(writes)))
+			continue;
+		// the fields this actor reads: what its outputs expose at the root
+		const readable = new Set(outputs.flatMap((output) => exposed(manifest, name, name, name, output)));
 		const fieldNames = Object.keys(table.fields).sort();
-		const computedNames = Object.keys(table.computed ?? {}).sort();
-		const allFieldNames = allModelFields(name);
-		const safeModel = safeKey(name);
+		const computedNames = Object.keys(table.computed ?? {})
+			.filter((f) => readable.has(f))
+			.sort();
+		const safeModel = safeKeyOf(name);
 
 		const rowProps = [
 			'id: string',
 			'revision?: number',
 			'created_at?: string',
 			'updated_at?: string',
-			...fieldNames.map((f) => `${safeKey(f)}?: ${fieldKindToTs(table.fields[f], true)}`),
-			...computedNames.map((f) => `${safeKey(f)}?: any`),
+			...fieldNames
+				.filter((f) => readable.has(f))
+				.map((f) => `${safeKeyOf(f)}?: ${fieldKindToTs(table.fields[f], true)}`),
+			...computedNames.map((f) => `${safeKeyOf(f)}?: any`),
 			'[relation: string]: any'
 		];
-		rowEntries.push(`  readonly ${safeModel}: { ${rowProps.join('; ')} };`);
-		fieldUnionEntries.push(`  readonly ${safeModel}: ${formatUnion(allFieldNames)};`);
+		const row = `  readonly ${safeModel}: { ${rowProps.join('; ')} };`;
+		const fields = `  readonly ${safeModel}: ${formatUnion([...SYSTEM_BASE_FIELDS, ...readable])};`;
 
 		const exp = full.exposures[name];
-		if (exp !== undefined) {
+		let request: string | undefined;
+		if (exp !== undefined && outputs.length > 0) {
 			const rootNode = makeNode();
 			const targets = layerTargets[name] ?? {};
 			for (const [outputName, outputLayers] of Object.entries(exp.outputs)) {
+				if (!outputs.includes(outputName)) continue;
 				for (const layerPath of Object.keys(outputLayers)) {
 					const parts = layerPath.split('.');
 					if (parts[0] !== name) continue;
@@ -621,49 +597,52 @@ function buildManifestTypes(manifest: EngineManifest): {
 					for (const f of exposed(manifest, name, layerPath, targetModel, outputName)) cur.fields.add(f);
 				}
 			}
-			readRequestEntries.push(
-				`  readonly ${safeModel}?: ${renderLayerNode(rootNode, `CodeModeModelFields[${JSON.stringify(name)}]`, 0)};`
-			);
-		} else {
-			readRequestEntries.push(
-				`  readonly ${safeModel}?: CodeModeReadBase<CodeModeModelFields[${JSON.stringify(name)}]>;`
-			);
-		}
+			request = `  readonly ${safeModel}?: ${renderLayerNode(rootNode, `CodeModeModelFields[${JSON.stringify(name)}]`, 0)};`;
+		} else if (outputs.length > 0)
+			request = `  readonly ${safeModel}?: CodeModeReadBase<CodeModeModelFields[${JSON.stringify(name)}]>;`;
 
-		// Only advertise workspace-declared callables in promptSummary; system models keep their explicit list below.
-		const workspaceExp = manifest.exposures[name];
-		const rels = [...(relsByModel.get(name) ?? [])].filter((r) => !(r in table.fields));
+		const writable = scope.writable(name),
+			writesColumn = (column: string) => writable === 'all' || writable.has(column);
+		const rels = [...(relsByModel.get(name) ?? [])].filter((r) => !(r in table.fields) && writesColumn(r));
 		const writeProps = [
 			'$id?: string',
 			'id?: string',
 			'revision?: number',
-			...fieldNames.map((f) => `${safeKey(f)}?: ${fieldKindToTs(table.fields[f])}`),
-			...rels.map((r) => `${safeKey(r)}?: any`)
+			...fieldNames.filter(writesColumn).map((f) => `${safeKeyOf(f)}?: ${fieldKindToTs(table.fields[f])}`),
+			...rels.map((r) => `${safeKeyOf(r)}?: any`)
 		];
 		const targetType = '{ id: string; revision?: number; [k: string]: any }';
 		const writeRowType = `{ ${writeProps.join('; ')} }`;
-		if (workspaceExp?.create !== undefined) {
-			actCallables.push(`${name}.create`, `${name}.import`);
-			actEntries.push(`  readonly ${JSON.stringify(`${name}.create`)}?: Array<${writeRowType}>;`);
-			actEntries.push(
-				`  readonly ${JSON.stringify(`${name}.import`)}?: Array<${writeRowType}> | { rows: Array<${writeRowType}>; on_conflict?: "update" | "keep" | "refuse"; on_missing?: "create" | "skip"; prune?: boolean; dry_run?: boolean };`
-			);
-		}
-		if (workspaceExp?.update !== undefined) {
-			actCallables.push(`${name}.update`);
-			actEntries.push(
-				`  readonly ${JSON.stringify(`${name}.update`)}?: Array<{ target: ${targetType}; set: ${writeRowType} }>;`
-			);
-		}
-		if (workspaceExp?.delete !== undefined) {
-			actCallables.push(`${name}.delete`);
-			actEntries.push(
-				`  readonly ${JSON.stringify(`${name}.delete`)}?: Array<{ target: ${targetType} } | ${targetType}>;`
-			);
-			actEntries.push(
-				`  readonly ${JSON.stringify(`${name}.erase`)}?: { target: Array<${targetType}> };`
-			);
-		}
+		const acts = [
+			...(writes('create') ? [`  readonly ${JSON.stringify(`${name}.create`)}?: Array<${writeRowType}>;`] : []),
+			...(writes('import')
+				? [
+						`  readonly ${JSON.stringify(`${name}.import`)}?: { rows: Array<${writeRowType}>; on_conflict: "update" | "keep" | "refuse"; on_missing?: "create" | "skip"; prune?: Record<string, any>; dry_run?: true };`
+					]
+				: []),
+			...(writes('update')
+				? [`  readonly ${JSON.stringify(`${name}.update`)}?: Array<{ target: ${targetType}; set: ${writeRowType} }>;`]
+				: []),
+			...(writes('delete')
+				? [
+						`  readonly ${JSON.stringify(`${name}.delete`)}?: Array<{ target: ${targetType} } | ${targetType}>;`,
+						`  readonly ${JSON.stringify(`${name}.erase`)}?: { target: Array<${targetType}> };`
+					]
+				: [])
+		];
+		rowEntries.push(row);
+		fieldUnionEntries.push(fields);
+		if (request !== undefined) readRequestEntries.push(request);
+		actEntries.push(...acts);
+		slice(
+			name,
+			[
+				block('interface CodeModeModelRows {', [row]),
+				block('interface CodeModeModelFields {', [fields]),
+				...(request === undefined ? [] : [block('interface CodeModeReadRequest {', [request])]),
+				...(acts.length === 0 ? [] : [block('interface CodeModeActs {', acts)])
+			].join('\n')
+		);
 	}
 
 	for (const sys of SYSTEM_READ_MODELS) {
@@ -676,188 +655,135 @@ function buildManifestTypes(manifest: EngineManifest): {
 		actEntries.push(`  readonly ${JSON.stringify(callable)}?: Array<Record<string, any>>;`);
 	}
 
-	const automationNames = Object.keys(manifest.automations ?? {})
-		.filter((name) => manifest.automations[name]?.agent !== 'never')
-		.sort();
 	const runArms: string[] = [];
-	const runSignatures: string[] = [];
-	for (const name of automationNames) {
+	const signatures = new Map<string, string>();
+	for (const name of Object.keys(manifest.automations ?? {}).sort()) {
 		const spec = manifest.automations[name];
-		if (spec === undefined) continue;
-		const fields = automation_fields(spec.input);
-		const fieldEntries = Object.entries(fields).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-		if (fieldEntries.length === 0) {
-			runArms.push(
-				`  | ({ automation: ${JSON.stringify(name)}; key?: string } & ({ input?: Record<string, never>; input_file?: never } | { input_file: string; input?: never }))`
-			);
-			runSignatures.push(`${name}({})`);
-		} else {
-			let hasRequired = false;
-			const props = fieldEntries.map(([k, f]) => {
-				const optional = f.optional === true || 'default' in f;
-				if (!optional) hasRequired = true;
-				const tsType = inputKindToTs(f, manifest.custom_fields);
-				return `${safeKey(k)}${optional ? '?' : ''}: ${f.optional === true ? `${tsType} | null` : tsType}`;
-			});
-			const inputObj = `{ ${props.join('; ')} }`;
-			runArms.push(
-				hasRequired
-					? `  | ({ automation: ${JSON.stringify(name)}; key?: string } & ({ input: ${inputObj}; input_file?: never } | { input_file: string; input?: never }))`
-					: `  | ({ automation: ${JSON.stringify(name)}; key?: string } & ({ input?: ${inputObj}; input_file?: never } | { input_file: string; input?: never }))`
-			);
-			runSignatures.push(`${name}(${inputObj})`);
-		}
+		if (spec === undefined || spec.agent === 'never' || !scope.automations.has(name)) continue;
+		const fieldEntries = Object.entries(automation_fields(spec.input)).sort(([a], [b]) =>
+			a < b ? -1 : a > b ? 1 : 0
+		);
+		const props = fieldEntries.map(([k, f]) => {
+			const optional = f.optional === true || 'default' in f;
+			const tsType = inputKindToTs(f, manifest.custom_fields);
+			return `${safeKeyOf(k)}${optional ? '?' : ''}: ${f.optional === true ? `${tsType} | null` : tsType}`;
+		});
+		const required = fieldEntries.some(([, f]) => f.optional !== true && !('default' in f));
+		const input = props.length === 0 ? 'Record<string, never>' : `{ ${props.join('; ')} }`;
+		const arm = `  | ({ automation: ${JSON.stringify(name)}; key?: string } & ({ input${required ? '' : '?'}: ${input}; input_file?: never } | { input_file: string; input?: never }))`;
+		runArms.push(arm);
+		signatures.set(name, `${name}(${props.length === 0 ? '{}' : input})`);
+		slice(name, ['type CodeModeRunInput =', arm, ';'].join('\n'));
 	}
-	const runParam = runArms.length > 0 ? 'input: CodeModeRunInput' : undefined;
 
 	const syncArms: string[] = [];
-	const syncSignatures: string[] = [];
 	for (const modelName of Object.keys(manifest.exposures ?? {}).sort()) {
-		const syncs = manifest.exposures[modelName]?.syncs;
-		if (syncs === undefined) continue;
+		const syncs = manifest.exposures[modelName]?.syncs ?? {};
 		for (const syncName of Object.keys(syncs).sort()) {
-			const spec = syncs[syncName];
-			if (spec === undefined) continue;
-			if (spec.with === 'file') {
-				syncArms.push(
-					`  | { model: ${JSON.stringify(modelName)}; sync: ${JSON.stringify(syncName)}; input: { mode: "import"; file: string; context?: Record<string, any> } | { mode: "template" | "export"; to?: string; where?: Record<string, any>; context?: Record<string, any> }; key?: string }`
-				);
-				syncSignatures.push(`${modelName}.${syncName}(file)`);
-			} else if (spec.read === true) {
-				syncArms.push(
-					`  | { model: ${JSON.stringify(modelName)}; sync: ${JSON.stringify(syncName)}; input?: { instance?: string; partition?: string }; key?: string }`
-				);
-				syncSignatures.push(`${modelName}.${syncName}(remote)`);
-			}
+			if (syncs[syncName]?.with !== 'file' || !scope.syncs.has(`${modelName}.${syncName}`)) continue;
+			const arm = `  | { model: ${JSON.stringify(modelName)}; sync: ${JSON.stringify(syncName)}; input: { mode: "import"; file: string; context?: Record<string, any> } | { mode: "template" | "export"; to?: string; where?: Record<string, any>; context?: Record<string, any> }; key?: string }`;
+			syncArms.push(arm);
+			slice(`${modelName}.${syncName}`, ['type CodeModeSyncInput =', arm, ';'].join('\n'));
 		}
 	}
-	const syncParam = syncArms.length > 0 ? 'input: CodeModeSyncInput' : undefined;
 
 	const decls = [
-		'interface CodeModeModelRows {',
-		...rowEntries,
-		'}',
-		'interface CodeModeLedgerRows {',
-		'  readonly "$logs": { at: string; level: string; event: string; attributes?: Record<string, any>; run?: string | null; conversation?: string | null; [k: string]: any };',
-		'  readonly "$runs": { id: string; automation: string; status?: string; state?: string; cause?: string; started_at?: string; finished_at?: string | null; error?: any; [k: string]: any };',
-		'  readonly "$approvals": { id: string; model: string; state: string; created_at?: string; [k: string]: any };',
-		'  readonly "$audit": { id: string; at: string; category: string; action: string; status: string; model?: string | null; record?: string | null; summary?: string; [k: string]: any };',
-		'}',
+		block('interface CodeModeModelRows {', rowEntries),
 		'type CodeModeAllRows = CodeModeModelRows & CodeModeLedgerRows;',
-		'interface CodeModeModelFields {',
-		...fieldUnionEntries,
-		'}',
-		'type CodeModeSortKey<F extends string = string> = F | Partial<Record<F, "asc" | "desc" | { near: { lat: number; lng: number } } | Record<string, any>>> | Record<string, Record<string, any>>;',
-		'type CodeModeReadBase<F extends string = string> = { where?: Record<string, any>; order_by?: CodeModeSortKey<F> | Array<CodeModeSortKey<F>>; limit?: number; after?: string; search?: string | { text: string; fields?: Array<F>; mode?: string } | Record<string, any>; as_of?: string; output?: string; history?: boolean; approvals?: boolean } & ({ fields?: Array<F>; aggregate?: never } | { aggregate: { count?: boolean; sum?: Array<F>; avg?: Array<F>; min?: Array<F>; max?: Array<F>; by?: any }; fields?: never });',
-		'type CodeModeLedgerLogs = { level?: string; text?: string; run?: string; automation?: string; conversation?: string; since?: string; until?: string; limit?: number; after?: string; fields?: never; where?: never; order_by?: never };',
-		'type CodeModeLedgerRuns = { id?: string; automation?: string; status?: string; cause?: string; since?: string; until?: string; limit?: number; after?: string; state?: never; fields?: never; where?: never; order_by?: never };',
-		'type CodeModeLedgerApprovals = { model?: string; ids?: Array<string>; all?: boolean; fields?: never; where?: never; limit?: never; after?: never };',
-		'type CodeModeLedgerAudit = { id?: string; text?: string; actor_id?: string; category?: string; action?: string; status?: string; model?: string; record?: string; run?: string; since?: string; until?: string; limit?: number; after?: string; fields?: never; where?: never; order_by?: never };',
-		'interface CodeModeReadRequest {',
-		...readRequestEntries,
-		'  readonly "$logs"?: CodeModeLedgerLogs;',
-		'  readonly "$runs"?: CodeModeLedgerRuns;',
-		'  readonly "$approvals"?: CodeModeLedgerApprovals;',
-		'  readonly "$audit"?: CodeModeLedgerAudit;',
-		'}',
-		'interface CodeModeActs {',
-		...actEntries,
-		'}',
+		block('interface CodeModeModelFields {', fieldUnionEntries),
+		block('interface CodeModeReadRequest {', [
+			...readRequestEntries,
+			'  readonly "$logs"?: CodeModeLedgerLogs;',
+			'  readonly "$runs"?: CodeModeLedgerRuns;',
+			'  readonly "$approvals"?: CodeModeLedgerApprovals;',
+			'  readonly "$audit"?: CodeModeLedgerAudit;'
+		]),
+		block('interface CodeModeActs {', actEntries),
 		...(runArms.length > 0 ? ['type CodeModeRunInput =', ...runArms, ';'] : []),
 		...(syncArms.length > 0 ? ['type CodeModeSyncInput =', ...syncArms, ';'] : [])
 	].join('\n');
 
-	return {
-		decls,
-		readParam: 'input: { request: Pick<CodeModeReadRequest, K> }',
-		readReturn:
-			'Promise<{ [P in K]: { rows: Array<CodeModeAllRows[P]>; next?: string | null; total?: number; aggregate?: any } }>',
-		actParam:
-			'input: { acts: CodeModeActs; key?: string; input_file?: never } | { input_file: string; key?: string; acts?: never }',
-		actCallables,
-		runSignatures,
-		syncSignatures,
-		...(runParam === undefined ? {} : { runParam }),
-		...(syncParam === undefined ? {} : { syncParam })
-	};
+	return { decls, slices, signatures, automations: runArms.length > 0, syncs: syncArms.length > 0 };
 }
 
+type Declared = Pick<AgentTool, 'name' | 'description' | 'input' | 'output'>;
+
+const byName = (tools: readonly Declared[]) =>
+	[...tools].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+
+/** A method's declaration line: its input (`input` when the workspace types it, else its schema's) and its answer. */
+const signature = (t: Declared, input?: string): string =>
+	`  readonly ${safeKeyOf(t.name)}: (${input ?? GENERIC_PARAMS[t.name] ?? `input${OPTIONAL_ONLY_INPUT(t.input) ? '?' : ''}: ${jsonSchemaToTs(t.input)}`}) => ${KNOWN_RETURNS[t.name] ?? (t.output === undefined ? 'Promise<any>' : `Promise<${jsonSchemaToTs(t.output)}>`)};`;
+
+/** A method under its description as a doc comment. */
+const documented = (t: Declared): string[] => {
+	const lines = t.description.replaceAll('*/', '*\\/').split('\n');
+	return [
+		...(lines.length === 1
+			? [`  /** ${lines[0]} */`]
+			: ['  /**', ...lines.map((line) => `   * ${line}`), '   */']),
+		signature(t)
+	];
+};
+
+const HTTP_DECL = [
+	'/** Present only in a run_js call that passes `http: true` (GET and HEAD) or `http: "send"` (any method; each send asks the person). */',
+	'declare function http(request: { method?: string; url: string; headers?: Record<string, string>; body?: string }): Promise<{ status: number; headers: Record<string, string>; text: string }>;'
+].join('\n');
+
 /**
- * Generates both the TypeScript `.d.ts` ambient declaration used by the static type-checker
- * and a concise prompt-facing `tools` reference for the `[Catalogue]` note.
+ * The Code Mode API of an audience and host, as the system prompt carries it: the shared read types, then each script
+ * tool's declaration under its description. The workspace's own types are the catalogue's lines and `declarationOf`'s.
  */
-export function buildSdkDeclarations(
-	tools: readonly AgentTool[],
-	options: {
-		readonly manifest?: EngineManifest;
-		readonly http?: boolean;
-		readonly hasFiles?: boolean;
-	} = {}
-): { readonly checkerDts: string; readonly promptSummary: string } {
-	const methods: string[] = [];
-	const promptLines: string[] = [];
-	const sorted = [...tools].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-	const manifestTypes =
-		options.manifest !== undefined && Object.keys(options.manifest.models).length > 0
-			? buildManifestTypes(options.manifest)
-			: undefined;
+export function codeModeApi(tools: readonly Declared[], options: { readonly http: boolean }): string {
+	return [
+		READ_TYPES,
+		'declare const tools: {',
+		...byName(tools).flatMap(documented),
+		'};',
+		...(options.http ? [HTTP_DECL] : [])
+	].join('\n');
+}
 
-	for (const t of sorted) {
-		if (CODE_MODE_SCRIPT_EXCLUDED.has(t.name)) continue;
-		const safeName = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(t.name) ? t.name : JSON.stringify(t.name);
-		let checkerMethod: string;
-		if (t.name === 'read' && manifestTypes !== undefined) {
-			checkerMethod = `  readonly read: <K extends keyof CodeModeReadRequest>(${manifestTypes.readParam}) => ${manifestTypes.readReturn};`;
-		} else if (t.name === 'act' && manifestTypes !== undefined) {
-			checkerMethod = `  readonly act: (${manifestTypes.actParam}) => ${KNOWN_RETURNS['act']};`;
-		} else if (t.name === 'run' && manifestTypes?.runParam !== undefined) {
-			checkerMethod = `  readonly run: (${manifestTypes.runParam}) => ${KNOWN_RETURNS['run']};`;
-		} else if (t.name === 'sync' && manifestTypes?.syncParam !== undefined) {
-			checkerMethod = `  readonly sync: (${manifestTypes.syncParam}) => ${KNOWN_RETURNS['sync']};`;
-		} else if (t.name === 'workspace_read') {
-			checkerMethod =
-				'  readonly workspace_read: { (input: { path: string; offset?: undefined; limit?: undefined }): Promise<{ path: string; content: string; lines: number }>; (input: { path: string; offset?: number; limit?: number }): Promise<string> };';
-		} else {
-			const paramSig =
-				COMPACT_PARAM_OVERRIDES[t.name] ??
-				`input${OPTIONAL_ONLY_INPUT(t.input) ? '?' : ''}: ${jsonSchemaToTs(t.input)}`;
-			const retSig = KNOWN_RETURNS[t.name] ?? 'Promise<any>';
-			checkerMethod = `  readonly ${safeName}: (${paramSig}) => ${retSig};`;
-		}
-		methods.push(checkerMethod);
-		const promptParam =
-			COMPACT_PARAM_OVERRIDES[t.name] ??
-			`input${OPTIONAL_ONLY_INPUT(t.input) ? '?' : ''}: ${jsonSchemaToTs(t.input)}`;
-		const promptRet =
-			t.name === 'workspace_read'
-				? 'Promise<{ path: string; content: string; lines: number }> (unpaged file) | Promise<string> (with offset/limit or dir)'
-				: (KNOWN_RETURNS[t.name] ?? 'Promise<any>');
-		const firstLine = t.description.split('\n')[0]?.trim().slice(0, 120) ?? '';
-		const expr = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(t.name)
-			? `tools.${t.name}`
-			: `tools[${JSON.stringify(t.name)}]`;
-		promptLines.push(
-			`  - ${expr}(${promptParam}): ${promptRet}${firstLine ? ` // ${firstLine}` : ''}`
-		);
-	}
+/** One script tool's declaration as `declarationOf` answers it (an MCP tool's, whose schema the catalogue leaves out). */
+export const toolDeclaration = (t: Declared): string =>
+	['interface CodeModeTools {', ...documented(t), '}'].join('\n');
 
-	const httpDecl = options.http
-		? 'declare function http(request: { method?: string; url: string; headers?: Record<string, string>; body?: string }): Promise<{ status: number; headers: Record<string, string>; text: string }>;'
-		: '';
-	const filesProp = options.hasFiles
-		? '  readonly files: ReadonlyArray<{ readonly id: string; readonly name: string; readonly type: string; readonly size: number; readonly bytes: Uint8Array }>;'
-		: '';
-
-	const checkerDts = [
-		manifestTypes?.decls ?? '',
+/**
+ * The checker's `.d.ts`: the shared read types, the workspace's, every script tool (`read`, `act`, `run` and `sync`
+ * typed by the workspace), and the script's globals.
+ */
+export function checkerDts(
+	tools: readonly Declared[],
+	workspace: WorkspaceTypes | undefined,
+	options: { readonly http: boolean; readonly files: boolean }
+): string {
+	const typed: Readonly<Record<string, string>> =
+		workspace === undefined
+			? {}
+			: {
+					act: 'input: { acts: CodeModeActs; key?: string; input_file?: never } | { input_file: string; key?: string; acts?: never }',
+					...(workspace.automations ? { run: 'input: CodeModeRunInput' } : {}),
+					...(workspace.syncs ? { sync: 'input: CodeModeSyncInput' } : {})
+				};
+	const methods = byName(tools).map((t) =>
+		t.name === 'read' && workspace !== undefined
+			? '  readonly read: <K extends keyof CodeModeReadRequest>(input: { request: Pick<CodeModeReadRequest, K> }) => Promise<{ [P in K]: { rows: Array<CodeModeAllRows[P]>; next?: string | null; total?: number; aggregate?: any } }>;'
+			: signature(t, typed[t.name])
+	);
+	return [
+		READ_TYPES,
+		workspace?.decls ?? '',
 		'interface CodeModeTools {',
 		...methods,
 		'}',
 		'declare const tools: CodeModeTools;',
 		'declare function tool(name: keyof CodeModeTools, input?: unknown): Promise<any>;',
-		httpDecl,
+		options.http ? HTTP_DECL : '',
 		'interface CodeModeInput {',
-		filesProp,
+		options.files
+			? '  readonly files: ReadonlyArray<{ readonly id: string; readonly name: string; readonly type: string; readonly size: number; readonly bytes: Uint8Array }>;'
+			: '',
 		'  [key: string]: any;',
 		'}',
 		'declare const console: { log(...a: unknown[]): void; info(...a: unknown[]): void; warn(...a: unknown[]): void; error(...a: unknown[]): void };',
@@ -871,38 +797,6 @@ export function buildSdkDeclarations(
 	]
 		.filter(Boolean)
 		.join('\n');
-
-	const actKeysLine =
-		manifestTypes !== undefined && manifestTypes.actCallables.length > 0
-			? `Exact \`tools.act\` callable keys (FLAT \`"<model>.<verb>"\` keys inside \`acts\`, NEVER nested objects): ${manifestTypes.actCallables.join(', ')}.`
-			: '';
-	const runSigsLine =
-		manifestTypes !== undefined && manifestTypes.runSignatures.length > 0
-			? `Exact \`tools.run\` automation input shapes (\`rows\` fields take \`Array<string>\` of record UUIDs, never row objects; \`input_file\` replaces \`input\`): ${manifestTypes.runSignatures.join('; ')}.`
-			: '';
-	const syncSigsLine =
-		manifestTypes !== undefined && manifestTypes.syncSignatures.length > 0
-			? `Exact \`tools.sync\` targets (remote: \`{ instance?, partition? }\`; file: \`{ mode: "import", file, context? }\` or \`{ mode: "template"|"export", to?, where?, context? }\`): ${manifestTypes.syncSignatures.join(', ')}.`
-			: '';
-	const promptSummary = [
-		'## Code Mode tools (call via `tools` inside `run_js`; all methods are async and throw on error; TypeScript syntax allowed and statically checked against the workspace schema before execution):',
-		...promptLines,
-		'Exact tool call shapes (return values are unwrapped directly — NO `.result` wrapper):',
-		'- Read models & ledger roots in ONE call (`"$logs"`, `"$runs"`, `"$approvals"`, `"$audit"`): combine all independent models and ledgers into a SINGLE `tools.read({ request: { companies: { fields: ["name"], where: { status: { eq: "active" } }, order_by: { created_at: "desc" }, owner: { fields: ["name"] }, limit: 100 }, "$runs": { automation: "name", limit: 20 }, "$logs": { level: "error", limit: 20 } } })` — never split independent roots across multiple `tools.read` calls or separate turns. Filter operators: `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in`, `contains`, `starts_with`, `is_null`, `has` (and `and`/`or`/`not`). `order_by` takes `"field"` or `{ field: "asc"|"desc" }` (or array), NEVER `{ field, dir }`. Each root returns `{ rows, next, total? }`.',
-		'- Relations vs `fields`: `fields: [...]` accepts scalar, computed, and exposed own FK columns (returning the FK id string — NEVER inverse/many relation names or unexposed columns), and NEVER combine `fields` with `aggregate` on the same layer (`aggregate` answers measures, not rows; a normal read already returns `total`). Request linked record fields as nested sibling keys declared in the model output (e.g. `projects: { fields: ["name", "status"], company: { fields: ["name"] } }`).',
-		'- Ledger query filters & row shapes (ledgers take FLAT filter keys directly — NEVER `where`, `fields`, `order_by`, or `state`): `$logs` `{ level?, text?, run?, automation?, conversation?, since?, until?, limit?, after? }` → `{ at, level, event, attributes, run, conversation }`; `$runs` `{ id?, automation?, status?, cause?, since?, until?, limit?, after? }` (use `status`, NOT `state`) → `{ id, automation, status, cause, started_at, finished_at, error }`; `$audit` `{ id?, text?, actor_id?, category?, action?, status?, model?, record?, run?, since?, until?, limit?, after? }`; `$approvals` `{ model?, ids?, all? }`.',
-		'- Batch writes via `tools.act`: `await tools.act({ acts: { "<model>.create": [{ field: value }], "<model>.update": [{ target: { id, revision }, set: { field: value } }], "<model>.delete": [{ target: { id, revision } }] } });` — for file fields, always pass the stored file UUID `id` (never a filename).',
-		...(actKeysLine ? [`- ${actKeysLine}`] : []),
-		...(runSigsLine ? [`- ${runSigsLine}`] : []),
-		...(syncSigsLine ? [`- ${syncSigsLine}`] : []),
-		'- Files, OCR, skills & documents: `tools.read_file({ id })` reads/attaches uploaded PDFs, images, spreadsheets, and docs; image bytes are side-channeled directly into your next step\'s vision input (with automatic 2×2 high-res quadrant tiles, never inside JS variables). For dense fine print (vendor addresses, tax/GST registration numbers, small tables), zoom with `tools.read_file({ id, crops: [[left, top, right, bottom]] })` (0..1 coords) before reporting. `tools.document({ to: "pdf"|"docx"|"pptx", name, markdown })` generates polished documents; `const dl = await tools.download({ url })` saves public URLs (`dl.file` is the file id); load skills via `tools.skill({ requests: [{ name: "research" }] })` WITHOUT guessing section names (omit `sections` to read the whole skill); returning `{ files: [{ name, text | base64 }] }` from `run_js` also stores files.',
-		'- Multi-line input blocks: put raw multi-line markdown or text (e.g. for `tools.document`) in `// @input: <name> <<\'END\'` ... `END` and read it as `inputs.<name>` with no escaping needed. Always edit workspace source files with your direct file-edit tools (`workspace_edit`/`workspace_write`/`workspace_patch`/`workspace_move`), never inside `run_js`.',
-		'Composition & efficiency: ALWAYS prefer composing multi-step host calls inside ONE `run_js` script over spamming separate tool calls turn-by-turn. Call `describe_workspace` first before querying unfamiliar models or summarizing workspace models/policies/automations; coalesce all independent model + ledger reads into ONE `tools.read({ request: { ... } })`; include every field you expect to inspect on the first read and filter/join/slice in JS (avoid re-reading the same file or table in a later turn); parallelize independent `tools.workspace_read`, `tools.workspace_grep`, `tools.describe_workspace`, `tools.web_search`, `tools.read_file`, or HTTP fetches with `Promise.all` / `Promise.allSettled` inside ONE `run_js` script; when delegating parallel work, spawn multiple root `task` calls in the same step and never poll them in a loop.',
-		'Static lint rules enforced before running: await/return every `tools.*` call; never call mutating writes inside loops (batch into one `tools.act({ acts: { "<model>.create": [...] } })`); no empty catch; prefer an explicit `return` (or final top-level expression) with a compact filtered/aggregated JSON result (≤24 KiB).',
-		'Permission pause: whenever a script encounters an unapproved confirmation-gated call (`tools.act`, `tools.run`, `tools.decide`, `tools.invite`, `http` send, `tools.mcp__*`), `run_js` pauses at the host bridge with the exact concrete payload and asks the user to Approve once or Allow similar for this session; already-allowed scopes run through automatically without pausing.'
-	].join('\n');
-
-	return { checkerDts, promptSummary };
 }
 
 /** Formats a Code Mode success result 1-1 with OpenCode `CodeModeTool.formatResult`. */
@@ -951,10 +845,8 @@ export function formatCodeModeFailure(input: {
 	if (failed.length === 1 && trace.length >= 2) {
 		const [call] = failed;
 		if (call !== undefined) {
-			const args = call.args ?? '{}';
-			const clipped = args.length > 300 ? `${args.slice(0, 300)}…` : args;
 			const completed = trace.filter((entry) => entry.ok).length;
-			failedLines.push('', `Failed call: ${call.tool}(${clipped})`);
+			failedLines.push('', `Failed call: ${call.tool}(${call.args ?? '{}'})`);
 			if (completed > 0) {
 				failedLines.push(
 					`Other calls completed: ${completed}. A failed script doesn't undo them.`
@@ -971,65 +863,12 @@ export function formatCodeModeFailure(input: {
 	return [message, logs].filter((part) => part !== undefined && part !== '').join('\n\n');
 }
 
-// ── Post-Execution Result Static Analysis & Linting ──
-
-const utf8 = new TextEncoder();
-const jsonBytes = (v: unknown): number => utf8.encode(JSON.stringify(v) ?? '').byteLength;
-
-export const RESULT_LINT_DEFAULTS = {
-	maxBytes: 24 * 1024,
-	maxRows: 100,
-	maxRawRowKeys: 10,
-	maxCellBytes: 8 * 1024
-} as const;
-
-/** Builds a tiny structural preview when a result overflows the budget so the model knows how to tighten its projection. */
-function previewOf(value: Json): Json {
-	if (Array.isArray(value)) {
-		const sample = value.slice(0, 3);
-		const first = value[0];
-		const keys = isObj(first) ? Object.keys(first) : undefined;
-		return {
-			kind: 'array',
-			length: value.length,
-			...(keys === undefined ? {} : { itemKeys: keys.slice(0, 20) }),
-			sample: sample.map((item) => {
-				const text = JSON.stringify(item);
-				return text.length > 400 ? `${text.slice(0, 400)}…` : item;
-			})
-		};
-	}
-	if (isObj(value)) {
-		const summary: Record<string, Json> = {};
-		const entries = Object.entries(value)
-			.map(([k, v]) => [k, v, jsonBytes(v)] as const)
-			.sort((a, b) => b[2] - a[2]);
-		for (const [k, v, bytes] of entries.slice(0, 10)) {
-			if (Array.isArray(v)) {
-				const first = v[0];
-				summary[k] = {
-					type: 'array',
-					length: v.length,
-					bytes,
-					...(isObj(first) ? { itemKeys: Object.keys(first).slice(0, 15) } : {})
-				};
-			} else if (typeof v === 'string' && bytes > 500) {
-				summary[k] = { type: 'string', bytes, start: `${v.slice(0, 200)}…` };
-			} else if (bytes > 1000) {
-				summary[k] = { type: typeof v, bytes };
-			} else {
-				summary[k] = v;
-			}
-		}
-		return summary;
-	}
-	const text = JSON.stringify(value);
-	return text.length > 500 ? `${text.slice(0, 500)}…` : value;
-}
+// ── Post-Execution Result Lint ──
 
 /**
- * Statically analyzes and lints the JSON result returned by a Code Mode script:
- * enforces compact projections, flags bloated cells/unfiltered dumps, and detects swallowed errors.
+ * Lints the JSON value a Code Mode script returned: an empty answer with nothing else to show is an error; a
+ * non-finite number (sent as `null`) and an error caught and returned inside the value are warnings. Its size is the
+ * transcript's `bound`, never this lint's.
  */
 export function lintCodeModeResult(
 	value: Json,
@@ -1037,21 +876,10 @@ export function lintCodeModeResult(
 		readonly hasConsole?: boolean;
 		readonly hasFiles?: boolean;
 		readonly hasCalls?: boolean;
-		readonly maxBytes?: number;
-		readonly maxRows?: number;
-		readonly maxCellBytes?: number;
 	} = {}
 ):
 	| { readonly ok: true; readonly value: Json; readonly warnings: readonly ResultLintDiagnostic[] }
-	| {
-			readonly ok: false;
-			readonly error: string;
-			readonly diagnostics: readonly ResultLintDiagnostic[];
-			readonly preview: Json;
-	  } {
-	const maxBytes = options.maxBytes ?? RESULT_LINT_DEFAULTS.maxBytes;
-	const maxRows = options.maxRows ?? RESULT_LINT_DEFAULTS.maxRows;
-	const maxCellBytes = options.maxCellBytes ?? RESULT_LINT_DEFAULTS.maxCellBytes;
+	| { readonly ok: false; readonly error: string; readonly diagnostics: readonly ResultLintDiagnostic[] } {
 	const diagnostics: ResultLintDiagnostic[] = [];
 
 	if (value === null && !options.hasConsole && !options.hasFiles && !options.hasCalls) {
@@ -1060,12 +888,7 @@ export function lintCodeModeResult(
 			severity: 'error',
 			message: 'Script returned null/undefined with no output files or console output.'
 		});
-		return {
-			ok: false,
-			error: 'Result lint failed: script returned empty value.',
-			diagnostics,
-			preview: null
-		};
+		return { ok: false, error: 'Result lint failed: script returned empty value.', diagnostics };
 	}
 
 	const walk = (node: Json, path: string, depth: number): Json => {
@@ -1088,33 +911,9 @@ export function lintCodeModeResult(
 					message: `Non-finite numeric value '${node}' at ${path || 'root'}.`
 				});
 			}
-			const bytes = utf8.encode(node).byteLength;
-			if (bytes > maxCellBytes) {
-				diagnostics.push({
-					code: 'result/bloated-cell',
-					severity: 'warning',
-					path,
-					message: `String at '${path || 'root'}' is ${bytes} bytes (> ${maxCellBytes}); extract only the needed fields inside run_js.`
-				});
-				return `${node.slice(0, Math.floor(maxCellBytes * 0.75))}… [clipped by result lint: ${bytes} bytes]`;
-			}
 			return node;
 		}
-		if (Array.isArray(node)) {
-			if (node.length > maxRows) {
-				const first = node[0];
-				const keyCount = isObj(first) ? Object.keys(first).length : 0;
-				if (keyCount > RESULT_LINT_DEFAULTS.maxRawRowKeys) {
-					diagnostics.push({
-						code: 'result/unfiltered-rows',
-						severity: 'warning',
-						path,
-						message: `Array at '${path || 'root'}' has ${node.length} objects with ${keyCount} keys each; project only needed columns or aggregate inside run_js.`
-					});
-				}
-			}
-			return node.map((item, idx) => walk(item, `${path}[${idx}]`, depth + 1));
-		}
+		if (Array.isArray(node)) return node.map((item, idx) => walk(item, `${path}[${idx}]`, depth + 1));
 		if (isObj(node)) {
 			if (
 				depth > 0 &&
@@ -1126,7 +925,7 @@ export function lintCodeModeResult(
 					code: 'result/nested-error',
 					severity: 'warning',
 					path,
-					message: `Nested error at '${path}': ${node['error'].slice(0, 120)}`
+					message: `Nested error at '${path}': ${node['error']}`
 				});
 			}
 			const out: Record<string, Json> = {};
@@ -1139,25 +938,5 @@ export function lintCodeModeResult(
 	};
 
 	const sanitized = walk(value, '', 0);
-	const totalBytes = jsonBytes(sanitized);
-
-	if (totalBytes > maxBytes) {
-		diagnostics.push({
-			code: 'result/oversized-payload',
-			severity: 'error',
-			message: `Returned JSON is ${totalBytes} bytes (limit ${maxBytes} bytes). Filter, aggregate, or project fewer fields inside run_js instead of returning raw records.`
-		});
-		return {
-			ok: false,
-			error: `Result lint failed: output is ${totalBytes} bytes (limit ${maxBytes}). Inspect \`preview\` and re-run with tighter filtering/projection.`,
-			diagnostics,
-			preview: previewOf(sanitized)
-		};
-	}
-
-	return {
-		ok: true,
-		value: sanitized,
-		warnings: diagnostics.filter((d) => d.severity === 'warning').slice(0, 10)
-	};
+	return { ok: true, value: sanitized, warnings: diagnostics.filter((d) => d.severity === 'warning') };
 }

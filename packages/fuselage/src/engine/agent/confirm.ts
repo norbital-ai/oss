@@ -7,7 +7,7 @@ import { MSG } from '../conversations/store.ts';
 import { sql } from '../db/sql.ts';
 import type { EngineError } from '../errors.ts';
 import { type Logs, Mcp } from '../ports.ts';
-import { bounded, storedToolResult } from './context.ts';
+import { bound, wholeResult } from './context.ts';
 import { isObj } from './json.ts';
 import { expandPermissionScope, scopeMatches } from './code-mode-lint.ts';
 import { clipTraceArgs, executeFrozenHttp, summarizeCrossing } from './run-js.ts';
@@ -134,13 +134,12 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 					return yield* new AgentRefusal({ message: ANSWERED });
 				const call = confirmation.call;
 				const settle = Effect.fnUntraced(function* (
-					shown: Json,
-					whole: Json = shown,
+					whole: Json,
 					approved = false,
 					session = false,
 					trace?: readonly import('../../protocol/schema.ts').ScriptTraceEntry[]
 				) {
-					const stored = storedToolResult(call.id, shown, whole);
+					const shown = bound(whole, wholeResult(call.id));
 					const ms = (yield* Clock.currentTimeMillis) - startedAt;
 					const base = r.role === 'tool' ? r.content : {};
 					const content = storable({
@@ -149,9 +148,9 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 						name: call.name,
 						ms,
 						...(trace === undefined || trace.length === 0 ? {} : { trace }),
-						result: stored.result
+						result: shown
 					});
-					const full = stored.full === undefined ? null : storable(stored.full);
+					const full = shown === whole ? null : storable(whole);
 					return yield* store.changed(
 						sql(
 							`UPDATE sys_message m SET state = NULL, content = $2::jsonb,
@@ -171,7 +170,6 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 				});
 				const answer = Effect.gen(function* (): Effect.fn.Return<
 					{
-						readonly shown: Json;
 						readonly whole: Json;
 						readonly trace?: readonly import('../../protocol/schema.ts').ScriptTraceEntry[];
 					},
@@ -181,19 +179,18 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 					if (call.name === 'connect') {
 						const fact = yield* connectionFact(e, call.input);
 						const out: Json = approve ? fact : { declined: true, ...fact };
-						return { shown: bounded(out).value, whole: out };
+						return { whole: out };
 					}
 					const preTrace =
 						r.role === 'tool' && Array.isArray(r.content.trace) ? r.content.trace : [];
 					if (!approve)
 						return {
-							shown: { declined: true },
 							whole: { declined: true },
 							...(preTrace.length === 0 ? {} : { trace: preTrace })
 						};
 					const authority = yield* resolve(as);
 					if (authority === null)
-						return { shown: { error: FIXED.stale }, whole: { error: FIXED.stale } };
+						return { whole: { error: FIXED.stale } };
 					if (performed(call.name)) {
 						const started = yield* perform(
 							{
@@ -228,7 +225,7 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 									)
 							)
 						);
-						return { shown: bounded(result).value, whole: result };
+						return { whole: result };
 					}
 					// Direct execution for held tool calls (run_js, host tools):
 					// execute once with stored arguments and settle the real result directly, avoiding an extra LLM echo round-trip.
@@ -332,10 +329,8 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 								if (inner.name === 'http') {
 									const httpPort = e.http;
 									if (httpPort === undefined) {
-										const errResult: Json = { error: 'This workspace has no HTTP egress.' };
 										return {
-											shown: errResult,
-											whole: errResult,
+											whole: { error: 'This workspace has no HTTP egress.' },
 											...(preTrace.length === 0 ? {} : { trace: preTrace })
 										};
 									}
@@ -353,22 +348,19 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 											summary: sent.summary
 										}
 									];
-									const raw: Json = sent.ok ? sent.value : { error: sent.error };
-									const whole: Json = sent.ok ? { answer: raw } : raw;
-									const shown: Json = sent.ok ? { answer: bounded(raw).value } : bounded(raw).value;
-									return { shown, whole, trace: mergedTrace };
+									return {
+										whole: sent.ok ? { answer: sent.value } : { error: sent.error },
+										trace: mergedTrace
+									};
 								}
 								const executed = yield* toolset.run(inner.name, inner.input, call.id);
 								const innerMs = Math.max(0, (yield* Clock.currentTimeMillis) - innerStarted);
 								for (const file of files) file.call ??= call.id;
-								if ('confirm' in executed) {
-									const errResult: Json = { error: 'This call could not be executed after approval.' };
+								if ('confirm' in executed)
 									return {
-										shown: errResult,
-										whole: errResult,
+										whole: { error: 'This call could not be executed after approval.' },
 										...(preTrace.length === 0 ? {} : { trace: preTrace })
 									};
-								}
 								const raw = executed.result;
 								const failed = isObj(raw) && typeof raw['error'] === 'string' ? raw['error'] : undefined;
 								const clippedArgs = clipTraceArgs(inner.input);
@@ -384,37 +376,21 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 										...(summary === undefined ? {} : { summary })
 									}
 								];
-								const whole: Json = failed === undefined ? { answer: raw } : raw;
-								const own = 'bounded' in executed && executed.bounded === true;
-								const shown: Json =
-									failed === undefined
-										? { answer: own ? raw : bounded(raw).value }
-										: bounded(raw).value;
-								return { shown, whole, trace: mergedTrace };
+								return { whole: failed === undefined ? { answer: raw } : raw, trace: mergedTrace };
 							}
 							const executed = yield* toolset.run(call.name, call.input, call.id);
 							for (const file of files) file.call ??= call.id;
-							if ('confirm' in executed) {
-								const errResult: Json = { error: 'This call could not be executed after approval.' };
-								return { shown: errResult, whole: errResult };
-							}
-							const raw = executed.result;
-							const own = 'bounded' in executed && executed.bounded === true;
-							const whole = own && executed.full !== undefined ? executed.full : raw;
-							const shown = own ? raw : bounded(raw).value;
+							if ('confirm' in executed)
+								return { whole: { error: 'This call could not be executed after approval.' } };
 							return {
-								shown,
-								whole,
+								whole: executed.result,
 								...(executed.trace === undefined ? {} : { trace: executed.trace })
 							};
 						})
 					);
 				});
 				const outcome = yield* answer.pipe(
-					Effect.catch((failure) => {
-						const errResult: Json = { error: failure.message };
-						return Effect.succeed({ shown: errResult, whole: errResult });
-					}),
+					Effect.catch((failure) => Effect.succeed({ whole: { error: failure.message } })),
 					// the call can outlive this generation: the card still gets its answer
 					Effect.onInterrupt(() =>
 						settle({ error: FIXED.unreported }).pipe(
@@ -424,7 +400,6 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 					)
 				);
 				yield* settle(
-					outcome.shown,
 					outcome.whole,
 					approve,
 					options?.session === true,

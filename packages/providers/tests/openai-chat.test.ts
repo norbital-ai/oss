@@ -439,19 +439,31 @@ describe('open_ai_chat', () => {
 						{ role: 'user', content: { text: 'hi' } },
 						{
 							role: 'assistant',
-							content: { text: '', toolCalls: [{ id: 't0', name: 'x', input: {} }] }
+							content: {
+								text: '',
+								toolCalls: [
+									{ id: 't0', name: 'x', input: {} },
+									{ id: 't2', name: 'y', input: {} }
+								]
+							}
 						},
-						{ role: 'tool', content: { id: 't0', name: 'x', result: { ok: true } } }
+						{ role: 'tool', content: { id: 't0', name: 'x', result: { ok: true } } },
+						{ role: 'tool', content: { id: 't2', name: 'y', result: 'line one\n"two"' } }
 					]
 				});
 				const { url, sent } = first(seen);
 				expect(url).toBe('https://llm.test/v1/chat/completions');
 				expect([sent.model, sent.stream]).toEqual(['gpt-y', true]);
-				expect(sent.messages.map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'tool']);
+				expect(sent.messages.map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'tool', 'tool']);
 				expect(sent.messages[2]).toMatchObject({
-					tool_calls: [{ id: 't0', type: 'function', function: { name: 'x', arguments: '{}' } }]
+					tool_calls: [
+						{ id: 't0', type: 'function', function: { name: 'x', arguments: '{}' } },
+						{ id: 't2', type: 'function', function: { name: 'y', arguments: '{}' } }
+					]
 				});
 				expect(sent.messages[3]).toMatchObject({ tool_call_id: 't0', content: '{"ok":true}' });
+				// a text result reaches the model as its text, not a quoted and escaped JSON string
+				expect(sent.messages[4]).toMatchObject({ tool_call_id: 't2', content: 'line one\n"two"' });
 				expect(response).toEqual({
 					content: '',
 					tool_calls: [{ id: 't1', name: 'read_messages', input: { limit: 3 } }],

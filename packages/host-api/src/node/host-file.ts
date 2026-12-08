@@ -186,7 +186,7 @@ const provider = (input: unknown): Provider => {
 };
 const hostTool = (input: unknown): HostTool => {
 	const port = decode(Schema.Struct({
-		name: Schema.String, description: Schema.String, input: Schema.Json, behavior: ToolBehavior,
+		name: Schema.String, description: Schema.String, input: Schema.Json, output: Schema.optionalKey(Schema.Json), caller: Schema.Literals(['direct', 'script']), behavior: ToolBehavior,
 		read_only: Schema.optionalKey(Schema.Boolean), source: Schema.optionalKey(Schema.Literal(true)),
 		everyone: Schema.optionalKey(Schema.Literal(true)),
 		studio: Schema.optionalKey(Schema.Literals(STUDIO_ROLES)), wall_ms: Schema.optionalKey(Schema.Number),

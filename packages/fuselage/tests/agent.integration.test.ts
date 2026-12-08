@@ -38,7 +38,7 @@ import {
 import { AGENT_LIMITS, callKey, FIXED, type AgentHostConfig } from '../src/engine/agent/index.ts';
 import { conversationRow, transcriptRow } from '../src/engine/agent/schema.ts';
 import { saveAgentSettings, SYSTEM_AGENTS } from '../src/engine/agent/settings.ts';
-import { BOUNDS, COMPACT_FORMAT, STATE_NOTE } from '../src/engine/agent/context.ts';
+import { COMPACT_FORMAT, RESULT_BYTES, STATE_NOTE } from '../src/engine/agent/context.ts';
 import { requestEvidence } from '../src/engine/agent/request.ts';
 import type { MessageRow } from '../src/engine/agent/schema.ts';
 import { Authorities } from '../src/engine/identity/actor.ts';
@@ -557,6 +557,8 @@ const hostAi = cassette();
 const hostAnswers = new Map<string, (input: Json) => Json>();
 const scripted = (name: string, behavior: ToolBehavior = {}): HostTool => ({
 	name,
+	// as Colony declares them: Studio's workflow and edit tools are direct, the rest are script tools
+	caller: name.startsWith('workspace_') ? 'direct' : 'script',
 	description: `Fixture ${name}`,
 	behavior,
 	input: { type: 'object', additionalProperties: true },
@@ -565,6 +567,7 @@ const scripted = (name: string, behavior: ToolBehavior = {}): HostTool => ({
 });
 const plans: HostTool = {
 	name: 'plans',
+	caller: 'script',
 	description: 'Reads a plan.',
 	input: { type: 'object' },
 	behavior: { data: true },
@@ -574,6 +577,7 @@ const plans: HostTool = {
 const stamped: Json[] = [];
 const stamp: HostTool = {
 	name: 'stamp',
+	caller: 'script',
 	description: 'Stamps a message.',
 	input: { type: 'object' },
 	behavior: {},
@@ -788,7 +792,7 @@ describe('in-app turns', () => {
 				Effect.gen(function* () {
 					const ai = cassette();
 					ai.arm([
-						useJs('request_publish', {}),
+						use('request_publish', {}),
 						say('Waiting for approval.'),
 						say('Previous request rejected.')
 					]);
@@ -804,6 +808,7 @@ describe('in-app turns', () => {
 						host_tools: [
 							{
 								name: 'request_publish',
+								caller: 'direct',
 								description: 'Fixture publish request',
 		behavior: {},
 								input: { type: 'object', properties: {}, additionalProperties: false },
@@ -832,7 +837,7 @@ describe('in-app turns', () => {
 					// the call's own result stays as it was answered; the expiry is recorded beside it
 					expect(settled).toMatchObject({
 						content: {
-							result: JSON.stringify({ approval: { id: 'request' } }),
+							result: { approval: { id: 'request' } },
 							approval_result: { declined: true }
 						}
 					});
@@ -847,8 +852,8 @@ describe('in-app turns', () => {
 				Effect.gen(function* () {
 					const ai = cassette();
 					ai.arm([
-						useJs('workspace_slow', {}),
-						useJs('request_publish', {}),
+						use('workspace_slow', {}),
+						use('request_publish', {}),
 						say('Sub-agent and job noted.'),
 						say('Merge finished and job reported.')
 					]);
@@ -865,6 +870,7 @@ describe('in-app turns', () => {
 						host_tools: [
 							{
 								name: 'workspace_slow',
+								caller: 'direct',
 								description: 'Slow background job',
 								behavior: {},
 								input: { type: 'object', properties: {}, additionalProperties: false },
@@ -886,6 +892,7 @@ describe('in-app turns', () => {
 							},
 							{
 								name: 'request_publish',
+								caller: 'direct',
 								description: 'Fixture Studio approval request',
 								behavior: {},
 								input: { type: 'object', properties: {}, additionalProperties: false },
@@ -983,8 +990,8 @@ describe('in-app turns', () => {
 					let testRuns = 0;
 					const { agent, user } = yield* setupHost(
 						Array.from({ length: 7 }, () => [
-							useJs('workspace_test', {}),
-							useJs('workspace_diagnose', {})
+							use('workspace_test', {}),
+							use('workspace_diagnose', {})
 						]).flat(),
 						{
 							workspace_test: () => ({ failing: 2, tests: { failed: 2 }, round: ++testRuns }),
@@ -1004,7 +1011,7 @@ describe('in-app turns', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const ai = cassette();
-				ai.arm([useJs('workspace_test', {}), say('Tests are running.'), say('They failed: fixing.')]);
+				ai.arm([use('workspace_test', {}), say('Tests are running.'), say('They failed: fixing.')]);
 				const finish = yield* Deferred.make<void>();
 				const { agent, user } = yield* build(ai, {
 					// the call goes to the background after this wait, not the 30 s default
@@ -1012,6 +1019,7 @@ describe('in-app turns', () => {
 					host_tools: [
 						{
 							name: 'workspace_test',
+							caller: 'direct',
 							description: 'Fixture tests',
 		behavior: {},
 							input: { type: 'object', properties: {}, additionalProperties: false },
@@ -1096,7 +1104,7 @@ describe('in-app turns', () => {
 				const { agent, user } = yield* setupHost(
 					Array.from({ length: 8 }, (_, n) => [
 						use('workspace_write', { path: 'tests/a.test.ts', content: `round ${n}` }),
-						useJs('workspace_diagnose', { only: 'tests' })
+						use('workspace_diagnose', { only: 'tests' })
 					]).flat(),
 					{
 						workspace_write: () => ({ saved: ['tests/a.test.ts'] }),
@@ -1154,7 +1162,7 @@ describe('in-app turns', () => {
 				const { agent, user } = yield* setupHost(
 					Array.from({ length: 8 }, (_, n) => [
 						use('workspace_write', { path: 'src/a.ts', content: `round ${n}` }),
-						useJs('workspace_diagnose', {})
+						use('workspace_diagnose', {})
 					]).flat(),
 					{
 						workspace_write: () => ({ saved: ['src/a.ts'] }),
@@ -1482,10 +1490,11 @@ describe('in-app turns', () => {
 						expect(toolNames(ai.requests[0])).not.toContain('task_read');
 						expect(toolNames(ai.requests[0])).not.toContain('task_stop');
 						const annCatalogue = catalogueNotes(ai.requests[0]).join('\n');
-						expect(annCatalogue).toContain('tools.read');
-						expect(annCatalogue).toContain('tools.act');
-						expect(annCatalogue).toContain('tools.skill');
-						expect(annCatalogue).toContain('tools.hq__echo');
+						// the Code Mode API rides the system prompt; the skill tool is direct; the note names the MCP tool
+						expect(ai.requests[0]?.system).toContain('readonly read:');
+						expect(ai.requests[0]?.system).toContain('readonly act:');
+						expect(toolNames(ai.requests[0])).toContain('skill');
+						expect(annCatalogue).toContain('- hq__echo — Echo text');
 						// an unreachable server is unavailable, never a failed turn
 						expect(annCatalogue).not.toContain('down__');
 						// an MCP call holds for the person's card; nothing reaches the server before they approve
@@ -1504,7 +1513,7 @@ describe('in-app turns', () => {
 						yield* agent.drain(d);
 						const bobCatalogue = catalogueNotes(ai.requests[2]).join('\n');
 						// a skill is procedure, not authority: every actor may load every workspace skill
-						expect(bobCatalogue).toContain('tools.skill');
+						expect(toolNames(ai.requests[2])).toContain('skill');
 						expect(bobCatalogue).toContain('- pricing — ');
 						expect(ai.requests[2]?.system).not.toContain('pricing');
 						expect(bobCatalogue).not.toContain('hq__');
@@ -2223,6 +2232,13 @@ describe('an agent-started automation run is a job', () => {
 			const { job, run } = answer;
 			// the start was confirmed outside any turn: its job is the run, which `wait` finds from every later turn
 			expect(job).toBe(run);
+			// a start from a script records the conversation that made it: the command center nests the run under it
+			expect(
+				yield* fixture.t.db.rows(Schema.Struct({ conversation: Schema.NullOr(Schema.String) }), {
+					text: `SELECT trigger->'agent'->>'conversation' AS conversation FROM sys_run WHERE id = $1`,
+					params: [run]
+				})
+			).toEqual([{ conversation: c }]);
 			return { fixture, c, job, run };
 		});
 	it.live(
@@ -2379,7 +2395,7 @@ describe('a replayed ingest: job, steering message, windows, act, read-back', ()
 	);
 });
 describe('the host tool catalogue', () => {
-	it.live('lists a host tool in the Code Mode SDK, called via run_js', () =>
+	it.live('declares a script host tool in the Code Mode API, called via run_js', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const { agent, user, ai, context } = yield* setupHost([useJs('plans', {}), say('Done.')]);
 			return yield* Effect.gen(function* () {
@@ -2391,8 +2407,7 @@ describe('the host tool catalogue', () => {
 				if (request === undefined || called === undefined) throw new Error('The native host script needs two model steps.');
 				expect(toolNames(request)).not.toContain('plans');
 				expect(called.tools).toEqual(request.tools);
-				expect(catalogueNotes(request).join('\n')).toContain('tools.plans');
-				expect(catalogueNotes(request).join('\n')).toContain('Reads a plan.');
+				expect(request.system).toContain('  /** Reads a plan. */\n  readonly plans:');
 				expect(toolResults(called)).toContainEqual(JSON.stringify({ plan: 'Current plan' }));
 				expect(ai.requests).toHaveLength(2);
 			}).pipe(Effect.provide(context));
@@ -2524,7 +2539,7 @@ describe('a tool answer that stops short says so in itself', () => {
 			Effect.gen(function* () {
 				const fixture = yield* setup([
 					useJs('act', {
-						acts: { 'quotes.create': [{ title: `Long ${'x'.repeat(BOUNDS.cellBytes + 1_000)}` }] }
+						acts: { 'quotes.create': [{ title: `Long ${'x'.repeat(RESULT_BYTES + 1_000)}` }] }
 					}),
 					useJs(
 						'read',
@@ -2545,35 +2560,44 @@ describe('a tool answer that stops short says so in itself', () => {
 			})
 		)
 	);
-	it.live(
-		'read_output with an unknown call falls back to the latest clipped result, with a note',
-		() =>
-			Effect.scoped(
-				Effect.gen(function* () {
-					const fixture = yield* setup([
-						useJs('act', {
-							acts: { 'quotes.create': [{ title: `Long ${'x'.repeat(BOUNDS.cellBytes + 1_000)}` }] }
-						}),
-						useJs(
-							'read',
-							{ request: { quotes: { where: { title: { like: 'Long %' } } } } },
-							'long-read'
-						),
-						useJs('read_output', { call: 'not-a-call', offset: 0 }, 'read-more'),
-						say('One.')
-					]);
-					return yield* Effect.gen(function* () {
-						const { ai, agent, user } = fixture;
-						const root = yield* user('root', { admin: true });
-						const c = yield* agent.start({ owner: root });
-						yield* agent.post({ conversation: c, as: { member: root }, text: 'Long quotes?' });
-						yield* agent.drain(c);
-						expect(jsonResult(toolResults(required(ai.requests[3])).at(-1))).toMatchObject({
-							note: expect.stringContaining('this is the latest clipped result')
-						});
-					}).pipe(Effect.provide(fixture.context));
-				})
-			)
+	it.live('nothing is cut inside run_js, and read_output gives a script the whole of a cut result', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const fixture = yield* setup([
+					useJs('act', {
+						acts: { 'quotes.create': [{ title: `Long ${'x'.repeat(RESULT_BYTES + 1_000)}` }] }
+					}),
+					// an inner read reaches the script whole: only what the script returns meets the bound
+					use(
+						'run_js',
+						{
+							code: "const page = await tools.read({ request: { quotes: { where: { title: { like: 'Long %' } } } } }); return page.quotes.rows[0].title.length;"
+						},
+						'whole-read'
+					),
+					useJs('read', { request: { quotes: { where: { title: { like: 'Long %' } } } } }, 'long-read'),
+					use(
+						'run_js',
+						{ code: "const whole = await tools.read_output({ call: 'long-read' }); return whole.length;" },
+						'read-whole'
+					),
+					useJs('read_output', { call: 'whole-read' }, 'not-cut'),
+					say('One.')
+				]);
+				return yield* Effect.gen(function* () {
+					const { ai, agent, user } = fixture;
+					const root = yield* user('root', { admin: true });
+					const c = yield* agent.start({ owner: root });
+					yield* agent.post({ conversation: c, as: { member: root }, text: 'Long quotes?' });
+					yield* agent.drain(c);
+					const results = toolResults(required(ai.requests[5]));
+					expect(results.at(-4)).toBe(String(RESULT_BYTES + 1_005));
+					expect(JSON.stringify(results.at(-3))).toContain("tools.read_output({ call: \\\"long-read\\\" })");
+					expect(Number(results.at(-2))).toBeGreaterThan(RESULT_BYTES);
+					expect(JSON.stringify(results.at(-1))).toContain("The transcript took call 'whole-read' whole");
+				}).pipe(Effect.provide(fixture.context));
+			})
+		)
 	);
 	it.live('a call that failed repeatedly runs again after another call worked', () =>
 		Effect.scoped(
@@ -2843,7 +2867,7 @@ describe('a conversation keeps its prefix, its steps and its verifier bounded', 
 						expect(after.system).toBe(before.system);
 						// one appended note of what changed, before the new message's step closes
 						expect(catalogueNotes(after).at(-1)).toBe(
-					'[note]\n[Catalogue changed by a merge]\nSkills (tools.skill reads one or several via requests):\n- quoting — How we quote'
+					'[note]\n[Catalogue changed]\nSkills (skill reads one):\n- quoting — How we quote'
 				);
 						// everything the first step sent but its closing note is the same bytes now
 						expect(after.messages.slice(0, before.messages.length - 1)).toEqual(before.messages.slice(0, -1));
@@ -2943,6 +2967,7 @@ describe('nothing started in the background ends silently', () => {
 						host_tools: [
 							{
 					name: 'slow_check',
+					caller: 'script',
 					description: 'Never ends',
 					behavior: {},
 					input: { type: 'object', properties: {}, additionalProperties: false },
@@ -3098,6 +3123,7 @@ describe('system agent tasks', () => {
 					(authority.actor.kind === 'system' ? ['task_report'] : ['send_feedback', 'by_policy']).map(
 						(name): HostTool => ({
 							name,
+							caller: 'script',
 							description: `Fixture ${name}`,
 							input: { type: 'object', properties: {} },
 							behavior: {},
@@ -3146,8 +3172,8 @@ describe('system agent tasks', () => {
 				const [first, second] = taskAi.requests;
 				for (const waits of ['update_plan', 'run', 'ask', 'decide', 'invite', 'sync'])
 					expect(toolNames(first)).not.toContain(waits);
-				// it holds what its host offered it, though no policy names the tool
-				expect(catalogueNotes(first).join('\n')).toContain('tools.task_report');
+				// it holds what its host offered it, though no policy names the tool: the host's script tool is in its Code Mode API
+				expect(first?.system).toContain('readonly task_report:');
 				// `run` is not in its list: the call answers that there is no such tool
 				expect(JSON.stringify(toolResults(required(second))[0])).toMatch(/run/);
 				// a write its policies grant goes through as the system
@@ -3167,9 +3193,9 @@ describe('system agent tasks', () => {
 				const chat = yield* agent.start({ owner: bob });
 				yield* agent.post({ conversation: chat, as: { member: bob }, text: 'Hi' });
 				yield* agent.drain(chat);
-				const bobCatalogue = catalogueNotes(taskAi.requests[0]).join('\n');
-				expect(bobCatalogue).toContain('tools.send_feedback');
-				expect(bobCatalogue).not.toContain('by_policy');
+				const bobSystem = taskAi.requests[0]?.system ?? '';
+				expect(bobSystem).toContain('readonly send_feedback:');
+				expect(bobSystem).not.toContain('by_policy');
 			})
 		)
 	);

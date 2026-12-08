@@ -38,12 +38,14 @@ export const defineTool = <
 	spec: {
 		readonly description: string;
 		readonly parameters: S;
+		readonly caller: AgentTool['caller'];
 		readonly behavior?: ToolBehavior;
 		readonly policy?: ToolPolicy;
 	}
 ): ToolDefinition<S['Type']> => ({
 	name,
 	description: spec.description,
+	caller: spec.caller,
 	behavior: spec.behavior ?? {},
 	...spec.policy,
 	input: model_schema(spec.parameters),
@@ -53,15 +55,17 @@ export const defineTool = <
 const READ_TEXT = `Read records. request: { "<model>": { where, fields, order_by, limit, after, search, aggregate, as_of, output, "<relation>": { where, fields, order_by, limit, search, aggregate, "<relation>": { ... } } } }, each root once. output defaults to "default". order_by: "<field>" or { "<field>": "asc"|"desc" } (one key, the field's name), or a list.
 where: { <field>: { eq|ne|lt|lte|gt|gte|in|is_null: value, like: "%text%" (ignores case), contains: value (a period or a JSON field) } }, { "$search": "<words>" } (each word required), and/or/not; on a relation { is|some|none|every: where } or { count|sum|avg|min|max: … }; a value may be { var: CEL over requestor, today, now }.
 search: words (ranked, not required), { <index>: input } or { semantic: text }. aggregate: { count, sum|avg|min|max: [field], by: field | { day|week|month|quarter|year: field } or a list of those }; a field there may be "<link>.<field>" through links to one record.
-Normal reads return { rows, next, total } (total counts every match before limit, so omit aggregate when reading rows). aggregate takes no fields or search, with optional grouping by. Long values are clipped.`;
+Normal reads return { rows, next, total } (total counts every match before limit, so omit aggregate when reading rows). aggregate takes no fields or search, with optional grouping by.`;
 
 export const recordsTool = defineTool('read', {
+	caller: 'script',
 	behavior: { data: true, resume: { argument: 'after', roots: true } },
 	description: READ_TEXT,
 	parameters: ReadInput
 });
 
 export const agentReadTool = defineTool('read', {
+	caller: 'script',
 	behavior: recordsTool.behavior,
 	description: `${READ_TEXT}
 On a root, history: true adds $history (up to 20 revisions), approvals: true adds $approvals (steps, deciders, moves).
@@ -70,13 +74,15 @@ Ledger roots, each answering { rows, next } newest first: "$runs": { id, automat
 });
 
 export const describeTool = defineTool('describe_workspace', {
+	caller: 'direct',
 	behavior: { data: true },
 	description:
-		"Apps, models, automations and row counts. names gives details; 'system' lists native setup, connections and secret names.",
+		"Apps, models, automations and row counts. names gives each name's facts and its exact TypeScript declaration (read request, rows, writes, run input); 'system' lists native setup, connections and secret names.",
 	parameters: Schema.Struct({ names: Schema.optionalKey(Schema.Array(Schema.String)) })
 });
 
 export const actTool = defineTool('act', {
+	caller: 'script',
 	policy: { child: false },
 	behavior: { data: true },
 	description: `Commit { acts: { "<model>.<verb>": input }, key? } atomically. input_file can hold the map. Reuse key only for the same operation. Mint UUIDs to link new rows across entries.
@@ -85,6 +91,7 @@ create: [{ column: value, relation: [new row | { id, revision }] }]; update: [{ 
 });
 
 export const runAutomationTool = defineTool('run', {
+	caller: 'script',
 	policy: { audiences: PEOPLE, child: false },
 	behavior: { data: true },
 	description:
@@ -93,6 +100,7 @@ export const runAutomationTool = defineTool('run', {
 });
 
 export const decideTool = defineTool('decide', {
+	caller: 'script',
 	policy: { audiences: PEOPLE, child: false },
 	behavior: { data: true },
 	description:
@@ -101,6 +109,7 @@ export const decideTool = defineTool('decide', {
 });
 
 export const inviteTool = defineTool('invite', {
+	caller: 'script',
 	policy: { audiences: PEOPLE, child: false },
 	behavior: { data: true },
 	description:
@@ -109,7 +118,8 @@ export const inviteTool = defineTool('invite', {
 });
 
 export const connectTool = defineTool('connect', {
-	policy: { audiences: ['staff', 'member'], child: false, scripts: false },
+	caller: 'direct',
+	policy: { audiences: ['staff', 'member'], child: false },
 	behavior: { data: true },
 	description:
 		'Create a connection with non-secret configuration, or pair one by instance or envoy + integration. owner is me or workspace; envoy deploys it. The person supplies credentials privately on a card. Returns instance, integration, owner and state after pairing.',
@@ -124,7 +134,8 @@ export const connectTool = defineTool('connect', {
 });
 
 export const walkthroughTool = defineTool('walkthrough', {
-	policy: { audiences: ['staff'], child: false, scripts: false },
+	caller: 'direct',
+	policy: { audiences: ['staff'], child: false },
 	description:
 		"Open the interactive 'Show me around' walkthrough card in the person's open browser tab with their goal pre-filled so they can plan and step through the UI. Use when an in-app staff member asks to be shown where something is or walked through doing something in the app.",
 	parameters: Schema.Struct({
@@ -133,20 +144,22 @@ export const walkthroughTool = defineTool('walkthrough', {
 });
 
 export const syncTool = defineTool('sync', {
+	caller: 'script',
 	policy: { audiences: PEOPLE },
 	behavior: { data: true },
 	description:
-		'Run a native sync (model, sync from describe_workspace). Remote read input: { instance?, partition? } or {}. File transfer: { mode: "import", file, context? } or { mode: "template"|"export", to?, where?, context? }, reading and writing as you. Your permissions admit it; it ends at your next step. Never schedulable as an automation.',
+		"Run a model's file sync from the catalogue: input { mode: \"import\", file, context? } reads a file in; { mode: \"template\"|\"export\", to?, where?, context? } writes one. It reads and writes as you and ends at your next step.",
 	parameters: Schema.Struct({
 		model: Schema.String,
 		sync: Schema.String,
-		input: Schema.optionalKey(ToolJson),
+		input: ToolJson,
 		key: Schema.optionalKey(Schema.NonEmptyString)
 	})
 });
 
 export const updatePlanTool = defineTool('update_plan', {
-	policy: { audiences: ['staff', 'member'], child: false, scripts: false },
+	caller: 'direct',
+	policy: { audiences: ['staff', 'member'], child: false },
 	description:
 		'Plan mode only; unavailable during execution. Write the draft plan: body replaces it, patch { old, new } changes one exact passage.',
 	parameters: Schema.Struct({
@@ -156,29 +169,18 @@ export const updatePlanTool = defineTool('update_plan', {
 	})
 });
 
-const SkillRequest = Schema.Struct({
-	name: Schema.String,
-	section: Schema.optionalKey(Schema.String),
-	sections: Schema.optionalKey(Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(12))),
-	file: Schema.optionalKey(Schema.String),
-	files: Schema.optionalKey(Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(12)))
-});
-
 export const skillTool = defineTool('skill', {
+	caller: 'direct',
 	behavior: { data: true },
-	description:
-		'Read one skill or several at once (requests): whole, exact ## sections (section/sections), one file (file), or several files (files). Use workspace_lang for component APIs.',
+	description: 'Read a skill: its SKILL.md and the files it holds, or one of those files (file).',
 	parameters: Schema.Struct({
-		name: Schema.optionalKey(Schema.String),
-		section: Schema.optionalKey(Schema.String),
-		sections: Schema.optionalKey(Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(12))),
-		file: Schema.optionalKey(Schema.String),
-		files: Schema.optionalKey(Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(12))),
-		requests: Schema.optionalKey(Schema.Array(SkillRequest).check(Schema.isMaxLength(8)))
+		name: Schema.String,
+		file: Schema.optionalKey(Schema.String)
 	})
 });
 
 export const historyTool = defineTool('history', {
+	caller: 'script',
 	policy: { audiences: PEOPLE },
 	description:
 		"Search earlier messages in this conversation, or scope mine for all of this person's.",
@@ -190,6 +192,7 @@ export const historyTool = defineTool('history', {
 });
 
 export const readMessagesTool = defineTool('read_messages', {
+	caller: 'script',
 	policy: { audiences: ['staff', 'channel', 'system'] },
 	behavior: { data: true },
 	description:
@@ -205,6 +208,7 @@ export const readMessagesTool = defineTool('read_messages', {
 });
 
 export const readFileTool = defineTool('read_file', {
+	caller: 'script',
 	behavior: { data: true },
 	description:
 		"Read or view a file by id or '<reference>/<path>': images ({ id }), documents, PDFs, sheets, recordings, archives and references. offset/limit/text page or search lines; image n, page n (PDF), or crops (≤8 [l,t,r,b] 0..1 regions, ≤3 zooms/doc/turn) show images; password unlocks a document.",
@@ -232,15 +236,14 @@ export const readFileTool = defineTool('read_file', {
 });
 
 export const readOutputTool = defineTool('read_output', {
-	behavior: { data: true, resume: { argument: 'offset' } },
-	description: 'The rest of a clipped tool result, by its call id, from a character offset.',
-	parameters: Schema.Struct({
-		call: Schema.String,
-		offset: Schema.optionalKey(Schema.Number.check(Schema.isInt()))
-	})
+	caller: 'script',
+	behavior: { data: true },
+	description: 'The whole result of a call whose result the transcript cut, by its call id.',
+	parameters: Schema.Struct({ call: Schema.String })
 });
 
 export const geocodeTool = defineTool('geocode', {
+	caller: 'script',
 	policy: { audiences: PEOPLE },
 	description:
 		'Places for an address or name (query), or at a point (reverse), each with the point a geolocation field takes.',
@@ -251,10 +254,11 @@ export const geocodeTool = defineTool('geocode', {
 });
 
 export const readSource = defineTool('workspace_read', {
+	caller: 'direct',
 	policy: { audiences: ['staff', 'system'], needs: 'source' },
 	behavior: { pure: true, data: true },
 	description:
-		'Read a workspace source file or directory (numbered lines/entries with offset/limit; use workspace_lang for package types). In run_js, unpaged reads return {path,content,lines}.',
+		'Read a workspace source file or directory (numbered lines/entries with offset/limit; use workspace_lang for package types).',
 	parameters: Schema.Struct({
 		path: Schema.String.annotate({ description: 'File or directory to read' }),
 		offset: Schema.optionalKey(Schema.Int).annotate({
@@ -267,6 +271,7 @@ export const readSource = defineTool('workspace_read', {
 });
 
 export const grepSource = defineTool('workspace_grep', {
+	caller: 'direct',
 	policy: { audiences: ['staff', 'system'], needs: 'source' },
 	behavior: { pure: true, data: true },
 	description:
@@ -295,6 +300,7 @@ export const grepSource = defineTool('workspace_grep', {
 });
 
 export const globSource = defineTool('workspace_glob', {
+	caller: 'direct',
 	policy: { audiences: ['staff', 'system'], needs: 'source' },
 	behavior: { pure: true, data: true },
 	description: 'Find workspace source paths matching a glob (e.g. "src/**/*.svelte").',
@@ -313,6 +319,7 @@ export const globSource = defineTool('workspace_glob', {
 });
 
 export const listSource = defineTool('workspace_list_dir', {
+	caller: 'direct',
 	policy: { audiences: ['staff', 'system'], needs: 'source' },
 	behavior: { pure: true, data: true },
 	description: 'List workspace source tree under path (default: root) with folder roles.',
@@ -320,7 +327,8 @@ export const listSource = defineTool('workspace_list_dir', {
 });
 
 export const taskTool = defineTool('task', {
-	policy: { child: false, scripts: false, needs: 'delegation' },
+	caller: 'direct',
+	policy: { child: false, needs: 'delegation' },
 	behavior: { data: true },
 	description: `Manage background subagents (≤4 running). action: 'start' (default) launches or resumes (with task_id) a 'general' or active envoy subagent and returns task_id immediately (result wakes you later; subagents cannot run approval-gated tools); 'read' inspects status, recent messages/steps, writes and source diffs; 'stop' stops a running task.`,
 	parameters: Schema.Struct({
@@ -344,6 +352,7 @@ export const taskTool = defineTool('task', {
 });
 
 export const downloadTool = defineTool('download', {
+	caller: 'script',
 	policy: { audiences: ['staff'], child: false },
 	description:
 		"Save a public http(s) file as the person's: media, a PDF, HTML or CAD, at most 100 MiB.",
@@ -351,23 +360,20 @@ export const downloadTool = defineTool('download', {
 });
 
 export const runJsTool = defineTool('run_js', {
-	policy: { scripts: false },
+	caller: 'direct',
 	behavior: { data: true },
 	description: [
-		'Run JavaScript or TypeScript in a confined Code Mode V8 runtime to script tool calls and HTTP requests and compose their results.',
+		'Run JavaScript or TypeScript in a confined V8 runtime that calls the Code Mode API (`tools.<name>(input)`) and HTTP; only what the script returns comes back.',
 		'Write plain JavaScript/TypeScript and send it exactly as written: no code fence, and no JSON or other wrapper around it.',
-		'Each call is a fresh program; nothing carries over from earlier calls.',
-		'Call tools through `tools` using only exact paths and signatures from the [Catalogue] (`tools.<name>(input)`). Imports, direct filesystem access, and timers are unavailable: there is no `setTimeout` or sleep.',
-		'Prefer an explicit `return`; if omitted, the final top-level expression becomes the result. Filter and aggregate in code and return compact JSON (≤24 KiB).',
-		'Compose related host calls in ONE script rather than issuing separate tool turns: combine independent models and ledgers (`$runs`, `$logs`, `$audit`, `$approvals`) into one `tools.read({ request: { ... } })`, fetch every needed field once, and parallelize other independent `tools.*` calls with `Promise.all` or `Promise.allSettled`.',
+		'Each call is a fresh program; nothing carries over from earlier calls. Imports, direct filesystem access and timers are unavailable: there is no `setTimeout` or sleep.',
+		'Prefer an explicit `return`; if omitted, the final top-level expression becomes the result.',
 		"Put multi-line markdown or text for structured calls in an input block and read it as `inputs.<name>`; nothing in it needs escaping. Pick a tag that doesn't appear in the text. To end the text with a newline, leave an empty line before the closing tag.",
 		"// @input: report <<'END'",
 		'# Q3 Summary',
 		'Revenue: `$120k` (C:\\reports\\q3)',
 		'END',
 		'await tools.document({ to: "pdf", name: "q3-summary.pdf", markdown: inputs.report })',
-		'Edit workspace source files with your direct file-edit tools (`workspace_edit`/`workspace_write`/`workspace_patch`/`workspace_move`), never inside `run_js`.',
-		'Mutations (batch `tools.act`, `tools.run`, etc.) pause for user permission (with an option to allow similar calls for this session) and resume on approval. Limits: 3 s CPU, 256 MiB, 60 s wall, ≤200 tool calls.'
+		"Writes (`tools.act`, `tools.run` and the like) pause for the person's permission, with an option to allow similar calls for this session, and resume on approval. Limits: 3 s CPU, 256 MiB, 60 s wall, ≤200 tool calls."
 	].join('\n'),
 	parameters: Schema.Struct({
 		code: Schema.optionalKey(Schema.String),
@@ -382,7 +388,8 @@ export const runJsTool = defineTool('run_js', {
 });
 
 export const askTool = defineTool('ask', {
-	policy: { audiences: PEOPLE, scripts: false },
+	caller: 'direct',
+	policy: { audiences: PEOPLE },
 	description:
 		'Sends one question with optional answer choices to the person, or in a sub-agent to the agent that delegated the task, then ends the turn.',
 	parameters: Schema.Struct({
@@ -392,7 +399,7 @@ export const askTool = defineTool('ask', {
 });
 
 export const waitTool = defineTool('wait', {
-	policy: { scripts: false },
+	caller: 'direct',
 	description: `Wait up to ${JOBS.waitMs / 1000} s for the first of jobs (default: any of this turn) to end. A finished job also arrives at your next step.`,
 	parameters: Schema.Struct({
 		jobs: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -401,6 +408,7 @@ export const waitTool = defineTool('wait', {
 });
 
 export const documentTool = defineTool('document', {
+	caller: 'script',
 	policy: { audiences: PEOPLE },
 	description:
 		'Make a file from markdown (tables and inline HTML allowed) and offer it to the person; a file field takes its id. In pptx each ## starts a slide.',
@@ -454,7 +462,7 @@ const ALL_TOOLS = [
 /** The fixed tool list of an audience (a sub-agent's when `child`) on a host that gives what `has` says. */
 export const fixedTools = (audience: Audience, child: boolean, has: HostGives): readonly AgentTool[] =>
 	ALL_TOOLS.filter((tool) => offers(tool, audience, child, has)).map(
-		({ name, description, input, behavior }) => ({ name, description, input, behavior })
+		({ name, description, input, caller, behavior }) => ({ name, description, input, caller, behavior })
 	);
 
 export const FIXED_NAMES: ReadonlySet<string> = new Set(ALL_TOOLS.map((tool) => tool.name));

@@ -287,7 +287,7 @@
 											{#if on_clear_selection !== undefined}
 												<button
 													type="button"
-													class="grid size-5 shrink-0 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+													class="grid size-5 shrink-0 cursor-pointer place-items-center rounded text-muted-foreground [--hit-target:0px] hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
 													aria-label={t('Remove')}
 													onclick={on_clear_selection}
 													data-selection-dismiss
@@ -344,7 +344,7 @@
 													{#if scheduled.length > 1}
 														<button
 															type="button"
-															class="cursor-pointer rounded px-1.5 py-0.5 text-tiny text-muted-foreground hover:bg-muted hover:text-foreground"
+															class="cursor-pointer rounded px-1.5 py-0.5 text-tiny text-muted-foreground [--hit-target:0px] hover:bg-muted hover:text-foreground"
 															onclick={() => scheduledDisclosure.toggle()}
 														>
 															{expanded ? t('Collapse') : t('Expand')}
@@ -434,7 +434,7 @@
 											<Icon name="lucide:scan-text" class="size-3 shrink-0" />/compact
 											<button
 												type="button"
-												class="grid size-4 place-items-center rounded-full opacity-70 hover:opacity-100"
+												class="grid size-4 place-items-center rounded-full opacity-70 [--hit-target:0px] hover:opacity-100"
 												aria-label={t('Remove')}
 												onclick={() => (mode = null)}
 												><Icon name="lucide:x" class="size-3" /></button
@@ -475,7 +475,7 @@
 										type="button"
 										size="icon"
 										variant="ghost"
-										class="-ml-1.5 size-7 shrink-0 text-muted-foreground"
+										class="relative -ml-1.5 size-7 shrink-0 text-muted-foreground [--hit-target:0px] before:absolute before:-inset-1.5"
 										aria-label={t('Attach media or files')}
 										title={t('Attach media or files')}
 										onclick={() => fileDrop.open()}><Icon name="lucide:plus" class="size-4" /></Button
@@ -487,7 +487,7 @@
 										disabled={drafting}
 										title={t('Switch between Agent and Plan (Tab)')}
 										aria-pressed={planning}
-										class="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-default max-sm:min-h-11 {planning
+										class="relative inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2.5 text-xs font-medium whitespace-nowrap transition-colors [--hit-target:0px] before:absolute before:-inset-x-0.5 before:-inset-y-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-default {planning
 											? 'border-brand/35 bg-brand-muted/50 text-brand-text'
 											: 'border-border bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground'}"
 										onclick={() => {
@@ -499,11 +499,11 @@
 									<button
 										type="button"
 										data-context-meter
-										class="flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-xs text-muted-foreground tabular-nums hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-sm:min-h-11"
+										class="relative flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-xs whitespace-nowrap text-muted-foreground tabular-nums [--hit-target:0px] before:absolute before:inset-x-0 before:-inset-y-2 hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
 										aria-label={`${t('Context window used')}: ${k(meter.context)} / ${k(meter.window)}`}
 										onclick={on_open_rail}
 									>
-										<Icon name="lucide:chart-pie" class="size-3.5" /><span
+										<Icon name="lucide:chart-pie" class="size-3.5 shrink-0" /><span
 											>{meter.percent === null ? '—' : `${Math.round(meter.percent)}%`}</span
 										>
 									</button>
@@ -512,7 +512,7 @@
 										<Combobox
 											variant="ghost"
 											searchable
-											class="w-auto max-w-[42%] text-xs text-muted-foreground"
+											class="h-7 w-auto min-w-0 max-w-[42%] text-xs text-muted-foreground [--hit-target:0px]"
 											options={modelOptions}
 											value={chosen_model}
 											placeholder={t('Model')}
@@ -524,7 +524,7 @@
 										<Popover.Root bind:open={scheduling}>
 											<Popover.Trigger
 												type="button"
-												class="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-sm:size-11"
+												class="relative grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground outline-none [--hit-target:0px] before:absolute before:-inset-1.5 hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
 												aria-label={t('Schedule message')}
 												title={t('Schedule message')}
 												data-agent-schedule
@@ -566,7 +566,7 @@
 											title={notify ? t('Cancel completion notification') : t('Notify me when done')}
 											data-agent-notify={notify ? 'on' : 'off'}
 											onclick={on_toggle_notify}
-											class="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 max-sm:size-11 {notify
+											class="relative grid size-7 shrink-0 cursor-pointer place-items-center rounded-full border transition-colors outline-none [--hit-target:0px] before:absolute before:-inset-1.5 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 {notify
 												? 'border-brand/40 bg-brand-muted/60 text-brand-text'
 												: 'border-transparent text-muted-foreground hover:bg-muted hover:text-foreground'}"
 										>
@@ -577,7 +577,7 @@
 										<button
 											type="button"
 											disabled={revision_pending}
-											class="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-input bg-transparent px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50"
+											class="relative inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-input bg-transparent px-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors [--hit-target:0px] before:absolute before:inset-x-0 before:-inset-y-2 hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50"
 											onclick={(e) => schedule(e, 'finish')}
 											data-agent-queue-after
 										>
@@ -588,14 +588,14 @@
 											disabled={revision_pending}
 											aria-label={t('Send at the next step')}
 											title={t('Send at the next step')}
-											class="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-brand px-2.5 text-xs font-medium text-brand-foreground transition-colors hover:bg-brand/90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50"
+											class="relative inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-brand px-2.5 text-xs font-medium whitespace-nowrap text-brand-foreground transition-colors [--hit-target:0px] before:absolute before:inset-x-0 before:-inset-y-2 hover:bg-brand/90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50"
 										>
 											<Icon name="lucide:corner-up-right" class="size-3.5 shrink-0" />{t('Steer')}
 										</button>
 									{:else if status === 'running' && empty}<Button
 											type="button"
 											size="icon"
-											class="size-7 shrink-0 rounded-full"
+											class="relative size-7 shrink-0 rounded-full [--hit-target:0px] before:absolute before:-inset-1.5"
 											aria-label={t('Stop')}
 											title={t('Stop')}
 											onclick={on_stop}
@@ -605,7 +605,7 @@
 									{:else if status === 'stopped' && empty}<Button
 											type="button"
 											size="icon"
-											class="size-7 shrink-0 rounded-full"
+											class="relative size-7 shrink-0 rounded-full [--hit-target:0px] before:absolute before:-inset-1.5"
 											aria-label={t('Resume')}
 											title={t('Resume')}
 											onclick={on_resume}
@@ -614,7 +614,7 @@
 									{:else}<Button
 											type="submit"
 											size="icon"
-											class="size-7 shrink-0 rounded-full"
+											class="relative size-7 shrink-0 rounded-full [--hit-target:0px] before:absolute before:-inset-1.5"
 											aria-label={status === 'running' ? t('Send at the next step') : t('Send')}
 											title={status === 'running' ? t('Send at the next step') : t('Send')}
 											disabled={revision_pending || (empty && mode !== 'compact')}

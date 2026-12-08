@@ -235,7 +235,7 @@ export const velt: ChatPlatform<'history'> = {
 		const connection: ChatConnection<'history'> = {
 			account: botUserName,
 			async deliver(request, body) {
-				standardWebhook(request.headers, body, key);
+				standardWebhook(request.headers, body, key, undefined, host.now?.());
 				const { event, data } = await parseJson(Hook, body);
 				if (event === undefined || !COMMENT_EVENTS.has(event)) return nothing();
 				const { metadata, commentAnnotation, targetComment } = data;

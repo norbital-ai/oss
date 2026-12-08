@@ -118,7 +118,7 @@ export const gitlab: ChatPlatform<'history'> = {
 		const connection: ChatConnection<'history'> = {
 			account: me.username,
 			async deliver(request, body) {
-				standardWebhook(request.headers, body, key, 'v1');
+				standardWebhook(request.headers, body, key, 'v1', host.now?.());
 				if (request.headers.get('x-gitlab-event') !== 'Note Hook') return nothing();
 				const hook = await parseJson(Hook, body);
 				const attributes = hook.object_attributes;

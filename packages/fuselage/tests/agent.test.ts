@@ -24,14 +24,13 @@ import { overLimit, type AgentSettings, SYSTEM_AGENTS } from '../src/engine/agen
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
 import {
 	bound,
-	bounded,
-	BOUNDS,
 	messages,
 	modelTranscript,
 	projection,
+	RESULT_BYTES,
 	state,
-	storedToolResult,
 	system,
+	wholeResult,
 	withStateNote
 } from '../src/engine/agent/context.ts';
 import { listed, type MessageRow } from '../src/engine/agent/schema.ts';
@@ -61,7 +60,6 @@ const required = <A>(value: A | null | undefined): A => {
 	return value;
 };
 
-const size = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
 const promptSchema = (content: unknown) => {
 	const prompt = Schema.decodeUnknownSync(Schema.String)(content);
 	const fence = /```json\r?\n([\s\S]*?)\r?\n```/.exec(prompt);
@@ -89,14 +87,14 @@ const row = (
 type Step = Ai['Service']['infer'];
 describe('guidance follows the tools actually available', () => {
 	it('adds what source is only to an author, and names no tool or step', () => {
-		expect(system({ authors: false })).not.toContain('# Source');
-		expect(system({ authors: false })).toContain('Source editing is unavailable');
-		const prompt = system({ authors: true });
+		expect(system({ authors: false, api: '' })).not.toContain('# Source');
+		expect(system({ authors: false, api: '' })).toContain('Source editing is unavailable');
+		const prompt = system({ authors: true, api: '' });
 		expect(prompt).toContain('# Source');
 		expect(prompt).not.toMatch(/workspace_list|workspace_grep|workspace_glob|workspace_lang|run_tool|fuselage-primer|\bhost\b/);
 	});
 	it('a channel conversation gets its own guidance and the native-question rule', () => {
-		const prompt = system({ envoy: 'Desk', authors: false });
+		const prompt = system({ envoy: 'Desk', authors: false, api: '' });
 		expect(prompt).toContain('You are Desk, answering on a messaging channel.');
 		expect(prompt).toContain('do not repeat its question, choices or summary');
 	});
@@ -171,45 +169,39 @@ const done =
 		response({ content: text, tool_calls: [], finish: 'stop', usage: { input: 1, output: 1 } });
 const elapsed = clock_probe;
 
-describe('tool results are bounded', () => {
-	it('a result is bounded once when stored and rides the transcript as stored: whole within its bound, its start past it', () => {
-		// stored as the engine settles a call: bounded once, the whole kept for read_file
-		const stored = (bytes: number) => {
-			const whole = 'x'.repeat(bytes);
-			return messages([
-				{
-					...row(1),
-					role: 'tool',
-					state: null,
-					content: { id: 'c', assistant: 'a1', name: 'skill', result: storedToolResult('c', bounded(whole).value, whole).result }
-				}
-			])[0];
-		};
-		expect(JSON.stringify(stored(BOUNDS.cellBytes - 1_000))).not.toContain('truncated');
-		expect(stored(BOUNDS.cellBytes - 1_000)).toEqual({ role: 'tool', content: { id: 'c', name: 'skill', result: 'x'.repeat(BOUNDS.cellBytes - 1_000) } });
-		expect(JSON.stringify(stored(BOUNDS.resultBytes + 1_000))).toContain('truncated');
+describe('tool results are bounded once, where the transcript takes them', () => {
+	const bytes = (text: string) => new TextEncoder().encode(text).length;
+	it('a result within the bound enters whole, a string or JSON', () => {
+		const text = 'x'.repeat(RESULT_BYTES);
+		expect(bound(text, wholeResult('c'))).toBe(text);
+		const rows = { rows: [{ id: '1', note: 'y'.repeat(1_000) }], next: null, total: 1 };
+		expect(bound(rows, wholeResult('c'))).toBe(rows);
 	});
-	it('clips long cells and drops trailing rows with a note, within the result bound', () => {
-		const rows = Array.from({ length: 200 }, (_, i) => ({
-			id: String(i),
-			note: 'x'.repeat(BOUNDS.cellBytes + 800)
-		}));
-		const result = bound({ rows, next: null });
-		const out = Schema.decodeUnknownSync(
-			Schema.Struct({
-				rows: Schema.Array(Schema.Struct({ note: Schema.String })),
-				clipped: Schema.String
-			})
-		)(result);
-		expect(size(result)).toBeLessThanOrEqual(BOUNDS.resultBytes);
-		expect(required(out.rows[0]).note).toMatch(new RegExp(`clipped, ${BOUNDS.cellBytes + 802} bytes`));
-		expect(out.clipped).toMatch(new RegExp(`showing ${out.rows.length} of 200 rows`));
-		expect(bound({ a: 1 })).toEqual({ a: 1 });
-		// a read page's total is what the note counts against
-		const counted = Schema.decodeUnknownSync(Schema.Struct({ clipped: Schema.String }))(
-			bound({ rows, next: 'c', total: 1284 })
-		);
-		expect(counted.clipped).toMatch(/^showing \d+ of 1284 rows \(this page read 200\)/);
+	it('past the bound, the head and tail of its text sit around one marker that names the way to the rest', () => {
+		const text = `HEAD${'x'.repeat(RESULT_BYTES)}TAIL`;
+		const shown = bound(text, wholeResult('c-1'));
+		expect(bytes(shown)).toBeLessThanOrEqual(RESULT_BYTES);
+		expect(shown.startsWith('HEAD')).toBe(true);
+		expect(shown.endsWith('TAIL')).toBe(true);
+		expect(shown).toContain(`bytes left out. ${wholeResult('c-1')}`);
+		expect(shown).toContain('tools.read_output({ call: "c-1" })');
+		// a JSON result past it becomes the head and tail of its JSON text
+		const json = bound({ rows: Array.from({ length: 2_000 }, (_, i) => ({ id: String(i), note: 'z'.repeat(40) })), next: 'n' }, 'Narrow the call.');
+		expect(typeof json).toBe('string');
+		expect(String(json).startsWith('{"rows":[{"id":"0"')).toBe(true);
+		expect(String(json).endsWith('"next":"n"}')).toBe(true);
+		expect(String(json)).toContain('bytes left out. Narrow the call.');
+	});
+	it('never cuts a character in two', () => {
+		const shown = bound('é'.repeat(RESULT_BYTES), 'Narrow the call.');
+		expect(shown).not.toContain('\uFFFD');
+		expect(bytes(shown)).toBeLessThanOrEqual(RESULT_BYTES);
+	});
+	it('a stored result rides the transcript as stored', () => {
+		const shown = bound('x'.repeat(RESULT_BYTES + 1_000), wholeResult('c'));
+		expect(
+			messages([{ ...row(1), role: 'tool', state: null, content: { id: 'c', assistant: 'a1', name: 'skill', result: shown } }])[0]
+		).toEqual({ role: 'tool', content: { id: 'c', name: 'skill', result: shown } });
 	});
 	it('previews are at most 2 KiB', () => {
 		expect(new TextEncoder().encode(preview('é'.repeat(3_000))).length).toBeLessThanOrEqual(2051);
@@ -268,18 +260,20 @@ describe('the context projection', () => {
 			{ role: 'user', content: '[note]\nok' }
 		]);
 	});
-	it('the system prompt is the kernel, brief, envoy, task, source note and identity: no skills, date or conversation state', () => {
-		const s = system({ envoy: 'Norbius', brief: 'Brief.', task: 'Task.', authors: false });
+	it('the system prompt is the kernel, the Code Mode API, brief, envoy, task, source note and identity: no skills, date or conversation state', () => {
+		const s = system({ envoy: 'Norbius', brief: 'Brief.', task: 'Task.', authors: false, api: 'declare const tools: {};' });
 		// what every conversation shares first (the brief), then the envoy's channel guidance and its task
 		expect(s).toContain('\n\n# Brief\nBrief.\n\nYou are Norbius');
 		expect(s.endsWith('\n\nTask.')).toBe(true);
 		expect(s).not.toMatch(/20\d\d|clock|timezone|# Skills/i);
+		// the Code Mode API rides the shared prefix, before the brief
+		expect(s.indexOf('declare const tools: {};')).toBeLessThan(s.indexOf('# Brief'));
 		// the channel guidance names the envoy, so a message that says the name is readable as addressed to it
 		expect(s).toContain('You are Norbius, answering on a messaging channel.');
 		// and it may not narrate the workspace's own checks
 		expect(s).toContain("Never describe the workspace's own automated checks");
 		// the author's source note follows the shared parts
-		const layout = system({ brief: 'Brief.', authors: true });
+		const layout = system({ brief: 'Brief.', authors: true, api: '' });
 		expect(layout.indexOf('# Brief')).toBeLessThan(layout.indexOf('# Source'));
 		expect(layout).not.toMatch(/workspace_list|workspace_grep|workspace_glob|workspace_lang/);
 	});
@@ -1447,10 +1441,15 @@ describe('the AI port under the 20 s idle wall', () => {
 						ok: false,
 						error: { kind: 'invalid', message: expect.stringContaining('two tools are named') }
 					});
-				for (const forbidden of ['act', 'workspace_edit', 'ask'])
+				// a write by name, a source edit by its behavior, a turn's own tool by name
+				for (const [forbidden, behavior] of [
+					['act', browse.behavior],
+					['workspace_edit', { source_edit: true as const }],
+					['ask', browse.behavior]
+				] as const)
 					expect(
 						yield* infer_facility(p)(multi({ prompt: 'q', output, tools: [forbidden] }), [
-							{ ...browse, name: forbidden }
+							{ ...browse, name: forbidden, behavior }
 						])
 					).toEqual({
 						ok: false,

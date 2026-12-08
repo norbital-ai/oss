@@ -63,7 +63,7 @@ export const linear: ChatPlatform<'history'> = {
 		{ name: 'apiKey', label: { en: 'API key', zh: 'API 密钥' }, secret: true },
 		{ name: 'webhookSecret', label: { en: 'Webhook secret', zh: 'Webhook 密钥' }, secret: true }
 	],
-	async connect({ apiKey = '', webhookSecret = '' }) {
+	async connect({ apiKey = '', webhookSecret = '' }, host) {
 		const { LinearClient } = await import('@linear/sdk');
 		const client = new LinearClient({ apiKey });
 		const me = await client.viewer;
@@ -81,7 +81,7 @@ export const linear: ChatPlatform<'history'> = {
 					updatedFrom,
 					webhookTimestamp
 				} = await parseJson(Hook, body);
-				if (!(Math.abs(Date.now() - webhookTimestamp) <= REPLAY_MS))
+				if (!(Math.abs((host.now?.() ?? Date.now()) - webhookTimestamp) <= REPLAY_MS))
 					throw new Unverified('stale delivery');
 				if (type !== 'Comment') return nothing();
 				const data = await Schema.decodeUnknownPromise(Comment)(raw);

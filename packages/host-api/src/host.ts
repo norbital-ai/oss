@@ -402,7 +402,7 @@ export type ActiveWorkspaceV1 = {
 		): Promise<MintedSession | null>;
 	};
 };
-/** A release activated for one workspace (HOST_API v2): `stopTask` and `ingest_delta` are required. */
+/** A release activated for one workspace (HOST_API v2 and v3): `stopTask` and `ingest_delta` are required. */
 export type ActiveWorkspaceV2 = Omit<ActiveWorkspaceV1, 'stopTask' | 'ingest_delta'> & {
 	/** Stops a running system task's conversation immediately. */
 	stopTask(conversation: string, options: Signal): Promise<void>;
@@ -518,7 +518,7 @@ export type WorkspaceBranchV1 = {
 		): Promise<void>;
 	};
 };
-/** A branch of a workspace database the host prepared (HOST_API v2): `next_due` is required. */
+/** A branch of a workspace database the host prepared (HOST_API v2 and v3): `next_due` is required. */
 export type WorkspaceBranchV2 = Omit<WorkspaceBranchV1, 'next_due'> & {
 	/** Earliest due instant in `sys_run` / `fus_timer` on this branch (for hosts persisting deadlines across cutover/seed/restore). */
 	next_due(options: Signal): Promise<string | null>;
@@ -631,8 +631,10 @@ export type HostApiV2 = HostApiBase & {
 	activate(ports: HostPorts, options: Signal): Promise<ActiveWorkspaceV2>;
 	branch(ports: BranchPorts, options: Signal): Promise<WorkspaceBranchV2>;
 };
+/** HOST_API v3 wire contract: v2's, from a release that requires every host tool's `caller` (`HostTool.caller`). */
+export type HostApiV3 = Omit<HostApiV2, 'version'> & { readonly version: 3 };
 /**
  * The versioned boundary a host drives one release through: Promise + AbortSignal calls with Schema JSON answers,
  * so hosts and releases on different module graphs interoperate.
  */
-export type HostApi = HostApiV1 | HostApiV2;
+export type HostApi = HostApiV1 | HostApiV2 | HostApiV3;

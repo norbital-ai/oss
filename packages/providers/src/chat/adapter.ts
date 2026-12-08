@@ -77,8 +77,8 @@ export class PlatformError extends Error {
 /** A delivery that fails its signature. */
 export class Unverified extends Error {
 	readonly status: 401 | 403;
-	constructor(message?: string, status: 401 | 403 = 401) {
-		super(message);
+	constructor(message?: string, status: 401 | 403 = 401, options?: ErrorOptions) {
+		super(message, options);
 		this.status = status;
 	}
 }

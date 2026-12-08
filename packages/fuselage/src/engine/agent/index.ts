@@ -103,6 +103,7 @@ import {
 } from './shared.ts';
 import type { Validators } from './tools.ts';
 import { makeTurnRunner } from './turn.ts';
+import { bound } from './context.ts';
 import { makeAuthorityResolver, makeWorkspaceSkills } from './turn-context.ts';
 import { keyedSerial } from './throttle.ts';
 import { TURN_RUN, TurnHandlers } from './turns.ts';
@@ -310,6 +311,8 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 			as?: As | undefined;
 		}) {
 			yield* store.conversation(o.conversation);
+			// a host's notice (a finished job's whole result among them) enters the transcript bounded
+			const text = bound(o.text, 'The rest is not kept.');
 			const chain = new Chain();
 			const [row] = yield* store.messageStatement(
 				chain,
@@ -318,8 +321,8 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 					{
 						conversation: o.conversation,
 						role: 'system',
-						content: { text: o.text },
-						text: o.text,
+						content: { text },
+						text,
 						state: 'queued',
 						mode: 'agent',
 						as: o.as ?? null,

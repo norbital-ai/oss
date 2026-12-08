@@ -19,7 +19,6 @@ import { Images } from '../../ports.ts';
 import { row as systemRow } from '../../system/rows.ts';
 import { Chain } from '../../write/sql.ts';
 import { MODEL_FILES } from '../ai.ts';
-import { outputText, size } from '../context.ts';
 import { isObj } from '../json.ts';
 import type { AgentEngine as Engine } from '../index.ts';
 import {
@@ -53,15 +52,7 @@ import {
 	readFileTool,
 	readOutputTool
 } from './definitions.ts';
-import {
-	attach,
-	ATTACHED,
-	documentAnswer,
-	err,
-	linePage,
-	ok,
-	textAnswer
-} from './helpers.ts';
+import { attach, ATTACHED, err, linePage, ok } from './helpers.ts';
 import { jobFailed, JOBS } from './jobs.ts';
 import {
 	READ_LINES,
@@ -328,11 +319,11 @@ const readReference = Effect.fn('Agents.readReference')(function* (
 	if (file !== undefined && !i.text) {
 		const page = linePage(yield* read(file), i.offset, i.limit, 'text');
 		if ('error' in page) {
-			if (file.bytes === 0 && (i.offset ?? 1) === 1) return textAnswer(`Read ${id}, 0 lines`);
+			if (file.bytes === 0 && (i.offset ?? 1) === 1) return ok(`Read ${id}, 0 lines`);
 			return err(`${page.error} in ${id}`);
 		}
 		const w = page.window;
-		return textAnswer(
+		return ok(
 			[
 				`Read ${id}, lines ${w.from}-${w.to} of ${w.total}`,
 				...w.lines,
@@ -355,7 +346,7 @@ const readReference = Effect.fn('Agents.readReference')(function* (
 		const next = start + page.length;
 		if (next < under.length)
 			lines.push(`[Output truncated. Continue reading with offset: ${next + 1}]`);
-		return textAnswer(lines.join('\n'));
+		return ok(lines.join('\n'));
 	}
 	const hits: string[] = [];
 	const limit = Math.min(200, Math.max(1, i.limit ?? 200));
@@ -369,7 +360,7 @@ const readReference = Effect.fn('Agents.readReference')(function* (
 			skipped = Math.max(0, skipped - result.total);
 			for (const hit of result.hits) hits.push(`${batch[j]?.path}:${hit.from}: ${hit.text}`);
 			if (hits.length > limit)
-				return textAnswer(
+				return ok(
 					[
 						...hits.slice(0, limit),
 						`[More matching lines. Continue with offset: ${offset + limit}]`
@@ -377,7 +368,7 @@ const readReference = Effect.fn('Agents.readReference')(function* (
 				);
 		}
 	}
-	return textAnswer(
+	return ok(
 		hits.length > 0
 			? hits.join('\n')
 			: offset > 1
@@ -420,33 +411,9 @@ export function bindFileTools(
 	staff: boolean
 ) {
 	const e = x.engine;
-	const readOutput = Effect.fn('AgentTool.readOutput')(function* (call: string, offset: number) {
-		const named = yield* x.output(call === '' ? null : call),
-			latest = named === undefined && call !== '' ? yield* x.output(null) : undefined,
-			full = named ?? latest;
-		if (full === undefined) return err('No result was clipped in this conversation.');
-		const text = outputText(full),
-			from = Math.max(0, offset),
-			parts: string[] = [];
-		let at = from;
-		for (let used = 0; at < text.length; ) {
-			const part = text.slice(at, at + 1000);
-			if ((used += size(part)) > 14000 && parts.length > 0) break;
-			parts.push(part);
-			at += part.length;
-		}
-		return {
-			result: {
-				offset: from,
-				total: text.length,
-				parts,
-				...(latest === undefined
-					? {}
-					: { note: `No saved output for call '${call}'; this is the latest clipped result.` }),
-				...(at < text.length ? { next: at } : {})
-			},
-			bounded: true as const
-		};
+	const readOutput = Effect.fn('AgentTool.readOutput')(function* (call: string) {
+		const whole = yield* x.output(call);
+		return whole === undefined ? err(`The transcript took call '${call}' whole: nothing was cut.`) : ok(whole);
 	});
 
 	const tileCache = new Map<string, readonly Uint8Array[]>();
@@ -494,9 +461,7 @@ export function bindFileTools(
 		const answer = yield* decodeJsonEffect(got).pipe(
 			Effect.mapError((error) => FuselageError.make('invalid_input', 'decode', error.message, error))
 		);
-		return isObj(answer) && typeof answer['text'] === 'string'
-			? documentAnswer(answer, 'text')
-			: ok(answer);
+		return ok(answer);
 	});
 
 	const readingKey = (output: string) => `${x.conv.id}/${output}`;
@@ -660,8 +625,7 @@ export function bindFileTools(
 						: found.total > found.hits.length
 							? { note: `${found.total - found.hits.length} more hits` }
 							: {})
-				},
-				bounded: true as const
+				}
 			};
 		}
 		const page = linePage(text, i.offset, i.limit);
@@ -670,7 +634,7 @@ export function bindFileTools(
 		const refs = imagesIn(w.lines, [...images.keys()]),
 			shown = refs.slice(0, WINDOW_IMAGES);
 		yield* show(shown);
-		return textAnswer(
+		return ok(
 			[
 				`Read ${entry.name} (${o}), lines ${w.from}-${w.to} of ${w.total}`,
 				...w.lines,
@@ -958,7 +922,7 @@ export function bindFileTools(
 				.slice(-20)
 				.map((row) => `${String(row['name'])} ${String(row['id'])}`);
 			return err(
-				`No file you can read has this id; a clipped result is read_output's.${files.length === 0 ? '' : ` This conversation's files: ${files.join(', ')}`}`
+				`No file you can read has this id; a result the transcript cut is tools.read_output({ call })'s.${files.length === 0 ? '' : ` This conversation's files: ${files.join(', ')}`}`
 			);
 		}
 		const file = indexed;
@@ -1040,9 +1004,8 @@ export function bindFileTools(
 			);
 		if (!('result' in answer) || Option.isNone(said)) return answer;
 		const about = said.value.filter((line) => typeof line === 'string').map((line) => line.trim());
-		const whole = ('full' in answer ? answer.full : undefined) ?? answer.result;
-		return typeof whole === 'string'
-			? textAnswer([...about, whole].join('\n'))
+		return typeof answer.result === 'string'
+			? ok([...about, answer.result].join('\n'))
 			: Predicate.isObject(answer.result)
 				? { ...answer, result: { ...answer.result, about: said.value } }
 				: answer;
@@ -1052,7 +1015,7 @@ export function bindFileTools(
 		return yield* readFile(i);
 	});
 	add(readOutputTool, function* (i) {
-		return yield* readOutput(i.call, i.offset ?? 0);
+		return yield* readOutput(i.call);
 	});
 
 	const convert = e.convert,

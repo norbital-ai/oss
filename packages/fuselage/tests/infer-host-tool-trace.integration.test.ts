@@ -182,6 +182,7 @@ const open = (steps: readonly Step[]) =>
 						host_tools: [
 							{
 								name: 'web_search',
+								caller: 'script',
 								read_only: true,
 								behavior: { data: true },
 								description: 'Search the web',
@@ -190,6 +191,7 @@ const open = (steps: readonly Step[]) =>
 							},
 							{
 								name: 'needs_confirm',
+								caller: 'script',
 								read_only: true,
 								confirm: () => true,
 								behavior: {},
@@ -202,6 +204,7 @@ const open = (steps: readonly Step[]) =>
 							},
 							{
 								name: 'writable_tool',
+								caller: 'script',
 								read_only: false,
 								behavior: {},
 								description: 'Mutating host tool',
@@ -213,6 +216,7 @@ const open = (steps: readonly Step[]) =>
 							},
 							{
 								name: 'studio_preview',
+								caller: 'script',
 								read_only: true,
 								studio: 'preview',
 								behavior: {},
@@ -225,6 +229,7 @@ const open = (steps: readonly Step[]) =>
 							},
 							{
 								name: 'edit_source',
+								caller: 'script',
 								read_only: true,
 								behavior: { source_edit: true },
 								description: 'Source authoring tool',
@@ -236,6 +241,7 @@ const open = (steps: readonly Step[]) =>
 							},
 							{
 								name: 'ungranted_read',
+								caller: 'script',
 								read_only: true,
 								behavior: {},
 								description: 'Read-only host tool not granted by policy',

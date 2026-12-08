@@ -646,6 +646,38 @@ describe('run browser scope', () => {
 			]);
 		})
 	);
+	it.effect("a copy of another environment stops that one's runs and turns in flight, never reruns them", () =>
+		Effect.gen(function* () {
+			const w = yield* world(base);
+			const agents = Context.get(w.context, Agents),
+				runs = Context.get(w.context, Runs),
+				conversation = yield* agents.start({ owner: randomUUID() });
+			const running = (id: string) =>
+				w.db.write({
+					text: `INSERT INTO sys_run (id, automation, input, due_at, cause, depth, state, leases, started_at)
+					VALUES ($1, 'classify', '{}'::jsonb, $2::timestamptz, 'manual', 0, 'running', 0, $2::timestamptz)`,
+					params: [id, iso(T0)]
+				});
+			const state = (id: string) =>
+				w.sql(`SELECT state, error->>'code' AS code FROM sys_run WHERE id = $1`, [id]);
+			// live restarting, on the same branch or a new one, picks up its own work
+			yield* runs.boot(undefined, 'acme/live');
+			yield* running('own');
+			yield* runs.boot(undefined, 'acme/live');
+			expect(yield* state('own')).toEqual([{ state: 'queued', code: null }]);
+			// a preview's copy of live leaves live's work to live
+			yield* running('copied');
+			yield* w.db.write({
+				text: `UPDATE sys_conversation SET status = 'running', lease_until = $2::timestamptz WHERE id = $1`,
+				params: [conversation, iso(T0)]
+			});
+			yield* runs.boot(undefined, 'acme/preview-1');
+			expect(yield* state('copied')).toEqual([{ state: 'stopped', code: 'copied' }]);
+			expect(yield* w.sql(`SELECT status FROM sys_conversation WHERE id = $1`, [conversation])).toEqual([
+				{ status: 'idle' }
+			]);
+		})
+	);
 	it.effect('a sub-agent whose turn died with its host reports to its parent', () =>
 		Effect.gen(function* () {
 			const w = yield* world(base);

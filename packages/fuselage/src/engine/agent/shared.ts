@@ -197,7 +197,7 @@ export const NUDGE = {
 			: `Your turn was interrupted and has resumed. The person's request is still open: "${said.length > 2000 ? `${said.slice(0, 2000)}…` : said}".`;
 	},
 	replayed:
-		'Not run: this call was made before the turn resumed and may have taken effect; its outcome is above.',
+		'Not run: the same call was made before the turn resumed and may have taken effect. Check whether it did; if not, call it again.',
 	cutTool:
 		'Your last reply was cut off while you were still writing a tool call. Make smaller calls: write or edit a large file in several parts.'
 } as const;

@@ -1,33 +1,39 @@
 // Code Mode v1 unit & integration tests:
 // - TypeScript + AST static analysis of generated scripts before isolate execution
-// - Post-execution result static linting (size, schema preview, empty return, bloated cell)
-// - Minimal direct tool surface (`run_js` + `workspace_*`) vs full v2 baseline
+// - Post-execution result lint (empty return, non-finite numbers, nested errors; size is the transcript's bound)
+// - Each tool in one place: direct tools in `tools[]`, script tools in the Code Mode API
 // - Pause-and-ask permission from inside `run_js` + session-scoped "allow similar" grants
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from '@effect/vitest';
-import { Context, Effect, Layer, Schema, Stream } from 'effect';
+import { Context, Effect, Layer, Result, Schema, Stream } from 'effect';
+import { where } from '@norbital-ai/store';
 import type { AiEvent, AiRequest, AiResponse } from '@norbital-ai/host-api';
 import { Port } from '@norbital-ai/host-api';
 import { exposed } from '../src/engine/access/authority.ts';
+import { catalog_of } from '../src/engine/access/pred.ts';
+import { decodeAutomationInput, decodeInput } from '../src/engine/callables/decode.ts';
 import { Authorities } from '../src/engine/identity/actor.ts';
-import type { EngineManifest } from '../src/engine/manifest.ts';
+import { layered, type EngineManifest } from '../src/engine/manifest.ts';
 import { Ai } from '../src/engine/ports.ts';
 import { Agents } from '../src/engine/services.ts';
+import { importPlan } from '../src/engine/write/import.ts';
 import {
-	buildSdkDeclarations,
-	CODE_MODE_DIRECT_TOOLS,
-	CODE_MODE_SCRIPT_EXCLUDED,
+	checkerDts as checkerDtsOf,
+	codeModeApi,
 	expandPermissionScope,
 	formatCodeModeFailure,
 	formatCodeModeSuccess,
 	lintCodeModeResult,
 	permissionScopeOf,
 	permissionScopesOf,
-	scopeMatches
+	scopeMatches,
+	workspaceTypes,
+	type WorkspaceScope
 } from '../src/engine/agent/code-mode-lint.ts';
+import type { AgentTool } from '../src/engine/agent/tools/types.ts';
 import {
 	explainInputBlockCollision,
 	parseInputBlocks
@@ -40,10 +46,39 @@ import { respond_system_1, TestWorkspace } from '../../fuselage-cli/src/test/eff
 import { fixedTools } from '../src/engine/agent/tools/definitions.ts';
 
 const linter = createTsCodeModeLinter();
+/** A manifest with every output, write, automation and file sync in reach, its system models' included. */
+const everything = (manifest: EngineManifest): WorkspaceScope => ({
+	outputs: (model) => Object.keys(layered(manifest).exposures[model]?.outputs ?? {}),
+	writable: () => 'all',
+	acts: new Set(
+		Object.entries(layered(manifest).exposures).flatMap(([model, exposure]) => [
+			...(exposure.create === undefined ? [] : [`${model}.create`, `${model}.import`]),
+			...(exposure.update === undefined ? [] : [`${model}.update`]),
+			...(exposure.delete === undefined ? [] : [`${model}.delete`])
+		])
+	),
+	automations: new Set(Object.keys(manifest.automations ?? {})),
+	syncs: new Set(
+		Object.entries(manifest.exposures).flatMap(([model, exposure]) =>
+			Object.entries(exposure.syncs ?? {}).flatMap(([sync, entry]) => (entry.with === 'file' ? [`${model}.${sync}`] : []))
+		)
+	)
+});
+/** The checker's `.d.ts` for a tool list's script tools, typed by a manifest when one is given. */
+const checkerFor = (
+	tools: readonly AgentTool[],
+	manifest?: EngineManifest,
+	options: { readonly http: boolean; readonly files: boolean } = { http: false, files: true }
+) =>
+	checkerDtsOf(
+		tools.filter((tool) => tool.caller === 'script'),
+		manifest === undefined ? undefined : workspaceTypes(manifest, everything(manifest)),
+		options
+	);
 
 describe('code-mode static script & result linter', () => {
 	const sampleTools = fixedTools('staff', false, { source: true, delegation: false });
-	const { checkerDts } = buildSdkDeclarations(sampleTools, { http: false, hasFiles: true });
+	const checkerDts = checkerFor(sampleTools);
 
 	it('transpiles valid TypeScript code-mode scripts and allows cursor pagination', () => {
 		const res = linter(
@@ -67,6 +102,59 @@ describe('code-mode static script & result linter', () => {
 			expect(res.warnings).toHaveLength(0);
 			expect(res.js).not.toContain('interface Summary');
 		}
+	});
+
+	it("types a host tool's answer by the output it declares, so the script never guesses its shape", () => {
+		const api = codeModeApi(
+			[
+				{
+					name: 'look_up',
+					description: 'Looks a thing up.',
+					input: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] },
+					output: {
+						type: 'object',
+						properties: { results: { type: 'array', items: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } } },
+						required: ['results']
+					}
+				}
+			],
+			{ http: false }
+		);
+		expect(api).toMatch(/look_up: \(input: \{ q: string \}\) => Promise<\{ results: /);
+		expect(api).not.toMatch(/look_up: .*Promise<any>/);
+	});
+
+	it('refuses http() before running when its run_js call did not enable HTTP', () => {
+		const granted = checkerFor(sampleTools, undefined, { http: true, files: true });
+		const code = `const r = await http({ url: 'https://example.com' }); return r.status;`;
+		const off = linter(code, { sdkDts: granted, http: false });
+		expect(!off.ok && off.diagnostics.some((d) => d.code === 'code-mode/http-not-enabled')).toBe(true);
+		expect(linter(code, { sdkDts: granted, http: true }).ok).toBe(true);
+	});
+
+	it("holds only the API to its types: a script's own untyped values run as written", () => {
+		const loose = linter(
+			`const out = {}; out.count = 1; const v: unknown = JSON.parse('{"n":1}'); const vals: unknown[] = [1, 2]; let sum = 0; for (const x of vals) sum = sum + x; return { out, n: v.n, sum };`,
+			{ sdkDts: checkerDts, http: false }
+		);
+		expect(loose.ok).toBe(true);
+		const wrong = linter(`return await tools.read({ request: { quotes: { limit: 'ten' } } });`, {
+			sdkDts: checkerDts,
+			http: false
+		});
+		expect(wrong.ok).toBe(false);
+		// the common guess at a sort key is refused naming its wrong key, not a union arm
+		const guessed = linter(
+			`return await tools.read({ request: { quotes: { order_by: { field: 'title', direction: 'desc' } } } });`,
+			{ sdkDts: checkerFor(sampleTools, manifest), http: false }
+		);
+		expect(!guessed.ok && guessed.diagnostics.some((d) => d.message.includes("'field' does not exist"))).toBe(true);
+		// a request declared apart from its call widens its literals; the refusal says so and how to keep them
+		const apart = linter(
+			`const req = { quotes: { fields: ['title'] } }; return await tools.read({ request: req });`,
+			{ sdkDts: checkerFor(sampleTools, manifest), http: false }
+		);
+		expect(!apart.ok && apart.diagnostics.some((d) => d.message.includes('declared apart from its call'))).toBe(true);
 	});
 
 	it('rejects unknown tools methods, floating calls, forbidden globals, empty catch, silent dead script, and loop/multi mutations', () => {
@@ -134,7 +222,7 @@ describe('code-mode static script & result linter', () => {
 		if (!badGlobal.ok)
 			expect(badGlobal.diagnostics.some((d) => d.code === 'code-mode/forbidden-global')).toBe(true);
 
-		const badCatch = linter(`try { await tools.describe_workspace(); } catch {} return { ok: true };`, {
+		const badCatch = linter(`try { await tools.read({ request: { quotes: {} } }); } catch {} return { ok: true };`, {
 			sdkDts: checkerDts,
 			http: false
 		});
@@ -143,13 +231,13 @@ describe('code-mode static script & result linter', () => {
 			expect(badCatch.diagnostics.some((d) => d.code === 'code-mode/no-empty-catch')).toBe(true);
 
 		// OpenCode semantics: log-only and implicit final expression scripts are valid; silent declaration-only scripts fail
-		const logOnly = linter(`const x = await tools.describe_workspace(); console.log(x);`, {
+		const logOnly = linter(`const x = await tools.read({ request: { quotes: {} } }); console.log(x);`, {
 			sdkDts: checkerDts,
 			http: false
 		});
 		expect(logOnly.ok).toBe(true);
 
-		const implicitFinal = linter(`const x = await tools.describe_workspace(); ({ length: x.length });`, {
+		const implicitFinal = linter(`const x = await tools.read({ request: { quotes: {} } }); ({ length: x.quotes.rows.length });`, {
 			sdkDts: checkerDts,
 			http: false
 		});
@@ -265,8 +353,8 @@ describe('code-mode static script & result linter', () => {
 			);
 		}
 
-		// File-editing tools are explicit direct tools only and must never appear on `tools.*` inside `run_js`.
-		const fakeTools = [
+		// Each tool lives in one place: a direct tool is never on `tools.*` inside `run_js`, a script tool is never in `tools[]`.
+		const direct = [
 			'workspace_read',
 			'workspace_grep',
 			'workspace_glob',
@@ -277,43 +365,27 @@ describe('code-mode static script & result linter', () => {
 			'workspace_patch',
 			'workspace_move',
 			'workspace_diagnose',
-			'workspace_test',
-			'read',
-			'act'
-		].map((name) => ({
+			'workspace_test'
+		];
+		const fakeTools: AgentTool[] = [...direct, 'read', 'act'].map((name) => ({
 			name,
 			description: `${name} tool`,
 			input: { type: 'object', properties: {} },
+			caller: direct.includes(name) ? 'direct' : 'script',
 			behavior: {}
 		}));
-		const sdk = buildSdkDeclarations(fakeTools);
-		for (const editTool of [
-			'workspace_write',
-			'workspace_edit',
-			'workspace_patch',
-			'workspace_move'
-		]) {
-			expect(CODE_MODE_DIRECT_TOOLS.has(editTool)).toBe(true);
-			expect(CODE_MODE_SCRIPT_EXCLUDED.has(editTool)).toBe(true);
-			expect(sdk.checkerDts).not.toContain(`readonly ${editTool}:`);
-			expect(sdk.promptSummary).not.toContain(`tools.${editTool}(`);
+		const dts = checkerFor(fakeTools);
+		const api = codeModeApi(fakeTools.filter((tool) => tool.caller === 'script'), { http: false });
+		for (const name of direct) {
+			expect(dts).not.toContain(`readonly ${name}:`);
+			expect(api).not.toContain(`readonly ${name}:`);
 		}
-		for (const readTool of [
-			'workspace_read',
-			'workspace_grep',
-			'workspace_glob',
-			'workspace_list_dir',
-			'workspace_lang'
-		]) {
-			expect(CODE_MODE_DIRECT_TOOLS.has(readTool)).toBe(true);
-			expect(CODE_MODE_SCRIPT_EXCLUDED.has(readTool)).toBe(false);
-			expect(sdk.checkerDts).toContain(`readonly ${readTool}:`);
+		for (const name of ['read', 'act']) {
+			expect(dts).toContain(`readonly ${name}:`);
+			expect(api).toContain(`readonly ${name}:`);
 		}
-		for (const scriptOnly of ['workspace_diagnose', 'workspace_test', 'read', 'act']) {
-			expect(CODE_MODE_DIRECT_TOOLS.has(scriptOnly)).toBe(false);
-			expect(CODE_MODE_SCRIPT_EXCLUDED.has(scriptOnly)).toBe(false);
-			expect(sdk.checkerDts).toContain(`readonly ${scriptOnly}:`);
-		}
+		// a script tool's declaration carries its description as its doc
+		expect(api).toContain('  /** act tool */\n  readonly act:');
 
 		const dup = parseInputBlocks("// @input: a <<'E'\nx\nE\n// @input: a <<'E'\ny\nE\nreturn inputs.a;");
 		expect(dup.ok).toBe(false);
@@ -373,27 +445,15 @@ describe('code-mode static script & result linter', () => {
 		expect(typoBlock.ok).toBe(false);
 	});
 
-	it('lints oversized results, empty returns, bloated cells, and derives tight permission scopes', () => {
+	it('lints empty returns but never sizes or clips a result, and derives tight permission scopes', () => {
 		const empty = lintCodeModeResult(null);
 		expect(empty.ok).toBe(false);
 
-		const huge = lintCodeModeResult(
-			Array.from({ length: 300 }, (_, i) => ({
-				id: `row-${i}`,
-				blob: 'x'.repeat(200)
-			}))
-		);
-		expect(huge.ok).toBe(false);
-		if (!huge.ok) {
-			expect(huge.diagnostics.some((d) => d.code === 'result/oversized-payload')).toBe(true);
-			expect(huge.preview).toBeTruthy();
-		}
-
-		const bloated = lintCodeModeResult({ summary: 'ok', raw: 'a'.repeat(10_000) });
-		expect(bloated.ok).toBe(true);
-		if (bloated.ok) {
-			expect(bloated.warnings.some((w) => w.code === 'result/bloated-cell')).toBe(true);
-		}
+		// size is the transcript's bound: a large answer passes whole, its long strings unclipped
+		const rows = Array.from({ length: 300 }, (_, i) => ({ id: `row-${i}`, blob: 'x'.repeat(200) }));
+		expect(lintCodeModeResult(rows)).toEqual({ ok: true, value: rows, warnings: [] });
+		const long = { summary: 'ok', raw: 'a'.repeat(100_000) };
+		expect(lintCodeModeResult(long)).toEqual({ ok: true, value: long, warnings: [] });
 
 		expect(permissionScopeOf('act', { acts: { 'quotes.create': [{ title: 'A' }] } })).toBe(
 			'act:quotes.create'
@@ -415,7 +475,7 @@ describe('code-mode static script & result linter', () => {
 	});
 
 	it('enforces manifest-strict model names, field names, and callable shapes at static lint time', () => {
-		const strict = buildSdkDeclarations(sampleTools, { manifest, http: false, hasFiles: true });
+		const strict = checkerFor(sampleTools, manifest);
 
 		// Valid read + valid fields + valid update shape pass cleanly
 		const ok = linter(
@@ -427,35 +487,35 @@ describe('code-mode static script & result linter', () => {
 			}
 			return { count: got.quotes.rows.length };
 			`,
-			{ sdkDts: strict.checkerDts, http: false }
+			{ sdkDts: strict, http: false }
 		);
 		expect(ok.ok).toBe(true);
 
 		// Hallucinated model name rejected before execution
 		const badModel = linter(
 			`const got = await tools.read({ request: { ghost_quotes: { limit: 5 } } }); return got;`,
-			{ sdkDts: strict.checkerDts, http: false }
+			{ sdkDts: strict, http: false }
 		);
 		expect(badModel.ok).toBe(false);
 
 		// Hallucinated field name rejected before execution
 		const badField = linter(
 			`const got = await tools.read({ request: { quotes: { fields: ['nonexistent_col'] } } }); return got;`,
-			{ sdkDts: strict.checkerDts, http: false }
+			{ sdkDts: strict, http: false }
 		);
 		expect(badField.ok).toBe(false);
 
 		// Hallucinated callable name rejected before execution
 		const badCallable = linter(
 			`return await tools.act({ acts: { 'quote.create': [{ title: 'Oops singular' }] } });`,
-			{ sdkDts: strict.checkerDts, http: false }
+			{ sdkDts: strict, http: false }
 		);
 		expect(badCallable.ok).toBe(false);
 
 		// Wrong update payload (flat row instead of { target, set }) rejected before execution
 		const badUpdateShape = linter(
 			`return await tools.act({ acts: { 'quotes.update': [{ id: 'q1', title: 'Flat wrong' }] } });`,
-			{ sdkDts: strict.checkerDts, http: false }
+			{ sdkDts: strict, http: false }
 		);
 		expect(badUpdateShape.ok).toBe(false);
 	});
@@ -520,9 +580,8 @@ describe('code-mode static script & result linter', () => {
 				}
 			}
 		};
-		const { checkerDts, promptSummary } = buildSdkDeclarations(sampleTools, {
-			manifest: multiFileManifest
-		});
+		const checkerDts = checkerFor(sampleTools, multiFileManifest);
+		const api = codeModeApi(sampleTools.filter((tool) => tool.caller === 'script'), { http: false });
 
 		const badRuns = linter(
 			`const r = await tools.read({ request: { "$runs": { state: "failed" } } }); return { n: r["$runs"].rows.length };`,
@@ -565,54 +624,11 @@ describe('code-mode static script & result linter', () => {
 			{ sdkDts: checkerDts, http: false }
 		);
 		expect(goodLedgersAndFiles.ok).toBe(true);
-		expect(promptSummary).toContain('NEVER inverse/many relation names');
-		expect(promptSummary).toContain('use `status`, NOT `state`');
-		expect(promptSummary).toContain('crops: [[left, top, right, bottom]]');
-		expect(promptSummary).toContain('SINGLE `tools.read');
-	});
-
-	it('narrows tools.workspace_read return type by unpaged vs paged input overloads', () => {
-		const wsTools = [
-			...sampleTools,
-			{
-				name: 'workspace_read',
-				description: 'Read a workspace source file or directory.',
-				input: {
-					type: 'object',
-					required: ['path'],
-					properties: {
-						path: { type: 'string' },
-						offset: { type: 'integer' },
-						limit: { type: 'integer' }
-					}
-				},
-				behavior: { pure: true, data: true }
-			}
-		] as const;
-		const { checkerDts } = buildSdkDeclarations(wsTools, { manifest });
-
-		// Unpaged workspace_read narrows to { path, content, lines } — accessing .content passes TS without casts
-		const unpaged = linter(
-			`
-			const [a, b] = await Promise.all([
-				tools.workspace_read({ path: "src/a.ts" }),
-				tools.workspace_read({ path: "src/b.ts" })
-			]);
-			return { a: a.content, b: b.content, lines: a.lines + b.lines };
-			`,
-			{ sdkDts: checkerDts, http: false }
-		);
-		expect(unpaged.ok).toBe(true);
-
-		// Paged workspace_read returns string
-		const paged = linter(
-			`
-			const chunk = await tools.workspace_read({ path: "src/a.ts", offset: 10, limit: 20 });
-			return { snippet: chunk.slice(0, 100) };
-			`,
-			{ sdkDts: checkerDts, http: false }
-		);
-		expect(paged.ok).toBe(true);
+		// each rule has one home: the read grammar and the ledger filters in `read`'s declaration, crops in `read_file`'s
+		expect(api).toContain('each root once');
+		expect(api).toContain('type CodeModeLedgerRuns = {');
+		expect(api).toContain('state?: never');
+		expect(api).toContain('crops');
 	});
 
 	it('statically enforces declared output relation layers, exposed nested fields, and aggregate-vs-fields exclusivity', () => {
@@ -653,7 +669,7 @@ describe('code-mode static script & result linter', () => {
 				}
 			}
 		};
-		const { checkerDts } = buildSdkDeclarations(sampleTools, { manifest: relManifest });
+		const checkerDts = checkerFor(sampleTools, relManifest);
 
 		// Undeclared nested relation ("signatory") rejected at static lint time
 		const badRel = linter(
@@ -725,7 +741,7 @@ describe('code-mode static script & result linter', () => {
 				}
 			}
 		};
-		const fkDts = buildSdkDeclarations(sampleTools, { manifest: fkAllManifest }).checkerDts;
+		const fkDts = checkerFor(sampleTools, fkAllManifest);
 		const exposedChanges = exposed(fkAllManifest, 'changes', 'changes', 'changes', 'default');
 		expect(exposedChanges).toContain('finding_id');
 		expect(
@@ -936,12 +952,13 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 					const turn1 = yield* agent.drain(conv);
 					expect(turn1.reply).toBeNull(); // paused on confirmation card!
 
-					// Verify direct tool surface in request 0 is ONLY CODE_MODE_DIRECT_TOOLS
+					// request 0 offers only direct tools: each tool lives in one place
 					const offeredNames = (seenRequests[0]?.tools ?? []).map((tool) => tool.name);
 					expect(offeredNames.length).toBeGreaterThan(0);
-					for (const name of offeredNames) {
-						expect(CODE_MODE_DIRECT_TOOLS.has(name)).toBe(true);
-					}
+					const scriptNames = fixedTools('staff', false, { source: true, delegation: true })
+						.filter((tool) => tool.caller === 'script')
+						.map((tool) => tool.name);
+					for (const name of offeredNames) expect(scriptNames).not.toContain(name);
 					expect(offeredNames).toContain('run_js');
 					expect(offeredNames).toContain('describe_workspace');
 					expect(offeredNames).not.toContain('read');
@@ -1269,17 +1286,13 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 			)
 	);
 
-	it('types ledger roots ($logs, $runs, $approvals, $audit), exposes flat act callables in promptSummary, and permits download+act composition', () => {
+	it('types ledger roots ($logs, $runs, $approvals, $audit), declares flat act callables, and permits download+act composition', () => {
 		const sampleTools = fixedTools('staff', false, { source: true, delegation: false });
-		const { checkerDts, promptSummary } = buildSdkDeclarations(sampleTools, {
-			manifest,
-			http: true,
-			hasFiles: true
-		});
-		expect(CODE_MODE_DIRECT_TOOLS.has('task')).toBe(true);
-		expect(promptSummary).toContain('quotes.create');
-		expect(promptSummary).toContain('"$logs"');
-		expect(promptSummary).toContain('dl.file');
+		const checkerDts = checkerFor(sampleTools, manifest, { http: true, files: true });
+		expect(fixedTools('staff', false, { source: true, delegation: true }).find((tool) => tool.name === 'task')?.caller).toBe('direct');
+		const types = workspaceTypes(manifest, everything(manifest));
+		expect(types.slices.get('quotes')).toContain('readonly "quotes.create"?: Array<');
+		expect(checkerDts).toContain('readonly "$logs"?: CodeModeLedgerLogs;');
 
 		const ledgerOk = linter(
 			`
@@ -1313,7 +1326,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 		expect(pipeOk.ok).toBe(true);
 	});
 
-	it('statically enforces per-automation tools.run input schemas, tools.sync targets, decimal/money act writes, and exposes full signatures in promptSummary', () => {
+	it('statically enforces per-automation tools.run input schemas, tools.sync targets, import/state/seq/file/operator contracts, and matches runtime decoders', () => {
 		const baseQuoteModel = manifest.models['quotes'];
 		const baseQuoteExposure = manifest.exposures['quotes'];
 		if (baseQuoteModel === undefined || baseQuoteExposure === undefined)
@@ -1327,7 +1340,14 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 					fields: {
 						...baseQuoteModel.fields,
 						total: { kind: 'money' },
-						rate: { kind: 'decimal', scale: 4 }
+						rate: { kind: 'decimal', scale: 4 },
+						status: {
+							kind: 'state',
+							initial: 'draft',
+							states: { draft: { to: ['sent'] }, sent: {} }
+						},
+						seq_num: { kind: 'seq' },
+						seq_code: { kind: 'seq', pattern: 'Q-{000}' }
 					}
 				}
 			},
@@ -1335,6 +1355,12 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 				...manifest.exposures,
 				quotes: {
 					...baseQuoteExposure,
+					create: {
+						columns: { quotes: ['title', 'amount', 'total', 'rate', 'status', 'seq_num', 'seq_code'] }
+					},
+					update: {
+						columns: { quotes: ['title', 'amount', 'total', 'rate', 'status', 'seq_num', 'seq_code'] }
+					},
 					syncs: {
 						erp: { with: 'erp', read: true },
 						push_only: { with: 'erp' },
@@ -1353,6 +1379,15 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 						note: { kind: 'text', optional: true }
 					}
 				},
+				archive_doc: {
+					description: 'Archive a quote document',
+					policies: ['ops'],
+					input: {
+						attachment: { kind: 'file', accept: ['application/pdf'], max: '10MB' },
+						seq_num: { kind: 'seq' },
+						seq_code: { kind: 'seq', pattern: 'ARC-{000}' }
+					}
+				},
 				refresh: {
 					description: 'Refresh summary',
 					policies: ['ops']
@@ -1365,18 +1400,22 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 			}
 		};
 		const sampleTools = fixedTools('staff', false, { source: true, delegation: false });
-		const { checkerDts, promptSummary } = buildSdkDeclarations(sampleTools, {
-			manifest: richManifest,
-			http: false,
-			hasFiles: true
-		});
-
-		expect(promptSummary).toContain('allocate(');
-		expect(promptSummary).toContain('"fifo" | "pro_rata"');
-		expect(promptSummary).toContain('quotes.erp(remote)');
-		expect(promptSummary).toContain('quotes.sheet(file)');
-		expect(promptSummary).not.toContain('quotes.push_only');
-		expect(promptSummary).not.toContain('hidden_internal');
+		const checkerDts = checkerFor(sampleTools, richManifest);
+		const types = workspaceTypes(richManifest, everything(richManifest));
+		// the catalogue's automation line is the checker's own input type
+		expect(types.signatures.get('allocate')).toContain('mode: "fifo" | "pro_rata"');
+		expect(types.slices.get('allocate')).toContain('automation: "allocate"');
+		expect(types.slices.has('hidden_internal')).toBe(false);
+		// only file syncs are declared: a remote sync is never the agent's
+		expect(types.slices.get('quotes.sheet')).toContain('mode: "import"; file: string');
+		expect(types.slices.has('quotes.erp')).toBe(false);
+		expect(types.slices.has('quotes.push_only')).toBe(false);
+		// the canonical filter operators ride `read`'s declaration (no invented `neq` / `starts_with`)
+		const api = codeModeApi(sampleTools.filter((tool) => tool.caller === 'script'), { http: false });
+		expect(api).toContain('eq|ne|lt|lte|gt|gte|in|is_null');
+		expect(api).toContain('like:');
+		expect(api).not.toContain('neq');
+		expect(api).not.toContain('starts_with');
 
 		// Valid automation calls (required input, input_file, no-input automation)
 		expect(
@@ -1436,13 +1475,123 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 			}).ok
 		).toBe(false);
 
-		// Valid & invalid tools.sync calls
+		// Runtime-backed parity: tools.run `file` (FileRef) + patternless/patterned `seq`
+		const archiveSpec = richManifest.automations['archive_doc'];
+		if (archiveSpec === undefined) throw new Error('expected archive_doc automation');
+		const validFileRef = { id: 'f-1', name: 'quote.pdf', mime: 'application/pdf', size: 512 };
+		const validArchiveInput = { attachment: validFileRef, seq_num: 42, seq_code: 'ARC-001' };
+		expect(
+			linter(
+				`return await tools.run({ automation: 'archive_doc', input: ${JSON.stringify(validArchiveInput)} });`,
+				{ sdkDts: checkerDts, http: false }
+			).ok
+		).toBe(true);
+		expect(decodeAutomationInput(archiveSpec.input, validArchiveInput).ok).toBe(true);
+
+		for (const badArchiveInput of [
+			{ attachment: 'f-1', seq_num: 42, seq_code: 'ARC-001' },
+			{ attachment: validFileRef, seq_num: '42', seq_code: 'ARC-001' },
+			{ attachment: validFileRef, seq_num: 42, seq_code: 1 }
+		]) {
+			expect(
+				linter(
+					`return await tools.run({ automation: 'archive_doc', input: ${JSON.stringify(badArchiveInput)} });`,
+					{ sdkDts: checkerDts, http: false }
+				).ok
+			).toBe(false);
+			expect(decodeAutomationInput(archiveSpec.input, badArchiveInput).ok).toBe(false);
+		}
+
+		// Runtime-backed parity: `<model>.import` contract (`importPlan`)
+		const validImport = {
+			rows: [{ title: 'Q1', status: 'draft', seq_num: 1, seq_code: 'Q-001' }],
+			on_conflict: 'update',
+			on_missing: 'create',
+			prune: { title: { ne: 'keep' } },
+			dry_run: true
+		};
+		expect(
+			linter(`return await tools.act({ acts: { 'quotes.import': ${JSON.stringify(validImport)} } });`, {
+				sdkDts: checkerDts,
+				http: false
+			}).ok
+		).toBe(true);
+		const plannedOk = Effect.runSync(importPlan(richManifest, 'quotes', validImport, ['title']));
+		expect('kind' in plannedOk).toBe(false);
+
+		for (const badImport of [
+			[{ title: 'Q1' }],
+			{ rows: [{ title: 'Q1' }] },
+			{ rows: [{ title: 'Q1' }], on_conflict: 'update', prune: true },
+			{ rows: [{ title: 'Q1' }], on_conflict: 'update', dry_run: false }
+		]) {
+			expect(
+				linter(`return await tools.act({ acts: { 'quotes.import': ${JSON.stringify(badImport)} } });`, {
+					sdkDts: checkerDts,
+					http: false
+				}).ok
+			).toBe(false);
+			const plannedBad = Effect.runSync(importPlan(richManifest, 'quotes', badImport, ['title']));
+			expect('kind' in plannedBad && plannedBad.kind === 'refused').toBe(true);
+		}
+
+		// Runtime-backed parity: model `state` union & patternless/patterned `seq` fields (`decodeInput`)
+		const richQuoteFields = richManifest.models['quotes']?.fields;
+		if (richQuoteFields === undefined) throw new Error('expected rich quotes fields');
+		const validRow = {
+			title: 'T',
+			amount: 10,
+			total: '99.50',
+			rate: '1.2500',
+			status: 'sent',
+			seq_num: 7,
+			seq_code: 'Q-007'
+		};
+		expect(
+			linter(`return await tools.act({ acts: { 'quotes.create': [${JSON.stringify(validRow)}] } });`, {
+				sdkDts: checkerDts,
+				http: false
+			}).ok
+		).toBe(true);
+		expect(decodeInput(richQuoteFields, validRow).ok).toBe(true);
+
+		for (const badRow of [
+			{ ...validRow, status: 'bogus_state' },
+			{ ...validRow, seq_num: '7' },
+			{ ...validRow, seq_code: 7 }
+		]) {
+			expect(
+				linter(`return await tools.act({ acts: { 'quotes.create': [${JSON.stringify(badRow)}] } });`, {
+					sdkDts: checkerDts,
+					http: false
+				}).ok
+			).toBe(false);
+			expect(decodeInput(richQuoteFields, badRow).ok).toBe(false);
+		}
+
+		// Runtime-backed parity: canonical `where` filter operators (`ne`, `like` succeed; `neq`, `starts_with` fail)
+		const cat = catalog_of(richManifest);
+		expect(
+			Result.isSuccess(
+				Effect.runSync(Effect.result(where(cat, 'quotes', { title: { ne: 'Old', like: '%Acme%' } })))
+			)
+		).toBe(true);
+		expect(
+			Result.isFailure(Effect.runSync(Effect.result(where(cat, 'quotes', { title: { neq: 'Old' } }))))
+		).toBe(true);
+		expect(
+			Result.isFailure(
+				Effect.runSync(Effect.result(where(cat, 'quotes', { title: { starts_with: 'Ac' } })))
+			)
+		).toBe(true);
+
+		// Valid & invalid tools.sync calls: file syncs only
 		expect(
 			linter(
 				`return await tools.sync({ model: 'quotes', sync: 'erp', input: { partition: 'main' } });`,
 				{ sdkDts: checkerDts, http: false }
 			).ok
-		).toBe(true);
+		).toBe(false);
 		expect(
 			linter(
 				`return await tools.sync({ model: 'quotes', sync: 'sheet', input: { mode: 'import', file: 'file-1' } });`,
@@ -1456,13 +1605,13 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 			).ok
 		).toBe(false);
 		expect(
-			linter(`return await tools.sync({ model: 'quotes', sync: 'nonexistent' });`, {
+			linter(`return await tools.sync({ model: 'quotes', sync: 'nonexistent', input: { mode: 'export' } });`, {
 				sdkDts: checkerDts,
 				http: false
 			}).ok
 		).toBe(false);
 		expect(
-			linter(`return await tools.sync({ model: 'quotes', sync: 'push_only' });`, {
+			linter(`return await tools.sync({ model: 'quotes', sync: 'push_only', input: { mode: 'export' } });`, {
 				sdkDts: checkerDts,
 				http: false
 			}).ok

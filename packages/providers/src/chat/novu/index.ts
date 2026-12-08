@@ -56,7 +56,7 @@ const Bridge = Schema.Struct({
 type Bridge = typeof Bridge.Type;
 
 /** Refuses a bridge call whose `t=<ms>,v1=<hex>` header is not an HMAC of `t.body`, or that is out of its window. */
-const verify = (header: string | null, body: string, secret: string) => {
+const verify = (header: string | null, body: string, secret: string, now = Date.now()) => {
 	const part = (name: string) =>
 		header
 			?.split(',')
@@ -64,7 +64,7 @@ const verify = (header: string | null, body: string, secret: string) => {
 			?.slice(name.length + 1);
 	const at = part('t'),
 		given = part('v1'),
-		age = Date.now() - Number(at);
+		age = now - Number(at);
 	if (
 		at === undefined ||
 		given === undefined ||
@@ -149,7 +149,7 @@ export const novu: ChatPlatform<'webhook'> = {
 							Response.json({ workflows: [], agents: [{ agentId: agentIdentifier }] })
 						);
 				}
-				verify(request.headers.get('novu-signature'), body, bridgeSecret || apiKey);
+				verify(request.headers.get('novu-signature'), body, bridgeSecret || apiKey, host.now?.());
 				const bridge = await parseJson(Bridge, body),
 					thread = bridge.conversationId;
 				if (thread === undefined || bridge.event === undefined)

@@ -15,7 +15,6 @@ import type { Authority } from '../src/engine/contracts.ts';
 import type { Json } from '../src/decl/values.ts';
 import { Mcp } from '../src/engine/ports.ts';
 import { mcpSessions, type McpHost } from '../src/engine/agent/mcp.ts';
-import { TOOLS_PER_REQUEST } from '../src/engine/agent/tools.ts';
 
 const manifest = {
 	mcp: {
@@ -233,7 +232,7 @@ it.effect('keeps declaration order and allowlists when server lists finish out o
 		]);
 	})
 );
-it.effect('keeps at most what one request carries: servers in declaration order, each one\'s tools by name', () =>
+it.effect('lists every allowed tool, past 128 too: servers in declaration order, each one\'s tools by name', () =>
 	Effect.gen(function* () {
 		const f = yield* fixture({
 			m: {
@@ -244,21 +243,21 @@ it.effect('keeps at most what one request carries: servers in declaration order,
 			},
 			host: { secret: (name) => Effect.succeed(name) },
 			fake: {
-				// listed in reverse: what is kept never follows a server's arrival order
+				// listed in reverse: the order never follows a server's arrival order
 				tools: (server) =>
 					Effect.succeed(
-						Array.from({ length: TOOLS_PER_REQUEST }, (_, i) =>
+						Array.from({ length: 128 }, (_, i) =>
 							info(`${server.url.toLowerCase()}-${String(i).padStart(3, '0')}`)
 						).reverse()
 					)
 			}
 		});
-		const kept = yield* f.sessions.tools(discoveryAuthority);
-		expect(kept).toHaveLength(TOOLS_PER_REQUEST);
-		expect(kept.every((tool) => tool.server === 'second')).toBe(true);
-		expect(kept.map((tool) => tool.name)).toEqual(
-			Array.from({ length: TOOLS_PER_REQUEST }, (_, i) => `second-${String(i).padStart(3, '0')}`)
-		);
+		const listed = yield* f.sessions.tools(discoveryAuthority);
+		expect(listed).toHaveLength(256);
+		expect(listed.map((tool) => tool.name)).toEqual([
+			...Array.from({ length: 128 }, (_, i) => `second-${String(i).padStart(3, '0')}`),
+			...Array.from({ length: 128 }, (_, i) => `first-${String(i).padStart(3, '0')}`)
+		]);
 	})
 );
 it.effect('fails discovery on a secret provider failure, ending a sibling list', () =>

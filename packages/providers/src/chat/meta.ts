@@ -1,6 +1,6 @@
 // What Messenger, Instagram and WhatsApp share: Meta's webhook (a GET handshake, then `x-hub-signature-256`, an HMAC of
 // the raw body with the app secret), the Graph API's answers, and fitting text into a message.
-import { Schema } from 'effect';
+import { Effect, Schema } from 'effect';
 import type { ChatField, ChatHost, Delivery, IncomingFile } from './adapter.ts';
 import { nothing, PlatformError, Unverified } from './adapter.ts';
 import { download, json, parse } from './http.ts';
@@ -79,7 +79,15 @@ export const graph = async <A>(
 			)
 		}),
 		response
-	).catch(() => ({ error: undefined }));
+	).catch((cause) => {
+		Effect.runSync(
+			Effect.logWarning('[providers] Meta Graph API error response could not be decoded', {
+				status: response.status,
+				cause
+			})
+		);
+		return { error: undefined };
+	});
 	throw new PlatformError(
 		answer.error?.message ?? `Graph API answered ${response.status}`,
 		LIMITED.has(answer.error?.code ?? 0) ? 429 : response.status

@@ -7,7 +7,6 @@ import {
 	type AiResponse,
 	type WorkspacePort
 } from '@norbital-ai/host-api';
-import { CODE_MODE_DIRECT_TOOLS, CODE_MODE_SCRIPT_EXCLUDED } from '../src/engine/agent/code-mode-lint.ts';
 import { makeGuidePlanner, type GuidePlannerConfig } from '../src/engine/agent/guide.ts';
 import type { InferProgress } from '../src/engine/agent/ai.ts';
 import { transcriptRow } from '../src/engine/agent/schema.ts';
@@ -350,8 +349,7 @@ describe('walkthrough chat tool gating and projection', () => {
 		expect(fixedTools('member', false, has).map((t) => t.name)).not.toContain('walkthrough');
 		expect(fixedTools('system', false, has).map((t) => t.name)).not.toContain('walkthrough');
 		expect(fixedTools('staff', true, has).map((t) => t.name)).not.toContain('walkthrough');
-		expect(CODE_MODE_DIRECT_TOOLS.has('walkthrough')).toBe(true);
-		expect(CODE_MODE_SCRIPT_EXCLUDED.has('walkthrough')).toBe(true);
+		expect(fixedTools('staff', false, has).find((t) => t.name === 'walkthrough')?.caller).toBe('direct');
 	});
 
 	it('projects walkthrough goal onto AgentRow.tool.walkthrough without clipping', () => {

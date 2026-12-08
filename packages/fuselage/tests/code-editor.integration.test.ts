@@ -2,15 +2,21 @@
 import './setup-happy-dom.js';
 import { flushSync, mount, unmount } from 'svelte';
 import { writable } from 'svelte/store';
-import { expect, it } from '@effect/vitest';
+import { beforeEach, expect, it } from '@effect/vitest';
 import { vi } from 'vitest';
 import Controlled from './fixtures/editor/controlled.svelte';
 
 // happy-dom 21 fires selectionchange synchronously, inside the CodeMirror update that moved the selection; a browser
-// queues it as a task, after the update
-const dispatch = document.dispatchEvent.bind(document);
-document.dispatchEvent = (event) =>
-	event.type === 'selectionchange' ? (setTimeout(() => dispatch(event), 0), true) : dispatch(event);
+// queues it as a task, after the update. A spy, so it ends with each test (`restoreMocks`): files share a worker, and a
+// patch left on the document re-queued every later file's selectionchange until millions of timers filled the heap.
+beforeEach(() => {
+	const dispatch = document.dispatchEvent.bind(document);
+	vi.spyOn(document, 'dispatchEvent').mockImplementation((event) =>
+		event.type === 'selectionchange'
+			? (setTimeout(() => dispatch(event), 0), true)
+			: dispatch(event)
+	);
+});
 
 it.each(['Amount expression', '金额表达式'])(
 	'controlled CEL text preserves its editing node and focus: %s',

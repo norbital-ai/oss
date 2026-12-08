@@ -201,7 +201,7 @@ export const photon: ChatPlatform<'changes'> = {
 		{ name: 'projectSecret', label: { en: 'Project secret', zh: '项目密钥' }, secret: true },
 		{ name: 'webhookSecret', label: { en: 'Webhook secret', zh: 'Webhook 密钥' }, secret: true }
 	],
-	async connect({ projectId = '', projectSecret = '', webhookSecret = '' }) {
+	async connect({ projectId = '', projectSecret = '', webhookSecret = '' }, host) {
 		const platform: IMessagePlatform = (await import('@spectrum-ts/imessage')).imessage;
 		const { lifecycle } = platform.config({}).__definition;
 		const store = memoryStore();
@@ -308,7 +308,7 @@ export const photon: ChatPlatform<'changes'> = {
 			account: first.phone === SHARED ? projectId : first.phone,
 			async deliver(request, body) {
 				const at = request.headers.get('x-spectrum-timestamp') ?? '';
-				if (!fresh(at)) throw new Unverified('stale timestamp');
+				if (!fresh(at, 300, host.now?.())) throw new Unverified('stale timestamp');
 				signed(
 					request.headers.get('x-spectrum-signature'),
 					`v0=${hmac(webhookSecret, `v0:${at}:${body}`, 'hex')}`

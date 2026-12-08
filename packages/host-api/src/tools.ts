@@ -93,6 +93,14 @@ export type HostTool = {
 	name: string;
 	description: string;
 	input: Json;
+	/**
+	 * Where the agent calls it, the one place it lives: `direct`, a tool call of the model's own turn (a step of its own,
+	 * or an answer for the model to read: source, types, instructions), or `script`, a `tools.*` method inside `run_js`
+	 * (data to batch, filter and join).
+	 */
+	readonly caller: 'direct' | 'script';
+	/** Its answer's JSON Schema: a script tool's call is typed by it in the Code Mode API, so its shape is never guessed. */
+	readonly output?: Json;
 	/** Declared once here; the release does not infer behavior from the operation's name. */
 	readonly behavior: ToolBehavior;
 	/** How a call reads in the panel; without it the panel names the tool and its `query`, `url`, `name`, `id` or `text`. */

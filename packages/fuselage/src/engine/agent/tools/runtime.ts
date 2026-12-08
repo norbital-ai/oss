@@ -1,20 +1,12 @@
 import { Effect, Option, Predicate, PubSub } from 'effect';
-import type { WorkspacePort } from '@norbital-ai/host-api';
 import { RUN_VIEW_COLUMNS, RunViewRow, run_view, runPending } from '../../runs/rows.ts';
 import type { ToolAnswer } from '../ai.ts';
 import { isObj } from '../json.ts';
-import { CODE_MODE_DIRECT_TOOLS, CODE_MODE_SCRIPT_EXCLUDED } from '../code-mode-lint.ts';
 import { hiddenEditToolsForModel } from '../model-policy.ts';
 import { RUN_JS, runFile, runJs } from '../run-js.ts';
-import {
-	askTool,
-	readSource,
-	runJsTool,
-	taskTool,
-	waitTool
-} from './definitions.ts';
+import { askTool, runJsTool, taskTool, waitTool } from './definitions.ts';
 import { conversationFiles, referenceTree, storeFile } from './files.ts';
-import { err, ok, readsOnly, scriptRead, textAnswer } from './helpers.ts';
+import { err, ok, readsOnly } from './helpers.ts';
 import { JOBS } from './jobs.ts';
 import type {
 	AddTool,
@@ -32,15 +24,15 @@ export function bindRuntimeTools(
 	options: {
 		readonly agent: boolean;
 		readonly staff: boolean;
-		readonly source: WorkspacePort | undefined;
 		readonly skills: readonly (readonly [string, Skill])[];
 		readonly entries: ReadonlyMap<string, BoundTool>;
 		readonly mcpEntries: ReadonlyMap<string, BoundTool>;
 		readonly getSelf: () => Catalogue['run'] | undefined;
 		readonly getSdkDts: () => string;
+		readonly declarationOf: (name: string) => string | undefined;
 	}
 ): void {
-	const { agent, staff, source, skills, entries, mcpEntries, getSelf, getSdkDts } = options;
+	const { agent, staff, skills, entries, mcpEntries, getSelf, getSdkDts, declarationOf } = options;
 	const e = x.engine,
 		a = x.authority;
 
@@ -72,7 +64,7 @@ export function bindRuntimeTools(
 				task: i.task_id
 			});
 			if ('error' in started) return err(started.error);
-			return textAnswer(
+			return ok(
 				[
 					`<task id="${started.id}" state="running">`,
 					`<summary>${started.running ? 'Background task already running' : 'Background task started'}</summary>`,
@@ -106,24 +98,13 @@ export function bindRuntimeTools(
 		return (name: string, input: unknown): Effect.Effect<ToolAnswer> => {
 			const self = getSelf();
 			const entry = entries.get(name) ?? mcpEntries.get(name);
-			const allowedInScript =
-				entry !== undefined &&
-				!hiddenEdit.has(name) &&
-				!CODE_MODE_SCRIPT_EXCLUDED.has(name);
-			if (self === undefined || !allowedInScript)
-				return Effect.succeed(
-					err(
-						CODE_MODE_DIRECT_TOOLS.has(name) && !hiddenEdit.has(name)
-							? `A script cannot call '${name}': call '${name}' directly as a top-level tool.`
-							: `A script cannot call '${name}': it calls your other tools by name.`
-					)
-				);
+			if (self === undefined || entry === undefined || hiddenEdit.has(name))
+				return Effect.succeed(err(`A script cannot call '${name}': it calls your other tools by name.`));
+			if (entry.tool.caller === 'direct')
+				return Effect.succeed(err(`A script cannot call '${name}': call it directly as its own tool call.`));
 			if (++used > RUN_JS.toolCalls)
 				return Effect.succeed(err(`A run makes at most ${RUN_JS.toolCalls} tool calls.`));
-			const invoke = self(name, input, `${call}:${used}`);
-			return name === readSource.name && source !== undefined
-				? scriptRead(source, input, invoke)
-				: invoke;
+			return self(name, input, `${call}:${used}`);
 		};
 	};
 
@@ -178,6 +159,8 @@ export function bindRuntimeTools(
 					invocation: callId,
 					keep,
 					sdkDts: getSdkDts(),
+					declarationOf,
+					direct: (name) => (entries.get(name) ?? mcpEntries.get(name))?.tool.caller === 'direct',
 					linter: x.codeModeLinter,
 					httpSendNeedsConfirm
 				});
@@ -191,8 +174,6 @@ export function bindRuntimeTools(
 				}
 				return {
 					result: outcome.value,
-					...(outcome.bounded === true ? { bounded: true as const } : {}),
-					...(outcome.full === undefined ? {} : { full: outcome.full }),
 					...(outcome.trace.length > 0 ? { trace: outcome.trace } : {})
 				};
 			}
@@ -255,6 +236,9 @@ export function bindRuntimeTools(
 		return ok({ asked: true, to: x.child ? 'the delegating agent' : 'the person' });
 	});
 
+	/** A wait that ended with its work still going: its end comes back by itself, so waiting again only spends steps. */
+	const STILL_RUNNING =
+		'Still running. Its end reaches this conversation by itself, after this turn too: end the turn rather than wait again.';
 	add(waitTool, function* (i) {
 		const heard = x.heard.pipe(
 			Effect.map(() =>
@@ -304,11 +288,11 @@ export function bindRuntimeTools(
 											})
 										);
 							const ended = yield* waited.pipe(Effect.timeoutOption(ms));
-							if (Option.isNone(ended)) return ok({ settled: null, running: views });
+							if (Option.isNone(ended)) return ok({ settled: null, running: views, note: STILL_RUNNING });
 							const current = yield* readRuns;
 							const answer = current.find(isSettled);
 							return answer === undefined
-								? ok({ settled: null, running: current })
+								? ok({ settled: null, running: current, note: STILL_RUNNING })
 								: ok({ settled: answer });
 						})
 					);
@@ -337,6 +321,7 @@ export function bindRuntimeTools(
 				return ok({
 					settled: got,
 					pending: x.jobs.pending(),
+					...(got === null && x.jobs.pending().length > 0 ? { note: STILL_RUNNING } : {}),
 					...(got && isObj(got.result) && typeof got.result['error'] === 'string'
 						? { error: got.result['error'] }
 						: {})

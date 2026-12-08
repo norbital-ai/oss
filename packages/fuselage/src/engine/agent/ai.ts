@@ -42,8 +42,8 @@ import type { Kind } from '@norbital-ai/store/kind';
 import { bound } from './context.ts';
 import { isList, isObj } from './json.ts';
 import {
-	buildSdkDeclarations,
-	CODE_MODE_SCRIPT_EXCLUDED,
+	checkerDts,
+	codeModeApi,
 	MUTATING_SDK_METHODS,
 	type CodeModeScriptLinter
 } from './code-mode-lint.ts';
@@ -257,13 +257,13 @@ export const modelCall = Effect.fn('Ai.modelCall')(function* (
 	};
 });
 
-/** `confirm`: an in-app call the person must approve first; it executes later under key `(turn, callId)`, with `input` in place of the call's own when given. */
-/** `bounded`: the tool already bounded its result, so the loop does not clip it again; `full` is what it cut it from. */
+/**
+ * A tool's answer: its whole result (the transcript bounds it where it enters, `bound`), or `confirm`, an in-app call the
+ * person must approve first; it executes later under key `(turn, callId)`, with `input` in place of the call's own when given.
+ */
 export const ToolAnswer = Schema.Union([
 	Schema.Struct({
 		result: Schema.Json,
-		bounded: Schema.optionalKey(Schema.Literal(true)),
-		full: Schema.optionalKey(Schema.Json),
 		trace: Schema.optionalKey(Schema.Array(ScriptTraceEntry))
 	}),
 	Schema.Struct({
@@ -286,6 +286,8 @@ export type InferTool = {
 const RUN_JS = 'run_js',
 	SUBMIT = 'submit',
 	REFUSE = 'refuse';
+/** The turn's own tools: steps of a conversation with a person, never an inference's. */
+const TURN_TOOLS: ReadonlySet<string> = new Set([RUN_JS, 'task', 'ask', 'wait', 'update_plan', 'connect', 'walkthrough']);
 /** Consecutive empty (reasoning-only) replies, and invalid/non-submitting replies, tolerated before `invalid`. */
 const PAUSES = 3,
 	FAILURES = 3;
@@ -330,12 +332,9 @@ type Rule = { expression: string; message: string };
 type SchemaOutput = { json_schema: Json; rules?: readonly Rule[] };
 
 const Rules = Schema.Array(Schema.Struct({ expression: Schema.String, message: Schema.String }));
-const StructuredKind = KindSchema.check(
-	Schema.makeFilter((k): k is Exclude<Kind, { readonly kind: 'text' }> => k.kind !== 'text')
-);
-const TextKind = KindSchema.check(
-	Schema.makeFilter((k): k is Extract<Kind, { readonly kind: 'text' }> => k.kind === 'text')
-);
+const isPlainTextKind = (k: Kind): boolean => k.kind === 'text' && k.many !== true;
+const StructuredKind = KindSchema.check(Schema.makeFilter((k) => !isPlainTextKind(k)));
+const TextKind = KindSchema.check(Schema.makeFilter(isPlainTextKind));
 const StructuredOutput = Schema.Union([
 	Schema.StructWithRest(
 		Schema.Struct({ json_schema: Schema.Json, rules: Schema.optionalKey(Rules) }),
@@ -614,7 +613,7 @@ export function infer_facility(
 			};
 		const schemaOut = a.output !== undefined && 'json_schema' in a.output ? a.output : undefined;
 		const out =
-			a.output !== undefined && 'kind' in a.output && a.output.kind !== 'text'
+			a.output !== undefined && !('json_schema' in a.output) && !isPlainTextKind(a.output)
 				? a.output
 				: undefined;
 		const structured = schemaOut !== undefined || out !== undefined;
@@ -622,9 +621,9 @@ export function infer_facility(
 			return invalid(
 				`a text answer reads at most ${MODEL_FILES.count} files; ask for a structured output to read more`
 			);
-		// Fail-closed Gate 2: reject any mutating or turn-control tool from ever entering `ai.infer`.
+		// Fail-closed Gate 2: reject any write, source edit or turn tool from ever entering `ai.infer`.
 		const forbiddenTool = tools.find(
-			(t) => MUTATING_SDK_METHODS.has(t.name) || CODE_MODE_SCRIPT_EXCLUDED.has(t.name)
+			(t) => MUTATING_SDK_METHODS.has(t.name) || TURN_TOOLS.has(t.name) || t.behavior.source_edit === true
 		);
 		if (forbiddenTool !== undefined)
 			return invalid(
@@ -711,7 +710,8 @@ export function infer_facility(
 				nextRef = refs.length;
 			} else {
 				firstBatch = yield* loadNextBatch(loader);
-				if (!structured && firstBatch.length < refs.length)
+				const firstBatchBytes = firstBatch.reduce((sum, file) => sum + file.bytes.length, 0);
+				if (!structured && (firstBatch.length < refs.length || firstBatchBytes > MODEL_FILES.bytes))
 					return invalid(
 						`a text answer reads at most ${MODEL_FILES.count} files and ${MODEL_FILES.bytes / MiB} MiB; ask for a structured output to read more`
 					);
@@ -767,18 +767,13 @@ export function infer_facility(
 			input: object({ value: shape ?? {} }, mode._tag === 'CodeModeInfer' ? [] : ['value'])
 		};
 
-		// Build CodeModeInfer SDK declarations (fail-closed Gate 4: `infer`-scoped `.d.ts` with ONLY admitted read-only tools, no http, no files).
+		// CodeModeInfer's API and checker (fail-closed Gate 4: ONLY the admitted read-only tools, no http, no files)
 		const sdk =
 			mode._tag === 'CodeModeInfer'
-				? buildSdkDeclarations(
-						tools.map((t) => ({
-							name: t.name,
-							description: t.description,
-							input: t.input,
-							behavior: t.behavior
-						})),
-						{ http: false, hasFiles: false }
-					)
+				? {
+						api: codeModeApi(tools, { http: false }),
+						checkerDts: checkerDts(tools, undefined, { http: false, files: false })
+					}
 				: undefined;
 		const runJsInferTool: Pick<InferTool, 'name' | 'description' | 'input' | 'behavior'> = {
 			name: RUN_JS,
@@ -898,9 +893,9 @@ export function infer_facility(
 			? `\n\nRequired JSON Schema:\n\`\`\`json\n${JSON.stringify(shape)}\n\`\`\`${rulesText}`
 			: '';
 		const sdkBlock =
-			mode._tag === 'CodeModeInfer' && sdk !== undefined && sdk.promptSummary !== ''
-				? `\n\n[Code Mode — Read-Only Tools]\n${sdk.promptSummary}`
-				: '';
+			sdk === undefined || tools.length === 0
+				? ''
+				: `\n\n[Code Mode — Read-Only Tools]\n\`\`\`ts\n${sdk.api}\n\`\`\``;
 		const modeInstructions = !structured
 			? sdkBlock !== ''
 				? `Use \`${RUN_JS}\` to call read-only tools.`
@@ -1057,11 +1052,7 @@ export function infer_facility(
 									// Fail-closed Gates 2, 3, 4, 5: virgin isolate, zero HTTP, allowConfirm: false, read-only tools only.
 									const invokeReadOnly = (name: string, input: unknown): Effect.Effect<ToolAnswer> => {
 										const t = toolByName.get(name);
-										if (
-											t === undefined ||
-											MUTATING_SDK_METHODS.has(name) ||
-											CODE_MODE_SCRIPT_EXCLUDED.has(name)
-										) {
+										if (t === undefined || MUTATING_SDK_METHODS.has(name)) {
 											return Effect.succeed<ToolAnswer>({
 												result: {
 													error: `Tool '${name}' is not available in ai.infer (read-only tools only).`
@@ -1159,7 +1150,7 @@ export function infer_facility(
 							toolMeta.set(c.id, { ms, ...(callTrace === undefined ? {} : { trace: callTrace }) });
 							messages.push({
 								role: 'tool',
-								content: { id: c.id, name: c.name, result: bound(result) }
+								content: { id: c.id, name: c.name, result: bound(result, 'Narrow the call.') }
 							});
 							if (!stopped && options.onProgress !== undefined) {
 								const hasError =

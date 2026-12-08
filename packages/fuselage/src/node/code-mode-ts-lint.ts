@@ -57,6 +57,20 @@ const COMPILER_OPTIONS: ts.CompilerOptions = {
 	types: []
 };
 
+/**
+ * A value the script left untyped (`const out = {}`, an `unknown` such as `aggregate`) is plain JavaScript and runs as
+ * written: `{}` and `unknown` state no contract, so only what the API declares is held to its types.
+ */
+const untypedValue = (code: number, message: string): boolean =>
+	code === 18046 ||
+	code === 2571 ||
+	((code === 2339 || code === 2551) && /on type '(\{\}|unknown)'/.test(message)) ||
+	(code === 2365 && /types '(\{\}|unknown)'|and '(\{\}|unknown)'/.test(message));
+
+/** A literal the script declared apart from its call, widened to `string` against the literal union the API declares. */
+const widened = (message: string): boolean =>
+	/Type 'string(\[\])?' is not assignable to type '(\(?"|"[^"]*" \|)/.test(message) || /\{ [a-z_]+: string(\[\])?;/.test(message);
+
 const isLoopNode = (node: ts.Node): boolean =>
 	ts.isForStatement(node) ||
 	ts.isForInStatement(node) ||
@@ -173,6 +187,80 @@ function checkLedgerReadKeys(
 	}
 }
 
+/** The method a `tools.<method>(…)` or `tools["<method>"](…)` call names; `undefined` for any other call. */
+function toolsMethod(call: ts.CallExpression): string | undefined {
+	const callee = call.expression;
+	if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression) && callee.expression.text === 'tools')
+		return callee.name.text;
+	if (
+		ts.isElementAccessExpression(callee) &&
+		ts.isIdentifier(callee.expression) &&
+		callee.expression.text === 'tools' &&
+		ts.isStringLiteralLike(callee.argumentExpression)
+	)
+		return callee.argumentExpression.text;
+	return undefined;
+}
+
+const propertyOf = (node: ts.Expression | undefined, key: string): ts.Expression | undefined =>
+	node !== undefined && ts.isObjectLiteralExpression(node)
+		? node.properties.find(
+				(p): p is ts.PropertyAssignment => ts.isPropertyAssignment(p) && propKeyName(p.name) === key
+			)?.initializer
+		: undefined;
+const keysOf = (node: ts.Expression | undefined): string[] =>
+	node !== undefined && ts.isObjectLiteralExpression(node)
+		? node.properties.flatMap((p) => {
+				const key = p.name === undefined ? undefined : propKeyName(p.name);
+				return key === undefined ? [] : [key];
+			})
+		: [];
+const textOf = (node: ts.Expression | undefined): string | undefined =>
+	node !== undefined && ts.isStringLiteralLike(node) ? node.text : undefined;
+
+/** The names a `tools.<method>(…)` call uses: its automation, its act models, its read roots, its sync, else the method. */
+function callNames(call: ts.CallExpression, method: string): readonly string[] {
+	const input = call.arguments[0];
+	switch (method) {
+		case 'run': {
+			const automation = textOf(propertyOf(input, 'automation'));
+			return automation === undefined ? [] : [automation];
+		}
+		case 'act':
+			return [
+				...new Set(
+					keysOf(propertyOf(input, 'acts')).flatMap((key) =>
+						key.lastIndexOf('.') > 0 ? [key.slice(0, key.lastIndexOf('.'))] : []
+					)
+				)
+			];
+		case 'read':
+			return keysOf(propertyOf(input, 'request')).filter((root) => !root.startsWith('$'));
+		case 'sync': {
+			const model = textOf(propertyOf(input, 'model')),
+				sync = textOf(propertyOf(input, 'sync'));
+			return model === undefined || sync === undefined ? [] : [`${model}.${sync}`];
+		}
+		default:
+			return [method];
+	}
+}
+
+/** The names the innermost `tools.<method>(…)` call around a position uses; `undefined` outside any. */
+function namesAt(sf: ts.SourceFile, position: number): readonly string[] | undefined {
+	let found: readonly string[] | undefined;
+	const visit = (node: ts.Node): void => {
+		if (position < node.getStart(sf) || position >= node.getEnd()) return;
+		if (ts.isCallExpression(node)) {
+			const method = toolsMethod(node);
+			if (method !== undefined) found = callNames(node, method);
+		}
+		ts.forEachChild(node, visit);
+	};
+	visit(sf);
+	return found;
+}
+
 function looksLikeCursorPagination(call: ts.CallExpression): boolean {
 	return /\bafter\b/.test(call.getText());
 }
@@ -252,13 +340,20 @@ export function createTsCodeModeLinter(): (
 			...program.getSyntacticDiagnostics(scriptSf),
 			...program.getSemanticDiagnostics(scriptSf)
 		]) {
+			const flat = ts.flattenDiagnosticMessageText(d.messageText, ' ');
+			if (untypedValue(d.code, flat)) continue;
+			const message = widened(flat)
+				? `${flat} (A value declared apart from its call widens to string: write it inline in the call, or add \`as const\`.)`
+				: flat;
 			const { line, column } = posOf(scriptSf, d.start ?? 0);
+			const names = namesAt(scriptSf, d.start ?? 0);
 			tsDiagnostics.push({
 				code: `TS${d.code}`,
 				severity: 'error',
 				line,
 				column,
-				message: ts.flattenDiagnosticMessageText(d.messageText, ' ')
+				message,
+				...(names === undefined || names.length === 0 ? {} : { names })
 			});
 		}
 
@@ -299,6 +394,24 @@ export function createTsCodeModeLinter(): (
 						line,
 						column,
 						message: `'${node.text}' is not available in the isolate; use \`tools.*\`${options.http ? ' or `http()`' : ''}.`
+					});
+				}
+
+				// `http` is declared to whoever may use it, but a script has it only when its run_js call passes `http`
+				if (
+					!options.http &&
+					ts.isCallExpression(node) &&
+					ts.isIdentifier(node.expression) &&
+					node.expression.text === 'http'
+				) {
+					const { line, column } = posOf(scriptSf, node.getStart(scriptSf));
+					diagnostics.push({
+						code: 'code-mode/http-not-enabled',
+						severity: 'error',
+						line,
+						column,
+						message:
+							'This script has no `http`: pass `http: true` to run_js for GET and HEAD, or `http: "send"` for other methods (each send asks the person).'
 					});
 				}
 

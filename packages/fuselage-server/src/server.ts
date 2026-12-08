@@ -1,5 +1,5 @@
-// One workspace's built release served from this process, as Colony serves one: the release's own Fuselage (v2 native
-// ESM `build/host-api.js`, or legacy v1 `build/cell.js` in `vm_cell`) driven only through HOST_API — verify, branch and
+// One workspace's built release served from this process, as Colony serves one: the release's own Fuselage (v2 or v3
+// native ESM `build/host-api.js`, or legacy v1 `build/cell.js` in `vm_cell`) driven only through HOST_API — verify, branch and
 // migrate, links, activate — over the facilities of its host file (`norbital.host.ts`). This process owns admission, the deadline and
 // cron clocks, the static pages and the HTTP listener around the `ActiveWorkspace` the release answers.
 import { BlockList, isIP } from 'node:net';
@@ -34,6 +34,7 @@ import {
 	type HostApi,
 	type HostApiV1,
 	type HostApiV2,
+	type HostApiV3,
 	HOST_LIMITS,
 	HostApiFailure,
 	type HostProtocolRegistry,
@@ -51,6 +52,7 @@ import {
 	cell_version,
 	cron_clock,
 	esm_api,
+	esm_api_v3,
 	host_file_of,
 	images_port,
 	load_host,
@@ -101,6 +103,11 @@ const HOST_PROTOCOLS = {
 		version: 2,
 		decode: (raw: unknown) => esm_api(raw),
 		adapt: (api: HostApiV2): HostApi => api
+	},
+	3: {
+		version: 3,
+		decode: (raw: unknown) => esm_api_v3(raw),
+		adapt: (api: HostApiV3): HostApi => api
 	}
 } as const satisfies HostProtocolRegistry<HostApi>;
 
@@ -119,6 +126,8 @@ const dispatchProtocol = (raw: unknown, minVersion: number, supported: string): 
 			return HOST_PROTOCOLS[1].adapt(HOST_PROTOCOLS[1].decode(raw));
 		case 2:
 			return HOST_PROTOCOLS[2].adapt(HOST_PROTOCOLS[2].decode(raw));
+		case 3:
+			return HOST_PROTOCOLS[3].adapt(HOST_PROTOCOLS[3].decode(raw));
 	}
 };
 
@@ -220,7 +229,7 @@ export const ServerLive = (options: ServeOptions) =>
 				return yield* refuse(
 					`The release speaks HOST_API ${header.host_api}; this server serves HOST_API ${supported}`
 				);
-			// the release's own Fuselage, as the workspace installed its pin: v2 native ESM (`build/host-api.js`) or v1 cell (`build/cell.js`)
+			// the release's own Fuselage, as the workspace installed its pin: v2 or v3 native ESM (`build/host-api.js`) or v1 cell (`build/cell.js`)
 			const fuselage = join(options.workspace, 'node_modules', '@norbital-ai', 'fuselage', 'build');
 			const hostApiPath = join(fuselage, 'host-api.js');
 			let api: HostApi;

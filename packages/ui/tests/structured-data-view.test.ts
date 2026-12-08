@@ -732,3 +732,110 @@ it.live('nested JSON sections use compact chevrons and consistent text-label fie
 		}
 	})
 );
+
+it.live('plain uppercase strings stay plain text while declared enums render badges', () =>
+	browser(async () => {
+		const { target } = await show({
+			schema: {
+				type: 'object',
+				properties: {
+					bank_code: { type: 'string', title: 'Bank code' },
+					tier: { type: 'string', enum: ['STANDARD', 'PRIORITY'] }
+				}
+			},
+			initial: { bank_code: 'DBSSSGSGXXX', tier: 'PRIORITY' }
+		});
+		const bankCode = element<HTMLElement>(target, '[data-schema-field="input.bank_code"]');
+		assert.equal(bankCode.querySelectorAll('[data-enum-value]').length, 0);
+		assert.ok(textOf(bankCode).includes('DBSSSGSGXXX'));
+		const tier = element<HTMLElement>(target, '[data-schema-field="input.tier"]');
+		assert.equal(tier.querySelectorAll('[data-enum-value]').length, 1);
+	})
+);
+
+it.live(
+	'declared optional fields remain visible in view and edit while JSON Schema required drives requiredness',
+	() =>
+		browser(async () => {
+			const schema: JsonSchema = {
+				type: 'object',
+				additionalProperties: false,
+				required: ['residency'],
+				properties: {
+					residency: { type: 'string', title: 'Residency' },
+					notes: { type: 'string', title: 'Notes' },
+					statutory: {
+						type: 'object',
+						title: 'Statutory declarations',
+						properties: {
+							CPF: {
+								type: 'object',
+								title: 'Central Provident Fund',
+								properties: {
+									rate: { type: 'number', title: 'Employee rate' }
+								}
+							},
+							CDAC: {
+								type: 'object',
+								title: 'CDAC',
+								properties: {
+									opted_out: { type: 'boolean', title: 'Opted out' }
+								}
+							}
+						}
+					}
+				}
+			};
+			const initial = { residency: 'CITIZEN', statutory: { CPF: { rate: 0.2 } } };
+			const view = await show({ schema, initial, mode: 'view' });
+			assert.ok(view.target.querySelector('[data-schema-field="input.residency"]'));
+			assert.ok(view.target.querySelector('[data-schema-field="input.notes"]'));
+			assert.ok(textOf(view.target).includes('CDAC'));
+
+			const edit = await show({ schema, initial, mode: 'edit' });
+			const residencyInput = element<HTMLInputElement>(
+				edit.target,
+				'[data-schema-field="input.residency"] input'
+			);
+			const notesInput = element<HTMLInputElement>(
+				edit.target,
+				'[data-schema-field="input.notes"] input'
+			);
+			assert.equal(residencyInput.getAttribute('aria-required'), 'true');
+			assert.notEqual(notesInput.getAttribute('aria-required'), 'true');
+			assert.ok(edit.target.querySelector('[data-schema-field="input.statutory.CDAC.opted_out"]'));
+		})
+);
+
+it.live('discriminated JSON Schema oneOf compositions switch arms in edit mode', () =>
+	browser(async () => {
+		const schema: JsonSchema = {
+			oneOf: [
+				{
+					type: 'object',
+					required: ['kind', 'radius'],
+					properties: {
+						kind: { const: 'circle' },
+						radius: { type: 'number', default: 10 }
+					}
+				},
+				{
+					type: 'object',
+					required: ['kind', 'width'],
+					properties: {
+						kind: { const: 'box' },
+						width: { type: 'number', default: 5 }
+					}
+				}
+			]
+		};
+		const { target, changes } = await show({
+			schema,
+			initial: { kind: 'circle', radius: 12 },
+			mode: 'edit'
+		});
+		const switcher = element<HTMLElement>(target, '[data-structured-variant] [role=combobox]');
+		await pick(switcher, '1');
+		assert.deepEqual(changes.at(-1), { kind: 'box', width: 5 });
+	})
+);

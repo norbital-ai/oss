@@ -14,7 +14,6 @@ import {
 	outsideSource,
 	sourcePath,
 	sourceTree,
-	textAnswer,
 	truncatedNote
 } from './helpers.ts';
 import { GENERATED, HIT_CHARS, type AddTool, type ToolContext } from './types.ts';
@@ -51,11 +50,11 @@ export function bindSourceTools(
 		if (!files.includes(path))
 			return path !== '' && !files.some((file) => file.startsWith(`${path}/`))
 				? err(`File not found: ${i.path}`)
-				: textAnswer(directoryPage(path, files, i.offset, i.limit));
+				: ok(directoryPage(path, files, i.offset, i.limit));
 		const text = yield* Port.attempt('workspace.read', () => source.read(path));
 		return text === null
 			? err(`File not found: ${i.path}`)
-			: textAnswer(filePage(path, text, i.offset, i.limit));
+			: ok(filePage(path, text, i.offset, i.limit));
 	});
 
 	const sourceUnder = (within: string) =>
@@ -93,7 +92,7 @@ export function bindSourceTools(
 		if (i.count && found?.counts)
 			return ok({ matchingLines: found.counts.lines, matchingFiles: found.counts.files });
 		if (found !== undefined && !i.count)
-			return textAnswer(
+			return ok(
 				grepAnswer(
 					found.hits.filter((hit) => !GENERATED.test(hit.path)),
 					found.truncated
@@ -135,12 +134,12 @@ export function bindSourceTools(
 						matched = true;
 						continue;
 					}
-					if (hits.length === limit) return textAnswer(grepAnswer(hits, true));
+					if (hits.length === limit) return ok(grepAnswer(hits, true));
 					hits.push({ path, line: line + 1, text: value.slice(0, HIT_CHARS) });
 				}
 			}
 		}
-		return i.count ? ok({ matchingLines, matchingFiles }) : textAnswer(grepAnswer(hits, false));
+		return i.count ? ok({ matchingLines, matchingFiles }) : ok(grepAnswer(hits, false));
 	});
 
 	add(globSource, function* (i) {
@@ -159,7 +158,7 @@ export function bindSourceTools(
 					(i.hidden === true || !rest.split('/').some((part) => part.startsWith('.')))
 				);
 			});
-		return textAnswer(
+		return ok(
 			[
 				...(found.length === 0 ? ['No files found'] : found.slice(0, limit)),
 				...(found.length > limit ? ['', truncatedNote(limit)] : [])
@@ -176,6 +175,6 @@ export function bindSourceTools(
 		);
 		return shown.length === 0
 			? err(`${i.path}: no such directory: workspace_list_dir with no path shows the source.`)
-			: textAnswer(sourceTree(shown));
+			: ok(sourceTree(shown));
 	});
 }

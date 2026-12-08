@@ -12,6 +12,7 @@ import {
 	type HostApi,
 	type HostApiV1,
 	type HostApiV2,
+	type HostApiV3,
 	type Kernel,
 	membrane,
 	type Message
@@ -41,17 +42,17 @@ const CellApi = Schema.Struct({
 	activate: fn<HostApiV1['activate']>(),
 	branch: fn<HostApiV1['branch']>()
 });
-/** Native ESM `HOST_API` module export (HOST_API v2); the answers of its functions remain the release's own. */
-const EsmApi = Schema.Struct({
+/** Native ESM `HOST_API` module export (HOST_API v2 and v3); the answers of its functions remain the release's own. */
+const esmApiFields = {
 	...commonApiFields,
-	version: Schema.Literal(2),
 	cookie_site: fn<HostApiV2['cookie_site']>(),
 	codeModeLinter: Schema.optionalKey(fn<CodeModeLinter>()),
 	activate: fn<HostApiV2['activate']>(),
 	branch: fn<HostApiV2['branch']>()
-});
+};
 const decodeApi = Schema.decodeUnknownSync(CellApi);
-const decodeEsmApi = Schema.decodeUnknownSync(EsmApi);
+const decodeEsmApi = Schema.decodeUnknownSync(Schema.Struct({ ...esmApiFields, version: Schema.Literal(2) }));
+const decodeEsmApiV3 = Schema.decodeUnknownSync(Schema.Struct({ ...esmApiFields, version: Schema.Literal(3) }));
 const decodeVersion = Schema.decodeUnknownOption(Schema.Struct({ version: Schema.Number }));
 /** A cell or ESM release's declared `HOST_API` version, read before its api is decoded, so a host refuses another version by number. */
 export const cell_version = (decoded: unknown): number | undefined => {
@@ -65,6 +66,8 @@ export const cell_api = (decoded: unknown): HostApiV1 => {
 };
 /** Validates a v2 native ESM `HOST_API` module export as a `HostApiV2`. */
 export const esm_api = (raw: unknown): HostApiV2 => decodeEsmApi(raw);
+/** Validates a v3 native ESM `HOST_API` module export as a `HostApiV3`. */
+export const esm_api_v3 = (raw: unknown): HostApiV3 => decodeEsmApiV3(raw);
 
 // The context's own copy of what crosses in, so the cell's `instanceof` holds; what crosses out is `structuredClone`d.
 const COPY = new vm.Script(

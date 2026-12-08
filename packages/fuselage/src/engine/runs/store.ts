@@ -3,6 +3,7 @@ import { Clock, Deferred, Effect, Option, PubSub, Schema } from 'effect';
 import type { Authority } from '../contracts.ts';
 import { TURN_RUN } from '../agent/turns.ts';
 import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
+import { sql } from '../db/sql.ts';
 import { TenantDb } from '../db/tenant-db.ts';
 import type { makeParking } from '../parking.ts';
 import { Deadlines, Live, Manifest, RunEnds } from '../services.ts';
@@ -17,7 +18,13 @@ import { syncs_of } from '../sync/index.ts';
 
 /** How many queued runs of one platform automation a claim takes at once; they run one after another. */
 const PLATFORM_BATCH = 1000;
-const BootCheck = Schema.Struct({ dirty: Schema.Boolean, next: Schema.NullOr(Schema.String) });
+const BootCheck = Schema.Struct({
+	dirty: Schema.Boolean,
+	next: Schema.NullOr(Schema.String),
+	scope: Schema.NullOr(Schema.String)
+});
+/** The environment this database last served (`<tenant>/<environment>`): another one's copy holds that one's work in flight. */
+const SCOPE_KEY = 'runs.scope';
 const BootResult = Schema.Struct({
 	...CapturedResult.fields,
 	next: Schema.NullOr(Schema.String),
@@ -57,7 +64,7 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 			{ returning: 'id, automation, state, due_at' }
 		);
 	};
-	const boot = Effect.fn('Runs.boot')(function* (overran?: string) {
+	const boot = Effect.fn('Runs.boot')(function* (overran?: string, scope: string = '') {
 			const now = yield* Clock.currentTimeMillis,
 				nowIso = iso(now),
 				writeSyncs = [...syncs_of(m).values()].filter((s) => s.write),
@@ -77,12 +84,40 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 			const checkSelect = `(EXISTS (SELECT 1 FROM sys_run WHERE state = 'running')
 				OR EXISTS (SELECT 1 FROM sys_conversation c WHERE c.status = 'running' AND (c.run IS NOT NULL OR (c.lease_until < ${checkAt}::timestamptz AND NOT EXISTS (SELECT 1 FROM sys_run r WHERE r.automation = '${TURN_RUN}' AND r.state IN ('queued', 'running') AND r.input->>'conversation' = c.id::text))))
 				OR ${missingBackfill}) AS dirty,
-				least((SELECT min(due_at) FROM sys_run WHERE state = 'queued'), (SELECT min(due_at) FROM fus_timer))::text AS next`;
+				least((SELECT min(due_at) FROM sys_run WHERE state = 'queued'), (SELECT min(due_at) FROM fus_timer))::text AS next,
+				(SELECT value FROM sys_config WHERE key = '${SCOPE_KEY}') AS scope`;
 			const checked = yield* db.one(
 				BootCheck,
 				writeSyncs.length === 0 ? { text: `SELECT ${checkSelect}`, params: check.params } : check.sql(checkSelect)
 			);
-			if (Option.isSome(checked) && !checked.value.dirty) {
+			const held = Option.isSome(checked) ? checked.value.scope : null,
+				copied = scope !== '' && held !== null && held !== scope;
+			if (scope !== '' && held !== scope) {
+				// a copy of another environment: what ran or waited to answer there belongs to it, and stops here
+				if (copied) {
+					const c = new Chain(),
+						at = c.p(nowIso);
+					runPiece(c,
+						'inherited',
+						`UPDATE sys_run SET state = 'stopped', finished_at = ${at}::timestamptz, error = '{"code":"copied","message":"It was in flight in the environment this one was copied from, and goes on there."}'::jsonb
+						WHERE state = 'running' OR (state = 'queued' AND automation = '${TURN_RUN}')`,
+						{ returning: 'id' }
+					);
+					capturePiece(c,
+						'idled',
+						'sys_conversation',
+						`UPDATE sys_conversation c SET status = 'idle', lease_until = NULL WHERE c.status = 'running'`
+					);
+					yield* nativeCommit(db.write, live.publish, c, CapturedResult);
+				}
+				yield* db.write(
+					sql(
+						`INSERT INTO sys_config (key, value) VALUES ('${SCOPE_KEY}', $1) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+						scope
+					)
+				);
+			}
+			if (Option.isSome(checked) && !checked.value.dirty && !copied) {
 				yield* deadlines.settle(checked.value.next);
 				return [];
 			}

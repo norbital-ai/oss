@@ -1,18 +1,12 @@
 import { Validator } from '@cfworker/json-schema';
-import { Effect, Option, Predicate, Result, Schema } from 'effect';
-import {
-	FacilityFailure,
-	Port,
-	type PortFailure,
-	ToolView,
-	type WorkspacePort
-} from '@norbital-ai/host-api';
+import { Effect, Option, Result, Schema } from 'effect';
+import { FacilityFailure, type PortFailure, ToolView } from '@norbital-ai/host-api';
 import { sha256_hex } from '@norbital-ai/store';
 import { FOLDER_NOTES, role_at } from '../../../decl/layout.ts';
 import type { Json } from '../../../decl/values.ts';
 import { SYSTEM } from '../../../system/index.ts';
 import { actor_ref } from '../../access/actor.ts';
-import { outputsOf } from '../../access/authority.ts';
+import { outputsOf, readsAny, writable_columns } from '../../access/authority.ts';
 import { routesApproval } from '../../approvals/lock.ts';
 import type { Authority, Bindings, Outcome } from '../../contracts.ts';
 import { stableId } from '../../conversations/store.ts';
@@ -20,7 +14,8 @@ import type { EngineError } from '../../errors.ts';
 import { layered, type EngineManifest } from '../../manifest.ts';
 import type { Http } from '../../ports.ts';
 import { MODEL_FILES, type ToolAnswer } from '../ai.ts';
-import { BOUNDS, bound, localTime, size } from '../context.ts';
+import type { WorkspaceScope } from '../code-mode-lint.ts';
+import { localTime, size } from '../context.ts';
 import { isList, isObj } from '../json.ts';
 import type { AgentEngine as Engine } from '../index.ts';
 import { sourceLines, window } from '../ingest.ts';
@@ -36,6 +31,7 @@ import {
 	type ToolContext,
 	type Validators
 } from './types.ts';
+import { failedAnswer } from './jobs.ts';
 
 export const decodeView = Schema.decodeUnknownResult(ToolView);
 const decodeJson = Schema.decodeUnknownOption(Schema.Json);
@@ -47,7 +43,7 @@ export const err = (message: string): { result: Json } => ({ result: { error: me
 export const guard = (
 	work: Effect.Effect<ToolAnswer, EngineError | PortFailure>
 ): Effect.Effect<ToolAnswer> =>
-	work.pipe(Effect.catch((error) => Effect.succeed(err(error.message))));
+	work.pipe(Effect.catch((error) => Effect.succeed({ result: failedAnswer(error) })));
 
 const PACKAGES = ': installed packages are outside the workspace: workspace_lang reads their types.';
 
@@ -58,40 +54,6 @@ export const outsideSource = (asked: string, path: string): string | undefined =
 			? `${asked}: the build writes .norbital from your source (a model's binding from its +model.ts) and it is never read: workspace_lang reads its types.`
 			: undefined;
 
-export const documentAnswer = (answer: { readonly [key: string]: Json }, key: string): ToolAnswer => {
-	const value = answer[key],
-		text = typeof value === 'string' ? value : '',
-		room = BOUNDS.resultBytes - 2_000;
-	if (size(text) <= room) return { result: answer, bounded: true };
-	return {
-		result: { ...answer, [key]: text.slice(0, room) },
-		full: answer,
-		bounded: true
-	};
-};
-
-export type Clip = (v: Json, bytes: number) => Json;
-
-export const clipJson =
-	(call: string): Clip =>
-	(v, bytes) =>
-		size(v) <= bytes
-			? v
-			: `${JSON.stringify(v).slice(0, bytes)}... [clipped, ${size(v)} bytes; read_output { call: '${call}' } reads it whole]`;
-
-export const clippedView = (view: (clip: Clip) => Json, call: string): ToolAnswer => ({
-	result: bound(view(clipJson(call))),
-	full: view((v) => v),
-	bounded: true
-});
-
-export const textAnswer = (text: string): ToolAnswer => {
-	const room = BOUNDS.resultBytes - 2_000;
-	return size(text) <= room
-		? { result: text, bounded: true }
-		: { result: text.slice(0, room), full: text, bounded: true };
-};
-
 export const sourcePath = (path: string) => {
 	const parts: string[] = [];
 	for (const part of path.split('/'))
@@ -99,26 +61,6 @@ export const sourcePath = (path: string) => {
 		else if (part !== '' && part !== '.') parts.push(part);
 	return parts.join('/');
 };
-
-export const scriptRead = (
-	source: WorkspacePort,
-	input: unknown,
-	page: Effect.Effect<ToolAnswer>
-) =>
-	Effect.gen(function* () {
-		if (
-			!Predicate.isObject(input) ||
-			typeof input['path'] !== 'string' ||
-			input['offset'] !== undefined ||
-			input['limit'] !== undefined
-		)
-			return yield* page;
-		const path = sourcePath(input['path']),
-			content = path === '' ? null : yield* Port.attempt('workspace.read', () => source.read(path));
-		return content === null
-			? yield* page
-			: ok({ path, content, lines: sourceLines(content).length });
-	}).pipe(Effect.catch((failure) => Effect.succeed(err(failure.message))));
 
 export const truncatedNote = (shown: number) =>
 	`(Results are truncated: showing first ${shown} results. Consider using a more specific path or pattern.)`;
@@ -325,32 +267,11 @@ export const before = (text: string, separator: string) => {
 	return at < 0 ? text : text.slice(0, at);
 };
 
-export function skillOf(text: string): {
-	description: string;
-	body: string;
-	sections: string[];
-} {
+export function skillOf(text: string): { description: string; body: string } {
 	const fm = /^---\n([\s\S]*?)\n---\n?/.exec(text);
 	const description =
 		fm?.[1] === undefined ? '' : (/^description:\s*(.*)$/m.exec(fm[1])?.[1] ?? '').trim();
-	const body = fm === null ? text : text.slice(fm[0].length);
-	return {
-		description,
-		body,
-		sections: [...body.matchAll(/^##\s+(.+)$/gm)].flatMap((x) =>
-			x[1] === undefined ? [] : [x[1].trim()]
-		)
-	};
-}
-
-export function section(body: string, title: string): string | undefined {
-	const parts = body.split(/^(?=##\s)/m);
-	return parts.find(
-		(p) =>
-			before(p.replace(/^##\s+/, ''), '\n')
-				.trim()
-				.toLowerCase() === title.toLowerCase()
-	);
+	return { description, body: fm === null ? text : text.slice(fm[0].length) };
 }
 
 /**
@@ -397,6 +318,49 @@ export function mayDecide(m: Engine['manifest'], a: Authority): boolean {
 		Object.values(m.policies).some((policy) => Object.values(policy.grants).some(routesApproval))
 	);
 }
+
+/** A file sync this actor may run, with the modes it may run it in (`import` writes, `template` and `export` read). */
+export type FileSync = {
+	readonly model: string;
+	readonly sync: string;
+	readonly modes: readonly ('import' | 'template' | 'export')[];
+};
+
+/** The file syncs (`with: 'file'`) a member may run: import where they write the model, template and export where they read it. */
+export const fileSyncs = (m: EngineManifest, a: Authority): FileSync[] =>
+	a.actor.kind !== 'member'
+		? []
+		: Object.entries(m.exposures).flatMap(([model, spec]) =>
+				Object.entries(spec.syncs ?? {}).flatMap(([sync, entry]) => {
+					if (entry.with !== 'file') return [];
+					const grants = a.models[model];
+					const modes = [
+						...(a.admin || (grants?.create.length ?? 0) + (grants?.update.length ?? 0) > 0
+							? (['import'] as const)
+							: []),
+						...(readsAny(a, model) ? (['template', 'export'] as const) : [])
+					];
+					return modes.length === 0 ? [] : [{ model, sync, modes }];
+				})
+			);
+
+/** What the actor reaches of the workspace, as its Code Mode types and declarations show it (`workspaceTypes`). */
+export const workspaceScope = (
+	m: EngineManifest,
+	a: Authority,
+	acts: ReadonlyMap<string, Spec>,
+	syncs: readonly FileSync[]
+): WorkspaceScope => ({
+	outputs: (model) => readOutputs(m, a, model),
+	writable: (model) => {
+		const create = writable_columns(a, model, 'create'),
+			update = writable_columns(a, model, 'update');
+		return create === 'all' || update === 'all' ? 'all' : new Set([...create, ...update]);
+	},
+	acts: new Set(acts.keys()),
+	automations: new Set(a.automations),
+	syncs: new Set(syncs.map((one) => `${one.model}.${one.sync}`))
+});
 
 export function callablesFor(m: EngineManifest, a: Authority, identity = false): Map<string, Spec> {
 	const acts = new Map<string, Spec>();

@@ -160,6 +160,8 @@ const tool = <A, I>(
 		name: options.name,
 		description: options.description,
 		input: model_schema(options.input),
+		// a browser visit is data a script composes (open, read, follow): it lives in the Code Mode API
+		caller: 'script',
 		behavior: options.behavior,
 		...(options.read_only === undefined ? {} : { read_only: options.read_only }),
 		...(options.studio === undefined ? {} : { studio: options.studio }),

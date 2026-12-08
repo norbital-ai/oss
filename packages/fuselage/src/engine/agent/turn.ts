@@ -425,11 +425,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 					: []
 			);
 			const base = notes[0];
-			const rawCatalogueText = catalogueNote(toolset.index, notes.at(-1)?.index);
-			const catalogueText =
-				rawCatalogueText !== undefined && base === undefined && toolset.sdkPrompt !== undefined
-					? `${rawCatalogueText}\n\n[Code Mode]\n${toolset.sdkPrompt}`
-					: rawCatalogueText;
+			const catalogueText = catalogueNote(toolset.index, notes.at(-1)?.index);
 			if (catalogueText !== undefined)
 				rows = [
 					...rows,
@@ -441,15 +437,16 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 						}
 					})
 				];
-			// one list for the conversation: its audience's direct tools and the host's direct tools (all others ride `run_js`)
-			const offered = [...toolset.fixed, ...toolset.host];
+			// one list for the conversation: its audience's direct tools and the host's (the rest are the Code Mode API's)
+			const offered = toolset.direct;
 			const prefix: Pick<AiRequest, 'system' | 'tools'> = {
 				system: system({
 					envoy: envoy === undefined ? undefined : envoyName(envoy.name),
 					brief,
 					task: envoy?.task,
 					authors: ctx.draft !== undefined,
-					authority
+					authority,
+					api: toolset.api
 				}),
 				tools: offered.map(({ name, description, input }) => ({ name, description, input }))
 			};
@@ -661,6 +658,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 			// a turn taken over mid-work (its generation closed, its process died) goes on from its transcript and
 			// answers; its input was already consumed, so only a turn that had replied or was waiting on a card settles
 			if (admitted === 'takeover') {
+				yield* Effect.logWarning(`Agents: conversation ${id} was taken over after its turn's lease lapsed`);
 				for (const row of yield* store.unfinished(id))
 					if (row.role === 'tool')
 						current.replayed.add(stepKey(row.content.name, row.content.args));

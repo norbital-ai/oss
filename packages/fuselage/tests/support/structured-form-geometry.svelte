@@ -18,6 +18,13 @@
 			}
 		}
 	};
+	const withTable = {
+		code: 'CPF_SG',
+		tiers: [
+			{ band: '≤ 55', employee: 20, employer: 17 },
+			{ band: '55–60', employee: 17, employer: 15.5 }
+		]
+	};
 </script>
 
 <div class="p-6" data-geometry-harness>
@@ -49,6 +56,12 @@
 		<Section name="deep" title="Deep" icon="lucide:layers">
 			<div data-deep>
 				<StructuredData {ctx} name="deep" mode="view" kind={{ kind: 'json' }} value={nested} />
+			</div>
+		</Section>
+
+		<Section name="tabled" title="Scheme" icon="lucide:table">
+			<div data-tabled>
+				<StructuredData {ctx} name="tabled" mode="view" kind={{ kind: 'json' }} value={withTable} />
 			</div>
 		</Section>
 	</Stack>

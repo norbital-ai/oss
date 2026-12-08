@@ -478,9 +478,11 @@ export class RunHandlers extends Context.Service<RunHandlers, RunHandlersShape>(
 export type RunsShape = {
 	/**
 	 * A generation's recovery, run as it activates: the runs the previous one left `running` rerun (up to 3
-	 * leases), or fail `cpu_budget` with `overran` when it stopped past a unit's CPU budget; then `settle`.
+	 * leases), or fail `cpu_budget` with `overran` when it stopped past a unit's CPU budget; then `settle`. A database
+	 * that last served another environment than `scope` (a Studio preview's copy of live) holds that one's work in
+	 * flight: its runs and turns stop here, never rerun.
 	 */
-	readonly boot: (overran?: string) => Effect.Effect<readonly string[], EngineError>;
+	readonly boot: (overran?: string, scope?: string) => Effect.Effect<readonly string[], EngineError>;
 	/** One wake: claim every due run, run them, settle with the next due time. */
 	readonly tick: Effect.Effect<void, EngineError>;
 	/** A due notification for an existing wake; false leaves it for the host's next wake. */

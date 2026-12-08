@@ -360,7 +360,7 @@ describe('read_file', () => {
 					const refused = yield* ask('bob');
 					expect(refused.files ?? []).toHaveLength(0);
 					expect(JSON.stringify(refused.messages)).toContain(
-						"No file you can read has this id; a clipped result is read_output's."
+						"No file you can read has this id; a result the transcript cut is tools.read_output({ call })'s."
 					);
 				})
 			)

@@ -638,7 +638,7 @@
 			{ label: t('Cause'), value: words(one.cause) },
 			{ label: t('Status'), value: words(one.status) },
 			{ label: t('Due'), value: when(one.due_at) },
-			{ label: t('Started'), value: when(one.started) },
+			{ label: t('Last seen running'), value: one.alive_at === null ? undefined : when(one.alive_at) },
 			{ label: t('Attempts'), value: one.attempt_count },
 			{
 				label: t('Error'),

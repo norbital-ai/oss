@@ -58,7 +58,7 @@ export const agentphone: ChatPlatform<'webhook'> = {
 			account: agentId,
 			async deliver(request, body) {
 				const at = request.headers.get('x-webhook-timestamp') ?? '';
-				if (!fresh(at)) throw new Unverified('stale timestamp');
+				if (!fresh(at, 300, host.now?.())) throw new Unverified('stale timestamp');
 				signed(
 					request.headers.get('x-webhook-signature'),
 					`sha256=${hmac(webhookSecret, `${at}.${body}`, 'hex')}`

@@ -129,7 +129,6 @@ export type RunRow = {
 	attempt_count?: number;
 	result?: Value;
 	due_at?: string;
-	started?: string | null;
 };
 
 /** A decision on a request's current step (`approvals.decide`); a superseder's `approve` supersedes. */

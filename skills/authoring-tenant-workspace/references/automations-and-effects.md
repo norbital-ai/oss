@@ -1,6 +1,6 @@
 # Automations and effects
 
-Exact shapes: `Parameters<typeof import('@norbital-ai/fuselage').automation>[0]`, `AutomationCtx['ai']`, `EffectCtx`.
+Exact shapes: `Parameters<typeof import('@norbital-ai/fuselage').automation>[0]`, `AutomationCtx['ai']`, `EffectCtx`, and a send's or a request's payload through an integration `SendInput<'<integration>'>`, `RequestOf<'<integration>'>`.
 
 ## Effects & automations
 

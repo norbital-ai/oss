@@ -794,3 +794,27 @@ it('shows the per-run notification bell beside Stop only while running and toggl
 		});
 	});
 });
+
+it('keeps composer toolbar controls compact and uniform at narrow mobile widths', async () => {
+	await page.viewport(375, 760);
+	try {
+		await withPanel({ status: 'running' }, async (_host, { target }) => {
+			await type('check narrow layout');
+			const form = target.querySelector<HTMLFormElement>('[data-agent-composer] form');
+			const modeToggle = target.querySelector<HTMLButtonElement>('[data-agent-mode-toggle]');
+			const meter = target.querySelector<HTMLButtonElement>('[data-context-meter]');
+			const schedule = target.querySelector<HTMLButtonElement>('[data-agent-schedule]');
+			const notify = target.querySelector<HTMLButtonElement>('[data-agent-notify]');
+			if (!form || !modeToggle || !meter || !schedule || !notify) throw new Error('Missing composer controls');
+			const formRect = form.getBoundingClientRect();
+			for (const el of [modeToggle, meter, schedule, notify]) {
+				const rect = el.getBoundingClientRect();
+				expect(Math.round(rect.height)).toBeLessThanOrEqual(30);
+				expect(rect.right).toBeLessThanOrEqual(formRect.right + 1);
+			}
+			expect(modeToggle.getBoundingClientRect().width).toBeGreaterThan(modeToggle.getBoundingClientRect().height);
+		});
+	} finally {
+		await page.viewport(1280, 760);
+	}
+});

@@ -16,7 +16,7 @@ const run = (
 	cause: 'schedule',
 	trigger: null,
 	status: 'succeeded',
-	started: over.due_at,
+	alive_at: over.due_at,
 	progress: null,
 	error: null,
 	attempt_count: 1,

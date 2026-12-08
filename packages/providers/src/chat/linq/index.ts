@@ -1,7 +1,7 @@
 // iMessage and SMS through Linq, with Linq's own SDK. A webhook subscription must use `webhook_version: "2026-02-03"`
 // (`?version=2026-02-03` on its URL): only that version has `message.edited` and the payload parsed here. Linq sends no
 // delete event. `to:<handle>` is a person with no chat yet, since Linq creates a chat only with its first message.
-import { Schema } from 'effect';
+import { Effect, Schema } from 'effect';
 import { download as downloadFile } from '../http.ts';
 import type { UnwrapWebhookEvent } from '@linqapp/sdk/resources/webhooks';
 import type { ChatConnection, ChatPlatform, Incoming, IncomingFile } from '../adapter.ts';
@@ -131,12 +131,18 @@ export const linq: ChatPlatform<'history'> = {
 		const connection: ChatConnection<'history'> = {
 			account: numbers[0]?.phone_number ?? null,
 			async deliver(request, body) {
-				let event: UnwrapWebhookEvent;
-				try {
-					event = client.webhooks.unwrap(body, { headers: Object.fromEntries(request.headers) });
-				} catch {
-					throw new Unverified('bad signature');
-				}
+				const event: UnwrapWebhookEvent = await Effect.runPromise(
+					Effect.try({
+						try: () =>
+							client.webhooks.unwrap(body, { headers: Object.fromEntries(request.headers) }),
+						catch: (cause) => cause
+					}).pipe(
+						Effect.tapError((cause) =>
+							Effect.logWarning('[providers] Linq webhook verification failed', cause)
+						),
+						Effect.mapError((cause) => new Unverified('bad signature', 401, { cause }))
+					)
+				);
 				if (event.event_type === 'message.edited') {
 					const data = await Schema.decodeUnknownPromise(Edited)(event.data);
 					if (data.direction !== 'inbound') return nothing();

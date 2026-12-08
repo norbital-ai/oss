@@ -1,5 +1,6 @@
 // Liveblocks, through its Node SDK. A thread is a comment thread in a room: `room:thread`, a room id holding colons of
 // its own. An event names a comment and the comment is read back. A thread reads back whole, which is its history.
+import { Effect } from 'effect';
 import type { CommentBody, CommentData, WebhookEvent } from '@liveblocks/node';
 import type { ChatConnection, ChatPlatform, Incoming } from '../adapter.ts';
 import { nothing, PlatformError, Unverified } from '../adapter.ts';
@@ -80,12 +81,17 @@ export const liveblocks: ChatPlatform<'history'> = {
 		const connection: ChatConnection<'history'> = {
 			account: botUserId,
 			async deliver(request, body) {
-				let event: WebhookEvent;
-				try {
-					event = webhooks.verifyRequest({ headers: request.headers, rawBody: body });
-				} catch {
-					throw new Unverified('bad signature');
-				}
+				const event: WebhookEvent = await Effect.runPromise(
+					Effect.try({
+						try: () => webhooks.verifyRequest({ headers: request.headers, rawBody: body }),
+						catch: (cause) => cause
+					}).pipe(
+						Effect.tapError((cause) =>
+							Effect.logWarning('[providers] Liveblocks webhook verification failed', cause)
+						),
+						Effect.mapError((cause) => new Unverified('bad signature', 401, { cause }))
+					)
+				);
 				if (event.type === 'commentDeleted')
 					return {
 						messages: [

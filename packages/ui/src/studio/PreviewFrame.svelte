@@ -124,6 +124,8 @@
 			const started = Date.now();
 			loadState = { kind: 'loading', key, since: started, now: started };
 			if (src === null) return;
+			const controller = new AbortController();
+			let cancelled = false;
 			const clock = setInterval(() => {
 				if (loadState.kind === 'loading' && loadState.key === key) {
 					loadState = { ...loadState, now: Date.now() };
@@ -132,9 +134,13 @@
 			let retry: ReturnType<typeof setTimeout> | undefined;
 			// the address itself: an error status is a reason to show, except a busy host (503), which is waited out
 			// with the loading card up; a redirect (the hand-off) or a cross-origin address answers nothing readable
-			void fetch(src, { redirect: 'manual', credentials: 'include' }).then(
+			void fetch(src, {
+				redirect: 'manual',
+				credentials: 'include',
+				signal: controller.signal
+			}).then(
 				(response) => {
-					if (key !== loadKey) return;
+					if (cancelled || key !== loadKey) return;
 					if (response.status === 503) retry = setTimeout(() => reloads++, 5_000);
 					else if (response.status >= 400) {
 						loadState = {
@@ -145,7 +151,9 @@
 					}
 				},
 				(error: unknown) => {
-					if (key !== loadKey) return;
+					if (cancelled || key !== loadKey) return;
+					if ((error instanceof DOMException || error instanceof Error) && error.name === 'AbortError')
+						return;
 					loadState = {
 						kind: 'failed',
 						key,
@@ -154,6 +162,8 @@
 				}
 			);
 			return () => {
+				cancelled = true;
+				controller.abort();
 				clearInterval(clock);
 				clearTimeout(retry);
 			};

@@ -12,6 +12,8 @@ import { isObj } from './json.ts';
 import { SpendActor } from './settings.ts';
 import { DEFAULT_MODEL, type AgentConfig } from './shared.ts';
 import { AUTHORING_SKILLS } from './skills.ts';
+import { workspaceTypes } from './code-mode-lint.ts';
+import { callablesFor, workspaceScope } from './tools/helpers.ts';
 import { bindDescribeWorkspaceTool, bindSkillTool, readTool } from './tools/read.ts';
 import { bindSourceTools, visibleSource } from './tools/source.ts';
 import type { AddTool, ToolContext } from './tools/types.ts';
@@ -211,6 +213,10 @@ export function makeGuidePlanner(
 		});
 		const search = config.search;
 		const read = readTool({ engine: e, authority, bindings });
+		const types = workspaceTypes(
+			e.manifest,
+			workspaceScope(e.manifest, authority, callablesFor(e.manifest, authority), [])
+		);
 
 		const tools = collectReadOnlyTools((add) => {
 			bindDescribeWorkspaceTool(
@@ -223,7 +229,8 @@ export function makeGuidePlanner(
 					workspace: staff ? config.workspace : undefined
 				},
 				read,
-				add
+				add,
+				() => ({ signatures: types.signatures, of: (name) => types.slices.get(name) })
 			);
 			bindSourceTools(
 				{
@@ -250,7 +257,7 @@ export function makeGuidePlanner(
 
 		const targets = catalogue.map(({ id, label, parent }) => ({ id, label, parent }));
 		const prompt = JSON.stringify({
-			brief: m.agent.internal?.slice(0, 4000),
+			brief: m.agent.internal,
 			goal,
 			locale,
 			admin: authority.admin,

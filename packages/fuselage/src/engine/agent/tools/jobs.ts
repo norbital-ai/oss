@@ -2,7 +2,7 @@ import { Deferred, Effect, FiberMap, FiberSet, Option } from 'effect';
 import type { PortFailure, StudioRole, ToolBehavior } from '@norbital-ai/host-api';
 import type { Json } from '../../../decl/values.ts';
 import type { EngineError } from '../../errors.ts';
-import { bounded } from '../context.ts';
+import { bound } from '../context.ts';
 import { isObj } from '../json.ts';
 
 /** Long work: a host call past 30 s (at most 10 minutes), an ingest. */
@@ -12,6 +12,12 @@ export const jobId = () => globalThis.crypto.randomUUID().slice(0, 8);
 
 export const jobFailed = (result: Json): string | undefined =>
 	isObj(result) && typeof result['error'] === 'string' ? result['error'] : undefined;
+
+/** A failed call's answer: a host that could not serve it says so by code \`unavailable\`, as a host's refusal does. */
+export const failedAnswer = (error: EngineError | PortFailure): Json =>
+	error._tag === 'Unavailable'
+		? { error: error.message, code: 'unavailable' }
+		: { error: error.message };
 
 /**
  * A turn's jobs. Each finished job leaves one steering line, taken once at the start of the turn's next step (`take`)
@@ -91,7 +97,9 @@ export const jobs = Effect.fn('AgentTool.jobs')(function* (
 			if (o.alias !== undefined) options.watched?.add(o.alias);
 			const recorder = o.alias === undefined && o.reported === undefined ? options.record : undefined,
 				record = recorder === undefined ? undefined : yield* recorder.open(id, label);
-			const line = Effect.fnUntraced(function* (text: string) {
+			// a job's line enters the transcript bounded, and nothing else of its result is kept
+			const line = Effect.fnUntraced(function* (whole: string) {
+				const text = bound(whole, 'The rest of this job\'s result is not kept.');
 				if (recorder !== undefined && record !== undefined) {
 					const settled = yield* recorder.close(record, closed ? text : undefined).pipe(
 						Effect.tapCause(Effect.logWarning),
@@ -103,7 +111,7 @@ export const jobs = Effect.fn('AgentTool.jobs')(function* (
 				else yield* late([text]);
 			});
 			const run = work.pipe(
-				Effect.catch((error) => Effect.succeed<Json>({ error: error.message })),
+				Effect.catch((error) => Effect.succeed(failedAnswer(error))),
 				Effect.tap((value) =>
 					Effect.suspend(() => {
 						item.done = true;
@@ -114,7 +122,7 @@ export const jobs = Effect.fn('AgentTool.jobs')(function* (
 								(failed !== undefined
 									? `[job ${id} failed] ${label}: ${failed}`
 									: (o.done?.(id, value) ??
-										`[job ${id} done] ${label}: ${JSON.stringify(bounded(value).value)}`))
+										`[job ${id} done] ${label}: ${JSON.stringify(value)}`))
 						);
 					})
 				),

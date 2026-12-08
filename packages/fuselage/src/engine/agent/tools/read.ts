@@ -1,7 +1,6 @@
 import { Effect, Option, Predicate, Result, Schema } from 'effect';
-import * as EffectArray from 'effect/Array';
 import { AuditQuery, Port, SKILL_FILE, type PortFailure } from '@norbital-ai/host-api';
-import { describe_kind, kind_label, kind_signature } from '@norbital-ai/store/kind';
+import { describe_kind, kind_label } from '@norbital-ai/store/kind';
 import { EFFECT_VERBS } from '../../../decl/model.ts';
 import { driver_of } from '../../../decl/runtime/integration.ts';
 import type { Json } from '../../../decl/values.ts';
@@ -19,23 +18,20 @@ import { lower_read, readableBy } from '../../query/engine.ts';
 import { RUN_VIEW_COLUMNS, RunViewRow, run_view, visible_run_names } from '../../runs/rows.ts';
 import { materializeEach } from '../../runs/time.ts';
 import type { InferTool, ToolAnswer } from '../ai.ts';
-import { BOUNDS, bounded, size } from '../context.ts';
+import { size } from '../context.ts';
 import { isList, isObj } from '../json.ts';
 import { describeTool, HistoryRevisions, recordsTool, skillTool } from './definitions.ts';
 import {
 	before,
 	callablesFor,
-	clippedView,
-	documentAnswer,
 	err,
 	guard,
 	ok,
 	outputLayers,
 	readOutputs,
 	readPaths,
-	section,
 	skillOf,
-	textAnswer
+	type FileSync
 } from './helpers.ts';
 import {
 	APPROVE,
@@ -75,13 +71,6 @@ const MemberLabelRow = Schema.Struct({
 	id: Schema.String,
 	label: Schema.NullOr(Schema.String)
 });
-
-const uncursored = (v: Json): Json =>
-	!Predicate.isObject(v) || EffectArray.isArray<typeof v>(v)
-		? v
-		: 'rows' in v
-			? Object.fromEntries(Object.entries(v).filter(([k]) => k !== 'next'))
-			: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, uncursored(x)]));
 
 function searchOf(m: EngineManifest, model: string, readable: readonly string[]): Json {
 	const spec = m.models[model]?.search;
@@ -134,7 +123,8 @@ function fieldKinds(m: EngineManifest, path: string, output: string): Record<str
 	return Object.fromEntries(exposed(m, root, path, model, output).map((f) => [f, kind(f)]));
 }
 
-function shapeOf(m: EngineManifest, a: Authority, path: string, output = 'default'): Json {
+/** What a read root or layer path is to this actor beyond its fields (its declaration's): output, search, layers, writes. */
+function factsOf(m: EngineManifest, a: Authority, path: string, output = 'default'): Json {
 	const root = before(path, '.'),
 		model = layers(m)[root]?.[path] ?? root,
 		all = layered(m);
@@ -163,7 +153,6 @@ function shapeOf(m: EngineManifest, a: Authority, path: string, output = 'defaul
 		model,
 		...(output === 'default' ? {} : { output }),
 		...(outputs.length > 1 || outputs[0] !== output ? { outputs } : {}),
-		fields: kinds,
 		...(path.includes('.') ? {} : { search: searchOf(m, model, fields) }),
 		...(below.length === 0
 			? {}
@@ -204,13 +193,13 @@ function shapeOf(m: EngineManifest, a: Authority, path: string, output = 'defaul
 	};
 }
 
-const automationSignature = (m: EngineManifest, name: string) =>
-	`${name}(${Object.entries(m.automations[name]?.input ?? {})
-		.map(
-			([field, kind]) =>
-				`${field}${kind.optional ? '?' : ''}: ${kind.kind === 'rows' ? `rows<${kind.of}>` : kind_signature(kind)}`
-		)
-		.join(', ')})`;
+/** The checker's declarations as describe_workspace answers with them. */
+export type Declarations = {
+	/** Each automation's `run` input on one line (`WorkspaceTypes.signatures`). */
+	readonly signatures: ReadonlyMap<string, string>;
+	/** A name's declaration: a model's, an automation's, a file sync's or an MCP tool's (`declarationOf`). */
+	readonly of: (name: string) => string | undefined;
+};
 
 /** The base message catalogue's `'key': 'text'` pairs, read from its source. */
 export const messageCatalogue = (source: string | null): ReadonlyMap<string, string> =>
@@ -223,13 +212,14 @@ export const messageCatalogue = (source: string | null): ReadonlyMap<string, str
 /**
  * The workspace as a map, scoped to the caller: its basics, the apps they open (group ▸ app ▸ pages), the models they
  * read or write (description, outputs, writes, links, states, effects, syncs, search, notices) and the automations they
- * start (signature, description, trigger, agent use). `names` answers each named item in full: a model or layer with its
- * fields and your writes, an app, or an automation.
+ * start (signature, description, trigger, agent use). `names` answers each named item in full with its declaration: a
+ * model or layer path (with its search, layers and your writes), an app, an automation, a file sync or an MCP tool.
  */
 export function describeWorkspace(
 	m: EngineManifest,
 	a: Authority,
 	messages: ReadonlyMap<string, string>,
+	declarations: Declarations,
 	names: readonly string[] = [],
 	totals: ReadonlyMap<string, number> = new Map()
 ): string {
@@ -318,7 +308,7 @@ export function describeWorkspace(
 					? `at ${x.model}.${x.at}`
 					: `on ${x.model} ${(x.verbs ?? ['create', 'update', 'delete']).join('|')}`
 		);
-		return `${automationSignature(m, name)} "${spec.description}"${on.length === 0 ? '' : ` · ${on.join(', ')}`}${spec.agent === undefined ? '' : ` · agent ${spec.agent}`}`;
+		return `${declarations.signatures.get(name) ?? name} "${spec.description}"${on.length === 0 ? '' : ` · ${on.join(', ')}`}${spec.agent === undefined ? '' : ` · agent ${spec.agent}`}`;
 	};
 	const sections = {
 		app: { title: '# Apps (group ▸ app ▸ pages)', names: apps, render: app },
@@ -343,16 +333,21 @@ export function describeWorkspace(
 		const paths = readPaths(m, a);
 		return names
 			.map((name) => {
-				const shape =
-					paths.includes(name) || (a.admin && all.models[name] !== undefined)
-						? `\n${JSON.stringify(shapeOf(m, a, name, readOutputs(m, a, before(name, '.'))[0]))}`
-						: '';
-				const found = Object.values(sections).find((one) => one.names.includes(name));
-				return found !== undefined
-					? `${found.render(name)}${shape}`
-					: shape !== ''
-						? `${name}${shape}`
-						: `Nothing named ${name} that you can reach.`;
+				const root = before(name, '.');
+				const reached = paths.includes(name) || (a.admin && all.models[name] !== undefined);
+				const facts = reached
+					? JSON.stringify(factsOf(m, a, name, readOutputs(m, a, root)[0]))
+					: undefined;
+				// a layer path is declared by the model it reaches
+				const declaration = declarations.of(reached ? (layers(m)[root]?.[name] ?? root) : name);
+				const parts = [
+					Object.values(sections)
+						.find((one) => one.names.includes(name))
+						?.render(name),
+					facts,
+					declaration
+				].filter((part): part is string => part !== undefined);
+				return parts.length === 0 ? `Nothing named ${name} that you can reach.` : parts.join('\n');
 			})
 			.join('\n\n');
 	}
@@ -386,9 +381,8 @@ export function describeWorkspace(
 }
 
 /**
- * `read`: one read request, a layer map over the models and declared layers the actor may read, answered in
- * one engine read as the actor and bounded by the tool-result budget (a lone root's page keeps whole rows); `undefined` when nothing is
- * readable. What the bound cut stays readable with `read_output`.
+ * `read`: one read request, a layer map over the models and declared layers the actor may read, answered whole in one
+ * engine read as the actor (each root's page is its `limit`); `undefined` when nothing is readable.
  */
 export function readTool(x: ReadToolContext) {
 	const e = x.engine,
@@ -429,19 +423,7 @@ export function readTool(x: ReadToolContext) {
 		request: ReadRequestJson,
 		enrich: (full: Json) => Effect.Effect<Json, EngineError> = Effect.succeed
 	) {
-		const named = Object.keys(request).filter((path) => !path.includes('.'));
-		const single = named.length === 1 ? named[0] : undefined;
-		const pageOf = (v: Json): Json => (single !== undefined && isObj(v) ? (v[single] ?? null) : v);
-		const wrap = (v: Json): Json => (single === undefined ? v : { [single]: v });
-		return yield* Effect.gen(function* () {
-			const full = yield* Effect.flatMap(answer(request), enrich),
-				shown = bounded(pageOf(full));
-			return {
-				result: wrap(shown.kept === null ? shown.value : uncursored(shown.value)),
-				full,
-				bounded: true
-			} as const;
-		}).pipe(
+		return yield* Effect.map(Effect.flatMap(answer(request), enrich), (result) => ({ result })).pipe(
 			Effect.catch((failure) =>
 				Effect.gen(function* () {
 					if (!(failure instanceof FuselageError) || failure.code !== 'invalid')
@@ -597,7 +579,7 @@ const ledgerNode = <S extends Schema.Top & { readonly DecodingServices: never }>
 
 export function ledgerRoots(
 	x: ToolContext
-): { readonly [root: string]: (node: unknown, call: string) => Effect.Effect<ToolAnswer> } {
+): { readonly [root: string]: (node: unknown) => Effect.Effect<ToolAnswer> } {
 	const e = x.engine,
 		a = x.authority;
 	if (a.actor.kind !== 'member') return {};
@@ -609,11 +591,11 @@ export function ledgerRoots(
 		status: view.status === 'stopped' ? 'cancelled' : view.status,
 		cause: view.cause,
 		due: view.due_at,
-		started: view.started,
+		alive_at: view.alive_at,
 		finished: row.finished,
 		attempt_count: view.attempt_count
 	});
-	const runs = Effect.fn('AgentTool.runs')(function* (node: unknown, call: string) {
+	const runs = Effect.fn('AgentTool.runs')(function* (node: unknown) {
 		const i = yield* ledgerNode(RunsNode, '$runs', node);
 		const after = Option.getOrNull(decodeRunsAfter(i.after ?? ''));
 		if (i.after !== undefined && after === null)
@@ -669,48 +651,42 @@ export function ledgerRoots(
 										}))
 							)
 						);
-			return clippedView(
-				(clip) => ({
-					rows: [
-						{
-							...head(row, view),
-							progress: clip(view.progress, 2048),
-							error: clip(view.error, 4096),
-							...(view.detail !== 'full'
-								? {}
-								: {
-										input: clip(view.input, 4096),
-										result: clip(view.result ?? null, 4096),
-										attempts: view.attempts.map((attempt) => clip(attempt, 1024)),
-										logs: typeof lines === 'string' ? lines : lines.map((line) => clip(line, 1024))
-									})
-						}
-					],
-					next: null
-				}),
-				call
-			);
+			return ok({
+				rows: [
+					{
+						...head(row, view),
+						progress: view.progress,
+						error: view.error,
+						...(view.detail !== 'full'
+							? {}
+							: {
+									input: view.input,
+									result: view.result ?? null,
+									attempts: view.attempts,
+									logs: lines
+								})
+					}
+				],
+				next: null
+			});
 		}
 		const last = rows.length > limit ? rows[limit - 1] : undefined;
-		return clippedView(
-			(clip) => ({
-				rows: shown.map(({ row, view }) => ({
-					...head(row, view),
-					error:
-						view.error === null
-							? null
-							: {
-									code: view.error.code,
-									...('message' in view.error && view.error.message !== undefined
-										? { message: clip(view.error.message, 200) }
-										: {})
-								},
-					progress: clip(view.progress, 512)
-				})),
-				next: last === undefined ? null : JSON.stringify([last.due_at, last.id])
-			}),
-			call
-		);
+		return ok({
+			rows: shown.map(({ row, view }) => ({
+				...head(row, view),
+				error:
+					view.error === null
+						? null
+						: {
+								code: view.error.code,
+								...('message' in view.error && view.error.message !== undefined
+									? { message: view.error.message }
+									: {})
+							},
+				progress: view.progress
+			})),
+			next: last === undefined ? null : JSON.stringify([last.due_at, last.id])
+		});
 	});
 	const approvals = Effect.fn('AgentTool.approvals')(function* (node: unknown) {
 		const i = yield* ledgerNode(ApprovalsNode, '$approvals', node);
@@ -719,7 +695,7 @@ export function ledgerRoots(
 			next: null
 		});
 	});
-	const logs = Effect.fn('AgentTool.logs')(function* (node: unknown, call: string) {
+	const logs = Effect.fn('AgentTool.logs')(function* (node: unknown) {
 		const { level, after, limit: asked, ...rest } = yield* ledgerNode(LogsNode, '$logs', node);
 		const limit = Math.min(Math.max(1, asked ?? 50), 200);
 		const rows = yield* readLog(x.logs, {
@@ -729,22 +705,19 @@ export function ledgerRoots(
 			limit
 		});
 		const last = rows.length === limit ? rows.at(-1) : undefined;
-		return clippedView(
-			(clip) => ({
-				rows: rows.map((row) => ({
-					id: row.id,
-					at: row.at,
-					level: row.severity,
-					event: row.event,
-					invocation: row.invocation,
-					run: row.run,
-					conversation: row.conversation,
-					attributes: clip(row.attributes, 1024)
-				})),
-				next: last === undefined ? null : last.id
-			}),
-			call
-		);
+		return ok({
+			rows: rows.map((row) => ({
+				id: row.id,
+				at: row.at,
+				level: row.severity,
+				event: row.event,
+				invocation: row.invocation,
+				run: row.run,
+				conversation: row.conversation,
+				attributes: row.attributes
+			})),
+			next: last === undefined ? null : last.id
+		});
 	});
 	const audit = e.audit;
 	const trail =
@@ -759,9 +732,9 @@ export function ledgerRoots(
 						: ok({ rows: [event], next: null });
 				});
 	const guarded =
-		(work: (node: unknown, call: string) => Effect.Effect<ToolAnswer, EngineError | PortFailure>) =>
-		(node: unknown, call: string) =>
-			guard(work(node, call));
+		(work: (node: unknown) => Effect.Effect<ToolAnswer, EngineError | PortFailure>) =>
+		(node: unknown) =>
+			guard(work(node));
 	return {
 		$runs: guarded(runs),
 		$approvals: guarded(approvals),
@@ -873,45 +846,22 @@ export const withExtras = Effect.fn('AgentTool.readExtras')(function* (
 	return out;
 });
 
-const NOTE_FIELDS = 30;
-
-const toolLine = (tool: Pick<AgentTool, 'name' | 'description' | 'input'>) => {
-	const properties =
-		isObj(tool.input) && isObj(tool.input['properties']) ? tool.input['properties'] : {};
-	const required =
-		isObj(tool.input) && isList(tool.input['required']) ? tool.input['required'] : [];
-	const args = Object.entries(properties).map(([arg, schema]) => {
-		const type = isObj(schema) && typeof schema['type'] === 'string' ? schema['type'] : 'json';
-		return `${arg}${required.includes(arg) ? '' : '?'}: ${type}`;
-	});
-	return `${tool.name}(${args.join(', ')}) — ${before(tool.description, '\n').trim()}`;
-};
-
+/**
+ * The catalogue's lines by key, one per thing this actor may use: skills, models, native operations, automations (each
+ * with the `run` input the checker types, `signatures`), file syncs and MCP tools (each with its description's first line).
+ */
 export function catalogueIndex(
 	m: EngineManifest,
 	a: Authority,
 	skills: { readonly [name: string]: Skill },
 	mcp: readonly AgentTool[],
 	acts: ReadonlyMap<string, Spec>,
-	automations: readonly string[],
-	syncs: readonly {
-		readonly model: string;
-		readonly sync: string;
-		readonly kind: string;
-		readonly modes: readonly string[];
-	}[]
+	signatures: ReadonlyMap<string, string>,
+	syncs: readonly FileSync[]
 ): CatalogueIndex {
 	const index: { [key: string]: string } = {};
-	for (const [name, skill] of Object.entries(skills)) {
-		const own = skill.files.filter(
-			(f) => f !== 'SKILL.md' && !f.split('/').includes('node_modules')
-		);
-		const fileList =
-			own.length === 0
-				? ''
-				: ` [files: ${own.slice(0, 12).join(', ')}${own.length > 12 ? `, … +${own.length - 12}` : ''}]`;
-		index[`skill:${name}`] = `${name} — ${skillOf(skill.text).description}${fileList}`;
-	}
+	for (const [name, skill] of Object.entries(skills))
+		index[`skill:${name}`] = `${name} — ${skillOf(skill.text).description}`;
 	const roots = readPaths(m, a).filter((path) => !path.includes('.'));
 	const writes = new Map<string, string[]>();
 	for (const callable of acts.keys()) {
@@ -925,49 +875,45 @@ export function catalogueIndex(
 	for (const model of new Set([...roots, ...writes.keys()])) {
 		const outputs = roots.includes(model) ? readOutputs(m, a, model) : [],
 			fields = outputs[0] === undefined ? [] : Object.entries(fieldKinds(m, model, outputs[0]));
-		const shown = fields.slice(0, NOTE_FIELDS).map(([field, kind]) => `${field}: ${kind}`);
+		// every field the actor reads, system fields included: a field left off is one Norbius guesses or probes for
 		index[`model:${model}`] = [
-			`${model}(${shown.join(', ')}${fields.length > shown.length ? `, … ${fields.length - shown.length} more` : ''})`,
+			`${model}(${fields.map(([field, kind]) => `${field}: ${kind}`).join(', ')})`,
 			outputs.length === 1 && outputs[0] === 'default'
 				? ''
 				: ` reads ${outputs.join(', ') || 'none'}`,
 			writes.has(model) ? ` writes ${writes.get(model)?.join(', ')}` : ''
 		].join('');
 	}
-	for (const name of automations) {
-		const spec = m.automations[name];
-		if (spec !== undefined)
-			index[`automation:${name}`] =
-				`${automationSignature(m, name)} — ${before(spec.description, '\n').trim()}`;
-	}
+	for (const [name, signature] of signatures)
+		index[`automation:${name}`] = `${signature} — ${before(m.automations[name]?.description ?? '', '\n').trim()}`;
 	for (const sync of syncs)
-		index[`sync:${sync.model}.${sync.sync}`] =
-			`${sync.model}.${sync.sync} (${sync.kind}: ${sync.modes.join(', ')})`;
+		index[`sync:${sync.model}.${sync.sync}`] = `${sync.model}.${sync.sync} — ${sync.modes.join(' | ')}`;
 	if (a.admin)
 		index['native:workspace'] =
 			'Workspace display settings: read sys_workspace, then act sys_workspace.update with its id and revision to change name. Administrator only; no source change. Private sys_config is not an editable model.';
 	if (a.actor.kind === 'member' && readOutputs(m, a, 'sys_user').includes('personal'))
 		index['native:personal'] =
 			'Personal settings: read sys_user output personal (your id is actor.id), then act sys_user.update with its id and revision. preferences.appearance is light, dark or system; preferences.locale is en or zh; preferences.sounds is a boolean. Merge the existing preferences when changing a key. No source edit or browser tool is needed.';
-	for (const tool of mcp) index[`tool:${tool.name}`] = toolLine(tool);
+	for (const tool of mcp) index[`mcp:${tool.name}`] = `${tool.name} — ${before(tool.description, '\n').trim()}`;
 	return index;
 }
 
 const SECTIONS = [
-	['skill:', 'Skills (tools.skill reads one or several via requests)'],
-	['model:', 'Models (fields; reads and writes beyond the default)'],
+	['skill:', 'Skills (skill reads one)'],
+	['model:', 'Models (fields, besides id, revision, created_at, updated_at, created_by, updated_by on every model; reads and writes beyond the default)'],
 	['native:', 'Native operations'],
-	['automation:', 'Automations (tools.run({ automation, input }))'],
-	['sync:', 'Syncs (tools.sync)'],
-	['tool:', 'MCP Tools (tools.<name>(input) inside run_js)']
+	['automation:', 'Automations (tools.run)'],
+	['sync:', 'File syncs (tools.sync)'],
+	['mcp:', "MCP tools (tools.<name>; describe_workspace gives a tool's input)"]
 ] as const;
 
 const NOTE_CHANGES = 10;
 
 /**
- * The catalogue note: at a conversation's start (or after a compaction), every line but MCP tools (which ride the Code Mode
- * SDK block); after a merge, only what changed since the last note: added or changed lines, removed names, or counts past
- * `NOTE_CHANGES`; `undefined` when nothing changed since.
+ * The catalogue note: at a conversation's start (or after a compaction), every line; once it changes (a merge, a release,
+ * a change of the person's grants), only what changed
+ * since the last note: added or changed lines, removed names, or counts past `NOTE_CHANGES`; `undefined` when nothing
+ * changed since.
  */
 export function catalogueNote(
 	index: CatalogueIndex,
@@ -978,21 +924,17 @@ export function catalogueNote(
 			const lines = keys.filter((key) => key.startsWith(prefix)).map((key) => index[key] ?? '');
 			return lines.length === 0 ? [] : [`${title}:`, ...lines.map((line) => `- ${line}`)];
 		});
-	if (previous === undefined)
-		return [
-			'[Catalogue]',
-			...sec(Object.keys(index).filter((key) => !key.startsWith('tool:')))
-		].join('\n');
+	if (previous === undefined) return ['[Catalogue]', ...sec(Object.keys(index))].join('\n');
 	const changed = Object.keys(index).filter((key) => previous[key] !== index[key]);
 	const removed = Object.keys(previous).filter((key) => index[key] === undefined);
 	if (changed.length === 0 && removed.length === 0) return undefined;
 	const name = (key: string) => key.slice(key.indexOf(':') + 1);
 	if (changed.length + removed.length > NOTE_CHANGES) {
 		const added = changed.filter((key) => previous[key] === undefined).length;
-		return `[Catalogue changed by a merge] ${added} added, ${changed.length - added} changed, ${removed.length} removed: describe_workspace and skill read them.`;
+		return `[Catalogue changed] ${added} added, ${changed.length - added} changed, ${removed.length} removed: describe_workspace and skill read them.`;
 	}
 	return [
-		'[Catalogue changed by a merge]',
+		'[Catalogue changed]',
 		...sec(changed),
 		...(removed.length === 0 ? [] : [`Removed: ${removed.map(name).join(', ')}`])
 	].join('\n');
@@ -1005,7 +947,9 @@ export function bindDescribeWorkspaceTool(
 		};
 	},
 	read: ReturnType<typeof readTool>,
-	add: AddTool
+	add: AddTool,
+	/** The catalogue's declarations, read when a call asks (the catalogue binds its tools first). */
+	declarations: () => Declarations
 ): void {
 	const e = x.engine,
 		a = x.authority;
@@ -1054,12 +998,7 @@ export function bindDescribeWorkspaceTool(
 				: yield* read.run({
 						request: Object.fromEntries(roots.map((root) => [root, { limit: 1 }]))
 					});
-		const whole =
-			counted === undefined || !('result' in counted)
-				? undefined
-				: 'full' in counted
-					? counted.full
-					: counted.result;
+		const whole = counted === undefined || !('result' in counted) ? undefined : counted.result;
 		const totals = new Map(
 			roots.flatMap((root) => {
 				const total = isObj(whole) && isObj(whole[root]) ? whole[root]['total'] : undefined;
@@ -1070,6 +1009,7 @@ export function bindDescribeWorkspaceTool(
 			e.manifest,
 			a,
 			messageCatalogue(source),
+			declarations(),
 			names.filter((name) => name !== 'system'),
 			totals
 		);
@@ -1077,222 +1017,22 @@ export function bindDescribeWorkspaceTool(
 	});
 }
 
+/** `skill`: a skill's SKILL.md and the files it holds, or one of those files by its exact path. */
 export function bindSkillTool(skillsMap: ToolContext['skills'], add: AddTool): void {
-	const skills = Object.entries(skillsMap);
-	if (skills.length === 0) return;
-	type SkillReq = {
-		readonly name: string;
-		readonly section?: string | undefined;
-		readonly sections?: readonly string[] | undefined;
-		readonly file?: string | undefined;
-		readonly files?: readonly string[] | undefined;
-	};
-	const readOneSkill = Effect.fn('AgentTool.skillOne')(function* (req: SkillReq) {
-		const t = skills.find(([n]) => n === req.name)?.[1];
-		if (t === undefined)
-			return err(`No skill '${req.name}'. Skills: ${skills.map(([n]) => n).join(', ')}`);
-		const modes = [
-			req.file !== undefined,
-			req.files !== undefined,
-			req.section !== undefined,
-			req.sections !== undefined
-		].filter(Boolean).length;
-		if (modes > 1) return err('Give only one of section, sections, file, or files.');
-		const s = skillOf(t.text);
-		const own = t.files.filter(
-			(f) => f !== SKILL_FILE && !f.split('/').includes('node_modules')
-		);
-		const resolveSkillFile = (requested: string): string | undefined => {
-			if (t.files.includes(requested)) return requested;
-			const needle = requested.trim().toLowerCase();
-			return own.find(
-				(f) =>
-					f.toLowerCase() === needle ||
-					f.toLowerCase() === `references/${needle}` ||
-					f.toLowerCase() === `references/${needle}.md` ||
-					f.toLowerCase() === `${needle}.md`
-			);
-		};
-		if (req.files !== undefined) {
-			const unique = [...new Set(req.files)];
-			if (unique.length === 0)
-				return err(
-					`Give at least one file in ${req.name}. Files: ${own.slice(0, 50).join(', ')}`
-				);
-			const resolved: string[] = [];
-			const missing: string[] = [];
-			for (const requested of unique) {
-				const found = resolveSkillFile(requested);
-				if (found === undefined || found === SKILL_FILE) missing.push(requested);
-				else resolved.push(found);
-			}
-			if (resolved.length === 0)
-				return err(
-					`No file(s) ${missing.map((f) => `'${f}'`).join(', ')} in ${req.name}. Files: ${own.slice(0, 50).join(', ')}`
-				);
-			const decoder = new TextDecoder();
-			const loaded = yield* Effect.forEach(
-				resolved,
-				(file) =>
-					t.read(file).pipe(Effect.map((bytes) => ({ file, text: decoder.decode(bytes) }))),
-				{ concurrency: 'unbounded' }
-			);
-			return documentAnswer(
-				{
-					skill: req.name,
-					files: loaded.map(({ file }) => file),
-					...(missing.length === 0
-						? {}
-						: {
-								missing,
-								available: own.slice(0, 50)
-							}),
-					text: loaded.map(({ file, text }) => `<!-- ${file} -->\n${text}`).join('\n\n')
-				},
-				'text'
-			);
-		}
-		if (req.file !== undefined && req.file !== SKILL_FILE) {
-			const found = resolveSkillFile(req.file);
-			if (found === undefined || found === SKILL_FILE)
-				return err(
-					`No file '${req.file}' in ${req.name}. Files: ${own.slice(0, 50).join(', ')}`
-				);
-			const bytes = yield* t.read(found);
-			return documentAnswer({ file: found, text: new TextDecoder().decode(bytes) }, 'text');
-		}
-		const files = own.length === 0 ? {} : { files: own.slice(0, 50) };
-		if (req.sections !== undefined) {
-			const unique = [...new Set(req.sections)];
-			if (unique.length === 0)
-				return err(`Give at least one section in ${req.name}. Sections: ${s.sections.join(', ')}`);
-			const decoder = new TextDecoder();
-			const foundParts: { readonly key: string; readonly text: string }[] = [];
-			const missing: string[] = [];
-			for (const asked of unique) {
-				const part = section(s.body, asked);
-				if (part !== undefined) {
-					foundParts.push({ key: asked, text: part });
-					continue;
-				}
-				const refFile = resolveSkillFile(asked);
-				if (refFile !== undefined && refFile !== SKILL_FILE) {
-					const bytes = yield* t.read(refFile);
-					foundParts.push({ key: refFile, text: decoder.decode(bytes) });
-				} else missing.push(asked);
-			}
-			if (foundParts.length === 0)
-				return ok({
-					error: `No section(s) ${missing.map((m) => `'${m}'`).join(', ')} in ${req.name}.`,
-					sections: s.sections,
-					...files
-				});
-			return documentAnswer(
-				{
-					skill: req.name,
-					sections: foundParts.map((p) => p.key),
-					...(missing.length === 0 ? {} : { missing, available: s.sections }),
-					text: foundParts.map((p) => `<!-- ${p.key} -->\n${p.text}`).join('\n\n')
-				},
-				'text'
-			);
-		}
-		if (req.section === undefined) {
-			const parts = s.body.split(/^(?=##\s)/m);
-			let body = '',
-				shown = 0;
-			for (const part of parts) {
-				if (shown > 0 && size(body + part) > BOUNDS.resultBytes - 2000) break;
-				body += part;
-				shown++;
-			}
-			const rest = parts
-				.slice(shown)
-				.map((p) => /^##\s+(.+)$/m.exec(p)?.[1]?.trim())
-				.filter((name): name is string => name !== undefined);
-			return documentAnswer(
-				{
-					description: s.description,
-					sections: s.sections,
-					body,
-					...files,
-					...(rest.length === 0 ? {} : { more: `read each with section: ${rest.join(', ')}` })
-				},
-				'body'
-			);
-		}
-		const part = section(s.body, req.section);
-		if (part !== undefined) return textAnswer(part);
-		const refFile = resolveSkillFile(req.section);
-		if (refFile !== undefined && refFile !== SKILL_FILE) {
-			const bytes = yield* t.read(refFile);
-			return documentAnswer({ file: refFile, text: new TextDecoder().decode(bytes) }, 'text');
-		}
-		return ok({ error: `No section '${req.section}'.`, sections: s.sections, ...files });
-	});
-
+	const names = Object.keys(skillsMap);
+	if (names.length === 0) return;
 	add(skillTool, function* (i) {
-		if (i.requests !== undefined) {
-			if (
-				i.name !== undefined ||
-				i.section !== undefined ||
-				i.sections !== undefined ||
-				i.file !== undefined ||
-				i.files !== undefined
-			)
-				return err('Give either requests or name (not both).');
-			if (i.requests.length === 0)
-				return err(`Give at least one skill request. Skills: ${skills.map(([n]) => n).join(', ')}`);
-			if (i.requests.length === 1 && i.requests[0] !== undefined)
-				return yield* readOneSkill(i.requests[0]);
-			const answers = yield* Effect.forEach(
-				i.requests,
-				(req) => readOneSkill(req).pipe(Effect.map((answer) => ({ req, answer }))),
-				{ concurrency: 'unbounded' }
+		const skill = Object.hasOwn(skillsMap, i.name) ? skillsMap[i.name] : undefined;
+		if (skill === undefined) return err(`No skill '${i.name}'. Skills: ${names.join(', ')}`);
+		const files = skill.files.filter((f) => f !== SKILL_FILE && !f.split('/').includes('node_modules'));
+		if (i.file === undefined)
+			return ok(
+				files.length === 0
+					? skillOf(skill.text).body
+					: `${skillOf(skill.text).body}\n\nFiles: ${files.join(', ')}`
 			);
-			const blocks: string[] = [];
-			const items: Json[] = [];
-			for (const { req, answer } of answers) {
-				const payload =
-					'result' in answer
-						? 'full' in answer && answer.full !== undefined
-							? answer.full
-							: answer.result
-						: null;
-				if (typeof payload === 'string') {
-					items.push({ skill: req.name, ok: true });
-					blocks.push(
-						`<!-- skill:${req.name}${req.section ? `#${req.section}` : ''} -->\n${payload}`
-					);
-				} else if (isObj(payload) && typeof payload['error'] === 'string') {
-					items.push({ skill: req.name, error: payload['error'] });
-				} else if (isObj(payload)) {
-					const content =
-						typeof payload['text'] === 'string'
-							? payload['text']
-							: typeof payload['body'] === 'string'
-								? payload['body']
-								: JSON.stringify(payload);
-					items.push({
-						skill: req.name,
-						ok: true,
-						...(Array.isArray(payload['files']) ? { files: payload['files'] } : {}),
-						...(Array.isArray(payload['sections']) ? { sections: payload['sections'] } : {}),
-						...(Array.isArray(payload['missing']) ? { missing: payload['missing'] } : {})
-					});
-					blocks.push(`<!-- skill:${req.name} -->\n${content}`);
-				}
-			}
-			return documentAnswer({ items, text: blocks.join('\n\n') }, 'text');
-		}
-		if (i.name === undefined)
-			return err(`Give name or requests. Skills: ${skills.map(([n]) => n).join(', ')}`);
-		return yield* readOneSkill({
-			name: i.name,
-			section: i.section,
-			sections: i.sections,
-			file: i.file,
-			files: i.files
-		});
+		if (!files.includes(i.file))
+			return err(`No file '${i.file}' in ${i.name}. Files: ${files.join(', ') || 'none'}`);
+		return ok(new TextDecoder().decode(yield* skill.read(i.file)));
 	});
 }

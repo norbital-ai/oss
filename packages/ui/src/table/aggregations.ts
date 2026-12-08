@@ -1,3 +1,4 @@
+import { decimal_text } from '@norbital-ai/store/kind';
 import { BigDecimal, Option } from 'effect';
 import { format } from '../kinds/kind.js';
 
@@ -46,6 +47,8 @@ export type SumQuantityByUnitOptions = {
 	readonly unit_field?: string;
 	/** Maximum decimal places used when rounding each unit's total (default `3`). */
 	readonly scale?: number;
+	/** Override BCP 47 locale tag for number formatting; defaults to the table context locale. */
+	readonly locale?: string;
 };
 
 /** Options for `sum_number`. */
@@ -112,7 +115,7 @@ export function sum_money(
 		const parts: string[] = [];
 		for (const [currency, total] of totals) {
 			parts.push(
-				format({ kind: 'money', currency }, BigDecimal.format(total), {
+				format({ kind: 'money', currency }, decimal_text(total), {
 					...(locale === undefined ? {} : { locale }),
 					...(currency === '' ? {} : { currency })
 				})
@@ -134,7 +137,7 @@ export function sum_quantity_by_unit(
 ) => MatrixAggregationMetric | null {
 	const unitField = options?.unit_field ?? 'unit';
 	const scale = options?.scale ?? 3;
-	return (cells) => {
+	return (cells, context) => {
 		const totals = new Map<string, BigDecimal.BigDecimal>();
 		for (const { row, value } of cells) {
 			const qty = parseDecimal(value);
@@ -145,10 +148,14 @@ export function sum_quantity_by_unit(
 			totals.set(unit, prev === undefined ? qty : BigDecimal.sum(prev, qty));
 		}
 		if (totals.size === 0) return null;
+		const locale = options?.locale ?? context?.locale;
 		const parts: string[] = [];
 		for (const [unit, total] of totals) {
-			const formatted = BigDecimal.format(
-				BigDecimal.scale(BigDecimal.round(total, { scale }), scale)
+			const rounded = BigDecimal.scale(BigDecimal.round(total, { scale }), scale);
+			const formatted = format(
+				{ kind: 'decimal', scale },
+				decimal_text(rounded),
+				locale === undefined ? {} : { locale }
 			);
 			parts.push(unit === '' ? formatted : `${formatted} ${unit}`);
 		}
@@ -183,7 +190,7 @@ export function sum_number(
 			label,
 			value: format(
 				{ kind: 'decimal', scale: options?.scale ?? 0 },
-				BigDecimal.format(rounded),
+				decimal_text(rounded),
 				locale === undefined ? {} : { locale }
 			)
 		};

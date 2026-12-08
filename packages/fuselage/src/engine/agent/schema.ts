@@ -350,7 +350,7 @@ export const conversationRow = (r: typeof ConversationListRow.Type): { [k: strin
 	// archived by its owner: a live list drops it, the archived list shows it
 	archived: r['archived_at'] != null
 });
-/** A tool step's input or result as the panel shows it: at most 600 characters (the whole stays on the row for `read_output`). */
+/** A tool step's input or result as the panel shows it: at most 600 characters (the row keeps what the model took). */
 export const clip = (v: Json | undefined, max = 600): string => {
 	const s = typeof v === 'string' ? v : JSON.stringify(v ?? null);
 	return s.length <= max ? s : `${s.slice(0, max - 1)}…`;
@@ -583,7 +583,7 @@ export function transcriptRow(r: MessageRow, staff: boolean, thread: boolean): A
 			typeof stepOutcomeSource['goal'] === 'string'
 				? stepOutcomeSource['goal']
 				: undefined,
-		// a source edit's compact diffs, kept whole for the panel while the result itself may be clipped
+		// a source edit's compact diffs, kept whole for the panel while the result itself may be bounded
 		changes = changesOf(step);
 	return {
 		id: r.id,

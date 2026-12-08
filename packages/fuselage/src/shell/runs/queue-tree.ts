@@ -123,7 +123,7 @@ export function conversationParentKey(c: AgentConversation): string | null {
 	return null;
 }
 
-const runAt = (r: RunView): string => r.started ?? r.due_at;
+const runAt = (r: RunView): string => r.alive_at ?? r.due_at;
 
 /**
  * Joins runs and workspace conversations into root-grouped causation trees.

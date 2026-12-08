@@ -50,9 +50,6 @@ export const TEXT_FIRST_BYTES = 16 * 1024 * 1024;
 /** `describe_workspace`'s whole map is at most this many bytes; past it, items are named for a call with `names`. */
 export const OVERVIEW_BYTES = 12_000;
 
-/** The tools one request may carry: OpenAI-compatible APIs (DeepSeek's among them) take at most 128 functions. */
-export const TOOLS_PER_REQUEST = 128;
-
 export const VERBS = ['create', 'update', 'delete', 'import'] as const;
 export const APPROVE = 'approvals.decide';
 export const AUTOMATION = 'automation';
@@ -78,14 +75,13 @@ export const TILES = [
 export const REJECTED = {
 	unsupported: 'providers take 1 to 64 of A-Z, a-z, 0-9, _ and -',
 	native: 'a native tool holds that name',
-	shared: 'another contributed tool takes that name too',
-	limit: `a request carries at most ${TOOLS_PER_REQUEST} tools; MCP tools fill what is left in name order`
+	shared: 'another contributed tool takes that name too'
 } as const;
 
 export class ToolRejected extends Schema.TaggedError<ToolRejected>()('ToolRejected', {
 	/** The provider-visible name it would have had. */
 	tool: Schema.String,
-	reason: Schema.Literals(['unsupported', 'native', 'shared', 'limit']),
+	reason: Schema.Literals(['unsupported', 'native', 'shared']),
 	message: Schema.String
 }) {}
 
@@ -103,7 +99,7 @@ export type HostGives = { readonly source: boolean; readonly delegation: boolean
 
 export type Spec = { confirm?: true };
 
-/** The catalogue note's lines by key: `skill:`, `model:`, `automation:`, `sync:`, `act:` and `tool:` (an MCP tool). */
+/** The catalogue note's lines by key: `skill:`, `model:`, `native:`, `automation:`, `sync:` (a file sync) and `mcp:`. */
 export type CatalogueIndex = { readonly [key: string]: string };
 
 // fuselage-check:allow flat-optional-bag -- mode is turn mode orthogonal to optional host ports and turn metadata
@@ -173,8 +169,8 @@ export type ToolContext = {
 	ask(question: AgentQuestion): boolean;
 	/** An instance's history, newest first before `before`. */
 	messages(o: { limit: number; before?: number }): Effect.Effect<readonly MessageRow[], EngineError>;
-	/** The whole output of a clipped call; `null` names the latest clipped call. */
-	output(callId: string | null): Effect.Effect<Json | undefined, EngineError>;
+	/** The whole result of a call the transcript cut (`bound`); `undefined` when that call's result went in whole. */
+	output(callId: string): Effect.Effect<Json | undefined, EngineError>;
 	history(query: string, scope: 'this' | 'mine', limit: number): Effect.Effect<Json, EngineError>;
 	/** Ends once input waits for this conversation: a `wait` gives way to it, so the step ends and the next takes it. */
 	heard: Effect.Effect<void, EngineError>;
@@ -195,11 +191,14 @@ export type ToolContext = {
 	};
 };
 
-/** One catalogue tool as the loop treats it: its Studio role, and whether its answer depends only on its arguments within a turn (the same call again straight after is not run). */
+/** One catalogue tool as the loop treats it: where the agent calls it (`HostTool.caller`), its Studio role and its behavior. */
 export type AgentTool = {
 	readonly name: string;
 	readonly description: string;
 	readonly input: Json;
+	/** Its answer's JSON Schema (`HostTool.output`), when it declares one. */
+	readonly output?: Json;
+	readonly caller: HostTool['caller'];
 	readonly studio?: StudioRole;
 	readonly behavior: ToolBehavior;
 };
@@ -214,23 +213,19 @@ export type BoundTool = {
 	readonly tool: AgentTool;
 	/** A host tool's `view` (`HostTool.view`): its own code, so its answer is decoded. */
 	readonly view?: (input: Json) => unknown;
-	/** Whether a script's `tool()` reaches it (`ToolPolicy.scripts`). */
-	readonly scripts: boolean;
 	readonly run: (input: unknown, callId: string) => Effect.Effect<ToolAnswer, Error>;
 };
 
 /** This step's offered tools and their decoded calls, run as the current actor. */
 export type Catalogue = {
-	/** The audience's fixed tools, the host's, and the workspace's MCP tools as they are now. */
-	readonly fixed: readonly AgentTool[];
-	readonly host: readonly AgentTool[];
-	readonly mcp: readonly AgentTool[];
-	/** What this step may call. */
+	/** The model's own tool calls (`tools[]`): the audience's direct tools and the host's. */
+	readonly direct: readonly AgentTool[];
+	/** The Code Mode API of this audience and host, for the system prompt: each script tool's declaration and doc. */
+	readonly api: string;
+	/** What this step may call, directly or in a script. */
 	readonly available: readonly AgentTool[];
-	/** The catalogue note's lines by key (`catalogueNote`): skills, models, automations, syncs and MCP tools. */
+	/** The catalogue note's lines by key (`catalogueNote`): skills, models, automations, file syncs and MCP tools. */
 	readonly index: CatalogueIndex;
-	/** In Code Mode v1, the typed SDK summary appended to the catalogue note. */
-	readonly sdkPrompt?: string | undefined;
 	readonly presentation: (name: string, input: Json) => ToolPresentation;
 	/** A refused input (closed: an unknown key is a wrong call) or a failure is the model's answer, never the turn's. */
 	readonly run: (name: string, input: unknown, callId: string) => Effect.Effect<ToolAnswer>;
@@ -239,11 +234,10 @@ export type Catalogue = {
 export type ToolPolicy = {
 	readonly audiences?: readonly Audience[];
 	readonly child?: false;
-	readonly scripts?: false;
 	readonly needs?: 'source' | 'delegation';
 };
 
-export type ToolDefinition<A> = Pick<AgentTool, 'name' | 'description' | 'input' | 'behavior'> &
+export type ToolDefinition<A> = Pick<AgentTool, 'name' | 'description' | 'input' | 'output' | 'caller' | 'behavior'> &
 	ToolPolicy & {
 		readonly decode: (input: unknown, options?: SchemaAST.ParseOptions) => Effect.Effect<A, Schema.SchemaError>;
 	};

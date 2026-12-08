@@ -164,3 +164,36 @@ it('built-in aggregators are contravariantly assignable to typed SelectionMatrix
 		value: '3.14'
 	});
 });
+
+it('formats huge values without scientific notation and applies locale grouping to sum_quantity_by_unit', () => {
+	assert.deepEqual(
+		sum_number('Huge')([{ row: {}, value: '10000000000000000000000' }], { locale: 'en-US' }),
+		{ label: 'Huge', value: '10,000,000,000,000,000,000,000' }
+	);
+	assert.deepEqual(
+		sum_money('Huge', { currency: 'USD' })([{ row: {}, value: '10000000000000000000000' }], {
+			locale: 'en-US'
+		}),
+		{ label: 'Huge', value: 'USD 10,000,000,000,000,000,000,000.00' }
+	);
+	assert.deepEqual(
+		sum_quantity_by_unit('Qty')(
+			[
+				{ row: { unit: 'kg' }, value: '6000' },
+				{ row: { unit: 'kg' }, value: '4000' }
+			],
+			{ locale: 'en-US' }
+		),
+		{ label: 'Qty', value: '10,000 kg' }
+	);
+	assert.deepEqual(
+		sum_quantity_by_unit('Qty')(
+			[
+				{ row: { unit: 'kg' }, value: '10000.5' },
+				{ row: { unit: 't' }, value: '10000000000000000000000' }
+			],
+			{ locale: 'de-DE' }
+		),
+		{ label: 'Qty', value: '10.000,5 kg · 10.000.000.000.000.000.000.000 t' }
+	);
+});

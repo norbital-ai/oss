@@ -1,10 +1,10 @@
 // Step tool-call execution: running/settled rows, replay and repeat-failure skips, confirmation cards, question replies and turn guards.
-import { Clock, Effect, Option, Schema } from 'effect';
+import { Clock, Effect } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import type { EngineError } from '../errors.ts';
 import type { ToolAnswer } from './ai.ts';
 import { permissionScopeOf } from './code-mode-lint.ts';
-import { bounded, storedToolResult } from './context.ts';
+import { bound, wholeResult } from './context.ts';
 import { isObj } from './json.ts';
 import type { AgentStore } from './messages.ts';
 import {
@@ -29,7 +29,6 @@ import type { catalogue } from './tools.ts';
 import type { TurnIo } from './turn-io.ts';
 
 const PARALLEL_CONCURRENCY = 6;
-const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 /** Pure read-only tools that never mutate state, trigger confirmations, or pause the turn. */
 const PARALLEL_READS: ReadonlySet<string> = new Set([
 	'workspace_read',
@@ -159,7 +158,7 @@ export const makeExecuteCalls = (deps: TurnCallsDeps) => {
 			if (tool === undefined)
 				return {
 					result: {
-						error: toolset.available.some((t) => t.name === call.name)
+						error: toolset.available.some((t) => t.name === call.name && t.caller === 'script')
 							? `'${call.name}' runs inside run_js: await tools.${call.name}(input).`
 							: `No tool '${call.name}'.`
 					}
@@ -265,29 +264,19 @@ export const makeExecuteCalls = (deps: TurnCallsDeps) => {
 						}
 					}
 				} else clearToolFailures(current.failures, call.name); // only this tool's progress clears its earlier failures
-				// the model sees a bounded result; a clipped one keeps the whole output for `read_output`
-				const own = 'bounded' in answer && answer.bounded === true,
-					whole = own && answer.full !== undefined ? answer.full : result,
-					shown = own ? result : bounded(result).value;
-				const stored = storedToolResult(call.id, shown, whole);
-				const parsedResult =
-					typeof result === 'string'
-						? Option.getOrUndefined(
-								decodeJsonText(
-									result.split(/\n\n(?:Warnings|Logs):\n/, 1)[0] ?? result
-								)
-							)
-						: result;
+				// the transcript takes the result within its bound; a cut one keeps the whole for `read_output`
+				const shown = bound(result, wholeResult(call.id));
+				// a live approval card is a direct call's (`workspace_merge`, `workspace_rollback`): its result names it
 				const approvalId =
 					conv.parent === null &&
-					isObj(parsedResult) &&
-					isObj(parsedResult['approval']) &&
-					typeof parsedResult['approval']['id'] === 'string'
-						? parsedResult['approval']['id']
+					isObj(result) &&
+					isObj(result['approval']) &&
+					typeof result['approval']['id'] === 'string'
+						? result['approval']['id']
 						: undefined;
 				yield* finish(
-					stored.result,
-					stored.full === undefined ? null : { tag: 'output', full: stored.full },
+					shown,
+					shown === result ? null : { tag: 'output', full: result },
 					{},
 					answer.trace,
 					approvalId === undefined ? undefined : { approval_id: approvalId }

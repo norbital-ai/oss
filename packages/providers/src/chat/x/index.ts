@@ -26,7 +26,7 @@ type Settings = Readonly<Record<string, string>>;
 /** An account's signed calls to the X API. A refusal is a `PlatformError`. */
 export const xApi = async (
 	{ apiKey = '', apiSecret = '', accessToken = '', accessTokenSecret = '' }: Settings,
-	host: Pick<ChatHost, 'fetch'>
+	host: Pick<ChatHost, 'fetch' | 'now'>
 ) => {
 	const { OAuth1 } = await import('@xdevplatform/xdk');
 	const oauth = new OAuth1({
@@ -52,7 +52,7 @@ export const xApi = async (
 		throw new PlatformError(
 			`${method} ${path} answered ${response.status}`,
 			response.status,
-			reset > 0 ? Math.max(0, reset * 1000 - Date.now()) : undefined
+			reset > 0 ? Math.max(0, reset * 1000 - (host.now?.() ?? Date.now())) : undefined
 		);
 	};
 	return {

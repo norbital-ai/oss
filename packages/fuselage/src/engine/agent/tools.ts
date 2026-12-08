@@ -3,18 +3,13 @@
 import { Effect, Option, Result, Schema } from 'effect';
 import { Port } from '@norbital-ai/host-api';
 import type { Json } from '../../decl/values.ts';
-import { readsAny } from '../access/authority.ts';
 import { confirmed_send } from '../conversations/status.ts';
 import type { EngineError } from '../errors.ts';
 import { layered } from '../manifest.ts';
 import { lower_read } from '../query/engine.ts';
 import { row as systemRow } from '../system/rows.ts';
 import { ToolAnswer } from './ai.ts';
-import {
-	buildSdkDeclarations,
-	CODE_MODE_DIRECT_TOOLS,
-	CODE_MODE_SCRIPT_EXCLUDED
-} from './code-mode-lint.ts';
+import { checkerDts, codeModeApi, toolDeclaration, workspaceTypes } from './code-mode-lint.ts';
 import { hiddenEditToolsForModel } from './model-policy.ts';
 import { filesOf } from './context.ts';
 import { isList, isObj } from './json.ts';
@@ -40,12 +35,14 @@ import {
 	callablesFor,
 	decodeView,
 	err,
+	fileSyncs,
 	guard,
 	ok,
 	readOutputs,
 	receipt,
 	requestId,
-	sweeping
+	sweeping,
+	workspaceScope
 } from './tools/helpers.ts';
 import { bindContributedTools } from './tools/host.ts';
 import { jobFailed } from './tools/jobs.ts';
@@ -64,9 +61,6 @@ import {
 	APPROVE,
 	AUTOMATION,
 	CLOSED,
-	REJECTED,
-	TOOLS_PER_REQUEST,
-	ToolRejected,
 	type AddTool,
 	type AgentTool,
 	type BoundTool,
@@ -90,7 +84,6 @@ export {
 	RunInput,
 	TEXT_FIRST_BYTES,
 	ToolJson,
-	TOOLS_PER_REQUEST,
 	WriteInput,
 	type AgentTool,
 	type AttachmentPort,
@@ -129,12 +122,11 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 
 	const add: AddTool = (definition, handler, meta = {}, destination = entries) => {
 		if (!offers(definition, x.audience, x.child, has)) return;
-		const { name, description, input, behavior } = definition;
+		const { name, description, input, output, behavior } = definition;
 		const { view, ...shown } = meta;
 		destination.set(name, {
-			tool: { name, description, input, behavior, ...shown },
+			tool: { name, description, input, ...(output === undefined ? {} : { output }), caller: definition.caller, behavior, ...shown },
 			...(view === undefined ? {} : { view }),
-			scripts: definition.scripts !== false,
 			run: (given, callId) =>
 				definition.decode(given, { ...CLOSED, errors: 'all' }).pipe(
 					Effect.mapError(
@@ -164,7 +156,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 	const read = readTool(x);
 	const ledgers = ledgerRoots(x);
 	if (read !== undefined || Object.keys(ledgers).length > 0)
-		add(agentReadTool, function* ({ request }, call) {
+		add(agentReadTool, function* ({ request }) {
 			const roots = Object.entries(request);
 			const ledger = roots.filter(([root]) => root.startsWith('$'));
 			const asked = Object.fromEntries(
@@ -206,33 +198,27 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 						: yield* read.run({ request: asked }, (full) => withExtras(x, full, extras));
 			const answers = yield* Effect.forEach(ledger, ([root, node]) =>
 				Effect.map(
-					ledgers[root]?.(node, call) ?? Effect.succeed<ToolAnswer>(err(`No '${root}'.`)),
+					ledgers[root]?.(node) ?? Effect.succeed<ToolAnswer>(err(`No '${root}'.`)),
 					(answer) => [root, answer] as const
 				)
 			);
-			if (records === undefined && answers.length === 1 && answers[0] !== undefined)
-				return answers[0][1];
 			const failed = [records, ...answers.map(([, answer]) => answer)].find(
 				(answer) => answer !== undefined && 'result' in answer && jobFailed(answer.result) !== undefined
 			);
 			if (failed !== undefined) return failed;
-			const part = (answer: ToolAnswer | undefined, key: 'result' | 'full'): Json =>
-				answer === undefined || !('result' in answer)
-					? null
-					: key === 'full' && answer.full !== undefined
-						? answer.full
-						: answer.result;
-			const merge = (key: 'result' | 'full'): Json => {
-				const base = part(records, key);
-				return {
-					...(isObj(base) ? base : {}),
-					...Object.fromEntries(answers.map(([root, answer]) => [root, part(answer, key)]))
-				};
-			};
-			return { result: merge('result'), full: merge('full'), bounded: true };
+			const part = (answer: ToolAnswer | undefined): Json =>
+				answer === undefined || !('result' in answer) ? null : answer.result;
+			const base = part(records);
+			return ok({
+				...(isObj(base) ? base : {}),
+				...Object.fromEntries(answers.map(([root, answer]) => [root, part(answer)]))
+			});
 		});
 
-	bindDescribeWorkspaceTool(x, read, add);
+	// the catalogue's declarations, read when describe_workspace is called (they are set once every tool is bound)
+	let declarations = new Map<string, string>(),
+		signatures: ReadonlyMap<string, string> = new Map();
+	bindDescribeWorkspaceTool(x, read, add, () => ({ signatures, of: (name) => declarations.get(name) }));
 
 	add(walkthroughTool, function* (i) {
 		if (
@@ -253,28 +239,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 		return ok({ walkthrough: true, goal });
 	});
 
-	const sync_controls =
-		a.actor.kind !== 'member'
-			? []
-			: Object.entries(e.manifest.exposures).flatMap(([model, spec]) =>
-					Object.entries(spec.syncs ?? {}).flatMap(([sync, entry]) => {
-						if (entry.with === 'file') {
-							const grants = a.models[model];
-							const modes = [
-								...(a.admin || (grants?.create.length ?? 0) + (grants?.update.length ?? 0) > 0
-									? ['import']
-									: []),
-								...(readsAny(a, model) ? ['template', 'export'] : [])
-							];
-							return modes.length === 0 ? [] : [{ model, sync, kind: 'file', modes }];
-						}
-						return entry.read === true &&
-							readsAny(a, model) &&
-							(a.admin || a.capabilities.syncs.includes(`${model}.${sync}`))
-							? [{ model, sync, kind: 'remote', modes: ['read'] }]
-							: [];
-					})
-				);
+	const file_syncs = fileSyncs(e.manifest, a);
 
 	const withFileRefs = Effect.fn('AgentTool.fileRefs')(function* (callable: string, input: Json) {
 		const dot = callable.lastIndexOf('.'),
@@ -387,7 +352,8 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 			}
 			if (unattended) return noCard('start an automation');
 			if (x.inApp && !x.approved('run', i)) return { confirm: true, input: i } as const;
-			const answer = yield* perform(x, 'run', i, id);
+			// a start from a script records the conversation that made it, so the run nests under it
+			const answer = yield* perform(x.inApp ? { ...x, agent: { conversation: x.conv.id } } : x, 'run', i, id);
 			return ok(yield* runJob(x.jobs, e, a, `${AUTOMATION}.${i.automation}`, answer));
 		});
 
@@ -473,14 +439,14 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 			return ok(answer);
 		});
 
-	if (agent && sync_controls.length > 0)
+	if (agent && file_syncs.length > 0)
 		add(syncTool, function* (i, id) {
-			if (!sync_controls.some((entry) => entry.model === i.model && entry.sync === i.sync))
+			if (!file_syncs.some((entry) => entry.model === i.model && entry.sync === i.sync))
 				return err(
-					'You may not use this sync. Read describe_workspace for your native sync controls.'
+					`You may not run ${i.model}.${i.sync}. Your file syncs: ${file_syncs.map((one) => `${one.model}.${one.sync}`).join(', ')}`
 				);
 			const automation = `${i.model}.sync.${i.sync}`,
-				input = i.input ?? {};
+				input = i.input;
 			const run = requestId(x, id, i.key);
 			const outcome = yield* e.calls.sync_control({
 				model: i.model,
@@ -713,12 +679,12 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 	bindRuntimeTools(x, add, hold, {
 		agent,
 		staff,
-		source,
 		skills: Object.entries(x.skills),
 		entries,
 		mcpEntries,
 		getSelf: () => self,
-		getSdkDts: () => sdkDts
+		getSdkDts: () => sdkDts,
+		declarationOf: (name) => declarations.get(name)
 	});
 
 	const encodeAnswer = Schema.encodeUnknownEffect(ToolAnswer);
@@ -760,69 +726,44 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 		staff
 	);
 
-	const fixed = fixedTools(x.audience, x.child, has);
-	const over = new Set(
-		mcpTools
-			.map((tool) => tool.name)
-			.sort()
-			.slice(Math.max(0, TOOLS_PER_REQUEST - fixed.length - hostOffered.length))
-	);
-	for (const name of over) {
-		mcpEntries.delete(name);
-		yield* Effect.logWarning(
-			new ToolRejected({
-				tool: name,
-				reason: 'limit',
-				message: `MCP tool '${name}' is not offered: ${REJECTED.limit}`
-			})
-		);
-	}
-	const advertised = mcpTools.filter((tool) => !over.has(tool.name));
 	const run: Catalogue['run'] = (name, input, callId) =>
 		entries.has(name) || !mcpEntries.has(name)
 			? execute(entries, name, input, callId)
 			: runMcp(name, input, callId);
 	self = run;
 
+	// the audience's tools and the host's, each in its one place: `tools[]`, or the Code Mode API
+	const fixed = fixedTools(x.audience, x.child, has);
 	const hiddenEdit = hiddenEditToolsForModel(x.model);
-	const visibleHostOffered = hostOffered.filter((tool) => !hiddenEdit.has(tool.name));
-
-	const scriptTools = [...entries.values(), ...mcpEntries.values()]
-		.filter(
-			(entry) => !hiddenEdit.has(entry.tool.name) && !CODE_MODE_SCRIPT_EXCLUDED.has(entry.tool.name)
-		)
-		.map((entry) => entry.tool);
+	const offered = [...fixed, ...hostOffered.filter((tool) => !hiddenEdit.has(tool.name))];
+	const scripted = offered.filter((tool) => tool.caller === 'script');
+	const types = workspaceTypes(e.manifest, workspaceScope(e.manifest, a, acts, file_syncs));
 	const httpGranted =
 		x.inApp && staff && (a.admin || a.capabilities.tools.includes('http')) && e.http !== undefined;
-	const generated = buildSdkDeclarations(scriptTools, {
-		manifest: e.manifest,
-		http: httpGranted,
-		hasFiles: true
-	});
-	sdkDts = generated.checkerDts;
-	const sdkPrompt = generated.promptSummary;
-
-	const mapDirect = (list: readonly AgentTool[]) =>
-		list.filter((tool) => CODE_MODE_DIRECT_TOOLS.has(tool.name));
+	sdkDts = checkerDts([...scripted, ...mcpTools], types, { http: httpGranted, files: true });
+	declarations = new Map([...types.slices, ...mcpTools.map((tool) => [tool.name, toolDeclaration(tool)] as const)]);
+	signatures = types.signatures;
 
 	const index: CatalogueIndex = catalogueIndex(
 		e.manifest,
 		a,
 		x.skills,
-		advertised,
+		mcpTools,
 		acts,
-		automations,
-		sync_controls
+		new Map(
+			automations.flatMap((name) => {
+				const signature = types.signatures.get(name);
+				return signature === undefined ? [] : [[name, signature] as const];
+			})
+		),
+		file_syncs
 	);
 
-	const mcp: readonly AgentTool[] = [];
 	return {
-		fixed: mapDirect(fixed),
-		host: mapDirect(visibleHostOffered),
-		mcp,
+		direct: offered.filter((tool) => tool.caller === 'direct'),
+		api: codeModeApi(scripted, { http: x.inApp && staff && e.http !== undefined }),
 		available: [...entries.values(), ...mcpEntries.values()].map((entry) => entry.tool),
 		index,
-		sdkPrompt,
 		presentation: (name, input) => {
 			const bound = entries.get(name) ?? mcpEntries.get(name);
 			const definition = bound?.tool;
