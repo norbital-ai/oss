@@ -937,14 +937,14 @@ ON CONFLICT (once) DO NOTHING`
 				stands,
 				before: (c) => {
 					refuseDeep(c, runs, GATED);
-					for (const observation of plan.observations) {
-						const selected = `SELECT revision FROM ${q(table(observation.model))} WHERE id::text = ${c.p(observation.id)}`;
-						c.assert(
-							observation.revision === null
-								? `NOT EXISTS (${selected})`
-								: `coalesce((${selected}) = ${c.p(observation.revision)}, false)`,
+					// every record the rollback read still as it read it (null: still absent), one check per model
+					for (const [model, seen] of Map.groupBy(plan.observations, (observation) => observation.model)) {
+						const moved = `SELECT o.id FROM jsonb_to_recordset(${c.p(seen.map(({ id, revision }) => ({ id, revision })))}::jsonb) AS o(id text, revision int)
+	LEFT JOIN ${q(table(model))} t ON t.id = o.id::${cat.models.get(model)?.fields.get('id')?.pg ?? 'text'} WHERE t.revision IS DISTINCT FROM o.revision`;
+						c.assertWith(
+							`NOT EXISTS (${moved})`,
 							'conflict',
-							JSON.stringify({ model: observation.model, ids: [observation.id] })
+							`(SELECT jsonb_build_object('model', ${c.p(model)}::text, 'ids', jsonb_agg(m.id))::text FROM (${moved}) m)`
 						);
 					}
 					// the request as loaded, locked: a concurrent move on it waits, then finds it moved
@@ -1016,17 +1016,11 @@ ON CONFLICT (once) DO NOTHING`
 				...approvedLockTables
 			])
 		].sort();
-		const sortedRecordKeys = [
-			...new Set([
-				...a.records.map((r) => `rec:${r.model}:${r.id}`),
-				...plan.writes.map((w) => `rec:${w.model}:${w.id}`),
-				...deletions.map((w) => `rec:${w.model}:${w.id}`),
-				...carried.flatMap((c) => c.writes.map((w) => `rec:${w.model}:${w.id}`))
-			])
-		].sort();
-		const advisory = [`fus_approval:${a.id}`, ...sortedRecordKeys];
-		// Without read guards, rollback observations, or fingerprinted on_approved reads, serialize decisions
-		// and held records via keyed advisory locks + row FOR UPDATE instead of table-locking fus_approvals / approval_request.
+		// One key per request, whatever it holds: its decisions serialize on it and on the request row (`ap_authorize`
+		// FOR UPDATE), which every write to a held record locks too (lock.ts `ap_hit`); the rows the decision writes carry
+		// their own row locks and revision checks. Read guards, rollback observations and fingerprinted `on_approved`
+		// reads lock their tables instead.
+		const advisory = [`fus_approval:${a.id}`];
 		const decisionLock: Lock =
 			lockedTables.length === 0
 				? { advisory }

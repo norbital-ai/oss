@@ -5,7 +5,7 @@ import { UUID_PATTERN } from '@norbital-ai/store/kind';
 import type { Json } from '../../decl/values.ts';
 import type { Sql } from '@norbital-ai/host-api';
 import type { Bindings, Reader } from '../contracts.ts';
-import type { Pred, FieldSpec } from '@norbital-ai/store';
+import type { Pred, FieldSpec, ExposureInfo } from '@norbital-ai/store';
 import { FuselageError } from '../../protocol/errors.ts';
 import type { ReadIR } from '../../protocol/reads.ts';
 import type { EngineManifest } from '../manifest.ts';
@@ -52,53 +52,20 @@ const HistoryRows = Schema.Array(
 		request_state: Schema.NullOr(Schema.String)
 	})
 );
-export const read_history = Effect.fn('Fuselage.read_history')(function* (
-	db: TenantDb,
-	m: EngineManifest,
-	read: Extract<
-		ReadIR,
-		{
-			kind: 'history';
-		}
-	>,
-	reader: Reader,
-	bindings: Bindings
-) {
-	const cat = catalog_of(m),
-		output =
-			read.output ??
-			(reader.as === 'caller' && !reader.authority.admin
-				? (viewOutput(m, reader.authority, read.model) ?? DEFAULT_OUTPUT)
-				: DEFAULT_OUTPUT),
-		c = yield* catalog_for(cat, read.model, output).pipe(
-			Effect.flatMap((view) => exposure_of(view, read.model)),
-			Effect.mapError(from_store)
-		),
-		id = read.id;
-	if (!UUID_PATTERN.test(id)) return read.full === true || read.view === true ? null : [];
-	const at = read.at;
-	const params: Json[] = [read.model, id];
-	const cut =
-		at === undefined
-			? ''
-			: at._tag === 'Instant'
-				? (params.push(at.instant), 'AND h.at <= $3::timestamptz')
-				: at._tag === 'Revision'
-					? (params.push(at.revision), 'AND h.revision <= $3::int')
-					: (params.push(at.before),
-						// the request's checkpoint: the record's revision before its provisional change (none: it created it)
-						`AND h.revision <= coalesce((SELECT (r->>'before')::int FROM fus_approvals x CROSS JOIN LATERAL jsonb_array_elements(x.records) r WHERE x.id = $3::uuid AND r->>'collection' = $1 AND r->>'id' = $2::text LIMIT 1), 0)`);
-	const statements: Sql[] = [
-		{
-			text: `WITH visible AS (SELECT source.*,source.changes-ARRAY(
+/**
+ * Model `$1`'s history rows of the records `records` selects from `source` (each revision as it changed them, sanitised of
+ * anonymised fields, without removed revisions), `cut` bounding them, in revision order. `target` names a record's own cut
+ * when many records are read at once.
+ */
+const historySql = (records: { from: string; where: string; record: string }, cut: string) => `WITH visible AS (SELECT source.*,${records.record === '' ? '' : 'target.revision AS cut,'}source.changes-ARRAY(
 				SELECT DISTINCT unnest(fus_history_purge_fields(source.meta->>'schema',p.collection,p.purge)) FROM fus_audit_erase p WHERE p.mode='anonymise'
 				AND fus_history_matches(source.collection,source.meta,p.collection) AND p.record=source.record AND source.revision<p.revision) AS sanitised
-			FROM fus_history source LEFT JOIN fus_history_schema definition ON definition.id::text=source.meta->>'schema'
-			WHERE source.record=$2::uuid AND (source.collection=$1 OR definition.lineage IN (
+			FROM ${records.from} LEFT JOIN fus_history_schema definition ON definition.id::text=source.meta->>'schema'
+			WHERE ${records.where} AND (source.collection=$1 OR definition.lineage IN (
 				SELECT s.lineage FROM fus_history_current c JOIN fus_history_schema s ON s.id=c.schema WHERE c.model=$1 AND c.active)) AND NOT EXISTS (
 				SELECT 1 FROM fus_audit_erase p WHERE p.mode='remove' AND fus_history_matches(source.collection,source.meta,p.collection) AND p.record=source.record
 				AND source.revision<=p.revision AND NOT (p.keep_marker AND source.revision=p.revision)))
-			SELECT h.collection, h.revision, to_char(h.at AT TIME ZONE 'UTC', ${ISO}) AS at, h.actor, h.op, h.cause, h.restored_from, h.meta,
+			SELECT ${records.record}h.collection, h.revision, to_char(h.at AT TIME ZONE 'UTC', ${ISO}) AS at, h.actor, h.op, h.cause, h.restored_from, h.meta,
 			(SELECT coalesce(jsonb_object_agg(e.key,CASE WHEN jsonb_typeof(e.value)='number' AND
 				coalesce(s.definition->'fields'->e.key->>'kind',s.definition->'computed'->e.key->>'kind') IN ('decimal','money','sum')
 				THEN to_jsonb(e.value #>> '{}')
@@ -111,53 +78,26 @@ export const read_history = Effect.fn('Fuselage.read_history')(function* (
 				ELSE e.value END),'{}'::jsonb) FROM jsonb_each(h.sanitised) e) AS changes,
 			h.request::text AS request, ap.state AS request_state
 			FROM visible h LEFT JOIN fus_approvals ap ON ap.id = h.request LEFT JOIN fus_history_schema s ON s.id::text=h.meta->>'schema'
-		WHERE (h.sanitised<>'{}'::jsonb OR h.cause='erased' OR h.changes='{}'::jsonb) ${cut} ORDER BY h.revision`,
-			params
-		}
-	];
-	const auth = reader.as === 'caller' && !reader.authority.admin ? reader.authority : null;
-	const self: Pred = { t: 'cmp', field: 'id', op: 'eq', arg: { _tag: 'Lit', value: id } };
-	const granted = auth === null ? [] : historyArms(auth, read.model, output);
-	if (auth !== null) {
-		if (granted.length === 0) return read.full === true || read.view === true ? null : [];
-		// grant predicates, so compiled raw; a requestor variable in them resolves against the caller
-		statements.push(
-			{ text: `SELECT 1 FROM ${q(c.model.name)} WHERE id = $1::uuid`, params: [id] },
-			yield* grant_sql(
-				cat,
-				read.model,
-				{ t: 'and', of: [or(granted.map((arm) => arm.where)), self] },
-				{ resolve: resolverOf(bindings, auth), tz: bindings.tz }
-			).pipe(Effect.mapError(from_store))
-		);
-	}
-	const versionsAt = statements.length;
-	statements.push({
-		text: `SELECT s.id::text,s.lineage::text,s.model,s.definition,s.fields,
+		WHERE (h.sanitised<>'{}'::jsonb OR h.cause='erased' OR h.changes='{}'::jsonb) ${cut} ORDER BY ${records.record === '' ? '' : 'h.record, '}h.revision`;
+/** Every registered schema version of model `$1`'s lineage. */
+const VERSIONS = `SELECT s.id::text,s.lineage::text,s.model,s.definition,s.fields,
 			EXISTS(SELECT 1 FROM fus_history_current c WHERE c.schema=s.id AND c.model=$1 AND c.active) AS current FROM fus_history_schema s
-			WHERE s.lineage IN (SELECT v.lineage FROM fus_history_current c JOIN fus_history_schema v ON v.id=c.schema WHERE c.model=$1 AND c.active)`,
-		params: [read.model]
-	});
-	const res = yield* db.read(statements);
-	if (auth !== null) {
-		const existence = res[1], scope = res[2];
-		if (existence === undefined || scope === undefined)
-			return yield* FuselageError.make('corrupt', 'decode', 'The history admission read returned an incomplete answer.');
-		const exists = existence.rows.length > 0;
-		// a live row needs the history scope; a deleted one, an unconditional grant of the output
-		const visible = exists ? scope.rows.length > 0 : granted.some((a) => isTrue(a.where));
-		if (!visible) return read.full === true || read.view === true ? null : [];
-	}
-	const versionRows = res[versionsAt], historyRows = res[0];
-	if (versionRows === undefined || historyRows === undefined)
-		return yield* FuselageError.make('corrupt', 'decode', 'The history read returned an incomplete answer.');
+			WHERE s.lineage IN (SELECT v.lineage FROM fus_history_current c JOIN fus_history_schema v ON v.id=c.schema WHERE c.model=$1 AND c.active)`;
+type HistoryRead = Extract<ReadIR, { kind: 'history' }>;
+/** A model's schema versions, checked: each revision decodes by its own version, then projects onto the current one. */
+type Versions = {
+	readonly byId: ReadonlyMap<string, HistorySchema>;
+	readonly currentKinds: Readonly<Record<string, FieldSpec>>;
+	readonly currentFields: ReadonlyMap<string, string>;
+};
+const versionsOf = Effect.fnUntraced(function* (model: string, rows: readonly unknown[]) {
 	const versions = yield* Schema.decodeUnknownEffect(Schema.Array(HistorySchema), { onExcessProperty: 'error' })(
-		versionRows.rows
+		rows
 	).pipe(Effect.mapError((error) => FuselageError.make('schema', 'decode', error.message)));
 	const byId = new Map(versions.map((version) => [version.id, version]));
 	const current = versions.find((version) => version.current === true);
-	if (current === undefined || current.model !== read.model)
-		return yield* FuselageError.make('schema', 'decode', `History requires a registered current schema for ${read.model}.`);
+	if (current === undefined || current.model !== model)
+		return yield* FuselageError.make('schema', 'decode', `History requires a registered current schema for ${model}.`);
 	for (const version of versions) {
 		const identities = new Set<string>();
 		const declared = Object.keys({ ...version.definition.fields, ...version.definition.computed });
@@ -170,12 +110,27 @@ export const read_history = Effect.fn('Fuselage.read_history')(function* (
 			identities.add(identity);
 		}
 	}
-	const currentKinds = historyKinds(current);
+	const versioned: Versions = {
+		byId,
+		currentKinds: historyKinds(current),
+		currentFields: new Map(Object.entries(current.fields).map(([field, identity]) => [identity, field]))
+	};
+	return versioned;
+});
+/** One record's history rows folded as `read` asks: its revisions, or its row at `read.at` (`full` / `view`). */
+const fold = Effect.fnUntraced(function* (
+	m: EngineManifest,
+	read: HistoryRead,
+	reader: Reader,
+	output: string,
+	c: ExposureInfo,
+	{ byId, currentKinds, currentFields }: Versions,
+	historyRows: readonly unknown[]
+) {
+	const id = read.id,
+		at = read.at;
 	const convert = (value: Json, before: FieldSpec, after: FieldSpec) =>
 		compatibleHistoryValue(value, before, after, m.custom_fields);
-	const currentFields = new Map(
-		Object.entries(current.fields).map(([field, identity]) => [identity, field])
-	);
 	const canSeeRemoved =
 		reader.as === 'workspace' ||
 		(reader.authority.admin && output === 'default' && c.fields === 'all');
@@ -188,7 +143,7 @@ export const read_history = Effect.fn('Fuselage.read_history')(function* (
 		return canSeeRemoved && !(Predicate.isReadonlyObject(archived) && archived['hidden'] === true);
 	};
 	const state = new Map<string, HistoricalValue>();
-	const rows = yield* Schema.decodeUnknownEffect(HistoryRows, { onExcessProperty: 'error' })(historyRows.rows).pipe(
+	const rows = yield* Schema.decodeUnknownEffect(HistoryRows, { onExcessProperty: 'error' })(historyRows).pipe(
 		Effect.mapError((error) => FuselageError.make('schema', 'decode', error.message))
 	);
 	const revisions = yield* Effect.forEach(rows, (row) => Effect.gen(function* () {
@@ -301,6 +256,126 @@ export const read_history = Effect.fn('Fuselage.read_history')(function* (
 			incompatible
 		};
 	return compatible;
+});
+export const read_history = Effect.fn('Fuselage.read_history')(function* (
+	db: TenantDb,
+	m: EngineManifest,
+	read: HistoryRead,
+	reader: Reader,
+	bindings: Bindings
+) {
+	const cat = catalog_of(m),
+		output =
+			read.output ??
+			(reader.as === 'caller' && !reader.authority.admin
+				? (viewOutput(m, reader.authority, read.model) ?? DEFAULT_OUTPUT)
+				: DEFAULT_OUTPUT),
+		c = yield* catalog_for(cat, read.model, output).pipe(
+			Effect.flatMap((view) => exposure_of(view, read.model)),
+			Effect.mapError(from_store)
+		),
+		id = read.id;
+	if (!UUID_PATTERN.test(id)) return read.full === true || read.view === true ? null : [];
+	const at = read.at;
+	const params: Json[] = [read.model, id];
+	const cut =
+		at === undefined
+			? ''
+			: at._tag === 'Instant'
+				? (params.push(at.instant), 'AND h.at <= $3::timestamptz')
+				: at._tag === 'Revision'
+					? (params.push(at.revision), 'AND h.revision <= $3::int')
+					: (params.push(at.before),
+						// the request's checkpoint: the record's revision before its provisional change (none: it created it)
+						`AND h.revision <= coalesce((SELECT (r->>'before')::int FROM fus_approvals x CROSS JOIN LATERAL jsonb_array_elements(x.records) r WHERE x.id = $3::uuid AND r->>'collection' = $1 AND r->>'id' = $2::text LIMIT 1), 0)`);
+	const statements: Sql[] = [
+		{ text: historySql({ from: 'fus_history source', where: 'source.record=$2::uuid', record: '' }, cut), params }
+	];
+	const auth = reader.as === 'caller' && !reader.authority.admin ? reader.authority : null;
+	const self: Pred = { t: 'cmp', field: 'id', op: 'eq', arg: { _tag: 'Lit', value: id } };
+	const granted = auth === null ? [] : historyArms(auth, read.model, output);
+	if (auth !== null) {
+		if (granted.length === 0) return read.full === true || read.view === true ? null : [];
+		// grant predicates, so compiled raw; a requestor variable in them resolves against the caller
+		statements.push(
+			{ text: `SELECT 1 FROM ${q(c.model.name)} WHERE id = $1::uuid`, params: [id] },
+			yield* grant_sql(
+				cat,
+				read.model,
+				{ t: 'and', of: [or(granted.map((arm) => arm.where)), self] },
+				{ resolve: resolverOf(bindings, auth), tz: bindings.tz }
+			).pipe(Effect.mapError(from_store))
+		);
+	}
+	const versionsAt = statements.length;
+	statements.push({ text: VERSIONS, params: [read.model] });
+	const res = yield* db.read(statements);
+	if (auth !== null) {
+		const existence = res[1], scope = res[2];
+		if (existence === undefined || scope === undefined)
+			return yield* FuselageError.make('corrupt', 'decode', 'The history admission read returned an incomplete answer.');
+		const exists = existence.rows.length > 0;
+		// a live row needs the history scope; a deleted one, an unconditional grant of the output
+		const visible = exists ? scope.rows.length > 0 : granted.some((a) => isTrue(a.where));
+		if (!visible) return read.full === true || read.view === true ? null : [];
+	}
+	const versionRows = res[versionsAt], historyRows = res[0];
+	if (versionRows === undefined || historyRows === undefined)
+		return yield* FuselageError.make('corrupt', 'decode', 'The history read returned an incomplete answer.');
+	const versions = yield* versionsOf(read.model, versionRows.rows);
+	return yield* fold(m, read, reader, output, c, versions, historyRows.rows);
+});
+/**
+ * Many records of one model as the workspace's history holds each at its own revision (`full`: the stored past an engine
+ * rollback restores or re-creates, `view`: that revision's snapshot), in one read: the records' rows and the model's
+ * schema versions, each record then folded as `read_history` folds one.
+ */
+export const read_histories = Effect.fn('Fuselage.read_histories')(function* (
+	db: TenantDb,
+	m: EngineManifest,
+	model: string,
+	targets: readonly { readonly id: string; readonly revision: number }[],
+	as: 'full' | 'view'
+) {
+	const keyed = targets.filter((target) => UUID_PATTERN.test(target.id));
+	const folded = new Map<string, Effect.Success<ReturnType<typeof fold>>>();
+	if (keyed.length === 0) return folded;
+	const c = yield* catalog_for(catalog_of(m), model, DEFAULT_OUTPUT).pipe(
+		Effect.flatMap((view) => exposure_of(view, model)),
+		Effect.mapError(from_store)
+	);
+	const [history, versionRows] = yield* db.read([
+		{
+			text: historySql(
+				{
+					from: 'fus_history source JOIN jsonb_to_recordset($2::jsonb) AS target(id text, revision int) ON target.id::uuid=source.record',
+					where: 'true',
+					record: 'h.record::text AS record, '
+				},
+				'AND h.revision <= h.cut'
+			),
+			params: [model, JSON.stringify(keyed)]
+		},
+		{ text: VERSIONS, params: [model] }
+	]);
+	if (history === undefined || versionRows === undefined)
+		return yield* FuselageError.make('corrupt', 'decode', 'The history read returned an incomplete answer.');
+	const versions = yield* versionsOf(model, versionRows.rows);
+	const rows = Map.groupBy(history.rows, (row) => String(row['record']));
+	for (const target of keyed)
+		folded.set(
+			target.id,
+			yield* fold(
+				m,
+				{ kind: 'history', model, id: target.id, at: { _tag: 'Revision', revision: target.revision }, ...(as === 'full' ? { full: true } : { view: true }) },
+				{ as: 'workspace' },
+				DEFAULT_OUTPUT,
+				c,
+				versions,
+				(rows.get(target.id) ?? []).map(({ record: _, ...row }) => row)
+			)
+		);
+	return folded;
 });
 /**
  * Keeps open approval checkpoints, unacknowledged audit history, the newest revisions and erased audit markers. The oldest kept revision becomes

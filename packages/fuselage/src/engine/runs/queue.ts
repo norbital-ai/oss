@@ -507,17 +507,25 @@ export function settleApprovalEffects(
 		...timers.dynamicCrons.map((d) => d.model)
 	]);
 	if (neededModels.size === 0) return;
-	const liveLookupCases = [...neededModels]
-		.map((model) => `WHEN ${c.p(model)} THEN (SELECT to_jsonb(t) FROM ${q(model)} t WHERE t.id::text = r->>'id')`)
-		.join(' ');
+	// each held row's live image by its key, as one join per model: never a scan of the model per held row
+	const cat = catalog_of(m);
+	const live = [...neededModels].map((model, index) => {
+		const pg = cat.models.get(model)?.fields.get('id')?.pg;
+		return {
+			alias: `t${index}`,
+			model,
+			on: `t${index}.id${pg === undefined ? '::text' : ''} = CASE WHEN r.c = ${c.p(model)} THEN r.id${pg === undefined ? '' : `::${pg}`} END`
+		};
+	});
 	const approvedSource = c.cte(
 		'ap_settled_rows',
-		`SELECT r->>'collection' AS c, r->>'id' AS id, r->>'op' AS op,
-			CASE WHEN jsonb_typeof(r->'o') = 'object' THEN r->'o' ELSE NULL::jsonb END AS o,
-			CASE WHEN r->>'op' = 'delete' THEN NULL::jsonb ELSE CASE r->>'collection' ${liveLookupCases} ELSE NULL::jsonb END END AS n
-		FROM fus_approvals a CROSS JOIN LATERAL jsonb_array_elements(a.records) r
-		WHERE a.id IN (SELECT id FROM up)
-			AND NOT EXISTS (SELECT 1 FROM allp p WHERE p.c = r->>'collection' AND p.id = r->>'id')`
+		`SELECT r.c, r.id, r.op, r.o,
+			CASE WHEN r.op = 'delete' THEN NULL::jsonb ELSE coalesce(${live.map(({ alias }) => `CASE WHEN ${alias}.id IS NULL THEN NULL::jsonb ELSE to_jsonb(${alias}) END`).join(', ')}) END AS n
+		FROM (SELECT e->>'collection' AS c, e->>'id' AS id, e->>'op' AS op,
+			CASE WHEN jsonb_typeof(e->'o') = 'object' THEN e->'o' ELSE NULL::jsonb END AS o
+			FROM fus_approvals a CROSS JOIN LATERAL jsonb_array_elements(a.records) e WHERE a.id IN (SELECT id FROM up)) r
+		${live.map(({ alias, model, on }) => `LEFT JOIN ${q(model)} ${alias} ON ${on}`).join('\n\t\t')}
+		WHERE NOT EXISTS (SELECT 1 FROM allp p WHERE p.c = r.c AND p.id = r.id)`
 	);
 	if (writes.length > 0)
 		queue_writes(c, writes, `${c.p(now)}::timestamptz`, approvedSource, depth, GATED);
