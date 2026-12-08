@@ -32,6 +32,8 @@ export type { AutomationInputOf, AutomationKey, InsertOf, RecordOf, RowOf } from
 export type { SourceColumns, SourceRow, ViewSource } from './model/types.js';
 /** An approval request: its timeline of steps and the decisions the host allows the viewer. */
 export { default as ApprovalPanel } from './approval/ApprovalPanel.svelte';
+/** The rows of its model a request holds, and its name when it holds more than one ("Import · 60 Person-days"). */
+export { heldRows, requestTitle } from './approval/row.js';
 export { default as RunStatus } from './runs/RunStatus.svelte';
 export { progressOf, progressText } from './runs/facts.js';
 export type {

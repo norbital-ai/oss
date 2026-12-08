@@ -3,6 +3,7 @@ import { Effect, Predicate } from 'effect';
 import { canonical, type Catalog, type Pred, type SelectIR } from '@norbital-ai/store';
 import type { RouteApprovalSnapshot } from '../../decl/access/policy.ts';
 import type { Json } from '../../decl/values.ts';
+import type { ApprovalVerbSchema } from '../../protocol/approval-view.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { sync_owned } from '../access/authority.ts';
 import type { Holder } from '../approvals/lock.ts';
@@ -49,7 +50,10 @@ export interface ApprovalHook {
 	route(act: {
 		readonly model: string;
 		readonly record: string;
+		/** What the act does to the root record. */
 		readonly action: 'create' | 'update' | 'delete';
+		/** The act's verb: the root's op, or the `upsert` or `import` that wrote every held row. */
+		readonly verb: typeof ApprovalVerbSchema.Type;
 		readonly authority: Authority;
 		readonly bindings: Bindings;
 		readonly seed: string;

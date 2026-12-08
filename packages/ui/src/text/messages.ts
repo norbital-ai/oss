@@ -11,7 +11,10 @@ const NATIVE_FIELDS: Readonly<Record<string, string>> = {
 	'models.approval_request.fields.record_id': 'Record ID'
 };
 const MESSAGES = {
+	'approval.appliesAll': 'Approving applies all {n} {rows}; rejecting rolls all {n} back.',
 	'approval.back': 'Back',
+	'approval.bulk': '{verb} · {n} {rows}',
+	'approval.change': 'Change',
 	'approval.changed': 'Changed: {fields}',
 	'approval.loadFailed': 'Approval requests could not be loaded.',
 	'approval.locked': 'Under approval: only its approvers or requester may change it',

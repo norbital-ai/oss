@@ -1,6 +1,6 @@
 // A read row's `$approval` (the host attaches it to every record an open approval request holds) and its one-line text.
 import type { ApprovalView, RowApproval, ViewFuselage } from '../client/contract.js';
-import { msg, catalogText } from '../text/messages.js';
+import { msg, catalogText, humanize, label } from '../text/messages.js';
 import { Option, Schema } from 'effect';
 
 const RowApprovalSchema: Schema.Codec<RowApproval> = Schema.Struct({
@@ -74,6 +74,38 @@ export const isApprovalStatus = (status: string): status is ApprovalView['status
 export function approvalStatus(fuselage: Pick<ViewFuselage, 't'>, status: ApprovalView['status']): string {
 	return catalogText(fuselage, `approval.status.${status}`, APPROVAL_STATUS_WORDS[status]);
 }
+
+const VERB_WORDS: Readonly<Record<string, string>> = {
+	create: 'Create',
+	update: 'Update',
+	delete: 'Delete',
+	upsert: 'Upsert',
+	import: 'Import'
+};
+/** The rows of its model a request holds: more than one names the request by its verb and their count. */
+export const heldRows = (v: Pick<ApprovalView, 'model' | 'records'>) => v.records.filter((r) => r.model === v.model);
+/**
+ * A request holding more than one row of its model, by its act's verb, their count and the model's label ("Import · 60
+ * Person-days"); null for one row, which its record names.
+ */
+export function requestTitle(
+	fuselage: Pick<ViewFuselage, 't'>,
+	model: string,
+	action: string,
+	rows: number
+): string | null {
+	if (rows <= 1) return null;
+	const verb = catalogText(fuselage, `approval.verb.${action}`, VERB_WORDS[action] ?? humanize(action));
+	return msg(fuselage, 'approval.bulk', { verb, n: rows, rows: label(fuselage, model) });
+}
+const OP_WORDS: Readonly<Record<ApprovalView['records'][number]['op'], string>> = {
+	create: 'New',
+	update: 'Changed',
+	delete: 'Removed'
+};
+/** What a request does to one held row, in a word ("New", "Changed", "Removed"). */
+export const opText = (fuselage: Pick<ViewFuselage, 't'>, op: ApprovalView['records'][number]['op']): string =>
+	catalogText(fuselage, `approval.op.${op}`, OP_WORDS[op]);
 
 /** Where a request stands in a record's history: "Waiting for approval" while pending, else its status in words. */
 export const historyStatus = (fuselage: Pick<ViewFuselage, 't'>, status: ApprovalView['status']): string =>

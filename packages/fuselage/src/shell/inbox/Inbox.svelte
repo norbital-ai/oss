@@ -2,23 +2,29 @@
 	The inbox: open requests the viewer may decide (a superseder's Approve supersedes),
 	and their own requests that ask for changes, in ui's `Table`. Decisions are `fuselage.approvals.decide`; the host decides
 	eligibility. Opening a request shows its committed record or native create proposal; saving that record resubmits a
-	request that asks for changes. Notices are the bell's (`Bell.svelte`), not listed here a second time.
+	request that asks for changes. A request holding many rows of its model ("Import · 60 Person-days") opens as itself
+	(`?request=<id>`): its steps, every row it holds and the decision that takes them all. Notices are the bell's
+	(`Bell.svelte`), not listed here a second time.
 -->
 <script lang="ts">
-	import { observe, fork } from '@norbital-ai/ui/effect';
+	import { observe, observe_once, fork } from '@norbital-ai/ui/effect';
 	import { Effect } from 'effect';
 	import { watch } from '@norbital-ai/ui/behaviors';
 	import {
+		ApprovalPanel,
 		Button,
 		Dialog,
 		EmptyState,
 		Picker,
+		Sheet,
 		Table,
 		TableSkeleton,
 		Textarea,
 		format,
+		heldRows,
 		label,
 		open_record,
+		requestTitle,
 		singular,
 		type UiContext
 	} from '@norbital-ai/ui';
@@ -31,13 +37,25 @@
 	import SystemPage from '../SystemPage.svelte';
 	import approvalsBanner from '../assets/banners/approvals.jpg';
 
-	/** `on_count`: the requests the viewer may decide, as it changes: the sidebar's badge. */
+	/**
+	 * `on_count`: the requests the viewer may decide, as it changes: the sidebar's badge. `request`: the request open over
+	 * the list (`?request=<id>`), which `on_request` sets and clears.
+	 */
 	let {
 		ctx,
 		fuselage,
 		t,
-		on_count
-	}: { ctx: UiContext; fuselage: ShellFuselage; t: (key: string) => string; on_count?: (n: number) => void } = $props();
+		on_count,
+		request,
+		on_request
+	}: {
+		ctx: UiContext;
+		fuselage: ShellFuselage;
+		t: (key: string) => string;
+		on_count?: (n: number) => void;
+		request: string | null;
+		on_request: (id: string | null) => void;
+	} = $props();
 
 	// svelte-ignore state_referenced_locally
 	const inbox = observe(() =>
@@ -46,6 +64,14 @@
 		}, InboxReadAnswer)
 	);
 	const requests = $derived(inbox.current?.requests ?? null);
+	const opened = observe_once(() => (request === null ? null : fuselage.approvals.get(request)));
+	const openedTitle = $derived(
+		opened.current === undefined || opened.current === null
+			? t('Approvals')
+			: (requestTitle(fuselage, opened.current.model, opened.current.action, heldRows(opened.current).length) ??
+				opened.current.label ??
+				singular(fuselage, opened.current.model))
+	);
 	type Decision = InboxRequest['moves'][number];
 	type DecisionFlow =
 		| { readonly status: 'idle'; readonly error: string | null }
@@ -159,6 +185,7 @@
 	const requestRows = $derived(
 		(requests ?? []).map((r) => ({
 			...r,
+			named: requestTitle(fuselage, r.model, r.action, r.rows),
 			of: label(fuselage, r.model),
 			verb: verb(r.action),
 			progress:
@@ -194,8 +221,9 @@
 	>{/snippet}
 <!-- which record: the label its request left (a held delete or a rolled-back create has no row to read), else its own
      label through the reviewer's read grant, never an id -->
-{#snippet record_({ row }: { row: InboxRequest; value: unknown })}
-	{#if row.label !== null}<span>{row.label}</span>
+{#snippet record_({ row }: { row: (typeof requestRows)[number]; value: unknown })}
+	{#if row.named !== null}<span data-held-rows={row.rows}>{row.named}</span>
+	{:else if row.label !== null}<span>{row.label}</span>
 	{:else if row.action === 'create'}<span>{t('New')} {singular(fuselage, row.model)}</span>
 	{:else}<span class="[&_[data-readonly]]:text-xs"
 			><Picker {ctx} of={row.model} value={row.record} on_change={() => {}} readonly /></span
@@ -220,7 +248,7 @@
 			of={requestRows}
 			key="approvals"
 			toolbar={{ title: t('All approvals'), export: true }}
-			on_open={(r) => open_record(r.model, r.record)}
+			on_open={(r) => (r.named === null ? open_record(r.model, r.record) : on_request(r.id))}
 			columns={[
 				{ field: 'record', label: t('Record'), cell: record_ },
 				{ field: 'of', label: t('Record type') },
@@ -242,6 +270,27 @@
 		</Table>
 	{/if}
 </SystemPage>
+
+{#if request !== null}
+	<Sheet
+		open
+		title={openedTitle}
+		memory="approval-request"
+		on_open_change={(open) => {
+			if (!open) on_request(null);
+		}}
+	>
+		{#if opened.error}<p role="alert" class="text-sm text-destructive">{opened.error.message}</p>
+		{:else if opened.current === null}<EmptyState icon="shield" title={t('Not found or no access')} />
+		{:else if opened.current !== undefined}<ApprovalPanel
+				{ctx}
+				requests={[opened.current]}
+				on_outcome={() => {
+					fork(opened.refetch());
+				}}
+			/>{/if}
+	</Sheet>
+{/if}
 
 <Dialog.Root
 	open={promptOpen}

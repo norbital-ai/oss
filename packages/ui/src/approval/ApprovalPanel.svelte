@@ -1,7 +1,9 @@
 <!--
 @component
 A record's approval requests: a scope selector when there are several, the chosen request's timeline (one
-node for the request, one per step; each node a button whose popover holds that step's back-and-forth), its history
+node for the request, one per step; each node a button whose popover holds that step's back-and-forth), the rows it
+holds when it holds more than one of its model (each as the model's list shows it, what the request did to it, and a
+changed row's fields from what rejection restores to what they are now), its history
 as the shared compact timeline (the last entry says where it stands and why), and, for whoever
 may decide now, a two-step form: pick Approve, Reject, Request changes or (the requester) Withdraw, then give the
 reason and confirm.
@@ -28,9 +30,14 @@ reason and confirm.
 	import { fuselage_of } from '../client/context.js';
 	import { label, msg, catalogText } from '../text/messages.js';
 	import { skipText } from '../record/history.js';
-	import { approvalStatus, moveText } from './row.js';
+	import { approvalStatus, heldRows, moveText, opText } from './row.js';
 	import Timeline from '../timeline/Timeline.svelte';
 	import type { TimelineEntry } from '../timeline/timeline.js';
+	import Table from '../table/Table.svelte';
+	import Badge from '../primitives/badge/badge.svelte';
+	import Value from '../cell/Value.svelte';
+	import { label_read, type Ref } from '../relations/read-light.js';
+	import { recordText } from '../kinds/record-text.js';
 
 	let { ctx, requests, on_outcome }: ApprovalPanelProps = $props();
 	const fuselage = $derived(fuselage_of(ctx));
@@ -169,11 +176,84 @@ reason and confirm.
 		]
 	});
 
+	// the rows a request holds, when it holds more than one of its model: one table per model, its own first
+	type Held = ApprovalView['records'][number];
+	const catalog = $derived(kinds.catalog);
+	const held = $derived(current !== null && heldRows(current).length > 1 ? current.records : []);
+	const heldModels = $derived(
+		current === null || held.length === 0 ? [] : [...new Set([current.model, ...held.map((r) => r.model)])]
+	);
+	const heldById = $derived(new Map(held.map((r) => [r.id, r])));
+	const OP_TONE: Readonly<Record<Held['op'], string>> = {
+		create: 'border-brand/20 bg-brand-muted text-brand-text',
+		update: 'border-tone-warning-border bg-tone-warning-bg text-tone-warning-text',
+		delete: 'border-destructive/30 text-destructive'
+	};
+	/** A changed field's relation target, when it has one. */
+	const targetOf = (model: string, field: string) => {
+		const targets = catalog?.[model]?.relations?.[field]?.targets ?? [];
+		return targets.length === 1 ? targets[0] : undefined;
+	};
+	// the changed relations' targets, before and after, labelled in one read
+	const changedRefs = $derived.by(() => {
+		const ids = new Map<string, Set<string>>();
+		for (const r of held)
+			for (const c of r.changes ?? []) {
+				const target = targetOf(r.model, c.field);
+				if (target === undefined) continue;
+				const set = ids.get(target) ?? new Set<string>();
+				for (const value of [c.before, c.after]) if (typeof value === 'string') set.add(value);
+				ids.set(target, set);
+			}
+		return [...ids].filter(([, set]) => set.size > 0);
+	});
+	const refLabels = $derived(
+		changedRefs.length === 0
+			? null
+			: fuselage.query(
+					Object.fromEntries(
+						changedRefs.flatMap(([target, ids]) =>
+							Object.entries(label_read(catalog, target, { where: { id: { in: [...ids] } }, limit: ids.size }))
+						)
+					)
+				)
+	);
+	const refOf = (model: string, field: string, value: unknown): Ref | undefined => {
+		const target = targetOf(model, field);
+		if (target === undefined || typeof value !== 'string') return undefined;
+		const hit = refLabels?.current?.[target]?.rows.find((row) => row.id === value);
+		return hit === undefined ? undefined : { of: target, text: recordText(catalog?.[target], hit) || value };
+	};
+	const heldColumns = (model: string) => [
+		{ field: 'id', label: msg(fuselage, 'approval.change'), cell: heldChange },
+		...Object.keys(catalog?.[model]?.fields ?? {}).filter((field) => field !== 'id')
+	];
+
 	// the node whose popover is open: hover, keyboard focus or a tap opens it, Escape or leaving it closes it
 	let shown = $state<string | null>(null);
 	let pointing = false;
 </script>
 
+<!-- what the request does to one row; a changed row's fields from what rejection restores to what they are now -->
+{#snippet heldChange({ value }: { value: unknown })}
+	{@const r = typeof value === 'string' ? heldById.get(value) : undefined}
+	{#if r !== undefined}<div class="flex min-w-0 flex-col items-start gap-1" data-held-op={r.op}>
+			<Badge variant="outline" class={OP_TONE[r.op]}>{opText(fuselage, r.op)}</Badge>
+			{#each r.changes ?? [] as c (c.field)}{@const kind = catalog?.[r.model]?.fields[c.field]}<span
+					class="flex min-w-0 flex-wrap items-center gap-1 text-xs"
+					data-changed={c.field}
+				>
+					<span class="text-muted-foreground">{label(fuselage, r.model, c.field)}</span>
+					<span class="text-muted-foreground line-through" data-before
+						><Value {ctx} value={c.before} {kind} ref={refOf(r.model, c.field, c.before)} name={c.field} dense link={false} /></span
+					>
+					<Glyph name="right" class="size-3 shrink-0" />
+					<span data-after
+						><Value {ctx} value={c.after} {kind} ref={refOf(r.model, c.field, c.after)} name={c.field} dense link={false} /></span
+					>
+				</span>{/each}
+		</div>{/if}
+{/snippet}
 
 {#if current !== null}
 	{@const v = current}
@@ -274,6 +354,23 @@ reason and confirm.
 				</li>
 			{/each}
 		</ol>
+
+		{#if held.length > 0}
+			<!-- every row the request holds, each opening its own record: one decision takes them all -->
+			<section class="flex min-w-0 flex-col gap-3" data-view="approval-rows">
+				{#each heldModels as model (model)}
+					{@const ids = held.filter((r) => r.model === model).map((r) => r.id)}
+					<Table
+						{ctx}
+						of={model}
+						key={`approval-${v.id}-${model}`}
+						hidden_where={{ id: { in: ids } }}
+						columns={heldColumns(model)}
+						toolbar={{ title: `${ids.length} ${label(fuselage, model)}`, new: false, delete: false, select: false, actions: false }}
+					/>
+				{/each}
+			</section>
+		{/if}
 
 		{#if v.log.length > 1}
 			<!-- every round in order (requested, changes asked and why, resubmitted, …), not only the current step's -->

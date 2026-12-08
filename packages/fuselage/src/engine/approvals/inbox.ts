@@ -1,6 +1,6 @@
 import { actor_ref } from '../access/actor.ts';
 import { Result, Schema } from 'effect';
-import { ApprovalStateSchema } from '../../protocol/approval-view.ts';
+import { ApprovalStateSchema, ApprovalVerbSchema } from '../../protocol/approval-view.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import type { Sql } from '@norbital-ai/host-api';
 import type { Authority, RowData } from '../contracts.ts';
@@ -11,8 +11,8 @@ import { decisionsFor } from './machine.ts';
 import { open_sql } from './sql.ts';
 
 /**
- * A request in the caller's inbox: what it holds and its label snapshot, its state at `step` of its named `steps`, who
- * asked, and the decisions the caller may take now (machine.ts). Open requests the caller may decide or made, and the
+ * A request in the caller's inbox: what it holds (its act's verb and how many rows of its model) and its label snapshot,
+ * its state at `step` of its named `steps`, who asked, and the decisions the caller may take now (machine.ts). Open requests the caller may decide or made, and the
  * decided requests the caller made or decided. Saving the record in ChangesRequested resubmits it.
  */
 export type InboxRequest = Omit<typeof Open.Type, 'state' | 'user' | 'route' | 'decided'> & {
@@ -26,7 +26,9 @@ export type InboxRequest = Omit<typeof Open.Type, 'state' | 'user' | 'route' | '
 
 // Eligibility filters the bounded candidate set; these are private rows, never a caller's model read.
 export const inboxSql = (auth: Authority): Sql => ({
-	text: `SELECT a.id::text AS id, a.state, a.collection AS model, a.record, a.action, a.requestor, a.requestor_user AS "user", a.step, a.route, a.at::text AS at,
+	text: `SELECT a.id::text AS id, a.state, a.collection AS model, a.record, a.action,
+	(SELECT count(*) FROM jsonb_array_elements(a.records) r WHERE r ->> 'collection' = a.collection)::int AS rows,
+	a.requestor, a.requestor_user AS "user", a.step, a.route, a.at::text AS at,
 	coalesce(u.name, u.email, a.requestor) AS by,
 	(SELECT e ->> 'label' FROM jsonb_array_elements(a.log) WITH ORDINALITY x(e, n) WHERE e ? 'label' ORDER BY n DESC LIMIT 1) AS label,
 	a.log @> jsonb_build_array(jsonb_build_object('by', $1::text)) AS decided
@@ -40,7 +42,8 @@ const Open = Schema.Struct({
 	state: ApprovalStateSchema,
 	model: Schema.String,
 	record: Schema.String,
-	action: Schema.String,
+	action: ApprovalVerbSchema,
+	rows: Schema.Int,
 	requestor: Schema.String,
 	user: Schema.NullOr(Schema.String),
 	step: Schema.Number,
@@ -73,6 +76,7 @@ export function inboxRequests(rows: readonly RowData[], auth: Authority): InboxR
 			model: row.model,
 			record: row.record,
 			action: row.action,
+			rows: row.rows,
 			label: row.label,
 			status: row.state,
 			step: row.step,

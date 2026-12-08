@@ -1356,7 +1356,14 @@
 		{#await import('./inbox/Inbox.svelte')}
 			{@render openingFeature()}
 		{:then { default: Inbox }}
-			<Inbox ctx={pageContext()} {fuselage} {t} on_count={(n) => (waiting = n)} />
+			<Inbox
+				ctx={pageContext()}
+				{fuselage}
+				{t}
+				on_count={(n) => (waiting = n)}
+				request={url.searchParams.get('request')}
+				on_request={(id) => setSearchParam('request', id, { pushUnchanged: true })}
+			/>
 		{:catch error}
 			{@render failedFeature(error)}
 		{/await}
