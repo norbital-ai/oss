@@ -470,8 +470,8 @@ export const approvedCalls = (rows: readonly MessageRow[]): Set<string> =>
 	);
 
 /**
- * Permission scopes the person explicitly allowed for the rest of this session
- * (e.g. `act:invoice.create`, `run:recalculate`, `mcp:github`, `http:send`).
+ * Permission scopes the person explicitly allowed for the rest of this session (e.g. `act:invoice.create`,
+ * `mcp:github`, `http:send`); never an automation start, which the person confirms every time.
  */
 export const approvedSessionScopes = (rows: readonly MessageRow[]): Set<string> => {
 	const scopes = new Set<string>();

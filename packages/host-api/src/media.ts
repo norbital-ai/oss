@@ -100,8 +100,9 @@ export interface ImagesPort {
 
 // ── download ──
 // What `download` keeps ("Agents' files"): a body is media by its first bytes, never by the
-// `content-type` it was sent with: images, audio, video, PDFs and CAD models and drawings. Everything else (executables, source code, archives, the unrecognized) is refused;
-// an HTML page is kept as a document beside PDFs.
+// `content-type` it was sent with: images, audio, video, PDFs and CAD models and drawings; an HTML page is kept as a
+// document beside PDFs. A data file is kept too: a zip container (xlsx, docx, pptx by their names, else a zip) by its
+// signature, and text named .csv or .tsv. Everything else (executables, source code, the unrecognized) is refused.
 
 /** `download`'s limits: the body cap, the stall that ends it, the redirect hops followed, and the head its type is read from. */
 export const DOWNLOAD = {
@@ -157,9 +158,27 @@ export function media_type(head: Uint8Array): string | undefined {
 	if (/^solid[ \t][^\n]*\r?\n\s*(facet|endsolid)/.test(text)) return 'model/stl';
 	// an IGES start record: 80 columns, its section letter in column 73
 	if (/^.{72}S[ \d]{7}\r?\n/.test(text)) return 'model/iges';
-	// An HTML page is a document the person asked to keep, like a PDF; source code and archives remain refused.
+	// An HTML page is a document the person asked to keep, like a PDF; a zip or csv is a data file (`data_type`).
 	const page = text.trimStart().toLowerCase();
 	if (page.startsWith('<!doctype html') || page.startsWith('<html')) return 'text/html';
+	return undefined;
+}
+
+const OFFICE: { readonly [extension: string]: string } = {
+	xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+	docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+	pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+};
+
+/**
+ * The type of a data file `download` keeps beside media, from its first bytes and its name: a zip container (an Office
+ * document by its extension, else a zip), or text without a NUL byte named .csv or .tsv; `undefined` is no data file.
+ */
+export function data_type(head: Uint8Array, name: string): string | undefined {
+	const extension = name.toLowerCase().split('.').at(-1) ?? '';
+	if (ascii(head, 0, 4) === 'PK\x03\x04') return OFFICE[extension] ?? 'application/zip';
+	if ((extension === 'csv' || extension === 'tsv') && !head.includes(0))
+		return extension === 'csv' ? 'text/csv' : 'text/tab-separated-values';
 	return undefined;
 }
 

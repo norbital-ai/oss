@@ -1,4 +1,4 @@
-import { Effect, Option, PubSub, Result, Schema } from 'effect';
+import { Clock, Effect, Option, PubSub, Result, Schema } from 'effect';
 import type { Json } from '../../../decl/values.ts';
 import { FuselageError } from '../../../protocol/errors.ts';
 import { exposed } from '../../access/authority.ts';
@@ -8,6 +8,7 @@ import { inviteMany } from '../../identity/members.ts';
 import { layers } from '../../manifest.ts';
 import { lower_read } from '../../query/engine.ts';
 import { RUN_VIEW_COLUMNS, RunViewRow, run_view, runPending } from '../../runs/rows.ts';
+import { iso, schedule_due_at } from '../../runs/time.ts';
 import { isList, isObj } from '../json.ts';
 import type { AgentEngine as Engine } from '../index.ts';
 import { outputLayers, readOutputs, receipt, requestId } from './helpers.ts';
@@ -24,6 +25,62 @@ import {
 	type ToolContext
 } from './types.ts';
 
+/** A run a run scheduled (`ctx.schedule`), and theirs in turn: `later` when it waits for a time still to come. */
+const ScheduledRow = Schema.Struct({
+	id: Schema.String,
+	automation: Schema.String,
+	state: Schema.String,
+	error: Schema.NullOr(Schema.String),
+	due: Schema.String,
+	later: Schema.Boolean
+});
+
+/** The runs `run` scheduled and theirs: `later` when one is still queued for after `at`. */
+const scheduledBy = (e: Engine, run: string, at: string) =>
+	e.db.rows(ScheduledRow, {
+		text: `WITH RECURSIVE tree AS (
+			SELECT r.id::text AS id, r.automation, r.state, r.error->>'message' AS error, r.due_at, r.attempts, 1 AS depth
+			FROM sys_run r WHERE r.trigger->'by'->>'run' = $1
+			UNION ALL
+			SELECT r.id::text, r.automation, r.state, r.error->>'message', r.due_at, r.attempts, t.depth + 1
+			FROM sys_run r JOIN tree t ON r.trigger->'by'->>'run' = t.id WHERE t.depth < 8
+		)
+		SELECT id, automation, state, error, due_at::text AS due,
+			(state = 'queued' AND attempts = 0 AND due_at > $2::timestamptz) AS later
+		FROM tree ORDER BY due_at, id LIMIT 1000`,
+		params: [run, at]
+	});
+
+/** What the runs a run scheduled came to: counts by state, each failure, and those waiting for a later time. */
+const scheduledSummary = (rows: readonly (typeof ScheduledRow.Type)[]): Json => {
+	const failed = rows.filter((row) => row.state === 'failed' || row.state === 'stopped');
+	const later = rows.filter((row) => row.later);
+	return {
+		runs: rows.length,
+		...Object.fromEntries(
+			Object.entries(Object.groupBy(rows, (row) => (row.later ? 'later' : row.state))).map(
+				([state, of]) => [state, of?.length ?? 0]
+			)
+		),
+		...(failed.length === 0
+			? {}
+			: {
+					failures: failed.slice(0, 10).map((row) => ({
+						run: row.id,
+						automation: row.automation,
+						error: row.error ?? `the run ${row.state}`
+					}))
+				}),
+		...(later.length === 0
+			? {}
+			: { next_due: later[0]?.due ?? null, follow: 'read { request: { $runs: { automation } } }' })
+	};
+};
+
+/**
+ * A run's end, once it and the runs it scheduled to start at once (theirs in turn) have ended: a run that fans its work
+ * out ends with that work. Runs scheduled for a later time are counted, not waited for.
+ */
 const runEnd = (e: Engine, a: Authority, run: string) =>
 	Effect.scoped(
 		Effect.gen(function* () {
@@ -40,10 +97,21 @@ const runEnd = (e: Engine, a: Authority, run: string) =>
 					return yield* FuselageError.make('invalid_input', 'admission', `run ${run} is gone`);
 				const state = row.value.state;
 				if (state === 'succeeded' || state === 'skipped') {
+					// a run scheduled to start at once is due at the next whole second (`schedule_due_at`), not later
+					const now = yield* Clock.currentTimeMillis;
+					const tree = yield* scheduledBy(e, run, iso(schedule_due_at(now, now)));
+					const open = new Set(
+						tree.filter((one) => runPending(one.state) && !one.later).map((one) => one.id)
+					);
+					if (open.size > 0) {
+						while (!(yield* PubSub.take(subscription)).some((id) => open.has(id)));
+						continue;
+					}
 					const view = run_view(a, row.value);
 					return {
 						status: state,
-						...(view?.detail === 'full' && view.result !== undefined ? { result: view.result } : {})
+						...(view?.detail === 'full' && view.result !== undefined ? { result: view.result } : {}),
+						...(tree.length === 0 ? {} : { scheduled: scheduledSummary(tree) })
 					};
 				}
 				if (!runPending(state))
@@ -63,7 +131,8 @@ const runEnd = (e: Engine, a: Authority, run: string) =>
 
 /**
  * A run the agent started is always a job (like an ingest): `run` and `sync` answer at once with `{ job, run }`, and the run's end
- * (succeeded, failed, stopped, or the start held for approval) steers the next step once, or wakes the conversation.
+ * (succeeded, failed, stopped, or the start held for approval; a success once the runs it scheduled to start at once ended
+ * too) steers the next step once, or wakes the conversation.
  */
 export const runJob = Effect.fn('AgentTool.runJob')(function* (
 	jobs: Jobs,
@@ -103,15 +172,16 @@ export const runJob = Effect.fn('AgentTool.runJob')(function* (
 				const said =
 					r['status'] === 'held'
 						? `held for approval (request ${String(r['request'])})`
-						: `${String(r['status'] ?? 'succeeded')}${r['result'] === undefined ? '' : `: ${JSON.stringify(r['result'])}`}`;
+						: `${String(r['status'] ?? 'succeeded')}${r['result'] === undefined ? '' : `: ${JSON.stringify(r['result'])}`}${r['scheduled'] === undefined ? '' : `; the runs it scheduled: ${JSON.stringify(r['scheduled'])}`}`;
 				return `[job ${id} done] ${label} run ${run} → ${said}`;
-			}
+			},
+			more: `Read the run whole with tools.read({ request: { $runs: { id: ${JSON.stringify(run)} } } }) in run_js.`
 		}
 	);
 	return {
 		job,
 		...answer,
-		note: 'Its end arrives by itself, or wakes this conversation.'
+		note: 'Its end, after the runs it schedules to start at once, arrives by itself or wakes this conversation.'
 	};
 });
 

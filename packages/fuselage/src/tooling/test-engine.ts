@@ -46,6 +46,7 @@ import {
 	type GuestIsolatesPort,
 	type GuestProgram,
 	logged_phone,
+	data_type,
 	type LogQuery,
 	type LogRow,
 	media_type,
@@ -1121,7 +1122,7 @@ export const test_engine = <P extends TestPorts = never>(
 				remove: async (key) => {
 					f.files.blobs.delete(key);
 				},
-				// the host's rule without the network: media by its first bytes, anything else refused
+				// the host's rule without the network: media or a data file by its first bytes, anything else refused
 				download: async (url) => {
 					const bytes = f.files.origin.get(url);
 					if (bytes === undefined)
@@ -1130,12 +1131,14 @@ export const test_engine = <P extends TestPorts = never>(
 							message: 'The URL answered 404.',
 							status: 404
 						});
-					const mime = media_type(bytes.subarray(0, DOWNLOAD.headBytes));
+					const name = url.split(/[?#]/)[0]?.split('/').at(-1) || 'download',
+						head = bytes.subarray(0, DOWNLOAD.headBytes),
+						mime = media_type(head) ?? data_type(head, name);
 					if (mime === undefined)
 						throw new FacilityFailure({
 							kind: 'invalid',
 							message:
-								'The file is not media (an image, audio, video or a PDF); nothing was stored.'
+								'The file is neither media (an image, audio, video, a PDF or an HTML page) nor a data file (csv or tsv by its name, xlsx, docx, pptx or zip); nothing was stored.'
 						});
 					const key = randomUUID();
 					f.files.blobs.set(key, bytes);
@@ -1144,7 +1147,7 @@ export const test_engine = <P extends TestPorts = never>(
 						bytes: bytes.byteLength,
 						sha256: createHash('sha256').update(bytes).digest('hex'),
 						mime,
-						name: url.split(/[?#]/)[0]?.split('/').at(-1) || 'download'
+						name
 					};
 				}
 			};

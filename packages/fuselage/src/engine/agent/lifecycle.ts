@@ -133,9 +133,10 @@ export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 	};
 
 	/**
-	 * When an in-app Norbius turn settles (reply, question, confirmation card, held approval, or failure),
-	 * consumes any per-run subscription on `fus_conversation_notify` and queues the member's transactional
-	 * email/SMS + inbox notification with a direct `/?agent=<id>` deep link.
+	 * When an in-app Norbius turn settles (reply, question, confirmation card, held approval, or failure) and nothing it
+	 * started still works (a job's record, a run it started or one those scheduled to start at once), consumes any
+	 * subscription on `fus_conversation_notify` and queues the member's transactional email and/or SMS + inbox
+	 * notification with a direct `/?agent=<id>` deep link. Work still going keeps it: the turn its end wakes sends it.
 	 */
 	const notifyDone = Effect.fn('Agents.notifyDone')(function* (
 		conversationId: string,
@@ -155,8 +156,18 @@ WHERE n.conversation = c.id
 	AND c.status = 'idle'
 	AND c.integration IS NULL
 	AND c.parent IS NULL
+	AND NOT EXISTS (SELECT 1 FROM sys_message j WHERE j.conversation IS NULL AND j.state = 'job' AND j.content->>'conversation' = c.id)
+	AND NOT EXISTS (
+		WITH RECURSIVE up AS (
+			SELECT r.id::text AS id, r.trigger FROM sys_run r
+			WHERE r.state = 'running' OR (r.state = 'queued' AND (r.attempts > 0 OR r.due_at <= $2::timestamptz))
+			UNION
+			SELECT p.id::text, p.trigger FROM sys_run p JOIN up ON p.id::text = up.trigger->'by'->>'run'
+		)
+		SELECT 1 FROM up WHERE up.trigger->'agent'->>'conversation' = c.id
+	)
 RETURNING n.member, n.channel, c.title`,
-				params: [conversationId]
+				params: [conversationId, (yield* config.bindings).now]
 			}
 		);
 		if (consumed.length === 0) return;

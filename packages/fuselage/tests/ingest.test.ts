@@ -209,11 +209,11 @@ describe('what the HTML holds', () => {
 			{
 				name: 'Rates',
 				columns: ['Item', 'Rate'],
-				rows: 7,
-				first: json.sheets[0]?.rows.slice(0, 5),
+				row_count: 7,
+				first_rows: json.sheets[0]?.rows.slice(0, 5),
 				images: [{ name: 'image-1.png', row: 0, col: 1 }]
 			},
-			{ name: 'Notes', columns: [], rows: 1, first: [['one']] }
+			{ name: 'Notes', columns: [], row_count: 1, first_rows: [['one']] }
 		]);
 		expect(dataLine(json)).toBe('Rates (7 rows) · Notes (1 row)');
 		expect(dataSummary({ a: [1, 2] })).toEqual({ json: '{"a":[1,2]}', bytes: 11 });

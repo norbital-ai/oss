@@ -22,6 +22,7 @@ import type { ToolAnswer } from '../ai.ts';
 import type { CodeModeScriptLinter } from '../code-mode-lint.ts';
 import type { AgentEngine as Engine } from '../index.ts';
 import type { McpSessions, McpTool } from '../mcp.ts';
+import type { NotifyChannel, NotifySubscription } from '../messages.ts';
 import type { ConversationRow, MessageRow, Receipt } from '../schema.ts';
 import type { Jobs } from './jobs.ts';
 
@@ -174,6 +175,11 @@ export type ToolContext = {
 	history(query: string, scope: 'this' | 'mine', limit: number): Effect.Effect<Json, EngineError>;
 	/** Ends once input waits for this conversation: a `wait` gives way to it, so the step ends and the next takes it. */
 	heard: Effect.Effect<void, EngineError>;
+	/** Turns on `member`'s completion notice of this conversation (`notify_me`) on `via`. */
+	notify(
+		member: string,
+		via: NotifyChannel | undefined
+	): Effect.Effect<NotifySubscription, EngineError>;
 	subagent: {
 		/** Starts a sub-agent of `agent` on `prompt`, or with `task` sends that one `prompt`: its id and whether it was already working, or why not. */
 		task(o: {

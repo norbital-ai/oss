@@ -23,6 +23,7 @@ import {
 	geocodeTool,
 	historyTool,
 	inviteTool,
+	notifyMeTool,
 	offers,
 	readMessagesTool,
 	runAutomationTool,
@@ -108,6 +109,8 @@ export {
 export { connectionFact, perform, performed, runJob } from './tools/write.ts';
 
 const InstanceRow = systemRow('sys_integration', ['id']);
+
+/** The goal a walkthrough opens with when the person named no task. */
 
 /** The actor may change at a steer, so a step binds every handler under its admitted authority. */
 export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolContext) {
@@ -233,11 +236,23 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 			return err('Walkthroughs are only available in an active in-app workspace tab.');
 		if (a.preview !== undefined)
 			return err('Walkthroughs are unavailable while previewing another role.');
-		const goal = i.goal.trim();
-		if (goal === '') return err('Give a non-empty goal for the walkthrough.');
+		// no goal is the overview, which the shell plans from the member's reachable targets with no model
+		const goal = i.goal?.trim() ?? '';
 		if (goal.length > 600) return err('Keep the walkthrough goal within 600 characters.');
 		return ok({ walkthrough: true, goal });
 	});
+
+	const me = a.actor.kind === 'member' ? a.actor.id : null;
+	if (agent && x.inApp && !x.child && staff && me !== null)
+		add(notifyMeTool, function* (i) {
+			const { reached, missing } = yield* x.notify(me, i.via);
+			return ok({
+				notifies: reached.map(({ channel, destination }) => `${channel} to ${destination}`),
+				...(missing.length === 0 ? {} : { missing }),
+				// what the person receives, so the model does not promise attachments
+				carries: 'your last reply as text and a link back to this conversation; files stay here, not attached'
+			});
+		});
 
 	const file_syncs = fileSyncs(e.manifest, a);
 
@@ -369,7 +384,6 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 			return ok(yield* perform(x, 'invite', i, 'invite'));
 		});
 
-	const me = a.actor.kind === 'member' ? a.actor.id : null;
 	if (agent && x.inApp && !x.child && me !== null)
 		add(connectTool, function* (i, id) {
 			const held = (instance: string, integration: string) =>
@@ -761,7 +775,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 
 	return {
 		direct: offered.filter((tool) => tool.caller === 'direct'),
-		api: codeModeApi(scripted, { http: x.inApp && staff && e.http !== undefined }),
+		api: codeModeApi(scripted, { http: httpGranted }),
 		available: [...entries.values(), ...mcpEntries.values()].map((entry) => entry.tool),
 		index,
 		presentation: (name, input) => {

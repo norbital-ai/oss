@@ -135,7 +135,14 @@ export function bindSourceTools(
 						continue;
 					}
 					if (hits.length === limit) return ok(grepAnswer(hits, true));
-					hits.push({ path, line: line + 1, text: value.slice(0, HIT_CHARS) });
+					hits.push({
+						path,
+						line: line + 1,
+						text:
+							value.length <= HIT_CHARS
+								? value
+								: `${value.slice(0, HIT_CHARS)}… [the first ${HIT_CHARS} of ${value.length} characters; workspace_read reads the line]`
+					});
 				}
 			}
 		}

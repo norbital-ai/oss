@@ -14,8 +14,10 @@ import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
 import { sql } from '../db/sql.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
 import { leaseUntil } from '../queue.ts';
+import { isDeliverableEmail } from '../runs/mail.ts';
 import { next_due } from '../runs/queue.ts';
 import { runPiece } from '../runs/rows.ts';
+import { isDeliverablePhone } from '../runs/sms.ts';
 import type { AgentsShape, LiveShape } from '../services.ts';
 import { Chain } from '../write/sql.ts';
 import { projection } from './context.ts';
@@ -45,7 +47,24 @@ export type StoreDeps = {
 	readonly bindings: Effect.Effect<Bindings>;
 	readonly announce?: ((at: string) => Effect.Effect<void>) | undefined;
 	readonly kick: (conversation: string) => Effect.Effect<void>;
+	/** Whether the host sends text messages: a completion notice then reaches a member's mobile number too. */
+	readonly sms: boolean;
 };
+
+/** A completion notice's channel (`fus_conversation_notify`). */
+export type NotifyChannel = 'email' | 'sms';
+
+/** A completion notice turned on: each channel it reaches with the member's own contact, and why any asked for cannot. */
+export type NotifySubscription = {
+	readonly reached: readonly { readonly channel: NotifyChannel; readonly destination: string }[];
+	readonly missing: readonly string[];
+};
+
+const NotifyMemberRow = Schema.Struct({
+	email: Schema.NullOr(Schema.String),
+	phone: Schema.NullOr(Schema.String),
+	channel: Schema.NullOr(Schema.Literals(['email', 'sms']))
+});
 
 export type InsertMessageRow = {
 	conversation: string;
@@ -67,7 +86,7 @@ const UNTURN = `DELETE FROM sys_run WHERE automation = '${TURN_RUN}' AND state =
 const JOB_RECORD = `m.conversation IS NULL AND m.state = 'job'`;
 
 export const makeAgentStore = (deps: StoreDeps) => {
-	const { db, publish, bindings, announce, kick } = deps;
+	const { db, publish, bindings, announce, kick, sms } = deps;
 
 	const messageStatement = Effect.fn('Agents.messageStatement')(function* (
 		chain: Chain,
@@ -381,6 +400,59 @@ export const makeAgentStore = (deps: StoreDeps) => {
 		for (const id of new Set(rows.map((r) => r.conversation))) yield* kick(id);
 	}).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
 
+	/**
+	 * Turns on `member`'s completion notice of `conversation` (the bell, `notify_me`), to their own email address and
+	 * mobile number on file alone: `via` (none: their preferred channel, else the other) when they have a deliverable
+	 * contact for it. A notice already on is replaced; with no channel reached nothing changes.
+	 */
+	const subscribe = Effect.fn('Agents.subscribe')(function* (
+		conversation: string,
+		member: string,
+		via: NotifyChannel | undefined
+	) {
+		const row = Option.getOrUndefined(
+			yield* db.one(NotifyMemberRow, {
+				text: `SELECT u.email, u.phone, p.channel
+FROM sys_user u
+LEFT JOIN fus_notification_preferences p ON p.member = u.id
+WHERE u.id = $1 AND u.active`,
+				params: [member]
+			})
+		);
+		if (row === undefined)
+			return yield* new AgentRefusal({ message: 'No active member found for notification.' });
+		const contacts: { readonly [channel in NotifyChannel]: string | null } = {
+			email: row.email !== null && isDeliverableEmail(row.email) ? row.email : null,
+			sms: sms && row.phone !== null && isDeliverablePhone(row.phone) ? row.phone.trim() : null
+		};
+		const preferred = row.channel ?? 'email';
+		const channel: NotifyChannel =
+			via ?? (contacts[preferred] !== null ? preferred : preferred === 'email' ? 'sms' : 'email');
+		const destination = contacts[channel];
+		const reached = destination === null ? [] : [{ channel, destination }];
+		const missing =
+			destination !== null
+				? []
+				: channel === 'email'
+					? ['email: they have no email address on file that can receive mail']
+					: sms
+						? ['sms: they have no mobile number on file that can receive text messages']
+						: ['sms: this workspace sends no text messages'];
+		const [first] = reached;
+		if (first !== undefined) {
+			yield* db.write({
+				text: `INSERT INTO fus_conversation_notify (conversation, member, channel, created_at)
+VALUES ($1, $2, $3, now())
+ON CONFLICT (conversation, member) DO UPDATE SET channel = excluded.channel, created_at = now()`,
+				params: [conversation, member, first.channel]
+			});
+			yield* convChanged(
+				sql('UPDATE sys_conversation AS c SET updated_at = now() WHERE id = $1', conversation)
+			);
+		}
+		return { reached, missing } satisfies NotifySubscription;
+	});
+
 	const confirmations = new Map<string, Set<Deferred.Deferred<void>>>();
 	const withConfirmation = <A, E, R>(conversationId: string, work: Effect.Effect<A, E, R>) =>
 		Effect.acquireUseRelease(
@@ -519,6 +591,7 @@ export const makeAgentStore = (deps: StoreDeps) => {
 		openJob,
 		closeJob,
 		jobsDied,
+		subscribe,
 		withConfirmation,
 		declinePending,
 		modelRows

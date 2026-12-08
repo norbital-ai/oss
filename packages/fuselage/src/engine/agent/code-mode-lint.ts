@@ -97,8 +97,12 @@ export function permissionScopeOf(name: string, input: Json): string {
 	return scopes[0] ?? `tool:${name}`;
 }
 
-/** Expands a stored scope string (including compound `act:a.create,b.update`) into atomic scope keys. */
+/**
+ * The atomic scope keys a session grant ("allow similar") of a stored scope string covers, a compound
+ * `act:a.create,b.update` split. An automation start (`run:`) covers none: the person confirms every start.
+ */
 export function expandPermissionScope(scope: string): readonly string[] {
+	if (scope.startsWith('run:')) return [];
 	if (scope.startsWith('act:')) {
 		const parts = scope
 			.slice(4)
@@ -185,22 +189,27 @@ function jsonSchemaToTs(schema: Json | undefined, depth = 0): string {
 }
 
 const KNOWN_RETURNS: Readonly<Record<string, string>> = {
-	read: 'Promise<Record<string, { rows: Array<Record<string, any>>; next?: string | null; total?: number; aggregate?: unknown }>>',
 	act: 'Promise<{ kind: "committed" | "pending_approval" | "refused" | string; records?: Array<{ model: string; id: string; revision?: number; [k: string]: any }>; request_id?: string; [k: string]: any }>',
-	run: 'Promise<{ id?: string; status?: string; output?: any; [k: string]: any }>',
-	sync: 'Promise<{ status?: string; pages?: number; rows?: number; file?: string; [k: string]: any }>',
+	run: 'Promise<CodeModeStarted | { kind: string; [k: string]: any }>',
+	sync: 'Promise<CodeModeStarted>',
 	decide: 'Promise<{ id?: string; state?: string; [k: string]: any }>',
 	invite: 'Promise<{ invited?: Array<Record<string, any>>; [k: string]: any }>',
-	document: 'Promise<{ file: string; name: string; mime: string; bytes?: number; [k: string]: any }>',
+	document: 'Promise<{ files: Array<CodeModeFile> }>',
 	read_file: 'Promise<Record<string, any> | string>',
 	history: 'Promise<{ hits: Array<Record<string, any>> }>',
 	read_messages: 'Promise<{ messages: Array<Record<string, any>> }>',
-	download: 'Promise<{ saved: string; mime: string; bytes: number; file: string }>'
+	download: 'Promise<{ saved: string; mime: string; bytes: number; file: CodeModeFile }>'
 };
+
+/**
+ * `read` untyped by a workspace: each root answers by its request (`CodeModeAnswer`): an aggregate its measures, grouped
+ * by `by` its buckets, else its page of rows.
+ */
+const GENERIC_READ =
+	'<A = {}>(input: { request: { [P in keyof A]: CodeModeReadRoots[P & string] & { aggregate?: A[P] } } }) => Promise<{ [P in keyof A]: CodeModeAnswer<A[P], Record<string, any>> }>';
 
 /** The generic inputs of the methods whose schemas are open (`checkerDts` types `read`, `act`, `run` and `sync` by the workspace). */
 const GENERIC_PARAMS: Readonly<Record<string, string>> = {
-	read: 'input: { request: CodeModeReadRoots }',
 	act: 'input: { acts: Record<string, any>; key?: string; input_file?: never } | { input_file: string; key?: string; acts?: never }',
 	run: 'input: { automation: string; input?: Record<string, any>; input_file?: never; key?: string } | { automation: string; input_file: string; input?: never; key?: string }',
 	sync: 'input: { model: string; sync: string; input: { mode: "import"; file: string; context?: Record<string, any> } | { mode: "template" | "export"; to?: string; where?: Record<string, any>; context?: Record<string, any> }; key?: string }'
@@ -439,15 +448,18 @@ function inputKindToTs(
 	return 'many' in kind && kind.many === true ? `Array<${base}>` : base;
 }
 
-/** The read types every Code Mode API shares: a layer's request and sort keys, and the ledger roots' filters and rows. */
+/**
+ * The read types every Code Mode API shares: a layer's request and sort keys, the ledger roots' filters and rows, and the
+ * started run and stored file other tools answer.
+ */
 const READ_TYPES = [
 	'type CodeModeSortDir = "asc" | "desc";',
 	'type CodeModeSortKey<F extends string> = F | { [K in F]?: CodeModeSortDir | { near: { lat: number; lng: number } } | { [field: string]: CodeModeSortDir | { [field: string]: CodeModeSortDir } } } | { [path: `${string}.${string}`]: CodeModeSortDir };',
-	'type CodeModeReadBase<F extends string = string, S extends string = F> = { where?: Record<string, any>; order_by?: CodeModeSortKey<S> | Array<CodeModeSortKey<S>>; limit?: number; after?: string; search?: string | { text: string; fields?: Array<F>; mode?: string } | Record<string, any>; as_of?: string; output?: string; history?: boolean; approvals?: boolean } & ({ fields?: Array<F>; aggregate?: never } | { aggregate: { count?: boolean; sum?: Array<F>; avg?: Array<F>; min?: Array<F>; max?: Array<F>; by?: any }; fields?: never });',
-	'type CodeModeLedgerLogs = { level?: string; text?: string; run?: string; automation?: string; conversation?: string; since?: string; until?: string; limit?: number; after?: string; fields?: never; where?: never; order_by?: never };',
-	'type CodeModeLedgerRuns = { id?: string; automation?: string; status?: string; cause?: string; since?: string; until?: string; limit?: number; after?: string; state?: never; fields?: never; where?: never; order_by?: never };',
-	'type CodeModeLedgerApprovals = { model?: string; ids?: Array<string>; all?: boolean; fields?: never; where?: never; limit?: never; after?: never };',
-	'type CodeModeLedgerAudit = { id?: string; text?: string; actor_id?: string; category?: string; action?: string; status?: string; model?: string; record?: string; run?: string; since?: string; until?: string; limit?: number; after?: string; fields?: never; where?: never; order_by?: never };',
+	'type CodeModeReadBase<F extends string = string, S extends string = F, W = Record<string, any>, M = F | `${string}.${string}`> = { where?: W; order_by?: CodeModeSortKey<S> | Array<CodeModeSortKey<S>>; limit?: number; after?: string; search?: string | Record<string, any>; as_of?: string; output?: string; history?: boolean; approvals?: boolean } & ({ fields?: Array<F>; aggregate?: never } | { aggregate: { count?: boolean; sum?: Array<M>; avg?: Array<M>; min?: Array<M>; max?: Array<M>; by?: any }; fields?: never });',
+	'type CodeModeLedgerLogs = { level?: string; text?: string; run?: string; automation?: string; conversation?: string; since?: string; until?: string; limit?: number; after?: string };',
+	'type CodeModeLedgerRuns = { id?: string; automation?: string; status?: string; cause?: string; since?: string; until?: string; limit?: number; after?: string; state?: never };',
+	'type CodeModeLedgerApprovals = { model?: string; ids?: Array<string>; all?: boolean };',
+	'type CodeModeLedgerAudit = { id?: string; text?: string; actor_id?: string; category?: string; action?: string; status?: string; model?: string; record?: string; run?: string; since?: string; until?: string; limit?: number; after?: string };',
 	'type CodeModeRead = CodeModeReadBase & { [relation: string]: unknown };',
 	'type CodeModeReadRoots = { [model: string]: CodeModeRead } & { "$runs"?: CodeModeLedgerRuns; "$approvals"?: CodeModeLedgerApprovals; "$logs"?: CodeModeLedgerLogs; "$audit"?: CodeModeLedgerAudit };',
 	'interface CodeModeLedgerRows {',
@@ -455,7 +467,22 @@ const READ_TYPES = [
 	'  "$runs": { id: string; automation: string; status: string; cause: string; due: string; alive_at: string | null; finished: string | null; attempt_count: number; error: { code: string; message?: string } | null; progress: any; input?: any; result?: any; attempts?: any[]; logs?: any };',
 	'  "$approvals": { id: string; model: string; state: string; created_at?: string; [k: string]: any };',
 	'  "$audit": { id: string; at: string; category: string; action: string; status: string; model?: string | null; record?: string | null; summary?: string; [k: string]: any };',
-	'}'
+	'}',
+	'type CodeModeStarted = { job?: string; run: string; outcome: { kind: "committed" | "pending_approval" | "refused"; [k: string]: any }; note?: string };',
+	'type CodeModeFile = { id: string; name: string; mime: string; size: number };'
+].join('\n');
+
+/**
+ * The read types only the checker declares: the `where` arms it types by kind (`CodeModeWhere`: a period's operators, a
+ * link's `is`) and a root's answer by its request. The API states them in `read`'s description instead.
+ */
+const CHECKER_TYPES = [
+	'type CodeModeOperand = { var: string } | { field: string };',
+	'type CodeModeSpan<P extends "date" | "instant"> = P extends "date" ? { from: string | CodeModeOperand; to: string | CodeModeOperand | null } : { start: string | CodeModeOperand; end: string | CodeModeOperand | null };',
+	'type CodeModePeriodWhere<P extends "date" | "instant"> = null | { contains?: string | CodeModeOperand; overlaps?: CodeModeSpan<P>; contained_by?: CodeModeSpan<P>; starts_within?: CodeModeSpan<P>; ends_within?: CodeModeSpan<P>; is_null?: boolean };',
+	'type CodeModeLinkWhere<W> = string | null | Array<string> | { is: W } | { is?: never; [op: string]: any };',
+	'type CodeModeMeasures = { count?: number; sum?: Record<string, string | null>; avg?: Record<string, string | null>; min?: Record<string, string | number | null>; max?: Record<string, string | number | null> };',
+	'type CodeModeAnswer<A, Row> = [A] extends [{ by: unknown }] ? { rows: Array<CodeModeMeasures & { key: Record<string, string | number | boolean | null>; count: number }>; next?: string | null } : [A] extends [object] ? CodeModeMeasures : { rows: Array<Row>; next?: string | null; total?: number };'
 ].join('\n');
 
 /** A workspace's Code Mode types: the checker's declarations, and each name's slice of them. */
@@ -530,13 +557,59 @@ export function workspaceTypes(manifest: EngineManifest, scope: WorkspaceScope):
 		return list.length > 0 ? list.map((f) => JSON.stringify(f)).join(' | ') : 'string';
 	};
 
+	// a where's typed arms, per model the actor reads: its period fields' operators, and each link to another such model's
+	// `is`; the rest of a where is the store's to check
+	const readableOf = (model: string) =>
+		new Set(scope.outputs(model).flatMap((output) => exposed(manifest, model, model, model, output)));
+	const periodsOf = (model: string) => {
+		const readable = readableOf(model);
+		return Object.entries(tables[model]?.fields ?? {}).flatMap(([field, spec]) =>
+			spec.kind === 'period' && spec.many !== true && readable.has(field) ? [[field, spec.of] as const] : []
+		);
+	};
+	const linksOf = (model: string) =>
+		Object.entries(tables[model]?.fields ?? {}).flatMap(([field, spec]) =>
+			spec.kind === 'ref' && typeof spec.to === 'string' && spec.many !== true ? [[field, spec.to] as const] : []
+		);
+	const typedWhere = new Set(modelNames.filter((name) => periodsOf(name).length > 0));
+	for (let grew = true; grew; ) {
+		grew = false;
+		for (const name of modelNames)
+			if (
+				!typedWhere.has(name) &&
+				scope.outputs(name).length > 0 &&
+				linksOf(name).some(([, to]) => typedWhere.has(to))
+			) {
+				typedWhere.add(name);
+				grew = true;
+			}
+	}
+	const whereOf = (model: string) =>
+		typedWhere.has(model) ? `CodeModeWhere[${JSON.stringify(model)}]` : undefined;
+	const whereEntry = (model: string, self: string) =>
+		`  readonly ${safeKeyOf(model)}: { ${[
+			...periodsOf(model).map(([field, of]) => `${safeKeyOf(field)}?: CodeModePeriodWhere<${JSON.stringify(of)}>`),
+			...linksOf(model).flatMap(([field, to]) => {
+				const target = whereOf(to);
+				return target === undefined ? [] : [`${safeKeyOf(field)}?: CodeModeLinkWhere<${target}>`];
+			}),
+			`and?: Array<${self}>`,
+			`or?: Array<${self}>`,
+			`not?: ${self}`,
+			'[field: string]: any'
+		].join('; ')} };`;
+	const whereEntries: string[] = [];
+
 	type LayerNode = {
+		/** The model this layer reads. */
+		readonly model: string;
 		readonly fields: Set<string>;
 		/** The fields a read orders this layer by (`order_by`), as the store sorts. */
 		readonly sortable: Set<string>;
 		readonly children: Map<string, LayerNode>;
 	};
-	const makeNode = (): LayerNode => ({
+	const makeNode = (model: string): LayerNode => ({
+		model,
 		fields: new Set<string>(),
 		sortable: new Set<string>(),
 		children: new Map()
@@ -556,7 +629,8 @@ export function workspaceTypes(manifest: EngineManifest, scope: WorkspaceScope):
 					: node.sortable.size > 0
 						? formatUnion(node.sortable)
 						: 'never';
-		const base = `CodeModeReadBase<${fieldUnion}, ${sortUnion}>`;
+		const where = whereOf(node.model);
+		const base = `CodeModeReadBase<${fieldUnion}, ${sortUnion}${where === undefined ? '' : `, ${where}`}>`;
 		if (node.children.size === 0 || depth > 5) return base;
 		const childProps = [...node.children.entries()]
 			.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
@@ -592,10 +666,13 @@ export function workspaceTypes(manifest: EngineManifest, scope: WorkspaceScope):
 		const row = `  readonly ${safeModel}: { ${rowProps.join('; ')} };`;
 		const fields = `  readonly ${safeModel}: ${formatUnion([...SYSTEM_BASE_FIELDS, ...readable])};`;
 
-		const exp = full.exposures[name];
+		const exp = full.exposures[name],
+			where = whereOf(name),
+			whereLine = where === undefined ? undefined : whereEntry(name, where);
+		if (whereLine !== undefined) whereEntries.push(whereLine);
 		let request: string | undefined;
 		if (exp !== undefined && outputs.length > 0) {
-			const rootNode = makeNode();
+			const rootNode = makeNode(name);
 			const targets = layerTargets[name] ?? {};
 			for (const [outputName, outputLayers] of Object.entries(exp.outputs)) {
 				if (!outputs.includes(outputName)) continue;
@@ -603,10 +680,10 @@ export function workspaceTypes(manifest: EngineManifest, scope: WorkspaceScope):
 					const parts = layerPath.split('.');
 					if (parts[0] !== name) continue;
 					let cur = rootNode;
-					for (const seg of parts.slice(1)) {
+					for (const [at, seg] of parts.slice(1).entries()) {
 						let next = cur.children.get(seg);
 						if (next === undefined) {
-							next = makeNode();
+							next = makeNode(targets[parts.slice(0, at + 2).join('.')] ?? name);
 							cur.children.set(seg, next);
 						}
 						cur = next;
@@ -623,7 +700,7 @@ export function workspaceTypes(manifest: EngineManifest, scope: WorkspaceScope):
 			}
 			request = `  readonly ${safeModel}?: ${renderLayerNode(rootNode, `CodeModeModelFields[${JSON.stringify(name)}]`, 0)};`;
 		} else if (outputs.length > 0)
-			request = `  readonly ${safeModel}?: CodeModeReadBase<CodeModeModelFields[${JSON.stringify(name)}]>;`;
+			request = `  readonly ${safeModel}?: CodeModeReadBase<CodeModeModelFields[${JSON.stringify(name)}]${where === undefined ? '' : `, CodeModeModelFields[${JSON.stringify(name)}], ${where}`}>;`;
 
 		const writable = scope.writable(name),
 			writesColumn = (column: string) => writable === 'all' || writable.has(column);
@@ -648,10 +725,7 @@ export function workspaceTypes(manifest: EngineManifest, scope: WorkspaceScope):
 				? [`  readonly ${JSON.stringify(`${name}.update`)}?: Array<{ target: ${targetType}; set: ${writeRowType} }>;`]
 				: []),
 			...(writes('delete')
-				? [
-						`  readonly ${JSON.stringify(`${name}.delete`)}?: Array<{ target: ${targetType} } | ${targetType}>;`,
-						`  readonly ${JSON.stringify(`${name}.erase`)}?: { target: Array<${targetType}> };`
-					]
+				? [`  readonly ${JSON.stringify(`${name}.delete`)}?: Array<{ target: ${targetType} } | ${targetType}>;`]
 				: [])
 		];
 		rowEntries.push(row);
@@ -663,6 +737,7 @@ export function workspaceTypes(manifest: EngineManifest, scope: WorkspaceScope):
 			[
 				block('interface CodeModeModelRows {', [row]),
 				block('interface CodeModeModelFields {', [fields]),
+				...(whereLine === undefined ? [] : [block('interface CodeModeWhere {', [whereLine])]),
 				...(request === undefined ? [] : [block('interface CodeModeReadRequest {', [request])]),
 				...(acts.length === 0 ? [] : [block('interface CodeModeActs {', acts)])
 			].join('\n')
@@ -715,6 +790,7 @@ export function workspaceTypes(manifest: EngineManifest, scope: WorkspaceScope):
 		block('interface CodeModeModelRows {', rowEntries),
 		'type CodeModeAllRows = CodeModeModelRows & CodeModeLedgerRows;',
 		block('interface CodeModeModelFields {', fieldUnionEntries),
+		block('interface CodeModeWhere {', whereEntries),
 		block('interface CodeModeReadRequest {', [
 			...readRequestEntries,
 			'  readonly "$logs"?: CodeModeLedgerLogs;',
@@ -737,16 +813,18 @@ const byName = (tools: readonly Declared[]) =>
 
 /** A method's declaration line: its input (`input` when the workspace types it, else its schema's) and its answer. */
 const signature = (t: Declared, input?: string): string =>
-	`  readonly ${safeKeyOf(t.name)}: (${input ?? GENERIC_PARAMS[t.name] ?? `input${OPTIONAL_ONLY_INPUT(t.input) ? '?' : ''}: ${jsonSchemaToTs(t.input)}`}) => ${KNOWN_RETURNS[t.name] ?? (t.output === undefined ? 'Promise<any>' : `Promise<${jsonSchemaToTs(t.output)}>`)};`;
+	t.name === 'read' && input === undefined
+		? `  readonly read: ${GENERIC_READ};`
+		: `  readonly ${safeKeyOf(t.name)}: (${input ?? GENERIC_PARAMS[t.name] ?? `input${OPTIONAL_ONLY_INPUT(t.input) ? '?' : ''}: ${jsonSchemaToTs(t.input)}`}) => ${KNOWN_RETURNS[t.name] ?? (t.output === undefined ? 'Promise<any>' : `Promise<${jsonSchemaToTs(t.output)}>`)};`;
 
 /** A method under its description as a doc comment. */
-const documented = (t: Declared): string[] => {
+const documented = (t: Declared, declaration = signature(t)): string[] => {
 	const lines = t.description.replaceAll('*/', '*\\/').split('\n');
 	return [
 		...(lines.length === 1
 			? [`  /** ${lines[0]} */`]
 			: ['  /**', ...lines.map((line) => `   * ${line}`), '   */']),
-		signature(t)
+		declaration
 	];
 };
 
@@ -763,7 +841,12 @@ export function codeModeApi(tools: readonly Declared[], options: { readonly http
 	return [
 		READ_TYPES,
 		'declare const tools: {',
-		...byName(tools).flatMap(documented),
+		// `read`'s answer by its request is in its description: the checker alone types it (`CodeModeAnswer`)
+		...byName(tools).flatMap((t) =>
+			t.name === 'read'
+				? documented(t, '  readonly read: (input: { request: CodeModeReadRoots }) => Promise<Record<string, any>>;')
+				: documented(t)
+		),
 		'};',
 		...(options.http ? [HTTP_DECL] : [])
 	].join('\n');
@@ -774,8 +857,8 @@ export const toolDeclaration = (t: Declared): string =>
 	['interface CodeModeTools {', ...documented(t), '}'].join('\n');
 
 /**
- * The checker's `.d.ts`: the shared read types, the workspace's, every script tool (`read`, `act`, `run` and `sync`
- * typed by the workspace), and the script's globals.
+ * The checker's `.d.ts`: the shared read types and its own (`CHECKER_TYPES`), the workspace's, every script tool (`read`,
+ * `act`, `run` and `sync` typed by the workspace), and the script's globals.
  */
 export function checkerDts(
 	tools: readonly Declared[],
@@ -792,11 +875,12 @@ export function checkerDts(
 				};
 	const methods = byName(tools).map((t) =>
 		t.name === 'read' && workspace !== undefined
-			? '  readonly read: <K extends keyof CodeModeReadRequest>(input: { request: Pick<CodeModeReadRequest, K> }) => Promise<{ [P in K]: { rows: Array<CodeModeAllRows[P]>; next?: string | null; total?: number; aggregate?: any } }>;'
+			? '  readonly read: <K extends keyof CodeModeReadRequest, A = {}>(input: { request: Pick<CodeModeReadRequest, K> & { [P in keyof A]: P extends keyof CodeModeReadRequest ? { aggregate?: A[P] } : `${P & string} is not a model; each read root names a model` } }) => Promise<{ [P in K]: CodeModeAnswer<P extends keyof A ? A[P] : unknown, CodeModeAllRows[P]> }>;'
 			: signature(t, typed[t.name])
 	);
 	return [
 		READ_TYPES,
+		CHECKER_TYPES,
 		workspace?.decls ?? '',
 		'interface CodeModeTools {',
 		...methods,

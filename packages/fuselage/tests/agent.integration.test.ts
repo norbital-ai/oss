@@ -131,7 +131,11 @@ const manifest: EngineManifest = {
 		},
 		quotes_tally: {
 			description: 'Tally quotes by title',
-			input: { title: { kind: 'text' }, fail: { kind: 'bool', optional: true } },
+			input: {
+				title: { kind: 'text' },
+				fail: { kind: 'bool', optional: true },
+				fan: { kind: 'bool', optional: true }
+			},
 			output: { kind: 'text' },
 			policies: ['rep']
 		}
@@ -169,8 +173,12 @@ const runtimeEnvoys = [
 
 const guest = program(`export default { automation: { quotes_mark: { body: function* (input, ctx) {
 	return (yield* ctx.act({ 'quotes.create': [{ title: input.title }] })).records[0].id;
-} }, quotes_tally: { body: function* (input) {
+} }, quotes_tally: { body: function* (input, ctx) {
 	if (input.fail) throw new Error('no tally for ' + input.title);
+	if (input.fan) {
+		yield* ctx.schedule('quotes_tally', { title: input.title + ' part' });
+		return 'fanned';
+	}
 	return input.title;
 } } } };`);
 
@@ -2269,10 +2277,10 @@ describe('an agent-started automation run is a job', () => {
 		(r?.messages ?? []).flatMap((m) =>
 			typeof m.content === 'string' && m.content.includes('[job ') ? [m.content] : []
 		);
-	const started = (fail: boolean) =>
+	const started = (fail: boolean, fan = false) =>
 		Effect.gen(function* () {
 			const fixture = yield* setup([
-				useJs('run', { automation: 'quotes_tally', input: { title: 'Desk', fail } }),
+				useJs('run', { automation: 'quotes_tally', input: { title: 'Desk', fail, ...(fan ? { fan } : {}) } }),
 				say('Started the tally.')
 			]);
 			const { agent, user, ai, authority } = fixture;
@@ -2293,7 +2301,7 @@ describe('an agent-started automation run is a job', () => {
 			expect(answer).toMatchObject({
 				job: expect.any(String),
 				run: expect.any(String),
-				note: expect.stringContaining('Its end arrives by itself')
+				note: expect.stringContaining('arrives by itself or wakes this conversation')
 			});
 			const { job, run } = answer;
 			// the start was confirmed outside any turn: its job is the run, which `wait` finds from every later turn
@@ -2330,6 +2338,26 @@ describe('an agent-started automation run is a job', () => {
 					}).pipe(Effect.provide(fixture.context));
 				})
 			)
+	);
+	it.live('a run that fans out ends with the runs it scheduled to start at once', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { fixture, c, job, run } = yield* started(false, true);
+				return yield* Effect.gen(function* () {
+					const { t, ai } = fixture;
+					sharedAi.arm([say('The tally and its part are in.')]);
+					t.clock.set(new Date().toISOString());
+					// the run, then the run it scheduled, due at the next whole second (a schedule's resolution)
+					yield* t.run_due();
+					t.clock.advance('1s');
+					yield* t.run_due();
+					yield* replies(t, c, 2);
+					expect(notes(ai.requests[0])).toEqual([
+						`[note]\n[job ${job} done] automation quotes_tally run ${run} → succeeded: "fanned"; the runs it scheduled: {"runs":1,"succeeded":1}`
+					]);
+				}).pipe(Effect.provide(fixture.context));
+			})
+		)
 	);
 	it.live('a failed run reports failed', () =>
 		Effect.scoped(
@@ -2497,8 +2525,10 @@ describe('the host tool catalogue', () => {
 				// direct execution: host tool ran once with stored args and model got real result on request #2
 				expect(stamped).toEqual([{ message: 'Add notes' }]);
 				expect(ai.requests).toHaveLength(2);
+				// only the paused call ran: the answer says nothing after it in the script did
 				expect(toolResults(required(ai.requests[1])).at(-1)).toEqual({
-					answer: { ok: true, stamped: true }
+					answer: { ok: true, stamped: true },
+					rest: expect.stringContaining('nothing after it in the script did')
 				});
 				const settled = (yield* agent.transcript(c)).find((row) => row.id === held.id);
 				expect(settled?.state).toBeNull();
@@ -3375,6 +3405,58 @@ ON CONFLICT (member) DO UPDATE SET channel = 'sms'`,
 					params: [c]
 				});
 				expect(remaining).toEqual([]);
+			})
+		)
+	);
+
+	it.live('a completion notice waits while work the conversation started still runs, then goes by email and text alike', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { agent, t, user } = yield* setup([say('Started the import.'), say('The import finished.')]);
+				const bea = yield* user('bea', { team: 'rep' });
+				yield* t.db.write({
+					text: `UPDATE sys_user SET email = 'bea@acme.io', phone = '+6598765432' WHERE id = $1`,
+					params: [bea]
+				});
+				const c = yield* agent.start({ owner: bea, title: 'Sheet import' });
+				const subscribed = () =>
+					t.db.rows(Schema.Struct({ channel: Schema.String }), {
+						text: 'SELECT channel FROM fus_conversation_notify WHERE conversation = $1',
+						params: [c]
+					});
+				const sent = (tag: 'Mail' | 'Sms', to: string) =>
+					t.fakes.sent.filter((m) => m._tag === tag && m.to === to).length;
+				// a text message, as notify_me turns it on
+				yield* t.db.write({
+					text: `INSERT INTO fus_conversation_notify (conversation, member, channel) VALUES ($1, $2, 'sms')`,
+					params: [c, bea]
+				});
+				// a job the conversation started still runs: its durable record stands
+				yield* t.db.write({
+					text: `INSERT INTO sys_message (id, role, content, text, preview, state, mode, meta)
+VALUES (uuidv7()::text, 'system', $1::jsonb, 'job', 'job', 'job', 'agent', '{"tag":"note"}'::jsonb)`,
+					params: [JSON.stringify({ conversation: c })]
+				});
+				yield* agent.post({ conversation: c, as: { member: bea }, text: 'Import the sheet' });
+				expect((yield* agent.drain(c)).reply?.text).toBe('Started the import.');
+				t.clock.set(new Date().toISOString());
+				t.clock.advance('5s');
+				yield* t.run_due();
+				expect(sent('Mail', 'bea@acme.io')).toBe(0);
+				expect(yield* subscribed()).toEqual([{ channel: 'sms' }]);
+
+				// the job ended: the turn after it sends the notice, once
+				yield* t.db.write({
+					text: `DELETE FROM sys_message WHERE conversation IS NULL AND state = 'job' AND content->>'conversation' = $1`,
+					params: [c]
+				});
+				yield* agent.post({ conversation: c, as: { member: bea }, text: 'Is it done?' });
+				expect((yield* agent.drain(c)).reply?.text).toBe('The import finished.');
+				t.clock.set(new Date().toISOString());
+				t.clock.advance('5s');
+				yield* t.run_due();
+				expect(sent('Sms', '+6598765432')).toBe(1);
+				expect(yield* subscribed()).toEqual([]);
 			})
 		)
 	);

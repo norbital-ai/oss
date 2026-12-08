@@ -607,11 +607,20 @@ export function bindFileTools(
 			const json = decodeJsonStringOption(text);
 			if (Option.isNone(json))
 				return err(`The ingest ${o} is no longer readable: ingest the file again.`);
+			const summary = dataSummary(json.value);
+			// a sheet summary is named as the data file names its sheets, so a script reading the file finds the same key
 			return ok({
 				output: o,
 				file: entry.name,
-				data: dataSummary(json.value),
-				note: `its data: ${run}${images.size === 0 ? '' : `; its images: read_file { id: ${o}, image: n }`}`
+				...(Array.isArray(summary)
+					? {
+							sheets: summary,
+							note: `its rows: ${run}; input.files[0].bytes hold JSON { sheets: [{ name, columns, rows }] }${images.size === 0 ? '' : `; its images: read_file { id: ${o}, image: n }`}`
+						}
+					: {
+							data: summary,
+							note: `its data: ${run}${images.size === 0 ? '' : `; its images: read_file { id: ${o}, image: n }`}`
+						})
 			});
 		}
 		if (i.text !== undefined && i.text !== '') {
@@ -923,8 +932,17 @@ export function bindFileTools(
 			const files = (held?.rows ?? [])
 				.slice(-20)
 				.map((row) => `${String(row['name'])} ${String(row['id'])}`);
+			// what the id was instead: a call whose result the transcript cut, or a path of the workspace's source
+			const instead =
+				(yield* x.output(id)) !== undefined
+					? ` It is a call whose result the transcript cut: tools.read_output({ call: ${JSON.stringify(id)} }) reads it whole.`
+					: /[\\/]|\.[A-Za-z0-9]{1,5}$/.test(id)
+						? (x.draft ?? x.workspace) !== undefined && (x.audience === 'staff' || x.audience === 'system')
+							? ' read_file reads conversation and record files by id, not workspace source: workspace_read { path } (a direct tool, outside run_js) reads that.'
+							: ' read_file reads conversation and record files by id, not workspace source.'
+						: '';
 			return err(
-				`No file you can read has this id; a result the transcript cut is tools.read_output({ call })'s.${files.length === 0 ? '' : ` This conversation's files: ${files.join(', ')}`}`
+				`No file you can read has this id.${instead}${files.length === 0 ? '' : ` This conversation's files: ${files.join(', ')}`}`
 			);
 		}
 		const file = indexed;

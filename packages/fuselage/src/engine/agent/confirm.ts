@@ -43,6 +43,10 @@ import {
 } from './tools.ts';
 import { isOutward, makeBuildToolContext } from './turn-context.ts';
 
+/** A paused script's approved call answers alone: what the script would have done after it never ran. */
+const REST_NOT_RUN =
+	'The script stopped at this call to ask the person: only this call ran, and nothing after it in the script did.';
+
 export type ConfirmDeps = {
 	readonly config: AgentConfig;
 	readonly mcpPort: Mcp['Service'];
@@ -349,7 +353,9 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 										}
 									];
 									return {
-										whole: sent.ok ? { answer: sent.value } : { error: sent.error },
+										whole: sent.ok
+											? { answer: sent.value, rest: REST_NOT_RUN }
+											: { error: sent.error, rest: REST_NOT_RUN },
 										trace: mergedTrace
 									};
 								}
@@ -376,7 +382,13 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 										...(summary === undefined ? {} : { summary })
 									}
 								];
-								return { whole: failed === undefined ? { answer: raw } : raw, trace: mergedTrace };
+								return {
+									whole:
+										isObj(raw) && failed !== undefined
+											? { ...raw, rest: REST_NOT_RUN }
+											: { answer: raw, rest: REST_NOT_RUN },
+									trace: mergedTrace
+								};
 							}
 							const executed = yield* toolset.run(call.name, call.input, call.id);
 							for (const file of files) file.call ??= call.id;

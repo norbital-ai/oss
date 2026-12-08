@@ -246,6 +246,7 @@ const ctx = (
 			output: () => Effect.succeed(undefined),
 			history: () => Effect.succeed([]),
 			heard: Effect.never,
+			notify: () => Effect.succeed({ reached: [], missing: [] }),
 			subagent: {
 				task: () => Effect.succeed({ id: 'child', running: false }),
 				read: () => Effect.succeed(null),
@@ -306,6 +307,45 @@ const first = <A>(items: readonly A[]): A => {
 	if (item === undefined) throw new Error('fixture produced no item');
 	return item;
 };
+describe('walkthroughs and completion notices', () => {
+	it.effect(
+		'a walkthrough with no task named opens a tour at once; notify_me reaches only the person\'s own contacts',
+		() =>
+			Effect.gen(function* () {
+				const asked: [string, string | undefined][] = [];
+				const x = yield* ctx({
+					notify: (member, via) =>
+						Effect.sync(() => {
+							asked.push([member, via]);
+							return {
+								reached: [],
+								missing: ['sms: they have no mobile number on file that can receive text messages']
+							};
+						})
+				});
+				expect(yield* result(x, 'walkthrough', {})).toEqual({
+					result: { walkthrough: true, goal: '' }
+				});
+				expect(yield* result(x, 'walkthrough', { goal: ' File a claim ' })).toEqual({
+					result: { walkthrough: true, goal: 'File a claim' }
+				});
+				expect(yield* result(x, 'notify_me', { via: 'sms' })).toEqual({
+					result: {
+						notifies: [],
+						missing: ['sms: they have no mobile number on file that can receive text messages'],
+						carries: 'your last reply as text and a link back to this conversation; files stay here, not attached'
+					}
+				});
+				expect(asked).toEqual([[expect.any(String), 'sms']]);
+				// an address or number is never the model's to give: the person's own contacts alone
+				expect(yield* result(x, 'notify_me', { via: 'sms', to: '+6580000000' })).toEqual({
+					result: { error: expect.stringContaining("Invalid parameters for tool 'notify_me'") }
+				});
+				expect(asked).toHaveLength(1);
+			})
+	);
+});
+
 describe('native question and browser boundaries', () => {
 	it.effect(
 		'admits one structured question with clean choices and leaves its wording on the card',
@@ -757,6 +797,54 @@ describe('fewer calls for the common paths', () => {
 				yield* result(x, 'read', { request: { tasks: { limit: 5, aggregate: { count: true } } } });
 				expect(reads).toHaveLength(2);
 				expect(JSON.stringify(reads.at(-1))).toContain('aggregate');
+			})
+	);
+	it.effect(
+		'money says its currency, and a measure over money in each row\'s own currency must group by it',
+		() =>
+			Effect.gen(function* () {
+				const reads: Parameters<AgentEngine['read']>[0][number][] = [];
+				const priced: EngineManifest = {
+					...manifest,
+					workspace: { ...manifest.workspace, currency: 'SGD' },
+					models: {
+						tasks: {
+							...required(manifest.models.tasks),
+							fields: {
+								title: { kind: 'text' },
+								fee: { kind: 'money' },
+								amount: { kind: 'money', currency: 'currency' },
+								currency: { kind: 'currency' }
+							}
+						}
+					}
+				};
+				const x = yield* ctx(
+					{},
+					{
+						manifest: priced,
+						read: (irs) =>
+							Effect.sync(() => {
+								reads.push(...irs);
+								return [{ tasks: { rows: [] } }];
+							})
+					}
+				);
+				const listed = (yield* catalogue(x)).index['model:tasks'];
+				expect(listed).toContain('fee: money SGD');
+				expect(listed).toContain("amount: money in each row's currency");
+				expect(
+					yield* result(x, 'read', { request: { tasks: { aggregate: { sum: ['amount'] } } } })
+				).toEqual({
+					result: { error: expect.stringContaining("by: ['currency']") }
+				});
+				expect(reads).toHaveLength(0);
+				// grouped by its currency, or in one fixed currency, the measure reaches the engine
+				yield* result(x, 'read', {
+					request: { tasks: { aggregate: { sum: ['amount', 'fee'], by: ['currency'] }, limit: 10 } }
+				});
+				yield* result(x, 'read', { request: { tasks: { aggregate: { sum: ['fee'] } } } });
+				expect(reads).toHaveLength(2);
 			})
 	);
 	it.effect(
@@ -1970,16 +2058,16 @@ describe('read_file parses a file: filed in the outputs, read in windows', () =>
 				const parsed = {
 					output: 'o1',
 					file: 'rates.xlsx (data)',
-					data: [
+					sheets: [
 						{
 							name: 'Rates',
 							columns: ['Item', 'Rate'],
-							rows: 2,
-							first: first(json.sheets).rows,
+							row_count: 2,
+							first_rows: first(json.sheets).rows,
 							images: [{ name: 'image-1.png', row: 0, col: 1 }]
 						}
 					],
-					note: `its data: run_js { files: [{ id: '${dataId}' }] }; its images: read_file { id: o1, image: n }`
+					note: `its rows: run_js { files: [{ id: '${dataId}' }] }; input.files[0].bytes hold JSON { sheets: [{ name, columns, rows }] }; its images: read_file { id: o1, image: n }`
 				};
 				expect(answer).toEqual({
 					result: {
@@ -2042,6 +2130,20 @@ describe('read_file parses a file: filed in the outputs, read in windows', () =>
 				result: { attached: 'shown on your next step only' }
 			});
 			expect(imgX.files[0]?.mime).toBe('image/png');
+		})
+	);
+	it.effect('read_file refuses a source path naming where source is read, and a cut call naming read_output', () =>
+		Effect.gen(function* () {
+			const x = yield* ctx({
+				attachments: { read: () => Effect.die('no file is read') },
+				output: (call) => Effect.succeed(call === 'call_7' ? { whole: true } : undefined)
+			});
+			expect(yield* result(x, 'read_file', { id: 'src/i18n/+messages.ts' })).toEqual({
+				result: { error: expect.stringContaining('not workspace source') }
+			});
+			expect(yield* result(x, 'read_file', { id: 'call_7' })).toEqual({
+				result: { error: expect.stringContaining('tools.read_output({ call: "call_7" })') }
+			});
 		})
 	);
 	const scan = () =>
@@ -2833,9 +2935,11 @@ describe('wait', () => {
 				{
 					runEnds,
 					db: {
-						read: () =>
+						read: (statements) =>
 							Effect.gen(function* () {
 								yield* Deferred.succeed(read, undefined);
+								// the run scheduled no runs of its own
+								if (first(statements).text.includes('WITH RECURSIVE tree')) return [{ affected: 0, rows: [] }];
 								return [
 									{
 										affected: 0,
@@ -3065,7 +3169,7 @@ describe('download', () => {
 			const before = yield* stored();
 			kitOrigins.get(x)?.set('https://law.example/index.ts', new TextEncoder().encode('export {}'));
 			expect(yield* result(x, 'download', { url: 'https://law.example/index.ts' })).toEqual({
-				result: { error: expect.stringContaining('not media') }
+				result: { error: expect.stringContaining('neither media') }
 			});
 			expect(yield* result(x, 'download', { url: 'https://law.example/gone.png' })).toEqual({
 				result: { error: 'The URL answered 404.' }

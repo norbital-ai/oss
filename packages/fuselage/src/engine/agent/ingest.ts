@@ -582,7 +582,10 @@ const Sheets = Schema.Struct({
 		})
 	)
 });
-/** A data ingest at a glance: per sheet its name, columns, row count, first rows and image anchors; other JSON, its start. */
+/**
+ * A data ingest at a glance: per sheet its name, columns, `row_count` (the count alone) and `first_rows` (the first five,
+ * not the data) and image anchors; other JSON, its start.
+ */
 export function dataSummary(json: Json): Json {
 	const data = Schema.decodeUnknownOption(Sheets)(json);
 	if (Option.isNone(data)) {
@@ -592,8 +595,8 @@ export function dataSummary(json: Json): Json {
 	return data.value.sheets.map((sheet) => ({
 		name: sheet.name,
 		columns: sheet.columns,
-		rows: sheet.rows.length,
-		first: sheet.rows.slice(0, 5),
+		row_count: sheet.rows.length,
+		first_rows: sheet.rows.slice(0, 5),
 		...(sheet.images === undefined || sheet.images.length === 0 ? {} : { images: sheet.images })
 	}));
 }

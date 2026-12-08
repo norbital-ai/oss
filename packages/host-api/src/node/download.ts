@@ -1,13 +1,21 @@
 /// <reference types="node" />
 // `FilesPort.download` for a host that keeps files itself: the request goes out under the public
-// network policy with every redirect hop checked again; the body is media by its first bytes or nothing is stored; it
+// network policy with every redirect hop checked again; the body is media or a data file by its first bytes (and a data
+// file's name) or nothing is stored; it
 // streams into the store a part at a time, so a download holds about one part whatever its size. A refusal, a body past
 // the cap or a stall aborts the upload.
 import { createHash } from 'node:crypto';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { Duration, Effect, type Scope } from 'effect';
-import { DOWNLOAD, type Downloaded, FacilityFailure, media_type, type PortFailure } from '../index.ts';
+import {
+	data_type,
+	DOWNLOAD,
+	type Downloaded,
+	FacilityFailure,
+	media_type,
+	type PortFailure
+} from '../index.ts';
 import { pinned_lookup, public_destination, type Address } from './net.ts';
 import { upstreamFailure } from './worker.ts';
 
@@ -210,12 +218,14 @@ export const store_media = <U, E>(
 			bytes += chunk.byteLength;
 		}
 		const first = Buffer.concat(head),
-			mime = media_type(first.subarray(0, DOWNLOAD.headBytes));
+			mime =
+				media_type(first.subarray(0, DOWNLOAD.headBytes)) ??
+				data_type(first.subarray(0, DOWNLOAD.headBytes), name);
 		// what came back, so a host's stub or error page reads as such: its size and its first bytes, printable
 		if (mime === undefined)
 			return yield* Effect.fail(
 				FacilityFailure.invalid(
-					`The file is not media (an image, audio, video, a PDF or an HTML page): it is ${ended ? '' : 'at least '}${size} bytes${
+					`The file is neither media (an image, audio, video, a PDF or an HTML page) nor a data file (csv or tsv by its name, xlsx, docx, pptx or zip): it is ${ended ? '' : 'at least '}${size} bytes${
 						size === 0
 							? ''
 							: `, beginning ${JSON.stringify(first.toString('latin1', 0, 64).replace(/[^\x20-\x7e]/g, '.'))}`

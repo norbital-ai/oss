@@ -118,13 +118,13 @@ describe('local_files download', () => {
 					expect(yield* refused(`${base}/elf-as-png`)).toMatchObject({
 						kind: 'invalid',
 						message: expect.stringMatching(
-							/not media.*: it is (at least )?\d+ bytes, beginning "\.ELF/
+							/neither media.*nor a data file.*: it is (at least )?\d+ bytes, beginning "\.ELF/
 						)
 					});
 					expect(yield* refused(`${base}/stub.pdf`)).toMatchObject({
 						kind: 'invalid',
 						message:
-							'The file is not media (an image, audio, video, a PDF or an HTML page): it is 5 bytes, beginning "false"; nothing was stored.'
+							'The file is neither media (an image, audio, video, a PDF or an HTML page) nor a data file (csv or tsv by its name, xlsx, docx, pptx or zip): it is 5 bytes, beginning "false"; nothing was stored.'
 					});
 					expect(yield* refused(`${base}/missing`)).toMatchObject({
 						kind: 'upstream',

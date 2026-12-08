@@ -182,6 +182,12 @@ describe('code-mode static script & result linter', () => {
 			{ sdkDts: checkerFor(sampleTools, manifest), http: false }
 		);
 		expect(!guessed.ok && guessed.diagnostics.some((d) => d.message.includes("'field' does not exist"))).toBe(true);
+		// a root named for its meaning, not a model, is refused naming that root
+		const aliased = linter(
+			`return await tools.read({ request: { quotes: { aggregate: { count: true } }, pending: { fields: ['id'], limit: 1 } } });`,
+			{ sdkDts: checkerFor(sampleTools, manifest), http: false }
+		);
+		expect(!aliased.ok && aliased.diagnostics.some((d) => d.message.includes('pending is not a model'))).toBe(true);
 		// a request declared apart from its call widens its literals; the refusal says so and how to keep them
 		const apart = linter(
 			`const req = { quotes: { fields: ['title'] } }; return await tools.read({ request: req });`,
@@ -513,6 +519,9 @@ describe('code-mode static script & result linter', () => {
 		expect(scopeMatches(granted, 'act', { acts: { 'c.delete': [] } })).toBe(false);
 		expect(scopeMatches(granted, 'act', { acts: { 'b.update': [], 'c.delete': [] } })).toBe(false);
 		expect(permissionScopeOf('run', { automation: 'recalc' })).toBe('run:recalc');
+		// "allow similar" never covers an automation start: the person confirms every one
+		expect(expandPermissionScope('run:recalc')).toEqual([]);
+		expect(scopeMatches(new Set(expandPermissionScope('run:recalc')), 'run', { automation: 'recalc' })).toBe(false);
 	});
 
 	it('enforces manifest-strict model names, field names, and callable shapes at static lint time', () => {
@@ -559,6 +568,82 @@ describe('code-mode static script & result linter', () => {
 			{ sdkDts: strict, http: false }
 		);
 		expect(badUpdateShape.ok).toBe(false);
+	});
+
+	it('types where by kind, an aggregate root by its measures, and only the writes and answers the tools have', () => {
+		const ranged: EngineManifest = {
+			...manifest,
+			models: {
+				...manifest.models,
+				employments: {
+					description: 'An employment',
+					record_label: 'record.title',
+					fields: {
+						title: { kind: 'text' },
+						effective_range: { kind: 'period', of: 'date' },
+						salary: { kind: 'money', currency: 'currency' },
+						currency: { kind: 'currency' }
+					}
+				},
+				payslips: {
+					description: 'A payslip',
+					record_label: 'record.title',
+					fields: { title: { kind: 'text' } }
+				}
+			},
+			relationships: {
+				'payslips.employment_id': { to: 'employments', on_delete: 'restrict', inverse: 'payslips' }
+			},
+			exposures: {
+				...manifest.exposures,
+				employments: {
+					outputs: { default: { employments: { fields: 'all' } } },
+					delete: {}
+				},
+				payslips: { outputs: { default: { payslips: { fields: 'all' } } } }
+			}
+		};
+		const dts = checkerFor(sampleTools, ranged);
+		const lint = (code: string) => linter(code, { sdkDts: dts, http: false });
+		// a period field takes its own operators; a range's bounds are no operators of it, at the root or through a link
+		expect(
+			lint(
+				`const r = await tools.read({ request: { employments: { where: { effective_range: { contains: '2026-12-08' } } }, payslips: { where: { employment_id: { is: { effective_range: { overlaps: { from: '2026-01-01', to: null } } } } } } } }); return r.employments.rows.length + r.payslips.rows.length;`
+			).ok
+		).toBe(true);
+		expect(
+			lint(
+				`return await tools.read({ request: { payslips: { where: { employment_id: { is: { effective_range: { from: { lte: '2026-12-08' } } } } } } } });`
+			).ok
+		).toBe(false);
+		expect(
+			lint(`return await tools.read({ request: { employments: { where: { effective_range: { lte: '2026-12-08' } } } } });`)
+				.ok
+		).toBe(false);
+		// a link still filters by id
+		expect(
+			lint(`return await tools.read({ request: { payslips: { where: { employment_id: { in: ['a', 'b'] } } } } });`).ok
+		).toBe(true);
+		// an aggregate root answers its measures (sums as decimal text), grouped by `by` its buckets
+		expect(
+			lint(
+				`const r = await tools.read({ request: { employments: { aggregate: { sum: ['salary'], by: ['currency'] } }, payslips: { aggregate: { count: true, max: ['employment_id.title'] } } } }); const sums: Array<string | null | undefined> = r.employments.rows.map((b) => b.sum?.salary); return { sums, n: r.payslips.count };`
+			).ok
+		).toBe(true);
+		expect(
+			lint(
+				`const r = await tools.read({ request: { payslips: { aggregate: { count: true } } } }); return r.payslips.rows.length;`
+			).ok
+		).toBe(false);
+		// `erase` is no write the agent has; a document answers the files it made
+		expect(
+			lint(`return await tools.act({ acts: { 'employments.erase': { target: [{ id: 'e1' }] } } });`).ok
+		).toBe(false);
+		expect(
+			lint(
+				`const made = await tools.document({ to: 'pdf', name: 'a.pdf', markdown: '# A' }); return made.files[0]?.id;`
+			).ok
+		).toBe(true);
 	});
 
 	it('blocks sandbox-escape patterns, dynamic import, unbounded loops, and hostile result payloads (fuzz)', () => {
@@ -742,7 +827,7 @@ describe('code-mode static script & result linter', () => {
 					companies: { aggregate: { count: true } }
 				}
 			});
-			return { projects: r.projects.rows.length, agg: r.companies.aggregate };
+			return { projects: r.projects.rows.length, companies: r.companies.count };
 			`,
 			{ sdkDts: checkerDts, http: false }
 		);
@@ -1481,7 +1566,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 		expect(api).toContain('eq|ne|lt|lte|gt|gte|in|is_null');
 		expect(api).toContain('like:');
 		expect(api).not.toContain('neq');
-		expect(api).not.toContain('starts_with');
+		expect(api).not.toMatch(/\bstarts_with\b/);
 
 		// Valid automation calls (required input, input_file, no-input automation)
 		expect(

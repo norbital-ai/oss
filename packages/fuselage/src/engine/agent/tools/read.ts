@@ -109,6 +109,73 @@ function searchOf(m: EngineManifest, model: string, readable: readonly string[])
 	};
 }
 
+/** A money field's currency: the code it is fixed in (its own, else the workspace's), or the field each row names it in. */
+const currencyOf = (
+	m: EngineManifest,
+	model: string,
+	field: string
+): { readonly code: string } | { readonly field: string } | undefined => {
+	const fields = layered(m).models[model]?.fields ?? {},
+		d = fields[field];
+	if (d?.kind !== 'money') return undefined;
+	if (d.currency === undefined)
+		return m.workspace.currency === undefined ? undefined : { code: m.workspace.currency };
+	return fields[d.currency]?.kind === 'currency' ? { field: d.currency } : { code: d.currency };
+};
+
+const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
+	typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * A money measure (sum, avg, min, max) over rows that each name their own currency adds unlike amounts unless the
+ * aggregate groups by that currency field: the first such in a read request, said with how to group it.
+ */
+function mixedCurrency(m: EngineManifest, request: Readonly<Record<string, unknown>>): string | undefined {
+	const all = layered(m);
+	const check = (model: string, aggregate: unknown): string | undefined => {
+		if (!isRecord(aggregate)) return undefined;
+		const by = new Set(
+			[aggregate['by']].flat().filter((bucket): bucket is string => typeof bucket === 'string')
+		);
+		for (const measure of ['sum', 'avg', 'min', 'max'] as const) {
+			const named = aggregate[measure];
+			for (const path of Array.isArray(named) ? named : []) {
+				if (typeof path !== 'string') continue;
+				const hops = path.split('.'),
+					field = hops.pop() ?? '';
+				let at: string | undefined = model;
+				for (const hop of hops) {
+					const to: string | readonly string[] | undefined = at === undefined ? undefined : all.relationships[`${at}.${hop}`]?.to;
+					at = typeof to === 'string' ? to : undefined;
+				}
+				const currency = at === undefined ? undefined : currencyOf(m, at, field);
+				if (currency === undefined || !('field' in currency)) continue;
+				const key = [...hops, currency.field].join('.');
+				if (!by.has(key))
+					return `'${path}' is money in each row's own currency ('${key}'): a ${measure} across currencies adds unlike amounts. Group it by that currency: aggregate: { ${measure}: ['${path}'], by: ['${key}'] }.`;
+			}
+		}
+		return undefined;
+	};
+	const walk = (path: string, node: unknown): string | undefined => {
+		if (!isRecord(node)) return undefined;
+		const root = before(path, '.');
+		const found = check(layers(m)[root]?.[path] ?? root, node['aggregate']);
+		if (found !== undefined) return found;
+		for (const [key, child] of Object.entries(node)) {
+			if (Object.hasOwn(ReadOptions.fields, key)) continue;
+			const below = walk(`${path}.${key}`, child);
+			if (below !== undefined) return below;
+		}
+		return undefined;
+	};
+	for (const [path, node] of Object.entries(request)) {
+		const found = walk(path, node);
+		if (found !== undefined) return found;
+	}
+	return undefined;
+}
+
 function fieldKinds(m: EngineManifest, path: string, output: string): Record<string, string> {
 	const root = before(path, '.'),
 		model = layers(m)[root]?.[path] ?? root,
@@ -118,7 +185,13 @@ function fieldKinds(m: EngineManifest, path: string, output: string): Record<str
 		if (link !== undefined) return `link to ${[link.to].flat().join(' | ')}`;
 		const d = all.models[model]?.fields[f];
 		if (d === undefined) return 'system';
-		return kind_label(d);
+		// money says its currency: a sum of it is in that one, or per row in the field that names it
+		const currency = currencyOf(m, model, f);
+		return currency === undefined
+			? kind_label(d)
+			: 'field' in currency
+				? `${kind_label(d)} in each row's ${currency.field}`
+				: `${kind_label(d)} ${currency.code}`;
 	};
 	return Object.fromEntries(exposed(m, root, path, model, output).map((f) => [f, kind(f)]));
 }
@@ -460,7 +533,10 @@ export function readTool(x: ReadToolContext) {
 			enrich?: (full: Json) => Effect.Effect<Json, EngineError>
 		): Effect.Effect<ToolAnswer> => {
 			const unknown = Object.keys(request).find((path) => !paths.includes(path));
-			if (unknown === undefined) return guard(run(request, enrich));
+			if (unknown === undefined) {
+				const mixed = mixedCurrency(e.manifest, request);
+				return mixed === undefined ? guard(run(request, enrich)) : Effect.succeed(err(mixed));
+			}
 			const twice =
 				unknown in e.manifest.models
 					? undefined

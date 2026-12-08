@@ -53,8 +53,6 @@ import {
 	Mcp,
 	Transport
 } from '../ports.ts';
-import { isDeliverableEmail } from '../runs/mail.ts';
-import { isDeliverablePhone } from '../runs/sms.ts';
 import { bindingsAt } from '../query/reader.ts';
 import { runPiece } from '../runs/rows.ts';
 import { Secrets } from '../secrets.ts';
@@ -87,11 +85,6 @@ import { AgentRefusal, TASK, type As, type MessageRow, type Plan } from './schem
 import { agentSettings, overTaskLimit } from './settings.ts';
 
 const IdRow = Schema.Struct({ id: Schema.String });
-const NotifyMemberRow = Schema.Struct({
-	email: Schema.NullOr(Schema.String),
-	phone: Schema.NullOr(Schema.String),
-	channel: Schema.NullOr(Schema.Literals(['email', 'sms']))
-});
 import {
 	AgentDrains,
 	AgentHost,
@@ -178,7 +171,8 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 		publish: e.live.publish,
 		bindings: config.bindings,
 		announce: config.announce,
-		kick: kickDetached
+		kick: kickDetached,
+		sms: smsAvailable
 	});
 
 	const queue = yield* messageQueue({
@@ -322,8 +316,11 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 			as?: As | undefined;
 		}) {
 			yield* store.conversation(o.conversation);
-			// a host's notice (a finished job's whole result among them) enters the transcript bounded
-			const text = bound(o.text, 'The rest is not kept.');
+			// a host's notice (a finished job's whole result among them) enters the transcript bounded, the whole kept
+			const text = bound(
+				o.text,
+				`Read it whole with tools.read_output({ call: ${JSON.stringify(o.id)} }) in run_js.`
+			);
 			const chain = new Chain();
 			const [row] = yield* store.messageStatement(
 				chain,
@@ -337,7 +334,7 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 						state: 'queued',
 						mode: 'agent',
 						as: o.as ?? null,
-						meta: { tag: 'note', notice: o.id }
+						meta: { tag: 'note', notice: o.id, ...(text === o.text ? {} : { full: o.text }) }
 					},
 					`NOT EXISTS (SELECT 1 FROM sys_message WHERE conversation = ${chain.p(o.conversation)} AND meta->>'notice' = ${chain.p(o.id)})`
 				)
@@ -566,52 +563,14 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 				yield* store.convChanged(sql('UPDATE sys_conversation AS c SET updated_at = now() WHERE id = $1', id));
 				return { subscribed: false as const };
 			}
-			const found = yield* db.one(
-				NotifyMemberRow,
-				{
-					text: `SELECT u.email, u.phone, p.channel
-FROM sys_user u
-LEFT JOIN fus_notification_preferences p ON p.member = u.id
-WHERE u.id = $1 AND u.active`,
-					params: [member]
-				}
-			);
-			const row = Option.getOrUndefined(found);
-			if (row === undefined)
-				return yield* new AgentRefusal({ message: 'No active member found for notification.' });
-			const email = row.email !== null && isDeliverableEmail(row.email) ? row.email : null;
-			const phone =
-				smsAvailable && row.phone !== null && isDeliverablePhone(row.phone) ? row.phone.trim() : null;
-			const preferred = row.channel ?? (email !== null ? 'email' : phone !== null ? 'sms' : 'email');
-			let channel: 'email' | 'sms';
-			let destination: string;
-			if (preferred === 'sms' && phone !== null) {
-				channel = 'sms';
-				destination = phone;
-			} else if (preferred === 'email' && email !== null) {
-				channel = 'email';
-				destination = email;
-			} else if (email !== null) {
-				channel = 'email';
-				destination = email;
-			} else if (phone !== null) {
-				channel = 'sms';
-				destination = phone;
-			} else {
+			const [reached] = (yield* store.subscribe(id, member, undefined)).reached;
+			if (reached === undefined)
 				return yield* new AgentRefusal({
 					message: smsAvailable
 						? 'Add a deliverable email address or mobile number to receive completion notifications.'
 						: 'Add a deliverable email address to receive completion notifications.'
 				});
-			}
-			yield* db.write({
-				text: `INSERT INTO fus_conversation_notify (conversation, member, channel, created_at)
-VALUES ($1, $2, $3, now())
-ON CONFLICT (conversation, member) DO UPDATE SET channel = excluded.channel, created_at = now()`,
-				params: [id, member, channel]
-			});
-			yield* store.convChanged(sql('UPDATE sys_conversation AS c SET updated_at = now() WHERE id = $1', id));
-			return { subscribed: true as const, channel, destination };
+			return { subscribed: true as const, channel: reached.channel, destination: reached.destination };
 		}),
 		file: Effect.fn('Agents.file')(function* (
 			messageId: string,

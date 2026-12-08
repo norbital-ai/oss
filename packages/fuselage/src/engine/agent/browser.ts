@@ -190,7 +190,7 @@ export const browserTools = (browser: Browser['Service']): readonly HostTool[] =
 		behavior: { data: true, downloads: true, resume: { argument: 'from' } },
 		studio: 'view',
 		description:
-			"Headless browser fleet (separate from and invisible to the person's tab; keeps its own sign-ins; use page instead to control the person's live tab). Runs in order: open a url or workspace/preview page (or go), steps, download, evaluate JS, screenshot. Answers text with [ref]s (narrowed by find or from) or evaluate JSON. close ends the tab.",
+			"Headless browser fleet, separate from and invisible to the person's tab, with its own sign-ins. Runs in order: open a url or workspace/preview page (or go), steps, download, evaluate JS, screenshot. download saves a URL, with its sign-ins, as the person's file ({ saved, mime, bytes }). Answers text with [ref]s (narrowed by find or from) or evaluate JSON. close ends the tab.",
 		input: Input,
 		parseOptions: CLOSED,
 		call: (i, profile, context) =>

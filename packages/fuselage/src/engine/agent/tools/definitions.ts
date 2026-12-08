@@ -5,6 +5,7 @@ import {
 	PAPER_SIZES,
 	type ToolBehavior
 } from '@norbital-ai/host-api';
+import { LIMITS } from '../../contracts.ts';
 import { FILE_SHAPE } from '../run-js.ts';
 import { JOBS } from './jobs.ts';
 import {
@@ -52,10 +53,11 @@ export const defineTool = <
 	decode: Schema.decodeUnknownEffect(spec.parameters, CLOSED)
 });
 
-const READ_TEXT = `Read records. request: { "<model>": { where, fields, order_by, limit, after, search, aggregate, as_of, output, "<relation>": { where, fields, order_by, limit, search, aggregate, "<relation>": { ... } } } }, each root once. output defaults to "default". order_by: "<field>" or { "<field>": "asc"|"desc" } (one key, the field's name), or a list.
-where: { <field>: { eq|ne|lt|lte|gt|gte|in|is_null: value, like: "%text%" (ignores case), contains: value (a period or a JSON field) } }, { "$search": "<words>" } (each word required), and/or/not; on a relation { is|some|none|every: where } or { count|sum|avg|min|max: … }; a value may be { var: CEL over requestor, today, now }.
-search: words (ranked, not required), { <index>: input } or { semantic: text }. aggregate: { count, sum|avg|min|max: [field], by: field | { day|week|month|quarter|year: field } or a list of those }; a field there may be "<link>.<field>" through links to one record.
-Normal reads return { rows, next, total } (total counts every match before limit, so omit aggregate when reading rows); each row's relations: arrays of rows, a row or null, or their aggregate. aggregate takes no fields or search, with optional grouping by.`;
+const READ_TEXT = `Read records. request: { "<model>": { …, "<relation>": { where, fields, order_by, limit, search, aggregate, "<relation>": { ... } } } }, each root once; output defaults to "default". order_by: "<field>", { "<field>": "asc"|"desc" } (one key, the field's name) or a list.
+where: { <field>: { eq|ne|lt|lte|gt|gte|in|is_null: value, like: "%text%" (ignores case), contains: value (a JSON field) } }, { "$search": "<words>" } (each word required), and/or/not; on a relation { is|some|none|every: where } or { count|sum|avg|min|max: … }; a value may be { var: CEL over requestor, today, now }.
+A period field takes only contains: a date (instant) in it, overlaps|contained_by|starts_within|ends_within: { from, to } ({ start, end } for instants; a null end is open), is_null.
+search: words (ranked, not required), { <index>: input } or { semantic: text }. aggregate.by: field | { day|week|month|quarter|year: field } or a list of those; a measured field may be "<link>.<field>" through links to one record. Money in each row's own currency needs by: its currency field.
+A root answers { rows, next, total } (total counts every match before limit, so omit aggregate when reading rows); with aggregate (no fields or search) { count, sum|avg|min|max: { <field>: value } } (sum, avg: decimal text), or with by { rows: [{ key, count, … }], next }. A row's relations: arrays of rows, a row or null, or their aggregate.`;
 
 export const recordsTool = defineTool('read', {
 	caller: 'script',
@@ -69,7 +71,7 @@ export const agentReadTool = defineTool('read', {
 	behavior: recordsTool.behavior,
 	description: `${READ_TEXT}
 On a root, history: true adds $history (up to 20 revisions), approvals: true adds $approvals (steps, deciders, moves).
-Ledger roots, each answering { rows, next } newest first: "$runs": { id, automation (a name or prefix*), status, cause, since, until, limit, after } automation runs, id one in full with input, result, attempts and log; "$approvals": { model, ids, all } approval requests you see (a merge waits on its card), open unless all, the newest 200 (no limit or after); "$logs": { level, text, run, automation, conversation, since, until, limit, after } live's runtime log; "$audit": { id, text, actor_id, category, action, status, model, record, run, since, until, limit, after } the audit trail.`,
+Ledger roots answer { rows, next } newest first, filtered by their flat keys: "$runs" automation runs (automation: a name or prefix*; id: one in full with input, result, attempts and log); "$approvals": { model, ids, all } approval requests you see (a merge waits on its card), open unless all, the newest 200 (no limit or after); "$logs" live's runtime log; "$audit" the audit trail.`,
 	parameters: ReadInput
 });
 
@@ -85,8 +87,9 @@ export const actTool = defineTool('act', {
 	caller: 'script',
 	policy: { child: false },
 	behavior: { data: true },
-	description: `Commit { acts: { "<model>.<verb>": input }, key? } atomically. input_file can hold the map. Reuse key only for the same operation. Mint UUIDs to link new rows across entries.
-create: [{ column: value, relation: [new row | { id, revision }] }]; update: [{ target, set: { column, relation: { create, update, delete, link, unlink } } }]; delete: [{ target }]; import: { rows, on_conflict: "update"|"keep"|"refuse", on_missing?: "create"|"skip", prune?, dry_run? }. Targets and existing relation links need { id, revision }. Ref fields take a scalar id string, never a label or { id }; file fields take file ids. Read current ids, revisions and needed rows before a batch. Returns stored rows or holds for approval.`,
+	description: `Commit acts { "<model>.<verb>": input } atomically; input_file can hold that map. Reuse key only for the same operation. Mint UUIDs to link new rows across entries.
+create: [{ column: value, relation: [new row | { id, revision }] }]; update: [{ target, set: { column, relation: { create, update, delete, link, unlink } } }]; delete: [{ target }]; import (keyed models): { rows, on_conflict: "update"|"keep"|"refuse", on_missing?: "create"|"skip", prune?, dry_run? } upserts by key. Targets and existing relation links need { id, revision }. Ref fields take a scalar id string, never a label or { id }; file fields take file ids. Read current ids, revisions and needed rows before a batch.
+One act: ≤${LIMITS.act.rows.toLocaleString('en-US')} rows, ≤${LIMITS.act.inputBytes / 1_048_576} MiB input, one approval.`,
 	parameters: WriteInput
 });
 
@@ -95,7 +98,7 @@ export const runAutomationTool = defineTool('run', {
 	policy: { audiences: PEOPLE, child: false },
 	behavior: { data: true },
 	description:
-		'Run an automation from describe_workspace. Calls return output; jobs return run ids and report completion. input_file replaces input. Reuse key only to retry the same job.',
+		'Run an automation from describe_workspace; the person confirms each start. Calls return output; a job ends after the runs it schedules at once. input_file replaces input. Reuse key only to retry the same job.',
 	parameters: RunInput
 });
 
@@ -104,7 +107,7 @@ export const decideTool = defineTool('decide', {
 	policy: { audiences: PEOPLE, child: false },
 	behavior: { data: true },
 	description:
-		'Decide an approval request as its authorized approver: request_id, decision and optional reason. The person confirms the decision in the app.',
+		'Decide an approval request as its authorized approver: request_id, decision and optional reason. The person confirms in the app.',
 	parameters: Decide
 });
 
@@ -113,7 +116,7 @@ export const inviteTool = defineTool('invite', {
 	policy: { audiences: PEOPLE, child: false },
 	behavior: { data: true },
 	description:
-		'Invite members as a workspace administrator: members is a list of email or phone and optional team. The person confirms the invitations in the app.',
+		'Invite members as a workspace administrator: members is a list of email or phone and optional team. The person confirms in the app.',
 	parameters: InviteInput
 });
 
@@ -122,7 +125,7 @@ export const connectTool = defineTool('connect', {
 	policy: { audiences: ['staff', 'member'], child: false },
 	behavior: { data: true },
 	description:
-		'Create a connection with non-secret configuration, or pair one by instance or envoy + integration. owner is me or workspace; envoy deploys it. The person supplies credentials privately on a card. Returns instance, integration, owner and state after pairing.',
+		'Create a connection with non-secret configuration, or pair one by instance or envoy + integration. owner is me or workspace; envoy deploys it. The person supplies credentials privately on a card. Answers its state after pairing.',
 	parameters: Schema.Struct({
 		integration: Schema.optionalKey(Schema.String),
 		owner: Schema.optionalKey(Schema.Literals(['me', 'workspace'])),
@@ -137,9 +140,17 @@ export const walkthroughTool = defineTool('walkthrough', {
 	caller: 'direct',
 	policy: { audiences: ['staff'], child: false },
 	description:
-		"Open the interactive 'Show me around' walkthrough card in the person's open browser tab with their goal pre-filled so they can plan and step through the UI. Use when an in-app staff member asks to be shown where something is or walked through doing something in the app.",
+		"Opens the 'Show me around' walkthrough in the person's app tab: with goal, through that task; without, a tour of the workspace's main areas.",
+	parameters: Schema.Struct({ goal: Schema.optionalKey(Schema.NonEmptyString) })
+});
+
+export const notifyMeTool = defineTool('notify_me', {
+	caller: 'direct',
+	policy: { audiences: ['staff'], child: false },
+	description:
+		"Email or text (SMS) the person, at their own address or number, once this conversation's work and its jobs are done or need them; via defaults to their preferred channel.",
 	parameters: Schema.Struct({
-		goal: Schema.NonEmptyString
+		via: Schema.optionalKey(Schema.Literals(['email', 'sms']))
 	})
 });
 
@@ -148,7 +159,7 @@ export const syncTool = defineTool('sync', {
 	policy: { audiences: PEOPLE },
 	behavior: { data: true },
 	description:
-		"Run a model's file sync from the catalogue: input { mode: \"import\", file, context? } reads a file in; { mode: \"template\"|\"export\", to?, where?, context? } writes one. It reads and writes as you and ends at your next step.",
+		"Run a model's file sync from the catalogue: import reads a file in; template or export writes one. It reads and writes as you and ends at your next step.",
 	parameters: Schema.Struct({
 		model: Schema.String,
 		sync: Schema.String,
@@ -161,7 +172,7 @@ export const updatePlanTool = defineTool('update_plan', {
 	caller: 'direct',
 	policy: { audiences: ['staff', 'member'], child: false },
 	description:
-		'Plan mode only; unavailable during execution. Write the draft plan: body replaces it, patch { old, new } changes one exact passage.',
+		'Plan mode only. Write the draft plan: body replaces it, patch { old, new } changes one exact passage.',
 	parameters: Schema.Struct({
 		body: Schema.optionalKey(Schema.String),
 		patch: Schema.optionalKey(Schema.Struct({ old: Schema.String, new: Schema.String })),
@@ -211,7 +222,7 @@ export const readFileTool = defineTool('read_file', {
 	caller: 'script',
 	behavior: { data: true },
 	description:
-		"Read or view a file by id or '<reference>/<path>': images ({ id }), documents, PDFs, sheets, recordings, archives and references. offset/limit/text page or search lines; image n, page n (PDF), or crops (≤8 [l,t,r,b] 0..1 regions, ≤3 zooms/doc/turn) show images; password unlocks a document.",
+		"Read or view a conversation or record file by id or '<reference>/<path>': images ({ id }), documents, PDFs, sheets ({ name, columns, row_count, first_rows } each), recordings, archives and references. offset/limit/text page or search lines; image n, page n (PDF), or crops (≤8 [l,t,r,b] 0..1 regions, ≤3 zooms/doc/turn) show images; password unlocks a document.",
 	parameters: Schema.Struct({
 		id: Schema.String,
 		path: Schema.optionalKey(Schema.String).annotate({
@@ -238,7 +249,8 @@ export const readFileTool = defineTool('read_file', {
 export const readOutputTool = defineTool('read_output', {
 	caller: 'script',
 	behavior: { data: true },
-	description: 'The whole result of a call whose result the transcript cut, by its call id.',
+	description:
+		'The whole result the transcript cut of a call (by call id) or host notice (by the id its cut names).',
 	parameters: Schema.Struct({ call: Schema.String })
 });
 
@@ -332,9 +344,7 @@ export const taskTool = defineTool('task', {
 	behavior: { data: true },
 	description: `Manage background subagents (≤4 running). action: 'start' (default) launches or resumes (with task_id) a 'general' or active envoy subagent and returns task_id immediately (result wakes you later; subagents cannot run approval-gated tools); 'read' inspects status, recent messages/steps, writes and source diffs; 'stop' stops a running task.`,
 	parameters: Schema.Struct({
-		action: Schema.optionalKey(Schema.Literals(['start', 'read', 'stop'])).annotate({
-			description: "Operation: 'start' (default), 'read', or 'stop'"
-		}),
+		action: Schema.optionalKey(Schema.Literals(['start', 'read', 'stop'])),
 		task_id: Schema.optionalKey(Schema.String).annotate({
 			description:
 				"Task id: required for 'read'/'stop'; optional for 'start' to resume an existing session"
@@ -345,9 +355,7 @@ export const taskTool = defineTool('task', {
 		prompt: Schema.optionalKey(Schema.String).annotate({
 			description: "Task instructions for the subagent (required for 'start')"
 		}),
-		subagent_type: Schema.optionalKey(Schema.String).annotate({
-			description: "Agent type for 'start': 'general' or an active envoy id"
-		})
+		subagent_type: Schema.optionalKey(Schema.String)
 	})
 });
 
@@ -355,7 +363,7 @@ export const downloadTool = defineTool('download', {
 	caller: 'script',
 	policy: { audiences: ['staff'], child: false },
 	description:
-		"Save a public http(s) file as the person's: media, a PDF, HTML or CAD, at most 100 MiB.",
+		"Save a public http(s) file (≤100 MiB) as the person's: media, PDF, HTML, CAD, or data (csv/tsv by name, xlsx, docx, pptx, zip).",
 	parameters: Schema.Struct({ url: Schema.String })
 });
 
@@ -365,15 +373,15 @@ export const runJsTool = defineTool('run_js', {
 	description: [
 		'Run JavaScript or TypeScript in a confined V8 runtime that calls the Code Mode API (`tools.<name>(input)`) and HTTP; only what the script returns comes back.',
 		'Write plain JavaScript/TypeScript and send it exactly as written: no code fence, and no JSON or other wrapper around it.',
-		'Each call is a fresh program; nothing carries over from earlier calls. Imports, direct filesystem access and timers are unavailable: there is no `setTimeout` or sleep.',
-		'Prefer an explicit `return`; if omitted, the final top-level expression becomes the result.',
+		'Each call is a fresh program; nothing carries over. No imports, filesystem or timers (no `setTimeout` or sleep).',
+		'Prefer an explicit `return`; else the last top-level expression is the result.',
 		"Put multi-line markdown or text for structured calls in an input block and read it as `inputs.<name>`; nothing in it needs escaping. Pick a tag that doesn't appear in the text. To end the text with a newline, leave an empty line before the closing tag.",
 		"// @input: report <<'END'",
 		'# Q3 Summary',
 		'Revenue: `$120k` (C:\\reports\\q3)',
 		'END',
 		'await tools.document({ to: "pdf", name: "q3-summary.pdf", markdown: inputs.report })',
-		"Writes (`tools.act`, `tools.run` and the like) pause for the person's permission, with an option to allow similar calls for this session, and resume on approval. Limits: 3 s CPU, 256 MiB, 60 s wall, ≤200 tool calls."
+		"A write not yet allowed (`tools.act`, `tools.run`…) ends the script there and asks the person; approved, only it runs and its answer is the result, so put writes last. Similar writes may be allowed for the session; automation starts never. Limits: 3 s CPU, 256 MiB, 60 s wall, ≤200 tool calls."
 	].join('\n'),
 	parameters: Schema.Struct({
 		code: Schema.optionalKey(Schema.String),
@@ -391,7 +399,7 @@ export const askTool = defineTool('ask', {
 	caller: 'direct',
 	policy: { audiences: PEOPLE },
 	description:
-		'Sends one question with optional answer choices to the person, or in a sub-agent to the agent that delegated the task, then ends the turn.',
+		'Ask the person one question, with optional answer choices (a sub-agent asks the agent that delegated it), then end the turn.',
 	parameters: Schema.Struct({
 		question: Schema.String,
 		options: Schema.optionalKey(Schema.Array(Schema.String))
@@ -411,7 +419,7 @@ export const documentTool = defineTool('document', {
 	caller: 'script',
 	policy: { audiences: PEOPLE },
 	description:
-		'Make a file from markdown (tables and inline HTML allowed) and offer it to the person; a file field takes its id. In pptx each ## starts a slide.',
+		"Make a file from pandoc markdown (blank lines between blocks, pipe tables, images as data URIs) and offer it to the person; a file field takes its id. Raw HTML renders only in html and epub; wide tables overflow. In pptx each ## starts a slide.",
 	parameters: Schema.Struct({
 		to: Schema.Literals(CONVERT_TARGETS),
 		name: Schema.String,
@@ -439,6 +447,7 @@ const ALL_TOOLS = [
 	inviteTool,
 	connectTool,
 	walkthroughTool,
+	notifyMeTool,
 	syncTool,
 	updatePlanTool,
 	skillTool,

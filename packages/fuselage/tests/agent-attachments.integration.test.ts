@@ -359,9 +359,9 @@ describe('read_file', () => {
 					expect([...readable.bytes]).toEqual([...PNG]);
 					const refused = yield* ask('bob');
 					expect(refused.files ?? []).toHaveLength(0);
-					expect(JSON.stringify(refused.messages)).toContain(
-						"No file you can read has this id; a result the transcript cut is tools.read_output({ call })'s."
-					);
+					// a file id is no cut call and no source path: the refusal points nowhere else
+					expect(JSON.stringify(refused.messages)).toContain('No file you can read has this id.');
+					expect(JSON.stringify(refused.messages)).not.toContain('It is a call whose result the transcript cut');
 				})
 			)
 	);

@@ -896,13 +896,15 @@
 														disabled={busy}
 														onclick={() => confirm(row, false)}>{t('Decline')}</Button
 													>
-													<Button
-														variant="outline"
-														class="h-7 px-2.5 text-xs"
-														disabled={busy}
-														title={scopeLabel !== '' ? `${t('Allow')} ${scopeLabel} ${t('for this session')}` : undefined}
-														onclick={() => confirm(row, true, true)}>{t('Allow similar')}</Button
-													>
+													{#if !call.scope?.startsWith('run:')}
+														<Button
+															variant="outline"
+															class="h-7 px-2.5 text-xs"
+															disabled={busy}
+															title={scopeLabel !== '' ? `${t('Allow')} ${scopeLabel} ${t('for this session')}` : undefined}
+															onclick={() => confirm(row, true, true)}>{t('Allow similar')}</Button
+														>
+													{/if}
 													<Button
 														class="h-7 px-2.5 text-xs"
 														disabled={busy}

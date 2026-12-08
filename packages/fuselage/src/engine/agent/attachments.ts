@@ -96,7 +96,7 @@ export function file_attachments(
 				text: text.slice(0, TEXT_CHARS),
 				...(text.length > TEXT_CHARS
 					? {
-							truncated: `only the first ${TEXT_CHARS} of ${text.length} characters are shown; read_file { id: '${ref.id}', from } reads on`
+							truncated: `only the first ${TEXT_CHARS} of ${text.length} characters are shown; read_file { id: '${ref.id}', offset: <line> } reads on by line`
 						}
 					: {})
 			};

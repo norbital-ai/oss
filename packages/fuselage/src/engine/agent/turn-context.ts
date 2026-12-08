@@ -392,8 +392,10 @@ export const makeBuildToolContext = (deps: BuildToolContextDeps) => {
 			output: Effect.fn('Agents.toolOutput')(function* (call) {
 				const [result] = yield* db.read([
 					sql(
-						`SELECT meta->'full' AS full FROM sys_message WHERE conversation = $1 AND role = 'tool'
-					AND content->>'id' = $2 AND meta->>'tag' IN ('output', 'confirm') AND meta ? 'full' ORDER BY seq DESC LIMIT 1`,
+						`SELECT meta->'full' AS full FROM sys_message WHERE conversation = $1 AND meta ? 'full'
+					AND ((role = 'tool' AND content->>'id' = $2 AND meta->>'tag' IN ('output', 'confirm'))
+						OR (role = 'system' AND meta->>'tag' = 'note' AND meta->>'notice' = $2))
+					ORDER BY seq DESC LIMIT 1`,
 						id,
 						call
 					)
@@ -408,7 +410,9 @@ export const makeBuildToolContext = (deps: BuildToolContextDeps) => {
 					a.kind === 'envoy' && (yield* envoySpec(db, a.envoy))?.dm === 'envoy' ? a.instance : null;
 				const [r] = yield* db.read([
 					sql(
-						`SELECT m.conversation, m.seq, m.role, coalesce(m.author, m.sender_name, m.sender) AS author, left(m.text, 500) AS text, m.created_at::text AS at
+						`SELECT m.conversation, m.seq, m.role, coalesce(m.author, m.sender_name, m.sender) AS author,
+							CASE WHEN length(m.text) > 500 THEN left(m.text, 500) || '… [the first 500 of ' || length(m.text) || ' characters]' ELSE m.text END AS text,
+							m.created_at::text AS at
 						FROM sys_message m JOIN sys_conversation c ON c.id = m.conversation
 						WHERE strpos(lower(m.text), lower($1)) > 0 AND m.role IN ('user', 'assistant') AND m.deleted_at IS NULL
 							AND (m.conversation = $2 OR ($3::text IS NOT NULL AND CASE WHEN $5::text IS NULL THEN c.owner = $3 OR m."as"->>'member' = $3
@@ -424,6 +428,7 @@ export const makeBuildToolContext = (deps: BuildToolContextDeps) => {
 				return { hits: r?.rows ?? [] };
 			}),
 			heard: queue.heard(id),
+			notify: (member, via) => store.subscribe(id, member, via),
 			subagent: {
 				// a sub-agent runs detached: this turn goes on (or ends), and its report arrives as a message here;
 				// `task` names one of this conversation's to send it `prompt`, which a running turn takes at its next step

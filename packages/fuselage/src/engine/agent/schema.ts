@@ -150,6 +150,8 @@ const MetaSchema = Schema.Union([
 		run: Schema.optionalKey(Schema.String),
 		/** The host's id for its note (`ActiveWorkspace.notify`), so each is told once. */
 		notice: Schema.optionalKey(Schema.String),
+		/** A host note's whole text when the transcript took it cut (`read_output` by its `notice`). */
+		full: Schema.optionalKey(Schema.Json),
 		/**
 		 * A catalogue note's state (`catalogueNote`): the index it brought the conversation to, and on the first after a
 		 * checkpoint the MCP tools the conversation's tool list then froze.

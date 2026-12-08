@@ -83,6 +83,8 @@ export const jobs = Effect.fn('AgentTool.jobs')(function* (
 				readonly alias?: string;
 				/** The job's id when its work had to know it first (`jobId`). */
 				readonly id?: string;
+				/** Where its whole result is read when its line is cut (a run's, by its id); none: it is not kept. */
+				readonly more?: string;
 				/** The host reports the job's end itself (`HostTool.reports_end`): no record, and no line when it is cut short. */
 				readonly reported?: true;
 				readonly studio?: StudioRole;
@@ -97,9 +99,9 @@ export const jobs = Effect.fn('AgentTool.jobs')(function* (
 			if (o.alias !== undefined) options.watched?.add(o.alias);
 			const recorder = o.alias === undefined && o.reported === undefined ? options.record : undefined,
 				record = recorder === undefined ? undefined : yield* recorder.open(id, label);
-			// a job's line enters the transcript bounded, and nothing else of its result is kept
+			// a job's line enters the transcript bounded: the rest is read where `more` says, else it is not kept
 			const line = Effect.fnUntraced(function* (whole: string) {
-				const text = bound(whole, 'The rest of this job\'s result is not kept.');
+				const text = bound(whole, o.more ?? "The rest of this job's result is not kept.");
 				if (recorder !== undefined && record !== undefined) {
 					const settled = yield* recorder.close(record, closed ? text : undefined).pipe(
 						Effect.tapCause(Effect.logWarning),

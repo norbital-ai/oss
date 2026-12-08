@@ -47,7 +47,7 @@ const bad = (message: string, field?: string): Outcome => ({
 	message,
 	...(field === undefined ? {} : { field })
 });
-/** Decodes `{ rows, on_conflict?, on_missing?, prune?, dry_run? }`. */
+/** Decodes `{ rows, on_conflict, on_missing?, prune?, dry_run? }`. */
 export const importPlan = Effect.fnUntraced(function* (
 	m: EngineManifest,
 	model: string,
@@ -55,7 +55,7 @@ export const importPlan = Effect.fnUntraced(function* (
 	key: readonly string[]
 ): Effect.fn.Return<ImportPlan | Outcome> {
 	if (!Predicate.isObject(input) || !EffectArray.isArray<Json | undefined>(input['rows']))
-		return bad('an import is { rows, on_conflict?, on_missing?, prune?, dry_run? }');
+		return bad('an import is { rows, on_conflict, on_missing?, prune?, dry_run? }');
 	const { rows, on_conflict, on_missing, prune, dry_run, ...rest } = input;
 	const extra = Object.keys(rest)[0];
 	if (extra !== undefined) return bad(`'${extra}' is not an import option`, extra);
