@@ -18,6 +18,11 @@ import { syncs_of } from '../sync/index.ts';
 
 /** How many queued runs of one platform automation a claim takes at once; they run one after another. */
 const PLATFORM_BATCH = 1000;
+/**
+ * The stored input one claim takes at most, past its first run: its runs come back as one value, which PostgreSQL holds
+ * many times over while it builds it (an effect's input holds its write's whole images).
+ */
+const CLAIM_BYTES = 1 << 20;
 const BootCheck = Schema.Struct({
 	dirty: Schema.Boolean,
 	next: Schema.NullOr(Schema.String),
@@ -35,7 +40,8 @@ const ClaimResult = Schema.Struct({
 	...CapturedResult.fields,
 	runs: Schema.Array(RowSchema),
 	failed: Schema.Array(Schema.String),
-	next: Schema.NullOr(Schema.String)
+	next: Schema.NullOr(Schema.String),
+	more: Schema.Boolean
 });
 const StopResult = Schema.Struct({
 	...CapturedResult.fields,
@@ -155,28 +161,34 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 		WHEN coalesce(b.n, 0) = 0 THEN ${PLATFORM_BATCH} ELSE 0 END`;
 	const busy = `SELECT automation, count(*)::int AS n FROM sys_run WHERE state = 'running' GROUP BY automation`;
 	/**
-	 * One statement takes every due run with room: per automation, the earliest up to its room (a window over the queue,
-	 * locked rows skipped), a waiting run whose deadline passed among them; it also hands back each attempt whose lease
-	 * ran out.
+	 * One statement takes the due runs with room: per automation, the earliest up to its room (a window over the queue,
+	 * locked rows skipped), a waiting run whose deadline passed among them, in due order while the inputs taken stay under
+	 * `CLAIM_BYTES` (`more`: it left due runs with room); it also hands back each attempt whose lease ran out.
 	 */
 	const claim = Effect.fn('Runs.claim')(function* (now: number, pruned: boolean = false) {
-			const empty: { readonly runs: readonly (typeof RowSchema.Type)[]; readonly next: string | null | undefined } = {
+			const empty: { readonly runs: readonly (typeof RowSchema.Type)[]; readonly next: string | null | undefined; readonly more: boolean } = {
 				runs: [],
-				next: undefined
+				next: undefined,
+				more: false
 			};
 			if (parking.parked) return empty;
 			const c = new Chain(),
 				due = c.p(iso(now)),
 				authored = c.p(Object.keys(m.automations));
 			lost(c, due, `started_at <= ${due}::timestamptz - interval '${RUN_LEASE_MS} milliseconds'`);
+			c.cte(
+				'admitted',
+				`WITH busy AS (${busy}),
+				ranked AS (SELECT q.id, q.automation, q.due_at, pg_column_size(q.input) AS bytes, row_number() OVER (PARTITION BY q.automation ORDER BY q.due_at, q.id) AS n
+					FROM sys_run q WHERE q.state = 'queued' AND q.due_at <= ${due}::timestamptz
+					AND (NOT ${c.p(pruned)} OR q.automation <> ${c.p(PRUNE)}))
+				SELECT r.id, sum(r.bytes) OVER (ORDER BY r.due_at, r.id) - r.bytes AS before
+				FROM ranked r LEFT JOIN busy b ON b.automation = r.automation WHERE r.n <= ${room(c, 'r')}`
+			);
 			runPiece(c,
 				'claimed',
-				`WITH busy AS (${busy}),
-				ranked AS (SELECT q.id, q.automation, row_number() OVER (PARTITION BY q.automation ORDER BY q.due_at, q.id) AS n
-					FROM sys_run q WHERE q.state = 'queued' AND q.due_at <= ${due}::timestamptz
-					AND (NOT ${c.p(pruned)} OR q.automation <> ${c.p(PRUNE)})),
-				queue_head AS MATERIALIZED (SELECT q.id FROM sys_run q JOIN ranked r ON r.id = q.id LEFT JOIN busy b ON b.automation = r.automation
-					WHERE r.n <= ${room(c, 'r')} FOR UPDATE OF q SKIP LOCKED)
+				`WITH queue_head AS MATERIALIZED (SELECT q.id FROM sys_run q JOIN admitted a ON a.id = q.id
+					WHERE a.before < ${CLAIM_BYTES} FOR UPDATE OF q SKIP LOCKED)
 				UPDATE sys_run q SET state = 'running', attempts = q.attempts + 1, started_at = ${due}::timestamptz,
 					run_key = coalesce(q.key, q.run_key),
 					key = CASE WHEN q.automation IN (SELECT jsonb_array_elements_text(${authored}::jsonb)) OR starts_with(q.key, '${DRAIN_KEY_PREFIX}') THEN NULL ELSE q.key END
@@ -195,6 +207,7 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 				ClaimResult,
 				`(SELECT coalesce(jsonb_agg((to_jsonb(x) - '__fuselage_capture') || jsonb_build_object('due_at', x.due_at::text) ORDER BY x.due_at, x.id), '[]'::jsonb) FROM claimed x) AS runs,
 				(SELECT coalesce(jsonb_agg(id), '[]'::jsonb) FROM lost WHERE state = 'failed') AS failed,
+				EXISTS (SELECT 1 FROM admitted WHERE before >= ${CLAIM_BYTES}) AS more,
 				least(
 					(SELECT min(q.due_at) FROM sys_run q LEFT JOIN post_busy b ON b.automation = q.automation
 						WHERE q.state = 'queued' AND q.due_at < 'infinity'
@@ -210,9 +223,10 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 				)::text AS next`
 			);
 			if (result.failed.length > 0) yield* PubSub.publish(ends, result.failed);
-			const answer: { readonly runs: readonly (typeof RowSchema.Type)[]; readonly next: string | null | undefined } = {
+			const answer: { readonly runs: readonly (typeof RowSchema.Type)[]; readonly next: string | null | undefined; readonly more: boolean } = {
 				runs: result.runs,
-				next: result.next
+				next: result.next,
+				more: result.more
 			};
 			return answer;
 		});
