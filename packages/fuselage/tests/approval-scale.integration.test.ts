@@ -202,9 +202,7 @@ it.effect(
 				expect(hundred[step].statements).toBe(one[step].statements);
 				expect(large[step].statements).toBe(one[step].statements);
 			}
-			// well under the host's database wall on in-process PGlite
-			expect(large.approved.ms).toBeLessThan(5_000);
-			expect(large.rejected.ms).toBeLessThan(5_000);
+			// the bound is the statement count above; wall time depends on the machine and is only logged
 		}).pipe(Effect.provide(fixture)),
 	600_000
 );
