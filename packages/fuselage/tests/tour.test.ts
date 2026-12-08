@@ -6,6 +6,7 @@ import {
 	initialChecks,
 	loadSavedTour,
 	matchedStreamTargets,
+	overview,
 	preflight,
 	saveTourState,
 	TourMove,
@@ -38,6 +39,34 @@ it('validates the entire outline, including later references and closed-menu pre
 	const steps = preflight(proposed, choices) ?? [];
 	expect(steps.map((s) => s.id)).toEqual(['more', 'envoys']);
 	expect(initialChecks(steps, choices, '/')).toEqual([{ id: 'more', sidebar: true }]);
+});
+
+it('plans "show me around" from the catalogue alone: each top-level sidebar item, then each page', () => {
+	const targets: TourTarget[] = [
+		{ id: 'nav:time', label: 'Time', groups: [] },
+		{ id: 'page:/app/time', label: 'Time / Work', path: '/app/time', parent: 'nav:time' },
+		{ id: 'page:/app/time#import', label: 'Import spreadsheet', path: '/app/time', parent: 'page:/app/time' },
+		{ id: 'nav:hr', label: 'HR', groups: [] },
+		{ id: 'nav:hr/dashboard', label: 'Dashboard', groups: ['hr'], parent: 'nav:hr' },
+		{ id: 'page:/app/hr/dashboard', label: 'HR / Dashboard', path: '/app/hr/dashboard', parent: 'nav:hr/dashboard' },
+		{ id: 'more', label: 'More' }
+	];
+	const steps = overview(targets);
+	// a nested page brings the sidebar item that reveals it; a page's own controls are not the overview's
+	expect(steps.map((step) => step.id)).toEqual([
+		'nav:time',
+		'nav:hr',
+		'page:/app/time',
+		'nav:hr/dashboard',
+		'page:/app/hr/dashboard'
+	]);
+	expect(steps[0]?.caption).toBe('Time, in the sidebar.');
+	expect(steps.at(-1)?.caption).toBe('The HR / Dashboard page.');
+	expect(overview(targets, 'zh-CN')[0]?.caption).toBe('侧边栏中的「Time」。');
+	// as many as one outline walks, and nothing to walk is no overview
+	const many = Array.from({ length: 30 }, (_, i): TourTarget => ({ id: `nav:a${i}`, label: `A${i}`, groups: [] }));
+	expect(overview(many)).toHaveLength(12);
+	expect(overview([])).toEqual([]);
 });
 
 it('describes shell menu links from the actual control, even when the model invents a submenu', () => {

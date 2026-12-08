@@ -27,6 +27,8 @@
 		path,
 		sync = 'idle',
 		present,
+		on_open,
+		planner = true,
 		admin,
 		on_build,
 		on_feedback,
@@ -38,6 +40,10 @@
 		path: string;
 		sync?: SyncStatus;
 		present: (target: TourTarget | null, finish?: boolean, navigateTo?: string) => void;
+		/** The walkthrough opens: the shell closes what would cover its targets (the Norbius sheet). */
+		on_open?: () => void;
+		/** Whether Norbius plans a goal; without it the launcher walks the overview ("show me around") at once. */
+		planner?: boolean;
 		/** Whether the member administers the workspace: a missing capability is theirs to build, else to ask for. */
 		admin: boolean;
 		/** Hands a goal no route reaches to Norbius as a build request; absent where the member cannot build. */
@@ -159,18 +165,27 @@
 				: Math.max(PANEL_EDGE, innerHeight - PANEL_EDGE - panelH);
 			return { left, top, right: left + panelW, bottom: top + panelH };
 		};
+		const x = r.left + r.width / 2,
+			y = r.top + r.height / 2;
+		// every corner overlaps: one that leaves the target's centre clear, then the least overlap
 		let best: PanelCorner = 'bottom-end';
-		let bestArea = Infinity;
+		let bestArea = Infinity,
+			bestCovers = true;
 		for (const corner of CORNERS) {
-			const area = overlapArea(boxFor(corner), padded);
+			const box = boxFor(corner);
+			const area = overlapArea(box, padded);
 			if (area === 0) return corner;
-			if (area < bestArea) {
-				bestArea = area;
+			const covers = x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+			if ((bestCovers && !covers) || (covers === bestCovers && area < bestArea)) {
 				best = corner;
+				bestArea = area;
+				bestCovers = covers;
 			}
 		}
 		return best;
 	}
+	/** The panel takes its corner once per step and again on a resize, never per frame (it would flip as a target moves). */
+	let placePanel = true;
 	let frame = 0,
 		down: HTMLElement | null = null,
 		backdropDown = false,
@@ -179,6 +194,27 @@
 	const pathname = () => pathnameOf(path);
 	let recheck: (() => void) | null = null;
 	const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+	/** The page is still answering its reads: a read skeleton (`aria-busy`) shows, or the live link is connecting. */
+	const loading = () =>
+		sync === 'connecting' ||
+		document.querySelector('[aria-busy="true"]:not([data-tour-overlay] *)') !== null;
+	/**
+	 * The step's landmark, scrolled to the viewport's centre (clear of sticky bars) and uncovered: sought for 3 s, and up
+	 * to 10 s while the page's reads still load. `null` when it never shows or a newer move took over.
+	 */
+	const landmark = (id: string, mine: number, here: () => boolean) =>
+		Effect.gen(function* () {
+			const started = performance.now();
+			while (true) {
+				yield* Effect.promise(nextFrame);
+				if (mine !== serial) return null;
+				const el = here() ? resolveLandmark(id) : null;
+				el?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+				if (el && uncovered(el)) return el;
+				const waited = performance.now() - started;
+				if (waited >= 10_000 || (waited >= 3_000 && !loading())) return null;
+			}
+		});
 	const unavailable = () =>
 		cn
 			? '此步骤已无法验证。请重新规划路线。'
@@ -370,17 +406,8 @@
 				}
 				present(dest, false, targetPath !== path ? targetPath : undefined);
 				yield* Effect.promise(() => tick());
-				const deadline = performance.now() + 3000;
-				let el: HTMLElement | null = null;
-				do {
-					yield* Effect.promise(nextFrame);
-					if (mine !== serial) return;
-					if (path !== targetPath) continue;
-					el = resolveLandmark(dest.id);
-					el?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-					if (el && uncovered(el)) break;
-					el = null;
-				} while (performance.now() < deadline);
+				const el = yield* landmark(dest.id, mine, () => path === targetPath);
+				if (mine !== serial) return;
 				if (!el || path !== targetPath) {
 					paused();
 					return;
@@ -426,6 +453,7 @@
 	}
 	function restore() {
 		if (phase.kind === 'idle' || phase.surface === 'open') return;
+		on_open?.();
 		if ((phase.kind === 'route-outline' || phase.kind === 'stepping') && Date.now() >= expires) {
 			phase = { ...phase, surface: 'open' };
 			paused();
@@ -527,31 +555,48 @@
 		clear();
 	});
 	function watchTarget(id: string, element: HTMLElement) {
+		/** Since when the target has been gone, covered or off-screen: a moment of it (a toast, a live row shift) is no pause. */
+		let lost: number | null = null;
+		placePanel = true;
 		const measure = () => {
 			if (phase.kind !== 'stepping' || phase.surface !== 'open') return;
-			if (
-				Date.now() >= expires ||
-				resolveLandmark(id) !== element ||
-				!uncovered(element)
-			) {
+			if (Date.now() >= expires) {
 				paused();
 				return;
 			}
-			const r = element.getBoundingClientRect();
-			const prev = phase.rect;
-			if (
-				!prev ||
-				r.x !== prev.x ||
-				r.y !== prev.y ||
-				r.width !== prev.width ||
-				r.height !== prev.height
-			) {
-				phase = { ...phase, rect: r };
-				const parsed = parseFloat(getComputedStyle(element).borderRadius);
-				spotRadius = Number.isFinite(parsed) && parsed > 0 ? `${Math.round(parsed + 2)}px` : '0.5rem';
+			// a landmark the page mounted again is the same step's target
+			const current = resolveLandmark(id);
+			if (current !== null && current !== element) target = element = current;
+			if (current === null || !uncovered(element)) {
+				const now = performance.now();
+				if (lost === null) {
+					lost = now;
+					current?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+				} else if (now - lost >= 500) {
+					paused();
+					return;
+				}
+			} else lost = null;
+			if (element.isConnected) {
+				const r = element.getBoundingClientRect();
+				const prev = phase.rect;
+				if (
+					!prev ||
+					r.x !== prev.x ||
+					r.y !== prev.y ||
+					r.width !== prev.width ||
+					r.height !== prev.height
+				) {
+					phase = { ...phase, rect: r };
+					const parsed = parseFloat(getComputedStyle(element).borderRadius);
+					spotRadius = Number.isFinite(parsed) && parsed > 0 ? `${Math.round(parsed + 2)}px` : '0.5rem';
+				}
+				if (placePanel) {
+					placePanel = false;
+					const nextCorner = choosePanelCorner(r);
+					if (nextCorner !== panelCorner) panelCorner = nextCorner;
+				}
 			}
-			const nextCorner = choosePanelCorner(r);
-			if (nextCorner !== panelCorner) panelCorner = nextCorner;
 			frame = requestAnimationFrame(measure);
 		};
 		const mine = serial;
@@ -628,14 +673,10 @@
 				yield* Effect.promise(() => tick());
 				if (mine !== serial) return;
 				if (open) endButton?.focus();
-				const request =
-					goal.trim() ||
-					(cn
-						? '带我熟悉工作区，并找到第一个有用的操作。'
-						: 'Show me what is in my workspace and one useful first action.');
 				asked = goal.trim();
+				// no goal is the overview, which the host plans from the member's reachable targets with no model
 				const response = yield* api.tourPlan(
-					{ tab, locale, page: pathname(), goal: request },
+					{ tab, locale, page: pathname(), goal: asked },
 					(step) => {
 						if (mine === serial) upsertPlanStep(step);
 					}
@@ -725,19 +766,29 @@
 			)
 		);
 	}
-	/** The shell's launcher (or Norbius chat) opens the walkthrough, restoring a minimized tour unless a new goal is passed. */
-	export function start(initialGoal = '') {
+	/**
+	 * The shell's launcher (no goal) opens the walkthrough at its question, restoring a tour under way; without a planner it
+	 * walks the overview at once. Norbius chat passes a goal (empty: "show me around") and planning starts at once.
+	 */
+	export function start(initialGoal?: string) {
 		launcher = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-		const trimmed = initialGoal.trim().slice(0, 600);
-		if (trimmed === '' && phase.kind !== 'idle') {
-			if (phase.surface === 'minimized') restore();
-			return;
-		}
-		again();
-		goal = trimmed;
-		persist();
+		on_open?.();
+		// what covered the page has closed (Norbius drops `?agent=` from the URL): plan from the settled path
 		void tick().then(() => {
-			document.getElementById('tour-goal')?.focus();
+			if (initialGoal === undefined && phase.kind !== 'idle') {
+				if (phase.surface === 'minimized') restore();
+				return;
+			}
+			again();
+			goal = (initialGoal ?? '').trim().slice(0, 600);
+			if (initialGoal !== undefined || !planner) {
+				prepare();
+				return;
+			}
+			persist();
+			void tick().then(() => {
+				document.getElementById('tour-goal')?.focus();
+			});
 		});
 	}
 	/** Back to the first step of the tunnel: a new goal, nothing of the last plan kept. */
@@ -823,16 +874,8 @@
 				phase = { ...phase, expectedPath: nextUrl };
 				present(dest, false, nextUrl !== path ? nextUrl : undefined);
 				yield* Effect.promise(() => tick());
-				const deadline = performance.now() + 3000;
-				let el: HTMLElement | null = null;
-				do {
-					yield* Effect.promise(nextFrame);
-					if (mine !== serial) return;
-					el = resolveLandmark(dest.id);
-					el?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-					if (el && uncovered(el)) break;
-					el = null;
-				} while (performance.now() < deadline);
+				const el = yield* landmark(dest.id, mine, () => true);
+				if (mine !== serial) return;
 				if (!el || path !== expectedPath) {
 					// A tenant can mark visible setup instructions for an empty page. Text stays in this tab.
 					const prerequisite =
@@ -982,6 +1025,9 @@
 	onpageshow={(event) => {
 		if (event.persisted && open) recheck?.();
 	}}
+	onresize={() => {
+		placePanel = true;
+	}}
 />
 {#snippet planTimeline()}
 	<ol
@@ -1048,7 +1094,7 @@
 		></div>
 		{#if rect}
 			<div
-				class="spot"
+				class="spot animate-[norbital-fade-in_var(--motion-fast)_var(--ease-out)] motion-reduce:animate-none"
 				style:left={Math.round(rect.left - 2) + 'px'}
 				style:top={Math.round(rect.top - 2) + 'px'}
 				style:width={Math.round(rect.width + 4) + 'px'}
@@ -1145,10 +1191,10 @@
 						{/if}
 					</div>
 					<div class="mt-3 flex shrink-0 justify-end gap-2">
-						<Button variant="outline" onclick={again}>
-							{cn ? '换个问题' : 'Ask something else'}
-						</Button>
-						{#if asked}<Button onclick={retry}>{cn ? '重新规划' : 'Plan again'}</Button>{/if}
+						{#if planner}<Button variant="outline" onclick={again}>
+								{cn ? '换个问题' : 'Ask something else'}
+							</Button>{/if}
+						<Button onclick={retry}>{cn ? '重新规划' : 'Plan again'}</Button>
 					</div>
 				{:else if phase.kind === 'prompting'}
 					<form
@@ -1279,7 +1325,7 @@
 						{/if}
 					</p>
 					<div class="mt-3 flex shrink-0 justify-end gap-2">
-						{#if stepIndex < 0}<Button variant="outline" disabled={busy} onclick={again}>
+						{#if stepIndex < 0 && planner}<Button variant="outline" disabled={busy} onclick={again}>
 								{cn ? '换个问题' : 'Ask something else'}
 							</Button>{/if}
 						{#if stepIndex > 0}<Button
@@ -1381,18 +1427,8 @@
 		pointer-events: none;
 		border-radius: 0.5rem;
 		outline: 2px solid var(--color-brand);
+		/* it tracks its target frame by frame, never trailing it: the step's new spot fades in instead */
 		box-shadow: 0 0 0 200vmax rgb(0 0 0 / 0.56);
-		transition:
-			left var(--motion-base) var(--ease-spring-snappy),
-			top var(--motion-base) var(--ease-spring-snappy),
-			width var(--motion-base) var(--ease-spring-snappy),
-			height var(--motion-base) var(--ease-spring-snappy),
-			border-radius var(--motion-base) var(--ease-spring-snappy);
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.spot {
-			transition: none;
-		}
 	}
 	.panel {
 		position: absolute;

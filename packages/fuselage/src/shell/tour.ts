@@ -57,21 +57,17 @@ const TourTargetSchema = Schema.Union([
 	})
 ]);
 export type TourTarget = typeof TourTargetSchema.Type & { readonly parent?: string };
-type TourAccess = Pick<
-	ShellBoot,
-	'actor' | 'visitor' | 'preview' | 'workspace' | 'surfaces' | 'ai_unconfigured'
->;
+type TourAccess = Pick<ShellBoot, 'actor' | 'visitor' | 'preview' | 'workspace'>;
 type TourContext = TourAccess &
-	Pick<ShellBoot, 'admin' | 'nav' | 'personal_connections' | 'catalog'>;
+	Pick<ShellBoot, 'admin' | 'nav' | 'personal_connections' | 'catalog' | 'surfaces'>;
+/** A signed-in member's own workspace tab walks a tour; an overview needs no Norbius, a goal does (`planner`). */
 export function canTour(b: TourAccess): boolean {
 	return (
 		b.actor?.kind === 'member' &&
 		!b.actor.external &&
 		b.visitor === null &&
 		b.preview === null &&
-		b.workspace.live === undefined &&
-		b.surfaces.agent &&
-		!b.ai_unconfigured
+		b.workspace.live === undefined
 	);
 }
 
@@ -372,6 +368,41 @@ export function preflight(
 		});
 		const [link] = links;
 		if (links.length === 1 && link && !append(link.id, link.label, new Set())) return null;
+	}
+	return steps;
+}
+
+/**
+ * "Show me around", planned from the member's catalogue alone with no model, in well under a second: each top-level
+ * sidebar item, then each page (its title), as many as one outline walks.
+ */
+export function overview(catalogue: readonly TourTarget[], locale = 'en'): TourStep[] {
+	const zh = locale.toLowerCase().startsWith('zh');
+	const candidates = [
+		...catalogue.filter((t) => t.groups?.length === 0),
+		...catalogue.filter((t) => t.id.startsWith('page:') && !t.id.includes('#'))
+	].map(
+		(t): TourStep => ({
+			id: t.id,
+			caption:
+				t.path === undefined
+					? zh
+						? `侧边栏中的「${t.label}」。`
+						: `${t.label}, in the sidebar.`
+					: zh
+						? `「${t.label}」页面。`
+						: `The ${t.label} page.`
+		})
+	);
+	const proposal: TourStep[] = [];
+	let steps: TourStep[] = [];
+	for (const candidate of candidates) {
+		if (proposal.length === 12) break;
+		// each candidate brings the reveals it needs; past the outline's limit the overview stops
+		const next = preflight([...proposal, candidate], catalogue, locale);
+		if (next === null) break;
+		proposal.push(candidate);
+		steps = next;
 	}
 	return steps;
 }

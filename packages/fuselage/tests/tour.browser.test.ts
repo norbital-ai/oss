@@ -321,7 +321,7 @@ it('offers nothing but its reason for gibberish', async () => {
 	}
 });
 
-it('Norbius starts the same walkthrough with the person’s goal', async () => {
+it('Norbius starts the same walkthrough with the person’s goal and plans it at once', async () => {
 	await page.viewport(1100, 780);
 	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
 	const container = document.body.appendChild(document.createElement('div'));
@@ -353,10 +353,10 @@ it('Norbius starts the same walkthrough with the person’s goal', async () => {
 	});
 	try {
 		view.start('Where do I enter trials?');
-		await expect.element(page.getByRole('textbox')).toHaveValue('Where do I enter trials?');
-		await page.getByRole('button', { name: 'Plan' }).click();
 		await expect.element(page.getByRole('button', { name: 'Start' })).toBeVisible();
+		await expect.element(page.getByText('Goal: Where do I enter trials?')).toBeVisible();
 		expect(goals).toEqual(['Where do I enter trials?']);
+		await expect.element(page.getByRole('textbox')).not.toBeInTheDocument();
 	} finally {
 		await unmount(view);
 		container.remove();
@@ -603,7 +603,6 @@ it('stays at bottom-right for non-colliding bottom-left targets and auto-avoids 
 		a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 	try {
 		view.start('test');
-		await page.getByRole('button', { name: 'Plan' }).click();
 		await page.getByRole('button', { name: 'Start' }).click();
 		// Step 1: bottom-left target does not collide with bottom-right card — card stays at bottom-end
 		await expect.element(page.getByText('Step 1 of 3')).toBeVisible();
@@ -780,7 +779,6 @@ it('auto-scrolls the steps list as Next and Back advance through a long tour', a
 	});
 	try {
 		view.start('Show me everything');
-		await page.getByRole('button', { name: 'Plan' }).click();
 		await page.getByRole('button', { name: 'Start' }).click();
 		await expect.element(page.getByText('Step 1 of 10')).toBeVisible();
 		const scroller = () => document.querySelector<HTMLElement>('[data-tour-steps]');
@@ -806,5 +804,140 @@ it('auto-scrolls the steps list as Next and Back advance through a long tour', a
 		container.remove();
 		targetBtn.remove();
 		await dispose();
+	}
+});
+
+/** One target button, one step on it, and the Tour that walks it. */
+async function walk(props: { planner?: boolean; on_open?: () => void } = {}) {
+	await page.viewport(1100, 780);
+	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
+	const container = document.body.appendChild(document.createElement('div'));
+	const tall = document.body.appendChild(document.createElement('div'));
+	tall.style.cssText = 'height:3000px';
+	const button = document.body.appendChild(document.createElement('button'));
+	button.textContent = 'Target';
+	button.style.cssText = 'position:absolute;left:50%;top:1200px;width:140px;height:40px';
+	const remove = tourAnchor('target')(button);
+	const goals: string[] = [];
+	let revision = 0;
+	const view = mount(Tour, {
+		target: container,
+		props: {
+			locale: 'en',
+			path: '/',
+			t: (k: string) => k,
+			present: () => {},
+			admin: false,
+			on_build: null,
+			on_feedback: null,
+			...props,
+			api: {
+				...shell_api(async () => Response.json(null)),
+				tourPlan: (input: { readonly goal: string }) => {
+					goals.push(input.goal);
+					return Effect.succeed({
+						outcome: 'route' as const,
+						session: 'walk',
+						checks: [],
+						steps: [{ id: 'target', caption: 'Target, in the sidebar.' }]
+					});
+				},
+				tourMove: (move: typeof TourMove.Type) => {
+					if (move.direction === 'end') return Effect.succeed({ index: -1, revision, target: null });
+					revision++;
+					return Effect.succeed({ index: 0, revision, target: { id: 'target', label: 'Target' } });
+				}
+			}
+		}
+	});
+	return {
+		view,
+		button,
+		goals,
+		cleanup: async () => {
+			await unmount(view);
+			remove?.();
+			button.remove();
+			tall.remove();
+			container.remove();
+			window.scrollTo(0, 0);
+			await dispose();
+		}
+	};
+}
+const frames = (n: number) =>
+	new Promise<void>((resolve) => {
+		const next = (left: number) => (left === 0 ? resolve() : requestAnimationFrame(() => next(left - 1)));
+		next(n);
+	});
+
+it('keeps the highlight exactly on its target through a scroll and a resize, never trailing it', async () => {
+	const w = await walk();
+	const spot = () => document.querySelector<HTMLElement>('[data-tour-overlay] .spot');
+	// the spot is the target's box grown by 2 px a side
+	const offset = () => {
+		const at = spot()?.getBoundingClientRect(),
+			of = w.button.getBoundingClientRect();
+		return at === undefined
+			? null
+			: Math.max(
+					Math.abs(at.left - (of.left - 2)),
+					Math.abs(at.top - (of.top - 2)),
+					Math.abs(at.width - (of.width + 4)),
+					Math.abs(at.height - (of.height + 4))
+				);
+	};
+	try {
+		w.view.start('Find the target');
+		await page.getByRole('button', { name: 'Start' }).click();
+		await expect.element(page.getByText('Step 1 of 1')).toBeVisible();
+		await expect.poll(offset).toBeLessThanOrEqual(1);
+		// a target scrolled to the viewport's centre, clear of any sticky bar
+		const centre = w.button.getBoundingClientRect();
+		expect(Math.abs(centre.top + centre.height / 2 - 390)).toBeLessThanOrEqual(2);
+		window.scrollBy(0, 120);
+		await frames(3);
+		expect(offset()).toBeLessThanOrEqual(1);
+		await page.viewport(820, 700);
+		await frames(3);
+		expect(offset()).toBeLessThanOrEqual(1);
+		await expect.element(page.getByText('Step 1 of 1')).toBeVisible();
+	} finally {
+		await w.cleanup();
+	}
+});
+
+it('without a planner the launcher walks the overview at once, its goal empty', async () => {
+	const w = await walk({ planner: false });
+	try {
+		w.view.start();
+		await expect.element(page.getByRole('button', { name: 'Start' })).toBeVisible();
+		expect(w.goals).toEqual(['']);
+		await expect.element(page.getByRole('textbox')).not.toBeInTheDocument();
+		await expect.element(page.getByRole('button', { name: 'Ask something else' })).not.toBeInTheDocument();
+		await expect.element(page.getByText('Goal:', { exact: false })).not.toBeInTheDocument();
+	} finally {
+		await w.cleanup();
+	}
+});
+
+it('the launcher closes the Norbius sheet that would cover the step’s target', async () => {
+	const sheet = document.createElement('div');
+	sheet.style.cssText = 'position:fixed;inset:0;z-index:50;background:white';
+	const closed = vi.fn(() => sheet.remove());
+	const w = await walk({ on_open: closed });
+	document.body.append(sheet);
+	try {
+		w.view.start();
+		expect(closed).toHaveBeenCalledTimes(1);
+		expect(sheet.isConnected).toBe(false);
+		await page.getByRole('button', { name: 'Just show me around' }).click();
+		expect(w.goals).toEqual(['']);
+		await page.getByRole('button', { name: 'Start' }).click();
+		await expect.element(page.getByText('Step 1 of 1')).toBeVisible();
+		expect(document.querySelector('[data-tour-overlay] .spot')).not.toBeNull();
+	} finally {
+		sheet.remove();
+		await w.cleanup();
 	}
 });

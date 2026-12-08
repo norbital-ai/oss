@@ -941,9 +941,7 @@
 		!b.actor.external &&
 		b.visitor === null &&
 		b.preview === null &&
-		b.workspace.live === undefined &&
-		b.surfaces.agent &&
-		!b.ai_unconfigured;
+		b.workspace.live === undefined;
 	watch(
 		() => pageKey,
 		(key) => {
@@ -1082,12 +1080,6 @@
 			await tick();
 			tour?.start(initialGoal);
 		});
-	};
-	const openTourFromChat = (goal: string) => {
-		if (!tourAvailable) return;
-		agent.close();
-		// Closing the panel drops `?agent=` from the URL; wait a tick so Tour captures the settled path.
-		void tick().then(() => openTour(goal));
 	};
 	function presentTour(target: TourTarget | null, finish = false, navigateTo?: string) {
 		if (finish) {
@@ -1791,6 +1783,8 @@
 						path={url.pathname + url.search + url.hash}
 						{sync}
 						present={presentTour}
+						on_open={() => agent.close()}
+						planner={boot.surfaces.agent && !boot.ai_unconfigured}
 						admin={boot.admin}
 						storageKey={tourStorageKey}
 						on_build={boot.admin && boot.surfaces.studio && boot.surfaces.agent
@@ -1922,7 +1916,7 @@
 							admin={boot.admin}
 							envoys={boot.envoys}
 							on_conversation={agentConversation}
-							on_walkthrough={tourAvailable ? openTourFromChat : null}
+							on_walkthrough={tourAvailable ? openTour : null}
 							storage_key={agentMemory}
 						/>
 					{:catch error}

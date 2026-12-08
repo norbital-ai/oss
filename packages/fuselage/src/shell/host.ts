@@ -135,6 +135,7 @@ import {
 	TourSessions,
 	initialChecks,
 	matchedStreamTargets,
+	overview,
 	verifiedOutline,
 	tourTargets,
 	type TourPlanStep,
@@ -1272,7 +1273,7 @@ WHERE u.id = $1`,
 	// planning, after inference, on each advance and before acknowledging its render.
 	const guideSurface = Effect.fn('shell.guideSurface')(function* (member: string) {
 		const current = yield* new Authorities(m, release).member(h.db, h.publication, member);
-		if (!current || c.ai === false || c.live !== undefined) return { current, catalogue: [] };
+		if (!current || c.live !== undefined) return { current, catalogue: [] };
 		const workspace = shellWorkspace();
 		const available = yield* memberNav(current);
 		const catalogue = tourTargets(
@@ -1351,7 +1352,6 @@ WHERE u.id = $1`,
 					})
 				);
 				if (
-					!input.goal.trim() ||
 					input.goal.length > 600 ||
 					input.tab.length > 80 ||
 					!input.tab ||
@@ -1359,6 +1359,39 @@ WHERE u.id = $1`,
 					input.locale.length > 40
 				)
 					return refused('invalid', 'Invalid tour request.', 400);
+				// no goal is "show me around": planned from the catalogue alone, with no model and no wait
+				if (input.goal.trim() === '') {
+					const steps = overview(catalogue, input.locale);
+					const session = yield* newId;
+					if (steps.length === 0 || !tours.start(session, owner, input.tab, steps, now, input.page))
+						return refused('unavailable', 'The tour is unavailable for this session.', 503);
+					yield* Effect.logInfo('tour.overview');
+					return sseResponse(
+						Stream.make<readonly TourPlanStreamEvent[]>(
+							{
+								t: 'step',
+								step: {
+									id: 'verify',
+									label: input.locale.toLowerCase().startsWith('zh')
+										? `已验证 ${steps.length} 个步骤`
+										: `Verified ${steps.length} ${steps.length === 1 ? 'step' : 'steps'}`,
+									status: 'done'
+								}
+							},
+							{
+								t: 'done',
+								value: {
+									outcome: 'route',
+									session,
+									steps,
+									checks: initialChecks(steps, catalogue, input.page)
+								}
+							}
+						)
+					);
+				}
+				// a goal is Norbius's to plan
+				if (c.ai === false || !s.agent) return refused('unavailable', 'Norbius is unavailable.', 503);
 				const budget = yield* rateLimits.charge(
 					charges_for(current, ['agent'], {
 						actor: auth.actor.id,
