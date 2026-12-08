@@ -16,10 +16,14 @@ import { RunAttempt, RunError } from './attempt.ts';
 export const runPending = (state: string): boolean =>
 	state === 'queued' || state === 'running';
 
-/** Native run captures include the same timestamp and trigger-name projection as an authorized read. */
+/**
+ * Native run captures include the same timestamp and trigger-name projection as an authorized read, without the input:
+ * an effect's input holds its write's whole images, and one statement over many runs would hold each twice in one
+ * value. A runs view reads a run its image cannot show again (`fetch`).
+ */
 export const runPiece = (c: Chain, name: string, statement: string, options: { readonly returning?: string } = {}): string =>
 	capturePiece(c, name, 'sys_run', statement, { ...options, image: (alias) =>
-		`to_jsonb(${alias}) || jsonb_build_object('due_at', ${alias}.due_at::text, 'alive_at', ${alias}.started_at::text,
+		`(to_jsonb(${alias}) - 'input') || jsonb_build_object('due_at', ${alias}.due_at::text, 'alive_at', ${alias}.started_at::text,
 		'trigger_name', (SELECT coalesce(u.name, u.email) FROM sys_user u
 		WHERE u.id::text = coalesce(${alias}.trigger->'actor'->>'id', ${alias}.trigger->'actor'->>'member')))`
 	});

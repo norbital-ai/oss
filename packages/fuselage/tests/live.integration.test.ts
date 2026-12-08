@@ -32,6 +32,7 @@ import type { ReadIR } from '../src/protocol/reads.ts';
 import { captureRows } from '../src/engine/db/captured.ts';
 import { shell_api } from '../src/shell/runtime.ts';
 import { Chain, noticeInsert } from '../src/engine/write/sql.ts';
+import { runPiece } from '../src/engine/runs/rows.ts';
 import { ACME, callbacks, guest, manifest as base, seed, SHADY } from './engine-fixture.ts';
 import { one_act } from './support/act-one.ts';
 import { teams_sql } from './support/teams.ts';
@@ -852,6 +853,35 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 						expect(w.frames.at(-2)).not.toHaveProperty('arrivals');
 					})
 				)
+		);
+
+		it.effect('a run reaches a runs view with the input its captured image leaves out', () =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const { t, live, queries, watcher, register, settled } = yield* cell;
+					const admin = (yield* t.as(t.admin)).authority;
+					yield* t.db.write({
+						text: `INSERT INTO sys_run (id, automation, input, due_at, cause, depth) VALUES ('imaged', 'review', '{"rows":["a"]}', $1::timestamptz + interval '1 day', 'schedule', 0)`,
+						params: [NOW]
+					});
+					const w = yield* watcher(admin);
+					const runs: ReadIR = { kind: 'runs', model: 'sys_run', limit: 10, id: 'imaged' };
+					yield* register(w, 'runs', { read: runs });
+					const c = new Chain();
+					runPiece(c, 'started', `UPDATE sys_run SET state = 'running', attempts = 1, started_at = ${c.p(NOW)}::timestamptz WHERE id = 'imaged'`);
+					const captured = yield* Schema.decodeUnknownEffect(Captures)(
+						(yield* t.db.write(c.sql(`${captureRows(c)} AS captured`))).rows[0]?.['captured']
+					);
+					expect(captured.map((x) => [x.old, x.new].map((image) => image !== null && 'input' in image))).toEqual([[false, false]]);
+					live.publish(captured);
+					yield* settled;
+					expect(Schema.decodeUnknownSync(Rows)(w.held.get('runs')).rows).toMatchObject([
+						{ id: 'imaged', status: 'running', input: { rows: ['a'] } }
+					]);
+					const [fresh] = yield* queries.run([runs], { as: 'caller', authority: admin }, b());
+					expect(w.held.get('runs')).toEqual(fresh);
+				})
+			)
 		);
 
 		it.effect(

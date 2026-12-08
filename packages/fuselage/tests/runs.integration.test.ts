@@ -1307,6 +1307,35 @@ describe('lanes', () => {
 			expect(most).toBe(64);
 		})
 	);
+	it.effect('a claim takes stored input up to its bound past its first run and claims again at once: big runs still start side by side', () =>
+		Effect.gen(function* () {
+			const all = yield* Deferred.make<void>(),
+				release = yield* Deferred.make<void>();
+			let running = 0;
+			const w = yield* world(base, {
+				wide: () =>
+					Effect.gen(function* () {
+						if (++running === 3) yield* Deferred.succeed(all, undefined);
+						yield* Deferred.await(release);
+					})
+			});
+			// 1.6 MB of hex each, which no compression shrinks under the 1 MiB bound
+			for (let at = 0; at < 3; at++)
+				yield* w.db.write({
+					text: `INSERT INTO sys_run (id, automation, input, due_at, cause, depth)
+					VALUES ($1, 'wide', jsonb_build_object('blob', (SELECT string_agg(md5($1 || i), '') FROM generate_series(1, 50000) i)), $2::timestamptz, 'schedule', 0)`,
+					params: [`big-${at}`, iso(T0 - 20_000 + at)]
+				});
+			const ticking = yield* Effect.forkChild(w.r.tick);
+			yield* Deferred.await(all);
+			expect(w.statements.filter((x) => x.text.includes('row_number() OVER (PARTITION BY q.automation')).length).toBe(3);
+			yield* Deferred.succeed(release, undefined);
+			yield* Fiber.join(ticking);
+			expect(yield* w.sql(`SELECT state, count(*)::int AS n FROM sys_run WHERE automation = 'wide' GROUP BY state`)).toEqual([
+				{ state: 'succeeded', n: 3 }
+			]);
+		})
+	);
 	it.effect(
 		'a long automation never holds a triage or another automation, while its own runs stay one at a time; declared concurrency admits two and drains the rest',
 		() =>
