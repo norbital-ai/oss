@@ -138,6 +138,39 @@ describe('code-mode static script & result linter', () => {
 			{ sdkDts: checkerDts, http: false }
 		);
 		expect(loose.ok).toBe(true);
+		// arithmetic over the script's own mixed literals runs as written; a string the API returns is still held
+		const pairs = linter(
+			`const top = [['a', 14.5], ['b', 12]]; const shares = top.map(([n, v]) => ({ n, share: v / 26.5 })); const sum = top.reduce((a, [, v]) => a + v, 0); return { shares, sum };`,
+			{ sdkDts: checkerDts, http: false }
+		);
+		expect(pairs.ok).toBe(true);
+		const text = linter(
+			`const r = await tools.read({ request: { quotes: { fields: ['title'] } } }); return r.quotes.rows.map((q) => q.title * 2);`,
+			{ sdkDts: checkerFor(sampleTools, manifest), http: false }
+		);
+		expect(!text.ok && text.diagnostics.some((d) => d.code === 'TS2362')).toBe(true);
+		// spreading the script's own untyped value runs as written; spreading a number the API returns is still held
+		const spread = linter(
+			`const byClass = {}; for (const n of [1, 2]) byClass[n] ??= { n, dates: new Set() }; return Object.entries(byClass).map(([k, v]) => ({ k, ...v, dates: [...v.dates] }));`,
+			{ sdkDts: checkerDts, http: false }
+		);
+		expect(spread.ok ? [] : spread.diagnostics).toEqual([]);
+		const number = linter(
+			`const r = await tools.read({ request: { quotes: { fields: ['amount'] } } }); return r.quotes.rows.map((q) => ({ ...q.amount }));`,
+			{ sdkDts: checkerFor(sampleTools, manifest), http: false }
+		);
+		expect(!number.ok && number.diagnostics.some((d) => d.code === 'TS2698')).toBe(true);
+		// a variable named `input` redeclares the script's own input: one refusal says so, not the errors that follow
+		const shadowed = linter(`const input = JSON.parse('{"a":1}'); return input.a;`, {
+			sdkDts: checkerDts,
+			http: false
+		});
+		expect(!shadowed.ok && shadowed.diagnostics).toEqual([
+			expect.objectContaining({
+				code: 'TS2300',
+				message: expect.stringContaining('call your variable something else')
+			})
+		]);
 		const wrong = linter(`return await tools.read({ request: { quotes: { limit: 'ten' } } });`, {
 			sdkDts: checkerDts,
 			http: false
@@ -155,6 +188,14 @@ describe('code-mode static script & result linter', () => {
 			{ sdkDts: checkerFor(sampleTools, manifest), http: false }
 		);
 		expect(!apart.ok && apart.diagnostics.some((d) => d.message.includes('declared apart from its call'))).toBe(true);
+		// a field a run row lacks is no widened literal: its refusal names the row's fields and nothing more
+		const missing = linter(
+			`const r = await tools.read({ request: { $runs: { limit: 1 } } }); return r.$runs.rows[0]?.trigger;`,
+			{ sdkDts: checkerFor(sampleTools, manifest), http: false }
+		);
+		expect(missing.ok ? [] : missing.diagnostics.map((d) => [d.code, d.message.includes('declared apart')])).toEqual([
+			['TS2339', false]
+		]);
 	});
 
 	it('rejects unknown tools methods, floating calls, forbidden globals, empty catch, silent dead script, and loop/multi mutations', () => {
@@ -750,6 +791,31 @@ describe('code-mode static script & result linter', () => {
 				{ sdkDts: fkDts, http: false }
 			).ok
 		).toBe(true);
+		// order_by names what the store sorts by: of the system columns the id and its times
+		expect(
+			linter(
+				`const r = await tools.read({ request: { changes: { fields: ["effective_from"], order_by: [{ updated_at: "desc" }, { id: "asc" }], limit: 5 } } }); return r.changes.rows;`,
+				{ sdkDts: fkDts, http: false }
+			).ok
+		).toBe(true);
+		const unsorted = linter(
+			`const r = await tools.read({ request: { changes: { fields: ["effective_from"], order_by: [{ updated_at: "desc" }, { revision: "desc" }], limit: 5 } } }); return r.changes.rows;`,
+			{ sdkDts: fkDts, http: false }
+		);
+		expect(unsorted.ok).toBe(false);
+		// a reference a read may expand is declared open (`string | Record<string, any>`): reading its keys runs as written,
+		// while a key read off a plain string is still held
+		expect(
+			linter(
+				`const r = await tools.read({ request: { changes: { fields: ["effective_from", "finding_id"], limit: 10 } } }); return r.changes.rows.map((c) => c.finding_id && (c.finding_id.id || c.finding_id));`,
+				{ sdkDts: fkDts, http: false }
+			).ok
+		).toBe(true);
+		const plain = linter(
+			`const r = await tools.read({ request: { findings: { fields: ["title"], limit: 10 } } }); return r.findings.rows.map((f) => f.title.id);`,
+			{ sdkDts: fkDts, http: false }
+		);
+		expect(!plain.ok && plain.diagnostics.some((d) => d.code === 'TS2339')).toBe(true);
 		expect(
 			linter(
 				`const r = await tools.read({ request: { findings: { fields: ["title", "law_changes"], limit: 10 } } }); return { n: r.findings.rows.length };`,

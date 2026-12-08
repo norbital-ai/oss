@@ -93,7 +93,8 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 			const held = Option.isSome(checked) ? checked.value.scope : null,
 				copied = scope !== '' && held !== null && held !== scope;
 			if (scope !== '' && held !== scope) {
-				// a copy of another environment: what ran or waited to answer there belongs to it, and stops here
+				// a copy of another environment: what ran or waited to answer there belongs to it, and stops here; so do its
+				// conversations, so a run or note that reaches one starts no turn here (only a person's own post there does)
 				if (copied) {
 					const c = new Chain(),
 						at = c.p(nowIso);
@@ -104,9 +105,9 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 						{ returning: 'id' }
 					);
 					capturePiece(c,
-						'idled',
+						'stopped',
 						'sys_conversation',
-						`UPDATE sys_conversation c SET status = 'idle', lease_until = NULL WHERE c.status = 'running'`
+						`UPDATE sys_conversation c SET status = 'stopped', lease_until = NULL WHERE c.status <> 'stopped'`
 					);
 					yield* nativeCommit(db.write, live.publish, c, CapturedResult);
 				}

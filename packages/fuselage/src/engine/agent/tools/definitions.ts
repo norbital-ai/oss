@@ -55,7 +55,7 @@ export const defineTool = <
 const READ_TEXT = `Read records. request: { "<model>": { where, fields, order_by, limit, after, search, aggregate, as_of, output, "<relation>": { where, fields, order_by, limit, search, aggregate, "<relation>": { ... } } } }, each root once. output defaults to "default". order_by: "<field>" or { "<field>": "asc"|"desc" } (one key, the field's name), or a list.
 where: { <field>: { eq|ne|lt|lte|gt|gte|in|is_null: value, like: "%text%" (ignores case), contains: value (a period or a JSON field) } }, { "$search": "<words>" } (each word required), and/or/not; on a relation { is|some|none|every: where } or { count|sum|avg|min|max: … }; a value may be { var: CEL over requestor, today, now }.
 search: words (ranked, not required), { <index>: input } or { semantic: text }. aggregate: { count, sum|avg|min|max: [field], by: field | { day|week|month|quarter|year: field } or a list of those }; a field there may be "<link>.<field>" through links to one record.
-Normal reads return { rows, next, total } (total counts every match before limit, so omit aggregate when reading rows). aggregate takes no fields or search, with optional grouping by.`;
+Normal reads return { rows, next, total } (total counts every match before limit, so omit aggregate when reading rows); each row's relations: arrays of rows, a row or null, or their aggregate. aggregate takes no fields or search, with optional grouping by.`;
 
 export const recordsTool = defineTool('read', {
 	caller: 'script',
@@ -69,7 +69,7 @@ export const agentReadTool = defineTool('read', {
 	behavior: recordsTool.behavior,
 	description: `${READ_TEXT}
 On a root, history: true adds $history (up to 20 revisions), approvals: true adds $approvals (steps, deciders, moves).
-Ledger roots, each answering { rows, next } newest first: "$runs": { id, automation (a name or prefix*), status, cause, since, until, limit, after } automation runs, id one in full with input, result, attempts and log; "$approvals": { model, ids, all } approval requests you may see, open ones unless all, at most the newest 200 in one page (no limit or after); "$logs": { level, text, run, automation, conversation, since, until, limit, after } live's runtime log; "$audit": { id, text, actor_id, category, action, status, model, record, run, since, until, limit, after } the audit trail.`,
+Ledger roots, each answering { rows, next } newest first: "$runs": { id, automation (a name or prefix*), status, cause, since, until, limit, after } automation runs, id one in full with input, result, attempts and log; "$approvals": { model, ids, all } approval requests you see (a merge waits on its card), open unless all, the newest 200 (no limit or after); "$logs": { level, text, run, automation, conversation, since, until, limit, after } live's runtime log; "$audit": { id, text, actor_id, category, action, status, model, record, run, since, until, limit, after } the audit trail.`,
 	parameters: ReadInput
 });
 

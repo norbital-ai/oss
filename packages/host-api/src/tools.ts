@@ -20,9 +20,12 @@ export const STUDIO_ROLES = ['preview', 'view', 'logs', 'merge', 'rollback'] as 
 export type StudioRole = (typeof STUDIO_ROLES)[number];
 /**
  * Native tool behavior, declared by its owner and carried with its stored step:
+ * - `pure`: it changes nothing, so a call a closed generation left unfinished is simply made again.
  * - `source_edit`: its input is a source edit, `{ path, content }`, `{ path, oldString, newString }` or `{ patchText }`;
  *   the panel shows its diff, which never enters the model's context.
  * - `web_results`: its result's `results` are web pages, `{ url, title?, site?, date?, excerpt? }`, listed as links.
+ * - `progress_check`: a check a turn stops on when it stays red. While red it answers `failing` and `rounds`, its runs
+ *   in a row with the same failures; `{ error }` when it could not run; anything else is clean.
  */
 export const ToolBehavior = Schema.Struct({
 	pure: Schema.optionalKey(Schema.Literal(true)),

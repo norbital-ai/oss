@@ -1,5 +1,6 @@
 // Code Mode pure-JS core (cell-safe, zero Node/TypeScript imports): permission-scope derivation, the Code Mode API
 // (`codeModeApi`), the checker's `.d.ts` and each name's declaration (`workspaceTypes`, `checkerDts`), and the result lint.
+import { SORTABLE_SYSTEM, SYSTEM_COLUMN_SET, UNSORTABLE } from '@norbital-ai/store';
 import type { Kind } from '@norbital-ai/store/kind';
 import type { Json } from '../../decl/values.ts';
 import { automation_fields } from '../../decl/runtime/automation-input.ts';
@@ -441,8 +442,8 @@ function inputKindToTs(
 /** The read types every Code Mode API shares: a layer's request and sort keys, and the ledger roots' filters and rows. */
 const READ_TYPES = [
 	'type CodeModeSortDir = "asc" | "desc";',
-	'type CodeModeSortKey<F extends string = string> = F | { [K in F]?: CodeModeSortDir | { near: { lat: number; lng: number } } | { [field: string]: CodeModeSortDir | { [field: string]: CodeModeSortDir } } } | { [path: `${string}.${string}`]: CodeModeSortDir };',
-	'type CodeModeReadBase<F extends string = string> = { where?: Record<string, any>; order_by?: CodeModeSortKey<F> | Array<CodeModeSortKey<F>>; limit?: number; after?: string; search?: string | { text: string; fields?: Array<F>; mode?: string } | Record<string, any>; as_of?: string; output?: string; history?: boolean; approvals?: boolean } & ({ fields?: Array<F>; aggregate?: never } | { aggregate: { count?: boolean; sum?: Array<F>; avg?: Array<F>; min?: Array<F>; max?: Array<F>; by?: any }; fields?: never });',
+	'type CodeModeSortKey<F extends string> = F | { [K in F]?: CodeModeSortDir | { near: { lat: number; lng: number } } | { [field: string]: CodeModeSortDir | { [field: string]: CodeModeSortDir } } } | { [path: `${string}.${string}`]: CodeModeSortDir };',
+	'type CodeModeReadBase<F extends string = string, S extends string = F> = { where?: Record<string, any>; order_by?: CodeModeSortKey<S> | Array<CodeModeSortKey<S>>; limit?: number; after?: string; search?: string | { text: string; fields?: Array<F>; mode?: string } | Record<string, any>; as_of?: string; output?: string; history?: boolean; approvals?: boolean } & ({ fields?: Array<F>; aggregate?: never } | { aggregate: { count?: boolean; sum?: Array<F>; avg?: Array<F>; min?: Array<F>; max?: Array<F>; by?: any }; fields?: never });',
 	'type CodeModeLedgerLogs = { level?: string; text?: string; run?: string; automation?: string; conversation?: string; since?: string; until?: string; limit?: number; after?: string; fields?: never; where?: never; order_by?: never };',
 	'type CodeModeLedgerRuns = { id?: string; automation?: string; status?: string; cause?: string; since?: string; until?: string; limit?: number; after?: string; state?: never; fields?: never; where?: never; order_by?: never };',
 	'type CodeModeLedgerApprovals = { model?: string; ids?: Array<string>; all?: boolean; fields?: never; where?: never; limit?: never; after?: never };',
@@ -531,13 +532,31 @@ export function workspaceTypes(manifest: EngineManifest, scope: WorkspaceScope):
 
 	type LayerNode = {
 		readonly fields: Set<string>;
+		/** The fields a read orders this layer by (`order_by`), as the store sorts. */
+		readonly sortable: Set<string>;
 		readonly children: Map<string, LayerNode>;
 	};
-	const makeNode = (): LayerNode => ({ fields: new Set<string>(), children: new Map() });
+	const makeNode = (): LayerNode => ({
+		fields: new Set<string>(),
+		sortable: new Set<string>(),
+		children: new Map()
+	});
+	// a field of unknown kind (a computed one) is left to the store's own answer
+	const sortable = (model: string, field: string): boolean => {
+		if (SYSTEM_COLUMN_SET.has(field)) return SORTABLE_SYSTEM.has(field);
+		const spec = tables[model]?.fields[field];
+		return spec === undefined || (spec.many !== true && !UNSORTABLE.has(spec.kind));
+	};
 
 	const renderLayerNode = (node: LayerNode, fallbackFields: string, depth: number): string => {
-		const fieldUnion = node.fields.size > 0 ? formatUnion(node.fields) : fallbackFields;
-		const base = `CodeModeReadBase<${fieldUnion}>`;
+		const fieldUnion = node.fields.size > 0 ? formatUnion(node.fields) : fallbackFields,
+			sortUnion =
+				node.fields.size === 0
+					? fallbackFields
+					: node.sortable.size > 0
+						? formatUnion(node.sortable)
+						: 'never';
+		const base = `CodeModeReadBase<${fieldUnion}, ${sortUnion}>`;
 		if (node.children.size === 0 || depth > 5) return base;
 		const childProps = [...node.children.entries()]
 			.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
@@ -593,8 +612,13 @@ export function workspaceTypes(manifest: EngineManifest, scope: WorkspaceScope):
 						cur = next;
 					}
 					const targetModel = targets[layerPath] ?? name;
-					for (const f of SYSTEM_BASE_FIELDS) cur.fields.add(f);
-					for (const f of exposed(manifest, name, layerPath, targetModel, outputName)) cur.fields.add(f);
+					for (const f of [
+						...SYSTEM_BASE_FIELDS,
+						...exposed(manifest, name, layerPath, targetModel, outputName)
+					]) {
+						cur.fields.add(f);
+						if (sortable(targetModel, f)) cur.sortable.add(f);
+					}
 				}
 			}
 			request = `  readonly ${safeModel}?: ${renderLayerNode(rootNode, `CodeModeModelFields[${JSON.stringify(name)}]`, 0)};`;

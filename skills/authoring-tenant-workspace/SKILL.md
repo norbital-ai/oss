@@ -9,29 +9,29 @@ Start with `fuselage-primer`. Read one file under `references/` only when the ta
 
 | Task                                                            | File                                    |
 | --------------------------------------------------------------- | --------------------------------------- |
-| Entity boundaries, data load & storage economy, one fact one owner, runtime config | `model-boundaries.md` |
-| Field kinds, relations, layers, locks, callbacks, search, syncs | `models-and-modeling.md`                |
-| Dates, instants, periods, zones                                 | `dates-and-time.md`                     |
-| Reads, atomic act maps, revisions, aggregates                   | `data-access.md`                        |
-| Workspace, secrets, apps, SSR, kiosks, anonymous users          | `apps-and-surfaces.md`                  |
-| Theme, accent, light/dark palette, fonts and radius             | `apps-and-surfaces.md`, Workspace theme |
-| Automations, effects, notifications (`ctx.notify`), reruns, AI  | `automations-and-effects.md`            |
-| Briefs, workspace skills, envoys, integrations, sync boundary   | `agents-and-integrations.md`            |
-| What the platform renders                                       | `built-ins.md`                          |
-| Primitive roles, file placement, slots, toolbar, record tabs, forms, linked views, printable reports | `app-structure.md` |
-| Composing novel interactive UIs (`Surface`, `@norbital-ai/ui/behaviors`)   | `behaviors-and-composition.md`          |
-| UI review checklist                                             | `ui-standard.md`                        |
-| Layout axioms                                                   | `interface-ideology.md`                 |
-| Composition, sizing, scroll ownership                           | `layout-and-scrolling.md`               |
-| Padding, gaps, the app inset                                    | `padding-and-spacing.md`                |
-| Text roles, colour                                              | `typography.md`                         |
-| Entity scope, relation display, one home per model              | `controller-surfaces.md`                |
-| `fuselage` verbs, generated files, seeds, migrations                | `generated-and-build.md`                |
-| Hosts, facilities, needs                                        | `hosts-and-facilities.md`               |
-| Message catalogs, raw-text rule                                 | `internationalization.md`               |
-| Template manifest, README, thumbnail                            | `template-repository.md`                |
-| Foundry commits, migrations, history, merges, reverts, rollbacks | `studio.md`                            |
-| Rebuild an existing application                                 | `repository-rebuild.md`                 |
+| Entity boundaries, data load & storage economy, one fact one owner, runtime config | `references/model-boundaries.md` |
+| Field kinds, relations, layers, locks, callbacks, search, syncs | `references/models-and-modeling.md`                |
+| Dates, instants, periods, zones                                 | `references/dates-and-time.md`                     |
+| Reads, atomic act maps, revisions, aggregates                   | `references/data-access.md`                        |
+| Workspace, secrets, apps, SSR, kiosks, anonymous users          | `references/apps-and-surfaces.md`                  |
+| Theme, accent, light/dark palette, fonts and radius             | `references/apps-and-surfaces.md`, Workspace theme |
+| Automations, effects, notifications (`ctx.notify`), reruns, AI  | `references/automations-and-effects.md`            |
+| Briefs, workspace skills, envoys, integrations, sync boundary   | `references/agents-and-integrations.md`            |
+| What the platform renders                                       | `references/built-ins.md`                          |
+| Primitive roles, file placement, slots, toolbar, record tabs, forms, linked views, printable reports | `references/app-structure.md` |
+| Composing novel interactive UIs (`Surface`, `@norbital-ai/ui/behaviors`)   | `references/behaviors-and-composition.md`          |
+| UI review checklist                                             | `references/ui-standard.md`                        |
+| Layout axioms                                                   | `references/interface-ideology.md`                 |
+| Composition, sizing, scroll ownership                           | `references/layout-and-scrolling.md`               |
+| Padding, gaps, the app inset                                    | `references/padding-and-spacing.md`                |
+| Text roles, colour                                              | `references/typography.md`                         |
+| Entity scope, relation display, one home per model              | `references/controller-surfaces.md`                |
+| `fuselage` verbs, generated files, seeds, migrations                | `references/generated-and-build.md`                |
+| Hosts, facilities, needs                                        | `references/hosts-and-facilities.md`               |
+| Message catalogs, raw-text rule                                 | `references/internationalization.md`               |
+| Template manifest, README, thumbnail                            | `references/template-repository.md`                |
+| Foundry commits, migrations, history, merges, reverts, rollbacks | `references/studio.md`                            |
+| Rebuild an existing application                                 | `references/repository-rebuild.md`                 |
 
 Policies, teams, limits, approvals: `norbital-platform`, `references/approvals-and-policies.md`. Integration sync boundary & audit: `integration-sync`. Tests: `authoring-test-suites`.
 

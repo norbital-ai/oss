@@ -9,7 +9,7 @@ Every field is required unless `optional: true`. Exact shape: `import('@norbital
 | `text` | `format`: `email` (case-folded), `phone`, `url`, `zone`, `markdown` (edited as it reads; `images: '<many file field>'` stores pasted pictures there), `cel`; `many` |
 | `int`, `number`, `decimal`, `money` | `decimal`/`money` are exact (Effect `BigDecimal`, never floats); `money` rounds to currency minor unit unless `scale` |
 | `currency`, `bool`, `point`, `vector` | `point` `{ lat, lng }`; `vector` `dim` ≤2000, `metric` |
-| `date`, `instant`, `time`, `duration`, `period` | see [dates-and-time.md](dates-and-time.md); `instant` named `*_on`/`*_date` is refused |
+| `date`, `instant`, `time`, `duration`, `period` | see `references/dates-and-time.md`; `instant` named `*_on`/`*_date` is refused |
 | `enum`, `state` | `enum`: `values`, `many`, `transitions`; `state`: `initial`, `states: { s: { to, stamp? } }` (edit exceptions via `locked` constraint) |
 | `seq` | patterned number, never reused; `{yyyy}` in workspace zone; `per` scope; `start` floor |
 | `sum`, `count` | roll-ups over relationship `inverse`, optional `where` |

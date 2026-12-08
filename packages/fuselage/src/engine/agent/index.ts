@@ -119,7 +119,7 @@ export {
 	ANSWERED,
 	approvedCalls,
 	callKey,
-	checkFailing,
+	checkRounds,
 	FIXED,
 	NUDGE,
 	STREAM_FLUSH_MS,
@@ -195,6 +195,15 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 		return (yield* store.idle(id, true)) === 1;
 	});
 
+	/** Turns running here, told to the host as each starts and ends: one works on past the request that started it. */
+	let turning = 0;
+	const counted = <A, E, R>(turn: Effect.Effect<A, E, R>) =>
+		Effect.acquireUseRelease(
+			Effect.sync(() => config.turns?.(++turning)),
+			() => turn,
+			() => Effect.sync(() => config.turns?.(--turning))
+		);
+
 	const drain: (
 		id: string,
 		options?: DrainOptions
@@ -209,7 +218,9 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 		const fiber = yield* FiberMap.run(
 			running,
 			id,
-			Effect.scoped(drainTurn(id, options)).pipe(Effect.onInterrupt(() => store.release(id))),
+			counted(Effect.scoped(drainTurn(id, options))).pipe(
+				Effect.onInterrupt(() => store.release(id))
+			),
 			{
 				onlyIfMissing: true
 			}

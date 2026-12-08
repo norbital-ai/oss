@@ -132,6 +132,8 @@ export type AgentConfig = AgentPorts & {
 	wall_ms?: number;
 	/** Host-provided TypeScript + AST static linter for Code Mode scripts (keeps `typescript` outside the cell bundle). */
 	codeModeLinter?: CodeModeScriptLinter;
+	/** The host's `AgentPorts.turns`: told how many turns run, it keeps the generation open while any does. */
+	turns?: (running: number) => void;
 };
 
 /** What the host adds to every agent (its tools, skills, draft source). */
@@ -235,12 +237,6 @@ export type Streamer = {
 	end(flushFinal?: boolean): Effect.Effect<MessageRow | null, EngineError>;
 };
 
-export type CheckProgress = {
-	red: number;
-	lowest: number;
-	lastFailing: number;
-};
-
 export type TurnCut = { readonly row: MessageRow; readonly note: string | undefined } & ModelCarry;
 
 export type TurnPhase =
@@ -262,7 +258,8 @@ export type TurnState = {
 	/** Tool calls of this turn that failed. */
 	tool_errors: number;
 	failing: number;
-	checks: Map<string, CheckProgress>;
+	/** Each check's red streak (`recordCheckProgress`), by tool. */
+	checks: Map<string, number>;
 	lastError: string;
 	/** Steps of this turn the provider stalled on (silent or dropped), asked again. */
 	stalls: number;
@@ -300,7 +297,7 @@ export type TurnGuard = {
 export const TURN_GUARDS: readonly TurnGuard[] = [
 	{ when: (s) => s.failing > AGENT_LIMITS.failingSteps, text: FIXED.stuck, code: 'toolFailures' },
 	{
-		when: (s) => [...s.checks.values()].some((c) => c.red > AGENT_LIMITS.failingSteps),
+		when: (s) => [...s.checks.values()].some((rounds) => rounds > AGENT_LIMITS.failingSteps),
 		text: FIXED.red,
 		code: 'redChecks'
 	}
@@ -318,36 +315,17 @@ export const clearToolFailures = (failures: Map<string, number>, name: string): 
 		if (key.startsWith(prefix)) failures.delete(key);
 };
 
-/** Updates per-tool red-check progress: clean resets that tool; a new low resets it; strictly decreasing holds `red` steady. */
+/**
+ * A check's red streak, by tool: a clean run clears it, a red one takes the host's `rounds` (new work that adds new
+ * failures is progress, the same failures again are not), and one that could not run adds one.
+ */
 export const recordCheckProgress = (
-	checks: Map<string, CheckProgress>,
+	checks: Map<string, number>,
 	tool: string,
-	failing: number | undefined
+	rounds: number | undefined
 ): void => {
-	let progress = checks.get(tool);
-	if (progress === undefined) {
-		progress = { red: 0, lowest: Number.POSITIVE_INFINITY, lastFailing: Number.POSITIVE_INFINITY };
-		checks.set(tool, progress);
-	}
-	if (failing === 0) {
-		progress.red = 0;
-		progress.lowest = Number.POSITIVE_INFINITY;
-		progress.lastFailing = Number.POSITIVE_INFINITY;
-		return;
-	}
-	if (failing !== undefined) {
-		if (failing < progress.lowest) {
-			progress.lowest = failing;
-			progress.red = 0;
-		} else if (failing < progress.lastFailing) {
-			// Making downward progress after a parse unblock or batch write: do not penalize convergence.
-		} else {
-			progress.red += 1;
-		}
-		progress.lastFailing = failing;
-		return;
-	}
-	progress.red += 1;
+	if (rounds === 0) checks.delete(tool);
+	else checks.set(tool, rounds ?? (checks.get(tool) ?? 0) + 1);
 };
 
 export const j = (v: unknown): Json =>
@@ -451,12 +429,15 @@ export const stepKey = (name: string, args: string | undefined): string =>
 	`${name}\u0000${args ?? ''}`;
 
 /**
- * How many failures a check (`ToolBehavior.progress_check`) reported: its `failing` count; 0 when it came back clean;
- * undefined when it could not run at all (an `error`).
+ * How long a check (`ToolBehavior.progress_check`) has stayed red: its `rounds` while it fails; 0 when it came back
+ * clean; undefined when it could not run at all (an `error`) or did not say.
  */
-export const checkFailing = (answer: Json): number | undefined => {
+export const checkRounds = (answer: Json): number | undefined => {
 	if (!isObj(answer)) return undefined;
-	if (typeof answer['failing'] === 'number') return answer['failing'];
+	if (typeof answer['failing'] === 'number') {
+		if (answer['failing'] === 0) return 0;
+		return typeof answer['rounds'] === 'number' ? answer['rounds'] : undefined;
+	}
 	return answer['error'] === undefined || answer['error'] === null ? 0 : undefined;
 };
 

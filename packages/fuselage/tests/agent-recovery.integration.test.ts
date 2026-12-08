@@ -18,7 +18,7 @@ const agent_manifest = { ...manifest, agent: { ...manifest.agent, internal: 'Sta
 const NOW = '2026-09-25T10:00:00.000Z';
 
 /** Only the failed agent's database membrane is interrupted; assertions use the real backing PGlite. */
-const recoverable_agent = Effect.gen(function* () {
+const recoverable_agent = (turns?: (running: number) => void) => Effect.gen(function* () {
 	const context = yield* Layer.build(TestWorkspace.layer({ manifest: agent_manifest, now: NOW }));
 	const t = Context.get(context, TestWorkspace);
 	const outage = DbError.make('08006', 'The agent database connection was lost.');
@@ -55,7 +55,8 @@ const recoverable_agent = Effect.gen(function* () {
 		ai,
 		bindings: Effect.sync(() => bindingsAt(t.clock.now(), 'UTC')),
 		announce: Context.get(context, Wake).at,
-		media: { files: Context.get(context, Files), images: Context.get(context, Images) }
+		media: { files: Context.get(context, Files), images: Context.get(context, Images) },
+		...(turns === undefined ? {} : { turns })
 	}).pipe(Effect.provide(context));
 	const authority = (yield* t.as(t.admin)).authority;
 	if (authority.actor.kind !== 'member') throw new Error('The native administrator fixture is not a member.');
@@ -64,9 +65,18 @@ const recoverable_agent = Effect.gen(function* () {
 	return { context, t, agent, conversation, fault, outage };
 });
 
+it.live('tells the host how many turns run, so it keeps the generation open while one works on', () =>
+	Effect.scoped(Effect.gen(function* () {
+		const told: number[] = [];
+		const { context, agent, conversation } = yield* recoverable_agent((running) => void told.push(running));
+		yield* agent.drain(conversation).pipe(Effect.provide(context));
+		expect(told).toEqual([1, 0]);
+	}))
+);
+
 it.live('a recovery lookup distinguishes a missing chat from an unavailable database without consuming its queued input', () =>
 	Effect.scoped(Effect.gen(function* () {
-		const { context, t, agent, conversation, fault, outage } = yield* recoverable_agent;
+		const { context, t, agent, conversation, fault, outage } = yield* recoverable_agent();
 		yield* Effect.gen(function* () {
 			expect(yield* agent.turnRun({ conversation: randomUUID() }, (id) => agent.drain(id))).toMatchObject({ gone: true });
 			fault.unavailable = true;
@@ -84,7 +94,7 @@ it.live('a recovery lookup distinguishes a missing chat from an unavailable data
 
 it.live('an outage while recording a failed turn retains its lease and queued takeover, which later produces its answer', () =>
 	Effect.scoped(Effect.gen(function* () {
-		const { context, t, agent, conversation, fault, outage } = yield* recoverable_agent;
+		const { context, t, agent, conversation, fault, outage } = yield* recoverable_agent();
 		yield* Effect.gen(function* () {
 			fault.during_model = true;
 			expect(yield* Effect.flip(agent.drain(conversation))).toBe(outage);

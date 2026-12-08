@@ -67,9 +67,72 @@ const untypedValue = (code: number, message: string): boolean =>
 	((code === 2339 || code === 2551) && /on type '(\{\}|unknown)'/.test(message)) ||
 	(code === 2365 && /types '(\{\}|unknown)'|and '(\{\}|unknown)'/.test(message));
 
+/** The innermost node of the script spanning a diagnostic. */
+const nodeAt = (sf: ts.SourceFile, d: ts.Diagnostic): ts.Node | undefined => {
+	const start = d.start;
+	if (start === undefined) return undefined;
+	const end = start + (d.length ?? 0);
+	const covering = (node: ts.Node): ts.Node | undefined =>
+		node.getStart(sf) <= start && node.getEnd() >= end
+			? (ts.forEachChild(node, covering) ?? node)
+			: undefined;
+	return covering(sf);
+};
+
+/** Spreading the script's own untyped value (`unknown`, `{}`) runs as written, as reading its keys does. */
+const untypedSpread = (checker: ts.TypeChecker, sf: ts.SourceFile, d: ts.Diagnostic): boolean => {
+	if (d.code !== 2698) return false;
+	const node = nodeAt(sf, d);
+	if (node === undefined) return false;
+	const type = checker.getTypeAtLocation(
+		ts.isSpreadAssignment(node) || ts.isSpreadElement(node) ? node.expression : node
+	);
+	return (
+		(type.flags & ts.TypeFlags.Unknown) !== 0 ||
+		((type.flags & ts.TypeFlags.Object) !== 0 && checker.getPropertiesOfType(type).length === 0)
+	);
+};
+
+/**
+ * Arithmetic over a union the script's own literals widened to (`[['a', 1]]` reads as `(string | number)[][]`) runs as
+ * written too; a `string` alone, such as a decimal the API returns, is still held, since `+` would join it as text.
+ */
+const mixedArithmetic = (checker: ts.TypeChecker, sf: ts.SourceFile, d: ts.Diagnostic): boolean => {
+	if (d.code !== 2362 && d.code !== 2363 && d.code !== 2365) return false;
+	const node = nodeAt(sf, d);
+	if (node === undefined) return false;
+	return (ts.isBinaryExpression(node) ? [node.left, node.right] : [node]).some((operand) => {
+		const type = checker.getTypeAtLocation(operand);
+		return (
+			type.isUnion() &&
+			type.types.some((t) => (t.flags & ts.TypeFlags.StringLike) !== 0) &&
+			type.types.some((t) => (t.flags & ts.TypeFlags.NumberLike) !== 0)
+		);
+	});
+};
+
+/**
+ * A key read off a value the API declares open, a union with an object of any keys (`string | Record<string, any>`, a
+ * reference a read may expand), runs as written: on a string it reads `undefined`, as any absent key does.
+ */
+const openAccess = (checker: ts.TypeChecker, sf: ts.SourceFile, d: ts.Diagnostic): boolean => {
+	if (d.code !== 2339 && d.code !== 2551) return false;
+	const access = nodeAt(sf, d)?.parent;
+	if (access === undefined || !ts.isPropertyAccessExpression(access)) return false;
+	const type = checker.getTypeAtLocation(access.expression);
+	return (
+		type.isUnion() &&
+		type.types.some((t) => {
+			const keys = checker.getIndexInfoOfType(t, ts.IndexKind.String);
+			return keys !== undefined && (keys.type.flags & ts.TypeFlags.Any) !== 0;
+		})
+	);
+};
+
 /** A literal the script declared apart from its call, widened to `string` against the literal union the API declares. */
 const widened = (message: string): boolean =>
-	/Type 'string(\[\])?' is not assignable to type '(\(?"|"[^"]*" \|)/.test(message) || /\{ [a-z_]+: string(\[\])?;/.test(message);
+	/Type 'string(\[\])?' is not assignable to type '(\(?"|"[^"]*" \|)/.test(message) ||
+	(/is not assignable to/.test(message) && /\{ [a-z_]+: string(\[\])?;/.test(message));
 
 const isLoopNode = (node: ts.Node): boolean =>
 	ts.isForStatement(node) ||
@@ -336,12 +399,19 @@ export function createTsCodeModeLinter(): (
 
 		// 1. TypeScript syntax & semantic diagnostics
 		const tsDiagnostics: CodeModeDiagnostic[] = [];
+		const checker = program.getTypeChecker();
 		for (const d of [
 			...program.getSyntacticDiagnostics(scriptSf),
 			...program.getSemanticDiagnostics(scriptSf)
 		]) {
 			const flat = ts.flattenDiagnosticMessageText(d.messageText, ' ');
-			if (untypedValue(d.code, flat)) continue;
+			if (
+				untypedValue(d.code, flat) ||
+				mixedArithmetic(checker, scriptSf, d) ||
+				openAccess(checker, scriptSf, d) ||
+				untypedSpread(checker, scriptSf, d)
+			)
+				continue;
 			const message = widened(flat)
 				? `${flat} (A value declared apart from its call widens to string: write it inline in the call, or add \`as const\`.)`
 				: flat;
@@ -356,6 +426,15 @@ export function createTsCodeModeLinter(): (
 				...(names === undefined || names.length === 0 ? {} : { names })
 			});
 		}
+
+		// `input` is the script's own input: a variable of that name redeclares it, and every error after follows from that
+		const shadow = tsDiagnostics.find((d) => d.code === 'TS2300' && d.message.includes("'input'"));
+		if (shadow !== undefined)
+			tsDiagnostics.splice(0, tsDiagnostics.length, {
+				...shadow,
+				message:
+					"'input' already names this script's own input (input.files): call your variable something else."
+			});
 
 		// 2. Custom AST lint rules
 		const mainFn = scriptSf.statements[0];

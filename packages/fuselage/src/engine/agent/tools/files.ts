@@ -342,7 +342,8 @@ const readReference = Effect.fn('Agents.readReference')(function* (
 			start,
 			start + Math.min(READ_LINES, Math.max(1, i.limit ?? READ_LINES))
 		);
-		const lines = page.map((one) => `${one.path}  ${one.bytes}`);
+		// each line names the id read_file takes back for that file
+		const lines = page.map((one) => `${name}/${one.path}  ${one.bytes}`);
 		const next = start + page.length;
 		if (next < under.length)
 			lines.push(`[Output truncated. Continue reading with offset: ${next + 1}]`);
@@ -358,7 +359,8 @@ const readReference = Effect.fn('Agents.readReference')(function* (
 		for (const [j, text] of texts.entries()) {
 			const result = grep(text, i.text, limit + 1 - hits.length, 'text', skipped);
 			skipped = Math.max(0, skipped - result.total);
-			for (const hit of result.hits) hits.push(`${batch[j]?.path}:${hit.from}: ${hit.text}`);
+			for (const hit of result.hits)
+				hits.push(`${name}/${batch[j]?.path}:${hit.from}: ${hit.text}`);
 			if (hits.length > limit)
 				return ok(
 					[

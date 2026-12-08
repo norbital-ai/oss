@@ -10,7 +10,7 @@
 // which this build fingerprints into `client/assets/`.
 import { Effect, FileSystem, Schema, Result } from 'effect';
 import { createRequire } from 'node:module';
-import { dirname, isAbsolute, join, posix } from 'node:path';
+import { dirname, isAbsolute, join, posix, sep } from 'node:path';
 import type { Server } from 'node:http';
 import { build, createServer, type Connect, type InlineConfig, type Rolldown } from 'vite';
 import { page_route_key, public_page_keys } from '@norbital-ai/fuselage/artifact';
@@ -357,10 +357,15 @@ const spaEntry = Effect.fn('fuselage.spaEntry')(function* (
 	const base = files.find((f) => f.role === 'messages'),
 		locales = files.filter((f) => f.role === 'locale');
 	// the account menu's versions: the workspace's, this Fuselage's and the building Node's. The
-	// entry sets them: the shared platform layer (Nav's module) carries nothing of one workspace or build host
+	// entry sets them: the shared platform layer (Nav's module) carries nothing of one workspace or build host. A
+	// Fuselage outside any node_modules is a checkout, and one `env link` copied in carries `.norbital-overlay`: either
+	// is the local build, whatever its version says
 	const versions = {
 		workspace: yield* version(join(root, 'package.json')),
 		fuselage: yield* version(join(FUSELAGE_PACKAGE, 'package.json')),
+		local:
+			!FUSELAGE_PACKAGE.split(sep).includes('node_modules') ||
+			(yield* fs.exists(join(FUSELAGE_PACKAGE, '.norbital-overlay'))),
 		node: process.versions.node
 	};
 	const entry = `import ${key(styles)};

@@ -40,8 +40,7 @@ import {
 	callKey,
 	clearToolFailures,
 	recordCheckProgress,
-	STREAM_FLUSH_MS,
-	type CheckProgress
+	STREAM_FLUSH_MS
 } from '../src/engine/agent/shared.ts';
 import { makeStreamer } from '../src/engine/agent/turn-io.ts';
 import {
@@ -1899,37 +1898,34 @@ describe('the throttle lock (bug 37)', () => {
 });
 
 describe('progress-check red circuit breaker', () => {
-	it('allows convergence after a parse-unblock error spike while still stopping flat or oscillating loops', () => {
-		const converging = new Map<string, CheckProgress>();
-		for (const count of [2, 2, 2, 135, 61, 22, 5]) {
-			recordCheckProgress(converging, 'workspace_diagnose', count);
-			expect(converging.get('workspace_diagnose')?.red).toBeLessThanOrEqual(AGENT_LIMITS.failingSteps);
+	it('stops a check whose same failures come back run after run, never one whose failures change as work lands', () => {
+		// work that lands adds new failures: each run's differ from the last (`rounds` 1), however many there are
+		const building = new Map<string, number>();
+		for (let run = 0; run < 10; run++) {
+			recordCheckProgress(building, 'workspace_diagnose', 1);
+			expect(building.get('workspace_diagnose')).toBeLessThanOrEqual(AGENT_LIMITS.failingSteps);
 		}
-		recordCheckProgress(converging, 'workspace_diagnose', 0);
-		expect(converging.get('workspace_diagnose')).toEqual({
-			red: 0,
-			lowest: Number.POSITIVE_INFINITY,
-			lastFailing: Number.POSITIVE_INFINITY
-		});
+		recordCheckProgress(building, 'workspace_diagnose', 0);
+		expect(building.has('workspace_diagnose')).toBe(false);
 
-		const flat = new Map<string, CheckProgress>();
-		for (const count of [2, 2, 2, 2, 2, 2]) recordCheckProgress(flat, 'workspace_diagnose', count);
-		expect(flat.get('workspace_diagnose')?.red).toBeGreaterThan(AGENT_LIMITS.failingSteps);
+		const stuck = new Map<string, number>();
+		for (const rounds of [1, 2, 3, 4, 5]) recordCheckProgress(stuck, 'workspace_diagnose', rounds);
+		expect(stuck.get('workspace_diagnose')).toBeGreaterThan(AGENT_LIMITS.failingSteps);
 
-		const oscillating = new Map<string, CheckProgress>();
-		for (const count of [10, 8, 10, 8, 10, 8, 10, 8, 10, 8, 10])
-			recordCheckProgress(oscillating, 'workspace_diagnose', count);
-		expect(oscillating.get('workspace_diagnose')?.red).toBeGreaterThan(AGENT_LIMITS.failingSteps);
+		// a check that cannot run counts up from where it stood
+		const broken = new Map<string, number>([['workspace_diagnose', 3]]);
+		for (let run = 0; run < 2; run++) recordCheckProgress(broken, 'workspace_diagnose', undefined);
+		expect(broken.get('workspace_diagnose')).toBeGreaterThan(AGENT_LIMITS.failingSteps);
 	});
 
 	it('scopes progress per tool so a passing workspace_diagnose does not reset workspace_test', () => {
-		const checks = new Map<string, CheckProgress>();
-		for (let i = 0; i < 6; i++) {
-			recordCheckProgress(checks, 'workspace_test', 2);
+		const checks = new Map<string, number>();
+		for (let rounds = 1; rounds <= 6; rounds++) {
+			recordCheckProgress(checks, 'workspace_test', rounds);
 			recordCheckProgress(checks, 'workspace_diagnose', 0);
 		}
-		expect(checks.get('workspace_diagnose')?.red).toBe(0);
-		expect(checks.get('workspace_test')?.red).toBeGreaterThan(AGENT_LIMITS.failingSteps);
+		expect(checks.has('workspace_diagnose')).toBe(false);
+		expect(checks.get('workspace_test')).toBeGreaterThan(AGENT_LIMITS.failingSteps);
 	});
 
 	it('clearToolFailures clears only the succeeded tool, leaving other tools failures intact', () => {

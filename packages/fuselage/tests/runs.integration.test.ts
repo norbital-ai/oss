@@ -646,7 +646,7 @@ describe('run browser scope', () => {
 			]);
 		})
 	);
-	it.effect("a copy of another environment stops that one's runs and turns in flight, never reruns them", () =>
+	it.effect("a copy of another environment stops that one's runs and conversations: nothing it inherited runs here", () =>
 		Effect.gen(function* () {
 			const w = yield* world(base);
 			const agents = Context.get(w.context, Agents),
@@ -671,11 +671,26 @@ describe('run browser scope', () => {
 				text: `UPDATE sys_conversation SET status = 'running', lease_until = $2::timestamptz WHERE id = $1`,
 				params: [conversation, iso(T0)]
 			});
+			const idle = yield* agents.start({ owner: randomUUID() });
 			yield* runs.boot(undefined, 'acme/preview-1');
 			expect(yield* state('copied')).toEqual([{ state: 'stopped', code: 'copied' }]);
-			expect(yield* w.sql(`SELECT status FROM sys_conversation WHERE id = $1`, [conversation])).toEqual([
-				{ status: 'idle' }
-			]);
+			const statuses = w.sql(`SELECT status FROM sys_conversation WHERE id IN ($1, $2)`, [conversation, idle]);
+			expect(yield* statuses).toEqual([{ status: 'stopped' }, { status: 'stopped' }]);
+			// a run the agent's browser started here names live's conversation: its end leaves a note and starts no turn
+			yield* w.db.write({
+				text: `INSERT INTO sys_run (id, automation, input, due_at, cause, depth, state, leases, started_at, trigger)
+				VALUES ('tried', 'classify', '{}'::jsonb, $1::timestamptz, 'manual', 0, 'running', 3, $1::timestamptz, $2::jsonb)`,
+				params: [iso(T0), JSON.stringify({ kind: 'person', agent: { conversation: idle } })]
+			});
+			const notes = w.sql(`SELECT state FROM sys_message WHERE conversation = $1 AND meta->>'run' = 'tried'`, [idle]);
+			yield* runs.boot(undefined, 'acme/preview-1');
+			yield* until(Effect.map(notes, (rows) => rows.length > 0));
+			for (let spin = 0; spin < 100; spin++) yield* Effect.yieldNow;
+			expect(yield* notes).toEqual([{ state: 'queued' }]);
+			expect(yield* statuses).toEqual([{ status: 'stopped' }, { status: 'stopped' }]);
+			expect(
+				yield* w.sql(`SELECT id FROM sys_run WHERE automation = 'agent.turn' AND state IN ('queued', 'running')`)
+			).toEqual([]);
 		})
 	);
 	it.effect('a sub-agent whose turn died with its host reports to its parent', () =>

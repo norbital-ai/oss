@@ -140,3 +140,46 @@ it('account menu renders the multi-language Globe picker for declared languages 
 		singleTarget.remove();
 	}
 });
+
+it('account menu names a build on the local Fuselage as the local build, and a published one by its version', async () => {
+	const model: NavModel = {
+		workspace: { name: 'Acme', handle: 'acme', logo: null, others: [] },
+		user: { name: 'Ada', email: 'ada@example.test', role: 'Administrator' },
+		sections: [],
+		utilities: []
+	};
+	// the entry `fuselage build` writes sets it (`globalThis.__FUSELAGE_BUILD__`)
+	const shown = async (local: boolean) => {
+		Reflect.set(globalThis, '__FUSELAGE_BUILD__', {
+			workspace: '0.0.1',
+			fuselage: '0.0.22',
+			local,
+			node: '26.0.0'
+		});
+		const target = document.body.appendChild(document.createElement('div'));
+		target.style.height = '700px';
+		const nav = mount(Nav, {
+			target,
+			props: {
+				model,
+				t: (key: string) => key,
+				languages: ['en'],
+				locale: 'en',
+				on_locale: () => {},
+				on_navigate: () => {},
+				on_sign_out: () => Effect.void
+			}
+		});
+		try {
+			await page.getByRole('button', { name: 'Open account menu' }).click();
+			await expect.poll(() => document.querySelector('[data-build]')).not.toBeNull();
+			return document.querySelector('[data-build]')?.textContent?.replace(/\s+/g, ' ').trim();
+		} finally {
+			await unmount(nav);
+			target.remove();
+			Reflect.deleteProperty(globalThis, '__FUSELAGE_BUILD__');
+		}
+	};
+	expect(await shown(true)).toBe('Workspace 0.0.1 · Fuselage local build');
+	expect(await shown(false)).toBe('Workspace 0.0.1 · Fuselage 0.0.22');
+});

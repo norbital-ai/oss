@@ -28,7 +28,7 @@ import {
 	stepView
 } from '../src/shell/agent/view.ts';
 import type { StudioChangeSet, ToolBehavior } from '@norbital-ai/host-api';
-import { checkFailing, NUDGE } from '../src/engine/agent/index.ts';
+import { checkRounds, NUDGE } from '../src/engine/agent/index.ts';
 
 const row = (seq: number, o: Partial<AgentRow> = {}): AgentRow => ({
 	id: `m${seq}`,
@@ -509,9 +509,11 @@ describe('Studio outcomes outside the folded steps', () => {
 		});
 		expect(checkOf(broke)).toBeNull();
 		expect(failureOf(broke)).toBe('no graph in the package store');
-		expect(checkFailing({ failing: 7, types: {} })).toBe(7);
-		expect(checkFailing({ types: { total: 0 } })).toBe(0);
-		expect(checkFailing({ error: 'The build did not start.' })).toBeUndefined();
+		expect(checkRounds({ failing: 7, rounds: 2, types: {} })).toBe(2);
+		expect(checkRounds({ types: { total: 0 } })).toBe(0);
+		expect(checkRounds({ error: 'The build did not start.' })).toBeUndefined();
+		// a red answer that does not say for how long counts as one that could not run
+		expect(checkRounds({ failing: 3 })).toBeUndefined();
 	});
 	it('a resumed turn quotes its open request, and names one without words instead of quoting ""', () => {
 		expect(NUDGE.resumed(' Fix the roster \n')).toContain('still open: "Fix the roster".');

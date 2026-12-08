@@ -140,13 +140,15 @@ export const makeExecuteCalls = (deps: TurnCallsDeps) => {
 			});
 			const tool = tools.find((t) => t.name === call.name),
 				key = callKey(call.name, call.input);
-			// a call the dead generation made (its result never recorded) is not made again; nor one that already failed
-			// this often
-			const skipped = current.replayed.delete(stepKey(call.name, args))
-				? NUDGE.replayed
-				: (current.failures.get(key) ?? 0) >= AGENT_LIMITS.sameFailure
-					? 'Not run: this exact call already failed several times this turn.'
-					: undefined;
+			// a call the dead generation made (its result never recorded) is not made again unless it changes nothing
+			// (`pure`); nor one that already failed this often
+			const replayed = current.replayed.delete(stepKey(call.name, args));
+			const skipped =
+				replayed && operation.behavior.pure !== true
+					? NUDGE.replayed
+					: (current.failures.get(key) ?? 0) >= AGENT_LIMITS.sameFailure
+						? 'Not run: this exact call already failed several times this turn.'
+						: undefined;
 			const skip = tool === undefined || skipped !== undefined;
 			return { call, invalid, started, args, operation, role, step, tool, key, skipped, skip };
 		});

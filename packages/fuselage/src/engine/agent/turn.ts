@@ -26,7 +26,7 @@ import { inApp, TASK, transcriptRow, type As, type MessageRow, type Meta, type P
 import { agentSettings, allowedModel, overLimit, overTaskLimit, resolveModelClass } from './settings.ts';
 import {
 	AGENT_LIMITS,
-	checkFailing,
+	checkRounds,
 	FIXED,
 	j,
 	NUDGE,
@@ -250,7 +250,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 						? effect.pipe(
 								Effect.tap((value) =>
 									Effect.sync(() => {
-										recordCheckProgress(current.checks, label, checkFailing(value));
+										recordCheckProgress(current.checks, label, checkRounds(value));
 									})
 								),
 								Effect.tapError(() =>

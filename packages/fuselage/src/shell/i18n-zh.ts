@@ -599,6 +599,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	Continue: '续跑',
 	Handoff: '转交',
 	Fuselage: 'Fuselage',
+	'local build': '本地构建',
 	Link: '链接',
 	'Previewing as another member. Their grants apply; you are recorded as the previewer.':
 		'正在以其他成员身份预览。适用其权限；系统记录您为预览者。',

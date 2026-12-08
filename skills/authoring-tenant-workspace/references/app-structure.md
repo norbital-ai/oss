@@ -1,6 +1,6 @@
 # App structure
 
-Which primitive serves which job, and where each thing goes on a page. Principles: `product-ux`. Exact props: `workspace_lang`. Layout mechanics: [layout-and-scrolling.md](layout-and-scrolling.md).
+Which primitive serves which job, and where each thing goes on a page. Principles: `product-ux`. Exact props: `workspace_lang`. Layout mechanics: `references/layout-and-scrolling.md`.
 
 ## Primitive taxonomy (one primitive, one role)
 

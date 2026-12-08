@@ -224,6 +224,11 @@ export type AgentPorts = {
 	readonly events?: (since: string) => Promise<readonly WorkspaceNote[]>;
 	/** Host-provided TypeScript + AST static linter for Code Mode scripts (sync or async across cell boundaries). */
 	readonly codeModeLinter?: CodeModeLinter;
+	/**
+	 * How many agent turns this generation is running, each time that count changes. A turn works on after the request
+	 * that started it has answered, so a host that closes an idle generation keeps this one open while any runs.
+	 */
+	readonly turns?: (running: number) => void;
 };
 /**
  * One serving generation of an environment: the host's `facilities` and what it serves around them. Every member is

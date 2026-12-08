@@ -34,6 +34,7 @@ export {
 	decode_view,
 	page,
 	UNSORTABLE,
+	SORTABLE_SYSTEM,
 	order,
 	select,
 	read,

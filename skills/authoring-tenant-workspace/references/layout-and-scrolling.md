@@ -1,6 +1,6 @@
 # Layout and scrolling
 
-Composition and scroll ownership. Spacing: [padding-and-spacing.md](padding-and-spacing.md). Props: query `@norbital-ai/ui/layout`.
+Composition and scroll ownership. Spacing: `references/padding-and-spacing.md`. Props: query `@norbital-ai/ui/layout`.
 
 ## Page & scroll ownership
 

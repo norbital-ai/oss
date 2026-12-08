@@ -716,9 +716,11 @@
 				{#if build !== null}<p
 						class="text-tiny text-muted-foreground"
 						data-build
-						title={`Node ${build.node}`}
+						title={`${build.local ? `Fuselage ${build.fuselage} · ` : ''}Node ${build.node}`}
 					>
-						{build.workspace === null ? '' : `${t('Workspace')} ${build.workspace} · `}Fuselage {build.fuselage}
+						{build.workspace === null ? '' : `${t('Workspace')} ${build.workspace} · `}Fuselage {build.local
+							? t('local build')
+							: build.fuselage}
 					</p>{/if}
 			</div>
 			<div class="-mx-1 my-1 h-px bg-border"></div>

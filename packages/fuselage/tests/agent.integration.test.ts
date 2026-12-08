@@ -597,8 +597,8 @@ const hosted = Effect.runSync(
 				scripted('fixture_read', { data: true }),
 				scripted('fixture_edit'),
 				scripted('workspace_write'),
-				scripted('workspace_test', { progress_check: true }),
-				scripted('workspace_diagnose', { progress_check: true, diagnostics: true })
+				scripted('workspace_test', { pure: true, progress_check: true }),
+				scripted('workspace_diagnose', { pure: true, progress_check: true, diagnostics: true })
 			]
 		}).pipe(Scope.provide(fileScope))
 	)
@@ -994,7 +994,7 @@ describe('in-app turns', () => {
 							use('workspace_diagnose', {})
 						]).flat(),
 						{
-							workspace_test: () => ({ failing: 2, tests: { failed: 2 }, round: ++testRuns }),
+							workspace_test: () => ({ failing: 2, tests: { failed: 2 }, rounds: ++testRuns }),
 							workspace_diagnose: () => ({ failing: 0, ok: true })
 						}
 					);
@@ -1002,7 +1002,7 @@ describe('in-app turns', () => {
 					const c = yield* agent.start({ owner: ann });
 					yield* agent.post({ conversation: c, as: { member: ann }, text: 'Fix failing tests' });
 					yield* agent.drain(c);
-					expect(testRuns).toBe(6);
+					expect(testRuns).toBe(5);
 					expect((yield* agent.transcript(c)).at(-1)?.text).toContain('the checks kept failing');
 				})
 			)
@@ -1155,22 +1155,23 @@ describe('in-app turns', () => {
 			})
 		)
 	);
-	it.live('red checks whose failures keep falling are never stopped', () =>
+	it.live('red checks whose failures change run to run are never stopped', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
 				let validations = 0;
+				// a build's runs: each fixes what the last found while new work adds failures of its own
+				const counts = [1, 8, 28, 1, 13, 5, 8, 2, 1, 12];
 				const { agent, user } = yield* setupHost(
-					Array.from({ length: 8 }, (_, n) => [
+					Array.from({ length: counts.length }, (_, n) => [
 						use('workspace_write', { path: 'src/a.ts', content: `round ${n}` }),
 						use('workspace_diagnose', {})
 					]).flat(),
 					{
 						workspace_write: () => ({ saved: ['src/a.ts'] }),
-						// 65, 60, 55 … still red each round, each a new low
-						workspace_diagnose: () => ({
-							failing: 65 - 5 * validations++,
-							types: { total: 65 - 5 * (validations - 1), diagnostics: [] }
-						})
+						workspace_diagnose: () => {
+							const failing = counts[validations++] ?? 1;
+							return { failing, rounds: 1, types: { total: failing, diagnostics: [] } };
+						}
 					}
 				);
 				const ann = yield* user('falling-rounds', { admin: true });
@@ -1178,7 +1179,7 @@ describe('in-app turns', () => {
 				yield* agent.post({ conversation: c, as: { member: ann }, text: 'Fix the types' });
 				yield* agent.drain(c);
 				const rows = yield* agent.transcript(c);
-				expect(validations).toBe(8);
+				expect(validations).toBe(counts.length);
 				expect(rows.some((r) => r.text?.includes('the checks kept failing'))).toBe(false);
 			})
 		)
@@ -2040,6 +2041,71 @@ describe('durable turns', () => {
 				}).pipe(Effect.provide(fixture.context));
 			})
 		)
+	);
+	it.live(
+		'a takeover makes a cut call again when it changes nothing, and holds one that may have taken effect',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					let diagnosed = 0,
+						written = 0;
+					const write = { path: 'a.txt', content: 'b' };
+					const { t, agent, user } = yield* setupHost(
+						[
+							say('Working on it.'),
+							use('workspace_diagnose', {}),
+							use('workspace_write', write),
+							say('Done.')
+						],
+						{
+							workspace_diagnose: () => {
+								diagnosed += 1;
+								return { types: { total: 0, diagnostics: [] } };
+							},
+							workspace_write: () => {
+								written += 1;
+								return { saved: ['a.txt'] };
+							}
+						}
+					);
+					const root = yield* user('root', { admin: true });
+					const c = yield* agent.start({ owner: root });
+					yield* agent.post({ conversation: c, as: { member: root }, text: 'Check and write a.txt' });
+					yield* agent.drain(c);
+					// a generation died with both calls in flight: their rows stay running, its lease lapsed, its takeover is due
+					yield* t.db.write({
+						text: `WITH step AS (INSERT INTO sys_message (id, conversation, seq, role, content)
+							VALUES (gen_random_uuid()::text, $1, (SELECT coalesce(max(seq), 0) FROM sys_message) + 1, 'assistant', $5::jsonb) RETURNING id, seq),
+						calls AS (INSERT INTO sys_message (id, conversation, seq, role, content, state)
+							SELECT gen_random_uuid()::text, $1, step.seq + n, 'tool', call || jsonb_build_object('assistant', step.id), 'running'
+							FROM step, (VALUES (1, $3::jsonb), (2, $4::jsonb)) AS v(n, call) RETURNING id),
+						c AS (UPDATE sys_conversation SET status = 'running', lease_until = $2::timestamptz - interval '1 second' WHERE id = $1 RETURNING id)
+						INSERT INTO sys_run (id, automation, input, due_at, cause, depth) VALUES (gen_random_uuid()::text, 'agent.turn', jsonb_build_object('conversation', $1::text), $2::timestamptz, 'schedule', 0)`,
+						params: [
+							c,
+							t.clock.now(),
+							JSON.stringify({ id: 'cut-1', name: 'workspace_diagnose', args: '{}' }),
+							JSON.stringify({ id: 'cut-2', name: 'workspace_write', args: JSON.stringify(write) }),
+							JSON.stringify({
+								text: '',
+								toolCalls: [
+									{ id: 'cut-1', name: 'workspace_diagnose', input: {} },
+									{ id: 'cut-2', name: 'workspace_write', input: write }
+								]
+							})
+						]
+					});
+					yield* t.run_due();
+					// the diagnosis changes nothing: it runs again; the write may have landed: it is held, with why
+					expect(diagnosed).toBe(1);
+					expect(written).toBe(0);
+					const rows = yield* agent.transcript(c);
+					expect(JSON.stringify(rows.filter((row) => row.role === 'tool').at(-1)?.content)).toContain(
+						'the same call was made before the turn resumed'
+					);
+					expect(rows.at(-1)).toMatchObject({ role: 'assistant', text: 'Done.' });
+				})
+			)
 	);
 	it.live(
 		'a turn cut mid-work is resumed with the open request named last, and ends with the answer',

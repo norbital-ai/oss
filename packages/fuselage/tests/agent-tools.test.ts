@@ -3529,23 +3529,24 @@ describe('run_js over a repository reference', () => {
 			expect(yield* listing({ id: first(kept.result.settled.result.files).id })).toMatchObject({
 				result: expect.stringContaining('src/lib/add.js')
 			});
+			// a listing names each file by the id read_file takes back
 			expect(yield* listing({ id: `${NAME}/src/lib` })).toMatchObject({
-				result: expect.stringContaining('src/lib/add.js')
+				result: expect.stringContaining(`${NAME}/src/lib/add.js`)
 			});
 			expect(yield* listing({ id: `${NAME}/src/lib/`, text: 'a + b' })).toMatchObject({
-				result: 'src/lib/add.js:1: module.exports.add = (a, b) => a + b;'
+				result: `${NAME}/src/lib/add.js:1: module.exports.add = (a, b) => a + b;`
 			});
 			// Searching a second page advances by matching lines, even when one line contains the term twice.
 			expect(yield* listing({ id: NAME, path: 'src/main.js', text: 'add', limit: 1 })).toMatchObject({
 				result: expect.stringContaining('Continue with offset: 2')
 			});
 			expect(yield* listing({ id: NAME, path: 'src/main.js', text: 'add', offset: 2 })).toMatchObject({
-				result: expect.stringMatching(/^src\/main\.js:2: console\.log/)
+				result: expect.stringMatching(new RegExp(`^${NAME}/src/main\\.js:2: console\\.log`))
 			});
 			// Attachments and repository references share the id + path form.
 			for (const id of [NAME, first(kept.result.settled.result.files).id]) {
 				expect(yield* listing({ id, path: 'src/main.js', text: 'console.log' })).toMatchObject({
-					result: expect.stringMatching(/^src\/main\.js:2: console\.log/)
+					result: expect.stringMatching(new RegExp(`^${NAME}/src/main\\.js:2: console\\.log`))
 				});
 				expect(yield* listing({ id, path: 'absent.txt' })).toEqual({
 					result: { error: `${NAME} has no file 'absent.txt'.` }
@@ -3559,7 +3560,7 @@ describe('run_js over a repository reference', () => {
 				result: expect.not.stringContaining('src/main.js')
 			});
 			expect(yield* listing({ id: `${NAME}/src/main.js`, text: 'console.log' })).toMatchObject({
-				result: expect.stringMatching(/^src\/main\.js:2: console\.log/)
+				result: expect.stringMatching(new RegExp(`^${NAME}/src/main\\.js:2: console\\.log`))
 			});
 			expect(yield* listing({ id: `${NAME}/src/main.js`, text: 'missing' })).toMatchObject({
 				result: `Nothing in ${NAME}/src/main.js holds 'missing'.`
