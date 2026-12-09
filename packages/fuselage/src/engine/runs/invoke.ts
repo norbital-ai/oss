@@ -115,8 +115,8 @@ const decodeNamedInfer = Schema.decodeUnknownOption(
 );
 const decodeProgressInput = Schema.decodeUnknownEffect(
 	Schema.Struct({
-		ratio: Schema.optionalKey(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
-		text: Schema.optionalKey(Schema.String)
+		ratio: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 })))),
+		text: Schema.optionalKey(Schema.NullOr(Schema.String))
 	})
 );
 const decodeWriteOutcome = Schema.decodeUnknownEffect(WriteOutcome);
@@ -823,7 +823,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 										FuselageError.make(
 											'invalid_input',
 											'guest',
-											'progress takes { ratio?: 0..1, text?: string }'
+											'progress takes { ratio?: 0..1 or null, text?: string or null }'
 										)
 									)
 								);
