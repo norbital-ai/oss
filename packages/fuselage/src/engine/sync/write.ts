@@ -17,7 +17,7 @@ import { enqueue, enqueueDrain, next_due } from '../runs/queue.ts';
 import { iso } from '../runs/time.ts';
 import { ClaimToken, claimSql, LEASE_MS, leaseExpiry, leaseInterval, leaseUntil, renewClaims, retryDelay } from '../queue.ts';
 import { instancesOf, integrationBody, retryAfterOf, type Instance } from '../integrations/instances.ts';
-import { syncActor, syncs_of, type SyncEngine } from './index.ts';
+import { syncActor, sync_fault, syncs_of, type SyncEngine } from './index.ts';
 import { deliverRun } from '../integrations/outbound.ts';
 import { enqueueBackfills } from './backfill.ts';
 import { enqueueReplicas, SYNC_DELIVER } from './outbox.ts';
@@ -286,12 +286,13 @@ export function makeDeliver(e: SyncEngine) {
 		if (answer.next !== null) yield* e.announce(answer.next);
 		for (const result of results)
 			if (result.status === 'dead')
-				yield* e.failed({
-					kind: 'integration',
-					name: result.row.sync,
-					run: null,
-					error: `The ${result.row.op} of ${result.row.model} ${result.row.record} was not synced: ${result.message}`
-				});
+				yield* e.failed(
+					sync_fault(
+						syncs_of(m).get(result.row.sync) ?? { definition: result.row.sync },
+						null,
+						`The ${result.row.op} of ${result.row.model} ${result.row.record} was not synced: ${result.message}`
+					)
+				);
 	});
 	/** SQL: `r`'s record still stands as its write left it (gone, for a delete). */
 	const asWritten = (c: Pick<Chain, 'p'>, r: Outbox): string =>

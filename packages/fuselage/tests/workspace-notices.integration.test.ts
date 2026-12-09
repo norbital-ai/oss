@@ -37,7 +37,10 @@ const manifest = Result.getOrThrow(
 			contacts: {
 				outputs: { default: { contacts: { fields: 'all' } } },
 				create: { columns: { contacts: ['name'] } },
-				syncs: { crm: { with: 'crm', policies: ['staff'], read: true, every: '1d' } }
+				syncs: {
+					crm: { with: 'crm', policies: ['staff'], read: true, every: '1d' },
+					leads: { with: 'crm', policies: ['staff'], read: true, every: '1d' }
+				}
 			}
 		},
 		integrations: {
@@ -69,7 +72,10 @@ const manifest = Result.getOrThrow(
 	})
 );
 const guest = program(`export default {
-	model: { contacts: { bodies: { syncs: { crm: { read: function* () { throw new Error('CRM refused the key'); } } } } } },
+	model: { contacts: { bodies: { syncs: {
+		crm: { read: function* () { throw new Error('CRM refused the key'); } },
+		leads: { read: function* () { throw new Error('CRM refused the key'); } }
+	} } } },
 	automation: {
 		nightly: { body: function* () { throw new Error('Upstream 500'); } },
 		pay: { body: function* (input, ctx) {
@@ -321,27 +327,28 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 			})
 	);
 
-	it.effect('a failed sync is a failed integration', () =>
+	it.effect('every sync of an integration that fails is one failed integration', () =>
 		Effect.gen(function* () {
 			const t = yield* TestWorkspace,
 				runs = yield* Runs;
 			faults.length = 0;
 			follow = async () => null;
 			yield* runs.fire('contacts.sync.crm', '2026-11-28T16:00:00.000Z');
-			// its retries: the run fails once they are spent
+			yield* runs.fire('contacts.sync.leads', '2026-11-28T16:00:00.000Z');
+			// their retries: a run fails once they are spent
 			for (let n = 0; n < 3; n++) {
 				t.clock.advance('1min');
 				yield* t.run_due();
 			}
-			expect(faults).toEqual([
-				{
+			expect(faults.toSorted((a, b) => a.error.localeCompare(b.error))).toEqual(
+				['contacts.sync.crm', 'contacts.sync.leads'].map((sync) => ({
 					kind: 'integration',
-					name: 'contacts.sync.crm',
+					name: 'crm',
 					run: expect.any(String),
-					error: 'CRM refused the key'
-				}
-			]);
-			expect((yield* told('Integration failed: contacts.sync.crm')).map((row) => row.link)).toEqual(
+					error: `${sync}: CRM refused the key`
+				}))
+			);
+			expect((yield* told('Integration failed: crm')).map((row) => row.link)).toEqual(
 				ADMINS.map(() => ({ path: '/settings/integrations', label: 'Open integrations' }))
 			);
 		})

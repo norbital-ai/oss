@@ -5,7 +5,7 @@ import type { GuestOutcome } from '../contracts.ts';
 import { WorkspaceNotices } from '../notifications/workspace.ts';
 import { Logs } from '../ports.ts';
 import { Manifest } from '../services.ts';
-import { syncs_of } from '../sync/index.ts';
+import { sync_fault, syncs_of } from '../sync/index.ts';
 import type { Row } from './rows.ts';
 
 export const FailedRun = Schema.Struct({
@@ -40,15 +40,13 @@ export const makeRunsFailed = Effect.gen(function* () {
 			attributes: { automation, message: (message ?? '').slice(0, 500) }
 		});
 	});
-	const tell = ({ id, automation: name, message }: FailedRun) =>
-		name in m.automations || syncs.has(name)
-			? notices.failed({
-					kind: name in m.automations ? 'automation' : 'integration',
-					name,
-					run: id,
-					error: message ?? ''
-				})
+	const tell = ({ id, automation: name, message }: FailedRun) => {
+		const sync = syncs.get(name);
+		if (sync !== undefined) return notices.failed(sync_fault(sync, id, `${name}: ${message ?? ''}`));
+		return name in m.automations
+			? notices.failed({ kind: 'automation', name, run: id, error: message ?? '' })
 			: Effect.void;
+	};
 	return {
 		/** A run whose attempts are spent. */
 		settled: Effect.fn('Runs.failed')(function* (

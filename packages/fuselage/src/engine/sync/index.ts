@@ -36,7 +36,7 @@ import type { EngineManifest } from '../manifest.ts';
 import type { SyncEntry } from '../../decl/model.ts';
 import type { Json } from '../../decl/values.ts';
 import type { WebhookDelivery } from '../../decl/runtime/integration.ts';
-import type { CronEntry } from '@norbital-ai/host-api';
+import type { CronEntry, WorkspaceFault } from '@norbital-ai/host-api';
 import type { Bindings, EngineActor } from '../contracts.ts';
 import type { EngineError } from '../errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
@@ -51,6 +51,13 @@ import { deliverRun } from '../integrations/outbound.ts';
 import { msg as messagePiece } from '../conversations/store.ts';
 import { makeHint } from './hint.ts';
 import { failedBackfills, makeBackfill, replayBackfills, SYNC_BACKFILL } from './backfill.ts';
+
+/** A sync's failure, as its integration's: a system out of reach fails every feed of it, and is one problem. */
+export const sync_fault = (
+	{ definition }: Pick<RemoteSync, 'definition'>,
+	run: string | null,
+	error: string
+): WorkspaceFault => ({ kind: 'integration', name: definition, run, error });
 
 /** One remote sync of a model, as the engine runs it. */
 export type RemoteSync = {
