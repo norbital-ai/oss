@@ -55,7 +55,6 @@ export const VERBS = ['create', 'update', 'delete', 'import'] as const;
 export const APPROVE = 'approvals.decide';
 export const AUTOMATION = 'automation';
 export const READ_LINES = 2000;
-export const HISTORY_ROWS = 20;
 export const WHOLE_ROWS = 5;
 export const TILED_PAGES = 3;
 export const ZOOMS = 3;

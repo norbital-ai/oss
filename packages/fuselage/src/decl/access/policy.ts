@@ -431,6 +431,10 @@ interface PolicyFor<C extends Grantable> {
 	description: string;
 	grants: { [K in C]?: K extends Identity ? IdentityGrant<K> : Grant<K> };
 	capabilities?: {
+		/**
+		 * Automations holders start by hand (a page's `run`, the command center, the agent). A policy a public app or
+		 * kiosk names holds only `mode: 'call'` automations, its pages' RPC, each answering an output without a whole `row`.
+		 */
 		automations?: readonly AutomationName[];
 		/** Remote reads the holder may refresh through the native sync controls (`model.sync_name`). */
 		syncs?: readonly SyncKey[];
@@ -455,6 +459,8 @@ type PolicyBase = {
  * the default and named `outputs` and a row filter per layer of each, and `create`, `update` and `delete`
  * with the `fields` they admit per layer and a `verdict` returning `allow` or `approve`, or refusing), the
  * automations they may start, remote `syncs` they may refresh and capabilities (`apps`, `tools`, `mcp`, `personal_connections`).
+ * A public audience's policy grants only narrow outputs, creates and `mode: 'call'` automations, each of which answers
+ * its visitors its declared output and grants them no read.
  * A model's policy guards every caller request at its access points and every layer under them; rows a write callback
  * carries (`with`, `on_approved`, owned children) are admitted by the root write's grant, while native constraints,
  * locks and state rules still apply. Teams, envoys and automations hold policies; rate limits per policy are declared in

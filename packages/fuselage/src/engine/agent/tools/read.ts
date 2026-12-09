@@ -39,7 +39,6 @@ import {
 import {
 	APPROVE,
 	CLOSED,
-	HISTORY_ROWS,
 	OVERVIEW_BYTES,
 	ReadInput,
 	ReadOptions,
@@ -822,19 +821,19 @@ export function ledgerRoots(
 	};
 }
 
-/** A record's revisions as the caller may read them. */
-const recordHistory = Effect.fn('AgentTool.recordHistory')(function* (
+/** Each record's revisions as the caller may read them, all in one read. */
+const recordHistories = Effect.fn('AgentTool.recordHistories')(function* (
 	x: ToolContext,
 	model: string,
-	id: string,
+	ids: readonly string[],
 	output: string | undefined
 ) {
-	const ir = yield* lower_read(x.engine.manifest, 'history', [
-		model,
-		id,
-		output === undefined ? {} : { output }
-	]);
-	return yield* Schema.decodeUnknownEffect(HistoryRevisions)(yield* readAs(x)(ir)).pipe(
+	const irs = yield* Effect.forEach(ids, (id) =>
+		lower_read(x.engine.manifest, 'history', [model, id, output === undefined ? {} : { output }])
+	);
+	return yield* Schema.decodeUnknownEffect(Schema.Array(HistoryRevisions))(
+		yield* x.engine.read(irs, { as: 'caller', authority: x.authority }, x.bindings)
+	).pipe(
 		Effect.mapError((error) => FuselageError.make('internal', 'decode', error.message, error))
 	);
 });
@@ -899,26 +898,16 @@ export const withExtras = Effect.fn('AgentTool.readExtras')(function* (
 			out[root] = page;
 			continue;
 		}
-		if (want.history && rows.length > HISTORY_ROWS)
-			return yield* FuselageError.make(
-				'invalid_input',
-				'decode',
-				`${root}: history reads at most ${HISTORY_ROWS} rows; set limit.`
-			);
 		const ids = rows.flatMap((row) =>
 			isObj(row) && typeof row['id'] === 'string' ? [row['id']] : []
 		);
 		const requests = want.approvals
 			? yield* e.approvals.list({ model: root, records: ids, all: true }, a, readable)
 			: [];
-		const histories = want.history
-			? yield* namedHistories(
-					x,
-					yield* Effect.forEach(ids, (id) => recordHistory(x, root, id, want.output), {
-						concurrency: 4
-					})
-				)
+		const named = want.history
+			? yield* namedHistories(x, yield* recordHistories(x, root, ids, want.output))
 			: [];
+		const histories = new Map(ids.map((id, n) => [id, named[n] ?? []] as const));
 		out[root] = {
 			...page,
 			rows: rows.map((row) => {
@@ -926,7 +915,7 @@ export const withExtras = Effect.fn('AgentTool.readExtras')(function* (
 				const id = row['id'];
 				return {
 					...row,
-					...(want.history ? { $history: histories[ids.indexOf(id)] ?? [] } : {}),
+					...(want.history ? { $history: histories.get(id) ?? [] } : {}),
 					...(want.approvals
 						? {
 								$approvals: requests.filter((request) =>

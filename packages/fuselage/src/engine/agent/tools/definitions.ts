@@ -70,7 +70,7 @@ export const agentReadTool = defineTool('read', {
 	caller: 'script',
 	behavior: recordsTool.behavior,
 	description: `${READ_TEXT}
-On a root, history: true adds $history (up to 20 revisions), approvals: true adds $approvals (steps, deciders, moves).
+On a root, history: true adds $history (each row's revisions), approvals: true adds $approvals (steps, deciders, moves).
 Ledger roots answer { rows, next } newest first, filtered by their flat keys: "$runs" automation runs (automation: a name or prefix*; id: one in full with input, result, attempts and log); "$approvals": { model, ids, all } approval requests you see (a merge waits on its card), open unless all, the newest 200 (no limit or after); "$logs" live's runtime log; "$audit" the audit trail.`,
 	parameters: ReadInput
 });

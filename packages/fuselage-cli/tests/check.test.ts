@@ -686,6 +686,54 @@ describe('fuselage check', () => {
 			"access/kiosk-grant desk: kiosk 'lobby': items: a kiosk never deletes"
 		]);
 	});
+	it('a public policy starts nothing but calls whose output lists its fields, and holds no other capability (access/visitor-grant, access/kiosk-grant)', () => {
+		const app = { title: 'S', description: 'S', icon: 'x', pages: { home: { title: 'P' } } };
+		const m: EngineManifest = {
+			...emptyManifest,
+			models: { deliveries: { description: 'd', fields: { number: { kind: 'text' } } } },
+			policies: {
+				runs: { description: 'r', grants: {} },
+				tracking: {
+					description: 't',
+					grants: {},
+					capabilities: { automations: ['track', 'dump', 'resync'] }
+				},
+				desk: {
+					description: 'd',
+					grants: {},
+					capabilities: { automations: ['track'], apps: ['shop'] }
+				}
+			},
+			automations: {
+				track: {
+					mode: 'call',
+					description: 't',
+					output: { kind: 'object', fields: { number: { kind: 'text' } } },
+					policies: ['runs']
+				},
+				dump: {
+					mode: 'call',
+					description: 'd',
+					output: { kind: 'object', fields: { delivery: { kind: 'row', of: 'deliveries' } } },
+					policies: ['runs']
+				},
+				resync: { description: 'r', policies: ['runs'] }
+			},
+			apps: {
+				shop: { ...app, audience: { public: ['tracking'] } },
+				lobby: { ...app, shell: 'kiosk', audience: { public: ['desk'] } }
+			}
+		};
+		expect(
+			checkRules(m, { automations: [] }, (_r, n) => n)
+				.filter((f) => f.code.startsWith('access/'))
+				.map((f) => `${f.code} ${f.message}`)
+		).toEqual([
+			"access/visitor-grant tracking: public in app 'shop': automations: 'dump' answers a whole row; a visitor reads an output that lists its fields",
+			"access/visitor-grant tracking: public in app 'shop': automations: 'resync' is a job; a visitor only calls a mode: 'call' automation",
+			"access/kiosk-grant desk: kiosk 'lobby' (public audience): capabilities: a public kiosk policy holds only automations, never apps"
+		]);
+	});
 	it.live('parses cron strings at build', () =>
 		Effect.gen(function* () {
 			for (const ok of [

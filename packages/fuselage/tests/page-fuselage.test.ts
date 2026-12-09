@@ -579,7 +579,7 @@ describe('acts, starts, uploads and the session', () => {
 				size: 1
 			};
 			const { fuselage } = yield* client((url) =>
-				url.startsWith(PATHS.approval) ? Response.json({ value: [approval] }) : Response.json(file)
+				url.startsWith(PATHS.q) ? Response.json({ answers: [[approval]] }) : Response.json(file)
 			);
 			const [view] = yield* fuselage.approvals.list({ model: 'jobs' });
 			expect(view?.log[0]?.reason).toBe('Review the new job.');
@@ -598,11 +598,14 @@ describe('acts, starts, uploads and the session', () => {
 		Effect.gen(function* () {
 			const malformed = { id: 'ap1', status: 'Pending' };
 			const one = (yield* client(() => Response.json({ value: malformed }))).fuselage;
-			const list = (yield* client(() => Response.json({ value: [malformed] }))).fuselage;
+			const list = (yield* client(() => Response.json({ answers: [[malformed]] }))).fuselage;
 			expect(yield* Effect.flip(one.approvals.get('ap1'))).toMatchObject({
 				_tag: 'ProtocolFailed'
 			});
-			expect(yield* Effect.flip(list.approvals.list())).toMatchObject({ _tag: 'ProtocolFailed' });
+			expect(yield* Effect.flip(list.approvals.list())).toMatchObject({
+				_tag: 'ReadFailed',
+				code: 'protocol'
+			});
 		})
 	);
 

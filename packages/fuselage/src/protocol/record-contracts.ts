@@ -1,14 +1,24 @@
-import { Schema } from 'effect';
+import { Predicate, Schema } from 'effect';
+import type { Json } from '@norbital-ai/store';
 import { KindSchema as FieldSpec } from '@norbital-ai/store/kind';
-import type { RecordCapabilities, RestorePreview } from '@norbital-ai/ui';
+import type {
+	PermissionScope,
+	RecordCapabilities,
+	RecordParentContext,
+	RecordPermissions,
+	RestorePreview
+} from '@norbital-ai/ui';
 
 export type {
+	PermissionScope,
 	RecordCapabilities,
+	RecordPermissions,
 	RecordRestriction,
 	RecordParentContext,
 	RestorePreview,
 	RestoreSkip
 } from '@norbital-ai/ui';
+const jsonArray = (value: Json | undefined): value is readonly Json[] => Array.isArray(value);
 const RowCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 /** A row's resolved label: the engine answers it on every read level, related rows included. */
 export const RowLabelField = { $label: Schema.optionalKey(Schema.NullOr(Schema.String)) };
@@ -58,6 +68,40 @@ export const RecordCapabilitiesSchema: Schema.Codec<RecordCapabilities> = Schema
 	moves: Schema.Record(Schema.String, Schema.Array(Schema.String)),
 	proposal_moves: Schema.Record(Schema.String, Schema.Array(Schema.String))
 });
+export const RecordPermissionsSchema: Schema.Codec<RecordPermissions> = Schema.Record(
+	Schema.String,
+	Schema.Record(Schema.String, Schema.NullOr(RecordCapabilitiesSchema))
+);
+const Parent: Schema.Codec<RecordParentContext> = Schema.Struct({
+	model: Schema.NonEmptyString,
+	id: Schema.NonEmptyString,
+	relation: Schema.NonEmptyString
+});
+export const PermissionScopeSchema: Schema.Codec<PermissionScope> = Schema.Union([
+	Schema.Literal(true),
+	Schema.Struct({ parent: Parent })
+]);
+/** The rows judged in one pass: one read and one guest run judge them all. */
+export const JUDGED_ROWS = 10;
+type AnsweredRow = { readonly key: string; readonly root: string; readonly id: string; readonly row: Json };
+/** A query answer's records, root by root (`key` names one across roots); an aggregate root answers none. */
+export function answered_rows(answer: Json | undefined): readonly AnsweredRow[] {
+	if (!Predicate.isObject(answer)) return [];
+	return Object.entries<Json>(answer).flatMap(([root, page]) => {
+		const rows = Predicate.isObject(page) && 'rows' in page ? page['rows'] : undefined;
+		return !jsonArray(rows)
+			? []
+			: rows.flatMap((row): AnsweredRow[] => {
+					const id = Predicate.isObject(row) && 'id' in row ? row['id'] : undefined;
+					return typeof id === 'string' ? [{ key: `${root}\u0000${id}`, root, id, row }] : [];
+				});
+	});
+}
+/** Their ids by root. */
+export const ids_by_root = (rows: readonly AnsweredRow[]): { readonly [root: string]: readonly string[] } =>
+	Object.fromEntries(
+		[...Map.groupBy(rows, ({ root }) => root)].map(([root, group]) => [root, group.map(({ id }) => id)])
+	);
 const Change = { field: Schema.String, current: Schema.Json, restored: Schema.Json };
 /** Historical changes retain their own schema version and wire values, including removed names and changed kinds. */
 export const HistoryRevisionSchema = Schema.Struct({

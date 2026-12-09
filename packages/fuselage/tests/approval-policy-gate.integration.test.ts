@@ -5,7 +5,7 @@ import type { Json } from '../src/decl/values.ts';
 import type { EngineActor } from '../src/engine/contracts.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { compile_authority } from '../src/engine/access/authority.ts';
-import { Approvals, Callables } from '../src/engine/services.ts';
+import { Approvals, Callables, type Readable } from '../src/engine/services.ts';
 import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
 import { manifest as base } from './write-fixture.ts';
@@ -254,7 +254,7 @@ layer(workspace)('approval { policy } gates and teams_holding', (it) => {
 				]);
 				expect(alerts?.rows).toEqual([{ title: 'Approval needed · Travel claim' }]);
 
-				const readable = () => Effect.succeed(true);
+				const readable: Readable = (refs) => Effect.succeed(refs.map(() => true));
 				const view = Option.getOrUndefined(yield* approvals.view(res.request_id, financeA, readable));
 				expect(view).toBeDefined();
 				expect(view?.steps).toEqual([
@@ -314,7 +314,7 @@ layer(workspace)('approval { policy } gates and teams_holding', (it) => {
 			expect(res.kind).toBe('pending_approval');
 			if (res.kind !== 'pending_approval') return;
 			const view = Option.getOrUndefined(
-				yield* approvals.view(res.request_id, financeA, () => Effect.succeed(true))
+				yield* approvals.view(res.request_id, financeA, (refs) => Effect.succeed(refs.map(() => true)))
 			);
 			expect(view?.steps).toEqual([
 				{ name: 'Finance review', teams: ['finance_a'], users: [] },
@@ -354,7 +354,7 @@ layer(workspace)('approval { policy } gates and teams_holding', (it) => {
 			const resubmitted = yield* update(claim.id, claim.revision, { amount: '120.00' });
 			expect(resubmitted.kind).toBe('pending_approval');
 			const view = Option.getOrUndefined(
-				yield* approvals.view(res.request_id, financeA, () => Effect.succeed(true))
+				yield* approvals.view(res.request_id, financeA, (refs) => Effect.succeed(refs.map(() => true)))
 			);
 			expect(view?.status).toBe('Pending');
 			expect(view?.steps).toEqual([
@@ -389,7 +389,7 @@ layer(workspace)('approval { policy } gates and teams_holding', (it) => {
 			const parallel = yield* create('Parallel mixed claim', 'parallel_mixed');
 			if (parallel.kind !== 'pending_approval') throw new Error(parallel.kind);
 			const view = Option.getOrUndefined(
-				yield* approvals.view(parallel.request_id, financeA, () => Effect.succeed(true))
+				yield* approvals.view(parallel.request_id, financeA, (refs) => Effect.succeed(refs.map(() => true)))
 			);
 			expect(view?.steps).toEqual([
 				{
@@ -428,7 +428,7 @@ layer(workspace)('approval { policy } gates and teams_holding', (it) => {
 			if (res.kind !== 'pending_approval') throw new Error(res.kind);
 
 			const view = Option.getOrUndefined(
-				yield* approvals.view(res.request_id, financeB, () => Effect.succeed(true))
+				yield* approvals.view(res.request_id, financeB, (refs) => Effect.succeed(refs.map(() => true)))
 			);
 			expect(view?.steps).toEqual([{ name: 'Finance B subset', teams: ['finance_b'], users: [] }]);
 

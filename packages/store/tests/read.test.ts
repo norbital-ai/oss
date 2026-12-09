@@ -7,6 +7,7 @@ import {
 	compile,
 	compile_gets,
 	read,
+	where,
 	type Json,
 	type StoreError
 } from '../src/index.ts';
@@ -24,6 +25,28 @@ const list = (value: Json | undefined): readonly ResultRow[] => {
 };
 const failure = <A>(effect: Effect.Effect<A, StoreError>) =>
 	Effect.map(Effect.exit(effect), (exit) => (Exit.isFailure(exit) ? String(exit.cause) : 'ok'));
+
+describe('a predicate that lost a value', () => {
+	const cat = catalog_of(
+		schema({
+			entry: table({ key: 'text', fields: { value: { kind: 'text', optional: true }, size: { kind: 'int' } } })
+		})
+	);
+	it.effect('is refused with its path, never read as one left out', () =>
+		Effect.gen(function* () {
+			for (const [predicate, path] of [
+				[{ size: { gte: 1, lte: undefined } }, 'where.size.lte'],
+				[{ value: undefined }, 'where.value'],
+				[{ size: { eq: 1 }, value: undefined }, 'where.value'],
+				[{ or: [{ size: { eq: 1 } }, { value: undefined }] }, 'where.or[1].value'],
+				[{ not: { size: { eq: undefined } } }, 'where.not.size.eq']
+			] as const)
+				expect(yield* failure(where(cat, 'entry', predicate)), path).toContain(`${path}: is undefined`);
+			// on the wire an operand that was undefined is an operator object with none: refused too
+			expect(yield* failure(where(cat, 'entry', { size: {} }))).toContain('where.size: empty');
+		})
+	);
+});
 
 describe('compiled reads and aggregates', () => {
 	it.effect('keeps nulls in predicate complements and refuses null membership literals', () =>

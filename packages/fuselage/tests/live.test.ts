@@ -26,6 +26,8 @@ import { LIVE, LiveHubLive } from '../src/engine/live/hub.ts';
 import { imageOps } from '../src/engine/live/patch.ts';
 import { create_fuselage, patched, type FuselageConfig, type SyncStatus } from '../src/page/fuselage.ts';
 import { liveStream, type EventSourceLike } from '../src/page/stream.ts';
+import { FuselageError } from '../src/protocol/errors.ts';
+import type { RecordCapabilities } from '../src/protocol/record-contracts.ts';
 import { redact, status_of, type Frame } from '../src/protocol/wire.ts';
 import { ActBody, DELTA, LiveBody, type WireRead } from '../src/protocol/schema.ts';
 import { manifest as fixture } from './engine-fixture.ts';
@@ -446,6 +448,54 @@ describe('engine/live: routing on pre- and post-images', () => {
 					['table', [{ op: 'patch', path: [], id: 'o1', set: { $sync: { mail: { status: 'ok' } } } }]]
 				]);
 			})
+	);
+	it.effect("a read filtered on `$sync` is answered again when one of its model's deliveries changes", () =>
+		Effect.gen(function* () {
+			const synced: EngineManifest = {
+				...manifest,
+				exposures: { ...manifest.exposures, orders: { ...fixture.exposures.orders, syncs: { mail: { with: 'mail', write: true } } } },
+				integrations: { mail: { description: 'Mail', driver: 'http', http: { base_url: 'https://mail.test' } } }
+			};
+			let rows: readonly Json[] = [];
+			const asked: ReadIR[] = [];
+			const hub = yield* makeHub(
+				(reads) =>
+					Effect.sync(() => {
+						asked.push(...reads);
+						return reads.map(() => page(...rows));
+					}),
+				synced
+			);
+			const frames: Frame[] = [];
+			const conn = (yield* connection(hub, rep, frames)).id;
+			const failed = yield* read(catalog_of(synced), 'orders', { where: { $sync: { mail: { status: { eq: 'failed' } } } }, all: true });
+			yield* hub.register(conn, 'failed', { read: failed });
+			yield* hub.settled;
+			yield* TestClock.adjust(0);
+			const delivery = (model: string, status: string) =>
+				cap(null, {
+					id: 'delivery-1', sync: `${model}.sync.mail`, instance: 'mail-account', model, record: 'o1', seq: 1, op: 'update',
+					record_revision: 1, status, preserve_local: false, image: null, writer: null, changed: [], key: 'delivery-1',
+					attempts: 0, next_attempt_at: NOW, claimed_at: null, error: null, epoch: null, acked_at: null, result: null, at: NOW
+				}, 'sys_outbox');
+			const after = Effect.fnUntraced(function* (capture: Captured, next: readonly Json[]) {
+				asked.length = 0;
+				rows = next;
+				hub.publish([capture]);
+				yield* hub.settled;
+				yield* TestClock.adjust(0);
+			});
+			const order = { id: 'o1', $sync: { mail: { status: 'failed' } } };
+			yield* after(delivery('orders', 'dead'), [order]);
+			// its rows are decided only by the store, so the read is answered whole, not a row fetched
+			expect(asked).toEqual([failed]);
+			expect(held(frames, 'failed')).toEqual(page(order));
+			yield* after(delivery('orders', 'acked'), []);
+			expect(asked).toEqual([failed]);
+			expect(held(frames, 'failed')).toEqual(page());
+			yield* after(delivery('customers', 'dead'), []);
+			expect(asked).toEqual([]);
+		})
 	);
 	it.effect(
 		'inbox arrivals exclude commits queued before registration and another member, while fresh commits carry arrival data',
@@ -1039,6 +1089,186 @@ describe('engine/live: a view sorted by a related field', () => {
 				]);
 				expect(inserted.sweep.conservative).toBe(1);
 			})
+	);
+});
+
+describe("engine/live: a read's permissions", () => {
+	const O = (n: number) => `0199a000-0000-7000-8000-00000000000${n}`;
+	const row = (n: number, over: { [k: string]: Json } = {}) => order({ id: O(n), title: `t${n}`, ...over });
+	/** Lets every fiber go on until `ready`; work that never comes fails the assertion after it. */
+	const soon = (ready: () => boolean) => Effect.repeat(Effect.yieldNow, { until: ready, times: 500 });
+	const orders = Effect.gen(function* () {
+		const all = yield* read(cat, 'orders', { all: true });
+		return { kind: 'request' as const, roots: [{ root: 'orders', read: all }] };
+	});
+	const permission = (id: string, revision: number): RecordCapabilities => ({
+		model: 'orders',
+		id,
+		revision,
+		fields: {},
+		update: { allowed: true, proposal: false, reasons: [] },
+		delete: { allowed: false, proposal: false, reasons: ['no_grant'] },
+		moves: {},
+		proposal_moves: {}
+	});
+	const judged = (frames: readonly Frame[]) =>
+		frames.flatMap((f) => (f.t === 'permissions' ? [f.rows['orders'] ?? {}] : []));
+
+	it.effect('the rows go first; their permissions follow, and a changed row alone is judged again', () =>
+		Effect.gen(function* () {
+			let rows = [row(1), row(2)];
+			const { hub, frames, connect } = yield* setup((r) =>
+				r.kind === 'request' ? { orders: page(...rows) } : page(...rows)
+			);
+			const c = yield* connect();
+			const asked: (readonly string[])[] = [];
+			const gate = yield* Deferred.make<void>();
+			yield* hub.register(c, 'q', {
+				read: yield* orders,
+				permissions: {
+					judge: (ids) =>
+						Effect.gen(function* () {
+							const of = ids['orders'] ?? [];
+							asked.push(of);
+							yield* Deferred.await(gate);
+							return { orders: Object.fromEntries(of.map((id) => [id, permission(id, 1)])) };
+						})
+				}
+			});
+			yield* soon(() => asked.length > 0);
+			// the rows are out while their permissions are still being judged, and a change reaches the page too
+			expect(answers(frames)).toEqual(['q']);
+			expect(judged(frames)).toEqual([]);
+			rows = [row(1), row(2, { title: 'new' })];
+			hub.publish([cap(row(2), row(2, { title: 'new' }))]);
+			yield* hub.settled;
+			yield* soon(() => patches(frames).length > 0);
+			expect(patches(frames)).toHaveLength(1);
+			expect(judged(frames)).toEqual([]);
+			yield* Deferred.succeed(gate, undefined);
+			yield* soon(() => judged(frames).length > 1);
+			expect(asked).toEqual([[O(1), O(2)], [O(2)]]);
+			expect(judged(frames).map((of) => Object.keys(of))).toEqual([[O(1), O(2)], [O(2)]]);
+		})
+	);
+
+	it.effect('a read that does not ask is never judged; a dropped view stops', () =>
+		Effect.gen(function* () {
+			const { hub, frames, connect } = yield* setup((r) =>
+				r.kind === 'request' ? { orders: page(row(1)) } : page(row(1))
+			);
+			const c = yield* connect();
+			yield* hub.register(c, 'plain', { read: yield* orders });
+			const gate = yield* Deferred.make<void>();
+			let asked = 0;
+			yield* hub.register(c, 'gone', {
+				read: yield* orders,
+				permissions: { judge: () => Effect.as(Effect.andThen(Effect.sync(() => void asked++), Deferred.await(gate)), {}) }
+			});
+			yield* soon(() => asked > 0);
+			yield* hub.drop(c, 'gone');
+			yield* Deferred.succeed(gate, undefined);
+			yield* soon(() => frames.some((f) => f.t === 'permissions'));
+			expect(answers(frames)).toEqual(['plain', 'gone']);
+			expect(frames.some((f) => f.t === 'permissions')).toBe(false);
+		})
+	);
+
+	it.effect('rows that could not be judged say so, and the next change judges them again', () =>
+		Effect.gen(function* () {
+			let rows = [row(1)];
+			const { hub, frames, connect } = yield* setup((r) =>
+				r.kind === 'request' ? { orders: page(...rows) } : page(...rows)
+			);
+			const c = yield* connect();
+			let failing = true;
+			yield* hub.register(c, 'q', {
+				read: yield* orders,
+				permissions: {
+					judge: () =>
+						failing
+							? Effect.fail(FuselageError.make('busy', 'deliver', 'The database is busy.'))
+							: Effect.succeed({ orders: { [O(1)]: permission(O(1), 1) } })
+				}
+			});
+			yield* soon(() => frames.some((f) => f.t === 'unjudged'));
+			expect(frames.filter((f) => f.t === 'unjudged')).toEqual([
+				{ t: 'unjudged', view: 'q', code: 'busy', message: 'The database is busy.' }
+			]);
+			failing = false;
+			rows = [row(1, { title: 'new' })];
+			hub.publish([cap(row(1), row(1, { title: 'new' }))]);
+			yield* hub.settled;
+			yield* soon(() => judged(frames).length > 0);
+			expect(judged(frames)).toEqual([{ [O(1)]: permission(O(1), 1) }]);
+		})
+	);
+
+	it.effect("a parent's change judges every child row again, with no row of the read changed", () =>
+		Effect.gen(function* () {
+			const { hub, frames, connect } = yield* setup((r) =>
+				r.kind === 'request' ? { orders: page(row(1), row(2)) } : page(row(1), row(2))
+			);
+			const c = yield* connect();
+			const asked: (readonly string[])[] = [];
+			yield* hub.register(c, 'q', {
+				read: yield* orders,
+				permissions: {
+					parent: { model: 'customers', id: 'c1' },
+					judge: (ids) =>
+						Effect.sync(() => {
+							asked.push(ids['orders'] ?? []);
+							return { orders: {} };
+						})
+				}
+			});
+			yield* soon(() => asked.length === 1);
+			hub.publish([cap({ id: 'c2', name: 'a' }, { id: 'c2', name: 'b' }, 'customers')]);
+			hub.publish([cap({ id: 'c1', name: 'a' }, { id: 'c1', name: 'b' }, 'customers')]);
+			yield* hub.settled;
+			yield* soon(() => asked.length === 2);
+			expect(asked).toEqual([[O(1), O(2)], [O(1), O(2)]]);
+			expect(answers(frames)).toEqual(['q']);
+		})
+	);
+
+	it.effect('judging gives way to the reads in flight', () =>
+		Effect.gen(function* () {
+			const slow = yield* Deferred.make<void>(),
+				reading = yield* Deferred.make<void>();
+			const order_of: string[] = [];
+			const value = { orders: page(row(1)) };
+			const hub = yield* makeHub((batch) =>
+				Effect.gen(function* () {
+					if (batch.some((ir) => ir.kind === 'get')) {
+						yield* Deferred.succeed(reading, undefined);
+						yield* Deferred.await(slow);
+						order_of.push('read');
+					}
+					return batch.map(() => value);
+				})
+			);
+			const frames: Frame[] = [];
+			const { id: c } = yield* connection(hub, admin, frames);
+			yield* hub.register(c, 'q', {
+				read: yield* orders,
+				permissions: {
+					judge: (_rows, _authority, give_way) =>
+						Effect.gen(function* () {
+							yield* Deferred.await(reading);
+							yield* give_way;
+							order_of.push('judged');
+							return {};
+						})
+				}
+			});
+			yield* hub.register(c, 'slow', { read: yield* get(cat, 'orders', O(1)) }).pipe(Effect.forkScoped);
+			yield* soon(() => order_of.length > 0);
+			expect(order_of).toEqual([]);
+			yield* Deferred.succeed(slow, undefined);
+			yield* soon(() => order_of.length === 2);
+			expect(order_of).toEqual(['read', 'judged']);
+		})
 	);
 });
 

@@ -16,7 +16,6 @@ import {
 	Guest,
 	Live,
 	Manifest,
-	type ApprovalFilter,
 	type GuestShape,
 	type PlannedCommit,
 	type Readable
@@ -40,11 +39,10 @@ import {
 	type RowData
 } from '../contracts.ts';
 import type { EngineError } from '../errors.ts';
-import type { Json } from '../../decl/values.ts';
 import type { NoticeInsert } from '../notifications/notify.ts';
 import { MAILABLE, noticePiece, TEXTABLE } from '../notifications/queue.ts';
 import { catalog_of } from '../access/pred.ts';
-import { canonical, DEFAULT_OUTPUT, literal, q, RECORD_LABEL_COLUMN, SYSTEM_COLUMN_SET } from '@norbital-ai/store';
+import { canonical, literal, q, RECORD_LABEL_COLUMN } from '@norbital-ai/store';
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
 import { message_text } from '../../decl/errors/refusal.ts';
 import { FuselageError } from '../../protocol/errors.ts';
@@ -64,12 +62,7 @@ import {
 	type WriteEngine
 } from '../write/act.ts';
 import { coalescing } from '../query/engine.ts';
-import {
-	ApprovalLogFields,
-	ApprovalStateSchema,
-	ApprovalVerbSchema,
-	type ApprovalView
-} from '../../protocol/approval-view.ts';
+import { ApprovalVerbSchema } from '../../protocol/approval-view.ts';
 import { checked, compileCommit, committed, runCommit, type Commit, type CommitAnswer, type Write } from '../write/commit.ts';
 import { Chain, GATED, minter, decided } from '../write/sql.ts';
 import { EFFECT_DEPTH_MESSAGE, effectRun, enqueue, settleApprovalEffects, writerOf } from '../runs/queue.ts';
@@ -80,8 +73,6 @@ import type { ApprovalEffectEvent } from '../../protocol/effect-events.ts';
 import {
 	firstEligibleGate,
 	gateSigners,
-	isExactRequester,
-	participant,
 	rolesOf,
 	sameFlow,
 	stepSatisfied,
@@ -99,8 +90,8 @@ import {
 } from './snapshot.ts';
 import { readGuardBaseline } from './read-guards.ts';
 import { checkpoint } from './lock.ts';
+import { approvalList, LogEntry, STORED, StoredRow, toStored, type Stored } from './list.ts';
 import {
-	decisionsFor,
 	moveOf,
 	OPEN,
 	transition,
@@ -111,7 +102,6 @@ import {
 } from './machine.ts';
 import { rollbackPlan, type RolledBack, type Skipped } from './rollback.ts';
 import { Authorities } from '../identity/actor.ts';
-import { open_sql, record_op_sql } from './sql.ts';
 
 /** The readable face's status of each state (`approval_request.status`). */
 const STATUS = {
@@ -128,31 +118,6 @@ const DECIDED: { readonly [S in ApprovalState]?: string } = {
 	Approved: 'Approved',
 	Superseded: 'Approved',
 	Rejected: 'Rejected'
-};
-const LogEntry = Schema.Struct({
-	...ApprovalLogFields,
-	by: Schema.String
-});
-type LogEntry = typeof LogEntry.Type;
-const StoredRow = Schema.Struct({
-	id: Schema.String,
-	state: ApprovalStateSchema,
-	step: Schema.Number,
-	requestor: Schema.String,
-	requestor_user: Schema.NullOr(Schema.String),
-	route: StoredSnapshot,
-	model: Schema.String,
-	record: Schema.String,
-	/** What the act did to the record (`record_op_sql`). */
-	action: Schema.Literals(['create', 'update', 'delete']),
-	verb: ApprovalVerbSchema,
-	records: Schema.Array(Checkpoint),
-	log: Schema.Array(LogEntry),
-	at_text: Schema.String
-});
-type Stored = Omit<typeof StoredRow.Type, 'requestor_user' | 'at_text'> & {
-	user: typeof StoredRow.Type.requestor_user;
-	at: typeof StoredRow.Type.at_text;
 };
 type Refusal = Extract<Outcome, { kind: 'refused' }>;
 type Conflict = Extract<Outcome, { kind: 'conflict' }>;
@@ -317,18 +282,12 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 		(SELECT t.${q(RECORD_LABEL_COLUMN)} FROM ${q(table(model))} t WHERE t.id = ${rec}::text::${keyType(model)}))))`;
 	};
 	const hasEffect = (a: Pick<Stored, 'model' | 'action'>) => m.exposures[a.model]?.[a.action]?.effect === true;
-	const toStored = ({ requestor_user, at_text, ...stored }: typeof StoredRow.Type): Stored => ({
-		...stored,
-		user: requestor_user,
-		at: new Date(at_text).toISOString()
-	});
-	const select = `SELECT id::text AS id, state, step, requestor, requestor_user, route, collection AS model, record,
-		${record_op_sql('fus_approvals')} AS action, action AS verb, records, log, to_json(at)#>>'{}' AS at_text FROM fus_approvals`;
+	const list = approvalList(m, db);
 	/** The rows of its model a request holds: more than one names it by its verb and their count. */
 	const heldRows = (a: Pick<Stored, 'model' | 'records'>) => a.records.filter((r) => r.model === a.model).length;
 	const load = Effect.fn('Approvals.load')(function* (id: string) {
 		if (!UUID_PATTERN.test(id)) return null;
-		const rows = yield* db.rows(StoredRow, { text: `${select} WHERE id = $1::uuid`, params: [id] });
+		const rows = yield* db.rows(StoredRow, { text: `${STORED} WHERE id = $1::uuid`, params: [id] });
 		return rows[0] === undefined ? null : toStored(rows[0]);
 	});
 	/** One statement's rows over `reader`, decoded: a coalescing reader's concurrent statements cross as one. */
@@ -1086,203 +1045,6 @@ ON CONFLICT (once) DO NOTHING`
 		if (answer?.approval_decided !== 1) return conflict(a.id);
 		yield* options.committed?.({ ...answer, captured: storedCaptures(cat, answer.captured) }) ?? Effect.void;
 		return { kind: 'decided', request_id: a.id, status: next.state };
-	});
-
-	/** The fields of `model` the viewer reads: their granted outputs' own layer, and the default output a participant reads. */
-	const readFields = (auth: Authority, model: string, participating: boolean): 'all' | ReadonlySet<string> => {
-		if (auth.admin) return 'all';
-		const fields = new Set<string>();
-		const outputs = new Set([...Object.keys(auth.models[model]?.read ?? {}), ...(participating ? [DEFAULT_OUTPUT] : [])]);
-		for (const output of outputs) {
-			const layer = m.exposures[model]?.outputs[output]?.[model]?.fields;
-			if (layer === 'all') return 'all';
-			for (const field of layer ?? []) fields.add(field);
-		}
-		return fields;
-	};
-	const Changed = Schema.Struct({
-		request: Schema.String,
-		model: Schema.String,
-		id: Schema.String,
-		column: Schema.String,
-		before: Schema.Json,
-		after: Schema.Json
-	});
-	/**
-	 * What each held update changed, keyed by request and row: every own field whose checkpoint value (what rejection
-	 * restores) differs from the row as it stands, of the fields the viewer reads. One read for every request.
-	 */
-	const heldChanges = Effect.fn('Approvals.heldChanges')(function* (requests: readonly Stored[], auth: Authority) {
-		const out = new Map<string, { field: string; before: Json; after: Json }[]>();
-		const held = (a: Stored) => a.records.filter((r) => r.op === 'update' && cat.models.has(r.model));
-		const updating = requests.filter((a) => held(a).length > 0);
-		const own = new Map(
-			[...new Set(updating.flatMap((a) => held(a).map((r) => r.model)))].map((model) => [
-				model,
-				[...(cat.models.get(model)?.fields.values() ?? [])].filter(
-					(f) => !SYSTEM_COLUMN_SET.has(f.name) && f.computed !== true && f.derived !== true
-				)
-			] as const)
-		);
-		if (own.size === 0) return out;
-		const params: string[] = [JSON.stringify(updating.map((a) => a.id))];
-		const arms = [...own].map(([model, fields]) => {
-			params.push(JSON.stringify(fields.map((f) => f.column)), JSON.stringify(fields.filter((f) => f.pg === 'numeric').map((f) => f.column)));
-			const columns = `$${params.length - 1}::jsonb`,
-				texts = `$${params.length}::jsonb`;
-			// a decimal crosses as text, as a read gives it
-			return `SELECT a.id::text AS request, ${literal(model)}::text AS model, r ->> 'id' AS id, e.key AS column,
-		CASE WHEN ${texts} ? e.key THEN to_jsonb(e.value #>> '{}') ELSE e.value END AS before,
-		CASE WHEN ${texts} ? e.key THEN to_jsonb(now.value #>> '{}') ELSE now.value END AS after
-	FROM fus_approvals a CROSS JOIN LATERAL jsonb_array_elements(a.records) r
-	JOIN ${q(table(model))} t ON t.id = (r ->> 'id')::${keyType(model)}
-	CROSS JOIN LATERAL jsonb_each(r -> 'o') e
-	CROSS JOIN LATERAL (SELECT to_jsonb(t) -> e.key AS value) now
-	WHERE a.id = ANY(ARRAY(SELECT x::uuid FROM jsonb_array_elements_text($1::jsonb) x))
-		AND r ->> 'collection' = ${literal(model)} AND r ->> 'op' = 'update' AND jsonb_typeof(r -> 'o') = 'object'
-		AND ${columns} ? e.key AND e.value IS DISTINCT FROM now.value`;
-		});
-		const rows = yield* db.rows(Changed, { text: arms.join('\nUNION ALL\n'), params });
-		const byId = new Map(updating.map((a) => [a.id, a]));
-		const reads = new Map<string, 'all' | ReadonlySet<string>>();
-		for (const row of rows) {
-			const a = byId.get(row.request);
-			const field = own.get(row.model)?.find((f) => f.column === row.column)?.name;
-			if (a === undefined || field === undefined) continue;
-			const scope = k(a.id, row.model);
-			const readable = reads.get(scope) ?? readFields(auth, row.model, participant(a, auth));
-			reads.set(scope, readable);
-			if (readable !== 'all' && !readable.has(field)) continue;
-			const at = k(a.id, k(row.model, row.id));
-			out.set(at, [...(out.get(at) ?? []), { field, before: row.before, after: row.after }]);
-		}
-		return out;
-	});
-
-	const list = Effect.fn('Approvals.list')(function* (
-		filter: ApprovalFilter,
-		auth: Authority,
-		readable: Readable
-	) {
-		const validIds =
-			filter.ids === undefined ? undefined : filter.ids.filter((id) => UUID_PATTERN.test(id));
-		if (validIds !== undefined && validIds.length === 0) return [];
-		const rows = yield* db.rows(StoredRow, {
-			text: `${select}
-			WHERE ($1::jsonb IS NULL OR id = ANY(ARRAY(SELECT x::uuid FROM jsonb_array_elements_text($1::jsonb) x)))
-				AND (($2::text IS NULL OR collection = $2) AND ($3::jsonb IS NULL OR record IN (SELECT jsonb_array_elements_text($3::jsonb)))
-					OR EXISTS (SELECT 1 FROM jsonb_array_elements(records) r WHERE ($2::text IS NULL OR r->>'collection' = $2)
-						AND ($3::jsonb IS NULL OR r->>'id' IN (SELECT jsonb_array_elements_text($3::jsonb)))))
-				AND ($4 OR ${open_sql('state')})
-			ORDER BY at DESC, seq DESC LIMIT 200`,
-			params: [
-				validIds === undefined ? null : JSON.stringify(validIds),
-				filter.model ?? null,
-				filter.records === undefined ? null : JSON.stringify(filter.records),
-				filter.all === true
-			]
-		});
-		const me = actor_ref(auth.actor);
-		const stored = rows.map(toStored);
-		// whoever asked or decided keeps the request, even once a rollback removed its record; anyone else reads its
-		// record, every such check asked at once
-		const kept = yield* Effect.forEach(
-			stored,
-			(a) =>
-				participant(a, auth) || a.requestor === me || a.log.some((entry) => entry.by === me)
-					? Effect.succeed(true)
-					: readable(a.model, a.record),
-			{ concurrency: 'unbounded' }
-		);
-		const seen = stored.filter((_, index) => kept[index] === true);
-		// a pending step no active member but the requester may decide: shown, never refused after the fact
-		const pending = seen
-			.filter((a) => a.state === 'Pending' && UUID_PATTERN.test(a.id))
-			.map((a) => a.id);
-		const stalled = new Set(
-			pending.length === 0
-				? []
-				: (yield* db.rows(Schema.Struct({ id: Schema.String }), {
-						text: `SELECT a.id::text AS id FROM fus_approvals a
-							WHERE a.id = ANY(ARRAY(SELECT x::uuid FROM jsonb_array_elements_text($1::jsonb) x)) AND NOT EXISTS (
-								SELECT 1 FROM sys_user u WHERE u.active AND u.kind <> 'anonymous'
-								AND 'member:' || u.id <> a.requestor AND u.id::text IS DISTINCT FROM a.requestor_user
-								AND (CASE WHEN (a.route -> 'steps' -> a.step) ? 'all' THEN
-									EXISTS (SELECT 1 FROM jsonb_array_elements(a.route -> 'steps' -> a.step -> 'all') g
-										WHERE g -> 'users' ? u.id::text OR g -> 'teams' ?| ${memberTeams(m.workspace, '$2')})
-								ELSE
-									(a.route -> 'steps' -> a.step -> 'users' ? u.id::text
-										OR a.route -> 'steps' -> a.step -> 'teams' ?| ${memberTeams(m.workspace, '$2')})
-								END))`,
-						params: [
-							JSON.stringify(pending),
-							...(m.workspace.memberships === undefined
-								? []
-								: [new Date(yield* Clock.currentTimeMillis).toISOString()])
-						]
-					})).map((row) => row.id)
-		);
-		const member = 'member:';
-		const ids = [
-			...new Set(
-				seen.flatMap((a) => [
-					...[a.requestor, ...a.log.map((d) => d.by)]
-						.filter((x) => x.startsWith(member))
-						.map((x) => x.slice(member.length)),
-					...a.route.steps.flatMap((s) => stepGates(s).flatMap((g) => g.users))
-				])
-			)
-		];
-		const names =
-			ids.length === 0
-				? []
-				: yield* db.rows(Schema.Struct({ id: Schema.String, name: Schema.NullOr(Schema.String) }), {
-						text: `SELECT id::text AS id, coalesce(name, email) AS name FROM sys_user WHERE id::text IN (SELECT jsonb_array_elements_text($1::jsonb))`,
-						params: [JSON.stringify(ids)]
-					});
-		const name = new Map(names.map((n) => [n.id, n.name]));
-		const who = (ref: string): ApprovalView['requestor'] => ({
-			ref,
-			name: ref.startsWith(member) ? (name.get(ref.slice(member.length)) ?? null) : null
-		});
-		const changes = yield* heldChanges(seen, auth);
-		const graph = yield* teamGraph(db);
-		return seen.map((a): ApprovalView => ({
-			id: a.id,
-			model: a.model,
-			record: a.record,
-			action: a.verb,
-			label: a.log.findLast((entry) => entry.label !== undefined)?.label ?? null,
-			at: a.at,
-			status: a.state,
-			step: a.step,
-			steps: a.route.steps,
-			superseded_by: a.route.superseded_by,
-			...(a.route.distinct_approvers === true ? { distinct_approvers: true } : {}),
-			team_names: Object.fromEntries(
-				[
-					...new Set([
-						...a.route.steps.flatMap((s) => stepGates(s).flatMap((g) => g.teams)),
-						...a.route.superseded_by
-					])
-				].map((id) => [id, (Object.hasOwn(graph.teams, id) ? graph.teams[id]?.name : undefined) ?? id])
-			),
-			user_names: Object.fromEntries(
-				[...new Set(a.route.steps.flatMap((s) => stepGates(s).flatMap((g) => g.users)))].map((id) => [
-					id,
-					name.get(id) ?? id
-				])
-			),
-			requestor: who(a.requestor),
-			log: a.log.map(({ by, ...entry }) => ({ ...entry, by: who(by) })),
-			records: a.records.map(({ model, id, op }) =>
-				op === 'update' ? { model, id, op, changes: changes.get(k(a.id, k(model, id))) ?? [] } : { model, id, op }
-			),
-			moves: decisionsFor(a.state, rolesOf(a, auth)),
-			mine: isExactRequester(a, auth),
-			participant: participant(a, auth),
-			stalled: stalled.has(a.id)
-		}));
 	});
 
 	return {

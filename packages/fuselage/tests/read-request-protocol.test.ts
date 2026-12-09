@@ -7,13 +7,14 @@ import type { Json } from '../src/decl/values.ts';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
 import { DbError } from '@norbital-ai/host-api';
 import { FuselageError } from '../src/protocol/errors.ts';
-import { Manifest, Reads, type ReadsShape } from '../src/engine/services.ts';
+import { Guest, Manifest, Reads, type ReadsShape } from '../src/engine/services.ts';
 import { FuselageRoutes, RateLimits } from '../src/protocol/http.ts';
 import { decodeRead, type ReadIR } from '../src/protocol/reads.ts';
 import { catalog_of } from '../src/engine/access/pred.ts';
 import { decode_read_request, plan_read_request } from '../src/protocol/read-request.ts';
 import { QReply, type QBody } from '../src/protocol/schema.ts';
 import { manifest, rep } from './query.fixture.ts';
+import { with_each } from './support/guest-each.ts';
 
 const db = TenantDb.typed({
 	read: () => Effect.fail(DbError.make('XX000', 'Unexpected protocol database read')),
@@ -33,6 +34,13 @@ const run = (body: QBody, reads: ReadsShape) =>
 		Effect.provideService(Manifest, manifest),
 		Effect.provideService(Reads, reads),
 		Effect.provideService(TenantDb, db),
+		Effect.provideService(
+			Guest,
+			with_each({
+				invoke: () => Effect.die('A read runs no tenant code.'),
+				invokeProgram: () => Effect.die('A read runs no tenant code.')
+			})
+		),
 		// rate limits are rate-limits.integration.test.ts's: every read here is admitted
 		Effect.provideService(RateLimits, {
 			ipBucket: (address) => Effect.succeed(address),

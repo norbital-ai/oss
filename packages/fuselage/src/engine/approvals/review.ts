@@ -11,7 +11,7 @@ import { FuselageError } from '../../protocol/errors.ts';
 import { HistorySnapshotSchema } from '../../protocol/record-contracts.ts';
 import { storedChanges } from '../db/stored.ts';
 import type { Catalog } from '@norbital-ai/store';
-import { read_history } from '../query/history.ts';
+import { read_histories } from '../query/history.ts';
 import { fingerprinting, type Fingerprint } from '../write/sql.ts';
 import type { Write } from '../write/commit.ts';
 import { k, treeSelect, wireRows, writeTree, type Need } from '../write/act.ts';
@@ -49,16 +49,19 @@ export const reviewChange = Effect.fn('Approvals.reviewChange')(function* (
 		return yield* FuselageError.make('conflict', 'admission', 'The approval checkpoint is missing; its records remain held.');
 	const saved = new Map<string, RowData | null>();
 	const checkpoints = records.filter((record) => [...targets.values()].includes(record.model));
-	// one wave: the checkpoints' history reads cross together over the act's coalescing reader
-	const values = yield* Effect.forEach(checkpoints, (record) => record.before === null
-		? Effect.succeed(null)
-		: read_history(own, m, {
-			kind: 'history', model: record.model, id: record.id,
-			at: { _tag: 'Before', before: request.id }, view: true
-		}, { as: 'workspace' }, bindings), { concurrency: 'unbounded' });
-	for (const [index, record] of checkpoints.entries()) {
+	// one history read per model, those crossing together over the act's coalescing reader
+	const values = new Map((yield* Effect.forEach(
+		Map.groupBy(checkpoints.filter((record) => record.before !== null), (record) => record.model),
+		([model, held]) => read_histories(own, m, {
+			model, view: true, records: held.map((record) => ({ id: record.id, at: { _tag: 'Before', before: request.id } }))
+		}, { as: 'workspace' }, bindings).pipe(
+			Effect.map((folded) => held.map((record, n) => [k(model, record.id), folded[n] ?? null] as const))
+		),
+		{ concurrency: 'unbounded' }
+	)).flat());
+	for (const record of checkpoints) {
 		if (record.before === null) { saved.set(k(record.model, record.id), null); continue; }
-		const value = values[index] ?? null;
+		const value = values.get(k(record.model, record.id)) ?? null;
 		if (value === null) return yield* FuselageError.make('conflict', 'admission', 'An approval checkpoint is missing; its records remain held.');
 		const snapshot = yield* Schema.decodeUnknownEffect(HistorySnapshotSchema)(value).pipe(
 			Effect.mapError((error) => FuselageError.make('schema', 'decode', error.message))

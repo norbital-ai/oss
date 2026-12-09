@@ -113,7 +113,7 @@ function decidable(cat: Catalog, model: string, p: Pred): boolean {
 		case 'and': case 'or': return p.of.every((part) => decidable(cat, model, part));
 		case 'not': return decidable(cat, model, p.of);
 		case 'one': case 'many': case 'count': case 'agg': case 'geo': case 'period':
-		case 'path': case 'each': case 'arm': case 'search': case 'similar': return false;
+		case 'path': case 'each': case 'arm': case 'search': case 'similar': case 'sync': return false;
 		case 'const': return true;
 		case 'cmp':
 			if (p.op !== 'eq' && p.op !== 'ne' && cat.models.get(model)?.fields.get(p.field)?.pg === 'text') return false;
@@ -122,6 +122,12 @@ function decidable(cat: Catalog, model: string, p: Pred): boolean {
 		default: return !p.field.includes('.');
 	}
 }
+
+/** Whether a read's root predicate tests its rows' `$sync`: only a root's `and`, `or` and `not` hold it. */
+const testsSync = (p: Pred): boolean =>
+	p.t === 'sync' ||
+	((p.t === 'and' || p.t === 'or') && p.of.some(testsSync)) ||
+	(p.t === 'not' && testsSync(p.of));
 
 export class ViewCompiler {
 	private readonly cat: Catalog;
@@ -149,7 +155,7 @@ export class ViewCompiler {
 				return { ...common, kind: 'request', roots, models: new Set(roots.flatMap((root) => [...root.plan.models])) };
 			}
 			case 'history': return { ...common, kind: 'history', target: { model: read.model, id: read.id } };
-			case 'aggregate': case 'similar': return opaque();
+			case 'aggregate': case 'similar': case 'approvals': return opaque();
 			case 'transcript': return { ...page({
 				model: read.model,
 				matches: (row) => row['conversation'] === read.conversation && (read.from === undefined || Number(row['seq']) >= read.from),
@@ -291,6 +297,8 @@ export class ViewCompiler {
 					...(hasUserField ? ['sys_user'] : []),
 					...(syncs.length > 0 ? ['sys_outbox'] : [])
 				]);
+				// a delivery moves its row in or out of a read filtered on `$sync`, and changes its `total`: the read is answered whole
+				const bySync = where !== undefined && testsSync(where);
 				const dependencies: Rows['related'] = (capture) => {
 					if (capture.model === 'fus_approvals') return approvalRows(capture, model);
 					if (capture.model === 'sys_outbox') {
@@ -301,7 +309,7 @@ export class ViewCompiler {
 							if (typeof id !== 'string') return 'all';
 							ids.add(id);
 						}
-						return [...ids];
+						return bySync && ids.size > 0 ? 'all' : [...ids];
 					}
 					if (capture.model === 'sys_user' && !common.models.has('sys_user') &&
 						same(capture.old?.['name'], capture.new?.['name']) && same(capture.old?.['email'], capture.new?.['email'])) return [];

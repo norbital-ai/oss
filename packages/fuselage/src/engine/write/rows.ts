@@ -22,7 +22,6 @@ import type { TenantDbShape as TenantDb } from '../db/tenant-db.ts';
 import type { EngineError } from '../errors.ts';
 import type { EngineManifest } from '../manifest.ts';
 import { read_composed, read_engine, ReadDeps, readTargets } from '../query/engine.ts';
-import { read_history } from '../query/history.ts';
 import { composable, readOptions, scopeOf } from '../query/reader.ts';
 import type { Bridge } from '../services.ts';
 import type { Item } from './flatten.ts';
@@ -321,16 +320,7 @@ export function transformBridge(
 ): Bridge & { tables(): readonly string[]; fingerprints(): readonly Fingerprint[] } {
 	const tables = new Set<string>();
 	const recorded = fingerprinting(db);
-	const reader = read_engine({
-		db: recorded.db,
-		manifest,
-		delegate: {
-			history: (read, who, bindings) =>
-				read.kind === 'history'
-					? read_history(recorded.db, manifest, read, who, bindings)
-					: Effect.fail(FuselageError.make('invalid', 'decode', 'Expected a history read.'))
-		}
-	});
+	const reader = read_engine({ db: recorded.db, manifest });
 	const bindings: Bindings = {
 		now: invocation.ctx.now,
 		today: invocation.ctx.today,

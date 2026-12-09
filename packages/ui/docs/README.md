@@ -98,8 +98,9 @@ The controller retains its field permissions, state locks, drafts and native chi
    record passes `on_open` (`Table`, `Board`, `Map`).
 6. A custom grid sits under `CustomView`'s toolbar; `LogView` and `WorkspaceOperations` do.
 
-A page's write is one call: `const save = use_act(ctx)`, then `save.run(ctx.act({ … }), { saved, then })`.
-`save.pending` is true while it runs; the commit, the hold or the typed failure is toasted in the shared words.
+A page's write is one call: `const save = use_act(ctx)`, then `save.run(ctx.act({ … }), { saved, then, catch })`.
+`save.pending` is true while it runs; the commit, the hold or the typed failure is toasted in the shared words, then
+`then` receives the success or `catch` the failure. A chain (an upload, its write, a follow-up) is one Effect.
 
 ## Toolbar actions
 

@@ -307,9 +307,10 @@ export function evaluate(env: EvalEnv, c: string, p: Pred, row: RowData): boolea
 		case 'each':
 		case 'arm':
 			throw invalid(`${p.t} is decided by a read, not in memory`);
-		// the search document and the embedding live in the database: only a read decides them
+		// the search document, the embedding and the outbox live in the database: only a read decides them
 		case 'search':
 		case 'similar':
+		case 'sync':
 			throw invalid(`$${p.t} is decided by a read, not in memory`);
 		// a relation is decided only in SQL, scoped by the reader's root output: one rule, never a second in memory
 		case 'one':

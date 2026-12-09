@@ -3,6 +3,7 @@ import { json_schema } from '@norbital-ai/store/kind';
 import { automation_fields } from '../decl/runtime/automation-input.ts';
 // Each body enters one decoded route; all engine calls remain in the activation's Effect graph.
 import {
+	Array as Arr,
 	Clock,
 	Context,
 	Effect,
@@ -19,7 +20,7 @@ import { SecureRandom } from 'effect/crypto';
 import * as HttpServerRequest from 'effect/http/HttpServerRequest';
 import * as HttpServerResponse from 'effect/http/HttpServerResponse';
 import type { Json } from '../decl/values.ts';
-import type { Authority, Invocation, Outcome, RowData } from '../engine/contracts.ts';
+import type { Authority, Invocation, Outcome } from '../engine/contracts.ts';
 import { Captured, capturedFields } from '../engine/db/captured.ts';
 import { relations, type EngineManifest } from '../engine/manifest.ts';
 import { catalog_of } from '../engine/access/pred.ts';
@@ -27,6 +28,7 @@ import { bindingsAt } from '../engine/query/reader.ts';
 import { type DbError, Fenced, OAUTH_CALLBACK, uuidv7_within } from '@norbital-ai/host-api';
 import { Conflict, IdentityRefusal, Interrupted, type EngineError } from '../engine/errors.ts';
 import { FuselageError, CODE } from './errors.ts';
+import { JUDGED_ROWS, answered_rows, ids_by_root, type PermissionScope } from './record-contracts.ts';
 import {
 	addressBucket,
 	charges_for,
@@ -55,8 +57,8 @@ import { isStaff, transcriptRow } from '../engine/agent/schema.ts';
 import { mcpServers } from '../engine/agent/mcp.ts';
 import { agentSettings, allowedModel, spent } from '../engine/agent/settings.ts';
 import { previewPdf } from '../engine/facilities.ts';
-import { lower_read, readableBy } from '../engine/query/engine.ts';
-import { readsAny, recordOutputs } from '../engine/access/authority.ts';
+import { lower_read, readableBy, viewRows } from '../engine/query/engine.ts';
+import { readsAny } from '../engine/access/authority.ts';
 import { client_contract } from '../engine/access/operation-outputs.ts';
 import { delete_verdict, transformBridge } from '../engine/write/act.ts';
 import { record_capabilities } from '../engine/capabilities/record.ts';
@@ -68,7 +70,7 @@ import { filter_describe } from '../engine/filter-describe/index.ts';
 import type { RateCharge } from '../engine/write/commit.ts';
 import { setNotificationPreferences } from '../engine/notifications/preferences.ts';
 import { Transport } from '../engine/ports.ts';
-import { TenantDb } from '../engine/db/tenant-db.ts';
+import { TenantDb, type TenantDbShape } from '../engine/db/tenant-db.ts';
 import {
 	Manifest,
 	Reads,
@@ -79,7 +81,7 @@ import {
 	Agents,
 	Guest
 } from '../engine/services.ts';
-import { RunsWhere, type ReadIR, type RequestRoot } from './reads.ts';
+import { ApprovalFilter, RunsWhere, type ReadIR, type RequestRoot } from './reads.ts';
 import {
 	ActBody,
 	Describe,
@@ -429,10 +431,10 @@ export const requestReadRate = Effect.fn('protocol.requestReadRate')(function* (
 		Effect.succeed
 	);
 });
-/** Visitor wire reads are the same granted model pages and records as their server-loader IR. */
+/** Visitor wire reads are the same granted model pages and records as their server-loader IR: a visitor only creates, so no read of theirs judges permissions. */
 export const wireReadAdmitted = (authority: Authority, read: WireRead | undefined): boolean => {
 	if (authority.actor.kind !== 'visitor') return true;
-	if (read?.m !== 'query') return false;
+	if (read?.m !== 'query' || read.permissions !== undefined) return false;
 	const admits = (model: string | undefined, args: Json | undefined): boolean =>
 		model !== undefined &&
 		!(
@@ -726,6 +728,41 @@ const probe = Effect.gen(function* () {
 			transformBridge(manifest, over, invocation)
 	};
 });
+/** Judges a read's rows for `WireRead.permissions`, through services this request holds and its view outlives. */
+const row_judge = Effect.fnUntraced(function* (scope: PermissionScope) {
+	const e = yield* probe,
+		reads = yield* Reads,
+		context = yield* Effect.context<Manifest>();
+	const parent = scope === true ? undefined : scope.parent;
+	return {
+		...(parent === undefined ? {} : { parent: { model: parent.model, id: parent.id } }),
+		judge: Effect.fn('protocol.permissions')(function* (
+			rows: { readonly [root: string]: readonly string[] },
+			authority: Authority,
+			give_way: Effect.Effect<void> = Effect.void
+		) {
+			const b = yield* bindings.pipe(Effect.provideContext(context));
+			const db: TenantDbShape = {
+				...e.db,
+				read: (statements) => Effect.andThen(give_way, e.db.read(statements)),
+				rows: (schema, statement) => Effect.andThen(give_way, e.db.rows(schema, statement))
+			};
+			const judging = { ...e, db, bridge: (invocation: Invocation, over = db) => e.bridge(invocation, over) };
+			const read = viewRows(reads.run, e.manifest, authority, b);
+			const viewed = (refs: Parameters<typeof read>[0]) => Effect.andThen(give_way, read(refs));
+			return Object.fromEntries(
+				yield* Effect.forEach(Object.entries(rows), ([root, ids]) =>
+					Effect.forEach(Arr.chunksOf(ids, JUDGED_ROWS), (pass) =>
+						Effect.map(
+							record_capabilities(judging, root, pass, authority, b, viewed, parent),
+							(judged) => pass.map((id, index) => [id, judged[index] ?? null] as const)
+						)
+					).pipe(Effect.map((judged) => [root, Object.fromEntries(judged.flat())] as const))
+				)
+			);
+		})
+	};
+});
 const lower = Effect.fn('protocol.lower_read')(function* (
 	authority: Authority,
 	read: WireRead
@@ -789,6 +826,12 @@ const lower = Effect.fn('protocol.lower_read')(function* (
 			member: authority.actor.id,
 			...(Schema.is(JsonObject)(options) && options['requests'] === true ? { requests: true } : {})
 		};
+	}
+	if (read.m === 'approvals') {
+		const filter = yield* Schema.decodeUnknownEffect(ApprovalFilter, { onExcessProperty: 'error' })(
+			read.a[0] ?? {}
+		).pipe(Effect.mapError((error) => invalid(`approvals.list: ${error.message}`)));
+		return { kind: 'approvals', model: 'fus_approvals', filter };
 	}
 	if (read.m === 'runs') {
 		const o = read.a[0];
@@ -929,7 +972,16 @@ export const FuselageRoutes = {
 						`The reader returned ${values.length} answers for ${batch.length} reads.`
 					)
 				);
-			return HttpServerResponse.jsonUnsafe({ answers: values });
+			if (body.reads.every((read) => read.permissions === undefined))
+				return HttpServerResponse.jsonUnsafe({ answers: values });
+			const permissions = yield* Effect.forEach(body.reads, (read, index) =>
+				read.permissions === undefined
+					? Effect.succeed(null)
+					: row_judge(read.permissions).pipe(
+							Effect.flatMap(({ judge }) => judge(ids_by_root(answered_rows(values[index])), authority))
+						)
+			);
+			return HttpServerResponse.jsonUnsafe({ answers: values, permissions });
 		})
 	},
 	[`POST ${PATHS.act}` as const]: {
@@ -1097,7 +1149,10 @@ export const FuselageRoutes = {
 							return yield* Effect.fail(forbidden('Visitors may not do this.'));
 						yield* live.register(body.conn, view.view, {
 							read: yield* lower(authority, view.read),
-							...(view.known === undefined ? {} : { known: view.known })
+							...(view.known === undefined ? {} : { known: view.known }),
+							...(view.read.permissions === undefined
+								? {}
+								: { permissions: yield* row_judge(view.read.permissions) })
 						});
 						return Option.none<{ view: string; code: string; message: string }>();
 					}).pipe(
@@ -1220,98 +1275,11 @@ export const FuselageRoutes = {
 				m = yield* Manifest;
 			const readable = readableBy(reads.run, m, authority, b);
 			const id = p.get('id');
-			// an absent repeated param filters nothing; `[]` would match no request
-			const many = (key: string) => (p.has(key) ? p.getAll(key) : undefined);
-			if (id === null)
-				return HttpServerResponse.jsonUnsafe({
-					value: yield* approvals.list(
-						{
-							...(p.get('model') === null ? {} : { model: p.get('model') ?? '' }),
-							records: many('record'),
-							ids: many('request'),
-							all: p.get('all') === '1'
-						},
-						authority,
-						readable
-					)
-				});
+			if (id === null) return yield* Effect.fail(invalid('id is required'));
 			const view = yield* approvals.view(id, authority, readable);
 			return Option.isNone(view)
 				? response_error(FuselageError.make('not_found', 'admission', 'Not found or no access.'))
 				: HttpServerResponse.jsonUnsafe({ value: view.value });
-		})
-	},
-	[`GET ${PATHS.record_capabilities}` as const]: {
-		guest: false,
-		run: Effect.fn('protocol.capabilities')(function* (
-			request: HttpServerRequest.HttpServerRequest,
-			authority: Authority
-		) {
-			const p = requestUrl(request).searchParams,
-				model = p.get('model'),
-				ids = p.getAll('id');
-			if (!model || ids.length === 0)
-				return yield* Effect.fail(invalid('model and id are required'));
-			if (
-				[...p.keys()].some(
-					(key) =>
-						!['model', 'id', 'parent_model', 'parent_id', 'relation', 'parent_revision'].includes(
-							key
-						)
-				)
-			)
-				return yield* Effect.fail(invalid('Unknown record capability parameter.'));
-			const pc = p.get('parent_model'),
-				pi = p.get('parent_id'),
-				relation = p.get('relation'),
-				revision = p.get('parent_revision');
-			const parent =
-				pc === null && pi === null && relation === null && revision === null
-					? undefined
-					: pc &&
-						  pi &&
-						  relation &&
-						  revision !== null &&
-						  Number.isSafeInteger(Number(revision)) &&
-						  Number(revision) > 0
-						? { model: pc, id: pi, relation, revision: Number(revision) }
-						: null;
-			if (parent === null)
-				return yield* Effect.fail(
-					invalid('a nested capability read requires its parent model, id, relation and revision')
-				);
-			const m = yield* Manifest,
-				reads = yield* Reads,
-				b = yield* bindings;
-			return HttpServerResponse.jsonUnsafe({
-				value: yield* record_capabilities(
-					yield* probe,
-					model,
-					ids,
-					authority,
-					b,
-					// each record as the caller's generic views read it (`viewRow`): through the first output it holds
-					// that reads the row, every record in one crossing
-					Effect.fnUntraced(function* (c: string, at: readonly string[]) {
-						const outputs = recordOutputs(m, authority, c);
-						const asked = (yield* Effect.forEach(at, (i) => lower_read(m, 'get', [c, i]))).map(
-							(ir) =>
-								ir.kind === 'get' && outputs.length > 0
-									? outputs.map((output) => ({ ...ir, output }))
-									: [ir]
-						);
-						const rows = yield* reads.run(asked.flat(), { as: 'caller', authority }, b);
-						let from = 0;
-						return asked.map(({ length }): RowData | null => {
-							const row = rows
-								.slice(from, (from += length))
-								.find((row) => row !== null && row !== undefined);
-							return Schema.is(JsonObject)(row) ? row : null;
-						});
-					}),
-					parent
-				)
-			});
 		})
 	},
 	[`GET ${PATHS.delete_verdict}` as const]: {

@@ -17,6 +17,7 @@ import { read_answer, aggregate_answer, type ReadCatalog } from '../protocol/rea
 import { kind_value } from '../protocol/output-contract.ts';
 import { HistoryRevisionSchema, HistorySnapshotSchema } from '../protocol/record-contracts.ts';
 import type { Fuselage } from './fuselage.ts';
+import type { WireRead } from '../protocol/wire.ts';
 import type { Query } from './page-fuselage.ts';
 
 type ModelKey = Parameters<ViewFuselage['model_query']>[0];
@@ -95,11 +96,14 @@ export function view_client(
 			Schema.decodeTo(Schema.declare((value: unknown): value is ModelRow<C, M> => complete(value)))
 		);
 	};
+	const native = <A>(read: WireRead, schema: Schema.Decoder<A>): Query<A> =>
+		client.native_query(read, schema);
+	const pages = (request: Readonly<Record<string, Json>>) =>
+		Schema.suspend(() => read_answer(read_catalog, request).pipe(Schema.decodeTo(Pages)));
 	const query: ViewFuselage['query'] = (request) =>
-		client.native_query(
-			{ m: 'query', a: [request] },
-			Schema.suspend(() => read_answer(read_catalog, request).pipe(Schema.decodeTo(Pages)))
-		);
+		client.native_query({ m: 'query', a: [request] }, pages(request));
+	const permitted_query: ViewFuselage['permitted_query'] = (request, permissions) =>
+		client.native_query({ m: 'query', a: [request], permissions }, pages(request));
 	const project_record = <C extends ModelKey>(
 		model: C,
 		record: Row,
@@ -228,13 +232,13 @@ export function view_client(
 		const wire = args;
 		const grouped = isObject(wire) && Object.hasOwn(wire, 'by');
 		return grouped
-			? client.native_query(
+			? native(
 					{ m: 'aggregate', a: [model, wire] },
 					Schema.suspend(() =>
 						aggregate_answer(read_catalog, model, args).pipe(Schema.decodeTo(Buckets))
 					)
 				)
-			: client.native_query(
+			: native(
 					{ m: 'aggregate', a: [model, wire] },
 					Schema.suspend(() =>
 						aggregate_answer(read_catalog, model, args).pipe(Schema.decodeTo(Values))
@@ -292,8 +296,8 @@ export function view_client(
 			);
 		});
 		return options.view === true
-			? client.native_query({ m: 'history', a: [model, id, options] }, projected)
-			: client.native_query(
+			? native({ m: 'history', a: [model, id, options] }, projected)
+			: native(
 					{ m: 'history', a: [model, id, options] },
 					Schema.Array(HistoryRevisionSchema)
 				);
@@ -301,6 +305,7 @@ export function view_client(
 	return {
 		refresh: client.refresh,
 		query,
+		permitted_query,
 		model_query,
 		source_query,
 		project_record,
@@ -315,9 +320,6 @@ export function view_client(
 		actor: client.actor,
 		locale: client.locale,
 		t: client.t,
-		...(client.record_capabilities === undefined
-			? {}
-			: { record_capabilities: client.record_capabilities }),
 		...(client.delete_verdict === undefined ? {} : { delete_verdict: client.delete_verdict }),
 		...(client.restore === undefined ? {} : { restore: client.restore }),
 		...(client.runs === undefined ? {} : { runs: client.runs }),

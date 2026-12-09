@@ -115,7 +115,9 @@ export {
 export { use_enum_text } from './model/context.js';
 export { provide_representations } from './record/context.js';
 export {
+	type PermissionScope,
 	type RecordCapabilities,
+	type RecordPermissions,
 	type RecordRestriction,
 	type RecordParentContext,
 	type RecordView,

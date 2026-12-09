@@ -6,6 +6,7 @@ A related-record grid with explicit child operations, original revisions and par
 	import type { UiContext } from '../client/contract.js';
 	import type { Json } from '../client/contract.js';
 	import type { Page, Row, Values } from '../model/types.js';
+	import type { PermissionScope } from '../record/types.js';
 	import type { Col } from '../table/Table.svelte';
 	/** The parent model and inverse relation, with an explicit save scope and optional display columns/filter. */
 	type ChildGridProps = {
@@ -124,36 +125,48 @@ A related-record grid with explicit child operations, original revisions and par
 		save === 'parent' ? owner?.mode === 'edit' || owner?.mode === 'create' : independentEdit
 	);
 	const editing = $derived(scope?.historical !== true && activeEdit);
-	const reads = $derived(
+	const request = $derived(
 		id === undefined || identity === undefined
 			? null
-			: mapped(
-					fuselage.query(
-						request_json({
-							[model]: {
-								where: and(where, { [identity.parent]: id }),
-								fields: [
-									...new Set([
-										...fields,
-										...fields.flatMap((field) => {
-											const kind = exposure?.fields[field];
-											return kind?.kind === 'money' &&
-												typeof kind.currency === 'string' &&
-												exposure?.fields[kind.currency]
-												? [kind.currency]
-												: [];
-										}),
-										identity.parent,
-										'revision'
-									])
-								],
-								limit: 25,
-								after: after ?? undefined
-							}
-						})
-					),
-					(answer) => page_of(answer, model)
-				)
+			: request_json({
+					[model]: {
+						where: and(where, { [identity.parent]: id }),
+						fields: [
+							...new Set([
+								...fields,
+								...fields.flatMap((field) => {
+									const kind = exposure?.fields[field];
+									return kind?.kind === 'money' &&
+										typeof kind.currency === 'string' &&
+										exposure?.fields[kind.currency]
+										? [kind.currency]
+										: [];
+								}),
+								identity.parent,
+								'revision'
+							])
+						],
+						limit: 25,
+						after: after ?? undefined
+					}
+				})
+	);
+	// the saved parent the rows are edited through: its permission on this relation is theirs
+	const parentId = $derived(
+		save === 'parent' && owner?.spec.target.of === 'model' && owner.spec.target.mode === 'update'
+			? owner.spec.target.id
+			: undefined
+	);
+	const permissionScope = $derived<PermissionScope>(
+		parentId === undefined ? true : { parent: { model: of, id: parentId, relation } }
+	);
+	const judged = $derived(
+		request === null ? undefined : fuselage.permitted_query?.(request, permissionScope)
+	);
+	const reads = $derived(
+		request === null
+			? null
+			: mapped(judged ?? fuselage.query(request), (answer) => page_of(answer, model))
 	);
 	const loaded = $derived(queryState(reads));
 	const rows = $derived(loaded.kind === 'ready' ? loaded.value.rows : []);
@@ -162,7 +175,6 @@ A related-record grid with explicit child operations, original revisions and par
 		row: Row;
 		created: boolean;
 		removed?: 'delete' | 'unlink';
-		request: number;
 	};
 	const drafts = new SvelteMap<string, Draft>();
 	let links = $state<ChildOperation[]>(
@@ -195,7 +207,6 @@ A related-record grid with explicit child operations, original revisions and par
 				form,
 				row: { ...form.row, id },
 				created: form.spec.target.of === 'model' && form.spec.target.mode === 'create',
-				request: 0,
 				...(removed?.action === 'delete' || removed?.action === 'unlink'
 					? { removed: removed.action }
 					: {})
@@ -227,9 +238,6 @@ A related-record grid with explicit child operations, original revisions and par
 			);
 			if (entry !== null) drafts.set(key, entry);
 		}
-	});
-	onDestroy(() => {
-		for (const entry of drafts.values()) entry.request++;
 	});
 	const dirty = $derived(
 		linkBusy ||
@@ -308,78 +316,47 @@ A related-record grid with explicit child operations, original revisions and par
 					};
 				}
 			});
-		return { form, row, created, request: 0 };
+		return { form, row, created };
 	}
-	const parentContext = () =>
-		save === 'parent' &&
-		owner?.spec.target.of === 'model' &&
-		owner.spec.target.mode === 'update' &&
-		owner.spec.target.id !== undefined &&
-		owner.revision !== undefined
-			? { model: of, id: owner.spec.target.id, relation, revision: owner.revision }
-			: undefined;
-	/** Every listed row's permissions in one request; an answer applies only to rows not asked again since. */
-	function permissions(shown: readonly { entry: Draft; row: Row }[]): void {
-		if (fuselage.record_capabilities === undefined || shown.length === 0) return;
-		const asked = shown.map(({ entry, row }) => {
-			entry.form.expect_capabilities();
-			return { entry, row, request: ++entry.request };
-		});
-		fork(
-			fuselage
-				.record_capabilities(
-					model,
-					asked.map(({ row }) => row.id),
-					parentContext()
-				)
-				.pipe(
-					Effect.tap((values) =>
-						Effect.sync(() => {
-							for (const [index, { entry, row, request }] of asked.entries()) {
-								if (request !== entry.request) continue;
-								const value = values[index];
-								if (
-									value !== null &&
-									(value.id !== row.id ||
-										value.model !== model ||
-										value.revision !== row['revision'])
-								) {
-									notice = { kind: 'error', message: text.conflict };
-									continue;
-								}
-								entry.form.capabilities = value;
-							}
-						})
-					)
-				),
-			() => {
-				if (asked.some(({ entry, request }) => request === entry.request))
-					notice = { kind: 'error', message: msg(fuselage, 'record.permissionsFailed') };
+	changes(
+		() => rows,
+		() => {
+			for (const row of rows) {
+				const key = row.id,
+					known = drafts.get(key),
+					entry = known ?? make(row, false);
+				if (entry === null) continue;
+				if (known === undefined && judged !== undefined) entry.form.expect_capabilities();
+				entry.form.refresh(row);
+				const removal = owner?.children[relation]?.find(
+					(operation) =>
+						(operation.action === 'delete' || operation.action === 'unlink') && operation.id === key
+				);
+				drafts.set(
+					key,
+					removal?.action === 'delete' || removal?.action === 'unlink'
+						? { ...entry, removed: removal.action }
+						: entry
+				);
 			}
-		);
-	}
-
-	changes([() => rows, () => owner?.capabilities?.revision, () => owner?.revision], () => {
-		const shown: { entry: Draft; row: Row }[] = [];
-		for (const row of rows) {
-			const key = row.id,
-				entry = drafts.get(key) ?? make(row, false);
-			if (entry === null) continue;
-			entry.form.refresh(row);
-			const removal = owner?.children[relation]?.find(
-				(operation) =>
-					(operation.action === 'delete' || operation.action === 'unlink') && operation.id === key
-			);
-			drafts.set(
-				key,
-				removal?.action === 'delete' || removal?.action === 'unlink'
-					? { ...entry, removed: removal.action }
-					: entry
-			);
-			shown.push({ entry, row });
 		}
-		permissions(shown);
+	);
+	// the rows' permissions follow them
+	changes([() => rows, () => judged?.permissions.rows[model]], () => {
+		const permissions = judged?.permissions.rows[model];
+		for (const { id } of rows) {
+			const permission = permissions?.[id];
+			const form = drafts.get(id)?.form;
+			if (permission !== undefined && form !== undefined) form.capabilities = permission;
+		}
 	});
+	changes(
+		() => judged?.permissions.error,
+		(failure) => {
+			if (failure !== undefined)
+				notice = { kind: 'error', message: msg(fuselage, 'record.permissionsFailed') };
+		}
+	);
 	changes(
 		() => activeEdit,
 		() => {
@@ -458,8 +435,7 @@ A related-record grid with explicit child operations, original revisions and par
 				drafts.set(key, {
 					form: entry.form,
 					row: entry.row,
-					created: false,
-					request: entry.request
+					created: false
 				});
 			}
 		}
@@ -472,7 +448,7 @@ A related-record grid with explicit child operations, original revisions and par
 					const valid = yield* Effect.forEach(
 						[...drafts.values()],
 						(entry) => {
-							if (entry.removed !== undefined && fuselage.record_capabilities !== undefined) {
+							if (entry.removed !== undefined && judged !== undefined) {
 								const capability =
 									entry.removed === 'delete'
 										? entry.form.capabilities?.delete
@@ -681,6 +657,22 @@ A related-record grid with explicit child operations, original revisions and par
 			}
 		);
 	}
+	// the picked record's permissions, asked once it is picked: Link waits for them
+	const linking = $derived(
+		typeof link === 'string' && model !== ''
+			? fuselage.permitted_query?.(by_id(model, link), permissionScope)
+			: undefined
+	);
+	const linkable = $derived(
+		typeof link === 'string' ? linking?.permissions.rows[model]?.[link] : undefined
+	);
+	const linkJudging = $derived(
+		linking !== undefined &&
+			linkable === undefined &&
+			linking.permissions.error === undefined &&
+			linking.error === undefined &&
+			(linking.current === undefined || first_of(linking.current, model) !== null)
+	);
 	function linkRow() {
 		if (
 			linkBusy ||
@@ -690,7 +682,8 @@ A related-record grid with explicit child operations, original revisions and par
 			(save === 'parent' ? owner === null || owner === undefined : id === undefined)
 		)
 			return;
-		const selected = link;
+		const selected = link,
+			capabilities = linkable;
 		linkBusy = true;
 		fork(
 			Effect.gen(function* () {
@@ -698,21 +691,6 @@ A related-record grid with explicit child operations, original revisions and par
 				if (!active) return;
 				if (row === null || typeof row['revision'] !== 'number') {
 					notice = { kind: 'error', message: msg(fuselage, 'record.not_found') };
-					return;
-				}
-				const capabilities =
-					fuselage.record_capabilities === undefined
-						? undefined
-						: (yield* fuselage.record_capabilities(model, [selected], parentContext()))[0];
-				if (!active) return;
-				if (
-					capabilities !== undefined &&
-					capabilities !== null &&
-					(capabilities.id !== selected ||
-						capabilities.model !== model ||
-						capabilities.revision !== row['revision'])
-				) {
-					notice = { kind: 'error', message: text.conflict };
 					return;
 				}
 				const writable = capabilities?.fields[identity.parent];
@@ -794,7 +772,7 @@ A related-record grid with explicit child operations, original revisions and par
 			readonly={!editing}
 			disabled={save === 'parent' && owner?.pending === true}
 			pending_permissions={!entry.created &&
-				fuselage.record_capabilities !== undefined &&
+				judged !== undefined &&
 				entry.form.capabilities === undefined}
 		/>{/if}
 {/snippet}
@@ -955,7 +933,10 @@ A related-record grid with explicit child operations, original revisions and par
 					}}
 				/><Button
 					variant="outline"
-					disabled={typeof link !== 'string' || linkBusy || owner?.pending === true}
+					disabled={typeof link !== 'string' ||
+						linkBusy ||
+						owner?.pending === true ||
+						linkJudging}
 					onclick={linkRow}>{msg(fuselage, 'child.link')}</Button
 				>
 			</div>{/if}

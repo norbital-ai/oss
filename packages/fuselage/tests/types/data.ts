@@ -9,6 +9,7 @@ import * as m from './fixture/models.ts';
 import * as rt from './fixture/runtime.ts';
 import './registry.ts';
 import type { RowApproval } from '../../src/decl/names.ts';
+import type { LayerWhere, ModelWhere } from '../../src/decl/where.ts';
 
 type Eq<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 const is = <T extends true>(..._proof: T extends true ? [] : never): void => {};
@@ -183,6 +184,33 @@ void e5b;
 void e6;
 void e7;
 void e8;
+
+// ── `$sync`: a read's root rows by their write syncs' state ──
+const s1: Where<'orders'> = { $sync: { ledger: { status: { in: ['failed', 'pending'] } } } };
+const s2: Where<'customers'> = { or: [{ $sync: { crm: { status: { is_null: true } } } }, { not: { $sync: { crm: { status: { eq: 'ok' } } } } }] };
+void s1;
+void s2;
+// @ts-expect-error S1 a file sync delivers nothing
+const s3: Where<'orders'> = { $sync: { sheet: { status: { eq: 'failed' } } } };
+// @ts-expect-error S2 a state that does not exist
+const s4: Where<'orders'> = { $sync: { ledger: { status: { eq: 'acked' } } } };
+// @ts-expect-error S3 a model whose syncs write nothing
+const s5: Where<'products'> = { $sync: { ledger: { status: { eq: 'failed' } } } };
+// @ts-expect-error S4 a model without a sync
+const s6: Where<'sites'> = { $sync: { ledger: { status: { eq: 'failed' } } } };
+// @ts-expect-error S5 a root's rows only: not a relation's
+const s7: Where<'orders'> = { customer: { is: { $sync: { crm: { status: { eq: 'failed' } } } } } };
+// @ts-expect-error S5 nor a layer's
+const s8: LayerWhere<'orders', 'orders.customer'> = { $sync: { crm: { status: { eq: 'failed' } } } };
+// @ts-expect-error S5 nor a policy's
+const s9: ModelWhere<'orders'> = { $sync: { ledger: { status: { eq: 'failed' } } } };
+void s3;
+void s4;
+void s5;
+void s6;
+void s7;
+void s8;
+void s9;
 
 // ── model() ──
 model('data_case', {

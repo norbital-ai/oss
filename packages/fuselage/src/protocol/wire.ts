@@ -53,12 +53,10 @@ export const PATHS = {
 	/** The in-app agent panel: `GET ?conversation=` the transcript, `GET /models` the models the member may pick. Everything live rides `/live`. */
 	agent: `${FUSELAGE}/agent`,
 	/**
-	 * `GET ?id=` the approval view of one request, for a participant or an authorized reader of its referenced record; without `id`,
-	 * the views the caller may see, filtered by `model`, `record` and `request` (each repeated) and `all` (closed
-	 * ones too).
+	 * `GET ?id=` the approval view of one request, for a participant or an authorized reader of its referenced record
+	 * (the views the caller may see are the `approvals` read).
 	 */
 	approval: `${FUSELAGE}/approval`,
-	record_capabilities: `${FUSELAGE}/record-capabilities`,
 	/** `GET ?model=&id=` (repeated): whether deleting those records would commit (`allow`), be held for approval (`approve`) or be refused (`deny`). */
 	delete_verdict: `${FUSELAGE}/delete-verdict`,
 	/** `POST`: streams `filter.describe` progress steps and final filter/sort over SSE. */

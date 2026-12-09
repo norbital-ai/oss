@@ -522,7 +522,9 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 
 	/** A start or schedule needs the automation in `capabilities.automations`; its input decodes. */
 	function startable(name: string, auth: Authority): Refused | null {
-		if (auth.actor.kind === 'visitor') return refused('forbidden', 'Visitors may not start runs.');
+		// a visitor's authority holds only the calls its public policies name; it learns nothing of any other automation
+		if (auth.actor.kind === 'visitor' && !auth.automations.includes(name))
+			return refused('forbidden', 'Visitors may not start this.');
 		const spec = m.automations[name];
 		if (spec === undefined) return refused('not_found', `'${name}' is not an automation.`);
 		if (!auth.admin && !auth.automations.includes(name))
@@ -576,8 +578,12 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 				if (missing !== undefined)
 					return refused('not_found', `No readable ${missing.model} has this id.`, missing.field);
 			}
-			// a file input is the person's own upload for this automation or a file they already read
-			if (r.authority.actor.kind === 'member' || r.authority.actor.kind === 'api_key') {
+			// a file input is the caller's own upload for this automation or a file they already read
+			if (
+				r.authority.actor.kind === 'member' ||
+				r.authority.actor.kind === 'api_key' ||
+				r.authority.actor.kind === 'visitor'
+			) {
 				const unwritable = yield* unwritableFile(
 					{ manifest: m, db: e.db, read: e.read, authority: r.authority, bindings: r.bindings },
 					(decoded.files ?? []).map((file) => ({ ...file, owner: r.automation }))
@@ -750,8 +756,11 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 
 // ── visitors and what an outcome may say to whom ──
 
-/** The surfaces a visitor request may reach: `read`/`get` of granted reads and generated `create` only. */
-type Surface = { read: string } | { act: string; verb: string } | { other: string };
+/**
+ * The surfaces a visitor request may reach: `read`/`get` of granted reads, generated `create`, and a call of a
+ * `mode: 'call'` automation its public policies name (an authority holds no other for a visitor).
+ */
+type Surface = { read: string } | { act: string; verb: string } | { run: string } | { other: string };
 export function admit_visitor(auth: Authority, s: Surface): Refused | null {
 	if (auth.actor.kind !== 'visitor') return null;
 	const ok =
@@ -759,7 +768,9 @@ export function admit_visitor(auth: Authority, s: Surface): Refused | null {
 			? readsAny(auth, s.read)
 			: 'act' in s
 				? s.verb === 'create' && (auth.models[s.act]?.create.length ?? 0) > 0
-				: false;
+				: 'run' in s
+					? auth.automations.includes(s.run)
+					: false;
 	return ok ? null : refused('forbidden', 'Visitors may not do this.');
 }
 /**

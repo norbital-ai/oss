@@ -1,5 +1,5 @@
 import { DateTime, Effect, Result, Schema } from 'effect';
-import type { Query } from '../../page/page-fuselage.ts';
+import type { PermittedQuery } from '../../page/page-fuselage.ts';
 import { page_reads, readValue } from '../../page/read-value.ts';
 import { view_client } from '../../page/view-client.ts';
 import { read_wire } from '../../protocol/read-answer.ts';
@@ -18,7 +18,7 @@ const unavailable = (): never => {
 type PublicRead = WireRead & { readonly m: 'query' | 'aggregate' | 'history' };
 type Lookup = (read: PublicRead) => Json | undefined;
 
-const pageRead = <A>(lookup: Lookup, method: PublicRead['m'], args: readonly Json[], schema: () => Schema.Decoder<A>): Query<A> => {
+const pageRead = <A>(lookup: Lookup, method: PublicRead['m'], args: readonly Json[], schema: () => Schema.Decoder<A>): PermittedQuery<A> => {
 	const read = { m: method, a: args.map(read_wire) };
 	let prepared: Schema.Decoder<A> | undefined;
 	const decoder = () => prepared ?? (prepared = schema());
@@ -52,7 +52,9 @@ const pageRead = <A>(lookup: Lookup, method: PublicRead['m'], args: readonly Jso
 		Effect.suspend(() => Effect.never),
 		{ read, then: state.then }
 	);
-	const query: Query<A> = Object.assign(effect, {
+	const query: PermittedQuery<A> = Object.assign(effect, {
+		// a server render judges nothing: the rows' permissions arrive once the page is live
+		permissions: { rows: {}, error: undefined },
 		current: undefined,
 		error: undefined,
 		loading: true
@@ -71,7 +73,6 @@ const publicServerContext = (boot: PublicBoot, now: string, lookup: Lookup) => {
 		}),
 		file_bytes: unavailable,
 		preview_pdf: unavailable,
-		record_capabilities: unavailable,
 		delete_verdict: unavailable,
 		act: unavailable,
 		run: unavailable,

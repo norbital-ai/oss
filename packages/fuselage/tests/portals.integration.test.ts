@@ -303,6 +303,15 @@ layer(
 			expect(services[0]).not.toHaveProperty('cost');
 			// the default output is not the portal's
 			expect((yield* read(v, 'services', 'site')).status).toBe(403);
+			// nor does its read ask what it may change: a visitor only adds
+			const judged = yield* call(
+				v,
+				'POST',
+				'/__fuselage/q',
+				{ reads: [{ m: 'query', a: [{ services: { output: 'listing' } }], permissions: true }] },
+				'site'
+			);
+			expect(judged.status).toBe(403);
 			expect((yield* act(v, 'enquiries.create', [{ name: 'Ada' }], 'site')).body?.outcome).toEqual(
 				expect.objectContaining({ kind: 'committed' })
 			);

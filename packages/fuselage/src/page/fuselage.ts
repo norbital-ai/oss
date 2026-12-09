@@ -33,9 +33,11 @@ import { ActUnknown } from '../decl/errors/act.ts';
 import { Refusal, message_text } from '../decl/errors/refusal.ts';
 import type { ActOutcome, EngineActor } from '../engine/contracts.ts';
 import {
-	RecordCapabilitiesSchema,
 	RestorePreviewSchema,
-	type RecordParentContext
+	answered_rows,
+	ids_by_root,
+	type PermissionScope,
+	type RecordPermissions
 } from '../protocol/record-contracts.ts';
 import { ApprovalViewSchema } from '../protocol/approval-view.ts';
 import {
@@ -70,7 +72,7 @@ import {
 } from './stream.ts';
 import type { BrowserCatalog } from '../protocol/browser-catalog.ts';
 import { canonical, sha256_hex } from '@norbital-ai/store/hash';
-import type { Query } from './page-fuselage.ts';
+import type { PermittedQuery, ReadPermissions } from './page-fuselage.ts';
 import { memoReadValue, page_reads } from './read-value.ts';
 import { read_wire, type ReadCatalog } from '../protocol/read-answer.ts';
 import {
@@ -136,6 +138,7 @@ type Row = { readonly [field: string]: Json };
 type ErrorFrame = Extract<Frame, { t: 'error' }>;
 const jsonArray = (value: Json | undefined): value is readonly Json[] => Array.isArray(value);
 type Paint = { model: string; apply(page: Json): Json };
+const UNJUDGED: ReadPermissions = { rows: {}, error: undefined };
 type ViewState = {
 	value: Json | undefined;
 	error: ReadFailed | TransportFailed | undefined;
@@ -164,9 +167,25 @@ type View = {
 	holders: Set<string>;
 	size: number;
 	state: SubscriptionRef.SubscriptionRef<ViewState>;
+	/** The permissions of its rows, apart from them: their arrival never moves the rows. */
+	permissions: SubscriptionRef.SubscriptionRef<ReadPermissions>;
 };
 const viewServer = (view: View): Json | undefined =>
 	view.phase._tag === 'synced' ? view.phase.server : view.phase.cached;
+/** `known` with `latest` over it, of the rows `value` answers alone: a row that left takes its permissions along. */
+const judgedRows = (value: Json | undefined, known: RecordPermissions, latest: RecordPermissions): RecordPermissions =>
+	Object.fromEntries(
+		Object.entries(ids_by_root(answered_rows(value))).map(([root, ids]) => [
+			root,
+			Object.fromEntries(
+				ids.flatMap((id) => {
+					const now = latest[root]?.[id],
+						judged = now === undefined ? known[root]?.[id] : now;
+					return judged === undefined ? [] : [[id, judged]];
+				})
+			)
+		])
+	);
 const VIEWS = 500;
 const HELD = 16 * 1024 * 1024;
 /** Failures that pass: a view they unregistered registers again, on the stream's own capped backoff. */
@@ -186,9 +205,6 @@ const refresh_page: NonNullable<PageSnapshotHost['fuselage_refresh']> = () =>
 			Effect.andThen(Effect.promise(tick))
 		)
 	);
-const CapabilitiesAnswer = Schema.Struct({
-	value: Schema.Array(Schema.NullOr(RecordCapabilitiesSchema))
-});
 const FileAnswer = FileRefSchema;
 const FilterStep = Schema.Union([
 	Schema.Struct({ k: Schema.Literal('field'), name: Schema.String }),
@@ -476,6 +492,13 @@ export const create_fuselage = (config: FuselageConfig) =>
 				const sequence = state.sequence + 1;
 				return [sequence, { value: shown(view), error, sequence }] as const;
 			});
+		const permitted = (view: View, latest: RecordPermissions) =>
+			SubscriptionRef.update(view.permissions, ({ rows }) => ({
+				rows: judgedRows(viewServer(view), rows, latest),
+				error: undefined
+			}));
+		const unjudged = (view: View, error: ReadFailed | TransportFailed) =>
+			SubscriptionRef.update(view.permissions, ({ rows }) => ({ rows, error }));
 		const delivered = (view: View, sequence: number, initiatingFiber?: number) =>
 			Effect.forEach(
 				[...view.consumers].filter((consumer) => consumer.fiberId !== initiatingFiber),
@@ -663,7 +686,8 @@ export const create_fuselage = (config: FuselageConfig) =>
 					consumers: new Set(),
 					holders: new Set(),
 					size: 0,
-					state
+					state,
+					permissions: yield* SubscriptionRef.make(UNJUDGED)
 				};
 				views.set(id, view);
 				return view;
@@ -778,6 +802,11 @@ export const create_fuselage = (config: FuselageConfig) =>
 						const data = JSON.stringify(image);
 						view.size = data.length;
 						leader.send(item.tab, data);
+						const permissions = yield* SubscriptionRef.get(view.permissions);
+						if (permissions !== UNJUDGED) {
+							const rows: Frame = { t: 'permissions', view: view.id, rows: permissions.rows };
+							leader.send(item.tab, JSON.stringify(rows));
+						}
 					} else if (view.phase._tag === 'unregistered') fresh.push(view);
 				}
 				yield* register(fresh).pipe(Effect.forkScoped({ startImmediately: true }));
@@ -893,6 +922,13 @@ export const create_fuselage = (config: FuselageConfig) =>
 					}
 					case 'error':
 						return yield* failed(frame);
+					case 'permissions':
+						if (view !== undefined) yield* permitted(view, frame.rows);
+						return;
+					case 'unjudged':
+						if (view !== undefined)
+							yield* unjudged(view, new ReadFailed({ code: frame.code, message: frame.message }));
+						return;
 					case 'v':
 						return yield* advance(frame.v);
 					case 'close':
@@ -978,7 +1014,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 				}
 				if (connState._tag === 'live') yield* visible(initiatingFiber);
 			});
-		const answer = (read: WireRead) =>
+		const asked = (read: WireRead) =>
 			Effect.gen(function* () {
 				const response = yield* transport.request('POST', PATHS.q, { reads: [read] });
 				const refusal = errorOf(response.body);
@@ -986,13 +1022,15 @@ export const create_fuselage = (config: FuselageConfig) =>
 				const body = yield* decode(QReply, response.body).pipe(
 					Effect.mapError((error) => new ReadFailed({ code: 'protocol', message: error.message }))
 				);
-				const first = body.answers[0];
-				if (first === undefined)
+				const value = body.answers[0];
+				if (value === undefined)
 					return yield* Effect.fail(
 						new ReadFailed({ code: 'protocol', message: 'The host returned no read answer.' })
 					);
-				return first;
+				return { value, permissions: body.permissions?.[0] ?? {} };
 			});
+		/** One read's rows; what it asks of their permissions never holds them back. */
+		const answer = ({ m, a }: WireRead) => asked({ m, a }).pipe(Effect.map(({ value }) => value));
 		const read_view = (view: View) =>
 			Effect.gen(function* () {
 				const before = yield* SubscriptionRef.get(view.state);
@@ -1020,6 +1058,16 @@ export const create_fuselage = (config: FuselageConfig) =>
 				};
 				if (!unchanged) yield* notify(view);
 			});
+		/** Without a stream, the rows' permissions are a request of their own once the rows show. */
+		const judge_view = (view: View) =>
+			view.read.permissions === undefined
+				? Effect.void
+				: asked(view.read).pipe(
+						Effect.matchEffect({
+							onFailure: (error) => unjudged(view, error),
+							onSuccess: ({ permissions }) => permitted(view, permissions)
+						})
+					);
 		const refresh = (initiating_fiber?: number) =>
 			Effect.gen(function* () {
 				const active = [...views.values()].filter((view) => view.consumers.size > 0);
@@ -1030,7 +1078,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 					yield* visible(initiating_fiber);
 					for (const result of results)
 						if (Result.isFailure(result)) return yield* Effect.fail(result.failure);
-					return;
+					return yield* Effect.forEach(active, judge_view, { concurrency: 'unbounded', discard: true });
 				}
 				if (active.length === 0) return;
 				if (connState._tag === 'closed')
@@ -1087,14 +1135,16 @@ export const create_fuselage = (config: FuselageConfig) =>
 		const q = <A>(
 			method: WireRead['m'],
 			args: readonly Json[],
-			schema: () => Schema.Decoder<A>
-		): Query<A> => {
-			const read: WireRead = { m: method, a: args.map(read_wire) };
+			schema: () => Schema.Decoder<A>,
+			scope?: PermissionScope
+		): PermittedQuery<A> => {
+			const plain: WireRead = { m: method, a: args.map(read_wire) };
+			const read: WireRead = scope === undefined ? plain : { ...plain, permissions: scope };
 			let prepared: Schema.Decoder<A> | undefined;
 			const decoder = () => prepared ?? (prepared = schema());
 			const decode = memoReadValue(decoder);
 			const once = answer(read).pipe(Effect.flatMap((value) => Effect.fromResult(decode(value))));
-			const seeded = config.initial_read?.(read);
+			const seeded = config.initial_read?.(plain);
 			const initial = seeded === undefined ? undefined : decode(seeded);
 			const updates = observe_results({ read }, decode);
 			return Object.assign(
@@ -1107,15 +1157,15 @@ export const create_fuselage = (config: FuselageConfig) =>
 						? Option.some(initial.success)
 						: Option.none<A>()
 				),
-				{ read }
+				{ read, permissions: scope === undefined ? UNJUDGED : observe_permissions({ read }) }
 			);
 		};
-		function observe_results<A>(
-			query: {
-				readonly read: WireRead;
-			},
-			decode: (value: unknown) => Result.Result<A, ReadFailed>
-		): Stream.Stream<Result.Result<A, ReadFailed | TransportFailed>> {
+		/** One consumer of the read's view, which stays registered while `stream` runs. */
+		const observe_view = <A>(
+			query: { readonly read: WireRead },
+			validate: ViewConsumer['validate'],
+			stream: (view: View, consumer: ViewConsumer) => Stream.Stream<A>
+		): Stream.Stream<A> => {
 			const key = keyOf(query.read);
 			return Stream.unwrap(
 				Effect.gen(function* () {
@@ -1126,10 +1176,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 					const consumer: ViewConsumer = {
 						fiberId: yield* Effect.fiberId,
 						delivered: yield* SubscriptionRef.make(0),
-						validate: (value) => {
-							const decoded = decode(value);
-							return Result.isFailure(decoded) ? decoded.failure : undefined;
-						}
+						validate
 					};
 					current.consumers.add(consumer);
 					yield* Effect.addFinalizer(() =>
@@ -1140,15 +1187,34 @@ export const create_fuselage = (config: FuselageConfig) =>
 						})
 					);
 					if (live_mode === 'snapshot') {
-						if (current.consumers.size === 1)
+						if (current.consumers.size === 1) {
 							yield* refresh_lock.withPermit(Effect.result(read_view(current)));
+							yield* judge_view(current).pipe(Effect.forkScoped({ startImmediately: true }));
+						}
 					} else {
 						if (connState._tag === 'idle') connState = { _tag: 'connecting' };
 						yield* syncStatus();
 						yield* RcRef.get(connection);
 						if (current.phase._tag === 'unregistered') yield* enqueueRegister(current);
 					}
-					return SubscriptionRef.changes(current.state).pipe(
+					return stream(current, consumer);
+				})
+			);
+		};
+		function observe_results<A>(
+			query: {
+				readonly read: WireRead;
+			},
+			decode: (value: unknown) => Result.Result<A, ReadFailed>
+		): Stream.Stream<Result.Result<A, ReadFailed | TransportFailed>> {
+			return observe_view(
+				query,
+				(value) => {
+					const decoded = decode(value);
+					return Result.isFailure(decoded) ? decoded.failure : undefined;
+				},
+				({ state }, consumer) =>
+					SubscriptionRef.changes(state).pipe(
 						Stream.flatMap((state) => {
 							const acknowledge = Stream.fromEffect(
 								SubscriptionRef.set(consumer.delivered, state.sequence)
@@ -1163,10 +1229,33 @@ export const create_fuselage = (config: FuselageConfig) =>
 								? acknowledge
 								: Stream.succeed(result).pipe(Stream.concat(acknowledge));
 						})
-					);
-				})
+					)
 			);
 		}
+		/** The same view's permissions, live where a component reads them. */
+		const observe_permissions = (query: { readonly read: WireRead }): ReadPermissions => {
+			const state = reactive_query(
+				Effect.succeed(UNJUDGED),
+				observe_view(
+					query,
+					() => undefined,
+					({ permissions }, consumer) =>
+						Stream.fromEffect(SubscriptionRef.set(consumer.delivered, Infinity)).pipe(
+							Stream.drain,
+							Stream.concat(SubscriptionRef.changes(permissions)),
+							Stream.map((latest) => Result.succeed(latest))
+						)
+				)
+			);
+			return {
+				get rows() {
+					return state.current?.rows ?? UNJUDGED.rows;
+				},
+				get error() {
+					return state.current?.error;
+				}
+			};
+		};
 		const observe = <A>(query: { readonly read: WireRead }, schema: Schema.Decoder<A>) =>
 			observe_results(
 				query,
@@ -1325,7 +1414,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 			...page_reads(config.read_catalog, q),
 			/** Native controls bind runtime-built requests to their actual answer codec. */
 			native_query: <A>(read: WireRead, schema: Schema.Decoder<A>) =>
-				q(read.m, read.a, () => schema),
+				q(read.m, read.a, () => schema, read.permissions),
 			/** Internal stream edge for shell surfaces. Pages read Query properties directly. */
 			observe,
 			clock: (unit?: 'minute' | 'hour' | 'day') =>
@@ -1341,32 +1430,6 @@ export const create_fuselage = (config: FuselageConfig) =>
 					() => (config.now === undefined ? new Date() : new Date(config.now()))
 				),
 			act,
-			record_capabilities: (model: string, ids: readonly string[], parent?: RecordParentContext) =>
-				getValue(
-					`${PATHS.record_capabilities}?${new URLSearchParams([
-						['model', model],
-						...ids.map((id) => ['id', id]),
-						...(parent === undefined
-							? []
-							: [
-									['parent_model', parent.model],
-									['parent_id', parent.id],
-									['relation', parent.relation],
-									['parent_revision', String(parent.revision)]
-								])
-					])}`,
-					CapabilitiesAnswer,
-					undefined,
-					'Record permissions could not be loaded.'
-				).pipe(
-					Effect.flatMap((answer) =>
-						answer.value.length === ids.length
-							? Effect.succeed(answer.value)
-							: Effect.fail(
-									new ProtocolFailed({ message: 'Record permissions could not be loaded.' })
-								)
-					)
-				),
 			delete_verdict: (model: string, ids: readonly string[]) =>
 				getValue(
 					`${PATHS.delete_verdict}?${new URLSearchParams([['model', model], ...ids.map((id) => ['id', id])])}`,
@@ -1594,17 +1657,19 @@ export const create_fuselage = (config: FuselageConfig) =>
 						ids?: readonly string[];
 						all?: boolean;
 					} = {}
-				) => {
-					const params = new URLSearchParams();
-					if (filter.model !== undefined) params.set('model', filter.model);
-					for (const record of filter.records ?? []) params.append('record', record);
-					for (const request of filter.ids ?? []) params.append('request', request);
-					if (filter.all === true) params.set('all', '1');
-					return getValue(
-						`${PATHS.approval}?${params}`,
-						Schema.Struct({ value: Schema.Array(ApprovalViewSchema) })
-					).pipe(Effect.map((answer) => answer.value));
-				}
+				) =>
+					q(
+						'approvals',
+						[
+							{
+								...(filter.model === undefined ? {} : { model: filter.model }),
+								...(filter.records === undefined ? {} : { records: filter.records }),
+								...(filter.ids === undefined ? {} : { ids: filter.ids }),
+								...(filter.all === undefined ? {} : { all: filter.all })
+							}
+						],
+						() => Schema.Array(ApprovalViewSchema)
+					)
 			},
 			session: {
 				send_code: (address: string) => session(PATHS.session.code, { address }),

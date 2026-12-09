@@ -19,10 +19,11 @@ import type { Order, Pred, RelSelectIR, SelectIR } from '@norbital-ai/store';
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
 import { decodeRead, type ReadIR } from '../../protocol/reads.ts';
 import type { EngineManifest } from '../manifest.ts';
-import type { Entry, ReadsShape as ReadEngine, ReadsShape } from '../services.ts';
+import type { Entry, Readable, ReadsShape as ReadEngine, ReadsShape } from '../services.ts';
 import type { TenantDbShape as TenantDb } from '../db/tenant-db.ts';
 import { syncState } from '../sync/index.ts';
 import { approvable, heldModels, rowApproval } from '../approvals/lock.ts';
+import { approvalList } from '../approvals/list.ts';
 import { LIMITS } from '../contracts.ts';
 import { type EngineError } from '../errors.ts';
 import { FuselageError, from_store } from '../../protocol/errors.ts';
@@ -35,7 +36,7 @@ import { decodeInput, type DecodedCustom } from '../callables/decode.ts';
 
 import { agentRead } from '../agent/reads.ts';
 import { runList } from '../runs/rows.ts';
-import { read_history } from './history.ts';
+import { read_histories } from './history.ts';
 import { ReadSnapshots, readSnapshot } from './snapshot.ts';
 import { decodeValue } from '../db/rows.ts';
 import type { Json } from '../../decl/values.ts';
@@ -50,13 +51,13 @@ import {
 	encode_cursor,
 	OVER,
 	query_hash,
+	read_where,
 	rebind_params,
 	total_of,
 	q,
 	DEFAULT_OUTPUT,
 	SEMANTIC,
 	stored_fields,
-	where,
 	type Catalog,
 	type Compiled,
 	type ParamSpec,
@@ -89,10 +90,10 @@ type ReadEngineConfig = {
 	/** What must settle before a read reads `held`. */
 	ready?: Effect.Effect<void, DbError>;
 	index?: (model: string, name: string, bindings: Bindings) => IndexBodies | undefined;
-	/** Reads another area answers: `history`, `transcript` (the agent). */
+	/** Reads another area answers: the agent's, the runs' and the approvals'. */
 	delegate?: Partial<
 		Record<
-			'history' | 'transcript' | 'inbox' | 'conversations' | 'runs',
+			'transcript' | 'inbox' | 'conversations' | 'runs' | 'approvals',
 			(
 				read: ReadIR,
 				reader: Reader,
@@ -198,6 +199,7 @@ export function readTargets(cat: Catalog, ir: ReadIR, authority?: Authority): Re
 			pred(p.pred, p.target);
 		} else if (p.t === 'count' || p.t === 'agg') add(p.target);
 		else if (p.t === 'search') searchTargets(currentModel, p.via ?? []);
+		else if (p.t === 'sync') add('sys_outbox');
 	};
 	const select = (s: SelectIR): void => {
 		for (const r of Object.values(s.relations))
@@ -756,14 +758,18 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 	): Effect.fn.Return<Plan, EngineError> {
 		if (config.ready !== undefined) yield* config.ready;
 		for (const model of config.held ?? []) approvals.add(model);
-		if (ir.kind === 'request')
-			return yield* FuselageError.make('internal', 'decode', 'a read request is answered by its roots');
+		if (ir.kind === 'request' || ir.kind === 'history')
+			return yield* FuselageError.make(
+				'internal',
+				'decode',
+				ir.kind === 'request' ? 'a read request is answered by its roots' : 'history reads are answered together'
+			);
 		if (
-			ir.kind === 'history' ||
 			ir.kind === 'transcript' ||
 			ir.kind === 'inbox' ||
 			ir.kind === 'conversations' ||
-			ir.kind === 'runs'
+			ir.kind === 'runs' ||
+			ir.kind === 'approvals'
 		) {
 			const d = config.delegate?.[ir.kind];
 			if (d === undefined)
@@ -890,7 +896,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		const w: Pred | undefined =
 			probe.where === undefined
 				? undefined
-				: yield* where(cat, ir.model, probe.where).pipe(Effect.mapError(from_store));
+				: yield* read_where(cat, ir.model, probe.where).pipe(Effect.mapError(from_store));
 		// a rerank measures the whole row: a narrowed select is widened for it and narrowed back after
 		const selected = bodies.rerank === undefined ? undefined : ir.select;
 		const want = selected?.fields ?? null;
@@ -1101,13 +1107,46 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 			);
 			g.forEach(([, i], n) => merged.set(i, { s: mergedSql.length - 1, n }));
 		}
+		// history reads of one model, output and fold are one read of every record they name
+		const histories = new Map<number, Effect.Effect<Json, EngineError>>();
+		for (const g of Map.groupBy(
+			irs.flatMap((ir, i) => (ir.kind === 'history' ? [[ir, i] as const] : [])),
+			([ir]) => JSON.stringify([ir.model, ir.output, ir.full, ir.view])
+		).values()) {
+			const first = g[0];
+			if (first === undefined) continue;
+			const { model, output, full, view } = first[0];
+			const folded = yield* Effect.cached(
+				read_histories(
+					config.db,
+					config.manifest,
+					{ model, output, full, view, records: g.map(([ir]) => ({ id: ir.id, at: ir.at })) },
+					reader,
+					bindings
+				)
+			);
+			g.forEach(([, i], n) =>
+				histories.set(
+					i,
+					Effect.flatMap(folded, (answers) => {
+						const answer = answers[n];
+						return answer === undefined
+							? Effect.fail(FuselageError.make('corrupt', 'decode', 'The history read answered no record.'))
+							: Effect.succeed(answer);
+					})
+				)
+			);
+		}
 		// probes first (they may cross into the guest), then one round trip for every statement
 		const plans = yield* Effect.all(
 			irs.map((ir, k): Effect.Effect<Plan, EngineError> => {
-				const at = merged.get(k);
+				const at = merged.get(k),
+					history = histories.get(k);
 				return at !== undefined
 					? Effect.succeed<Plan>({ _tag: 'merged', at })
-					: plan(ir, reader, bindings, from);
+					: history !== undefined
+						? Effect.succeed<Plan>({ _tag: 'answer', answer: history })
+						: plan(ir, reader, bindings, from);
 			}),
 			{ concurrency: 'unbounded' }
 		);
@@ -1498,46 +1537,42 @@ export const lower_read = Effect.fn('Fuselage.lower_read')(function* (
 });
 
 /**
- * One record as the caller's generic views read it: through the first output it holds that reads the row, its view
- * output (`default` when held) first, all in one crossing; `null` when none does.
+ * Records as the caller's generic views read them, in `refs` order, every one in one crossing: each through the first
+ * output it holds that reads the row, its view output (`default` when held) first. `null` for a record no such output
+ * reads, of a model the caller reads no output of, or that no read can name (an unknown model, a malformed id).
  */
-export const viewRow = (
-	read: ReadsShape['run'],
-	m: EngineManifest,
-	authority: Authority,
-	b: Bindings
-) => (model: string, id: string) =>
-	lower_read(m, 'get', [model, id]).pipe(
-		Effect.flatMap((ir) => {
-			const outputs = recordOutputs(m, authority, model);
-			return read(
-				ir.kind === 'get' && outputs.length > 0 ? outputs.map((output) => ({ ...ir, output })) : [ir],
-				{ as: 'caller', authority },
-				b
-			);
-		}),
-		Effect.map((rows) => rows.find((row) => row !== null && row !== undefined) ?? null)
-	);
-/** Whether the caller may read that record, as an approval's reader asks: a refusal is a no. */
-export const readableBy = (
-	read: ReadsShape['run'],
-	m: EngineManifest,
-	authority: Authority,
-	b: Bindings
-) => (model: string, id: string) =>
-	viewRow(read, m, authority, b)(model, id).pipe(
-		Effect.map((row) => row !== null),
-		Effect.catchIf(
-			(error): error is FuselageError =>
-				error._tag === 'FuselageError' &&
-				(error.code === 'forbidden' ||
-					error.code === 'not_found' ||
-					error.code === 'invalid' ||
-					error.code === 'invalid_where' ||
-					error.code === 'unknown_model'),
-			() => Effect.succeed(false)
-		)
-	);
+export const viewRows =
+	(read: ReadsShape['run'], m: EngineManifest, authority: Authority, b: Bindings) =>
+	(refs: readonly (readonly [model: string, id: string])[]): Effect.Effect<readonly (RowData | null)[], EngineError> =>
+		Effect.gen(function* () {
+			const asked = yield* Effect.forEach(refs, ([model, id]) => {
+				const outputs = recordOutputs(m, authority, model);
+				return outputs.length === 0
+					? Effect.succeed<readonly ReadIR[]>([])
+					: lower_read(m, 'get', [model, id]).pipe(
+							Effect.map((ir): readonly ReadIR[] =>
+								ir.kind === 'get' ? outputs.map((output) => ({ ...ir, output })) : [ir]
+							),
+							// a ref no read can name is no record the caller reads
+							Effect.catchIf(
+								(error) => error.code === 'invalid',
+								() => Effect.succeed<readonly ReadIR[]>([])
+							)
+						);
+			});
+			const batch = asked.flat();
+			const rows = batch.length === 0 ? [] : yield* read(batch, { as: 'caller', authority }, b);
+			let from = 0;
+			return asked.map(({ length }): RowData | null => {
+				const row = rows.slice(from, (from += length)).find((row) => row !== null);
+				return Predicate.isObject(row) ? row : null;
+			});
+		});
+/** Whether the caller may read each record, as an approval's reader asks: `viewRows` answers a row. */
+export const readableBy =
+	(read: ReadsShape['run'], m: EngineManifest, authority: Authority, b: Bindings): Readable =>
+	(refs) =>
+		viewRows(read, m, authority, b)(refs).pipe(Effect.map((rows) => rows.map((row) => row !== null)));
 
 /** No acquired Callables/Agents dependency: search bodies run in the guest. */
 export const ReadsLive = Layer.effect(
@@ -1600,18 +1635,22 @@ export const ReadsLive = Layer.effect(
 			return outcome.output;
 		});
 		const make = (over: TenantDb): ReadEngine => {
-			const history = (read: ReadIR, reader: Reader, bindings: Bindings) =>
-				read.kind === 'history'
-					? read_history(over, manifest, read, reader, bindings)
-					: Effect.fail(FuselageError.make('invalid', 'decode', 'Expected a history read.'));
-			return read_engine({
+			const requests = approvalList(manifest, over);
+			const engine: ReadEngine = read_engine({
 				db: over,
 				manifest,
 				logs,
 				held,
 				ready: db.ready,
 				delegate: {
-					history,
+					approvals: (read, who, bindings) =>
+						read.kind !== 'approvals' || who.as !== 'caller'
+							? Effect.fail(FuselageError.make('invalid', 'decode', 'Expected a caller approvals read.'))
+							: requests(
+									read.filter,
+									who.authority,
+									readableBy(engine.run, manifest, who.authority, bindings)
+								),
 					transcript: (read, who) => agentRead(over, manifest, read, who),
 					inbox: (read, who) => agentRead(over, manifest, read, who),
 					conversations: (read, who) => agentRead(over, manifest, read, who),
@@ -1713,6 +1752,7 @@ export const ReadsLive = Layer.effect(
 					);
 				}
 			});
+			return engine;
 		};
 		return make(db);
 	})

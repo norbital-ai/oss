@@ -91,10 +91,10 @@ const withDb = (db: TenantDbShape) =>
 				ids,
 				auth,
 				bindings,
-				(model, ids) =>
+				(refs) =>
 					reads
 						.run(
-							ids.map((id) => ({
+							refs.map(([model, id]) => ({
 								kind: 'get' as const,
 								model,
 								id,
@@ -139,7 +139,7 @@ it.live(
 				orders: grants('orders', { update: [write_arm(layer)] }),
 				lines: readOnly
 			});
-			const context = { model: 'orders', id: parent, relation: 'lines', revision: 1 };
+			const context = { model: 'orders', id: parent, relation: 'lines' };
 			expect(
 				(yield* capabilities('lines', child, auth, { manifest: source }))?.update.allowed
 			).toBe(false);
@@ -219,9 +219,6 @@ it.live(
 					{ ...context, id: otherParent.id }
 				)
 			).toBeNull();
-			expect(
-				yield* capabilities('lines', child, auth, { manifest: source }, { ...context, revision: 2 })
-			).toBeNull();
 			const result = yield* act_one(
 				{ manifest: source, db },
 				{
@@ -243,16 +240,9 @@ it.live(
 			);
 			expect(result.outcome.kind).toBe('committed');
 			yield* write('orders', 'update', [{ target: parent, set: { status: 'submitted' } }]);
-			const current = yield* capabilities('orders', parent, auth, { manifest: source });
-			if (current === null) throw new Error('missing current parent');
 			expect(
-				(yield* capabilities(
-					'lines',
-					child,
-					auth,
-					{ manifest: source },
-					{ ...context, revision: current.revision }
-				))?.fields['amount']?.reasons
+				(yield* capabilities('lines', child, auth, { manifest: source }, context))?.fields['amount']
+					?.reasons
 			).toContain('owned_parent_locked');
 		})
 );
@@ -275,21 +265,19 @@ it.live('free links and declared unlinks gain only their nested foreign-key capa
 			orders: grants('orders', { update: [write_arm({ 'orders.tags': [] })] }),
 			tags: grants('tags', { create: [], update: [], delete: [] })
 		});
-		const context = { model: 'orders', id: parent, relation: 'tags', revision: 1 };
+		const context = { model: 'orders', id: parent, relation: 'tags' };
 		const linking = yield* capabilities('tags', tag.id, auth, { manifest: source }, context);
 		expect(linking?.fields['order']?.writable).toBe(true);
 		expect(linking?.fields['name']?.writable).toBe(false);
 		expect(linking?.delete.allowed).toBe(false);
 		yield* write('orders', 'update', [{ target: parent, set: { tags: { link: [tag.id] } } }]);
-		const caps = yield* capabilities('orders', parent, auth, { manifest: source });
-		if (caps === null) throw new Error('missing parent');
 		expect(
 			(yield* capabilities(
 				'tags',
 				tag.id,
 				auth,
 				{ manifest: source },
-				{ ...context, revision: caps.revision }
+				context
 			))?.fields['order']?.writable
 		).toBe(true);
 	})
@@ -402,10 +390,10 @@ it.live(
 				[parent],
 				auth,
 				bindings,
-				(model, ids) =>
+				(refs) =>
 					Effect.gen(function* () {
 						const rows = yield* reads.run(
-							ids.map((id) => ({
+							refs.map(([model, id]) => ({
 								kind: 'get' as const,
 								model,
 								id,
@@ -441,10 +429,10 @@ it.live('rechecks a many-relation read scope before exposing record capabilities
 			[parent],
 			auth,
 			bindings,
-			(model, ids) =>
+			(refs) =>
 				Effect.gen(function* () {
 					const rows = yield* reads.run(
-						ids.map((id) => ({
+						refs.map(([model, id]) => ({
 							kind: 'get' as const,
 							model,
 							id,
@@ -585,7 +573,7 @@ it.live(
 				orders: grants('orders', { update: [write_arm({ 'orders.lines': ['label', 'amount'] })] }),
 				lines: grants('lines', { create: [], update: [], delete: [] })
 			});
-			const context = { model: 'orders', id: parent, relation: 'lines', revision: 1 };
+			const context = { model: 'orders', id: parent, relation: 'lines' };
 			let statements = 0;
 			const counted: TenantDbShape = {
 				...db,
@@ -608,6 +596,52 @@ it.live(
 				many.filter((advice) => advice !== null).map((advice) => advice.fields['amount'])
 			).toEqual([first, ...rest].map(() => ({ writable: true, proposal: false, reasons: [] })));
 		})
+);
+
+it.live("records asked together are each judged on their own, in one read and one guest run per verb", () =>
+	Effect.gen(function* () {
+		const { db, write, batch } = yield* setup();
+		const ids = (yield* write('orders', 'create', [{ title: 'Desk' }, { title: 'Chair' }, { title: 'Lamp' }]))
+			.filter((row) => row.model === 'orders')
+			.map((row) => row.id);
+		const auth = authority({
+			orders: grants('orders', {
+				update: [write_arm({ orders: ['note'] }, true)],
+				delete: [delete_arm(true)]
+			})
+		});
+		const runs: (readonly { readonly target: string; readonly input: Json }[])[] = [];
+		const chair = JSON.stringify(ids[1]);
+		// the one verdict refuses the chair alone: the rows beside it keep theirs
+		const engine: Partial<WriteEngine> = {
+			guest: {
+				invoke: () => Effect.die(new Error('A verdict runs with its batch.')),
+				invokeProgram: () => Effect.die(new Error('No supplied program runs here.')),
+				invokeEach: (_invocation, parts) =>
+					Effect.sync(() => {
+						runs.push(parts);
+						return parts.map(({ input }) => ({
+							kind: 'ok' as const,
+							output: JSON.stringify(input).includes(chair) ? { kind: 'refuse', message: 'Not this one.' } : { kind: 'allow' }
+						}));
+					})
+			}
+		};
+		let reads = 0;
+		const counted: TenantDbShape = { ...db, read: (statements) => (reads++, db.read(statements)) };
+		const many = yield* batch('orders', ids, auth, { ...engine, db: counted });
+		const together = reads;
+		expect(many.map((advice) => advice?.update.allowed)).toEqual([true, false, true]);
+		expect(many.map((advice) => advice?.delete.allowed)).toEqual([true, false, true]);
+		expect(runs.map((parts) => parts.map(({ target }) => target))).toEqual([
+			ids.map(() => 'p.orders.update'),
+			ids.map(() => 'p.orders.delete')
+		]);
+		// one record asks as many reads as three
+		reads = 0;
+		yield* batch('orders', ids.slice(0, 1), auth, { ...engine, db: counted });
+		expect(together).toBe(reads);
+	})
 );
 
 it.live('a delete verdict reads every record once and judges them in one verdict', () =>

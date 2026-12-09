@@ -31,7 +31,8 @@ import type {
 import type { Frame } from '../protocol/schema.ts';
 import type { HandleKind } from '../decl/runtime/integration.ts';
 import type { EffectEvent } from '../protocol/effect-events.ts';
-import type { ReadIR } from '../protocol/reads.ts';
+import type { ApprovalFilter, ReadIR } from '../protocol/reads.ts';
+import type { RecordPermissions } from '../protocol/record-contracts.ts';
 import { LIMITS } from './contracts.ts';
 import type {
 	Authority,
@@ -332,14 +333,10 @@ export class Automations extends Context.Service<Automations, AutomationsShape>(
 ) {}
 
 // ── approvals ──
-export type ApprovalFilter = {
-	readonly ids?: readonly string[] | undefined;
-	readonly model?: string | undefined;
-	readonly records?: readonly string[] | undefined;
-	readonly all?: boolean | undefined;
-};
-/** Whether the caller may read the referenced record (the approval view's reader). */
-export type Readable = (model: string, id: string) => Effect.Effect<boolean, EngineError>;
+/** Whether the caller may read each referenced record, in order, all in one read (the approval view's reader). */
+export type Readable = (
+	refs: readonly (readonly [model: string, id: string])[]
+) => Effect.Effect<readonly boolean[], EngineError>;
 export type ApprovalsShape = {
 	/**
 	 * One decision on a request (`fuselage.approvals.decide`): `approve`, `reject` or `request_changes` (a reason required for
@@ -399,10 +396,23 @@ export class HostIdentity extends Context.Service<
 >()('fuselage/HostIdentity') {}
 
 // ── live ──
+/** Judges a view's rows (`WireRead.permissions`): their ids by root, as `authority` may act on them now. */
+export type RowJudge = {
+	readonly judge: (
+		rows: { readonly [root: string]: readonly string[] },
+		authority: Authority,
+		/** Run before each statement: judging gives way to the reads in flight. */
+		give_way: Effect.Effect<void>
+	) => Effect.Effect<RecordPermissions, EngineError>;
+	/** The parent the rows are edited through: its change judges every row again. */
+	readonly parent?: { readonly model: string; readonly id: string } | undefined;
+};
 /** One registered view: its read (re-answered when a commit touches what it read). */
 export type LiveView = {
 	readonly read: ReadIR;
 	readonly known?: string;
+	/** The rows' permissions, judged once their frame is sent: no read ever waits on them. */
+	readonly permissions?: RowJudge;
 };
 export type LiveShape = {
 	/** Routes one commit's RETURNING set through the commit lane; synchronous (`Queue.offerUnsafe`); answers the lane `v`. */

@@ -23,6 +23,13 @@ export type MemberRef = {
 	readonly field: string;
 };
 
+/**
+ * A row's state with one of its model's write syncs: the first of these that a connection's latest delivery of the row
+ * gives (refused, waiting, acknowledged); none before its first change.
+ */
+export const SYNC_STATUS = ['failed', 'pending', 'ok'] as const;
+export type SyncStatus = (typeof SYNC_STATUS)[number];
+
 // ── predicates ──
 export type Cmp = 'eq' | 'ne' | 'lt' | 'lte' | 'gt' | 'gte';
 /** A test of the value at a path inside an inline value. */
@@ -140,7 +147,9 @@ export type Pred =
 			readonly to: string;
 			readonly top: number;
 			readonly vector?: readonly number[] | undefined;
-	  };
+	  }
+	/** `$sync`: a root row's state with its model's write sync `sync` is one of `status`. */
+	| { readonly t: 'sync'; readonly sync: string; readonly status: readonly SyncStatus[] };
 
 // ── pages, order, projection ──
 /** A limit or everything, never a default. `after` is bound to the query's AST hash. */

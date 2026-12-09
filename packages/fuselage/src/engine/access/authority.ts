@@ -325,7 +325,9 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 	for (const { name: policyName, spec } of policySpecs) {
 		for (const k of ['apps', 'syncs', 'tools', 'mcp', 'personal_connections'] as const)
 			for (const x of spec.capabilities?.[k] ?? []) caps[k].add(x);
-		for (const x of spec.capabilities?.automations ?? []) automations.add(x);
+		// a visitor holds only the calls its public policies name: never a job, a run or its result
+		for (const x of spec.capabilities?.automations ?? [])
+			if (holder.actor.kind !== 'visitor' || m.automations[x]?.mode === 'call') automations.add(x);
 		for (const [k, v] of Object.entries(m.workspace.limits?.[policyName] ?? {}))
 			declared.push(...limitRules(k, v));
 	}

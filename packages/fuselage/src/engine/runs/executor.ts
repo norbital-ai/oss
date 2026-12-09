@@ -1,4 +1,5 @@
 // Durable attempt execution and settlement share one generation's stop and parking controls.
+import { SYSTEM_COLUMNS } from '@norbital-ai/store';
 import { Clock, Deferred, Effect, Option, Predicate, PubSub, Random, Result, Schedule, Schema } from 'effect';
 
 import type { EffectEvent } from '../../protocol/effect-events.ts';
@@ -57,10 +58,13 @@ const policyHolder = (head: Row, policies: readonly string[]): Holder => ({
 	policies,
 	admin: false
 });
+/** The columns the write itself stamps: no writer sends one. */
+const STAMPS: ReadonlySet<string> = new Set(['created_at', 'created_by', 'updated_at', 'updated_by']);
 /**
  * An effect's images as its writer reads them: the root fields of the writer's output of the model (`default` when it
  * holds it, else the first named output it holds, in declaration order). A writer holding none sees its own write as
- * stored, as a system read does: the rows are its own write, admitted by its grant.
+ * stored, as a system read does: the rows are its own write, admitted by its grant. As every read's, a row carries its
+ * audit columns; a change's `set`, what was sent, carries none.
  */
 function writerInput(
 	m: EngineManifest,
@@ -69,7 +73,7 @@ function writerInput(
 	input: typeof EffectInput.Type
 ): { readonly changes: Json; readonly event: EffectEvent } {
 	const output = viewOutput(m, a, model);
-	const keep = a.admin || output === undefined ? undefined : new Set(['id', 'revision', ...exposed(m, model, model, model, output)]);
+	const keep = a.admin || output === undefined ? undefined : new Set([...SYSTEM_COLUMNS, ...exposed(m, model, model, model, output)]);
 	// stored images keep int8 and numeric cells as exact text; the body reads them as the read compiler's wire values
 	const columns = new Map([...(catalog_of(m).models.get(model)?.fields.values() ?? [])]
 		.filter((field) => field.arms === undefined).map((field) => [field.column, field]));
@@ -79,9 +83,11 @@ function writerInput(
 			const field = columns.get(column);
 			return [column, field === undefined ? value : storedWireValue(field, value) ?? value];
 		}));
+	const sent = (set: RowData): RowData =>
+		Object.fromEntries(Object.entries(shown(set)).filter(([field]) => !STAMPS.has(field)));
 	const changes = input.changes.map((change) => ({
 		before: change.before === null ? null : shown(change.before),
-		set: shown(change.set),
+		set: sent(change.set),
 		after: change.after === null ? null : shown(change.after)
 	}));
 	const event = input.event.kind === 'write' ? input.event : {

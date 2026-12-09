@@ -14,8 +14,8 @@ import { Logs } from '../src/engine/ports.ts';
 import { Telemetry } from '../src/engine/services.ts';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
 import { TestDb } from '../../fuselage-cli/src/test/database.ts';
-import type { ReadIR } from '../src/protocol/reads.ts';
-import { read_history } from '../src/engine/query/history.ts';
+import { read_engine } from '../src/engine/query/engine.ts';
+import { read_histories } from '../src/engine/query/history.ts';
 import type { StepsSnapshot, WriteEngine } from '../src/engine/write/act.ts';
 import { restorePreview, restoreRecord, type RestoreTarget } from '../src/engine/write/restore.ts';
 import { admin, arm, authority, delete_arm, grants, NOW, TODAY, write_arm } from './write-fixture.ts';
@@ -378,25 +378,23 @@ describe('engine/query: history', () => {
 		output?: string
 	) {
 		const { db } = yield* P2Fixture;
-		const selector =
-			at === undefined
-				? undefined
-				: 'revision' in at
-					? ({ _tag: 'Revision', revision: at.revision } satisfies NonNullable<
-							Extract<ReadIR, { kind: 'history' }>['at']
-						>)
-					: ({ _tag: 'Before', before: at.before } satisfies NonNullable<
-							Extract<ReadIR, { kind: 'history' }>['at']
-						>);
-		const answer = yield* read_history(
+		const [answer] = yield* read_histories(
 			db,
 			viewed,
 			{
-				kind: 'history',
 				model: 'orders',
-				id,
-				...(selector === undefined ? {} : { at: selector }),
-				...(output === undefined ? {} : { output })
+				output,
+				records: [
+					{
+						id,
+						at:
+							at === undefined
+								? undefined
+								: 'revision' in at
+									? { _tag: 'Revision', revision: at.revision }
+									: { _tag: 'Before', before: at.before }
+					}
+				]
 			},
 			{ as: 'caller', authority: reader },
 			bindings
@@ -421,10 +419,10 @@ describe('engine/query: history', () => {
 		reader: Authority = admin
 	) {
 		const { db } = yield* P2Fixture;
-		const answer = yield* read_history(
+		const [answer] = yield* read_histories(
 			db,
 			viewed,
-			{ kind: 'history', model: 'orders', id, at: { _tag: 'Revision', revision }, full: true },
+			{ model: 'orders', full: true, records: [{ id, at: { _tag: 'Revision', revision } }] },
 			{ as: 'caller', authority: reader },
 			bindings
 		);
@@ -436,16 +434,14 @@ describe('engine/query: history', () => {
 		reader: Authority
 	) {
 		const { db } = yield* P2Fixture;
-		const answer = yield* read_history(
+		const [answer] = yield* read_histories(
 			db,
 			viewed,
 			{
-				kind: 'history',
 				model: 'orders',
-				id,
-				at: { _tag: 'Revision', revision },
 				full: true,
-				output: 'brief'
+				output: 'brief',
+				records: [{ id, at: { _tag: 'Revision', revision } }]
 			},
 			{ as: 'caller', authority: reader },
 			bindings
@@ -514,6 +510,105 @@ describe('engine/query: history', () => {
 				expect(yield* history(id, authority({ orders: grants('orders') }))).toHaveLength(4); // read: true sees a deleted row's
 			}).pipe(Effect.provide(P2FixtureLive))
 	);
+
+	it.effect(
+		'reads many records in one statement batch, each admitted on its own: a live one in scope, a deleted one by an unconditional grant, each cut by its own `at`',
+		() =>
+			Effect.gen(function* () {
+				const { db } = yield* P2Fixture;
+				const desk = yield* order('desk'),
+					chair = yield* order('chair'),
+					lamp = yield* order('lamp');
+				ok((yield* run({ verb: 'update', input: [{ target: desk, set: { note: 'a' } }] })).outcome);
+				ok((yield* run({ verb: 'delete', input: [{ target: lamp }] })).outcome);
+				const revisions = Effect.fnUntraced(function* (reader: Authority) {
+					count.reads = 0;
+					const answers = yield* read_histories(
+						db,
+						viewed,
+						{
+							model: 'orders',
+							records: [
+								{ id: chair },
+								{ id: desk, at: { _tag: 'Revision', revision: 1 } },
+								{ id: 'not-a-record' },
+								{ id: lamp },
+								{ id: desk }
+							]
+						},
+						{ as: 'caller', authority: reader },
+						bindings
+					);
+					expect(count.reads).toBe(1);
+					return (yield* Schema.decodeUnknownEffect(Schema.Array(Schema.Array(HistoryRevision)))(answers)).map(
+						(record) => record.map((r) => r.revision)
+					);
+				});
+				const scoped = authority({
+					orders: grants('orders', {
+						read: {
+							default: {
+								orders: [
+									{
+										...arm({ t: 'in', field: 'title', negated: false, args: ['desk', 'lamp'] }),
+										history: true
+									}
+								]
+							}
+						}
+					})
+				});
+				// the chair is out of scope, and the lamp, once in it, is deleted
+				expect(yield* revisions(scoped)).toEqual([[], [1], [], [], [1, 2]]);
+				expect(yield* revisions(authority({ orders: grants('orders') }))).toEqual([
+					[1],
+					[1],
+					[],
+					[1, 2],
+					[1, 2]
+				]);
+				// no history grant at all: nothing, and no read
+				count.reads = 0;
+				const none = authority({
+					orders: grants('orders', { read: { default: { orders: [arm()] } } })
+				});
+				expect(
+					yield* read_histories(
+						db,
+						viewed,
+						{ model: 'orders', full: true, records: [{ id: desk }] },
+						{ as: 'caller', authority: none },
+						bindings
+					)
+				).toEqual([null]);
+				expect(count.reads).toBe(0);
+			}).pipe(Effect.provide(P2FixtureLive))
+	);
+
+	it.effect('answers a batch\'s history reads of one model, output and fold in one read', () =>
+		Effect.gen(function* () {
+			const { db } = yield* P2Fixture;
+			const desk = yield* order('desk'),
+				chair = yield* order('chair');
+			count.reads = 0;
+			const answers = yield* read_engine({ db, manifest }).run(
+				[
+					{ kind: 'history', model: 'orders', id: desk },
+					{ kind: 'history', model: 'orders', id: chair, at: { _tag: 'Revision', revision: 1 } },
+					{ kind: 'history', model: 'orders', id: chair, full: true }
+				],
+				{ as: 'caller', authority: admin },
+				bindings
+			);
+			// the revisions of both together, the folded row apart
+			expect(count.reads).toBe(2);
+			expect(answers).toEqual([
+				[expect.objectContaining({ revision: 1 })],
+				[expect.objectContaining({ revision: 1 })],
+				expect.objectContaining({ id: chair, revision: 1, title: 'chair' })
+			]);
+		}).pipe(Effect.provide(P2FixtureLive))
+	);
 });
 
 describe('engine/write: per-record restore', () => {
@@ -557,13 +652,13 @@ describe('engine/write: per-record restore', () => {
 	const history = Effect.fnUntraced(function* (id: string, model = 'orders') {
 		const { db } = yield* P2Fixture;
 		return yield* Schema.decodeUnknownEffect(Schema.Array(HistoryRevision))(
-			yield* read_history(
+			(yield* read_histories(
 				db,
 				manifest,
-				{ kind: 'history', model, id },
+				{ model, records: [{ id }] },
 				{ as: 'caller', authority: admin },
 				bindings
-			)
+			))[0]
 		);
 	});
 	const fields = (p: { changes: readonly { field: string }[] }) => p.changes.map((c) => c.field);

@@ -1,16 +1,19 @@
 import {
+	Array as Arr,
 	Cause,
 	Clock,
 	Context,
 	Deferred,
 	Effect,
 	Exit,
+	Latch,
 	Layer,
 	Option,
 	Queue,
 	Result,
 	Schema,
 	Scope,
+	Semaphore,
 	Stream
 } from 'effect';
 import { actor_id, actor_ref } from '../access/actor.ts';
@@ -19,7 +22,7 @@ import { grantedArms, historyArms, operand_value, viewOutput } from '../access/a
 import type { EngineManifest } from '../manifest.ts';
 import { bindingsAt } from '../query/reader.ts';
 import { readTargets } from '../query/engine.ts';
-import { Live, Manifest, Reads, type LiveView } from '../services.ts';
+import { Live, Manifest, Reads, type LiveView, type RowJudge } from '../services.ts';
 import type { Json } from '../../decl/values.ts';
 import {
 	argument_list,
@@ -29,8 +32,9 @@ import {
 	type SelectIR
 } from '@norbital-ai/store';
 import { canonical, sha256_hex } from '@norbital-ai/store/hash';
-import type { Frame, LiveErrorCode, PatchOp } from '../../protocol/wire.ts';
+import { wire_error, type Frame, type LiveErrorCode, type PatchOp } from '../../protocol/wire.ts';
 import { PatchOps } from '../../protocol/schema.ts';
+import { JUDGED_ROWS, answered_rows, ids_by_root } from '../../protocol/record-contracts.ts';
 import type { Authority, Bindings, Captured } from '../contracts.ts';
 import type { ReadIR } from '../../protocol/reads.ts';
 import { FuselageError } from '../../protocol/errors.ts';
@@ -62,7 +66,12 @@ export const LiveHubDeltaHook = Context.Reference<
 	((captured: readonly Captured[]) => void) | undefined
 >('fuselage/LiveHubDeltaHook', { defaultValue: () => undefined });
 
-type View = Omit<LiveView, 'known'> & {
+/** A view's rows being judged: each row as it stood when last judged, and the queue waking its fiber. */
+type Judging = RowJudge & {
+	readonly judged: Map<string, Json>;
+	readonly wake: Queue.Queue<void>;
+};
+type View = Omit<LiveView, 'known' | 'permissions'> & {
 	id: string;
 	known?: string | undefined;
 	plan: ViewPlan;
@@ -72,12 +81,14 @@ type View = Omit<LiveView, 'known'> & {
 	valueBytes: number;
 	value: Json | undefined;
 	arrivalsAfter: number | undefined;
+	permissions: Judging | undefined;
 	conservative?: true;
 };
 type Conn = {
 	id: string;
 	authority: Authority;
-	send(frame: Frame): Effect.Effect<void>;
+	/** Queues the frame; `taken` runs once the connection's stream takes it, on its way to the client. */
+	send(frame: Frame, taken?: () => void): Effect.Effect<void>;
 	end(discard: boolean): void;
 	views: Map<string, View>;
 	scope: Scope.Closeable;
@@ -102,6 +113,10 @@ type SnapshotEntry = {
 const utf8 = new TextEncoder();
 const bytesOf = (text: string) => utf8.encode(text).byteLength;
 const carried = Schema.is(PatchOps);
+/** The longest one of its statements waits for the reads in flight. */
+const JUDGE_WAIT = '100 millis';
+/** A few turns of the event loop: the frame a pass follows is written to its connection before the pass starts. */
+const written = Effect.repeat(Effect.yieldNow, { times: 5 });
 
 const isActorPrivate = (item: ReadIR): boolean => {
 	if (item.kind === 'request')
@@ -110,6 +125,7 @@ const isActorPrivate = (item: ReadIR): boolean => {
 		);
 	if (
 		item.kind === 'inbox' ||
+		item.kind === 'approvals' ||
 		item.kind === 'conversations' ||
 		item.kind === 'transcript' ||
 		item.kind === 'runs'
@@ -349,12 +365,41 @@ export const liveHub = (
 			>();
 			const conns = new Map<string, Conn>();
 			const byModel = new Map<string, Map<View, Conn>>();
+			// the views whose rows are edited through a parent, by it
+			const byParent = new Map<string, Map<View, Conn>>();
+			const parentOf = (view: View) => {
+				const parent = view.permissions?.parent;
+				return parent === undefined ? undefined : `${parent.model}\u0000${parent.id}`;
+			};
+			// Judging is the cell's background work: one pass at a time, each of its statements waiting until no view's read
+			// is in flight (or `JUDGE_WAIT`, under reads that never pause).
+			const judging = yield* Semaphore.make(1);
+			const quiet = yield* Latch.make(true);
+			const give_way = Effect.asVoid(Effect.timeoutOption(quiet.await, JUDGE_WAIT));
+			let reading = 0;
+			const read_first = <A, E, R>(read: Effect.Effect<A, E, R>) =>
+				Effect.acquireUseRelease(
+					Effect.sync(() => {
+						reading++;
+						quiet.closeUnsafe();
+					}),
+					() => read,
+					() =>
+						Effect.sync(() => {
+							if (--reading === 0) quiet.openUnsafe();
+						})
+				);
 			const index = (conn: Conn, view: View) => {
 				for (const model of view.plan.models) {
 					const views = byModel.get(model) ?? new Map<View, Conn>();
 					views.set(view, conn);
 					byModel.set(model, views);
 				}
+				const parent = parentOf(view);
+				if (parent === undefined) return;
+				const views = byParent.get(parent) ?? new Map<View, Conn>();
+				views.set(view, conn);
+				byParent.set(parent, views);
 			};
 			const unindex = (view: View) => {
 				for (const model of view.plan.models) {
@@ -362,6 +407,10 @@ export const liveHub = (
 					views?.delete(view);
 					if (views?.size === 0) byModel.delete(model);
 				}
+				const parent = parentOf(view);
+				const views = parent === undefined ? undefined : byParent.get(parent);
+				views?.delete(view);
+				if (parent !== undefined && views?.size === 0) byParent.delete(parent);
 			};
 			let v = 0,
 				routed = 0,
@@ -495,8 +544,17 @@ export const liveHub = (
 			const known = view.known;
 			view.known = undefined;
 			if (unchanged) return;
+			// the rows go first: their permissions are judged once their frame is on its way
+			const { permissions } = view;
+			const send = (frame: Frame) =>
+				conn.send(
+					frame,
+					permissions === undefined
+						? undefined
+						: () => void Queue.offerUnsafe(permissions.wake, undefined)
+				);
 			if (reusable && known !== undefined) {
-				yield* conn.send({ t: 'same', view: view.id, v: routed, known });
+				yield* send({ t: 'same', view: view.id, v: routed, known });
 				return;
 			}
 			if (delta !== undefined) {
@@ -510,14 +568,14 @@ export const liveHub = (
 				// Compare delta wire size against tracked `view.valueBytes` (+ frame header) without serializing the full image.
 				const answerBound = view.valueBytes + bytesOf(view.id) + 40;
 				if (bytesOf(JSON.stringify(deltaFrame)) <= answerBound) {
-					yield* conn.send(deltaFrame);
+					yield* send(deltaFrame);
 					return;
 				}
 			}
 			// a re-read reaches the client as the rows it changed, by id, whenever those ops are no larger than the value
 			const ops = text === null || previous === undefined ? undefined : patch.imageOps(previous, value);
 			if (text !== null && ops !== undefined && carried(ops) && bytesOf(JSON.stringify(ops)) <= bytesOf(text)) {
-				yield* conn.send({
+				yield* send({
 					t: 'delta',
 					view: view.id,
 					v: routed,
@@ -526,7 +584,7 @@ export const liveHub = (
 				});
 				return;
 			}
-			yield* conn.send({
+			yield* send({
 				t: 'answer',
 				view: view.id,
 				v: routed,
@@ -593,7 +651,7 @@ export const liveHub = (
 				const snapshots = new Map<string, ReadSnapshot>();
 				const values = yield* reader
 					.run(items, { as: 'caller', authority: conn.authority }, b)
-					.pipe(Effect.provideService(ReadSnapshots, snapshots));
+					.pipe(Effect.provideService(ReadSnapshots, snapshots), read_first);
 				if (values.length !== items.length)
 					return yield* Effect.fail(
 						FuselageError.make(
@@ -750,13 +808,42 @@ export const liveHub = (
 				unindex(view);
 				retained -= view.bytes;
 				conn.views.delete(id);
+				if (view.permissions !== undefined) Queue.shutdownUnsafe(view.permissions.wake);
 			});
+		/** Judges the view's rows that changed since they were judged, and sends what each pass answers. */
+		const judgeRows = Effect.fn('Live.judge')(function* (conn: Conn, id: string) {
+			const view = conn.views.get(id);
+			const asked = view?.permissions;
+			if (view === undefined || asked === undefined) return;
+			const rows = answered_rows(view.value);
+			const present = new Set(rows.map(({ key }) => key));
+			for (const key of asked.judged.keys()) if (!present.has(key)) asked.judged.delete(key);
+			const changed = rows.filter(({ key, row }) => {
+				const before = asked.judged.get(key);
+				return before === undefined || (before !== row && !same(before, row));
+			});
+			for (const pass of Arr.chunksOf(changed, JUDGED_ROWS)) {
+				const judged = yield* judging.withPermit(
+					Effect.result(asked.judge(ids_by_root(pass), conn.authority, give_way))
+				);
+				if (conn.views.get(id)?.permissions !== asked) return;
+				if (Result.isFailure(judged)) {
+					// the rows stay unjudged: the view's next change judges them again
+					yield* Effect.logWarning('A view’s record permissions could not be judged.', judged.failure);
+					yield* conn.send({ t: 'unjudged', view: id, ...wire_error(judged.failure).body.error });
+					return;
+				}
+				for (const { key, row } of pass) asked.judged.set(key, row);
+				yield* conn.send({ t: 'permissions', view: id, rows: judged.success });
+			}
+		});
 		const disconnect = Effect.fn('Live.disconnect')(function* (id: string, discard = false) {
 			const conn = conns.get(id);
 			if (conn === undefined) return;
 			for (const view of conn.views.values()) {
 				unindex(view);
 				retained -= view.bytes;
+				if (view.permissions !== undefined) Queue.shutdownUnsafe(view.permissions.wake);
 			}
 			conn.views.clear();
 			conns.delete(id);
@@ -809,6 +896,12 @@ export const liveHub = (
 			for (const entry of batch)
 				for (const [view, conn] of byModel.get(entry.captured.model) ?? [])
 					work(conn, view).captured.push(entry);
+			for (const { captured } of batch)
+				for (const { permissions } of byParent.get(`${captured.model}\u0000${captured.id}`)?.keys() ?? [])
+					if (permissions !== undefined) {
+						permissions.judged.clear();
+						Queue.offerUnsafe(permissions.wake, undefined);
+					}
 			const arrivals = (view: View): readonly Json[] | undefined => {
 				const after = view.arrivalsAfter;
 				return after === undefined
@@ -1043,9 +1136,10 @@ export const liveHub = (
 			connect: (authority) =>
 				Stream.unwrap(
 					Effect.gen(function* () {
-						const frames = yield* Queue.dropping<{ frame: Frame; bytes: number }, Cause.Done>(
-							LIVE.connectionFrames
-						);
+						const frames = yield* Queue.dropping<
+							{ frame: Frame; bytes: number; taken: (() => void) | undefined },
+							Cause.Done
+						>(LIVE.connectionFrames);
 						let queuedBytes = 0;
 						const scope = yield* Scope.fork(generation);
 						const id = `c${++n}`;
@@ -1054,12 +1148,12 @@ export const liveHub = (
 							authority,
 							views: new Map(),
 							scope,
-							send: (frame) =>
+							send: (frame, taken) =>
 								Effect.suspend(() => {
 									const bytes = bytesOf(JSON.stringify(frame));
 									if (
 										queuedBytes + bytes > LIVE.connectionQueueBytes ||
-										!Queue.offerUnsafe(frames, { frame, bytes })
+										!Queue.offerUnsafe(frames, { frame, bytes, taken })
 									)
 										// A skipped delta would invalidate every later one. Reconnect for a new snapshot.
 										return disconnect(id, true);
@@ -1079,8 +1173,9 @@ export const liveHub = (
 						yield* conn.send({ t: 'hello', conn: id, v: routed });
 						yield* Effect.addFinalizer(() => disconnect(id));
 						return Stream.fromQueue(frames).pipe(
-							Stream.map(({ frame, bytes }) => {
+							Stream.map(({ frame, bytes, taken }) => {
 								queuedBytes -= bytes;
+								taken?.();
 								return frame;
 							})
 						);
@@ -1107,8 +1202,14 @@ export const liveHub = (
 						)
 					);
 				yield* drop(conn, id);
+				const asked = view.permissions;
 				const state: View = {
-					...view,
+					read: view.read,
+					known: view.known,
+					permissions:
+						asked === undefined
+							? undefined
+							: { ...asked, judged: new Map<string, Json>(), wake: yield* Queue.sliding<void>(1) },
 					id,
 					plan,
 					snapshots: new Map<string, ReadSnapshot>(),
@@ -1120,6 +1221,12 @@ export const liveHub = (
 				};
 				conn.views.set(id, state);
 				index(conn, state);
+				const { permissions } = state;
+				if (permissions !== undefined)
+					yield* Stream.fromQueue(permissions.wake).pipe(
+						Stream.runForEach(() => Effect.andThen(written, judgeRows(conn, id))),
+						Effect.forkIn(conn.scope)
+					);
 				const at = v;
 				const b = yield* bindings;
 				syncToday(b.today);
@@ -1184,6 +1291,10 @@ export const liveHub = (
 					unindex(previous);
 					const view: View = {
 						...previous,
+						permissions:
+							previous.permissions === undefined
+								? undefined
+								: { ...previous.permissions, judged: new Map<string, Json>() },
 						value: undefined,
 						known: undefined,
 						snapshots: new Map<string, ReadSnapshot>(),

@@ -34,7 +34,7 @@ import { TenantDb, type TenantDbShape } from '../../fuselage/src/engine/db/tenan
 import { TestDb } from '../src/test/database.ts';
 import type { EngineManifest } from '../../fuselage/src/engine/manifest.ts';
 import { manifest } from '../../fuselage/tests/engine-fixture.ts';
-import { read_history } from '../../fuselage/src/engine/query/history.ts';
+import { read_histories } from '../../fuselage/src/engine/query/history.ts';
 import { HistorySnapshotSchema } from '../../fuselage/src/protocol/record-contracts.ts';
 
 const initial: EngineManifest = {
@@ -401,19 +401,13 @@ describe('committed workspace migrations', () => {
 					]);
 					yield* apply_migrations(db, next, bundle);
 					const snapshot = yield* Schema.decodeUnknownEffect(HistorySnapshotSchema)(
-						yield* read_history(
+						(yield* read_histories(
 							db,
 							next,
-							{
-								kind: 'history',
-								model: 'entry',
-								id: ID,
-								at: { _tag: 'Revision', revision: 1 },
-								view: true
-							},
+							{ model: 'entry', view: true, records: [{ id: ID, at: { _tag: 'Revision', revision: 1 } }] },
 							{ as: 'workspace' },
 							{ now: '2026-11-03T00:00:00.000Z', today: '2026-11-03', tz: 'UTC' }
-						)
+						))[0]
 					);
 					expect(snapshot.values.name).toBe('Before migration');
 					expect(snapshot.compatible.title).toBe('Before migration');

@@ -68,6 +68,16 @@ ctx
 	);
 // @ts-expect-error P6 an operand of the wrong kind
 ctx.query({ orders: { where: { due: { gte: 5 } } } });
+// permissions ride with a read that asks for them, and only with one that does
+const judged = ctx.query({ orders: { fields: ['note'], limit: 1 } }, { permissions: true });
+is<Eq<NonNullable<typeof judged.current>['orders']['rows'][number]['note'], string | null>>();
+judged.permissions.rows['orders']?.[order.id]?.update.allowed;
+ctx.query({ orders: {} }, { permissions: { parent: { model: 'customers', id: customer, relation: 'orders' } } });
+// @ts-expect-error a read that did not ask carries none
+void ctx.query({ orders: {} }).permissions;
+// the approval list is a live read like any other
+const requests: readonly { readonly id: string }[] | undefined = ctx.approvals.list({ model: 'orders' }).current;
+void requests;
 // @ts-expect-error P7 an unknown root
 ctx.query({ nope: {} });
 const live = ctx.query({ customers: {} });

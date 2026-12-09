@@ -4539,6 +4539,42 @@ describe('approvals, record history and the audit trail', () => {
 			});
 			})
 	);
+	it.effect("a root's record histories are read in one call", () =>
+		Effect.gen(function* () {
+			const native = yield* ctx();
+			const batches: Parameters<ToolContext['engine']['read']>[0][] = [];
+			const x = yield* ctx(
+				{ authority: member({ admin: true }) },
+				{
+					read: (batch, reader, bindings, from) => {
+						batches.push(batch);
+						return native.engine.read(batch, reader, bindings, from);
+					}
+				}
+			);
+			// each its own turn, as above
+			const ids = yield* Effect.forEach(['histories one', 'histories two'], (turn) =>
+				Effect.flatMap(ctx({ turn, authority: member({ admin: true }) }), created)
+			);
+			expect(ids).toHaveLength(2);
+			batches.length = 0;
+			expect(
+				yield* result(x, 'read', { request: { tasks: { where: { id: { in: ids } }, history: true } } })
+			).toMatchObject({
+				result: {
+					tasks: {
+						rows: expect.arrayContaining(
+							ids.map((id) =>
+								expect.objectContaining({ id, $history: [expect.objectContaining({ revision: 1 })] })
+							)
+						)
+					}
+				}
+			});
+			const histories = batches.filter((batch) => batch.some((ir) => ir.kind === 'history'));
+			expect(histories.map((batch) => batch.length)).toEqual([2]);
+		})
+	);
 	it.effect(
 		'approvals are judged by whether the person reads the record, as their own screens are',
 		() =>
@@ -4547,8 +4583,8 @@ describe('approvals, record history and the audit trail', () => {
 				const seen: boolean[] = [];
 				const approvals: Partial<AgentEngine['approvals']> = {
 				list: (_filter, _authority, readable) =>
-					Effect.map(readable('tasks', id), (can) => {
-						seen.push(can);
+					Effect.map(readable([['tasks', id]]), (can) => {
+						seen.push(...can);
 						return [];
 					}),
 				view: () => Effect.succeed(Option.none())

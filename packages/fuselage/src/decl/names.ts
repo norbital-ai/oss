@@ -562,7 +562,11 @@ export type RowApproval = {
 	/** The request deletes this row: it stays, marked, until the approving decision deletes it. */
 	readonly pending_delete?: true;
 };
-/** Where a row's latest change stands with one write sync (`$sync.<name>`): queued, acknowledged, or refused with `message`. */
+/**
+ * Where a row's latest change stands with one write sync (`$sync.<name>`), absent before its first change: across the
+ * sync's connections, refused (`failed`, with `message`) before waiting (`pending`) before acknowledged (`ok`). A read's
+ * root filters on it: `{ where: { $sync: { <name>: { status: { eq: 'failed' } } } } }`.
+ */
 type SyncState = {
 	readonly status: 'pending' | 'ok' | 'failed';
 	readonly message?: string;

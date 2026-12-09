@@ -12,7 +12,7 @@ import { Effect } from 'effect';
 import './dom.ts';
 import assert from 'node:assert/strict';
 import type { Json } from '@norbital-ai/store';
-import type { RecordCapabilities, RecordParentContext } from '../src/record/types.ts';
+import type { PermissionScope, RecordCapabilities, RecordParentContext } from '../src/record/types.ts';
 import type { KindsHost, ChildInput } from '../src/kinds/context.ts';
 import { it } from '@effect/vitest';
 const { flushSync, mount, tick, unmount } = await import('svelte');
@@ -257,18 +257,11 @@ it.live('a grid on its own, outside any record, edits through the child model: i
 );
 
 it.live(
-	'parent-only row editing requests native capabilities through its original parent revision',
+	'parent-only row editing is judged through its parent, for every answer of its rows',
 	() =>
 		Effect.gen(function* () {
 			const { fuselage, script, capabilities, acts } = yield* browser(fixture);
 			const contexts: (RecordParentContext | undefined)[] = [];
-			let parentRevision = 3;
-			const act = script.act;
-			script.act = (body, key) => {
-				const { callable, input } = single_act(body);
-				parentRevision = 4;
-				return act(body, key);
-			};
 			const original = capabilities;
 			script.capabilities = (model, id, parent) => {
 				const result = original(model, id);
@@ -276,8 +269,7 @@ it.live(
 				contexts.push(parent);
 				return parent?.model === 'jobs' &&
 					parent.id === 'j1' &&
-					parent.relation === 'lines' &&
-					parent.revision === parentRevision
+					parent.relation === 'lines'
 					? result
 					: {
 							...result,
@@ -319,8 +311,9 @@ it.live(
 				yield* browser(() => settle());
 				required(button(element<HTMLElement>(target, '[data-record-foot]'), 'Save')).click();
 				yield* browser(() => settle());
-				assert.ok(contexts.some((parent) => parent?.revision === 3 && parent.relation === 'lines'));
-				assert.ok(contexts.some((parent) => parent?.revision === 4 && parent.relation === 'lines'));
+				assert.ok(contexts.length > 0);
+				for (const parent of contexts)
+					assert.deepEqual(parent, { model: 'jobs', id: 'j1', relation: 'lines' });
 				assert.deepEqual(
 					jsonRecord(
 						jsonRecord(jsonRecord(required(jsonArray(required(acts[0]).input)[0])).set).lines
@@ -335,7 +328,7 @@ it.live(
 		})
 );
 
-it.live('every listed row reads its permissions in the same request, under the parent once', () =>
+it.live("the rows' permissions come with the read that lists them, under the parent, and never hold it back", () =>
 	Effect.gen(function* () {
 		const { fuselage, script } = yield* browser(fixture);
 		script.read = () => ({
@@ -347,11 +340,18 @@ it.live('every listed row reads its permissions in the same request, under the p
 			})),
 			next: null
 		});
-		const asked: (readonly string[])[] = [];
-		const native = required(fuselage.record_capabilities);
-		fuselage.record_capabilities = (model, ids, parent) => {
-			if (model === 'lines') asked.push(ids);
-			return native(model, ids, parent);
+		const scopes: PermissionScope[] = [];
+		const native = required(fuselage.permitted_query);
+		fuselage.permitted_query = (request, scope) => {
+			if (Object.hasOwn(request, 'lines')) scopes.push(scope);
+			return native(request, scope);
+		};
+		// the lines' permissions stay out until the rows have shown
+		const judged = Promise.withResolvers<void>();
+		const permit = required(script.capabilities);
+		script.capabilities = async (model, id, parent) => {
+			if (model === 'lines') await judged.promise;
+			return permit(model, id, parent);
 		};
 		const target = document.body.appendChild(document.createElement('div'));
 		const app = mount(Harness, {
@@ -368,8 +368,12 @@ it.live('every listed row reads its permissions in the same request, under the p
 			yield* browser(() => settle());
 			required(button(target, 'Edit')).click();
 			yield* browser(() => settle());
-			assert.ok(asked.length > 0);
-			for (const ids of asked) assert.deepEqual(ids, ['l1', 'l2', 'l3']);
+			for (const scope of scopes)
+				assert.deepEqual(scope, { parent: { model: 'jobs', id: 'j1', relation: 'lines' } });
+			assert.ok(scopes.length > 0);
+			assert.ok(target.querySelectorAll('[data-child-grid] [role=status]').length >= 3);
+			judged.resolve();
+			yield* browser(() => settle());
 			const amounts = [
 				...target.querySelectorAll<HTMLInputElement>('[data-child-grid] [data-field=amount] input')
 			];

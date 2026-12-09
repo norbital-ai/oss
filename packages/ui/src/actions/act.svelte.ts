@@ -1,5 +1,5 @@
 import { Effect, Predicate } from 'effect';
-import type { ActFailure, UiContext } from '../client/contract.js';
+import type { ActFailure, OutcomeFeedback, ReadError, UiContext } from '../client/contract.js';
 import { fuselage_of } from '../client/context.js';
 import { fork } from '../effect/index.js';
 import { notify } from './outcome.js';
@@ -8,16 +8,21 @@ import { notify } from './outcome.js';
 const held = (value: unknown): value is { kind: 'pending_approval' | 'running' } =>
 	Predicate.hasProperty(value, 'kind') && (value.kind === 'pending_approval' || value.kind === 'running');
 
-const failed = (error: ActFailure) =>
-	error._tag === 'ActRefused' || error._tag === 'ProtocolFailed'
-		? { kind: 'refused' as const, message: error.message }
-		: { kind: error._tag === 'ActConflict' ? ('conflict' as const) : ('unknown' as const) };
+/** A run's typed failure in the shared words: a refusal's or failed request's own message, else a conflict or unknown. */
+const failed = (error: ActFailure | ReadError): OutcomeFeedback =>
+	error._tag === 'ActConflict'
+		? { kind: 'conflict' }
+		: error._tag === 'ActUnknown'
+			? { kind: 'unknown' }
+			: { kind: 'refused', message: error.message };
 
 /**
  * A page's writes in one call each (call it while the component initializes): `const save = use_act(ctx)`, then
- * `save.run(ctx.act({ … }), { saved, then })`. `pending` is true while one runs; a run asked for meanwhile is dropped,
- * never queued, so a repeated click writes once (disable its control on `pending`). The commit, the hold or the typed
- * failure is toasted in the shared words (`saved` replaces "Saved"); `then` receives the success. A fiber ends with the
+ * `save.run(ctx.act({ … }), { saved, then, catch })`. The effect may be a whole chain (an upload, its write, a
+ * follow-up): `pending` is true until all of it ends; a run asked for meanwhile is dropped, never queued, so a
+ * repeated click writes once (disable its control on `pending`). The commit, the hold or the typed failure is toasted
+ * in the shared words (`saved` replaces "Saved"), then `then` receives the success or `catch` the failure: a refusal, a
+ * conflict, an unknown outcome, or a request of the chain (an upload, a read) that failed. A fiber ends with the
  * mounted edge.
  */
 export function use_act(ctx: UiContext) {
@@ -26,9 +31,13 @@ export function use_act(ctx: UiContext) {
 		get pending() {
 			return pending;
 		},
-		run<A, E extends ActFailure>(
+		run<A, E extends ActFailure | ReadError>(
 			effect: Effect.Effect<A, E>,
-			options: { readonly saved?: string; readonly then?: (success: A) => void } = {}
+			options: {
+				readonly saved?: string;
+				readonly then?: (success: A) => void;
+				readonly catch?: (failure: E) => void;
+			} = {}
 		): void {
 			if (pending) return;
 			const fuselage = fuselage_of(ctx);
@@ -46,7 +55,12 @@ export function use_act(ctx: UiContext) {
 							options.then?.(success);
 						})
 					),
-					Effect.catch((error: E) => Effect.sync(() => notify(fuselage, failed(error)))),
+					Effect.catch((error: E) =>
+						Effect.sync(() => {
+							notify(fuselage, failed(error));
+							options.catch?.(error);
+						})
+					),
 					Effect.ensuring(
 						Effect.sync(() => {
 							pending = false;

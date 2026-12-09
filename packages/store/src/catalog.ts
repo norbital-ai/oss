@@ -233,6 +233,8 @@ export type ModelInfo = {
 	/** `search.semantic`: the platform embedding `fus_embedding`, the model class that fills it, and its width. */
 	semantic?: { model: string; dim: number; fields: readonly string[] };
 	indexes: { readonly [name: string]: IndexInfo };
+	/** Its write syncs, each by the `sys_outbox.sync` its deliveries carry. */
+	syncs: { readonly [name: string]: string };
 };
 /** A polymorphic model/id link whose target supplies the current label and its existing text index. */
 export type LabelLink = {
@@ -467,7 +469,9 @@ export const CatalogTable = Schema.Struct({
 		text: Schema.optional(CatalogStrings),
 		indexes: Schema.optional(Schema.Record(Schema.String, CatalogIndex)),
 		semantic: Schema.optional(Schema.Struct({ model: Schema.String, dim: Schema.Number, fields: Schema.optional(CatalogStrings) }))
-	}))
+	})),
+	/** Its write syncs, each by the `sys_outbox.sync` its deliveries carry. */
+	syncs: Schema.optional(Schema.Record(Schema.String, Schema.String))
 });
 export type CatalogTable = typeof CatalogTable.Type;
 /** The data the catalog consumes of a schema; unrelated storage metadata remains with its owner. */
@@ -734,6 +738,7 @@ export function catalog_of(
 					...(spec?.label_link === undefined ? {} : { label_link: spec.label_link }),
 					...(record_label === undefined ? {} : { record_label }),
 					indexes: spec?.search?.indexes ?? {},
+					syncs: spec?.syncs ?? {},
 					...(semantic === undefined
 						? {}
 						: {

@@ -6,12 +6,14 @@ import assert from 'node:assert/strict';
 import { afterEach, it } from '@effect/vitest';
 import { Effect } from 'effect';
 import type { ApprovalView, Outcome } from '../src/client/contract.ts';
+import { format } from '../src/kinds/kind.ts';
 import { element } from './elements.ts';
 import { browser, required, textOf, viewFixture, type ViewScript } from './view-fixture.ts';
 
 const { flushSync, mount, tick, unmount } = await import('svelte');
 const { default: Harness } = await import('./view-harness.svelte');
 const { default: ApprovalPanel } = await import('../src/approval/ApprovalPanel.svelte');
+const { default: Table } = await import('../src/table/Table.svelte');
 const { heldRows, requestTitle } = await import('../src/approval/row.ts');
 const settle = async () => {
 	flushSync();
@@ -611,5 +613,58 @@ it.live('a one-row request shows no held rows and no whole-request line', () =>
 		assert.equal(target.querySelector('[data-view=approval-rows]'), null);
 		assert.equal(target.querySelector('[data-view=approval-applies-all]'), null);
 		assert.deepEqual(decisions(target).map((b) => textOf(b).trim()), ['Approve', 'Reject']);
+	})
+);
+
+it.live("a request's history and the list of requests date it alike, in the workspace's zone", () =>
+	Effect.gen(function* () {
+		// near midnight UTC; the two zones are 25 hours apart, so one of them dates it differently from this machine
+		const at = '2026-12-08T23:59:00Z';
+		const day = (zone?: string) =>
+			format({ kind: 'instant', precision: 'day' }, at, { locale: 'en', ...(zone === undefined ? {} : { zone }) });
+		const zone = day('Pacific/Kiritimati') === day() ? 'Pacific/Pago_Pago' : 'Pacific/Kiritimati';
+		const { fuselage } = yield* browser(() => viewFixture());
+		const target = document.body.appendChild(document.createElement('div'));
+		const base = { fuselage, catalog: {}, zone };
+		const apps = [
+			mount(Harness, {
+				target,
+				props: {
+					...base,
+					part: 'approval',
+					view: ApprovalPanel,
+					props: {
+						requests: [
+							{
+								...request,
+								status: 'Approved',
+								at,
+								log: [entry('request', 'Bob', at), entry('approve', 'Sam', at, { to: 'Approved' })]
+							}
+						]
+					}
+				}
+			}),
+			// the approvals list's column of the same instant
+			mount(Harness, {
+				target,
+				props: {
+					...base,
+					part: 'table',
+					view: Table,
+					props: { of: [{ id: 'r1', at }], columns: [{ field: 'at', kind: { kind: 'instant' } }] }
+				}
+			})
+		];
+		mounted.push(async () => {
+			for (const app of apps) await unmount(app);
+			target.remove();
+		});
+		yield* browser(() => settle());
+		const stamp = format({ kind: 'instant' }, at, { locale: 'en', zone });
+		assert.notEqual(day(zone), day());
+		assert.ok(stamp.startsWith(day(zone)));
+		assert.ok(textOf(element(target, '[data-view=approval-history]')).includes(stamp));
+		assert.ok(textOf(element(target, '[data-table-wide] tbody tr:not([aria-hidden])')).includes(stamp));
 	})
 );

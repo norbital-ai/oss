@@ -79,9 +79,9 @@ export const record_capabilities = Effect.fn('Fuselage.recordCapabilities')(func
 	ids: readonly string[],
 	authority: Authority,
 	bindings: Bindings,
-	readable: (
-		model: string,
-		ids: readonly string[]
+	/** The caller's read of each record (`viewRows`): the row as its generic views show it, or `null`. */
+	viewed: (
+		refs: readonly (readonly [model: string, id: string])[]
 	) => Effect.Effect<readonly (RowData | null)[], EngineError>,
 	parent?: RecordParentContext
 ): Effect.fn.Return<readonly (RecordCapabilities | null)[], EngineError> {
@@ -91,7 +91,7 @@ export const record_capabilities = Effect.fn('Fuselage.recordCapabilities')(func
 		none = ids.map(() => null);
 	if (stored === undefined || (spec === undefined && parent === undefined) || ids.length === 0)
 		return none;
-	const visible = yield* readable(model, ids);
+	const visible = yield* viewed(ids.map((id) => [model, id] as const));
 	const seen = ids.flatMap((id, index) => {
 		const row = visible[index];
 		return row === null || row === undefined ? [] : [{ id, visible: row }];
@@ -135,10 +135,9 @@ export const record_capabilities = Effect.fn('Fuselage.recordCapabilities')(func
 			[parent.id],
 			authority,
 			bindings,
-			readable
+			viewed
 		);
-		if (parentCaps === null || parentCaps === undefined || parentCaps.revision !== parent.revision)
-			return none;
+		if (parentCaps === null || parentCaps === undefined) return none;
 		const permission = parentCaps.fields[parent.relation];
 		if (permission === undefined) return none;
 		path = `${parent.model}.${parent.relation}`;
@@ -235,6 +234,16 @@ export const record_capabilities = Effect.fn('Fuselage.recordCapabilities')(func
 		synced === undefined
 			? []
 			: Object.keys(stored.fields).filter((field) => !synced.local.includes(field));
+	// what the checks answer for each unchanged record, every record read and judged at once
+	const verdicts = Effect.fnUntraced(function* (verb: 'update' | 'delete') {
+		const of = rows.map(({ id }) => [id]);
+		const kinds = yield* opened(probe, authority, bindings, model, verb, of);
+		return new Map(of.map(([id], index) => [id, kinds[index]]));
+	});
+	const updates =
+		nested === undefined && spec?.update !== undefined ? yield* verdicts('update') : undefined;
+	const deletes =
+		nested === undefined && spec?.delete !== undefined ? yield* verdicts('delete') : undefined;
 	const env: EvalEnv = { cat, bindings, authority };
 	const state = stateField(m, model);
 	const stateKind = state === undefined ? undefined : stored.fields[state];
@@ -243,12 +252,7 @@ export const record_capabilities = Effect.fn('Fuselage.recordCapabilities')(func
 			const fk = nested?.fk;
 			const freeLink = nested !== undefined && row[nested.fk] == null && !nested.owned;
 			const deleteDeclared = nested === undefined ? spec?.delete !== undefined : !freeLink;
-			const gate =
-				nested !== undefined
-					? nested.gate
-					: spec?.update === undefined
-						? 'refuse'
-						: yield* opened(probe, authority, bindings, model, 'update', [id]);
+			const gate = nested?.gate ?? updates?.get(id) ?? 'refuse';
 			const parentReasons = nested?.reasons ?? [];
 			const granted = (field: string) =>
 				freeLink
@@ -324,12 +328,7 @@ export const record_capabilities = Effect.fn('Fuselage.recordCapabilities')(func
 			const advice = Object.values(fields);
 			const updateReasons = [...restrictions, ...parentReasons];
 			if (!advice.some((field) => field.writable)) updateReasons.push('no_grant');
-			const deleteGate =
-				nested !== undefined
-					? gate
-					: deleteDeclared
-						? yield* opened(probe, authority, bindings, model, 'delete', [id])
-						: 'refuse';
+			const deleteGate = nested?.gate ?? deletes?.get(id) ?? 'refuse';
 			const deleteReasons = [...restrictions, ...parentReasons];
 			if ((yield* modelLock(env, m, model, row)) !== null) deleteReasons.push('state_locked');
 			if (!deleteDeclared || deleteGate !== 'allow') deleteReasons.push('no_grant');

@@ -36,7 +36,7 @@ import {
 	DEFAULT_OUTPUT
 } from '../catalog.ts';
 import { argument_list, inline_leaf, UNSORTABLE } from '../decode.ts';
-import { ELEMENT, type PathTest } from '../ir.ts';
+import { ELEMENT, SYNC_STATUS, type PathTest, type SyncStatus } from '../ir.ts';
 import { comparable, inverted, json_path, period_test } from './values.ts';
 import { label_expression, label_text_sql } from '../lang/label.ts';
 import { literal as lit, q } from '../sql.ts';
@@ -647,6 +647,9 @@ const searchDoc = Effect.fnUntraced(function* (b: Build, c: ExposureInfo, a: str
 	return parts.length === 0 ? "''::tsvector" : `fus_search_document(${parts.join(" || ' ' || ")})`;
 });
 const OPS = { eq: '=', ne: 'IS DISTINCT FROM', lt: '<', lte: '<=', gt: '>', gte: '>=' } as const;
+/** SQL: the write-sync state (`SYNC_STATUS`) an outbox entry of status `s` gives its row. */
+export const sync_state = (s: string): string =>
+	`(CASE WHEN ${s} = 'acked' THEN 'ok' WHEN ${s} IN ('queued', 'sending') THEN 'pending' ELSE 'failed' END)`;
 /** `Pred` → a boolean SQL expression over alias `a` of model `c`. */
 export const pred: (
 	b: Build,
@@ -868,6 +871,30 @@ export const pred: (
 			case 'json': {
 				const x = yield* col(b, c, a, p.field, lv);
 				return `(${x} @> ${b.bind(JSON.stringify(p.contains), 'jsonb')})`;
+			}
+			case 'sync': {
+				const key = c.model.syncs[p.sync];
+				if (key === undefined) return yield* invalid(`'${c.model.name}' has no write sync '${p.sync}'`);
+				if (p.status.length === 0) return 'false';
+				const id = `${keyAt(b, c, a)}::text`,
+					outbox = b.from('sys_outbox'),
+					sync = b.bind(key, 'text');
+				// the rows a connection's latest entry gives `state`: one hashed scan of the sync's entries, not one per row
+				const given = (state: SyncStatus) => {
+					const o = b.alias(),
+						newer = b.alias();
+					return `${id} IN (SELECT ${o}."record" FROM ${outbox} ${o} WHERE ${o}."sync" = ${sync} AND ${sync_state(`${o}."status"`)} = ${lit(state)} AND NOT EXISTS (SELECT 1 FROM ${outbox} ${newer} WHERE ${newer}."sync" = ${o}."sync" AND ${newer}."instance" = ${o}."instance" AND ${newer}."record" = ${o}."record" AND ${newer}."seq" > ${o}."seq"))`;
+				};
+				// a row's state is the first of SYNC_STATUS given: one of `status`, unless an earlier one outside it is given too
+				const states = p.status.map((state) =>
+					conj(
+						given(state),
+						...SYNC_STATUS.slice(0, SYNC_STATUS.indexOf(state))
+							.filter((s) => !p.status.includes(s))
+							.map((s) => `NOT (${given(s)})`)
+					)
+				);
+				return `(${states.join(' OR ')})`;
 			}
 			case 'one':
 			case 'many':

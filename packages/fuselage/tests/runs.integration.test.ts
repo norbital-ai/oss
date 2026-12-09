@@ -885,23 +885,33 @@ describe('model effects and starts', () => {
 				]);
 				const input = (verb: string) =>
 					effects.find((c) => c.target === `quotes.effect.${verb}`)?.input;
-				// one bulk run per committed batch, each image only the fields the clerk's `titles` output reads
+				// one bulk run per committed batch, each image only the fields the clerk's `titles` output reads, with the
+				// stamps every read carries: when and by whom the row was made and last written
+				const stamped = (updated: number) => ({
+					created_at: iso(at + 17000),
+					created_by: expect.any(String),
+					updated_at: iso(updated),
+					updated_by: expect.any(String)
+				});
+				const made = { ...stamped(at + 17000), id: first, revision: 1, title: 'a' };
+				const changed = { ...stamped(at + 23000), id: first, revision: 2, title: 'b' };
 				expect(input('create')).toEqual(
 					[
-						{ id: first, revision: 1, title: 'a' },
-						{ id: second, revision: 1, title: 'c' }
+						made,
+						{ ...stamped(at + 17000), id: second, revision: 1, title: 'c' }
 					].sort((x, y) => x.id.localeCompare(y.id)).map((after) => ({
 						before: null, set: expect.objectContaining({ title: after.title }), after
 					}))
 				);
 				expect(input('update')).toEqual([{
-					before: { id: first, revision: 1, title: 'a' },
+					before: made,
 					set: expect.objectContaining({ title: 'b' }),
-					after: { id: first, revision: 2, title: 'b' }
+					after: changed
 				}]);
 				expect(input('delete')).toEqual([{
-					before: { id: first, revision: 2, title: 'b' }, set: {}, after: null
+					before: changed, set: {}, after: null
 				}]);
+				// what the writer sent is never the write's own stamps
 				for (const effect of effects) {
 					const changes = Schema.decodeUnknownSync(EffectImages)(effect.input);
 					expect(changes.flatMap((change) => Object.keys(change.set)).every((field) =>

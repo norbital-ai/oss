@@ -1236,11 +1236,16 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 		if ('kind' in admitted) return admitted;
 		const input = admitted[0];
 		if (input === undefined) return yield* Effect.fail(FuselageError.make('internal', 'admission', 'The admitted call has no input.'));
-		return yield* execute(
+		const answer = execute(
 			request.automation,
 			input,
 			triggerOf(request.authority, request.agent ?? request.authority.agent, request.bindings.now)
 		);
+		// a visitor learns that its call failed and how, never what its body threw
+		return yield* request.authority.actor.kind === 'visitor'
+			? Effect.catchTag(answer, 'FuselageError', (error) =>
+					Effect.fail(FuselageError.make(error.code, error.phase, '', error)))
+			: answer;
 	});
 	const call = Effect.fn('Automations.call')(function* (request: AutomationRequest) {
 		const id = yield* newId;

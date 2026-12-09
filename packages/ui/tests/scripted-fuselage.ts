@@ -4,6 +4,8 @@ import { create_fuselage, type Fuselage, type FuselageConfig } from '../../fusel
 import type { EventSourceLike } from '../../fuselage/build/page/stream.js';
 import { view_client } from '../../fuselage/build/page/view-client.js';
 import type { ReadCatalog } from '../../fuselage/build/protocol/read-answer.js';
+import { answered_rows } from '../../fuselage/build/protocol/record-contracts.js';
+import { ApprovalFilter } from '../../fuselage/build/protocol/reads.js';
 import {
 	ActBody,
 	LiveBody,
@@ -16,7 +18,7 @@ import {
 } from '../../fuselage/build/protocol/schema.js';
 import { admitted, committed } from './act-envelope.ts';
 import type { ApprovalView, ViewFuselage } from '../src/client/contract.ts';
-import type { RecordCapabilities } from '../src/record/types.ts';
+import type { RecordCapabilities, RecordParentContext, RecordPermissions } from '../src/record/types.ts';
 
 class Client extends Context.Service<Client, Fuselage>()('ui/tests/ScriptedFuselage') {}
 export type ReadReply = Value | Response | Promise<Value | Response>;
@@ -29,11 +31,13 @@ export type Script = {
 	/** The granted read outputs every model view and answer decodes against. */
 	read_catalog?: ReadCatalog;
 	catalog?: Parameters<typeof view_client>[2];
-	/** The answer for each `id` a capability read asks; a `Response` answers the whole read. */
+	/** The permissions of each row a read that asks for them answers; a `Response` refuses them all. */
 	capabilities?(
-		params: URLSearchParams,
-		id: string
+		model: string,
+		id: string,
+		parent?: RecordParentContext
 	): RecordCapabilities | null | Response | Promise<RecordCapabilities | null | Response>;
+	/** One approval request by `id`, or the list a filter asks (`model`, `record` and `request` repeated, `all`). */
 	approval?(
 		params: URLSearchParams
 	):
@@ -51,6 +55,8 @@ export type Script = {
 	uuid?: () => string;
 };
 const decodeError = Schema.decodeUnknownOption(WireError);
+const decodeJson = Schema.decodeUnknownSync(Schema.Json);
+const decodeJsonText = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
 type Catalog = Parameters<typeof view_client>[2];
 type Level = ReadCatalog[string][string][string];
 
@@ -109,10 +115,58 @@ export async function scriptedFuselage(script: Script) {
 		for (const source of sources)
 			source.onmessage?.(new MessageEvent('message', { data: JSON.stringify(frame) }));
 	};
+	/** A read's answer; the approvals read's is the approval script's. */
+	const replyTo = async (read: WireRead): Promise<Value | Response> => {
+		if (read.m !== 'approvals') return script.answer(read);
+		const filter = Schema.decodeUnknownSync(ApprovalFilter)(read.a[0] ?? {});
+		const params = new URLSearchParams([
+			...(filter.model === undefined ? [] : [['model', filter.model]]),
+			...(filter.records ?? []).map((id) => ['record', id]),
+			...(filter.ids ?? []).map((id) => ['request', id]),
+			...(filter.all === true ? [['all', '1']] : [])
+		]);
+		const listed = (await script.approval?.(params)) ?? [];
+		return listed instanceof Response ? listed : decodeJsonText(JSON.stringify(listed));
+	};
+	/** Each view's rows as last judged: the host judges again only those that changed. */
+	const judged = new Map<string, string>();
+	/** What the host judges of an answer's changed rows, as the read's permission scope asks. */
+	const judge = async (view: string, read: WireRead, value: Value): Promise<RecordPermissions | Response> => {
+		const scope = read.permissions;
+		const permissions: Record<string, Record<string, RecordCapabilities | null>> = {};
+		for (const { key, root, id, row } of answered_rows(decodeJson(value))) {
+			const now = JSON.stringify(row);
+			if (judged.get(`${view}:${key}`) === now) continue;
+			const permission =
+				(await script.capabilities?.(
+					root,
+					id,
+					scope === undefined || scope === true ? undefined : scope.parent
+				)) ?? null;
+			if (permission instanceof Response) return permission;
+			judged.set(`${view}:${key}`, now);
+			(permissions[root] ??= {})[id] = permission;
+		}
+		return permissions;
+	};
+	// one view's passes run in turn, as the host's do
+	const judging = new Map<string, Promise<void>>();
+	const permissions = async (view: string, read: WireRead, value: Value) => {
+		await judging.get(view);
+		const answered = await judge(view, read, value);
+		if (!views.has(view)) return;
+		if (answered instanceof Response)
+			push({ t: 'unjudged', view, code: 'internal', message: answered.statusText });
+		else if (Object.keys(answered).length > 0) push({ t: 'permissions', view, rows: answered });
+	};
 	const answer = async (view: string, read: WireRead) => {
-		const reply = await script.answer(read);
-		if (!(reply instanceof Response))
-			return push({ t: 'answer', view, v: ++version, value: reply });
+		const reply = await replyTo(read);
+		if (!(reply instanceof Response)) {
+			push({ t: 'answer', view, v: ++version, value: reply });
+			// the rows first, and no answer waits for their permissions
+			if (read.permissions !== undefined) judging.set(view, permissions(view, read, reply));
+			return;
+		}
 		const failure = Option.getOrUndefined(decodeError(await reply.json().catch(() => null)));
 		push({
 			t: 'error',
@@ -140,24 +194,12 @@ export async function scriptedFuselage(script: Script) {
 		const request = new Request(input, init);
 		const url = new URL(request.url),
 			path = url.pathname;
-		if (path.endsWith('/record-capabilities')) {
-			const answers = await Promise.all(
-				url.searchParams
-					.getAll('id')
-					.map(async (id) => (await script.capabilities?.(url.searchParams, id)) ?? null)
-			);
-			return (
-				answers.find((answer): answer is Response => answer instanceof Response) ??
-				Response.json({ value: answers })
-			);
-		}
 		if (path.endsWith('/delete-verdict')) {
 			const value = script.delete_verdict?.(url.searchParams.get('model') ?? '', url.searchParams.getAll('id'));
 			return value === undefined ? new Response(null, { status: 404 }) : Response.json({ value });
 		}
 		if (path.endsWith('/approval')) {
-			const value =
-				(await script.approval?.(url.searchParams)) ?? (url.searchParams.has('id') ? null : []);
+			const value = (await script.approval?.(url.searchParams)) ?? null;
 			return value instanceof Response
 				? value
 				: Response.json(value === null ? null : { value });
@@ -180,7 +222,7 @@ export async function scriptedFuselage(script: Script) {
 			const body = Schema.decodeUnknownSync(Schema.fromJsonString(QBody))(text);
 			const answers: Value[] = [];
 			for (const read of body.reads) {
-				const reply = await script.answer(read);
+				const reply = await replyTo(read);
 				if (reply instanceof Response) return reply;
 				answers.push(reply);
 			}
@@ -230,14 +272,14 @@ export async function scriptedFuselage(script: Script) {
 	const native = await runtime.runPromise(Client);
 	const {
 		options: _options,
-		record_capabilities: _capabilities,
 		delete_verdict: _delete_verdict,
 		...core
 	} = native;
+	const { permitted_query, ...views_client } = view_client(core, read_catalog, script.catalog ?? {});
 	const fuselage: ReturnType<typeof view_client> = {
-		...view_client(core, read_catalog, script.catalog ?? {}),
+		...views_client,
 		clock: () => ({ today: '2026-01-02', now: '2026-01-02T03:04:05.000Z' }),
-		...(script.capabilities === undefined ? {} : { record_capabilities: native.record_capabilities }),
+		...(script.capabilities === undefined || permitted_query === undefined ? {} : { permitted_query }),
 		...(script.delete_verdict === undefined ? {} : { delete_verdict: native.delete_verdict }),
 		...(script.t === undefined ? {} : { t: script.t }),
 		...(script.runs === undefined ? {} : { runs: script.runs })

@@ -198,7 +198,7 @@ const needsSql = (p: Pred): boolean =>
 
 const evalMem = (env: EvalEnv, model: string, rows: readonly RowData[], predAt: (i: number) => Pred) =>
 	Effect.try({
-		try: () => rows.findIndex((row, i) => !evaluate(env, model, predAt(i), row)),
+		try: () => rows.map((row, i) => evaluate(env, model, predAt(i), row)),
 		catch: (e) => (e instanceof FuselageError ? e : FuselageError.make('invalid', 'decode', String(e)))
 	});
 
@@ -233,6 +233,7 @@ const predTables = (
 	}
 };
 
+/** Which of `rows` satisfy `pred`, in order. */
 const evalWriteWhere = Effect.fnUntraced(function* (
 	cat: Catalog,
 	db: TenantDb,
@@ -243,8 +244,8 @@ const evalWriteWhere = Effect.fnUntraced(function* (
 	pred: Pred,
 	rows: readonly RowData[],
 	reads?: { readonly tables: Set<string>; readonly fingerprints: Fingerprint[] }
-): Effect.fn.Return<number, EngineError> {
-	if (rows.length === 0) return -1;
+): Effect.fn.Return<readonly boolean[], EngineError> {
+	if (rows.length === 0) return [];
 	const env: EvalEnv = { cat, bindings: b, authority: auth };
 	if (!needsSql(pred)) return yield* evalMem(env, model, rows, () => pred);
 	const match = Effect.fnUntraced(function* (table: string, ids: readonly string[], p: Pred) {
@@ -270,7 +271,7 @@ const evalWriteWhere = Effect.fnUntraced(function* (
 	if (verb !== 'create') {
 		const ids = rows.map((row) => (typeof row['id'] === 'string' ? row['id'] : ''));
 		const matched = yield* match(model, ids, pred);
-		return ids.findIndex((id) => !matched.has(id));
+		return ids.map((id) => matched.has(id));
 	}
 	const FALSE: Pred = { t: 'const', value: false };
 	const resolveOne = (p: Pred): Effect.Effect<readonly Pred[], EngineError> => {
@@ -318,13 +319,195 @@ const evalWriteWhere = Effect.fnUntraced(function* (
 	return yield* evalMem(env, model, rows, (i) => perRow[i] ?? FALSE);
 });
 
+type Refusal = Extract<Judgement, { kind: 'refuse' }>;
+/** One batch under judgement: its verdict once a native arm allows it, else the arms a guest still judges. */
+type Batch = {
+	readonly input: readonly Json[];
+	readonly rows: readonly RowData[];
+	readonly arms: CheckArm[];
+	readonly flows: RouteSnapshot[];
+	verdict: Judgement | undefined;
+	refusal: Refusal | undefined;
+	fault: Refusal | undefined;
+};
+const ungranted = (): Refusal => ({
+	kind: 'refuse',
+	outcome: refused('forbidden', 'You may not make this change.')
+});
 /**
- * The verdict half: declarative `arm.where` predicates evaluate natively without booting a guest isolate, and each
- * remaining arm's `verdict` judges the verb's batch (invocation kind `policy`, workspace reads within a transform's
- * budget). Any `allow` executes; else the least restrictive `approve` flow some team can approve holds the batch; else
- * the first `refuse` refuses it.
+ * The verdict half, one verdict for each of `inputs` (the rows one verb writes together, a batch): declarative
+ * `arm.where` predicates evaluate natively without booting a guest isolate, and each remaining arm's `verdict` judges
+ * its batch (invocation kind `policy`, workspace reads within a transform's budget), every batch in one guest run. Any
+ * `allow` executes; else the least restrictive `approve` flow some team can approve holds the batch; else the first
+ * `refuse` refuses it.
  */
-export const judge = Effect.fn('Fuselage.judge')(function* (
+export const judgeEach = Effect.fn('Fuselage.judgeEach')(function* (
+	e: Pick<WriteEngine, 'manifest' | 'guest' | 'bridge'>,
+	db: TenantDb,
+	auth: Authority,
+	b: Bindings,
+	seed: string,
+	model: string,
+	verb: Judged,
+	arms: readonly CheckArm[],
+	inputs: readonly (readonly Json[])[],
+	reads?: { readonly tables: Set<string>; readonly fingerprints: Fingerprint[] }
+): Effect.fn.Return<{ guest: boolean; verdicts: readonly Judgement[] }, EngineError> {
+	if (arms.length === 0) return { guest: false, verdicts: inputs.map(ungranted) };
+	if (arms.some((arm) => !arm.check && arm.where === undefined))
+		return { guest: false, verdicts: inputs.map(() => ({ kind: 'allow' })) };
+	const filtered = arms.some((arm) => arm.where !== undefined);
+	const batches: Batch[] = [];
+	for (const input of inputs) {
+		const rows: RowData[] = [];
+		if (filtered)
+			for (const entry of input) {
+				const target = record(entry) ? entry[verb === 'create' ? 'after' : 'before'] : null;
+				if (!record(target))
+					return yield* FuselageError.make('internal', 'decode', `${model}.${verb}: missing row for policy where.`);
+				rows.push(target);
+			}
+		batches.push({ input, rows, arms: [], flows: [], verdict: undefined, refusal: undefined, fault: undefined });
+	}
+	const cat = filtered ? catalog_of(e.manifest) : undefined;
+	for (const arm of arms) {
+		const open = batches.filter((batch) => batch.verdict === undefined);
+		if (arm.where === undefined || cat === undefined) {
+			if (arm.check) for (const batch of open) batch.arms.push(arm);
+			continue;
+		}
+		const met = yield* evalWriteWhere(
+			cat,
+			db,
+			auth,
+			b,
+			model,
+			verb,
+			arm.where,
+			open.flatMap((batch) => batch.rows),
+			reads
+		);
+		let from = 0;
+		for (const batch of open) {
+			const failedAt = met.slice(from, (from += batch.rows.length)).indexOf(false);
+			if (failedAt >= 0) {
+				const key = arm.refuse ?? 'forbidden';
+				batch.refusal ??= {
+					kind: 'refuse',
+					outcome: {
+						kind: 'refused',
+						code: arm.refuse === undefined ? 'forbidden' : 'refused',
+						message: message_text(e.manifest.messages, key),
+						key,
+						rule: `${arm.policy}.${model}.${verb}`,
+						row: failedAt
+					}
+				};
+			} else if (arm.check) batch.arms.push(arm);
+			else batch.verdict = { kind: 'allow' };
+		}
+	}
+	const parts = batches
+		.filter((batch) => batch.verdict === undefined)
+		.flatMap((batch) =>
+			batch.arms.map((arm) => ({ batch, target: `${arm.policy}.${model}.${verb}`, input: batch.input }))
+		);
+	if (parts.length > 0) {
+		const port = yield* guest_port(e.guest);
+		const invocation = {
+			id: `${seed}:policy:${model}.${verb}`,
+			kind: 'policy' as const,
+			ctx: { ...guest_context(auth.actor, b, seed), policies: auth.policies },
+			budget: {
+				crossings: LIMITS.crossings.write * parts.length,
+				readBytes: LIMITS.readBytes * parts.length
+			}
+		};
+		const whole = {
+			...invocation,
+			target: [...new Set(parts.map((part) => part.target))].join(' '),
+			input: null
+		};
+		const bridge = e.bridge?.(whole, db) ?? transformBridge(e.manifest, db, whole);
+		const outcomes = yield* port.invokeEach(
+			invocation,
+			parts.map(({ target, input }) => ({ target, input })),
+			bridge
+		);
+		for (const table of bridge.tables?.() ?? []) reads?.tables.add(table);
+		reads?.fingerprints.push(...(bridge.fingerprints?.() ?? []));
+		for (const [index, { batch, target }] of parts.entries()) {
+			const g = outcomes[index];
+			if (g === undefined)
+				return yield* FuselageError.make('bad_answer', 'guest', `${target}: the guest answered no verdict.`);
+			// Order-independent fault absorption: record any guest failure and finish checking all arms.
+			if (g.kind === 'failed') {
+				batch.fault ??= { kind: 'refuse', outcome: yield* guestFailure(g.error) };
+				continue;
+			}
+			// `yield* ctx.refuse(...)` maps to bottom `refuse` in the join-semilattice (never overrides `allow` or `approve`).
+			if (g.kind === 'refused') {
+				batch.refusal ??= {
+					kind: 'refuse',
+					outcome: {
+						kind: 'refused',
+						code: 'refused',
+						message: g.message,
+						...(g.key === undefined ? {} : { key: g.key }),
+						...(g.values === undefined ? {} : { values: g.values }),
+						rule: target
+					}
+				};
+				continue;
+			}
+			const data = yield* Schema.decodeUnknownEffect(VerdictSchema)(g.output).pipe(
+				Effect.mapError((error) =>
+					FuselageError.make('bad_answer', 'guest', `${target}: ${error.message}`, error)
+				)
+			);
+			if (data.kind === 'allow') batch.verdict = { kind: 'allow' };
+			else if (data.kind === 'approve') batch.flows.push(data.flow);
+			else
+				batch.refusal ??= {
+					kind: 'refuse',
+					outcome: {
+						kind: 'refused',
+						code: 'refused',
+						message: message_text(e.manifest.messages, data.message, data.values),
+						key: data.message,
+						...(data.values === undefined ? {} : { values: data.values }),
+						rule: target,
+						...data.at
+					}
+				};
+		}
+	}
+	// the least restrictive flow some team can approve: a `{ policy }` gate no team holds cannot hold the write while
+	// another flow can (with none left, the least restrictive refuses as its route does)
+	const gated = (flow: RouteSnapshot) =>
+		flow.steps.flatMap((step) =>
+			(step.all ?? [step]).flatMap((gate) => (gate.policy === undefined ? [] : [gate.policy]))
+		);
+	const held = batches.some(
+		({ verdict, flows }) =>
+			verdict === undefined && flows.length > 1 && flows.some((flow) => gated(flow).length > 0)
+	)
+		? new Set(Object.values(teamPolicies(yield* teamGraph(db))).flat())
+		: undefined;
+	const verdicts = batches.map(({ verdict, fault, refusal, flows }): Judgement => {
+		if (fault !== undefined) return fault;
+		if (verdict !== undefined) return verdict;
+		const ordered = flows.toSorted(compareFlows);
+		const flow =
+			held === undefined
+				? ordered[0]
+				: (ordered.find((candidate) => gated(candidate).every((policy) => held.has(policy))) ?? ordered[0]);
+		return flow !== undefined ? { kind: 'approve', flow } : (refusal ?? ungranted());
+	});
+	return { guest: parts.length > 0, verdicts };
+});
+/** One batch's verdict (`judgeEach`). */
+export const judge = Effect.fnUntraced(function* (
 	e: Pick<WriteEngine, 'manifest' | 'guest' | 'bridge'>,
 	db: TenantDb,
 	auth: Authority,
@@ -336,162 +519,8 @@ export const judge = Effect.fn('Fuselage.judge')(function* (
 	input: readonly Json[],
 	reads?: { readonly tables: Set<string>; readonly fingerprints: Fingerprint[] }
 ): Effect.fn.Return<{ guest: boolean; verdict: Judgement }, EngineError> {
-	if (arms.length === 0)
-		return {
-			guest: false,
-			verdict: { kind: 'refuse', outcome: refused('forbidden', 'You may not make this change.') }
-		};
-	if (arms.some((arm) => !arm.check && arm.where === undefined))
-		return { guest: false, verdict: { kind: 'allow' } };
-	let refusal: { kind: 'refuse'; outcome: Outcome } | undefined;
-	const guestArms: CheckArm[] = [];
-	const whereRows = arms.some((arm) => arm.where !== undefined)
-		? input.map((entry) => {
-				const target = record(entry) ? entry[verb === 'create' ? 'after' : 'before'] : null;
-				return record(target) ? target : undefined;
-			})
-		: undefined;
-	if (whereRows !== undefined && whereRows.some((row) => row === undefined))
-		return yield* FuselageError.make('internal', 'decode', `${model}.${verb}: missing row for policy where.`);
-	const targetRows = whereRows?.filter((row): row is RowData => row !== undefined) ?? [];
-	const cat = whereRows === undefined ? undefined : catalog_of(e.manifest);
-	for (const arm of arms) {
-		if (arm.where !== undefined && cat !== undefined) {
-			const failedAt = yield* evalWriteWhere(
-				cat,
-				db,
-				auth,
-				b,
-				model,
-				verb,
-				arm.where,
-				targetRows,
-				reads
-			);
-			if (failedAt >= 0) {
-				const key = arm.refuse ?? 'forbidden';
-				refusal ??= {
-					kind: 'refuse',
-					outcome: {
-						kind: 'refused',
-						code: arm.refuse === undefined ? 'forbidden' : 'refused',
-						message: message_text(e.manifest.messages, key),
-						key,
-						rule: `${arm.policy}.${model}.${verb}`,
-						row: failedAt
-					}
-				};
-				continue;
-			}
-			if (!arm.check) return { guest: false, verdict: { kind: 'allow' } };
-		}
-		if (arm.check) guestArms.push(arm);
-	}
-	if (guestArms.length === 0)
-		return {
-			guest: false,
-			verdict:
-				refusal ?? { kind: 'refuse', outcome: refused('forbidden', 'You may not make this change.') }
-		};
-	const port = yield* guest_port(e.guest);
-	const targets = guestArms.map((arm) => `${arm.policy}.${model}.${verb}`);
-	const invocation = {
-		id: `${seed}:policy:${model}.${verb}`,
-		kind: 'policy' as const,
-		ctx: { ...guest_context(auth.actor, b, seed), policies: auth.policies },
-		budget: {
-			crossings: LIMITS.crossings.write * guestArms.length,
-			readBytes: LIMITS.readBytes * guestArms.length
-		}
-	};
-	const bridge =
-		e.bridge?.({ ...invocation, target: targets.join(' '), input }, db) ??
-		transformBridge(e.manifest, db, { ...invocation, target: targets.join(' '), input });
-	const outcomes = yield* port.invokeEach(
-		invocation,
-		targets.map((target) => ({ target, input })),
-		bridge
-	);
-	for (const table of bridge.tables?.() ?? []) reads?.tables.add(table);
-	reads?.fingerprints.push(...(bridge.fingerprints?.() ?? []));
-	let allowed = false,
-		fault: { kind: 'refuse'; outcome: Outcome } | undefined;
-	const flows: RouteSnapshot[] = [];
-	for (const [index, target] of targets.entries()) {
-		const g = outcomes[index];
-		if (g === undefined)
-			return yield* FuselageError.make('bad_answer', 'guest', `${target}: the guest answered no verdict.`);
-		// Order-independent fault absorption: record any guest failure and finish checking all arms.
-		if (g.kind === 'failed') {
-			fault ??= { kind: 'refuse', outcome: yield* guestFailure(g.error) };
-			continue;
-		}
-		// `yield* ctx.refuse(...)` maps to bottom `refuse` in the join-semilattice (never overrides `allow` or `approve`).
-		if (g.kind === 'refused') {
-			refusal ??= {
-				kind: 'refuse',
-				outcome: {
-					kind: 'refused',
-					code: 'refused',
-					message: g.message,
-					...(g.key === undefined ? {} : { key: g.key }),
-					...(g.values === undefined ? {} : { values: g.values }),
-					rule: target
-				}
-			};
-			continue;
-		}
-		const data = yield* Schema.decodeUnknownEffect(VerdictSchema)(g.output).pipe(
-			Effect.mapError((error) =>
-				FuselageError.make('bad_answer', 'guest', `${target}: ${error.message}`, error)
-			)
-		);
-		if (data.kind === 'allow') {
-			allowed = true;
-		} else if (data.kind === 'approve') {
-			flows.push(data.flow);
-		} else {
-			refusal ??= {
-				kind: 'refuse',
-				outcome: {
-					kind: 'refused',
-					code: 'refused',
-					message: message_text(e.manifest.messages, data.message, data.values),
-					key: data.message,
-					...(data.values === undefined ? {} : { values: data.values }),
-					rule: target,
-					...data.at
-				}
-			};
-		}
-	}
-	if (fault !== undefined) return { guest: true, verdict: fault };
-	if (allowed) return { guest: true, verdict: { kind: 'allow' } };
-	// the least restrictive flow some team can approve: a `{ policy }` gate no team holds cannot hold the write while
-	// another flow can (with none left, the least restrictive refuses as its route does)
-	const ordered = flows.toSorted(compareFlows);
-	const gated = (flow: RouteSnapshot) =>
-		flow.steps.flatMap((step) =>
-			(step.all ?? [step]).flatMap((gate) => (gate.policy === undefined ? [] : [gate.policy]))
-		);
-	const held =
-		ordered.length > 1 && ordered.some((flow) => gated(flow).length > 0)
-			? new Set(Object.values(teamPolicies(yield* teamGraph(db))).flat())
-			: undefined;
-	const flow =
-		held === undefined
-			? ordered[0]
-			: (ordered.find((candidate) => gated(candidate).every((policy) => held.has(policy))) ?? ordered[0]);
-	return {
-		guest: true,
-		verdict:
-			flow !== undefined
-				? { kind: 'approve', flow }
-				: (refusal ?? {
-						kind: 'refuse',
-						outcome: refused('forbidden', 'You may not make this change.')
-					})
-	};
+	const { guest, verdicts } = yield* judgeEach(e, db, auth, b, seed, model, verb, arms, [input], reads);
+	return { guest, verdict: verdicts[0] ?? ungranted() };
 });
 
 /** One `holders` read per plan in the usual act: a ref asked again is answered from the requests already found. */
@@ -788,9 +817,10 @@ export const judgeSubmitted = Effect.fn('Fuselage.judgeSubmitted')(function* (
 });
 
 /**
- * What a write's verdict answers for unchanged stored records: the same before/set/after envelope as an act, every row
- * read at once and judged in one verdict. Without a guest no verdict can run, so a guarded verb reads as denied (the
- * act judges for real); a missing row is denied.
+ * What a write's verdict answers for unchanged stored records, one verdict for each of `batches` (the records one act
+ * would write together): the same before/set/after envelope as an act, every record read at once and every batch judged
+ * in one guest run. Without a guest no verdict can run, so a guarded verb reads as denied (the act judges for real); a
+ * batch with a missing row is denied.
  */
 export const opened = Effect.fn('Fuselage.opened')(function* (
 	e: Probe,
@@ -798,34 +828,37 @@ export const opened = Effect.fn('Fuselage.opened')(function* (
 	bindings: Bindings,
 	model: string,
 	verb: 'update' | 'delete',
-	ids: readonly string[]
-): Effect.fn.Return<Judgement['kind'], EngineError> {
-	if (authority.admin) return 'allow';
+	batches: readonly (readonly string[])[]
+): Effect.fn.Return<readonly Judgement['kind'][], EngineError> {
+	if (authority.admin) return batches.map(() => 'allow');
 	const arms = authority.models[model]?.[verb] ?? [];
-	if (arms.length === 0) return 'refuse';
+	if (arms.length === 0) return batches.map(() => 'refuse');
 	const cat = catalog_of(e.manifest);
 	const writeScope = { authority, verb } as const;
-	if (arms.some((arm) => !arm.check && arm.where === undefined)) {
-		const allowed = yield* wireRows(
-			e.db,
-			cat,
-			model,
-			ids,
-			bindings,
-			{ fields: ['id'], relations: {} },
-			writeScope
-		);
-		return allowed.every((row) => row !== null) ? 'allow' : 'refuse';
-	}
-	const activeArms = e.guest === undefined ? arms.filter((arm) => !arm.check) : arms;
-	if (activeArms.length === 0) return 'refuse';
-	const before =
-		verb === 'update'
+	const ids = [...new Set(batches.flat())];
+	const open = arms.some((arm) => !arm.check && arm.where === undefined);
+	const activeArms = open || e.guest !== undefined ? arms : arms.filter((arm) => !arm.check);
+	if (activeArms.length === 0) return batches.map(() => 'refuse');
+	const stored =
+		verb === 'update' && !open
 			? yield* storedTrees(e.db, e.manifest, cat, model, ids, bindings, undefined, writeScope)
-			: yield* wireRows(e.db, cat, model, ids, bindings, undefined, writeScope);
-	const rows = before.filter((row) => row !== null);
-	if (rows.length !== ids.length) return 'refuse';
-	const { verdict } = yield* judge(
+			: yield* wireRows(
+					e.db,
+					cat,
+					model,
+					ids,
+					bindings,
+					open ? { fields: ['id'], relations: {} } : undefined,
+					writeScope
+				);
+	const rows = new Map(
+		ids.flatMap((id, index) => {
+			const row = stored[index];
+			return row === null || row === undefined ? [] : [[id, row] as const];
+		})
+	);
+	const whole = batches.filter((batch) => batch.every((id) => rows.has(id)));
+	const { verdicts } = yield* judgeEach(
 		e,
 		e.db,
 		authority,
@@ -834,9 +867,15 @@ export const opened = Effect.fn('Fuselage.opened')(function* (
 		model,
 		verb,
 		activeArms,
-		rows.map((row) => ({ before: row, set: {}, after: verb === 'update' ? row : null }))
+		whole.map((batch) =>
+			batch.map((id): Json => {
+				const row = rows.get(id) ?? null;
+				return { before: row, set: {}, after: verb === 'update' ? row : null };
+			})
+		)
 	);
-	return verdict.kind;
+	const judged = new Map(whole.map((batch, index) => [batch, verdicts[index]?.kind]));
+	return batches.map((batch) => judged.get(batch) ?? 'refuse');
 });
 
 /**
@@ -852,9 +891,8 @@ export const delete_verdict = Effect.fn('Fuselage.deleteVerdict')(function* (
 ) {
 	const m = Object.hasOwn(SYSTEM.exposures, model) ? layered(e.manifest) : e.manifest;
 	if (m.exposures[model]?.delete === undefined || ids.length === 0) return 'refuse' as const;
-	return yield* opened({ ...e, manifest: m }, authority, bindings, model, 'delete', [
-		...new Set(ids)
-	]);
+	const [verdict] = yield* opened({ ...e, manifest: m }, authority, bindings, model, 'delete', [ids]);
+	return verdict ?? ('refuse' as const);
 });
 
 /**
@@ -871,7 +909,6 @@ export const mayUpdate = Effect.fn('Fuselage.mayUpdate')(function* (
 	const m = Object.hasOwn(SYSTEM.exposures, model) ? layered(e.manifest) : e.manifest;
 	const pre = yield* readRows(e.db, catalog_of(m), [[model, id]]);
 	if (!pre.has(k(model, id))) return null;
-	return (
-		(yield* opened({ ...e, manifest: m }, authority, bindings, model, 'update', [id])) === 'allow'
-	);
+	const [verdict] = yield* opened({ ...e, manifest: m }, authority, bindings, model, 'update', [[id]]);
+	return verdict === 'allow';
 });

@@ -21,7 +21,7 @@
 	} = $props();
 	// svelte-ignore state_referenced_locally
 	const ui = view_client(fuselage, {}, {});
-	const ctx: UiContext = { ui: { fuselage: ui, kinds: { locale: 'en', zone: 'UTC' } } };
+	const ctx: UiContext = { ui: { fuselage: ui, kinds: { locale: 'en', get zone() { return fuselage.tz; } } } };
 </script>
 
 {#if view === 'runs'}

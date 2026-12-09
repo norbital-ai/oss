@@ -69,6 +69,21 @@ const FAILED = {
 		)
 };
 const READS = new Set(['query', 'db.query', 'history']);
+/**
+ * The path of the first `undefined` inside a read's `where`s. JSON drops one, so it is refused here: the read would
+ * match more rows than its author wrote. (A `where` that is itself `undefined` is one left out.)
+ */
+const lost_operand = (value: unknown, path = '', filtering = false): string | undefined => {
+	if (value === undefined) return filtering ? path : undefined;
+	if (!isArray(value) && !Predicate.isObject(value)) return undefined;
+	for (const [key, item] of Object.entries(value)) {
+		const at = path === '' ? key : isArray(value) ? `${path}[${key}]` : `${path}.${key}`;
+		if (item === undefined && !filtering) continue;
+		const lost = lost_operand(item, at, filtering || key === 'where');
+		if (lost !== undefined) return lost;
+	}
+	return undefined;
+};
 type CrossingFailure = Effect.Error<ReturnType<(typeof FAILED)[Family]>>;
 /**
  * One member as an Effect: uninterruptible, so a sibling's failure never leaves its queued or in-flight call `unawaited`;
@@ -81,6 +96,13 @@ const lifted = (call: Call, member: string, family: Family, callerSite?: Functio
 		const at: { stack?: string } = {};
 		Error.captureStackTrace(at, callerSite ?? cross); // the author's frame: by the time the Effect runs the stack is the fiber's
 		const site = at.stack?.split('\n')[1]?.trim() ?? 'unknown';
+		const lost = failureFamily === 'read' ? lost_operand(args[0]) : undefined;
+		if (lost !== undefined)
+			return FAILED.read({
+				kind: 'fuselage',
+				code: 'invalid',
+				message: `${lost}: is undefined; leave it out, or say what it compares with`
+			});
 		return Effect.uninterruptible(
 			Effect.callback<unknown, CrossingFailure>((resume) => {
 				call(member, args, site).then(

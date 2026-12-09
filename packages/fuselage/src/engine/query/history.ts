@@ -53,19 +53,23 @@ const HistoryRows = Schema.Array(
 	})
 );
 /**
- * Model `$1`'s history rows of the records `records` selects from `source` (each revision as it changed them, sanitised of
- * anonymised fields, without removed revisions), `cut` bounding them, in revision order. `target` names a record's own cut
- * when many records are read at once.
+ * Model `$1`'s history rows of the records `$2` lists (`{ n, id, instant?, revision?, request? }`: the record's place in
+ * the read and its cut; a request's cut is the record's checkpoint in that approval request, 0 when the request created
+ * it), each revision as it changed them, sanitised of anonymised fields, without removed revisions, in place and
+ * revision order.
  */
-const historySql = (records: { from: string; where: string; record: string }, cut: string) => `WITH visible AS (SELECT source.*,${records.record === '' ? '' : 'target.revision AS cut,'}source.changes-ARRAY(
+const HISTORY = `WITH target AS (SELECT t.n, t.id, t.instant, CASE WHEN t.request IS NULL THEN t.revision ELSE coalesce((SELECT (r->>'before')::int
+				FROM fus_approvals x CROSS JOIN LATERAL jsonb_array_elements(x.records) r WHERE x.id=t.request AND r->>'collection'=$1 AND r->>'id'=t.id LIMIT 1), 0) END AS revision
+			FROM jsonb_to_recordset($2::jsonb) AS t(n int, id text, instant timestamptz, revision int, request uuid)),
+		visible AS (SELECT source.*,target.n,target.instant AS cut_at,target.revision AS cut,source.changes-ARRAY(
 				SELECT DISTINCT unnest(fus_history_purge_fields(source.meta->>'schema',p.collection,p.purge)) FROM fus_audit_erase p WHERE p.mode='anonymise'
 				AND fus_history_matches(source.collection,source.meta,p.collection) AND p.record=source.record AND source.revision<p.revision) AS sanitised
-			FROM ${records.from} LEFT JOIN fus_history_schema definition ON definition.id::text=source.meta->>'schema'
-			WHERE ${records.where} AND (source.collection=$1 OR definition.lineage IN (
+			FROM fus_history source JOIN target ON target.id::uuid=source.record LEFT JOIN fus_history_schema definition ON definition.id::text=source.meta->>'schema'
+			WHERE (source.collection=$1 OR definition.lineage IN (
 				SELECT s.lineage FROM fus_history_current c JOIN fus_history_schema s ON s.id=c.schema WHERE c.model=$1 AND c.active)) AND NOT EXISTS (
 				SELECT 1 FROM fus_audit_erase p WHERE p.mode='remove' AND fus_history_matches(source.collection,source.meta,p.collection) AND p.record=source.record
 				AND source.revision<=p.revision AND NOT (p.keep_marker AND source.revision=p.revision)))
-			SELECT ${records.record}h.collection, h.revision, to_char(h.at AT TIME ZONE 'UTC', ${ISO}) AS at, h.actor, h.op, h.cause, h.restored_from, h.meta,
+			SELECT h.n, h.collection, h.revision, to_char(h.at AT TIME ZONE 'UTC', ${ISO}) AS at, h.actor, h.op, h.cause, h.restored_from, h.meta,
 			(SELECT coalesce(jsonb_object_agg(e.key,CASE WHEN jsonb_typeof(e.value)='number' AND
 				coalesce(s.definition->'fields'->e.key->>'kind',s.definition->'computed'->e.key->>'kind') IN ('decimal','money','sum')
 				THEN to_jsonb(e.value #>> '{}')
@@ -78,12 +82,17 @@ const historySql = (records: { from: string; where: string; record: string }, cu
 				ELSE e.value END),'{}'::jsonb) FROM jsonb_each(h.sanitised) e) AS changes,
 			h.request::text AS request, ap.state AS request_state
 			FROM visible h LEFT JOIN fus_approvals ap ON ap.id = h.request LEFT JOIN fus_history_schema s ON s.id::text=h.meta->>'schema'
-		WHERE (h.sanitised<>'{}'::jsonb OR h.cause='erased' OR h.changes='{}'::jsonb) ${cut} ORDER BY ${records.record === '' ? '' : 'h.record, '}h.revision`;
+		WHERE (h.sanitised<>'{}'::jsonb OR h.cause='erased' OR h.changes='{}'::jsonb) AND (h.cut_at IS NULL OR h.at<=h.cut_at)
+			AND (h.cut IS NULL OR h.revision<=h.cut) ORDER BY h.n, h.revision`;
 /** Every registered schema version of model `$1`'s lineage. */
 const VERSIONS = `SELECT s.id::text,s.lineage::text,s.model,s.definition,s.fields,
 			EXISTS(SELECT 1 FROM fus_history_current c WHERE c.schema=s.id AND c.model=$1 AND c.active) AS current FROM fus_history_schema s
 			WHERE s.lineage IN (SELECT v.lineage FROM fus_history_current c JOIN fus_history_schema v ON v.id=c.schema WHERE c.model=$1 AND c.active)`;
 type HistoryRead = Extract<ReadIR, { kind: 'history' }>;
+/** Records of one model under one history read's output and fold (`full` / `view`), each with its own cut. */
+export type HistoryReads = Pick<HistoryRead, 'model' | 'output' | 'full' | 'view'> & {
+	readonly records: readonly Pick<HistoryRead, 'id' | 'at'>[];
+};
 /** A model's schema versions, checked: each revision decodes by its own version, then projects onto the current one. */
 type Versions = {
 	readonly byId: ReadonlyMap<string, HistorySchema>;
@@ -117,18 +126,17 @@ const versionsOf = Effect.fnUntraced(function* (model: string, rows: readonly un
 	};
 	return versioned;
 });
-/** One record's history rows folded as `read` asks: its revisions, or its row at `read.at` (`full` / `view`). */
+/** One record's history rows folded as `read` asks: its revisions, or its row at its cut (`full` / `view`). */
 const fold = Effect.fnUntraced(function* (
 	m: EngineManifest,
-	read: HistoryRead,
+	read: HistoryReads,
+	{ id, at }: HistoryReads['records'][number],
 	reader: Reader,
 	output: string,
 	c: ExposureInfo,
 	{ byId, currentKinds, currentFields }: Versions,
 	historyRows: readonly unknown[]
 ) {
-	const id = read.id,
-		at = read.at;
 	const convert = (value: Json, before: FieldSpec, after: FieldSpec) =>
 		compatibleHistoryValue(value, before, after, m.custom_fields);
 	const canSeeRemoved =
@@ -257,125 +265,85 @@ const fold = Effect.fnUntraced(function* (
 		};
 	return compatible;
 });
-export const read_history = Effect.fn('Fuselage.read_history')(function* (
-	db: TenantDb,
-	m: EngineManifest,
-	read: HistoryRead,
-	reader: Reader,
-	bindings: Bindings
-) {
-	const cat = catalog_of(m),
-		output =
-			read.output ??
-			(reader.as === 'caller' && !reader.authority.admin
-				? (viewOutput(m, reader.authority, read.model) ?? DEFAULT_OUTPUT)
-				: DEFAULT_OUTPUT),
-		c = yield* catalog_for(cat, read.model, output).pipe(
-			Effect.flatMap((view) => exposure_of(view, read.model)),
-			Effect.mapError(from_store)
-		),
-		id = read.id;
-	if (!UUID_PATTERN.test(id)) return read.full === true || read.view === true ? null : [];
-	const at = read.at;
-	const params: Json[] = [read.model, id];
-	const cut =
-		at === undefined
-			? ''
-			: at._tag === 'Instant'
-				? (params.push(at.instant), 'AND h.at <= $3::timestamptz')
-				: at._tag === 'Revision'
-					? (params.push(at.revision), 'AND h.revision <= $3::int')
-					: (params.push(at.before),
-						// the request's checkpoint: the record's revision before its provisional change (none: it created it)
-						`AND h.revision <= coalesce((SELECT (r->>'before')::int FROM fus_approvals x CROSS JOIN LATERAL jsonb_array_elements(x.records) r WHERE x.id = $3::uuid AND r->>'collection' = $1 AND r->>'id' = $2::text LIMIT 1), 0)`);
-	const statements: Sql[] = [
-		{ text: historySql({ from: 'fus_history source', where: 'source.record=$2::uuid', record: '' }, cut), params }
-	];
-	const auth = reader.as === 'caller' && !reader.authority.admin ? reader.authority : null;
-	const self: Pred = { t: 'cmp', field: 'id', op: 'eq', arg: { _tag: 'Lit', value: id } };
-	const granted = auth === null ? [] : historyArms(auth, read.model, output);
-	if (auth !== null) {
-		if (granted.length === 0) return read.full === true || read.view === true ? null : [];
-		// grant predicates, so compiled raw; a requestor variable in them resolves against the caller
-		statements.push(
-			{ text: `SELECT 1 FROM ${q(c.model.name)} WHERE id = $1::uuid`, params: [id] },
-			yield* grant_sql(
-				cat,
-				read.model,
-				{ t: 'and', of: [or(granted.map((arm) => arm.where)), self] },
-				{ resolve: resolverOf(bindings, auth), tz: bindings.tz }
-			).pipe(Effect.mapError(from_store))
-		);
-	}
-	const versionsAt = statements.length;
-	statements.push({ text: VERSIONS, params: [read.model] });
-	const res = yield* db.read(statements);
-	if (auth !== null) {
-		const existence = res[1], scope = res[2];
-		if (existence === undefined || scope === undefined)
-			return yield* FuselageError.make('corrupt', 'decode', 'The history admission read returned an incomplete answer.');
-		const exists = existence.rows.length > 0;
-		// a live row needs the history scope; a deleted one, an unconditional grant of the output
-		const visible = exists ? scope.rows.length > 0 : granted.some((a) => isTrue(a.where));
-		if (!visible) return read.full === true || read.view === true ? null : [];
-	}
-	const versionRows = res[versionsAt], historyRows = res[0];
-	if (versionRows === undefined || historyRows === undefined)
-		return yield* FuselageError.make('corrupt', 'decode', 'The history read returned an incomplete answer.');
-	const versions = yield* versionsOf(read.model, versionRows.rows);
-	return yield* fold(m, read, reader, output, c, versions, historyRows.rows);
-});
 /**
- * Many records of one model as the workspace's history holds each at its own revision (`full`: the stored past an engine
- * rollback restores or re-creates, `view`: that revision's snapshot), in one read: the records' rows and the model's
- * schema versions, each record then folded as `read_history` folds one.
+ * Each of `read.records` folded as `read` asks (`fold`), in order, every record in one read: their history rows, the
+ * model's schema versions and, for a caller who is no administrator, their history admission of every record at once.
+ * A caller sees a record's history through a `history` grant of the output: a live record within that grant's scope,
+ * a deleted one only under an unconditional grant. A record they may not see, or that no uuid names, answers as one
+ * without history does: `null` (`full` / `view`) or `[]`.
  */
 export const read_histories = Effect.fn('Fuselage.read_histories')(function* (
 	db: TenantDb,
 	m: EngineManifest,
-	model: string,
-	targets: readonly { readonly id: string; readonly revision: number }[],
-	as: 'full' | 'view'
+	read: HistoryReads,
+	reader: Reader,
+	bindings: Bindings
 ) {
-	const keyed = targets.filter((target) => UUID_PATTERN.test(target.id));
-	const folded = new Map<string, Effect.Success<ReturnType<typeof fold>>>();
-	if (keyed.length === 0) return folded;
-	const c = yield* catalog_for(catalog_of(m), model, DEFAULT_OUTPUT).pipe(
-		Effect.flatMap((view) => exposure_of(view, model)),
-		Effect.mapError(from_store)
+	const cat = catalog_of(m),
+		model = read.model,
+		auth = reader.as === 'caller' && !reader.authority.admin ? reader.authority : null,
+		output = read.output ?? (auth === null ? DEFAULT_OUTPUT : (viewOutput(m, auth, model) ?? DEFAULT_OUTPUT)),
+		c = yield* catalog_for(cat, model, output).pipe(
+			Effect.flatMap((view) => exposure_of(view, model)),
+			Effect.mapError(from_store)
+		);
+	const answers: Effect.Success<ReturnType<typeof fold>>[] = read.records.map(() =>
+		read.full === true || read.view === true ? null : []
 	);
-	const [history, versionRows] = yield* db.read([
+	const keyed = read.records.flatMap((record, n) => (UUID_PATTERN.test(record.id) ? [{ n, record }] : []));
+	const granted = auth === null ? [] : historyArms(auth, model, output);
+	if (keyed.length === 0 || (auth !== null && granted.length === 0)) return answers;
+	const ids = [...new Set(keyed.map(({ record }) => record.id.toLowerCase()))];
+	const statements: Sql[] = [
 		{
-			text: historySql(
-				{
-					from: 'fus_history source JOIN jsonb_to_recordset($2::jsonb) AS target(id text, revision int) ON target.id::uuid=source.record',
-					where: 'true',
-					record: 'h.record::text AS record, '
-				},
-				'AND h.revision <= h.cut'
-			),
-			params: [model, JSON.stringify(keyed)]
+			text: HISTORY,
+			params: [
+				model,
+				JSON.stringify(
+					keyed.map(({ n, record: { id, at } }) => ({
+						n,
+						id,
+						...(at === undefined
+							? {}
+							: at._tag === 'Instant'
+								? { instant: at.instant }
+								: at._tag === 'Revision'
+									? { revision: at.revision }
+									: { request: at.before })
+					}))
+				)
+			]
 		},
 		{ text: VERSIONS, params: [model] }
-	]);
-	if (history === undefined || versionRows === undefined)
-		return yield* FuselageError.make('corrupt', 'decode', 'The history read returned an incomplete answer.');
-	const versions = yield* versionsOf(model, versionRows.rows);
-	const rows = Map.groupBy(history.rows, (row) => String(row['record']));
-	for (const target of keyed)
-		folded.set(
-			target.id,
-			yield* fold(
-				m,
-				{ kind: 'history', model, id: target.id, at: { _tag: 'Revision', revision: target.revision }, ...(as === 'full' ? { full: true } : { view: true }) },
-				{ as: 'workspace' },
-				DEFAULT_OUTPUT,
-				c,
-				versions,
-				(rows.get(target.id) ?? []).map(({ record: _, ...row }) => row)
-			)
+	];
+	if (auth !== null)
+		// grant predicates, so compiled raw; a requestor variable in them resolves against the caller
+		statements.push(
+			{
+				text: `SELECT id::text AS id FROM ${q(c.model.name)} WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb)::uuid)`,
+				params: [JSON.stringify(ids)]
+			},
+			yield* grant_sql(
+				cat,
+				model,
+				{ t: 'and', of: [or(granted.map((arm) => arm.where)), { t: 'in', field: 'id', negated: false, args: ids }] },
+				{ resolve: resolverOf(bindings, auth), tz: bindings.tz }
+			).pipe(Effect.mapError(from_store))
 		);
-	return folded;
+	const [history, versionRows, existence, scope] = yield* db.read(statements);
+	if (history === undefined || versionRows === undefined || (auth !== null && (existence === undefined || scope === undefined)))
+		return yield* FuselageError.make('corrupt', 'decode', 'The history read returned an incomplete answer.');
+	const live = new Set(existence?.rows.map((row) => String(row['id'])));
+	const scoped = new Set(scope?.rows.map((row) => String(row['id'])));
+	const unconditional = granted.some((arm) => isTrue(arm.where));
+	// a live row needs the history scope; a deleted one, an unconditional grant of the output
+	const visible = (id: string) => auth === null || (live.has(id) ? scoped.has(id) : unconditional);
+	const versions = yield* versionsOf(model, versionRows.rows);
+	const rows = Map.groupBy(history.rows, (row) => Number(row['n']));
+	for (const { n, record } of keyed)
+		if (visible(record.id.toLowerCase()))
+			answers[n] = yield* fold(m, read, record, reader, output, c, versions, (rows.get(n) ?? []).map(({ n: _, ...row }) => row));
+	return answers;
 });
 /** The history rows one retention pass judges at most: whole records, the first always, until their rows reach it. */
 const HISTORY_BATCH = 10_000;

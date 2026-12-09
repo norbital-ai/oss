@@ -2,7 +2,7 @@
 	import type { UiContext } from '../client/contract.js';
 	// The mounted draft: built once its row is known, and handed to every `Field` below by context.
 	import { Effect } from 'effect';
-	import { fork, observe_once } from '../effect/index.js';
+	import { fork } from '../effect/index.js';
 	import { getContext, onDestroy, untrack } from 'svelte';
 	import { watch } from '../behaviors/index.js';
 	import Alert from '../primitives/alert/alert.svelte';
@@ -16,6 +16,7 @@
 	import RunStatus from '../runs/RunStatus.svelte';
 	import Section, { groupSections } from './section.svelte';
 	import { fuselage_of } from '../client/context.js';
+	import { record_reading } from '../record/reading.svelte.js';
 	import { msg } from '../text/messages.js';
 	import { FormState, provideForm, use_record_controller, type Act } from './form-state.svelte.js';
 	import { confirm_action } from '../primitives/dialog/confirm.js';
@@ -117,48 +118,30 @@
 			spec.target.of === 'model' &&
 			spec.target.mode === 'update' &&
 			spec.target.id !== undefined &&
-			fuselage.record_capabilities !== undefined
+			fuselage.permitted_query !== undefined
 	);
 	if (untrack(() => needsCapabilities)) form.expect_capabilities();
-	const capabilities = observe_once(() =>
-		!needsCapabilities ||
-		spec.target.of !== 'model' ||
-		spec.target.id === undefined ||
-		fuselage.record_capabilities === undefined
-			? null
-			: fuselage
-					.record_capabilities(spec.target.model, [spec.target.id])
-					.pipe(Effect.map(([value]) => value))
+	// the record's permissions come with a live read of it
+	const reading = record_reading(
+		() => fuselage,
+		() =>
+			needsCapabilities && spec.target.of === 'model' && spec.target.id !== undefined
+				? {
+						of: spec.target.model,
+						id: spec.target.id,
+						outputs: ctx.ui.kinds.catalog?.[spec.target.model]?.outputs ?? []
+					}
+				: null
 	);
 	watch(
-		() => [capabilities.current, capabilities.error, capabilities.loading] as const,
-		([value, cause]) => {
-			if (capabilities.loading) {
-				if (record !== null) form.refresh(record);
-				form.expect_capabilities();
-				return;
-			}
-			if (cause !== undefined) {
+		() => [reading.permission, reading.permission_error, reading.state] as const,
+		([permission, failure, state]) => {
+			if (failure !== undefined || state.kind === 'error') {
 				form.fail_capabilities();
-				form.notice = {
-					tone: 'danger',
-					text: msg(fuselage, 'record.permissionsFailed')
-				};
-				return;
-			}
-			if (value === undefined) return;
-			if (
-				value !== null &&
-				spec.target.of === 'model' &&
-				(value.model !== spec.target.model ||
-					value.id !== spec.target.id ||
-					value.revision !== record?.['revision'])
-			) {
-				form.fail_capabilities();
-				form.notice = { tone: 'warning', text: t('conflict') };
-				return;
-			}
-			form.capabilities = value;
+				form.notice = { tone: 'danger', text: msg(fuselage, 'record.permissionsFailed') };
+			} else if (state.kind === 'noAccess' || (state.kind === 'ready' && state.value === null))
+				form.capabilities = null;
+			else if (permission !== undefined) form.capabilities = permission;
 		}
 	);
 	onDestroy(form.on_outcome((outcome) => on_outcome?.(outcome)));

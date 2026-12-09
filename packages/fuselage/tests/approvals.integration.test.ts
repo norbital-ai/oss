@@ -7,7 +7,7 @@ import type { EngineManifest } from '../src/engine/manifest.ts';
 import { APPROVAL, compile_authority } from '../src/engine/access/authority.ts';
 import { Authorities } from '../src/engine/identity/actor.ts';
 import { prune_history } from '../src/engine/query/history.ts';
-import { Approvals, Callables } from '../src/engine/services.ts';
+import { Approvals, Callables, type Readable } from '../src/engine/services.ts';
 import { Files } from '../src/engine/ports.ts';
 import { storeFile } from '../src/engine/facilities.ts';
 import { NativeReadRow, TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
@@ -400,7 +400,7 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 			const submitted = (yield* f.act('create', [{ name: 'Named approver', amount: 50, manager: lone }])).outcome;
 			if (submitted.kind !== 'pending_approval') throw new Error('Missing approval');
 			const stalled = Effect.gen(function* () {
-				const view = yield* approvals.view(submitted.request_id, f.requester, () => Effect.succeed(true));
+				const view = yield* approvals.view(submitted.request_id, f.requester, (refs) => Effect.succeed(refs.map(() => true)));
 				return Option.getOrThrow(view).stalled;
 			});
 			expect(yield* stalled).toBe(true);
@@ -520,7 +520,7 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 						code: 'forbidden'
 					});
 					expect(
-						Option.getOrThrow(yield* approvals.view(request_id, auth, () => Effect.succeed(true)))
+						Option.getOrThrow(yield* approvals.view(request_id, auth, (refs) => Effect.succeed(refs.map(() => true))))
 							.moves
 					).toEqual(moves);
 				}
@@ -991,7 +991,7 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 					id = required(submitted.records[0]).id;
 				const view = (authority: Authority) =>
 					approvals
-						.view(request_id, authority, () => Effect.succeed(true))
+						.view(request_id, authority, (refs) => Effect.succeed(refs.map(() => true)))
 						.pipe(Effect.map(Option.getOrThrow));
 				// the requester alone is offered it
 				expect((yield* view(f.requester)).moves).toEqual([WITHDRAW]);
@@ -1091,7 +1091,7 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 				const approvals = yield* Approvals;
 				expect(
 					Option.getOrThrow(
-						yield* approvals.view(submitted.request_id, f.requester, () => Effect.succeed(false))
+						yield* approvals.view(submitted.request_id, f.requester, (refs) => Effect.succeed(refs.map(() => false)))
 					).label
 				).toBe('TAXI FARE · Manager');
 				expect(
@@ -1101,6 +1101,35 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 					})
 				).toContainEqual({ title: 'Rejected · TAXI FARE · Manager', body: 'Duplicate claim' });
 			})
+	);
+	it.effect('a list checks every record it must in one read, and none for whoever asked', () =>
+		Effect.gen(function* () {
+			const f = yield* fixture,
+				approvals = yield* Approvals;
+			const ids = yield* Effect.forEach(['Hotel', 'Train'], (name) =>
+				Effect.map(f.act('create', [{ name, amount: 50, manager: managerId }]), ({ outcome }) => {
+					if (outcome.kind !== 'pending_approval') throw new Error(JSON.stringify(outcome));
+					return outcome.request_id;
+				})
+			);
+			const asked: Parameters<Readable>[0][] = [];
+			const readable: Readable = (refs) =>
+				Effect.sync(() => {
+					asked.push(refs);
+					return refs.map((_, index) => index === 0);
+				});
+			const own = yield* approvals.list({ ids }, f.requester, readable);
+			expect(own.map(({ id }) => id).toSorted()).toEqual(ids.toSorted());
+			expect(asked).toEqual([]);
+			const stranger = yield* compile_authority(
+				manifest,
+				{ actor: member(randomUUID(), 'requesters'), policies: ['requester'], admin: false },
+				'stranger'
+			);
+			const seen = yield* approvals.list({ ids }, stranger, readable);
+			expect(asked.map((refs) => refs.length)).toEqual([2]);
+			expect(seen.map(({ model, record }) => [model, record])).toEqual([asked[0]?.[0]]);
+		})
 	);
 	it.effect('the requester cannot withdraw a request that was already decided', () =>
 		Effect.gen(function* () {

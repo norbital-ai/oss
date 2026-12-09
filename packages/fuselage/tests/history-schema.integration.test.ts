@@ -4,7 +4,7 @@ import { PgliteDb, Pristine } from '@norbital-ai/host-api/node';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
 import { schema_slice } from '../src/engine/schema/plan.ts';
 import { TestDb } from '../../fuselage-cli/src/test/database.ts';
-import { read_history, prune_history } from '../src/engine/query/history.ts';
+import { prune_history, read_histories } from '../src/engine/query/history.ts';
 import { HistorySchema, historyKinds } from '../src/engine/query/history-schema.ts';
 import { acknowledgeAudit, drainAuditErases } from '../src/engine/audit-retention.ts';
 import { HistorySnapshotSchema } from '../src/protocol/record-contracts.ts';
@@ -137,19 +137,13 @@ describe('versioned record history', () => {
 					});
 					yield* TestDb.migrate(db, current);
 					const snapshot = yield* Schema.decodeUnknownEffect(HistorySnapshotSchema)(
-						yield* read_history(
+						(yield* read_histories(
 							db,
 							current,
-							{
-								kind: 'history',
-								model: 'items',
-								id: ID,
-								view: true,
-								at: { _tag: 'Revision', revision: 1 }
-							},
+							{ model: 'items', view: true, records: [{ id: ID, at: { _tag: 'Revision', revision: 1 } }] },
 							{ as: 'caller', authority: admin },
 							bindings
-						)
+						))[0]
 					);
 					expect(snapshot.fields.price).toMatchObject({ kind: 'money', currency: 'USD' });
 					expect(snapshot.incompatible).toContain('price');
@@ -188,9 +182,13 @@ describe('versioned record history', () => {
 					yield* db.write({
 						text: 'select fus_history_register(model,definition) from fus_history_schema where id=$1', params: [version]
 					});
-					expect(yield* Effect.flip(read_history(db, before, {
-						kind: 'history', model: 'documents', id: ID, view: true, at: { _tag: 'Revision', revision: 1 }
-					}, { as: 'caller', authority: admin }, bindings))).toMatchObject({ code: 'schema' });
+					expect(yield* Effect.flip(read_histories(
+						db,
+						before,
+						{ model: 'documents', view: true, records: [{ id: ID, at: { _tag: 'Revision', revision: 1 } }] },
+						{ as: 'caller', authority: admin },
+						bindings
+					))).toMatchObject({ code: 'schema' });
 					if (index < 2)
 						expect(yield* Effect.flip(prune_history(db, 1))).toMatchObject({ sqlstate: 'BA001' });
 					expect(yield* metadata()).toEqual(stored_meta);
@@ -227,9 +225,13 @@ describe('versioned record history', () => {
 				const archived = yield* db.rows(Schema.Struct({ definition: Schema.JsonObject, fields: Schema.JsonObject }), {
 					text: 'select definition,fields from fus_history_schema where id=$1', params: [version]
 				});
-				const snapshot = yield* Schema.decodeUnknownEffect(HistorySnapshotSchema)(yield* read_history(db, after, {
-					kind: 'history', model: 'articles', id: ID, view: true, at: { _tag: 'Revision', revision: 1 }
-				}, { as: 'caller', authority: admin }, bindings));
+				const snapshot = yield* Schema.decodeUnknownEffect(HistorySnapshotSchema)((yield* read_histories(
+					db,
+					after,
+					{ model: 'articles', view: true, records: [{ id: ID, at: { _tag: 'Revision', revision: 1 } }] },
+					{ as: 'caller', authority: admin },
+					bindings
+				))[0]);
 				expect(snapshot.schema_version).toBe(version);
 				expect(snapshot.values.title).toBe('Archived raw value');
 				expect(snapshot.fields).not.toHaveProperty('title');
@@ -267,9 +269,13 @@ describe('versioned record history', () => {
 			const version = yield* db.value(Schema.String, {
 				text: "select schema::text from fus_history_current where model='sys_user' and active", params: []
 			});
-			const snapshot = yield* Schema.decodeUnknownEffect(HistorySnapshotSchema)(yield* read_history(db, native, {
-				kind: 'history', model: 'sys_user', id: ID, view: true
-			}, { as: 'workspace' }, bindings));
+			const snapshot = yield* Schema.decodeUnknownEffect(HistorySnapshotSchema)((yield* read_histories(
+				db,
+				native,
+				{ model: 'sys_user', view: true, records: [{ id: ID }] },
+				{ as: 'workspace' },
+				bindings
+			))[0]);
 			expect(snapshot.schema_version).toBe(version);
 			expect(snapshot.values.name).toBe('Native member');
 			expect(snapshot.compatible.name).toBe('Native member');
@@ -373,19 +379,13 @@ describe('versioned record history', () => {
 					params: [ID]
 				});
 				const snapshot = yield* Schema.decodeUnknownEffect(HistorySnapshotSchema)(
-					yield* read_history(
+					(yield* read_histories(
 						db,
 						current,
-						{
-							kind: 'history',
-							model: 'items',
-							id: ID,
-							view: true,
-							at: { _tag: 'Revision', revision: 1 }
-						},
+						{ model: 'items', view: true, records: [{ id: ID, at: { _tag: 'Revision', revision: 1 } }] },
 						{ as: 'caller', authority: admin },
 						bindings
-					)
+					))[0]
 				);
 				expect(snapshot.values).toMatchObject({
 					amount: '9007199254740993.1234',
@@ -436,19 +436,13 @@ describe('versioned record history', () => {
 				yield* db.write({ text: "update articles set heading='Latest' where id=$1", params: [ID] });
 				expect(yield* prune_history(db, 2)).toEqual({ deleted: 2, more: false });
 				const snapshot = yield* Schema.decodeUnknownEffect(HistorySnapshotSchema)(
-					yield* read_history(
+					(yield* read_histories(
 						db,
 						after,
-						{
-							kind: 'history',
-							model: 'articles',
-							id: ID,
-							at: { _tag: 'Revision', revision: 3 },
-							view: true
-						},
+						{ model: 'articles', view: true, records: [{ id: ID, at: { _tag: 'Revision', revision: 3 } }] },
 						{ as: 'caller', authority: admin },
 						bindings
-					)
+					))[0]
 				);
 				expect(snapshot.values).toMatchObject({ heading: 'New schema', quantity: 7 });
 				expect(snapshot.values).not.toHaveProperty('title');
@@ -489,19 +483,13 @@ describe('versioned record history', () => {
 					params: [ID]
 				});
 				const read = yield* Schema.decodeUnknownEffect(HistorySnapshotSchema)(
-					yield* read_history(
+					(yield* read_histories(
 						db,
 						after,
-						{
-							kind: 'history',
-							model: 'articles',
-							id: ID,
-							at: { _tag: 'Revision', revision: 1 },
-							view: true
-						},
+						{ model: 'articles', view: true, records: [{ id: ID, at: { _tag: 'Revision', revision: 1 } }] },
 						{ as: 'caller', authority: admin },
 						bindings
-					)
+					))[0]
 				);
 				expect(read.values).not.toHaveProperty('title');
 				yield* acknowledgeAudit(db, 'erase-schema');
@@ -550,20 +538,13 @@ describe('versioned record history', () => {
 					'history-reader'
 				);
 				const snapshot = yield* Schema.decodeUnknownEffect(HistorySnapshotSchema)(
-					yield* read_history(
+					(yield* read_histories(
 						db,
 						narrow,
-						{
-							kind: 'history',
-							model: 'articles',
-							id: ID,
-							at: { _tag: 'Revision', revision: 1 },
-							view: true,
-							output: 'summary'
-						},
+						{ model: 'articles', output: 'summary', view: true, records: [{ id: ID, at: { _tag: 'Revision', revision: 1 } }] },
 						{ as: 'caller', authority: caller },
 						bindings
-					)
+					))[0]
 				);
 				expect(snapshot.values.title).toBe('Original');
 				for (const field of ['quantity', 'removed', 'secret']) {
@@ -623,19 +604,13 @@ describe('versioned record history', () => {
 						accept: true
 					});
 					const snapshot = yield* Schema.decodeUnknownEffect(HistorySnapshotSchema)(
-						yield* read_history(
+						(yield* read_histories(
 							db,
 							after,
-							{
-								kind: 'history',
-								model: 'articles',
-								id: ID,
-								at: { _tag: 'Revision', revision: 1 },
-								view: true
-							},
+							{ model: 'articles', view: true, records: [{ id: ID, at: { _tag: 'Revision', revision: 1 } }] },
 							{ as: 'caller', authority: admin },
 							bindings
-						)
+						))[0]
 					);
 					expect(snapshot.values).toMatchObject({
 						title: 'Original',
@@ -715,13 +690,13 @@ describe('versioned record history', () => {
 				};
 				yield* TestDb.migrate(db, readded);
 				const snapshot = yield* Schema.decodeUnknownEffect(HistorySnapshotSchema)(
-					yield* read_history(
+					(yield* read_histories(
 						db,
 						readded,
-						{ kind: 'history', model: 'articles', id: ID, view: true },
+						{ model: 'articles', view: true, records: [{ id: ID }] },
 						{ as: 'caller', authority: admin },
 						bindings
-					)
+					))[0]
 				);
 				expect(snapshot.incompatible).toEqual(expect.arrayContaining(['quantity', 'removed']));
 				expect(snapshot.compatible).not.toHaveProperty('removed');
@@ -735,13 +710,13 @@ describe('versioned record history', () => {
 						})
 					)
 				)(
-					yield* read_history(
+					(yield* read_histories(
 						db,
 						readded,
-						{ kind: 'history', model: 'articles', id: ID },
+						{ model: 'articles', records: [{ id: ID }] },
 						{ as: 'caller', authority: admin },
 						bindings
-					)
+					))[0]
 				);
 				expect(listed.at(-1)).toMatchObject({
 					valid: false,

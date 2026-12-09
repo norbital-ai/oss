@@ -19,8 +19,7 @@ describe('host route contract', () => {
 				'GET /__fuselage/agent/models',
 				'GET /__fuselage/agent',
 				'GET /__fuselage/approval',
-				'GET /__fuselage/record-capabilities',
-			'GET /__fuselage/delete-verdict',
+				'GET /__fuselage/delete-verdict',
 				'POST /__fuselage/filter/describe',
 				'GET /__fuselage/openapi.json'
 			]);

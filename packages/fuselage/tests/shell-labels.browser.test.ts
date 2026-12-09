@@ -30,12 +30,13 @@ afterEach(async () => {
 	Reflect.deleteProperty(window, 'fuselage_live_mode');
 });
 
-/** Mounts one shell view whose every read answers `answer`. */
+/** Mounts one shell view whose every read answers `answer`, in a workspace of time zone `tz`. */
 async function show(
 	view: 'runs' | 'audit' | 'inbox',
 	answer: Json,
 	api: Partial<Pick<typeof nativeApi, 'audit' | 'settings'>> = {},
-	on_request?: (id: string | null) => void
+	on_request?: (id: string | null) => void,
+	tz = 'UTC'
 ) {
 	const runtime = ManagedRuntime.make(Layer.empty),
 		dispose = mount_edge(runtime);
@@ -43,7 +44,7 @@ async function show(
 	const fuselage = await runtime.runPromise(
 		shell_fuselage(
 			{
-				workspace: { name: 'Fixture', locale: 'en', tz: 'UTC' },
+				workspace: { name: 'Fixture', locale: 'en', tz },
 				actor: null,
 				policies: [],
 				name: null,
@@ -231,4 +232,45 @@ it('a request holding many rows is listed as its verb and count, and opens as it
 	expect(cells(target)).not.toContain('TR-1');
 	await page.getByText('Import · 60 Sales orders', { exact: true }).first().click();
 	expect(opened).toEqual(['r2']);
+});
+
+it('the approvals table dates a request in the workspace’s time zone, not the browser’s', async () => {
+	// near midnight UTC; the two zones are 25 hours apart, so one of them dates it differently from the browser
+	const at = '2026-12-08T23:59:00Z';
+	const day = (timeZone?: string) =>
+		new Date(at).toLocaleDateString('en', { dateStyle: 'medium', ...(timeZone === undefined ? {} : { timeZone }) });
+	const tz = day('Pacific/Kiritimati') === day() ? 'Pacific/Pago_Pago' : 'Pacific/Kiritimati';
+	const target = await show(
+		'inbox',
+		{
+			rows: [],
+			unread: 0,
+			requests: [
+				{
+					id: 'r1',
+					model: 'orders',
+					record: 'o1',
+					action: 'update',
+					rows: 1,
+					requestor: 'member:u1',
+					step: 0,
+					at,
+					by: 'Ada',
+					label: 'TR-1',
+					status: 'Pending',
+					steps: [{ name: 'Commercial review', teams: ['commercial_managers'], users: [] }],
+					mine: false,
+					canDecide: true,
+					canSupersede: false,
+					moves: []
+				}
+			]
+		},
+		{},
+		undefined,
+		tz
+	);
+	await expect.element(page.getByText('TR-1', { exact: true }).first()).toBeVisible();
+	expect(day(tz)).not.toBe(day());
+	expect(cells(target).filter((cell) => cell.startsWith(day(tz)))).toHaveLength(1);
 });

@@ -53,6 +53,11 @@ const gen = function* (input, ctx) {
 		case 'act': return yield* ctx.act({ 't.create': [{}] });
 		case 'boom': throw new Error('boom');
 		case 'read': return yield* ctx.query({ t: { where: { id: { eq: 'x' } } } });
+		case 'lost operand': return yield* ctx.query({ t: { where: { id: { eq: 'x', ne: undefined } } } });
+		case 'lost condition': return yield* ctx.query({ t: { where: { id: { eq: 'x' }, title: undefined } } });
+		case 'lost in a list': return yield* ctx.query({ t: { where: { or: [{ id: { eq: 'x' } }, { id: { in: [undefined] } }] } } });
+		case 'caught lost': return yield* ctx.query({ t: { where: { id: undefined } } }).pipe(Effect.catchTag('ReadFailed', (failed) => Effect.succeed(failed.code)));
+		case 'left out': return yield* ctx.query({ t: { where: { id: { eq: 'x' } }, limit: undefined } });
 		case 'caught': return yield* ctx.act({ 't.create': [{}] }).pipe(Effect.catchTag('ActRefused', (refused) => Effect.succeed(refused.code)));
 		case 'all': return yield* Effect.all([ctx.query({ t: { where: { id: { eq: 'x' } } } }), ctx.query({ t: { where: { id: { eq: 'y' } } } }), ctx.query({ t: { where: { id: { eq: 'z' } } } })], { concurrency: 'unbounded' });
 		case 'sequential': return yield* Effect.all([ctx.query({ t: { where: { id: { eq: 'x' } } } }), ctx.query({ t: { where: { id: { eq: 'y' } } } }), ctx.query({ t: { where: { id: { eq: 'z' } } } })]);
@@ -212,6 +217,26 @@ const ok = (o: GuestOutcome): Json => {
 	if (o.kind !== 'ok') throw new Error(`expected ok, got ${JSON.stringify(shape(o))}`);
 	return o.output;
 };
+
+describe('a filter that lost a value', () => {
+	it.effect('is refused before it crosses, with its path: JSON would drop it and the read match more', () =>
+		Effect.gen(function* () {
+			for (const [lost, path] of [
+				['lost operand', 't.where.id.ne'],
+				['lost condition', 't.where.title'],
+				['lost in a list', 't.where.or[1].id.in[0]']
+			] as const) {
+				const { crossings, bridge } = recorder();
+				const outcome = yield* run('automation', 'edge_gen', { case: lost }, bridge);
+				expect(JSON.stringify(shape(outcome)), lost).toContain(`${path}: is undefined`);
+				expect(crossings, lost).toEqual([]);
+			}
+			expect(ok(yield* run('automation', 'edge_gen', { case: 'caught lost' }))).toBe('invalid');
+			// an option left undefined is one left out: only a filter would change what it matches
+			expect(ok(yield* run('automation', 'edge_gen', { case: 'left out' }))).toBe(1);
+		})
+	);
+});
 
 describe('typed failures settle as an async body settles', () => {
 	const acts =

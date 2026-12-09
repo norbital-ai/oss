@@ -1022,7 +1022,7 @@ it.live(
 );
 
 it.live(
-	'an older permissions answer cannot reopen a record after a newer unreadable revision',
+	"a record's permissions arrive in the order its rows changed: the last decides",
 	() =>
 		Effect.gen(function* () {
 			let current = LIVE;
@@ -1058,10 +1058,13 @@ it.live(
 			current = { ...LIVE, revision: 4 };
 			for (const reader of readers) reader();
 			yield* browser(() => settle());
+			// one pass at a time: the change is judged once the pass before it has answered
+			assert.equal(answers.length, 1);
+			required(answers[0])(nativeCapabilities);
+			yield* browser(() => settle());
+			assert.ok(edit(target));
 			assert.equal(answers.length, 2);
 			required(answers[1])(null);
-			yield* browser(() => settle());
-			required(answers[0])(nativeCapabilities);
 			yield* browser(() => settle());
 			assert.equal(target.querySelector('[data-field]'), null);
 			assert.equal(edit(target), undefined);

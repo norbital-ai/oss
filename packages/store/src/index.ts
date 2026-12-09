@@ -31,6 +31,7 @@ export {
 	argument_list,
 	can_aggregate_where,
 	where,
+	read_where,
 	decode_view,
 	page,
 	UNSORTABLE,
@@ -46,6 +47,8 @@ export {
 export { StoreError } from './errors.ts';
 export { sha256, to_hex, sha256_hex, canonical } from './hash.ts';
 export {
+	SYNC_STATUS,
+	type SyncStatus,
 	type Var,
 	type Operand,
 	type Arg,
@@ -67,6 +70,7 @@ export {
 	OVER,
 	query_hash,
 	rebind_params,
+	sync_state,
 	where_sql,
 	type Compiled,
 	type CompileOptions,

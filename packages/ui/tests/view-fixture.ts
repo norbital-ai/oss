@@ -223,20 +223,7 @@ export async function viewFixture(extra: Partial<ViewScript> = {}) {
 			}
 		},
 		act: (body, key) => script.act(body, key),
-		capabilities: (params: URLSearchParams, id: string) => {
-			const model = strings(params.get('model'));
-			const parent = params.has('parent_model')
-				? {
-						model: strings(params.get('parent_model')),
-						id: strings(params.get('parent_id')),
-						relation: strings(params.get('relation')),
-						revision: Schema.decodeUnknownSync(Schema.NumberFromString)(
-								params.get('parent_revision')
-						)
-					}
-				: undefined;
-			return script.capabilities?.(model, id, parent) ?? null;
-		},
+		capabilities: (model, id, parent) => script.capabilities?.(model, id, parent) ?? null,
 		...(script.approval === undefined
 			? {}
 			: { approval: (params) => script.approval?.(params) ?? null }),
@@ -252,12 +239,10 @@ export async function viewFixture(extra: Partial<ViewScript> = {}) {
 		...(script.uuid === undefined ? {} : { uuid: script.uuid })
 	});
 	disposals.push(fixture.dispose);
-	const { record_capabilities: _capabilities, ...core } = fixture.fuselage;
+	const { permitted_query, ...core } = fixture.fuselage;
 	const fuselage: ViewFuselage = {
 		...core,
-		...(script.capabilities === undefined
-			? {}
-			: { record_capabilities: fixture.client.record_capabilities }),
+		...(script.capabilities === undefined ? {} : { permitted_query: required(permitted_query) }),
 		...(script.options === undefined ? {} : { options: script.options }),
 		...(script.describe === undefined ? {} : { describe: script.describe })
 	};
@@ -267,7 +252,7 @@ export async function viewFixture(extra: Partial<ViewScript> = {}) {
 		script,
 		setCapabilities: (capabilities: NonNullable<ViewScript['capabilities']>) => {
 			script.capabilities = capabilities;
-			fuselage.record_capabilities = fixture.client.record_capabilities;
+			fuselage.permitted_query = required(permitted_query);
 		}
 	};
 }

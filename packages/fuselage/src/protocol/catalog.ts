@@ -87,7 +87,15 @@ export function tables_of(
 
 /** The query model of a workspace and the built-in layer, whose models and models are declared alike. */
 export function catalog(m: EngineManifest): Catalog {
-	const tables = tables_of(m.models, m.relationships);
+	const tables = Object.fromEntries(
+		Object.entries(tables_of(m.models, m.relationships)).map(([name, table]) => {
+			// its write syncs (`$sync`), each by the run name its outbox entries carry
+			const syncs = Object.entries(m.exposures[name]?.syncs ?? {})
+				.filter(([, entry]) => entry.with !== 'file' && entry.write === true)
+				.map(([sync]): [string, string] => [sync, `${name}.sync.${sync}`]);
+			return [name, syncs.length === 0 ? table : { ...table, syncs: Object.fromEntries(syncs) }];
+		})
+	);
 	// Approval references already carry model + record id. Resolve/search the target label live, without a snapshot field.
 	const requests = tables.approval_request;
 	// an own-field label is a generated column; a one-hop relation label is read with its target under its grants

@@ -146,7 +146,7 @@ it.effect(
 			expect(
 				yield* rows('SELECT jsonb_array_length(records) n, state FROM fus_approvals')
 			).toEqual([{ n: 2, state: 'Pending' }]);
-			expect((yield* view(id, finance, () => Effect.succeed(true)))?.records).toHaveLength(2);
+			expect((yield* view(id, finance, (refs) => Effect.succeed(refs.map(() => true))))?.records).toHaveLength(2);
 			// the requester cannot change the records its pending batch holds
 			const again = yield* Context.get(e, Callables).acts({
 				name: 'orders.batch',

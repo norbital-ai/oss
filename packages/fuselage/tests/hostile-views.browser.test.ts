@@ -72,12 +72,12 @@ const client = (value: string) =>
 				Object.keys(roots(read.a[0])).map((root) => [root, { rows: data[root] ?? [], next: null, total: data[root]?.length ?? 0 }])
 			);
 		},
-		capabilities: (params, id): RecordCapabilities => ({
-			model: params.get('model') ?? '',
+		capabilities: (model, id): RecordCapabilities => ({
+			model,
 			id,
-			revision: params.get('model') === 'jobs' ? 3 : 7,
+			revision: model === 'jobs' ? 3 : 7,
 			fields:
-				params.get('model') === 'jobs'
+				model === 'jobs'
 					? { title: field(true), note: field(true), total: field(false) }
 					: { name: field(true), amount: field(false), job: field(false) },
 			update: { allowed: true, proposal: false, reasons: [] },

@@ -4,7 +4,7 @@ import { expect, it } from '@effect/vitest';
 import { Context, Effect, Layer, Schema } from 'effect';
 import { Audit, audit_from_abi } from '../src/engine/audit.ts';
 import { recoverAudit } from '../src/engine/audit-operation.ts';
-import { prune_history, read_history } from '../src/engine/query/history.ts';
+import { prune_history, read_histories } from '../src/engine/query/history.ts';
 import { TestDb } from '../../fuselage-cli/src/test/database.ts';
 import { Callables } from '../src/engine/services.ts';
 import { TestWorkspace, memory_audit } from '../../fuselage-cli/src/test/index.ts';
@@ -183,33 +183,22 @@ it.live(
 				).toBe('Sanitised');
 				const now = f.t.clock.now(),
 					bindings = { now, today: now.slice(0, 10), tz: 'UTC' };
-				const prior = yield* read_history(
+				const prior = (yield* read_histories(
 					f.t.db,
 					manifest,
-					{
-						kind: 'history',
-						model: 'items',
-						id: row.id,
-						at: { _tag: 'Revision', revision: 1 },
-						full: true
-					},
+					{ model: 'items', full: true, records: [{ id: row.id, at: { _tag: 'Revision', revision: 1 } }] },
 					{ as: 'workspace' },
 					bindings
-				);
+				))[0];
 				expect(JSON.stringify(prior)).not.toContain('Synthetic private title');
 				expect(
-					yield* read_history(
+					(yield* read_histories(
 						f.t.db,
 						manifest,
-						{
-							kind: 'history',
-							model: 'items',
-							id: row.id,
-							full: true
-						},
+						{ model: 'items', full: true, records: [{ id: row.id }] },
 						{ as: 'workspace' },
 						bindings
-					)
+					))[0]
 				).toMatchObject({ id: row.id, revision: 2, title: 'Sanitised' });
 				yield* prune_history(f.t.db, 1);
 				expect(
@@ -274,18 +263,13 @@ it.live(
 					})
 				).toBe(1);
 				expect(
-					yield* read_history(
+					(yield* read_histories(
 						f.t.db,
 						manifest,
-						{
-							kind: 'history',
-							model: 'items',
-							id: row.id,
-							full: true
-						},
+						{ model: 'items', full: true, records: [{ id: row.id }] },
 						{ as: 'workspace' },
 						bindings
-					)
+					))[0]
 				).toBeNull();
 				yield* f.t.db.transaction({
 					statements: [

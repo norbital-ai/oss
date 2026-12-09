@@ -3,7 +3,7 @@
 // Browser-safe.
 import { Array as EffectArray, Effect, Predicate, Result } from 'effect';
 import { KIND, UUID_PATTERN, is_plain_date } from './lang/kind.ts';
-import { ELEMENT } from './ir.ts';
+import { ELEMENT, SYNC_STATUS } from './ir.ts';
 import { compile_var, duration_seconds, member_admits } from './lang/vars.ts';
 import type {
 	Arg,
@@ -16,7 +16,8 @@ import type {
 	Pred,
 	ReadIR,
 	RelSelectIR,
-	SelectIR
+	SelectIR,
+	SyncStatus
 } from './ir.ts';
 import { STORE_LIMITS } from './limits.ts';
 import { StoreError } from './errors.ts';
@@ -66,18 +67,25 @@ const modelInfo = (cat: Catalog, name: string): Effect.Effect<ModelInfo, StoreEr
 };
 const and = (of: readonly Pred[]): Pred =>
 	of.length === 1 && of[0] !== undefined ? of[0] : { t: 'and', of };
-/** An object's defined entries: `{ eq: undefined }` is `{}` on the wire, so it is `{}` here too. */
-const entries = (o: Obj) => Object.entries(o).filter(([, v]) => v !== undefined);
+/** An object's entries. An `undefined` one is refused with its path: dropped, the predicate would match more rows. */
+const entries = (o: Obj, path: string): Effect.Effect<[string, unknown][], StoreError> => {
+	const es = Object.entries(o);
+	const lost = es.find(([, v]) => v === undefined);
+	return lost === undefined
+		? Effect.succeed(es)
+		: invalid(`${path}.${lost[0]}: is undefined; leave it out, or say what it compares with`);
+};
 /** A node that must say something (`{ status: {} }`, `not: {}`) is refused with its path. */
 const nonEmpty = (
 	o: unknown,
 	path: string,
 	what: string
-): Effect.Effect<[string, unknown][], StoreError> => {
-	if (!Predicate.isObject(o)) return invalid(`${path}: ${what}`);
-	const es = entries(o);
-	return es.length === 0 ? invalid(`${path}: empty; ${what}`) : Effect.succeed(es);
-};
+): Effect.Effect<[string, unknown][], StoreError> =>
+	!Predicate.isObject(o)
+		? invalid(`${path}: ${what}`)
+		: Effect.flatMap(entries(o, path), (es) =>
+				es.length === 0 ? invalid(`${path}: empty; ${what}`) : Effect.succeed(es)
+			);
 const list = (v: unknown, path: string): Effect.Effect<readonly unknown[], StoreError> =>
 	!EffectArray.isArray(v)
 		? invalid(`${path}: takes a list`)
@@ -527,21 +535,49 @@ const SUMMABLE = new Set(
 /** Whether a related row's scalar field can feed a filter aggregate. */
 export const can_aggregate_where = (kind: string, op: (typeof AGG)[number]): boolean =>
 	SUMMABLE.has(kind) || ((op === 'min' || op === 'max') && (kind === 'date' || kind === 'instant'));
-/** Normalizes a `Where` literal over model `m`, strictly: the first fault is `invalid` with its path. */
+const syncStatus = (v: unknown, at: string): Effect.Effect<SyncStatus, StoreError> => {
+	const status = SYNC_STATUS.find((s) => s === v);
+	return status === undefined
+		? invalid(`${at}: takes one of ${SYNC_STATUS.join(', ')}`)
+		: Effect.succeed(status);
+};
+/** The operators of `$sync.<sync>.status`: an enum's. */
+const syncOps = Effect.fnUntraced(function* (sync: string, ops: unknown, path: string) {
+	const field = field_info('status', { kind: 'enum', values: [...SYNC_STATUS] });
+	const is = (status: readonly SyncStatus[]): Pred => ({ t: 'sync', sync, status });
+	const not = (of: Pred): Pred => ({ t: 'not', of });
+	const out: Pred[] = [];
+	for (const [op, v] of yield* nonEmpty(shorthand(field, ops), path, "'status' takes an operator object")) {
+		const at = `${path}.${op}`;
+		if (op === 'eq') out.push(is([yield* syncStatus(v, at)]));
+		else if (op === 'ne') out.push(not(is([yield* syncStatus(v, at)])));
+		else if (op === 'in')
+			out.push(is(yield* Effect.forEach(yield* list(v, at), (x, i) => syncStatus(x, `${at}[${i}]`))));
+		else if (op === 'is_null') out.push((yield* boolean(v, at)) ? not(is(SYNC_STATUS)) : is(SYNC_STATUS));
+		else return yield* invalid(`${at}: unknown operator '${op}' on 'status'`);
+	}
+	return out;
+});
+/**
+ * Normalizes a `Where` literal over model `m`, strictly: the first fault is `invalid` with its path. `root`: the
+ * predicate filters a read's root rows, whose write-sync state it may test (`$sync`).
+ */
 export const where: (
 	cat: Catalog,
 	m: string,
 	w: unknown,
 	depth?: number,
 	path?: string,
-	hops?: number
+	hops?: number,
+	root?: boolean
 ) => Effect.Effect<Pred, StoreError> = Effect.fnUntraced(function* (
 	cat: Catalog,
 	m: string,
 	w: unknown,
 	depth = 0,
 	path = 'where',
-	hops = 0
+	hops = 0,
+	root = false
 ) {
 	if (depth > WHERE_MAX_DEPTH)
 		return yield* invalid(`${path}: nested deeper than ${WHERE_MAX_DEPTH}`);
@@ -550,10 +586,10 @@ export const where: (
 	const info = yield* modelInfo(cat, m);
 	const of: Pred[] = [];
 	const sub = (x: unknown, p: string) =>
-		Predicate.isObject(x) && entries(x).length === 0
+		Predicate.isObject(x) && Object.keys(x).length === 0
 			? invalid(`${p}: an empty predicate (only a root or a quantifier body may be empty)`)
-			: where(cat, m, x, depth + 1, p, hops);
-	for (const [key, v] of entries(w)) {
+			: where(cat, m, x, depth + 1, p, hops, root);
+	for (const [key, v] of yield* entries(w, path)) {
 		const at = `${path}.${key}`;
 		if (key === 'and' || key === 'or')
 			of.push({
@@ -586,6 +622,22 @@ export const where: (
 			)
 				return yield* invalid(`${at}: takes text or { to, top: 1–${SIMILAR_MAX_TOP} }`);
 			of.push({ t: 'similar', to, top });
+		} else if (key === '$sync') {
+			if (!root)
+				return yield* invalid(
+					`${at}: filters a read's root rows only, never a policy, a layer or a relation`
+				);
+			const syncs = Object.keys(info.syncs);
+			if (syncs.length === 0) return yield* invalid(`${at}: '${m}' declares no write sync`);
+			for (const [sync, state] of yield* nonEmpty(v, at, 'takes { <write sync>: { status } }')) {
+				const sa = `${at}.${sync}`;
+				if (!syncs.includes(sync))
+					return yield* invalid(`${sa}: '${m}' has no write sync '${sync}' (it has ${syncs.join(', ')})`);
+				for (const [field, ops] of yield* nonEmpty(state, sa, 'takes { status }')) {
+					if (field !== 'status') return yield* invalid(`${sa}.${field}: takes { status }`);
+					of.push(...(yield* syncOps(sync, ops, `${sa}.status`)));
+				}
+			}
 		} else if (info.many.has(key)) {
 			const rel = info.many.get(key);
 			if (rel === undefined) continue;
@@ -692,9 +744,9 @@ const refOps = Effect.fnUntraced(function* (
 ) {
 	const target = arm ?? info.one.get(rel)?.targets[0] ?? '';
 	if (Predicate.isObject(v) && 'is' in v) {
-		if (entries(v).length !== 1)
+		if (Object.keys(v).length !== 1)
 			return yield* invalid(`${path}: takes id operators or { is }, not both`);
-		if (!Predicate.isObject(v.is) || entries(v.is).length === 0)
+		if (!Predicate.isObject(v.is) || Object.keys(v.is).length === 0)
 			return yield* invalid(`${path}.is: an empty predicate (use is_null: false)`);
 		const pred: Pred = {
 			t: 'one',
@@ -708,6 +760,10 @@ const refOps = Effect.fnUntraced(function* (
 	if (f === undefined) return yield* invalid(`${path}: unknown relation '${rel}'`);
 	return yield* fieldOps(info, f, v, path, depth);
 });
+
+/** A read's root `where` (`where`), which may also test each row's write-sync state (`$sync`). */
+export const read_where = (cat: Catalog, m: string, w: unknown): Effect.Effect<Pred, StoreError> =>
+	where(cat, m, w, 0, 'where', 0, true);
 
 /** In the browser (`fuselage.decode`): each top-level condition and sort key is kept or dropped alone. */
 export const decode_view = /*#__PURE__*/ Effect.fnUntraced(function* (
@@ -727,8 +783,10 @@ export const decode_view = /*#__PURE__*/ Effect.fnUntraced(function* (
 	});
 	const kept: { [key: string]: Json } = {};
 	if (Predicate.isObject(q.where)) {
-		for (const [k, v] of entries(q.where))
-			if (isJson(v) && (yield* keep(`where.${k}`, where(cat, model, { [k]: v })))) kept[k] = v;
+		for (const [k, v] of Object.entries(q.where))
+			if (yield* keep(`where.${k}`, read_where(cat, model, { [k]: v }))) {
+				if (isJson(v)) kept[k] = v;
+			}
 	} else if (q.where !== undefined)
 		dropped.push({ path: 'where', message: 'where: a predicate is an object' });
 	const keys =
@@ -785,7 +843,7 @@ const sortKey = Effect.fnUntraced(function* (x: unknown, i: number) {
 			const key: [string, unknown, boolean] = [steps.join('.'), { near: v.near }, dotted];
 			return key;
 		}
-		const e = Predicate.isObject(v) ? entries(v) : [];
+		const e = Predicate.isObject(v) ? Object.entries(v) : [];
 		const [only] = e;
 		if (e.length !== 1 || only === undefined)
 			return yield* invalid(`order_by[${i}]: one { field: 'asc' | 'desc' } per key`);
@@ -1004,7 +1062,7 @@ export const read = Effect.fn('Store.decode.read')(function* (cat: Catalog, mode
 		model,
 		select: yield* select(cat, model, s),
 		page: yield* page(paged),
-		...(w === undefined ? {} : { where: yield* where(cat, model, w) }),
+		...(w === undefined ? {} : { where: yield* read_where(cat, model, w) }),
 		...(order_by === undefined ? {} : { order: yield* order(order_by, cat, model) }),
 		...(search === undefined || search === '' ? {} : { search }),
 		...(groups === undefined ? {} : { first_per: groups })
@@ -1076,7 +1134,7 @@ export const aggregate = Effect.fn('Store.decode.aggregate')(function* (
 		...(a === undefined ? {} : { avg: a }),
 		...(lo === undefined ? {} : { min: lo }),
 		...(hi === undefined ? {} : { max: hi }),
-		...(w === undefined ? {} : { where: yield* where(cat, model, w) }),
+		...(w === undefined ? {} : { where: yield* read_where(cat, model, w) }),
 		...(buckets.length > 0 ? { page: yield* page(paged) } : {})
 	};
 	return ir;
@@ -1105,7 +1163,7 @@ export const semantic = Effect.fn('Store.decode.semantic')(function* (
 		index: SEMANTIC,
 		input,
 		limit: p.limit,
-		...(w === undefined ? {} : { where: yield* where(cat, model, w) }),
+		...(w === undefined ? {} : { where: yield* read_where(cat, model, w) }),
 		...(s === undefined ? {} : { select: yield* select(cat, model, s) })
 	};
 	return ir;
@@ -1129,7 +1187,7 @@ export const similar = Effect.fn('Store.decode.similar')(function* (
 		index,
 		input,
 		limit: p.limit,
-		...(q.where === undefined ? {} : { where: yield* where(cat, model, q.where) }),
+		...(q.where === undefined ? {} : { where: yield* read_where(cat, model, q.where) }),
 		...(q.select === undefined ? {} : { select: yield* select(cat, model, q.select) })
 	};
 	return ir;

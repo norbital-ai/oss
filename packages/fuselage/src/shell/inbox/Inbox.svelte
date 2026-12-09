@@ -20,7 +20,6 @@
 		Table,
 		TableSkeleton,
 		Textarea,
-		format,
 		heldRows,
 		label,
 		open_record,
@@ -211,14 +210,8 @@
 			if (n !== null) on_count?.(n);
 		}
 	);
-
-	const when = (v: unknown) =>
-		typeof v === 'string' ? format({ kind: 'instant' }, v, { locale: fuselage.locale }) : '—';
 </script>
 
-{#snippet at({ value }: { row: object; value: unknown })}<time class="tabular-nums"
-		>{when(value)}</time
-	>{/snippet}
 <!-- which record: the label its request left (a held delete or a rolled-back create has no row to read), else its own
      label through the reviewer's read grant, never an id -->
 {#snippet record_({ row }: { row: (typeof requestRows)[number]; value: unknown })}
@@ -255,7 +248,7 @@
 				{ field: 'verb', label: t('Action') },
 				{ field: 'progress', label: t('Status') },
 				{ field: 'by', label: t('Requested by') },
-				{ field: 'at', label: t('When'), cell: at },
+				{ field: 'at', label: t('When'), kind: { kind: 'instant' } },
 				{ field: 'id', label: t('Actions'), hide: 'narrow', cell: decide_ }
 			]}
 		>

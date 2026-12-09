@@ -214,7 +214,8 @@ type AutomationSpecBase = {
  * An automation literal's data: what the manifest holds (the `run` body is not data).
  *
  * `mode?: 'job'` (the default) queues a durable run and supports triggers (`on`), top-level `batch`, `retry` and `concurrency`.
- * `mode: 'call'` is the page RPC: a page's `run` executes it in the request and answers its declared output.
+ * `mode: 'call'` is the page RPC: a page's `run` executes it in the request and answers its declared output; the only
+ * automation a public page's visitor may start.
  */
 export type AutomationSpec =
 	| (AutomationSpecBase & {

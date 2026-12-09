@@ -186,7 +186,8 @@ type LayerAggregate<C, P, O = 'default'> = {
 };
 /**
  * A root layer of `C`: the read `output` it answers (`default` when absent), its filter, fields, order and page, a text
- * or index search, an aggregate, and `as_of`. Its `where` names the output's fields and crosses only the layers it declares.
+ * or index search, an aggregate, and `as_of`. Its `where` names the output's fields, crosses only the layers it declares
+ * and tests a row's state with its write syncs (`$sync`).
  */
 type RootRequest<C, O = 'default'> = {
 	/** The model's named read output: its fixed fields and layers. The caller's policies grant it and filter its rows. */

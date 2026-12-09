@@ -422,6 +422,7 @@ export function startable_automations(
 	m: EngineManifest,
 	authority: Authority
 ): { name: string; description: string; needs_input: boolean }[] {
+	if (authority.actor.kind === 'visitor') return [];
 	return (authority.admin ? Object.keys(m.automations) : authority.automations)
 		.toSorted()
 		.flatMap((name) => {

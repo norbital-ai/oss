@@ -5,6 +5,7 @@ import type { Literal } from './fields.ts';
 import type {
 	ModelName,
 	Columns,
+	ExposureSpecOf,
 	IsUnion,
 	LayerField,
 	LayerRelation,
@@ -196,6 +197,33 @@ type ManyWhere<T, X, R, O> = {
 	max?: AggOf<T, Hop<X, R>, Summable | { kind: 'date' | 'instant' }, O>;
 };
 
+/** Model `M`'s write syncs, by name: each has a state per row. */
+type WriteSync<M> = ExposureSpecOf<M> extends { syncs: infer S }
+	? {
+			[N in keyof S & string]: S[N] extends { with: 'file' }
+				? never
+				: S[N] extends { write: true }
+					? N
+					: never;
+		}[keyof S & string]
+	: never;
+/**
+ * `$sync`, at a read's root only (never a policy, a layer or a relation): a row's state with one of its model's write
+ * syncs, as its `$sync.<sync>.status` answers: the first of `failed`, `pending` and `ok` a connection's latest delivery
+ * gives; `is_null: true` before its first change.
+ */
+type SyncWhere<M, X> = X extends M
+	? [WriteSync<M>] extends [never]
+		? {}
+		: {
+				$sync?: {
+					[N in WriteSync<M>]?: {
+						status: ScalarOps<never, { kind: 'enum'; values: readonly ['failed', 'pending', 'ok'] }, false>;
+					};
+				};
+			}
+	: {};
+
 type WhereOver<M, X, O = 'default'> = {
 	[P in Visible<M, X, keyof Columns<M> & string, O>]?: Ops<M, Columns<M>[P]>;
 } & { [R in keyof OneRels<M> & string]?: OneRelWhere<M, R, X, O> } & {
@@ -206,7 +234,7 @@ type WhereOver<M, X, O = 'default'> = {
 	and?: readonly WhereOver<M, X, O>[];
 	or?: readonly WhereOver<M, X, O>[];
 	not?: WhereOver<M, X, O>;
-} & { $search?: string; $similar?: string | { to: string; top?: number } }; // `search.text`: every word, fuzzily; `search.semantic`: the nearest in meaning and every row nearly as near (at most `top`, default 20)
+} & SyncWhere<M, X> & { $search?: string; $similar?: string | { to: string; top?: number } }; // `search.text`: every word, fuzzily; `search.semantic`: the nearest in meaning and every row nearly as near (at most `top`, default 20)
 
 // Conditional on the name: while a call is inferred, its literal is typed against the generic `Where<C>`, and expanding
 // that predicate for every nested literal of every call cost ~0.5 ms a read (G1 scale fixture). The `[C] extends
@@ -214,7 +242,7 @@ type WhereOver<M, X, O = 'default'> = {
 // `C extends ReadableName` that is every model's predicate at once, 0.3 s a call; `D` still distributes over
 // a union of names. The applicability check that follows types the literal against the instantiated `Where<'orders'>`.
 // (A mapped index of every model's predicate was slower still.)
-/** A predicate over model `C` read as output `O`: only that output's fields and layers exist. */
+/** A read's root predicate over model `C` as output `O`: that output's fields and layers, and its write syncs' `$sync`. */
 export type Where<C, O = 'default'> = [C] extends [infer D]
 	? D extends ModelName
 		? WhereOver<D, D, O>

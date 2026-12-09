@@ -248,6 +248,56 @@ describe('durable model sync', () => {
 			]);
 		}))
 	);
+	it.live("a read's `where` on `$sync` finds the rows whose `$sync` answers it, over every connection", () =>
+		Effect.scoped(Effect.gen(function* () {
+			const f = yield* setupFor(manifest, source);
+			yield* f.t.db.write({
+				text: "INSERT INTO sys_integration(id,integration,name,active) VALUES ('crm_peer','crm','Peer',true)",
+				params: []
+			});
+			const names = ['Delivered', 'Recovered', 'Refused', 'Unsent', 'Waiting'];
+			yield* f.act('create', names.map((name) => ({ name })));
+			/** Settles a contact's queued deliveries: `crm`'s as `own`, its peer's as `peer`. */
+			const settle = (name: string, own: string, peer: string) =>
+				f.t.db.write({
+					text: `UPDATE sys_outbox o SET status = CASE o.instance WHEN 'crm' THEN $2 ELSE $3 END FROM contacts c
+						WHERE c.id::text = o.record AND c.name = $1 AND o.status = 'queued'`,
+					params: [name, own, peer]
+				});
+			yield* settle('Delivered', 'acked', 'acked');
+			yield* settle('Refused', 'acked', 'dead');
+			yield* settle('Waiting', 'acked', 'sending');
+			yield* f.t.db.write({
+				text: "DELETE FROM sys_outbox WHERE record IN (SELECT id::text FROM contacts WHERE name = 'Unsent')",
+				params: []
+			});
+			// a connection's later delivery stands for it: a refused one, then the change after it acknowledged
+			yield* settle('Recovered', 'dead', 'acked');
+			const recovered = (yield* f.rows()).find((row) => row.name === 'Recovered');
+			if (recovered === undefined) throw new Error('Missing recovered contact');
+			yield* f.act('update', [{ target: recovered.id, set: { note: 'Sent again' } }]);
+			yield* settle('Recovered', 'acked', 'acked');
+			const Found = Schema.Struct({ contacts: Schema.Struct({ rows: Schema.Array(Schema.Struct({
+				name: Schema.String,
+				$sync: Schema.Struct({ crm: Schema.optionalKey(Schema.Struct({ status: Schema.String })) })
+			})) }) });
+			const admin = yield* f.t.as(f.t.admin);
+			const found = (where: object) =>
+				admin.wire_query({ contacts: { where, fields: ['name'], order_by: 'name' } }).pipe(
+					Effect.flatMap(Schema.decodeUnknownEffect(Found)),
+					Effect.map((answer) => answer.contacts.rows.map((row) => [row.name, row.$sync.crm?.status ?? null]))
+				);
+			expect(yield* found({ $sync: { crm: { status: { eq: 'failed' } } } })).toEqual([['Refused', 'failed']]);
+			expect(yield* found({ $sync: { crm: { status: { eq: 'pending' } } } })).toEqual([['Waiting', 'pending']]);
+			expect(yield* found({ $sync: { crm: { status: { eq: 'ok' } } } })).toEqual([['Delivered', 'ok'], ['Recovered', 'ok']]);
+			expect(yield* found({ not: { $sync: { crm: { status: { in: ['ok', 'pending'] } } } } })).toEqual([
+				['Refused', 'failed'],
+				['Unsent', null]
+			]);
+			const refused = yield* Effect.flip(admin.wire_query({ contacts: { where: { $sync: { mail: { status: { eq: 'ok' } } } } } }));
+			expect(refused.message).toContain("no write sync 'mail' (it has crm)");
+		}))
+	);
 	it.live('a write reads its row through the model codecs, and changed names only declared fields', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const typed: EngineManifest = {

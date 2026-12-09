@@ -182,6 +182,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	} from './history.js';
 	import { label, lowerLead, singular, msg } from '../text/messages.js';
 	import { listRequest, refLabel, refOf, unref, type Refs } from '../relations/select.js';
+	import { record_reading, type RecordReading } from './reading.svelte.js';
 	import { by_id, first_of, request_json } from '../read/request.js';
 	import { RUNS_GROUP } from '../runs/RunsFor.svelte';
 	import RecordTimeline from './RecordTimeline.svelte';
@@ -272,6 +273,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				readonly loaded: ReadState<Row | null>;
 				readonly live: Row | null;
 				readonly output: string | undefined;
+				readonly permission: RecordReading['permission'];
+				readonly permission_error: RecordReading['permission_error'];
 				readonly approvals: Approvals;
 				readonly auto_save?: AutoSaveState;
 				scrub?: Scrub;
@@ -353,6 +356,12 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		get output() {
 			return readOutput;
 		},
+		get permission() {
+			return permission;
+		},
+		get permission_error() {
+			return permissionFailure;
+		},
 		get approvals() {
 			return requests;
 		},
@@ -382,52 +391,27 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	);
 
 	// read in this component, the query is live: it follows the record's revisions until the shell unmounts.
-	// A row the view output misses opens in the first other output the caller holds that has it (a broader policy's
-	// narrower output beside the member's own rows): one output is read at a time, the next only once the one before
-	// answers that it has no such row; a failed read stops there and shows its failure.
 	// A same-record representation shell inherits its owner's loaded row directly so its footer never flickers on mount.
-	const outputs = $derived(
-		!sameRecord && mode !== 'create' && readId !== undefined
-			? [undefined, ...(kinds.catalog?.[readOf]?.outputs ?? [])]
-			: []
+	const found = record_reading(
+		() => fuselage,
+		() =>
+			!sameRecord && mode !== 'create' && readId !== undefined
+				? { of: readOf, id: readId, outputs: kinds.catalog?.[readOf]?.outputs ?? [] }
+				: null
 	);
-	// how many of these outputs answered that they have no such row
-	let missed = $state.raw<{
-		readonly outputs: readonly (string | undefined)[];
-		readonly count: number;
-	}>({
-		outputs: [],
-		count: 0
-	});
-	const tried = $derived(missed.outputs === outputs ? missed.count : 0);
-	const reading = $derived(
-		tried < outputs.length && readId !== undefined
-			? {
-					output: outputs[tried],
-					record: mapped(
-						fuselage.query(by_id(readOf, readId, undefined, outputs[tried])),
-						(answer) => first_of(answer, readOf)
-					)
-				}
-			: null
-	);
-	changes(
-		() => (reading === null ? null : queryState(reading.record)),
-		(state) => {
-			if (state?.kind === 'ready' && state.value === null && tried < outputs.length - 1)
-				missed = { outputs, count: tried + 1 };
-		}
-	);
-	const found = $derived({
-		output: reading?.output,
-		state: queryState(reading?.record ?? null)
-	});
 	const loaded = $derived(sameRecord && parent !== undefined ? parent.loaded : found.state);
 	const live = $derived(
 		sameRecord && parent !== undefined ? parent.live : loaded.kind === 'ready' ? loaded.value : null
 	);
 	// the output the row was read through (absent: the view output)
 	const readOutput = $derived(sameRecord && parent !== undefined ? parent.output : found.output);
+	// what the viewer may do with it, live with the row it follows
+	const permission = $derived(
+		sameRecord && parent !== undefined ? parent.permission : found.permission
+	);
+	const permissionFailure = $derived(
+		sameRecord && parent !== undefined ? parent.permission_error : found.permission_error
+	);
 	const complete = $derived(
 		live === null ? null : fuselage.project_record(readOf, live, readOutput)
 	);
@@ -778,8 +762,9 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		lock ?? (modelLocked ? msg(fuselage, 'record.locked') : lockText(fuselage, approvalOf(row)))
 	);
 
-	let capabilityRequest = 0;
-	let permissionError = $state<string | null>(null);
+	const permissionError = $derived(
+		permissionFailure === undefined ? null : msg(fuselage, 'record.permissionsFailed')
+	);
 	let destroyed = false;
 	let latchedAutoSave = false;
 	provideRecordController({
@@ -847,76 +832,13 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			current.spec = spec;
 			if (live !== null) current.refresh(live, autoSaveDelay !== null);
 		}
-		if (mode === 'create' || id === undefined || fuselage.record_capabilities === undefined) return;
-		const target = localController;
-		if (target === null) return;
-		const revision = live?.['revision'];
-		const knownRevision =
-			typeof target.revision === 'number' && typeof revision === 'number'
-				? Math.max(revision, target.revision)
-				: (target.revision ?? revision);
-		if (
-			!created &&
-			permissionError === null &&
-			target.capabilities != null &&
-			target.capabilities.model === of &&
-			target.capabilities.id === id &&
-			(target.capabilities.revision === revision ||
-				(typeof knownRevision === 'number' && target.capabilities.revision === knownRevision))
-		) {
-			return;
-		}
-		const request = ++capabilityRequest;
-		// Keep previous capabilities visible while refreshing the same record so the footer Edit button never flickers.
-		target.expect_capabilities(created);
-		permissionError = null;
-		fork(
-			fuselage.record_capabilities(of, [id]).pipe(
-				Effect.tap(([value]) =>
-					Effect.sync(() => {
-						if (request !== capabilityRequest || target !== localController) return;
-						if (value !== null && (value.model !== of || value.id !== id)) {
-							target.fail_capabilities();
-							permissionError = formText('conflict');
-							return;
-						}
-						if (value !== null) {
-							const currentRev = typeof target.revision === 'number' ? target.revision : undefined;
-							const liveRev = typeof revision === 'number' ? revision : undefined;
-							const expectedRev =
-								currentRev !== undefined && liveRev !== undefined
-									? Math.max(currentRev, liveRev)
-									: (currentRev ?? liveRev);
-							if (value.revision !== liveRev && value.revision !== currentRev) {
-								if (expectedRev !== undefined && value.revision < expectedRev) {
-									if (
-										target.capabilities === undefined &&
-										(autoSaveDelay !== null || latchedAutoSave)
-									) {
-										target.capabilities = value;
-									}
-									return;
-								}
-								if (autoSaveDelay !== null || latchedAutoSave || target.pending) {
-									target.capabilities = value;
-									return;
-								}
-								target.fail_capabilities();
-								permissionError = formText('conflict');
-								return;
-							}
-						}
-						target.capabilities = value;
-					})
-				)
-			),
-			() => {
-				if (request === capabilityRequest && target === localController) {
-					target.fail_capabilities();
-					permissionError = msg(fuselage, 'record.permissionsFailed');
-				}
-			}
-		);
+		if (created && mode !== 'create' && fuselage.permitted_query !== undefined)
+			localController?.expect_capabilities();
+	});
+	changes([() => localController, () => permission, () => permissionFailure], () => {
+		if (localController === null || mode === 'create') return;
+		if (permissionFailure !== undefined) localController.fail_capabilities();
+		else if (permission !== undefined) localController.capabilities = permission;
 	});
 	const beforeUnload = pendingUnload(() => localController?.pending === true);
 	const editing = $derived(controller?.mode === 'edit');
@@ -1936,7 +1858,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		{@render approval()}
 	{:else if mode !== 'create' && live === null && requests.loading}
 		{@render skeleton()}
-	{:else if shownPast === null && controller?.capabilities === null && fuselage.record_capabilities !== undefined}
+	{:else if shownPast === null && controller?.capabilities === null && fuselage.permitted_query !== undefined}
 		<EmptyState icon="lock" read="not_found" title={msg(fuselage, 'record.not_found')} />
 	{:else if (mode === 'create' || live !== null) && controller === null && exposure !== undefined}
 		{@render skeleton()}

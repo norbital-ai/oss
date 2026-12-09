@@ -15,7 +15,7 @@ import type { TenantDbShape } from '../db/tenant-db.ts';
 import { catalog_of } from '../access/pred.ts';
 import { q, SYSTEM_COLUMN_SET } from '@norbital-ai/store';
 import { storedRow } from '../db/stored.ts';
-import { read_histories } from '../query/history.ts';
+import { read_histories, type HistoryReads } from '../query/history.ts';
 import { HistorySnapshotSchema } from '../../protocol/record-contracts.ts';
 import { decodeValue } from '../write/flatten.ts';
 import { k, readRows } from '../write/act.ts';
@@ -99,21 +99,25 @@ export const rollbackPlan = Effect.fn('Approvals.rollbackPlan')(function* (
 	// a live record its request changed goes back to its stored past, read as history holds it at the checkpoint
 	const moved = entries.filter((r) => r.before !== null && live.has(k(r.model, r.id)) && revisionOf(r) !== r.before);
 	const byModel = (rows: readonly Checkpoint[]) => [...Map.groupBy(rows, (r) => r.model)];
-	const histories = (rows: readonly Checkpoint[], as: 'full' | 'view') =>
+	const histories = (rows: readonly Checkpoint[], as: Pick<HistoryReads, 'full' | 'view'>) =>
 		Effect.map(
 			Effect.forEach(
 				byModel(rows),
 				([model, held]) =>
-					read_histories(own, m, model, held.map((r) => ({ id: r.id, revision: r.before ?? 0 })), as).pipe(
-						Effect.map((folded) => [...folded].map(([id, value]) => [k(model, id), value] as const))
-					),
+					read_histories(
+						own,
+						m,
+						{ model, ...as, records: held.map((r) => ({ id: r.id, at: { _tag: 'Revision', revision: r.before ?? 0 } })) },
+						{ as: 'workspace' },
+						bindings
+					).pipe(Effect.map((folded) => held.map((r, n) => [k(model, r.id), folded[n]] as const))),
 				{ concurrency: 'unbounded' }
 			),
 			(folded) => new Map(folded.flat())
 		);
 	const [pasts, views, lasts] = yield* Effect.all([
-		histories(gone, 'full'),
-		histories(moved, 'view'),
+		histories(gone, { full: true }),
+		histories(moved, { view: true }),
 		gone.length === 0
 			? Effect.succeed([])
 			: own.read([{

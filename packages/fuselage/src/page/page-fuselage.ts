@@ -1,7 +1,7 @@
 // The typed operations on a page context use the same names, rows and inputs as server code. A read is `query` (and
 // `history` for one record's revisions), the same name and arguments as server code's `ctx.query`, answering a `Query<T>`: live where a
-// component reads it, one read where it is awaited outside one, and an Effect to `yield*`. Acts, starts, uploads, record
-// capabilities, conversions, approval decisions and the session are Effects failing with typed tags; `clock`, `file_url`,
+// component reads it, one read where it is awaited outside one, and an Effect to `yield*`. Acts, starts, uploads,
+// conversions, approval decisions and the session are Effects failing with typed tags; `clock`, `file_url`,
 // `t` and `actor` stay plain. Pages run Effects on the ui edge (`run`, `fork`, `attach` from `@norbital-ai/ui/effect`).
 import type { Effect } from 'effect';
 import type { FileUrlOptions } from '@norbital-ai/store/kind';
@@ -46,7 +46,7 @@ import type {
 import type { StartInput } from '../decl/runtime/facilities.ts';
 import type { FileRef, Id, Instant, Json, PlainDate, RequestId } from '../decl/values.ts';
 import type { ApprovalView } from '../engine/approvals/approvals.ts';
-import type { RecordCapabilities, RecordParentContext } from '../protocol/record-contracts.ts';
+import type { PermissionScope, RecordPermissions } from '../protocol/record-contracts.ts';
 import type { WireRead } from '../protocol/wire.ts';
 
 /**
@@ -66,6 +66,19 @@ export interface Query<out T>
 	/** The read's failure, if the latest answer failed. */
 	readonly error: ReadFailed | TransportFailed | undefined;
 	readonly read: WireRead;
+}
+/**
+ * A read's row permissions, as they arrive after its rows: `orders.permissions.rows.orders?.[row.id]?.update.allowed`.
+ * A row whose permissions are still on their way has none; the act rechecks every one.
+ */
+export type ReadPermissions = {
+	readonly rows: RecordPermissions;
+	/** Why the latest rows could not be judged; the next change of the rows judges them again. */
+	readonly error: ReadFailed | TransportFailed | undefined;
+};
+/** A live read whose rows' permissions come with it (`query(request, { permissions })`). Awaited, it answers its rows alone. */
+export interface PermittedQuery<out T> extends Query<T> {
+	readonly permissions: ReadPermissions;
 }
 /**
  * A caller-authorized write: committed output, a held approval proposal, or `running` (the write outlived the person-wait
@@ -137,6 +150,18 @@ export interface PageFuselage {
 	 * }));
 	 */
 	query<const R extends ReadRequestBase>(request: ReadRequest<R>): Query<ReadAnswer<R>>;
+	/**
+	 * The same read with each root row's field and operation permissions, live with it: what the viewer may change,
+	 * delete or propose. They follow the rows on the same stream, so the rows never wait on them.
+	 * @param options.permissions `true` for the rows as records; `{ parent }` for child rows edited through their parent.
+	 * @example
+	 * const orders = ctx.query({ orders: { limit: 50 } }, { permissions: true });
+	 * const may = (id: string) => orders.permissions.rows.orders?.[id]?.delete.allowed === true;
+	 */
+	query<const R extends ReadRequestBase>(
+		request: ReadRequest<R>,
+		options: { readonly permissions: PermissionScope }
+	): PermittedQuery<ReadAnswer<R>>;
 	/** A record's revisions, oldest first, up to an instant, a revision or just before an approval request. */
 	history<C extends string>(
 		model: Is<C, ReadableName>,
@@ -148,15 +173,6 @@ export interface PageFuselage {
 	 * workspace zone, ticking only while the page is visible. Without one, a fixed snapshot taken when the page opened.
 	 */
 	clock(unit?: 'minute' | 'hour' | 'day'): PageClock;
-	/**
-	 * Each record's field and operation permissions for its current revision, in `ids` order; `null` for one absent or
-	 * not readable. One request for them all; under `parent`, the parent's permission is judged once.
-	 */
-	record_capabilities<C extends string>(
-		model: Is<C, ReadableName>,
-		ids: readonly NoInfer<Id<C>>[],
-		parent?: RecordParentContext
-	): PageCall<readonly (RecordCapabilities | null)[], TransportFailed | ProtocolFailed>;
 	/** Whether deleting these records would commit (`allow`), be held for approval (`approve`) or be refused (`refuse`), in one read. */
 	delete_verdict<C extends string>(
 		model: Is<C, ReadableName>,
@@ -173,7 +189,8 @@ export interface PageFuselage {
 	 * request/response path to server code: it runs in this request and answers its declared output. A job queues one
 	 * run per input, with `id`/`ids` available before admission settles so native controls can follow them; yielding it
 	 * confirms queue admission, not completed execution. A job batch needs at least one input. Every failure is typed:
-	 * recover a refusal with `Effect.catchTag('ActRefused', …)`.
+	 * recover a refusal with `Effect.catchTag('ActRefused', …)`. A public page's visitor makes only the calls its
+	 * public policies name, each counted against its `act` limit; any other start is refused `forbidden`.
 	 */
 	run<const A extends string>(
 		automation: Is<A, AutomationName>,
@@ -250,9 +267,8 @@ export interface PageFuselage {
 		): PageAct<undefined>;
 		/** One request's view (its steps, timeline and the viewer's moves); `null` when not visible. */
 		get(id: RequestId): PageCall<ApprovalView | null, TransportFailed | ProtocolFailed>;
-		list(
-			filter?: ApprovalFilter
-		): PageCall<readonly ApprovalView[], TransportFailed | ProtocolFailed>;
+		/** The requests the viewer may see, newest first: live by every request's moves where a component reads it. */
+		list(filter?: ApprovalFilter): Query<readonly ApprovalView[]>;
 	};
 	/** A message of `+messages.ts` in the page's locale, `{name}` placeholders filled from `vars`. */
 	t(key: MessageKey, vars?: { readonly [name: string]: string | number }): string;

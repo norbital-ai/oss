@@ -12,6 +12,7 @@ import {
 	similar,
 	order,
 	page,
+	read_where,
 	where,
 	type Catalog,
 	type ExposureInfo,
@@ -83,6 +84,12 @@ export type ReadIR =
 			/** The archived conversations instead of the rest. */
 			readonly archived?: boolean;
 	  }
+	/** The approval requests the caller may see, as their views, newest first. */
+	| {
+			readonly kind: 'approvals';
+			readonly model: 'fus_approvals';
+			readonly filter: ApprovalFilter;
+	  }
 	/** Automation runs as the caller may see them, newest first: one automation's, or one run by id. */
 	| {
 			readonly kind: 'runs';
@@ -95,6 +102,14 @@ export type ReadIR =
 			/** The wire's `where`: only the runs it matches count toward `limit`. */
 			readonly match?: RunsWhere | undefined;
 	  };
+/** An approvals read's filter (`approvals.list`): open requests unless `all`, by model, records or request ids. */
+export const ApprovalFilter = Schema.Struct({
+	model: Schema.optional(Schema.String),
+	records: Schema.optional(Schema.Array(Schema.String)),
+	ids: Schema.optional(Schema.Array(Schema.String)),
+	all: Schema.optional(Schema.Boolean)
+});
+export type ApprovalFilter = typeof ApprovalFilter.Type;
 /**
  * A runs read's `where` (`ctx.runs(automation, { where })`): equality on a run's `id`, its `status` or its whole `input`,
  * every condition holding. An `input` condition matches only a run whose input the caller may read.
@@ -268,7 +283,9 @@ export const request = Effect.fn('Fuselage.read.request')(function* (
 					: Effect.void;
 			/** A level's `where`, its hops checked against the layers `path` declares. */
 			const checked = Effect.fnUntraced(function* (path: string, model: string, json: Json) {
-				const w = yield* store(where(cat, model, json));
+				const w = yield* store(
+					path === root ? read_where(cat, model, json) : where(cat, model, json)
+				);
 				const c = cat.layers.get(path) ?? cat.exposures.get(path);
 				if (c === undefined) return yield* invalid(`'${path}' has no read layer`);
 				yield* declared_hops(cat, c, w);

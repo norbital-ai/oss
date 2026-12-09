@@ -12,6 +12,7 @@ import {
 	ToolView
 } from '@norbital-ai/host-api';
 import { KindSchema } from '@norbital-ai/store/kind';
+import { PermissionScopeSchema, RecordPermissionsSchema } from './record-contracts.ts';
 import { MessageValues } from '../decl/errors/refusal.ts';
 import { IntegrationScope } from '../decl/runtime/integration.ts';
 
@@ -139,7 +140,8 @@ const READ_METHODS = [
 	'transcript',
 	'inbox',
 	'conversations',
-	'runs'
+	'runs',
+	'approvals'
 ] as const;
 /**
  * One read as the guest names it (`ctx.query('c', q)` → `{ m: 'query', a: ['c', q] }`; a read request
@@ -148,11 +150,14 @@ const READ_METHODS = [
  * ones) are the agent panel's. `{ scope: 'workspace', id?, archived? }` is administrator inspection of all members'
  * in-app sessions and other readable AI transcripts; without `archived` it includes both lists. Reads are authorized
  * for both `/live` and `/q`. `runs` (`a: [{ automation?, id?, limit?, brief?, where? }]`, `where` a
- * `RunsWhere`) is the runs the caller may see, live through `sys_run` changes.
+ * `RunsWhere`) is the runs the caller may see, live through `sys_run` changes. `approvals` (`a: [ApprovalFilter]`) is
+ * the approval requests the caller may see, live through every request's moves.
  */
 export const WireRead = Schema.Struct({
 	m: Schema.Literals(READ_METHODS),
-	a: Schema.Array(Schema.Json)
+	a: Schema.Array(Schema.Json),
+	/** Judge the answered rows' permissions too. A live view sends them after the rows, so no read waits on them. */
+	permissions: Schema.optionalKey(PermissionScopeSchema)
 });
 export type WireRead = typeof WireRead.Type;
 /** Reads one `/q` body may carry: a page's wave is a handful, and each read's answer is bounded only on its own. */
@@ -163,7 +168,11 @@ export const QBody = Schema.Struct({
 	)
 });
 export type QBody = typeof QBody.Type;
-export const QReply = Schema.Struct({ answers: Schema.Array(Schema.Json) });
+export const QReply = Schema.Struct({
+	answers: Schema.Array(Schema.Json),
+	/** Present when any read asked: each read's row permissions, `null` for one that did not ask. */
+	permissions: Schema.optionalKey(Schema.Array(Schema.NullOr(RecordPermissionsSchema)))
+});
 export type QReply = typeof QReply.Type;
 /**
  * `/act`: every write, action, `start` and approval decision; the key rides `Idempotency-Key`. A model's
@@ -388,6 +397,19 @@ export const Frame = Schema.Union([
 	}),
 	Schema.Struct({
 		t: Schema.Literal('error'),
+		view: Schema.String,
+		code: LiveErrorCode,
+		message: Schema.String
+	}),
+	/** The permissions of rows the view's earlier frames carried (`WireRead.permissions`); every other row's stand. */
+	Schema.Struct({
+		t: Schema.Literal('permissions'),
+		view: Schema.String,
+		rows: RecordPermissionsSchema
+	}),
+	/** Those rows' permissions could not be judged; the view's next change judges them again. */
+	Schema.Struct({
+		t: Schema.Literal('unjudged'),
 		view: Schema.String,
 		code: LiveErrorCode,
 		message: Schema.String

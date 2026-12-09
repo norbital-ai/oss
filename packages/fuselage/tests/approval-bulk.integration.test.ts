@@ -7,7 +7,7 @@ import type { Json } from '../src/decl/values.ts';
 import type { EngineActor } from '../src/engine/contracts.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { compile_authority } from '../src/engine/access/authority.ts';
-import { Approvals, Callables } from '../src/engine/services.ts';
+import { Approvals, Callables, type Readable } from '../src/engine/services.ts';
 import { inbox } from '../src/shell/inbox/data.ts';
 import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
@@ -153,7 +153,7 @@ const fixture = Effect.gen(function* () {
 			.pipe(Effect.map(([read]) => read?.rows ?? []));
 	return { t, approvals, requester, lead, act, alerts };
 });
-const readable = () => Effect.succeed(true);
+const readable: Readable = (refs) => Effect.succeed(refs.map(() => true));
 
 layer(workspace)('an approval request that holds many rows', (it) => {
 	it.effect('an import of 50 rows is one request named by its verb and count, listing every held row', () =>

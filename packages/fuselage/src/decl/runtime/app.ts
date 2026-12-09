@@ -314,7 +314,7 @@ type AppAccess<P extends string> =
 			 * server-rendered per page and hydrated, and a signed-out request for a sign-in page answers `303` to
 			 * `/sign-in?next=<path>`. `{ public: policies }` serves anyone, minting an anonymous visitor (`sys_user` kind
 			 * `anonymous`, a 30-day sliding session) whose `actor.id` owns what it creates; signing in links it to the
-			 * account.
+			 * account. Its pages may `run` the `mode: 'call'` automations those policies name, and no other.
 			 */
 			audience?: SignedInAudience | PublicAudience<P>;
 			policies?: never;

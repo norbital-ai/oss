@@ -3,7 +3,7 @@ import type { Effect, Stream } from 'effect';
 import type { Json } from '@norbital-ai/store';
 import type { Value, FileRef, FileUrlOptions, Kind } from '@norbital-ai/store/kind';
 import type { ModelKey, Page, RecordOf, Row, RowOf, SourceColumns, SourceRow, Values, ViewSource } from '../model/types.js';
-import type { RecordCapabilities, RecordParentContext, RestorePreview } from '../record/types.js';
+import type { PermissionScope, RecordPermissions, RestorePreview } from '../record/types.js';
 import type { Offer } from '../filter/catalog.js';
 import type { KindsHost } from '../kinds/context.js';
 /** Which runs a runs read keeps, checked by the host: one run by `id`, a `status`, or runs started with exactly this `input`. */
@@ -64,6 +64,16 @@ export interface Query<T> extends Effect.Effect<T, ReadError>, PromiseLike<T> {
 	readonly loading: boolean;
 	readonly error: ReadError | undefined;
 	readonly read: WireRead;
+}
+/** A read's row permissions, reactive: they follow its rows and never hold them back. */
+export type ReadPermissions = {
+	readonly rows: RecordPermissions;
+	/** Why the latest rows could not be judged; the next change of the rows judges them again. */
+	readonly error: ReadError | undefined;
+};
+/** A live read whose rows' permissions come with it; a read awaited once answers its rows alone. */
+export interface PermittedQuery<T> extends Query<T> {
+	readonly permissions: ReadPermissions;
 }
 export type LiveError = Error & { code: string; message: string };
 /** A host Stream a view follows (the run rows of `runs`). */
@@ -284,12 +294,11 @@ export type ViewFuselage = {
 	history(model: string, id: string, options?: { at?: Json; output?: string }): Query<readonly HistoryEntry[]>;
 	/** With a unit, reactive (it changes at each minute, hour or day in the workspace zone); without, the page's open. */
 	clock(unit?: 'minute' | 'hour' | 'day'): Clock;
-	/** Each record's permissions for its current revision, in `ids` order (`null`: absent or not readable): one read. */
-	record_capabilities?(
-		model: string,
-		ids: readonly string[],
-		parent?: RecordParentContext
-	): Effect.Effect<readonly (RecordCapabilities | null)[], Error>;
+	/** `query` with its rows' permissions; absent on a host that judges none, where a view leaves every control to the act. */
+	permitted_query?(
+		request: { readonly [path: string]: Json },
+		scope: PermissionScope
+	): PermittedQuery<QueryAnswer>;
 	/** Whether deleting these records would commit, be held for approval or be refused: one read for them all. */
 	delete_verdict?(model: string, ids: readonly string[]): Effect.Effect<'allow' | 'approve' | 'refuse', Error>;
 	act(

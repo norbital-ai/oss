@@ -3,7 +3,7 @@ import { expect, layer } from '@effect/vitest';
 import { Deferred, Effect, Fiber, Layer, Option, Queue, Schema, Stream } from 'effect';
 import { Approvals, Live } from '../src/engine/services.ts';
 import type { LiveView } from '../src/engine/services.ts';
-import { json, route_fixture } from './support/route-fixture.ts';
+import { json, q_reply, route_fixture } from './support/route-fixture.ts';
 import type { Json } from '../src/decl/values.ts';
 import type { Authority, ActOutcome as Outcome } from '../src/engine/contracts.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
@@ -219,6 +219,7 @@ const setup = Effect.gen(function* () {
 		decide,
 		post,
 		settled,
+		connect,
 		inboxView
 	};
 });
@@ -300,7 +301,7 @@ layer(workspace, { excludeTestServices: true })('an approval flow in the policy 
 					});
 					expect(yield* held(id)).toBeUndefined();
 					expect(
-						Option.getOrNull(yield* approvals.view(erased, sales(), () => Effect.succeed(false)))
+						Option.getOrNull(yield* approvals.view(erased, sales(), (refs) => Effect.succeed(refs.map(() => false))))
 					).toBeNull();
 				} finally {
 					for (const view of [own, reviewer]) yield* Fiber.interrupt(view.fiber);
@@ -327,29 +328,44 @@ layer(workspace, { excludeTestServices: true })('an approval flow in the policy 
 	);
 
 	it.effect(
-		'GET /__fuselage/approval lists the request to its approver; kit reads keep `$approval` as the wire carries it',
+		'an approvals read lists the request to its approver, live; kit reads keep `$approval` as the wire carries it',
 		() =>
 			Effect.scoped(
 				Effect.gen(function* () {
-					const { t, sales, finance, target, post, route } = yield* setup;
+					const { t, sales, finance, target, post, route, connect, decide, settled } = yield* setup;
 					const request_id = request(
 						(yield* post(sales, 'orders.create', [{ title: 'listed' }])).reply.outcome
 					);
 					const id = yield* target(request_id);
-					const listed = (query: string) =>
-						Effect.gen(function* () {
-							const body = yield* json(
-								yield* route.handle(finance(), new Request(`http://cell/__fuselage/approval${query}`))
-							);
-							return Schema.decodeUnknownSync(
-								Schema.Struct({ value: Schema.Array(Schema.Struct({ id: Schema.String })) })
-							)(body).value.map((v) => v.id);
-						});
-					expect(yield* listed('')).toContain(request_id);
-					expect(yield* listed(`?model=orders&record=${id}&all=1`)).toEqual([request_id]);
+					const Listed = Schema.Array(Schema.Struct({ id: Schema.String, status: Schema.String }));
+					const listed = (filter: Json) =>
+						q_reply(route, finance(), { reads: [{ m: 'approvals', a: [filter] }] }).pipe(
+							Effect.map(({ answers }) =>
+								Schema.decodeUnknownSync(Listed)(answers[0]).map((view) => view.id)
+							)
+						);
+					expect(yield* listed({})).toContain(request_id);
+					expect(yield* listed({ model: 'orders', records: [id], all: true })).toEqual([request_id]);
+					// an unknown filter is refused, never read as no filter
+					expect(yield* Effect.flip(listed({ record: id }))).toMatchObject({ code: 'invalid' });
+					// the same read on a page follows the request's moves
+					const viewed = yield* connect(finance(), 'requests', {
+						read: { kind: 'approvals', model: 'fus_approvals', filter: { records: [id], all: true } }
+					});
+					const statuses = () =>
+						viewed.frames.flatMap((frame) =>
+							frame.t === 'answer' && frame.view === 'requests'
+								? Schema.decodeUnknownSync(Listed)(frame.value).map(({ status }) => status)
+								: []
+						);
+					expect(statuses()).toEqual(['Pending']);
+					yield* decide(request_id, 'request_changes');
+					yield* settled;
+					expect(statuses()).toEqual(['Pending', 'ChangesRequested']);
+					yield* Fiber.interrupt(viewed.fiber);
 					const $approval = {
 						request_id,
-						state: 'Pending',
+						state: 'ChangesRequested',
 						step: 0,
 						steps: [{ name: 'Finance', teams: ['finance'], users: [] }],
 						requested_by: expect.any(String)

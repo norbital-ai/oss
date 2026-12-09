@@ -47,7 +47,7 @@ A model page is its view: no heading card, paragraph or button row above it.
 ## The ⚡ menu and mutations
 
 - `⚡` holds every model-level action: Sync now (`capabilities.syncs`), file sync Import/Export/Template, bulk Delete, and author `toolbar.actions`.
-- Standalone buttons run through `const save = use_act(ctx)` and `onclick={() => save.run(ctx.run('name', input))}` (an Effect not run writes nothing). Custom record-header actions pass outcomes to `notify_outcome`.
+- Standalone buttons run through `const save = use_act(ctx)` and `onclick={() => save.run(ctx.run('name', input))}` (an Effect not run writes nothing). A chain (upload, write, follow-up) is one Effect passed to `save.run`: `save.pending` covers all of it, `then` receives its success, `catch` its typed failure (already toasted); never `fork` it with your own busy state. Custom record-header actions pass outcomes to `notify_outcome`.
 - `toolbar.actions` items (`icon`, `name`, `description?`, `run(selected)`, `requires_selection?`, `disabled?`) return nothing (closes the menu), an Effect (spinner, then Done or inline + toast failure), `fuselage.act` (toasts committed / `pending_approval`) or `ctx.run` (live `RunStatus` under the toolbar). Never manage spinners or toasts by hand. Pass `toolbar.context` for file sync scope.
 - `CustomView` over a model inherits its file syncs, title and New. Never loop download clicks; heavy exports belong in a file sync.
 

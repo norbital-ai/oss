@@ -11,7 +11,7 @@ import { type EngineError } from '../errors.ts';
 import { catalog_of } from '../access/pred.ts';
 import { readsAny } from '../access/authority.ts';
 import { null_row_sql, q, type Catalog } from '@norbital-ai/store';
-import { where as decodeWhere } from '@norbital-ai/store';
+import { read_where } from '@norbital-ai/store';
 import { FuselageError, from_store } from '../../protocol/errors.ts';
 import { readOptions } from '../query/reader.ts';
 import { where_sql } from '@norbital-ai/store';
@@ -79,7 +79,7 @@ export const importPlan = Effect.fnUntraced(function* (
 				code: 'forbidden',
 				message: `${model} does not accept delete.`
 			};
-		const decoded = yield* Effect.result(decodeWhere(catalog_of(m), model, prune));
+		const decoded = yield* Effect.result(read_where(catalog_of(m), model, prune));
 		if (Result.isFailure(decoded)) return bad(decoded.failure.message, 'prune');
 		where = decoded.success;
 	}

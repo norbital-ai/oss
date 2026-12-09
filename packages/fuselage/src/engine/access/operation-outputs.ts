@@ -17,10 +17,9 @@ const outputs = (manifest: EngineManifest, names: readonly string[]): OperationO
 	return { automations };
 };
 
-/** Only manually granted automations expose their declared result shape; visitor pages receive none. */
+/** Only manually granted automations expose their declared result shape; a visitor page, the calls it may make. */
 export const operation_output_catalog = (manifest: EngineManifest, authority: Authority): OperationOutputs =>
-	outputs(manifest, authority.actor.kind === 'visitor' ? []
-		: authority.admin ? Object.keys(manifest.automations) : authority.automations);
+	outputs(manifest, authority.admin ? Object.keys(manifest.automations) : authority.automations);
 
 const contracts = new WeakMap<EngineManifest, string>();
 /**

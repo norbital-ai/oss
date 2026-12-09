@@ -1645,6 +1645,7 @@ const decodeDescribed = Effect.fnUntraced(function* (
 			case 'const':
 			case 'search':
 			case 'similar':
+			case 'sync':
 				return;
 			case 'and':
 			case 'or':

@@ -1,6 +1,6 @@
 import { actor_id, actor_ref } from '../access/actor.ts';
 import { Cause, Clock, Effect, Exit, Schedule, Schema, Semaphore } from 'effect';
-import { canonical, q, sha256_hex, SYSTEM_COLUMNS } from '@norbital-ai/store';
+import { canonical, q, sha256_hex, sync_state, SYNC_STATUS, SYSTEM_COLUMNS, type SyncStatus } from '@norbital-ai/store';
 import type { EngineActor, RowData } from '../contracts.ts';
 import type { EngineManifest } from '../manifest.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
@@ -733,9 +733,10 @@ export function makeDeliver(e: SyncEngine) {
 const StateRow = Schema.Struct({
 	record: Schema.String,
 	sync: Schema.String,
-	status: Schema.String,
+	status: Schema.Literals(SYNC_STATUS),
 	error: Schema.NullOr(Schema.Struct({ message: Schema.String }))
 });
+/** Each record's `$sync`: per write sync, the state its connections' latest deliveries give (`SYNC_STATUS`). */
 export const syncState = Effect.fn('Syncs.state')(function* (
 	m: EngineManifest,
 	db: Pick<TenantDbShape, 'rows'>,
@@ -746,34 +747,23 @@ export const syncState = Effect.fn('Syncs.state')(function* (
 		.filter((s) => s.model === model && s.write)
 		.map((s) => s.name);
 	if (names.length === 0) return undefined;
-	const out = new Map<
-		string,
-		Record<string, { status: 'pending' | 'ok' | 'failed'; message?: string }>
-	>(ids.map((id) => [id, {}]));
+	const out = new Map<string, Record<string, { status: SyncStatus; message?: string }>>(
+		ids.map((id) => [id, {}])
+	);
 	if (ids.length === 0) return out;
 	const rows = yield* db.rows(StateRow, {
 		text: `SELECT DISTINCT ON (sync, record) sync, record, status, error FROM (
-			SELECT DISTINCT ON (sync, record, instance) sync, record, instance, status, error, seq FROM sys_outbox
+			SELECT DISTINCT ON (sync, record, instance) sync, record, instance, ${sync_state('status')} AS status, error, seq FROM sys_outbox
 			WHERE sync IN (SELECT jsonb_array_elements_text($1::jsonb)) AND record IN (SELECT jsonb_array_elements_text($2::jsonb))
 			ORDER BY sync, record, instance, seq DESC
-		) latest ORDER BY sync, record,
-			CASE WHEN status = 'acked' THEN 2 WHEN status IN ('queued', 'sending') THEN 1 ELSE 0 END,
-			seq DESC, instance`,
+		) latest ORDER BY sync, record, array_position(ARRAY[${SYNC_STATUS.map((s) => `'${s}'`).join(', ')}], status), seq DESC, instance`,
 		params: [JSON.stringify(names), JSON.stringify(ids)]
 	});
 	for (const r of rows) {
 		const row = out.get(r.record),
 			name = syncs_of(m).get(r.sync)?.sync;
 		if (row !== undefined && name !== undefined)
-			row[name] = {
-				status:
-					r.status === 'acked'
-						? 'ok'
-						: r.status === 'queued' || r.status === 'sending'
-							? 'pending'
-							: 'failed',
-				...(r.error === null ? {} : { message: r.error.message })
-			};
+			row[name] = { status: r.status, ...(r.error === null ? {} : { message: r.error.message }) };
 	}
 	return out;
 });

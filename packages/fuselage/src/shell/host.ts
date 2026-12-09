@@ -11,6 +11,7 @@ import {
 	Effect,
 	Layer,
 	Option,
+	Predicate,
 	Queue,
 	Result,
 	Schema,
@@ -690,7 +691,7 @@ const makeShell = Effect.gen(function* () {
 			}
 			return yield* value;
 		});
-	/** Per-IP limits, then the Turnstile token, both before decode; only `read`/`get` and generated `create`. */
+	/** Per-IP limits, then the Turnstile token, both before decode; only `read`/`get`, generated `create` and granted calls. */
 	const visitorGate = Effect.fn('shell.visitorGate')(function* (
 		request: HttpServerRequest.HttpServerRequest,
 		auth: Authority,
@@ -743,7 +744,14 @@ const makeShell = Effect.gen(function* () {
 			const checked = limited ?? (yield* challenge);
 			if (checked !== null) return checked;
 			const body = yield* requestBody(request, ActBody);
-			if (!('acts' in body)) return forbidden;
+			if (!('acts' in body)) {
+				// a call its public policies name; the engine decodes its input and answers its declared output
+				const automation =
+					body.callable === 'run' && Predicate.isObject(body.input) ? body.input['automation'] : undefined;
+				return typeof automation === 'string' && admit_visitor(auth, { run: automation }) === null
+					? null
+					: forbidden;
+			}
 			return Object.keys(body.acts).every((callable) => {
 				const dot = callable.lastIndexOf('.');
 				return (

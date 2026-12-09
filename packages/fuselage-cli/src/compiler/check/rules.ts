@@ -26,6 +26,7 @@ import {
 	SYSTEM
 } from '@norbital-ai/fuselage/tooling';
 import { canonical } from '@norbital-ai/store';
+import type { OutputKind } from '@norbital-ai/store/kind';
 import { clock_default, duration_seconds } from '@norbital-ai/store/vars';
 import { label_paths } from '@norbital-ai/store/label';
 
@@ -1305,6 +1306,14 @@ export function checkRules(
 	return out;
 }
 
+/** Whether an output names a whole row (`kind: 'row'`) at any depth: every field of that model. */
+const answersRow = (o: OutputKind): boolean =>
+	o.kind === 'row' ||
+	(o.kind === 'object' &&
+		[...Object.values(o.fields), ...(o.rest === undefined ? [] : [o.rest])].some(answersRow)) ||
+	(o.kind === 'record' && answersRow(o.of)) ||
+	(o.kind === 'union' && 'arms' in o && Object.values(o.arms).some((arm) => Object.values(arm).some(answersRow)));
+
 function visitorShape(
 	m: EngineManifest,
 	policies: readonly (readonly [string, EngineManifest['policies'][string]])[],
@@ -1333,7 +1342,19 @@ function visitorShape(
 	);
 	for (const [p, s] of policies) {
 		const bad = (message: string) => options.bad(p, message);
-		if (s.capabilities !== undefined) bad(`a ${options.forbidden} holds no capabilities`);
+		// a visitor starts nothing but the calls its pages make, and reads of each exactly the fields its output lists
+		for (const [capability, names] of Object.entries(s.capabilities ?? {}))
+			if (capability !== 'automations')
+				bad(`capabilities: a ${options.forbidden} holds only automations, never ${capability}`);
+			else
+				for (const name of names ?? []) {
+					const spec = m.automations[name];
+					if (spec === undefined) continue; // access/automation names it
+					if (spec.mode !== 'call')
+						bad(`automations: '${name}' is a job; a ${options.title} only calls a mode: 'call' automation`);
+					else if (spec.output !== undefined && answersRow(spec.output))
+						bad(`automations: '${name}' answers a whole row; a ${options.title} reads an output that lists its fields`);
+				}
 		for (const [c, g] of Object.entries(s.grants)) {
 			if (c.startsWith('sys_')) {
 				bad(`no grant on ${c}`);

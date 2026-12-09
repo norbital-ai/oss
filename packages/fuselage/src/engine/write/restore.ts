@@ -11,7 +11,7 @@ import { FuselageError } from '../../protocol/errors.ts';
 import { catalog_of } from '../access/pred.ts';
 import { q, SYSTEM_COLUMN_SET } from '@norbital-ai/store';
 import { lower_read, read_engine } from '../query/engine.ts';
-import { read_history } from '../query/history.ts';
+import { read_histories } from '../query/history.ts';
 import { decodeValue } from './flatten.ts';
 import type { RestorePreview, RestoreSkip } from '../../protocol/record-contracts.ts';
 import { HistorySnapshotSchema } from '../../protocol/record-contracts.ts';
@@ -62,8 +62,8 @@ export const restorePreview = Effect.fn('Fuselage.restorePreview')(function* (
 	const getIR = yield* getOf(model, id);
 	const live = yield* readable(model, id);
 	if (live === null) return gone;
-	const [caps] = yield* record_capabilities({ ...e, manifest: m }, model, [id], authority, bindings, (col, ids) =>
-		Effect.forEach(ids, (i) => readable(col, i))
+	const [caps] = yield* record_capabilities({ ...e, manifest: m }, model, [id], authority, bindings, (refs) =>
+		Effect.forEach(refs, ([col, i]) => readable(col, i))
 	);
 	if (caps === null || caps === undefined) return gone;
 	if (caps.update.reasons.includes('under_approval'))
@@ -80,19 +80,13 @@ export const restorePreview = Effect.fn('Fuselage.restorePreview')(function* (
 	if (!Number.isSafeInteger(revision) || revision < 1 || revision >= liveRevision)
 		return refused('invalid_input', `Revision ${revision} is not a past revision of this record.`);
 	const history = (reader: typeof caller | { readonly as: 'workspace' }) =>
-		read_history(
+		read_histories(
 			e.db,
 			m,
-			{
-				kind: 'history',
-				model,
-				id,
-				at: { _tag: 'Revision', revision },
-				view: true
-			},
+			{ model, view: true, records: [{ id, at: { _tag: 'Revision', revision } }] },
 			reader,
 			bindings
-		);
+		).pipe(Effect.map(([past]) => past));
 	// the caller's fold authorizes (the history grant); the workspace's is the stored past to compare
 	const seen = yield* history(caller);
 	const raw = yield* history({ as: 'workspace' });
