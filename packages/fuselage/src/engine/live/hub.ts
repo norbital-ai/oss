@@ -90,6 +90,8 @@ type Conn = {
 	/** Queues the frame; `taken` runs once the connection's stream takes it, on its way to the client. */
 	send(frame: Frame, taken?: () => void): Effect.Effect<void>;
 	end(discard: boolean): void;
+	/** The lane position its client last heard. */
+	told: number;
 	views: Map<string, View>;
 	scope: Scope.Closeable;
 };
@@ -852,6 +854,13 @@ export const liveHub = (
 			yield* Scope.close(conn.scope, Exit.void);
 		});
 
+		/** Tells a connection the lane's position, unless it has heard it. */
+		const hear = (conn: Conn) =>
+			Effect.suspend(() => {
+				if (conn.told === routed) return Effect.void;
+				conn.told = routed;
+				return conn.send({ t: 'v', v: routed });
+			});
 		const flush = Effect.fn('Live.flush')(function* () {
 			queued = false;
 			routed = v;
@@ -1049,7 +1058,7 @@ export const liveHub = (
 			);
 			// Only the connections these models' views are on hear of the version, so an idle one sleeps; whoever wrote hears
 			// of it by `reached`.
-			yield* Effect.forEach(interested.keys(), (conn) => conn.send({ t: 'v', v: routed }), {
+			yield* Effect.forEach(interested.keys(), hear, {
 				concurrency: 'unbounded',
 				discard: true
 			});
@@ -1067,7 +1076,7 @@ export const liveHub = (
 				else if (work._tag === 'Reached')
 					yield* Effect.forEach(
 						[...conns.values()].filter((conn) => actor_ref(conn.authority.actor) === work.actor),
-						(conn) => conn.send({ t: 'v', v: routed }),
+						hear,
 						{ concurrency: 'unbounded', discard: true }
 					);
 				else
@@ -1135,6 +1144,7 @@ export const liveHub = (
 						const conn: Conn = {
 							id,
 							authority,
+							told: routed,
 							views: new Map(),
 							scope,
 							send: (frame, taken) =>

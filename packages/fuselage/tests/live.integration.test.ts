@@ -191,9 +191,6 @@ const cellOf = (m: EngineManifest, source: string) =>
 				yield* live.connect(authority).pipe(
 					Stream.runForEach((frame) =>
 						Effect.gen(function* () {
-							const last = frames.at(-1);
-							// `flush` asks again for a version its views may have brought already
-							if (frame.t === 'v' && last?.t === 'v' && last.v === frame.v) return;
 							frames.push(frame);
 							if (frame.t === 'answer') held.set(frame.view, frame.value);
 							if (frame.t === 'delta')

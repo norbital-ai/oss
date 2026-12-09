@@ -224,6 +224,7 @@ describe('engine/live connection recovery', () => {
 			);
 			const id = yield* Deferred.await(hello);
 			for (let n = 0; n <= LIVE.connectionFrames; n++) {
+				hub.publish([cap(null, { id: `pulse-${n}`, created_by: 'root' })]);
 				yield* hub.reached(admin);
 				yield* hub.settled;
 			}
@@ -285,6 +286,7 @@ describe('engine/live connection recovery', () => {
 			expect(yield* hub.authorityOf(second.id)).toMatchObject({ _tag: 'Some' });
 			expect(yield* hub.authorityOf(newest.id)).toMatchObject({ _tag: 'Some' });
 
+			hub.publish([cap(null, order({ id: 'o-cap', created_by: 'root' }))]);
 			yield* hub.reached(admin);
 			yield* hub.settled;
 			yield* TestClock.adjust(0);
@@ -623,8 +625,10 @@ describe('engine/live: routing on pre- and post-images', () => {
 			yield* TestClock.adjust(0);
 			expect(frames).toEqual([]);
 			yield* hub.reached(rep);
+			yield* hub.reached(rep);
 			yield* hub.settled;
 			yield* TestClock.adjust(0);
+			// once
 			expect(frames).toEqual([{ t: 'v', v: version }]);
 		})
 	);
