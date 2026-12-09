@@ -143,7 +143,7 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 		readonly
 	/>
 {:else if kind.kind === 'state' && typeof v === 'string'}
-	<StateBadge {ctx} state={v} label={words(v, name)} class={className} />
+	<span {id} class={cn('inline-flex max-w-full', className)}><StateBadge {ctx} state={v} label={words(v, name)} /></span>
 {:else if kind.kind === 'enum' && (typeof v === 'string' || Arr.isArray<Value>(v))}
 	{#if dense && !readonly}
 		<span {id} class={cn('inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-0.5', className)} data-enum-list>
