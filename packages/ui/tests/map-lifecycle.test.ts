@@ -257,3 +257,70 @@ it('plans ordered stops without opening records and hands road directions to the
 		await close();
 	}
 });
+
+it('supports hiding manual plan/lasso controls, click-to-place pins, multi-stop routes, and custom pins', async () => {
+	const placed: { lat: number; lng: number }[] = [];
+	const pinClicks: string[] = [];
+	const { fuselage } = await viewFixture({
+		catalog,
+		read: () => ({
+			rows: [{ id: 'v1', name: 'Van 1', position: { lat: 1.3, lng: 103.8 }, stage: '', crew: 0, note: '', revision: 1 }],
+			next: null
+		})
+	});
+	const target = document.body.appendChild(document.createElement('div'));
+	const app = mount(Harness, {
+		target,
+		props: {
+			fuselage,
+			plan: false,
+			lasso: false,
+			on_place: (p: { lat: number; lng: number }) => placed.push(p),
+			routes: [
+				{
+					id: 'r1',
+					color: '#2563eb',
+					dashed: true,
+					points: [
+						{ lat: 1.3, lng: 103.8 },
+						{ lat: 1.31, lng: 103.82, sequence: 1, label: 'Stop 1' },
+						{ lat: 1.33, lng: 103.85, sequence: 2, label: 'Stop 2' }
+					]
+				}
+			],
+			pins: [
+				{
+					id: 'pending-1',
+					lat: 1.35,
+					lng: 103.9,
+					badge: 'P',
+					label: 'Pending Stop',
+					on_click: () => pinClicks.push('pending-1')
+				}
+			]
+		}
+	});
+	try {
+		await vi.waitFor(async () => {
+			flushSync();
+			await tick();
+			expect(target.querySelector('[data-map-point="v1"]')).not.toBeNull();
+		});
+		expect(target.querySelector('[data-map-plan-toggle]')).toBeNull();
+		expect(target.querySelector('[data-map-lasso-toggle]')).toBeNull();
+		expect(target.querySelector('[data-map-polyline="r1"]')).not.toBeNull();
+		expect(target.querySelector('[data-map-route-stop="r1:1"]')?.textContent).toContain('1');
+		expect(target.querySelector('[data-map-route-stop="r1:2"]')?.textContent).toContain('Stop 2');
+
+		const pinBtn = target.querySelector<HTMLButtonElement>('[data-map-pin="pending-1"]');
+		expect(pinBtn?.textContent).toContain('Pending Stop');
+		pinBtn?.click();
+		expect(pinClicks).toEqual(['pending-1']);
+
+		gl.live[0]?.fire('click', { lngLat: { wrap: () => ({ lat: 1.3456789, lng: 103.8765432 }) } });
+		expect(placed).toEqual([{ lat: 1.345679, lng: 103.876543 }]);
+	} finally {
+		await unmount(app);
+		target.remove();
+	}
+});

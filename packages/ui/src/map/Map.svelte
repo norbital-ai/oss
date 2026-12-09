@@ -29,6 +29,31 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		/** Draws a route from here to the mark. */
 		from?: { lat: number; lng: number };
 	};
+	/** One multi-stop colored route polyline drawn over the map (e.g. a driver's planned or live route). */
+	export type MapRoute = {
+		readonly id: string;
+		readonly label?: string;
+		readonly points: readonly {
+			readonly lat: number;
+			readonly lng: number;
+			readonly label?: string;
+			readonly sequence?: number;
+		}[];
+		/** CSS color for the route stroke and stop badges. Defaults to `var(--brand)`. */
+		readonly color?: string;
+		/** Dashed stroke for un-dispatched planned routes. */
+		readonly dashed?: boolean;
+	};
+	/** Extra clickable pin drawn over the map (e.g. an unrouted stop or open issue). */
+	export type MapPin = {
+		readonly id: string;
+		readonly lat: number;
+		readonly lng: number;
+		readonly label?: string;
+		readonly badge?: string;
+		readonly color?: string;
+		readonly on_click?: () => void;
+	};
 	/** Rows of `of` with a `point` field `at`, on our basemap; a click opens the record. */
 	type MapProps<C = ModelKey> = {
 		/** The page context (`ctx`), passed whole. */
@@ -59,12 +84,24 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		on_open?: (id: string) => void;
 		/** Pan, zoom, selection and click-to-open. Default true; false is a static picture. */
 		interactive?: boolean;
+		/** Show the built-in manual Google Maps route button. Default true. */
+		plan?: boolean;
+		/** Allow lasso multi-selection of markers. Default true. */
+		lasso?: boolean;
+		/** Allow dragging record pins to update their `at` point. Default true. */
+		draggable?: boolean;
+		/** Called with `{ lat, lng }` when the viewer clicks empty basemap canvas (e.g. placing a pin in edit mode). */
+		on_place?: (point: Point) => void;
 		/** The most rows read. Default 500. */
 		limit?: number;
 		/** `always`: without a `badge`, each row's label hangs as the pill under its mark. */
 		labels?: 'hover' | 'always';
 		/** Marks the page computes (a destination, the route to it); they also widen the view to fit. */
 		overlays?: readonly MapOverlay[];
+		/** Multi-stop colored route polylines drawn over the map; they also widen the view to fit. */
+		routes?: readonly MapRoute[];
+		/** Extra clickable pins drawn over the map (e.g. unrouted stops or issues); they also widen the view to fit. */
+		pins?: readonly MapPin[];
 		/** The chrome (`ViewToolbar`); search and filter narrow the places. */
 		toolbar?: Toolbar<RowOf<C>>;
 		/** The URL parameter prefix; defaults to `of`. */
@@ -130,11 +167,17 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		item,
 		on_open,
 		interactive = true,
+		plan = true,
+		lasso: allowLasso = true,
+		draggable: allowDrag = true,
+		on_place,
 		limit = 500,
 		toolbar = {},
 		key,
 		labels = 'hover',
-		overlays = []
+		overlays = [],
+		routes = [],
+		pins = []
 	}: MapProps<C> = $props();
 	const fuselage = $derived(fuselage_of(ctx));
 	const host = $derived(ctx.ui.kinds);
@@ -233,7 +276,15 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 	const picked = new SvelteSet<string>();
 	let lassoPreview = $state<ReadonlySet<string>>(new Set());
 	let lassoAdditive = false;
-	const lassoActive = $derived(interactive && (lassoMode || shiftDown));
+	const lassoActive = $derived(interactive && allowLasso && (lassoMode || shiftDown));
+	const placeActive = $derived(interactive && on_place !== undefined && !lassoActive && !planning);
+	watch(
+		() => [plan, allowLasso] as const,
+		([canPlan, canLasso]) => {
+			if (!canPlan && planning) planning = false;
+			if (!canLasso && lassoMode) lassoMode = false;
+		}
+	);
 	let overlayEl = $state<HTMLElement | null>(null);
 	let draggingPin = $state<{
 		readonly id: string;
@@ -250,6 +301,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 	);
 	const canUpdatePoint = $derived(
 		interactive &&
+			allowDrag &&
 			(updateGrant === 'allow' || updateGrant === 'conditional') &&
 			(exposure?.update === undefined || exposure.update.columns.includes(at)) &&
 			exposure?.readonly_fields?.[at] === undefined
@@ -486,13 +538,21 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 	];
 
 	function fit() {
-		const all = [...points, ...overlays];
+		const all = [
+			...points,
+			...overlays,
+			...pins,
+			...routes.flatMap((r) => r.points)
+		];
 		// unanimated: an animation still running when the view unmounts writes to a removed map
 		if (map !== undefined && all.length > 0)
 			map.fitBounds(bounds(all), { maxZoom: 15, padding: 48, animate: false });
 	}
 	watch(
-		() => [...points, ...overlays].map((p) => [p.lat, p.lng]).join(),
+		() =>
+			[...points, ...overlays, ...pins, ...routes.flatMap((r) => r.points)]
+				.map((p) => [p.lat, p.lng])
+				.join(),
 		() => fit()
 	);
 	/** Selects a place; from the map its row scrolls into view, from the list the map pans to it when it is out of view. */
@@ -531,7 +591,16 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 				const z = Math.floor(own.getZoom());
 				if (z !== zoom) zoom = z;
 			});
-			own.on('click', () => (selected = null));
+			own.on('click', (e) => {
+				selected = null;
+				if (placeActive && on_place !== undefined && e?.lngLat != null) {
+					const wrapped = e.lngLat.wrap();
+					on_place({
+						lat: Number(wrapped.lat.toFixed(6)),
+						lng: Number(wrapped.lng.toFixed(6))
+					});
+				}
+			});
 			yield* Effect.acquireRelease(
 				Effect.sync(() => {
 					mapState = { kind: 'ready', map: own, tiles_failed: false };
@@ -603,36 +672,40 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		<div
 			class="relative isolate z-0 h-full min-h-72 w-full flex-1 overflow-clip rounded-lg border bg-background"
 		>
-			<div class="size-full" {@attach mount}></div>
+			<div class={['size-full', placeActive && 'cursor-crosshair']} {@attach mount}></div>
 			{#if interactive}
 				<div
 					class="absolute top-3 left-3 z-20 flex max-w-[calc(100%-5rem)] flex-col items-start gap-2"
 				>
 					<div class="flex gap-1">
-						<Button
-							variant="outline"
-							size="default"
-							onclick={() => {
-								planning = !planning;
-								if (planning) lassoMode = false;
-							}}
-							aria-pressed={planning}
-							data-map-plan-toggle
-						>
-							<Icon icon="lucide:route" class="size-4" />{msg(fuselage, 'map.plan')}
-						</Button>
-						<Button
-							variant="outline"
-							size="default"
-							onclick={() => {
-								lassoMode = !lassoMode;
-								if (lassoMode) planning = false;
-							}}
-							aria-pressed={lassoMode}
-							data-map-lasso-toggle
-						>
-							<Icon icon="lucide:box-select" class="size-4" />Select
-						</Button>
+						{#if plan}
+							<Button
+								variant="outline"
+								size="default"
+								onclick={() => {
+									planning = !planning;
+									if (planning) lassoMode = false;
+								}}
+								aria-pressed={planning}
+								data-map-plan-toggle
+							>
+								<Icon icon="lucide:route" class="size-4" />{msg(fuselage, 'map.plan')}
+							</Button>
+						{/if}
+						{#if allowLasso}
+							<Button
+								variant="outline"
+								size="default"
+								onclick={() => {
+									lassoMode = !lassoMode;
+									if (lassoMode) planning = false;
+								}}
+								aria-pressed={lassoMode}
+								data-map-lasso-toggle
+							>
+								<Icon icon="lucide:box-select" class="size-4" />Select
+							</Button>
+						{/if}
 						<Button
 							variant="outline"
 							size="icon"
@@ -745,7 +818,90 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 								<line class="map-route" x1={a.x} y1={a.y} x2={b.x} y2={b.y} />
 							{/if}
 						{/each}
+						{#each routes as r (r.id)}
+							{#if r.points.length >= 2}
+								{@const pts = r.points.map((pt) => {
+									const p = xy(pt.lat, pt.lng);
+									return `${p.x},${p.y}`;
+								}).join(' ')}
+								{@const stroke = r.color ?? 'var(--brand)'}
+								<polyline
+									class="map-route-glow"
+									points={pts}
+									fill="none"
+									style:stroke={stroke}
+									data-map-polyline={r.id}
+								/>
+								<polyline
+									class="map-route"
+									points={pts}
+									fill="none"
+									style:stroke={stroke}
+									stroke-dasharray={r.dashed ? '6 4' : undefined}
+								/>
+							{/if}
+						{/each}
 					</svg>
+					{#each routes as r (r.id)}
+						{@const stroke = r.color ?? 'var(--brand)'}
+						{#each r.points as pt, idx (`${r.id}-${idx}`)}
+							{#if pt.sequence !== undefined}
+								{@const pos = xy(pt.lat, pt.lng)}
+								<span
+									class="map-at"
+									style:left="{pos.x}px"
+									style:top="{pos.y}px"
+									data-map-route-stop="{r.id}:{pt.sequence}"
+								>
+									<span
+										class="map-route-seq"
+										style:background={stroke}
+									>{pt.sequence}</span>
+									{#if pt.label}<span class="map-pill">{pt.label}</span>{/if}
+								</span>
+							{/if}
+						{/each}
+					{/each}
+					{#each pins as pin (pin.id)}
+						{@const pos = xy(pin.lat, pin.lng)}
+						{@const pinColor = pin.color ?? 'var(--brand)'}
+						{#if pin.on_click !== undefined}
+							<button
+								type="button"
+								disabled={!interactive}
+								class="map-at map-pin"
+								style:left="{pos.x}px"
+								style:top="{pos.y}px"
+								data-map-pin={pin.id}
+								aria-label={pin.label ?? pin.badge ?? pin.id}
+								onclick={(e) => {
+									e.stopPropagation();
+									pin.on_click?.();
+								}}
+							>
+								<span
+									class="map-pin-dot"
+									style:border-color={pinColor}
+									style:color={pinColor}
+								>{pin.badge ?? initial(pin.label ?? '')}</span>
+								{#if pin.label}<span class="map-pill">{pin.label}</span>{/if}
+							</button>
+						{:else}
+							<span
+								class="map-at map-pin"
+								style:left="{pos.x}px"
+								style:top="{pos.y}px"
+								data-map-pin={pin.id}
+							>
+								<span
+									class="map-pin-dot"
+									style:border-color={pinColor}
+									style:color={pinColor}
+								>{pin.badge ?? initial(pin.label ?? '')}</span>
+								{#if pin.label}<span class="map-pill">{pin.label}</span>{/if}
+							</span>
+						{/if}
+					{/each}
 					{#each overlays as o, i (i)}
 						{@const at = xy(o.lat, o.lng)}
 						<span class="map-at" style:left="{at.x}px" style:top="{at.y}px" data-map-mark>
@@ -958,7 +1114,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 					>
 						{msg(fuselage, 'map.tiles')}
 					</p>{/if}
-				{#if points.length === 0}<p class="text-muted-foreground text-sm" data-read="empty">
+				{#if points.length === 0 && pins.length === 0 && routes.length === 0 && overlays.length === 0}<p class="text-muted-foreground text-sm" data-read="empty">
 						{msg(fuselage, 'map.empty')}
 					</p>{/if}
 				{#if failed && !list}<ul class="text-sm">
@@ -1084,6 +1240,39 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		stroke: var(--brand);
 		stroke-width: 2;
 		stroke-linecap: round;
+	}
+	.map-route-seq {
+		display: grid;
+		place-items: center;
+		min-width: 1.25rem;
+		height: 1.25rem;
+		padding: 0 0.25rem;
+		border-radius: 9999px;
+		color: #fff;
+		border: 1.5px solid var(--background);
+		box-shadow: var(--shadow-deep);
+		font-size: 10px;
+		font-weight: 600;
+		font-variant-numeric: tabular-nums;
+	}
+	.map-pin-dot {
+		display: grid;
+		place-items: center;
+		min-width: 1.5rem;
+		height: 1.5rem;
+		padding: 0 0.25rem;
+		border-radius: 9999px;
+		background: var(--popover);
+		border: 2px solid var(--brand);
+		box-shadow: var(--shadow-deep);
+		font-size: 10px;
+		font-weight: 600;
+		font-variant-numeric: tabular-nums;
+		transition: transform var(--motion-fast) var(--ease-out);
+	}
+	button.map-pin:hover .map-pin-dot,
+	button.map-pin:focus-visible .map-pin-dot {
+		transform: scale(1.12);
 	}
 	/* The card floats over its point, flipped below near the top edge. */
 	.map-card-above {

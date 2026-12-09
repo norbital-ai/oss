@@ -9,7 +9,7 @@ type Bounds = readonly [readonly [number, number], readonly [number, number]];
 const lands: unknown[] = [],
 	fits: unknown[] = [],
 	eased: unknown[] = [];
-const live: { zoom: number; fire: (event: string) => void }[] = [];
+const live: { zoom: number; fire: (event: string, payload?: unknown) => void }[] = [];
 const dragPanCalls: ('enable' | 'disable')[] = [];
 /** What the fake maps were asked, and what they answer: a file sets `zoom` and `inView` before it mounts. */
 export const gl = {
@@ -35,7 +35,7 @@ export const reset = () => {
 const land = (style: Style) => style.layers[0]?.paint?.['background-color'];
 export class Map {
 	zoom = gl.zoom;
-	handlers: { [event: string]: (() => void)[] } = {};
+	handlers: { [event: string]: ((payload?: unknown) => void)[] } = {};
 	touchZoomRotate = { disableRotation: () => {} };
 	dragPan = {
 		disable: () => {
@@ -50,15 +50,15 @@ export class Map {
 		lands.push(land(options.style));
 		live.push(this);
 	}
-	on(event: string, handler: () => void) {
+	on(event: string, handler: (payload?: unknown) => void) {
 		(this.handlers[event] ??= []).push(handler);
 		return this;
 	}
-	once(event: string, handler: () => void) {
+	once(event: string, handler: (payload?: unknown) => void) {
 		return this.on(event, handler);
 	}
-	fire(event: string) {
-		for (const handler of this.handlers[event] ?? []) handler();
+	fire(event: string, payload?: unknown) {
+		for (const handler of this.handlers[event] ?? []) handler(payload);
 	}
 	getZoom = () => this.zoom;
 	getCenter = () => ({ lng: 0, lat: 0 });

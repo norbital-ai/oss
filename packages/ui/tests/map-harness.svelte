@@ -2,10 +2,27 @@
 	import type { UiContext } from '../src/client/contract.js';
 	import { Layer, ManagedRuntime } from 'effect';
 	import { onDestroy } from 'svelte';
-	import Map, { type MapOverlay } from '../src/map/Map.svelte';
+	import Map, { type MapOverlay, type MapPin, type MapRoute } from '../src/map/Map.svelte';
 	import type { ViewFuselage } from '../src/client/contract.ts';
+	import type { Point } from '../src/kinds/kind.js';
 	import { mount_edge } from '../src/effect/index.ts';
-	let { fuselage, card = false }: { fuselage: ViewFuselage; card?: boolean } = $props();
+	let {
+		fuselage,
+		card = false,
+		plan = true,
+		lasso = true,
+		on_place,
+		routes = [],
+		pins = []
+	}: {
+		fuselage: ViewFuselage;
+		card?: boolean;
+		plan?: boolean;
+		lasso?: boolean;
+		on_place?: (point: Point) => void;
+		routes?: readonly MapRoute[];
+		pins?: readonly MapPin[];
+	} = $props();
 	onDestroy(mount_edge(ManagedRuntime.make(Layer.empty)));
 	const ctx: UiContext = { ui: { get fuselage() { return fuselage; }, kinds: { catalog: { places: {
 		record_label: 'record.name', label: ['name'],
@@ -30,5 +47,5 @@
 {#if card}
 	<Map {ctx} of="places" at="position" label="name" status="stage" fields={['crew']} description="note" badge="crew" list toolbar={false} />
 {:else}
-	<Map {ctx} of="places" at="position" label="name" {overlays} {labels} {interactive} toolbar={false} />
+	<Map {ctx} of="places" at="position" label="name" {overlays} {routes} {pins} {labels} {interactive} {plan} {lasso} {on_place} toolbar={false} />
 {/if}
