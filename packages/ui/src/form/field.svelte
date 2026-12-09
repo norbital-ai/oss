@@ -205,7 +205,8 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 			/>
 		{/if}
 		{#if form.mode !== 'view' && form.spec.readonly !== true}
-			{#each [...new Set( [...form.restrictions(name), ...(field.reason === undefined ? [] : [field.reason])] )] as reason (reason)}<p
+			<!-- a value the person's policies never let them change reads as one; only a reason that may pass is said -->
+			{#each [...new Set( [...form.restrictions(name).filter((reason) => reason !== 'no_grant'), ...(field.reason === undefined ? [] : [field.reason])] )] as reason (reason)}<p
 					class="text-meta"
 					data-field-restriction={reason}
 				>

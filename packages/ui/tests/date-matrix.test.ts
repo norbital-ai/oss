@@ -292,3 +292,22 @@ it.live('DateMatrix keeps the dates in view: its own grid scrolls, under a heade
 		expect(element(phone, '[data-matrix-scroll]').contains(strip)).toBe(false);
 	})
 );
+
+it.live('DateMatrix asks before a tab with unsaved edits closes', () =>
+	Effect.gen(function* () {
+		const target = yield* show({ rows, columns, value: () => '', on_save: () => {} });
+		const held = () => {
+			const leaving = new Event('beforeunload', { cancelable: true });
+			window.dispatchEvent(leaving);
+			return leaving.defaultPrevented;
+		};
+		expect(held()).toBe(false);
+		const cell = cellAt(target, 0, 1);
+		yield* select(cell);
+		yield* paste(cell, '5');
+		expect(held()).toBe(true);
+		element<HTMLButtonElement>(target, '[data-dirty-save]').click();
+		yield* browser(settle);
+		expect(held()).toBe(false);
+	})
+);

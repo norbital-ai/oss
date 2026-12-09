@@ -130,6 +130,7 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 	import { actOutcome, notify, outcomeText } from '../actions/outcome.js';
 	import { approvalOf, approvalText, lockText } from '../approval/row.js';
 	import { and } from '../filter/scope.js';
+	import { pendingUnload } from '../form/unload.js';
 	import { parse, problem, value_object, type Value } from '../kinds/kind.js';
 	import { recordText } from '../kinds/record-text.js';
 	import type { Row } from '../model/types.js';
@@ -969,6 +970,7 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 </script>
 
 <svelte:window
+	onbeforeunload={pendingUnload(() => stagedCount > 0)}
 	onpointerup={finishPointerDrag}
 	onpointercancel={finishPointerDrag}
 	onpointerdown={(e) => {
