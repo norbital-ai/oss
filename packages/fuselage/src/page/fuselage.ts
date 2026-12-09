@@ -186,7 +186,9 @@ const refresh_page: NonNullable<PageSnapshotHost['fuselage_refresh']> = () =>
 			Effect.andThen(Effect.promise(tick))
 		)
 	);
-const CapabilitiesAnswer = Schema.Struct({ value: RecordCapabilitiesSchema });
+const CapabilitiesAnswer = Schema.Struct({
+	value: Schema.Array(Schema.NullOr(RecordCapabilitiesSchema))
+});
 const FileAnswer = FileRefSchema;
 const FilterStep = Schema.Union([
 	Schema.Struct({ k: Schema.Literal('field'), name: Schema.String }),
@@ -1339,24 +1341,32 @@ export const create_fuselage = (config: FuselageConfig) =>
 					() => (config.now === undefined ? new Date() : new Date(config.now()))
 				),
 			act,
-			record_capabilities: (model: string, id: string, parent?: RecordParentContext) =>
+			record_capabilities: (model: string, ids: readonly string[], parent?: RecordParentContext) =>
 				getValue(
-					`${PATHS.record_capabilities}?${new URLSearchParams({
-						model,
-						id,
+					`${PATHS.record_capabilities}?${new URLSearchParams([
+						['model', model],
+						...ids.map((id) => ['id', id]),
 						...(parent === undefined
-							? {}
-							: {
-									parent_model: parent.model,
-									parent_id: parent.id,
-									relation: parent.relation,
-									parent_revision: String(parent.revision)
-								})
-					})}`,
-					Schema.NullOr(CapabilitiesAnswer),
-					null,
+							? []
+							: [
+									['parent_model', parent.model],
+									['parent_id', parent.id],
+									['relation', parent.relation],
+									['parent_revision', String(parent.revision)]
+								])
+					])}`,
+					CapabilitiesAnswer,
+					undefined,
 					'Record permissions could not be loaded.'
-				).pipe(Effect.map((answer) => answer?.value ?? null)),
+				).pipe(
+					Effect.flatMap((answer) =>
+						answer.value.length === ids.length
+							? Effect.succeed(answer.value)
+							: Effect.fail(
+									new ProtocolFailed({ message: 'Record permissions could not be loaded.' })
+								)
+					)
+				),
 			delete_verdict: (model: string, ids: readonly string[]) =>
 				getValue(
 					`${PATHS.delete_verdict}?${new URLSearchParams([['model', model], ...ids.map((id) => ['id', id])])}`,

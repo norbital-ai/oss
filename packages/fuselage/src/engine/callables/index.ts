@@ -63,7 +63,7 @@ import { settleCommit } from '../write/result.ts';
 import { canonical, DEFAULT_OUTPUT, sha256_hex } from '@norbital-ai/store';
 import { Chain, decided, KEY_REUSE, storedOutcome } from '../write/sql.ts';
 import { decodeInput, decodeAutomationInput, type Decoded } from './decode.ts';
-import { writableFile } from '../decision.ts';
+import { unwritableFile } from '../decision.ts';
 export { parse_callable, decode_acts, VERBS } from './parse.ts';
 
 type Caller = CallerContext & {};
@@ -577,10 +577,14 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 					return refused('not_found', `No readable ${missing.model} has this id.`, missing.field);
 			}
 			// a file input is the person's own upload for this automation or a file they already read
-			if (r.authority.actor.kind === 'member' || r.authority.actor.kind === 'api_key')
-				for (const file of decoded.files ?? [])
-					if (!(yield* writableFile({ manifest: m, db: e.db, read: e.read, authority: r.authority, bindings: r.bindings }, file.id, r.automation)))
-						return refused('not_found', 'No file of yours, or that you can read, has this id.', file.field);
+			if (r.authority.actor.kind === 'member' || r.authority.actor.kind === 'api_key') {
+				const unwritable = yield* unwritableFile(
+					{ manifest: m, db: e.db, read: e.read, authority: r.authority, bindings: r.bindings },
+					(decoded.files ?? []).map((file) => ({ ...file, owner: r.automation }))
+				);
+				if (unwritable !== undefined)
+					return refused('not_found', 'No file of yours, or that you can read, has this id.', unwritable.field);
+			}
 			inputs.push(decoded.value);
 		}
 		return inputs;

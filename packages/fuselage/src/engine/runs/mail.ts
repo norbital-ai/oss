@@ -7,6 +7,7 @@ import { type FacilityFailure, Port } from '@norbital-ai/host-api';
 import { FuselageError } from '../../protocol/errors.ts';
 import { NoticeLink } from '../../protocol/schema.ts';
 import { notice_url } from '../../protocol/wire.ts';
+import { retryOnly } from './queue.ts';
 
 const Input = Schema.Struct({ ids: Schema.Array(Schema.String) });
 const NoticeRow = Schema.Struct({
@@ -68,12 +69,15 @@ ${escapedBody === null ? '' : `<tr><td style="padding:4px 32px 16px;font-family:
 	return { subject, text, html };
 };
 
-/** Emails each inbox notification whose notice asked for email (`via: ['email']`) via the host's transactional mail port. */
+/**
+ * Emails each inbox notification whose notice asked for email (`via: ['email']`) via the host's transactional mail port;
+ * its retry emails only the notices whose send failed transiently.
+ */
 export const notice_mail = Effect.gen(function* () {
 	const db = yield* TenantDb,
 		transport = yield* Transport,
 		activation = yield* Activation;
-	const run: RunHandler = (input) =>
+	const run: RunHandler = (input, attempt) =>
 		Effect.gen(function* () {
 			const body = yield* Schema.decodeUnknownEffect(Input)(input).pipe(
 				Effect.mapError(() =>
@@ -97,6 +101,7 @@ ORDER BY u.id, n.id`,
 				failed = 0,
 				transient = 0;
 			let retry: FacilityFailure | undefined;
+			const owed: string[] = [];
 			for (const row of rows) {
 				if (!isDeliverableEmail(row.email)) continue;
 				const link = notice_url(activation.public_url, row.link);
@@ -121,6 +126,7 @@ ORDER BY u.id, n.id`,
 					) {
 						transient++;
 						retry ??= error;
+						owed.push(row.id);
 					}
 					yield* Effect.logWarning('Inbox email delivery failed', {
 						notice: row.id,
@@ -132,13 +138,15 @@ ORDER BY u.id, n.id`,
 					});
 				}
 			}
-			if (retry !== undefined)
+			if (retry !== undefined) {
+				yield* retryOnly(db, attempt.id, owed);
 				return yield* FuselageError.make(
 					retry.kind,
 					'facility',
 					`Inbox email: ${sent} accepted, ${failed - transient} permanent failures, ${transient} transient failures.`,
 					{ sent, failed, transient, failure: retry }
 				);
+			}
 			return { sent, failed };
 		});
 	return run;

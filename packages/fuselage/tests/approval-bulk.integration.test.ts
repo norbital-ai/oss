@@ -28,6 +28,11 @@ const manifest: EngineManifest = {
 			key: ['code'],
 			unique: [{ fields: ['code'], name: 'one_code', import_key: true }],
 			fields: { code: { kind: 'text' }, hours: { kind: 'int' } }
+		},
+		// no record label and no catalogue caption: alerts name it as the views do
+		crew_shifts: {
+			description: 'A crew rostered together',
+			fields: { hours: { kind: 'int' } }
 		}
 	},
 	relationships: {},
@@ -36,16 +41,27 @@ const manifest: EngineManifest = {
 			outputs: { default: { shifts: { fields: 'all' } } },
 			create: { columns: { shifts: ['code', 'hours'] } },
 			update: { columns: { shifts: ['code', 'hours'] } }
+		},
+		crew_shifts: {
+			outputs: { default: { crew_shifts: { fields: 'all' } } },
+			create: { columns: { crew_shifts: ['hours'] } }
 		}
 	},
 	policies: {
 		rostering: {
 			description: 'Rosters days, each held for a lead',
-			grants: { shifts: { outputs: { default: {} }, create: { verdict: true }, update: { verdict: true } } }
+			grants: {
+				shifts: { outputs: { default: {} }, create: { verdict: true }, update: { verdict: true } },
+				crew_shifts: { outputs: { default: {} }, create: { verdict: true } }
+			}
 		},
 		lead: {
 			description: 'Approves rosters',
-			grants: { shifts: { outputs: { default: {} } }, approval_request: { outputs: { default: {} } } }
+			grants: {
+				shifts: { outputs: { default: {} } },
+				crew_shifts: { outputs: { default: {} } },
+				approval_request: { outputs: { default: {} } }
+			}
 		}
 	}
 };
@@ -57,6 +73,9 @@ const source = `export default {
 				shifts: {
 					create: { verdict: function* (changes, ctx) { return ctx.approve({ steps: [{ name: 'Lead review', teams: ['leads'] }] }); } },
 					update: { verdict: function* (changes, ctx) { return ctx.approve({ steps: [{ name: 'Lead review', teams: ['leads'] }] }); } }
+				},
+				crew_shifts: {
+					create: { verdict: function* (changes, ctx) { return ctx.approve({ steps: [{ name: 'Lead review', teams: ['leads'] }] }); } }
 				}
 			}
 		}
@@ -104,13 +123,13 @@ const fixture = Effect.gen(function* () {
 		{ actor: member(leadId, 'leads'), policies: ['lead'], admin: false },
 		leadId
 	);
-	const act = (verb: 'create' | 'import', input: Json) => {
+	const act = (verb: 'create' | 'import', input: Json, model = 'shifts') => {
 		const key = randomUUID();
 		const now = t.clock.now();
 		return writes
 			.acts(
 				one_act({
-					model: 'shifts',
+					model,
 					verb,
 					input,
 					key,
@@ -240,6 +259,24 @@ layer(workspace)('an approval request that holds many rows', (it) => {
 			const view = Option.getOrThrow(yield* approvals.view(res.request_id, lead, readable));
 			expect(view.action).toBe('create');
 			expect(view.records).toEqual([{ model: 'shifts', id, op: 'create' }]);
+		})
+	);
+
+	it.effect('a model with no label or catalogue caption is named as the views name it, never by its raw name', () =>
+		Effect.gen(function* () {
+			const { act, alerts } = yield* fixture;
+			const one = yield* act('create', [{ hours: 4 }], 'crew_shifts');
+			if (one.kind !== 'pending_approval') throw new Error(JSON.stringify(one));
+			const id = one.records[0]?.id;
+			if (id === undefined) throw new Error('expected the held crew shift');
+			expect(yield* alerts(id)).toMatchObject([
+				{ title: 'Approval needed · Crew shift', body: 'Lead review: create on Crew shift awaits your decision.' }
+			]);
+			const many = yield* act('create', [{ hours: 6 }, { hours: 8 }], 'crew_shifts');
+			if (many.kind !== 'pending_approval') throw new Error(JSON.stringify(many));
+			expect(yield* alerts(many.request_id)).toMatchObject([
+				{ title: 'Approval needed · Create · 2 Crew shifts' }
+			]);
 		})
 	);
 });

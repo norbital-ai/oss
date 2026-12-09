@@ -15,6 +15,7 @@ import {
 } from '../src/index.ts';
 import { Refusal } from '../src/decl/errors/refusal.ts';
 import { Verdict } from '../src/decl/access/policy.ts';
+import { resolveImportStart } from '../src/engine/integrations/import-start.ts';
 
 const integrationId = Schema.decodeUnknownSync(id_of('sys_integration'));
 
@@ -65,18 +66,24 @@ describe('ImportStartSchema & message import helpers', () => {
 		expect(parse_import_start(null)).toEqual(Result.succeed(null));
 		expect(parse_import_start(undefined)).toEqual(Result.succeed(null));
 		expect(parse_import_start({ kind: 'all' })).toEqual(Result.succeed({ kind: 'all' }));
-		expect(parse_import_start({ kind: 'since', at: '2026-01-01T00:00:00Z' })).toEqual(
-			Result.succeed({ kind: 'since', at: '2026-01-01T00:00:00Z' })
-		);
+		const since = { kind: 'since', at: '2026-01-01T00:00:00Z', zone: 'UTC', origin: 'date' };
+		expect(parse_import_start(since)).toEqual(Result.succeed(since));
+		const native = {
+			kind: 'native',
+			selected_at: '2026-01-01T08:00:00+08:00',
+			provider: 'mail',
+			values: { cursor: '42' }
+		};
+		expect(parse_import_start(native)).toEqual(Result.succeed(native));
 		expect(
-			parse_import_start({ kind: 'native', selectedAt: '2026-01-01T08:00:00+08:00' })
-		).toEqual(Result.succeed({ kind: 'native', selectedAt: '2026-01-01T08:00:00+08:00' }));
-		expect(Result.isFailure(parse_import_start({ kind: 'since', at: '2026-01-01T00:00:00' }))).toBe(
-			true
-		);
-		expect(Result.isFailure(parse_import_start({ kind: 'since', at: '2026-99-99T00:00:00Z' }))).toBe(
-			true
-		);
+			Result.isFailure(parse_import_start({ kind: 'native', selectedAt: '2026-01-01T08:00:00Z' }))
+		).toBe(true);
+		expect(
+			Result.isFailure(parse_import_start({ ...since, at: '2026-01-01T00:00:00' }))
+		).toBe(true);
+		expect(
+			Result.isFailure(parse_import_start({ ...since, at: '2026-99-99T00:00:00Z' }))
+		).toBe(true);
 		expect(Result.isFailure(parse_import_start('invalid'))).toBe(true);
 		expect(Schema.is(ImportStartSchema)({ kind: 'all' })).toBe(true);
 	});
@@ -85,6 +92,13 @@ describe('ImportStartSchema & message import helpers', () => {
 		Effect.gen(function* () {
 			const id = integrationId('int_1');
 			const msg = { source_at: '2026-06-10T10:00:00Z', created_at: '2026-06-10T10:05:00Z' };
+			const since = (at: string) => ({ kind: 'since', at, zone: 'UTC', origin: 'date' });
+			// the native boundary exactly as the host stores it when an operator picks a provider position
+			const native = (now: string) =>
+				resolveImportStart(
+					{ kind: 'native', provider: 'mail', values: { cursor: '42' } },
+					Date.parse(now)
+				);
 
 			expect(yield* message_import_allows({ id, import_start: null }, msg, refuser)).toBe(true);
 			expect(yield* message_import_allows({ id, import_start: { kind: 'all' } }, msg, refuser)).toBe(
@@ -92,42 +106,42 @@ describe('ImportStartSchema & message import helpers', () => {
 			);
 			expect(
 				yield* message_import_allows(
-					{ id, import_start: { kind: 'since', at: '2026-06-10T10:00:00Z' } },
+					{ id, import_start: since('2026-06-10T10:00:00Z') },
 					msg,
 					refuser
 				)
 			).toBe(true);
 			expect(
 				yield* message_import_allows(
-					{ id, import_start: { kind: 'since', at: '2026-06-10T10:00:01Z' } },
+					{ id, import_start: since('2026-06-10T10:00:01Z') },
 					msg,
 					refuser
 				)
 			).toBe(false);
 			expect(
 				yield* message_import_allows(
-					{ id, import_start: { kind: 'since', at: '2026-06-01T00:00:00Z' } },
+					{ id, import_start: since('2026-06-01T00:00:00Z') },
 					{ source_at: null, created_at: msg.created_at },
 					refuser
 				)
 			).toBe(false);
 			expect(
 				yield* message_import_allows(
-					{ id, import_start: { kind: 'native', selectedAt: '2026-06-10T18:05:00+08:00' } },
+					{ id, import_start: yield* native('2026-06-10T18:05:00+08:00') },
 					msg,
 					refuser
 				)
 			).toBe(true);
 			expect(
 				yield* message_import_allows(
-					{ id, import_start: { kind: 'native', selectedAt: '2026-06-10T18:05:01+08:00' } },
+					{ id, import_start: yield* native('2026-06-10T18:05:01+08:00') },
 					msg,
 					refuser
 				)
 			).toBe(false);
 
 			const bad = yield* Effect.exit(
-				message_import_allows({ id, import_start: { kind: 'since', at: 'bad' } }, msg, refuser)
+				message_import_allows({ id, import_start: since('bad') }, msg, refuser)
 			);
 			expect(Exit.isFailure(bad)).toBe(true);
 		})
@@ -142,8 +156,22 @@ describe('ImportStartSchema & message import helpers', () => {
 			const where = yield* message_import_where(
 				[
 					{ id: a, import_start: null },
-					{ id: b, import_start: { kind: 'since', at: '2026-06-10T08:00:00+08:00' } },
-					{ id: c, import_start: { kind: 'native', selectedAt: '2026-06-11T00:00:00Z' } }
+					{
+						id: b,
+						import_start: {
+							kind: 'since',
+							at: '2026-06-10T08:00:00+08:00',
+							zone: 'Asia/Singapore',
+							origin: 'date'
+						}
+					},
+					{
+						id: c,
+						import_start: yield* resolveImportStart(
+							{ kind: 'native', provider: 'mail', values: { cursor: '42' } },
+							Date.parse('2026-06-11T00:00:00Z')
+						)
+					}
 				],
 				refuser
 			);

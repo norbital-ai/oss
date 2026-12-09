@@ -6,10 +6,9 @@
 // per sender/subject and `agent` desk-wide), and promotes admitted rows into the agent transcript.
 import { sql } from '../db/sql.ts';
 import { Clock, Context, Effect, FiberSet, Layer, Schema } from 'effect';
-import type { Json } from '../../decl/values.ts';
 import { charges_for, RateWindows } from '../access/rate.ts';
 import { AGENT_LIMITS, AgentDrains, type As } from '../agent/index.ts';
-import { TURN_RUN } from '../agent/turns.ts';
+import { enqueueTurn } from '../agent/turns.ts';
 import {
 	Conversations as ConversationsTag,
 	Envoys as EnvoysTag,
@@ -31,12 +30,11 @@ import type { EngineError } from '../errors.ts';
 import { TurnHandlers } from '../agent/turns.ts';
 import { Authorities } from '../identity/actor.ts';
 import { conversationOf, definitionOf } from '../integrations/instances.ts';
-import type { EnvoySpec } from './spec.ts';
 import { DELIVER, EPOCH } from '../integrations/outbound.ts';
 import { Chain } from '../write/sql.ts';
 import { enqueue, next_due } from '../runs/queue.ts';
 import { canonicalHandle } from '../integrations/scope.ts';
-import { memberByHandle } from './senders.ts';
+import { membersByHandle } from './senders.ts';
 
 export type EnvoysConfig = {
 	engine: Pick<AgentEngine, 'manifest' | 'db' | 'live'>;
@@ -124,68 +122,75 @@ export const envoys = Effect.fn('Envoys.make')(function* (cfg: EnvoysConfig) {
 			{ kind: batch.group ? 'group' : 'dm' }
 		);
 
-	const mark = (rowId: string, set: string, ...params: Json[]) => {
-		const chain = new Chain();
-		chain.params.push(rowId, ...params);
-		messagePiece(chain, `UPDATE sys_message SET ${set} WHERE id = $1`, 'id');
-		return nativeCommit(db.write, cfg.engine.live.publish, chain, CapturedResult);
-	};
-
-	const subject = Effect.fn('Envoys.subject')(function* (
-		batch: EnvoyBatch,
-		spec: EnvoySpec,
-		row: EnvoyBatchRow
-	) {
-		const found = row.proven ? yield* memberByHandle(db, batch.handle, row.sender) : null;
-		const member =
-			found !== null && (yield* authorities.member(db, cfg.engine.live.publish, found)) !== null
-				? found
-				: null;
-		if (member === null && spec.audience !== 'public') return null;
-		return {
-			envoy: {
-				name: batch.envoy,
-				instance: batch.instance,
-				sender: row.sender,
-				member,
-				dm: !batch.group
-			}
-		} satisfies As;
+	/**
+	 * Whom each of `batch`'s senders speaks as: the envoy, with the active member a proven handle names (an unknown sender
+	 * only to a public envoy), or `null`. One lookup for every distinct sender, one authority per distinct member.
+	 */
+	const subjects = Effect.fn('Envoys.subjects')(function* (batch: EnvoyBatch) {
+		const named = yield* membersByHandle(db, batch.handle, [
+			...new Set(batch.rows.flatMap((row) => (row.proven ? [row.sender] : [])))
+		]);
+		const active = new Set<string>();
+		for (const member of new Set(named.values()))
+			if ((yield* authorities.member(db, cfg.engine.live.publish, member)) !== null) active.add(member);
+		return (row: EnvoyBatchRow): As | null => {
+			const found = row.proven ? named.get(row.sender) : undefined;
+			const member = found !== undefined && active.has(found) ? found : null;
+			if (member === null && batch.spec.audience !== 'public') return null;
+			return {
+				envoy: {
+					name: batch.envoy,
+					instance: batch.instance,
+					sender: row.sender,
+					member,
+					dm: !batch.group
+				}
+			};
+		};
 	});
 
 	/**
 	 * Admits a settled batch of live inbound messages into an envoy's conversation.
-	 * Audience and rate limits run per row; admitted rows promote together into one atomic commit with
-	 * the conversation's `agent.turn` backstop run.
+	 * Audience and rate limits run per row; every row commits in one statement: the ignored and refused rows settled, the
+	 * admitted ones promoted together with the conversation's `agent.turn` backstop run. A rate-limited sender's notice
+	 * follows the commit.
 	 */
 	const admitMessages = Effect.fn('Envoys.admitMessages')(function* (batch: EnvoyBatch) {
 		const outcomes: EnvoyOutcome[] = [];
 		const admitted: { readonly id: string; readonly as: As }[] = [];
+		/** Rows that start no turn: ambient (`refused` as it was), or addressed and refused. */
+		const settled: {
+			readonly id: string;
+			readonly addressed: boolean;
+			readonly refused: 'unregistered' | 'rate_limited' | null;
+		}[] = [];
+		const limited: EnvoyBatchRow[] = [];
+		const subject = yield* subjects(batch);
 		for (const row of batch.rows) {
-			const as = yield* subject(batch, batch.spec, row);
+			const as = subject(row);
 			if (as === null && !row.addressed) {
-				yield* mark(row.id, 'state = NULL, addressed = false');
+				settled.push({ id: row.id, addressed: false, refused: null });
 				outcomes.push('ambient');
 				continue;
 			}
 			// never answered: a paired personal number is messaged by everyone it knows
 			if (as === null) {
-				yield* mark(row.id, `state = NULL, addressed = true, refused = 'unregistered'`);
+				settled.push({ id: row.id, addressed: true, refused: 'unregistered' });
 				outcomes.push('unregistered');
 				continue;
 			}
 			const bounded = yield* charge(batch, row, 'envoys.receive', true);
 			if (!bounded.ok && !row.addressed) {
-				yield* mark(row.id, 'state = NULL, addressed = false');
+				settled.push({ id: row.id, addressed: false, refused: null });
 				outcomes.push('ambient');
 				continue;
 			}
 			if (!bounded.ok) {
-				yield* mark(row.id, `state = NULL, addressed = true, refused = 'rate_limited'`);
+				settled.push({ id: row.id, addressed: true, refused: 'rate_limited' });
 				const key = `${batch.envoy}\u0000${row.sender}\u0000${Math.floor(Date.parse(yield* clock) / 1000) + bounded.retryAfter}`;
 				if (!warned.has(key)) {
 					warned.add(key);
-					yield* notify(batch, row, NOTICES.rate_limited);
+					limited.push(row);
 				}
 				outcomes.push('rate_limited');
 				continue;
@@ -193,33 +198,41 @@ export const envoys = Effect.fn('Envoys.make')(function* (cfg: EnvoysConfig) {
 			admitted.push({ id: row.id, as });
 			outcomes.push('queued');
 		}
-		if (admitted.length === 0) return { queued: false, outcomes };
-		const now = yield* clock;
-		const due = new Date(Date.parse(now) + AGENT_LIMITS.leaseMs).toISOString();
 		const chain = new Chain();
-		const entries = admitted.map((entry) => ({ id: entry.id, as: entry.as }));
-		const source = messagePiece(
-			chain,
-			`UPDATE sys_message m SET addressed = true, refused = NULL, role = 'user', state = 'queued', mode = 'agent',
-			 "as" = v.as, content = jsonb_build_object('text', coalesce(m.text, '')), author = coalesce(m.sender_name, m.sender)
-			 FROM (SELECT e->>'id' AS id, e->'as' AS "as" FROM jsonb_array_elements(${chain.p(entries)}::jsonb) e) v
-			 WHERE m.id = v.id AND m.role IS NULL AND m.deleted_at IS NULL`,
-			'm.id'
-		);
-		enqueue(chain, {
-			select: `SELECT '${TURN_RUN}'::text AS automation, jsonb_build_object('conversation', ${chain.p(batch.conversation)}::text) AS input,
-			 ${chain.p(due)}::timestamptz AS due_at, 'schedule'::text AS cause, 0 AS depth WHERE EXISTS (SELECT 1 FROM ${source})
-			 AND NOT EXISTS (SELECT 1 FROM sys_run WHERE automation = '${TURN_RUN}' AND state = 'queued' AND input->>'conversation' = ${chain.p(batch.conversation)})`
-		});
-		const result = yield* nativeCommit(
-			db.write,
-			cfg.engine.live.publish,
-			chain,
-			Schema.Struct({ ...CapturedResult.fields, due: Schema.NullOr(Schema.String) }),
-			`${next_due(chain)}::text AS due`
-		);
-		if (result.due !== null) yield* cfg.announce(result.due);
-		return { queued: true, outcomes };
+		if (settled.length > 0)
+			messagePiece(
+				chain,
+				`UPDATE sys_message m SET state = NULL, addressed = v.addressed, refused = coalesce(v.refused, m.refused)
+				 FROM jsonb_to_recordset(${chain.p(settled)}::jsonb) AS v(id text, addressed boolean, refused text)
+				 WHERE m.id = v.id`,
+				'm.id'
+			);
+		if (admitted.length > 0) {
+			const now = yield* clock;
+			const due = new Date(Date.parse(now) + AGENT_LIMITS.leaseMs).toISOString();
+			const entries = admitted.map((entry) => ({ id: entry.id, as: entry.as }));
+			const source = messagePiece(
+				chain,
+				`UPDATE sys_message m SET addressed = true, refused = NULL, role = 'user', state = 'queued', mode = 'agent',
+				 "as" = v.as, content = jsonb_build_object('text', coalesce(m.text, '')), author = coalesce(m.sender_name, m.sender)
+				 FROM (SELECT e->>'id' AS id, e->'as' AS "as" FROM jsonb_array_elements(${chain.p(entries)}::jsonb) e) v
+				 WHERE m.id = v.id AND m.role IS NULL AND m.deleted_at IS NULL`,
+				'm.id'
+			);
+			enqueueTurn(chain, batch.conversation, due, `EXISTS (SELECT 1 FROM ${source})`);
+		}
+		if (settled.length > 0 || admitted.length > 0) {
+			const result = yield* nativeCommit(
+				db.write,
+				cfg.engine.live.publish,
+				chain,
+				Schema.Struct({ ...CapturedResult.fields, due: Schema.NullOr(Schema.String) }),
+				`${next_due(chain)}::text AS due`
+			);
+			if (result.due !== null) yield* cfg.announce(result.due);
+		}
+		for (const row of limited) yield* notify(batch, row, NOTICES.rate_limited);
+		return { queued: admitted.length > 0, outcomes };
 	});
 
 	const drain = Effect.fn('Envoys.drain')(function* (conversation: string) {

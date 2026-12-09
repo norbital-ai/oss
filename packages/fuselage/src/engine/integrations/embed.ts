@@ -14,6 +14,7 @@ import { enqueue } from '../runs/queue.ts';
 import { iso } from '../runs/time.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { q } from '@norbital-ai/store';
+import { catalog_of } from '../access/pred.ts';
 import type { Write } from '../write/commit.ts';
 
 export const EMBED = 'fuselage.embed';
@@ -135,6 +136,8 @@ export const embedRun = Effect.gen(function* () {
 				const fields = semantic.fields.filter((field) => spec.fields[field]?.kind !== 'file'),
 					fileFields = semantic.fields.filter((field) => spec.fields[field]?.kind === 'file');
 				const sources = semantic.fields.map((field) => `${q(field)}::text`);
+				// pages walk the primary key in its own order: an id cast to the key's type, never the key to text
+				const key = catalog_of(manifest).models.get(model)?.fields.get('id')?.pg ?? 'text';
 				for (let after = ''; ;) {
 					if (selected >= RUN_IDS) {
 						const at = iso(yield* Clock.currentTimeMillis),
@@ -145,8 +148,8 @@ export const embedRun = Effect.gen(function* () {
 						return { embedded, continued: true };
 					}
 					const rows = yield* db.rows(EmbedRow, {
-						text: `SELECT id::text AS id, revision, jsonb_build_array(${fields.map((field) => `${q(field)}::text`).join(', ')}) AS texts, jsonb_build_array(${fileFields.map(q).join(', ')}) AS files FROM ${q(model)} WHERE ${q(COLUMN)} IS NULL AND id::text > $1 AND ${sources.map((field) => `coalesce(${field}, '')`).join(' || ') || "''"} <> '' ORDER BY id::text LIMIT ${PAGE}`,
-						params: [after]
+						text: `SELECT id::text AS id, revision, jsonb_build_array(${fields.map((field) => `${q(field)}::text`).join(', ')}) AS texts, jsonb_build_array(${fileFields.map(q).join(', ')}) AS files FROM ${q(model)} WHERE ${q(COLUMN)} IS NULL${after === '' ? '' : ` AND id > $1::${key}`} AND ${sources.map((field) => `coalesce(${field}, '')`).join(' || ') || "''"} <> '' ORDER BY id LIMIT ${PAGE}`,
+						params: after === '' ? [] : [after]
 					});
 					const last = rows.at(-1);
 					if (last === undefined) break;
@@ -211,7 +214,7 @@ export const embedRun = Effect.gen(function* () {
 						e: JSON.stringify(vectors[index])
 					}));
 					const result = yield* db.write({
-						text: `UPDATE ${q(model)} t SET ${q(COLUMN)} = v.e::vector FROM jsonb_to_recordset($1::jsonb) AS v(id text, revision int, e text) WHERE t.id::text = v.id AND t.revision = v.revision AND t.${q(COLUMN)} IS NULL RETURNING t.id`,
+						text: `UPDATE ${q(model)} t SET ${q(COLUMN)} = v.e::vector FROM jsonb_to_recordset($1::jsonb) AS v(id text, revision int, e text) WHERE t.id = v.id::${key} AND t.revision = v.revision AND t.${q(COLUMN)} IS NULL RETURNING t.id`,
 						params: [JSON.stringify(set)]
 					});
 					if (result.rows.length === 0)

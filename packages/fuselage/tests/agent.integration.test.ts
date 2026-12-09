@@ -205,8 +205,8 @@ const jsonResult = (value: Json | undefined): Json =>
 	typeof value === 'string'
 		? Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))(value)
 		: (value ?? null);
-type Catalog = Effect.Success<Ai['Service']['catalog']>;
-const CATALOG: Catalog = { models: [{ id: 'default', label: 'Default' }], default: 'default' };
+type Catalog = Ai['Service']['catalog'];
+const CATALOG: Catalog = Effect.succeed({ models: [{ id: 'default', label: 'Default' }], default: 'default' });
 /** The provider's script: `arm` replaces its steps and catalogue and clears its requests for the next test. */
 const cassette = (steps: readonly Step[] = []) => {
 	const requests: AiRequest[] = [];
@@ -216,7 +216,7 @@ const cassette = (steps: readonly Step[] = []) => {
 		maxChoices: undefined,
 		models: ['default'],
 		deciders: Effect.succeed({ models: [], default: '' }),
-		catalog: Effect.sync(() => script.catalog),
+		catalog: Effect.suspend(() => script.catalog),
 		embed: () => Port.unavailable('ai.embed'),
 		infer: (request) =>
 			Stream.unwrap(
@@ -775,6 +775,26 @@ describe('in-app turns', () => {
 					error: expect.stringContaining('Only a workspace administrator changes workspace settings.')
 				});
 				expect((yield* agent.transcript(mine)).some((row) => row.state === 'confirm')).toBe(false);
+			})
+		)
+	);
+	it.live('an Assistant change during a provider outage says the listing is unavailable, not that no model is listed', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { agent, user } = yield* setup(
+					[useJs('settings', { op: 'set_agent', input: { system2: 'default' } }), say('Later.')],
+					Effect.fail(Port.failure('ai')(new Error('provider timed out')))
+				);
+				const ann = yield* user('assistant-outage', { admin: true });
+				const c = yield* agent.start({ owner: ann });
+				yield* agent.post({ conversation: c, as: { member: ann }, text: 'Use the default model' });
+				yield* agent.drain(c);
+				const answer = toolResults(required(sharedAi.requests[1])).at(-1);
+				expect(answer).toMatchObject({
+					error: expect.stringContaining('The host could not list its models just now')
+				});
+				expect(answer).not.toMatchObject({ error: expect.stringContaining('The host lists no model') });
+				expect((yield* agent.transcript(c)).some((row) => row.state === 'confirm')).toBe(false);
 			})
 		)
 	);
@@ -1652,10 +1672,10 @@ describe('in-app turns', () => {
 							say('| Section | Summary |\n|---|---|\n| Goal | g |'),
 							say('Done.')
 						],
-						{
+						Effect.succeed({
 							models: [{ id: 'vendor/small', label: 'Small', context: 100 }],
 							default: 'vendor/small'
-						}
+						})
 					);
 					return yield* Effect.gen(function* () {
 						const { ai, agent, user } = fixture;
@@ -1725,10 +1745,10 @@ describe('in-app turns', () => {
 						say('| Section | Summary |\n|---|---|\n| Goal | g |'),
 						say('Done.')
 					],
-					{
+					Effect.succeed({
 						models: [{ id: 'vendor/large', label: 'Large', context: 1_000_000 }],
 						default: 'vendor/large'
-					}
+					})
 				);
 				return yield* Effect.gen(function* () {
 					const { ai, agent, user } = fixture;
@@ -3221,8 +3241,32 @@ describe('nothing started in the background ends silently', () => {
 				expect(yield* agent.notify(note)).toBe(false);
 				expect((yield* agent.transcript(c)).filter((r) => r.text === note.text)).toHaveLength(1);
 				expect(yield* Effect.flip(agent.notify({ ...note, conversation: randomUUID() }))).toMatchObject({ _tag: 'AgentRefusal' });
+				// a note past the transcript's bound names read_output by its id, and keeps the whole
+				const long = { conversation: c, text: `[job h2 done] studio_build: ${'x'.repeat(RESULT_BYTES)}`, id: 'h2' };
+				expect(yield* agent.notify(long)).toBe(true);
+				const kept = (yield* agent.transcript(c)).find((r) => r.meta?.tag === 'note' && r.meta.notice === 'h2');
+				expect(kept?.text).toContain('Read it whole with tools.read_output({ call: "h2" }) in run_js.');
+				expect(kept?.meta).toMatchObject({ full: long.text });
 			}).pipe(Effect.provide(fixture.context));
 		}))
+	);
+	it.live('a history hit past 500 characters is clipped with a marker of its length', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { agent, user } = yield* setup([
+					useJs('history', { query: 'pallet-ledger' }),
+					say('Found it.')
+				]);
+				const ann = yield* user('history-clip', { admin: true });
+				const c = yield* agent.start({ owner: ann });
+				const text = `pallet-ledger ${'reconcile the bay counts '.repeat(40)}`;
+				yield* agent.post({ conversation: c, as: { member: ann }, text });
+				yield* agent.drain(c);
+				const answer = JSON.stringify(toolResults(required(sharedAi.requests[1])).at(-1));
+				expect(answer).toContain(`… [the first 500 of ${text.length} characters]`);
+				expect(answer).not.toContain(text);
+			})
+		)
 	);
 	it.live(
 		'a turn whose run loses its third lease while the host runs is released and reported at once',

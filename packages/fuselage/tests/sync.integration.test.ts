@@ -1063,6 +1063,114 @@ describe('durable model sync', () => {
 			)
 	);
 
+	/** A workspace whose rollback commits (the statements that settle `sync_failed`) are counted. */
+	const counting = Effect.gen(function* () {
+		const rollbacks = { n: 0 };
+		const count = (texts: readonly string[]) => {
+			if (texts.some((text) => text.includes('sync_failed'))) rollbacks.n++;
+		};
+		const f = yield* setupFor(manifest, source, (db) => ({
+			...db,
+			write: (statement, lock) => {
+				count([statement.text]);
+				return db.write(statement, lock);
+			},
+			transaction: (batch) => {
+				count(batch.statements.map((statement) => statement.text));
+				return db.transaction(batch);
+			}
+		}));
+		const updates = () =>
+			f.t.db.rows(Schema.Struct({ status: Schema.String, message: Schema.NullOr(Schema.String) }), {
+				text: "SELECT status, error ->> 'message' AS message FROM sys_outbox WHERE op = 'update' ORDER BY seq",
+				params: []
+			});
+		const notices = (title: string) =>
+			f.t.db.value(Schema.Number, {
+				text: 'SELECT count(*)::int FROM sys_notification WHERE title = $1',
+				params: [title]
+			});
+		const names = () => f.rows().pipe(Effect.map((rows) => rows.map((row) => row.name).sort()));
+		/** Three contacts the remote acknowledged, then one act renaming them all, which it refuses as a whole. */
+		const refusedBatch = Effect.gen(function* () {
+			// one delivery each: the fake remote dedupes by the batch's one idempotency key
+			for (const name of ['Batch A', 'Batch B', 'Batch C']) {
+				yield* f.act('create', [{ name }]);
+				yield* f.handler('sync.deliver');
+			}
+			const created = yield* f.rows();
+			f.mode('refuse');
+			yield* f.act('update', created.map((row) => ({ target: row.id, set: { name: `${row.name} renamed` } })));
+			return created;
+		});
+		return { f, rollbacks, updates, notices, names, refusedBatch };
+	});
+
+	it.live('a batch the remote refuses as a whole rolls back as a whole, in one commit', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { f, rollbacks, updates, notices, names, refusedBatch } = yield* counting;
+				yield* refusedBatch;
+				yield* f.handler('sync.deliver');
+				expect(rollbacks.n).toBe(1);
+				expect(yield* names()).toEqual(['Batch A', 'Batch B', 'Batch C']);
+				expect((yield* updates()).map((row) => row.status)).toEqual(['failed', 'failed', 'failed']);
+				// one notice to the writer per refused row
+				expect(yield* notices('Sync refused a change')).toBe(3);
+			})
+		)
+	);
+
+	it.live('a refused batch with a row edited locally since rolls back none of it and dead-letters every row', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { f, rollbacks, updates, notices, names, refusedBatch } = yield* counting;
+				const created = yield* refusedBatch;
+				const edited = created.find((row) => row.name === 'Batch B');
+				if (edited === undefined) throw new Error('Missing contact');
+				// one contact changes here while its write is in flight
+				let edit: Effect.Effect<void> | undefined = f.t.db
+					.write({ text: "UPDATE contacts SET name = 'Edited locally', revision = revision + 1 WHERE id = $1", params: [edited.id] })
+					.pipe(Effect.orDie, Effect.asVoid);
+				const answer = f.t.fakes.links.answer;
+				f.t.fakes.links.answer = (instance, input) =>
+					Effect.gen(function* () {
+						const now = edit;
+						edit = undefined;
+						if (now !== undefined) yield* now;
+						return yield* answer(instance, input);
+					});
+				yield* f.handler('sync.deliver');
+				expect(rollbacks.n).toBe(0);
+				expect(yield* names()).toEqual(['Batch A renamed', 'Batch C renamed', 'Edited locally']);
+				const settled = yield* updates();
+				expect(settled.map((row) => row.status)).toEqual(['dead', 'dead', 'dead']);
+				expect(new Set(settled.map((row) => row.message)).size).toBe(1);
+				expect(settled[0]?.message).toEqual(expect.any(String));
+				expect(yield* notices('Sync refused a change')).toBe(0);
+			})
+		)
+	);
+
+	it.live('a refused one-row batch rolls back its record alone, as before', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { f, rollbacks, updates, notices, names } = yield* counting;
+				yield* f.act('create', [{ name: 'Single' }]);
+				yield* f.handler('sync.deliver');
+				const [row] = yield* f.rows();
+				if (row === undefined) throw new Error('Missing contact');
+				f.mode('refuse');
+				yield* f.act('update', [{ target: row.id, set: { name: 'Single renamed' } }]);
+				yield* f.handler('sync.deliver');
+				expect(rollbacks.n).toBe(1);
+				expect(yield* names()).toEqual(['Single']);
+				expect((yield* updates()).map((update) => update.status)).toEqual(['failed']);
+				expect(yield* notices('Sync refused a change')).toBe(1);
+			})
+		)
+	);
+
 	it.live(
 		'enqueues an immediate readback run when a bidirectional write acknowledges $id without $version',
 		() =>

@@ -17,7 +17,7 @@ import { syncs_of } from '../sync/index.ts';
 import { approvable } from '../approvals/lock.ts';
 import { conversationRow, ConversationListRow, CONVERSATIONS, isStaff, listed, Message, transcriptRow } from '../agent/schema.ts';
 import { INBOX_LIMIT, noticeRow, StoredNotice } from '../notifications/rows.ts';
-import { RunViewRow, listedRun } from '../runs/rows.ts';
+import { RunImageRow, listedImage } from '../runs/rows.ts';
 
 export type ViewRow = { readonly [field: string]: Json };
 export const same = (a: Json | undefined, b: Json | undefined): boolean =>
@@ -231,14 +231,18 @@ export class ViewCompiler {
 							}
 						};
 			case 'runs': return { ...page({ model: read.model,
-				matches: (row) => authority.actor.kind === 'member' &&
-					(read.id === undefined || row['id'] === read.id) && (read.automation === undefined || row['automation'] === read.automation),
+				matches: (row) => {
+					const { match } = read, listed = authority.actor.kind === 'member' &&
+						(read.id === undefined || row['id'] === read.id) && (read.automation === undefined || row['automation'] === read.automation) &&
+						(match?.id === undefined || row['id'] === match.id.eq) && (match?.status === undefined || row['state'] === match.status.eq);
+					// an image holds no input (`runPiece`): a run an input condition may match is read again (`fetch`)
+					return listed && match?.input !== undefined ? undefined : listed;
+				},
 				project: (image) => {
-					const row = Schema.decodeUnknownOption(RunViewRow)(image);
+					const row = Schema.decodeUnknownOption(RunImageRow)(image);
 					if (Option.isNone(row)) return undefined;
-					const shown = listedRun(authority, row.value, read.brief);
-					if (shown === null) return null;
-					return Option.getOrUndefined(rowOf(shown));
+					const shown = listedImage(authority, row.value, read.brief === true);
+					return shown == null ? shown : Option.getOrUndefined(rowOf(shown));
 				}, fetch: (id) => ({ read: { ...read, id, limit: 1 }, row: first })
 			}, Math.min(Math.max(1, read.limit), 500), 'due_at'), related: (capture, value) => {
 				if (capture.model !== 'sys_user') return 'all';

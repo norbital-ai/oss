@@ -383,25 +383,44 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 
 	// read in this component, the query is live: it follows the record's revisions until the shell unmounts.
 	// A row the view output misses opens in the first other output the caller holds that has it (a broader policy's
-	// narrower output beside the member's own rows): each is read at once, an earlier one still loading is waited for.
+	// narrower output beside the member's own rows): one output is read at a time, the next only once the one before
+	// answers that it has no such row; a failed read stops there and shows its failure.
 	// A same-record representation shell inherits its owner's loaded row directly so its footer never flickers on mount.
-	const records = $derived(
+	const outputs = $derived(
 		!sameRecord && mode !== 'create' && readId !== undefined
-			? [undefined, ...(kinds.catalog?.[readOf]?.outputs ?? [])].map((output) => ({
-					output,
-					record: mapped(fuselage.query(by_id(readOf, readId, undefined, output)), (answer) =>
-						first_of(answer, readOf)
-					)
-				}))
+			? [undefined, ...(kinds.catalog?.[readOf]?.outputs ?? [])]
 			: []
 	);
-	const found = $derived.by(() => {
-		for (const { output, record } of records) {
-			const state = queryState(record);
-			if (state.kind === 'loading' || (state.kind === 'ready' && state.value !== null))
-				return { output, state };
+	// how many of these outputs answered that they have no such row
+	let missed = $state.raw<{
+		readonly outputs: readonly (string | undefined)[];
+		readonly count: number;
+	}>({
+		outputs: [],
+		count: 0
+	});
+	const tried = $derived(missed.outputs === outputs ? missed.count : 0);
+	const reading = $derived(
+		tried < outputs.length && readId !== undefined
+			? {
+					output: outputs[tried],
+					record: mapped(
+						fuselage.query(by_id(readOf, readId, undefined, outputs[tried])),
+						(answer) => first_of(answer, readOf)
+					)
+				}
+			: null
+	);
+	changes(
+		() => (reading === null ? null : queryState(reading.record)),
+		(state) => {
+			if (state?.kind === 'ready' && state.value === null && tried < outputs.length - 1)
+				missed = { outputs, count: tried + 1 };
 		}
-		return { output: undefined, state: queryState(records[0]?.record ?? null) };
+	);
+	const found = $derived({
+		output: reading?.output,
+		state: queryState(reading?.record ?? null)
 	});
 	const loaded = $derived(sameRecord && parent !== undefined ? parent.loaded : found.state);
 	const live = $derived(
@@ -852,8 +871,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		target.expect_capabilities(created);
 		permissionError = null;
 		fork(
-			fuselage.record_capabilities(of, id).pipe(
-				Effect.tap((value) =>
+			fuselage.record_capabilities(of, [id]).pipe(
+				Effect.tap(([value]) =>
 					Effect.sync(() => {
 						if (request !== capabilityRequest || target !== localController) return;
 						if (value !== null && (value.model !== of || value.id !== id)) {

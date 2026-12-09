@@ -7,6 +7,7 @@ import { type FacilityFailure, Port } from '@norbital-ai/host-api';
 import { FuselageError } from '../../protocol/errors.ts';
 import { NoticeLink } from '../../protocol/schema.ts';
 import { notice_url } from '../../protocol/wire.ts';
+import { retryOnly } from './queue.ts';
 
 const Input = Schema.Struct({ ids: Schema.Array(Schema.String) });
 const NoticeRow = Schema.Struct({
@@ -39,12 +40,15 @@ const renderNoticeSms = (
 	return detail.includes(link) ? base : `${base}\n${link}`;
 };
 
-/** Sends each subscribed inbox notification that asked for SMS via the host's transactional SMS port. */
+/**
+ * Sends each subscribed inbox notification that asked for SMS via the host's transactional SMS port; its retry texts
+ * only the notices whose send failed transiently.
+ */
 export const notice_sms = Effect.gen(function* () {
 	const db = yield* TenantDb,
 		transport = yield* Transport,
 		activation = yield* Activation;
-	const run: RunHandler = (input) =>
+	const run: RunHandler = (input, attempt) =>
 		Effect.gen(function* () {
 			const body = yield* Schema.decodeUnknownEffect(Input)(input).pipe(
 				Effect.mapError(() =>
@@ -68,6 +72,7 @@ ORDER BY u.id, n.id`,
 				failed = 0,
 				transient = 0;
 			let retry: FacilityFailure | undefined;
+			const owed: string[] = [];
 			for (const row of rows) {
 				const phone = row.phone.trim();
 				if (!isDeliverablePhone(phone)) continue;
@@ -86,6 +91,7 @@ ORDER BY u.id, n.id`,
 					) {
 						transient++;
 						retry ??= error;
+						owed.push(row.id);
 					}
 					yield* Effect.logWarning('Inbox SMS delivery failed', {
 						notice: row.id,
@@ -97,13 +103,15 @@ ORDER BY u.id, n.id`,
 					});
 				}
 			}
-			if (retry !== undefined)
+			if (retry !== undefined) {
+				yield* retryOnly(db, attempt.id, owed);
 				return yield* FuselageError.make(
 					retry.kind,
 					'facility',
 					`Inbox SMS: ${sent} accepted, ${failed - transient} permanent failures, ${transient} transient failures.`,
 					{ sent, failed, transient, failure: retry }
 				);
+			}
 			return { sent, failed };
 		});
 	return run;

@@ -20,6 +20,7 @@ import { catalog_of } from '../access/pred.ts';
 import { EFFECT_VERBS } from '../../decl/model.ts';
 import { GATED, type Chain } from '../write/sql.ts';
 import { storedImageSql } from '../db/stored.ts';
+import type { TenantDbShape } from '../db/tenant-db.ts';
 
 import { duration } from './time.ts';
 import { cronFields } from './cron.ts';
@@ -106,6 +107,15 @@ export function enqueue(
 		{ returning: "id, CASE WHEN state = 'queued' THEN due_at ELSE NULL END AS due_at" }
 	);
 }
+/**
+ * A delivery run (`{ ids }`) that failed part-way leaves its retry only `ids`, the sends that failed transiently: one its
+ * provider accepted is never sent again.
+ */
+export const retryOnly = (db: Pick<TenantDbShape, 'write'>, run: string, ids: readonly string[]) =>
+	db.write({
+		text: `UPDATE sys_run SET input = jsonb_build_object('ids', $2::jsonb) WHERE id = $1 AND state = 'running'`,
+		params: [run, JSON.stringify(ids)]
+	});
 /** Drain keys belong only to waiting work: claiming the run releases its key for the next pass. */
 export const DRAIN_KEY_PREFIX = 'fuselage.drain:';
 /** Batched write-trigger keys collapse burst writes for one automation into a single queued run. */

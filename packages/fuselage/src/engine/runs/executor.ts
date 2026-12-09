@@ -238,8 +238,9 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 		if (state === 'succeeded' && job !== undefined && job.schedules.length > 0) {
 			for (const s of coalesceStagedSchedules(job.schedules)) {
 				const spinKey = `${s.automation}:${s.key ?? ''}`;
+				// the floor holds a run that reschedules itself under its own key; a fan-out to other keys is due when asked
 				let schedDue =
-					s.self && s.key !== undefined
+					s.self && s.key !== undefined && s.key === head.run_key
 						? self_schedule_due_at(at, s.at, s.grainSeconds)
 						: schedule_due_at(at, s.at, s.grainSeconds);
 				if (s.self && head.cause === 'schedule' && schedDue - at < LIMITS.wakeSpin.gapMs) {

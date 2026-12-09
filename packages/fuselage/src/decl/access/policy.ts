@@ -366,7 +366,7 @@ type WriteColumns<C, O extends 'create' | 'update', P extends string = C & strin
  * (every declared field when `fields` is omitted; checked before the `verdict` runs, without guest code), and the
  * `verdict` that judges the whole batch (allow when omitted), so `{}` admits every declared field. A relation cannot be
  * named `verdict` or `moves`. Verdicts across the holder's admitting policies combine commutatively: any `allow`
- * executes; otherwise the least restrictive `approve` flow (`compareFlows`: fewest total signatures, then fewest
+ * executes; otherwise the least restrictive `approve` flow some team can approve (`compareFlows`: fewest total signatures, then fewest
  * steps, then canonical order) holds the write; otherwise it is refused.
  */
 export type WriteGrant<C extends ModelName, O extends 'create' | 'update'> = (WriteColumns<C, O> | { fields?: never }) & {

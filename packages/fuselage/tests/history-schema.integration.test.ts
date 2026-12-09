@@ -165,6 +165,8 @@ describe('versioned record history', () => {
 					text: "insert into documents(id,title) values($1,'Original')",
 					params: [ID]
 				});
+				// a second revision puts the record past a one-revision horizon: retention judges its history
+				yield* db.write({ text: "update documents set title='Revised' where id=$1", params: [ID] });
 				const metadata = () => db.value(Schema.JsonObject, {
 					text: 'select meta from fus_history where record=$1 and revision=1', params: [ID]
 				});
@@ -193,7 +195,7 @@ describe('versioned record history', () => {
 						expect(yield* Effect.flip(prune_history(db, 1))).toMatchObject({ sqlstate: 'BA001' });
 					expect(yield* metadata()).toEqual(stored_meta);
 					expect(yield* field_ids()).toEqual(stored_fields);
-					expect(yield* db.value(Schema.String, { text: 'select title from documents where id=$1', params: [ID] })).toBe('Original');
+					expect(yield* db.value(Schema.String, { text: 'select title from documents where id=$1', params: [ID] })).toBe('Revised');
 					yield* db.write({ text: 'update fus_history set meta=$2::jsonb where record=$1', params: [ID, original_meta] });
 					yield* db.write({ text: 'update fus_history_schema set fields=$2::jsonb where id=$1', params: [version, original_fields] });
 				}
@@ -432,7 +434,7 @@ describe('versioned record history', () => {
 					params: [ID]
 				});
 				yield* db.write({ text: "update articles set heading='Latest' where id=$1", params: [ID] });
-				expect(yield* prune_history(db, 2)).toBe(2);
+				expect(yield* prune_history(db, 2)).toEqual({ deleted: 2, more: false });
 				const snapshot = yield* Schema.decodeUnknownEffect(HistorySnapshotSchema)(
 					yield* read_history(
 						db,

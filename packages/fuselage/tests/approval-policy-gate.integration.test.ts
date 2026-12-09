@@ -17,6 +17,7 @@ const financeAId = '0199b000-0000-7000-8000-000000000002';
 const financeBId = '0199b000-0000-7000-8000-000000000003';
 const legalId = '0199b000-0000-7000-8000-000000000004';
 const bystanderId = '0199b000-0000-7000-8000-000000000005';
+const escalatedId = '0199b000-0000-7000-8000-000000000006';
 
 const manifest: EngineManifest = {
 	...base,
@@ -74,6 +75,15 @@ const manifest: EngineManifest = {
 				claims: { outputs: { default: {} } }
 			}
 		},
+		escalated_requester: {
+			description: 'Submits claims for finance then legal review',
+			grants: {
+				claims: {
+					outputs: { default: {} },
+					create: { verdict: true }
+				}
+			}
+		},
 		bystander: {
 			description: 'Cannot approve',
 			grants: {
@@ -99,7 +109,7 @@ export default {
 								return ctx.approve({
 									steps: [{ name: 'Audit review', policy: 'auditor', no_approver: 'errors.no_auditor_team' }]
 								});
-							if (route === 'missing_default')
+							if (route === 'missing_default' || route === 'two_flows')
 								return ctx.approve({ steps: [{ name: 'Audit review', policy: 'auditor' }] });
 							if (route === 'explicit_subset')
 								return ctx.approve({ steps: [{ name: 'Finance A only', teams: ['finance_a'] }] });
@@ -135,6 +145,22 @@ export default {
 					}
 				}
 			}
+		},
+		escalated_requester: {
+			grants: {
+				claims: {
+					create: {
+						verdict: function* (_changes, ctx) {
+							return ctx.approve({
+								steps: [
+									{ name: 'Finance review', teams: ['finance_a'] },
+									{ name: 'Legal review', teams: ['legal_team'] }
+								]
+							});
+						}
+					}
+				}
+			}
 		}
 	}
 };`;
@@ -162,7 +188,8 @@ const TEAMS = {
 	finance_a: { policies: ['finance_approver'] },
 	finance_b: { policies: ['finance_approver'] },
 	legal_team: { policies: ['legal_approver'] },
-	bystanders: { policies: ['bystander'] }
+	bystanders: { policies: ['bystander'] },
+	escalated_requesters: { policies: ['requester', 'escalated_requester'] }
 };
 
 const fixture = Effect.gen(function* () {
@@ -176,9 +203,10 @@ const fixture = Effect.gen(function* () {
 			($2,'Finance A','staff','finance_a'),
 			($3,'Finance B','staff','finance_b'),
 			($4,'Legal','staff','legal_team'),
-			($5,'Bystander','staff','bystanders')
+			($5,'Bystander','staff','bystanders'),
+			($6,'Escalated requester','staff','escalated_requesters')
 			ON CONFLICT (id) DO NOTHING`,
-		params: [requesterId, financeAId, financeBId, legalId, bystanderId]
+		params: [requesterId, financeAId, financeBId, legalId, bystanderId, escalatedId]
 	});
 	const as = (id: string, team: string, policies: readonly string[]) =>
 		compile_authority(manifest, { actor: member(id, team), policies, admin: false }, id);
@@ -187,7 +215,8 @@ const fixture = Effect.gen(function* () {
 	const financeB = yield* as(financeBId, 'finance_b', ['finance_approver']);
 	const legal = yield* as(legalId, 'legal_team', ['legal_approver']);
 	const bystander = yield* as(bystanderId, 'bystanders', ['bystander']);
-	const runAct = (verb: 'create' | 'update', input: Json) => {
+	const escalated = yield* as(escalatedId, 'escalated_requesters', ['requester', 'escalated_requester']);
+	const runAct = (verb: 'create' | 'update', input: Json, authority = requester) => {
 		const key = randomUUID();
 		const now = t.clock.now();
 		return writes.acts(
@@ -198,16 +227,16 @@ const fixture = Effect.gen(function* () {
 				key,
 				invocationId: key,
 				issuedAt: now,
-				authority: requester,
+				authority,
 				bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
 			})
 		).pipe(Effect.map((answer) => answer.outcome));
 	};
-	const create = (title: string, route: string, amount = '100.00') =>
-		runAct('create', [{ title, route, amount }]);
+	const create = (title: string, route: string, amount = '100.00', authority = requester) =>
+		runAct('create', [{ title, route, amount }], authority);
 	const update = (id: string, revision: number, set: Record<string, Json>) =>
 		runAct('update', [{ target: { id, revision }, set }]);
-	return { t, approvals, requester, financeA, financeB, legal, bystander, create, update };
+	return { t, approvals, requester, financeA, financeB, legal, bystander, escalated, create, update };
 });
 
 layer(workspace)('approval { policy } gates and teams_holding', (it) => {
@@ -275,6 +304,22 @@ layer(workspace)('approval { policy } gates and teams_holding', (it) => {
 			if (fallback.kind === 'refused') {
 				expect(fallback.message).toContain('auditor');
 			}
+		})
+	);
+
+	it.effect('of two admitting flows, the cheaper one whose { policy } no team holds gives way to one a team can approve', () =>
+		Effect.gen(function* () {
+			const { approvals, financeA, escalated, create } = yield* fixture;
+			const res = yield* create('Escalated claim', 'two_flows', '100.00', escalated);
+			expect(res.kind).toBe('pending_approval');
+			if (res.kind !== 'pending_approval') return;
+			const view = Option.getOrUndefined(
+				yield* approvals.view(res.request_id, financeA, () => Effect.succeed(true))
+			);
+			expect(view?.steps).toEqual([
+				{ name: 'Finance review', teams: ['finance_a'], users: [] },
+				{ name: 'Legal review', teams: ['legal_team'], users: [] }
+			]);
 		})
 	);
 

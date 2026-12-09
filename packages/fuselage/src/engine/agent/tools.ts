@@ -398,22 +398,33 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 				// a model the host lists, as the Settings page offers them: System 1's deciders, the catalogue for the rest
 				const given = isObj(i.input) ? i.input : {},
 					listed = yield* x.aiModels,
-					ids = (models: readonly { readonly id: string }[]) => new Set(models.map((m) => m.id)),
-					system1 = ids(listed.deciders.models),
-					system2 = ids(listed.models),
 					{ input } = change;
-				const unlisted = (
+				const named = (
 					[
-						['system1', system1],
-						['system2', system2],
-						['strong', system2]
+						['system1', listed.deciders],
+						['system2', listed.models],
+						['strong', listed.models]
 					] as const
 				)
-					.flatMap(([key, offered]) => {
+					.flatMap(([key, listing]) => {
 						const id = input[key];
-						return Object.hasOwn(given, key) && id != null && !offered.has(id) ? [id] : [];
+						return Object.hasOwn(given, key) && id != null ? [{ id, listing }] : [];
 					})
-					.concat(Object.hasOwn(given, 'models') ? input.models.filter((model) => !system2.has(model)) : []);
+					.concat(
+						Object.hasOwn(given, 'models')
+							? input.models.map((id) => ({ id, listing: listed.models }))
+							: []
+					);
+				const down = named.flatMap(({ listing }) =>
+					listing._tag === 'Unavailable' ? [listing.reason] : []
+				);
+				if (down.length > 0)
+					return err(
+						`The host could not list its models just now (${down[0]}), so none can be checked; try again later.`
+					);
+				const unlisted = named.flatMap(({ id, listing }) =>
+					listing._tag === 'Listed' && !listing.models.some((m) => m.id === id) ? [id] : []
+				);
 				if (unlisted.length > 0)
 					return err(
 						`The host lists no model ${unlisted.map((model) => `'${model}'`).join(', ')}: describe_workspace 'system' lists them.`

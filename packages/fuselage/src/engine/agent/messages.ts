@@ -41,6 +41,7 @@ import {
 	FIXED,
 	j
 } from './shared.ts';
+import type { JobLine } from './tools/jobs.ts';
 import { enqueueTurn, TURN_RUN } from './turns.ts';
 
 export type StoreDeps = {
@@ -341,7 +342,12 @@ export const makeAgentStore = (deps: StoreDeps) => {
 		return result.changed;
 	});
 
-	const queuedNote = (conversationId: string, as: As | null, text: string) =>
+	const queuedNote = (
+		conversationId: string,
+		as: As | null,
+		text: string,
+		meta: Extract<Meta, { readonly tag: 'note' }> = { tag: 'note' }
+	) =>
 		insert({
 			conversation: conversationId,
 			role: 'system',
@@ -350,7 +356,7 @@ export const makeAgentStore = (deps: StoreDeps) => {
 			state: 'queued',
 			mode: 'agent',
 			as,
-			meta: { tag: 'note' }
+			meta
 		});
 
 	const openJob = (conversationId: string, as: As | null, job: string, label: string) =>
@@ -367,7 +373,7 @@ export const makeAgentStore = (deps: StoreDeps) => {
 			)
 			.pipe(Effect.map(([row]) => row?.id));
 
-	const closeJob = (conversationId: string, record: string, late: string | undefined) =>
+	const closeJob = (conversationId: string, record: string, late: JobLine | undefined) =>
 		late === undefined
 			? db
 					.returning(
@@ -377,10 +383,11 @@ export const makeAgentStore = (deps: StoreDeps) => {
 					.pipe(Effect.map((rows) => rows.length > 0))
 			: changed(
 					sql(
-						`UPDATE sys_message m SET conversation = content->>'conversation', content = jsonb_build_object('text', $2::text), text = $2, preview = $2, state = 'queued'
+						`UPDATE sys_message m SET conversation = content->>'conversation', content = jsonb_build_object('text', $2::text), text = $2, preview = $2, state = 'queued', meta = $3::jsonb
 					WHERE id = $1 AND ${JOB_RECORD}`,
 						record,
-						late
+						late.text,
+						j(storable(late.meta))
 					)
 				).pipe(
 					Effect.tap((rows) => (rows.length === 0 ? Effect.void : kick(conversationId))),

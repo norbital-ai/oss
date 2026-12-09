@@ -335,6 +335,53 @@ it.live(
 		})
 );
 
+it.live('every listed row reads its permissions in the same request, under the parent once', () =>
+	Effect.gen(function* () {
+		const { fuselage, script } = yield* browser(fixture);
+		script.read = () => ({
+			rows: ['l1', 'l2', 'l3'].map((id) => ({
+				id,
+				revision: id === 'l1' ? 7 : 8,
+				amount: 1,
+				job: 'j1'
+			})),
+			next: null
+		});
+		const asked: (readonly string[])[] = [];
+		const native = required(fuselage.record_capabilities);
+		fuselage.record_capabilities = (model, ids, parent) => {
+			if (model === 'lines') asked.push(ids);
+			return native(model, ids, parent);
+		};
+		const target = document.body.appendChild(document.createElement('div'));
+		const app = mount(Harness, {
+			target,
+			props: {
+				fuselage,
+				catalog,
+				part: 'record',
+				view: RecordShell,
+				props: { of: 'jobs', id: 'j1' }
+			}
+		});
+		try {
+			yield* browser(() => settle());
+			required(button(target, 'Edit')).click();
+			yield* browser(() => settle());
+			assert.ok(asked.length > 0);
+			for (const ids of asked) assert.deepEqual(ids, ['l1', 'l2', 'l3']);
+			const amounts = [
+				...target.querySelectorAll<HTMLInputElement>('[data-child-grid] [data-field=amount] input')
+			];
+			assert.equal(amounts.length, 3);
+			assert.ok(amounts.every((input) => !input.disabled));
+		} finally {
+			yield* browser(() => unmount(app));
+			target.remove();
+		}
+	})
+);
+
 it.live(
 	'parent Cancel resets child drafts and operations; create and delete stay explicit, and unloaded children never become deletions',
 	() =>

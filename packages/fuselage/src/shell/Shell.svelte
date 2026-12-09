@@ -1039,8 +1039,11 @@
 		readonly toolbar: { readonly key: string | null };
 	};
 	let tourPresentation = $state<TourPresentation | null>(null);
-	/** The lazily loaded walkthrough component and instance; zero bytes downloaded until clicked. */
-	let TourComponent = $state<(typeof import('./Tour.svelte'))['default'] | null>(null);
+	/** The lazily loaded walkthrough component and instance; zero bytes downloaded until a saved tour resumes or one opens. */
+	let tourLoad = $state<
+		| { readonly state: 'idle' | 'loading' | 'failed' }
+		| { readonly state: 'ready'; readonly Tour: (typeof import('./Tour.svelte'))['default'] }
+	>({ state: 'idle' });
 	let tour = $state<{ start(initialGoal?: string): void } | null>(null);
 	const tourAvailable = $derived(
 		!billingPaused && !embeddedCommandCenter && canShowTour(boot) && sync !== 'closed'
@@ -1050,23 +1053,28 @@
 			? `fuselage.tour.state:${boot.workspace.handle ?? boot.workspace.name}:${boot.actor.id}`
 			: undefined
 	);
-	let loadingTour = false;
-	const loadTourComponent = () => {
-		if (TourComponent !== null || loadingTour) return;
-		loadingTour = true;
-		void import('./Tour.svelte')
-			.then((mod) => {
-				TourComponent = mod.default;
-			})
-			.finally(() => {
-				loadingTour = false;
-			});
+	/** Loads the walkthrough; `open` starts it once mounted. A failed load is reported, and opening it again retries. */
+	const loadTour = (open?: { readonly goal: string | undefined }) => {
+		if (tourLoad.state !== 'ready') tourLoad = { state: 'loading' };
+		void import('./Tour.svelte').then(
+			async (mod) => {
+				tourLoad = { state: 'ready', Tour: mod.default };
+				if (open === undefined) return;
+				await tick();
+				tour?.start(open.goal);
+			},
+			(error: unknown) => {
+				tourLoad = { state: 'failed' };
+				toast.error(
+					`${t('The walkthrough could not be loaded.')} ${error instanceof Error ? error.message : String(error)}`
+				);
+			}
+		);
 	};
 	watch(
 		[() => tourAvailable, () => tourStorageKey],
 		([available, key]) => {
-			if (available && key !== undefined && TourComponent === null && hasSavedTour(key))
-				loadTourComponent();
+			if (available && key !== undefined && tourLoad.state === 'idle' && hasSavedTour(key)) loadTour();
 		}
 	);
 	const openTour = (initialGoal?: string) => {
@@ -1075,11 +1083,7 @@
 			tour.start(initialGoal);
 			return;
 		}
-		void import('./Tour.svelte').then(async (mod) => {
-			TourComponent = mod.default;
-			await tick();
-			tour?.start(initialGoal);
-		});
+		loadTour({ goal: initialGoal });
 	};
 	function presentTour(target: TourTarget | null, finish = false, navigateTo?: string) {
 		if (finish) {
@@ -1781,8 +1785,9 @@
 						<Button variant="outline" onclick={() => location.reload()}>{locale.startsWith('zh') ? '查看恢复步骤' : 'View recovery steps'}</Button>
 					</div>
 				{/if}
-				{#if tourAvailable && TourComponent !== null}
-					<TourComponent
+				{#if tourAvailable && tourLoad.state === 'ready'}
+					{@const Tour = tourLoad.Tour}
+					<Tour
 						bind:this={tour}
 						{api}
 						{locale}

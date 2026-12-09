@@ -1,7 +1,7 @@
 // Gmail, over its REST API, with Google's auth library for the token and for a push's JWT. A Pub/Sub push only says the
 // mailbox moved: `history.list` is the log the host catches up from, with a cursor the host keeps. So a push is acknowledged
 // without reading anything, and whatever it announced stays in the log until the cursor passes it.
-import { Effect, Schema } from 'effect';
+import { Context, Effect, Fiber, Schema } from 'effect';
 import type { Address, Email, Mailbox } from 'postal-mime';
 import type { ChatConnection, ChatPlatform, Incoming } from '../adapter.ts';
 import { retry_after_ms } from '../../errors.ts';
@@ -179,12 +179,20 @@ export const gmail: ChatPlatform<'changes'> = {
 		const account = emailAddress.toLowerCase();
 		const watch = () => api(Schema.Unknown, 'watch', { topicName });
 		await watch();
-		const renew = setInterval(() => {
-			void watch().catch((error: unknown) => {
-				Effect.runSync(Effect.logWarning('[providers] Gmail watch renewal failed', error));
-			});
-		}, RENEW_MS);
-		renew.unref?.();
+		// on the host's clock and logger; `close` interrupts it
+		const renewal = Effect.runForkWith(host.context ?? Context.empty())(
+			Effect.sleep(RENEW_MS).pipe(
+				Effect.andThen(
+					Effect.tryPromise(watch).pipe(
+						Effect.tapError((error) =>
+							Effect.logWarning('[providers] Gmail watch renewal failed', error)
+						),
+						Effect.ignore
+					)
+				),
+				Effect.forever
+			)
+		);
 
 		const connection: ChatConnection<'changes'> = {
 			account,
@@ -279,7 +287,7 @@ export const gmail: ChatPlatform<'changes'> = {
 				return { id: sent.id };
 			},
 			close: async () => {
-				clearInterval(renew);
+				await Effect.runPromise(Fiber.interrupt(renewal));
 			}
 		};
 		return connection;

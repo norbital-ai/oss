@@ -23,6 +23,7 @@ import {
 	type SelectIR
 } from '@norbital-ai/store';
 import { FuselageError, from_store } from './errors.ts';
+import { RunState } from './shell-schemas.ts';
 import type { Json } from '../decl/values.ts';
 import type { ExposureSpec } from '../decl/model.ts';
 import {
@@ -91,7 +92,19 @@ export type ReadIR =
 			readonly id?: string | undefined;
 			/** Without each run's input, result and attempts: a list's columns. */
 			readonly brief?: true | undefined;
+			/** The wire's `where`: only the runs it matches count toward `limit`. */
+			readonly match?: RunsWhere | undefined;
 	  };
+/**
+ * A runs read's `where` (`ctx.runs(automation, { where })`): equality on a run's `id`, its `status` or its whole `input`,
+ * every condition holding. An `input` condition matches only a run whose input the caller may read.
+ */
+export const RunsWhere = Schema.Struct({
+	id: Schema.optionalKey(Schema.Struct({ eq: Schema.String })),
+	status: Schema.optionalKey(Schema.Struct({ eq: RunState })),
+	input: Schema.optionalKey(Schema.Struct({ eq: Schema.Json }))
+});
+export type RunsWhere = typeof RunsWhere.Type;
 
 /**
  * One root of a read request: its read (a page, an aggregate or a search), or with `as_of` the history fold of each

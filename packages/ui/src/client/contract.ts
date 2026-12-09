@@ -6,6 +6,12 @@ import type { ModelKey, Page, RecordOf, Row, RowOf, SourceColumns, SourceRow, Va
 import type { RecordCapabilities, RecordParentContext, RestorePreview } from '../record/types.js';
 import type { Offer } from '../filter/catalog.js';
 import type { KindsHost } from '../kinds/context.js';
+/** Which runs a runs read keeps, checked by the host: one run by `id`, a `status`, or runs started with exactly this `input`. */
+export type RunsWhere = {
+	readonly id?: { readonly eq: string };
+	readonly status?: { readonly eq: string };
+	readonly input?: { readonly eq: Json };
+};
 export type { Json } from '@norbital-ai/store';
 export type { FileRef } from '@norbital-ai/store/kind';
 /** A read's wire form (`Query<T>['read']`): the host's method and its arguments. */
@@ -278,11 +284,12 @@ export type ViewFuselage = {
 	history(model: string, id: string, options?: { at?: Json; output?: string }): Query<readonly HistoryEntry[]>;
 	/** With a unit, reactive (it changes at each minute, hour or day in the workspace zone); without, the page's open. */
 	clock(unit?: 'minute' | 'hour' | 'day'): Clock;
+	/** Each record's permissions for its current revision, in `ids` order (`null`: absent or not readable): one read. */
 	record_capabilities?(
 		model: string,
-		id: string,
+		ids: readonly string[],
 		parent?: RecordParentContext
-	): Effect.Effect<RecordCapabilities | null, Error>;
+	): Effect.Effect<readonly (RecordCapabilities | null)[], Error>;
 	/** Whether deleting these records would commit, be held for approval or be refused: one read for them all. */
 	delete_verdict?(model: string, ids: readonly string[]): Effect.Effect<'allow' | 'approve' | 'refuse', Error>;
 	act(
@@ -305,8 +312,8 @@ export type ViewFuselage = {
 	run(automation: string, input: Value | readonly Value[]): AutomationHandle;
 	/** Native manual refresh/file transfer; these are never authored automation starts. */
 	sync_control(model: string, sync: string, input: Value): RunHandle;
-	/** `runs(automation, { where?, limit })`; absent until the client serves it (views then say so). */
-	runs?(automation: string, options: { where?: Json; limit: number }): Live<Page<RunRow>>;
+	/** `runs(automation, { where?, limit })`, filtered by the host before `limit` counts; absent until the client serves it (views then say so). */
+	runs?(automation: string, options: { where?: RunsWhere; limit: number }): Live<Page<RunRow>>;
 	file_url(ref: Pick<FileRef, 'id'>, options?: FileUrlOptions): string;
 	/** The where check in the browser: each top-level condition and sort key kept or dropped alone. Absent → the view's own check. */
 	decode?(

@@ -17,6 +17,7 @@ import { driver_of } from '../../decl/runtime/integration.ts';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { type DriverPage, Port } from '@norbital-ai/host-api';
+import { catalog_of } from '../access/pred.ts';
 import { LIMITS, type Authority, type EngineActor } from '../contracts.ts';
 import { is_transient, type EngineError } from '../errors.ts';
 import { enqueue } from '../runs/queue.ts';
@@ -140,6 +141,9 @@ const text = (v: Json) => {
 
 export function makeRead(e: SyncEngine) {
 	const { manifest: m, db } = e;
+	const cat = catalog_of(m);
+	/** The type of `model`'s key: a mapped record cast to it, never the key to text, lets the primary key answer. */
+	const keyType = (model: string) => cat.models.get(model)?.fields.get('id')?.pg ?? 'text';
 	const enqueue_read = Effect.fn('Syncs.enqueue_read')(function* (
 		automation: string,
 		input: { instance: string; partition: string },
@@ -385,7 +389,7 @@ export function makeRead(e: SyncEngine) {
 				}),
 				{
 					text: `SELECT r.remote_id, r.record, r.remote_version, (t.id IS NOT NULL) AS exists
-				FROM sys_sync_row r LEFT JOIN ${q(s.model)} t ON t.id::text = r.record
+				FROM sys_sync_row r LEFT JOIN ${q(s.model)} t ON t.id = r.record::${keyType(s.model)}
 				WHERE r.sync = $1 AND r.instance = $2
 				AND r.remote_id IN (SELECT jsonb_array_elements_text($3::jsonb)) ORDER BY r.remote_id`,
 					params: [s.name, x.inst.id, JSON.stringify(rids)]
@@ -475,7 +479,7 @@ export function makeRead(e: SyncEngine) {
 		const rows = yield* observed.db.rows(
 			Schema.Struct({ remote_id: Schema.String, id: Schema.NullOr(Schema.String) }),
 			{
-				text: `SELECT r.remote_id, t.id::text AS id FROM sys_sync_row r LEFT JOIN ${q(x.s.model)} t ON t.id::text = r.record
+				text: `SELECT r.remote_id, t.id::text AS id FROM sys_sync_row r LEFT JOIN ${q(x.s.model)} t ON t.id = r.record::${keyType(x.s.model)}
 			WHERE r.sync = $1 AND r.instance = $2 AND r.partition = $3 AND r.remote_id IS NOT NULL
 			AND r.cycle < $4 ORDER BY r.remote_id LIMIT ${PAGE_ROWS}`,
 				params: [x.s.name, x.inst.id, partition, state.cycle]

@@ -4,6 +4,7 @@ import type { Json } from '../../../decl/values.ts';
 import type { EngineError } from '../../errors.ts';
 import { bound } from '../context.ts';
 import { isObj } from '../json.ts';
+import type { Meta } from '../schema.ts';
 
 /** Long work: a host call past 30 s (at most 10 minutes), an ingest. */
 export const JOBS = { inlineMs: 30000, hostMs: 60000, waitMs: 120000, ingestMs: 600000 } as const;
@@ -12,6 +13,9 @@ export const jobId = () => globalThis.crypto.randomUUID().slice(0, 8);
 
 export const jobFailed = (result: Json): string | undefined =>
 	isObj(result) && typeof result['error'] === 'string' ? result['error'] : undefined;
+
+/** A finished job's line to the agent, as its note takes it: a job's cut line keeps the whole (`read_output` by its id). */
+export type JobLine = { readonly text: string; readonly meta: Extract<Meta, { readonly tag: 'note' }> };
 
 /** A failed call's answer: a host that could not serve it says so by code \`unavailable\`, as a host's refusal does. */
 export const failedAnswer = (error: EngineError | PortFailure): Json =>
@@ -28,7 +32,7 @@ export const failedAnswer = (error: EngineError | PortFailure): Json =>
 export const jobs = Effect.fn('AgentTool.jobs')(function* (
 	options: {
 		readonly detached?: FiberSet.FiberSet<unknown, never>;
-		readonly late?: (lines: readonly string[]) => Effect.Effect<void>;
+		readonly late?: (lines: readonly JobLine[]) => Effect.Effect<void>;
 		/** The runs this turn's jobs watch (by `alias`): their ends reach the agent here, never twice. */
 		readonly watched?: Set<string>;
 		/** A job ended with its owner's declared behavior. */
@@ -42,7 +46,7 @@ export const jobs = Effect.fn('AgentTool.jobs')(function* (
 			readonly open: (job: string, label: string) => Effect.Effect<string | undefined, EngineError>;
 			readonly close: (
 				record: string,
-				late: string | undefined
+				late: JobLine | undefined
 			) => Effect.Effect<boolean, EngineError>;
 		};
 	} = {}
@@ -60,7 +64,7 @@ export const jobs = Effect.fn('AgentTool.jobs')(function* (
 			studio: StudioRole | undefined;
 		}
 	>();
-	const lines = new Map<string, string>();
+	const lines = new Map<string, JobLine>();
 	let closed = false;
 	yield* Effect.addFinalizer(() =>
 		Effect.suspend(() => {
@@ -83,7 +87,7 @@ export const jobs = Effect.fn('AgentTool.jobs')(function* (
 				readonly alias?: string;
 				/** The job's id when its work had to know it first (`jobId`). */
 				readonly id?: string;
-				/** Where its whole result is read when its line is cut (a run's, by its id); none: it is not kept. */
+				/** Where its whole result is read when its line is cut (a run's, by its id); none: its note keeps it. */
 				readonly more?: string;
 				/** The host reports the job's end itself (`HostTool.reports_end`): no record, and no line when it is cut short. */
 				readonly reported?: true;
@@ -99,18 +103,28 @@ export const jobs = Effect.fn('AgentTool.jobs')(function* (
 			if (o.alias !== undefined) options.watched?.add(o.alias);
 			const recorder = o.alias === undefined && o.reported === undefined ? options.record : undefined,
 				record = recorder === undefined ? undefined : yield* recorder.open(id, label);
-			// a job's line enters the transcript bounded: the rest is read where `more` says, else it is not kept
+			// a job's line enters the transcript bounded: the rest is read where `more` says, else its note keeps the whole
 			const line = Effect.fnUntraced(function* (whole: string) {
-				const text = bound(whole, o.more ?? "The rest of this job's result is not kept.");
+				const text = bound(
+					whole,
+					o.more ?? `Read it whole with tools.read_output({ call: ${JSON.stringify(id)} }) in run_js.`
+				);
+				const said: JobLine = {
+					text,
+					meta:
+						o.more !== undefined || text === whole
+							? { tag: 'note' }
+							: { tag: 'note', job: id, full: whole }
+				};
 				if (recorder !== undefined && record !== undefined) {
-					const settled = yield* recorder.close(record, closed ? text : undefined).pipe(
+					const settled = yield* recorder.close(record, closed ? said : undefined).pipe(
 						Effect.tapCause(Effect.logWarning),
 						Effect.result
 					);
 					if (settled._tag === 'Success' && !settled.success) return;
 				}
-				if (!closed) lines.set(id, text);
-				else yield* late([text]);
+				if (!closed) lines.set(id, said);
+				else yield* late([said]);
 			});
 			const run = work.pipe(
 				Effect.catch((error) => Effect.succeed(failedAnswer(error))),

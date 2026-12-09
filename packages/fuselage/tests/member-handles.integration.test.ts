@@ -3,7 +3,7 @@
 import { expect, it } from '@effect/vitest';
 import { Context, Effect, Layer, Schema } from 'effect';
 import { Outbound, Runs } from '../src/engine/services.ts';
-import { memberByHandle } from '../src/engine/envoys/senders.ts';
+import { membersByHandle } from '../src/engine/envoys/senders.ts';
 import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
 import { with_accounts } from './support/accounts.ts';
@@ -74,9 +74,10 @@ it.live('a member with Slack and Discord ids gets the notice by direct message t
 			});
 			expect([...messages].sort()).toEqual(queued.map((row) => row.id).sort());
 			// inbound: the platform's own sender id names the member
-			expect(yield* memberByHandle(t.db, 'slack', 'U07ABC123')).toBe(ann.id);
-			expect(yield* memberByHandle(t.db, 'discord', '123456789012345678')).toBe(ann.id);
-			expect(yield* memberByHandle(t.db, 'slack', 'U0NOBODY')).toBeNull();
+			expect(yield* membersByHandle(t.db, 'slack', ['U07ABC123', 'U0NOBODY'])).toEqual(new Map([['U07ABC123', ann.id]]));
+			expect(yield* membersByHandle(t.db, 'discord', ['123456789012345678'])).toEqual(
+				new Map([['123456789012345678', ann.id]])
+			);
 		})
 	)
 );

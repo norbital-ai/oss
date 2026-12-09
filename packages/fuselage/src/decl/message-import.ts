@@ -1,27 +1,18 @@
 // Typed helpers for `sys_integration.import_start`, `sys_integration.classifier`,
 // conversation handles, and `sys_message.files` attachments. Guest- and browser-safe.
+import { ImportStart as ImportStartSchema } from '@norbital-ai/host-api';
 import { DateTime, Effect, Option, Result, Schema } from 'effect';
 import type { Eff, MessageKey } from './ctx.ts';
 import type { Refusal } from './errors/refusal.ts';
 import { Instant, type Id } from './values.ts';
 
-/** An ISO timestamp carrying an explicit UTC `Z` or numeric offset so its instant is unambiguous. */
-const Zoned = Schema.String.check(
-	Schema.isPattern(/(?:Z|[+-]\d{2}:?\d{2})$/i),
-	Schema.makeFilter((raw) => Option.isSome(DateTime.make(raw)) || 'Invalid zoned timestamp')
-);
-
 /**
- * Decoded schema for `sys_integration.import_start`:
+ * Decoded schema for `sys_integration.import_start`, as the host stores it:
  * - `{ kind: 'all' }` admits full history;
- * - `{ kind: 'since', at }` admits messages whose `source_at >= at`;
- * - `{ kind: 'native', selectedAt }` admits messages arriving at or after `selectedAt`.
+ * - `{ kind: 'since', at, zone, origin }` admits messages whose `source_at >= at`;
+ * - `{ kind: 'native', selected_at, provider, values }` admits messages arriving at or after `selected_at`.
  */
-export const ImportStartSchema = Schema.Union([
-	Schema.Struct({ kind: Schema.Literal('all') }),
-	Schema.Struct({ kind: Schema.Literal('since'), at: Zoned }),
-	Schema.Struct({ kind: Schema.Literal('native'), selectedAt: Zoned })
-]);
+export { ImportStartSchema };
 /** A decoded `sys_integration.import_start` boundary. */
 export type ImportStart = typeof ImportStartSchema.Type;
 
@@ -92,7 +83,7 @@ export interface MessageImportCtx {
 export type MessageImportClause = {
 	/** Matches messages belonging to this integration account. */
 	readonly integration: { readonly eq: Id<'sys_integration'> };
-	/** Present when `import_start` is `{ kind: 'native', selectedAt }`. */
+	/** Present when `import_start` is `{ kind: 'native', selected_at }`. */
 	readonly created_at?: { readonly gte: Instant };
 	/** Present when `import_start` is `{ kind: 'since', at }`. */
 	readonly source_at?: { readonly gte: Instant };
@@ -139,7 +130,7 @@ export const message_import_allows = Effect.fnUntraced(function* (
 	if (start === null || start.kind === 'all') return true;
 	if (start.kind === 'native') {
 		const created = parseUtcMillis(source.created_at);
-		const selected = parseUtcMillis(start.selectedAt);
+		const selected = parseUtcMillis(start.selected_at);
 		if (Option.isNone(created) || Option.isNone(selected)) return false;
 		return created.value >= selected.value;
 	}
@@ -163,7 +154,7 @@ export const message_import_where = Effect.fnUntraced(function* (
 	for (const account of accounts) {
 		const start = yield* decodeStartOrRefuse(account.import_start, ctx, options);
 		if (start?.kind === 'native') {
-			const at = canonicalInstant(start.selectedAt);
+			const at = canonicalInstant(start.selected_at);
 			if (Option.isNone(at))
 				return yield* ctx.refuse(options?.refuse_key ?? DEFAULT_INVALID_IMPORT_START);
 			clauses.push({

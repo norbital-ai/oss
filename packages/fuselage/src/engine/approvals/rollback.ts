@@ -34,9 +34,14 @@ const Probe = Schema.Struct({ id: Schema.String, kept: Row, differs: Schema.Arra
 const decodeSnapshot = Schema.decodeUnknownEffect(HistorySnapshotSchema);
 /**
  * Each past row's values that still cast to their column (a jsonb column takes any value), and the columns where it
- * differs from the live row: one statement over every record of `table`.
+ * differs from the live row: one statement over every record of `table`, joined on its key of type `key`.
  */
-const probed = (db: Pick<TenantDbShape, 'rows'>, table: string, pasts: readonly { id: string; past: RowData }[]) =>
+const probed = (
+	db: Pick<TenantDbShape, 'rows'>,
+	table: string,
+	key: string,
+	pasts: readonly { id: string; past: RowData }[]
+) =>
 	db.rows(Probe, {
 		text: `WITH p AS MATERIALIZED (SELECT p.id, p.past FROM jsonb_to_recordset($1::jsonb) AS p(id text, past jsonb)),
 e AS (SELECT p.id, e.k, e.v FROM p CROSS JOIN LATERAL jsonb_each(p.past) e(k, v)
@@ -46,7 +51,7 @@ e AS (SELECT p.id, e.k, e.v FROM p CROSS JOIN LATERAL jsonb_each(p.past) e(k, v)
 kept AS (SELECT p.id, coalesce(jsonb_object_agg(e.k, e.v) FILTER (WHERE e.k IS NOT NULL), '{}'::jsonb) AS j FROM p LEFT JOIN e ON e.id = p.id GROUP BY p.id)
 SELECT kept.id, kept.j AS kept, (SELECT coalesce(jsonb_agg(d.key), '[]'::jsonb) FROM jsonb_each(to_jsonb(jsonb_populate_record(t, kept.j))) d
 	WHERE to_jsonb(t) -> d.key IS DISTINCT FROM d.value) AS differs
-FROM kept JOIN ${q(table)} t ON t.id::text = kept.id`,
+FROM kept JOIN ${q(table)} t ON t.id = kept.id::${key}`,
 		params: [JSON.stringify(pasts), q(table)]
 	});
 
@@ -179,7 +184,12 @@ export const rollbackPlan = Effect.fn('Approvals.rollbackPlan')(function* (
 			Effect.forEach(
 				byModel(restoring),
 				([model, held]) =>
-					probed(own, cat.exposures.get(model)?.model.name ?? model, held.map((r) => ({ id: r.id, past: pastOf(r) }))).pipe(
+					probed(
+						own,
+						cat.exposures.get(model)?.model.name ?? model,
+						cat.models.get(model)?.fields.get('id')?.pg ?? 'text',
+						held.map((r) => ({ id: r.id, past: pastOf(r) }))
+					).pipe(
 						Effect.map((rows) => rows.map((row) => [k(model, row.id), row] as const))
 					),
 				{ concurrency: 'unbounded' }

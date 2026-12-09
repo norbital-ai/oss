@@ -15,9 +15,10 @@ const failed = (error: ActFailure) =>
 
 /**
  * A page's writes in one call each (call it while the component initializes): `const save = use_act(ctx)`, then
- * `save.run(ctx.act({ … }), { saved, then })`. `pending` is true while one runs, and a second run waits for it to end
- * (ignored). The commit, the hold or the typed failure is toasted in the shared words (`saved` replaces "Saved"); `then`
- * receives the success. A fiber ends with the mounted edge.
+ * `save.run(ctx.act({ … }), { saved, then })`. `pending` is true while one runs; a run asked for meanwhile is dropped,
+ * never queued, so a repeated click writes once (disable its control on `pending`). The commit, the hold or the typed
+ * failure is toasted in the shared words (`saved` replaces "Saved"); `then` receives the success. A fiber ends with the
+ * mounted edge.
  */
 export function use_act(ctx: UiContext) {
 	let pending = $state(false);

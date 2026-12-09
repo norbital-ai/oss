@@ -42,7 +42,9 @@ export const indexRun = Effect.gen(function* () {
 			let indexed = 0,
 				selected = 0;
 			for (const { model, name, dim } of indexes.slice(start)) {
-				const column = index_column(name);
+				const column = index_column(name),
+					// pages walk the primary key in its own order: an id cast to the key's type, never the key to text
+					key = cat.models.get(model)?.fields.get('id')?.pg ?? 'text';
 				for (
 					let after = from?.model === model && from.index === name ? from.after : '', batch = 0;
 					;
@@ -65,8 +67,8 @@ export const indexRun = Effect.gen(function* () {
 						return { indexed, continued: true };
 					}
 					const pending = yield* db.rows(Pending, {
-						text: `SELECT id::text AS id, revision FROM ${q(model)} WHERE ${q(column)} IS NULL AND id::text > $1 ORDER BY id::text LIMIT ${LIMITS.writeChunk}`,
-						params: [after]
+						text: `SELECT id::text AS id, revision FROM ${q(model)} WHERE ${q(column)} IS NULL${after === '' ? '' : ` AND id > $1::${key}`} ORDER BY id LIMIT ${LIMITS.writeChunk}`,
+						params: after === '' ? [] : [after]
 					});
 					const last = pending.at(-1);
 					if (last === undefined) break;
@@ -97,7 +99,7 @@ export const indexRun = Effect.gen(function* () {
 					if (set.length === 0) continue;
 					// a row written since it was read carries its own act's vector
 					const result = yield* db.write({
-						text: `UPDATE ${q(model)} t SET ${q(column)} = v.v::vector FROM jsonb_to_recordset($1::jsonb) AS v(id text, revision int, v text) WHERE t.id::text = v.id AND t.revision = v.revision AND t.${q(column)} IS NULL RETURNING t.id`,
+						text: `UPDATE ${q(model)} t SET ${q(column)} = v.v::vector FROM jsonb_to_recordset($1::jsonb) AS v(id text, revision int, v text) WHERE t.id = v.id::${key} AND t.revision = v.revision AND t.${q(column)} IS NULL RETURNING t.id`,
 						params: [JSON.stringify(set)]
 					});
 					indexed += result.rows.length;

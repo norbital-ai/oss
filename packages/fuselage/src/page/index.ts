@@ -1,5 +1,8 @@
 // Page types and standalone helpers. The shell hands each component its own context.
 import type { ViewNames } from '../decl/ctx.ts';
+import type { AutomationName, Is } from '../decl/names.ts';
+import type { StartInput } from '../decl/runtime/facilities.ts';
+import type { RunState } from '../protocol/shell-schemas.ts';
 import type { PageFuselage } from './page-fuselage.ts';
 import type { ShellFuselage } from '../shell/runtime.ts';
 import type { PublicClient } from '../shell/public/client.ts';
@@ -47,8 +50,24 @@ export interface PageContext
 			| 'integration_setup'
 			| 'integration_sync_health'
 			| 'personal_connections'
-			| 'runs'
-		> {}
+		> {
+	/**
+	 * The run ledger, live: the newest `limit` runs of `automation` the viewer may see that `where` matches, newest first.
+	 * The host filters before it counts, and an `input` condition matches only a run whose input the viewer may read.
+	 * `stop(id)` stops one.
+	 */
+	runs: (<const A extends string>(
+		automation: Is<A, AutomationName>,
+		options: NoInfer<{ readonly where?: RunsWhere<A>; readonly limit: number }>
+	) => ReturnType<ShellFuselage['runs']>) &
+		Pick<ShellFuselage['runs'], 'stop'>;
+}
+/** `ctx.runs`' `where`: equality on a run's `id`, its `status` or the whole input automation `A` declares. */
+type RunsWhere<A> = {
+	readonly id?: { readonly eq: string };
+	readonly status?: { readonly eq: RunState };
+	readonly input?: { readonly eq: StartInput<A> };
+};
 /**
  * A public page's `ctx`: `PageContext`'s counterpart for apps whose audience is not members, over the public client.
  *

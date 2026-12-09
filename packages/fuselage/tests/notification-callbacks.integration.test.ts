@@ -1,15 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from '@effect/vitest';
 import { Context, Effect, Layer, Option, Schema } from 'effect';
-import { Approvals, Callables, Live, RunHandlers, Reads } from '../src/engine/services.ts';
+import { Approvals, Callables, Live, RunHandlers, Reads, Runs } from '../src/engine/services.ts';
+import { TenantDb } from '../src/engine/db/tenant-db.ts';
+import { teamGraph, teamPolicies } from '../src/engine/identity/graph.ts';
 import { Convert, Transport, type MailMessage, type PushMessage, type TransportMessage } from '../src/engine/ports.ts';
 import { compile_authority } from '../src/engine/access/authority.ts';
 import { readableFile } from '../src/engine/decision.ts';
 import { noticeRows, notice_sends } from '../src/engine/notifications/notify.ts';
 import { CapturedResult, nativeCommit } from '../src/engine/db/captured.ts';
-import { Chain } from '../src/engine/write/sql.ts';
+import { Chain, noticeInsert } from '../src/engine/write/sql.ts';
 import { enqueue, writerOf } from '../src/engine/runs/queue.ts';
 import { EffectInput } from '../src/engine/runs/input.ts';
+import { engineObjects } from '../src/engine/schema/engine.ts';
 import type { ApprovalEffectEvent } from '../src/protocol/effect-events.ts';
 import type { Authority, MemberActor } from '../src/engine/contracts.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
@@ -40,9 +43,11 @@ const manifest: EngineManifest = {
 			delete: {}
 		}
 	},
-	automations: { ping: {
-		description: 'Ping', input: { fail: { kind: 'bool' } }, output: { kind: 'text' }, policies: ['pinger']
-	} },
+	automations: {
+		ping: { description: 'Ping', input: { fail: { kind: 'bool' } }, output: { kind: 'text' }, policies: ['pinger'] },
+		// a slot no test's clock reaches: only `Runs.fire` runs it
+		digest: { description: 'Digests orders', on: [{ cron: '0 0 1 1 *' }], policies: ['pinger'] }
+	},
 	policies: {
 		pinger: { description: 'Pings', grants: {} },
 		author: { description: 'Requests orders', grants: { orders: {
@@ -89,6 +94,9 @@ export default {
   if (input.fail) return yield* Effect.fail(new ActRefused({ code: 'refused', message: 'Refused' }));
   yield* ctx.notify({ title: 'Ping', to: [{ user: '${recipient}' }], once: 'ping:' + ctx.trigger.id });
   return 'ack';
+ } },
+ digest: { body: function* (_input, ctx) {
+  yield* ctx.notify({ title: 'Digest', to: [{ policy: 'restricted' }], via: ['email'] });
  } } }
 };`)
 	}));
@@ -406,7 +414,7 @@ describe('notifications from durable model effects', () => {
 			}))
 		);
 
-	it.live("emails only the notices whose call names 'email', with a direct record link, skips RFC 2606 placeholders, and retries transient mail failures", () =>
+	it.live("emails only the notices whose call names 'email', with a direct record link, skips RFC 2606 placeholders, and retries only the transient mail failures", () =>
 		Effect.scoped(Effect.gen(function* () {
 			const sent: MailMessage[] = [];
 			let recovered = false;
@@ -475,7 +483,54 @@ describe('notifications from durable model effects', () => {
 			recovered = true;
 			f.t.clock.advance('1min');
 			yield* f.t.run_due();
-			expect(yield* runs()).toMatchObject([{ state: 'succeeded', attempts: 2, output: { sent: 2, failed: 0 } }]);
+			// the retry mails only the notice whose send failed: the one its provider accepted is never sent twice
+			expect(sent.map((m) => m.to)).toEqual(['reviewer@acme.io', 'transient@acme.io', 'transient@acme.io']);
+			expect(yield* runs()).toMatchObject([{ state: 'succeeded', attempts: 2, output: { sent: 1, failed: 0 } }]);
+		}))
+	);
+
+	it.live('texts only the notices whose send failed when a partly failed SMS run retries', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const sent: string[] = [];
+			let recovered = false;
+			const transport: Transport['Service'] = {
+				send: Effect.fn(function* (message) {
+					if (message._tag !== 'Sms') throw new Error('Expected inbox SMS');
+					sent.push(message.to);
+					if (!recovered && message.to === '+6591230002')
+						return yield* Effect.fail(new FacilityFailure({ kind: 'upstream', message: 'Provider down', status: 503 }));
+					return { provider_id: `sms-${sent.length}` };
+				})
+			};
+			const second = '0199a000-0000-7000-8000-000000000031';
+			const f = yield* setup('function* () {}', undefined, transport);
+			yield* f.t.db.write({ text: `UPDATE sys_user SET phone = '+6591230001' WHERE id = $1`, params: [recipient] });
+			yield* f.t.db.write({
+				text: `INSERT INTO sys_user(id,name,phone,kind,team,admin) VALUES ($1,'Second reviewer','+6591230002','staff','reviewers',false)`,
+				params: [second]
+			});
+			const [first, failing] = [randomUUID(), randomUUID()];
+			yield* f.t.db.write({
+				text: `INSERT INTO sys_notification(id,recipient,title,at,member) VALUES
+				($1,'{"sms":true}'::jsonb,'Approval needed',$3::timestamptz,$4),($2,'{"sms":true}'::jsonb,'Approval needed',$3::timestamptz,$5)`,
+				params: [first, failing, f.t.clock.now(), recipient, second]
+			});
+			const chain = new Chain();
+			enqueue(chain, [{ automation: 'fuselage.sms', input: { ids: [first, failing] }, due_at: f.t.clock.now(), cause: 'schedule', depth: 0 }]);
+			yield* nativeCommit(f.t.db.write, Context.get(f.context, Live).publish, chain, CapturedResult);
+			const runs = () => f.t.db.rows(
+				Schema.Struct({ state: Schema.String, attempts: Schema.Number, input: Schema.Json, output: Schema.Json }),
+				{ text: "SELECT state,attempts,input,output FROM sys_run WHERE automation='fuselage.sms'", params: [] }
+			);
+			yield* f.t.run_due();
+			// the second recipient's send fails: the run retries owing only that notice
+			expect(sent).toEqual(['+6591230001', '+6591230002']);
+			expect(yield* runs()).toMatchObject([{ state: 'queued', attempts: 1, input: { ids: [failing] } }]);
+			recovered = true;
+			f.t.clock.advance('1min');
+			yield* f.t.run_due();
+			expect(sent).toEqual(['+6591230001', '+6591230002', '+6591230002']);
+			expect(yield* runs()).toMatchObject([{ state: 'succeeded', attempts: 2, output: { sent: 1, failed: 0 } }]);
 		}))
 	);
 
@@ -610,6 +665,54 @@ describe('notifications from durable model effects', () => {
 		}))
 	);
 
+	it.live('alerts an approver who saved only a channel while alerts were opt-in; one who turns them off later stays off', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const sent: TransportMessage[] = [];
+			const transport: Transport['Service'] = {
+				send: Effect.fn(function* (message) {
+					sent.push(message);
+					return { provider_id: `${message._tag}-${sent.length}` };
+				})
+			};
+			const quiet = '0199a000-0000-7000-8000-000000000025';
+			const f = yield* setup('function* () {}', undefined, transport);
+			yield* f.t.db.write({
+				text: `UPDATE sys_user SET email = 'saved-approver@acme.io' WHERE id = $1`,
+				params: [recipient]
+			});
+			yield* f.t.db.write({
+				text: `INSERT INTO sys_user(id,name,email,kind,team,admin) VALUES ($1,'Quiet Reviewer','quiet@acme.io','staff','reviewers',false)`,
+				params: [quiet]
+			});
+			// an earlier engine kept alerts opt-in: saving only a channel stored them off
+			yield* f.t.db.write({
+				text: 'ALTER TABLE fus_notification_preferences ALTER COLUMN approvals SET DEFAULT false',
+				params: []
+			});
+			yield* f.t.db.write({
+				text: `INSERT INTO fus_notification_preferences(member,channel) VALUES ($1,'email')`,
+				params: [recipient]
+			});
+			// every schema apply re-asserts the engine's own tables
+			const preferences = engineObjects().find((object) => object.id === 'engine:fus_notification_preferences');
+			if (preferences === undefined) throw new Error('The engine registers no fus_notification_preferences');
+			const apply = Effect.forEach(preferences.create, (text) => f.t.db.write({ text, params: [] }), { discard: true });
+			yield* apply;
+			yield* f.t.db.write({
+				text: `INSERT INTO fus_notification_preferences(member,channel,approvals) VALUES ($1,'email',false)`,
+				params: [quiet]
+			});
+			yield* apply;
+			const saved = (yield* f.writes.acts(one_act(f.request('saved-alert-order', author)))).outcome;
+			if (saved.kind !== 'pending_approval') throw new Error(JSON.stringify(saved));
+			yield* f.t.run_due();
+
+			expect(yield* f.notes()).toEqual([{ title: 'Approval needed · saved-alert-order', member: recipient }]);
+			expect(sent).toHaveLength(1);
+			expect(sent[0]).toMatchObject({ _tag: 'Mail', to: 'saved-approver@acme.io' });
+		}))
+	);
+
 	it.live('texts an approver who never set their preferences and has only a mobile number, as their account menu shows', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const sent: TransportMessage[] = [];
@@ -636,6 +739,117 @@ describe('notifications from durable model effects', () => {
 				to: '+6591234569',
 				text: expect.stringContaining('/inbox?record=orders/')
 			});
+		}))
+	);
+});
+
+describe('a notice leaves out the member who raised it', () => {
+	const colleague = '0199a000-0000-7000-8000-000000000026';
+	/** The writer and a colleague both hold `restricted`, each with an address mail and texts reach. */
+	const holders = Effect.fnUntraced(function* (f: Effect.Success<ReturnType<typeof setup>>) {
+		yield* f.t.db.write({
+			text: `UPDATE sys_user SET email = 'writer@acme.io', phone = '+6591234570' WHERE id = $1`,
+			params: [scoped_writer]
+		});
+		yield* f.t.db.write({
+			text: `INSERT INTO sys_user(id,name,email,phone,kind,team,admin) VALUES ($1,'Colleague','colleague@acme.io','+6591234571','staff','restricted',false)`,
+			params: [colleague]
+		});
+	});
+	const recording = () => {
+		const sent: TransportMessage[] = [];
+		const transport: Transport['Service'] = {
+			sms: true,
+			send: Effect.fn(function* (message) {
+				sent.push(message);
+				return { provider_id: `${message._tag}-${sent.length}` };
+			})
+		};
+		return { sent, transport };
+	};
+	const mails = (sent: readonly TransportMessage[]) =>
+		sent.flatMap((message) => (message._tag === 'Mail' ? [{ to: message.to, subject: message.subject }] : []));
+
+	it.live("a team or policy notice from a writer's effect skips the writer; naming them as a user still reaches them", () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { sent, transport } = recording();
+			const f = yield* setup(`function* (_changes, ctx) {
+ yield* ctx.notify([
+  { title: 'Order filed', to: [{ policy: 'restricted' }, { team: 'restricted' }], via: ['email'] },
+  { title: 'You filed an order', to: [{ user: ctx.actor.id }], via: ['email'] }
+ ]);
+}`, undefined, transport);
+			yield* holders(f);
+			const saved = (yield* f.writes.acts(one_act(f.request('visible', restricted)))).outcome;
+			if (saved.kind !== 'committed') throw new Error(JSON.stringify(saved));
+			expect((yield* f.t.run_due()).failed).toEqual([]);
+
+			expect(yield* f.notes()).toEqual([
+				{ title: 'Order filed', member: colleague },
+				{ title: 'You filed an order', member: scoped_writer }
+			]);
+			expect(mails(sent)).toHaveLength(2);
+			expect(mails(sent)).toEqual(expect.arrayContaining([
+				{ to: 'colleague@acme.io', subject: expect.stringContaining('Order filed') },
+				{ to: 'writer@acme.io', subject: expect.stringContaining('You filed an order') }
+			]));
+			expect(sent.filter((message) => message._tag !== 'Mail')).toEqual([]);
+		}))
+	);
+
+	it.live('a policy notice a cron raised reaches every holder', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { sent, transport } = recording();
+			const f = yield* setup('function* () {}', undefined, transport);
+			yield* holders(f);
+			// on the workspace's clock, as its host fires a slot
+			expect(
+				yield* Context.get(f.context, Runs).fire('digest', '2026-10-24T07:00:00.000Z').pipe(Effect.provideContext(f.context))
+			).toEqual({ ran: true });
+			expect((yield* f.t.run_due()).failed).toEqual([]);
+
+			expect(yield* f.notes()).toEqual([
+				{ title: 'Digest', member: scoped_writer },
+				{ title: 'Digest', member: colleague }
+			]);
+			expect(mails(sent).map((mail) => mail.to).toSorted()).toEqual(['colleague@acme.io', 'writer@acme.io']);
+		}))
+	);
+
+	it.live('a channel delivery of a team notice skips the member who raised it; a user recipient still reaches them', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const chatManifest: EngineManifest = {
+				...manifest,
+				integrations: { whatsapp: { description: 'WhatsApp', driver: whatsapp.spec.driver } }
+			};
+			const context = yield* Layer.build(TestWorkspace.layer({ manifest: chatManifest, now: '2026-10-24T08:00:00.000Z' }));
+			const ws = Context.get(context, TestWorkspace);
+			yield* ws.db.write({ text: teams_sql(TEAMS), params: [] });
+			yield* ws.db.write({
+				text: `INSERT INTO sys_user(id,name,phone,kind,team,admin) VALUES
+				($1,'Writer','+6591234570','staff','restricted',false),($2,'Colleague','+6591234571','staff','restricted',false)`,
+				params: [scoped_writer, colleague]
+			});
+			yield* ws.db.write({
+				text: `INSERT INTO sys_integration(id,integration,name,owner,active) VALUES ('wa-main','whatsapp','WhatsApp',NULL,true)`,
+				params: []
+			});
+			const rows = yield* noticeRows([
+				{ title: 'Order filed', to: [{ team: 'restricted' }], via: ['wa-main'] },
+				{ title: 'You filed an order', to: [{ user: scoped_writer }], via: ['wa-main'] }
+			], { manifest: chatManifest, id: 'raised', skip: scoped_writer }).pipe(Effect.provideService(TenantDb, ws.db));
+			const chain = new Chain();
+			chain.cte('idem', 'SELECT 1 AS active');
+			noticeInsert(chain, 'n', rows, ws.clock.now(), undefined, teamPolicies(yield* teamGraph(ws.db)), [], chatManifest.workspace);
+			yield* nativeCommit(ws.db.write, Context.get(context, Live).publish, chain, CapturedResult);
+			const channels = yield* ws.db.rows(Schema.Struct({ id: Schema.String }), {
+				text: 'SELECT id FROM sys_notification WHERE member IS NULL ORDER BY id', params: []
+			});
+			const { sends } = yield* notice_sends(chatManifest, ws.db, channels.map((row) => row.id));
+			expect(sends.map((send) => `${String(send.message['to'])} ${String(send.message['text'])}`).toSorted()).toEqual([
+				'6591234570@s.whatsapp.net You filed an order',
+				'6591234571@s.whatsapp.net Order filed'
+			]);
 		}))
 	);
 });

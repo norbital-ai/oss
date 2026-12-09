@@ -9,6 +9,7 @@ import { NoticeLink, type PushBody } from '../../protocol/schema.ts';
 import { notice_path } from '../../protocol/wire.ts';
 import { prepareNoticeFiles } from '../notifications/notify.ts';
 import type { RunHandler } from '../services.ts';
+import { retryOnly } from './queue.ts';
 
 /** Stores (or, with `remove`, forgets) one device of `user`'s; an endpoint belongs to one member at a time. */
 export const subscribe = (user: string, body: PushBody) =>
@@ -39,7 +40,7 @@ export const notice_push = Effect.gen(function* () {
 	const db = yield* TenantDb,
 		transport = yield* Transport,
 		context = yield* Effect.context<Effect.Services<ReturnType<typeof prepareNoticeFiles>>>();
-	const run: RunHandler = (input) =>
+	const run: RunHandler = (input, attempt) =>
 		Effect.gen(function* () {
 			const body = yield* Schema.decodeUnknownEffect(Input)(input).pipe(
 				Effect.mapError(() =>
@@ -56,6 +57,7 @@ export const notice_push = Effect.gen(function* () {
 				failed = 0,
 				transient = 0;
 			let retry: FacilityFailure | undefined;
+			const owed = new Set<string>();
 			for (const row of rows) {
 				const result = yield* transport
 					.send({
@@ -76,6 +78,7 @@ export const notice_push = Effect.gen(function* () {
 						(error.kind === 'upstream' || error.kind === 'timeout' || error.kind === 'rate_limited')) {
 						transient++;
 						retry ??= error;
+						owed.add(row.id);
 					}
 					yield* Effect.logWarning('Inbox push delivery failed', {
 						notice: row.id,
@@ -85,10 +88,14 @@ export const notice_push = Effect.gen(function* () {
 					});
 				}
 			}
-			// A retry can repeat accepted sends: the stable notice id lets devices replace/coalesce them.
-			if (retry !== undefined) return yield* FuselageError.make(retry.kind, 'facility',
-				`Inbox push: ${sent} accepted, ${failed - transient} permanent failures, ${transient} transient failures.`,
-				{ sent, failed, transient, failure: retry });
+			// A retry pushes only the notices a device failed transiently, to each of their member's devices again: the
+			// stable notice id lets a device that already has one replace/coalesce it.
+			if (retry !== undefined) {
+				yield* retryOnly(db, attempt.id, [...owed]);
+				return yield* FuselageError.make(retry.kind, 'facility',
+					`Inbox push: ${sent} accepted, ${failed - transient} permanent failures, ${transient} transient failures.`,
+					{ sent, failed, transient, failure: retry });
+			}
 			return { sent, failed };
 		});
 	return run;

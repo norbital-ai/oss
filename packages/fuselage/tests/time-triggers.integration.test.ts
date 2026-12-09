@@ -6,6 +6,7 @@ import { program } from '../../fuselage-cli/src/test/guest.ts';
 import { JobResult, TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import { PlainDate, type Json } from '../src/decl/values.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
+import { reconcileTimers } from '../src/engine/runs/timers.ts';
 
 const untyped = (acts: { readonly [callable: string]: Json }) => acts;
 
@@ -131,7 +132,7 @@ const manifest = {
 				vehicles: { outputs: { default: {} }, create: {}, update: {}, delete: {} },
 				events_log: { outputs: { default: {} }, create: {} }
 			},
-			capabilities: { automations: ['schedule_local', 'call_schedule', 'spin_self'] }
+			capabilities: { automations: ['schedule_local', 'call_schedule', 'spin_self', 'fan_self'] }
 		},
 		requester: {
 			description: 'Needs approval to create tasks',
@@ -259,6 +260,11 @@ const manifest = {
 			description: 'Self-scheduling spin guard check',
 			input: { remaining: { kind: 'int' } },
 			policies: ['ops']
+		},
+		fan_self: {
+			description: 'Fans out to itself under distinct keys',
+			input: { part: { kind: 'int' } },
+			policies: ['ops']
 		}
 	},
 	integrations: {},
@@ -366,6 +372,13 @@ const guestSource = `export default {
 			if (input.remaining > 1) {
 				yield* ctx.schedule('spin_self', { remaining: input.remaining - 1 }, { at: ctx.now, key: 'loop' });
 			}
+		} },
+		fan_self: { body: function* (input, ctx) {
+			if (input.part === 0) {
+				for (const part of [1, 2, 3]) yield* ctx.schedule('fan_self', { part }, { key: 'fan:' + part });
+				return;
+			}
+			yield* ctx.act({ 'events_log.create': [{ kind: 'fan', detail: String(input.part), at: ctx.now }] });
 		} }
 	}
 };`;
@@ -400,6 +413,26 @@ const setup = (now = '2026-01-20T00:00:00.000Z') =>
 	});
 
 describe('time triggers, write filters, dynamic crons, and staged schedules', () => {
+	it.live('reconciles timers in one transaction: an arm that fails keeps the timers its pass would drop', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { t, timerCount } = yield* setup('2026-03-01T00:00:00.000Z');
+				// a timer of a trigger the manifest no longer declares: a reconcile drops it
+				yield* t.db.write({
+					text: `INSERT INTO fus_timer (kind, automation, trigger, row_id, rung, step, instant, due_at)
+						VALUES ('time', 'task_ladder', 'retired-hash', '0199a000-0000-7000-8000-0000000000aa', 0, NULL, $1::timestamptz, $1::timestamptz)`,
+					params: ['2026-03-05T01:00:00.000Z']
+				});
+				expect(yield* timerCount('task_ladder')).toBe(1);
+				// arming a declared trigger fails part-way: its model's table is gone
+				yield* t.db.write({ text: 'ALTER TABLE vehicles RENAME TO vehicles_gone', params: [] });
+				yield* Effect.flip(reconcileTimers(t.manifest, t.db, '2026-03-01T00:00:00.000Z'));
+				// the drop rolled back with the failed arm: nothing was disarmed
+				expect(yield* timerCount('task_ladder')).toBe(1);
+			})
+		)
+	);
+
 	it.live('arms ladders with workspace-zone fallback, Decision 1b latest-rung catch-up, and zero spurious wakes on close/reopen', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
@@ -692,6 +725,21 @@ describe('time triggers, write filters, dynamic crons, and staged schedules', ()
 					yield* appr.approvals.decide(held.request_id, { decision: 'approve' });
 				}
 				expect(yield* timerCount('task_ladder')).toBe(4);
+			})
+		)
+	);
+
+	it.live('a fan-out to its own automation under other keys is due at once, not held by the spin floor', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { t, run } = yield* setup('2026-04-01T00:00:00.000Z');
+				yield* run('fan_self', { part: 0 }, JobResult);
+				yield* t.run_due();
+				const fanned = yield* t.db.rows(Schema.Struct({ detail: Schema.String }), {
+					text: `SELECT detail FROM events_log WHERE kind = 'fan' ORDER BY detail`,
+					params: []
+				});
+				expect(fanned.map((row) => row.detail)).toEqual(['1', '2', '3']);
 			})
 		)
 	);

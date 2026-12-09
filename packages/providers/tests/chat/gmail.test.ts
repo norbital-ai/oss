@@ -2,12 +2,12 @@
 // `chatProvider` does not run `changes` yet, so the change log is driven through the connection itself.
 import { createSign, generateKeyPairSync } from 'node:crypto';
 import { describe, expect, it } from '@effect/vitest';
-import { Effect, Schema } from 'effect';
+import { Effect, Logger, Schema } from 'effect';
+import { TestClock } from 'effect/testing';
 import PostalMime from 'postal-mime';
-import { vi } from 'vitest';
 import { chatProvider } from '../../src/chat/adapter.ts';
 import { gmail } from '../../src/chat/gmail/index.ts';
-import { required, HOOK, host } from '../kit.ts';
+import { required, HOOK, host, until } from '../kit.ts';
 import { connected, json, platformApi, webhook, type Call } from './kit.ts';
 
 const settings = {
@@ -378,21 +378,44 @@ describe('Gmail', () => {
 			expect(h.values.size).toBe(0);
 		})
 	);
-	it.live('renews its watch every day until it closes', () =>
-		Effect.gen(function* () {
-			const api = yield* platformApi(answer());
-			vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
-			yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
-			const connection = yield* Effect.promise(() =>
-				gmail.connect(settings, { fetch, webhook_url: HOOK, receive: () => Promise.resolve() })
-			);
-			const watches = () => api.calls.filter((call) => call.url.endsWith('/watch')).length;
-			expect(watches()).toBe(1);
-			yield* Effect.promise(() => vi.advanceTimersByTimeAsync(86_400_000));
-			yield* Effect.promise(() => new Promise((done) => setImmediate(done)));
-			expect(watches()).toBe(2);
-			yield* Effect.promise(async () => connection.close?.());
-			expect(vi.getTimerCount()).toBe(0);
-		})
+	it.effect(
+		"renews its watch every day on the host's clock, logs a failed renewal through the host's logger, and stops on close",
+		() =>
+			Effect.gen(function* () {
+				let refusing = false;
+				const api = yield* platformApi((call) =>
+					refusing && call.url.endsWith('/watch')
+						? json({ error: { code: 503 } }, 503)
+						: answer()(call)
+				);
+				const logged: string[] = [];
+				const context = yield* Effect.context<never>().pipe(
+					Effect.provide(
+						Logger.layer([Logger.make(({ message }) => logged.push(JSON.stringify(message)))])
+					)
+				);
+				const connection = yield* Effect.promise(() =>
+					gmail.connect(settings, {
+						fetch,
+						webhook_url: HOOK,
+						receive: () => Promise.resolve(),
+						context
+					})
+				);
+				const watches = () => api.calls.filter((call) => call.url.endsWith('/watch')).length;
+				expect(watches()).toBe(1);
+				refusing = true;
+				yield* TestClock.adjust('1 day');
+				// the warning is the renewal's last step before it sleeps again
+				yield* until(() => logged.some((line) => line.includes('Gmail watch renewal failed')));
+				expect(watches()).toBe(2);
+				refusing = false;
+				yield* TestClock.adjust('1 day');
+				yield* until(() => watches() === 3);
+				yield* Effect.promise(async () => connection.close?.());
+				yield* TestClock.adjust('1 day');
+				yield* Effect.promise(() => new Promise<void>((done) => setTimeout(done, 0)));
+				expect(watches()).toBe(3);
+			})
 	);
 });

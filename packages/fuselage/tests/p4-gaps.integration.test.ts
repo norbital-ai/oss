@@ -346,8 +346,9 @@ layer(workspace, { excludeTestServices: true })('p4 gaps', (it) => {
 						(yield* call(eve, 'POST', '/__fuselage/push', { kind: 'apns', endpoint: token, keys }))
 							.status
 					).toBe(204);
-					// an automation's notice (a guest `ctx.notify` inside its run's statement) is pushed by the next wake
-					yield* act(eve, 'quotes.create', [{ title: 'Desk' }]);
+					// an automation's notice (a guest `ctx.notify` inside its run's statement) is pushed by the next wake; a
+					// colleague writes, as a policy notice leaves out its writer
+					yield* act(yield* user('fay'), 'quotes.create', [{ title: 'Desk' }]);
 					yield* t.run_due();
 					const pushed = () => t.fakes.sent.filter((message) => message._tag === 'Push');
 					expect(pushed()).toHaveLength(2);
@@ -403,8 +404,8 @@ layer(workspace, { excludeTestServices: true })('p4 gaps', (it) => {
 					const missed = yield* next;
 					expect(missed.data).toEqual({ id: 'mid', title: 'Missed', body: null, path: '/inbox' });
 					expect(Date.parse(missed.id ?? '')).toBe(Date.parse('2020-01-02T00:00:00Z'));
-					// an automation's notice reaches the open stream as it commits
-					yield* act(cat, 'quotes.create', [{ title: 'Desk' }]);
+					// an automation's notice reaches the open stream as it commits (a colleague's write: it leaves out its writer)
+					yield* act(yield* user('gus'), 'quotes.create', [{ title: 'Desk' }]);
 					yield* t.run_due();
 					expect((yield* next).data).toMatchObject({ title: 'Logged', body: null, path: '/inbox' });
 				})

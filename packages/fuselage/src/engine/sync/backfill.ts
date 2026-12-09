@@ -98,15 +98,16 @@ export const makeBackfill = (e: SyncEngine) => Effect.fn('Syncs.backfill')(funct
 	if (!cat.models.has(s.model))
 		return yield* Effect.fail(FuselageError.make('bad_answer', 'decode', `The sync model '${s.model}' is missing.`));
 	const c = new Chain(), now = iso(yield* Clock.currentTimeMillis), at = c.p(now),
-		name = c.p(s.name), instance = c.p(x.instance), version = c.p(x.generation), after = c.p(x.after);
+		name = c.p(s.name), instance = c.p(x.instance), version = c.p(x.generation);
 	const target = c.cte('target', `SELECT i.id FROM sys_integration i WHERE i.id = ${instance}
 		AND i.active AND i.integration = ${c.p(s.definition)} AND ${generation(m, s, c, 'i.updated_at')} = ${version}`);
+	// pages walk the primary key in its own order, from after the last page's highest key
 	const candidates = c.cte('candidates', `SELECT t.id, t.revision, ${storedRowSql(cat, s.model, 't')} AS image
 		FROM ${q(s.model)} t WHERE EXISTS (SELECT 1 FROM ${target})
-		AND (${after}::text IS NULL OR t.id::text > ${after}::text) ORDER BY t.id::text LIMIT ${PAGE_ROWS}`);
+		${x.after === null ? '' : `AND t.id > ${c.p(x.after)}::${cat.models.get(s.model)?.fields.get('id')?.pg ?? 'text'}`} ORDER BY t.id LIMIT ${PAGE_ROWS}`);
 	const page = c.cte('page', `SELECT id, revision, image FROM (
-		SELECT *, row_number() OVER (ORDER BY id::text) AS n,
-		sum(octet_length(image::text)) OVER (ORDER BY id::text) AS bytes FROM ${candidates}
+		SELECT *, row_number() OVER (ORDER BY id) AS n,
+		sum(octet_length(image::text)) OVER (ORDER BY id) AS bytes FROM ${candidates}
 	) bounded WHERE n = 1 OR bytes <= ${PAGE_BYTES}`);
 	const queued = enqueueReplicas(c, now, `SELECT ${name}::text AS sync, ${instance}::text AS instance,
 		${c.p(s.model)}::text AS model, p.id::text AS record,
@@ -120,7 +121,7 @@ export const makeBackfill = (e: SyncEngine) => Effect.fn('Syncs.backfill')(funct
 			AND o.record = p.id::text AND o.record_revision >= p.revision)
 		AND NOT EXISTS (SELECT 1 FROM fus_approvals a CROSS JOIN LATERAL jsonb_array_elements(a.records) held
 			WHERE ${open_sql('a.state')} AND held ->> 'collection' = ${c.p(s.model)} AND held ->> 'id' = p.id::text)`);
-	const next = `(SELECT max(id::text) FROM ${page})`;
+	const next = `(SELECT id::text FROM ${page} ORDER BY id DESC LIMIT 1)`;
 	enqueue(c, { select: `SELECT ${c.p(SYNC_BACKFILL)}::text AS automation,
 		jsonb_build_object('sync', ${name}::text, 'instance', ${instance}::text, 'generation', ${version}::text, 'after', ${next}) AS input,
 		${at}::timestamptz AS due_at, ${key(`${name}::text`, `${instance}::text`, `${version}::text`, next)} AS key,

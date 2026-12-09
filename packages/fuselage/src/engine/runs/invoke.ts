@@ -35,7 +35,7 @@ import { prepareSend, sendPiece } from '../conversations/outbound.ts';
 import { preview, stableId } from '../conversations/store.ts';
 import { SqlReadCapture, TenantDb } from '../db/tenant-db.ts';
 import { CapturedResult, nativeCommit, nativeCommits } from '../db/captured.ts';
-import { DecisionTrace, readableFile } from '../decision.ts';
+import { DecisionTrace, readableFiles } from '../decision.ts';
 import { is_transient, type EngineError } from '../errors.ts';
 import { EmbedInputs, ImageOptions, Reference, storeFile, TASK_NEEDS_RUN } from '../facilities.ts';
 import { makeParking } from '../parking.ts';
@@ -200,6 +200,14 @@ const decodeCreatedFiles = Schema.decodeUnknownEffect(
  */
 const starterOf = (run: AutomationExecution, holder: Holder): Starter | null =>
 	holder.actor.kind === 'system' ? run.starter : holder;
+/**
+ * The member whose action raised a run's notices, whom their team and policy recipients skip: an effect's writer or the
+ * person the run was started or called for; a run the system started (a cron, a time or write trigger) has none.
+ */
+const raiserOf = (run: AutomationExecution, holder: Holder): string | undefined => {
+	const actor = starterOf(run, holder)?.actor ?? (run.trigger?.kind === 'person' ? run.trigger.actor : undefined);
+	return actor?.kind === 'member' ? actor.id : undefined;
+};
 /** What a run's schedule records as the scheduled run's trigger: the effect and its rows, or the scheduling run. */
 function scheduledBy(
 	m: EngineManifest,
@@ -442,26 +450,32 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 						for (const file of 'images' in created ? created.images : [created])
 							createdFiles.add(file.id);
 					});
+				// every file a call reads is stored; one it created is its own, any other judged per stored owner at once
 				const checkFiles = (facts: CallFacts) =>
 					Effect.gen(function* () {
-						for (const id of facts.reads) {
-							const found = yield* db.one(Schema.Struct({ field: Schema.String }), {
-								text: `SELECT coalesce(field, '') AS field FROM sys_file WHERE id = $1`,
-								params: [id]
-							});
-							if (Option.isNone(found)) return false;
-							if (createdFiles.has(id)) continue;
-							const field = found.value.field;
-							const allowed = field.includes('.')
-								? yield* readableFile(
-										{ manifest: m, db, read: reads.run, authority, bindings: b },
-										id,
-										field
-									)
-								: authority.admin ||
-									field === run.automation ||
-									authority.automations.includes(field);
-							if (!allowed) return false;
+						if (facts.reads.length === 0) return true;
+						const stored = new Map(
+							(yield* db.rows(Schema.Struct({ id: Schema.String, field: Schema.String }), {
+								text: `SELECT id, coalesce(field, '') AS field FROM sys_file WHERE id = ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))`,
+								params: [JSON.stringify(facts.reads)]
+							})).map((row) => [row.id, row.field])
+						);
+						if (facts.reads.some((id) => !stored.has(id))) return false;
+						for (const [field, ids] of Map.groupBy(
+							facts.reads.filter((id) => !createdFiles.has(id)),
+							(id) => stored.get(id) ?? ''
+						)) {
+							if (!field.includes('.')) {
+								if (!(authority.admin || field === run.automation || authority.automations.includes(field)))
+									return false;
+								continue;
+							}
+							const readable = yield* readableFiles(
+								{ manifest: m, db, read: reads.run, authority, bindings: b },
+								ids,
+								field
+							);
+							if (ids.some((id) => !readable.has(id))) return false;
 						}
 						return true;
 					});
@@ -512,6 +526,17 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 									.pipe(Effect.result);
 								if (Result.isFailure(stored)) return failure(stored.failure);
 								const byId = new Map(stored.success.map((row) => [row.id, row]));
+								const allowed = yield* Effect.forEach(
+									Map.groupBy(stored.success, (row) => row.field),
+									([field, rows]) =>
+										readableFiles(
+											{ manifest: m, db, read: readCaller, authority, bindings: b },
+											rows.map((row) => row.id),
+											field
+										)
+								).pipe(Effect.result);
+								if (Result.isFailure(allowed)) return failure(allowed.failure);
+								const readable = new Set(allowed.success.flatMap((ids) => [...ids]));
 								const resolved: Json[] = [];
 								for (const id of ids) {
 									const row = byId.get(id);
@@ -520,13 +545,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 											ok: false,
 											error: { kind: 'invalid', message: `No stored file '${id}'.` }
 										};
-									const allowed = yield* readableFile(
-										{ manifest: m, db, read: readCaller, authority, bindings: b },
-										row.id,
-										row.field
-									).pipe(Effect.result);
-									if (Result.isFailure(allowed)) return failure(allowed.failure);
-									if (!allowed.success)
+									if (!readable.has(id))
 										return {
 											ok: false,
 											error: { kind: 'invalid', message: `This automation cannot read file '${id}'.` }
@@ -1006,7 +1025,8 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 									...(approval === undefined ? {} : { approval: {
 										requester: approval.requester,
 										approvers: { teams: [], users: approvers.map((user) => user.id) }
-									} })
+									} }),
+									skip: raiserOf(run, holder)
 								}).pipe(Effect.provideService(TenantDb, db));
 								const teams = teamPolicies(yield* teamGraph(db));
 								// a large batch as bounded statements of one transaction

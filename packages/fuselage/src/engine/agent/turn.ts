@@ -46,6 +46,7 @@ import {
 	type ToolContext,
 	type Validators
 } from './tools.ts';
+import type { JobLine } from './tools/jobs.ts';
 import { makeExecuteCalls } from './turn-calls.ts';
 import { audienceOf, isOutward, makeBuildToolContext, unheardEvents } from './turn-context.ts';
 import { makeTurnIo } from './turn-io.ts';
@@ -69,7 +70,7 @@ export type TurnRunnerDeps = {
 	readonly steer: (
 		conversation: string,
 		as: As | null,
-		lines: readonly string[]
+		lines: readonly JobLine[]
 	) => Effect.Effect<void>;
 	readonly kick: (id: string) => Effect.Effect<void>;
 	readonly drain: (
@@ -330,7 +331,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 			current.force = false;
 			// each job that finished since the last step says so once, at the end of the context (the cached
 			// prefix is unchanged)
-			for (const line of work.take()) yield* io.appendNote(line);
+			for (const line of work.take()) yield* io.appendNote(line.text, line.meta);
 			// workspace events since the conversation last heard one (or began): each once, never a turn of their own
 			if (io.inApp(conv))
 				for (const event of yield* unheardEvents(db, config, id)) {

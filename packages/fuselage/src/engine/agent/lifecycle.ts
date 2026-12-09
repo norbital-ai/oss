@@ -12,6 +12,7 @@ import { Chain } from '../write/sql.ts';
 import type { AgentStore } from './messages.ts';
 import { TASK, type As, type MessageRow } from './schema.ts';
 import { FIXED, TurnInput, type AgentConfig, type DrainOptions } from './shared.ts';
+import type { JobLine } from './tools/jobs.ts';
 import { enqueueTurn, TURN_RUN } from './turns.ts';
 
 export type LifecycleDeps = {
@@ -32,9 +33,9 @@ export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 	const e = config.engine,
 		db = e.db;
 
-	const steer = (conversation: string, as: As | null, lines: readonly string[]) =>
+	const steer = (conversation: string, as: As | null, lines: readonly JobLine[]) =>
 		Effect.gen(function* () {
-			for (const line of lines) yield* store.queuedNote(conversation, as, line);
+			for (const line of lines) yield* store.queuedNote(conversation, as, line.text, line.meta);
 			yield* FiberSet.run(detached, kick(conversation));
 		}).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
 

@@ -250,7 +250,7 @@ export const readOutputTool = defineTool('read_output', {
 	caller: 'script',
 	behavior: { data: true },
 	description:
-		'The whole result the transcript cut of a call (by call id) or host notice (by the id its cut names).',
+		'The whole result the transcript cut of a call (by call id) or host notice or job (by the id its cut names).',
 	parameters: Schema.Struct({ call: Schema.String })
 });
 
@@ -379,7 +379,7 @@ export const runJsTool = defineTool('run_js', {
 		'Revenue: `$120k` (C:\\reports\\q3)',
 		'END',
 		'await tools.document({ to: "pdf", name: "q3-summary.pdf", markdown: inputs.report })',
-		"A write not yet allowed (`tools.act`, `tools.run`…) ends the script there and asks the person; approved, only it runs and its answer is the result, so put writes last. Similar writes may be allowed for the session. Limits: 3 s CPU, 256 MiB, 60 s wall, ≤200 tool calls."
+		"A write not yet allowed (`tools.act`, `tools.run`…) ends the script there and asks the person; approved, only it runs and its answer is the result, so put writes last. Only similar `tools.act` writes may be allowed for the session. Limits: 3 s CPU, 256 MiB, 60 s wall, ≤200 tool calls."
 	].join('\n'),
 	parameters: Schema.Struct({
 		code: Schema.optionalKey(Schema.String),

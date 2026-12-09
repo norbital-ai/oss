@@ -16,7 +16,9 @@ import {
 	where as decodeWhere,
 	type Pred
 } from '@norbital-ai/store';
+import type { Sql } from '@norbital-ai/host-api';
 import { is_zone } from '../../decl/zones.ts';
+import { FuselageError } from '../../protocol/errors.ts';
 import { SYSTEM } from '../../system/index.ts';
 import type { EngineManifest } from '../manifest.ts';
 import { catalog_of } from '../access/pred.ts';
@@ -939,7 +941,7 @@ export const dispatchTimers = Effect.fn('Runs.dispatchTimers')(function* (
 // ── Reconcile at release cutover / migration / seed ──
 
 /**
- * Reconciles `fus_timer` to the manifest's current time triggers and dynamic-zone crons:
+ * Reconciles `fus_timer` to the manifest's current time triggers and dynamic-zone crons, in one transaction:
  * - deletes timers for removed or changed trigger hashes
  * - arms future instants (`>= now`, never catching up history on deploy/seed) for matching rows of new/changed triggers
  * - returns `least(min(sys_run), min(fus_timer))` so hosts (Colony) can persist the branch's next deadline.
@@ -955,13 +957,25 @@ export const reconcileTimers = Effect.fn('Runs.reconcileTimers')(function* (
 	const activeTimeKeys = compiled.time.map((t) => `${t.automation}:${t.hash}`);
 	const activeCronKeys = compiled.dynamicCrons.map((d) => `${d.automation}:${d.hash}`);
 
+	// every dynamic-zone cron's distinct non-null zones, in one read
+	const held = compiled.dynamicCrons.length === 0 ? [] : yield* db.read(compiled.dynamicCrons.map((dc) => ({
+		text: `SELECT DISTINCT ${q(dc.column)}::text AS zone FROM ${q(dc.model)} WHERE ${q(dc.column)} IS NOT NULL`,
+		params: []
+	})));
+	const zones = yield* Effect.forEach(held, (answer) =>
+		Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ zone: Schema.String })))(answer.rows).pipe(
+			Effect.mapError((error) => FuselageError.make('corrupt', 'decode', error.message, error))
+		)
+	);
+
 	// Drop timers belonging to removed or changed trigger hashes
-	yield* db.write({
+	const drop: Sql = {
 		text: `DELETE FROM fus_timer
 			WHERE (kind = 'time' AND NOT ((automation || ':' || trigger) IN (SELECT jsonb_array_elements_text($1::jsonb))))
 			   OR (kind = 'cron' AND NOT ((automation || ':' || trigger) IN (SELECT jsonb_array_elements_text($2::jsonb))))`,
 		params: [JSON.stringify(activeTimeKeys), JSON.stringify(activeCronKeys)]
-	});
+	};
+	const arms: Sql[] = [];
 
 	// Arm each time trigger over existing matching rows (future instants >= now only; idempotent via ON CONFLICT DO NOTHING)
 	for (const tr of compiled.time) {
@@ -973,13 +987,13 @@ export const reconcileTimers = Effect.fn('Runs.reconcileTimers')(function* (
 		const rDue = atExpr(tr, 'r');
 		const rZone = zoneLookupExpr(tr, 'r', c);
 		if (tr.every !== undefined) {
-			yield* db.write({
+			arms.push({
 				text: `INSERT INTO fus_timer (${TIMER_ALL}) SELECT 'time',${c.p(tr.automation)}::text,${c.p(tr.hash)}::text,r.id::text,g.rung,occ.k,occ.instant,occ.instant FROM ${q(tr.model)} r CROSS JOIN (${rungsSource(rungsParam)}) g ${everyLateral(tr, tr.every, `(${rDue}+g.step)`, rZone, nowExpr, wsTz)} WHERE (${liveWhere}) AND ${rDue} IS NOT NULL ON CONFLICT (${TIMER_COLS}) DO NOTHING`,
 				params: c.params
 			});
 		} else {
 			const inst = instantExpr(tr, rDue, 'g.step', rZone, wsTz);
-			yield* db.write({
+			arms.push({
 				text: `INSERT INTO fus_timer (${TIMER_ALL}) SELECT 'time',${c.p(tr.automation)}::text,${c.p(tr.hash)}::text,r.id::text,g.rung,NULL,i.at,i.at FROM ${q(tr.model)} r CROSS JOIN (${rungsSource(rungsParam)}) g CROSS JOIN LATERAL (SELECT ${inst} AS at) i WHERE (${liveWhere}) AND ${rDue} IS NOT NULL AND i.at>=${nowExpr} ON CONFLICT (${TIMER_COLS}) DO NOTHING`,
 				params: c.params
 			});
@@ -987,26 +1001,25 @@ export const reconcileTimers = Effect.fn('Runs.reconcileTimers')(function* (
 	}
 
 	// Arm dynamic-zone crons for every distinct non-null zone currently held in each model
-	for (const dc of compiled.dynamicCrons) {
-		const zones = yield* db.rows(Schema.Struct({ zone: Schema.String }), {
-			text: `SELECT DISTINCT ${q(dc.column)} AS zone FROM ${q(dc.model)} WHERE ${q(dc.column)} IS NOT NULL`,
-			params: []
-		});
+	for (const [index, dc] of compiled.dynamicCrons.entries()) {
 		const entries: { readonly zone: string; readonly next: string }[] = [];
-		for (const { zone } of zones) {
+		for (const { zone } of zones[index] ?? []) {
 			const next = nextCronSlot(dc.cron, zone, nowMs);
 			if (next !== null) entries.push({ zone, next });
 		}
-		if (entries.length > 0) {
-			yield* db.write({
+		if (entries.length > 0)
+			arms.push({
 				text: `INSERT INTO fus_timer (kind, automation, trigger, row_id, rung, step, instant, due_at)
 					SELECT 'cron', $1::text, $2::text, v.zone, 0, NULL, v.next::timestamptz, v.next::timestamptz
 					FROM jsonb_to_recordset($3::jsonb) AS v(zone text, next text)
 					ON CONFLICT (kind, automation, trigger, row_id, rung) DO NOTHING`,
 				params: [dc.automation, dc.hash, JSON.stringify(entries)]
 			});
-		}
 	}
+
+	// the drop and every arm commit together: a failure part-way never leaves a trigger disarmed (a lone drop is atomic as is)
+	if (arms.length === 0) yield* db.write(drop);
+	else yield* db.transaction({ statements: [drop, ...arms] });
 
 	return yield* branchNextDue(db);
 });

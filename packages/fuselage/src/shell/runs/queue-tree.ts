@@ -306,7 +306,8 @@ export function ancestorsOf(tree: QueueTree, key: string): readonly QueueNode[] 
 /**
  * Flattens visible rows for rendering.
  * When `matches` is provided, a subtree stays visible if the node itself or any descendant matches, and ancestors of
- * matching descendants are auto-expanded so caller context is never lost.
+ * matching descendants are auto-expanded so caller context is never lost. Expanding a node none of whose descendants
+ * match lists all its children, unfiltered.
  */
 export function flattenQueueTree(
 	roots: readonly QueueNode[],
@@ -314,15 +315,15 @@ export function flattenQueueTree(
 	matches?: (node: QueueNode) => boolean
 ): readonly FlatQueueRow[] {
 	const out: FlatQueueRow[] = [];
+	const walk = (nodes: readonly QueueNode[], depth: number) => {
+		for (const node of nodes) {
+			const hasChildren = node.children.length > 0;
+			const isExpanded = hasChildren && expanded.has(node.key);
+			out.push({ node, depth, expanded: isExpanded, hasChildren });
+			if (isExpanded) walk(node.children, depth + 1);
+		}
+	};
 	if (matches === undefined) {
-		const walk = (nodes: readonly QueueNode[], depth: number) => {
-			for (const node of nodes) {
-				const hasChildren = node.children.length > 0;
-				const isExpanded = hasChildren && expanded.has(node.key);
-				out.push({ node, depth, expanded: isExpanded, hasChildren });
-				if (isExpanded) walk(node.children, depth + 1);
-			}
-		};
 		walk(roots, 0);
 		return out;
 	}
@@ -345,16 +346,11 @@ export function flattenQueueTree(
 		for (const node of nodes) {
 			const k = keep.get(node.key);
 			if (k === undefined || (!k.self && !k.descendant)) continue;
-			const visibleChildren = node.children.filter((c) => {
-				const ck = keep.get(c.key);
-				return ck !== undefined && (ck.self || ck.descendant);
-			});
 			const hasChildren = node.children.length > 0;
 			const isExpanded = k.descendant || (hasChildren && expanded.has(node.key));
 			out.push({ node, depth, expanded: isExpanded, hasChildren });
-			if (isExpanded) {
-				walkFiltered(k.descendant ? visibleChildren : node.children, depth + 1);
-			}
+			if (k.descendant) walkFiltered(node.children, depth + 1);
+			else if (isExpanded) walk(node.children, depth + 1);
 		}
 	};
 	walkFiltered(roots, 0);

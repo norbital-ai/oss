@@ -383,7 +383,8 @@ export const makeTurnIo = Effect.fn('Agents.makeTurnIo')(function* (deps: TurnIo
 		extra: Pick<InsertMessageRow, 'state' | 'mode' | 'as'> = {}
 	) => write({ conversation: id, role: 'system', content: { text }, text, meta, ...extra });
 
-	const appendNote = (text: string) => systemRow(text, { tag: 'note' });
+	const appendNote = (text: string, meta: Extract<Meta, { readonly tag: 'note' }> = { tag: 'note' }) =>
+		systemRow(text, meta);
 
 	/** Rewrites a row the step already wrote (its streamed reply, its running tool call) as finished, in one statement. */
 	const rewrite = Effect.fn('Agents.rewrite')(function* (

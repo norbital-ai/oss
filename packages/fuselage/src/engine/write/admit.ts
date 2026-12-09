@@ -11,6 +11,7 @@ import { evaluate, type EvalEnv } from '../query/eval.ts';
 import { resolverOf } from '../query/reader.ts';
 import { compareFlows, RouteSnapshot } from '../approvals/snapshot.ts';
 import { holders, type Holder } from '../approvals/lock.ts';
+import { teamGraph, teamPolicies } from '../identity/graph.ts';
 import {
 	LIMITS,
 	type Authority,
@@ -320,7 +321,8 @@ const evalWriteWhere = Effect.fnUntraced(function* (
 /**
  * The verdict half: declarative `arm.where` predicates evaluate natively without booting a guest isolate, and each
  * remaining arm's `verdict` judges the verb's batch (invocation kind `policy`, workspace reads within a transform's
- * budget). Any `allow` executes; else the first `approve` holds the batch; else the first `refuse` refuses it.
+ * budget). Any `allow` executes; else the least restrictive `approve` flow some team can approve holds the batch; else
+ * the first `refuse` refuses it.
  */
 export const judge = Effect.fn('Fuselage.judge')(function* (
 	e: Pick<WriteEngine, 'manifest' | 'guest' | 'bridge'>,
@@ -413,8 +415,8 @@ export const judge = Effect.fn('Fuselage.judge')(function* (
 	for (const table of bridge.tables?.() ?? []) reads?.tables.add(table);
 	reads?.fingerprints.push(...(bridge.fingerprints?.() ?? []));
 	let allowed = false,
-		approve: { kind: 'approve'; flow: RouteSnapshot } | undefined,
 		fault: { kind: 'refuse'; outcome: Outcome } | undefined;
+	const flows: RouteSnapshot[] = [];
 	for (const [index, target] of targets.entries()) {
 		const g = outcomes[index];
 		if (g === undefined)
@@ -447,8 +449,7 @@ export const judge = Effect.fn('Fuselage.judge')(function* (
 		if (data.kind === 'allow') {
 			allowed = true;
 		} else if (data.kind === 'approve') {
-			if (approve === undefined || compareFlows(data.flow, approve.flow) < 0)
-				approve = { kind: 'approve', flow: data.flow };
+			flows.push(data.flow);
 		} else {
 			refusal ??= {
 				kind: 'refuse',
@@ -465,12 +466,31 @@ export const judge = Effect.fn('Fuselage.judge')(function* (
 		}
 	}
 	if (fault !== undefined) return { guest: true, verdict: fault };
+	if (allowed) return { guest: true, verdict: { kind: 'allow' } };
+	// the least restrictive flow some team can approve: a `{ policy }` gate no team holds cannot hold the write while
+	// another flow can (with none left, the least restrictive refuses as its route does)
+	const ordered = flows.toSorted(compareFlows);
+	const gated = (flow: RouteSnapshot) =>
+		flow.steps.flatMap((step) =>
+			(step.all ?? [step]).flatMap((gate) => (gate.policy === undefined ? [] : [gate.policy]))
+		);
+	const held =
+		ordered.length > 1 && ordered.some((flow) => gated(flow).length > 0)
+			? new Set(Object.values(teamPolicies(yield* teamGraph(db))).flat())
+			: undefined;
+	const flow =
+		held === undefined
+			? ordered[0]
+			: (ordered.find((candidate) => gated(candidate).every((policy) => held.has(policy))) ?? ordered[0]);
 	return {
 		guest: true,
-		verdict: allowed
-			? { kind: 'allow' }
-			: (approve ??
-				refusal ?? { kind: 'refuse', outcome: refused('forbidden', 'You may not make this change.') })
+		verdict:
+			flow !== undefined
+				? { kind: 'approve', flow }
+				: (refusal ?? {
+						kind: 'refuse',
+						outcome: refused('forbidden', 'You may not make this change.')
+					})
 	};
 });
 

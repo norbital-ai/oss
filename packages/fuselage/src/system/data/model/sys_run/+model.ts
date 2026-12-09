@@ -55,6 +55,8 @@ export default bind_system_model('sys_run')({
 	outputs: { default: { fields: 'all' } },
 	indexes: {
 		by_due_at: { on: ['due_at'], where: { state: { eq: 'queued' } } },
-		by_automation_state: { on: ['automation', 'state'] }
+		by_automation_state: { on: ['automation', 'state'] },
+		// a runs read walks one automation's runs newest first and stops at its `limit`th match (`runList`)
+		by_automation_due: { on: ['automation', 'due_at'] }
 	}
 });

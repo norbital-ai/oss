@@ -4,7 +4,6 @@ import {
 	Context,
 	Effect,
 	Layer,
-	Option,
 	Predicate,
 	Result,
 	Schema
@@ -211,45 +210,70 @@ export const DecisionsLive = Layer.effect(
 );
 
 
+/** Who reads or writes a stored file, and how: the caller's authority and reader. */
+type FileReader = {
+	manifest: EngineManifest;
+	db: TenantDbShape;
+	read: ReadsShape['run'];
+	authority: Authority;
+	bindings: Bindings;
+};
+/** Each element (a `FileRef`, or the value itself) of a file field's stored value `column`, as SQL rows `e`. */
+const fileElements = (column: string) =>
+	`jsonb_array_elements(CASE jsonb_typeof(${column}) WHEN 'array' THEN ${column} ELSE jsonb_build_array(${column}) END) e`;
+/** SQL: the text array of a JSON array parameter, as `= ANY(…)` compares a key with it. */
+const anyOf = (parameter: string) => `ANY(ARRAY(SELECT jsonb_array_elements_text(${parameter}::jsonb)))`;
+/** The runs of an automation one statement reads while looking for those whose output holds a file. */
+const RUN_PAGE = 100;
+
 /**
- * Whether `authority` may read a stored file, as `GET /__fuselage/files/<id>` checks: an administrator, or a row holding it in
- * its model's file field that an output the caller holds reads.
+ * Which of stored files `ids`, all of `owner`, `authority` may read, as `GET /__fuselage/files/<id>` checks one: an
+ * administrator, or a row holding it in its model's file field that an output the caller holds reads.
  * A conversation's file (`sys_conversation.inputs` / `outputs`) is its uploader's, and then the conversation's: its owner, a member who
  * posted in it (in the app or as a linked envoy sender), and staff for an instance's conversation. Filed into a record (an
  * envoy's photo), it is also that record's: whoever reads it there, as for any file field.
+ * Every check covers all of `ids` at once: one statement per `(model, field)` pair, one batch of reads.
  */
-export const readableFile = Effect.fn('Decisions.readableFile')(function* (
-	o: {
-		manifest: EngineManifest;
-		db: TenantDbShape;
-		read: ReadsShape['run'];
-		authority: Authority;
-		bindings: Bindings;
-	},
-	id: string,
+export const readableFiles = Effect.fn('Decisions.readableFiles')(function* (
+	o: FileReader,
+	ids: readonly string[],
 	owner: string
 ) {
+	const left = new Set(ids),
+		readable = new Set<string>();
+	/** Moves `found` from the files left to judge to the readable ones; whether any are left. */
+	const grant = (found: Iterable<string>) => {
+		for (const id of found) if (left.delete(id)) readable.add(id);
+		return left.size > 0;
+	};
+	const unjudged = () => JSON.stringify([...left]);
+	if (left.size === 0) return readable;
 	if (o.authority.actor.kind === 'member') {
-		const notified = yield* o.db.one(Schema.Struct({ found: Schema.Boolean }), {
-			text: `SELECT true AS found FROM sys_notification WHERE member = $1 AND attachments @> $2::jsonb LIMIT 1`,
-			params: [o.authority.actor.id, JSON.stringify([{ id }])]
+		const notified = yield* o.db.rows(Schema.Struct({ id: Schema.String }), {
+			text: `SELECT f.id FROM jsonb_array_elements_text($2::jsonb) f(id) WHERE EXISTS (SELECT 1 FROM sys_notification
+				WHERE member = $1 AND attachments @> jsonb_build_array(jsonb_build_object('id', f.id)))`,
+			params: [o.authority.actor.id, unjudged()]
 		});
-		if (Option.isSome(notified)) return true;
+		if (!grant(notified.map((row) => row.id))) return readable;
 	}
 	/**
-	 * A row of any `(model, field)` pair holding the file in that file field that an output the caller holds reads: the
-	 * holders of every pair in one round trip, then every candidate read in one batch. ponytail: ≤ 20 holders per pair.
+	 * Of the files left, those a row of any `(model, field)` pair holds in that file field that an output the caller
+	 * holds reads: each pair's holders of them all in one statement (one scan of its table), then every candidate read in
+	 * one batch. ponytail: ≤ 20 holders per file and pair.
 	 */
 	const held = Effect.fn('Decisions.held')(function* (pairs: readonly (readonly [string, string])[]) {
 		const granted = pairs.filter(([model]) => o.authority.models[model] !== undefined);
-		if (granted.length === 0) return false;
+		if (granted.length === 0) return [];
+		const files = unjudged();
 		const found = yield* o.db.read(granted.map(([model, field]) => ({
-			text: `SELECT id::text AS id FROM ${q(model)} WHERE ${q(field)} @> $1::jsonb OR ${q(field)} @> $2::jsonb LIMIT 20`,
-			params: [JSON.stringify({ id }), JSON.stringify([{ id }])]
+			text: `SELECT h.id FROM (SELECT b.id::text AS id, row_number() OVER (PARTITION BY e ->> 'id') AS n
+				FROM ${q(model)} b CROSS JOIN LATERAL ${fileElements(`b.${q(field)}`)}
+				WHERE e ->> 'id' = ${anyOf('$1')}) h WHERE h.n <= 20`,
+			params: [files]
 		})));
 		const cat = catalog_of(o.manifest);
 		const reads = yield* Effect.forEach(granted.entries(), ([index, [model, field]]) => {
-			const holders = (found[index]?.rows ?? []).flatMap((row) => (typeof row['id'] === 'string' ? [row['id']] : []));
+			const holders = [...new Set((found[index]?.rows ?? []).flatMap((row) => (typeof row['id'] === 'string' ? [row['id']] : [])))];
 			const outputs = outputsOf(o.manifest, model).filter(
 				(output) =>
 					(o.authority.admin || grantedArms(o.authority, model, output) !== undefined) &&
@@ -260,30 +284,33 @@ export const readableFile = Effect.fn('Decisions.readableFile')(function* (
 					({ field, read: read.kind === 'get' ? { ...read, output } : read })));
 		});
 		const candidates = reads.flat();
-		if (candidates.length === 0) return false;
+		if (candidates.length === 0) return [];
 		const got = yield* o.read(candidates.map(({ read }) => read), { as: 'caller', authority: o.authority }, o.bindings);
-		return got.some((row, index) => {
+		const shown = got.flatMap((row, index) => {
 			const field = candidates[index]?.field;
-			return field !== undefined && JSON.stringify((Predicate.isObject(row) ? row[field] : null) ?? null).includes(id);
+			return field === undefined ? [] : [JSON.stringify((Predicate.isObject(row) ? row[field] : null) ?? null)];
 		});
+		return [...left].filter((id) => shown.some((value) => value.includes(id)));
 	});
 	if (owner === 'sys_conversation.inputs' || owner === 'sys_conversation.outputs') {
 		const a = o.authority.actor;
 		if (owner === 'sys_conversation.inputs') {
-			if (yield* held([['sys_conversation', 'inputs']])) return true;
+			if (!grant(yield* held([['sys_conversation', 'inputs']]))) return readable;
 			if (o.authority.models['sys_message'] !== undefined) {
-				const msgRows = yield* o.db.rows(Schema.Struct({ message: Schema.String }), {
-					text: `SELECT e->>'message' AS message FROM sys_conversation c, LATERAL jsonb_array_elements(c.inputs) e
-						WHERE e->>'id' = $1 AND e->>'message' IS NOT NULL LIMIT 20`,
-					params: [id]
+				const msgRows = yield* o.db.rows(Schema.Struct({ file: Schema.String, message: Schema.String }), {
+					text: `SELECT m.file, m.message FROM (SELECT e->>'id' AS file, e->>'message' AS message,
+						row_number() OVER (PARTITION BY e->>'id') AS n FROM sys_conversation c, LATERAL jsonb_array_elements(c.inputs) e
+						WHERE e->>'id' = ${anyOf('$1')} AND e->>'message' IS NOT NULL) m WHERE m.n <= 20`,
+					params: [unjudged()]
 				});
 				if (msgRows.length > 0) {
 					const cat = catalog_of(o.manifest);
 					const outputs = outputsOf(o.manifest, 'sys_message').filter(
 						(output) => o.authority.admin || grantedArms(o.authority, 'sys_message', output) !== undefined
 					);
+					const messages = [...new Set(msgRows.map((row) => row.message))];
 					const reads = yield* Effect.forEach(
-						outputs.flatMap((output) => msgRows.map((row) => [output, row.message] as const)),
+						outputs.flatMap((output) => messages.map((msgId) => [output, msgId] as const)),
 						([output, msgId]) =>
 							Effect.map(ir.get(cat, 'sys_message', msgId, { select: { id: true } }), (read) =>
 								read.kind === 'get' ? { ...read, output } : read
@@ -291,7 +318,8 @@ export const readableFile = Effect.fn('Decisions.readableFile')(function* (
 					);
 					if (reads.length > 0) {
 						const got = yield* o.read(reads, { as: 'caller', authority: o.authority }, o.bindings);
-						if (got.some((row) => Predicate.isObject(row) && typeof row['id'] === 'string')) return true;
+						const seen = new Set(got.flatMap((row) => (Predicate.isObject(row) && typeof row['id'] === 'string' ? [row['id']] : [])));
+						if (!grant(msgRows.flatMap((row) => (seen.has(row.message) ? [row.file] : [])))) return readable;
 					}
 				}
 			}
@@ -300,98 +328,118 @@ export const readableFile = Effect.fn('Decisions.readableFile')(function* (
 		const filed = () =>
 			held(Object.entries(o.manifest.models).flatMap(([c, spec]) =>
 				Object.entries(spec.fields).flatMap(([f, def]) => (def.kind === 'file' ? [[c, f] as const] : []))));
-		if (a.kind !== 'member') return yield* filed();
-		const r = yield* o.db.one(Schema.Struct({ found: Schema.Boolean }), {
-			text: `SELECT true AS found FROM sys_file WHERE id = $1 AND field = $6 AND created_by = $2
-			UNION ALL SELECT true AS found FROM sys_conversation c WHERE (c.inputs @> $3::jsonb OR c.outputs @> $3::jsonb OR c.outputs @> $7::jsonb)
-				AND (c.owner = $2 OR ($5 AND c.integration IS NULL) OR ($4 AND c.integration IS NOT NULL AND ${PUBLIC_ENVOY}) OR EXISTS (SELECT 1 FROM sys_message p WHERE p.conversation = c.id
-					AND ($2 IN (p."as"->>'member', p."as"->'envoy'->>'member'))))
-			LIMIT 1`,
-			params: [
-				id,
-				a.id,
-				JSON.stringify([{ id }]),
-				!a.external,
-				// admins read in-app files; an envoy thread's only through the rule above
-				o.authority.admin,
-				owner,
-				// an ingest's files are grouped under its output entry
-				JSON.stringify([{ files: [{ id }] }])
-			]
+		if (a.kind !== 'member') {
+			grant(yield* filed());
+			return readable;
+		}
+		// admins read in-app files, an envoy thread's only through the rule above; an ingest's files are grouped under its
+		// output entry (`{ files: [{ id }] }`)
+		const shared = yield* o.db.rows(Schema.Struct({ id: Schema.String }), {
+			text: `SELECT f.id FROM jsonb_array_elements_text($1::jsonb) f(id)
+			WHERE EXISTS (SELECT 1 FROM sys_file WHERE id = f.id AND field = $5 AND created_by = $2)
+			OR EXISTS (SELECT 1 FROM sys_conversation c WHERE (c.inputs @> jsonb_build_array(jsonb_build_object('id', f.id))
+				OR c.outputs @> jsonb_build_array(jsonb_build_object('id', f.id))
+				OR c.outputs @> jsonb_build_array(jsonb_build_object('files', jsonb_build_array(jsonb_build_object('id', f.id)))))
+				AND (c.owner = $2 OR ($4 AND c.integration IS NULL) OR ($3 AND c.integration IS NOT NULL AND ${PUBLIC_ENVOY}) OR EXISTS (SELECT 1 FROM sys_message p WHERE p.conversation = c.id
+					AND ($2 IN (p."as"->>'member', p."as"->'envoy'->>'member')))))`,
+			params: [unjudged(), a.id, !a.external, o.authority.admin, owner]
 		});
-		return Option.isSome(r) || (yield* filed());
+		if (grant(shared.map((row) => row.id))) grant(yield* filed());
+		return readable;
 	}
-	if (o.authority.admin) return true;
+	if (o.authority.admin) {
+		grant([...left]);
+		return readable;
+	}
 	const automation = o.manifest.automations[owner];
 	if (automation !== undefined) {
 		let after: string | null = null;
 		for (;;) {
-			const row: Option.Option<typeof RunOutputRow.Type> = yield* o.db.one(RunOutputRow, {
-				text: `SELECT id, automation, output, starter FROM sys_run WHERE automation = $1 AND ($3::text IS NULL OR id > $3) AND jsonb_path_exists(output, '$.**.id ? (@ == $id)', jsonb_build_object('id', $2::text)) ORDER BY id LIMIT 1`,
-				params: [owner, id, after]
+			const runs: readonly (typeof RunOutputRow.Type)[] = yield* o.db.rows(RunOutputRow, {
+				text: `SELECT id, automation, output, starter FROM sys_run WHERE automation = $1 AND ($3::text IS NULL OR id > $3)
+				AND EXISTS (SELECT 1 FROM jsonb_array_elements_text($2::jsonb) f(id) WHERE jsonb_path_exists(output, '$.**.id ? (@ == $id)', jsonb_build_object('id', f.id)))
+				ORDER BY id LIMIT ${RUN_PAGE}`,
+				params: [owner, unjudged(), after]
 			});
-			if (Option.isNone(row)) return false;
-			if (
-				readsRunResult(o.authority, row.value) &&
-				outputFiles(
-					automation.output,
-					row.value.output,
-					o.manifest.custom_fields,
-					o.manifest.models
-				).some((file) => file.id === id)
-			)
-				return true;
-			after = row.value.id;
+			for (const run of runs)
+				if (
+					readsRunResult(o.authority, run) &&
+					!grant(outputFiles(automation.output, run.output, o.manifest.custom_fields, o.manifest.models).map((file) => file.id))
+				)
+					return readable;
+			const last = runs.at(-1);
+			if (runs.length < RUN_PAGE || last === undefined) return readable;
+			after = last.id;
 		}
 	}
 	const [model, field] = owner.split('.');
 	// An import upload or export file belongs to the member who ran its file sync or conversion.
 	if (field === '$import' || field === '$export') {
-		if (o.authority.actor.kind !== 'member') return false;
-		const r = yield* o.db.one(Schema.Struct({ found: Schema.Boolean }), {
-			text: `SELECT true AS found FROM sys_file WHERE id = $1 AND field = $2 AND created_by = $3 LIMIT 1`,
-			params: [id, owner, o.authority.actor.id]
+		if (o.authority.actor.kind !== 'member') return readable;
+		const mine = yield* o.db.rows(Schema.Struct({ id: Schema.String }), {
+			text: `SELECT id FROM sys_file WHERE id = ${anyOf('$1')} AND field = $2 AND created_by = $3`,
+			params: [unjudged(), owner, o.authority.actor.id]
 		});
-		return Option.isSome(r);
+		grant(mine.map((row) => row.id));
+		return readable;
 	}
 	if (
 		model === undefined ||
 		field === undefined ||
 		o.manifest.models[model]?.fields[field]?.kind !== 'file'
 	)
-		return false;
-	return yield* held([[model, field]]);
+		return readable;
+	grant(yield* held([[model, field]]));
+	return readable;
 });
+/** Whether `authority` may read stored file `id` of `owner` (`readableFiles` for one). */
+export const readableFile = (o: FileReader, id: string, owner: string) =>
+	Effect.map(readableFiles(o, [id], owner), (readable) => readable.has(id));
 
 /**
- * Whether `authority` may write stored file `id` into `owner` (`<model>.<field>`, or an automation's input): its own
- * upload for that owner that no row holds yet, or a file it already reads. A bound upload is judged as any other file,
- * so a ref whose holding row the writer no longer reads is not re-bound elsewhere. A visitor's or API key's upload has
- * no `created_by`: theirs is any unbound one for the owner, named by its unguessable upload id.
+ * The first of `files` that `authority` may not write into its `owner` (`<model>.<field>`, or an automation's input), or
+ * `undefined` when it may write them all: each its own upload for that owner that no row holds yet, or a file it already
+ * reads. A bound upload is judged as any other file, so a ref whose holding row the writer no longer reads is not re-bound
+ * elsewhere. A visitor's or API key's upload has no `created_by`: theirs is any unbound one for the owner, named by its
+ * unguessable upload id. One lookup of every file, one holder check per `(model, field)` owner, and one read check per
+ * stored owner.
  */
-export const writableFile = Effect.fn('Decisions.writableFile')(function* (
-	o: Parameters<typeof readableFile>[0],
-	id: string,
-	owner: string
-) {
-	const actor = o.authority.actor;
-	const by = actor.kind === 'member' ? actor.id : actor.kind === 'visitor' || actor.kind === 'api_key' ? null : undefined;
-	const [model, field] = owner.split('.');
-	const filed = model !== undefined && field !== undefined && o.manifest.models[model]?.fields[field]?.kind === 'file'
-		? { model, field }
-		: undefined;
-	const found = yield* o.db.one(Schema.Struct({ field: Schema.String, mine: Schema.Boolean, bound: Schema.Boolean }), {
-		text: `SELECT coalesce(f.field, '') AS field, ($3::boolean AND f.created_by IS NOT DISTINCT FROM $2) AS mine, ${
-			filed === undefined
-				? 'false'
-				: `EXISTS (SELECT 1 FROM ${q(filed.model)} b WHERE b.${q(filed.field)} @> $4::jsonb OR b.${q(filed.field)} @> $5::jsonb)`
-		} AS bound FROM sys_file f WHERE f.id = $1`,
-		params: [id, by ?? null, by !== undefined, ...(filed === undefined ? [] : [JSON.stringify({ id }), JSON.stringify([{ id }])])]
-	});
-	if (Option.isNone(found)) return false;
-	if (found.value.mine && found.value.field === owner && !found.value.bound) return true;
-	return found.value.field !== '' && (yield* readableFile(o, id, found.value.field));
-});
+export const unwritableFile = <F extends { readonly id: string; readonly owner: string }>(o: FileReader, files: readonly F[]) =>
+	Effect.gen(function* () {
+		if (files.length === 0) return undefined;
+		const actor = o.authority.actor;
+		const by = actor.kind === 'member' ? actor.id : actor.kind === 'visitor' || actor.kind === 'api_key' ? null : undefined;
+		const stored = new Map((yield* o.db.rows(Schema.Struct({ id: Schema.String, field: Schema.String, mine: Schema.Boolean }), {
+			text: `SELECT f.id, coalesce(f.field, '') AS field, ($3::boolean AND f.created_by IS NOT DISTINCT FROM $2) AS mine
+				FROM sys_file f WHERE f.id = ${anyOf('$1')}`,
+			params: [JSON.stringify([...new Set(files.map((file) => file.id))]), by ?? null, by !== undefined]
+		})).map((row) => [row.id, row]));
+		// its own upload for this owner is the writer's while no row holds it yet
+		const uploaded = (file: F) => stored.get(file.id)?.mine === true && stored.get(file.id)?.field === file.owner;
+		const fresh = Map.groupBy(files.filter(uploaded), (file) => file.owner);
+		const filed = [...fresh.keys()].flatMap((owner) => {
+			const [model, field] = owner.split('.');
+			return model !== undefined && field !== undefined && o.manifest.models[model]?.fields[field]?.kind === 'file'
+				? [{ owner, model, field }]
+				: [];
+		});
+		const holding = filed.length === 0 ? [] : yield* o.db.read(filed.map(({ owner, model, field }) => ({
+			text: `SELECT DISTINCT e ->> 'id' AS id FROM ${q(model)} b CROSS JOIN LATERAL ${fileElements(`b.${q(field)}`)}
+				WHERE e ->> 'id' = ${anyOf('$1')}`,
+			params: [JSON.stringify((fresh.get(owner) ?? []).map((file) => file.id))]
+		})));
+		const bound = new Set(filed.flatMap(({ owner }, index) =>
+			(holding[index]?.rows ?? []).map((row) => `${owner}\u0000${String(row['id'])}`)));
+		const own = (file: F) => uploaded(file) && !bound.has(`${file.owner}\u0000${file.id}`);
+		// any other file it must already read, where it is stored
+		const readable = new Set<string>();
+		for (const [field, group] of Map.groupBy(
+			files.filter((file) => !own(file) && (stored.get(file.id)?.field ?? '') !== ''),
+			(file) => stored.get(file.id)?.field ?? ''
+		))
+			for (const id of yield* readableFiles(o, group.map((file) => file.id), field)) readable.add(id);
+		return files.find((file) => !own(file) && !readable.has(file.id));
+	}).pipe(Effect.withSpan('Decisions.unwritableFile'));
 
 const wireFailure = (error: FacilityFailure | Unavailable): FacilityError =>
 	error._tag === 'Unavailable'

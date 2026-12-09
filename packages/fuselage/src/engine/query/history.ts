@@ -377,10 +377,13 @@ export const read_histories = Effect.fn('Fuselage.read_histories')(function* (
 		);
 	return folded;
 });
+/** The history rows one retention pass judges at most: whole records, the first always, until their rows reach it. */
+const HISTORY_BATCH = 10_000;
 /**
  * Keeps open approval checkpoints, unacknowledged audit history, the newest revisions and erased audit markers. The oldest kept revision becomes
  * its anchor: the full row folded from its last schema snapshot, recorded as a create, so every kept revision still rebuilds (and
- * so stays restorable) — never an open restore point.
+ * so stays restorable) — never an open restore point. One pass prunes a capped batch of the records past the horizon
+ * (`more`: others wait for the next), and checks the schema registration of their history alone.
  */
 export const prune_history = Effect.fn('Fuselage.prune_history')(function* (
 	db: TenantDb,
@@ -392,16 +395,28 @@ export const prune_history = Effect.fn('Fuselage.prune_history')(function* (
 		{
 			text: `WITH acknowledged AS (UPDATE fus_audit_receipt SET acknowledged_at=clock_timestamp()
 	WHERE operation IN (SELECT jsonb_array_elements_text($2::jsonb)) AND acknowledged_at IS NULL AND expired_at IS NULL RETURNING operation),
-admitted AS MATERIALIZED (
-	SELECT fus_assert(NOT EXISTS (SELECT 1 FROM fus_history h LEFT JOIN fus_history_schema s ON s.id::text=h.meta->>'schema'
-		WHERE s.id IS NULL OR s.model<>h.collection), 'schema', 'History requires registered schema versions before retention') AS valid),
 held AS MATERIALIZED (
 	SELECT DISTINCT entry->>'collection' AS collection, entry->>'id' AS record
 	FROM fus_approvals a CROSS JOIN LATERAL jsonb_array_elements(a.records) entry
 	WHERE ${open_sql('a.state', true)}),
+counted AS (SELECT record, count(*) AS n FROM fus_history GROUP BY record HAVING count(*) > $1),
+candidates AS MATERIALIZED (
+	SELECT c.record, sum(c.n) OVER (ORDER BY c.record) - c.n AS before FROM counted c
+	WHERE NOT EXISTS (SELECT 1 FROM held WHERE held.record = c.record::text)
+	AND NOT EXISTS (
+		SELECT 1 FROM fus_history pending LEFT JOIN fus_audit_receipt r ON r.operation=pending.operation
+		WHERE pending.record=c.record AND pending.operation IS NOT NULL
+		AND r.acknowledged_at IS NULL AND r.expired_at IS NULL AND r.operation NOT IN (SELECT operation FROM acknowledged))
+	AND (SELECT count(*) FROM fus_history n WHERE n.record=c.record AND n.revision > (SELECT min(d.revision) FROM fus_history d
+		WHERE d.record=c.record AND d.cause <> 'erased')) >= $1),
+batch AS MATERIALIZED (SELECT record FROM candidates WHERE before < ${HISTORY_BATCH}),
+admitted AS MATERIALIZED (
+	SELECT fus_assert(NOT EXISTS (SELECT 1 FROM fus_history h LEFT JOIN fus_history_schema s ON s.id::text=h.meta->>'schema'
+		WHERE h.record IN (SELECT record FROM batch) AND (s.id IS NULL OR s.model<>h.collection)),
+		'schema', 'History requires registered schema versions before retention') AS valid),
 history AS MATERIALIZED (
 	SELECT h.*,s.lineage::text AS lineage FROM fus_history h
-	JOIN fus_history_schema s ON s.id::text=h.meta->>'schema'),
+	JOIN fus_history_schema s ON s.id::text=h.meta->>'schema' WHERE h.record IN (SELECT record FROM batch)),
 ranked AS (
 	SELECT lineage, collection, record, revision, op, cause, row_number() OVER (PARTITION BY lineage, record ORDER BY revision DESC) AS rn
 	FROM history h WHERE NOT EXISTS (
@@ -426,11 +441,12 @@ anchored AS (UPDATE fus_history h SET op = 'create', changes = (SELECT coalesce(
 gone AS (DELETE FROM fus_history h USING ranked x
 	WHERE h.collection = x.collection AND h.record = x.record AND h.revision = x.revision
 	AND x.rn > $1 AND x.cause <> 'erased' RETURNING 1)
-SELECT CASE WHEN (SELECT valid FROM admitted) THEN (SELECT count(*)::int FROM gone) END AS n`,
+SELECT CASE WHEN (SELECT valid FROM admitted) THEN (SELECT count(*)::int FROM gone) END AS n,
+	EXISTS (SELECT 1 FROM candidates WHERE before >= ${HISTORY_BATCH}) AS more`,
 			params: [keep, JSON.stringify(acks)]
 		},
 		{ tables: ['fus_history'], mode: 'SHARE ROW EXCLUSIVE' }
 	);
 	for (const operation of acks) acknowledgements(db).delete(operation);
-	return Number(res.rows[0]?.['n'] ?? 0);
+	return { deleted: Number(res.rows[0]?.['n'] ?? 0), more: res.rows[0]?.['more'] === true };
 });

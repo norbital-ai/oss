@@ -279,6 +279,15 @@ describe('Teams', () => {
 			expect(api.calls.at(-1)?.url).toContain('/v3/conversations/a%3Anew/activities');
 		})
 	);
+	it.live('a token answer that is not JSON keeps nothing and says so', () =>
+		Effect.gen(function* () {
+			yield* platformApi(() => new Response('<html>maintenance</html>', { status: 200 }));
+			const h = yield* host(chatProvider(teams), fetch);
+			const error = yield* Effect.flip(required(h.link.pair)(settings));
+			expect(error.message).toContain('Teams token response was not JSON');
+			expect(h.values.size).toBe(0);
+		})
+	);
 	it.live('a password Microsoft refuses keeps nothing', () =>
 		Effect.gen(function* () {
 			yield* platformApi(() => json({ error: 'invalid_client' }, 401));

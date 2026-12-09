@@ -126,7 +126,9 @@
 		spec.target.id === undefined ||
 		fuselage.record_capabilities === undefined
 			? null
-			: fuselage.record_capabilities(spec.target.model, spec.target.id)
+			: fuselage
+					.record_capabilities(spec.target.model, [spec.target.id])
+					.pipe(Effect.map(([value]) => value))
 	);
 	watch(
 		() => [capabilities.current, capabilities.error, capabilities.loading] as const,

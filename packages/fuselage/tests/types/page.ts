@@ -146,6 +146,17 @@ ctx.run('orders_renote', { ids: [order.id], note: 'x' }).pipe(
 		void result;
 	})
 );
+// ── the run ledger: `where` on a run's id, its status or the whole input its automation declares ──
+ctx.runs('follow_up', { where: { input: { eq: { ids: [order.id] } } }, limit: 1 });
+ctx.runs('orders_renote', { where: { id: { eq: 'run' }, status: { eq: 'succeeded' } }, limit: 5 });
+// @ts-expect-error R1 an input key the automation does not declare
+ctx.runs('follow_up', { where: { input: { eq: { nope: [order.id] } } }, limit: 1 });
+// @ts-expect-error R2 an input value of the wrong type
+ctx.runs('orders_renote', { where: { input: { eq: { ids: [order.id], note: 5 } } }, limit: 1 });
+// @ts-expect-error R3 a condition runs do not filter on
+ctx.runs('follow_up', { where: { automation: { eq: 'follow_up' } }, limit: 1 });
+// @ts-expect-error R4 an unknown automation
+ctx.runs('nope', { limit: 1 });
 // ── i18n: the fixture declares no messages, so no key is one ──
 // @ts-expect-error P11 an unknown message key
 ctx.t('hello');

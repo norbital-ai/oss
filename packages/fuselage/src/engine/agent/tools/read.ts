@@ -22,6 +22,7 @@ import type { InferTool, ToolAnswer } from '../ai.ts';
 import { size } from '../context.ts';
 import { isList, isObj } from '../json.ts';
 import { agentSettings } from '../settings.ts';
+import type { ModelListing } from '../shared.ts';
 import { describeTool, HistoryRevisions, recordsTool, skillTool } from './definitions.ts';
 import {
 	before,
@@ -821,44 +822,57 @@ export function ledgerRoots(
 	};
 }
 
+/** A record's revisions as the caller may read them. */
 const recordHistory = Effect.fn('AgentTool.recordHistory')(function* (
 	x: ToolContext,
 	model: string,
 	id: string,
 	output: string | undefined
 ) {
-	const e = x.engine;
-	const ir = yield* lower_read(e.manifest, 'history', [
+	const ir = yield* lower_read(x.engine.manifest, 'history', [
 		model,
 		id,
 		output === undefined ? {} : { output }
 	]);
-	const revisions = yield* Schema.decodeUnknownEffect(HistoryRevisions)(yield* readAs(x)(ir)).pipe(
+	return yield* Schema.decodeUnknownEffect(HistoryRevisions)(yield* readAs(x)(ir)).pipe(
 		Effect.mapError((error) => FuselageError.make('internal', 'decode', error.message, error))
 	);
+});
+
+/** Each record's revisions with who made them: every member they name, read in one statement. */
+const namedHistories = Effect.fn('AgentTool.namedHistories')(function* (
+	x: ToolContext,
+	histories: readonly (typeof HistoryRevisions.Type)[]
+) {
 	const people = [
-		...new Set(revisions.flatMap((r) => (r.actor?.kind === 'member' ? [r.actor.id] : [])))
+		...new Set(
+			histories.flatMap((revisions) =>
+				revisions.flatMap((r) => (r.actor?.kind === 'member' ? [r.actor.id] : []))
+			)
+		)
 	];
 	const named =
 		people.length === 0
 			? []
-			: yield* e.db.rows(
+			: yield* x.engine.db.rows(
 					MemberLabelRow,
 					{
-						text: 'SELECT id::text AS id, coalesce(name, email, phone) AS label FROM sys_user WHERE id::text IN (SELECT jsonb_array_elements_text($1::jsonb))',
+						text: 'SELECT id, coalesce(name, email, phone) AS label FROM sys_user WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb))',
 						params: [JSON.stringify(people)]
 					}
 				);
 	const label = new Map(named.map((p) => [p.id, p.label]));
-	return revisions.map(({ actor, ...revision }): Json => ({
-		...revision,
-		by:
-			actor === null
-				? null
-				: actor.kind === 'member'
-					? (label.get(actor.id) ?? 'a member')
-					: actor.kind
-	}));
+	return histories.map((revisions) =>
+		revisions.map(({ actor, ...revision }): Json => ({
+			...revision,
+			by:
+				actor === null
+					? null
+					: actor.kind === 'member'
+						? (label.get(actor.id) ?? 'a member')
+						: actor.kind
+		}))
+	);
 });
 
 export const withExtras = Effect.fn('AgentTool.readExtras')(function* (
@@ -898,9 +912,12 @@ export const withExtras = Effect.fn('AgentTool.readExtras')(function* (
 			? yield* e.approvals.list({ model: root, records: ids, all: true }, a, readable)
 			: [];
 		const histories = want.history
-			? yield* Effect.forEach(ids, (id) => recordHistory(x, root, id, want.output), {
-					concurrency: 4
-				})
+			? yield* namedHistories(
+					x,
+					yield* Effect.forEach(ids, (id) => recordHistory(x, root, id, want.output), {
+						concurrency: 4
+					})
+				)
 			: [];
 		out[root] = {
 			...page,
@@ -1064,15 +1081,17 @@ export function bindDescribeWorkspaceTool(
 						const agent = yield* agentSettings(e.db),
 							{ settings: retention } = yield* retentionState(e.db),
 							offered = yield* x.aiModels,
-							ids = (models: readonly { readonly id: string }[]) =>
-								models.map((model) => model.id).join(', ') || 'none';
+							ids = (listing: ModelListing) =>
+								listing._tag === 'Unavailable'
+									? `unavailable (${listing.reason})`
+									: listing.models.map((model) => model.id).join(', ') || 'none';
 						return [
 							'# System',
 							`connections: ${JSON.stringify(connected?.rows ?? [])}`,
 							`envoys: ${JSON.stringify(envoys?.rows ?? [])}`,
 							`envoy channels: ${JSON.stringify(channels?.rows ?? [])}`,
 							`assistant: ${JSON.stringify({ system1: agent.system1, system2: agent.system2, models: agent.models, system: { automations: agent.system.automations } })}`,
-							`System 1 models: ${ids(offered.deciders.models)}`,
+							`System 1 models: ${ids(offered.deciders)}`,
 							`System 2 and members' models: ${ids(offered.models)}`,
 							`retention: ${JSON.stringify(retention)}`,
 							`secrets: ${Object.keys(e.manifest.workspace.secrets ?? {}).join(', ') || 'none'}`,

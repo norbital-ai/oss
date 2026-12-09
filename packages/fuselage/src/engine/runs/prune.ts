@@ -85,8 +85,8 @@ export const makePruner = Effect.fn('Runs.pruning')(function* () {
 			`${tables.map((t) => `(SELECT count(*)::int FROM sel_${t})`).join(' + ')} AS selected,
 			${tables.map((t) => `(SELECT count(*)::int FROM del_${t})`).join(' + ')} AS deleted,
 			${tables.map((t) => `(SELECT count(*) FROM sel_${t}) >= ${MAX_IDS}`).join(' OR ')} AS more`);
-		// the history horizon: 256 revisions per row, never an open restore point or an erased revision
-		// ponytail: uncapped by the 10,000-row pass cap; cap it with a ctid select if a backlog ever makes this pass long
+		// the history horizon: 256 revisions per row, never an open restore point or an erased revision; a capped batch of
+		// records per pass, as the tables above
 		const pruned = yield* prune_history(db);
 		if (selected > 0 && deleted === 0)
 			return yield* Effect.fail(
@@ -96,14 +96,14 @@ export const makePruner = Effect.fn('Runs.pruning')(function* () {
 					`fuselage.prune: a pass selected ${selected} rows and deleted 0; it stops`
 				)
 			);
-		if (!more)
-			return { deleted: deleted + pruned };
+		if (!more && !pruned.more)
+			return { deleted: deleted + pruned.deleted };
 		const c = new Chain();
 		enqueue(c, [{ automation: PRUNE, input: {}, due_at: iso(now), cause: 'continue', depth: 0 }], {
 			when: `NOT EXISTS (SELECT 1 FROM sys_run WHERE automation = ${c.p(PRUNE)} AND state = 'queued')`
 		});
 		yield* nativeCommit(db.write, live.publish, c, CapturedResult);
-		return { deleted: deleted + pruned, continued: now };
+		return { deleted: deleted + pruned.deleted, continued: now };
 	});
 	/**
 	 * The first tick of a workspace-zone day (from the configured hour) reads the settings and prunes when `every_days`

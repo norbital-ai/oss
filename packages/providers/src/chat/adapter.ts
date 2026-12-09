@@ -2,7 +2,7 @@
 // verify and parse a delivery, send, and read history, using the platform's own SDK where it publishes one. Everything
 // between an adapter and the engine is `chatProvider`, so every platform stores before it acknowledges, dedupes and
 // recovers the same way. An adapter holds no unbounded state.
-import { Clock, Effect, Predicate, Schedule, Schema, Semaphore } from 'effect';
+import { Clock, Context, Effect, Predicate, Schedule, Schema, Semaphore } from 'effect';
 import type { DeliveryReport, DriverOpen, OutboundAttachment } from '@norbital-ai/host-api';
 import type { Json } from 'effect/Schema';
 import type { LinkDef, ProviderDef, ProviderText } from '../abi.ts';
@@ -224,6 +224,11 @@ export type ChatPlatform<C extends Consistency = Consistency> = C extends 'chang
 export type ChatHost = Pick<DriverOpen, 'fetch' | 'webhook_url'> & {
 	/** Host Effect Clock for deterministic Cache TTLs and timers under TestClock. */
 	readonly clock?: Clock.Clock;
+	/**
+	 * The host's services (its Clock and loggers) for work a connection forks in the background
+	 * (`Effect.runForkWith`), so it times and logs as the host does; the connection interrupts it on close.
+	 */
+	readonly context?: Context.Context<never>;
 	/** Current time in milliseconds from the host's Effect Clock (deterministic under TestClock). */
 	now?(): number;
 	receive(messages: readonly Incoming[]): Promise<void>;
@@ -335,7 +340,8 @@ export const chatProvider = (platform: ChatPlatform): ProviderDef => ({
 			| { readonly consistency: 'changes'; readonly connection: ChangesConnection }
 			| { readonly consistency: 'history'; readonly connection: HistoryConnection }
 			| { readonly consistency: 'webhook'; readonly connection: WebhookConnection };
-		const clock = yield* Clock.Clock;
+		const clock = yield* Clock.Clock,
+			context = yield* Effect.context<never>();
 		const name = (platform.name ?? platform.label ?? platform.via).en;
 		let live: Live | null = null;
 		const call = <A>(what: string, work: () => Promise<A>) =>
@@ -364,6 +370,7 @@ export const chatProvider = (platform: ChatPlatform): ProviderDef => ({
 			fetch: ctx.fetch,
 			webhook_url: ctx.webhook_url,
 			clock,
+			context,
 			now: () => clock.currentTimeMillisUnsafe(),
 			receive: store,
 			fail: (message) => ctx.status({ state: 'error', error: message })

@@ -31,7 +31,7 @@ import {
 	approvedSessionScopes,
 	callKey,
 	j,
-	modelCatalog,
+	modelListings,
 	writesOf,
 	type AgentConfig,
 	type DrainOptions,
@@ -395,7 +395,7 @@ export const makeBuildToolContext = (deps: BuildToolContextDeps) => {
 					sql(
 						`SELECT meta->'full' AS full FROM sys_message WHERE conversation = $1 AND meta ? 'full'
 					AND ((role = 'tool' AND content->>'id' = $2 AND meta->>'tag' IN ('output', 'confirm'))
-						OR (role = 'system' AND meta->>'tag' = 'note' AND meta->>'notice' = $2))
+						OR (role = 'system' AND meta->>'tag' = 'note' AND (meta->>'notice' = $2 OR meta->>'job' = $2)))
 					ORDER BY seq DESC LIMIT 1`,
 						id,
 						call
@@ -431,7 +431,7 @@ export const makeBuildToolContext = (deps: BuildToolContextDeps) => {
 			heard: queue.heard(id),
 			notify: (member, via) => store.subscribe(id, member, via),
 			preferences: store.preferences,
-			aiModels: modelCatalog(config.ai),
+			aiModels: modelListings(config.ai),
 			subagent: {
 				// a sub-agent runs detached: this turn goes on (or ends), and its report arrives as a message here;
 				// `task` names one of this conversation's to send it `prompt`, which a running turn takes at its next step

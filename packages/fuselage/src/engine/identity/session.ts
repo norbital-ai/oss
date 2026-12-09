@@ -20,13 +20,13 @@ import {
 	type TransportPort
 } from '@norbital-ai/host-api';
 import { LIMITS, type Authority } from '../contracts.ts';
-import { Clock, Effect, Layer, Option, Result, Schema } from 'effect';
+import { Cache, Clock, Duration, Effect, Exit, Layer, Option, Result, Schema } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { relations, type EngineManifest } from '../manifest.ts';
 import { TenantDb as TenantDbService, type TenantDbShape as TenantDb } from '../db/tenant-db.ts';
 import { CapturedResult, capturePiece, nativeCommit, type CommitPublication } from '../db/captured.ts';
 import { storedRowSql } from '../db/stored.ts';
-import { Activation, HostIdentity, Identity, Live, Manifest } from '../services.ts';
+import { Activation, HostIdentity, Identity, Live, Manifest, type Authenticated } from '../services.ts';
 import { catalog_of, toOwnSql } from '../access/pred.ts';
 import { Authorities } from './actor.ts';
 import { RateWindows as Windows } from '../access/rate.ts';
@@ -73,6 +73,8 @@ export type IdentityHost = {
 	crypto: SecureRandom.SecureRandom['Service'];
 	/** Bootstrap has no subscriptions; activation binds the actual live lane before admitting requests. */
 	publication: CommitPublication;
+	/** Session reads by token hash, answered again from memory (`authenticate`). */
+	readonly sessions: Cache.Cache<string, Remembered, LookupError>;
 	db: TenantDb;
 	now: Effect.Effect<Date>;
 	windows: RateWindows;
@@ -763,12 +765,24 @@ export const mergeAnonymous = Effect.fn('Fuselage.mergeAnonymous')(function* (
 const lock = (born: boolean): Lock | undefined =>
 	born ? { advisory: ['sys_user.address'] } : undefined;
 export const make_identity_host = Effect.fn('Fuselage.identityHost')(function* (
-	config: Omit<IdentityHost, 'crypto' | 'publication'>
+	config: Omit<IdentityHost, 'crypto' | 'publication' | 'sessions'>
 ) {
 	const crypto = yield* SecureRandom.SecureRandom;
 	// the host's own facility: a verb may be called outside the context that built it
 	const audit = config.audit ?? (yield* Audit);
-	const host: IdentityHost = { ...config, crypto, audit, publication: 'bootstrap' };
+	// the people-or-sessions write count a read started after, kept beside it; a failed read is never kept
+	const sessions = yield* Cache.makeWith(
+		(hash: string) =>
+			Effect.suspend(() => {
+				const stamp = host.db.identityWrites();
+				return Effect.map(lookup(host, hash), (session): Remembered => ({ stamp, session }));
+			}),
+		{
+			capacity: SESSION_MEMO_ENTRIES,
+			timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.millis(SESSION_MEMO_MS) : Duration.zero)
+		}
+	);
+	const host: IdentityHost = { ...config, crypto, audit, publication: 'bootstrap', sessions };
 	return host;
 });
 /**
@@ -776,35 +790,25 @@ export const make_identity_host = Effect.fn('Fuselage.identityHost')(function* (
  * this activation (any statement on people or sessions) applies at once.
  */
 export const SESSION_MEMO_MS = 5_000;
-/** Tokens a session memo keeps; the oldest goes first. */
+/** Tokens a session memo keeps; the least recently used goes first. */
 const SESSION_MEMO_ENTRIES = 1_024;
-type Remembered = { readonly at: number; readonly stamp: number; readonly session: Effect.Success<ReturnType<typeof lookup>> };
-const remembered = new WeakMap<TenantDb, Map<string, Remembered>>();
+/** A session read (`null`: none) and how many statements on people or sessions had finished before it. */
+type Remembered = { readonly stamp: number; readonly session: Authenticated | null };
+type LookupError = DbError | FuselageError | IdentityRefusal;
 /** The current session, read again once `SESSION_MEMO_MS` passes or a statement on people or sessions finishes. */
 export const authenticate = Effect.fn('Fuselage.authenticate')(function* (
 	h: IdentityHost,
 	token: string
 ) {
 	const hash = sha256(token),
-		now = (yield* h.now).getTime(),
-		memo = remembered.get(h.db) ?? new Map<string, Remembered>();
-	remembered.set(h.db, memo);
-	const held = memo.get(hash);
-	const session =
-		held !== undefined && held.stamp === h.db.identityWrites() && now - held.at < SESSION_MEMO_MS &&
-		(held.session === null || held.session.expiresAt > now)
-			? held.session
-			: yield* Effect.gen(function* () {
-					memo.delete(hash);
-					const stamp = h.db.identityWrites();
-					const fresh = yield* lookup(h, hash);
-					if (memo.size >= SESSION_MEMO_ENTRIES) {
-						const oldest = memo.keys().next();
-						if (!oldest.done) memo.delete(oldest.value);
-					}
-					memo.set(hash, { at: now, stamp, session: fresh });
-					return fresh;
-				});
+		now = (yield* h.now).getTime();
+	yield* Cache.invalidateWhen(
+		h.sessions,
+		hash,
+		(held) =>
+			held.stamp !== h.db.identityWrites() || (held.session !== null && held.session.expiresAt <= now)
+	);
+	const { session } = yield* Cache.get(h.sessions, hash);
 	if (session === null)
 		return yield* Effect.fail(refuse('not_member', 'No active session.'));
 	return session;
@@ -812,7 +816,7 @@ export const authenticate = Effect.fn('Fuselage.authenticate')(function* (
 const lookup = Effect.fn('Fuselage.lookup')(function* (
 	h: Pick<IdentityHost, 'db' | 'now' | 'publication'>,
 	hash: string
-) {
+): Effect.fn.Return<Authenticated | null, LookupError> {
 	const now = yield* h.now;
 	const [rows] = yield* h.db.read([
 		{

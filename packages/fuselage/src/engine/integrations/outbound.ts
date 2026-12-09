@@ -168,8 +168,18 @@ function report_delivery(m: EngineManifest, c: Chain, changed: string, event: De
 	);
 }
 
-/** A delivery report and its sync hints share the caller's captured statement, including inbound reply admission. */
-export function delivery_piece(m: EngineManifest, c: Chain, where: string, event: DeliveryEntry, extra: Obj = {}): string {
+/**
+ * A delivery report and its sync hints share the caller's captured statement, including inbound reply admission. It
+ * reaches the newest outbound message `where` names, or with `each`, every one.
+ */
+export function delivery_piece(
+	m: EngineManifest,
+	c: Chain,
+	where: string,
+	event: DeliveryEntry,
+	extra: Obj = {},
+	reach: 'newest' | 'each' = 'newest'
+): string {
 	const same = [{
 		kind: event.kind,
 		at: event.at,
@@ -179,7 +189,7 @@ export function delivery_piece(m: EngineManifest, c: Chain, where: string, event
 	const reason = 'reason' in event ? (event.reason ?? null) : null;
 	const current = c.cte('delivery_before',
 		`SELECT id, status FROM sys_message WHERE ${where} AND direction = 'outbound'
-		AND NOT coalesce(delivery, '[]'::jsonb) @> ${c.p(same)}::jsonb ORDER BY seq DESC LIMIT 1 FOR UPDATE`);
+		AND NOT coalesce(delivery, '[]'::jsonb) @> ${c.p(same)}::jsonb ${reach === 'newest' ? 'ORDER BY seq DESC LIMIT 1' : ''} FOR UPDATE`);
 	const kind = c.p(event.kind);
 	const changed = msg(c,
 		`UPDATE sys_message s SET delivery = coalesce(s.delivery, '[]'::jsonb) || jsonb_build_array(${c.p(entry(event))}::jsonb),
@@ -194,6 +204,8 @@ export function delivery_piece(m: EngineManifest, c: Chain, where: string, event
 	return changed;
 }
 const MAX_ATTEMPTS = 8;
+/** How many conversations' sends one delivery pass has in flight at once; one conversation's leave in order. */
+const SEND_CONVERSATIONS = 4;
 /** How long a row waits for a link that is down before it asks again; the link's connect (`resume`) comes first. */
 const PARKED_MS = 86_400_000;
 /** A sync's queued sends wait until its id map and acknowledgement commit, so their reports have a destination. */
@@ -505,8 +517,12 @@ function makeOutbound(cfg: OutboundConfig) {
 				exhausted = false;
 				break;
 			}
-			for (const r of claimed) {
-				const x = yield* message(r);
+			const settled = yield* Effect.forEach(
+				Map.groupBy(claimed, (r) => String(r['conversation'])),
+				([, rows]) => Effect.forEach(rows, message),
+				{ concurrency: SEND_CONVERSATIONS }
+			);
+			for (const x of settled.flat()) {
 				if (x === 'sent') sent++;
 				else if (x !== 'retry' && x !== 'lost') failed++;
 			}
@@ -521,13 +537,14 @@ function makeOutbound(cfg: OutboundConfig) {
 				now
 			)
 		]);
-		for (const r of quiet?.rows ?? [])
-			yield* record('id = $1', [r['id'] ?? null], {
-				kind: 'delivered',
-				at: now,
-				provider: 'fuselage',
-				presumed: true
-			});
+		const presumed = (quiet?.rows ?? []).flatMap((r) => (typeof r['id'] === 'string' ? [r['id']] : []));
+		if (presumed.length > 0)
+			yield* record(
+				'id IN (SELECT jsonb_array_elements_text($1::jsonb))',
+				[JSON.stringify(presumed)],
+				{ kind: 'delivered', at: now, provider: 'fuselage', presumed: true },
+				'each'
+			);
 		// a due row left here waits behind an earlier one, and that one's retry or lease decides; a run lost with its fiber
 		// comes back at boot and reaches this, so a send that never answered gets its wake without one queued before each send
 		const [next] = yield* db.read([
@@ -554,11 +571,12 @@ function makeOutbound(cfg: OutboundConfig) {
 	const record = Effect.fn('Outbound.record')(function* (
 		where: string,
 		params: readonly Json[],
-		e: DeliveryEntry
+		e: DeliveryEntry,
+		reach: 'newest' | 'each' = 'newest'
 	) {
 		const c = new Chain();
 		c.params.push(...params);
-		const changed = delivery_piece(m, c, where, e);
+		const changed = delivery_piece(m, c, where, e, {}, reach);
 		const result = yield* nativeCommit(db.write, cfg.engine.live.publish, c,
 			Schema.Struct({ ...CapturedResult.fields, n: Schema.Number }),
 			`(SELECT count(*) FROM ${changed})::int AS n`

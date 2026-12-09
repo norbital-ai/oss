@@ -148,12 +148,15 @@ export interface PageFuselage {
 	 * workspace zone, ticking only while the page is visible. Without one, a fixed snapshot taken when the page opened.
 	 */
 	clock(unit?: 'minute' | 'hour' | 'day'): PageClock;
-	/** The record's field and operation permissions for its current revision; `null` when it is absent or not readable. */
+	/**
+	 * Each record's field and operation permissions for its current revision, in `ids` order; `null` for one absent or
+	 * not readable. One request for them all; under `parent`, the parent's permission is judged once.
+	 */
 	record_capabilities<C extends string>(
 		model: Is<C, ReadableName>,
-		id: NoInfer<Id<C>>,
+		ids: readonly NoInfer<Id<C>>[],
 		parent?: RecordParentContext
-	): PageCall<RecordCapabilities | null, TransportFailed | ProtocolFailed>;
+	): PageCall<readonly (RecordCapabilities | null)[], TransportFailed | ProtocolFailed>;
 	/** Whether deleting these records would commit (`allow`), be held for approval (`approve`) or be refused (`refuse`), in one read. */
 	delete_verdict<C extends string>(
 		model: Is<C, ReadableName>,

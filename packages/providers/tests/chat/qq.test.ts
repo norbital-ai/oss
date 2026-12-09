@@ -223,6 +223,21 @@ describe('QQ', () => {
 			});
 		})
 	);
+	it.live('a send QQ answers with a body that is not JSON is never taken as delivered', () =>
+		Effect.gen(function* () {
+			let garbled = false;
+			yield* platformApi((call) =>
+				garbled && call.url.endsWith('/messages')
+					? new Response('<html>busy</html>', { status: 200 })
+					: answer(call)
+			);
+			const h = yield* connected(qq, settings);
+			garbled = true;
+			const error = yield* Effect.flip(required(h.link.send)({ to: 'c2c:U1', text: 'Hello' }, []));
+			expect(error).toMatchObject({ _tag: 'ProviderUnavailable', status: 502 });
+			expect(error.message).toContain('QQ send response was not JSON');
+		})
+	);
 	it.live('a test message goes to the person', () =>
 		Effect.gen(function* () {
 			const api = yield* platformApi(answer);

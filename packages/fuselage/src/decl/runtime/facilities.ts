@@ -173,12 +173,18 @@ export interface Unschedule {
 }
 
 // ── notices: one shape for `ctx.notify`, approval effects included ──
-/** Whom a notice goes to: a team's members, one member, or a policy's holders. */
+/**
+ * Whom a notice goes to: a team's members, one member, or a policy's holders. A team or policy never reaches the member
+ * whose action raised the notice: the writer whose write ran the model effect, or the person who started or called the
+ * automation; a run either schedules keeps them. `{ user }` reaches whomever it names, that member included: name them
+ * to tell them on purpose. A run the system started (a cron, a time or write trigger) leaves no one out.
+ */
 export type Recipient = { team: Id<'sys_team'> } | { user: Id<'sys_user'> } | { policy: PolicyName };
 /**
  * A model effect's approval roles: the request's `'requester'` or the current step's `'approvers'` (teams and users),
  * resolved only in an approval event (`ctx.event.kind === 'approval'`). `'approvers'` resolves at delivery against
- * active staff, leaves out the requester, and sends nothing once the request has closed.
+ * active staff, leaves out the requester, and sends nothing once the request has closed. Both resolve to members by
+ * name, so neither leaves out the member who raised the notice: `'requester'` reaches the requester on their own move.
  */
 export type ApprovalRecipient = 'requester' | 'approvers';
 /**
@@ -228,7 +234,10 @@ export type Notice<To = Recipient> = {
 	title: string;
 	/** Optional plain text body, shown in the inbox, push notification, transactional email and `via` channels. */
 	description?: string;
-	/** Target recipients: `{ user }`, `{ team }`, `{ policy }` (and `'requester'` / `'approvers'` in approval effects). */
+	/**
+	 * Target recipients: `{ user }`, `{ team }`, `{ policy }` (and `'requester'` / `'approvers'` in approval effects). A
+	 * team or policy leaves out the member whose action raised the notice (`Recipient`).
+	 */
 	to: readonly To[];
 	/**
 	 * The channels beyond the inbox and push: `'email'` (the host's transactional mail) and active workspace-owned
@@ -246,7 +255,7 @@ export type Notice<To = Recipient> = {
 /**
  * `ctx.notify`: queues notices, delivered after the current write commits; a notice never delays or fails the write.
  * Automations notify under their declared `policies`; model effects notify as the writer, after a committed write or
- * approval move.
+ * approval move. A team or policy recipient leaves out the member whose action raised the notice (`Recipient`).
  *
  * Inbox notices fan out to live views and push subscriptions (`fuselage.push`); `via: ['email']` adds transactional email
  * (`fuselage.mail`, the host's `mail` transport). `messages` returns the `sys_message` ids queued for any `via` conversation

@@ -180,7 +180,15 @@ const REGISTRY = (): readonly Private[] => [
 		rank: 'table',
 		why: "a member's transactional notification channel (email or SMS) and whether approval alerts reach them (on unless turned off)",
 		sql: [
-			`create table if not exists fus_notification_preferences (member text primary key references sys_user(id) on delete cascade, channel text not null default 'email' check (channel in ('email', 'sms')), approvals boolean not null default false, updated_at timestamptz not null default now())`
+			`create table if not exists fus_notification_preferences (member text primary key references sys_user(id) on delete cascade, channel text not null default 'email' check (channel in ('email', 'sms')), approvals boolean not null default true, updated_at timestamptz not null default now())`,
+			// once, while the column still defaults off: alerts were opt-in then, so a stored `false` was that default
+			`do $$ begin
+	if (select pg_get_expr(d.adbin, d.adrelid) from pg_attrdef d join pg_attribute a on a.attrelid = d.adrelid and a.attnum = d.adnum
+		where d.adrelid = 'fus_notification_preferences'::regclass and a.attname = 'approvals') = 'false' then
+		update fus_notification_preferences set approvals = true where not approvals;
+		alter table fus_notification_preferences alter column approvals set default true;
+	end if;
+end $$`
 		]
 	},
 	{

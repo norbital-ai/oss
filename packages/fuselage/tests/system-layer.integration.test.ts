@@ -421,17 +421,19 @@ describe('sys_integration: ordinary acts and the engine transform', () => {
 				).toMatchObject({ kind: 'refused', code: 'not_found' });
 				// a native form (the shell's instance sheet) reads the same allowlist and grants as advice;
 				// the record is the one the caller's read arm (`owner = actor`) reached
-				const row = (_c: string, id: string) =>
-					db
-						.one(Instance, {
-							text: `select id, integration, name, owner, active, configuration, revision from sys_integration where id = $1 and owner = $2`,
-							params: [id, ada]
-						})
-						.pipe(Effect.map(Option.getOrNull));
-				const advice = yield* record_capabilities(
+				const row = (_c: string, ids: readonly string[]) =>
+					Effect.forEach(ids, (id) =>
+						db
+							.one(Instance, {
+								text: `select id, integration, name, owner, active, configuration, revision from sys_integration where id = $1 and owner = $2`,
+								params: [id, ada]
+							})
+							.pipe(Effect.map(Option.getOrNull))
+					);
+				const [advice] = yield* record_capabilities(
 					{ manifest: m, db },
 					'sys_integration',
-					mine,
+					[mine],
 					caller,
 					{ now: NOW, today: TODAY, tz: 'UTC' },
 					row
@@ -453,12 +455,12 @@ describe('sys_integration: ordinary acts and the engine transform', () => {
 					yield* record_capabilities(
 						{ manifest: m, db },
 						'sys_integration',
-						'mail',
+						['mail'],
 						caller,
 						{ now: NOW, today: TODAY, tz: 'UTC' },
 						row
 					)
-				).toBeNull();
+				).toEqual([null]);
 			}).pipe(Effect.provide(SystemFixtureLive), Effect.scoped)
 	);
 });

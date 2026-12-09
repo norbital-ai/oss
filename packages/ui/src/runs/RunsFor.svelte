@@ -4,7 +4,7 @@ The latest runs of one automation matching `where`, newest first, each with its 
 -->
 <script lang="ts" module>
 	import type { UiContext } from '../client/contract.js';
-	import type { Json } from '../client/contract.js';
+	import type { RunsWhere } from '../client/contract.js';
 	/** The latest runs of one automation that match `where` (e.g. those started for a record), newest first. */
 	export type RunsForProps = {
 		/** The page context. */
@@ -13,8 +13,8 @@ The latest runs of one automation matching `where`, newest first, each with its 
 		automation: string;
 		/** Names the automation (else its catalog label `automations.<key>.label`, else its name in words). */
 		title?: string;
-		/** Which runs: a `Where` over their row. */
-		where?: Json;
+		/** Which runs: one by `id`, a `status`, or those started with exactly this `input` (checked by the host). */
+		where?: RunsWhere;
 		/** How many runs at most (default 5). */
 		limit?: number;
 	};

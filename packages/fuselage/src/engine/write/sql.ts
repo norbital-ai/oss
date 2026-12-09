@@ -23,6 +23,9 @@ export const GATED = 'EXISTS (SELECT 1 FROM idem)';
  * One in-app notice per active staff recipient (marked `email` when the notice asked for it), plus one external delivery
  * row per `via` connection. `rows` are
  * `noticeRows`' (engine/notifications/notify.ts): `to` is the expanded recipient list, `attachments` the notice's files.
+ * A team or policy recipient never reaches a row's `skip`, the member whose action raised it; a `{ user }` one does. Each
+ * connection row keeps `skip` beside its recipients, for its delivery (`notice_sends`); email, SMS and push send each
+ * member's inbox row, so they reach only whom the inbox reached.
  */
 export const noticeInsert = (
 	c: Chain,
@@ -40,7 +43,7 @@ export const noticeInsert = (
 		c.cte(
 			`${name}_source`,
 			`SELECT * FROM jsonb_to_recordset(${c.p(rows)}::jsonb)
-		AS v(id text, "to" jsonb, via jsonb, email boolean, sms boolean, title text, body text, link jsonb, once text, attachments jsonb)`
+		AS v(id text, "to" jsonb, via jsonb, email boolean, sms boolean, title text, body text, link jsonb, once text, attachments jsonb, skip text)`
 		),
 		c.cte(
 			`${name}_to`,
@@ -51,11 +54,12 @@ export const noticeInsert = (
 		v.title, v.body, v.link, v.once || ':' || mem.id AS once, v.attachments
 	FROM ${name}_source v LEFT JOIN LATERAL (SELECT u.id FROM sys_user u
 		WHERE u.active AND u.kind = 'staff' AND EXISTS (SELECT 1 FROM jsonb_array_elements(v."to") r
-			WHERE r->>'user' = u.id OR (r->>'team' = ANY(${direct}) AND ${policies}::jsonb ? (r->>'team'))
+			WHERE r->>'user' = u.id OR (u.id IS DISTINCT FROM v.skip AND ((r->>'team' = ANY(${direct}) AND ${policies}::jsonb ? (r->>'team'))
 				OR EXISTS (SELECT 1 FROM jsonb_each(${policies}::jsonb) s
 					WHERE s.key = ANY(${direct}) AND s.value ? (r->>'policy'))
-				OR (u.signup AND ${c.p(signup)}::jsonb ? (r->>'policy')))) mem ON true
-	UNION ALL SELECT v.id || ':' || ch, v.id, jsonb_build_object('channel', ch, 'recipients', v."to"), NULL::text,
+				OR (u.signup AND ${c.p(signup)}::jsonb ? (r->>'policy')))))) mem ON true
+	UNION ALL SELECT v.id || ':' || ch, v.id, jsonb_build_object('channel', ch, 'recipients', v."to")
+			|| CASE WHEN v.skip IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('skip', v.skip) END, NULL::text,
 		v.title, v.body, v.link, v.once || ':' || ch, v.attachments
 	FROM ${name}_source v CROSS JOIN LATERAL jsonb_array_elements_text(v.via) ch`
 		),

@@ -318,34 +318,49 @@ A related-record grid with explicit child operations, original revisions and par
 		owner.revision !== undefined
 			? { model: of, id: owner.spec.target.id, relation, revision: owner.revision }
 			: undefined;
-	function permissions(entry: Draft, row: Row): void {
-		if (fuselage.record_capabilities === undefined) return;
-		const request = ++entry.request;
-		entry.form.expect_capabilities();
+	/** Every listed row's permissions in one request; an answer applies only to rows not asked again since. */
+	function permissions(shown: readonly { entry: Draft; row: Row }[]): void {
+		if (fuselage.record_capabilities === undefined || shown.length === 0) return;
+		const asked = shown.map(({ entry, row }) => {
+			entry.form.expect_capabilities();
+			return { entry, row, request: ++entry.request };
+		});
 		fork(
-			fuselage.record_capabilities(model, row.id, parentContext()).pipe(
-				Effect.tap((value) =>
-					Effect.sync(() => {
-						if (request !== entry.request) return;
-						if (
-							value !== null &&
-							(value.id !== row.id || value.model !== model || value.revision !== row['revision'])
-						) {
-							notice = { kind: 'error', message: text.conflict };
-							return;
-						}
-						entry.form.capabilities = value;
-					})
+			fuselage
+				.record_capabilities(
+					model,
+					asked.map(({ row }) => row.id),
+					parentContext()
 				)
-			),
+				.pipe(
+					Effect.tap((values) =>
+						Effect.sync(() => {
+							for (const [index, { entry, row, request }] of asked.entries()) {
+								if (request !== entry.request) continue;
+								const value = values[index];
+								if (
+									value !== null &&
+									(value.id !== row.id ||
+										value.model !== model ||
+										value.revision !== row['revision'])
+								) {
+									notice = { kind: 'error', message: text.conflict };
+									continue;
+								}
+								entry.form.capabilities = value;
+							}
+						})
+					)
+				),
 			() => {
-				if (request === entry.request)
+				if (asked.some(({ entry, request }) => request === entry.request))
 					notice = { kind: 'error', message: msg(fuselage, 'record.permissionsFailed') };
 			}
 		);
 	}
 
 	changes([() => rows, () => owner?.capabilities?.revision, () => owner?.revision], () => {
+		const shown: { entry: Draft; row: Row }[] = [];
 		for (const row of rows) {
 			const key = row.id,
 				entry = drafts.get(key) ?? make(row, false);
@@ -361,8 +376,9 @@ A related-record grid with explicit child operations, original revisions and par
 					? { ...entry, removed: removal.action }
 					: entry
 			);
-			void permissions(entry, row);
+			shown.push({ entry, row });
 		}
+		permissions(shown);
 	});
 	changes(
 		() => activeEdit,
@@ -687,7 +703,7 @@ A related-record grid with explicit child operations, original revisions and par
 				const capabilities =
 					fuselage.record_capabilities === undefined
 						? undefined
-						: yield* fuselage.record_capabilities(model, selected, parentContext());
+						: (yield* fuselage.record_capabilities(model, [selected], parentContext()))[0];
 				if (!active) return;
 				if (
 					capabilities !== undefined &&

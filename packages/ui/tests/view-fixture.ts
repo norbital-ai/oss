@@ -67,12 +67,15 @@ export type ReadOptions = typeof ReadOptions.Type;
 export const everyRow = (options: ReadOptions) => options.limit === READ_LIMIT;
 export type ViewScript = {
 	read(model: string, options: ReadOptions): ReadReply;
-	/** A read of one record by id (`where: { id: { eq } }`): its row or null, its sub-layers by path below the root. */
+	/**
+	 * A read of one record by id (`where: { id: { eq } }`): its row or null, its sub-layers by path below the root, and
+	 * the output it reads through (absent: the view output).
+	 */
 	get(
 		model: string,
 		id: string,
 		layers?: Readonly<Record<string, Json>>,
-		options?: { as_of?: string; fields?: readonly string[] }
+		options?: { as_of?: string; fields?: readonly string[]; output?: string }
 	): ReadReply;
 	aggregate(model: string, options: ReadOptions): ReadReply;
 	history(model: string, id: string, options?: Readonly<Record<string, Json>>): ReadReply;
@@ -197,7 +200,8 @@ export async function viewFixture(extra: Partial<ViewScript> = {}) {
 			}
 			const row = await script.get(root, id, nested, {
 				...(input.as_of === undefined ? {} : { as_of: input.as_of }),
-				...(input.fields === undefined ? {} : { fields: input.fields })
+				...(input.fields === undefined ? {} : { fields: input.fields }),
+				...(input.output === undefined ? {} : { output: input.output })
 			});
 			if (row instanceof Response) return row;
 			answer[root] = projectPage(output, root, layer, { rows: row === null ? [] : [row], next: null, total: row === null ? 0 : 1 });
@@ -219,9 +223,8 @@ export async function viewFixture(extra: Partial<ViewScript> = {}) {
 			}
 		},
 		act: (body, key) => script.act(body, key),
-		capabilities: (params: URLSearchParams) => {
-			const model = strings(params.get('model')),
-				id = strings(params.get('id'));
+		capabilities: (params: URLSearchParams, id: string) => {
+			const model = strings(params.get('model'));
 			const parent = params.has('parent_model')
 				? {
 						model: strings(params.get('parent_model')),

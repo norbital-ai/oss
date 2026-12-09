@@ -10,6 +10,7 @@ import { capturePiece } from '../db/captured.ts';
 import { storedInstant } from '@norbital-ai/host-api';
 
 import type { Chain } from '../write/sql.ts';
+import type { RunsWhere } from '../../protocol/reads.ts';
 import { RunAttempt, RunError } from './attempt.ts';
 
 /** A queued or running run still owns work; only its eventual settlement completes a watcher. */
@@ -19,7 +20,8 @@ export const runPending = (state: string): boolean =>
 /**
  * Native run captures include the same timestamp and trigger-name projection as an authorized read, without the input:
  * an effect's input holds its write's whole images, and one statement over many runs would hold each twice in one
- * value. A runs view reads a run its image cannot show again (`fetch`).
+ * value. A runs view shows a run's brief or summary view from its image (`RunImageRow`) and reads a full one, which shows
+ * the input, again (`fetch`).
  */
 export const runPiece = (c: Chain, name: string, statement: string, options: { readonly returning?: string } = {}): string =>
 	capturePiece(c, name, 'sys_run', statement, { ...options, image: (alias) =>
@@ -53,7 +55,8 @@ export const RowSchema = Schema.Struct({
 	progress: Schema.optionalKey(Schema.Json)
 });
 export type Row = typeof RowSchema.Type;
-export const RunViewRow = Schema.Struct({
+/** A run as its captured image holds it (`runPiece`): every column a runs view shows but its input. */
+export const RunImageRow = Schema.Struct({
 	id: Schema.String,
 	automation: Schema.String,
 	cause: RunCause,
@@ -66,12 +69,14 @@ export const RunViewRow = Schema.Struct({
 	error: Schema.NullOr(RunError),
 	attempts: Schema.Number,
 	results: Schema.Array(RunAttempt),
-	input: Schema.Json,
 	actor: Schema.NullOr(Schema.String),
 	starter: Schema.NullOr(HolderSchema),
 	trigger: Schema.NullOr(RunTriggerSchema),
 	trigger_name: Schema.NullOr(Schema.String)
 });
+export type RunImageRow = typeof RunImageRow.Type;
+/** A run as a runs read selects it (`RUN_VIEW_COLUMNS`): its image and its input. */
+export const RunViewRow = Schema.Struct({ ...RunImageRow.fields, input: Schema.Json });
 export type RunViewRow = typeof RunViewRow.Type;
 /** Actual output and authorization columns for a stored automation-file candidate. */
 export const RunOutputRow = Schema.Struct({
@@ -143,81 +148,77 @@ export type RunView =
 	  });
 export const RUN_VIEW_COLUMNS = `id, automation, cause, state, due_at::text AS due_at, started_at::text AS alive_at, progress, output, error, attempts, results, input, actor, starter, trigger,
 	(SELECT coalesce(u.name, u.email) FROM sys_user u WHERE u.id::text = coalesce(trigger->'actor'->>'id', trigger->'actor'->>'member')) AS trigger_name`;
-const triggerView = (row: RunViewRow): RunTriggerView | null => {
-	if (row.trigger?.kind === 'person')
-		return {
-			kind: 'person',
-			ref: actor_ref(row.trigger.actor),
-			name: row.trigger_name,
-			...(row.trigger.agent === undefined ? {} : { agent: row.trigger.agent })
-		};
-	if (
-		row.trigger === null &&
-		row.automation === 'agent.turn' &&
-		typeof row.input === 'object' &&
-		row.input !== null &&
-		!Array.isArray(row.input) &&
-		'conversation' in row.input &&
-		typeof row.input.conversation === 'string'
-	)
-		return {
-			kind: 'system',
-			cause: 'schedule',
-			key: null,
-			at: storedInstant(row.due_at),
-			by: { conversation: row.input.conversation }
-		};
-	return row.trigger;
-};
-export function run_view(authority: Authority, row: RunViewRow, brief = false): RunView | null {
-	const base: RunViewBase = {
-		id: row.id,
-		automation: row.automation,
-		cause: row.cause,
-		trigger: triggerView(row),
-		status: row.state,
-		due_at: storedInstant(row.due_at),
-		alive_at: row.state === 'running' && row.alive_at !== null ? storedInstant(row.alive_at) : null,
-		progress: (() => {
-			const p = row.progress;
-			if (typeof p !== 'object' || p === null || Array.isArray(p) || !Object.hasOwn(p, '$scan'))
-				return p;
-			const entries = Object.entries(p).filter(([k]) => k !== '$scan');
-			return entries.length === 0 ? null : Object.fromEntries(entries);
-		})(),
-		attempt_count: row.attempts
-	};
-	if (canInspectRun(authority, row))
-		return brief
-			? { ...base, detail: 'brief', error: row.error }
-			: {
-					...base,
-					detail: 'full',
-					error: row.error,
-					...(row.output === null ? {} : { result: row.output }),
-					input: row.input,
-					attempts: row.results
-				};
+const triggerView = (row: RunImageRow): RunTriggerView | null =>
+	row.trigger?.kind === 'person'
+		? {
+				kind: 'person',
+				ref: actor_ref(row.trigger.actor),
+				name: row.trigger_name,
+				...(row.trigger.agent === undefined ? {} : { agent: row.trigger.agent })
+			}
+		: row.trigger;
+const viewBase = (row: RunImageRow): RunViewBase => ({
+	id: row.id,
+	automation: row.automation,
+	cause: row.cause,
+	trigger: triggerView(row),
+	status: row.state,
+	due_at: storedInstant(row.due_at),
+	alive_at: row.state === 'running' && row.alive_at !== null ? storedInstant(row.alive_at) : null,
+	progress: (() => {
+		const p = row.progress;
+		if (typeof p !== 'object' || p === null || Array.isArray(p) || !Object.hasOwn(p, '$scan'))
+			return p;
+		const entries = Object.entries(p).filter(([k]) => k !== '$scan');
+		return entries.length === 0 ? null : Object.fromEntries(entries);
+	})(),
+	attempt_count: row.attempts
+});
+/**
+ * What `authority` sees of `row` short of its input: `full` when its full view is theirs (that shows the input), else the
+ * brief or summary view, or `null` when they see nothing of it.
+ */
+function shortView(authority: Authority, row: RunImageRow, brief: boolean): RunView | 'full' | null {
+	if (canInspectRun(authority, row)) return brief ? { ...viewBase(row), detail: 'brief', error: row.error } : 'full';
 	return row.actor === actor_ref(authority.actor)
-		? { ...base, detail: 'summary', error: row.error === null ? null : { code: row.error.code } }
+		? { ...viewBase(row), detail: 'summary', error: row.error === null ? null : { code: row.error.code } }
 		: null;
 }
+export function run_view(authority: Authority, row: RunViewRow, brief = false): RunView | null {
+	const view = shortView(authority, row, brief);
+	return view !== 'full'
+		? view
+		: {
+				...viewBase(row),
+				detail: 'full',
+				error: row.error,
+				...(row.output === null ? {} : { result: row.output }),
+				input: row.input,
+				attempts: row.results
+			};
+}
 /** The list's admission matches its SQL head before applying per-row result visibility. */
+const listable = (authority: Authority, row: RunImageRow): boolean =>
+	authority.actor.kind === 'member' &&
+	(authority.admin || row.actor === actor_ref(authority.actor) || visible_run_names(authority).includes(row.automation));
 export function listedRun(authority: Authority, row: RunViewRow, brief = false): RunView | null {
-	if (
-		authority.actor.kind !== 'member' ||
-		(!authority.admin &&
-			row.actor !== actor_ref(authority.actor) &&
-			!visible_run_names(authority).includes(row.automation))
-	)
-		return null;
-	return run_view(authority, row, brief);
+	return listable(authority, row) ? run_view(authority, row, brief) : null;
+}
+/**
+ * A runs list's row from a run's captured image: `undefined` when only a read of the run shows it to `authority` (its
+ * full view holds the input, which no image does).
+ */
+export function listedImage(authority: Authority, row: RunImageRow, brief: boolean): RunView | null | undefined {
+	if (!listable(authority, row)) return null;
+	const view = shortView(authority, row, brief);
+	return view === 'full' ? undefined : view;
 }
 /**
  * The runs list (the `runs` read: the command center's Automations, `fuselage.runs`): an administrator sees every run; a
  * member (staff or external) the runs of automations they hold and the runs they caused, each as their run grants let them read
  * it (status, progress and the error code only for a run they merely caused). `automation` narrows the list to one
- * automation; `id` to one run.
+ * automation; `id` to one run; `match` to the runs it matches, before `limit` counts them (`by_automation_due` walks one
+ * automation's runs newest first and stops at the `limit`th match).
  */
 export const runList = Effect.fn('Runs.list')(function* (
 	db: TenantDbShape,
@@ -225,20 +226,30 @@ export const runList = Effect.fn('Runs.list')(function* (
 	limit: number = 100,
 	automation?: string,
 	id?: string,
-	brief: boolean = false
+	brief: boolean = false,
+	match?: RunsWhere
 ) {
 	const a = auth.actor;
 	if (a.kind !== 'member') return [];
+	// an input condition holds only where `canInspectRun` shows the input: the same test over the row's columns
 	const rows = yield* db.rows(RunViewRow, {
 		text: `SELECT ${RUN_VIEW_COLUMNS} FROM sys_run
 		WHERE ($1 OR actor = $2 OR automation IN (SELECT jsonb_array_elements_text($3::jsonb))) AND ($4::text IS NULL OR automation = $4) AND ($5::text IS NULL OR id = $5)
-		ORDER BY due_at DESC, id COLLATE "C" DESC LIMIT ${Math.min(Math.max(1, limit), 500)}`,
+		AND ($6::text IS NULL OR id = $6) AND ($7::text IS NULL OR state = $7)
+		AND ($8::jsonb IS NULL OR (input = $8::jsonb AND (
+			($1 OR automation IN (SELECT jsonb_array_elements_text($3::jsonb)) OR starter->'actor' = $9::jsonb) AND (cause <> 'effect' OR $1)
+			OR (cause = 'start' AND actor = $2))))
+		ORDER BY sys_run.due_at DESC, id COLLATE "C" DESC LIMIT ${Math.min(Math.max(1, limit), 500)}`,
 		params: [
 			auth.admin,
 			actor_ref(a),
 			JSON.stringify(visible_run_names(auth)),
 			automation ?? null,
-			id ?? null
+			id ?? null,
+			match?.id?.eq ?? null,
+			match?.status?.eq ?? null,
+			match?.input === undefined ? null : JSON.stringify(match.input.eq),
+			JSON.stringify(a)
 		]
 	});
 	return rows.flatMap((row) => listedRun(auth, row, brief) ?? []);

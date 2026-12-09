@@ -65,6 +65,12 @@ describe('what a generation owes its database', () => {
 			const { db } = world();
 			yield* db.write({ text: 'INSERT INTO sys_config VALUES (1)', params: [] });
 			expect(db.identityWrites()).toBe(0);
+			// a notice reads its recipients from sys_user and writes none
+			yield* db.write({
+				text: 'INSERT INTO sys_notification (member) SELECT u.id FROM sys_user u WHERE u.active',
+				params: []
+			});
+			expect(db.identityWrites()).toBe(0);
 			yield* db.write({ text: 'UPDATE "sys_user" SET admin = false', params: [] });
 			expect(db.identityWrites()).toBe(1);
 			yield* db.transaction({ statements: [{ text: 'DELETE FROM sys_session', params: [] }] });

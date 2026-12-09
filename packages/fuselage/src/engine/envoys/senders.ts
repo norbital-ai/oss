@@ -10,29 +10,48 @@ import type { TenantDbShape as TenantDb } from '../db/tenant-db.ts';
 import { ancestors, teamGraph } from '../identity/graph.ts';
 import { memberTeams } from '../identity/teams.ts';
 import { canonicalHandle } from '../integrations/scope.ts';
-/** A handle kind's member column in SQL, in its canonical form (the same rule as `canonicalHandle`). */
+/**
+ * A handle kind's member column in SQL, in its canonical form (the same rule as `canonicalHandle`): an email by its
+ * `lower(email)` index (a stored address holds no whitespace), a phone by its `phone_key` index (the number's digits), as
+ * sign-in finds them.
+ */
 const CANONICAL: {
 	readonly [K in HandleKind]: string;
 } = {
-	email: `lower(trim(u.email))`,
-	phone: `regexp_replace(split_part(split_part(ltrim(u.phone, '@'), '@', 1), ':', 1), '\\D', '', 'g')`,
+	email: `lower(u.email)`,
+	phone: `u.phone_key`,
 	telegram: `lower(trim(split_part(ltrim(u.telegram, '@'), '@', 1)))`,
 	slack: `lower(trim(split_part(ltrim(u.slack, '@'), '@', 1)))`,
 	discord: `lower(trim(split_part(ltrim(u.discord, '@'), '@', 1)))`
 };
-/** The active member one registered handle names, or `null` (unknown, ambiguous, or unidentifiable). */
-export const memberByHandle = Effect.fn('Agents.memberByHandle')(function* (
+/**
+ * The active member each of `handles` names, keyed by the handle as given; one unknown, ambiguous or unidentifiable names
+ * none. One statement for them all.
+ */
+export const membersByHandle = Effect.fn('Agents.membersByHandle')(function* (
 	db: TenantDb,
 	kind: HandleKind | null,
-	handle: string
+	handles: readonly string[]
 ) {
-	const canonical = canonicalHandle(kind, handle);
-	if (kind === null || canonical === '') return null;
+	const named = new Map<string, string>();
+	if (kind === null) return named;
+	const keys = new Map(handles.map((handle) => [handle, canonicalHandle(kind, handle)]));
+	const canonicals = [...new Set([...keys.values()].filter((key) => key !== ''))];
+	if (canonicals.length === 0) return named;
 	const rows = yield* db.rows(
-		Schema.Struct({ id: Schema.String }),
-		sql(`SELECT u.id FROM sys_user u WHERE u.active AND ${CANONICAL[kind]} = $1 LIMIT 2`, canonical)
+		Schema.Struct({ id: Schema.String, key: Schema.String }),
+		sql(
+			`SELECT u.id, ${CANONICAL[kind]} AS key FROM sys_user u
+			WHERE u.active AND ${CANONICAL[kind]} = ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))`,
+			JSON.stringify(canonicals)
+		)
 	);
-	return rows.length === 1 ? (rows[0]?.id ?? null) : null;
+	const members = Map.groupBy(rows, (row) => row.key);
+	for (const [handle, key] of keys) {
+		const [only, ...others] = members.get(key) ?? [];
+		if (only !== undefined && others.length === 0) named.set(handle, only.id);
+	}
+	return named;
 });
 
 export type DirectoryMatches = {
@@ -66,7 +85,7 @@ export const directoryMatchesForHandles = Effect.fn('Agents.directoryMatchesForH
 			...(workspace.memberships === undefined ? [] : [now])
 		)
 	);
-	// Ambiguous handles (2+ active members sharing one handle) match nobody, matching `memberByHandle`.
+	// Ambiguous handles (2+ active members sharing one handle) match nobody, matching `membersByHandle`.
 	const counts = new Map<string, number>();
 	for (const row of rows) counts.set(row.key, (counts.get(row.key) ?? 0) + 1);
 	const matched = rows.filter((row) => counts.get(row.key) === 1);

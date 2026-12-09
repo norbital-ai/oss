@@ -4,7 +4,7 @@
 // send goes out as a message of the bot's own, which QQ limits.
 import { loadToken, tokenCache } from '../token.ts';
 import { Cache, Clock, Duration, Effect, Option, Schema } from 'effect';
-import { download as downloadFile } from '../http.ts';
+import { decodeJson, download as downloadFile } from '../http.ts';
 import { createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 import type { ChatConnection, ChatPlatform, Incoming } from '../adapter.ts';
 import { PlatformError, Unverified, nothing } from '../adapter.ts';
@@ -136,18 +136,6 @@ export const qq: ChatPlatform<'webhook'> = {
 				type: 'pkcs8'
 			}),
 			publicKey = createPublicKey(privateKey);
-		const readJsonFallback = (response: Response, what: string): Promise<unknown> =>
-			Effect.runPromise(
-				Effect.tryPromise({
-					try: (): Promise<unknown> => response.json(),
-					catch: (cause) => cause
-				}).pipe(
-					Effect.tapError((cause) =>
-						Effect.logWarning(`[providers] QQ ${what} response was not JSON`, cause)
-					),
-					Effect.orElseSucceed(() => ({}))
-				)
-			);
 		const tokens = await Effect.runPromise(
 			tokenCache(
 				() =>
@@ -157,13 +145,16 @@ export const qq: ChatPlatform<'webhook'> = {
 							headers: { 'content-type': 'application/json' },
 							body: JSON.stringify({ appId, clientSecret })
 						});
-						const answer = await Schema.decodeUnknownPromise(
+						const answer = await decodeJson(
 							Schema.Struct({
 								access_token: Schema.optionalKey(Schema.String),
 								expires_in: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number])),
 								message: Schema.optionalKey(Schema.String)
-							})
-						)(await readJsonFallback(response, 'token'));
+							}),
+							response,
+							'QQ token answer was malformed',
+							'QQ token response was not JSON'
+						);
 						if (answer.access_token === undefined)
 							throw new PlatformError(
 								answer.message ?? 'QQ refused the app credentials',
@@ -244,13 +235,16 @@ export const qq: ChatPlatform<'webhook'> = {
 						body: JSON.stringify({ content: text, msg_type: 0, ...answers })
 					}
 				);
-				const sent = await Schema.decodeUnknownPromise(
+				const sent = await decodeJson(
 					Schema.Struct({
 						id: Schema.optionalKey(Schema.String),
 						code: Schema.optionalKey(Schema.Number),
 						message: Schema.optionalKey(Schema.String)
-					})
-				)(await readJsonFallback(response, 'send'));
+					}),
+					response,
+					'QQ send answer was malformed',
+					'QQ send response was not JSON'
+				);
 				if (!response.ok || (sent.code ?? 0) !== 0)
 					throw new PlatformError(
 						sent.message ?? `QQ answered ${response.status}`,

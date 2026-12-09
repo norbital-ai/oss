@@ -147,8 +147,8 @@ const READ_METHODS = [
  * `transcript` (`a: [conversation]`) and `conversations` (`a: []`, the member's own; `a: [{ archived: true }]` the archived
  * ones) are the agent panel's. `{ scope: 'workspace', id?, archived? }` is administrator inspection of all members'
  * in-app sessions and other readable AI transcripts; without `archived` it includes both lists. Reads are authorized
- * for both `/live` and `/q`. `runs` (`a: [{ automation?, id?, limit?, brief? }]`) is the runs
- * the caller may see, live through `sys_run` changes.
+ * for both `/live` and `/q`. `runs` (`a: [{ automation?, id?, limit?, brief?, where? }]`, `where` a
+ * `RunsWhere`) is the runs the caller may see, live through `sys_run` changes.
  */
 export const WireRead = Schema.Struct({
 	m: Schema.Literals(READ_METHODS),

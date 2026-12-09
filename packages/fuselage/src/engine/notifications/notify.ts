@@ -87,6 +87,8 @@ export type NoticeInsert = {
 	/** The dedupe key: the author's `once`, else the notice's own id, so a retried run inserts nothing twice. */
 	once: string;
 	attachments: readonly Attachment[];
+	/** The member whose action raised the notice: a team or policy recipient never reaches them, a `{ user }` one does. */
+	skip?: string;
 };
 export type NoticeContext = {
 	readonly manifest: EngineManifest;
@@ -97,6 +99,8 @@ export type NoticeContext = {
 	/** An approval event's requester and current approvers; elsewhere `'requester'` and `'approvers'` reach nobody. */
 	readonly approval?:
 		{ readonly requester: string | null; readonly approvers: typeof ApprovalRecipients.Type } | undefined;
+	/** The member whose action raised the notices (`NoticeInsert.skip`); none when the system raised them. */
+	readonly skip?: string | undefined;
 };
 
 /** Notices as an author returns them (one or a list) → `noticeInsert` rows, recipients expanded and checked. */
@@ -190,7 +194,8 @@ export const noticeRows = Effect.fn('Fuselage.noticeRows')(function* (
 			body: notice.description ?? null,
 			link: notice.link ?? ctx.link ?? null,
 			once: notice.once ?? id,
-			attachments: notice.attachments ?? []
+			attachments: notice.attachments ?? [],
+			...(ctx.skip === undefined ? {} : { skip: ctx.skip })
 		});
 	}
 	return rows;
@@ -259,7 +264,9 @@ const StoredAddressee = Schema.Union([
 ]);
 const StoredRecipient = Schema.Struct({
 	channel: Schema.String,
-	recipients: Schema.Array(StoredAddressee)
+	recipients: Schema.Array(StoredAddressee),
+	/** The member whose action raised the notice, whom its team and policy recipients do not include (`noticeInsert`). */
+	skip: Schema.optionalKey(Schema.String)
 });
 const StoredAttachments = Schema.Array(Schema.Union([FileLink, Document]));
 
@@ -315,10 +322,11 @@ export const notice_sends = Effect.fn('Fuselage.noticeSends')(function* (
 			list.some((r) =>
 				'user' in r
 					? r.user === u.id
-					: 'team' in r
-						? u.teams.includes(r.team)
-						: u.teams.some((team) => (graph.teams[team]?.policies ?? []).includes(r.policy)) ||
-							(u.signup && signupPolicies.includes(r.policy))
+					: u.id !== n.recipient.skip &&
+						('team' in r
+							? u.teams.includes(r.team)
+							: u.teams.some((team) => (graph.teams[team]?.policies ?? []).includes(r.policy)) ||
+								(u.signup && signupPolicies.includes(r.policy)))
 			)
 		);
 		const title = n.title,

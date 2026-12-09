@@ -24,6 +24,7 @@ import { or } from '../src/engine/access/pred.ts';
 import type { EngineActor } from '../src/engine/contracts.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { Authorities } from '../src/engine/identity/actor.ts';
+import { teamGraph } from '../src/engine/identity/graph.ts';
 
 const required = <A>(value: A | undefined): A => {
 	if (value === undefined) throw new Error('Missing authority fixture value.');
@@ -582,6 +583,37 @@ describe('engine/identity: remembered member rows', () => {
 			yield* TestClock.adjust(SESSION_MEMO_MS);
 			yield* as.member(db, 'bootstrap', 'u1');
 			expect(reads).toBe(2);
+			// a statement writing people reads it again at once
+			yield* db.write({ text: 'UPDATE "sys_user" t SET admin = false WHERE t.id = $1', params: ['u1'] });
+			yield* as.member(db, 'bootstrap', 'u1');
+			expect(reads).toBe(3);
+		})
+	);
+	it.effect('the team graph is read again after a team write or once the session memo passes', () =>
+		Effect.gen(function* () {
+			let reads = 0;
+			const db = TenantDb.typed({
+				read: () =>
+					Effect.sync(() => {
+						reads++;
+						return [{ rows: [], affected: 0 }];
+					}),
+				write: () => Effect.succeed({ rows: [], affected: 0 }),
+				transaction: () => Effect.die(new Error('unused'))
+			});
+			yield* teamGraph(db);
+			yield* teamGraph(db);
+			expect(reads).toBe(1);
+			// a statement that only reads teams writes none
+			yield* db.write({ text: 'INSERT INTO fus_approvals (route) SELECT policies FROM sys_team', params: [] });
+			yield* teamGraph(db);
+			expect(reads).toBe(1);
+			yield* db.write({ text: 'UPDATE sys_team SET name = $1', params: ['Ops'] });
+			yield* teamGraph(db);
+			expect(reads).toBe(2);
+			yield* TestClock.adjust(SESSION_MEMO_MS);
+			yield* teamGraph(db);
+			expect(reads).toBe(3);
 		})
 	);
 });

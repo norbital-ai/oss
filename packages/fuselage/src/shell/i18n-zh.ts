@@ -651,6 +651,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'The page could not be rendered.': '页面无法渲染。',
 	'The request failed.': '请求失败。',
 	'The transcript could not be rendered.': '无法显示对话记录。',
+	'The walkthrough could not be loaded.': '无法加载导览。',
 	'The text could not be copied.': '无法复制文本。',
 	'The workspace declares no secrets.': '工作区未声明任何密钥。',
 	'This request is no longer pending.': '此请求已不再待处理。',

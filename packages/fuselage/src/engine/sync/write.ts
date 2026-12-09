@@ -1,6 +1,6 @@
 import { actor_id, actor_ref } from '../access/actor.ts';
 import { Cause, Clock, Effect, Exit, Schedule, Schema, Semaphore } from 'effect';
-import { canonical, q, SYSTEM_COLUMNS } from '@norbital-ai/store';
+import { canonical, q, sha256_hex, SYSTEM_COLUMNS } from '@norbital-ai/store';
 import type { EngineActor, RowData } from '../contracts.ts';
 import type { EngineManifest } from '../manifest.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
@@ -15,7 +15,7 @@ import { executeCommit } from '../write/commit.ts';
 import { rollbackPlan } from '../approvals/rollback.ts';
 import { enqueue, enqueueDrain, next_due } from '../runs/queue.ts';
 import { iso } from '../runs/time.ts';
-import { ClaimToken, claimedBy, claimSql, LEASE_MS, leaseExpiry, leaseInterval, leaseUntil, renewClaims, retryDelay } from '../queue.ts';
+import { ClaimToken, claimSql, LEASE_MS, leaseExpiry, leaseInterval, leaseUntil, renewClaims, retryDelay } from '../queue.ts';
 import { instancesOf, integrationBody, retryAfterOf, type Instance } from '../integrations/instances.ts';
 import { syncActor, syncs_of, type SyncEngine } from './index.ts';
 import { deliverRun } from '../integrations/outbound.ts';
@@ -295,31 +295,44 @@ export function makeDeliver(e: SyncEngine) {
 			}
 		}
 	});
-	const refuse = Effect.fn('Syncs.rollbackWrite')(function* (r: Outbox, message: string) {
-		const sync = syncs_of(m).get(r.sync);
-		if (sync === undefined || !sync.write) return false;
+	/** SQL: `r`'s record still stands as its write left it (gone, for a delete). */
+	const asWritten = (c: Pick<Chain, 'p'>, r: Outbox): string =>
+		r.op === 'delete'
+			? `NOT EXISTS (SELECT 1 FROM ${q(r.model)} WHERE id = ${c.p(r.record)})`
+			: `EXISTS (SELECT 1 FROM ${q(r.model)} WHERE id = ${c.p(r.record)} AND revision = ${c.p(r.record_revision)})`;
+	/**
+	 * Rolls back the refused writes `rows` (one group: one sync and instance, one row per record) as a whole, in one
+	 * commit: every record back to its last acknowledged revision, or none. `false` when any was edited locally since, met
+	 * a newer remote checkpoint, lost its claim, or its instance left: then nothing is rolled back.
+	 */
+	const refuse = Effect.fn('Syncs.rollbackWrites')(function* (rows: readonly Outbox[], message: string) {
+		const first = rows[0];
+		const sync = first === undefined ? undefined : syncs_of(m).get(first.sync);
+		if (first === undefined || sync === undefined || !sync.write) return false;
+		/** Every row's record and replica as its write left them, as one SQL condition. */
+		const unchanged = (c: Pick<Chain, 'p'>) =>
+			rows.map((r) => `(${replicaUnchanged(c, r)} AND ${asWritten(c, r)})`).join(' AND ');
 		const observed = new Chain();
-		const state = yield* db.value(Schema.Struct({ revision: Schema.NullOr(Schema.Number), current: Schema.Boolean }), {
-			text: `SELECT jsonb_build_object('revision', (SELECT revision FROM ${q(r.model)} WHERE id = ${observed.p(r.record)}),
-				'current', ${replicaUnchanged(observed, r)})`, params: observed.params
-		});
-		// A local edit, recovery or newly observed remote checkpoint supersedes this rejected image.
-		if (!state.current || (r.op === 'delete' ? state.revision !== null : state.revision !== r.record_revision)) return false;
+		// A local edit, recovery or newly observed remote checkpoint supersedes a rejected image.
+		if (!(yield* db.value(Schema.Boolean, { text: `SELECT ${unchanged(observed)} AS current`, params: observed.params })))
+			return false;
 		const bindings = yield* e.bindings();
 		const plan = yield* rollbackPlan(
 			m,
 			db,
-			[{ model: r.model, id: r.record, op: r.op, before: r.acked_revision }],
+			rows.map((r) => ({ model: r.model, id: r.record, op: r.op, before: r.acked_revision })),
 			bindings
 		);
+		const ids = rows.map((r) => r.id).sort();
 		const actor: EngineActor = {
 			kind: 'system',
-			run: r.id,
-			by: { sync: r.sync, instance: r.instance }
+			run: first.id,
+			by: { sync: first.sync, instance: first.instance }
 		};
-		const [answer] = yield* executeCommit(db, m, catalog_of(m), {
-			key: `sync:rollback:${r.id}`,
-			digest: canonical([r.id, message]),
+		const settled = yield* executeCommit(db, m, catalog_of(m), {
+			// one row's rollback keeps its own key; a group's is its rows' digest
+			key: `sync:rollback:${ids.length === 1 ? first.id : sha256_hex(canonical(ids))}`,
+			digest: canonical([...ids, message]),
 			issuedAt: bindings.now,
 			now: bindings.now,
 			today: bindings.today,
@@ -340,39 +353,40 @@ export function makeDeliver(e: SyncEngine) {
 				before: (c) => {
 					c.cte(
 						'sync_lease',
-						`SELECT id FROM sys_outbox WHERE ${claimedBy(c, r)} AND ${GATED} FOR UPDATE`
+						`SELECT o.id FROM sys_outbox o JOIN jsonb_to_recordset(${c.p(rows.map(({ id, attempts, claimed_at }) => ({ id, attempts, claimed_at })))}::jsonb)
+						AS t(id uuid, attempts int, claimed_at timestamptz) ON o.id = t.id AND o.attempts = t.attempts AND o.claimed_at = t.claimed_at
+						WHERE o.status = 'sending' AND ${GATED} FOR UPDATE OF o`
 					);
-					c.assert('(SELECT count(*) FROM sync_lease) = 1', 'conflict');
-					c.assert(replicaUnchanged(c, r), 'conflict');
-					c.assert(`EXISTS (SELECT 1 FROM sys_integration WHERE id = ${c.p(r.instance)}
+					c.assert(`(SELECT count(*) FROM sync_lease) = ${rows.length}`, 'conflict');
+					c.assert(unchanged(c), 'conflict');
+					c.assert(`EXISTS (SELECT 1 FROM sys_integration WHERE id = ${c.p(first.instance)}
 					AND active AND integration = ${c.p(sync.definition)})`, 'conflict');
-					c.assert(r.op === 'delete'
-						? `NOT EXISTS (SELECT 1 FROM ${q(r.model)} WHERE id = ${c.p(r.record)})`
-						: `EXISTS (SELECT 1 FROM ${q(r.model)} WHERE id = ${c.p(r.record)} AND revision = ${c.p(r.record_revision)})`, 'conflict');
 				}
 			},
 			pieces: (c) => {
+				// every claim is read, and locked, before this update: an EXISTS would read one, and the lock skips a claim this
+				// statement already updated
 				capturePiece(c,
 					'sync_failed',
 					'sys_outbox',
-					`UPDATE sys_outbox SET status = CASE WHEN id = ${c.p(r.id)} THEN 'failed' ELSE 'skipped' END,
-					error = ${c.p({ message })}::jsonb WHERE sync = ${c.p(r.sync)} AND instance = ${c.p(r.instance)} AND record = ${c.p(r.record)}
-					AND status IN ('sending', 'queued') AND ${GATED} AND EXISTS (SELECT 1 FROM sync_lease)`
+					`UPDATE sys_outbox SET status = CASE WHEN id = ANY(ARRAY(SELECT x::uuid FROM jsonb_array_elements_text(${c.p(ids)}::jsonb) x)) THEN 'failed' ELSE 'skipped' END,
+					error = ${c.p({ message })}::jsonb WHERE sync = ${c.p(first.sync)} AND instance = ${c.p(first.instance)}
+					AND record IN (SELECT jsonb_array_elements_text(${c.p(rows.map((r) => r.record))}::jsonb))
+					AND status IN ('sending', 'queued') AND ${GATED} AND (SELECT count(*) FROM sync_lease) = ${rows.length}`
 				);
 				c.cte(
 					'sends_skipped',
 					`SELECT * FROM ${messagePiece(c, `UPDATE sys_message SET status = 'skipped', error = ${c.p(message)}
-					WHERE meta ->> 'sync_write' = ${c.p(r.key)} AND status = 'queued' AND EXISTS (SELECT 1 FROM sync_failed)`, 'sys_message.id')}`
+					WHERE meta ->> 'sync_write' IN (SELECT jsonb_array_elements_text(${c.p(rows.map((r) => r.key))}::jsonb))
+					AND status = 'queued' AND EXISTS (SELECT 1 FROM sync_failed)`, 'sys_message.id')}`
 				);
 				deliverRun(c, 'sends_skipped', bindings.now);
 				// Peer sends keep FIFO ownership; their later acknowledgement supplies the recovery's remote id/version.
 				syncOutboxPiece(m, c, bindings.now, new Set(Object.keys(m.models)), actor, 'allp', { preserve_local: true });
-				if (r.writer !== null)
-					noticeInsert(
-						c,
-						'sync_failure',
-						[
-							{
+				const notices = rows.flatMap((r) =>
+					r.writer === null
+						? []
+						: [{
 								id: `sync:${r.id}`,
 								to: [{ user: r.writer }],
 								via: [],
@@ -381,17 +395,27 @@ export function makeDeliver(e: SyncEngine) {
 								link: { model: r.model, id: r.record },
 								once: `sync:${r.id}`,
 								attachments: []
-							}
-						],
-						bindings.now
-					);
+							}]
+				);
+				if (notices.length > 0) noticeInsert(c, 'sync_failure', notices, bindings.now);
 			}
 		}, {
-			advisory: [
-				`fus_sync_outbox:${r.sync}:${r.instance}`,
-				`fus_sync_record:${r.model}:${r.record}`
-			].sort()
-		});
+			advisory: [...new Set([
+				`fus_sync_outbox:${first.sync}:${first.instance}`,
+				...rows.map((r) => `fus_sync_record:${r.model}:${r.record}`)
+			])].sort()
+		}).pipe(
+			Effect.map((answers) => ({ _tag: 'Committed' as const, answer: answers[0] })),
+			// a guard that fails at the commit (a claim lost, the connection paused, a record moved since the check above)
+			// rolls back nothing
+			Effect.catchTag('DbError', (error) =>
+				error.sqlstate === 'BA001' && error.message.split(' ', 1)[0] === 'conflict'
+					? Effect.succeed({ _tag: 'Conflict' as const })
+					: Effect.fail(error)
+			)
+		);
+		if (settled._tag === 'Conflict') return false;
+		const answer = settled.answer;
 		if (answer === undefined)
 			return yield* Effect.fail(FuselageError.make('bad_answer', 'commit', 'The sync rollback returned no answer.'));
 		if (answer.outcome?.kind === 'conflict') return false;
@@ -426,57 +450,76 @@ export function makeDeliver(e: SyncEngine) {
 			for (const id of pending.keys()) owned.delete(id);
 			pending.clear();
 		})));
-		const admitted = (input: Outbox, definition?: string) => gate.withPermit(Effect.gen(function* () {
-			const r = owned.get(input.id);
-			if (r === undefined) return false;
+		/**
+		 * Which of `rows` this batch still holds and may send, in one statement over them all: a claim it lost or whose
+		 * lease ran out it lets go; one whose instance left `definition` waits; one a newer acknowledged change superseded
+		 * settles as skipped.
+		 */
+		const admitted = (rows: readonly Outbox[], definition?: string) => gate.withPermit(Effect.gen(function* () {
+			const held = rows.flatMap((row) => owned.get(row.id) ?? []);
+			if (held.length === 0) return [];
 			const c = new Chain(), now = iso(yield* Clock.currentTimeMillis);
-			const state = yield* db.value(Schema.Struct({ active: Schema.Boolean, connected: Schema.Boolean, superseded: Schema.Boolean }), {
-				text: `SELECT jsonb_build_object('active', EXISTS (SELECT 1 FROM sys_outbox WHERE ${claimedBy(c, r)} AND claimed_at >= ${c.p(now)}::timestamptz - ${leaseInterval('sync')}),
-				'connected', ${definition === undefined ? 'true' : `EXISTS (SELECT 1 FROM sys_integration WHERE id = ${c.p(r.instance)} AND active AND integration = ${c.p(definition)})`},
-				'superseded', EXISTS (SELECT 1 FROM sys_outbox newer JOIN sys_outbox held ON held.id = ${c.p(r.id)}
-				WHERE newer.sync = held.sync AND newer.instance = held.instance AND newer.record = held.record
-				AND newer.seq > held.seq AND newer.status = 'acked'))`,
+			const states = yield* db.rows(Schema.Struct({ id: Schema.String, active: Schema.Boolean, connected: Schema.Boolean, superseded: Schema.Boolean }), {
+				text: `SELECT t.id::text AS id,
+				coalesce(o.status = 'sending' AND o.attempts = t.attempts AND o.claimed_at = t.claimed_at
+					AND o.claimed_at >= ${c.p(now)}::timestamptz - ${leaseInterval('sync')}, false) AS active,
+				${definition === undefined ? 'true' : `EXISTS (SELECT 1 FROM sys_integration i WHERE i.id = o.instance AND i.active AND i.integration = ${c.p(definition)})`} AS connected,
+				EXISTS (SELECT 1 FROM sys_outbox newer WHERE newer.sync = o.sync AND newer.instance = o.instance
+					AND newer.record = o.record AND newer.seq > o.seq AND newer.status = 'acked') AS superseded
+				FROM jsonb_to_recordset(${c.p(held.map(({ id, attempts, claimed_at }) => ({ id, attempts, claimed_at })))}::jsonb)
+					AS t(id uuid, attempts int, claimed_at timestamptz)
+				LEFT JOIN sys_outbox o ON o.id = t.id`,
 				params: c.params
 			});
-			if (!state.active) { owned.delete(r.id); return false; }
-			if (!state.connected) return false;
-			if (!state.superseded) return true;
-			pending.set(r.id, { row: r, status: 'skipped', message: 'A newer change has already been delivered.', notify: false });
-			return false;
+			const byId = new Map(states.map((state) => [state.id, state]));
+			const ready: Outbox[] = [];
+			for (const r of held) {
+				const state = byId.get(r.id);
+				if (state === undefined || !state.active) owned.delete(r.id);
+				else if (!state.connected) continue;
+				else if (!state.superseded) ready.push(r);
+				else pending.set(r.id, { row: r, status: 'skipped', message: 'A newer change has already been delivered.', notify: false });
+			}
+			return ready;
 		}));
-		const failRow = Effect.fn('Syncs.failWriteRow')(function* (
-			r: Outbox,
+		/**
+		 * Settles a group whose write failed. A transient failure retries each row (dead past its attempts); a refusal
+		 * rolls back every row it may undo as one commit, all or nothing: a group it cannot roll back whole goes to dead
+		 * letter whole. Rejected initialization/recovery and database writes preserve the existing local commitment.
+		 */
+		const failGroup = Effect.fn('Syncs.failWriteGroup')(function* (
+			rows: readonly Outbox[],
 			inst: Instance,
 			error: EngineError
 		) {
 			const sql = inst.definition.driver === 'sqlserver';
-			// Rejected initialization/recovery and database writes preserve the existing local commitment.
-			if (((sql || r.preserve_local) && !is_transient(error)) || (!sql && is_transient(error) && r.attempts >= ATTEMPTS)) {
-				pending.set(r.id, { row: r, status: 'dead', message: error.message });
+			if (is_transient(error)) {
+				const now = yield* Clock.currentTimeMillis;
+				for (const r of rows)
+					if (!sql && r.attempts >= ATTEMPTS) pending.set(r.id, { row: r, status: 'dead', message: error.message });
+					else {
+						const delay = retryDelay(sql ? 1 : r.attempts, BACKOFF, 3_600_000, 0.9 + Math.random() * 0.2);
+						pending.set(r.id, { row: r, status: 'queued',
+							at: iso(Math.max(now + delay, retryAfterOf(db, r.instance))), message: error.message });
+					}
 				return;
 			}
-			if (!is_transient(error)) {
-				// Earlier acknowledgements must be committed before a refusal plans its rollback.
-				yield* flush;
-				yield* gate.withPermit(Effect.gen(function* () {
-					const current = owned.get(r.id);
-					if (current === undefined) return;
-					if (yield* refuse(current, error.message)) owned.delete(r.id);
-					else pending.set(r.id, { row: current, status: 'dead', message: error.message });
-				}));
-				return;
-			}
-			const now = yield* Clock.currentTimeMillis;
-			const delay = retryDelay(sql ? 1 : r.attempts, BACKOFF, 3_600_000, 0.9 + Math.random() * 0.2);
-			pending.set(r.id, { row: r, status: 'queued',
-				at: iso(Math.max(now + delay, retryAfterOf(db, r.instance))), message: error.message });
+			const undone = sql ? [] : rows.filter((r) => !r.preserve_local);
+			for (const r of rows)
+				if (!undone.includes(r)) pending.set(r.id, { row: r, status: 'dead', message: error.message });
+			if (undone.length === 0) return;
+			// Earlier acknowledgements must be committed before a refusal plans its rollback.
+			yield* flush;
+			yield* gate.withPermit(Effect.gen(function* () {
+				const current = undone.flatMap((r) => owned.get(r.id) ?? []);
+				// a claim lost since leaves the rest to dead letter: never a partial rollback
+				if (current.length === undone.length && (yield* refuse(current, error.message)))
+					for (const r of current) owned.delete(r.id);
+				else for (const r of current) pending.set(r.id, { row: r, status: 'dead', message: error.message });
+			}));
 		});
 		const attemptBatch = Effect.fn('Syncs.writeBatch')(function* (group: readonly Outbox[]) {
-			const readyRows: Outbox[] = [];
-			for (const claimed of group) {
-				const r = owned.get(claimed.id);
-				if (r !== undefined && (yield* admitted(r))) readyRows.push(r);
-			}
+			const readyRows = yield* admitted(group);
 			const first = readyRows[0];
 			if (first === undefined) return;
 			const s = syncs_of(m).get(first.sync);
@@ -517,9 +560,9 @@ export function makeDeliver(e: SyncEngine) {
 				instance: first.instance,
 				key: first.key,
 				configuration: inst.configuration,
-				fence: Effect.forEach(readyRows, (r) => admitted(r, s.definition)).pipe(
-					Effect.flatMap((all) =>
-						all.every(Boolean)
+				fence: admitted(readyRows, s.definition).pipe(
+					Effect.flatMap((ready) =>
+						ready.length === readyRows.length
 							? Effect.void
 							: Effect.fail(FuselageError.make('fenced', 'admission', 'A delivery claim in this batch expired.'))
 					)
@@ -585,10 +628,7 @@ export function makeDeliver(e: SyncEngine) {
 					pending.set(r.id, { row: r, status: 'acked', result: result.success[i] ?? null });
 				return;
 			}
-			for (const r of readyRows) {
-				if (!(yield* admitted(r, s.definition))) continue;
-				yield* failRow(r, inst, result.failure);
-			}
+			yield* failGroup(yield* admitted(readyRows, s.definition), inst, result.failure);
 		});
 		const runUnits = Effect.gen(function* () {
 			let i = 0;

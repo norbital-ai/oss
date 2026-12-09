@@ -229,7 +229,6 @@ const VIEWS: { readonly [tool: string]: (a: Args) => StepView } = {
 	}),
 	run: (a) => ({ icon: 'lucide:play', verb: 'Run', target: handle_words(str(a['automation'])) }),
 	decide: (a) => ({ icon: 'lucide:check', verb: humanise(str(a['decision'])), target: 'approval' }),
-	invite: () => ({ icon: 'lucide:user-plus', verb: 'Invite members', target: '' }),
 	update_plan: () => ({ icon: 'lucide:notebook-pen', verb: 'Wrote the plan', target: '' }),
 	skill: (a) => ({
 		icon: 'lucide:book-open',

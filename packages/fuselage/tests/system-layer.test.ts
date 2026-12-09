@@ -669,6 +669,7 @@ const EXPECTED: { [table: string]: Shape } = {
 		},
 		unique: ['(key)'],
 		indexes: [
+			'(automation, due_at)',
 			'(automation, state)',
 			"(due_at) where (state = 'queued'::text)",
 			'using gin (fus_search)'

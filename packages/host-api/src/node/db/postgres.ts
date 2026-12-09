@@ -1,8 +1,10 @@
 // Native Postgres executes completed SQL batches. Inputs are copied before acquisition. Interruption or
 // uncertain cleanup destroys the connection.
-// Setup and settlement add control round trips, except `{ sessionConfigured: true }` executes single-statement reads
-// directly in 1 RTT when pool connections pre-configure session timeouts and UTC timezone; every supplied Sql keeps its
-// own prepared execution and result.
+// Setup and settlement add control round trips, except `{ sessionConfigured: true }` executes a single statement
+// without a lock or rollback (a read, or a write: one statement is atomic on its own) directly in 1 RTT when pool
+// connections pre-configure session timeouts and UTC timezone; every supplied Sql keeps its own prepared execution and
+// result. A connection is retired once it holds `PREPARED_PER_CONNECTION` prepared statements, which the server frees
+// with it.
 import { createHash } from 'node:crypto';
 import { Duration, Effect, Exit } from 'effect';
 import type { Json } from '@norbital-ai/store';
@@ -41,6 +43,10 @@ const last = (r: PgResult | PgResult[]): PgResult =>
 	Array.isArray(r) ? (r[r.length - 1] ?? NONE) : r;
 const rowsOf = (r: PgResult): Rows => ({ rows: r.rows, affected: r.rowCount ?? r.rows.length });
 
+/** Distinct prepared statements a connection may hold before it is destroyed on release, so server memory stays bounded. */
+const PREPARED_PER_CONNECTION = 1_000;
+/** The statement names each connection has prepared: the server keeps each one until the connection closes. */
+const preparedOn = new WeakMap<PgClient, Set<string>>();
 const listened = new WeakSet<PgClient>();
 /**
  * pg-pool listens to a client only while it idles: a connection dropped under a checkout would be an uncaught 'error',
@@ -60,8 +66,8 @@ const checkout = async (pool: PgPool) => {
 export type PostgresDbOptions = {
 	/**
 	 * When true, the pool already configures `statement_timeout`, `lock_timeout`, and
-	 * `idle_in_transaction_session_timeout` via startup parameters, so single-statement reads run in 1 auto-commit RTT
-	 * instead of a 3-RTT `BEGIN / set_config / COMMIT` wrapper.
+	 * `idle_in_transaction_session_timeout` via startup parameters, so a single statement without a lock or rollback,
+	 * read or write, runs in 1 auto-commit RTT instead of a 3-RTT `BEGIN / statement / COMMIT` wrapper.
 	 */
 	readonly sessionConfigured?: boolean;
 };
@@ -110,13 +116,12 @@ function raw(pool: PgPool, options?: PostgresDbOptions): RawDb {
 						: { name: named(statement.text), values: statement.params.map(param) }),
 					types
 				}));
-				const autoCommitRead =
+				const autoCommit =
 					sessionConfigured &&
-					readOnly &&
 					prepared.statements.length === 1 &&
 					prepared.lock === undefined &&
 					prepared.rollback !== true;
-				const begin = autoCommitRead
+				const begin = autoCommit
 					? undefined
 					: [
 							readOnly ? 'begin isolation level repeatable read read only' : 'begin',
@@ -126,7 +131,7 @@ function raw(pool: PgPool, options?: PostgresDbOptions): RawDb {
 				return {
 					statements,
 					begin,
-					end: autoCommitRead ? undefined : prepared.rollback === true ? 'rollback' : 'commit'
+					end: autoCommit ? undefined : prepared.rollback === true ? 'rollback' : 'commit'
 				};
 			},
 			catch: db_error
@@ -138,9 +143,18 @@ function raw(pool: PgPool, options?: PostgresDbOptions): RawDb {
 						const client = yield* Effect.acquireRelease(
 							acquire,
 							(client, exit) =>
-								Effect.sync(() => client.release(uncertain || Exit.hasInterrupts(exit))),
+								Effect.sync(() =>
+									client.release(
+										uncertain ||
+											Exit.hasInterrupts(exit) ||
+											(preparedOn.get(client)?.size ?? 0) >= PREPARED_PER_CONNECTION
+									)
+								),
 							{ interruptible: true }
 						);
+						const held = preparedOn.get(client) ?? new Set<string>();
+						preparedOn.set(client, held);
+						for (const { name } of prepared.statements) if (name !== undefined) held.add(name);
 						const begin = prepared.begin;
 						if (begin === undefined) {
 							const stmt = prepared.statements[0];

@@ -1,9 +1,8 @@
 // The shell's browser half: the page context (the data client plus `href` and `agent`), the
 // shell's own routes, and the visitor fetch that names the page's app and spends one Turnstile token per request that
 // needs one.
-import { Clock, Effect, Option, Queue, Schema, Stream } from 'effect';
+import { Clock, Effect, Option, Queue, Schema } from 'effect';
 
-import { equal_json } from '@norbital-ai/store/kind';
 import type { Json } from '../decl/values.ts';
 import type { InputKind, ValueOf } from '../decl/fields.ts';
 import type { ModelName, CustomFieldName, CustomShape, Row as RowOf } from '../decl/names.ts';
@@ -726,49 +725,23 @@ export function shell_fuselage(
 			catalog: boot.catalog,
 			automations: boot.automations,
 			runs: Object.assign(
+				// the live `runs` read: a `sys_run` change re-answers it, as the caller may see it; the host applies `where`
 				(automation: string, options: { where?: Json; limit: number }) =>
-					Effect.gen(function* () {
-						const conditions = yield* Schema.decodeUnknownEffect(
-							Schema.Record(Schema.String, Schema.Struct({ eq: Schema.Json }))
-						)(options.where ?? {}).pipe(
-							Effect.mapError(
-								() =>
-									new ShellError({
-										code: 'invalid',
-										message: 'runs: where takes { <field>: { eq } } conditions.',
-										status: 400
-									})
-							)
-						);
-						// one run by id is read as itself: the latest `limit` runs need not hold an earlier run (RunStatus)
-						const one = conditions['id']?.eq;
-						// the live `runs` read: a `sys_run` change re-answers it, as the caller may see it
-						return client
-							.observe(
-								{
-									read: {
-										m: 'runs',
-										a: [
-											typeof one === 'string'
-												? { automation, id: one, limit: 1 }
-												: { automation, limit: options.limit }
-										]
+					client.observe(
+						{
+							read: {
+								m: 'runs',
+								a: [
+									{
+										automation,
+										limit: options.limit,
+										...(options.where === undefined ? {} : { where: options.where })
 									}
-								},
-								RunsReadAnswer
-							)
-							.pipe(
-								Stream.map((answer) => ({
-									rows: answer.rows.filter((row) => {
-										const values: Readonly<Record<string, Json>> = row;
-										return Object.entries(conditions).every(([field, condition]) =>
-											equal_json(values[field] ?? null, condition.eq)
-										);
-									}),
-									next: null
-								}))
-							);
-					}).pipe(Stream.unwrap),
+								]
+							}
+						},
+						RunsReadAnswer
+					),
 				{ stop: (id: string) => api.stop_run(id) }
 			),
 			/** The agent panel: `open` it (optionally with a request), and the model classes the host offers. */

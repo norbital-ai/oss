@@ -78,7 +78,7 @@ export type WriteEngine = {
 	manifest: EngineManifest;
 	db: TenantDb;
 	guest?: GuestPort;
-	/** Reads as the caller: whether a person may write a file ref they name (`writableFile`). */
+	/** Reads as the caller: whether a person may write a file ref they name (`unwritableFile`). */
 	read?: ReadsShape['run'];
 	/**
 	 * The transform's reads as the workspace; `tables()` names what it read, for the transform lock, and

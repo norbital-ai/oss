@@ -40,6 +40,9 @@ import {
 } from '@norbital-ai/host-api';
 import type { Authority } from '../src/engine/contracts.ts';
 import { FuselageError } from '../src/protocol/errors.ts';
+import { sessionScoped } from '../src/protocol/schema.ts';
+import { RESULT_BYTES } from '../src/engine/agent/context.ts';
+import { HIT_CHARS } from '../src/engine/agent/tools/types.ts';
 import type { AgentEngine } from '../src/engine/agent/index.ts';
 import {
 	catalogue,
@@ -251,7 +254,10 @@ const ctx = (
 			notify: () => Effect.succeed({ reached: [], missing: [] }),
 			preferences: (who, input) =>
 				setNotificationPreferences(tenant, true, who, input, '2026-09-26T00:00:00.000Z'),
-			aiModels: Effect.succeed({ models: [{ id: 'model-a' }], deciders: { models: [{ id: 'fast-a' }] } }),
+			aiModels: Effect.succeed({
+				models: { _tag: 'Listed', models: [{ id: 'model-a', label: 'Model A' }], default: 'model-a' },
+				deciders: { _tag: 'Listed', models: [{ id: 'fast-a', label: 'Fast A' }], default: 'fast-a' }
+			}),
 			subagent: {
 				task: () => Effect.succeed({ id: 'child', running: false }),
 				read: () => Effect.succeed(null),
@@ -501,11 +507,36 @@ describe('job steering lines', () => {
 				expect(yield* list.settled(10_000)).toBe(true);
 				expect(yield* list.wait([c], 1000)).toMatchObject({ job: c, result: 3 });
 				expect(list.take()).toEqual([
-					`[job ${a} done] first: {"ok":true}`,
-					`[job ${b} failed] second: bad input`
+					{ text: `[job ${a} done] first: {"ok":true}`, meta: { tag: 'note' } },
+					{ text: `[job ${b} failed] second: bad input`, meta: { tag: 'note' } }
 				]);
 				expect(list.take()).toEqual([]);
 				expect(list.pending()).toEqual([]);
+			})
+		)
+	);
+	it.effect('a cut line names read_output by the job and its note keeps the whole; a run job names $runs', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const list = yield* jobs();
+				const big = 'x'.repeat(RESULT_BYTES + 1000);
+				const host = yield* list.add('browser', Effect.succeed(big));
+				const run = yield* list.add('automation tidy', Effect.succeed(big), {
+					more: 'Read the run whole with $runs.'
+				});
+				expect(yield* list.settled(10_000)).toBe(true);
+				const lines = list.take();
+				const hostLine = lines.find((line) => line.text.startsWith(`[job ${host} done]`));
+				const runLine = lines.find((line) => line.text.startsWith(`[job ${run} done]`));
+				expect(hostLine?.text).toContain(`Read it whole with tools.read_output({ call: "${host}" }) in run_js.`);
+				expect(hostLine?.text.length).toBeLessThan(big.length);
+				expect(hostLine?.meta).toEqual({
+					tag: 'note',
+					job: host,
+					full: `[job ${host} done] browser: ${JSON.stringify(big)}`
+				});
+				expect(runLine?.text).toContain('Read the run whole with $runs.');
+				expect(runLine?.meta).toEqual({ tag: 'note' });
 			})
 		)
 	);
@@ -520,7 +551,7 @@ describe('job steering lines', () => {
 				Effect.gen(function* () {
 					const list = yield* jobs({
 						detached,
-						late: (lines) => Effect.sync(() => late.push(...lines))
+						late: (lines) => Effect.sync(() => late.push(...lines.map((line) => line.text)))
 					});
 					id = yield* list.add('ingest of a.pdf', Deferred.await(gate).pipe(Effect.as('ok')), {
 						detach: true
@@ -555,7 +586,7 @@ describe('jobs cut short', () => {
 						const list = yield* jobs({
 							detached,
 							watched,
-							late: (lines) => Effect.sync(() => late.push(...lines))
+							late: (lines) => Effect.sync(() => late.push(...lines.map((line) => line.text)))
 						});
 						id = yield* list.add('workspace_test', Effect.never);
 						yield* list.add('automation quotes_mark', Effect.never, {
@@ -1389,6 +1420,24 @@ describe('working-source tools', () => {
 				});
 			})
 	);
+	it.effect('a grep hit on a long line is clipped with a marker naming workspace_read', () =>
+		Effect.gen(function* () {
+			const long = `const minified = ${'1,'.repeat(HIT_CHARS)};`;
+			const x = yield* ctx({
+				workspace: { files: async () => ['src/min.ts'], read: async () => long },
+				authority: member()
+			});
+			const answer = String(
+				Schema.decodeUnknownSync(Schema.Struct({ result: Schema.Json }))(
+					yield* result(x, 'workspace_grep', { pattern: 'minified' })
+				).result
+			);
+			expect(answer).toContain(
+				`… [the first ${HIT_CHARS} of ${long.length} characters; workspace_read reads the line]`
+			);
+			expect(answer).not.toContain(long);
+		})
+	);
 	it.effect(
 		"list_dir shows the tree with its roles; read lists a directory and glob finds files, OpenCode's way",
 		() =>
@@ -2015,6 +2064,20 @@ it.effect(
 			});
 		})
 );
+it.effect('system discovery names a provider that could not list its models, never "none"', () =>
+	Effect.gen(function* () {
+		const x = yield* ctx({
+			aiModels: Effect.succeed({
+				models: { _tag: 'Listed', models: [{ id: 'model-a', label: 'Model A' }], default: 'model-a' },
+				deciders: { _tag: 'Unavailable', reason: 'provider timed out' }
+			})
+		});
+		const system = yield* described(x, 'system');
+		expect(system).toContain(
+			"System 1 models: unavailable (provider timed out)\nSystem 2 and members' models: model-a"
+		);
+	})
+);
 
 describe('read_file parses a file: filed in the outputs, read in windows', () => {
 	const HTML = [
@@ -2256,8 +2319,30 @@ describe('read_file parses a file: filed in the outputs, read in windows', () =>
 			expect(yield* result(x, 'read_file', { id: 'src/i18n/+messages.ts' })).toEqual({
 				result: { error: expect.stringContaining('not workspace source') }
 			});
+			expect(yield* result(x, 'read_file', { id: 'src/i18n/+messages.ts' })).toEqual({
+				result: { error: expect.not.stringContaining('workspace_read') }
+			});
 			expect(yield* result(x, 'read_file', { id: 'call_7' })).toEqual({
 				result: { error: expect.stringContaining('tools.read_output({ call: "call_7" })') }
+			});
+			// staff with the workspace's source: the answer names the tool that reads it
+			const workspace: WorkspacePort = { files: async () => [], read: async () => null };
+			const staff = yield* ctx({ workspace, attachments: { read: () => Effect.die('no file is read') } });
+			expect(yield* result(staff, 'read_file', { id: 'src/i18n/+messages.ts' })).toEqual({
+				result: {
+					error: expect.stringContaining(
+						'not workspace source: workspace_read { path } (a direct tool, outside run_js) reads that.'
+					)
+				}
+			});
+			// an envoy's audience never reads source, so it is never pointed there
+			const channel = yield* ctx({
+				workspace,
+				audience: 'channel',
+				attachments: { read: () => Effect.die('no file is read') }
+			});
+			expect(yield* result(channel, 'read_file', { id: 'src/i18n/+messages.ts' })).toEqual({
+				result: { error: expect.not.stringContaining('workspace_read') }
 			});
 		})
 	);
@@ -2441,7 +2526,7 @@ describe('read_file parses a file: filed in the outputs, read in windows', () =>
 			const j = first(x.jobs.pending()).job;
 			yield* Deferred.succeed(gate, undefined);
 			expect(yield* x.jobs.settled(10_000)).toBe(true);
-			expect(x.jobs.take()).toEqual([
+			expect(x.jobs.take().map((line) => line.text)).toEqual([
 				[
 					`[job ${j} done] ingest of tender.pdf: read_file { id: o1 } "tender.pdf (ingested)"`,
 					'  9 lines · 1 images · 1 tables',
@@ -2541,7 +2626,9 @@ describe('read_file parses a file: filed in the outputs, read in windows', () =>
 			});
 			yield* Deferred.succeed(gate, undefined);
 			yield* x.jobs.settled(10_000);
-			expect(x.jobs.take()).toEqual([`[job ${j} failed] reading bad.pdf: the PDF is encrypted`]);
+			expect(x.jobs.take().map((line) => line.text)).toEqual([
+				`[job ${j} failed] reading bad.pdf: the PDF is encrypted`
+			]);
 		})
 	);
 	it.effect('a read a restart cut short starts over, and never stays reading', () =>
@@ -2848,6 +2935,22 @@ describe('read_file parses a file: filed in the outputs, read in windows', () =>
 			});
 		})
 	);
+	it.effect('a text attachment past its window says how to read on by line offset', () =>
+		Effect.gen(function* () {
+			const text = 'a line of the log\n'.repeat(5_000);
+			const log = yield* holding(`c-${randomUUID()}`, {
+				name: 'run.log',
+				mime: 'text/plain',
+				bytes: new TextEncoder().encode(text)
+			});
+			const { db, files, images } = log.x.engine;
+			if (files === undefined || images === undefined) throw new Error('the kit stores files');
+			expect(yield* file_attachments(db, files, images).read({ id: log.id, name: 'run.log' })).toMatchObject({
+				name: 'run.log',
+				truncated: `only the first ${64 * 1024} of ${text.length} characters are shown; read_file { id: '${log.id}', offset: <line> } reads on by line`
+			});
+		})
+	);
 });
 describe('native automation and sync controls', () => {
 	it.effect(
@@ -3095,6 +3198,56 @@ describe('wait', () => {
 			});
 		})
 	);
+	it.effect('a run end past the transcript bound names $runs, where the run is read whole', () =>
+		Effect.gen(function* () {
+			const runEnds = yield* PubSub.unbounded<readonly string[]>();
+			const x = yield* ctx(
+				{},
+				{
+					runEnds,
+					db: {
+						read: (statements) =>
+							Effect.succeed(
+								first(statements).text.includes('WITH RECURSIVE tree')
+									? [{ affected: 0, rows: [] }]
+									: [
+											{
+												affected: 0,
+												rows: [
+													{
+														id: 'long-run',
+														automation: 'tidy',
+														cause: 'start',
+														state: 'succeeded',
+														due_at: '2026-11-16T00:00:00Z',
+														alive_at: null,
+														progress: null,
+														output: { report: 'x'.repeat(RESULT_BYTES) },
+														error: null,
+														attempts: 1,
+														results: [],
+														input: {},
+														actor: 'member:ann',
+														starter: null,
+														trigger: null,
+														trigger_name: null
+													}
+												]
+											}
+										]
+							)
+					}
+				}
+			);
+			yield* runJob(x.jobs, x.engine, x.authority, 'automation.tidy', { run: 'long-run' });
+			expect(yield* x.jobs.settled(10_000)).toBe(true);
+			const [line] = x.jobs.take();
+			expect(line?.text).toContain(
+				'Read the run whole with tools.read({ request: { $runs: { id: "long-run" } } }) in run_js.'
+			);
+			expect(line?.meta).toEqual({ tag: 'note' });
+		})
+	);
 	it.effect(
 		'follows an automation run act started until it ends, and says when there is no such run',
 		() =>
@@ -3322,6 +3475,15 @@ describe('run_js', () => {
 		price: i * 1.5
 	}));
 	const run = (x: ToolContext, input: Json) => result(x, 'run_js', input);
+	it.effect('offers the session only for record writes, as the confirm card does', () =>
+		Effect.gen(function* () {
+			const described = (yield* requiredTool(yield* ctx(), 'run_js')).description;
+			expect(described).toContain('Only similar `tools.act` writes may be allowed for the session.');
+			expect(sessionScoped('act:quotes.create')).toBe(true);
+			for (const scope of ['run:nightly_sync', 'settings:set_agent', 'act:sys_team.create'])
+				expect(sessionScoped(scope)).toBe(false);
+		})
+	);
 	/** A local test origin: the engine's `Http`, answering one API path and recording every request. */
 	const origin = () => {
 		const asked: (readonly [HttpRequest, HttpFetchOptions])[] = [];

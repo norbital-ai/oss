@@ -23,6 +23,7 @@ import type { AgentEngine as Engine } from '../index.ts';
 import type { McpSessions, McpTool } from '../mcp.ts';
 import type { NotifyChannel, NotifySubscription } from '../messages.ts';
 import type { ConversationRow, MessageRow, Receipt } from '../schema.ts';
+import type { ModelListing } from '../shared.ts';
 import type { Jobs } from './jobs.ts';
 
 /** A skill the agent may read and whose scripts it may run: its tree's listing, and each file's bytes by its path. */
@@ -185,10 +186,7 @@ export type ToolContext = {
 		input: typeof SetNotificationPreferences.Type
 	): Effect.Effect<{ readonly channel: NotifyChannel; readonly approvals: boolean }, EngineError>;
 	/** The AI models the host lists: what an administrator's Assistant settings may pick (System 1's are `deciders`). */
-	aiModels: Effect.Effect<{
-		readonly models: readonly { readonly id: string }[];
-		readonly deciders: { readonly models: readonly { readonly id: string }[] };
-	}>;
+	aiModels: Effect.Effect<{ readonly models: ModelListing; readonly deciders: ModelListing }>;
 	subagent: {
 		/** Starts a sub-agent of `agent` on `prompt`, or with `task` sends that one `prompt`: its id and whether it was already working, or why not. */
 		task(o: {

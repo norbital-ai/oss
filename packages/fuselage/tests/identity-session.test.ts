@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@effect/vitest';
 import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
-import { Effect, Result } from 'effect';
+import { Clock, Effect, Result } from 'effect';
+import { TestClock } from 'effect/testing';
 import { RateWindows } from '../src/engine/access/rate.ts';
 import type { RowData } from '../src/engine/contracts.ts';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
@@ -11,8 +12,8 @@ import { authenticate, defaultName, make_identity_host, SESSION_MEMO_MS } from '
 const host = Effect.fnUntraced(function* (
 	answer: () => Effect.Effect<readonly RowData[], DbError>
 ) {
-	let reads = 0,
-		at = Date.parse('2026-09-26T00:00:00Z');
+	let reads = 0;
+	const at = Date.parse('2026-09-26T00:00:00Z');
 	const db = TenantDb.typed({
 		read: () =>
 			Effect.gen(function* () {
@@ -24,12 +25,12 @@ const host = Effect.fnUntraced(function* (
 	});
 	const h = yield* make_identity_host({
 		db,
-		now: Effect.sync(() => new Date(at)),
+		now: Clock.currentTimeMillis.pipe(Effect.map((ms) => new Date(at + ms))),
 		windows: new RateWindows(),
 		keys: { session: Buffer.alloc(32), ipMac: Buffer.alloc(32) },
 		public_url: 'https://w.test'
 	}).pipe(Effect.provide(NodeCrypto.layer));
-	return { h, reads: () => reads, later: () => void (at += SESSION_MEMO_MS) };
+	return { h, reads: () => reads, later: TestClock.adjust(SESSION_MEMO_MS) };
 });
 const row = {
 	id: 's1',
@@ -60,7 +61,7 @@ describe('session authentication', () => {
 			// within the memo the accepted session answers from memory; past it, the removed row refuses
 			expect(yield* authenticate(t.h, 'tok')).toMatchObject({ user: 'u1' });
 			expect(t.reads()).toBe(1);
-			t.later();
+			yield* t.later;
 			expect(yield* Effect.flip(authenticate(t.h, 'tok'))).toMatchObject({ code: 'not_member' });
 			expect(t.reads()).toBe(2);
 		})
@@ -77,12 +78,33 @@ describe('session authentication', () => {
 			});
 			const failure = DbError.make('08006', 'db down');
 			answer = () => Effect.fail(failure);
-			t.later();
+			yield* t.later;
 			const unavailable = yield* Effect.result(authenticate(t.h, 'tok'));
 			expect(Result.isFailure(unavailable) && unavailable.failure).toBe(failure);
 			answer = () => Effect.succeed([row]);
 			expect(yield* authenticate(t.h, 'tok')).toMatchObject({ user: 'u1' });
 			expect(t.reads()).toBe(3);
+		})
+	);
+
+	it.effect('keeps an accepted session across a notice write that only reads people; a write to people reads it again', () =>
+		Effect.gen(function* () {
+			const t = yield* host(() => Effect.succeed([row]));
+			expect(yield* authenticate(t.h, 'tok')).toMatchObject({ user: 'u1' });
+			// a notice's delivery job reads its recipient from sys_user: no person or session changes
+			yield* t.h.db.write({
+				text: `WITH sent AS (INSERT INTO sys_notification (id, member) VALUES ($1, $2) RETURNING id, member)
+					INSERT INTO sys_run (automation, input) SELECT 'mail', jsonb_build_object('ids', jsonb_agg(n.id))
+					FROM sent n WHERE EXISTS (SELECT 1 FROM sys_user u WHERE u.id = n.member AND u.active)`,
+				params: ['n1', 'u1']
+			});
+			expect(t.h.db.identityWrites()).toBe(0);
+			expect(yield* authenticate(t.h, 'tok')).toMatchObject({ user: 'u1' });
+			expect(t.reads()).toBe(1);
+			yield* t.h.db.write({ text: 'UPDATE "sys_user" t SET active = false WHERE t.id = $1', params: ['u1'] });
+			expect(t.h.db.identityWrites()).toBe(1);
+			expect(yield* authenticate(t.h, 'tok')).toMatchObject({ user: 'u1' });
+			expect(t.reads()).toBe(2);
 		})
 	);
 

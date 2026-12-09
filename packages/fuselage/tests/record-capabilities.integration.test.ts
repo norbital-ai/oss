@@ -75,9 +75,9 @@ const withDb = (db: TenantDbShape) =>
 				if (parent === undefined || child === undefined) throw new Error('fixture records missing');
 				return { parent: parent.id, child: child.id };
 			});
-		const capabilities = (
+		const batch = (
 			model: string,
-			id: string,
+			ids: readonly string[],
 			auth: Authority = admin,
 			options: Partial<WriteEngine> = {},
 			parent?: RecordParentContext,
@@ -88,30 +88,39 @@ const withDb = (db: TenantDbShape) =>
 			return record_capabilities(
 				engine,
 				model,
-				id,
+				ids,
 				auth,
 				bindings,
-				(model, id) =>
-					Effect.gen(function* () {
-						const [row] = yield* reads.run(
-							[
-								{
-									kind: 'get',
-									model,
-									id,
-									select: { fields: null, relations: {} },
-									...(output === undefined ? {} : { output })
-								}
-							],
+				(model, ids) =>
+					reads
+						.run(
+							ids.map((id) => ({
+								kind: 'get' as const,
+								model,
+								id,
+								select: { fields: null, relations: {} },
+								...(output === undefined ? {} : { output })
+							})),
 							{ as: 'caller', authority: auth },
 							bindings
-						);
-						return Predicate.isObject(row) ? row : null;
-					}),
+						)
+						.pipe(Effect.map((rows) => rows.map((row) => (Predicate.isObject(row) ? row : null)))),
 				parent
 			);
 		};
-		return { db, write, create, capabilities };
+		/** One record's advice, through the same batch. */
+		const capabilities = (
+			model: string,
+			id: string,
+			auth: Authority = admin,
+			options: Partial<WriteEngine> = {},
+			parent?: RecordParentContext,
+			output?: string
+		) =>
+			batch(model, [id], auth, options, parent, output).pipe(
+				Effect.map(([advice]) => advice ?? null)
+			);
+		return { db, write, create, capabilities, batch };
 	});
 
 it.live(
@@ -390,21 +399,26 @@ it.live(
 			const result = yield* record_capabilities(
 				{ manifest, db },
 				'orders',
-				parent,
+				[parent],
 				auth,
 				bindings,
-				(model, id) =>
+				(model, ids) =>
 					Effect.gen(function* () {
-						const [row] = yield* reads.run(
-							[{ kind: 'get', model, id, select: { fields: null, relations: {} } }],
+						const rows = yield* reads.run(
+							ids.map((id) => ({
+								kind: 'get' as const,
+								model,
+								id,
+								select: { fields: null, relations: {} }
+							})),
 							{ as: 'caller', authority: auth },
 							bindings
 						);
 						yield* write('orders', 'update', [{ target: parent, set: { title: 'Private' } }]);
-						return Predicate.isObject(row) ? row : null;
+						return rows.map((row) => (Predicate.isObject(row) ? row : null));
 					})
 			);
-			expect(result).toBeNull();
+			expect(result).toEqual([null]);
 		})
 );
 
@@ -424,21 +438,26 @@ it.live('rechecks a many-relation read scope before exposing record capabilities
 		const result = yield* record_capabilities(
 			{ manifest, db },
 			'orders',
-			parent,
+			[parent],
 			auth,
 			bindings,
-			(model, id) =>
+			(model, ids) =>
 				Effect.gen(function* () {
-					const [row] = yield* reads.run(
-						[{ kind: 'get', model, id, select: { fields: null, relations: {} } }],
+					const rows = yield* reads.run(
+						ids.map((id) => ({
+							kind: 'get' as const,
+							model,
+							id,
+							select: { fields: null, relations: {} }
+						})),
 						{ as: 'caller', authority: auth },
 						bindings
 					);
 					yield* write('lines', 'update', [{ target: child, set: { amount: '0' } }]);
-					return Predicate.isObject(row) ? row : null;
+					return rows.map((row) => (Predicate.isObject(row) ? row : null));
 				})
 		);
-		expect(result).toBeNull();
+		expect(result).toEqual([null]);
 	})
 );
 
@@ -536,6 +555,59 @@ it.live('sync-owned fields stay readable and local fields remain writable', () =
 			(yield* exposure(source, { ...reader, capabilities: { ...reader.capabilities, syncs: ['orders.erp'] } }))['orders']?.syncs
 		).toEqual({ erp: { kind: 'remote', with: 'erp' } });
 	})
+);
+
+it.live(
+	'children asked together are judged under their parent once, in as many statements as one child, in the order asked',
+	() =>
+		Effect.gen(function* () {
+			const { db, write, batch } = yield* setup();
+			const records = yield* write('orders', 'create', [
+				{
+					title: 'Desk',
+					lines: [
+						{ label: 'A', amount: '1' },
+						{ label: 'B', amount: '2' },
+						{ label: 'C', amount: '3' }
+					]
+				}
+			]);
+			const parent = required(records.find((row) => row.model === 'orders')).id;
+			const [first, ...rest] = records.filter((row) => row.model === 'lines').map((row) => row.id);
+			const source: EngineManifest = {
+				...manifest,
+				exposures: {
+					...manifest.exposures,
+					lines: { outputs: { default: { lines: { fields: 'all' } } } }
+				}
+			};
+			const auth = authority({
+				orders: grants('orders', { update: [write_arm({ 'orders.lines': ['label', 'amount'] })] }),
+				lines: grants('lines', { create: [], update: [], delete: [] })
+			});
+			const context = { model: 'orders', id: parent, relation: 'lines', revision: 1 };
+			let statements = 0;
+			const counted: TenantDbShape = {
+				...db,
+				read: (sql) => ((statements += sql.length), db.read(sql))
+			};
+			const missing = crypto.randomUUID();
+			const many = yield* batch(
+				'lines',
+				[required(first), missing, ...rest],
+				auth,
+				{ manifest: source, db: counted },
+				context
+			);
+			const together = statements;
+			statements = 0;
+			yield* batch('lines', [required(first)], auth, { manifest: source, db: counted }, context);
+			expect(together).toBe(statements);
+			expect(many.map((advice) => advice?.id ?? null)).toEqual([first, null, ...rest]);
+			expect(
+				many.filter((advice) => advice !== null).map((advice) => advice.fields['amount'])
+			).toEqual([first, ...rest].map(() => ({ writable: true, proposal: false, reasons: [] })));
+		})
 );
 
 it.live('a delete verdict reads every record once and judges them in one verdict', () =>

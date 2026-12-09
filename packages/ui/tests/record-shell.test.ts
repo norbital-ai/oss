@@ -11,6 +11,7 @@ import {
 } from './view-fixture.ts';
 import { Deferred, Effect } from 'effect';
 import { READ_LIMIT } from '../src/read/request.ts';
+import { read_catalog_of } from './scripted-fuselage.ts';
 // The record shell's header chrome: the history scrubber (a past revision shows read-only, then back to current), the
 // record/approval toggle for native proposals, and no per-field history or History tab.
 import './dom.ts';
@@ -319,6 +320,41 @@ async function show(
 			await settle();
 		}
 	};
+}
+/** The record shown through `jobs`' outputs, each answering as `answer` says; every output a read asked for is kept. */
+async function throughOutputs(answer: (output: string | undefined) => Value | Response) {
+	const shown = {
+		jobs: { ...catalog.jobs, outputs: ['crew_view', 'mine'] }
+	} satisfies NonNullable<KindsHost['catalog']>;
+	const base = read_catalog_of(shown);
+	const view = required(base['jobs']?.['default']);
+	const asked: (string | undefined)[] = [];
+	const { fuselage } = await viewFixture({
+		catalog: shown,
+		read_catalog: { ...base, jobs: { default: view, crew_view: view, mine: view } },
+		get: (_c, _id, _layers, options) => {
+			asked.push(options?.output);
+			return answer(options?.output);
+		}
+	});
+	const target = document.createElement('div');
+	document.body.append(target);
+	const app = mount(Harness, {
+		target,
+		props: {
+			fuselage,
+			catalog: shown,
+			part: 'record',
+			view: RecordShell,
+			props: { of: 'jobs', id: 'j1' }
+		}
+	});
+	await settle();
+	mounted.push(async () => {
+		await unmount(app);
+		target.remove();
+	});
+	return { target, asked };
 }
 const pickHistory = async (revision: number) => {
 	element<HTMLElement>(
@@ -1031,6 +1067,34 @@ it.live(
 			assert.equal(edit(target), undefined);
 			assert.match(textOf(target), /Not found or no access/);
 		})
+);
+
+it.live(
+	'a row the view output misses opens in the next output, which is read only once the one before has none',
+	() =>
+		browser(async () => {
+			const { target, asked } = await throughOutputs((output) =>
+				output === 'crew_view' ? LIVE : null
+			);
+			assert.match(textOf(element<HTMLElement>(target, '[data-field=title]')), /Paint v3/);
+			assert.deepEqual([...new Set(asked)], [undefined, 'crew_view']);
+		})
+);
+
+it.live("a later output's failed read shows its failure, never 'Not found'", () =>
+	browser(async () => {
+		const { target, asked } = await throughOutputs((output) =>
+			output === 'crew_view'
+				? Response.json(
+						{ error: { code: 'internal', message: 'The crew output could not be read.' } },
+						{ status: 500 }
+					)
+				: null
+		);
+		assert.match(textOf(target), /The crew output could not be read\./);
+		assert.doesNotMatch(textOf(target), /Not found or no access/);
+		assert.deepEqual([...new Set(asked)], [undefined, 'crew_view']);
+	})
 );
 
 it.live('a routed create settles pending approval and opens the record it committed', () =>

@@ -1,6 +1,8 @@
 // The team graph: every `sys_team` row, as an administrator keeps it. A team confers its own policies; its parent
 // scopes data (`actor.team_tree`) and lends none.
-import { Clock, Effect } from 'effect';
+import { Effect, Exit } from 'effect';
+import type { DbError } from '@norbital-ai/host-api';
+import type { FuselageError } from '../../protocol/errors.ts';
 import { sql } from '../db/sql.ts';
 import type { TenantDbShape as TenantDb } from '../db/tenant-db.ts';
 import { row } from '../system/rows.ts';
@@ -17,30 +19,44 @@ export type TeamGraph = {
 	/** A digest of every team's id and row revision: an authority compiled from the graph carries it in its key. */
 	readonly revision: string;
 };
+/** A graph read and how many statements writing `sys_team` had finished before it. */
+type Held = { readonly graph: TeamGraph; readonly stamp: number };
+/** Each database's graph read, kept for `SESSION_MEMO_MS` (a failed read is not kept), and how to drop it. */
 const remembered = new WeakMap<
 	TenantDb,
-	{ readonly graph: TeamGraph; readonly stamp: number; readonly at: number }
+	readonly [read: Effect.Effect<Held, DbError | FuselageError>, forget: Effect.Effect<void>]
 >();
+const readGraph = (db: TenantDb) =>
+	Effect.suspend(() => {
+		const stamp = db.teamWrites();
+		return Effect.map(
+			db.rows(TeamRow, sql('SELECT id, name, parent, policies, revision FROM sys_team ORDER BY id')),
+			(rows): Held => ({
+				graph: {
+					teams: Object.fromEntries(
+						rows.map(({ id, name, parent, policies }) => [id, { name, parent, policies }])
+					),
+					revision: sha256(rows.map(({ id, revision }) => `${id}:${revision}`).join(','))
+				},
+				stamp
+			})
+		);
+	});
 
 /** The graph, from memory while no statement writing `sys_team` has finished since it was read. */
 export const teamGraph = Effect.fn('Fuselage.teamGraph')(function* (db: TenantDb) {
-	const now = yield* Clock.currentTimeMillis,
-		stamp = db.teamWrites(),
-		held = remembered.get(db);
+	const memo =
+		remembered.get(db) ??
+		(yield* Effect.cachedInvalidateWithTTL(readGraph(db), (exit) =>
+			Exit.isSuccess(exit) ? SESSION_MEMO_MS : 0
+		));
+	remembered.set(db, memo);
+	const [read, forget] = memo;
 	// ponytail: another activation's write is seen once the memo passes; a shared write stamp would close the window
-	if (held !== undefined && held.stamp === stamp && now - held.at < SESSION_MEMO_MS) return held.graph;
-	const rows = yield* db.rows(
-		TeamRow,
-		sql('SELECT id, name, parent, policies, revision FROM sys_team ORDER BY id')
-	);
-	const graph: TeamGraph = {
-		teams: Object.fromEntries(
-			rows.map(({ id, name, parent, policies }) => [id, { name, parent, policies }])
-		),
-		revision: sha256(rows.map(({ id, revision }) => `${id}:${revision}`).join(','))
-	};
-	remembered.set(db, { graph, stamp, at: now });
-	return graph;
+	const held = yield* read;
+	if (held.stamp === db.teamWrites()) return held.graph;
+	yield* forget;
+	return (yield* read).graph;
 });
 
 /** Whether following `parent` from `id` comes back to a team already passed. */

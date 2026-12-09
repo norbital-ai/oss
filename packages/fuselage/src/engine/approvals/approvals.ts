@@ -27,7 +27,8 @@ import { capturePiece } from '../db/captured.ts';
 import { storedCaptures, storedRowSql } from '../db/stored.ts';
 import type { EngineManifest } from '../manifest.ts';
 import { teamGraph, teamPolicies, type TeamGraph } from '../identity/graph.ts';
-import type { Lock } from '@norbital-ai/host-api';
+import type { Lock, Sql } from '@norbital-ai/host-api';
+import { decodeRows } from '../db/rows.ts';
 import {
 	LIMITS,
 	type Authority,
@@ -304,6 +305,8 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 	const cat = catalog_of(m);
 	const sourceAuthorities = new Authorities(m, 'approval');
 	const table = (model: string) => cat.exposures.get(model)?.model.name ?? model;
+	/** The type of `model`'s key: an id cast to it, never the key to text, lets the primary key answer. */
+	const keyType = (model: string) => cat.models.get(model)?.fields.get('id')?.pg ?? 'text';
 	/** The log entry `entry` with the record's stored label as this statement writes it (`allp`), else as it stands. */
 	const labelled = (c: Chain, entry: LogEntry, model: string, record: string) => {
 		if (cat.exposures.get(model)?.model.record_label?.stored !== true) return `${c.p(entry)}::jsonb`;
@@ -311,7 +314,7 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 			rec = c.p(record);
 		return `${c.p(entry)}::jsonb || jsonb_strip_nulls(jsonb_build_object('label', coalesce(
 		(SELECT coalesce(p.n, p.o) ->> ${c.p(RECORD_LABEL_COLUMN)}::text FROM allp p WHERE p.c = ${col}::text AND p.id = ${rec}::text ORDER BY p.n IS NULL LIMIT 1),
-		(SELECT t.${q(RECORD_LABEL_COLUMN)} FROM ${q(table(model))} t WHERE t.id::text = ${rec}::text))))`;
+		(SELECT t.${q(RECORD_LABEL_COLUMN)} FROM ${q(table(model))} t WHERE t.id = ${rec}::text::${keyType(model)}))))`;
 	};
 	const hasEffect = (a: Pick<Stored, 'model' | 'action'>) => m.exposures[a.model]?.[a.action]?.effect === true;
 	const toStored = ({ requestor_user, at_text, ...stored }: typeof StoredRow.Type): Stored => ({
@@ -328,13 +331,21 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 		const rows = yield* db.rows(StoredRow, { text: `${select} WHERE id = $1::uuid`, params: [id] });
 		return rows[0] === undefined ? null : toStored(rows[0]);
 	});
+	/** One statement's rows over `reader`, decoded: a coalescing reader's concurrent statements cross as one. */
+	const rowsOver = <A>(reader: Pick<TenantDbShape, 'read'>, schema: Schema.Decoder<A>, statement: Sql) =>
+		Effect.flatMap(reader.read([statement]), ([rows]) =>
+			rows === undefined
+				? Effect.fail(FuselageError.make('internal', 'decode', 'The database did not answer an approval read.'))
+				: decodeRows(schema, rows)
+		);
 	/** An approval event keeps row ids when their current images no longer exist. */
-	const current = Effect.fn('Approvals.current')(function* (a: Stored) {
+	const current = Effect.fn('Approvals.current')(function* (reader: Pick<TenantDbShape, 'read'>, a: Stored) {
 		const held = a.records.filter((r) => r.model === a.model).map((r) => r.id);
 		const ids = held.length === 0 ? [a.record] : held;
 		if (cat.exposures.get(a.model) === undefined) return ids.map((id) => ({ id, row: null }));
-		const rows = yield* db.rows(Schema.Struct({ id: Schema.String, row: Schema.Record(Schema.String, Schema.Json) }), {
-			text: `SELECT t.id::text AS id, ${storedRowSql(cat, a.model, 't')} AS row FROM ${q(table(a.model))} t WHERE t.id::text IN (SELECT jsonb_array_elements_text($1::jsonb))`,
+		const rows = yield* rowsOver(reader, Schema.Struct({ id: Schema.String, row: Schema.Record(Schema.String, Schema.Json) }), {
+			text: `SELECT t.id::text AS id, ${storedRowSql(cat, a.model, 't')} AS row FROM ${q(table(a.model))} t
+	WHERE t.id = ANY(ARRAY(SELECT x::${keyType(a.model)} FROM jsonb_array_elements_text($1::jsonb) x))`,
 			params: [JSON.stringify(ids)]
 		});
 		const found = new Map(rows.map((r) => [r.id, r.row]));
@@ -374,12 +385,21 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 	) => {
 		if (params.teams.length === 0 && params.users.length === 0) return;
 		const direct = memberTeams(m.workspace, c.shared('now', params.now));
+		// the model as the workspace's views name it (ui `label`, `singular`): its catalogue caption, else its name humanized
+		const caption =
+			m.messages?.[`models.${params.model}.label`] ??
+			params.model.replace(/[_.]+/g, ' ').trim().replace(/^\w/, (first) => first.toUpperCase());
 		const bulk =
 			params.rows > 1
-				? `${params.verb.charAt(0).toUpperCase()}${params.verb.slice(1)} · ${params.rows} ${m.messages?.[`models.${params.model}.label`] ?? params.model}`
+				? `${params.verb.charAt(0).toUpperCase()}${params.verb.slice(1)} · ${params.rows} ${caption}`
 				: undefined;
 		// a record without a label is named by its model, as the workspace's catalogue says it ("Person-day")
-		const named = m.messages?.[`models.${params.model}.singular`] ?? params.model;
+		const named =
+			m.messages?.[`models.${params.model}.singular`] ??
+			caption
+				.replace(/ies$/, 'y')
+				.replace(/(ss|x|ch|sh)es$/, '$1')
+				.replace(/([^su])s$/, '$1');
 		const display =
 			bulk !== undefined
 				? `${c.p(bulk)}::text`
@@ -475,17 +495,20 @@ ON CONFLICT (once) DO NOTHING`
 					const records = held
 						.filter((record) => record.model === model)
 						.map(({ id, before }) => ({ id, before }));
-					const col = c.p(model);
+					const col = c.p(model),
+						key = keyType(model),
+						// history keeps only uuid-keyed records (`fus_history.record`): another key has none
+						history = key === 'uuid' ? 'r.id::uuid' : 'NULL::uuid';
 					return `SELECT ${col}::text AS c, r.id, coalesce(t.revision,
-				(SELECT max(h.revision) FROM fus_history h WHERE h.collection = ${col} AND h.record::text = r.id), r.before + 1) AS revision,
+				(SELECT max(h.revision) FROM fus_history h WHERE h.collection = ${col} AND h.record = ${history}), r.before + 1) AS revision,
 				CASE WHEN t.id IS NULL THEN 'delete' WHEN r.before IS NULL THEN 'create' ELSE 'update' END::text AS op,
 				'direct'::text AS cause, false AS erased,
 				CASE WHEN t.id IS NOT NULL THEN NULL::jsonb ELSE (SELECT coalesce(jsonb_object_agg(p.key,p.value),'{}'::jsonb)
 				 FROM (SELECT DISTINCT ON(e.key) e.key,e.value FROM fus_history h CROSS JOIN LATERAL jsonb_each(h.changes) e
-				 WHERE h.collection = ${col} AND h.record::text = r.id AND h.revision <= r.before ORDER BY e.key,h.revision DESC) p) END AS o,
+				 WHERE h.collection = ${col} AND h.record = ${history} AND h.revision <= r.before ORDER BY e.key,h.revision DESC) p) END AS o,
 				CASE WHEN t.id IS NULL THEN NULL::jsonb ELSE ${storedRowSql(cat, model, 't')} END AS n
 			FROM jsonb_to_recordset(${c.p(records)}::jsonb) AS r(id text, before int)
-			LEFT JOIN ${q(table(model))} t ON t.id::text = r.id
+			LEFT JOIN ${q(table(model))} t ON t.id = r.id::${key}
 			WHERE (t.id IS NOT NULL OR r.before IS NOT NULL)
 			AND NOT EXISTS (SELECT 1 FROM allp p WHERE p.c = ${col} AND p.id = r.id)`;
 				})
@@ -553,11 +576,12 @@ ON CONFLICT (once) DO NOTHING`
 				route,
 				pieces: (c: Chain, held: string | null) => {
 					const col = c.p(act.model),
-						rec = c.p(act.record);
+						rec = c.p(act.record),
+						key = keyType(act.model);
 					if (deletes.length > 0)
 						c.assert(
 							`NOT EXISTS (SELECT 1 FROM jsonb_to_recordset(${c.p(deletes)}::jsonb) AS r(id text, before int)
-	LEFT JOIN ${q(table(act.model))} t ON t.id::text = r.id WHERE t.revision IS DISTINCT FROM r.before)`,
+	LEFT JOIN ${q(table(act.model))} t ON t.id = r.id::${key} WHERE t.revision IS DISTINCT FROM r.before)`,
 							'conflict',
 							JSON.stringify({ model: act.model, ids: deletes.map((d) => d.id) })
 						);
@@ -565,7 +589,7 @@ ON CONFLICT (once) DO NOTHING`
 						deletes.length > 0
 							? `${c.p(deletes)}::jsonb`
 							: `(SELECT coalesce(jsonb_agg(e), '[]'::jsonb) FROM (
-			SELECT jsonb_build_object('collection', ${col}::text, 'id', ${rec}::text, 'op', 'update', 'before', (SELECT revision FROM ${q(table(act.model))} WHERE id::text = ${rec}))
+			SELECT jsonb_build_object('collection', ${col}::text, 'id', ${rec}::text, 'op', 'update', 'before', (SELECT revision FROM ${q(table(act.model))} WHERE id = ${rec}::text::${key}))
 				AS e WHERE NOT EXISTS (SELECT 1 FROM allp WHERE c = ${col} AND id = ${rec} AND cause IN ('direct', 'cascade'))
 			UNION ALL SELECT ${checkpoint('x')} FROM (SELECT DISTINCT ON (c, id) * FROM allp WHERE cause IN ('direct', 'cascade') AND NOT erased) x) s)`;
 					capturePiece(c,
@@ -583,7 +607,7 @@ ON CONFLICT (once) DO NOTHING`
 						'approval_request',
 						`INSERT INTO approval_request (id, collection_name, record_id, action, status, step, steps, step_names, approver_teams,
 		approver_users, superseder_teams, created_at)
-	SELECT id, ${col}, ${rec}, ${c.p(act.action)}, 'ONGOING', 0, ${shown.steps}, ${c.p(shown.names)}::jsonb, ${c.p(shown.teams)}::jsonb,
+	SELECT id, ${col}, ${rec}, ${c.p(act.action)}, 'ONGOING', 0, ${c.p(shown.steps)}::int, ${c.p(shown.names)}::jsonb, ${c.p(shown.teams)}::jsonb,
 		${c.p(shown.users)}::jsonb, ${c.p(shown.superseders)}::jsonb, ${c.p(b.now)}::timestamptz FROM ap_state`
 					);
 					capturePiece(c,
@@ -692,7 +716,7 @@ ON CONFLICT (once) DO NOTHING`
 					capturePiece(c,
 						'ap_resubmit',
 						'fus_approvals',
-						`UPDATE fus_approvals a SET state = ${c.p(next.state)}, step = ${next.step}, route = ${c.p(route)}::jsonb,
+						`UPDATE fus_approvals a SET state = ${c.p(next.state)}, step = ${c.p(next.step)}::int, route = ${c.p(route)}::jsonb,
 		records = ${held === null ? 'a.records' : `coalesce((SELECT h.records FROM ${held} h WHERE h.id=a.id),a.records)`},
 		log = log || jsonb_build_array(${labelled(c, entry, a.model, a.record)}), closed_at = NULL
 	WHERE id = ${c.p(a.id)}::uuid AND state = 'ChangesRequested' AND requestor = ${c.p(by)} AND ${GATED}`
@@ -705,7 +729,7 @@ ON CONFLICT (once) DO NOTHING`
 					capturePiece(c,
 						'ap_resubmit_face',
 						'approval_request',
-						`UPDATE approval_request SET status = ${c.p(STATUS[next.state])}, step = ${next.step}, steps = ${shown.steps},
+						`UPDATE approval_request SET status = ${c.p(STATUS[next.state])}, step = ${c.p(next.step)}::int, steps = ${c.p(shown.steps)}::int,
 		step_names = ${c.p(shown.names)}::jsonb, approver_teams = ${c.p(shown.teams)}::jsonb, approver_users = ${c.p(shown.users)}::jsonb,
 		superseder_teams = ${c.p(shown.superseders)}::jsonb, closed_at = NULL,
 		closed_by = NULL, revision = revision + 1 WHERE id IN (SELECT id FROM ap_resubmit)`
@@ -835,13 +859,41 @@ ON CONFLICT (once) DO NOTHING`
 				'invalid_input',
 				'An approval checkpoint cannot be restored. The request and its records remain held.'
 			);
-		// what the approved write carries `on_approved` commits in this statement, or the decision does not stand
-		const approved =
-			stands && options.approved !== undefined ? yield* options.approved(a, auth, b) : [];
-		if ('kind' in approved) return approved;
 		// a held delete is performed by the decision that approves it, in its one commit (write/act.ts `plan` deferred it)
 		const deletes = a.records.filter((r) => r.op === 'delete' && cat.models.has(r.model));
-		const live = stands && deletes.length > 0 ? yield* readRows(db, cat, deletes.map((r) => [r.model, r.id] as const)) : new Map<string, RowData>();
+		// the held records of each dynamic-zone cron's model, whose live zones arm their crons (`armTimers`) once it stands
+		const zoned = stands
+			? compileTimers(m).dynamicCrons.flatMap((dc) => {
+					const ids = a.records.filter((r) => r.model === dc.model && r.op !== 'delete').map((r) => r.id);
+					return ids.length === 0 ? [] : [{ dc, ids }];
+				})
+			: [];
+		// no read here waits on another: `on_approved` asks the guest while the rest cross as one round trip
+		const own = yield* coalescing(db);
+		const [approved, live, images, zones] = yield* Effect.all(
+			[
+				// what the approved write carries `on_approved` commits in this statement, or the decision does not stand
+				stands && options.approved !== undefined ? options.approved(a, auth, b) : Effect.succeed([]),
+				stands && deletes.length > 0
+					? readRows(own, cat, deletes.map((r) => [r.model, r.id] as const))
+					: Effect.succeed(new Map<string, RowData>()),
+				(stands || stepAdvanced) && hasEffect(a) ? current(own, a) : Effect.succeed([]),
+				zoned.length === 0
+					? Effect.succeed([])
+					: rowsOver(own, Schema.Struct({ key: Schema.String, zone: Schema.String }), {
+							text: zoned
+								.map(
+									({ dc }, index) => `SELECT DISTINCT ${literal(`${dc.model}.${dc.column}`)}::text AS key, ${q(dc.column)}::text AS zone
+	FROM ${q(table(dc.model))} WHERE id = ANY(ARRAY(SELECT x::${keyType(dc.model)} FROM jsonb_array_elements_text($${index + 1}::jsonb) x))
+	AND ${q(dc.column)} IS NOT NULL`
+								)
+								.join('\nUNION ALL\n'),
+							params: zoned.map(({ ids }) => JSON.stringify(ids))
+						})
+			],
+			{ concurrency: 'unbounded' }
+		);
+		if ('kind' in approved) return approved;
 		const deletions: Write[] = deletes.flatMap((r) => {
 			const row = live.get(k(r.model, r.id));
 			return row === undefined ? [] : [{ model: r.model, id: r.id, op: 'delete' as const, revision: Number(row['revision']) }];
@@ -863,9 +915,7 @@ ON CONFLICT (once) DO NOTHING`
 		};
 		// the decision that makes the held change stand calls the verb's effect, and so does a step's approval handing the
 		// request to the next step (`done: false`, `approvers` the next step's); partial quorums, changes asked, reject and withdraw do not
-		const runs = stands || stepAdvanced
-			? approvalEffects(a, nextRoute, move, next, hasEffect(a) ? yield* current(a) : [], now, auth)
-			: [];
+		const runs = stands || stepAdvanced ? approvalEffects(a, nextRoute, move, next, images, now, auth) : [];
 		const refreshKey = `approval:${a.id}:${a.log.length}`;
 		// the requester hears of a decision someone else took on their request: changes asked, approved or rejected
 		const told = DECIDED[next.state];
@@ -884,32 +934,15 @@ ON CONFLICT (once) DO NOTHING`
 						once: `${refreshKey}:requester`,
 						attachments: []
 					}];
-		// Collect live zone values on held dynamic-zone cron records when approving so `armTimers` arms their crons.
-		let approvedWrittenZones: Map<string, Set<string>> | undefined;
-		if (stands) {
-			const dynamicCrons = compileTimers(m).dynamicCrons;
-			for (const dc of dynamicCrons) {
-				const ids = a.records
-					.filter((r) => r.model === dc.model && r.op !== 'delete')
-					.map((r) => r.id);
-				if (ids.length === 0) continue;
-				const zoneRows = yield* db.rows(Schema.Struct({ zone: Schema.NullOr(Schema.String) }), {
-					text: `SELECT DISTINCT ${q(dc.column)} AS zone FROM ${q(table(dc.model))} WHERE id::text IN (SELECT jsonb_array_elements_text($1::jsonb)) AND ${q(dc.column)} IS NOT NULL`,
-					params: [JSON.stringify(ids)]
-				});
-				for (const { zone } of zoneRows) {
-					if (zone === null || !is_zone(zone)) continue;
-					approvedWrittenZones ??= new Map();
-					const key = `${dc.model}.${dc.column}`;
-					let set = approvedWrittenZones.get(key);
-					if (set === undefined) {
-						set = new Set();
-						approvedWrittenZones.set(key, set);
-					}
-					set.add(zone);
-				}
-			}
-		}
+		const armed = zones.filter(({ zone }) => is_zone(zone));
+		const approvedWrittenZones =
+			armed.length === 0
+				? undefined
+				: new Map(
+						[...Map.groupBy(armed, ({ key }) => key)].map(
+							([key, rows]) => [key, new Set(rows.map(({ zone }) => zone))] as const
+						)
+					);
 		const mint = minter(`approval:${a.id}:${a.log.length}`, now);
 		const shown = face(a.route, next);
 		const commit: Commit = {
@@ -940,7 +973,7 @@ ON CONFLICT (once) DO NOTHING`
 					// every record the rollback read still as it read it (null: still absent), one check per model
 					for (const [model, seen] of Map.groupBy(plan.observations, (observation) => observation.model)) {
 						const moved = `SELECT o.id FROM jsonb_to_recordset(${c.p(seen.map(({ id, revision }) => ({ id, revision })))}::jsonb) AS o(id text, revision int)
-	LEFT JOIN ${q(table(model))} t ON t.id = o.id::${cat.models.get(model)?.fields.get('id')?.pg ?? 'text'} WHERE t.revision IS DISTINCT FROM o.revision`;
+	LEFT JOIN ${q(table(model))} t ON t.id = o.id::${keyType(model)} WHERE t.revision IS DISTINCT FROM o.revision`;
 						c.assertWith(
 							`NOT EXISTS (${moved})`,
 							'conflict',
@@ -950,8 +983,8 @@ ON CONFLICT (once) DO NOTHING`
 					// the request as loaded, locked: a concurrent move on it waits, then finds it moved
 					c.cte(
 						'ap_authorize',
-						`SELECT id FROM fus_approvals WHERE id = ${c.p(a.id)}::uuid AND state = ${c.p(a.state)} AND step = ${a.step}
-	AND jsonb_array_length(log) = ${a.log.length} AND ${GATED} FOR UPDATE`
+						`SELECT id FROM fus_approvals WHERE id = ${c.p(a.id)}::uuid AND state = ${c.p(a.state)} AND step = ${c.p(a.step)}::int
+	AND jsonb_array_length(log) = ${c.p(a.log.length)}::int AND ${GATED} FOR UPDATE`
 					);
 					c.assert(
 						'(SELECT count(*) FROM ap_authorize) = 1',
@@ -964,7 +997,7 @@ ON CONFLICT (once) DO NOTHING`
 				capturePiece(c,
 					'up',
 					'fus_approvals',
-					`UPDATE fus_approvals SET state = ${c.p(next.state)}, step = ${next.step}, log = log || jsonb_build_array(${c.p(entry)}::jsonb),
+					`UPDATE fus_approvals SET state = ${c.p(next.state)}, step = ${c.p(next.step)}::int, log = log || jsonb_build_array(${c.p(entry)}::jsonb),
 	closed_at = ${c.p(open ? null : now)}::timestamptz, route = ${
 		readGuards === undefined
 			? `${c.p(nextRoute)}::jsonb`
@@ -975,7 +1008,7 @@ ON CONFLICT (once) DO NOTHING`
 				capturePiece(c,
 					'pr',
 					'approval_request',
-					`UPDATE approval_request SET status = ${c.p(STATUS[next.state])}, step = ${next.step},
+					`UPDATE approval_request SET status = ${c.p(STATUS[next.state])}, step = ${c.p(next.step)}::int,
 	approver_teams = ${c.p(shown.teams)}::jsonb, approver_users = ${c.p(shown.users)}::jsonb, superseder_teams = ${c.p(shown.superseders)}::jsonb,
 	closed_at = ${c.p(open ? null : now)}::timestamptz, closed_by = ${c.p(open ? null : by)}, revision = revision + 1 WHERE id IN (SELECT id FROM up)`
 				);
@@ -1102,7 +1135,7 @@ ON CONFLICT (once) DO NOTHING`
 		CASE WHEN ${texts} ? e.key THEN to_jsonb(e.value #>> '{}') ELSE e.value END AS before,
 		CASE WHEN ${texts} ? e.key THEN to_jsonb(now.value #>> '{}') ELSE now.value END AS after
 	FROM fus_approvals a CROSS JOIN LATERAL jsonb_array_elements(a.records) r
-	JOIN ${q(table(model))} t ON t.id::text = r ->> 'id'
+	JOIN ${q(table(model))} t ON t.id = (r ->> 'id')::${keyType(model)}
 	CROSS JOIN LATERAL jsonb_each(r -> 'o') e
 	CROSS JOIN LATERAL (SELECT to_jsonb(t) -> e.key AS value) now
 	WHERE a.id = ANY(ARRAY(SELECT x::uuid FROM jsonb_array_elements_text($1::jsonb) x))
@@ -1150,19 +1183,18 @@ ON CONFLICT (once) DO NOTHING`
 			]
 		});
 		const me = actor_ref(auth.actor);
-		const seen: Stored[] = [];
-		for (const row of rows) {
-			const a = toStored(row);
-			// ponytail: a non-participant's read check is one read per request; batch by model when lists grow
-			// whoever asked or decided keeps the request, even once a rollback removed its record
-			if (
-				participant(a, auth) ||
-				a.requestor === me ||
-				a.log.some((entry) => entry.by === me) ||
-				(yield* readable(a.model, a.record))
-			)
-				seen.push(a);
-		}
+		const stored = rows.map(toStored);
+		// whoever asked or decided keeps the request, even once a rollback removed its record; anyone else reads its
+		// record, every such check asked at once
+		const kept = yield* Effect.forEach(
+			stored,
+			(a) =>
+				participant(a, auth) || a.requestor === me || a.log.some((entry) => entry.by === me)
+					? Effect.succeed(true)
+					: readable(a.model, a.record),
+			{ concurrency: 'unbounded' }
+		);
+		const seen = stored.filter((_, index) => kept[index] === true);
 		// a pending step no active member but the requester may decide: shown, never refused after the fact
 		const pending = seen
 			.filter((a) => a.state === 'Pending' && UUID_PATTERN.test(a.id))

@@ -399,7 +399,8 @@ const run = (
 		let pending = 0,
 			crossings = 0,
 			readBytes = 0;
-		const { seed: _seed, ...ctx } = invocation.ctx;
+		// the seed is the run's id: a scan's own acts are keyed by it, so two runs of one scan never share a key
+		const ctx = invocation.ctx;
 		/** One run of the body in one isolate, to its end. */
 		const pass = (session: GuestSession) =>
 			Effect.gen(function* (): Effect.fn.Return<

@@ -6,7 +6,8 @@ import {
 	buildQueueTree,
 	convKey,
 	flattenQueueTree,
-	runKey
+	runKey,
+	type QueueNode
 } from '../src/shell/runs/queue-tree.ts';
 
 const run = (
@@ -237,6 +238,54 @@ describe('unified Queue causation tree', () => {
 			convKey('conv-task'),
 			convKey('conv-sub'),
 			runKey('run-effect')
+		]);
+	});
+
+	it('expands a filtered row with no matching descendants onto all its children', () => {
+		const tree = buildQueueTree(
+			[
+				run({
+					id: 'run-cron',
+					automation: 'nightly_sync',
+					cause: 'cron',
+					due_at: '2026-12-07T09:00:00Z',
+					trigger: { kind: 'system', cause: 'cron', zone: 'UTC', at: '2026-12-07T09:00:00Z' }
+				})
+			],
+			[
+				conv({
+					id: 'conv-task',
+					title: 'Reconcile ledger',
+					kind: 'task',
+					task_run: 'run-cron',
+					at: '2026-12-07T09:00:05Z'
+				}),
+				conv({
+					id: 'conv-sub',
+					title: 'Check bank rows',
+					parent: 'conv-task',
+					at: '2026-12-07T09:00:10Z'
+				})
+			]
+		);
+		const matches = (n: QueueNode) => n.kind === 'run' && n.run.automation === 'nightly_sync';
+		const rows = (expanded: readonly string[]) =>
+			flattenQueueTree(tree.roots, new Set(expanded), matches).map((row) => [
+				row.node.key,
+				row.depth,
+				row.hasChildren,
+				row.expanded
+			]);
+
+		expect(rows([])).toEqual([[runKey('run-cron'), 0, true, false]]);
+		expect(rows([runKey('run-cron')])).toEqual([
+			[runKey('run-cron'), 0, true, true],
+			[convKey('conv-task'), 1, true, false]
+		]);
+		expect(rows([runKey('run-cron'), convKey('conv-task')])).toEqual([
+			[runKey('run-cron'), 0, true, true],
+			[convKey('conv-task'), 1, true, true],
+			[convKey('conv-sub'), 2, false, false]
 		]);
 	});
 

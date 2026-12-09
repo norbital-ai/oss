@@ -4,7 +4,7 @@
 // permission a bot does not hold by default and per-thread ids a delivery does not leave here, so this is webhook-only.
 import { loadToken, tokenCache } from '../token.ts';
 import { Effect, Schema } from 'effect';
-import { json } from '../http.ts';
+import { decodeJson, json } from '../http.ts';
 import type { ChatConnection, ChatPlatform, Incoming, IncomingFile } from '../adapter.ts';
 import { nothing, PlatformError, Unverified } from '../adapter.ts';
 
@@ -105,23 +105,15 @@ export const teams: ChatPlatform<'webhook'> = {
 								})
 							}
 						);
-						const raw = await Effect.runPromise(
-							Effect.tryPromise({
-								try: (): Promise<unknown> => response.json(),
-								catch: (cause) => cause
-							}).pipe(
-								Effect.tapError((cause) =>
-									Effect.logWarning('[providers] Teams token response was not JSON', cause)
-								),
-								Effect.orElseSucceed(() => ({}))
-							)
-						);
-						const answer = await Schema.decodeUnknownPromise(
+						const answer = await decodeJson(
 							Schema.Struct({
 								access_token: Schema.optionalKey(Schema.String),
 								expires_in: Schema.optionalKey(Schema.Number)
-							})
-						)(raw);
+							}),
+							response,
+							'Teams token answer was malformed',
+							'Teams token response was not JSON'
+						);
 						if (!response.ok || answer.access_token === undefined)
 							throw new PlatformError(`Teams token answered ${response.status}`, response.status);
 						return { token: answer.access_token, ttl: (answer.expires_in ?? 0) * 1000 - TOKEN_EARLY_MS };

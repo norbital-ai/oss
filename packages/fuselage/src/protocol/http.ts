@@ -55,8 +55,8 @@ import { isStaff, transcriptRow } from '../engine/agent/schema.ts';
 import { mcpServers } from '../engine/agent/mcp.ts';
 import { agentSettings, allowedModel, spent } from '../engine/agent/settings.ts';
 import { previewPdf } from '../engine/facilities.ts';
-import { lower_read, readableBy, viewRow } from '../engine/query/engine.ts';
-import { readsAny } from '../engine/access/authority.ts';
+import { lower_read, readableBy } from '../engine/query/engine.ts';
+import { readsAny, recordOutputs } from '../engine/access/authority.ts';
 import { client_contract } from '../engine/access/operation-outputs.ts';
 import { delete_verdict, transformBridge } from '../engine/write/act.ts';
 import { record_capabilities } from '../engine/capabilities/record.ts';
@@ -79,7 +79,7 @@ import {
 	Agents,
 	Guest
 } from '../engine/services.ts';
-import type { ReadIR, RequestRoot } from './reads.ts';
+import { RunsWhere, type ReadIR, type RequestRoot } from './reads.ts';
 import {
 	ActBody,
 	Describe,
@@ -796,12 +796,23 @@ const lower = Effect.fn('protocol.lower_read')(function* (
 		const automation =
 			typeof options['automation'] === 'string' ? options['automation'] : undefined;
 		const id = typeof options['id'] === 'string' ? options['id'] : undefined;
-		// every run is staff's; a holder of an automation (external included) reads its runs; one run by id is
-		// answered as `run_view` lets the caller read it
+		const match =
+			options['where'] === undefined
+				? undefined
+				: yield* Schema.decodeUnknownEffect(RunsWhere, { onExcessProperty: 'error' })(
+						options['where']
+					).pipe(
+						Effect.mapError((error) =>
+							invalid(`runs: where takes { id | status | input: { eq } }: ${error.message}`)
+						)
+					);
+		// every run is staff's; a holder of an automation (external included) reads its runs; one run by id (or a
+		// `where` on its id) is answered as `run_view` lets the caller read it
 		if (
 			authority.actor.kind !== 'member' ||
 			(authority.actor.external &&
 				id === undefined &&
+				match?.id === undefined &&
 				(automation === undefined || !visible_run_names(authority).includes(automation)))
 		)
 			return yield* Effect.fail(forbidden('No runs for this member.'));
@@ -812,7 +823,8 @@ const lower = Effect.fn('protocol.lower_read')(function* (
 			limit,
 			automation,
 			id,
-			...(options['brief'] === true ? { brief: true } : {})
+			...(options['brief'] === true ? { brief: true } : {}),
+			...(match === undefined ? {} : { match })
 		};
 	}
 	return yield* lower_read(m, read.m, read.a);
@@ -1237,8 +1249,9 @@ export const FuselageRoutes = {
 		) {
 			const p = requestUrl(request).searchParams,
 				model = p.get('model'),
-				id = p.get('id');
-			if (!model || !id) return yield* Effect.fail(invalid('model and id are required'));
+				ids = p.getAll('id');
+			if (!model || ids.length === 0)
+				return yield* Effect.fail(invalid('model and id are required'));
 			if (
 				[...p.keys()].some(
 					(key) =>
@@ -1270,21 +1283,35 @@ export const FuselageRoutes = {
 			const m = yield* Manifest,
 				reads = yield* Reads,
 				b = yield* bindings;
-			const value = yield* record_capabilities(
-				yield* probe,
-				model,
-				id,
-				authority,
-				b,
-				(c, i): Effect.Effect<RowData | null, EngineError> =>
-					viewRow(reads.run, m, authority, b)(c, i).pipe(
-						Effect.map((row) => (Schema.is(JsonObject)(row) ? row : null))
-					),
-				parent
-			);
-			return value === null
-				? response_error(FuselageError.make('not_found', 'admission', 'Not found or no access.'))
-				: HttpServerResponse.jsonUnsafe({ value });
+			return HttpServerResponse.jsonUnsafe({
+				value: yield* record_capabilities(
+					yield* probe,
+					model,
+					ids,
+					authority,
+					b,
+					// each record as the caller's generic views read it (`viewRow`): through the first output it holds
+					// that reads the row, every record in one crossing
+					Effect.fnUntraced(function* (c: string, at: readonly string[]) {
+						const outputs = recordOutputs(m, authority, c);
+						const asked = (yield* Effect.forEach(at, (i) => lower_read(m, 'get', [c, i]))).map(
+							(ir) =>
+								ir.kind === 'get' && outputs.length > 0
+									? outputs.map((output) => ({ ...ir, output }))
+									: [ir]
+						);
+						const rows = yield* reads.run(asked.flat(), { as: 'caller', authority }, b);
+						let from = 0;
+						return asked.map(({ length }): RowData | null => {
+							const row = rows
+								.slice(from, (from += length))
+								.find((row) => row !== null && row !== undefined);
+							return Schema.is(JsonObject)(row) ? row : null;
+						});
+					}),
+					parent
+				)
+			});
 		})
 	},
 	[`GET ${PATHS.delete_verdict}` as const]: {

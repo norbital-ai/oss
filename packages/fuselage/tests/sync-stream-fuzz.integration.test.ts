@@ -800,6 +800,32 @@ describe('Unified Stream & High-Load Sync Fuzz Suite', () => {
 	);
 
 	it.live(
+		'6b. A second run of the same scan writes again: its acts are keyed by its own run, never replayed from the first',
+		() =>
+			Effect.gen(function* () {
+				const f = yield* buildFixture();
+				yield* f.createRows(
+					'projects',
+					Array.from({ length: 60 }, (_, i) => ({ code: `B-${String(i).padStart(4, '0')}` }))
+				);
+				yield* startAuto(f, 'bulk_generate', {});
+				yield* f.t.run_due();
+				expect(yield* countSql(f, 'SELECT count(*)::int FROM outputs')).toBe(60);
+
+				// the same scan over other rows: its batches carry other writes under the same positions
+				yield* f.db.write({ text: "UPDATE projects SET code = 'C' || code", params: [] });
+				const second = yield* startAuto(f, 'bulk_generate', {});
+				yield* f.t.run_due();
+				expect(yield* countSql(f, "SELECT count(*)::int FROM outputs WHERE code LIKE 'OUT-CB-%'")).toBe(60);
+				const view = Option.getOrUndefined(
+					yield* f.runs.view(f.adminAuth, second).pipe(Effect.provide(f.context))
+				);
+				expect(view?.status).toBe('succeeded');
+			}).pipe(Effect.provideService(Scope.Scope, fileScope)),
+		60_000
+	);
+
+	it.live(
 		'7. File sync streaming import (1,250 rows across 1,000-row commit chunks) & streaming export',
 		() =>
 			Effect.gen(function* () {

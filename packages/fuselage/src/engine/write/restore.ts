@@ -62,8 +62,10 @@ export const restorePreview = Effect.fn('Fuselage.restorePreview')(function* (
 	const getIR = yield* getOf(model, id);
 	const live = yield* readable(model, id);
 	if (live === null) return gone;
-	const caps = yield* record_capabilities({ ...e, manifest: m }, model, id, authority, bindings, readable);
-	if (caps === null) return gone;
+	const [caps] = yield* record_capabilities({ ...e, manifest: m }, model, [id], authority, bindings, (col, ids) =>
+		Effect.forEach(ids, (i) => readable(col, i))
+	);
+	if (caps === null || caps === undefined) return gone;
 	if (caps.update.reasons.includes('under_approval'))
 		return {
 			ok: false,
@@ -106,7 +108,8 @@ export const restorePreview = Effect.fn('Fuselage.restorePreview')(function* (
 		Effect.mapError((error) => FuselageError.make('invalid_input', 'decode', error.message))
 	);
 	const past = storedRow(cat, model, snapshot.compatible);
-	const table = c.model.name;
+	const table = c.model.name,
+		key = cat.models.get(model)?.fields.get('id')?.pg ?? 'text';
 	// the stored values that still cast to their column (a jsonb column takes any value), and those that differ from live
 	const probe = yield* e.db.one(Probe, {
 		text: `WITH e AS (SELECT e.k, e.v FROM jsonb_each($1::jsonb) e(k, v)
@@ -116,7 +119,7 @@ export const restorePreview = Effect.fn('Fuselage.restorePreview')(function* (
 kept AS (SELECT coalesce(jsonb_object_agg(k, v), '{}'::jsonb) AS j FROM e)
 SELECT kept.j AS kept, (SELECT coalesce(jsonb_agg(d.key), '[]'::jsonb) FROM jsonb_each(to_jsonb(jsonb_populate_record(t, kept.j))) d
 	WHERE to_jsonb(t) -> d.key IS DISTINCT FROM d.value) AS differs
-FROM kept, ${q(table)} t WHERE t.id::text = $3`,
+FROM kept, ${q(table)} t WHERE t.id = $3::${key}`,
 		params: [JSON.stringify(past), q(table), id]
 	});
 	if (Option.isNone(probe)) return gone;
@@ -128,7 +131,7 @@ FROM kept, ${q(table)} t WHERE t.id::text = $3`,
 			e.db.read(
 				statements.map((s) => {
 					const params = [...s.params, JSON.stringify(kept), id];
-					const cte = `${q(PAST)} AS (SELECT (jsonb_populate_record(t, $${params.length - 1}::jsonb)).* FROM ${q(table)} t WHERE t.id::text = $${params.length}::text)`;
+					const cte = `${q(PAST)} AS (SELECT (jsonb_populate_record(t, $${params.length - 1}::jsonb)).* FROM ${q(table)} t WHERE t.id = $${params.length}::${key})`;
 					const text = s.text.trimStart();
 					return {
 						text: `WITH ${cte}${text.startsWith('WITH ') ? `, ${text.slice(5)}` : ` ${text}`}`,

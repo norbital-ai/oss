@@ -15,10 +15,10 @@ export type SqlReadCaptureService = {
 };
 /** Set on the work a generation owes its database, so its own statements do not wait for it. */
 const SqlOwed = Context.Reference<boolean>('fuselage/SqlOwed', { defaultValue: () => false });
-/** A statement that can change who is signed in or what they may do. */
-const IDENTITY = /\bsys_(?:user|session)\b/;
+/** A statement that writes people or sessions; one that only reads `sys_user` (a notice's recipients) is none. */
+const IDENTITY = /\b(?:INTO|UPDATE|DELETE FROM)\s+"?sys_(?:user|session)\b/i;
 /** A statement that can add, activate, deactivate or update an integration connection. */
-const INTEGRATION = /\bsys_integration\b/;
+const INTEGRATION = /\b(?:INTO|UPDATE|DELETE FROM)\s+"?sys_integration\b/i;
 /** A statement that writes a team; one that only reads `sys_team` (the approval lock names teams) is none. */
 const TEAM = /\b(?:INTO|UPDATE|DELETE FROM)\s+"?sys_team\b/i;
 /** A database touched this recently is taken as still awake, so one more read costs no wake. */

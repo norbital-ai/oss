@@ -41,6 +41,7 @@ import {
 	type ToolContext,
 	type Validators
 } from './tools.ts';
+import type { JobLine } from './tools/jobs.ts';
 import { isOutward, makeBuildToolContext } from './turn-context.ts';
 
 /** A paused script's approved call answers alone: what the script would have done after it never ran. */
@@ -63,7 +64,7 @@ export type ConfirmDeps = {
 	readonly steer: (
 		conversation: string,
 		as: As | null,
-		lines: readonly string[]
+		lines: readonly JobLine[]
 	) => Effect.Effect<void>;
 	readonly kick: (id: string) => Effect.Effect<void>;
 	readonly drain: (

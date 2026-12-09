@@ -10,9 +10,9 @@ import { FuselageError } from '../../protocol/errors.ts';
 import { SYSTEM } from '../../system/index.ts';
 import { admitMove } from '../access/authority.ts';
 import { catalog_of } from '../access/pred.ts';
-import { LIMITS, utf8Bytes, type Outcome, type RowData } from '../contracts.ts';
+import { LIMITS, utf8Bytes, type InputPath, type Outcome, type RowData } from '../contracts.ts';
 import type { TenantDbShape as TenantDb } from '../db/tenant-db.ts';
-import { writableFile } from '../decision.ts';
+import { unwritableFile } from '../decision.ts';
 import { cyclic, teamGraph } from '../identity/graph.ts';
 import { membershipModels, membershipWriter } from '../identity/teams.ts';
 import type { EngineError } from '../errors.ts';
@@ -451,6 +451,8 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 			(jsonArray(v) ? v : [v]).flatMap((x) =>
 				Predicate.isObject(x) && typeof x['id'] === 'string' ? [x['id']] : []
 			);
+		// every file the act newly names, judged together
+		const newFiles: { readonly id: string; readonly owner: string; readonly path: InputPath }[] = [];
 		for (const it of f.items) {
 			const c = it.change;
 			if (c.op === 'delete') continue;
@@ -459,25 +461,21 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 			for (const [name, fieldSpec] of Object.entries(m.models[c.model]?.fields ?? {})) {
 				if (fieldSpec.kind !== 'file' || values[name] === undefined) continue;
 				const kept = new Set(fileIds(row?.[name]));
-				for (const id of fileIds(values[name])) {
-					if (kept.has(id)) continue;
-					if (e.read === undefined)
-						return yield* Effect.fail(
-							FuselageError.make('internal', 'admission', 'A file write needs the caller reader.')
-						);
-					if (
-						!(yield* writableFile(
-							{ manifest: m, db: own, read: e.read, authority: auth, bindings: b },
-							id,
-							`${c.model}.${name}`
-						))
-					)
-						return refused('not_found', 'No file of yours, or that you can read, has this id.', [
-							...c.path,
-							name
-						]);
-				}
+				for (const id of fileIds(values[name]))
+					if (!kept.has(id)) newFiles.push({ id, owner: `${c.model}.${name}`, path: [...c.path, name] });
 			}
+		}
+		if (newFiles.length > 0) {
+			if (e.read === undefined)
+				return yield* Effect.fail(
+					FuselageError.make('internal', 'admission', 'A file write needs the caller reader.')
+				);
+			const unwritable = yield* unwritableFile(
+				{ manifest: m, db: own, read: e.read, authority: auth, bindings: b },
+				newFiles
+			);
+			if (unwritable !== undefined)
+				return refused('not_found', 'No file of yours, or that you can read, has this id.', unwritable.path);
 		}
 	}
 	const moved: { item: Item; c: string; id: string; seen: number; now: number; update: boolean }[] =

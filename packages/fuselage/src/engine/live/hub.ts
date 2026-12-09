@@ -618,6 +618,9 @@ export const liveHub = (
 				return answers;
 			});
 			const answers = read(own).pipe(
+				Effect.tapError((error) =>
+					Effect.logWarning('A batched live read failed; each of its reads is retried alone', error)
+				),
 				Effect.catch(() =>
 					Effect.forEach(
 						own,

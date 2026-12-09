@@ -29,8 +29,10 @@ export type Script = {
 	/** The granted read outputs every model view and answer decodes against. */
 	read_catalog?: ReadCatalog;
 	catalog?: Parameters<typeof view_client>[2];
+	/** The answer for each `id` a capability read asks; a `Response` answers the whole read. */
 	capabilities?(
-		params: URLSearchParams
+		params: URLSearchParams,
+		id: string
 	): RecordCapabilities | null | Response | Promise<RecordCapabilities | null | Response>;
 	approval?(
 		params: URLSearchParams
@@ -139,8 +141,15 @@ export async function scriptedFuselage(script: Script) {
 		const url = new URL(request.url),
 			path = url.pathname;
 		if (path.endsWith('/record-capabilities')) {
-			const value = (await script.capabilities?.(url.searchParams)) ?? null;
-			return value instanceof Response ? value : Response.json(value === null ? null : { value });
+			const answers = await Promise.all(
+				url.searchParams
+					.getAll('id')
+					.map(async (id) => (await script.capabilities?.(url.searchParams, id)) ?? null)
+			);
+			return (
+				answers.find((answer): answer is Response => answer instanceof Response) ??
+				Response.json({ value: answers })
+			);
 		}
 		if (path.endsWith('/delete-verdict')) {
 			const value = script.delete_verdict?.(url.searchParams.get('model') ?? '', url.searchParams.getAll('id'));

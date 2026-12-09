@@ -773,7 +773,7 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 						yield* f.decide(proposed.request_id, 'reject', f.manager, 'Restore the checkpoint')
 					).toMatchObject({ kind: 'decided', status: 'Rejected' });
 					expect(Option.getOrThrow(yield* f.row(id)).amount).toBe(50);
-					expect(yield* prune_history(f.t.db, 1)).toBeGreaterThan(0);
+					expect((yield* prune_history(f.t.db, 1)).deleted).toBeGreaterThan(0);
 					expect(yield* checkpoint()).toBe(0);
 					const again = (yield* f.act('update', [{ target: id, set: { amount: 160 } }])).outcome;
 					if (again.kind !== 'pending_approval') throw new Error('Missing second approval');

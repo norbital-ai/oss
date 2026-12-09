@@ -19,7 +19,7 @@ import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import { SqlReadCapture, type SqlReadCaptureService } from '../src/engine/db/tenant-db.ts';
 import { EngineLive } from '../src/engine/host.ts';
 import { Agents, Live, Reads, Callables, type LiveView } from '../src/engine/services.ts';
-import { route_fixture } from './support/route-fixture.ts';
+import { q_reply, route_fixture } from './support/route-fixture.ts';
 import { sse } from './support/live-fuselage.ts';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
 import type { Json } from '../src/decl/values.ts';
@@ -881,6 +881,142 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 					const [fresh] = yield* queries.run([runs], { as: 'caller', authority: admin }, b());
 					expect(w.held.get('runs')).toEqual(fresh);
 				})
+			)
+		);
+
+		it.effect('a runs read applies `where` on the host, before `limit` counts the runs', () =>
+			Effect.gen(function* () {
+				const { t, route, rep } = yield* cell;
+				const admin = (yield* t.as(t.admin)).authority;
+				if (rep.actor.kind !== 'member') throw new Error('Expected a member');
+				// one automation's runs, oldest first; then the newest run, another automation's, with a matching input
+				yield* t.db.write({
+					text: `INSERT INTO sys_run (id, automation, input, due_at, cause, depth, actor) VALUES
+						('where-rep', 'where_review', '{"meeting":"r"}', $1::timestamptz - interval '5 hours', 'effect', 0, $2),
+						('where-a', 'where_review', '{"meeting":"a"}', $1::timestamptz - interval '4 hours', 'schedule', 0, NULL),
+						('where-b', 'where_review', '{"meeting":"b"}', $1::timestamptz - interval '3 hours', 'schedule', 0, NULL),
+						('where-c', 'where_review', '{"meeting":"c"}', $1::timestamptz - interval '2 hours', 'schedule', 0, NULL),
+						('where-d', 'where_review', '{"meeting":"d"}', $1::timestamptz - interval '1 hour', 'schedule', 0, NULL),
+						('where-x', 'where_other', '{"meeting":"b"}', $1::timestamptz, 'schedule', 0, NULL)`,
+					params: [NOW, `member:${rep.actor.id}`]
+				});
+				const runs = (authority: Authority, where: Json, limit = 1) =>
+					q_reply(route, authority, {
+						reads: [{ m: 'runs', a: [{ automation: 'where_review', where, limit }] }]
+					}).pipe(
+						Effect.map((reply) =>
+							Schema.decodeUnknownSync(Rows)(reply.answers[0]).rows.map((row) => row['id'])
+						)
+					);
+				expect(yield* runs(admin, { input: { eq: { meeting: 'b' } } })).toEqual(['where-b']);
+				// an earlier run by id (RunStatus) is read as itself
+				expect(yield* runs(admin, { id: { eq: 'where-a' } })).toEqual(['where-a']);
+				expect(yield* runs(admin, { input: { eq: { meeting: 'b' } }, status: { eq: 'running' } }, 5)).toEqual([]);
+				// the member sees the run their write caused only in summary: an input condition never matches it
+				expect(yield* runs(rep, { id: { eq: 'where-rep' } })).toEqual(['where-rep']);
+				expect(yield* runs(rep, { input: { eq: { meeting: 'r' } } })).toEqual([]);
+				// a condition runs do not filter on is refused, never ignored
+				expect(yield* runs(admin, { automation: { eq: 'where_review' } }).pipe(Effect.flip)).toMatchObject({
+					code: 'invalid'
+				});
+			})
+		);
+
+		it.effect('a runs view with `where` takes a newly queued matching run and leaves out one that does not match', () =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const { t, live, queries, watcher, register, settled } = yield* cell;
+					const admin = (yield* t.as(t.admin)).authority;
+					yield* t.db.write({
+						text: `INSERT INTO sys_run (id, automation, input, due_at, cause, depth) VALUES ('live-b', 'live_review', '{"meeting":"b"}', $1::timestamptz + interval '1 day', 'schedule', 0)`,
+						params: [NOW]
+					});
+					const w = yield* watcher(admin);
+					const runs: ReadIR = {
+						kind: 'runs',
+						model: 'sys_run',
+						limit: 1,
+						automation: 'live_review',
+						match: { input: { eq: { meeting: 'b' } } }
+					};
+					yield* register(w, 'runs', { read: runs });
+					const held = () => Schema.decodeUnknownSync(Rows)(w.held.get('runs')).rows.map((row) => row['id']);
+					expect(held()).toEqual(['live-b']);
+					const queue = (id: string, meeting: string, hours: number) =>
+						Effect.gen(function* () {
+							const c = new Chain();
+							runPiece(c, 'queued', `INSERT INTO sys_run (id, automation, input, due_at, cause, depth)
+								VALUES (${c.p(id)}, 'live_review', ${c.p(JSON.stringify({ meeting }))}::jsonb,
+								${c.p(NOW)}::timestamptz + interval '1 day' + make_interval(hours => ${c.p(hours)}::int), 'schedule', 0)`);
+							live.publish(
+								yield* Schema.decodeUnknownEffect(Captures)(
+									(yield* t.db.write(c.sql(`${captureRows(c)} AS captured`))).rows[0]?.['captured']
+								)
+							);
+							yield* settled;
+							const [fresh] = yield* queries.run([runs], { as: 'caller', authority: admin }, b());
+							expect(w.held.get('runs')).toEqual(fresh);
+						});
+					// a newer run of another input stays out of the page
+					yield* queue('live-e', 'e', 1);
+					expect(held()).toEqual(['live-b']);
+					// a newer matching run takes the page's one place
+					yield* queue('live-b2', 'b', 2);
+					expect(held()).toEqual(['live-b2']);
+				})
+			)
+		);
+
+		it.effect("a runs read walks one automation's runs newest first and stops at `limit` (`by_automation_due`)", () =>
+			Effect.gen(function* () {
+				const { t, queries } = yield* cell;
+				const admin = (yield* t.as(t.admin)).authority;
+				// two automations' finished runs, each input one of eight meetings
+				yield* t.db.write({
+					text: `INSERT INTO sys_run (id, automation, input, due_at, cause, depth, state, finished_at)
+						SELECT 'plan-' || n, CASE WHEN n % 2 = 0 THEN 'plan_review' ELSE 'plan_other' END,
+							jsonb_build_object('meeting', 'm' || n % 8), $1::timestamptz - make_interval(mins => n), 'schedule', 0,
+							'succeeded', $1::timestamptz
+						FROM generate_series(1, 4000) n`,
+					params: [NOW]
+				});
+				yield* t.db.write({ text: 'ANALYZE sys_run', params: [] });
+				const statements: Parameters<SqlReadCaptureService['read']>[0][number][] = [];
+				const capture: SqlReadCaptureService = {
+					read: (sql, execute) => {
+						statements.push(...sql);
+						return execute(sql);
+					}
+				};
+				const read: ReadIR = {
+					kind: 'runs',
+					model: 'sys_run',
+					limit: 1,
+					automation: 'plan_review',
+					match: { input: { eq: { meeting: 'm4' } } }
+				};
+				const [answer] = yield* queries
+					.run([read], { as: 'caller', authority: admin }, b())
+					.pipe(Effect.provideService(SqlReadCapture, capture));
+				expect(Schema.decodeUnknownSync(Rows)(answer).rows.map((row) => row['id'])).toEqual(['plan-4']);
+				const listed = present(statements.find((sql) => sql.text.includes('FROM sys_run')));
+				const [plan, index] = yield* t.db.read([
+					{ text: `EXPLAIN ${listed.text}`, params: listed.params },
+					{
+						text: `SELECT indexname FROM pg_indexes WHERE tablename = 'sys_run' AND indexdef LIKE '%(automation, due_at)'`,
+						params: []
+					}
+				]);
+				const lines = (plan?.rows ?? []).map((row) => String(row['QUERY PLAN'])).join('\n');
+				expect(lines).toMatch(/^Limit/);
+				expect(lines).toContain(`Index Scan Backward using ${String(index?.rows[0]?.['indexname'])} on sys_run`);
+			}).pipe(
+				Effect.ensuring(
+					Effect.gen(function* () {
+						const { t } = yield* cell;
+						yield* t.db.write({ text: `DELETE FROM sys_run WHERE id LIKE 'plan-%'`, params: [] });
+					}).pipe(Effect.orDie)
+				)
 			)
 		);
 
