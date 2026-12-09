@@ -332,14 +332,6 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 			// each job that finished since the last step says so once, at the end of the context (the cached
 			// prefix is unchanged)
 			for (const line of work.take()) yield* io.appendNote(line.text, line.meta);
-			// workspace events since the conversation last heard one (or began): each once, never a turn of their own
-			if (io.inApp(conv))
-				for (const event of yield* unheardEvents(db, config, id)) {
-					yield* io.systemRow(
-						`Workspace event (${event.at}): ${event.title}${event.body === undefined ? '' : `\n${event.body}`}`,
-						{ tag: 'event', at: event.at }
-					);
-				}
 			if (current.as === null) {
 				const prior = (yield* store.transcript(id)).findLast((r) => r.as !== null);
 				current.as = prior?.as ?? null;
@@ -363,6 +355,14 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 				);
 				return yield* settle(id);
 			}
+			// workspace events since the conversation last heard one (or began): each once, never a turn of their own
+			if (io.inApp(conv))
+				for (const event of yield* unheardEvents(db, config, id, authority)) {
+					yield* io.systemRow(
+						`Workspace event (${event.at}): ${event.title}${event.body === undefined ? '' : `\n${event.body}`}`,
+						{ tag: 'event', at: event.at }
+					);
+				}
 			// the tab answers a page step in a moment: what it then shows closes this step's context
 			const seen = yield* store.modelRows(id, conv);
 			let rows = seen;

@@ -223,7 +223,8 @@ export type NoticeLink = (
  * `wechat`) or external/group recipients use `ctx.send`. Host transactional SMS is reserved for sign-in and invitation
  * codes, not `ctx.notify`; send SMS notifications via an SMS `chat` integration or an `http` integration.
  *
- * Code decides wording, grouping and which events notify; approval inbox notices already exist.
+ * Code decides wording, grouping and which events notify. Approvers already hear of approvals, and administrators of a
+ * failed automation, sync or connection.
  * @example
  * { title: 'New review job', description: `${name} is waiting on the board.`, to: [{ team: project.review_team }],
  *   link: { model: 'projects', id: project.id }, via: ['email', hotline.id],

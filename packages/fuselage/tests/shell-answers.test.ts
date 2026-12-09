@@ -23,6 +23,20 @@ const boot = {
 		live: 'https://acme.example.test',
 		organization: true
 	},
+	client: 'c1',
+	studio_bundle: '/__studio/main.js',
+	host_surfaces: [
+		{ key: 'improvements', label: 'Improvements', icon: 'concept:agents', segment: 'improvements', badge: 2 }
+	],
+	personal_connections: ['personal_email'],
+	notifications: {
+		channel: 'email',
+		approvals: true,
+		alerts: false,
+		email: 'a@example.test',
+		phone: null,
+		sms_available: false
+	},
 	actor: {
 		kind: 'member',
 		id: 'u1',
@@ -149,7 +163,7 @@ const boot = {
 	operation_outputs: { automations: { sync: { mode: 'job', output: { kind: 'void' } } } },
 	ai_unconfigured: true,
 	contract: 'abc'
-} satisfies ShellBoot;
+} satisfies Required<ShellBoot>;
 
 const settings = {
 	members: [

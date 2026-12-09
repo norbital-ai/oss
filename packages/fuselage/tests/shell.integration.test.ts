@@ -172,8 +172,17 @@ const studioOps: StudioOp[] = [];
 const inspectionScopes: StudioInspectInput[] = [];
 // the host's branding port: what an administrator wrote
 const branded: { logo: string | null }[] = [];
+/** What waits on an administrator on the host's own surface, and who the host was asked about. */
+let waitingFixes = 2;
+const surfaceReads: boolean[] = [];
 const studio: StudioPort = {
 	state: async () => studioState,
+	surfaces: async (auth) => {
+		surfaceReads.push(auth.admin);
+		return auth.admin
+			? [{ key: 'fixes', label: 'Fixes', icon: 'lucide:wrench', segment: 'fixes', badge: waitingFixes }]
+			: [];
+	},
 	bundle: async () => '/__host/studio.js',
 	run: async (_auth, op) => {
 		if (op.op === 'save' && op.expected !== studioState.commit)
@@ -546,6 +555,21 @@ layer(workspace)('shell routes', (it) => {
 						})).status
 					).toBe(403);
 				})
+		);
+
+		it.effect('a shell showing host surfaces refreshes their counts with its metadata; no other asks the host', () =>
+			Effect.gen(function* () {
+				const shell = yield* api(admin);
+				const surface = { key: 'fixes', label: 'Fixes', icon: 'lucide:wrench', segment: 'fixes' };
+				expect((yield* shell.boot()).host_surfaces).toEqual([{ ...surface, badge: 2 }]);
+				surfaceReads.length = 0;
+				expect((yield* shell.meta()).host_surfaces).toBeUndefined();
+				expect((yield* (yield* api(jar())).meta(true)).host_surfaces).toBeUndefined();
+				expect(surfaceReads).toEqual([]);
+				waitingFixes = 1;
+				expect((yield* shell.meta(true)).host_surfaces).toEqual([{ ...surface, badge: 1 }]);
+				expect((yield* (yield* api(rep)).boot()).host_surfaces).toBeUndefined();
+			})
 		);
 
 		it.effect('a shell write states the booted contract and the act accepts it', () =>

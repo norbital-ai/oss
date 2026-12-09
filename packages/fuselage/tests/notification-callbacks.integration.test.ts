@@ -128,7 +128,7 @@ export default {
 		return id;
 	});
 	const notes = () => t.db.rows(Schema.Struct({ title: Schema.String, member: Schema.NullOr(Schema.String) }), {
-		text: 'SELECT title,member FROM sys_notification ORDER BY title,member', params: []
+		text: "SELECT title,member FROM sys_notification WHERE source = 'app' ORDER BY title,member", params: []
 	});
 	return { t, context, writes, calls: Context.get(context, Callables), request, effect_runs, enqueue_effect, notes };
 });

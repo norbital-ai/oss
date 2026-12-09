@@ -284,16 +284,14 @@ export function makeDeliver(e: SyncEngine) {
 			next: Schema.NullOr(Schema.String)
 		}), `${next_due(c)}::text AS next`);
 		if (answer.next !== null) yield* e.announce(answer.next);
-		if (e.onFailure !== undefined) {
-			for (const result of results) {
-				if (result.status !== 'dead') continue;
-				yield* e.onFailure({
-					source: result.row.sync,
-					key: `sync:write:${result.row.sync}:${result.row.instance}`,
-					detail: `Sync write ${result.row.sync} (${result.row.op} on ${result.row.model}/${result.row.record}) moved to dead letter: ${result.message}`
+		for (const result of results)
+			if (result.status === 'dead')
+				yield* e.failed({
+					kind: 'integration',
+					name: result.row.sync,
+					run: null,
+					error: `The ${result.row.op} of ${result.row.model} ${result.row.record} was not synced: ${result.message}`
 				});
-			}
-		}
 	});
 	/** SQL: `r`'s record still stands as its write left it (gone, for a delete). */
 	const asWritten = (c: Pick<Chain, 'p'>, r: Outbox): string =>

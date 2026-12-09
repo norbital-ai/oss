@@ -11,6 +11,7 @@ import './support/shell.css';
 const at = new Date(Date.now() - 2 * 3_600_000).toISOString();
 const notice = (id: string, title: string, fields: Partial<NoticeRow> = {}): NoticeRow => ({
 	id,
+	source: 'app',
 	title,
 	body: null,
 	link: null,
@@ -69,10 +70,10 @@ const opened = async (
 	}
 };
 
-it('puts what is addressed to the reader first and folds the workspace’s news away', () =>
+it('puts what the workspace’s apps say first and folds what the platform says away', () =>
 	opened(
 		[
-			notice('event:merged:u1', 'Ada merged change !4'),
+			notice('n9', 'Ada merged change !4', { source: 'workspace' }),
 			notice('n2', 'Order approved', { link: order, body: 'Ready to ship' }),
 			notice('n1', 'Order waiting on you', { link: order, read: true }),
 			notice('n0', 'Payslip ready', { read: true })
@@ -81,16 +82,16 @@ it('puts what is addressed to the reader first and folds the workspace’s news 
 			await expect.element(page.getByText('Order approved')).toBeInTheDocument();
 			await expect.element(page.getByText('Order waiting on you')).not.toBeInTheDocument();
 			await expect.element(page.getByText('Ada merged change !4')).not.toBeInTheDocument();
-			await page.getByRole('button', { name: /Workspace updates/ }).click();
+			await page.getByRole('button', { name: /^Workspace/ }).click();
 			await expect.element(page.getByText('Ada merged change !4')).toBeInTheDocument();
 		}
 	));
 
-it('shows the workspace’s news at once when there is nothing else', () =>
-	opened([notice('event:merged:u1', 'Ada merged change !4')], async () => {
+it('shows what the platform says at once when there is nothing else', () =>
+	opened([notice('n9', 'Ada merged change !4', { source: 'workspace' })], async () => {
 		await expect.element(page.getByText('Ada merged change !4')).toBeInTheDocument();
 		await expect
-			.element(page.getByRole('button', { name: /Workspace updates/ }))
+			.element(page.getByRole('button', { name: /^Workspace/ }))
 			.not.toBeInTheDocument();
 	}));
 

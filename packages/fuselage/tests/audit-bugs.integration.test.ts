@@ -113,7 +113,10 @@ describe('bug 35: the stopping set is cleared on every exit', () => {
 					stopping = new Set([id]);
 				const executed = Effect.gen(function* () {
 					const { prune } = yield* makePruner();
-					const { execute } = yield* makeRunExecutor(makeParking(), new Map(), stopping, prune);
+					const { execute } = yield* makeRunExecutor(makeParking(), new Map(), stopping, prune, {
+						settled: () => Effect.void,
+						lost: () => Effect.void
+					});
 					const row: Row = {
 						id,
 						automation: 'idle',

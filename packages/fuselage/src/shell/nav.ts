@@ -241,6 +241,8 @@ export type ShellBoot = {
 	notifications?: {
 		readonly channel: 'email' | 'sms';
 		readonly approvals: boolean;
+		/** An administrator's: whether workspace alerts reach them there. */
+		readonly alerts?: boolean;
 		readonly email: string | null;
 		readonly phone: string | null;
 		readonly sms_available: boolean;
@@ -552,7 +554,7 @@ export type SettingsTab = (typeof SETTINGS_TABS)[number];
 /**
  * The command center's tabs, each a deep link `/command-center/<tab>`: workspace telemetry & activity (when the host
  * provides `StudioPort.inspect`), runtime logs, the audit trail, the unified queue (automations, runs & AI sessions),
- * people and alerts.
+ * people, and what administrators are alerted to.
  */
 const COMMAND_CENTER_TABS = [
 	'telemetry',

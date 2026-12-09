@@ -39,7 +39,6 @@ import {
 	VerifiedAnswer,
 	WorkspaceAlerts,
 	WorkspaceAlertsState,
-	WorkspaceAlertTestResult,
 	type ShellApi
 } from './api-types.ts';
 import { browserTransport } from '../protocol/client.ts';
@@ -257,7 +256,8 @@ export function shell_api(
 					})
 				)
 			),
-		meta: () => call(ShellMetaAnswer, 'GET', `${SHELL}/meta`),
+		meta: (surfaces = false) =>
+			call(ShellMetaAnswer, 'GET', `${SHELL}/meta${surfaces ? '?surfaces' : ''}`),
 		methods: () => call(SignInMethodsAnswer, 'GET', PATHS.session.methods),
 		send_code: (address: string, via: 'sms' | 'whatsapp' = 'sms') =>
 			done('POST', PATHS.session.code, { address, via }),
@@ -273,6 +273,7 @@ export function shell_api(
 		set_notification_preferences: (input: {
 			readonly channel?: 'email' | 'sms';
 			readonly approvals?: boolean;
+			readonly alerts?: boolean;
 		}) => act('sys_notification.set_preferences', input),
 		runs: (o: { automation?: string; limit?: number } = {}) =>
 			call(
@@ -301,7 +302,6 @@ export function shell_api(
 			call(Schema.Json, 'POST', `${SHELL}/settings`, { op, input }),
 		alerts: () => call(WorkspaceAlertsState, 'GET', `${SHELL}/alerts`),
 		save_alerts: (next) => call(WorkspaceAlerts, 'POST', `${SHELL}/alerts`, next),
-		test_alert: () => call(WorkspaceAlertTestResult, 'POST', `${SHELL}/alerts/test`, {}),
 		/** An integration instance's host verbs (`/__fuselage/integrations/<instance>/…`); the host authorizes "may update this row". */
 		integration: instances,
 		integration_offers: () =>

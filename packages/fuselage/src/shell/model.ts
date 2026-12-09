@@ -16,7 +16,8 @@ export interface NavItem {
 	readonly icon: string | null;
 	readonly href: string;
 	readonly active: boolean;
-	readonly badge?: string;
+	/** How many things there wait on the viewer. */
+	readonly badge?: number;
 	readonly description?: string | null;
 	readonly thumbnail?: string | null;
 	readonly children?: readonly NavItem[];
@@ -168,7 +169,7 @@ export function navigation_model(boot: ShellBoot, path: string, t: Translate): N
 			? [
 					{
 						...leaf('approvals', 'Approvals', 'concept:approvals', '/inbox'),
-						...(boot.inbox > 0 ? { badge: String(boot.inbox) } : {})
+						...(boot.inbox > 0 ? { badge: boot.inbox } : {})
 					}
 				]
 			: [])
@@ -214,7 +215,10 @@ export function navigation_model(boot: ShellBoot, path: string, t: Translate): N
 						: []),
 					...(s.studio
 						? boot.host_surfaces !== undefined && boot.host_surfaces.length > 0
-							? boot.host_surfaces.map((hs) => leaf(hs.key, hs.label, hs.icon, `/${hs.segment}`))
+							? boot.host_surfaces.map((hs) => ({
+									...leaf(hs.key, hs.label, hs.icon, `/${hs.segment}`),
+									...(hs.badge === undefined ? {} : { badge: hs.badge })
+								}))
 							: [leaf('studio', 'Foundry', 'concept:studio', '/studio')]
 						: [])
 				]),

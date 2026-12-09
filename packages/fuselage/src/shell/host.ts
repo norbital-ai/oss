@@ -143,7 +143,8 @@ import {
 	type TourPlanStreamEvent
 } from './tour.ts';
 import { readLog, runLog } from '../engine/guest/telemetry.ts';
-import { WorkspaceAlerts, WorkspaceAlertsService } from '../engine/alerts.ts';
+import { alertsState, saveAlertSettings } from '../engine/notifications/workspace.ts';
+import { WorkspaceAlerts } from '../protocol/shell-schemas.ts';
 import { Audit } from '../engine/audit.ts';
 import { audited, auditContext } from '../engine/audit-operation.ts';
 
@@ -468,6 +469,13 @@ const makeShell = Effect.gen(function* () {
 		return visible_navigation(nodes, visibility, yield* visibleKeys(auth, keys));
 	});
 
+	/** The host's own surfaces a member sees (`StudioPort.surfaces`), each with what waits on them there. */
+	const hostSurfaces = (auth: Authority) => {
+		const port = c.studio?.surfaces?.bind(c.studio);
+		return port !== undefined && surfaces(m, auth.actor, auth.admin, true, c.live !== undefined).studio
+			? hostCall(() => port(auth))
+			: Effect.succeed([]);
+	};
 	const release = (yield* Activation).release;
 	const authorities = new Authorities(m, release, { remember: true });
 	// Run reader columns are immutable. A grant is usable only under the same release and current authority.
@@ -899,14 +907,13 @@ const makeShell = Effect.gen(function* () {
 		const noticePort = c.notice;
 		const workspacePort = c.workspaces;
 		const bundlePort = c.studio?.bundle?.bind(c.studio);
-		const surfacesPort = c.studio?.surfaces?.bind(c.studio);
 		// none waits on another: the member's name, the workspace's, the active envoys and the inbox are one trip
 		const [[users, envoys, ...inboxRows], notice, workspaces, studio_bundle, host_surfaces] =
 			yield* Effect.all(
 				[
 					db.read([
 						{
-							text: `SELECT u.name, u.email, u.phone, p.channel, p.approvals, (SELECT name FROM sys_workspace) AS workspace_name
+							text: `SELECT u.name, u.email, u.phone, p.channel, p.approvals, p.alerts, (SELECT name FROM sys_workspace) AS workspace_name
 FROM sys_user u
 LEFT JOIN fus_notification_preferences p ON p.member = u.id
 WHERE u.id = $1`,
@@ -921,7 +928,7 @@ WHERE u.id = $1`,
 						? hostCall(() => workspacePort(auth))
 						: Effect.succeed([]),
 					s.studio && bundlePort !== undefined ? hostCall(() => bundlePort()) : Effect.succeed(null),
-					s.studio && surfacesPort !== undefined ? hostCall(() => surfacesPort(auth)) : Effect.succeed([])
+					hostSurfaces(auth)
 				],
 				{ concurrency: 'unbounded' }
 			);
@@ -935,6 +942,7 @@ WHERE u.id = $1`,
 							phone: Schema.NullOr(Schema.String),
 							channel: Schema.NullOr(Schema.Literals(['email', 'sms'])),
 							approvals: Schema.NullOr(Schema.Boolean),
+							alerts: Schema.NullOr(Schema.Boolean),
 							workspace_name: Schema.NullOr(Schema.String)
 						}),
 						users
@@ -963,6 +971,7 @@ WHERE u.id = $1`,
 								memberRow?.channel ??
 								(deliverableEmail !== null ? 'email' : smsAvailable && deliverablePhone !== null ? 'sms' : 'email'),
 							approvals: memberRow?.approvals ?? true,
+							...(auth.admin ? { alerts: memberRow?.alerts ?? true } : {}),
 							email: deliverableEmail,
 							phone: deliverablePhone,
 							sms_available: smsAvailable
@@ -1012,20 +1021,31 @@ WHERE u.id = $1`,
 				});
 			})
 		);
-	/** Lightweight metadata probe for client cutover detection and notice refresh (zero catalog/DB overhead). */
-	const meta = (x: Caller) =>
+	/**
+	 * Lightweight metadata probe for client cutover detection and refreshing the host's notice (zero catalog/DB overhead).
+	 * A shell showing host surfaces names `surfaces` to refresh those too; no other asks the host for them.
+	 */
+	const meta = (request: HttpServerRequest.HttpServerRequest, x: Caller) =>
 		Effect.gen(function* () {
 			const noticePort = c.notice;
-			const auth = x.authority;
-			const notice =
-				auth !== null && auth.actor.kind === 'member' && noticePort !== undefined
-					? yield* hostCall(() => noticePort(auth))
-					: null;
+			const auth = x.authority !== null && x.authority.actor.kind === 'member' ? x.authority : null;
+			const [notice, host_surfaces] = yield* Effect.all(
+				[
+					auth !== null && noticePort !== undefined
+						? hostCall(() => noticePort(auth))
+						: Effect.succeed(null),
+					auth !== null && requestUrl(request).searchParams.has('surfaces')
+						? hostSurfaces(auth)
+						: Effect.succeed(undefined)
+				],
+				{ concurrency: 'unbounded' }
+			);
 			return json(
 				{
 					value: {
 						...(c.client === undefined ? {} : { client: c.client }),
-						...(notice === null ? {} : { notice })
+						...(notice === null ? {} : { notice }),
+						...(host_surfaces === undefined ? {} : { host_surfaces })
 					}
 				},
 				200,
@@ -1308,7 +1328,7 @@ WHERE u.id = $1`,
 		x: Caller
 	) {
 		if (path === SHELL && request.method === 'GET') return yield* boot(request, x);
-		if (path === `${SHELL}/meta` && request.method === 'GET') return yield* meta(x);
+		if (path === `${SHELL}/meta` && request.method === 'GET') return yield* meta(request, x);
 		const auth = x.authority;
 		if (auth === null || auth.actor.kind !== 'member')
 			return refused('unauthenticated', 'Sign in first.', 401);
@@ -1316,8 +1336,7 @@ WHERE u.id = $1`,
 			c.live !== undefined &&
 			(path === `${SHELL}/settings` ||
 				path === `${SHELL}/organization` ||
-				path === `${SHELL}/alerts` ||
-				path === `${SHELL}/alerts/test`)
+				path === `${SHELL}/alerts`)
 		)
 			return refused('forbidden', NOT_IN_PREVIEW, 403);
 		const url = requestUrl(request);
@@ -1804,17 +1823,11 @@ WHERE u.id = $1`,
 			case 'GET /alerts': {
 				if (!auth.admin || auth.actor.kind !== 'member')
 					return refused('forbidden', 'Only administrators manage workspace alerts.', 403);
-				const alerts = yield* Effect.serviceOption(WorkspaceAlertsService);
-				if (Option.isNone(alerts))
-					return refused('unavailable', 'Workspace alerts are unavailable.', 503);
-				return json({ value: yield* alerts.value.state });
+				return json({ value: yield* alertsState(h.db) });
 			}
 			case 'POST /alerts': {
 				if (!auth.admin || auth.actor.kind !== 'member')
 					return refused('forbidden', 'Only administrators manage workspace alerts.', 403);
-				const alerts = yield* Effect.serviceOption(WorkspaceAlertsService);
-				if (Option.isNone(alerts))
-					return refused('unavailable', 'Workspace alerts are unavailable.', 503);
 				const next = yield* requestBody(request, WorkspaceAlerts);
 				return json({
 					value: yield* audited(
@@ -1824,17 +1837,9 @@ WHERE u.id = $1`,
 							action: 'alerts.save',
 							...auditContext(auth, next)
 						},
-						alerts.value.save(next)
+						saveAlertSettings(h.db, next)
 					).pipe(Effect.provideService(Audit, audit))
 				});
-			}
-			case 'POST /alerts/test': {
-				if (!auth.admin || auth.actor.kind !== 'member')
-					return refused('forbidden', 'Only administrators manage workspace alerts.', 403);
-				const alerts = yield* Effect.serviceOption(WorkspaceAlertsService);
-				if (Option.isNone(alerts))
-					return refused('unavailable', 'Workspace alerts are unavailable.', 503);
-				return json({ value: yield* alerts.value.sendTest(auth.actor.email) });
 			}
 			case 'GET /settings':
 				return json({ value: yield* settings(h, m, auth, secrets) });

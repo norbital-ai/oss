@@ -70,7 +70,6 @@ import { compile_authority, type Holder } from '../engine/access/authority.ts';
 import { RateWindows } from '../engine/access/rate.ts';
 import { triggers_of } from '../engine/runs/queue.ts';
 import { reconcileTimers } from '../engine/runs/timers.ts';
-import { AgentHost } from '../engine/agent/index.ts';
 import { with_browser } from '../engine/agent/browser.ts';
 import { SmartThrottle } from '../engine/agent/throttle.ts';
 import { pack_asset_loader, type Artifact } from '../engine/artifact/read.ts';
@@ -118,6 +117,7 @@ import { lower_read } from '../engine/query/engine.ts';
 import { duration } from '../engine/runs/time.ts';
 import {
 	Activation,
+	AgentHost,
 	Callables,
 	ChannelTriage,
 	Conversations,
@@ -1287,7 +1287,8 @@ export const test_engine = <P extends TestPorts = never>(
 					epoch: '',
 					release: artifact?.artifact.hash ?? 'test',
 					public_url,
-					guest: Option.fromNullishOr(guest)
+					guest: Option.fromNullishOr(guest),
+					...(shellConfig.live === undefined ? {} : { preview: true as const })
 				})
 			);
 			if (options.pack !== undefined && options.seed !== undefined)

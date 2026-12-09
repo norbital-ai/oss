@@ -1739,16 +1739,24 @@ describe('settings: one\'s own notices at once, workspace settings an in-app adm
 				params: [me, `${me}@acme.co`, other, `${other}@acme.co`]
 			});
 			const stored = x.engine.db.rows(
-				Schema.Struct({ member: Schema.String, channel: Schema.String, approvals: Schema.Boolean }),
+				Schema.Struct({
+					member: Schema.String,
+					channel: Schema.String,
+					approvals: Schema.Boolean,
+					alerts: Schema.Boolean
+				}),
 				{
-					text: 'SELECT member, channel, approvals FROM fus_notification_preferences WHERE member IN ($1, $2)',
+					text: 'SELECT member, channel, approvals, alerts FROM fus_notification_preferences WHERE member IN ($1, $2)',
 					params: [me, other]
 				}
 			);
 			expect(yield* result(x, 'settings', { op: 'notifications', input: { approvals: true } })).toEqual({
-				result: { channel: 'email', approvals: true }
+				result: { channel: 'email', approvals: true, alerts: true }
 			});
-			expect(yield* stored).toEqual([{ member: me, channel: 'email', approvals: true }]);
+			expect(yield* result(x, 'settings', { op: 'notifications', input: { alerts: false } })).toEqual({
+				result: { channel: 'email', approvals: true, alerts: false }
+			});
+			expect(yield* stored).toEqual([{ member: me, channel: 'email', approvals: true, alerts: false }]);
 			// its input names no member: another person's preferences are beyond it
 			expect(
 				yield* result(x, 'settings', { op: 'notifications', input: { member: other, approvals: false } })
@@ -1757,7 +1765,7 @@ describe('settings: one\'s own notices at once, workspace settings an in-app adm
 			expect(yield* result(x, 'settings', { op: 'notifications', input: { channel: 'sms' } })).toEqual({
 				result: { error: 'Add a mobile number to your account before using SMS notifications.' }
 			});
-			expect(yield* stored).toEqual([{ member: me, channel: 'email', approvals: true }]);
+			expect(yield* stored).toEqual([{ member: me, channel: 'email', approvals: true, alerts: false }]);
 			// a member changes no workspace setting
 			expect(yield* result(x, 'settings', { op: 'assign_team', input: { id: other, team: null } })).toEqual({
 				result: { error: 'Only a workspace administrator changes workspace settings.' }

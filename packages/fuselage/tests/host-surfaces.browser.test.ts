@@ -1,0 +1,181 @@
+/// <reference types="@vitest/browser-playwright" />
+// The count on a host's own surface: the sidebar shows what waits there, behind the More menu and on its row, and reads
+// it again when a notice arrives and when the person leaves the surface's pages; a person who sees none asks for none.
+import { afterEach, beforeEach, expect, it } from '@effect/vitest';
+import { Schema } from 'effect';
+import type { HostSurface } from '@norbital-ai/host-api';
+import { page } from 'vitest/browser';
+import type { EventSourceLike } from '../src/page/stream.ts';
+import { mount_shell, type ShellMountConfig } from '../src/shell/mount.ts';
+import { LiveBody, type NoticeRow } from '../src/protocol/schema.ts';
+import { SHELL, type ShellBoot } from '../src/shell/nav.ts';
+import { PATHS, type Frame } from '../src/protocol/wire.ts';
+import './support/shell.css';
+
+const manifest: ShellMountConfig['manifest'] = { workspace: { locale: 'en', tz: 'UTC' }, apps: {} };
+const bootOf = (host_surfaces?: readonly HostSurface[]): ShellBoot => ({
+	workspace: { name: 'Acme', locale: 'en', tz: 'UTC' },
+	actor: {
+		kind: 'member',
+		id: 'u1',
+		email: 'ada@example.test',
+		phone: null,
+		external: false,
+		teams: [],
+		team_path: [],
+		admin: true,
+		party: null
+	},
+	policies: [],
+	name: 'Ada',
+	admin: true,
+	preview: null,
+	nav: [],
+	inbox: 0,
+	kiosks: [],
+	startable: [],
+	envoys: {},
+	search: [],
+	contract: 'fixture',
+	push: null,
+	visitor: null,
+	automations: {},
+	read_catalog: {},
+	operation_outputs: { automations: {} },
+	surfaces: { inbox: true, runs: true, settings: true, agent: false, studio: true },
+	catalog: {},
+	...(host_surfaces === undefined ? {} : { host_surfaces })
+});
+const fixes = (badge?: number): HostSurface => ({
+	key: 'fixes',
+	label: 'Fixes',
+	icon: 'lucide:wrench',
+	segment: 'fixes',
+	...(badge === undefined ? {} : { badge })
+});
+
+let cleanup: (() => Promise<void>) | undefined;
+let initialUrl = '';
+beforeEach(async () => {
+	initialUrl = `${location.pathname}${location.search}${location.hash}`;
+	await page.viewport(1280, 800);
+});
+afterEach(async () => {
+	await cleanup?.();
+	cleanup = undefined;
+	history.replaceState(null, '', initialUrl);
+});
+
+/** The shell at `at`, whose host answers `boot` and then `next` surfaces; what each metadata read asked for. */
+const shown = (at: string, boot: ShellBoot, next: readonly HostSurface[]) => {
+	history.replaceState(null, '', at);
+	const asked: string[] = [];
+	const inboxes: string[] = [];
+	let stream: EventSourceLike | null = null,
+		v = 0;
+	const push = (frame: Frame) =>
+		stream?.onmessage?.(new MessageEvent('message', { data: JSON.stringify(frame) }));
+	/** The inbox's live answer, to every view of it. */
+	const inbox = (rows: readonly NoticeRow[]) => {
+		v++;
+		for (const view of inboxes)
+			push({ t: 'answer', view, v, value: { rows: [...rows], unread: rows.length } });
+	};
+	const target = document.createElement('div');
+	document.body.replaceChildren(target);
+	const unmount = mount_shell(target, {
+		manifest,
+		fetch: async (input, init) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), location.origin);
+			if (url.pathname === SHELL) return Response.json({ value: boot });
+			if (url.pathname === `${SHELL}/meta`) {
+				asked.push(url.search);
+				return Response.json({
+					value: url.searchParams.has('surfaces') ? { host_surfaces: next } : {}
+				});
+			}
+			if (url.pathname !== PATHS.live) return Response.json({ value: null });
+			const { add = [] } = Schema.decodeUnknownSync(Schema.fromJsonString(LiveBody))(
+				await new Response(init?.body).text()
+			);
+			for (const { view, read } of add) if (read.m === 'inbox') inboxes.push(view);
+			queueMicrotask(() => inbox([]));
+			return Response.json({ errors: [] });
+		},
+		open_stream: () => {
+			let handler: EventSourceLike['onmessage'] = null;
+			const source: EventSourceLike = {
+				get onmessage() {
+					return handler;
+				},
+				set onmessage(next) {
+					if (handler === null && next !== null)
+						queueMicrotask(() => push({ t: 'hello', conn: 'fixture', v }));
+					handler = next;
+				},
+				onerror: null,
+				close() {}
+			};
+			stream = source;
+			return source;
+		},
+		pages: {}
+	});
+	cleanup = async () => {
+		await unmount();
+		target.remove();
+	};
+	return { asked, inbox, inboxes };
+};
+const pills = () =>
+	[...document.querySelectorAll('[data-testid="nav-count-badge"]')].map((pill) =>
+		pill.textContent?.trim()
+	);
+
+it('shows what waits on a host surface, and reads it again once the person leaves its pages', async () => {
+	const { asked } = shown('/fixes', bootOf([fixes(120)]), [fixes(1)]);
+	await expect.poll(pills).toEqual(['99+']);
+	await page.getByRole('button', { name: 'More', exact: true }).click();
+	await expect.poll(pills).toEqual(['99+', '99+']);
+	expect(asked.filter((search) => search !== '')).toEqual([]);
+	await page.getByRole('link', { name: /Command center/ }).click();
+	await expect.poll(() => asked.filter((search) => search !== '')).toEqual(['?surfaces']);
+	await expect.poll(() => pills()[0]).toBe('1');
+});
+
+const notice = (id: string): NoticeRow => ({
+	id,
+	source: 'workspace',
+	title: id,
+	body: null,
+	link: null,
+	at: new Date().toISOString(),
+	read: false
+});
+it('reads it again as a notice arrives, once for a burst', async () => {
+	const { asked, inbox, inboxes } = shown('/fixes', bootOf([fixes(1)]), [fixes(2)]);
+	await expect.poll(pills).toEqual(['1']);
+	await expect.poll(() => inboxes.length).toBeGreaterThan(0);
+	await expect
+		.poll(() => document.querySelector('[data-testid="notification-bell"]'))
+		.not.toBeNull();
+	inbox([notice('a')]);
+	await expect.poll(pills).toEqual(['2']);
+	inbox([notice('b'), notice('a')]);
+	inbox([notice('c'), notice('b'), notice('a')]);
+	await expect.element(page.getByTestId('notification-unread-badge')).toHaveTextContent('3');
+	expect(asked.filter((search) => search !== '')).toEqual(['?surfaces']);
+});
+
+it('a person who sees no host surface has no count and asks for none', async () => {
+	const { asked, inbox, inboxes } = shown('/studio', bootOf(), [fixes(1)]);
+	await page.getByRole('button', { name: 'More', exact: true }).click();
+	await page.getByRole('link', { name: /Command center/ }).click();
+	await expect.element(page.getByRole('heading', { name: 'Command center' })).toBeVisible();
+	await expect.poll(() => inboxes.length).toBeGreaterThan(0);
+	const before = asked.length;
+	inbox([notice('a')]);
+	await expect.poll(() => asked.length).toBeGreaterThan(before);
+	expect(pills()).toEqual([]);
+	expect(asked.filter((search) => search !== '')).toEqual([]);
+});

@@ -1319,6 +1319,22 @@ describe('sidebar model', () => {
 	const tree = (
 		items: readonly { key: string; children?: readonly { key: string }[] }[] | undefined
 	) => (items ?? []).map((i) => [i.key, (i.children ?? []).map((c) => c.key)]);
+	it('a host surface stands in the System group with the count that waits there', () => {
+		const surface = { key: 'fixes', label: 'Fixes', icon: 'lucide:wrench', segment: 'fixes' };
+		const system = (badge?: number) =>
+			navigation_model(
+				{
+					...bootOf(member([], {}, true), true),
+					host_surfaces: [badge === undefined ? surface : { ...surface, badge }]
+				},
+				'/',
+				(key) => key
+			).utilities.find((group) => group.key === 'system')?.children;
+		expect(system(2)).toContainEqual(
+			expect.objectContaining({ key: 'fixes', href: '/fixes', badge: 2 })
+		);
+		expect(system()?.find((item) => item.key === 'fixes')).not.toHaveProperty('badge');
+	});
 	it('non-admin navigation has no Settings group even with a stale surface flag', () => {
 		const boot = bootOf(member(['sales']));
 		const model = navigation_model(

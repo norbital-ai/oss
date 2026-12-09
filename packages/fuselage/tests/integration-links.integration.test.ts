@@ -40,7 +40,8 @@ import {
 	type LinkStatus,
 	Fenced,
 	type Provider,
-	Unavailable
+	Unavailable,
+	type WorkspaceFault
 } from '@norbital-ai/host-api';
 import { LINK_DOWN } from '../src/engine/integrations/abi.ts';
 import { Conversations, Outbound } from '../src/engine/services.ts';
@@ -229,13 +230,23 @@ const OWNED = `function* own(changes, ctx) {
 export default { policy: {
 	self: { grants: { sys_integration: { update: { verdict: own } } } }
 } };`;
+/** What the host heard failed. */
+const faults: WorkspaceFault[] = [];
 const open = (m: EngineManifest = manifest, ports?: TestOptions<Drivers>['ports']) =>
 	Effect.gen(function* () {
 		const context = yield* Layer.build(
 			TestWorkspace.layer({
 				manifest: m,
 				guest: yield* program(OWNED),
-				host: { public_url: PUBLIC },
+				host: {
+					public_url: PUBLIC,
+					agent: {
+						fault: async (fault) => {
+							faults.push(fault);
+							return null;
+						}
+					}
+				},
 				secrets_key: Redacted.make(key),
 				...(ports === undefined ? {} : { ports })
 			})
@@ -913,6 +924,9 @@ layer(Layer.effect(Fixture, open(manifest, calDrivers)), LIVE)('integration link
 							error: 'Pair again',
 							since: expect.any(String)
 						});
+						expect(faults.filter((fault) => fault.error === 'Pair again')).toEqual([
+							{ kind: 'integration', name: 'whatsapp', run: null, error: 'Pair again' }
+						]);
 						yield* Fiber.interrupt(watch);
 						yield* links.close;
 					})

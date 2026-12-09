@@ -504,7 +504,7 @@ describe('engine/live: routing on pre- and post-images', () => {
 				const { hub, frames, connect } = yield* setup(() => ({ rows: [], unread: 0 }));
 				const conn = yield* connect(rep);
 				const notice = (id: string, member = 'u1') =>
-					cap(null, { id, member, title: id, body: null, link: null, at: NOW, read_at: null }, 'sys_notification');
+					cap(null, { id, source: 'app', member, title: id, body: null, link: null, at: NOW, read_at: null }, 'sys_notification');
 				hub.publish([notice('queued-before-boot')]);
 				yield* hub.register(conn, 'inbox', {
 					read: { kind: 'inbox', model: 'sys_notification', member: 'u1' }
@@ -521,7 +521,7 @@ describe('engine/live: routing on pre- and post-images', () => {
 				expect(frames.find((f) => f.t === 'delta')).toMatchObject({
 					view: 'inbox',
 					ops: [],
-					arrivals: [{ id: 'new-arrival', title: 'new-arrival' }]
+					arrivals: [{ id: 'new-arrival', source: 'app', title: 'new-arrival' }]
 				});
 			})
 	);

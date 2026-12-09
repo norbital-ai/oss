@@ -32,6 +32,7 @@ import {
 import { canonical, sha256_hex } from '@norbital-ai/store';
 import { makePruner, PRUNE } from './prune.ts';
 import { makeRunExecutor } from './executor.ts';
+import { makeRunsFailed } from './failed.ts';
 import { makeRunStore } from './store.ts';
 import { cronLedger } from './ledger.ts';
 import { triggers_of } from './queue.ts';
@@ -146,10 +147,11 @@ export const RunsLive = Layer.effect(
 			}
 		);
 		const announce = (yield* Wake).at;
-		const { boot, claim, next, view, stop } = yield* makeRunStore(parking, capacities, halts, stopping);
+		const failed = yield* makeRunsFailed;
+		const { boot, claim, next, view, stop } = yield* makeRunStore(parking, capacities, halts, stopping, failed);
 		const { prune, daily } = yield* makePruner();
 
-		const { execute, leased } = yield* makeRunExecutor(parking, halts, stopping, prune);
+		const { execute, leased } = yield* makeRunExecutor(parking, halts, stopping, prune, failed);
 		const tick = tickPermit.withPermit(
 			Effect.scoped(
 				Effect.gen(function* () {

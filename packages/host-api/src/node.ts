@@ -59,7 +59,7 @@ export {
 	type LangDiagnostic,
 	type LangPosition
 } from './node/typing/workspace.ts';
-export { cell_api, cell_version, esm_api, esm_api_v3, vm_cell, type VmCell } from './node/cell.ts';
+export { cell_api, cell_version, esm_api, esm_api_v3, esm_api_v4, vm_cell, type VmCell } from './node/cell.ts';
 export { cron_clock } from './node/cron-clock.ts';
 export { node_guests, type NodeGuestsOptions } from './node/guests.ts';
 export { HOST_FILE, host_file_of, host_module, load_host } from './node/host-file.ts';

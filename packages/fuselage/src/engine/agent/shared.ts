@@ -143,10 +143,6 @@ export type AgentHostConfig = Omit<
 	'engine' | 'ai' | 'bindings' | 'announce' | 'media'
 >;
 
-export const AgentHost = Context.Reference<AgentHostConfig>('fuselage/AgentHost', {
-	defaultValue: () => ({})
-});
-
 export class Unusable extends Schema.TaggedError<Unusable>()('Unusable', {
 	message: Schema.String
 }) {}

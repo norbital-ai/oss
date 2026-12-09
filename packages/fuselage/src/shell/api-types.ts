@@ -33,10 +33,8 @@ import {
 	Retention,
 	RunCause,
 	RunState,
-	WorkspaceAlertEvent,
 	WorkspaceAlerts,
-	WorkspaceAlertsState,
-	WorkspaceAlertTestResult
+	WorkspaceAlertsState
 } from '../protocol/shell-schemas.ts';
 import { RunAttempt, RunError } from '../engine/runs/attempt.ts';
 import {
@@ -113,12 +111,7 @@ export const Invitation = Schema.Struct({
 	status: Schema.Literals(['open', 'accepted', 'revoked', 'expired'])
 });
 export type Invitation = typeof Invitation.Type;
-export {
-	WorkspaceAlerts,
-	WorkspaceAlertEvent,
-	WorkspaceAlertsState,
-	WorkspaceAlertTestResult
-};
+export { WorkspaceAlerts, WorkspaceAlertsState };
 export { InstanceMessage };
 /** Durable sync progress and outbox counts for one integration instance. */
 export const InstanceSyncHealth = SyncHealth;
@@ -211,7 +204,8 @@ export const ShellNoticeSchema = Schema.Struct({
 });
 export const ShellMetaAnswer = Schema.Struct({
 	client: Schema.optionalKey(Schema.String),
-	notice: Schema.optionalKey(ShellNoticeSchema)
+	notice: Schema.optionalKey(ShellNoticeSchema),
+	host_surfaces: Schema.optionalKey(Schema.Array(HostSurface))
 });
 export type ShellMeta = typeof ShellMetaAnswer.Type;
 export const ShellBootAnswer: Schema.Decoder<ShellBoot> = Schema.Struct({
@@ -262,6 +256,16 @@ export const ShellBootAnswer: Schema.Decoder<ShellBoot> = Schema.Struct({
 	envoys: Schema.Record(Schema.String, Schema.String),
 	personal_connections: Schema.optionalKey(Strings),
 	push: NullableString,
+	notifications: Schema.optionalKey(
+		Schema.Struct({
+			channel: Schema.Literals(['email', 'sms']),
+			approvals: Schema.Boolean,
+			alerts: Schema.optionalKey(Schema.Boolean),
+			email: NullableString,
+			phone: NullableString,
+			sms_available: Schema.Boolean
+		})
+	),
 	visitor: Schema.NullOr(Schema.Struct({ app: Schema.String, site_key: Optional })),
 	catalog: Schema.Record(Schema.String, ModelExposureSchema),
 	read_catalog: ReadCatalog,
@@ -536,8 +540,11 @@ export type ShellApi = {
 	tourMove(input: typeof TourMove.Type): Call<typeof TourPosition.Type>;
 	/** The page's boot (`app` for a visitor page, `kiosk` for a kiosk); its `contract` is what later acts name. */
 	boot(app?: string, kiosk?: string): Call<ShellBoot>;
-	/** Lightweight release/notice check (`GET /__fuselage/shell/meta`) without re-sending static schema catalogs. */
-	meta(): Call<ShellMeta>;
+	/**
+	 * Lightweight release/notice check (`GET /__fuselage/shell/meta`) without re-sending static schema catalogs; with
+	 * `surfaces`, the host's surfaces and their counts too.
+	 */
+	meta(surfaces?: boolean): Call<ShellMeta>;
 	methods(): Call<SignInMethods>;
 	send_code(address: string, via?: 'sms' | 'whatsapp'): Call<void>;
 	verify(address: string, code: string): Call<typeof VerifiedAnswer.Type>;
@@ -549,6 +556,7 @@ export type ShellApi = {
 	set_notification_preferences(input: {
 		readonly channel?: 'email' | 'sms';
 		readonly approvals?: boolean;
+		readonly alerts?: boolean;
 	}): Call<ActOutcome>;
 	runs(o?: { automation?: string; limit?: number }): Call<readonly RunView[]>;
 	run(id: string): Call<RunDetail>;
@@ -556,10 +564,9 @@ export type ShellApi = {
 	stop_run(id: string): Call<RunView>;
 	settings(): Call<Settings>;
 	settings_op(op: string, input: Json): Call<Json>;
-	/** Workspace alert configuration, monthly AI spend context and recent delivered alerts (admin only). */
+	/** Which failures administrators hear of, and the month's AI spend (admin only). */
 	alerts(): Call<WorkspaceAlertsState>;
 	save_alerts(settings: WorkspaceAlerts): Call<WorkspaceAlerts>;
-	test_alert(): Call<WorkspaceAlertTestResult>;
 	/** An integration instance's host verbs (`/__fuselage/integrations/<instance>/…`). */
 	integration(instance: string): ReturnType<typeof integration_client>;
 	/** Every definition with the providers this host offers for it: the envoys' channels. */

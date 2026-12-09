@@ -7,12 +7,15 @@
 	type NotificationPreferencesProps = {
 		readonly channel: 'email' | 'sms';
 		readonly approvals: boolean;
+		/** An administrator's alone. */
+		readonly alerts?: boolean;
 		readonly email: string | null;
 		readonly phone: string | null;
 		readonly sms_available: boolean;
 		readonly saving?: boolean;
 		readonly on_channel: (channel: 'email' | 'sms') => void;
 		readonly on_approvals: (approvals: boolean) => void;
+		readonly on_alerts: (alerts: boolean) => void;
 	};
 
 	let {
@@ -38,6 +41,10 @@
 	const approvalsSwitch = create_switch({
 		checked: () => notifications?.approvals === true,
 		on_change: (next) => notifications?.on_approvals(next)
+	});
+	const alertsSwitch = create_switch({
+		checked: () => notifications?.alerts === true,
+		on_change: (next) => notifications?.on_alerts(next)
 	});
 	const CHANNELS = ['email', 'sms'] as const;
 	let optimisticChannel = $state<'email' | 'sms' | null>(null);
@@ -117,7 +124,7 @@
 				{/each}
 			</div>
 			<p class="text-xs text-muted-foreground">
-				{t('Used when you subscribe to a Norbius run or enable approval alerts.')}
+				{t('Where your approval requests, alerts and Norbius runs reach you outside the app.')}
 			</p>
 		</Stack>
 
@@ -140,6 +147,26 @@
 				{t('Send an email or SMS when a workspace approval request needs your decision.')}
 			</p>
 		</Stack>
+
+		{#if notifications.alerts !== undefined}
+			<Stack gap="sm">
+				<Button
+					variant="outline"
+					{...alertsSwitch.attrs()}
+					disabled={notifications.saving === true || !hasAnyDestination}
+					aria-label={t('Notify when the workspace needs attention')}
+					data-notification-alerts
+					class="w-full justify-start"
+				>
+					<Icon name="lucide:bell-ring" class="size-4" />
+					<span>{t('Workspace alerts')}</span>
+					<span class="ml-auto text-muted-foreground">{t(notifications.alerts ? 'On' : 'Off')}</span>
+				</Button>
+				<p class="text-xs text-muted-foreground">
+					{t('Send an email or SMS when the workspace needs an administrator. The bell always shows it.')}
+				</p>
+			</Stack>
+		{/if}
 
 		<div class="h-px bg-border"></div>
 	{/if}

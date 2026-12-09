@@ -49,7 +49,6 @@ import { open_ai_chat } from '../../providers/src/openai/index.ts';
 import { loopback_mcp_port } from '@norbital-ai/host-api/node';
 import { Agents, Live, RunHandlers } from '../src/engine/services.ts';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
-import { announce } from '../src/engine/notifications/notify.ts';
 import { AgentConversation, AgentRow, type Frame } from '../src/protocol/schema.ts';
 import {
 	KitInvalid,
@@ -1320,14 +1319,14 @@ describe('in-app turns', () => {
 		)
 	);
 	it.live(
-		'an in-app conversation hears each workspace event once at its next step, and the inbox once per member',
+		'an in-app conversation hears each workspace event its person hears, once, at its next step',
 		() =>
 			Effect.scoped(
 				Effect.gen(function* () {
 					const ai = cassette();
-					ai.arm([say('Noted.'), say('Still here.'), say('Noted again.')]);
+					ai.arm([say('Noted.'), say('Still here.'), say('Noted again.'), say('Hello, Ben.')]);
 					const published: WorkspaceNote[] = [];
-					const { agent, user, t, context } = yield* build(ai, {
+					const { agent, user } = yield* build(ai, {
 						events: async (since) => published.filter((e) => Date.parse(e.at) > Date.parse(since))
 					});
 					const ann = yield* user('events', { admin: true });
@@ -1335,9 +1334,10 @@ describe('in-app turns', () => {
 					yield* agent.post({ conversation: c, as: { member: ann }, text: 'Hello' });
 					const merged = {
 						id: 'merged-1',
-						at: new Date(Date.now() + 1_000).toISOString(),
-						title: 'Ann merged change !3 "Ping"'
-					};
+						at: new Date(Date.now() + 60_000).toISOString(),
+						title: 'Ann merged change !3 "Ping"',
+						to: 'everyone'
+					} satisfies WorkspaceNote;
 					published.push(merged);
 					yield* agent.drain(c);
 					yield* agent.post({ conversation: c, as: { member: ann }, text: 'Again' });
@@ -1350,10 +1350,11 @@ describe('in-app turns', () => {
 					expect(JSON.stringify(ai.requests[0])).toContain('Workspace event (');
 					const later = {
 						id: 'maintenance-1',
-						at: new Date(Date.now() + 2_000).toISOString(),
+						at: new Date(Date.now() + 120_000).toISOString(),
 						title: 'Maintenance at 2026-11-05 03:00 UTC',
-						body: 'The workspace may pause briefly.'
-					};
+						body: 'The workspace may pause briefly.',
+						to: 'admins'
+					} satisfies WorkspaceNote;
 					published.push(later);
 					yield* agent.post({ conversation: c, as: { member: ann }, text: 'Once more' });
 					yield* agent.drain(c);
@@ -1362,18 +1363,17 @@ describe('in-app turns', () => {
 							.filter((row) => row.meta?.tag === 'event')
 							.map((row) => row.meta?.tag === 'event' && row.meta.at)
 					).toEqual([merged.at, later.at]);
+					// a member who is no administrator is told neither an administrators' event nor another member's
+					published.push({ id: 'theirs-1', at: later.at, title: 'Ann alone', to: { member: ann } });
 					const ben = yield* user('events-reader');
-					yield* announce(published).pipe(Effect.provide(context));
-					yield* announce(published).pipe(Effect.provide(context));
-					const notices = yield* t.db.rows(
-						Schema.Struct({ member: Schema.String, title: Schema.String }),
-						{
-							text: `SELECT member, title FROM sys_notification WHERE once LIKE 'event:%' AND member IN ($1, $2) ORDER BY at, member`,
-							params: [ann, ben]
-						}
-					);
-					expect(notices).toHaveLength(4);
-					expect(new Set(notices.map((n) => n.member))).toEqual(new Set([ann, ben]));
+					const own = yield* agent.start({ owner: ben });
+					yield* agent.post({ conversation: own, as: { member: ben }, text: 'Hello' });
+					yield* agent.drain(own);
+					expect(
+						(yield* agent.transcript(own))
+							.filter((row) => row.meta?.tag === 'event')
+							.map((row) => row.text)
+					).toEqual([`Workspace event (${merged.at}): ${merged.title}`]);
 				})
 			)
 	);

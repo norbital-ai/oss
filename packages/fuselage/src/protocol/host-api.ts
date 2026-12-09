@@ -59,7 +59,7 @@ import {
 	type FounderAnswer,
 	HOST_API_VERSION,
 	type HostApiFailure,
-	type HostApiV3,
+	type HostApiV4,
 	type HostCredentials,
 	HostFailure,
 	type HostPorts,
@@ -85,6 +85,7 @@ import { facility_layers } from './facility-layers.ts';
 import { EngineLive, type EngineServices, type EngineHost } from '../engine/host.ts';
 import {
 	Activation,
+	AgentHost,
 	Agents,
 	Automations,
 	HostIdentity,
@@ -113,7 +114,7 @@ import {
 } from '../engine/ports.ts';
 import { declared_secrets } from '../engine/manifest.ts';
 import { Secrets } from '../engine/secrets.ts';
-import { AgentHost, type AgentHostConfig } from '../engine/agent/index.ts';
+import type { AgentHostConfig } from '../engine/agent/index.ts';
 import { with_browser } from '../engine/agent/browser.ts';
 import {
 	HOOKS,
@@ -141,7 +142,7 @@ import {
 	type PackSource
 } from '../engine/write/pack.ts';
 import { decode_seed } from '../engine/write/seed.ts';
-import { announce } from '../engine/notifications/notify.ts';
+import { WorkspaceNotices } from '../engine/notifications/workspace.ts';
 import { authority_of, ShellConfig, ShellRoutes } from '../shell/host.ts';
 import { COOKIES, cookie_site, frame_policy, href } from '../shell/nav.ts';
 import {
@@ -330,7 +331,8 @@ const activation = (ports: HostPorts, artifact: Artifact) =>
 		release: ports.release.id,
 		public_url: ports.public_url,
 		guest: Option.some(artifact.guest),
-		...(ports.overran === undefined ? {} : { overran: ports.overran })
+		...(ports.overran === undefined ? {} : { overran: ports.overran }),
+		...(ports.shell.live === undefined ? {} : { preview: true as const })
 	});
 /** Host-provided records cross only this explicit Promise ABI adapter. */
 const portLayers = ({ units, ...ports }: HostPorts) =>
@@ -539,7 +541,7 @@ const activate = Effect.fn('fuselage.hostApi.activate')(function* (ports: HostPo
 			? Effect.void
 			: Effect.gen(function* () {
 					const since = new Date((yield* Clock.currentTimeMillis) - 86_400_000).toISOString();
-					yield* announce(yield* Port.attempt('agent.events', () => events(since)));
+					yield* (yield* WorkspaceNotices).tell(yield* Port.attempt('agent.events', () => events(since)));
 				}).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
 	const served: ActiveWorkspaceV2 = {
 		handle: (request, { address }) =>
@@ -552,7 +554,7 @@ const activate = Effect.fn('fuselage.hostApi.activate')(function* (ports: HostPo
 				Effect.flatMap(PublicPages, (pages) => pages.render(incoming(request, address))),
 				signal
 			),
-		// a wake also delivers the last day's workspace events to the inbox, so a host announces one by waking
+		// a wake also tells the workspace's people the last day's events, so a host announces one by waking
 		wake: ({ signal }) =>
 			run(Effect.flatMap(Runs, (runs) => runs.tick).pipe(Effect.andThen(announced)), signal),
 		pulse: ({ signal }) => run(Effect.flatMap(Runs, (runs) => runs.pulse), signal),
@@ -929,8 +931,8 @@ class LinkManagerService extends Context.Service<
 	import('../engine/integrations/links.ts').LinkManager
 >()('fuselage/HostApiLinks') {}
 
-/** This release's `HostApiV3` implementation, the one value a host imports from a release. */
-export const HOST_API: HostApiV3 = {
+/** This release's `HostApiV4` implementation, the one value a host imports from a release. */
+export const HOST_API: HostApiV4 = {
 	guest_execution: 'source',
 	version: HOST_API_VERSION,
 	contract: CONTRACT,

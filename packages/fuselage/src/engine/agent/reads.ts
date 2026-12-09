@@ -121,7 +121,7 @@ FROM sys_conversation WHERE id = $1`,
 				return yield* FuselageError.make('forbidden', 'admission', 'No inbox for this member.');
 			const [rows, count, open] = yield* db.read([
 				{
-					text: `SELECT to_jsonb(n) AS r FROM (SELECT id, title, body, link, at, read_at FROM sys_notification WHERE member = $1
+					text: `SELECT to_jsonb(n) AS r FROM (SELECT id, source, title, body, link, at, read_at FROM sys_notification WHERE member = $1
     ORDER BY at DESC, id COLLATE "C" DESC LIMIT ${INBOX_LIMIT}) n ORDER BY n.at DESC, n.id COLLATE "C" DESC`,
 					params: [read.member]
 				},

@@ -53,6 +53,7 @@ import type { EngineManifest } from './manifest.ts';
 import type { Transport } from './ports.ts';
 import type { Holder } from './access/authority.ts';
 import type { As, ConversationRow, MessageRow } from './agent/schema.ts';
+import type { AgentHostConfig } from './agent/shared.ts';
 import type { GuideAnswer, GuideRequest } from './agent/guide.ts';
 import type { ApprovalView, DecideInput, Decision } from './approvals/approvals.ts';
 import type { RunView } from './runs/rows.ts';
@@ -101,8 +102,14 @@ type ActivationShape = {
 	readonly guest: Option.Option<GuestProgram>;
 	/** `HostPorts.overran`: the previous generation stopped past a unit's CPU budget. */
 	readonly overran?: string;
+	/** A preview of the workspace (`ShellPorts.live`), whose people are the workspace's own. */
+	readonly preview?: true;
 };
 export class Activation extends Context.Service<Activation, ActivationShape>()('fuselage/Activation') {}
+/** What the host gives the workspace's agents, and hears from the workspace (`AgentPorts`). */
+export const AgentHost = Context.Reference<AgentHostConfig>('fuselage/AgentHost', {
+	defaultValue: () => ({})
+});
 
 // ── reads ──
 export type ReadsShape = {

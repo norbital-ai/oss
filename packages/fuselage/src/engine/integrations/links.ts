@@ -74,6 +74,7 @@ import { oauth_client_of } from './driver.ts';
 import { LINK_DOWN, linkCalls, linkFailure, type LinkCalls } from './abi.ts';
 import { conversational, definitionOf, writeStatus } from './instances.ts';
 import { SYSTEM } from '../../system/index.ts';
+import { WorkspaceNotices } from '../notifications/workspace.ts';
 import { Syncs, syncs_of } from '../sync/index.ts';
 import { cappedBody, Replays, UNSTAMPED, verifiedWebhook } from './webhook.ts';
 
@@ -81,7 +82,18 @@ export const HOOKS = '/hooks/integration/';
 export const webhook_url = (public_url: string, instance: string): string =>
 	under(public_url, `${HOOKS}${encodeURIComponent(instance)}`);
 export type LinkAdmission =
-	TenantDb | Manifest | Conversations | Outbound | Syncs | Live | Wake | Reads | Callables | Guest | Identity;
+	| TenantDb
+	| Manifest
+	| Conversations
+	| Outbound
+	| Syncs
+	| Live
+	| Wake
+	| Reads
+	| Callables
+	| Guest
+	| Identity
+	| WorkspaceNotices;
 export type LinksHost = {
 	readonly providers: readonly Provider[];
 	/** A link's own work on the workspace (an ingest, a status), outside the compute envelope. */
@@ -513,6 +525,18 @@ export const integration_links = (
 				if (key !== held.written) {
 					yield* status(held.instance, durable);
 					held.written = key;
+					// a member's own account is theirs to mend
+					if (decoded.state === 'error' && !held.personal)
+						yield* h.enter(
+							Effect.flatMap(WorkspaceNotices, (notices) =>
+								notices.failed({
+									kind: 'integration',
+									name: held.integration,
+									run: null,
+									error: decoded.error
+								})
+							)
+						);
 				}
 				if (connected) {
 					yield* held.flow.connects.open;

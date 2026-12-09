@@ -21,11 +21,11 @@ import { is_transient } from '../errors.ts';
 import type { EngineManifest } from '../manifest.ts';
 import type { makeParking } from '../parking.ts';
 import { Logs, RunUnits } from '../ports.ts';
-import { WorkspaceAlertsService } from '../alerts.ts';
 import { Automations, Deadlines, Identity, Live, Manifest, RunEnds, RunHandlers, type AutomationJob, type RunHandler, type StagedSchedule } from '../services.ts';
 import { retryDelay } from '../queue.ts';
 import { Chain } from '../write/sql.ts';
 import type { RunAttempt, RunError } from './attempt.ts';
+import type { makeRunsFailed } from './failed.ts';
 import { effectImages, EffectInput } from './input.ts';
 import { QUEUED, type Ledger } from './ledger.ts';
 import { PRUNE, type makePruner } from './prune.ts';
@@ -141,11 +141,11 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 	parking: ReturnType<typeof makeParking>,
 	halts: Map<string, Deferred.Deferred<void>>,
 	stopping: Set<string>,
-	prune: Effect.Success<ReturnType<typeof makePruner>>['prune']
+	prune: Effect.Success<ReturnType<typeof makePruner>>['prune'],
+	failed: Effect.Success<typeof makeRunsFailed>
 ) {
 	const m = yield* Manifest, db = yield* TenantDb, audit = yield* Audit, live = yield* Live, deadlines = yield* Deadlines;
 	const identity = yield* Identity, automations = yield* Automations, registry = yield* RunHandlers, ends = yield* RunEnds, logs = yield* Logs;
-	const alerts = yield* Effect.serviceOption(WorkspaceAlertsService);
 	/** Per-key rapid-wake timestamps for the spin-loop breaker (`LIMITS.wakeSpin`). */
 	const wakeSpins = new Map<string, number[]>();
 	const interrupted = Effect.fn('Runs.interrupted')(function* (rows: readonly Row[], message: string) {
@@ -361,34 +361,13 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 		const committed = settled.captured.map((row) => row.id);
 		if (settled._tag === 'WithNext') yield* deadlines.settle(settled.next_queued);
 		else if (schedMinDue !== null) yield* deadlines.announce(iso(schedMinDue));
-		// a failed automation is a workspace log line: the host's own reactions (and an administrator) read it there
-		if (state === 'failed' && head.automation in m.automations) {
-			const message = (error?.message ?? '').slice(0, 500);
-			logs.write({
-				at: new Date(yield* Clock.currentTimeMillis).toISOString(),
-				severity: 'error',
-				event: 'run.failed',
-				invocation: head.id,
-				run: head.id,
-				conversation: null,
-				turn: null,
-				attributes: {
-					automation: head.automation,
-					message
-				}
-			});
-			if (Option.isSome(alerts))
-				yield* alerts.value.automationFailed({
-					automation: head.automation,
-					runId: head.id,
-					message
-				});
-		}
 		if (state !== 'queued')
 			yield* PubSub.publish(
 				ends,
 				committed
 			);
+		// a run stopped while it ran, or handed to a later attempt, did not end here
+		if (!retry && outcome.kind !== 'ok' && committed.includes(head.id)) yield* failed.settled(head, outcome);
 		return due !== null && schedMinDue !== null
 			? Math.min(due, schedMinDue)
 			: (due ?? schedMinDue);

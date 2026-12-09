@@ -5,6 +5,7 @@ import type { NoticeRow } from '../src/protocol/schema.ts';
 
 const notice = (id: string, fields: Partial<NoticeRow> = {}): NoticeRow => ({
 	id,
+	source: 'app',
 	title: id,
 	body: null,
 	link: null,
@@ -15,10 +16,13 @@ const notice = (id: string, fields: Partial<NoticeRow> = {}): NoticeRow => ({
 const order = { model: 'orders', id: '1' };
 
 describe('the bell’s sorting', () => {
-	it('keeps workspace events apart from what is addressed to the reader', () => {
-		const { forYou, workspace } = sortNotices([notice('event:merged:u1'), notice('assigned')]);
-		expect(forYou.map((group) => group.key)).toEqual(['assigned']);
-		expect(workspace.map((group) => group.key)).toEqual(['event:merged:u1']);
+	it('keeps what the platform says apart from what the workspace’s apps do, by who speaks and not by its id', () => {
+		const { forYou, workspace } = sortNotices([
+			notice('merged', { source: 'workspace' }),
+			notice('event:assigned')
+		]);
+		expect(forYou.map((group) => group.key)).toEqual(['event:assigned']);
+		expect(workspace.map((group) => group.key)).toEqual(['merged']);
 	});
 	it('reads every notice about one record as one line, newest on top, in place of its newest', () => {
 		const { forYou } = sortNotices([

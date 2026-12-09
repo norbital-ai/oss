@@ -40,7 +40,7 @@ import {
 } from '../contracts.ts';
 import type { EngineError } from '../errors.ts';
 import type { NoticeInsert } from '../notifications/notify.ts';
-import { MAILABLE, noticePiece, TEXTABLE } from '../notifications/queue.ts';
+import { noticePiece, ownRecipient } from '../notifications/queue.ts';
 import { catalog_of } from '../access/pred.ts';
 import { canonical, literal, q, RECORD_LABEL_COLUMN } from '@norbital-ai/store';
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
@@ -316,8 +316,7 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 	 */
 	/**
 	 * Alerts the step's active staff approvers in their inbox and on their transactional channel, by default: a member who
-	 * turned approval alerts off (`fus_notification_preferences.approvals`) is not. The channel is the one they chose,
-	 * else what their account menu shows: email to an address mail reaches, else SMS to their mobile when the host texts.
+	 * turned approval alerts off (`fus_notification_preferences.approvals`) is not.
 	 * A request holding more than one row of its model is named by its act's verb and their count ("Import · 60
 	 * Person-days", the model's catalogue label) and opens over the Approvals page; one row by its label, else its model.
 	 */
@@ -380,15 +379,11 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 			c,
 			name,
 			`INSERT INTO sys_notification (id, recipient, member, title, body, link, once, attachments, at)
-SELECT ${c.p(params.oncePrefix)} || ':' || u.id,
-	jsonb_build_object('channel', 'inbox', 'recipients', jsonb_build_array(jsonb_build_object('user', u.id)),
-		'email', ch.channel = 'email', 'sms', ch.channel = 'sms'),
+SELECT ${c.p(params.oncePrefix)} || ':' || u.id, ${ownRecipient(options.sms)},
 	u.id, ${title}, ${body}, ${c.p(link)}::jsonb,
 	${c.p(params.oncePrefix)} || ':' || u.id, '[]'::jsonb, ${c.shared('now', params.now)}::timestamptz
 FROM sys_user u
 LEFT JOIN fus_notification_preferences p ON p.member = u.id
-CROSS JOIN LATERAL (SELECT coalesce(p.channel, CASE WHEN ${MAILABLE} THEN 'email'
-	WHEN ${options.sms ? TEXTABLE : 'false'} THEN 'sms' ELSE 'email' END) AS channel) ch
 WHERE u.active AND u.kind = 'staff' AND p.approvals IS NOT FALSE
 	AND (${params.requesterUser === null ? 'true' : `u.id IS DISTINCT FROM ${c.p(params.requesterUser)}`})
 	AND (u.id IN (SELECT jsonb_array_elements_text(${c.p([...params.users])}::jsonb))

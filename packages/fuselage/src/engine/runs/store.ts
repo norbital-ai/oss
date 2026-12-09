@@ -13,6 +13,7 @@ import { DRAIN_KEY_PREFIX, next_due } from './queue.ts';
 import { canInspectRun, RowSchema, RunViewRow, RUN_VIEW_COLUMNS, run_view, runPiece } from './rows.ts';
 import { iso } from './time.ts';
 import { RUN_LEASE_MS } from './executor.ts';
+import { FailedRun, type makeRunsFailed } from './failed.ts';
 import { enqueueBackfills, retainedBackfills, SYNC_BACKFILL } from '../sync/backfill.ts';
 import { syncs_of } from '../sync/index.ts';
 
@@ -30,16 +31,18 @@ const BootCheck = Schema.Struct({
 });
 /** The environment this database last served (`<tenant>/<environment>`): another one's copy holds that one's work in flight. */
 const SCOPE_KEY = 'runs.scope';
+/** SQL: the runs a statement's `lost` piece failed (`FailedRun`). */
+const LOST = `(SELECT coalesce(jsonb_agg(jsonb_build_object('id', id, 'automation', automation, 'message', error->>'message')), '[]'::jsonb) FROM lost WHERE state = 'failed')`;
 const BootResult = Schema.Struct({
 	...CapturedResult.fields,
 	next: Schema.NullOr(Schema.String),
-	failed: Schema.Array(Schema.String),
+	failed: Schema.Array(FailedRun),
 	released: Schema.Array(Schema.String)
 });
 const ClaimResult = Schema.Struct({
 	...CapturedResult.fields,
 	runs: Schema.Array(RowSchema),
-	failed: Schema.Array(Schema.String),
+	failed: Schema.Array(FailedRun),
 	next: Schema.NullOr(Schema.String),
 	more: Schema.Boolean
 });
@@ -52,7 +55,8 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 	parking: Pick<ReturnType<typeof makeParking>, 'parked'>,
 	capacities: Readonly<Record<string, number>>,
 	halts: Map<string, Deferred.Deferred<void>>,
-	stopping: Set<string>
+	stopping: Set<string>,
+	failed: Effect.Success<typeof makeRunsFailed>
 ) {
 	const m = yield* Manifest, db = yield* TenantDb, live = yield* Live, deadlines = yield* Deadlines, ends = yield* RunEnds;
 	/**
@@ -67,9 +71,14 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 		return runPiece(c,
 			'lost',
 			`UPDATE sys_run SET leases = leases + CASE WHEN ${closed} THEN 0 ELSE 1 END, due_at = ${at}::timestamptz, state = CASE WHEN ${fails} THEN 'failed' ELSE 'queued' END, finished_at = CASE WHEN ${fails} THEN ${at}::timestamptz END, error = CASE WHEN ${over}::text IS NOT NULL THEN jsonb_build_object('code', 'cpu_budget', 'message', ${over}::text) WHEN cause = 'handoff' THEN '{"code":"lost_lease","message":"The host was lost before the request answered."}'::jsonb WHEN ${closed} THEN NULL WHEN leases < 3 THEN error ELSE '{"code":"lost_lease","message":"The run lost its lease 3 times."}'::jsonb END WHERE state = 'running' AND (${where})`,
-			{ returning: 'id, automation, state, due_at' }
+			{ returning: 'id, automation, state, due_at, error' }
 		);
 	};
+	const ended = Effect.fn('Runs.ended')(function* (runs: readonly FailedRun[]) {
+		if (runs.length === 0) return;
+		yield* PubSub.publish(ends, runs.map((run) => run.id));
+		yield* failed.lost(runs);
+	});
 	const boot = Effect.fn('Runs.boot')(function* (overran?: string, scope: string = '') {
 			const now = yield* Clock.currentTimeMillis,
 				nowIso = iso(now),
@@ -148,10 +157,10 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 			const result = yield* nativeCommit(db.write, live.publish, c,
 				BootResult,
 					`least((SELECT min(due_at) FROM sys_run WHERE state = 'queued'), (SELECT min(due_at) FROM fus_timer), (SELECT min(due_at) FROM lost WHERE state = 'queued'), ${next_due(c)})::text AS next,
-					(SELECT coalesce(jsonb_agg(id), '[]'::jsonb) FROM lost WHERE state = 'failed') AS failed,
+					${LOST} AS failed,
 					(SELECT coalesce(jsonb_agg(id), '[]'::jsonb) FROM released) AS released`
 			);
-			if (result.failed.length > 0) yield* PubSub.publish(ends, result.failed);
+			yield* ended(result.failed);
 			yield* deadlines.settle(result.next);
 			return result.released;
 		});
@@ -206,7 +215,7 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 			const result = yield* nativeCommit(db.write, live.publish, c,
 				ClaimResult,
 				`(SELECT coalesce(jsonb_agg((to_jsonb(x) - '__fuselage_capture') || jsonb_build_object('due_at', x.due_at::text) ORDER BY x.due_at, x.id), '[]'::jsonb) FROM claimed x) AS runs,
-				(SELECT coalesce(jsonb_agg(id), '[]'::jsonb) FROM lost WHERE state = 'failed') AS failed,
+				${LOST} AS failed,
 				EXISTS (SELECT 1 FROM admitted WHERE before >= ${CLAIM_BYTES}) AS more,
 				least(
 					(SELECT min(q.due_at) FROM sys_run q LEFT JOIN post_busy b ON b.automation = q.automation
@@ -222,7 +231,7 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 					) + interval '${RUN_LEASE_MS} milliseconds'
 				)::text AS next`
 			);
-			if (result.failed.length > 0) yield* PubSub.publish(ends, result.failed);
+			yield* ended(result.failed);
 			const answer: { readonly runs: readonly (typeof RowSchema.Type)[]; readonly next: string | null | undefined; readonly more: boolean } = {
 				runs: result.runs,
 				next: result.next,

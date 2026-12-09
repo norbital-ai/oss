@@ -15,7 +15,6 @@ import { FuselageError } from '../../protocol/errors.ts';
 import { WriteOutcome } from '../../protocol/schema.ts';
 import type { ReadIR } from '../../protocol/reads.ts';
 import { type Holder } from '../access/authority.ts';
-import { AgentHost } from '../agent/index.ts';
 import { inferArgsOf, infer_facility, type InferMessageMeta, type InferTool } from '../agent/ai.ts';
 import { automationBrowserProfile } from '../agent/browser.ts';
 import { SaidContent, StepContent } from '../agent/schema.ts';
@@ -48,7 +47,7 @@ import { RenderGrants, render_record } from '../render.ts';
 import { Ai, Browser, Drivers, Files, GuestIsolates, Logs, Render, RunUnits } from '../ports.ts';
 import { ReadDeps } from '../query/engine.ts';
 import { bindingsAt } from '../query/reader.ts';
-import { Activation, Automations, Callables, Facilities, Guest, Identity, Live, Manifest, Reads, Turns, Wake,
+import { Activation, AgentHost, Automations, Callables, Facilities, Guest, Identity, Live, Manifest, Reads, Turns, Wake,
  type AutomationExecution, type AutomationJob, type AutomationRequest, type CrossCall, type FacilityCall, type StagedSchedule, acts_json } from '../services.ts';
 
 import { Chain, GATED, makeReadGuards, noticeInsert } from '../write/sql.ts';

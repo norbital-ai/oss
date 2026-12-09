@@ -76,7 +76,7 @@ import { FacilitiesLive } from './facilities.ts';
 import { GuestLive } from './guest/runner.ts';
 import { RenderGrants } from './render.ts';
 import { TelemetryLive } from './guest/telemetry.ts';
-import { WorkspaceAlertsLive, WorkspaceAlertsService } from './alerts.ts';
+import { WorkspaceNotices, WorkspaceNoticesLive } from './notifications/workspace.ts';
 
 export type EngineServices =
 	| Manifest
@@ -109,7 +109,7 @@ export type EngineServices =
 	| MessageQueue
 	| AgentDrains
 	| RenderGrants
-	| WorkspaceAlertsService;
+	| WorkspaceNotices;
 export type EngineHost =
 	| SecureRandom.SecureRandom
 	| TenantDb
@@ -200,8 +200,8 @@ export function EngineLive(
 	const live = (liveOptions === undefined ? LiveHubLive : liveHub(liveOptions)).pipe(
 		Layer.provideMerge(reads)
 	);
-	const alerts = WorkspaceAlertsLive.pipe(Layer.provideMerge(live));
-	const ai = DecisionsLive.pipe(Layer.provideMerge(AdminAi), Layer.provideMerge(alerts));
+	const notices = WorkspaceNoticesLive.pipe(Layer.provideMerge(live));
+	const ai = DecisionsLive.pipe(Layer.provideMerge(AdminAi), Layer.provideMerge(notices));
 	const identity = IdentityLive.pipe(Layer.provideMerge(ai));
 	const links = LinksLive.pipe(Layer.provideMerge(identity));
 	const callables = CallablesLive.pipe(Layer.provideMerge(links));

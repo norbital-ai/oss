@@ -525,7 +525,7 @@
 									class="min-h-11 w-full border-t px-3 py-2 text-left outline-none hover:bg-accent focus-visible:bg-accent">
 									<Inline as="span" gap="xs">
 										<Icon name={workspaceShown ? 'lucide:chevron-down' : 'lucide:chevron-right'} class="size-3.5 shrink-0 text-muted-foreground" />
-										<span class="min-w-0 flex-1 truncate text-xs text-muted-foreground">{t('Workspace updates')}</span>
+										<span class="min-w-0 flex-1 truncate text-xs text-muted-foreground">{t('Workspace')}</span>
 										{#if workspaceUnread > 0}<span class="text-tiny text-muted-foreground tabular-nums">{workspaceUnread}</span>{/if}
 									</Inline>
 								</button>
@@ -543,7 +543,7 @@
 							{#if read_open}
 								{#if read_for_you.length > 0}{@render section(read_for_you, 'personal', 'read-personal')}{/if}
 								{#if read_workspace.length > 0}
-									{#if read_for_you.length > 0}<p class="border-t px-3 py-2 text-tiny text-muted-foreground">{t('Workspace updates')}</p>{/if}
+									{#if read_for_you.length > 0}<p class="border-t px-3 py-2 text-tiny text-muted-foreground">{t('Workspace')}</p>{/if}
 									{@render section(read_workspace, 'workspace', 'read-workspace')}
 								{/if}
 							{/if}

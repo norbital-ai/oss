@@ -12,6 +12,16 @@ export const MAILABLE =
 /** SQL: member `u` has a mobile number a text reaches (E.164). */
 export const TEXTABLE = "u.phone IS NOT NULL AND u.phone ~ '^\\+[1-9][0-9]{7,14}$'";
 
+/**
+ * SQL: the `recipient` of member `u`'s own inbox notice, which also reaches them by email or SMS where `also` holds: the
+ * channel they chose (`p`, their `fus_notification_preferences`), else what their account menu shows, email to an
+ * address mail reaches, else a text to their mobile where the host sends them (`sms`).
+ */
+export const ownRecipient = (sms: boolean, also = 'true'): string =>
+	`(SELECT jsonb_build_object('channel', 'inbox', 'recipients', jsonb_build_array(jsonb_build_object('user', u.id)),
+	'email', (${also}) AND own.channel = 'email', 'sms', (${also}) AND own.channel = 'sms')
+FROM (SELECT coalesce(p.channel, CASE WHEN ${MAILABLE} THEN 'email' WHEN ${sms ? TEXTABLE : 'false'} THEN 'sms' ELSE 'email' END) AS channel) own)`;
+
 /** A notice and the delivery jobs for its actual inserted rows share one captured statement. */
 export function noticePiece(c: Chain, name: string, statement: string): string {
 	const inserted = capturePiece(c, name, 'sys_notification', statement, {

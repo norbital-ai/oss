@@ -14,7 +14,7 @@ import {
 } from '@norbital-ai/host-api';
 import {
 	artifact_port,
-	esm_api_v3,
+	esm_api_v4,
 	keys_port,
 	PgliteDb,
 	Pristine,
@@ -218,10 +218,10 @@ describe('a release served through its runtime', () => {
 				const mod: unknown = yield* Effect.promise(
 					() => import(pathToFileURL(path.join(FUSELAGE, 'build', 'host-api.js')).href)
 				);
-				const esm = esm_api_v3(
+				const esm = esm_api_v4(
 					typeof mod === 'object' && mod !== null && 'HOST_API' in mod ? mod.HOST_API : mod
 				);
-				expect(esm.version).toBe(3);
+				expect(esm.version).toBe(4);
 				expect(typeof esm.codeModeLinter).toBe('function');
 				const cell = yield* Effect.acquireRelease(
 					Effect.sync(() => vm_cell(syntheticCell(1, esm.contract), () => {})),

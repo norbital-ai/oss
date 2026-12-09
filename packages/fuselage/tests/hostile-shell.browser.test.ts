@@ -163,7 +163,7 @@ const navigation = (value: string): NavModel => ({
 			key: 'operations',
 			label: 'Operations',
 			// a count is the shell's own, never a row's
-			items: [{ ...leaf('inbox', value), badge: '1234' }]
+			items: [{ ...leaf('inbox', value), badge: 1234 }]
 		},
 		{
 			key: 'applications',
@@ -427,6 +427,7 @@ for (const width of WIDTHS)
 
 const notice = (id: string, value: string, more: Partial<NoticeRow> = {}): NoticeRow => ({
 	id,
+	source: 'app',
 	title: value,
 	body: value,
 	link: { model: 'orders', id: '1' },
@@ -440,7 +441,7 @@ for (const width of WIDTHS)
 			const rows = [
 				notice('n1', value),
 				notice('n2', value, { body: null, link: null }),
-				notice('event:merged:u1', value),
+				notice('n4', value, { source: 'workspace' }),
 				notice('n3', value, { read: true })
 			];
 			const done = Effect.succeed<ActOutcome>({ kind: 'committed', output: null, records: [] });

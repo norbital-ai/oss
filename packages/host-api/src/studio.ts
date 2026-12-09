@@ -595,7 +595,9 @@ export const HostSurface = Schema.Struct({
 	label: Schema.NonEmptyString,
 	icon: Schema.NonEmptyString,
 	/** Top-level URL segment under the workspace (e.g. `improvements`, `studio`). */
-	segment: Schema.NonEmptyString
+	segment: Schema.NonEmptyString,
+	/** How many things there wait on this person: the count beside its name. */
+	badge: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0)))
 });
 export type HostSurface = typeof HostSurface.Type;
 /** An authenticated host-extension request forwarded by the shell at `/__fuselage/shell/studio/ext/*`. */

@@ -2,7 +2,7 @@
 // belong here; the captured notice writer queues each inbox push and connection delivery with its inserted row.
 import { memberTeams } from '../identity/teams.ts';
 import { Clock, Effect, Schema } from 'effect';
-import { CONVERT_TARGETS, DbError, type WorkspaceNote } from '@norbital-ai/host-api';
+import { CONVERT_TARGETS, DbError } from '@norbital-ai/host-api';
 import { LIMITS, type RowData } from '../contracts.ts';
 import type { EngineManifest } from '../manifest.ts';
 import { teamGraph } from '../identity/graph.ts';
@@ -10,37 +10,15 @@ import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
 import { sql } from '../db/sql.ts';
 import { decodeRows } from '../db/rows.ts';
 import { stableId } from '../conversations/store.ts';
-import { Captured, CapturedResult, capturedFields, nativeCommit } from '../db/captured.ts';
-import { Live, Wake } from '../services.ts';
+import { Captured, capturedFields } from '../db/captured.ts';
+import { Live } from '../services.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { NoticeLink } from '../../protocol/schema.ts';
 import { is_safe_notice_path, is_safe_notice_url, notice_url } from '../../protocol/wire.ts';
-import { Chain } from '../write/sql.ts';
-import { NOTICE_DELIVER, noticePiece } from './queue.ts';
-import { next_due } from '../runs/queue.ts';
+import { NOTICE_DELIVER } from './queue.ts';
 import { convertDocument } from '../facilities.ts';
 import type { ApprovalRecipients } from '../../protocol/effect-events.ts';
 import { conversationOf, definitionOf } from '../integrations/instances.ts';
-
-/** Workspace events as inbox notices to every active staff member, each once per member (a re-announce adds nothing). */
-export const announce = Effect.fn('Fuselage.announce')(function* (notes: readonly WorkspaceNote[]) {
-	if (notes.length === 0) return;
-	const db = yield* TenantDb,
-		live = yield* Live,
-		wake = yield* Wake;
-	const c = new Chain();
-	c.params.push(JSON.stringify(notes));
-	noticePiece(c, 'announced', `INSERT INTO sys_notification (id, recipient, member, title, body, link, once, attachments, at)
-	SELECT 'event:' || e.id || ':' || u.id, '{"channel":"inbox","recipients":[]}'::jsonb, u.id, e.title, e.body, NULL,
-		'event:' || e.id || ':' || u.id, '[]'::jsonb, e.at::timestamptz
-	FROM jsonb_to_recordset($1::jsonb) AS e(id text, at text, title text, body text)
-	CROSS JOIN sys_user u WHERE u.active AND u.kind = 'staff'
-	ON CONFLICT (once) DO NOTHING`);
-	const result = yield* nativeCommit(db.write, live.publish, c,
-		Schema.Struct({ ...CapturedResult.fields, next_due: Schema.NullOr(Schema.String) }),
-		`${next_due(c)}::text AS next_due`);
-	if (result.next_due !== null) yield* wake.at(result.next_due);
-});
 
 const Recipient = Schema.Union([
 	Schema.Literals(['requester', 'approvers']),

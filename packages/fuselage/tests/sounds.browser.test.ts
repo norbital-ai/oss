@@ -46,10 +46,10 @@ it('enables native browser audio from Test sound and keeps the settings usable o
 	}
 });
 
-it('switches delivery channel between Email and SMS and toggles approval alerts', async () => {
+it('switches delivery channel between Email and SMS and toggles approval and workspace alerts', async () => {
 	const target = document.createElement('div');
 	document.body.append(target);
-	const changes: Array<{ channel?: 'email' | 'sms'; approvals?: boolean }> = [];
+	const changes: Array<{ channel?: 'email' | 'sms'; approvals?: boolean; alerts?: boolean }> = [];
 	const state: { channel: 'email' | 'sms'; approvals: boolean } = { channel: 'email', approvals: false };
 	const app = mount(SoundSettings, {
 		target,
@@ -66,6 +66,7 @@ it('switches delivery channel between Email and SMS and toggles approval alerts'
 				get approvals() {
 					return state.approvals;
 				},
+				alerts: true,
 				email: 'ada@acme.io',
 				phone: '+6591234567',
 				sms_available: true,
@@ -76,6 +77,9 @@ it('switches delivery channel between Email and SMS and toggles approval alerts'
 				on_approvals: (approvals: boolean) => {
 					state.approvals = approvals;
 					changes.push({ approvals });
+				},
+				on_alerts: (alerts: boolean) => {
+					changes.push({ alerts });
 				}
 			}
 		}
@@ -85,7 +89,8 @@ it('switches delivery channel between Email and SMS and toggles approval alerts'
 		await expect.element(page.getByText('+6591234567')).toBeVisible();
 		await page.getByRole('radio', { name: /SMS/ }).click();
 		await page.getByRole('switch', { name: 'Notify when approval is needed' }).click();
-		expect(changes).toEqual([{ channel: 'sms' }, { approvals: true }]);
+		await page.getByRole('switch', { name: 'Notify when the workspace needs attention' }).click();
+		expect(changes).toEqual([{ channel: 'sms' }, { approvals: true }, { alerts: false }]);
 	} finally {
 		await unmount(app);
 		target.remove();

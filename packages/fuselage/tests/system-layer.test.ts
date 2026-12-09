@@ -556,6 +556,7 @@ const EXPECTED: { [table: string]: Shape } = {
 	sys_notification: {
 		key: 'id text primary key',
 		columns: {
+			source: 'text not null default app',
 			recipient: 'jsonb not null',
 			title: 'text not null',
 			body: 'text',
@@ -577,7 +578,8 @@ const EXPECTED: { [table: string]: Shape } = {
 			"((link is null or store_json_valid(link, '{kind:json,optional:true}'::jsonb) is true))",
 			"((recipient is null or store_json_valid(recipient, '{kind:json}'::jsonb) is true))",
 			'(isfinite(at))',
-			'(isfinite(read_at))'
+			'(isfinite(read_at))',
+			"(source in ('app', 'workspace'))"
 		]
 	},
 	sys_outbox: {

@@ -7,7 +7,7 @@ import { Context, Effect, Layer, Option, Schema, Stream } from 'effect';
 import { FacilityFailure } from '@norbital-ai/host-api';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
 import { Ai } from '../ports.ts';
-import { WorkspaceAlertsService } from '../alerts.ts';
+import { WorkspaceNotices } from '../notifications/workspace.ts';
 import { TASK } from './schema.ts';
 
 import { AgentSettings, SYSTEM_AGENTS } from '../../protocol/shell-schemas.ts';
@@ -205,7 +205,7 @@ export const AdminAi = Layer.effect(
 	Effect.gen(function* () {
 		const ai = yield* Ai,
 			db = yield* TenantDb,
-			alerts = yield* Effect.serviceOption(WorkspaceAlertsService);
+			notices = yield* WorkspaceNotices;
 		const readSettings = agentSettings(db).pipe(
 			Effect.mapError((error) => new FacilityFailure({ kind: 'upstream', message: error.message }))
 		);
@@ -264,7 +264,7 @@ export const AdminAi = Layer.effect(
 							const result = yield* ai.ask(request, chosen);
 							if (Number.isFinite(result.cost_usd) && result.cost_usd > 0) {
 								yield* persistSpend(result.cost_usd, actor?.member ?? null);
-								if (Option.isSome(alerts)) yield* alerts.value.checkAiSpend;
+								yield* notices.spending;
 							}
 							return result;
 						})
@@ -285,9 +285,7 @@ export const AdminAi = Layer.effect(
 								Number.isFinite(event.response.usage.cost) &&
 								event.response.usage.cost > 0
 									? persistSpend(event.response.usage.cost, actor?.member ?? null).pipe(
-											Effect.andThen(
-												Option.isSome(alerts) ? alerts.value.checkAiSpend : Effect.void
-											)
+											Effect.andThen(notices.spending)
 										)
 									: Effect.void
 							)

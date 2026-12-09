@@ -37,8 +37,10 @@ import type { StudioPort } from './studio.ts';
 import type {
 	HostSkill,
 	HostTool,
+	NoteLink,
 	SearchAnswer,
 	SearchRequest,
+	WorkspaceFault,
 	WorkspaceNote,
 	WorkspacePort
 } from './tools.ts';
@@ -218,10 +220,15 @@ export type AgentPorts = {
 	/** Reject pending host tool approvals from the previous turn; return only IDs actually rejected. */
 	readonly on_turn_start?: (conversation: string) => Promise<readonly string[]>;
 	/**
-	 * Workspace events after `since` (ISO), oldest first: an in-app conversation hears each one once, at its next step.
-	 * The release's wake also delivers them to the inbox.
+	 * Workspace events after `since` (ISO), oldest first: an in-app conversation whose person hears one is told it once,
+	 * at its next step. The release's wake also delivers each to the bell of whoever its `to` names.
 	 */
 	readonly events?: (since: string) => Promise<readonly WorkspaceNote[]>;
+	/**
+	 * Something in the workspace failed, told each time it does. Answers where the host follows it up, which the
+	 * administrators' notice of it opens; `null`: it does not.
+	 */
+	readonly fault?: (fault: WorkspaceFault) => Promise<NoteLink | null>;
 	/** Host-provided TypeScript + AST static linter for Code Mode scripts (sync or async across cell boundaries). */
 	readonly codeModeLinter?: CodeModeLinter;
 	/**
@@ -407,7 +414,7 @@ export type ActiveWorkspaceV1 = {
 		): Promise<MintedSession | null>;
 	};
 };
-/** A release activated for one workspace (HOST_API v2 and v3): `stopTask` and `ingest_delta` are required. */
+/** A release activated for one workspace (HOST_API v2 to v4): `stopTask` and `ingest_delta` are required. */
 export type ActiveWorkspaceV2 = Omit<ActiveWorkspaceV1, 'stopTask' | 'ingest_delta'> & {
 	/** Stops a running system task's conversation immediately. */
 	stopTask(conversation: string, options: Signal): Promise<void>;
@@ -523,7 +530,7 @@ export type WorkspaceBranchV1 = {
 		): Promise<void>;
 	};
 };
-/** A branch of a workspace database the host prepared (HOST_API v2 and v3): `next_due` is required. */
+/** A branch of a workspace database the host prepared (HOST_API v2 to v4): `next_due` is required. */
 export type WorkspaceBranchV2 = Omit<WorkspaceBranchV1, 'next_due'> & {
 	/** Earliest due instant in `sys_run` / `fus_timer` on this branch (for hosts persisting deadlines across cutover/seed/restore). */
 	next_due(options: Signal): Promise<string | null>;
@@ -639,7 +646,12 @@ export type HostApiV2 = HostApiBase & {
 /** HOST_API v3 wire contract: v2's, from a release that requires every host tool's `caller` (`HostTool.caller`). */
 export type HostApiV3 = Omit<HostApiV2, 'version'> & { readonly version: 3 };
 /**
+ * HOST_API v4 wire contract: v3's, from a release that tells each `WorkspaceNote` only to whom its `to` names and each
+ * failure to `AgentPorts.fault`. A release before it tells every note to every staff member.
+ */
+export type HostApiV4 = Omit<HostApiV3, 'version'> & { readonly version: 4 };
+/**
  * The versioned boundary a host drives one release through: Promise + AbortSignal calls with Schema JSON answers,
  * so hosts and releases on different module graphs interoperate.
  */
-export type HostApi = HostApiV1 | HostApiV2 | HostApiV3;
+export type HostApi = HostApiV1 | HostApiV2 | HostApiV3 | HostApiV4;

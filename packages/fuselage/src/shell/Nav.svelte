@@ -193,6 +193,13 @@
 				? []
 				: [...(hasActive(item) ? [item.key] : []), ...activeGroups(item.children)]
 		);
+	/** What waits behind the More menu. */
+	const waiting = $derived(
+		model.utilities.reduce(
+			(sum, group) => sum + (group.children ?? []).reduce((n, item) => n + (item.badge ?? 0), 0),
+			0
+		)
+	);
 	let open = $state<{ [key: string]: boolean }>({});
 	watch(
 		() => model.sections.flatMap((s) => activeGroups(s.items)),
@@ -237,6 +244,8 @@
 
 	const ROW =
 		'relative flex w-full min-w-0 items-center gap-2 overflow-hidden rounded-md text-left outline-hidden ring-sidebar-ring transition-[width,height,padding] focus-visible:ring-2 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground';
+	const PILL =
+		'min-w-3.5 rounded-full bg-primary px-1 text-center text-[8px] leading-3.5 font-medium text-primary-foreground';
 	const SUB =
 		'flex h-7 w-full min-w-0 items-center gap-2 overflow-hidden rounded-md py-0 pr-2 pl-1.5 text-left text-xs text-sidebar-foreground outline-hidden ring-sidebar-ring focus-visible:ring-2 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground';
 	const LABEL = 'min-w-0 flex-1 truncate text-xs font-normal sm:text-micro';
@@ -253,6 +262,18 @@
 				style="background-color: {hue(identifier)}">{name}</Inline
 			>{/if}
 	</Frame>
+{/snippet}
+
+<!-- the bell's count pill: the same for what waits on the viewer as for notifications -->
+{#snippet pill(count: number, corner: boolean)}
+	{@const shown = count > 99 ? '99+' : count}
+	{#if corner}<Imposter
+			as="span"
+			placement="top-end"
+			data-testid="nav-count-badge"
+			class={cn('-top-1 -right-1 z-auto', PILL)}
+			aria-hidden="true">{shown}</Imposter
+		>{:else}<span data-testid="nav-count-badge" class={cn('ml-auto shrink-0', PILL)}>{shown}</span>{/if}
 {/snippet}
 
 {#snippet tile(item: NavItem)}
@@ -274,16 +295,7 @@
 					class={cn('size-3.5', color?.icon_class)}
 				/>{/if}
 		</Frame>
-		{#if item.badge}
-			<!-- the bell's count pill: the same badge for approvals as for notifications -->
-			<Imposter
-				as="span"
-				placement="top-end"
-				data-testid="nav-count-badge"
-				class="-top-1 -right-1 z-auto min-w-3.5 rounded-full bg-primary px-1 text-center text-[8px] leading-3.5 font-medium text-primary-foreground"
-				aria-hidden="true">{Number(item.badge) > 99 ? '99+' : item.badge}</Imposter
-			>
-		{/if}
+		{#if item.badge !== undefined}{@render pill(item.badge, true)}{/if}
 	</span>
 {/snippet}
 
@@ -348,9 +360,7 @@
 					)}
 				/>
 			{/if}
-			{#if nested && !disclosure && item.badge}<Badge variant="outline" class="px-1.5 py-0 text-tiny leading-4 font-medium"
-					>{item.badge}</Badge
-				>{/if}
+			{#if nested && !disclosure && item.badge !== undefined}{@render pill(item.badge, false)}{/if}
 		{/if}
 	</svelte:element>
 {/snippet}
@@ -625,9 +635,10 @@
 						{@attach tourAnchor('more')}
 						aria-label={t('More')}
 						data-active={model.utilities.some((u) => u.active) ? 'true' : undefined}
-						class={cn(TOOL, 'grid place-items-center data-[active=true]:bg-sidebar-accent')}
+						class={cn(TOOL, 'relative grid place-items-center data-[active=true]:bg-sidebar-accent')}
 					>
 						<Icon name="lucide:ellipsis" class="size-3.5" />
+						{#if waiting > 0}{@render pill(waiting, true)}{/if}
 					</button>
 				{/snippet}
 			</Popover.Trigger>

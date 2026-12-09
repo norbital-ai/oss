@@ -444,6 +444,8 @@ export type NoticeLink = typeof NoticeLink.Type;
 /** One notice of the live inbox's answer (`{ rows, unread }`). */
 export const NoticeRow = Schema.Struct({
 	id: Schema.String,
+	/** Who is speaking: an app of the workspace, or the platform running it. */
+	source: Schema.Literals(['app', 'workspace']),
 	title: Schema.String,
 	body: Schema.NullOr(Schema.String),
 	link: Schema.NullOr(NoticeLink),
@@ -796,10 +798,14 @@ const MarkNotices = Schema.Union([
 	Schema.Struct({ all: Schema.Literal(true) }),
 	Schema.Struct({ ids: Schema.Array(Schema.String) })
 ]);
-/** A staff member's own notice preferences, each key left out unchanged: the channel and whether approval requests reach them there. */
+/**
+ * A staff member's own notice preferences, each key left out unchanged: the channel, and whether approval requests and
+ * an administrator's workspace alerts reach them there.
+ */
 export const SetNotificationPreferences = Schema.Struct({
 	channel: Schema.optionalKey(NotificationChannel),
-	approvals: Schema.optionalKey(Schema.Boolean)
+	approvals: Schema.optionalKey(Schema.Boolean),
+	alerts: Schema.optionalKey(Schema.Boolean)
 });
 const SetConversationNotify = Schema.Struct({
 	...Conversation,

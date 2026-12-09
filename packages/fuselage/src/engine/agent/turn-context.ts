@@ -10,6 +10,7 @@ import type { EngineError } from '../errors.ts';
 import { Authorities, preview_as } from '../identity/actor.ts';
 import type { EngineManifest } from '../manifest.ts';
 import type { Logs } from '../ports.ts';
+import { hears } from '../notifications/workspace.ts';
 import type { LiveShape } from '../services.ts';
 import type { mcpSessions } from './mcp.ts';
 import type { AgentStore } from './messages.ts';
@@ -152,8 +153,16 @@ export const isOutward = Effect.fn('Agents.outward')(function* (
 		: a.actor.kind === 'member' && a.actor.external;
 });
 
-/** The workspace events a conversation has not heard: after its newest event row, else after its first row. */
-export const unheardEvents = (db: TenantDbShape, config: AgentConfig, conversation: string) =>
+/**
+ * The workspace events whoever a conversation works for hears and it was not told: after its newest event row, else
+ * after its first row.
+ */
+export const unheardEvents = (
+	db: TenantDbShape,
+	config: AgentConfig,
+	conversation: string,
+	authority: Authority
+) =>
 	Effect.gen(function* () {
 		const events = config.events;
 		if (events === undefined) return [];
@@ -166,9 +175,9 @@ export const unheardEvents = (db: TenantDbShape, config: AgentConfig, conversati
 			)
 		);
 		if (since === null) return [];
-		return (yield* Port.attempt('agent.events', () => events(since))).slice(
-			-AGENT_LIMITS.eventsHeard
-		);
+		return (yield* Port.attempt('agent.events', () => events(since)))
+			.filter((note) => hears(note, authority))
+			.slice(-AGENT_LIMITS.eventsHeard);
 	}).pipe(
 		Effect.tapCause(Effect.logWarning),
 		Effect.orElseSucceed((): readonly WorkspaceNote[] => [])

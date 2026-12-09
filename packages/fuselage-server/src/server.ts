@@ -35,6 +35,7 @@ import {
 	type HostApiV1,
 	type HostApiV2,
 	type HostApiV3,
+	type HostApiV4,
 	HOST_LIMITS,
 	HostApiFailure,
 	type HostProtocolRegistry,
@@ -53,6 +54,7 @@ import {
 	cron_clock,
 	esm_api,
 	esm_api_v3,
+	esm_api_v4,
 	host_file_of,
 	images_port,
 	load_host,
@@ -108,6 +110,11 @@ const HOST_PROTOCOLS = {
 		version: 3,
 		decode: (raw: unknown) => esm_api_v3(raw),
 		adapt: (api: HostApiV3): HostApi => api
+	},
+	4: {
+		version: 4,
+		decode: (raw: unknown) => esm_api_v4(raw),
+		adapt: (api: HostApiV4): HostApi => api
 	}
 } as const satisfies HostProtocolRegistry<HostApi>;
 
@@ -128,6 +135,8 @@ const dispatchProtocol = (raw: unknown, minVersion: number, supported: string): 
 			return HOST_PROTOCOLS[2].adapt(HOST_PROTOCOLS[2].decode(raw));
 		case 3:
 			return HOST_PROTOCOLS[3].adapt(HOST_PROTOCOLS[3].decode(raw));
+		case 4:
+			return HOST_PROTOCOLS[4].adapt(HOST_PROTOCOLS[4].decode(raw));
 	}
 };
 

@@ -1,10 +1,7 @@
 // What the bell does with a member's notices. Attention is what it spends, so it answers "does this need me?" for the
-// reader: notices addressed to them come first, everything about one record reads as one line, and workspace events,
-// which go to every member, wait in a section of their own.
+// reader: what the workspace's apps tell them comes first, everything about one record reads as one line, and what the
+// platform running the workspace says waits in a section of its own.
 import type { NoticeLink, NoticeRow } from '../protocol/schema.ts';
-
-/** `announce`'s ids (engine/notifications/notify.ts). */
-const WORKSPACE_EVENT = 'event:';
 
 export type NoticeGroup = {
 	readonly key: string;
@@ -61,8 +58,8 @@ export const noticeSegments = (text: string): readonly NoticeSegment[] => {
 export const hasNoticeUrl = (text: string): boolean => INLINE_URL_TEST.test(text);
 /** `rows` newest first, as the inbox answers them: each list keeps that order by its newest notice. */
 export const sortNotices = (rows: readonly NoticeRow[]) => ({
-	forYou: grouped(rows.filter((row) => !row.id.startsWith(WORKSPACE_EVENT))),
-	workspace: grouped(rows.filter((row) => row.id.startsWith(WORKSPACE_EVENT)))
+	forYou: grouped(rows.filter((row) => row.source === 'app')),
+	workspace: grouped(rows.filter((row) => row.source === 'workspace'))
 });
 
 const MINUTE = 60_000,

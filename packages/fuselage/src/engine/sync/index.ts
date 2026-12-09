@@ -8,11 +8,11 @@
 // Every active connection of the integration reads independently and receives committed changes. The id map and
 // outbox carry the connection per replica; an inbound change fans out to peers. Its own connection receives only a
 // correction when an older uncertain outbound delivery could overwrite that inbound image.
-import { Clock, Context, Effect, Layer, Option, Result, Schema } from 'effect';
+import { Clock, Context, Effect, Layer, Result, Schema } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { bindingsAt } from '../query/reader.ts';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
-import { WorkspaceAlertsService } from '../alerts.ts';
+import { WorkspaceNotices, type WorkspaceNoticesShape } from '../notifications/workspace.ts';
 import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
 import { Drivers } from '../ports.ts';
 import {
@@ -196,9 +196,8 @@ export type SyncEngine = {
 		instance: string,
 		patch: { readonly [key: string]: Json }
 	) => Effect.Effect<void, EngineError>;
-	readonly onFailure?: (
-		event: Readonly<{ source: string; key: string; detail: string }>
-	) => Effect.Effect<void>;
+	/** A write that failed for good, told to the workspace's people (a read's run tells its own). */
+	readonly failed: WorkspaceNoticesShape['failed'];
 	/** This environment's epoch: an outbox row of another (a fork, a restore) is never sent. */
 	readonly epoch: string;
 };
@@ -217,7 +216,7 @@ export const SyncsLive = Layer.effect(
 			live = yield* Live,
 			activation = yield* Activation,
 			registry = yield* RunHandlers,
-			alerts = yield* Effect.serviceOption(WorkspaceAlertsService);
+			notices = yield* WorkspaceNotices;
 		const context = yield* Effect.context<TenantDb | Manifest | Live | Wake>();
 		const e: SyncEngine = {
 			manifest,
@@ -234,7 +233,7 @@ export const SyncsLive = Layer.effect(
 			announce: wake.at,
 			status: (instance, patch) =>
 				writeStatus(instance, patch).pipe(Effect.provideContext(context)),
-			...(Option.isSome(alerts) ? { onFailure: alerts.value.integrationFailed } : {}),
+			failed: notices.failed,
 			epoch: activation.epoch
 		};
 		const reading = makeRead(e),

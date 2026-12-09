@@ -1,0 +1,584 @@
+// What the platform running a workspace tells its people: who hears a note and how often, how an alert reaches each of
+// them, the failures a host and the administrators hear of, the AI budget, and the settings that choose among them.
+import { randomUUID } from 'node:crypto';
+import { expect, it, layer } from '@effect/vitest';
+import { Context, Effect, FiberSet, Layer, Result, Schema } from 'effect';
+import {
+	type NoteLink,
+	Port,
+	type PortFailure,
+	type WorkspaceFault,
+	type WorkspaceNote
+} from '@norbital-ai/host-api';
+import { recordSpend, saveAgentSettings, SYSTEM_AGENTS } from '../src/engine/agent/settings.ts';
+import { founder_bootstrap } from '../src/engine/identity/session.ts';
+import { decode_projected_manifest } from '../src/engine/manifest.ts';
+import { hears, WorkspaceNotices } from '../src/engine/notifications/workspace.ts';
+import { Transport, WebRead, type TransportMessage } from '../src/engine/ports.ts';
+import { Callables, HostIdentity, Runs } from '../src/engine/services.ts';
+import { NoticeLink } from '../src/protocol/schema.ts';
+import { shell_api } from '../src/shell/runtime.ts';
+import { program } from '../../fuselage-cli/src/test/guest.ts';
+import { KitInvalid, TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
+
+const manifest = Result.getOrThrow(
+	decode_projected_manifest({
+		// 23:00 in Singapore as the tests start: an hour on is its next day
+		workspace: { tz: 'Asia/Singapore', locale: 'en', apps: ['ops'] },
+		models: {
+			contacts: {
+				description: 'Contacts',
+				record_label: 'record.name',
+				fields: { name: { kind: 'text' } }
+			}
+		},
+		relationships: {},
+		exposures: {
+			contacts: {
+				outputs: { default: { contacts: { fields: 'all' } } },
+				create: { columns: { contacts: ['name'] } },
+				syncs: { crm: { with: 'crm', policies: ['staff'], read: true, every: '1d' } }
+			}
+		},
+		integrations: {
+			crm: { description: 'CRM', driver: 'http', http: { base_url: 'https://crm.example' } }
+		},
+		policies: {
+			staff: {
+				description: 'Staff',
+				capabilities: { apps: ['ops'] },
+				grants: { contacts: { outputs: { default: {} }, create: {} } }
+			}
+		},
+		apps: {
+			ops: { title: 'Ops', description: 'Ops', icon: 'i', pages: { home: { title: 'Home' } } }
+		},
+		automations: {
+			nightly: { description: 'Nightly job', on: [{ cron: '0 3 1 1 *' }], policies: ['staff'] },
+			pay: {
+				description: 'Pays the month',
+				input: { then: { kind: 'text', optional: true } },
+				on: [{ cron: '0 4 1 1 *' }],
+				policies: ['staff']
+			}
+		},
+		messages: { 'errors.nothing_to_pay': 'Nothing to pay this month' },
+		mcp: {},
+		custom_fields: {},
+		agent: { skills: {} }
+	})
+);
+const guest = program(`export default {
+	model: { contacts: { bodies: { syncs: { crm: { read: function* () { throw new Error('CRM refused the key'); } } } } } },
+	automation: {
+		nightly: { body: function* () { throw new Error('Upstream 500'); } },
+		pay: { body: function* (input, ctx) {
+			if (input.then === 'break') throw new Error('No such account');
+			if (input.then === 'write') yield* ctx.act({ 'contacts.create': [{}] });
+			if (input.then === 'wait') yield* ctx.web.read('https://bank.example');
+			return yield* ctx.refuse('errors.nothing_to_pay');
+		} }
+	}
+};`);
+
+const ORIGIN = 'https://acme.example';
+const NIGHT = '2026-11-28T15:00:00.000Z';
+const faults: WorkspaceFault[] = [];
+let follow: () => Promise<NoteLink | null> = async () => null;
+const sent: TransportMessage[] = [];
+/** What happens as a run reads the web. */
+let onRead: Effect.Effect<unknown, PortFailure> = Effect.void;
+const addressees = () => sent.flatMap((m) => ('to' in m ? [`${m._tag}:${m.to}`] : [])).sort();
+
+const workspace = Layer.effectContext(
+	Effect.gen(function* () {
+		const context = yield* Layer.build(
+			TestWorkspace.layer({
+				manifest,
+				guest: yield* guest,
+				now: NIGHT,
+				seed: { sys_integration: [{ id: 'crm', integration: 'crm', name: 'CRM', active: true }] },
+				ports: Layer.merge(
+					Layer.succeed(Transport, {
+						sms: true,
+						send: (message) =>
+							Effect.sync(() => {
+								sent.push(message);
+								return { provider_id: `sent-${sent.length}` };
+							})
+					}),
+					Layer.succeed(WebRead, {
+						read: (url) =>
+							Effect.suspend(() => onRead).pipe(Effect.as({ url, title: null, text: '' }))
+					})
+				),
+				host: {
+					public_url: ORIGIN,
+					workspace: () => ({ name: 'Acme Workspace', handle: 'acme' }),
+					agent: {
+						fault: (fault) => {
+							faults.push(fault);
+							return follow();
+						}
+					}
+				}
+			})
+		);
+		const t = Context.get(context, TestWorkspace);
+		yield* founder_bootstrap(Context.get(context, HostIdentity), 'boss@acme.com');
+		yield* t.db.write({
+			text: `INSERT INTO sys_user (id, email, phone, name, kind, active, admin) VALUES
+				('quiet', 'quiet@acme.com', NULL, 'Quiet', 'staff', true, true),
+				('texter', 'texter@acme.com', '+6591234567', 'Texter', 'staff', true, true),
+				('rep', 'rep@acme.com', NULL, 'Rep', 'staff', true, false),
+				('gone', 'gone@acme.com', NULL, 'Gone', 'staff', false, true),
+				('client', 'client@other.com', NULL, 'Client', 'external', true, false)`,
+			params: []
+		});
+		yield* t.db.write({
+			text: `INSERT INTO fus_notification_preferences (member, channel, alerts) VALUES
+				('quiet', 'email', false), ('texter', 'sms', true)`,
+			params: []
+		});
+		return context;
+	})
+);
+
+type Jar = Map<string, string>;
+const cookieOf = (j: Jar) => [...j].map(([k, v]) => `${k}=${v}`).join('; ');
+const handled = (j: Jar, request: Request) =>
+	Effect.gen(function* () {
+		const t = yield* TestWorkspace;
+		request.headers.set('cookie', cookieOf(j));
+		const res = yield* t.handle(request, { address: '203.0.113.10' });
+		for (const c of res.headers.getSetCookie()) {
+			const [pair = ''] = c.split(';');
+			const eq = pair.indexOf('=');
+			if (/Max-Age=0/.test(c)) j.delete(pair.slice(0, eq));
+			else j.set(pair.slice(0, eq), pair.slice(eq + 1));
+		}
+		return res;
+	});
+const post = (j: Jar, path: string, body: unknown) =>
+	handled(
+		j,
+		new Request(`${ORIGIN}${path}`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify(body)
+		})
+	);
+/** The shell's client as a member signed in by a code. */
+const signedIn = (email: string) =>
+	Effect.gen(function* () {
+		const j: Jar = new Map();
+		yield* post(j, '/__fuselage/session/code', { address: email });
+		const verified = yield* post(j, '/__fuselage/session/verify', {
+			address: email,
+			code: '123456'
+		});
+		expect(verified.status).toBe(200);
+		const services = yield* Effect.context<TestWorkspace>(),
+			run = yield* FiberSet.makeRuntimePromise<never>();
+		const fetch: typeof globalThis.fetch = (input, init) =>
+			run(
+				handled(
+					j,
+					new Request(input instanceof Request ? input : new URL(String(input), ORIGIN), init)
+				).pipe(Effect.provideContext(services))
+			);
+		return shell_api(fetch, { base: ORIGIN });
+	});
+
+const Told = Schema.Struct({
+	email: Schema.String,
+	source: Schema.String,
+	body: Schema.NullOr(Schema.String),
+	link: Schema.NullOr(NoticeLink)
+});
+const told = (title: string) =>
+	Effect.flatMap(TestWorkspace, (t) =>
+		t.db.rows(Told, {
+			text: `SELECT u.email, n.source, n.body, n.link FROM sys_notification n JOIN sys_user u ON u.id = n.member
+				WHERE n.title = $1 ORDER BY u.email`,
+			params: [title]
+		})
+	);
+const hearers = (title: string) => Effect.map(told(title), (rows) => rows.map((row) => row.email));
+const ADMINS = ['boss@acme.com', 'quiet@acme.com', 'texter@acme.com'];
+const note = (
+	id: string,
+	title: string,
+	rest: Pick<WorkspaceNote, 'to' | 'alert' | 'link'>
+): WorkspaceNote => ({
+	id,
+	at: NIGHT,
+	title,
+	...rest
+});
+
+layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) => {
+	it.effect('each note reaches the staff it names, once, spoken by the workspace', () =>
+		Effect.gen(function* () {
+			const t = yield* TestWorkspace,
+				notices = yield* WorkspaceNotices;
+			const link = { path: '/improvements/1', label: 'Review' };
+			const notes = [
+				note('down', 'Maintenance tonight', { to: 'everyone' }),
+				note('fix', 'A fix is ready', { to: 'admins', link }),
+				note('yours', 'Your change merged', { to: { member: 'rep' } })
+			];
+			yield* notices.tell(notes);
+			yield* notices.tell(notes);
+			expect(yield* hearers('Maintenance tonight')).toEqual([...ADMINS, 'rep@acme.com'].sort());
+			expect(yield* hearers('A fix is ready')).toEqual(ADMINS);
+			expect(yield* told('Your change merged')).toEqual([
+				{ email: 'rep@acme.com', source: 'workspace', body: null, link: null }
+			]);
+			expect((yield* told('A fix is ready')).every((row) => row.source === 'workspace')).toBe(true);
+			expect((yield* told('A fix is ready'))[0]?.link).toEqual(link);
+			yield* t.run_due();
+			expect(sent).toEqual([]);
+		})
+	);
+
+	it('an agent hears what the staff member it works for would, and nothing for anyone else', () => {
+		const member = (admin: boolean, external = false) => ({
+			admin,
+			actor: {
+				kind: 'member' as const,
+				id: 'ann',
+				email: null,
+				phone: null,
+				external,
+				teams: [],
+				team_path: [],
+				admin,
+				party: null
+			}
+		});
+		const heard = (who: Parameters<typeof hears>[1]) =>
+			(['everyone', 'admins', { member: 'ann' }, { member: 'ben' }] as const).map((to) =>
+				hears({ to }, who)
+			);
+		expect(heard(member(true))).toEqual([true, true, true, false]);
+		expect(heard(member(false))).toEqual([true, false, true, false]);
+		const none = [false, false, false, false];
+		expect(heard(member(false, true))).toEqual(none);
+		expect(
+			heard({ admin: false, actor: { kind: 'system', run: 'r', by: { platform: 'agent' } } })
+		).toEqual(none);
+		expect(
+			heard({ admin: false, actor: { kind: 'visitor', app: 'careers', visitor: 'v' } })
+		).toEqual(none);
+	});
+
+	it.effect(
+		'an alert also reaches each hearer by the channel they chose, unless they turned alerts off',
+		() =>
+			Effect.gen(function* () {
+				const t = yield* TestWorkspace,
+					notices = yield* WorkspaceNotices;
+				yield* notices.tell([note('merge', 'A fix waits on you', { to: 'admins', alert: true })]);
+				yield* t.run_due();
+				expect(yield* hearers('A fix waits on you')).toEqual(ADMINS);
+				expect(addressees()).toEqual(['Mail:boss@acme.com', 'Sms:+6591234567']);
+			})
+	);
+
+	it.effect(
+		'a failed automation is told to the host each time, and to administrators once in the workspace’s day',
+		() =>
+			Effect.gen(function* () {
+				const t = yield* TestWorkspace,
+					runs = yield* Runs;
+				const title = 'Automation failed: nightly',
+					link = { path: '/improvements/7', label: 'See the fix' };
+				faults.length = 0;
+				follow = async () => link;
+				yield* runs.fire('nightly', '2026-11-28T15:00:00.000Z');
+				expect(faults).toEqual([
+					{ kind: 'automation', name: 'nightly', run: expect.any(String), error: 'Upstream 500' }
+				]);
+				expect(yield* told(title)).toEqual(
+					ADMINS.map((email) => ({ email, source: 'workspace', body: 'Upstream 500', link }))
+				);
+				t.clock.advance('30min');
+				yield* runs.fire('nightly', '2026-11-28T15:30:00.000Z');
+				expect(faults).toHaveLength(2);
+				expect(yield* hearers(title)).toEqual(ADMINS);
+				// midnight in Singapore: another day, and a host that cannot be told leaves the engine's own link
+				follow = () => Promise.reject(new Error('the board is down'));
+				t.clock.advance('30min');
+				yield* runs.fire('nightly', '2026-11-28T16:00:00.000Z');
+				expect(faults).toHaveLength(3);
+				const links = (yield* told(title)).map((row) => row.link);
+				expect(links).toHaveLength(6);
+				expect(links).toContainEqual({
+					path: `/command-center/automations?run=${faults[2]?.run}`,
+					label: 'Open the run'
+				});
+			})
+	);
+
+	it.effect('a failed sync is a failed integration', () =>
+		Effect.gen(function* () {
+			const t = yield* TestWorkspace,
+				runs = yield* Runs;
+			faults.length = 0;
+			follow = async () => null;
+			yield* runs.fire('contacts.sync.crm', '2026-11-28T16:00:00.000Z');
+			// its retries: the run fails once they are spent
+			for (let n = 0; n < 3; n++) {
+				t.clock.advance('1min');
+				yield* t.run_due();
+			}
+			expect(faults).toEqual([
+				{
+					kind: 'integration',
+					name: 'contacts.sync.crm',
+					run: expect.any(String),
+					error: 'CRM refused the key'
+				}
+			]);
+			expect((yield* told('Integration failed: contacts.sync.crm')).map((row) => row.link)).toEqual(
+				ADMINS.map(() => ({ path: '/settings/integrations', label: 'Open integrations' }))
+			);
+		})
+	);
+
+	it.effect(
+		'a refusal whoever started the run reads is its answer; one nobody read, or any other end, is a failure',
+		() =>
+			Effect.gen(function* () {
+				const t = yield* TestWorkspace,
+					runs = yield* Runs,
+					calls = yield* Callables;
+				const authority = yield* t.sign_in('quiet@acme.com');
+				const title = 'Automation failed: pay';
+				const started = Effect.fnUntraced(function* (
+					then: string,
+					agent?: { conversation: string }
+				) {
+					const id = randomUUID(),
+						now = t.clock.now();
+					yield* calls.start({
+						automation: 'pay',
+						runs: [{ id, input: { then } }],
+						authority,
+						...(agent === undefined ? {} : { agent }),
+						bindings: { now, today: now.slice(0, 10), tz: 'Asia/Singapore' }
+					});
+					return id;
+				});
+				const ended = (id: string) =>
+					t.db.rows(
+						Schema.Struct({ state: Schema.String, message: Schema.NullOr(Schema.String) }),
+						{
+							text: `SELECT state, error->>'message' AS message FROM sys_run WHERE id = $1`,
+							params: [id]
+						}
+					);
+				const told_of = () =>
+					faults.filter((fault) => fault.name === 'pay').map((fault) => fault.error);
+				const refused = [{ state: 'failed', message: 'Nothing to pay this month' }];
+				faults.length = 0;
+
+				// a person, and the agent of one
+				const own = yield* started('refuse'),
+					agents = yield* started('refuse', { conversation: 'c1' });
+				yield* t.run_due();
+				expect(yield* ended(own)).toEqual(refused);
+				expect(yield* ended(agents)).toEqual(refused);
+				// a run a person stopped ended as they chose
+				const stopped = yield* started('wait');
+				onRead = runs.stop(authority, stopped).pipe(Effect.mapError(Port.failure('web')));
+				yield* t.run_due();
+				expect(yield* ended(stopped)).toEqual([
+					{ state: 'stopped', message: 'The run was stopped.' }
+				]);
+				expect(told_of()).toEqual([]);
+				expect(yield* hearers(title)).toEqual([]);
+
+				yield* runs.fire('pay', t.clock.now());
+				expect(told_of()).toEqual(['Nothing to pay this month']);
+				expect(yield* hearers(title)).toEqual(ADMINS);
+
+				t.clock.advance('1d');
+				yield* started('break');
+				yield* t.run_due();
+				expect(told_of()).toEqual(['Nothing to pay this month', 'No such account']);
+				expect(yield* told(title)).toHaveLength(6);
+				// a write the platform refused is the automation's own mistake
+				const wrote = yield* started('write');
+				yield* t.run_due();
+				const [refusal] = yield* ended(wrote);
+				expect(told_of()).toEqual([
+					'Nothing to pay this month',
+					'No such account',
+					refusal?.message
+				]);
+			})
+	);
+
+	it.effect('administrators alone choose what they hear; a stored older setting still reads', () =>
+		Effect.gen(function* () {
+			const t = yield* TestWorkspace,
+				notices = yield* WorkspaceNotices,
+				admin = yield* signedIn('boss@acme.com'),
+				staff = yield* signedIn('rep@acme.com');
+			const settings = {
+				automation_failed: true,
+				integration_failed: true,
+				ai_spend_threshold_pct: 80
+			};
+			expect((yield* admin.alerts()).settings).toEqual(settings);
+			expect((yield* Effect.flip(staff.alerts())).status).toBe(403);
+			expect((yield* Effect.flip(staff.save_alerts(settings))).status).toBe(403);
+			yield* t.db.write({
+				text: `INSERT INTO sys_config (key, value) VALUES ('alerts', $1)`,
+				params: [
+					JSON.stringify({
+						enabled: false,
+						emails: ['ops@acme.com'],
+						notify_admins: true,
+						cooldown_minutes: 60,
+						automation_failed: true,
+						integration_failed: false,
+						ai_spend_threshold_pct: null
+					})
+				]
+			});
+			expect((yield* admin.alerts()).settings).toEqual({
+				automation_failed: true,
+				integration_failed: false,
+				ai_spend_threshold_pct: null
+			});
+			// the host hears of it all the same
+			faults.length = 0;
+			yield* notices.failed({
+				kind: 'integration',
+				name: 'WhatsApp',
+				run: null,
+				error: 'Logged out'
+			});
+			expect(faults).toHaveLength(1);
+			expect(yield* hearers('Integration failed: WhatsApp')).toEqual([]);
+			expect(yield* admin.save_alerts(settings)).toEqual(settings);
+			yield* notices.failed({
+				kind: 'integration',
+				name: 'WhatsApp',
+				run: null,
+				error: 'Logged out'
+			});
+			expect(yield* hearers('Integration failed: WhatsApp')).toEqual(ADMINS);
+		})
+	);
+
+	it.effect('AI spend past the threshold, then at the limit, is told once each', () =>
+		Effect.gen(function* () {
+			const t = yield* TestWorkspace,
+				notices = yield* WorkspaceNotices;
+			yield* saveAgentSettings(t.db, {
+				monthly: 10,
+				member: null,
+				policies: {},
+				models: [],
+				system1: null,
+				system2: null,
+				system: SYSTEM_AGENTS
+			});
+			const passed = 'AI spend passed 80% of the monthly limit',
+				reached = 'The monthly AI limit is reached';
+			yield* recordSpend(t.db, 5);
+			yield* notices.spending;
+			expect(yield* hearers(passed)).toEqual([]);
+			yield* recordSpend(t.db, 3.5);
+			yield* notices.spending;
+			yield* notices.spending;
+			expect(yield* hearers(passed)).toEqual(ADMINS);
+			expect(yield* hearers(reached)).toEqual([]);
+			yield* recordSpend(t.db, 2);
+			yield* notices.spending;
+			yield* notices.spending;
+			expect(yield* hearers(reached)).toEqual(ADMINS);
+			expect(yield* hearers(passed)).toEqual(ADMINS);
+		})
+	);
+
+	it.effect('an administrator’s account alone offers the alerts preference, and it holds', () =>
+		Effect.gen(function* () {
+			const admin = yield* signedIn('boss@acme.com'),
+				staff = yield* signedIn('rep@acme.com');
+			expect((yield* staff.boot()).notifications).toEqual({
+				channel: 'email',
+				approvals: true,
+				email: 'rep@acme.com',
+				phone: null,
+				sms_available: true
+			});
+			expect((yield* admin.boot()).notifications?.alerts).toBe(true);
+			expect(yield* admin.set_notification_preferences({ alerts: false })).toMatchObject({
+				kind: 'committed',
+				output: { channel: 'email', approvals: true, alerts: false }
+			});
+			expect((yield* admin.boot()).notifications?.alerts).toBe(false);
+			const t = yield* TestWorkspace,
+				notices = yield* WorkspaceNotices;
+			yield* t.run_due();
+			sent.length = 0;
+			yield* notices.tell([
+				note('merge-2', 'Another fix waits on you', { to: 'admins', alert: true })
+			]);
+			yield* t.run_due();
+			expect(yield* hearers('Another fix waits on you')).toEqual(ADMINS);
+			expect(addressees()).toEqual(['Sms:+6591234567']);
+		})
+	);
+});
+
+it.live('a preview tells nobody: neither the host nor the administrators copied into it', () =>
+	Effect.scoped(
+		Effect.gen(function* () {
+			const heard: WorkspaceFault[] = [];
+			const context = yield* Layer.build(
+				TestWorkspace.layer({
+					manifest,
+					guest: yield* guest,
+					now: NIGHT,
+					host: {
+						live: ORIGIN,
+						agent: {
+							fault: async (fault) => {
+								heard.push(fault);
+								return null;
+							}
+						}
+					}
+				})
+			);
+			const t = Context.get(context, TestWorkspace);
+			yield* t.db.write({
+				text: `INSERT INTO sys_user (id, email, name, kind, active, admin) VALUES ('boss', 'boss@acme.com', 'Boss', 'staff', true, true)`,
+				params: []
+			});
+			yield* Context.get(context, Runs).fire('nightly', NIGHT);
+			yield* Context.get(context, WorkspaceNotices).tell([
+				note('down', 'Maintenance', { to: 'everyone' })
+			]);
+			expect(
+				yield* t.db.rows(Schema.Struct({ state: Schema.String }), {
+					text: `SELECT state FROM sys_run WHERE automation = 'nightly'`,
+					params: []
+				})
+			).toEqual([{ state: 'failed' }]);
+			expect(heard).toEqual([]);
+			expect(
+				yield* t.db.value(Schema.Number, {
+					text: 'SELECT count(*)::int FROM sys_notification',
+					params: []
+				})
+			).toBe(0);
+		})
+	)
+);

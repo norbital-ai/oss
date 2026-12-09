@@ -6,10 +6,16 @@ import { type AiRequest, type DecisionRequest, Unavailable } from '@norbital-ai/
 import { infer_facility, modelCall } from '../src/engine/agent/ai.ts';
 import { AdminAi, SpendActor, type AgentSettings, SYSTEM_AGENTS } from '../src/engine/agent/settings.ts';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
+import { WorkspaceNotices } from '../src/engine/notifications/workspace.ts';
 import { Ai } from '../src/engine/ports.ts';
 import type { AiEvent } from '@norbital-ai/host-api';
 import { clock_probe } from './support/clock-probe.ts';
 
+const notices = Layer.succeed(WorkspaceNotices, {
+	tell: () => Effect.void,
+	failed: () => Effect.void,
+	spending: Effect.void
+});
 const request = { model: 'default', system: '', messages: [] };
 const atWall = (events: readonly AiEvent[]) =>
 	Effect.gen(function* () {
@@ -98,7 +104,7 @@ describe("the administrator's System 1 and System 2", () => {
 				yield* ai.ask(decision, 'named');
 				yield* Stream.runDrain(ai.infer(request));
 				return { asked, inferred };
-			}).pipe(Effect.provide(AdminAi.pipe(Layer.provide(Layer.merge(host, db)))));
+			}).pipe(Effect.provide(AdminAi.pipe(Layer.provide(Layer.mergeAll(host, db, notices)))));
 		return run;
 	};
 	it.effect('decisions run on System 1, every model class on System 2; a named model goes as is', () =>
@@ -177,7 +183,7 @@ describe("the administrator's System 1 and System 2", () => {
 					yield* Stream.runDrain(ai.infer({ model: 'strong', messages: [] }));
 					yield* Stream.runDrain(ai.infer({ model: 'custom/explicit', messages: [] }));
 					return [...inferred];
-				}).pipe(Effect.provide(AdminAi.pipe(Layer.provide(Layer.merge(host, db)))));
+				}).pipe(Effect.provide(AdminAi.pipe(Layer.provide(Layer.mergeAll(host, db, notices)))));
 			};
 
 			// Explicit system1 + system2 + strong override: each class routes to its own model
@@ -266,7 +272,7 @@ describe('monthly spend caps and accounting across infer_facility, sys_1, and em
 			}
 		});
 		return {
-			layer: AdminAi.pipe(Layer.provide(Layer.merge(host, db))),
+			layer: AdminAi.pipe(Layer.provide(Layer.mergeAll(host, db, notices))),
 			calls,
 			spent: () => ({ workspace: workspaceSpend, members: Object.fromEntries(memberSpend) })
 		};

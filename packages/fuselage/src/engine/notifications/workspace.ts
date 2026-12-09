@@ -1,0 +1,194 @@
+// The notices the platform running a workspace speaks (`sys_notification.source` 'workspace'): what its host tells it,
+// a failed run, sync or connection, and the month's AI spend. Only staff hear them, each member once per note.
+import { Clock, Context, Effect, Layer, Option, Schema } from 'effect';
+import {
+	type NoteLink,
+	Port,
+	type WorkspaceFault,
+	type WorkspaceNote
+} from '@norbital-ai/host-api';
+import {
+	DEFAULT_WORKSPACE_ALERTS,
+	WorkspaceAlerts,
+	type WorkspaceAlertsState
+} from '../../protocol/shell-schemas.ts';
+import { agentSettings, spent } from '../agent/settings.ts';
+import { LIMITS, type Authority } from '../contracts.ts';
+import { CapturedResult, nativeCommit } from '../db/captured.ts';
+import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
+import type { EngineError } from '../errors.ts';
+import { Transport } from '../ports.ts';
+import { bindingsAt } from '../query/reader.ts';
+import { next_due } from '../runs/queue.ts';
+import { Activation, AgentHost, Live, Manifest, Wake } from '../services.ts';
+import { Chain } from '../write/sql.ts';
+import { noticePiece, ownRecipient } from './queue.ts';
+
+/** Whether a note is told to whoever an agent works for: a staff member who hears it (`HEARS`). */
+export const hears = (
+	{ to }: Pick<WorkspaceNote, 'to'>,
+	{ actor, admin }: Pick<Authority, 'actor' | 'admin'>
+): boolean =>
+	actor.kind === 'member' &&
+	!actor.external &&
+	(to === 'everyone' || (to === 'admins' ? admin : to.member === actor.id));
+/** SQL: staff member `u` hears note `n`. */
+const HEARS = `u.active AND u.kind = 'staff' AND CASE n."to"
+	WHEN '"everyone"' THEN true WHEN '"admins"' THEN u.admin ELSE n."to"->>'member' = u.id END`;
+
+const ALERTS_KEY = 'alerts';
+/** Which of its own failures a workspace tells its administrators; all of them until one says otherwise. */
+export const alertSettings = (db: Pick<TenantDbShape, 'one'>) =>
+	db
+		.one(Schema.Struct({ value: Schema.fromJsonString(WorkspaceAlerts) }), {
+			text: 'SELECT value FROM sys_config WHERE key = $1',
+			params: [ALERTS_KEY]
+		})
+		.pipe(
+			Effect.map(
+				Option.match({ onNone: () => DEFAULT_WORKSPACE_ALERTS, onSome: ({ value }) => value })
+			)
+		);
+export const saveAlertSettings = (db: TenantDbShape, settings: WorkspaceAlerts) =>
+	db
+		.write({
+			text: `INSERT INTO sys_config (key, value) VALUES ($1, $2)
+				ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+			params: [ALERTS_KEY, JSON.stringify(settings)]
+		})
+		.pipe(Effect.as(settings));
+/** The settings beside the month's AI spend and its limit, as Command center shows them. */
+export const alertsState = (db: TenantDbShape) =>
+	Effect.all([alertSettings(db), agentSettings(db), spent(db, null)]).pipe(
+		Effect.map(([settings, agent, ai_monthly_spent]): WorkspaceAlertsState => ({
+			settings,
+			ai_monthly_cap: agent.monthly,
+			ai_monthly_spent
+		}))
+	);
+
+/** Where the engine shows a failure the host does not follow up. */
+const shown = ({ kind, run }: WorkspaceFault): NoteLink =>
+	kind === 'integration'
+		? { path: '/settings/integrations', label: 'Open integrations' }
+		: {
+				path: `/command-center/automations${run === null ? '' : `?run=${encodeURIComponent(run)}`}`,
+				label: 'Open the run'
+			};
+
+export type WorkspaceNoticesShape = {
+	/** Tells each note to the staff its `to` names, once each; an `alert` reaches them by their own email or SMS too. */
+	readonly tell: (notes: readonly WorkspaceNote[]) => Effect.Effect<void, EngineError>;
+	/** Tells the host of a failure, and administrators of its problem once in the workspace's day. */
+	readonly failed: (fault: WorkspaceFault) => Effect.Effect<void>;
+	/** Tells administrators once a month that AI spend passed their threshold, and once that it reached the limit. */
+	readonly spending: Effect.Effect<void>;
+};
+export class WorkspaceNotices extends Context.Service<WorkspaceNotices, WorkspaceNoticesShape>()(
+	'fuselage/WorkspaceNotices'
+) {}
+
+export const WorkspaceNoticesLive = Layer.effect(
+	WorkspaceNotices,
+	Effect.gen(function* () {
+		// whoever works on a preview watches it: what happens there is no news of the workspace
+		if ((yield* Activation).preview === true)
+			return { tell: () => Effect.void, failed: () => Effect.void, spending: Effect.void };
+		const db = yield* TenantDb,
+			live = yield* Live,
+			wake = yield* Wake,
+			{ workspace } = yield* Manifest,
+			transport = yield* Transport,
+			{ fault: follow } = yield* AgentHost;
+		const recipient = ownRecipient(
+			transport.sms !== false,
+			'n.alert IS TRUE AND p.alerts IS NOT FALSE'
+		);
+
+		const tell = Effect.fn('WorkspaceNotices.tell')(function* (notes: readonly WorkspaceNote[]) {
+			if (notes.length === 0) return;
+			const c = new Chain();
+			noticePiece(
+				c,
+				'told',
+				`INSERT INTO sys_notification (id, source, recipient, member, title, body, link, once, attachments, at)
+SELECT 'event:' || n.id || ':' || u.id, 'workspace', ${recipient}, u.id, n.title, n.body, n.link,
+	'event:' || n.id || ':' || u.id, '[]'::jsonb, n.at::timestamptz
+FROM jsonb_to_recordset(${c.p(JSON.stringify(notes))}::jsonb)
+	AS n(id text, at text, title text, body text, "to" jsonb, alert boolean, link jsonb)
+JOIN sys_user u ON ${HEARS}
+LEFT JOIN fus_notification_preferences p ON p.member = u.id
+ON CONFLICT (once) DO NOTHING`
+			);
+			const told = yield* nativeCommit(
+				db.write,
+				live.publish,
+				c,
+				Schema.Struct({ ...CapturedResult.fields, next_due: Schema.NullOr(Schema.String) }),
+				`${next_due(c)}::text AS next_due`
+			);
+			if (told.next_due !== null) yield* wake.at(told.next_due);
+		});
+
+		/** Where the host follows a failure up; `null` from one that does not, or could not be told. */
+		const followed = (fault: WorkspaceFault) =>
+			follow === undefined
+				? Effect.succeed(null)
+				: Port.attempt('agent.fault', () => follow(fault)).pipe(
+						Port.call('agent.fault', LIMITS.callMs.http),
+						Effect.tapCause(Effect.logWarning),
+						Effect.orElseSucceed(() => null)
+					);
+		const failed = Effect.fn('WorkspaceNotices.failed')(function* (fault: WorkspaceFault) {
+			const link = (yield* followed(fault)) ?? shown(fault);
+			const settings = yield* alertSettings(db);
+			if (!settings[`${fault.kind}_failed`]) return;
+			const { now, today } = bindingsAt(yield* Clock.currentTimeMillis, workspace.tz);
+			yield* tell([
+				{
+					id: `failed:${fault.kind}:${fault.name}:${today}`,
+					at: now,
+					title: `${fault.kind === 'automation' ? 'Automation' : 'Integration'} failed: ${fault.name}`,
+					body: fault.error.trim().slice(0, 500) || undefined,
+					to: 'admins',
+					alert: true,
+					link
+				}
+			]);
+		});
+
+		const spending = Effect.fn('WorkspaceNotices.spending')(function* () {
+			const { ai_spend_threshold_pct: threshold } = yield* alertSettings(db);
+			if (threshold === null) return;
+			const { monthly } = yield* agentSettings(db);
+			if (monthly === null || monthly <= 0) return;
+			const current = yield* spent(db, null),
+				pct = Math.round((current / monthly) * 1000) / 10;
+			if (pct < threshold) return;
+			const at = new Date(yield* Clock.currentTimeMillis).toISOString(),
+				month = at.slice(0, 7),
+				reached = current >= monthly;
+			yield* tell([
+				{
+					id: `${reached ? 'ai_limit' : 'ai_spend'}:${month}`,
+					at,
+					title: reached
+						? 'The monthly AI limit is reached'
+						: `AI spend passed ${threshold}% of the monthly limit`,
+					body: `Spent in ${month} (UTC): USD ${current.toFixed(2)} of USD ${monthly.toFixed(2)} (${pct}%).`,
+					to: 'admins',
+					alert: true,
+					link: { path: '/settings/organization', label: 'Review the limit' }
+				}
+			]);
+		});
+
+		const logged = <E>(work: Effect.Effect<void, E>) =>
+			work.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
+		return {
+			tell,
+			failed: (fault) => logged(failed(fault)),
+			spending: logged(Effect.suspend(spending))
+		};
+	})
+);

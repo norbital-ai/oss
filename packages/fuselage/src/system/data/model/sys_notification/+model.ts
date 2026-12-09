@@ -9,6 +9,8 @@ export default bind_system_model('sys_notification')({
 		'A notification: its recipient, title, body, attachments and link, and when its member read it.',
 	record_label: 'record.title',
 	fields: {
+		/** Who is speaking: an app of the workspace, or the platform running it (`engine/notifications/workspace.ts`). */
+		source: { kind: 'enum', values: ['app', 'workspace'], default: 'app' },
 		recipient: { kind: 'json' },
 		title: { kind: 'text' },
 		body: { kind: 'text', optional: true },

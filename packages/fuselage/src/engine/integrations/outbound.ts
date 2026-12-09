@@ -1,8 +1,8 @@
 // Outbound conversation messages: queued once, delivered in order, and reported through the sync inbox.
 import { sql } from '../db/sql.ts';
-import { Clock, Effect, Layer, Option, Predicate, Result, Schema } from 'effect';
+import { Clock, Effect, Layer, Predicate, Result, Schema } from 'effect';
 import * as EffectArray from 'effect/Array';
-import { WorkspaceAlertsService } from '../alerts.ts';
+import { WorkspaceNotices, type WorkspaceNoticesShape } from '../notifications/workspace.ts';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
 import { CapturedResult, nativeCommit } from '../db/captured.ts';
 import { Files } from '../ports.ts';
@@ -216,9 +216,7 @@ type OutboundConfig = {
 	send: Links['Service']['send'];
 	files: Files['Service'];
 	announce: (at: string) => Effect.Effect<void>;
-	onFailure?: (
-		event: Readonly<{ source: string; key: string; detail: string }>
-	) => Effect.Effect<void>;
+	failed: WorkspaceNoticesShape['failed'];
 	epoch: string;
 };
 function makeOutbound(cfg: OutboundConfig) {
@@ -459,11 +457,12 @@ function makeOutbound(cfg: OutboundConfig) {
 		);
 		if (changed.length === 0) return 'lost';
 		if (e !== null && (status === 'failed' || attempts === 1)) yield* cfg.announce(now);
-		if ((status === 'failed' || status === 'uncertain') && cfg.onFailure !== undefined)
-			yield* cfg.onFailure({
-				source: name || instance,
-				key: `outbound:${instance}`,
-				detail: `Outbound message ${String(r['id'] ?? '')} on ${name || instance} ended as ${status}: ${error.slice(0, 400)}`
+		if (status !== 'queued')
+			yield* cfg.failed({
+				kind: 'integration',
+				name: name || instance,
+				run: null,
+				error: `A message ${status === 'failed' ? 'was not sent' : 'may not have been sent'}: ${error}`
 			});
 		return status === 'queued' ? 'retry' : status;
 	});
@@ -656,13 +655,13 @@ export const OutboundLive = Layer.effect(
 			activation = yield* Activation,
 			links = yield* Links,
 			registry = yield* RunHandlers,
-			alerts = yield* Effect.serviceOption(WorkspaceAlertsService);
+			notices = yield* WorkspaceNotices;
 		const service = makeOutbound({
 			engine: { manifest, db, live },
 			send: links.send,
 			files,
 			announce: wake.at,
-			...(Option.isSome(alerts) ? { onFailure: alerts.value.integrationFailed } : {}),
+			failed: notices.failed,
 			epoch: activation.epoch
 		});
 		yield* registry.register(service.handlers);

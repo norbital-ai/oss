@@ -38,7 +38,8 @@
 	const decodeNotificationPreferencesOutput = Schema.decodeUnknownOption(
 		Schema.Struct({
 			channel: Schema.Literals(['email', 'sms']),
-			approvals: Schema.Boolean
+			approvals: Schema.Boolean,
+			alerts: Schema.Boolean
 		})
 	);
 </script>
@@ -267,8 +268,8 @@
 	const boot = $derived(bootState.status === 'ready' ? bootState.boot : null);
 	const fuselage = $derived(bootState.status === 'ready' ? bootState.fuselage : null);
 	const failure = $derived(bootState.status === 'failed' ? bootState.failure : null);
-	/** A later boot's answer for the host's sidebar notice, read again as a notice arrives (a maintenance scheduled). */
-	let refreshed = $state<Pick<ShellBoot, 'notice'> | null>(null);
+	/** What the boot leaves to go stale, read again (`refreshMeta`): the host's sidebar notice and its surfaces' counts. */
+	let refreshed = $state<Pick<ShellBoot, 'notice' | 'host_surfaces'> | null>(null);
 	const configuration = $derived(boot?.admin === true ? systemUiIntent(url) : null);
 	const personalRead = $derived(
 		fuselage === null || boot?.actor?.kind !== 'member'
@@ -359,6 +360,7 @@
 	const saveNotificationPreferences = (change: {
 		readonly channel?: 'email' | 'sms';
 		readonly approvals?: boolean;
+		readonly alerts?: boolean;
 	}) => {
 		if (notificationPrefs === null || savingNotificationPrefs) return;
 		savingNotificationPrefs = true;
@@ -372,7 +374,8 @@
 								notificationPrefs = {
 									...notificationPrefs,
 									channel: out.value.channel,
-									approvals: out.value.approvals
+									approvals: out.value.approvals,
+									...(notificationPrefs.alerts === undefined ? {} : { alerts: out.value.alerts })
 								};
 							}
 						} else if (outcome.kind === 'refused') {
@@ -713,6 +716,8 @@
 	/** The member's page while their standing is asked again: hidden, never painted, until it is confirmed. */
 	let concealed = $state(false);
 	let requestDeny: ((error: ShellError) => void) | null = null;
+	/** A notice arrived in the bell. */
+	let noticeArrived: (() => void) | null = null;
 	const lastGuest = () =>
 		bootState.status === 'ready' ? bootState.boot.workspace : bootState.guest;
 	/** A confirmed denial: the page, its client's rows and retained answers go, and the denial shows. */
@@ -856,6 +861,15 @@
 				submit(deny(error));
 			};
 			requestLoad(publicApp, kioskRoute);
+			const arrivals = yield* Queue.sliding<void>(1);
+			noticeArrived = () => void Queue.offerUnsafe(arrivals, undefined);
+			// the first of a burst refreshes at once, the rest together once it has passed
+			yield* Queue.take(arrivals).pipe(
+				Effect.andThen(refreshMeta),
+				Effect.andThen(Effect.sleep('30 seconds')),
+				Effect.forever,
+				Effect.forkScoped
+			);
 			yield* SubscriptionRef.changes(updating).pipe(
 				Stream.runForEach((n) =>
 					Effect.sync(() => {
@@ -868,6 +882,7 @@
 				Effect.gen(function* () {
 					requestLoad = null;
 					requestDeny = null;
+					noticeArrived = null;
 					if (pageScope !== null) yield* Scope.close(pageScope, Exit.void);
 					pageScope = null;
 				})
@@ -884,21 +899,20 @@
 		{ lazy: true }
 	);
 
-	let lastNoticeRefreshAt = 0;
-	const NOTICE_REFRESH_COOLDOWN_MS = 30_000;
-	const refreshNotice = () => {
-		const now = Date.now();
-		if (now - lastNoticeRefreshAt < NOTICE_REFRESH_COOLDOWN_MS) return;
-		lastNoticeRefreshAt = now;
-		fork(
-			api.meta().pipe(
-				Effect.map((next) => {
-					refreshed = next;
-				}),
-				Effect.catch((error) => Effect.logWarning('Failed to refresh workspace notice', error))
-			)
-		);
-	};
+	const refreshMeta = Effect.suspend(() => api.meta(boot?.host_surfaces !== undefined)).pipe(
+		Effect.map((next) => {
+			refreshed = next;
+		}),
+		Effect.catch((error) => Effect.logWarning('Failed to refresh the workspace metadata', error))
+	);
+	// what a person did on a host's surface may settle what waited there
+	watch(
+		() => (current.kind === 'studio' ? current.surface : null),
+		(_, left) => {
+			if (typeof left === 'string' && boot?.host_surfaces !== undefined) fork(refreshMeta);
+		},
+		{ lazy: true }
+	);
 
 	function pageOf(key: string): Promise<Component<{ ctx: ShellPageContext }>> | null {
 		const chunk = config.pages[key];
@@ -1114,7 +1128,13 @@
 		viewerBoot === null
 			? null
 			: navigation_model(
-					waiting === null ? viewerBoot : { ...viewerBoot, inbox: waiting },
+					{
+						...viewerBoot,
+						...(waiting === null ? {} : { inbox: waiting }),
+						...(refreshed?.host_surfaces === undefined
+							? {}
+							: { host_surfaces: refreshed.host_surfaces })
+					},
 					url.pathname,
 					t
 				)
@@ -1671,7 +1691,7 @@
 								{fuselage}
 								{t}
 								expanded={wide}
-								on_arrival={refreshNotice}
+								on_arrival={() => noticeArrived?.()}
 								on_navigate={(href) => {
 									navOpen = false;
 									navigate(href);
@@ -1759,7 +1779,7 @@
 										{t}
 										expanded={false}
 										header
-										on_arrival={refreshNotice}
+										on_arrival={() => noticeArrived?.()}
 										on_navigate={navigate}
 									/>{/if}
 								{#if boot?.surfaces.agent}
@@ -1953,7 +1973,8 @@
 									...notificationPrefs,
 									saving: savingNotificationPrefs,
 									on_channel: (channel) => saveNotificationPreferences({ channel }),
-									on_approvals: (approvals) => saveNotificationPreferences({ approvals })
+									on_approvals: (approvals) => saveNotificationPreferences({ approvals }),
+									on_alerts: (alerts) => saveNotificationPreferences({ alerts })
 								}}
 						{t}
 					/>

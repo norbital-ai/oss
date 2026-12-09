@@ -163,7 +163,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Get a new code': '获取新的代码',
 	'Expires in {n}s': '{n} 秒后过期',
 	'This code expired.': '此代码已过期。',
-	'Workspace updates': '工作区动态',
 	'{count} updates': '{count} 条更新',
 	'Test connection': '测试连接',
 	'Test passed': '测试通过',
@@ -249,58 +248,26 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	Audit: '审计',
 	Alerts: '告警',
 	'Workspace alerts': '工作区告警',
-	'Enable workspace alerts': '启用工作区告警',
-	'Automatically dispatch alerts for the enabled triggers below.':
-		'在以下启用的触发条件满足时自动发送告警。',
-	'Receive notifications in administrator Inbox and by email when workspace automations, integrations, or monthly AI spend need attention.':
-		'当工作区自动化、集成或月度 AI 支出需要关注时，通过管理员收件箱和电子邮件接收通知。',
+	'Administrators hear of each problem once a day, in the bell and by the email or SMS they chose under Notifications.':
+		'管理员每天就每个问题收到一次通知：在通知铃铛中显示，并通过其在「通知」中选择的电子邮件或短信发送。',
 	Metrics: '指标',
 	Activity: '活动',
-	'Logs, audit, runs, AI transcripts, people and alerts across the workspace.':
-		'查看工作区的日志、审计、运行记录、AI 对话、成员和告警。',
 	'Metrics, activity, logs, audit, runs, AI transcripts, people and alerts across the workspace.':
 		'查看工作区的指标、活动、日志、审计、运行记录、AI 对话、成员和告警。',
-	'Send test alert': '发送测试告警',
 	'Save alert settings': '保存告警设置',
 	'Workspace alert settings saved.': '已保存工作区告警设置。',
-	'Test alert delivered': '测试告警已发送',
-	'Could not deliver test alert.': '无法发送测试告警。',
-	'Notify workspace administrators': '通知工作区管理员',
-	'Posts alerts to active administrators’ Inbox and emails their addresses when no custom email list is entered.':
-		'将告警发送到活跃管理员的收件箱；未填写自定义邮箱时，同时发送到管理员邮箱。',
-	'Email recipients': '邮件收件人',
-	'Optional comma-separated addresses. Leave blank to email active administrators.':
-		'可选，多个邮箱用逗号分隔；留空则发送给活跃管理员。',
-	'Repeat cooldown (min)': '重复冷却时间（分钟）',
-	'Suppresses duplicate alerts per key.': '在冷却期内抑制同一告警重复发送。',
-	'Repeat cooldown must be between 1 and 1440 minutes.': '重复冷却时间必须在 1 到 1440 分钟之间。',
-	'AI spend threshold must be between 1 and 100%.': 'AI 支出阈值必须在 1% 到 100% 之间。',
-	'Enable admin inbox alerts or add at least one email recipient.':
-		'请启用管理员收件箱告警或至少添加一个邮件收件人。',
-	'Select at least one alert trigger when alerts are enabled.':
-		'启用告警时请至少选择一个触发条件。',
-	'Save changes before sending a test alert.': '发送测试告警前请先保存更改。',
-	'Save changes before testing.': '测试前请先保存更改。',
 	'No monthly limit set': '未设置月度限额',
-	Triggers: '触发条件',
 	'Automation failures': '自动化运行失败',
 	'Alert when any scheduled, event, or manual automation finishes with an error.':
 		'当定时、事件或手动自动化以错误结束时发送告警。',
 	'Integration & sync failures': '集成与同步失败',
-	'Alert when outbound messages fail permanently or a sync read/write fails.':
-		'当出站消息永久失败或同步读写失败时发送告警。',
+	'Alert when a connection or sync fails, or a message cannot be sent.':
+		'当连接或同步失败、或消息无法发送时发送告警。',
 	'Monthly AI budget threshold': '月度 AI 预算阈值',
 	'Current month': '本月',
 	'Set a workspace monthly AI limit in Settings → Organization → Assistant to activate budget alerts.':
 		'请在「设置 → 组织 → 助手」中设置工作区月度 AI 限额以启用预算告警。',
 	'Alert threshold (%)': '告警阈值（%）',
-	'Recent alerts': '最近告警',
-	'No alerts triggered yet.': '暂无告警记录。',
-	'Triggered alerts and test deliveries appear here.': '触发的告警和测试发送将显示在此处。',
-	'AI budget': 'AI 预算',
-	'admin inbox': '位管理员收件箱',
-	emailed: '已发送邮件至',
-	Emailed: '邮件收件人',
 	Automation: '自动化',
 	Automations: '自动化',
 	'Awaiting approval': '等待审批',
@@ -1279,12 +1246,15 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'No deliverable email': '未设置可用邮箱',
 	'SMS not enabled on this host': '当前主机未启用短信通知',
 	'No mobile number': '未设置手机号',
-	'Used when you subscribe to a Norbius run or enable approval alerts.':
-		'用于订阅 Norbius 运行通知或启用审批提醒。',
+	'Where your approval requests, alerts and Norbius runs reach you outside the app.':
+		'应用之外接收审批请求、告警和 Norbius 运行通知的渠道。',
 	'Notify when approval is needed': '需要审批时通知我',
 	'Approval alerts': '审批提醒',
 	'Send an email or SMS when a workspace approval request needs your decision.':
 		'当工作区审批请求需要您处理时发送邮件或短信。',
+	'Notify when the workspace needs attention': '工作区需要关注时通知我',
+	'Send an email or SMS when the workspace needs an administrator. The bell always shows it.':
+		'当工作区需要管理员处理时发送邮件或短信。通知铃铛中始终会显示。',
 	'Notify me when done': '完成时通知我',
 	'Cancel completion notification': '取消完成通知',
 	'We’ll email {destination} when Norbius finishes or needs you.':

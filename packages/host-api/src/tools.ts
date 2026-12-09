@@ -164,12 +164,32 @@ export type WorkspacePort = {
 	files(): Promise<readonly string[]>;
 	read(path: string): Promise<string | null>;
 };
-/** A workspace event as the host publishes it (a change merged, maintenance scheduled, a payment due): `at` is ISO. */
+/** Who hears a workspace notice: every staff member, the administrators, or one member (a `sys_user` id). */
+export type NoteAudience = 'everyone' | 'admins' | { readonly member: string };
+/** A path of the workspace a notice opens, and what its link says. */
+export type NoteLink = { readonly path: string; readonly label: string };
+/**
+ * What the host tells a workspace's people: a change merged, maintenance scheduled, a fix waiting to be merged. `at` is
+ * ISO; a repeated `id` is one notice.
+ */
 export type WorkspaceNote = {
 	readonly id: string;
 	readonly at: string;
 	readonly title: string;
 	readonly body?: string | undefined;
+	readonly to: NoteAudience;
+	/** It waits on whoever hears it: beside the bell, it reaches each of them by their own email or SMS. */
+	readonly alert?: true;
+	readonly link?: NoteLink;
+};
+/** Something that failed in a workspace: a run of an automation, or a sync or connection. */
+export type WorkspaceFault = {
+	readonly kind: 'automation' | 'integration';
+	/** The automation, sync or connection, as the workspace names it. */
+	readonly name: string;
+	/** The run that failed; `null` where none did. */
+	readonly run: string | null;
+	readonly error: string;
 };
 /**
  * A skill ("Running a file"): a folder of `SKILL.md`, its scripts and the pure-JavaScript packages it
