@@ -1,5 +1,5 @@
 // The wire's Schemas: every body and live frame of `/__fuselage/*`, the callables that are not a model's,
-// the integration offers, the session and host-operation bodies, and `norbital.template.json`. A body is
+// the integration offers, a sign-in code's request, and `norbital.template.json`. A body is
 // decoded once where it enters (the host's request, the client's answer); every wire type is its Schema's own.
 import { Effect, Option, Schema, SchemaTransformation } from 'effect';
 import { isArray } from 'effect/Array';
@@ -583,10 +583,9 @@ export const AgentRow = Schema.Struct({
 			asked: Schema.optionalKey(Schema.Literal(true))
 		})
 	),
-	/** Who wrote it, a failed turn's reason (staff only), what it is filed about. */
+	/** Who wrote it, and a failed turn's reason (staff only). */
 	author: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	detail: Schema.optionalKey(Schema.String),
-	about: Schema.optionalKey(Schema.Json),
 	/** The files a message carries (`id` when stored, for `file_url`). */
 	files: Schema.optionalKey(
 		Schema.mutable(
@@ -779,19 +778,12 @@ const Post = PostFields.check(
 	)
 );
 const SetModel = Schema.Struct({ ...Conversation, model: Schema.String });
-const SetAgent = Schema.Struct({ ...Conversation, agent: Schema.String });
 const Revise = Schema.Struct({
 	...Message,
 	text: Schema.String,
 	attachments: Schema.optionalKey(Schema.Array(Schema.Json))
 });
 const Reorder = Schema.Struct({ ...Conversation, messages: Schema.Array(Schema.String) });
-const FileAbout = Schema.Struct({
-	...Message,
-	about: Schema.NullOr(Schema.Struct({ model: Schema.String, id: Schema.String })).pipe(
-		Schema.withDecodingDefaultKey(Effect.succeed(null))
-	)
-});
 /** Transactional channel choices for member notification subscriptions. */
 const NotificationChannel = Schema.Literals(['email', 'sms']);
 const MarkNotices = Schema.Union([
@@ -828,7 +820,6 @@ const own = <C extends string, I extends Schema.Constraint>(callable: C, input: 
 export const OwnCall = Schema.Union([
 	own('run', Run),
 	own('approvals.decide', Decide),
-	own('filter.describe', Describe),
 	own('filter.options', Options),
 	/** Never refused: what does not decode starts a conversation with the defaults. */
 	own(
@@ -842,7 +833,6 @@ export const OwnCall = Schema.Union([
 	own('sys_conversation.stop', ConversationIn),
 	own('sys_conversation.resume', ConversationIn),
 	own('sys_conversation.set_model', SetModel),
-	own('sys_conversation.set_agent', SetAgent),
 	own('sys_conversation.set_notify', SetConversationNotify),
 	own('sys_conversation.archive', ConversationIn),
 	own('sys_conversation.unarchive', ConversationIn),
@@ -853,8 +843,6 @@ export const OwnCall = Schema.Union([
 	own('sys_message.reorder', Reorder),
 	own('sys_message.execute_plan', ConversationIn),
 	own('sys_message.discard_plan', ConversationIn),
-	own('sys_message.file', FileAbout),
-	own('sys_message.mark_read', ConversationIn),
 	own('sys_notification.mark_read', MarkNotices),
 	own('sys_notification.set_preferences', SetNotificationPreferences),
 	own('sys_message.confirm', Confirm),
@@ -933,38 +921,12 @@ export const InstanceMessage = Schema.Struct({
 });
 export type InstanceMessage = typeof InstanceMessage.Type;
 
-// ── sessions and host operations ──
+// ── sessions ──
 /** `POST /__fuselage/session/code`: where to send a sign-in code, and by which channel for a mobile number. */
 export const SessionCode = Schema.Struct({
 	address: Schema.String,
 	via: Schema.optionalKey(Schema.Literals(['sms', 'whatsapp']))
 });
-/** `POST /__fuselage/session/{code,verify,signout,invitation}`. */
-export const SessionRequest = Schema.Union([
-	Schema.Struct({ path: Schema.Literal('code'), body: SessionCode }),
-	Schema.Struct({
-		path: Schema.Literal('verify'),
-		body: Schema.Struct({ address: Schema.String, code: Schema.String })
-	}),
-	Schema.Struct({ path: Schema.Literal('signout'), body: Schema.optionalKey(Schema.Undefined) }),
-	Schema.Struct({ path: Schema.Literal('invitation'), body: Schema.Struct({ id: Schema.String }) })
-]);
-export type SessionRequest = typeof SessionRequest.Type;
-/** `verify` answers the user (and sets the session cookie); the others answer `null`. */
-export const SessionResponse = Schema.Union([
-	Schema.Struct({ value: Schema.NullOr(Schema.Struct({ user: Schema.String })) }),
-	WireError
-]);
-export type SessionResponse = typeof SessionResponse.Type;
-/** A host channel operation (a host's private socket, or fuselage-server's MAC-signed `POST /__fuselage/ops`): `host.ping`, `session.mint`, `founder.bootstrap`, … */
-export const HostOperation = Schema.Struct({
-	op: Schema.String,
-	input: Schema.Record(Schema.String, Schema.Json),
-	runId: Schema.optionalKey(Schema.String)
-});
-export type HostOperation = typeof HostOperation.Type;
-export const HostOperationResult = Schema.Union([Schema.Struct({ value: Schema.Json }), WireError]);
-export type HostOperationResult = typeof HostOperationResult.Type;
 
 // ── `norbital.template.json`: a template's catalogue entry ──
 const Copy = Schema.String.check(Schema.isPattern(/\S/));

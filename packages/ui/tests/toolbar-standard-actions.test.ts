@@ -266,10 +266,10 @@ it.live('a row its held delete keeps is listed in place, marked pending deletion
 	Effect.gen(function* () {
 		const $approval = {
 			request_id: 'r1',
-			state: 'Pending',
+			status: 'Pending',
 			step: 0,
-			steps: [{ name: 'Review', teams: ['reviewers'], users: [] }],
-			requested_by: 'Ada',
+			steps: [{ name: 'Review', teams: ['reviewers'], users: [], required: 1 }],
+			requester: 'Ada',
 			pending_delete: true
 		};
 		const { target } = yield* browser(() =>

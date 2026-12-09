@@ -17,17 +17,11 @@ import { q, SYSTEM_COLUMN_SET } from '@norbital-ai/store';
 import { storedRow } from '../db/stored.ts';
 import { read_histories, type HistoryReads } from '../query/history.ts';
 import { HistorySnapshotSchema } from '../../protocol/record-contracts.ts';
+import type { RolledBack, Skipped } from '../../protocol/approval-view.ts';
 import { decodeValue } from '../write/flatten.ts';
 import { k, readRows } from '../write/act.ts';
 import type { Write } from '../write/commit.ts';
 import { Checkpoint } from './snapshot.ts';
-
-export type RolledBack = {
-	model: string;
-	id: string;
-	action: 'restored' | 'removed' | 'recreated';
-};
-export type Skipped = { model: string; id: string; field: string; reason: string };
 
 const Row = Schema.Record(Schema.String, Schema.Json);
 const Probe = Schema.Struct({ id: Schema.String, kept: Row, differs: Schema.Array(Schema.String) });
@@ -55,6 +49,14 @@ FROM kept JOIN ${q(table)} t ON t.id = kept.id::${key}`,
 		params: [JSON.stringify(pasts), q(table)]
 	});
 
+/** A held record whose model a release removed: there is nothing left to put back. */
+export const modelRemoved = (r: Pick<Checkpoint, 'model' | 'id'>): Skipped => ({
+	model: r.model,
+	id: r.id,
+	field: '*',
+	reason: 'modelRemoved'
+});
+
 export const rollbackPlan = Effect.fn('Approvals.rollbackPlan')(function* (
 	m: EngineManifest,
 	db: TenantDbShape,
@@ -75,11 +77,9 @@ export const rollbackPlan = Effect.fn('Approvals.rollbackPlan')(function* (
 	const own = yield* coalescing(db);
 	const first = new Map<string, Checkpoint>();
 	for (const r of records) if (!first.has(k(r.model, r.id))) first.set(k(r.model, r.id), r);
-	// a model a release removed has no rows to restore: reported, never fatal
-	const entries = [...first.values()].filter((r) => cat.models.get(r.model) !== undefined);
-	const removed = [...first.values()]
-		.filter((r) => cat.models.get(r.model) === undefined)
-		.map((r) => ({ model: r.model, id: r.id, field: '*', reason: 'modelRemoved' }));
+	const held = [...first.values()];
+	// a model a release removed has no rows to restore: reported below, never fatal
+	const entries = held.filter((r) => cat.models.has(r.model));
 	const live = yield* readRows(
 		own,
 		cat,
@@ -145,15 +145,16 @@ export const rollbackPlan = Effect.fn('Approvals.rollbackPlan')(function* (
 	const writes: Write[] = [],
 		restored: { model: string; id: string; revision: number }[] = [],
 		rolled_back: RolledBack[] = [],
-		skipped: Skipped[] = [...removed];
+		skipped: Skipped[] = [];
 	// a moved record's past as its stored row: a revision history cannot rebuild leaves the request held
+	const unreadable = new Map<string, string>();
 	const snapshots = new Map<string, typeof HistorySnapshotSchema.Type>();
 	for (const r of moved) {
 		const raw = views.get(k(r.model, r.id));
 		if (r.before === null || !Number.isSafeInteger(r.before) || r.before < 1 || r.before >= revisionOf(r))
-			skipped.push({ model: r.model, id: r.id, field: '*', reason: `Revision ${r.before} is not a past revision of this record.` });
+			unreadable.set(k(r.model, r.id), `Revision ${r.before} is not a past revision of this record.`);
 		else if (!Predicate.isObject(raw) || Array.isArray(raw))
-			skipped.push({ model: r.model, id: r.id, field: '*', reason: `Revision ${r.before} cannot be rebuilt from this record's history.` });
+			unreadable.set(k(r.model, r.id), `Revision ${r.before} cannot be rebuilt from this record's history.`);
 		else
 			snapshots.set(k(r.model, r.id), yield* decodeSnapshot(raw).pipe(
 				Effect.mapError((error) => FuselageError.make('invalid_input', 'decode', error.message))
@@ -202,11 +203,15 @@ export const rollbackPlan = Effect.fn('Approvals.rollbackPlan')(function* (
 		)
 	], { concurrency: 'unbounded' });
 	const exists = (target: string, id: string) => targets.has(k(target, id)) || prospectiveTargets.has(k(target, id));
-	for (const r of entries) {
+	for (const r of held) {
 		const model = cat.models.get(r.model);
-		if (model === undefined) continue;
+		if (model === undefined) {
+			skipped.push(modelRemoved(r));
+			continue;
+		}
 		const now = live.get(k(r.model, r.id));
 		if (r.before === null) {
+			// the request created it, and it is already gone
 			if (now === undefined) continue;
 			writes.push({
 				model: r.model,
@@ -219,9 +224,15 @@ export const rollbackPlan = Effect.fn('Approvals.rollbackPlan')(function* (
 			continue;
 		}
 		if (now !== undefined) {
+			// as its checkpoint left it
+			if (revisionOf(r) === r.before) continue;
 			const snapshot = snapshots.get(k(r.model, r.id)),
 				probe = probes.get(k(r.model, r.id));
-			if (snapshot === undefined || probe === undefined) continue;
+			if (snapshot === undefined || probe === undefined) {
+				const reason = unreadable.get(k(r.model, r.id)) ?? 'This record moved while the decision read it.';
+				skipped.push({ model: r.model, id: r.id, field: '*', reason });
+				continue;
+			}
 			const past = pastOf(r);
 			for (const field of snapshot.incompatible)
 				skipped.push({ model: r.model, id: r.id, field, reason: 'incompatible' });

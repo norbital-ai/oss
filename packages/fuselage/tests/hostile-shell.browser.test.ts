@@ -292,7 +292,7 @@ const steps = (value: string): AgentRow[] => [
 		result: JSON.stringify({ url: value, saved: value })
 	}),
 	step('web', {
-		behavior: { web_results: true },
+		behavior: { data: true },
 		name: 'web_search',
 		failed: false,
 		args: JSON.stringify({ query: value }),

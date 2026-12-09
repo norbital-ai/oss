@@ -45,7 +45,7 @@ import type {
 } from '../decl/names.ts';
 import type { StartInput } from '../decl/runtime/facilities.ts';
 import type { FileRef, Id, Instant, Json, PlainDate, RequestId } from '../decl/values.ts';
-import type { ApprovalView } from '../engine/approvals/approvals.ts';
+import type { ApprovalDecided, ApprovalView } from '../protocol/approval-view.ts';
 import type { PermissionScope, RecordPermissions } from '../protocol/record-contracts.ts';
 import type { WireRead } from '../protocol/wire.ts';
 
@@ -256,7 +256,8 @@ export interface PageFuselage {
 		 * Decides the request's current step as the viewer: `approve` (a superseder's approve supersedes, reason
 		 * required), `reject` (rolls the held change back), or `request_changes` (the requester edits and saves to
 		 * resubmit); `reason` is required for the last two. `withdraw` is the requester's own: it takes their open
-		 * request back, restoring the record as a rejection does. Offer what the view's `moves` lists.
+		 * request back, restoring the record as a rejection does. Offer what the view's `moves` lists. The answer's
+		 * `skipped` names what the decision left as it is: a record whose model is gone, a field it could not restore.
 		 */
 		decide(
 			id: RequestId,
@@ -264,7 +265,7 @@ export interface PageFuselage {
 				decision: 'approve' | 'reject' | 'request_changes' | 'withdraw';
 				reason?: string;
 			}
-		): PageAct<undefined>;
+		): PageAct<ApprovalDecided>;
 		/** One request's view (its steps, timeline and the viewer's moves); `null` when not visible. */
 		get(id: RequestId): PageCall<ApprovalView | null, TransportFailed | ProtocolFailed>;
 		/** The requests the viewer may see, newest first: live by every request's moves where a component reads it. */

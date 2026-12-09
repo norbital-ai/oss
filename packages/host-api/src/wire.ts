@@ -170,8 +170,7 @@ export function lockStatements(lock: Lock | undefined): string[] {
 export function db_error(e: unknown): DbError {
 	if (e instanceof DbError) return e;
 	const field = (key: string): unknown => (Predicate.isObject(e) ? e[key] : undefined);
-	// a driver's error names its SQLSTATE `code`; a DbError of another copy (another module graph, or one that crossed
-	// into a cell) keeps its own `sqlstate`
+	// a driver's error names its SQLSTATE `code`; a DbError of another copy (another module graph) keeps its own `sqlstate`
 	const message = field('message'),
 		code = field('sqlstate') ?? field('code'),
 		constraint = field('constraint'),

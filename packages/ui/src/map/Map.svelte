@@ -106,6 +106,11 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		toolbar?: Toolbar<RowOf<C>>;
 		/** The URL parameter prefix; defaults to `of`. */
 		key?: string;
+		/**
+		 * The view's walkthrough landmark, as the page declares it: the view is `<landmark>`, its New button
+		 * `<landmark>:new` and its actions menu `<landmark>:actions`.
+		 */
+		landmark?: string;
 	};
 </script>
 
@@ -174,6 +179,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		limit = 500,
 		toolbar = {},
 		key,
+		landmark,
 		labels = 'hover',
 		overlays = [],
 		routes = [],
@@ -317,7 +323,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 			}
 		}
 		const held = approvalOf(place.source);
-		if (held !== null && (held.pending_delete === true || held.state === 'Pending')) {
+		if (held !== null && (held.pending_delete === true || held.status === 'Pending')) {
 			return false;
 		}
 		return true;
@@ -638,9 +644,13 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 	}}
 />
 
-<section class="@container flex h-full min-h-[min(18rem,100%)] min-w-0 flex-1 flex-col gap-2">
+<section
+	class="@container flex h-full min-h-[min(18rem,100%)] min-w-0 flex-1 flex-col gap-2"
+	{@attach ctx.ui.landmarks?.anchor(landmark)}
+>
 	<ViewToolbar
 		{ctx}
+		{landmark}
 		config={toolbar}
 		model={of}
 		{view}

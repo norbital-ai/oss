@@ -25,7 +25,7 @@ export const HOST_LIMITS = {
 	argsBytes: 4 * MiB,
 	/** One stored file. */
 	storedFileBytes: 20 * MiB,
-	/** One crossing's answer. 8 MiB fits a large jurisdiction's payroll admission while staying far below a cell's heap. */
+	/** One crossing's answer. 8 MiB fits a large jurisdiction's payroll admission while staying far below a guest isolate's heap. */
 	crossingBytes: 8 * MiB,
 	/**
 	 * Per I/O response, never per invocation. Streaming model responses reset their idle deadline on progress;
@@ -95,18 +95,22 @@ export type PreviewPdfOptions = { page?: PaperSize; landscape?: boolean };
 export type ConvertSource =
 	{ readonly markdown: string } | { readonly html: string } | { readonly layout_html: string };
 type IngestCommonOptions = {
+	/**
+	 * A locked PDF's or Office file's password (xlsx, xls, docx, doc, pptx, ppt): it opens this read and is never stored.
+	 * Without it a locked file fails `<name> is password-protected`; a wrong one, `the password does not open <name>`.
+	 */
 	readonly password?: string;
 	/** A path inside an archive (zip, tar, tar.gz; on into one inside it): that file read as its own type; a folder lists its files. */
 	readonly entry?: string;
 };
 /**
- * How an ingest reads: `pictures: false` reads a PDF's text alone, `page` one PDF page as a picture, `password` opens a
- * locked PDF or Office file for this read; for audio, `diarize` tells speakers apart (default true), `language` a
- * BCP 47 hint, `speakers` how many there are when known, `prompt` context such as names and vocabulary.
+ * How an ingest reads. For audio, `diarize` tells speakers apart (default true), `language` a BCP 47 hint, `speakers`
+ * how many there are when known, `prompt` context such as names and vocabulary.
  */
 export type IngestOptions = IngestCommonOptions &
 	(
 		| {
+				/** False reads a PDF's text alone: a long document's pages and search, its images left in the file. */
 				readonly pictures?: boolean;
 				readonly page?: never;
 				readonly diarize?: never;
@@ -115,6 +119,7 @@ export type IngestOptions = IngestCommonOptions &
 				readonly prompt?: never;
 		  }
 		| {
+				/** That one page of a PDF as a picture: what a text read of a scan or a drawing leaves in the file. */
 				readonly page: number;
 				readonly pictures?: never;
 				readonly diarize?: never;
@@ -133,7 +138,7 @@ export type IngestOptions = IngestCommonOptions &
 	);
 /**
  * A file submitted to `ConvertPort.ingest`: either raw `bytes` the caller holds or a stored `key` the host resolves
- * to bytes so nothing large crosses into a cell.
+ * to bytes, so the release never holds a large file.
  */
 export type IngestFile = {
 	readonly sha256: string;

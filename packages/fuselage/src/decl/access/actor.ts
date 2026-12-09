@@ -4,13 +4,11 @@ import type { Id, RecordRef } from '../values.ts';
 
 /** A transport address of an outside sender (a phone number, a Telegram id, an email address). */
 export type Handle = string;
-// ponytail: the platform automations (integration links and identity); the runs area owns the closed list.
 /**
- * A platform automation a `system` actor can run as: notification delivery,
- * membership sync, embedding and pure index backfill.
+ * The platform work a `system` actor runs: a system agent's turn (`agent`), a search index's body (`search`), a pure
+ * index's vectors (`fuselage.index`) or an integration's connection test (`<integration>.test`).
  */
-type PlatformAutomation =
-	'notifications.deliver' | 'fuselage.membership' | 'fuselage.embed' | 'fuselage.index';
+type PlatformWork = 'agent' | 'search' | 'fuselage.index' | `${string}.test`;
 
 type Member = {
 	kind: 'member';
@@ -51,6 +49,6 @@ export type Actor =
 			run: Id<'sys_run'>;
 			by:
 				| { automation: AutomationName }
-				| { platform: PlatformAutomation }
+				| { platform: PlatformWork }
 				| { sync: `${string}.sync.${string}`; instance: Id<'sys_integration'> };
 	  };

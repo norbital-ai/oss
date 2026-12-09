@@ -7,27 +7,19 @@
 // - `reconcileTimers`: idempotent pass on migration/seed; drops removed trigger hashes and arms future instants
 //   (no history catch-up) over matching rows.
 import { Effect, Result, Schema } from 'effect';
-import {
-	canonical,
-	literal,
-	own_pred_sql,
-	q,
-	sha256_hex,
-	where as decodeWhere,
-	type Pred
-} from '@norbital-ai/store';
+import { canonical, literal, q, sha256_hex } from '@norbital-ai/store';
 import type { Sql } from '@norbital-ai/host-api';
 import { is_zone } from '../../decl/zones.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { SYSTEM } from '../../system/index.ts';
-import type { EngineManifest } from '../manifest.ts';
-import { catalog_of } from '../access/pred.ts';
+import { layered, type EngineManifest } from '../manifest.ts';
+import { catalog_of, rowSql, rowWhere, type RowWhere } from '../access/pred.ts';
 import { LIMITS } from '../contracts.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
 import { CapturedResult, nativeCommit } from '../db/captured.ts';
 import type { Live } from '../services.ts';
 import { GATED, Chain } from '../write/sql.ts';
-import { cronFields } from './cron.ts';
+import { cronFields, parse_cron } from './cron.ts';
 import { duration, iso } from './time.ts';
 import { runPiece } from './rows.ts';
 
@@ -67,7 +59,7 @@ export type CompiledTimeTrigger = {
 	readonly time: string;
 	readonly zone: CompiledZone;
 	readonly grainSeconds: number;
-	readonly wherePred: Pred | undefined;
+	readonly where: RowWhere | undefined;
 };
 
 export type CompiledDynamicCron = {
@@ -313,78 +305,87 @@ export function nextCronSlot(fields: string, zone: string, afterMs: number): str
 	return null;
 }
 
-const compiledCache = new WeakMap<EngineManifest, CompiledTimers>();
+const booted = new WeakMap<EngineManifest, CompiledTimers>();
 
-/** Compiles all declared time triggers and dynamic-zone crons once per manifest. */
-export function compileTimers(m: EngineManifest): CompiledTimers {
-	const cached = compiledCache.get(m);
-	if (cached !== undefined) return cached;
+/** Why a declared trigger cannot run: the manifest is refused at boot, never run without it. */
+export const badTrigger = (automation: string, message: string) =>
+	FuselageError.make('invalid', 'decode', `automation '${automation}': ${message}`);
+
+/**
+ * Compiles a manifest's time triggers and dynamic-zone crons, once, at its boot. One that cannot run fails it: a `where`
+ * left out would fire on every row, and a trigger left out would never fire.
+ */
+export const boot_timers = Effect.fn('Runs.bootTimers')(function* (manifest: EngineManifest) {
+	const m = layered(manifest);
+	const known = booted.get(m);
+	if (known !== undefined) return known;
 	const cat = catalog_of(m);
 	const time: CompiledTimeTrigger[] = [];
 	const dynamicCrons: CompiledDynamicCron[] = [];
 
 	for (const [automation, spec] of Object.entries(m.automations)) {
 		if (spec.mode === 'call') continue;
+		const bad = (message: string) => badTrigger(automation, message);
 		for (const trigger of spec.on ?? []) {
 			if ('cron' in trigger) {
-				if (trigger.zone !== undefined && typeof trigger.zone !== 'string') {
-					const fieldInfo = cat.models.get(trigger.zone.model)?.fields.get(trigger.zone.field);
-					if (fieldInfo === undefined) continue;
-					const expanded = cronFields(trigger.cron);
-					const hash = sha256_hex(
-						canonical({
-							kind: 'cron',
-							automation,
-							cron: expanded,
-							model: trigger.zone.model,
-							field: trigger.zone.field,
-							rest: trigger.rest ?? null
-						})
-					).slice(0, 16);
-					dynamicCrons.push({
+				const { zone } = trigger;
+				if (zone === undefined || typeof zone === 'string') continue;
+				const fieldInfo = cat.models.get(zone.model)?.fields.get(zone.field);
+				if (fieldInfo === undefined)
+					return yield* bad(`on.zone names '${zone.model}.${zone.field}', which is no field`);
+				const parsed = parse_cron(trigger.cron);
+				if (Result.isFailure(parsed)) return yield* bad(`on.cron '${trigger.cron}': ${parsed.failure.message}`);
+				const rest = trigger.rest === undefined ? undefined : duration(trigger.rest);
+				if (rest !== undefined && Result.isFailure(rest)) return yield* bad(`on.rest: ${rest.failure.message}`);
+				const expanded = cronFields(trigger.cron);
+				const hash = sha256_hex(
+					canonical({
+						kind: 'cron',
 						automation,
-						hash,
 						cron: expanded,
-						model: trigger.zone.model,
-						field: trigger.zone.field,
-						column: fieldInfo.column,
-						restMs: trigger.rest === undefined ? undefined : Result.getOrThrow(duration(trigger.rest))
-					});
-				}
+						model: zone.model,
+						field: zone.field,
+						rest: trigger.rest ?? null
+					})
+				).slice(0, 16);
+				dynamicCrons.push({
+					automation,
+					hash,
+					cron: expanded,
+					model: zone.model,
+					field: zone.field,
+					column: fieldInfo.column,
+					restMs: rest?.success
+				});
 				continue;
 			}
 			if (!('at' in trigger)) continue;
 			const resolved = resolveAtField(m, trigger.model, trigger.at);
-			if (resolved === undefined) continue;
+			if (resolved === undefined)
+				return yield* bad(`on.at '${trigger.model}.${trigger.at}' is no date, instant or bound of a period`);
 			const dateMode = isDateKind(resolved.atKind);
-			const rawOffsets =
-				trigger.offset === undefined
-					? ['0']
-					: Array.isArray(trigger.offset)
-						? trigger.offset
-						: [trigger.offset];
 			const offsets: CompiledOffset[] = [];
-			for (const raw of rawOffsets) {
-				if (raw === '0') {
-					offsets.push({ raw: '0', pgInterval: dateMode ? '0 days' : '0 seconds' });
-				} else {
-					const parsed = parseOffset(raw, dateMode);
-					if (parsed !== undefined) offsets.push(parsed);
-				}
+			for (const raw of trigger.offset === undefined ? ['0'] : typeof trigger.offset === 'string' ? [trigger.offset] : trigger.offset) {
+				const parsed = raw === '0' ? { raw, pgInterval: dateMode ? '0 days' : '0 seconds' } : parseOffset(raw, dateMode);
+				if (parsed === undefined) return yield* bad(`on.offset '${raw}' is not one of a ${dateMode ? 'date' : 'instant'}`);
+				offsets.push(parsed);
 			}
-			if (offsets.length === 0) continue;
 			const every = trigger.every === undefined ? undefined : parsePeriod(trigger.every);
-			const grainSeconds = trigger.grain === undefined ? 0 : (parseGrainSeconds(trigger.grain) ?? 0);
-			const zone: CompiledZone = dateMode
-				? (resolveZoneSpec(m, trigger.model, trigger.zone) ?? { kind: 'static', zone: m.workspace.tz })
+			if (trigger.every !== undefined && every === undefined)
+				return yield* bad(`on.every '${trigger.every}' is not a period`);
+			const grainSeconds = trigger.grain === undefined ? 0 : parseGrainSeconds(trigger.grain);
+			if (grainSeconds === undefined) return yield* bad(`on.grain '${trigger.grain}' is not a grain`);
+			const zone: CompiledZone | undefined = dateMode
+				? resolveZoneSpec(m, trigger.model, trigger.zone)
 				: { kind: 'static', zone: 'UTC' };
-			let wherePred: Pred | undefined;
-			if (trigger.where !== undefined) {
-				const decoded = Effect.runSync(
-					Effect.result(decodeWhere(cat, trigger.model, trigger.where))
-				);
-				if (Result.isSuccess(decoded)) wherePred = decoded.success;
-			}
+			if (zone === undefined)
+				return yield* bad(`on.zone '${trigger.zone}' is neither a time zone nor a path to a field that holds one`);
+			const where =
+				trigger.where === undefined
+					? undefined
+					: yield* rowWhere(m, trigger.model, trigger.where).pipe(
+							Effect.mapError((error) => bad(`on.where: ${error.message}`))
+						);
 			const hash = sha256_hex(
 				canonical({
 					kind: 'time',
@@ -411,7 +412,7 @@ export function compileTimers(m: EngineManifest): CompiledTimers {
 				time: dateMode ? (trigger.time ?? '00:00') : '00:00',
 				zone,
 				grainSeconds,
-				wherePred
+				where
 			});
 		}
 	}
@@ -423,12 +424,19 @@ export function compileTimers(m: EngineManifest): CompiledTimers {
 		})
 	);
 	const compiled: CompiledTimers = { time, dynamicCrons, digest };
-	compiledCache.set(m, compiled);
+	booted.set(m, compiled);
 	return compiled;
-}
+});
 
-/** Deterministic digest of all declared time triggers and dynamic-zone crons in `m`. */
-export const timersDigest = (m: EngineManifest): string => compileTimers(m).digest;
+/** What a manifest that declares no trigger holds of them without a boot; one that declares any must have booted. */
+export const untriggered = <A>(m: EngineManifest, none: A): A => {
+	if (Object.values(m.automations).some((spec) => spec.mode !== 'call' && spec.on !== undefined))
+		throw new Error('This manifest declares triggers and has not booted: `boot_triggers` compiles them.');
+	return none;
+};
+/** A booted manifest's time triggers and dynamic-zone crons (`boot_timers`). */
+export const compileTimers = (m: EngineManifest): CompiledTimers =>
+	booted.get(layered(m)) ?? untriggered(m, { time: [], dynamicCrons: [], digest: '' });
 
 // ── SQL expression helpers ──
 
@@ -449,13 +457,8 @@ function atExpr(tr: CompiledTimeTrigger, alias: string): string {
 	}
 }
 
-function whereSql(tr: CompiledTimeTrigger, alias: string, c: Chain): string {
-	if (tr.wherePred === undefined) return 'true';
-	const res = Effect.runSync(
-		Effect.result(own_pred_sql(tr.wherePred, `${alias}.`, { mode: 'params', bind: c, twoValued: true }))
-	);
-	return Result.isSuccess(res) ? res.success : 'false';
-}
+const whereSql = (tr: CompiledTimeTrigger, alias: string, c: Chain): string =>
+	tr.where === undefined ? 'true' : rowSql(tr.where, alias, c);
 
 function zoneLookupExpr(
 	tr: CompiledTimeTrigger,
@@ -951,7 +954,7 @@ export const reconcileTimers = Effect.fn('Runs.reconcileTimers')(function* (
 	db: TenantDbShape,
 	nowIso: string
 ) {
-	const compiled = compileTimers(m);
+	const compiled = yield* boot_timers(m);
 	const nowMs = Date.parse(nowIso);
 
 	const activeTimeKeys = compiled.time.map((t) => `${t.automation}:${t.hash}`);

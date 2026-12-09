@@ -224,7 +224,7 @@ describe('engine/live connection recovery', () => {
 			);
 			const id = yield* Deferred.await(hello);
 			for (let n = 0; n <= LIVE.connectionFrames; n++) {
-				hub.publish([cap(null, { id: `pulse-${n}`, created_by: 'root' })]);
+				yield* hub.reached(admin);
 				yield* hub.settled;
 			}
 			expect(yield* hub.authorityOf(id)).toMatchObject({ _tag: 'None' });
@@ -285,7 +285,7 @@ describe('engine/live connection recovery', () => {
 			expect(yield* hub.authorityOf(second.id)).toMatchObject({ _tag: 'Some' });
 			expect(yield* hub.authorityOf(newest.id)).toMatchObject({ _tag: 'Some' });
 
-			hub.publish([cap(null, order({ id: 'o-cap', created_by: 'root' }))]);
+			yield* hub.reached(admin);
 			yield* hub.settled;
 			yield* TestClock.adjust(0);
 			expect(secondFrames.some((frame) => frame.t === 'v')).toBe(true);
@@ -607,6 +607,25 @@ describe('engine/live: routing on pre- and post-images', () => {
 			yield* hub.settled;
 			yield* TestClock.adjust(0);
 			expect(frames.filter((f) => f.t === 'answer' || f.t === 'delta').map((f) => f.view)).toEqual(['mine']);
+		})
+	);
+
+	it.effect('whoever wrote hears that it landed though nothing they watch changed, and nobody else does', () =>
+		Effect.gen(function* () {
+			const { hub, frames, connect } = yield* setup();
+			yield* connect(rep);
+			yield* TestClock.adjust(0);
+			frames.length = 0;
+			// as an automation they called writes: under no name of theirs
+			const version = hub.publish([cap(null, order({ created_by: null }))]);
+			yield* hub.reached(admin);
+			yield* hub.settled;
+			yield* TestClock.adjust(0);
+			expect(frames).toEqual([]);
+			yield* hub.reached(rep);
+			yield* hub.settled;
+			yield* TestClock.adjust(0);
+			expect(frames).toEqual([{ t: 'v', v: version }]);
 		})
 	);
 

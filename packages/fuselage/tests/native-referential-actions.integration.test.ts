@@ -369,7 +369,7 @@ describe('database-owned referential actions', () => {
 							authority: f.reviewer,
 							now: f.t.clock.now()
 						}),
-						{ kind: 'decided', request_id, status: 'Approved' }
+						{ kind: 'decided', request_id, status: 'Approved', skipped: [] }
 					);
 					yield* f.cleanJournal;
 					assert.deepEqual(yield* f.counts(), [{ roots: 0, branches: 0, leaves: 0, archives: 1 }]);

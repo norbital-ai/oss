@@ -43,10 +43,9 @@ export const LIMITS = {
 	act: { rows: 10_000, inputBytes: 8 * MiB },
 	seedChunkBytes: MiB,
 	changesPerAct: 50_000,
-	expandedRowsPerStatement: 100_000,
 	writeDepth: 8,
 	page: { max: 10_000, all: 50_000, allBytes: 8 * MiB, relationArm: 10_000 },
-	statement: { shapes: 500, params: 30_000 },
+	statement: { params: 30_000 },
 	fileBytes: 4 * MiB,
 	/** Maximum distinct record ids carried inline on a coalesced write or time trigger before setting `overflow: true` or splitting. */
 	triggerRecords: 2_000,
@@ -197,6 +196,8 @@ export type Authority = {
 		readonly id?: string;
 		readonly automation?: string;
 		readonly durable?: boolean;
+		/** Who made a `mode: 'call'` run: the audit names them for its writes, as it keeps no run row to. */
+		readonly caller?: Authority;
 	};
 	models: { readonly [model: string]: ModelAuthority };
 	automations: readonly string[];
@@ -308,16 +309,3 @@ export type GuestOutcome =
 	  }
 	/** A throw, a budget (`cpu_budget`, `crossing_budget`, `read_budget_exceeded`, `memory`) or a bad answer. */
 	| { kind: 'failed'; error: FuselageError };
-export interface MembershipPort {
-	/** `team` is the member's `sys_team` id. */
-	project(
-		member: {
-			user: string;
-			email: string | null;
-			phone: string | null;
-			team: string | null;
-			state: 'active' | 'inactive';
-		},
-		signal: AbortSignal
-	): Promise<void>;
-}

@@ -18,7 +18,7 @@
  * interrupted build (SIGINT or SIGTERM, through `runMain`) kills the compiler, waits for it to
  * exit, and only then removes the staging directory, so no `build.staging-*` outlives its build.
  *
- * Steps that read the swapped-in `build/` (fuselage's docs corpus and cell bundle) follow `--then`. The whole build holds
+ * Steps that read the swapped-in `build/` (fuselage's docs corpus) follow `--then`. The whole build holds
  * `.building` (this process's pid, created exclusively: a second build of the package waits for it), so the realm's
  * overlay never packs a build missing their output and two builds never swap over each other.
  *

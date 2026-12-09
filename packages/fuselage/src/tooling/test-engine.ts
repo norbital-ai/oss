@@ -68,7 +68,7 @@ import type { SyncControlInput } from '../decl/runtime/sync.ts';
 import type { FileRef, Id, Json } from '../decl/values.ts';
 import { compile_authority, type Holder } from '../engine/access/authority.ts';
 import { RateWindows } from '../engine/access/rate.ts';
-import { triggers_of } from '../engine/runs/queue.ts';
+import { boot_triggers, triggers_of } from '../engine/runs/queue.ts';
 import { reconcileTimers } from '../engine/runs/timers.ts';
 import { with_browser } from '../engine/agent/browser.ts';
 import { SmartThrottle } from '../engine/agent/throttle.ts';
@@ -927,6 +927,7 @@ export const test_engine = <P extends TestPorts = never>(
 						count.writes = 0;
 					}
 				};
+			yield* boot_triggers(m);
 			const dbContext = yield* Layer.build(options.db(m)),
 				inner = Context.get(dbContext, TenantDb);
 			const members = yield* Semaphore.make(1),

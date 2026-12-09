@@ -1,37 +1,42 @@
 // A read row's `$approval` (the host attaches it to every record an open approval request holds) and its one-line text.
 import type { ApprovalView, RowApproval, ViewFuselage } from '../client/contract.js';
 import { msg, catalogText, humanize, label } from '../text/messages.js';
-import { Option, Schema } from 'effect';
+import { Predicate, Schema } from 'effect';
 
+const Gate = Schema.Struct({
+	name: Schema.optionalKey(Schema.String),
+	teams: Schema.Array(Schema.String),
+	users: Schema.Array(Schema.String),
+	required: Schema.Int
+});
 const RowApprovalSchema: Schema.Codec<RowApproval> = Schema.Struct({
 	request_id: Schema.String,
-	state: Schema.Literals(['Pending', 'ChangesRequested']),
+	status: Schema.Literals(['Pending', 'ChangesRequested']),
 	step: Schema.Number,
 	steps: Schema.Array(
-		Schema.Struct({
-			name: Schema.String,
-			teams: Schema.Array(Schema.String),
-			users: Schema.Array(Schema.String)
-		})
+		Schema.Union([
+			Schema.Struct({ name: Schema.String, all: Schema.Array(Gate) }),
+			Schema.Struct({ ...Gate.fields, name: Schema.String })
+		])
 	),
-	requested_by: Schema.String,
+	requester: Schema.String,
 	pending_delete: Schema.optionalKey(Schema.Literal(true))
 });
 // `$approval` is a host-attached system member no model declares: it arrives untyped on the row and decodes here once.
-const decodeApproval = Schema.decodeUnknownOption(Schema.Struct({ $approval: RowApprovalSchema }));
+const decodeApproval = Schema.decodeUnknownSync(RowApprovalSchema);
 
-/** The row's open approval, or null. */
+/** The row's open approval, or null; one the host did not shape throws rather than show the row as free. */
 export const approvalOf = (row: unknown): RowApproval | null =>
-	Option.getOrNull(Option.map(decodeApproval(row), (held) => held.$approval));
+	Predicate.hasProperty(row, '$approval') && row.$approval != null ? decodeApproval(row.$approval) : null;
 
 /** Who the request waits on: the current step's name, or the requester while changes are requested. */
 const waiting = (a: RowApproval): string =>
-	a.state === 'Pending' ? (a.steps[a.step]?.name ?? '') : a.requested_by;
+	a.status === 'Pending' ? (a.steps[a.step]?.name ?? '') : a.requester;
 
 /** "Requested by Ada · Pending step 1/2 · waiting on Controller review" (or "Changes requested · waiting on Ada"). */
 export function approvalText(fuselage: Pick<ViewFuselage, 't'>, a: RowApproval): string {
 	const status =
-		a.state === 'Pending'
+		a.status === 'Pending'
 			? msg(fuselage, 'approval.pendingStep', {
 					k: a.step + 1,
 					n: a.steps.length
@@ -39,7 +44,7 @@ export function approvalText(fuselage: Pick<ViewFuselage, 't'>, a: RowApproval):
 			: msg(fuselage, 'approval.status.ChangesRequested');
 	return [
 		...(a.pending_delete === true ? [msg(fuselage, 'table.pendingDelete')] : []),
-		msg(fuselage, 'approval.requested_by', { who: a.requested_by }),
+		msg(fuselage, 'approval.requested_by', { who: a.requester }),
 		status,
 		msg(fuselage, 'approval.waitingOn', { who: waiting(a) })
 	].join(' · ');
@@ -49,14 +54,14 @@ export function approvalText(fuselage: Pick<ViewFuselage, 't'>, a: RowApproval):
 export const lockText = (fuselage: Pick<ViewFuselage, 't'>, a: RowApproval | null): string =>
 	a === null
 		? msg(fuselage, 'approval.locked')
-		: a.state === 'Pending'
+		: a.status === 'Pending'
 			? msg(fuselage, 'approval.lockedStep', {
 					step: waiting(a)
 				})
 			: msg(fuselage, 'approval.lockedBy', { who: waiting(a) });
 
 /** A record the viewer may edit while its request asks for changes: saving it resubmits the request. */
-export const resubmits = (row: unknown): boolean => approvalOf(row)?.state === 'ChangesRequested';
+export const resubmits = (row: unknown): boolean => approvalOf(row)?.status === 'ChangesRequested';
 
 const APPROVAL_STATUS_WORDS: Readonly<Record<ApprovalView['status'], string>> = {
 	Pending: 'Pending',
@@ -66,9 +71,6 @@ const APPROVAL_STATUS_WORDS: Readonly<Record<ApprovalView['status'], string>> = 
 	Superseded: 'Superseded',
 	Withdrawn: 'Withdrawn'
 };
-
-export const isApprovalStatus = (status: string): status is ApprovalView['status'] =>
-	Object.hasOwn(APPROVAL_STATUS_WORDS, status);
 
 /** One status label for a request (the scope selector, the panel's head). */
 export function approvalStatus(fuselage: Pick<ViewFuselage, 't'>, status: ApprovalView['status']): string {

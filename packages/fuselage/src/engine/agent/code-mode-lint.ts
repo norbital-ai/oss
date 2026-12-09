@@ -1,4 +1,4 @@
-// Code Mode pure-JS core (cell-safe, zero Node/TypeScript imports): permission-scope derivation, the Code Mode API
+// Code Mode's pure core: permission-scope derivation, the Code Mode API
 // (`codeModeApi`), the checker's `.d.ts` and each name's declaration (`workspaceTypes`, `checkerDts`), and the result lint.
 import { SORTABLE_SYSTEM, SYSTEM_COLUMN_SET, UNSORTABLE } from '@norbital-ai/store';
 import type { Kind } from '@norbital-ai/store/kind';
@@ -49,7 +49,7 @@ export type CodeModeScriptLintResult =
 	| { readonly ok: true; readonly js: string; readonly warnings: readonly CodeModeDiagnostic[] }
 	| { readonly ok: false; readonly diagnostics: readonly CodeModeDiagnostic[] };
 
-/** Host-provided static analyzer & TS→JS transpiler for Code Mode scripts (sync or async across cell boundaries). */
+/** The static analyzer & TS→JS transpiler of Code Mode scripts (sync, or async where a host runs it elsewhere). */
 export type CodeModeScriptLinter = (
 	code: string,
 	options: {
@@ -218,37 +218,6 @@ const GENERIC_PARAMS: Readonly<Record<string, string>> = {
 
 const OPTIONAL_ONLY_INPUT = (schema: Json | undefined): boolean =>
 	!isObj(schema) || !Array.isArray(schema['required']) || schema['required'].length === 0;
-
-const SYSTEM_READ_MODELS = [
-	'sys_user',
-	'sys_team',
-	'sys_approval_request',
-	'sys_approval_step',
-	'sys_run',
-	'sys_envoy',
-	'sys_envoy_channel',
-	'sys_integration',
-	'sys_notification',
-	'sys_conversation',
-	'sys_message',
-	'sys_file'
-] as const;
-
-const SYSTEM_WRITE_CALLABLES = [
-	'sys_team.create',
-	'sys_team.update',
-	'sys_team.delete',
-	'sys_envoy.create',
-	'sys_envoy.update',
-	'sys_envoy.delete',
-	'sys_envoy_channel.create',
-	'sys_envoy_channel.update',
-	'sys_envoy_channel.delete',
-	'sys_integration.create',
-	'sys_integration.update',
-	'sys_integration.delete',
-	'sys_user.update'
-] as const;
 
 const SYSTEM_BASE_FIELDS = ['id', 'revision', 'created_at', 'updated_at', 'created_by', 'updated_by'] as const;
 
@@ -466,7 +435,7 @@ const READ_TYPES = [
 	'interface CodeModeLedgerRows {',
 	'  "$logs": { at: string; level: string; event: string; attributes?: Record<string, any>; run?: string | null; conversation?: string | null; [k: string]: any };',
 	'  "$runs": { id: string; automation: string; status: string; cause: string; due: string; alive_at: string | null; finished: string | null; attempt_count: number; error: { code: string; message?: string } | null; progress: any; input?: any; result?: any; attempts?: any[]; logs?: any };',
-	'  "$approvals": { id: string; model: string; state: string; created_at?: string; [k: string]: any };',
+	'  "$approvals": { id: string; model: string; status: string; at: string; [k: string]: any };',
 	'  "$audit": { id: string; at: string; category: string; action: string; status: string; model?: string | null; record?: string | null; summary?: string; [k: string]: any };',
 	'}',
 	'type CodeModeStarted = { job?: string; run: string; outcome: { kind: "committed" | "pending_approval" | "refused"; [k: string]: any }; note?: string };',
@@ -504,8 +473,8 @@ export type WorkspaceTypes = {
  */
 export type WorkspaceScope = {
 	readonly outputs: (model: string) => readonly string[];
-	/** The columns its create and update grants write, or `all`. */
-	readonly writable: (model: string) => ReadonlySet<string> | 'all';
+	/** What its grants of a verb may send: the model's columns, and the relations whose children they write. */
+	readonly writable: (model: string, verb: 'create' | 'update') => ReadonlySet<string>;
 	readonly acts: ReadonlySet<string>;
 	readonly automations: ReadonlySet<string>;
 	readonly syncs: ReadonlySet<string>;
@@ -531,27 +500,6 @@ export function workspaceTypes(manifest: EngineManifest, scope: WorkspaceScope):
 		slices.set(name, had === undefined ? text : `${had}\n${text}`);
 	};
 	const block = (head: string, lines: readonly string[]) => [head, ...lines, '}'].join('\n');
-
-	// Relations per model (own + inverse) so nested child keys are allowed on act payloads.
-	const relsByModel = new Map<string, Set<string>>();
-	for (const [key, rel] of Object.entries(full.relationships ?? {})) {
-		const dot = key.indexOf('.');
-		if (dot > 0) {
-			const from = key.slice(0, dot);
-			const name = key.slice(dot + 1);
-			const set = relsByModel.get(from) ?? new Set<string>();
-			set.add(name);
-			relsByModel.set(from, set);
-		}
-		if (rel.inverse !== undefined) {
-			const targets = typeof rel.to === 'string' ? [rel.to] : rel.to;
-			for (const to of targets) {
-				const set = relsByModel.get(to) ?? new Set<string>();
-				set.add(rel.inverse);
-				relsByModel.set(to, set);
-			}
-		}
-	}
 
 	const formatUnion = (items: Iterable<string>): string => {
 		const list = [...new Set(items)].sort();
@@ -703,31 +651,28 @@ export function workspaceTypes(manifest: EngineManifest, scope: WorkspaceScope):
 		} else if (outputs.length > 0)
 			request = `  readonly ${safeModel}?: CodeModeReadBase<CodeModeModelFields[${JSON.stringify(name)}]${where === undefined ? '' : `, CodeModeModelFields[${JSON.stringify(name)}], ${where}`}>;`;
 
-		const writable = scope.writable(name),
-			writesColumn = (column: string) => writable === 'all' || writable.has(column);
-		const rels = [...(relsByModel.get(name) ?? [])].filter((r) => !(r in table.fields) && writesColumn(r));
-		const writeProps = [
-			'$id?: string',
-			'id?: string',
-			'revision?: number',
-			...fieldNames.filter(writesColumn).map((f) => `${safeKeyOf(f)}?: ${fieldKindToTs(table.fields[f])}`),
-			...rels.map((r) => `${safeKeyOf(r)}?: any`)
-		];
-		const targetType = '{ id: string; revision?: number; [k: string]: any }';
-		const writeRowType = `{ ${writeProps.join('; ')} }`;
+		const writeRow = (verb: 'create' | 'update', own: readonly string[] = []) =>
+			`{ ${[
+				...own,
+				...[...scope.writable(name, verb)]
+					.sort()
+					.map((f) => `${safeKeyOf(f)}?: ${fieldKindToTs(table.fields[f])}`)
+			].join('; ')} }`;
+		const target = '{ target: { id: string; revision?: number; [k: string]: any }';
 		const acts = [
-			...(writes('create') ? [`  readonly ${JSON.stringify(`${name}.create`)}?: Array<${writeRowType}>;`] : []),
+			// a created row may name the uuid it minted
+			...(writes('create')
+				? [`  readonly ${JSON.stringify(`${name}.create`)}?: Array<${writeRow('create', ['id?: string'])}>;`]
+				: []),
 			...(writes('import')
 				? [
-						`  readonly ${JSON.stringify(`${name}.import`)}?: { rows: Array<${writeRowType}>; on_conflict: "update" | "keep" | "refuse"; on_missing?: "create" | "skip"; prune?: Record<string, any>; dry_run?: true };`
+						`  readonly ${JSON.stringify(`${name}.import`)}?: { rows: Array<${writeRow('create')}>; on_conflict: "update" | "keep" | "refuse"; on_missing?: "create" | "skip"; prune?: Record<string, any>; dry_run?: true };`
 					]
 				: []),
 			...(writes('update')
-				? [`  readonly ${JSON.stringify(`${name}.update`)}?: Array<{ target: ${targetType}; set: ${writeRowType} }>;`]
+				? [`  readonly ${JSON.stringify(`${name}.update`)}?: Array<${target}; set: ${writeRow('update')} }>;`]
 				: []),
-			...(writes('delete')
-				? [`  readonly ${JSON.stringify(`${name}.delete`)}?: Array<{ target: ${targetType} } | ${targetType}>;`]
-				: [])
+			...(writes('delete') ? [`  readonly ${JSON.stringify(`${name}.delete`)}?: Array<${target} }>;`] : [])
 		];
 		rowEntries.push(row);
 		fieldUnionEntries.push(fields);
@@ -743,16 +688,6 @@ export function workspaceTypes(manifest: EngineManifest, scope: WorkspaceScope):
 				...(acts.length === 0 ? [] : [block('interface CodeModeActs {', acts)])
 			].join('\n')
 		);
-	}
-
-	for (const sys of SYSTEM_READ_MODELS) {
-		if (full.models[sys] !== undefined) continue;
-		rowEntries.push(`  readonly ${sys}: Record<string, any>;`);
-		fieldUnionEntries.push(`  readonly ${sys}: string;`);
-		readRequestEntries.push(`  readonly ${sys}?: CodeModeReadBase<string>;`);
-	}
-	for (const callable of SYSTEM_WRITE_CALLABLES) {
-		actEntries.push(`  readonly ${JSON.stringify(callable)}?: Array<Record<string, any>>;`);
 	}
 
 	const runArms: string[] = [];

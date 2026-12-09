@@ -1,6 +1,5 @@
-// Member administration beyond the basics: team selection and hierarchy, invitation resend, a
-// previewed team's Authority, and the membership projection (`fuselage.membership` queued in the verb's statement only
-// when the host binds the port, and handed to the port by its platform run).
+// Member administration beyond the basics: team selection and hierarchy, invitation resend and a previewed team's
+// Authority.
 import { describe, expect, layer } from '@effect/vitest';
 import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
 import { Clock, Context, Effect, Layer, Logger, Schema } from 'effect';
@@ -9,19 +8,14 @@ import { randomUUID } from 'node:crypto';
 import type { Json } from '../src/decl/values.ts';
 import { RateWindows } from '../src/engine/access/rate.ts';
 import type { TransportPort } from '@norbital-ai/host-api';
-import type { MembershipPort } from '../src/engine/contracts.ts';
 import { TestDb } from '../../fuselage-cli/src/test/database.ts';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
 import { Authorities, preview_as } from '../src/engine/identity/actor.ts';
 import {
 	assign_team,
-	deactivate,
 	invite,
 	inviteMany,
-	membership_run,
-	reactivate,
-	resendInvitation,
-	setAdmin
+	resendInvitation
 } from '../src/engine/identity/members.ts';
 import {
 	founder_bootstrap,
@@ -66,8 +60,7 @@ const fixture = Effect.gen(function* () {
 	const db = yield* TenantDb;
 	yield* db.write({ text: teams_sql(TEAMS), params: [] });
 	yield* TestClock.setTime(clock);
-	const outbox: (typeof Mail.Type)[] = [],
-		announced: string[] = [];
+	const outbox: (typeof Mail.Type)[] = [];
 	const mail: TransportPort = {
 		async send(_kind, message) {
 			outbox.push(Schema.decodeUnknownSync(Mail)(message));
@@ -82,15 +75,6 @@ const fixture = Effect.gen(function* () {
 		mail,
 		public_url: 'https://acme.example'
 	});
-	const bound = {
-		...h,
-		membership: {
-			announce: (at: string) =>
-				Effect.sync(() => {
-					announced.push(at);
-				})
-		}
-	};
 	const founder = (yield* founder_bootstrap(h, 'boss@acme.example')).user;
 	const authorities = new Authorities(m, 'r1');
 	const as = Effect.fnUntraced(function* (user: string) {
@@ -111,19 +95,14 @@ const fixture = Effect.gen(function* () {
 	return {
 		db,
 		h,
-		bound,
 		founder,
 		authorities,
 		as,
 		one,
 		outbox,
 		mail,
-		announced,
 		lastCode,
-		external: randomUUID(),
-		staff: randomUUID(),
-		projected: () =>
-			one(`SELECT input FROM sys_run WHERE automation = 'fuselage.membership' ORDER BY due_at, id`)
+		external: randomUUID()
 	};
 });
 class AdministrationFixture extends Context.Service<
@@ -247,105 +226,12 @@ layer(AdministrationFixtureLive)('identity administration', (it) => {
 		);
 	});
 
-	describe('membership projection', () => {
-		it.effect('no port bound: lifecycle verbs queue nothing', () =>
-			Effect.gen(function* () {
-				const { db, h, founder, as, external, projected } = yield* AdministrationFixture;
-				yield* db.write({ text: 'DELETE FROM sys_run', params: [] });
-				const boss = yield* as(founder);
-				yield* deactivate(h, boss, external);
-				yield* reactivate(h, boss, external);
-				expect(yield* projected()).toEqual([]);
-			})
-		);
-
-		it.effect(
-			'bound: acceptance, deactivation, reactivation and a team change each queue one run in their statement',
-			() =>
-				Effect.gen(function* () {
-					const { db, bound, founder, as, announced, lastCode, projected, staff } =
-						yield* AdministrationFixture;
-					const boss = yield* as(founder);
-					announced.length = 0;
-					const inv = yield* invite(bound, boss, { email: 'new@acme.example' });
-					expect(inv).toMatchObject({ id: expect.any(String) });
-					yield* send_code(bound, 'new@acme.example', '5.5.5.5');
-					const s = yield* verify_code(bound, 'new@acme.example', lastCode(), '5.5.5.5');
-					const user = s.user,
-						team = 'Crew';
-					yield* TestClock.adjust('1 second');
-					expect(yield* assign_team(bound, boss, user, team)).toBeNull();
-					yield* TestClock.adjust('1 second');
-					expect(yield* deactivate(bound, boss, user)).toBeNull();
-					yield* TestClock.adjust('1 second');
-					expect(yield* reactivate(bound, boss, user)).toBeNull();
-					yield* TestClock.adjust('1 second');
-					expect(yield* deactivate(bound, boss, user)).toBeNull();
-					expect((yield* projected()).map((r) => r['input'])).toEqual([
-						{ user, email: 'new@acme.example', phone: null, team: null, state: 'active' },
-						{ user, email: 'new@acme.example', phone: null, team, state: 'active' },
-						{ user, email: 'new@acme.example', phone: null, team, state: 'inactive' },
-						{ user, email: 'new@acme.example', phone: null, team, state: 'active' },
-						{ user, email: 'new@acme.example', phone: null, team, state: 'inactive' }
-					]);
-					expect(announced.length).toBe(5);
-					// An admin flag change is not a lifecycle change; its history still needs a UUID record id.
-					yield* db.write({ text: 'DELETE FROM sys_run', params: [] });
-					yield* db.write({
-						text: `INSERT INTO sys_user (id, email, name) VALUES ($1, 's2@acme.example', 'S2')`,
-						params: [staff]
-					});
-					expect(yield* setAdmin(bound, boss, staff, true)).toBeNull();
-					expect(yield* projected()).toEqual([]);
-				})
-		);
-
-		it.effect('the platform run hands the input to the port; a port failure fails the run', () =>
-			Effect.gen(function* () {
-				const seen: Parameters<MembershipPort['project']>[0][] = [];
-				const port: MembershipPort = {
-					async project(member) {
-						seen.push(member);
-					}
-				};
-				const input = {
-					user: 'u1',
-					email: 'a@b.example',
-					phone: null,
-					team: null,
-					state: 'active'
-				};
-				expect(yield* membership_run(port)(input)).toBeNull();
-				expect(seen).toEqual([input]);
-				const broken: MembershipPort = {
-					async project() {
-						throw new Error('directory down');
-					}
-				};
-				expect(yield* Effect.flip(membership_run(broken)(input))).toMatchObject({
-					code: 'upstream',
-					message: 'directory down'
-				});
-			})
-		);
-	});
-
 	describe('identity sign-in and bulk invitations', () => {
 		it.effect(
-			'new invitation sign-in records birth and acceptance and queues membership once in one statement',
+			'new invitation sign-in records birth and acceptance in one statement',
 			() =>
 				Effect.gen(function* () {
-					const { db, bound, founder, as, one, lastCode } = yield* AdministrationFixture;
-					const manifest = m;
-					let wakes = 0;
-					const host = {
-						...bound,
-						membership: {
-							announce: () => Effect.sync(() => {
-								wakes++;
-							})
-						}
-					};
+					const { db, h: host, founder, as, one, lastCode } = yield* AdministrationFixture;
 					const email = 'birth.acceptance@acme.example';
 					const invitation = yield* invite(host, yield* as(founder), {
 						email,
@@ -353,9 +239,7 @@ layer(AdministrationFixtureLive)('identity administration', (it) => {
 					});
 					yield* send_code(host, email, '7.7.7.7');
 					const code = lastCode();
-					wakes = 0;
 					const session = yield* verify_code(host, email, code, '7.7.7.7');
-					expect(wakes).toBe(1);
 					expect(
 						yield* one('SELECT email, name, kind, team FROM sys_user WHERE id = $1', session.user)
 					).toEqual([{ email, name: 'Birth Acceptance', kind: 'staff', team: 'Field' }]);
@@ -366,16 +250,6 @@ layer(AdministrationFixtureLive)('identity administration', (it) => {
 							invitation.id
 						)
 					).toEqual([{ accepted: true, revision: 2 }]);
-					expect(
-						yield* one(
-							"SELECT input FROM sys_run WHERE automation = 'fuselage.membership' AND input->>'user' = $1",
-							session.user
-						)
-					).toEqual([
-						{
-							input: { user: session.user, email, phone: null, team: 'Field', state: 'active' }
-						}
-					]);
 					expect(
 						yield* one(
 							'SELECT collection, op, revision FROM fus_history WHERE record::text IN ($1, $2) ORDER BY collection, revision',
@@ -396,7 +270,6 @@ layer(AdministrationFixtureLive)('identity administration', (it) => {
 					expect(yield* Effect.flip(verify_code(host, email, code, '7.7.7.7'))).toMatchObject({
 						code: 'invalid_code'
 					});
-					expect(wakes).toBe(1);
 				})
 		);
 

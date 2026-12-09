@@ -11,11 +11,11 @@
 // Versioning: `HOST_API_VERSION` is the current protocol integer, bumped on any wire change either side could misread;
 // `SUPPORTED_HOST_API_VERSIONS` (`SupportedHostApiVersion`) lists every major version this package speaks, mapped to
 // its contract by `HostApiByVersion` and adapted exhaustively via `HostProtocolAdapter` / `HostProtocolRegistry`.
-// The package version follows the oss release line for publication; a host checks `HostApiCore.version` with the
-// `supports(version)` type predicate. Fuselage package versions are independent.
+// The package has its own version, as Fuselage has; a host checks the one a release declares with the
+// `supports(version)` type predicate.
 //
 // Node-only parts (signed host operations and the Node port implementations) are
-// `@norbital-ai/host-api/node`; everything here also runs inside a cell.
+// `@norbital-ai/host-api/node`; nothing here needs Node.
 export {
 	HOST_API_VERSION,
 	SUPPORTED_HOST_API_VERSIONS,
@@ -38,10 +38,8 @@ export {
 export { code_mail } from './code-mail.ts';
 export { is_off, off, type Off } from './off.ts';
 export { uuidv7, uuidv7_within } from './uuid.ts';
-export { Answer, CELL_ABI_VERSION, membrane, Message, type Membrane } from './membrane.ts';
-export type { CellEnd, Kernel } from './cell.ts';
 export { client_page, MIME, type ClientPage } from './client.ts';
-export type { ArtifactPort, ArtifactStat, HostApiCore, Release, Signal } from './ports.ts';
+export type { ArtifactPort, ArtifactStat, Release, Signal } from './ports.ts';
 export { conformance, type Check } from './conformance.ts';
 export * from './errors.ts';
 export { Port, provide_http, type HttpOptions, type Run } from './port.ts';

@@ -34,6 +34,11 @@ sort popover over the page's own rows, the actions menu and the page's scope con
 		empty?: Snippet | false;
 		/** The model the view draws (a roster grid of `roster_entry`): its file syncs' import, template and export join the actions menu, scoped by `toolbar.context`. */
 		model?: string;
+		/**
+		 * The view's walkthrough landmark, as the page declares it: the view is `<landmark>`, its New button
+		 * `<landmark>:new` and its actions menu `<landmark>:actions`.
+		 */
+		landmark?: string;
 	};
 </script>
 
@@ -49,7 +54,17 @@ sort popover over the page's own rows, the actions menu and the page's scope con
 	import { viewState } from '../filter/view-state.svelte.js';
 	import ViewToolbar from './ViewToolbar.svelte';
 
-	let { ctx, of, fields, key, toolbar = {}, children, empty, model }: CustomViewProps<R> = $props();
+	let {
+		ctx,
+		of,
+		fields,
+		key,
+		toolbar = {},
+		children,
+		empty,
+		model,
+		landmark
+	}: CustomViewProps<R> = $props();
 	const fuselage = $derived(words_of(ctx));
 	const LOCAL = '$local';
 	const names = $derived(fields.map((f) => (typeof f === 'string' ? f : f.field)));
@@ -86,7 +101,7 @@ sort popover over the page's own rows, the actions menu and the page's scope con
 {#snippet bar()}
 	<ViewToolbar
 		{ctx}
-		viewKey={key}
+		{landmark}
 		config={toolbar}
 		{model}
 		{view}
@@ -99,7 +114,7 @@ sort popover over the page's own rows, the actions menu and the page's scope con
 	/>
 {/snippet}
 
-<Cover gap="sm" top={bar} size="fill">
+<Cover gap="sm" top={bar} size="fill" {@attach ctx.ui.landmarks?.anchor(landmark)}>
 	{#if shown.length > 0 || empty === false}{@render children(shown)}
 	{:else if empty}{@render empty()}
 	{:else if rows.length > 0}

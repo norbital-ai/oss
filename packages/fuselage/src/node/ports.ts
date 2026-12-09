@@ -1,6 +1,6 @@
 /// <reference types="node" />
 // The kernel ports of a same-graph host (`fuselage dev`, the test kit): every Node dependency the engine had,
-// served from this process. A kernel hosting cells serves its own, reusing these pieces.
+// served from this process. A multi-tenant host serves its own, reusing these pieces.
 import { fileURLToPath } from 'node:url';
 import { Effect } from 'effect';
 import type {

@@ -72,11 +72,11 @@
 		/** Called on outside pointer interaction. */
 		on_interact_outside?: (event: Event) => void;
 		/** Outside interaction mode. */
-		interact_outside_behavior?: 'close' | 'ignore' | 'defer-otherwise-close' | 'defer-otherwise-ignore';
+		interact_outside_behavior?: 'close' | 'ignore';
 		/** Escape keydown hook. */
 		on_escape_keydown?: (event: KeyboardEvent) => void;
 		/** Escape key behavior. */
-		escape_keydown_behavior?: 'close' | 'ignore' | 'defer-otherwise-close' | 'defer-otherwise-ignore';
+		escape_keydown_behavior?: 'close' | 'ignore';
 		/** Keep mounted while closed. */
 		force_mount?: boolean;
 		/** Popover body content. */
@@ -97,12 +97,8 @@
 		align_offset: () => align_offset,
 		padding: () => collision_padding,
 		flip: () => avoid_collisions,
-		escape: () =>
-			escape_keydown_behavior !== 'ignore' &&
-			escape_keydown_behavior !== 'defer-otherwise-ignore',
-		outside: () =>
-			interact_outside_behavior !== 'ignore' &&
-			interact_outside_behavior !== 'defer-otherwise-ignore',
+		escape: () => escape_keydown_behavior !== 'ignore',
+		outside: () => interact_outside_behavior !== 'ignore',
 		on_dismiss: (reason, event) => {
 			if (reason === 'escape' && on_escape_keydown && event instanceof KeyboardEvent) {
 				on_escape_keydown(event);

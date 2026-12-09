@@ -24,10 +24,10 @@ one-line tooltip: who asked, where it stands, whom it waits on. Its container is
 {#if a !== null}<span
 		class={[
 			'absolute inset-y-0 right-0 w-1 rounded-r-sm',
-			a.state === 'Pending' ? 'bg-warning' : 'bg-primary'
+			a.status === 'Pending' ? 'bg-warning' : 'bg-primary'
 		]}
 		role="img"
 		aria-label={text}
 		title={text}
-		data-approval={a.state}
+		data-approval={a.status}
 	></span>{/if}

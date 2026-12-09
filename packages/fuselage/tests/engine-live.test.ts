@@ -134,7 +134,7 @@ it.effect(
 			live.publish([userChange(id, { revision: 2 }, { revision: 3, team: 'finance' })]);
 			yield* live.settled;
 			yield* Fiber.join(mine.ended);
-			expect(mine.frames.map((frame) => frame.t)).toEqual(['hello', 'v', 'v']);
+			expect(mine.frames.map((frame) => frame.t)).toEqual(['hello']);
 			// a signed-out session ends its member's streams too
 			const again = yield* watch(live, yield* memberOf(id, false));
 			live.publish([

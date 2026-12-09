@@ -1,8 +1,7 @@
 import { with_envoys } from './support/envoys.ts';
 import { with_accounts } from './support/accounts.ts';
 // The agent UI's engine half: a conversation uses durable agent settings; a failed turn's log
-// line and staff row name the real reason; `set_agent`, `file` and `mark_read` over `/__fuselage/act`; staff
-// list the envoy conversations with an unread mark; `read_file` reads an xlsx into std/sheet's cells.
+// line and staff row name the real reason; an administrator reads an instance's raw messages; `read_file` reads an xlsx into std/sheet's cells.
 import { deflateRawSync } from 'node:zlib';
 import { describe, expect, it } from '@effect/vitest';
 import { Context, DateTime, Effect, Layer, Option, Result, Schema, Stream } from 'effect';
@@ -16,7 +15,6 @@ import { ActRefused } from '../src/decl/errors.ts';
 import { act_failure } from '../src/decl/errors/act.ts';
 import type { Json } from '../src/decl/values.ts';
 import type { ActOutcome as Outcome } from '../src/engine/contracts.ts';
-import { conversationId } from '../src/engine/conversations/store.ts';
 import { Authorities, preview_as } from '../src/engine/identity/actor.ts';
 import { memberAs } from '../src/engine/agent/schema.ts';
 import { instance_messages } from '../src/shell/integration/messages.ts';
@@ -253,28 +251,10 @@ describe('the agent UI actions', () => {
 		}))
 	);
 
-	it.live("set_agent, file and mark_read; an administrator reads an instance's raw messages", () =>
+	it.live("an administrator reads an instance's raw messages", () =>
 		Effect.scoped(
 			Effect.gen(function* () {
-				const { t, agent, conversations, act, authorities } = yield* setup();
-				const c = yield* agent.start({ owner: 'ann' });
-				expect(
-					yield* Effect.flip(
-						act('ann', 'sys_conversation.set_agent', { conversation: c, agent: 'nope' })
-					)
-				).toMatchObject({ _tag: 'ActRefused' });
-				expect(
-					yield* Effect.flip(
-						act('bob', 'sys_conversation.set_agent', { conversation: c, agent: fieldEnvoy })
-					)
-				).toMatchObject({ _tag: 'ActRefused', code: 'not_found' });
-				expect(
-					yield* act('ann', 'sys_conversation.set_agent', { conversation: c, agent: fieldEnvoy })
-				).toMatchObject({ kind: 'committed' });
-				expect((yield* agent.conversation(c)).envoy).toBe(fieldEnvoy);
-				yield* act('ann', 'sys_conversation.set_agent', { conversation: c, agent: 'workspace' });
-				expect((yield* agent.conversation(c)).envoy).toBeNull();
-
+				const { t, conversations, authorities } = yield* setup();
 				// Ingestion and inspection work before pairing; its admission run stays queued here.
 				expect(yield* t.db.value(Schema.Null, {
 					text: 'SELECT status FROM sys_integration WHERE id = $1', params: ['field']
@@ -294,7 +274,6 @@ describe('the agent UI actions', () => {
 						}
 					]
 				});
-				const thread = conversationId('field', '6590000001@s.whatsapp.net');
 				// the instance's Messages tab: its raw traffic as stored, an administrator's
 				yield* t.db.write({
 					text: `UPDATE sys_user SET admin = true, revision = revision + 1 WHERE id = 'ann'`,
@@ -312,40 +291,6 @@ describe('the agent UI actions', () => {
 				expect(yield* Effect.flip(instance_messages(t.db, admin, 'nope'))).toMatchObject({
 					code: 'not_found'
 				});
-				expect(yield* act('ann', 'sys_message.mark_read', { conversation: thread })).toMatchObject({
-					kind: 'committed'
-				});
-
-				const message = yield* t.db.value(Schema.String, {
-					text: `SELECT id FROM sys_message WHERE conversation = $1`, params: [thread]
-				});
-				expect(
-					yield* Effect.flip(
-						act('ann', 'sys_message.file', {
-							message,
-							about: { model: 'quotes', id: 'missing' }
-						})
-					)
-				).toMatchObject({ _tag: 'ActRefused', code: 'not_found' });
-				expect(
-					yield* Effect.flip(act('cus', 'sys_message.file', { message, about: null }))
-				).toMatchObject({ _tag: 'ActRefused', code: 'not_found' });
-				const [quote] = yield* t.db.returning(Schema.Struct({ id: Schema.String }), {
-					text: `INSERT INTO quotes (id, title) VALUES (gen_random_uuid(), 'Q1') RETURNING id::text AS id`,
-					params: []
-				});
-				if (quote === undefined) throw new Error('quote was not inserted');
-				const q = quote.id;
-				yield* t.db.write({
-					text: `UPDATE sys_user SET admin = true, revision = revision + 1 WHERE id = 'ann'`,
-					params: []
-				});
-				expect(
-					yield* act('ann', 'sys_message.file', { message, about: { model: 'quotes', id: q } })
-				).toMatchObject({ kind: 'committed' });
-				expect(yield* t.db.value(Schema.Json, {
-					text: `SELECT about FROM sys_message WHERE id = $1`, params: [message]
-				})).toEqual({ model: 'quotes', id: q });
 			})
 		)
 	);

@@ -18,6 +18,7 @@ import { StoreError } from '../errors.ts';
 import { clock_default } from '../lang/vars.ts';
 import { ROW_RULES, STATEMENT_RULES } from './rules.ts';
 import { JSON_VALID } from './json.ts';
+import { search_functions } from './search.ts';
 import { SchemaSpec as SchemaSpecSchema, type SchemaSpec, type Expr, type FieldSpec, type RefSpec, type TableSpec } from './spec.ts';
 import { label_expression, label_text_sql } from '../lang/label.ts';
 import { q, literal as lit } from '../sql.ts';
@@ -591,739 +592,733 @@ const EMBEDDING = 'fus_embedding';
  * Every object a schema holds, in a stable order with stable ids (each id names its definition), followed by `extra`:
  * objects a host keeps beside its tables (Fuselage's engine tables), re-asserted with every plan.
  */
-export const objectsWithSearch = (
-	searchDefinitions: () => readonly { id: string; sql: string }[]
-) =>
-	Effect.fn('Store.schema_objects')(function* (
-		declared: SchemaSpec,
-		extra: readonly SchemaObject[] = []
-	) {
-		// Every definition renders from sorted keys (predicates, a state's names, a JSON default): a snapshot read back
-		// may have its keys reordered, and another order would hash every constraint name differently — the plan would
-		// re-create a constraint the database already has.
-		const s = yield* Schema.decodeUnknownEffect(SchemaSpecSchema, { onExcessProperty: 'error' })(declared).pipe(
-			Effect.mapError((cause) => StoreError.of('schema', 'derive', cause.message, cause))
-		);
-		const rels = yield* relations(s);
-		const all = yield* tables(s, rels);
-		const out: SchemaObject[] = [];
-		// an object's id names its definition, so a second push of one id (a declared `index` on a relation's FK column,
-		// which already gets its index) is the same object and is dropped
-		const ids = new Set<string>();
-		const push = (o: SchemaObject) => {
-			if (!ids.has(o.id)) {
-				ids.add(o.id);
-				out.push(o);
-			}
-		};
-		const anyKind = (k: string) =>
-			Object.values(s.tables).some((m) => Object.values(m.fields).some((f) => f.kind === k));
-		if (Object.values(s.tables).some((table) => Object.values(table.fields).some((field) => col_type(field) === 'jsonb')))
-			push({
-				id: 'function:store_json_valid',
-				rank: 'function',
-				table: '',
-				deps: [],
-				create: [JSON_VALID],
-				drop: 'drop function if exists store_json_valid(jsonb,jsonb)'
-			});
-		if (Object.keys(s.tables).length > 0)
-			push({
-				id: 'function:store_row_rules',
-				rank: 'function',
-				table: '',
-				deps: [],
-				create: [ROW_RULES],
-				drop: 'drop function if exists store_row_rules()'
-			});
-		if (Object.keys(s.tables).length > 0)
-			push({
-				id: 'function:store_statement_rules',
-				rank: 'function',
-				table: '',
-				deps: [],
-				create: [STATEMENT_RULES],
-				drop: 'drop function if exists store_statement_rules()'
-			});
-		if (Object.values(s.tables).some((m) => (m.no_overlap ?? []).length > 0))
-			push({
-				id: 'extension:btree_gist',
-				rank: 'extension',
-				table: '',
-				deps: [],
-				create: ['create extension if not exists btree_gist'],
-				drop: null
-			});
-		if (
-			anyKind('vector') ||
-			Object.values(s.tables).some(
-				(m) =>
-					m.search?.semantic !== undefined ||
-					Object.values(m.search?.indexes ?? {}).some((index) => index.field === undefined)
-			)
+export const schema_objects = Effect.fn('Store.schema_objects')(function* (
+	declared: SchemaSpec,
+	extra: readonly SchemaObject[] = []
+) {
+	// Every definition renders from sorted keys (predicates, a state's names, a JSON default): a snapshot read back
+	// may have its keys reordered, and another order would hash every constraint name differently — the plan would
+	// re-create a constraint the database already has.
+	const s = yield* Schema.decodeUnknownEffect(SchemaSpecSchema, { onExcessProperty: 'error' })(declared).pipe(
+		Effect.mapError((cause) => StoreError.of('schema', 'derive', cause.message, cause))
+	);
+	const rels = yield* relations(s);
+	const all = yield* tables(s, rels);
+	const out: SchemaObject[] = [];
+	// an object's id names its definition, so a second push of one id (a declared `index` on a relation's FK column,
+	// which already gets its index) is the same object and is dropped
+	const ids = new Set<string>();
+	const push = (o: SchemaObject) => {
+		if (!ids.has(o.id)) {
+			ids.add(o.id);
+			out.push(o);
+		}
+	};
+	const anyKind = (k: string) =>
+		Object.values(s.tables).some((m) => Object.values(m.fields).some((f) => f.kind === k));
+	if (Object.values(s.tables).some((table) => Object.values(table.fields).some((field) => col_type(field) === 'jsonb')))
+		push({
+			id: 'function:store_json_valid',
+			rank: 'function',
+			table: '',
+			deps: [],
+			create: [JSON_VALID],
+			drop: 'drop function if exists store_json_valid(jsonb,jsonb)'
+		});
+	if (Object.keys(s.tables).length > 0)
+		push({
+			id: 'function:store_row_rules',
+			rank: 'function',
+			table: '',
+			deps: [],
+			create: [ROW_RULES],
+			drop: 'drop function if exists store_row_rules()'
+		});
+	if (Object.keys(s.tables).length > 0)
+		push({
+			id: 'function:store_statement_rules',
+			rank: 'function',
+			table: '',
+			deps: [],
+			create: [STATEMENT_RULES],
+			drop: 'drop function if exists store_statement_rules()'
+		});
+	if (Object.values(s.tables).some((m) => (m.no_overlap ?? []).length > 0))
+		push({
+			id: 'extension:btree_gist',
+			rank: 'extension',
+			table: '',
+			deps: [],
+			create: ['create extension if not exists btree_gist'],
+			drop: null
+		});
+	if (
+		anyKind('vector') ||
+		Object.values(s.tables).some(
+			(m) =>
+				m.search?.semantic !== undefined ||
+				Object.values(m.search?.indexes ?? {}).some((index) => index.field === undefined)
 		)
-			push({
-				id: 'extension:vector',
-				rank: 'extension',
-				table: '',
-				deps: [],
-				create: ['create extension if not exists vector'],
-				drop: null
-			});
+	)
+		push({
+			id: 'extension:vector',
+			rank: 'extension',
+			table: '',
+			deps: [],
+			create: ['create extension if not exists vector'],
+			drop: null
+		});
 
-		for (const t of all.values()) {
-			const T = q(t.model);
-			const workspace = t.spec.audit === true;
-			const deferrable = workspace ? ' deferrable initially immediate' : '';
-			const constraint = (
-				kind: 'uq' | 'key' | 'ck' | 'ex',
-				def: string,
-				deps: readonly string[],
-				violations: string,
-				meta: ConstraintMeta
-			) => {
-				const name = cname(t.model, kind, def);
-				push({
-					id: `constraint:${t.model}.${name}`,
-					rank: 'constraint',
-					table: t.model,
-					deps,
-					violations,
-					meta: { ...meta, name },
-					create: [`alter table ${T} add constraint ${q(name)} ${def}`],
-					drop: `alter table ${T} drop constraint if exists ${q(name)}`
+	for (const t of all.values()) {
+		const T = q(t.model);
+		const workspace = t.spec.audit === true;
+		const deferrable = workspace ? ' deferrable initially immediate' : '';
+		const constraint = (
+			kind: 'uq' | 'key' | 'ck' | 'ex',
+			def: string,
+			deps: readonly string[],
+			violations: string,
+			meta: ConstraintMeta
+		) => {
+			const name = cname(t.model, kind, def);
+			push({
+				id: `constraint:${t.model}.${name}`,
+				rank: 'constraint',
+				table: t.model,
+				deps,
+				violations,
+				meta: { ...meta, name },
+				create: [`alter table ${T} add constraint ${q(name)} ${def}`],
+				drop: `alter table ${T} drop constraint if exists ${q(name)}`
+			});
+		};
+		const check = (expr: string, deps: readonly string[], meta: ConstraintMeta) =>
+			constraint(
+				'ck',
+				`check (${expr})`,
+				deps,
+				`select count(*)::int as n from ${T} where (${expr}) is false`,
+				meta
+			);
+		const index = (kind: string, def: string, deps: readonly string[], unique = false) => {
+			const name = cname(t.model, kind, def);
+			push({
+				id: `index:${t.model}.${name}`,
+				rank: 'index',
+				table: t.model,
+				deps,
+				create: [`create ${unique ? 'unique ' : ''}index ${q(name)} on ${T} ${def}`],
+				drop: `drop index if exists ${q(name)}`
+			});
+		};
+		const colsOf = (fields: readonly string[]) =>
+			Effect.map(
+				Effect.forEach(fields, (f) => {
+					const cols = t.fieldCols.get(f);
+					return cols === undefined
+						? fail(`${t.model}: unknown field '${f}'`)
+						: Effect.succeed(cols);
+				}),
+				(cs) => cs.flat()
+			);
+
+		const key = yield* keyOf(t.spec);
+		const keyNames = key.map((k) => k.name);
+		const keyDef =
+			key.length > 1
+				? `${key.map((k) => `${q(k.name)} ${k.type} not null`).join(', ')}, primary key (${keyNames.map(q).join(', ')})`
+				: `${q(key[0]?.name ?? 'id')} ${key[0]?.type ?? 'uuid'}${t.spec.key === 'identity' ? ' generated always as identity' : ''} primary key`;
+		push({
+			id: `table:${t.model}`,
+			rank: 'table',
+			table: t.model,
+			deps: [],
+			stored: true,
+			create: [`create table ${T} (${keyDef}${workspace ? `, ${AUDIT}` : ''})`],
+			drop: `drop table if exists ${T} cascade`
+		});
+		type State = Extract<FieldSpec, { kind: 'state' }>;
+		const statesOf = (spec: TableSpec) =>
+			Object.fromEntries(
+				Object.entries(spec.fields).flatMap(
+					([name, kind]): [string, Pick<State, 'initial' | 'states'>][] =>
+						kind.kind === 'state'
+							? [[name, { initial: kind.initial, states: kind.states }]]
+							: []
+				)
+			);
+		const locksOf = (table: Table) => Effect.forEach(
+			Object.entries(table.spec.locks ?? {}).sort(([a], [b]) => a.localeCompare(b)),
+			([name, rule]) => Effect.map(staticSql(rule.where, table, (field) => `t.${q(field)}`), (sql) => ({
+				name, constraint: cname(table.model, 'lock', name), sql, except: rule.except ?? []
+			}))
+		);
+
+		const parents: {
+			column: string;
+			table: string;
+			key: string;
+			type: string;
+			relation: string;
+			locks: readonly { name: string; constraint: string; sql: string; except: readonly string[] }[];
+		}[] = [];
+		for (const rel of rels.filter(
+			(rel) =>
+				rel.model === t.model && rel.spec.owned === true && rel.spec.inverse !== undefined
+		))
+			for (const [i, target] of rel.to.entries()) {
+				const parent = all.get(target);
+				if (parent === undefined) continue;
+				const key = yield* fkType(s, target, rel.key);
+				parents.push({
+					column: rel.cols[i] ?? rel.field,
+					table: target,
+					key: key.name,
+					type: key.type,
+					relation: rel.spec.inverse ?? '',
+					locks: yield* locksOf(parent)
 				});
-			};
-			const check = (expr: string, deps: readonly string[], meta: ConstraintMeta) =>
-				constraint(
-					'ck',
-					`check (${expr})`,
-					deps,
-					`select count(*)::int as n from ${T} where (${expr}) is false`,
-					meta
-				);
-			const index = (kind: string, def: string, deps: readonly string[], unique = false) => {
-				const name = cname(t.model, kind, def);
+			}
+		for (const parent of all.values())
+			for (const [name, through] of Object.entries(parent.spec.through ?? {})) {
+				if (through.table !== t.model) continue;
+				const rel = rels.find((rel) => rel.model === t.model && rel.field === through.from);
+				if (rel === undefined) continue;
+				const i = rel.to.indexOf(parent.model);
+				if (i < 0) continue;
+				const key = yield* fkType(s, parent.model, rel.key);
+				parents.push({
+					column: rel.cols[i] ?? through.from,
+					table: parent.model,
+					key: key.name,
+					type: key.type,
+					relation: name,
+					locks: yield* locksOf(parent)
+				});
+			}
+		const fields = Object.fromEntries(
+			Object.entries(t.spec.fields)
+				.filter(([, kind]) => !['seq', 'sum', 'count'].includes(kind.kind))
+				.map(([name]): [string, readonly string[]] => [name, t.fieldCols.get(name) ?? [name]])
+		);
+		const locks = yield* locksOf(t);
+		const states = statesOf(t.spec);
+		push({
+			id: `trigger:${t.model}.store_row_rules`,
+			rank: 'index',
+			table: t.model,
+			deps: [
+				...new Set([
+					...keyNames,
+					...Object.values(fields).flat(),
+					...(workspace
+						? ['revision', 'created_at', 'created_by', 'updated_at', 'updated_by']
+						: [])
+				])
+			],
+			create: [
+				`create trigger store_row_rules before insert or update or delete on ${T} for each row execute function store_row_rules(${lit(canonical({ key: keyNames, audit: workspace, states }))})`
+			],
+			drop: `drop trigger if exists store_row_rules on ${T}`
+		});
+		// a parent is read only for a lock that holds this relation
+		const guarded = parents
+			.map((parent) => ({ ...parent, locks: parent.locks.filter((lock) => !lock.except.includes(parent.relation)) }))
+			.filter((parent) => parent.locks.length > 0)
+			.sort(
+				(a, b) =>
+					a.table.localeCompare(b.table) ||
+					a.column.localeCompare(b.column) ||
+					a.relation.localeCompare(b.relation)
+			);
+		const statement = canonical({ locks, key: keyNames, states, fields, parents: guarded });
+		const deps = [...new Set([...keyNames, ...Object.values(fields).flat(), ...guarded.map((p) => p.column)])];
+		// one trigger per event: transition tables refuse a trigger on several events
+		for (const [event, tables] of [
+			['insert', 'new table as store_new'],
+			['update', 'old table as store_old new table as store_new'],
+			['delete', 'old table as store_old']
+		] as const)
+			if (guarded.length > 0 || (event !== 'insert' && locks.length > 0))
 				push({
-					id: `index:${t.model}.${name}`,
+					id: `trigger:${t.model}.store_statement_rules_${event}`,
 					rank: 'index',
 					table: t.model,
 					deps,
-					create: [`create ${unique ? 'unique ' : ''}index ${q(name)} on ${T} ${def}`],
-					drop: `drop index if exists ${q(name)}`
+					create: [
+						`create trigger store_statement_rules_${event} after ${event} on ${T} referencing ${tables} for each statement execute function store_statement_rules(${lit(statement)})`
+					],
+					drop: `drop trigger if exists store_statement_rules_${event} on ${T}`
 				});
-			};
-			const colsOf = (fields: readonly string[]) =>
-				Effect.map(
-					Effect.forEach(fields, (f) => {
-						const cols = t.fieldCols.get(f);
-						return cols === undefined
-							? fail(`${t.model}: unknown field '${f}'`)
-							: Effect.succeed(cols);
-					}),
-					(cs) => cs.flat()
-				);
 
-			const key = yield* keyOf(t.spec);
-			const keyNames = key.map((k) => k.name);
-			const keyDef =
-				key.length > 1
-					? `${key.map((k) => `${q(k.name)} ${k.type} not null`).join(', ')}, primary key (${keyNames.map(q).join(', ')})`
-					: `${q(key[0]?.name ?? 'id')} ${key[0]?.type ?? 'uuid'}${t.spec.key === 'identity' ? ' generated always as identity' : ''} primary key`;
-			push({
-				id: `table:${t.model}`,
-				rank: 'table',
-				table: t.model,
-				deps: [],
-				stored: true,
-				create: [`create table ${T} (${keyDef}${workspace ? `, ${AUDIT}` : ''})`],
-				drop: `drop table if exists ${T} cascade`
-			});
-			type State = Extract<FieldSpec, { kind: 'state' }>;
-			const statesOf = (spec: TableSpec) =>
-				Object.fromEntries(
-					Object.entries(spec.fields).flatMap(
-						([name, kind]): [string, Pick<State, 'initial' | 'states'>][] =>
-							kind.kind === 'state'
-								? [[name, { initial: kind.initial, states: kind.states }]]
-								: []
-					)
-				);
-			const locksOf = (table: Table) => Effect.forEach(
-				Object.entries(table.spec.locks ?? {}).sort(([a], [b]) => a.localeCompare(b)),
-				([name, rule]) => Effect.map(staticSql(rule.where, table, (field) => `t.${q(field)}`), (sql) => ({
-					name, constraint: cname(table.model, 'lock', name), sql, except: rule.except ?? []
-				}))
-			);
+		// Primary and identity columns already exist, but their declared value constraints still apply.
+		for (const name of [
+			...new Set([...keyNames, ...(t.spec.identity === undefined ? [] : [t.spec.identity])])
+		]) {
+			const kind = t.spec.fields[name];
+			if (kind === undefined) continue;
+			const checkSql = yield* kindCheck(q(name), kind, s.currency, t);
+			if (checkSql !== null)
+				check(checkSql, [name], { model: t.model, kind: 'check', fields: [name] });
+			if (name === t.spec.identity) continue;
+			const type = yield* typeOf(kind, `${t.model}.${name}`);
+			const def = yield* defaultSql(kind, type, s.tz);
+			if (def !== null)
+				push({
+					id: `default:${t.model}.${name}`,
+					rank: 'default',
+					table: t.model,
+					deps: [name],
+					create: [`alter table ${T} alter column ${q(name)} set default ${def}`],
+					drop: `alter table ${T} alter column ${q(name)} drop default`
+				});
+		}
 
-			const parents: {
-				column: string;
-				table: string;
-				key: string;
-				type: string;
-				relation: string;
-				locks: readonly { name: string; constraint: string; sql: string; except: readonly string[] }[];
-			}[] = [];
-			for (const rel of rels.filter(
-				(rel) =>
-					rel.model === t.model && rel.spec.owned === true && rel.spec.inverse !== undefined
-			))
-				for (const [i, target] of rel.to.entries()) {
-					const parent = all.get(target);
-					if (parent === undefined) continue;
-					const key = yield* fkType(s, target, rel.key);
-					parents.push({
-						column: rel.cols[i] ?? rel.field,
-						table: target,
-						key: key.name,
-						type: key.type,
-						relation: rel.spec.inverse ?? '',
-						locks: yield* locksOf(parent)
-					});
-				}
-			for (const parent of all.values())
-				for (const [name, through] of Object.entries(parent.spec.through ?? {})) {
-					if (through.table !== t.model) continue;
-					const rel = rels.find((rel) => rel.model === t.model && rel.field === through.from);
-					if (rel === undefined) continue;
-					const i = rel.to.indexOf(parent.model);
-					if (i < 0) continue;
-					const key = yield* fkType(s, parent.model, rel.key);
-					parents.push({
-						column: rel.cols[i] ?? through.from,
-						table: parent.model,
-						key: key.name,
-						type: key.type,
-						relation: name,
-						locks: yield* locksOf(parent)
-					});
-				}
-			const fields = Object.fromEntries(
-				Object.entries(t.spec.fields)
-					.filter(([, kind]) => !['seq', 'sum', 'count'].includes(kind.kind))
-					.map(([name]): [string, readonly string[]] => [name, t.fieldCols.get(name) ?? [name]])
-			);
-			const locks = yield* locksOf(t);
-			const states = statesOf(t.spec);
-			push({
-				id: `trigger:${t.model}.store_row_rules`,
-				rank: 'index',
-				table: t.model,
-				deps: [
-					...new Set([
-						...keyNames,
-						...Object.values(fields).flat(),
-						...(workspace
-							? ['revision', 'created_at', 'created_by', 'updated_at', 'updated_by']
-							: [])
-					])
-				],
-				create: [
-					`create trigger store_row_rules before insert or update or delete on ${T} for each row execute function store_row_rules(${lit(canonical({ key: keyNames, audit: workspace, states }))})`
-				],
-				drop: `drop trigger if exists store_row_rules on ${T}`
-			});
-			// a parent is read only for a lock that holds this relation
-			const guarded = parents
-				.map((parent) => ({ ...parent, locks: parent.locks.filter((lock) => !lock.except.includes(parent.relation)) }))
-				.filter((parent) => parent.locks.length > 0)
-				.sort(
-					(a, b) =>
-						a.table.localeCompare(b.table) ||
-						a.column.localeCompare(b.column) ||
-						a.relation.localeCompare(b.relation)
-				);
-			const statement = canonical({ locks, key: keyNames, states, fields, parents: guarded });
-			const deps = [...new Set([...keyNames, ...Object.values(fields).flat(), ...guarded.map((p) => p.column)])];
-			// one trigger per event: transition tables refuse a trigger on several events
-			for (const [event, tables] of [
-				['insert', 'new table as store_new'],
-				['update', 'old table as store_old new table as store_new'],
-				['delete', 'old table as store_old']
-			] as const)
-				if (guarded.length > 0 || (event !== 'insert' && locks.length > 0))
-					push({
-						id: `trigger:${t.model}.store_statement_rules_${event}`,
-						rank: 'index',
-						table: t.model,
-						deps,
-						create: [
-							`create trigger store_statement_rules_${event} after ${event} on ${T} referencing ${tables} for each statement execute function store_statement_rules(${lit(statement)})`
-						],
-						drop: `drop trigger if exists store_statement_rules_${event} on ${T}`
-					});
-
-			// Primary and identity columns already exist, but their declared value constraints still apply.
-			for (const name of [
-				...new Set([...keyNames, ...(t.spec.identity === undefined ? [] : [t.spec.identity])])
-			]) {
-				const kind = t.spec.fields[name];
-				if (kind === undefined) continue;
-				const checkSql = yield* kindCheck(q(name), kind, s.currency, t);
-				if (checkSql !== null)
-					check(checkSql, [name], { model: t.model, kind: 'check', fields: [name] });
-				if (name === t.spec.identity) continue;
-				const type = yield* typeOf(kind, `${t.model}.${name}`);
-				const def = yield* defaultSql(kind, type, s.tz);
-				if (def !== null)
-					push({
-						id: `default:${t.model}.${name}`,
-						rank: 'default',
-						table: t.model,
-						deps: [name],
-						create: [`alter table ${T} alter column ${q(name)} set default ${def}`],
-						drop: `alter table ${T} alter column ${q(name)} drop default`
-					});
-			}
-
-			// stored fields
-			for (const [name, k] of Object.entries(t.spec.fields)) {
-				if (keyNames.includes(name) || (k.kind === 'ref' && k.many !== true)) continue;
-				const c = t.cols.get(name);
-				if (c === undefined) return yield* fail(`${t.model}: unknown field '${name}'`);
-				const C = q(name);
-				if (name === t.spec.identity) {
-					push({
-						id: `column:${t.model}.${name}`,
-						rank: 'column',
-						table: t.model,
-						deps: [name],
-						shape: 'identity',
-						stored: true,
-						create: [`alter table ${T} add column ${C} bigint generated by default as identity`],
-						drop: `alter table ${T} drop column if exists ${C} cascade`
-					});
-					continue;
-				}
-				const rollup = k.kind === 'sum' || k.kind === 'count';
-				const def =
-					(yield* defaultSql(k, c.type, s.tz)) ??
-					(rollup ? '0' : null);
+		// stored fields
+		for (const [name, k] of Object.entries(t.spec.fields)) {
+			if (keyNames.includes(name) || (k.kind === 'ref' && k.many !== true)) continue;
+			const c = t.cols.get(name);
+			if (c === undefined) return yield* fail(`${t.model}: unknown field '${name}'`);
+			const C = q(name);
+			if (name === t.spec.identity) {
 				push({
 					id: `column:${t.model}.${name}`,
 					rank: 'column',
 					table: t.model,
 					deps: [name],
-					shape: c.type,
-					create: [
-						`alter table ${T} add column ${C} ${c.type}${def === null ? '' : ` default ${def}`}`
-					],
-					drop: `alter table ${T} drop column if exists ${C} cascade`,
-					...(rollup ? { derived: true as const } : { stored: true as const })
+					shape: 'identity',
+					stored: true,
+					create: [`alter table ${T} add column ${C} bigint generated by default as identity`],
+					drop: `alter table ${T} drop column if exists ${C} cascade`
 				});
-				if (def !== null && !rollup)
-					push({
-						id: `default:${t.model}.${name}`,
-						rank: 'default',
-						table: t.model,
-						deps: [name],
-						create: [`alter table ${T} alter column ${C} set default ${def}`],
-						drop: `alter table ${T} alter column ${C} drop default`
-					});
-				if (!c.optional || rollup)
-					push({
-						id: `notNull:${t.model}.${name}`,
-						rank: 'notNull',
-						table: t.model,
-						deps: [name],
-						create: [`alter table ${T} alter column ${C} set not null`],
-						drop: `alter table ${T} alter column ${C} drop not null`,
-						violations: `select count(*)::int as n from ${T} where ${C} is null`
-					});
-				if (k.kind === 'sum' || k.kind === 'count')
-					push(yield* rollupBackfill(t, name, k, rels, all));
-				const kc = yield* kindCheck(C, k, s.currency, t);
-				if (kc !== null)
-					check(
-						kc,
-						k.kind === 'money' && typeof k.currency === 'string' && !/^[A-Z]{3}$/.test(k.currency)
-							? [name, k.currency]
-							: [name],
-						{ model: t.model, kind: 'check', fields: [name] }
-					);
-				if ((k.kind === 'text' || k.kind === 'enum') && k.many === true)
-					index('gin', `using gin (${C})`, [name]);
-				if (k.kind === 'point') index('gist', `using gist (${C})`, [name]);
-				if (k.kind === 'vector') index('hnsw', `using hnsw (${C} vector_${k.metric}_ops)`, [name]);
-				if (k.kind === 'seq') {
-					const scope = yield* colsOf(k.per ?? []);
-					const cols = [...scope.map(q), C];
-					// an optional seq is null while a `per` value is: those rows hold no number to clash
-					constraint(
-						'uq',
-						`unique${k.optional === true ? '' : ' nulls not distinct'} (${cols.join(', ')})${deferrable}`,
-						[...scope, name],
-						dupes(T, cols),
-						{ model: t.model, kind: 'unique', fields: [...(k.per ?? []), name] }
-					);
-				}
+				continue;
 			}
-
-			// computed and the search documents: generated stored columns
-			for (const [name, c] of Object.entries(t.spec.computed ?? {})) {
-				const e = yield* exprSql(c.expr, t, s.tz);
-				const type = SQL_OF[KIND_OF[c.kind] ?? 'text'];
+			const rollup = k.kind === 'sum' || k.kind === 'count';
+			const def =
+				(yield* defaultSql(k, c.type, s.tz)) ??
+				(rollup ? '0' : null);
+			push({
+				id: `column:${t.model}.${name}`,
+				rank: 'column',
+				table: t.model,
+				deps: [name],
+				shape: c.type,
+				create: [
+					`alter table ${T} add column ${C} ${c.type}${def === null ? '' : ` default ${def}`}`
+				],
+				drop: `alter table ${T} drop column if exists ${C} cascade`,
+				...(rollup ? { derived: true as const } : { stored: true as const })
+			});
+			if (def !== null && !rollup)
 				push({
-					id: `column:${t.model}.${name}`,
-					rank: 'column',
+					id: `default:${t.model}.${name}`,
+					rank: 'default',
 					table: t.model,
-					deps: [name, ...(yield* exprDeps(c.expr, t))],
-					derived: true,
-					create: [
-						`alter table ${T} add column ${q(name)} ${type} generated always as ((${e.sql})::${type}) stored`
-					],
-					drop: `alter table ${T} drop column if exists ${q(name)} cascade`
+					deps: [name],
+					create: [`alter table ${T} alter column ${C} set default ${def}`],
+					drop: `alter table ${T} alter column ${C} drop default`
 				});
-			}
-			const identifier = yield* record_labelObjects(t, s.tz);
-			if (identifier !== undefined) {
-				push(identifier.function);
+			if (!c.optional || rollup)
 				push({
-					id: `column:${t.model}.${RECORD_LABEL_COLUMN}`,
-					rank: 'column',
+					id: `notNull:${t.model}.${name}`,
+					rank: 'notNull',
 					table: t.model,
-					deps: [RECORD_LABEL_COLUMN, ...identifier.deps],
-					derived: true,
-					create: [
-						`alter table ${T} add column ${q(RECORD_LABEL_COLUMN)} text generated always as (${identifier.call}) stored`
-					],
-					drop: `alter table ${T} drop column if exists ${q(RECORD_LABEL_COLUMN)} cascade`
+					deps: [name],
+					create: [`alter table ${T} alter column ${C} set not null`],
+					drop: `alter table ${T} alter column ${C} drop not null`,
+					violations: `select count(*)::int as n from ${T} where ${C} is null`
 				});
-			}
-			const search: TableSpec['search'] =
-				t.spec.search ?? (identifier === undefined ? undefined : { text: [] });
-			if (search !== undefined || t.spec.record_label !== undefined)
-				for (const fn of searchDefinitions())
-					push({
-						id: `function:${fn.id}`,
-						rank: 'function',
-						table: '',
-						deps: [],
-						create: [fn.sql],
-						drop: null
-					});
-			if (search !== undefined) {
-				// the multilingual document: folded, tokenized and romanized when the row is written. A link in `text` is
-				// matched through the linked row's own document when read, never copied into this one.
-				const own = search.text.filter((f) => t.spec.fields[f]?.kind !== 'ref');
-				const doc = yield* Effect.forEach(own, (f) =>
-					Effect.gen(function* () {
-						const computed = t.spec.computed?.[f];
-						if (computed !== undefined) return text(yield* exprSql(computed.expr, t, s.tz));
-						const col = t.cols.get(f);
-						if (col === undefined)
-							return yield* fail(`${t.model}: search names unknown field '${f}'`);
-						return col.type.endsWith('[]') ? `fus_search_join(${q(f)}::text[])` : `${q(f)}::text`;
-					})
+			if (k.kind === 'sum' || k.kind === 'count')
+				push(yield* rollupBackfill(t, name, k, rels, all));
+			const kc = yield* kindCheck(C, k, s.currency, t);
+			if (kc !== null)
+				check(
+					kc,
+					k.kind === 'money' && typeof k.currency === 'string' && !/^[A-Z]{3}$/.test(k.currency)
+						? [name, k.currency]
+						: [name],
+					{ model: t.model, kind: 'check', fields: [name] }
 				);
-				const deps = (yield* Effect.forEach(own, (f) => {
-					const computed = t.spec.computed?.[f];
-					return computed === undefined ? Effect.succeed([f]) : exprDeps(computed.expr, t);
-				})).flat();
-				if (identifier !== undefined) {
-					doc.unshift(identifier.call);
-					deps.push(...identifier.deps);
-				}
+			if ((k.kind === 'text' || k.kind === 'enum') && k.many === true)
+				index('gin', `using gin (${C})`, [name]);
+			if (k.kind === 'point') index('gist', `using gist (${C})`, [name]);
+			if (k.kind === 'vector') index('hnsw', `using hnsw (${C} vector_${k.metric}_ops)`, [name]);
+			if (k.kind === 'seq') {
+				const scope = yield* colsOf(k.per ?? []);
+				const cols = [...scope.map(q), C];
+				// an optional seq is null while a `per` value is: those rows hold no number to clash
+				constraint(
+					'uq',
+					`unique${k.optional === true ? '' : ' nulls not distinct'} (${cols.join(', ')})${deferrable}`,
+					[...scope, name],
+					dupes(T, cols),
+					{ model: t.model, kind: 'unique', fields: [...(k.per ?? []), name] }
+				);
+			}
+		}
+
+		// computed and the search documents: generated stored columns
+		for (const [name, c] of Object.entries(t.spec.computed ?? {})) {
+			const e = yield* exprSql(c.expr, t, s.tz);
+			const type = SQL_OF[KIND_OF[c.kind] ?? 'text'];
+			push({
+				id: `column:${t.model}.${name}`,
+				rank: 'column',
+				table: t.model,
+				deps: [name, ...(yield* exprDeps(c.expr, t))],
+				derived: true,
+				create: [
+					`alter table ${T} add column ${q(name)} ${type} generated always as ((${e.sql})::${type}) stored`
+				],
+				drop: `alter table ${T} drop column if exists ${q(name)} cascade`
+			});
+		}
+		const identifier = yield* record_labelObjects(t, s.tz);
+		if (identifier !== undefined) {
+			push(identifier.function);
+			push({
+				id: `column:${t.model}.${RECORD_LABEL_COLUMN}`,
+				rank: 'column',
+				table: t.model,
+				deps: [RECORD_LABEL_COLUMN, ...identifier.deps],
+				derived: true,
+				create: [
+					`alter table ${T} add column ${q(RECORD_LABEL_COLUMN)} text generated always as (${identifier.call}) stored`
+				],
+				drop: `alter table ${T} drop column if exists ${q(RECORD_LABEL_COLUMN)} cascade`
+			});
+		}
+		const search: TableSpec['search'] =
+			t.spec.search ?? (identifier === undefined ? undefined : { text: [] });
+		if (search !== undefined || t.spec.record_label !== undefined)
+			for (const fn of search_functions())
 				push({
-					id: `column:${t.model}.${SEARCH}`,
+					id: `function:${fn.id}`,
+					rank: 'function',
+					table: '',
+					deps: [],
+					create: [fn.sql],
+					drop: null
+				});
+		if (search !== undefined) {
+			// the multilingual document: folded, tokenized and romanized when the row is written. A link in `text` is
+			// matched through the linked row's own document when read, never copied into this one.
+			const own = search.text.filter((f) => t.spec.fields[f]?.kind !== 'ref');
+			const doc = yield* Effect.forEach(own, (f) =>
+				Effect.gen(function* () {
+					const computed = t.spec.computed?.[f];
+					if (computed !== undefined) return text(yield* exprSql(computed.expr, t, s.tz));
+					const col = t.cols.get(f);
+					if (col === undefined)
+						return yield* fail(`${t.model}: search names unknown field '${f}'`);
+					return col.type.endsWith('[]') ? `fus_search_join(${q(f)}::text[])` : `${q(f)}::text`;
+				})
+			);
+			const deps = (yield* Effect.forEach(own, (f) => {
+				const computed = t.spec.computed?.[f];
+				return computed === undefined ? Effect.succeed([f]) : exprDeps(computed.expr, t);
+			})).flat();
+			if (identifier !== undefined) {
+				doc.unshift(identifier.call);
+				deps.push(...identifier.deps);
+			}
+			push({
+				id: `column:${t.model}.${SEARCH}`,
+				rank: 'column',
+				table: t.model,
+				deps: [SEARCH, ...deps],
+				derived: true,
+				create: [
+					`alter table ${T} add column ${SEARCH} tsvector generated always as (${doc.length === 0 ? "''::tsvector" : `fus_search_document(${doc.map((d) => `coalesce(${d}, '')`).join(" || ' ' || ")})`}) stored`
+				],
+				drop: `alter table ${T} drop column if exists ${SEARCH} cascade`
+			});
+			index('gin', `using gin (${SEARCH})`, [SEARCH]);
+			const sem = search.semantic;
+			if (sem !== undefined) {
+				// platform-managed: a host fills it after commit
+				push({
+					id: `column:${t.model}.${EMBEDDING}`,
 					rank: 'column',
 					table: t.model,
-					deps: [SEARCH, ...deps],
+					deps: [EMBEDDING],
 					derived: true,
-					create: [
-						`alter table ${T} add column ${SEARCH} tsvector generated always as (${doc.length === 0 ? "''::tsvector" : `fus_search_document(${doc.map((d) => `coalesce(${d}, '')`).join(" || ' ' || ")})`}) stored`
-					],
-					drop: `alter table ${T} drop column if exists ${SEARCH} cascade`
+					create: [`alter table ${T} add column ${EMBEDDING} vector(${sem.dim})`],
+					drop: `alter table ${T} drop column if exists ${EMBEDDING} cascade`
 				});
-				index('gin', `using gin (${SEARCH})`, [SEARCH]);
-				const sem = search.semantic;
-				if (sem !== undefined) {
-					// platform-managed: a host fills it after commit
-					push({
-						id: `column:${t.model}.${EMBEDDING}`,
-						rank: 'column',
-						table: t.model,
-						deps: [EMBEDDING],
-						derived: true,
-						create: [`alter table ${T} add column ${EMBEDDING} vector(${sem.dim})`],
-						drop: `alter table ${T} drop column if exists ${EMBEDDING} cascade`
-					});
-					index('hnsw', `using hnsw (${EMBEDDING} vector_cosine_ops)`, [EMBEDDING]);
-				}
-				for (const [name, declaration] of Object.entries(search.indexes ?? {})) {
-					if (declaration.field !== undefined) {
-						const field = t.spec.fields[declaration.field];
-						if (
-							field?.kind !== 'vector' ||
-							field.dim !== declaration.dim ||
-							field.metric !== declaration.metric
-						)
-							return yield* fail(
-								`${t.model}: search index '${name}' must match its vector field '${declaration.field}'`
-							);
-						continue;
-					}
-					const column = yield* ident(index_column(name));
-					const C = q(column);
-					push({
-						id: `column:${t.model}.${column}`,
-						rank: 'column',
-						table: t.model,
-						deps: [column],
-						derived: true,
-						create: [`alter table ${T} add column ${C} vector(${declaration.dim})`],
-						drop: `alter table ${T} drop column if exists ${C} cascade`
-					});
-					index('hnsw', `using hnsw (${C} vector_${declaration.metric}_ops)`, [column]);
-				}
+				index('hnsw', `using hnsw (${EMBEDDING} vector_cosine_ops)`, [EMBEDDING]);
 			}
+			for (const [name, declaration] of Object.entries(search.indexes ?? {})) {
+				if (declaration.field !== undefined) {
+					const field = t.spec.fields[declaration.field];
+					if (
+						field?.kind !== 'vector' ||
+						field.dim !== declaration.dim ||
+						field.metric !== declaration.metric
+					)
+						return yield* fail(
+							`${t.model}: search index '${name}' must match its vector field '${declaration.field}'`
+						);
+					continue;
+				}
+				const column = yield* ident(index_column(name));
+				const C = q(column);
+				push({
+					id: `column:${t.model}.${column}`,
+					rank: 'column',
+					table: t.model,
+					deps: [column],
+					derived: true,
+					create: [`alter table ${T} add column ${C} vector(${declaration.dim})`],
+					drop: `alter table ${T} drop column if exists ${C} cascade`
+				});
+				index('hnsw', `using hnsw (${C} vector_${declaration.metric}_ops)`, [column]);
+			}
+		}
 
-			// declared identity and invariants
-			const notNull = (cols: readonly string[]) => {
-				for (const column of cols)
-					push({
-						id: `notNull:${t.model}.${column}`,
-						rank: 'notNull',
-						table: t.model,
-						deps: [column],
-						create: [`alter table ${T} alter column ${q(column)} set not null`],
-						drop: `alter table ${T} alter column ${q(column)} drop not null`,
-						violations: `select count(*)::int as n from ${T} where ${q(column)} is null`
-					});
-			};
-			if (t.spec.natural !== undefined) {
-				const cols = yield* colsOf(t.spec.natural);
+		// declared identity and invariants
+		const notNull = (cols: readonly string[]) => {
+			for (const column of cols)
+				push({
+					id: `notNull:${t.model}.${column}`,
+					rank: 'notNull',
+					table: t.model,
+					deps: [column],
+					create: [`alter table ${T} alter column ${q(column)} set not null`],
+					drop: `alter table ${T} alter column ${q(column)} drop not null`,
+					violations: `select count(*)::int as n from ${T} where ${q(column)} is null`
+				});
+		};
+		if (t.spec.natural !== undefined) {
+			const cols = yield* colsOf(t.spec.natural);
+			notNull(cols);
+			constraint('key', `unique (${cols.map(q).join(', ')})`, cols, dupes(T, cols.map(q)), {
+				model: t.model,
+				kind: 'unique',
+				fields: t.spec.natural
+			});
+		}
+		for (const u of t.spec.unique ?? []) {
+			const cols = yield* colsOf(u.fields);
+			if (u.import_key === true) {
+				if (u.where !== undefined)
+					return yield* fail(`${t.model}: import_key '${u.name ?? u.fields.join(',')}' cannot be partial`);
 				notNull(cols);
-				constraint('key', `unique (${cols.map(q).join(', ')})`, cols, dupes(T, cols.map(q)), {
-					model: t.model,
-					kind: 'unique',
-					fields: t.spec.natural
-				});
 			}
-			for (const u of t.spec.unique ?? []) {
-				const cols = yield* colsOf(u.fields);
-				if (u.import_key === true) {
-					if (u.where !== undefined)
-						return yield* fail(`${t.model}: import_key '${u.name ?? u.fields.join(',')}' cannot be partial`);
-					notNull(cols);
-				}
-				const meta: ConstraintMeta = {
-					model: t.model,
-					kind: 'unique',
-					fields: u.fields,
-					...(u.name === undefined ? {} : { rule: u.name })
-				};
-				const [first] = cols;
-				if (first === undefined) return yield* fail(`${t.model}: a unique names no field`);
-				if (u.where === undefined) {
-					const nulls = cols.length > 1 ? ' nulls not distinct' : '';
-					constraint(
-						'uq',
-						`unique${nulls} (${cols.map(q).join(', ')})${u.import_key === true ? '' : deferrable}`,
-						cols,
-						dupes(T, cols.map(q), cols.length > 1 ? undefined : `${q(first)} is not null`),
-						meta
-					);
-				} else if (!workspace) {
-					// a plain table's partial uniqueness is a unique index: never swapped mid-statement, and an arbiter
-					index(
-						'ux',
-						`(${cols.map(q).join(', ')}) where ${yield* staticSql(u.where, t, q, true)}`,
-						[...cols, ...whereDeps(u.where)],
-						true
-					);
-				} else {
-					// a partial UNIQUE index cannot be deferred; an EXCLUDE with `=` can
-					const pred = yield* staticSql(u.where, t);
-					const keys =
-						cols.length > 1 ? yield* nullAsValue(cols, t) : cols.map((c) => `${q(c)} with =`);
-					constraint(
-						'ex',
-						`exclude using btree (${keys.join(', ')}) where ${pred} deferrable initially immediate`,
-						[...cols, ...whereDeps(u.where)],
-						dupes(T, cols.map(q), cols.length > 1 ? pred : `${q(first)} is not null and ${pred}`),
-						meta
-					);
-				}
-			}
-			for (const [rule, c] of Object.entries(t.spec.check ?? {})) {
-				const { where: w, message } = check_of(c);
-				check(yield* staticSql(w, t), whereDeps(w), {
-					model: t.model,
-					kind: 'check',
-					fields: whereDeps(w),
-					rule,
-					...(message === undefined ? {} : { message })
-				});
-			}
-			for (const o of t.spec.no_overlap ?? []) {
-				const cols = yield* colsOf(o.key);
-				const pred = o.where === undefined ? null : yield* staticSql(o.where, t);
-				const alias = (a: string) => (c: string) => `${a}.${q(c)}`;
-				const pairs = [
-					...cols.map((c) => `a.${q(c)} is not distinct from b.${q(c)}`),
-					`a.${q(o.period)} && b.${q(o.period)}`,
-					...(o.where === undefined
-						? []
-						: [yield* staticSql(o.where, t, alias('a')), yield* staticSql(o.where, t, alias('b'))])
-				];
+			const meta: ConstraintMeta = {
+				model: t.model,
+				kind: 'unique',
+				fields: u.fields,
+				...(u.name === undefined ? {} : { rule: u.name })
+			};
+			const [first] = cols;
+			if (first === undefined) return yield* fail(`${t.model}: a unique names no field`);
+			if (u.where === undefined) {
+				const nulls = cols.length > 1 ? ' nulls not distinct' : '';
+				constraint(
+					'uq',
+					`unique${nulls} (${cols.map(q).join(', ')})${u.import_key === true ? '' : deferrable}`,
+					cols,
+					dupes(T, cols.map(q), cols.length > 1 ? undefined : `${q(first)} is not null`),
+					meta
+				);
+			} else if (!workspace) {
+				// a plain table's partial uniqueness is a unique index: never swapped mid-statement, and an arbiter
+				index(
+					'ux',
+					`(${cols.map(q).join(', ')}) where ${yield* staticSql(u.where, t, q, true)}`,
+					[...cols, ...whereDeps(u.where)],
+					true
+				);
+			} else {
+				// a partial UNIQUE index cannot be deferred; an EXCLUDE with `=` can
+				const pred = yield* staticSql(u.where, t);
+				const keys =
+					cols.length > 1 ? yield* nullAsValue(cols, t) : cols.map((c) => `${q(c)} with =`);
 				constraint(
 					'ex',
-					`exclude using gist (${[...(yield* nullAsValue(cols, t)), `${q(o.period)} with &&`].join(', ')})${pred === null ? '' : ` where ${pred}`} deferrable initially immediate`,
-					[...cols, o.period, ...(o.where === undefined ? [] : whereDeps(o.where))],
-					`select count(*)::int as n from ${T} a join ${T} b on (${keyNames.map((k) => `a.${q(k)}`).join(', ')}) < (${keyNames.map((k) => `b.${q(k)}`).join(', ')}) and ${pairs.join(' and ')}`,
-					{
-						model: t.model,
-						kind: 'overlap',
-						fields: [...o.key, o.period],
-						...(o.name === undefined ? {} : { rule: o.name })
-					}
+					`exclude using btree (${keys.join(', ')}) where ${pred} deferrable initially immediate`,
+					[...cols, ...whereDeps(u.where)],
+					dupes(T, cols.map(q), cols.length > 1 ? pred : `${q(first)} is not null and ${pred}`),
+					meta
 				);
-			}
-			for (const i of t.spec.index ?? []) {
-				const cols = yield* colsOf(typeof i === 'string' ? [i] : i);
-				index('ix', `(${cols.map(q).join(', ')})`, cols);
-			}
-			for (const i of t.spec.indexes ?? []) {
-				const on = yield* Effect.forEach(i.on, (x) =>
-					typeof x === 'object' && 'expr' in x
-						? Effect.gen(function* () {
-								const expr = yield* exprSql(x.expr, t, s.tz);
-								return { deps: yield* exprDeps(x.expr, t), sql: `(${expr.sql})` };
-							})
-						: Effect.map(colsOf([typeof x === 'string' ? x : x.lower]), ([c]) =>
-								typeof x === 'string'
-									? { deps: [x], sql: q(c ?? x) }
-									: { deps: [x.lower], sql: `lower(${q(c ?? x.lower)})` }
-							)
-				);
-				const wh = i.where === undefined ? '' : ` where ${yield* staticSql(i.where, t, q, true)}`;
-				index(
-					i.unique === true ? 'ux' : 'ix',
-					`(${on.map((x) => x.sql).join(', ')})${wh}`,
-					[...on.flatMap((x) => x.deps), ...(i.where === undefined ? [] : whereDeps(i.where))],
-					i.unique === true
-				);
-			}
-			for (const p of t.spec.paths ?? []) {
-				const col = t.cols.get(p.field);
-				if (col?.type !== 'jsonb')
-					return yield* fail(`${t.model}: a path index reads a json field, not '${p.field}'`);
-				if ('gin' in p) index('gin', `using gin (${q(p.field)} jsonb_path_ops)`, [p.field]);
-				else
-					index(
-						'px',
-						`((${yield* path_text(t.spec.fields[p.field], q(p.field), p.path, `${t.model}.${p.field}`)}))`,
-						[p.field]
-					);
 			}
 		}
-
-		// relations: FK columns, FKs (checked at end of statement), an index each, the polymorphic CHECK
-		for (const r of rels) {
-			if (!all.has(r.model))
-				return yield* fail(`relation '${r.key}' names unknown table '${r.model}'`);
-			const T = q(r.model);
-			for (const [i, c] of r.cols.entries()) {
-				const target = r.to[i] ?? '';
-				const key = yield* fkType(s, target, r.key);
-				push({
-					id: `column:${r.model}.${c}`,
-					rank: 'column',
-					table: r.model,
-					deps: [c],
-					stored: true,
-					create: [`alter table ${T} add column ${q(c)} ${key.type}`],
-					drop: `alter table ${T} drop column if exists ${q(c)} cascade`
-				});
-				const action = r.spec.on_delete ?? (r.spec.owned === true ? 'cascade' : 'restrict');
-				const on_delete = ` on delete ${action === 'set_null' ? 'set null' : action} on update restrict`;
-				const def = `foreign key (${q(c)}) references ${q(target)} (${q(key.name)})${on_delete}`;
-				const name = cname(r.model, 'fk', def);
-				push({
-					id: `fk:${r.model}.${name}`,
-					rank: 'fk',
-					table: r.model,
-					deps: [c],
-					meta: { name, model: r.model, kind: 'fk', fields: [r.field] },
-					create: [`alter table ${T} add constraint ${q(name)} ${def}`],
-					drop: `alter table ${T} drop constraint if exists ${q(name)}`,
-					violations: `select count(*)::int as n from ${T} c where c.${q(c)} is not null and not exists (select 1 from ${q(target)} p where p.${q(key.name)} = c.${q(c)})`
-				});
-				const ix = cname(r.model, 'ix', `(${q(c)})`);
-				push({
-					id: `index:${r.model}.${ix}`,
-					rank: 'index',
-					table: r.model,
-					deps: [c],
-					create: [`create index ${q(ix)} on ${T} (${q(c)})`],
-					drop: `drop index if exists ${q(ix)}`
-				});
-			}
-			if (r.cols.length === 1 && r.spec.optional !== true)
-				push({
-					id: `notNull:${r.model}.${r.field}`,
-					rank: 'notNull',
-					table: r.model,
-					deps: [r.field],
-					create: [`alter table ${T} alter column ${q(r.field)} set not null`],
-					drop: `alter table ${T} alter column ${q(r.field)} drop not null`,
-					violations: `select count(*)::int as n from ${T} where ${q(r.field)} is null`
-				});
-			if (r.cols.length > 1) {
-				const expr = `num_nonnulls(${r.cols.map(q).join(', ')}) ${r.spec.optional === true ? '<=' : '='} 1`;
-				const name = cname(r.model, 'ck', expr);
-				push({
-					id: `constraint:${r.model}.${name}`,
-					rank: 'constraint',
-					table: r.model,
-					deps: r.cols,
-					meta: { name, model: r.model, kind: 'check', fields: [r.field] },
-					create: [`alter table ${T} add constraint ${q(name)} check (${expr})`],
-					drop: `alter table ${T} drop constraint if exists ${q(name)}`,
-					violations: `select count(*)::int as n from ${T} where (${expr}) is false`
-				});
-			}
-		}
-		// many-to-many: the join table's pair is unique, and indexed the other way round for the inverse walk
-		for (const t of Object.values(s.tables))
-			for (const m of Object.values(t.through ?? {})) {
-				const T = q(m.table);
-				const [a, b] = [q(m.from), q(m.to)];
-				const ux = cname(m.table, 'ux', `(${a}, ${b})`);
-				push({
-					id: `index:${m.table}.${ux}`,
-					rank: 'index',
-					table: m.table,
-					deps: [m.from, m.to],
-					create: [`create unique index ${q(ux)} on ${T} (${a}, ${b})`],
-					drop: `drop index if exists ${q(ux)}`
-				});
-				const back = cname(m.table, 'ix', `(${b}, ${a})`);
-				push({
-					id: `index:${m.table}.${back}`,
-					rank: 'index',
-					table: m.table,
-					deps: [m.from, m.to],
-					create: [`create index ${q(back)} on ${T} (${b}, ${a})`],
-					drop: `drop index if exists ${q(back)}`
-				});
-			}
-		if (out.some((o) => o.create.some((c) => c.includes('fus_minor_units('))))
-			push({
-				id: 'function:fus_minor_units',
-				rank: 'function',
-				table: '',
-				deps: [],
-				create: [MINOR_FN],
-				drop: null
+		for (const [rule, c] of Object.entries(t.spec.check ?? {})) {
+			const { where: w, message } = check_of(c);
+			check(yield* staticSql(w, t), whereDeps(w), {
+				model: t.model,
+				kind: 'check',
+				fields: whereDeps(w),
+				rule,
+				...(message === undefined ? {} : { message })
 			});
-		for (const o of extra) push(o);
-		return out;
-	});
+		}
+		for (const o of t.spec.no_overlap ?? []) {
+			const cols = yield* colsOf(o.key);
+			const pred = o.where === undefined ? null : yield* staticSql(o.where, t);
+			const alias = (a: string) => (c: string) => `${a}.${q(c)}`;
+			const pairs = [
+				...cols.map((c) => `a.${q(c)} is not distinct from b.${q(c)}`),
+				`a.${q(o.period)} && b.${q(o.period)}`,
+				...(o.where === undefined
+					? []
+					: [yield* staticSql(o.where, t, alias('a')), yield* staticSql(o.where, t, alias('b'))])
+			];
+			constraint(
+				'ex',
+				`exclude using gist (${[...(yield* nullAsValue(cols, t)), `${q(o.period)} with &&`].join(', ')})${pred === null ? '' : ` where ${pred}`} deferrable initially immediate`,
+				[...cols, o.period, ...(o.where === undefined ? [] : whereDeps(o.where))],
+				`select count(*)::int as n from ${T} a join ${T} b on (${keyNames.map((k) => `a.${q(k)}`).join(', ')}) < (${keyNames.map((k) => `b.${q(k)}`).join(', ')}) and ${pairs.join(' and ')}`,
+				{
+					model: t.model,
+					kind: 'overlap',
+					fields: [...o.key, o.period],
+					...(o.name === undefined ? {} : { rule: o.name })
+				}
+			);
+		}
+		for (const i of t.spec.index ?? []) {
+			const cols = yield* colsOf(typeof i === 'string' ? [i] : i);
+			index('ix', `(${cols.map(q).join(', ')})`, cols);
+		}
+		for (const i of t.spec.indexes ?? []) {
+			const on = yield* Effect.forEach(i.on, (x) =>
+				typeof x === 'object' && 'expr' in x
+					? Effect.gen(function* () {
+							const expr = yield* exprSql(x.expr, t, s.tz);
+							return { deps: yield* exprDeps(x.expr, t), sql: `(${expr.sql})` };
+						})
+					: Effect.map(colsOf([typeof x === 'string' ? x : x.lower]), ([c]) =>
+							typeof x === 'string'
+								? { deps: [x], sql: q(c ?? x) }
+								: { deps: [x.lower], sql: `lower(${q(c ?? x.lower)})` }
+						)
+			);
+			const wh = i.where === undefined ? '' : ` where ${yield* staticSql(i.where, t, q, true)}`;
+			index(
+				i.unique === true ? 'ux' : 'ix',
+				`(${on.map((x) => x.sql).join(', ')})${wh}`,
+				[...on.flatMap((x) => x.deps), ...(i.where === undefined ? [] : whereDeps(i.where))],
+				i.unique === true
+			);
+		}
+		for (const p of t.spec.paths ?? []) {
+			const col = t.cols.get(p.field);
+			if (col?.type !== 'jsonb')
+				return yield* fail(`${t.model}: a path index reads a json field, not '${p.field}'`);
+			if ('gin' in p) index('gin', `using gin (${q(p.field)} jsonb_path_ops)`, [p.field]);
+			else
+				index(
+					'px',
+					`((${yield* path_text(t.spec.fields[p.field], q(p.field), p.path, `${t.model}.${p.field}`)}))`,
+					[p.field]
+				);
+		}
+	}
 
-/** Classification only: these fixed, never-dropped functions have no constraint metadata or destructive steps. */
-export const schemaObjectsForClassification = /*#__PURE__*/ objectsWithSearch(() => []);
+	// relations: FK columns, FKs (checked at end of statement), an index each, the polymorphic CHECK
+	for (const r of rels) {
+		if (!all.has(r.model))
+			return yield* fail(`relation '${r.key}' names unknown table '${r.model}'`);
+		const T = q(r.model);
+		for (const [i, c] of r.cols.entries()) {
+			const target = r.to[i] ?? '';
+			const key = yield* fkType(s, target, r.key);
+			push({
+				id: `column:${r.model}.${c}`,
+				rank: 'column',
+				table: r.model,
+				deps: [c],
+				stored: true,
+				create: [`alter table ${T} add column ${q(c)} ${key.type}`],
+				drop: `alter table ${T} drop column if exists ${q(c)} cascade`
+			});
+			const action = r.spec.on_delete ?? (r.spec.owned === true ? 'cascade' : 'restrict');
+			const on_delete = ` on delete ${action === 'set_null' ? 'set null' : action} on update restrict`;
+			const def = `foreign key (${q(c)}) references ${q(target)} (${q(key.name)})${on_delete}`;
+			const name = cname(r.model, 'fk', def);
+			push({
+				id: `fk:${r.model}.${name}`,
+				rank: 'fk',
+				table: r.model,
+				deps: [c],
+				meta: { name, model: r.model, kind: 'fk', fields: [r.field] },
+				create: [`alter table ${T} add constraint ${q(name)} ${def}`],
+				drop: `alter table ${T} drop constraint if exists ${q(name)}`,
+				violations: `select count(*)::int as n from ${T} c where c.${q(c)} is not null and not exists (select 1 from ${q(target)} p where p.${q(key.name)} = c.${q(c)})`
+			});
+			const ix = cname(r.model, 'ix', `(${q(c)})`);
+			push({
+				id: `index:${r.model}.${ix}`,
+				rank: 'index',
+				table: r.model,
+				deps: [c],
+				create: [`create index ${q(ix)} on ${T} (${q(c)})`],
+				drop: `drop index if exists ${q(ix)}`
+			});
+		}
+		if (r.cols.length === 1 && r.spec.optional !== true)
+			push({
+				id: `notNull:${r.model}.${r.field}`,
+				rank: 'notNull',
+				table: r.model,
+				deps: [r.field],
+				create: [`alter table ${T} alter column ${q(r.field)} set not null`],
+				drop: `alter table ${T} alter column ${q(r.field)} drop not null`,
+				violations: `select count(*)::int as n from ${T} where ${q(r.field)} is null`
+			});
+		if (r.cols.length > 1) {
+			const expr = `num_nonnulls(${r.cols.map(q).join(', ')}) ${r.spec.optional === true ? '<=' : '='} 1`;
+			const name = cname(r.model, 'ck', expr);
+			push({
+				id: `constraint:${r.model}.${name}`,
+				rank: 'constraint',
+				table: r.model,
+				deps: r.cols,
+				meta: { name, model: r.model, kind: 'check', fields: [r.field] },
+				create: [`alter table ${T} add constraint ${q(name)} check (${expr})`],
+				drop: `alter table ${T} drop constraint if exists ${q(name)}`,
+				violations: `select count(*)::int as n from ${T} where (${expr}) is false`
+			});
+		}
+	}
+	// many-to-many: the join table's pair is unique, and indexed the other way round for the inverse walk
+	for (const t of Object.values(s.tables))
+		for (const m of Object.values(t.through ?? {})) {
+			const T = q(m.table);
+			const [a, b] = [q(m.from), q(m.to)];
+			const ux = cname(m.table, 'ux', `(${a}, ${b})`);
+			push({
+				id: `index:${m.table}.${ux}`,
+				rank: 'index',
+				table: m.table,
+				deps: [m.from, m.to],
+				create: [`create unique index ${q(ux)} on ${T} (${a}, ${b})`],
+				drop: `drop index if exists ${q(ux)}`
+			});
+			const back = cname(m.table, 'ix', `(${b}, ${a})`);
+			push({
+				id: `index:${m.table}.${back}`,
+				rank: 'index',
+				table: m.table,
+				deps: [m.from, m.to],
+				create: [`create index ${q(back)} on ${T} (${b}, ${a})`],
+				drop: `drop index if exists ${q(back)}`
+			});
+		}
+	if (out.some((o) => o.create.some((c) => c.includes('fus_minor_units('))))
+		push({
+			id: 'function:fus_minor_units',
+			rank: 'function',
+			table: '',
+			deps: [],
+			create: [MINOR_FN],
+			drop: null
+		});
+	for (const o of extra) push(o);
+	return out;
+});
 
 /** A json value's text at `path` (`#>> '{a,b}'`), cast to the kind the field's shape declares there. */
 const path_text = Effect.fn('Store.path_text')(function* (
@@ -1676,7 +1671,7 @@ const record_labelObjects = Effect.fnUntraced(function* (t: Table, tz: string) {
 
 /** Constraint name → its declaration, for a writer's SQLSTATE map. */
 export const constraint_index = Effect.fn('Store.constraint_index')(function* (s: SchemaSpec) {
-	const objects = yield* schemaObjectsForClassification(s);
+	const objects = yield* schema_objects(s);
 	const indexed = new Map(
 		objects.flatMap((object) => object.meta === undefined ? [] : [[object.meta.name, object.meta] as const])
 	);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@effect/vitest';
 import { fromWhere, rowsWhere, toWhere } from '../src/filter/where.ts';
-import { nodeText } from '../src/filter/text.ts';
+import { filterText, nodeText } from '../src/filter/text.ts';
 import { humanize } from '../src/text/messages.ts';
 import { matches } from '../src/filter/local.ts';
 import { taggedArg, type Node } from '../src/filter/node.ts';
@@ -27,6 +27,23 @@ const nodes = (where: Json) => {
 };
 const match = (where: Json, row: Parameters<typeof matches>[0]) =>
 	nodes(where).every((n) => matches(row, n));
+it("reads a state in the viewer's own words", () => {
+	const jobs: Record<string, ModelExposure> = {
+		jobs: {
+			record_label: 'record.status',
+			label: ['status'],
+			fields: { status: { kind: 'enum', values: ['pending', 'completed'] } }
+		}
+	};
+	const zh = { 'models.jobs.fields.status.pending': '待处理', 'models.jobs.fields.status.completed': '已完成' };
+	const t = (key: string) => Object.entries(zh).find(([name]) => name === key)?.[1] ?? key;
+	const words = (where: Json) =>
+		fromWhere(jobs, 'jobs', where)?.map((n) =>
+			nodeText(jobs, 'jobs', n, humanize, undefined, undefined, 'zh', filterText({ t }))
+		);
+	expect(words({ status: { eq: 'pending' } })?.[0]).toContain('待处理');
+	expect(words({ status: { in: ['pending', 'completed'] } })?.[0]).toContain('待处理, 已完成');
+});
 describe('complex filters in the editor and local arrays', () => {
 	it('preserves both boundaries on count and aggregate ranges', () => {
 		const ranges: Json[] = [

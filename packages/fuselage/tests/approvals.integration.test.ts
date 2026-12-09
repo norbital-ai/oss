@@ -33,7 +33,7 @@ const ApprovalSearch = Schema.Struct({
 	approval_request: Schema.Struct({
 		rows: Schema.Array(
 			Schema.StructWithRest(
-				Schema.Struct({ ...NativeReadRow.schema.fields, collection_name: Schema.String }),
+				Schema.Struct({ ...NativeReadRow.schema.fields, model: Schema.String }),
 				NativeReadRow.records
 			)
 		)
@@ -241,7 +241,7 @@ const fixture = Effect.gen(function* () {
 				Effect.flatMap((caller) =>
 					caller.query(
 						{
-							approval_request: { search: query, fields: ['collection_name'], limit: 20 }
+							approval_request: { search: query, fields: ['model'], limit: 20 }
 						}
 					)
 				),
@@ -810,7 +810,7 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 					expect(Option.getOrThrow(yield* f.row(id)).name).toBe('Travel');
 					expect(yield* f.search('Travel Manager')).toContainEqual({
 						id: result.outcome.request_id,
-						collection_name: 'expenses',
+						model: 'expenses',
 						$label: 'TRAVEL · Manager'
 					});
 					expect(yield* f.search(id)).toEqual([]);
@@ -871,7 +871,7 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 					expect(Option.getOrThrow(yield* f.row(id)).name).toBe('Clarified');
 					expect(yield* f.search('Clarified Manager')).toContainEqual({
 						id: request_id,
-						collection_name: 'expenses',
+						model: 'expenses',
 						$label: 'CLARIFIED · Manager'
 					});
 					expect(yield* f.request(request_id)).toMatchObject({ state: 'Pending', step: 1 });
@@ -1020,7 +1020,7 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 					rolled_back: [{ model: 'expenses', id, action: 'removed' }]
 				});
 				expect(yield* f.face(request_id)).toEqual({
-					status: 'WITHDRAWN',
+					status: 'Withdrawn',
 					closed_by: `member:${requesterId}`
 				});
 				// a withdrawal discards the held change: the verb's effect is not called with an empty change list
@@ -1054,7 +1054,7 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 						yield* f.decide(updated.request_id, 'withdraw', f.requester, 'No longer needed')
 					).toMatchObject({ kind: 'decided', status: 'Withdrawn' });
 					expect(Option.getOrThrow(yield* f.row(id)).amount).toBe(50);
-					expect(yield* f.face(updated.request_id)).toMatchObject({ status: 'WITHDRAWN' });
+					expect(yield* f.face(updated.request_id)).toMatchObject({ status: 'Withdrawn' });
 				}
 				// the record is free again: the next change opens a fresh request
 				const again = (yield* f.act('update', [{ target: id, set: { amount: 90 } }])).outcome;
@@ -1204,7 +1204,7 @@ layer(
 			if (result.kind !== 'pending_approval') throw new Error(JSON.stringify(result));
 			expect(yield* f.search('expenses')).toContainEqual({
 				id: result.request_id,
-				collection_name: 'expenses',
+				model: 'expenses',
 				$label: result.records[0]?.id
 			});
 			expect(yield* f.search('Travel')).toEqual([]);

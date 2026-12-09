@@ -5,7 +5,6 @@ import { TenantDb } from './db/tenant-db.ts';
 import type { DbError, PortFailure } from '@norbital-ai/host-api';
 import { FuselageError } from '../protocol/errors.ts';
 import { Keys } from './ports.ts';
-import { fromBase64, toBase64 } from './crypto.ts';
 
 export type SecretsCodec = {
 	readonly seal: (
@@ -56,12 +55,12 @@ export class Secrets extends Context.Service<Secrets, SecretsShape>()('fuselage/
 					const sealed = yield* keys
 						.seal(new TextEncoder().encode(value), aad(owner, name))
 						.pipe(Effect.mapError(failed('the secret could not be sealed')));
-					return toBase64(sealed);
+					return Buffer.from(sealed).toString('base64');
 				});
 				// copied envelopes cannot open under another owner/name
 				const open = (owner: string, name: string, envelope: string) =>
 					keys
-						.open(fromBase64(envelope), aad(owner, name))
+						.open(Buffer.from(envelope, 'base64'), aad(owner, name))
 						.pipe(
 							Effect.map(Option.map((plain) => new TextDecoder().decode(plain))),
 							Effect.mapError(failed('the secret could not be opened'))

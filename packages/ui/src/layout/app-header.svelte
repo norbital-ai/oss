@@ -109,6 +109,7 @@
 	// to a row whatever row an app laid them out in
 	let shelf = $state<HTMLElement | null>(null);
 	let tools = $state<HTMLElement | null>(null);
+	const scopeButton = $props.id();
 </script>
 
 {#snippet banner()}
@@ -224,6 +225,7 @@
 			{#if actions}
 				<Popover.Root bind:open={scopeOpen}>
 					<Popover.Trigger
+						id={scopeButton}
 						aria-label={actions_label}
 						class={cn(
 							'flex size-11 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
@@ -252,7 +254,7 @@
 			{#if trailing}<Inline gap="none" class={cn(onScrim)}>{@render trailing()}</Inline>{/if}
 		</Inline>
 		{#if actions}
-			<div bind:this={shelf} hidden>
+			<div bind:this={shelf} hidden data-folded-into={scopeButton}>
 				<div
 					bind:this={tools}
 					class="grid gap-2 *:w-full *:flex-col *:items-stretch *:*:w-full *:*:min-w-0"

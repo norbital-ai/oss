@@ -39,8 +39,8 @@ export type Checkpoint = {
 	cause?: Exclude<HistoryEntry['cause'], 'direct'>;
 	/** A per-record restore's source revision; `null` for any other write. */
 	restored_from: number | null;
-	/** The approval request this revision belongs to and that request's state now (`Pending`, `Rejected`, …). */
-	approval: { request: string; state: string | null } | null;
+	/** The approval request this revision belongs to and that request's status now. */
+	approval: HistoryEntry['approval'];
 	/** Whether the revision still projects into today's representation (its schema and values still fit). */
 	valid: boolean;
 };

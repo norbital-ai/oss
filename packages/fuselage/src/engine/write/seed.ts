@@ -379,7 +379,7 @@ export const restorer = Effect.fn('Fuselage.restorer')(function* (
 	);
 	return { step, inserted: () => inserted };
 });
-/** A whole restore, its steps one after another (in-process hosts and test kits; a cell host runs each as its own entry). */
+/** A whole restore, its steps one after another (test kits; a host runs each as its own entry). */
 export const seed = Effect.fn('Fuselage.seed')(function* (
 	m: EngineManifest,
 	db: TenantDb,

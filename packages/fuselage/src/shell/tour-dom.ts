@@ -18,23 +18,34 @@ export function tourAnchor(id?: string, selector?: string) {
 export const primaryTabAnchor = (id: string) =>
 	tourAnchor(id, '[role="tablist"][data-tabs-variant="default"] > [role="tab"][aria-selected="true"]');
 
+const showing = (el: Element | null | undefined): el is HTMLElement =>
+	el instanceof HTMLElement &&
+	el.isConnected &&
+	!el.closest(
+		'[hidden],[inert],[aria-hidden="true"],[data-agent-hidden],[data-agent-secret],[data-agent-confirm],input[type=password]'
+	) &&
+	!el.matches(':disabled,[aria-disabled="true"]') &&
+	el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) &&
+	el.getBoundingClientRect().width > 0 &&
+	el.getBoundingClientRect().height > 0;
+
+/**
+ * The control that shows a hidden element again: the kit marks what it folds away (a phone's page scope, a closed
+ * section, the other pane or tab) with the id of the control it folded into (`data-folded-into`).
+ */
+function foldOf(el: Element): HTMLElement | null {
+	const into = el.closest('[data-folded-into]')?.getAttribute('data-folded-into');
+	const control = into == null ? null : document.getElementById(into);
+	return control === null || showing(control) ? control : foldOf(control);
+}
+
+/** The landmark's one element on screen; folded away, the control it folded into; `null` when neither shows. */
 export function resolveLandmark(id: string): HTMLElement | null {
-	const matches = Array.from(mounted.get(id) ?? [])
-		.flatMap(({ element, selector }) =>
-			selector ? Array.from(element.querySelectorAll(selector)) : [element]
-		)
-		.filter(
-			(el): el is HTMLElement =>
-				el instanceof HTMLElement &&
-				el.isConnected &&
-				!el.closest(
-					'[hidden],[inert],[aria-hidden="true"],[data-agent-hidden],[data-agent-secret],[data-agent-confirm],input[type=password]'
-				) &&
-				!el.matches(':disabled,[aria-disabled="true"]') &&
-				el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) &&
-				el.getBoundingClientRect().width > 0 &&
-				el.getBoundingClientRect().height > 0
-		);
+	const elements = Array.from(mounted.get(id) ?? []).flatMap(({ element, selector }) =>
+		selector ? Array.from(element.querySelectorAll(selector)) : [element]
+	);
+	const shown = elements.filter(showing);
+	const matches = shown.length > 0 ? shown : [...new Set(elements.map(foldOf).filter(showing))];
 	return matches.length === 1 ? (matches[0] ?? null) : null;
 }
 export function uncovered(el: HTMLElement) {

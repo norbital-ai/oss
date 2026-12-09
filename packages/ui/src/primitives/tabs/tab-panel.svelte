@@ -30,6 +30,7 @@
 	aria-labelledby={labelled_by}
 	aria-label={label}
 	hidden={!active}
+	data-folded-into={active ? undefined : labelled_by}
 	data-state={active ? 'active' : 'inactive'}
 	class={cn(
 		'min-h-0 min-w-0 overflow-x-clip overflow-y-auto data-[state=active]:animate-[norbital-fade-in_var(--motion-fast)_var(--ease-out)] motion-reduce:animate-none',

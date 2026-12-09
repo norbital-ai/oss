@@ -61,7 +61,7 @@ A root answers { rows, next, total } (total counts every match before limit, so 
 
 export const recordsTool = defineTool('read', {
 	caller: 'script',
-	behavior: { data: true, resume: { argument: 'after', roots: true } },
+	behavior: { data: true },
 	description: READ_TEXT,
 	parameters: ReadInput
 });

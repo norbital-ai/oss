@@ -10,6 +10,7 @@ import type {
 	ConvertSource,
 	FacilityFailure,
 	GeoHit,
+	IngestOptions as HostIngestOptions,
 	PreviewPdfOptions,
 	Unavailable as UnavailableFailure,
 	WebPage
@@ -440,28 +441,10 @@ export type Convert = {
 	ingest: Call<[file: FileRef, options?: IngestOptions], Ingest>;
 };
 /**
- * How `ctx.convert.ingest` reads: `for` stores the images the HTML references (`<img src>` is the index's image name),
- * owned like `files.put`'s output. For audio, `diarize` tells speakers apart (default true), `language` a BCP 47 hint,
- * `speakers` how many there are when known, `prompt` context such as names and vocabulary.
+ * How `ctx.convert.ingest` reads (a PDF's `pictures`, one `page` of it, or how audio is heard: one of them), and `for`,
+ * which stores the images the HTML references (`<img src>` is the index's image name), owned like `files.put`'s output.
  */
-export type IngestOptions = {
-	for?: FileOwner;
-	/** False reads a PDF's text alone: a long document's pages and search, its images left in the file. */
-	pictures?: boolean;
-	/** That one page of a PDF as a picture: what a text read of a scan or a drawing leaves in the file. */
-	page?: number;
-	/**
-	 * A locked PDF's or Office file's password (xlsx, xls, docx, doc, pptx, ppt): it opens this read and is never stored.
-	 * Without it a locked file fails `<name> is password-protected`; a wrong one, `the password does not open <name>`.
-	 */
-	password?: string;
-	/** A path inside an archive (zip, tar, tar.gz; on into one inside it): that file read as its own type; a folder lists its files. */
-	entry?: string;
-	diarize?: boolean;
-	language?: string;
-	speakers?: number;
-	prompt?: string;
-};
+export type IngestOptions = HostIngestOptions & { for?: FileOwner };
 /**
  * A document ingest's index, derived from its HTML: 1-based lines, the `<section data-page>` and `data-slide` counts, the
  * outline (headings, then page, slide and speaker sections at level 7) with line ranges, the table count and image names.

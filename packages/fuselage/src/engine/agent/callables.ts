@@ -1,15 +1,13 @@
-import { bindingsAt } from '../query/reader.ts';
 import { Clock, Context, Effect, Option, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import type { Authority } from '../contracts.ts';
 import { TenantDb } from '../db/tenant-db.ts';
 import { type EngineError } from '../errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
-import { Agents, Manifest, Reads, Turns } from '../services.ts';
+import { Agents, Manifest, Turns } from '../services.ts';
 import { Conversation, isStaff, memberAs, sharedConversations, transcriptRow } from './schema.ts';
 import { MessageQueue } from './queue.ts';
 import { SmartThrottle } from './throttle.ts';
-import { lower_read } from '../query/engine.ts';
 
 /** Native agent and conversation callables, each with its decoded input contract. */
 export type AgentCallables = {
@@ -65,7 +63,6 @@ export const agentCallables = Effect.gen(function* () {
 		db = yield* TenantDb,
 		manifest = yield* Manifest,
 		turns = yield* Turns,
-		reads = yield* Reads,
 		queue = yield* MessageQueue,
 		throttle = yield* SmartThrottle;
 	const started = yield* AgentBackground;
@@ -218,22 +215,6 @@ export const agentCallables = Effect.gen(function* () {
 				return committed({ id: input.conversation, model: input.model });
 			})
 		),
-		'sys_conversation.set_agent': entry(
-			Schema.Struct({ conversation: Schema.String, agent: Schema.String }),
-			Effect.fn('Agents.agentCallable')(function* (input, authority) {
-				yield* own(authority, input.conversation);
-				if (!isStaff(authority))
-					return yield* Effect.fail(
-						FuselageError.make(
-							'forbidden',
-							'admission',
-							'Only staff switch the agent of a conversation.'
-						)
-					);
-				yield* agents.set_agent(input.conversation, input.agent);
-				return committed({ id: input.conversation, agent: input.agent });
-			})
-		),
 		'sys_conversation.set_notify': entry(
 			Schema.Struct({ conversation: Schema.String, notify: Schema.Boolean }),
 			Effect.fn('Agents.notifyCallable')(function* (input, authority) {
@@ -304,43 +285,6 @@ export const agentCallables = Effect.gen(function* () {
 			})
 		),
 		'sys_message.discard_plan': control(agents.discard_plan),
-		'sys_message.mark_read': entry(
-			Conv,
-			Effect.fn('Agents.readCallable')(function* (input, authority) {
-				yield* readable(authority, input.conversation);
-				if (authority.actor.kind !== 'member')
-					return yield* hidden();
-				yield* agents.mark_read(input.conversation, authority.actor.id);
-				return committed({ id: input.conversation });
-			})
-		),
-		'sys_message.file': entry(
-			Schema.Struct({
-				message: Schema.String,
-				about: Schema.NullOr(Schema.Struct({ model: Schema.String, id: Schema.String }))
-			}),
-			Effect.fn('Agents.fileCallable')(function* (input, authority) {
-				const image = yield* db.one(
-					Schema.Struct({ conversation: Schema.String }).annotate({ identifier: 'sys_message' }),
-					{ text: 'SELECT conversation FROM sys_message WHERE id = $1', params: [input.message] }
-				);
-				if (Option.isNone(image) || !isStaff(authority))
-					return yield* hidden();
-				yield* readable(authority, image.value.conversation);
-				if (input.about !== null) {
-					const now = yield* Clock.currentTimeMillis;
-					const answer = yield* reads.run(
-						[yield* lower_read(manifest, 'get', [input.about.model, input.about.id])],
-						{ as: 'caller', authority },
-						bindingsAt(now, manifest.workspace.tz)
-					);
-					if (answer[0] == null)
-						return yield* hidden();
-				}
-				yield* agents.file(input.message, input.about);
-				return committed({ id: input.message, about: input.about });
-			})
-		),
 		'sys_message.confirm': entry(
 			Schema.Struct({
 				message: Schema.String,

@@ -519,8 +519,7 @@ describe('read_engine parameterized & cross-user SQL plan cache', () => {
 								UUID_1,
 								`member:${USER_1}`,
 								JSON.stringify({
-									kind: 'steps',
-									steps: [{ name: 'Review', teams: [], users: [USER_1] }],
+									steps: [{ name: 'Review', teams: [], users: [USER_1], required: 1 }],
 									superseded_by: []
 								}),
 								JSON.stringify([{ collection: 'invoices', id: UUID_1, op: 'update', before: 1 }]),

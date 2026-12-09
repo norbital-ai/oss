@@ -4,24 +4,28 @@ import { equal_json } from '@norbital-ai/store/kind';
 import type { Authority, EngineActor } from '../contracts.ts';
 import type { TeamGraph } from '../identity/graph.ts';
 
-import { OPEN, type ApprovalRole, type ApprovalState } from './machine.ts';
-import { stepGates, type Snapshot, type StepSnapshot, type StoredSnapshot } from './snapshot.ts';
+import type { ApprovalSnapshot, ApprovalStep } from '../../protocol/approval-flow.ts';
+import type { ApprovalStatus } from '../../protocol/approval-view.ts';
+import { OPEN, type ApprovalRole } from './machine.ts';
+import { stepGates, type StoredSnapshot } from './snapshot.ts';
 
 /** A team the snapshot names that the workspace does not have. */
-export const unknownTeam = (graph: TeamGraph, s: Snapshot): string | undefined =>
+export const unknownTeam = (graph: TeamGraph, s: ApprovalSnapshot): string | undefined =>
 	[
 		...s.steps.flatMap((step) => stepGates(step).flatMap((gate) => gate.teams)),
 		...s.superseded_by
 	].find((id) => !Object.hasOwn(graph.teams, id));
 /** Two snapshots route alike: the same steps (names, gates, quorums) and distinct-approvers rule. */
-export const sameFlow = (a: Snapshot, b: Snapshot): boolean =>
+export const sameFlow = (a: ApprovalSnapshot, b: ApprovalSnapshot): boolean =>
 	equal_json(a.steps, b.steps) && (a.distinct_approvers === true) === (b.distinct_approvers === true);
 
 /** The durable request as a decision reads it. */
 export type Request = {
-	state: ApprovalState;
+	status: ApprovalStatus;
 	step: number;
-	requestor: string;
+	/** Who asked, as `<kind>:<id>`. */
+	requester: string;
+	/** The member behind them: themselves, or who previewed as them. */
 	user: string | null;
 	route: StoredSnapshot;
 };
@@ -30,10 +34,10 @@ export type Request = {
 const member = (a: EngineActor) =>
 	a.kind === 'member' ? { id: a.id, teams: a.teams } : undefined;
 const requested_by = (r: Request, id: string): boolean =>
-	r.requestor === `member:${id}` || r.user === id;
+	r.requester === `member:${id}` || r.user === id;
 /** Exact requester check: never matches under preview/impersonation (unified with lock.ts). */
 export const isExactRequester = (r: Request, auth: Authority): boolean =>
-	auth.preview === undefined && r.requestor === actor_ref(auth.actor);
+	auth.preview === undefined && r.requester === actor_ref(auth.actor);
 /** The requester cannot review their own request, including through a member preview or an override. */
 const reviewer = (r: Request, auth: Authority) => {
 	const m = member(auth.actor);
@@ -56,7 +60,7 @@ const allPriorSigners = (r: Request): ReadonlySet<string> =>
 	new Set((r.route.__fuselagePriorSigners ?? []).flatMap((p) => p.signers));
 /** Whether every gate of `step` has met its `required` signature quorum. */
 export const stepSatisfied = (
-	step: StepSnapshot,
+	step: ApprovalStep,
 	signers: readonly (readonly string[])[]
 ): boolean => stepGates(step).every((gate, i) => (signers[i]?.length ?? 0) >= gate.required);
 /** Whether `auth` may sign `gateIndex` of the current step (enforcing quorum, no double-sign, and `distinct_approvers`). */
@@ -104,6 +108,6 @@ export const rolesOf = (r: Request, auth: Authority): ReadonlySet<ApprovalRole> 
 		...(isExactRequester(r, auth) ? (['requester'] as const) : []),
 		...(canSupersede(r, auth) ? (['superseder'] as const) : [])
 	]);
-/** Who participates in an open request: requestor, current approver, superseder. */
+/** Who participates in an open request: requester, current approver, superseder. */
 export const participant = (r: Request, auth: Authority): boolean =>
-	OPEN.includes(r.state) && rolesOf(r, auth).size > 0;
+	OPEN.includes(r.status) && rolesOf(r, auth).size > 0;

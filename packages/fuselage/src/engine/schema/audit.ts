@@ -1,10 +1,6 @@
 import { q, literal as lit } from '@norbital-ai/store';
 import type { SchemaObject, TableSpec } from '@norbital-ai/store';
 
-
-
-export { AUDIT_FUNCTIONS } from './audit-sql.ts';
-
 /** Raw SQL history for audited workspace tables: an act's own statement writes its rows' history, so its rows skip it. */
 export const audit_triggers = (
 	tables: Readonly<Record<string, TableSpec>>

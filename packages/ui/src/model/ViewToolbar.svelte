@@ -50,7 +50,7 @@
 	export type ToolbarItem<R = Row> = {
 		/** An Iconify id (`lucide:upload`). */
 		icon: string;
-		/** Stable semantic reference for the native control. */
+		/** The item's walkthrough landmark; while the menu is closed, the menu's button stands for it. */
 		landmark?: string;
 		/** The item's label. */
 		name: string;
@@ -177,6 +177,7 @@
 	import type { ViewState } from '../filter/view-state.svelte.js';
 	import Glyph, { type GlyphName } from '../primitives/icon/Glyph.svelte';
 	import Icon from '../primitives/icon/icon-wrapper.svelte';
+	import { follow_run, starts_run } from '../runs/follow.js';
 	import RunStatus from '../runs/RunStatus.svelte';
 	import ViewPopover from '../filter/ViewPopover.svelte';
 	import FilterSummary from '../filter/FilterSummary.svelte';
@@ -190,7 +191,7 @@
 
 	let {
 		ctx,
-		viewKey,
+		landmark,
 		config = {},
 		model,
 		view,
@@ -212,7 +213,8 @@
 		locked = false
 	}: {
 		ctx: UiContext;
-		viewKey?: string;
+		/** The view's walkthrough landmark: New is `<landmark>:new`, the actions menu `<landmark>:actions`. */
+		landmark?: string | undefined;
 		config?: Toolbar<R> | undefined;
 		/** The model the defaults come from; omitted for a source without one. */
 		model?: string;
@@ -571,9 +573,19 @@
 	watch(
 		() => ctx.ui.landmarks?.activeToolbar,
 		(intent) => {
-			if (viewKey && intent) menuOpen = intent.key === viewKey;
+			if (landmark && intent) menuOpen = intent.key === landmark;
 		}
 	);
+	/** A control of this toolbar as the walkthrough landmark it carries for the view. */
+	const anchor = (control: 'new' | 'actions') =>
+		ctx.ui.landmarks?.anchor(landmark && `${landmark}:${control}`);
+	/** The closed menu's button carries the landmarks of the items inside it. */
+	const foldedItems = (button: Element) => {
+		const ends = items.map((item) => ctx.ui.landmarks?.anchor(item.landmark)(button));
+		return () => {
+			for (const end of ends) end?.();
+		};
+	};
 	// the icon reads as on while a search holds the view
 	const searching = $derived(text !== '' || index !== null);
 	let pickers = $state<{ [sync: string]: HTMLInputElement | undefined }>({});
@@ -609,14 +621,6 @@
 		['committed', 'pending_approval', 'refused', 'conflict', 'unknown', 'running'].includes(
 			String(v.kind)
 		);
-	const isRun = (value: unknown): value is RunHandle =>
-		Effect.isEffect(value) &&
-		'id' in value &&
-		typeof value.id === 'string' &&
-		'automation' in value &&
-		typeof value.automation === 'string' &&
-		'ids' in value &&
-		Array.isArray(value.ids);
 	const say = (outcome: Outcome, saved?: string) => {
 		notify(words, outcome, saved);
 		if (outcome.kind === 'committed')
@@ -628,7 +632,13 @@
 		Effect.suspend(() => {
 			runs = [...runs, ...handle.ids.map((id) => ({ automation: handle.automation, id }))];
 			menuOpen = false;
-			return actOutcome(handle).pipe(Effect.map((outcome) => (ok(outcome) ? undefined : outcome)));
+			return actOutcome(handle).pipe(
+				Effect.map((outcome) => {
+					if (!ok(outcome)) return outcome;
+					follow_run(ctx, handle);
+					return undefined;
+				})
+			);
 		});
 	class ToolbarActionFailed extends Schema.TaggedError<ToolbarActionFailed>()(
 		'ToolbarActionFailed',
@@ -682,7 +692,7 @@
 						}
 						mark(key, { state: 'done' });
 					});
-				return isRun(output)
+				return starts_run(output)
 					? track(output).pipe(Effect.tap(finish), Effect.asVoid)
 					: output.pipe(Effect.tap(finish), Effect.asVoid);
 			}),
@@ -1242,7 +1252,8 @@
 								hint={msg(words, 'view.actions')}
 								aria-label={msg(words, 'view.actions')}
 								aria-busy={pending}
-								{@attach ctx.ui.landmarks?.anchor(viewKey ? viewKey + ':actions' : undefined)}
+								{@attach anchor('actions')}
+								{@attach menuOpen ? undefined : foldedItems}
 								{@attach toolbar.item('actions')}
 								data-view-actions
 							>
@@ -1256,7 +1267,7 @@
 					<Popover.Content
 						align="start"
 						class="flex max-h-[min(70dvh,36rem)] w-[min(26rem,calc(100vw-1rem))] flex-col overflow-y-auto p-1.5"
-						interact_outside_behavior={viewKey && ctx.ui.landmarks?.activeToolbar?.key === viewKey
+						interact_outside_behavior={landmark && ctx.ui.landmarks?.activeToolbar?.key === landmark
 							? 'ignore'
 							: 'close'}
 						data-view-menu
@@ -1288,6 +1299,7 @@
 							<Button
 								{...merge_props(props, toolbarItemAttrs('new'))}
 								{@attach toolbar.item('new')}
+								{@attach anchor('new')}
 								size="default"
 								class={cfg.trailing
 									? 'border border-dashed px-2.5 @xl:px-3'
@@ -1307,6 +1319,7 @@
 					<Button
 						{...toolbarItemAttrs('new')}
 						{@attach toolbar.item('new')}
+						{@attach anchor('new')}
 						size="default"
 						class={cfg.trailing ? 'px-2.5 @xl:px-3' : 'ml-auto px-2.5 @xl:px-3'}
 						aria-label={msg(words, 'table.new')}

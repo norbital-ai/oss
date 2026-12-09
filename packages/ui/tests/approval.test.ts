@@ -1,4 +1,4 @@
-import { single_act } from './act-envelope.ts';
+import { committed, single_act } from './act-envelope.ts';
 // The approval panel: a scope selector over a record's requests and a two-step decision form showing exactly
 // the host's decisions.
 import './dom.ts';
@@ -45,8 +45,8 @@ const entry = (
 	...extra
 });
 const steps = [
-	{ name: 'Controllers', teams: ['field_ops_controllers'], users: [] },
-	{ name: 'Commercial', teams: ['commercial'], users: [] }
+	{ name: 'Controllers', teams: ['field_ops_controllers'], users: [], required: 1 },
+	{ name: 'Commercial', teams: ['commercial'], users: [], required: 1 }
 ];
 const request: ApprovalView = {
 	id: 'r1',
@@ -61,7 +61,7 @@ const request: ApprovalView = {
 	superseded_by: [],
 	team_names: { field_ops_controllers: 'Controllers', commercial: 'Commercial' },
 	user_names: {},
-	requestor: by('Bob'),
+	requester: by('Bob'),
 	log: [entry('request', 'Bob', '2026-10-13T12:00:00Z')],
 	records: [{ model: 'jobs', id: 'j1', op: 'update' }],
 	moves: [],
@@ -72,7 +72,7 @@ const request: ApprovalView = {
 const panel = (
 	requests: readonly ApprovalView[],
 	act?: (callable: string, input: unknown) => void,
-	reply: ViewScript['act'] = () => ({ kind: 'committed', output: null, records: [] })
+	reply: ViewScript['act'] = committed
 ) =>
 	Effect.gen(function* () {
 		const outcomes: Outcome[] = [];
@@ -436,19 +436,19 @@ it.live('a decided request reads as the last entry of its history, its reason on
 		assert.equal(pending.target.querySelector('[data-view=approval-outcome]'), null);
 	})
 );
-it('a row approval decodes once; a malformed `$approval` is no approval', async () => {
+it('a row approval decodes once; a malformed `$approval` never reads as free', async () => {
 	const { approvalOf, resubmits } = await import('../src/approval/row.ts');
 	const $approval = {
 		request_id: 'r1',
-		state: 'ChangesRequested',
+		status: 'ChangesRequested',
 		step: 0,
-		steps: [{ name: 'Review', teams: ['ops'], users: [] }],
-		requested_by: 'ada'
+		steps: [{ name: 'Review', teams: ['ops'], users: [], required: 1 }],
+		requester: 'ada'
 	};
 	assert.deepEqual(approvalOf({ id: 'x', $approval }), $approval);
 	assert.equal(resubmits({ $approval }), true);
-	assert.equal(approvalOf({ $approval: { ...$approval, state: 'Approved' } }), null);
-	assert.equal(approvalOf({ $approval: { ...$approval, steps: [{ name: 'Review' }] } }), null);
+	assert.throws(() => approvalOf({ $approval: { ...$approval, status: 'Approved' } }));
+	assert.throws(() => approvalOf({ $approval: { ...$approval, steps: [{ name: 'Review' }] } }));
 	assert.equal(approvalOf(null), null);
 });
 

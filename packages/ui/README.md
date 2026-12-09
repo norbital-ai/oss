@@ -31,7 +31,8 @@ it). `Tabs` (a strip with bodies) and `TabStrip` (a strip alone: page links, or 
 view the caller renders) are the only tab implementations: never hand-roll a `role="tab"` strip or
 restyle a trigger's height, padding or font. On touch screens a tab's minimum target is 32px; other
 controls retain the standard 44px. A horizontal `Tabs` strip moves the tabs that do not fit under
-More; a `TabStrip` scrolls horizontally.
+More; a `TabStrip` scrolls horizontally. One choice of a few that moves nowhere (a filter, a list or a
+board, a field's value) is a `SegmentedControl`, never a strip.
 
 **One control size.** Every form and toolbar control is the tab strip's compact size: a 2rem box
 with `px-2.5`, `text-xs` and a `size-3.5` icon (`CONTROL_SIZE` in `src/kinds/classes.ts`). That is

@@ -131,7 +131,11 @@
 				})
 			);
 			if (result._tag === 'Success') {
-				flow = { status: 'idle', error: null };
+				const left = result.success.kind === 'committed' && result.success.output.skipped.length > 0;
+				flow = {
+					status: 'idle',
+					error: left ? t('Some records were left as they are. The request says which and why.') : null
+				};
 				return;
 			}
 			const error =

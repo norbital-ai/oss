@@ -107,66 +107,6 @@ export const RunState = Schema.Literals([
 ]);
 export type RunState = typeof RunState.Type;
 
-// ── Approval flow snapshot ───────────────────────────────────────────────────────────────────────────────────
-
-const Gate = Schema.Struct({
-	name: Schema.optionalKey(Schema.String),
-	teams: Schema.Array(Schema.String),
-	users: Schema.Array(Schema.String),
-	required: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
-}).check(
-	Schema.makeFilter(
-		(g) =>
-			g.teams.length > 0 ||
-			g.required <= new Set(g.users).size ||
-			`required (${g.required}) exceeds unique users (${new Set(g.users).size}) when teams is empty.`
-	)
-);
-export type GateSnapshot = typeof Gate.Type;
-
-const SingleGateStep = Schema.Struct({
-	name: Schema.String,
-	teams: Schema.Array(Schema.String),
-	users: Schema.Array(Schema.String),
-	required: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
-	all: Schema.optionalKey(Schema.Never)
-}).check(
-	Schema.makeFilter((s) => {
-		const req = s.required ?? 1;
-		return (
-			s.teams.length > 0 ||
-			req <= new Set(s.users).size ||
-			`required (${req}) exceeds unique users (${new Set(s.users).size}) when teams is empty.`
-		);
-	})
-);
-const ParallelGateStep = Schema.Struct({
-	name: Schema.String,
-	teams: Schema.Array(Schema.String),
-	users: Schema.Array(Schema.String),
-	required: Schema.optionalKey(Schema.Never),
-	all: Schema.Array(Gate).check(Schema.isMinLength(1))
-}).check(
-	Schema.makeFilter((s) => {
-		const gateTeams = new Set(s.all.flatMap((g) => g.teams));
-		const gateUsers = new Set(s.all.flatMap((g) => g.users));
-		return (
-			(s.teams.every((t) => gateTeams.has(t)) && s.users.every((u) => gateUsers.has(u))) ||
-			'parallel step outer teams/users must be a subset of its sub-gates.'
-		);
-	})
-);
-const Step = Schema.Union([ParallelGateStep, SingleGateStep]);
-export type StepSnapshot = typeof Step.Type;
-
-export const ApprovalSnapshot = Schema.Struct({
-	kind: Schema.Literal('steps'),
-	steps: Schema.Array(Step).check(Schema.isMinLength(1)),
-	superseded_by: Schema.Array(Schema.String),
-	distinct_approvers: Schema.optionalKey(Schema.Boolean)
-});
-export type ApprovalSnapshot = typeof ApprovalSnapshot.Type;
-
 // ── Conversation file reference ──────────────────────────────────────────────────────────────────────────────
 
 const Rest = [Schema.Record(Schema.String, Schema.Json)] as const;

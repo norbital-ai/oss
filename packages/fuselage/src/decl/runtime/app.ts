@@ -182,7 +182,7 @@ type EnvoyKey = 'envoys.receive';
  *
  * Undeclared keys take defaults: members `act 600/min`, `read 3000/min`, `upload 120/min`, `convert 30/min`,
  * `agent 100/h`; visitors, per IP: `act 120/h`, `read 600/min`, `upload 20/h`,
- * `register 20/h`. Windows are fixed and counted in the serving cell's memory (acts also persist theirs). A refusal is
+ * `register 20/h`. Windows are fixed and counted in the serving process's memory (acts also persist theirs). A refusal is
  * `429` with `Retry-After` and `{ code: 'rate_limited' }`.
  */
 export type LimitKey = 'act' | 'read' | 'agent' | 'register' | 'upload' | 'convert' | EnvoyKey;
@@ -241,7 +241,12 @@ export function workspace<const S extends WorkspaceBase>(
 	return spec;
 }
 
-/** Semantic page landmarks for walkthroughs. The owning component decides whether each landmark is mounted and visible. */
+/**
+ * Semantic page landmarks for walkthroughs, by key. The owning component decides whether each landmark is mounted and
+ * visible: a page anchors its own control (`ctx.ui.landmarks?.anchor('<key>')`), and a view or tab strip takes its key
+ * as `landmark`, a view (`landmark="orders"`) giving `orders:new` and `orders:actions` too. `toolbar` names the view
+ * whose actions menu holds the control.
+ */
 export const PageLandmarks = Schema.Record(
 	Schema.String,
 	Schema.Struct({

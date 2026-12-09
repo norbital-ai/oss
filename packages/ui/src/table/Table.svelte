@@ -81,7 +81,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		label: string;
 		/** A confirmation question asked first; declining runs nothing. */
 		confirm?: string;
-		/** The handler; a returned Effect is run, and its failure is toasted. */
+		/** The handler; a returned Effect is run, and its failure is toasted, as is the end of a job it starts (`ctx.run`). */
 		run: (row: R) => Effect.Effect<unknown, Error> | void;
 	};
 	/** Explicit per-column matrix aggregators keyed by column field name. */
@@ -127,6 +127,11 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		actions?: readonly RowAction<R>[];
 		/** The URL parameter prefix; defaults to the source's name. */
 		key?: string;
+		/**
+		 * The view's walkthrough landmark, as the page declares it: the view is `<landmark>`, its New button
+		 * `<landmark>:new` and its actions menu `<landmark>:actions`.
+		 */
+		landmark?: string;
 		/** Replaces the default empty state (which offers New when the viewer may create). */
 		empty?: Snippet;
 		/** A row click. Default: a model row opens its record sheet; other rows do not open. */
@@ -216,6 +221,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		type Value as KindValue
 	} from '../kinds/kind.js';
 	import { actOutcome, notify } from '../actions/outcome.js';
+	import { follow_run, starts_run } from '../runs/follow.js';
 	import { matchesLock } from '../record/lock.js';
 	import { KINDS, presentation } from '../kinds/registry.js';
 	import Editor from '../kinds/editor.svelte';
@@ -276,6 +282,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		row_trailing,
 		actions = [],
 		key,
+		landmark,
 		empty,
 		on_open,
 		on_change: rawOnChange,
@@ -1185,7 +1192,12 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 								try: () => a.run(row),
 								catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause)))
 							}).pipe(
-								Effect.flatMap((output) => (output === undefined ? Effect.void : output)),
+								Effect.flatMap((output) => {
+									if (output === undefined) return Effect.void;
+									return starts_run(output)
+										? Effect.tap(output, () => Effect.sync(() => follow_run(ctx, output)))
+										: output;
+								}),
 								Effect.asVoid
 							)
 						: Effect.void
@@ -2319,6 +2331,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	const PIN_EDGE = 'shadow-[inset_-1px_0_0_0_var(--color-border)]';
 	// the row actions stay at the right edge while wide rows scroll sideways (else a many-column table hides them past it)
 	const ACTS_EDGE = 'sticky right-0 shadow-[inset_1px_0_0_0_var(--color-border)]';
+	// and the checkbox column beside them, never over them
+	const overlayEdge = $derived(`right:${hasActions ? cols.actions_width : 0}px`);
 
 	const opens = $derived(kind === 'model' || on_open !== undefined);
 	/** Single-click selects a cell directly on inline-editable or non-openable tables; browse-first openable tables drag-select matrices while single-click still opens the row. */
@@ -3110,12 +3124,14 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	class={embedded
 		? '@container min-w-0'
 		: '@container flex h-full min-h-72 min-w-0 flex-1 flex-col gap-2'}
+	{@attach ctx.ui.landmarks?.anchor(landmark)}
 	data-view="table"
 	data-source={kind}
 	data-embedded={embedded || undefined}
 >
 	{#if !embedded}<ViewToolbar
 			{ctx}
+			{landmark}
 			config={toolbar}
 			model={model || undefined}
 			view={canFilter ? vs : undefined}
@@ -3490,9 +3506,10 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 									{#if hasOverlay}
 										<th
 											class={[
-												'bg-surface-table-header sticky right-0 z-20 p-0!',
+												'bg-surface-table-header sticky z-20 p-0!',
 												selectable ? 'w-9' : 'w-0'
 											]}
+											style={overlayEdge}
 										>
 											{#if selectable && rows.some(recordRow)}
 												<div
@@ -3598,7 +3615,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 												'[&>td]:shadow-[inset_0_-2px_0_0_var(--color-brand)]',
 											!hasOverlay &&
 												held !== null &&
-												(held.state === 'Pending'
+												(held.status === 'Pending'
 													? '[&>td:last-child]:shadow-[inset_-3px_0_0_var(--color-warning)]'
 													: '[&>td:last-child]:shadow-[inset_-3px_0_0_var(--color-primary)]'),
 											held?.pending_delete === true &&
@@ -3609,7 +3626,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 										data-drop-target={reorderAttrs?.['data-drop-target']}
 										data-drop-edge={reorderAttrs?.['data-drop-edge']}
 										data-selected={isSelected || undefined}
-										data-approval={held?.state}
+										data-approval={held?.status}
 										data-pending-delete={held?.pending_delete}
 										title={held === null ? undefined : approvalText(text, held)}
 										{@attach win.measure(winKey(displayIndex))}
@@ -4279,12 +4296,15 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 												class="border-r-0! p-0!"
 											></td>{/if}
 										{#if hasOverlay}
-											<td class={['sticky right-0 z-[2] p-0!', selectable ? 'w-9' : 'w-0']}>
+											<td
+												class={['sticky z-[2] p-0!', selectable ? 'w-9' : 'w-0']}
+												style={overlayEdge}
+											>
 												{#if held !== null}
 													<span
 														class={[
 															'pointer-events-none absolute inset-y-0 right-0 w-[3px]',
-															held.state === 'Pending' ? 'bg-warning' : 'bg-primary'
+															held.status === 'Pending' ? 'bg-warning' : 'bg-primary'
 														]}
 														aria-hidden="true"
 													></span>

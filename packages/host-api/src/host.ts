@@ -3,7 +3,7 @@ import type { Json } from '@norbital-ai/store';
 // or administers (`BranchPorts`), an environment's integration links (`LinkHost`), and the full `HostApi` a release answers.
 // Promise + AbortSignal throughout; an answer the host interprets rejects with an encoded `HostApiFailure`.
 import { Schema } from 'effect';
-import type { MintedSession, FounderAnswer } from './answers.ts';
+import type { FounderAnswer, MintedSession, ReleaseFacts } from './answers.ts';
 import type { AuditPort } from './audit.ts';
 import type { Authority, AgentMark } from './authority.ts';
 import type { HostTenantDb } from './db.ts';
@@ -32,8 +32,9 @@ import type {
 } from './integrations.ts';
 import type { MigrationImpact } from './migration-impact.ts';
 import type { Off } from './off.ts';
-import type { HostApiCore, Release, Signal } from './ports.ts';
+import type { Release, Signal } from './ports.ts';
 import type { StudioPort } from './studio.ts';
+import type { SupportedHostApiVersion } from './version.ts';
 import type {
 	HostSkill,
 	HostTool,
@@ -169,37 +170,6 @@ export type PageView = {
 	readonly route: string;
 	readonly dwell_ms: number;
 };
-/** One static diagnostic returned by a Code Mode script linter. */
-export type CodeModeLintDiagnostic = {
-	readonly code: string;
-	readonly severity: 'error' | 'warning';
-	readonly line: number;
-	readonly column: number;
-	readonly message: string;
-};
-/** Options for linting a Code Mode script against a workspace's generated SDK declarations. */
-export type CodeModeLintOptions = {
-	readonly sdkDts: string;
-	readonly http: boolean;
-	readonly allowMultiMutation?: boolean;
-	readonly inputNames?: readonly string[];
-};
-/** Result of linting and transpiling a Code Mode script. */
-export type CodeModeLintResult =
-	| {
-			readonly ok: true;
-			readonly js: string;
-			readonly warnings: readonly CodeModeLintDiagnostic[];
-	  }
-	| {
-			readonly ok: false;
-			readonly diagnostics: readonly CodeModeLintDiagnostic[];
-	  };
-/** TypeScript + AST static linter for Code Mode scripts (sync or async across cell boundaries). */
-export type CodeModeLinter = (
-	code: string,
-	options: CodeModeLintOptions
-) => CodeModeLintResult | Promise<CodeModeLintResult>;
 /** The agent's host parts; the release's own source (`workspace_grep`) and attachments are the release's. */
 export type AgentPorts = {
 	/** The person's current working source (the default for source tools); none where they author nothing. */
@@ -229,8 +199,6 @@ export type AgentPorts = {
 	 * administrators' notice of it opens; `null`: it does not.
 	 */
 	readonly fault?: (fault: WorkspaceFault) => Promise<NoteLink | null>;
-	/** Host-provided TypeScript + AST static linter for Code Mode scripts (sync or async across cell boundaries). */
-	readonly codeModeLinter?: CodeModeLinter;
 	/**
 	 * How many agent turns this generation is running, each time that count changes. A turn works on after the request
 	 * that started it has answered, so a host that closes an idle generation keeps this one open while any runs.
@@ -238,14 +206,20 @@ export type AgentPorts = {
 	readonly turns?: (running: number) => void;
 };
 /**
- * One serving generation of an environment: the host's `facilities` and what it serves around them. Every member is
- * required; one the host may leave out takes `off`.
+ * One serving generation of an environment: the host's `facilities` and what it serves around them. A service the host
+ * does not offer takes `off`.
  */
 export type HostPorts = {
 	readonly facilities: Facilities;
-	/** This environment's epoch (a fork's rows are never sent). */
-	readonly epoch?: string;
-	/** `<tenant>/<environment>`: the deadlines scope and the log key. */
+	/**
+	 * This environment's line of data, which every message and sync it queues is stamped with. A database copied out of
+	 * the environment (a fork, a restore) starts on another epoch, so what it carries over still queued is never sent.
+	 */
+	readonly epoch: string;
+	/**
+	 * `<tenant>/<environment>`, one environment's across its cutovers: the deadlines scope, the log key, and where an
+	 * operator's change on the environment's branch is heard (`BranchPorts.scope`).
+	 */
 	readonly scope: string;
 	readonly release: Release;
 	/** The workspace's public URL with its path prefix (`https://host/acme`), no trailing slash. */
@@ -274,7 +248,7 @@ export type HostPorts = {
 	 * fail `cpu_budget` with this message instead of rerunning (they would only overrun again).
 	 */
 	readonly overran?: string;
-	/** Optional host callback invoked when committed writes capture live deltas, for cross-node live fan-out. */
+	/** Told each live delta a committed write captured, for a host whose other nodes serve the environment too. */
 	readonly on_delta?: (captured: readonly Json[]) => void;
 };
 /**
@@ -284,8 +258,11 @@ export type HostPorts = {
 export type BranchPorts = {
 	readonly release: Release;
 	readonly database: HostTenantDb;
-	/** `<tenant>/<environment>`: scopes branch live publications to this environment's serving generations. */
-	readonly scope?: string;
+	/**
+	 * Who hears an operator's change to its integration instances: the open pages of the generations serving this
+	 * `HostPorts.scope`. A branch no environment serves (a candidate, a trial) names a scope of its own, so nobody does.
+	 */
+	readonly scope: string;
 	/** The environment's durable host store; founder bootstrap, which mutates identity, refuses without it. */
 	readonly audit?: AuditPort;
 	/** As `LinkHost.keys`: credential restore seals through it, and refuses without it. */
@@ -340,7 +317,7 @@ export type LinkHost = {
 	admit<T>(work: (workspace: ActiveWorkspace) => Promise<T>): Promise<T>;
 	/** Wraps the sealed credentials the links write through, so credential I/O can survive a retirement. */
 	credentials?(sealed: HostCredentials): HostCredentials;
-	/** The providers' network: a cell has no `fetch` of its own. */
+	/** The providers' network. */
 	readonly fetch: typeof fetch;
 	/** The providers' TCP/TLS (IMAP, SMTP), as `Facilities.ports.outbound.tcp`. */
 	readonly tcp: TcpPort;
@@ -355,8 +332,8 @@ export type CronEntry = { readonly id: string; readonly cron: string; readonly z
  * rests, and while the workspace is not in use the host need not fire it before this instant.
  */
 export type CronFired = { readonly ran: boolean; readonly until?: string };
-/** A release activated for one workspace (HOST_API v1): `stopTask` and `ingest_delta` are optional. */
-export type ActiveWorkspaceV1 = {
+/** A release activated for one workspace. */
+export type ActiveWorkspace = {
 	/**
 	 * The release's routes for this generation, the request as the workspace sees it (no host prefix): the shell host
 	 * (`/__fuselage/session/*`, `/__fuselage/shell*`, the PWA manifest), files, the data protocol and `/hooks/<path>` automation
@@ -401,9 +378,9 @@ export type ActiveWorkspaceV1 = {
 	 */
 	task(task: TaskStart, options: Signal): Promise<string>;
 	/** Stops a running system task's conversation immediately. */
-	stopTask?(conversation: string, options: Signal): Promise<void>;
+	stopTask(conversation: string, options: Signal): Promise<void>;
 	/** Ingests live deltas captured on another node and fans them out to this generation's local subscribers. */
-	ingest_delta?(captured: readonly Json[]): Promise<void>;
+	ingest_delta(captured: readonly Json[]): Promise<void>;
 	readonly identity: {
 		/** The caller's authority from the request's session, or `null`. */
 		authority(request: Request, options: Signal): Promise<Authority | null>;
@@ -414,16 +391,7 @@ export type ActiveWorkspaceV1 = {
 		): Promise<MintedSession | null>;
 	};
 };
-/** A release activated for one workspace (HOST_API v2 to v4): `stopTask` and `ingest_delta` are required. */
-export type ActiveWorkspaceV2 = Omit<ActiveWorkspaceV1, 'stopTask' | 'ingest_delta'> & {
-	/** Stops a running system task's conversation immediately. */
-	stopTask(conversation: string, options: Signal): Promise<void>;
-	/** Ingests live deltas captured on another node and fans them out to this generation's local subscribers. */
-	ingest_delta(captured: readonly Json[]): Promise<void>;
-};
-/** A release activated for one workspace across any supported HOST_API major version. */
-export type ActiveWorkspace = ActiveWorkspaceV1;
-/** A seed asset a restore reads: its path in the pack, digest, size and media type. */
+/** A file a seed pack carries: its path in the pack, digest, size and media type. */
 export type SeedAsset = {
 	readonly path: string;
 	readonly sha256: string;
@@ -451,48 +419,36 @@ export type PackStep = typeof PackStep.Type;
 export type PackLoad = {
 	step(options: Signal): Promise<PackStep>;
 };
-/** A branch of a workspace database the host prepared (HOST_API v1): `next_due` is optional. */
-export type WorkspaceBranchV1 = {
+/** A branch of a workspace database the host prepared. */
+export type WorkspaceBranch = {
 	readonly schema: {
 		/**
-		 * Engine tables, then the release's schema plan (destructive steps only when accepted). Answers what it
-		 * did: each pending step's rows and the whole duration, measured on this branch.
+		 * Engine tables, then the release's verified migration files (checksummed, one transaction each under the
+		 * `fuselage:schema` advisory lock, ledger and receipt committed with the file; a destructive step runs only where
+		 * its SQL accepts it). Refuses a schema that drifted from the verified lock, even when every applied checksum
+		 * matches, and one with no migration ledger: an existing schema is never adopted. Answers what it did: each
+		 * pending step's rows and the whole duration, measured on this branch.
 		 */
-		migrate(
-			options: Signal & { readonly accept?: true | readonly string[] }
-		): Promise<MigrationImpact>;
+		migrate(options: Signal): Promise<MigrationImpact>;
 	};
 	/** Earliest due instant in `sys_run` / `fus_timer` on this branch (for hosts persisting deadlines across cutover/seed/restore). */
-	next_due?(options: Signal): Promise<string | null>;
+	next_due(options: Signal): Promise<string | null>;
 	readonly packs: {
 		/**
-		 * A seed pack by name (`base` from the release, or a host-streamed private seed pack such as `'__private'` served
-		 * over `ArtifactPort` under `../seed/<pack>/`), its assets into `files` when given, ready to load in steps.
+		 * A seed pack by name, its assets into `files` when given, ready to load in steps: one the release carries
+		 * (`base`), or rows the host holds only in memory and serves through the `ArtifactPort` as a pack of its own name
+		 * (`../seed/<pack>/…`).
 		 */
 		load(
 			pack: string,
 			options: Signal & { readonly at: string; readonly files?: FilesPort }
 		): Promise<PackLoad>;
 		/**
-		 * Rows `fuselage seed` sent, held only in memory, decoded here and loaded in steps like a pack; each of
-		 * `assets` is read through `asset` into `files`.
-		 */
-		restore(
-			rows: { readonly [model: string]: readonly { readonly [field: string]: Json }[] },
-			options: Signal & {
-				readonly at: string;
-				readonly start: readonly string[];
-				readonly assets: readonly SeedAsset[];
-				readonly asset: (path: string, options: Signal) => Promise<Uint8Array>;
-				readonly files: FilesPort;
-			}
-		): Promise<PackLoad>;
-		/**
-		 * The branch's teams, members, integration instances and workspace rows as `restore` takes them, a page at a
-		 * time from `cursor` (`null`: the start) until `next` is `null`. A file is the asset `assets/<sha256>/<name>`; its bytes stay the host's.
+		 * The branch's teams, members, integration instances and workspace rows as a pack holds them, a page at a time
+		 * from `cursor` (`null`: the start) until `next` is `null`. A file is the asset `assets/<sha256>/<name>`; its bytes stay the host's.
 		 */
 		capture(cursor: PackCursor | null, options: Signal): Promise<PackCapture>;
-		/** Rows per captured model: equal after a `restore` of the whole capture. */
+		/** Rows per captured model: equal after a `load` of the whole capture. */
 		counts(options: Signal): Promise<{ readonly [model: string]: number }>;
 	};
 	readonly identity: {
@@ -530,13 +486,6 @@ export type WorkspaceBranchV1 = {
 		): Promise<void>;
 	};
 };
-/** A branch of a workspace database the host prepared (HOST_API v2 to v4): `next_due` is required. */
-export type WorkspaceBranchV2 = Omit<WorkspaceBranchV1, 'next_due'> & {
-	/** Earliest due instant in `sys_run` / `fus_timer` on this branch (for hosts persisting deadlines across cutover/seed/restore). */
-	next_due(options: Signal): Promise<string | null>;
-};
-/** A branch of a workspace database across any supported HOST_API major version. */
-export type WorkspaceBranch = WorkspaceBranchV1;
 /** A workspace's integration links: their port, sealed credentials, hooks and the open count the host reads to idle them. */
 export type WorkspaceLinks = {
 	/** Relayed, not interpreted: hand it to `activate` as `links`; its failures are the release's own. */
@@ -595,7 +544,23 @@ export const CarriedMigration = Schema.Union([
 	})
 ]);
 export type CarriedMigration = typeof CarriedMigration.Type;
-type HostApiBase = Omit<HostApiCore, 'version'> & {
+/**
+ * HOST_API v4, the contract a release built on this package answers: the boundary a host drives it through, Promise +
+ * AbortSignal calls with Schema JSON answers, so hosts and releases on different module graphs interoperate.
+ */
+export type HostApiV4 = {
+	readonly version: 4;
+	/** The artifact contract this release implements. */
+	readonly contract: string;
+	readonly cookies: { readonly session: string; readonly preview: string };
+	/** The session cookie's site attributes. */
+	cookie_site(secure: boolean): string;
+	/** Refuses an artifact this release did not build or whose files do not match their digests. */
+	verify(release: Release, options: Signal): Promise<void>;
+	/** What the release says about itself, decoded by its own Fuselage (`ReleaseFacts`). */
+	describe(release: Release, options: Signal): Promise<ReleaseFacts>;
+	/** The client page's content security policy for `path`: `frame-ancestors` and `img-src`. */
+	frame_policy(release: Release, path: string, options: Signal): Promise<string>;
 	/** Whether a request may run a guest body, so the host admits only these under its compute envelope. */
 	needs_guest(request: Request): Promise<boolean>;
 	readonly schema: {
@@ -614,44 +579,36 @@ type HostApiBase = Omit<HostApiCore, 'version'> & {
 		 */
 		carry(input: MigrationCarry, options: Signal): Promise<readonly CarriedMigration[]>;
 	};
+	/**
+	 * Serves the release over a migrated database. Refuses a bundle whose recorded needs name a facility left `off`, and
+	 * one whose schema is not the database's, on the generation's first statement.
+	 */
+	activate(ports: HostPorts, options: Signal): Promise<ActiveWorkspace>;
+	branch(ports: BranchPorts, options: Signal): Promise<WorkspaceBranch>;
 	links(host: LinkHost, options: Signal): Promise<WorkspaceLinks>;
 };
-/** HOST_API v1 wire contract (cell-based runtime): `stopTask`, `ingest_delta` and `next_due` are optional. */
-export type HostApiV1 = HostApiBase & {
-	readonly version: 1;
-	readonly codeModeLinter?: undefined;
-	/**
-	 * Applies the artifact's verified migration files (checksummed, one transaction each under the `fuselage:schema`
-	 * advisory lock, ledger and receipt committed with the file) and activates the release. Refuses a bundle whose
-	 * recorded needs name a facility left `off`, live schema drift from the verified lock (even when every applied
-	 * checksum matches), and a database with no migration ledger: an existing schema is never adopted.
-	 */
-	activate(ports: HostPorts, options: Signal): Promise<ActiveWorkspaceV1>;
-	branch(ports: BranchPorts, options: Signal): Promise<WorkspaceBranchV1>;
-};
-/** HOST_API v2 wire contract (native ESM runtime): `stopTask`, `ingest_delta` and `next_due` are required, and `codeModeLinter` may be exposed directly on the contract. */
-export type HostApiV2 = HostApiBase & {
-	readonly version: 2;
-	/** Optional release-provided Code Mode TypeScript + AST static linter so hosts never import package internals. */
+
+// ── the earlier versions a host still serves, as each differs from v4 ──
+/** A release's own script linter, opaque to its host. */
+export type CodeModeLinter = (code: string, options: object) => unknown;
+/**
+ * HOST_API v3. The release checks its agent's scripts only with the linter it lends its host, handed back as an agent
+ * port; it tells every `WorkspaceNote` to every staff member and no failure to `AgentPorts.fault`; and an operator's
+ * change on a branch is heard by the generations on the epoch in the branch's database.
+ */
+export type HostApiV3 = Omit<HostApiV4, 'version' | 'activate' | 'branch'> & {
+	readonly version: 3;
+	readonly guest_execution: 'source';
 	readonly codeModeLinter?: CodeModeLinter;
-	/**
-	 * Applies the artifact's verified migration files (checksummed, one transaction each under the `fuselage:schema`
-	 * advisory lock, ledger and receipt committed with the file) and activates the release. Refuses a bundle whose
-	 * recorded needs name a facility left `off`, live schema drift from the verified lock (even when every applied
-	 * checksum matches), and a database with no migration ledger: an existing schema is never adopted.
-	 */
-	activate(ports: HostPorts, options: Signal): Promise<ActiveWorkspaceV2>;
-	branch(ports: BranchPorts, options: Signal): Promise<WorkspaceBranchV2>;
+	activate(
+		ports: Omit<HostPorts, 'agent'> & {
+			readonly agent: AgentPorts & { readonly codeModeLinter?: CodeModeLinter };
+		},
+		options: Signal
+	): Promise<ActiveWorkspace>;
+	branch(ports: Omit<BranchPorts, 'scope'>, options: Signal): Promise<WorkspaceBranch>;
 };
-/** HOST_API v3 wire contract: v2's, from a release that requires every host tool's `caller` (`HostTool.caller`). */
-export type HostApiV3 = Omit<HostApiV2, 'version'> & { readonly version: 3 };
-/**
- * HOST_API v4 wire contract: v3's, from a release that tells each `WorkspaceNote` only to whom its `to` names and each
- * failure to `AgentPorts.fault`. A release before it tells every note to every staff member.
- */
-export type HostApiV4 = Omit<HostApiV3, 'version'> & { readonly version: 4 };
-/**
- * The versioned boundary a host drives one release through: Promise + AbortSignal calls with Schema JSON answers,
- * so hosts and releases on different module graphs interoperate.
- */
-export type HostApi = HostApiV1 | HostApiV2 | HostApiV3 | HostApiV4;
+/** HOST_API v2: v3's, from a release that reads no `HostTool.caller`. */
+export type HostApiV2 = Omit<HostApiV3, 'version'> & { readonly version: 2 };
+/** A release as a host drives it: the current contract, whichever version it speaks (an earlier one past its adapter). */
+export type HostApi = Omit<HostApiV4, 'version'> & { readonly version: SupportedHostApiVersion };

@@ -85,7 +85,7 @@ export const routeChanges = Effect.fn('Fuselage.routeChanges')(function* (
 			)
 		);
 	const saving = held.filter(
-		(request) => request.state === 'ChangesRequested' && request.requester
+		(request) => request.status === 'ChangesRequested' && request.requester
 	);
 	if (saving.length > 1)
 		return stop(refused('approval_split', 'One act cannot resubmit several approval requests.'));
@@ -135,14 +135,12 @@ export const routeChanges = Effect.fn('Fuselage.routeChanges')(function* (
 				);
 		guest ||= judged.guest;
 		if (judged.verdict.kind === 'refuse') return stop(judged.verdict.outcome);
-		const snapshot =
-			judged.verdict.kind === 'approve' ? judged.verdict.flow : { kind: 'allow' as const };
 		guest = true;
 		const resubmitted = yield* e.approval.resubmit({
 			request: request.id,
 			authority: auth,
 			bindings: b,
-			snapshot,
+			flow: judged.verdict.kind === 'approve' ? judged.verdict.flow : null,
 			changed: writes.map(({ write }) => ({
 				model: write.model,
 				id: write.id,
@@ -181,7 +179,7 @@ export const routeChanges = Effect.fn('Fuselage.routeChanges')(function* (
 			authority: auth,
 			bindings: b,
 			seed: `${r.invocationId}:${r.key}`,
-			snapshot: flow,
+			flow,
 			records: records(r.model)
 		});
 		if ('kind' in route) return stop(route);

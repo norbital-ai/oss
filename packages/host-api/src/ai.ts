@@ -197,7 +197,7 @@ export type AiRequest = {
 	/** Reasoning effort hint for fast/structured utility calls; omitted uses the provider default. */
 	reasoning_effort?: 'low' | 'medium' | 'high';
 };
-/** Bytes supplied by a host, or a stored file the provider reads outside the cell. */
+/** Bytes supplied by a host, or a stored file the provider reads itself. */
 export type EmbedInput =
 	| string
 	| {

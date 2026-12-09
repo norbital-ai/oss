@@ -482,6 +482,19 @@ describe('engine/access: Authority', () => {
 		})
 	);
 
+	it.effect('past its bound the authority used longest ago is compiled again, never one in use', () =>
+		Effect.gen(function* () {
+			const as = new Authorities(m, 'r1', { max: 2 });
+			const h: Holder = { actor: member(), admin: false, policies: ['rep'] };
+			const x = yield* as.compile(h, 'x'),
+				y = yield* as.compile(h, 'y');
+			expect(yield* as.compile(h, 'x')).toBe(x);
+			yield* as.compile(h, 'z');
+			expect(yield* as.compile(h, 'x')).toBe(x);
+			expect(yield* as.compile(h, 'y')).not.toBe(y);
+		})
+	);
+
 	it.effect(
 		'capabilities.personal_connections compiles native own-row sys_integration arms for internal members only',
 		() =>

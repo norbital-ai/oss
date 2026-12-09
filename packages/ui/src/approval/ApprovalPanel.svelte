@@ -98,7 +98,7 @@ reason and confirm.
 			{
 				key: 'request',
 				label: msg(fuselage, 'approval.move.request'),
-				caption: `${who(request?.by ?? v.requestor)} · ${day(request?.at ?? v.at)}`,
+				caption: `${who(request?.by ?? v.requester)} · ${day(request?.at ?? v.at)}`,
 				look: 'done',
 				entries: request === undefined ? [] : [request]
 			},

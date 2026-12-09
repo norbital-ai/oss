@@ -4,13 +4,14 @@ import { bindingsAt } from '../query/reader.ts';
 import { memberTeams } from './teams.ts';
 import { sql } from '../db/sql.ts';
 import { compile_authority, withHeld, type Holder } from '../access/authority.ts';
-import { open_sql } from '../approvals/sql.ts';
+import { gates_sql, open_sql } from '../approvals/sql.ts';
 import type { Authority, EngineActor } from '../contracts.ts';
 import type { EngineManifest } from '../manifest.ts';
 import type { TenantDbShape as TenantDb } from '../db/tenant-db.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { Cache, Clock, Duration, Effect, Exit, Option, Schema } from 'effect';
 import type { DbError } from '@norbital-ai/host-api';
+import { BoundedLru } from '@norbital-ai/store';
 import { CapturedResult, nativeCommit, type CommitPublication } from '../db/captured.ts';
 import { triggers_of } from '../runs/queue.ts';
 import {
@@ -59,11 +60,11 @@ const decodeApiKeyRow = Schema.decodeUnknownEffect(
 );
 const decodeRevisionRow = Schema.decodeUnknownEffect(Schema.Struct({ revision: Schema.Number }));
 export class Authorities {
-	private readonly cache = new Map<string, Authority>();
-	private readonly holds = new Map<
+	private readonly compiled: BoundedLru<string, Authority>;
+	private readonly holds: BoundedLru<
 		string,
 		{ records: readonly { readonly collection: string; readonly id: string }[]; stamp: number; at: number }
-	>();
+	>;
 	/** With `remember`: each database's active member rows, each with the identity writes it was read after and when. */
 	private readonly rows = new WeakMap<TenantDb, Cache.Cache<string, MemberRead, DbError | FuselageError>>();
 	private readonly m: EngineManifest;
@@ -78,23 +79,17 @@ export class Authorities {
 		this.m = m;
 		this.release = release;
 		this.max = options.max ?? 1000;
+		this.compiled = new BoundedLru(this.max);
+		this.holds = new BoundedLru(this.max);
 		this.remember = options.remember ?? false;
 	}
 	/** Compiled once per key; the key carries every revision it depends on, so a change is a miss, never a stale hit. */
 	compile(holder: Holder, key: string): Effect.Effect<Authority, FuselageError> {
 		const full = `${key}@${this.release}`;
-		const hit = this.cache.get(full);
+		const hit = this.compiled.get(full);
 		if (hit !== undefined) return Effect.succeed(hit);
 		return compile_authority(this.m, holder, full).pipe(
-			Effect.tap((a) =>
-				Effect.sync(() => {
-					this.cache.set(full, a);
-					if (this.cache.size > this.max) {
-						const oldest = this.cache.keys().next();
-						if (!oldest.done) this.cache.delete(oldest.value);
-					}
-				})
-			)
+			Effect.tap((a) => Effect.sync(() => this.compiled.set(full, a)))
 		);
 	}
 	/**
@@ -303,17 +298,13 @@ export class Authorities {
 						 FROM fus_approvals a CROSS JOIN LATERAL jsonb_array_elements(a.records) r
 						 WHERE ${open_sql('a.state')} AND a.requestor <> $1 AND a.requestor_user IS DISTINCT FROM $2
 						 AND (a.route -> 'superseded_by' ?| ARRAY(SELECT jsonb_array_elements_text($3::jsonb)) OR EXISTS (
-							SELECT 1 FROM jsonb_array_elements(a.route -> 'steps') s
-							WHERE s -> 'teams' ?| ARRAY(SELECT jsonb_array_elements_text($3::jsonb)) OR s -> 'users' ? $2))
+							SELECT 1 FROM jsonb_array_elements(a.route -> 'steps') AS step(s) CROSS JOIN LATERAL jsonb_array_elements(${gates_sql('s')}) AS gate(g)
+							WHERE g -> 'teams' ?| ARRAY(SELECT jsonb_array_elements_text($3::jsonb)) OR g -> 'users' ? $2))
 						 ORDER BY 1, 2 LIMIT 2000`,
 						`member:${id}`, id, JSON.stringify(direct)
 					)
 				);
 				this.holds.set(key, { records, stamp, at: now });
-				if (this.holds.size > this.max) {
-					const oldest = this.holds.keys().next();
-					if (!oldest.done) this.holds.delete(oldest.value);
-				}
 				return records;
 			}.bind(this)
 		);

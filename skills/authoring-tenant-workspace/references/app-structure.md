@@ -13,7 +13,7 @@ Apply the `product-ux` mental model first (mental object, human vs. machine boun
 | Entity × Date operational grid (rosters, pricing floors) | `DateMatrix` | Owns 2D range fill, Excel TSV paste, locks, grants, and mobile day-strip reflow. |
 | Model actions and exports (reports, bulk runs, file syncs) | Toolbar `⚡` (`toolbar.actions` + native file syncs) | The one home for model operations; never loose export or batch buttons in a representation. |
 | One record: data entry or entity hub | `+representation.svelte` inside `RecordShell` | Lifecycle moves go in `RecordShell` `actions` / `footer_actions`; child models mount in record tabs. |
-| Parent and owned children forming one entity | In-place matrix (`ChildGrid save="parent"`, `Rows`, or an editable matrix via `Form` `acts`) | One entity, one Save: never a nested `Table` opening child sheets, never per-row immediate `ctx.act()`. |
+| Parent and owned children forming one entity | In-place matrix (`ChildGrid save="parent"`, or an editable matrix via `Form` `acts`) | One entity, one Save: never a nested `Table` opening child sheets, never per-row immediate `ctx.act()`. |
 | Dated series, effective-dated history, change logs | `Timeline` from `@norbital-ai/ui` | The same primitive `RecordShell` History and `ApprovalPanel` use; never a generic table or a per-template layout. |
 | Structured objects and runtime JSON Schemas | `StructuredData` (default) or custom `+renderer.svelte` (when domain UX earns it) | Keep workspace UI uniform and predictable: `StructuredData` handles separated flat blocks, nested tables, unions, and runtime schemas inline (showing all declared schema fields with `required` marking requiredness, never modals for inline declarations); reach for a custom `+renderer.svelte` composed from `@norbital-ai/ui` primitives only when richer domain interaction (e.g. masked/copyable account strip, interactive picker) genuinely improves the task. |
 
@@ -38,7 +38,7 @@ A model page is its view: no heading card, paragraph or button row above it.
 | --- | --- |
 | App identity | `AppShell` props (rendered once in the hero) |
 | Page-wide scope | `AppShell` `actions` (one picker set every tab reads; scope status inside `Combobox` `badge`) |
-| View-local display control | `toolbar.controls` (never scope, never view switching) |
+| View-local display control | `toolbar.controls` (never scope, never view switching); one choice of a few is a `SegmentedControl` |
 | Model action, export, report | `toolbar.actions` (`⚡`) or a model file sync |
 | Single-record lifecycle move | `RecordShell` `actions` / `footer_actions` (one primary `Button variant="brand"` visible, the rest in overflow) |
 | Create, filter, paging | `toolbar.new` (`RecordShell mode="create"`), the toolbar popover (`where` fixed, `initial_filter` default), the table footer |
@@ -50,7 +50,8 @@ A model page is its view: no heading card, paragraph or button row above it.
 
 - `⚡` holds every model-level action: Sync now (`capabilities.syncs`), file sync Import/Export/Template, bulk Delete, and author `toolbar.actions`.
 - Standalone buttons run through `const save = use_act(ctx)` and `onclick={() => save.run(ctx.run('name', input))}` (an Effect not run writes nothing). A chain (upload, write, follow-up) is one Effect passed to `save.run`: `save.pending` covers all of it, `then` receives its success, `catch` its typed failure (already toasted); never `fork` it with your own busy state. Custom record-header actions pass outcomes to `notify_outcome`.
-- `toolbar.actions` items (`icon`, `name`, `description?`, `run(selected)`, `requires_selection?`, `disabled?`) return nothing (closes the menu), an Effect (spinner, then Done or inline + toast failure), `fuselage.act` (toasts committed / `pending_approval`) or `ctx.run` (live `RunStatus` under the toolbar). Never manage spinners or toasts by hand. Pass `toolbar.context` for file sync scope.
+- `toolbar.actions` items (`icon`, `name`, `description?`, `run(selected)`, `requires_selection?`, `disabled?`) return nothing (closes the menu), an Effect (spinner, then Done or inline + toast failure), `fuselage.act` (toasts committed / `pending_approval`) or `ctx.run` (live `RunStatus` under the toolbar). Never manage spinners or toasts by hand.
+- A started job's end is told wherever the person is by then: `use_act().run(ctx.run(…))`, a `Form` on an automation, `toolbar.actions` and a `Table`'s row `actions` toast it once, unless a `RunStatus` shows that run. A chain that yields `ctx.run` itself calls `follow_run(ctx, handle)` after it. Never watch `ctx.runs` just to toast. Pass `toolbar.context` for file sync scope.
 - `CustomView` over a model inherits its file syncs, title and New. Never loop download clicks; heavy exports belong in a file sync.
 
 ## AppShell, tabs and tables
@@ -63,9 +64,11 @@ A model page is its view: no heading card, paragraph or button row above it.
 
 ## Walkthrough landmarks
 
-1. A walkthrough (**Show me around**) spotlights only sidebar items, page titles and declared landmarks. Each page declares `landmarks` for the controls a newcomer needs: its board or table, create, import, and any selection the page needs first.
-2. `label` is a message key naming the control and what it leads to, in the person's words. `model` and `access` hide a landmark from anyone who cannot use it. `scope: true` marks a selection the page needs first. `toolbar` names the view whose actions menu holds the control.
-3. The owning component anchors each key once with `{@attach ctx.ui.landmarks?.anchor('<key>')}` on one visible element with a box, never `display: contents`. A key that isn't mounted, or is mounted twice, is skipped.
+1. A walkthrough (**Show me around**) spotlights only sidebar items, page titles and declared landmarks. Each page declares `landmarks` for the controls a newcomer needs: its board or table, create, import, and any selection the page needs first, the selection marked `scope: true`.
+2. `label` is a message key naming the control and what it leads to, in the person's words. `model` and `access` hide a landmark from anyone who cannot use it. `toolbar` is the `landmark` of the view whose actions menu holds the control; the walkthrough opens that menu.
+3. A view and a tab strip take their key as a prop. `<Table landmark="people">` (or `Board`, `Map`, `CustomView`) declares as `people`, its New button as `people:new` and its actions menu as `people:actions`; `<Tabs landmark="sections">` is its strip, and a `toolbar.actions` item's `landmark` its row. Never wrap one to anchor it, or find its buttons by markup.
+4. Any other control is anchored once with `{@attach ctx.ui.landmarks?.anchor('<key>')}` on one visible element with a box, never `display: contents`. A key that isn't mounted, or is mounted twice, is skipped.
+5. A control the kit folded away (a phone's page scope, a closed `Section`, a `Split`'s or `Tabs`' hidden side, a closed actions menu) is spotlighted as what it folded into. One a page hides itself pauses the walkthrough: keep it in sight.
 
 ## Rows and linked views
 
@@ -74,7 +77,7 @@ A model page is its view: no heading card, paragraph or button row above it.
 
 ## Record hub and forms
 
-- `RecordShell` owns the header, footer and scrolling body; decorate it through `footer` / `footer_actions`, never a second footer. One tab row per record; no duplicate History tab.
+- `RecordShell` owns the header, footer and scrolling body; decorate it through `footer` / `footer_actions`, never a second footer. A create that is not the model's own (an automation that books) is `create={{ label, disabled, pending, run }}`, the footer's one button; `create={false}` while there is nothing to create yet (a choice before the form). One tab row per record; no duplicate History tab.
 - Tabs partition the record's concerns (`product-ux`). The shell's body (the record's own tab) is an update `Form` holding identity and the fields no other tab owns. A field another tab owns renders in that tab inside its own update `Form` with `id={record.id}`; every such form shares the shell's draft and one Save. Create shows the fields needed to start the record, grouped by the same sections.
 - Group fields by task into `<Grid minimum="compact">` (2–3+ short fields per row; passing `children` to `<Form>` drops its built-in compact grid, and `<Grid>` defaults to `minimum="card"` which wastes horizontal space — only keep 1-column stacks in narrow `<Split>` inspectors) inside `Section`s with a stable `name` and a Lucide `icon` (two or more controls, or one large one), keeping scalar fields before `wide` fields. Never repeat a field across sections or tabs, and never repeat a `Section` title as an inner heading or field label for a sole control inside it; collapse optional groups with `default_open={false}` + `summary` without hiding required choices; never nest accordions. Keep field order the same across create, edit and read.
 - For custom controls outside `<Form>` (derived editors, modal/sheet forms, read-only detail grids), wrap each control in `<FieldControl id label help? error? readonly?>` rather than hand-assembling `<Stack><Label>...</Label>...</Stack>` with `<p class="text-meta">` notes: `FieldControl` owns the small muted `text-label` typography, `readonly` group semantics, `DescriptionHint` `(i)` help/error chrome, and automatic suppression of a sole field's duplicate `Section` title.
@@ -83,12 +86,12 @@ A model page is its view: no heading card, paragraph or button row above it.
 - Once a model has a `+representation.svelte`, it owns field visibility. Hide the parent ref the view is scoped to (stored records and scoped creates); show a parent picker only on an unscoped standalone create, or name the parent in `subtitle` when opened out of context. Omit internal counters the view already shows as records. Lock (`disabled` / `readonly`) keys fixed by the context that opened the view, and scope every dependent `<Picker>` with `where` to the resolved parent.
 - **Readonly vs disabled:** `readonly` (plain copyable text) = the viewer cannot edit; `disabled` (muted editor) = temporarily unavailable. Set it once on the shared record controller.
 - Server-derived fields (written by a `transform`) stay out of `create.fields` / `update.fields` and show read-only only when non-empty. Never expose a mirror of a catalogue pick separately. Hide system/sync internals, show auto-populated provenance or baseline fields only when set, and auto-allocate routine display codes in `create` (`filled` + `transform`) when omitted.
-- **Polymorphic forms & artifact pickers:** on polymorphic records, render a top-level segmented variant switch (`create_toggle_group`) and show only the fields relevant to the active variant. Never render raw ID arrays for links into a spatial or visual artifact — wrap the selection summary and trigger in `<FieldControl id label>` and open a `<Sheet>` domain/visual picker. Give structured values domain pickers (`TimeInput`, `TimeRangeInput`, schema-backed controls), never generic array or object chrome.
+- **Polymorphic forms & artifact pickers:** on polymorphic records, render a top-level `SegmentedControl` for the variant and show only the fields relevant to the active variant. Never render raw ID arrays for links into a spatial or visual artifact — wrap the selection summary and trigger in `<FieldControl id label>` and open a `<Sheet>` domain/visual picker. Give structured values domain pickers (`TimeInput`, `TimeRangeInput`, schema-backed controls), never generic array or object chrome.
 
 ## Printable documents & reports
 
 - Capture the governing standard's required metadata, provenance, periodic logs and sign-offs on the owning records; store printable layouts as versioned, lock-on-publish template records (`state` + `locked`, auto-incremented version via `create.filled`) with public fallback defaults and editable custom markup, managed in Configuration per document case and locale with Open and Revise (clone-to-draft) actions.
-- Render printable exports through `ctx.preview_pdf` (requiring `convert: { to: ['pdf'] }` in `src/+workspace.ts`) inside a preview `<Dialog>` with locale switching, paginated preview (`create_pagination`), download, and a direct action to open or revise the active template.
+- Render printable exports through `ctx.preview_pdf` (requiring `convert: { to: ['pdf'] }` in `src/+workspace.ts`) inside a preview `<Dialog>`: `<PdfPreview source={pdf} title filename />` over `const pdf = $derived(<the Effect answering its bytes>)` renders it, shows the wait, the failure and the pages, drops a render its inputs left behind, and downloads. Beside it, locale switching (`SegmentedControl`) and a direct action to open or revise the active template.
 
 ## Charts and run feedback
 

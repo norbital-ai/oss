@@ -2,6 +2,7 @@
 // grants), the little Pred algebra the Authority compiler needs, and the JS judge of pre/post-images.
 import { Effect } from 'effect';
 import type { Where } from '@norbital-ai/store/kind';
+import type { Json } from '../../decl/values.ts';
 import type { EngineManifest } from '../manifest.ts';
 import { from_store, type FuselageError } from '../../protocol/errors.ts';
 import type { Pred } from '@norbital-ai/store';
@@ -44,3 +45,21 @@ export const toOwnSql = (
 			}).pipe(Effect.mapError(from_store))
 		)
 	);
+/** A `where` over one row, compiled ahead of the statements that carry it: its values stand as `$1`, `$2`, … */
+export type RowWhere = { readonly sql: string; readonly values: readonly Json[] };
+const ROW = '__row';
+/** Compiles a declared predicate once; `rowSql` places it in a statement. */
+export const rowWhere = (m: EngineManifest, model: string, w: Where): Effect.Effect<RowWhere, FuselageError> =>
+	Effect.suspend(() => {
+		const values: Json[] = [];
+		return toOwnSql(m, model, w, `${ROW}.`, { p: (v) => `$${values.push(v)}` }, true).pipe(
+			Effect.map((sql) => ({ sql, values }))
+		);
+	});
+/** `where` over the row `alias` of a statement being built. */
+export const rowSql = (where: RowWhere, alias: string, c: Binder): string => {
+	const names = where.values.map((value) => c.p(value));
+	return where.sql
+		.replaceAll(`${ROW}.`, `${alias}.`)
+		.replace(/\$(\d+)/g, (_, n) => names[Number(n) - 1] ?? 'NULL');
+};

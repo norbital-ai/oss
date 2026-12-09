@@ -248,8 +248,7 @@ const MessageFields = {
 	invocation: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	email: Schema.optionalKey(Schema.Json),
 	deleted_at: Schema.optionalKey(Schema.NullOr(Schema.String)),
-	read_by: Schema.optionalKey(Schema.NullOr(Schema.String)),
-	about: Schema.optionalKey(Schema.Json)
+	read_by: Schema.optionalKey(Schema.NullOr(Schema.String))
 };
 /** A `sys_message` row, its `content` decoded by `role`: a tool step, or what a person, the agent or the engine said. */
 export const Message = Schema.Union([
@@ -601,7 +600,6 @@ export function transcriptRow(r: MessageRow, staff: boolean, thread: boolean): A
 		...(r.supersedes === null ? {} : { supersedes: r.supersedes }),
 		author: authorOf(r),
 		...(r.created_at === undefined ? {} : { at: storedInstant(r.created_at) }),
-		...(r.about === undefined || r.about === null ? {} : { about: r.about }),
 		...(files.length === 0
 			? {}
 			: {

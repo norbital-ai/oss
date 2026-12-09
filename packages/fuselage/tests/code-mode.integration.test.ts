@@ -50,7 +50,7 @@ const linter = createTsCodeModeLinter();
 /** A manifest with every output, write, automation and file sync in reach, its system models' included. */
 const everything = (manifest: EngineManifest): WorkspaceScope => ({
 	outputs: (model) => Object.keys(layered(manifest).exposures[model]?.outputs ?? {}),
-	writable: () => 'all',
+	writable: (model, verb) => new Set(layered(manifest).exposures[model]?.[verb]?.columns[model] ?? []),
 	acts: new Set(
 		Object.entries(layered(manifest).exposures).flatMap(([model, exposure]) => [
 			...(exposure.create === undefined ? [] : [`${model}.create`, `${model}.import`]),

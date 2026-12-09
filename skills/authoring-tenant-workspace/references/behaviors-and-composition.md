@@ -11,7 +11,7 @@ Before writing any interactive Svelte handler in a tenant workspace, check this 
 | Manual `ArrowUp`/`Down`/`Left`/`Right` tabindex or `querySelectorAll` focus loops | `create_roving_focus`, `create_toolbar`, `create_listbox`, `create_menu`, `create_tree`, `create_grid_focus` |
 | Manual `Escape` or outside-click listeners (`document.addEventListener`, `<svelte:window onkeydown>`) | `<Dialog.Root>`, `<Popover.Root>`, `<Sheet>`, or `create_popup` / `create_dismiss` + `create_floating` + `portal` |
 | Manual focus trap, background `inert`, or `document.body.style.overflow = 'hidden'` | `<Dialog.Root>` / `<Sheet>`, or `create_focus_trap`, `inert_outside`, `lock_scroll` |
-| Manual `role="switch"`, `role="radiogroup"`, `aria-pressed` toggle strips, `role="tablist"`, `role="menu"` | `<Checkbox>`, `<Tabs>` / `<TabStrip>`, or `create_switch`, `create_radio_group`, `create_toggle_group`, `create_checkbox_group`, `create_menu`, `create_menubar`, `create_navigation_menu` |
+| Manual `role="switch"`, `role="radiogroup"`, `aria-pressed` toggle strips, `role="tablist"`, `role="menu"` | `<Checkbox>`, `<SegmentedControl>` (one choice of a few), `<Tabs>` / `<TabStrip>` (places), or `create_switch`, `create_radio_group`, `create_toggle_group`, `create_checkbox_group`, `create_menu`, `create_menubar`, `create_navigation_menu` |
 | Manual `<input type="range">` or pointer scrubbers / split-pane drag handles / numeric stepping | `create_slider`, `create_resize`, `create_resize_box`, `create_panel_group`, `step_from_key`, `step_value`, `parse_number` |
 | Manual table column resize/reorder/width-locking/persistence plumbing | `<Table>` or `create_table_columns` (with `create_reorder` `can_drop`/`ignore`/`drop_edge`) |
 | Manual `pointerdown`/`pointermove`/`pointerup` drag, reorder, Kanban transfer, or drawer swipe | `bind_drag`, `create_reorder`, `create_transfer`, `create_tree_reorder`, `create_auto_scroll`, `create_drawer`, `create_swipe_actions` |
@@ -30,7 +30,7 @@ Before writing any interactive Svelte handler in a tenant workspace, check this 
 
 Reuse styled controls for common chrome before writing bespoke markup — in particular, **always prefer `<Popover.Root>`, `<Dialog.Root>`, `<Sheet>`, `<Tooltip>`, and `<Accordion.Root>`** for standard overlays, drawers, and accordions instead of hand-positioning with `create_floating` + `portal` (reserve `create_floating` / `create_dismiss` for bespoke non-popover surfaces like slash menus or floating toolbars):
 - Actions & feedback: `Button`, `Badge`, `StateBadge`, `Progress`, `EmptyState`, `confirm_action`, `toast`.
-- Inputs: `Input`, `Textarea`, `Checkbox`, `Combobox`, `Picker`, `PinInput`, `TimeInput`, `TimeRangeInput`, `MoneyInput`, `PhoneInput`, `FileInput`, `PointInput`.
+- Inputs: `Input`, `Textarea`, `Checkbox`, `SegmentedControl`, `Combobox`, `Picker`, `PinInput`, `TimeInput`, `TimeRangeInput`, `MoneyInput`, `PhoneInput`, `FileInput`, `PointInput`.
 - Navigation & overlays: `Tabs`, `TabStrip`, `Accordion`, `Dialog`, `Sheet`, `Popover`, `Tooltip`.
 
 ## 3. Composable headless behaviors (`@norbital-ai/ui/behaviors`)

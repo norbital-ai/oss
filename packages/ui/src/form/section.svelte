@@ -305,6 +305,7 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 				{#if canCollapse}
 					<button
 						{...disclosure.trigger_attrs()}
+						id={`${id}-trigger`}
 						class="group/section max-sm:min-h-11 flex w-full min-w-0 items-center gap-1.5 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
 					>
 						<span
@@ -376,6 +377,7 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 		bind:this={body}
 		id={disclosure.content_attrs().id}
 		data-state={disclosure.content_attrs()['data-state']}
+		data-folded-into={shown ? undefined : `${id}-trigger`}
 		{@attach findable}
 		class={cn(
 			'-my-1 min-h-0 min-w-0 overflow-x-clip py-1',

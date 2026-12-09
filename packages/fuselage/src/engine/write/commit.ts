@@ -3,7 +3,7 @@
 // audit receipt, every row image taken from the pieces' RETURNING.
 import type { Json } from '../../decl/values.ts';
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
-import type { ApprovalSnapshot } from '../../decl/access/policy.ts';
+import type { ApprovalSnapshot } from '../../protocol/approval-flow.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import type { DbBatch, Lock, Sql } from '@norbital-ai/host-api';
 import type { TenantDbShape } from '../db/tenant-db.ts';
@@ -67,7 +67,7 @@ export type Erasure =
 export type CommitApproval = {
 	readonly kind: 'approval';
 	readonly request_id: string;
-	readonly route: Extract<ApprovalSnapshot, { kind: 'steps' }>;
+	readonly route: ApprovalSnapshot;
 	readonly pieces: (c: Chain, held: string | null) => void;
 };
 export type CommitResubmit = {

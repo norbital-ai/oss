@@ -340,7 +340,7 @@ export const web_search_tool = (options: WebSearchToolOptions): HostTool => {
 		output: SEARCH_OUTPUT_JSON_SCHEMA,
 		caller: 'script',
 		read_only: true,
-		behavior: { data: true, web_results: true },
+		behavior: { data: true },
 		view: (raw) => ({
 			icon: 'lucide:search',
 			verb: 'Searched the web',

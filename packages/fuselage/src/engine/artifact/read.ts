@@ -1,6 +1,6 @@
 // A host's reading of the artifact, without the build toolchain: `@norbital-ai/fuselage/artifact`. `fuselage build`
 // writes what this reads (fuselage-cli's compiler/artifact/index.ts); `artifact.json` and `manifest.json` are decoded here, once.
-// Every read goes through Effect's `FileSystem` and `Path`: in a cell they are the host's artifact port, which resolves
+// Every read goes through Effect's `FileSystem` and `Path`: on a host they are its artifact port, which resolves
 // symlinks and refuses a path outside the release, so containment here is a check of the path's shape.
 import { sha256_hex } from '@norbital-ai/store';
 import { Effect, FileSystem, Path, Predicate, Result, Schema, Stream } from 'effect';
@@ -20,6 +20,7 @@ import { current } from '@norbital-ai/store';
 import { equal_json } from '@norbital-ai/store/kind';
 import { from_store } from '../../protocol/errors.ts';
 import { packLoader, type Pack, type PackSource, type SeedAsset } from '../write/pack.ts';
+import { boot_triggers } from '../runs/queue.ts';
 
 /** Schema of a release's `artifact.json`: its contract, handle, schema fingerprint, entries and recorded digests. */
 export const ArtifactJson = Schema.Struct({
@@ -150,8 +151,8 @@ const text = (path: string) => Effect.map(file(path), (b) => new TextDecoder().d
 
 /**
  * Activation's reading of an artifact: refuses a contract this engine does not implement, an `artifact.json` or
- * `manifest.json` that does not decode (`ManifestInvalid`), a manifest whose schema is not the one recorded, and
- * any file whose digest is not the recorded one — the manifest, the guest, the client tree, and through
+ * `manifest.json` that does not decode (`ManifestInvalid`), a trigger that cannot run, a manifest whose schema is not the
+ * one recorded, and any file whose digest is not the recorded one — the manifest, the guest, the client tree, and through
  * `hash` the assets, skills and workspace source.
  */
 export const read_artifact = Effect.fn('fuselage.readArtifact')(function* (
@@ -188,6 +189,7 @@ export const read_artifact = Effect.fn('fuselage.readArtifact')(function* (
 			decode_manifest
 		)
 	);
+	yield* boot_triggers(manifest);
 	const migrations = yield* read_migrations(join(dir, 'migrations'));
 	yield* current(migrations.snapshot, migration_schema(manifest)).pipe(Effect.mapError(from_store));
 	if (fingerprint(schema_slice(manifest)) !== artifact.schema)
@@ -499,7 +501,7 @@ export const pack_asset_loader = Effect.fn('fuselage.packAssetLoader')(function*
 			return 'more' as const;
 		}
 		const { pending, keys } = phase;
-		// Bound both requests and retained media in a Cell entry; a larger single asset still runs alone.
+		// Bound both requests and retained media in one host entry; a larger single asset still runs alone.
 		const batch: SeedFile[] = [];
 		let bytes = 0;
 		while (batch.length < 4) {

@@ -33,6 +33,44 @@ it('keeps the primary tab targeted when its page mounts nested metrics tabs', ()
 	}
 });
 
+it('points at what a hidden landmark folded into, and at the landmark itself wherever it shows', () => {
+	const root = document.createElement('div');
+	root.innerHTML = `
+		<button id="scope">Scope</button>
+		<div hidden data-folded-into="scope">
+			<button id="details">Details</button>
+			<div hidden data-folded-into="details"><div data-picker>Picker</div></div>
+		</div>
+		<div hidden><div data-own>Hidden by the page</div></div>`;
+	document.body.append(root);
+	const find = (selector: string) => {
+		const found = root.querySelector<HTMLElement>(selector);
+		if (found === null) throw new Error(selector);
+		return found;
+	};
+	const ends = [
+		tourAnchor('picker')(find('[data-picker]')),
+		tourAnchor('own')(find('[data-own]'))
+	];
+	try {
+		// a fold in a fold: the outer control is the one on screen
+		expect(resolveLandmark('picker')?.id).toBe('scope');
+		expect(resolveLandmark('own')).toBeNull();
+		const second = document.createElement('div');
+		second.textContent = 'Picker';
+		root.append(second);
+		ends.push(tourAnchor('picker')(second));
+		expect(resolveLandmark('picker')).toBe(second);
+		second.hidden = true;
+		expect(resolveLandmark('picker')?.id).toBe('scope');
+		for (const fold of root.querySelectorAll<HTMLElement>('[data-folded-into]')) fold.hidden = false;
+		expect(resolveLandmark('picker')).toBe(find('[data-picker]'));
+	} finally {
+		for (const end of ends) end?.();
+		root.remove();
+	}
+});
+
 type Plan =
 	| { outcome: 'route' }
 	| { outcome: 'workaround'; note: string }

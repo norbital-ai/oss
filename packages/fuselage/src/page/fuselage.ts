@@ -39,7 +39,7 @@ import {
 	type PermissionScope,
 	type RecordPermissions
 } from '../protocol/record-contracts.ts';
-import { ApprovalViewSchema } from '../protocol/approval-view.ts';
+import { ApprovalDecided, ApprovalViewSchema } from '../protocol/approval-view.ts';
 import {
 	HEADERS,
 	PATHS,
@@ -1643,7 +1643,13 @@ export const create_fuselage = (config: FuselageConfig) =>
 						decision: 'approve' | 'reject' | 'request_changes' | 'withdraw';
 						reason?: string;
 					}
-				) => command('approvals.decide', { request_id, ...decision }),
+				) =>
+					Effect.gen(function* () {
+						const outcome = yield* command('approvals.decide', { request_id, ...decision });
+						return outcome.kind === 'committed'
+							? { ...outcome, output: yield* declared(() => ApprovalDecided, outcome.output) }
+							: outcome;
+					}),
 				get: (request_id: string) =>
 					getValue(
 						`${PATHS.approval}?id=${encodeURIComponent(request_id)}`,

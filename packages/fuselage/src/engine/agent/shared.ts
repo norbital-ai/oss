@@ -131,7 +131,7 @@ export type AgentConfig = AgentPorts & {
 		readonly [modelClass: string]: number;
 	};
 	wall_ms?: number;
-	/** Host-provided TypeScript + AST static linter for Code Mode scripts (keeps `typescript` outside the cell bundle). */
+	/** The release's TypeScript + AST static linter for Code Mode scripts. */
 	codeModeLinter?: CodeModeScriptLinter;
 	/** The host's `AgentPorts.turns`: told how many turns run, it keeps the generation open while any does. */
 	turns?: (running: number) => void;

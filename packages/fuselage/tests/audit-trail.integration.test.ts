@@ -1,16 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
 import { expect, it } from '@effect/vitest';
-import { Context, Effect, Layer, Schema } from 'effect';
+import { Context, Effect, Layer, Result, Schema } from 'effect';
 import { Audit, audit_from_abi } from '../src/engine/audit.ts';
 import { recoverAudit } from '../src/engine/audit-operation.ts';
 import { prune_history, read_histories } from '../src/engine/query/history.ts';
 import { TestDb } from '../../fuselage-cli/src/test/database.ts';
-import { Callables } from '../src/engine/services.ts';
+import { Automations, Callables } from '../src/engine/services.ts';
 import { TestWorkspace, memory_audit } from '../../fuselage-cli/src/test/index.ts';
+import { program } from '../../fuselage-cli/src/test/guest.ts';
 import type { AuditPort } from '@norbital-ai/host-api';
 import type { Authority } from '../src/engine/contracts.ts';
-import { layered, type EngineManifest } from '../src/engine/manifest.ts';
+import { decode_projected_manifest, layered, type EngineManifest } from '../src/engine/manifest.ts';
 import { manifest as base } from './write-fixture.ts';
 import { one_act } from './support/act-one.ts';
 
@@ -76,6 +77,47 @@ it.live('an impersonated write keeps the original admin, effective identity and 
 			acting_as: { kind: 'member', id: f.admin.actor.kind === 'member' ? f.admin.actor.id : '' },
 			preview: { by: 'original-admin', impersonate: true }
 		} });
+	}))
+);
+
+it.live("a call's writes are audited as whoever called it, each of them, beside the run that wrote", () =>
+	Effect.scoped(Effect.gen(function* () {
+		const store = memory_audit();
+		const guest = yield* program(`export default {
+	automation: { file: { body: function* (input, ctx) {
+		yield* ctx.act({ 'items.create': [{ title: input.title }] });
+		yield* ctx.act({ 'items.create': [{ title: input.title + ' again' }] });
+		return 'filed';
+	} } }
+};`);
+		const called = Result.getOrThrow(decode_projected_manifest({
+			workspace: { tz: 'UTC', locale: 'en' },
+			models: { items: { description: 'Item', record_label: 'record.title', fields: { title: { kind: 'text' } } } },
+			relationships: {},
+			exposures: { items: { outputs: { default: { items: { fields: 'all' } } }, create: { columns: { items: ['title'] } } } },
+			integrations: {},
+			policies: { filer: { description: 'Files items', grants: { items: { create: { columns: { items: ['title'] } } } } } },
+			automations: { file: {
+				mode: 'call', description: 'File an item', input: { title: { kind: 'text' } }, output: { kind: 'text' }, policies: ['filer']
+			} },
+			mcp: {}, custom_fields: {}, agent: { skills: {} }, apps: {}
+		}));
+		const context = yield* Layer.build(TestWorkspace.layer({
+			manifest: called, guest, ports: audit_from_abi(store.port).pipe(Layer.provide(NodeCrypto.layer))
+		}));
+		const t = Context.get(context, TestWorkspace);
+		const { authority } = yield* t.as(t.admin);
+		const now = t.clock.now();
+		expect(yield* Context.get(context, Automations).call({
+			automation: 'file', input: { title: 'Lock' }, authority, bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
+		})).toMatchObject({ kind: 'committed', output: 'filed' });
+		const prepared = [...store.records.values()].filter(record => record.status === 'prepared');
+		const admin = { kind: 'member', id: authority.actor.kind === 'member' ? authority.actor.id : '' };
+		expect(prepared).toMatchObject(['Lock', 'Lock again'].map((title) => ({
+			action: 'items.create', actor: admin, payload: {
+				request: [{ model: 'items', verb: 'create', input: [{ title }] }], acting_as: { kind: 'system' }, automation: 'file'
+			}
+		})));
 	}))
 );
 

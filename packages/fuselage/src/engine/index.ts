@@ -36,8 +36,7 @@ export { read_pack, read_pack_source, type PackJson } from './write/pack.ts';
 // ── exports: callables ──
 export { size_bytes } from './callables/upload.ts';
 // ── exports: schema & migrations ──
-export { read_applied } from './schema/plan.ts';
-export { plan } from './schema/plan-full.ts';
+export { plan, read_applied } from './schema/plan.ts';
 export {
 	apply_migrations,
 	MigrationBundleSchema,

@@ -17,6 +17,7 @@ import { catalog_for, exposure_of, exposed_field, q, DEFAULT_OUTPUT, SYSTEM_COLU
 import { grant_sql, canonical } from '@norbital-ai/store';
 import { resolverOf } from './reader.ts';
 import { open_sql } from '../approvals/sql.ts';
+import { ApprovalStatus } from '../../protocol/approval-view.ts';
 import { acknowledgements } from '../audit-retention.ts';
 import { from_store } from '../../protocol/errors.ts';
 import {
@@ -49,7 +50,7 @@ const HistoryRows = Schema.Array(
 		}),
 		changes: Schema.Record(Schema.String, Schema.Json),
 		request: Schema.NullOr(Schema.String),
-		request_state: Schema.NullOr(Schema.String)
+		request_status: Schema.NullOr(ApprovalStatus)
 	})
 );
 /**
@@ -80,7 +81,7 @@ const HISTORY = `WITH target AS (SELECT t.n, t.id, t.instant, CASE WHEN t.reques
 					ELSE jsonb_build_object('start',to_char(lower((e.value #>> '{}')::tstzrange) AT TIME ZONE 'UTC',${ISO}),
 						'end',to_char(upper((e.value #>> '{}')::tstzrange) AT TIME ZONE 'UTC',${ISO})) END
 				ELSE e.value END),'{}'::jsonb) FROM jsonb_each(h.sanitised) e) AS changes,
-			h.request::text AS request, ap.state AS request_state
+			h.request::text AS request, ap.state AS request_status
 			FROM visible h LEFT JOIN fus_approvals ap ON ap.id = h.request LEFT JOIN fus_history_schema s ON s.id::text=h.meta->>'schema'
 		WHERE (h.sanitised<>'{}'::jsonb OR h.cause='erased' OR h.changes='{}'::jsonb) AND (h.cut_at IS NULL OR h.at<=h.cut_at)
 			AND (h.cut IS NULL OR h.revision<=h.cut) ORDER BY h.n, h.revision`;
@@ -203,7 +204,7 @@ const fold = Effect.fnUntraced(function* (
 			/** The approval request this revision belongs to: its provisional change, a reviewer's edit, or its rollback. */
 			approval:
 				row.request !== null
-					? { request: row.request, state: row.request_state }
+					? { request: row.request, status: row.request_status }
 					: null,
 			changed,
 			schema_version: version.id,

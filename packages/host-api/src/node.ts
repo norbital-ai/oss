@@ -1,6 +1,5 @@
 // `@norbital-ai/host-api/node`: the Node-only parts of the contract — signed host operations —
 // and the one Node implementation of the ports every host (Colony, fuselage-server, fuselage-cli) supplies.
-// Nothing here enters the cell bundle.
 export {
 	OP_HEADERS,
 	OP_WINDOW_MS,
@@ -59,7 +58,7 @@ export {
 	type LangDiagnostic,
 	type LangPosition
 } from './node/typing/workspace.ts';
-export { cell_api, cell_version, esm_api, esm_api_v3, esm_api_v4, vm_cell, type VmCell } from './node/cell.ts';
+export { host_api_v2, host_api_v3, host_api_v4, host_api_version } from './node/host-api.ts';
 export { cron_clock } from './node/cron-clock.ts';
 export { node_guests, type NodeGuestsOptions } from './node/guests.ts';
 export { HOST_FILE, host_file_of, host_module, load_host } from './node/host-file.ts';

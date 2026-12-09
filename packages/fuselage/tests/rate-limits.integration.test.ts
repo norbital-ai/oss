@@ -226,9 +226,12 @@ layer(workspace)('rate limits over HTTP', (it) => {
 						},
 						retry_after: expect.stringMatching(/^[1-9]\d*$/)
 					});
-					// filter.describe draws on the same agent bucket
+					// describing a filter draws on the same agent bucket
 					expect(
-						(yield* act(cookie, 'filter.describe', { model: 'notes', text: 'recent' })).status
+						(yield* send('/__fuselage/filter/describe', {
+							headers: { cookie },
+							body: { model: 'notes', text: 'recent' }
+						})).answer.status
 					).toBe(429);
 				})
 		);

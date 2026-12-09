@@ -98,11 +98,11 @@ const approvalView = (request: Partial<ApprovalView> & { id: string }): Approval
 	at: '2026-09-01T00:00:00Z',
 	status: 'Pending',
 	step: 0,
-	steps: [{ name: 'Review', teams: ['reviewers'], users: [] }],
+	steps: [{ name: 'Review', teams: ['reviewers'], users: [], required: 1 }],
 	superseded_by: [],
 	team_names: {},
 	user_names: {},
-	requestor: { ref: 'u1', name: 'Ada' },
+	requester: { ref: 'u1', name: 'Ada' },
 	log: [],
 	records: [{ model: 'jobs', id: 'j1', op: 'update' }],
 	moves: [],
@@ -1295,6 +1295,50 @@ it.live('a custom create keeps one native submit label and preserves local and i
 	})
 );
 
+it.live('a view that creates its own way owns the footer: one button, ⌘S too, and the record’s own create is never sent', () =>
+	browser(async () => {
+		const created = {
+			jobs: { ...catalog.jobs, create: { columns: ['title', 'crew'] } }
+		};
+		const fixture = await fake(null);
+		const booked: string[] = [];
+		const target = await showFooter(fixture, {
+			mode: 'create',
+			catalog: created,
+			create: { label: 'Book', run: () => booked.push('book') }
+		});
+		await represented(target);
+		const buttons = () => [...nativeFooter(target).querySelectorAll('button')].map((button) => textOf(button).trim());
+		const save = () =>
+			target.dispatchEvent(
+				new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true })
+			);
+		assert.deepEqual(buttons(), ['Native action', 'Book']);
+		element<HTMLButtonElement>(nativeFooter(target), '[data-record-save]').click();
+		assert.deepEqual(booked, ['book']);
+		save();
+		await settle();
+		assert.deepEqual(booked, ['book', 'book']);
+		assert.equal(fixture.calls.acts.length, 0);
+
+		const waiting = await showFooter(fixture, {
+			mode: 'create',
+			catalog: created,
+			create: { label: 'Book', pending: true, run: () => booked.push('again') }
+		});
+		await represented(waiting);
+		assert.equal(element<HTMLButtonElement>(waiting, '[data-record-foot] [data-record-save]').disabled, true);
+
+		// a choice before the form: nothing to create yet
+		const choosing = await showFooter(fixture, { mode: 'create', catalog: created, create: false });
+		await represented(choosing);
+		assert.equal(choosing.querySelector('[data-record-foot] [data-record-save]'), null);
+		save();
+		await settle();
+		assert.equal(fixture.calls.acts.length, 0);
+	})
+);
+
 it.live('a record its rejected create removed keeps its label, its outcome and no approval badge', () =>
 	browser(async () => {
 		const { target } = await show(null, catalog, undefined, undefined, [
@@ -1373,7 +1417,7 @@ it.live('Withdraw clears the header badge at once, in a represented record too, 
 		let status: ApprovalView['status'] = 'Pending';
 		const fixture = await fake({
 			...LIVE,
-			$approval: { request_id: 'mine', state: 'Pending', step: 0, steps: [{ name: 'Review', teams: ['reviewers'], users: [] }], requested_by: 'Ada' }
+			$approval: { request_id: 'mine', status: 'Pending', step: 0, steps: [{ name: 'Review', teams: ['reviewers'], users: [], required: 1 }], requester: 'Ada' }
 		});
 		fixture.script.approval = () => [
 			approvalView({ id: 'mine', status, mine: true, moves: status === 'Pending' ? [{ decision: 'withdraw', reason: 'optional' }] : [] })
@@ -1413,7 +1457,7 @@ it.live('record history lists a request for changes and says where a request sta
 				],
 				() =>
 					HISTORY.map((entry) =>
-						entry.revision === 3 ? { ...entry, approval: { request: 'asked', state: 'Pending' } } : entry
+						entry.revision === 3 ? { ...entry, approval: { request: 'asked', status: 'Pending' } } : entry
 					)
 			)
 		);
@@ -1440,8 +1484,8 @@ it.live('record history weaves current and future approval steps above the curre
 						status: 'Pending',
 						step: 0,
 						steps: [
-							{ name: 'Treasury review', teams: ['treasury'], users: [] },
-							{ name: 'CFO sign-off', teams: [], users: ['u2'] }
+							{ name: 'Treasury review', teams: ['treasury'], users: [], required: 1 },
+							{ name: 'CFO sign-off', teams: [], users: ['u2'], required: 1 }
 						],
 						team_names: { treasury: 'Treasury' },
 						user_names: { u2: 'Lee' },
@@ -1477,7 +1521,7 @@ it.live('under approval: viewer without approval access sees only the footer sea
 		const sealed = await show(
 			{
 				...LIVE,
-				$approval: { request_id: 'r1', state: 'Pending', step: 0, steps: [{ name: 'Review', teams: ['reviewers'], users: [] }], requested_by: 'Ada' }
+				$approval: { request_id: 'r1', status: 'Pending', step: 0, steps: [{ name: 'Review', teams: ['reviewers'], users: [], required: 1 }], requester: 'Ada' }
 			},
 			catalog,
 			undefined,
@@ -1493,7 +1537,7 @@ it.live('under approval: viewer without approval access sees only the footer sea
 		const readonlyViewer = await show(
 			{
 				...LIVE,
-				$approval: { request_id: 'r1', state: 'Pending', step: 0, steps: [{ name: 'Review', teams: ['reviewers'], users: [] }], requested_by: 'Ada' }
+				$approval: { request_id: 'r1', status: 'Pending', step: 0, steps: [{ name: 'Review', teams: ['reviewers'], users: [], required: 1 }], requester: 'Ada' }
 			},
 			readonlyCat,
 			undefined,
@@ -1509,7 +1553,7 @@ it.live('under approval: viewer without approval access sees only the footer sea
 		const approver = await show(
 			{
 				...LIVE,
-				$approval: { request_id: 'r1', state: 'Pending', step: 0, steps: [{ name: 'Review', teams: ['reviewers'], users: [] }], requested_by: 'Ada' }
+				$approval: { request_id: 'r1', status: 'Pending', step: 0, steps: [{ name: 'Review', teams: ['reviewers'], users: [], required: 1 }], requester: 'Ada' }
 			},
 			catalog,
 			undefined,
@@ -1604,7 +1648,7 @@ it.live('a live push on the open record updates fields, the Under approval badge
 			...LIVE,
 			revision: 4,
 			title: 'Extracted & held',
-			$approval: { request_id: 'r2', state: 'Pending', step: 0, steps: [{ name: 'Finance', teams: ['finance'], users: [] }], requested_by: 'System' }
+			$approval: { request_id: 'r2', status: 'Pending', step: 0, steps: [{ name: 'Finance', teams: ['finance'], users: [], required: 1 }], requester: 'System' }
 		};
 		approvals = [approvalView({
 			id: 'r2',

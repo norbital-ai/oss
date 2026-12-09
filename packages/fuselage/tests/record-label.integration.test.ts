@@ -71,7 +71,7 @@ const EntryPage = Schema.Struct({
 });
 const ApprovalPage = Schema.Struct({
 	approval_request: Schema.Struct({
-		rows: Schema.Array(Schema.Struct({ id: Schema.String, collection_name: Schema.String, $label: Schema.String }))
+		rows: Schema.Array(Schema.Struct({ id: Schema.String, model: Schema.String, $label: Schema.String }))
 	})
 });
 const PublicPage = Schema.Struct({
@@ -124,16 +124,16 @@ layer(TestWorkspace.layer({ manifest }), { excludeTestServices: true })(
 					const request = randomUUID();
 					yield* t.db.write({
 						text: `INSERT INTO approval_request
-						(id, collection_name, record_id, action, status, step, steps, step_names, approver_teams, approver_users, superseder_teams, created_at)
-						VALUES ($1, 'entries', $2, 'update', 'APPROVED', 0, 1, '[]', '[]', '[]', '[]', now())`,
+						(id, model, record, action, requester, status, step, steps, step_names, approver_teams, approver_users, superseder_teams, created_at)
+						VALUES ($1, 'entries', $2, 'update', 'ada', 'Approved', 0, 1, '[]', '[]', '[]', '[]', now())`,
 						params: [request, id]
 					});
 					const approvalSearch = (text: string, caller = admin) =>
 						caller.query(
-							{ approval_request: { search: text, fields: ['collection_name'] } }
+							{ approval_request: { search: text, fields: ['model'] } }
 						).pipe(Effect.flatMap(Schema.decodeUnknownEffect(ApprovalPage)));
 					expect((yield* approvalSearch('Lovelace')).approval_request.rows).toEqual([
-						{ id: request, collection_name: 'entries', $label: 'PERSON P-0001 · Ada Lovelace' }
+						{ id: request, model: 'entries', $label: 'PERSON P-0001 · Ada Lovelace' }
 					]);
 					expect((yield* search('PERSON')).entries.rows).toMatchObject([
 						{ id, display_name: 'Ada Lovelace' }
@@ -148,7 +148,7 @@ layer(TestWorkspace.layer({ manifest }), { excludeTestServices: true })(
 					yield* act('update', [{ target: id, set: { last_name: 'Byron' } }]);
 					expect((yield* approvalSearch('Lovelace')).approval_request.rows).toEqual([]);
 					expect((yield* approvalSearch('Byron')).approval_request.rows).toEqual([
-						{ id: request, collection_name: 'entries', $label: 'PERSON P-0001 · Ada Byron' }
+						{ id: request, model: 'entries', $label: 'PERSON P-0001 · Ada Byron' }
 					]);
 					expect((yield* search('Lovelace')).entries.rows).toEqual([]);
 					expect((yield* search('PERSON Byron')).entries.rows).toMatchObject([
@@ -162,7 +162,7 @@ layer(TestWorkspace.layer({ manifest }), { excludeTestServices: true })(
 					expect(
 						(yield* approvalSearch('Byron', yield* t.as(t.member(['directory'])))).approval_request.rows
 					).toEqual([
-						{ id: request, collection_name: 'entries', $label: 'PERSON P-0001 · Ada Byron' }
+						{ id: request, model: 'entries', $label: 'PERSON P-0001 · Ada Byron' }
 					]);
 					expect((yield* exposure(manifest, publicReader.authority)).entries?.record_label).toBeUndefined();
 					expect((yield* exposure(manifest, publicReader.authority)).entries?.label).toEqual([]);

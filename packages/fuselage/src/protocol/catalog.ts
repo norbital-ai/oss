@@ -109,7 +109,7 @@ export function catalog(m: EngineManifest): Catalog {
 					: {
 							approval_request: {
 								...requests,
-								label_link: { model: 'collection_name', record: 'record_id', targets: labelled }
+								label_link: { model: 'model', record: 'record', targets: labelled }
 							}
 						})
 			}

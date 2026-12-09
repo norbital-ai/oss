@@ -1,6 +1,9 @@
 import './dom.ts';
 import assert from 'node:assert/strict';
+import { Deferred, Effect, Layer, ManagedRuntime } from 'effect';
+import { SvelteMap } from 'svelte/reactivity';
 import { afterEach, it, vi } from 'vitest';
+import { mount_edge } from '../src/effect/index.ts';
 
 const { flushSync, mount, unmount } = await import('svelte');
 const { default: PdfPreview } = await import('../src/media/PdfPreview.svelte');
@@ -81,5 +84,64 @@ it('renders loading, error, empty, and direct url states cleanly', async () => {
 			await unmount(app);
 			target.remove();
 		}
+	}
+});
+
+it('renders its source: a wait, then the pages; a new source drops the render before it, and a failure says why', async () => {
+	const saved: Blob[] = [];
+	let seq = 0;
+	vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+		assert.ok(blob instanceof Blob);
+		saved.push(blob);
+		return `blob:pdf-${++seq}`;
+	});
+	vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+	const closeEdge = mount_edge(ManagedRuntime.make(Layer.empty));
+	const props = new SvelteMap<'source', Effect.Effect<Uint8Array, Error> | null>([['source', null]]);
+	const target = document.body.appendChild(document.createElement('div'));
+	const app = mount(PdfPreview, {
+		target,
+		props: {
+			get source() {
+				return props.get('source');
+			}
+		}
+	});
+	const settle = async () => {
+		for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+		flushSync();
+	};
+	const has = (selector: string) => target.querySelector(selector) !== null;
+	try {
+		// what it renders from is still loading
+		await settle();
+		assert.ok(has('[data-pdf-loading]'));
+
+		const slow = Deferred.makeUnsafe<Uint8Array>();
+		let dropped = false;
+		props.set(
+			'source',
+			Deferred.await(slow).pipe(Effect.onInterrupt(() => Effect.sync(() => void (dropped = true))))
+		);
+		await settle();
+		assert.ok(has('[data-pdf-loading]'));
+
+		props.set('source', Effect.succeed(new Uint8Array([2])));
+		await settle();
+		assert.equal(dropped, true);
+		Deferred.doneUnsafe(slow, Effect.succeed(new Uint8Array([1, 1])));
+		await settle();
+		assert.equal(target.querySelector<HTMLIFrameElement>('[data-pdf-frame]')?.src, 'blob:pdf-1');
+		assert.deepEqual(saved.map((blob) => blob.size), [1]);
+		assert.equal(target.querySelector<HTMLButtonElement>('[data-pdf-download]')?.disabled, false);
+
+		props.set('source', Effect.fail(new Error('No layout is published')));
+		await settle();
+		assert.ok(target.querySelector('[data-read="error"]')?.textContent?.includes('No layout is published'));
+		assert.equal(target.querySelector<HTMLButtonElement>('[data-pdf-download]')?.disabled, true);
+	} finally {
+		await unmount(app);
+		await closeEdge();
+		target.remove();
 	}
 });

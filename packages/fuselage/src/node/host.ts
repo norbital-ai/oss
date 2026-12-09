@@ -1,6 +1,6 @@
 // `fuselage dev --host`'s in-process host: one release served over a host file's facilities through this
 // release's own HOST_API: integration links, activation, deadline wakes and the cron clock. fuselage-server makes the same
-// calls on a release's cell.
+// calls on the release a workspace pins.
 import { Deferred, Effect, FiberSet, Option, Result, Schema } from 'effect';
 import {
 	type ActiveWorkspace,
@@ -114,6 +114,8 @@ export const serve_release = Effect.fn('fuselage.serve_release')(function* (opti
 				{
 					facilities,
 					scope: options.scope,
+					// the host file's one database, which nothing here forks or restores
+					epoch: '',
 					release,
 					public_url,
 					guests: options.guests,

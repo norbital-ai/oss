@@ -190,6 +190,24 @@ it('filters tenant controls and metrics using the member’s actual grants', () 
 			}
 		})
 	).toContain('page:/app/time#import');
+	// the view's own actions-menu landmark is the step that opens the menu, however the page orders them
+	const declared: typeof access.nav = [
+		{
+			kind: 'app', icon: 'clock', name: 'time', title: 'Time', description: 'Time tracking', href: '/app/time',
+			pages: [{
+				name: 'time', title: 'Work', href: '/app/time',
+				landmarks: {
+					import: { label: 'Import spreadsheet', model: 'entry', access: 'read', toolbar: 'roster' },
+					'roster:actions': { label: 'Roster actions', model: 'entry', access: 'read' }
+				}
+			}]
+		}
+	];
+	const menu = tourTargets({ ...access, nav: declared }).filter((t) => t.id.startsWith('page:/app/time#'));
+	expect(menu.map(({ id, label, parent }) => ({ id, label, parent }))).toEqual([
+		{ id: 'page:/app/time#roster:actions', label: 'Roster actions', parent: 'page:/app/time' },
+		{ id: 'page:/app/time#import', label: 'Import spreadsheet', parent: 'page:/app/time#roster:actions' }
+	]);
 });
 
 it('admits each of the four outcomes only in its own strict shape and rejects contradictory payloads', () => {

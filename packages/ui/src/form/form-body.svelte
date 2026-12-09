@@ -13,6 +13,7 @@
 	import { draftKey, locked, type FormSpec, type Row } from './draft.js';
 	import Field from './field.svelte';
 	import Grid from '../layout/grid.svelte';
+	import { follow_run } from '../runs/follow.js';
 	import RunStatus from '../runs/RunStatus.svelte';
 	import Section, { groupSections } from './section.svelte';
 	import { fuselage_of } from '../client/context.js';
@@ -144,6 +145,12 @@
 			else if (permission !== undefined) form.capabilities = permission;
 		}
 	);
+	// the form may close before its start is admitted, so this receiver is never dropped and keeps the ctx it began with
+	const page = untrack(() => ctx);
+	if (!matching)
+		form.on_outcome((outcome) => {
+			if (outcome.kind === 'committed' && form.run !== null) follow_run(page, form.run);
+		});
 	onDestroy(form.on_outcome((outcome) => on_outcome?.(outcome)));
 	onDestroy(form.on_reset(() => on_reset?.()));
 	onDestroy(

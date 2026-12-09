@@ -29,6 +29,16 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		icon?: string;
 		keep_alive?: true;
 	};
+	/** How a view creates its own way: the footer's one button, which ⌘S presses too. */
+	export type RecordCreate = {
+		/** The button's words. */
+		label: string;
+		/** Not ready to create yet. */
+		disabled?: boolean;
+		/** Creating now (`use_act`'s `pending`). */
+		pending?: boolean;
+		run(): void;
+	};
 	/** The props of `RecordShell`, typed by the model `of`. */
 	type RecordShellProps<C extends ModelKey = ModelKey> = {
 		/** The page context (`ctx`), passed whole. */
@@ -82,6 +92,12 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		actions?: Snippet;
 		/** Beside the label in the chrome (e.g. a timeline trigger). */
 		trailing?: Snippet;
+		/**
+		 * Create mode: how the view creates, where that is not the model's own create (an automation that books), in place
+		 * of the footer's Clear and Create. `false`: nothing to create yet (a choice before the form). The record's own
+		 * draft is then never sent.
+		 */
+		create?: RecordCreate | false;
 		/** Beside Edit / Save in the footer (lifecycle actions: promote, transfer, terminate). */
 		footer_actions?: Snippet;
 		/**
@@ -211,6 +227,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		actions,
 		trailing,
 		footer,
+		create,
 		footer_actions,
 		tabs = [],
 		history: historyOptions,
@@ -248,6 +265,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		readonly eyebrow: string | null;
 		readonly name: string;
 		readonly auto_save: number | null;
+		readonly create: RecordCreate | false | undefined;
 	};
 	type FormSubmit = {
 		readonly label: string | undefined;
@@ -582,7 +600,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		if (inherited !== undefined) return null;
 		void latest;
 		void held?.request_id;
-		void held?.state;
+		void held?.status;
 		void held?.step;
 		if (submittedId !== null)
 			return fuselage.approvals
@@ -624,7 +642,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	// the badge: the requests once they are read (a decision refetches them), the row's `$approval` only until then
 	const openState = $derived(
 		requests.current === undefined
-			? (held?.state ?? null)
+			? (held?.status ?? null)
 			: openRequest === null
 				? null
 				: openRequest.status === 'ChangesRequested'
@@ -702,6 +720,9 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		},
 		get auto_save() {
 			return resolveAutoSave(auto_save);
+		},
+		get create() {
+			return create;
 		}
 	};
 	changes(
@@ -1174,25 +1195,30 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	});
 	const noRuns = $derived(runs.every((r) => runCounts[r.automation] === 0));
 
+	/** The view's own create, its representation's say first; `undefined`: the record's draft is what is sent. */
+	const creates = $derived(mode === 'create' ? (decoration?.create ?? create) : undefined);
 	if (framed) {
 		create_shortcuts(() => [
 			{
 				keys: 'mod+s',
 				allow_in_input: true,
 				enabled: () =>
-					controller !== null &&
-					(controller.mode === 'edit' || controller.mode === 'create') &&
-					shownPast === null &&
-					viewing === null &&
-					controller.can_save &&
-					(controller.mode === 'create' || controller.dirty),
+					creates !== undefined
+						? creates !== false && !creates.disabled && !creates.pending
+						: controller !== null &&
+							(controller.mode === 'edit' || controller.mode === 'create') &&
+							shownPast === null &&
+							viewing === null &&
+							controller.can_save &&
+							(controller.mode === 'create' || controller.dirty),
 				handler: () => {
-					if (controller !== null) fork(controller.submit());
+					if (creates) creates.run();
+					else if (controller !== null) fork(controller.submit());
 				}
 			}
 		]);
 		register_shortcut_scope('record', 'Record', () => [
-			...(controller !== null && !controller.spec.readonly
+			...(creates !== false && controller !== null && !controller.spec.readonly
 				? [{ keys: 'mod+s', label: msg(fuselage, 'record.save') }]
 				: []),
 			...(aroundSheet !== undefined ? [{ keys: 'Escape', label: formText('close') }] : [])
@@ -1365,6 +1391,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	{@const formDisabled = formEntries.some((entry) => entry.writable && entry.disabled)}
 	{@const creating =
 		mode === 'create' &&
+		create === undefined &&
 		matches &&
 		target?.mode === 'create' &&
 		draft?.mode === 'create' &&
@@ -1499,6 +1526,15 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 					/>{/if}{saving}
 			</Button>
 		</div>
+	{:else if mode === 'create' && create}
+		<Button
+			disabled={create.disabled || create.pending}
+			aria-busy={create.pending}
+			onclick={() => create.run()}
+			data-record-save
+		>
+			{#if create.pending}<Icon icon="lucide:loader-circle" class="size-3.5 animate-spin" />{/if}{create.label}
+		</Button>
 	{:else if creating && draft !== null}
 		<div
 			class="inline-flex shrink-0 items-center gap-2"

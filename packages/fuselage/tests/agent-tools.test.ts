@@ -1,5 +1,6 @@
 // The agent catalogue over typed native ports: atomic writes, approvals, workspace search and run waits.
 import { memberCap, SYSTEM_AGENTS } from '../src/engine/agent/settings.ts';
+import { SYSTEM } from '../src/system/index.ts';
 import { createHash } from 'node:crypto';
 import { encode as encodePng } from 'fast-png';
 import { getEventListeners } from 'node:events';
@@ -1294,7 +1295,7 @@ describe('approval decisions', () => {
 					decide: (d) =>
 						Effect.sync(() => {
 							decided.push(d);
-							return { kind: 'decided', request_id: d.request_id, status: 'Approved' };
+							return { kind: 'decided', request_id: d.request_id, status: 'Approved', skipped: [] };
 						})
 				};
 				const input = { request_id: 'r1', decision: 'approve', reason: 'ok' };
@@ -1311,7 +1312,7 @@ describe('approval decisions', () => {
 						'decide',
 						input
 					)
-				).toEqual({ result: { kind: 'decided', request_id: 'r1', status: 'Approved' } });
+				).toEqual({ result: { kind: 'decided', request_id: 'r1', status: 'Approved', skipped: [] } });
 				expect(decided[0]).toMatchObject({
 					request_id: 'r1',
 					decision: 'approve',
@@ -1924,6 +1925,51 @@ describe('describe_workspace', () => {
 					'Nothing named sys_envoy that you can reach.'
 				);
 			})
+	);
+	it.effect("types only the models, columns and writes the engine takes from the actor", () =>
+		Effect.gen(function* () {
+			const all = layered(lab);
+			const types = (a: Authority) => workspaceTypes(all, workspaceScope(all, a, callablesFor(all, a), [])).decls;
+			const admin = types(
+				yield* compile_authority(all, { actor: member({ admin: true }).actor, admin: true, policies: [] }, 'a')
+			);
+			const person = types(
+				Effect.runSync(compile_authority(all, { actor: member().actor, admin: false, policies: ['matcher'] }, 'm'))
+			);
+			const named = (decls: string) =>
+				[...decls.matchAll(/^ {2}readonly "?(sys_\w+)/gm)].map((match) => match[1] ?? '');
+			for (const decls of [admin, person]) {
+				// every built-in model named is one of the built-in layer's
+				for (const model of named(decls)) expect(SYSTEM.models).toHaveProperty([model]);
+				expect(decls).not.toContain('$id');
+				// a delete names its row under `target`, as the engine decodes it
+				expect(decls).not.toMatch(/\.delete"\?: Array<[^\n]*\|/);
+			}
+			// a member writes no built-in model but their own name and preferences
+			expect(person).not.toMatch(/"sys_(team|envoy|envoy_channel|integration)\./);
+			expect(person).toMatch(/"sys_user\.update"\?: Array<[^\n]*set: \{ name\?: [^\n;]*; preferences\?: [^\n;]*; time_zone\?: [^\n;]* \} \}>;/);
+			// an administrator's write takes the columns the model declares, and no other
+			expect(admin).toMatch(/"sys_team\.create"\?: Array<\{ id\?: string; name\?: [^\n]*; parent\?: [^\n]*; policies\?: [^\n]* \}>;/);
+			expect(admin).toMatch(/"sys_team\.delete"\?: Array<\{ target: \{ id: string;/);
+			expect(admin).not.toMatch(/"sys_integration\.(create|update)"[^\n]*epoch/);
+		})
+	);
+	it.effect("types the children a grant writes through their parent", () =>
+		Effect.gen(function* () {
+			const nested: EngineManifest = {
+				...lab,
+				exposures: {
+					...lab.exposures,
+					trial: {
+						outputs: { default: { trial: { fields: 'all' }, 'trial.lines': { fields: 'all' } } },
+						create: { columns: { trial: ['code'], 'trial.lines': ['value'] } }
+					}
+				}
+			};
+			const a = yield* compile_authority(nested, { actor: member().actor, admin: false, policies: ['matcher'] }, 'm');
+			const { decls } = workspaceTypes(nested, workspaceScope(nested, a, callablesFor(nested, a), []));
+			expect(decls).toContain('readonly "trial.create"?: Array<{ id?: string; code?: string | null; lines?: any }>;');
+		})
 	);
 	it.effect('stays within the cap, naming the rest for a call with names', () =>
 		Effect.gen(function* () {
@@ -3761,7 +3807,6 @@ describe('confirmation coverage', () => {
 				as: null,
 				mode: null,
 				author: null,
-				about: null,
 				supersedes: null,
 				copied_from: null,
 				content: {

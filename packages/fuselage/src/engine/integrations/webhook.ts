@@ -2,7 +2,8 @@
 // verified deliveries retain the provider id or body digest for the integration inbox's durable deduplication.
 import { Option, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
-import { fromBase64, hmacSha256, timingSafeEqual, toBase64 } from '../crypto.ts';
+import { createHmac } from 'node:crypto';
+import { same_secret } from '../crypto.ts';
 import { sha256, to_hex } from '@norbital-ai/store';
 
 export type WebhookRequest = {
@@ -14,19 +15,11 @@ export type WebhookRequest = {
 type WebhookResponse = { status: number; body?: string };
 const TOLERANCE_S = 300;
 
-const utf8 = new TextEncoder();
-const same = (a: string, b: string): boolean => timingSafeEqual(utf8.encode(a), utf8.encode(b));
-const hmac = (key: string | Uint8Array, text: Uint8Array, encoding: 'hex' | 'base64') =>
-	(encoding === 'hex' ? to_hex : toBase64)(hmacSha256(key, text));
+/** The HMAC-SHA256 of `prefix` then `body`, the bytes a provider signs. */
+const hmac = (key: string | Uint8Array, prefix: string, body: Uint8Array, encoding: 'hex' | 'base64') =>
+	createHmac('sha256', key).update(prefix).update(body).digest(encoding);
 const fresh = (ts: string | undefined, now: number) =>
 	ts !== undefined && /^\d+$/.test(ts) && Math.abs(now / 1000 - Number(ts)) <= TOLERANCE_S;
-const cat = (prefix: string, body: Uint8Array) => {
-	const head = utf8.encode(prefix),
-		out = new Uint8Array(head.length + body.length);
-	out.set(head);
-	out.set(body, head.length);
-	return out;
-};
 
 /** The most of a delivery's body buffered before its signature is checked; past it, nothing more is read. */
 export const WEBHOOK_BYTES = 4 * 1024 * 1024;
@@ -89,16 +82,16 @@ export function verifySignature(
 		body = r.body;
 	switch (scheme) {
 		case 'bearer':
-			return same(h['authorization'] ?? '', `Bearer ${secret}`);
+			return same_secret(h['authorization'] ?? '', `Bearer ${secret}`);
 		case 'hmac-sha256':
-			return same((h['x-signature'] ?? '').replace(/^sha256=/, ''), hmac(secret, body, 'hex'));
+			return same_secret((h['x-signature'] ?? '').replace(/^sha256=/, ''), hmac(secret, '', body, 'hex'));
 		case 'meta':
-			return same(h['x-hub-signature-256'] ?? '', `sha256=${hmac(secret, body, 'hex')}`);
+			return same_secret(h['x-hub-signature-256'] ?? '', `sha256=${hmac(secret, '', body, 'hex')}`);
 		case 'slack': {
 			const ts = h['x-slack-request-timestamp'];
 			return (
 				fresh(ts, now) &&
-				same(h['x-slack-signature'] ?? '', `v0=${hmac(secret, cat(`v0:${ts}:`, body), 'hex')}`)
+				same_secret(h['x-slack-signature'] ?? '', `v0=${hmac(secret, `v0:${ts}:`, body, 'hex')}`)
 			);
 		}
 		case 'stripe': {
@@ -106,24 +99,21 @@ export function verifySignature(
 				.split(',')
 				.map((p) => p.split('='));
 			const t = parts.find(([k]) => k === 't')?.[1];
-			const want = hmac(secret, cat(`${t}.`, body), 'hex');
-			return fresh(t, now) && parts.some(([k, v]) => k === 'v1' && same(v ?? '', want));
+			const want = hmac(secret, `${t}.`, body, 'hex');
+			return fresh(t, now) && parts.some(([k, v]) => k === 'v1' && same_secret(v ?? '', want));
 		}
 		// Standard Webhooks: `webhook-*` headers, or Svix's `svix-*` (the same scheme under its first name)
 		case 'standard': {
 			const id = h['webhook-id'] ?? h['svix-id'],
 				ts = h['webhook-timestamp'] ?? h['svix-timestamp'];
-			const want = hmac(
-				fromBase64(secret.replace(/^whsec_/, '')),
-				cat(`${id}.${ts}.`, body),
-				'base64'
-			);
+			const key = Buffer.from(secret.replace(/^whsec_/, ''), 'base64');
+			const want = hmac(key, `${id}.${ts}.`, body, 'base64');
 			return (
 				id !== undefined &&
 				fresh(ts, now) &&
 				(h['webhook-signature'] ?? h['svix-signature'] ?? '')
 					.split(' ')
-					.some((s) => s.startsWith('v1,') && same(s.slice(3), want))
+					.some((s) => s.startsWith('v1,') && same_secret(s.slice(3), want))
 			);
 		}
 	}
@@ -146,7 +136,7 @@ export function verifiedWebhook(
 	// Meta's subscription check is a signed-less GET answered with its challenge
 	if (scheme === 'meta' && r.method === 'GET' && r.query?.['hub.mode'] === 'subscribe')
 		return {
-			answer: same(r.query['hub.verify_token'] ?? '', secret)
+			answer: same_secret(r.query['hub.verify_token'] ?? '', secret)
 				? { status: 200, body: r.query['hub.challenge'] ?? '' }
 				: { status: 401 }
 		};

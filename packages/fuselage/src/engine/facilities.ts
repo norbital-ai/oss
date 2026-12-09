@@ -18,7 +18,7 @@ import type { Json } from '../decl/values.ts';
 import { LIMITS, cross_failure, facility_wall_ms, type CrossAnswer } from './contracts.ts';
 import type { EngineManifest } from './manifest.ts';
 import { TenantDb, type TenantDbShape } from './db/tenant-db.ts';
-import { Ai, Browser, Convert, Files, Geo, Images, Transport, WebRead } from './ports.ts';
+import { Ai, Browser, Convert, Files, Geo, Images, WebRead } from './ports.ts';
 import { Decisions, Facilities, Manifest, type FacilityCall } from './services.ts';
 import { image_facts, image_jpeg } from './files/image.ts';
 import { size_bytes } from './callables/upload.ts';
@@ -272,17 +272,6 @@ export const previewPdf = Effect.fn('previewPdf')(function* (
 	return bytes;
 });
 
-const logged_transport = (
-	kind: string,
-	log: (line: string) => void
-): Transport['Service'] => ({
-	send: (message) =>
-		Effect.sync(() => {
-			const provider_id = uuidv7();
-			log(`[${kind}] ${JSON.stringify(message)}`);
-			return { provider_id };
-		})
-});
 type FacilityPorts = {
 	readonly db: TenantDbShape;
 	readonly manifest: EngineManifest;
@@ -644,8 +633,7 @@ export const FacilitiesLive = Layer.effect(
 				browser,
 				decisions
 			}),
-			fileLoader: file_loader(db, files),
-			loggedTransport: logged_transport
+			fileLoader: file_loader(db, files)
 		};
 	})
 );

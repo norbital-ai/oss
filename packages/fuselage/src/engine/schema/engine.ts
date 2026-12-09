@@ -4,7 +4,7 @@
 // re-asserted on every apply (`apply_migrations`) and never dropped; a private table may reference a system table, so they
 // render after the models (`schemaObjects`).
 import { MINOR_FN, literal, q, type SchemaObject, type SchemaSpec } from '@norbital-ai/store';
-import { AUDIT_FUNCTIONS } from './audit.ts';
+import { AUDIT_FUNCTIONS } from './audit-sql.ts';
 import {
 	HISTORY_SCHEMA_TABLES,
 	HISTORY_SCHEMA_REGISTER,
@@ -203,10 +203,8 @@ end $$`
 	{
 		name: 'fus_host_nonce',
 		rank: 'table',
-		why: 'host-operation replay nonces: a pruned key set',
-		sql: [
-			'create table if not exists fus_host_nonce (key text primary key, at timestamptz not null)'
-		]
+		why: 'nothing reads it: dropped from the databases an earlier release made it in, which it would otherwise leave adrift of their migrations',
+		sql: ['drop table if exists fus_host_nonce']
 	},
 	{
 		name: 'fus_credential',

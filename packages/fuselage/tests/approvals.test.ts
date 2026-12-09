@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest';
-import { Schema } from 'effect';
+import { Effect, Schema } from 'effect';
 import { Verdict } from '../src/decl/access/policy.ts';
 import type { Authority, EngineActor } from '../src/engine/contracts.ts';
 import {
@@ -35,15 +35,14 @@ const as = (id: string, team: string, admin = false): Authority => ({
 	actor: actor(id, team)
 });
 const request: Request = {
-	state: 'Pending',
+	status: 'Pending',
 	step: 0,
-	requestor: 'member:requester',
+	requester: 'member:requester',
 	user: 'requester',
 	route: {
-		kind: 'steps',
 		steps: [
-			{ name: 'Manager', teams: [], users: ['manager'] },
-			{ name: 'Finance', teams: ['finance'], users: [] }
+			{ name: 'Manager', teams: [], users: ['manager'], required: 1 },
+			{ name: 'Finance', teams: ['finance'], users: [], required: 1 }
 		],
 		superseded_by: ['leadership']
 	}
@@ -59,12 +58,12 @@ describe('approval flows', () => {
 	it('shows requesters their pending status with only withdraw, without exposing it to strangers', () => {
 		const row = {
 			id: 'request',
-			state: 'Pending',
+			status: 'Pending',
 			model: 'orders',
 			record: 'order',
 			action: 'update',
 			rows: 1,
-			requestor: 'member:requester',
+			requester: 'member:requester',
 			user: 'requester',
 			step: 0,
 			route: request.route,
@@ -73,8 +72,8 @@ describe('approval flows', () => {
 			label: null,
 			decided: false
 		};
-		for (const state of ['Pending', 'ChangesRequested']) {
-			const rows = [{ ...row, state }];
+		for (const status of ['Pending', 'ChangesRequested']) {
+			const rows = [{ ...row, status }];
 			expect(inboxRequests(rows, as('requester', 'staff'))).toMatchObject([
 				{
 					id: 'request',
@@ -90,26 +89,24 @@ describe('approval flows', () => {
 			{ id: 'request', mine: false, canDecide: true }
 		]);
 	});
-	it('decodes held approval steps and rejects malformed stored metadata', () => {
-		const held = {
-			request_id: 'request',
-			state: request.state,
-			step: request.step,
-			steps: request.route.steps,
-			by: 'Requester'
-		};
-		expect(rowApproval(held)).toEqual({
-			request_id: 'request',
-			state: 'Pending',
-			step: 0,
-			steps: request.route.steps,
-			requested_by: 'Requester'
-		});
-		expect(rowApproval({ ...held, steps: [] })).toBeUndefined();
-		expect(
-			rowApproval({ ...held, steps: [{ name: 'Manager', teams: [], users: [42] }] })
-		).toBeUndefined();
-	});
+	it.effect('decodes held approval steps and fails on malformed stored metadata, never reading it as free', () =>
+		Effect.gen(function* () {
+			const held = {
+				request_id: 'request',
+				status: request.status,
+				step: request.step,
+				steps: request.route.steps,
+				requester: 'Requester'
+			};
+			expect(yield* rowApproval(held)).toEqual(held);
+			for (const malformed of [
+				{ ...held, steps: [] },
+				{ ...held, steps: [{ name: 'Manager', teams: [], users: [42], required: 1 }] },
+				{ ...held, status: 'Approved' }
+			])
+				expect(yield* Effect.flip(rowApproval(malformed))).toMatchObject({ code: 'corrupt' });
+		})
+	);
 	it('snapshots literal steps and refuses an empty route', () => {
 		const verdict = Verdict.approve({
 			steps: [{ name: 'HR', teams: [team('finance')] }],
@@ -118,8 +115,7 @@ describe('approval flows', () => {
 		expect(Verdict.dataOf(verdict)).toEqual({
 			kind: 'approve',
 			flow: {
-				kind: 'steps',
-				steps: [{ name: 'HR', teams: ['finance'], users: [] }],
+				steps: [{ name: 'HR', teams: ['finance'], users: [], required: 1 }],
 				superseded_by: ['sales']
 			}
 		});
@@ -151,7 +147,7 @@ describe('approval flows', () => {
 			...request,
 			route: {
 				...request.route,
-				steps: [{ name: 'Peer review', teams: ['finance'], users: ['requester', 'manager'] }]
+				steps: [{ name: 'Peer review', teams: ['finance'], users: ['requester', 'manager'], required: 1 }]
 			}
 		};
 		for (const auth of [
@@ -174,7 +170,7 @@ describe('approval flows', () => {
 		expect(canApprove(mine, as('manager', 'staff'))).toBe(true);
 	});
 	it('keeps linked senders and previewing requesters out of review and inbox decisions', () => {
-		for (const r of [request, { ...request, requestor: 'envoy:sender' }]) {
+		for (const r of [request, { ...request, requester: 'envoy:sender' }]) {
 			for (const auth of [
 				as('requester', 'leadership', true),
 				{ ...as('manager', 'staff'), preview: { by: 'requester', team: null } }
@@ -183,7 +179,7 @@ describe('approval flows', () => {
 				expect(canSupersede(r, auth)).toBe(false);
 				// the requester's own identity alone withdraws: never a linked sender's member or a previewer
 				expect(decisionsFor('Pending', rolesOf(r, auth))).toEqual(
-					r.requestor === 'member:requester' && auth.preview === undefined
+					r.requester === 'member:requester' && auth.preview === undefined
 						? [{ decision: 'withdraw', reason: 'optional' }]
 						: []
 				);
@@ -192,17 +188,17 @@ describe('approval flows', () => {
 		const rows = [
 			{
 				id: 'request',
-				state: 'Pending',
+				status: 'Pending',
 				model: 'orders',
 				record: 'order',
 				action: 'update',
 				rows: 1,
-				requestor: request.requestor,
+				requester: request.requester,
 				user: request.user,
 				step: 0,
 				route: {
 					...request.route,
-					steps: [{ name: 'Peers', teams: ['finance'], users: ['requester'] }]
+					steps: [{ name: 'Peers', teams: ['finance'], users: ['requester'], required: 1 }]
 				},
 				at: '2026-10-25T00:00:00.000Z',
 				by: 'Requester',
@@ -232,23 +228,23 @@ describe('approval flows', () => {
 	it('advances one step and approves only after the final step', () => {
 		const roles = new Set(['approver'] as const);
 		expect(transition(request, 2, 'approve', roles, '')).toMatchObject({
-			next: { state: 'Pending', step: 1 }
+			next: { status: 'Pending', step: 1 }
 		});
-		expect(transition({ state: 'Pending', step: 1 }, 2, 'approve', roles, '')).toMatchObject({
-			next: { state: 'Approved', step: 1 }
+		expect(transition({ status: 'Pending', step: 1 }, 2, 'approve', roles, '')).toMatchObject({
+			next: { status: 'Approved', step: 1 }
 		});
 	});
 	it('resubmits only for the requester and resumes or restarts at the engine’s selected step', () => {
-		const changed = { ...request, state: 'ChangesRequested' as const, step: 1 };
+		const changed = { ...request, status: 'ChangesRequested' as const, step: 1 };
 		expect(
 			transition(changed, 2, 'resubmit', rolesOf(changed, as('manager', 'staff')), '')
 		).toMatchObject({ refused: 'forbidden' });
 		expect(
 			transition(changed, 2, 'resubmit', rolesOf(changed, as('requester', 'staff')), '', 1)
-		).toMatchObject({ next: { state: 'Pending', step: 1 } });
+		).toMatchObject({ next: { status: 'Pending', step: 1 } });
 		expect(
 			transition(changed, 2, 'resubmit', rolesOf(changed, as('requester', 'staff')), '', 0)
-		).toMatchObject({ next: { state: 'Pending', step: 0 } });
+		).toMatchObject({ next: { status: 'Pending', step: 0 } });
 		expect(sameFlow(request.route, { ...request.route, steps: [...request.route.steps] })).toBe(
 			true
 		);
@@ -256,7 +252,7 @@ describe('approval flows', () => {
 		expect(
 			sameFlow(request.route, {
 				...request.route,
-				steps: [{ name: 'Changed', teams: [], users: ['manager'] }]
+				steps: [{ name: 'Changed', teams: [], users: ['manager'], required: 1 }]
 			})
 		).toBe(false);
 	});
@@ -264,16 +260,16 @@ describe('approval flows', () => {
 		const roles = new Set(['approver'] as const);
 		for (const move of ['reject', 'request_changes'] as const)
 			expect(transition(request, 2, move, roles, '')).toMatchObject({ refused: 'reason' });
-		expect(transition({ state: 'Approved', step: 1 }, 2, 'reject', roles, 'No')).toMatchObject({
+		expect(transition({ status: 'Approved', step: 1 }, 2, 'reject', roles, 'No')).toMatchObject({
 			refused: 'invalidMove'
 		});
-		expect(participant({ ...request, state: 'Rejected' }, as('manager', 'staff'))).toBe(false);
+		expect(participant({ ...request, status: 'Rejected' }, as('manager', 'staff'))).toBe(false);
 	});
 	it('withdraws only for the requester, from either open state, with an optional reason and a rollback', () => {
 		const mine = rolesOf(request, as('requester', 'staff'));
-		for (const state of ['Pending', 'ChangesRequested'] as const)
-			expect(transition({ state, step: 1 }, 2, 'withdraw', mine, '')).toMatchObject({
-				next: { state: 'Withdrawn', step: 1 },
+		for (const status of ['Pending', 'ChangesRequested'] as const)
+			expect(transition({ status, step: 1 }, 2, 'withdraw', mine, '')).toMatchObject({
+				next: { status: 'Withdrawn', step: 1 },
 				edge: { rollback: true }
 			});
 		for (const auth of [
@@ -288,8 +284,8 @@ describe('approval flows', () => {
 				message: 'Only the requester may withdraw.'
 			});
 		}
-		for (const state of ['Approved', 'Rejected', 'Superseded', 'Withdrawn'] as const)
-			expect(transition({ state, step: 0 }, 2, 'withdraw', mine, '')).toMatchObject({
+		for (const status of ['Approved', 'Rejected', 'Superseded', 'Withdrawn'] as const)
+			expect(transition({ status, step: 0 }, 2, 'withdraw', mine, '')).toMatchObject({
 				refused: 'invalidMove'
 			});
 	});

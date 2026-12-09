@@ -90,7 +90,7 @@ The controller retains its field permissions, state locks, drafts and native chi
    own editor or readonly view by name), `Board` takes `card` and `lane_header`, `Map` takes `card` and `item`.
 3. The parts the views are built from are exported: `TablePager`, `RowMenu`, `SelectionBar`, `ColumnMenu`,
    `RowCard`, `CellValue`, `CellOverflow`, `ReadGate`, `ReadOnce`, `ApprovalAccent`, `FieldControl`, `RunsFor`,
-   `BoardLane`, `Rows` and `Timeline`.
+   `BoardLane` and `Timeline`.
 4. Size comes from the layout primitives, never a class: `Table`, `Board`, `Map` and `Chart` fill their parent and
    scroll inside, down to `min(18rem, 100%)`; `Form` and `CodeEditor` take `size` (`fill` or `content`); `Field`
    takes `wide` to span its grid's row.

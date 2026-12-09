@@ -64,7 +64,7 @@ it.effect(
 			const all = manifestItems(manifest, admin, true);
 			const catalog = yield* exposure(manifest, admin);
 			expect(catalog.sys_user?.search).toEqual(['$label', 'name', 'email']);
-			expect(catalog.approval_request?.search).toEqual(['$label', 'collection_name']);
+			expect(catalog.approval_request?.search).toEqual(['$label', 'model']);
 			expect(
 				searchScopes([], catalog, (key) => key).find(
 					(scope) => scope.kind === 'model' && scope.model === 'approval_request'
@@ -75,14 +75,6 @@ it.effect(
 					(scope) => scope.kind === 'model' && scope.model === 'sys_user'
 				)
 			).toMatchObject({ label: 'Users', searchable: true });
-			// the approval request's requestor table is internal: Find never offers it, even when exposed
-			const users = catalog.sys_user;
-			if (users === undefined) throw new Error('The administrator reads no users.');
-			expect(
-				searchScopes([], { ...catalog, requestor: users }, (key) => key).some(
-					(scope) => scope.kind === 'model' && scope.model === 'requestor'
-				)
-			).toBe(false);
 			expect(all.some((item) => item.name === 'private_pipeline')).toBe(true);
 			expect(all.find((item) => item.kind === 'secret')).toEqual({
 				kind: 'secret',

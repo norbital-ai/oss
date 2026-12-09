@@ -81,11 +81,11 @@ const fixture = Layer.effect(
 		TestWorkspace.layer({ manifest, secrets_key: Redacted.make(randomBytes(32)) })
 	)
 );
-/** Every publication a branch change makes: its epoch and captured images. */
+/** Every publication a branch change makes: its captured images. */
 const recorder = () => {
-	const seen: { epoch: string; captured: readonly Captured[] }[] = [];
-	const publish: BranchPublication = (epoch, captured) => {
-		seen.push({ epoch, captured });
+	const seen: (readonly Captured[])[] = [];
+	const publish: BranchPublication = (captured) => {
+		seen.push(captured);
 	};
 	return { seen, publish };
 };
@@ -138,27 +138,24 @@ layer(fixture, { excludeTestServices: true })('operator instance operations', (i
 						publish
 					)
 				).toEqual({ ...status, active: false, revision: 2 });
-				// the committed images, on the epoch the statement read: what a generation's open pages patch from
+				// the committed images: what a generation's open pages patch from
 				expect(seen).toEqual([
-					{
-						epoch: expect.any(String),
-						captured: [
-							expect.objectContaining({
-								model: 'sys_integration',
-								id: 'wa',
-								op: 'update',
-								revision: 2,
-								old: expect.objectContaining({ active: true }),
-								new: expect.objectContaining({ active: false })
-							})
-						]
-					}
+					[
+						expect.objectContaining({
+							model: 'sys_integration',
+							id: 'wa',
+							op: 'update',
+							revision: 2,
+							old: expect.objectContaining({ active: true }),
+							new: expect.objectContaining({ active: false })
+						})
+					]
 				]);
 				const stale = yield* Effect.flip(
 					configure_instance(t.db, manifest, 'wa', { active: true, revision: 1 }, publish)
 				);
 				expect(stale).toMatchObject({ _tag: 'FuselageError', code: 'conflict' });
-				expect(seen.flatMap((publication) => publication.captured)).toHaveLength(1);
+				expect(seen.flat()).toHaveLength(1);
 				expect(yield* row('wa')).toMatchObject({ active: false, revision: 2 });
 			})
 		);
@@ -202,7 +199,7 @@ layer(fixture, { excludeTestServices: true })('operator instance operations', (i
 				});
 				expect(yield* instance_admin(t.db, 'wa')).toMatchObject({ state: 'unpaired', stored: true });
 				expect(
-					seen.map(({ captured }) => captured.map((image) => [image.id, image.new?.['active'], image.revision]))
+					seen.map((captured) => captured.map((image) => [image.id, image.new?.['active'], image.revision]))
 				).toEqual([
 					[['wa', false, before.revision + 1]],
 					[['wa', true, before.revision + 2]]

@@ -12,7 +12,6 @@
 	import FilterEditor from '../src/filter/FilterEditor.svelte';
 	import FilterSummary from '../src/filter/FilterSummary.svelte';
 	import AppHeader from '../src/layout/app-header.svelte';
-	import Rows from '../src/relations/Rows.svelte';
 	import RunStatus from '../src/runs/RunStatus.svelte';
 	import RowMenu from '../src/table/RowMenu.svelte';
 	import SelectionBar from '../src/table/SelectionBar.svelte';
@@ -64,13 +63,13 @@
 		status: 'Rejected',
 		step: 0,
 		steps: [
-			{ name: value, teams: ['t1'], users: [] },
-			{ name: value, teams: ['t2'], users: [] }
+			{ name: value, teams: ['t1'], users: [], required: 1 },
+			{ name: value, teams: ['t2'], users: [], required: 1 }
 		],
 		superseded_by: [],
 		team_names: { t1: value, t2: value },
 		user_names: {},
-		requestor: who,
+		requester: who,
 		log: [
 			{ move: 'request', by: who, at: '2026-10-13T12:00:00Z', from: null, to: 'Pending', step: 0, reason: value },
 			{
@@ -170,9 +169,6 @@
 {#snippet none()}
 	<Table {ctx} of={[] as Item[]} columns={[{ field: 'name', label: value }]} toolbar={{ title: value }} key="hostile-none" />
 {/snippet}
-{#snippet lines()}
-	<Rows {ctx} {rows} columns={[{ field: 'name', label: value }, { field: 'note', label: value }]} add={() => ({ id: 'n', name: '', note: '', status: 'open' })} on_change={() => {}} />
-{/snippet}
 {#snippet board()}
 	<Board
 		{ctx}
@@ -207,7 +203,6 @@
 	{@render part('row-menus', menus)}
 	{@render part('table', table, 420)}
 	{@render part('table-empty', none, 360)}
-	{@render part('rows', lines, 420)}
 	{@render part('board', board, 420)}
 	{@render part('board-grid', boardGrid, 420)}
 </div>

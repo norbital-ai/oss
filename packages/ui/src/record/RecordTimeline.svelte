@@ -7,7 +7,7 @@ revision returns to the live record.
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import type { ApprovalView, UiContext } from '../client/contract.js';
-	import { historyStatus, isApprovalStatus, moveText } from '../approval/row.js';
+	import { historyStatus, moveText } from '../approval/row.js';
 	import { recordText } from '../kinds/record-text.js';
 	import { Effect } from 'effect';
 	import { observe_once } from '../effect/index.js';
@@ -84,7 +84,7 @@ revision returns to the live record.
 	const approvalNames = $derived.by(() => {
 		const out = new Map<string, string>();
 		for (const request of approvals) {
-			if (request.requestor.name) out.set(request.requestor.ref, request.requestor.name);
+			if (request.requester.name) out.set(request.requester.ref, request.requester.name);
 			for (const entry of request.log) {
 				if (entry.by.name) out.set(entry.by.ref, entry.by.name);
 			}
@@ -314,9 +314,12 @@ revision returns to the live record.
 					: status === 'active'
 						? catalogText(fuselage, 'approval.look.active', 'Waiting')
 						: catalogText(fuselage, 'approval.look.later', 'Later');
+			const gates = 'all' in step ? step.all : [step];
 			const assignees = [
-				...step.teams.map((id) => openRequest.team_names[id] ?? id),
-				...step.users.map((id) => openRequest.user_names[id] ?? id)
+				...new Set([
+					...gates.flatMap((gate) => gate.teams.map((id) => openRequest.team_names[id] ?? id)),
+					...gates.flatMap((gate) => gate.users.map((id) => openRequest.user_names[id] ?? id))
+				])
 			];
 			out.push({
 				key: `step:${openRequest.id}:${i}`,
@@ -355,14 +358,12 @@ revision returns to the live record.
 			],
 			notes: [
 				...(action === 'update' || action === 'move' ? [{ kind: 'fields', text: changed(c, event.of) }] : []),
-				...(c.approval?.state == null
+				...(c.approval?.status == null
 					? []
 					: [
 							{
 								kind: 'approval',
-								text: isApprovalStatus(c.approval.state)
-									? historyStatus(fuselage, c.approval.state)
-									: c.approval.state
+								text: historyStatus(fuselage, c.approval.status)
 							}
 						])
 			],

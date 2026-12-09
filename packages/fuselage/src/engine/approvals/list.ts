@@ -5,7 +5,7 @@ import { UUID_PATTERN } from '@norbital-ai/store/kind';
 import type { Json } from '../../decl/values.ts';
 import {
 	ApprovalLogFields,
-	ApprovalStateSchema,
+	ApprovalStatus,
 	ApprovalVerbSchema,
 	type ApprovalView
 } from '../../protocol/approval-view.ts';
@@ -22,7 +22,7 @@ import { k } from '../write/shared.ts';
 import { decisionsFor } from './machine.ts';
 import { isExactRequester, participant, rolesOf } from './route.ts';
 import { Checkpoint, stepGates, StoredSnapshot } from './snapshot.ts';
-import { open_sql, record_op_sql } from './sql.ts';
+import { gates_sql, open_sql, record_op_sql, step_sql } from './sql.ts';
 
 export const LogEntry = Schema.Struct({
 	...ApprovalLogFields,
@@ -31,10 +31,10 @@ export const LogEntry = Schema.Struct({
 export type LogEntry = typeof LogEntry.Type;
 export const StoredRow = Schema.Struct({
 	id: Schema.String,
-	state: ApprovalStateSchema,
+	status: ApprovalStatus,
 	step: Schema.Number,
-	requestor: Schema.String,
-	requestor_user: Schema.NullOr(Schema.String),
+	requester: Schema.String,
+	user: Schema.NullOr(Schema.String),
 	route: StoredSnapshot,
 	model: Schema.String,
 	record: Schema.String,
@@ -45,18 +45,17 @@ export const StoredRow = Schema.Struct({
 	log: Schema.Array(LogEntry),
 	at_text: Schema.String
 });
-export type Stored = Omit<typeof StoredRow.Type, 'requestor_user' | 'at_text'> & {
-	user: typeof StoredRow.Type.requestor_user;
-	at: typeof StoredRow.Type.at_text;
-};
+export type Stored = Omit<typeof StoredRow.Type, 'at_text'> & { at: typeof StoredRow.Type.at_text };
 /** A stored request as the engine holds it. */
-export const toStored = ({ requestor_user, at_text, ...stored }: typeof StoredRow.Type): Stored => ({
+export const toStored = ({ at_text, ...stored }: typeof StoredRow.Type): Stored => ({
 	...stored,
-	user: requestor_user,
 	at: new Date(at_text).toISOString()
 });
-/** Selects stored requests (`StoredRow`). */
-export const STORED = `SELECT id::text AS id, state, step, requestor, requestor_user, route, collection AS model, record,
+/**
+ * Selects stored requests (`StoredRow`). `fus_approvals` is a ledger no migration may write, so its columns keep the
+ * names they were created with (`state`, `collection`, `requestor`); every read of it gives them the engine's.
+ */
+export const STORED = `SELECT id::text AS id, state AS status, step, requestor AS requester, requestor_user AS "user", route, collection AS model, record,
 		${record_op_sql('fus_approvals')} AS action, action AS verb, records, log, to_json(at)#>>'{}' AS at_text FROM fus_approvals`;
 
 /** Each request of `filter` the caller may see: their own, one they decide or decided, or one whose record they read. */
@@ -163,14 +162,14 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 		// whoever asked or decided keeps the request, even once a rollback removed its record; anyone else reads its
 		// record, every such record in one read
 		const own = (a: (typeof stored)[number]) =>
-			participant(a, auth) || a.requestor === me || a.log.some((entry) => entry.by === me);
+			participant(a, auth) || a.requester === me || a.log.some((entry) => entry.by === me);
 		const asked = stored.filter((a) => !own(a));
 		const read = asked.length === 0 ? [] : yield* readable(asked.map((a) => [a.model, a.record] as const));
 		const reads = new Set(asked.filter((_, index) => read[index] === true));
 		const seen = stored.filter((a) => own(a) || reads.has(a));
 		// a pending step no active member but the requester may decide: shown, never refused after the fact
 		const pending = seen
-			.filter((a) => a.state === 'Pending' && UUID_PATTERN.test(a.id))
+			.filter((a) => a.status === 'Pending' && UUID_PATTERN.test(a.id))
 			.map((a) => a.id);
 		const stalled = new Set(
 			pending.length === 0
@@ -180,13 +179,8 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 							WHERE a.id = ANY(ARRAY(SELECT x::uuid FROM jsonb_array_elements_text($1::jsonb) x)) AND NOT EXISTS (
 								SELECT 1 FROM sys_user u WHERE u.active AND u.kind <> 'anonymous'
 								AND 'member:' || u.id <> a.requestor AND u.id::text IS DISTINCT FROM a.requestor_user
-								AND (CASE WHEN (a.route -> 'steps' -> a.step) ? 'all' THEN
-									EXISTS (SELECT 1 FROM jsonb_array_elements(a.route -> 'steps' -> a.step -> 'all') g
-										WHERE g -> 'users' ? u.id::text OR g -> 'teams' ?| ${memberTeams(m.workspace, '$2')})
-								ELSE
-									(a.route -> 'steps' -> a.step -> 'users' ? u.id::text
-										OR a.route -> 'steps' -> a.step -> 'teams' ?| ${memberTeams(m.workspace, '$2')})
-								END))`,
+								AND EXISTS (SELECT 1 FROM jsonb_array_elements(${gates_sql(step_sql('a'))}) AS gate(g)
+									WHERE g -> 'users' ? u.id::text OR g -> 'teams' ?| ${memberTeams(m.workspace, '$2')}))`,
 						params: [
 							JSON.stringify(pending),
 							...(m.workspace.memberships === undefined
@@ -199,7 +193,7 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 		const ids = [
 			...new Set(
 				seen.flatMap((a) => [
-					...[a.requestor, ...a.log.map((d) => d.by)]
+					...[a.requester, ...a.log.map((d) => d.by)]
 						.filter((x) => x.startsWith(member))
 						.map((x) => x.slice(member.length)),
 					...a.route.steps.flatMap((s) => stepGates(s).flatMap((g) => g.users))
@@ -214,7 +208,7 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 						params: [JSON.stringify(ids)]
 					});
 		const name = new Map(names.map((n) => [n.id, n.name]));
-		const who = (ref: string): ApprovalView['requestor'] => ({
+		const who = (ref: string): ApprovalView['requester'] => ({
 			ref,
 			name: ref.startsWith(member) ? (name.get(ref.slice(member.length)) ?? null) : null
 		});
@@ -227,7 +221,7 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 			action: a.verb,
 			label: a.log.findLast((entry) => entry.label !== undefined)?.label ?? null,
 			at: a.at,
-			status: a.state,
+			status: a.status,
 			step: a.step,
 			steps: a.route.steps,
 			superseded_by: a.route.superseded_by,
@@ -246,12 +240,12 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 					name.get(id) ?? id
 				])
 			),
-			requestor: who(a.requestor),
+			requester: who(a.requester),
 			log: a.log.map(({ by, ...entry }) => ({ ...entry, by: who(by) })),
 			records: a.records.map(({ model, id, op }) =>
 				op === 'update' ? { model, id, op, changes: changes.get(k(a.id, k(model, id))) ?? [] } : { model, id, op }
 			),
-			moves: decisionsFor(a.state, rolesOf(a, auth)),
+			moves: decisionsFor(a.status, rolesOf(a, auth)),
 			mine: isExactRequester(a, auth),
 			participant: participant(a, auth),
 			stalled: stalled.has(a.id)

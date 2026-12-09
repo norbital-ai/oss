@@ -8,8 +8,7 @@ import { from_store } from '../src/protocol/errors.ts';
 import { PgliteDb } from '@norbital-ai/host-api/node';
 import { TestDb } from '../../fuselage-cli/src/test/database.ts';
 import { constraint_index } from '@norbital-ai/store';
-import { read_applied, type SchemaSlice } from '../src/engine/schema/plan.ts';
-import { plan } from '../src/engine/schema/plan-full.ts';
+import { plan, read_applied, type SchemaSlice } from '../src/engine/schema/plan.ts';
 import { apply_migrations } from '../src/engine/schema/migrations.ts';
 import { refusalOf } from '../src/engine/schema/refusal.ts';
 import { slice } from './schema-fixture.ts';
@@ -74,6 +73,17 @@ describe('next schema on PGlite', () => {
 				]);
 				expect(u?.rows).toEqual([{ name: 'Ada' }]);
 			})
+	);
+	it.live('a private table nothing reads any more goes with the next apply, and is no drift before it', () =>
+		Effect.gen(function* () {
+			yield* setup();
+			yield* exec('create table fus_host_nonce (key text primary key, at timestamptz not null)');
+			yield* migrate(slice());
+			const [t] = yield* db.read([
+				{ text: `select to_regclass('fus_host_nonce') is null as gone`, params: [] }
+			]);
+			expect(t?.rows).toEqual([{ gone: true }]);
+		})
 	);
 	it.live('computes every operator immutably and emits JSON values', () =>
 		Effect.gen(function* () {

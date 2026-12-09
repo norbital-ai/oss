@@ -187,7 +187,7 @@ const tool = <A, I>(
 export const browserTools = (browser: Browser['Service']): readonly HostTool[] => [
 	tool({
 		name: 'browser',
-		behavior: { data: true, downloads: true, resume: { argument: 'from' } },
+		behavior: { data: true, downloads: true },
 		studio: 'view',
 		description:
 			"Headless browser fleet, separate from and invisible to the person's tab, with its own sign-ins. Runs in order: open a url or workspace/preview page (or go), steps, download, evaluate JS, screenshot. download saves a URL, with its sign-ins, as the person's file ({ saved, mime, bytes }). Answers text with [ref]s (narrowed by find or from) or evaluate JSON. close ends the tab.",

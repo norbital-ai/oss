@@ -1,7 +1,8 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Schema } from 'effect';
 import { Verdict } from '../src/decl/access/policy.ts';
-import { compareFlows, Snapshot, totalSignatures } from '../src/engine/approvals/snapshot.ts';
+import { ApprovalSnapshot } from '../src/protocol/approval-flow.ts';
+import { compareFlows, totalSignatures } from '../src/engine/approvals/snapshot.ts';
 import {
 	canApprove,
 	firstEligibleGate,
@@ -111,8 +112,7 @@ describe('RFC 1 Pillar 3: Commutative Policy Lattice & Generalized Approvals', (
 			})
 		).toThrow();
 		expect(() =>
-			Schema.decodeUnknownSync(Snapshot)({
-				kind: 'steps',
+			Schema.decodeUnknownSync(ApprovalSnapshot)({
 				steps: [{ name: 'Bad', teams: [], users: ['u1'], required: 2 }],
 				superseded_by: []
 			})
@@ -136,11 +136,11 @@ describe('RFC 1 Pillar 3: Commutative Policy Lattice & Generalized Approvals', (
 		);
 		if (verdict.kind !== 'approve') throw new Error('expected approve');
 		const req: Request = {
-			state: 'Pending',
+			status: 'Pending',
 			step: 0,
-			requestor: 'member:alice',
+			requester: 'member:alice',
 			user: 'alice',
-			route: verdict.flow
+			route: Schema.decodeUnknownSync(ApprovalSnapshot)(verdict.flow)
 		};
 		const dualHat = memberAuth('bob', ['sec', 'fin']);
 		const finTwo = memberAuth('carol', ['fin']);
@@ -162,7 +162,7 @@ describe('RFC 1 Pillar 3: Commutative Policy Lattice & Generalized Approvals', (
 		expect(canApprove({ ...afterBob, route: { ...afterBob.route, __fuselageGateSigners: [['bob'], ['carol']] } }, finThree)).toBe(true);
 
 		// Previewing as requester on ChangesRequested never grants requester role
-		const rework: Request = { ...req, state: 'ChangesRequested' };
+		const rework: Request = { ...req, status: 'ChangesRequested' };
 		expect(isExactRequester(rework, memberAuth('alice', []))).toBe(true);
 		expect(isExactRequester(rework, memberAuth('alice', [], 'admin1'))).toBe(false);
 		expect(rolesOf(rework, memberAuth('alice', [], 'admin1')).has('requester')).toBe(false);

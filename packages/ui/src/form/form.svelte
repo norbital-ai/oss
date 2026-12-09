@@ -71,7 +71,10 @@ approval control and repeat no declared default.
 		readonly?: boolean;
 		/** Every field stays an editor, muted and inert, and the submit is disabled; a `Field` may override it. */
 		disabled?: boolean;
-		/** An automation reports queue admission here; its retained run is followed separately by RunStatus. */
+		/**
+		 * An automation reports queue admission here. Its run shows in the form while that is open; once it has closed,
+		 * how the run ended is toasted.
+		 */
 		on_outcome?(outcome: Outcome): void;
 		/** Clears the view's external drafts when Cancel or Clear resets this form. */
 		on_reset?(): void;

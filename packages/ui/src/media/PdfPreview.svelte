@@ -1,16 +1,23 @@
 <!--
 @component
-Lightweight zero-dependency PDF preview using the browser's native PDF frame, with a hairline-bordered
-toolbar (Download and Open in new tab) and automatic `URL.createObjectURL` cleanup on teardown.
+A PDF in the browser's own frame, with Download and Open in new tab. `source` renders the document it shows: an Effect
+that answers the PDF's bytes, run when the preview mounts. Another Effect (a `$derived` whose inputs changed) starts
+over, ending the render before it; the preview shows the wait and the failure, and Download saves the bytes.
+@example
+const pdf = $derived(ctx.preview_pdf({ markdown }, { page: 'A4' }));
+<PdfPreview source={pdf} title={t('report.title')} filename="report.pdf" height="70vh" />
 -->
 <script lang="ts">
+	import type { Effect } from 'effect';
+	import { observe_once } from '../effect/index.js';
 	import { Button, Icon, Spinner } from '../primitives/index.js';
 	import EmptyState from '../primitives/empty-state/EmptyState.svelte';
 	import { cn, ui_text } from '../primitives/utils.js';
 	import { download_blob } from '../utilities/download.js';
 
 	let {
-		bytes = null,
+		source,
+		bytes: given = null,
 		url = null,
 		title,
 		filename = 'document.pdf',
@@ -19,6 +26,8 @@ toolbar (Download and Open in new tab) and automatic `URL.createObjectURL` clean
 		height = '32rem',
 		class: className
 	}: {
+		/** Renders the PDF: its bytes, or a failure whose message shows. `null` while what it renders is still loading. */
+		source?: Effect.Effect<Uint8Array, Error> | null;
 		/** Raw PDF document bytes; converted to an object URL that revokes automatically on change or teardown. */
 		bytes?: Uint8Array | null;
 		/** Direct PDF URL used when `bytes` is not provided. */
@@ -39,6 +48,8 @@ toolbar (Download and Open in new tab) and automatic `URL.createObjectURL` clean
 
 	const t = ui_text();
 	const resolvedTitle = $derived(title ?? t('pdfPreview'));
+	const rendered = observe_once(() => source ?? null);
+	const bytes = $derived(source === undefined ? given : (rendered.current ?? null));
 
 	let objectUrl = $state<string | null>(null);
 	$effect(() => {
@@ -68,11 +79,13 @@ toolbar (Download and Open in new tab) and automatic `URL.createObjectURL` clean
 	const viewState = $derived<PdfViewState>(
 		error !== null && error !== ''
 			? { kind: 'error', message: error }
-			: loading
-				? { kind: 'loading' }
-				: activeUrl !== null
+			: rendered.result._tag === 'Failure'
+				? { kind: 'error', message: rendered.error?.message ?? '' }
+				: loading || source === null || (source !== undefined && rendered.loading)
+					? { kind: 'loading' }
+					: activeUrl !== null
 					? { kind: 'ready', src: activeUrl }
-					: { kind: 'empty' }
+						: { kind: 'empty' }
 	);
 
 	function handleDownload(): void {

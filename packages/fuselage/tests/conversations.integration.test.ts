@@ -815,6 +815,14 @@ describe('inbound', () => {
 					expect(yield* rows(), JSON.stringify(yield* runs())).toEqual([
 						{ inbox: 'supplier_inbox', message_id: '<pcn-1@onsemi.com>', subject: 'PCN 1234 rev B' }
 					]);
+					// a recall arrives as the id that is left; so does one of a message never received, whose sender and time nobody knows
+					t.clock.advance('1h');
+					yield* t.receive('supplier_inbox', { id: '<pcn-1@onsemi.com>', deleted: true });
+					yield* t.receive('supplier_inbox', { id: '<never@onsemi.com>', deleted: true });
+					t.clock.advance('2s');
+					yield* t.run_due();
+					expect((yield* runs()).map((run) => run['state'])).toEqual(['succeeded', 'succeeded', 'succeeded']);
+					expect(yield* rows()).toEqual([]);
 				})
 			)
 	);

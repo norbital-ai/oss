@@ -1,13 +1,12 @@
-// Rate limits: fixed windows counted first in the serving cell's memory, persisted by acts as a piece of their
-// one statement (`fus_rate`), and loaded in one read when a cell takes a tenant (`OPEN_WINDOWS_SQL`). Client addresses
+// Rate limits: fixed windows counted first in the serving process's memory, persisted by acts as a piece of their
+// one statement (`fus_rate`), and loaded in one read at activation (`OPEN_WINDOWS_SQL`). Client addresses
 // are resolved through the trusted-proxy list; IPv6 counts by its /64; an address never reaches a bucket key in plain text.
 // Limits charge requests (HTTP acts, reads, uploads, agent posts, sign-in, envoy traffic) and an automation's manual starts
 // (its own `limit`, callables/index.ts); cron and model effect runs and run bodies' acts are never limited.
 import { Result, Schema } from 'effect';
 import type { Chain } from '../write/sql.ts';
-import { hmacSha256, toBase64url } from '../crypto.ts';
 import type { Authority } from '../contracts.ts';
-
+import { createHmac } from 'node:crypto';
 import { duration } from '../runs/time.ts';
 
 /** One bucket an attempt charges: `rule` names the limit (`act`, `session.send_code`, …), `bucket` whom it counts. */
@@ -48,7 +47,7 @@ export const resetAfter = (charges: readonly Charge[], nowMs: number): number =>
 const DAY = 86_400_000;
 
 /**
- * One tenant's open windows in one cell, at most `max` buckets. Buckets group by the instant their window
+ * One tenant's open windows in one process, at most `max` buckets. Buckets group by the instant their window
  * starts, each a number key and a small-integer count; a hit only increments. When full, every group whose windows all
  * ended is dropped, then the oldest buckets until half remain, so eviction is amortized O(1). An evicted bucket restarts
  * at 0.
@@ -108,7 +107,7 @@ export class RateWindows {
 			this.windows.delete(start);
 		}
 	}
-	/** A cell taking a tenant: persisted counts of open windows (`OPEN_WINDOWS_SQL`). */
+	/** At activation: persisted counts of open windows (`OPEN_WINDOWS_SQL`). */
 	load(rows: readonly (typeof OpenWindow.Type)[], nowMs: number): void {
 		for (const r of rows) {
 			if (this.count >= this.max) return;
@@ -200,7 +199,7 @@ export function addressBucket(address: string): string {
 }
 /** `HMAC-SHA256(ip_mac, key)`: IP and pre-sign-in address buckets never hold the value. */
 export const macKey = (ipMac: Uint8Array, value: string): string =>
-	toBase64url(hmacSha256(ipMac, value));
+	createHmac('sha256', ipMac).update(value).digest('base64url');
 
 // ── the buckets of one request ──
 export type RateKind =

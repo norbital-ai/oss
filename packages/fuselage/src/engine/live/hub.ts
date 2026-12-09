@@ -16,7 +16,7 @@ import {
 	Semaphore,
 	Stream
 } from 'effect';
-import { actor_id, actor_ref } from '../access/actor.ts';
+import { actor_ref } from '../access/actor.ts';
 import { membershipModels } from '../identity/teams.ts';
 import { grantedArms, historyArms, operand_value, viewOutput } from '../access/authority.ts';
 import type { EngineManifest } from '../manifest.ts';
@@ -362,6 +362,7 @@ export const liveHub = (
 			const lane = yield* Queue.unbounded<
 				| { readonly _tag: 'Flush' }
 				| { readonly _tag: 'Barrier'; readonly done: Deferred.Deferred<void> }
+				| { readonly _tag: 'Reached'; readonly actor: string }
 			>();
 			const conns = new Map<string, Conn>();
 			const byModel = new Map<string, Map<View, Conn>>();
@@ -371,7 +372,7 @@ export const liveHub = (
 				const parent = view.permissions?.parent;
 				return parent === undefined ? undefined : `${parent.model}\u0000${parent.id}`;
 			};
-			// Judging is the cell's background work: one pass at a time, each of its statements waiting until no view's read
+			// Judging is background work: one pass at a time, each of its statements waiting until no view's read
 			// is in flight (or `JUDGE_WAIT`, under reads that never pause).
 			const judging = yield* Semaphore.make(1);
 			const quiet = yield* Latch.make(true);
@@ -1046,27 +1047,9 @@ export const liveHub = (
 					}),
 				{ concurrency: 'unbounded', discard: true }
 			);
-			// Selective `{ t: 'v' }`: advance only connections interested in mutated models or acting on the write
-			// (preserves SseHub hibernation with 0 bytes to unrelated idle connections while unblocking acting waiters).
-			const writers = new Set<string>();
-			for (const { captured: c } of batch) {
-				if (c.model === 'sys_user') writers.add(c.id);
-				for (const actorVal of [
-					c.new?.['updated_by'],
-					c.new?.['created_by'],
-					c.old?.['updated_by'],
-					c.old?.['created_by']
-				]) {
-					if (typeof actorVal === 'string' && actorVal !== '') writers.add(actorVal);
-				}
-			}
-			const versionTargets = [...conns.values()].filter((conn) => {
-				if (interested.has(conn)) return true;
-				const ref = actor_ref(conn.authority.actor);
-				const aid = actor_id(conn.authority.actor);
-				return writers.has(ref) || (aid !== null && writers.has(aid));
-			});
-			yield* Effect.forEach(versionTargets, (conn) => conn.send({ t: 'v', v: routed }), {
+			// Only the connections these models' views are on hear of the version, so an idle one sleeps; whoever wrote hears
+			// of it by `reached`.
+			yield* Effect.forEach(interested.keys(), (conn) => conn.send({ t: 'v', v: routed }), {
 				concurrency: 'unbounded',
 				discard: true
 			});
@@ -1081,6 +1064,12 @@ export const liveHub = (
 			while (true) {
 				const work = yield* Queue.take(lane);
 				if (work._tag === 'Barrier') yield* Deferred.succeed(work.done, undefined);
+				else if (work._tag === 'Reached')
+					yield* Effect.forEach(
+						[...conns.values()].filter((conn) => actor_ref(conn.authority.actor) === work.actor),
+						(conn) => conn.send({ t: 'v', v: routed }),
+						{ concurrency: 'unbounded', discard: true }
+					);
 				else
 					yield* flush().pipe(
 						Effect.catchDefect((defect) =>
@@ -1276,6 +1265,8 @@ export const liveHub = (
 			})),
 			retained: Effect.sync(() => retained),
 
+			reached: (authority) =>
+				Effect.asVoid(Queue.offer(lane, { _tag: 'Reached', actor: actor_ref(authority.actor) })),
 			settled: Effect.gen(function* () {
 				const done = yield* Deferred.make<void>();
 				yield* Queue.offer(lane, { _tag: 'Barrier', done });

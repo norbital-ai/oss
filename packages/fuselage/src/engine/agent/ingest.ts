@@ -273,7 +273,7 @@ const flights = new WeakMap<object, Map<string, Deferred.Deferred<void>>>();
 /**
  * One conversion per cache key at a time in an engine (`owner`, its live service): the first reader leads and the others
  * `wait` for it, then find its stored ingest; `done` ends the lead.
- * ponytail: in-process per tenant (the cell owns the tenant); a second cell reading the same bytes converts them again
+ * ponytail: in-process per tenant; a second host process reading the same bytes converts them again
  */
 export const flight = (owner: object, key: string) => {
 	const all = flights.get(owner) ?? new Map<string, Deferred.Deferred<void>>();

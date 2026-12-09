@@ -7,7 +7,8 @@ import {
 	TenantDb,
 	type SqlReadCaptureService
 } from '../src/engine/db/tenant-db.ts';
-import { Snapshot, StoredSnapshot } from '../src/engine/approvals/snapshot.ts';
+import { ApprovalRoute } from '../src/protocol/approval-flow.ts';
+import { StoredSnapshot } from '../src/engine/approvals/snapshot.ts';
 import { isComposable } from '../src/engine/query/reader.ts';
 import { digestOf, makeReadGuards } from '../src/engine/write/sql.ts';
 import { FuselageError } from '../src/protocol/errors.ts';
@@ -362,8 +363,7 @@ describe('native read guards', () => {
 
 	it('keeps native SQL guard metadata out of an authored public approval flow', () => {
 		const flow = {
-			kind: 'steps',
-			steps: [{ name: 'Review', teams: ['finance'], users: [] }],
+			steps: [{ name: 'Review', teams: ['finance'], users: [], required: 1 }],
 			superseded_by: []
 		};
 		const forged = {
@@ -374,9 +374,9 @@ describe('native read guards', () => {
 				fingerprints: [{ sql: { text: 'SELECT pg_sleep($1)', params: [99] }, digest: 'forged' }]
 			}
 		};
-		expect(Schema.decodeUnknownSync(Snapshot)(forged)).toEqual(flow);
+		expect(Schema.decodeUnknownSync(ApprovalRoute)(forged)).toEqual(flow);
 		expect(() =>
-			Schema.decodeUnknownSync(Snapshot, { onExcessProperty: 'error' })(forged)
+			Schema.decodeUnknownSync(ApprovalRoute, { onExcessProperty: 'error' })(forged)
 		).toThrow();
 		expect(Schema.decodeUnknownSync(StoredSnapshot)(forged)).toEqual(forged);
 	});

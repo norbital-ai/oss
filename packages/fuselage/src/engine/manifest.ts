@@ -491,14 +491,20 @@ const memo = <A>(derive: (m: EngineManifest) => A) => {
 export const declared_secrets = memo((m): readonly string[] =>
 	Object.keys(m.workspace.secrets ?? {})
 );
-/** The manifest with the built-in layer beside the workspace's models, relationships, models and integrations. */
-export const layered = memo((m): EngineManifest => ({
-	...m,
-	models: { ...SYSTEM.models, ...m.models },
-	relationships: { ...SYSTEM.relationships, ...m.relationships },
-	exposures: { ...SYSTEM.exposures, ...m.exposures },
-	integrations: { ...SYSTEM.integrations, ...m.integrations }
-}));
+const withSystem = new WeakSet<EngineManifest>();
+/** The manifest with the built-in layer beside the workspace's models, relationships, models and integrations; itself once it has it. */
+export const layered = memo((m): EngineManifest => {
+	if (withSystem.has(m)) return m;
+	const all: EngineManifest = {
+		...m,
+		models: { ...SYSTEM.models, ...m.models },
+		relationships: { ...SYSTEM.relationships, ...m.relationships },
+		exposures: { ...SYSTEM.exposures, ...m.exposures },
+		integrations: { ...SYSTEM.integrations, ...m.integrations }
+	};
+	withSystem.add(all);
+	return all;
+});
 
 /**
  * Per exposed model (the built-in layer's included), each declared layer path → the model behind it (`layer_models`):

@@ -28,16 +28,13 @@ import {
 	AgentRow,
 	DELTA,
 	Frame,
-	HostOperation,
-	HostOperationResult,
 	LiveBody,
 	LiveReply,
 	OwnCall,
 	PushBody,
 	QBody,
 	QReply,
-	SessionRequest,
-	SessionResponse,
+	SessionCode,
 	TemplateManifest,
 	Usage,
 	WireError,
@@ -176,17 +173,7 @@ describe('the wire Schemas', () => {
 			thread: null,
 			peer: null
 		});
-		for (const request of [
-			{ path: 'code', body: { address: '+6591234567', via: 'whatsapp' } },
-			{ path: 'verify', body: { address: 'a@b.c', code: '123456' } },
-			{ path: 'signout' },
-			{ path: 'invitation', body: { id: 'i1' } }
-		])
-			trip(SessionRequest, request);
-		trip(SessionResponse, { value: { user: 'u1' } });
-		trip(SessionResponse, { value: null });
-		trip(HostOperation, { op: 'session.mint', input: { user: 'u1' }, runId: 'r1' });
-		trip(HostOperationResult, { value: { token: 't' } });
+		trip(SessionCode, { address: '+6591234567', via: 'whatsapp' });
 	});
 
 	it('refuses what is not the protocol', () => {
@@ -195,7 +182,7 @@ describe('the wire Schemas', () => {
 		refuses(ActBody, { callable: 'orders.create', input: [{}] });
 		refuses(ActReply, { outcome: { kind: 'refused', code: 'nope', message: 'x' }, v: 1 });
 		refuses(Frame, { t: 'hello', conn: 'c' });
-		refuses(SessionRequest, { path: 'code', body: { address: 'a', via: 'pigeon' } });
+		refuses(SessionCode, { address: 'a', via: 'pigeon' });
 	});
 
 	it('refuses a delta op past its bounds or one that reaches a prototype', () => {
@@ -326,9 +313,6 @@ describe('the own callables', () => {
 			})
 		).toMatchObject({
 			value: { input: { conversation: 'c', text: '', attachments: [{ id: 'f' }] } }
-		});
-		expect(decode({ callable: 'sys_message.file', input: { message: 'm' } })).toMatchObject({
-			value: { input: { message: 'm', about: null } }
 		});
 		expect(decode({ callable: 'sys_message.restart', input: { message: 'earlier-input' } })._tag).toBe('Some');
 		expect(decode({ callable: 'sys_message.restart', input: { conversation: 'c' } })._tag).toBe('None');

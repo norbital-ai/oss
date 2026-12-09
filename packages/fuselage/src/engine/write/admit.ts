@@ -9,7 +9,8 @@ import { PERSONAL_CONNECTIONS } from '../access/authority.ts';
 import { catalog_of } from '../access/pred.ts';
 import { evaluate, type EvalEnv } from '../query/eval.ts';
 import { resolverOf } from '../query/reader.ts';
-import { compareFlows, RouteSnapshot } from '../approvals/snapshot.ts';
+import { ApprovalRoute } from '../../protocol/approval-flow.ts';
+import { compareFlows, stepGates } from '../approvals/snapshot.ts';
 import { holders, type Holder } from '../approvals/lock.ts';
 import { teamGraph, teamPolicies } from '../identity/graph.ts';
 import {
@@ -51,7 +52,6 @@ import {
 	type PlanInput,
 	type PreparedPlan,
 	type Probe,
-	type StepsSnapshot,
 	type StoppedPlan,
 	type WriteEngine
 } from './shared.ts';
@@ -183,7 +183,7 @@ const VerdictSchema = Schema.Union([
 			})
 		)
 	}),
-	Schema.Struct({ kind: Schema.Literal('approve'), flow: RouteSnapshot })
+	Schema.Struct({ kind: Schema.Literal('approve'), flow: ApprovalRoute })
 ]);
 
 const SQL_PREDS = new Set(['path', 'each', 'arm', 'search', 'similar', 'one', 'many', 'count', 'agg']);
@@ -325,7 +325,7 @@ type Batch = {
 	readonly input: readonly Json[];
 	readonly rows: readonly RowData[];
 	readonly arms: CheckArm[];
-	readonly flows: RouteSnapshot[];
+	readonly flows: ApprovalRoute[];
 	verdict: Judgement | undefined;
 	refusal: Refusal | undefined;
 	fault: Refusal | undefined;
@@ -484,9 +484,9 @@ export const judgeEach = Effect.fn('Fuselage.judgeEach')(function* (
 	}
 	// the least restrictive flow some team can approve: a `{ policy }` gate no team holds cannot hold the write while
 	// another flow can (with none left, the least restrictive refuses as its route does)
-	const gated = (flow: RouteSnapshot) =>
+	const gated = (flow: ApprovalRoute) =>
 		flow.steps.flatMap((step) =>
-			(step.all ?? [step]).flatMap((gate) => (gate.policy === undefined ? [] : [gate.policy]))
+			stepGates(step).flatMap((gate) => ('policy' in gate ? [gate.policy] : []))
 		);
 	const held = batches.some(
 		({ verdict, flows }) =>
@@ -750,7 +750,7 @@ export const judgeSubmitted = Effect.fn('Fuselage.judgeSubmitted')(function* (
 	items: readonly Item[],
 	reads: Pick<PreparedPlan, 'readTables' | 'fingerprints'>
 ): Effect.fn.Return<
-	{ guest: boolean; flow: StepsSnapshot | undefined } | StoppedPlan,
+	{ guest: boolean; flow: ApprovalRoute | undefined } | StoppedPlan,
 	EngineError
 > {
 	const { e, r, pre, own, admitted, cat } = context;
@@ -759,12 +759,12 @@ export const judgeSubmitted = Effect.fn('Fuselage.judgeSubmitted')(function* (
 		b = r.bindings;
 	const { readTables, fingerprints } = reads;
 	let guest = false,
-		flow: StepsSnapshot | undefined;
+		flow: ApprovalRoute | undefined;
 	if (admitted !== undefined) {
 		const checked = Object.values(admitted).some((arms) => arms?.some((arm) => arm.check) === true);
 		const saving = new Set(
 			(checked ? yield* context.held(holdRefs(m, cat, pre, guessed(items, pre))) : [])
-				.filter((request) => request.state === 'ChangesRequested' && request.requester)
+				.filter((request) => request.status === 'ChangesRequested' && request.requester)
 				.map((request) => k(request.model, request.record))
 		);
 		for (const verb of ['create', 'update', 'delete'] as const) {

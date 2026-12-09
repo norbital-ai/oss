@@ -93,6 +93,7 @@
 		toast,
 		cn,
 		open_record,
+		provide_landmarks,
 		provide_representations,
 		set_ui_text,
 		StudioSlot,
@@ -566,6 +567,7 @@
 	set_app_identity_slot(identity);
 	// svelte-ignore state_referenced_locally
 	provide_representations(config.representations ?? {});
+	provide_landmarks(ui.landmarks);
 
 	// A preview contains application modules only, without workspace or account controls.
 	const previewEnv = $derived(boot?.workspace.live !== undefined);

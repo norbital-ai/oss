@@ -24,8 +24,8 @@ The live status of one automation run: queued, running with its progress, or its
 	// One run, live: status, progress, the error code, and download links for the files it returned.
 	import { fuselage_of } from '../client/context.js';
 	import { watch } from '../read/live.svelte.js';
-	import { humanize, msg, catalogText } from '../text/messages.js';
-	import { progressOf, progressText, runFiles } from './facts.js';
+	import { msg, catalogText } from '../text/messages.js';
+	import { automationLabel, progressOf, progressText, runFiles } from './facts.js';
 	import ReadGate from '../read/ReadGate.svelte';
 
 	let { ctx, automation, run, title, download = false }: RunStatusProps = $props();
@@ -41,10 +41,10 @@ The live status of one automation run: queued, running with its progress, or its
 			: runs(automation, { where: { id: { eq: id } }, limit: 1 })
 	);
 	const state = $derived(given !== null ? { kind: 'ready' as const, value: given } : live.state);
+	const row = $derived(state.kind === 'ready' ? state.value.rows[0] : undefined);
 	// the browser saves each returned file once, through the same link the status shows (DOM side effect)
 	let saved = false;
 	$effect(() => {
-		const row = state.kind === 'ready' ? state.value.rows[0] : undefined;
 		if (!download || saved || row?.status !== 'succeeded') return;
 		const anchors = document.querySelectorAll<HTMLAnchorElement>(
 			`[data-run="${CSS.escape(row.id)}"] a[download]`
@@ -55,28 +55,22 @@ The live status of one automation run: queued, running with its progress, or its
 	});
 </script>
 
-{#if runs === undefined && given === null}
-	<p role="status" class="text-muted-foreground text-sm" data-run={id}>
-		{msg(fuselage, 'run.unavailable', { id })}
-	</p>
-{:else}
-	<ReadGate {ctx} {state} what={automation}>
-		{#snippet children(page)}
-			{@const r = page.rows[0]}
-			{#if r === undefined}
-				<p role="status" class="text-muted-foreground text-sm" data-run={id}>
-					{msg(fuselage, 'run.not_found', { id })}
-				</p>
-			{:else}
-				{@const p = progressOf(r)}
-				{@const stage = progressText(r)}
-				<div class="flex flex-col gap-1 text-sm" data-run={r.id} data-status={r.status}>
+<!-- the run's own element from the start, so that its end is told here and nowhere else (`follow_run`) -->
+<div class="flex flex-col gap-1 text-sm" data-run={id} data-status={row?.status}>
+	{#if runs === undefined && given === null}
+		<p role="status" class="text-muted-foreground">{msg(fuselage, 'run.unavailable', { id })}</p>
+	{:else}
+		<ReadGate {ctx} {state} what={automation}>
+			{#snippet children(page)}
+				{@const r = page.rows[0]}
+				{#if r === undefined}
+					<p role="status" class="text-muted-foreground">{msg(fuselage, 'run.not_found', { id })}</p>
+				{:else}
+					{@const p = progressOf(r)}
+					{@const stage = progressText(r)}
 					<div class="flex items-center gap-2">
 						<span class="min-w-0 truncate font-medium"
-							>{title ??
-								(fuselage.t(`automations.${automation}.label`) === `automations.${automation}.label`
-									? humanize(automation.slice(automation.lastIndexOf('.') + 1))
-									: fuselage.t(`automations.${automation}.label`))}</span
+							>{title ?? automationLabel(fuselage, automation)}</span
 						>
 						<span class="text-muted-foreground shrink-0"
 							>{catalogText(fuselage, `run.status.${r.status}`, r.status)}</span
@@ -98,8 +92,8 @@ The live status of one automation run: queued, running with its progress, or its
 							download={f.name}>{msg(fuselage, 'run.download', { name: f.name })}</a
 						>
 					{/each}
-				</div>
-			{/if}
-		{/snippet}
-	</ReadGate>
-{/if}
+				{/if}
+			{/snippet}
+		</ReadGate>
+	{/if}
+</div>

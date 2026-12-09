@@ -155,7 +155,11 @@ export function tourTargets(
 					path: page.href,
 					parent: id
 				});
-				for (const [key, spec] of Object.entries(page.landmarks ?? {})) {
+				// a view's own actions-menu landmark comes before the items inside it, which otherwise add that step themselves
+				const landmarks = Object.entries(page.landmarks ?? {}).toSorted(
+					([, a], [, b]) => Number(a.toolbar !== undefined) - Number(b.toolbar !== undefined)
+				);
+				for (const [key, spec] of landmarks) {
 					const model = b.catalog[spec.model];
 					if (
 						!model ||

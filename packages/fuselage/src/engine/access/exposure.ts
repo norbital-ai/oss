@@ -580,8 +580,8 @@ export const exposure = Effect.fn('fuselage.exposure')(function* (
 		});
 		out[c] = {
 			...(yield* labelMetadata(model, shown)),
-			...(c === 'approval_request' && shown('collection_name') && shown('record_id')
-				? { search: ['$label', 'collection_name'] }
+			...(c === 'approval_request' && shown('model') && shown('record')
+				? { search: ['$label', 'model'] }
 				: {}),
 			...(output === 'default' ? {} : { output }),
 			fields: yield* fieldsOf(readable),

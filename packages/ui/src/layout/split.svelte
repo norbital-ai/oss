@@ -63,6 +63,9 @@ The Split measures its own width, so one in a narrow cell collapses even on a wi
 	}: SplitProps = $props();
 
 	let active = $state<0 | 1>(0);
+	const uid = $props.id();
+	/** The switch that a folded pane's walkthrough landmarks are found at (`data-folded-into`). */
+	const foldedInto = (pane: 0 | 1) => (collapse === 'switch' && active !== pane ? uid : undefined);
 	const ratioClasses: Record<SplitRatio, string> = {
 		rail: 'split--rail',
 		sidebar: 'split--sidebar',
@@ -91,7 +94,7 @@ The Split measures its own width, so one in a narrow cell collapses even on a wi
 	{...restProps}
 >
 	{#if collapse === 'switch'}
-		<div class="split__switch">
+		<div class="split__switch" id={uid}>
 			<TabStrip
 				label={switch_labels?.join(' or ') ?? 'Views'}
 				value={String(active)}
@@ -103,10 +106,18 @@ The Split measures its own width, so one in a narrow cell collapses even on a wi
 			/>
 		</div>
 	{/if}
-	<div class:split__pane_inactive={collapse === 'switch' && active !== 0} class="split__pane">
+	<div
+		class:split__pane_inactive={collapse === 'switch' && active !== 0}
+		class="split__pane"
+		data-folded-into={foldedInto(0)}
+	>
 		{@render start()}
 	</div>
-	<div class:split__pane_inactive={collapse === 'switch' && active !== 1} class="split__pane">
+	<div
+		class:split__pane_inactive={collapse === 'switch' && active !== 1}
+		class="split__pane"
+		data-folded-into={foldedInto(1)}
+	>
 		{@render end()}
 	</div>
 </svelte:element>

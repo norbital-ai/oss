@@ -7,7 +7,7 @@ import { Effect, Option, Predicate } from 'effect';
 import type { CarriedMigration, MigrationCarry } from '@norbital-ai/host-api';
 import {
 	canonical,
-	generate_incremental,
+	generate,
 	read_lock,
 	read_snapshot,
 	sha256_hex,
@@ -87,7 +87,7 @@ const accepted = (sql: string) =>
 const generated = (before: SchemaSpec, after: SchemaSpec, number: number, name: string) =>
 	read_snapshot(snapshot_of(before)).pipe(
 		Effect.flatMap((previous) =>
-			generate_incremental(previous, after, { number, name }, migration_objects)
+			generate(previous, after, { number, name }, migration_objects)
 		),
 		Effect.map(({ file }) => accepted(file.sql))
 	);

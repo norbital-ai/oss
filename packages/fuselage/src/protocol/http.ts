@@ -164,7 +164,7 @@ export class RateLimits extends Context.Service<
 		RateLimits,
 		Effect.gen(function* () {
 			const db = yield* TenantDb;
-			// a cell taking a tenant restores its persisted open windows, so a restart does not reset the acts' budgets; a
+			// an activation restores its persisted open windows, so a restart does not reset the acts' budgets; a
 			// cold start owes this rather than doing it, and the keys wait for the first caller who needs them
 			const loaded = new RateWindows(),
 				keys = lazyKeys(db);
@@ -532,7 +532,6 @@ export const dispatch_act = Effect.fn('protocol.dispatchAct')(function* (
 		[
 			'run',
 			'approvals.decide',
-			'filter.describe',
 			'filter.options',
 			'sys_notification.mark_read',
 			'sys_notification.set_preferences',
@@ -595,7 +594,7 @@ export const dispatch_act = Effect.fn('protocol.dispatchAct')(function* (
 			});
 			outcome =
 				decision.kind === 'decided'
-					? committed({ request_id: decision.request_id, status: decision.status })
+					? committed({ request_id: decision.request_id, status: decision.status, skipped: decision.skipped })
 					: decision;
 		} else if (decoded.callable === 'sys_notification.mark_read') {
 			if (authority.actor.kind !== 'member' || authority.actor.external)
@@ -638,52 +637,21 @@ export const dispatch_act = Effect.fn('protocol.dispatchAct')(function* (
 				invocationId: yield* (yield* SecureRandom.SecureRandom).uuidV7()
 			});
 			return { outcome: restored.outcome, v: restored.v ?? (yield* live.v) };
-		} else {
-			const filters = yield* filter_describe;
-			if (decoded.callable === 'filter.describe') {
-				const verdict = yield* (yield* RateLimits).charge(
-					charges_for(
-						authority,
-						['agent'],
-						authority.actor.kind === 'member' ? { actor: authority.actor.id } : {}
-					),
-					Date.parse(b.now)
-				);
-				if (!verdict.ok) return yield* limited(verdict.retryAfter);
-				const result = yield* filters.describe({
-					model: decoded.input.model,
-					text: decoded.input.text,
-					authority,
-					bindings: b,
-					...(decoded.input.fields === undefined ? {} : { localFields: decoded.input.fields })
-				});
-				outcome = result.ok
-					? committed({
-							...(result.where === undefined ? {} : { where: result.where }),
-							...(result.order_by === undefined ? {} : { order_by: result.order_by }),
-							...(result.steps === undefined ? {} : { steps: result.steps })
-						})
-					: {
-							kind: 'refused',
-							code: result.code === 'not_found' ? 'not_found' : 'invalid_input',
-							message: result.message
-						};
-			} else if (decoded.callable === 'filter.options') {
-				const result = yield* filters.options({
-					model: decoded.input.model,
-					authority,
-					bindings: b,
-					...(decoded.input.fields === undefined ? {} : { localFields: decoded.input.fields })
-				});
-				outcome = result.ok
-					? committed({ fields: result.fields })
-					: {
-							kind: 'refused',
-							code: result.code === 'not_found' ? 'not_found' : 'invalid_input',
-							message: result.message
-						};
-			} else return yield* Effect.fail(invalid('Unknown own callable.'));
-		}
+		} else if (decoded.callable === 'filter.options') {
+			const result = yield* (yield* filter_describe).options({
+				model: decoded.input.model,
+				authority,
+				bindings: b,
+				...(decoded.input.fields === undefined ? {} : { localFields: decoded.input.fields })
+			});
+			outcome = result.ok
+				? committed({ fields: result.fields })
+				: {
+						kind: 'refused',
+						code: result.code === 'not_found' ? 'not_found' : 'invalid_input',
+						message: result.message
+					};
+		} else return yield* Effect.fail(invalid('Unknown own callable.'));
 		return { outcome, v: yield* live.v };
 	}
 	const parsed = parse_callable(call.callable, m);
@@ -931,8 +899,10 @@ export const FuselageRoutes = {
 				}),
 				authority.actor
 			);
+			const live = yield* Live;
+			yield* live.reached(authority);
 			return HttpServerResponse.jsonUnsafe(
-				{ outcome, v: yield* (yield* Live).v },
+				{ outcome, v: yield* live.v },
 				{
 					status: status_of(outcome),
 					...(outcome.kind === 'refused' && outcome.code === 'rate_limited'
@@ -1047,7 +1017,8 @@ export const FuselageRoutes = {
 						request
 					);
 			const outcome = redact(reply.outcome, authority.actor);
-			// every 429 names its wait: a cell's own count says it; a refusal the statement decided waits out its windows
+			yield* live.reached(authority);
+			// every 429 names its wait: the engine's own count says it; a refusal the statement decided waits out its windows
 			const retryAfter =
 				outcome.kind === 'refused' && outcome.code === 'rate_limited'
 					? 'retryAfter' in reply

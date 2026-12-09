@@ -16,7 +16,8 @@ import { TenantDb } from '../src/engine/db/tenant-db.ts';
 import { TestDb } from '../../fuselage-cli/src/test/database.ts';
 import { read_engine } from '../src/engine/query/engine.ts';
 import { read_histories } from '../src/engine/query/history.ts';
-import type { StepsSnapshot, WriteEngine } from '../src/engine/write/act.ts';
+import type { ApprovalSnapshot } from '../src/protocol/approval-flow.ts';
+import type { WriteEngine } from '../src/engine/write/act.ts';
 import { restorePreview, restoreRecord, type RestoreTarget } from '../src/engine/write/restore.ts';
 import { admin, arm, authority, delete_arm, grants, NOW, TODAY, write_arm } from './write-fixture.ts';
 import { manifest } from './write-p2.fixture.ts';
@@ -135,9 +136,8 @@ const columns = (op: 'create' | 'update') => manifest.exposures['orders']?.[op]?
 /** A write its policy `check` approves. The fake hook still cannot mutate domain data. */
 const routed = (op: 'create' | 'update') =>
 	authority({ orders: grants('orders', { [op]: [write_arm(columns(op), true)] }) });
-const snapshot: StepsSnapshot = {
-	kind: 'steps',
-	steps: [{ name: 'Finance', teams: ['finance'], users: [] }],
+const snapshot: ApprovalSnapshot = {
+	steps: [{ name: 'Finance', teams: ['finance'], users: [], required: 1 }],
 	superseded_by: []
 };
 const holding: Partial<WriteEngine> = {

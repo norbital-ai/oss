@@ -31,8 +31,8 @@ export type HistoryEntry = {
 	readonly cause: 'direct' | 'cascade' | 'derived' | 'seed' | 'erased' | 'restored';
 	/** A per-record restore's source revision; `null` for any other write. */
 	readonly restored_from: number | null;
-	/** The approval request this revision belongs to and that request's state now. */
-	readonly approval: { readonly request: string; readonly state: string | null } | null;
+	/** The approval request this revision belongs to and that request's status now. */
+	readonly approval: { readonly request: string; readonly status: ApprovalStatus | null } | null;
 	/** The fields this revision wrote, as the read's output shows them. */
 	readonly changed: Readonly<Record<string, Json>>;
 	readonly schema_version: string;
@@ -149,12 +149,17 @@ export type RunRow = {
 
 /** A decision on a request's current step (`approvals.decide`); a superseder's `approve` supersedes. */
 export type ApprovalDecision = 'approve' | 'reject' | 'request_changes' | 'withdraw';
-/** One step of a request's flow as it was snapshotted when the request opened (or was resubmitted): decided by any of its teams or users. */
-export type ApprovalStep = {
-	readonly name: string;
+/** Who signs: `required` distinct members of its teams or users. */
+export type ApprovalGate = {
+	readonly name?: string | undefined;
 	readonly teams: readonly string[];
 	readonly users: readonly string[];
+	readonly required: number;
 };
+/** One step of a request's flow as it stood when the request opened (or was resubmitted): a gate, or `all` of a list of them. */
+export type ApprovalStep =
+	| (ApprovalGate & { readonly name: string })
+	| { readonly name: string; readonly all: readonly ApprovalGate[] };
 type ApprovalWho = { ref: string; name: string | null };
 /** Pending, ChangesRequested, Approved, Rejected, Superseded or Withdrawn. */
 export type ApprovalStatus =
@@ -181,7 +186,7 @@ export type ApprovalView = {
 	/** Current names of the steps' team and user ids; the captured ids and native eligibility remain authoritative. */
 	team_names: Readonly<Record<string, string>>;
 	user_names: Readonly<Record<string, string>>;
-	requestor: ApprovalWho;
+	requester: ApprovalWho;
 	/** Every move, oldest first, each on the step it was taken at, with what a rollback did. */
 	log: readonly {
 		move:
@@ -219,10 +224,11 @@ export type ApprovalView = {
 /** A row an open approval request holds carries it as `$approval` (step counts from 0; `steps[step]` decides now). */
 export type RowApproval = {
 	readonly request_id: string;
-	readonly state: 'Pending' | 'ChangesRequested';
+	readonly status: 'Pending' | 'ChangesRequested';
 	readonly step: number;
 	readonly steps: readonly ApprovalStep[];
-	readonly requested_by: string;
+	/** The name of who asked. */
+	readonly requester: string;
 	/** The request deletes this row: it stays listed, marked, until the deletion is approved. */
 	readonly pending_delete?: true;
 };

@@ -28,7 +28,6 @@ import type { InboxRequest } from '../engine/approvals/inbox.ts';
 import type { RunView } from '../engine/runs/rows.ts';
 import {
 	AgentSettings,
-	ApprovalSnapshot,
 	ConversationFile,
 	Retention,
 	RunCause,
@@ -508,13 +507,13 @@ export const InboxRequestAnswer: Schema.Decoder<InboxRequest> = Schema.Struct({
 	record: Schema.String,
 	action: ApprovalViewSchema.fields.action,
 	rows: Schema.Int,
-	requestor: Schema.String,
+	requester: Schema.String,
 	step: Schema.Number,
 	at: Schema.String,
 	by: Schema.String,
 	label: Schema.NullOr(Schema.String),
 	status: ApprovalViewSchema.fields.status,
-	steps: ApprovalSnapshot.fields.steps,
+	steps: ApprovalViewSchema.fields.steps,
 	mine: Schema.Boolean,
 	canDecide: Schema.Boolean,
 	canSupersede: Schema.Boolean,

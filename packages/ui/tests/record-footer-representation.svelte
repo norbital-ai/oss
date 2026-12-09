@@ -77,6 +77,7 @@
 		lock={fixture.lock}
 		auto_save={fixture.auto_save}
 		header={fixture.custom_header ? customHeader : true}
+		create={fixture.create}
 		footer={fixture.auto_save !== undefined ? undefined : 'Authored footer'}
 		footer_actions={fixture.auto_save !== undefined ? undefined : nativeActions}
 		tabs={[{ name: 'extra', title: 'Extra detail', body: extraTab }]}

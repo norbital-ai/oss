@@ -93,6 +93,7 @@ export {
 	SchemaSpec,
 	HistoryTableMetadata
 } from './schema/spec.ts';
+export { BoundedLru } from './lang/cache.ts';
 export { computed_expr } from './lang/computed.ts';
 export { schema_snapshot, type SchemaSnapshot } from './schema/snapshot.ts';
 export {
@@ -101,11 +102,10 @@ export {
 	MINOR_FN,
 	constraint_index,
 	type ConstraintMeta,
+	schema_objects,
 	type SchemaObject
 } from './schema/ddl.ts';
-export { schema_objects } from './schema/objects.ts';
-export { statements, type Plan, destructive_steps } from './schema/plan.ts';
-export { plan, build } from './schema/build.ts';
+export { build, destructive_steps, plan, type Plan, statements } from './schema/plan.ts';
 export { search_functions } from './schema/search.ts';
 export { total_of } from './read/page.ts';
 export { null_row_sql } from './write/row.ts';
@@ -149,5 +149,4 @@ export {
 	IntrospectRow,
 	verify
 } from './migrate.ts';
-export { generate_incremental } from './migration-generate-core.ts';
 export { destroy_namespace, generate, generate_squash } from './migration-generate.ts';

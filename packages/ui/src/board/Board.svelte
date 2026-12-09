@@ -67,6 +67,11 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 		toolbar?: Toolbar<RowOf<C>>;
 		/** The URL parameter prefix; defaults to `of`. */
 		key?: string;
+		/**
+		 * The view's walkthrough landmark, as the page declares it: the view is `<landmark>`, its New button
+		 * `<landmark>:new` and its actions menu `<landmark>:actions`.
+		 */
+		landmark?: string;
 	};
 </script>
 
@@ -130,7 +135,8 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 		order_by,
 		page_size = 25,
 		toolbar = {},
-		key
+		key,
+		landmark
 	}: BoardProps<C> = $props();
 	const fuselage = $derived(fuselage_of(ctx));
 	const kinds = $derived(ctx.ui.kinds);
@@ -693,6 +699,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <section
 	class="@container relative flex h-full min-h-72 min-w-0 flex-1 flex-col gap-2"
+	{@attach ctx.ui.landmarks?.anchor(landmark)}
 	data-view="board"
 	data-selecting={selected.size > 0 ? 'true' : undefined}
 	onkeydown={(e) => {
@@ -761,6 +768,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 	}}
 >
 	<ViewToolbar {ctx}
+		{landmark}
 		config={toolbar}
 		model={of}
 		{view}

@@ -162,8 +162,14 @@ type InboundChat = {
 };
 /** A conversation's inbound message, by its kind. */
 export type Inbound<K> = K extends 'email' ? InboundMail : K extends 'chat' ? InboundChat : never;
-/** An inbound message as a sync's `read` receives it: the message as stored, its `version` (an edit is a new one) and whether it was deleted or recalled. */
-export type MessageItem<K> = Inbound<K> & { readonly version: string; readonly deleted: boolean };
+/**
+ * An inbound message as a sync's `read` receives it: the message as stored with its `version` (an edit or a recall is a
+ * new one), or,
+ * once `deleted` or recalled, the `id` that is left of it.
+ */
+export type MessageItem<K> =
+	| (Inbound<K> & { readonly version: string; readonly deleted: false })
+	| { readonly id: string; readonly version: string; readonly deleted: true };
 type Common = {
 	/** Provider message id this message answers. */
 	reply_to?: string;

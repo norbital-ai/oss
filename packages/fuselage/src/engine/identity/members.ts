@@ -3,29 +3,27 @@
 import type { Json } from '../../decl/values.ts';
 import { audited, auditActor } from '../audit-operation.ts';
 import { Audit } from '../audit.ts';
-import { type AuditActor, DbError, type Lock, Port } from '@norbital-ai/host-api';
-import { fromHex, timingSafeEqual, toBase64url } from '../crypto.ts';
-import { to_hex } from '@norbital-ai/store';
+import { type AuditActor, DbError, type Lock } from '@norbital-ai/host-api';
+import { randomBytes } from 'node:crypto';
+import { same_secret } from '../crypto.ts';
 import { under } from '../../protocol/wire.ts';
 import { Effect, Result, Schema } from 'effect';
-import { LIMITS, type Authority, type MembershipPort } from '../contracts.ts';
+import { LIMITS, type Authority } from '../contracts.ts';
 import { IdentityRefusal, type EngineError } from '../errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
 import { ADDRESS_HINT, digits, parse_address, type Address } from './address.ts';
 import { writerOf } from '../runs/queue.ts';
+import { Chain } from '../write/sql.ts';
 import {
 	identityPort,
 	identityRow,
 	InvitationSchema,
 	acceptPieces,
-	announceMembership,
 	by,
-	MEMBERSHIP,
 	identityHistory,
 	identityPiece,
 	jsonb,
-	projection,
 	refuse,
 	requireAdmin,
 	sha256,
@@ -78,7 +76,6 @@ function write<A extends typeof CapturedResult.Type>(
 		).pipe(Effect.provideService(Audit, audit));
 		if (out === undefined)
 			return yield* Effect.fail(FuselageError.make('corrupt', 'commit', 'an identity mutation returned no answer'));
-		if (s.params.includes(MEMBERSHIP)) yield* announceMembership(h);
 		return out;
 	}).pipe(
 		Effect.catchTag('DbError', (error): Effect.Effect<never, DbError | IdentityRefusal> =>
@@ -337,7 +334,6 @@ export const acceptInvitation = Effect.fn('Fuselage.acceptInvitation')(function*
 		return yield* Effect.fail(refuse('expired', 'This invitation has expired.'));
 	const s = new IdentityStatement();
 	acceptPieces(s, inv, session.user, now, 'true', false, h.writes);
-	projection(h, s, 'member', now);
 	const result = yield* write(h, s, CapturedResult);
 	if (!result.captured.some((row) => row.model === 'sys_user'))
 		return yield* Effect.fail(refuse('expired', 'This invitation has expired.'));
@@ -423,7 +419,6 @@ const setFlag = Effect.fn('Fuselage.setFlag')(function* (
 		s.cte('push', `DELETE FROM fus_push_subscriptions WHERE "user" = ${u} AND EXISTS (SELECT 1 FROM changed)`);
 		s.cte('agent_notify', `DELETE FROM fus_conversation_notify WHERE member = ${u} AND EXISTS (SELECT 1 FROM changed)`);
 	}
-	if (flag === 'active') projection(h, s, 'changed', now);
 	const result = yield* write(h, s, Schema.Struct({ ...CapturedResult.fields, found: Schema.Boolean }),
 		`EXISTS (SELECT 1 FROM sys_user WHERE id = ${u}) AS found`, ADMINS);
 	if (result.captured.some((row) => row.model === 'sys_user')) return null;
@@ -448,7 +443,6 @@ export const assign_team = Effect.fn('Fuselage.assign_team')(function* (
 	identityPiece(s, 'u', 'sys_user', `UPDATE sys_user SET team = ${s.p(team)}, revision = revision + 1 WHERE id = ${s.p(user)}`);
 	const now = yield* h.now;
 	identityHistory(s, 'sys_user', 'u', now, by(auth), h.writes, writerOf(auth).depth);
-	projection(h, s, 'u', now);
 	const result = yield* write(h, s, CapturedResult).pipe(Effect.mapError(noTeam(team)));
 	if (!result.captured.some((row) => row.model === 'sys_user'))
 		return yield* Effect.fail(refuse('not_found', 'No such member.'));
@@ -496,7 +490,6 @@ export const setHandles = Effect.fn('Fuselage.setHandles')(function* (
 		identityPiece(s, 'u', 'sys_user', `UPDATE sys_user SET ${set.join(', ')}, revision = revision + 1 WHERE id = ${s.p(user)}`);
 		const now = yield* h.now;
 		identityHistory(s, 'sys_user', 'u', now, by(auth), h.writes, writerOf(auth).depth);
-		projection(h, s, 'u', now);
 		const result = yield* write(h, s, CapturedResult);
 		if (!result.captured.some((row) => row.model === 'sys_user'))
 			return yield* Effect.fail(refuse('not_found', 'No such member.'));
@@ -512,8 +505,8 @@ export const setHandles = Effect.fn('Fuselage.setHandles')(function* (
 	);
 });
 // ── API keys: `nbk_<prefix>_<secret>`, stored as SHA-256, shown once ──
-const secret = () => toBase64url(crypto.getRandomValues(new Uint8Array(32)));
-const prefixOf = () => to_hex(crypto.getRandomValues(new Uint8Array(6)));
+const secret = () => randomBytes(32).toString('base64url');
+const prefixOf = () => randomBytes(6).toString('hex');
 export const issueKey = Effect.fn('Fuselage.issueKey')(function* (
 	h: IdentityHost,
 	auth: Authority,
@@ -559,7 +552,11 @@ export const revokeKey = Effect.fn('Fuselage.revokeKey')(function* (
 	if (result.captured.length === 0) return yield* Effect.fail(refuse('not_found', 'No such key.'));
 	return null;
 });
-/** `Authorization: Bearer nbk_<prefix>_<secret>` → the key's id, or `null` (unknown, revoked or wrong secret). */
+const KEY_USE_MS = 24 * 3600000;
+/**
+ * `Authorization: Bearer nbk_<prefix>_<secret>` → the key's id and whether its use is due a record (`keyUsed`), or
+ * `null` (unknown, revoked or wrong secret).
+ */
 export const authenticateKey = Effect.fn('Fuselage.authenticateKey')(function* (
 	h: IdentityHost,
 	bearer: string
@@ -568,47 +565,27 @@ export const authenticateKey = Effect.fn('Fuselage.authenticateKey')(function* (
 	if (prefix === undefined) return null;
 	const [rows] = yield* h.db.read([
 		{
-			text: 'SELECT id, hash FROM sys_api_key WHERE prefix = $1 AND revoked_at IS NULL',
+			text: 'SELECT id, hash, last_used_at FROM sys_api_key WHERE prefix = $1 AND revoked_at IS NULL',
 			params: [prefix]
 		}
 	]);
 	if (rows === undefined)
 		return yield* FuselageError.make('corrupt', 'decode', 'The API key authentication query returned no result.');
 	const r = yield* identityRow(
-		Schema.UndefinedOr(Schema.Struct({ id: Schema.String, hash: Schema.String })),
+		Schema.UndefinedOr(
+			Schema.Struct({ id: Schema.String, hash: Schema.String, last_used_at: Schema.NullOr(Schema.String) })
+		),
 		rows.rows[0]
 	);
-	return r !== undefined && timingSafeEqual(fromHex(sha256(bearer)), fromHex(r.hash)) ? r.id : null;
+	if (r === undefined || !same_secret(sha256(bearer), r.hash)) return null;
+	const due = r.last_used_at === null || (yield* h.now).getTime() - Date.parse(r.last_used_at) >= KEY_USE_MS;
+	return { id: r.id, due };
 });
-/**
- * The `fuselage.membership` platform run: hands the queued `{ user, email, phone, team, state }` to the host's port. A
- * port failure fails the run with the facility's kind.
- * ponytail: platform runs take one attempt, so a failed projection waits for the member's next lifecycle change; give
- * platform runs retries when a host's directory drifts.
- */
-const MembershipInput = Schema.Struct({
-	user: Schema.String,
-	email: Schema.NullOr(Schema.String),
-	phone: Schema.NullOr(Schema.String),
-	team: Schema.NullOr(Schema.String),
-	state: Schema.Literals(['active', 'inactive'])
+/** Records that a key signed a request, at most once a day: its revision stays, so nothing its holder has open ends. */
+export const keyUsed = Effect.fn('Fuselage.keyUsed')(function* (h: IdentityHost, id: string) {
+	const at = yield* h.now,
+		c = new Chain();
+	capturePiece(c, 'used', 'sys_api_key', `UPDATE sys_api_key SET last_used_at = ${c.p(at.toISOString())}::timestamptz
+	WHERE id = ${c.p(id)} AND (last_used_at IS NULL OR last_used_at <= ${c.p(new Date(at.getTime() - KEY_USE_MS).toISOString())}::timestamptz)`);
+	yield* nativeCommit(h.db.write, h.publication, c, CapturedResult);
 });
-export function membership_run(port: MembershipPort) {
-	return Effect.fn('Fuselage.membership')(function* (input: Json) {
-		const value = yield* Schema.decodeUnknownEffect(MembershipInput)(input).pipe(
-			Effect.mapError((error) => FuselageError.make('invalid_input', 'decode', error.message, error))
-		);
-		yield* Port.attempt('membership', (signal) => port.project(value, signal)).pipe(
-			Port.call('membership', LIMITS.callMs.other),
-			Effect.mapError((error) =>
-				FuselageError.make(
-					error._tag === 'Unavailable' ? 'unavailable' : error.kind,
-					'guest',
-					error._tag === 'Unavailable' ? error.reason : error.message,
-					error
-				)
-			)
-		);
-		return null;
-	});
-}

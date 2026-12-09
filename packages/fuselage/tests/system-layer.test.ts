@@ -15,8 +15,7 @@ import * as NodePath from '@effect/platform-node/NodePath';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { RANK, schema_objects, schema_snapshot } from '@norbital-ai/store';
 import { engineObjects } from '../src/engine/schema/engine.ts';
-import { schema_slice } from '../src/engine/schema/plan.ts';
-import { plan } from '../src/engine/schema/plan-full.ts';
+import { plan, schema_slice } from '../src/engine/schema/plan.ts';
 import { catalog } from '../src/protocol/catalog.ts';
 import { decode_identity } from '../src/engine/write/pack.ts';
 import { SYSTEM } from '../src/system/index.ts';
@@ -155,10 +154,11 @@ const EXPECTED: { [table: string]: Shape } = {
 		key: 'id uuid primary key',
 		columns: {
 			fus_search:
-				"tsvector generated always as (fus_search_document(coalesce(collection_name::text, ''))) stored",
-			collection_name: 'text not null',
-			record_id: 'text not null',
+				"tsvector generated always as (fus_search_document(coalesce(model::text, ''))) stored",
+			model: 'text not null',
+			record: 'text not null',
 			action: 'text not null',
+			requester: 'text not null',
 			status: 'text not null',
 			step: 'int not null',
 			steps: 'int not null',
@@ -171,7 +171,7 @@ const EXPECTED: { [table: string]: Shape } = {
 			revision: 'int not null default 1',
 			created_at: 'timestamptz not null'
 		},
-		unique: ["(collection_name, record_id) where (status = 'ONGOING'::text)"],
+		unique: ["(model, record) where (status = 'Pending'::text)"],
 		indexes: ['using gin (fus_search)'],
 		checks: [
 			"((approver_teams is null or store_json_valid(approver_teams, '{kind:json,shape:{kind:text,many:true}}'::jsonb) is true))",
@@ -181,22 +181,7 @@ const EXPECTED: { [table: string]: Shape } = {
 			"(action in ('create', 'update', 'delete'))",
 			'(isfinite(closed_at))',
 			'(isfinite(created_at))',
-			"(status in ('ONGOING', 'CHANGES_REQUESTED', 'APPROVED', 'REJECTED', 'SUPERSEDED', 'WITHDRAWN'))"
-		]
-	},
-	requestor: {
-		key: 'id text primary key',
-		columns: {
-			user_id: 'text not null',
-			approval_request_id: 'uuid not null',
-			fus_record_label:
-				'text generated always as (fus_record_label_requestor_HASH(user_id)) stored',
-			fus_search:
-				"tsvector generated always as (fus_search_document(coalesce(fus_record_label_requestor_HASH(user_id), ''))) stored"
-		},
-		indexes: ['(approval_request_id)', 'using gin (fus_search)'],
-		fks: [
-			'(approval_request_id) references approval_request (id) on delete restrict on update restrict'
+			"(status in ('Pending', 'ChangesRequested', 'Approved', 'Rejected', 'Superseded', 'Withdrawn'))"
 		]
 	},
 	sys_api_key: {
@@ -268,7 +253,6 @@ const EXPECTED: { [table: string]: Shape } = {
 			lease_until: 'timestamptz',
 			model: 'text not null default default',
 			plan: 'jsonb',
-			read: 'jsonb not null default {}',
 			revision: 'int not null default 1',
 			updated_at: 'timestamptz not null default now()',
 			archived_at: 'timestamptz',
@@ -285,7 +269,6 @@ const EXPECTED: { [table: string]: Shape } = {
 			"((outputs is null or store_json_valid(outputs, '{default:[],kind:json}'::jsonb) is true))",
 			"((participants is null or store_json_valid(participants, '{kind:json,optional:true}'::jsonb) is true))",
 			"((plan is null or store_json_valid(plan, '{kind:json,optional:true}'::jsonb) is true))",
-			"((read is null or store_json_valid(read, '{default:{},kind:json}'::jsonb) is true))",
 			'(isfinite(archived_at))',
 			'(isfinite(created_at))',
 			'(isfinite(lease_until))',
@@ -852,7 +835,7 @@ describe('the built-in layer is compiled as a workspace is', () => {
 		'approval requests and users declare text search and install their native GIN indexes',
 		() =>
 			Effect.gen(function* () {
-				expect(SYSTEM.models.approval_request?.search?.text).toEqual(['collection_name']);
+				expect(SYSTEM.models.approval_request?.search?.text).toEqual(['model']);
 				expect(SYSTEM.models.sys_user?.search?.text).toEqual(['name', 'email']);
 				const objects = yield* schema_objects(schema_slice(EMPTY));
 				for (const table of ['approval_request', 'sys_user'])
@@ -1081,13 +1064,12 @@ describe('a workspace cannot reach into the built-in layer', () => {
 			})
 		).pipe(Effect.provide(Platform));
 	it.effect(
-		"refuses a model or model named as the layer's (sys_*, fus_*, approval_request, requestor): discover/reserved-name",
+		"refuses a model or model named as the layer's (sys_*, fus_*, approval_request): discover/reserved-name",
 		() =>
 			Effect.gen(function* () {
 				expect(
 					yield* workspace({
 						'src/data/model/sys_user/+model.ts': '',
-						'src/data/model/requestor/+model.ts': '',
 						'src/data/model/fus_x/+model.ts': '',
 						'src/data/model/approval_request/+model.ts': '',
 						'src/data/model/orders/+model.ts': ''
@@ -1095,7 +1077,6 @@ describe('a workspace cannot reach into the built-in layer', () => {
 				).toEqual([
 					'discover/reserved-name src/data/model/approval_request/+model.ts',
 					'discover/reserved-name src/data/model/fus_x/+model.ts',
-					'discover/reserved-name src/data/model/requestor/+model.ts',
 					'discover/reserved-name src/data/model/sys_user/+model.ts'
 				]);
 			})

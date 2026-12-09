@@ -28,6 +28,7 @@ import {
 	type Artifact
 } from '../src/engine/artifact/read.ts';
 import {
+	type AiRequest,
 	conformance,
 	type CronEntry,
 	type CronFired,
@@ -256,10 +257,12 @@ const portsOf = (
 	facilities: Facilities,
 	release: HostPorts['release'],
 	host: NodePorts,
-	calls: string[]
+	calls: string[],
+	scope = SCOPE
 ): HostPorts => ({
 	facilities,
-	scope: SCOPE,
+	scope,
+	epoch: scope,
 	release,
 	public_url: PUBLIC_URL,
 	guests,
@@ -278,7 +281,12 @@ const portsOf = (
 });
 
 /** A branch of the release migrated and founded, then activated through HOST_API. */
-const viaHostApi = async (client: PgliteClient, at: string, id = RELEASE_ID): Promise<Side> => {
+const viaHostApi = async (
+	client: PgliteClient,
+	at: string,
+	id = RELEASE_ID,
+	scope = SCOPE
+): Promise<Side> => {
 	const calls: string[] = [],
 		sent: string[] = [];
 	const host = await hostPorts();
@@ -286,13 +294,13 @@ const viaHostApi = async (client: PgliteClient, at: string, id = RELEASE_ID): Pr
 	const database = tenant_db_port(TenantDb.typed(PgliteDb.make(client)));
 	const facilities = facilitiesOf(database, sent);
 	const branch = await HOST_API.branch(
-		{ release, database, audit: facilities.logs.audit },
+		{ release, database, scope, audit: facilities.logs.audit },
 		{ signal }
 	);
 	await branch.schema.migrate({ signal });
 	const founder = await branch.identity.founder(EMAIL, { at: new Date().toISOString(), signal });
 	if (founder._tag !== 'Founded') throw new Error('The fixture founder was not created.');
-	const workspace = await HOST_API.activate(portsOf(facilities, release, host, calls), { signal });
+	const workspace = await HOST_API.activate(portsOf(facilities, release, host, calls, scope), { signal });
 	// Preview handoffs use the activated host's identity, outside the shell's sign-in handler.
 	expect((await workspace.identity.mint(founder.user, { signal }))?.user).toBe(founder.user);
 	return {
@@ -373,6 +381,30 @@ const frames = async (
 		);
 	}
 	return out;
+};
+
+/** A page of `side` that its founder has open on its integration instances, as the settings page reads them. */
+const watching = async (side: Side) => {
+	expect((await call(side, '', 'POST', '/__fuselage/session/code', { address: EMAIL })).status).toBe(200);
+	const code = /\b\d{6}\b/.exec(side.sent.at(-1) ?? '')?.[0] ?? '';
+	const { cookie } = await call(side, '', 'POST', '/__fuselage/session/verify', { address: EMAIL, code });
+	const r = await side.handle(new Request(`${ORIGIN}/__fuselage/live`, { headers: { cookie } }));
+	const reader = (r.body ?? new ReadableStream<Uint8Array>()).getReader();
+	const hello = Schema.decodeUnknownSync(Schema.fromJsonString(Frame))(
+		(await frames(reader, (f) => f.some((x) => x.includes('"hello"')))).find((x) => x.includes('"hello"')) ?? '{}'
+	);
+	if (hello.t !== 'hello') throw new Error('The live stream did not greet its connection');
+	const read = { m: 'query', a: [{ sys_integration: { fields: ['active', 'revision'] } }] };
+	expect(
+		(
+			await call(side, cookie, 'POST', '/__fuselage/live', {
+				conn: hello.conn,
+				add: [{ view: 'instances', read }]
+			})
+		).status
+	).toBe(200);
+	expect((await frames(reader, (f) => f.some((x) => x.includes('"answer"')))).join()).toContain('"revision":');
+	return reader;
 };
 
 describe('HOST_API conformance (D10a)', () => {
@@ -469,68 +501,147 @@ describe('HOST_API conformance (D10a)', () => {
 			catch: (error) => error
 		})
 	);
-	it.live("an operator's integration configure on a branch reaches the serving generation's open pages", () =>
+	it.live("an operator's change on a branch reaches its own environment's open pages, and no page of another whose database is a copy", () =>
 		Effect.tryPromise({
 			try: async () => {
 				const at = mkdtempSync(join(tmpdir(), 'fuselage-host-api-operator-'));
 				try {
 					await built(at, kitManifest);
-					const client = await freshClient();
-					const id = `${RELEASE_ID}-operator`;
-					const side = await viaHostApi(client, at, id);
-					const tenant = TenantDb.typed(PgliteDb.make(client));
-					await Effect.runPromise(seed_accounts(tenant, [{ id: 'erp1', integration: 'erp' }]));
-					expect((await call(side, '', 'POST', '/__fuselage/session/code', { address: EMAIL })).status).toBe(200);
-					const code = /\b\d{6}\b/.exec(side.sent.at(-1) ?? '')?.[0] ?? '';
-					const { cookie } = await call(side, '', 'POST', '/__fuselage/session/verify', { address: EMAIL, code });
-					// a page watching the instances, as the settings page does
-					const r = await side.handle(new Request(`${ORIGIN}/__fuselage/live`, { headers: { cookie } }));
-					const reader = (r.body ?? new ReadableStream<Uint8Array>()).getReader();
-					const hello = Schema.decodeUnknownSync(Schema.fromJsonString(Frame))(
-						(await frames(reader, (f) => f.some((x) => x.includes('"hello"')))).find((x) =>
-							x.includes('"hello"')
-						) ?? '{}'
-					);
-					if (hello.t !== 'hello') throw new Error('The live stream did not greet its connection');
-					const read = { m: 'query', a: [{ sys_integration: { fields: ['active', 'revision'] } }] };
-					expect(
-						(
-							await call(side, cookie, 'POST', '/__fuselage/live', {
-								conn: hello.conn,
-								add: [{ view: 'instances', read }]
+					const release = { id: `${RELEASE_ID}-operator`, artifact: artifact_port(at, fileURLToPath(DOCS_DIR)) };
+					/** One environment of the release, its one integration instance at `revision`, and a page watching it. */
+					const environment = async (scope: string, revision: number) => {
+						const client = await freshClient();
+						const side = await viaHostApi(client, at, release.id, scope);
+						const tenant = TenantDb.typed(PgliteDb.make(client));
+						await Effect.runPromise(seed_accounts(tenant, [{ id: 'erp1', integration: 'erp' }]));
+						await Effect.runPromise(
+							tenant.write({ text: 'UPDATE sys_integration SET revision = $1', params: [revision] })
+						);
+						const reader = await watching(side);
+						// a copied database still names the environment it was copied from
+						await Effect.runPromise(
+							tenant.write({
+								text: "UPDATE sys_config SET value = 'acme/copied' WHERE key = 'integrations.epoch'",
+								params: []
 							})
-						).status
-					).toBe(200);
-					expect(
-						(await frames(reader, (f) => f.some((x) => x.includes('"answer"')))).find((x) =>
-							x.includes('"answer"')
-						)
-					).toContain('"revision":1');
-					// the host's operator pauses the instance on a branch of its own, outside the generation
-					const branch = await HOST_API.branch(
+						);
+						return { side, tenant, reader };
+					};
+					/** An operator pauses or resumes the instance on a branch of the environment's own, outside its generation. */
+					const operate = async (tenant: TenantDb['Service'], scope: string, active: boolean) => {
+						const branch = await HOST_API.branch(
+							{ release, database: tenant_db_port(tenant), scope },
+							{ signal }
+						);
+						const { revision } = await branch.integrations.status('erp1', { signal });
+						return branch.integrations.configure('erp1', { active, revision }, { signal });
+					};
+					const acme = await environment('acme/live', 1),
+						globex = await environment('globex/live', 40);
+					/** The delta a page gets for the instance's `revision`, and its hub's count of the changes it was told of. */
+					const told = async ({ reader }: typeof acme, revision: number) => {
+						const about = (frame: string) =>
+							frame.includes('"view":"instances"') && frame.includes(`"revision":${revision}`);
+						const delta = (await frames(reader, (f) => f.some(about))).find(about) ?? '{}';
+						return Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ v: Schema.Int })))(delta).v;
+					};
+					expect(await operate(acme.tenant, 'acme/live', false)).toMatchObject({ revision: 2 });
+					const before = await told(acme, 2);
+					expect(await operate(globex.tenant, 'globex/live', false)).toMatchObject({ revision: 41 });
+					await told(globex, 41);
+					// a branch no environment serves yet is heard by nobody
+					expect(await operate(acme.tenant, 'acme/live (candidate)', true)).toMatchObject({ revision: 3 });
+					expect(await operate(acme.tenant, 'acme/live', false)).toMatchObject({ revision: 4 });
+					expect(await told(acme, 4)).toBe(before + 1);
+					for (const { reader, side } of [acme, globex]) {
+						await reader.cancel();
+						await side.close();
+					}
+				} finally {
+					rmSync(at, { recursive: true, force: true });
+				}
+			},
+			catch: (error) => error
+		})
+	);
+	it.live("checks an agent's script with its own linter: its host hands it none", () =>
+		Effect.tryPromise({
+			try: async () => {
+				const at = mkdtempSync(join(tmpdir(), 'fuselage-host-api-linter-'));
+				try {
+					await built(at, sliceManifest);
+					const release = { id: `${RELEASE_ID}-linter`, artifact: artifact_port(at, fileURLToPath(DOCS_DIR)) };
+					const database = tenant_db_port(TenantDb.typed(PgliteDb.make(await freshClient())));
+					const asked: AiRequest[] = [];
+					const facilities: Facilities = {
+						...facilitiesOf(database, []),
+						intelligence: {
+							system1: off,
+							embed: off,
+							system2: {
+								models: ['default'],
+								catalog: async () => ({ models: [{ id: 'default', label: 'Default' }], default: 'default' }),
+								infer: async (request) => {
+									asked.push(request);
+									const script = { id: 'call-1', name: 'run_js', input: { code: "const n: number = 'one'; return n;" } };
+									return {
+										content: asked.length === 1 ? '' : 'Done.',
+										tool_calls: asked.length === 1 ? [script] : [],
+										finish: asked.length === 1 ? 'tool' : 'stop',
+										usage: { input: 1, output: 1 }
+									};
+								}
+							}
+						}
+					};
+					const branch = await HOST_API.branch({ release, database, scope: SCOPE }, { signal });
+					await branch.schema.migrate({ signal });
+					// fuselage-check:allow promise-with-resolvers -- the host port that ends the wait is a Promise callback
+					const ended = Promise.withResolvers<void>();
+					const workspace = await HOST_API.activate(
 						{
-							release: { id, artifact: artifact_port(at, fileURLToPath(DOCS_DIR)) },
-							database: tenant_db_port(tenant),
-							scope: SCOPE
+							...portsOf(facilities, release, await hostPorts(), []),
+							agent: { task_ended: async () => ended.resolve() }
 						},
 						{ signal }
 					);
-					const status = await branch.integrations.status('erp1', { signal });
-					expect(
-						await branch.integrations.configure(
-							'erp1',
-							{ active: false, revision: status.revision },
-							{ signal }
-						)
-					).toMatchObject({ active: false, revision: status.revision + 1 });
-					const heard = await frames(reader, (f) =>
-						f.some((x) => x.includes('"view":"instances"') && x.includes(`"revision":${status.revision + 1}`))
+					await workspace.task(
+						{ run: 'lint', description: 'Run a script', prompt: 'Run it.', policies: ['ops'] },
+						{ signal }
 					);
-					await reader.cancel();
-					expect(
-						heard.find((x) => x.includes('"view":"instances"') && x.includes(`"revision":${status.revision + 1}`))
-					).toContain('"active":false');
-					await side.close();
+					await ended.promise;
+					expect(JSON.stringify(asked.at(1)?.messages)).toContain('Static analysis failed (1 issue)');
+					await workspace.close();
+				} finally {
+					rmSync(at, { recursive: true, force: true });
+				}
+			},
+			catch: (error) => error
+		})
+	);
+	it.live('lets a closed workspace go while the release it read stays cached', () =>
+		Effect.tryPromise({
+			try: async () => {
+				const at = mkdtempSync(join(tmpdir(), 'fuselage-host-api-held-'));
+				try {
+					await built(at, sliceManifest);
+					// the activation is the release's first reader
+					const release = { id: `${RELEASE_ID}-held`, artifact: artifact_port(at, fileURLToPath(DOCS_DIR)) };
+					const database = tenant_db_port(TenantDb.typed(PgliteDb.make(await freshClient())));
+					const closed = async () => {
+						const workspace = await HOST_API.activate(
+							portsOf(facilitiesOf(database, []), release, await hostPorts(), []),
+							{ signal }
+						);
+						await workspace.close();
+						return new WeakRef(workspace);
+					};
+					const held = await closed();
+					for (let tries = 0; tries < 50 && held.deref() !== undefined; tries++) {
+						await new Promise((resolve) => setImmediate(resolve));
+						globalThis.gc?.();
+					}
+					expect(held.deref()).toBeUndefined();
 				} finally {
 					rmSync(at, { recursive: true, force: true });
 				}
@@ -687,7 +798,7 @@ describe('HOST_API conformance (D10a)', () => {
 					message: 'the bundle needs outbound, which this host leaves off'
 				});
 
-				// a cell reads a release once, however many static calls arrive together (each page load makes one)
+				// a release is read once, however many static calls arrive together (each page load makes one)
 				const files = artifact_port(needsDir, fileURLToPath(DOCS_DIR));
 				let reads = 0;
 				const counted = {

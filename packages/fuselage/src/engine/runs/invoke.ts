@@ -2,6 +2,7 @@ import { teamGraph, teamPolicies } from '../identity/graph.ts';
 import { memberTeams, membershipModels } from '../identity/teams.ts';
 import { Authorities } from '../identity/actor.ts';
 import { actor_ref } from '../access/actor.ts';
+import { gates_sql, step_sql } from '../approvals/sql.ts';
 import { runPiece } from './rows.ts';
 // One body execution path for queued attempts and request calls. Only a durable attempt supplies ledger controls.
 import { Cause, Clock, Deferred, Effect, Exit, Layer, Option, Predicate, Result, Schema, Semaphore } from 'effect';
@@ -26,6 +27,7 @@ import { decodeOutput } from '../callables/output.ts';
 import {
 	LIMITS,
 	cross_failure,
+	type Authority,
 	type CrossAnswer,
 	type Outcome,
 	type RunTrigger
@@ -342,7 +344,14 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 					// the run's writes queue model effects and write triggers one deeper, chained back to this run (`writerOf`)
 					authority = {
 						...(yield* identity.authority(holder)),
-						run: { depth: run.depth, holder, id: run.id, automation: run.automation, durable: job !== undefined }
+						run: {
+							depth: run.depth,
+							holder,
+							id: run.id,
+							automation: run.automation,
+							durable: job !== undefined,
+							...(run.caller === undefined ? {} : { caller: run.caller })
+						}
 					};
 				// One optimistic read boundary per confirmed commit, retained across failures within this attempt.
 				const priorReads = makeReadGuards(activation.release);
@@ -359,7 +368,6 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 					'fus_push_subscriptions',
 					'fus_notification_preferences',
 					'fus_conversation_notify',
-					'fus_host_nonce',
 					'fus_credential',
 					'fus_approvals'
 				]);
@@ -1003,8 +1011,8 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 								const approval = event?.kind === 'approval' ? event : undefined;
 								const approvers = approval === undefined ? [] : yield* db.rows(Schema.Struct({ id: Schema.String }), {
 									text: `SELECT u.id FROM fus_approvals a JOIN sys_user u ON
-									(a.route -> 'steps' -> a.step -> 'users' ? u.id OR
-									EXISTS (SELECT 1 FROM unnest(${memberTeams(m.workspace, "$2")}) AS holder(team) WHERE a.route -> 'steps' -> a.step -> 'teams' ? holder.team))
+									EXISTS (SELECT 1 FROM jsonb_array_elements(${gates_sql(step_sql('a'))}) AS gate(g)
+										WHERE g -> 'users' ? u.id OR g -> 'teams' ?| ${memberTeams(m.workspace, "$2")})
 									WHERE a.id = $1::uuid AND a.state = 'Pending' AND u.active AND u.kind = 'staff'
 									AND a.requestor <> 'member:' || u.id AND a.requestor_user IS DISTINCT FROM u.id`,
 									params: [approval.request, ...(m.workspace.memberships === undefined ? [] : [iso(yield* Clock.currentTimeMillis)])]
@@ -1212,7 +1220,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 				}
 				return outcome;
 			}).pipe(Effect.scoped);
-	const execute = Effect.fn('Automations.callBody')(function* (automation: string, input: Json, trigger?: RunTrigger): Effect.fn.Return<Outcome, EngineError> {
+	const execute = Effect.fn('Automations.callBody')(function* (automation: string, input: Json, caller: Authority, trigger: RunTrigger): Effect.fn.Return<Outcome, EngineError> {
 		const spec = m.automations[automation];
 		if (spec === undefined || spec.mode !== 'call')
 			return yield* Effect.fail(FuselageError.make('invalid_input', 'admission', `'${automation}' is not a call-mode automation.`));
@@ -1221,10 +1229,15 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 		input = decoded.value ?? null;
 		const id = yield* newId;
 		const holder: Holder = { actor: { kind: 'system', run: id, by: { automation } }, policies: spec.policies, admin: false };
-		const outcome = yield* invoke({ id, automation, input, cause: 'start', depth: 0, attempts: 1, starter: null, ...(trigger === undefined ? {} : { trigger }) }, holder, input);
+		const outcome = yield* invoke({ id, automation, input, cause: 'start', depth: 0, attempts: 1, starter: null, trigger, caller }, holder, input);
 		if (outcome.kind === 'failed') return yield* Effect.fail(outcome.error);
+		// a write that conflicted or is unknown ended the body as a refusal naming which (`finalOf`)
 		if (outcome.kind === 'refused')
-			return yield* decodeWriteOutcome({ ...outcome, code: outcome.code ?? 'refused' }).pipe(Effect.mapError((error) => FuselageError.make('corrupt', 'guest', error.message, error)));
+			return yield* decodeWriteOutcome(
+				outcome.code === 'conflict' || outcome.code === 'unknown'
+					? { ...outcome, kind: outcome.code }
+					: { ...outcome, code: outcome.code ?? 'refused' }
+			).pipe(Effect.mapError((error) => FuselageError.make('corrupt', 'guest', error.message, error)));
 		return { kind: 'committed' as const, output: yield* decodeOutput(m, spec.output, outcome.output), records: [] };
 	});
 	const callBody = Effect.fn('Automations.callBodyAdmission')(function* (request: AutomationRequest): Effect.fn.Return<Outcome, EngineError> {
@@ -1238,6 +1251,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 		const answer = execute(
 			request.automation,
 			input,
+			request.authority,
 			triggerOf(request.authority, request.agent ?? request.authority.agent, request.bindings.now)
 		);
 		// a visitor learns that its call failed and how, never what its body threw

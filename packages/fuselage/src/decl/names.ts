@@ -8,7 +8,6 @@ import type { KeyFor, Simplify, ValueOf } from './fields.ts';
 import type { Zone } from './values.ts';
 import type { ExposureSpec, ModelSpec, NullableOfExpr } from './model.ts';
 import type { RelationshipData } from './model-data.ts';
-import type { ApprovalStep } from './access/policy.ts';
 import type { CurrencyCode, Id, RecordRef } from './values.ts';
 
 /** Augmented by the generated `.norbital/names.ts`: `declare module '@norbital-ai/fuselage' { interface Names { … } }`. */
@@ -550,18 +549,11 @@ export type RowState = {
 	readonly $approval?: RowApproval;
 };
 /**
- * A record an open approval request holds: its request, `Pending` at `step` (from 0) of its named `steps` (each
- * decided by its teams or users) or `ChangesRequested`, and who asked. Absent once the request closes.
+ * A record an open approval request holds: its request, `Pending` at `step` (from 0) of its named `steps` (each a gate
+ * its teams or users sign, or `all` of several) or `ChangesRequested`, and the name of its `requester`. Absent once the
+ * request closes.
  */
-export type RowApproval = {
-	readonly request_id: string;
-	readonly state: 'Pending' | 'ChangesRequested';
-	readonly step: number;
-	readonly steps: readonly ApprovalStep[];
-	readonly requested_by: string;
-	/** The request deletes this row: it stays, marked, until the approving decision deletes it. */
-	readonly pending_delete?: true;
-};
+export type RowApproval = typeof import('../protocol/approval-view.ts').RowApprovalSchema.Type;
 /**
  * Where a row's latest change stands with one write sync (`$sync.<name>`), absent before its first change: across the
  * sync's connections, refused (`failed`, with `message`) before waiting (`pending`) before acknowledged (`ok`). A read's

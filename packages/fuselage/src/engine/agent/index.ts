@@ -13,7 +13,6 @@ import {
 	Config,
 	ConfigProvider,
 	Context,
-	Deferred,
 	Effect,
 	Exit,
 	Fiber,
@@ -30,11 +29,10 @@ import { FuselageError } from '../../protocol/errors.ts';
 import { Audit } from '../audit.ts';
 import { WorkspaceNotices } from '../notifications/workspace.ts';
 import type { Authority } from '../contracts.ts';
-import { mark as markMessage, post as postMessage, stableId } from '../conversations/store.ts';
+import { post as postMessage, stableId } from '../conversations/store.ts';
 import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
 import { sql } from '../db/sql.ts';
 import { TenantDb } from '../db/tenant-db.ts';
-import { envoySpec } from '../envoys/spec.ts';
 import type { EngineError } from '../errors.ts';
 import { Authorities } from '../identity/actor.ts';
 import { credentials } from '../integrations/credentials.ts';
@@ -79,7 +77,6 @@ import { makeGuidePlanner } from './guide.ts';
 import { attachmentsFor, file_attachments } from './attachments.ts';
 import { makeConfirm } from './confirm.ts';
 import { makeAgentLifecycle } from './lifecycle.ts';
-import { mcpServers } from './mcp.ts';
 import { makeAgentStore } from './messages.ts';
 import { MessageQueue, messageQueue, SCHEDULED_RUN } from './queue.ts';
 import { AgentRefusal, TASK, type As, type MessageRow, type Plan } from './schema.ts';
@@ -102,7 +99,6 @@ import { keyedSerial } from './throttle.ts';
 import { TURN_RUN, TurnHandlers } from './turns.ts';
 
 export { infer_facility } from './ai.ts';
-export { mcpServers } from './mcp.ts';
 export { type As } from './schema.ts';
 export type { AttachmentPort } from './tools.ts';
 export {
@@ -544,11 +540,6 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 			);
 			yield* nativeCommit(db.write, e.live.publish, chain, CapturedResult);
 		}),
-		set_agent: Effect.fn('Agents.set_agent')(function* (id: string, agent: string) {
-			if (agent !== 'workspace' && (yield* envoySpec(db, agent)) === undefined)
-				return yield* new AgentRefusal({ message: `there is no agent '${agent}'` });
-			yield* store.setConv(id, 'envoy = $2', agent === 'workspace' ? null : agent);
-		}),
 		set_notify: Effect.fn('Agents.set_notify')(function* (
 			id: string,
 			member: string,
@@ -571,27 +562,9 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 				});
 			return { subscribed: true as const, channel: reached.channel, destination: reached.destination };
 		}),
-		file: Effect.fn('Agents.file')(function* (
-			messageId: string,
-			about: { model: string; id: string } | null
-		) {
-			const chain = new Chain();
-			yield* store.messageStatement(chain, markMessage(chain, messageId, { about }));
-		}),
-		mark_read: Effect.fn('Agents.mark_read')(function* (id: string, member: string) {
-			yield* store.convChanged(
-				sql(
-					`UPDATE sys_conversation c SET read = read || jsonb_build_object($2::text, (SELECT coalesce(max(seq), 0) FROM sys_message WHERE conversation = $1)) WHERE id = $1`,
-					id,
-					member
-				)
-			);
-		}),
 		confirm,
 		/** Multi-turn metered inference with read-only workspace tools for a member's workspace walkthrough. */
 		guide: makeGuidePlanner(config, workspaceSkills),
-		/** The agent's live surface: the model classes and the MCP servers this actor may use. */
-		surface: (a: Authority) => ({ models: config.ai?.models ?? [], mcp: mcpServers(m, a) }),
 		models: () => modelCatalog(config.ai),
 		exportTranscript: Effect.fn('Agents.exportTranscript')(function* (id: string) {
 			const conv = yield* store.conversation(id);

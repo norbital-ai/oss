@@ -5,12 +5,11 @@
 // an owner only where its driver syncs personal accounts, an envoy only on a workspace instance of a conversation
 // definition and a configuration that decodes with its defaults filled. Accounts remain runtime records. A host's operator
 // observes, configures and restores an instance on its branch, outside any generation (`instance_admin` and after); the
-// serving generations on the branch's epoch hear each change as they hear their own commits.
+// environment's serving generations hear each change as they hear their own commits.
 import { Clock, DateTime, Effect, Option, Predicate, Schema } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
 import { type Captured, CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
-import { EPOCH } from './outbound.ts';
 import { Drivers } from '../ports.ts';
 import { Manifest, Reads, Live, Wake, type Bridge } from '../services.ts';
 import type { GuestShape } from '../services.ts';
@@ -292,21 +291,18 @@ const Admin = Schema.Struct({
 	stored: Schema.Boolean,
 	revision: Schema.Number
 });
-/**
- * Where a branch change's captured images go: the serving generations on the environment epoch its statement
- * read, whose live lanes route them as their own commits.
- */
-export type BranchPublication = (epoch: string, captured: readonly Captured[]) => void;
-const branchCommit = <A extends typeof CapturedResult.Type & { readonly epoch: string }>(
+/** Where a branch change's captured images go: its environment's serving generations, which route them as their own commits. */
+export type BranchPublication = (captured: readonly Captured[]) => void;
+const branchCommit = <A extends typeof CapturedResult.Type>(
 	db: TenantDbShape,
 	publish: BranchPublication,
 	c: Chain,
 	schema: Schema.Decoder<A>,
-	select = ''
+	select?: string
 ) =>
-	// the branch serves no page of its own ('bootstrap'): its images go to the generations on its epoch
-	nativeCommit(db.write, 'bootstrap', c, schema, `${EPOCH} AS epoch${select === '' ? '' : `, ${select}`}`).pipe(
-		Effect.tap((answer) => Effect.sync(() => publish(answer.epoch, answer.captured)))
+	// the branch serves no page of its own ('bootstrap')
+	nativeCommit(db.write, 'bootstrap', c, schema, select).pipe(
+		Effect.tap((answer) => Effect.sync(() => publish(answer.captured)))
 	);
 /** `WorkspaceBranch.integrations.status`. */
 export const instance_admin = Effect.fn('Integrations.instance_admin')(function* (
@@ -343,7 +339,7 @@ export const configure_instance = Effect.fn('Integrations.configure_instance')(f
 		db,
 		publish,
 		c,
-		Schema.Struct({ ...CapturedResult.fields, epoch: Schema.String, admin: Schema.NullOr(Admin) }),
+		Schema.Struct({ ...CapturedResult.fields, admin: Schema.NullOr(Admin) }),
 		`(SELECT to_jsonb(x) - '__fuselage_capture' FROM ${moved} x) AS admin`
 	);
 	if (admin !== null) return { instance, ...admin };
@@ -383,7 +379,7 @@ export const restore_instance = Effect.fn('Integrations.restore_instance')(
 			db,
 			publish,
 			pause,
-			Schema.Struct({ ...CapturedResult.fields, epoch: Schema.String, n: Schema.Number }),
+			Schema.Struct({ ...CapturedResult.fields, n: Schema.Number }),
 			`(SELECT count(*) FROM ${paused})::int AS n`
 		);
 		if (n === 0) return yield* missing(instance);
@@ -400,7 +396,7 @@ export const restore_instance = Effect.fn('Integrations.restore_instance')(
 			'sys_integration',
 			`UPDATE sys_integration SET active = ${done.p(active)}, status = '{"state":"unpaired","account":null}'::jsonb, revision = revision + 1 WHERE id = ${done.p(instance)}`
 		);
-		yield* branchCommit(db, publish, done, Schema.Struct({ ...CapturedResult.fields, epoch: Schema.String }));
+		yield* branchCommit(db, publish, done, CapturedResult);
 	},
 	Effect.catchTag('Fenced', () =>
 		Effect.fail(FuselageError.make('conflict', 'facility', 'the integration changed during credential restore'))
@@ -473,7 +469,7 @@ type RequestConfig = {
 };
 /** When an instance's next request may start (its `rate`), and until when its provider asked us to wait (`Retry-After`). */
 type Pace = { next: number; blocked: number };
-// ponytail: in-process per tenant database (the cell owns the tenant); a cross-cell budget would need a shared window
+// ponytail: in-process per tenant database; a budget across host processes would need a shared window
 const paces = new WeakMap<TenantDbShape, Map<string, Pace>>();
 const paceOf = (db: TenantDbShape, instance: string): Pace => {
 	let all = paces.get(db);

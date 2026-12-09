@@ -9,7 +9,7 @@ import {
 } from '../src/engine/db/tenant-db.ts';
 import { db_error, type Lock } from '@norbital-ai/host-api';
 import type { Json } from '../src/decl/values.ts';
-import type { ApprovalSnapshot } from '../src/decl/access/policy.ts';
+import type { ApprovalSnapshot } from '../src/protocol/approval-flow.ts';
 import { LIMITS, type GuestOutcome, type Invocation, type Outcome } from '../src/engine/contracts.ts';
 import { PgliteDb, type PgliteClient } from '@norbital-ai/host-api/node';
 import { TestDb } from '../../fuselage-cli/src/test/database.ts';
@@ -754,9 +754,8 @@ describe('engine/write: approval hook points', () => {
 		() =>
 			Effect.gen(function* () {
 				const request_id = '0199a000-0000-7000-8000-0000000000aa';
-				const snapshot: Extract<ApprovalSnapshot, { kind: 'steps' }> = {
-					kind: 'steps',
-					steps: [{ name: 'Finance', teams: ['finance'], users: [] }],
+				const snapshot: ApprovalSnapshot = {
+					steps: [{ name: 'Finance', teams: ['finance'], users: [], required: 1 }],
 					superseded_by: []
 				};
 				const routed = authority({
@@ -769,7 +768,7 @@ describe('engine/write: approval hook points', () => {
 					route: (request) =>
 						Effect.sync(() => {
 							routes.push(request);
-							return { request_id, route: request.snapshot, pieces: (c: Chain) => {
+							return { request_id, route: snapshot, pieces: (c: Chain) => {
 				// the commit reads the opened request from the approval engine's `ap_state` piece; this seam persists none
 				c.cte('ap_state', "SELECT NULL::uuid AS id, '[]'::jsonb AS records WHERE false");
 			} };
@@ -802,7 +801,7 @@ describe('engine/write: approval hook points', () => {
 					model: 'orders',
 					record: created?.['id'],
 					action: 'create',
-					snapshot,
+					flow: snapshot,
 					records: [{ id: created?.['id'], action: 'create', values: { title: 'held' } }]
 				});
 				expect(o).toMatchObject({

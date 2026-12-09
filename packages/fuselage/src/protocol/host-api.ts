@@ -3,19 +3,22 @@
 // A host loads each workspace's pinned Fuselage from that release's own install graph, whose `effect` is another copy: an Effect,
 // Layer or service key of one copy is not one of the other. So the contract is plain: Promise + AbortSignal +
 // Schema-encoded JSON, failures included. `Request`, `Response`, `AbortSignal` and `Uint8Array` are the realm's own and
-// cross as they are; a port is a record of Promise functions. The engine's Node dependencies are ports too (the release's
-// files, the database, keys, guest isolates, http, images, mcp), so this module runs unchanged inside a cell. The
-// test kit composes Fuselage's layers directly; `host-api.conformance.integration.test.ts` runs one slice through both entries.
+// cross as they are; a port is a record of Promise functions, the engine's Node dependencies (the release's files, the
+// database, keys, guest isolates, http, images, mcp) among them. The test kit composes Fuselage's layers directly;
+// `host-api.conformance.integration.test.ts` runs one slice through both entries.
 //
 // Two rules at the edge: an answer the host interprets rejects with an encoded `HostApiFailure`, never this release's
 // class; a port the host only relays back (`WorkspaceLinks.port`) keeps this release's own failures. A host port's
 // encoded `HostFailure` becomes this release's `FuselageError` where the shell or the links branch on its code.
 import {
+	Cache,
 	Clock,
 	Config,
 	ConfigProvider,
 	Context,
+	Duration,
 	Effect,
+	Exit,
 	FiberSet,
 	Layer,
 	Logger,
@@ -49,7 +52,6 @@ import { FuselageError, CODES, PHASES } from './errors.ts';
 import type { Authority as EngineAuthority } from '../engine/contracts.ts';
 import {
 	type ActiveWorkspace,
-	type ActiveWorkspaceV2,
 	Authority,
 	type BranchPorts,
 	db_error,
@@ -73,7 +75,7 @@ import {
 	type Release,
 	type ReleaseFacts,
 	SchemaSlice,
-	type WorkspaceBranchV2,
+	type WorkspaceBranch,
 	type WorkspaceLinks
 } from '@norbital-ai/host-api';
 import { createTsCodeModeLinter } from '../node/code-mode-ts-lint.ts';
@@ -134,14 +136,10 @@ import { carry_migrations } from '../engine/schema/carry.ts';
 import {
 	capture_pack,
 	count_captured,
-	decode_identity,
-	IDENTITY,
-	memory_source,
 	packLoader,
 	read_pack_source,
 	type PackSource
 } from '../engine/write/pack.ts';
-import { decode_seed } from '../engine/write/seed.ts';
 import { WorkspaceNotices } from '../engine/notifications/workspace.ts';
 import { authority_of, ShellConfig, ShellRoutes } from '../shell/host.ts';
 import { COOKIES, cookie_site, frame_policy, href } from '../shell/nav.ts';
@@ -269,54 +267,32 @@ const inRelease = <A, E>(
 	effect.pipe(
 		Effect.provide(Layer.mergeAll(ArtifactFiles.fileSystem(release.artifact), SecureRandom.layerWebCrypto, logging))
 	);
-const readRelease = (release: Release) =>
-	inRelease(release, read_artifact(ROOT, 'executed'));
-type ArtifactRead = Result.Result<Artifact, Effect.Error<ReturnType<typeof readRelease>>>;
 /**
- * The kernel admitted the release (every digest) before handing it over: here only what runs is checked again, once per
- * release. A shared v2 ESM module may serve many tenants and releases concurrently, and every page load's static call
- * reads its release: concurrent reads of the whole release (guest code, source map, asset digests) would waste memory.
- * A bounded LRU cache keyed by `release.id` deduplicates in-flight reads and evicts the oldest entry past capacity; a
- * failed read is not kept.
+ * Releases as read, the last 64 served. The host admitted each (every digest) before handing it over: here only what
+ * runs is checked again, once per release id, whichever tenants and page loads ask for it. A failed read is not kept.
  */
-const ARTIFACT_CACHE_CAP = 64;
-const held = new Map<string, Promise<ArtifactRead>>();
-const artifactOf = (release: Release) =>
-	Effect.suspend(() => {
-		let artifact = held.get(release.id);
-		if (artifact !== undefined) {
-			held.delete(release.id);
-			held.set(release.id, artifact);
-		} else {
-			artifact = Effect.runPromise(Effect.result(readRelease(release)));
-			const current = artifact;
-			if (held.size >= ARTIFACT_CACHE_CAP) {
-				const oldest = held.keys().next();
-				if (!oldest.done) held.delete(oldest.value);
-			}
-			held.set(release.id, current);
-			const forget = () => {
-				if (held.get(release.id) === current) held.delete(release.id);
-			};
-			current.then((read) => {
-				if (Result.isFailure(read)) forget();
-			}, forget);
-		}
-		return Effect.promise(() => artifact).pipe(Effect.flatMap((read) => Effect.fromResult(read)));
-	});
+const artifacts = Effect.runSync(
+	Cache.makeWith((_id: string) => read_artifact(ROOT, 'executed'), {
+		capacity: 64,
+		timeToLive: (read) => (Exit.isSuccess(read) ? Duration.infinity : Duration.zero),
+		requireServicesAt: 'lookup'
+	})
+);
+const artifactOf = (release: Release) => inRelease(release, Cache.get(artifacts, release.id));
+/** Checks every agent script before it runs. */
+const codeModeLinter = createTsCodeModeLinter();
 
 const activeRuns = new WeakMap<
 	ActiveWorkspace,
 	<A, E>(effect: Effect.Effect<A, E, EngineServices | EngineHost | SessionAuthority>) => Promise<A>
 >();
 /**
- * This module graph's serving generations' live lanes by release and environment scope (or epoch fallback). A branch
- * change prefers its explicit `scope` so a cloned/copied database's integration epoch can never cross-publish into
- * another tenant's `LiveHub`.
+ * The live lanes of every generation this module graph serves, whichever tenants': each by its release and the scope
+ * its host names, and an operator's branch change reaches those of its own alone. Nothing read from a database picks a
+ * lane, since a database may be a copy of another tenant's.
  */
 const lanes = new Map<string, Set<LiveShape['publish']>>();
-const laneKey = (release: string, kind: 'scope' | 'epoch', id: string) =>
-	JSON.stringify([release, kind, id]);
+const laneKey = ({ release, scope }: Pick<HostPorts, 'release' | 'scope'>) => JSON.stringify([release.id, scope]);
 /** A caller's compiled authority as a host reads it: the engine's own stays in the release. */
 const hostAuthority = (authority: EngineAuthority | null) =>
 	authority === null
@@ -327,7 +303,7 @@ const hostAuthority = (authority: EngineAuthority | null) =>
 const activation = (ports: HostPorts, artifact: Artifact) =>
 	Layer.succeed(Activation, {
 		scope: ports.scope,
-		epoch: ports.epoch ?? '',
+		epoch: ports.epoch,
 		release: ports.release.id,
 		public_url: ports.public_url,
 		guest: Option.some(artifact.guest),
@@ -436,6 +412,7 @@ const activate = Effect.fn('fuselage.hostApi.activate')(function* (ports: HostPo
 			Effect.flatMap(Effect.all([workspace_files(ROOT), skill_files(ROOT)]), ([workspace, skills]) => {
 				const agentConfig: AgentHostConfig = {
 					...ports.agent,
+					codeModeLinter,
 					skill_files: skills,
 					...(workspace === undefined ? {} : { workspace })
 				};
@@ -482,24 +459,16 @@ const activate = Effect.fn('fuselage.hostApi.activate')(function* (ports: HostPo
 			// an operator's branch change on this environment reaches its open pages (`WorkspaceBranch.integrations`)
 			Layer.effectDiscard(
 				Effect.flatMap(Live, ({ publish }) => {
-					const epoch = ports.epoch ?? '';
-					const keys = [
-						...(ports.scope !== '' ? [laneKey(ports.release.id, 'scope', ports.scope)] : []),
-						...(epoch !== '' ? [laneKey(ports.release.id, 'epoch', epoch)] : [])
-					];
+					const key = laneKey(ports);
 					return Effect.acquireRelease(
 						Effect.sync(() => {
-							for (const key of keys) {
-								lanes.set(key, (lanes.get(key) ?? new Set()).add(publish));
-							}
+							lanes.set(key, (lanes.get(key) ?? new Set()).add(publish));
 						}),
 						() =>
 							Effect.sync(() => {
-								for (const key of keys) {
-									const heldLanes = lanes.get(key);
-									heldLanes?.delete(publish);
-									if (heldLanes?.size === 0) lanes.delete(key);
-								}
+								const heldLanes = lanes.get(key);
+								heldLanes?.delete(publish);
+								if (heldLanes?.size === 0) lanes.delete(key);
 							})
 					);
 				})
@@ -543,7 +512,7 @@ const activate = Effect.fn('fuselage.hostApi.activate')(function* (ports: HostPo
 					const since = new Date((yield* Clock.currentTimeMillis) - 86_400_000).toISOString();
 					yield* (yield* WorkspaceNotices).tell(yield* Port.attempt('agent.events', () => events(since)));
 				}).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
-	const served: ActiveWorkspaceV2 = {
+	const served: ActiveWorkspace = {
 		handle: (request, { address }) =>
 			respond(
 				Effect.flatMap(FuselageHost, (host) => host.handle(incoming(request, address))),
@@ -629,18 +598,10 @@ const branch = Effect.fn('fuselage.hostApi.branch')(function* (ports: BranchPort
 		effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | SecureRandom.SecureRandom>,
 		signal: AbortSignal
 	) => hostRun(inRelease(ports.release, effect), signal);
-	const publish: BranchPublication = (epoch, captured) => {
-		const scope = ports.scope;
-		const key =
-			scope !== undefined && scope !== ''
-				? laneKey(ports.release.id, 'scope', scope)
-				: epoch !== ''
-					? laneKey(ports.release.id, 'epoch', epoch)
-					: undefined;
-		if (key === undefined) return;
-		for (const lane of lanes.get(key) ?? []) lane(captured);
+	const publish: BranchPublication = (captured) => {
+		for (const lane of lanes.get(laneKey(ports)) ?? []) lane(captured);
 	};
-	// the loader's state stays in this cell between the host's entries
+	// the loader's state stays here between the host's calls
 	const loader = (at: string, files: FilesPort | undefined) => (pack: PackSource) =>
 		(files === undefined
 			? packLoader(db, m, pack, at)
@@ -648,7 +609,7 @@ const branch = Effect.fn('fuselage.hostApi.branch')(function* (ports: BranchPort
 					Effect.provide(Files.fromAbi(files))
 				)
 		).pipe(Effect.map(({ step }): PackLoad => ({ step: (options) => run(step, options.signal) })));
-	const branched: WorkspaceBranchV2 = {
+	const branched: WorkspaceBranch = {
 		next_due: ({ signal }) => run(branchNextDue(db), signal),
 		schema: {
 			migrate: ({ signal }) => run(apply_migrations(db, m, artifact.migrations), signal)
@@ -656,32 +617,6 @@ const branch = Effect.fn('fuselage.hostApi.branch')(function* (ports: BranchPort
 		packs: {
 			load: (pack, { signal, at, files }) =>
 				run(read_pack_source(`../seed/${pack}`).pipe(Effect.flatMap(loader(at, files))), signal),
-			restore: (rows, { signal, at, start, assets, asset, files }) =>
-				run(
-					Effect.try({
-						try: () => {
-							decode_identity(m, rows);
-							decode_seed(
-								m,
-								Object.fromEntries(
-									Object.entries(rows).filter(([c]) => !IDENTITY.some((i) => i === c))
-								)
-							);
-							return memory_source('private', rows, start, assets, (path) =>
-								Effect.tryPromise({
-									try: (signal) => asset(path, { signal }),
-									catch: (cause) =>
-										FuselageError.make('seed_decode', 'decode', `seed asset ${path}: ${String(cause)}`)
-								})
-							);
-						},
-						catch: (cause) =>
-							cause instanceof FuselageError
-								? cause
-								: FuselageError.make('seed_decode', 'decode', String(cause))
-					}).pipe(Effect.flatMap(loader(at, files))),
-					signal
-				),
 			capture: (cursor, { signal }) => run(capture_pack(db, m, cursor), signal),
 			counts: ({ signal }) => run(count_captured(db, m), signal)
 		},
@@ -933,12 +868,10 @@ class LinkManagerService extends Context.Service<
 
 /** This release's `HostApiV4` implementation, the one value a host imports from a release. */
 export const HOST_API: HostApiV4 = {
-	guest_execution: 'source',
 	version: HOST_API_VERSION,
 	contract: CONTRACT,
 	cookies: { session: COOKIES.session, preview: COOKIES.preview },
 	cookie_site: cookie_site,
-	codeModeLinter: createTsCodeModeLinter(),
 	needs_guest: (request) =>
 		hostRun(needs_guest(HttpServerRequest.fromWeb(request.clone())), request.signal),
 	verify: (release, options) => hostRun(Effect.asVoid(artifactOf(release)), options.signal),

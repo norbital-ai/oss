@@ -349,7 +349,7 @@ const envoy: Actor = {
 const run: Actor = {
 	kind: 'system',
 	run: run_id,
-	by: { platform: 'notifications.deliver' }
+	by: { platform: 'fuselage.index' }
 };
 // a sync's own writes run as the sync for one instance (never sent back through it)
 const synced: Actor = {

@@ -31,11 +31,11 @@ const decode_inline = Schema.decodeUnknownEffect(Schema.Struct({ inline: page(Sc
 	id: Schema.String, profile: Schema.Struct({ name: Schema.String })
 })) }), { onExcessProperty: 'error' });
 const decode_approvals = Schema.decodeUnknownEffect(Schema.Struct({ approval_request: page(Schema.Struct({
-	id: Schema.String, collection_name: Schema.String, $label: Schema.String
+	id: Schema.String, model: Schema.String, $label: Schema.String
 })) }), { onExcessProperty: 'error' });
 const approval = (t: Pick<Kit, 'db'>) => t.db.write({
-	text: `INSERT INTO approval_request (id, collection_name, record_id, action, status, step, steps, step_names, approver_teams, approver_users, superseder_teams, created_at)
-	VALUES ($1, 'visits', $2, 'update', 'APPROVED', 0, 1, '[]', '[]', '[]', '[]', now()) ON CONFLICT (id) DO NOTHING`, params: [APPROVAL, VISIT]
+	text: `INSERT INTO approval_request (id, model, record, action, requester, status, step, steps, step_names, approver_teams, approver_users, superseder_teams, created_at)
+	VALUES ($1, 'visits', $2, 'update', 'ada', 'Approved', 0, 1, '[]', '[]', '[]', '[]', now()) ON CONFLICT (id) DO NOTHING`, params: [APPROVAL, VISIT]
 });
 const manifest: EngineManifest = {
 	...base,
@@ -166,14 +166,14 @@ layer(TestWorkspace.layer({ manifest, seed: {
 			yield* approval(t);
 			for (const policy of ['visible', 'named', 'hidden', 'plain', 'blocked']) {
 				const reader = yield* t.as(t.member([policy]));
-				const rows = (yield* reader.query({ approval_request: { fields: ['collection_name'], search: 'Ada' } })
+				const rows = (yield* reader.query({ approval_request: { fields: ['model'], search: 'Ada' } })
 					.pipe(Effect.flatMap(decode_approvals))).approval_request.rows;
 				expect(rows).toEqual(policy === 'visible' || policy === 'named'
-					? [{ id: APPROVAL, collection_name: 'visits', $label: 'V1 · Ada' }] : []);
+					? [{ id: APPROVAL, model: 'visits', $label: 'V1 · Ada' }] : []);
 				if (policy !== 'visible' && policy !== 'named')
-					expect((yield* reader.query({ approval_request: { fields: ['collection_name'] } })
+					expect((yield* reader.query({ approval_request: { fields: ['model'] } })
 						.pipe(Effect.flatMap(decode_approvals))).approval_request.rows)
-						.toEqual([{ id: APPROVAL, collection_name: 'visits', $label: VISIT }]);
+						.toEqual([{ id: APPROVAL, model: 'visits', $label: VISIT }]);
 			}
 		})
 	);
@@ -209,9 +209,9 @@ layer(TestWorkspace.layer({ manifest, seed: {
 			expect((yield* viewer.wire_query({ visits: { fields: ['number'], search: 'Grace' } })
 				.pipe(Effect.flatMap(decode_visits))).visits.rows)
 				.toEqual([{ id: VISIT, number: 'V1', $label: 'V1 · Grace' }]);
-			expect((yield* viewer.query({ approval_request: { fields: ['collection_name'], search: 'Grace' } })
+			expect((yield* viewer.query({ approval_request: { fields: ['model'], search: 'Grace' } })
 				.pipe(Effect.flatMap(decode_approvals))).approval_request.rows)
-				.toEqual([{ id: APPROVAL, collection_name: 'visits', $label: 'V1 · Grace' }]);
+				.toEqual([{ id: APPROVAL, model: 'visits', $label: 'V1 · Grace' }]);
 		}))
 	);
 	it.effect('authoring refuses unknown and multi-hop label dependencies', () =>

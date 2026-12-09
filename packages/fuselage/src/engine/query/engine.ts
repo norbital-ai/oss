@@ -22,6 +22,7 @@ import type { EngineManifest } from '../manifest.ts';
 import type { Entry, Readable, ReadsShape as ReadEngine, ReadsShape } from '../services.ts';
 import type { TenantDbShape as TenantDb } from '../db/tenant-db.ts';
 import { syncState } from '../sync/index.ts';
+import type { RowApproval } from '../../decl/names.ts';
 import { approvable, heldModels, rowApproval } from '../approvals/lock.ts';
 import { approvalList } from '../approvals/list.ts';
 import { LIMITS } from '../contracts.ts';
@@ -42,6 +43,7 @@ import { decodeValue } from '../db/rows.ts';
 import type { Json } from '../../decl/values.ts';
 import {
 	argument_list,
+	BoundedLru,
 	canonical,
 	exposure_of,
 	compile as compileSource,
@@ -458,25 +460,9 @@ function scopeSignature(
 	}
 	return `scoped:${canonical(entries)}`;
 }
-function lruGet<V>(cache: Map<string, V>, key: string): V | undefined {
-	const value = cache.get(key);
-	if (value === undefined) return undefined;
-	cache.delete(key);
-	cache.set(key, value);
-	return value;
-}
-function lruSet<V>(cache: Map<string, V>, key: string, value: V, cap: number): void {
-	if (cache.has(key)) cache.delete(key);
-	else if (cache.size >= cap) {
-		const oldest = cache.keys().next();
-		if (!oldest.done) cache.delete(oldest.value);
-	}
-	cache.set(key, value);
-}
-
 export function read_engine(config: ReadEngineConfig): ReadEngine & {
 	catalog: Catalog;
-	cacheStats: () => { readonly hits: number; readonly misses: number; readonly size: number };
+	cacheStats: () => { readonly hits: number; readonly misses: number };
 } {
 	const options = (reader: Reader, bindings: Bindings) =>
 		readOptions(reader, bindings, { sources: config.querySources?.sources, approvals, allBytes });
@@ -488,8 +474,8 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 					.map(([k, v]) => `${k}=${v}`)
 					.join(',');
 	// Parameterized SQL plan templates shared across calls and callers that share an effective read policy scope.
-	const compiled = new Map<string, PlanTemplate>();
-	const compiledGets = new Map<string, GetsTemplate>();
+	const compiled = new BoundedLru<string, PlanTemplate>(COMPILED_ENTRIES);
+	const compiledGets = new BoundedLru<string, GetsTemplate>(COMPILED_ENTRIES);
 	let cacheHits = 0,
 		cacheMisses = 0;
 	// the store refuses a root output its caller holds no arm of: the refusal names what the caller holds, logged once
@@ -623,7 +609,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		const targets = readTargets(cat, ir, authority ?? undefined);
 		const scopeSig = scopeSignature(cat, ir.model, output, targets, reader);
 		const key = `${scopeSig}\u0000${ir.model}\u0000${output}\u0000${bindings.tz}\u0000${approvals.has(ir.model) ? '1' : '0'}\u0000${sourcesKey}\u0000${allBytes}\u0000${canonical(shapeObj)}`;
-		const memo = lruGet(compiled, key);
+		const memo = compiled.get(key);
 		if (
 			memo !== undefined &&
 			(cursorValues === undefined || cursorValues.length === memo.compiled.keys)
@@ -673,7 +659,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 			Effect.catch(unheld(ir.model, output, reader)),
 			Effect.tap((statement) =>
 				Effect.sync(() => {
-					if (usable) lruSet(compiled, key, { compiled: statement, specs }, COMPILED_ENTRIES);
+					if (usable) compiled.set(key, { compiled: statement, specs });
 				})
 			)
 		);
@@ -698,7 +684,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		);
 		const scopeSig = scopeSignature(cat, model, output, targets, reader);
 		const key = `${scopeSig}\u0000${model}\u0000${output}\u0000${bindings.tz}\u0000${approvals.has(model) ? '1' : '0'}\u0000${sourcesKey}\u0000${canonical(selShape)}`;
-		const memo = ctx.cacheable ? lruGet(compiledGets, key) : undefined;
+		const memo = ctx.cacheable ? compiledGets.get(key) : undefined;
 		if (memo !== undefined) {
 			return rebind_params(memo.specs, { getsIds: ids, irValues: ctx.irValues, resolve }).pipe(
 				Effect.mapError(from_store),
@@ -741,7 +727,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 			Effect.catch(unheld(model, output, reader)),
 			Effect.tap((statement) =>
 				Effect.sync(() => {
-					if (usable) lruSet(compiledGets, key, { text: statement.text, specs }, COMPILED_ENTRIES);
+					if (usable) compiledGets.set(key, { text: statement.text, specs });
 				})
 			)
 		);
@@ -1237,12 +1223,16 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 						Effect.provideService(SqlReadCapture, undefined)
 					);
 					// the statement read the open request holding each row as a raw `$approval` (sql.ts `root`)
-					const names = approvals.has(ir.model) ? rowApproval : undefined;
-					if (states === undefined && names === undefined) return answer;
+					const named = approvals.has(ir.model);
+					if (states === undefined && !named) return answer;
+					const held = new Map<string, RowApproval>();
+					if (named)
+						for (const row of records)
+							if (row['$approval'] != null) held.set(String(row['id']), yield* rowApproval(row['$approval']));
 					const attach = (row: Json): Json => {
 						if (!Predicate.isObject(row) || typeof row['id'] !== 'string') return row;
-						const { $approval: raw, ...rest } = row;
-						const approval = raw === undefined || raw === null ? undefined : names?.(raw);
+						const { $approval: _, ...rest } = row;
+						const approval = held.get(row['id']);
 						return {
 							...rest,
 							...(states === undefined ? {} : { $sync: states.get(row['id']) ?? {} }),
@@ -1269,11 +1259,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 	return {
 		catalog: cat,
 		run,
-		cacheStats: () => ({
-			hits: cacheHits,
-			misses: cacheMisses,
-			size: compiled.size + compiledGets.size
-		})
+		cacheStats: () => ({ hits: cacheHits, misses: cacheMisses })
 	};
 }
 /**

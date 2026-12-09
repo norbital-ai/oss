@@ -283,7 +283,7 @@ layer(workspace, { excludeTestServices: true })('delete.transform', (it) => {
 			expect(yield* f.ledger('undo sick', 'approved sick', 'batch of 2')).toEqual([]);
 			for (const authority of [f.requester, f.manager])
 				expect(yield* f.read(rows[0]?.id ?? '', authority)).toMatchObject({
-					$approval: { request_id: request, state: 'Pending', pending_delete: true }
+					$approval: { request_id: request, status: 'Pending', pending_delete: true }
 				});
 			expect(yield* f.heard(rows[0]?.id ?? '')).toEqual([]);
 			expect(yield* f.decide(request, 'approve')).toMatchObject({ status: 'Approved' });

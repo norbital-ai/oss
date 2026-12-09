@@ -49,7 +49,6 @@ export const PATHS = {
 	 */
 	notices: `${FUSELAGE}/notices`,
 	openapi: `${FUSELAGE}/openapi.json`,
-	ops: `${FUSELAGE}/ops`,
 	/** The in-app agent panel: `GET ?conversation=` the transcript, `GET /models` the models the member may pick. Everything live rides `/live`. */
 	agent: `${FUSELAGE}/agent`,
 	/**
@@ -115,7 +114,7 @@ export const HEADERS = {
 	retry: 'Idempotency-Retry',
 	contract: 'Fuselage-Contract',
 	challenge: 'Fuselage-Challenge',
-	/** Set by the host alone: an upload it already stored, whose bytes never reach the cell (its `Stored` JSON). */
+	/** Set by the host alone: an upload it already stored, whose bytes never reach the engine (its `Stored` JSON). */
 	stored: 'Fuselage-Stored',
 	/** A kiosk page's requests name their kiosk; the host runs them as its assigned policies (never the caller's). */
 	kiosk: 'Fuselage-Kiosk'

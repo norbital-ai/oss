@@ -16,7 +16,7 @@ import { canonical, database_value, q, sha256_hex } from '@norbital-ai/store';
 import { driver_of } from '../../decl/runtime/integration.ts';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
-import { type DriverPage, Port } from '@norbital-ai/host-api';
+import { type DriverPage, Port, storedInstant } from '@norbital-ai/host-api';
 import { catalog_of } from '../access/pred.ts';
 import { LIMITS, type Authority, type EngineActor } from '../contracts.ts';
 import { is_transient, type EngineError } from '../errors.ts';
@@ -80,6 +80,31 @@ const SyncRowSchema = Schema.Record(Schema.String, Schema.Json).check(
 			: 'a row marks `$id` and `$version` with text and `$deleted` with true'
 	)
 );
+/** An inbound message's row: as received, or its id once recalled. */
+const StoredMessage = Schema.Union([
+	Schema.Struct({
+		id: Schema.String,
+		provider_id: Schema.String,
+		version: Schema.String,
+		deleted: Schema.Literal(true)
+	}),
+	Schema.Struct({
+		id: Schema.String,
+		provider_id: Schema.String,
+		version: Schema.String,
+		deleted: Schema.Literal(false),
+		thread: Schema.String,
+		kind: Schema.NullOr(Schema.String),
+		participants: Schema.NullOr(Schema.Array(Schema.Json)),
+		sender: Schema.String,
+		sender_name: Schema.NullOr(Schema.String),
+		sent_at: Schema.String,
+		reply_to: Schema.NullOr(Schema.String),
+		text: Schema.String,
+		email: Schema.NullOr(Schema.Record(Schema.String, Schema.Json)),
+		files: Schema.Array(Schema.Json)
+	})
+]);
 const ResultSchema = Schema.Struct({
 	rows: Schema.Array(SyncRowSchema).check(Schema.isMaxLength(RESULT_MAX_ROWS)),
 	cursor: Schema.optionalKey(Schema.Json),
@@ -521,44 +546,45 @@ export function makeRead(e: SyncEngine) {
 			})
 		};
 	});
-	/** Inbound conversation messages as a sync's `read` receives them: the message as stored, its version, whether recalled. */
+	/**
+	 * Inbound conversation messages as a sync's `read` receives them (decl `MessageItem`). A recall is a version of its
+	 * own, later than any it recalls: a `read` that answers it as `$deleted` at its `version` is never taken for stale.
+	 */
 	const messageItems = Effect.fn('Syncs.messageItems')(function* (
 		inst: Instance,
 		ids: readonly string[]
 	) {
 		const kind = conversationOf(inst.definition)?.kind ?? 'chat';
-		const [res] = yield* db.read([
-			{
-				text: `SELECT m.id, m.provider_id, m.version, m.sender, m.sender_name, m.sent_at::text AS sent_at, m.text, m.email, ${filesOf('m')} AS files, m.reply_to,
-				m.deleted_at IS NOT NULL AS deleted, c.thread, c.kind, c.participants FROM sys_message m LEFT JOIN sys_conversation c ON c.id = m.conversation
+		const rows = yield* db.rows(StoredMessage, {
+			text: `SELECT m.id, m.provider_id, coalesce(m.deleted_at::text, m.version) AS version, m.deleted_at IS NOT NULL AS deleted, m.sender, m.sender_name,
+				m.sent_at::text AS sent_at, m.text, m.email, ${filesOf('m')} AS files, m.reply_to, c.thread, c.kind, c.participants
+			FROM sys_message m LEFT JOIN sys_conversation c ON c.id = m.conversation
 			WHERE m.integration = $1 AND m.direction = 'inbound' AND m.id IN (SELECT jsonb_array_elements_text($2::jsonb)) ORDER BY m.seq`,
-				params: [inst.id, JSON.stringify(ids)]
-			}
-		]);
-		return (res?.rows ?? []).map((r) => {
-			const facts = {
-				attachments: r['files'] ?? [],
-				version: r['version'] ?? r['sent_at'] ?? '',
-				deleted: r['deleted'] === true
+			params: [inst.id, JSON.stringify(ids)]
+		});
+		return rows.map((m): { readonly id: string; readonly item: Json } => {
+			const { provider_id: id, version } = m;
+			if (m.deleted) return { id: m.id, item: { id, version: storedInstant(version), deleted: true } };
+			return {
+				id: m.id,
+				item: {
+					...(kind === 'email'
+						? { id, ...m.email }
+						: {
+								id,
+								thread: m.thread,
+								sent_at: storedInstant(m.sent_at),
+								from: { handle: m.sender, name: m.sender_name },
+								reply_to: m.reply_to,
+								text: m.text,
+								group: m.kind === 'group',
+								...(m.participants === null ? {} : { participants: m.participants })
+							}),
+					attachments: m.files,
+					version,
+					deleted: false
+				}
 			};
-			const item: Json =
-				kind === 'email'
-					? {
-							...(Predicate.isObject(r['email']) ? r['email'] : { id: r['provider_id'] ?? '' }),
-							...facts
-						}
-					: {
-							id: r['provider_id'] ?? '',
-							thread: r['thread'] ?? '',
-							sent_at: r['sent_at'] ?? null,
-							from: { handle: r['sender'] ?? '', name: r['sender_name'] ?? null },
-							reply_to: r['reply_to'] ?? null,
-							text: r['text'] ?? '',
-							group: r['kind'] === 'group',
-							...(Array.isArray(r['participants']) ? { participants: r['participants'] } : {}),
-							...facts
-						};
-			return { id: String(r['id']), item };
 		});
 	});
 	/**

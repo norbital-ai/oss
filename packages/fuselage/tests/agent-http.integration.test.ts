@@ -434,7 +434,7 @@ describe('conversation controls over /__fuselage/act', () => {
 								id: 'historical-page',
 								assistant,
 								name: 'page',
-								behavior: { page: true },
+								behavior: {},
 								result: { navigation: '/inbox', page: { click: 'Open' }, requested: true }
 							},
 							state: null,

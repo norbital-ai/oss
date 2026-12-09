@@ -5,6 +5,7 @@
 // a narrower audience gets a narrower named output. Rate limits are the workspace's (`workspace({ limits })`).
 // Everything a grant says is typed from the model's own declaration; nothing else type-checks.
 import { Effect, Schema } from 'effect';
+import { ApprovalRoute, type RouteGate } from '../../protocol/approval-flow.ts';
 import type { CreateVerdict, DeleteVerdict, MessageKey, SnapshotQuery, UpdateVerdict } from '../ctx.ts';
 import type { ReadFailed } from '../errors.ts';
 import type { Checked, Exact } from '../fields.ts';
@@ -99,149 +100,6 @@ export type ApprovalFlow = {
 	readonly superseded_by?: readonly Id<'sys_team'>[];
 	readonly distinct_approvers?: boolean;
 };
-const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
-const GateData = Schema.Struct({
-	name: Schema.optionalKey(Schema.String),
-	teams: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
-	users: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
-	policy: Schema.optionalKey(Schema.String),
-	no_approver: Schema.optionalKey(Schema.String),
-	required: Schema.optionalKey(PositiveInt)
-}).check(
-	Schema.makeFilter((gate) => {
-		if (gate.policy !== undefined) {
-			if (gate.policy.trim() === '') return 'A policy gate needs a policy name.';
-			if (gate.teams !== undefined || gate.users !== undefined)
-				return 'A policy gate cannot also name teams or users.';
-			return true;
-		}
-		if (gate.no_approver !== undefined) return 'no_approver is only valid on a policy gate.';
-		if (gate.teams === undefined && gate.users === undefined)
-			return 'A gate needs a team, a user, or a policy.';
-		const req = gate.required ?? 1;
-		if ((gate.teams === undefined || gate.teams.length === 0) && gate.users !== undefined) {
-			const uniqueUsers = new Set(gate.users).size;
-			if (req > uniqueUsers)
-				return `required (${req}) exceeds unique users (${uniqueUsers}) when no teams are named.`;
-		}
-		return true;
-	})
-);
-const FlowData = Schema.Struct({
-	steps: Schema.NonEmptyArray(
-		Schema.Struct({
-			name: Schema.String.check(
-				Schema.makeFilter((name) => name.trim() !== '' || 'A step needs a name.')
-			),
-			teams: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
-			users: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
-			policy: Schema.optionalKey(Schema.String),
-			no_approver: Schema.optionalKey(Schema.String),
-			required: Schema.optionalKey(PositiveInt),
-			all: Schema.optionalKey(Schema.NonEmptyArray(GateData))
-		}).check(
-			Schema.makeFilter((step) => {
-				if (step.all !== undefined) {
-					if (
-						step.teams !== undefined ||
-						step.users !== undefined ||
-						step.policy !== undefined ||
-						step.no_approver !== undefined ||
-						step.required !== undefined
-					)
-						return 'A parallel `all` step cannot also set top-level teams, users, policy, no_approver, or required.';
-					return true;
-				}
-				if (step.policy !== undefined) {
-					if (step.policy.trim() === '') return 'A policy step needs a policy name.';
-					if (step.teams !== undefined || step.users !== undefined)
-						return 'A policy step cannot also name teams or users.';
-					return true;
-				}
-				if (step.no_approver !== undefined) return 'no_approver is only valid on a policy step.';
-				if (step.teams === undefined && step.users === undefined)
-					return 'A step needs a team, a user, a policy, or parallel `all` gates.';
-				const req = step.required ?? 1;
-				if ((step.teams === undefined || step.teams.length === 0) && step.users !== undefined) {
-					const uniqueUsers = new Set(step.users).size;
-					if (req > uniqueUsers)
-						return `required (${req}) exceeds unique users (${uniqueUsers}) when no teams are named.`;
-				}
-				return true;
-			})
-		)
-	),
-	superseded_by: Schema.optionalKey(Schema.Array(Schema.String)),
-	distinct_approvers: Schema.optionalKey(Schema.Boolean)
-});
-const decodeFlow = Schema.decodeUnknownSync(FlowData, { onExcessProperty: 'error' });
-
-const sortedUnique = (xs?: readonly string[]): readonly string[] => [...new Set(xs ?? [])].sort();
-
-/** One parallel sub-gate inside a stored step. */
-export type ApprovalGateSnapshot = {
-	readonly name?: string;
-	readonly teams: readonly string[];
-	readonly users: readonly string[];
-	readonly required: number;
-};
-/** One step of a stored flow: its name, flattened approvers (`teams`/`users`), and either single-gate `required` or parallel `all` gates. */
-export type ApprovalStep =
-	| {
-			readonly name: string;
-			readonly teams: readonly string[];
-			readonly users: readonly string[];
-			readonly required?: number;
-			readonly all?: never;
-	  }
-	| {
-			readonly name: string;
-			readonly teams: readonly string[];
-			readonly users: readonly string[];
-			readonly required?: never;
-			readonly all: readonly ApprovalGateSnapshot[];
-	  };
-/** The immutable flow stored when a request opens or is resubmitted. */
-export type ApprovalSnapshot = {
-	readonly kind: 'steps';
-	readonly steps: readonly ApprovalStep[];
-	readonly superseded_by: readonly string[];
-	readonly distinct_approvers?: boolean;
-};
-
-/** One parallel sub-gate crossing the guest verdict boundary before policy targets resolve to teams. */
-export type RouteGateSnapshot = ApprovalGateSnapshot & {
-	readonly policy?: string;
-	readonly no_approver?: string;
-};
-/** One step crossing the guest verdict boundary before policy targets resolve to teams. */
-export type RouteStepSnapshot =
-	| {
-			readonly name: string;
-			readonly teams: readonly string[];
-			readonly users: readonly string[];
-			readonly required?: number;
-			readonly policy?: string;
-			readonly no_approver?: string;
-			readonly all?: never;
-	  }
-	| {
-			readonly name: string;
-			readonly teams: readonly string[];
-			readonly users: readonly string[];
-			readonly required?: never;
-			readonly policy?: never;
-			readonly no_approver?: never;
-			readonly all: readonly RouteGateSnapshot[];
-	  };
-/** An authored flow snapshot crossing the guest verdict boundary before policy gates resolve to teams. */
-export type RouteApprovalSnapshot = {
-	readonly kind: 'steps';
-	readonly steps: readonly RouteStepSnapshot[];
-	readonly superseded_by: readonly string[];
-	readonly distinct_approvers?: boolean;
-};
-
 const teamsHoldingImpl = Effect.fnUntraced(function* (
 	ctx: SnapshotQuery,
 	policy: PolicyName
@@ -264,6 +122,13 @@ export function teams_holding(
 }
 
 // ── verdicts: what a write `verdict` returns ──
+const decodeRoute = Schema.decodeUnknownSync(ApprovalRoute, { onExcessProperty: 'error' });
+const sortedUnique = (ids: readonly string[]): readonly string[] => [...new Set(ids)].sort();
+/** A gate with its teams and users in one order, so equal flows read alike. */
+const ordered = <G extends RouteGate>(gate: G): G =>
+	'policy' in gate
+		? gate
+		: { ...gate, teams: sortedUnique(gate.teams), users: sortedUnique(gate.users) };
 /**
  * A verdict as it crosses the guest edge (JSON): execute, refuse the batch (`at`: its row and root column), or hold it
  * for the approval flow snapshot.
@@ -276,7 +141,7 @@ export type VerdictData =
 			readonly values?: { readonly [name: string]: string | number };
 			readonly at?: { readonly row?: number; readonly field?: string };
 	  }
-	| { readonly kind: 'approve'; readonly flow: RouteApprovalSnapshot };
+	| { readonly kind: 'approve'; readonly flow: ApprovalRoute };
 /** A verdict's answer: only `ctx.allow()` and `ctx.approve(…)` make one; a plain object is never one. */
 export class Verdict {
 	readonly #verdict = true;
@@ -287,40 +152,15 @@ export class Verdict {
 	/** The verdict members of a verdict's ctx (the guest edge installs them on `PolicyCtx`). */
 	static readonly allow = (): Verdict => new Verdict({ kind: 'allow' });
 	static readonly approve = (flow: ApprovalFlow): Verdict => {
-		const decoded = decodeFlow(flow);
+		const route = decodeRoute(flow);
 		return new Verdict({
 			kind: 'approve',
 			flow: {
-				kind: 'steps',
-				steps: decoded.steps.map((step) => {
-					if (step.all !== undefined) {
-						const gates: RouteGateSnapshot[] = step.all.map((g) => ({
-							...(g.name === undefined ? {} : { name: g.name }),
-							teams: sortedUnique(g.teams),
-							users: sortedUnique(g.users),
-							required: g.required ?? 1,
-							...(g.policy === undefined ? {} : { policy: g.policy }),
-							...(g.no_approver === undefined ? {} : { no_approver: g.no_approver })
-						}));
-						return {
-							name: step.name,
-							teams: sortedUnique(gates.flatMap((g) => g.teams)),
-							users: sortedUnique(gates.flatMap((g) => g.users)),
-							all: gates
-						};
-					}
-					const req = step.required ?? 1;
-					return {
-						name: step.name,
-						teams: sortedUnique(step.teams),
-						users: sortedUnique(step.users),
-						...(req > 1 ? { required: req } : {}),
-						...(step.policy === undefined ? {} : { policy: step.policy }),
-						...(step.no_approver === undefined ? {} : { no_approver: step.no_approver })
-					};
-				}),
-				superseded_by: sortedUnique(decoded.superseded_by),
-				...(decoded.distinct_approvers === true ? { distinct_approvers: true } : {})
+				...route,
+				steps: route.steps.map((step) =>
+					'all' in step ? { ...step, all: step.all.map(ordered) } : ordered(step)
+				),
+				superseded_by: sortedUnique(route.superseded_by)
 			}
 		});
 	};

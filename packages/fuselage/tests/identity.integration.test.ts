@@ -13,6 +13,7 @@ import {
 	acceptInvitation,
 	assign_team,
 	authenticateKey,
+	keyUsed,
 	deactivate,
 	inspectInvitation,
 	invite,
@@ -564,7 +565,7 @@ layer(IdentityFixtureLive)((it) => {
 					const { db, h, as, one, authorities } = yield* IdentityFixture;
 					const boss = yield* as(founder);
 					const k = yield* issueKey(h, boss, 'ci', 'Finance');
-					expect(yield* authenticateKey(h, k.key)).toBe(k.id);
+					expect(yield* authenticateKey(h, k.key)).toEqual({ id: k.id, due: true });
 					expect(
 						yield* one('SELECT count(*)::int AS n FROM sys_api_key WHERE hash = $1', k.key)
 					).toEqual([{ n: 0 }]);
@@ -574,11 +575,35 @@ layer(IdentityFixtureLive)((it) => {
 					expect((yield* authorities.api_key(db, k.id))?.policies).toEqual(['finance']);
 					const r = yield* rotateKey(h, boss, k.id);
 					expect(yield* authenticateKey(h, k.key)).toBeNull();
-					expect(yield* authenticateKey(h, r.key)).toBe(k.id);
+					expect(yield* authenticateKey(h, r.key)).toMatchObject({ id: k.id });
 					yield* revokeKey(h, boss, k.id);
 					expect(yield* authenticateKey(h, r.key)).toBeNull();
 					expect(yield* authorities.api_key(db, k.id)).toBeNull();
 				})
+		);
+
+		it.effect("a key's use is recorded once a day, and moves nothing its holder has open", () =>
+			Effect.gen(function* () {
+				const { h, as, one } = yield* IdentityFixture;
+				const { id, key } = yield* issueKey(h, yield* as(founder), 'nightly');
+				const at = (iso: string) => ({ ...h, now: Effect.succeed(new Date(iso)) });
+				const stored = one(
+					`SELECT to_char(last_used_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS used, revision FROM sys_api_key WHERE id = $1`,
+					id
+				);
+				for (const [now, due, used] of [
+					['2026-10-01T09:00:00Z', true, '2026-10-01 09:00'],
+					['2026-10-01T09:01:00Z', false, '2026-10-01 09:00'],
+					['2026-10-02T08:59:00Z', false, '2026-10-01 09:00'],
+					['2026-10-02T09:00:00Z', true, '2026-10-02 09:00']
+				] as const) {
+					expect(yield* authenticateKey(at(now), key)).toEqual({ id, due });
+					// requests that cross before the first one's record lands write it once
+					yield* keyUsed(at(now), id);
+					yield* keyUsed(at(now), id);
+					expect(yield* stored).toEqual([{ used, revision: 1 }]);
+				}
+			})
 		);
 
 		it.effect('preview-as is admin-only and clears the administrator flag', () =>

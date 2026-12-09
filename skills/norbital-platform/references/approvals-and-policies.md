@@ -21,10 +21,10 @@ Access control is source. Exact shapes: `Parameters<typeof import('@norbital-ai/
 
 ## Approval flows & requests
 
-- `ctx.approve({ steps: [...], superseded_by?: [<sys_team id>], distinct_approvers?: boolean })`. Each step is either:
-  - a single gate naming `{ name, teams?: [<sys_team id>], users?: [<sys_user id>], required?: number }` (default `required: 1` for M-of-N quorums),
+- `ctx.approve({ steps: [...], superseded_by?: [<sys_team id>], distinct_approvers?: boolean })`. Each step is a gate, or a list of them:
+  - a gate naming `{ name, teams?: [<sys_team id>], users?: [<sys_user id>], required?: number }` (default `required: 1` for M-of-N quorums),
   - a policy gate `{ name, policy: '<policy>', no_approver?: '<message key>', required?: number }` that resolves every `sys_team` holding `policy` internally when the request opens or resubmits (refusing with `no_approver` if no team holds it; use `teams_holding(ctx, '<policy>')` from `@norbital-ai/fuselage` when a verdict needs to query and filter policy-holding teams before passing `teams: [...]`), or
-  - parallel-AND sub-gates `{ name, all: [{ name?, teams?, users?, policy?, no_approver?, required? }, ...] }` where every sub-gate must meet its `required` quorum before the step completes.
+  - a list, `{ name, all: [{ name?, teams?, users?, policy?, no_approver?, required? }, ...] }`, where every gate must meet its `required` quorum before the step completes.
   Set `distinct_approvers: true` so no user may sign more than one gate or step. Branch in code; no runtime route models or second decision engine. Approval is a separate lock, never a business state named `approved`.
 - Flows snapshot on open (releases never rewrite open flows) and re-evaluate on resubmit (changed steps restart at step 1). Steps run in order; eligible team members or users decide each gate.
 - Held writes return `pending_approval` (`request_id`, `records`). Submitters cannot review their own requests (even if admin or on the team). Resubmitting keeps the request pending even if policy now allows directly.
@@ -38,12 +38,13 @@ Access control is source. Exact shapes: `Parameters<typeof import('@norbital-ai/
 | Open | superseder approves (reason required) | Superseded; data stays |
 | Open | requester `withdraw` (page only) | Withdrawn; checkpoint restored |
 
-- `ctx.approvals.decide(id, { decision, reason? })` (members on pages only; automations/effects never decide; render `moves` instead of inferring eligibility). A pending step with no active eligible approver besides the requester surfaces as `stalled: true` in `ApprovalView` and the approval panel so an administrator can add an approver to the team or close the request. Finished requests stay (`ctx.approvals.list({ all: true })`). On a page, `const requests = $derived(ctx.approvals.list({ model }))` is a live read (`.current`, `.loading`, `.error`) that follows every request's moves: no refresh counter.
+- `ctx.approvals.decide(id, { decision, reason? })` (members on pages only; automations/effects never decide; render `moves` instead of inferring eligibility). Its answer's `skipped` names each held record or field the decision left as it is (its model is gone, or a rollback could not restore it), and why; a rollback it cannot finish is refused and the request stays held. A pending step with no active eligible approver besides the requester surfaces as `stalled: true` in `ApprovalView` and the approval panel so an administrator can add an approver to the team or close the request. Finished requests stay (`ctx.approvals.list({ all: true })`). On a page, `const requests = $derived(ctx.approvals.list({ model }))` is a live read (`.current`, `.loading`, `.error`) that follows every request's moves: no refresh counter.
 - Held deletes commit only the request (rows remain with `$approval.pending_delete`); final approval re-runs transform with `ctx.approving` and deletes rows + `with`/`on_approved` atomically. Rollback writes `restored` revisions.
 
 ## Lock, effects & verification
 
 - While open, held records and owned children accept changes only from current approvers (`Pending`) or requester (`ChangesRequested`); all others fail `locked` (admins, automations, syncs, agent, cascades, restore). Outbound sync waits for approval.
-- Held rows carry `$approval: { request_id, state, step, steps, requested_by }`; reuse native approval panel and `RecordShell`.
-- Verb `effect` fires with empty changes and `ctx.event.kind === 'approval'` on `request`, `resubmit`, final `approve` and `supersede` (not intermediate steps/`request_changes`/`reject`/`withdraw`). Use `ctx.notify` for custom notices.
+- Held rows carry `$approval: { request_id, status, step, steps, requester, pending_delete? }` (`status` is `Pending` or `ChangesRequested`, `requester` a name; a step is `{ name, teams, users, required }` or `{ name, all: [gates] }`); reuse native approval panel and `RecordShell`.
+- `approval_request` is the readable model of every request: `model`, `record`, `action`, `requester`, `status` (`Pending`, `ChangesRequested`, `Approved`, `Rejected`, `Superseded`, `Withdrawn`), the step it waits on and who decides it. Query it like any model; only the engine writes it.
+- Verb `effect` fires with empty changes and `ctx.event.kind === 'approval'` on `request`, `resubmit`, each step's `approve` and `supersede` (not `request_changes`/`reject`/`withdraw`, nor a signature its gate still waits beyond); `ctx.event.done` once it stands. Use `ctx.notify` for custom notices.
 - Member/team preview clears admin bypass; test all 3 verdicts, affiliation/hierarchy, field refusals, locks on every path, rollback, resubmit and releases during pending requests.

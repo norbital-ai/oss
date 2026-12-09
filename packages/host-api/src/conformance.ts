@@ -6,9 +6,9 @@ import { Effect, Result, Schema } from 'effect';
 import type { Json } from '@norbital-ai/store';
 import { ReleaseFacts } from './answers.ts';
 import type { HostTenantDb, RawDb } from './db.ts';
-import type { FilesPort, KeysPort } from './facilities.ts';
+import type { KeysPort } from './facilities.ts';
 import { HostApiFailure } from './failure.ts';
-import type { HostApi, PackCapture, PackCursor, WorkspaceBranch } from './host.ts';
+import type { PackCapture, PackCursor, HostApi, WorkspaceBranch } from './host.ts';
 import { InstanceAdmin } from './integrations.ts';
 import type { Release } from './ports.ts';
 import { branch_storage } from './storage.ts';
@@ -38,8 +38,8 @@ const refused = async (what: string, promise: Promise<unknown>, code?: string) =
 };
 /** The seeded integration instance the branch checks work on. */
 const INSTANCE = 'conformance';
-const nothing = () => Promise.reject(new Error('the conformance branch stores no files'));
-const files: FilesPort = { put: nothing, get: nothing, url: nothing, remove: nothing, download: nothing };
+/** The kit activates nothing, so nobody hears its branches. */
+const SCOPE = 'conformance/branch';
 /** A secrets key that refuses: a credential restore that reaches it fails after its pause. */
 const refusing: KeysPort = {
 	seal: () => Promise.reject(new Error('the conformance key refuses')),
@@ -47,7 +47,7 @@ const refusing: KeysPort = {
 };
 
 /**
- * The checks for one release: `release` as built, and `tampered`, the same release with one of its files changed after
+ * The checks for one release, `api` past the host's adapter of its version: `release` as built, and `tampered`, the same release with one of its files changed after
  * the build (the release must refuse it with an encoded `HostFailure`). `branches.database` opens a fresh, empty
  * database on each call, as a release reaches it (`port`) and through the host's own adapter (`raw`); `keys` is a
  * working secrets key; `instance` names an integration the release defines and a configuration it accepts, for the
@@ -67,20 +67,45 @@ export const conformance = (input: {
 	let prepared:
 		| Promise<{ readonly port: HostTenantDb; readonly raw: RawDb; readonly branch: WorkspaceBranch }>
 		| undefined;
-	/** One migrated branch of `release` holding the instance, active, seeded through the release's own restore. */
+	/** The kit's own seed pack, the instance alone, served as a host serves rows it holds only in memory. */
+	const pack: { readonly [path: string]: Json } = {
+		[`../seed/${INSTANCE}/pack.json`]: {
+			format: 1,
+			name: INSTANCE,
+			hash: '',
+			start: [],
+			rows: { sys_integration: 1 },
+			assets: []
+		},
+		[`../seed/${INSTANCE}/rows/sys_integration.jsonl`]: {
+			id: INSTANCE,
+			name: 'Conformance',
+			owner: null,
+			active: true,
+			...branches.instance
+		}
+	};
+	const seeded: Release = {
+		id: release.id,
+		artifact: {
+			read: async (path, signal) =>
+				path in pack
+					? new TextEncoder().encode(JSON.stringify(pack[path]))
+					: release.artifact.read(path, signal),
+			list: (dir, signal) => release.artifact.list(dir, signal),
+			stat: (path, signal) => release.artifact.stat(path, signal)
+		}
+	};
+	/** One migrated branch of `release` holding the instance, active. */
 	const branched = () =>
 		(prepared ??= (async () => {
 			const { port, raw } = await branches.database();
-			const branch = await api.branch({ release, database: port, keys: branches.keys }, signal());
-			await branch.schema.migrate(signal());
-			const load = await branch.packs.restore(
-				{
-					sys_integration: [
-						{ id: INSTANCE, name: 'Conformance', owner: null, active: true, ...branches.instance }
-					]
-				},
-				{ ...signal(), at: new Date().toISOString(), start: [], assets: [], asset: nothing, files }
+			const branch = await api.branch(
+				{ release: seeded, database: port, scope: SCOPE, keys: branches.keys },
+				signal()
 			);
+			await branch.schema.migrate(signal());
+			const load = await branch.packs.load(INSTANCE, { ...signal(), at: new Date().toISOString() });
 			let step = await load.step(signal());
 			while (step === 'more') step = await load.step(signal());
 			return { port, raw, branch };
@@ -95,10 +120,6 @@ export const conformance = (input: {
 					supports(api.version),
 					`HOST_API ${api.version} is not in [${SUPPORTED_HOST_API_VERSIONS.join(', ')}]`
 				)
-		},
-		{
-			name: 'evaluates tenant source',
-			run: async () => expect(api.guest_execution === 'source', 'guest_execution is not source')
 		},
 		{
 			name: 'names its contract and cookies',
@@ -135,7 +156,7 @@ export const conformance = (input: {
 				)
 		},
 		{
-			name: 'captures what it restored, page by page, with the counts a reload must hold',
+			name: 'captures what it loaded, page by page, with the counts a reload must hold',
 			run: async () => {
 				const { branch } = await branched();
 				const captured: { [model: string]: number } = {};
@@ -208,7 +229,7 @@ export const conformance = (input: {
 			name: 'refuses a credential restore on a branch without the secrets key as unavailable',
 			run: async () => {
 				const { port } = await branched();
-				const keyless = await api.branch({ release, database: port }, signal());
+				const keyless = await api.branch({ release, database: port, scope: SCOPE }, signal());
 				await refused(
 					'a restore without keys',
 					keyless.integrations.restore(INSTANCE, { secret: 'conformance' }, { ...signal(), active: true }),
@@ -222,7 +243,7 @@ export const conformance = (input: {
 				const { port, branch } = await branched();
 				const { revision } = await status(branch);
 				await branch.integrations.configure(INSTANCE, { active: true, revision }, signal());
-				const failing = await api.branch({ release, database: port, keys: refusing }, signal());
+				const failing = await api.branch({ release, database: port, scope: SCOPE, keys: refusing }, signal());
 				const failed = await failing.integrations
 					.restore(INSTANCE, { secret: 'conformance' }, { ...signal(), active: true })
 					.then(

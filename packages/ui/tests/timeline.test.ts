@@ -43,7 +43,7 @@ it('every action has its own icon, and a revision names what it did', () => {
 	assert.equal(revisionAction(at({ cause: 'erased' }), states), 'delete');
 	assert.equal(revisionAction(at({ restored_from: 1 }), states), 'restore');
 	assert.equal(
-		revisionAction(at({ restored_from: 1, approval: { request: 'r1', state: 'Rejected' } }), states),
+		revisionAction(at({ restored_from: 1, approval: { request: 'r1', status: 'Rejected' } }), states),
 		'rollback'
 	);
 });

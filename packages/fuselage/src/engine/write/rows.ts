@@ -167,21 +167,30 @@ export const wireRows = Effect.fn('Fuselage.wireRows')(function* (
 			? undefined
 			: writePredicates(writeScope.authority, c, writeScope.verb);
 	if (preds !== undefined && preds.length === 0) return ids.map(() => null);
-	const [res] = yield* db.read([
+	// a write reads every stored layer it may touch, whatever its caller's read outputs show: the caller's write scope
+	// picks the rows alone
+	const [res, within] = yield* db.read([
 		composable(
-			yield* compile_gets(
-				cat,
-				c,
-				want,
-				select,
-				writeScope === undefined
-					? readOptions({ as: 'workspace' }, b)
-					: {
-							...readOptions({ as: 'caller', authority: writeScope.authority }, b),
-							scope: { rows: (path) => (path === c ? preds : undefined) }
-						}
-			).pipe(Effect.mapError(from_store))
-		)
+			yield* compile_gets(cat, c, want, select, readOptions({ as: 'workspace' }, b)).pipe(
+				Effect.mapError(from_store)
+			)
+		),
+		...(writeScope === undefined || preds === undefined
+			? []
+			: [
+					composable(
+						yield* compile_gets(
+							cat,
+							c,
+							want,
+							{ fields: ['id'], relations: {} },
+							{
+								...readOptions({ as: 'caller', authority: writeScope.authority }, b),
+								scope: { rows: (path) => (path === c ? preds : undefined) }
+							}
+						).pipe(Effect.mapError(from_store))
+					)
+				])
 	]);
 	if (res === undefined)
 		return yield* FuselageError.make('internal', 'decode', 'A stored tree read returned no result.');
@@ -198,6 +207,9 @@ export const wireRows = Effect.fn('Fuselage.wireRows')(function* (
 	)(res.rows).pipe(Effect.mapError((error) => FuselageError.make('internal', 'decode', error.message)));
 	const byId = new Map<string, RowData>();
 	for (const { j } of rows) if (j !== null) byId.set(j.id, j);
+	// one answer an id, in `want` order
+	for (const [index, id] of want.entries())
+		if (within !== undefined && within.rows[index]?.['j'] == null) byId.delete(id);
 	return ids.map((id) => (id === null ? null : (byId.get(id) ?? null)));
 });
 

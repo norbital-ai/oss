@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // `fuselage dev` untethered: the workspace's `norbital.host.ts` (or `--host=<file>`) default-exports every facility
 // (`satisfies Facilities`) and optionally its `serving` parts. Each build is migrated on the host's own database and
-// served through `serve_release` on host-api's `node_guests` runner, the calls fuselage-server makes on a cell: integration links,
+// served through `serve_release` on host-api's `node_guests` runner, the calls fuselage-server makes: integration links,
 // `activate` (whose needs check is the only gate), deadline wakes and crons. The internal SPA is served from source by a
 // Vite dev server, so a page edit is a hot update; a model edit rebuilds the manifest and guest only.
 import { Effect, FileSystem, Option, Path, Scope, ScopedRef } from 'effect';
@@ -97,6 +97,8 @@ export const tethered = Effect.fn('fuselage.tethered')(function* (root: string, 
 		);
 });
 
+/** The one environment this process serves. */
+const SCOPE = 'dev';
 export const dev = Effect.fn('fuselage.dev')(function* (
 	root: string,
 	hostFile: string,
@@ -120,13 +122,18 @@ export const dev = Effect.fn('fuselage.dev')(function* (
 			};
 			const branch = yield* call((signal) =>
 				HOST_API.branch(
-					{ release, database: facilities.storage.database, audit: facilities.logs.audit },
+					{
+						release,
+						database: facilities.storage.database,
+						scope: SCOPE,
+						audit: facilities.logs.audit
+					},
 					{ signal }
 				)
 			);
 			yield* call((signal) => branch.schema.migrate({ signal }));
 			const served = yield* serve_release({
-				scope: 'dev',
+				scope: SCOPE,
 				release,
 				public_url,
 				facilities,

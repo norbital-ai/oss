@@ -22,13 +22,14 @@ export { toPred } from '../engine/access/pred.ts';
 export { PRELUDE } from '../engine/guest/prelude.ts';
 export { type LoadedManifest } from '../engine/manifest.ts';
 export { parse_cron } from '../engine/runs/cron.ts';
+export { boot_triggers } from '../engine/runs/queue.ts';
 export {
+	compileTimers,
 	parseGrainSeconds,
 	parseOffset,
 	parsePeriod,
 	resolveAtField,
-	resolveZoneSpec,
-	timersDigest
+	resolveZoneSpec
 } from '../engine/runs/timers.ts';
 export { is_zone } from '../decl/zones.ts';
 export { history_schema_objects } from '../engine/schema/history.ts';

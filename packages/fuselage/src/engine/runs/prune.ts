@@ -64,7 +64,6 @@ export const makePruner = Effect.fn('Runs.pruning')(function* () {
 			sys_invitation: `greatest(expires_at, accepted_at, revoked_at) < $1::timestamptz - interval '90 days'${unreferenced('sys_invitation')}`,
 			// an inbox notice once read past its retention, never unread; a channel notice (no member, never read) with the runs
 			sys_notification: `(member IS NOT NULL AND read_at < ${read}) OR (member IS NULL AND at < ${runs})`,
-			fus_host_nonce: `at < $1::timestamptz - CASE WHEN key LIKE 'nonce:%' THEN interval '10 minutes' ELSE interval '30 days' END`,
 			// an anonymous user whose session lapsed (30 days unused) or was retired by a sign-in, unless a record references it
 			sys_user: `kind = 'anonymous' AND NOT EXISTS (SELECT 1 FROM sys_session s WHERE s."user" = sys_user.id AND s.expires_at > $1::timestamptz)${unreferenced('sys_user', ['sys_session'])}`,
 			sys_session: `expires_at <= $1::timestamptz AND NOT EXISTS (SELECT 1 FROM sel_sys_user u WHERE u.id = sys_session."user")`

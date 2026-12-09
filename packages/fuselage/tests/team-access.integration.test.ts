@@ -125,8 +125,8 @@ layer(TestWorkspace.layer({ manifest: source }))('team rows', (it) => {
 				params: ['second-team:' + reader.id] }]);
 			expect(delivered?.rows).toEqual([{ member: reader.id }]);
 			if (!before) throw new Error('expected a member');
-			const request = { state: 'Pending' as const, step: 0, requestor: 'member:someone-else', user: null,
-				route: { kind: 'steps' as const, steps: [{ name: 'Review', teams: ['sales-id'], users: [] }], superseded_by: [] } };
+			const request = { status: 'Pending' as const, step: 0, requester: 'member:someone-else', user: null,
+				route: { steps: [{ name: 'Review', teams: ['sales-id'], users: [], required: 1 }], superseded_by: [] } };
 			expect(canApprove(request, before)).toBe(true);
 			expect(canApprove({ ...request, user: reader.id }, before)).toBe(false);
 			t.clock.advance('1s');

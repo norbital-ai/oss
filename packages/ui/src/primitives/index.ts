@@ -33,6 +33,12 @@ export { default as Progress } from './progress/progress.svelte';
 export { default as Qr } from './qr/qr.svelte';
 /** Minimal modal listing active keyboard shortcuts registered by mounted surfaces, toggled with `?`. */
 export { default as ShortcutHelp } from './shortcut-help/ShortcutHelp.svelte';
+/** One choice of a few, all in sight; `Tabs` for places, `Combobox` for many choices. */
+export {
+	default as SegmentedControl,
+	type SegmentedControlProps,
+	type SegmentedOption
+} from './segmented-control/segmented-control.svelte';
 export { default as Spinner } from './spinner/spinner.svelte';
 export {
 	TAB_LEVEL,

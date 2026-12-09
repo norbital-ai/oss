@@ -194,7 +194,7 @@ layer(workspace)('an approval request that holds many rows', (it) => {
 				authority: lead,
 				now: t.clock.now()
 			});
-			expect(decided).toEqual({ kind: 'decided', request_id: res.request_id, status: 'Approved' });
+			expect(decided).toEqual({ kind: 'decided', request_id: res.request_id, status: 'Approved', skipped: [] });
 			const [count] = yield* t.db.read([{ text: 'SELECT count(*)::int AS n FROM shifts', params: [] }]);
 			expect(count?.rows).toEqual([{ n: 50 }]);
 

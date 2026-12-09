@@ -125,7 +125,7 @@ const fixture = Effect.gen(function* () {
 								mode === 'related_filter'
 									? { memo: true, account_id: true }
 									: mode === 'label'
-										? { record_id: true }
+										? { record: true }
 										: mode === 'nested_identity'
 											? { code: true, entries: { all: true, select: { memo: true } } }
 											: mode === 'unread'

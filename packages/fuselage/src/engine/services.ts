@@ -290,6 +290,8 @@ export type AutomationExecution = {
 	readonly attempts: number;
 	readonly starter: Holder | null;
 	readonly trigger?: import('./contracts.ts').RunTrigger | null;
+	/** Who made a `mode: 'call'` run: it keeps no run row to name them. */
+	readonly caller?: Authority;
 	/** Persisted progress (`sys_run.progress`), including `$scan` for resumed batched scans. */
 	readonly progress?: Json;
 };
@@ -444,6 +446,11 @@ export type LiveShape = {
 	readonly authorityOf: (conn: string) => Effect.Effect<Option.Option<Authority>>;
 	/** A generation change closes every connection with `{ release }`. */
 	readonly close: (release: string) => Effect.Effect<void>;
+	/**
+	 * Tells an actor's own connections the lane's position once every commit published so far is routed: what a page
+	 * waits for after its write. Nothing on screen may show what it wrote, and an automation it called writes as itself.
+	 */
+	readonly reached: (authority: Authority) => Effect.Effect<void>;
 	/** Every published commit has been routed. */
 	readonly settled: Effect.Effect<void>;
 	readonly sweep: Effect.Effect<{
@@ -715,7 +722,6 @@ export type AgentsShape = {
 	/** A stopped conversation recalls its stopped objective, then drains. */
 	readonly resume: (id: string) => Effect.Effect<TurnResult, EngineError>;
 	readonly set_model: (id: string, model: string) => Effect.Effect<void, EngineError>;
-	readonly set_agent: (id: string, agent: string) => Effect.Effect<void, EngineError>;
 	readonly set_notify: (
 		id: string,
 		member: string,
@@ -762,11 +768,6 @@ export type AgentsShape = {
 	) => Effect.Effect<void, EngineError>;
 	/** Deletes an in-app conversation for good, by its owner, with its messages and sub-agents. */
 	readonly remove: (id: string, by: Authority) => Effect.Effect<void, EngineError>;
-	readonly file: (
-		messageId: string,
-		about: { readonly model: string; readonly id: string } | null
-	) => Effect.Effect<void, EngineError>;
-	readonly mark_read: (id: string, member: string) => Effect.Effect<void, EngineError>;
 	/** Multi-turn walkthrough planning using read-only workspace tools and deterministic schema output. */
 	readonly guide: (request: GuideRequest) => Effect.Effect<GuideAnswer, EngineError>;
 	readonly confirm: (
@@ -958,10 +959,5 @@ export type FacilitiesShape = {
 		{ readonly mime: string; readonly bytes: Uint8Array },
 		FacilityFailure | Unavailable
 	>;
-	/** A transport that logs each send as one line (dev hosts and tests). */
-	readonly loggedTransport: (
-		kind: string,
-		log: (line: string) => void
-	) => ShapeOf<typeof Transport>;
 };
 export class Facilities extends Context.Service<Facilities, FacilitiesShape>()('fuselage/Facilities') {}

@@ -144,10 +144,10 @@ describe('DateMatrix model-bound mode & Repeat previous', () => {
 									locked_flag: false,
 									$approval: {
 										request_id: 'req-9',
-										state: 'Pending',
+										status: 'Pending',
 										step: 0,
-										steps: [{ name: 'Finance', teams: [], users: [] }],
-										requested_by: 'Ada'
+										steps: [{ name: 'Finance', teams: ['finance'], users: [], required: 1 }],
+										requester: 'Ada'
 									}
 								}
 							];

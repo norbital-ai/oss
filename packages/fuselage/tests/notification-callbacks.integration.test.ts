@@ -150,13 +150,13 @@ describe('notifications from durable model effects', () => {
 				($1,'Inactive','staff','reviewers',false),($2,'Later reviewer','staff',null,true)`,
 				params: [inactive, later]
 			});
-			const approvers = { teams: ['reviewers'], users: [requester, recipient, inactive] };
-			const steps = [{ name: 'Peer review', ...approvers }, { name: 'Later review', teams: [], users: [later] }];
+			const approvers = { teams: ['reviewers'], users: [requester, recipient, inactive], required: 1 };
+			const steps = [{ name: 'Peer review', ...approvers }, { name: 'Later review', teams: [], users: [later], required: 1 }];
 			yield* f.t.db.write({
 				text: `INSERT INTO fus_approvals(id,state,step,collection,record,action,requestor,requestor_user,route,records,log,at)
 				VALUES ($1::uuid,'Pending',0,'orders',$2,'create',$3,$4,$5::jsonb,'[]'::jsonb,'[]'::jsonb,$6::timestamptz)`,
 				params: [request, record, `member:${requester}`, requester,
-					JSON.stringify({ kind: 'steps', steps, superseded_by: [] }), f.t.clock.now()]
+					JSON.stringify({ steps, superseded_by: [] }), f.t.clock.now()]
 			});
 			const event: ApprovalEffectEvent = { kind: 'approval', move: 'request', step: 0, steps, done: false,
 				request, records: [{ id: record, row: null }], requester, approvers };

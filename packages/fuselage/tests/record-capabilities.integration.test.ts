@@ -174,8 +174,7 @@ it.live(
 			const approving = checks(() => ({
 				kind: 'approve',
 				flow: {
-					kind: 'steps',
-					steps: [{ name: 'Review', teams: ['t'], users: [] }],
+					steps: [{ name: 'Review', teams: ['t'], users: [], required: 1 }],
 					superseded_by: []
 				}
 			}));
@@ -657,7 +656,7 @@ it.live('a delete verdict reads every record once and judges them in one verdict
 		const engine: WriteEngine = {
 			manifest,
 			db: counted,
-			...checks(() => ({ kind: 'approve', flow: { kind: 'steps', steps: [{ name: 'Review', teams: ['t'], users: [] }], superseded_by: [] } }), calls)
+			...checks(() => ({ kind: 'approve', flow: { steps: [{ name: 'Review', teams: ['t'], users: [], required: 1 }], superseded_by: [] } }), calls)
 		};
 		expect(yield* delete_verdict(engine, 'orders', ids, auth, bindings)).toBe('approve');
 		expect(reads).toBe(1);

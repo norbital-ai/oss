@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 // A member holding an own-rows policy (the `default` output) and a broader one (a narrower named output) opens a row
 // only the broader one grants in that policy's output: the shell's `?record=` sheet reads it, its permissions and its
-// authored view through that output. A member holding only the own-rows policy still cannot open it.
+// authored view through that output; a member holding only the broader one opens it so too. A member holding only the
+// own-rows policy still cannot.
 import './setup-happy-dom.ts';
 import { randomUUID } from 'node:crypto';
 import { expect, it } from '@effect/vitest';
@@ -19,12 +20,19 @@ const manifest = Result.getOrThrow(
 				description: 'A planned day',
 				record_label: 'record.region',
 				fields: { region: { kind: 'text' }, note: { kind: 'text', optional: true } }
+			},
+			remarks: {
+				description: 'A remark on a day',
+				record_label: 'record.text',
+				fields: { text: { kind: 'text' } }
 			}
 		},
-		relationships: {},
+		relationships: { 'remarks.day': { to: 'days', inverse: 'remarks' } },
 		exposures: {
 			days: {
 				outputs: { default: { days: { fields: 'all' } }, board: { days: { fields: ['region'] } } },
+				// a write reaches the remarks no read output shows
+				update: { columns: { days: ['region'], 'days.remarks': ['text'] } },
 				delete: {}
 			}
 		},
@@ -39,7 +47,11 @@ const manifest = Result.getOrThrow(
 			lead: {
 				description: 'Crew board',
 				grants: {
-					days: { outputs: { board: { scopes: { days: { region: { eq: 'crew' } } } } }, delete: {} }
+					days: {
+						outputs: { board: { scopes: { days: { region: { eq: 'crew' } } } } },
+						update: { columns: { days: ['region'] }, where: { region: { eq: 'crew' } } },
+						delete: {}
+					}
 				}
 			}
 		},
@@ -147,6 +159,7 @@ it.live(
 	() =>
 		Effect.gen(function* () {
 			expect(yield* opened(['own', 'lead'], crew)).toBe('crew, delete true');
+			expect(yield* opened(['lead'], crew)).toBe('crew, delete true');
 			expect(yield* opened(['own'], crew)).toBe('Not found or no access');
 		})
 );

@@ -12,8 +12,7 @@ import { table_of } from '../src/protocol/catalog.ts';
 import { inline } from '../src/engine/db/wire.ts';
 import { SchemaSliceSchema, type SchemaSlice } from '../src/engine/schema/plan.ts';
 import { constraint_index, schema_objects, schema_snapshot } from '@norbital-ai/store';
-import { engineBeside, fingerprint } from '../src/engine/schema/plan.ts';
-import { plan } from '../src/engine/schema/plan-full.ts';
+import { engineBeside, fingerprint, plan } from '../src/engine/schema/plan.ts';
 import { SYSTEM } from '../src/system/index.ts';
 import { refusalOf } from '../src/engine/schema/refusal.ts';
 import { slice } from './schema-fixture.ts';
@@ -360,8 +359,7 @@ describe('next schema: fingerprint and plan', () => {
 					'sys_conversation',
 					'sys_message',
 					'sys_integration',
-					'approval_request',
-					'requestor'
+					'approval_request'
 				])
 					expect(objects.find((o) => o.id === `table:${t}`)?.drop).toBe(
 						`drop table if exists "${t}" cascade`

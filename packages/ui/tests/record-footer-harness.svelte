@@ -2,6 +2,7 @@
 	import type { UiContext } from '../src/client/contract.js';
 	import type { Outcome, ViewFuselage } from '../src/client/contract.js';
 	import type { KindsHost } from '../src/kinds/context.js';
+	import type { RecordCreate } from '../src/record/RecordShell.svelte';
 
 	export type FooterFixtureOptions = {
 		readonly representation: 'generated' | 'raw' | 'decorated';
@@ -10,6 +11,7 @@
 		readonly lock: string | undefined;
 		readonly auto_save: boolean | number | undefined;
 		readonly custom_header: boolean;
+		readonly create: RecordCreate | false | undefined;
 		on_native_action(): void;
 		on_form_action(): void;
 	};
@@ -25,6 +27,7 @@
 		lock?: string;
 		auto_save?: boolean | number;
 		custom_header?: boolean;
+		create?: RecordCreate | false;
 		on_native_action?: () => void;
 		on_form_action?: () => void;
 		on_done?: (outcome: Outcome) => void;
@@ -51,6 +54,7 @@
 		lock,
 		auto_save,
 		custom_header = false,
+		create,
 		on_native_action,
 		on_form_action,
 		on_done
@@ -80,6 +84,9 @@
 		},
 		get custom_header() {
 			return custom_header;
+		},
+		get create() {
+			return create;
 		},
 		on_native_action: () => on_native_action?.(),
 		on_form_action: () => on_form_action?.()

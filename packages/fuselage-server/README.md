@@ -5,7 +5,7 @@ workspace's host file. `fuselage-server [workspace]` serves `<workspace>/.norbit
 `<workspace>/norbital.host.ts` (or `--host=<file>`); a workspace without a host file is Colony's to serve. Flags:
 `--listen` (default `127.0.0.1`), `--port` (default `3100`), `--trust-proxy=<cidrs>`, `--founder=<address>`,
 `--seed=<pack>`. It consumes shared Host API ports and providers, never Fuselage: like Colony, it loads the release's own
-Fuselage — the workspace's installed `@norbital-ai/fuselage` native ESM `build/host-api.js` (or legacy HOST_API v1 `build/cell.js` in `vm_cell`) — and
+Fuselage — the workspace's installed `@norbital-ai/fuselage` (`build/host-api.js`) — and
 drives it only through HOST_API: verify, branch and migrate, integration links, activation, then deadline wakes and the
 cron clock. `fuselage dev` loads the same host file the same way and makes the same calls on its in-process Fuselage. The
 example's audit store (`src/audit`, a separate PGlite database), keys, outbound network and local files are this
@@ -23,7 +23,7 @@ Fuselage's or fuselage-server's: Fuselage reads no environment.
 Fuselage carries no guest runner, and the runner is no facility: this host owns its own, `node_guests()`
 (`@norbital-ai/host-api/node`), and hands it to the release as `HostPorts.guests`. It runs `node:vm` contexts in the
 host's process, metered against each session's CPU budget, for operator-trusted code only (no memory cap, no security
-boundary); the release's cell is no security boundary either. A host file never names a runner; `fuselage dev` and the test
+boundary); the release itself runs unconfined too. A host file never names a runner; `fuselage dev` and the test
 kit run on the same one.
 
 Schema changes ship as committed files in `migrations/`: editable SQL, `snapshot.json`,
@@ -40,7 +40,7 @@ migration checks; runtime flags do not override them.
 - Activation refuses a bundle whose recorded needs the host file leaves `off`, naming each member; nothing is guessed
   from the origin, and no endpoint has a default.
 - `ServerLive(options)` is a scoped Layer providing `Server` (its URL and `ActiveWorkspace`). It loads the host file,
-  opens the release's cell, verifies, migrates and optionally seeds the artifact, then serves it; `main(argv)` is the CLI Effect, launched once by
+  loads the release, verifies, migrates and optionally seeds the artifact, then serves it; `main(argv)` is the CLI Effect, launched once by
   the Node runtime and closed on SIGTERM or SIGINT, which also closes the host file's `serving`.
 - Deadlines are one scoped fiber sleeping until the next due wake, with no polling. Inbox notices reach devices by their
   subscription's `kind`: `web` sends web push (the example's VAPID keys), `apns` sends to iOS apps over APNs HTTP/2

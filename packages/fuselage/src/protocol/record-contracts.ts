@@ -1,6 +1,7 @@
 import { Predicate, Schema } from 'effect';
 import type { Json } from '@norbital-ai/store';
 import { KindSchema as FieldSpec } from '@norbital-ai/store/kind';
+import { ApprovalStatus, RowApprovalSchema } from './approval-view.ts';
 import type {
 	PermissionScope,
 	RecordCapabilities,
@@ -19,7 +20,6 @@ export type {
 	RestoreSkip
 } from '@norbital-ai/ui';
 const jsonArray = (value: Json | undefined): value is readonly Json[] => Array.isArray(value);
-const RowCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 /** A row's resolved label: the engine answers it on every read level, related rows included. */
 export const RowLabelField = { $label: Schema.optionalKey(Schema.NullOr(Schema.String)) };
 /** Native root-row state shared by query answers and declared row outputs. */
@@ -28,14 +28,7 @@ export const RowStateFields = {
 	$sync: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({
 		status: Schema.Literals(['pending', 'ok', 'failed']), message: Schema.optionalKey(Schema.String)
 	}))),
-	$approval: Schema.optionalKey(Schema.Struct({
-		request_id: Schema.String,
-		state: Schema.Literals(['Pending', 'ChangesRequested']),
-		step: RowCount,
-		steps: Schema.Array(Schema.Struct({ name: Schema.String, teams: Schema.Array(Schema.String), users: Schema.Array(Schema.String) })),
-		requested_by: Schema.String,
-		pending_delete: Schema.optionalKey(Schema.Literal(true))
-	}))
+	$approval: Schema.optionalKey(RowApprovalSchema)
 };
 const Reason = Schema.Literals([
 	'no_grant',
@@ -110,7 +103,7 @@ export const HistoryRevisionSchema = Schema.Struct({
 	actor: Schema.NullOr(Schema.Struct({ kind: Schema.String, id: Schema.String })),
 	cause: Schema.Literals(['direct', 'cascade', 'derived', 'seed', 'erased', 'restored']),
 	restored_from: Schema.NullOr(Schema.Int),
-	approval: Schema.NullOr(Schema.Struct({ request: Schema.String, state: Schema.NullOr(Schema.String) })),
+	approval: Schema.NullOr(Schema.Struct({ request: Schema.String, status: Schema.NullOr(ApprovalStatus) })),
 	changed: Schema.Record(Schema.String, Schema.Json),
 	schema_version: Schema.String,
 	incompatible: Schema.Array(Schema.String),

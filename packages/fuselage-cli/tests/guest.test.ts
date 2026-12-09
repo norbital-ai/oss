@@ -363,8 +363,7 @@ describe('next guest runner', () => {
 					{
 						kind: 'approve',
 						flow: {
-							kind: 'steps',
-							steps: [{ name: 'Review', teams: ['finance'], users: [] }],
+							steps: [{ name: 'Review', teams: ['finance'], users: [], required: 1 }],
 							superseded_by: []
 						}
 					}

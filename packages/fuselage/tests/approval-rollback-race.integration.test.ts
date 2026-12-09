@@ -166,7 +166,7 @@ it.live('rejection conflicts when the record or approval changes before the deci
 			assert.equal((yield* Fiber.join(rejecting)).kind, 'conflict');
 			assert.deepEqual(yield* request(), pending);
 			assert.deepEqual(yield* row(), [{ title: 'C', revision: 4 }]);
-			assert.deepEqual(yield* reject(), { kind: 'decided', request_id, status: 'Rejected' });
+			assert.deepEqual(yield* reject(), { kind: 'decided', request_id, status: 'Rejected', skipped: [] });
 			assert.deepEqual(yield* row(), [{ title: 'A', revision: 5 }]);
 			assert.deepEqual(yield* request(), [{ state: 'Rejected', step: 0, moves: 2 }]);
 
@@ -200,7 +200,8 @@ it.live('rejection conflicts when the record or approval changes before the deci
 			assert.deepEqual(yield* approvals.decide({ ...decision, decision: 'approve' }), {
 				kind: 'decided',
 				request_id: submitted.request_id,
-				status: 'Approved'
+				status: 'Approved',
+				skipped: []
 			});
 			yield* Deferred.succeed(resume, undefined);
 			assert.equal((yield* Fiber.join(rejected)).kind, 'conflict');
@@ -223,7 +224,7 @@ it.live('rejection conflicts when the record or approval changes before the deci
 						params: [submitted.request_id]
 					}
 				),
-				[{ state: 'Approved', status: 'APPROVED', moves: 2, last_move: 'approve', rejections: 0 }]
+				[{ state: 'Approved', status: 'Approved', moves: 2, last_move: 'approve', rejections: 0 }]
 			);
 		})
 	)

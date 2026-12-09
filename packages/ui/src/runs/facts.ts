@@ -1,7 +1,14 @@
 import type { FileRef } from '@norbital-ai/store/kind';
-import type { RunRow } from '../client/contract.js';
+import type { RunRow, ViewFuselage } from '../client/contract.js';
 import { Predicate } from 'effect';
 import { filesOf } from '../cell/value.js';
+import { humanize } from '../text/messages.js';
+/** An automation's catalog label (`automations.<key>.label`), else its name in words (`jobs.send_pdf` → `Send pdf`). */
+export function automationLabel(fuselage: Pick<ViewFuselage, 't'>, automation: string): string {
+	const key = `automations.${automation}.label`,
+		label = fuselage.t(key);
+	return label === key ? humanize(automation.slice(automation.lastIndexOf('.') + 1)) : label;
+}
 /** The native `ctx.progress({ ratio, text })` payload's fraction. */
 export function progressOf(run: Pick<RunRow, 'progress'>): number | null {
 	const p = run.progress;

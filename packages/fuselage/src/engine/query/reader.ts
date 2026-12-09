@@ -39,8 +39,8 @@ const heldColumns =
 	(c: string, a: string): readonly string[] =>
 		approvals.has(c)
 			? [
-					`(SELECT jsonb_build_object('request_id', ap.id::text, 'state', ap.state, 'step', ap.step,
-		'steps', ap.route -> 'steps', 'by', coalesce(apu.name, apu.email, ap.requestor))
+					`(SELECT jsonb_build_object('request_id', ap.id::text, 'status', ap.state, 'step', ap.step,
+		'steps', ap.route -> 'steps', 'requester', coalesce(apu.name, apu.email, ap.requestor))
 		|| CASE WHEN ap.records @> jsonb_build_array(jsonb_build_object('collection', ${lit(c)}::text, 'id', ${a}."id"::text, 'op', 'delete'))
 			THEN '{"pending_delete":true}'::jsonb ELSE '{}'::jsonb END
 	FROM fus_approvals ap LEFT JOIN sys_user apu ON apu.id::text = ap.requestor_user

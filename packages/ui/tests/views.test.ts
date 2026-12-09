@@ -9,7 +9,6 @@ import { like } from '../src/cell/value.ts';
 import { progressOf, runFiles } from '../src/runs/facts.ts';
 import { rangeText, searchRows, readTableState, writeTableState } from '../src/table/model.ts';
 import { readState, failed } from '../src/read/state.ts';
-import { rowsOps } from '../src/relations/Rows.svelte';
 import { series } from '../src/chart/series.ts';
 import { withOutputs } from '../src/client/context.ts';
 import type { HistoryEntry } from '../src/client/contract.ts';
@@ -159,48 +158,6 @@ it.effect('values display by shape', () =>
 	})
 );
 
-it.effect('Rows sends explicit ops; a delete is only what the viewer removed', () =>
-	Effect.sync(() => {
-		const loaded = [
-			{ id: '1', qty: 1 },
-			{ id: '2', qty: 2 },
-			{ id: '3', qty: 3 }
-		];
-		const current: Parameters<typeof rowsOps>[1] = [
-			{ id: '1', qty: 5 },
-			{ id: '3', qty: 3 },
-			{ qty: 9 }
-		];
-		assert.deepEqual(rowsOps(loaded, current, ['2']), {
-			create: [{ qty: 9 }],
-			update: [{ target: '1', set: { qty: 5 } }],
-			delete: ['2']
-		});
-		assert.deepEqual(rowsOps(loaded, current, []), {
-			create: [{ qty: 9 }],
-			update: [{ target: '1', set: { qty: 5 } }]
-		});
-	})
-);
-
-it.effect('Rows ignores reordered object keys while preserving decimal and array edits', () =>
-	Effect.sync(() => {
-		const loaded = [{ id: '1', details: { amount: '1.20', tags: ['a', 'b'] } }];
-		const current = [{ id: '1', details: { tags: ['a', 'b'], amount: '1.20' } }];
-		assert.deepEqual(rowsOps(loaded, current, []), {});
-		required(current[0]).details.amount = '2.00';
-		assert.deepEqual(rowsOps(loaded, current, []), {
-			update: [{ target: '1', set: { details: required(current[0]).details } }]
-		});
-		required(current[0]).details.amount = '1.20';
-		assert.deepEqual(rowsOps(loaded, current, []), {});
-		required(current[0]).details.tags.reverse();
-		assert.deepEqual(rowsOps(loaded, current, []), {
-			update: [{ target: '1', set: { details: required(current[0]).details } }]
-		});
-	})
-);
-
 it.effect('a list read names its light fields and FKs, plus any heavy column', () =>
 	Effect.sync(() => {
 		const ex: NonNullable<KindsHost['catalog']>[string] = {
@@ -330,7 +287,7 @@ it.live(
 					actor: { kind: 'system', id: 'run1' },
 					cause: 'restored',
 					restored_from: 1,
-					approval: { request: 'r1', state: 'Rejected' },
+					approval: { request: 'r1', status: 'Rejected' },
 					changed: { status: 'done', updated_at: 'x', revision: 2 },
 					incompatible: ['price'],
 					valid: false
@@ -377,7 +334,7 @@ it.live(
 					fields: ['status'],
 					cause: 'restored',
 					restored_from: 1,
-					approval: { request: 'r1', state: 'Rejected' },
+					approval: { request: 'r1', status: 'Rejected' },
 					valid: false
 				},
 				{

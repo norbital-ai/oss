@@ -201,7 +201,7 @@ function raw(pool: PgPool, options?: PostgresDbOptions): RawDb {
 
 /** The tenant database adapter over a host-owned `pg` pool, as deployed hosts use. */
 export const PostgresDb = {
-	/** The adapter over a pool the host keeps (a multi-workspace host shares its pool across a cell's work); each batch
+	/** The adapter over a pool the host keeps (a multi-workspace host shares its pool across a generation's work); each batch
 	 * owns a connection until settlement. */
 	make: raw
 };

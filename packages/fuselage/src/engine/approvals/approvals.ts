@@ -62,7 +62,13 @@ import {
 	type WriteEngine
 } from '../write/act.ts';
 import { coalescing } from '../query/engine.ts';
-import { ApprovalVerbSchema } from '../../protocol/approval-view.ts';
+import {
+	ApprovalVerbSchema,
+	type ApprovalDecided,
+	type ApprovalStatus,
+	type RolledBack,
+	type Skipped
+} from '../../protocol/approval-view.ts';
 import { checked, compileCommit, committed, runCommit, type Commit, type CommitAnswer, type Write } from '../write/commit.ts';
 import { Chain, GATED, minter, decided } from '../write/sql.ts';
 import { EFFECT_DEPTH_MESSAGE, effectRun, enqueue, settleApprovalEffects, writerOf } from '../runs/queue.ts';
@@ -79,15 +85,14 @@ import {
 	unknownTeam
 } from './route.ts';
 import { memberTeams } from '../identity/teams.ts';
-import {
-	Checkpoint,
-	stepGates,
-	StoredSnapshot,
-	type GateSnapshot,
-	type RouteSnapshot,
-	type Snapshot,
-	type StepSnapshot
-} from './snapshot.ts';
+import type {
+	ApprovalGate,
+	ApprovalRoute,
+	ApprovalSnapshot,
+	ApprovalStep,
+	RouteGate
+} from '../../protocol/approval-flow.ts';
+import { Checkpoint, stepGates, StoredSnapshot } from './snapshot.ts';
 import { readGuardBaseline } from './read-guards.ts';
 import { checkpoint } from './lock.ts';
 import { approvalList, LogEntry, STORED, StoredRow, toStored, type Stored } from './list.ts';
@@ -97,23 +102,13 @@ import {
 	transition,
 	type ApprovalDecision,
 	type ApprovalMove,
-	type ApprovalState,
 	type Step
 } from './machine.ts';
-import { rollbackPlan, type RolledBack, type Skipped } from './rollback.ts';
+import { modelRemoved, rollbackPlan } from './rollback.ts';
 import { Authorities } from '../identity/actor.ts';
 
-/** The readable face's status of each state (`approval_request.status`). */
-const STATUS = {
-	Pending: 'ONGOING',
-	ChangesRequested: 'CHANGES_REQUESTED',
-	Approved: 'APPROVED',
-	Rejected: 'REJECTED',
-	Superseded: 'SUPERSEDED',
-	Withdrawn: 'WITHDRAWN'
-} as const satisfies { [S in ApprovalState]: string };
-/** What the requester is told of a decision that reaches each state; a step's approval that moves on tells nobody. */
-const DECIDED: { readonly [S in ApprovalState]?: string } = {
+/** What the requester is told of a decision that reaches each status; a step's approval that moves on tells nobody. */
+const DECIDED: { readonly [S in ApprovalStatus]?: string } = {
 	ChangesRequested: 'Changes requested',
 	Approved: 'Approved',
 	Superseded: 'Approved',
@@ -121,8 +116,7 @@ const DECIDED: { readonly [S in ApprovalState]?: string } = {
 };
 type Refusal = Extract<Outcome, { kind: 'refused' }>;
 type Conflict = Extract<Outcome, { kind: 'conflict' }>;
-export type Decision =
-	{ kind: 'decided'; request_id: string; status: ApprovalState } | Refusal | Conflict;
+export type Decision = ({ kind: 'decided' } & ApprovalDecided) | Refusal | Conflict;
 export type { ApprovalView } from '../../protocol/approval-view.ts';
 export type DecideInput = {
 	request_id: string;
@@ -157,9 +151,9 @@ const conflict = (id: string): Decision => ({
 	kind: 'conflict',
 	records: [{ model: 'approval_request', id }]
 });
-/** The `approval_request` columns a state of `route` shows: its steps' names, the current step's approvers, the superseders. */
-const face = (route: Snapshot, next: Step) => {
-	const open = OPEN.includes(next.state),
+/** The `approval_request` columns `route` shows at `next`: its steps' names, the current step's approvers, who may supersede. */
+const face = (route: ApprovalSnapshot, next: Step) => {
+	const open = OPEN.includes(next.status),
 		step = route.steps[next.step],
 		gates = step === undefined ? [] : stepGates(step);
 	return {
@@ -170,95 +164,52 @@ const face = (route: Snapshot, next: Step) => {
 		superseders: open ? route.superseded_by : []
 	};
 };
-/** Resolves any `{ policy }` gate in `route` to the concrete `sys_team` ids holding that policy via `teamPolicies(graph)`. */
+/** `route` with each `{ policy }` gate as the `sys_team` ids holding that policy (`teamPolicies`); a policy no team holds refuses. */
 const resolveRoute = (
-	route: RouteSnapshot,
+	route: ApprovalRoute,
 	graph: TeamGraph,
 	messages: EngineManifest['messages']
-): Snapshot | Refusal => {
-	const policies = teamPolicies(graph);
-	const teamsForPolicy = (policy: string): readonly string[] =>
-		Object.entries(policies)
-			.filter(([, held]) => held.includes(policy))
-			.map(([id]) => id)
-			.sort();
-	const noApprover = (stepName: string, policy: string, key?: string): Refusal =>
-		key !== undefined
-			? {
+): ApprovalSnapshot | Refusal => {
+	const policies = Object.entries(teamPolicies(graph));
+	const resolve = (step: string, gate: RouteGate): ApprovalGate | Refusal => {
+		if (!('policy' in gate)) return gate;
+		const { policy, no_approver, ...rest } = gate;
+		const teams = policies.flatMap(([id, held]) => (held.includes(policy) ? [id] : [])).sort();
+		if (teams.length > 0) return { ...rest, teams, users: [] };
+		return no_approver === undefined
+			? refused('refused', `No team holds the '${policy}' policy required to approve step '${step}'.`)
+			: {
 					kind: 'refused',
 					code: 'refused',
-					message: message_text(messages, key),
-					key
-				}
-			: refused(
-					'refused',
-					`No team holds the '${policy}' policy required to approve step '${stepName}'.`
-				);
-	const steps: StepSnapshot[] = [];
-	for (const step of route.steps) {
-		if (step.all !== undefined) {
-			const gates: GateSnapshot[] = [];
-			for (const gate of step.all) {
-				if (gate.policy !== undefined) {
-					const teams = teamsForPolicy(gate.policy);
-					if (teams.length === 0) return noApprover(step.name, gate.policy, gate.no_approver);
-					gates.push({
-						...(gate.name === undefined ? {} : { name: gate.name }),
-						teams,
-						users: [],
-						required: gate.required
-					});
-				} else {
-					gates.push({
-						...(gate.name === undefined ? {} : { name: gate.name }),
-						teams: gate.teams,
-						users: gate.users,
-						required: gate.required
-					});
-				}
-			}
-			steps.push({
-				name: step.name,
-				teams: [...new Set(gates.flatMap((g) => g.teams))].sort(),
-				users: [...new Set(gates.flatMap((g) => g.users))].sort(),
-				all: gates
-			});
-		} else if (step.policy !== undefined) {
-			const teams = teamsForPolicy(step.policy);
-			if (teams.length === 0) return noApprover(step.name, step.policy, step.no_approver);
-			steps.push({
-				name: step.name,
-				teams,
-				users: [],
-				...(step.required === undefined ? {} : { required: step.required })
-			});
-		} else {
-			steps.push({
-				name: step.name,
-				teams: step.teams,
-				users: step.users,
-				...(step.required === undefined ? {} : { required: step.required })
-			});
-		}
-	}
-	return {
-		kind: 'steps',
-		steps,
-		superseded_by: route.superseded_by,
-		...(route.distinct_approvers === undefined ? {} : { distinct_approvers: route.distinct_approvers })
+					message: message_text(messages, no_approver),
+					key: no_approver
+				};
 	};
+	const steps: ApprovalStep[] = [];
+	for (const step of route.steps) {
+		const all: ApprovalGate[] = [];
+		for (const gate of stepGates(step)) {
+			const resolved = resolve(step.name, gate);
+			if ('kind' in resolved) return resolved;
+			all.push(resolved);
+		}
+		const [only] = all;
+		if ('all' in step) steps.push({ name: step.name, all });
+		else if (only !== undefined) steps.push({ ...only, name: step.name });
+	}
+	return { ...route, steps };
 };
 /** C12 strengthened: a users-only gate whose non-requester distinct users are fewer than `required` can never be approved. */
 const unsatisfiableQuorum = (
-	route: Snapshot,
-	requestor: string,
+	route: ApprovalSnapshot,
+	requester: string,
 	user: string | null
 ): string | undefined => {
 	for (const step of route.steps) {
 		for (const gate of stepGates(step)) {
 			if (gate.teams.length > 0) continue;
 			const eligibleUsers = new Set(
-				gate.users.filter((u) => u !== user && `member:${u}` !== requestor)
+				gate.users.filter((u) => u !== user && `member:${u}` !== requester)
 			);
 			if (eligibleUsers.size < gate.required)
 				return `Step '${step.name}' requires ${gate.required} approver(s) from users, but only ${eligibleUsers.size} non-requester user(s) are eligible.`;
@@ -394,7 +345,7 @@ ON CONFLICT (once) DO NOTHING`
 	};
 	const approvalEffects = (
 		a: Pick<Stored, 'id' | 'model' | 'user' | 'action'>,
-		route: Snapshot,
+		route: ApprovalSnapshot,
 		move: ApprovalMove | 'request',
 		next: Step,
 		records: ApprovalEffectEvent['records'],
@@ -409,7 +360,7 @@ ON CONFLICT (once) DO NOTHING`
 			move,
 			step: next.step,
 			steps: route.steps,
-			done: !OPEN.includes(next.state),
+			done: !OPEN.includes(next.status),
 			request: a.id,
 			records,
 			requester: a.user,
@@ -479,9 +430,8 @@ ON CONFLICT (once) DO NOTHING`
 	const hook: ApprovalHook = {
 		route: Effect.fn('Approvals.route')(function* (act) {
 			const graph = yield* teamGraph(db);
-			const resolved = resolveRoute(act.snapshot, graph, m.messages);
-			if (resolved.kind === 'refused') return resolved;
-			const route = resolved;
+			const route = resolveRoute(act.flow, graph, m.messages);
+			if ('kind' in route) return route;
 			const unknown = unknownTeam(graph, route);
 			if (unknown !== undefined)
 				return yield* Effect.fail(
@@ -495,26 +445,26 @@ ON CONFLICT (once) DO NOTHING`
 				auth = act.authority;
 			// retry-stable: minted from the invocation and its key
 			const request_id = minter(`approval:${act.seed}:${act.model}:${act.record}`, b.now)();
-			const requestor = actor_ref(auth.actor),
+			const requester = actor_ref(auth.actor),
 				user = auth.preview?.by ?? actor_id(auth.actor);
-			const quorumProblem = unsatisfiableQuorum(route, requestor, user);
+			const quorumProblem = unsatisfiableQuorum(route, requester, user);
 			if (quorumProblem !== undefined)
 				return yield* Effect.fail(FuselageError.make('invalid_spec', 'admission', quorumProblem));
 			const entry: LogEntry = {
 				move: 'request',
-				by: requestor,
+				by: requester,
 				at: b.now,
 				from: null,
 				to: 'Pending',
 				step: 0,
 				reason: null
 			};
-			const shown = face(route, { state: 'Pending', step: 0 });
+			const shown = face(route, { status: 'Pending', step: 0 });
 			const runs = approvalEffects(
 				{ id: request_id, model: act.model, user, action: act.action },
 				route,
 				'request',
-				{ state: 'Pending', step: 0 },
+				{ status: 'Pending', step: 0 },
 				act.records.map((r: HeldRecord) => ({ id: r.id, row: { ...r.values, id: r.id } })),
 				b.now,
 				auth
@@ -550,7 +500,7 @@ ON CONFLICT (once) DO NOTHING`
 						'ap_state',
 						'fus_approvals',
 						`INSERT INTO fus_approvals (id, state, step, collection, record, action, requestor, requestor_user, route, records, log, at)
-	SELECT ${c.p(request_id)}::uuid, 'Pending', 0, ${col}, ${rec}, ${c.p(act.verb)}, ${c.p(requestor)}, ${c.p(user)}, ${c.p(route)}::jsonb,
+	SELECT ${c.p(request_id)}::uuid, 'Pending', 0, ${col}, ${rec}, ${c.p(act.verb)}, ${c.p(requester)}, ${c.p(user)}, ${c.p(route)}::jsonb,
 		${records},
 		jsonb_build_array(${labelled(c, entry, act.model, act.record)}), ${c.p(b.now)}::timestamptz
 	WHERE ${GATED}${held === null ? '' : ` AND NOT EXISTS (SELECT 1 FROM ${held})`} ON CONFLICT (id) DO NOTHING`,
@@ -559,15 +509,10 @@ ON CONFLICT (once) DO NOTHING`
 					capturePiece(c,
 						'ap_request',
 						'approval_request',
-						`INSERT INTO approval_request (id, collection_name, record_id, action, status, step, steps, step_names, approver_teams,
+						`INSERT INTO approval_request (id, model, record, action, requester, status, step, steps, step_names, approver_teams,
 		approver_users, superseder_teams, created_at)
-	SELECT id, ${col}, ${rec}, ${c.p(act.action)}, 'ONGOING', 0, ${c.p(shown.steps)}::int, ${c.p(shown.names)}::jsonb, ${c.p(shown.teams)}::jsonb,
+	SELECT id, ${col}, ${rec}, ${c.p(act.action)}, ${c.p(user ?? requester)}, 'Pending', 0, ${c.p(shown.steps)}::int, ${c.p(shown.names)}::jsonb, ${c.p(shown.teams)}::jsonb,
 		${c.p(shown.users)}::jsonb, ${c.p(shown.superseders)}::jsonb, ${c.p(b.now)}::timestamptz FROM ap_state`
-					);
-					capturePiece(c,
-						'ap_requestor',
-						'requestor',
-						`INSERT INTO requestor (id, approval_request_id, user_id) SELECT id::text || ':' || ${c.p(requestor)}, id, ${c.p(user ?? requestor)} FROM ap_state`
 					);
 					refuseDeep(c, runs, 'EXISTS (SELECT 1 FROM ap_state)');
 					if (runs.length > 0) enqueue(c, runs, { when: 'EXISTS (SELECT 1 FROM ap_state)' });
@@ -604,10 +549,8 @@ ON CONFLICT (once) DO NOTHING`
 					)
 				);
 			const graph = yield* teamGraph(db);
-			const resolved =
-				act.snapshot.kind === 'allow' ? a.route : resolveRoute(act.snapshot, graph, m.messages);
-			if (resolved.kind === 'refused') return resolved;
-			const routeBase = resolved;
+			const routeBase = act.flow === null ? a.route : resolveRoute(act.flow, graph, m.messages);
+			if ('kind' in routeBase) return routeBase;
 			const unknown = unknownTeam(graph, routeBase);
 			if (unknown !== undefined)
 				return yield* Effect.fail(
@@ -617,15 +560,14 @@ ON CONFLICT (once) DO NOTHING`
 						`The approval flow names the team '${unknown}', which this workspace does not have.`
 					)
 				);
-			const quorumProblem = unsatisfiableQuorum(routeBase, a.requestor, a.user);
+			const quorumProblem = unsatisfiableQuorum(routeBase, a.requester, a.user);
 			if (quorumProblem !== undefined)
 				return yield* Effect.fail(FuselageError.make('invalid_spec', 'admission', quorumProblem));
 			// the same steps resume where changes were requested; changed steps restart at the first
-			const next: Step = { state: 'Pending', step: sameFlow(a.route, routeBase) ? a.step : 0 };
+			const next: Step = { status: 'Pending', step: sameFlow(a.route, routeBase) ? a.step : 0 };
 			// truncate priorStepSigners to steps strictly below `next.step`, and always clear current-step gate signers
 			const keptPrior = (a.route.__fuselagePriorSigners ?? []).filter((p) => p.step < next.step);
 			const route: StoredSnapshot = {
-				kind: 'steps',
 				steps: routeBase.steps,
 				superseded_by: routeBase.superseded_by,
 				...(routeBase.distinct_approvers === undefined
@@ -640,7 +582,7 @@ ON CONFLICT (once) DO NOTHING`
 				by,
 				at: b.now,
 				from: 'ChangesRequested',
-				to: next.state,
+				to: next.status,
 				step: next.step,
 				reason: null,
 				changed: [
@@ -670,7 +612,7 @@ ON CONFLICT (once) DO NOTHING`
 					capturePiece(c,
 						'ap_resubmit',
 						'fus_approvals',
-						`UPDATE fus_approvals a SET state = ${c.p(next.state)}, step = ${c.p(next.step)}::int, route = ${c.p(route)}::jsonb,
+						`UPDATE fus_approvals a SET state = ${c.p(next.status)}, step = ${c.p(next.step)}::int, route = ${c.p(route)}::jsonb,
 		records = ${held === null ? 'a.records' : `coalesce((SELECT h.records FROM ${held} h WHERE h.id=a.id),a.records)`},
 		log = log || jsonb_build_array(${labelled(c, entry, a.model, a.record)}), closed_at = NULL
 	WHERE id = ${c.p(a.id)}::uuid AND state = 'ChangesRequested' AND requestor = ${c.p(by)} AND ${GATED}`
@@ -683,7 +625,7 @@ ON CONFLICT (once) DO NOTHING`
 					capturePiece(c,
 						'ap_resubmit_face',
 						'approval_request',
-						`UPDATE approval_request SET status = ${c.p(STATUS[next.state])}, step = ${c.p(next.step)}::int, steps = ${c.p(shown.steps)}::int,
+						`UPDATE approval_request SET status = ${c.p(next.status)}, step = ${c.p(next.step)}::int, steps = ${c.p(shown.steps)}::int,
 		step_names = ${c.p(shown.names)}::jsonb, approver_teams = ${c.p(shown.teams)}::jsonb, approver_users = ${c.p(shown.users)}::jsonb,
 		superseder_teams = ${c.p(shown.superseders)}::jsonb, closed_at = NULL,
 		closed_by = NULL, revision = revision + 1 WHERE id IN (SELECT id FROM ap_resubmit)`
@@ -746,8 +688,8 @@ ON CONFLICT (once) DO NOTHING`
 			move = moveOf(x.decision, roles),
 			reason = x.reason?.trim() ?? '';
 		// a retried withdraw of what its earlier attempt withdrew
-		if (move === 'withdraw' && a.state === 'Withdrawn' && roles.has('requester'))
-			return { kind: 'decided', request_id: a.id, status: a.state };
+		if (move === 'withdraw' && a.status === 'Withdrawn' && roles.has('requester'))
+			return { kind: 'decided', request_id: a.id, status: a.status, skipped: [] };
 		const t = transition(a, a.route.steps.length, move, roles, reason);
 		if ('refused' in t)
 			return t.refused === 'forbidden'
@@ -775,7 +717,7 @@ ON CONFLICT (once) DO NOTHING`
 			targetGate.push(memberId);
 			const { __fuselageGateSigners: _dropGate, __fuselagePriorSigners: oldPrior, ...routeRest } = a.route;
 			if (!stepSatisfied(stepObj, signers)) {
-				next = { state: 'Pending', step: a.step };
+				next = { status: 'Pending', step: a.step };
 				nextRoute = {
 					...routeRest,
 					...(oldPrior === undefined ? {} : { __fuselagePriorSigners: oldPrior }),
@@ -794,9 +736,9 @@ ON CONFLICT (once) DO NOTHING`
 		}
 		const now = x.now,
 			by = actor_ref(auth.actor),
-			open = OPEN.includes(next.state),
-			stands = next.state === 'Approved' || next.state === 'Superseded',
-			stepAdvanced = move === 'approve' && next.state === 'Pending' && next.step !== a.step;
+			open = OPEN.includes(next.status),
+			stands = next.status === 'Approved' || next.status === 'Superseded',
+			stepAdvanced = move === 'approve' && next.status === 'Pending' && next.step !== a.step;
 		const b = yield* options.bindings(now);
 		const plan =
 			edge.rollback === true
@@ -808,13 +750,17 @@ ON CONFLICT (once) DO NOTHING`
 						skipped: Array.of<Skipped>(),
 						observations: []
 					};
-		if (plan.skipped.some((record) => record.field === '*' && record.reason !== 'modelRemoved'))
+		const lost = plan.skipped.find(({ field, reason }) => field === '*' && reason !== 'modelRemoved');
+		if (lost !== undefined)
 			return refused(
 				'invalid_input',
-				'An approval checkpoint cannot be restored. The request and its records remain held.'
+				`An approval checkpoint cannot be restored (${lost.model} ${lost.id}: ${lost.reason}). The request and its records remain held.`
 			);
 		// a held delete is performed by the decision that approves it, in its one commit (write/act.ts `plan` deferred it)
 		const deletes = a.records.filter((r) => r.op === 'delete' && cat.models.has(r.model));
+		const skipped = stands
+			? a.records.filter((r) => r.op === 'delete' && !cat.models.has(r.model)).map(modelRemoved)
+			: plan.skipped;
 		// the held records of each dynamic-zone cron's model, whose live zones arm their crons (`armTimers`) once it stands
 		const zoned = stands
 			? compileTimers(m).dynamicCrons.flatMap((dc) => {
@@ -861,21 +807,22 @@ ON CONFLICT (once) DO NOTHING`
 			move,
 			by,
 			at: now,
-			from: a.state,
-			to: next.state,
+			from: a.status,
+			to: next.status,
 			step: a.step,
 			reason: reason === '' ? null : reason,
-			...(edge.rollback === true ? { rolled_back: plan.rolled_back, skipped: plan.skipped } : {})
+			...(edge.rollback === true ? { rolled_back: plan.rolled_back } : {}),
+			...(edge.rollback === true || skipped.length > 0 ? { skipped } : {})
 		};
 		// the decision that makes the held change stand calls the verb's effect, and so does a step's approval handing the
 		// request to the next step (`done: false`, `approvers` the next step's); partial quorums, changes asked, reject and withdraw do not
 		const runs = stands || stepAdvanced ? approvalEffects(a, nextRoute, move, next, images, now, auth) : [];
 		const refreshKey = `approval:${a.id}:${a.log.length}`;
 		// the requester hears of a decision someone else took on their request: changes asked, approved or rejected
-		const told = DECIDED[next.state];
+		const told = DECIDED[next.status];
 		const label = a.log.findLast((e) => e.label !== undefined)?.label;
 		const notice: NoticeInsert[] =
-			told === undefined || a.user === null || by === a.requestor
+			told === undefined || a.user === null || by === a.requester
 				? []
 				: [{
 						id: `${refreshKey}:requester`,
@@ -937,7 +884,7 @@ ON CONFLICT (once) DO NOTHING`
 					// the request as loaded, locked: a concurrent move on it waits, then finds it moved
 					c.cte(
 						'ap_authorize',
-						`SELECT id FROM fus_approvals WHERE id = ${c.p(a.id)}::uuid AND state = ${c.p(a.state)} AND step = ${c.p(a.step)}::int
+						`SELECT id FROM fus_approvals WHERE id = ${c.p(a.id)}::uuid AND state = ${c.p(a.status)} AND step = ${c.p(a.step)}::int
 	AND jsonb_array_length(log) = ${c.p(a.log.length)}::int AND ${GATED} FOR UPDATE`
 					);
 					c.assert(
@@ -951,7 +898,7 @@ ON CONFLICT (once) DO NOTHING`
 				capturePiece(c,
 					'up',
 					'fus_approvals',
-					`UPDATE fus_approvals SET state = ${c.p(next.state)}, step = ${c.p(next.step)}::int, log = log || jsonb_build_array(${c.p(entry)}::jsonb),
+					`UPDATE fus_approvals SET state = ${c.p(next.status)}, step = ${c.p(next.step)}::int, log = log || jsonb_build_array(${c.p(entry)}::jsonb),
 	closed_at = ${c.p(open ? null : now)}::timestamptz, route = ${
 		readGuards === undefined
 			? `${c.p(nextRoute)}::jsonb`
@@ -962,7 +909,7 @@ ON CONFLICT (once) DO NOTHING`
 				capturePiece(c,
 					'pr',
 					'approval_request',
-					`UPDATE approval_request SET status = ${c.p(STATUS[next.state])}, step = ${c.p(next.step)}::int,
+					`UPDATE approval_request SET status = ${c.p(next.status)}, step = ${c.p(next.step)}::int,
 	approver_teams = ${c.p(shown.teams)}::jsonb, approver_users = ${c.p(shown.users)}::jsonb, superseder_teams = ${c.p(shown.superseders)}::jsonb,
 	closed_at = ${c.p(open ? null : now)}::timestamptz, closed_by = ${c.p(open ? null : by)}, revision = revision + 1 WHERE id IN (SELECT id FROM up)`
 				);
@@ -1039,7 +986,7 @@ ON CONFLICT (once) DO NOTHING`
 		const answer = result.success[0];
 		if (answer?.approval_decided !== 1) return conflict(a.id);
 		yield* options.committed?.({ ...answer, captured: storedCaptures(cat, answer.captured) }) ?? Effect.void;
-		return { kind: 'decided', request_id: a.id, status: next.state };
+		return { kind: 'decided', request_id: a.id, status: next.status, skipped };
 	});
 
 	return {

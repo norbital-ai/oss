@@ -7,7 +7,7 @@
 import { Effect, FileSystem, Option, Path, Schema } from 'effect';
 import { type EngineManifest, plan } from '@norbital-ai/fuselage/engine';
 import { templateMetadata } from '../template.ts';
-import { fingerprint, schema_slice, timersDigest } from '@norbital-ai/fuselage/tooling';
+import { boot_triggers, compileTimers, fingerprint, schema_slice } from '@norbital-ai/fuselage/tooling';
 import { HOST_FILE } from '@norbital-ai/host-api/node';
 import { constants, cpSync } from 'node:fs';
 import { cp } from 'node:fs/promises';
@@ -410,6 +410,7 @@ export const writeArtifact = Effect.fn('fuselage.writeArtifact')(function* (
 		client: yield* memoTreeHash(join(out, 'client'), layerLines(options.prepared, '')),
 		server: yield* memoTreeHash(join(out, 'server'))
 	};
+	yield* boot_triggers(c.manifest);
 	const body = {
 		format: 1 as const,
 		contract: CONTRACT,
@@ -417,7 +418,7 @@ export const writeArtifact = Effect.fn('fuselage.writeArtifact')(function* (
 		handle: meta.handle,
 		name: meta.name,
 		schema: fingerprint(schema_slice(c.manifest)),
-		timers: timersDigest(c.manifest),
+		timers: compileTimers(c.manifest).digest,
 		client,
 		pages,
 		hashes

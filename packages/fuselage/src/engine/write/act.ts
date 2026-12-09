@@ -67,7 +67,6 @@ export {
 	type HeldRecord,
 	type Need,
 	type Probe,
-	type StepsSnapshot,
 	type Staging,
 	type Taker,
 	type Verb,

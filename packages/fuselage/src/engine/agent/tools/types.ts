@@ -162,7 +162,7 @@ export type ToolContext = {
 	inlineMs?: number | undefined;
 	/** Resolved concrete model ID for OpenCode model-policy tool routing (`workspace_patch` vs `workspace_edit`+`workspace_write`). */
 	model?: string | undefined;
-	/** Host-provided TypeScript + AST static linter for Code Mode scripts. */
+	/** The release's TypeScript + AST static linter for Code Mode scripts. */
 	codeModeLinter?: CodeModeScriptLinter | undefined;
 	setPlan(body: string): Effect.Effect<void, EngineError>;
 	/** A sub-agent's question for its delegating agent: its turn ends on it, and the delegating agent's `task` with its `task_id` resumes it. */

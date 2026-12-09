@@ -44,7 +44,7 @@ Store every fact once, on the model whose lifecycle it belongs to; everything el
 
 - Match cardinality to reality: a parent with one primary artifact keeps it as a field; a breakdown derived from that artifact is a 1:1 model (`unique` on the parent ref) rendered inline, not behind a list. Its fields still sit in the tab of their concern (`product-ux`).
 - Priced or measured lines pick from a canonical catalog or artifact-derived breakdown: a required ref on standalone rows, batched write-callback validation on inline lines that derives units and labels server-side. Never free-text codes, units or descriptions.
-- Decide the aggregate boundary for every parent–child relation: one logical entity is edited in place and committed in one Save (`ChildGrid save="parent"`, `Rows`, `Form` `acts`); independent children (own lifecycle, permissions or volume) get their own `Table`/`Board`. Never split one entity across child drawers or per-row immediate `ctx.act()` writes.
+- Decide the aggregate boundary for every parent–child relation: one logical entity is edited in place and committed in one Save (`ChildGrid save="parent"`, `Form` `acts`); independent children (own lifecycle, permissions or volume) get their own `Table`/`Board`. Never split one entity across child drawers or per-row immediate `ctx.act()` writes.
 - Before inlining a child model, confirm no FK target, independent approval or history, or cross-parent reuse is lost. Never replace an enforced FK with an unvalidated string (`custom_field.validate` is pure and cannot query; use batched write callbacks). Use native `StructuredData`/matrix editors rather than a model made only for a table editor.
 
 ## Runtime configuration, schemas & formulas

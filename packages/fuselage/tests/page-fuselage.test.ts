@@ -550,11 +550,11 @@ describe('acts, starts, uploads and the session', () => {
 				at: '2026-10-13T00:00:00Z',
 				status: 'Pending',
 				step: 0,
-				steps: [{ name: 'Review', teams: ['finance'], users: [] }],
+				steps: [{ name: 'Review', teams: ['finance'], users: [], required: 1 }],
 				superseded_by: [],
 				team_names: { finance: 'Finance' },
 				user_names: {},
-				requestor: { ref: 'member:u1', name: 'Ada' },
+				requester: { ref: 'member:u1', name: 'Ada' },
 				log: [
 					{
 						move: 'request',
@@ -606,6 +606,22 @@ describe('acts, starts, uploads and the session', () => {
 				_tag: 'ReadFailed',
 				code: 'protocol'
 			});
+		})
+	);
+
+	it.effect('a decision answers what it left as it is', () =>
+		Effect.gen(function* () {
+			const decided = {
+				request_id: 'r1',
+				status: 'Rejected',
+				skipped: [{ model: 'jobs', id: 'j1', field: '*', reason: 'modelRemoved' }]
+			};
+			const answering = (output: typeof decided | null) =>
+				Effect.flatMap(client(outcome({ kind: 'committed', output, records: [] })), ({ fuselage }) =>
+					fuselage.approvals.decide('r1', { decision: 'reject', reason: 'No' })
+				);
+			expect(yield* answering(decided)).toMatchObject({ kind: 'committed', output: decided });
+			expect(yield* Effect.flip(answering(null))).toMatchObject({ _tag: 'ProtocolFailed' });
 		})
 	);
 

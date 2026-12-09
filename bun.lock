@@ -252,7 +252,7 @@
     },
     "packages/store": {
       "name": "@norbital-ai/store",
-      "version": "0.0.7",
+      "version": "0.0.8",
       "dependencies": {
         "@marcbachmann/cel-js": "^8.0.0",
         "fflate": "0.8.3",

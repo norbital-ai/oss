@@ -4,7 +4,8 @@
 import type { Json } from '../../decl/values.ts';
 import { Audit } from '../audit.ts';
 import { audited, type AuditIntent } from '../audit-operation.ts';
-import { fromHex, hmacSha256, timingSafeEqual, toBase64url } from '../crypto.ts';
+import { createHmac, randomBytes } from 'node:crypto';
+import { same_secret } from '../crypto.ts';
 import { canonical, sha256 as sha256Bytes, to_hex } from '@norbital-ai/store';
 import { addressBucket, macKey, ratePiece, type Charge, type RateWindows } from '../access/rate.ts';
 import { RATE_LIMITED } from '../../protocol/wire.ts';
@@ -34,7 +35,7 @@ import { IdentityRefusal } from '../errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { answer, Chain, GATED, gate } from '../write/sql.ts';
 import { history_piece } from '../write/commit.ts';
-import { enqueue, queue_writes, triggers_of, type WriteTrigger } from '../runs/queue.ts';
+import { queue_writes, triggers_of, type WriteTrigger } from '../runs/queue.ts';
 import {
 	ADDRESS_HINT,
 	addressKey,
@@ -78,7 +79,7 @@ export type IdentityHost = {
 	db: TenantDb;
 	now: Effect.Effect<Date>;
 	windows: RateWindows;
-	/** Read when a sign-in needs them (`lazyKeys`), never at a cold start: most starts of a cell sign nobody in. */
+	/** Read when a sign-in needs them (`lazyKeys`), never at a cold start: most starts sign nobody in. */
 	keys: Keys | Effect.Effect<Keys, DbError>;
 	mail?: TransportPort | undefined;
 	sms?: TransportPort | undefined;
@@ -87,13 +88,6 @@ export type IdentityHost = {
 	public_url: string;
 	/** The workspace's `signup` declaration; absent, only invited members join. */
 	signup?: Signup | undefined;
-	/**
-	 * present when the host binds the `membership` port. Member lifecycle verbs then queue `fuselage.membership` in
-	 * their statement, and `announce` wakes the run queue for it.
-	 */
-	membership?: {
-		announce(at: string): Effect.Effect<void>;
-	};
 	/** The automations listening to `sys_user` and `sys_invitation` writes (`triggers_of(m).writes`); absent, none. */
 	writes?: readonly WriteTrigger[] | undefined;
 };
@@ -116,7 +110,7 @@ export class IdentityStatement extends Chain {
 	}
 }
 export const sha256 = (s: string) => to_hex(sha256Bytes(s));
-const randomToken = () => toBase64url(crypto.getRandomValues(new Uint8Array(32)));
+const randomToken = () => randomBytes(32).toString('base64url');
 const HOUR = 3600000,
 	DAY = 24 * HOUR;
 const SESSION_MS = 7 * DAY;
@@ -136,7 +130,7 @@ const portRefusal = (error: PortFailure, message: string) =>
 	refuse(error._tag === 'Unavailable' ? 'unavailable' : error.kind === 'timeout' ? 'timeout' : 'upstream', message);
 /**
  * The session secret and `ip_mac` are 32 host-random bytes, written with `ON CONFLICT DO NOTHING` and
- * re-read, so two cells racing agree. Existing persisted keys need no initialization write.
+ * re-read, so two processes racing agree. Existing persisted keys need no initialization write.
  */
 const StoredKey = Schema.Struct({
 	key: Schema.Literals(['session', 'ip_mac']),
@@ -158,7 +152,7 @@ export const load_keys = Effect.fn('Fuselage.load_keys')(function* (db: TenantDb
 			);
 	let rows = yield* read();
 	if (!rows.some((row) => row.key === 'session') || !rows.some((row) => row.key === 'ip_mac')) {
-		const hex = () => to_hex(crypto.getRandomValues(new Uint8Array(32)));
+		const hex = () => randomBytes(32).toString('hex');
 		yield* db.write({
 			text: `INSERT INTO sys_config (key, value) VALUES ('session', $1), ('ip_mac', $2) ON CONFLICT (key) DO NOTHING`,
 			params: [hex(), hex()]
@@ -171,7 +165,7 @@ export const load_keys = Effect.fn('Fuselage.load_keys')(function* (db: TenantDb
 		return yield* Effect.fail(
 			DbError.make('XX000', 'Session keys are missing after initialization.')
 		);
-	return { session: fromHex(session.value), ipMac: fromHex(ipMac.value) };
+	return { session: Buffer.from(session.value, 'hex'), ipMac: Buffer.from(ipMac.value, 'hex') };
 });
 // ── pre-sign-in limits: constants, per address MAC and per IP MAC ──
 /** The keys, read once on first need; a failed read is tried again by the next. */
@@ -220,7 +214,7 @@ function admitMemory(
 }
 const retryAfter = (now: Date) => Math.ceil((HOUR - (now.getTime() % HOUR)) / 1000);
 const codeMac = (keys: Keys, a: Address, code: string) =>
-	to_hex(hmacSha256(keys.session, `${addressKey(a)}\u0000${code}`));
+	createHmac('sha256', keys.session).update(`${addressKey(a)}\u0000${code}`).digest('hex');
 /** Six digits from the host's CSPRNG, unbiased by rejection. */
 /** A newcomer may join by proving `a`: the workspace declares sign-up by that means and no administrator has closed it. */
 const signupOpen = (
@@ -399,32 +393,6 @@ export function identityHistory(
 /** The actor a history row names: `member:<id>` (as the write area's `actor_ref`), or the host. */
 export const by = (auth: Authority | null): string =>
 	auth !== null && auth.actor.kind === 'member' ? `member:${auth.actor.id}` : 'host';
-export const MEMBERSHIP = 'fuselage.membership';
-/**
- * the piece that queues one `fuselage.membership` run per `sys_user` row `cte` wrote where `gate`
- * holds, or nothing when the host binds no membership port.
- */
-export function projection(
-	h: IdentityHost,
-	s: IdentityStatement,
-	cte: string,
-	now: Date,
-	gate = 'true'
-): boolean {
-	if (h.membership === undefined) return false;
-	const input = `jsonb_build_object('user', x.id, 'email', x.n->'email', 'phone', x.n->'phone', 'team', x.n->'team', 'state', CASE WHEN (x.n->>'active')::boolean THEN 'active' ELSE 'inactive' END)`;
-	enqueue(s, {
-		select: `SELECT ${s.p(MEMBERSHIP)}::text AS automation,
-        ${input} AS input,${s.p(now.toISOString())}::timestamptz AS due_at,'platform'::text AS cause,0 AS depth
-        FROM ${cte} x WHERE ${gate}`
-	});
-	return true;
-}
-/** After a verb whose statement may have queued `fuselage.membership`: wake the queue now. */
-export const announceMembership = (h: IdentityHost) =>
-	Effect.gen(function* () {
-		if (h.membership !== undefined) yield* h.membership.announce((yield* h.now).toISOString());
-	});
 /** A JSON value as a `::jsonb` parameter; SQL NULL for none. */
 export const jsonb = (v: Json | undefined): Json =>
 	v === null || v === undefined ? null : JSON.stringify(v);
@@ -570,10 +538,7 @@ export const verify_code = Effect.fn('Fuselage.verify_code')(function* (
 	// a number's code is the verifier's, checked there; an email's is ours, compared in constant time
 	const checked =
 		a.kind === 'email'
-			? timingSafeEqual(
-					fromHex(codeMac(keys, a, /^\d{6}$/.test(code) ? code : 'x')),
-					fromHex(ch.code_mac)
-				)
+			? same_secret(codeMac(keys, a, /^\d{6}$/.test(code) ? code : 'x'), ch.code_mac)
 			: /^\d{6}$/.test(code) &&
 				(yield* identityPort('phone', h.phone, LIMITS.callMs.other, (p, signal) =>
 					p.check(a.value, code, signal)
@@ -679,8 +644,6 @@ export const verify_code = Effect.fn('Fuselage.verify_code')(function* (
 	WHERE id = ${s.p(userId)} AND party IS NULL AND EXISTS (SELECT 1 FROM used)`);
 		identityHistory(s, 'sys_user', 'bound', now, `member:${userId}`, h.writes, 0);
 	}
-	// a member born by accepting an invitation or signing up is projected, in this statement
-	const project = born && projection(h, s, 'born', now, signup ? 'true' : 'EXISTS (SELECT 1 FROM accepted)');
 	capturePiece(s, 'sess', 'sys_session', `INSERT INTO sys_session ${SESSION_COLUMNS} SELECT v.id, ${s.p(userId)}, v.h, v.via, v.c, v.e, v.r
 	FROM (VALUES (${sessionValues(s, now, via, sha256(token), sessionId)})) v(id, h, via, c, e, r)
 	WHERE EXISTS (SELECT 1 FROM ${born ? 'member' : 'used'})`, { returning: 'id,"user",expires_at' });
@@ -706,7 +669,6 @@ export const verify_code = Effect.fn('Fuselage.verify_code')(function* (
 		lock(born)
 	);
 	if (out.kind === 'refused') return yield* Effect.fail(refuse(out.code, out.message));
-	if (project) yield* announceMembership(h);
 	return { token, user: out.output.user, expiresAt: new Date(out.output.expiresAt).toISOString() };
 });
 /**

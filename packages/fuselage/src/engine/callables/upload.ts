@@ -146,7 +146,7 @@ export const upload = Effect.fn('Callables.upload')(function* (u: Upload) {
 				? 'Attach a nonempty image, document, spreadsheet, slides, recording or text file.'
 				: `${u.field} accepts ${parsers !== null ? acceptOf(parsers) : kind.accept.join(', ')}.`
 		);
-	// bytes the host stored never entered this cell, so only the field's own cap applies to them
+	// bytes the host stored never entered the engine, so only the field's own cap applies to them
 	const limit = size_bytes(kind.max);
 	if (!Number.isFinite(limit) || limit <= 0)
 		return yield* Effect.fail(

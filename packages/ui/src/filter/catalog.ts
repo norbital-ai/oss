@@ -157,7 +157,14 @@ export const manyAt = (
 // ── the field tree ──
 /** What a path ends on: a field of a kind, or a one-relation (a record condition). */
 export type Resolved =
-	| { leaf: 'field'; kind: Kind; nullable: boolean; label: string }
+	/** `of`: the model field itself, whose values the workspace may have words for; absent inside an inline structure. */
+	| {
+			leaf: 'field';
+			kind: Kind;
+			nullable: boolean;
+			label: string;
+			of?: { readonly model: string; readonly field: string };
+	  }
 	| { leaf: 'rel'; targets: readonly string[]; nullable: boolean; label: string };
 
 const RESERVED = new Set(['and', 'or', 'not']);
@@ -267,7 +274,13 @@ export function resolve(cat: Catalog, model: string, path: string): Resolved | n
 			(filterable(x, name) ? x.fields[name] : undefined); // `$local`: no system columns
 		if (kind === undefined) return null;
 		if (last && arm === undefined)
-			return { leaf: 'field', kind, nullable: kind.optional === true, label: kind.label ?? name };
+			return {
+				leaf: 'field',
+				kind,
+				nullable: kind.optional === true,
+				label: kind.label ?? name,
+				of: { model: c, field: name }
+			};
 		if (!isInlineField(kind)) return null;
 		return resolveInline(kind, steps.slice(i + 1), arm, kind.label ?? name);
 	}

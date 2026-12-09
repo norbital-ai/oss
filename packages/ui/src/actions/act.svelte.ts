@@ -2,6 +2,7 @@ import { Effect, Predicate } from 'effect';
 import type { ActFailure, OutcomeFeedback, ReadError, UiContext } from '../client/contract.js';
 import { fuselage_of } from '../client/context.js';
 import { fork } from '../effect/index.js';
+import { follow_run, starts_run } from '../runs/follow.js';
 import { notify } from './outcome.js';
 
 /** What a held or queued write answers; any other success is a commit. */
@@ -22,8 +23,9 @@ const failed = (error: ActFailure | ReadError): OutcomeFeedback =>
  * follow-up): `pending` is true until all of it ends; a run asked for meanwhile is dropped, never queued, so a
  * repeated click writes once (disable its control on `pending`). The commit, the hold or the typed failure is toasted
  * in the shared words (`saved` replaces "Saved"), then `then` receives the success or `catch` the failure: a refusal, a
- * conflict, an unknown outcome, or a request of the chain (an upload, a read) that failed. A fiber ends with the
- * mounted edge.
+ * conflict, an unknown outcome, or a request of the chain (an upload, a read) that failed. A job (`save.run(ctx.run(…))`)
+ * succeeds once it is queued, and how it ended is toasted when it has, wherever the person is by then (`follow_run`).
+ * A fiber ends with the mounted edge.
  */
 export function use_act(ctx: UiContext) {
 	let pending = $state(false);
@@ -41,7 +43,6 @@ export function use_act(ctx: UiContext) {
 		): void {
 			if (pending) return;
 			const fuselage = fuselage_of(ctx);
-			const queued = Predicate.hasProperty(effect, 'mode') && effect.mode === 'job';
 			pending = true;
 			fork(
 				effect.pipe(
@@ -49,9 +50,10 @@ export function use_act(ctx: UiContext) {
 						Effect.sync(() => {
 							notify(
 								fuselage,
-								held(success) ? success : queued ? { kind: 'running' } : { kind: 'committed' },
+								held(success) ? success : starts_run(effect) ? { kind: 'running' } : { kind: 'committed' },
 								options.saved
 							);
+							if (starts_run(effect)) follow_run(ctx, effect);
 							options.then?.(success);
 						})
 					),

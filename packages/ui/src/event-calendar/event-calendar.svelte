@@ -344,7 +344,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 				}
 			}
 			const held = approvalOf(source);
-			if (editable && held !== null && (held.pending_delete === true || held.state === 'Pending')) {
+			if (editable && held !== null && (held.pending_delete === true || held.status === 'Pending')) {
 				editable = false;
 				lockedReason = fuselage !== undefined ? lockText(fuselage, held) : 'Held for approval';
 			}

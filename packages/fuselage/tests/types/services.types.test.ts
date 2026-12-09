@@ -287,7 +287,7 @@ is<
 is<Eq<Extract<CrossCall, { _tag: 'act' }>['outputs'], readonly string[]>>();
 
 // ── facilities, decisions ──
-is<Eq<keyof FacilitiesShape, 'dispatch' | 'fileLoader' | 'loggedTransport'>>();
+is<Eq<keyof FacilitiesShape, 'dispatch' | 'fileLoader'>>();
 is<Eq<Answer<FacilitiesShape['dispatch']>, Effect.Effect<CrossAnswer>>>();
 is<
 	Eq<Answer<DecisionsShape['decide']>, Effect.Effect<DecisionResult, FacilityFailure | Unavailable>>

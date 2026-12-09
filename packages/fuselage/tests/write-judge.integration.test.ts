@@ -10,6 +10,7 @@ import type { Authority, GuestOutcome, Invocation } from '../src/engine/contract
 import { TestDb } from '../../fuselage-cli/src/test/database.ts';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
 import { decode_projected_manifest } from '../src/engine/manifest.ts';
+import { ApprovalSnapshot } from '../src/protocol/approval-flow.ts';
 import { type WriteEngine } from '../src/engine/write/act.ts';
 import { admin, member, NOW, TODAY } from './write-fixture.ts';
 import { act_one } from './support/act-one.ts';
@@ -115,8 +116,7 @@ const verdicts: { readonly [target: string]: (c: { before: Json; after: Json }[]
 	'routed.orders.update': () => ({
 		kind: 'approve',
 		flow: {
-			kind: 'steps',
-			steps: [{ name: 'Finance', teams: ['Finance'], users: [] }],
+			steps: [{ name: 'Finance', teams: ['Finance'], users: [], required: 1 }],
 			superseded_by: []
 		}
 	}),
@@ -173,7 +173,7 @@ const approval: WriteEngine['approval'] = {
 	route: (held) =>
 		Effect.succeed({
 			request_id: '0199a000-0000-7000-8000-0000000000aa',
-			route: held.snapshot,
+			route: Schema.decodeUnknownSync(ApprovalSnapshot)(held.flow),
 			pieces: (c: Chain) => {
 				// the commit reads the opened request from the approval engine's `ap_state` piece; this seam persists none
 				c.cte('ap_state', "SELECT NULL::uuid AS id, '[]'::jsonb AS records WHERE false");

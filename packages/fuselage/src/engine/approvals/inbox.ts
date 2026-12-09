@@ -1,6 +1,6 @@
 import { actor_ref } from '../access/actor.ts';
 import { Result, Schema } from 'effect';
-import { ApprovalStateSchema, ApprovalVerbSchema } from '../../protocol/approval-view.ts';
+import { ApprovalStatus, ApprovalVerbSchema } from '../../protocol/approval-view.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import type { Sql } from '@norbital-ai/host-api';
 import type { Authority, RowData } from '../contracts.ts';
@@ -12,11 +12,11 @@ import { open_sql } from './sql.ts';
 
 /**
  * A request in the caller's inbox: what it holds (its act's verb and how many rows of its model) and its label snapshot,
- * its state at `step` of its named `steps`, who asked, and the decisions the caller may take now (machine.ts). Open requests the caller may decide or made, and the
- * decided requests the caller made or decided. Saving the record in ChangesRequested resubmits it.
+ * its status at `step` of its named `steps`, who asked, and the decisions the caller may take now (machine.ts). Open
+ * requests the caller may decide or made, and the decided requests the caller made or decided. Saving the record in
+ * ChangesRequested resubmits it.
  */
-export type InboxRequest = Omit<typeof Open.Type, 'state' | 'user' | 'route' | 'decided'> & {
-	status: typeof Open.Type.state;
+export type InboxRequest = Omit<typeof Open.Type, 'user' | 'route' | 'decided'> & {
 	steps: typeof Open.Type.route.steps;
 	mine: boolean;
 	canDecide: boolean;
@@ -26,9 +26,9 @@ export type InboxRequest = Omit<typeof Open.Type, 'state' | 'user' | 'route' | '
 
 // Eligibility filters the bounded candidate set; these are private rows, never a caller's model read.
 export const inboxSql = (auth: Authority): Sql => ({
-	text: `SELECT a.id::text AS id, a.state, a.collection AS model, a.record, a.action,
+	text: `SELECT a.id::text AS id, a.state AS status, a.collection AS model, a.record, a.action,
 	(SELECT count(*) FROM jsonb_array_elements(a.records) r WHERE r ->> 'collection' = a.collection)::int AS rows,
-	a.requestor, a.requestor_user AS "user", a.step, a.route, a.at::text AS at,
+	a.requestor AS requester, a.requestor_user AS "user", a.step, a.route, a.at::text AS at,
 	coalesce(u.name, u.email, a.requestor) AS by,
 	(SELECT e ->> 'label' FROM jsonb_array_elements(a.log) WITH ORDINALITY x(e, n) WHERE e ? 'label' ORDER BY n DESC LIMIT 1) AS label,
 	a.log @> jsonb_build_array(jsonb_build_object('by', $1::text)) AS decided
@@ -39,12 +39,12 @@ export const inboxSql = (auth: Authority): Sql => ({
 });
 const Open = Schema.Struct({
 	id: Schema.String,
-	state: ApprovalStateSchema,
+	status: ApprovalStatus,
 	model: Schema.String,
 	record: Schema.String,
 	action: ApprovalVerbSchema,
 	rows: Schema.Int,
-	requestor: Schema.String,
+	requester: Schema.String,
 	user: Schema.NullOr(Schema.String),
 	step: Schema.Number,
 	route: StoredSnapshot,
@@ -68,7 +68,7 @@ export function inboxRequests(rows: readonly RowData[], auth: Authority): InboxR
 				decoded.failure
 			);
 		const row = decoded.success;
-		const moves = decisionsFor(row.state, rolesOf(row, auth));
+		const moves = decisionsFor(row.status, rolesOf(row, auth));
 		const mine = isExactRequester(row, auth);
 		if (moves.length === 0 && !mine && !row.decided) continue;
 		requests.push({
@@ -78,15 +78,15 @@ export function inboxRequests(rows: readonly RowData[], auth: Authority): InboxR
 			action: row.action,
 			rows: row.rows,
 			label: row.label,
-			status: row.state,
+			status: row.status,
 			step: row.step,
 			steps: row.route.steps,
 			at: row.at,
-			requestor: row.requestor,
+			requester: row.requester,
 			by: row.by,
 			mine,
-			canDecide: row.state === 'Pending' && canApprove(row, auth),
-			canSupersede: row.state === 'Pending' && canSupersede(row, auth),
+			canDecide: row.status === 'Pending' && canApprove(row, auth),
+			canSupersede: row.status === 'Pending' && canSupersede(row, auth),
 			moves
 		});
 		if (requests.length === 200) break;

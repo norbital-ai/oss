@@ -288,6 +288,32 @@ layer(workspace)('shell administration', (it) => {
 		})
 	);
 
+	it.effect('a request an API key signs shows as its last use', () =>
+		Effect.gen(function* () {
+			const t = yield* TestWorkspace;
+			const issued = yield* op(admin, 'issueKey', { name: 'Used', team: teamId });
+			const { id, key } = yield* Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.String, key: Schema.String }))(
+				issued.body?.value
+			);
+			const used = settings(admin).pipe(
+				Effect.map(({ keys }) => keys.find((one) => one['id'] === id)?.['last_used_at'] ?? null)
+			);
+			expect(yield* used).toBeNull();
+			const answer = yield* t.handle(
+				new Request(`${ORIGIN}/__fuselage/q`, {
+					method: 'POST',
+					headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+					body: JSON.stringify({ reads: [] })
+				})
+			);
+			expect(answer.status).toBe(200);
+			// the record follows the answer
+			expect(
+				yield* used.pipe(Effect.repeat({ until: (at) => at !== null, times: 100 }))
+			).toEqual(expect.any(String));
+		})
+	);
+
 	it.effect('an API key selects a team and rejects one that is not on file', () =>
 		Effect.gen(function* () {
 			expect(

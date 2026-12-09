@@ -37,9 +37,15 @@ export const auditActor = (actor: EngineActor): AuditActor => ({
 						? actor.visitor
 						: actor.sender
 });
-/** Keep the real admin as author and the effective identity beside the complete request. */
+/** Keep the real author, an admin acting as another or a call's caller, and the effective identity beside the complete request. */
 export const auditContext = (authority: Authority, payload: Json): Pick<AuditIntent, 'actor' | 'payload'> =>
-	authority.preview === undefined
+	authority.run?.caller !== undefined
+		? auditContext(authority.run.caller, {
+			request: payload,
+			acting_as: auditActor(authority.actor),
+			automation: authority.run.automation ?? null
+		})
+	: authority.preview === undefined
 		? { actor: auditActor(authority.actor), payload }
 		: {
 			actor: { kind: 'member', id: authority.preview.by, label: null },

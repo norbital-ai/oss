@@ -200,10 +200,10 @@ export const memory_source = (
 	},
 	asset
 });
-/** A pack whose rows stay on disk until each model is restored, a line at a time (a cell holds 128 MiB). */
+/** A pack whose rows stay on disk until each model is restored, a line at a time. */
 export const read_pack_source = Effect.fn('Fuselage.read_pack_source')(function* (dir: string) {
 	const fs = yield* FileSystem.FileSystem;
-	// posix, relative to a release in a cell or absolute in-process
+	// posix, relative to a release's files port or absolute on this disk
 	const meta = yield* decodeJson(PackSchema, yield* fs.readFileString(`${dir}/pack.json`));
 	// the model being restored, read once for all of its steps; the rows a step skips are cut, never decoded
 	let held: { model: string; bytes: Uint8Array } | undefined;
@@ -374,7 +374,7 @@ export const packLoader = Effect.fn('Fuselage.packLoader')(function* (
 	});
 	return { step };
 });
-/** A loader's steps one after another, to its answer (in-process hosts and test kits; a cell host enters each alone). */
+/** A loader's steps one after another, to its answer (test kits; a host enters each alone). */
 export const drain = <E, R>(step: Effect.Effect<PackStep, E, R>) =>
 	Effect.gen(function* () {
 		let answer = yield* step;

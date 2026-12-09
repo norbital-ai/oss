@@ -1,10 +1,12 @@
 <!--
 @component
 An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards, capacity schedules) with 2D cell selection, drag-fill, Excel TSV copy/paste, per-cell validation, explicit/auto save modes, locks, grants, period navigation, Repeat previous, and mobile day-strip reflow.
+
+Like every view it fills a bounded parent, and its grid scrolls inside its card, so the dates and the entities stay in view. Where nothing bounds it, the window does.
 -->
 <script lang="ts" module>
 	import type { Snippet } from 'svelte';
-	import { Effect } from 'effect';
+	import { Effect, Predicate } from 'effect';
 	import type { Json, UiContext } from '../client/contract.js';
 	import type { ActionGrant } from '../kinds/context.js';
 
@@ -112,13 +114,14 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 <script lang="ts">
 	import { onDestroy, untrack } from 'svelte';
 	import type { RowApproval } from '../client/contract.js';
-	import { optional_fuselage_of } from '../client/context.js';
+	import { fuselage_of, optional_fuselage_of } from '../client/context.js';
 	import { async_action } from '../effect/index.js';
 	import {
 		create_cell_range,
 		create_grid_focus,
 		create_inline_edit,
 		Debounced,
+		format_shortcut,
 		register_shortcut_scope,
 		text_to_cells,
 		watch,
@@ -135,9 +138,12 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 	import { matchesLock } from '../record/lock.js';
 	import { Button } from '../primitives/button/index.js';
 	import Glyph from '../primitives/icon/Glyph.svelte';
+	import { ui_text } from '../primitives/utils.js';
+	import { fill, label } from '../text/messages.js';
 	import { toast } from '../toast/toast.svelte.js';
 
 	let props: DateMatrixProps = $props();
+	const t = ui_text();
 
 	const modelProps = $derived(props.of !== undefined ? props : null);
 	const callbackProps = $derived(props.of === undefined ? props : null);
@@ -398,7 +404,8 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 	type DragMode = 'none' | 'range' | 'fill';
 	let gridEl = $state<HTMLElement | null>(null);
 	let activeCell = $state<GridCell | null>(null);
-	let mobileColIndex = $state(0);
+	/** The day the phone shows; until one is picked, today's when it is here. */
+	let mobileDay = $state<string | null>(null);
 	let dragMode = $state<DragMode>('none');
 	let staged = $state<ReadonlyMap<string, string>>(new Map());
 	let undoStack = $state<readonly ReadonlyMap<string, string>[]>([]);
@@ -430,29 +437,29 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 		return record === undefined ? null : approvalOf(record);
 	}
 	function lockReasonAt(r: number, c: number): string | null {
-		if (!canWrite) return grant === 'denied' ? 'No edit permission' : 'Read-only';
+		if (!canWrite) return grant === 'denied' ? t('no_grant') : t('readOnly');
 		const row = rows[r];
 		const col = columns[c];
-		if (row === undefined || col === undefined) return 'Unavailable';
-		if (col.locked) return col.lock_reason ?? 'Locked period';
+		if (row === undefined || col === undefined) return t('unavailable');
+		if (col.locked) return col.lock_reason ?? t('lockedPeriod');
 		if (modelProps !== null) {
 			const record = cellMap.get(keyOf(row.id, col.id));
 			if (record !== undefined) {
-				if (!canUpdateExisting) return updateGrant === 'denied' ? 'No edit permission' : 'Read-only';
+				if (!canUpdateExisting) return updateGrant === 'denied' ? t('no_grant') : t('readOnly');
 				const locks = exposure?.locks;
 				if (locks !== undefined) {
 					for (const lock of locks) {
 						if (matchesLock(record, lock.where) && !(lock.except?.includes(modelProps.value) ?? false)) {
-							return 'Locked record';
+							return t('state_locked');
 						}
 					}
 				}
 				const held = approvalOf(record);
-				if (held !== null && (held.pending_delete === true || held.state === 'Pending')) {
-					return fuselage !== undefined ? lockText(fuselage, held) : 'Held for approval';
+				if (held !== null && (held.pending_delete === true || held.status === 'Pending')) {
+					return fuselage !== undefined ? lockText(fuselage, held) : t('under_approval');
 				}
 			} else if (!canCreateNew) {
-				return createGrant === 'denied' ? 'No create permission' : 'Read-only';
+				return createGrant === 'denied' ? t('no_grant') : t('readOnly');
 			}
 		}
 		return cell_locked?.(row.id, col.id) ?? null;
@@ -511,24 +518,24 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 		}
 	});
 
-	register_shortcut_scope('date-matrix', 'Date Matrix', () => [
-		{ keys: 'ArrowUp', label: 'Move cell focus' },
-		{ keys: 'mod+c', label: 'Copy selected cells (TSV)' },
+	register_shortcut_scope('date-matrix', t('matrixShortcuts'), () => [
+		{ keys: 'ArrowUp', label: t('matrixKeyMove') },
+		{ keys: 'mod+c', label: t('matrixKeyCopy') },
 		...(canWrite
 			? [
-					{ keys: 'Enter', label: 'Edit focused cell' },
-					{ keys: 'mod+v', label: 'Paste TSV into grid' },
-					{ keys: 'mod+d', label: 'Fill selection from top-left' },
-					{ keys: 'mod+z', label: 'Undo staged edit' },
-					{ keys: 'mod+s', label: 'Save staged changes' }
+					{ keys: 'Enter', label: t('matrixKeyEdit') },
+					{ keys: 'mod+v', label: t('matrixKeyPaste') },
+					{ keys: 'mod+d', label: t('matrixKeyFill') },
+					{ keys: 'mod+z', label: t('matrixKeyUndo') },
+					{ keys: 'mod+s', label: t('matrixKeySave') }
 				]
 			: []),
-		{ keys: 'Escape', label: 'Clear selection' }
+		{ keys: 'Escape', label: t('matrixKeyClear') }
 	]);
 
 	function stageBatch(
 		edits: readonly { readonly row: number; readonly col: number; readonly raw: string }[],
-		label?: string
+		done?: 'matrixFilled' | 'matrixPasted' | 'matrixRepeated'
 	): { readonly applied: number; readonly skipped: number; readonly invalid: number } {
 		if (!canWrite || edits.length === 0) return { applied: 0, skipped: edits.length, invalid: 0 };
 		const next = new Map(staged);
@@ -567,13 +574,16 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 		}
 		if (applied === 0 && firstErr !== null) {
 			toast.error(firstErr);
-		} else if (label !== undefined && applied > 0) {
-			const parts: string[] = [];
-			if (invalid > 0) parts.push(`${invalid} invalid`);
-			if (skipped > 0) parts.push(`${skipped} locked`);
-			const suffix = parts.length > 0 ? ` (${parts.join(', ')})` : '';
-			const tail = save_mode === 'auto' ? ' · Auto-saving…' : ' · Save or ⌘S';
-			toast.success(`${label} ${applied} cell${applied === 1 ? '' : 's'}${suffix}${tail}`);
+		} else if (done !== undefined && applied > 0) {
+			const parts = [fill(t(done), { n: applied })];
+			if (invalid > 0) parts.push(fill(t('matrixInvalid'), { n: invalid }));
+			if (skipped > 0) parts.push(fill(t('matrixLocked'), { n: skipped }));
+			parts.push(
+				save_mode === 'auto'
+					? t('matrixAutoSaving')
+					: fill(t('matrixSaveHint'), { keys: format_shortcut('mod+s') })
+			);
+			toast.success(parts.join(' · '));
 		}
 		return { applied, skipped, invalid };
 	}
@@ -610,7 +620,7 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 		staged = new Map();
 		undoStack = [];
 		cellErrors = new Map();
-		toast.success('Discarded unsaved changes');
+		toast.success(t('matrixDiscarded'));
 	}
 	function undoLast() {
 		const prev = undoStack.at(-1);
@@ -622,7 +632,7 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 	const saveAction = async_action<readonly DateMatrixChange[], readonly DateMatrixChange[], Error>(
 		(changes) => {
 			if (modelProps !== null) {
-				if (fuselage === undefined) return Effect.fail(new Error('No workspace client available'));
+				const client = fuselage_of(modelProps.ctx);
 				const updates: Value[] = [];
 				const creates: Value[] = [];
 				for (const ch of changes) {
@@ -646,13 +656,13 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 				if (updates.length > 0) acts[`${modelProps.of}.update`] = updates;
 				if (creates.length > 0) acts[`${modelProps.of}.create`] = creates;
 				if (Object.keys(acts).length === 0) return Effect.succeed(changes);
-				return actOutcome(fuselage.act(acts)).pipe(
+				return actOutcome(client.act(acts)).pipe(
 					Effect.flatMap((outcome) => {
 						if (outcome.kind === 'committed' || outcome.kind === 'pending_approval') {
-							notify(fuselage, outcome);
+							notify(client, outcome);
 							return Effect.succeed(changes);
 						}
-						return Effect.fail(new Error(outcomeText(fuselage, outcome)));
+						return Effect.fail(new Error(outcomeText(client, outcome)));
 					}),
 					Effect.mapError((err) => (err instanceof Error ? err : new Error(String(err))))
 				);
@@ -671,6 +681,11 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 		}
 	);
 	const saving = $derived(saveAction.phase.status === 'running');
+	/** A write's conflict or unknown outcome in the kit's words; any other failure in its own. */
+	const failureText = (error: Error): string => {
+		const tag = Predicate.hasProperty(error, '_tag') ? error._tag : undefined;
+		return tag === 'ActConflict' ? t('conflict') : tag === 'ActUnknown' ? t('unknown') : error.message;
+	};
 	watch(
 		() => saveAction.phase,
 		(phase) => {
@@ -684,7 +699,7 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 				if (remaining.size === 0) undoStack = [];
 				saveAction.reset();
 			} else if (phase.status === 'failed') {
-				toast.error(phase.error.message);
+				toast.error(failureText(phase.error));
 				saveAction.reset();
 			}
 		}
@@ -704,7 +719,7 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 	// ── Repeat previous period ──
 	const repeatAction = async_action<void, readonly DateMatrixChange[], Error>(() => {
 		if (modelProps !== null) {
-			if (fuselage === undefined) return Effect.fail(new Error('No workspace client available'));
+			const client = fuselage_of(modelProps.ctx);
 			const prevAnchor = shiftIsoPeriod(activeAnchor, activeSpan, -1);
 			const prevStart =
 				activeSpan === 'week' ? startOfIsoWeek(prevAnchor) : startOfIsoMonth(prevAnchor);
@@ -719,7 +734,7 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 			const valueField = modelProps.value;
 			const spanKind = activeSpan;
 			const curMonthPrefix = periodStart.slice(0, 7);
-			return fuselage
+			return client
 				.query(
 					request_json({
 						[ofModel]: {
@@ -773,9 +788,9 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 					edits.push({ row: r, col: c, raw: ch.value });
 				}
 				if (edits.length === 0) {
-					toast.info('No previous-period values to repeat');
+					toast.info(t('matrixRepeatNone'));
 				} else {
-					stageBatch(edits, 'Repeated');
+					stageBatch(edits, 'matrixRepeated');
 				}
 				repeatAction.reset();
 			} else if (phase.status === 'failed') {
@@ -843,7 +858,7 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 				edits.push({ row: r, col: c, raw: src });
 			}
 		}
-		stageBatch(edits, 'Filled');
+		stageBatch(edits, 'matrixFilled');
 	}
 
 	function startFillDrag(e: PointerEvent, cell: GridCell) {
@@ -875,21 +890,19 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 		const tsv = selectedTsv();
 		if (tsv === '') return;
 		lastCopied = { text: tsv, osWritten: false };
-		const b = cellRange.bounds;
-		const n = b === null ? 1 : (b.bottom - b.top + 1) * (b.right - b.left + 1);
-		const msgText = n === 1 ? 'Copied cell' : `Copied ${n} cells`;
+		const copied = fill(t('matrixCopied'), { n: rangeSummary?.count ?? 1 });
 		const write = typeof navigator !== 'undefined' ? navigator.clipboard?.writeText : undefined;
 		if (typeof write === 'function') {
 			void write.call(navigator.clipboard, tsv).then(
 				() => {
 					lastCopied = { text: tsv, osWritten: true };
-					toast.success(msgText);
+					toast.success(copied);
 				},
-				() => toast.success(msgText)
+				() => toast.success(copied)
 			);
 			return;
 		}
-		toast.success(msgText);
+		toast.success(copied);
 	}
 	function handleCopy(e: ClipboardEvent) {
 		if (inlineEdit.editing !== null) return;
@@ -898,9 +911,7 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 		e.preventDefault();
 		e.clipboardData?.setData('text/plain', tsv);
 		lastCopied = { text: tsv, osWritten: e.clipboardData !== null };
-		const b = cellRange.bounds;
-		const n = b === null ? 1 : (b.bottom - b.top + 1) * (b.right - b.left + 1);
-		toast.success(n === 1 ? 'Copied cell' : `Copied ${n} cells`);
+		toast.success(fill(t('matrixCopied'), { n: rangeSummary?.count ?? 1 }));
 	}
 	function applyPasteText(raw: string) {
 		const origin =
@@ -927,7 +938,7 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 				if (cellRaw !== undefined) edits.push({ row: origin.row + dr, col: origin.col + dc, raw: cellRaw });
 			}
 		}
-		const res = stageBatch(edits, 'Pasted');
+		const res = stageBatch(edits, 'matrixPasted');
 		if (res.applied > 0 && maxRows > 0 && maxCols > 0) {
 			cellRange.start(origin);
 			cellRange.extend({ row: origin.row + maxRows - 1, col: origin.col + maxCols - 1 });
@@ -947,6 +958,9 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 		e.preventDefault();
 		applyPasteText(raw);
 	}
+	/** The phone's strip keeps the day it lists in view. */
+	const revealDay = (day: HTMLElement) =>
+		day.scrollIntoView({ block: 'nearest', inline: 'center' });
 	function clearSelection() {
 		activeCell = null;
 		cellRange.clear();
@@ -975,7 +989,7 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 
 <section
 	bind:this={gridEl}
-	class="@container bg-card border-border flex min-w-0 flex-col overflow-hidden rounded-md border"
+	class="@container bg-card border-border flex h-full min-h-72 min-w-0 flex-1 flex-col overflow-hidden rounded-md border"
 	data-view="date-matrix"
 >
 	{#if title || header_actions || isReadonlyTable || modelProps !== null}
@@ -990,7 +1004,7 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 							variant="ghost"
 							size="icon"
 							class="size-7"
-							aria-label="Previous period"
+							aria-label={t('matrixPrevious')}
 							data-matrix-prev
 							onclick={() => stepPeriod(-1)}
 						>
@@ -1002,13 +1016,13 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 							data-matrix-today
 							onclick={goToday}
 						>
-							Today
+							{t('today')}
 						</Button>
 						<Button
 							variant="ghost"
 							size="icon"
 							class="size-7"
-							aria-label="Next period"
+							aria-label={t('matrixNext')}
 							data-matrix-next
 							onclick={() => stepPeriod(1)}
 						>
@@ -1025,7 +1039,7 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 						class="border-border bg-muted/50 text-muted-foreground inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-micro font-medium"
 					>
 						<Glyph name="lock" class="size-2.5 shrink-0" />
-						<span>Read-only</span>
+						<span>{t('readOnly')}</span>
 					</span>
 				{/if}
 			</div>
@@ -1040,7 +1054,8 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 	<!-- Desktop Container (>= 640px): 2D Entity × Date Spreadsheet Grid -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
-		class="hidden overflow-x-auto outline-none @xl:block"
+		class="hidden max-h-[calc(100dvh-6rem)] min-h-0 flex-1 scroll-pt-12 scroll-pl-44 overflow-auto outline-none [overflow-anchor:none] @xl:block"
+		data-matrix-scroll
 		oncopy={handleCopy}
 		onpaste={handlePaste}
 		onkeydown={(e) => {
@@ -1119,7 +1134,7 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 			<thead class="bg-surface-table-header sticky top-0 z-20">
 				<tr>
 					<th class="bg-surface-table-header sticky left-0 z-30 min-w-44 border-r px-3 py-1.5 text-left font-medium text-muted-foreground">
-						Entity
+						{modelProps === null || fuselage === undefined ? t('matrixItem') : label(fuselage, modelProps.rows)}
 					</th>
 					{#each columns as col (col.id)}
 						<th
@@ -1136,7 +1151,7 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 											? 'bg-muted/35 text-muted-foreground/75'
 											: 'text-muted-foreground'
 							]}
-							title={col.locked ? (col.lock_reason ?? 'Locked period') : undefined}
+							title={col.locked ? (col.lock_reason ?? t('lockedPeriod')) : undefined}
 						>
 							<div class="flex items-center justify-center gap-1">
 								<span>{col.label}</span>
@@ -1197,10 +1212,10 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 								data-cell-dirty={dirty || undefined}
 								data-cell-error={err ?? undefined}
 								data-cell-readonly={isLocked || undefined}
-								data-cell-approval={heldApproval !== null ? heldApproval.state : undefined}
+								data-cell-approval={heldApproval !== null ? heldApproval.status : undefined}
 								data-cell-state={isMulti ? (isLocked ? 'locked' : 'compatible') : undefined}
 								title={err !== null
-									? `Invalid: ${err}`
+									? `${t('invalid')}: ${err}`
 									: heldApproval !== null && fuselage !== undefined
 										? approvalText(fuselage, heldApproval)
 										: (lockReason ?? undefined)}
@@ -1246,6 +1261,7 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 									<input
 										{@attach inlineEdit.input}
 										type="text"
+										aria-label={`${row.label} · ${col.id}`}
 										value={inlineEdit.draft}
 										oninput={(e) => (inlineEdit.draft = e.currentTarget.value)}
 										onkeydown={(e) => {
@@ -1302,7 +1318,7 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 									<!-- svelte-ignore a11y_no_static_element_interactions -->
 									<span
 										data-fill-handle
-										title="Drag to expand and fill from top-left"
+										title={t('matrixDragFill')}
 										class="bg-brand border-card absolute right-[-3px] bottom-[-3px] z-[4] size-2 cursor-crosshair rounded-[1px] border"
 										onpointerdown={(e) => startFillDrag(e, coord)}
 									></span>
@@ -1316,15 +1332,18 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 	</div>
 
 	<!-- Mobile Container (< 640px): Day-strip switcher over entity list -->
-	<div class="flex flex-col gap-2 p-2.5 @xl:hidden" data-matrix-mobile>
+	<div class="flex max-h-[calc(100dvh-6rem)] min-h-0 flex-1 flex-col gap-2 p-2.5 @xl:hidden" data-matrix-mobile>
 		{#if columns.length > 0}
-			{@const safeIndex = Math.min(mobileColIndex, columns.length - 1)}
+			{@const picked = columns.findIndex((col) => col.id === mobileDay)}
+			{@const safeIndex = Math.max(0, picked === -1 ? columns.findIndex((col) => col.today) : picked)}
 			{@const activeCol = columns[safeIndex]}
-			<div class="flex gap-1 overflow-x-auto pb-1">
+			<div class="flex shrink-0 gap-1 overflow-x-auto pb-1">
 				{#each columns as col, ci (col.id)}
 					<button
 						type="button"
-						onclick={() => (mobileColIndex = ci)}
+						aria-pressed={ci === safeIndex}
+						{@attach ci === safeIndex ? revealDay : undefined}
+						onclick={() => (mobileDay = col.id)}
 						class={[
 							'flex shrink-0 flex-col items-center rounded-md border px-2.5 py-1 text-xs transition-colors',
 							ci === safeIndex
@@ -1338,7 +1357,7 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 				{/each}
 			</div>
 			{#if activeCol !== undefined}
-				<div class="divide-border divide-y rounded-md border">
+				<div class="divide-border min-h-0 divide-y overflow-y-auto rounded-md border" data-matrix-scroll>
 					{#each rows as row, r (row.id)}
 						{@const lock = lockReasonAt(r, safeIndex)}
 						{@const err = errorAt(r, safeIndex)}
@@ -1356,6 +1375,7 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 							{:else}
 								<input
 									type="text"
+									aria-label={`${row.label} · ${activeCol.id}`}
 									value={val}
 									aria-invalid={err !== null ? 'true' : undefined}
 									onchange={(e) => stageBatch([{ row: r, col: safeIndex, raw: e.currentTarget.value }])}
@@ -1380,27 +1400,31 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 		<div class="flex flex-wrap items-center gap-2">
 			{#if rangeSummary !== null}
 				<span class="text-foreground font-medium tabular-nums">
-					{rangeSummary.count === 1 ? '1 cell' : `${rangeSummary.rSpan}×${rangeSummary.cSpan} matrix`}
+					{fill(t('matrixRange'), { rows: rangeSummary.rSpan, columns: rangeSummary.cSpan })}
 				</span>
 				{#if rangeSummary.sum !== null}
-					<span class="font-mono tabular-nums">· Sum {rangeSummary.sum.toLocaleString()}</span>
+					<span class="font-mono tabular-nums">
+						· {fill(t('matrixSum'), { n: rangeSummary.sum.toLocaleString(locale) })}
+					</span>
 				{/if}
 				{#if rangeSummary.compatible > 0 && canWrite}
 					<Button variant="outline" class="h-6 px-2 text-xs" onclick={fillFromTopLeft}>
-						Fill {rangeSummary.compatible} (⌘D)
+						{fill(t('matrixFill'), { n: rangeSummary.compatible, keys: format_shortcut('mod+d') })}
 					</Button>
 				{/if}
 				{#if rangeSummary.locked > 0}
 					<span class="inline-flex items-center gap-1 text-micro tabular-nums">
 						<Glyph name="lock" class="size-2.5 opacity-70" />
-						{rangeSummary.locked} locked
+						{fill(t('matrixLocked'), { n: rangeSummary.locked })}
 					</span>
 				{/if}
 				<Button variant="outline" class="h-6 gap-1 px-2 text-xs" onclick={copySelection}>
-					<Glyph name="copy" class="size-3" />Copy
+					<Glyph name="copy" class="size-3" />{t('copy')}
 				</Button>
 			{:else}
-				<span class="tabular-nums">{rows.length} rows × {columns.length} dates</span>
+				<span class="tabular-nums">
+					{fill(t('matrixSize'), { rows: rows.length, dates: columns.length })}
+				</span>
 			{/if}
 			{#if canRepeatPrevious}
 				<Button
@@ -1411,7 +1435,7 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 					onclick={repeatPrevious}
 				>
 					<Glyph name="rotateCcw" class="size-3" />
-					{repeating ? 'Repeating…' : 'Repeat previous'}
+					{repeating ? t('matrixRepeating') : t('matrixRepeat')}
 				</Button>
 			{/if}
 		</div>
@@ -1420,22 +1444,21 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 				{#if errorCount > 0}
 					<span class="text-destructive inline-flex items-center gap-1 font-medium tabular-nums" data-cell-error-count>
 						<span class="bg-destructive size-1.5 rounded-full"></span>
-						{errorCount === 1 ? '1 invalid cell' : `${errorCount} invalid cells`}
+						{fill(t('matrixInvalid'), { n: errorCount })}
 					</span>
 				{/if}
 				{#if stagedCount > 0}
 					<span class="text-warning inline-flex items-center gap-1 font-medium tabular-nums" data-dirty-count>
 						<span class="bg-warning size-1.5 rounded-full"></span>
-						{save_mode === 'auto' && !saving
-							? `${stagedCount} change${stagedCount === 1 ? '' : 's'} · auto-saving…`
-							: `${stagedCount} unsaved change${stagedCount === 1 ? '' : 's'}`}
+						{fill(t('matrixUnsaved'), { n: stagedCount })}
+						{#if save_mode === 'auto' && !saving}· {t('matrixAutoSaving')}{/if}
 					</span>
 				{/if}
 				{#if undoStack.length > 0}
-					<Button variant="ghost" class="h-6 px-1.5 text-xs" data-dirty-undo onclick={undoLast}>Undo</Button>
+					<Button variant="ghost" class="h-6 px-1.5 text-xs" data-dirty-undo onclick={undoLast}>{t('undo')}</Button>
 				{/if}
 				<Button variant="ghost" class="h-6 px-1.5 text-xs" data-dirty-discard disabled={saving} onclick={discardAll}>
-					Discard
+					{t('discard')}
 				</Button>
 				{#if save_mode === 'explicit' && stagedCount > 0 && canSave}
 					<Button
@@ -1445,7 +1468,7 @@ An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards,
 						data-dirty-save
 						onclick={saveAll}
 					>
-						{saving ? 'Saving…' : isConditional ? 'Submit for approval' : 'Save changes'}
+						{saving ? t('saving') : isConditional ? t('requestApproval') : t('save')}
 					</Button>
 				{/if}
 			</div>

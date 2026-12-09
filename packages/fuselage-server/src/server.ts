@@ -1,7 +1,7 @@
-// One workspace's built release served from this process, as Colony serves one: the release's own Fuselage (v2 or v3
-// native ESM `build/host-api.js`, or legacy v1 `build/cell.js` in `vm_cell`) driven only through HOST_API — verify, branch and
-// migrate, links, activate — over the facilities of its host file (`norbital.host.ts`). This process owns admission, the deadline and
-// cron clocks, the static pages and the HTTP listener around the `ActiveWorkspace` the release answers.
+// One workspace's built release served from this process, as Colony serves one: the release's own Fuselage
+// (`build/host-api.js`) driven only through HOST_API — verify, branch and migrate, links, activate — over the facilities
+// of its host file (`norbital.host.ts`). This process owns admission, the deadline and cron clocks, the static pages and
+// the HTTP listener around the `ActiveWorkspace` the release answers.
 import { BlockList, isIP } from 'node:net';
 import { readdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -18,7 +18,8 @@ import {
 	Layer,
 	Option,
 	Result,
-	Schema
+	Schema,
+	Struct
 } from 'effect';
 import {
 	HttpIncomingMessage,
@@ -32,10 +33,8 @@ import {
 	ArtifactHeader,
 	client_page,
 	type HostApi,
-	type HostApiV1,
 	type HostApiV2,
 	type HostApiV3,
-	type HostApiV4,
 	HOST_LIMITS,
 	HostApiFailure,
 	type HostProtocolRegistry,
@@ -49,19 +48,17 @@ import {
 } from '@norbital-ai/host-api';
 import {
 	artifact_port,
-	cell_api,
-	cell_version,
 	cron_clock,
-	esm_api,
-	esm_api_v3,
-	esm_api_v4,
+	host_api_v2,
+	host_api_v3,
+	host_api_v4,
+	host_api_version,
 	host_file_of,
 	images_port,
 	load_host,
 	mcp_port,
 	node_guests,
-	public_fetch,
-	vm_cell
+	public_fetch
 } from '@norbital-ai/host-api/node';
 import { envelope } from './envelope.ts';
 
@@ -94,43 +91,33 @@ export class ServerError extends Schema.TaggedError<ServerError>()('ServerError'
 }) {}
 const refuse = (message: string) => new ServerError({ code: 'invalid_spec', message });
 
+/** A release before v4 checks its agent's scripts with its own linter, which its host hands back, and takes no `scope`. */
+const before_v4 = (api: HostApiV2 | HostApiV3): HostApi => {
+	const linter = api.codeModeLinter === undefined ? {} : { codeModeLinter: api.codeModeLinter };
+	return {
+		...api,
+		activate: (ports, options) => api.activate({ ...ports, agent: { ...ports.agent, ...linter } }, options),
+		branch: (ports, options) => api.branch(Struct.omit(ports, ['scope']), options)
+	};
+};
 /** Exhaustive compile-time-checked protocol dispatch across all supported HOST_API major versions. */
 const HOST_PROTOCOLS = {
-	1: {
-		version: 1,
-		decode: (raw: unknown) => cell_api(raw),
-		adapt: (api: HostApiV1): HostApi => api
-	},
-	2: {
-		version: 2,
-		decode: (raw: unknown) => esm_api(raw),
-		adapt: (api: HostApiV2): HostApi => api
-	},
-	3: {
-		version: 3,
-		decode: (raw: unknown) => esm_api_v3(raw),
-		adapt: (api: HostApiV3): HostApi => api
-	},
-	4: {
-		version: 4,
-		decode: (raw: unknown) => esm_api_v4(raw),
-		adapt: (api: HostApiV4): HostApi => api
-	}
-} as const satisfies HostProtocolRegistry<HostApi>;
+	2: { version: 2, decode: host_api_v2, adapt: before_v4 },
+	3: { version: 3, decode: host_api_v3, adapt: before_v4 },
+	4: { version: 4, decode: host_api_v4, adapt: (api) => api }
+} as const satisfies HostProtocolRegistry;
 
-const dispatchProtocol = (raw: unknown, minVersion: number, supported: string): HostApi => {
-	const version = cell_version(raw);
+const dispatchProtocol = (raw: unknown, supported: string): HostApi => {
+	const version = host_api_version(raw);
 	if (version === undefined)
 		throw refuse(
 			`The release did not declare a HOST_API version; this server serves HOST_API ${supported}`
 		);
-	if (!supports(version) || version < minVersion)
+	if (!supports(version))
 		throw refuse(
 			`The release speaks HOST_API ${version}; this server serves HOST_API ${supported}`
 		);
 	switch (version) {
-		case 1:
-			return HOST_PROTOCOLS[1].adapt(HOST_PROTOCOLS[1].decode(raw));
 		case 2:
 			return HOST_PROTOCOLS[2].adapt(HOST_PROTOCOLS[2].decode(raw));
 		case 3:
@@ -205,6 +192,8 @@ const STATUS: { readonly [code: string]: number } = {
 const json = (code: string, message: string, status: number) =>
 	HttpServerResponse.jsonUnsafe({ error: { code, message } }, { status });
 const missing = () => new Response(null, { status: 404 });
+/** The one environment this process serves. */
+const SCOPE = 'start';
 
 // Static client bytes only: workspace responses can contain secrets or stream live data.
 const compressAssets = HttpMiddleware.compression({
@@ -213,7 +202,7 @@ const compressAssets = HttpMiddleware.compression({
 	compressible: (type) => /^(?:text\/(?:javascript|css)|application\/javascript)(?:;|$)/.test(type)
 });
 
-/** The process scope owns the host file's resources, the cell, admission, the served release and the HTTP listener. */
+/** The process scope owns the host file's resources, admission, the served release and the HTTP listener. */
 export const ServerLive = (options: ServeOptions) =>
 	Layer.effect(
 		Server,
@@ -238,48 +227,23 @@ export const ServerLive = (options: ServeOptions) =>
 				return yield* refuse(
 					`The release speaks HOST_API ${header.host_api}; this server serves HOST_API ${supported}`
 				);
-			// the release's own Fuselage, as the workspace installed its pin: v2 or v3 native ESM (`build/host-api.js`) or v1 cell (`build/cell.js`)
+			// the release's own Fuselage, as the workspace installed its pin
 			const fuselage = join(options.workspace, 'node_modules', '@norbital-ai', 'fuselage', 'build');
-			const hostApiPath = join(fuselage, 'host-api.js');
-			let api: HostApi;
-			if (header.host_api >= 2 && (yield* fs.exists(hostApiPath))) {
-				const mod: unknown = yield* Effect.tryPromise({
-					try: () => import(pathToFileURL(hostApiPath).href),
-					catch: (cause) => refuse(`The release's host-api module did not load: ${String(cause)}`)
-				});
-				const raw = typeof mod === 'object' && mod !== null && 'HOST_API' in mod ? mod.HOST_API : mod;
-				api = yield* Effect.try({
-					try: () => dispatchProtocol(raw, 2, supported),
-					catch: (cause) =>
-						cause instanceof ServerError
-							? cause
-							: refuse(`The release's host-api export is invalid: ${String(cause)}`)
-				});
-			} else {
-				const source = yield* fs
-					.readFileString(join(fuselage, 'cell.js'))
-					.pipe(
-						Effect.mapError(() =>
-							refuse(`${options.workspace} has no installed @norbital-ai/fuselage with a cell bundle`)
-						)
-					);
-				const cell = yield* Effect.acquireRelease(
-					Effect.try({
-						try: () =>
-							vm_cell(
-								source,
-								(_error, line) => log(`[cell] ${line}`),
-								(decoded) => dispatchProtocol(decoded, 1, supported)
-							),
-						catch: (cause) =>
-							cause instanceof ServerError
-								? cause
-								: refuse(`The release's cell did not open: ${String(cause)}`)
-					}),
-					(cell) => Effect.sync(() => cell.close())
-				);
-				api = cell.api;
-			}
+			const mod: unknown = yield* Effect.tryPromise({
+				try: () => import(pathToFileURL(join(fuselage, 'host-api.js')).href),
+				catch: (cause) => refuse(`The release's host-api module did not load: ${String(cause)}`)
+			});
+			const api = yield* Effect.try({
+				try: () =>
+					dispatchProtocol(
+						typeof mod === 'object' && mod !== null && 'HOST_API' in mod ? mod.HOST_API : mod,
+						supported
+					),
+				catch: (cause) =>
+					cause instanceof ServerError
+						? cause
+						: refuse(`The release's host-api export is invalid: ${String(cause)}`)
+			});
 			if (api.contract !== header.contract)
 				return yield* refuse('The release was not built by its pinned Fuselage; rebuild it with that release');
 			const public_url = is_off(facilities.ports.webhooks)
@@ -292,7 +256,12 @@ export const ServerLive = (options: ServeOptions) =>
 			yield* call((signal) => api.verify(release, { signal }));
 			const branch = yield* call((signal) =>
 				api.branch(
-					{ release, database: facilities.storage.database, audit: facilities.logs.audit },
+					{
+						release,
+						database: facilities.storage.database,
+						scope: SCOPE,
+						audit: facilities.logs.audit
+					},
 					{ signal }
 				)
 			);
@@ -420,13 +389,14 @@ export const ServerLive = (options: ServeOptions) =>
 							};
 						})()
 					: undefined;
-			const codeModeLinter = api.codeModeLinter;
 			const workspace = yield* Effect.acquireRelease(
 				call((signal) =>
 					api.activate(
 						{
 							facilities,
-							scope: 'start',
+							scope: SCOPE,
+							// the host file's one database, which nothing here forks or restores
+							epoch: '',
 							release,
 							public_url,
 							// operator-trusted guest code, in `node:vm` contexts of this process
@@ -448,8 +418,7 @@ export const ServerLive = (options: ServeOptions) =>
 							shell: { workspace: () => ({ name: header.name, handle: header.handle }), ...serving.shell },
 							agent: {
 								...(serving.host_tools === undefined ? {} : { host_tools: serving.host_tools }),
-								...(draftPort === undefined ? {} : { draft: async () => draftPort }),
-								...(codeModeLinter === undefined ? {} : { codeModeLinter })
+								...(draftPort === undefined ? {} : { draft: async () => draftPort })
 							}
 						},
 						{ signal }

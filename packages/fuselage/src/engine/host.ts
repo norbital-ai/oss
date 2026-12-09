@@ -60,6 +60,7 @@ import { AdminAi } from './agent/settings.ts';
 import { IdentityLive } from './identity/session.ts';
 import { liveHub, LiveHubLive, type LiveHubOptions } from './live/hub.ts';
 import { DeadlinesLive } from './runs/deadlines.ts';
+import { boot_triggers } from './runs/queue.ts';
 import { RunHandlersLive, RunsLive, WakeLive } from './runs/index.ts';
 import { AutomationsLive } from './runs/invoke.ts';
 import { ConversationsLive } from './conversations/index.ts';
@@ -138,7 +139,7 @@ export function EngineLive(
 	manifest: EngineManifest,
 	liveOptions?: LiveHubOptions
 ): Layer.Layer<EngineServices, EngineError, EngineHost> {
-	const values = Layer.succeed(Manifest, layered(manifest));
+	const values = Layer.effect(Manifest, Effect.as(boot_triggers(manifest), layered(manifest)));
 	const secrets = Secrets.layer(declared_secrets(manifest)).pipe(Layer.provideMerge(values));
 	const config = ConfigProvider.layer(Effect.map(Secrets, (secrets) => secrets.config)).pipe(
 		Layer.provide(secrets)

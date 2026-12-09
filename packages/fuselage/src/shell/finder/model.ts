@@ -56,7 +56,7 @@ export const labelOf = (row: Row, expression?: string) =>
 		: recordTitle(row, expression ?? [])) ?? 'Unnamed record';
 
 /** Fuselage's internal models, never a Find scope; people (`sys_user`) and approval requests are. */
-const SYSTEM_MODELS = /^(sys_.*|requestor)$/;
+const SYSTEM_MODELS = /^sys_/;
 /** The same model scopes and declared search hints serve Find and Norbius mentions. */
 export function recordScopes(
 	catalog: { readonly [model: string]: ModelExposure },

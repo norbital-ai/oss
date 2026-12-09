@@ -5,26 +5,20 @@ import { runPiece } from './rows.ts';
 // time triggers (`fus_timer`), freezing held effects with their approval; the accepting decision releases them.
 // Fixed-zone crons fire from the host's clock (`Runs.fire`); dynamic-zone crons (`zone: { model, field }`) live in `fus_timer`.
 import type { CronEntry } from '@norbital-ai/host-api';
-import {
-	own_pred_sql,
-	q,
-	SYSTEM_COLUMN_SET,
-	where as decodeWhere,
-	type Pred
-} from '@norbital-ai/store';
+import { q, SYSTEM_COLUMN_SET } from '@norbital-ai/store';
 import { LIMITS, type Authority, type QueuedRun, type TriggerBy } from '../contracts.ts';
 import type { Json } from '../../decl/values.ts';
 import type { Holder } from '../access/authority.ts';
-import type { EngineManifest } from '../manifest.ts';
-import { catalog_of } from '../access/pred.ts';
+import { layered, type EngineManifest } from '../manifest.ts';
+import { catalog_of, rowSql, rowWhere, type RowWhere } from '../access/pred.ts';
 import { EFFECT_VERBS } from '../../decl/model.ts';
 import { GATED, type Chain } from '../write/sql.ts';
 import { storedImageSql } from '../db/stored.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
 
 import { duration } from './time.ts';
-import { cronFields } from './cron.ts';
-import { armTimers, compileTimers, timerUpsertedCtes } from './timers.ts';
+import { cronFields, parse_cron } from './cron.ts';
+import { armTimers, badTrigger, boot_timers, compileTimers, timerUpsertedCtes, untriggered } from './timers.ts';
 
 /** Every run INSERT belongs to this builder; the registry also supplies the commit's exact wake time. */
 const pieces = new WeakMap<Chain, string[]>();
@@ -170,55 +164,75 @@ export type WriteTrigger = {
 	readonly model: string;
 	readonly verbs: readonly string[];
 	readonly changed?: readonly string[] | undefined;
-	readonly wherePred?: Pred | undefined;
+	readonly where?: RowWhere | undefined;
 	readonly enters?: true | undefined;
-	readonly batch?: string | undefined;
+	/** Its automation's batch window, in ms. */
+	readonly batch?: number | undefined;
 };
 
 const ALL_VERBS = ['create', 'update', 'delete'] as const;
-const cache = new WeakMap<EngineManifest, Triggers>();
-/** Every declared trigger, compiled once per manifest; fixed crons go to the host's clock, time & dynamic crons to `fus_timer`. */
-export function triggers_of(m: EngineManifest): Triggers {
-	const cached = cache.get(m);
-	if (cached !== undefined) return cached;
+const booted = new WeakMap<EngineManifest, Triggers>();
+/**
+ * Compiles every trigger a manifest declares, once, at its boot (`boot_timers` included): fixed crons go to the host's
+ * clock, time triggers and dynamic-zone crons to `fus_timer`. One that cannot run fails the boot.
+ */
+export const boot_triggers = Effect.fn('Runs.bootTriggers')(function* (manifest: EngineManifest) {
+	const m = layered(manifest);
+	if (booted.has(m)) return;
+	yield* boot_timers(m);
 	const cat = catalog_of(m);
 	const crons: CronEntry[] = [],
 		rests = new Map<string, number>(),
 		writes: WriteTrigger[] = [];
 	for (const [automation, spec] of Object.entries(m.automations)) {
 		if (spec.mode === 'call') continue;
-		const batch = spec.batch;
+		const bad = (message: string) => badTrigger(automation, message);
+		const ms = (name: string, value: string) =>
+			Effect.fromResult(duration(value)).pipe(Effect.mapError((error) => bad(`${name}: ${error.message}`)));
+		const batch = spec.batch === undefined ? undefined : yield* ms('batch', spec.batch);
 		for (const x of spec.on ?? []) {
 			if ('cron' in x) {
 				// Dynamic-zone crons (`zone: { model, field }`) are managed by `fus_timer`, not static host `CronEntry`s.
 				if (x.zone !== undefined && typeof x.zone !== 'string') continue;
-				crons.push({ id: automation, cron: cronFields(x.cron), zone: x.zone ?? m.workspace.tz });
-				if (x.rest !== undefined) rests.set(automation, Result.getOrThrow(duration(x.rest)));
+				const zone = x.zone ?? m.workspace.tz;
+				const parsed = parse_cron(x.cron, zone);
+				if (Result.isFailure(parsed)) return yield* bad(`on.cron '${x.cron}' in '${zone}': ${parsed.failure.message}`);
+				crons.push({ id: automation, cron: cronFields(x.cron), zone });
+				if (x.rest !== undefined) rests.set(automation, yield* ms('on.rest', x.rest));
 				continue;
 			}
 			if ('at' in x) continue;
-			let wherePred: Pred | undefined;
-			if (x.where !== undefined) {
-				const decoded = Effect.runSync(Effect.result(decodeWhere(cat, x.model, x.where)));
-				if (Result.isSuccess(decoded)) wherePred = decoded.success;
-			}
 			const info = cat.models.get(x.model);
-			const changedCols = x.changed?.map((f) => info?.fields.get(f)?.column ?? f);
+			if (info === undefined) return yield* bad(`on.model: there is no model '${x.model}'`);
+			const changed: string[] = [];
+			for (const name of x.changed ?? []) {
+				const column = info.fields.get(name)?.column ?? (info.one.has(name) ? name : undefined);
+				if (column === undefined) return yield* bad(`on.changed: '${name}' is not a field of '${x.model}'`);
+				changed.push(column);
+			}
+			if (x.enters === true && x.where === undefined) return yield* bad('on.enters needs on.where');
+			const where =
+				x.where === undefined
+					? undefined
+					: yield* rowWhere(m, x.model, x.where).pipe(
+							Effect.mapError((error) => bad(`on.where: ${error.message}`))
+						);
 			writes.push({
 				automation,
 				model: x.model,
 				verbs: x.verbs ?? ALL_VERBS,
-				...(changedCols === undefined ? {} : { changed: changedCols }),
-				...(wherePred === undefined ? {} : { wherePred }),
+				...(x.changed === undefined ? {} : { changed }),
+				...(where === undefined ? {} : { where }),
 				...(x.enters === true ? { enters: true as const } : {}),
 				...(batch === undefined ? {} : { batch })
 			});
 		}
 	}
-	const triggers = { crons, rests, writes };
-	cache.set(m, triggers);
-	return triggers;
-}
+	booted.set(m, { crons, rests, writes });
+});
+/** A booted manifest's triggers (`boot_triggers`). */
+export const triggers_of = (m: EngineManifest): Triggers =>
+	booted.get(layered(m)) ?? untriggered(m, { crons: [], rests: new Map(), writes: [] });
 
 /** A split act's rows parked by its earlier statements for its last (`queue_effects`), dropped at commit. */
 export const PARTS = 'fus_act_parts';
@@ -297,20 +311,8 @@ function storedChange(m: EngineManifest, c: Chain, model: string): string {
 	return `(${fields.map((f) => `(x.o -> ${c.p(f)}::text) IS DISTINCT FROM (x.n -> ${c.p(f)}::text)`).join(' OR ') || 'false'})`;
 }
 
-function predOverJsonb(model: string, pred: Pred, imgExpr: string, c: Chain): string {
-	const res = Effect.runSync(
-		Effect.result(
-			own_pred_sql(pred, '__r.', {
-				mode: 'params',
-				bind: c,
-				twoValued: true
-			})
-		)
-	);
-	if (Result.isFailure(res))
-		throw new Error(`write trigger predicate failed for '${model}': ${res.failure.message}`);
-	return `(CASE WHEN jsonb_typeof(${imgExpr}) = 'object' THEN EXISTS (SELECT 1 FROM jsonb_populate_record(NULL::${q(model)}, ${imgExpr}) AS __r WHERE ${res.success}) ELSE false END)`;
-}
+const whereOverImage = (model: string, where: RowWhere, image: string, c: Chain): string =>
+	`(CASE WHEN jsonb_typeof(${image}) = 'object' THEN EXISTS (SELECT 1 FROM jsonb_populate_record(NULL::${q(model)}, ${image}) AS __r WHERE ${rowSql(where, '__r', c)}) ELSE false END)`;
 
 function writeTriggerPredicate(w: WriteTrigger, c: Chain): string {
 	const parts: string[] = [
@@ -321,14 +323,14 @@ function writeTriggerPredicate(w: WriteTrigger, c: Chain): string {
 		const diff = w.changed.map((col) => `(x.o -> ${c.p(col)}::text) IS DISTINCT FROM (x.n -> ${c.p(col)}::text)`).join(' OR ');
 		parts.push(`(x.op <> 'update' OR ${diff})`);
 	}
-	if (w.wherePred !== undefined) {
+	if (w.where !== undefined) {
 		if (w.enters === true) {
-			const matchNew = predOverJsonb(w.model, w.wherePred, 'x.n', c);
-			const matchOld = predOverJsonb(w.model, w.wherePred, 'x.o', c);
+			const matchNew = whereOverImage(w.model, w.where, 'x.n', c);
+			const matchOld = whereOverImage(w.model, w.where, 'x.o', c);
 			parts.push(`(x.op <> 'delete' AND (${matchNew}) AND (x.op = 'create' OR NOT (${matchOld})))`);
 		} else {
 			const subjectImg = `CASE WHEN x.op = 'delete' THEN x.o ELSE x.n END`;
-			parts.push(`(${predOverJsonb(w.model, w.wherePred, subjectImg, c)})`);
+			parts.push(`(${whereOverImage(w.model, w.where, subjectImg, c)})`);
 		}
 	}
 	return `(${parts.join(' AND ')})`;
@@ -461,7 +463,7 @@ export function queue_writes(
 	}
 	const batchedSelects = [...byAutomation.entries()].map(([automation, rules]) => {
 		const predicates = rules.map((w) => writeTriggerPredicate(w, c)).join(' OR ');
-		const windowMs = rules[0]?.batch !== undefined ? Result.getOrThrow(duration(rules[0].batch)) : 0;
+		const windowMs = rules[0]?.batch ?? 0;
 		const dueExpr =
 			windowMs > 0 ? `(${now} + interval '${windowMs} milliseconds')` : now;
 		return `SELECT ${c.p(automation)}::text AS automation,'{}'::jsonb AS input,${dueExpr} AS due_at,

@@ -1,4 +1,4 @@
-// Native audit function SQL; the cell build packs these exact bytes.
+// Native audit function SQL.
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
 export const AUDIT_FUNCTIONS: readonly string[] = [
 	// Store discovers this host provider by its exact signature; only an erase statement's own anonymised fields relax edit locks.

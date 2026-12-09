@@ -1,5 +1,5 @@
 // `run_js` ("Agents' scripts" and "Running a file"): an agent's JavaScript, run in a fresh guest
-// isolate through `GuestIsolates`, never in the cell. Inline code is the body of one async function whose only
+// isolate through `GuestIsolates`, never in the engine. Inline code is the body of one async function whose only
 // crossing is `http`. A file is a skill's or a repository reference's script run as written (a reference's never has
 // `fetch`): the host's confined bundler makes its tree one module
 // (`Bundler`), and the isolate runs that bundle over a virtual Node (`run-js-node.ts`) whose crossings are its mounts,
@@ -21,7 +21,6 @@ import {
 } from '@norbital-ai/host-api';
 import { LIMITS } from '../contracts.ts';
 import type { EngineError } from '../errors.ts';
-import { fromBase64 } from '../crypto.ts';
 import { PRELUDE } from '../guest/prelude.ts';
 import type { Bundler, GuestIsolates, Http } from '../ports.ts';
 import type { FuselageError } from '../../protocol/errors.ts';
@@ -600,7 +599,7 @@ export type RunJs = {
 	readonly declarationOf?: ((name: string) => string | undefined) | undefined;
 	/** Whether a tool is called directly in the turn, never as `tools.<name>` in a script. */
 	readonly direct?: ((name: string) => boolean) | undefined;
-	/** Host-provided TypeScript + AST static linter for Code Mode scripts. */
+	/** The release's TypeScript + AST static linter for Code Mode scripts. */
 	readonly linter?: CodeModeScriptLinter | undefined;
 	/** When true, non-read HTTP sends pause at the bridge for confirmation. */
 	readonly httpSendNeedsConfirm?: boolean | undefined;
@@ -834,7 +833,7 @@ export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn
 			keptFiles = yield* keepAll(
 				returned.value.files.map((file) => ({
 					name: file.name,
-					bytes: 'text' in file ? utf8.encode(file.text) : fromBase64(file.base64)
+					bytes: 'text' in file ? utf8.encode(file.text) : Buffer.from(file.base64, 'base64')
 				})),
 				run.keep
 			);

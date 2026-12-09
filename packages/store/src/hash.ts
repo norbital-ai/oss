@@ -1,5 +1,5 @@
 // SHA-256: Node's native digest where the process has one (a build hashes whole release trees), else plain JavaScript,
-// since a cell and a browser have no `node:crypto`. Canonical JSON is what the store hashes.
+// since a browser and a guest isolate have no `node:crypto`. Canonical JSON is what the store hashes.
 const utf8 = new TextEncoder();
 const bytesOf = (data: Uint8Array | string): Uint8Array =>
 	typeof data === 'string' ? utf8.encode(data) : data;

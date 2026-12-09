@@ -1,7 +1,7 @@
 // Shared leaf types and pure helpers for the write planner: keys, refusals, callback answers, tree shaping, and rules.
 import { Effect, Predicate } from 'effect';
 import { canonical, type Catalog, type Pred, type SelectIR } from '@norbital-ai/store';
-import type { RouteApprovalSnapshot } from '../../decl/access/policy.ts';
+import type { ApprovalRoute } from '../../protocol/approval-flow.ts';
 import type { Json } from '../../decl/values.ts';
 import type { ApprovalVerbSchema } from '../../protocol/approval-view.ts';
 import { FuselageError } from '../../protocol/errors.ts';
@@ -38,8 +38,6 @@ export const jsonArray = (value: Json | undefined): value is readonly Json[] => 
 
 /** The generated verbs: `import` and `erase` included. */
 export type Verb = 'create' | 'update' | 'delete' | 'upsert' | 'import' | 'erase';
-/** The snapshot that opens or resumes a request (may contain unresolved `{ policy }` gates until routed). */
-export type StepsSnapshot = Extract<RouteApprovalSnapshot, { kind: 'steps' }>;
 export type HeldRecord = {
 	readonly id: string;
 	readonly action: 'create' | 'update' | 'delete';
@@ -57,14 +55,16 @@ export interface ApprovalHook {
 		readonly authority: Authority;
 		readonly bindings: Bindings;
 		readonly seed: string;
-		readonly snapshot: StepsSnapshot;
+		/** The verdict's flow: its `{ policy }` gates resolve as the request opens. */
+		readonly flow: ApprovalRoute;
 		readonly records: readonly HeldRecord[];
 	}): Effect.Effect<Omit<CommitApproval, 'kind'> | Outcome, EngineError>;
 	resubmit(act: {
 		readonly request: string;
 		readonly authority: Authority;
 		readonly bindings: Bindings;
-		readonly snapshot: StepsSnapshot | { readonly kind: 'allow' };
+		/** The verdict's flow now; null: the policy allows the write, and the request keeps the flow it has. */
+		readonly flow: ApprovalRoute | null;
 		readonly changed: readonly {
 			readonly model: string;
 			readonly id: string;
@@ -113,7 +113,7 @@ export type Admitted = { readonly [verb in Judged]?: readonly CheckArm[] };
 export type Need = { readonly path: string; readonly field?: string; readonly row?: number };
 export type Judgement =
 	| { readonly kind: 'allow' }
-	| { readonly kind: 'approve'; readonly flow: StepsSnapshot }
+	| { readonly kind: 'approve'; readonly flow: ApprovalRoute }
 	| { readonly kind: 'refuse'; readonly outcome: Outcome };
 export type ReadVisibility = {
 	authority: Authority;
@@ -187,7 +187,7 @@ export type PlanInput = {
 export type PreparedPlan = {
 	guest: boolean;
 	items: Item[];
-	flow: StepsSnapshot | undefined;
+	flow: ApprovalRoute | undefined;
 	importRows: ImportRow[];
 	upsertOutput: string[];
 	readTables: Set<string>;

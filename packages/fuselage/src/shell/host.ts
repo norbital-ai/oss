@@ -9,6 +9,7 @@ import {
 	Context,
 	DateTime,
 	Effect,
+	FiberSet,
 	Layer,
 	Option,
 	Predicate,
@@ -82,6 +83,7 @@ import { teamGraph } from '../engine/identity/graph.ts';
 import {
 	acceptInvitation,
 	authenticateKey,
+	keyUsed,
 	inspectInvitation
 } from '../engine/identity/members.ts';
 import {
@@ -150,7 +152,7 @@ import { audited, auditContext } from '../engine/audit-operation.ts';
 
 import { canonical } from '@norbital-ai/store';
 import { scope_of } from '../decl/runtime/integration.ts';
-import { fromBase64, timingSafeEqual } from '../engine/crypto.ts';
+import { same_secret } from '../engine/crypto.ts';
 import { PUSH_WORKER } from './push-worker.ts';
 
 const SESSION_S = 7 * 86_400,
@@ -433,6 +435,8 @@ const makeShell = Effect.gen(function* () {
 		audit = yield* Audit,
 		grants = yield* RenderGrants;
 	const reads = yield* Reads;
+	/** What a request leaves behind without waiting for it. */
+	const background = yield* FiberSet.make();
 	const visibility = m.workspace.navigation_visibility;
 	const source = visibility ? catalog_of(m) : null;
 	const visibleKeys = Effect.fn('shell.visibleNavigationKeys')(function* (auth: Authority, keys: readonly string[]): Effect.fn.Return<Set<string>,EngineError> {
@@ -648,7 +652,9 @@ const makeShell = Effect.gen(function* () {
 		const bearer = /^Bearer (nbk_\S+)$/.exec(getHeader(request, 'authorization') ?? '')?.[1];
 		if (bearer !== undefined) {
 			const key = yield* authenticateKey(h, bearer);
-			const a = key === null ? null : yield* authorities.api_key(h.db, key);
+			if (key?.due === true)
+				yield* FiberSet.run(background, keyUsed(h, key.id).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore));
+			const a = key === null ? null : yield* authorities.api_key(h.db, key.id);
 			return { authority: a, real: a, token: null, preview: null };
 		}
 		const s = yield* signedIn(request),
@@ -1755,8 +1761,7 @@ WHERE u.id = $1`,
 			case 'GET /runs/log': {
 				const id = url.searchParams.get('id') ?? '';
 				const access = url.searchParams.get('access') ?? '';
-				const expected = yield* runLogAccess(auth, id);
-				if (access.length !== expected.length || !timingSafeEqual(fromBase64(access), fromBase64(expected)))
+				if (!same_secret(access, yield* runLogAccess(auth, id)))
 					return refused('forbidden', 'Reopen the run to read its logs under your current access.', 403);
 				return json({ value: yield* runLog(logs, id, url.searchParams.get('after') ?? undefined) });
 			}

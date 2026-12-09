@@ -3,11 +3,11 @@
 import { Schema } from 'effect';
 import { StudioManifest } from './studio.ts';
 
-/** The header of a release's `artifact.json` a host reads before any cell runs; the release's `verify` checks the rest. */
+/** The header of a release's `artifact.json` a host reads before it loads the release; its `verify` checks the rest. */
 export const ArtifactHeader = Schema.Struct({
 	/** The engine contract the release was built against: the pinned Fuselage's `HostApi.contract`. */
 	contract: Schema.String,
-	/** The `HOST_API_VERSION` that Fuselage speaks: a host knows whether it serves the release without booting its cell. */
+	/** The `HOST_API_VERSION` that Fuselage speaks: a host knows whether it serves the release without loading it. */
 	host_api: Schema.Number,
 	/** The tenant handle (`norbital.template.json` `key`) and the display name. */
 	handle: Schema.String,

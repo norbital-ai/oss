@@ -44,6 +44,8 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 		 * Omitted, horizontal: the body keeps the full width.
 		 */
 		orientation?: 'horizontal' | 'vertical';
+		/** The strip's walkthrough landmark, as the page declares it. */
+		landmark?: string;
 	};
 
 	// the vertical rail: a column of full-width rows on a wide container (`@2xl`), a scrolling strip on a narrow one
@@ -55,6 +57,7 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 	import * as Popover from '../popover/index.js';
 	import { getContext, setContext, untrack } from 'svelte';
 	import Icon from '../icon/icon-wrapper.svelte';
+	import { use_landmarks } from '../landmarks.js';
 	import { cn, ui_text } from '../utils.js';
 	import { inset_reader } from '../../layout/inset.svelte.js';
 	import { INSET_X_CLASS } from '../../layout/layout.shared.js';
@@ -74,11 +77,13 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 		trailing,
 		leading,
 		level: explicit,
-		orientation
+		orientation,
+		landmark
 	}: TabsProps = $props();
 	const uid = `nb-tabs-${++nextTabsId}`;
 	const parent = getContext<{ level: TabLevel; shown: readonly string[] } | undefined>(TAB_LEVEL);
 	const t = ui_text();
+	const landmarks = use_landmarks();
 	const hasInset = inset_reader();
 	const placed = $derived(tabLevel(parent?.level, explicit));
 	const variant = $derived(tabVariant(placed.level));
@@ -157,6 +162,7 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 				role="tablist"
 				aria-orientation={vertical ? 'vertical' : 'horizontal'}
 				{@attach strip.list}
+				{@attach landmarks?.anchor(landmark)}
 				{...roving.root_attrs()}
 				data-tabs-variant={variant}
 				class={cn(

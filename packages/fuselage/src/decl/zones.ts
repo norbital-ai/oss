@@ -430,5 +430,5 @@ const RAW_ZONES: readonly string[] = [...new Set([...Intl.supportedValuesOf("tim
 const ZONE_SET: ReadonlySet<string> = new Set(RAW_ZONES);
 /** Runtime check that `value` is a known IANA time zone name. */
 export const is_zone = (value: unknown): value is ZoneValue => typeof value === "string" && ZONE_SET.has(value);
-/** All supported IANA time zone names (plus `UTC`), computed at runtime so zero zone strings bloat the cell bundle. */
+/** All supported IANA time zone names (plus `UTC`), computed at runtime so no bundle carries them. */
 export const ZONES: readonly ZoneValue[] = RAW_ZONES.filter(is_zone);

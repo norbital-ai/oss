@@ -191,6 +191,9 @@ const cellOf = (m: EngineManifest, source: string) =>
 				yield* live.connect(authority).pipe(
 					Stream.runForEach((frame) =>
 						Effect.gen(function* () {
+							const last = frames.at(-1);
+							// `flush` asks again for a version its views may have brought already
+							if (frame.t === 'v' && last?.t === 'v' && last.v === frame.v) return;
 							frames.push(frame);
 							if (frame.t === 'answer') held.set(frame.view, frame.value);
 							if (frame.t === 'delta')
@@ -205,6 +208,7 @@ const cellOf = (m: EngineManifest, source: string) =>
 				const flush = () =>
 					Effect.gen(function* () {
 						const v = yield* live.v;
+						yield* live.reached(authority);
 						while (!frames.some((frame) => 'v' in frame && frame.v >= v))
 							yield* Queue.take(received);
 					});
@@ -335,7 +339,7 @@ layer(Layer.effect(Cell, cellOf(callbacks, approving)), {
 					{
 						title: 'held',
 						$approval: {
-							state: 'Pending',
+							status: 'Pending',
 							step: 0,
 							steps: [{ name: 'Finance', teams: ['finance'], users: [] }]
 						}
@@ -1235,7 +1239,7 @@ layer(Layer.effect(Cell, cellOf(autoManifest, autoGuest)), { excludeTestServices
 						id,
 						title: 'held-by-run',
 						$approval: {
-							state: 'Pending',
+							status: 'Pending',
 							step: 0,
 							steps: [{ name: 'Finance', teams: ['finance'], users: [] }]
 						}

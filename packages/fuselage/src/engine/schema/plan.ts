@@ -5,6 +5,8 @@ import {
 	canonical,
 	constraint_index as storeConstraintIndex,
 	destructive_steps as storeDestructiveSteps,
+	plan as storePlan,
+	type Plan,
 	sha256_hex,
 	schema_snapshot,
 	TableSpec,
@@ -96,7 +98,23 @@ export const read_applied = Effect.fn('Fuselage.read_applied')(function* (db: Te
 		...projected, ...held
 	} satisfies AppliedSchemaSlice;
 });
-/** The same schema diff's destructive ids, without rendering fixed, never-dropped search function bodies. */
+/** The store's plan from `applied` to the manifest's (or a given) slice, the engine's objects beside both. */
+export const plan = (
+	applied: AppliedSchemaSlice | null,
+	next: EngineManifest | SchemaSlice
+): Effect.Effect<Plan & { readonly slice: SchemaSlice }, FuselageError> => {
+	const slice = 'workspace' in next ? schema_slice(next) : next;
+	return storePlan(applied?.schema ?? null, slice, engineBeside).pipe(
+		Effect.map((p) => ({
+			...p,
+			from: applied?.fingerprint ?? null,
+			to: fingerprint(slice),
+			slice
+		})),
+		Effect.catchTag('StoreError', (e) => Effect.fail(from_store(e)))
+	);
+};
+/** The plan's destructive steps, by id. */
 export const destructiveSteps = (
 	applied: SchemaSlice | null,
 	next: EngineManifest | SchemaSlice

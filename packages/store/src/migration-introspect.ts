@@ -1,4 +1,4 @@
-// Native catalogue introspection SQL; the cell build packs these exact bytes.
+// Native catalogue introspection SQL.
 // The first owner is text so UNION preserves full function signatures instead of PostgreSQL name's 63-byte limit.
 export const INTROSPECT = `select 'table ' || c.relname || ' ' || c.relkind::text || ' ' || c.relpersistence::text
 		|| ' rls ' || c.relrowsecurity::text || ' force ' || c.relforcerowsecurity::text

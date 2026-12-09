@@ -6,10 +6,6 @@ export const humanize = (name: string) =>
 		.replace(/^\w/, (c) => c.toUpperCase());
 export const fill = (s: string, vars: { readonly [n: string]: string | number }) =>
 	s.replace(/\{(\w+)\}/g, (m, n: string) => (vars[n] === undefined ? m : String(vars[n])));
-const NATIVE_FIELDS: Readonly<Record<string, string>> = {
-	'models.approval_request.fields.collection_name': 'Model',
-	'models.approval_request.fields.record_id': 'Record ID'
-};
 const MESSAGES = {
 	'approval.appliesAll': 'Approving applies all {n} {rows}; rejecting rolls all {n} back.',
 	'approval.back': 'Back',
@@ -145,6 +141,9 @@ const MESSAGES = {
 	'record.viewFailed': 'The {model} view could not be loaded: {cause}',
 	'record.viewingRevision': 'Viewing revision {n} · {when}',
 	'run.attempt': 'attempt {n}',
+	'run.done': 'Done',
+	'run.done_all': '{n} done',
+	'run.done_some': '{done} of {n} done',
 	'run.download': 'Download {name}',
 	'run.none': 'No runs yet',
 	'run.not_found': 'Run {id} is not found or not yours to see.',
@@ -375,7 +374,7 @@ export function label(
 	const s = fuselage.t(key);
 	return s !== key
 		? s
-		: (declared ?? NATIVE_FIELDS[key] ?? humanize((field ?? model).replace(/_id$/, '')));
+		: (declared ?? humanize((field ?? model).replace(/_id$/, '')));
 }
 /** A label inside a sentence: its first letter lowered unless it leads an acronym (`Jobs` → `jobs`, `SOW documents` stays). */
 export const lowerLead = (s: string) =>

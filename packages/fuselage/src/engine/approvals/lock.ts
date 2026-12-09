@@ -4,7 +4,7 @@ import { actor_ref } from '../access/actor.ts';
 // request: the current step's approvers (its teams' members and its users) in Pending, the requester in ChangesRequested
 // (whose save resubmits, approvals.ts `resubmit`). Every write path ends in one
 // commit statement, so the lock is pieces of that statement; an approval decision's own rollback is exempt.
-import { Effect, Option, Schema } from 'effect';
+import { Effect, Schema } from 'effect';
 import type { EngineActor } from '../contracts.ts';
 import { relations, type EngineManifest, type GrantData } from '../manifest.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
@@ -14,9 +14,9 @@ import type { RowApproval } from '../../decl/names.ts';
 import { GATED, type Chain } from '../write/sql.ts';
 import { capturePiece } from '../db/captured.ts';
 import { literal } from '@norbital-ai/store';
-
-import { Snapshot } from './snapshot.ts';
-import { open_sql, record_op_sql } from './sql.ts';
+import { RowApprovalSchema } from '../../protocol/approval-view.ts';
+import { FuselageError } from '../../protocol/errors.ts';
+import { gates_sql, open_sql, record_op_sql, step_sql } from './sql.ts';
 /** Physical relationship edges shared by lock admission, checkpoint extension and approval reachability. */
 const relationEdges = (m: EngineManifest, cat: Catalog) =>
 	relations(m).all.flatMap((rel) => {
@@ -59,17 +59,10 @@ const eligible = (team: string, id: string, ref: string, previewBy: string) =>
 			AND (NOT coalesce((a.route ->> 'distinct_approvers')::boolean, false)
 				OR (NOT EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(a.route -> '__fuselageGateSigners', '[]'::jsonb)) gs WHERE gs ? ${id}::text)
 					AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(a.route -> '__fuselagePriorSigners', '[]'::jsonb)) ps WHERE (ps -> 'signers') ? ${id}::text)))
-			AND (CASE WHEN (a.route -> 'steps' -> a.step) ? 'all' THEN
-				EXISTS (SELECT 1 FROM jsonb_array_elements(a.route -> 'steps' -> a.step -> 'all') WITH ORDINALITY AS gate(g, ord)
-					WHERE (gate.g -> 'teams' ?| ARRAY(SELECT jsonb_array_elements_text(${team}::jsonb)) OR gate.g -> 'users' ? ${id}::text)
-					AND coalesce(jsonb_array_length(a.route -> '__fuselageGateSigners' -> (gate.ord - 1)::int), 0) < coalesce((gate.g ->> 'required')::int, 1)
-					AND NOT coalesce((a.route -> '__fuselageGateSigners' -> (gate.ord - 1)::int) ? ${id}::text, false))
-			ELSE
-				((a.route -> 'steps' -> a.step -> 'teams' ?| ARRAY(SELECT jsonb_array_elements_text(${team}::jsonb))
-					OR a.route -> 'steps' -> a.step -> 'users' ? ${id}::text)
-				AND coalesce(jsonb_array_length(a.route -> '__fuselageGateSigners' -> 0), 0) < coalesce((a.route -> 'steps' -> a.step ->> 'required')::int, 1)
-				AND NOT coalesce((a.route -> '__fuselageGateSigners' -> 0) ? ${id}::text, false))
-			END))
+			AND EXISTS (SELECT 1 FROM jsonb_array_elements(${gates_sql(step_sql('a'))}) WITH ORDINALITY AS gate(g, ord)
+				WHERE (gate.g -> 'teams' ?| ARRAY(SELECT jsonb_array_elements_text(${team}::jsonb)) OR gate.g -> 'users' ? ${id}::text)
+				AND coalesce(jsonb_array_length(a.route -> '__fuselageGateSigners' -> (gate.ord - 1)::int), 0) < coalesce((gate.g ->> 'required')::int, 1)
+				AND NOT coalesce((a.route -> '__fuselageGateSigners' -> (gate.ord - 1)::int) ? ${id}::text, false)))
 			OR (a.state = 'ChangesRequested' AND ${previewBy}::text IS NULL AND a.requestor = ${ref}), false)`;
 /** The actor's own team and member id, as `eligible` compares them (static identities have neither). */
 const own = (actor: EngineActor) =>
@@ -113,10 +106,9 @@ export function lockPieces(
 		'under_approval',
 		`(SELECT h.id::text || ' Under approval: ' || CASE WHEN h.state = 'ChangesRequested'
 			THEN coalesce(u.name, u.email, 'the requester')
-			ELSE coalesce((SELECT string_agg(x, ' or ') FROM (
-				SELECT coalesce(t.name, s) AS x FROM jsonb_array_elements_text(h.route -> 'steps' -> h.step -> 'teams') s
-					LEFT JOIN sys_team t ON t.id = s
-				UNION ALL SELECT coalesce(su.name, su.email, s) FROM jsonb_array_elements_text(h.route -> 'steps' -> h.step -> 'users') s
+			ELSE coalesce((SELECT string_agg(DISTINCT x, ' or ') FROM jsonb_array_elements(${gates_sql(step_sql('h'))}) g CROSS JOIN LATERAL (
+				SELECT coalesce(t.name, s) AS x FROM jsonb_array_elements_text(g -> 'teams') s LEFT JOIN sys_team t ON t.id = s
+				UNION ALL SELECT coalesce(su.name, su.email, s) FROM jsonb_array_elements_text(g -> 'users') s
 					LEFT JOIN sys_user su ON su.id::text = s) w), 'its approvers') END
 			|| ' may change it.' FROM ap_hit h LEFT JOIN sys_user u ON u.id::text = h.requestor_user WHERE NOT h.eligible LIMIT 1)`
 	);
@@ -152,7 +144,7 @@ const Holder = Schema.Struct({
 	id: Schema.String,
 	eligible: Schema.Boolean,
 	readGuarded: Schema.Boolean,
-	state: Schema.Literals(['Pending', 'ChangesRequested']),
+	status: Schema.Literals(['Pending', 'ChangesRequested']),
 	/** The actor asked for it: their save on it in ChangesRequested resubmits it (approvals.ts `resubmit`). */
 	requester: Schema.Boolean,
 	model: Schema.String,
@@ -176,7 +168,7 @@ export const holders = Effect.fn('Approvals.holders')(function* (
 	if (refs.length === 0) return [];
 	const { team, id } = own(actor);
 	return yield* db.rows(Holder, {
-		text: `SELECT a.id::text AS id, ${eligible('$2', '$3', '$4', '$5')} AS eligible, a.route ? '__fuselageReadGuards' AS "readGuarded", a.state, ($5::text IS NULL AND a.requestor = $4) AS requester,
+		text: `SELECT a.id::text AS id, ${eligible('$2', '$3', '$4', '$5')} AS eligible, a.route ? '__fuselageReadGuards' AS "readGuarded", a.state AS status, ($5::text IS NULL AND a.requestor = $4) AS requester,
 		a.collection AS model, a.record, ${record_op_sql('a')} AS action, hit.refs FROM fus_approvals a
 	CROSS JOIN LATERAL (SELECT jsonb_agg(DISTINCT jsonb_build_array(t.c, t.id)) AS refs FROM jsonb_array_elements(a.records) r
 		JOIN jsonb_to_recordset($1::jsonb) AS t(c text, id text) ON t.c = r ->> 'collection' AND t.id = r ->> 'id') hit
@@ -213,21 +205,12 @@ export const approvable = (m: EngineManifest, cat: Catalog): ReadonlySet<string>
 	approvables.set(m, (set = out));
 	return set;
 };
-const Held = Schema.Struct({
-	request_id: Schema.String,
-	state: Schema.Literals(['Pending', 'ChangesRequested']),
-	step: Schema.Number,
-	steps: Snapshot.fields.steps,
-	by: Schema.String,
-	pending_delete: Schema.optionalKey(Schema.Literal(true))
-});
-const decodeHeld = Schema.decodeUnknownOption(Held);
-/** `$approval` of a row from the raw request its read selected (query/sql.ts `root`): its named steps and who asked. */
-export const rowApproval = (raw: unknown): RowApproval | undefined =>
-	Option.match(decodeHeld(raw), {
-		onNone: () => undefined,
-		onSome: ({ by, ...r }) => ({ ...r, requested_by: by })
-	});
+const decodeHeld = Schema.decodeUnknownEffect(RowApprovalSchema);
+/** `$approval` of a row from the open request its read selected (query/reader.ts `heldColumns`). */
+export const rowApproval = (raw: unknown): Effect.Effect<RowApproval, FuselageError> =>
+	Effect.mapError(decodeHeld(raw), (error) =>
+		FuselageError.make('corrupt', 'decode', `The stored approval holding a record failed to decode: ${error.message}`, error)
+	);
 
 /**
  * The models open requests hold, read once when the reads area starts: with today's routed models they are

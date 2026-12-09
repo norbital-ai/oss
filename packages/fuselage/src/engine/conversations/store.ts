@@ -182,19 +182,6 @@ export function cancel(c: Chain, conversation: string, message: string | null, a
 		(SELECT r->'meta'->>'question' FROM ${source} WHERE r->'meta'->>'tag' = 'answer')`);
 	return source;
 }
-export function mark(
-	c: Chain,
-	message: string,
-	mark:
-		| { readonly readBy: string }
-		| { readonly about: { readonly model: string; readonly id: string } | null }
-): string {
-	return msg(
-		c,
-		`UPDATE sys_message m SET ${'readBy' in mark ? `read_by = ${c.p(mark.readBy)}` : `about = ${c.p(mark.about)}::jsonb`} WHERE id = ${c.p(message)}`
-	);
-}
-
 /** A chat address may name its persisted conversation; email carries the provider thread. */
 export const threadOf = Effect.fn('Messages.threadOf')(function* (
 	instance: string,

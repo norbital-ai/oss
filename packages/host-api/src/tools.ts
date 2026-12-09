@@ -23,7 +23,6 @@ export type StudioRole = (typeof STUDIO_ROLES)[number];
  * - `pure`: it changes nothing, so a call a closed generation left unfinished is simply made again.
  * - `source_edit`: its input is a source edit, `{ path, content }`, `{ path, oldString, newString }` or `{ patchText }`;
  *   the panel shows its diff, which never enters the model's context.
- * - `web_results`: its result's `results` are web pages, `{ url, title?, site?, date?, excerpt? }`, listed as links.
  * - `progress_check`: a check a turn stops on when it stays red. While red it answers `failing` and `rounds`, its runs
  *   in a row with the same failures; `{ error }` when it could not run; anything else is clean.
  */
@@ -32,13 +31,8 @@ export const ToolBehavior = Schema.Struct({
 	progress_check: Schema.optionalKey(Schema.Literal(true)),
 	diagnostics: Schema.optionalKey(Schema.Literal(true)),
 	data: Schema.optionalKey(Schema.Literal(true)),
-	page: Schema.optionalKey(Schema.Literal(true)),
 	downloads: Schema.optionalKey(Schema.Literal(true)),
-	source_edit: Schema.optionalKey(Schema.Literal(true)),
-	web_results: Schema.optionalKey(Schema.Literal(true)),
-	resume: Schema.optionalKey(
-		Schema.Struct({ argument: Schema.String, roots: Schema.optionalKey(Schema.Literal(true)) })
-	)
+	source_edit: Schema.optionalKey(Schema.Literal(true))
 });
 export type ToolBehavior = typeof ToolBehavior.Type;
 /**

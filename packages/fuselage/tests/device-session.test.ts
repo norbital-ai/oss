@@ -18,7 +18,8 @@ const row = (id: string, read = false, link: { model: string; id: string } | nul
 	body: null,
 	link,
 	at: '2026-10-17T00:00:00.000Z',
-	read
+	read,
+	source: 'app' as const
 });
 
 // files share a worker: a stubbed `document` left behind makes the next file's DOM libraries believe they run in a browser

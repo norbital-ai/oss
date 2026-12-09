@@ -6,7 +6,7 @@ import { FOLDER_NOTES, role_at } from '../../../decl/layout.ts';
 import type { Json } from '../../../decl/values.ts';
 import { SYSTEM } from '../../../system/index.ts';
 import { actor_ref } from '../../access/actor.ts';
-import { outputsOf, readsAny, writable_columns } from '../../access/authority.ts';
+import { outputsOf, readsAny } from '../../access/authority.ts';
 import { routesApproval } from '../../approvals/lock.ts';
 import type { Authority, Bindings, Outcome } from '../../contracts.ts';
 import { stableId } from '../../conversations/store.ts';
@@ -355,10 +355,19 @@ export const workspaceScope = (
 	syncs: readonly FileSync[]
 ): WorkspaceScope => ({
 	outputs: (model) => readOutputs(m, a, model),
-	writable: (model) => {
-		const create = writable_columns(a, model, 'create'),
-			update = writable_columns(a, model, 'update');
-		return create === 'all' || update === 'all' ? 'all' : new Set([...create, ...update]);
+	writable: (model, verb) => {
+		const arms = a.admin
+			? [layered(m).exposures[model]?.[verb]?.columns ?? {}]
+			: (a.models[model]?.[verb] ?? []).map((arm) => arm.columns);
+		return new Set(
+			arms.flatMap((columns) => [
+				...(columns[model] ?? []),
+				...Object.keys(columns).flatMap((path) => {
+					const relation = path.startsWith(`${model}.`) ? path.slice(model.length + 1) : '';
+					return relation === '' || relation.includes('.') ? [] : [relation];
+				})
+			])
+		);
 	},
 	acts: new Set(acts.keys()),
 	automations: new Set(a.automations),

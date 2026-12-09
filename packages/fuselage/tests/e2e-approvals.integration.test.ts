@@ -113,7 +113,7 @@ const setup = Effect.gen(function* () {
 			.pipe(Effect.map(([result]) => result?.rows[0]));
 	const target = (id: string) =>
 		t.db.value(Schema.String, {
-			text: 'SELECT record_id FROM approval_request WHERE id=$1',
+			text: 'SELECT record FROM approval_request WHERE id=$1',
 			params: [id]
 		});
 	const current = (id: string) => t.db.value(Schema.Struct({ id: Schema.String, revision: Schema.Int }), {
@@ -365,10 +365,10 @@ layer(workspace, { excludeTestServices: true })('an approval flow in the policy 
 					yield* Fiber.interrupt(viewed.fiber);
 					const $approval = {
 						request_id,
-						state: 'ChangesRequested',
+						status: 'ChangesRequested',
 						step: 0,
-						steps: [{ name: 'Finance', teams: ['finance'], users: [] }],
-						requested_by: expect.any(String)
+						steps: [{ name: 'Finance', teams: ['finance'], users: [], required: 1 }],
+						requester: expect.any(String)
 					};
 					const reader = yield* t.as(t.member(['finance']));
 					const listedRows = (answer: typeof OrderPage.Type) =>

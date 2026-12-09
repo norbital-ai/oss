@@ -7,7 +7,7 @@ import { Effect } from 'effect';
 import { q } from '../sql.ts';
 import { canonical, sha256_hex } from '../hash.ts';
 import { StoreError } from '../errors.ts';
-import { RANK, schemaObjectsForClassification, type SchemaObject } from './ddl.ts';
+import { RANK, schema_objects, type SchemaObject } from './ddl.ts';
 import type { SchemaSpec } from './spec.ts';
 
 export type StepClass = 'additive' | 'rename' | 'backfill' | 'validating' | 'destructive';
@@ -236,157 +236,155 @@ function renameSql(
  * The steps from `applied` (`null`: an empty database) to `next`. `extra` is what a host keeps beside its tables (its
  * own objects for that schema), diffed and re-asserted alike.
  */
-export const plannerWithObjects = (objects: typeof schemaObjectsForClassification) =>
-	Effect.fn('Store.plan')(function* <E = never>(
-		applied: SchemaSpec | null,
-		next: SchemaSpec,
-		extra: (s: SchemaSpec) => Effect.Effect<readonly SchemaObject[], E> = () => Effect.succeed([])
-	) {
-		const r: Renames =
-			applied === null
-				? { tables: new Map(), fields: new Map(), columns: new Map() }
-				: yield* renamesOf(applied, next);
-		// what the database holds, keyed as it reads after the renames
-		const held = applied === null ? [] : yield* objects(applied, yield* extra(applied));
-		const before = new Map(held.map((o) => renamedObject(o, r)).map((o) => [o.id, o]));
-		const after = yield* objects(next, yield* extra(next));
-		const afterById = new Map(after.map((o) => [o.id, o]));
-		const changed = new Set<string>();
-		for (const [id, o] of before) {
-			const n = afterById.get(id);
-			if (n !== undefined && def(n) === def(o)) continue;
-			if (n !== undefined) changed.add(id);
-		}
-		const replacedTables = new Set(
-			after.filter((o) => o.rank === 'table' && changed.has(o.id)).map((o) => o.table)
-		);
-		const widened = new Set(
-			after
-				.filter((o) => {
-					const old = before.get(o.id);
-					return old !== undefined && !replacedTables.has(o.table) && widens(old, o);
-				})
-				.map((o) => o.id)
-		);
-		const widenedCols = new Set(
-			after.filter((o) => widened.has(o.id)).map((o) => colKey(o, o.deps[0] ?? ''))
-		);
-		const replacedCols = new Set(
-			[...before.values()]
-				.filter(
-					(o) =>
-						o.rank === 'column' && !widened.has(o.id) && (!afterById.has(o.id) || changed.has(o.id))
-				)
-				.map((o) => colKey(o, o.deps[0] ?? ''))
-		);
-		for (const o of after)
-			if (
-				before.has(o.id) &&
-				(replacedTables.has(o.table) ||
-					(o.rank === 'fk' &&
-						o.create.some((sql) =>
-							[...replacedTables].some((t) => sql.includes(`references ${q(t)} (`))
-						)))
+export const plan = Effect.fn('Store.plan')(function* <E = never>(
+	applied: SchemaSpec | null,
+	next: SchemaSpec,
+	extra: (s: SchemaSpec) => Effect.Effect<readonly SchemaObject[], E> = () => Effect.succeed([])
+) {
+	const r: Renames =
+		applied === null
+			? { tables: new Map(), fields: new Map(), columns: new Map() }
+			: yield* renamesOf(applied, next);
+	// what the database holds, keyed as it reads after the renames
+	const held = applied === null ? [] : yield* schema_objects(applied, yield* extra(applied));
+	const before = new Map(held.map((o) => renamedObject(o, r)).map((o) => [o.id, o]));
+	const after = yield* schema_objects(next, yield* extra(next));
+	const afterById = new Map(after.map((o) => [o.id, o]));
+	const changed = new Set<string>();
+	for (const [id, o] of before) {
+		const n = afterById.get(id);
+		if (n !== undefined && def(n) === def(o)) continue;
+		if (n !== undefined) changed.add(id);
+	}
+	const replacedTables = new Set(
+		after.filter((o) => o.rank === 'table' && changed.has(o.id)).map((o) => o.table)
+	);
+	const widened = new Set(
+		after
+			.filter((o) => {
+				const old = before.get(o.id);
+				return old !== undefined && !replacedTables.has(o.table) && widens(old, o);
+			})
+			.map((o) => o.id)
+	);
+	const widenedCols = new Set(
+		after.filter((o) => widened.has(o.id)).map((o) => colKey(o, o.deps[0] ?? ''))
+	);
+	const replacedCols = new Set(
+		[...before.values()]
+			.filter(
+				(o) =>
+					o.rank === 'column' && !widened.has(o.id) && (!afterById.has(o.id) || changed.has(o.id))
 			)
-				changed.add(o.id);
-		// PostgreSQL cannot alter a source column while a generated column uses it; only derived data is rebuilt.
-		for (const o of after)
-			if (
-				before.has(o.id) &&
-				o.rank === 'column' &&
-				o.derived === true &&
-				o.deps.some((c) => widenedCols.has(colKey(o, c)))
-			) {
-				changed.add(o.id);
-				replacedCols.add(colKey(o, o.deps[0] ?? ''));
-			}
-		// a dropped or replaced column takes its dependants with it (`drop column … cascade`): rebuild them
-		for (let grew = true; grew;) {
-			grew = false;
-			for (const o of after) {
-				if (
-					changed.has(o.id) ||
-					!before.has(o.id) ||
-					!o.deps.some((c) => replacedCols.has(colKey(o, c)))
-				)
-					continue;
-				changed.add(o.id);
-				if (o.rank === 'column') replacedCols.add(colKey(o, o.deps[0] ?? ''));
-				grew = true;
-			}
+			.map((o) => colKey(o, o.deps[0] ?? ''))
+	);
+	for (const o of after)
+		if (
+			before.has(o.id) &&
+			(replacedTables.has(o.table) ||
+				(o.rank === 'fk' &&
+					o.create.some((sql) =>
+						[...replacedTables].some((t) => sql.includes(`references ${q(t)} (`))
+					)))
+		)
+			changed.add(o.id);
+	// PostgreSQL cannot alter a source column while a generated column uses it; only derived data is rebuilt.
+	for (const o of after)
+		if (
+			before.has(o.id) &&
+			o.rank === 'column' &&
+			o.derived === true &&
+			o.deps.some((c) => widenedCols.has(colKey(o, c)))
+		) {
+			changed.add(o.id);
+			replacedCols.add(colKey(o, o.deps[0] ?? ''));
 		}
-		const freshTables = new Set(
-			after.filter((o) => o.rank === 'table' && !before.has(o.id)).map((o) => o.table)
-		);
-		const createClass = (o: SchemaObject): StepClass =>
-			freshTables.has(o.table)
-				? 'additive'
-				: o.violations !== undefined
-					? 'validating'
-					: o.derived === true
-						? 'backfill'
-						: 'additive';
-		const dropClass = (o: SchemaObject): StepClass =>
-			o.stored === true ? 'destructive' : 'additive';
-		const steps: Step[] = [
-			...renameSql(r, replacedTables, replacedCols),
-			...[...before.values()]
-				.filter((o) => !afterById.has(o.id) && o.drop !== null)
-				.map((o): Step => ({ kind: 'drop', id: `drop:${o.id}`, class: dropClass(o), drop: o })),
-			...after
-				.filter((o) => changed.has(o.id) && !widened.has(o.id))
-				.map((o): Step => {
-					const old = before.get(o.id);
-					// This versioned trigger keeps its exact signature and return contract, including its dependants.
-					const header =
-						'create or replace function store_row_rules() returns trigger language plpgsql as $store_rules$\n';
-					const rowGuard =
-						o.id === 'function:store_row_rules' &&
-						old?.rank === 'function' &&
-						o.rank === 'function' &&
-						old.create.length === 1 &&
-						o.create.length === 1 &&
-						old.create[0]?.startsWith(header) &&
-						o.create[0]?.startsWith(header);
-					const drop = old === undefined || old.drop === null || rowGuard ? null : old;
-					return {
-						kind: 'replace',
-						id: `replace:${o.id}`,
-						class: worst(drop === null ? 'additive' : dropClass(drop), createClass(o)),
-						drop,
-						create: o
-					};
-				}),
-			...after
-				.filter((o) => widened.has(o.id))
-				.map((o): Step => ({
-					kind: 'widen',
-					id: `widen:${o.id}`,
-					class: 'additive',
-					alter: `alter table ${q(o.table)} alter column ${q(o.deps[0] ?? '')} type ${o.shape}`,
-					risks: WIDENING_RISKS
-				})),
-			...after
-				.filter((o) => !before.has(o.id))
-				.map((o): Step => ({ kind: 'create', id: `create:${o.id}`, class: createClass(o), create: o }))
-		];
-		const p: Plan = {
-			from: applied === null ? null : fingerprint(applied),
-			to: fingerprint(next),
-			schema: next,
-			steps
-		};
-		return p;
-	});
+	// a dropped or replaced column takes its dependants with it (`drop column … cascade`): rebuild them
+	for (let grew = true; grew;) {
+		grew = false;
+		for (const o of after) {
+			if (
+				changed.has(o.id) ||
+				!before.has(o.id) ||
+				!o.deps.some((c) => replacedCols.has(colKey(o, c)))
+			)
+				continue;
+			changed.add(o.id);
+			if (o.rank === 'column') replacedCols.add(colKey(o, o.deps[0] ?? ''));
+			grew = true;
+		}
+	}
+	const freshTables = new Set(
+		after.filter((o) => o.rank === 'table' && !before.has(o.id)).map((o) => o.table)
+	);
+	const createClass = (o: SchemaObject): StepClass =>
+		freshTables.has(o.table)
+			? 'additive'
+			: o.violations !== undefined
+				? 'validating'
+				: o.derived === true
+					? 'backfill'
+					: 'additive';
+	const dropClass = (o: SchemaObject): StepClass =>
+		o.stored === true ? 'destructive' : 'additive';
+	const steps: Step[] = [
+		...renameSql(r, replacedTables, replacedCols),
+		...[...before.values()]
+			.filter((o) => !afterById.has(o.id) && o.drop !== null)
+			.map((o): Step => ({ kind: 'drop', id: `drop:${o.id}`, class: dropClass(o), drop: o })),
+		...after
+			.filter((o) => changed.has(o.id) && !widened.has(o.id))
+			.map((o): Step => {
+				const old = before.get(o.id);
+				// This versioned trigger keeps its exact signature and return contract, including its dependants.
+				const header =
+					'create or replace function store_row_rules() returns trigger language plpgsql as $store_rules$\n';
+				const rowGuard =
+					o.id === 'function:store_row_rules' &&
+					old?.rank === 'function' &&
+					o.rank === 'function' &&
+					old.create.length === 1 &&
+					o.create.length === 1 &&
+					old.create[0]?.startsWith(header) &&
+					o.create[0]?.startsWith(header);
+				const drop = old === undefined || old.drop === null || rowGuard ? null : old;
+				return {
+					kind: 'replace',
+					id: `replace:${o.id}`,
+					class: worst(drop === null ? 'additive' : dropClass(drop), createClass(o)),
+					drop,
+					create: o
+				};
+			}),
+		...after
+			.filter((o) => widened.has(o.id))
+			.map((o): Step => ({
+				kind: 'widen',
+				id: `widen:${o.id}`,
+				class: 'additive',
+				alter: `alter table ${q(o.table)} alter column ${q(o.deps[0] ?? '')} type ${o.shape}`,
+				risks: WIDENING_RISKS
+			})),
+		...after
+			.filter((o) => !before.has(o.id))
+			.map((o): Step => ({ kind: 'create', id: `create:${o.id}`, class: createClass(o), create: o }))
+	];
+	const p: Plan = {
+		from: applied === null ? null : fingerprint(applied),
+		to: fingerprint(next),
+		schema: next,
+		steps
+	};
+	return p;
+});
 
-export const classificationPlan = /*#__PURE__*/ plannerWithObjects(schemaObjectsForClassification);
-/** Destructive ids share the complete diff, rename and dependency logic; no incomplete SQL plan escapes. */
+/** The destructive steps of `plan`, by id. */
 export const destructive_steps = <E = never>(
 	applied: SchemaSpec | null,
 	next: SchemaSpec,
 	extra: (s: SchemaSpec) => Effect.Effect<readonly SchemaObject[], E> = () => Effect.succeed([])
 ): Effect.Effect<readonly string[], StoreError | E> =>
-	classificationPlan(applied, next, extra).pipe(
+	plan(applied, next, extra).pipe(
 		Effect.map((p) => p.steps.filter((step) => step.class === 'destructive').map((step) => step.id))
 	);
 
@@ -470,3 +468,7 @@ export function statements(p: Plan, reassert: readonly SchemaObject[] = []): Pla
 		return risks.size === 0 ? s : { ...s, risks: [...risks] };
 	});
 }
+
+/** The statements that build `schema` from nothing: what `verify`'s second scratch database runs. */
+export const build = (schema: SchemaSpec): Effect.Effect<readonly string[], StoreError> =>
+	Effect.map(plan(null, schema), (p) => statements(p).map((s) => s.sql));

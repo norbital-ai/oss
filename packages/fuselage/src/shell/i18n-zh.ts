@@ -5,8 +5,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Your input': '请提供信息',
 	'Question details': '问题详情',
 	'Command center': '指挥中心',
-	'Logs, audit, runs, AI transcripts and people across the workspace.':
-		'整个工作区的日志、审计、运行、AI 对话记录和人员。',
 	'All runs': '全部运行',
 	'Display name': '显示名称',
 	'Spending limits': '花费上限',
@@ -24,10 +22,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	Steps: '步骤',
 	'Automation runs, assistant turns and envoy messages write here.':
 		'自动化运行、助手回合和使者消息会写入此处。',
-	'No AI transcripts yet.': '暂无 AI 对话记录。',
 	"Read-only — another member's conversation.": '只读 — 其他成员的对话。',
 	Run: '运行',
-	'Last active': '最近活动',
 	'Built the preview': '已构建预览',
 	'Tests have not run': '测试尚未运行',
 	'Actor ID': '操作人 ID',
@@ -137,8 +133,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'No channel yet': '尚未配置渠道',
 	'Not connected': '未连接',
 	'Disconnect {name}?': '断开 {name}？',
-	'Use a phone number instead': '改用手机号码',
-	'Opening the sign-in…': '正在打开登录…',
 	Envoys: '使者',
 	'Connections, envoys, API keys and MCP servers for this workspace.':
 		'此工作区的连接、使者、API 密钥和 MCP 服务器。',
@@ -167,18 +161,12 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Test connection': '测试连接',
 	'Test passed': '测试通过',
 	'This host offers no provider for this integration’s driver.': '此主机未提供此集成驱动的实现。',
-	'Choose how this integration connects': '选择此集成的连接方式',
 	'Search platforms': '搜索平台',
 	'Scannable code for {instance}': '{instance} 的二维码',
-	'Scan this with the app on the phone this instance should answer as.':
-		'请使用此实例所连接账号的手机应用扫描。',
-	'Enter this code in the app on the phone this instance should answer as.':
-		'请在此实例所连接账号的手机应用中输入此代码。',
 	'Connecting…': '正在连接…',
 	'Cancel pairing': '取消配对',
 	'This integration’s setup could not be loaded:': '无法加载此集成的设置：',
 	Driver: '驱动',
-	'No messages on this instance yet.': '此实例暂无消息。',
 	Configuration: '配置',
 	Owner: '所有者',
 	'Record permissions could not be loaded.': '无法加载记录权限。',
@@ -293,20 +281,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Since a chosen date': '从指定日期开始',
 	'All available history': '全部可用历史记录',
 	'Start date': '开始日期',
-	'The chosen date starts at midnight in this IANA time zone.':
-		'所选日期从此 IANA 时区的午夜开始。',
-	'The host saves the current instant when you connect or apply.':
-		'连接或应用时，主机会保存当时的时间。',
-	'The import start is saved when you connect or apply.': '连接或应用时，会保存导入起点。',
-	'This source timestamps messages to the second; the whole starting second is included.':
-		'此来源的消息时间精确到秒；开始时间所在的整秒都会包含在内。',
-	'Messages without a source timestamp are skipped while an import start is set.':
-		'设置导入起点时，将跳过没有来源时间戳的消息。',
 	'Since {at} ({zone})': '自 {at}（{zone}）开始',
 	'Provider import position': '服务商导入位置',
-	'Changes affect future imports. Previously imported messages stay in the workspace.':
-		'更改会影响之后的导入。已导入的消息仍会保留在工作区中。',
-	'The code appears when the provider publishes it.': '服务商发布代码后会显示在这里。',
 	'Sign in with Microsoft': '使用 Microsoft 登录',
 	'Sign in with Google': '使用 Google 登录',
 	'Redirect URI': '重定向 URI',
@@ -325,8 +301,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	Cause: '起因',
 	'Triggered by': '触发者',
 	'via Norbius': '经由 Norbius',
-	'until an event': '直到事件发生',
-	'until {at}': '直到 {at}',
 	schedule: '计划',
 	wake: '唤醒',
 	Envoy: '使者',
@@ -457,7 +431,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Download this conversation as Markdown': '将此对话下载为 Markdown',
 	Due: '到期',
 	Edit: '编辑',
-	'Editing a queued message.': '正在编辑排队中的消息。',
 	Email: '邮箱',
 	'End preview': '结束预览',
 	Error: '错误',
@@ -508,8 +481,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	Namespace: '命名空间',
 	'New conversation': '新对话',
 	'No preview yet.': '暂无预览。',
-	'No runs yet.': '暂无运行记录。',
-	'Automation runs appear here.': '自动化运行会显示在此处。',
 	'No team': '无团队',
 	Norbius: 'Norbius',
 	'Not found or no access': '未找到或无权访问',
@@ -622,6 +593,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'The text could not be copied.': '无法复制文本。',
 	'The workspace declares no secrets.': '工作区未声明任何密钥。',
 	'This request is no longer pending.': '此请求已不再待处理。',
+	'Some records were left as they are. The request says which and why.':
+		'部分记录保持原样。申请中说明了是哪些记录及原因。',
 	'This workspace was updated. Reload to continue with the new version.':
 		'此工作区已更新。请重新加载以使用新版本。',
 	'Time zone': '时区',
@@ -749,7 +722,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Installed a package': '安装了软件包',
 	'Tried it on the preview': '已在预览中试运行',
 	'Checked the connection': '已检查连接',
-	'Pointed at': '已指向',
 	'Started a walkthrough': '开始了导览',
 	'Trying it on the preview…': '正在预览中试运行…',
 	'Opening workspace…': '正在打开工作区…',
@@ -896,10 +868,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Send answer': '发送回答',
 	Answered: '已回答',
 	'Continued in conversation': '已在对话中继续',
-	'Queued instructions': '排队中的指示',
-	'Steers the current task at the next step.': '将在下一步引导当前任务。',
-	'Reorder message': '调整消息顺序',
-	'Drag or use the arrow keys to reorder': '拖动或使用方向键调整顺序',
 	'Move down': '下移',
 	Attachments: '附件',
 	'New connection': '新建连接',
@@ -923,8 +891,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Choose an integration, name the account, then pair its provider.':
 		'选择集成并为账户命名，然后配对服务提供商。',
 	'Just now': '刚刚',
-	'Summarize this conversation and keep its transcript available.':
-		'总结此对话，并保留其完整记录。',
 	Cost: '费用',
 	'Switch between Agent and Plan (Tab)': '在智能体与计划之间切换（Tab）',
 	'Send at the next step': '在下一步发送',
@@ -982,8 +948,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Delete plan and return to Agent mode': '删除计划并返回智能体模式',
 	'Starting…': '正在启动…',
 	Execute: '执行',
-	'Discuss the approach here. Expand the draft Plan above the prompt to review it.':
-		'在此讨论思路。展开输入框上方的计划草稿即可查看。',
 	'Delete this plan?': '删除此计划？',
 	'Stop this response?': '停止此回复？',
 	'The agent stops working from it. Conversation history stays available.':
@@ -1031,8 +995,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	Shared: '共享',
 	channels: '个渠道',
 	Pair: '配对',
-	'Select a provider to configure credentials or pair an account.':
-		'选择一个服务商以配置凭据或配对账号。',
 	'Continue below to sign in and authorize this account.': '请在下方继续登录并授权此账号。',
 	'Listening scope': '监听范围',
 	'Listening scope saved': '监听范围已保存',
@@ -1144,8 +1106,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Collapse {scope}': '收起 {scope}',
 	Completed: '已完成',
 	'Edit message': '编辑消息',
-	'Editing an earlier message. Sending adds a correction to this conversation.':
-		'正在编辑较早的消息。发送将向此对话添加更正。',
 	Explore: '探索',
 	File: '文件',
 	'Fill in this automation’s input before it runs.': '运行前请填写此自动化的输入参数。',
@@ -1160,13 +1120,10 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Not set': '未设置',
 	'Older notifications are still included in your unread count.': '较早的通知仍计入未读数量。',
 	'Only pages in this app.': '仅限此应用内的页面。',
-	'Open page': '打开页面',
 	'Record label': '记录标签',
 	'Record search is unavailable.': '记录搜索不可用。',
 	'Remove the unavailable attachment before sending.': '发送前请先移除不可用的附件。',
 	'Restart in a new chat from this message': '从此消息重新开启新对话',
-	'Run “{action}” on “{control}”? It can change your workspace.':
-		'在“{control}”上执行“{action}”？这可能会更改您的工作区。',
 	'Scope not found. Search by name or go back to all results.':
 		'未找到该范围。请按名称搜索或返回全部结果。',
 	'Search anything…': '搜索任何内容…',
@@ -1184,7 +1141,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'This preview could not load. Download the file to open it.': '无法加载预览，请下载文件后打开。',
 	'Try another search.': '请尝试其他搜索词。',
 	Users: '用户',
-	'Viewed image': '查看了图片',
 	'You’re all caught up': '已全部读完',
 	'{working} of {total} subagents working': '{working}/{total} 个子代理正在处理',
 	row: '行',

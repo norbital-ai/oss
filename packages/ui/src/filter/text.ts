@@ -87,6 +87,8 @@ const joined = (groups: readonly (readonly Part[])[], word: string): Part[] =>
 	groups.flatMap((g, i) => (i === 0 ? [...g] : [...part('join', word), ...g]));
 
 export type FilterText = {
+	/** The viewer's catalogue, for an enum or state value's own words. */
+	readonly t?: (key: string) => string;
 	readonly yes?: string;
 	readonly no?: string;
 	readonly and?: string;
@@ -113,7 +115,9 @@ function litText(r: Resolved | null, op: Op, v: Value, w: Words): string {
 	if (r.leaf === 'rel')
 		return typeof v === 'string' && w.ref !== undefined ? w.ref(r.targets[0] ?? '', v) : String(v);
 	const k = litKind(r, op);
-	return k.kind === 'bool' ? yesNo(v, w.text) : format(k, v, { locale: w.locale }) || String(v);
+	if (k.kind === 'bool') return yesNo(v, w.text);
+	const scope = w.text?.t === undefined ? {} : { t: w.text.t, ...r.of };
+	return format(k, v, { locale: w.locale, ...scope }) || String(v);
 }
 
 function boundText(r: Resolved | null, v: Json, w: Words): string {
@@ -210,6 +214,7 @@ export const fieldHumanizer =
 
 /** Localized filter words (booleans, joins, quantifiers, operators) resolved through the viewer's catalog. */
 export const filterText = (fuselage: Pick<ViewFuselage, 't'>): FilterText => ({
+	t: (key) => fuselage.t(key),
 	yes: catalogText(fuselage, 'view.yes', 'yes'),
 	no: catalogText(fuselage, 'view.no', 'no'),
 	and: catalogText(fuselage, 'view.and', 'and'),

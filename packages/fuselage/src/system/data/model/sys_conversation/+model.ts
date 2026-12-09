@@ -41,7 +41,6 @@ export default bind_system_model('sys_conversation')({
 		archived_at: { kind: 'instant', optional: true },
 		model: { kind: 'text', default: 'default' },
 		plan: { kind: 'json', optional: true },
-		read: { kind: 'json', default: {} },
 		revision: { kind: 'int', default: 1 },
 		updated_at: { kind: 'instant', default: { var: 'now' } }
 	},
