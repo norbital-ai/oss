@@ -201,13 +201,11 @@ const decodeCreatedFiles = Schema.decodeUnknownEffect(
 const starterOf = (run: AutomationExecution, holder: Holder): Starter | null =>
 	holder.actor.kind === 'system' ? run.starter : holder;
 /**
- * The member whose action raised a run's notices, whom their team and policy recipients skip: an effect's writer or the
- * person the run was started or called for; a run the system started (a cron, a time or write trigger) has none.
+ * The member a model effect's notices are about, whom their team and policy recipients skip: the writer whose write ran
+ * it. A run a person starts reports its results to them like anyone else; a run the system started skips no one.
  */
-const raiserOf = (run: AutomationExecution, holder: Holder): string | undefined => {
-	const actor = starterOf(run, holder)?.actor ?? (run.trigger?.kind === 'person' ? run.trigger.actor : undefined);
-	return actor?.kind === 'member' ? actor.id : undefined;
-};
+const raiserOf = (m: EngineManifest, run: AutomationExecution, holder: Holder): string | undefined =>
+	effectOf(m, run.automation) !== undefined && holder.actor.kind === 'member' ? holder.actor.id : undefined;
 /** What a run's schedule records as the scheduled run's trigger: the effect and its rows, or the scheduling run. */
 function scheduledBy(
 	m: EngineManifest,
@@ -1026,7 +1024,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 										requester: approval.requester,
 										approvers: { teams: [], users: approvers.map((user) => user.id) }
 									} }),
-									skip: raiserOf(run, holder)
+									skip: raiserOf(m, run, holder)
 								}).pipe(Effect.provideService(TenantDb, db));
 								const teams = teamPolicies(yield* teamGraph(db));
 								// a large batch as bounded statements of one transaction

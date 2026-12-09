@@ -54,7 +54,7 @@ const manifest: EngineManifest = {
 			outputs: { default: {} }, create: { verdict: true }
 		} } },
 		reviewer: { description: 'Reviews orders', grants: { orders: { outputs: { default: {} } } } },
-		restricted: { description: 'Only reads visible orders', grants: { orders: {
+		restricted: { description: 'Only reads visible orders', capabilities: { automations: ['digest'] }, grants: { orders: {
 			outputs: { default: { scopes: { orders: { title: { eq: 'visible' } } } } }, create: {}
 		} } }
 	},
@@ -806,6 +806,24 @@ describe('a notice leaves out the member who raised it', () => {
 			expect(
 				yield* Context.get(f.context, Runs).fire('digest', '2026-10-24T07:00:00.000Z').pipe(Effect.provideContext(f.context))
 			).toEqual({ ran: true });
+			expect((yield* f.t.run_due()).failed).toEqual([]);
+
+			expect(yield* f.notes()).toEqual([
+				{ title: 'Digest', member: scoped_writer },
+				{ title: 'Digest', member: colleague }
+			]);
+			expect(mails(sent).map((mail) => mail.to).toSorted()).toEqual(['colleague@acme.io', 'writer@acme.io']);
+		}))
+	);
+
+	it.live("a run a person starts reports to them too: an automation's notice is its result, not their own change", () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { sent, transport } = recording();
+			const f = yield* setup('function* () {}', undefined, transport);
+			yield* holders(f);
+			const started = yield* f.calls.start({ automation: 'digest', runs: [{ id: randomUUID(), input: {} }], authority: restricted,
+				bindings: { now: f.t.clock.now(), today: '2026-10-24', tz: 'UTC' } });
+			expect(started).toMatchObject({ kind: 'committed' });
 			expect((yield* f.t.run_due()).failed).toEqual([]);
 
 			expect(yield* f.notes()).toEqual([
