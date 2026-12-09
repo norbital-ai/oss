@@ -50,6 +50,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		readonly lat: number;
 		readonly lng: number;
 		readonly label?: string;
+		/** The mark's character, in place of its label's initial; the label then shows on hover or focus. */
 		readonly badge?: string;
 		readonly color?: string;
 		readonly on_click?: () => void;
@@ -894,7 +895,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 									style:border-color={pinColor}
 									style:color={pinColor}
 								>{pin.badge ?? initial(pin.label ?? '')}</span>
-								{#if pin.label}<span class="map-pill">{pin.label}</span>{/if}
+								{#if pin.label}<span class="map-pill" class:map-pill-quiet={pin.badge !== undefined}>{pin.label}</span>{/if}
 							</button>
 						{:else}
 							<span
@@ -908,7 +909,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 									style:border-color={pinColor}
 									style:color={pinColor}
 								>{pin.badge ?? initial(pin.label ?? '')}</span>
-								{#if pin.label}<span class="map-pill">{pin.label}</span>{/if}
+								{#if pin.label}<span class="map-pill" class:map-pill-quiet={pin.badge !== undefined}>{pin.label}</span>{/if}
 							</span>
 						{/if}
 					{/each}
@@ -1194,6 +1195,9 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		outline: none;
 	}
 	/* A count or label under a mark. */
+	.map-pin:not(:hover):not(:focus-visible) .map-pill-quiet {
+		display: none;
+	}
 	.map-pill {
 		display: inline-flex;
 		align-items: center;

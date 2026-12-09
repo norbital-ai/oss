@@ -6,7 +6,7 @@ import type { Authority, EngineActor } from '../src/engine/contracts.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { APPROVAL, compile_authority } from '../src/engine/access/authority.ts';
 import { Authorities } from '../src/engine/identity/actor.ts';
-import { Approvals, Callables, type Readable } from '../src/engine/services.ts';
+import { Approvals, Automations, Callables, type Readable } from '../src/engine/services.ts';
 import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
 import { manifest as base } from './write-fixture.ts';
@@ -37,6 +37,15 @@ const manifest: EngineManifest = {
 		}
 	},
 	relationships: {},
+	automations: {
+		file: {
+			mode: 'call',
+			description: 'Files a claim for review, once',
+			input: { title: { kind: 'text' } },
+			output: { kind: 'text' },
+			policies: ['requester']
+		}
+	},
 	exposures: {
 		claims: {
 			outputs: { default: { claims: { fields: 'all' } } },
@@ -97,6 +106,11 @@ const manifest: EngineManifest = {
 
 const source = `import { teams_holding } from '@norbital-ai/fuselage';
 export default {
+	automation: { file: { body: function* (input, ctx) {
+		const { claims } = yield* ctx.query({ claims: { where: { title: { eq: input.title } }, fields: ['title'] } });
+		if (claims.rows.length > 0) return 'filed already';
+		return (yield* ctx.act({ 'claims.create': [{ title: input.title, route: 'policy', amount: '10.00' }] })).kind;
+	} } },
 	policy: {
 		requester: {
 			grants: {
@@ -285,6 +299,55 @@ layer(workspace)('approval { policy } gates and teams_holding', (it) => {
 					skipped: []
 				});
 			})
+	);
+
+	it.effect('what an automation asked for can be approved in a later release, while what it read still reads the same', () =>
+		Effect.gen(function* () {
+			const { t, approvals, requester, financeA, create } = yield* fixture;
+			const calls = yield* Automations;
+			const prepared = (title: string) =>
+				Effect.gen(function* () {
+					const now = t.clock.now();
+					expect(
+						yield* calls.call({
+							automation: 'file',
+							input: { title },
+							authority: { ...requester, automations: ['file'] },
+							bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
+						})
+					).toMatchObject({ kind: 'committed', output: 'pending_approval' });
+					const [asked] = yield* t.db.read([
+						{
+							text: `SELECT a.id::text FROM fus_approvals a JOIN claims c ON c.id::text = a.record WHERE c.title = $1 AND a.route ? '__fuselageReadGuards'`,
+							params: [title]
+						}
+					]);
+					const id = String(asked?.rows[0]?.['id']);
+					// it was asked for in the release before this one
+					yield* t.db.write({
+						text: `UPDATE fus_approvals SET route = jsonb_set(route, '{__fuselageReadGuards,sourceEpoch}', '"earlier"') WHERE id = $1::uuid`,
+						params: [id]
+					});
+					return id;
+				});
+			const approve = (request_id: string) =>
+				approvals.decide({ request_id, decision: 'approve', authority: financeA, now: t.clock.now() });
+
+			expect(yield* approve(yield* prepared('Taxi'))).toMatchObject({ kind: 'decided', status: 'Approved' });
+
+			// the release dropped what it read
+			const dropped = yield* prepared('Train');
+			yield* t.db.write({
+				text: `UPDATE fus_approvals SET route = jsonb_set(route, '{__fuselageReadGuards,fingerprints,0,sql,text}', '"SELECT gone FROM claims"') WHERE id = $1::uuid`,
+				params: [dropped]
+			});
+			expect(yield* approve(dropped)).toMatchObject({ kind: 'refused', code: 'source_changed' });
+
+			// someone filed the same claim meanwhile
+			const overtaken = yield* prepared('Ferry');
+			expect((yield* create('Ferry', 'direct')).kind).toBe('committed');
+			expect((yield* approve(overtaken)).kind).not.toBe('decided');
+		})
 	);
 
 	it.effect('{ policy } refuses cleanly with no_approver message key or clean default when no team holds it', () =>

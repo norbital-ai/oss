@@ -16,8 +16,10 @@
 		all = false,
 		more = 'More actions'
 	}: { acts: readonly Act[]; all?: boolean; more?: string } = $props();
+	let open = $state(false);
 	const run = (a: Act) => (e: MouseEvent) => {
 		e.stopPropagation();
+		open = false;
 		void a.run();
 	};
 	const [first, ...rest] = $derived(acts);
@@ -34,7 +36,7 @@
 	<span class="flex flex-nowrap items-center gap-1 whitespace-nowrap">
 		<Button variant={first.variant ?? 'ghost'} onclick={run(first)}>{first.label}</Button>
 		{#if rest.length > 0}
-			<Popover.Root>
+			<Popover.Root bind:open>
 				<Popover.Trigger
 					class="inline-flex size-8 max-sm:size-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
 					aria-label={more}

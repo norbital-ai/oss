@@ -61,7 +61,11 @@ reason and confirm.
 			month: 'short',
 			...(kinds.zone === undefined ? {} : { timeZone: kinds.zone })
 		}).format(new Date(value));
-	const who = (p: { ref: string; name: string | null }) => p.name ?? p.ref.replace(/^[a-z]+:/i, '');
+	const who = (p: { ref: string; name: string | null }) =>
+		p.name ??
+		(p.ref.startsWith('system:')
+			? catalogText(fuselage, 'record.actor.system', 'Automation')
+			: p.ref.replace(/^[a-z]+:/i, ''));
 	const OPEN = new Set(['Pending', 'ChangesRequested']);
 	const DECISIVE = new Set<Entry['move']>([
 		'approve',

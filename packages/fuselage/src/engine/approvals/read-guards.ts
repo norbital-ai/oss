@@ -1,7 +1,8 @@
 // Native read plans persisted only after a provisional commit; guest flow output never supplies them.
-import { Schema } from 'effect';
-import type { Sql } from '@norbital-ai/host-api';
+import { Effect, Schema } from 'effect';
+import { DbError, type Sql } from '@norbital-ai/host-api';
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
+import type { TenantDbShape } from '../db/tenant-db.ts';
 import { Chain, digestOf, type ReadGuards } from '../write/sql.ts';
 
 export const StoredReadGuards = Schema.Struct({
@@ -47,3 +48,17 @@ WHERE ${match}${replace} RETURNING id`
 	);
 	return c.sql('(SELECT count(*) FROM read_guard_baseline)::int AS updated');
 }
+
+/** Whether every read a request was prepared from still runs: `false` once a release dropped a table or column of one. */
+export const still_reads = (db: Pick<TenantDbShape, 'read'>, { fingerprints }: StoredReadGuards) =>
+	db
+		.read(
+			fingerprints.map(({ sql }) => ({ text: `SELECT count(*) FROM (${sql.text}) prepared`, params: sql.params }))
+		)
+		.pipe(
+			Effect.as(true),
+			Effect.catchIf(
+				(error) => error instanceof DbError && error.sqlstate.startsWith('42'),
+				() => Effect.succeed(false)
+			)
+		);

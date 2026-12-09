@@ -93,7 +93,7 @@ import type {
 	RouteGate
 } from '../../protocol/approval-flow.ts';
 import { Checkpoint, stepGates, StoredSnapshot } from './snapshot.ts';
-import { readGuardBaseline } from './read-guards.ts';
+import { readGuardBaseline, still_reads } from './read-guards.ts';
 import { checkpoint } from './lock.ts';
 import { approvalList, LogEntry, STORED, StoredRow, toStored, type Stored } from './list.ts';
 import {
@@ -697,10 +697,16 @@ ON CONFLICT (once) DO NOTHING`
 				: refused('invalid_input', t.message, t.refused === 'reason' ? 'reason' : undefined);
 		const readGuards =
 			move === 'approve' || move === 'supersede' ? a.route.__fuselageReadGuards : undefined;
-		if (readGuards !== undefined && readGuards.sourceEpoch !== options.sourceEpoch)
+		// the commit checks that what an automation read to prepare the request still reads the same; a later release may
+		// have dropped what it read
+		if (
+			readGuards !== undefined &&
+			readGuards.sourceEpoch !== options.sourceEpoch &&
+			!(yield* still_reads(db, readGuards))
+		)
 			return refused(
 				'source_changed',
-				'This request was prepared by another source release. Reject it and start a fresh request.'
+				'What this request was prepared from no longer exists in this release. Reject it and start a fresh request.'
 			);
 		const { edge } = t;
 		let next: Step = t.next;

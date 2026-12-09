@@ -191,6 +191,8 @@
 			named: requestTitle(fuselage, r.model, r.action, r.rows),
 			of: label(fuselage, r.model),
 			verb: verb(r.action),
+			// an automation asks under its run's id
+			by: r.by.startsWith('system:') ? t('Automation') : r.by,
 			progress:
 				r.status === 'ChangesRequested'
 					? t(
