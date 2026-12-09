@@ -959,9 +959,12 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 		e.preventDefault();
 		applyPasteText(raw);
 	}
-	/** The phone's strip keeps the day it lists in view. */
-	const revealDay = (day: HTMLElement) =>
-		day.scrollIntoView({ block: 'nearest', inline: 'center' });
+	/** The phone's strip keeps the day it lists in view, whenever the strip itself comes to show. */
+	const revealDay = (day: HTMLElement) => {
+		const shown = new ResizeObserver(() => day.scrollIntoView({ block: 'nearest', inline: 'center' }));
+		shown.observe(day);
+		return () => shown.disconnect();
+	};
 	function clearSelection() {
 		activeCell = null;
 		cellRange.clear();

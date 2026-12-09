@@ -17,7 +17,7 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 		/**
 		 * The unit picked and emitted, snapped to its start (a field's declared `precision`): `year`, `month` and `week`
 		 * (from Monday) pick from a unit grid, `day` from the calendar, `hour` a day and an hour; `minute` (the default of
-		 * an instant or a time) as typed. An instant snaps in the viewer's zone.
+		 * an instant or a time) as typed. An instant is picked, and snaps, in the workspace's zone.
 		 */
 		precision?: Precision;
 		/** The id on the first segment, for `<label for>`. */
@@ -43,26 +43,33 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 		type DateValue,
 		type Time
 	} from '@internationalized/date';
+	/** The zone instants are picked in: the workspace's, as every view shows them, or the viewer's where no host names one. */
+	export const pickingZone = (ctx: UiContext): string => ctx.ui.kinds.zone ?? getLocalTimeZone();
 	/** A stored value as the picker's date value; an unreadable one is empty, never a throw. */
 	export function dateValue(
 		of: 'date' | 'instant',
-		s: string | null | undefined
+		s: string | null | undefined,
+		zone: string
 	): DateValue | undefined {
 		if (s === null || s === undefined || s === '') return undefined;
 		return Result.getOrElse(
 			Result.try(() =>
-				of === 'date' ? parseDate(s.slice(0, 10)) : parseAbsolute(s, getLocalTimeZone())
+				of === 'date' ? parseDate(s.slice(0, 10)) : parseAbsolute(s, zone)
 			),
 			() => undefined
 		);
 	}
-	/** The picker's value as stored: a date's `YYYY-MM-DD`, an instant's ISO UTC (edited in the viewer's zone; an unzoned pick is read there). */
-	export const dateText = (of: 'date' | 'instant', v: DateValue | undefined): string | null =>
+	/** The picker's value as stored: a date's `YYYY-MM-DD`, an instant's ISO UTC (an unzoned pick is read in `zone`). */
+	export const dateText = (
+		of: 'date' | 'instant',
+		v: DateValue | undefined,
+		zone: string
+	): string | null =>
 		v === undefined
 			? null
 			: of === 'date'
 				? v.toString().slice(0, 10)
-				: toZoned(v, getLocalTimeZone()).toAbsoluteString();
+				: toZoned(v, zone).toAbsoluteString();
 	export function timeValue(s: string | null | undefined): Time | undefined {
 		if (s === null || s === undefined || s === '') return undefined;
 		return Result.getOrElse(
@@ -70,14 +77,18 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 			() => undefined
 		);
 	}
-	/** An instant's calendar day in the viewer's zone, or a date's own (`YYYY-MM-DD`). */
-	export function localDay(of: 'date' | 'instant', s: string | null | undefined): string | null {
-		const v = dateValue(of, s);
+	/** An instant's calendar day in `zone`, or a date's own (`YYYY-MM-DD`). */
+	export function localDay(
+		of: 'date' | 'instant',
+		s: string | null | undefined,
+		zone: string
+	): string | null {
+		const v = dateValue(of, s, zone);
 		return v === undefined ? null : toCalendarDate(v).toString();
 	}
-	/** A day as the field stores it: a date as is, an instant as that day's midnight in the viewer's zone. */
-	export const fromDay = (of: 'date' | 'instant', d: string): string =>
-		of === 'date' ? d : toZoned(parseDate(d), getLocalTimeZone()).toAbsoluteString();
+	/** A day as the field stores it: a date as is, an instant as that day's midnight in `zone`. */
+	export const fromDay = (of: 'date' | 'instant', d: string, zone: string): string =>
+		of === 'date' ? d : toZoned(parseDate(d), zone).toAbsoluteString();
 	/** An instant picked at `hour` precision loses its minutes; any other is as picked. */
 	export const snapHour = (v: DateValue, p: Precision | undefined): DateValue =>
 		p === 'hour' && 'hour' in v ? v.set({ minute: 0, second: 0, millisecond: 0 }) : v;
@@ -115,6 +126,7 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 	const controls = use_controls();
 	const disabled = $derived(ownDisabled ?? controls.disabled);
 	const locale = $derived(ctx.ui.kinds.locale);
+	const zone = $derived(pickingZone(ctx));
 	const t = ui_text();
 	let fieldAnchor = $state<HTMLElement | null>(null);
 	let calendarContent = $state<HTMLElement | null>(null);
@@ -144,9 +156,9 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 	/** A date, or an instant at a day's precision or coarser: the calendar edits a day. */
 	const byDay = $derived(of === 'date' || unit !== null || precision === 'day');
 	const shown = (s: string | null | undefined) =>
-		byDay ? dateValue('date', localDay(kind, s)) : dateValue('instant', s);
+		byDay ? dateValue('date', localDay(kind, s, zone), zone) : dateValue('instant', s, zone);
 	const unitValue = $derived.by(() => {
-		const d = localDay(kind, value);
+		const d = localDay(kind, value, zone);
 		return unit === null || d === null ? null : unitStart(d, unit);
 	});
 
@@ -155,8 +167,8 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 			v === undefined
 				? null
 				: byDay
-					? fromDay(kind, v.toString().slice(0, 10))
-					: dateText('instant', snapHour(v, precision));
+					? fromDay(kind, v.toString().slice(0, 10), zone)
+					: dateText('instant', snapHour(v, precision), zone);
 		if (next !== value) on_change(next);
 	};
 
@@ -237,12 +249,12 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 		{ctx}
 		{unit}
 		value={unitValue}
-		on_change={(d) => on_change(d === null ? null : fromDay(kind, d))}
+		on_change={(d) => on_change(d === null ? null : fromDay(kind, d, zone))}
 		{id}
 		{disabled}
 		{invalid}
-		min={localDay(kind, min) ?? undefined}
-		max={localDay(kind, max) ?? undefined}
+		min={localDay(kind, min, zone) ?? undefined}
+		max={localDay(kind, max, zone) ?? undefined}
 	/>
 {:else}
 	<Popover.Root bind:open={calendarOpen}>

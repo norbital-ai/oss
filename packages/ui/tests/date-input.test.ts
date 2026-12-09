@@ -3,6 +3,7 @@ import './dom.ts';
 import { flushSync, mount, unmount } from 'svelte';
 import { expect, it } from 'vitest';
 import DateInput from '../src/kinds/date-input.svelte';
+import PeriodInput from '../src/kinds/period-input.svelte';
 import { bare_ctx } from './bare-ctx.ts';
 
 it('typing a day or month commits once, when the segment is done', async () => {
@@ -35,4 +36,24 @@ it('typing a day or month commits once, when the segment is done', async () => {
 	key('7');
 	expect(changes).toEqual(['2026-09-03', '2026-07-03']);
 	await unmount(view);
+});
+
+it("an appointment's times are edited in the workspace's zone, as every list shows them", async () => {
+	const at = { start: '2026-09-24T06:15:00.000Z', end: '2026-09-24T07:15:00.000Z' };
+	for (const [zone, hours] of [
+		['Asia/Singapore', ['14', '15']],
+		['Pacific/Auckland', ['18', '19']]
+	] as const) {
+		const target = document.body.appendChild(document.createElement('div'));
+		const view = mount(PeriodInput, {
+			target,
+			props: { ctx: bare_ctx({ locale: 'en-US', zone }), value: at, of: 'instant', on_change: () => {} }
+		});
+		flushSync();
+		expect(
+			[...target.querySelectorAll('[data-segment="hour"]')].map((segment) => segment.textContent.trim()),
+			zone
+		).toEqual(hours);
+		await unmount(view);
+	}
 });

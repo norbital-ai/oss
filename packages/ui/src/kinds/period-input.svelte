@@ -10,7 +10,7 @@ day) to move the end across days.
 	import type { Value } from './kind.js';
 	import type { Precision } from './precision.js';
 
-	/** An instant period's ends while their times are picked, in the viewer's zone. */
+	/** An instant period's ends while their times are picked, in the workspace's zone. */
 	export type PeriodEnds = {
 		readonly start: ZonedDateTime | undefined;
 		readonly end: ZonedDateTime | undefined;
@@ -104,7 +104,6 @@ day) to move the end across days.
 	import { Result } from 'effect';
 	import Icon from '@iconify/svelte';
 	import {
-		getLocalTimeZone,
 		now,
 		parseAbsolute,
 		toCalendarDate,
@@ -116,7 +115,7 @@ day) to move the end across days.
 	import { cn, narrowViewport, ui_text, use_controls } from '../primitives/utils.js';
 	import CalendarGrid from './calendar-grid.svelte';
 	import { CONTROL, SEGMENT, SEGMENTS } from './classes.js';
-	import { dateText, dateValue, fromDay, localDay, snapHour } from './date-input.svelte';
+	import { dateText, dateValue, fromDay, localDay, pickingZone, snapHour } from './date-input.svelte';
 	import * as Popover from '../primitives/popover/index.js';
 	import { format, value_object } from './kind.js';
 	import { datePrecision, unitEnd, unitNext, unitStart, type DatePrecision } from './precision.js';
@@ -149,6 +148,7 @@ day) to move the end across days.
 		() => (narrowViewport.current ? 0 : 8)
 	);
 	const locale = $derived(ctx.ui.kinds.locale);
+	const zone = $derived(pickingZone(ctx));
 	const [a, b] = $derived(of === 'date' ? ['from', 'to'] : ['start', 'end']);
 	const v = $derived.by(() => {
 		const x = value;
@@ -170,25 +170,26 @@ day) to move the end across days.
 			Result.try(() =>
 				localDay(
 					'instant',
-					parseAbsolute(s, getLocalTimeZone()).subtract({ milliseconds: 1 }).toAbsoluteString()
+					parseAbsolute(s, zone).subtract({ milliseconds: 1 }).toAbsoluteString(),
+					zone
 				)
 			),
 			() => null
 		);
 	};
-	const firstDay = $derived(days === null ? null : localDay(of, str(v[a])));
+	const firstDay = $derived(days === null ? null : localDay(of, str(v[a]), zone));
 	const endDay = $derived(days === null ? null : lastDay(str(v[b])));
 	/** A period from the first unit's start to the last unit's end, as the kind stores its ends. */
 	function emit(from: string | null, to: string | null) {
 		const p = days;
 		if (p === null) return;
-		const lo = from === null ? null : fromDay(of, unitStart(from, p));
-		const hi = to === null ? null : of === 'date' ? unitEnd(to, p) : fromDay(of, unitNext(to, p));
+		const lo = from === null ? null : fromDay(of, unitStart(from, p), zone);
+		const hi = to === null ? null : of === 'date' ? unitEnd(to, p) : fromDay(of, unitNext(to, p), zone);
 		on_change(lo === null && hi === null ? null : { [a]: lo, [b]: hi });
 	}
 	const range = $derived.by((): CalendarRange => {
-		const start = days !== null ? dateValue('date', firstDay) : dateValue(of, str(v[a]));
-		const end = days !== null ? dateValue('date', endDay) : dateValue(of, str(v[b]));
+		const start = days !== null ? dateValue('date', firstDay, zone) : dateValue(of, str(v[a]), zone);
+		const end = days !== null ? dateValue('date', endDay, zone) : dateValue(of, str(v[b]), zone);
 		return start === undefined ? { start: undefined, end: undefined } : { start, end };
 	});
 	const displayKind = $derived<import('./kind.js').Kind>(
@@ -198,7 +199,7 @@ day) to move the end across days.
 	);
 	const picker = $derived(variant === 'picker' || (variant === undefined && days !== null));
 	const summary = $derived(
-		str(v[a]) === null && str(v[b]) === null ? t('select') : format(displayKind, value, { locale })
+		str(v[a]) === null && str(v[b]) === null ? t('select') : format(displayKind, value, { locale, zone })
 	);
 	type UnitRangePick =
 		| { readonly _tag: 'start'; readonly from: string | null }
@@ -209,8 +210,8 @@ day) to move the end across days.
 
 	/** Both ends as typed or picked at a time, stored as the kind stores them. */
 	function emitTimes(next: { start: DateValue | undefined; end: DateValue | undefined }) {
-		const from = dateText(of, next.start && snapHour(next.start, precision)),
-			to = dateText(of, next.end && snapHour(next.end, precision));
+		const from = dateText(of, next.start && snapHour(next.start, precision), zone),
+			to = dateText(of, next.end && snapHour(next.end, precision), zone);
 		on_change(from === null && to === null ? null : { [a]: from, [b]: to });
 	}
 
@@ -243,13 +244,13 @@ day) to move the end across days.
 	});
 
 	const zoned = (s: string | null) => {
-		const at = dateValue('instant', s);
+		const at = dateValue('instant', s, zone);
 		return at instanceof Zoned ? at : undefined;
 	};
 	/** The ends the time wheels edit, each on its own (an end with no start still shows). */
 	const ends = $derived<PeriodEnds>({ start: zoned(str(v[a])), end: zoned(str(v[b])) });
 	/** The moment the times opened: where empty ends rest. */
-	let openedAt = $state(now(getLocalTimeZone()));
+	let openedAt = $derived(now(zone));
 	/** The end whose day the calendar is picking, if any. */
 	let dayPick = $state<PeriodEnd | null>(null);
 	let dayPlaceholder = $state<DateValue | undefined>();
@@ -381,7 +382,7 @@ day) to move the end across days.
 		on_open_change={(open) => {
 			if (open) {
 				calendar.reset_pending();
-				openedAt = now(getLocalTimeZone());
+				openedAt = now(zone);
 			}
 		}}
 	>

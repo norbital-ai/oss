@@ -292,40 +292,26 @@ it.live("open_record carries the opener's contexts to the shell's sheet for that
 	})
 );
 
-it.live('an instant at hour precision snaps to :00:00 in the viewer zone', () =>
+it.live("an instant is picked, and snaps, in the workspace's zone, whatever the viewer's", () =>
 	browser(async () => {
-		const { dateText, dateValue, snapHour } = await import('../src/kinds/date-input.svelte');
-		const out = new Date(
-			required(
-				dateText(
-					'instant',
-					snapHour(required(dateValue('instant', '2026-09-24T06:37:12.345Z')), 'hour')
-				)
-			)
-		);
-		assert.deepEqual([out.getMinutes(), out.getSeconds(), out.getMilliseconds()], [0, 0, 0]);
-		assert.equal(out.getHours(), new Date('2026-09-24T06:37:12.345Z').getHours());
-		assert.equal(
-			dateText(
-				'instant',
-				snapHour(required(dateValue('instant', '2026-09-24T06:37:12.345Z')), 'minute')
-			),
-			'2026-09-24T06:37:12.345Z'
-		);
-		// an unzoned CalendarDateTime placeholder is read in the viewer zone, never null
+		const { dateText, dateValue, localDay, snapHour } = await import('../src/kinds/date-input.svelte');
+		// 14:37 in Singapore, 12:07 in India, whose hours start on the half hour of UTC
+		const at = '2026-09-24T06:37:12.345Z';
+		for (const [zone, hour, snapped] of [
+			['Asia/Singapore', 14, '2026-09-24T06:00:00.000Z'],
+			['Asia/Kolkata', 12, '2026-09-24T06:30:00.000Z']
+		] as const) {
+			const picked = required(dateValue('instant', at, zone));
+			assert.equal('hour' in picked && picked.hour, hour);
+			assert.equal(dateText('instant', snapHour(picked, 'hour'), zone), snapped);
+			assert.equal(dateText('instant', snapHour(picked, 'minute'), zone), at);
+		}
+		assert.equal(localDay('instant', '2026-09-24T17:00:00.000Z', 'Asia/Singapore'), '2026-09-25');
+		// an unzoned CalendarDateTime placeholder is read there too, never null
 		const { CalendarDateTime } = await import('@internationalized/date');
-		const typed = new Date(
-			required(dateText('instant', snapHour(new CalendarDateTime(2026, 9, 24, 14, 5), 'hour')))
-		);
-		assert.deepEqual(
-			[
-				typed.getFullYear(),
-				typed.getMonth(),
-				typed.getDate(),
-				typed.getHours(),
-				typed.getMinutes()
-			],
-			[2026, 8, 24, 14, 0]
+		assert.equal(
+			dateText('instant', snapHour(new CalendarDateTime(2026, 9, 24, 14, 5), 'hour'), 'Asia/Singapore'),
+			'2026-09-24T06:00:00.000Z'
 		);
 	})
 );

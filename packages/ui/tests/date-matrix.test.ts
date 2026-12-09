@@ -32,6 +32,7 @@ afterEach(async () => {
 	document.body.replaceChildren();
 	toasts.splice(0);
 	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
 });
 
 const show = Effect.fnUntraced(function* (
@@ -264,6 +265,21 @@ it.live('DateMatrix says in the viewer’s language why a cell is locked, held o
 it.live('DateMatrix keeps the dates in view: its own grid scrolls, under a header that stays', () =>
 	Effect.gen(function* () {
 		const reveal = vi.spyOn(HTMLElement.prototype, 'scrollIntoView');
+		/** What a box taking its size tells whoever watches it. */
+		const sized = new Map<Element, () => void>();
+		vi.stubGlobal(
+			'ResizeObserver',
+			class {
+				readonly told: () => void;
+				constructor(told: () => void) {
+					this.told = told;
+				}
+				observe(box: Element) {
+					sized.set(box, this.told);
+				}
+				disconnect() {}
+			}
+		);
 		const target = yield* show({
 			rows,
 			columns: columns.map((column, i) => ({ ...column, today: i === 1 })),
@@ -288,6 +304,9 @@ it.live('DateMatrix keeps the dates in view: its own grid scrolls, under a heade
 		const phone = element<HTMLElement>(target, '[data-matrix-mobile]');
 		const strip = element<HTMLElement>(phone, 'button[aria-pressed="true"]');
 		expect(strip.textContent).toContain('2');
+		// it is brought into view once its strip has a size: a page may show the matrix only when its rows come
+		expect(reveal).not.toHaveBeenCalled();
+		sized.get(strip)?.();
 		expect(reveal.mock.contexts).toEqual([strip]);
 		expect(element(phone, '[data-matrix-scroll]').contains(strip)).toBe(false);
 	})
