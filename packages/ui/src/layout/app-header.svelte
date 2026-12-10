@@ -68,6 +68,7 @@
 
 <script lang="ts">
 	import { watch } from '../behaviors/index.js';
+	import { modal_open } from '../behaviors/dismiss.svelte.js';
 	import Icon from '../primitives/icon/icon-wrapper.svelte';
 	import Image from '../primitives/image/image.svelte';
 	import * as Popover from '../primitives/popover/index.js';
@@ -101,6 +102,10 @@
 			if (open !== undefined) scopeOpen = open;
 		}
 	);
+	// a sheet or dialog an action opened takes the screen: the popover it was opened from gives way
+	watch(modal_open, (open) => {
+		if (open) scopeOpen = false;
+	});
 	const scrim = $derived(!compact || src != null);
 	// dark tokens for controls on the scrim. `text-foreground` too: a control that sets no colour (a picker's
 	// value, an input's text) inherits the page's computed dark text, not the scope's token

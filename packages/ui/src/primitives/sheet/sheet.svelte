@@ -241,6 +241,7 @@ and goes full screen from its header.
 		open: () => open,
 		escape: true,
 		outside: false,
+		modal: true,
 		on_dismiss: () => close()
 	});
 	// the phone drawer's grabber and header: a drag sets its height, up to the whole screen (held near the top it takes

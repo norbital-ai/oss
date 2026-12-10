@@ -49,31 +49,49 @@
 	const notices = observe(() => fuselage.observe({ read: { m: 'inbox', a: [] } }, NoticesReadAnswer));
 	const unread = $derived($notices?.unread ?? 0);
 	let open = $state(false),
-		shown = $state<'all' | NoticeGroup['source']>('all');
+		shown = $state<'all' | NoticeGroup['source']>('all'),
+		status = $state<'unread' | 'read'>('unread');
+	let scrollEl = $state<HTMLElement | null>(null);
+	const allGroups = $derived(groupNotices($notices?.rows ?? []));
 	const groups = $derived(
-		groupNotices($notices?.rows ?? []).filter((group) => shown === 'all' || group.source === shown)
+		allGroups.filter((group) => shown === 'all' || group.source === shown)
 	);
-	const unreadOf = (source: NoticeGroup['source']) => {
-		const count = ($notices?.rows ?? []).filter((row) => row.source === source && !row.read).length;
+	const countOf = (source: NoticeGroup['source']) => {
+		const rows = $notices?.rows ?? [];
+		const count = rows.filter(
+			(row) => row.source === source && (status === 'unread' ? !row.read : row.read)
+		).length;
 		return count === 0 ? {} : { count };
 	};
-	let read_open = $state(false);
 	let expanded_groups = $state<ReadonlySet<string>>(new Set());
 	let read_on_open = $state<ReadonlySet<string> | null>(null);
-	// Reading a line changes its styling now; it moves into history only on the next open.
+	const snapshotRead = (): ReadonlySet<string> | null =>
+		$notices === undefined ? null : new Set($notices.rows.filter((row) => row.read).map((row) => row.id));
+	// Reading a line changes its styling now; it moves into read history on tab switch or next open.
 	const archived = (group: NoticeGroup) => group.unread.length === 0 &&
 		group.rows.every((row) => read_on_open?.has(row.id) ?? row.read);
 	const current = $derived(groups.filter((group) => !archived(group)));
 	const history = $derived(groups.filter(archived));
+	const visible = $derived(status === 'unread' ? current : history);
 	const read_count = $derived(history.reduce((n, group) => n + group.rows.length, 0));
 	const now = $derived(open ? Date.now() : 0);
 	function opened(next: boolean): void {
 		open = next;
 		expanded_groups = new Set();
 		if (!next) return;
-		read_open = false;
 		shown = 'all';
-		read_on_open = $notices === undefined ? null : new Set($notices.rows.filter((row) => row.read).map((row) => row.id));
+		status = 'unread';
+		read_on_open = snapshotRead();
+	}
+	function setShown(next: 'all' | NoticeGroup['source']): void {
+		shown = next;
+		if (scrollEl !== null) scrollEl.scrollTop = 0;
+	}
+	function setStatus(next: 'unread' | 'read'): void {
+		status = next;
+		expanded_groups = new Set();
+		read_on_open = snapshotRead();
+		if (scrollEl !== null) scrollEl.scrollTop = 0;
 	}
 	watch(() => [open, $notices] as const, ([shown, answer]) => {
 		if (shown && read_on_open === null && answer !== undefined)
@@ -157,26 +175,16 @@
 		}
 		open = false;
 	}
-	function openGroup(rowKey: string, group: NoticeGroup, newest: NoticeRow): void {
+	function openGroup(rowKey: string, group: NoticeGroup, newest: NoticeRow, expandable: boolean): void {
 		mark_read(group.unread);
 		const target = notice_target(newest.link);
 		if (target === null) {
-			const body = newest.body ?? '';
-			if (body !== '' || group.rows.length > 1 || newest.title.length > 50)
-				toggleExpand(rowKey, group);
+			if (expandable) toggleExpand(rowKey, group);
 			return;
 		}
 		followTarget(target);
 	}
-	const rowKeys = $derived.by((): readonly string[] => {
-		const out: string[] = [];
-		for (const group of current) out.push(`new:${group.key}`);
-		if (read_count > 0) {
-			out.push('toggle:read');
-			if (read_open) for (const group of history) out.push(`read:${group.key}`);
-		}
-		return out;
-	});
+	const rowKeys = $derived(visible.map((group) => `${status}:${group.key}`));
 	const roving = create_roving_focus({
 		items: () => rowKeys,
 		orientation: 'vertical',
@@ -291,7 +299,7 @@
 					newest.title.length > 50 ||
 					group.rows.length > 1 ||
 					hasNoticeUrl(detail)}
-				<li data-notice-expanded={isExpanded ? 'true' : undefined}>
+				<li class="min-h-11" data-notice-expanded={isExpanded ? 'true' : undefined}>
 					<button
 						type="button"
 						tabindex={rov.tabindex}
@@ -300,8 +308,11 @@
 						data-notice={group.key}
 						data-notice-source={group.source}
 						data-read={!fresh}
-						onclick={() => openGroup(rowKey, group, newest)}
-						class="min-h-11 w-full px-3 py-2 text-left outline-none hover:bg-accent focus-visible:bg-accent"
+						onclick={() => openGroup(rowKey, group, newest, expandable)}
+						class={cn(
+							'block w-full px-3 pt-2 text-left outline-none hover:bg-accent focus-visible:bg-accent',
+							isExpanded ? 'pb-0.5' : expandable || target?.label !== undefined ? 'pb-1' : 'pb-2'
+						)}
 					>
 						<Inline as="span" gap="xs" align="start">
 							<span
@@ -311,9 +322,9 @@
 							<span
 								title={newest.title}
 								class={cn(
-									'min-w-0 flex-1 text-xs break-words',
+									'min-w-0 flex-1 text-xs font-medium break-words',
 									!isExpanded && 'line-clamp-2',
-									fresh ? 'font-medium' : 'text-muted-foreground'
+									fresh ? 'text-foreground' : 'text-muted-foreground'
 								)}>{newest.title}</span
 							>
 							<Badge
@@ -332,7 +343,7 @@
 							>{/if}
 					</button>
 					{#if isExpanded}
-						<div class="space-y-2 px-3 pb-2.5 pl-5.5 text-tiny" data-notice-detail>
+						<div class="space-y-2 px-3 pb-2 pl-5.5 text-tiny" data-notice-detail>
 							{#if newest.body}
 								<p class="whitespace-pre-wrap break-words text-foreground/90">
 									{@render linkedText(newest.body, group)}
@@ -462,7 +473,7 @@
 		align={header || expanded ? 'end' : 'start'}
 		side_offset={8}
 		collision_padding={8}
-		class="w-96 max-w-[calc(100vw-1rem)] p-0"
+		class="flex h-[min(28rem,calc(100dvh-6rem))] w-[28rem] max-w-[calc(100vw-1rem)] flex-col overflow-hidden p-0"
 		on_open_auto_focus={(event) => {
 			const first = rowKeys[0];
 			if (first === undefined) return;
@@ -470,66 +481,77 @@
 			void tick().then(() => roving.focus(first));
 		}}
 	>
-		<Inline justify="between" gap="sm" class="min-h-12 border-b px-3 py-2">
-			<p class="text-xs font-medium">
-				{t('Notifications')}{#if unread > 0}<span class="ml-1.5 font-normal text-muted-foreground"
-						>{unread}</span
-					>{/if}
+		<div class="flex shrink-0 flex-nowrap items-center gap-1.5 border-b px-3 py-2">
+			<p class="shrink-0 text-xs font-medium">
+				{t('Notifications')}<span
+					class="ml-1 inline-block min-w-[2ch] font-normal text-muted-foreground tabular-nums"
+					>{unread > 0 ? unread : ''}</span
+				>
 			</p>
-			{#if unread > 0}
+			<SegmentedControl
+				label={t('Show notifications')}
+				class="flex-nowrap [&_button]:h-6 [&_button]:gap-1 [&_button]:px-1.5 [&_button]:text-tiny"
+				options={[
+					{ value: 'all', label: t('All') },
+					{ value: 'app', label: t('Business'), ...countOf('app') },
+					{ value: 'workspace', label: t('System'), ...countOf('workspace') }
+				]}
+				value={shown}
+				on_change={setShown}
+			/>
+			<div class="ml-auto flex shrink-0 items-center gap-1">
+				<SegmentedControl
+					label={t('Read status')}
+					icon_only
+					class="flex-nowrap [&_button]:h-6 [&_button]:min-w-6 [&_button]:px-1"
+					options={[
+						{ value: 'unread', label: t('Unread'), icon: 'lucide:mail' },
+						{ value: 'read', label: t('Read'), icon: 'lucide:mail-open' }
+					]}
+					value={status}
+					on_change={setStatus}
+				/>
 				<Button
 					type="button"
 					variant="ghost"
-					class="px-2 text-tiny"
-					onclick={mark_all_read}>{t('Mark all read')}</Button
+					size="icon"
+					class="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+					hint={t('Mark all read')}
+					aria-label={t('Mark all read')}
+					disabled={unread === 0}
+					onclick={mark_all_read}
 				>
-			{/if}
-		</Inline>
-		{#if ($notices?.rows.length ?? 0) > 0}
-			<SegmentedControl
-				label={t('Show notifications')}
-				class="mx-3 my-2"
-				options={[
-					{ value: 'all', label: t('All') },
-					{ value: 'app', label: t('Business'), ...unreadOf('app') },
-					{ value: 'workspace', label: t('System'), ...unreadOf('workspace') }
-				]}
-				value={shown}
-				on_change={(next) => (shown = next)}
-			/>
-		{/if}
+					<Icon name="lucide:check-check" class="size-3.5" />
+				</Button>
+			</div>
+		</div>
 		{#if notices.error !== undefined || actionError !== null}<p
-				class="border-b px-3 py-2 text-tiny text-destructive"
+				class="shrink-0 border-b px-3 py-2 text-tiny text-destructive"
 				role="alert"
 			>
 				{notices.error?.message ?? actionError}
 			</p>{/if}
-		<Scroll name={t('Notifications')} class="max-h-[min(24rem,calc(100dvh-8rem))]" fade={false}>
+		<Scroll
+			bind:ref={scrollEl}
+			size="fill"
+			name={t('Notifications')}
+			fade={false}
+		>
 			{#if $notices === undefined && notices.error === undefined}
-				<div role="status" aria-busy="true" class="grid min-h-40 place-items-center px-3 py-8 text-tiny text-muted-foreground">
+				<div role="status" aria-busy="true" class="grid h-full min-h-40 place-items-center px-3 py-8 text-tiny text-muted-foreground">
 					<span class="inline-flex items-center gap-2"><Spinner class="size-3.5" />{t('Loading…')}</span>
 				</div>
 			{:else if $notices !== undefined}
 				<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-				<div role="group" aria-keyshortcuts="j k u" onkeydown={onListKey}>
-					{#if current.length === 0}
-						<Stack align="center" justify="center" gap="xs" class="min-h-40 px-4 py-8 text-center" data-notice-empty>
+				<div role="group" aria-keyshortcuts="j k u" class="flex min-h-full flex-col" onkeydown={onListKey}>
+					{#if visible.length === 0}
+						<Stack align="center" justify="center" gap="xs" class="min-h-40 flex-1 px-4 py-8 text-center" data-notice-empty>
 							<Icon name="lucide:inbox" class="mb-1 size-6 text-muted-foreground" />
-							<p class="text-sm font-medium">{shown !== 'all' ? t('Nothing new here') : unread > 0 ? t('No recent unread notifications') : read_count > 0 ? t('You’re all caught up') : t('No notifications yet')}</p>
-							<p class="max-w-64 text-xs text-muted-foreground">{shown === 'all' && unread > 0 ? t('Older notifications are still included in your unread count.') : t('New notifications will appear here.')}</p>
+							<p class="text-sm font-medium">{status === 'read' ? t('No read notifications') : shown !== 'all' ? t('Nothing new here') : unread > 0 ? t('No recent unread notifications') : read_count > 0 ? t('You’re all caught up') : t('No notifications yet')}</p>
+							<p class="max-w-64 text-xs text-muted-foreground">{status === 'read' ? t('Notifications you read will appear here.') : shown === 'all' && unread > 0 ? t('Older notifications are still included in your unread count.') : t('New notifications will appear here.')}</p>
 						</Stack>
 					{:else}
-						{@render section(current, 'new')}
-					{/if}
-					{#if read_count > 0}
-						{@const readToggle = roving.item_attrs('toggle:read')}
-						<details class="group/read border-t" open={read_open} ontoggle={(event) => read_open = event.currentTarget.open}>
-							<summary tabindex={readToggle.tabindex} onfocus={readToggle.onfocus} {@attach roving.item('toggle:read')} data-notice-toggle class="flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 py-2 text-xs text-muted-foreground outline-none hover:bg-accent focus-visible:bg-accent [&::-webkit-details-marker]:hidden">
-								<Icon name="lucide:chevron-right" class="size-3.5 shrink-0 transition-transform group-open/read:rotate-90 motion-reduce:transition-none" />
-								<span class="flex-1 font-medium">{t('Read')}</span><span class="tabular-nums">{read_count}</span>
-							</summary>
-							{#if read_open}{@render section(history, 'read')}{/if}
-						</details>
+						{@render section(visible, status)}
 					{/if}
 				</div>
 			{/if}

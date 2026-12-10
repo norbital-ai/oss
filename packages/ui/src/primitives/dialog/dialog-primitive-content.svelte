@@ -57,6 +57,7 @@
 		open: () => open,
 		escape: () => escape_keydown_behavior !== 'ignore',
 		outside: () => interact_outside_behavior !== 'ignore',
+		modal: true,
 		on_dismiss: (reason, event) => {
 			if (reason === 'escape' && event instanceof KeyboardEvent) {
 				on_escape_keydown?.(event);

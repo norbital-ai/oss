@@ -465,6 +465,10 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Key name': '密钥名称',
 	'Nothing new here': '这里没有新内容',
 	'Show notifications': '筛选通知',
+	'Read status': '已读状态',
+	Unread: '未读',
+	'No read notifications': '暂无已读通知',
+	'Notifications you read will appear here.': '已读通知会显示在此处。',
 	Business: '业务',
 	'Keys for programmatic access. A new key is shown once.':
 		'用于程序访问的密钥。新密钥仅显示一次。',

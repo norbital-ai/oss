@@ -171,6 +171,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	import { actOutcome, notify } from '../actions/outcome.js';
 	import ApprovalControls from '../approval/ApprovalControls.svelte';
 	import ApprovalPanel from '../approval/ApprovalPanel.svelte';
+	import ChangedFields from '../approval/ChangedFields.svelte';
+	import { changed_refs } from '../approval/changed.svelte.js';
 	import { approvalOf, lockText } from '../approval/row.js';
 	import { matchesLock } from './lock.js';
 	import EmptyState from '../primitives/empty-state/EmptyState.svelte';
@@ -639,6 +641,15 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	);
 	const approvalId = $derived(submittedId ?? openRequest?.id ?? requests.current?.[0]?.id ?? null);
 	const pending_approval = $derived(openRequest !== null);
+	// what the open request changed on this record: the body shows the record as it now stands, so the change leads it
+	const requestedChanges = $derived(
+		shownPast !== null
+			? []
+			: (openRequest?.records ?? []).filter(
+					(r) => r.model === of && r.id === id && (r.changes?.length ?? 0) > 0
+				)
+	);
+	const changedRef = changed_refs(() => ctx, () => requestedChanges);
 	// the badge: the requests once they are read (a decision refetches them), the row's `$approval` only until then
 	const openState = $derived(
 		requests.current === undefined
@@ -1156,7 +1167,11 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 					? row['$label']
 					: exposure?.record_label !== undefined && row !== null
 						? recordText(exposure, { ...row, ...related?.current })
-						: shownAs(exposure?.label ?? []) || row?.id || goneRequest?.label || id || ''
+						: shownAs(exposure?.label ?? []) ||
+							row?.id ||
+							// a removed record its request never named reads as its model, never as its id
+							(goneRequest === null ? id : (goneRequest.label ?? singular(fuselage, of))) ||
+							''
 				: '')
 	);
 	const subline = $derived(
@@ -1627,6 +1642,13 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		class="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto [overflow-wrap:break-word]"
 		data-record-body
 	>
+		{#each requestedChanges as r (r.id)}<div
+				class="border-tone-warning-border bg-tone-warning-bg mb-4 flex flex-none flex-col gap-1 rounded-control border px-3 py-2"
+				data-requested-change
+			>
+				<p class="text-label">{msg(fuselage, 'approval.change')}</p>
+				<ChangedFields {ctx} model={of} changes={r.changes ?? []} refOf={changedRef} />
+			</div>{/each}
 		<!-- Keep a non-null view available to authored cleanup during teardown. -->
 		{#if children && view}
 			{#each view === null ? [] : [view] as readyView}

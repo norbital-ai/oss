@@ -19,12 +19,14 @@ export type DismissOptions = {
 	outside?: boolean | (() => boolean);
 	/** Extra elements treated as inside (e.g. an anchor trigger button). */
 	ignore?: () => readonly (Element | null | undefined)[];
+	/** A sheet or dialog: what was open before it gives way (default `false`). */
+	modal?: boolean;
 };
 
 /** Return value of `create_dismiss`. */
 export type DismissLayer = ReturnType<typeof create_dismiss>;
 
-type LayerEntry = { readonly id: symbol };
+type LayerEntry = { readonly id: symbol; readonly modal: boolean };
 
 let stack = $state.raw<readonly LayerEntry[]>([]);
 
@@ -37,12 +39,15 @@ function popLayer(entry: LayerEntry): void {
 	stack = stack.filter((item) => item.id !== entry.id);
 }
 
+/** Whether a sheet or dialog is open. */
+export const modal_open = (): boolean => stack.some((item) => item.modal);
+
 /**
  * Headless LIFO overlay dismissal behavior. Attach `surface` to the floating/dialog element so
  * nested overlays dismiss one layer at a time on Escape or outside click.
  */
 export function create_dismiss(options: DismissOptions) {
-	const entry: LayerEntry = { id: Symbol('dismiss-layer') };
+	const entry: LayerEntry = { id: Symbol('dismiss-layer'), modal: options.modal === true };
 	let surfaceEl: HTMLElement | null = null;
 
 	const depth = $derived(stack.findIndex((item) => item.id === entry.id));

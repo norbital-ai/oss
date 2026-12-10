@@ -35,9 +35,8 @@ reason and confirm.
 	import type { TimelineEntry } from '../timeline/timeline.js';
 	import Table from '../table/Table.svelte';
 	import Badge from '../primitives/badge/badge.svelte';
-	import Value from '../cell/Value.svelte';
-	import { label_read, type Ref } from '../relations/read-light.js';
-	import { recordText } from '../kinds/record-text.js';
+	import ChangedFields from './ChangedFields.svelte';
+	import { changed_refs } from './changed.svelte.js';
 
 	let { ctx, requests, on_outcome }: ApprovalPanelProps = $props();
 	const fuselage = $derived(fuselage_of(ctx));
@@ -193,41 +192,7 @@ reason and confirm.
 		update: 'border-tone-warning-border bg-tone-warning-bg text-tone-warning-text',
 		delete: 'border-destructive/30 text-destructive'
 	};
-	/** A changed field's relation target, when it has one. */
-	const targetOf = (model: string, field: string) => {
-		const targets = catalog?.[model]?.relations?.[field]?.targets ?? [];
-		return targets.length === 1 ? targets[0] : undefined;
-	};
-	// the changed relations' targets, before and after, labelled in one read
-	const changedRefs = $derived.by(() => {
-		const ids = new Map<string, Set<string>>();
-		for (const r of held)
-			for (const c of r.changes ?? []) {
-				const target = targetOf(r.model, c.field);
-				if (target === undefined) continue;
-				const set = ids.get(target) ?? new Set<string>();
-				for (const value of [c.before, c.after]) if (typeof value === 'string') set.add(value);
-				ids.set(target, set);
-			}
-		return [...ids].filter(([, set]) => set.size > 0);
-	});
-	const refLabels = $derived(
-		changedRefs.length === 0
-			? null
-			: fuselage.query(
-					Object.fromEntries(
-						changedRefs.flatMap(([target, ids]) =>
-							Object.entries(label_read(catalog, target, { where: { id: { in: [...ids] } }, limit: ids.size }))
-						)
-					)
-				)
-	);
-	const refOf = (model: string, field: string, value: unknown): Ref | undefined => {
-		const target = targetOf(model, field);
-		if (target === undefined || typeof value !== 'string') return undefined;
-		const hit = refLabels?.current?.[target]?.rows.find((row) => row.id === value);
-		return hit === undefined ? undefined : { of: target, text: recordText(catalog?.[target], hit) || value };
-	};
+	const refOf = changed_refs(() => ctx, () => held);
 	const heldColumns = (model: string) => [
 		{ field: 'id', label: msg(fuselage, 'approval.change'), cell: heldChange },
 		...Object.keys(catalog?.[model]?.fields ?? {}).filter((field) => field !== 'id')
@@ -243,19 +208,7 @@ reason and confirm.
 	{@const r = typeof value === 'string' ? heldById.get(value) : undefined}
 	{#if r !== undefined}<div class="flex min-w-0 flex-col items-start gap-1" data-held-op={r.op}>
 			<Badge variant="outline" class={OP_TONE[r.op]}>{opText(fuselage, r.op)}</Badge>
-			{#each r.changes ?? [] as c (c.field)}{@const kind = catalog?.[r.model]?.fields[c.field]}<span
-					class="flex min-w-0 flex-wrap items-center gap-1 text-xs"
-					data-changed={c.field}
-				>
-					<span class="text-muted-foreground">{label(fuselage, r.model, c.field)}</span>
-					<span class="text-muted-foreground line-through" data-before
-						><Value {ctx} value={c.before} {kind} ref={refOf(r.model, c.field, c.before)} name={c.field} dense link={false} /></span
-					>
-					<Glyph name="right" class="size-3 shrink-0" />
-					<span data-after
-						><Value {ctx} value={c.after} {kind} ref={refOf(r.model, c.field, c.after)} name={c.field} dense link={false} /></span
-					>
-				</span>{/each}
+			<ChangedFields {ctx} model={r.model} changes={r.changes ?? []} {refOf} />
 		</div>{/if}
 {/snippet}
 

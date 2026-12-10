@@ -1360,6 +1360,11 @@ it.live('a record its rejected create removed keeps its label, its outcome and n
 			textOf(element<HTMLElement>(target, '[data-view=approval-history] [data-action=reject]')),
 			/Rejected · Sam.*Already on file/s
 		);
+		// one its request never named reads as its model, never as its id
+		const unnamed = await show(null, catalog, undefined, undefined, [
+			{ id: 'gone', action: 'create', status: 'Rejected', records: [{ model: 'jobs', id: 'j1', op: 'create' }] }
+		]);
+		assert.equal(textOf(element<HTMLElement>(unnamed.target, '[data-record-head] h2')).trim(), 'Job');
 	})
 );
 it.live('the approval badge says "Changes requested" in words and follows the live row, not stale capabilities', () =>
@@ -1378,6 +1383,19 @@ it.live('the approval badge says "Changes requested" in words and follows the li
 			[{ id: 'withdrawn', status: 'Withdrawn' }]
 		);
 		assert.equal(withdrawn.target.querySelector('[data-view=approval-badge]'), null);
+	})
+);
+it.live('a held change shows what it was and what it is asked to become; a decided one no longer does', () =>
+	browser(async () => {
+		const records: ApprovalView['records'] = [
+			{ model: 'jobs', id: 'j1', op: 'update', changes: [{ field: 'crew', before: 'A', after: 'B' }] }
+		];
+		const held = await show(LIVE, catalog, undefined, undefined, [{ id: 'held', records }]);
+		const change = element<HTMLElement>(held.target, '[data-requested-change] [data-changed=crew]');
+		assert.equal(textOf(element<HTMLElement>(change, '[data-before]')).trim(), 'A');
+		assert.equal(textOf(element<HTMLElement>(change, '[data-after]')).trim(), 'B');
+		const decided = await show(LIVE, catalog, undefined, undefined, [{ id: 'decided', status: 'Approved', records }]);
+		assert.equal(decided.target.querySelector('[data-requested-change]'), null);
 	})
 );
 it.live('blank text reads as the one empty "—"', () =>
