@@ -463,6 +463,9 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	Invite: '邀请',
 	'Issue key': '签发密钥',
 	'Key name': '密钥名称',
+	'Nothing new here': '这里没有新内容',
+	'Show notifications': '筛选通知',
+	Business: '业务',
 	'Keys for programmatic access. A new key is shown once.':
 		'用于程序访问的密钥。新密钥仅显示一次。',
 	'Last seen': '最后活动',

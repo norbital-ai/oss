@@ -1,10 +1,10 @@
-// What the bell does with a member's notices. Attention is what it spends, so it answers "does this need me?" for the
-// reader: what the workspace's apps tell them comes first, everything about one record reads as one line, and what the
-// platform running the workspace says waits in a section of its own.
+// What the bell does with a member's notices: everything one speaker says about one record reads as one line, and each
+// line names its speaker, the workspace's apps (business) or the platform running it (system).
 import type { NoticeLink, NoticeRow } from '../protocol/schema.ts';
 
 export type NoticeGroup = {
 	readonly key: string;
+	readonly source: NoticeRow['source'];
 	/** Newest first. */
 	readonly rows: readonly NoticeRow[];
 	readonly unread: readonly string[];
@@ -15,18 +15,21 @@ const linkKey = (link: NoticeLink | null, id: string): string => {
 	if ('path' in link) return `path:${link.path}`;
 	return `url:${link.url}`;
 };
-const grouped = (rows: readonly NoticeRow[]): readonly NoticeGroup[] => {
-	const groups = new Map<string, NoticeRow[]>();
-	for (const row of rows) {
-		const key = linkKey(row.link, row.id);
-		groups.set(key, [...(groups.get(key) ?? []), row]);
-	}
-	return [...groups].map(([key, rows]) => ({
-		key,
-		rows,
-		unread: rows.filter((row) => !row.read).map((row) => row.id)
-	}));
-};
+/** `rows` newest first, as the inbox answers them: the lines keep that order by their newest notice. */
+export const groupNotices = (rows: readonly NoticeRow[]): readonly NoticeGroup[] =>
+	[...Map.groupBy(rows, (row) => `${row.source}:${linkKey(row.link, row.id)}`)].flatMap(
+		([key, rows]) =>
+			rows[0] === undefined
+				? []
+				: [
+						{
+							key,
+							source: rows[0].source,
+							rows,
+							unread: rows.filter((row) => !row.read).map((row) => row.id)
+						}
+					]
+	);
 
 export type NoticeSegment =
 	| { readonly kind: 'text'; readonly text: string }
@@ -56,11 +59,6 @@ export const noticeSegments = (text: string): readonly NoticeSegment[] => {
 };
 
 export const hasNoticeUrl = (text: string): boolean => INLINE_URL_TEST.test(text);
-/** `rows` newest first, as the inbox answers them: each list keeps that order by its newest notice. */
-export const sortNotices = (rows: readonly NoticeRow[]) => ({
-	forYou: grouped(rows.filter((row) => row.source === 'app')),
-	workspace: grouped(rows.filter((row) => row.source === 'workspace'))
-});
 
 const MINUTE = 60_000,
 	HOUR = 60 * MINUTE,

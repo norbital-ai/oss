@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasNoticeUrl, noticeAge, noticeSegments, sortNotices } from '../src/shell/notices.ts';
+import { groupNotices, hasNoticeUrl, noticeAge, noticeSegments } from '../src/shell/notices.ts';
 import { notice_path, notice_target, notice_url } from '../src/protocol/wire.ts';
 import type { NoticeRow } from '../src/protocol/schema.ts';
 
@@ -15,36 +15,41 @@ const notice = (id: string, fields: Partial<NoticeRow> = {}): NoticeRow => ({
 });
 const order = { model: 'orders', id: '1' };
 
-describe('the bell’s sorting', () => {
-	it('keeps what the platform says apart from what the workspace’s apps do, by who speaks and not by its id', () => {
-		const { forYou, workspace } = sortNotices([
-			notice('merged', { source: 'workspace' }),
-			notice('event:assigned')
+describe('the bell’s lines', () => {
+	it('keep the order they came in, each naming who speaks, the platform or the workspace’s apps', () => {
+		const groups = groupNotices([
+			notice('merged', { source: 'workspace', link: order }),
+			notice('event:assigned', { link: order })
 		]);
-		expect(forYou.map((group) => group.key)).toEqual(['event:assigned']);
-		expect(workspace.map((group) => group.key)).toEqual(['merged']);
+		expect(groups.map((group) => [group.key, group.source])).toEqual([
+			['workspace:orders/1', 'workspace'],
+			['app:orders/1', 'app']
+		]);
 	});
-	it('reads every notice about one record as one line, newest on top, in place of its newest', () => {
-		const { forYou } = sortNotices([
+	it('read every notice about one record as one line, newest on top, in place of its newest', () => {
+		const groups = groupNotices([
 			notice('newer', { link: order }),
 			notice('other'),
 			notice('older', { link: order, read: true })
 		]);
-		expect(forYou.map((group) => group.key)).toEqual(['orders/1', 'other']);
-		expect(forYou[0]?.rows.map((row) => row.id)).toEqual(['newer', 'older']);
-		expect(forYou[0]?.unread).toEqual(['newer']);
+		expect(groups.map((group) => group.key)).toEqual(['app:orders/1', 'app:other']);
+		expect(groups[0]?.rows.map((row) => row.id)).toEqual(['newer', 'older']);
+		expect(groups[0]?.unread).toEqual(['newer']);
 	});
-	it('never merges notices that name no record', () => {
-		expect(sortNotices([notice('a'), notice('b')]).forYou).toHaveLength(2);
+	it('never merge notices that name no record', () => {
+		expect(groupNotices([notice('a'), notice('b')])).toHaveLength(2);
 	});
-	it('groups notices that share a workspace path or external url', () => {
-		const { forYou } = sortNotices([
+	it('group notices that share a workspace path or external url', () => {
+		const groups = groupNotices([
 			notice('p2', { link: { path: '/?agent=c1', label: 'Open conversation' } }),
 			notice('p1', { link: { path: '/?agent=c1' } }),
 			notice('u1', { link: { url: 'https://example.org/docs', label: 'Docs' } })
 		]);
-		expect(forYou.map((g) => g.key)).toEqual(['path:/?agent=c1', 'url:https://example.org/docs']);
-		expect(forYou[0]?.rows.map((r) => r.id)).toEqual(['p2', 'p1']);
+		expect(groups.map((g) => g.key)).toEqual([
+			'app:path:/?agent=c1',
+			'app:url:https://example.org/docs'
+		]);
+		expect(groups[0]?.rows.map((r) => r.id)).toEqual(['p2', 'p1']);
 	});
 });
 describe('notice links and inline URL parsing', () => {

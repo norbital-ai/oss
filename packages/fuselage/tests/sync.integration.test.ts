@@ -1166,7 +1166,7 @@ describe('durable model sync', () => {
 				expect(yield* names()).toEqual(['Batch A', 'Batch B', 'Batch C']);
 				expect((yield* updates()).map((row) => row.status)).toEqual(['failed', 'failed', 'failed']);
 				// one notice to the writer per refused row
-				expect(yield* notices('Sync refused a change')).toBe(3);
+				expect(yield* notices('Your change was refused')).toBe(3);
 			})
 		)
 	);
@@ -1233,7 +1233,7 @@ describe('durable model sync', () => {
 				expect(settled.map((row) => row.status)).toEqual(['dead', 'dead', 'dead']);
 				expect(new Set(settled.map((row) => row.message)).size).toBe(1);
 				expect(settled[0]?.message).toEqual(expect.any(String));
-				expect(yield* notices('Sync refused a change')).toBe(0);
+				expect(yield* notices('Your change was refused')).toBe(3);
 			})
 		)
 	);
@@ -1252,7 +1252,7 @@ describe('durable model sync', () => {
 				expect(rollbacks.n).toBe(1);
 				expect(yield* names()).toEqual(['Single']);
 				expect((yield* updates()).map((update) => update.status)).toEqual(['failed']);
-				expect(yield* notices('Sync refused a change')).toBe(1);
+				expect(yield* notices('Your change was refused')).toBe(1);
 			})
 		)
 	);

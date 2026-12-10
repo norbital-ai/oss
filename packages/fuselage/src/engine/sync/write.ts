@@ -25,6 +25,7 @@ import { enqueueReplicas, SYNC_DELIVER } from './outbox.ts';
 import { replaceVersionSql } from './version.ts';
 
 const ATTEMPTS = 8;
+const REFUSED = 'Your change was refused';
 const IDENTITY_CONFLICT = 'The remote identity changed while this delivery was in flight.';
 const DELIVERY_BATCH = 32;
 const DELIVERY_CONNECTIONS = 4;
@@ -156,7 +157,13 @@ const BatchWriteResult = Schema.Union([Schema.Undefined, Schema.Null, Schema.Arr
 type DeliverySettlement = { readonly row: Outbox } & (
 	| { readonly status: 'acked'; readonly result: typeof Ack.Type }
 	| { readonly status: 'queued'; readonly at: string; readonly message: string }
-	| { readonly status: 'dead' | 'skipped'; readonly message: string; readonly notify?: false }
+	| {
+			readonly status: 'dead' | 'skipped';
+			readonly message: string;
+			readonly notify?: false;
+			/** The other side answered no; otherwise the change never reached it. */
+			readonly refused?: true;
+	  }
 );
 
 export function makeDeliver(e: SyncEngine) {
@@ -267,10 +274,12 @@ export function makeDeliver(e: SyncEngine) {
 		for (const [index, result] of results.entries()) {
 			if (result.row.writer === null || (result.status !== 'acked' && result.status !== 'dead' && result.status !== 'skipped')
 				|| ((result.status === 'dead' || result.status === 'skipped') && result.notify === false)) continue;
-			const r = result.row;
+			const r = result.row, refused = result.status === 'dead' && result.refused === true;
 			noticeInsert(c, `sync_failure_${index}`, [{
 				id: `sync:${r.id}`, to: [{ user: r.writer }], via: [],
-				title: result.status === 'skipped' ? 'Sync refused a change' : 'Sync needs attention',
+				// a refusal is about the writer's own record; a change that never got there is the platform's trouble
+				source: refused ? 'app' : 'workspace',
+				title: refused ? REFUSED : 'Your change could not be sent',
 				body: result.status === 'acked' ? IDENTITY_CONFLICT : result.message, link: { model: r.model, id: r.record },
 				once: `sync:${r.id}`, attachments: []
 			}], now, `EXISTS (SELECT 1 FROM settled WHERE id = ${c.p(r.id)}::uuid
@@ -392,7 +401,7 @@ export function makeDeliver(e: SyncEngine) {
 								id: `sync:${r.id}`,
 								to: [{ user: r.writer }],
 								via: [],
-								title: 'Sync refused a change',
+								title: REFUSED,
 								body: message,
 								link: { model: r.model, id: r.record },
 								once: `sync:${r.id}`,
@@ -508,7 +517,7 @@ export function makeDeliver(e: SyncEngine) {
 			}
 			const undone = sql ? [] : rows.filter((r) => !r.preserve_local);
 			for (const r of rows)
-				if (!undone.includes(r)) pending.set(r.id, { row: r, status: 'dead', message: error.message });
+				if (!undone.includes(r)) pending.set(r.id, { row: r, status: 'dead', message: error.message, refused: true });
 			if (undone.length === 0) return;
 			// Earlier acknowledgements must be committed before a refusal plans its rollback.
 			yield* flush;
@@ -517,7 +526,9 @@ export function makeDeliver(e: SyncEngine) {
 				// a claim lost since leaves the rest to dead letter: never a partial rollback
 				if (current.length === undone.length && (yield* refuse(current, error.message)))
 					for (const r of current) owned.delete(r.id);
-				else for (const r of current) pending.set(r.id, { row: r, status: 'dead', message: error.message });
+				else
+					for (const r of current)
+						pending.set(r.id, { row: r, status: 'dead', message: error.message, refused: true });
 			}));
 		});
 		const attemptBatch = Effect.fn('Syncs.writeBatch')(function* (group: readonly Outbox[]) {

@@ -1,6 +1,6 @@
 {
 	"name": "@norbital-ai/fuselage-server",
-	"version": "0.0.32",
+	"version": "0.0.33",
 	"description": "An example untethered Fuselage host: one workspace artifact served on its own facility adapters.",
 	"type": "module",
 	"sideEffects": false,

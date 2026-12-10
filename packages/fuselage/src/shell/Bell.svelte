@@ -1,6 +1,7 @@
 <!--
 	The sidebar's notification bell: the unread count on the bell and the installed
-	app's badge, and a popover of the member's notices, sorted so the reader need not (`notices.ts`). The live inbox
+	app's badge, and a popover of the member's notices, each naming who speaks, business or system, and narrowed to
+	either (`notices.ts`). The live inbox
 	refreshes the full unread count independently of the displayed page. Opening a line marks it read and follows its
 	link. In the list, j/k or the arrows move and u marks the line read.
 -->
@@ -10,14 +11,14 @@
 	import { getContext, tick } from 'svelte';
 	import { create_roving_focus, watch } from '@norbital-ai/ui/behaviors';
 	import { SOUNDS, noticeArrivals, type Sounds } from './sounds.ts';
-	import { Button, Icon, Popover, Spinner, cn } from '@norbital-ai/ui';
+	import { Badge, Button, Icon, Popover, SegmentedControl, Spinner, cn } from '@norbital-ai/ui';
 	import { Imposter, Inline, Scroll, Stack } from '@norbital-ai/ui/layout';
 	import { notice_target } from '../protocol/wire.ts';
 	import {
+		groupNotices,
 		hasNoticeUrl,
 		noticeAge,
 		noticeSegments,
-		sortNotices,
 		type NoticeGroup
 	} from './notices.ts';
 	import type { NoticeRow } from '../protocol/schema.ts';
@@ -46,30 +47,32 @@
 
 	// svelte-ignore state_referenced_locally
 	const notices = observe(() => fuselage.observe({ read: { m: 'inbox', a: [] } }, NoticesReadAnswer));
-	const sorted = $derived(sortNotices($notices?.rows ?? []));
 	const unread = $derived($notices?.unread ?? 0);
 	let open = $state(false),
-		showWorkspace = $state(false);
+		shown = $state<'all' | NoticeGroup['source']>('all');
+	const groups = $derived(
+		groupNotices($notices?.rows ?? []).filter((group) => shown === 'all' || group.source === shown)
+	);
+	const unreadOf = (source: NoticeGroup['source']) => {
+		const count = ($notices?.rows ?? []).filter((row) => row.source === source && !row.read).length;
+		return count === 0 ? {} : { count };
+	};
 	let read_open = $state(false);
 	let expanded_groups = $state<ReadonlySet<string>>(new Set());
 	let read_on_open = $state<ReadonlySet<string> | null>(null);
 	// Reading a line changes its styling now; it moves into history only on the next open.
 	const archived = (group: NoticeGroup) => group.unread.length === 0 &&
 		group.rows.every((row) => read_on_open?.has(row.id) ?? row.read);
-	const for_you = $derived(sorted.forYou.filter((group) => !archived(group)));
-	const workspace = $derived(sorted.workspace.filter((group) => !archived(group)));
-	const read_for_you = $derived(sorted.forYou.filter(archived));
-	const read_workspace = $derived(sorted.workspace.filter(archived));
-	const read_count = $derived([...read_for_you, ...read_workspace].reduce((n, group) => n + group.rows.length, 0));
-	const workspaceShown = $derived(showWorkspace || for_you.length === 0);
+	const current = $derived(groups.filter((group) => !archived(group)));
+	const history = $derived(groups.filter(archived));
+	const read_count = $derived(history.reduce((n, group) => n + group.rows.length, 0));
 	const now = $derived(open ? Date.now() : 0);
-	const workspaceUnread = $derived(workspace.reduce((count, group) => count + group.unread.length, 0));
 	function opened(next: boolean): void {
 		open = next;
 		expanded_groups = new Set();
 		if (!next) return;
 		read_open = false;
-		showWorkspace = false;
+		shown = 'all';
 		read_on_open = $notices === undefined ? null : new Set($notices.rows.filter((row) => row.read).map((row) => row.id));
 	}
 	watch(() => [open, $notices] as const, ([shown, answer]) => {
@@ -167,23 +170,10 @@
 	}
 	const rowKeys = $derived.by((): readonly string[] => {
 		const out: string[] = [];
-		if (for_you.length + workspace.length > 0) {
-			for (const g of for_you) if (g.rows[0] !== undefined) out.push(`personal:${g.key}`);
-			if (workspace.length > 0) {
-				if (for_you.length > 0) out.push('toggle:workspace');
-				if (workspaceShown) {
-					for (const g of workspace) if (g.rows[0] !== undefined) out.push(`workspace:${g.key}`);
-				}
-			}
-		}
+		for (const group of current) out.push(`new:${group.key}`);
 		if (read_count > 0) {
 			out.push('toggle:read');
-			if (read_open) {
-				for (const g of read_for_you)
-					if (g.rows[0] !== undefined) out.push(`read-personal:${g.key}`);
-				for (const g of read_workspace)
-					if (g.rows[0] !== undefined) out.push(`read-workspace:${g.key}`);
-			}
+			if (read_open) for (const group of history) out.push(`read:${group.key}`);
 		}
 		return out;
 	});
@@ -207,14 +197,8 @@
 		if (event.key === 'u') {
 			const active = roving.active;
 			if (active === undefined) return;
-			const sep = active.indexOf(':');
-			const kind = sep > 0 ? active.slice(0, sep) : '';
-			const key = sep > 0 ? active.slice(sep + 1) : '';
-			if (kind === 'personal' || kind === 'read-personal') {
-				mark_read(sorted.forYou.find((group) => group.key === key)?.unread ?? []);
-			} else if (kind === 'workspace' || kind === 'read-workspace') {
-				mark_read(sorted.workspace.find((group) => group.key === key)?.unread ?? []);
-			}
+			const key = active.slice(active.indexOf(':') + 1);
+			mark_read(groups.find((group) => group.key === key)?.unread ?? []);
 			return;
 		}
 		roving.root_attrs().onkeydown(event);
@@ -286,7 +270,7 @@
 	{/each}
 {/snippet}
 
-{#snippet section(groups: readonly NoticeGroup[], scope: 'personal' | 'workspace', prefix: string)}
+{#snippet section(groups: readonly NoticeGroup[], prefix: string)}
 	<Stack as="ul" gap="none" divided>
 		{#each groups as group (group.key)}
 			{@const newest = group.rows[0]}
@@ -314,7 +298,7 @@
 						onfocus={rov.onfocus}
 						{@attach roving.item(rowKey)}
 						data-notice={group.key}
-						data-notice-scope={scope}
+						data-notice-source={group.source}
 						data-read={!fresh}
 						onclick={() => openGroup(rowKey, group, newest)}
 						class="min-h-11 w-full px-3 py-2 text-left outline-none hover:bg-accent focus-visible:bg-accent"
@@ -331,6 +315,11 @@
 									!isExpanded && 'line-clamp-2',
 									fresh ? 'font-medium' : 'text-muted-foreground'
 								)}>{newest.title}</span
+							>
+							<Badge
+								variant={group.source === 'workspace' ? 'info' : 'outline'}
+								class="shrink-0 px-1.5 py-0 text-tiny"
+								>{group.source === 'workspace' ? t('System') : t('Business')}</Badge
 							>
 							<time class="shrink-0 text-tiny text-muted-foreground tabular-nums" datetime={newest.at}
 								>{noticeAge(newest.at, now)}</time
@@ -496,6 +485,19 @@
 				>
 			{/if}
 		</Inline>
+		{#if ($notices?.rows.length ?? 0) > 0}
+			<SegmentedControl
+				label={t('Show notifications')}
+				class="mx-3 my-2"
+				options={[
+					{ value: 'all', label: t('All') },
+					{ value: 'app', label: t('Business'), ...unreadOf('app') },
+					{ value: 'workspace', label: t('System'), ...unreadOf('workspace') }
+				]}
+				value={shown}
+				on_change={(next) => (shown = next)}
+			/>
+		{/if}
 		{#if notices.error !== undefined || actionError !== null}<p
 				class="border-b px-3 py-2 text-tiny text-destructive"
 				role="alert"
@@ -510,28 +512,14 @@
 			{:else if $notices !== undefined}
 				<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 				<div role="group" aria-keyshortcuts="j k u" onkeydown={onListKey}>
-					{#if for_you.length + workspace.length === 0}
+					{#if current.length === 0}
 						<Stack align="center" justify="center" gap="xs" class="min-h-40 px-4 py-8 text-center" data-notice-empty>
 							<Icon name="lucide:inbox" class="mb-1 size-6 text-muted-foreground" />
-							<p class="text-sm font-medium">{unread > 0 ? t('No recent unread notifications') : read_count > 0 ? t('You’re all caught up') : t('No notifications yet')}</p>
-							<p class="max-w-64 text-xs text-muted-foreground">{unread > 0 ? t('Older notifications are still included in your unread count.') : t('New notifications will appear here.')}</p>
+							<p class="text-sm font-medium">{shown !== 'all' ? t('Nothing new here') : unread > 0 ? t('No recent unread notifications') : read_count > 0 ? t('You’re all caught up') : t('No notifications yet')}</p>
+							<p class="max-w-64 text-xs text-muted-foreground">{shown === 'all' && unread > 0 ? t('Older notifications are still included in your unread count.') : t('New notifications will appear here.')}</p>
 						</Stack>
 					{:else}
-						{#if for_you.length > 0}{@render section(for_you, 'personal', 'personal')}{/if}
-						{#if workspace.length > 0}
-							{#if for_you.length > 0}
-								{@const wsToggle = roving.item_attrs('toggle:workspace')}
-								<button type="button" tabindex={wsToggle.tabindex} onfocus={wsToggle.onfocus} {@attach roving.item('toggle:workspace')} data-notice-toggle aria-expanded={workspaceShown} onclick={() => showWorkspace = !showWorkspace}
-									class="min-h-11 w-full border-t px-3 py-2 text-left outline-none hover:bg-accent focus-visible:bg-accent">
-									<Inline as="span" gap="xs">
-										<Icon name={workspaceShown ? 'lucide:chevron-down' : 'lucide:chevron-right'} class="size-3.5 shrink-0 text-muted-foreground" />
-										<span class="min-w-0 flex-1 truncate text-xs text-muted-foreground">{t('Workspace')}</span>
-										{#if workspaceUnread > 0}<span class="text-tiny text-muted-foreground tabular-nums">{workspaceUnread}</span>{/if}
-									</Inline>
-								</button>
-							{/if}
-							{#if workspaceShown}{@render section(workspace, 'workspace', 'workspace')}{/if}
-						{/if}
+						{@render section(current, 'new')}
 					{/if}
 					{#if read_count > 0}
 						{@const readToggle = roving.item_attrs('toggle:read')}
@@ -540,13 +528,7 @@
 								<Icon name="lucide:chevron-right" class="size-3.5 shrink-0 transition-transform group-open/read:rotate-90 motion-reduce:transition-none" />
 								<span class="flex-1 font-medium">{t('Read')}</span><span class="tabular-nums">{read_count}</span>
 							</summary>
-							{#if read_open}
-								{#if read_for_you.length > 0}{@render section(read_for_you, 'personal', 'read-personal')}{/if}
-								{#if read_workspace.length > 0}
-									{#if read_for_you.length > 0}<p class="border-t px-3 py-2 text-tiny text-muted-foreground">{t('Workspace')}</p>{/if}
-									{@render section(read_workspace, 'workspace', 'read-workspace')}
-								{/if}
-							{/if}
+							{#if read_open}{@render section(history, 'read')}{/if}
 						</details>
 					{/if}
 				</div>

@@ -70,7 +70,7 @@ const opened = async (
 	}
 };
 
-it('puts what the workspace’s apps say first and folds what the platform says away', () =>
+it('badges each notice as business or system, and narrows to either', () =>
 	opened(
 		[
 			notice('n9', 'Ada merged change !4', { source: 'workspace' }),
@@ -79,21 +79,17 @@ it('puts what the workspace’s apps say first and folds what the platform says 
 			notice('n0', 'Payslip ready', { read: true })
 		],
 		async () => {
-			await expect.element(page.getByText('Order approved')).toBeInTheDocument();
-			await expect.element(page.getByText('Order waiting on you')).not.toBeInTheDocument();
+			const line = (text: string) => page.getByRole('button', { name: new RegExp(text) });
+			await expect.element(line('Order approved Business')).toBeInTheDocument();
+			await expect.element(line('Ada merged change !4 System')).toBeInTheDocument();
+			await page.getByRole('radio', { name: /^System/ }).click();
+			await expect.element(page.getByText('Order approved')).not.toBeInTheDocument();
+			await expect.element(line('Ada merged change !4')).toBeInTheDocument();
+			await page.getByRole('radio', { name: /^Business/ }).click();
+			await expect.element(line('Order approved')).toBeInTheDocument();
 			await expect.element(page.getByText('Ada merged change !4')).not.toBeInTheDocument();
-			await page.getByRole('button', { name: /^Workspace/ }).click();
-			await expect.element(page.getByText('Ada merged change !4')).toBeInTheDocument();
 		}
 	));
-
-it('shows what the platform says at once when there is nothing else', () =>
-	opened([notice('n9', 'Ada merged change !4', { source: 'workspace' })], async () => {
-		await expect.element(page.getByText('Ada merged change !4')).toBeInTheDocument();
-		await expect
-			.element(page.getByRole('button', { name: /^Workspace/ }))
-			.not.toBeInTheDocument();
-	}));
 
 it('runs from the keyboard: moves, marks read, and opens a whole line', () =>
 	opened(

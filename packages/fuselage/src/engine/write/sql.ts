@@ -43,11 +43,11 @@ export const noticeInsert = (
 		c.cte(
 			`${name}_source`,
 			`SELECT * FROM jsonb_to_recordset(${c.p(rows)}::jsonb)
-		AS v(id text, "to" jsonb, via jsonb, email boolean, sms boolean, title text, body text, link jsonb, once text, attachments jsonb, skip text)`
+		AS v(id text, source text, "to" jsonb, via jsonb, email boolean, sms boolean, title text, body text, link jsonb, once text, attachments jsonb, skip text)`
 		),
 		c.cte(
 			`${name}_to`,
-			`SELECT v.id || ':' || mem.id AS id, v.id AS notice,
+			`SELECT v.id || ':' || mem.id AS id, v.source, v.id AS notice,
 		jsonb_build_object('channel', 'inbox', 'recipients', v."to")
 			|| CASE WHEN v.email THEN '{"email":true}'::jsonb ELSE '{}'::jsonb END
 			|| CASE WHEN coalesce(v.sms, false) THEN '{"sms":true}'::jsonb ELSE '{}'::jsonb END AS "to", mem.id AS member,
@@ -58,7 +58,7 @@ export const noticeInsert = (
 				OR EXISTS (SELECT 1 FROM jsonb_each(${policies}::jsonb) s
 					WHERE s.key = ANY(${direct}) AND s.value ? (r->>'policy'))
 				OR (u.signup AND ${c.p(signup)}::jsonb ? (r->>'policy')))))) mem ON true
-	UNION ALL SELECT v.id || ':' || ch, v.id, jsonb_build_object('channel', ch, 'recipients', v."to")
+	UNION ALL SELECT v.id || ':' || ch, v.source, v.id, jsonb_build_object('channel', ch, 'recipients', v."to")
 			|| CASE WHEN v.skip IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('skip', v.skip) END, NULL::text,
 		v.title, v.body, v.link, v.once || ':' || ch, v.attachments
 	FROM ${name}_source v CROSS JOIN LATERAL jsonb_array_elements_text(v.via) ch`
@@ -66,8 +66,8 @@ export const noticeInsert = (
 		noticePiece(
 			c,
 			name,
-			`INSERT INTO sys_notification (id, recipient, member, title, body, link, once, attachments, at)
-	SELECT id, "to", member, title, body, link, once, attachments, ${c.shared('now', now)}::timestamptz FROM ${name}_to
+			`INSERT INTO sys_notification (id, source, recipient, member, title, body, link, once, attachments, at)
+	SELECT id, coalesce(source, 'app'), "to", member, title, body, link, once, attachments, ${c.shared('now', now)}::timestamptz FROM ${name}_to
 	WHERE (member IS NOT NULL OR "to"->>'channel' <> 'inbox') AND (${when}) ON CONFLICT (once) DO NOTHING`
 		)
 	);
