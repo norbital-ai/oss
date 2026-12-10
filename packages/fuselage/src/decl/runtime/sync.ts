@@ -284,9 +284,14 @@ export type SyncChange<M, D = IntegrationName> = {
 	readonly $version: string | null;
 	readonly instance: InstanceId<D & string>;
 };
-/** Acknowledges a replica in a batched `sync.write`: keyed by `id` or positional; `null` skips a local-only edit. */
+/**
+ * Acknowledges a replica in a batched `sync.write`: keyed by `id` or positional; `null` skips a local-only edit. `failed`
+ * says this change alone was refused (`kind: 'invalid'`) or is to be sent again (`'upstream'`): it is rolled back or
+ * retried as if sent alone, and the batch's other changes stand.
+ */
 export type SyncWriteAck<M = string> =
 	| { readonly id: Id<M & string>; readonly $id?: string; readonly $version?: string }
+	| { readonly id: Id<M & string>; readonly failed: Pick<FacilityFailure, 'kind' | 'message'> }
 	| { readonly id?: Id<M & string>; readonly $id: string; readonly $version?: string }
 	| null;
 /**
@@ -302,7 +307,8 @@ export type SyncWriteAck<M = string> =
  * Pausing an existing replica stops delivery, while retaining later changes and deletes for its next activation.
  *
  * **When.** `read` runs every `every` (default `'15min'`), straight away (debounced) after a verified webhook, and on
- * "Sync now". `partitions` names a many-valued text configuration field: one cursor per value (calendar ids); a dropped
+ * "Sync now". Rows it writes are followed at once by the connection's sync of what they own (an order's lines).
+ * `partitions` names a many-valued text configuration field: one cursor per value (calendar ids); a dropped
  * value releases its cursor and id map, and its rows stay. `write` runs from the outbox after each committed change.
  * Active connections initialize existing rows in durable batches. Rows held for approval wait until the request
  * stands or closes; initialization never exports provisional values.
@@ -330,6 +336,7 @@ export type SyncWriteAck<M = string> =
  * | A duplicate call after a timeout | `Idempotency-Key` on every write request; `$id` and `$version` dedupe on our side. |
  * | Both sides edited the same record | Send `If-Match: $version`: the conflict rolls the local change back to the last acknowledged revision, and the row shows the failure. |
  * | The other side refuses a change | Rolled back the same way (a refused create deletes the row), the row marked failed with their message, the writer notified. |
+ * | One change of a batch is refused | `write` answers it `{ id, failed: { kind, message } }` and it alone rolls back or is retried. A `write` that fails takes its whole batch with it. |
  * | A webhook subscription silently dies | Health raises "webhooks quiet while reads find changes", beside last read, lag, pending and dead counts. |
  *
  * A dead letter keeps the locally committed record (a `sqlserver` write retries transient failures while the connection

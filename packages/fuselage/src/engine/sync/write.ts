@@ -1,3 +1,4 @@
+import { FACILITY_KINDS } from '@norbital-ai/host-api';
 import { actor_id, actor_ref } from '../access/actor.ts';
 import { Cause, Clock, Effect, Exit, Schedule, Schema, Semaphore } from 'effect';
 import { canonical, q, sha256_hex, sync_state, SYNC_STATUS, SYSTEM_COLUMNS, type SyncStatus } from '@norbital-ai/store';
@@ -144,7 +145,9 @@ const Ack = Schema.NullOr(
 	Schema.Struct({
 		id: Schema.optionalKey(Schema.String),
 		$id: Schema.optionalKey(Schema.String),
-		$version: Schema.optionalKey(Schema.String)
+		$version: Schema.optionalKey(Schema.String),
+		/** This change alone was refused, or waits: the batch's others stand. */
+		failed: Schema.optionalKey(Schema.Struct({ kind: Schema.Literals(FACILITY_KINDS), message: Schema.String }))
 	})
 );
 const BatchWriteResult = Schema.Union([Schema.Undefined, Schema.Null, Schema.Array(Ack)]);
@@ -623,8 +626,14 @@ export function makeDeliver(e: SyncEngine) {
 				Effect.result
 			);
 			if (result._tag === 'Success') {
-				for (const [i, r] of readyRows.entries())
-					pending.set(r.id, { row: r, status: 'acked', result: result.success[i] ?? null });
+				const failed: { readonly row: Outbox; readonly error: EngineError }[] = [];
+				for (const [i, r] of readyRows.entries()) {
+					const ack = result.success[i] ?? null;
+					if (ack?.failed === undefined) pending.set(r.id, { row: r, status: 'acked', result: ack });
+					else failed.push({ row: r, error: FuselageError.make('guest_error', 'guest', ack.failed.message, ack.failed) });
+				}
+				for (const { row, error } of failed)
+					yield* failGroup(yield* admitted([row], s.definition), inst, error);
 				return;
 			}
 			yield* failGroup(yield* admitted(readyRows, s.definition), inst, result.failure);

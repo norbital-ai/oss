@@ -1,12 +1,15 @@
 import { describe, expect, it } from '@effect/vitest';
-import { Context, Effect, Layer } from 'effect';
+import { Context, Effect, Layer, Option, Schema } from 'effect';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
+import { RunHandlers, Runs } from '../src/engine/services.ts';
 import { Syncs } from '../src/engine/sync/index.ts';
 import { load_pack, memory_source } from '../src/engine/write/pack.ts';
 import { TestDb } from '../../fuselage-cli/src/test/database.ts';
 import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
+import { new_id } from '../src/decl/id.ts';
+import type { Json } from '../src/decl/values.ts';
 import { manifest as base } from './write-fixture.ts';
 import { team_rows } from './support/teams.ts';
 
@@ -75,6 +78,8 @@ const manifest: EngineManifest = {
 		}
 	},
 };
+
+const untyped = (acts: { readonly [callable: string]: Json }) => acts;
 
 const guestSource = `export default {
 	integration_definition: {
@@ -191,5 +196,93 @@ describe('cutover SYNC_SEED and paused Syncs.test', () => {
 					expect(pinged).toBe(1);
 				})
 			)
+	);
+	it.live('a connection initializing sends an edit it never sent, and no rollup', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const context = yield* Layer.build(
+					TestWorkspace.layer({
+						manifest,
+						guest: yield* program(guestSource),
+						seed: { sys_integration: [{ id: 'erp', integration: 'erp', name: 'ERP', active: true }] }
+					})
+				);
+				const t = Context.get(context, TestWorkspace);
+				const admin = yield* t.as(t.admin);
+				const [summed, edited] = [new_id('orders'), new_id('orders')];
+				yield* admin.act(
+					untyped({ 'orders.create': [{ id: summed, code: 'SO-1' }, { id: edited, code: 'SO-2' }] })
+				);
+				// both sent as created; a line then moves one's total and someone renames the other, neither sent
+				yield* t.db.write({
+					text: `INSERT INTO sys_sync_row (id, sync, instance, partition, remote_id, record, cycle, acked_revision)
+						SELECT uuidv7(), 'orders.sync.erp', 'erp', '', code, id::text, 1, revision FROM orders`,
+					params: []
+				});
+				yield* admin.act(untyped({ 'order_lines.create': [{ order: summed, amount: '5.00' }] }));
+				yield* admin.act(
+					untyped({ 'orders.update': [{ target: { id: edited, revision: 1 }, set: { code: 'SO-3' } }] })
+				);
+				yield* t.db.write({ text: 'DELETE FROM sys_outbox', params: [] });
+				yield* Context.get(context, Runs).boot();
+				const [run] = yield* t.db.rows(Schema.Struct({ id: Schema.String, input: Schema.Json }), {
+					text: "SELECT id, input FROM sys_run WHERE automation = 'sync.backfill'",
+					params: []
+				});
+				const handler = yield* Context.get(context, RunHandlers).handler('sync.backfill');
+				if (Option.isNone(handler) || run === undefined) throw new Error('No backfill to run');
+				yield* handler.value(run.input, { id: run.id, starter: null });
+				expect(
+					yield* t.db.rows(Schema.Struct({ record: Schema.String }), {
+						text: 'SELECT record FROM sys_outbox',
+						params: []
+					})
+				).toEqual([{ record: edited }]);
+			})
+		)
+	);
+	it.live('a read that writes rows is followed at once by the sync of what they own', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const context = yield* Layer.build(
+					TestWorkspace.layer({
+						manifest: {
+							...manifest,
+							exposures: {
+								...manifest.exposures,
+								order_lines: {
+									...manifest.exposures['order_lines'],
+									outputs: { default: { order_lines: { fields: 'all' } } },
+									syncs: { erp: { with: 'erp', policies: ['erp_sync'], read: true } }
+								}
+							}
+						},
+						guest: yield* program(`export default { model: { orders: { bodies: { syncs: { erp: {
+							read: function* ({ cursor }) {
+								return { rows: cursor === null ? [{ $id: 'R-1', $version: '1', code: 'SO-1' }] : [], cursor: 1, more: false };
+							},
+							write: function* () { return []; }
+						} } } }, order_lines: { bodies: { syncs: { erp: {
+							read: function* () { return { rows: [], cursor: 1, more: false }; }
+						} } } } } };`),
+						seed: { sys_integration: [{ id: 'erp', integration: 'erp', name: 'ERP', active: true }] }
+					})
+				);
+				const t = Context.get(context, TestWorkspace);
+				const read = yield* Context.get(context, RunHandlers).handler('orders.sync.erp');
+				if (Option.isNone(read)) throw new Error('No orders read');
+				const lines = () =>
+					t.db.value(Schema.Number, {
+						text: "SELECT count(*)::int FROM sys_run WHERE automation = 'order_lines.sync.erp'",
+						params: []
+					});
+				const input = { instance: 'erp', partition: '' };
+				yield* read.value(input, { id: 'first', starter: null });
+				expect(yield* lines()).toBe(1);
+				// a page that brings nothing is followed by nothing
+				yield* read.value(input, { id: 'second', starter: null });
+				expect(yield* lines()).toBe(1);
+			})
+		)
 	);
 });

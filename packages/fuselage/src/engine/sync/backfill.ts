@@ -109,6 +109,7 @@ export const makeBackfill = (e: SyncEngine) => Effect.fn('Syncs.backfill')(funct
 		SELECT *, row_number() OVER (ORDER BY id) AS n,
 		sum(octet_length(image::text)) OVER (ORDER BY id) AS bytes FROM ${candidates}
 	) bounded WHERE n = 1 OR bytes <= ${PAGE_BYTES}`);
+	// a derived revision (a rollup) is sent by no write, so it is nothing left to send here either
 	const queued = enqueueReplicas(c, now, `SELECT ${name}::text AS sync, ${instance}::text AS instance,
 		${c.p(s.model)}::text AS model, p.id::text AS record,
 			CASE WHEN r.id IS NULL THEN 'create' ELSE 'update' END AS op, p.revision AS record_revision, true AS preserve_local,
@@ -116,7 +117,9 @@ export const makeBackfill = (e: SyncEngine) => Effect.fn('Syncs.backfill')(funct
 			WHERE k NOT IN ('id', 'revision', 'created_at', 'created_by', 'updated_at', 'updated_by')) AS changed,
 			p.image, NULL::text AS writer FROM ${page} p
 		LEFT JOIN sys_sync_row r ON r.sync = ${name} AND r.instance = ${instance} AND r.record = p.id::text
-		WHERE (r.acked_revision IS NULL OR r.acked_revision < p.revision)
+		WHERE (r.acked_revision IS NULL OR r.acked_revision < p.revision - (SELECT count(*) FROM fus_history h
+			WHERE h.collection = ${c.p(s.model)} AND h.record = p.id::text::uuid AND h.revision > r.acked_revision
+			AND h.revision <= p.revision AND h.cause = 'derived'))
 		AND NOT EXISTS (SELECT 1 FROM sys_outbox o WHERE o.sync = ${name} AND o.instance = ${instance}
 			AND o.record = p.id::text AND o.record_revision >= p.revision)
 		AND NOT EXISTS (SELECT 1 FROM fus_approvals a CROSS JOIN LATERAL jsonb_array_elements(a.records) held

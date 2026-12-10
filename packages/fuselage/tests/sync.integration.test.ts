@@ -1171,6 +1171,42 @@ describe('durable model sync', () => {
 		)
 	);
 
+	it.live('a write answering for each change refuses or retries one, and the others stand', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const f = yield* setupFor(
+					manifest,
+					`export default { model: { contacts: { bodies: { syncs: { crm: {
+						read: function* () { return { rows: [], cursor: null, more: false }; },
+						write: function* (changes) {
+							return changes.map(({ row }) =>
+								row.name === 'Refused' ? { id: row.id, failed: { kind: 'invalid', message: 'Not this one' } }
+								: row.name === 'Waits' ? { id: row.id, failed: { kind: 'upstream', message: 'Not yet' } }
+								: { id: row.id, $id: 'remote-' + row.name });
+						}
+					} } } } } };`
+				);
+				yield* f.act('create', [{ name: 'Refused' }, { name: 'Waits' }, { name: 'Stands' }]);
+				yield* f.handler('sync.deliver');
+				// a refused create leaves, as one sent alone does
+				expect((yield* f.rows()).map((row) => row.name).sort()).toEqual(['Stands', 'Waits']);
+				expect(
+					yield* f.t.db.rows(
+						Schema.Struct({ name: Schema.String, status: Schema.String, message: Schema.NullOr(Schema.String) }),
+						{
+							text: "SELECT image ->> 'name' AS name, status, error ->> 'message' AS message FROM sys_outbox ORDER BY 1",
+							params: []
+						}
+					)
+				).toEqual([
+					{ name: 'Refused', status: 'failed', message: 'Not this one' },
+					{ name: 'Stands', status: 'acked', message: null },
+					{ name: 'Waits', status: 'queued', message: 'Not yet' }
+				]);
+			})
+		)
+	);
+
 	it.live('a refused batch with a row edited locally since rolls back none of it and dead-letters every row', () =>
 		Effect.scoped(
 			Effect.gen(function* () {

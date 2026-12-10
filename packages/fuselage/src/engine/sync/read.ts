@@ -186,6 +186,17 @@ export function makeRead(e: SyncEngine) {
 		yield* nativeCommit(db.write, e.live.publish, c, CapturedResult);
 		yield* e.announce(at);
 	});
+	/** The connection's other syncs of what `s`'s rows own, read once those rows are here: an order's lines. */
+	const owning = (s: RemoteSync) =>
+		[...syncs_of(m).values()].filter(
+			(child) =>
+				child.read &&
+				child.definition === s.definition &&
+				child.partitions === undefined &&
+				Object.entries(m.relationships).some(
+					([field, { to, owned }]) => owned && to === s.model && field.startsWith(`${child.model}.`)
+				)
+		);
 	/** One read run's work on one instance, as that sync's actor. */
 	function session(s: RemoteSync, inst: Instance, run: string, authority: Authority) {
 		const actor: EngineActor = syncActor(s, inst.id, run);
@@ -343,6 +354,8 @@ export function makeRead(e: SyncEngine) {
 					o
 				)
 			);
+		for (const child of owning(s))
+			yield* enqueue_read(child.name, { instance: x.inst.id, partition: '' }, { cause: 'provider' });
 		return { ...next, version: state.version + 1 };
 	});
 	const rowRid = (key: readonly string[], row: Obj): string | undefined =>
