@@ -129,7 +129,12 @@ export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 
 	const summarizeText = (value: string | null | undefined, max = 240): string => {
 		if (value == null) return '';
-		const clean = value.replace(/\s+/g, ' ').trim();
+		// a notice is plain text: a reply's markdown marks go, a link keeps its words
+		const clean = value
+			.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+			.replace(/^\s*#{1,6}\s+|\*\*|__|~~|`/gm, '')
+			.replace(/\s+/g, ' ')
+			.trim();
 		return clean.length <= max ? clean : `${clean.slice(0, max - 1).trimEnd()}…`;
 	};
 

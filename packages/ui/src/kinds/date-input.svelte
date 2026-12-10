@@ -34,7 +34,6 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 		max?: string;
 	};
 	import {
-		getLocalTimeZone,
 		parseAbsolute,
 		parseDate,
 		parseTime,
@@ -43,8 +42,6 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 		type DateValue,
 		type Time
 	} from '@internationalized/date';
-	/** The zone instants are picked in: the workspace's, as every view shows them, or the viewer's where no host names one. */
-	export const pickingZone = (ctx: UiContext): string => ctx.ui.kinds.zone ?? getLocalTimeZone();
 	/** A stored value as the picker's date value; an unreadable one is empty, never a throw. */
 	export function dateValue(
 		of: 'date' | 'instant',
@@ -105,6 +102,7 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 	import { cn, narrowViewport, ui_text, use_controls } from '../primitives/utils.js';
 	import CalendarGrid from './calendar-grid.svelte';
 	import { SEGMENT, SEGMENTS } from './classes.js';
+	import { zoneOf } from './context.js';
 	import { datePrecision, snapTime, unitStart } from './precision.js';
 	import Show from './show.svelte';
 	import UnitPicker from './unit-picker.svelte';
@@ -126,7 +124,7 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 	const controls = use_controls();
 	const disabled = $derived(ownDisabled ?? controls.disabled);
 	const locale = $derived(ctx.ui.kinds.locale);
-	const zone = $derived(pickingZone(ctx));
+	const zone = $derived(zoneOf(ctx));
 	const t = ui_text();
 	let fieldAnchor = $state<HTMLElement | null>(null);
 	let calendarContent = $state<HTMLElement | null>(null);
@@ -187,6 +185,7 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 		value: () => shown(value),
 		granularity: () => (byDay ? 'day' : precision === 'hour' ? 'hour' : 'minute'),
 		locale: () => locale,
+		zone: () => zone,
 		disabled: () => disabled,
 		min: () => shown(min),
 		max: () => shown(max),
@@ -200,6 +199,7 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 		placeholder: () => placeholder,
 		on_placeholder_change: (next) => (placeholder = next),
 		locale: () => locale,
+		zone: () => zone,
 		disabled: () => disabled,
 		min: () => shown(min),
 		max: () => shown(max),

@@ -115,7 +115,8 @@ day) to move the end across days.
 	import { cn, narrowViewport, ui_text, use_controls } from '../primitives/utils.js';
 	import CalendarGrid from './calendar-grid.svelte';
 	import { CONTROL, SEGMENT, SEGMENTS } from './classes.js';
-	import { dateText, dateValue, fromDay, localDay, pickingZone, snapHour } from './date-input.svelte';
+	import { zoneOf } from './context.js';
+	import { dateText, dateValue, fromDay, localDay, snapHour } from './date-input.svelte';
 	import * as Popover from '../primitives/popover/index.js';
 	import { format, value_object } from './kind.js';
 	import { datePrecision, unitEnd, unitNext, unitStart, type DatePrecision } from './precision.js';
@@ -148,7 +149,7 @@ day) to move the end across days.
 		() => (narrowViewport.current ? 0 : 8)
 	);
 	const locale = $derived(ctx.ui.kinds.locale);
-	const zone = $derived(pickingZone(ctx));
+	const zone = $derived(zoneOf(ctx));
 	const [a, b] = $derived(of === 'date' ? ['from', 'to'] : ['start', 'end']);
 	const v = $derived.by(() => {
 		const x = value;
@@ -187,11 +188,17 @@ day) to move the end across days.
 		const hi = to === null ? null : of === 'date' ? unitEnd(to, p) : fromDay(of, unitNext(to, p), zone);
 		on_change(lo === null && hi === null ? null : { [a]: lo, [b]: hi });
 	}
-	const range = $derived.by((): CalendarRange => {
-		const start = days !== null ? dateValue('date', firstDay, zone) : dateValue(of, str(v[a]), zone);
-		const end = days !== null ? dateValue('date', endDay, zone) : dateValue(of, str(v[b]), zone);
-		return start === undefined ? { start: undefined, end: undefined } : { start, end };
-	});
+	const startValue = $derived(
+		days !== null ? dateValue('date', firstDay, zone) : dateValue(of, str(v[a]), zone)
+	);
+	const endValue = $derived(
+		days !== null ? dateValue('date', endDay, zone) : dateValue(of, str(v[b]), zone)
+	);
+	const range = $derived<CalendarRange>(
+		startValue === undefined
+			? { start: undefined, end: undefined }
+			: { start: startValue, end: endValue }
+	);
 	const displayKind = $derived<import('./kind.js').Kind>(
 		of === 'date'
 			? { kind: 'period', of: 'date', precision: datePrecision(precision) }
@@ -228,19 +235,21 @@ day) to move the end across days.
 	}
 
 	const startField = create_date_field({
-		value: () => range.start,
+		value: () => startValue,
 		granularity: () => (days !== null ? 'day' : precision === 'hour' ? 'hour' : 'minute'),
 		locale: () => locale,
+		zone: () => zone,
 		disabled: () => disabled,
-		on_change: (start) => change({ start, end: range.end })
+		on_change: (start) => change({ start, end: endValue })
 	});
 
 	const endField = create_date_field({
-		value: () => range.end,
+		value: () => endValue,
 		granularity: () => (days !== null ? 'day' : precision === 'hour' ? 'hour' : 'minute'),
 		locale: () => locale,
+		zone: () => zone,
 		disabled: () => disabled,
-		on_change: (end) => change({ start: range.start, end })
+		on_change: (end) => change({ start: startValue, end })
 	});
 
 	const zoned = (s: string | null) => {
@@ -260,6 +269,7 @@ day) to move the end across days.
 		placeholder: () => dayPlaceholder,
 		on_placeholder_change: (next) => (dayPlaceholder = next),
 		locale: () => locale,
+		zone: () => zone,
 		disabled: () => disabled,
 		min: () =>
 			dayPick === 'end' && ends.start !== undefined ? toCalendarDate(ends.start) : undefined,
@@ -287,6 +297,7 @@ day) to move the end across days.
 		on_placeholder_change: (next) => (placeholder = next),
 		number_of_months: () => (picker && !narrowViewport.current ? 2 : 1),
 		locale: () => locale,
+		zone: () => zone,
 		disabled: () => disabled,
 		on_range_change: (next) => {
 			change(next);

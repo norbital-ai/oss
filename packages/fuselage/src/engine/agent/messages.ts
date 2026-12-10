@@ -445,7 +445,9 @@ WHERE u.id = $1 AND u.active`,
 				: channel === 'email'
 					? ['email: they have no email address on file that can receive mail']
 					: sms
-						? ['sms: they have no mobile number on file that can receive text messages']
+						? [
+								'sms: they have no mobile number on file that can receive text messages; an administrator adds it under People'
+							]
 						: ['sms: this workspace sends no text messages'];
 		const [first] = reached;
 		if (first !== undefined) {

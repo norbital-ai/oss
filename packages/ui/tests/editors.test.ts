@@ -1,6 +1,7 @@
 // The command menu's text model and the event calendar's grid arithmetic (the restored editors and calendar).
 import assert from 'node:assert/strict';
 import { it as test, vi } from '@effect/vitest';
+import { CalendarDate } from '@internationalized/date';
 import { Effect } from 'effect';
 import { mount, unmount } from 'svelte';
 import {
@@ -99,13 +100,12 @@ test('overlapping events share lanes by cluster; a month is whole Monday-first w
 			{ lane: 0, of: 1 }
 		]
 	);
-	const grid = monthGrid(new Date(2026, 1, 10));
+	const grid = monthGrid(new CalendarDate(2026, 2, 10));
 	assert.equal(grid.length % 7, 0);
-	assert.ok(grid[0]);
-	assert.equal(grid[0].getDay(), 1);
+	assert.equal(grid[0]?.toString(), '2026-01-26');
 	assert.equal(
-		step('month', new Date(2026, 0, 31), 1).getMonth(),
-		1,
+		step('month', new CalendarDate(2026, 1, 31), 1).month,
+		2,
 		'Jan 31 + a month is February, not March'
 	);
 });

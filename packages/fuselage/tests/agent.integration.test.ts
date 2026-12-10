@@ -3500,7 +3500,7 @@ describe('system agent tasks', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { agent, t, user } = yield* setup([
-					say('Reconciliation complete: 3 invoices matched.'),
+					say('Reconciliation complete: **3 invoices** matched.'),
 					say('Second follow-up complete.')
 				]);
 				const ann = yield* user('ann', { team: 'rep' });
@@ -3515,7 +3515,7 @@ describe('system agent tasks', () => {
 					destination: 'ann@acme.io'
 				});
 				yield* agent.post({ conversation: c, as: { member: ann }, text: 'Run reconciliation' });
-				expect((yield* agent.drain(c)).reply?.text).toBe('Reconciliation complete: 3 invoices matched.');
+				expect((yield* agent.drain(c)).reply?.text).toBe('Reconciliation complete: **3 invoices** matched.');
 				// the turn stamped its notice at the wall clock; sync the shared kit's clock past it
 				t.clock.set(new Date().toISOString());
 				t.clock.advance('5s');

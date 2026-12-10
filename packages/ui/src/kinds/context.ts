@@ -1,6 +1,7 @@
 // What the kit's renderers and editors learn from the shell, once per page (`ctx.ui.kinds`, beside `ctx.ui.fuselage`): the
 // models' exposure, the workspace's custom fields, and the optional facilities the host has.
 // Every optional member absent is a working page: files show names, points search with the keyless geocoder.
+import { getLocalTimeZone } from '@internationalized/date';
 import { Effect, Result, Schema } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientResponse, type HttpClientError } from 'effect/http';
 import type { Component } from 'svelte';
@@ -199,6 +200,9 @@ export type KindsHost = {
 	/** The workspace default currency for a money field without one. */
 	currency?: string | undefined;
 };
+
+/** The zone instants are shown and picked in: the workspace's, or the viewer's where no host names one. */
+export const zoneOf = (ctx: UiContext): string => ctx.ui.kinds.zone ?? getLocalTimeZone();
 
 /** A region code's English name (`SG` → `Singapore`), or `null` when there is none or the runtime cannot name it. */
 const regionName = (region: string | undefined): string | null => {

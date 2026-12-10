@@ -15,7 +15,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 		readonly view?: CalendarView;
 		/** The views the switcher offers (hidden when only one). Default day, week and month. */
 		readonly views?: readonly CalendarView[];
-		/** The day shown first; navigation moves away from it until it changes. */
+		/** The day shown first, as the `Date` reads (`new Date(2026, 6, 1)`), else the workspace's today; navigation moves away from it until it changes. */
 		readonly date?: Date;
 		/** The time grid's first hour. Default 0. */
 		readonly start_hour?: number;
@@ -35,11 +35,11 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 		readonly resources?: readonly CalendarResource[];
 		/** The viewer switched views. */
 		on_view_change?(view: CalendarView): void;
-		/** The viewer navigated (previous, next, today, or a day picked in the narrow layouts). */
+		/** The viewer navigated (previous, next, today, or a day picked in the narrow layouts) to the day `date` reads. */
 		on_date_change?(date: Date): void;
 		/** An event was clicked or tapped. */
 		on_event_click?(event: CalendarEvent): void;
-		/** A drag (or tap, under touch) on empty grid selected this slot. */
+		/** A drag (or tap, under touch) on empty grid selected this slot, as the workspace's clock reads it. */
 		on_event_create?(slot: CreateSlot): void;
 		/** An event was moved or resized to `start`–`end`; the calendar does not write it. */
 		on_event_move?(event: CalendarEvent, start: Date, end: Date): void;
@@ -78,7 +78,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 	};
 	/**
 	 * Events on a day, week, month or resource timeline grid (callback mode or model-bound `of` mode).
-	 * Timed events are boxes placed by the clock (overlaps share the column in lanes); all-day and multi-day
+	 * Timed events are boxes placed by the workspace's clock (overlaps share the column in lanes); all-day and multi-day
 	 * events are bars above the grid; a month cell shows three pills and "+N more".
 	 */
 	export type EventCalendarProps = EventCalendarCallbackProps | EventCalendarModelProps;
@@ -86,7 +86,18 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 
 <script lang="ts">
 	import Icon from '@iconify/svelte';
-	import { Effect } from 'effect';
+	import {
+		fromDate,
+		isSameDay,
+		parseDate,
+		parseDateTime,
+		toCalendarDate,
+		toCalendarDateTime,
+		type CalendarDate,
+		type CalendarDateTime,
+		type DateValue
+	} from '@internationalized/date';
+	import { Effect, Result } from 'effect';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { onMount } from 'svelte';
 	import { actOutcome, notify, outcomeText } from '../actions/outcome.js';
@@ -102,6 +113,8 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 	import { optional_fuselage_of } from '../client/context.js';
 	import { fork } from '../effect/index.js';
 	import { and } from '../filter/scope.js';
+	import { zoneOf } from '../kinds/context.js';
+	import { dateText, dateValue } from '../kinds/date-input.svelte';
 	import type { Kind, Value } from '../kinds/kind.js';
 	import { recordText } from '../kinds/record-text.js';
 	import type { Row, Values } from '../model/types.js';
@@ -115,20 +128,20 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 	import { listRequest, refOf, unref } from '../relations/select.js';
 	import { toast } from '../toast/toast.svelte.js';
 	import {
-		addDays,
 		clock,
-		formatDateTimeInput,
-		formatLocalDate,
 		isTimed,
 		isWeekend,
 		lanes,
+		localDate,
+		localTime,
 		monthGrid,
 		onDay,
-		parseCalendarDate,
-		sameDay,
+		place,
 		step,
 		viewRange,
-		viewStart
+		viewStart,
+		zoneTime,
+		type PlacedEvent
 	} from './calendar.js';
 
 	let props: EventCalendarProps = $props();
@@ -202,6 +215,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 	const readonly = $derived(rawReadonly || (!canMoveEvents && !canCreateSlots));
 
 	const locale = $derived(ctx.ui.kinds.locale);
+	const zone = $derived(zoneOf(ctx));
 	const t = ui_text();
 	let pickedView = $state<CalendarView | null>(null);
 	watch(
@@ -212,7 +226,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 	);
 	const shown = $derived<CalendarView>(pickedView ?? props.view ?? 'week');
 
-	let navigatedAt = $state<Date | null>(null);
+	let navigatedAt = $state<CalendarDate | null>(null);
 	watch(
 		() => [props.date, modelProps?.initial_date] as const,
 		() => {
@@ -220,19 +234,23 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 		}
 	);
 	const baseDate = $derived.by(() => {
-		if (props.date !== undefined) return props.date;
-		if (modelProps?.initial_date !== undefined) {
-			const parsed = parseCalendarDate(modelProps.initial_date);
-			if (parsed !== null) return parsed;
-		}
-		return new Date();
+		if (props.date !== undefined) return toCalendarDate(localTime(props.date));
+		const initial = modelProps?.initial_date;
+		return toCalendarDate(
+			dateValue(initial?.includes('T') ? 'instant' : 'date', initial, zone) ??
+				zoneTime(new Date(), zone)
+		);
 	});
 	const at = $derived(navigatedAt ?? baseDate);
-	let now = $state(new Date());
+	let instant = $state(new Date());
+	const now = $derived(zoneTime(instant, zone));
 	onMount(() => {
-		const timer = setInterval(() => (now = new Date()), 60_000);
+		const timer = setInterval(() => (instant = new Date()), 60_000);
 		return () => clearInterval(timer);
 	});
+	/** A grid day as `locale` writes it. */
+	const dayText = (d: CalendarDate, options: Intl.DateTimeFormatOptions) =>
+		d.toDate('UTC').toLocaleDateString(locale, { ...options, timeZone: 'UTC' });
 
 	// ── Model-bound read & projection ──
 	const visibleRange = $derived(viewRange(shown, at));
@@ -255,12 +273,12 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 		if (modelProps === null || fuselage === undefined) return null;
 		const rangeWhere: Json = isDateOnly
 			? {
-					[modelProps.start]: { lte: formatLocalDate(addDays(visibleRange.end, -1)) },
-					[modelProps.end]: { gte: formatLocalDate(visibleRange.start) }
+					[modelProps.start]: { lt: visibleRange.end.toString() },
+					[modelProps.end]: { gte: visibleRange.start.toString() }
 				}
 			: {
-					[modelProps.start]: { lt: visibleRange.end.toISOString() },
-					[modelProps.end]: { gt: visibleRange.start.toISOString() }
+					[modelProps.start]: { lt: visibleRange.end.toDate(zone).toISOString() },
+					[modelProps.end]: { gt: visibleRange.start.toDate(zone).toISOString() }
 				};
 		const combined = and(modelProps.where, rangeWhere);
 		return queryState(
@@ -308,9 +326,9 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 			const startRaw = row[modelProps.start] ?? null;
 			const endRaw = row[modelProps.end] ?? null;
 			if (typeof startRaw !== 'string' || typeof endRaw !== 'string') continue;
-			const startDate = parseCalendarDate(startRaw);
-			const endDate = parseCalendarDate(endRaw);
-			if (startDate === null || endDate === null) continue;
+			const startAt = dateValue(storedAs(startKind), startRaw, zone);
+			const endAt = dateValue(storedAs(endKind), endRaw, zone);
+			if (startAt === undefined || endAt === undefined) continue;
 
 			const rawTitle = modelProps.title !== undefined ? row[modelProps.title] : undefined;
 			const explicitTitle = typeof rawTitle === 'string' ? rawTitle : '';
@@ -350,11 +368,12 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 			}
 
 			const allDay = allDayField !== undefined ? row[allDayField] === true : isDateOnly;
+			const edge = (v: DateValue) => (allDay ? localDate(v) : v.toDate(zone));
 			rowsById.set(source.id, { source, row, startRaw, endRaw, resourceRaw: resRaw });
 			outEvents.push({
 				id: source.id,
-				start: startDate,
-				end: endDate,
+				start: edge(startAt),
+				end: edge(endAt),
 				title: evTitle,
 				...(resId === undefined ? {} : { resource: resId }),
 				...(allDay ? { all_day: true } : {}),
@@ -368,6 +387,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 	const events = $derived<readonly CalendarEvent[]>(
 		callbackProps !== null ? callbackProps.events : projectedModel.events
 	);
+	const placed = $derived(events.map((event) => place(event, zone)));
 	const timelineResources = $derived.by((): readonly CalendarResource[] => {
 		if (props.resources !== undefined && props.resources.length > 0) return props.resources;
 		if (modelProps !== null && projectedModel.resources.length > 0) return projectedModel.resources;
@@ -420,11 +440,17 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 		const rev = row['revision'];
 		return { id: row.id, ...(typeof rev === 'number' ? { revision: rev } : {}) };
 	}
-	function wireDate(d: Date, kind: Kind | undefined): string {
-		return kind?.kind === 'date' ? formatLocalDate(d) : d.toISOString();
+	function storedAs(kind: Kind | undefined): 'date' | 'instant' {
+		return kind?.kind === 'date' ? 'date' : 'instant';
 	}
-	function inputDateString(d: Date): string {
-		return isDateOnly ? formatLocalDate(d) : formatDateTimeInput(d);
+	function inputText(time: CalendarDateTime): string {
+		return time.toString().slice(0, isDateOnly ? 10 : 16);
+	}
+	function inputValue(text: string): DateValue | undefined {
+		return Result.getOrElse(
+			Result.try(() => (isDateOnly ? parseDate(text) : parseDateTime(text))),
+			() => undefined
+		);
 	}
 
 	function revertEventMove(
@@ -468,8 +494,8 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 			[modelProps.end]: entry.endRaw
 		};
 		const nextSet: Readonly<Record<string, Value>> = {
-			[modelProps.start]: wireDate(start, startKind),
-			[modelProps.end]: wireDate(end, endKind)
+			[modelProps.start]: dateText(storedAs(startKind), fromDate(start, zone), zone),
+			[modelProps.end]: dateText(storedAs(endKind), fromDate(end, zone), zone)
 		};
 		fork(
 			actOutcome(
@@ -502,7 +528,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 		);
 	}
 
-	function handleEventClick(e: CalendarEvent) {
+	function handleEventClick({ event: e, start, end }: PlacedEvent) {
 		if (props.on_event_click !== undefined) {
 			props.on_event_click(e);
 			return;
@@ -512,8 +538,8 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 			_tag: 'edit',
 			id: String(e.id),
 			title: e.title,
-			start: inputDateString(e.start),
-			end: inputDateString(e.end),
+			start: inputText(start),
+			end: inputText(end),
 			resource: e.resource ?? '',
 			editable: !readonly && e.editable !== false,
 			locked_reason: e.locked_reason ?? null,
@@ -531,8 +557,8 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 		eventDialog = {
 			_tag: 'create',
 			title: '',
-			start: inputDateString(slot.start),
-			end: inputDateString(slot.end),
+			start: inputText(zoneTime(slot.start, zone)),
+			end: inputText(zoneTime(slot.end, zone)),
 			resource: '',
 			phase: 'idle',
 			error: null
@@ -542,19 +568,20 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 	function submitEventDialog() {
 		if (modelProps === null || fuselage === undefined || eventDialog._tag === 'closed') return;
 		if (eventDialog.phase === 'saving') return;
-		const parsedStart = parseCalendarDate(eventDialog.start);
-		const parsedEnd = parseCalendarDate(eventDialog.end);
-		if (parsedStart === null || parsedEnd === null) {
+		const parsedStart = inputValue(eventDialog.start);
+		const parsedEnd = inputValue(eventDialog.end);
+		if (parsedStart === undefined || parsedEnd === undefined) {
 			eventDialog = { ...eventDialog, error: 'Enter valid start and end times' };
 			return;
 		}
-		if (isDateOnly ? parsedEnd < parsedStart : parsedEnd <= parsedStart) {
+		const order = parsedEnd.compare(parsedStart);
+		if (isDateOnly ? order < 0 : order <= 0) {
 			eventDialog = { ...eventDialog, error: 'End must be after start' };
 			return;
 		}
 		const ofModel = modelProps.of;
-		const startWire = wireDate(parsedStart, startKind);
-		const endWire = wireDate(parsedEnd, endKind);
+		const startWire = dateText(storedAs(startKind), parsedStart, zone);
+		const endWire = dateText(storedAs(endKind), parsedEnd, zone);
 		const draft = eventDialog;
 
 		if (draft._tag === 'edit') {
@@ -651,15 +678,15 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 	/** A finger scrolls the time grid: a drag there can neither create nor move. */
 	const touch = new MediaQuery('pointer: coarse');
 	const week_start = $derived(viewStart('week', at));
-	const week = $derived(Array.from({ length: 7 }, (_, i) => addDays(week_start, i)));
+	const week = $derived(Array.from({ length: 7 }, (_, i) => week_start.add({ days: i })));
 	/** The narrow week: a strip of the week's days over one day's grid. */
 	const strip = $derived(compact && shown === 'week');
 	const first = $derived(viewStart(strip ? 'day' : shown, at));
 	const days = $derived(shown === 'day' || strip ? [first] : week);
-	const agendaEvents = $derived(onDay(events, at));
+	const agendaEvents = $derived(onDay(placed, at));
 	const agendaWin = virtual_list({
 		count: () => agendaEvents.length,
-		key: (i) => String(agendaEvents[i]?.id ?? i),
+		key: (i) => String(agendaEvents[i]?.event.id ?? i),
 		estimate: 48,
 		gap: 0,
 		threshold: 30,
@@ -668,33 +695,31 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 	const n = $derived(days.length);
 	const height = $derived((end_hour - start_hour) * hour_height);
 	let scroller = $state<HTMLElement | null>(null);
-	const daySpanKey = $derived(`${days[0]?.getTime() ?? 0}:${days.length}`);
+	const daySpanKey = $derived(`${first.toString()}:${n}`);
 	watch(
 		[() => scroller, () => shown, () => daySpanKey, () => start_hour, () => hour_height],
 		([element, view, _span, start, scale]) => {
 			if (element === null || view === 'month') return;
-			const current = new Date();
-			const hour = days.some((day) => sameDay(day, current))
-				? Math.max(0, current.getHours() - 1)
-				: 8;
+			const current = zoneTime(new Date(), zone);
+			const hour = days.some((day) => isSameDay(day, current)) ? Math.max(0, current.hour - 1) : 8;
 			element.scrollTop = Math.max(0, (hour - start) * scale);
 		}
 	);
 	const title = $derived.by(() => {
-		const year = at.getFullYear() !== now.getFullYear() ? 'numeric' : undefined;
-		if (shown === 'month') return at.toLocaleDateString(locale, { month: 'long', year: 'numeric' });
+		const year = at.year !== now.year ? 'numeric' : undefined;
+		if (shown === 'month') return dayText(at, { month: 'long', year: 'numeric' });
 		if (shown === 'day')
-			return at.toLocaleDateString(locale, {
+			return dayText(at, {
 				weekday: 'long',
 				month: 'long',
 				day: 'numeric',
 				year
 			});
-		return `${week_start.toLocaleDateString(locale, { month: 'short', day: 'numeric' })} – ${addDays(week_start, 6).toLocaleDateString(locale, { month: 'short', day: 'numeric', year })}`;
+		return `${dayText(week_start, { month: 'short', day: 'numeric' })} – ${dayText(week_start.add({ days: 6 }), { month: 'short', day: 'numeric', year })}`;
 	});
-	const go = (d: Date) => {
+	const go = (d: CalendarDate) => {
 		navigatedAt = d;
-		props.on_date_change?.(d);
+		props.on_date_change?.(localDate(d));
 	};
 	const pick = (v: CalendarView) => {
 		pickedView = v;
@@ -702,40 +727,35 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 	};
 
 	// ── time grid ──
-	const px = (d: Date, day: Date) =>
-		(((d.getTime() - new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime()) /
-			60_000 -
-			start_hour * 60) *
-			hour_height) /
-		60;
+	const px = (time: CalendarDateTime) => (time.hour + time.minute / 60 - start_hour) * hour_height;
 	const columns = $derived(
 		days.map((day) => {
-			const timed = events.filter((event) => isTimed(event) && sameDay(event.start, day));
-			return { day, events: timed, lanes: lanes(timed) };
+			const timed = placed.filter((p) => isTimed(p) && isSameDay(p.start, day));
+			return { day, events: timed, lanes: lanes(timed.map((p) => p.event)) };
 		})
 	);
 	/** All-day and multi-day bars over the shown days, stacked in rows. */
 	const bars = $derived.by(() => {
-		const last = addDays(first, n);
+		const last = first.add({ days: n });
 		const rows: number[] = [];
-		return events
-			.filter((e) => !isTimed(e) && e.start < last && e.end > first)
-			.sort((a, b) => a.start.getTime() - b.start.getTime())
-			.map((e) => {
+		return placed
+			.filter((p) => !isTimed(p) && p.start.compare(last) < 0 && p.end.compare(first) > 0)
+			.sort((a, b) => a.start.compare(b.start))
+			.map((p) => {
 				const from = Math.max(
 					0,
-					days.findIndex((d) => sameDay(d, e.start) || d > e.start)
+					days.findIndex((d) => d.compare(p.start) >= 0)
 				);
-				const to = n - 1 - [...days].reverse().findIndex((d) => d < e.end || sameDay(d, e.end));
+				const to = days.filter((d) => d.compare(p.end) <= 0).length - 1;
 				let row = rows.findIndex((free) => free <= from);
 				if (row === -1) row = rows.length;
 				rows[row] = to + 1;
-				return { e, from, span: Math.max(1, to - from + 1), row };
+				return { p, from, span: Math.max(1, to - from + 1), row };
 			});
 	});
 	const barRows = $derived(Math.min(6, Math.max(0, ...bars.map((b) => b.row + 1))));
 
-	type DragAction = { mode: 'create' } | { mode: 'move' | 'resize'; event: CalendarEvent };
+	type DragAction = { mode: 'create' } | { mode: 'move' | 'resize'; placed: PlacedEvent };
 	type Drag = DragAction & {
 		col: number;
 		y0: number;
@@ -748,11 +768,10 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 	let suppressClick = false;
 	const snap = (y: number) =>
 		Math.round(y / ((hour_height * snap_minutes) / 60)) * ((hour_height * snap_minutes) / 60);
-	const toDate = (day: Date, y: number) => {
-		const d = new Date(day);
-		d.setHours(0, start_hour * 60 + Math.round((snap(y) / hour_height) * 60), 0, 0);
-		return d;
-	};
+	const toDate = (day: CalendarDate, y: number) =>
+		toCalendarDateTime(day)
+			.add({ minutes: start_hour * 60 + Math.round((snap(y) / hour_height) * 60) })
+			.toDate(zone);
 	const point = (e: MouseEvent, element: HTMLElement) => {
 		const r = element.getBoundingClientRect();
 		return {
@@ -761,28 +780,30 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 		};
 	};
 	function dragGesture(action: DragAction) {
-		const event = action.mode === 'create' ? undefined : action.event;
+		const moved = action.mode === 'create' ? undefined : action.placed;
 		return bind_drag({
 			threshold: 4,
 			stop_propagation: true,
 			disabled: () =>
 				touch.current ||
-				(action.mode === 'create' ? !canCreateSlots : !canMoveEvents || event?.editable === false),
+				(action.mode === 'create'
+					? !canCreateSlots
+					: !canMoveEvents || moved?.event.editable === false),
 			on_start: (down) => {
 				const element = grid;
 				if (element === null) return false;
 				const p = point(down, element);
-				const col = event === undefined ? p.col : days.findIndex((day) => sameDay(day, event.start));
+				const col = moved === undefined ? p.col : days.findIndex((day) => isSameDay(day, moved.start));
 				const day = days[col];
 				if (day === undefined) return false;
-				const top = event === undefined ? snap(p.y) : px(event.start, day);
+				const top = moved === undefined ? snap(p.y) : px(moved.start);
 				drag = {
 					...action,
 					col,
 					y0: p.y,
 					y: p.y,
 					top,
-					h: event === undefined ? 0 : px(event.end, day) - top
+					h: moved === undefined ? 0 : px(moved.end) - top
 				};
 				return true;
 			},
@@ -812,7 +833,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 					end = toDate(day, r.top + r.h);
 				if (end <= start) return;
 				if (d.mode === 'create') handleSlotCreate({ start, end });
-				else handleEventMove(d.event, start, end);
+				else handleEventMove(d.placed.event, start, end);
 			}
 		});
 	}
@@ -838,84 +859,57 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 	}
 	const preview = $derived(
 		drag !== null &&
-			(drag.mode === 'create' ? canCreateSlots : canMoveEvents && drag.event.editable !== false)
+			(drag.mode === 'create' ? canCreateSlots : canMoveEvents && drag.placed.event.editable !== false)
 			? rect(drag)
 			: null
 	);
 
 	// ── month ──
 	const cells = $derived(monthGrid(at));
-	const dayStamp = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 	// Single-pass index of events onto the visible month cells (avoids 42× O(E) scans per render).
 	const monthEvents = $derived.by(() => {
-		const byDay = new Map<string, CalendarEvent[]>();
-		if (shown !== 'month' || cells.length === 0) return byDay;
+		const byDay = new Map<string, PlacedEvent[]>();
 		const firstCell = cells[0];
 		const lastCell = cells.at(-1);
-		if (firstCell === undefined || lastCell === undefined) return byDay;
-		const rangeStart = new Date(
-			firstCell.getFullYear(),
-			firstCell.getMonth(),
-			firstCell.getDate()
-		).getTime();
-		const rangeEnd =
-			new Date(lastCell.getFullYear(), lastCell.getMonth(), lastCell.getDate()).getTime() +
-			86_400_000;
-		for (const event of events) {
-			const startMs = event.start.getTime();
-			const endMs = event.end.getTime();
-			if (endMs <= rangeStart && startMs < rangeStart) continue;
-			if (startMs >= rangeEnd) continue;
-			const cursor = new Date(
-				Math.max(
-					rangeStart,
-					new Date(event.start.getFullYear(), event.start.getMonth(), event.start.getDate()).getTime()
-				)
-			);
-			const stopMs = Math.min(rangeEnd, Math.max(endMs, startMs + 1));
-			while (cursor.getTime() < stopMs) {
-				const k = dayStamp(cursor);
+		if (shown !== 'month' || firstCell === undefined || lastCell === undefined) return byDay;
+		for (const p of placed) {
+			const start = toCalendarDate(p.start);
+			for (
+				let day = start.compare(firstCell) < 0 ? firstCell : start;
+				day.compare(p.last) <= 0 && day.compare(lastCell) <= 0;
+				day = day.add({ days: 1 })
+			) {
+				const k = day.toString();
 				const bucket = byDay.get(k);
-				if (bucket !== undefined) bucket.push(event);
-				else byDay.set(k, [event]);
-				cursor.setDate(cursor.getDate() + 1);
+				if (bucket !== undefined) bucket.push(p);
+				else byDay.set(k, [p]);
 			}
 		}
 		return byDay;
 	});
 	const MAX_PILLS = 3;
-	const weekdays = $derived(
-		Array.from({ length: 7 }, (_, i) =>
-			addDays(new Date(2024, 0, 1), i).toLocaleDateString(locale, { weekday: 'short' })
-		)
-	);
+	const weekdays = $derived(week.map((d) => dayText(d, { weekday: 'short' })));
 	const compactMonthRadio = create_radio_group({
-		items: () => cells.map((d) => String(d.getTime())),
-		value: () => {
-			const match = cells.find((d) => sameDay(d, at));
-			return match !== undefined ? String(match.getTime()) : undefined;
-		},
+		items: () => cells.map((d) => d.toString()),
+		value: () => at.toString(),
 		on_change: (key) => {
-			const match = cells.find((d) => String(d.getTime()) === key);
+			const match = cells.find((d) => d.toString() === key);
 			if (match !== undefined) go(match);
 		},
 		orientation: 'both'
 	});
 	const weekStripRadio = create_radio_group({
-		items: () => week.map((d) => String(d.getTime())),
-		value: () => {
-			const match = week.find((d) => sameDay(d, at));
-			return match !== undefined ? String(match.getTime()) : undefined;
-		},
+		items: () => week.map((d) => d.toString()),
+		value: () => at.toString(),
 		on_change: (key) => {
-			const match = week.find((d) => String(d.getTime()) === key);
+			const match = week.find((d) => d.toString() === key);
 			if (match !== undefined) go(match);
 		},
 		orientation: 'horizontal'
 	});
 </script>
 
-{#snippet body(e: CalendarEvent, mode: EventRenderContext['mode'])}
+{#snippet body({ event: e, start, end }: PlacedEvent, mode: EventRenderContext['mode'])}
 	{#if event_content}{@render event_content(e, { view: shown, mode })}
 	{:else}
 		<span class="block truncate text-micro font-semibold leading-tight text-foreground"
@@ -923,7 +917,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 		>
 		{#if mode === 'box'}<span
 				class="block truncate font-mono text-tiny tabular-nums text-muted-foreground"
-				>{clock(e.start)} – {clock(e.end)}</span
+				>{clock(start)} – {clock(end)}</span
 			>{/if}
 	{/if}
 {/snippet}
@@ -947,7 +941,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 				onclick={() => go(step(shown, at, -1))}
 				><Icon icon="lucide:chevron-left" class="size-4" /></Button
 			>
-			<Button variant="ghost" class="px-2.5 text-xs" onclick={() => go(new Date())}
+			<Button variant="ghost" class="px-2.5 text-xs" onclick={() => go(toCalendarDate(now))}
 				>{t('today')}</Button
 			>
 			<Button
@@ -984,32 +978,33 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 	</header>
 
 	{#if shown === 'timeline'}
-		{@const weekStartMs = week[0]?.getTime() ?? 0}
+		{@const weekEnd = week_start.add({ days: 7 })}
+		{@const weekStartMs = week_start.toDate('UTC').getTime()}
 		{@const weekSpanMs = 7 * 86_400_000}
 		<div class="min-h-0 flex-1 overflow-auto" data-calendar-timeline>
 			<div class="min-w-[680px]">
 				<div class="bg-surface-table-header border-border sticky top-0 z-20 grid grid-cols-[11rem_1fr] border-b text-xs font-medium text-muted-foreground">
 					<div class="border-border border-r px-3 py-2">Resource</div>
 					<div class="grid grid-cols-7">
-						{#each week as d (d.getTime())}
+						{#each week as d (d.toString())}
 							<div
 								class={cn(
 									'border-border border-l px-2 py-1.5 text-center',
-									sameDay(d, now) && 'bg-brand/10 text-brand-text'
+									isSameDay(d, now) && 'bg-brand/10 text-brand-text'
 								)}
 							>
-								<div>{d.toLocaleDateString(locale, { weekday: 'short' })}</div>
-								<div class="text-micro font-normal opacity-80">{d.getDate()}</div>
+								<div>{dayText(d, { weekday: 'short' })}</div>
+								<div class="text-micro font-normal opacity-80">{d.day}</div>
 							</div>
 						{/each}
 					</div>
 				</div>
 				{#each timelineResources as res (res.id)}
-					{@const rowEvents = events.filter(
-						(e) =>
-							(e.resource ?? 'unassigned') === res.id &&
-							e.end.getTime() > weekStartMs &&
-							e.start.getTime() < weekStartMs + weekSpanMs
+					{@const rowEvents = placed.filter(
+						(p) =>
+							(p.event.resource ?? 'unassigned') === res.id &&
+							p.end.compare(week_start) > 0 &&
+							p.start.compare(weekEnd) < 0
 					)}
 					<div class="border-border grid grid-cols-[11rem_1fr] border-b last:border-b-0" data-timeline-row={res.id}>
 						<div class="border-border flex flex-col justify-center border-r px-3 py-2">
@@ -1020,20 +1015,21 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 						</div>
 						<div class="relative min-h-12">
 							<div class="pointer-events-none absolute inset-0 grid grid-cols-7">
-								{#each week as d (d.getTime())}
+								{#each week as d (d.toString())}
 									<div
 										class={cn(
 											'border-border border-l',
 											isWeekend(d) && 'bg-surface-weekend',
-											sameDay(d, now) && !isWeekend(d) && 'bg-brand/10'
+											isSameDay(d, now) && !isWeekend(d) && 'bg-brand/10'
 										)}
 									></div>
 								{/each}
 							</div>
 							<div class="relative flex flex-col gap-1 py-1.5">
-								{#each rowEvents as e (e.id)}
-									{@const leftPct = Math.max(0, ((e.start.getTime() - weekStartMs) / weekSpanMs) * 100)}
-									{@const rightPct = Math.min(100, ((e.end.getTime() - weekStartMs) / weekSpanMs) * 100)}
+								{#each rowEvents as p (p.event.id)}
+									{@const e = p.event}
+									{@const leftPct = Math.max(0, ((p.start.toDate('UTC').getTime() - weekStartMs) / weekSpanMs) * 100)}
+									{@const rightPct = Math.min(100, ((p.end.toDate('UTC').getTime() - weekStartMs) / weekSpanMs) * 100)}
 									{@const widthPct = Math.max(4, rightPct - leftPct)}
 									{@const editable = canMoveEvents && e.editable !== false}
 									<div class="relative h-6">
@@ -1042,7 +1038,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 											data-event={e.id}
 											data-event-locked={!editable || undefined}
 											title={editable ? e.title : (e.locked_reason ?? 'Locked')}
-											onclick={() => handleEventClick(e)}
+											onclick={() => handleEventClick(p)}
 											class={cn(
 												'absolute top-0 flex h-6 items-center gap-1 overflow-hidden rounded border px-2 text-left text-xs transition-colors',
 												editable
@@ -1075,30 +1071,30 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 			>
 				{#each weekdays as w (w)}<span class="py-1 text-overline text-muted-foreground">{w}</span
 					>{/each}
-				{#each cells as d (d.getTime())}
-					{@const list = monthEvents.get(dayStamp(d)) ?? []}
-					{@const dayKey = String(d.getTime())}
+				{#each cells as d (d.toString())}
+					{@const dayKey = d.toString()}
+					{@const list = monthEvents.get(dayKey) ?? []}
 					<button
 						{...compactMonthRadio.item_attrs(dayKey)}
 						{@attach compactMonthRadio.item(dayKey)}
 						class={cn(
 							'flex h-11 flex-col items-center justify-center gap-0.5 rounded-md text-xs font-semibold [--hit-target:0px]',
-							d.getMonth() !== at.getMonth() && 'text-muted-foreground',
-							sameDay(d, at) && 'bg-accent'
+							d.month !== at.month && 'text-muted-foreground',
+							isSameDay(d, at) && 'bg-accent'
 						)}
-						aria-pressed={sameDay(d, at)}
-						data-day={d.getDate()}
+						aria-pressed={isSameDay(d, at)}
+						data-day={d.day}
 					>
 						<span
 							class={cn(
 								'grid size-6 place-items-center rounded-full',
-								sameDay(d, now) && 'bg-brand text-brand-foreground'
-							)}>{d.getDate()}</span
+								isSameDay(d, now) && 'bg-brand text-brand-foreground'
+							)}>{d.day}</span
 						>
 						<span class="flex h-1 gap-0.5" aria-hidden="true">
-							{#each list.slice(0, 3) as e (e.id)}<span
+							{#each list.slice(0, 3) as { event } (event.id)}<span
 									class="size-1 rounded-full"
-									style:background={e.color ?? 'var(--color-brand)'}
+									style:background={event.color ?? 'var(--color-brand)'}
 								></span>{/each}
 						</span>
 					</button>
@@ -1108,19 +1104,20 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 				{#if agendaWin.on}
 					<li aria-hidden="true" class="border-0" {@attach agendaWin.anchor} style:height="{agendaWin.before}px"></li>
 				{/if}
-				{#each agendaWin.slice(agendaEvents) as e (e.id)}
+				{#each agendaWin.slice(agendaEvents) as p (p.event.id)}
+					{@const e = p.event}
 					<li {@attach agendaWin.measure(String(e.id))}>
 						<button
 							type="button"
 							class="flex w-full min-w-0 items-stretch gap-2 px-4 py-2 text-left"
 							data-event={e.id}
-							onclick={() => handleEventClick(e)}
+							onclick={() => handleEventClick(p)}
 						>
 							<span
 								class="w-0.75 shrink-0 rounded-full"
 								style:background={e.color ?? 'var(--color-brand)'}
 							></span>
-							<span class="min-w-0 flex-1">{@render body(e, isTimed(e) ? 'box' : 'bar')}</span>
+							<span class="min-w-0 flex-1">{@render body(p, isTimed(p) ? 'box' : 'bar')}</span>
 						</button>
 					</li>
 				{:else}
@@ -1140,39 +1137,40 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 			class="mx-4 mb-4 grid min-h-0 flex-1 grid-cols-7 gap-px overflow-auto bg-border p-px"
 			style:grid-template-rows="repeat({cells.length / 7}, minmax(6rem, 1fr))"
 		>
-			{#each cells as d (d.getTime())}
-				{@const list = monthEvents.get(dayStamp(d)) ?? []}
+			{#each cells as d (d.toString())}
+				{@const list = monthEvents.get(d.toString()) ?? []}
 				<div
 					class={cn(
 						'flex min-w-0 flex-col gap-0.5 overflow-hidden bg-surface-active p-1',
 						isWeekend(d) && 'bg-surface-weekend',
-						d.getMonth() !== at.getMonth() && 'bg-surface-subtle text-muted-foreground'
+						d.month !== at.month && 'bg-surface-subtle text-muted-foreground'
 					)}
-					data-day={d.getDate()}
+					data-day={d.day}
 				>
 					<button
 						type="button"
 						class={cn(
 							'grid size-6.5 place-items-center self-start rounded-full text-xs font-semibold hover:bg-accent',
-							sameDay(d, now) && 'bg-brand text-brand-foreground hover:bg-brand'
+							isSameDay(d, now) && 'bg-brand text-brand-foreground hover:bg-brand'
 						)}
 						onclick={() => {
 							go(d);
 							pick('day');
-						}}>{d.getDate()}</button
+						}}>{d.day}</button
 					>
-					{#each list.slice(0, MAX_PILLS) as e (e.id)}
+					{#each list.slice(0, MAX_PILLS) as p (p.event.id)}
+						{@const e = p.event}
 						<button
 							type="button"
 							class="flex min-w-0 items-center gap-1 rounded-full bg-surface-event-chip px-1.5 py-0.5 text-left text-foreground hover:brightness-95"
-							onclick={() => handleEventClick(e)}
+							onclick={() => handleEventClick(p)}
 							data-event={e.id}
 						>
 							<span
 								class="size-1.25 shrink-0 rounded-full"
 								style:background={e.color ?? 'var(--color-brand)'}
 							></span>
-							<span class="min-w-0 flex-1">{@render body(e, 'pill')}</span>
+							<span class="min-w-0 flex-1">{@render body(p, 'pill')}</span>
 						</button>
 					{/each}
 					{#if list.length > MAX_PILLS}<button
@@ -1194,25 +1192,25 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 				{...weekStripRadio.root_attrs()}
 				aria-label={title}
 			>
-				{#each week as d (d.getTime())}
-					{@const dayKey = String(d.getTime())}
+				{#each week as d (d.toString())}
+					{@const dayKey = d.toString()}
 					<button
 						{...weekStripRadio.item_attrs(dayKey)}
 						{@attach weekStripRadio.item(dayKey)}
 						class={cn(
 							'flex flex-col items-center gap-0.5 rounded-md py-1 [--hit-target:0px]',
-							sameDay(d, at) && 'bg-accent'
+							isSameDay(d, at) && 'bg-accent'
 						)}
-						aria-pressed={sameDay(d, at)}
+						aria-pressed={isSameDay(d, at)}
 					>
 						<span class="text-tiny text-muted-foreground"
-							>{d.toLocaleDateString(locale, { weekday: 'short' })}</span
+							>{dayText(d, { weekday: 'short' })}</span
 						>
 						<span
 							class={cn(
 								'grid size-6 place-items-center rounded-full text-xs font-semibold',
-								sameDay(d, now) && 'bg-brand text-brand-foreground'
-							)}>{d.getDate()}</span
+								isSameDay(d, now) && 'bg-brand text-brand-foreground'
+							)}>{d.day}</span
 						>
 					</button>
 				{/each}
@@ -1228,7 +1226,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 				<div class="sticky top-0 z-20 border-b bg-card">
 					{#if !strip}<div class="flex">
 							<div class="w-14 shrink-0"></div>
-							{#each days as d (d.getTime())}
+							{#each days as d (d.toString())}
 								<div
 									class={cn(
 										'flex flex-1 flex-col items-center py-1.5',
@@ -1238,41 +1236,42 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 									<span
 										class={cn(
 											'text-xs font-medium',
-											sameDay(d, now) ? 'text-brand-text' : 'text-muted-foreground'
-										)}>{d.toLocaleDateString(locale, { weekday: 'short' })}</span
+											isSameDay(d, now) ? 'text-brand-text' : 'text-muted-foreground'
+										)}>{dayText(d, { weekday: 'short' })}</span
 									>
 									<span
 										class={cn(
 											'grid size-6.5 place-items-center rounded-full text-sm font-semibold',
-											sameDay(d, now) && 'bg-brand text-brand-foreground'
-										)}>{d.getDate()}</span
+											isSameDay(d, now) && 'bg-brand text-brand-foreground'
+										)}>{d.day}</span
 									>
 								</div>
 							{/each}
 						</div>{/if}
 					{#if barRows > 0}
 						<div class="relative ml-14 border-t" style:height="{barRows * 22 + 4}px">
-							{#each bars.filter((b) => b.row < barRows) as b (b.e.id)}
-								{@const barEditable = canMoveEvents && b.e.editable !== false}
+							{#each bars.filter((b) => b.row < barRows) as b (b.p.event.id)}
+								{@const e = b.p.event}
+								{@const barEditable = canMoveEvents && e.editable !== false}
 								<button
 									type="button"
 									class={cn(
 										'absolute flex h-5 items-center gap-1 rounded-full bg-surface-event-chip px-2 text-left text-foreground',
 										!barEditable && 'border border-dashed border-muted-foreground/45 text-muted-foreground'
 									)}
-									data-event={b.e.id}
+									data-event={e.id}
 									data-event-locked={!barEditable || undefined}
-									title={barEditable ? undefined : (b.e.locked_reason ?? 'Locked — cannot be edited')}
+									title={barEditable ? undefined : (e.locked_reason ?? 'Locked — cannot be edited')}
 									style:left="calc({b.from} * 100% / {n} + 2px)"
 									style:width="calc({b.span} * 100% / {n} - 4px)"
 									style:top="{b.row * 22 + 2}px"
-									onclick={() => handleEventClick(b.e)}
+									onclick={() => handleEventClick(b.p)}
 								>
 									<span
 										class="size-1.25 shrink-0 rounded-full"
-										style:background={b.e.color ?? 'var(--color-brand)'}
+										style:background={e.color ?? 'var(--color-brand)'}
 									></span>
-									<span class="min-w-0 flex-1">{@render body(b.e, 'bar')}</span>
+									<span class="min-w-0 flex-1">{@render body(b.p, 'bar')}</span>
 									{#if !barEditable}
 										<Icon icon="lucide:lock" class="text-muted-foreground size-2.5 shrink-0" />
 									{/if}
@@ -1310,22 +1309,23 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 						style:height="{height}px"
 						onclick={tapSlot}
 					>
-						{#each columns as column, col (column.day.getTime())}
+						{#each columns as column, col (column.day.toString())}
 							{@const d = column.day}
 							<div
 								class={cn(
 									'pointer-events-none absolute inset-y-0 border-l border-border',
 									isWeekend(d) && 'bg-surface-weekend',
-									sameDay(d, now) && !isWeekend(d) && 'bg-brand/10'
+									isSameDay(d, now) && !isWeekend(d) && 'bg-brand/10'
 								)}
 								style:left="calc({col} * 100% / {n})"
 								style:width="calc(100% / {n})"
 								style:background-image="repeating-linear-gradient(to bottom, var(--color-border) 0
 								1px, transparent 1px {hour_height}px)"
 							></div>
-							{#each column.events as e (e.id)}
+							{#each column.events as p (p.event.id)}
+								{@const e = p.event}
 								{@const l = column.lanes.get(e.id) ?? { lane: 0, of: 1 }}
-								{@const top = px(e.start, d)}
+								{@const top = px(p.start)}
 								{@const editable = canMoveEvents && e.editable !== false}
 								<div
 									class={cn(
@@ -1333,10 +1333,10 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 										editable
 											? 'cursor-grab active:cursor-grabbing'
 											: 'border-muted-foreground/35 bg-muted/25 text-muted-foreground cursor-default border-dashed',
-										drag !== null && drag.mode !== 'create' && drag.event.id === e.id && 'opacity-40'
+										drag !== null && drag.mode !== 'create' && drag.placed.event.id === e.id && 'opacity-40'
 									)}
 									style:top="{top}px"
-									style:height="{Math.max(12, px(e.end, d) - top)}px"
+									style:height="{Math.max(12, px(p.end) - top)}px"
 									style:left="calc(({col} + {l.lane / l.of}) * 100% / {n} + 2px)"
 									style:width="calc(100% / {n * l.of} - 4px)"
 									role="button"
@@ -1344,19 +1344,19 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 									title={editable ? undefined : (e.locked_reason ?? 'Locked — cannot be moved or resized')}
 									data-event={e.id}
 									data-event-locked={!editable || undefined}
-									{@attach dragGesture({ mode: 'move', event: e })}
+									{@attach dragGesture({ mode: 'move', placed: p })}
 									onclick={() => {
-										if (!suppressClick) handleEventClick(e);
+										if (!suppressClick) handleEventClick(p);
 									}}
 									onkeydown={(k) => {
 										if (k.key === 'Enter' || k.key === ' ') {
 											k.preventDefault();
-											handleEventClick(e);
+											handleEventClick(p);
 										}
 									}}
 								>
 									<div class="h-0.75" style:background={e.color ?? 'var(--color-brand)'}></div>
-									<div class={cn('min-w-0 px-1.5 py-1', !editable && 'pr-5')}>{@render body(e, 'box')}</div>
+									<div class={cn('min-w-0 px-1.5 py-1', !editable && 'pr-5')}>{@render body(p, 'box')}</div>
 									{#if !editable}
 										<Icon
 											icon="lucide:lock"
@@ -1366,13 +1366,13 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 									{#if editable && !touch.current}
 										<div
 											class="absolute inset-x-0 bottom-0 h-2.5 cursor-s-resize hover:bg-brand/10"
-											{@attach dragGesture({ mode: 'resize', event: e })}
+											{@attach dragGesture({ mode: 'resize', placed: p })}
 										></div>
 									{/if}
 								</div>
 							{/each}
-							{#if sameDay(d, now)}
-								{@const top = px(now, d)}
+							{#if isSameDay(d, now)}
+								{@const top = px(now)}
 								{#if top >= 0 && top <= height}
 									<div
 										class="pointer-events-none absolute z-10 h-px bg-brand"

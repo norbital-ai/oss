@@ -4,10 +4,12 @@
 	// months, a month's week rows), paged from its header — the day calendar's shape at a coarser precision. The value is
 	// the unit's first day (`YYYY-MM-DD`, weeks from Monday).
 	import Icon from '@iconify/svelte';
+	import { today } from '@internationalized/date';
 	import { create_grid_focus } from '../behaviors/index.js';
 	import * as Popover from '../primitives/popover/index.js';
 	import { cn, ui_text } from '../primitives/utils.js';
 	import { CONTROL } from './classes.js';
+	import { zoneOf } from './context.js';
 	import { pageStep, unitEnd, unitPage, unitStart, type Unit } from './precision.js';
 
 	type UnitPickerMode =
@@ -44,8 +46,7 @@
 	} = $props();
 	const locale = $derived(ctx.ui.kinds.locale);
 	const t = ui_text();
-	const now = new Date();
-	const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+	const now = $derived(today(zoneOf(ctx)).toString());
 	let open = $state(false);
 	let hovered = $state<string | null>(null);
 	const inline = $derived(mode.kind === 'inline_range');
@@ -62,7 +63,7 @@
 	);
 	const included = (d: string) => inline && range !== null && d >= range.from && d <= range.to;
 	// the page shown follows the value and is moved by the arrows until the value moves again
-	let anchor = $derived(value ?? today);
+	let anchor = $derived(value ?? now);
 	const cells = $derived(unitPage(anchor, unit));
 	const utc = (d: string) => new Date(`${d}T00:00:00Z`);
 	const fmt = (o: Intl.DateTimeFormatOptions) =>
@@ -90,7 +91,7 @@
 	});
 	const off = (d: string) =>
 		(min !== undefined && unitEnd(d, unit) < min) || (max !== undefined && d > max);
-	const current = $derived(unitStart(today, unit));
+	const current = $derived(unitStart(now, unit));
 	const colCount = $derived(unit === 'week' ? 1 : 4);
 	const rowCount = $derived(Math.max(1, Math.ceil(cells.length / colCount)));
 	const gridFocus = create_grid_focus({

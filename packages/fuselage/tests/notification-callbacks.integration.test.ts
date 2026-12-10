@@ -492,11 +492,13 @@ describe('notifications from durable model effects', () => {
 	it.live('texts only the notices whose send failed when a partly failed SMS run retries', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const sent: string[] = [];
+			const texts: string[] = [];
 			let recovered = false;
 			const transport: Transport['Service'] = {
 				send: Effect.fn(function* (message) {
 					if (message._tag !== 'Sms') throw new Error('Expected inbox SMS');
 					sent.push(message.to);
+					texts.push(message.text);
 					if (!recovered && message.to === '+6591230002')
 						return yield* Effect.fail(new FacilityFailure({ kind: 'upstream', message: 'Provider down', status: 503 }));
 					return { provider_id: `sms-${sent.length}` };
@@ -512,7 +514,7 @@ describe('notifications from durable model effects', () => {
 			const [first, failing] = [randomUUID(), randomUUID()];
 			yield* f.t.db.write({
 				text: `INSERT INTO sys_notification(id,recipient,title,at,member) VALUES
-				($1,'{"sms":true}'::jsonb,'Approval needed',$3::timestamptz,$4),($2,'{"sms":true}'::jsonb,'Approval needed',$3::timestamptz,$5)`,
+				($1,'{"sms":true}'::jsonb,'Approval needed · Ann’s order…',$3::timestamptz,$4),($2,'{"sms":true}'::jsonb,'Approval needed',$3::timestamptz,$5)`,
 				params: [first, failing, f.t.clock.now(), recipient, second]
 			});
 			const chain = new Chain();
@@ -523,6 +525,8 @@ describe('notifications from durable model effects', () => {
 				{ text: "SELECT state,attempts,input,output FROM sys_run WHERE automation='fuselage.sms'", params: [] }
 			);
 			yield* f.t.run_due();
+			// typographic marks would send the whole text in twice the parts
+			expect(texts[0]).toContain("Approval needed - Ann's order...");
 			// the second recipient's send fails: the run retries owing only that notice
 			expect(sent).toEqual(['+6591230001', '+6591230002']);
 			expect(yield* runs()).toMatchObject([{ state: 'queued', attempts: 1, input: { ids: [failing] } }]);

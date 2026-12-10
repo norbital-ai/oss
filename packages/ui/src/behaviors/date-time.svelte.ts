@@ -5,7 +5,6 @@
 import {
 	CalendarDate,
 	Time,
-	ZonedDateTime,
 	endOfMonth,
 	getDayOfWeek,
 	getLocalTimeZone,
@@ -16,6 +15,7 @@ import {
 	startOfWeek,
 	today,
 	toCalendarDate,
+	toZoned,
 	type DateValue
 } from '@internationalized/date';
 import { untrack } from 'svelte';
@@ -44,6 +44,8 @@ export type DateFieldOptions = {
 	readonly granularity?: () => 'day' | 'hour' | 'minute';
 	/** BCP-47 locale for segment order and separators (default `'en-US'`). */
 	readonly locale?: () => string | undefined;
+	/** The zone a date and time typed into an empty field is in (default the browser's). */
+	readonly zone?: () => string;
 	/** Disabled state. */
 	readonly disabled?: () => boolean;
 	/** Minimum allowed date value. */
@@ -115,6 +117,8 @@ export type CalendarOptions = {
 	readonly number_of_months?: () => number;
 	/** BCP-47 locale for weekday order and names (default `'en-US'`). */
 	readonly locale?: () => string | undefined;
+	/** The zone today is marked in (default the browser's). */
+	readonly zone?: () => string;
 	/** Minimum selectable date. */
 	readonly min?: () => DateValue | undefined;
 	/** Maximum selectable date. */
@@ -214,10 +218,9 @@ function setDatePart(v: DateValue, part: EditableDatePart, next: number): DateVa
 	return v;
 }
 
-function defaultBase(granularity: 'day' | 'hour' | 'minute'): DateValue {
-	const d = today(getLocalTimeZone());
-	if (granularity === 'day') return d;
-	return new ZonedDateTime(d.year, d.month, d.day, getLocalTimeZone(), 0, 0, 0, 0);
+function defaultBase(granularity: 'day' | 'hour' | 'minute', zone: string): DateValue {
+	const d = today(zone);
+	return granularity === 'day' ? d : toZoned(d, zone);
 }
 
 /**
@@ -232,6 +235,7 @@ export function create_date_field(options: DateFieldOptions) {
 
 	const granularity = $derived(options.granularity?.() ?? 'day');
 	const locale = $derived(options.locale?.() ?? 'en-US');
+	const zone = $derived(options.zone?.() ?? getLocalTimeZone());
 	const disabled = $derived(options.disabled?.() ?? false);
 	let current = $state<DateValue | undefined>(untrack(() => options.value()));
 	let lastExternal = untrack(() => options.value());
@@ -271,7 +275,7 @@ export function create_date_field(options: DateFieldOptions) {
 	}
 
 	function applyPart(part: EditableDatePart, raw: number, advance: boolean): void {
-		const base = current ?? defaultBase(granularity);
+		const base = current ?? defaultBase(granularity, zone);
 		const bounds = segmentBounds(part, base);
 		const clamped = Math.min(bounds.max, Math.max(bounds.min, raw));
 
@@ -343,7 +347,7 @@ export function create_date_field(options: DateFieldOptions) {
 			event.preventDefault();
 			flushBuffer();
 			const step = event.key === 'ArrowUp' ? 1 : -1;
-			const base = current ?? defaultBase(granularity);
+			const base = current ?? defaultBase(granularity, zone);
 			const next =
 				current === undefined
 					? base
@@ -370,7 +374,7 @@ export function create_date_field(options: DateFieldOptions) {
 		}
 		if (/^\d$/.test(event.key)) {
 			event.preventDefault();
-			const base = current ?? defaultBase(granularity);
+			const base = current ?? defaultBase(granularity, zone);
 			const bounds = segmentBounds(part, base);
 			const nextBuf = typing?.part === part ? typing.buf + event.key : event.key;
 			const parsed = Number(nextBuf);
@@ -409,7 +413,7 @@ export function create_date_field(options: DateFieldOptions) {
 				};
 			}
 			const part = seg.part;
-			const base = current ?? defaultBase(granularity);
+			const base = current ?? defaultBase(granularity, zone);
 			const bounds = segmentBounds(part, base);
 			const numeric = current !== undefined ? readDatePart(current, part) : draft[part];
 			return {
@@ -644,8 +648,8 @@ function buildWeekdays(locale: string): readonly string[] {
  * and keyboard Arrow/PageUp/PageDown day navigation.
  */
 export function create_calendar(options: CalendarOptions) {
-	const tz = getLocalTimeZone();
-	let internalPlaceholder = $state<DateValue>(today(tz));
+	const zone = $derived(options.zone?.() ?? getLocalTimeZone());
+	let internalPlaceholder = $state<DateValue>(untrack(() => today(zone)));
 	let focusedDate = $state<CalendarDate | null>(null);
 	let pendingRange = $state<{
 		readonly start: CalendarDate;
@@ -673,7 +677,7 @@ export function create_calendar(options: CalendarOptions) {
 			const cal = toCalendarDate(selected);
 			if (isSameMonth(cal, anchor)) return cal;
 		}
-		const now = today(tz);
+		const now = today(zone);
 		if (isSameMonth(now, anchor)) return now;
 		return anchor;
 	});
@@ -790,7 +794,7 @@ export function create_calendar(options: CalendarOptions) {
 		day_attrs(date: CalendarDate, month: CalendarDate) {
 			const outside = !isSameMonth(date, month);
 			const off = isDayDisabled(date);
-			const isNow = isToday(date, tz);
+			const isNow = isToday(date, zone);
 			const isFocused = !outside && !off && isSameDay(date, activeFocus);
 			let selected = false;
 			let isStart = false;

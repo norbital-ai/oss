@@ -26,6 +26,17 @@ const cleanLine = (value: string) => value.replace(/\s+/g, ' ').trim();
 const clamp = (value: string, max: number) =>
 	value.length <= max ? value : `${value.slice(0, max - 1).trimEnd()}…`;
 
+/** Typographic marks outside a text's 7-bit alphabet: one of them sends the whole message as UCS-2, in twice the parts. */
+const PLAIN: Readonly<Record<string, string>> = {
+	'·': '-',
+	'…': '...',
+	'–': '-',
+	'—': '-',
+	'‘': "'",
+	'’': "'",
+	'“': '"',
+	'”': '"'
+};
 const renderNoticeSms = (
 	workspace: string,
 	title: string,
@@ -36,7 +47,7 @@ const renderNoticeSms = (
 	const heading = cleanLine(title);
 	const detail = body === null ? '' : cleanLine(body);
 	const summary = detail === '' || detail === heading ? heading : `${heading}: ${clamp(detail, 140)}`;
-	const base = `[${brand}] ${summary}`;
+	const base = `[${brand}] ${summary}`.replace(/[·…–—‘’“”]/g, (mark) => PLAIN[mark] ?? mark);
 	return detail.includes(link) ? base : `${base}\n${link}`;
 };
 

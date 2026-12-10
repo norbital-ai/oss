@@ -1,4 +1,18 @@
-// The event calendar's date arithmetic, in the viewer's local time (a calendar grid is what the wall clock shows).
+// The event calendar's date arithmetic. Its grid is days and wall times in the workspace's zone; an event's instants are
+// placed on it once (`place`), and a drag's wall times leave it as instants.
+import {
+	CalendarDateTime,
+	endOfMonth,
+	fromDate,
+	getDayOfWeek,
+	isSameDay,
+	startOfMonth,
+	startOfWeek,
+	toCalendarDate,
+	toCalendarDateTime,
+	type CalendarDate,
+	type DateValue
+} from '@internationalized/date';
 /** An `EventCalendar` view: one day, a week, a month, or a horizontal resource timeline (Gantt). */
 export type CalendarView = 'day' | 'week' | 'month' | 'timeline';
 /** One horizontal swimlane resource in `EventCalendar`'s `'timeline'` view. */
@@ -11,6 +25,7 @@ export type CalendarResource = {
 export type CalendarEvent = {
 	/** The caller's key, handed back in callbacks. */
 	id: string | number;
+	/** An instant, drawn in the workspace's zone; an `all_day` event's is the day the `Date` reads (`new Date(2026, 6, 1)`). */
 	start: Date;
 	/** An event starting and ending on one day is a timed box; otherwise it is a bar. */
 	end: Date;
@@ -30,50 +45,66 @@ export type EventRenderContext = { view: CalendarView; mode: 'box' | 'bar' | 'pi
 /** The time range a drag on empty grid selected, for creating an event. */
 export type CreateSlot = { start: Date; end: Date };
 
-const DAY = 86_400_000;
-export const addDays = (d: Date, n: number) => {
-	const x = new Date(d);
-	x.setDate(x.getDate() + n);
-	return x;
+/** An event on the grid: the wall times of its edges, and the last day it is on (the day before, when it ends at midnight). */
+export type PlacedEvent = {
+	readonly event: CalendarEvent;
+	readonly start: CalendarDateTime;
+	readonly end: CalendarDateTime;
+	readonly last: CalendarDate;
 };
-export const sameDay = (a: Date, b: Date) =>
-	a.getFullYear() === b.getFullYear() &&
-	a.getMonth() === b.getMonth() &&
-	a.getDate() === b.getDate();
-export const isWeekend = (d: Date) => d.getDay() === 0 || d.getDay() === 6;
-/** Monday 00:00 of `d`'s week. */
-function startOfWeek(d: Date): Date {
-	const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-	return addDays(x, -((x.getDay() + 6) % 7));
+
+/** What a `Date` reads by itself: a day, which has no zone. */
+export const localTime = (d: Date) =>
+	new CalendarDateTime(
+		d.getFullYear(),
+		d.getMonth() + 1,
+		d.getDate(),
+		d.getHours(),
+		d.getMinutes()
+	);
+/** The `Date` that reads `d`. */
+export function localDate(d: DateValue): Date {
+	const at = toCalendarDateTime(d);
+	return new Date(at.year, at.month - 1, at.day, at.hour, at.minute);
 }
+/** What the clock in `zone` reads at an instant. */
+export const zoneTime = (d: Date, zone: string) => toCalendarDateTime(fromDate(d, zone));
+/** An event's edges on the workspace's clock. */
+export function place(event: CalendarEvent, zone: string): PlacedEvent {
+	const at = (d: Date) => (event.all_day === true ? localTime(d) : zoneTime(d, zone));
+	const start = at(event.start),
+		end = at(event.end);
+	const last = end.subtract({ milliseconds: 1 });
+	return { event, start, end, last: toCalendarDate(last.compare(start) < 0 ? start : last) };
+}
+export const isWeekend = (d: CalendarDate) => getDayOfWeek(d, 'en', 'mon') > 4;
+/** The Monday of `d`'s week. */
+const monday = (d: CalendarDate) => startOfWeek(d, 'en', 'mon');
 /** A timed box when the event starts and ends on one day; otherwise a bar across the all-day band. */
-export const isTimed = (e: CalendarEvent) =>
-	e.all_day !== true && sameDay(e.start, e.end) && e.end.getTime() - e.start.getTime() < DAY;
+export const isTimed = (p: PlacedEvent) => p.event.all_day !== true && isSameDay(p.start, p.end);
 /** The first day shown by `view` around `date`. */
-export const viewStart = (view: CalendarView, date: Date) =>
-	view === 'day'
-		? new Date(date.getFullYear(), date.getMonth(), date.getDate())
-		: startOfWeek(date);
+export const viewStart = (view: CalendarView, date: CalendarDate) =>
+	view === 'day' ? date : monday(date);
 /** `date` moved one view back or forward. */
-export function step(view: CalendarView, date: Date, by: -1 | 1): Date {
-	if (view !== 'month') return addDays(date, by * (view === 'day' ? 1 : 7));
-	return new Date(date.getFullYear(), date.getMonth() + by, 1);
+export function step(view: CalendarView, date: CalendarDate, by: -1 | 1): CalendarDate {
+	if (view !== 'month') return date.add({ days: by * (view === 'day' ? 1 : 7) });
+	return startOfMonth(date).add({ months: by });
 }
 /** Whole weeks, Monday first, covering `date`'s month. */
-export function monthGrid(date: Date): Date[] {
-	const first = startOfWeek(new Date(date.getFullYear(), date.getMonth(), 1));
-	const last = new Date(date.getFullYear(), date.getMonth() + 1, 0);
-	const days: Date[] = [];
-	for (let d = first; d <= last || days.length % 7 !== 0; d = addDays(d, 1)) days.push(d);
+export function monthGrid(date: CalendarDate): CalendarDate[] {
+	const last = endOfMonth(date);
+	const days: CalendarDate[] = [];
+	for (
+		let d = monday(startOfMonth(date));
+		d.compare(last) <= 0 || days.length % 7 !== 0;
+		d = d.add({ days: 1 })
+	)
+		days.push(d);
 	return days;
 }
 /** Events overlapping `day` (any part of it). */
-export const onDay = (events: readonly CalendarEvent[], day: Date) => {
-	const from = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
-	return events.filter(
-		(e) => (e.start.getTime() < from + DAY && e.end.getTime() > from) || sameDay(e.start, day)
-	);
-};
+export const onDay = (events: readonly PlacedEvent[], day: CalendarDate) =>
+	events.filter((p) => day.compare(p.start) >= 0 && day.compare(p.last) <= 0);
 /**
  * Side-by-side lanes for overlapping timed events: each event's lane, and the lane count of the cluster it overlaps
  * with, so a cluster shares its column's width and a lone event takes all of it.
@@ -106,44 +137,16 @@ export function lanes(events: readonly CalendarEvent[]): Map<CalendarEvent['id']
 	return out;
 }
 /** `HH:MM`, 24-hour. */
-export const clock = (d: Date) =>
-	`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+export const clock = (t: CalendarDateTime) => t.toString().slice(11, 16);
 /** Visible half-open `[start, end)` range for `view` around `date`. */
-export function viewRange(view: CalendarView, date: Date): { readonly start: Date; readonly end: Date } {
+export function viewRange(
+	view: CalendarView,
+	date: CalendarDate
+): { readonly start: CalendarDate; readonly end: CalendarDate } {
 	if (view === 'month') {
-		const cells = monthGrid(date);
-		const first = cells[0] ?? new Date(date.getFullYear(), date.getMonth(), 1);
-		const last = cells.at(-1) ?? new Date(date.getFullYear(), date.getMonth() + 1, 0);
-		return { start: first, end: addDays(last, 1) };
+		const start = monday(startOfMonth(date));
+		return { start, end: start.add({ days: monthGrid(date).length }) };
 	}
 	const start = viewStart(view, date);
-	return { start, end: addDays(start, view === 'day' ? 1 : 7) };
-}
-/** Formats a `Date` as local `YYYY-MM-DD`. */
-export const formatLocalDate = (d: Date): string =>
-	`${String(d.getFullYear()).padStart(4, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-/** Formats a `Date` as local `YYYY-MM-DDTHH:MM` for `<input type="datetime-local">`. */
-export const formatDateTimeInput = (d: Date): string =>
-	`${formatLocalDate(d)}T${clock(d)}`;
-/** Parses an ISO instant, local `YYYY-MM-DDTHH:MM`, or `YYYY-MM-DD` string into a local `Date`. */
-export function parseCalendarDate(raw: string): Date | null {
-	const trimmed = raw.trim();
-	if (trimmed === '') return null;
-	const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
-	if (dateOnly !== null) {
-		return new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]));
-	}
-	const localDt = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(trimmed);
-	if (localDt !== null) {
-		return new Date(
-			Number(localDt[1]),
-			Number(localDt[2]) - 1,
-			Number(localDt[3]),
-			Number(localDt[4]),
-			Number(localDt[5]),
-			Number(localDt[6] ?? '0')
-		);
-	}
-	const parsed = new Date(trimmed);
-	return Number.isNaN(parsed.getTime()) ? null : parsed;
+	return { start, end: start.add({ days: view === 'day' ? 1 : 7 }) };
 }

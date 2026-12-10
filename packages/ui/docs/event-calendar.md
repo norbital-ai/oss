@@ -8,6 +8,10 @@ all-day band, including one whose start and end share a date. Set `editable: fal
 dragging and resizing; `locked_reason` supplies the timed event's tooltip. `color` supplies
 its accent colour.
 
+Times are instants, drawn, dragged and reported in the workspace's zone, whatever the browser's. A day
+has no zone: an all-day event's `start` and `end`, `date` and `on_date_change` are the day the
+`Date` reads, as in `new Date(2026, 6, 1)`.
+
 ```svelte
 <script lang="ts">
 	import { EventCalendar, type CalendarEvent } from '@norbital-ai/ui';
