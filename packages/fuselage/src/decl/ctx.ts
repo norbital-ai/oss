@@ -202,7 +202,9 @@ type RootRequest<C, O = 'default'> = {
 	aggregate?: Omit<Measures<C, O>, 'where'> & { by?: Bucket<C, O> | readonly Bucket<C, O>[] };
 	/**
 	 * An ISO instant: the root and its layers as they stood then (folded from history). In a write callback, `'act'`:
-	 * the stored rows overlaid with the rows of every key of this act (`WriteCtx.query`).
+	 * the stored rows overlaid with the rows of every key of this act (`WriteCtx.query`). In a callback's unmasked read,
+	 * `'approved'`: the stored rows and layers without what still waits for approval, a held row as it stood before its
+	 * request (none, if the request created it). It keeps its `$approval`: only its request changes it.
 	 */
 	as_of?: string;
 };

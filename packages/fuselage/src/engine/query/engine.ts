@@ -24,6 +24,7 @@ import type { TenantDbShape as TenantDb } from '../db/tenant-db.ts';
 import { syncState } from '../sync/index.ts';
 import type { RowApproval } from '../../decl/names.ts';
 import { approvable, heldModels, rowApproval } from '../approvals/lock.ts';
+import { approved_source, with_ctes } from './approved.ts';
 import { approvalList } from '../approvals/list.ts';
 import { LIMITS } from '../contracts.ts';
 import { type EngineError } from '../errors.ts';
@@ -990,6 +991,21 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 				: null;
 		return { rows: page.map(({ $k: _, ...row }) => row), next, ...total };
 	});
+	/** This engine over the stored rows without what waits for approval; `undefined` when nothing does. */
+	const withoutHeld = Effect.fnUntraced(function* () {
+		const held = [...(yield* heldModels(config.db))].filter((model) => cat.models.has(model));
+		if (held.length === 0) return undefined;
+		const named = held.map((model, index) => [model, `__fuselage_approved_${index}`] as const);
+		const ctes = named.map(([model, source]) => approved_source(cat, model, source));
+		return read_engine({
+			...config,
+			querySources: { sources: new Map([...(config.querySources?.sources ?? []), ...named]) },
+			db: TenantDbService.typed({
+				...config.db,
+				read: (statements) => config.db.read(statements.map((statement) => with_ctes(statement, ctes)))
+			})
+		});
+	});
 	const run: ReadEngine['run'] = Effect.fn('Fuselage.read')(function* (
 		batch: readonly ReadIR[],
 		reader: Reader,
@@ -1001,11 +1017,33 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 			const act = batch.flatMap((ir) => (ir.kind === 'request' ? ir.roots : [])).find((r) => 'read' in r && r.prospective === true);
 			if (act !== undefined)
 				return yield* FuselageError.make('invalid', 'decode', `'${act.root}': as_of 'act' reads only in a write callback`);
-			const parts = (ir: ReadIR): readonly ReadIR[] =>
+			type Part = { readonly ir: ReadIR; readonly approved: boolean };
+			const asked = batch.flatMap((ir): readonly Part[] =>
 				ir.kind === 'request'
-					? ir.roots.flatMap((r): readonly ReadIR[] => ('read' in r ? [r.read] : r.as_of))
-					: [ir];
-			const values = yield* run(batch.flatMap(parts), reader, bindings, from);
+					? ir.roots.flatMap((r): readonly Part[] =>
+							'read' in r
+								? [{ ir: r.read, approved: r.approved === true }]
+								: r.as_of.map((fold) => ({ ir: fold, approved: false }))
+						)
+					: [{ ir, approved: false }]
+			);
+			const asksApproved = asked.some(({ approved }) => approved);
+			if (asksApproved && reader.as !== 'workspace')
+				return yield* FuselageError.make('invalid', 'decode', "as_of 'approved' reads only in a callback");
+			const settled = asksApproved ? yield* withoutHeld() : undefined;
+			const settles = (part: Part) => part.approved && settled !== undefined;
+			const [stored, approved] = yield* Effect.all(
+				[
+					run(asked.flatMap((part) => (settles(part) ? [] : [part.ir])), reader, bindings, from),
+					settled === undefined
+						? Effect.succeed<readonly Json[]>([])
+						: settled.run(asked.flatMap((part) => (settles(part) ? [part.ir] : [])), reader, bindings, from)
+				],
+				{ concurrency: 'unbounded' }
+			);
+			let storedAt = 0,
+				approvedAt = 0;
+			const values = asked.map((part) => (settles(part) ? approved[approvedAt++] : stored[storedAt++]));
 			let at = 0;
 			const next = (): Json => {
 				const value = values[at++];

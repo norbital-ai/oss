@@ -124,13 +124,15 @@ export type RunsWhere = typeof RunsWhere.Type;
 /**
  * One root of a read request: its read (a page, an aggregate or a search), or with `as_of` the history fold of each
  * record its `where` pins, as a page of the `fields` asked for. `prospective`: `as_of: 'act'`, a page a write callback
- * reads as the act will leave it (only its bridge answers one).
+ * reads as the act will leave it (only its bridge answers one). `approved`: `as_of: 'approved'`, the stored rows without
+ * what still waits for approval.
  */
 export type RequestRoot =
 	| {
 			readonly root: string;
 			readonly read: ReadIR;
 			readonly prospective?: true | undefined;
+			readonly approved?: true | undefined;
 			/** Un-limited 1-arg snapshot read: exceeding `READ_LIMIT` fails `too_large` instead of truncating. */
 			readonly strict?: true | undefined;
 	  }
@@ -378,6 +380,9 @@ export const request = Effect.fn('Fuselage.read.request')(function* (
 				yield* only("an as_of 'act' read");
 				if (top.aggregate !== undefined || Predicate.isObject(top.search))
 					return yield* invalid(`'${root}': as_of 'act' reads a page of rows`);
+			} else if (asOf === 'approved') {
+				if (top.aggregate !== undefined || Predicate.isObject(top.search))
+					return yield* invalid(`'${root}': as_of 'approved' reads a page of rows`);
 			} else if (asOf !== undefined) {
 				yield* only('an as_of read');
 				const ids = pinned(top.where);
@@ -449,6 +454,7 @@ export const request = Effect.fn('Fuselage.read.request')(function* (
 				root,
 				read: listed,
 				...(asOf === 'act' ? { prospective: true as const } : {}),
+				...(asOf === 'approved' ? { approved: true as const } : {}),
 				...(strict ? { strict: true as const } : {})
 			};
 		})
