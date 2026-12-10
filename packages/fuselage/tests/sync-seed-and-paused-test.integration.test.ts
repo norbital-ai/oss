@@ -285,4 +285,45 @@ describe('cutover SYNC_SEED and paused Syncs.test', () => {
 			})
 		)
 	);
+	it.live('a read out of CPU after a page goes on in a run of its own', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const context = yield* Layer.build(
+					TestWorkspace.layer({
+						manifest,
+						guest: yield* program(`export default { model: { orders: { bodies: { syncs: { erp: {
+							read: function* ({ cursor }, ctx) {
+								const page = cursor ?? 0;
+								const { spin } = yield* ctx.request({ method: 'GET', path: '/pages', output: { kind: 'json' } });
+								while (spin);
+								return { rows: [{ $id: 'R-' + page, $version: '1', code: 'SO-' + page }], cursor: page + 1, more: page < 2 };
+							},
+							write: function* () { return []; }
+						} } } } } };`),
+						guest_cpu_ms: 300,
+						seed: { sys_integration: [{ id: 'erp', integration: 'erp', name: 'ERP', active: true }] }
+					})
+				);
+				const t = Context.get(context, TestWorkspace);
+				// the second page of the first run spends what CPU the run has left
+				let asked = 0;
+				t.fakes.links.answer = () => Effect.sync(() => ({ status: 200, body: { spin: ++asked === 2 } }));
+				const read = yield* Context.get(context, RunHandlers).handler('orders.sync.erp');
+				if (Option.isNone(read)) throw new Error('No orders read');
+				const input = { instance: 'erp', partition: '' };
+				yield* read.value(input, { id: 'first', starter: null });
+				const orders = () =>
+					t.db.value(Schema.Number, { text: 'SELECT count(*)::int FROM orders', params: [] });
+				expect(yield* orders()).toBe(1);
+				expect(
+					yield* t.db.rows(Schema.Struct({ state: Schema.String, cause: Schema.String }), {
+						text: "SELECT state, cause FROM sys_run WHERE automation = 'orders.sync.erp'",
+						params: []
+					})
+				).toEqual([{ state: 'queued', cause: 'continue' }]);
+				yield* read.value(input, { id: 'second', starter: null });
+				expect(yield* orders()).toBe(3);
+			})
+		)
+	);
 });

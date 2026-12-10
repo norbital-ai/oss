@@ -1,7 +1,7 @@
 import { committed } from './act-envelope.ts';
 import './dom.ts';
 import assert from 'node:assert/strict';
-import { afterEach, expect, it } from '@effect/vitest';
+import { afterEach, beforeEach, expect, it } from '@effect/vitest';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { vi } from 'vitest';
 import type { Json, UiContext } from '../src/client/contract.ts';
@@ -27,6 +27,8 @@ const settle = async () => {
 	}
 	flushSync();
 };
+// a toast another file's test left outlives it in a shared worker
+beforeEach(() => void toasts.splice(0));
 afterEach(async () => {
 	for (const close of mounted.splice(0).reverse()) await close();
 	document.body.replaceChildren();

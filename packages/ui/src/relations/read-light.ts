@@ -100,6 +100,7 @@ export function listRequest(
 	]);
 	const own = named.filter((f) => !f.includes('.') && !many(f));
 	const x = cat?.[of];
+	const readable = (field: string) => x?.write_only?.includes(field) !== true;
 	// A caller with no custom row consumer can project its fields; callbacks retain the full light row.
 	const fields =
 		x === undefined
@@ -109,11 +110,12 @@ export function listRequest(
 						...(root.fields ??
 							Object.keys(x.fields).filter(
 								(field) =>
+									readable(field) &&
 									!field.includes('.') &&
 									x.fields[field]?.hidden !== true &&
 									!HEAVY.has(x.fields[field]?.kind ?? '')
 							)),
-						...(root.fields === undefined ? Object.keys(x.relations ?? {}) : []),
+						...(root.fields === undefined ? Object.keys(x.relations ?? {}).filter(readable) : []),
 						...own
 					])
 				];

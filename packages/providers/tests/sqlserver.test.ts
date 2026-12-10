@@ -101,12 +101,14 @@ describe.skipIf(!live)('pooled SQL Server connections', () => {
 				expect((yield* database.query(credential, level())).rows).toEqual([{ level: 2 }]);
 				expect(connects).toBe(2);
 				// a failed transaction's session might keep SERIALIZABLE: its pool is not reused
-				yield* database
+				const refused = yield* database
 					.query(credential, {
 						...level('serializable'),
 						arguments: { stmt: "RAISERROR('refused',16,1)", params: '' }
 					})
 					.pipe(Effect.flip);
+				// what the SQL itself raised says why it refused; any other error is the server's
+				expect([refused.kind, refused.message]).toEqual(['invalid', 'refused']);
 				expect((yield* database.query(credential, level())).rows).toEqual([{ level: 2 }]);
 				expect(connects).toBe(4);
 				// a refused login is not cached: each request tries again

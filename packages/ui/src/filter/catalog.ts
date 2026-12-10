@@ -171,7 +171,10 @@ const RESERVED = new Set(['and', 'or', 'not']);
 
 /** Fields a viewer may filter on: readable in its output, not hidden. */
 export const filterable = (x: ModelExposure, f: string) =>
-	!RESERVED.has(f) && x.fields[f] !== undefined && !x.fields[f]?.hidden;
+	!RESERVED.has(f) &&
+	x.fields[f] !== undefined &&
+	!x.fields[f]?.hidden &&
+	x.write_only?.includes(f) !== true;
 
 const SYS: { readonly [f: string]: Kind } = {
 	created_at: { kind: 'instant' },

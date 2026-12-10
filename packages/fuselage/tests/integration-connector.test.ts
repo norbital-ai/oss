@@ -470,6 +470,12 @@ it("summarizes a connected account's health from what the host keeps: a failing 
 	});
 	expect(failing.tone).toBe('destructive');
 	expect(failing.line).toEqual({ kind: 'sync_failing', since: '2026-12-08T09:00:00.000Z' });
+	// a sync that runs and only holds something to look at is not failing
+	const review = connectionHealth({
+		stored: { health: { state: 'attention', code: 'documentReview', message: 'Review payment 1.' }, failing: {} },
+		live: null
+	});
+	expect([review.tone, review.line]).toEqual(['warning', { kind: 'sync_review' }]);
 	expect(failing.facts.filter((f) => f.group === 'sync')).toEqual([
 		{ group: 'sync', label: 'Failing since', value: { kind: 'instant', at: '2026-12-08T09:00:00.000Z' } },
 		{ group: 'sync', label: 'Error', value: { kind: 'text', text: 'The server refused the login.' } }

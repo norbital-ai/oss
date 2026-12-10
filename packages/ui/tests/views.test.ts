@@ -175,6 +175,10 @@ it.effect('a list read names its light fields and FKs, plus any heavy column', (
 		assert.deepEqual(listRequest({ docs: ex }, 'docs', {}, ['name']), {
 			docs: { fields: ['name', 'owner'] }
 		});
+		// a form may write what the reader's output leaves out: a list never asks for it
+		assert.deepEqual(listRequest({ docs: { ...ex, write_only: ['owner'] } }, 'docs', {}, ['name']), {
+			docs: { fields: ['name'] }
+		});
 		assert.deepEqual(listRequest(undefined, 'docs', {}, ['doc']), { docs: {} });
 		assert.deepEqual(listRequest({ docs: ex }, 'docs', {}, ['created_at', 'doc']), {
 			docs: { fields: ['name', 'owner', 'created_at', 'doc'] }

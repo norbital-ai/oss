@@ -819,15 +819,18 @@ export function makeRead(e: SyncEngine) {
 			localWrites.set(key, writes);
 			return { state, pages: wrote };
 		};
+		/** The rest of this read goes on in a run of its own. */
+		const continued = () =>
+			Effect.as(
+				enqueue_read(s.name, { instance: x.inst.id, partition }, {
+					cause: 'continue', key: JSON.stringify(['sync:continue', s.name, x.inst.id, partition, state.version])
+				}),
+				{ state, pages: wrote }
+			);
 		for (;;) {
 			if (state.phase !== 'reconcile' && done) return finished();
-			if (pages >= PAGES) {
-				// a continuation run resumes this instance and partition, never an in-process loop past the cap
-				yield* enqueue_read(s.name, { instance: x.inst.id, partition }, {
-					cause: 'continue', key: JSON.stringify(['sync:continue', s.name, x.inst.id, partition, state.version])
-				});
-				return { state, pages: wrote };
-			}
+			// a continuation run resumes this instance and partition, never an in-process loop past the cap
+			if (pages >= PAGES) return yield* continued();
 			pages++;
 			if (state.phase === 'reconcile') {
 				state = yield* reconcile(x, partition, state);
@@ -835,7 +838,14 @@ export function makeRead(e: SyncEngine) {
 				continue;
 			}
 			const outerCursor = state.cursor;
-			const r = yield* read(x, partition, state, outerCursor, unchanged);
+			const r = yield* read(x, partition, state, outerCursor, unchanged).pipe(
+				// the run's pages share one CPU budget: one that spent it getting somewhere goes on from there
+				Effect.catchIf(
+					(error) => error._tag === 'FuselageError' && error.code === 'cpu_budget' && wrote > 0,
+					() => Effect.succeed(null)
+				)
+			);
+			if (r === null) return yield* continued();
 			state = r.liveState();
 			const { page, consumed } = r;
 			// only the first page learns it: the next one follows this page's own commit

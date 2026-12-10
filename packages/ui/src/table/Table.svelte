@@ -343,7 +343,9 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	const columns = $derived<readonly Column[]>(
 		authoredColumns.length > 0
 			? authoredColumns
-			: Object.keys(kinds.catalog?.[model]?.fields ?? {}).map((field) => ({ field }))
+			: Object.keys(kinds.catalog?.[model]?.fields ?? {})
+					.filter((field) => kinds.catalog?.[model]?.write_only?.includes(field) !== true)
+					.map((field) => ({ field }))
 	);
 
 	const urlKey = $derived(key ?? (name || model || 'rows'));
@@ -521,7 +523,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		const seen = new Set<string>();
 		const out: { readonly field: string; readonly label: string }[] = [];
 		const addField = (field: string, lbl: string) => {
-			if (seen.has(field) || !isGroupableField(field)) return;
+			if (seen.has(field) || exposed?.write_only?.includes(field) || !isGroupableField(field)) return;
 			seen.add(field);
 			out.push({ field, label: lbl });
 		};

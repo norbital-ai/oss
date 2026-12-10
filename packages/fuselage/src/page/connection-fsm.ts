@@ -319,7 +319,9 @@ export type HealthGroup = 'connection' | 'sync' | 'sends';
 export type HealthFact = { readonly group: HealthGroup; readonly label: string; readonly value: HealthValue };
 /** The card's one line: what is wrong first, else what the account last did. */
 export type HealthLine =
-	| { readonly kind: 'sync_failing'; readonly since: string | null }
+	| { readonly kind: 'sync_failing'; readonly since: string }
+	/** A sync runs, and holds something a person must look at. */
+	| { readonly kind: 'sync_review' }
 	| { readonly kind: 'sends_failed'; readonly count: number }
 	| { readonly kind: 'sends_retrying'; readonly count: number }
 	| { readonly kind: 'sent'; readonly count: number }
@@ -416,7 +418,9 @@ export function connectionHealth(input: ConnectionHealthInput): ConnectionHealth
 				])
 	];
 	if (health?.state === 'attention')
-		return { tone: 'destructive', line: { kind: 'sync_failing', since: failingSince }, facts };
+		return failingSince === null
+			? { tone: 'warning', line: { kind: 'sync_review' }, facts }
+			: { tone: 'destructive', line: { kind: 'sync_failing', since: failingSince }, facts };
 	if (sends !== undefined && sends.failed > 0)
 		return { tone: 'destructive', line: { kind: 'sends_failed', count: sends.failed }, facts };
 	if (sends !== undefined && sends.retrying > 0)

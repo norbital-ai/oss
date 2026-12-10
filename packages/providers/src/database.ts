@@ -24,6 +24,8 @@ const QUERY_MS = 8_000;
 /** Feeds poll every minute: a pooled connection outlives the gap, and an unused pool closes this long after its last request. */
 const IDLE_MS = 150_000;
 const retryableSql = new Set([1205, 1222]); // Deadlock victim and lock timeout.
+/** Errors from here up are raised by the SQL itself (RAISERROR, THROW, a trigger): their text says why it refused. */
+const RAISED = 50_000;
 const failure = (message: string) => (cause: unknown) => {
 	if (cause instanceof FacilityFailure) return cause;
 	if (
@@ -33,7 +35,7 @@ const failure = (message: string) => (cause: unknown) => {
 	)
 		return new FacilityFailure({
 			kind: retryableSql.has(cause.number) ? 'upstream' : 'invalid',
-			message
+			message: cause.number >= RAISED ? cause.message : message
 		});
 	return new FacilityFailure({ kind: 'upstream', message });
 };
@@ -238,8 +240,7 @@ END TRY
 BEGIN CATCH
 IF XACT_STATE()<>0 ROLLBACK TRANSACTION;
 SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
-DECLARE @__fus_m nvarchar(4000)=ERROR_MESSAGE(),@__fus_s int=ERROR_SEVERITY(),@__fus_t int=ERROR_STATE();
-RAISERROR(@__fus_m,@__fus_s,@__fus_t);
+THROW;
 END CATCH;`;
 							})()
 						: undefined;

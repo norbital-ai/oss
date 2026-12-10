@@ -194,9 +194,9 @@
 	const lineOf = (line: HealthLine): string => {
 		switch (line.kind) {
 			case 'sync_failing':
-				return line.since === null
-					? t('Sync failing')
-					: t('Sync failing · {when}').replace('{when}', ago(line.since));
+				return t('Sync failing · {when}').replace('{when}', ago(line.since));
+			case 'sync_review':
+				return t('Needs review');
 			case 'sends_failed':
 				return t('{count} failed to send in the last day').replace('{count}', String(line.count));
 			case 'sends_retrying':

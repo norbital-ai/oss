@@ -983,7 +983,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Initial sync': '初始同步',
 	Healthy: '正常',
 	'Healthy · connected {when}': '正常 · {when}连接',
-	'Sync failing': '同步失败',
+	'Needs review': '待处理',
 	'Sync failing · {when}': '同步失败 · {when}',
 	'{count} failed to send in the last day': '过去一天有 {count} 条发送失败',
 	'{count} retrying to send': '{count} 条正在重试发送',

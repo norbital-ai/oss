@@ -47,8 +47,10 @@ export type ModelExposure = {
 	indexes?: { readonly [index: string]: { input: Fields; description: string } };
 	/** `false`: it has no audit columns, so `created_at` and `updated_at` exist only if declared in `fields`. */
 	audit?: false;
-	/** Model fields the caller may read (hidden ones included; `hidden` renders nothing). */
+	/** Model fields the caller may read or write (hidden ones included; `hidden` renders nothing). */
 	fields: Fields;
+	/** Fields and references a form may write and the caller's read output leaves out: no view reads them. */
+	write_only?: readonly string[];
 	/** Non-hidden model fields omitted by the caller's read output: rendered in place as redacted without shifting layout. */
 	redacted?: Readonly<Record<string, { readonly wide?: true; readonly label?: string }>>;
 	/** One-relations as FK columns: `holder` → `employees`. A polymorphic ref lists every target. */

@@ -379,6 +379,7 @@ export const exposure = Effect.fn('fuselage.exposure')(function* (
 			);
 		// a create-only caller (a visitor's application form) still sees the fields it writes
 		const written = new Set(writes.flatMap(columns));
+		const write_only = reads ? [...written].filter((field) => !readable(field)) : [];
 		// a computed field reads like a stored one (a model `label` may name one), its kind the expression's
 		const fields = [
 			...Object.entries(model.fields).map(([f, k]) => [f, sumOf(m, c, k)] as const),
@@ -500,6 +501,7 @@ export const exposure = Effect.fn('fuselage.exposure')(function* (
 				? {}
 				: { audit: false as const }),
 			fields: yield* fieldsOf(fields),
+			...(write_only.length > 0 ? { write_only } : {}),
 			...(redactedEntries.length > 0 ? { redacted } : {}),
 			...(indexes.length > 0 ? { indexes: Object.fromEntries(indexes) } : {}),
 			...(relations.length === 0 ? {} : { relations: Object.fromEntries(relations) }),

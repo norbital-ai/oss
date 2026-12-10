@@ -583,7 +583,11 @@ export const instanceRequest = (
 						? { kind: 'unavailable', facility: `request ${to}`, reason: error.reason }
 						: {
 								kind: error.kind,
-								message: kind === 'database' ? 'Database request failed.' : error.message
+								// a driver's own failure may quote a credential; a refusal is the provider's wording or the SQL's own
+								message:
+									kind === 'database' && error.kind !== 'invalid'
+										? 'Database request failed.'
+										: error.message
 							}
 			};
 		}

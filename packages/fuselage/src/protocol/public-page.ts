@@ -69,6 +69,7 @@ const exposure = {
 		Schema.Record(Schema.String, Schema.Struct({ input: fields(), description: Schema.String }))
 	),
 	fields: fields(),
+	write_only: Schema.optionalKey(strings),
 	redacted: Schema.optionalKey(
 		Schema.Record(
 			Schema.String,

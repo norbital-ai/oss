@@ -234,5 +234,13 @@ it.effect('transport diagnostics cannot disclose credentials to an authored body
 			ok: false,
 			error: { kind: 'upstream', message: 'Database request failed.' }
 		});
+		// a refusal is the statement's own: it keeps its reason
+		const refused = drivers(() =>
+			Effect.fail(new FacilityFailure({ kind: 'invalid', message: 'The quantity is below what shipped.' }))
+		);
+		expect(yield* instanceRequest({ manifest: m, db, links: refused }, 'books', request)).toEqual({
+			ok: false,
+			error: { kind: 'invalid', message: 'The quantity is below what shipped.' }
+		});
 	})
 );

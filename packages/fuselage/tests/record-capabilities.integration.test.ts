@@ -714,7 +714,23 @@ it.effect('exposure reports redacted non-hidden fields omitted by a narrow read 
 			secret_payload: { wide: true }
 		});
 		expect(exposed['orders']?.redacted?.['internal_key']).toBeUndefined();
+		expect(exposed['orders']?.write_only).toBeUndefined();
 		const full = yield* exposure(source, admin);
 		expect(full['orders']?.redacted).toBeUndefined();
+		// what its holder may write and not read stays a form's field, and no view's
+		const writer = yield* exposure(
+			source,
+			authority({
+				orders: {
+					read: { logistics: { orders: [arm()] } },
+					create: [],
+					update: [{ ...arm(), check: false, columns: { orders: ['title', 'note'] } }],
+					delete: [],
+					moves: {}
+				}
+			})
+		);
+		expect(Object.keys(writer['orders']?.fields ?? {})).toEqual(expect.arrayContaining(['title', 'note']));
+		expect(writer['orders']?.write_only).toEqual(['note']);
 	})
 );
