@@ -296,8 +296,9 @@ export function makeDeliver(e: SyncEngine) {
 			next: Schema.NullOr(Schema.String)
 		}), `${next_due(c)}::text AS next`);
 		if (answer.next !== null) yield* e.announce(answer.next);
+		// a refusal is its writer's to settle; a change that never got there is the connection's failure
 		for (const result of results)
-			if (result.status === 'dead')
+			if (result.status === 'dead' && result.refused !== true)
 				yield* e.failed(
 					sync_fault(
 						syncs_of(m).get(result.row.sync) ?? { definition: result.row.sync },

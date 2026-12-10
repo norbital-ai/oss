@@ -1234,6 +1234,13 @@ describe('durable model sync', () => {
 				expect(new Set(settled.map((row) => row.message)).size).toBe(1);
 				expect(settled[0]?.message).toEqual(expect.any(String));
 				expect(yield* notices('Your change was refused')).toBe(3);
+				// the connection works: no administrator is told that it failed
+				expect(
+					yield* f.t.db.value(Schema.Number, {
+						text: "SELECT count(*)::int FROM sys_notification WHERE source = 'workspace'",
+						params: []
+					})
+				).toBe(0);
 			})
 		)
 	);
