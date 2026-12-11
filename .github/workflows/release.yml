@@ -138,12 +138,17 @@ jobs:
             name="$(node -p "require('./packages/$package/package.json').name")"
             version="$(node -p "require('./packages/$package/package.json').version")"
             echo "publish $name@$version"
-            npm publish "dist/package-archives/$package.tgz" \
-              --access public \
-              --ignore-scripts \
-              --provenance \
-              --tag realm-v25 \
-              --registry="$PACKAGE_REGISTRY_URL"
+            # the public transparency log a provenance is written to fails at times: a package is tried again, not the set
+            for attempt in 1 2 3 4 5 6 7 8; do
+              npm publish "dist/package-archives/$package.tgz" \
+                --access public \
+                --ignore-scripts \
+                --provenance \
+                --tag realm-v25 \
+                --registry="$PACKAGE_REGISTRY_URL" && break
+              if [ "$attempt" -eq 8 ]; then exit 1; fi
+              sleep 20
+            done
             published=$((published + 1))
           done
           echo "published=$published skipped=$skipped"
