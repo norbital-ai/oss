@@ -143,6 +143,18 @@ it('shows what waits on a host surface, and reads it again once the person leave
 	await expect.poll(() => pills()[0]).toBe('1');
 });
 
+it('hides the account-menu Feedback button when a host surface declares feedback: true', async () => {
+	const boot = {
+		...bootOf([{ ...fixes(1), feedback: true }]),
+		workspace: { name: 'Acme', locale: 'en', tz: 'UTC', feedback: true as const }
+	};
+	shown('/fixes', boot, [{ ...fixes(1), feedback: true }]);
+	await expect.poll(pills).toEqual(['1']);
+	await page.getByRole('button', { name: 'Open account menu' }).click();
+	await expect.element(page.getByTestId('workspace-notifications-settings')).toBeVisible();
+	await expect.element(page.getByRole('button', { name: 'Feedback' })).not.toBeInTheDocument();
+});
+
 const notice = (id: string): NoticeRow => ({
 	id,
 	source: 'workspace',

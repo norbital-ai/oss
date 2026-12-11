@@ -393,6 +393,9 @@
 			(error) => toast.error(t(error.message))
 		);
 	};
+	const feedbackSurface = $derived(
+		(refreshed?.host_surfaces ?? boot?.host_surfaces)?.find((hs) => hs.feedback === true) ?? null
+	);
 	let feedbackOpen = $state(false);
 	/** What the Feedback dialog opens with: a walkthrough's goal this workspace cannot reach yet. */
 	let feedbackDraft = $state('');
@@ -1661,7 +1664,10 @@
 						navOpen = false;
 						soundsOpen = true;
 					}}
-					{...boot?.actor?.kind === 'member' && boot.preview === null && boot.workspace.feedback
+					{...boot?.actor?.kind === 'member' &&
+					boot.preview === null &&
+					boot.workspace.feedback &&
+					feedbackSurface === null
 						? {
 								on_feedback: () => {
 									navOpen = false;
@@ -1829,8 +1835,16 @@
 											: `Build this into the workspace: ${goal}`
 									})
 							: null}
-						on_feedback={boot.actor?.kind === 'member' && boot.preview === null && boot.workspace.feedback
+						on_feedback={boot.actor?.kind === 'member' &&
+						boot.preview === null &&
+						(boot.workspace.feedback || feedbackSurface !== null)
 							? (draft) => {
+									if (feedbackSurface !== null) {
+										const params = new URLSearchParams({ new: '1' });
+										if (draft.trim() !== '') params.set('draft', draft);
+										navigate(`/${feedbackSurface.segment}?${params.toString()}`);
+										return;
+									}
 									feedbackDraft = draft;
 									feedbackOpen = true;
 								}

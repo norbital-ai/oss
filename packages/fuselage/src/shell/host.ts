@@ -2103,10 +2103,10 @@ WHERE u.id = $1`,
 		const suffix = path.slice(SHELL.length);
 		if (suffix === '/studio/ext' || suffix.startsWith('/studio/ext/')) {
 			const handleExt = c.studio?.handle?.bind(c.studio);
-			if (!s.studio || !auth.admin || handleExt === undefined)
+			if (!s.studio || handleExt === undefined)
 				return refused(
 					'forbidden',
-					'Host extensions are for administrators on a host that serves them.',
+					'Host extensions are for workspace members on a host that serves them.',
 					403
 				);
 			const body =

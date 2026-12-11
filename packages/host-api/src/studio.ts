@@ -597,7 +597,9 @@ export const HostSurface = Schema.Struct({
 	/** Top-level URL segment under the workspace (e.g. `improvements`, `studio`). */
 	segment: Schema.NonEmptyString,
 	/** How many things there wait on this person: the count beside its name. */
-	badge: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0)))
+	badge: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+	/** True when this surface owns member feedback/tickets (hides the account-menu Feedback modal and receives Tour feedback). */
+	feedback: Schema.optionalKey(Schema.Literal(true))
 });
 export type HostSurface = typeof HostSurface.Type;
 /** An authenticated host-extension request forwarded by the shell at `/__fuselage/shell/studio/ext/*`. */
