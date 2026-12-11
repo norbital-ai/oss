@@ -56,8 +56,24 @@
 	const renderMsg = (fallback: string, payload?: LocalizedMessagePayload): string => {
 		if (payload === undefined) return fallback;
 		const template = t(payload.key);
-		if (template === payload.key) return fallback;
-		return fill_message(template, payload.values);
+		const keySet = payload.keys === undefined ? undefined : new Set(payload.keys);
+		const translatedValue =
+			payload.values !== undefined &&
+			keySet !== undefined &&
+			Object.entries(payload.values).some(
+				([name, val]) => typeof val === 'string' && keySet.has(name) && t(val) !== val
+			);
+		if (template === payload.key && !translatedValue) return fallback;
+		const values =
+			payload.values === undefined || keySet === undefined
+				? payload.values
+				: Object.fromEntries(
+						Object.entries(payload.values).map(([name, val]) => [
+							name,
+							typeof val === 'string' && keySet.has(name) ? t(val) : val
+						])
+					);
+		return fill_message(template, values);
 	};
 	const localizeRow = (row: NoticeRow): NoticeRow => {
 		const i18n = row.i18n;

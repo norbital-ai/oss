@@ -3,6 +3,7 @@
 import { Schema } from 'effect';
 import { LocalizedMessagePayload, type NoticeI18n } from '../../protocol/schema.ts';
 import { fill_message, workspace_text } from '../../shell/i18n.ts';
+import { SHELL_ZH } from '../../shell/i18n-zh.ts';
 
 export const NoticeTextSchema = Schema.Union([Schema.String, LocalizedMessagePayload]);
 export type NoticeText = typeof NoticeTextSchema.Type;
@@ -13,15 +14,28 @@ type NoticeManifest = {
 	readonly workspace: { readonly locale: string };
 };
 
-/** Resolves a `LocalizedMessagePayload` against `manifest`'s base and locale catalogues. */
+/** Resolves a `LocalizedMessagePayload` against `manifest`'s base and locale catalogues plus framework copy. */
 export function formatNoticeMessage(
 	manifest: NoticeManifest,
 	locale: string | null | undefined,
 	payload: LocalizedMessagePayload
 ): string {
-	const catalog = workspace_text(manifest.messages, manifest.locales, locale ?? manifest.workspace.locale);
-	const template = catalog[payload.key] ?? manifest.messages?.[payload.key] ?? payload.key;
-	return fill_message(template, payload.values);
+	const resolvedLocale = locale ?? manifest.workspace.locale;
+	const catalog = workspace_text(manifest.messages, manifest.locales, resolvedLocale);
+	const framework = resolvedLocale.toLowerCase().startsWith('zh') ? SHELL_ZH : undefined;
+	const lookup = (key: string) => catalog[key] ?? framework?.[key] ?? manifest.messages?.[key] ?? key;
+	const template = lookup(payload.key);
+	const keySet = payload.keys === undefined ? undefined : new Set(payload.keys);
+	const values =
+		payload.values === undefined || keySet === undefined
+			? payload.values
+			: Object.fromEntries(
+					Object.entries(payload.values).map(([name, val]) => [
+						name,
+						typeof val === 'string' && keySet.has(name) ? lookup(val) : val
+					])
+				);
+	return fill_message(template, values);
 }
 
 /**

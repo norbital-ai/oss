@@ -28,6 +28,10 @@ A related-record grid with explicit child operations, original revisions and par
 		columns?: readonly Col<Row>[];
 		/** A filter ANDed with the parent scope. */
 		where?: Json;
+		/** Whether new child rows may be added (`true` by default; `false` locks adding). */
+		create?: boolean;
+		/** Whether existing child rows may be deleted (`true` by default; `false` or a predicate locks deleting). */
+		delete?: boolean | ((row: Row) => boolean);
 	};
 </script>
 
@@ -68,8 +72,11 @@ A related-record grid with explicit child operations, original revisions and par
 		id,
 		save = scope === undefined ? 'independent' : 'parent',
 		columns,
-		where
+		where,
+		create: allowCreate = true,
+		delete: allowDelete = true
 	}: ChildGridProps = $props();
+	const canDeleteRow = (row: Row) => (typeof allowDelete === 'function' ? allowDelete(row) : allowDelete);
 	const fuselage = $derived(fuselage_of(ctx)),
 		kinds = $derived(ctx.ui.kinds);
 	const contract = $derived(owner?.spec.children?.[relation]);
@@ -782,7 +789,7 @@ A related-record grid with explicit child operations, original revisions and par
 	{#if entry !== undefined}
 		<div class="flex flex-wrap gap-1">
 			{#if editing}
-				{#if entry.created || (strategy.delete && permits(entry.form.capabilities?.delete))}<Button
+				{#if entry.created || (canDeleteRow(row) && strategy.delete && permits(entry.form.capabilities?.delete))}<Button
 						variant="ghost"
 						disabled={entry.form.pending || owner?.pending === true}
 						onclick={() => remove(key, 'delete')}>{msg(fuselage, 'child.delete')}</Button
@@ -807,7 +814,7 @@ A related-record grid with explicit child operations, original revisions and par
 					  strategy.unlink &&
 					  permits(entry.form.capabilities?.fields[identity?.parent ?? ''])
 					? 'unlink'
-					: strategy.delete && permits(entry.form.capabilities?.delete)
+					: canDeleteRow(row) && strategy.delete && permits(entry.form.capabilities?.delete)
 						? 'delete'
 						: null}
 	{#if editing && entry !== undefined && action !== null}
@@ -870,7 +877,7 @@ A related-record grid with explicit child operations, original revisions and par
 			{label(fuselage, of, relation, model === '' ? undefined : label(fuselage, model))}
 		</h3>
 		<div class="flex items-center gap-1.5">
-			{#if editing && strategy.create !== undefined}<Button
+			{#if editing && allowCreate && strategy.create !== undefined}<Button
 					variant="outline"
 					class="h-7 gap-1 px-2 text-xs"
 					disabled={save === 'parent' && owner?.pending === true}

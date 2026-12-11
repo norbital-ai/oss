@@ -43,6 +43,8 @@ import type { NoticeInsert } from '../notifications/notify.ts';
 import { noticePiece, ownRecipient } from '../notifications/queue.ts';
 import { catalog_of } from '../access/pred.ts';
 import { canonical, literal, q, RECORD_LABEL_COLUMN } from '@norbital-ai/store';
+import { label_expression, label_text_sql } from '@norbital-ai/store/label';
+import type { NoticeI18n } from '../../protocol/schema.ts';
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
 import { message_text } from '../../decl/errors/refusal.ts';
 import { FuselageError } from '../../protocol/errors.ts';
@@ -223,14 +225,107 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 	const table = (model: string) => cat.exposures.get(model)?.model.name ?? model;
 	/** The type of `model`'s key: an id cast to it, never the key to text, lets the primary key answer. */
 	const keyType = (model: string) => cat.models.get(model)?.fields.get('id')?.pg ?? 'text';
-	/** The log entry `entry` with the record's stored label as this statement writes it (`allp`), else as it stands. */
-	const labelled = (c: Chain, entry: LogEntry, model: string, record: string) => {
-		if (cat.exposures.get(model)?.model.record_label?.stored !== true) return `${c.p(entry)}::jsonb`;
-		const col = c.p(table(model)),
-			rec = c.p(record);
-		return `${c.p(entry)}::jsonb || jsonb_strip_nulls(jsonb_build_object('label', coalesce(
-		(SELECT coalesce(p.n, p.o) ->> ${c.p(RECORD_LABEL_COLUMN)}::text FROM allp p WHERE p.c = ${col}::text AND p.id = ${rec}::text ORDER BY p.n IS NULL LIMIT 1),
-		(SELECT t.${q(RECORD_LABEL_COLUMN)} FROM ${q(table(model))} t WHERE t.id = ${rec}::text::${keyType(model)}))))`;
+	/** SQL expression for a row JSONB of `targetModel` by its id expression `fkExpr`, preferring `allp` over storage. */
+	const rowJsonOf = (c: Chain, targetModel: string, fkExpr: string) =>
+		`coalesce((SELECT coalesce(p.n, p.o) FROM allp p WHERE p.c = ${c.p(table(targetModel))}::text AND p.id = (${fkExpr}) ORDER BY p.n IS NULL LIMIT 1), (SELECT to_jsonb(t) FROM ${q(table(targetModel))} t WHERE t.id = (${fkExpr})::${keyType(targetModel)}))`;
+	/**
+	 * For a relation-following `record_label` (e.g. `roster_entry -> employment -> employee_profile.name`), returns a SQL
+	 * builder for the row's subject name (or `null` when the model's label crosses no relation).
+	 */
+	const relationSubjectOf = (model: string): ((c: Chain, rowExpr: string) => string) | null => {
+		const info = cat.exposures.get(model)?.model;
+		const rl = info?.record_label;
+		if (info === undefined || rl === undefined || rl.stored) return null;
+		for (const path of rl.paths) {
+			const [field = path, ...tail] = path.split('.');
+			const rel = info.one.get(field);
+			if (tail.length === 0 || rel === undefined || rel.targets.length !== 1) continue;
+			const target = rel.targets[0];
+			if (target === undefined) continue;
+			const targetModel = cat.models.get(target);
+			const targetLabel = targetModel?.record_label;
+			// If the 1-hop target's own label crosses a to-one relation (e.g. employment -> employee_profile.name), use that person/subject name.
+			if (targetModel !== undefined && targetLabel !== undefined && !targetLabel.stored) {
+				for (const subPath of targetLabel.paths) {
+					const [subField = subPath, ...subTail] = subPath.split('.');
+					const subRel = targetModel.one.get(subField);
+					if (subTail.length === 0 || subRel === undefined || subRel.targets.length !== 1) continue;
+					const subTarget = subRel.targets[0];
+					if (subTarget === undefined) continue;
+					return (c: Chain, rowExpr: string) => {
+						const mid = rowJsonOf(c, target, `(${rowExpr}) ->> ${literal(field)}`);
+						const leaf = rowJsonOf(c, subTarget, `(${mid}) ->> ${literal(subField)}`);
+						return `nullif(btrim((${leaf}) #>> ARRAY[${subTail.map(literal).join(', ')}]), '')`;
+					};
+				}
+			}
+			// Otherwise use the 1-hop target's stored label, else the referenced leaf field.
+			return (c: Chain, rowExpr: string) => {
+				const mid = rowJsonOf(c, target, `(${rowExpr}) ->> ${literal(field)}`);
+				return targetLabel?.stored === true
+					? `nullif(btrim((${mid}) ->> ${c.p(RECORD_LABEL_COLUMN)}::text), '')`
+					: `nullif(btrim((${mid}) #>> ARRAY[${tail.map(literal).join(', ')}]), '')`;
+			};
+		}
+		return null;
+	};
+	/** SQL expression computing `model`'s declared `record_label` for one row JSONB `rowExpr` (stored or 1-hop relation). */
+	const singleLabelSql = (c: Chain, model: string, rowExpr: string): string | null => {
+		const info = cat.exposures.get(model)?.model;
+		const rl = info?.record_label;
+		if (info === undefined || rl === undefined) return null;
+		if (rl.stored) return `(${rowExpr}) ->> ${c.p(RECORD_LABEL_COLUMN)}::text`;
+		const program = label_expression(rl.expression);
+		if ('error' in program) return null;
+		const values = new Map<string, string>();
+		for (const path of rl.paths) {
+			const [field = path, ...tail] = path.split('.');
+			const rel = info.one.get(field);
+			if (tail.length === 0 || rel === undefined) {
+				values.set(path, `(${rowExpr}) #> ARRAY[${path.split('.').map(literal).join(', ')}]`);
+				continue;
+			}
+			const target = rel.targets[0];
+			if (rel.targets.length !== 1 || target === undefined) return null;
+			const targetJson = rowJsonOf(c, target, `(${rowExpr}) ->> ${literal(field)}`);
+			values.set(path, `(${targetJson}) #> ARRAY[${tail.map(literal).join(', ')}]`);
+		}
+		const columns = [...values.values()].map((value, i) => `${value} AS p${i}`);
+		const position = new Map([...values.keys()].map((path, i) => [path, `_lbl.p${i}`]));
+		const expression = program.sql((path) => position.get(path) ?? "'null'::jsonb", true);
+		const base = `(${label_text_sql(expression, `(SELECT ${columns.join(', ') || '1 AS unused'} OFFSET 0) _lbl`, true)})`;
+		const subject = relationSubjectOf(model);
+		if (subject === null) return base;
+		const prefix = subject(c, rowExpr);
+		return `(SELECT CASE WHEN _p IS NOT NULL AND _b IS NOT NULL AND position(_p in _b) = 0 THEN _p || ' · ' || _b ELSE coalesce(_b, _p) END FROM (SELECT ${prefix} AS _p, ${base} AS _b) _l)`;
+	};
+	/**
+	 * The log entry `entry` with the record's label as this statement writes it (`allp`), else as it stands.
+	 * For a multi-row request on a relation-labelled model, summarizes the distinct related subjects (e.g. "Ahmad, Siti +3").
+	 */
+	const labelled = (
+		c: Chain,
+		entry: LogEntry,
+		model: string,
+		record: string,
+		bulk?: { readonly count: number; readonly deletedIds?: readonly string[] | undefined }
+	) => {
+		if (bulk !== undefined && bulk.count > 1) {
+			const subject = relationSubjectOf(model);
+			if (subject === null) return `${c.p(entry)}::jsonb`;
+			const sourceSql =
+				bulk.deletedIds !== undefined && bulk.deletedIds.length > 0
+					? `SELECT ${subject(c, 'to_jsonb(t)')} AS s FROM ${q(table(model))} t WHERE t.id = ANY(ARRAY(SELECT x::${keyType(model)} FROM jsonb_array_elements_text(${c.p(bulk.deletedIds)}::jsonb) x))`
+					: `SELECT ${subject(c, 'coalesce(p.n, p.o)')} AS s FROM allp p WHERE p.c = ${c.p(table(model))}::text AND p.cause IN ('direct', 'cascade') AND NOT p.erased`;
+			const summary = `(SELECT CASE WHEN array_length(vals, 1) IS NULL THEN NULL WHEN array_length(vals, 1) <= 2 THEN array_to_string(vals, ', ') ELSE array_to_string(vals[1:2], ', ') || ' +' || (array_length(vals, 1) - 2)::text END FROM (SELECT array_agg(DISTINCT s ORDER BY s) AS vals FROM (${sourceSql}) _raw WHERE s IS NOT NULL) _agg)`;
+			return `${c.p(entry)}::jsonb || jsonb_strip_nulls(jsonb_build_object('summary', ${summary}))`;
+		}
+		if (cat.exposures.get(model)?.model.record_label === undefined) return `${c.p(entry)}::jsonb`;
+		const rec = c.p(record);
+		const rowExpr = rowJsonOf(c, model, `${rec}::text`);
+		const labelExpr = singleLabelSql(c, model, rowExpr);
+		if (labelExpr === null) return `${c.p(entry)}::jsonb`;
+		return `${c.p(entry)}::jsonb || jsonb_strip_nulls(jsonb_build_object('label', ${labelExpr}))`;
 	};
 	const hasEffect = (a: Pick<Stored, 'model' | 'action'>) => m.exposures[a.model]?.[a.action]?.effect === true;
 	const list = approvalList(m, db);
@@ -319,11 +414,80 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 						: `${c.p(named)}::text`;
 		// a step named by a message key reads as the workspace's catalogue says it
 		const step = m.messages?.[params.stepName] ?? params.stepName;
+		const verbCap = `${params.verb.charAt(0).toUpperCase()}${params.verb.slice(1)}`;
+		const labelKey =
+			m.messages?.[`models.${params.model}.label`] !== undefined
+				? `models.${params.model}.label`
+				: undefined;
+		const singularKey =
+			m.messages?.[`models.${params.model}.singular`] !== undefined
+				? `models.${params.model}.singular`
+				: undefined;
+		const translateStep = m.messages?.[params.stepName] !== undefined || params.stepName === 'Approval';
 		const title = `${c.p('Approval needed · ')}::text || ${display}`;
 		const body =
 			bulk !== undefined
 				? `${c.p(`${step}: ${bulk} awaits your decision.`)}::text`
 				: `${c.p(`${step}: ${params.verb} on `)}::text || ${display} || ' awaits your decision.'`;
+		const fallbackSingleI18n: NoticeI18n = {
+			title: {
+				key: 'Approval needed · {item}',
+				values: { item: singularKey ?? named },
+				...(singularKey === undefined ? {} : { keys: ['item'] })
+			},
+			body: {
+				key: '{step}: {verb} on {item} awaits your decision.',
+				values: { step: params.stepName, verb: params.verb, item: singularKey ?? named },
+				keys: [
+					...(translateStep ? ['step'] : []),
+					'verb',
+					...(singularKey === undefined ? [] : ['item'])
+				]
+			},
+			label: { key: 'Review approval' }
+		};
+		const singleBodyKeys = [...(translateStep ? ['step'] : []), 'verb'];
+		const i18nSql =
+			bulk !== undefined
+				? `${c.p({
+						title: {
+							key: 'Approval needed · {verb} · {count} {model}',
+							values: { verb: verbCap, count: params.rows, model: labelKey ?? caption },
+							keys: ['verb', ...(labelKey === undefined ? [] : ['model'])]
+						},
+						body: {
+							key: '{step}: {verb} · {count} {model} awaits your decision.',
+							values: {
+								step: params.stepName,
+								verb: verbCap,
+								count: params.rows,
+								model: labelKey ?? caption
+							},
+							keys: [
+								...(translateStep ? ['step'] : []),
+								'verb',
+								...(labelKey === undefined ? [] : ['model'])
+							]
+						},
+						label: { key: 'Review approval' }
+					} satisfies NoticeI18n)}::jsonb`
+				: params.label !== undefined
+					? `${c.p({
+							title: { key: 'Approval needed · {item}', values: { item: params.label } },
+							body: {
+								key: '{step}: {verb} on {item} awaits your decision.',
+								values: { step: params.stepName, verb: params.verb, item: params.label },
+								keys: singleBodyKeys
+							},
+							label: { key: 'Review approval' }
+						} satisfies NoticeI18n)}::jsonb`
+					: params.labelSql !== undefined
+						? `(CASE WHEN (${params.labelSql}) IS NOT NULL THEN jsonb_build_object(
+	'title', jsonb_build_object('key', 'Approval needed · {item}', 'values', jsonb_build_object('item', ${params.labelSql})),
+	'body', jsonb_build_object('key', '{step}: {verb} on {item} awaits your decision.', 'values', jsonb_build_object('step', ${c.p(params.stepName)}::text, 'verb', ${c.p(params.verb)}::text, 'item', ${params.labelSql}), 'keys', ${c.p(singleBodyKeys)}::jsonb),
+	'label', '{"key":"Review approval"}'::jsonb
+) ELSE ${c.p(fallbackSingleI18n)}::jsonb END)`
+						: `${c.p(fallbackSingleI18n)}::jsonb`;
 		const link =
 			bulk !== undefined
 				? { path: `/inbox?request=${params.request}`, label: 'Review approval' }
@@ -332,7 +496,7 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 			c,
 			name,
 			`INSERT INTO sys_notification (id, recipient, member, title, body, link, once, attachments, at)
-SELECT ${c.p(params.oncePrefix)} || ':' || u.id, ${ownRecipient(options.sms)},
+SELECT ${c.p(params.oncePrefix)} || ':' || u.id, (${ownRecipient(options.sms)} || jsonb_build_object('i18n', ${i18nSql})),
 	u.id, ${title}, ${body}, ${c.p(link)}::jsonb,
 	${c.p(params.oncePrefix)} || ':' || u.id, '[]'::jsonb, ${c.shared('now', params.now)}::timestamptz
 FROM sys_user u
@@ -506,7 +670,7 @@ ON CONFLICT (once) DO NOTHING`
 						`INSERT INTO fus_approvals (id, state, step, collection, record, action, requestor, requestor_user, route, records, log, at)
 	SELECT ${c.p(request_id)}::uuid, 'Pending', 0, ${col}, ${rec}, ${c.p(act.verb)}, ${c.p(requester)}, ${c.p(user)}, ${c.p(route)}::jsonb,
 		${records},
-		jsonb_build_array(${labelled(c, entry, act.model, act.record)}), ${c.p(b.now)}::timestamptz
+		jsonb_build_array(${labelled(c, entry, act.model, act.record, { count: act.records.length, deletedIds: deletes.length > 0 ? deletes.map((d) => d.id) : undefined })}), ${c.p(b.now)}::timestamptz
 	WHERE ${GATED}${held === null ? '' : ` AND NOT EXISTS (SELECT 1 FROM ${held})`} ON CONFLICT (id) DO NOTHING`,
 						{ returning: 'id,records,log' }
 					);
@@ -842,6 +1006,12 @@ ON CONFLICT (once) DO NOTHING`
 						title: label === undefined ? told : `${told} · ${label}`,
 						body: reason === '' ? null : reason,
 						link: { model: a.model, id: a.record },
+						i18n: {
+							title:
+								label === undefined
+									? { key: told }
+									: { key: `${told} · {item}`, values: { item: label } }
+						},
 						once: `${refreshKey}:requester`,
 						attachments: []
 					}];

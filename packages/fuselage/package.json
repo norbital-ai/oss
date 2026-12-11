@@ -1,6 +1,6 @@
 {
 	"name": "@norbital-ai/fuselage",
-	"version": "0.0.40",
+	"version": "0.0.41",
 	"description": "Fuselage: the business OS framework \u2014 declarations, page SDK, protocol and the engine hosts run.",
 	"type": "module",
 	"sideEffects": [

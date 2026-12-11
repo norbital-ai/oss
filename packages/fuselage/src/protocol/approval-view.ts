@@ -45,6 +45,8 @@ export const ApprovalLogFields = {
 	reason: Schema.NullOr(Schema.String),
 	/** The record's label as the request or resubmission left it: what names a record its rollback removed. */
 	label: Schema.optionalKey(Schema.String),
+	/** Distinct subject summary for a multi-row request on a relation-labelled model (e.g. "Ahmad, Siti +3"). */
+	summary: Schema.optionalKey(Schema.String),
 	/** A resubmission's changed fields: the root record's by name, any other held row's as `<model>.<field>`. */
 	changed: Schema.optionalKey(Schema.Array(Schema.String)),
 	rolled_back: Schema.optionalKey(Schema.Array(RolledBack)),
@@ -65,6 +67,8 @@ export const ApprovalViewSchema = Schema.Struct({
 	action: ApprovalVerbSchema,
 	/** The record's label snapshot (the latest request or resubmission's), or null when its label follows a relation. */
 	label: Schema.NullOr(Schema.String),
+	/** Distinct subject summary for a multi-row request on a relation-labelled model (e.g. "Ahmad, Siti +3"). */
+	summary: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	at: Schema.String,
 	status: ApprovalStatus,
 	step: Schema.Int,

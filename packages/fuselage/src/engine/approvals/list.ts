@@ -220,6 +220,9 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 			record: a.record,
 			action: a.verb,
 			label: a.log.findLast((entry) => entry.label !== undefined)?.label ?? null,
+			...(a.log.some((entry) => entry.summary !== undefined)
+				? { summary: a.log.findLast((entry) => entry.summary !== undefined)?.summary ?? null }
+				: {}),
 			at: a.at,
 			status: a.status,
 			step: a.step,

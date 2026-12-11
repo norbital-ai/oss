@@ -668,3 +668,80 @@ it.live("a request's history and the list of requests date it alike, in the work
 		assert.ok(textOf(element(target, '[data-table-wide] tbody tr:not([aria-hidden])')).includes(stamp));
 	})
 );
+
+it.live('a bulk approval panel includes relation columns even when the catalog lists refs only under relations', () =>
+	Effect.gen(function* () {
+		const rosterCatalog = {
+			roster_entry: {
+				record_label: "(has(record.employment_id.employee_number) ? record.employment_id.employee_number + ' · ' : '') + string(record.work_date)",
+				label: ['employment_id', 'work_date'],
+				label_paths: ['employment_id.employee_number', 'work_date'],
+				fields: { work_date: { kind: 'date' } },
+				relations: { employment_id: { targets: ['employment'] } },
+				layers: ['employment_id', 'employment_id.employee_id']
+			},
+			employment: {
+				record_label: "(has(record.employee_id.name) ? record.employee_id.name + ' · ' : '') + record.employee_number",
+				label: ['employee_id', 'employee_number'],
+				label_paths: ['employee_id.name', 'employee_number'],
+				fields: { employee_number: { kind: 'text' } },
+				relations: { employee_id: { targets: ['employee_profile'] } },
+				layers: ['employee_id']
+			},
+			employee_profile: {
+				record_label: 'record.name',
+				label: ['name'],
+				label_paths: ['name'],
+				fields: { name: { kind: 'text' } }
+			}
+		} as const;
+		const rosterBulk: ApprovalView = {
+			...bulk,
+			id: 'r-roster',
+			model: 'roster_entry',
+			record: 're1',
+			records: [
+				{ model: 'roster_entry', id: 're1', op: 'create' },
+				{ model: 'roster_entry', id: 're2', op: 'create' }
+			]
+		};
+		const { fuselage } = yield* browser(() =>
+			viewFixture({
+				catalog: rosterCatalog,
+				read: () => ({
+					rows: [
+						{
+							id: 're1',
+							revision: 1,
+							work_date: '2026-12-12',
+							employment_id: { id: 'e1', employee_number: 'EMP-001', employee_id: { id: 'p1', name: 'Ahmad' } }
+						},
+						{
+							id: 're2',
+							revision: 1,
+							work_date: '2026-12-13',
+							employment_id: { id: 'e2', employee_number: 'EMP-002', employee_id: { id: 'p2', name: 'Siti' } }
+						}
+					],
+					next: null,
+					total: 2
+				})
+			})
+		);
+		const target = document.body.appendChild(document.createElement('div'));
+		const app = mount(Harness, {
+			target,
+			props: { fuselage, catalog: rosterCatalog, part: 'approval', view: ApprovalPanel, props: { requests: [rosterBulk] } }
+		});
+		mounted.push(async () => {
+			await unmount(app);
+			target.remove();
+		});
+		yield* browser(async () => {
+			for (let i = 0; i < 4; i++) await settle();
+		});
+		const rowsText = textOf(element(target, '[data-view=approval-rows]'));
+		assert.ok(rowsText.includes('Ahmad · EMP-001'), `expected employee name in held rows, got: ${rowsText}`);
+		assert.ok(rowsText.includes('Siti · EMP-002'), `expected second employee name in held rows, got: ${rowsText}`);
+	})
+);

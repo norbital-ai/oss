@@ -79,6 +79,24 @@ export function listRequest(
 		fields.push(rest.join('.'));
 		nested.set(head, fields);
 	}
+	const nestedRefLayers = refs.flatMap((fk): readonly (readonly [string, Layer])[] => {
+		if (!declared.includes(fk) || many(fk)) return [];
+		const one = cat?.[of]?.relations?.[fk];
+		const target = one?.targets.length === 1 ? one.targets[0] : undefined;
+		const targetPaths = target === undefined ? undefined : cat?.[target]?.label_paths;
+		if (target === undefined || targetPaths === undefined) return [];
+		const bySub = new Map<string, string[]>();
+		for (const p of targetPaths) {
+			const [sub, ...subRest] = p.split('.');
+			if (sub === undefined || subRest.length === 0) continue;
+			if (!declared.includes(`${fk}.${sub}`)) continue;
+			if (cat?.[target]?.relations?.[sub] === undefined) continue;
+			const list = bySub.get(sub) ?? [];
+			list.push(subRest.join('.'));
+			bySub.set(sub, list);
+		}
+		return [...bySub].map(([sub, subFields]) => [`${of}.${fk}.${sub}`, { fields: [...new Set(subFields)] }]);
+	});
 	const layers: { [path: string]: Layer } = Object.fromEntries([
 		...refs.flatMap((fk) => {
 			const l = refLabel(cat, of, fk);
@@ -86,6 +104,7 @@ export function listRequest(
 				? [[`${of}.${fk}`, { fields: l }]]
 				: [];
 		}),
+		...nestedRefLayers,
 		...[...nested].flatMap(([fk, fields]) =>
 			declared.includes(fk) && !many(fk)
 				? [[`${of}.${fk}`, { fields: [...new Set([...fields, ...refLabel(cat, of, fk)])] }]]
@@ -165,7 +184,7 @@ export function refOf(row: Values, relation: string): Ref | undefined {
 export function lightRowLabel(exposure: ModelExposure | undefined, row: Values): string {
 	const explicit = row['$label'];
 	if (typeof explicit === 'string' && explicit.trim() !== '') return explicit;
-	const paths = exposure?.label ?? [];
+	const paths = exposure?.label_paths ?? exposure?.label ?? [];
 	if (paths.length > 0) {
 		const parts: string[] = [];
 		for (const path of paths) {

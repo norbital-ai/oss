@@ -221,7 +221,9 @@
 <!-- which record: the label its request left (a held delete or a rolled-back create has no row to read), else its own
      label through the reviewer's read grant, never an id -->
 {#snippet record_({ row }: { row: (typeof requestRows)[number]; value: unknown })}
-	{#if row.named !== null}<span data-held-rows={row.rows}>{row.named}</span>
+	{#if row.named !== null}<span data-held-rows={row.rows}
+			>{row.summary ? `${row.named} · ${row.summary}` : row.named}</span
+		>
 	{:else if row.label !== null}<span>{row.label}</span>
 	{:else if row.action === 'create'}<span>{t('New')} {singular(fuselage, row.model)}</span>
 	{:else}<span class="[&_[data-readonly]]:text-xs"

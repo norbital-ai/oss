@@ -11,6 +11,8 @@ import { Approvals, Identity, RunHandlers, Runs, Callables } from '../src/engine
 import { Syncs, syncTriggers } from '../src/engine/sync/index.ts';
 import { remoteVersionNewer } from '../src/engine/sync/version.ts';
 import { retryDelay } from '../src/engine/queue.ts';
+import { renderNoticeForLocale } from '../src/engine/notifications/i18n.ts';
+import { NoticeI18n } from '../src/protocol/schema.ts';
 import { TestDb } from '../../fuselage-cli/src/test/database.ts';
 import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
@@ -1347,6 +1349,16 @@ describe('durable model sync', () => {
 				expect(yield* names()).toEqual(['Single']);
 				expect((yield* updates()).map((update) => update.status)).toEqual(['failed']);
 				expect(yield* notices('Your change was refused')).toBe(1);
+				const refusedRows = yield* f.t.db.rows(
+					Schema.Struct({ title: Schema.String, body: Schema.NullOr(Schema.String), i18n: Schema.NullOr(NoticeI18n) }),
+					{ text: "SELECT title, body, recipient->'i18n' AS i18n FROM sys_notification WHERE title = 'Your change was refused'", params: [] }
+				);
+				expect(refusedRows).toHaveLength(1);
+				const refusedRow = refusedRows[0];
+				if (refusedRow === undefined) throw new Error('expected refused notice');
+				expect(
+					renderNoticeForLocale(manifest, 'zh', { title: refusedRow.title, body: refusedRow.body }, refusedRow.i18n).title
+				).toBe('您的修改被拒绝');
 			})
 		)
 	);

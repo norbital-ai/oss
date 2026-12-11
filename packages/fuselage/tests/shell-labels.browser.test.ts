@@ -234,6 +234,37 @@ it('a request holding many rows is listed as its verb and count, and opens as it
 	expect(opened).toEqual(['r2']);
 });
 
+it('a multi-row request with a subject summary shows who it is for alongside its verb and count', async () => {
+	await show('inbox', {
+		rows: [],
+		unread: 0,
+		requests: [
+			{
+				id: 'r3',
+				model: 'orders',
+				record: 'o1',
+				action: 'import',
+				rows: 30,
+				requester: 'member:u1',
+				step: 0,
+				at: '2026-11-13T00:00:00Z',
+				by: 'Ada',
+				label: null,
+				summary: 'Ahmad, Siti',
+				status: 'Pending',
+				steps: [{ name: 'Commercial review', teams: ['commercial_managers'], users: [] }],
+				mine: false,
+				canDecide: true,
+				canSupersede: false,
+				moves: []
+			}
+		]
+	});
+	await expect
+		.element(page.getByText('Import · 30 Sales orders · Ahmad, Siti', { exact: true }).first())
+		.toBeVisible();
+});
+
 it('the approvals table dates a request in the workspace’s time zone, not the browser’s', async () => {
 	// near midnight UTC; the two zones are 25 hours apart, so one of them dates it differently from the browser
 	const at = '2026-12-08T23:59:00Z';

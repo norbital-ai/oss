@@ -31,6 +31,7 @@ export const inboxSql = (auth: Authority): Sql => ({
 	a.requestor AS requester, a.requestor_user AS "user", a.step, a.route, a.at::text AS at,
 	coalesce(u.name, u.email, a.requestor) AS by,
 	(SELECT e ->> 'label' FROM jsonb_array_elements(a.log) WITH ORDINALITY x(e, n) WHERE e ? 'label' ORDER BY n DESC LIMIT 1) AS label,
+	(SELECT e ->> 'summary' FROM jsonb_array_elements(a.log) WITH ORDINALITY x(e, n) WHERE e ? 'summary' ORDER BY n DESC LIMIT 1) AS summary,
 	a.log @> jsonb_build_array(jsonb_build_object('by', $1::text)) AS decided
 	FROM fus_approvals a LEFT JOIN sys_user u ON u.id = a.requestor_user
 	WHERE ${open_sql('a.state')} OR a.requestor = $1 OR a.log @> jsonb_build_array(jsonb_build_object('by', $1::text))
@@ -51,6 +52,7 @@ const Open = Schema.Struct({
 	at: Schema.String,
 	by: Schema.String,
 	label: Schema.NullOr(Schema.String),
+	summary: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	decided: Schema.Boolean
 });
 const decodeOpen = Schema.decodeUnknownResult(Open);
@@ -78,6 +80,7 @@ export function inboxRequests(rows: readonly RowData[], auth: Authority): InboxR
 			action: row.action,
 			rows: row.rows,
 			label: row.label,
+			...(row.summary != null ? { summary: row.summary } : {}),
 			status: row.status,
 			step: row.step,
 			steps: row.route.steps,

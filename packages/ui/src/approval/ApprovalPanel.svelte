@@ -193,10 +193,21 @@ reason and confirm.
 		delete: 'border-destructive/30 text-destructive'
 	};
 	const refOf = changed_refs(() => ctx, () => held);
-	const heldColumns = (model: string) => [
-		{ field: 'id', label: msg(fuselage, 'approval.change'), cell: heldChange },
-		...Object.keys(catalog?.[model]?.fields ?? {}).filter((field) => field !== 'id')
-	];
+	const heldColumns = (model: string) => {
+		const exposed = catalog?.[model];
+		const writeOnly = new Set(exposed?.write_only ?? []);
+		const manyRels = new Set(exposed?.many ?? []);
+		const relations = Object.keys(exposed?.relations ?? {}).filter(
+			(rel) => !writeOnly.has(rel) && !manyRels.has(rel)
+		);
+		const fields = Object.keys(exposed?.fields ?? {}).filter(
+			(field) => field !== 'id' && !writeOnly.has(field) && exposed?.fields[field]?.hidden !== true
+		);
+		return [
+			{ field: 'id', label: msg(fuselage, 'approval.change'), cell: heldChange },
+			...new Set([...relations, ...fields])
+		];
+	};
 
 	// the node whose popover is open: hover, keyboard focus or a tap opens it, Escape or leaving it closes it
 	let shown = $state<string | null>(null);

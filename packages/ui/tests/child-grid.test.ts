@@ -589,3 +589,30 @@ it.effect('requests companion currency fields for money columns and formats them
 		}
 	})
 );
+
+it.live('create and delete props lock adding rows and deleting specific saved rows', () =>
+	Effect.gen(function* () {
+		const { fuselage } = yield* browser(() => fixture());
+		const target = document.body.appendChild(document.createElement('div'));
+		const app = mount(Harness, {
+			target,
+			props: {
+				fuselage,
+				catalog,
+				part: 'child',
+				view: ChildGrid,
+				props: { of: 'jobs', id: 'j1', relation: 'lines', create: false, delete: (row: { id: string }) => row.id !== 'l1' }
+			}
+		});
+		try {
+			yield* browser(() => settle());
+			button(target, 'Edit')?.click();
+			yield* browser(() => settle());
+			assert.equal(button(target, 'Add'), undefined);
+			assert.equal(button(target, 'Delete'), undefined);
+		} finally {
+			yield* browser(() => unmount(app));
+			target.remove();
+		}
+	})
+);

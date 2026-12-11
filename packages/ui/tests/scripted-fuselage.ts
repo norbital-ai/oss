@@ -97,7 +97,29 @@ export function read_catalog_of(catalog: Catalog): ReadCatalog {
 			const nested = target === undefined ? undefined : catalog[target];
 			return target === undefined || nested === undefined ? [] : [[`${model}.${rel}`, level(target, nested, many)] as const];
 		});
-		const output = { [model]: root, ...Object.fromEntries(layers) };
+		const nestedLayers = (exposure.layers ?? []).flatMap((path) => {
+			if (!path.includes('.')) return [];
+			let curModel: string | undefined = model;
+			let curMany = false;
+			for (const seg of path.split('.')) {
+				const curExp: Catalog[string] | undefined = curModel === undefined ? undefined : catalog[curModel];
+				if (curExp === undefined) return [];
+				const rel: { readonly targets: readonly string[] } | undefined = curExp.relations?.[seg];
+				const child: { readonly model: string } | undefined = curExp.children?.[seg];
+				if (rel !== undefined) {
+					curModel = rel.targets[0];
+					curMany = false;
+				} else if (child !== undefined) {
+					curModel = child.model;
+					curMany = true;
+				} else return [];
+			}
+			const leafExp = curModel === undefined ? undefined : catalog[curModel];
+			return curModel === undefined || leafExp === undefined
+				? []
+				: [[`${model}.${path}`, level(curModel, leafExp, curMany)] as const];
+		});
+		const output = { [model]: root, ...Object.fromEntries(layers), ...Object.fromEntries(nestedLayers) };
 		return [model, { default: output, ...(exposure.output === undefined ? {} : { [exposure.output]: output }) }];
 	}));
 }

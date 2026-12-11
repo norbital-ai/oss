@@ -444,7 +444,8 @@ export type NoticeLink = typeof NoticeLink.Type;
 /** A parameterized catalogue message payload (`{ key, values? }`), resolved per viewer/recipient locale. */
 export const LocalizedMessagePayload = Schema.Struct({
 	key: Schema.NonEmptyString,
-	values: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number])))
+	values: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number]))),
+	keys: Schema.optionalKey(Schema.Array(Schema.NonEmptyString))
 });
 export type LocalizedMessagePayload = typeof LocalizedMessagePayload.Type;
 /** Optional localization descriptors carried beside a notice's rendered fallback strings. */

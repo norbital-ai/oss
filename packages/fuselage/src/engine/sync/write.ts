@@ -26,6 +26,7 @@ import { replaceVersionSql } from './version.ts';
 
 const ATTEMPTS = 8;
 const REFUSED = 'Your change was refused';
+const NOT_SENT = 'Your change could not be sent';
 const IDENTITY_CONFLICT = 'The remote identity changed while this delivery was in flight.';
 const DELIVERY_BATCH = 32;
 const DELIVERY_CONNECTIONS = 4;
@@ -277,12 +278,17 @@ export function makeDeliver(e: SyncEngine) {
 			if (result.row.writer === null || (result.status !== 'acked' && result.status !== 'dead' && result.status !== 'skipped')
 				|| ((result.status === 'dead' || result.status === 'skipped') && result.notify === false)) continue;
 			const r = result.row, refused = result.status === 'dead' && result.refused === true;
+			const title = refused ? REFUSED : NOT_SENT;
 			noticeInsert(c, `sync_failure_${index}`, [{
 				id: `sync:${r.id}`, to: [{ user: r.writer }], via: [],
 				// a refusal is about the writer's own record; a change that never got there is the platform's trouble
 				source: refused ? 'app' : 'workspace',
-				title: refused ? REFUSED : 'Your change could not be sent',
+				title,
 				body: result.status === 'acked' ? IDENTITY_CONFLICT : result.message, link: { model: r.model, id: r.record },
+				i18n: {
+					title: { key: title },
+					...(result.status === 'acked' ? { body: { key: IDENTITY_CONFLICT } } : {})
+				},
 				once: `sync:${r.id}`, attachments: []
 			}], now, `EXISTS (SELECT 1 FROM settled WHERE id = ${c.p(r.id)}::uuid
 				${result.status === 'acked' ? "AND status = 'dead'" : ''})`);
@@ -407,6 +413,7 @@ export function makeDeliver(e: SyncEngine) {
 								title: REFUSED,
 								body: message,
 								link: { model: r.model, id: r.record },
+								i18n: { title: { key: REFUSED } },
 								once: `sync:${r.id}`,
 								attachments: []
 							}]

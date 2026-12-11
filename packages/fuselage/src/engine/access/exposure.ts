@@ -415,14 +415,14 @@ export const exposure = Effect.fn('fuselage.exposure')(function* (
 				]);
 			}
 		)).flat();
-		// the root's read layers one level down (a ref or a many-relation); the many-relations among them
+		// the root's declared read layers (one-level and nested dotted paths); the many-relations among top-level ones
 		const layers = !reads
 			? []
 			: Object.keys(read).flatMap((path) => {
 					const rel = path.startsWith(`${c}.`) ? path.slice(c.length + 1) : '';
-					return rel === '' || rel.includes('.') ? [] : [rel];
+					return rel === '' ? [] : [rel];
 				});
-		const many = layers.filter((rel) => manifestRelations(m).inverse.has(`${c}.${rel}`));
+		const many = layers.filter((rel) => !rel.includes('.') && manifestRelations(m).inverse.has(`${c}.${rel}`));
 		const children = Object.fromEntries(
 			Object.entries(m.relationships).flatMap(([key, relation]) =>
 				relation.inverse !== undefined &&

@@ -512,6 +512,7 @@ export const InboxRequestAnswer: Schema.Decoder<InboxRequest> = Schema.Struct({
 	at: Schema.String,
 	by: Schema.String,
 	label: Schema.NullOr(Schema.String),
+	summary: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	status: ApprovalViewSchema.fields.status,
 	steps: ApprovalViewSchema.fields.steps,
 	mine: Schema.Boolean,
