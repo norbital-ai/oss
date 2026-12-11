@@ -111,6 +111,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		page_size?: 10 | 25 | 50 | 100 | 200;
 		/** Financial reports retain a horizontally scrollable grid on narrow screens. */
 		layout?: 'responsive' | 'grid';
+		/** Columns fit the cells they show, as these load or are edited, rather than keep the widths the first rows gave them: a short grid, whose rows all render. */
+		fit_content?: boolean;
 		/** The chrome: title, description, search, filter and sort, the actions menu and New (`ViewToolbar`). */
 		toolbar?: Toolbar<R>;
 		/** A host-backed page may supply its own cursor controls in place of the default range and pager. */
@@ -274,6 +276,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		order_by,
 		page_size = 25,
 		layout = 'responsive',
+		fit_content = false,
 		toolbar = {},
 		footer: customFooter,
 		controlled: rawControlled,
@@ -762,7 +765,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		default_size: () => page_size,
 		selectable: () => selectable,
 		has_actions: () => hasActions,
-		active: () => grid && shownRows.length > 0,
+		active: () => grid && !fit_content && shownRows.length > 0,
 		drag_disabled: () => touch.current,
 		on_before_swap: captureFlipPositions,
 		on_after_swap: runFlipAnimation,

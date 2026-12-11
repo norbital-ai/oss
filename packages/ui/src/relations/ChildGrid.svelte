@@ -836,6 +836,7 @@ A related-record grid with explicit child operations, original revisions and par
 		<Table {ctx}
 			of={displayed}
 			layout="grid"
+			fit_content
 			toolbar={false}
 			row_trailing={save === 'parent' ? removeControl : undefined}
 			columns={[
