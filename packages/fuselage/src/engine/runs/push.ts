@@ -5,10 +5,11 @@ import { LIMITS } from '../contracts.ts';
 import { Transport } from '../ports.ts';
 import { type FacilityFailure, Port } from '@norbital-ai/host-api';
 import { FuselageError } from '../../protocol/errors.ts';
-import { NoticeLink, type PushBody } from '../../protocol/schema.ts';
+import { NoticeI18n, NoticeLink, type PushBody } from '../../protocol/schema.ts';
 import { notice_path } from '../../protocol/wire.ts';
+import { renderNoticeForLocale } from '../notifications/i18n.ts';
 import { prepareNoticeFiles } from '../notifications/notify.ts';
-import type { RunHandler } from '../services.ts';
+import { Manifest, type RunHandler } from '../services.ts';
 import { retryOnly } from './queue.ts';
 
 /** Stores (or, with `remove`, forgets) one device of `user`'s; an endpoint belongs to one member at a time. */
@@ -32,6 +33,8 @@ const Notice = Schema.Struct({
 	title: Schema.String,
 	body: Schema.NullOr(Schema.String),
 	link: Schema.NullOr(NoticeLink),
+	i18n: Schema.NullOr(NoticeI18n),
+	locale: Schema.NullOr(Schema.String),
 	kind: Schema.Literals(['web', 'apns']),
 	endpoint: Schema.String,
 	keys: Schema.Json
@@ -39,6 +42,7 @@ const Notice = Schema.Struct({
 export const notice_push = Effect.gen(function* () {
 	const db = yield* TenantDb,
 		transport = yield* Transport,
+		manifest = yield* Manifest,
 		context = yield* Effect.context<Effect.Services<ReturnType<typeof prepareNoticeFiles>>>();
 	const run: RunHandler = (input, attempt) =>
 		Effect.gen(function* () {
@@ -50,7 +54,7 @@ export const notice_push = Effect.gen(function* () {
 			if (body.ids.length === 0) return { sent: 0, failed: 0 };
 			yield* prepareNoticeFiles(body.ids).pipe(Effect.provideContext(context));
 			const rows = yield* db.rows(Notice, {
-				text: `SELECT n.id, n.title, n.body, n.link, s.kind, s.endpoint, s.keys FROM sys_notification n JOIN fus_push_subscriptions s ON s."user" = n.member JOIN sys_user u ON u.id = n.member AND u.active WHERE n.id IN (SELECT jsonb_array_elements_text($1::jsonb)) ORDER BY s."user"`,
+				text: `SELECT n.id, n.title, n.body, n.link, n.recipient->'i18n' AS i18n, u.preferences->>'locale' AS locale, s.kind, s.endpoint, s.keys FROM sys_notification n JOIN fus_push_subscriptions s ON s."user" = n.member JOIN sys_user u ON u.id = n.member AND u.active WHERE n.id IN (SELECT jsonb_array_elements_text($1::jsonb)) ORDER BY s."user"`,
 				params: [JSON.stringify(body.ids)]
 			});
 			let sent = 0,
@@ -59,13 +63,19 @@ export const notice_push = Effect.gen(function* () {
 			let retry: FacilityFailure | undefined;
 			const owed = new Set<string>();
 			for (const row of rows) {
+				const localized = renderNoticeForLocale(
+					manifest,
+					row.locale,
+					{ title: row.title, body: row.body },
+					row.i18n
+				);
 				const result = yield* transport
 					.send({
 						_tag: 'Push',
 						id: row.id,
 						subscription: { kind: row.kind, endpoint: row.endpoint, keys: row.keys },
-						title: row.title,
-						body: row.body,
+						title: localized.title,
+						body: localized.body,
 						link: row.link,
 						path: notice_path(row.link)
 					})

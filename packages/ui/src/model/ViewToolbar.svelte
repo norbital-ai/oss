@@ -256,7 +256,10 @@
 		cfg?.title === false ? '' : (cfg?.title ?? (model === undefined ? '' : label(words, model)))
 	);
 	const about = $derived(
-		cfg?.error ?? (cfg?.description === false ? '' : (cfg?.description ?? x?.description ?? ''))
+		cfg?.error ??
+			(cfg?.description === false
+				? ''
+				: (cfg?.description ?? (x?.description ? words.t(x.description) : '')))
 	);
 	const offered = $derived(searchable && cfg?.search !== false);
 	// `/` at the start of the box lists the model's search modes; the picked one is a chip. `semantic` keeps

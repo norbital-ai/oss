@@ -143,7 +143,11 @@
 	const remembered = readPreference(storage_key);
 	// svelte-ignore state_referenced_locally
 	let conversation = $state<string | null>(
-		request.conversation === undefined ? remembered : request.conversation
+		request.conversation === undefined
+			? request.prompt !== undefined || request.send !== undefined
+				? null
+				: remembered
+			: request.conversation
 	);
 	const drafts = untrack(() => agent_drafts(fuselage, storage_key));
 	const initial_draft = untrack(() => drafts.get(conversation));
@@ -468,8 +472,8 @@
 			} else {
 				seenWalkthroughConv = null;
 			}
-			// the last opened one outlives the tab; a new session (or one no longer found) forgets it
-			writePreference(storage_key, id);
+			// only forget here; writable conversations are remembered once their transcript confirms write access
+			if (id === null) writePreference(storage_key, null);
 		}
 	);
 	watch(
@@ -480,6 +484,7 @@
 			live = [...value.rows];
 			from = value.from ?? null;
 			access = value.access;
+			if (conversation !== null && value.access === 'writable') writePreference(storage_key, conversation);
 			transcriptStatus = value.status ?? 'idle';
 			notify = value.notify === true;
 			inputs = (value.inputs ?? []).map((file) => ({
@@ -535,6 +540,8 @@
 		(id) => {
 			if (id === undefined || id === asked) return;
 			asked = id;
+			if ((request.conversation === null || request.conversation === undefined) && conversation !== null)
+				fresh();
 			draft = request.prompt ?? '';
 			send();
 		}

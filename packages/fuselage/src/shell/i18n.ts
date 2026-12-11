@@ -124,6 +124,15 @@ export function ui_text_with_overrides(
 	return merged;
 }
 
+/** Puts `values` in a catalogue text's `{name}` placeholders; one without a value stays as written. */
+export const fill_message = (
+	template: string,
+	values: { readonly [name: string]: string | number } = {}
+): string =>
+	template.replace(/\{([a-zA-Z0-9_]+)\}/g, (token, name: string) =>
+		Object.hasOwn(values, name) ? String(values[name]) : token
+	);
+
 /** The workspace's base copy with the viewer's locale over it (`zh-SG` falls back to `zh`). */
 export function workspace_text(
 	base: { readonly [key: string]: string } | undefined,

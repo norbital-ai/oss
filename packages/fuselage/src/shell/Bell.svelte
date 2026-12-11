@@ -21,8 +21,9 @@
 		noticeSegments,
 		type NoticeGroup
 	} from './notices.ts';
-	import type { NoticeRow } from '../protocol/schema.ts';
+	import type { LocalizedMessagePayload, NoticeRow } from '../protocol/schema.ts';
 	import { NoticesReadAnswer, type ShellApi } from './api-types.ts';
+	import { fill_message } from './i18n.ts';
 	import type { ShellFuselage } from './runtime.ts';
 
 	let {
@@ -52,7 +53,24 @@
 		shown = $state<'all' | NoticeGroup['source']>('all'),
 		status = $state<'unread' | 'read'>('unread');
 	let scrollEl = $state<HTMLElement | null>(null);
-	const allGroups = $derived(groupNotices($notices?.rows ?? []));
+	const renderMsg = (fallback: string, payload?: LocalizedMessagePayload): string => {
+		if (payload === undefined) return fallback;
+		const template = t(payload.key);
+		if (template === payload.key) return fallback;
+		return fill_message(template, payload.values);
+	};
+	const localizeRow = (row: NoticeRow): NoticeRow => {
+		const i18n = row.i18n;
+		if (i18n === undefined || i18n === null) return row;
+		const title = renderMsg(row.title, i18n.title);
+		const body = row.body === null ? null : renderMsg(row.body, i18n.body);
+		const link =
+			row.link === null || row.link.label === undefined || i18n.label === undefined
+				? row.link
+				: { ...row.link, label: renderMsg(row.link.label, i18n.label) };
+		return { ...row, title, body, link };
+	};
+	const allGroups = $derived(groupNotices(($notices?.rows ?? []).map(localizeRow)));
 	const groups = $derived(
 		allGroups.filter((group) => shown === 'all' || group.source === shown)
 	);
@@ -460,7 +478,10 @@
 						as="span"
 						placement="top-end"
 						data-testid="notification-unread-badge"
-						class="-top-0.5 -right-0.5 z-auto min-w-3.5 rounded-full bg-primary px-1 text-center text-[8px] leading-3.5 font-medium text-primary-foreground"
+						class={cn(
+							'pointer-events-none min-w-3.5 rounded-full bg-primary px-1 text-center text-[8px] leading-3.5 font-medium text-primary-foreground',
+							header ? 'top-1.5 right-1.5' : 'top-0.5 right-0.5'
+						)}
 					>
 						{unread > 99 ? '99+' : unread}
 					</Imposter>

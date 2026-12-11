@@ -197,7 +197,7 @@
 	const secrets = $derived(
 		(s?.secrets ?? []).map((x) => ({
 			id: x.name,
-			label: x.label,
+			label: t(x.label),
 			name: x.name,
 			status: x.set === null ? t('unknown') : x.set ? t('set') : t('unset'),
 			set: x.set

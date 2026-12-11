@@ -2,7 +2,7 @@
 // facilities. Each answers an Effect; a facility fails with `FacilityFailure` or `Unavailable` (`../errors.ts`).
 import { Schema } from 'effect';
 import type { Actor } from '../access/actor.ts';
-import type { Eff } from '../ctx.ts';
+import type { Eff, NoticeMsg } from '../ctx.ts';
 import type { OutputOf } from '../body.ts';
 import type {
 	BrowserSnapshot,
@@ -208,7 +208,7 @@ export type NoticeLink = (
 	| RecordRef
 	| { readonly path: string }
 	| { readonly url: string }
-) & { readonly label?: string };
+) & { readonly label?: NoticeMsg };
 /**
  * One notice passed to `ctx.notify`.
  *
@@ -232,10 +232,10 @@ export type NoticeLink = (
  *   attachments: [{ document: { html }, to: 'pdf', name: 'Brief.pdf' }], once: `review:${project.id}` }
  */
 export type Notice<To = Recipient> = {
-	/** Plain text, stored and shown as written (also used in push and transactional email subjects); not a message key. */
-	title: string;
-	/** Optional plain text body, shown in the inbox, push notification, transactional email and `via` channels. */
-	description?: string;
+	/** Notice heading (plain key or `msg(key, values)` in multi-language workspaces; string or `msg(...)` in single-language). */
+	title: NoticeMsg;
+	/** Optional notice body (plain key or `msg(key, values)` in multi-language workspaces), shown in inbox, push, email and `via` channels. */
+	description?: NoticeMsg;
 	/**
 	 * Target recipients: `{ user }`, `{ team }`, `{ policy }` (and `'requester'` / `'approvers'` in approval effects). A
 	 * model effect's team or policy notice leaves out the writer (`Recipient`).

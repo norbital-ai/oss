@@ -2,11 +2,12 @@ import { Effect, Schema } from 'effect';
 import { TenantDb } from '../db/tenant-db.ts';
 import { LIMITS } from '../contracts.ts';
 import { Transport } from '../ports.ts';
-import { Activation, type RunHandler } from '../services.ts';
+import { Activation, Manifest, type RunHandler } from '../services.ts';
 import { type FacilityFailure, Port } from '@norbital-ai/host-api';
 import { FuselageError } from '../../protocol/errors.ts';
-import { NoticeLink } from '../../protocol/schema.ts';
+import { NoticeI18n, NoticeLink } from '../../protocol/schema.ts';
 import { notice_url } from '../../protocol/wire.ts';
+import { renderNoticeForLocale } from '../notifications/i18n.ts';
 import { retryOnly } from './queue.ts';
 
 const Input = Schema.Struct({ ids: Schema.Array(Schema.String) });
@@ -15,7 +16,9 @@ const NoticeRow = Schema.Struct({
 	title: Schema.String,
 	body: Schema.NullOr(Schema.String),
 	link: Schema.NullOr(NoticeLink),
-	phone: Schema.String
+	i18n: Schema.NullOr(NoticeI18n),
+	phone: Schema.String,
+	locale: Schema.NullOr(Schema.String)
 });
 const WorkspaceRow = Schema.Struct({ name: Schema.NullOr(Schema.String) });
 
@@ -58,7 +61,8 @@ const renderNoticeSms = (
 export const notice_sms = Effect.gen(function* () {
 	const db = yield* TenantDb,
 		transport = yield* Transport,
-		activation = yield* Activation;
+		activation = yield* Activation,
+		manifest = yield* Manifest;
 	const run: RunHandler = (input, attempt) =>
 		Effect.gen(function* () {
 			const body = yield* Schema.decodeUnknownEffect(Input)(input).pipe(
@@ -69,7 +73,7 @@ export const notice_sms = Effect.gen(function* () {
 			if (body.ids.length === 0) return { sent: 0, failed: 0 };
 			const [rows, workspaces] = yield* Effect.all([
 				db.rows(NoticeRow, {
-					text: `SELECT n.id, n.title, n.body, n.link, u.phone
+					text: `SELECT n.id, n.title, n.body, n.link, n.recipient->'i18n' AS i18n, u.phone, u.preferences->>'locale' AS locale
 FROM sys_notification n
 JOIN sys_user u ON u.id = n.member AND u.active AND u.phone IS NOT NULL AND u.phone <> ''
 WHERE n.id IN (SELECT jsonb_array_elements_text($1::jsonb))
@@ -88,7 +92,13 @@ ORDER BY u.id, n.id`,
 				const phone = row.phone.trim();
 				if (!isDeliverablePhone(phone)) continue;
 				const link = notice_url(activation.public_url, row.link);
-				const text = renderNoticeSms(workspaceName, row.title, row.body, link);
+				const localized = renderNoticeForLocale(
+					manifest,
+					row.locale,
+					{ title: row.title, body: row.body },
+					row.i18n
+				);
+				const text = renderNoticeSms(workspaceName, localized.title, localized.body, link);
 				const result = yield* transport
 					.send({ _tag: 'Sms', to: phone, text })
 					.pipe(Port.call('sms', LIMITS.callMs.http), Effect.result);

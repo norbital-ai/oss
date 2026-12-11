@@ -128,7 +128,7 @@ const isTranslateCallee = (callee: unknown): boolean => {
 	if (!isNode(callee)) return false;
 	const inner = callee.type === 'ChainExpression' ? callee.expression : callee;
 	if (!isNode(inner)) return false;
-	if (inner.type === 'Identifier' && inner.name === 't') return true;
+	if (inner.type === 'Identifier' && (inner.name === 't' || inner.name === 'msg')) return true;
 	return (
 		inner.type === 'MemberExpression' &&
 		inner.computed !== true &&
@@ -314,20 +314,63 @@ export function messageRules(
 		FRAMEWORK_KEYS.has(key) ||
 		(native(key) && declared(m, key, true));
 	if (nonEn.length > 0) {
+		const checkManifestMsg = (file: string, label: string, value: string | undefined) => {
+			if (value === undefined || value.trim() === '' || isDeclaredKey(value)) return;
+			out.push({
+				code: 'check/messages-undeclared-key',
+				path: file,
+				message: `${file}: ${label} '${value}' must be a declared message key in ${base.path} (multi-language workspace)`
+			});
+		};
 		for (const [appName, appSpec] of Object.entries(m.apps)) {
 			const appFile = files.find((f) => f.role === 'app' && f.name === appName)?.path ?? `src/app/${appName}/+app.ts`;
-			const checkAppMsg = (label: string, value: string | undefined) => {
-				if (value === undefined || value.trim() === '' || isDeclaredKey(value)) return;
-				out.push({
-					code: 'check/messages-undeclared-key',
-					path: appFile,
-					message: `${appFile}: ${label} '${value}' must be a declared message key in ${base.path} (multi-language workspace)`
-				});
-			};
-			checkAppMsg('title', appSpec.title);
-			checkAppMsg('description', appSpec.description);
-			for (const [pageName, pageSpec] of Object.entries(appSpec.pages))
-				checkAppMsg(`pages.${pageName}.title`, pageSpec.title);
+			checkManifestMsg(appFile, 'title', appSpec.title);
+			checkManifestMsg(appFile, 'description', appSpec.description);
+			for (const [pageName, pageSpec] of Object.entries(appSpec.pages)) {
+				checkManifestMsg(appFile, `pages.${pageName}.title`, pageSpec.title);
+				checkManifestMsg(appFile, `pages.${pageName}.section`, pageSpec.section);
+			}
+		}
+		for (const [groupName, groupSpec] of Object.entries(m.groups ?? {})) {
+			const groupFile =
+				files.find((f) => f.role === 'group' && f.name === groupName)?.path ?? `src/app/${groupName}/+group.ts`;
+			checkManifestMsg(groupFile, 'title', groupSpec.title);
+			checkManifestMsg(groupFile, 'description', groupSpec.description);
+		}
+		for (const [modelName, modelSpec] of Object.entries(m.models)) {
+			const modelFile =
+				files.find((f) => f.role === 'model' && f.name === modelName)?.path ??
+				`src/data/model/${modelName}/+model.ts`;
+			checkManifestMsg(modelFile, 'description', modelSpec.description);
+			for (const [indexName, indexSpec] of Object.entries(modelSpec.search?.indexes ?? {}))
+				checkManifestMsg(modelFile, `indexes.${indexName}.description`, indexSpec.description);
+		}
+		for (const [autoName, autoSpec] of Object.entries(m.automations)) {
+			const autoFile =
+				files.find((f) => f.role === 'automation' && f.name === autoName)?.path ??
+				`src/automation/+${autoName}.automation.ts`;
+			checkManifestMsg(autoFile, 'description', autoSpec.description);
+		}
+		for (const [intName, intSpec] of Object.entries(m.integrations)) {
+			const intFile =
+				files.find((f) => f.role === 'integration_definition' && f.name === intName)?.path ??
+				`src/integration/${intName}/+integration.ts`;
+			checkManifestMsg(intFile, 'description', intSpec.description);
+		}
+		for (const [idx, conn] of (m.workspace.connections ?? []).entries()) {
+			checkManifestMsg(workspacePath, `connections[${idx}].title`, conn.title);
+			checkManifestMsg(workspacePath, `connections[${idx}].description`, conn.description);
+		}
+		const secretsFile = files.find((f) => f.role === 'secrets')?.path ?? 'src/+secrets.ts';
+		for (const [secretName, secretSpec] of Object.entries(m.workspace.secrets ?? {})) {
+			checkManifestMsg(secretsFile, `${secretName}.label`, secretSpec.label);
+			checkManifestMsg(secretsFile, `${secretName}.description`, secretSpec.description);
+		}
+		for (const [cfName, cfSpec] of Object.entries(m.custom_fields)) {
+			const cfFile =
+				files.find((f) => f.role === 'custom_field' && f.name === cfName)?.path ??
+				`src/data/custom_field/${cfName}/+custom_field.ts`;
+			checkManifestMsg(cfFile, 'label', cfSpec.label);
 		}
 	}
 	for (const [path, text] of sources) {

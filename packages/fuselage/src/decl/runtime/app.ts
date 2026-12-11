@@ -2,6 +2,7 @@
 // The path supplies an app or group's name and the compiler checks its child declarations.
 import { Schema } from 'effect';
 import type { Checked, Exact } from '../fields.ts';
+import type { LocalizedMessage, MessageKey, MsgArgs, StaticMsg } from '../ctx.ts';
 import type { AppName, ModelName, PolicyName, WorkspaceIntegrationName } from '../names.ts';
 import type { CurrencyCode, IanaZone, NonEmpty, Rate } from '../values.ts';
 import type { ChildName, GroupName, PageName } from './names.ts';
@@ -10,6 +11,7 @@ import type { WorkspaceTheme } from '../theme.ts';
 
 /** One secret: the label and help Settings shows; its value is supplied at runtime and sealed in the tenant store. */
 type SecretDecl = { label: string; description?: string };
+type SecretDeclFor = { label: StaticMsg; description?: StaticMsg };
 /**
  * Declares secret names and their Settings labels in `src/+secrets.ts`. This is metadata, never a place for values.
  * Administrators supply values at runtime; the host seals them in the tenant store. Refer to a declared name when
@@ -27,7 +29,7 @@ export function secrets<const E extends Record<string, SecretDecl>>(
 			E,
 			{
 				[N in keyof E]: N extends Uppercase<N & string>
-					? SecretDecl
+					? SecretDeclFor
 					: 'error: secret names are UPPER_SNAKE';
 			}
 		>
@@ -156,8 +158,8 @@ type WorkspaceFor = {
 	/** Built-in workspace integrations offered under Settings → Integrations → Connections (custom `src/integration/*` are listed automatically); `title` and `description` are required so users always see what each connection is for. */
 	connections?: readonly {
 		readonly type: WorkspaceIntegrationName;
-		readonly title: string;
-		readonly description: string;
+		readonly title: StaticMsg;
+		readonly description: StaticMsg;
 	}[];
 	/**
 	 * Rate limits per policy: what a caller holding that policy may send. Undeclared keys take the defaults (`LimitKey`).
@@ -342,10 +344,16 @@ export type DeviceRequirement = NonNullable<AppSpec['requires']>[number];
 export type AppSpec = typeof AppData.Type;
 type AppContent = Omit<AppSpec, keyof AppAccess<string>>;
 type Page = AppSpec['pages'][string];
-type AppFor = Omit<AppContent, 'pages'> &
-	AppAccess<PolicyName> & {
+type PageFor = Omit<Page, 'title' | 'section'> & {
+	title: StaticMsg;
+	section?: StaticMsg;
+};
+type AppFor = Omit<AppContent, 'pages' | 'title' | 'description'> & {
+	title: StaticMsg;
+	description: StaticMsg;
+} & AppAccess<PolicyName> & {
 		/** Key order is nav order; every page file needs an entry (build `app/page-unlisted`). */
-		pages: { [P in PageName<AppName>]?: Page };
+		pages: { [P in PageName<AppName>]?: PageFor };
 	};
 
 /**
@@ -394,7 +402,14 @@ export function group<const S extends GroupSpec>(
 		Checked<
 			GroupSpec,
 			S,
-			Exact<S, Omit<GroupSpec, 'default_child'> & { default_child: ChildName<GroupName> }>
+			Exact<
+				S,
+				Omit<GroupSpec, 'default_child' | 'title' | 'description'> & {
+					title: StaticMsg;
+					description?: StaticMsg;
+					default_child: ChildName<GroupName>;
+				}
+			>
 		>
 ): S {
 	return spec;
@@ -426,4 +441,16 @@ export function messages<const M extends { readonly [key: string]: string }>(
 	const out: M = { ...spec };
 	Object.defineProperty(out, PARTIAL_MESSAGES, { value: true });
 	return out;
+}
+
+/**
+ * Builds a typed, locale-aware message payload (`{ key, values? }`) for server-side notifications (`ctx.notify`).
+ * Placeholders in `values` are checked at compile time against the base catalogue (`src/i18n/+messages.ts`) and
+ * resolved per recipient/viewer locale at display and delivery time.
+ * @example
+ * yield* ctx.notify({ to, title: msg('notice.ledger_attention.title', { name: row.name }) });
+ */
+export function msg<K extends MessageKey>(key: K, ...args: MsgArgs<K>): LocalizedMessage {
+	const values = args[0];
+	return values === undefined ? { key } : { key, values };
 }

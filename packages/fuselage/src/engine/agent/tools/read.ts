@@ -346,7 +346,7 @@ export function describeWorkspace(
 		const outputs = roots.has(name) ? readOutputs(m, a, name) : [],
 			total = totals.get(name);
 		return [
-			`${name} "${before(spec.description, '\n').trim()}"${total === undefined ? '' : ` · ${total} ${total === 1 ? 'row' : 'rows'}`}`,
+			`${name} "${before(t(spec.description), '\n').trim()}"${total === undefined ? '' : ` · ${total} ${total === 1 ? 'row' : 'rows'}`}`,
 			...line('reads', outputs),
 			...line(
 				'fields',
@@ -383,7 +383,7 @@ export function describeWorkspace(
 					? `at ${x.model}.${x.at}`
 					: `on ${x.model} ${(x.verbs ?? ['create', 'update', 'delete']).join('|')}`
 		);
-		return `${declarations.signatures.get(name) ?? name} "${spec.description}"${on.length === 0 ? '' : ` · ${on.join(', ')}`}${spec.agent === undefined ? '' : ` · agent ${spec.agent}`}`;
+		return `${declarations.signatures.get(name) ?? name} "${t(spec.description)}"${on.length === 0 ? '' : ` · ${on.join(', ')}`}${spec.agent === undefined ? '' : ` · agent ${spec.agent}`}`;
 	};
 	const sections = {
 		app: { title: '# Apps (group ▸ app ▸ pages)', names: apps, render: app },
@@ -400,7 +400,7 @@ export function describeWorkspace(
 				const spec = definitions[name];
 				return spec === undefined
 					? name
-					: `${name} "${before(spec.description, '\n').trim()}"${driver_of(spec).personal === true ? ' · personal' : ''}`;
+					: `${name} "${before(t(spec.description), '\n').trim()}"${driver_of(spec).personal === true ? ' · personal' : ''}`;
 			}
 		}
 	};
@@ -969,8 +969,9 @@ export function catalogueIndex(
 			writes.has(model) ? ` writes ${writes.get(model)?.join(', ')}` : ''
 		].join('');
 	}
+	const labelOf = (key: string) => m.messages?.[key] ?? key;
 	for (const [name, signature] of signatures)
-		index[`automation:${name}`] = `${signature} — ${before(m.automations[name]?.description ?? '', '\n').trim()}`;
+		index[`automation:${name}`] = `${signature} — ${before(labelOf(m.automations[name]?.description ?? ''), '\n').trim()}`;
 	for (const sync of syncs)
 		index[`sync:${sync.model}.${sync.sync}`] = `${sync.model}.${sync.sync} — ${sync.modes.join(' | ')}`;
 	if (a.admin)
@@ -1048,7 +1049,12 @@ export function bindDescribeWorkspaceTool(
 		const names = i.names ?? [];
 		const setup = !names.includes('system')
 			? undefined
-			: !x.inApp || x.child || !a.admin || a.actor.kind !== 'member' || a.actor.external
+			: x.child ||
+				  !a.admin ||
+				  !(
+						(x.inApp && a.actor.kind === 'member' && !a.actor.external) ||
+						a.actor.kind === 'system'
+				  )
 				? 'system: nothing you may set up.'
 				: yield* Effect.gen(function* () {
 						const [connected, envoys, channels] = yield* e.db.read([

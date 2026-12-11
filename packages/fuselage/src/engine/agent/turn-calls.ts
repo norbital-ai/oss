@@ -201,12 +201,17 @@ export const makeExecuteCalls = (deps: TurnCallsDeps) => {
 			else if ('confirm' in answer) {
 				waiting = true;
 				const storedCall = answer.input === undefined ? call : { ...call, input: answer.input };
-				const scope =
+				const rawScope =
 					answer.scope ??
 					permissionScopeOf(
 						answer.inner?.name ?? storedCall.name,
 						answer.inner?.input ?? storedCall.input
 					);
+				// Host-started admin system tasks require explicit per-call human approval: never offer "Allow similar".
+				const scope =
+					sender !== null && 'run' in sender && sender.admin === true
+						? `task:${rawScope}`
+						: rawScope;
 				const innerPresentation =
 					answer.inner === undefined
 						? undefined

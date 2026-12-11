@@ -163,7 +163,7 @@
 			driver: offer.driver,
 			label: driverLabel(offer.driver),
 			icon: offer.providers[0]?.icon ?? driverIcon(offer.driver),
-			description: offer.description,
+			description: offer.description ? t(offer.description) : '',
 			shared: false
 		}))
 	];
@@ -568,7 +568,9 @@
 							? envoy.task
 							: channel === undefined
 								? t('No channel yet')
-								: (offer?.description ?? '')}
+								: offer?.description
+									? t(offer.description)
+									: ''}
 						providers={offer?.providers ?? []}
 						providers_ready={!offers.loading}
 						instance={channel === undefined

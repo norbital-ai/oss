@@ -15,7 +15,7 @@ import { checkerDts, codeModeApi, toolDeclaration, workspaceTypes } from './code
 import { hiddenEditToolsForModel } from './model-policy.ts';
 import { filesOf } from './context.ts';
 import { isList, isObj } from './json.ts';
-import { ambient, authorOf } from './schema.ts';
+import { ambient, authorOf, TASK } from './schema.ts';
 import {
 	actTool,
 	agentReadTool,
@@ -142,8 +142,13 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 		});
 	};
 
-	// one rule for every tool that waits for a person's word: no person attends an envoy's chat or a system agent's task
-	const unattended = a.actor.kind === 'envoy' || a.actor.kind === 'system';
+	// Host-started admin system tasks hold administrator read/tool rights, but every tenant DB write and workspace setting
+	// change pauses for explicit human administrator confirmation. Non-admin system tasks and envoys have no card.
+	const adminTask =
+		!x.child &&
+		a.admin &&
+		(a.actor.kind === 'system' || (x.conv.kind === TASK && a.actor.kind === 'member' && !a.actor.external));
+	const unattended = a.actor.kind === 'envoy' || (a.actor.kind === 'system' && !adminTask);
 	const noCard = (what: string) =>
 		err(
 			a.actor.kind === 'envoy'
@@ -153,7 +158,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 	const hold: HoldTool = (name, input, what) =>
 		unattended
 			? noCard(what)
-			: a.actor.kind !== 'member' || x.approved(name, input)
+			: (!adminTask && a.actor.kind !== 'member') || x.approved(name, input)
 				? undefined
 				: { confirm: true };
 
@@ -341,8 +346,12 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 				mutations.length > 1 || mutations.some(([callable, input]) => sweeping(callable, input));
 			const setup = list.some(([callable]) => acts.get(callable)?.confirm === true);
 			if (unattended && sweep) return noCard('delete or write a batch');
-			if (a.actor.kind === 'system' && setup) return noCard("change the workspace's setup");
-			if (x.inApp && (setup || (sweep && a.actor.kind === 'member')) && !x.approved('act', prepared))
+			if (a.actor.kind === 'system' && !adminTask && setup) return noCard("change the workspace's setup");
+			if (
+				((adminTask && mutations.length > 0) ||
+					(x.inApp && (setup || (sweep && a.actor.kind === 'member')))) &&
+				!x.approved('act', prepared)
+			)
 				return { confirm: true, input: prepared } as const;
 			return ok(yield* perform(x, 'act', prepared, id));
 		});
@@ -367,7 +376,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 				};
 			}
 			if (unattended) return noCard('start an automation');
-			if (x.inApp && !x.approved('run', i)) return { confirm: true, input: i } as const;
+			if ((x.inApp || adminTask) && !x.approved('run', i)) return { confirm: true, input: i } as const;
 			// a start from a script records the conversation that made it, so the run nests under it
 			const answer = yield* perform(x.inApp ? { ...x, agent: { conversation: x.conv.id } } : x, 'run', i, id);
 			return ok(yield* runJob(x.jobs, e, a, `${AUTOMATION}.${i.automation}`, answer));
@@ -375,14 +384,16 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 
 	if (agent && acts.has(APPROVE))
 		add(decideTool, function* (i, id) {
-			if (x.inApp && !x.approved('decide', i)) return { confirm: true, input: i } as const;
+			if (unattended) return noCard('decide an approval');
+			if ((x.inApp || adminTask) && !x.approved('decide', i)) return { confirm: true, input: i } as const;
 			return ok(yield* perform(x, 'decide', i, id));
 		});
 
 	// one's own notices change at once; an administrator's workspace settings each wait for the person's card
-	if (agent && x.inApp && !x.child && staff && me !== null)
+	if (agent && !x.child && ((x.inApp && staff && me !== null) || adminTask))
 		add(settingsTool, function* (i, id) {
-			if (i.op === 'notifications')
+			if (i.op === 'notifications') {
+				if (me === null) return err('Personal notification settings apply to a signed-in member.');
 				return ok(
 					yield* x.preferences(
 						me,
@@ -391,6 +402,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 						)
 					)
 				);
+			}
 			if (!a.admin || e.identity === undefined)
 				return err('Only a workspace administrator changes workspace settings.');
 			const change = yield* settingsOp(e.db, i.op, i.input);

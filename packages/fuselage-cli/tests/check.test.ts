@@ -1821,7 +1821,9 @@ describe('fuselage check', () => {
 				'btn.submit': 'Submit',
 				'markup.heading': 'Heading',
 				'orphan.suppressed': 'Suppressed',
-				'orphan.unused': 'Never referenced'
+				'orphan.unused': 'Never referenced',
+				'models.orders.fields.removed_field': 'Stale field',
+				'apps.sales.stale_tab': 'Stale app key'
 			}
 		};
 		const catalog = [
@@ -1838,7 +1840,9 @@ describe('fuselage check', () => {
 			"\t'markup.heading': 'Heading',",
 			'\t// fuselage-check:allow unused-message-key',
 			"\t'orphan.suppressed': 'Suppressed',",
-			"\t'orphan.unused': 'Never referenced'",
+			"\t'orphan.unused': 'Never referenced',",
+			"\t'models.orders.fields.removed_field': 'Stale field',",
+			"\t'apps.sales.stale_tab': 'Stale app key'",
 			'});'
 		].join('\n');
 		const found = sourceRules(
@@ -1859,13 +1863,216 @@ describe('fuselage check', () => {
 			[{ role: 'messages', name: '', path: 'src/i18n/+messages.ts' }]
 		).filter((f) => f.code === 'check/unused-message-key');
 		expect(found.map((f) => `${f.path}:${f.line} ${f.message}`)).toEqual([
-			"src/i18n/+messages.ts:14 src/i18n/+messages.ts:14: message key 'orphan.unused' is never referenced in workspace sources"
+			"src/i18n/+messages.ts:14 src/i18n/+messages.ts:14: message key 'orphan.unused' is never referenced in workspace sources",
+			"src/i18n/+messages.ts:15 src/i18n/+messages.ts:15: message key 'models.orders.fields.removed_field' is never referenced in workspace sources",
+			"src/i18n/+messages.ts:16 src/i18n/+messages.ts:16: message key 'apps.sales.stale_tab' is never referenced in workspace sources"
 		]);
 		// When m.messages is absent, no check/unused-message-key findings are emitted
 		expect(
 			sourceRules(emptyManifest, new Map([['src/lib/a.ts', 'export const x = 1;']]), []).filter(
 				(f) => f.code === 'check/unused-message-key'
 			)
+		).toEqual([]);
+	});
+
+	it('flags untranslated declaration slots and undeclared msg() keys in multi-language workspaces', () => {
+		const basePath = 'src/i18n/+messages.ts';
+		const zhPath = 'src/i18n/+zh.messages.ts';
+		const files: Discovered[] = [
+			{ role: 'workspace', name: '', path: 'src/+workspace.ts' },
+			{ role: 'messages', name: '', path: basePath },
+			{ role: 'locale', name: 'zh', path: zhPath },
+			{ role: 'model', name: 'products', path: 'src/data/model/products/+model.ts' },
+			{ role: 'automation', name: 'sync', path: 'src/automation/+sync.automation.ts' },
+			{ role: 'integration_definition', name: 'erp', path: 'src/integration/erp/+integration.ts' },
+			{ role: 'group', name: 'ops', path: 'src/app/ops/+group.ts' },
+			{ role: 'custom_field', name: 'sku', path: 'src/data/custom_field/sku/+custom_field.ts' },
+			{ role: 'app', name: 'ops', path: 'src/app/ops/+app.ts' }
+		];
+		const sources = new Map<string, string>([
+			[
+				basePath,
+				`export default messages({ 'ok.key': 'OK', 'notice.ready': 'Ready {name}' });`
+			],
+			[
+				zhPath,
+				`export default messages({ 'ok.key': '正常', 'notice.ready': '就绪 {name}' });`
+			],
+			[
+				'src/automation/+sync.automation.ts',
+				`const n = msg('notice.ready', { name: 'A' }); const bad = msg('notice.missing');`
+			]
+		]);
+		const multi: EngineManifest = {
+			...emptyManifest,
+			workspace: {
+				tz: 'UTC',
+				locale: 'en',
+				languages: ['en', 'zh'],
+				connections: [{ type: 'email', title: 'Raw Conn', description: 'Raw Conn Desc' }],
+				secrets: { api_key: { label: 'Raw Secret Label', description: 'Raw Secret' } }
+			},
+			models: {
+				products: {
+					description: 'Raw Model Desc',
+					fields: { name: { kind: 'text' } },
+					search: {
+						text: ['name'],
+						indexes: {
+							by_name: {
+								description: 'Raw Index Desc',
+								dim: 3,
+								metric: 'cosine',
+								input: { q: { kind: 'text' } }
+							}
+						}
+					}
+				}
+			},
+			automations: {
+				sync: { description: 'Raw Auto Desc', policies: ['admin'] }
+			},
+			integrations: {
+				erp: { description: 'Raw Int Desc', driver: 'http' }
+			},
+			groups: {
+				ops: {
+					title: 'Raw Group Title',
+					description: 'Raw Group Desc',
+					icon: 'lucide:box',
+					default_child: 'ops'
+				}
+			},
+			custom_fields: {
+				sku: { description: 'sku', label: 'Raw CF Label', shape: { kind: 'text' } }
+			},
+			apps: {
+				ops: {
+					title: 'ok.key',
+					description: 'ok.key',
+					icon: 'lucide:box',
+					pages: { home: { title: 'ok.key', section: 'Raw Section' } }
+				}
+			}
+		};
+		const found = messageRules(files, sources, multi).map((f) => f.message);
+		expect(found).toEqual(
+			expect.arrayContaining([
+				expect.stringContaining("message key 'notice.missing'"),
+				expect.stringContaining("description 'Raw Model Desc'"),
+				expect.stringContaining("indexes.by_name.description 'Raw Index Desc'"),
+				expect.stringContaining("description 'Raw Auto Desc'"),
+				expect.stringContaining("description 'Raw Int Desc'"),
+				expect.stringContaining("title 'Raw Group Title'"),
+				expect.stringContaining("description 'Raw Group Desc'"),
+				expect.stringContaining("connections[0].title 'Raw Conn'"),
+				expect.stringContaining("connections[0].description 'Raw Conn Desc'"),
+				expect.stringContaining("api_key.label 'Raw Secret Label'"),
+				expect.stringContaining("api_key.description 'Raw Secret'"),
+				expect.stringContaining("label 'Raw CF Label'"),
+				expect.stringContaining("pages.home.section 'Raw Section'")
+			])
+		);
+		expect(found).toHaveLength(13);
+	});
+
+	it('catches untranslated expressions, structured props, spreads, helpers, toast and ctx.notify while allowing runtime values', () => {
+		const multi: EngineManifest = {
+			...emptyManifest,
+			workspace: { tz: 'UTC', locale: 'en', languages: ['en', 'zh'] },
+			messages: {
+				'ui.ok': 'OK',
+				'ui.unit': 'Unit',
+				'ui.hello': 'Hello {who}',
+				'notice.title': 'Sync alert',
+				'notice.desc': 'Failed for {name}',
+				'notice.open': 'Open'
+			}
+		};
+		const page = [
+			'<script lang="ts">',
+			'\tlet { ctx, row, items, cond, count, failure } = $props();',
+			"\tconst rawVar = 'Untranslated var';",
+			"\tlet reassigned = ctx.t('ui.ok');",
+			"\treassigned = 'Reassigned prose';",
+			"\tconst helper = (x: string) => x ? ctx.t('ui.ok') : 'Helper fallback';",
+			"\tconst baseToolbar = { description: 'Hidden spread desc' };",
+			'\tconst mergedToolbar = { ...baseToolbar, ...(cond ? { description: ctx.t("ui.ok") } : {}) };',
+			"\tconst badToast = () => toast.error('Saved failed');",
+			"\tconst okToast = () => { toast.error(failure.message); toast.success(ctx.t('ui.ok')); };",
+			"\tconst banner = $derived.by(() => (cond ? { tone: 'danger', title: ctx.t('ui.ok') } : null));",
+			"\tconst colsByTab = { open: ['external_code', 'unit'], closed: ['external_code'] } as const;",
+			"\tlet loadState = $state<'idle' | { error: string }>('idle');",
+			'\tloadState = { error: failure.message };',
+			'</script>',
+			"<p>{'Literal expr'}</p>",
+			"<p>{row.name ?? 'Unnamed'}</p>",
+			'<p>{`${row.name} (inactive)`}</p>',
+			"<p>{cond ? ctx.t('ui.ok') : 'Bad branch'}</p>",
+			'<p>{rawVar}</p>',
+			'<p>{reassigned}</p>',
+			'<p>{helper(row.name)}</p>',
+			"<p>{ctx.t('ui.hello', { who: 'Static param' })}</p>",
+			"<Table of=\"products\" columns={['external_code', { field: 'unit', label: 'Raw Col' }]} toolbar={mergedToolbar} />",
+			'{#each items as item}',
+			"\t{@const tag = item.label ?? 'No tag'}",
+			'\t<span>{tag}</span>',
+			'{/each}',
+			'<!-- Clean runtime values, separators, technical props and ctx.t -->',
+			'<p>{banner?.title}</p>',
+			'<p>{row.name}</p>',
+			'<p>{failure.message}</p>',
+			"<p>{row.code ?? '—'}</p>",
+			"<p>{`${ctx.t('ui.ok')} (${count})`}</p>",
+			"<p>{`${row.code} · ${row.name}`}</p>",
+			"<Table of=\"products\" icon=\"lucide:box\" class=\"text-sm\" columns={['external_code', { field: 'unit', label: ctx.t('ui.unit') }]} />",
+			'<Table of="products" columns={colsByTab[cond ? "open" : "closed"]} />',
+			'<Picker {ctx} of="sys_user" label={[\'name\', \'email\']} />',
+			'<p>{typeof loadState === "object" ? loadState.error : ""}</p>'
+		].join('\n');
+		const auto = [
+			'export default automation({',
+			'\tbody: function* (input, ctx) {',
+			"\t\tyield* ctx.notify({ title: 'Raw notice title', description: 'Raw notice body', link: { label: 'Open now', href: '/' }, to: [] });",
+			"\t\tyield* ctx.notify({ title: 'notice.title', description: msg('notice.desc', { name: input.code }), link: { label: 'notice.open', href: '/' }, to: [] });",
+			'\t}',
+			'});'
+		].join('\n');
+		const found = sourceRules(
+			multi,
+			new Map([
+				['src/app/ops/+home.page.svelte', page],
+				['src/automation/+alert.automation.ts', auto]
+			]),
+			[]
+		).filter((f) => f.code === 'check/untranslated-text');
+		expect(found.map((f) => `${f.path}:${f.line}`)).toEqual([
+			'src/app/ops/+home.page.svelte:9',
+			'src/app/ops/+home.page.svelte:16',
+			'src/app/ops/+home.page.svelte:17',
+			'src/app/ops/+home.page.svelte:18',
+			'src/app/ops/+home.page.svelte:19',
+			'src/app/ops/+home.page.svelte:3',
+			'src/app/ops/+home.page.svelte:5',
+			'src/app/ops/+home.page.svelte:6',
+			'src/app/ops/+home.page.svelte:23',
+			'src/app/ops/+home.page.svelte:24',
+			'src/app/ops/+home.page.svelte:7',
+			'src/app/ops/+home.page.svelte:26',
+			'src/automation/+alert.automation.ts:3',
+			'src/automation/+alert.automation.ts:3',
+			'src/automation/+alert.automation.ts:3'
+		]);
+		// Single-language workspace stays silent
+		expect(
+			sourceRules(
+				{ ...multi, workspace: { tz: 'UTC', locale: 'en', languages: ['en'] } },
+				new Map([
+					['src/app/ops/+home.page.svelte', page],
+					['src/automation/+alert.automation.ts', auto]
+				]),
+				[]
+			).filter((f) => f.code === 'check/untranslated-text')
 		).toEqual([]);
 	});
 });

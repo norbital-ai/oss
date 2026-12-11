@@ -109,16 +109,23 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 		if (r === undefined || r.copied_from != null || r.meta?.tag !== 'confirm')
 			return yield* new AgentRefusal({ message: 'nothing awaits confirmation here' });
 		if (r.state !== 'confirm') return yield* new AgentRefusal({ message: ANSWERED });
-		if (
-			by.agent !== undefined ||
-			by.actor.kind !== 'member' ||
-			r.as === null ||
-			!('member' in r.as) ||
-			r.as.member !== by.actor.id
-		)
+		const isOwner =
+			by.actor.kind === 'member' && r.as !== null && 'member' in r.as && r.as.member === by.actor.id;
+		const isAdminTask =
+			by.actor.kind === 'member' &&
+			!by.actor.external &&
+			by.admin &&
+			r.as !== null &&
+			'run' in r.as &&
+			r.as.admin === true;
+		if (by.agent !== undefined || by.actor.kind !== 'member' || (!isOwner && !isAdminTask))
 			return yield* new AgentRefusal({
-				message: 'only the person this turn serves can confirm it'
+				message:
+					r.as !== null && 'run' in r.as
+						? 'only a workspace administrator can confirm a system task write'
+						: 'only the person this turn serves can confirm it'
 			});
+		const allowSession = !isAdminTask && options?.session === true;
 		const as = r.as;
 		const confirmation = r.meta;
 		const settled = yield* store.withConfirmation(
@@ -193,7 +200,7 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 							whole: { declined: true },
 							...(preTrace.length === 0 ? {} : { trace: preTrace })
 						};
-					const authority = yield* resolve(as);
+					const authority = isAdminTask ? by : yield* resolve(as);
 					if (authority === null)
 						return { whole: { error: FIXED.stale } };
 					if (performed(call.name)) {
@@ -312,7 +319,7 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 								granted.add(callKey(confirmation.inner.name, confirmation.inner.input));
 							}
 							const grantedScopes = new Set<string>(
-								options?.session === true && confirmation.scope !== undefined
+								allowSession && confirmation.scope !== undefined
 									? expandPermissionScope(confirmation.scope)
 									: []
 							);
@@ -415,7 +422,7 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 				yield* settle(
 					outcome.whole,
 					approve,
-					options?.session === true,
+					allowSession,
 					'trace' in outcome ? outcome.trace : undefined
 				);
 				return { receipts, files };

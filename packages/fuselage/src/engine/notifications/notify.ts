@@ -13,8 +13,9 @@ import { stableId } from '../conversations/store.ts';
 import { Captured, capturedFields } from '../db/captured.ts';
 import { Live } from '../services.ts';
 import { FuselageError } from '../../protocol/errors.ts';
-import { NoticeLink } from '../../protocol/schema.ts';
+import { NoticeI18n, NoticeLink } from '../../protocol/schema.ts';
 import { is_safe_notice_path, is_safe_notice_url, notice_url } from '../../protocol/wire.ts';
+import { NoticeTextSchema, normalizeNoticeText, renderNoticeForLocale } from './i18n.ts';
 import { NOTICE_DELIVER } from './queue.ts';
 import { convertDocument } from '../facilities.ts';
 import type { ApprovalRecipients } from '../../protocol/effect-events.ts';
@@ -36,13 +37,28 @@ const Document = Schema.Struct({
 	name: Schema.String
 });
 const FileLink = Schema.Struct({ id: Schema.String, name: Schema.String, mime: Schema.String });
+const InputNoticeLink = Schema.Union([
+	Schema.Struct({
+		model: Schema.NonEmptyString,
+		id: Schema.NonEmptyString,
+		label: Schema.optionalKey(NoticeTextSchema)
+	}),
+	Schema.Struct({
+		path: Schema.NonEmptyString,
+		label: Schema.optionalKey(NoticeTextSchema)
+	}),
+	Schema.Struct({
+		url: Schema.NonEmptyString,
+		label: Schema.optionalKey(NoticeTextSchema)
+	})
+]);
 const Notice = Schema.Struct({
-	title: Schema.String,
-	description: Schema.optionalKey(Schema.String),
+	title: NoticeTextSchema,
+	description: Schema.optionalKey(NoticeTextSchema),
 	to: Schema.Array(Recipient),
 	via: Schema.optionalKey(Schema.Array(Schema.String)),
 	attachments: Schema.optionalKey(Schema.Array(Schema.Union([FileLink, Document]))),
-	link: Schema.optionalKey(NoticeLink),
+	link: Schema.optionalKey(InputNoticeLink),
 	once: Schema.optionalKey(Schema.String)
 });
 type Notice = typeof Notice.Type;
@@ -62,6 +78,7 @@ export type NoticeInsert = {
 	title: string;
 	body: string | null;
 	link: NoticeLink | null;
+	i18n?: NoticeI18n;
 	/** The dedupe key: the author's `once`, else the notice's own id, so a retried run inserts nothing twice. */
 	once: string;
 	attachments: readonly Attachment[];
@@ -163,14 +180,42 @@ export const noticeRows = Effect.fn('Fuselage.noticeRows')(function* (
 				);
 		}
 		const id = `${ctx.id}:${index}`;
+		const titlePart = normalizeNoticeText(ctx.manifest, notice.title);
+		const bodyPart =
+			notice.description === undefined ? undefined : normalizeNoticeText(ctx.manifest, notice.description);
+		const labelPart =
+			notice.link?.label === undefined ? undefined : normalizeNoticeText(ctx.manifest, notice.link.label);
+		const resolvedLink: NoticeLink | null =
+			notice.link === undefined
+				? (ctx.link ?? null)
+				: labelPart === undefined
+					? 'model' in notice.link
+						? { model: notice.link.model, id: notice.link.id }
+						: 'path' in notice.link
+							? { path: notice.link.path }
+							: { url: notice.link.url }
+					: 'model' in notice.link
+						? { model: notice.link.model, id: notice.link.id, label: labelPart.text }
+						: 'path' in notice.link
+							? { path: notice.link.path, label: labelPart.text }
+							: { url: notice.link.url, label: labelPart.text };
+		const i18n: NoticeI18n | undefined =
+			titlePart.payload !== undefined || bodyPart?.payload !== undefined || labelPart?.payload !== undefined
+				? {
+						...(titlePart.payload === undefined ? {} : { title: titlePart.payload }),
+						...(bodyPart?.payload === undefined ? {} : { body: bodyPart.payload }),
+						...(labelPart?.payload === undefined ? {} : { label: labelPart.payload })
+					}
+				: undefined;
 		rows.push({
 			id,
 			to,
 			via: [...new Set(channelsOf(notice))],
 			email: notice.via?.includes('email') === true,
-			title: notice.title,
-			body: notice.description ?? null,
-			link: notice.link ?? ctx.link ?? null,
+			title: titlePart.text,
+			body: bodyPart?.text ?? null,
+			link: resolvedLink,
+			...(i18n === undefined ? {} : { i18n }),
 			once: notice.once ?? id,
 			attachments: notice.attachments ?? [],
 			...(ctx.skip === undefined ? {} : { skip: ctx.skip })
@@ -244,7 +289,8 @@ const StoredRecipient = Schema.Struct({
 	channel: Schema.String,
 	recipients: Schema.Array(StoredAddressee),
 	/** The member whose action raised the notice, whom its team and policy recipients do not include (`noticeInsert`). */
-	skip: Schema.optionalKey(Schema.String)
+	skip: Schema.optionalKey(Schema.String),
+	i18n: Schema.optionalKey(NoticeI18n)
 });
 const StoredAttachments = Schema.Array(Schema.Union([FileLink, Document]));
 
@@ -269,7 +315,7 @@ export const notice_sends = Effect.fn('Fuselage.noticeSends')(function* (
 			JSON.stringify(ids)
 		),
 		sql(
-			`SELECT u.id, u.email, u.phone, u.telegram, u.slack, u.discord, ${memberTeams(m.workspace, '$1')} AS teams, u.signup FROM sys_user u WHERE u.active AND u.kind IN ('staff', 'external')`,
+			`SELECT u.id, u.email, u.phone, u.telegram, u.slack, u.discord, u.preferences->>'locale' AS locale, ${memberTeams(m.workspace, '$1')} AS teams, u.signup FROM sys_user u WHERE u.active AND u.kind IN ('staff', 'external')`,
 			...(m.workspace.memberships === undefined ? [] : [new Date(yield* Clock.currentTimeMillis).toISOString()])
 		)
 	]);
@@ -283,6 +329,7 @@ export const notice_sends = Effect.fn('Fuselage.noticeSends')(function* (
 	const recipients = yield* decodeRows(Schema.Struct({
 		id: Schema.String, email: Schema.NullOr(Schema.String), phone: Schema.NullOr(Schema.String),
 		telegram: Schema.NullOr(Schema.String), slack: Schema.NullOr(Schema.String), discord: Schema.NullOr(Schema.String),
+		locale: Schema.NullOr(Schema.String),
 		teams: Schema.Array(Schema.String), signup: Schema.Boolean
 	}), users);
 	const sends: { readonly slot: string; readonly message: RowData; readonly id: string }[] = [];
@@ -307,8 +354,6 @@ export const notice_sends = Effect.fn('Fuselage.noticeSends')(function* (
 								(u.signup && signupPolicies.includes(r.policy)))
 			)
 		);
-		const title = n.title,
-			bodyText = n.body !== null && n.body !== '' ? n.body : title;
 		const resolvedUrl =
 			n.link === null
 				? null
@@ -317,21 +362,6 @@ export const notice_sends = Effect.fn('Fuselage.noticeSends')(function* (
 					: publicUrl !== undefined && publicUrl !== ''
 						? notice_url(publicUrl, n.link)
 						: null;
-		const linkLine =
-			resolvedUrl === null || bodyText.includes(resolvedUrl)
-				? null
-				: n.link?.label
-					? `${n.link.label}: ${resolvedUrl}`
-					: resolvedUrl;
-		const text = linkLine === null ? bodyText : `${bodyText}\n\n${linkLine}`;
-		const chatText =
-			bodyText === title
-				? linkLine === null
-					? title
-					: `${title}\n\n${linkLine}`
-				: linkLine === null
-					? `${title}\n${bodyText}`
-					: `${title}\n${bodyText}\n\n${linkLine}`;
 		for (const u of members) {
 			// the member's handle of the conversation's kind (a phone as its digits), at the driver's `address`
 			const own = conv.handle === null ? null : u[conv.handle],
@@ -341,6 +371,29 @@ export const notice_sends = Effect.fn('Fuselage.noticeSends')(function* (
 				skipped++;
 				continue;
 			}
+			const localized = renderNoticeForLocale(
+				m,
+				u.locale,
+				{ title: n.title, body: n.body, label: n.link?.label },
+				n.recipient.i18n
+			);
+			const title = localized.title,
+				bodyText = localized.body !== null && localized.body !== '' ? localized.body : title;
+			const linkLine =
+				resolvedUrl === null || bodyText.includes(resolvedUrl)
+					? null
+					: localized.label
+						? `${localized.label}: ${resolvedUrl}`
+						: resolvedUrl;
+			const text = linkLine === null ? bodyText : `${bodyText}\n\n${linkLine}`;
+			const chatText =
+				bodyText === title
+					? linkLine === null
+						? title
+						: `${title}\n\n${linkLine}`
+					: linkLine === null
+						? `${title}\n${bodyText}`
+						: `${title}\n${bodyText}\n\n${linkLine}`;
 			const message: RowData =
 				conv.kind === 'email'
 					? { to: [handle], subject: title, text, attachments: n.attachments }

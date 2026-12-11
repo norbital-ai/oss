@@ -328,3 +328,26 @@ it.live('bulk edit and delete stay visible and reflect denied, unsupported, and 
 		assert.equal(delBtn.dataset.grant, 'denied');
 	})
 );
+
+it.live('translates model description keys in the toolbar info popover', () =>
+	Effect.gen(function* () {
+		const describedCatalog: NonNullable<KindsHost['catalog']> = {
+			jobs: {
+				description: 'models.jobs.description',
+				record_label: 'record.name',
+				label: ['name'],
+				fields: { name: { kind: 'text' } }
+			}
+		};
+		const { target } = yield* browser(() =>
+			show({
+				catalog: describedCatalog,
+				extra: {
+					t: (key) => (key === 'models.jobs.description' ? '作业列表说明' : key)
+				}
+			})
+		);
+		const aboutBtn = element<HTMLButtonElement>(target, '[data-view-about]');
+		assert.equal(aboutBtn.title, '作业列表说明');
+	})
+);

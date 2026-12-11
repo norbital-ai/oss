@@ -21,8 +21,8 @@ import type {
 	DeleteAnswer,
 	UpdateSet,
 	WriteCtx,
-	MessageKey,
-	MessageValues
+	PlainMessageKey,
+	StaticMsg
 } from './ctx.ts';
 import type {
 	Checked,
@@ -444,9 +444,7 @@ type ConstraintFor<Rule, F, All> = Rule extends { unique: infer Columns }
 				}
 			: { locked: OwnWhere<All>; except?: readonly string[]; message?: ConstraintMessage };
 /** A violated constraint refuses with this catalogue message; it has no placeholders to fill. */
-type ConstraintMessage = {
-	[K in MessageKey]: [MessageValues<K>] extends [Readonly<Record<string, never>>] ? K : never;
-}[MessageKey];
+type ConstraintMessage = PlainMessageKey;
 
 // ── search indexes ──
 type InputPart<X> = X extends { input: unknown } ? ValidInputs<X['input']> : never;
@@ -501,7 +499,7 @@ type IndexesFor<F, X> = {
 					: CustomIndexFor<F, X[I]>;
 };
 interface CustomIndexFor<F, X> {
-	description: string;
+	description: StaticMsg;
 	dim: number;
 	metric: Metric;
 	vector: X extends { vector: string } ? OfKind<F, { kind: 'vector' }> : unknown;
@@ -511,7 +509,9 @@ interface CustomIndexFor<F, X> {
 	candidates?: Candidates;
 }
 
-type ModelMetadata = Pick<ModelSpec, 'description' | 'was' | 'icon' | 'record_label'>;
+type ModelMetadata = Omit<Pick<ModelSpec, 'description' | 'was' | 'icon' | 'record_label'>, 'description'> & {
+	description: StaticMsg;
+};
 interface ModelFor<
 	S,
 	F = FieldsIn<S>,

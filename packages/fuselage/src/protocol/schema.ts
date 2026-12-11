@@ -441,6 +441,19 @@ export const NoticeLink = Schema.Union([
 	})
 ]);
 export type NoticeLink = typeof NoticeLink.Type;
+/** A parameterized catalogue message payload (`{ key, values? }`), resolved per viewer/recipient locale. */
+export const LocalizedMessagePayload = Schema.Struct({
+	key: Schema.NonEmptyString,
+	values: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number])))
+});
+export type LocalizedMessagePayload = typeof LocalizedMessagePayload.Type;
+/** Optional localization descriptors carried beside a notice's rendered fallback strings. */
+export const NoticeI18n = Schema.Struct({
+	title: Schema.optionalKey(LocalizedMessagePayload),
+	body: Schema.optionalKey(LocalizedMessagePayload),
+	label: Schema.optionalKey(LocalizedMessagePayload)
+});
+export type NoticeI18n = typeof NoticeI18n.Type;
 /** One notice of the live inbox's answer (`{ rows, unread }`). */
 export const NoticeRow = Schema.Struct({
 	id: Schema.String,
@@ -449,6 +462,7 @@ export const NoticeRow = Schema.Struct({
 	title: Schema.String,
 	body: Schema.NullOr(Schema.String),
 	link: Schema.NullOr(NoticeLink),
+	i18n: Schema.optionalKey(Schema.NullOr(NoticeI18n)),
 	at: Schema.String,
 	read: Schema.Boolean
 });
@@ -509,10 +523,11 @@ export type ScriptTraceEntry = typeof ScriptTraceEntry.Type;
 const SETUP_MODELS = ['sys_team', 'sys_envoy', 'sys_envoy_channel', 'sys_integration', 'sys_workspace'];
 /**
  * Whether a card's "Allow similar" may grant its permission scope (`act:a.create,b.update`, `run:…`, `settings:…`) for
- * the rest of the session: never an automation start, an administrator's settings change, or a write to the setup
- * models. The engine expands a grant and the panel offers the button by this one rule.
+ * the rest of the session: never a host system task write (`task:…`), an automation start, an administrator's settings
+ * change, or a write to the setup models. The engine expands a grant and the panel offers the button by this one rule.
  */
 export const sessionScoped = (scope: string): boolean =>
+	!scope.startsWith('task:') &&
 	!scope.startsWith('run:') &&
 	!scope.startsWith('settings:') &&
 	!(

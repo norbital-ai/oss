@@ -10,7 +10,7 @@ import type { Actor, Handle } from '../access/actor.ts';
 import { Record as EffectRecord, Schema } from 'effect';
 import { FieldData } from '../field-data.ts';
 import { attached, type Body } from '../body.ts';
-import type { Act, BodyReturn, CallerQuery, Clock, Eff, Refuse } from '../ctx.ts';
+import type { Act, BodyReturn, CallerQuery, Clock, Eff, Refuse, StaticMsg } from '../ctx.ts';
 import type {
 	DatabaseRequest,
 	DatabaseResult,
@@ -520,12 +520,13 @@ type SpecOf<N> = [IntegrationSpecOf<N>] extends [never] ? IntegrationSpec : Inte
 type TestBody<N> = (ctx: TestCtx<SpecOf<N>>) => BodyReturn<void>;
 type WebhookSpec = NonNullable<IntegrationSpec['webhook']>;
 /** The literal an integration takes, with its inline test and webhook handler typed by the path-derived binding. */
-export type IntegrationLiteral<N> = Omit<IntegrationSpec, 'webhook'> & {
+export type IntegrationLiteral<N> = Omit<IntegrationSpec, 'description' | 'webhook'> & {
+	description: StaticMsg;
 	webhook?: Omit<WebhookSpec, 'handle'> & { handle?: WebhookBody<N> };
 	test?: TestBody<N>;
 };
 interface IntegrationFor<N, S, D = DriverIn<S>> {
-	description: string;
+	description: StaticMsg;
 	driver: DriverName | typeof DeclaredDriver.Type;
 	scope?: Contract<D> extends { personal: true } ? IntegrationScope : 'workspace';
 	configuration?: ValidInputs<Part<S, 'configuration'>>;

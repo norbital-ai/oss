@@ -2,7 +2,7 @@
 import { Schema } from 'effect';
 import type { Actor } from '../access/actor.ts';
 import { attached, type AgentUse, type Body } from '../body.ts';
-import type { Act, BodyReturn, CallerQuery, Clock, Eff, Refuse } from '../ctx.ts';
+import type { Act, BodyReturn, CallerQuery, Clock, Eff, Refuse, StaticMsg } from '../ctx.ts';
 import type {
 	Checked,
 	Exact,
@@ -197,7 +197,7 @@ type Max =
 	| 49 | 50 | 51 | 52 | 53 | 54 | 55 | 56 | 57 | 58 | 59 | 60 | 61 | 62 | 63 | 64;
 /** Shared metadata on both `job` and `call` automations. */
 type AutomationSpecBase = {
-	description: string;
+	description: StaticMsg;
 	/** The typed input a start or schedule passes. */
 	input?: AutomationInputFields;
 	/** The typed result returned by a call or recorded on a job. */
@@ -263,7 +263,7 @@ type HasWriteTrigger<S> = S extends { on: readonly (infer T)[] }
 type AutomationFor<S, Body> = S extends { mode: 'call' }
 	? {
 			mode: 'call';
-			description: string;
+			description: StaticMsg;
 			input?: S extends { input: infer I } ? ValidAutomationInputs<I> : AutomationInputFields;
 			output?: S extends { output: infer O } ? ValidOutput<O> : OutputKind;
 			policies: NonEmpty<PolicyName>;
@@ -272,7 +272,7 @@ type AutomationFor<S, Body> = S extends { mode: 'call' }
 	  }
 	: {
 			mode?: 'job';
-			description: string;
+			description: StaticMsg;
 			input?: S extends { input: infer I } ? ValidAutomationInputs<I> : AutomationInputFields;
 			output?: S extends { output: infer O } ? ValidOutput<O> : OutputKind;
 			on?: S extends { on: infer O extends readonly Trigger[] }

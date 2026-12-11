@@ -2,11 +2,12 @@ import { Effect, Schema } from 'effect';
 import { TenantDb } from '../db/tenant-db.ts';
 import { LIMITS } from '../contracts.ts';
 import { Transport } from '../ports.ts';
-import { Activation, type RunHandler } from '../services.ts';
+import { Activation, Manifest, type RunHandler } from '../services.ts';
 import { type FacilityFailure, Port } from '@norbital-ai/host-api';
 import { FuselageError } from '../../protocol/errors.ts';
-import { NoticeLink } from '../../protocol/schema.ts';
+import { NoticeI18n, NoticeLink } from '../../protocol/schema.ts';
 import { notice_url } from '../../protocol/wire.ts';
+import { renderNoticeForLocale } from '../notifications/i18n.ts';
 import { retryOnly } from './queue.ts';
 
 const Input = Schema.Struct({ ids: Schema.Array(Schema.String) });
@@ -15,7 +16,9 @@ const NoticeRow = Schema.Struct({
 	title: Schema.String,
 	body: Schema.NullOr(Schema.String),
 	link: Schema.NullOr(NoticeLink),
-	email: Schema.String
+	i18n: Schema.NullOr(NoticeI18n),
+	email: Schema.String,
+	locale: Schema.NullOr(Schema.String)
 });
 const WorkspaceRow = Schema.Struct({ name: Schema.NullOr(Schema.String) });
 
@@ -76,7 +79,8 @@ ${escapedBody === null ? '' : `<tr><td style="padding:4px 32px 16px;font-family:
 export const notice_mail = Effect.gen(function* () {
 	const db = yield* TenantDb,
 		transport = yield* Transport,
-		activation = yield* Activation;
+		activation = yield* Activation,
+		manifest = yield* Manifest;
 	const run: RunHandler = (input, attempt) =>
 		Effect.gen(function* () {
 			const body = yield* Schema.decodeUnknownEffect(Input)(input).pipe(
@@ -87,7 +91,7 @@ export const notice_mail = Effect.gen(function* () {
 			if (body.ids.length === 0) return { sent: 0, failed: 0 };
 			const [rows, workspaces] = yield* Effect.all([
 				db.rows(NoticeRow, {
-					text: `SELECT n.id, n.title, n.body, n.link, u.email
+					text: `SELECT n.id, n.title, n.body, n.link, n.recipient->'i18n' AS i18n, u.email, u.preferences->>'locale' AS locale
 FROM sys_notification n
 JOIN sys_user u ON u.id = n.member AND u.active AND u.email IS NOT NULL AND u.email <> ''
 WHERE n.id IN (SELECT jsonb_array_elements_text($1::jsonb))
@@ -105,7 +109,19 @@ ORDER BY u.id, n.id`,
 			for (const row of rows) {
 				if (!isDeliverableEmail(row.email)) continue;
 				const link = notice_url(activation.public_url, row.link);
-				const rendered = renderNoticeMail(workspaceName, row.title, row.body, link, row.link?.label);
+				const localized = renderNoticeForLocale(
+					manifest,
+					row.locale,
+					{ title: row.title, body: row.body, label: row.link?.label },
+					row.i18n
+				);
+				const rendered = renderNoticeMail(
+					workspaceName,
+					localized.title,
+					localized.body,
+					link,
+					localized.label
+				);
 				const result = yield* transport
 					.send({
 						_tag: 'Mail',

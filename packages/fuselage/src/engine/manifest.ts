@@ -242,6 +242,8 @@ const manifestFields = {
 	workspace: Workspace,
 	/** Authored catalogue resolved for the workspace locale; file captions use the same text as its client. */
 	messages: Schema.optionalKey(MessageCatalogue),
+	/** Per-locale translation overlays (`src/i18n/+<locale>.messages.ts`), for per-recipient server-side notice rendering. */
+	locales: Schema.optionalKey(Schema.Record(Schema.String, MessageCatalogue)),
 	models: Schema.Record(Schema.String, ModelData),
 	relationships: Schema.Record(Schema.String, RelationshipData),
 	exposures: Schema.Record(Schema.String, ExposureData),
@@ -448,11 +450,16 @@ export function project_manifest(m: LoadedManifest): unknown {
 		...(secrets === undefined ? {} : { secrets })
 	};
 	const messages = resolvedMessages(m, workspace);
+	const localeEntries = Object.entries(m.locale).map(
+		([name, value]) => [name.toLowerCase(), catalogue(value, `locale ${name}`)] as const
+	);
+	const locales = localeEntries.length === 0 ? undefined : Object.fromEntries(localeEntries);
 	const models = modelParts(m.model);
 	const relationships = { ...SYSTEM.relationships, ...models.relationships };
 	return {
 		workspace: projectedWorkspace,
 		...(messages === undefined ? {} : { messages }),
+		...(locales === undefined ? {} : { locales }),
 		...models,
 		integrations: Object.fromEntries(
 			Object.entries(marked(m.integration_definition, 'test', 'test')).map(([name, d]) => [name, handled(d)])

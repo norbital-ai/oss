@@ -113,7 +113,8 @@ const fake = (host: Host): typeof globalThis.fetch => {
 const withPanel = async (
 	start: Partial<Host>,
 	check: (host: Host, controls: { target: HTMLElement; refresh: () => Promise<void>; remount: () => Promise<void> }) => Promise<void>,
-	request: { readonly prompt?: string; readonly send?: string } = {}
+	request: { readonly conversation?: string | null | undefined; readonly prompt?: string; readonly send?: string } = {},
+	options: { readonly storage_key?: string } = {}
 ) => {
 	const host: Host = { status: 'idle', rows: [], acts: [], forks: [], ...start };
 	const previous = { width: innerWidth, height: innerHeight };
@@ -143,7 +144,9 @@ const withPanel = async (
 							envoys: {},
 							ctx: { ui: { kinds: {} } },
 							api: shell_api(fetch, { base: location.origin, after_mutation: () => fuselage.refresh() }), fuselage,
-							t: (key: string) => key, request: { conversation: ID, ...request }
+							t: (key: string) => key,
+							...(options.storage_key === undefined ? {} : { storage_key: options.storage_key }),
+							request: 'conversation' in request ? request : { conversation: ID, ...request }
 						};
 						let view = mount(Agent, { target, props });
 						try {
@@ -201,6 +204,49 @@ it('a button asking on the person’s behalf sends its words once', async () => 
 		},
 		{ prompt: 'Fix the conflict', send: 'ask-1' }
 	);
+});
+
+it('asking with send starts a fresh conversation instead of posting into a remembered read-only one', async () => {
+	const storage_key = 'test:agent:remembered';
+	localStorage.setItem(storage_key, ID);
+	try {
+		await withPanel(
+			{},
+			async (host) => {
+				await expect
+					.poll(() => host.acts.filter((act) => act.callable === 'sys_message.post').length)
+					.toBe(1);
+				expect(host.acts.some((act) => act.callable === 'sys_conversation.start')).toBe(true);
+				const post = host.acts.find((act) => act.callable === 'sys_message.post');
+				expect(post?.input['conversation']).not.toBe(ID);
+				expect(post?.input['text']).toBe('Help me with the improvement task');
+			},
+			{ conversation: undefined, prompt: 'Help me with the improvement task', send: 'ask-fresh' },
+			{ storage_key }
+		);
+	} finally {
+		localStorage.removeItem(storage_key);
+	}
+});
+
+it('inspecting a read-only conversation does not overwrite the remembered conversation', async () => {
+	const storage_key = 'test:agent:inspect';
+	localStorage.setItem(storage_key, 'own-conversation');
+	try {
+		await withPanel(
+			{
+				read_only: true,
+				rows: [{ id: 'other-msg', seq: 1, role: 'user', text: 'Member request', state: 'consumed', tag: null }]
+			},
+			async () => {
+				expect(localStorage.getItem(storage_key)).toBe('own-conversation');
+			},
+			{ conversation: ID },
+			{ storage_key }
+		);
+	} finally {
+		localStorage.removeItem(storage_key);
+	}
 });
 
 it('a message sent during a turn steers inline in the transcript with zero composer shift and settles in place', async () => {

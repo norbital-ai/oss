@@ -1,13 +1,14 @@
 // `custom_field(spec)`: a stored kind of the workspace's own, used as `{ kind: 'custom', of: '<name>' }`.
 import type { Checked, Exact, InputKind, ValidInput, ValueOf } from './fields.ts';
-import type { Json, Msg } from './values.ts';
+import type { StaticMsg } from './ctx.ts';
+import type { Json } from './values.ts';
 
 /** A custom field literal's data: what the manifest holds (`validate` is not data). */
 type CustomFieldBase = {
 	description: string;
 	/** The value's shape: an input kind literal (usually an `object`, `list` or `union`). */
 	shape: InputKind;
-	label?: Msg;
+	label?: StaticMsg;
 	/** Include the value's text in the record's text search. */
 	search?: true;
 };

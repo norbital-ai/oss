@@ -341,6 +341,12 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 		task: Effect.fn('Agents.task')(function* (o: SystemTask) {
 			const settings = yield* agentSettings(e.db);
 			const resolvedPolicies = [...(o.policies ?? [])];
+			const taskAdmin = o.host === true && o.admin === true;
+			const taskAs: As = {
+				policies: resolvedPolicies,
+				run: o.run,
+				...(taskAdmin ? { admin: true } : {})
+			};
 			const taskThread =
 				o.key === undefined
 					? null
@@ -396,7 +402,7 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 					if (active[0] !== undefined) {
 						yield* queue.post({
 							conversation: active[0].id,
-							as: { policies: resolvedPolicies, run: o.run },
+							as: taskAs,
 							text: o.prompt,
 							author: 'system',
 							files: o.files
@@ -413,7 +419,7 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 				});
 				yield* queue.post({
 					conversation: id,
-					as: { policies: resolvedPolicies, run: o.run },
+					as: taskAs,
 					text: o.prompt,
 					author: 'system',
 					files: o.files

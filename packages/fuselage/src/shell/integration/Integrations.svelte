@@ -122,7 +122,11 @@
 		return str(u?.['name']) || str(u?.['email']) || str(id);
 	};
 	const defTitle = (def: Definition) =>
-		def.title ?? (def.custom === true ? t(humanise_word(def.name)) : driverLabel(def.driver));
+		def.title !== undefined
+			? t(def.title)
+			: def.custom === true
+				? t(humanise_word(def.name))
+				: driverLabel(def.driver);
 	const hasRequiredConfig = (def: Definition) =>
 		Object.values(def.configuration).some((field) => field.optional !== true && field.default === undefined);
 	let importDrafts = $state<Record<string, ImportStartInput>>({});
@@ -464,7 +468,7 @@
 								<IntegrationCard
 									driver={def?.driver ?? instance.integration}
 									name={instance.name}
-									description={def?.description ?? ''}
+									description={def?.description ? t(def.description) : ''}
 									providers={offer?.providers ?? []}
 									providers_ready={!offers.loading}
 									instance={{ id: instance.id, status: instance.status, active: instance.active }}
@@ -503,7 +507,7 @@
 								<IntegrationCard
 									driver={def.driver}
 									name={defTitle(def)}
-									description={def.description}
+									description={def.description ? t(def.description) : ''}
 									providers={offer?.providers ?? []}
 									providers_ready={!offers.loading}
 									instance={null}
@@ -589,7 +593,7 @@
 											{/if}
 										</span>
 										{#if item.description !== ''}
-											<span class="line-clamp-2 text-meta">{item.description}</span>
+											<span class="line-clamp-2 text-meta">{t(item.description)}</span>
 										{/if}
 									</span>
 								</button>
@@ -764,7 +768,7 @@
 							presentation="inline"
 							driver={d?.driver ?? i.integration}
 							name={i.name}
-							description={d?.description ?? ''}
+							description={d?.description ? t(d.description) : ''}
 							providers={offer?.providers ?? []}
 							providers_ready={!offers.loading}
 							instance={{ id: i.id, status: i.status, active: i.active }}

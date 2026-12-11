@@ -134,10 +134,10 @@ export const makeAuthorityResolver = (
 		return yield* authorities.compile(
 			{
 				actor: { kind: 'system', run: as.run, by: { platform: 'agent' } },
-				admin: false,
+				admin: as.admin === true,
 				policies: as.policies
 			},
-			`agent:${as.run}:${as.policies.join(',')}`
+			`agent:${as.run}:${as.admin === true ? 'admin:' : ''}${as.policies.join(',')}`
 		);
 	});
 

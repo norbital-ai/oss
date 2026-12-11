@@ -24,7 +24,7 @@ import {
 	type ToolPolicy
 } from './types.ts';
 
-/** Every audience a person is behind: a system agent's task is offered nothing that waits for, asks or serves one. */
+/** Audiences where a person attends directly (non-admin system tasks never bind confirmation-gated tools). */
 const PEOPLE = ['staff', 'member', 'channel'] as const;
 
 export const offers = (tool: ToolPolicy, audience: Audience, child: boolean, has: HostGives) =>
@@ -95,7 +95,7 @@ One act: ≤${LIMITS.act.rows.toLocaleString('en-US')} rows, ≤${LIMITS.act.inp
 
 export const runAutomationTool = defineTool('run', {
 	caller: 'script',
-	policy: { audiences: PEOPLE, child: false },
+	policy: { audiences: [...PEOPLE, 'system'], child: false },
 	behavior: { data: true },
 	description:
 		'Run an automation from describe_workspace; the person confirms each start. Calls return output; a job ends after the runs it schedules at once. Reuse key only to retry the same job.',
@@ -104,7 +104,7 @@ export const runAutomationTool = defineTool('run', {
 
 export const decideTool = defineTool('decide', {
 	caller: 'script',
-	policy: { audiences: PEOPLE, child: false },
+	policy: { audiences: [...PEOPLE, 'system'], child: false },
 	behavior: { data: true },
 	description:
 		'Decide an approval request as its authorized approver; the person confirms in the app.',
@@ -113,7 +113,7 @@ export const decideTool = defineTool('decide', {
 
 export const settingsTool = defineTool('settings', {
 	caller: 'script',
-	policy: { audiences: ['staff'], child: false },
+	policy: { audiences: ['staff', 'system'], child: false },
 	behavior: { data: true },
 	description:
 		"Change a setting by op (the catalogue lists yours): your own notifications at once; an administrator's members, invitations, sign-up, Assistant and retention, each confirmed by the person.",

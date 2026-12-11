@@ -18,6 +18,7 @@ export interface Names {}
 type NamesShape = {
 	workspace: {
 		currency?: CurrencyCode;
+		languages?: readonly string[];
 	};
 	/** `src/+secrets.ts`: the workspace's secret names. */
 	secrets: { readonly [name: string]: unknown };

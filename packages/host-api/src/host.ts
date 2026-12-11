@@ -125,6 +125,8 @@ export const TaskStart = Schema.Struct({
 	files: Schema.optionalKey(Schema.Array(Schema.Json)),
 	/** Optional policies granted to a host-started system task (empty array = source only, no workspace records). */
 	policies: Schema.optionalKey(Schema.Array(Schema.String)),
+	/** Optional administrator authority for a host-started system task (every tenant DB write and setting change still pauses for human admin confirmation). */
+	admin: Schema.optionalKey(Schema.Boolean),
 	/** Optional host-managed USD spending caps for this task (overrides workspace defaults when supplied). */
 	limits: Schema.optionalKey(
 		Schema.Struct({
@@ -134,11 +136,11 @@ export const TaskStart = Schema.Struct({
 	)
 });
 export type TaskStart = typeof TaskStart.Type;
-/** How a task ended: `completed` with its last words, `question` when they ask its starter, `error` or `cancelled`. */
+/** How a task ended: `completed` with its last words, `question` when they ask its starter, `confirm` when paused awaiting human approval, `error` or `cancelled`. */
 export type TaskEnd = {
 	readonly run: string;
 	readonly conversation: string;
-	readonly state: 'completed' | 'question' | 'error' | 'cancelled';
+	readonly state: 'completed' | 'question' | 'confirm' | 'error' | 'cancelled';
 	readonly text: string;
 };
 /** What a person sent from the shell's Feedback dialog: their words, the files they attached and the page they were on. */

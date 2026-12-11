@@ -79,26 +79,40 @@ export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 			(conv.status === 'stopped') !== stopped
 		)
 			return;
-		const task = (yield* store.transcript(child)).find((r) => r.role === 'user');
+		const rows = yield* store.transcript(child);
+		const task = rows.find((r) => r.role === 'user');
+		const pendingConfirm = rows.findLast((r) => r.role === 'tool' && r.state === 'confirm');
 		const asked = reply?.meta?.tag === 'reply' && reply.meta.asked === true;
-		// OpenCode's background `task` states; a question and a stop are ours. A turn that left no reply failed.
+		// OpenCode's background `task` states; a question, confirmation pause, and a stop are ours. A turn that left no reply failed.
 		const state: TaskEnd['state'] = stopped
 			? 'cancelled'
-			: asked
-				? 'question'
-				: reply === null || reply.meta?.tag === 'failed'
-					? 'error'
-					: 'completed';
+			: pendingConfirm !== undefined
+				? 'confirm'
+				: asked
+					? 'question'
+					: reply === null || reply.meta?.tag === 'failed'
+						? 'error'
+						: 'completed';
 		if (conv.parent === null) {
 			// a system agent's task has no parent conversation: its starter hears the end through the host
 			const ended = config.task_ended,
 				as = task?.as;
 			if (ended === undefined || as == null || !('run' in as)) return;
-			const end = { run: as.run, conversation: child, state, text: reply?.text ?? '' };
+			const confirmLabel =
+				pendingConfirm !== undefined && pendingConfirm.meta?.tag === 'confirm'
+					? (pendingConfirm.meta.inner?.name ?? pendingConfirm.meta.call.name)
+					: '';
+			const end = {
+				run: as.run,
+				conversation: child,
+				state,
+				text: pendingConfirm !== undefined ? confirmLabel : (reply?.text ?? '')
+			};
 			return yield* Port.attempt('agent.task_ended', () => ended(end));
 		}
 		const summary = {
 			cancelled: 'Background task cancelled',
+			confirm: 'Background task awaits approval',
 			question: 'Background task asks you',
 			error: 'Background task failed',
 			completed: 'Background task completed'

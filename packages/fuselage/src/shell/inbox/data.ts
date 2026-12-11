@@ -19,7 +19,7 @@ export const inboxReads = (auth: Authority, member: string) => [
 	inboxSql(auth),
 	// an inbox notice is one row per member, fanned out when it was written; the member reads their own
 	sql(
-		`SELECT id, source, title, body, link, at::text AS at, read_at IS NOT NULL AS read FROM sys_notification WHERE member = $1
+		`SELECT id, source, title, body, link, recipient->'i18n' AS i18n, at::text AS at, read_at IS NOT NULL AS read FROM sys_notification WHERE member = $1
 		ORDER BY at DESC LIMIT ${INBOX_LIMIT}`,
 		member
 	),

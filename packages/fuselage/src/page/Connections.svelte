@@ -214,7 +214,7 @@
 		if (override !== undefined && override !== '') return override;
 		if (fallback !== undefined && fallback !== '') return fallback;
 		const offer = offerOf(integration);
-		if (offer?.title !== undefined && offer.title !== '') return offer.title;
+		if (offer?.title !== undefined && offer.title !== '') return t(offer.title);
 		if (offer !== undefined && offer.custom !== true) return driverLabel(offer.driver);
 		return humanise_word(integration);
 	};
@@ -229,7 +229,8 @@
 	const displayDescOf = (integration: string): string => {
 		const override = labels?.[integration]?.description;
 		if (override !== undefined && override !== '') return override;
-		return offerOf(integration)?.description ?? '';
+		const desc = offerOf(integration)?.description ?? '';
+		return desc === '' ? '' : t(desc);
 	};
 
 	const setupEntryOf = (integration: string) => {

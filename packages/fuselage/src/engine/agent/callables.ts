@@ -5,7 +5,7 @@ import { TenantDb } from '../db/tenant-db.ts';
 import { type EngineError } from '../errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { Agents, Manifest, Turns } from '../services.ts';
-import { Conversation, isStaff, memberAs, sharedConversations, transcriptRow } from './schema.ts';
+import { Conversation, isStaff, memberAs, sharedConversations, TASK, transcriptRow } from './schema.ts';
 import { MessageQueue } from './queue.ts';
 import { SmartThrottle } from './throttle.ts';
 
@@ -292,7 +292,18 @@ export const agentCallables = Effect.gen(function* () {
 				session: Schema.optionalKey(Schema.Boolean)
 			}),
 			Effect.fn('Agents.confirmCallable')(function* (input, authority) {
-				yield* message(authority, input.message);
+				const found = yield* db.one(
+					Schema.Struct({ conversation: Schema.String }).annotate({ identifier: 'sys_message' }),
+					{ text: 'SELECT conversation FROM sys_message WHERE id = $1', params: [input.message] }
+				);
+				if (Option.isNone(found)) return yield* hidden();
+				const conv = yield* readable(authority, found.value.conversation);
+				const adminTask =
+					conv.kind === TASK &&
+					authority.admin &&
+					authority.actor.kind === 'member' &&
+					!authority.actor.external;
+				if (!adminTask && (conv.integration !== null || conv.owner === null)) return yield* hidden();
 				yield* background(
 					agents.confirm(
 						input.message,

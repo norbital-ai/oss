@@ -188,6 +188,7 @@ it.effect('the declaration functions are documented, and spec parameters list th
 		'message_import_where',
 		'messages',
 		'model',
+		'msg',
 		'new_id',
 		'parse_classifier',
 		'parse_import_start',

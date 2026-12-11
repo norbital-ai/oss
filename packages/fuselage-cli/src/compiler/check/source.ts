@@ -9,6 +9,17 @@ import type { EngineManifest } from '@norbital-ai/fuselage/engine';
 import { framework_keys, SYSTEM } from '@norbital-ai/fuselage/tooling';
 import type { Discovered } from '../discover.ts';
 import type { Finding } from './rules.ts';
+import {
+	buildScriptEnv,
+	collapse,
+	elemSummary,
+	evalExpr,
+	extractPath,
+	getField,
+	STRUCTURED_DISPLAY_PATHS,
+	type EvalEnv,
+	type PathStep
+} from './taint.ts';
 
 const FRAMEWORK_KEYS = new Set(framework_keys());
 const SYSTEM_FIELDS = [
@@ -72,7 +83,9 @@ const TRANSLATABLE_ATTRS = new Set([
 	'label',
 	'placeholder',
 	'hint',
-	'aria-label'
+	'aria-label',
+	'alt',
+	'submit'
 ]);
 const NON_TRANSLATABLE_ELEMENTS = new Set(['code', 'pre', 'svg', 'kbd', 'samp']);
 const CURRENCY_CODES = new Set(Intl.supportedValuesOf('currency'));
@@ -375,33 +388,99 @@ const collectManifestStrings = (value: unknown, out: Set<string>): void => {
 
 const isConventionMessageKey = (m: EngineManifest, key: string): boolean => {
 	if (FRAMEWORK_KEYS.has(key)) return true;
-	const dot = key.indexOf('.');
-	if (dot < 1) return false;
-	const ns = key.slice(0, dot);
-	const rest = key.slice(dot + 1);
-	const nextDot = rest.indexOf('.');
-	const entity = nextDot < 0 ? rest : rest.slice(0, nextDot);
-	if (entity === '') return false;
+	const parts = key.split('.');
+	const ns = parts[0];
+	const entity = parts[1];
+	if (ns === undefined || entity === undefined || entity === '') return false;
 	switch (ns) {
-		case 'models':
-			return Object.hasOwn(m.models, entity) || Object.hasOwn(SYSTEM.models, entity);
-		case 'automations':
-			return Object.hasOwn(m.automations, entity);
-		case 'integrations':
-			return Object.hasOwn(m.integrations, entity) || Object.hasOwn(SYSTEM.integrations, entity);
-		case 'custom_fields':
-			return Object.hasOwn(m.custom_fields, entity);
-		case 'policies':
-			return Object.hasOwn(m.policies, entity);
-		case 'apps':
-			return Object.keys(m.apps).some((a) => rest === a || rest.startsWith(`${a}.`));
-		case 'groups':
-			return (
-				m.groups !== undefined &&
-				Object.keys(m.groups).some((g) => rest === g || rest.startsWith(`${g}.`))
-			);
-		case 'secrets':
-			return m.workspace.secrets !== undefined && Object.hasOwn(m.workspace.secrets, entity);
+		case 'models': {
+			const modelSpec = m.models[entity] ?? SYSTEM.models[entity];
+			if (modelSpec === undefined) return false;
+			if (parts.length === 3) return parts[2] === 'label' || parts[2] === 'singular';
+			if (parts[2] === 'fields' || parts[2] === 'help') {
+				const fieldName = parts[3];
+				if (fieldName === undefined || fieldName === '') return false;
+				if (parts.length === 4) {
+					if (validFieldsForModel(m, entity).has(fieldName)) return true;
+					return Object.hasOwn(modelSpec.fields, fieldName);
+				}
+				if (parts.length === 5 && parts[2] === 'fields') {
+					const fieldSpec = modelSpec.fields[fieldName];
+					const val = parts[4];
+					if (fieldSpec === undefined || val === undefined) return false;
+					if (fieldSpec.kind === 'enum') return (fieldSpec.values ?? []).includes(val);
+					if (fieldSpec.kind === 'state') return Object.hasOwn(fieldSpec.states ?? {}, val);
+					return false;
+				}
+				return false;
+			}
+			if (parts[2] === 'syncs' && parts[4] === 'schema' && parts[5] === 'fields') {
+				const syncName = parts[3];
+				const fieldName = parts[6];
+				if (syncName === undefined || fieldName === undefined) return false;
+				const syncSchema = m.exposures[entity]?.syncs?.[syncName]?.schema;
+				if (syncSchema === undefined || !Object.hasOwn(syncSchema, fieldName)) return false;
+				if (parts.length === 7) return true;
+				if (parts.length === 8) {
+					const fSpec = syncSchema[fieldName];
+					return (
+						fSpec !== undefined &&
+						fSpec.kind === 'enum' &&
+						parts[7] !== undefined &&
+						(fSpec.values ?? []).includes(parts[7])
+					);
+				}
+				return false;
+			}
+			return false;
+		}
+		case 'automations': {
+			const autoSpec = m.automations[entity];
+			if (autoSpec === undefined) return false;
+			if (parts.length === 3) return parts[2] === 'label';
+			if (parts[2] === 'input' && (parts[3] === 'fields' || parts[3] === 'help')) {
+				const fieldName = parts[4];
+				if (fieldName === undefined || autoSpec.input === undefined || !Object.hasOwn(autoSpec.input, fieldName))
+					return false;
+				if (parts.length === 5) return true;
+				if (parts.length === 6 && parts[3] === 'fields') {
+					const fSpec = autoSpec.input[fieldName];
+					return (
+						fSpec !== undefined &&
+						fSpec.kind === 'enum' &&
+						parts[5] !== undefined &&
+						(fSpec.values ?? []).includes(parts[5])
+					);
+				}
+				return false;
+			}
+			return false;
+		}
+		case 'integrations': {
+			const intSpec = m.integrations[entity] ?? SYSTEM.integrations[entity];
+			if (intSpec === undefined) return false;
+			if (parts[2] === 'configuration' && (parts[3] === 'fields' || parts[3] === 'help')) {
+				const fieldName = parts[4];
+				if (
+					fieldName === undefined ||
+					intSpec.configuration === undefined ||
+					!Object.hasOwn(intSpec.configuration, fieldName)
+				)
+					return false;
+				if (parts.length === 5) return true;
+				if (parts.length === 6 && parts[3] === 'fields') {
+					const fSpec = intSpec.configuration[fieldName];
+					return (
+						fSpec !== undefined &&
+						fSpec.kind === 'enum' &&
+						parts[5] !== undefined &&
+						(fSpec.values ?? []).includes(parts[5])
+					);
+				}
+				return false;
+			}
+			return false;
+		}
 		default:
 			return false;
 	}
@@ -720,10 +799,54 @@ function checkSvelteMarkup(
 		return computed;
 	};
 	const scriptBindings = scriptVariableBindings(parsed.success.instance);
+	const rootTaintEnv = buildScriptEnv(
+		isRecord(parsed.success.instance?.content) ? parsed.success.instance.content.body : undefined,
+		isUntranslatedRawText,
+		0
+	);
 	const emit = (rule: string, at: number, message: string, extraLine?: number) => {
 		const line = lineOf(at);
 		if (isSuppressed(lines, rule, line, extraLine)) return;
 		out.push({ code: `check/${rule}`, path, line, message: `${path}:${line}: ${message}` });
+	};
+	const emitDirtyExpr = (
+		expr: unknown,
+		fallbackStart: number,
+		where: string,
+		extraLine: number | undefined,
+		env: EvalEnv
+	) => {
+		const taint = collapse(evalExpr(expr, env, undefined, fallbackStart));
+		if (taint.kind === 'dirty') {
+			emit(
+				'untranslated-text',
+				taint.witness.start,
+				`${where} contains untranslated static text '${taint.witness.preview}'; use ctx.t(...) instead`,
+				extraLine
+			);
+		}
+	};
+	const checkStructuredProp = (
+		attrName: string,
+		expr: unknown,
+		fallbackStart: number,
+		elementLine: number,
+		env: EvalEnv
+	) => {
+		const paths = STRUCTURED_DISPLAY_PATHS[attrName];
+		if (paths === undefined) return;
+		const val = evalExpr(expr, env, undefined, fallbackStart);
+		for (const p of paths) {
+			const taint = extractPath(val, p);
+			if (taint.kind === 'dirty') {
+				emit(
+					'untranslated-text',
+					taint.witness.start,
+					`attribute ${attrName} contains untranslated static text '${taint.witness.preview}'; use ctx.t(...) instead`,
+					elementLine
+				);
+			}
+		}
 	};
 
 	const walkDataViews = (
@@ -794,7 +917,8 @@ function checkSvelteMarkup(
 			);
 	};
 
-	const walk = (nodes: readonly FragmentNode[], ctx: WalkCtx): void => {
+	const walk = (nodes: readonly FragmentNode[], ctx: WalkCtx, env: EvalEnv): void => {
+		let curEnv = env;
 		for (const node of nodes) {
 			if (node.type === 'Text') {
 				checkUnicode({ value: node.data, start: node.start });
@@ -812,30 +936,62 @@ function checkSvelteMarkup(
 				const strs: StrChunk[] = [];
 				exprStrings(node.expression, strs, node.start, false);
 				for (const s of strs) checkUnicode(s);
+				if (multiLanguage && !ctx.skipUntranslated)
+					emitDirtyExpr(node.expression, node.start, 'expression', undefined, curEnv);
 			} else if (node.type === 'ConstTag') {
 				checkInlineQueries(node.declaration, node.start, false);
+				if (multiLanguage && isRecord(node.declaration) && Array.isArray(node.declaration.declarations)) {
+					const nextVars = new Map(curEnv.vars);
+					for (const d of node.declaration.declarations) {
+						if (
+							isRecord(d) &&
+							isRecord(d.id) &&
+							d.id.type === 'Identifier' &&
+							typeof d.id.name === 'string' &&
+							d.init !== null &&
+							d.init !== undefined
+						)
+							nextVars.set(d.id.name, evalExpr(d.init, curEnv, undefined, node.start));
+					}
+					curEnv = { ...curEnv, vars: nextVars };
+				}
 			} else if (node.type === 'SnippetBlock') {
-				walk(node.body.nodes, {
-					...ROOT_CTX,
-					skipUntranslated: ctx.skipUntranslated,
-					formModel: ctx.formModel
-				});
+				walk(
+					node.body.nodes,
+					{
+						...ROOT_CTX,
+						skipUntranslated: ctx.skipUntranslated,
+						formModel: ctx.formModel
+					},
+					curEnv
+				);
 			} else if (node.type === 'IfBlock') {
 				checkInlineQueries(node.test, node.start, false);
-				walk(node.consequent.nodes, ctx);
-				if (node.alternate !== null) walk(node.alternate.nodes, ctx);
+				walk(node.consequent.nodes, ctx, curEnv);
+				if (node.alternate !== null) walk(node.alternate.nodes, ctx, curEnv);
 			} else if (node.type === 'EachBlock') {
 				checkInlineQueries(node.expression, node.start, false);
-				walk(node.body.nodes, ctx);
-				if (node.fallback !== undefined) walk(node.fallback.nodes, ctx);
+				let bodyEnv = curEnv;
+				if (
+					multiLanguage &&
+					isRecord(node.context) &&
+					node.context.type === 'Identifier' &&
+					typeof node.context.name === 'string'
+				) {
+					const nextVars = new Map(curEnv.vars);
+					nextVars.set(node.context.name, elemSummary(evalExpr(node.expression, curEnv, undefined, node.start)));
+					bodyEnv = { ...curEnv, vars: nextVars };
+				}
+				walk(node.body.nodes, ctx, bodyEnv);
+				if (node.fallback !== undefined) walk(node.fallback.nodes, ctx, curEnv);
 			} else if (node.type === 'AwaitBlock') {
 				checkInlineQueries(node.expression, node.start, true);
-				if (node.pending !== null) walk(node.pending.nodes, ctx);
-				if (node.then !== null) walk(node.then.nodes, ctx);
-				if (node.catch !== null) walk(node.catch.nodes, ctx);
+				if (node.pending !== null) walk(node.pending.nodes, ctx, curEnv);
+				if (node.then !== null) walk(node.then.nodes, ctx, curEnv);
+				if (node.catch !== null) walk(node.catch.nodes, ctx, curEnv);
 			} else if (node.type === 'KeyBlock') {
 				checkInlineQueries(node.expression, node.start, false);
-				walk(node.fragment.nodes, ctx);
+				walk(node.fragment.nodes, ctx, curEnv);
 			} else if (
 				node.type === 'Component' ||
 				node.type === 'RegularElement' ||
@@ -849,19 +1005,60 @@ function checkSvelteMarkup(
 					isSuppressed(lines, 'untranslated-text', elementLine);
 				const classes = classStrings(node, text);
 				for (const a of node.attributes) {
+					if (a.type === 'SpreadAttribute') {
+						if (multiLanguage && !skipUntranslated) {
+							const spreadVal = evalExpr(a.expression, curEnv, undefined, a.start);
+							if (spreadVal.kind === 'obj') {
+								for (const [k, v] of spreadVal.fields) {
+									if (
+										TRANSLATABLE_ATTRS.has(k) &&
+										!(
+											node.type === 'Component' &&
+											(node.name === 'Map' || node.name === 'Picker') &&
+											k === 'label'
+										)
+									) {
+										const taint = collapse(v);
+										if (taint.kind === 'dirty')
+											emit(
+												'untranslated-text',
+												taint.witness.start,
+												`spread attribute ${k} contains untranslated static text '${taint.witness.preview}'; use ctx.t(...) instead`,
+												elementLine
+											);
+									}
+									const paths = STRUCTURED_DISPLAY_PATHS[k];
+									if (paths !== undefined) {
+										for (const p of paths) {
+											const taint = extractPath(v, p);
+											if (taint.kind === 'dirty')
+												emit(
+													'untranslated-text',
+													taint.witness.start,
+													`spread attribute ${k} contains untranslated static text '${taint.witness.preview}'; use ctx.t(...) instead`,
+													elementLine
+												);
+										}
+									}
+								}
+							}
+						}
+						continue;
+					}
 					if (a.type !== 'Attribute' || a.value === true || a.name === 'class' || a.name.endsWith('_class'))
 						continue;
+					const isTranslatableAttr =
+						TRANSLATABLE_ATTRS.has(a.name) &&
+						!(
+							node.type === 'Component' &&
+							(node.name === 'Map' || node.name === 'Picker') &&
+							a.name === 'label'
+						);
 					if (Array.isArray(a.value)) {
 						for (const part of a.value) {
 							if (part.type === 'Text') {
 								checkUnicode({ value: part.data, start: part.start });
-								if (
-									multiLanguage &&
-									!skipUntranslated &&
-									TRANSLATABLE_ATTRS.has(a.name) &&
-									!(node.type === 'Component' && node.name === 'Map' && a.name === 'label') &&
-									isUntranslatedRawText(part.data)
-								) {
+								if (multiLanguage && !skipUntranslated && isTranslatableAttr && isUntranslatedRawText(part.data)) {
 									const preview = part.data.trim().slice(0, 40);
 									emit(
 										'untranslated-text',
@@ -875,6 +1072,8 @@ function checkSvelteMarkup(
 								exprStrings(part.expression, strs, part.start, false);
 								for (const s of strs) checkUnicode(s);
 								if (!/^on[a-z_]/i.test(a.name)) checkInlineQueries(part.expression, part.start, false);
+								if (multiLanguage && !skipUntranslated && isTranslatableAttr)
+									emitDirtyExpr(part.expression, part.start, `attribute ${a.name}`, elementLine, curEnv);
 							}
 						}
 					} else {
@@ -882,6 +1081,12 @@ function checkSvelteMarkup(
 						exprStrings(a.value.expression, strs, a.start, false);
 						for (const s of strs) checkUnicode(s);
 						if (!/^on[a-z_]/i.test(a.name)) checkInlineQueries(a.value.expression, a.start, false);
+						if (multiLanguage && !skipUntranslated) {
+							if (isTranslatableAttr)
+								emitDirtyExpr(a.value.expression, a.start, `attribute ${a.name}`, elementLine, curEnv);
+							else if (a.name in STRUCTURED_DISPLAY_PATHS)
+								checkStructuredProp(a.name, a.value.expression, a.start, elementLine, curEnv);
+						}
 					}
 				}
 				for (const c of classes) {
@@ -1074,12 +1279,16 @@ function checkSvelteMarkup(
 					}
 				}
 				if (node.type === 'Component' && REGION_BOUNDARIES.has(node.name)) {
-					walk(node.fragment.nodes, {
-						...ROOT_CTX,
-						inProse: prose,
-						skipUntranslated,
-						formModel: nextFormModel
-					});
+					walk(
+						node.fragment.nodes,
+						{
+							...ROOT_CTX,
+							inProse: prose,
+							skipUntranslated,
+							formModel: nextFormModel
+						},
+						curEnv
+					);
 				} else {
 					const isViewportBound =
 						node.type === 'Component' &&
@@ -1089,22 +1298,26 @@ function checkSvelteMarkup(
 						node.type === 'Component' &&
 						node.name === 'Scroll' &&
 						staticAttr(node, 'axis') !== 'x';
-					walk(node.fragment.nodes, {
-						inProse: ctx.inProse || prose,
-						skipUntranslated,
-						viewportBoundLine: isViewportBound ? lineOf(node.start) : ctx.viewportBoundLine,
-						scrollLine: isVerticalScroll ? lineOf(node.start) : ctx.scrollLine,
-						directUnderScroll: isVerticalScroll,
-						inScrollViewportBound: isVerticalScroll
-							? false
-							: ctx.inScrollViewportBound || (ctx.scrollLine !== undefined && isViewportBound),
-						formModel: nextFormModel
-					});
+					walk(
+						node.fragment.nodes,
+						{
+							inProse: ctx.inProse || prose,
+							skipUntranslated,
+							viewportBoundLine: isViewportBound ? lineOf(node.start) : ctx.viewportBoundLine,
+							scrollLine: isVerticalScroll ? lineOf(node.start) : ctx.scrollLine,
+							directUnderScroll: isVerticalScroll,
+							inScrollViewportBound: isVerticalScroll
+								? false
+								: ctx.inScrollViewportBound || (ctx.scrollLine !== undefined && isViewportBound),
+							formModel: nextFormModel
+						},
+						curEnv
+					);
 				}
 			}
 		}
 	};
-	walk(parsed.success.fragment.nodes, { ...ROOT_CTX, formModel: repModel });
+	walk(parsed.success.fragment.nodes, { ...ROOT_CTX, formModel: repModel }, rootTaintEnv);
 }
 
 type Span = { readonly start: number; readonly end: number };
@@ -1159,6 +1372,24 @@ const scripts = (path: string, text: string): readonly Script[] =>
 			}))
 		: [{ code: text, offset: 0 }];
 
+const TOAST_CALLEES = new Set([
+	'toast',
+	'toast.error',
+	'toast.success',
+	'toast.info',
+	'toast.warning',
+	'toast.message'
+]);
+const NOTICE_PATHS: readonly (readonly PathStep[])[] = [
+	[{ kind: 'field', name: 'title' }],
+	[{ kind: 'field', name: 'description' }],
+	[{ kind: 'field', name: 'link' }, { kind: 'field', name: 'label' }]
+];
+const TOAST_OPTION_PATHS: readonly (readonly PathStep[])[] = [
+	[{ kind: 'field', name: 'description' }],
+	[{ kind: 'field', name: 'action' }, { kind: 'field', name: 'label' }]
+];
+
 /** Every source finding of `sources` (workspace-relative `src/**` path → text). */
 export function sourceRules(
 	m: EngineManifest,
@@ -1167,6 +1398,9 @@ export function sourceRules(
 ): Finding[] {
 	const out: Finding[] = [];
 	const multiLanguage = (m.workspace.languages ?? ['en']).length > 1;
+	const declaredMessageKeys = new Set(Object.keys(m.messages ?? {}));
+	const isUntranslatedNoticeText = (raw: string): boolean =>
+		isUntranslatedRawText(raw) && !declaredMessageKeys.has(raw) && !FRAMEWORK_KEYS.has(raw);
 	const hasMessages = m.messages !== undefined && Object.keys(m.messages).length > 0;
 	const messageRefs: MessageRefs | undefined = hasMessages
 		? { strings: new Set<string>(), prefixes: new Set<string>() }
@@ -1174,7 +1408,7 @@ export function sourceRules(
 	const catalogPaths = new Set<string>();
 	if (messageRefs !== undefined) {
 		for (const [k, v] of Object.entries(m)) {
-			if (k !== 'messages') collectManifestStrings(v, messageRefs.strings);
+			if (k !== 'messages' && k !== 'locales') collectManifestStrings(v, messageRefs.strings);
 		}
 		for (const f of files) {
 			if (f.role === 'messages' || f.role === 'locale') catalogPaths.add(f.path);
@@ -1199,6 +1433,19 @@ export function sourceRules(
 				if (isSuppressed(lines, rule, line)) return;
 				out.push({ code: `check/${rule}`, path, line, message: `${path}:${line}: ${message}` });
 			};
+			const atFilePos = (rule: string, fileOffset: number, message: string, extraLine?: number) => {
+				const line = lineOf(fileOffset);
+				if (isSuppressed(lines, rule, line, extraLine)) return;
+				out.push({ code: `check/${rule}`, path, line, message: `${path}:${line}: ${message}` });
+			};
+			const toastEnv =
+				multiLanguage && !isCatalog
+					? buildScriptEnv(program.body, isUntranslatedRawText, offset, true)
+					: undefined;
+			const notifyEnv =
+				multiLanguage && !isCatalog && isServer
+					? buildScriptEnv(program.body, isUntranslatedNoticeText, offset, true)
+					: undefined;
 			const source = (n: Span) => code.slice(n.start, n.end);
 			const functions: FnSpan[] = [],
 				tries: Span[] = [],
@@ -1323,6 +1570,45 @@ export function sourceRules(
 						}
 					}
 					if (EXTERNAL_IO.test(callee)) externalIo.push(n.start);
+					if (toastEnv !== undefined && TOAST_CALLEES.has(callee) && n.arguments.length >= 1) {
+						const callLine = lineOf(offset + n.start);
+						const firstTaint = collapse(evalExpr(n.arguments[0], toastEnv, undefined, offset + n.start));
+						if (firstTaint.kind === 'dirty')
+							atFilePos(
+								'untranslated-text',
+								firstTaint.witness.start,
+								`${callee}(...) contains untranslated static text '${firstTaint.witness.preview}'; use ctx.t(...) instead`,
+								callLine
+							);
+						if (n.arguments.length >= 2) {
+							const optsVal = evalExpr(n.arguments[1], toastEnv, undefined, offset + n.start);
+							for (const p of TOAST_OPTION_PATHS) {
+								const taint = extractPath(optsVal, p);
+								if (taint.kind === 'dirty')
+									atFilePos(
+										'untranslated-text',
+										taint.witness.start,
+										`${callee}(...) options contain untranslated static text '${taint.witness.preview}'; use ctx.t(...) instead`,
+										callLine
+									);
+							}
+						}
+					}
+					if (notifyEnv !== undefined && callee === 'ctx.notify' && n.arguments.length >= 1) {
+						const callLine = lineOf(offset + n.start);
+						const argVal = evalExpr(n.arguments[0], notifyEnv, undefined, offset + n.start);
+						const itemVal = argVal.kind === 'arr' ? (argVal.objElem ?? argVal.elem) : argVal;
+						for (const p of NOTICE_PATHS) {
+							const taint = extractPath(itemVal, p);
+							if (taint.kind === 'dirty')
+								atFilePos(
+									'untranslated-text',
+									taint.witness.start,
+									`ctx.notify(...) contains untranslated static text '${taint.witness.preview}'; use a declared message key or msg(key, values)`,
+									callLine
+								);
+						}
+					}
 					if (callee === 'ctx.act') actCalls.push({ span: n, keyed: n.arguments.length >= 2 });
 					if (callee === 'ctx.act' && retried && n.arguments.length === 1)
 						at('act-retry-key', n, 'a retried run repeats an act without a key: pass { key }');

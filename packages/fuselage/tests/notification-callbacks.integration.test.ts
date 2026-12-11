@@ -874,4 +874,100 @@ describe('a notice leaves out the member who raised it', () => {
 			]);
 		}))
 	);
+
+	it.live('renders localized notice keys and msg() payloads per recipient locale', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { sent, transport } = recording();
+			const localizedManifest: EngineManifest = {
+				...manifest,
+				workspace: { ...manifest.workspace, languages: ['en', 'zh'] },
+				messages: {
+					'notice.sync.title': 'Sync delayed',
+					'notice.sync.body': 'Ledger {name} failed after {hours}h',
+					'notice.sync.open': 'Open ledger'
+				},
+				locales: {
+					zh: {
+						'notice.sync.title': '同步延迟',
+						'notice.sync.body': '账套 {name} 已失败 {hours} 小时',
+						'notice.sync.open': '打开账套'
+					}
+				},
+				integrations: { whatsapp: { description: 'WhatsApp', driver: whatsapp.spec.driver } }
+			};
+			const context = yield* Layer.build(
+				TestWorkspace.layer({
+					manifest: localizedManifest,
+					ports: Layer.succeed(Transport, transport),
+					now: '2026-10-24T08:00:00.000Z'
+				})
+			);
+			const ws = Context.get(context, TestWorkspace);
+			yield* ws.db.write({ text: teams_sql(TEAMS), params: [] });
+			yield* ws.db.write({
+				text: `INSERT INTO sys_user(id,name,email,phone,kind,team,admin,preferences) VALUES
+				($1,'English','en@acme.io','+6591234580','staff','restricted',false,'{"locale":"en"}'::jsonb),
+				($2,'Chinese','zh@acme.io','+6591234581','staff','restricted',false,'{"locale":"zh"}'::jsonb)`,
+				params: [scoped_writer, colleague]
+			});
+			yield* ws.db.write({
+				text: `INSERT INTO sys_integration(id,integration,name,owner,active) VALUES ('wa-main','whatsapp','WhatsApp',NULL,true)`,
+				params: []
+			});
+			const rows = yield* noticeRows(
+				[
+					{
+						title: 'notice.sync.title',
+						description: { key: 'notice.sync.body', values: { name: 'CN-01', hours: 4 } },
+						link: { url: 'https://example.com/ledgers/cn-01', label: 'notice.sync.open' },
+						to: [{ user: scoped_writer }, { user: colleague }],
+						via: ['email', 'wa-main']
+					}
+				],
+				{ manifest: localizedManifest, id: 'sync-i18n' }
+			).pipe(Effect.provideService(TenantDb, ws.db));
+			const chain = new Chain();
+			chain.cte('idem', 'SELECT 1 AS active');
+			noticeInsert(
+				chain,
+				'n',
+				rows,
+				ws.clock.now(),
+				undefined,
+				teamPolicies(yield* teamGraph(ws.db)),
+				[],
+				localizedManifest.workspace
+			);
+			yield* nativeCommit(ws.db.write, Context.get(context, Live).publish, chain, CapturedResult);
+			expect((yield* ws.run_due()).failed).toEqual([]);
+			const mailRows = sent
+				.flatMap((m) => (m._tag === 'Mail' ? [{ to: m.to, subject: m.subject, text: m.text }] : []))
+				.toSorted((a, b) => a.to.localeCompare(b.to));
+			expect(mailRows).toEqual([
+				{
+					to: 'en@acme.io',
+					subject: '[Norbital] Sync delayed',
+					text: expect.stringMatching(/Ledger CN-01 failed after 4h[\s\S]*Open ledger: https:\/\/example\.com\/ledgers\/cn-01/)
+				},
+				{
+					to: 'zh@acme.io',
+					subject: '[Norbital] 同步延迟',
+					text: expect.stringMatching(/账套 CN-01 已失败 4 小时[\s\S]*打开账套: https:\/\/example\.com\/ledgers\/cn-01/)
+				}
+			]);
+			const channels = yield* ws.db.rows(Schema.Struct({ id: Schema.String }), {
+				text: 'SELECT id FROM sys_notification WHERE member IS NULL ORDER BY id',
+				params: []
+			});
+			const { sends } = yield* notice_sends(
+				localizedManifest,
+				ws.db,
+				channels.map((row) => row.id)
+			);
+			expect(sends.map((s) => `${String(s.message['to'])} ${String(s.message['text'])}`).toSorted()).toEqual([
+				'6591234580@s.whatsapp.net Sync delayed\nLedger CN-01 failed after 4h\n\nOpen ledger: https://example.com/ledgers/cn-01',
+				'6591234581@s.whatsapp.net 同步延迟\n账套 CN-01 已失败 4 小时\n\n打开账套: https://example.com/ledgers/cn-01'
+			]);
+		}))
+	);
 });

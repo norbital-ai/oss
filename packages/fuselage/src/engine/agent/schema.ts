@@ -47,11 +47,11 @@ export const Conversation = Schema.Struct({
 	run: Schema.optionalKey(Schema.NullOr(Schema.String))
 }).annotate({ identifier: 'sys_conversation' });
 export type ConversationRow = typeof Conversation.Type;
-/** A system agent's conversation: no person started it and none attends it. */
+/** A system agent's conversation (`Agents.task`), started by an automation or host. */
 export const TASK = 'task';
 /**
- * Whether a person attends the conversation in the app, there to answer a confirmation card. An envoy's chat and a
- * system agent's task have none: a tool that waits for a person's word is refused in both.
+ * Whether a signed-in member directly attends the conversation in the app. An envoy's chat and an automation-started
+ * system task have no confirmation card; a host-started admin system task pauses for an administrator's confirmation.
  */
 export const inApp = (conv: Pick<ConversationRow, 'envoy' | 'kind'>): boolean =>
 	conv.envoy === null && conv.kind !== TASK;
@@ -81,7 +81,11 @@ const AsSchema = Schema.Union([
 			dm: Schema.Boolean
 		})
 	}),
-	Schema.Struct({ policies: Schema.Array(Schema.String), run: Schema.String })
+	Schema.Struct({
+		policies: Schema.Array(Schema.String),
+		run: Schema.String,
+		admin: Schema.optionalKey(Schema.Boolean)
+	})
 ]);
 /** Trusted request context travels with queued and scheduled messages and is revalidated on every turn. */
 export const memberAs = (member: string, authority: Authority): As => ({

@@ -1774,15 +1774,15 @@ describe('settings: one\'s own notices at once, workspace settings an in-app adm
 			yield* x.engine.db.write({ text: 'DELETE FROM sys_user WHERE id IN ($1, $2)', params: [me, other] });
 		})
 	);
-	it.effect('is offered to an in-app staff member alone: never a system agent, a sub-agent or an envoy', () =>
+	it.effect('is offered to in-app staff and admin system tasks alone: never a non-admin system agent, a sub-agent or an envoy', () =>
 		Effect.gen(function* () {
 			const has = { source: false, delegation: false };
 			expect(fixedTools('staff', false, has).map((tool) => tool.name)).toContain('settings');
-			for (const audience of ['system', 'channel', 'member'] as const)
+			expect(fixedTools('system', false, has).map((tool) => tool.name)).toContain('settings');
+			for (const audience of ['channel', 'member'] as const)
 				expect(fixedTools(audience, false, has).map((tool) => tool.name)).not.toContain('settings');
 			expect((yield* catalogue(yield* ctx())).api).toContain('readonly settings:');
 			for (const [audience, child] of [
-				['system', false],
 				['channel', false],
 				['member', false],
 				['staff', true]
@@ -1790,6 +1790,42 @@ describe('settings: one\'s own notices at once, workspace settings an in-app adm
 				expect((yield* catalogue(yield* ctx({ audience, child }))).api).not.toContain('readonly settings:');
 				expect(yield* names(yield* ctx({ audience, child }))).not.toContain('settings');
 			}
+			// non-admin system agent is never bound the settings tool
+			const nonAdminSys = yield* ctx({
+				audience: 'system',
+				inApp: false,
+				authority: yield* compile_authority(
+					manifest,
+					{
+						actor: { kind: 'system', run: 'r-nonadmin', by: { automation: 'nightly' } },
+						admin: false,
+						policies: []
+					},
+					'sys-nonadmin'
+				)
+			});
+			expect(yield* names(nonAdminSys)).not.toContain('settings');
+
+			// host-started admin system task sees settings, and both settings and single-row DB writes require explicit human confirmation
+			const adminSys = yield* ctx({
+				audience: 'system',
+				inApp: false,
+				authority: yield* compile_authority(
+					manifest,
+					{
+						actor: { kind: 'system', run: 'r-admin', by: { platform: 'agent' } },
+						admin: true,
+						policies: []
+					},
+					'sys-admin'
+				)
+			});
+			expect(yield* names(adminSys)).toContain('settings');
+			expect(
+				yield* result(adminSys, 'act', {
+					acts: { 'tasks.create': [{ title: 'Admin system write requires confirmation' }] }
+				})
+			).toMatchObject({ confirm: true });
 			expect(yield* names(yield* ctx({ inApp: false }))).not.toContain('settings');
 		})
 	);

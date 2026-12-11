@@ -265,13 +265,13 @@
 {/snippet}
 
 <!-- the bell's count pill: the same for what waits on the viewer as for notifications -->
-{#snippet pill(count: number, corner: boolean)}
+{#snippet pill(count: number, corner: boolean, inset = false)}
 	{@const shown = count > 99 ? '99+' : count}
 	{#if corner}<Imposter
 			as="span"
 			placement="top-end"
 			data-testid="nav-count-badge"
-			class={cn('-top-1 -right-1 z-auto', PILL)}
+			class={cn('pointer-events-none', inset ? 'top-0.5 right-0.5' : '-top-1 -right-1', PILL)}
 			aria-hidden="true">{shown}</Imposter
 		>{:else}<span data-testid="nav-count-badge" class={cn('ml-auto shrink-0', PILL)}>{shown}</span>{/if}
 {/snippet}
@@ -588,7 +588,7 @@
 						data-sync={sync}
 					></span>
 				</Inline>
-				<Inline gap="none" align="center" class="-mr-1">
+				<Inline gap="xs" align="center" class="-mr-1">
 					{@render bell?.(true)}
 					{@render more()}
 				</Inline>
@@ -638,7 +638,7 @@
 						class={cn(TOOL, 'relative grid place-items-center data-[active=true]:bg-sidebar-accent')}
 					>
 						<Icon name="lucide:ellipsis" class="size-3.5" />
-						{#if waiting > 0}{@render pill(waiting, true)}{/if}
+						{#if waiting > 0}{@render pill(waiting, true, true)}{/if}
 					</button>
 				{/snippet}
 			</Popover.Trigger>

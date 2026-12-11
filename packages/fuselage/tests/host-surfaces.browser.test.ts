@@ -191,3 +191,21 @@ it('a person who sees no host surface has no count and asks for none', async () 
 	expect(pills()).toEqual([]);
 	expect(asked.filter((search) => search !== '')).toEqual([]);
 });
+
+it('never overlaps the unread notification badge when the active More button is next to it', async () => {
+	const { inbox, inboxes } = shown('/settings/organization', bootOf([fixes(2)]), [fixes(2)]);
+	await expect.poll(() => inboxes.length).toBeGreaterThan(0);
+	inbox(Array.from({ length: 16 }, (_, i) => notice(`n${i}`)));
+	await expect.element(page.getByTestId('notification-unread-badge')).toHaveTextContent('16');
+	const bell = document.querySelector<HTMLElement>('[data-testid="notification-bell"]');
+	const badge = document.querySelector<HTMLElement>('[data-testid="notification-unread-badge"]');
+	const more = document.querySelector<HTMLElement>('button[aria-label="More"]');
+	if (bell === null || badge === null || more === null) throw new Error('Expected bell, badge, and More button');
+	expect(more.getAttribute('data-active')).toBe('true');
+	const bellRect = bell.getBoundingClientRect();
+	const badgeRect = badge.getBoundingClientRect();
+	const moreRect = more.getBoundingClientRect();
+	expect(badgeRect.right).toBeLessThanOrEqual(bellRect.right);
+	expect(badgeRect.right).toBeLessThanOrEqual(moreRect.left);
+	expect(Number(getComputedStyle(badge).zIndex)).toBeGreaterThanOrEqual(10);
+});

@@ -478,7 +478,10 @@
 		agentRequest = r;
 		const open = new URL(location.href).searchParams.get('agent');
 		if (r === null && open !== null) setSearchParam('agent', null);
-		else if (r !== null && open === null) setSearchParam('agent', r.conversation ?? 'new');
+		else if (r !== null) {
+			const target = r.conversation === undefined ? (open ?? 'new') : (r.conversation ?? 'new');
+			if (open !== target) setSearchParam('agent', target, { replace: open !== null });
+		}
 	});
 	/** What Norbius left for the person while its panel was closed: the dot on its icon, cleared on opening it. */
 	let awaiting = $state<AwaitingKind | null>(null);
@@ -1303,7 +1306,7 @@
 				{model}
 				{t}
 				on_navigate={navigate}
-				on_ask={boot?.surfaces.agent ? (prompt) => agent.open({ prompt }) : null}
+				on_ask={boot?.surfaces.agent ? (prompt) => agent.open({ conversation: null, prompt }) : null}
 				on_tour={tourAvailable ? () => openTour() : null}
 			/>
 		{/if}
@@ -1484,7 +1487,7 @@
 				path: current.path,
 				on_navigate: (href) => navigate(href),
 				on_ask: boot.surfaces.agent
-					? (prompt) => agent.open({ prompt, send: crypto.randomUUID() })
+					? (prompt) => agent.open({ conversation: null, prompt, send: crypto.randomUUID() })
 					: null,
 				on_conversation: boot.surfaces.agent
 					? (conversation) => agent.open({ conversation })
@@ -1830,6 +1833,7 @@
 						on_build={boot.admin && boot.surfaces.studio && boot.surfaces.agent
 							? (goal) =>
 									agent.open({
+										conversation: null,
 										prompt: locale.startsWith('zh')
 											? `在工作区中构建：${goal}`
 											: `Build this into the workspace: ${goal}`
@@ -1913,7 +1917,7 @@
 					{t}
 					on_navigate={navigate}
 					on_open_record={(c, id) => open_record(c, id)}
-					on_ask={boot.surfaces.agent ? (prompt) => agent.open({ prompt }) : null}
+					on_ask={boot.surfaces.agent ? (prompt) => agent.open({ conversation: null, prompt }) : null}
 				/>
 			{:catch error}
 				<span

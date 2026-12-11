@@ -457,7 +457,7 @@
 					options={startable.map((a) => ({
 						value: a.name,
 						label: automationName(a.name),
-						description: a.description
+						description: a.description ? t(a.description) : ''
 					}))}
 					value={chosen}
 					placeholder={t('Choose an automation')}

@@ -756,13 +756,40 @@ export interface WriteCtx<in out M> extends Clock, SnapshotQuery {
 }
 
 // ── the names the page client (`page/page-fuselage.ts`) shares with the `ctx` above ──
+/** Non-English languages declared in `src/+workspace.ts` (`languages`). */
+type ExtraLanguages = NamesPart<'workspace'> extends {
+	readonly languages: readonly (infer L extends string)[];
+}
+	? Exclude<L, 'en'>
+	: never;
+/** `true` when `src/+workspace.ts` declares at least one language beyond `'en'`. */
+export type IsMultiLanguage = [ExtraLanguages] extends [never] ? false : true;
 /** A key of `src/i18n/+messages.ts`. */
 export type MessageKey = keyof NamesPart<'messages'> & string;
+/** A catalogue key whose base text has no `{placeholder}` tokens. */
+export type PlainMessageKey = {
+	[K in MessageKey]: NamesPart<'messages'>[K] extends `${string}{${string}}${string}` ? never : K;
+}[MessageKey];
+/** A static copy slot on a declaration: requires a declared catalogue key in multi-language workspaces, else any string. */
+export type StaticMsg = IsMultiLanguage extends true ? PlainMessageKey : string;
+declare const localizedMessage: unique symbol;
+/** A parameterized catalogue message built with `msg(key, values?)` and resolved per recipient/viewer locale. */
+export type LocalizedMessage = {
+	readonly key: MessageKey;
+	readonly values?: { readonly [name: string]: string | number };
+	readonly [localizedMessage]?: true;
+};
 type Placeholders<S> = S extends `${string}{${infer P}}${infer R}` ? P | Placeholders<R> : never;
 /** The `{placeholder}` values of a catalogue message, named by its base (`+messages.ts`) text. */
 export type MessageValues<K extends MessageKey> = {
 	readonly [P in Placeholders<NamesPart<'messages'>[K]>]: string | number;
 };
+/** Arguments after `key` for `msg(key, ...args)`: required `values` when the base text has `{placeholders}`, none otherwise. */
+export type MsgArgs<K extends MessageKey> = [Placeholders<NamesPart<'messages'>[K]>] extends [never]
+	? []
+	: [values: MessageValues<K>];
+/** A notification message (`ctx.notify`): requires a plain key or `msg(key, values)` in multi-language workspaces. */
+export type NoticeMsg = IsMultiLanguage extends true ? PlainMessageKey | LocalizedMessage : string | LocalizedMessage;
 /**
  * `ctx.refuse`'s second argument: where (`At`) and, when the message has placeholders, exactly their `values`
  * (then required); a message without placeholders takes none.
