@@ -405,7 +405,7 @@ it('the Assistant tab sets what system agents may read and spend, and saves it w
 		await page.getByRole('tab', { name: 'Assistant' }).click();
 		await expect.element(page.getByText('System agents')).toBeInTheDocument();
 		await expect
-			.element(page.getByText(/They never merge, control a page or do anything that needs a person's confirmation\./))
+			.element(page.getByText(/what needs a person's confirmation waits for an administrator\./))
 			.toBeInTheDocument();
 		// what the administrator set is shown, and a change is saved with the other limits in one write
 		await expect.element(page.getByLabelText('Monthly limit for system agents (USD)')).toHaveValue(5);
