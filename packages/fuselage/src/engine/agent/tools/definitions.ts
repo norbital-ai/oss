@@ -397,10 +397,20 @@ export const askTool = defineTool('ask', {
 	caller: 'direct',
 	policy: { audiences: PEOPLE },
 	description:
-		'Ask the person one question, with optional answer choices (a sub-agent asks the agent that delegated it), then end the turn.',
+		'Ask structured questions (choices = MCQ, multiple: true = MRQ, no choices = free text) and end the turn.',
 	parameters: Schema.Struct({
-		question: Schema.String,
-		options: Schema.optionalKey(Schema.Array(Schema.String))
+		question: Schema.optionalKey(Schema.String),
+		options: Schema.optionalKey(Schema.Array(Schema.String)),
+		multiple: Schema.optionalKey(Schema.Boolean),
+		questions: Schema.optionalKey(
+			Schema.Array(
+				Schema.Struct({
+					prompt: Schema.String,
+					options: Schema.optionalKey(Schema.Array(Schema.String)),
+					multiple: Schema.optionalKey(Schema.Boolean)
+				})
+			)
+		)
 	})
 });
 

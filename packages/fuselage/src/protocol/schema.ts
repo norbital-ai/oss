@@ -16,10 +16,22 @@ import { PermissionScopeSchema, RecordPermissionsSchema } from './record-contrac
 import { MessageValues } from '../decl/errors/refusal.ts';
 import { IntegrationScope } from '../decl/runtime/integration.ts';
 
-/** A question keeps its choices through storage, channel delivery and the shell. */
+/** One structured question item: single-choice (MCQ), multi-choice (MRQ), or free-text input. */
+export const AgentQuestionItem = Schema.Struct({
+	prompt: Schema.String,
+	kind: Schema.Literals(['single', 'multiple', 'text']),
+	options: Schema.optionalKey(Schema.Array(Schema.String)),
+	allow_other: Schema.optionalKey(Schema.Boolean),
+	placeholder: Schema.optionalKey(Schema.String)
+});
+export type AgentQuestionItem = typeof AgentQuestionItem.Type;
+
+/** A question keeps its structured choices through storage, channel delivery and the shell. */
 export const AgentQuestion = Schema.Struct({
 	question: Schema.String,
-	options: Schema.Array(Schema.String)
+	options: Schema.Array(Schema.String),
+	multiple: Schema.optionalKey(Schema.Boolean),
+	items: Schema.optionalKey(Schema.Array(AgentQuestionItem))
 });
 export type AgentQuestion = typeof AgentQuestion.Type;
 

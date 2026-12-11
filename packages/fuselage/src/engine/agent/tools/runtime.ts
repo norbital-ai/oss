@@ -226,12 +226,48 @@ export function bindRuntimeTools(
 	}
 
 	add(askTool, function* (i) {
-		const question = i.question.trim();
+		const rawItems = (i.questions ?? []).flatMap((item) => {
+			const prompt = item.prompt.trim();
+			if (prompt === '') return [];
+			const options = [
+				...new Set((item.options ?? []).map((opt) => opt.trim()).filter((opt) => opt !== ''))
+			];
+			const kind =
+				options.length === 0
+					? ('text' as const)
+					: item.multiple === true
+						? ('multiple' as const)
+						: ('single' as const);
+			return [
+				{
+					prompt,
+					kind,
+					...(kind !== 'text' ? { options } : {})
+				}
+			];
+		});
+		const intro = (i.question ?? '').trim();
+		const flatOptions = [
+			...new Set((i.options ?? []).map((option) => option.trim()).filter((option) => option !== ''))
+		];
+		const singleItem = rawItems.length === 1 ? rawItems[0] : undefined;
+		const question = intro || rawItems[0]?.prompt || '';
 		if (question === '') return err('Ask a question.');
-		const optionsList = (i.options ?? [])
-			.map((option) => option.trim())
-			.filter((option) => option !== '');
-		if (!x.ask({ question, options: [...new Set(optionsList)] }))
+		const options =
+			rawItems.length > 0
+				? singleItem && singleItem.kind !== 'text'
+					? [...(singleItem.options ?? [])]
+					: []
+				: flatOptions;
+		const multiple = rawItems.length > 0 ? singleItem?.kind === 'multiple' : i.multiple === true;
+		if (
+			!x.ask({
+				question,
+				options,
+				...(multiple ? { multiple: true } : {}),
+				...(rawItems.length > 0 ? { items: rawItems } : {})
+			})
+		)
 			return err('One question is already waiting in this step.');
 		return ok({ asked: true, to: x.child ? 'the delegating agent' : 'the person' });
 	});

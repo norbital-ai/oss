@@ -632,6 +632,53 @@ it('keeps a long question bounded with one readable region and a reachable answe
 	});
 });
 
+it('renders multi-question MCQ, MRQ, and free-text forms and submits structured answers', async () => {
+	await withPanel(
+		{
+			rows: [
+				{
+					id: 'question-multi',
+					seq: 1,
+					role: 'assistant',
+					text: null,
+					state: null,
+					tag: 'reply',
+					asked: true,
+					question: {
+						question: 'Invite details needed',
+						options: [],
+						items: [
+							{ prompt: 'Email for Rep A', kind: 'text', placeholder: 'rep@example.com' },
+							{ prompt: 'Which team?', kind: 'single', options: ['Sales', 'Operations'] },
+							{ prompt: 'Which regions?', kind: 'multiple', options: ['SG', 'MY', 'CN'] }
+						]
+					}
+				}
+			]
+		},
+		async (host) => {
+			const send = page.getByRole('button', { name: 'Send answer', exact: true });
+			await expect.element(send).toBeDisabled();
+			await page.getByPlaceholder('rep@example.com').fill('rep.a@example.com');
+			await page.getByRole('radio', { name: /Sales/ }).click();
+			await page.getByRole('checkbox', { name: /SG/ }).click();
+			await page.getByRole('checkbox', { name: /MY/ }).click();
+			await expect.element(send).toBeEnabled();
+			await send.click();
+			await expect.poll(() => host.acts.filter((act) => act.callable === 'sys_message.post')).toHaveLength(1);
+			expect(host.acts.at(-1)).toMatchObject({
+				callable: 'sys_message.post',
+				input: {
+					question: 'question-multi',
+					text: '1. Email for Rep A\nrep.a@example.com\n\n2. Which team?\nSales\n\n3. Which regions?\nSG, MY',
+					now: true
+				}
+			});
+			await expect.element(page.getByText('Answered', { exact: true })).toBeVisible();
+		}
+	);
+});
+
 it('auto-opens active tool steps with a bounded scrollable max-height and exposes Agent/Plan + Queue/Steer controls', async () => {
 	const steps = Array.from({ length: 18 }, (_, index) => ({
 		id: `step-${index + 1}`,

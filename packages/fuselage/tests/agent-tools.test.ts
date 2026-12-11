@@ -389,6 +389,55 @@ describe('native question and browser boundaries', () => {
 			})
 	);
 	it.effect(
+		'admits multi-question MCQ, MRQ, and free-text forms and normalizes options cleanly',
+		() =>
+			Effect.gen(function* () {
+				const questions: Parameters<ToolContext['ask']>[0][] = [];
+				const x = yield* ctx({
+					ask: (question) => {
+						questions.push(question);
+						return true;
+					}
+				});
+				expect(
+					yield* result(x, 'ask', {
+						question: 'Invite details needed',
+						questions: [
+							{ prompt: ' Email address ' },
+							{
+								prompt: 'Team',
+								options: ['Sales', 'Sales', 'Operations', '']
+							},
+							{
+								prompt: 'Regions',
+								options: ['SG', 'MY', 'CN'],
+								multiple: true
+							},
+							{ prompt: 'Empty choice fallback', options: ['  '], multiple: true }
+						]
+					})
+				).toEqual({
+					result: { asked: true, to: 'the person' }
+				});
+				expect(questions).toEqual([
+					{
+						question: 'Invite details needed',
+						options: [],
+						items: [
+							{ prompt: 'Email address', kind: 'text' },
+							{ prompt: 'Team', kind: 'single', options: ['Sales', 'Operations'] },
+							{
+								prompt: 'Regions',
+								kind: 'multiple',
+								options: ['SG', 'MY', 'CN']
+							},
+							{ prompt: 'Empty choice fallback', kind: 'text' }
+						]
+					}
+				]);
+			})
+	);
+	it.effect(
 		'offers user-tab navigation only to the web root while fleet browsing stays separate',
 		() =>
 			Effect.gen(function* () {
@@ -4871,7 +4920,7 @@ describe('the catalogue', () => {
 		);
 	});
 	it.effect(
-		'for an administrator with no MCP, tools[] and the Code Mode API stay under 18,000 characters and name no model of the workspace',
+		'for an administrator with no MCP, tools[] and the Code Mode API stay under 18,500 characters and name no model of the workspace',
 		() =>
 			Effect.gen(function* () {
 				const x = yield* ctx(
@@ -4892,7 +4941,7 @@ describe('the catalogue', () => {
 						.map((t) => `${t.description}${JSON.stringify(t.input)}`),
 					offered.api
 				];
-				expect(texts.join('').length).toBeLessThan(18_000);
+				expect(texts.join('').length).toBeLessThan(18_500);
 				for (const model of Object.keys(manifest.models))
 					for (const text of texts) expect(text).not.toContain(model);
 			}).pipe(Effect.provide(Browser.fromAbi(off)))

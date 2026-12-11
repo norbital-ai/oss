@@ -890,6 +890,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 
 	'Your answer': '您的回答',
 	'Or write your own answer': '或填写其他回答',
+	'Select all that apply': '可多选',
+	Other: '其他',
 	'Send answer': '发送回答',
 	Answered: '已回答',
 	'Continued in conversation': '已在对话中继续',

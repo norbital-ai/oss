@@ -317,13 +317,27 @@ export const makeExecuteCalls = (deps: TurnCallsDeps) => {
 			current.phase = { _tag: 'Idle' };
 			return true;
 		}
-		// Channels receive the same question in plain words; the shell retains its choices as controls.
+		// Channels receive the same question in plain words; the shell retains its structured controls.
 		if (current.phase._tag === 'Asking') {
 			const question = current.phase.question;
-			const text = [
-				question.question,
-				...question.options.map((option, index) => `${index + 1}. ${option}`)
-			].join('\n\n');
+			const structuredItems = question.items;
+			const text =
+				structuredItems && structuredItems.length > 1
+					? [
+							...(question.question && question.question !== structuredItems[0]?.prompt
+								? [question.question]
+								: []),
+							...structuredItems.map((item, idx) =>
+								[
+									`${idx + 1}. ${item.prompt}${item.kind === 'multiple' ? ' (select all that apply)' : ''}`,
+									...(item.options ?? []).map((opt, optIdx) => `   ${String.fromCharCode(97 + optIdx)}) ${opt}`)
+								].join('\n')
+							)
+						].join('\n\n')
+					: [
+							question.question,
+							...question.options.map((option, index) => `${index + 1}. ${option}`)
+						].join('\n\n');
 			current.phase = {
 				_tag: 'Replied',
 				row: yield* io.reply(null, { text, toolCalls: [] }, text, {
