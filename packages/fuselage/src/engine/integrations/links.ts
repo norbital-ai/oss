@@ -428,25 +428,34 @@ export const integration_links = (
 			h.enter(writeStatus(instance, patch));
 		const testSync = (instance: string) =>
 			h.admit(Effect.flatMap(Syncs, (syncs) => syncs.test(instance)));
-		const databaseTestMessage =
-			'The SQL Server connection test failed. Check the endpoint, credentials and schema, then try again.';
+		/** A database is connected once its server answers and the workspace's own test passes; either one's words say why not. */
 		const verifyDatabase = (instance: string, check: Effect.Effect<void, LinkError>) =>
 			check.pipe(
-				Effect.andThen(testSync(instance)),
+				Effect.mapError((cause) =>
+					FuselageError.make(
+						'invalid_input',
+						'facility',
+						`${cause.message} Check the server, database, user and password.`,
+						cause
+					)
+				),
+				Effect.andThen(
+					testSync(instance).pipe(
+						Effect.mapError((cause) =>
+							FuselageError.make('invalid_input', 'facility', cause.message, cause)
+						)
+					)
+				),
 				Effect.tap(() =>
 					status(instance, { state: 'connected', databaseVerified: true, error: null, code: null })
 				),
-				Effect.catch((cause) =>
+				Effect.tapError((refused) =>
 					status(instance, {
 						state: 'error',
 						databaseVerified: false,
 						code: 'databaseTestFailed',
-						error: databaseTestMessage
-					}).pipe(
-						Effect.andThen(
-							Effect.fail(FuselageError.make('invalid_input', 'facility', databaseTestMessage, cause))
-						)
-					)
+						error: refused.message
+					})
 				)
 			);
 		const replace = (held: HeldState) =>

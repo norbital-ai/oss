@@ -192,6 +192,16 @@ it('sends the form’s fields with the chosen provider, and shows the host’s r
 	expect(required(el.querySelector('[data-connection-error]')).textContent).toBe(
 		'The auth token does not match the account (20003).'
 	);
+	// the instance holds the same refusal: it is said once
+	state.connection = base({
+		provider: 'official',
+		state: 'error',
+		error: 'The auth token does not match the account (20003).'
+	});
+	await settle();
+	expect(
+		[...el.querySelectorAll('[role=alert]')].map((alert) => required(alert.textContent).trim())
+	).toEqual(['The auth token does not match the account (20003).']);
 });
 
 it('sends a single provider’s fields alone, with no provider key', async () => {

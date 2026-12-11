@@ -163,7 +163,11 @@
 				</Stack>
 			</div>
 		{/if}
-		{#if error !== null}<p role="alert" class="text-sm text-destructive" data-connection-error>
+		{#if error !== null && !(status?.state === 'error' && status.error === error)}<p
+				role="alert"
+				class="text-sm text-destructive"
+				data-connection-error
+			>
 				{error}
 			</p>{/if}
 		{#if !connecting && status !== null && status.state !== 'error' && status.detail !== undefined && status.detail.trim() !== ''}<p

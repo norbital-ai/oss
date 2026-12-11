@@ -35,6 +35,7 @@ import type { EngineManifest } from '../src/engine/manifest.ts';
 import {
 	DbError,
 	type DriverOpen,
+	FacilityFailure,
 	type InstanceStatus,
 	type Link,
 	type LinkStatus,
@@ -84,6 +85,7 @@ const ACCOUNTS = [
 	{ id: 'tg', integration: 'telegram' },
 	{ id: 'erp9', integration: 'erp' },
 	{ id: 'cal2', integration: 'cal' },
+	{ id: 'books', integration: 'ledger' },
 ] satisfies readonly RuntimeAccount[];
 
 const present = <A>(value: A | null | undefined): A => {
@@ -131,7 +133,13 @@ const manifest = {
 				auth: { header: { name: 'x-api-key', value: 'api_key' } }
 			}
 		},
-		cal
+		cal,
+		ledger: {
+			description: 'The ledger',
+			driver: 'sqlserver',
+			credential: { connection: { kind: 'text' } },
+			test: true
+		}
 	},
 
 	policies: {
@@ -229,6 +237,10 @@ const OWNED = `function* own(changes, ctx) {
 }
 export default { policy: {
 	self: { grants: { sys_integration: { update: { verdict: own } } } }
+}, integration_definition: {
+	ledger: { bodies: { test: function* test(ctx) {
+		throw new Error('This login opens another ledger.');
+	} } }
 } };`;
 /** What the host heard failed. */
 const faults: WorkspaceFault[] = [];
@@ -386,6 +398,49 @@ layer(Layer.effect(Fixture, open(manifest, calDrivers)), LIVE)('integration link
 						yield* links.close;
 					})
 				)
+		);
+
+		it.effect('a database that will not connect says why: its server, or the workspace’s own test', () =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const { host, sealed } = yield* Fixture;
+					let answers = false;
+					const sql: Provider = {
+						driver: 'sqlserver',
+						id: 'sqlserver',
+						label: 'SQL Server',
+						setup: { kind: 'form', steps: [] },
+						async open(ctx) {
+							return {
+								async pair(input) {
+									await ctx.credentials.write(new Map([['credential', input]]));
+								},
+								async test() {
+									if (!answers)
+										throw new FacilityFailure({
+											kind: 'upstream',
+											message: 'Database connection failed.'
+										});
+								},
+								async close() {}
+							};
+						}
+					};
+					const links = yield* host([sql]);
+					for (const error of [
+						'Database connection failed. Check the server, database, user and password.',
+						'This login opens another ledger.'
+					]) {
+						expect(yield* links.pair('books', { connection: 'x' }).pipe(Effect.flip)).toMatchObject({
+							message: error
+						});
+						expect(yield* links.state('books')).toMatchObject({ state: 'error', error });
+						expect(yield* sealed('books')).toEqual({});
+						answers = true;
+					}
+					yield* links.close;
+				})
+			)
 		);
 
 		it.effect("a new credential ends a resting sync's wait and keeps its health", () =>
