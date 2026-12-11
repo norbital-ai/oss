@@ -22,7 +22,8 @@ Inspect the declaration and configuration model before deciding whether a change
 | Member identities, affiliation, admin flag, supplemental grants | guarded identity ops & declared membership models |
 | Connected accounts (pairing, credentials, config, listen, classifier, pause) | `sys_integration` rows |
 | Envoys (name, audience, policies, DM/triage/task) & channel bindings (`scope`, `group_messages`) | `sys_envoy` & `sys_envoy_channel` rows |
-| Chat models, AI budgets, system agents (on/off, policies, spend limits), retention | Settings → Organization (`sys_config`) |
+| Chat models, AI budgets, the system agents automations start (on/off, spend limits), retention | Settings → Organization (`sys_config`) |
+| Auto-fix (on/off, triggers, read policies, spend limits) | the Bulletin's header, on Colony |
 | Business catalogues, rates, formulas, extraction schemas, templates | validated runtime configuration models |
 | Secret values | Settings (sealed store) |
 | Personal settings & workspace display name | `sys_user` (`personal`) & `sys_workspace` — see `records` skill |

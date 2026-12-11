@@ -43,12 +43,14 @@ function syncChange(m: EngineManifest, model: string, image: RowData, changed: r
 		return field?.arms === undefined ? [field?.column ?? name] : field.arms.map((arm) => `${field.column}__${arm}`);
 	};
 	const touched = new Set(changed);
+	// a reference is a field of its model too, though it is declared among the relationships
+	const names = [...new Set([...SYSTEM_COLUMNS, ...declared, ...(fields?.keys() ?? [])])];
 	return {
-		row: Object.fromEntries([...new Set([...SYSTEM_COLUMNS, ...declared, ...(fields?.keys() ?? [])])].flatMap((name) => {
+		row: Object.fromEntries(names.flatMap((name) => {
 			const field = fields?.get(name), value = field === undefined ? image[name] : storedField(field, image);
 			return value === undefined ? [] : [[name, value]];
 		})),
-		changed: declared.filter((name) => columns(name).some((column) => touched.has(column)))
+		changed: names.filter((name) => columns(name).some((column) => touched.has(column)))
 	};
 }
 
@@ -296,9 +298,9 @@ export function makeDeliver(e: SyncEngine) {
 			next: Schema.NullOr(Schema.String)
 		}), `${next_due(c)}::text AS next`);
 		if (answer.next !== null) yield* e.announce(answer.next);
-		// a refusal is its writer's to settle; a change that never got there is the connection's failure
+		// a refusal is its writer's to settle; one nobody made, or a change that never got there, is the connection's failure
 		for (const result of results)
-			if (result.status === 'dead' && result.refused !== true)
+			if (result.status === 'dead' && (result.refused !== true || result.row.writer === null))
 				yield* e.failed(
 					sync_fault(
 						syncs_of(m).get(result.row.sync) ?? { definition: result.row.sync },
@@ -497,7 +499,8 @@ export function makeDeliver(e: SyncEngine) {
 		/**
 		 * Settles a group whose write failed. A transient failure retries each row (dead past its attempts); a refusal
 		 * rolls back every row it may undo as one commit, all or nothing: a group it cannot roll back whole goes to dead
-		 * letter whole. Rejected initialization/recovery and database writes preserve the existing local commitment.
+		 * letter whole. Rejected initialization/recovery and database writes preserve the existing local commitment, but for
+		 * a delete a database refuses: its record comes back.
 		 */
 		const failGroup = Effect.fn('Syncs.failWriteGroup')(function* (
 			rows: readonly Outbox[],
@@ -516,7 +519,8 @@ export function makeDeliver(e: SyncEngine) {
 					}
 				return;
 			}
-			const undone = sql ? [] : rows.filter((r) => !r.preserve_local);
+			// a database keeps what was written here for a person to mend; a record deleted here has no one left to mend it
+			const undone = rows.filter((r) => !r.preserve_local && (!sql || (r.op === 'delete' && r.acked_revision !== null)));
 			for (const r of rows)
 				if (!undone.includes(r)) pending.set(r.id, { row: r, status: 'dead', message: error.message, refused: true });
 			if (undone.length === 0) return;

@@ -56,7 +56,10 @@ type WorkspaceBase = {
 	tz: IanaZone;
 	/** The default locale tag. */
 	locale: string;
-	/** Languages the workspace is authored and translated into (BCP-47 tags; default `['en']`). English (`'en'`) is always the workspace basis. */
+	/**
+	 * Languages the workspace is authored and translated into (BCP-47 tags; default `['en']`). English (`'en'`) is always
+	 * the workspace basis. With more than one, every text a declaration, notice or page shows names a message key.
+	 */
 	languages?: readonly string[];
 	/** The default currency of money fields that name none. */
 	currency?: CurrencyCode;
@@ -138,7 +141,10 @@ type WorkspaceFor = {
 	theme?: WorkspaceTheme;
 	tz: IanaZone;
 	locale: string;
-	/** Languages the workspace is authored and translated into (BCP-47 tags; default `['en']`). English (`'en'`) is always the workspace basis. */
+	/**
+	 * Languages the workspace is authored and translated into (BCP-47 tags; default `['en']`). English (`'en'`) is always
+	 * the workspace basis. With more than one, every text a declaration, notice or page shows names a message key.
+	 */
 	languages?: readonly string[];
 	currency?: CurrencyCode;
 	/** App order in the launcher. */

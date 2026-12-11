@@ -317,11 +317,13 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 					: params.labelSql !== undefined
 						? `coalesce(${params.labelSql}, ${c.p(named)}::text)`
 						: `${c.p(named)}::text`;
+		// a step named by a message key reads as the workspace's catalogue says it
+		const step = m.messages?.[params.stepName] ?? params.stepName;
 		const title = `${c.p('Approval needed · ')}::text || ${display}`;
 		const body =
 			bulk !== undefined
-				? `${c.p(`${params.stepName}: ${bulk} awaits your decision.`)}::text`
-				: `${c.p(`${params.stepName}: ${params.verb} on `)}::text || ${display} || ' awaits your decision.'`;
+				? `${c.p(`${step}: ${bulk} awaits your decision.`)}::text`
+				: `${c.p(`${step}: ${params.verb} on `)}::text || ${display} || ' awaits your decision.'`;
 		const link =
 			bulk !== undefined
 				? { path: `/inbox?request=${params.request}`, label: 'Review approval' }
@@ -384,7 +386,7 @@ ON CONFLICT (once) DO NOTHING`
 		if (runs.some((run) => run.depth > LIMITS.writeDepth)) c.assert('false', 'depth', EFFECT_DEPTH_MESSAGE, when);
 	};
 	/**
-	 * Released rows use this statement's images first, including carried writes. Approval sends every change;
+	 * Released rows use this statement's images first, including carried writes. Approval sends what its request changed;
 	 * rollback only initializes missing replicas with the restored values they could not read while held.
 	 */
 	const releasedSyncRows = (
@@ -403,14 +405,16 @@ ON CONFLICT (once) DO NOTHING`
 					const col = c.p(model),
 						key = keyType(model),
 						// history keeps only uuid-keyed records (`fus_history.record`): another key has none
-						history = key === 'uuid' ? 'r.id::uuid' : 'NULL::uuid';
+						history = key === 'uuid' ? 'r.id::uuid' : 'NULL::uuid',
+						// the record as the request found it; null where no history holds one (the request created it)
+						past = `(SELECT jsonb_object_agg(p.key,p.value)
+				 FROM (SELECT DISTINCT ON(e.key) e.key,e.value FROM fus_history h CROSS JOIN LATERAL jsonb_each(h.changes) e
+				 WHERE h.collection = ${col} AND h.record = ${history} AND h.revision <= r.before ORDER BY e.key,h.revision DESC) p)`;
 					return `SELECT ${col}::text AS c, r.id, coalesce(t.revision,
 				(SELECT max(h.revision) FROM fus_history h WHERE h.collection = ${col} AND h.record = ${history}), r.before + 1) AS revision,
 				CASE WHEN t.id IS NULL THEN 'delete' WHEN r.before IS NULL THEN 'create' ELSE 'update' END::text AS op,
 				'direct'::text AS cause, false AS erased,
-				CASE WHEN t.id IS NOT NULL THEN NULL::jsonb ELSE (SELECT coalesce(jsonb_object_agg(p.key,p.value),'{}'::jsonb)
-				 FROM (SELECT DISTINCT ON(e.key) e.key,e.value FROM fus_history h CROSS JOIN LATERAL jsonb_each(h.changes) e
-				 WHERE h.collection = ${col} AND h.record = ${history} AND h.revision <= r.before ORDER BY e.key,h.revision DESC) p) END AS o,
+				CASE WHEN t.id IS NULL THEN coalesce(${past}, '{}'::jsonb) ELSE ${storedRowSql(cat, model, 't')} || ${past} END AS o,
 				CASE WHEN t.id IS NULL THEN NULL::jsonb ELSE ${storedRowSql(cat, model, 't')} END AS n
 			FROM jsonb_to_recordset(${c.p(records)}::jsonb) AS r(id text, before int)
 			LEFT JOIN ${q(table(model))} t ON t.id = r.id::${key}

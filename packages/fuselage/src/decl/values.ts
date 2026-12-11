@@ -40,8 +40,6 @@ export type FileRef = {
 // ponytail: ISO 4217 is not enumerated; upper case keeps it apart from field names, the build checks the code list.
 /** An ISO 4217 currency code (`SGD`, `USD`). */
 export type CurrencyCode = Uppercase<string>;
-/** A key of `src/i18n/+messages.ts` or, outside catalog mode, a literal string. */
-export type Msg = string;
 /** An approval request's id (`PendingApproval.request_id`, `ApprovalHeld`). */
 export type RequestId = string;
 /** A MIME type or wildcard a `file` field accepts (`image/*`, `application/pdf`). */

@@ -277,7 +277,7 @@ const CONTRACT_HEAD: { readonly [role: string]: string } = {
 import { automation, new_id, type CreateInput, type UpdateInput } from '@norbital-ai/fuselage';
 
 export default automation({
-	description: '<what it does>',
+	description: '<what it does>', // a message key when the workspace has more than one language
 	on: [{ cron: '0 2 * * *' }], // integrations own webhooks; row writes run their model's effect
 	policies: ['<policy>'],
 	run: function* (input, ctx) {
@@ -331,7 +331,7 @@ Write triggers in \`on\` (\`{ model, verbs, changed?, where?, enters? }\`) can p
 
 A model answers \`yield* ctx.ai.sys_2.infer({ mode: 'single', system: '<role>', prompt: '<task>', output: { kind: 'object', fields: { <field>: { kind: 'text' } } } })\` with the \`output\`'s value (text when absent); use \`mode: 'multi'\` for read-only \`tools\`, \`initial\` drafts, \`steps\`, or batched files.
 
-Runtime accounts are durable \`sys_integration\` rows, created in Settings or through \`sys_integration.create\`; source declares no connection slots, though built-in workspace integrations require opt-in via \`+workspace.ts\` \`connections\` to appear in Settings → Integrations → Connections (custom \`src/integration/*\` definitions appear automatically). \`yield* ctx.notify({ title: '<title>', to: [{ policy: '<policy>' }], via: [instance_id('<integration>', account)] })\` reaches each recipient in the app and on the selected account. Built-in definitions (conversation channels and \`github\`) need no duplicate source declaration. Inbound conversation helpers from \`@norbital-ai/fuselage\` (\`parse_import_start\`, \`parse_classifier\`, \`handle_key\`, \`files_of\`, \`message_import_allows\`, \`message_import_where\`) handle \`sys_integration.import_start\`, \`classifier\`, handles, and \`sys_message.files\`.
+Runtime accounts are durable \`sys_integration\` rows, created in Settings or through \`sys_integration.create\`; source declares no connection slots, though built-in workspace integrations require opt-in via \`+workspace.ts\` \`connections\` to appear in Settings → Integrations → Connections (custom \`src/integration/*\` definitions appear automatically). \`yield* ctx.notify({ title: '<title>', to: [{ policy: '<policy>' }], via: [instance_id('<integration>', account)] })\` reaches each recipient in the app and on the selected account; with more than one language, its \`title\` and \`description\` are message keys, or \`msg('<key>', { … })\` from \`@norbital-ai/fuselage\` when the text has values. Built-in definitions (conversation channels and \`github\`) need no duplicate source declaration. Inbound conversation helpers from \`@norbital-ai/fuselage\` (\`parse_import_start\`, \`parse_classifier\`, \`handle_key\`, \`files_of\`, \`message_import_allows\`, \`message_import_where\`) handle \`sys_integration.import_start\`, \`classifier\`, handles, and \`sys_message.files\`.
 
 For a daily channel message, read the intended active workspace account (\`owner\` null; linked to envoys via \`sys_envoy_channel\`) and use \`yield* ctx.send(instance_id('whatsapp', account), { to: '<recipient handle or conversation id>', text: '<message>' })\` in the cron body. Import \`instance_id\` from \`@norbital-ai/fuselage\`. Refuse when the account is missing or ambiguous; never silently choose another account. Sends are durably queued, and the provider's acknowledgement and retry outcome appear on the message. Retries of an automation may repeat committed sends: do not promise exactly-once delivery. The recipient's later replies route through the matching \`sys_envoy_channel\` binding on that account and the same conversation, with delivered messages in context.
 
@@ -344,7 +344,7 @@ In a test, \`t.clock.set('<instant>')\` then \`const { failed } = yield* t.run_d
 import { model } from '@norbital-ai/fuselage';
 
 export default model('<name>', {
-	description: '<what one record is>',
+	description: '<what one record is>', // a message key when the workspace has more than one language
 	icon: 'lucide:<icon>',
 	record_label: 'record.<field>', // row's own text/computed field — never a ref FK
 	fields: {
@@ -401,7 +401,7 @@ export default app({
 \`\`\`
 
 Common UI props (host renders \`AppShell\` automatically — pages never import it):
-- \`<Table {ctx} of="<model>" where? order_by? columns? actions? toolbar? empty? on_open? selection_matrix_aggregation? inline_edit? />\` — 2D cell-matrix drag/Shift selection and TSV copy are always enabled on every table (browse-first single click still opens records; \`inline_edit\` stays opt-in). Pass explicit \`selection_matrix_aggregation={{ <col>: sum_money('Total') }}\` (using built-in exact \`BigDecimal\` hooks \`sum_money\`, \`sum_quantity_by_unit\`, \`sum_number\` from \`@norbital-ai/ui\`, or a custom \`(cells, context) => ({ label, value })\` / list / \`null\`) to render discrete matrix aggregations in the pagination footer — there is no implicit column summation. \`actions\` takes \`RowAction<R>[]\` (\`{ label, confirm?, run(row) }\`, where \`run\` returns an \`Effect\` or \`void\`).
+- \`<Table {ctx} of="<model>" where? order_by? columns? actions? toolbar? empty? on_open? fit_content? selection_matrix_aggregation? inline_edit? />\` — \`fit_content\` fits a short table's columns to their values. 2D cell-matrix drag/Shift selection and TSV copy are always enabled on every table (browse-first single click still opens records; \`inline_edit\` stays opt-in). Pass explicit \`selection_matrix_aggregation={{ <col>: sum_money('Total') }}\` (using built-in exact \`BigDecimal\` hooks \`sum_money\`, \`sum_quantity_by_unit\`, \`sum_number\` from \`@norbital-ai/ui\`, or a custom \`(cells, context) => ({ label, value })\` / list / \`null\`) to render discrete matrix aggregations in the pagination footer — there is no implicit column summation. \`actions\` takes \`RowAction<R>[]\` (\`{ label, confirm?, run(row) }\`, where \`run\` returns an \`Effect\` or \`void\`).
 - \`<Board {ctx} of="<model>" by="<state_field>" card={['<f1>', '<f2>']} lanes? where? order_by? toolbar? on_open? />\` — \`card\` is a tuple of ≤4 field names or a snippet \`[{ row }]\`.
 - \`<RecordShell {ctx} of="<model>" mode={view.mode} {...record === null ? {} : { id: record.id }}>\` wrapping \`<Form {ctx} of="<model>" ...>\` with \`<Section icon="lucide:<icon>" title="...">\`, \`<Field {ctx} name="..." />\`, and child \`<Table {ctx} of="<child>" where={{ <parent>: { eq: record.id } }} />\` (see the representation starter below).
 - \`<Button variant? size? onclick? disabled?>\`, \`<Badge>\`, \`<StateBadge>\`, \`<Tabs tabs={[{ name, title, body }]} bind:value />\`, \`<Sheet bind:open title="..." side? />\`, \`<Dialog.Root>\`, \`<Popover.Root>\`, \`<Tooltip>\`, \`<Combobox>\`, \`<Accordion.Root>\`, \`<EmptyState>\`, \`<PdfPreview bytes? url? title? filename? loading? error? height? />\`.

@@ -821,7 +821,7 @@
 									<h3 id="assistant-system-heading" class="text-sm font-medium">{t('System agents')}</h3>
 									<p class="text-meta">
 										{t(
-											"Agents that work with no person attending. They never merge, control a page or do anything that needs a person's confirmation."
+											"Agents that work with no person attending. They never merge or control a page, and what needs a person's confirmation waits for an administrator."
 										)}
 									</p>
 								</div>

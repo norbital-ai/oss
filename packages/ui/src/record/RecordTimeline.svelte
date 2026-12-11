@@ -282,7 +282,7 @@ revision returns to the live record.
 								moveText(fuselage, e.move),
 								e.by.name ?? e.by.ref.replace(/^[a-z]+:/i, ''),
 								stamp(e.at),
-								...(stepName === undefined ? [] : [stepName])
+								...(stepName === undefined ? [] : [catalogText(fuselage, stepName, stepName)])
 							],
 							quote: e.reason,
 							data: { 'data-history-decision': `${request.id}:${i}` }
@@ -325,7 +325,7 @@ revision returns to the live record.
 				key: `step:${openRequest.id}:${i}`,
 				action: status === 'changes' ? 'request_changes' : 'step',
 				status,
-				line: [step.name, look],
+				line: [catalogText(fuselage, step.name, step.name), look],
 				...(assignees.length > 0
 					? { notes: [{ kind: 'assignees', text: assignees.join(', ') }] }
 					: {}),

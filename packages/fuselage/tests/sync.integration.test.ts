@@ -6,7 +6,8 @@ import { DbError, FacilityFailure, type Lock, type RawDb } from '@norbital-ai/ho
 import { Instant, type Json } from '../src/decl/values.ts';
 import { TenantDb, type TenantDbShape } from '../src/engine/db/tenant-db.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
-import { Identity, RunHandlers, Runs, Callables } from '../src/engine/services.ts';
+import { compile_authority } from '../src/engine/access/authority.ts';
+import { Approvals, Identity, RunHandlers, Runs, Callables } from '../src/engine/services.ts';
 import { Syncs, syncTriggers } from '../src/engine/sync/index.ts';
 import { remoteVersionNewer } from '../src/engine/sync/version.ts';
 import { retryDelay } from '../src/engine/queue.ts';
@@ -325,6 +326,92 @@ describe('durable model sync', () => {
 			yield* f.act('create', [{ name: 'Typed', visits: 0 }]);
 			yield* f.handler('sync.deliver');
 			expect(f.calls.map((call) => call.body?.name)).toEqual(['create number 0 false name+note+visits']);
+		}))
+	);
+	it.live('an approved change sends what its request changed, a reference included', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const asked: EngineManifest = {
+				...manifest,
+				relationships: { 'contacts.owner': { to: 'sys_user', optional: true } },
+				exposures: { contacts: {
+					outputs: { default: { contacts: { fields: 'all' } } },
+					create: { columns: { contacts: ['name', 'note'] } },
+					update: { columns: { contacts: ['name', 'note', 'owner'] } },
+					syncs: { crm: { with: 'crm', policies: ['crm_sync'], read: true, write: true } }
+				} },
+				policies: {
+					...manifest.policies,
+					asker: {
+						description: 'Asks for an owner',
+						grants: { contacts: { outputs: { default: {} }, update: { verdict: true } } }
+					}
+				}
+			};
+			const f = yield* setupFor(asked, `export default { model: { contacts: { bodies: { syncs: { crm: {
+	read: function* () { return { rows: [], cursor: null, more: false }; },
+	write: function* (changes, ctx) {
+		const acks = [];
+		for (const { op, changed } of changes)
+			acks.push(yield* ctx.request({ method: 'POST', path: '/contacts', body: { name: op + ' ' + changed.join('+') } }));
+		return acks;
+	}
+} } } } }, policy: { asker: { grants: { contacts: { update: { verdict: function* (changes, ctx) {
+	return ctx.approve({ steps: [{ name: 'Owner', users: changes.map(({ after }) => after.owner) }] });
+} } } } } } };`);
+			const asker = randomUUID(), admin = f.t.admin;
+			if (admin.actor.kind !== 'member') throw new Error('Expected member admin');
+			yield* f.t.db.write({
+				text: "INSERT INTO sys_user (id, name, kind) VALUES ($1, 'Asker', 'staff')",
+				params: [asker]
+			});
+			yield* f.act('create', [{ name: 'Asked about', note: 'Kept' }]);
+			yield* f.handler('sync.deliver');
+			const [row] = yield* f.rows();
+			if (row === undefined) throw new Error('Missing contact');
+			f.calls.length = 0;
+			const key = randomUUID(), now = f.t.clock.now();
+			const held = (yield* Context.get(f.context, Callables).acts(one_act({
+				model: 'contacts', verb: 'update', input: [{ target: row.id, set: { owner: admin.actor.id } }],
+				authority: yield* compile_authority(
+					asked,
+					{ actor: { ...admin.actor, id: asker, admin: false }, policies: ['asker'], admin: false },
+					asker
+				),
+				key, issuedAt: now, invocationId: key, bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
+			}))).outcome;
+			if (held.kind !== 'pending_approval') throw new Error(JSON.stringify(held));
+			yield* f.handler('sync.deliver');
+			expect(f.calls).toEqual([]);
+			yield* Context.get(f.context, Approvals).decide({
+				request_id: held.request_id, decision: 'approve',
+				authority: yield* Context.get(f.context, Identity).authority(admin), now
+			});
+			yield* f.handler('sync.deliver');
+			expect(f.calls.map((call) => call.body?.name)).toEqual(['update owner']);
+		}))
+	);
+	it.live('a delete a database refuses brings its row back; an edit it refuses stays for a person', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const f = yield* setupFor(
+				{ ...manifest, integrations: { crm: { description: 'CRM', driver: 'sqlserver' } } },
+				`export default { model: { contacts: { bodies: { syncs: { crm: {
+	read: function* () { return { rows: [], cursor: null, more: false }; },
+	write: function* (changes) {
+		return changes.map(({ op, row }) => op === 'create' ? { id: row.id, $id: 'remote-' + row.id }
+			: { id: row.id, failed: { kind: 'invalid', message: 'Not allowed' } });
+	}
+} } } } } };`
+			);
+			yield* f.act('create', [{ name: 'Deleted' }, { name: 'Edited' }]);
+			yield* f.handler('sync.deliver');
+			const named = new Map((yield* f.rows()).map((row) => [row.name, row.id]));
+			yield* f.act('delete', [{ target: named.get('Deleted') ?? null }]);
+			yield* f.act('update', [{ target: named.get('Edited') ?? null, set: { name: 'Edited here' } }]);
+			expect((yield* f.rows()).map((row) => row.name)).toEqual(['Edited here']);
+			yield* f.handler('sync.deliver');
+			expect(new Map((yield* f.rows()).map((row) => [row.name, row.id]))).toEqual(
+				new Map([['Deleted', named.get('Deleted')], ['Edited here', named.get('Edited')]])
+			);
 		}))
 	);
 	it.live('refuses inbound updates and deletes of a locked row atomically with the sync page', () =>

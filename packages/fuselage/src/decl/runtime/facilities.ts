@@ -224,10 +224,11 @@ export type NoticeLink = (
  * `wechat`) or external/group recipients use `ctx.send`. Host transactional SMS is reserved for sign-in and invitation
  * codes, not `ctx.notify`; send SMS notifications via an SMS `chat` integration or an `http` integration.
  *
- * Code decides wording, grouping and which events notify. Approvers already hear of approvals, and administrators of a
- * failed automation, sync or connection.
+ * Code decides wording, grouping and which events notify, and each recipient reads the notice in their own language.
+ * Approvers already hear of approvals, and administrators of a failed automation, sync or connection.
  * @example
- * { title: 'New review job', description: `${name} is waiting on the board.`, to: [{ team: project.review_team }],
+ * { title: 'notifications.review_job.title', description: msg('notifications.review_job.description', { name }),
+ *   to: [{ team: project.review_team }],
  *   link: { model: 'projects', id: project.id }, via: ['email', hotline.id],
  *   attachments: [{ document: { html }, to: 'pdf', name: 'Brief.pdf' }], once: `review:${project.id}` }
  */
@@ -265,7 +266,8 @@ export type Notice<To = Recipient> = {
  * @example
  * update: { effect: function* (changes, ctx) {
  * 	if (ctx.event.kind !== 'write') return;
- * 	yield* ctx.notify(changes.map(({ after }) => ({ title: 'Project moved', to: [{ team: after.review_team }],
+ * 	yield* ctx.notify(changes.map(({ after }) => ({
+ * 		title: msg('notifications.project_moved.title', { project: after.name }), to: [{ team: after.review_team }],
  * 		link: { model: 'projects', id: after.id }, once: `project-moved:${after.id}` })));
  * } }
  */

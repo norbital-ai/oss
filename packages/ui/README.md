@@ -73,7 +73,8 @@ visibility and page size to `create_table_columns` (`@norbital-ai/ui/behaviors`)
 widths are captured once and locked to `table-layout: fixed` with a trailing filler column so
 virtualized vertical scrolling never shifts column widths, resizing works smoothly narrower or
 wider without stretching siblings, and column order and widths persist per table key in browser
-storage.
+storage. A short table whose rows all render takes `fit_content` instead: its columns follow the
+cells they show, as a record's related rows do (`ChildGrid`).
 
 **2D cell-matrix selection is always on; editing and aggregations are explicit.** Every `Table`
 supports pointer-drag and Shift-extended 2D cell-matrix selection with spreadsheet TSV copy (`⌘C`),
