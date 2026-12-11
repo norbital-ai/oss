@@ -1,6 +1,8 @@
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import tailwindcss from '@tailwindcss/vite';
 import { playwright } from '@vitest/browser-playwright';
+import { createRequire } from 'node:module';
+import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
@@ -42,6 +44,20 @@ function liveFixture(): Plugin {
 			};
 			server.middlewares.use(middleware);
 		}
+	};
+}
+
+/** MapLibre from `node_modules` where a page loads it from its CDN: a test reaches nothing outside this machine. */
+function localMapLibre(): Plugin {
+	const ui = fileURLToPath(new URL('../ui/package.json', import.meta.url));
+	const dist = dirname(createRequire(ui).resolve('maplibre-gl/dist/maplibre-gl.css'));
+	return {
+		name: 'fuselage:local-maplibre',
+		enforce: 'pre',
+		transform: (code, id) =>
+			id.split('?')[0]?.endsWith('/ui/src/map/maplibre.ts')
+				? code.replace('https://cdn.jsdelivr.net/npm/maplibre-gl@${VERSION}/dist', `/@fs${dist}`)
+				: undefined
 	};
 }
 
@@ -124,7 +140,7 @@ export default defineConfig({
 			},
 			{
 				extends: false,
-				plugins: [liveFixture(), svelte(), tailwindcss()],
+				plugins: [liveFixture(), localMapLibre(), svelte(), tailwindcss()],
 				resolve: { alias: SOURCE },
 				// this project inherits nothing (`extends: false`): without the list a dependency found mid-run is
 				// optimized late, Vite reloads, and every file after it fails to import
@@ -140,7 +156,14 @@ export default defineConfig({
 					isolate: false,
 					browser: {
 						enabled: true,
-						provider: playwright(),
+						// no name but this machine's resolves
+						provider: playwright({
+							launchOptions: {
+								args: [
+									'--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'
+								]
+							}
+						}),
 						instances: [{ browser: 'chromium' }],
 						headless: process.env['PLAYWRIGHT_HEADED'] !== '1'
 					}

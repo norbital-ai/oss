@@ -10,8 +10,8 @@ import { scriptedFuselage } from '../../ui/tests/scripted-fuselage.ts';
 import { required } from './support/required.ts';
 import './support/shell.css';
 
-// MapLibre (loaded from its CDN) draws in a real WebGL context; the marks, card and list over it are ours. Tiles come from the network and are
-// not waited for: a missing tile leaves the marks working.
+// MapLibre draws in a real WebGL context; the marks, card and list over it are ours. Its tiles never load here: a missing
+// tile leaves the marks working.
 it('mounts MapLibre on a WebGL canvas, places the marks on it and opens a record from its pin', async () => {
 	const catalog = {
 		sites: {
@@ -33,7 +33,7 @@ it('mounts MapLibre on a WebGL canvas, places the marks on it and opens a record
 			}
 		})
 	});
-	// the runtime comes from its CDN before the timed checks: they time the map, not the network
+	// the runtime loads before the timed checks: they time the map
 	await load_maplibre();
 	// the scripted fuselage's reads run on the packaged ui's edge
 	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
