@@ -117,7 +117,7 @@ export const makeBackfill = (e: SyncEngine) => Effect.fn('Syncs.backfill')(funct
 			WHERE k NOT IN ('id', 'revision', 'created_at', 'created_by', 'updated_at', 'updated_by')) AS changed,
 			p.image, NULL::text AS writer FROM ${page} p
 		LEFT JOIN sys_sync_row r ON r.sync = ${name} AND r.instance = ${instance} AND r.record = p.id::text
-		WHERE (r.acked_revision IS NULL OR r.acked_revision < p.revision - (SELECT count(*) FROM fus_history h
+		WHERE ${s.entry.initialize === 'unbound' ? 'r.id IS NULL AND ' : ''}(r.acked_revision IS NULL OR r.acked_revision < p.revision - (SELECT count(*) FROM fus_history h
 			WHERE h.collection = ${c.p(s.model)} AND h.record = p.id::text::uuid AND h.revision > r.acked_revision
 			AND h.revision <= p.revision AND h.cause = 'derived'))
 		AND NOT EXISTS (SELECT 1 FROM sys_outbox o WHERE o.sync = ${name} AND o.instance = ${instance}

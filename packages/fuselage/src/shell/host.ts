@@ -255,7 +255,7 @@ const SyncReplay = Schema.Struct({
 	instance: Schema.NonEmptyString,
 	ids: Schema.optionalKey(Schema.Array(Schema.NonEmptyString))
 });
-const SyncRetire = Schema.Struct({ instance: Schema.NonEmptyString, id: Schema.NonEmptyString });
+const SyncRetire = Schema.Struct({ instance: Schema.NonEmptyString, id: Schema.Union([Schema.NonEmptyString, Schema.NonEmptyArray(Schema.NonEmptyString).check(Schema.isMaxLength(250))]) });
 const SyncReset = Schema.Struct({
 	instance: Schema.NonEmptyString,
 	sync: Schema.optionalKey(Schema.NonEmptyString)

@@ -829,6 +829,10 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Retire rejected write?': '终止这次被拒绝的写入？',
 	'This stops retrying this saved write and releases later changes for the record. Confirm that its remote state is understood.':
 		'终止重试这次已保存的写入，让该记录的后续更改继续同步。请确认已核对远端状态。',
+	'Review {count} matching updates': '查看 {count} 条同批更新',
+	'Retire {count} failed updates?': '终止 {count} 条失败的更新？',
+	'Stop retries for the listed {model} updates from {time} with this same error. Check their remote state first. The audit history is kept.': '停止重试列表中于 {time} 发生相同错误的 {model} 更新。请先核对远端状态。系统会保留审计记录。',
+	'Retire updates': '终止这批更新',
 	'Retire write': '终止写入',
 	'Retiring…': '正在终止…',
 	'Replaying…': '正在重放…',

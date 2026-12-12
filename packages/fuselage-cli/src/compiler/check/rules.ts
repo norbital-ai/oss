@@ -1139,6 +1139,7 @@ function syncRules({ m, at }: RuleContext): void {
 			if (sync.with === 'file') {
 				if (sync.policies !== undefined)
 					bad('file', "a file's rows enter as the member importing; policies are a remote sync's");
+				if (sync.initialize !== undefined) bad('initialize', 'Only a remote sync can initialize replicas.');
 				if (sync.every !== undefined || sync.partitions !== undefined || sync.report_observation !== undefined || sync.batch !== undefined)
 					bad(
 						'file',
@@ -1191,6 +1192,8 @@ function syncRules({ m, at }: RuleContext): void {
 						bad('every', `'${sync.every}' is below the minimum sync cadence ('5min')`);
 				}
 			}
+			if (sync.initialize !== undefined && !sync.write)
+				bad('initialize', 'Only a sync with a write can initialize replicas.');
 			if (sync.report_observation && !sync.read)
 				bad('report_observation', 'Only a sync with a read can report a successful observation.');
 			if (sync.partitions !== undefined && d.configuration?.[sync.partitions] === undefined)

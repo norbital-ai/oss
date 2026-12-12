@@ -23,6 +23,7 @@ export const SyncDeadLetter = Schema.Struct({
 	record: Schema.String,
 	revision: Schema.Number,
 	op: Schema.String,
+	snapshot_group: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	at: Schema.String,
 	message: Schema.NullOr(Schema.String)
 });

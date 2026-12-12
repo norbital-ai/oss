@@ -360,22 +360,33 @@
 			: null
 	);
 	let retiring = $state<string | null>(null);
-	function retireWrite(id: string): void {
+	// Snapshot groups contain only visible, server-identified rows from one sync, time and error.
+	const groups = $derived.by(() => {
+		const members = new Map<string, string[]>();
+		for (const letter of dead_letters.current ?? []) {
+			if (!letter.snapshot_group) continue;
+			const ids = members.get(letter.snapshot_group) ?? [];
+			ids.push(letter.id);
+			members.set(letter.snapshot_group, ids);
+		}
+		return members;
+	});
+	function retireWrite(id: string, group?: { ids: readonly string[]; model: string; at: string }): void {
 		const instance = current?.id;
 		if (instance === undefined || retiring !== null) return;
 		fork(
 			confirm_action({
-				title: t('Retire rejected write?'),
-				body: t(
+				title: group ? t('Retire {count} failed updates?').replace('{count}', String(group.ids.length)) : t('Retire rejected write?'),
+				body: group ? t('Stop retries for the listed {model} updates from {time} with this same error. Check their remote state first. The audit history is kept.').replace('{model}', group.model).replace('{time}', when(group.at)) : t(
 					'This stops retrying this saved write and releases later changes for the record. Confirm that its remote state is understood.'
 				),
-				confirm_label: t('Retire write'),
+				confirm_label: group ? t('Retire updates') : t('Retire write'),
 				cancel_label: t('Cancel')
 			}).pipe(
 				Effect.flatMap((confirmed) => {
 					if (!confirmed) return Effect.void;
 					retiring = id;
-					return api.retire_instance_sync(instance, id).pipe(
+					return api.retire_instance_sync(instance, group?.ids ?? id).pipe(
 						Effect.andThen(dead_letters.refetch()),
 						Effect.andThen(syncHealth.refetch()),
 						Effect.ensuring(
@@ -871,7 +882,14 @@
 													: 'Retry sync'
 										)}</Button
 									>
-									{#each dead_letters.current ?? [] as letter (letter.id)}
+									 {#each dead_letters.current ?? [] as letter (letter.id)}
+										{@const ids = letter.snapshot_group ? groups.get(letter.snapshot_group) : undefined}
+										{#if ids && ids.length > 1 && ids[0] === letter.id}
+											<Button variant="outline" disabled={retiring !== null}
+												onclick={() => retireWrite(letter.id, {ids, model: letter.model, at: letter.at})}>
+												{t('Review {count} matching updates').replace('{count}', String(ids.length))}
+											</Button>
+										{/if}
 										<div class="w-full rounded-sm border p-2 text-sm">
 											<div class="flex flex-wrap items-center justify-between gap-2">
 												<Button

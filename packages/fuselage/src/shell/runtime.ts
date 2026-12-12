@@ -337,7 +337,7 @@ export function shell_api(
 				'GET',
 				`${SHELL}/instance-sync-dead-letters?${new URLSearchParams({ instance })}`
 			),
-		retire_instance_sync: (instance: string, id: string) =>
+		retire_instance_sync: (instance: string, id: string | readonly string[]) =>
 			call(SyncRetireAnswer, 'POST', `${SHELL}/instance-sync-retire`, { instance, id }),
 		logs: (x: import('@norbital-ai/host-api').LogQuery) =>
 			call(

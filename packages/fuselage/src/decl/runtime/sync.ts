@@ -384,6 +384,8 @@ export type RemoteSync<M, S extends string = string, X = SyncData<M, S>, D = Def
 	 * A quiet successful poll costs one status update. The default leaves quiet reads write-free.
 	 */
 	report_observation?: boolean;
+	/** During initialization, seed only unmapped rows with 'unbound'. Live local edits still enqueue normally. Default 'all' also catches up mapped rows. */
+	initialize?: 'all' | 'unbound';
 	/** Outbound `write` batch size (`1..500`, default `100`). */
 	batch?: number;
 	read?: (input: RemoteReadInput<D>, ctx: SyncReadCtx<D>) => BodyReturn<RemoteReadResult<M>>;
@@ -403,6 +405,8 @@ interface SyncFor<X> {
 	every?: Duration;
 	partitions?: string;
 	report_observation?: boolean;
+	/** During initialization, seed only unmapped rows with 'unbound'. Live local edits still enqueue normally. Default 'all' also catches up mapped rows. */
+	initialize?: 'all' | 'unbound';
 	batch?: number;
 	policies?: NonEmpty<PolicyName>;
 	read?: unknown;
@@ -417,6 +421,8 @@ export type SyncLiteral = {
 	every?: string;
 	partitions?: string;
 	report_observation?: boolean;
+	/** During initialization, seed only unmapped rows with 'unbound'. Live local edits still enqueue normally. Default 'all' also catches up mapped rows. */
+	initialize?: 'all' | 'unbound';
 	batch?: number;
 	policies?: readonly string[];
 	read?: GeneratorBody;

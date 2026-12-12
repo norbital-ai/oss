@@ -131,6 +131,19 @@ const setup = Effect.gen(function* () {
 });
 
 describe('shell integration sync health and replay', () => {
+	it.live('bulk retirement affects only listed dead IDs of the admitted instance and retains history', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const f = yield* setup;
+			yield* f.t.db.write({text:"UPDATE sys_outbox SET preserve_local=true WHERE status='dead'",params:[]});
+			const listed = yield* json(yield* f.dead_letters(OWN));
+			expect(listed).toMatchObject({value:[{snapshot_group:expect.any(String)},{snapshot_group:expect.any(String)}]});
+			const ids = [DEAD,SECOND_DEAD,QUEUED,OTHER_DEAD];
+			expect(yield* json(yield* f.retire({instance:OWN,id:ids}))).toEqual({value:{retired:2}});
+			expect(yield* json(yield* f.retire({instance:OWN,id:ids}))).toEqual({value:{retired:0}});
+			expect(yield* f.t.db.rows(Schema.Struct({status: Schema.String}),{text:"SELECT status FROM sys_outbox WHERE id::text IN ($1,$2) ORDER BY status",params:[QUEUED,OTHER_DEAD]})).toEqual([{status:'dead'},{status:'queued'}]);
+			expect(yield* f.t.db.rows(Schema.Struct({n:Schema.Number}),{text:"SELECT count(*)::int AS n FROM sys_outbox WHERE status='skipped' AND error->'retired'->>'by' IS NOT NULL",params:[]})).toEqual([{n:2}]);
+		}))
+	);
 	it.live('retires only an admitted dead write once and retains its payload and operator', () =>
 		Effect.scoped(
 			Effect.gen(function* () {

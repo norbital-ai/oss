@@ -167,7 +167,7 @@ export type SyncsShape = {
 	readonly dead_letters: (instance: string) => Effect.Effect<readonly SyncDeadLetter[], EngineError>;
 	readonly retire: (
 		instance: string,
-		id: string,
+		id: string | readonly string[],
 		actor: string
 	) => Effect.Effect<{ readonly retired: number }, EngineError>;
 	/** Clears sync read cursors/health for an instance (or one sync) so it re-snapshots cleanly on the next run. */
@@ -308,11 +308,13 @@ export const SyncsLive = Layer.effect(
 			dead_letters: (instance: string) =>
 				db.rows(SyncDeadLetter, {
 					text: `SELECT id::text, model, record, record_revision AS revision, op, at::text,
-						error ->> 'message' AS message FROM sys_outbox
-						WHERE instance = $1 AND status = 'dead' ORDER BY seq LIMIT 50`,
+						error ->> 'message' AS message,
+						CASE WHEN writer IS NULL AND preserve_local AND op='update'
+						THEN min(seq) OVER (PARTITION BY sync, model, op, at, error, writer, preserve_local)::text END AS snapshot_group FROM sys_outbox
+						WHERE instance = $1 AND status = 'dead' ORDER BY seq LIMIT 250`,
 					params: [instance]
 				}),
-			retire: Effect.fn('Syncs.retire')(function* (instance: string, id: string, actor: string) {
+			retire: Effect.fn('Syncs.retire')(function* (instance: string, id: string | readonly string[], actor: string) {
 				const now = iso(yield* Clock.currentTimeMillis),
 					c = new Chain();
 				capturePiece(c,
@@ -321,7 +323,7 @@ export const SyncsLive = Layer.effect(
 					`UPDATE sys_outbox SET status = 'skipped',
 					error = coalesce(error, '{}'::jsonb) || jsonb_build_object('retired', jsonb_build_object(
 						'at', ${c.p(now)}::text, 'by', ${c.p(actor)}::text))
-					WHERE instance = ${c.p(instance)} AND id::text = ${c.p(id)} AND status = 'dead'`,
+					WHERE instance = ${c.p(instance)} AND id::text IN (SELECT jsonb_array_elements_text(${c.p(typeof id === 'string' ? [id] : id)}::jsonb)) AND status = 'dead'`,
 					{ returning: 'sys_outbox.id, sys_outbox.key' }
 				);
 				c.cte('sends_skipped', `SELECT * FROM ${messagePiece(c, `UPDATE sys_message SET status = 'skipped', error = 'The source write was retired.'

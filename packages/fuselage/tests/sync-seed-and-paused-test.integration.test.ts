@@ -197,6 +197,40 @@ describe('cutover SYNC_SEED and paused Syncs.test', () => {
 				})
 			)
 	);
+	it.live('unbound initialization skips mapped snapshots, seeds missing rows and still delivers later edits', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const orders = manifest.exposures['orders'];
+				if (!orders) throw new Error('Missing orders');
+				const context = yield* Layer.build(TestWorkspace.layer({
+					manifest: { ...manifest, exposures: { ...manifest.exposures, orders: { ...orders,
+						syncs: { erp: { with: 'erp', policies: ['erp_sync'], read: true, write: true, initialize: 'unbound' } }
+					} } },
+					guest: yield* program(guestSource),
+					seed: { sys_integration: [{ id: 'erp', integration: 'erp', name: 'ERP', active: true }] }
+				}));
+				const t = Context.get(context, TestWorkspace);
+				const admin = yield* t.as(t.admin);
+				const mapped = new_id('orders'), missing = new_id('orders');
+				yield* admin.act(untyped({ 'orders.create': [{ id: mapped, code: 'SO-1' }, { id: missing, code: 'SO-2' }] }));
+				yield* t.db.write({ text: 'DELETE FROM sys_outbox', params: [] });
+				yield* t.db.write({ text: `INSERT INTO sys_sync_row (id, sync, instance, partition, remote_id, record, cycle, acked_revision)
+						SELECT uuidv7(), 'orders.sync.erp', 'erp', '', code, id::text, 1, revision FROM orders WHERE code='SO-1'`,params: [] });
+				yield* t.db.write({ text: "UPDATE orders SET code='UPGRADED' WHERE code='SO-1'", params: [] });
+				yield* Context.get(context, Runs).boot();
+				const [run] = yield* t.db.rows(Schema.Struct({ id: Schema.String, input: Schema.Json }), {
+					text: "SELECT id, input FROM sys_run WHERE automation = 'sync.backfill'", params: []
+				});
+				const handler = yield* Context.get(context, RunHandlers).handler('sync.backfill');
+				if (Option.isNone(handler) || !run) throw new Error('No backfill to run');
+				yield* handler.value(run.input, { id: run.id, starter: null });
+				const queued = () => t.db.rows(Schema.Struct({ record: Schema.String }), { text: 'SELECT record FROM sys_outbox ORDER BY seq', params: [] });
+				expect(yield* queued()).toEqual([{record:missing}]);
+				yield* admin.act(untyped({ 'orders.update': [{ target: { id: mapped, revision: 2 }, set: { code: 'EDITED' } }] }));
+				expect(yield* queued()).toEqual([{record:missing},{record:mapped}]);
+			})
+		)
+	);
 	it.live('a connection initializing sends an edit it never sent, and no rollup', () =>
 		Effect.scoped(
 			Effect.gen(function* () {

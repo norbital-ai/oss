@@ -583,7 +583,7 @@ export type ShellApi = {
 	instance_sync_health(instance: string): Call<InstanceSyncHealth>;
 	replay_instance_sync(instance: string, ids?: readonly string[]): Call<typeof SyncReplayAnswer.Type>;
 	instance_sync_dead_letters(instance: string): Call<readonly SyncDeadLetter[]>;
-	retire_instance_sync(instance: string, id: string): Call<typeof SyncRetireAnswer.Type>;
+	retire_instance_sync(instance: string, id: string | readonly string[]): Call<typeof SyncRetireAnswer.Type>;
 	logs(query: LogQuery): Call<readonly LogRow[]>;
 	/** Administrator-only server filtering over the host's separate audit store. */
 	audit(query: AuditQuery): Call<AuditPage>;
