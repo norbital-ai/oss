@@ -224,15 +224,16 @@ export function observe_once<A, E>(
 	}, options);
 }
 
-/** Discriminated lifecycle phase of a reactive query: initial (with optional seed), success, or failure (retaining the last good value if any). */
+/** Discriminated lifecycle phase of a reactive query: first load, refreshing a seed, success, or failure retaining the last good value if any. */
 export type ReactiveQueryPhase<A, E> =
-	| { readonly status: 'initial'; readonly value: Option.Option<A> }
+	| { readonly status: 'initial' }
+	| { readonly status: 'refreshing'; readonly value: A }
 	| { readonly status: 'success'; readonly value: A }
 	| { readonly status: 'failure'; readonly error: E; readonly previous: Option.Option<A> };
 
 /**
  * A query's component reads subscribe; its Promise and Effect edges read once outside component reactivity.
- * Bind the returned handle in `<script>` (or `$derived`) and read `.current` / `.loading` / `.error` in markup;
+ * Bind the returned handle in `<script>` (or `$derived`) and match `.state.status` in markup;
  * avoid calling the query factory inline inside `{#await ...}` or markup expressions.
  */
 export function reactive_query<A, E>(
@@ -240,25 +241,24 @@ export function reactive_query<A, E>(
 	stream: Stream.Stream<Result.Result<A, E>>,
 	initial = Option.none<A>()
 ) {
-	let phase: ReactiveQueryPhase<A, E> = { status: 'initial', value: initial };
+	let phase: ReactiveQueryPhase<A, E> = Option.isSome(initial)
+		? { status: 'refreshing', value: initial.value }
+		: { status: 'initial' };
+	const retained = (): Option.Option<A> =>
+		phase.status === 'failure' ? phase.previous
+		: phase.status === 'initial' ? Option.none() : Option.some(phase.value);
 	let gettersRead = false;
 	const waiting = new Set<{ resolve(value: A): void; reject(error: E): void }>();
 	const track = createSubscriber((update) => {
 		const fiber = forked(
 			Stream.runForEach(stream, (answer) =>
 				Effect.sync(() => {
-					const first = phase.status === 'initial';
-					const previous =
-						phase.status === 'success'
-							? Option.some(phase.value)
-							: phase.status === 'failure'
-								? phase.previous
-								: phase.value;
+					const first = phase.status === 'initial' || phase.status === 'refreshing';
 					if (Result.isSuccess(answer)) {
 						phase = { status: 'success', value: fresh(answer.success) };
 						for (const waiter of waiting) waiter.resolve(answer.success);
 					} else {
-						phase = { status: 'failure', error: answer.failure, previous };
+						phase = { status: 'failure', error: answer.failure, previous: retained() };
 						for (const waiter of waiting) waiter.reject(answer.failure);
 					}
 					waiting.clear();
@@ -280,14 +280,12 @@ export function reactive_query<A, E>(
 		get current() {
 			gettersRead = true;
 			track();
-			return phase.status === 'success'
-				? phase.value
-				: Option.getOrUndefined(phase.status === 'failure' ? phase.previous : phase.value);
+			return phase.status === 'initial' ? undefined : phase.status === 'failure' ? Option.getOrUndefined(phase.previous) : phase.value;
 		},
 		get loading() {
 			gettersRead = true;
 			track();
-			return phase.status === 'initial' && Option.isNone(phase.value);
+			return phase.status === 'initial';
 		},
 		get error() {
 			gettersRead = true;
@@ -302,11 +300,9 @@ export function reactive_query<A, E>(
 					? run(effect)
 					: phase.status === 'failure'
 						? Promise.reject<A>(phase.error)
-						: phase.status === 'success'
+						: phase.status !== 'initial'
 							? Promise.resolve(phase.value)
-							: Option.isSome(phase.value)
-								? Promise.resolve(phase.value.value)
-								: new Promise<A>((resolve, reject) => waiting.add({ resolve, reject }));
+							: new Promise<A>((resolve, reject) => waiting.add({ resolve, reject }));
 				return promise.then(onfulfilled, onrejected);
 			};
 		}

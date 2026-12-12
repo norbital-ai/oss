@@ -170,6 +170,8 @@ export const UI_TEXT = {
 	schemaValues: 'Allowed values',
 	schemaHelp: 'Description',
 	schemaValue: 'Value',
+	noValuesSet: 'No values set',
+	noItemsAdded: 'No items added',
 	moreTabs: 'More',
 	additionalProperties: 'Additional properties',
 	addProperty: 'Add property',

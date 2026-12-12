@@ -56,8 +56,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		/** Pure draft rules, shared with the model's guarded write. */
 		validate?: FormProps<C>['validate'];
 		/**
-		 * Generated view (read, edit, create): the fields grouped into collapsible `Section`s, in order; fields no section
-		 * lists follow in one untitled, always-open group. Titles and summaries arrive translated.
+		 * Generated view (read, edit, create): unassigned fields lead in one untitled, always-open group.
+		 * Declared `Section`s follow in their authored order. Titles and summaries arrive translated.
 		 */
 		sections?: readonly RecordSection[];
 		/** Generated view: a field's own editor by name, in place of its kind's (`Field editor`). */
@@ -141,6 +141,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	// the record/approval toggle for native proposals and the history scrubber: a past revision shows
 	// read-only in the body. Without a body it renders the model's `+representation.svelte` or the generated view.
 	import Icon from '@iconify/svelte';
+	import { reset_inset } from '../layout/inset.svelte.js';
 	import { getContext, onDestroy, setContext, untrack } from 'svelte';
 	import Badge from '../primitives/badge/badge.svelte';
 	import Tooltip from '../primitives/tooltip/tooltip.svelte';
@@ -306,6 +307,9 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	const inside = $derived(parent?.of);
 	const nested = parent !== undefined;
 	const framed = !nested;
+	// The record frame shares its host's edge. Its tab strip and panels must line up
+	// with the header and footer, even when there is no surrounding Bound.
+	if (framed) reset_inset(true);
 	const sameRecord = $derived(inside === of && parent?.id === id);
 	// A representation can decorate its record, but the outer shell always owns the bounded native frame.
 	let decorations = $state.raw<readonly Decoration[]>([]);
@@ -1960,7 +1964,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 
 {#if framed}
 	<article
-		class={['flex h-full min-h-0 min-w-0 flex-col gap-3 overflow-hidden', !sheetCreate && '@container']}
+		class={['flex h-full min-h-0 min-w-0 flex-col gap-1.5 overflow-hidden md:gap-3', !sheetCreate && '@container']}
 		data-view="record"
 		use:contentMotion
 		data-model={of}
@@ -2000,7 +2004,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			{:else}{@render content()}{/if}
 		</fieldset>
 		<footer
-			class="flex min-h-12 shrink-0 flex-wrap items-center justify-end gap-2 border-t pt-3"
+			class="flex min-h-11 shrink-0 flex-wrap items-center justify-end gap-2 border-t pt-1 md:min-h-12 md:pt-3"
 			data-record-foot
 		>
 			<fieldset disabled={viewing !== null || shownPast !== null} class="contents">

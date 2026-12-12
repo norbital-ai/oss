@@ -7,17 +7,17 @@ A small label tag in a colour variant.
 
 	// Extended badge variants with additional options.
 	export const badge_variants = tv({
-		base: 'focus:ring-ring focus:ring-offset-background inline-flex max-w-full items-center overflow-hidden rounded-badge whitespace-nowrap border px-2 py-0.5 text-xs leading-4 font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2',
+		base: 'focus:ring-ring focus:ring-offset-background inline-flex max-w-full items-center gap-1 overflow-hidden rounded-badge whitespace-nowrap border px-2 py-0.5 text-xs leading-4 font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2',
 		variants: {
 			variant: {
-				default: 'bg-brand-muted text-brand-text hover:bg-brand/15 border-brand/20',
-				brand: 'bg-brand-muted text-brand-text hover:bg-brand/15 border-brand/20',
-				outline: 'border-border text-muted-foreground hover:bg-accent hover:text-accent-foreground',
+				default: 'bg-brand-muted text-brand-text hover:[&:any-link]:bg-brand/15 border-brand/20',
+				brand: 'bg-brand-muted text-brand-text hover:[&:any-link]:bg-brand/15 border-brand/20',
+				outline: 'border-border text-muted-foreground hover:[&:any-link]:bg-accent hover:[&:any-link]:text-accent-foreground',
 				destructive:
-					'bg-destructive text-destructive-foreground hover:bg-destructive/80 border-destructive',
-				info: 'bg-info text-info-foreground hover:bg-info/80 border-info',
-				success: 'bg-success text-success-foreground hover:bg-success/80 border-success',
-				warning: 'bg-warning text-warning-foreground hover:bg-warning/80 border-warning'
+					'bg-destructive text-destructive-foreground hover:[&:any-link]:bg-destructive/80 border-destructive',
+				info: 'bg-info text-info-foreground hover:[&:any-link]:bg-info/80 border-info',
+				success: 'bg-success text-success-foreground hover:[&:any-link]:bg-success/80 border-success',
+				warning: 'bg-warning text-warning-foreground hover:[&:any-link]:bg-warning/80 border-warning'
 			}
 		},
 		defaultVariants: {

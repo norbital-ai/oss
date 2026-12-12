@@ -293,7 +293,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 	{@const label = isMultiple(props)
 		? selectionText
 		: (current?.label ?? display ?? (isSingle(props) ? (props.value ?? '') : ''))}
-	<CopyText {id} text={label}>
+	<CopyText tap_to_copy {id} text={label}>
 		{#if label === ''}<span class="text-muted-foreground">{t('none')}</span>{:else}{label}{/if}
 	</CopyText>
 {:else}

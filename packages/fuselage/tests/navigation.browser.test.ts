@@ -105,7 +105,29 @@ it('account menu renders the multi-language Globe picker for declared languages 
 		const langButton = page.getByRole('button', { name: 'Switch language' });
 		await expect.element(langButton).toBeVisible();
 		await expect.element(langButton).toHaveTextContent('LanguageEnglish');
-		await langButton.click();
+		const menu = langButton.element().closest('[data-slot="popover-content"]');
+		if (!(menu instanceof HTMLElement)) throw new Error('Missing account popover');
+		await Promise.all(menu.getAnimations().map((animation) => animation.finished));
+		const bottom = menu.getBoundingClientRect().bottom;
+		const positions: number[] = [];
+		// A resizing menu must stay anchored in every painted frame, including the first.
+		const observer = new ResizeObserver(() => {
+			positions.push(menu.getBoundingClientRect().bottom);
+		});
+		observer.observe(menu);
+		try {
+			for (const expanded of [true, false, true]) {
+				await langButton.click();
+				await expect.element(langButton).toHaveAttribute('aria-expanded', String(expanded));
+				await Promise.allSettled(menu.getAnimations({ subtree: true }).map((a) => a.finished));
+				await new Promise(requestAnimationFrame);
+				expect(menu.isConnected && menu.dataset.state === 'open').toBe(true);
+			}
+		} finally {
+			observer.disconnect();
+		}
+		expect(positions.length).toBeGreaterThan(0);
+		expect(Math.max(...positions.map((y) => Math.abs(y - bottom)))).toBeLessThanOrEqual(1);
 
 		await expect.element(page.getByRole('radio', { name: 'English' })).toHaveAttribute('aria-checked', 'true');
 		await expect.element(page.getByRole('radio', { name: '中文' })).toHaveAttribute('aria-checked', 'false');

@@ -248,17 +248,17 @@ reason and confirm.
 			</div>
 		{/if}
 
-		<ol class="flex overflow-x-auto pb-1" data-view="approval-timeline">
+		<ol class="flex overflow-x-auto pb-1 max-md:snap-x max-md:snap-proximity max-md:[&>li]:snap-start" data-view="approval-timeline">
 			{#each steps as node, i (node.key)}
 				{@const last = i === steps.length - 1}
 				<li
-					class="relative flex min-w-24 flex-1 flex-col items-center gap-1 px-1 text-center"
+					class="relative flex min-w-24 flex-1 flex-col items-center gap-1 px-1 text-center pointer-coarse:gap-0"
 					data-step={node.key}
 					data-look={node.look}
 				>
 					{#if !last}<span
 							class={[
-								'absolute top-3.5 left-1/2 h-0.5 w-full',
+								'absolute top-3.5 left-1/2 h-0.5 w-full -translate-y-1/2 @max-sm:top-5.5 pointer-coarse:top-5.5',
 								node.look === 'done' && steps[i + 1]?.look !== 'later' ? 'bg-success' : 'bg-border'
 							]}
 							aria-hidden="true"
@@ -275,9 +275,7 @@ reason and confirm.
 							close_delay={150}
 							aria-label={`${node.label}: ${lookText(node.look)}`}
 							data-node={node.look}
-							class="focus-visible:ring-ring/40 relative z-10 grid size-7 shrink-0 place-items-center rounded-full border-2 focus-visible:ring-2 focus-visible:outline-none @max-sm:size-11 {NODE[
-								node.look
-							]}"
+							class="focus-visible:ring-ring/40 relative z-10 grid size-7 shrink-0 place-items-center rounded-full focus-visible:ring-2 focus-visible:outline-none @max-sm:size-11 pointer-coarse:size-11"
 							onpointerdown={() => {
 								pointing = true;
 							}}
@@ -292,6 +290,7 @@ reason and confirm.
 								if (shown === node.key) shown = null;
 							}}
 						>
+							<span class="relative grid size-6 place-items-center rounded-full border-2 {NODE[node.look]}" data-step-marker>
 							{#if node.look === 'active'}<span
 									class="bg-brand/30 absolute inset-0 animate-ping rounded-full motion-reduce:animate-none"
 									aria-hidden="true"
@@ -300,6 +299,7 @@ reason and confirm.
 										name={g}
 										class="size-3.5"
 									/>{/if}{/if}
+							</span>
 						</Popover.Trigger>
 						<Popover.Content
 							on_open_auto_focus={(e) => e.preventDefault()}

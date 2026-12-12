@@ -2,6 +2,7 @@ import { committed, single_act } from './act-envelope.ts';
 import './dom.ts';
 import assert from 'node:assert/strict';
 import { afterEach, it } from '@effect/vitest';
+import { coarsePointer, narrowViewport } from '../src/primitives/utils.ts';
 import { Effect } from 'effect';
 import { vi } from 'vitest';
 import type { Value } from '@norbital-ai/store/kind';
@@ -452,5 +453,33 @@ it.live('a read-only catalogue cannot offer deletion even when the view requests
 		assert.equal(target.querySelector('[data-select-row]'), null);
 		assert.equal(document.querySelector('[data-menu-item=delete]'), null);
 		assert.deepEqual(acts, []);
+	})
+);
+
+it.live('a phone can select from the card menu, then tap checkboxes without dragging', () =>
+	browser(async () => {
+		vi.spyOn(coarsePointer, 'current', 'get').mockReturnValue(true);
+		vi.spyOn(narrowViewport, 'current', 'get').mockReturnValue(true);
+		const { target } = await show({ lanes: ['todo', 'done'], toolbar: { delete: true } });
+		assert.equal(target.querySelectorAll('[data-lane]:not([inert])').length, 1);
+		assert.equal(target.querySelectorAll('[data-lane-reel] > [data-lane]').length, 2);
+		assert.equal(card(target, 'a').getAttribute('draggable'), null);
+		assert.equal(card(target, 'a').querySelector('[data-select-row]'), null);
+		element<HTMLButtonElement>(target, '[data-card-move]').click();
+		await settle();
+		const select = Array.from(document.querySelectorAll('button')).find((button) => button.textContent.trim() === 'Select');
+		assert.ok(select);
+		select.click();
+		await settle();
+		assert.equal(card(target, 'a').getAttribute('data-selected'), 'true');
+		element<HTMLButtonElement>(card(target, 'a'), '[data-select-row]').click();
+		await settle();
+		assert.equal(card(target, 'a').getAttribute('data-selected'), null);
+		element<HTMLButtonElement>(target, '[data-lane] [role=combobox]').click();
+		await settle();
+		element<HTMLButtonElement>(document, '[data-value=\'"done"\'] button').click();
+		await settle();
+		assert.ok(card(target, 'c').closest('[data-lane]:not([inert])'));
+		assert.ok(card(target, 'a').closest('[data-lane][inert]'));
 	})
 );

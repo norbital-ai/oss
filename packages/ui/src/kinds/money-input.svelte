@@ -120,6 +120,7 @@ the currency's minor digits once the box loses focus. Kept as its exact decimal 
 	<CopyText {id} text={read} class="tabular-nums" />
 {:else}
 	<div
+		data-money-input
 		class={cn(
 			CONTROL,
 			'relative flex items-center gap-0 px-0 font-normal focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 focus-within:ring-inset',

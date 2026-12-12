@@ -68,7 +68,7 @@ scroll owner scrolls when boxes do not fit) or `size="fill"` (the space left in 
 	this={as}
 	bind:this={ref}
 	class={cn(
-		'flex min-w-0',
+		'flex min-w-0 max-w-full',
 		reverse ? 'flex-col-reverse' : 'flex-col',
 		GAP_CLASSES[gap],
 		ALIGN_CLASSES[align],

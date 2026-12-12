@@ -518,8 +518,8 @@
 			void tick().then(() => roving.focus(first));
 		}}
 	>
-		<div class="flex shrink-0 flex-nowrap items-center gap-1.5 border-b px-3 py-2">
-			<p class="shrink-0 text-xs font-medium">
+		<div class="flex shrink-0 flex-wrap items-center gap-1.5 border-b px-3 py-2">
+			<p class="shrink-0 text-xs font-medium max-md:basis-full pointer-coarse:basis-full">
 				{t('Notifications')}<span
 					class="ml-1 inline-block min-w-[2ch] font-normal text-muted-foreground tabular-nums"
 					>{unread > 0 ? unread : ''}</span
@@ -527,7 +527,7 @@
 			</p>
 			<SegmentedControl
 				label={t('Show notifications')}
-				class="flex-nowrap [&_button]:h-6 [&_button]:gap-1 [&_button]:px-1.5 [&_button]:text-tiny"
+				class="flex-nowrap md:[&_button]:h-6 md:[&_button]:gap-1 md:[&_button]:px-1.5 md:[&_button]:text-tiny"
 				options={[
 					{ value: 'all', label: t('All') },
 					{ value: 'app', label: t('Business'), ...countOf('app') },

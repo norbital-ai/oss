@@ -1,6 +1,6 @@
 {
 	"name": "@norbital-ai/oss",
-	"version": "0.0.45",
+	"version": "0.0.46",
 	"private": true,
 	"type": "module",
 	"packageManager": "bun@1.4.1",
@@ -31,7 +31,7 @@
 		"lint": "turbo lint --concurrency=1 && node packages/fuselage-cli/src/test/lint.ts packages scripts services/convert/src && bun run --cwd services/convert lint",
 		"packages:build": "turbo run build --filter=@norbital-ai/ui...",
 		"publication:check": "node scripts/validate-package-publication.ts",
-		"test": "NODE_OPTIONS=\"--no-experimental-webstorage --expose-gc\" vitest run",
+		"test": "NODE_OPTIONS=\"$NODE_OPTIONS --no-experimental-webstorage --expose-gc\" node --import=./packages/fuselage-cli/test-offline.mjs ./node_modules/vitest/vitest.mjs run",
 		"types:compat": "turbo run types:compat --filter=@norbital-ai/fuselage"
 	},
 	"devDependencies": {

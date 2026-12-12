@@ -1200,7 +1200,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 			class="structured-empty text-xs text-muted-foreground"
 			class:structured-card={depth === 0 && frame}
 		>
-			{currentMode === 'diff' ? 'No changes' : 'Empty object'}
+			{currentMode === 'diff' ? 'No changes' : t('noValuesSet')}
 		</p>{/if}
 	{#if !locked && !objectKind && spec.additionalProperties !== false}
 		<details
@@ -1286,7 +1286,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 					row_trailing={locked ? undefined : trailing}
 				/>
 			{:else}<p class="structured-empty text-xs text-muted-foreground">
-					{currentMode === 'diff' && changes_only ? 'No changes' : 'Empty array'}
+					{currentMode === 'diff' ? (changes_only ? 'No changes' : 'Empty array') : t('noItemsAdded')}
 				</p>{/if}
 			{@render rest(visiblePairs.length)}
 		</div>
@@ -1475,7 +1475,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 					Object.fromEntries(
 						Object.entries(kind.fields).map(([key, child]) => [key, initial(child)])
 					)
-				)}>{t('add')}</Button
+				)}>{t('add')}{heading ? ` ${heading}` : ''}</Button
 		>
 	{:else if layout === 'array' && locked && currentMode === 'view' && scalarList(value)}
 		<span class="flex min-w-0 flex-wrap gap-1" data-structured-chips>
@@ -1919,8 +1919,8 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 		background: transparent;
 	}
 	/* a chip and a list's cell are marks, not fields: no copy button to widen them or to scroll a clipped line to */
-	[data-structured-chips] :global([data-readonly] button),
-	.structured-data :global(td [data-readonly] button) {
+	[data-structured-chips] :global([data-readonly] button:not([data-copy-value])),
+	.structured-data :global(td [data-readonly] button:not([data-copy-value])) {
 		display: none;
 	}
 	.structured-boolean {
@@ -1961,7 +1961,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 	.structured-diff :global([data-readonly]) {
 		color: inherit;
 	}
-	.structured-diff :global([data-readonly] button) {
+	.structured-diff :global([data-readonly] button:not([data-copy-value])) {
 		display: none;
 	}
 	.structured-diff > del :global(span) {

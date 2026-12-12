@@ -77,7 +77,7 @@
 	</span>
 {/snippet}
 
-<div class={rail ? 'grid min-w-0 gap-1' : on_remove !== undefined ? 'flex min-w-0 flex-nowrap gap-2 overflow-x-auto py-2' : 'mt-2 flex min-w-0 max-w-full flex-wrap items-start gap-2'} data-attachments>
+<div class={rail ? 'grid min-w-0 gap-1' : on_remove !== undefined ? 'flex min-w-0 flex-nowrap gap-2 overflow-x-auto py-2 max-md:snap-x max-md:snap-proximity max-md:[&>*]:snap-start' : 'mt-2 flex min-w-0 max-w-full flex-wrap items-start gap-2'} data-attachments>
 	{#each files as file (file)}
 		{@const url = href(file)}
 		{@const image = mime(file).startsWith('image/')}

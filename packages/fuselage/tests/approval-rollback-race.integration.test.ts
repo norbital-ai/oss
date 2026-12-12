@@ -19,7 +19,8 @@ const TEAMS = { requesters: { policies: ['requester'] }, reviewers: { policies: 
 
 const recordId = '0199a000-0000-7000-8000-000000000001',
 	requesterId = '0199a000-0000-7000-8000-000000000002',
-	reviewerId = '0199a000-0000-7000-8000-000000000003';
+	reviewerId = '0199a000-0000-7000-8000-000000000003',
+	secondId = '0199a000-0000-7000-8000-000000000004';
 const manifest: EngineManifest = {
 	...base,
 	models: {
@@ -45,7 +46,7 @@ const manifest: EngineManifest = {
 			description: 'Reviews and edits changes',
 			grants: { documents: { outputs: { default: {} }, update: {} } }
 		}
-	},
+	}
 };
 const guest = program(`export default { policy: { requester: { grants: { documents: {
 	update: { verdict: function* (changes, ctx) { return ctx.approve({ steps: [{ name: 'Review', teams: ['reviewers'] }] }); } }
@@ -100,8 +101,8 @@ it.live('rejection conflicts when the record or approval changes before the deci
 			yield* t.db.write({ text: teams_sql(TEAMS), params: [] });
 			yield* t.db.write({
 				text: `INSERT INTO sys_user (id, name, kind, team) VALUES
-	($1, 'Requester', 'staff', 'requesters'), ($2, 'Reviewer', 'staff', 'reviewers')`,
-				params: [requesterId, reviewerId]
+	($1, 'Requester', 'staff', 'requesters'), ($2, 'Reviewer', 'staff', 'reviewers'), ($3, 'Second', 'staff', 'reviewers')`,
+				params: [requesterId, reviewerId, secondId]
 			});
 			const authority = (id: string, team: string, policy: string) =>
 				compile_authority(
@@ -110,21 +111,24 @@ it.live('rejection conflicts when the record or approval changes before the deci
 					id
 				);
 			const requester = yield* authority(requesterId, 'requesters', 'requester'),
-				reviewer = yield* authority(reviewerId, 'reviewers', 'reviewer');
+				reviewer = yield* authority(reviewerId, 'reviewers', 'reviewer'),
+				second = yield* authority(secondId, 'reviewers', 'reviewer');
 			const update = (title: string, revision: number, as: Authority) => {
 				const key = randomUUID(),
 					now = t.clock.now();
-				return writes.acts(one_act({
-					model: 'documents',
-					verb: 'update',
-					input: [{ target: recordId, set: { title } }],
-					observed: { [recordId]: revision },
-					authority: as,
-					key,
-					issuedAt: now,
-					invocationId: key,
-					bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
-				}));
+				return writes.acts(
+					one_act({
+						model: 'documents',
+						verb: 'update',
+						input: [{ target: recordId, set: { title } }],
+						observed: { [recordId]: revision },
+						authority: as,
+						key,
+						issuedAt: now,
+						invocationId: key,
+						bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
+					})
+				);
 			};
 			const row = () =>
 				t.db.rows(Schema.Struct({ title: Schema.String, revision: Schema.Number }), {
@@ -166,7 +170,12 @@ it.live('rejection conflicts when the record or approval changes before the deci
 			assert.equal((yield* Fiber.join(rejecting)).kind, 'conflict');
 			assert.deepEqual(yield* request(), pending);
 			assert.deepEqual(yield* row(), [{ title: 'C', revision: 4 }]);
-			assert.deepEqual(yield* reject(), { kind: 'decided', request_id, status: 'Rejected', skipped: [] });
+			assert.deepEqual(yield* reject(), {
+				kind: 'decided',
+				request_id,
+				status: 'Rejected',
+				skipped: []
+			});
 			assert.deepEqual(yield* row(), [{ title: 'A', revision: 5 }]);
 			assert.deepEqual(yield* request(), [{ state: 'Rejected', step: 0, moves: 2 }]);
 
@@ -197,12 +206,15 @@ it.live('rejection conflicts when the record or approval changes before the deci
 				})
 				.pipe(Effect.forkScoped);
 			yield* Deferred.await(paused);
-			assert.deepEqual(yield* approvals.decide({ ...decision, decision: 'approve' }), {
-				kind: 'decided',
-				request_id: submitted.request_id,
-				status: 'Approved',
-				skipped: []
-			});
+			assert.deepEqual(
+				yield* approvals.decide({ ...decision, authority: second, decision: 'approve' }),
+				{
+					kind: 'decided',
+					request_id: submitted.request_id,
+					status: 'Approved',
+					skipped: []
+				}
+			);
 			yield* Deferred.succeed(resume, undefined);
 			assert.equal((yield* Fiber.join(rejected)).kind, 'conflict');
 			assert.deepEqual(yield* row(), [{ title: 'D', revision: 6 }]);

@@ -15,7 +15,7 @@ export type StudioProps = {
 	readonly surface: string;
 	/** Opaque sub-path under the surface (e.g. `''`, `'live'`, `'reviews/14'`). */
 	readonly path: string;
-	/** Navigates within the workspace shell (e.g. `'/studio'`, `'/improvements/reviews/14'`). */
+	/** Navigates within the workspace shell (e.g. `'/studio'`, `'/studio/change/14'`). */
 	readonly on_navigate: (href: string) => void;
 	/** The file the URL names. */
 	readonly file: string | null;

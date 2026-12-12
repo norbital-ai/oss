@@ -5,10 +5,11 @@ import type { Authority } from '../../engine/contracts.ts';
 import type { TenantDbShape } from '../../engine/db/tenant-db.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { NoticeRow } from '../../protocol/schema.ts';
-import { inboxRequests, inboxSql, type InboxRequest } from '../../engine/approvals/inbox.ts';
+import { inboxSql, visibleRequests, type InboxRequest } from '../../engine/approvals/inbox.ts';
 export type { InboxRequest } from '../../engine/approvals/inbox.ts';
 
 import { INBOX_LIMIT, syncNoticeReader } from '../../engine/notifications/rows.ts';
+
 const Rows = Schema.Struct({
 	notices: Schema.Array(NoticeRow),
 	count: Schema.Array(Schema.Struct({ unread: Schema.Number }))
@@ -30,6 +31,7 @@ export const inboxReads = (auth: Authority, member: string) => [
 ];
 /** The inbox from what `inboxReads` answered, in their order. */
 export const inboxOf = (
+	db: TenantDbShape,
 	auth: Authority,
 	[open, notes, count]: Effect.Success<ReturnType<TenantDbShape['read']>>,
 	readNotice: (row: NoticeRow) => NoticeRow = syncNoticeReader()
@@ -39,15 +41,15 @@ export const inboxOf = (
 		count: count?.rows ?? []
 	}).pipe(
 		Effect.mapError((e) => FuselageError.make('internal', 'decode', String(e))),
-		Effect.map((rows) => ({
-			requests: inboxRequests(open?.rows ?? [], auth),
+		Effect.flatMap((rows) => Effect.map(visibleRequests(db, auth, open?.rows ?? []), (requests) => ({
+			requests,
 			unread: rows.count[0]?.unread ?? 0,
 			notices: rows.notices.map(readNotice)
-		}))
+		})))
 	);
 
 export const inbox = Effect.fn('shell.inbox')(function* (db: TenantDbShape, auth: Authority, readNotice: (row: NoticeRow) => NoticeRow = syncNoticeReader()) {
 	const a = auth.actor;
 	if (a.kind !== 'member' || a.external) return { requests: [], notices: [], unread: 0 };
-	return yield* inboxOf(auth, yield* db.read(inboxReads(auth, a.id)), readNotice);
+	return yield* inboxOf(db, auth, yield* db.read(inboxReads(auth, a.id)), readNotice);
 });

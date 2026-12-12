@@ -59,12 +59,12 @@
 
 	/* Layer 1 ▸ Raw Primitives */
 	--p-sand-0: #ffffff;
-	--p-sand-50: #fafaf8;
-	--p-sand-100: #efeee9;
-	--p-sand-150: #eae8e2;
-	--p-sand-200: #e3e1da;
-	--p-sand-250: #dad8d0;
-	--p-sand-600: #63615b;
+	--p-sand-50: #fdfdfc;
+	--p-sand-100: #fafaf9;
+	--p-sand-150: #f4f4f3;
+	--p-sand-200: #efefee;
+	--p-sand-250: #e9e9e8;
+	--p-sand-600: #60615f;
 	--p-sand-900: #181816;
 
 	--p-ink-0: #ffffff;
@@ -96,10 +96,10 @@
 	--size-narrow: 48rem;
 	--measure: 70ch;
 
-	/* Layer 2 ▸ Semantic Roles (Light — warm cream instrument) */
-	--background: var(--p-sand-100);
+	/* Layer 2 ▸ Semantic Roles (Light — paper) */
+	--background: var(--p-sand-50);
 	--foreground: var(--p-sand-900);
-	--card: var(--p-sand-50);
+	--card: var(--p-sand-0);
 	--card-foreground: var(--p-sand-900);
 	--popover: var(--p-sand-0);
 	--popover-foreground: var(--p-sand-900);
@@ -119,22 +119,22 @@
 	--info-foreground: oklch(0.99 0 0);
 	--warning: oklch(0.75 0.12 80);
 	--warning-foreground: oklch(0.3 0.05 80);
-	--border: oklab(0.205 0.001 0.005 / 0.085);
+	--border: oklab(0.205 0.001 0.005 / 0.1);
 	--input: oklab(0.205 0.001 0.005 / 0.14);
-	--ring: var(--brand-500);
+	--ring: var(--brand-text);
 	--chart-1: oklch(0.646 0.222 41.116);
 	--chart-2: oklch(0.6 0.118 184.704);
 	--chart-3: oklch(0.398 0.07 227.392);
 	--chart-4: oklch(0.828 0.189 84.429);
 	--chart-5: oklch(0.769 0.188 70.08);
-	--sidebar: var(--p-sand-50);
+	--sidebar: var(--p-sand-100);
 	--sidebar-foreground: var(--p-sand-900);
 	--sidebar-primary: var(--p-sand-900);
 	--sidebar-primary-foreground: var(--p-sand-50);
-	--sidebar-accent: var(--p-sand-150);
+	--sidebar-accent: var(--p-sand-200);
 	--sidebar-accent-foreground: var(--p-sand-900);
 	--sidebar-border: oklab(0.205 0.001 0.005 / 0.09);
-	--sidebar-ring: var(--brand-500);
+	--sidebar-ring: var(--ring);
 
 	/* Semantic surfaces, content hierarchy, borders & interactive states */
 	--surface-canvas: var(--background);
@@ -142,11 +142,11 @@
 	--surface-popover: var(--popover);
 	--surface-muted: var(--muted);
 	--surface-subtle: color-mix(in oklab, var(--muted) 65%, var(--card));
-	--surface-track: color-mix(in oklab, var(--foreground) 8%, transparent);
+	--surface-track: var(--secondary);
 	--surface-active: var(--popover);
 	--surface-hover: color-mix(in oklab, var(--foreground) 4%, transparent);
-	--surface-input: var(--background);
-	--surface-lane: color-mix(in oklab, var(--muted) 70%, transparent);
+	--surface-input: var(--card);
+	--surface-lane: var(--muted);
 	--surface-raised: var(--popover);
 	--surface-table-header: var(--card);
 	--surface-weekend: var(--muted);
@@ -154,12 +154,12 @@
 	--surface-scrim: var(--p-ink-900);
 	--content-primary: var(--foreground);
 	--content-secondary: var(--muted-foreground);
-	--content-tertiary: color-mix(in oklab, var(--muted-foreground) 72%, transparent);
+	--content-tertiary: color-mix(in oklab, var(--muted-foreground) 94%, var(--background));
 	--border-subtle: color-mix(in oklab, var(--border) 70%, transparent);
 	--border-control: var(--input);
 	--border-active: var(--border);
-	--border-lane: var(--border);
-	--shadow-active: none;
+	--border-lane: transparent;
+	--shadow-active: 0 1px 2px rgb(24 24 22 / 0.08);
 	--ring-destructive: color-mix(in oklab, var(--destructive) 20%, transparent);
 
 	/* Semantic status tones (auto light/dark contrast, zero dark: classes) */
@@ -277,7 +277,7 @@
 		1
 	);
 	/* Touch density: a phone thumb needs 44px; the tokens flip under (pointer: coarse) below. */
-	--hit-target: 0;
+	--hit-target: 0px;
 }
 
 @media (pointer: coarse) {
@@ -328,6 +328,7 @@
 	--sidebar-ring: var(--brand);
 
 	/* Semantic surfaces, borders & interactive states (Dark overrides) */
+	--surface-track: color-mix(in oklab, var(--foreground) 8%, transparent);
 	--surface-active: var(--background);
 	--surface-input: color-mix(in oklab, var(--input) 30%, transparent);
 	--surface-lane: color-mix(in oklab, var(--muted) 40%, transparent);
@@ -336,7 +337,6 @@
 	--surface-weekend: color-mix(in oklab, var(--muted) 25%, transparent);
 	--surface-event-chip: color-mix(in oklab, var(--muted) 60%, transparent);
 	--border-active: transparent;
-	--border-lane: transparent;
 	--shadow-active: 0 1px 2px rgb(0 0 0 / 0.28);
 	--ring-destructive: color-mix(in oklab, var(--destructive) 40%, transparent);
 
@@ -411,6 +411,7 @@
 	/* Three canonical radii: badges/inset pills 4, controls/tracks/workspace surfaces 6, overlays/cards 12; pills stay fully round. */
 	--radius-inset: calc(var(--radius) / 3);
 	--radius-control: calc(var(--radius) / 2);
+	--radius-touch: calc(var(--radius-control) + 2px);
 	--radius-overlay: var(--radius);
 	--radius-sm: var(--radius-control);
 	--radius-md: var(--radius-control);
@@ -1380,10 +1381,25 @@
 /* ================================================================ */
 /* Touch contract — behaviour branches on input, never on width      */
 /* ================================================================ */
-/* Pinch and double-tap zoom are what the OS does to *web content*; an app never zooms by
-   accident. Panning stays. Templates opt an image or map back in with `touch-action: pinch-zoom`. */
+/* Each lane is a page on a phone. Leave the inner card list free to scroll vertically. */
+[data-lane-reel] {
+	display: flex;
+	overflow-x: auto;
+	overflow-y: hidden;
+	overscroll-behavior-x: contain;
+	scroll-snap-type: x mandatory;
+	scrollbar-width: none;
+}
+[data-lane-reel] > [data-lane] {
+	flex: 0 0 100%;
+	min-width: 0;
+	scroll-snap-align: start;
+	scroll-snap-stop: always;
+}
+
+/* Keep pinch zoom available. A gesture surface owns any tighter restriction locally. */
 html {
-	touch-action: pan-x pan-y;
+	touch-action: manipulation;
 }
 /* In the base layer, so a drag handle's `touch-none` wins: unlayered, a <button> handle stayed pannable and the
    browser took the swipe (a `pointercancel`) from the drag. */
@@ -1440,6 +1456,211 @@ html {
 		overscroll-behavior: none;
 	}
 }
+/* Cell geometry belongs to the table. An editor uses the same inset as a displayed
+   value, so moving focus never changes the row height or shifts its neighbours. */
+table[data-matrix] {
+	--cell-inset: 0.625rem;
+	--cell-height: max(2rem, var(--hit-target));
+}
+table[data-matrix] > :is(thead, tbody) > tr > :is(th[data-column], td[data-column-cell]) {
+	padding-inline: var(--cell-inset);
+	height: var(--cell-height);
+}
+table[data-matrix] > tbody > tr > td[data-column-cell] {
+	vertical-align: middle;
+}
+table[data-inline-grid] > tbody > tr > td[data-column-cell] {
+	height: max(2.25rem, var(--hit-target));
+}
+table[data-inline-grid] [data-inline-editor] {
+	font: inherit;
+}
+table[data-matrix] > tbody > tr > td[data-column-cell] [data-field] {
+	padding-block: 0;
+}
+table[data-matrix] > tbody > tr > td[data-column-cell] :is(
+	input:not([type=checkbox],[type=radio],[type=file],[type=range],[type=color],[role=combobox]),
+	[data-date-input], [data-time-range], [data-period-input], [data-money-input], button[role=combobox]
+) {
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	padding-inline: 0;
+	box-shadow: none;
+	outline: none;
+}
+table[data-matrix] > tbody > tr > td[data-column-cell] :is(input[data-slot=input], input[data-matrix-input]) {
+	height: var(--cell-height);
+	min-width: 0;
+	width: 100%;
+	font-weight: 400;
+}
+/* Tint only mixed grids. When every value is read-only the surface stays neutral. */
+table[data-matrix]:has([data-field]:not([data-readonly]), [data-matrix-input]) > tbody > tr >
+	td:is([data-cell-readonly], :has([data-field][data-readonly])):not([data-cell-selected]) {
+	background: var(--muted);
+	color: var(--muted-foreground);
+}
+table[data-matrix]:has([data-field]:not([data-readonly])) [data-field][data-readonly] [data-readonly] {
+	color: var(--muted-foreground);
+}
+table[data-matrix] > tbody > tr > td {
+	transition: none;
+}
+table[data-matrix] [data-column-menu] {
+	background-image: none;
+	padding-inline: 0;
+	width: 1.5rem;
+}
+table[data-matrix] [data-column-label] {
+	padding-inline-end: max(1rem, calc(var(--hit-target) - 0.5rem));
+}
+table[data-matrix] [data-column-resize]:not(:focus-visible):not(:hover) > span {
+	opacity: 0;
+}
+table[data-matrix] > tbody > tr > td[data-column-cell]:focus-within {
+	outline: 2px solid var(--ring);
+	outline-offset: -2px;
+}
+table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:has([aria-invalid=true]) {
+	outline: 2px solid var(--destructive);
+	outline-offset: -2px;
+}
+/* An embedded table ends at the last row. The host supplies any outer frame. */
+[data-child-grid] > div > [data-embedded] [data-table-card] {
+	border-block: 1px solid var(--border-subtle);
+}
+[data-child-grid] table[data-matrix] > tbody > tr > td[data-column-cell] input[data-slot=input] {
+	inline-size: 10rem;
+	min-inline-size: 100%;
+}
+@media (width < 48rem) {
+	[data-child-grid] table[data-matrix] > tbody > tr > td[data-column-cell] input[data-slot=input] {
+		inline-size: 7.25rem;
+	}
+	[data-layout=grid][data-grid-minimum=compact]:has(> [data-field]),
+	[data-generated-fields]:has(> [data-field]) {
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+		column-gap: 0.75rem;
+	}
+	/* The calendar trigger must fit beside all the date and time segments. */
+	:is([data-generated-fields], [data-grid-minimum], [data-section] [data-layout=grid]) > [data-field]:has([data-date-input=instant]) {
+		grid-column: 1 / -1;
+	}
+	[data-field]:has(> [data-field-body]):not([data-field-large]) {
+		grid-template-rows: 1fr auto;
+	}
+	[data-field-description] {
+		margin-inline-end: 0.5rem;
+	}
+	/* Summaries share one rhythm while loading and ready. Cards with real
+	   controls or explicit tracks keep their author's minimum. */
+	:is(dl, [data-metrics])[data-grid-minimum=compact] {
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+		gap: 0.5rem;
+	}
+	:is(dl, [data-metrics])[data-grid-minimum=compact] > * {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	:is(dl, [data-metrics])[data-grid-minimum=compact] > .bg-card {
+		padding: 0.625rem;
+	}
+	[data-view-trailing]:has(> [data-dense-control]) {
+		flex: 1 1 17rem;
+	}
+	[data-view-trailing] > [data-dense-control] {
+		flex: 1 1 8rem;
+	}
+	[data-view-controls] > :is([data-layout=cluster], [data-layout=inline]) {
+		max-width: 100%;
+		flex-wrap: wrap;
+	}
+	[data-form-overview] > [data-readonly] > [data-field-body] {
+		min-height: 1.5rem;
+	}
+}
+@media (pointer: coarse) {
+	/* Keep a short computed value on the same baseline as a neighbouring native editor. */
+	[data-generated-fields]:has(> [data-field]:not([data-readonly])) > [data-field][data-readonly]:not([data-field-large]) {
+		grid-template-rows: auto minmax(0, 1fr);
+	}
+	/* The field body paints a compact frame within the full-size native hit area. */
+	[data-field-body]:has(> input[data-slot=input]:not([type=file]):only-child, > div:only-child > input[data-slot=input]:not([type=file])) {
+		position: relative;
+		isolation: isolate;
+	}
+	[data-field-body]:has(> input[data-slot=input]:not([type=file]):only-child, > div:only-child > input[data-slot=input]:not([type=file]))::before {
+		content: '';
+		position: absolute;
+		inset: 4px 0;
+		border: 1px solid var(--border-control);
+		background: var(--surface-input);
+		border-radius: var(--radius-control);
+		z-index: -1;
+	}
+	[data-field-body]:focus-within::before {
+		box-shadow: inset 0 0 0 2px var(--ring);
+	}
+	[data-field-body]:has([aria-invalid=true])::before {
+		box-shadow: inset 0 0 0 1px var(--destructive);
+	}
+	[data-field-body] > input[data-slot=input]:not([type=file]):only-child,
+	[data-field-body] > div:only-child > input[data-slot=input]:not([type=file]) {
+		background: transparent;
+		border: 0;
+		box-shadow: none;
+	}
+	/* A compact face inside the full native hit area. Transparent edges preserve
+	   variant colours, press feedback and the browser's focus rectangle. */
+	[data-button-size=default] {
+		font-size: 0.8125rem;
+	}
+	[data-button-size=default]:is([data-button-variant=default], [data-button-variant=brand], [data-button-variant=destructive], [data-button-variant=secondary]) {
+		border-block: 5px solid transparent;
+		background-clip: padding-box;
+		border-radius: var(--radius-control) / calc(var(--radius-control) + 5px);
+	}
+	[data-button-size=default][data-button-variant=outline] {
+		position: relative;
+		isolation: isolate;
+		border: 0;
+		background: transparent;
+	}
+	[data-button-size=default][data-button-variant=outline]::before {
+		content: '';
+		position: absolute;
+		z-index: -1;
+		inset: 5px 0;
+		border-radius: var(--radius-control);
+		background: var(--surface-input);
+		border: 1px solid var(--border-control);
+	}
+	[data-button-size=default][data-button-variant=outline]:active::before {
+		background: var(--accent);
+	}
+}
+
+/* Generated forms keep their reading order. The compact grid fits three columns from
+   38rem (3 × 12rem + 2 × 1rem). In two columns an odd group leads with a full row. */
+[data-generated-fields] {
+	container: form-fields / inline-size;
+}
+@container form-fields (width < 38rem) {
+	[data-generated-fields]:not(:has(> [data-field-large])) > [data-field]:first-child:nth-last-child(odd) {
+		grid-column: 1 / -1;
+	}
+}
+[data-form-content] > section:has([data-form-overview]) + section {
+	border-block-start: 0;
+	padding-block-start: 0;
+}
+[data-form-overview] > [data-readonly]:not([data-field-large]) {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	column-gap: 0.625rem;
+}
 /* A thumb needs 44px. Tokens, so a component that must stay dense can zero `--hit-target`.
    Text entry under 16px makes iOS zoom the page on focus; the floor is unlayered so it wins
    over any `text-sm` utility a primitive still carries. */
@@ -1449,6 +1670,79 @@ html {
 	select,
 	[contenteditable='true'] {
 		font-size: max(1rem, 1em);
+	}
+	/* Field pickers and toolbar lenses use the same frame as text editors. */
+	:is([data-field-body], [data-view-controls], [data-dense-control]) :is(button[role=combobox], [data-date-input], [data-money-input]):not([data-slot=input-group] *, table *, [data-date-input] button) {
+		position: relative;
+		border: 0;
+		background: transparent;
+		box-shadow: none;
+	}
+	:is([data-field-body], [data-view-controls], [data-dense-control]) :is(button[role=combobox], [data-date-input], [data-money-input]):not([data-slot=input-group] *, table *, [data-date-input] button)::before {
+		content: '';
+		position: absolute;
+		inset: 4px 0;
+		border-radius: var(--radius-control);
+		border: 1px solid var(--border-control);
+		pointer-events: none;
+	}
+	:is([data-field-body], [data-view-controls], [data-dense-control]) :is(button[role=combobox], [data-date-input], [data-money-input]):focus-within::before {
+		border-color: var(--ring);
+		outline: 2px solid var(--ring);
+	}
+	[data-field-body] :is(button[role=combobox], [data-date-input], [data-money-input])[aria-invalid=true]::before {
+		border-color: var(--destructive);
+	}
+	[data-field-body] [data-money-input] > span {
+		height: calc(100% - 8px);
+	}
+	/* Chips share an inset outline, leaving the entire remove button tappable. */
+	[data-view-chips] > :is([data-filter-chip], [data-sort-chip]) {
+		position: relative;
+		isolation: isolate;
+		background: transparent;
+		border: none;
+	}
+	[data-view-chips] > :is([data-filter-chip], [data-sort-chip])::before {
+		content: '';
+		position: absolute;
+		inset: 6px 0;
+		z-index: -1;
+		border-radius: var(--radius-touch);
+		background: var(--muted);
+		box-shadow: inset 0 0 0 1px var(--border-subtle);
+	}
+	/* Keep each tab's full tap area while painting the smaller segmented track inside it. */
+	:is([data-tabs-variant='default'], [data-segmented-control][role='radiogroup']) {
+		isolation: isolate;
+		position: relative;
+		padding-block: 0;
+		background: transparent;
+	}
+	:is([data-tabs-variant='default'], [data-segmented-control][role='radiogroup'])::before {
+		content: '';
+		position: absolute;
+		inset: 4px 0;
+		z-index: -1;
+		border-radius: var(--radius-touch);
+		background: var(--surface-track);
+	}
+	:is([data-tabs-variant='default'], [data-segmented-control][role='radiogroup']) > :is([data-state='active'], [aria-checked='true']) {
+		isolation: isolate;
+		position: relative;
+		background: transparent;
+	}
+	:is([data-tabs-variant='default'], [data-segmented-control][role='radiogroup']) > :is([data-state='active'], [aria-checked='true']):not(:focus-visible) {
+		box-shadow: none;
+	}
+	:is([data-tabs-variant='default'], [data-segmented-control][role='radiogroup']) > :is([data-state='active'], [aria-checked='true'])::before {
+		content: '';
+		position: absolute;
+		inset: 6px 0;
+		z-index: -1;
+		border-radius: var(--radius-control);
+		background: var(--surface-active);
+		box-shadow: inset 0 0 0 1px var(--border-active), var(--shadow-active);
 	}
 	/* a field beside its button stands as tall as the button */
 	input:not([type='checkbox']):not([type='radio']):not([type='range']),
@@ -1466,8 +1760,11 @@ html {
 		min-inline-size: var(--hit-target);
 	}
 	/* a checkbox keeps its box; its 44px reaches out around it */
-	[role='checkbox'] {
-		position: relative;
+	/* Leave explicitly positioned checkboxes anchored to their card. */
+	@layer base {
+		[role='checkbox'] {
+			position: relative;
+		}
 	}
 	[role='checkbox']::before {
 		content: '';
@@ -1486,6 +1783,8 @@ html {
 	[class~='group-hover/cell:opacity-100'],
 	[class~='group-hover/code:opacity-100'],
 	[class~='group-hover/nav:opacity-100'],
+	[class~='group-hover/lane:opacity-100'],
+	[class~='group-hover/chart:opacity-100'],
 	[class~='group-hover/copy:opacity-100'],
 	[class~='hover:opacity-100'] {
 		opacity: 1;
@@ -1528,8 +1827,10 @@ html {
 [data-slot='input-group-control'] > :is(input, button, [role='group']):not(:disabled) {
 	background-color: transparent;
 }
-[data-slot='input-group-control'] > button:not(:disabled):hover {
-	background-color: var(--color-surface-hover);
+@media (hover: hover) {
+	[data-slot='input-group-control'] > button:not(:disabled):hover {
+		background-color: var(--color-surface-hover);
+	}
 }
 [data-slot='input-group-control'] > :is(input, button, [role='group']):focus-visible {
 	border-color: transparent;
@@ -1538,6 +1839,14 @@ html {
 }
 [data-slot='input-group-control'] > [data-period-input] {
 	font-size: var(--text-xs);
+}
+/* Bound a raw action label just as the Button primitive bounds its contents.
+   The accessible name stays complete even with imported or translated labels. */
+[data-app-actions] > button {
+	max-inline-size: 100%;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	overflow: hidden;
 }
 /* Keep an InputGroup horizontal even when placed directly inside AppHeader's stacked compact popover. */
 [data-app-actions] > [data-slot='input-group'] {
@@ -1587,6 +1896,10 @@ html {
 }
 
 @media (prefers-reduced-motion: reduce) {
+	::view-transition-old(root),
+	::view-transition-new(root) {
+		animation: none;
+	}
 	*,
 	::before,
 	::after,

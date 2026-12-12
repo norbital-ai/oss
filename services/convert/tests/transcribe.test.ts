@@ -1,5 +1,6 @@
 // Audio: chunk windows, chunk times placed on the recording's clock, overlaps merged, the whole path over a fake model
 // endpoint (no network), and the HTTP answers for an unconfigured converter and a file with a video track.
+import { parser } from './parsers.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';
@@ -11,7 +12,7 @@ import { type Converter } from '../src/convert.ts';
 import { ingester } from '../src/ingest.ts';
 import { readTo } from '../src/job.ts';
 import { service } from '../src/server.ts';
-import { merge, placed, transcriber, windows, type Segment } from '../src/transcribe.ts';
+import { FRAME_BYTES, merge, placed, transcriber, windows, type Segment } from '../src/transcribe.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'convert-audio-'));
 /** A test recording written by ffmpeg: `seconds` of tone, with a test-pattern video track when `video`. */
@@ -78,9 +79,10 @@ test('a recording is heard chunk by chunk over the fake model, merged, sorted, i
 			usage: { cost: 0.001, prompt_tokens: 1000, completion_tokens: 100 }
 		});
 	};
-	const transcribe = transcriber({ baseUrl: 'http://model.test/v1', apiKey: 'k', model: 'm', chunkSeconds: 20, overlapSeconds: 5, fetch: fake });
+	const transcribe = transcriber({ baseUrl: 'http://model.test/v1', apiKey: 'k', model: 'm', chunkSeconds: 20, overlapSeconds: 5, fetch: fake,
+		normalise: () => Effect.succeed(new Uint8Array(834 * FRAME_BYTES)) });
 	const ingest = ingester({ transcribe });
-	const out = await Effect.runPromise(ingest({ name: 'site.m4a', mime: 'audio/mp4', bytes: media('tone.m4a', 30) }));
+	const out = await Effect.runPromise(ingest({ name: 'site.m4a', mime: 'audio/mp4', bytes: new Uint8Array([1]) }));
 	if (out.kind !== 'document') throw new Error('a transcript is a document');
 	assert.equal(calls.length, 2);
 	assert.match(calls[1] ?? '', /Speakers heard so far/);
@@ -120,12 +122,13 @@ async function start(transcribes: boolean) {
 		});
 }
 
-test('audio without a transcription model is 503; audio-only and video mp4 are transcribed', async () => {
+test('audio without a transcription model is 503', async () => {
 	const off = await start(false);
 	const unavailable = await off('call.mp3', 'audio/mpeg', new Uint8Array([1]));
 	assert.equal(unavailable.status, 503);
 	assert.deepEqual(await unavailable.json(), { error: 'unavailable', message: 'this converter has no transcription model' });
-
+});
+parser('audio-only and video mp4 are transcribed', async () => {
 	const on = await start(true);
 	const video = await on('clip.mp4', 'video/mp4', media('clip.mp4', 1, true));
 	assert.equal(video.status, 200);
@@ -133,4 +136,24 @@ test('audio without a transcription model is 503; audio-only and video mp4 are t
 	const audio = await on('call.mp4', 'video/mp4', media('call.mp4', 1));
 	assert.equal(audio.status, 200);
 	assert.match(await audio.text(), /"kind":"document","html":"<section data-speaker=\\"S1\\" data-start=\\"0\\" data-end=\\"2\\"><time>00:00:00<\/time> hello<\/section>","images":\[\],"meta":\{"usage":/);
+});
+
+test('generated overlapping windows cover every instant and make forward progress', () => {
+	for (let seed = 1; seed <= 512; seed++) {
+		const duration = (seed * 29) % 701 + 1;
+		const width = (seed * 13) % 50 + 1;
+		const overlap = (seed * 23) % width;
+		const slices = windows(duration, width, overlap);
+		const label = JSON.stringify({ seed, duration, width, overlap });
+		assert.equal(slices.length, 1 + Math.max(0, Math.ceil((duration - width) / (width - overlap))), label);
+		let covered = 0;
+		for (const [index, slice] of slices.entries()) {
+			assert.equal(slice.start, index === 0 ? 0 : covered - overlap, label);
+			assert.ok(slice.end > covered && slice.end <= duration, label);
+			covered = slice.end;
+		}
+		assert.equal(covered, duration, label);
+	}
+	assert.throws(() => windows(NaN, 10, 1));
+	assert.throws(() => windows(60, 10, 10));
 });

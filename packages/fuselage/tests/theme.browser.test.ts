@@ -1,7 +1,8 @@
+/// <reference types="@vitest/browser-playwright" />
 import { expect, it } from '@effect/vitest';
 import { createRawSnippet, mount, unmount } from 'svelte';
 import { Button, Surface } from '@norbital-ai/ui';
-import { page } from 'vitest/browser';
+import { cdp, page } from 'vitest/browser';
 import { theme_css } from '../src/decl/theme.ts';
 import './support/shell.css';
 
@@ -77,5 +78,27 @@ it('applies high-level palette, accent and radius knobs to Surface and Button ac
 		target.remove();
 		style.remove();
 		root.classList.toggle('dark', wasDark);
+	}
+});
+
+it('keeps a compact desktop button and gives the same action a thumb-sized target on touch', async () => {
+	const touch = (enabled: boolean) => cdp().send('Emulation.setTouchEmulationEnabled', { enabled });
+	const target = document.body.appendChild(document.createElement('div'));
+	const view = mount(Button, {
+		target,
+		props: { size: 'icon', 'aria-label': 'Add' }
+	});
+	try {
+		const button = target.querySelector('button');
+		if (button === null) throw new Error('Missing button');
+		expect(button.offsetHeight).toBe(32);
+		await touch(true);
+		await expect.poll(() => button.offsetHeight).toBeGreaterThanOrEqual(44);
+		expect(button.offsetWidth).toBeGreaterThanOrEqual(44);
+		expect(getComputedStyle(document.documentElement).touchAction).toBe('manipulation');
+	} finally {
+		await touch(false);
+		await unmount(view);
+		target.remove();
 	}
 });

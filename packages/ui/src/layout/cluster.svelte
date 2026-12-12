@@ -51,7 +51,7 @@ A wrapping row of items with a gap: tags, buttons, metadata. Children wrap to th
 	this={as}
 	bind:this={ref}
 	class={cn(
-		'flex min-w-0 flex-row flex-wrap',
+		'flex min-w-0 max-w-full flex-row flex-wrap',
 		GAP_CLASSES[gap],
 		ALIGN_CLASSES[align],
 		JUSTIFY_CLASSES[justify],

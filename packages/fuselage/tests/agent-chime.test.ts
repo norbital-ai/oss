@@ -44,7 +44,7 @@ it('sounds only for new approvals and new turn endings, never history, chat swit
 it('a turn ends finished, asking the person, or failed', () => {
 	expect(endingSound([asked, reply('r', 'Built change !2 and verified it.')])).toBe('complete');
 	expect(endingSound([asked, reply('r', 'Which do you want: the upload or the token?')])).toBe('complete');
-	expect(endingSound([asked, { ...reply('r', 'Choose a source'), asked: true, question: { question: 'Choose a source', options: ['Upload', 'Token'] } }])).toBe('input');
+	expect(endingSound([asked, { ...reply('r', 'Choose a source'), asked: true, question: { question: 'Choose a source', items: [{ prompt: 'Choose a source', kind: 'single', options: ['Upload', 'Token'] }] } }])).toBe('input');
 	expect(endingSound([asked, reply('r', 'Use `a ? b : c` here.')])).toBe('complete');
 	expect(endingSound([asked, { ...held, turn: 't1' }, reply('r', 'Waiting on you.')])).toBe(
 		'input'

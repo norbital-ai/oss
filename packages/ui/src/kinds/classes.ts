@@ -1,8 +1,8 @@
 import { cn } from '../primitives/utils.js';
 // The one control size (owner rule): every form and toolbar control — an input, a select, a date field, a textarea's
 // first line, a button beside them — is the tab strip's compact size: a 2rem box, `px-2.5`, `text-xs`, a `size-3.5`
-// icon, and a 2rem touch target. There is no size prop; a caller sets width only.
-export const CONTROL_SIZE = '[--hit-target:2rem] h-8 min-w-0 gap-1.5 px-2.5 text-xs';
+// icon, and the shared touch floor on coarse pointers. There is no size prop; a caller sets width only.
+export const CONTROL_SIZE = 'h-8 min-w-0 gap-1.5 px-2.5 text-xs pointer-coarse:min-h-11 pointer-coarse:rounded-touch pointer-coarse:text-sm';
 export const CONTROL_ICON = 'size-3.5 shrink-0 text-muted-foreground';
 // The native-control look shared by field triggers (Combobox) and a bare box (the Input primitive's recipe).
 export const CONTROL = `${CONTROL_SIZE} w-full rounded-control border border-border-control bg-surface-input font-medium outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset aria-invalid:border-destructive disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-50`;

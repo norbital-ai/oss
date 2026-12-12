@@ -24,8 +24,8 @@ const sample = define_app({
 	build: 7,
 	icon: './icon.png',
 	splash: { color: '#0a7cff' },
-	host: 'https://apps.norbital.ai',
-	workspace: 'https://apps.norbital.ai/mericlean/apps/cleaner',
+	host: 'https://apps.example.test',
+	workspace: 'https://apps.example.test/mericlean/apps/cleaner',
 	allow_navigation: ['*.stripe.com'],
 	capabilities: {
 		location: { background: true, purpose: 'Share your route while on a job.' },
@@ -63,49 +63,49 @@ test('config admits https workspaces and the development hosts over http only', 
 	strictEqual(app(local).workspace, local.workspace);
 	refused({ host: 'http://localhost.example', workspace: 'http://localhost.example/acme' });
 	refused({ host: 'http://acme.example', workspace: 'http://acme.example/acme' });
-	refused({ workspace: 'https://user:secret@apps.norbital.ai/acme' });
-	refused({ workspace: 'https://apps.norbital.ai/acme?x=1' });
-	refused({ workspace: 'apps.norbital.ai' });
+	refused({ workspace: 'https://user:secret@apps.example.test/acme' });
+	refused({ workspace: 'https://apps.example.test/acme?x=1' });
+	refused({ workspace: 'apps.example.test' });
 });
 
 test('config requires a host origin; the workspace is optional and must be on the host', () => {
 	strictEqual(unpinned().workspace, undefined);
 	strictEqual(
-		app({ host: 'https://norbital.ai', workspace: 'https://t-abc.workspaces.norbital.ai/apps/x' })
+		app({ host: 'https://example.test', workspace: 'https://t-abc.workspaces.example.test/apps/x' })
 			.host,
-		'https://norbital.ai'
+		'https://example.test'
 	);
 	const { host: _, ...hostless } = sample;
 	strictEqual(Result.isFailure(decode(hostless)), true);
-	refused({ host: 'https://apps.norbital.ai/' });
-	refused({ host: 'https://apps.norbital.ai/mericlean' });
-	refused({ host: 'http://apps.norbital.ai' });
+	refused({ host: 'https://apps.example.test/' });
+	refused({ host: 'https://apps.example.test/mericlean' });
+	refused({ host: 'http://apps.example.test' });
 	refused({ workspace: 'https://other.example/acme' });
-	refused({ workspace: 'https://evilapps.norbital.ai/acme' });
-	refused({ workspace: 'https://apps.norbital.ai:8443/acme' });
+	refused({ workspace: 'https://evilapps.example.test/acme' });
+	refused({ workspace: 'https://apps.example.test:8443/acme' });
 });
 
 test('the host trusts its origin and its subdomains on the same scheme and port only', () => {
-	const host = new URL('https://norbital.ai');
+	const host = new URL('https://example.test');
 	const trusts = (url: string) => onHost(host, new URL(url));
-	strictEqual(trusts('https://norbital.ai/x'), true);
-	strictEqual(trusts('https://t-abc.workspaces.norbital.ai/x'), true);
-	strictEqual(trusts('https://evilnorbital.ai/x'), false);
-	strictEqual(trusts('https://norbital.ai.example/x'), false);
-	strictEqual(trusts('http://t-abc.norbital.ai/x'), false);
-	strictEqual(trusts('https://t-abc.norbital.ai:8443/x'), false);
+	strictEqual(trusts('https://example.test/x'), true);
+	strictEqual(trusts('https://t-abc.workspaces.example.test/x'), true);
+	strictEqual(trusts('https://evilexample.test/x'), false);
+	strictEqual(trusts('https://example.test.example/x'), false);
+	strictEqual(trusts('http://t-abc.example.test/x'), false);
+	strictEqual(trusts('https://t-abc.example.test:8443/x'), false);
 });
 
-test('an unpinned app opens the platform picker while admitting separate workspace origins', () => {
-	const config = { ...unpinned({ host: 'https://norbital.ai' }), start: 'https://core.norbital.ai/__colony/workspace-select' };
+test('an unpinned app opens its configured start path while admitting separate workspace origins', () => {
+	const config = { ...unpinned({ host: 'https://example.test' }), start: 'https://launch.example.test/choose/site' };
 	strictEqual(Result.isSuccess(decode(config)), true);
 	strictEqual(capacitorConfig(config).server?.url, config.start);
-	ok(capacitorConfig(config).server?.allowNavigation?.includes('*.norbital.ai'));
-	strictEqual(androidCapacitorConfig(config).server?.url, 'https://core.norbital.ai');
-	strictEqual(androidCapacitorConfig(config).server?.appStartPath, '/__colony/workspace-select');
+	ok(capacitorConfig(config).server?.allowNavigation?.includes('*.example.test'));
+	strictEqual(androidCapacitorConfig(config).server?.url, 'https://launch.example.test');
+	strictEqual(androidCapacitorConfig(config).server?.appStartPath, '/choose/site');
 	strictEqual(capacitorConfig(config).plugins?.NorbitalShell?.pinned, false);
 	strictEqual(Result.isFailure(decode({ ...config, start: 'https://untrusted.test/' })), true);
-	strictEqual(Result.isFailure(decode({ ...config, workspace: 'https://acme.norbital.ai/' })), true);
+	strictEqual(Result.isFailure(decode({ ...config, workspace: 'https://acme.example.test/' })), true);
 });
 
 test('config refuses malformed identities, versions and hosts', () => {
@@ -127,15 +127,15 @@ test('capacitor config loads the workspace and keeps navigation on its host and 
 		android: { path: 'android', useLegacyBridge: false },
 		ios: { path: 'ios' },
 		server: {
-			url: 'https://apps.norbital.ai/mericlean/apps/cleaner',
-			allowNavigation: ['apps.norbital.ai', '*.stripe.com'],
+			url: 'https://apps.example.test/mericlean/apps/cleaner',
+			allowNavigation: ['apps.example.test', '*.stripe.com'],
 			errorPath: 'offline.html'
 		},
 		plugins: {
 			Keyboard: { resize: 'native' },
 			NorbitalShell: {
-				host: 'https://apps.norbital.ai',
-				workspace: 'https://apps.norbital.ai/mericlean/apps/cleaner',
+				host: 'https://apps.example.test',
+				workspace: 'https://apps.example.test/mericlean/apps/cleaner',
 				pinned: true,
 				allowNavigation: ['*.stripe.com'],
 				teamId: 'ABCDE12345',
@@ -151,7 +151,7 @@ test('capacitor config loads the workspace and keeps navigation on its host and 
 	]);
 	strictEqual(development.server.cleartext, true);
 	strictEqual(
-		capacitorConfig(app({ workspace: 'https://apps.norbital.ai' })).server.appStartPath,
+		capacitorConfig(app({ workspace: 'https://apps.example.test' })).server.appStartPath,
 		undefined
 	);
 	deepStrictEqual(androidCapacitorConfig(app(local)).server.url, 'http://t-abc.localhost:5173');
@@ -160,14 +160,14 @@ test('capacitor config loads the workspace and keeps navigation on its host and 
 
 test('an unpinned app starts at the host and stays on its subdomains', () => {
 	const config = capacitorConfig(unpinned());
-	strictEqual(config.server.url, 'https://apps.norbital.ai');
+	strictEqual(config.server.url, 'https://apps.example.test');
 	deepStrictEqual(config.server.allowNavigation, [
-		'apps.norbital.ai',
-		'*.apps.norbital.ai',
+		'apps.example.test',
+		'*.apps.example.test',
 		'*.stripe.com'
 	]);
 	deepStrictEqual(config.plugins.NorbitalShell, {
-		host: 'https://apps.norbital.ai',
+		host: 'https://apps.example.test',
 		pinned: false,
 		allowNavigation: ['*.stripe.com'],
 		teamId: 'ABCDE12345',
@@ -227,7 +227,7 @@ test('the runtime script scopes the app settings to the bundle', () => {
 	const script = runtimeScript(app(), 'void NORBITAL_SHELL;');
 	ok(
 		script.startsWith(
-			'(function () {\nconst NORBITAL_SHELL = {"host":"https://apps.norbital.ai","workspace":"https://apps.norbital.ai/mericlean/apps/cleaner"'
+			'(function () {\nconst NORBITAL_SHELL = {"host":"https://apps.example.test","workspace":"https://apps.example.test/mericlean/apps/cleaner"'
 		)
 	);
 	ok(script.includes('"location":{"background":true},"notifications":true}'));

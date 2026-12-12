@@ -243,12 +243,12 @@
 	}
 
 	const ROW =
-		'relative flex w-full min-w-0 items-center gap-2 overflow-hidden rounded-md text-left outline-hidden ring-sidebar-ring transition-[width,height,padding] focus-visible:ring-2 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground';
+		'relative flex w-full min-w-0 items-center gap-2 overflow-hidden pointer-coarse:min-h-11 rounded-md text-left outline-hidden ring-sidebar-ring focus-visible:ring-2 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground';
 	const PILL =
 		'min-w-3.5 rounded-full bg-primary px-1 text-center text-[8px] leading-3.5 font-medium text-primary-foreground';
 	const SUB =
-		'flex h-7 w-full min-w-0 items-center gap-2 overflow-hidden rounded-md py-0 pr-2 pl-1.5 text-left text-xs text-sidebar-foreground outline-hidden ring-sidebar-ring focus-visible:ring-2 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground';
-	const LABEL = 'min-w-0 flex-1 truncate text-xs font-normal sm:text-micro';
+		'flex h-7 w-full min-w-0 pointer-coarse:min-h-11 items-center gap-2 overflow-hidden rounded-md py-0 pr-2 pl-1.5 text-left text-xs text-sidebar-foreground outline-hidden ring-sidebar-ring focus-visible:ring-2 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground';
+	const LABEL = 'min-w-0 flex-1 truncate text-xs font-normal';
 	const TOOL = 'size-8 rounded-md p-0 hover:bg-accent data-[state=open]:bg-accent';
 </script>
 
@@ -283,8 +283,8 @@
 		<Frame
 			ratio="square"
 			class={cn(
-				'size-6 rounded-md border shadow-xs',
-				color?.iconWrapperClass ?? 'border-input bg-background text-foreground'
+				'size-6 rounded-md',
+				color?.iconWrapperClass ?? 'bg-transparent text-foreground'
 			)}
 		>
 			{#if item.href === NORBIUS}<span class="relative inline-flex"

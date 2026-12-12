@@ -8,7 +8,7 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 <RichMarkdownEditor value={notes} autofocus on_change={(next) => (notes = next)} upload={(file) => store(file)} />
 -->
 <script lang="ts">
-	import Icon from '@iconify/svelte';
+	import Icon from '../primitives/icon/icon-wrapper.svelte';
 	import { Effect } from 'effect';
 	import { untrack } from 'svelte';
 	import {
@@ -629,7 +629,7 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 						onmousedown={(e) => e.preventDefault()}
 						onclick={applyLink}
 					>
-						<Icon icon="lucide:check" class="size-3.5" />
+						<Icon name="lucide:check" class="size-3.5" />
 					</Button>
 				{:else}
 					{#each bubbleTools as tool, index (tool.id)}
@@ -644,7 +644,7 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 							onmousedown={(e) => e.preventDefault()}
 							onclick={() => editor && tool.run(editor)}
 						>
-							<Icon icon={tool.icon} class="size-3.5" />
+							<Icon name={tool.icon} class="size-3.5" />
 						</Button>
 					{/each}
 					<Button
@@ -658,7 +658,7 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 						onmousedown={(e) => e.preventDefault()}
 						onclick={openLinkEditor}
 					>
-						<Icon icon="lucide:link" class="size-3.5" />
+						<Icon name="lucide:link" class="size-3.5" />
 					</Button>
 				{/if}
 			</div>
@@ -695,7 +695,7 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 								onmousemove={() => lb.highlight(item.id)}
 								onclick={() => pickSlash(item)}
 							>
-								<Icon icon={item.icon} class="size-4 shrink-0 text-muted-foreground" />
+								<Icon name={item.icon} class="size-4 shrink-0 text-muted-foreground" />
 								<span class="truncate">{item.label}</span>
 							</button>
 						</li>

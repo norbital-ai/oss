@@ -1,4 +1,4 @@
-import { DateTime, Effect, Result, Schema } from 'effect';
+import { DateTime, Effect, Option, Result, Schema } from 'effect';
 import type { PermittedQuery } from '../../page/page-fuselage.ts';
 import { page_reads, readValue } from '../../page/read-value.ts';
 import { view_client } from '../../page/view-client.ts';
@@ -32,20 +32,24 @@ const pageRead = <A>(lookup: Lookup, method: PublicRead['m'], args: readonly Jso
 				success,
 				failure
 			),
-		get current() {
+		get state(): PermittedQuery<A>['state'] {
 			const value = lookup(read);
-			if (value === undefined) return undefined;
+			if (value === undefined) return { status: 'initial' };
 			const decoded = readValue(decoder, value);
-			return Result.isSuccess(decoded) ? decoded.success : undefined;
+			return Result.isSuccess(decoded)
+				? { status: 'success', value: decoded.success }
+				: { status: 'failure', error: decoded.failure, previous: Option.none() };
+		},
+		get current() {
+			const answer = this.state;
+			return answer.status === 'success' ? answer.value : undefined;
 		},
 		get loading() {
-			return lookup(read) === undefined;
+			return this.state.status === 'initial';
 		},
 		get error() {
-			const value = lookup(read);
-			if (value === undefined) return undefined;
-			const decoded = readValue(decoder, value);
-			return Result.isFailure(decoded) ? decoded.failure : undefined;
+			const answer = this.state;
+			return answer.status === 'failure' ? answer.error : undefined;
 		}
 	};
 	const effect = Object.assign(
@@ -55,6 +59,7 @@ const pageRead = <A>(lookup: Lookup, method: PublicRead['m'], args: readonly Jso
 	const query: PermittedQuery<A> = Object.assign(effect, {
 		// a server render judges nothing: the rows' permissions arrive once the page is live
 		permissions: { rows: {}, error: undefined },
+		state: { status: 'initial' } as const,
 		current: undefined,
 		error: undefined,
 		loading: true

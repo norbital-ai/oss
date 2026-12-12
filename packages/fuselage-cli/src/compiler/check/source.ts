@@ -912,8 +912,8 @@ function checkSvelteMarkup(
 				'inline-query',
 				call.start,
 				inAwait
-					? `do not call ctx.${call.method}() inside {#await ...}; bind it once in <script> (const q = $derived(ctx.${call.method}(...))) and read q.current / q.loading / q.error`
-					: `do not call ctx.${call.method}() directly in markup; bind it once in <script> (const q = $derived(ctx.${call.method}(...))) and read q.current / q.loading / q.error`
+					? `do not call ctx.${call.method}() inside {#await ...}; bind it once in <script> (const q = $derived(ctx.${call.method}(...))) and branch on q.state.status`
+					: `do not call ctx.${call.method}() directly in markup; bind it once in <script> (const q = $derived(ctx.${call.method}(...))) and branch on q.state.status`
 			);
 	};
 
@@ -1451,6 +1451,8 @@ export function sourceRules(
 				tries: Span[] = [],
 				throws: Span[] = [],
 				loops: Span[] = [],
+				iterationValues = new Map<Span, string>(),
+				setLookups: { span: Span; value: string }[] = [],
 				yields: number[] = [],
 				acts: number[] = [],
 				branches: (readonly [Span, Span])[] = [],
@@ -1547,6 +1549,12 @@ export function sourceRules(
 							: n.key.type === 'Literal' && typeof n.key.value === 'string'
 								? n.key.value
 								: undefined;
+					if (key === 'in' || key === 'or') {
+						// Querying once per group of keys is already a batched read.
+						const projection = n.value.type === 'CallExpression' ? member(n.value.callee) : undefined;
+						const keys = projection?.name === 'map' ? projection.object : n.value;
+						if (keys.type === 'Identifier') setLookups.push({ span: n, value: keys.name });
+					}
 					if (key !== 'order_by' || n.value.type !== 'ArrayExpression') return;
 					const bare = n.value.elements.find(
 						(el) => el?.type === 'Literal' && typeof el.value === 'string'
@@ -1560,7 +1568,7 @@ export function sourceRules(
 				},
 				CallExpression: (n) => {
 					const callee = source(n.callee).replace(/\s+/g, '');
-					if (/^ctx\.query(\.\w+)?$/.test(callee)) {
+					if (/^ctx\.(?:db\.)?query(\.\w+)?$/.test(callee)) {
 						reads.push(n);
 						if (callee === 'ctx.query' && n.arguments.length >= 2) {
 							batchQueries.push(n);
@@ -1620,18 +1628,27 @@ export function sourceRules(
 								at(
 									'inline-query',
 									arg,
-									`do not await ctx.${method}() inline inside $derived(...); bind const q = $derived(ctx.${method}(...)) and read q.current / q.loading / q.error`
+									`do not await ctx.${method}() inline inside $derived(...); bind const q = $derived(ctx.${method}(...)) and branch on q.state.status`
 								);
 						}
 					}
 					const name = member(n.callee)?.name;
-					const body = n.arguments[0];
+					// Effect.map and Effect.flatMap consume a single value. Only the collection
+					// operators repeat. forEach accepts both data-first and piped forms.
+					const effectIterator = callee === 'Effect.forEach' || callee === 'Effect.reduce';
+					const body = effectIterator
+						? n.arguments.find((arg) => arg.type === 'FunctionExpression' || arg.type === 'ArrowFunctionExpression')
+						: n.arguments[0];
 					if (
 						name !== undefined &&
 						ITERATORS.has(name) &&
+						(!callee.startsWith('Effect.') || effectIterator) &&
 						(body?.type === 'FunctionExpression' || body?.type === 'ArrowFunctionExpression')
-					)
+					) {
 						loops.push(body);
+						const value = body.params[callee === 'Effect.reduce' ? 1 : 0];
+						if (value?.type === 'Identifier') iterationValues.set(body, value.name);
+					}
 				}
 			}).visit(program);
 			// two acts with nothing yielded between them (not the two arms of one if or ?:, nor after a branch that exits) commit apart: one act map commits together
@@ -1656,7 +1673,11 @@ export function sourceRules(
 			if (isServer) {
 				for (const r of reads) {
 					const ownerFn = innermost(functions, r.start);
-					if (loops.some((l) => within(l, r.start) && innermost(functions, l.start) === ownerFn))
+					if (loops.some((l) => {
+						if (!within(l, r.start) || innermost(functions, l.start) !== ownerFn) return false;
+						const item = iterationValues.get(l);
+						return !setLookups.some(({span, value}) => value === item && within(r, span.start) && innermost(functions, span.start) === ownerFn);
+					}))
 						at(
 							'read-in-loop',
 							r,

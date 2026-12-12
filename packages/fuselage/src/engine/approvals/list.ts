@@ -142,31 +142,44 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 		const validIds =
 			filter.ids === undefined ? undefined : filter.ids.filter((id) => UUID_PATTERN.test(id));
 		if (validIds !== undefined && validIds.length === 0) return [];
-		const rows = yield* db.rows(StoredRow, {
-			text: `${STORED}
-			WHERE ($1::jsonb IS NULL OR id = ANY(ARRAY(SELECT x::uuid FROM jsonb_array_elements_text($1::jsonb) x)))
-				AND (($2::text IS NULL OR collection = $2) AND ($3::jsonb IS NULL OR record IN (SELECT jsonb_array_elements_text($3::jsonb)))
-					OR EXISTS (SELECT 1 FROM jsonb_array_elements(records) r WHERE ($2::text IS NULL OR r->>'collection' = $2)
-						AND ($3::jsonb IS NULL OR r->>'id' IN (SELECT jsonb_array_elements_text($3::jsonb)))))
-				AND ($4 OR ${open_sql('state')})
-			ORDER BY at DESC, seq DESC LIMIT 200`,
-			params: [
-				validIds === undefined ? null : JSON.stringify(validIds),
-				filter.model ?? null,
-				filter.records === undefined ? null : JSON.stringify(filter.records),
-				filter.all === true
-			]
-		});
 		const me = actor_ref(auth.actor);
-		const stored = rows.map(toStored);
-		// whoever asked or decided keeps the request, even once a rollback removed its record; anyone else reads its
-		// record, every such record in one read
-		const own = (a: (typeof stored)[number]) =>
-			participant(a, auth) || a.requester === me || a.log.some((entry) => entry.by === me);
-		const asked = stored.filter((a) => !own(a));
-		const read = asked.length === 0 ? [] : yield* readable(asked.map((a) => [a.model, a.record] as const));
-		const reads = new Set(asked.filter((_, index) => read[index] === true));
-		const seen = stored.filter((a) => own(a) || reads.has(a));
+		const pageSize = 200;
+		const seen: Stored[] = [];
+		let before: string | null = null;
+		// A page counts visible requests. Resume at the exact database timestamp and sequence of
+		// the last candidate, including when a whole page was private to someone else.
+		while (seen.length < pageSize) {
+			const rows: readonly (typeof StoredRow.Type)[] = yield* db.rows(StoredRow, {
+				text: `${STORED}
+				WHERE ($1::jsonb IS NULL OR id = ANY(ARRAY(SELECT x::uuid FROM jsonb_array_elements_text($1::jsonb) x)))
+					AND (($2::text IS NULL OR collection = $2) AND ($3::jsonb IS NULL OR record IN (SELECT jsonb_array_elements_text($3::jsonb)))
+						OR EXISTS (SELECT 1 FROM jsonb_array_elements(records) r WHERE ($2::text IS NULL OR r->>'collection' = $2)
+							AND ($3::jsonb IS NULL OR r->>'id' IN (SELECT jsonb_array_elements_text($3::jsonb)))))
+					AND ($4 OR ${open_sql('state')})
+					AND ($5::uuid IS NULL OR (at, seq) < (SELECT at, seq FROM fus_approvals WHERE id = $5))
+				ORDER BY at DESC, seq DESC LIMIT ${pageSize}`,
+				params: [
+					validIds === undefined ? null : JSON.stringify(validIds),
+					filter.model ?? null,
+					filter.records === undefined ? null : JSON.stringify(filter.records),
+					filter.all === true,
+					before
+				]
+			});
+			const candidates = rows.map(toStored);
+			const asked = candidates.filter((a) =>
+				!participant(a, auth) && a.requester !== me && !a.log.some((entry) => entry.by === me)
+			);
+			const read = asked.length === 0 ? [] : yield* readable(asked.map((a) => [a.model, a.record] as const));
+			const hidden = new Set(asked.filter((_, index) => read[index] !== true));
+			for (const candidate of candidates) {
+				if (!hidden.has(candidate)) seen.push(candidate);
+				if (seen.length === pageSize) break;
+			}
+			const last = candidates.at(-1);
+			if (candidates.length < pageSize || !last) break;
+			before = last.id;
+		}
 		// a pending step no active member but the requester may decide: shown, never refused after the fact
 		const pending = seen
 			.filter((a) => a.status === 'Pending' && UUID_PATTERN.test(a.id))

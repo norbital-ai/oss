@@ -87,6 +87,15 @@ function item(n: NavNode, path: string, t: Translate): NavItem {
 		...(pages.length === 0 ? {} : { pages })
 	};
 }
+/** Navigation contains only visible applications. An empty list cannot establish that none exist. */
+export function first_app(
+	boot: Pick<ShellBoot, 'admin' | 'surfaces' | 'ai_unconfigured'> | null
+): 'access' | 'ask' | 'studio' | 'source' {
+	if (!boot?.admin) return 'access';
+	if (!boot.surfaces.studio) return 'source';
+	return boot.surfaces.agent && !boot.ai_unconfigured ? 'ask' : 'studio';
+}
+
 /** Pick the landing page only from the ordinary apps in the member's authorized navigation. */
 export function workspace_landing(
 	model: NavModel,
@@ -190,6 +199,7 @@ export function navigation_model(boot: ShellBoot, path: string, t: Translate): N
 				];
 	};
 	const preview = boot.workspace.live !== undefined;
+	const bulletin = boot.host_surfaces?.find((hs) => hs.segment === 'improvements');
 	const utilities = preview
 		? []
 		: [
@@ -213,9 +223,15 @@ export function navigation_model(boot: ShellBoot, path: string, t: Translate): N
 					...(command_center_tabs(s, boot.admin, preview).length > 0
 						? [leaf('command-center', 'Command center', 'lucide:radar', '/command-center')]
 						: []),
+					...(s.inbox && boot.preview === null
+						? [{
+								...leaf('improvements', 'Bulletin', 'lucide:message-square-text', '/improvements'),
+								...(bulletin?.badge === undefined ? {} : { badge: bulletin.badge })
+							}]
+						: []),
 					...(s.studio
 						? boot.host_surfaces !== undefined && boot.host_surfaces.length > 0
-							? boot.host_surfaces.map((hs) => ({
+							? boot.host_surfaces.filter((hs) => hs.segment !== 'improvements').map((hs) => ({
 									...leaf(hs.key, hs.label, hs.icon, `/${hs.segment}`),
 									...(hs.badge === undefined ? {} : { badge: hs.badge })
 								}))

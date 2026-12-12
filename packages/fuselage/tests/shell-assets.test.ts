@@ -5,8 +5,7 @@ import { initialize_shell_assets, INITIAL_MODULES_ID } from '../src/shell/mount.
 
 afterEach(() => {
 	document.getElementById(INITIAL_MODULES_ID)?.remove();
-	for (const link of document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]'))
-		if (link.href === 'http://localhost/release/assets/readiness.css') link.remove();
+	vi.restoreAllMocks();
 });
 
 const initial = (css = ['assets/readiness.css'], nativeModules: string[] = []) => {
@@ -16,20 +15,24 @@ const initial = (css = ['assets/readiness.css'], nativeModules: string[] = []) =
 	inventory.textContent = JSON.stringify({ css, native_modules: nativeModules });
 	document.head.append(inventory);
 };
-const requested = () =>
-	[...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].find(
-		(link) => link.href === 'http://localhost/release/assets/readiness.css'
-	);
+// Observe the link at the DOM boundary. Attaching it to happy-dom would start a real HTTP request.
+const captureStylesheet = () => {
+	const pending = Promise.withResolvers<HTMLLinkElement>();
+	vi.spyOn(document.head, 'append').mockImplementation((node) => {
+		if (node instanceof HTMLLinkElement && node.rel === 'stylesheet') pending.resolve(node);
+	});
+	return pending.promise;
+};
 
 it('keeps target asset readiness pending until the declared stylesheet loads', async () => {
 	initial();
+	const requested = captureStylesheet();
 	let settled = false;
 	const ready = initialize_shell_assets('http://localhost/release/assets/shell.js').then(() => {
 		settled = true;
 	});
-	await vi.waitFor(() => expect(requested()).not.toBeUndefined());
-	const link = requested();
-	if (link === undefined) throw new Error('Declared workspace stylesheet was not requested.');
+	const link = await requested;
+	expect(link.href).toBe('http://localhost/release/assets/readiness.css');
 	expect(settled).toBe(false);
 	link.dispatchEvent(new Event('load'));
 	await ready;
@@ -38,11 +41,11 @@ it('keeps target asset readiness pending until the declared stylesheet loads', a
 
 it('rejects target asset readiness on a stylesheet failure instead of exposing a partial workspace', async () => {
 	initial();
+	const requested = captureStylesheet();
 	const ready = initialize_shell_assets('http://localhost/release/assets/shell.js');
 	const refused = expect(ready).rejects.toThrow('Workspace stylesheet failed to load');
-	await vi.waitFor(() => expect(requested()).not.toBeUndefined());
-	const link = requested();
-	if (link === undefined) throw new Error('Declared workspace stylesheet was not requested.');
+	const link = await requested;
+	expect(link.href).toBe('http://localhost/release/assets/readiness.css');
 	link.dispatchEvent(new Event('error'));
 	await refused;
 });

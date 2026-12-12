@@ -360,6 +360,19 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 		],
 		scope
 	);
+	// One pass over the act, then touch only children of a remapped parent. Flat imports
+	// never allocate an index. A temporary id is meaningful only within its model.
+	let children: Map<string, Item[]> | undefined;
+	if (matched.size > 0) {
+		for (const child of f.items) {
+			if (!child.parent) continue;
+			const key = k(child.parent.model, child.parent.id);
+			children ??= new Map();
+			const siblings = children.get(key);
+			if (siblings) siblings.push(child);
+			else children.set(key, [child]);
+		}
+	}
 	for (const [item, row] of matched) {
 		const id = String(row['id']);
 		pre.set(k(item.change.model, id), row);
@@ -371,15 +384,15 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 		if (item.change.op === 'upsert') {
 			const previous = item.change.id;
 			item.change.id = id;
-			for (const child of f.items)
-				if (child.parent?.model === item.change.model && child.parent.id === previous) {
-					child.parent = { ...child.parent, id };
-					if (child.change.op !== 'delete')
-						child.change =
-							child.change.op === 'update'
-								? { ...child.change, set: { ...child.change.set, [child.parent.fk]: id } }
-								: { ...child.change, values: { ...child.change.values, [child.parent.fk]: id } };
-				}
+			for (const child of children?.get(k(item.change.model, previous)) ?? []) {
+				if (!child.parent) continue;
+				const { fk } = child.parent;
+				child.parent.id = id;
+				if (child.change.op !== 'delete')
+					child.change = child.change.op === 'update'
+						? { ...child.change, set: { ...child.change.set, [fk]: id } }
+						: { ...child.change, values: { ...child.change.values, [fk]: id } };
+			}
 		}
 	}
 	for (const [key, row] of pending ?? [])

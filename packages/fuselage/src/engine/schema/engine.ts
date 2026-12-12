@@ -168,6 +168,20 @@ const REGISTRY = (): readonly Private[] => [
 		]
 	},
 	{
+		name: 'fus_bulletin',
+		rank: 'table',
+		why: "Private ticket history includes administrator comments and approval conversations. Reporters see only their own public replies.",
+		sql: [
+			`create table if not exists fus_bulletin (
+				id text primary key, member text not null, reporter text not null,
+				kind text not null check (kind in ('feedback','request')), title text not null, body text not null,
+				route text, files jsonb not null, status text not null check (status in ('open','working','blocked','done','dismissed')),
+				conversation text, run text unique, events jsonb not null default '[]',
+				created_at text not null, updated_at text not null)`,
+			'create index if not exists fus_bulletin_member on fus_bulletin(member, created_at)'
+		]
+	},
+	{
 		name: 'fus_push_subscriptions',
 		rank: 'table',
 		why: "a device's push endpoint and keys (a browser's web push, an iOS app's APNs token): device credentials no reader may see",
@@ -244,6 +258,7 @@ end $$`
 		name: 'fus_approvals_indexes',
 		rank: 'index',
 		indexes: [
+			'fus_approvals__page',
 			'fus_approvals__open_records',
 			'fus_approvals__requestor',
 			'fus_approvals__log',
@@ -251,6 +266,7 @@ end $$`
 		],
 		why: 'host-managed indexes on fus_approvals for open-record lookups, inbox history, decision log queries and target lookups',
 		sql: [
+			`create index if not exists fus_approvals__page on fus_approvals (at desc, seq desc)`,
 			`create index if not exists fus_approvals__open_records on fus_approvals using gin (records jsonb_path_ops) where state in ('Pending', 'ChangesRequested')`,
 			`create index if not exists fus_approvals__requestor on fus_approvals (requestor, at desc)`,
 			`create index if not exists fus_approvals__log on fus_approvals using gin (log jsonb_path_ops)`,

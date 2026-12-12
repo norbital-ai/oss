@@ -55,9 +55,9 @@ describe('public web addresses', () => {
 type Attempt = Readonly<{ address: string; family: number; deferred: boolean }>;
 type FakeRequest = typeof httpsRequest;
 
-const unroutable = (address: string) =>
-	Object.assign(new Error(`connect ENETUNREACH ${address}:443`), {
-		code: 'ENETUNREACH',
+const connectionError = (address: string, code: 'ENETUNREACH' | 'ECONNREFUSED') =>
+	Object.assign(new Error(`connect ${code} ${address}:443`), {
+		code,
 		syscall: 'connect',
 		address
 	});
@@ -74,7 +74,8 @@ const makeFakeRequest = (
 	attempts: Array<Attempt>,
 	body: string | Uint8Array = '<h1>reached</h1>',
 	failing: (address: string) => boolean = (address) => address.includes(':'),
-	headers: Readonly<Record<string, string>> = {}
+	headers: Readonly<Record<string, string>> = {},
+	failure: 'ENETUNREACH' | 'ECONNREFUSED' = 'ENETUNREACH'
 ): FakeRequest => {
 	class StubRequest extends ClientRequest {
 		override end(..._args: unknown[]): this {
@@ -122,7 +123,7 @@ const makeFakeRequest = (
 				throw new Error('lookup did not answer one address');
 			attempts.push({ address, family, deferred: returned });
 			if (failing(address)) {
-				req.emit('error', unroutable(address));
+				req.emit('error', connectionError(address, failure));
 				return;
 			}
 			setImmediate(() => {
@@ -235,11 +236,7 @@ describe('public web connector address selection', () => {
 		})
 	);
 
-	/**
-	 * The real `https.request` against real sockets: a peer that accepts and destroys at once,
-	 * and a port nobody listens on. Both are answered as a rejected promise; neither reaches the
-	 * process. The listener-less peer needs no certificate because the client never gets that far.
-	 */
+	// A real peer drops the handshake. Inject refusal to avoid dialing a released port.
 	it.live(
 		'rejects cleanly on a listener-less peer that destroys the socket on connect, and on refusal',
 		() =>
@@ -270,15 +267,13 @@ describe('public web connector address selection', () => {
 						)
 					)
 				).toBeInstanceOf(Error);
-				yield* Effect.promise(
-					() =>
-						new Promise<void>((resolve) => {
-							server.close(() => resolve());
-						})
+				const attempts: Attempt[] = [];
+				const refused = make_request_page(
+					makeFakeRequest(attempts, '', () => true, {}, 'ECONNREFUSED')
 				);
 				expect(
 					yield* Effect.flip(
-						requestPage(url, [
+						refused(url, [
 							{ address: '127.0.0.1', family: 4 },
 							{ address: '127.0.0.1', family: 4 }
 						]).pipe(Effect.timeout('5 seconds'))
@@ -288,6 +283,7 @@ describe('public web connector address selection', () => {
 						/could not be reached on any address; last 127\.0\.0\.1: connect ECONNREFUSED/
 					)
 				});
+				expect(attempts).toHaveLength(2);
 				yield* Effect.promise(
 					() =>
 						new Promise<void>((resolve) => {

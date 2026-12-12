@@ -322,7 +322,7 @@ export const makeExecuteCalls = (deps: TurnCallsDeps) => {
 			const question = current.phase.question;
 			const structuredItems = question.items;
 			const text =
-				structuredItems && structuredItems.length > 1
+				structuredItems.length > 1 || structuredItems[0].prompt !== question.question
 					? [
 							...(question.question && question.question !== structuredItems[0]?.prompt
 								? [question.question]
@@ -336,7 +336,7 @@ export const makeExecuteCalls = (deps: TurnCallsDeps) => {
 						].join('\n\n')
 					: [
 							question.question,
-							...question.options.map((option, index) => `${index + 1}. ${option}`)
+							...(structuredItems[0].options ?? []).map((option, index) => `${index + 1}. ${option}`)
 						].join('\n\n');
 			current.phase = {
 				_tag: 'Replied',

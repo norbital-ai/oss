@@ -3,6 +3,8 @@
 // publishes — the provider choice, a form whose refusal is shown verbatim, a QR and a code — and a definition drawn by
 // the workspace's own `+integration.svelte` when it has one. Connect and disconnect in a real browser:
 // integration-setup.browser.test.ts.
+import { addIcon, getIcon } from '@iconify/svelte/dist/functions';
+import { driverIcon } from '../src/shell/integration/setup.ts';
 import { required } from './support/required.ts';
 import '../../fuselage-cli/src/test/dom.ts';
 import { Deferred, Effect, Layer, ManagedRuntime } from 'effect';
@@ -15,6 +17,12 @@ import Setup from '../src/shell/integration/Setup.svelte';
 import type { IntegrationSetupEntry } from '../src/shell/integration/setup.ts';
 import { reactive } from './support/reactive.svelte.ts';
 import type { IntegrationSetupLoader } from '../src/shell/integration/setup.ts';
+
+// The brand is irrelevant to setup. Supply a local chat glyph before the first render.
+addIcon(driverIcon('whatsapp'), required(getIcon('lucide:message-square')));
+it('falls back to a bundled glyph for an unfamiliar driver', () => {
+	expect(getIcon(driverIcon('fixture-driver'))).toBeTruthy();
+});
 
 const views: (() => Promise<void>)[] = [];
 let dispose: (() => Promise<void>) | undefined;

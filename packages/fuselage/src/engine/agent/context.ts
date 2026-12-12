@@ -66,7 +66,8 @@ const KERNEL = `You operate inside a Fuselage workspace: models are tables decla
 - The person may not be technical. Reply briefly with what you did or found, never your method, in their words: pages and records as the app shows them, not models, fields, paths, ids or tools unless they ask.`;
 /** What a Studio author's turn adds: what source is to this workspace. */
 const SOURCE = `# Source
-This workspace's source is yours to change. Edits stay in your working tree until you commit them; a merge takes commits live once the person approves it. Data a merge depends on travels as a migration in your commits, never as a write on live.`;
+This workspace's source is yours to change. Edits stay in your working tree until you commit them; a merge takes commits live once the person approves it. Data a merge depends on travels as a migration in your commits, never as a write on live.
+For UI changes, read the product-ux skill and its references/ui-standard.md before designing the flow. Use workspace-eval to verify the changed task on phone and desktop. State which interactions and layouts you could not verify.`;
 
 /** The Code Mode section: how a script runs, then the API of this audience and host (`codeModeApi`). */
 const codeMode = (api: string) => `# Code Mode

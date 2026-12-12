@@ -1,7 +1,7 @@
 // The device session, platform-free: a signed-in member's new notices raised on the device while the page is hidden,
 // a tapped one followed, this device's push endpoint stored, the shell's background notice service run, and links
 // outside the workspace opened by the shell. Whatever the installed device lacks, the web shell's stands in.
-import { Effect, Option, Schema, Stream } from 'effect';
+import { Effect, Exit, Option, Schema, Scope, Stream } from 'effect';
 import type { DeviceApi, DeviceNotice, PushRegistration } from '../page/device.ts';
 import { NoticeRow, type PushBody } from '../protocol/schema.ts';
 import { PATHS, notice_path } from '../protocol/wire.ts';
@@ -70,11 +70,14 @@ export const deviceSession = Effect.fn('shell.deviceSession')(function* (
 		readonly store: (body: PushBody) => Effect.Effect<void, unknown>;
 	}
 ) {
+	const session = yield* Scope.fork(yield* Effect.scope);
 	const notifications = device.notifications ?? webNotifications();
 	yield* Effect.acquireRelease(
-		Effect.sync(() => notifications.on_open(options.navigate)),
+		Effect.sync(() => notifications.on_open((path) => {
+			if (session.state._tag !== 'Closed') options.navigate(path);
+		})),
 		(off) => Effect.sync(off)
-	);
+	).pipe(Scope.provide(session));
 	const push = device.push,
 		vapid = options.vapid;
 	let endpoint: string | null = null;
@@ -93,7 +96,7 @@ export const deviceSession = Effect.fn('shell.deviceSession')(function* (
 					);
 		}),
 		quietly,
-		Effect.forkScoped
+		Effect.forkIn(session)
 	);
 	const register: Effect.Effect<PushRegistration, unknown> | null =
 		push !== undefined
@@ -113,7 +116,7 @@ export const deviceSession = Effect.fn('shell.deviceSession')(function* (
 				})
 			),
 			quietly,
-			Effect.forkScoped
+			Effect.forkIn(session)
 		);
 	const notices = device.notices;
 	if (notices !== undefined)
@@ -121,11 +124,12 @@ export const deviceSession = Effect.fn('shell.deviceSession')(function* (
 			attempt('notices.start', () =>
 				notices.start({ url: new URL(based(PATHS.notices), location.href).href })
 			)
-		).pipe(Effect.forkScoped);
+		).pipe(Effect.forkIn(session));
 	return {
-		sign_out: Effect.gen(function* () {
+		sign_out: yield* Effect.cached(Effect.gen(function* () {
+			yield* Scope.close(session, Exit.void);
 			if (notices !== undefined) yield* quietly(attempt('notices.stop', () => notices.stop()));
 			if (endpoint !== null) yield* quietly(options.store({ endpoint, remove: true }));
-		})
+		}))
 	};
 });

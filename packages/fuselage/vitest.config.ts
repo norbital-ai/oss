@@ -1,3 +1,4 @@
+import { guardBrowser } from './tests/support/browser-policy.ts';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import tailwindcss from '@tailwindcss/vite';
 import { playwright } from '@vitest/browser-playwright';
@@ -54,10 +55,18 @@ function localMapLibre(): Plugin {
 	return {
 		name: 'fuselage:local-maplibre',
 		enforce: 'pre',
-		transform: (code, id) =>
-			id.split('?')[0]?.endsWith('/ui/src/map/maplibre.ts')
-				? code.replace('https://cdn.jsdelivr.net/npm/maplibre-gl@${VERSION}/dist', `/@fs${dist}`)
-				: undefined
+		transform(code, id) {
+			const file = id.split('?')[0];
+			if (file?.endsWith('/ui/src/map/maplibre.ts'))
+				return code.replace('https://cdn.jsdelivr.net/npm/maplibre-gl@${VERSION}/dist', `/@fs${dist}`);
+			if (file?.endsWith('/ui/src/map/basemap.ts'))
+				return code.replace('https://tiles.openfreemap.org/planet', '/__fixture/missing-tiles');
+		},
+		configureServer(server) {
+			server.middlewares.use('/__fixture/missing-tiles', (_req, res) => {
+				res.writeHead(503).end();
+			});
+		}
 	};
 }
 
@@ -151,12 +160,12 @@ export default defineConfig({
 					name: 'browser',
 					include: ['tests/**/*.browser.{test,spec}.ts'],
 					exclude: ['build/**', '.norbital/**'],
-					setupFiles: ['tests/support/desktop.ts'],
+					setupFiles: ['tests/support/offline.ts', 'tests/support/desktop.ts'],
 					sequence: { groupOrder: 1 },
 					isolate: false,
 					browser: {
 						enabled: true,
-						// no name but this machine's resolves
+						commands: { guardBrowser },
 						provider: playwright({
 							launchOptions: {
 								args: [

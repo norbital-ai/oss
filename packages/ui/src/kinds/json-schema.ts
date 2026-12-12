@@ -279,7 +279,7 @@ export function jsonSchemaInitial(schema: JsonSchema, root: JsonSchema = schema)
 	return null;
 }
 
-/** Declared sections in their authored order; advanced groups follow the main fields. */
+/** Within each disclosure level, unassigned fields lead unless explicit order places a section first. */
 export function jsonSchemaGroups(schema: Exclude<JsonSchema, boolean>, root: JsonSchema = schema) {
 	const groups = new Map<
 		string,
@@ -294,11 +294,12 @@ export function jsonSchemaGroups(schema: Exclude<JsonSchema, boolean>, root: Jso
 		schema: resolve_json_schema(child, root),
 		required: schema.required?.includes(name) ?? false
 	}));
-	fields.sort(
-		(a, b) =>
-			(typeof a.schema === 'boolean' ? 0 : (a.schema['x-norbital']?.order ?? 0)) -
-			(typeof b.schema === 'boolean' ? 0 : (b.schema['x-norbital']?.order ?? 0))
-	);
+	fields.sort((a, b) => {
+		const left = typeof a.schema === 'boolean' ? undefined : a.schema['x-norbital'];
+		const right = typeof b.schema === 'boolean' ? undefined : b.schema['x-norbital'];
+		return (left?.order ?? 0) - (right?.order ?? 0) ||
+			Number(Boolean(left?.section)) - Number(Boolean(right?.section));
+	});
 	for (const field of fields) {
 		const meta = typeof field.schema === 'boolean' ? undefined : field.schema['x-norbital'];
 		const advanced = meta?.advanced ?? false,

@@ -236,6 +236,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	import type { ViewFuselage } from '../client/contract.js';
 	import EmptyState from '../primitives/empty-state/EmptyState.svelte';
 	import Glyph from '../primitives/icon/Glyph.svelte';
+	import { adjacentCell, editKey, matrixEditor, matrixInput } from '../behaviors/matrix.js';
 	import ColumnMenu from './ColumnMenu.svelte';
 	import ColumnResizeHandle from './ColumnResizeHandle.svelte';
 	import RowCard from './RowCard.svelte';
@@ -1335,14 +1336,16 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		rows: () => shownRows.length,
 		cols: () => ordered.length
 	});
+	const matrix = $derived(embedded || on_change !== undefined);
+	const editor = matrixEditor();
 	const gridFocus = create_grid_focus({
 		rows: () => shownRows.length,
 		cols: () => ordered.length,
 		active: () => activeCell,
-		on_move: (cell, { shift }) => {
+		on_move: (cell, { shift, from }) => {
 			activeCell = cell;
 			if (shift) {
-				if (cellRange.range === null) cellRange.start(cell);
+				if (cellRange.range === null) cellRange.start(from ?? cell);
 				cellRange.extend(cell);
 			} else {
 				cellRange.start(cell);
@@ -3075,7 +3078,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 						</Popover.Content>
 					</Popover.Root>
 				{/if}
-				{#if paged}<TablePager
+				{#if paged && (!narrowViewport.current || back.length > 0 || next !== null || rows.length > SIZES[0])}<TablePager
 						{ctx}
 						{size}
 						sizes={SIZES}
@@ -3177,8 +3180,9 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 			{notice.message}
 		</p>{/if}
 
+	<!-- The toolbar already owns creation, including its permission and landmark. -->
 	{#snippet newRow()}
-		{#if canNew}
+		{#if canNew && (embedded || toolbar === false)}
 			<Button onclick={() => typeof tb.new === 'function' ? tb.new() : open_record(model, 'new', contexts)}>
 				<Glyph name="plus" />{msg(text, 'table.new')}
 			</Button>
@@ -3252,7 +3256,13 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 						oncopy={handleTableCopy}
 						onpaste={pasteIntoCells}
 						onkeydown={(e) => {
-							if (inlineEdit.editing !== null || popoverEdit !== null) return;
+							if (e.defaultPrevented || e.isComposing || inlineEdit.editing !== null || popoverEdit !== null) return;
+							if (e.target instanceof Element) {
+								const cell = e.target.closest('td[data-column-cell]');
+								if (cell && cell.closest('table') !== tableEl) return;
+								if (matrix && cell instanceof HTMLTableCellElement && editor.key(e, cell)) return;
+								if (e.target.closest('button, a, [role=combobox], [role=checkbox], [role=spinbutton]')) return;
+							}
 							if (e.key === 'Escape') {
 								if (cellRange.range !== null || activeCell !== null) {
 									e.preventDefault();
@@ -3359,15 +3369,12 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 										return;
 									}
 								}
-								if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Tab'].includes(e.key)) {
+								if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Tab'].includes(e.key)) {
 									if (e.key === 'Tab') {
+										const next = adjacentCell(activeCell, shownRows.length, ordered.length, e.shiftKey);
+										if (!next) return;
 										e.preventDefault();
-										const nextCol = e.shiftKey
-											? Math.max(0, activeCell.col - 1)
-											: Math.min(ordered.length - 1, activeCell.col + 1);
-										const nextCell = { row: activeCell.row, col: nextCol };
-										activeCell = nextCell;
-										gridFocus.focus(nextCell);
+										gridFocus.focus(next);
 									} else {
 										gridFocus.grid_attrs().onkeydown(e);
 										if (gridFocus.active !== null) activeCell = gridFocus.active;
@@ -3378,6 +3385,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 					>
 						<table
 							bind:this={tableEl}
+							data-matrix={matrix || undefined}
+							data-inline-grid={inlineEditEnabled || undefined}
 							{@attach cols.table_node}
 							class={[
 								'group/table min-w-full border-separate border-spacing-0 text-xs [overflow-wrap:normal] [&_td]:h-9 [&_td]:border-b [&_td]:border-border/70 [&_tbody>tr:last-child>td]:border-b-0 [&_td]:px-3 [&_td]:py-0 [&_td]:whitespace-nowrap [&_th]:h-8 [&_th]:border-b [&_th]:px-3 [&_th]:text-left [&_th]:text-xs [&_th]:text-muted-foreground [&_th]:font-medium',
@@ -3773,14 +3782,23 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 												dropTarget.rowId === row.id &&
 												dropTarget.field === col.field}
 											<td
-												tabindex={isCellFocused ? 0 : -1}
+												tabindex={isCellFocused || ((matrix || inlineEditEnabled) && activeCell === null && i === 0 && ci === 0) ? 0 : -1}
+												onfocusin={(e) => {
+													if (!matrix && !inlineEditEnabled) return;
+													if (e.target instanceof HTMLInputElement && matrix) editor.enter(e.target);
+													if (e.target !== e.currentTarget && !(e.target instanceof HTMLInputElement)) return;
+													if (!isCellFocused && dragMode.kind === 'none' && !cellRange.dragging) {
+														activeCell = gridCoord;
+														cellRange.start(gridCoord);
+													}
+												}}
 												data-column-cell={col.field}
 												data-column-slot={isSlot || undefined}
 												data-column-dragging={isSlot || undefined}
 												data-file-drop-active={isFileDropActive || undefined}
 												data-cell-dirty={isDirty || undefined}
 												data-cell-error={cellErr ?? undefined}
-												data-cell-readonly={isCellReadonly || undefined}
+												data-cell-readonly={isCellReadonly || (matrix && !col.cell && !col.edit) || undefined}
 												data-cell-conditional={isCellConditional || undefined}
 												data-cell-state={isRangeMulti
 													? isRangeLocked
@@ -3888,6 +3906,14 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 														suppressNextCellClick = false;
 														return;
 													}
+													if (matrix && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+														const input = matrixInput(e.currentTarget);
+														if (input) {
+															e.stopPropagation();
+															input.focus();
+															return;
+														}
+													}
 													if (cellClickSelects) {
 														if (!selecting && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
 															e.stopPropagation();
@@ -3961,6 +3987,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 														cellErr === null &&
 														'bg-[color-mix(in_oklab,var(--color-muted)_30%,var(--color-card))]! outline-1 -outline-offset-2 outline-dotted outline-brand/70',
 													isCellFocused &&
+														!matrix &&
 														!isSlot &&
 														!isRangeMulti &&
 														(cellErr !== null
@@ -3974,7 +4001,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 													numeric(col.field) && 'text-right font-mono tabular-nums',
 													ci === 0 && 'text-[13px] font-medium',
 													embedded && 'align-middle',
-													row_trailing && ci === ordered.length - 1 && 'pr-9!'
+													row_trailing && ci === ordered.length - 1 && 'pr-9! pointer-coarse:pr-12!'
 												]}
 												style={[
 													sized(w),
@@ -3990,42 +4017,25 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 														{@attach inlineEdit.input}
 														type="text"
 														value={inlineEdit.draft}
+														aria-label={colLabel(c)}
 														aria-invalid={!liveCheck.ok ? 'true' : undefined}
 														title={!liveCheck.ok ? liveCheck.reason : undefined}
 														oninput={(e) => (inlineEdit.draft = e.currentTarget.value)}
-														onkeydown={(e) => {
-															if (e.key === 'Enter') {
-																e.preventDefault();
-																inlineEdit.commit('enter-key');
-																const next = { row: Math.min(shownRows.length - 1, i + 1), col: ci };
-																activeCell = next;
-																gridFocus.focus(next);
-															} else if (e.key === 'Tab') {
-																e.preventDefault();
-																inlineEdit.commit('tab-key');
-																const nextCol = e.shiftKey
-																	? Math.max(0, ci - 1)
-																	: Math.min(ordered.length - 1, ci + 1);
-																const next = { row: i, col: nextCol };
-																activeCell = next;
-																gridFocus.focus(next);
-															} else if (e.key === 'Escape') {
-																e.preventDefault();
-																inlineEdit.cancel('escape-key');
-															}
-														}}
+														onkeydown={(e) => editKey(e, gridCoord, shownRows.length, ordered.length, inlineEdit, gridFocus)}
 														onblur={() => inlineEdit.commit('focus-out')}
 														data-inline-editor={col.field}
 														class={[
-															'bg-background text-foreground h-7 w-full rounded-sm border px-1.5 text-xs outline-none',
-															!liveCheck.ok ? 'border-destructive text-destructive' : 'border-brand',
+															'text-foreground h-8 w-full min-w-0 bg-transparent text-xs outline-none',
+															!liveCheck.ok && 'text-destructive',
 															numeric(col.field) && 'text-right font-mono tabular-nums'
 														]}
 													/>
 												{:else if kind === 'local' && on_change && col.edit && !col.cell}
 													{@const value = valueAt(row, col.field)}
 													<input
-														class="border-input h-7 w-full rounded-sm border px-1"
+														data-matrix-input
+														class="h-8 w-full min-w-0 bg-transparent outline-none"
+														aria-label={colLabel(c)}
 														type={typeof value === 'number' ? 'number' : 'text'}
 														value={String(value ?? '')}
 														onchange={(e) => edit(row, col.field, e.currentTarget.value)}
@@ -4215,7 +4225,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 														<div
 															class={[
 																// whatever draws the cell (a read-only field wraps by default) keeps that line
-																'truncate [&_[data-enum-list]]:flex-nowrap [&_*:not(textarea)]:whitespace-nowrap [&_[data-readonly]>span:first-child]:truncate',
+																'truncate [&_[data-enum-list]]:flex-nowrap [&_*:not(textarea)]:whitespace-nowrap [&_[data-readonly]>span:first-child]:truncate [&_[data-copy-value]>span:first-child]:truncate',
 																!cols.locked && w === undefined && 'max-w-80'
 															]}
 															onmouseenter={(e) => {
@@ -4435,7 +4445,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 							{@const isSelected = recordRow(row) && selected.has(row.id)}
 							<li
 								class={[
-									'relative flex min-w-0 items-start gap-2 px-3 py-2 transition-colors select-none',
+									'relative flex min-w-0 items-center gap-2 px-3 py-2.5 transition-colors select-none',
 									isSelected
 										? 'bg-[color-mix(in_oklab,var(--color-brand)_9%,var(--color-card))] shadow-[inset_2.5px_0_0_var(--color-brand)]'
 										: 'hover:bg-muted/40',

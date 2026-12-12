@@ -58,11 +58,12 @@ function filtered(options: ReadOptions) {
 			nodes.every((node) => matches(row, node)) && String(row['title']).toLowerCase().includes(text)
 	);
 }
-async function show() {
+async function show(create?: { columns: string[]; filled?: string[] }, custom = false) {
+	const boardCatalog = create ? { jobs: { ...catalog.jobs, create } } : catalog;
 	history.replaceState(null, '', '/');
 	const reads: ReadOptions[] = [];
 	const fixture = await viewFixture({
-		catalog,
+		catalog: boardCatalog,
 		read: (_model, options) => {
 			reads.push(options);
 			return { rows: filtered(options), next: null };
@@ -80,7 +81,7 @@ async function show() {
 		target,
 		props: {
 			fuselage: fixture.fuselage,
-			catalog,
+			catalog: boardCatalog,
 			part: 'board',
 			view: Board,
 			props: {
@@ -88,7 +89,13 @@ async function show() {
 				by: 'status',
 				card: ['title'],
 				where: { group: { eq: 'mine' } },
-				toolbar: { title: false, search: false, filter: false, export: false, new: false }
+				toolbar: {
+					title: false,
+					search: false,
+					filter: false,
+					export: false,
+					new: custom ? () => undefined : false
+				}
 			}
 		}
 	});
@@ -173,5 +180,20 @@ it.live('expand opens the lane in a modal, search narrows within it, closing ret
 			})
 		);
 		assert.equal(new URL(location.href).searchParams.get('jobs.lane.where'), null);
+	})
+);
+
+it.live('lane add honours the create contract, defaults and custom create flow', () =>
+	Effect.gen(function* () {
+		const columns = ['title', 'status', 'group'];
+		const complete = { columns, filled: ['group'] };
+		const required = yield* browser(() => show({ columns }));
+		assert.equal(required.target.querySelector('[data-lane-add]'), null);
+		const simple = yield* browser(() => show(complete));
+		assert.ok(simple.target.querySelector('[data-lane-add]'));
+		const custom = yield* browser(() => show(complete, true));
+		assert.equal(custom.target.querySelector('[data-lane-add]'), null);
+		const noLane = yield* browser(() => show({ columns: ['title'] }));
+		assert.equal(noLane.target.querySelector('[data-lane-add]'), null);
 	})
 );

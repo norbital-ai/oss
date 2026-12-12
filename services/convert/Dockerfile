@@ -101,6 +101,7 @@ COPY tsconfig.json ./
 # Vitest writes its API token and cache under node_modules.
 RUN mkdir node_modules/.vitest node_modules/.vitest-cache && chown convert:convert node_modules/.vitest node_modules/.vitest-cache
 USER convert
+ENV CONVERT_TEST_PARSERS=1
 CMD ["node", "node_modules/vitest/vitest.mjs", "run"]
 
 FROM runtime AS final

@@ -124,7 +124,7 @@
 		workspace_text
 	} from './i18n.ts';
 	import type { SyncStatus } from '../page/fuselage.ts';
-	import { active_app, media, navigation_model, workspace_landing, NORBIUS } from './model.ts';
+	import { active_app, first_app, media, navigation_model, workspace_landing, NORBIUS } from './model.ts';
 	import { applyTheme, storedTheme, storeTheme, type Theme } from './theme.ts';
 	import {
 		agent_panel,
@@ -915,7 +915,7 @@
 	);
 	// what a person did on a host's surface may settle what waited there
 	watch(
-		() => (current.kind === 'studio' ? current.surface : null),
+		() => (current.kind === 'studio' ? current.surface : current.kind === 'bulletin' ? 'improvements' : null),
 		(_, left) => {
 			if (typeof left === 'string' && boot?.host_surfaces !== undefined) fork(refreshMeta);
 		},
@@ -1068,7 +1068,7 @@
 	>({ state: 'idle' });
 	let tour = $state<{ start(initialGoal?: string): void } | null>(null);
 	const tourAvailable = $derived(
-		!billingPaused && !embeddedCommandCenter && canShowTour(boot) && sync !== 'closed'
+		!billingPaused && !embeddedCommandCenter && canShowTour(viewerBoot) && nav_apps(viewerBoot?.nav ?? []).length > 0 && sync !== 'closed'
 	);
 	const tourStorageKey = $derived(
 		boot?.actor?.kind === 'member' && !boot.actor.external && boot.preview === null && boot.visitor === null
@@ -1306,7 +1306,8 @@
 				{model}
 				{t}
 				on_navigate={navigate}
-				on_ask={boot?.surfaces.agent ? (prompt) => agent.open({ conversation: null, prompt }) : null}
+				start={first_app(viewerBoot)}
+				on_ask={(prompt) => agent.open({ conversation: null, prompt })}
 				on_tour={tourAvailable ? () => openTour() : null}
 			/>
 		{/if}
@@ -1461,6 +1462,22 @@
 				on_conversation={boot.surfaces.agent
 					? (conversation) => agent.open({ conversation })
 					: null}
+			/>
+		{:catch error}
+			{@render failedFeature(error)}
+		{/await}
+	{:else if current.kind === 'bulletin' && boot?.surfaces.inbox && boot.preview === null}
+		{#await import('./bulletin/Bulletin.svelte')}
+			<TableSkeleton />
+		{:then { default: Bulletin }}
+			<Bulletin
+				{t}
+				path={current.path}
+				admin={boot.admin}
+				hosted={feedbackSurface?.segment === 'improvements'}
+				fetcher={config.fetch}
+				onNavigate={(href) => navigate(href)}
+				onConversation={boot.surfaces.agent ? (conversation) => agent.open({ conversation }) : null}
 			/>
 		{:catch error}
 			{@render failedFeature(error)}
@@ -1668,9 +1685,10 @@
 						soundsOpen = true;
 					}}
 					{...boot?.actor?.kind === 'member' &&
+					boot.surfaces.inbox &&
 					boot.preview === null &&
 					boot.workspace.feedback &&
-					feedbackSurface === null
+					(feedbackSurface === null || feedbackSurface.segment === 'improvements')
 						? {
 								on_feedback: () => {
 									navOpen = false;
@@ -1717,7 +1735,7 @@
 			description={t('Press ? anywhere to toggle this list.')}
 			empty={t('No keyboard shortcuts on this view.')}
 		/>
-		<!-- the walkthrough's launcher: an icon beside the bell, in the sidebar and in a phone's top bar -->
+		<!-- the walkthrough's launcher: always in navigation, also in the top bar when space permits -->
 		{#snippet tourLauncher(header: boolean)}{#if tourAvailable}<button
 					type="button"
 					title={t('Show me around')}
@@ -1726,7 +1744,7 @@
 					onclick={() => openTour()}
 					class={cn(
 						'grid size-8 place-items-center rounded-md p-0 hover:bg-accent',
-						header && 'size-11'
+						header && 'hidden size-11 min-[480px]:grid'
 					)}
 				><Icon name="lucide:compass" class="size-3.5 shrink-0" /></button
 				>{/if}{/snippet}
@@ -1840,10 +1858,11 @@
 									})
 							: null}
 						on_feedback={boot.actor?.kind === 'member' &&
+						boot.surfaces.inbox &&
 						boot.preview === null &&
 						(boot.workspace.feedback || feedbackSurface !== null)
 							? (draft) => {
-									if (feedbackSurface !== null) {
+									if (feedbackSurface !== null && feedbackSurface.segment !== 'improvements') {
 										const params = new URLSearchParams({ new: '1' });
 										if (draft.trim() !== '') params.set('draft', draft);
 										navigate(`/${feedbackSurface.segment}?${params.toString()}`);

@@ -329,20 +329,11 @@
 				destructive: true
 			}).pipe(
 				Effect.flatMap((confirmed) =>
-					confirmed
-						? fuselage.act({ 'sys_integration.delete': [{ target: { id: i.id, revision: i.revision } }] }).pipe(
-								Effect.tap((outcome) =>
-									Effect.sync(() => {
-										if (outcome.kind === 'committed') view = { kind: 'list' };
-									})
-								),
-								Effect.andThen(reload())
-							)
-						: Effect.void
+					confirmed && open === i.id ? deleteInstanceDirect(i) : Effect.void
 				)
 			),
 			(cause) => {
-				error = cause.message;
+				if (open === i.id) error = cause.message;
 			}
 		);
 	}
@@ -359,7 +350,11 @@
 			? api.instance_sync_dead_letters(current.id)
 			: null
 	);
-	let retiring = $state<string | null>(null);
+	let retiring = $state<{instance: string; id: string} | null>(null);
+	const refreshSync = (instance: string) =>
+		Effect.suspend(() => open === instance ? dead_letters.refetch() : Effect.void).pipe(
+			Effect.andThen(() => open === instance ? syncHealth.refetch() : Effect.void)
+		);
 	// Snapshot groups contain only visible, server-identified rows from one sync, time and error.
 	const groups = $derived.by(() => {
 		const members = new Map<string, string[]>();
@@ -373,7 +368,7 @@
 	});
 	function retireWrite(id: string, group?: { ids: readonly string[]; model: string; at: string }): void {
 		const instance = current?.id;
-		if (instance === undefined || retiring !== null) return;
+		if (instance === undefined || retiring?.instance === instance) return;
 		fork(
 			confirm_action({
 				title: group ? t('Retire {count} failed updates?').replace('{count}', String(group.ids.length)) : t('Retire rejected write?'),
@@ -384,21 +379,20 @@
 				cancel_label: t('Cancel')
 			}).pipe(
 				Effect.flatMap((confirmed) => {
-					if (!confirmed) return Effect.void;
-					retiring = id;
+					if (!confirmed || open !== instance) return Effect.void;
+					retiring = { instance, id };
 					return api.retire_instance_sync(instance, group?.ids ?? id).pipe(
-						Effect.andThen(dead_letters.refetch()),
-						Effect.andThen(syncHealth.refetch()),
+						Effect.andThen(refreshSync(instance)),
 						Effect.ensuring(
 							Effect.sync(() => {
-								retiring = null;
+								if (retiring?.instance === instance && retiring.id === id) retiring = null;
 							})
 						)
 					);
 				})
 			),
 			(cause) => {
-				error = cause.message;
+				if (open === instance) error = cause.message;
 			}
 		);
 	}
@@ -409,8 +403,7 @@
 		error = null;
 		fork(
 			api.replay_instance_sync(instance).pipe(
-				Effect.andThen(dead_letters.refetch()),
-				Effect.andThen(syncHealth.refetch()),
+				Effect.andThen(refreshSync(instance)),
 				Effect.ensuring(
 					Effect.sync(() => {
 						if (replaying === instance) replaying = null;
@@ -885,7 +878,7 @@
 									 {#each dead_letters.current ?? [] as letter (letter.id)}
 										{@const ids = letter.snapshot_group ? groups.get(letter.snapshot_group) : undefined}
 										{#if ids && ids.length > 1 && ids[0] === letter.id}
-											<Button variant="outline" disabled={retiring !== null}
+											<Button variant="outline" disabled={retiring?.instance === i.id}
 												onclick={() => retireWrite(letter.id, {ids, model: letter.model, at: letter.at})}>
 												{t('Review {count} matching updates').replace('{count}', String(ids.length))}
 											</Button>
@@ -901,10 +894,10 @@
 												</Button>
 												<Button
 													variant="outline"
-													disabled={retiring !== null}
+													disabled={retiring?.instance === i.id}
 													onclick={() => retireWrite(letter.id)}
 												>
-													{t(retiring === letter.id ? 'Retiring…' : 'Retire write')}
+													{t(retiring?.instance === i.id && retiring.id === letter.id ? 'Retiring…' : 'Retire write')}
 												</Button>
 											</div>
 											<p class="text-meta">{when(letter.at)} · {letter.message ?? t('Not set')}</p>

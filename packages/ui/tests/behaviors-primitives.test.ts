@@ -87,7 +87,8 @@ it('exercises watch, Debounced, use_debounce, PersistedState, floating, portal, 
 		expect(floatEl.style.position).toBe('fixed');
 		expect(floatEl.style.transform).toBe('');
 		expect(Number.parseInt(floatEl.style.left, 10)).toBeGreaterThanOrEqual(8);
-		expect(Number.parseInt(floatEl.style.top, 10)).toBeGreaterThan(0);
+		// Above the anchor, the lower edge stays six pixels away as the popover grows.
+		expect(window.innerHeight - Number.parseFloat(floatEl.style.bottom)).toBe(740 - 6);
 		expect(floatEl.style.opacity).toBe('');
 		expect(floatEl.getAttribute('data-side')).toBe('top');
 		document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));

@@ -5,7 +5,7 @@ authoring: true
 description: General engineering practice for a workspace change.
 ---
 
-1. Read the source and the authoring primer before writing; a contract card or reference only for what the primer leaves open. Do not guess an API when a type answers it.
+1. For UI work use `product-ux` and its `references/ui-standard.md` before implementation, then verify with `workspace-eval`. Read the source and the authoring primer before writing; a contract card or reference only for what the primer leaves open. Do not guess an API when a type answers it.
 2. Make the smallest complete change. No unasked feature, no abstraction without two real call sites, no dead model, page or field. Never hand-roll UI interaction behaviors already provided by `@norbital-ai/ui` or `@norbital-ai/ui/behaviors` (`fuselage-contract` `behaviors.md`).
 3. Write Effect code: bodies are function* and yield* their ctx Effects; helpers return Effects with typed failures; no Promise wrappers.
 4. src/lib/<domain>/ holds reusable services. Logic a server body and a page both need lives there once and both import it. No lone file: a helper with one caller stays beside that caller.

@@ -4,7 +4,7 @@ import type {
 	BackgroundGeolocationPlugin,
 	Location
 } from '@capacitor-community/background-geolocation';
-import { Clock, Deferred, Effect, FiberMap, FiberSet, Option, Schema } from 'effect';
+import { Clock, Context, Deferred, Effect, FiberMap, FiberSet, Option, Schema } from 'effect';
 import { NorbitalShell } from './plugin.ts';
 
 class LocationFailure extends Schema.TaggedError<LocationFailure>()(
@@ -38,7 +38,23 @@ export const backgroundLocation = {
 	),
 	openSettings: native(() => NorbitalShell.openSettings()).pipe(Effect.asVoid)
 };
-const tracker = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation');
+export class LocationDriver extends Context.Service<
+	LocationDriver,
+	{
+		readonly tracker: Pick<BackgroundGeolocationPlugin, 'addWatcher' | 'removeWatcher'>;
+		readonly navigator: Partial<Pick<Navigator, 'geolocation'>>;
+		readonly events: EventTarget;
+		readonly android: boolean;
+		readonly permission: () => Promise<{ display: string }>;
+	}
+>()('NorbitalShell.LocationDriver') {}
+export const nativeLocation = () => ({
+	tracker: registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation'),
+	navigator,
+	events: window,
+	android: Capacitor.getPlatform() === 'android',
+	permission: () => LocalNotifications.requestPermissions()
+});
 function positionOf(point: Location, now: number): GeolocationPosition {
 	const coords = {
 		latitude: point.latitude,
@@ -74,7 +90,10 @@ function positionOf(point: Location, now: number): GeolocationPosition {
  */
 export const installLocation = (background: boolean) =>
 	Effect.gen(function* () {
+		const { navigator, tracker, android, permission: request, events } = yield* LocationDriver;
 		const run = yield* FiberSet.makeRuntime();
+		const scope = yield* Effect.scope;
+		let hidden = false;
 		const originalGeo = Object.getOwnPropertyDescriptor(navigator, 'geolocation');
 		const createdGeo = navigator.geolocation === undefined;
 		const geo: Partial<Geolocation> = navigator.geolocation ?? {};
@@ -86,6 +105,8 @@ export const installLocation = (background: boolean) =>
 		if (navigator.geolocation === undefined)
 			Object.defineProperty(navigator, 'geolocation', { value: geo, configurable: true });
 		const watches = yield* FiberMap.make<number>();
+		const active = (id: number) =>
+			!hidden && scope.state._tag !== 'Closed' && FiberMap.hasUnsafe(watches, id);
 		const runWatch = yield* FiberMap.runtime(watches)();
 		let next = 0;
 		const fail = (
@@ -109,9 +130,10 @@ export const installLocation = (background: boolean) =>
 			continuous: boolean
 		): number => {
 			const id = ++next;
+			if (hidden || scope.state._tag === 'Closed') return id;
 			const effect = Effect.gen(function* () {
-				if (continuous && Capacitor.getPlatform() === 'android') {
-					const permission = yield* native(() => LocalNotifications.requestPermissions());
+				if (continuous && android) {
+					const permission = yield* native(request);
 					if (permission.display !== 'granted')
 						return yield* new LocationFailure({
 							denied: true,
@@ -134,7 +156,7 @@ export const installLocation = (background: boolean) =>
 								distanceFilter: 0
 							},
 							(point, problem) => {
-								if (!FiberMap.hasUnsafe(watches, id)) return;
+								if (!active(id)) return;
 								if (problem !== undefined) {
 									const denied = problem.code === 'NOT_AUTHORIZED';
 									if (denied) clearWatch(id);
@@ -142,7 +164,11 @@ export const installLocation = (background: boolean) =>
 								} else if (point !== undefined)
 									run(
 										Clock.currentTimeMillis.pipe(
-											Effect.flatMap((now) => Effect.sync(() => success(positionOf(point, now))))
+											Effect.tap((now) =>
+												Effect.sync(() => {
+													if (active(id)) success(positionOf(point, now));
+												})
+											)
 										)
 									);
 							}
@@ -159,7 +185,7 @@ export const installLocation = (background: boolean) =>
 				Effect.scoped,
 				Effect.catch((problem) =>
 					Effect.sync(() => {
-						if (!FiberMap.hasUnsafe(watches, id)) return;
+						if (!active(id)) return;
 						fail(error, problem.denied, problem.message);
 					})
 				)
@@ -215,19 +241,26 @@ export const installLocation = (background: boolean) =>
 				run(
 					request.pipe(
 						Effect.matchEffect({
-							onSuccess: (position) => Effect.sync(() => success(position)),
-							onFailure: (problem) => Effect.sync(() => error?.(problem))
+							onSuccess: (position) =>
+								Effect.sync(() => {
+									if (!hidden) success(position);
+								}),
+							onFailure: (problem) =>
+								Effect.sync(() => {
+									if (!hidden) error?.(problem);
+								})
 						})
 					)
 				);
 			}
 		});
 		const pagehide = () => {
+			hidden = true;
 			run(FiberMap.clear(watches));
 		};
 		yield* Effect.acquireRelease(
-			Effect.sync(() => window.addEventListener('pagehide', pagehide)),
-			() => Effect.sync(() => window.removeEventListener('pagehide', pagehide))
+			Effect.sync(() => events.addEventListener('pagehide', pagehide)),
+			() => Effect.sync(() => events.removeEventListener('pagehide', pagehide))
 		);
 		yield* Effect.addFinalizer(() =>
 			Effect.gen(function* () {

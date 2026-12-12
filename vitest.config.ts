@@ -15,8 +15,23 @@ export default defineConfig({
 			'packages/{fuselage,fuselage-cli,fuselage-server,store,ui}/vitest.config.ts',
 			...['app-shell', 'host-api', 'providers'].map((name) => ({
 				extends: true,
-				test: { name, root: `packages/${name}`, include: ['tests/**/*.test.ts'] }
+				test: {
+					name,
+					root: `packages/${name}`,
+					include: ['tests/**/*.test.ts'],
+					exclude: ['tests/chat/xchat.test.ts']
+				}
 			})),
+			// XDK schedules process-level refreshes. Its worker ends with the fixture that owns them.
+			{
+				extends: true,
+				test: {
+					name: 'providers-xchat',
+					root: 'packages/providers',
+					include: ['tests/chat/xchat.test.ts'],
+					isolate: true
+				}
+			},
 			{ extends: true, test: { name: 'scripts', include: ['scripts/tests/*.test.ts'] } }
 		]
 	}

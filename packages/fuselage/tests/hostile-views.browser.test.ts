@@ -2,7 +2,7 @@
 import { expect, test } from 'vitest';
 import { Effect, Layer, ManagedRuntime, Schema } from 'effect';
 import { mount_edge } from '@norbital-ai/ui/effect';
-import { page, userEvent } from 'vitest/browser';
+import { cdp, page, userEvent } from 'vitest/browser';
 import { mount, unmount } from 'svelte';
 import type { KindsHost } from '../../ui/src/kinds/context.ts';
 import type { RecordCapabilities } from '../../ui/src/record/types.ts';
@@ -238,3 +238,219 @@ for (const mode of ['view', 'edit'] as const)
 				});
 			expect(faults).toEqual([]);
 		});
+
+test('a narrow touch view keeps filter buttons, selection and the pager inside their rows', async () => {
+	const clientBrowser = cdp();
+	await clientBrowser.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+	try {
+		await withPage(320, async (target, dispose) => {
+			const value = 'Supply orders';
+			const fixture = await client(value);
+			dispose.push(fixture.dispose);
+			const view = mount(Views, {
+				target, props: { fuselage: fixture.fuselage, catalog, value, width: 320, anywhere: false }
+			});
+			dispose.push(() => unmount(view));
+			const get = (selector: string) => required(target.querySelector<HTMLElement>(selector));
+			await expect.poll(() => target.querySelector('[data-part=table] [data-filter-chip]')).not.toBeNull();
+			const chip = get('[data-part=table] [data-filter-chip]');
+			const remove = required(chip.querySelector('button'));
+			expect(box(remove).width).toBeGreaterThanOrEqual(44);
+			expect(box(remove).height).toBeGreaterThanOrEqual(44);
+			expect(box(chip).height).toBeGreaterThanOrEqual(box(remove).height);
+			for (const selector of ['[data-part=table] [data-table-list]', '[data-part=pager]', '[data-part=app-header-compact]']) {
+				const part = get(selector);
+				expect(part.scrollWidth).toBeLessThanOrEqual(part.clientWidth + 1);
+			}
+			const header = get('[data-part=app-header-compact] [data-compact]');
+			expect(header.scrollWidth).toBeLessThanOrEqual(header.clientWidth + 1);
+			expect(box(get('[aria-label=Assistant]')).right).toBeLessThanOrEqual(box(header).right);
+			const summary = get('[data-part=metrics]');
+			expect(summary.scrollWidth).toBeLessThanOrEqual(summary.clientWidth + 1);
+			const metrics = get('[data-metrics]');
+			expect(getComputedStyle(metrics).gridTemplateColumns.split(' ')).toHaveLength(2);
+			const node = get('[data-view=approval-timeline] [data-node]');
+			const marker = required(node.querySelector<HTMLElement>('[data-step-marker]'));
+			expect(box(node).width).toBeGreaterThanOrEqual(44);
+			expect(box(node).height).toBeGreaterThanOrEqual(44);
+			expect(box(marker).width).toBe(24);
+			expect(box(marker).height).toBe(24);
+			const mode = get('[data-part=table] [data-select-mode]');
+			expect(mode.offsetWidth).toBeGreaterThan(0);
+			expect(get('[data-part=table] [data-select-page]').offsetWidth).toBe(0);
+			mode.click();
+			await expect.poll(() => get('[data-part=table] [data-select-page]').offsetWidth).toBeGreaterThan(0);
+		});
+		for (const mode of ['view', 'edit'] as const) {
+			await withPage(320, async (target, dispose) => {
+				const value = 'Order';
+				const fixture = await client(value);
+				dispose.push(fixture.dispose);
+				const view = mount(Record, { target, props: { fuselage: fixture.fuselage, catalog, value, width: 320, mode } });
+				dispose.push(() => unmount(view));
+				await expect.poll(() => target.querySelectorAll('[data-child-grid] tbody tr').length).toBe(2);
+				const status = required(target.querySelector<HTMLElement>('[data-form-overview] [data-field=status]'));
+				expect(status.hasAttribute('data-field-redacted')).toBe(true);
+				expect(status.querySelector('input, button')).toBeNull();
+				expect(box(status).bottom).toBeLessThanOrEqual(box(required(target.querySelector<HTMLElement>('[data-section=main]'))).top);
+				const tab = required(target.querySelector<HTMLElement>('[role=tab]'));
+				expect(box(tab).height).toBe(44);
+				expect(box(required(tab.parentElement)).height).toBe(44);
+				if (mode === 'view') {
+					const field = required(target.querySelector<HTMLElement>('[data-field=title]'));
+					expect(field.querySelector('[data-copy-value]')?.textContent?.trim()).toBe(value);
+					expect(field.querySelectorAll('button').length).toBe(1);
+				} else {
+					const input = required(target.querySelector<HTMLElement>('[data-field=title] input'));
+					expect(box(input).height).toBe(44);
+					expect(parseFloat(getComputedStyle(input).fontSize)).toBeGreaterThanOrEqual(16);
+					const amount = required(target.querySelector<HTMLElement>('[data-column-cell=amount] [data-copy-value]'));
+					const remove = required(target.querySelector<HTMLElement>('[data-row-trailing] button'));
+					expect(box(amount).right).toBeLessThanOrEqual(box(remove).left);
+					const edge = box(required(target.querySelector<HTMLElement>('[data-record-chrome]'))).left;
+					for (const selector of ['[role=tablist]', '[data-form-overview]', '[data-field=title]', '[data-child-grid]', '[data-record-foot]'])
+						expect(box(required(target.querySelector<HTMLElement>(selector))).left, selector).toBeCloseTo(edge, 0);
+					const grid = required(target.querySelector<HTMLElement>('[data-child-grid] [data-table-wide]'));
+					expect(grid.scrollWidth).toBeLessThanOrEqual(grid.clientWidth + 1);
+					const editable = required(grid.querySelector<HTMLInputElement>('input'));
+					expect(box(editable).height).toBeGreaterThanOrEqual(44);
+					expect(getComputedStyle(editable).borderTopWidth).toBe('0px');
+					expect(box(required(grid.querySelector('tbody tr'))).height).toBeLessThanOrEqual(46);
+				}
+			});
+		}
+	} finally {
+		await clientBrowser.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+	}
+});
+
+test('record tabs share the frame edge and a matrix editor keeps one stable focus box', async () => {
+	await withPage(1100, async (target, dispose) => {
+		const value = 'Materials';
+		const fixture = await client(value);
+		dispose.push(fixture.dispose);
+		const view = mount(Record, { target, props: { fuselage: fixture.fuselage, catalog, value, width: 1100, mode: 'edit' } });
+		dispose.push(() => unmount(view));
+		const get = (selector: string) => required(target.querySelector<HTMLElement>(selector));
+		const td = '[data-child-grid] tbody tr:first-child td[data-column-cell=name]';
+		await expect.poll(() => target.querySelector(td + ' input')).not.toBeNull();
+		const first = get(td);
+		const field = required(first.querySelector('input'));
+		const below = get('[data-child-grid] tbody tr:nth-child(2) [data-column-cell=name] input');
+		const locked = get('[data-child-grid] tbody tr:first-child [data-column-cell=amount]');
+		const left = box(get('[data-record-chrome]')).left;
+		for (const selector of ['[role=tablist]', '[data-form-overview]', '[data-child-grid]', '[data-record-foot]'])
+			expect(box(get(selector)).left, selector).toBeCloseTo(left, 0);
+		expect(box(get('[data-field=title]')).left).toBeCloseTo(box(get('[data-section-icon]')).left + 26, 0);
+		expect(box(get('[data-child-grid] [data-table-card]')).height).toBeLessThan(130);
+		expect(box(get('[data-child-grid] th[data-column=name] [data-column-label]')).left).toBeCloseTo(box(field).left, 0);
+		expect(getComputedStyle(field).borderLeftWidth).toBe('0px');
+		expect(getComputedStyle(field).paddingLeft).toBe('0px');
+		expect(getComputedStyle(locked).backgroundColor).not.toBe(getComputedStyle(first).backgroundColor);
+		expect(locked.querySelector('input')).toBeNull();
+		const before = box(below).top;
+		first.focus();
+		await userEvent.keyboard('{F2}');
+		expect(document.activeElement).toBe(field);
+		await userEvent.keyboard('Replaced');
+		expect(field.value).toBe('Replaced');
+		expect(box(below).top).toBeCloseTo(before, 1);
+		expect(getComputedStyle(first).outlineStyle).toBe('solid');
+		await userEvent.keyboard('{Escape}');
+		expect(field.value).toBe(value);
+		expect(document.activeElement).toBe(first);
+		await userEvent.keyboard('{ArrowRight}');
+		expect(document.activeElement).toBe(locked);
+		await userEvent.keyboard('{Home}');
+		expect(document.activeElement).toBe(first);
+		await userEvent.keyboard('X');
+		expect(field.value).toBe('X');
+		await userEvent.keyboard('{Enter}');
+		expect(document.activeElement).toBe(below);
+		await userEvent.keyboard('{Shift>}{Enter}{/Shift}');
+		expect(document.activeElement).toBe(field);
+		await userEvent.keyboard('{ArrowDown}');
+		expect(document.activeElement).toBe(below);
+		await userEvent.keyboard('{Enter}');
+		expect(document.activeElement).toBe(below.closest('td'));
+		const paste = new DataTransfer();
+		paste.setData('text/plain', 'Lamp\t900\nDoor\t1500');
+		first.dispatchEvent(new ClipboardEvent('paste', { clipboardData: paste, bubbles: true, cancelable: true }));
+		await expect.poll(() => field.value).toBe('Lamp');
+		expect(required(below.closest('td')?.querySelector('input') ?? null).value).toBe('Door');
+		expect(locked.textContent).toContain(value);
+		expect(target.querySelector('[data-view=record]')).not.toBeNull();
+	});
+});
+
+test('the date matrix advances once, wraps rows and keeps its geometry during edits', async () => {
+	await withPage(930, async (target, dispose) => {
+		const { default: DateMatrix } = await import('../../ui/src/date-matrix/DateMatrix.svelte');
+		const view = mount(DateMatrix, { target, props: {
+			title: 'Shifts',
+			rows: [{ id: 'r1', label: 'Team A' }, { id: 'r2', label: 'Team B' }],
+			columns: [{ id: 'mon', label: 'Monday' }, { id: 'tue', label: 'Tuesday' }],
+			value: () => '10',
+			on_save: () => {}
+		} });
+		dispose.push(() => unmount(view));
+		const cell = (r: number, c: number) => required(target.querySelector<HTMLElement>(`[data-cell-row="${r}"][data-cell-col="${c}"]`));
+		const first = cell(0, 0);
+		expect(first.tabIndex).toBe(0);
+		const size = box(first);
+		first.focus();
+		await userEvent.keyboard('{Enter}');
+		const input = required(first.querySelector('input'));
+		expect(document.activeElement).toBe(input);
+		expect(getComputedStyle(input).borderLeftWidth).toBe('0px');
+		expect(box(first).width).toBeCloseTo(size.width, 1);
+		expect(box(first).height).toBeCloseTo(size.height, 1);
+		await userEvent.keyboard('11{Tab}');
+		expect(document.activeElement).toBe(cell(0, 1));
+		await userEvent.keyboard('{F2}20{Tab}');
+		expect(document.activeElement).toBe(cell(1, 0));
+		await userEvent.keyboard('{Shift>}{Tab}{/Shift}');
+		expect(document.activeElement).toBe(cell(0, 1));
+		await userEvent.keyboard('{Enter}21{Enter}');
+		expect(document.activeElement).toBe(cell(1, 1));
+		await userEvent.keyboard('{Tab}');
+		expect(document.activeElement).not.toBe(cell(1, 1));
+		await page.viewport(320, 720);
+		const narrow = target.querySelectorAll<HTMLInputElement>('[data-matrix-mobile] input');
+		await expect.poll(() => required(narrow[0]).offsetHeight).toBeGreaterThan(0);
+		const mobile = required(narrow[0]);
+		mobile.focus();
+		mobile.select();
+		await userEvent.keyboard('17{Escape}');
+		expect(mobile.value).toBe('11');
+		await userEvent.keyboard('{Enter}');
+		expect(document.activeElement).toBe(narrow[1]);
+	});
+});
+
+test('an inline table commits to the next cell without stealing focus back', async () => {
+	await withPage(900, async (target, dispose) => {
+		const { default: Table } = await import('../../ui/src/table/Table.svelte');
+		const { default: Harness } = await import('../../ui/tests/view-harness.svelte');
+		const fixture = await client('Job');
+		dispose.push(fixture.dispose);
+		const view = mount(Harness, { target, props: {
+			fuselage: fixture.fuselage, catalog, part: 'table', view: Table,
+			props: { of: 'jobs', columns: ['title', 'note'], layout: 'grid', inline_edit: true, toolbar: false }
+		} });
+		dispose.push(() => unmount(view));
+		await expect.poll(() => target.querySelectorAll('tbody td[data-column-cell]').length).toBe(4);
+		const cells = target.querySelectorAll<HTMLElement>('tbody td[data-column-cell]');
+		const first = required(cells[0]);
+		first.focus();
+		await userEvent.keyboard('{F2}');
+		expect(document.activeElement).toBe(first.querySelector('input'));
+		await userEvent.keyboard('Order 2{Tab}');
+		expect(document.activeElement).toBe(cells[1]);
+		await userEvent.keyboard('{Enter}Memo{Enter}');
+		expect(document.activeElement).toBe(cells[3]);
+		await userEvent.keyboard('{Enter}Other{Escape}');
+		expect(document.activeElement).toBe(cells[3]);
+		expect(target.querySelector('[data-inline-editor]')).toBeNull();
+	});
+});

@@ -57,7 +57,7 @@ A single bordered control frame joining a leading label or prefix and/or trailin
 	data-slot="input-group"
 	data-invalid={invalid ? 'true' : undefined}
 	class={cn(
-		'group/input-group inline-flex h-8 max-w-full min-w-0 items-stretch overflow-clip rounded-control border border-border-control bg-surface-input shadow-xs transition-[color,box-shadow]',
+		'group/input-group inline-flex h-8 pointer-coarse:h-11 max-w-full min-w-0 items-stretch overflow-clip rounded-control border border-border-control bg-surface-input shadow-xs transition-[color,box-shadow]',
 		'focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 focus-within:ring-inset',
 		'has-aria-invalid:border-destructive has-aria-invalid:focus-within:border-destructive has-aria-invalid:focus-within:ring-ring-destructive',
 		invalid &&

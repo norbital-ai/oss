@@ -10,6 +10,12 @@ Composition and scroll ownership. Spacing: `references/padding-and-spacing.md`. 
 - **Scroll priority:** component-internal → named `Scroll` pane → `Sheet` → `AppShell` (last resort).
 - **Rules:** never nest two scrollports on one axis (no `Scroll` wrapping `Form`, `Table`, `Board`, `Tabs` or another `Scroll` — use `<Bound size="viewport">` for a non-embedded `Table` inside a `Scroll`). Tab panels never own scroll (render one view, `<Scroll size="fill" inset>` or `fill` `Split`). Compound components keep chrome outside their scrollport. Loading replaces only the data region with `aria-busy` skeletons.
 
+## Phone gestures
+
+- A `Board` owns both axes. A horizontal swipe settles on one full lane, even with a desktop column count. Vertical gestures browse its cards. Keep the lane picker or custom header tabs available for direct access. Never wrap the board in a second reel or add card swipe handlers.
+- For a row of independent cards use `Scroll` with `axis="x"` and `layout="inline"`. Phone swipes settle at each item by default. Keep short choices easy to flick through. Use `snap={false}` for continuous content such as a plot, map or spreadsheet where intermediate positions matter.
+- Verify a short drag, a fast fling, return to a scrolled lane, a direct jump, selection and rotation. A touch gesture must never be the only route.
+
 ## Sizing & responsive
 
 - Every box takes `size`: `content` (default, natural height) or `fill` (shares remaining space, floored by `min_height`). `Bound` adds `viewport` (for a view inside a `Scroll`) and `clip` (map/video).

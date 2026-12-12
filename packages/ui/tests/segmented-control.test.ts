@@ -1,7 +1,8 @@
 import './dom.ts';
 import { flushSync, mount, unmount } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
+import { narrowViewport } from '../src/primitives/utils.ts';
 import SegmentedControl from '../src/primitives/segmented-control/segmented-control.svelte';
 
 type View = 'list' | 'board';
@@ -78,4 +79,33 @@ it('icons alone keep their labels; nothing chosen checks none; disabled picks no
 	expect(off.choices.every((choice) => choice.disabled)).toBe(true);
 	off.choices[1]?.click();
 	expect(off.picked).toEqual([]);
+});
+
+it('folds a long phone filter into one picker and keeps counts and the selection', async () => {
+	vi.spyOn(narrowViewport, 'current', 'get').mockReturnValue(true);
+	const target = document.body.appendChild(document.createElement('div'));
+	const picked: string[] = [];
+	const app = mount(SegmentedControl, {
+		target,
+		props: {
+			label: 'Show jobs',
+			options: [
+				{ value: 'all', label: 'All' },
+				{ value: 'late', label: 'Needs attention', count: 0 },
+				{ value: 'waiting', label: 'Waiting for review', count: 12 }
+			],
+			value: 'waiting',
+			on_change: (next) => picked.push(next)
+		}
+	});
+	close = () => unmount(app);
+	flushSync();
+	const trigger = target.querySelector<HTMLButtonElement>('[role=combobox]');
+	expect(trigger?.textContent).toContain('Waiting for review');
+	expect(trigger?.textContent).toContain('12');
+	expect(target.querySelector('[role=radio]')).toBeNull();
+	trigger?.click();
+	await vi.waitFor(() => expect(document.querySelector('[data-value=late]')?.textContent).toContain('0'));
+	document.querySelector<HTMLButtonElement>('[data-value=late] button')?.click();
+	expect(picked).toEqual(['late']);
 });

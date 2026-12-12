@@ -214,6 +214,7 @@ const CONTRACT: { readonly [role: string]: { readonly [namespace: string]: reado
 			'create_password_input',
 			'create_panel_group',
 			'create_carousel',
+			'create_lane_pager',
 			'create_menubar',
 			'create_navigation_menu',
 			'create_hover_card',

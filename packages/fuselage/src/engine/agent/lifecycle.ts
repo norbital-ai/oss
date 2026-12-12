@@ -97,7 +97,7 @@ export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 			// a system agent's task has no parent conversation: its starter hears the end through the host
 			const ended = config.task_ended,
 				as = task?.as;
-			if (ended === undefined || as == null || !('run' in as)) return;
+			if (as == null || !('run' in as)) return;
 			const confirmLabel =
 				pendingConfirm !== undefined && pendingConfirm.meta?.tag === 'confirm'
 					? (pendingConfirm.meta.inner?.name ?? pendingConfirm.meta.call.name)
@@ -108,6 +108,8 @@ export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 				state,
 				text: pendingConfirm !== undefined ? confirmLabel : (reply?.text ?? '')
 			};
+			if (e.bulletinEnded && (yield* e.bulletinEnded(end))) return;
+			if (ended === undefined) return;
 			return yield* Port.attempt('agent.task_ended', () => ended(end));
 		}
 		const summary = {

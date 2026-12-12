@@ -29,9 +29,8 @@ same compact size: a 1.75rem trigger with `px-3`, `text-xs` and a `size-3.5` ico
 underline and chips, differ in appearance only; the nesting level picks the type (`level` overrides
 it). `Tabs` (a strip with bodies) and `TabStrip` (a strip alone: page links, or buttons switching a
 view the caller renders) are the only tab implementations: never hand-roll a `role="tab"` strip or
-restyle a trigger's height, padding or font. On touch screens a tab's minimum target is 32px; other
-controls retain the standard 44px. A horizontal `Tabs` strip moves the tabs that do not fit under
-More; a `TabStrip` scrolls horizontally. One choice of a few that moves nowhere (a filter, a list or a
+restyle a trigger's height, padding or font. Touch targets grow to at least 44px on coarse pointers. Horizontal
+strips move overflow into More. One choice of a few that moves nowhere (a filter, a list or a
 board, a field's value) is a `SegmentedControl`, never a strip.
 
 **One control size.** Every form and toolbar control is the tab strip's compact size: a 2rem box
@@ -40,7 +39,19 @@ every input (text, number, money, date, time, period, tags, file), a textarea's 
 select or combobox (`Combobox`, `Picker`, a place picker), filter chips and the
 toolbar search, and `Button` (`default` and `icon`; `lg` only for a lone call to action outside forms
 and toolbars, such as a kiosk). There are no other sizes: a caller sets a width, never a control's
-height, padding or font. On touch screens the minimum target is 32px, as a tab's.
+height, padding or font. On coarse pointers the shared minimum target is 44px.
+On phones the titled toolbar keeps New beside the title and puts tools below. A labelled
+`SegmentedControl` with at least three choices becomes a picker with the same values and counts.
+On a phone, boards page horizontally one full lane at a time, even with desktop `columns`.
+Jump directly with the lane heading or custom header tabs. Each lane keeps its own vertical scroll.
+Horizontal inline `Scroll` reels snap to each item on phones unless `snap={false}` is set for continuous content. Under touch
+the card menu offers allowed moves and selection. Selecting a card reveals direct checkboxes.
+
+**Keep standalone fields together.** Generated forms and records collect unassigned fields and
+single short fields in one always-open grid above the named groups. A lone large editor keeps its section.
+With a custom body, put each field beside the decision it supports and group any remaining metadata
+at the top. Plain read-only values in `CopyText` copy on tap on touch devices. A custom snippet keeps a
+separate copy action unless it opts into `tap_to_copy` and has no nested interactive content.
 
 **A section groups at least two controls, or one large control** (a structure, a list of
 objects, a map, code, long text or a custom datatype's editor: a field that spans its row). A `Section` whose content is a single other field
@@ -67,6 +78,8 @@ another shape.
 **Popovers stay attached.** `align="start"`/`"end"` is a preference: content that does not fit on
 that side of its trigger takes the other edge, and no popover grows taller than the room on its
 side (it scrolls), so it never covers its own trigger.
+
+**The cell owns the editor.** A child grid fits its rows, with a single inset shared by the value and its column label. The cell draws focus and indicates locked values. Use Enter or F2 to edit, Escape to cancel and arrows to move between selected cells. A mounted text field keeps native horizontal caret movement. Enter advances vertically and Shift+Enter moves up. Tab wraps across staged rows and leaves at the boundary. Links, menus, pickers and multiline editors keep their own controls.
 
 **Table columns stay stable and remembered.** `Table` delegates column widths, ordering, pinning,
 visibility and page size to `create_table_columns` (`@norbital-ai/ui/behaviors`). Initial natural
@@ -189,3 +202,9 @@ For future filter extensions, keep these design rules:
 - Show aggregate scope (“all related records” or a specific child filter) before
   its comparison. Never imply that a child display filter changes the parent's
   qualification or the aggregate's input set.
+
+## Compact layouts
+
+Set a column's `card_label` to a short unit or name when the full label is too wide. Screen readers keep the full label. A filtered empty table offers Show all and, when creation is available, New. Use a distinguishing option label or description in selectors. Keep the unit or status in the suffix.
+
+For reactive queries, branch on `state.status`. An initial load has no value. Refreshing and success carry a value. Failure exposes `error` and `previous` as an Option.

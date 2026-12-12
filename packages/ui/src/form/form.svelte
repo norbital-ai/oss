@@ -59,7 +59,7 @@ approval control and repeat no declared default.
 		fields?: readonly (S extends { automation: infer A }
 			? keyof AutomationInputOf<A> & string
 			: RecordFieldOf<S>)[];
-		/** The generated fields grouped into collapsible `Section`s, in order; fields no section lists follow, untitled. */
+		/** The generated fields grouped into collapsible `Section`s, in order; unassigned fields lead in one untitled group. */
 		sections?: readonly RecordSection[];
 		/** The submit button's label; default the create/save word. */
 		submit?: string;

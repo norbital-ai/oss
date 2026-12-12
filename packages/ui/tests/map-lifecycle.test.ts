@@ -6,10 +6,6 @@ import { viewFixture } from './view-fixture.ts';
 import { basemap_style } from '../src/map/basemap.ts';
 import { gl, reset } from './maplibre.ts';
 
-vi.mock(
-	'https://cdn.jsdelivr.net/npm/maplibre-gl@6.16.0/dist/maplibre-gl.mjs',
-	() => import('./maplibre.ts')
-);
 // another file in this worker may have left a record open in the shared location
 beforeEach(() => history.replaceState(null, '', '/'));
 afterEach(() => {

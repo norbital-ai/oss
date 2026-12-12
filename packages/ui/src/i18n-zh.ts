@@ -173,6 +173,8 @@ export const UI_ZH: { readonly [k in UiTextKey]: string } = {
 	schemaValues: '允许的值',
 	schemaHelp: '说明',
 	schemaValue: '值',
+	noValuesSet: '尚未填写',
+	noItemsAdded: '尚未添加项目',
 	moreTabs: '更多',
 	additionalProperties: '其他属性',
 	addProperty: '添加属性',

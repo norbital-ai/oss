@@ -384,7 +384,7 @@
 					>
 					<div class="mt-2 flex flex-col gap-1.5">
 						{#each view.order as k, i (k.field)}
-							<div class="flex items-center gap-1.5" data-sort={k.field}>
+							<div class="flex flex-wrap items-center gap-1.5" data-sort={k.field}>
 								{#if readonly || k.near !== undefined}
 									<!-- nearest first from a described place: shown, not re-pointed here -->
 									<span class="text-sm" data-sort-near
@@ -488,7 +488,6 @@
 		border-radius: 0;
 		background: transparent;
 		box-shadow: none;
-		--hit-target: 1.5rem;
 	}
 	.compact-controls :global([role='combobox']) {
 		width: auto;
@@ -499,10 +498,12 @@
 		max-width: 14rem;
 		height: auto;
 	}
-	.compact-controls :global([role='combobox']:hover),
-	.compact-controls :global([data-field-picker]:hover),
-	.compact-controls :global(input:hover) {
-		border-bottom-color: var(--color-muted-foreground);
+	@media (hover: hover) {
+		.compact-controls :global([role='combobox']:hover),
+		.compact-controls :global([data-field-picker]:hover),
+		.compact-controls :global(input:hover) {
+			border-bottom-color: var(--color-muted-foreground);
+		}
 	}
 	.compact-controls :global([role='combobox']:focus-visible),
 	.compact-controls :global([data-field-picker]:focus-visible),
@@ -520,8 +521,16 @@
 		.compact-controls :global([role='combobox']),
 		.compact-controls :global([data-field-picker]),
 		.compact-controls :global(input:not([type='checkbox'])) {
-			min-height: 2rem;
-			--hit-target: 2rem;
+			min-height: var(--hit-target);
+			padding-inline: 0.5rem;
+			border: 1px solid var(--color-border-control);
+			border-radius: var(--radius-overlay);
+			background: var(--color-surface-input);
+		}
+		.compact-controls :global([role='combobox'] svg),
+		.compact-controls :global([data-field-picker] > svg) {
+			width: 0.875rem;
+			height: 0.875rem;
 		}
 	}
 </style>

@@ -1,6 +1,7 @@
 // A host file (`norbital.host.ts`): operator code that default-exports a host's `Facilities` and optionally its `serving`
 // parts (fuselage-server, `fuselage dev --host`). It is executable input: its records are validated as it loads, and each
 // callback's answer when it returns.
+import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { Effect, FileSystem, Option, Path, Schema } from 'effect';
 import {
@@ -285,8 +286,12 @@ export const host_file_of = Effect.fn('HostApi.host_file_of')(function* (
 
 /** A host file's `Facilities` and `serving`, validated; its `serving.close` runs when the scope closes. */
 export const load_host = Effect.fn('HostApi.load_host')(function* (file: string) {
-	const loaded = yield* Effect.tryPromise({
-		try: (): Promise<unknown> => import(pathToFileURL(file).href),
+	// A file can allocate its database and runtime at module evaluation. Reopening
+	// it in this process must acquire a fresh instance after the previous scope closed.
+	const url = pathToFileURL(file);
+	url.searchParams.set('host', randomUUID());
+	const acquire = Effect.tryPromise({
+		try: (): Promise<unknown> => import(url.href),
 		catch: (cause) =>
 			FacilityFailure.invalid(
 				`${file} could not load: ${cause instanceof Error ? cause.message : String(cause)}`
@@ -302,7 +307,8 @@ export const load_host = Effect.fn('HostApi.load_host')(function* (file: string)
 			})
 		)
 	);
-	const close = loaded.serving.close;
-	if (close !== undefined) yield* Effect.addFinalizer(() => Effect.promise(() => close()));
-	return loaded;
+	return yield* Effect.acquireRelease(acquire, ({ serving }) => {
+		const close = serving.close;
+		return close === undefined ? Effect.void : Effect.promise(() => close());
+	});
 });

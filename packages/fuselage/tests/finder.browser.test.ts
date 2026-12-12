@@ -28,7 +28,7 @@ const nav = [
 		name: 'sales',
 		title: 'Sales',
 		description: '',
-		icon: 'lucide:store',
+		icon: 'lucide:search',
 		href: '/app/sales',
 		pages: [
 			{ name: 'home', title: 'Home', href: '/app/sales' },

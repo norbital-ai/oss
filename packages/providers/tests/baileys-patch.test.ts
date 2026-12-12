@@ -1,3 +1,5 @@
+import { once } from 'node:events';
+import { createServer } from 'node:net';
 import { deflateSync } from 'node:zlib';
 import { Effect, Schema } from 'effect';
 import { until } from './kit.ts';
@@ -72,13 +74,29 @@ const probe = Effect.fn('Baileys.patchFixture')(function* (
 				typeof value.proto.HistorySync.encode === 'function'
 		)
 	)(yield* Effect.tryPromise(() => import('@whiskeysockets/baileys')));
+	// Baileys opens a socket in its constructor, before the scripted transport can take over.
+	const server = yield* Effect.acquireRelease(
+		Effect.tryPromise(async () => {
+			const listener = createServer((peer) => peer.destroy());
+			listener.listen(0, '127.0.0.1');
+			await once(listener, 'listening');
+			return listener;
+		}),
+		(listener) => Effect.promise(async () => {
+			const closed = once(listener, 'close');
+			listener.close();
+			await closed;
+		})
+	);
+	const address = server.address();
+	if (!address || typeof address === 'string') throw new Error('Expected a test listener');
 	const creds = b.initAuthCreds();
 	creds.me = { id: '6580000000:1@s.whatsapp.net', lid: '9990000000:1@lid' };
 	const sock = b.default({
 		auth: { creds, keys: { get: async () => ({}), set: async () => {} } },
 		logger: quiet,
 		version: [2, 3000, 1],
-		waWebSocketUrl: 'ws://127.0.0.1:1',
+		waWebSocketUrl: `ws://127.0.0.1:${address.port}`,
 		beforeReceipt,
 		beforeHistory
 	});

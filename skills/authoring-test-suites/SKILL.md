@@ -8,7 +8,9 @@ metadata:
 
 # Authoring test suites
 
-A test fails for a named production defect. Choose the smallest level that can observe the behaviour and assert its result. Call automated checks edge case tests.
+A test fails for a named production defect. Choose the smallest level that can observe the behaviour and assert its result. Define the invariant separately from the code under test. For example, create two fictional rows, hold their edit for approval and reject it. Both original values must return. Generate repeated keys, boundary sizes and operation order. Compare each step against a simple map, record the seed and keep a minimal counterexample.
+
+Use a fresh TestWorkspace layer with invented grants and data. Supply scripted providers and a test clock. When available, `yield* t.fail_next_read(['items'], 'unavailable')` targets one model read. Check that a failed read produces no false finding and that a retry produces exactly one result. Exercise permission refusal and cancellation. Keep real accounts, external databases, live models and other templates outside the suite.
 
 ## Protocol
 

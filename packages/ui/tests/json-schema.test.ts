@@ -89,3 +89,19 @@ test('a stored schema decodes its read keywords once; a pointer target is decode
 	assert.equal(resolve_json_schema({ $ref: '#/$defs/list' }, root), true);
 	assert.equal(resolve_json_schema({ $ref: '#/$defs/list/0' }, root), true);
 });
+
+test('unassigned fields lead each disclosure level without moving advanced values into the main group', () => {
+	const groups = jsonSchemaGroups({
+		type: 'object',
+		properties: {
+			from: { type: 'string', 'x-norbital': { section: 'Trip' } },
+			state: { type: 'string' },
+			to: { type: 'string', 'x-norbital': { section: 'Trip' } },
+			note: { type: 'string', 'x-norbital': { advanced: true } },
+			ref: { type: 'string' }
+		}
+	});
+	assert.deepEqual(groups.map((g) => g.fields.map((field) => field.name)), [
+		['state', 'ref'], ['from', 'to'], ['note']
+	]);
+});

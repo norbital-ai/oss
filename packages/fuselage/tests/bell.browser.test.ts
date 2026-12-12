@@ -1,7 +1,8 @@
+/// <reference types="@vitest/browser-playwright" />
 import { expect, it } from '@effect/vitest';
 import { Effect, Layer, ManagedRuntime, Queue, Stream } from 'effect';
 import { mount_edge } from '@norbital-ai/ui/effect';
-import { page, userEvent } from 'vitest/browser';
+import { cdp, page, userEvent } from 'vitest/browser';
 import { mount, unmount } from 'svelte';
 import Bell from '../src/shell/Bell.svelte';
 import type { NoticeRow } from '../src/protocol/schema.ts';
@@ -23,8 +24,12 @@ const order = { model: 'orders', id: '1' };
 
 const opened = async (
 	rows: readonly NoticeRow[],
-	run: (seen: { read: string[][]; to: string[] }) => Promise<void>
+	run: (seen: { read: string[][]; to: string[] }) => Promise<void>,
+	width = 1200,
+	touch = false
 ) => {
+	const previous = { width: innerWidth, height: innerHeight };
+	await page.viewport(width, 800);
 	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
 	const target = document.createElement('div');
 	document.body.replaceChildren(target);
@@ -61,12 +66,15 @@ const opened = async (
 		}
 	});
 	try {
+		if (touch) await cdp().send('Emulation.setTouchEmulationEnabled', { enabled: true });
 		await page.getByTestId('notification-bell').click();
 		await run(seen);
 	} finally {
+		if (touch) await cdp().send('Emulation.setTouchEmulationEnabled', { enabled: false });
 		await unmount(view);
 		await dispose();
 		target.remove();
+		await page.viewport(previous.width, previous.height);
 	}
 };
 
@@ -222,4 +230,21 @@ it('expands long messages in place, linkifies inline URLs, and navigates via CTA
 			await page.getByRole('button', { name: 'Open reconciliation' }).click();
 			expect(seen.to).toEqual(['/app/kingdee/reconcile']);
 		}
+	));
+
+it('keeps the source picker and read actions in reach on a phone', () =>
+	opened(
+		[notice('1', 'Order approved'), notice('2', 'Workspace deployed', { source: 'workspace' })],
+		async () => {
+			const source = page.getByRole('combobox', { name: /Show notifications/ });
+			await expect.element(source).toBeVisible();
+			await source.click();
+			await page.getByRole('option', { name: /^System/ }).click();
+			await expect.element(page.getByText('Order approved')).not.toBeInTheDocument();
+			await expect.element(page.getByText('Workspace deployed')).toBeVisible();
+			const mark = page.getByRole('button', { name: 'Mark all read' }).element();
+			expect(mark.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+			expect(mark.getBoundingClientRect().right).toBeLessThanOrEqual(innerWidth);
+		},
+		320, true
 	));

@@ -2,7 +2,7 @@
 .access-frame {
 	position: relative;
 	min-height: 100svh;
-	background: var(--background, #f2f1ed);
+	background: var(--background, #fdfdfc);
 	color: var(--foreground, #26251e);
 	font-family: var(--font-sans, Geist, system-ui, sans-serif);
 }

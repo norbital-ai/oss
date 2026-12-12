@@ -828,6 +828,41 @@ describe('fuselage check', () => {
 				'check/act-in-loop src/automation/+bad.automation.ts:2'
 			]);
 		});
+		it('spots repeated Effect reads and commits and allows one bulk lookup and commit', () => {
+			expect(codes({
+				'src/lib/rates.ts': [
+					'export function* apply(rows, ctx) {',
+					'  yield* Effect.forEach(rows, row => ctx.query({ rates: { where: { id: row.id } } }));',
+					'  yield* Effect.forEach(rows, row => ctx.act({ "o.update": [row] }));',
+					'  const rates = yield* ctx.query({ rates: { where: { id: { in: rows.map(r => r.id) } } } });',
+					'  return yield* ctx.act({ "o.update": rows });',
+					'}'
+				].join('\n')
+			})).toEqual(['check/read-in-loop src/lib/rates.ts:2', 'check/act-in-loop src/lib/rates.ts:3']);
+		});
+		it('distinguishes a single Effect value from iteration in a pipeline', () => {
+			expect(codes({
+				'src/lib/effects.ts': [
+					'export function* apply(rows, ctx) {',
+					'  yield* ctx.query({ rates: {} }).pipe(Effect.flatMap(result => ctx.act({ "o.update": result.rows })));',
+					'  yield* rows.pipe(Effect.forEach(row => ctx.act({ "o.update": [row] }), { concurrency: 2 }));',
+					'  yield* Effect.reduce(rows, 0, (total, row) => ctx.query({ rates: { where: { id: row.id } } }));',
+					'}'
+				].join('\n')
+			})).toEqual(['check/read-in-loop src/lib/effects.ts:4', 'check/act-in-loop src/lib/effects.ts:3']);
+		});
+		it('distinguishes groups of keys from a point lookup disguised as a list', () => {
+			expect(codes({
+				'src/lib/groups.ts': [
+					'export function* apply(groups, ctx) {',
+					'  yield* Effect.forEach(groups, ids => ctx.query({ rows: { where: { id: { in: ids } } } }));',
+					'  yield* Effect.forEach(groups, items => ctx.query({ rows: { where: { id: { in: items.map(x => x.id) } } } }));',
+					'  yield* Effect.forEach(groups, row => ctx.query({ rows: { where: { id: { in: [row.id] } } } }));',
+					'  yield* Effect.forEach(groups, items => ctx.query({ rows: { where: { or: items.map(x => ({id: x.id})) } } }));',
+					'}'
+				].join('\n')
+			})).toEqual(['check/read-in-loop src/lib/groups.ts:4']);
+		});
 		it('set ?? before (check/set-before)', () => {
 			expect(
 				codes({

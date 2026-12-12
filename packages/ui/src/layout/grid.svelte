@@ -78,6 +78,7 @@ An auto-fitting grid of cards at a minimum cell width (`compact`, `card`, `panel
 		? `grid-template-columns: ${tracks};${styleProp ? ` ${styleProp}` : ''}`
 		: styleProp}
 	data-layout="grid"
+	data-grid-minimum={tracks ? undefined : minimum}
 	{...attributes}
 >
 	{@render children()}

@@ -11,7 +11,7 @@ A button (or a link, with `href`) in a variant and size.
 	import { type VariantProps, tv } from 'tailwind-variants';
 
 	export const button_variants = tv({
-		base: '[--hit-target:2rem] focus-visible:ring-ring inline-flex items-center justify-center-safe gap-1.5 whitespace-nowrap rounded-sm text-xs font-medium transition-[color,background-color,border-color,box-shadow,transform] duration-[var(--motion-fast)] ease-spring-snappy active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50',
+		base: 'focus-visible:ring-ring inline-flex items-center justify-center-safe gap-1.5 whitespace-nowrap rounded-sm text-xs font-medium pointer-coarse:rounded-touch pointer-coarse:text-sm transition-[color,background-color,border-color,box-shadow,scale] duration-[var(--motion-fast)] ease-spring-snappy active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50',
 		variants: {
 			variant: {
 				default: 'bg-primary text-primary-foreground hover:bg-primary/90',
@@ -19,9 +19,9 @@ A button (or a link, with `href`) in a variant and size.
 				brand:
 					'bg-brand text-brand-foreground hover:bg-brand/90 focus-visible:ring-brand-foreground',
 				destructive: 'bg-destructive text-destructive-foreground hover:bg-destructive/90',
-				outline: 'border-input bg-background hover:bg-accent hover:text-accent-foreground border',
+				outline: 'border-input bg-background hover:bg-accent hover:text-accent-foreground active:bg-muted border',
 				secondary: 'bg-secondary text-secondary-foreground hover:bg-secondary/80',
-				ghost: 'hover:bg-accent hover:text-accent-foreground',
+				ghost: 'hover:bg-accent hover:text-accent-foreground active:bg-accent',
 				link: 'text-primary underline-offset-4 hover:underline focus-visible:ring-0 focus-visible:outline-none focus-visible:underline focus-visible:decoration-ring focus-visible:decoration-2 focus-visible:underline-offset-4'
 			},
 			// the one control size (`CONTROL_SIZE`): a text button and an icon button stand as tall as the fields beside them;
@@ -148,7 +148,7 @@ A button (or a link, with `href`) in a variant and size.
 			},
 			props
 		)}
-		<a bind:this={ref} data-button {...mergedProps} href={isInteractive ? href : undefined}>
+		<a bind:this={ref} data-button data-button-size={size} data-button-variant={variant} {...mergedProps} href={isInteractive ? href : undefined}>
 			{@render children?.()}
 		</a>
 	{:else}
@@ -161,7 +161,7 @@ A button (or a link, with `href`) in a variant and size.
 			},
 			props
 		)}
-		<button bind:this={ref} {...mergedProps} {type} {disabled}>
+		<button bind:this={ref} data-button-size={size} data-button-variant={variant} {...mergedProps} {type} {disabled}>
 			{@render children?.()}
 		</button>
 	{/if}

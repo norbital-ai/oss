@@ -13,7 +13,7 @@
 
 <Stack
 	gap="xs"
-	class={cn('text-center sm:text-left', className)}
+	class={cn('text-left pr-7 pointer-coarse:pr-9', className)}
 	{...restProps}
 	{@attach (node: HTMLDivElement) => {
 		ref = node;

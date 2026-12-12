@@ -51,7 +51,7 @@ A toolbar filter trigger with an active-condition count and a popover for custom
 				{@attach trigger_attach}
 				type="button"
 				class={cn(
-					'hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring relative inline-flex h-8 min-w-8 [--hit-target:2rem] items-center justify-center gap-1 rounded-sm px-2 focus-visible:ring-2 focus-visible:outline-none',
+					'hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring relative inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-sm px-2 focus-visible:ring-2 focus-visible:outline-none',
 					count > 0 && 'bg-accent'
 				)}
 				aria-label={label}
@@ -61,7 +61,7 @@ A toolbar filter trigger with an active-condition count and a popover for custom
 			>
 				<svg
 					viewBox="0 0 24 24"
-					class="size-3.5"
+					class="size-3.5 pointer-coarse:size-[18px]"
 					fill="none"
 					stroke="currentColor"
 					stroke-width="2"

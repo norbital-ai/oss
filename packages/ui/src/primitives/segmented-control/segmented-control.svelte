@@ -3,6 +3,7 @@
 One choice of a few, all in sight: how the view beside it shows or narrows its rows (list or board, one kind or all of
 them), or a field's value. It sets a value and moves nowhere: where each choice is a place with a body of its own, use
 `Tabs` (or `TabStrip`). More choices than fit on a line: `Combobox`. Any number at once: a `multiple` `Combobox`.
+On phones, three or more labelled options fold into a single picker with the counts intact.
 Attributes and attachments (a walkthrough landmark's anchor) go to the strip.
 @example
 <SegmentedControl
@@ -49,7 +50,8 @@ Attributes and attachments (a walkthrough landmark's anchor) go to the strip.
 	import { create_radio_group } from '../../behaviors/index.js';
 	import Button from '../button/button.svelte';
 	import Icon from '../icon/icon-wrapper.svelte';
-	import { cn } from '../utils.js';
+	import { cn, narrowViewport } from '../utils.js';
+	import Combobox from '../combobox/combobox.svelte';
 	import { TAB_ICON } from '../tabs/style.js';
 
 	let {
@@ -74,35 +76,56 @@ Attributes and attachments (a walkthrough landmark's anchor) go to the strip.
 	});
 </script>
 
-<!-- as tall as the fields and buttons beside it, and in their box -->
-<div
-	{...rest}
-	{...group.root_attrs()}
-	aria-label={label}
-	class={cn(
-		'inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-control border border-border-control bg-surface-track p-px',
-		className
-	)}
-	data-segmented-control
->
-	{#each options as option (option.value)}
-		<Button
-			{...group.item_attrs(option.value)}
-			{@attach group.item(option.value)}
-			variant="ghost"
+{#if narrowViewport.current && !icon_only && options.length > 2}
+	<div {...rest} class={cn('min-w-0 max-w-full flex-auto', className)} data-segmented-control>
+		<Combobox
+			aria-label={[label, options.find((option) => option.value === value)?.label].filter(Boolean).join(', ')}
+			class="text-sm"
+			placeholder={label}
 			{disabled}
-			hint={icon_only ? option.label : undefined}
-			aria-label={icon_only ? option.label : undefined}
-			class={cn(
-				'h-7 rounded-inset text-muted-foreground hover:bg-surface-hover hover:text-foreground aria-checked:bg-surface-active aria-checked:text-foreground aria-checked:inset-ring-1 aria-checked:inset-ring-border-active aria-checked:shadow-active',
-				icon_only && 'min-w-7 px-1.5'
-			)}
-		>
-			{#if option.icon !== undefined}<Icon name={option.icon} class={TAB_ICON} />{/if}
-			{#if !icon_only}<span class="truncate">{option.label}</span>{/if}
-			{#if option.count !== undefined}<span class="tabular-nums opacity-70">
-					{option.count}
-				</span>{/if}
-		</Button>
-	{/each}
-</div>
+			readonly={false}
+			searchable={false}
+			options={options.map((option) => ({
+				...option,
+				...(option.count === undefined ? {} : { suffix: String(option.count) })
+			}))}
+			value={value ?? null}
+			on_change={(next) => {
+				if (next !== null && next !== value) on_change(next);
+			}}
+		/>
+	</div>
+{:else}
+	<!-- as tall as the fields and buttons beside it, and in their box -->
+	<div
+		{...rest}
+		{...group.root_attrs()}
+		aria-label={label}
+		class={cn(
+			'inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-control bg-surface-track p-0.5',
+			className
+		)}
+		data-segmented-control
+	>
+		{#each options as option (option.value)}
+			<Button
+				{...group.item_attrs(option.value)}
+				{@attach group.item(option.value)}
+				variant="ghost"
+				{disabled}
+				hint={icon_only ? option.label : undefined}
+				aria-label={icon_only ? option.label : undefined}
+				class={cn(
+					'h-7 rounded-inset pointer-coarse:rounded-control pointer-coarse:px-2 pointer-coarse:text-xs transition-none active:scale-100 text-muted-foreground hover:bg-surface-hover hover:text-foreground aria-checked:bg-surface-active aria-checked:text-foreground aria-checked:inset-ring-1 aria-checked:inset-ring-border-active aria-checked:shadow-active',
+					icon_only && 'min-w-7 px-1.5'
+				)}
+			>
+				{#if option.icon !== undefined}<Icon name={option.icon} class={TAB_ICON} />{/if}
+				{#if !icon_only}<span class="truncate">{option.label}</span>{/if}
+				{#if option.count !== undefined}<span class="text-muted-foreground tabular-nums">
+						{option.count}
+					</span>{/if}
+			</Button>
+		{/each}
+	</div>
+{/if}

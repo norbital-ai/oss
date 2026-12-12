@@ -44,7 +44,7 @@ A vertical scroll owner is `size="fill"` (the space left in its parent, scrollin
 		size?: LayoutSize;
 		/** A `fill` scroll's floor (a CSS length; default 0). */
 		min_height?: string;
-		/** Snap children to the start edge along the scroll axis — a reel of lanes or cards. */
+		/** Snap children to the start edge. Defaults on for horizontal inline reels on phones. Pass false for continuous content. */
 		snap?: boolean;
 		/**
 		 * A `content` scroll's cap: it grows with its content up to it, then scrolls — a popover list,
@@ -86,7 +86,7 @@ A vertical scroll owner is `size="fill"` (the space left in its parent, scrollin
 		justify = 'start',
 		size = 'content',
 		min_height,
-		snap = false,
+		snap,
 		max,
 		ref = $bindable(null),
 		class: className,
@@ -137,8 +137,10 @@ A vertical scroll owner is `size="fill"` (the space left in its parent, scrollin
 		padsInset && INSET_CLASS,
 		snap &&
 			(axis === 'x'
-				? 'snap-x snap-mandatory [&>*]:snap-start'
+				? 'snap-x snap-mandatory [&>*]:snap-start max-md:[&>*]:snap-always'
 				: 'snap-y snap-mandatory [&>*]:snap-start'),
+		snap === undefined && axis === 'x' && layout === 'inline' &&
+			'max-md:snap-x max-md:snap-mandatory max-md:[&>*]:snap-start max-md:[&>*]:snap-always',
 		// The caller's class last: floors, layers and colours it names win; layout itself is props.
 		className
 	)}

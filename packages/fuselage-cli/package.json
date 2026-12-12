@@ -1,11 +1,12 @@
 {
 	"name": "@norbital-ai/fuselage-cli",
-	"version": "0.0.45",
+	"version": "0.0.46",
 	"description": "Fuselage's tooling: the compiler, the `fuselage` command (sync, check, build, test, dev, seed, platform, templates) and the test kit.",
 	"type": "module",
 	"sideEffects": false,
 	"license": "AGPL-3.0-only",
 	"exports": {
+		"./test/offline": "./test-offline.mjs",
 		"./test": {
 			"types": "./build/test/index.d.ts",
 			"default": "./build/test/index.js"
@@ -16,6 +17,7 @@
 	},
 	"files": [
 		"build",
+		"test-offline.mjs",
 		"package.json"
 	],
 	"scripts": {

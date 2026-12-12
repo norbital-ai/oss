@@ -2,15 +2,15 @@
 name: product-ux
 agent: true
 authoring: true
-description: How to design a workspace's apps, pages and records around the person's work.
+description: Plan and review UI flows for workspace pages, records and components on phone and desktop.
 ---
 
-Design around what the person works on and their loop, never around tables. Mechanics: `authoring-tenant-workspace` `references/app-structure.md`; review: `references/ui-standard.md`; grading: `workspace-eval`.
+Read this skill’s `references/ui-standard.md` before UI work. Use `workspace-eval` to verify the flow.
 
 ## The work first
 
 1. **The mental object.** Name what the person works on (a map, roster, project, order, queue, thread, ledger) and build the page on it, whatever tables it reads. Design from this domain, never from another workspace renamed; a seed example is only an example.
-2. **Machine before form.** People give intent and judgment. What the data can compute, order, match or sync, the workspace drafts for them to review and commit; never a New form to type it into.
+2. **Reduce work.** Derive what the evidence supports and show what can be reviewed or corrected. Keep an accessible way to supply missing facts. Choose a form, direct manipulation, import or another interaction according to the task. Test the task at a narrow width and with a keyboard. Give similar options distinct visible names, preserve units and dates, and separate loading, missing access, empty results and unavailable data. After a refusal preserve the draft, focus and next valid action. A delayed result belongs to its original selection.
 3. **One loop, one surface.** Keep a task's steps together with modes, panels or a record's tabs. Split pages and apps only by cadence, audience, device or authority; rarely changed rules and catalogues go to configuration.
 4. **Real days.** Take bursts in bulk (paste, matrix, file, message). Show failures and approvals where people already work, the fix beside them. Let people adjust a proposal before it commits, and repeat a stage when its inputs change.
 5. **Evidence beside reading.** Show a source beside what was read from it, each value linked to its place. A record born from an upload is made by Create: upload, progress, finished record.
@@ -25,3 +25,6 @@ Design around what the person works on and their loop, never around tables. Mech
 11. **Stable views, one path.** State, progress and one primary action in place (badges, `RunStatus`); nothing transient shifts the page; secondary forms open in sheets; each action has one control. Never hand-roll interaction primitives; compose `@norbital-ai/ui/behaviors`.
 12. **Editable outputs.** A formal document is a versioned template, its inputs on the record, its preview in place.
 13. **Simplest layout wins.** Check scroll, media, console, forms and narrow widths in every theme and language. Delete what nothing uses.
+14. **Phone first.** Lead with identity, exception and one labelled verb at 320px. Group standalone fields at the top. Keep rare actions one tap away. Preserve drafts and selection.
+15. **Kit defaults.** Let toolbars and boards adapt. Keep 44px touch targets and visible tap and keyboard paths for drag and hover.
+16. **Hierarchy.** Group by space, omit duplicates, keep counts legible. Make repeated actions instant. Test reduced motion.

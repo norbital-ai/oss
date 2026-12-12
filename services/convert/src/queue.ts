@@ -52,7 +52,7 @@ const job = (r: Row): Job => ({
 	updated: new Date(r.updated).toISOString()
 });
 
-export function openQueue(file: string, maxAttempts = 3) {
+export function openQueue(file: string, maxAttempts = 3, clock: () => number = Date.now) {
 	const db = new DatabaseSync(file);
 	db.exec(`
 		PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;
@@ -99,7 +99,7 @@ export function openQueue(file: string, maxAttempts = 3) {
 			priority = 1
 		): Job {
 			const id = randomUUID(),
-				now = Date.now();
+				now = clock();
 			q.insert.run(id, owner, to, request, reference, lane, priority, now, now);
 			return job({ id, state: 'queued', target: to, error: null, created: now, updated: now });
 		},
@@ -112,7 +112,7 @@ export function openQueue(file: string, maxAttempts = 3) {
 			return raw === undefined ? undefined : decodeResultRow(raw);
 		},
 		claim: (worker: string, leaseMs: number) => {
-			const now = Date.now();
+			const now = clock();
 			const raw = q.claim.get(worker, now + leaseMs, now);
 			return raw === undefined ? undefined : decodeClaimed(raw);
 		},
@@ -127,15 +127,15 @@ export function openQueue(file: string, maxAttempts = 3) {
 				ok ? 'succeeded' : 'failed',
 				ok ? outcome.mime : null,
 				ok ? null : outcome.error,
-				Date.now(),
+				clock(),
 				id,
 				worker
 			);
 		},
 		/** A live replica's heartbeat: one statement extends every lease it holds. */
-		renew: (worker: string, leaseMs: number) => q.renew.run(Date.now() + leaseMs, worker),
+		renew: (worker: string, leaseMs: number) => q.renew.run(clock() + leaseMs, worker),
 		recover: () => {
-			const now = Date.now();
+			const now = clock();
 			q.recover.run(now, maxAttempts, maxAttempts, now);
 		},
 		/** Settled jobs past `before` gone: their ids, for their results on the disk. */

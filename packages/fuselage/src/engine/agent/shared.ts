@@ -9,6 +9,7 @@ import {
 } from 'effect';
 import {
 	type AgentPorts,
+	type TaskEnd,
 	type AiModel,
 	type HostTool,
 	type WorkspacePort
@@ -81,6 +82,7 @@ export type AgentEngine = {
 	credentials?: Credentials | undefined;
 	/** Non-fatal hook checked when a chat turn records AI spend. */
 	onAiSpend?: Effect.Effect<void> | undefined;
+	bulletinEnded?: (end: TaskEnd) => Effect.Effect<boolean, EngineError>;
 };
 
 export type DrainOptions = {
@@ -141,7 +143,7 @@ export type AgentConfig = AgentPorts & {
 export type AgentHostConfig = Omit<
 	AgentConfig,
 	'engine' | 'ai' | 'bindings' | 'announce' | 'media'
->;
+> & { readonly nativeFeedback?: boolean };
 
 export class Unusable extends Schema.TaggedError<Unusable>()('Unusable', {
 	message: Schema.String

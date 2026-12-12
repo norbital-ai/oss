@@ -8,6 +8,10 @@ import { mount_edge } from '../src/effect/index.ts';
 const { flushSync, mount, unmount } = await import('svelte');
 const { default: PdfPreview } = await import('../src/media/PdfPreview.svelte');
 
+// happy-dom cannot navigate blob URLs. Give every synthetic PDF its own local
+// frame while exercising the component's actual object URL and revocation paths.
+const frameUrl = (id: number) => `about:blank#pdf-${id}`;
+
 afterEach(() => {
 	vi.restoreAllMocks();
 });
@@ -20,7 +24,7 @@ it('renders PDF bytes in a native iframe, downloads via download_blob, and revok
 	vi.spyOn(URL, 'createObjectURL').mockImplementation((blob: Parameters<typeof URL.createObjectURL>[0]) => {
 		assert.ok(blob instanceof Blob);
 		assert.equal(blob.type, 'application/pdf');
-		const href = `blob:pdf-${++seq}`;
+		const href = frameUrl(++seq);
 		created.push(href);
 		return href;
 	});
@@ -42,11 +46,11 @@ it('renders PDF bytes in a native iframe, downloads via download_blob, and revok
 		const iframe = target.querySelector<HTMLIFrameElement>('iframe[data-pdf-frame]');
 		assert.ok(iframe);
 		assert.equal(iframe.title, 'Invoice #100');
-		assert.equal(iframe.src, 'blob:pdf-1');
+		assert.equal(iframe.src, frameUrl(1));
 
 		const openLink = target.querySelector<HTMLAnchorElement>('[data-pdf-open]');
 		assert.ok(openLink);
-		assert.equal(openLink.getAttribute('href'), 'blob:pdf-1');
+		assert.equal(openLink.getAttribute('href'), frameUrl(1));
 		assert.equal(openLink.getAttribute('target'), '_blank');
 
 		const downloadBtn = target.querySelector<HTMLButtonElement>('[data-pdf-download]');
@@ -58,8 +62,8 @@ it('renders PDF bytes in a native iframe, downloads via download_blob, and revok
 		await unmount(app);
 		target.remove();
 	}
-	assert.ok(revoked.includes('blob:pdf-1'));
-	assert.equal(created[0], 'blob:pdf-1');
+	assert.ok(revoked.includes(frameUrl(1)));
+	assert.equal(created[0], frameUrl(1));
 });
 
 it('renders loading, error, empty, and direct url states cleanly', async () => {
@@ -68,7 +72,7 @@ it('renders loading, error, empty, and direct url states cleanly', async () => {
 		{ props: { error: 'Permission denied' }, selector: '[data-read="error"]', expectFrame: false },
 		{ props: {}, selector: '[data-read="empty"]', expectFrame: false },
 		{
-			props: { url: 'https://workspace.test/__fuselage/files/f1', title: 'Report' },
+			props: { url: 'about:blank#direct-pdf', title: 'Report' },
 			selector: 'iframe[data-pdf-frame]',
 			expectFrame: true
 		}
@@ -93,7 +97,7 @@ it('renders its source: a wait, then the pages; a new source drops the render be
 	vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
 		assert.ok(blob instanceof Blob);
 		saved.push(blob);
-		return `blob:pdf-${++seq}`;
+		return frameUrl(++seq);
 	});
 	vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
 	const closeEdge = mount_edge(ManagedRuntime.make(Layer.empty));
@@ -131,7 +135,7 @@ it('renders its source: a wait, then the pages; a new source drops the render be
 		assert.equal(dropped, true);
 		Deferred.doneUnsafe(slow, Effect.succeed(new Uint8Array([1, 1])));
 		await settle();
-		assert.equal(target.querySelector<HTMLIFrameElement>('[data-pdf-frame]')?.src, 'blob:pdf-1');
+		assert.equal(target.querySelector<HTMLIFrameElement>('[data-pdf-frame]')?.src, frameUrl(1));
 		assert.deepEqual(saved.map((blob) => blob.size), [1]);
 		assert.equal(target.querySelector<HTMLButtonElement>('[data-pdf-download]')?.disabled, false);
 

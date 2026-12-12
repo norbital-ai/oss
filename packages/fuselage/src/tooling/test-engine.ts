@@ -113,7 +113,7 @@ import {
 	WebRead,
 	type TransportMessage
 } from '../engine/ports.ts';
-import { lower_read } from '../engine/query/engine.ts';
+import { lower_read, ReadsLive } from '../engine/query/engine.ts';
 import { duration } from '../engine/runs/time.ts';
 import {
 	Activation,
@@ -389,6 +389,8 @@ type Kit = {
 	readonly db: TenantDbShape;
 	/** A write callback's native stored reader (`ctx.query`), unscoped, in this workspace. */
 	readonly stored_query: KitQuery;
+	/** Fail the next single request containing all named query roots. Other reads continue normally. */
+	fail_next_read(roots: readonly [string, ...string[]], message: string): Effect.Effect<void, KitInvalid>;
 	/** An automation's native batch writer, under this caller's authority. */
 	body_acts(who: Holder | Authority): Effect.Effect<KitAct, FuselageError>;
 	readonly fakes: Fakes;
@@ -1279,7 +1281,10 @@ export const test_engine = <P extends TestPorts = never>(
 				Layer.succeed(HostIdentity, identityHost),
 				node,
 				Layer.succeed(EnvoyConfig, envoyConfig ?? {}),
-				Layer.effect(AgentHost, with_browser(agentConfig ?? {})).pipe(Layer.provide(hostPorts)),
+				Layer.effect(AgentHost, with_browser({
+					...agentConfig,
+					nativeFeedback: shellConfig.feedback === undefined && shellConfig.live === undefined
+				})).pipe(Layer.provide(hostPorts)),
 				hostPorts,
 				Layer.succeed(TenantDb, db),
 				Layer.succeed(Clock.Clock, clock),
@@ -1325,7 +1330,27 @@ export const test_engine = <P extends TestPorts = never>(
 					yield* reconcileTimers(m, db, now);
 				}
 			}
-			const engineContext = yield* Layer.build(EngineLive(m).pipe(Layer.provideMerge(base)));
+			// Decorate the workspace's real read service. The fixture has no dependency on generated SQL.
+			const failures: { roots: readonly string[]; message: string }[] = [];
+			const reads = Layer.effect(
+				Reads,
+				Effect.map(Reads, (actual) => Reads.of({
+					run: (batch, reader, bindings, from) => Effect.suspend(() => {
+						if (failures.length > 0) {
+							for (const request of batch) {
+								if (request.kind !== 'request') continue;
+								const names = new Set(request.roots.map(({ root }) => root));
+								const index = failures.findIndex(({ roots }) => roots.every((name) => names.has(name)));
+								if (index < 0) continue;
+								const [failure] = failures.splice(index, 1);
+								if (failure) return Effect.fail(DbError.make('XX000', failure.message));
+							}
+						}
+						return actual.run(batch, reader, bindings, from);
+					})
+				}))
+			).pipe(Layer.provide(ReadsLive));
+			const engineContext = yield* Layer.build(EngineLive(m, undefined, reads).pipe(Layer.provideMerge(base)));
 			const runs = Context.get(engineContext, Runs),
 				live = Context.get(engineContext, Live),
 				runHandlers = Context.get(engineContext, RunHandlers),
@@ -1690,6 +1715,13 @@ export const test_engine = <P extends TestPorts = never>(
 				release: artifact?.artifact.hash ?? 'test',
 				db,
 				stored_query,
+				fail_next_read: (roots, message) =>
+					Effect.gen(function* () {
+						for (const name of roots)
+							if (m.models[name] === undefined)
+								return yield* new KitInvalid({ message: `Unknown test read root '${name}'.` });
+						failures.push({ roots: [...roots], message });
+					}),
 				body_acts,
 				fakes,
 				syncs: {

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { it } from '@effect/vitest';
 import { vi } from 'vitest';
 import { browser } from './view-fixture.ts';
-import { Deferred, Effect, Layer, ManagedRuntime, Result, Schema, Stream, SubscriptionRef } from 'effect';
+import { Deferred, Effect, Layer, ManagedRuntime, Option, Result, Schema, Stream, SubscriptionRef } from 'effect';
 // after `./dom.ts`: the edge's reactive watchers and the harness share svelte's client runtime
 const { async_action, attach, fork, mount_edge, reactive_query, run, running_fibers } =
 	await import('../src/effect/index.ts');
@@ -433,7 +433,10 @@ it.live('async_action tracks discriminated phases and interrupts superseded runs
 			assert.deepEqual(phase(), { status: 'idle' });
 			// Also verify reactive_query exposes its discriminated .state
 			const q = reactive_query(Effect.succeed(7), Stream.succeed(Result.succeed(7)));
-			assert.equal(q.state.status, 'initial');
+			assert.deepEqual(q.state, { status: 'initial' });
+			const seeded = reactive_query(Effect.succeed(1), Stream.never, Option.some(0));
+			assert.deepEqual(seeded.state, { status: 'refreshing', value: 0 });
+			assert.equal(seeded.current, 0);
 		} finally {
 			await dispose();
 		}

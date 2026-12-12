@@ -358,6 +358,31 @@ const edgeColumn = (cat: Catalog, child: string, fk: string, parent: string) => 
 	return { column, pg };
 };
 
+/**
+ * Every row trigger parses the native write context. Keep a restore's key list
+ * out of it when ordinary updates and deletes have exactly the same rules.
+ * Restoring an earlier revision on insert, a state, or a locked row (including a
+ * parent's lock) still requires the exact allowlist. History always gets every key.
+ */
+function restoreContext(m: EngineManifest, x: Commit, c: Chain): string {
+	const restored = x.restored;
+	if (restored === undefined || restored.length === 0) return "'write'";
+	const locked = (name: string) => {
+		const model = m.models[name];
+		return model === undefined || Object.keys(model.locks ?? {}).length > 0;
+	};
+	const needsRestore = (name: string) => {
+		const model = m.models[name];
+		return model === undefined || locked(name) ||
+			Object.values(model.fields).some((field) => field.kind === 'state') ||
+			relations(m).from.get(name)?.some((edge) => edge.targets.some(locked)) === true;
+	};
+	const models = new Set(restored.map((row) => row.model));
+	if (!x.writes.some((write) => write.op === 'create') && ![...models].some(needsRestore)) return "'write'";
+	const keys = restored.map((row) => `${row.model}/${row.id}`);
+	return `'restore', 'rows', ${c.p(keys)}::jsonb`;
+}
+
 export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 	m: EngineManifest,
 	cat: Catalog,
@@ -379,7 +404,7 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 			: []
 	);
 	gate(c, x.key, x.digest, x.issuedAt, {
-		store: `jsonb_build_object('mode', ${(x.restored?.length ?? 0) > 0 ? `'restore', 'rows', ${c.p((x.restored ?? []).map((r) => `${r.model}/${r.id}`))}::jsonb` : "'write'"}, 'actor', ${byText}, 'at', ${now})`,
+		store: `jsonb_build_object('mode', ${restoreContext(m, x, c)}, 'actor', ${byText}, 'at', ${now})`,
 		...(anonymised.length === 0 ? {} : { anonymise: anonymised.join(' || ') }),
 		...(part === undefined ? {} : { part: first ? ('first' as const) : ('later' as const) })
 	});

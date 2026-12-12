@@ -97,7 +97,7 @@ export type ShellPorts = {
 	readonly workspaces?: (auth: Authority) => Promise<readonly WorkspaceLink[]>;
 	/**
 	 * The shell's Feedback dialog: `send` takes what a person wrote, `sent` answers what that person sent before and
-	 * what became of each. A host that takes no feedback sets none and the shell offers no dialog.
+	 * what became of each. Without a host override Fuselage stores feedback in the workspace Bulletin.
 	 */
 	readonly feedback?: {
 		readonly send: (auth: Authority, feedback: Feedback) => Promise<void>;

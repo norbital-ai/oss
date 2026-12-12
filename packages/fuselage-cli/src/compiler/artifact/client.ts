@@ -21,6 +21,7 @@ import { EDITOR_SINGLETONS } from '../editor-dependencies.ts';
 import { clientImportBoundary } from './client-boundary.ts';
 import {
 	PLATFORM,
+	lucideNames,
 	platformConfig,
 	platformLayer,
 	cachedPlatformLayer,
@@ -31,6 +32,7 @@ import {
 	type PlatformChunk
 } from './platform.ts';
 import { publicWrapper } from './public-wrapper.ts';
+import { sourceEntries } from './sources.ts';
 import { cachedSvelte } from './svelte-cache.ts';
 import { FUSELAGE, FUSELAGE_PACKAGE, EXT } from '../fuselage.ts';
 import { sha256_hex } from '@norbital-ai/store';
@@ -49,7 +51,7 @@ const ViteManifest = Schema.Record(
 	})
 );
 const key = JSON.stringify;
-const PLATFORM_CACHE_VERSION = 7;
+const PLATFORM_CACHE_VERSION = 8;
 const escape = (text: string) =>
 	text.replace(/[<&"]/g, (c) => (c === '<' ? '&lt;' : c === '&' ? '&amp;' : '&quot;'));
 export class BuildError extends Schema.TaggedError<BuildError>()('BuildError', {
@@ -134,7 +136,7 @@ const document = (
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta name="theme-color" content="#f2f1ed" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#fdfdfc" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#08090a" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -176,7 +178,7 @@ export const clientDevServer = Effect.fn('fuselage.clientDevServer')(function* (
 	base: string
 ) {
 	const fs = yield* FileSystem.FileSystem;
-	let source = (yield* spaEntry(root, files, m, out, title)).entry;
+	let source = (yield* spaEntry(root, files, m, out, title, platform?.layer)).entry;
 	const vite = yield* Effect.acquireRelease(
 		Effect.tryPromise({
 			// Vite derives `isProduction` from the process's NODE_ENV, which its first `vite build` here set to production, and
@@ -292,7 +294,7 @@ export const clientDevServer = Effect.fn('fuselage.clientDevServer')(function* (
 		files: readonly Discovered[],
 		m: EngineManifest
 	) {
-		const next = (yield* spaEntry(root, files, m, out, title)).entry;
+		const next = (yield* spaEntry(root, files, m, out, title, platform?.layer)).entry;
 		if (next === source) return;
 		source = next;
 		const module = vite.moduleGraph.getModuleById(`\0${ENTRY}`);
@@ -304,13 +306,48 @@ export const clientDevServer = Effect.fn('fuselage.clientDevServer')(function* (
 });
 
 /** Builds `<out>/index.html` and `<out>/assets/**`; returns the entry chunk and stylesheets. */
+/** Ship the referenced shell, launcher and page icons. Dynamic names still use Iconify's normal lookup. */
+export const shellIcons = Effect.fn('fuselage.shellIcons')(function* (names: readonly string[]) {
+	const { icons: source } = yield* Effect.promise(() => import('@iconify-json/lucide/index.js'));
+	const icons: typeof source.icons = {};
+	const aliases: NonNullable<typeof source.aliases> = {};
+	const selected = new Set([...names].sort());
+	for (const name of selected) {
+		const icon = source.icons[name];
+		if (icon && Object.hasOwn(source.icons, name)) icons[name] = icon;
+		const alias = source.aliases?.[name];
+		if (alias && source.aliases && Object.hasOwn(source.aliases, name)) {
+			aliases[name] = alias;
+			selected.add(alias.parent);
+		}
+	}
+	return { prefix: source.prefix, width: source.width, height: source.height, icons, aliases };
+});
+
+// A recursive @source at the root follows the sandbox's node_modules link.
+// Register authored entries separately so helpers outside src still contribute classes.
+export const clientStyles = Effect.fn('fuselage.clientStyles')(function* (
+	root: string,
+	out: string,
+	theme: string
+) {
+	const sources = (yield* sourceEntries(root)).map((entry) => join(root, entry));
+	return [
+		`@import ${key(createRequire(import.meta.url).resolve('@norbital-ai/ui/base.css'))};`,
+		...[SHELL, join(FUSELAGE, 'page'), ...sources].map((path) => `@source ${key(path)};`),
+		`@source not ${key(out)};`,
+		theme
+	].join('\n');
+});
+
 /** The internal SPA's generated entry module, and the workspace's public page files: what the build and `fuselage dev`'s dev server load. */
 const spaEntry = Effect.fn('fuselage.spaEntry')(function* (
 	root: string,
 	files: readonly Discovered[],
 	m: EngineManifest,
 	out: string,
-	title: string
+	title: string,
+	layer: PlatformLayer | undefined
 ) {
 	const fs = yield* FileSystem.FileSystem;
 	const public_routes = new Set(public_page_keys(m));
@@ -334,12 +371,7 @@ const spaEntry = Effect.fn('fuselage.spaEntry')(function* (
 	const gen = join(root, '.norbital', 'cache', 'client'),
 		styles = join(gen, 'client.css');
 	yield* fs.makeDirectory(gen, { recursive: true });
-	yield* fs.writeFileString(
-		styles,
-		// `.norbital/` (caches, generated names, the release's parts) and the output (the platform layer is built into it
-		// first) hold generated or copied code, never a class source (.gitignore or not)
-		`@import ${key(createRequire(import.meta.url).resolve('@norbital-ai/ui/base.css'))};\n@source ${key(SHELL)};\n@source ${key(root)};\n@source not ${key(join(root, '.norbital'))};\n@source not ${key(out)};\n${themeStyles}`
-	);
+	yield* fs.writeFileString(styles, yield* clientStyles(root, out, themeStyles));
 	// the messages: the base (`+messages.ts`) under the workspace's matching `+<locale>.messages.ts`
 	const reps = files
 		.filter((f) => f.role === 'representation')
@@ -368,7 +400,17 @@ const spaEntry = Effect.fn('fuselage.spaEntry')(function* (
 			(yield* fs.exists(join(FUSELAGE_PACKAGE, '.norbital-overlay'))),
 		node: process.versions.node
 	};
+	// Extract names while each page is in memory. Keep only its identifiers and
+	// deduplicate them with the launcher and the already cached platform list.
+	const pageIcons = yield* Effect.forEach(
+		pageFiles,
+		(file) => fs.readFileString(join(root, file.path)).pipe(Effect.map((source) => lucideNames([source]))),
+		{ concurrency: 8 }
+	);
+	const icons = yield* shellIcons([...(layer?.icons ?? []), ...lucideNames([key(shell)]), ...pageIcons.flat()]);
 	const entry = `import ${key(styles)};
+import { addCollection } from '@iconify/svelte';
+addCollection(${key(icons)});
 import { initialize_shell_assets, load_active_locale, mount_shell } from ${key(join(SHELL, `mount${EXT}`))};
 ${base === undefined ? 'const base = {};' : `import base from ${key(join(root, base.path))};`}
 const locale_loaders = { ${locales.map((f) => `${key(f.name.toLowerCase())}: () => import(${key(join(root, f.path))})`).join(', ')} };
@@ -454,7 +496,6 @@ export const buildClient = Effect.fn('fuselage.buildClient')(function* (
 ) {
 	const fs = yield* FileSystem.FileSystem;
 	const sourceRoot = yield* fs.realPath(root);
-	const { entry, publicFiles, gen } = yield* spaEntry(root, files, m, out, title);
 	const compile = Effect.fn('fuselage.buildClient.bundle')(function* (
 		source: string | Record<string, string>,
 		destination: string,
@@ -611,6 +652,7 @@ export const buildClient = Effect.fn('fuselage.buildClient')(function* (
 						layerBuild
 					));
 	platform = { out, layer };
+	const { entry, publicFiles, gen } = yield* spaEntry(root, files, m, out, title, layer);
 	const internal = yield* compile(entry, out, false, layer);
 	const css = [...layer.startupCss, ...internal.css];
 	const immutable = [...layer.chunks.keys(), ...layer.css, ...internal.immutable];

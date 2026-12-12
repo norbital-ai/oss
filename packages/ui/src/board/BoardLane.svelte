@@ -41,7 +41,6 @@
 	// quadratic overlapping subscriptions.
 	import { Equal } from 'effect';
 	import { untrack } from 'svelte';
-	import { MediaQuery } from 'svelte/reactivity';
 	import ApprovalAccent from '../approval/ApprovalAccent.svelte';
 	import { approvalOf, approvalText } from '../approval/row.js';
 	import { watch as watchSource } from '../behaviors/index.js';
@@ -53,7 +52,7 @@
 	import Checkbox from '../primitives/checkbox/checkbox.svelte';
 	import Glyph from '../primitives/icon/Glyph.svelte';
 	import * as Popover from '../primitives/popover/index.js';
-	import { ui_text } from '../primitives/utils.js';
+	import { coarsePointer as touch, noHover, ui_text } from '../primitives/utils.js';
 	import { virtual_list } from '../primitives/virtual/virtual.svelte.js';
 	import ReadGate from '../read/ReadGate.svelte';
 	import { page_of, request_json } from '../read/request.js';
@@ -87,7 +86,9 @@
 	const kinds = $derived(ctx.ui.kinds);
 	const uiText = ui_text();
 	/** A finger scrolls the lane: a card moves from its menu, not by a drag. */
-	const touch = new MediaQuery('pointer: coarse');
+	const showMoves = $derived(
+		(touch.current || noHover.current) && moves !== undefined && moves.length > 0
+	);
 	const open = (id: string) => (on_open ? on_open(id) : open_record(of, id));
 	const approvalTip = (row: unknown) => {
 		const held = approvalOf(row);
@@ -383,16 +384,19 @@
 {#snippet cardItem(row: CardRow, attachMeasure: boolean)}
 	{@const displayed = presented?.get(row.id) ?? row}
 	{@const isSelected = selected?.has(row.id) ?? false}
+	{@const showCheck = selectable && (!showMoves || Boolean(selected?.size))}
 	<!-- not a <button>: a card snippet's own buttons and links must receive their clicks; the card opens on the rest -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 	<div
 		role="listitem"
 		tabindex="0"
-		draggable={grid || touch.current ? undefined : 'true'}
+		draggable={grid || showMoves || touch.current ? undefined : 'true'}
 		{@attach attachMeasure ? laneWin.measure(row.id) : () => {}}
 		class={[
-			'group text-card-foreground data-[dragging]:opacity-40 relative flex w-full flex-col gap-1 overflow-clip rounded-control border p-[12px] text-left text-sm transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none',
-			grid ? 'min-h-24 cursor-pointer' : touch.current ? 'mb-2 cursor-pointer' : 'mb-2 cursor-grab active:cursor-grabbing',
+			'group text-card-foreground data-[dragging]:opacity-40 relative flex w-full flex-col gap-1 overflow-clip rounded-control max-md:rounded-overlay border p-[12px] text-left text-sm transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none',
+			grid ? 'min-h-24 cursor-pointer' : showMoves || touch.current ? 'mb-2 cursor-pointer' : 'mb-2 cursor-grab active:cursor-grabbing',
+			// Reserve one rail for controls, including on custom card snippets.
+			showMoves && showCheck ? 'min-h-24 pr-12' : showMoves ? 'min-h-12 pr-12' : selectable && 'pr-9',
 			isSelected
 				? 'border-brand/60 bg-[color-mix(in_oklab,var(--color-brand)_9%,var(--color-surface-raised))] shadow-[inset_2.5px_0_0_var(--color-brand)]'
 				: 'bg-surface-raised hover:border-border-control'
@@ -438,29 +442,37 @@
 		}}
 	>
 		<ApprovalAccent {ctx} {row} />
-		{#if touch.current && moves !== undefined && moves.length > 0}
+		{#if showMoves && moves !== undefined}
 			<Popover.Root>
 				<Popover.Trigger
-					class="text-muted-foreground absolute top-1 right-1 grid size-7 place-items-center rounded-sm [--hit-target:2rem]"
-					aria-label={msg(fuselage, 'board.moveTo')}
-					data-card-move={row.id}><Glyph name="more" class="size-4" /></Popover.Trigger
+					class={[
+						'text-muted-foreground absolute right-0 grid size-11 place-items-center rounded-sm active:bg-accent',
+						showCheck ? 'top-11' : 'top-0'
+					]}
+					aria-label={msg(fuselage, showCheck || !selectable ? 'board.moveTo' : 'view.actions')}
+					data-card-move={row.id}><Glyph name="more" class="size-5" /></Popover.Trigger
 				>
 				<Popover.Content
 					align="end"
 					class="flex w-auto min-w-40 flex-col gap-0.5 p-1.5 [&>button]:justify-start"
 				>
-					{#each moves as target (target.label)}
-						<Button variant="ghost" onclick={() => target.move(row.id)}>{target.label}</Button>
+					{#if selectable && !showCheck}
+						<Popover.Close class="hover:bg-accent rounded-control px-3 text-left text-sm" onclick={() => on_select?.(row.id, true)}>
+							{msg(fuselage, 'table.select')}
+						</Popover.Close>
+					{/if}
+					<span class="text-label px-3 pt-1">{msg(fuselage, 'board.moveTo')}</span>
+					{#each moves as target}
+						<Popover.Close class="hover:bg-accent rounded-control px-3 text-left text-sm wrap-anywhere" onclick={() => target.move(row.id)}>
+							{target.label}
+						</Popover.Close>
 					{/each}
 				</Popover.Content>
 			</Popover.Root>
 		{/if}
-		{#if selectable}
+		{#if showCheck}
 			<Checkbox
-				class={[
-					'absolute top-[12px] m-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 in-data-[selecting=true]:opacity-65 data-[state=checked]:opacity-100 motion-reduce:transition-none',
-					touch.current && moves !== undefined && moves.length > 0 ? 'right-9' : 'right-[12px]'
-				]}
+				class="absolute top-[13px] right-[13px] m-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 in-data-[selecting=true]:opacity-65 data-[state=checked]:opacity-100 motion-reduce:transition-none"
 				aria-label={msg(fuselage, 'table.select')}
 				checked={isSelected}
 				on_checked_change={(on) => on_select?.(row.id, on)}
@@ -471,10 +483,7 @@
 		{:else}
 			{#each fields as f, i (f)}<span
 					class={i === 0
-						? [
-								'line-clamp-2 text-[13px] leading-snug font-medium',
-								(selectable || (touch.current && moves !== undefined && moves.length > 0)) && 'pr-6'
-							]
+						? 'line-clamp-2 text-[13px] leading-snug font-medium'
 						: 'text-muted-foreground truncate text-xs'}
 					>{#if i === 0 && (kinds.catalog?.[of]?.record_label !== undefined || typeof row['$label'] === 'string' || kinds.catalog?.[of]?.label.length === 0) && recordText(kinds.catalog?.[of], row)}<span
 							data-record-label>{recordText(kinds.catalog?.[of], row)}</span

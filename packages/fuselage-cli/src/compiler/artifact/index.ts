@@ -8,7 +8,7 @@ import { Effect, FileSystem, Option, Path, Schema } from 'effect';
 import { type EngineManifest, plan } from '@norbital-ai/fuselage/engine';
 import { templateMetadata } from '../template.ts';
 import { boot_triggers, compileTimers, fingerprint, schema_slice } from '@norbital-ai/fuselage/tooling';
-import { HOST_FILE } from '@norbital-ai/host-api/node';
+import { sourceEntries } from './sources.ts';
 import { constants, cpSync } from 'node:fs';
 import { cp } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -431,32 +431,17 @@ export const writeArtifact = Effect.fn('fuselage.writeArtifact')(function* (
 	return artifact;
 });
 
-/** What a template holds beside its source: never copied into a release's `source/`. */
-const NOT_SOURCE = new Set([
-	'node_modules',
-	'.norbital',
-	'.git',
-	'.tmp',
-	'.turbo',
-	'.svelte-kit',
-	'build',
-	'dist',
-	'coverage',
-	'.DS_Store',
-	HOST_FILE
-]);
 /** Studio edits the authored tree and reruns its tests. Its host file stays with the host. */
 export const writeSource = Effect.fn('fuselage.writeSource')(function* (root: string, out: string) {
 	const fs = yield* FileSystem.FileSystem;
 	yield* fs.remove(out, { recursive: true, force: true });
 	// entry by entry: `out` lies inside `root` (under `.norbital/`), and cp refuses to copy a tree into itself
-	for (const entry of yield* fs.readDirectory(root))
-		if (!NOT_SOURCE.has(entry))
-			yield* cloneTree(
-				join(root, entry),
-				join(out, entry),
-				(file) => !file.endsWith('.DS_Store')
-			);
+	for (const entry of yield* sourceEntries(root))
+		yield* cloneTree(
+			join(root, entry),
+			join(out, entry),
+			(file) => !file.endsWith('.DS_Store')
+		);
 	return yield* memoTreeHash(out);
 });
 

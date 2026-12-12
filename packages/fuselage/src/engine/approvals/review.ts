@@ -1,6 +1,6 @@
 // A requester's resubmission: the request's own checkpoint against the final proposal, including held child changes,
 // as the before/set/after envelope its verdict judges and the (path, field) needs the admitting arms must cover.
-import { Effect, Predicate, Schema } from 'effect';
+import { Array as EffectArray, Effect, Predicate, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import type { Bindings, RowData } from '../contracts.ts';
 import type { EngineError } from '../errors.ts';
@@ -48,16 +48,22 @@ export const reviewChange = Effect.fn('Approvals.reviewChange')(function* (
 	if (!records.some((record) => record.model === request.model && record.id === request.record))
 		return yield* FuselageError.make('conflict', 'admission', 'The approval checkpoint is missing; its records remain held.');
 	const saved = new Map<string, RowData | null>();
-	const checkpoints = records.filter((record) => [...targets.values()].includes(record.model));
-	// one history read per model, those crossing together over the act's coalescing reader
+	const models = new Set(targets.values());
+	const checkpoints = records.filter((record) => models.has(record.model));
+	// Limit each query and the number of simultaneous reads. Keep all checkpoints in
+	// the same fingerprinting scope so a concurrent change still invalidates the act.
+	const groups = Map.groupBy(checkpoints.filter((record) => record.before !== null), (record) => record.model);
+	const histories = [...groups].flatMap(([model, records]) =>
+		EffectArray.chunksOf(records, 500).map((held) => ({ model, held }))
+	);
 	const values = new Map((yield* Effect.forEach(
-		Map.groupBy(checkpoints.filter((record) => record.before !== null), (record) => record.model),
-		([model, held]) => read_histories(own, m, {
+		histories,
+		({ model, held }) => read_histories(own, m, {
 			model, view: true, records: held.map((record) => ({ id: record.id, at: { _tag: 'Before', before: request.id } }))
 		}, { as: 'workspace' }, bindings).pipe(
 			Effect.map((folded) => held.map((record, n) => [k(model, record.id), folded[n] ?? null] as const))
 		),
-		{ concurrency: 'unbounded' }
+		{ concurrency: 4 }
 	)).flat());
 	for (const record of checkpoints) {
 		if (record.before === null) { saved.set(k(record.model, record.id), null); continue; }
@@ -74,14 +80,19 @@ export const reviewChange = Effect.fn('Approvals.reviewChange')(function* (
 	}
 	const live = new Map<string, RowData | null>();
 	const paths = [...targets.keys()];
-	const trees = yield* Effect.forEach([...targets], ([path, model]) => {
+	const pages = [...targets].flatMap(([path, model]) => {
 		const ids = [...new Set([
 			...(path === request.model ? [request.record] : []),
 			...records.filter((record) => record.model === model).map((record) => record.id),
 			...writes.filter(({ write }) => write.model === model).map(({ write }) => write.id)
 		])];
-		return Effect.map(wireRows(own, cat, model, ids, bindings, treeSelect(cat, paths, path, model)), (rows) => ({ path, ids, rows }));
-	}, { concurrency: 'unbounded' });
+		const select = treeSelect(cat, paths, path, model);
+		return EffectArray.chunksOf(ids, 500).map((page) => ({ path, model, select, ids: page }));
+	});
+	const trees = yield* Effect.forEach(pages, ({path, model, select, ids}) =>
+		Effect.map(wireRows(own, cat, model, ids, bindings, select), (rows) => ({ path, ids, rows })),
+		{ concurrency: 4 }
+	);
 	for (const { path, ids, rows } of trees)
 		for (const [index, id] of ids.entries()) live.set(k(path, id), rows[index] ?? null);
 	for (const table of [...targets.values(), 'fus_approvals', 'fus_history', 'fus_history_schema', 'fus_history_current', 'fus_audit_erase']) reads.readTables.add(table);

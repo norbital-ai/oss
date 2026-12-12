@@ -217,9 +217,12 @@ heap ceiling and a hard timeout, as an unprivileged user.
 
 ```bash
 bun install --frozen-lockfile
-bun run test                                     # pandoc cases run where pandoc is on PATH
+bun run test                                     # offline worker, queue and scripted extraction
+bun run test:parsers                             # include native parsers on a provisioned machine
 docker build --target test -t convert-test .
-docker run --rm convert-test                     # all cases run with pandoc and Typst
+docker run --rm --network none \
+  -v "$PWD/../../packages/fuselage-cli/test-offline.mjs:/app/test-offline.mjs:ro" \
+  -e NODE_OPTIONS=--import=/app/test-offline.mjs convert-test
 ```
 
 pandoc is GPL-2.0-or-later, Typst Apache-2.0, ffmpeg LGPL/GPL (Ubuntu build), MuPDF AGPL-3.0, Poppler GPL-2.0-or-later,

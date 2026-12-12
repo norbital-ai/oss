@@ -19,7 +19,7 @@ A keyboard-driven menu at a textarea's caret, opened by trigger characters (`/` 
 <script lang="ts">
 	import { Effect, FiberHandle } from 'effect';
 	import { attach, fork } from '../effect/index.js';
-	import Icon from '@iconify/svelte';
+	import Icon from '../primitives/icon/icon-wrapper.svelte';
 	import { tick } from 'svelte';
 	import {
 		create_dismiss,
@@ -329,7 +329,7 @@ A keyboard-driven menu at a textarea's caret, opened by trigger characters (`/` 
 										onclick={() => pick(item)}
 									>
 										{#if item.icon}<Icon
-												icon={item.icon}
+												name={item.icon}
 												class="size-4 shrink-0 text-muted-foreground"
 											/>{/if}
 										<span class="min-w-0 flex-1">
@@ -339,10 +339,10 @@ A keyboard-driven menu at a textarea's caret, opened by trigger characters (`/` 
 												>{/if}
 										</span>
 										{#if item.back}<Icon
-												icon="lucide:chevron-down"
+												name="lucide:chevron-down"
 												class="size-3.5 shrink-0 text-muted-foreground"
 											/>{:else if item.keep && !item.drill}<Icon
-												icon="lucide:chevron-right"
+												name="lucide:chevron-right"
 												class="size-3.5 shrink-0 text-muted-foreground"
 											/>{/if}
 									</button>
@@ -354,7 +354,7 @@ A keyboard-driven menu at a textarea's caret, opened by trigger characters (`/` 
 											class="absolute inset-y-0 right-0 grid w-8 place-items-center rounded-sm text-muted-foreground hover:bg-accent"
 											onmousedown={(e) => e.preventDefault()}
 											onclick={() => explore(item)}
-											><Icon icon="lucide:chevron-right" class="size-3.5" /></button
+											><Icon name="lucide:chevron-right" class="size-3.5" /></button
 										>{/if}
 								</li>
 							{/if}

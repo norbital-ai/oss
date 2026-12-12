@@ -139,6 +139,10 @@ export const testWorkspace = Effect.fn('fuselage.test')(function* (
 	dir: string,
 	args: readonly string[]
 ) {
+	yield* Effect.tryPromise({
+		try: () => import(new URL('../../test-offline.mjs', import.meta.url).href),
+		catch: (cause) => new ToolFailure({message: 'Could not install the offline test guard.', cause})
+	});
 	const root = yield* Effect.try({
 		try: () => realpathSync(dir),
 		catch: (cause) => new ToolFailure({ message: 'The workspace directory could not open.', cause })

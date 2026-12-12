@@ -42,6 +42,7 @@ import { FuselageRoutes } from '../src/protocol/http.ts';
 import {
 	active_app,
 	media,
+	first_app,
 	navigation_model,
 	workspace_landing,
 	type NavModel,
@@ -155,6 +156,21 @@ const member = (
 });
 const names = (ns: ReturnType<typeof nav>): unknown[] =>
 	ns.map((n) => (n.kind === 'group' ? { [n.name]: names(n.children) } : n.name));
+
+it('an empty home offers only a first step the viewer can take', () => {
+	expect(first_app(null)).toBe('access');
+	for (const admin of [true, false])
+		for (const studio of [true, false])
+			for (const agent of [true, false])
+				for (const ai_unconfigured of [true, false]) {
+					const surfaces = { studio, agent, inbox: true, runs: true, settings: admin };
+					const action = first_app({ admin, surfaces, ...(ai_unconfigured ? { ai_unconfigured } : {}) });
+					if (!admin) expect(action).toBe('access');
+					else if (!studio) expect(action).toBe('source');
+					else if (!agent || ai_unconfigured) expect(action).toBe('studio');
+					else expect(action).toBe('ask');
+				}
+});
 
 describe('app visibility (capabilities.apps)', () => {
 	it('a member whose policy names a public app opens it as themselves; `*`, other staff and administrators stay its visitor', () => {
@@ -1110,23 +1126,12 @@ describe('routes and hrefs', () => {
 			{ kind: 'studio', surface: 'studio', path: 'live' },
 			{ kind: 'studio', surface: 'studio', path: 'changes/1' }
 		]);
-		// host-declared surfaces route generically with opaque sub-paths
-		const hostSurfaces = [
-			{
-				key: 'improvements',
-				label: 'Improvements',
-				icon: 'lucide:wrench',
-				segment: 'improvements'
-			},
-			{ key: 'studio', label: 'Foundry', icon: 'concept:studio', segment: 'studio' }
-		];
-		expect([
-			route(m, new URL('https://x.test/improvements'), hostSurfaces),
-			route(m, new URL('https://x.test/improvements/reviews/14'), hostSurfaces)
-		]).toEqual([
-			{ kind: 'studio', surface: 'improvements', path: '' },
-			{ kind: 'studio', surface: 'improvements', path: 'reviews/14' }
-		]);
+		expect(at('/improvements')).toEqual({ kind: 'bulletin', path: '' });
+		expect(at('/improvements/14')).toEqual({ kind: 'bulletin', path: '14' });
+		expect(at('/improvements/reviews/14')).toEqual({ kind: 'not_found' });
+		expect(route(m, new URL('https://x.test/custom/14'), [
+			{ key: 'custom', label: 'Custom', icon: 'lucide:wrench', segment: 'custom' }
+		])).toEqual({ kind: 'studio', surface: 'custom', path: '14' });
 		expect(at('/invite/abc')).toEqual({ kind: 'invite', id: 'abc' });
 		expect(at('/sign-in?next=/app/sales')).toEqual({ kind: 'sign_in', next: '/app/sales' });
 		expect(at('/sign-in?next=//evil.example')).toEqual({ kind: 'sign_in' });

@@ -87,7 +87,7 @@ overnight and is marked `+1`.
 {#if readonly ?? controls.readonly}
 	{@const text =
 		value.start === null && value.end === null ? '' : `${value.start ?? '…'} – ${value.end ?? '…'}`}
-	<CopyText {id} {text} class="tabular-nums"
+	<CopyText tap_to_copy {id} {text} class="tabular-nums"
 		>{#if text === ''}<span class="text-muted-foreground">{t('none')}</span
 			>{:else}{text}{/if}</CopyText
 	>
@@ -100,7 +100,7 @@ overnight and is marked `+1`.
 		<div
 			bind:this={fieldAnchor}
 			{id}
-			class={cn(SEGMENTS, 'w-auto pr-1', invalid && 'border-destructive', className)}
+			class={cn(SEGMENTS, 'w-auto pr-1 max-md:h-auto max-md:flex-wrap', invalid && 'border-destructive', className)}
 			role="group"
 			aria-label={ariaLabel}
 			data-time-range
@@ -131,7 +131,7 @@ overnight and is marked `+1`.
 			>
 			<Popover.Trigger
 				{disabled}
-				class="ml-1 grid size-6 [--hit-target:1.5rem] place-items-center rounded-control text-muted-foreground hover:bg-accent hover:text-foreground"
+				class="ml-1 grid size-6 shrink-0 place-items-center rounded-control text-muted-foreground hover:bg-accent hover:text-foreground"
 				aria-label={t('pickTimes')}
 			>
 				<Icon icon="lucide:clock" class="size-3.5" />

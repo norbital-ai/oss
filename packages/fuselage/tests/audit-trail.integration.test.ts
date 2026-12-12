@@ -51,74 +51,142 @@ const fixture = (port: AuditPort, workspace: EngineManifest = manifest) =>
 		) => {
 			const now = t.clock.now(),
 				key = randomUUID();
-			return writes.acts(one_act({
-				model: 'items',
-				verb,
-				input,
-				key,
-				issuedAt: now,
-				invocationId: key,
-				authority,
-				bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
-			}));
+			return writes.acts(
+				one_act({
+					model: 'items',
+					verb,
+					input,
+					key,
+					issuedAt: now,
+					invocationId: key,
+					authority,
+					bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
+				})
+			);
 		};
 		return { t, context, act, admin };
 	});
 
-it.live('an impersonated write keeps the original admin, effective identity and complete payload', () =>
-	Effect.scoped(Effect.gen(function* () {
-		const store = memory_audit();
-		const f = yield* fixture(store.port);
-		const authority = { ...f.admin, preview: { by: 'original-admin', team: null, impersonate: true as const } };
-		expect(yield* f.act('create', [{ title: 'Attributed write' }], authority)).toMatchObject({ outcome: { kind: 'committed' } });
-		const prepared = [...store.records.values()].find(record => record.status === 'prepared');
-		expect(prepared).toMatchObject({ actor: { id: 'original-admin' }, payload: {
-			request: [{ model: 'items', verb: 'create', input: [{ title: 'Attributed write' }] }],
-			acting_as: { kind: 'member', id: f.admin.actor.kind === 'member' ? f.admin.actor.id : '' },
-			preview: { by: 'original-admin', impersonate: true }
-		} });
-	}))
+it.live(
+	'an impersonated write keeps the original admin, effective identity and complete payload',
+	() =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const store = memory_audit();
+				const f = yield* fixture(store.port);
+				const authority = {
+					...f.admin,
+					preview: { by: 'original-admin', team: null, impersonate: true as const }
+				};
+				expect(yield* f.act('create', [{ title: 'Attributed write' }], authority)).toMatchObject({
+					outcome: { kind: 'committed' }
+				});
+				const prepared = [...store.records.values()].find((record) => record.status === 'prepared');
+				expect(prepared).toMatchObject({
+					actor: { id: 'original-admin' },
+					payload: {
+						request: [{ model: 'items', verb: 'create', input: [{ title: 'Attributed write' }] }],
+						acting_as: {
+							kind: 'member',
+							id: f.admin.actor.kind === 'member' ? f.admin.actor.id : ''
+						},
+						preview: { by: 'original-admin', impersonate: true }
+					}
+				});
+			})
+		)
 );
 
-it.live("a call's writes are audited as whoever called it, each of them, beside the run that wrote", () =>
-	Effect.scoped(Effect.gen(function* () {
-		const store = memory_audit();
-		const guest = yield* program(`export default {
+it.live(
+	"a call's writes are audited as whoever called it, each of them, beside the run that wrote",
+	() =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const store = memory_audit();
+				const guest = yield* program(`export default {
 	automation: { file: { body: function* (input, ctx) {
 		yield* ctx.act({ 'items.create': [{ title: input.title }] });
 		yield* ctx.act({ 'items.create': [{ title: input.title + ' again' }] });
 		return 'filed';
 	} } }
 };`);
-		const called = Result.getOrThrow(decode_projected_manifest({
-			workspace: { tz: 'UTC', locale: 'en' },
-			models: { items: { description: 'Item', record_label: 'record.title', fields: { title: { kind: 'text' } } } },
-			relationships: {},
-			exposures: { items: { outputs: { default: { items: { fields: 'all' } } }, create: { columns: { items: ['title'] } } } },
-			integrations: {},
-			policies: { filer: { description: 'Files items', grants: { items: { create: { columns: { items: ['title'] } } } } } },
-			automations: { file: {
-				mode: 'call', description: 'File an item', input: { title: { kind: 'text' } }, output: { kind: 'text' }, policies: ['filer']
-			} },
-			mcp: {}, custom_fields: {}, agent: { skills: {} }, apps: {}
-		}));
-		const context = yield* Layer.build(TestWorkspace.layer({
-			manifest: called, guest, ports: audit_from_abi(store.port).pipe(Layer.provide(NodeCrypto.layer))
-		}));
-		const t = Context.get(context, TestWorkspace);
-		const { authority } = yield* t.as(t.admin);
-		const now = t.clock.now();
-		expect(yield* Context.get(context, Automations).call({
-			automation: 'file', input: { title: 'Lock' }, authority, bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
-		})).toMatchObject({ kind: 'committed', output: 'filed' });
-		const prepared = [...store.records.values()].filter(record => record.status === 'prepared');
-		const admin = { kind: 'member', id: authority.actor.kind === 'member' ? authority.actor.id : '' };
-		expect(prepared).toMatchObject(['Lock', 'Lock again'].map((title) => ({
-			action: 'items.create', actor: admin, payload: {
-				request: [{ model: 'items', verb: 'create', input: [{ title }] }], acting_as: { kind: 'system' }, automation: 'file'
-			}
-		})));
-	}))
+				const called = Result.getOrThrow(
+					decode_projected_manifest({
+						workspace: { tz: 'UTC', locale: 'en' },
+						models: {
+							items: {
+								description: 'Item',
+								record_label: 'record.title',
+								fields: { title: { kind: 'text' } }
+							}
+						},
+						relationships: {},
+						exposures: {
+							items: {
+								outputs: { default: { items: { fields: 'all' } } },
+								create: { columns: { items: ['title'] } }
+							}
+						},
+						integrations: {},
+						policies: {
+							filer: {
+								description: 'Files items',
+								grants: { items: { create: { columns: { items: ['title'] } } } }
+							}
+						},
+						automations: {
+							file: {
+								mode: 'call',
+								description: 'File an item',
+								input: { title: { kind: 'text' } },
+								output: { kind: 'text' },
+								policies: ['filer']
+							}
+						},
+						mcp: {},
+						custom_fields: {},
+						agent: { skills: {} },
+						apps: {}
+					})
+				);
+				const context = yield* Layer.build(
+					TestWorkspace.layer({
+						manifest: called,
+						guest,
+						ports: audit_from_abi(store.port).pipe(Layer.provide(NodeCrypto.layer))
+					})
+				);
+				const t = Context.get(context, TestWorkspace);
+				const { authority } = yield* t.as(t.admin);
+				const now = t.clock.now();
+				expect(
+					yield* Context.get(context, Automations).call({
+						automation: 'file',
+						input: { title: 'Lock' },
+						authority,
+						bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
+					})
+				).toMatchObject({ kind: 'committed', output: 'filed' });
+				const prepared = [...store.records.values()].filter(
+					(record) => record.status === 'prepared'
+				);
+				const admin = {
+					kind: 'member',
+					id: authority.actor.kind === 'member' ? authority.actor.id : ''
+				};
+				expect(prepared).toMatchObject(
+					['Lock', 'Lock again'].map((title) => ({
+						action: 'items.create',
+						actor: admin,
+						payload: {
+							request: [{ model: 'items', verb: 'create', input: [{ title }] }],
+							acting_as: { kind: 'system' },
+							automation: 'file'
+						}
+					}))
+				);
+			})
+		)
 );
 
 it.live('audited writes can create and update a model named receipt', () =>
@@ -126,8 +194,21 @@ it.live('audited writes can create and update a model named receipt', () =>
 		Effect.gen(function* () {
 			const f = yield* fixture(memory_audit().port, {
 				...manifest,
-				models: { receipt: { description: 'Proof', record_label: 'record.title', fields: { title: { kind: 'text' } } } },
-				relationships: { 'receipt.supports': { to: 'receipt', inverse: 'proofs', optional: true, on_delete: 'set_null' } },
+				models: {
+					receipt: {
+						description: 'Proof',
+						record_label: 'record.title',
+						fields: { title: { kind: 'text' } }
+					}
+				},
+				relationships: {
+					'receipt.supports': {
+						to: 'receipt',
+						inverse: 'proofs',
+						optional: true,
+						on_delete: 'set_null'
+					}
+				},
 				exposures: {
 					receipt: {
 						outputs: { default: { receipt: { fields: 'all' } } },
@@ -141,9 +222,18 @@ it.live('audited writes can create and update a model named receipt', () =>
 			const created = yield* member.act(acts({ 'receipt.create': [{ title: 'Proof' }] }));
 			const [row] = created.records;
 			if (row === undefined) throw new Error('Expected a committed receipt');
-			expect((yield* member.act(acts({ 'receipt.update': [{
-				target: { id: row.id, revision: row.revision }, set: { title: 'Verified proof' }
-			}] }))).kind).toBe('committed');
+			expect(
+				(yield* member.act(
+					acts({
+						'receipt.update': [
+							{
+								target: { id: row.id, revision: row.revision },
+								set: { title: 'Verified proof' }
+							}
+						]
+					})
+				)).kind
+			).toBe('committed');
 		})
 	)
 );
@@ -228,7 +318,11 @@ it.live(
 				const prior = (yield* read_histories(
 					f.t.db,
 					manifest,
-					{ model: 'items', full: true, records: [{ id: row.id, at: { _tag: 'Revision', revision: 1 } }] },
+					{
+						model: 'items',
+						full: true,
+						records: [{ id: row.id, at: { _tag: 'Revision', revision: 1 } }]
+					},
 					{ as: 'workspace' },
 					bindings
 				))[0];
@@ -589,7 +683,10 @@ it.live('a committed append cut off midway recovers under the same ids with the 
 			const ids = created.outcome.records.map((record) => record.id);
 			cut = true;
 			expect(
-				yield* f.act('update', ids.map((target) => ({ target, set: { title: `${target} updated` } })))
+				yield* f.act(
+					'update',
+					ids.map((target) => ({ target, set: { title: `${target} updated` } }))
+				)
 			).toMatchObject({ outcome: { kind: 'committed' } });
 			const recover = recoverAudit(f.t.db).pipe(
 				Effect.provideService(Audit, Context.get(f.context, Audit))
@@ -600,7 +697,9 @@ it.live('a committed append cut off midway recovers under the same ids with the 
 			);
 			expect(updates).toHaveLength(3);
 			expect(
-				[...store.records.values()].filter((event) => event.id.endsWith(':terminal')).map((event) => event.status)
+				[...store.records.values()]
+					.filter((event) => event.id.endsWith(':terminal'))
+					.map((event) => event.status)
 			).toEqual(['committed', 'committed']);
 			const before = [...store.records.values()];
 			expect(yield* recover).toBe(false);
@@ -609,45 +708,132 @@ it.live('a committed append cut off midway recovers under the same ids with the 
 	)
 );
 
-it.live('recovery settles once when an earlier append left different row content under its ids', () =>
-	Effect.scoped(
-		Effect.gen(function* () {
-			const store = memory_audit();
-			let cut = false,
-				appends = 0;
-			const f = yield* fixture({
-				...store.port,
-				// the cut-off attempt stored row events the history does not rebuild byte for byte
-				append: async (events, signal) => {
-					appends++;
-					if (cut && events.some((event) => event.status !== 'prepared')) {
-						cut = false;
-						await store.port.append(
-							events
-								.filter((event) => event.id.includes(':row:'))
-								.map((event) => ({ ...event, payload: { change: 'as an older schema wrote it' } })),
-							signal
-						);
-						throw new Error('observability writer deadline expired');
+it.live(
+	'recovery settles once when an earlier append left different row content under its ids',
+	() =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const store = memory_audit();
+				let cut = false,
+					appends = 0;
+				const f = yield* fixture({
+					...store.port,
+					// the cut-off attempt stored row events the history does not rebuild byte for byte
+					append: async (events, signal) => {
+						appends++;
+						if (cut && events.some((event) => event.status !== 'prepared')) {
+							cut = false;
+							await store.port.append(
+								events
+									.filter((event) => event.id.includes(':row:'))
+									.map((event) => ({
+										...event,
+										payload: { change: 'as an older schema wrote it' }
+									})),
+								signal
+							);
+							throw new Error('observability writer deadline expired');
+						}
+						await store.port.append(events, signal);
 					}
-					await store.port.append(events, signal);
+				});
+				cut = true;
+				expect(yield* f.act('create', [{ title: 'A' }, { title: 'B' }])).toMatchObject({
+					outcome: { kind: 'committed' }
+				});
+				const recover = recoverAudit(f.t.db).pipe(
+					Effect.provideService(Audit, Context.get(f.context, Audit))
+				);
+				expect(yield* recover).toBe(false);
+				const ids = [...store.records.keys()];
+				expect(ids.filter((id) => id.includes(':recovered:'))).toHaveLength(2);
+				expect(ids.filter((id) => id.endsWith(':terminal'))).toHaveLength(1);
+				// settled: a later scan appends nothing
+				const settled = appends;
+				expect(yield* recover).toBe(false);
+				expect(appends).toBe(settled);
+			})
+		)
+);
+
+it.live(
+	'recovery checks bounded pages and leaves mismatched and unconfirmed receipts pending',
+	() =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const store = memory_audit();
+				const f = yield* fixture(store.port);
+				yield* f.act('create', [{ title: 'control' }]);
+				const audit = Context.get(f.context, Audit);
+				const terminal = [...store.records.values()].find((row) => row.id.endsWith(':terminal'));
+				if (!terminal) throw new Error('Missing terminal event');
+				const detail = yield* audit.detail(terminal.id);
+				if (!detail) throw new Error('Missing confirmed payload');
+				yield* f.t.db.write({
+					text: `INSERT INTO fus_audit_receipt(operation,at,expires_at)
+				SELECT 'test-'||n,at,clock_timestamp()+interval '1 day'
+				FROM fus_audit_receipt CROSS JOIN generate_series(1,203) n WHERE operation=$1`,
+					params: [terminal.operation_id]
+				});
+				let active = 0,
+					lookups = 0,
+					peak = 0,
+					repaired = false;
+				const recover = recoverAudit(f.t.db).pipe(
+					Effect.provideService(Audit, {
+						...audit,
+						detail: (id) =>
+							Effect.gen(function* () {
+								const operation_id = id.split(':')[0];
+								if (!operation_id?.startsWith('test-')) return yield* audit.detail(id);
+								lookups++;
+								peak = Math.max(peak, ++active);
+								yield* Effect.yieldNow;
+								active--;
+								const record = { ...detail, id, operation_id };
+								if (!repaired) {
+									if (operation_id === 'test-1') return detail;
+									if (operation_id === 'test-2') return { ...record, status: 'unknown' as const };
+									if (operation_id === 'test-3')
+										return { ...record, payload: { committedAt: 'wrong', records: [] } };
+									if (operation_id === 'test-4') return null;
+								}
+								return record;
+							})
+					})
+				);
+				const pending = f.t.db.rows(Schema.Struct({ operation: Schema.String }), {
+					text: 'SELECT operation FROM fus_audit_receipt WHERE acknowledged_at IS NULL ORDER BY operation',
+					params: []
+				});
+				expect(yield* recover).toBe(true);
+				expect((yield* pending).map((row) => row.operation)).toEqual([
+					'test-1',
+					'test-2',
+					'test-3',
+					'test-4'
+				]);
+				expect(peak).toBeGreaterThan(1);
+				expect(peak).toBeLessThanOrEqual(8);
+				repaired = true;
+				expect(yield* recover).toBe(false);
+				expect(yield* pending).toEqual([]);
+				for (const size of [1, 50, 999, 1_000, 1_001, 10_000]) {
+					yield* f.t.db.write({
+						text: `INSERT INTO fus_audit_receipt(operation,at,expires_at)
+							SELECT 'test-batch-'||$2::text||'-'||n,at,clock_timestamp()+interval '1 day'
+							FROM fus_audit_receipt CROSS JOIN generate_series(1,$2::int) n WHERE operation=$1`,
+						params: [terminal.operation_id, size]
+					});
+					lookups = 0;
+					expect(yield* recover).toBe(false);
+					expect(yield* pending).toEqual([]);
+					expect(lookups).toBe(size);
+					expect(peak).toBeLessThanOrEqual(8);
 				}
-			});
-			cut = true;
-			expect(yield* f.act('create', [{ title: 'A' }, { title: 'B' }])).toMatchObject({
-				outcome: { kind: 'committed' }
-			});
-			const recover = recoverAudit(f.t.db).pipe(
-				Effect.provideService(Audit, Context.get(f.context, Audit))
-			);
-			expect(yield* recover).toBe(false);
-			const ids = [...store.records.keys()];
-			expect(ids.filter((id) => id.includes(':recovered:'))).toHaveLength(2);
-			expect(ids.filter((id) => id.endsWith(':terminal'))).toHaveLength(1);
-			// settled: a later scan appends nothing
-			const settled = appends;
-			expect(yield* recover).toBe(false);
-			expect(appends).toBe(settled);
-		})
-	)
+				const before = [...store.records.keys()];
+				expect(yield* recover).toBe(false);
+				expect([...store.records.keys()]).toEqual(before);
+			})
+		)
 );

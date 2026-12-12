@@ -37,7 +37,7 @@ record; it is not a `<button>`, so a row's own controls inside keep their tap.
 <div
 	role={opens ? 'button' : undefined}
 	tabindex={opens ? 0 : undefined}
-	class="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 text-left"
+	class={["flex min-w-0 flex-1 flex-col justify-center gap-1 text-left", opens && "cursor-pointer"]}
 	data-row-card
 	onclick={on_press}
 	onkeydown={(e) => {
@@ -47,7 +47,7 @@ record; it is not a `<button>`, so a row's own controls inside keep their tap.
 		}
 	}}
 >
-	{#if title}<span class="truncate text-sm font-medium">{@render title()}</span>{/if}
+	{#if title}<span class="line-clamp-2 text-sm leading-snug font-medium wrap-anywhere">{@render title()}</span>{/if}
 	{#if fields.length > 0 || selected}
 		<div class="flex min-w-0 items-center justify-between gap-2 text-xs leading-4.5">
 			<div

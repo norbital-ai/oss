@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	SHELL,
 	PLATFORM,
+	lucideNames,
 	barrelOrigin,
 	cachedPlatformLayer,
 	layerLines,
@@ -14,6 +15,7 @@ import {
 	type PlatformChunk,
 	type PlatformLayer
 } from '../src/compiler/artifact/platform.ts';
+import { clientStyles, shellIcons } from '../src/compiler/artifact/client.ts';
 import { memoTreeHash, pagesKey } from '../src/compiler/artifact/index.ts';
 import { it as effectIt } from '@effect/vitest';
 import { Effect, FileSystem } from 'effect';
@@ -22,6 +24,23 @@ import { randomUUID } from 'node:crypto';
 import { scratchPath } from '../../../scripts/lib/scratch.ts';
 
 const page = '/workspace/src/app/main/+home.page.svelte';
+
+effectIt.live('scans authored class sources without walking the installed packages or build cache', () =>
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		const root = yield* fs.makeTempDirectoryScoped();
+		const modules = yield* fs.makeTempDirectoryScoped();
+		yield* fs.symlink(modules, join(root, 'node_modules'));
+		for (const name of ['src', 'shared', '.norbital', 'dist'])
+			yield* fs.makeDirectory(join(root, name));
+		const css = yield* clientStyles(root, join(root, '.norbital', 'bundle'), '');
+		expect(css.split('\n').filter((line) => line.startsWith('@source "'))).toEqual(
+			[SHELL, join(SHELL, '..', 'page'), join(root, 'shared'), join(root, 'src')].map(
+				(path) => `@source ${JSON.stringify(path)};`
+			)
+		);
+	}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+);
 
 effectIt.live('keys the public pages by the bytes of their graph, and nothing else', () =>
 	Effect.scoped(
@@ -69,6 +88,7 @@ effectIt.live(
 								]
 							]),
 							css: [],
+							icons: ['menu'],
 							startupCss: []
 						} satisfies PlatformLayer;
 					});
@@ -77,6 +97,7 @@ effectIt.live(
 				yield* cachedPlatformLayer(cache, 'sdk-v1', first, build(first, 'sdk one'));
 				const reused = yield* cachedPlatformLayer(cache, 'sdk-v1', next, build(next, 'wrong'));
 				expect(builds).toBe(1);
+				expect(reused.icons).toEqual(['menu']);
 				expect(reused.modules.get('svelte')).toBe('./platform/sdk.js');
 				expect(yield* fs.readFileString(join(next, PLATFORM, 'sdk.js'))).toBe('sdk one');
 				yield* cachedPlatformLayer(cache, 'sdk-v2', next, build(next, 'sdk two'));
@@ -128,6 +149,7 @@ effectIt.live('misses a layer entry that does not decode and rebuilds it', () =>
 					modules: new Map<string, string>(),
 					chunks: new Map<string, PlatformChunk>(),
 					css: ['all.css', 'start.css'],
+					icons: [],
 					startupCss: ['start.css']
 				} satisfies PlatformLayer;
 			});
@@ -248,4 +270,14 @@ effectIt.effect(
 			for (const copied of ['Schema.js', 'Array.js', 'Codegen.js', 'index.js'])
 				expect(effects).not.toContain(copied);
 		}).pipe(Effect.provide(NodeServices.layer))
+);
+
+effectIt.effect('bundles just the referenced shell icons and the originals behind aliases', () =>
+	Effect.gen(function* () {
+		const names = lucideNames(['lucide:panel-left lucide:chevron-left', 'lucide:panel-left other:circle lucide:circle-alert']);
+		expect(names).toEqual(['chevron-left', 'circle-alert', 'panel-left']);
+		const { icons, aliases } = yield* shellIcons(names);
+		for (const name of names) expect(icons[aliases[name]?.parent ?? name]?.body).toBeTruthy();
+		expect(icons).not.toHaveProperty('circle');
+	})
 );

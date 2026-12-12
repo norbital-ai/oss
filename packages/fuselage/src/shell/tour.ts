@@ -114,6 +114,7 @@ export function tourTargets(
 			parent: 'command-center'
 		});
 	}
+	if (b.surfaces.inbox && b.preview === null) utility('improvements', 'Bulletin', '/improvements');
 	if (b.surfaces.studio) utility('studio', 'Foundry', '/studio');
 	if (b.personal_connections?.length) {
 		targets.push(

@@ -45,7 +45,7 @@ space left in its parent.
 	data-empty={variant}
 	class={[
 		'flex min-w-0 flex-col items-center justify-center gap-1.5 p-4 text-center',
-		size === 'fill' ? SIZE_CLASSES.fill : 'min-h-48',
+		size === 'fill' ? SIZE_CLASSES.fill : variant === 'inset' ? 'min-h-32' : 'min-h-48',
 		variant === 'card' && 'bg-card rounded-md border'
 	]}
 >

@@ -240,6 +240,7 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 {:else if readonly}
 	<!-- a one-line field's value holds three lines at most; a long text field (a textarea when edited) reads in full -->
 	<CopyText
+		tap_to_copy={kind.kind !== 'text' || (kind.format !== 'email' && kind.format !== 'url')}
 		{id}
 		{text}
 		clamp={!(kind.kind === 'text' && (kind.max ?? 0) > 200)}

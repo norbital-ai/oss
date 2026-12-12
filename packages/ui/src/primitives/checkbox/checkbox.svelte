@@ -97,7 +97,7 @@ A checkbox, bindable `checked` (and `indeterminate`). `readonly` (or an enclosin
 		onclick={handleClick}
 		onkeydown={handleKeydown}
 		class={cn(
-			'peer box-content size-4 flex-none rounded-inset border border-border-control transition-[background-color,border-color,box-shadow,transform] duration-[var(--motion-fast)] ease-spring-snappy active:scale-[0.92] motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-50 data-[disabled=true]:cursor-not-allowed data-[disabled=true]:opacity-50 data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground',
+			'peer box-content size-4 flex-none rounded-inset border border-muted-foreground/80 transition-[background-color,border-color,box-shadow,scale] duration-[var(--motion-fast)] ease-spring-snappy active:scale-[0.92] motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-50 data-[disabled=true]:cursor-not-allowed data-[disabled=true]:opacity-50 data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground',
 			className
 		)}
 	>
@@ -108,7 +108,7 @@ A checkbox, bindable `checked` (and `indeterminate`). `readonly` (or an enclosin
 				<Icon
 					icon="lucide:check"
 					class={cn(
-						'size-3.5 transition-[opacity,transform] duration-[var(--motion-fast)] ease-spring motion-reduce:transition-none',
+						'size-3.5 transition-[opacity,scale] duration-[var(--motion-fast)] ease-spring motion-reduce:transition-none',
 						checked ? 'scale-100 opacity-100' : 'scale-75 opacity-0'
 					)}
 				/>

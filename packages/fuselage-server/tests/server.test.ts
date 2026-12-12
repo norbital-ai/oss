@@ -5,12 +5,20 @@ import { randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from '@effect/vitest';
 import * as NodeServices from '@effect/platform-node/NodeServices';
-import { Context, Effect, FiberSet, FileSystem, Layer, Path, Schedule, Schema, Scope } from 'effect';
 import {
-	conformance,
-	HOST_API_VERSION,
-	SUPPORTED_HOST_API_VERSIONS
-} from '@norbital-ai/host-api';
+	Context,
+	Deferred,
+	Effect,
+	Fiber,
+	FiberSet,
+	FileSystem,
+	Layer,
+	Path,
+	Schedule,
+	Schema,
+	Scope
+} from 'effect';
+import { conformance, HOST_API_VERSION, SUPPORTED_HOST_API_VERSIONS } from '@norbital-ai/host-api';
 import {
 	artifact_port,
 	host_api_v4,
@@ -32,7 +40,9 @@ const fixture = Effect.gen(function* () {
 	const dir = yield* fs.makeTempDirectoryScoped({ prefix: 'fuselage-server-release-' });
 	const workspace = path.join(dir, 'workspace');
 	yield* fs.makeDirectory(path.join(workspace, 'src', 'integration', 'erp'), { recursive: true });
-	yield* fs.makeDirectory(path.join(workspace, 'node_modules', '@norbital-ai'), { recursive: true });
+	yield* fs.makeDirectory(path.join(workspace, 'node_modules', '@norbital-ai'), {
+		recursive: true
+	});
 	symlinkSync(FUSELAGE, path.join(workspace, 'node_modules', '@norbital-ai', 'fuselage'), 'dir');
 	yield* fs.writeFileString(
 		path.join(workspace, 'norbital.template.json'),
@@ -98,7 +108,10 @@ const workspaceOn = (dir: string, name: string, source: string) =>
 		const workspace = path.join(dir, name),
 			fuselage = path.join(workspace, 'node_modules', '@norbital-ai', 'fuselage');
 		yield* fs.makeDirectory(path.join(fuselage, 'build'), { recursive: true });
-		yield* fs.writeFileString(path.join(fuselage, 'package.json'), JSON.stringify({ type: 'module' }));
+		yield* fs.writeFileString(
+			path.join(fuselage, 'package.json'),
+			JSON.stringify({ type: 'module' })
+		);
 		yield* fs.writeFileString(path.join(fuselage, 'build', 'host-api.js'), source);
 		symlinkSync(path.join(FUSELAGE, 'build', 'docs'), path.join(fuselage, 'build', 'docs'), 'dir');
 		yield* fs.copyFile(EXAMPLE, path.join(workspace, 'norbital.host.ts'));
@@ -146,88 +159,104 @@ export const HOST_API = {
 `;
 
 describe('a release served through its runtime', () => {
-	it.live(
-		"passes the host-api conformance kit over this host's PGlite databases and keys",
-		() =>
-			Effect.gen(function* () {
-				const fs = yield* FileSystem.FileSystem,
-					path = yield* Path.Path;
-				const { dir, built } = yield* fixture;
-				const bundle = path.join(built, 'bundle'),
-					tampered = path.join(dir, 'tampered'),
-					docs = path.join(FUSELAGE, 'build', 'docs');
-				yield* fs.copy(bundle, tampered);
-				yield* fs.writeFileString(path.join(tampered, 'guest.mjs'), '// changed after the build\n', {
-					flag: 'a'
+	it.live("passes the host-api conformance kit over this host's PGlite databases and keys", () =>
+		Effect.gen(function* () {
+			const fs = yield* FileSystem.FileSystem,
+				path = yield* Path.Path;
+			const { dir, built } = yield* fixture;
+			const bundle = path.join(built, 'bundle'),
+				tampered = path.join(dir, 'tampered'),
+				docs = path.join(FUSELAGE, 'build', 'docs');
+			yield* fs.copy(bundle, tampered);
+			yield* fs.writeFileString(path.join(tampered, 'guest.mjs'), '// changed after the build\n', {
+				flag: 'a'
+			});
+			const mod: unknown = yield* Effect.promise(
+				() => import(pathToFileURL(path.join(FUSELAGE, 'build', 'host-api.js')).href)
+			);
+			const api = host_api_v4(
+				typeof mod === 'object' && mod !== null && 'HOST_API' in mod ? mod.HOST_API : mod
+			);
+			const scope = yield* Scope.Scope;
+			const run = yield* FiberSet.makeRuntimePromise<Pristine>();
+			for (const check of conformance({
+				api,
+				release: { id: 'kit', artifact: artifact_port(bundle, docs) },
+				tampered: { id: 'kit-tampered', artifact: artifact_port(tampered, docs) },
+				branches: {
+					// the example host's tenant database: a PGlite over host-api's adapter, as the Host API port
+					database: () =>
+						run(
+							PgliteDb.open().pipe(
+								Scope.provide(scope),
+								Effect.map((client) => {
+									const raw = PgliteDb.make(client);
+									return { raw, port: tenant_db_port(raw) };
+								})
+							)
+						),
+					keys: keys_port(randomBytes(32)),
+					instance: { integration: 'erp', configuration: {} }
+				}
+			}))
+				yield* Effect.tryPromise({
+					try: check.run,
+					catch: (cause) => new Error(`${check.name}: ${String(cause)}`)
 				});
-				const mod: unknown = yield* Effect.promise(
-					() => import(pathToFileURL(path.join(FUSELAGE, 'build', 'host-api.js')).href)
-				);
-				const api = host_api_v4(
-					typeof mod === 'object' && mod !== null && 'HOST_API' in mod ? mod.HOST_API : mod
-				);
-				const scope = yield* Scope.Scope;
-				const run = yield* FiberSet.makeRuntimePromise<Pristine>();
-				for (const check of conformance({
-					api,
-					release: { id: 'kit', artifact: artifact_port(bundle, docs) },
-					tampered: { id: 'kit-tampered', artifact: artifact_port(tampered, docs) },
-					branches: {
-						// the example host's tenant database: a PGlite over host-api's adapter, as the Host API port
-						database: () =>
-							run(
-								PgliteDb.open().pipe(
-									Scope.provide(scope),
-									Effect.map((client) => {
-										const raw = PgliteDb.make(client);
-										return { raw, port: tenant_db_port(raw) };
-									})
-								)
-							),
-						keys: keys_port(randomBytes(32)),
-						instance: { integration: 'erp', configuration: {} }
-					}
-				}))
-					yield* Effect.tryPromise({
-						try: check.run,
-						catch: (cause) => new Error(`${check.name}: ${String(cause)}`)
-					});
-			}).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Pristine.layer]))
+		}).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Pristine.layer]))
 	);
 
-	it.live('opens a release of every HOST_API it serves, migrates and answers the shell manifest', () =>
-		Effect.gen(function* () {
-			const path = yield* Path.Path;
-			const { dir, workspace, built } = yield* fixture;
-			const name = (workspace: string, hostFile = path.join(workspace, 'norbital.host.ts')) =>
-				Effect.scoped(
-					Effect.gen(function* () {
-						const context = yield* Layer.build(
-							ServerLive({
-								workspace,
-								artifact: path.join(built, 'bundle'),
-								hostFile,
-								host: '127.0.0.1',
-								port: 0,
-								trustProxy: [],
-								log: () => {}
-							})
-						);
-						const { url } = Context.get(context, Server);
-						const response = yield* Effect.promise(() => fetch(`${url}/manifest.webmanifest`));
-						expect(response.status).toBe(200);
-						return Schema.decodeUnknownSync(Schema.Struct({ name: Schema.String }))(
-							yield* Effect.promise(() => response.json())
-						).name;
-					})
-				);
-			yield* hostEnv(dir);
-			expect(yield* name(workspace, EXAMPLE)).toBe('Release fixture');
-			for (const version of [2, 3] as const)
-				expect(yield* name(yield* workspaceOn(dir, `speaks-${version}`, before_v4(version)))).toBe(
+	it.live(
+		'opens a release of every HOST_API it serves, migrates and answers the shell manifest',
+		() =>
+			Effect.gen(function* () {
+				const path = yield* Path.Path;
+				const { dir, workspace, built } = yield* fixture;
+				const name = (
+					workspace: string,
+					hostFile = path.join(workspace, 'norbital.host.ts'),
+					ready?: Deferred.Deferred<string>
+				) =>
+					Effect.scoped(
+						Effect.gen(function* () {
+							const context = yield* Layer.build(
+								ServerLive({
+									workspace,
+									artifact: path.join(built, 'bundle'),
+									hostFile,
+									host: '127.0.0.1',
+									port: 0,
+									trustProxy: [],
+									log: () => {}
+								})
+							);
+							const { url } = Context.get(context, Server);
+							const response = yield* Effect.promise(() => fetch(`${url}/manifest.webmanifest`));
+							expect(response.status).toBe(200);
+							const released = Schema.decodeUnknownSync(Schema.Struct({ name: Schema.String }))(
+								yield* Effect.promise(() => response.json())
+							).name;
+							if (ready) {
+								yield* Deferred.succeed(ready, released);
+								return yield* Effect.never;
+							}
+							return released;
+						})
+					);
+				yield* hostEnv(dir);
+				// Interrupt a running server. Reopening the same local store must not wait for an abandoned lock.
+				const ready = yield* Deferred.make<string>();
+				const serving = yield* name(workspace, EXAMPLE, ready).pipe(Effect.forkScoped);
+				expect(yield* Effect.raceFirst(Deferred.await(ready), Fiber.join(serving))).toBe(
 					'Release fixture'
 				);
-		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+				yield* Fiber.interrupt(serving);
+				expect(yield* name(workspace, EXAMPLE)).toBe('Release fixture');
+				for (const version of [2, 3] as const)
+					expect(
+						yield* name(yield* workspaceOn(dir, `speaks-${version}`, before_v4(version)))
+					).toBe('Release fixture');
+			}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
 	);
 
 	it.live('refuses a release that speaks a HOST_API it does not serve', () =>
@@ -268,16 +297,34 @@ describe('a release served through its runtime', () => {
 				path = yield* Path.Path;
 			const dir = yield* fs.makeTempDirectoryScoped({ prefix: 'fuselage-server-timer-' });
 			const workspace = path.join(dir, 'workspace');
-			yield* fs.makeDirectory(path.join(workspace, 'src', 'data', 'model', 'ping'), { recursive: true });
-			yield* fs.makeDirectory(path.join(workspace, 'src', 'data', 'model', 'fired'), { recursive: true });
-			yield* fs.makeDirectory(path.join(workspace, 'src', 'access_control', 'policy'), { recursive: true });
+			yield* fs.makeDirectory(path.join(workspace, 'src', 'data', 'model', 'ping'), {
+				recursive: true
+			});
+			yield* fs.makeDirectory(path.join(workspace, 'src', 'data', 'model', 'fired'), {
+				recursive: true
+			});
+			yield* fs.makeDirectory(path.join(workspace, 'src', 'access_control', 'policy'), {
+				recursive: true
+			});
 			yield* fs.makeDirectory(path.join(workspace, 'src', 'automation'), { recursive: true });
 			yield* fs.makeDirectory(path.join(workspace, 'seed', 'public'), { recursive: true });
-			yield* fs.makeDirectory(path.join(workspace, 'node_modules', '@norbital-ai'), { recursive: true });
-			symlinkSync(FUSELAGE, path.join(workspace, 'node_modules', '@norbital-ai', 'fuselage'), 'dir');
+			yield* fs.makeDirectory(path.join(workspace, 'node_modules', '@norbital-ai'), {
+				recursive: true
+			});
+			symlinkSync(
+				FUSELAGE,
+				path.join(workspace, 'node_modules', '@norbital-ai', 'fuselage'),
+				'dir'
+			);
 			yield* fs.writeFileString(
 				path.join(workspace, 'seed', 'public', 'ping.json'),
-				JSON.stringify([{ id: '00000000-0000-4000-8000-000000000001', title: 'Scheduled', due_at: '2099-01-01T00:00:00.000Z' }])
+				JSON.stringify([
+					{
+						id: '00000000-0000-4000-8000-000000000001',
+						title: 'Scheduled',
+						due_at: '2099-01-01T00:00:00.000Z'
+					}
+				])
 			);
 			yield* fs.writeFileString(
 				path.join(workspace, 'norbital.template.json'),
@@ -362,7 +409,7 @@ export default automation({
 				host2,
 				`import { writeFileSync } from 'node:fs';\n` +
 					hostSource.replace(
-						"log: (line) => console.log(`[host] ${line}`)",
+						'log: (line) => console.log(`[host] ${line}`)',
 						`log: (line) => { if (line.includes('act.settled')) writeFileSync(${JSON.stringify(settledFlag)}, 'ok'); }`
 					)
 			);
@@ -408,7 +455,9 @@ export default automation({
 				Effect.gen(function* () {
 					const client = yield* PgliteDb.open(dbDir);
 					const db = PgliteDb.make(client);
-					const [armed] = yield* db.read([{ text: `SELECT count(*)::int AS n FROM "fus_timer"`, params: [] }]);
+					const [armed] = yield* db.read([
+						{ text: `SELECT count(*)::int AS n FROM "fus_timer"`, params: [] }
+					]);
 					expect(armed?.rows).toEqual([{ n: 1 }]);
 					yield* db.write({
 						text: `UPDATE "fus_timer" SET "due_at" = '2020-01-01T00:00:00.000Z'::timestamptz, "instant" = '2020-01-01T00:00:00.000Z'::timestamptz`,
@@ -431,12 +480,10 @@ export default automation({
 							log: () => {}
 						})
 					);
-					yield* fs
-						.exists(settledFlag)
-						.pipe(
-							Effect.flatMap((ok) => (ok ? Effect.void : Effect.fail('waiting'))),
-							Effect.retry({ schedule: Schedule.spaced('25 millis'), times: 200 })
-						);
+					yield* fs.exists(settledFlag).pipe(
+						Effect.flatMap((ok) => (ok ? Effect.void : Effect.fail('waiting'))),
+						Effect.retry({ schedule: Schedule.spaced('25 millis'), times: 200 })
+					);
 				})
 			);
 

@@ -1,4 +1,5 @@
 import { Effect, Option, Predicate, PubSub } from 'effect';
+import type { AgentQuestionItem } from '../../../protocol/schema.ts';
 import { RUN_VIEW_COLUMNS, RunViewRow, run_view, runPending } from '../../runs/rows.ts';
 import type { ToolAnswer } from '../ai.ts';
 import { isObj } from '../json.ts';
@@ -226,48 +227,24 @@ export function bindRuntimeTools(
 	}
 
 	add(askTool, function* (i) {
-		const rawItems = (i.questions ?? []).flatMap((item) => {
-			const prompt = item.prompt.trim();
-			if (prompt === '') return [];
-			const options = [
-				...new Set((item.options ?? []).map((opt) => opt.trim()).filter((opt) => opt !== ''))
-			];
-			const kind =
-				options.length === 0
-					? ('text' as const)
-					: item.multiple === true
-						? ('multiple' as const)
-						: ('single' as const);
-			return [
-				{
-					prompt,
-					kind,
-					...(kind !== 'text' ? { options } : {})
-				}
-			];
-		});
 		const intro = (i.question ?? '').trim();
-		const flatOptions = [
-			...new Set((i.options ?? []).map((option) => option.trim()).filter((option) => option !== ''))
-		];
-		const singleItem = rawItems.length === 1 ? rawItems[0] : undefined;
-		const question = intro || rawItems[0]?.prompt || '';
-		if (question === '') return err('Ask a question.');
-		const options =
-			rawItems.length > 0
-				? singleItem && singleItem.kind !== 'text'
-					? [...(singleItem.options ?? [])]
-					: []
-				: flatOptions;
-		const multiple = rawItems.length > 0 ? singleItem?.kind === 'multiple' : i.multiple === true;
-		if (
-			!x.ask({
-				question,
-				options,
-				...(multiple ? { multiple: true } : {}),
-				...(rawItems.length > 0 ? { items: rawItems } : {})
-			})
-		)
+		const prompts = i.questions?.length ? i.questions : [{ ...i, prompt: intro }];
+		if (i.questions?.length && (i.options !== undefined || i.multiple !== undefined))
+			return err('Put choices on each question, not on the introduction.');
+		const items: AgentQuestionItem[] = [];
+		for (const item of prompts) {
+			const prompt = item.prompt.trim();
+			if (!prompt) return err('Ask a question.');
+			const [first, ...rest] = new Set(item.options?.map((value) => value.trim()).filter(Boolean));
+			if (first !== undefined)
+				items.push({ prompt, kind: item.multiple ? 'multiple' : 'single', options: [first, ...rest] });
+			else if (item.multiple || item.options !== undefined)
+				return err('Supply at least one non-empty choice or omit options for free text.');
+			else items.push({ prompt, kind: 'text' });
+		}
+		const [first, ...rest] = items;
+		if (!first) return err('Ask a question.');
+		if (!x.ask({ question: intro || first.prompt, items: [first, ...rest] }))
 			return err('One question is already waiting in this step.');
 		return ok({ asked: true, to: x.child ? 'the delegating agent' : 'the person' });
 	});

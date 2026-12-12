@@ -86,7 +86,11 @@ synchronously and then `window.fuselage_device`:
 - `notices?` (Android, notifications): `start({ url })`, `stop()` — the background notice stream
 - `navigation: { open_external(url) }`
 
-It never polls; the Fuselage shell drives `notifications.show` from its live lane.
+Fuselage drives `notifications.show` from the live inbox. Each local notice records the workspace origin.
+Only that origin may receive a tap. Before initial subscription the most recent valid tap replaces any
+earlier one, and the first subscriber consumes it once. Unsubscribing the last listener discards taps
+until another subscriber attaches. Closing the page releases native listeners and location watchers,
+including registrations that finish during teardown.
 
 ## Native plugin `NorbitalShell`
 

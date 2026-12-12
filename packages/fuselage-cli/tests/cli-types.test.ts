@@ -3,6 +3,7 @@
 // workspace on disk, every package (svelte2tsx's shims' `svelte` included) from the workspace's own `node_modules`.
 import {
 	cpSync,
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	realpathSync,
@@ -33,6 +34,20 @@ const CONFIG = {
 	},
 	include: ['src/**/*.ts', 'src/**/*.svelte']
 };
+
+it.live('the compiler-only pass writes the type setup without walking workspace files', () =>
+	Effect.gen(function* () {
+		const root = yield* Effect.acquireRelease(
+			Effect.sync(() => mkdtempSync(join(tmpdir(), 'norbital-front-'))),
+			(dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true }))
+		);
+		writeFileSync(join(root, 'tsconfig.json'), JSON.stringify(CONFIG));
+		symlinkSync(join(root, 'missing.ts'), join(root, 'unreadable.ts'));
+		expect(yield* types(root, { types: false })).toEqual([]);
+		expect(existsSync(join(root, '.norbital', 'tsconfig.json'))).toBe(true);
+		expect(existsSync(join(root, '.norbital', 'fuselage.d.ts'))).toBe(true);
+	}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+);
 
 it.live(
 	"checks .ts files and components against the workspace's own svelte, cached until a file or the config moves",

@@ -839,3 +839,14 @@ it.live('discriminated JSON Schema oneOf compositions switch arms in edit mode',
 		assert.deepEqual(changes.at(-1), { kind: 'box', width: 5 });
 	})
 );
+
+it.live('each optional nested object names what its Add button creates', () =>
+	browser(async () => {
+		const group = { kind: 'object', optional: true, fields: { value: { kind: 'text' } } } as const;
+		const kind: Kind = { kind: 'object', fields: { rate: group, payment: group } };
+		const view = await show({ kind, initial: {}, mode: 'edit', create: true });
+		const labels = [...view.target.querySelectorAll('button')].map((button) => textOf(button).trim());
+		assert.ok(labels.includes('Add Rate'));
+		assert.ok(labels.includes('Add Payment'));
+	})
+);

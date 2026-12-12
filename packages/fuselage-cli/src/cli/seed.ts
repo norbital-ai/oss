@@ -17,13 +17,32 @@ import type { CheckDiagnostic } from '@norbital-ai/host-api';
 import { authorErrors, ToolFailure, type Log } from './build.ts';
 import { seedPacks } from './seed-packs.ts';
 
-/** The host and the signing key its operations verify: `scope` is the host's deployment environment. */
+/** The complete operations endpoint and the signing key its operations verify: `scope` is the host's deployment environment. */
 export type SeedTarget = {
 	readonly url: string;
 	readonly tenant: string;
 	readonly secret: string;
 	readonly scope: string;
 };
+// An origin-only invocation can be paired with the host's configured operations path.
+// Sign only for the endpoint explicitly chosen by the operator.
+export const operationsEndpoint = (target: string, path?: string) =>
+	Effect.try({
+		try: () => {
+			const url = new URL(target);
+			if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.hash)
+				throw new Error('Expected an HTTP(S) endpoint without embedded credentials or a fragment.');
+			if (url.pathname === '/' && path) {
+				if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\'))
+					throw new Error('NORBITAL_OPS_PATH must be a path on the same host.');
+				url.pathname = path;
+			}
+			if (url.pathname === '/') throw new Error('Supply the complete host operations URL.');
+			return url.href;
+		},
+		catch: (cause) => new ToolFailure({ message: `fuselage seed: invalid --target. ${String(cause)}` })
+	});
+
 const Answer = Schema.Union([
 	Schema.Struct({ value: Schema.Unknown }),
 	Schema.Struct({ error: Schema.Struct({ code: Schema.String, message: Schema.String }) })
@@ -35,7 +54,8 @@ const call = (target: SeedTarget, op: string, input: object) =>
 		const now = yield* Clock.currentTimeMillis;
 		const response = yield* Effect.tryPromise({
 			try: (signal) =>
-				fetch(`${target.url}/__colony/ops`, {
+				fetch(target.url, {
+					redirect: 'error',
 					method: 'POST',
 					headers: {
 						'content-type': 'application/json',

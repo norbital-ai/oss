@@ -21,6 +21,8 @@ export const route_pattern = (r: Route): string => {
 			return '/connections';
 		case 'settings':
 			return `/settings/${r.tab}`;
+		case 'bulletin':
+			return r.path === '' ? '/improvements' : '/improvements/:id';
 		case 'command_center':
 			return `/command-center${r.tab === undefined ? '' : `/${r.tab}`}`;
 		case 'studio': {

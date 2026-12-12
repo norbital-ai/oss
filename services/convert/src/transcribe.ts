@@ -27,6 +27,8 @@ const ms = (s: number) => Math.round(s * 1000) / 1000;
 
 /** The chunk windows over `duration` seconds: `chunk` long, each starting `overlap` before the previous one ends. */
 export function windows(duration: number, chunk: number, overlap: number): { start: number; end: number }[] {
+	if (!Number.isFinite(duration) || duration < 0 || !Number.isFinite(chunk))
+		throw new Error('duration and chunk length must be finite and non-negative');
 	if (!(chunk > overlap && overlap >= 0)) throw new Error('a chunk is longer than its overlap');
 	const out: { start: number; end: number }[] = [];
 	for (let start = 0; ; start += chunk - overlap) {
@@ -229,6 +231,8 @@ export type TranscriberConfig = {
 	apiKey: string;
 	model: string;
 	ffmpeg?: string;
+	/** Normalised frame stream. The worker supplies ffmpeg unless a host provides its own decoder. */
+	normalise?: (bytes: Uint8Array) => Effect.Effect<Uint8Array, TranscribeFailed>;
 	chunkSeconds?: number;
 	overlapSeconds?: number;
 	fetch?: typeof fetch;
@@ -337,7 +341,7 @@ export function transcriber(c: TranscriberConfig): Transcriber {
 				)
 		);
 	return Effect.fn('Convert.transcribe')(function* (bytes: Uint8Array, options: TranscribeOptions) {
-		const audio = yield* normalise(bytes);
+		const audio = yield* (c.normalise ?? normalise)(bytes);
 		const duration = audio.byteLength / (FRAME_BYTES / FRAME_S);
 		let segments: Segment[] = [],
 			speakers: Speaker[] = [],

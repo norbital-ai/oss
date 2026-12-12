@@ -8,6 +8,7 @@ describe('host-api studio canAct & isPreChecked (RFC 2 Pillar 2)', () => {
 		expect(isPreChecked(verified)).toBe(true);
 		expect(canAct('admin', verified, 'merge')).toEqual({ allowed: true });
 		expect(canAct('norbius', verified, 'request_merge')).toEqual({ allowed: true });
+		expect(canAct('bulletin_agent', verified, 'request_merge').allowed).toBe(true);
 		expect(canAct('bulletin_agent', verified, 'merge').allowed).toBe(false);
 		expect(canAct('member', verified, 'merge').allowed).toBe(false);
 	});
@@ -33,6 +34,9 @@ describe('host-api studio canAct & isPreChecked (RFC 2 Pillar 2)', () => {
 			has_conflicts: true
 		};
 		expect(isPreChecked(editing)).toBe(false);
+		expect(canAct('admin', editing, 'open').allowed).toBe(true);
+		expect(canAct('admin', editing, 'preview').allowed).toBe(true);
+		expect(canAct('bulletin_agent', editing, 'open').allowed).toBe(false);
 		expect(isPreChecked(failedDiag)).toBe(false);
 		expect(isPreChecked(failedTests)).toBe(false);
 		expect(isPreChecked(conflicted)).toBe(false);

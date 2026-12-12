@@ -217,9 +217,9 @@ const previewBase = {
 	impact: Schema.optionalKey(MigrationImpact)
 };
 /**
- * A change's preview: its own copy-on-write fork of live's data, taken when the change was opened, serving the
- * build of `commit` (`stale` once the head moved past it, while the newer head builds). `active` carries its live `url`;
- * `shelved` has no active fork (idle for two hours; opening the change again re-forks live and reuses the build).
+ * A change's preview: its own copy-on-write fork of live's data, created on demand, serving the
+ * build of `commit` (`stale` when the selected saved revision differs). `active` carries its live `url`;
+ * `shelved` has no active fork (idle for two hours; opening Preview again re-forks live and reuses the build).
  * `destructive`: the schema steps merging that build applies (a merge must accept them); `impact`: what applying its
  * migrations did on the fork (each step's rows, the duration: the merge's expected downtime).
  */
@@ -269,7 +269,7 @@ export const StudioChangeSet = Schema.Struct({
 	title: Schema.String,
 	state: Schema.Literals(['open', 'merged']),
 	opened_by: Schema.String,
-	/** Current active draft owner (admin or agent id); transferred atomically on Bulletin Takeover. */
+	/** Historical draft owner on earlier hosts. Shared changes use contributors for attribution. */
 	active_owner: Schema.optionalKey(Schema.String),
 	contributors: Schema.Array(Schema.String),
 	branch: Schema.String,
@@ -345,22 +345,20 @@ const truncated = (max: number) =>
 const safePath = Schema.NonEmptyString.check(
 	Schema.makeFilter((p: string) => !p.startsWith('/') && !p.split(/[/\\]/).includes('..'))
 );
+const selectedRevision = Schema.optionalKey(Schema.Struct({ change: nonempty, revision: nonempty }));
+const draftBase = Schema.optionalKey(Schema.Struct({
+	change: Schema.NullOr(nonempty),
+	/** File contents when editing began. Null means creating a new file. */
+	text: Schema.NullOr(Schema.String)
+}));
 /**
- * `change.open` works on an existing change (`id`): a person has one active change at a time, and their first edit starts
- * it, a branch from live and a copy-on-write fork of live's data as its preview. `draft` writes one path of
- * the viewer's working tree (the whole `content`, an `old_string` replacement, a move `to` another path or a `remove`)
- * and moves no head; with none open, it opens a change. `commit` makes the working tree the change's next
- * commit, in any state. `save` commits edits to the viewer's change over
- * `expected` (a stale head is refused; with none open, the save opens one named by its message), `null` deletes a
- * file. `preview` is the build: it builds the head and serves it, and a merge requires the preview of the head it
- * promotes and an empty working tree; a migration the build generates, and a `squash` of the change's history into a
- * verified baseline, land in the working tree. `change.merge` merges a change into live in the background: git's 3-way merge (conflicts land in the change as
- * marked files, live untouched), a build of the merged tree with its checks, then the cutover; `accept` names the
- * destructive schema steps it may apply (any other refuses it); `at` schedules it for that instant instead, and
- * `change.unschedule` drops the schedule. Its cutover is the tenant's only downtime: requests answer maintenance and
- * in-flight work is cancelled until the new release serves. `change.rebase` replays the viewer's commits on top of live,
- * and a merge needs that: merged migrations stay as they are and the viewer's are set on top, and what stops lands as
- * marked files with `conflict_notes`. `change.revert` drops a commit and those after it, source only: data rolls back on live alone.
+ * `change.open` selects a shared change for one admin. `change.start` or the first edit starts one from live.
+ * Each change has a shared working tree, commits, checks and an on-demand preview with its own copy of live data.
+ * `draft` guards a full-file edit against its original contents. `commit` records the selected revision.
+ * `preview` can serve a saved draft by revision without committing. Otherwise it builds the committed head.
+ * `change.merge` admits only checked, committed changes. The queue replays commits on current live in order,
+ * rechecks the result and stops on conflicts. `accept` names allowed destructive schema changes.
+ * `at` schedules admission. `change.unschedule` cancels it. `change.revert` removes a commit and its successors.
  * `rollback` brings a Version back, source and data together, recording the state it leaves as an Undo Version first;
  * a schema change refuses it unless `discard_data_since` names the instant whose later writes it discards. It is neither
  * the operator's database restore nor a record's restore. `approval.decide` approves (it runs as the viewer) or rejects
@@ -376,7 +374,7 @@ export const StudioOp = Schema.Union([
 			Schema.makeFilter((files) => Object.keys(files).every(Schema.is(safePath)))
 		)
 	}),
-	Schema.Struct({ op: Schema.Literal('draft'), path: safePath, content: Schema.String }),
+	Schema.Struct({ op: Schema.Literal('draft'), path: safePath, content: Schema.String, base: draftBase }),
 	Schema.Struct({
 		op: Schema.Literal('draft'),
 		path: safePath,
@@ -387,8 +385,12 @@ export const StudioOp = Schema.Union([
 	/** One patch over the working tree, in OpenCode's patch language: its paths are checked as it applies. */
 	Schema.Struct({ op: Schema.Literal('draft'), patch_text: nonempty }),
 	Schema.Struct({ op: Schema.Literal('draft'), path: safePath, to: safePath }),
-	Schema.Struct({ op: Schema.Literal('draft'), path: safePath, remove: Schema.Literal(true) }),
-	Schema.Struct({ op: Schema.Literal('commit'), message: truncated(200) }),
+	Schema.Struct({ op: Schema.Literal('draft'), path: safePath, remove: Schema.Literal(true), base: draftBase }),
+	Schema.Struct({
+		op: Schema.Literal('commit'),
+		message: truncated(200),
+		expected: selectedRevision
+	}),
 	/** A diagnosis of the working tree, kept by its exact source: a merge reads it and never runs it. */
 	Schema.Struct({ op: Schema.Literal('diagnose') }),
 	/** The tests of the working tree, kept the same way. */
@@ -401,6 +403,8 @@ export const StudioOp = Schema.Union([
 	}),
 	Schema.Struct({
 		op: Schema.Literal('preview'),
+		/** Build this exact saved draft without committing, rebasing or writing generated files. */
+		revision: Schema.optionalKey(nonempty),
 		/** The explicit change; absent uses the viewer's selected change. */
 		id: Schema.optionalKey(nonempty),
 		/** Also squash the migration history's schema prefix into a baseline named this (`fuselage build --squash`). */
@@ -417,11 +421,13 @@ export const StudioOp = Schema.Union([
 		name: nonempty,
 		version: nonempty
 	}),
+	Schema.Struct({ op: Schema.Literal('change.start'), title: truncated(200) }),
 	Schema.Struct({ op: Schema.Literal('change.open'), id: nonempty }),
 	Schema.Struct({ op: Schema.Literal('change.rename'), id: nonempty, title: truncated(200) }),
 	Schema.Struct({
 		op: Schema.Literal('change.merge'),
 		id: nonempty,
+		expected: Schema.optionalKey(nonempty),
 		accept: Schema.optionalKey(Schema.Array(nonempty)),
 		/** An instant to merge at instead of now: the tenant is down only for the cutover, at that time. */
 		at: Schema.optionalKey(nonempty),
@@ -429,10 +435,11 @@ export const StudioOp = Schema.Union([
 		summary: Schema.optionalKey(truncated(MERGE_SUMMARY))
 	}),
 	Schema.Struct({ op: Schema.Literal('change.unschedule'), id: nonempty }),
-	Schema.Struct({ op: Schema.Literal('change.discard'), id: nonempty }),
-	Schema.Struct({ op: Schema.Literal('change.rebase') }),
+	Schema.Struct({ op: Schema.Literal('change.discard'), id: nonempty, expected: Schema.optionalKey(nonempty) }),
+	Schema.Struct({ op: Schema.Literal('change.rebase'), expected: selectedRevision }),
 	Schema.Struct({
 		op: Schema.Literal('change.revert'),
+		expected: selectedRevision,
 		commit: nonempty,
 		discard: Schema.optionalKey(Schema.Boolean)
 	}),
@@ -598,7 +605,7 @@ export const HostSurface = Schema.Struct({
 	segment: Schema.NonEmptyString,
 	/** How many things there wait on this person: the count beside its name. */
 	badge: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
-	/** True when this surface owns member feedback/tickets (hides the account-menu Feedback modal and receives Tour feedback). */
+	/** Marks the host provider for the built-in Bulletin and member tickets. */
 	feedback: Schema.optionalKey(Schema.Literal(true))
 });
 export type HostSurface = typeof HostSurface.Type;
@@ -916,7 +923,7 @@ export function suggest_message(
 	return words.length <= 2 ? words.join(', ') : `${words[0]} and ${words.length - 1} more files`;
 }
 
-// ── Unified Foundry / Review Desk / Norbius Action Matrix (RFC 2 Pillar 2) ──
+// ── Unified Foundry / Norbius Action Matrix (RFC 2 Pillar 2) ──
 /** The 5 active states of a Change plus terminal Discarded. */
 export type StudioLifecycleState =
 	| 'live'
@@ -925,7 +932,7 @@ export type StudioLifecycleState =
 	| 'verified'
 	| 'merging'
 	| 'discarded';
-/** Actors operating on a Change across Foundry, Review Desk, Norbius, and Bulletin. */
+/** Actors operating on a Change across Foundry, Norbius, and Bulletin. */
 export type StudioActorKind = 'admin' | 'member' | 'norbius' | 'bulletin_agent';
 /** Normalized action verbs guarded by `canAct`. */
 export type StudioAction =
@@ -937,7 +944,7 @@ export type StudioAction =
 	| 'merge'
 	| 'request_merge'
 	| 'discard'
-	| 'takeover'
+	| 'open'
 	| 'rollback';
 /**
  * Discriminated state projection evaluated by `isPreChecked` and `canAct`.
@@ -979,7 +986,7 @@ export const isPreChecked = (
 ): view is Extract<StudioChangeGateView, { readonly state: 'verified' }> => view.state === 'verified';
 
 /**
- * Single authoritative action gate shared by Foundry UI, Review Desk, Norbius tools, and backend mutations.
+ * Single authoritative action gate shared by Foundry UI, Norbius tools, and backend mutations.
  * Returns `{ allowed: true }` or `{ allowed: false; reason: string }`.
  */
 export function canAct(
@@ -1006,9 +1013,9 @@ export function canAct(
 				? deny('Checks cannot run while a merge is in progress.')
 				: ok;
 		case 'preview':
-			return view.state === 'committed' || view.state === 'verified'
+			return view.state === 'committed' || view.state === 'verified' || (actor === 'admin' && view.state === 'editing')
 				? ok
-				: deny('Commit edits before opening an on-demand preview.');
+				: deny('Preview a saved change before merging.');
 		case 'merge':
 			if (actor !== 'admin')
 				return deny('Only a workspace administrator may merge directly into live.');
@@ -1016,8 +1023,6 @@ export function canAct(
 				? ok
 				: deny('Commit all working changes and pass diagnose and tests with zero conflicts before merging.');
 		case 'request_merge':
-			if (actor === 'bulletin_agent')
-				return deny('Bulletin agents mark their card ready for Review Desk rather than requesting inline approval.');
 			return isPreChecked(view)
 				? ok
 				: deny('Commit all working changes and pass diagnose and tests before requesting merge.');
@@ -1026,11 +1031,11 @@ export function canAct(
 			return view.state === 'editing' || view.state === 'committed' || view.state === 'verified'
 				? ok
 				: deny('Only open, non-merging changes may be discarded.');
-		case 'takeover':
-			if (actor !== 'admin') return deny('Only an administrator may take over an agent change.');
+		case 'open':
+			if (actor !== 'admin') return deny('Only an administrator may select a shared change.');
 			return view.state === 'editing' || view.state === 'committed' || view.state === 'verified'
 				? ok
-				: deny('Only an open change can be taken over in Foundry.');
+				: deny('Select an open change in Foundry.');
 		case 'rollback':
 			if (actor !== 'admin') return deny('Only an administrator may roll back live.');
 			return view.state === 'live' ? ok : deny('Return to live before rolling back to an earlier release.');

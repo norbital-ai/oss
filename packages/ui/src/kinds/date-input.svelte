@@ -280,7 +280,7 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 			<Popover.Trigger
 				{disabled}
 				data-segment="trigger"
-				class="ml-auto grid size-6 [--hit-target:1.5rem] place-items-center rounded-control text-muted-foreground hover:bg-accent hover:text-foreground"
+				class="ml-auto grid size-6 shrink-0 place-items-center rounded-control text-muted-foreground hover:bg-accent hover:text-foreground"
 				aria-label={t('openCalendar')}
 			>
 				<Icon icon="lucide:calendar" class="size-3.5" />

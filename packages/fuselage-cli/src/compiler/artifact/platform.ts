@@ -322,6 +322,14 @@ export const shellRuntime = (id: string, importer: string | undefined) =>
 	importer !== undefined &&
 	!importer.startsWith(SHELL);
 
+export function lucideNames(sources: readonly string[]): string[] {
+	const names = new Set<string>();
+	for (const source of sources)
+		for (const [, name] of source.matchAll(/lucide:([a-z0-9]+(?:-[a-z0-9]+)*)/g))
+			if (name !== undefined) names.add(name);
+	return [...names].sort();
+}
+
 const PlatformChunk = Schema.Struct({
 	fileName: Schema.String,
 	imports: Schema.Array(Schema.String),
@@ -336,6 +344,8 @@ export type PlatformLayer = {
 	readonly css: readonly string[];
 	/** Subset of `css` imported by the static startup graph; lazy chunks load the rest on demand. */
 	readonly startupCss: readonly string[];
+	/** Literal Lucide references from the shared client chunks, collected once per toolchain. */
+	readonly icons: readonly string[];
 };
 
 const CachedPlatform = Schema.fromJsonString(
@@ -346,6 +356,7 @@ const CachedPlatform = Schema.fromJsonString(
 		css: Schema.Array(Schema.String),
 		/** Subset of `css` the static startup graph imports. */
 		startupCss: Schema.Array(Schema.String),
+		icons: Schema.Array(Schema.String),
 		/** Each file by its digest (`*.map` left out, as a tree's hash leaves it): a build hashes the layer unread. */
 		digests: Schema.Array(Schema.Tuple([Schema.String, Schema.String]))
 	})
@@ -354,6 +365,7 @@ const heldLayer = (held: typeof CachedPlatform.Type): PlatformLayer => ({
 	modules: new Map(held.modules),
 	chunks: new Map(held.chunks.map((chunk) => [chunk.fileName, chunk])),
 	css: held.css,
+	icons: held.icons,
 	startupCss: held.startupCss
 });
 export type PreparedLayer = Readonly<{
@@ -412,6 +424,7 @@ export const cachedPlatformLayer = Effect.fn('fuselage.cachedPlatformLayer')(fun
 			chunks: [...layer.chunks.values()],
 			css: [...layer.css],
 			startupCss: [...layer.startupCss],
+			icons: [...layer.icons],
 			digests
 		})
 	);
@@ -586,6 +599,7 @@ export const platformLayer = (
 		modules,
 		chunks: byFile,
 		css: allCss,
+		icons: lucideNames(chunks.map((chunk) => chunk.code)),
 		startupCss
 	};
 };

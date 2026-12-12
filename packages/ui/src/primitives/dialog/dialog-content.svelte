@@ -46,7 +46,7 @@
 		<Close
 			class={cn(
 				// repository-health:allow UI19 -- direct child so consumers can hide it with `[&>button]:hidden`
-				'absolute top-4 right-4 rounded-control opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-ring focus:outline-none focus:ring-inset disabled:pointer-events-none'
+				'absolute top-4 right-4 grid place-items-center rounded-control text-muted-foreground hover:bg-accent active:bg-accent pointer-coarse:top-2 pointer-coarse:right-2 pointer-coarse:rounded-overlay transition-opacity hover:opacity-100 focus:ring-2 focus:ring-ring focus:outline-none focus:ring-inset disabled:pointer-events-none'
 			)}
 		>
 			<Icon icon="lucide:x" class="size-4" />

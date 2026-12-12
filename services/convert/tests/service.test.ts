@@ -1,3 +1,4 @@
+import { parser } from './parsers.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
@@ -5,8 +6,8 @@ import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterAll, test } from '@effect/vitest';
-import { Effect, Result, Schema } from 'effect';
+import { afterAll, onTestFinished, test } from '@effect/vitest';
+import { Effect, Schema } from 'effect';
 import { ConversionFailed, pandoc, processFailure, type Converter } from '../src/convert.ts';
 import { openQueue } from '../src/queue.ts';
 import { spawned } from '../src/job.ts';
@@ -160,7 +161,7 @@ test('layout HTML is accepted only for PDF and stays distinct in the queue', asy
 });
 
 // The shipped image carries Chromium; run it under `seccomp.json` so Chromium keeps its own sandbox.
-test.skipIf(!process.env['CONVERT_CHROMIUM_EXECUTABLE'])(
+parser(
 	'prints layout HTML with its print CSS and the image CJK font',
 	async () => {
 		const { layoutPdf } = await import('../src/layout-pdf.ts');
@@ -381,22 +382,25 @@ test('replicas share one queue: a job submitted to an idle replica is run by ano
 });
 
 test('a job whose replica died is queued again, then failed after three attempts; the dead replica cannot overwrite it', () => {
-	const q = openQueue(join(dir, 'lease.db'));
+	let now = 0;
+	const q = openQueue(':memory:', 3, () => now);
+	onTestFinished(() => q.close());
 	const job = q.submit('o', 'pdf', '{}', null);
 	for (let attempt = 1; attempt <= 3; attempt++) {
-		assert.equal(q.claim(`w${attempt}`, -1)?.id, job.id);
+		assert.equal(q.claim(`w${attempt}`, 100)?.id, job.id);
+		now += 100;
+		q.recover();
+		assert.equal(q.get('o', job.id)?.state, 'running');
+		now++;
 		q.recover();
 	}
 	assert.equal(q.get('o', job.id)?.state, 'failed');
 	assert.match(q.get('o', job.id)?.error ?? '', /stopped 3 times/);
 	q.finish(job.id, 'w3', { mime: 'application/pdf' });
 	assert.equal(q.get('o', job.id)?.state, 'failed');
-	q.close();
 });
 
-const hasPandoc = Result.isSuccess(Result.try(() => execFileSync('pandoc', ['--version'])));
-const hasPdfText = Result.isSuccess(Result.try(() => execFileSync('pdftotext', ['-v'])));
-test.skipIf(!hasPandoc)('pandoc and Typst write every target', async () => {
+parser('pandoc and Typst write every target', async () => {
 	const convert = pandoc({ timeoutMs: 30_000, heap: '512m' });
 	const md = '# Report\n\n| Panel | R-E (MΩ) |\n|---|--:|\n| 2A | 20,000 |\n\n45 µΩ at 31 °C';
 	const head = async (to: 'pdf' | 'docx' | 'pptx' | 'odt' | 'epub') =>
@@ -441,7 +445,7 @@ test.skipIf(!hasPandoc)('pandoc and Typst write every target', async () => {
 	);
 });
 
-test.skipIf(!hasPandoc)(
+parser(
 	'Chinese typesets, a cell marker stays text, a docx is A4 and a data-URI logo is not its own description',
 	async () => {
 		const convert = pandoc({ timeoutMs: 30_000, heap: '512m' });
@@ -474,7 +478,7 @@ test.skipIf(!hasPandoc)(
 	}
 );
 
-test.skipIf(!hasPandoc || !hasPdfText)(
+parser(
 	'long table code references wrap without truncation, while prose code and Word text stay unchanged',
 	async () => {
 		const id = '01a15a24-311c-7431-85a2-3f583c558501';
@@ -531,7 +535,7 @@ test.skipIf(!hasPandoc || !hasPdfText)(
 	}
 );
 
-test.skipIf(!hasPandoc || !hasPdfText)(
+parser(
 	'plain-text identifiers and timestamps in table cells wrap inside their column',
 	async () => {
 		const id = '01a15a24-311c-7431-85a2-3f583c558501';
@@ -638,7 +642,7 @@ test('invalid ingest/raw options JSON or schema answers 400', async () => {
 	assert.equal(badSchema.status, 400);
 });
 
-test('a read past its wall is killed alone: its job fails, and the server answers on', async () => {
+parser('a read past its wall is killed alone: its job fails, and the server answers on', async () => {
 	const fifo = join(dir, `hung-${n++}`);
 	execFileSync('mkfifo', [fifo]);
 	const hung = await Effect.runPromise(

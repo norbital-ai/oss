@@ -20,7 +20,7 @@ Start with `fuselage-primer`. Read one file under `references/` only when the ta
 | What the platform renders                                       | `references/built-ins.md`                          |
 | Primitive roles, file placement, slots, toolbar, record tabs, forms, linked views, printable reports | `references/app-structure.md` |
 | Composing novel interactive UIs (`Surface`, `@norbital-ai/ui/behaviors`)   | `references/behaviors-and-composition.md`          |
-| UI review checklist                                             | `references/ui-standard.md`                        |
+| UI review checklist                                             | `product-ux` → `references/ui-standard.md`                        |
 | Layout axioms                                                   | `references/interface-ideology.md`                 |
 | Composition, sizing, scroll ownership                           | `references/layout-and-scrolling.md`               |
 | Padding, gaps, the app inset                                    | `references/padding-and-spacing.md`                |
@@ -46,7 +46,7 @@ Policies, teams, limits, approvals: `norbital-platform`, `references/approvals-a
 ## Limits
 
 - **Architectural constraints (mandatory across all authored models, automations, services, and pages):**
-  - **No implicit state machines:** Never model workflow, form, or async UI state with parallel booleans (`isLoading`, `isError`, `isSuccess`). Use `kind: 'state'` on models, explicit discriminated unions (`state` / `kind` / `_tag`) in code, and `async_action` / `query.state` in pages.
+  - **Explicit states.** Use a declared state field for a persisted workflow and a discriminated union for transient decisions. Inspect the installed page SDK. Where available, match `query.state.status` on `initial`, `refreshing`, `success` or `failure`. A seed or optional previous result needs a visible freshness label. With an earlier SDK, derive one such union from its documented getters. Use `async_action` for commands.
   - **No legacy code:** Never leave backwards-compatibility shims, deprecated aliases, dual paths, or dead fallbacks. Delete replaced fields, helpers, and code completely.
   - **Make illegal states unrepresentable:** Express invariants with strict TypeScript / Effect `Schema` unions, required fields, DB constraints, and state locks rather than loose optional fields.
   - **No silent failures:** Never swallow errors in empty `catch` blocks or mask missing/invalid data with silent defaults. Fail explicitly with `ctx.refuse` or typed Effect errors.

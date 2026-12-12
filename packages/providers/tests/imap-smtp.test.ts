@@ -715,9 +715,13 @@ describe('Gmail: one click, signed in with the host’s Google client', () => {
 					? json({ email: 'Desk@acme.example' })
 					: undefined
 		]);
+		const smtp = yield* Effect.acquireRelease(
+			fixture(() => fakeSmtp()),
+			(server) => Effect.promise(() => server.close())
+		);
 		const servers = {
 			imap: { host: '127.0.0.1', port: imap.port },
-			smtp: { host: '127.0.0.1', port: 1 }
+			smtp: { host: '127.0.0.1', port: smtp.port }
 		};
 		const provider = required(mailbox({ plain: true, servers: { google: servers } }).find(
 			(p) => p.id === 'google'

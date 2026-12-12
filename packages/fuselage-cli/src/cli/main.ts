@@ -23,7 +23,7 @@ import {
 	type Log
 } from './build.ts';
 import { testWorkspace } from './test.ts';
-import { seedWorkspace, type SeedTarget } from './seed.ts';
+import { operationsEndpoint, seedWorkspace, type SeedTarget } from './seed.ts';
 
 const print = (errors: readonly CheckDiagnostic[]) =>
 	Effect.forEach(errors, (error) =>
@@ -288,7 +288,7 @@ const testCommand = Command.make(
 		})
 );
 /**
- * `fuselage seed --bank=<checkout>`: the seeder's bank tree read and decoded in memory; with `--target=<host url>` and
+ * `fuselage seed --bank=<checkout>`: the seeder's bank tree read and decoded in memory; with `--target=<operations url>` and
  * `--tenant=<handle>`, loaded into that demo environment, signed with `NORBITAL_OPS_SECRET` for `NORBITAL_OPS_SCOPE`
  * (default `local`).
  *
@@ -310,7 +310,7 @@ const seedCommand = Command.make(
 			Flag.optional,
 			Flag.withDescription('override the bank tree directory name (e.g. trade-operations-test)')
 		),
-		target: Flag.String('target').pipe(Flag.optional, Flag.withDescription('the host’s origin')),
+		target: Flag.String('target').pipe(Flag.optional, Flag.withDescription('the full host operations URL, or an origin with NORBITAL_OPS_PATH')),
 		tenant: Flag.String('tenant').pipe(
 			Flag.optional,
 			Flag.withDescription('the demo workspace handle')
@@ -328,7 +328,7 @@ const seedCommand = Command.make(
 				if (secret === undefined || secret === '')
 					return yield* new ToolFailure({ message: 'fuselage seed: NORBITAL_OPS_SECRET is unset' });
 				seedTarget = {
-					url: target.value,
+					url: yield* operationsEndpoint(target.value, process.env['NORBITAL_OPS_PATH']),
 					tenant: tenant.value,
 					secret,
 					scope: process.env['NORBITAL_OPS_SCOPE'] ?? 'local'

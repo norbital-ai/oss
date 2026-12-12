@@ -182,9 +182,9 @@ export const types = Effect.fn('fuselage.types')(function* (
 		file = path.join(dir, 'types.json');
 	if (!(yield* fs.exists(path.join(root, 'tsconfig.json')))) return [];
 	yield* writeTypeSetup(root);
-	const files = yield* workspaceFiles(root);
 	// the host LSP owns the whole-program TS and Svelte type pass; the sandbox checks the compiler and seed/schema
 	if (options.types === false) return [];
+	const files = yield* workspaceFiles(root);
 	const key = yield* typeKey(root, files);
 	const hit = yield* fs
 		.readFileString(file)

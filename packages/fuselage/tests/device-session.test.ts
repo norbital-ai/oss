@@ -106,11 +106,24 @@ describe('the device environment', () => {
 			yield* Queue.offer(answers, { rows: [row('c'), row('b'), row('a')] });
 			open?.('/inbox?record=jobs/1');
 			expect(navigate).toHaveBeenCalledWith('/inbox?record=jobs/1');
+			const late = open;
 			yield* environment.sign_out;
+			yield* environment.sign_out;
+			expect(off).toHaveBeenCalledOnce();
+			const second = vi.fn();
+			const next = yield* deviceSession(device, {
+				inbox: Stream.empty, vapid: null, navigate: second, store: () => Effect.void
+			});
+			late?.('/previous');
+			open?.('/new');
+			expect(navigate).toHaveBeenCalledOnce();
+			expect(second.mock.calls).toEqual([['/new']]);
 			expect(stop).toHaveBeenCalledOnce();
 			expect(stored[1]).toEqual({ endpoint, remove: true });
 			yield* Scope.close(scope, Exit.void);
 			expect(off).toHaveBeenCalledOnce();
+			yield* next.sign_out;
+			expect(off).toHaveBeenCalledTimes(2);
 		})
 	);
 

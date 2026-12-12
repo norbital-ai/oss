@@ -409,7 +409,12 @@ export function create_inline_edit(options: InlineEditOptions) {
 
 	function restoreOrigin(el: HTMLElement | null): void {
 		if (el !== null && el.isConnected) {
-			queueMicrotask(() => el.focus({ preventScroll: true }));
+			// A grid may already have advanced to another cell on Enter or Tab.
+			const before = el.ownerDocument.activeElement;
+			queueMicrotask(() => {
+				const current = el.ownerDocument.activeElement;
+				if (current === before || current === el.ownerDocument.body) el.focus({ preventScroll: true });
+			});
 		}
 	}
 

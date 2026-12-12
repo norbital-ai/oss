@@ -50,7 +50,7 @@ jobs:
         run: bun install --frozen-lockfile --ignore-scripts
 
       # Public and private templates have their own repositories and CI; this repository gates the
-      # publishable package graph plus the one oss suite (`bun run test`). Each phase is its own step so a
+      # publishable packages, the OSS suite and Convert’s offline mechanism tests. Each phase is its own step so a
       # stalled phase names itself in the run summary instead of disappearing inside one long step.
       - name: Build packages
         run: bunx turbo run build
@@ -59,6 +59,9 @@ jobs:
       # `test/lint.ts`) over packages and scripts. Turbo's lint alone skips the last two.
       - name: Lint
         run: bun run lint
+
+      - name: Convert mechanisms (offline)
+        run: bun run --cwd services/convert test
 
       - name: Types compatibility
         run: bun run types:compat

@@ -153,7 +153,7 @@
 	import { getAllContexts, tick, untrack, onDestroy } from 'svelte';
 	import Editor from '../kinds/editor.svelte';
 	import { enum_text, initial, likeWhere, problems } from '../kinds/kind.js';
-	import { cn, merge_props, ui_text } from '../primitives/utils.js';
+	import { cn, merge_props, narrowViewport, ui_text } from '../primitives/utils.js';
 	import { offerContexts, open_record } from '../record/navigation.js';
 	import { fuselage_of, words_of } from '../client/context.js';
 	import { type Outcome, type ProtocolFailure, type RunHandle } from '../client/contract.js';
@@ -888,13 +888,16 @@
 						: []
 				)
 	);
+	// Keep the primary action with its title on phones. Roving focus follows the visual order.
+	const headingAction = $derived(narrowViewport.current && Boolean(title) && (canNew || showDeniedNew));
 	const toolbarItems = $derived.by((): readonly string[] => {
 		const keys: string[] = [];
 		if (about) keys.push('about');
+		if (canNew && headingAction) keys.push('new');
 		if (canSearch) keys.push('search');
 		if (canFilter && view !== undefined) keys.push('filter');
 		if (menu) keys.push('actions');
-		if (canNew) keys.push('new');
+		if (canNew && !headingAction) keys.push('new');
 		return keys;
 	});
 	const toolbar = create_toolbar({
@@ -1000,6 +1003,69 @@
 {/snippet}
 
 {#if cfg !== null}
+	{#snippet createAction()}
+		{#if canNew}
+			{#if createGrant === 'conditional'}
+				<Tooltip text={msg(words, 'view.grantConditional')}>
+					{#snippet trigger({ props })}
+						<Button
+							{...merge_props(props, toolbarItemAttrs('new'))}
+							{@attach toolbar.item('new')}
+							{@attach anchor('new')}
+							size="default"
+							class={cfg.trailing && !headingAction
+								? 'border border-dashed px-2.5 @xl:px-3'
+								: 'ml-auto border border-dashed px-2.5 @xl:px-3'}
+							aria-label={msg(words, 'table.new')}
+							data-view-new
+							data-grant="conditional"
+							onclick={create}
+						>
+							<Glyph name="plus" class="size-4 shrink-0" /><span class={headingAction ? 'truncate' : 'hidden @xl:inline'}
+								>{on_add ? msg(words, 'table.add') : msg(words, 'table.new')}</span
+							>
+						</Button>
+					{/snippet}
+				</Tooltip>
+			{:else}
+				<Button
+					{...toolbarItemAttrs('new')}
+					{@attach toolbar.item('new')}
+					{@attach anchor('new')}
+					size="default"
+					class={cfg.trailing && !headingAction ? 'px-2.5 @xl:px-3' : 'ml-auto px-2.5 @xl:px-3'}
+					aria-label={msg(words, 'table.new')}
+					data-view-new
+					data-grant="allow"
+					onclick={create}
+				>
+					<Glyph name="plus" class="size-4 shrink-0" /><span class={headingAction ? 'truncate' : 'hidden @xl:inline'}
+						>{on_add ? msg(words, 'table.add') : msg(words, 'table.new')}</span
+					>
+				</Button>
+			{/if}
+		{:else if showDeniedNew}
+			<Tooltip text={msg(words, 'view.grantDeniedCreate')}>
+				{#snippet trigger({ props })}
+					<span {...props} class={cfg.trailing && !headingAction ? 'inline-flex' : 'ml-auto inline-flex'}>
+						<Button
+							size="default"
+							variant="outline"
+							class="text-muted-foreground px-2.5 opacity-50 @xl:px-3"
+							aria-label={msg(words, 'table.new')}
+							disabled
+							data-view-new
+							data-grant="denied"
+						>
+							<Glyph name="plus" class="size-4 shrink-0" /><span class={headingAction ? 'truncate' : 'hidden @xl:inline'}
+								>{on_add ? msg(words, 'table.add') : msg(words, 'table.new')}</span
+							>
+						</Button>
+					</span>
+				{/snippet}
+			</Tooltip>
+		{/if}
+	{/snippet}
 	<div class="@container flex min-w-0 flex-col gap-1.5" data-view-toolbar>
 		{#each files.filter((f) => f.import) as f (f.name)}<input
 				bind:this={pickers[f.name]}
@@ -1022,49 +1088,52 @@
 					toolbarRoot.onkeydown(event);
 				}
 			}}
-			class="flex min-w-0 flex-wrap items-center gap-1"
+			class="flex min-w-0 flex-wrap items-center gap-1 max-md:gap-y-0 @max-4xl:gap-x-0"
 		>
-			{#if title}<h2
-					class={['min-w-0 truncate text-sm font-semibold', cfg.error && 'text-destructive']}
-					data-view-title
-				>
-					{title}
-				</h2>{/if}
-			{#if locked}
-				<span
-					data-view-locked
-					title={locked}
-					class="border-border bg-muted/50 text-muted-foreground inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-micro font-medium"
-				>
-					<Glyph name="lock" class="size-2.5 shrink-0" />
-					<span>{locked}</span>
-				</span>
-			{/if}
-			{#if about}
-				<!-- a popover, not a hover tooltip: a tap on a phone opens it too -->
-				<Popover.Root>
-					<Popover.Trigger
-						{...toolbarItemAttrs('about')}
-						{@attach toolbar.item('about')}
-						class={[
-							'hover:bg-accent hover:text-foreground grid size-8 [--hit-target:2rem] shrink-0 place-items-center rounded-sm',
-							cfg.error ? 'text-destructive' : 'text-muted-foreground'
-						]}
-						aria-label={msg(words, 'view.about', {
-							what: title || (model === undefined ? '' : label(words, model))
-						})}
-						title={about}
-						data-view-about><Glyph name="info" /></Popover.Trigger
+			<div class={headingAction || (narrowViewport.current && title && cfg.controls) ? 'flex min-w-0 basis-full items-center' : 'contents'}>
+				{#if title}<h2
+						class={['min-w-0 truncate text-sm font-semibold max-md:text-base', cfg.error && 'text-destructive']}
+						data-view-title
 					>
-					<Popover.Content
-						align="start"
-						class="w-[min(22rem,calc(100vw-1rem))] p-3 text-sm leading-relaxed"
-						data-view-description>{about}</Popover.Content
+						{title}
+					</h2>{/if}
+				{#if locked}
+					<span
+						data-view-locked
+						title={locked}
+						class="border-border bg-muted/50 text-muted-foreground inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-micro font-medium"
 					>
-				</Popover.Root>
-			{/if}
+						<Glyph name="lock" class="size-2.5 shrink-0" />
+						<span>{locked}</span>
+					</span>
+				{/if}
+				{#if about}
+					<!-- a popover, not a hover tooltip: a tap on a phone opens it too -->
+					<Popover.Root>
+						<Popover.Trigger
+							{...toolbarItemAttrs('about')}
+							{@attach toolbar.item('about')}
+							class={[
+								'hover:bg-accent hover:text-foreground grid size-8 shrink-0 place-items-center rounded-sm',
+								cfg.error ? 'text-destructive' : 'text-muted-foreground'
+							]}
+							aria-label={msg(words, 'view.about', {
+								what: title || (model === undefined ? '' : label(words, model))
+							})}
+							title={about}
+							data-view-about><Glyph name="info" class="size-4" /></Popover.Trigger
+						>
+						<Popover.Content
+							align="start"
+							class="w-[min(22rem,calc(100vw-1rem))] p-3 text-sm leading-relaxed"
+							data-view-description>{about}</Popover.Content
+						>
+					</Popover.Root>
+				{/if}
+				{#if headingAction}{@render createAction()}{/if}
+			</div>
 			<!-- view controls stay left; compact task controls and New share the right edge -->
-			{#if cfg.controls}<div class="flex min-w-0 flex-wrap items-center gap-1" data-view-controls>
+			{#if cfg.controls}<div class="flex min-w-0 max-w-full flex-wrap items-center gap-1 max-md:flex-1 max-md:basis-28 max-md:pr-1" data-view-controls>
 					{@render cfg.controls()}
 				</div>{/if}
 			{#if canSearch}
@@ -1261,8 +1330,8 @@
 								data-view-actions
 							>
 								{#if pending}<Spinner label={msg(words, 'view.running')} />{:else}<Glyph
-										name="zap"
-										class="size-3.5"
+										name={narrowViewport.current ? 'more' : 'zap'}
+										class="size-3.5 pointer-coarse:size-[18px]"
 									/>{/if}
 							</Button>
 						{/snippet}
@@ -1295,79 +1364,19 @@
 			{#if cfg.trailing}<div class="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-1" data-view-trailing>
 					{@render cfg.trailing()}
 				</div>{/if}
-			{#if canNew}
-				{#if createGrant === 'conditional'}
-					<Tooltip text={msg(words, 'view.grantConditional')}>
-						{#snippet trigger({ props })}
-							<Button
-								{...merge_props(props, toolbarItemAttrs('new'))}
-								{@attach toolbar.item('new')}
-								{@attach anchor('new')}
-								size="default"
-								class={cfg.trailing
-									? 'border border-dashed px-2.5 @xl:px-3'
-									: 'ml-auto border border-dashed px-2.5 @xl:px-3'}
-								aria-label={msg(words, 'table.new')}
-								data-view-new
-								data-grant="conditional"
-								onclick={create}
-							>
-								<Glyph name="plus" /><span class="hidden @xl:inline"
-									>{on_add ? msg(words, 'table.add') : msg(words, 'table.new')}</span
-								>
-							</Button>
-						{/snippet}
-					</Tooltip>
-				{:else}
-					<Button
-						{...toolbarItemAttrs('new')}
-						{@attach toolbar.item('new')}
-						{@attach anchor('new')}
-						size="default"
-						class={cfg.trailing ? 'px-2.5 @xl:px-3' : 'ml-auto px-2.5 @xl:px-3'}
-						aria-label={msg(words, 'table.new')}
-						data-view-new
-						data-grant="allow"
-						onclick={create}
-					>
-						<Glyph name="plus" /><span class="hidden @xl:inline"
-							>{on_add ? msg(words, 'table.add') : msg(words, 'table.new')}</span
-						>
-					</Button>
-				{/if}
-			{:else if showDeniedNew}
-				<Tooltip text={msg(words, 'view.grantDeniedCreate')}>
-					{#snippet trigger({ props })}
-						<span {...props} class={cfg.trailing ? 'inline-flex' : 'ml-auto inline-flex'}>
-							<Button
-								size="default"
-								variant="outline"
-								class="text-muted-foreground px-2.5 opacity-50 @xl:px-3"
-								aria-label={msg(words, 'table.new')}
-								disabled
-								data-view-new
-								data-grant="denied"
-							>
-								<Glyph name="plus" /><span class="hidden @xl:inline"
-									>{on_add ? msg(words, 'table.add') : msg(words, 'table.new')}</span
-								>
-							</Button>
-						</span>
-					{/snippet}
-				</Tooltip>
-			{/if}
+			{#if !headingAction}{@render createAction()}{/if}
 		</div>
 		{#if chips.length > 0 || (view?.order.length ?? 0) > 0}
-			<div class="flex flex-wrap items-center gap-1 text-xs" data-view-chips>
+			<div class="flex flex-wrap items-center gap-1 text-xs max-md:flex-nowrap max-md:overflow-x-auto max-md:snap-x max-md:snap-proximity max-md:[&>*]:shrink-0 max-md:[&>*]:snap-start" data-view-chips>
 				{#each chips as c (c.i)}
 					<span
-						class="bg-muted/60 inline-flex h-6 max-w-full items-center gap-1 rounded-full border pr-1 pl-2"
+						class="bg-muted/60 inline-flex h-6 max-w-full items-center gap-1 rounded-full border pr-1 pl-2 pointer-coarse:h-11 pointer-coarse:rounded-overlay pointer-coarse:pr-0 pointer-coarse:pl-3"
 						data-filter-chip
 					>
 						<FilterSummary parts={c.parts} />
 						<button
 							type="button"
-							class="hover:bg-accent grid size-4 place-items-center rounded-full"
+							class="text-muted-foreground hover:bg-accent active:bg-accent grid size-4 shrink-0 place-items-center rounded-full pointer-coarse:rounded-overlay"
 							aria-label={msg(words, 'view.removeFilter')}
 							onclick={() => view?.setRows(view.rows.filter((_, j) => j !== c.i))}
 							><Glyph name="x" class="size-3" /></button
@@ -1376,17 +1385,17 @@
 				{/each}
 				{#each view?.order ?? [] as k, i (k.field)}
 					<span
-						class="bg-muted/60 inline-flex h-6 items-center gap-1 rounded-full border pr-1 pl-2"
+						class="bg-muted/60 inline-flex h-6 max-w-full items-center gap-1 rounded-full border pr-1 pl-2 pointer-coarse:h-11 pointer-coarse:rounded-overlay pointer-coarse:pr-0 pointer-coarse:pl-3"
 						data-sort-chip
 					>
-						<span
+						<span class="min-w-0 truncate"
 							>{k.near === undefined
 								? `${pathLabel(catalog, source, k.field, fieldWords)} ${k.dir === 'asc' ? '↑' : '↓'}`
 								: sortText(catalog, source, k, fieldWords)}</span
 						>
 						<button
 							type="button"
-							class="hover:bg-accent grid size-4 place-items-center rounded-full"
+							class="text-muted-foreground hover:bg-accent active:bg-accent grid size-4 shrink-0 place-items-center rounded-full pointer-coarse:rounded-overlay"
 							aria-label={msg(words, 'view.removeSort')}
 							onclick={() => view?.setOrder(view.order.filter((_, j) => j !== i))}
 							><Glyph name="x" class="size-3" /></button

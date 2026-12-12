@@ -1,9 +1,9 @@
 ---
 name: fuselage-primer
-description: Build a Fuselage workspace with no other skill - source roles, contract queries, authoring order, pitfalls.
+description: Build a Fuselage workspace - source roles, contract queries, authoring order, pitfalls.
 ---
 
-This page, its starters below and `workspace_lang` are enough for a normal build: read no other skill first. Open references only for what this page leaves open, several `skill({ name, file })` calls in one step. Ask for several types in one `workspace_lang` call. Emit **4–8 independent `workspace_read`, `workspace_write` or `workspace_edit` calls in the same turn** — they execute concurrently.
+Use this page and `workspace_lang` for source. For UI, follow `product-ux` and its `references/ui-standard.md` from planning through visual review. Open references only for what this page leaves open, several `skill({ name, file })` calls in one step. Ask for several types in one `workspace_lang` call. Emit **4–8 independent `workspace_read`, `workspace_write` or `workspace_edit` calls in the same turn** — they execute concurrently.
 
 ## Roles
 
@@ -55,7 +55,7 @@ Start each role from its starter below; consult `fuselage-contract` cards (`mode
 ## Rules
 
 - **Architectural constraints (always enforce when authoring):**
-  - **No implicit state machines:** Never track state with multiple booleans (`isLoading`, `isError`, `isSuccess`). Use `kind: 'state'` on models, explicit discriminated unions in TypeScript, and `async_action` / `query.state` in Svelte pages.
+  - **Explicit states.** Use a declared state field for a persisted workflow and a discriminated union for transient decisions. Inspect the installed page SDK. Where available, match `query.state.status` on `initial`, `refreshing`, `success` or `failure`. A seed or optional previous result needs a visible freshness label. With an earlier SDK, derive one such union from its documented getters. Use `async_action` for commands.
   - **No legacy code:** No backwards-compatibility shims, deprecated aliases, or dead-code fallbacks; delete replaced code completely.
   - **Make illegal states unrepresentable:** Prefer strict TypeScript / `Schema` unions, DB constraints, and state locks over loose optional fields.
   - **No silent failures:** Never swallow errors in empty `catch` blocks or mask missing data with silent defaults; surface failures explicitly (`ctx.refuse`, typed Effect errors).

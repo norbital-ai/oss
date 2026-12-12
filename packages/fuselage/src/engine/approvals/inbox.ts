@@ -1,8 +1,9 @@
 import { actor_ref } from '../access/actor.ts';
-import { Result, Schema } from 'effect';
+import { Effect, Result, Schema } from 'effect';
 import { ApprovalStatus, ApprovalVerbSchema } from '../../protocol/approval-view.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import type { Sql } from '@norbital-ai/host-api';
+import type { TenantDbShape } from '../db/tenant-db.ts';
 import type { Authority, RowData } from '../contracts.ts';
 
 import { canApprove, canSupersede, isExactRequester, rolesOf } from './route.ts';
@@ -24,8 +25,9 @@ export type InboxRequest = Omit<typeof Open.Type, 'user' | 'route' | 'decided'> 
 	moves: Readonly<ReturnType<typeof decisionsFor>>;
 };
 
-// Eligibility filters the bounded candidate set; these are private rows, never a caller's model read.
-export const inboxSql = (auth: Authority): Sql => ({
+const PAGE = 200;
+// Keep the first page in the caller's batch. Resume only if eligibility left room.
+export const inboxSql = (auth: Authority, before: string | null = null): Sql => ({
 	text: `SELECT a.id::text AS id, a.state AS status, a.collection AS model, a.record, a.action,
 	(SELECT count(*) FROM jsonb_array_elements(a.records) r WHERE r ->> 'collection' = a.collection)::int AS rows,
 	a.requestor AS requester, a.requestor_user AS "user", a.step, a.route, a.at::text AS at,
@@ -34,9 +36,10 @@ export const inboxSql = (auth: Authority): Sql => ({
 	(SELECT e ->> 'summary' FROM jsonb_array_elements(a.log) WITH ORDINALITY x(e, n) WHERE e ? 'summary' ORDER BY n DESC LIMIT 1) AS summary,
 	a.log @> jsonb_build_array(jsonb_build_object('by', $1::text)) AS decided
 	FROM fus_approvals a LEFT JOIN sys_user u ON u.id = a.requestor_user
-	WHERE ${open_sql('a.state')} OR a.requestor = $1 OR a.log @> jsonb_build_array(jsonb_build_object('by', $1::text))
-	ORDER BY a.at DESC LIMIT 2000`,
-	params: [actor_ref(auth.actor)]
+	WHERE (${open_sql('a.state')} OR a.requestor = $1 OR a.log @> jsonb_build_array(jsonb_build_object('by', $1::text)))
+	AND ($2::uuid IS NULL OR (a.at, a.seq) < (SELECT at, seq FROM fus_approvals WHERE id = $2))
+	ORDER BY a.at DESC, a.seq DESC LIMIT ${PAGE}`,
+	params: [actor_ref(auth.actor), before]
 });
 const Open = Schema.Struct({
 	id: Schema.String,
@@ -92,7 +95,27 @@ export function inboxRequests(rows: readonly RowData[], auth: Authority): InboxR
 			canSupersede: row.status === 'Pending' && canSupersede(row, auth),
 			moves
 		});
-		if (requests.length === 200) break;
+		if (requests.length === PAGE) break;
 	}
 	return requests;
 }
+
+export const visibleRequests = Effect.fn('Approvals.inbox')(function* (
+	db: Pick<TenantDbShape, 'read'>,
+	auth: Authority,
+	first: readonly RowData[]
+) {
+	if (auth.actor.kind !== 'member' || auth.actor.external) return [];
+	const requests = inboxRequests(first, auth);
+	let rows = first;
+	while (rows.length === PAGE && requests.length < PAGE) {
+		const before = rows.at(-1)?.['id'];
+		if (typeof before !== 'string')
+			return yield* FuselageError.make('corrupt', 'decode', 'Missing approval cursor.');
+		const [next] = yield* db.read([inboxSql(auth, before)]);
+		if (!next) return yield* FuselageError.make('corrupt', 'decode', 'Missing approval page.');
+		rows = next.rows;
+		requests.push(...inboxRequests(rows, auth).slice(0, PAGE - requests.length));
+	}
+	return requests;
+});

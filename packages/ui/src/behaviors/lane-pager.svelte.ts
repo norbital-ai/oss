@@ -1,0 +1,57 @@
+import { SvelteSet } from 'svelte/reactivity';
+import { narrowViewport } from '../primitives/utils.js';
+
+/**
+ * One full-width lane per snap point on phones. Attach to the horizontal scrollport
+ * with data-lane-reel. Its direct children are the lane shells, in key order.
+ * The browser owns momentum, direction locking and vertical scrolling.
+ */
+export function create_lane_pager(keys: () => readonly string[], initial?: () => string | undefined) {
+	let chosen = $state<string>();
+	const order = $derived(keys());
+	const paged = $derived(narrowViewport.current && order.length > 0);
+	const active = $derived(
+		paged ? (chosen !== undefined && order.includes(chosen) ? chosen : initial?.() ?? order[0]) : undefined
+	);
+	const index = $derived(active === undefined ? -1 : order.indexOf(active));
+	const visited = new SvelteSet<string>();
+
+	function attach(port: HTMLElement) {
+		$effect(() => {
+			if (index < 0 || active === undefined) return;
+			visited.add(active);
+			const lane = port.children.item(index);
+			if (!lane) return;
+			// Target only this scrollport. scrollIntoView could scroll the surrounding sheet too.
+			const delta = lane.getBoundingClientRect().left - port.getBoundingClientRect().left;
+			if (Math.abs(delta) > 1) port.scrollLeft += delta;
+		});
+
+		const sync = () => {
+			if (!paged || order.length < 2) return;
+			// Include the inter-lane gap. RTL scrollLeft is negative.
+			const step = (port.scrollWidth - port.clientWidth) / (order.length - 1);
+			if (step <= 0) return;
+			const offset = Math.abs(port.scrollLeft);
+			const nearest = Math.round(offset / step);
+			// Only commit a landed lane. Never steer a drag or fling in progress.
+			if (order[nearest] !== undefined && Math.abs(offset - step * nearest) <= 1)
+				chosen = order[nearest];
+		};
+		port.addEventListener('scroll', sync, { passive: true });
+		return () => port.removeEventListener('scroll', sync);
+	}
+
+	return {
+		attach,
+		get paged() { return paged; },
+		get active() { return active; },
+		choose(key: string) {
+			if (order.includes(key)) chosen = key;
+		},
+		// Warm adjacent lanes and preserve the vertical positions of lanes already opened.
+		render(key: string, position: number) {
+			return !paged || Math.abs(position - index) <= 1 || visited.has(key);
+		}
+	};
+}

@@ -11,6 +11,8 @@
 	import Board from '../src/board/Board.svelte';
 	import FilterEditor from '../src/filter/FilterEditor.svelte';
 	import FilterSummary from '../src/filter/FilterSummary.svelte';
+	import Grid from '../src/layout/grid.svelte';
+	import Cluster from '../src/layout/cluster.svelte';
 	import AppHeader from '../src/layout/app-header.svelte';
 	import RunStatus from '../src/runs/RunStatus.svelte';
 	import RowMenu from '../src/table/RowMenu.svelte';
@@ -138,8 +140,20 @@
 {#snippet filter()}<FilterEditor {ctx} model="jobs" value={{ where: { title: { eq: value } }, order_by: [{ title: 'asc' }] }} />{/snippet}
 {#snippet filterShown()}<FilterEditor {ctx} model="jobs" readonly value={{ where: { title: { eq: value } } }} />{/snippet}
 {#snippet header()}<AppHeader title={value} description={value} icon="lucide:box" actions={scope} />{/snippet}
+{#snippet phoneActions()}
+	<button type="button" aria-label="Alerts">A</button>
+	<button type="button" aria-label="Assistant">N</button>
+{/snippet}
+{#snippet metrics()}
+	<Cluster><Cluster><span>Live</span><span>This statement follows edits until the month is closed.</span></Cluster></Cluster>
+	<Grid minimum="compact" data-metrics>
+		{#each [1, 2, 3, 4] as amount (amount)}
+			<div class="bg-card">{amount}</div>
+		{/each}
+	</Grid>
+{/snippet}
 {#snippet compact()}
-	<AppHeader compact title={value} description={value} icon="lucide:box" actions={scope} leading={nav} />
+	<AppHeader compact title={value} description={value} icon="lucide:box" actions={scope} leading={nav} trailing={phoneActions} />
 {/snippet}
 {#snippet pager()}
 	<TablePager {ctx} size={25} page={1234567} pages={98765432} has_previous has_next on_size={() => {}} on_previous={() => {}} on_next={() => {}} />
@@ -197,6 +211,7 @@
 	{@render part('filter-readonly', filterShown)}
 	{@render part('app-header', header)}
 	{@render part('app-header-compact', compact)}
+	{@render part('metrics', metrics)}
 	{@render part('pager', pager)}
 	{@render part('selection', selection)}
 	{@render part('row-menu', menu)}

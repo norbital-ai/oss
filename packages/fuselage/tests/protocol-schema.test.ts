@@ -26,6 +26,7 @@ import {
 	ActReply,
 	AgentConversation,
 	AgentRow,
+	AgentQuestion,
 	DELTA,
 	Frame,
 	LiveBody,
@@ -593,4 +594,18 @@ describe("a workspace's pages", () => {
 				).toBeUndefined();
 			}).pipe(Effect.provide(NodeServices.layer))
 	);
+});
+
+it('normalizes stored questions and rejects contradictory or unusable choices', () => {
+	const question = 'Where?';
+	expect(trip(AgentQuestion, {question, options: ['A, B','C'], multiple: true})).toEqual({
+		question, items: [{prompt: question, kind: 'multiple', options: ['A, B','C']}]
+	});
+	for (const item of [
+		{ kind: 'single' }, { kind: 'multiple', options: [] },
+		{ kind: 'multiple', options: [' '] }, { kind: 'single', options: ['A','A'] },
+		{ kind: 'text', options: ['A'] }
+	]) {
+		expect(Schema.decodeUnknownOption(AgentQuestion)({question, items: [{prompt: question, ...item}]})._tag).toBe('None');
+	}
 });

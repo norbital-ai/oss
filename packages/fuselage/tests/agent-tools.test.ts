@@ -380,7 +380,7 @@ describe('native question and browser boundaries', () => {
 					result: { asked: true, to: 'the person' }
 				});
 				expect(questions).toEqual([
-					{ question: 'Which account?', options: ['Singapore', 'Malaysia'] }
+					{ question: 'Which account?', items: [{ prompt: 'Which account?', kind: 'single', options: ['Singapore', 'Malaysia'] }] }
 				]);
 				expect(yield* result(x, 'ask', { question: 'A second question?' })).toEqual({
 					result: { error: 'One question is already waiting in this step.' }
@@ -412,17 +412,18 @@ describe('native question and browser boundaries', () => {
 								prompt: 'Regions',
 								options: ['SG', 'MY', 'CN'],
 								multiple: true
-							},
-							{ prompt: 'Empty choice fallback', options: ['  '], multiple: true }
+							}
 						]
 					})
 				).toEqual({
 					result: { asked: true, to: 'the person' }
 				});
+				expect(yield* result(x, 'ask', {question: 'Which?', options: ['  '], multiple: true})).toEqual({
+					result: { error: 'Supply at least one non-empty choice or omit options for free text.' }
+				});
 				expect(questions).toEqual([
 					{
 						question: 'Invite details needed',
-						options: [],
 						items: [
 							{ prompt: 'Email address', kind: 'text' },
 							{ prompt: 'Team', kind: 'single', options: ['Sales', 'Operations'] },
@@ -430,8 +431,7 @@ describe('native question and browser boundaries', () => {
 								prompt: 'Regions',
 								kind: 'multiple',
 								options: ['SG', 'MY', 'CN']
-							},
-							{ prompt: 'Empty choice fallback', kind: 'text' }
+							}
 						]
 					}
 				]);

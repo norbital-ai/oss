@@ -523,9 +523,11 @@
 	<div class="flex flex-wrap items-center justify-between gap-3">
 		<Stack gap="xs" class="min-w-0">
 			<h3 class="text-sm font-medium text-foreground">{t('Envoys')}</h3>
-			<p class="text-meta">
-				{t('Each envoy answers on its channel. Create one, then pair its provider.')}
-			</p>
+			{#if settings.envoys.length > 0}
+				<p class="text-meta">
+					{t('Each envoy answers on its channel. Create one, then pair its provider.')}
+				</p>
+			{/if}
 		</Stack>
 		<Button {@attach tourAnchor('envoys')} onclick={openCreate} data-new-envoy>
 			<Icon name="lucide:plus" class="size-4" />{t('New envoy')}
@@ -540,8 +542,7 @@
 		<EmptyState
 			variant="inset"
 			icon="link"
-			title={t('Envoys')}
-			hint={t('Each envoy answers on its channel. Create one, then pair its provider.')}
+			title={t('Each envoy answers on its channel. Create one, then pair its provider.')}
 		/>
 	{:else}
 		<Grid minimum="card" gap="md">

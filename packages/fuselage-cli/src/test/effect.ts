@@ -39,7 +39,10 @@ export const describe = EffectVitest.describe;
 export const expect = EffectVitest.expect;
 export { KitInvalid };
 /** A scoped workspace's test controls: create callers, inspect native rows and port observations, advance its clock, run due work, and exercise real HTTP and integration entry points. */
-export interface Kit extends EngineKit {}
+export interface Kit extends EngineKit {
+	/** Script one failure by query roots, e.g. yield* t.fail_next_read(['lines', 'prices'], 'unavailable'). */
+	readonly fail_next_read: EngineKit['fail_next_read'];
+}
 type EngineKit = TestEngine['Service'];
 /**
  * Reads, writes, approval decisions, uploads and automation starts through the real host routes under one authority, with

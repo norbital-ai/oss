@@ -96,6 +96,13 @@ export class FormState {
 	base = $state<Record<string, Value>>({});
 	values = $state<Record<string, Value>>({});
 	errors = $state<Map<string, string>>(new Map());
+	// A server refusal describes the submitted combination. Its field only tells us where to show it.
+	#refused = false;
+	#clearRefusal(): void {
+		if (!this.#refused) return;
+		this.errors = new Map();
+		this.#refused = false;
+	}
 	notice = $state<Notice | null>(null);
 	/** The native automation start, whose run status is followed independently of queue admission. */
 	run = $state.raw<RunHandle | null>(null);
@@ -185,7 +192,9 @@ export class FormState {
 				? Object.fromEntries(
 						Object.entries(spec.children ?? {}).flatMap(([relation]) => {
 							const seeded = prefill[relation];
-							return Array.isArray(seeded) ? [[relation, seeded.filter(value_object)] as const] : [];
+							return Array.isArray(seeded)
+								? [[relation, seeded.filter(value_object)] as const]
+								: [];
 						})
 					)
 				: {};
@@ -241,7 +250,9 @@ export class FormState {
 			const children = Option.getOrUndefined(decodeDraftChildren(saved['children']));
 			if (children !== undefined)
 				this.children = Object.fromEntries(
-					Object.entries(children).filter(([relation]) => this.spec.children?.[relation] !== undefined)
+					Object.entries(children).filter(
+						([relation]) => this.spec.children?.[relation] !== undefined
+					)
 				);
 			this.restored = true;
 		} catch (cause) {
@@ -273,10 +284,7 @@ export class FormState {
 				storage.removeItem(this.#storageKey);
 				return;
 			}
-			storage.setItem(
-				this.#storageKey,
-				JSON.stringify({ values, children })
-			);
+			storage.setItem(this.#storageKey, JSON.stringify({ values, children }));
 		} catch {
 			// fuselage-check:allow empty-catch -- localStorage quota or security denial leaves the form functional without a saved draft
 		}
@@ -304,7 +312,12 @@ export class FormState {
 			return;
 		}
 		if (!merge || this.mode !== 'edit' || this.pending) return;
-		if (this.dirty && incomingRev !== undefined && this.#revision !== undefined && incomingRev !== this.#revision)
+		if (
+			this.dirty &&
+			incomingRev !== undefined &&
+			this.#revision !== undefined &&
+			incomingRev !== this.#revision
+		)
 			return;
 		const nextBase = startValues(this.spec, record);
 		const edited = changed(this.base, this.values);
@@ -387,8 +400,7 @@ export class FormState {
 		return (
 			state.status === 'unrequired' ||
 			(state.status === 'ready' &&
-				(state.capabilities.update.allowed === true ||
-					state.capabilities.update.proposal === true))
+				(state.capabilities.update.allowed === true || state.capabilities.update.proposal === true))
 		);
 	}
 	/** Permission plus validity: Save stays disabled while any error or visible broken invariant remains. */
@@ -463,6 +475,7 @@ export class FormState {
 			this.locked(name)
 		)
 			return;
+		if (this.#refused && !Object.is(this.values[name], value)) this.#clearRefusal();
 		this.values[name] = value;
 		if (!this.#touched.has(name)) this.#touched = new Set([...this.#touched, name]);
 		// a field's own problem clears as it is edited; the rest stay until the next submit
@@ -530,11 +543,13 @@ export class FormState {
 			operations.some((operation) => input[operation.action] === undefined)
 		)
 			throw new Error('This child operation is not declared by the parent input.');
+		if (this.children[relation] !== operations) this.#clearRefusal();
 		this.children = { ...this.children, [relation]: operations };
 		this.#persist();
 	}
 	validate(): boolean {
 		this.submitted = true;
+		this.#refused = false;
 		this.errors = check(this.spec, this.values);
 		return this.errors.size === 0 && this.semantic_errors.length === 0;
 	}
@@ -571,6 +586,7 @@ export class FormState {
 		const settled = settle(this.spec, this.base, sent, outcome, this.#text);
 		this.base = settled.base;
 		if (settled.draft !== null) this.values = settled.draft;
+		this.#refused = outcome.kind === 'refused' && settled.errors.size > 0;
 		this.errors = settled.errors;
 		this.notice = settled.notice;
 		if (settled.newKey) this.#key = randomId();
@@ -597,7 +613,9 @@ export class FormState {
 				if (scalar === null) return null;
 				const start = this.#start;
 				if (start === undefined)
-					return yield* Effect.die(new Error('An automation form requires a start implementation.'));
+					return yield* Effect.die(
+						new Error('An automation form requires a start implementation.')
+					);
 				this.notice = null;
 				const sent = { ...this.values };
 				const input = JSON.stringify(scalar);
@@ -613,7 +631,8 @@ export class FormState {
 				}
 				const outcome = result.success;
 				this.run =
-					handle.mode === 'job' && (outcome.kind === 'committed' || outcome.kind === 'running' || outcome.kind === 'unknown')
+					handle.mode === 'job' &&
+					(outcome.kind === 'committed' || outcome.kind === 'running' || outcome.kind === 'unknown')
 						? handle
 						: null;
 				this.accept(outcome, sent);
@@ -628,13 +647,19 @@ export class FormState {
 				: target.of === 'model' && target.mode === 'create'
 					? { ...(value_object(scalar) ? scalar : {}), ...nested.set }
 					: {
-							target: { id: target.id ?? null, ...(this.#revision === undefined ? {} : { revision: this.#revision }) },
+							target: {
+								id: target.id ?? null,
+								...(this.#revision === undefined ? {} : { revision: this.#revision })
+							},
 							set: {
 								...(value_object(scalar) && value_object(scalar['set']) ? scalar['set'] : {}),
 								...nested.set
 							}
 						};
-			const acts = { ...(input === null ? {} : { [this.spec.callable]: [input] }), ...this.#extraActs };
+			const acts = {
+				...(input === null ? {} : { [this.spec.callable]: [input] }),
+				...this.#extraActs
+			};
 			if (Object.keys(acts).length === 0) return null;
 			this.notice = null;
 			const sent = { ...this.values };
@@ -659,6 +684,7 @@ export class FormState {
 		this.#key = randomId();
 		this.values = { ...this.base };
 		this.errors = new Map();
+		this.#refused = false;
 		this.submitted = false;
 		this.#touched = new Set();
 		this.notice = null;

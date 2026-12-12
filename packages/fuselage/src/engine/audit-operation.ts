@@ -1,5 +1,5 @@
 // The host intent is durable before acquisition; the tenant keeps only correlation, never an audit payload outbox.
-import { Array as EffectArray, Clock, Effect, Predicate, Result, Schema } from 'effect';
+import { Clock, Effect, Predicate, Result, Schema } from 'effect';
 
 import type { AuditActor, AuditEvent, DbError } from '@norbital-ai/host-api';
 import type { Authority, EngineActor } from './contracts.ts';
@@ -7,7 +7,12 @@ import type { Json } from '../decl/values.ts';
 import type { TenantDbShape } from './db/tenant-db.ts';
 import { Audit, AuditRecoveryActive, requestAuditRecovery } from './audit.ts';
 import { AuditMutation, type AuditCommitted } from './audit-context.ts';
-import { acknowledgeAudit, acknowledgements, drainAuditErases, expireAudit } from './audit-retention.ts';
+import {
+	acknowledgeAudit,
+	acknowledgements,
+	drainAuditErases,
+	expireAudit
+} from './audit-retention.ts';
 import { FuselageError } from '../protocol/errors.ts';
 
 const jsonPayload = (value: unknown) =>
@@ -19,7 +24,9 @@ const jsonPayload = (value: unknown) =>
 			Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))(value)
 		),
 		Effect.mapError((error) =>
-			error instanceof FuselageError ? error : FuselageError.make('invalid_input', 'facility', String(error))
+			error instanceof FuselageError
+				? error
+				: FuselageError.make('invalid_input', 'facility', String(error))
 		)
 	);
 export const auditActor = (actor: EngineActor): AuditActor => ({
@@ -38,19 +45,26 @@ export const auditActor = (actor: EngineActor): AuditActor => ({
 						: actor.sender
 });
 /** Keep the real author, an admin acting as another or a call's caller, and the effective identity beside the complete request. */
-export const auditContext = (authority: Authority, payload: Json): Pick<AuditIntent, 'actor' | 'payload'> =>
+export const auditContext = (
+	authority: Authority,
+	payload: Json
+): Pick<AuditIntent, 'actor' | 'payload'> =>
 	authority.run?.caller !== undefined
 		? auditContext(authority.run.caller, {
-			request: payload,
-			acting_as: auditActor(authority.actor),
-			automation: authority.run.automation ?? null
-		})
-	: authority.preview === undefined
-		? { actor: auditActor(authority.actor), payload }
-		: {
-			actor: { kind: 'member', id: authority.preview.by, label: null },
-			payload: { request: payload, acting_as: auditActor(authority.actor), preview: authority.preview }
-		};
+				request: payload,
+				acting_as: auditActor(authority.actor),
+				automation: authority.run.automation ?? null
+			})
+		: authority.preview === undefined
+			? { actor: auditActor(authority.actor), payload }
+			: {
+					actor: { kind: 'member', id: authority.preview.by, label: null },
+					payload: {
+						request: payload,
+						acting_as: auditActor(authority.actor),
+						preview: authority.preview
+					}
+				};
 export type AuditIntent = {
 	readonly category: AuditEvent['category'];
 	readonly action: string;
@@ -139,6 +153,7 @@ const History = Schema.Struct({
 	old: Schema.NullOr(Schema.Json),
 	new: Schema.NullOr(Schema.Json)
 });
+const isHistory = Schema.is(Schema.Array(History));
 const Receipt = Schema.Struct({
 	at: Schema.String,
 	outcome: Schema.NullOr(Schema.Json),
@@ -163,10 +178,7 @@ const statusOf = (value: unknown): AuditEvent['status'] => {
 	return 'committed';
 };
 /** Recovery scans unresolved host intents, so late tenant commits cannot fall behind a sequence checkpoint. */
-const settleAudit = Effect.fn('Audit.settle')(function* (
-	db: TenantDbShape,
-	event: AuditEvent
-) {
+const settleAudit = Effect.fn('Audit.settle')(function* (db: TenantDbShape, event: AuditEvent) {
 	const receipt = yield* db.one(Receipt, {
 		// Receipt and images share one snapshot: an acknowledgement may permit a concurrent history purge.
 		text: `WITH receipt AS (SELECT r.at::text AS at,o.outcome,coalesce(r.digest IS NOT NULL AND i.digest IS DISTINCT FROM r.digest,false) AS key_reuse,
@@ -195,7 +207,11 @@ const settleAudit = Effect.fn('Audit.settle')(function* (
 	}
 	const settled = {
 		outcome: receipt.value.key_reuse
-			? { kind: 'refused', code: 'key_reuse', message: 'This key was used for a different request.' }
+			? {
+					kind: 'refused',
+					code: 'key_reuse',
+					message: 'This key was used for a different request.'
+				}
 			: receipt.value.outcome,
 		records: receipt.value.records,
 		committedAt: receipt.value.at
@@ -219,7 +235,11 @@ const settleAudit = Effect.fn('Audit.settle')(function* (
  */
 const appendTerminal = Effect.fn('Audit.appendTerminal')(function* (
 	event: AuditEvent,
-	settled: { readonly outcome: Json; readonly records: readonly (typeof History.Type)[]; readonly committedAt: string },
+	settled: {
+		readonly outcome: Json;
+		readonly records: readonly (typeof History.Type)[];
+		readonly committedAt: string;
+	},
 	rowIds: 'row' | 'recovered' = 'row'
 ) {
 	const { outcome, committedAt } = settled;
@@ -244,9 +264,7 @@ const appendTerminal = Effect.fn('Audit.appendTerminal')(function* (
 		action: `${row.model}.${row.op}`,
 		status,
 		subject: { model: row.model, id: row.id, revision: row.revision },
-		payload: 
-			written.length === 1 ? { request: event.payload, change: row } : { change: row }
-		
+		payload: written.length === 1 ? { request: event.payload, change: row } : { change: row }
 	}));
 	const audit = yield* Audit;
 	yield* audit.append([...rows, terminal]);
@@ -304,21 +322,43 @@ export const recoverAudit = Effect.fn('Audit.recover')(
 					params: [operation ?? null]
 				}
 			);
-			for (const receipt of receipts) {
-				const terminal = yield* audit.detail(`${receipt.operation}:terminal`);
-				if (
-					terminal !== null &&
-					terminal.status !== 'unknown' &&
-					terminal.status !== 'prepared' &&
-					Predicate.hasProperty(terminal.payload, 'committedAt') &&
-					terminal.payload.committedAt === receipt.at &&
-					Predicate.hasProperty(terminal.payload, 'records') &&
-					EffectArray.isArray<typeof terminal.payload.records>(terminal.payload.records)
-				)
-					yield* acknowledgeAudit(db, receipt.operation);
-				else if (receipt.due && (yield* audit.detail(`${receipt.operation}:prepared`)) === null)
-					yield* expireAudit(db, receipt.operation);
-			}
+			// One lookup chain per operation. Do all host I/O before the single local update.
+			const outcomes = yield* Effect.forEach(
+				receipts,
+				(receipt) =>
+					Effect.gen(function* () {
+						const terminal = yield* audit.detail(`${receipt.operation}:terminal`);
+						if (terminal !== null) {
+							if (
+								terminal.operation_id !== receipt.operation ||
+								terminal.id !== `${receipt.operation}:terminal` ||
+								terminal.status === 'unknown' ||
+								terminal.status === 'prepared' ||
+								!Predicate.hasProperty(terminal.payload, 'committedAt') ||
+								terminal.payload.committedAt !== receipt.at ||
+								!Predicate.hasProperty(terminal.payload, 'records') ||
+								!isHistory(terminal.payload.records)
+							)
+								return null;
+							return { operation: receipt.operation, action: 'acknowledge' };
+						}
+						if (!receipt.due || (yield* audit.detail(`${receipt.operation}:prepared`)) !== null)
+							return null;
+						return { operation: receipt.operation, action: 'expire' };
+					}),
+				{ concurrency: 8 }
+			);
+			const resolved = outcomes.filter((outcome) => outcome !== null);
+			if (resolved.length > 0)
+				yield* db.write({
+					text: `UPDATE fus_audit_receipt AS receipt SET
+					acknowledged_at = CASE WHEN decision.action = 'acknowledge' THEN clock_timestamp() END,
+					expired_at = CASE WHEN decision.action = 'expire' THEN clock_timestamp() END
+				FROM jsonb_to_recordset($1::jsonb) AS decision(operation text, action text)
+				WHERE receipt.operation = decision.operation AND receipt.acknowledged_at IS NULL AND receipt.expired_at IS NULL
+				AND (decision.action = 'acknowledge' OR receipt.expires_at <= clock_timestamp())`,
+					params: [JSON.stringify(resolved)]
+				});
 			operation = receipts.at(-1)?.operation;
 			if (receipts.length < 200) break;
 		}
@@ -357,13 +397,17 @@ export const audited = <A, E, R>(
 			);
 			const committed = operation.committed.value;
 			// the statement that committed acknowledged the earlier operations it carried
-			if (committed !== undefined && !committed.erase) for (const id of operation.acknowledge ?? []) pending.delete(id);
-			const resolved = yield* (committed !== undefined
-				? appendCommitted(db, operation.event, committed)
-				: issued?.() === false
-					? Effect.succeed(false)
-					: settleAudit(db, operation.event)
-			).pipe(Effect.catch((error) => Effect.andThen(Effect.logWarning(error), Effect.succeed(undefined))));
+			if (committed !== undefined && !committed.erase)
+				for (const id of operation.acknowledge ?? []) pending.delete(id);
+			const resolved = yield* (
+				committed !== undefined
+					? appendCommitted(db, operation.event, committed)
+					: issued?.() === false
+						? Effect.succeed(false)
+						: settleAudit(db, operation.event)
+			).pipe(
+				Effect.catch((error) => Effect.andThen(Effect.logWarning(error), Effect.succeed(undefined)))
+			);
 			// settleAudit wakes recovery itself for an unknown commit
 			if (resolved === true) settled = true;
 			if (resolved === false) {
@@ -372,7 +416,8 @@ export const audited = <A, E, R>(
 					Predicate.hasProperty(result.failure, 'sqlstate') &&
 					typeof result.failure.sqlstate === 'string' &&
 					(result.failure.sqlstate.startsWith('08') ||
-						(Predicate.hasProperty(result.failure, 'outcome_unknown') && result.failure.outcome_unknown === true));
+						(Predicate.hasProperty(result.failure, 'outcome_unknown') &&
+							result.failure.outcome_unknown === true));
 				const payload = yield* jsonPayload({
 					request: intent.payload,
 					...(Result.isFailure(result)

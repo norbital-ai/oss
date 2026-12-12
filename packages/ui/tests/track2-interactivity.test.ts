@@ -12,11 +12,6 @@ import { element } from './elements.ts';
 import { gl, reset } from './maplibre.ts';
 import { browser, viewFixture } from './view-fixture.ts';
 
-vi.mock(
-	'https://cdn.jsdelivr.net/npm/maplibre-gl@6.16.0/dist/maplibre-gl.mjs',
-	() => import('./maplibre.ts')
-);
-
 const { flushSync, mount, tick, unmount } = await import('svelte');
 const { default: DateMatrix } = await import('../src/date-matrix/DateMatrix.svelte');
 const { default: EventCalendar } = await import('../src/event-calendar/event-calendar.svelte');

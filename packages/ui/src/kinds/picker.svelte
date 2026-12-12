@@ -178,7 +178,7 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 
 {#if readonly ?? controls.readonly}
 	<!-- The declared label or id fallback as a relationship badge/link; nothing while the label loads. -->
-	<CopyText {id} text={value === null ? '' : (current?.text ?? '')}>
+	<CopyText tap_to_copy={!isLinked} {id} text={value === null ? '' : (current?.text ?? '')}>
 		{#if value === null}<span class="text-muted-foreground">{t('none')}</span
 			>{:else if current?.found === false}<span class="text-muted-foreground">{current.text}</span
 			>{:else if readonlyText !== ''}{#if isLinked}<button

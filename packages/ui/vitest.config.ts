@@ -11,6 +11,12 @@ export default defineConfig({
 		conditions: ['svelte', 'browser'],
 		// PageFuselage's package import must use the same edge that the source harness mounts.
 		alias: [
+			// Files share a module cache. Replace the complete map loader before any
+			// component can import it, including the stylesheet and WebGL worker.
+			{
+				find: /^\.\/maplibre\.js$/,
+				replacement: fileURLToPath(new URL('./tests/maplibre.ts', import.meta.url))
+			},
 			{
 				find: /^@norbital-ai\/ui\/effect$/,
 				replacement: fileURLToPath(new URL('./src/effect/index.ts', import.meta.url))

@@ -67,20 +67,27 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 		/** Shown beside the title while collapsed; a function reads the row shown. */
 		summary?: string | ((row: { readonly [field: string]: unknown }) => string);
 	};
-	/** `names` grouped by `sections` in each section's order; names no section lists follow in one untitled group. */
+	/** `names` grouped by `sections` in each section's order; standalone scalar fields and unassigned names lead together. */
 	export function groupSections(
 		sections: readonly RecordSection[],
-		names: readonly string[]
+		names: readonly string[],
+		isWide: (name: string) => boolean
 	): { section?: RecordSection; names: string[] }[] {
 		const known = new Set(names);
 		const listed = new Set<string>();
-		const groups = sections.map((section) => ({
-			section,
-			names: section.fields.filter((f) => known.has(f) && !listed.has(f) && listed.add(f))
-		}));
-		return [...groups, { names: names.filter((f) => !listed.has(f)) }].filter(
-			(g) => g.names.length > 0
-		);
+		const overview: string[] = [];
+		const groups: { section?: RecordSection; names: string[] }[] = [];
+		for (const section of sections) {
+			const fields = section.fields.filter((f) => known.has(f) && !listed.has(f) && listed.add(f));
+			const [first] = fields;
+			if (first === undefined) continue;
+			// A single scalar loses its heading in Section. Keep these together, even after permissions change.
+			if (fields.length === 1 && !isWide(first)) overview.push(first);
+			else groups.push({ section, names: fields });
+		}
+		for (const name of known) if (!listed.has(name)) overview.push(name);
+		if (overview.length) groups.unshift({ names: overview });
+		return groups;
 	}
 	const SECTION = Symbol.for('norbital.ui.section');
 	const SECTION_TITLE = Symbol.for('norbital.ui.section.title');
@@ -293,7 +300,7 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 	class={cn(
 		'flex min-w-0 flex-col',
 		fill ? 'min-h-0 flex-[1_1_0%]' : 'flex-none',
-		!first && !lone && (editing ? 'border-t pt-4' : 'border-t pt-6')
+		!first && !lone && 'border-t pt-1 md:pt-3'
 	)}
 	style:min-height={fill ? floor : undefined}
 	data-section={name ?? title}
@@ -381,7 +388,7 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 		{@attach findable}
 		class={cn(
 			'-my-1 min-h-0 min-w-0 overflow-x-clip py-1',
-			titled && 'ps-[1.625rem]',
+			titled && 'md:ps-[1.625rem]',
 			fill && 'overflow-y-auto'
 		)}
 		use:contentMotion
@@ -389,9 +396,9 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 		<div
 			class={cn(
 				'grid min-w-0 [overflow-wrap:break-word] max-md:has-[>[data-field]]:[grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr))] max-md:has-[>[data-field]]:[&>*:not([data-field])]:col-span-full',
-				editing ? 'gap-4' : 'gap-3',
+				editing ? 'gap-3 md:gap-4' : 'gap-2 md:gap-3',
 				// the space under the heading moves with the body, so closing ends without a jump
-				titled && (editing ? 'pt-4' : 'pt-3')
+				titled && 'md:pt-3'
 			)}
 			bind:this={content}
 			bind:clientHeight={contentHeight}

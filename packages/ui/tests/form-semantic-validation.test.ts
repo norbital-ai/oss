@@ -264,3 +264,32 @@ it.live('untouched create fields hide initial semantic lint until touched or sub
 		assert.deepEqual(acts, [[{ title: 'Ready' }]]);
 	})
 );
+
+it.live(
+	'a refused combination can be corrected through a different field without losing the draft',
+	() =>
+		Effect.gen(function* () {
+			const { fuselage } = yield* browser(() => viewFixture({ catalog, act: committed }));
+			const spec = specOf(
+				'jobs',
+				{
+					...catalog.jobs,
+					fields: { ...catalog.jobs.fields, unit: { kind: 'text', optional: true } },
+					create: { columns: ['title', 'unit'] }
+				},
+				'create'
+			);
+			const form = new FormState(spec, null, {}, fuselage.act, text);
+			form.set('title', 'Pier');
+			form.set('unit', 'A');
+			form.accept({ kind: 'refused', code: 'check', message: 'Already used', field: 'title' });
+			assert.equal(form.can_save, false);
+			form.set('unit', 'A');
+			assert.equal(form.field_errors.get('title'), 'Already used');
+			form.set('unit', 'B');
+			assert.equal(form.field_errors.size, 0);
+			assert.equal(form.get('title'), 'Pier');
+			assert.equal(form.can_save, true);
+			assert.equal(yield* form.prepare(), true);
+		})
+);

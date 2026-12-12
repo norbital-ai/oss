@@ -358,11 +358,14 @@ export function queue_effects(
 ): void {
 	const catalog = catalog_of(m);
 	const rows = 'effect_rows';
+	// Expand each request once. Duplicate checkpoints inside one request are one
+	// membership. Two requests claiming the same row still trip the assertion below.
 	const own = requests === null
 		? `SELECT x.*,NULL::uuid AS request FROM ${source} x`
-		: `SELECT x.*,h.id AS request FROM ${source} x LEFT JOIN ${requests} h ON
-		EXISTS (SELECT 1 FROM jsonb_array_elements(h.records) r
-		WHERE r->>'collection'=x.c AND r->>'id'=x.id)`;
+		: `SELECT x.*,h.request FROM ${source} x LEFT JOIN (
+			SELECT DISTINCT a.id AS request, r->>'collection' AS c, r->>'id' AS id
+			FROM ${requests} a CROSS JOIN LATERAL jsonb_array_elements(a.records) r
+		) h ON h.c = x.c AND h.id = x.id`;
 	if (part !== undefined && !part.last) {
 		c.cte('effect_parked', `INSERT INTO ${PARTS} (part,c,id,revision,op,cause,erased,o,n,request)
 		SELECT ${part.index},c,id,revision,op,cause,erased,o,n,request FROM (${own}) x WHERE ${GATED}`);
@@ -529,6 +532,8 @@ export function settleApprovalEffects(
 			on: `t${index}.id${pg === undefined ? '::text' : ''} = CASE WHEN r.c = ${c.p(model)} THEN r.id${pg === undefined ? '' : `::${pg}`} END`
 		};
 	});
+	// Both keys are required. Use an independent key set so carried writes
+	// are never rescanned for every record released by the decision.
 	const approvedSource = c.cte(
 		'ap_settled_rows',
 		`SELECT r.c, r.id, r.op, r.o,
@@ -537,7 +542,7 @@ export function settleApprovalEffects(
 			CASE WHEN jsonb_typeof(e->'o') = 'object' THEN e->'o' ELSE NULL::jsonb END AS o
 			FROM fus_approvals a CROSS JOIN LATERAL jsonb_array_elements(a.records) e WHERE a.id IN (SELECT id FROM up)) r
 		${live.map(({ alias, model, on }) => `LEFT JOIN ${q(model)} ${alias} ON ${on}`).join('\n\t\t')}
-		WHERE NOT EXISTS (SELECT 1 FROM allp p WHERE p.c = r.c AND p.id = r.id)`
+		WHERE (r.c, r.id) NOT IN (SELECT c, id FROM allp)`
 	);
 	if (writes.length > 0)
 		queue_writes(c, writes, `${c.p(now)}::timestamptz`, approvedSource, depth, GATED);

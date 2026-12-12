@@ -288,7 +288,7 @@ day) to move the end across days.
 			timeZone: at.timeZone
 		}).format(at.toDate());
 	const STEP =
-		'grid size-7 [--hit-target:2rem] place-items-center rounded-control text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50';
+		'grid size-7 place-items-center rounded-control text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50';
 
 	const calendar = create_calendar({
 		mode: 'range',
@@ -440,7 +440,7 @@ day) to move the end across days.
 				</span>
 				<Popover.Trigger
 					{disabled}
-					class="ml-auto grid size-6 [--hit-target:1.5rem] place-items-center rounded-control text-muted-foreground hover:bg-accent hover:text-foreground"
+					class="ml-auto grid size-6 shrink-0 place-items-center rounded-control text-muted-foreground hover:bg-accent hover:text-foreground"
 					aria-label={t(days === null ? 'pickTimes' : 'openCalendar')}
 				>
 					<Icon icon={days === null ? 'lucide:clock' : 'lucide:calendar-range'} class="size-4" />

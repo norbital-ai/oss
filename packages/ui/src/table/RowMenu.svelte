@@ -32,7 +32,7 @@ A row's actions: one shows as its button; two or more fold into one menu, so a r
 	<button
 		{...menu.trigger_attrs()}
 		{@attach menu.trigger}
-		class="text-muted-foreground hover:bg-accent hover:text-foreground grid size-8 [--hit-target:2rem] place-items-center rounded-sm"
+		class="text-muted-foreground hover:bg-accent hover:text-foreground grid size-8 place-items-center rounded-sm"
 		aria-label={msg(text, 'table.rowActions')}
 		data-row-menu><Glyph name="more" class="size-4" /></button
 	>
@@ -61,7 +61,7 @@ A row's actions: one shows as its button; two or more fold into one menu, so a r
 	{#each actions as a, i (i)}
 		<Button
 			variant="ghost"
-			class="max-w-48"
+			class="max-w-48 max-md:max-w-28 max-md:relative max-md:px-2.5 max-md:text-xs max-md:before:absolute max-md:before:inset-x-0 max-md:before:inset-y-1.5 max-md:before:rounded-control max-md:before:border max-md:before:border-border-control"
 			onclick={(e: MouseEvent) => {
 				e.stopPropagation();
 				a.run();

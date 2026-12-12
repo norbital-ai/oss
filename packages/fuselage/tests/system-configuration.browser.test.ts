@@ -1,3 +1,6 @@
+import { addIcon, getIcon } from '@iconify/svelte/dist/functions';
+import { driverIcon } from '../src/shell/integration/setup.ts';
+import { required } from './support/required.ts';
 import { expect, it } from '@effect/vitest';
 import { Effect, Exit, Layer, ManagedRuntime, Schema, Scope, Stream } from 'effect';
 import { mount_edge } from '@norbital-ai/ui/effect';
@@ -13,6 +16,9 @@ import type { ReadCatalog } from '../src/protocol/read-answer.ts';
 import type { ShellBoot } from '../src/shell/nav.ts';
 import { shell_api, shell_fuselage } from '../src/shell/runtime.ts';
 import './support/shell.css';
+
+for (const driver of ['whatsapp', 'discord'])
+	addIcon(driverIcon(driver), required(getIcon('lucide:message-square')));
 
 const settings: Settings = {
 	members: [],

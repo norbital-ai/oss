@@ -258,6 +258,10 @@ const mcpFixture = Effect.gen(function* () {
 	const run = yield* FiberSet.makeRuntimePromise();
 	const fork = yield* FiberSet.makeRuntime();
 	const server = createServer(async (request, response) => {
+		if (request.url === '/unavailable') {
+			response.writeHead(503).end();
+			return;
+		}
 		if (request.headers.authorization !== 'Bearer s3cret') {
 			response.writeHead(401).end();
 			return;
@@ -409,7 +413,7 @@ const build = (
 		const values: Record<string, string> = {
 			HQ_URL: hq.url,
 			HQ_TOKEN: 's3cret',
-			DOWN_URL: 'http://127.0.0.1:1/mcp'
+			DOWN_URL: new URL('/unavailable', hq.url).href
 		};
 		const context = yield* Layer.build(
 			with_envoys(
@@ -1276,7 +1280,11 @@ describe('in-app turns', () => {
 				expect(last?.meta).toMatchObject({
 					question: {
 						question: 'Which pages should this workspace have?',
-						options: ['Dashboard + Reports', 'Something else']
+						items: [{
+							prompt: 'Which pages should this workspace have?',
+							kind: 'single',
+							options: ['Dashboard + Reports', 'Something else']
+						}]
 					}
 				});
 				// channels receive the question in plain words; the shell keeps its choices as controls

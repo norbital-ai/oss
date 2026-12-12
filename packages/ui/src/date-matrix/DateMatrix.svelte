@@ -115,6 +115,7 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 	import { onDestroy, untrack } from 'svelte';
 	import type { RowApproval } from '../client/contract.js';
 	import { fuselage_of, optional_fuselage_of } from '../client/context.js';
+	import { adjacentCell, editKey } from '../behaviors/matrix.js';
 	import { async_action } from '../effect/index.js';
 	import {
 		create_cell_range,
@@ -508,10 +509,10 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 		rows: () => rows.length,
 		cols: () => columns.length,
 		active: () => activeCell,
-		on_move: (cell, { shift }) => {
+		on_move: (cell, { shift, from }) => {
 			activeCell = cell;
 			if (shift) {
-				if (cellRange.range === null) cellRange.start(cell);
+				if (cellRange.range === null) cellRange.start(from ?? cell);
 				cellRange.extend(cell);
 			} else {
 				cellRange.start(cell);
@@ -1064,7 +1065,7 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 		oncopy={handleCopy}
 		onpaste={handlePaste}
 		onkeydown={(e) => {
-			if (inlineEdit.editing !== null) return;
+			if (e.defaultPrevented || e.isComposing || inlineEdit.editing !== null) return;
 			if (e.key === 'Escape') {
 				if (activeCell !== null || cellRange.range !== null) {
 					e.preventDefault();
@@ -1115,14 +1116,11 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 					beginEdit(activeCell.row, activeCell.col, e.key);
 					return;
 				}
-				if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Tab'].includes(e.key)) {
+				if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Tab'].includes(e.key)) {
 					if (e.key === 'Tab') {
+						const next = adjacentCell(activeCell, rows.length, columns.length, e.shiftKey);
+						if (!next) return;
 						e.preventDefault();
-						const nextCol = e.shiftKey
-							? Math.max(0, activeCell.col - 1)
-							: Math.min(columns.length - 1, activeCell.col + 1);
-						const next = { row: activeCell.row, col: nextCol };
-						activeCell = next;
 						gridFocus.focus(next);
 					} else {
 						gridFocus.grid_attrs().onkeydown(e);
@@ -1209,7 +1207,13 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 								.filter(Boolean)
 								.join(', ')}
 							<td
-								tabindex={isFocused ? 0 : -1}
+								tabindex={isFocused || (activeCell === null && r === 0 && c === 0) ? 0 : -1}
+								onfocus={() => {
+									if (activeCell === null) {
+										activeCell = coord;
+										cellRange.start(coord);
+									}
+								}}
 								data-cell-row={r}
 								data-cell-col={c}
 								data-cell-focused={isFocused || undefined}
@@ -1235,12 +1239,15 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 								onpointerenter={() => {
 									if (cellRange.dragging || dragMode === 'fill') cellRange.extend(coord);
 								}}
+								onclick={(e) => {
+									if (!isLocked && !isEditing && 'pointerType' in e && e.pointerType === 'touch') beginEdit(r, c);
+								}}
 								ondblclick={() => beginEdit(r, c)}
 								class={[
-									'relative px-2 py-0 outline-none transition-colors',
+									'relative px-2 py-0 outline-none pointer-coarse:h-11',
 									numeric ? 'text-right font-mono tabular-nums' : 'text-center',
 									isLocked ? 'cursor-default' : 'cursor-cell hover:bg-[color-mix(in_oklab,var(--color-brand)_6%,var(--color-card))]!',
-									isLocked && err === null && 'bg-[color-mix(in_oklab,var(--color-background)_58%,var(--color-card))]! text-muted-foreground/65',
+									isLocked && err === null && 'bg-muted! text-muted-foreground',
 									!isLocked && col.weekend && !inRange && !dirty && err === null && 'bg-muted/20',
 									err !== null && 'bg-[color-mix(in_oklab,var(--color-destructive)_11%,var(--color-card))]! ring-destructive z-[2] ring-1 ring-inset',
 									dirty && !inRange && err === null && 'bg-[color-mix(in_oklab,var(--color-warning)_10%,var(--color-card))]!',
@@ -1263,36 +1270,17 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 								style={shadows ? `box-shadow:${shadows}` : undefined}
 							>
 								{#if isEditing}
+									<span class="invisible" aria-hidden="true">{val || '—'}</span>
 									<input
 										{@attach inlineEdit.input}
 										type="text"
 										aria-label={`${row.label} · ${col.id}`}
 										value={inlineEdit.draft}
 										oninput={(e) => (inlineEdit.draft = e.currentTarget.value)}
-										onkeydown={(e) => {
-											if (e.key === 'Enter') {
-												e.preventDefault();
-												inlineEdit.commit('enter-key');
-												const next = { row: Math.min(rows.length - 1, r + 1), col: c };
-												activeCell = next;
-												gridFocus.focus(next);
-											} else if (e.key === 'Tab') {
-												e.preventDefault();
-												inlineEdit.commit('tab-key');
-												const nextCol = e.shiftKey
-													? Math.max(0, c - 1)
-													: Math.min(columns.length - 1, c + 1);
-												const next = { row: r, col: nextCol };
-												activeCell = next;
-												gridFocus.focus(next);
-											} else if (e.key === 'Escape') {
-												e.preventDefault();
-												inlineEdit.cancel('escape-key');
-											}
-										}}
+										onkeydown={(e) => editKey(e, coord, rows.length, columns.length, inlineEdit, gridFocus)}
 										onblur={() => inlineEdit.commit('focus-out')}
 										class={[
-											'bg-background border-brand h-7 w-full rounded-sm border px-1 text-xs outline-none',
+											'absolute inset-0 size-full min-w-0 bg-transparent px-2 text-xs outline-none',
 											numeric ? 'text-right font-mono tabular-nums' : 'text-center'
 										]}
 									/>
@@ -1337,12 +1325,12 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 	</div>
 
 	<!-- Mobile Container (< 640px): Day-strip switcher over entity list -->
-	<div class="flex max-h-[calc(100dvh-6rem)] min-h-0 flex-1 flex-col gap-2 p-2.5 @xl:hidden" data-matrix-mobile>
+	<div class="flex max-h-[calc(100dvh-6rem)] min-h-0 flex-1 flex-col gap-1 px-2 py-1 @xl:hidden" data-matrix-mobile>
 		{#if columns.length > 0}
 			{@const picked = columns.findIndex((col) => col.id === mobileDay)}
 			{@const safeIndex = Math.max(0, picked === -1 ? columns.findIndex((col) => col.today) : picked)}
 			{@const activeCol = columns[safeIndex]}
-			<div class="flex shrink-0 gap-1 overflow-x-auto pb-1">
+			<div class="flex shrink-0 snap-x snap-proximity gap-1 overflow-x-auto pb-1 [&>button]:snap-center">
 				{#each columns as col, ci (col.id)}
 					<button
 						type="button"
@@ -1350,10 +1338,10 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 						{@attach ci === safeIndex ? revealDay : undefined}
 						onclick={() => (mobileDay = col.id)}
 						class={[
-							'flex shrink-0 flex-col items-center rounded-md border px-2.5 py-1 text-xs transition-colors',
+							'relative isolate flex shrink-0 flex-col items-center justify-center rounded-control px-2.5 py-1 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-ring',
 							ci === safeIndex
-								? 'border-brand bg-brand/10 text-brand-text font-medium'
-								: 'border-border text-muted-foreground'
+								? 'text-brand-text font-medium before:absolute before:inset-x-0 before:inset-y-1 before:-z-10 before:rounded-control before:bg-brand/10'
+								: 'text-muted-foreground'
 						]}
 					>
 						<span>{col.label}</span>
@@ -1362,18 +1350,18 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 				{/each}
 			</div>
 			{#if activeCol !== undefined}
-				<div class="divide-border min-h-0 divide-y overflow-y-auto rounded-md border" data-matrix-scroll>
+				<div class="divide-border-subtle min-h-0 divide-y overflow-y-auto" data-matrix-scroll>
 					{#each rows as row, r (row.id)}
 						{@const lock = lockReasonAt(r, safeIndex)}
 						{@const err = errorAt(r, safeIndex)}
 						{@const val = displayAt(r, safeIndex)}
-						<div class="flex items-center justify-between gap-3 px-3 py-2">
+						<div class="flex min-h-9 items-center justify-between gap-2 ps-2 pointer-coarse:min-h-11">
 							<div class="min-w-0">
 								<div class="truncate text-sm font-medium">{row.label}</div>
 								{#if row.sublabel}<div class="text-muted-foreground truncate text-xs">{row.sublabel}</div>{/if}
 							</div>
 							{#if lock !== null}
-								<span class="text-muted-foreground inline-flex items-center gap-1 text-xs">
+								<span class="bg-muted text-muted-foreground inline-flex min-h-9 w-24 shrink-0 items-center justify-end gap-1 truncate px-2 text-xs pointer-coarse:min-h-11">
 									<Glyph name="lock" class="size-3" />
 									{val || '—'}
 								</span>
@@ -1384,9 +1372,29 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 									value={val}
 									aria-invalid={err !== null ? 'true' : undefined}
 									onchange={(e) => stageBatch([{ row: r, col: safeIndex, raw: e.currentTarget.value }])}
+									onkeydown={(e) => {
+										if (e.isComposing || e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey) return;
+										const input = e.currentTarget;
+										if (e.key === 'Escape') {
+											e.preventDefault();
+											e.stopPropagation();
+											input.value = val;
+											input.select();
+											return;
+										}
+										if (!['Enter', 'ArrowDown', 'ArrowUp'].includes(e.key)) return;
+										e.preventDefault();
+										const reverse = e.key === 'ArrowUp' || (e.key === 'Enter' && e.shiftKey);
+										const fields = [...(input.closest('[data-matrix-scroll]')?.querySelectorAll('input') ?? [])];
+										const next = fields[fields.indexOf(input) + (reverse ? -1 : 1)];
+										if (next) {
+											next.focus();
+											next.select();
+										} else if (e.key === 'Enter') input.blur();
+									}}
 									class={[
-										'bg-background h-8 w-24 rounded-sm border px-2 text-xs outline-none',
-										err !== null ? 'border-destructive text-destructive' : 'border-input',
+										'h-9 w-24 shrink-0 bg-transparent px-2 text-xs outline-none focus:ring-2 focus:ring-inset focus:ring-ring',
+										err !== null && 'text-destructive ring-1 ring-destructive ring-inset',
 										numeric && 'text-right font-mono tabular-nums'
 									]}
 								/>

@@ -626,7 +626,7 @@ const conversationOf = (value: string) => {
 			receipts: [{ outcome: 'committed', callable: 'orders.update', records: [] }]
 		}),
 		said('again', 9, value),
-		said('ask', 10, '', { role: 'assistant', question: { question: value, options: [value, `${value} 2`] } }),
+		said('ask', 10, '', { role: 'assistant', question: { question: value, items: [{ prompt: value, kind: 'single', options: [value, `${value} 2`] }] } }),
 		said('hold', 11, '', { role: 'tool', state: 'confirm', tag: 'confirm', call: { name: 'send', input: { to: value, body: { text: value } } } }),
 		said('hold-act', 12, '', {
 			role: 'tool',
@@ -637,7 +637,7 @@ const conversationOf = (value: string) => {
 		said('summary', 13, value, { role: 'system', tag: 'compact', compact: { cutoff: 1, keep: [], origin: 'manual' } }),
 		said('queued', 14, value, { state: 'queued' }),
 		// the question still waiting: its form
-		said('ask-now', 15, '', { role: 'assistant', question: { question: value, options: [value, `${value} 2`] } })
+		said('ask-now', 15, '', { role: 'assistant', question: { question: value, items: [{ prompt: value, kind: 'single', options: [value, `${value} 2`] }] } })
 	];
 	const kid: AgentRow[] = [
 		said('kid-task', 1, value),

@@ -6,7 +6,7 @@ import { decodeValue } from '../db/rows.ts';
 import { readSnapshot, ReadSnapshots } from '../query/snapshot.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import type { EngineManifest } from '../manifest.ts';
-import { inboxRequests, inboxSql } from '../approvals/inbox.ts';
+import { inboxSql, visibleRequests } from '../approvals/inbox.ts';
 import { INBOX_LIMIT, noticeProjector, StoredNotice } from '../notifications/rows.ts';
 import {
 	CONVERSATIONS,
@@ -150,7 +150,7 @@ FROM sys_conversation WHERE id = $1`,
 			return {
 				rows: decoded.map(noticeProjector(manifest.messages)),
 				unread: state.unread,
-				...(read.requests ? { requests: inboxRequests(open?.rows ?? [], reader.authority) } : {})
+				...(read.requests ? { requests: yield* visibleRequests(db, reader.authority, open?.rows ?? []) } : {})
 			};
 		}
 		default:

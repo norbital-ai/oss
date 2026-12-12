@@ -583,7 +583,7 @@ ON CONFLICT (once) DO NOTHING`
 			FROM jsonb_to_recordset(${c.p(records)}::jsonb) AS r(id text, before int)
 			LEFT JOIN ${q(table(model))} t ON t.id = r.id::${key}
 			WHERE (t.id IS NOT NULL OR r.before IS NOT NULL)
-			AND NOT EXISTS (SELECT 1 FROM allp p WHERE p.c = ${col} AND p.id = r.id)`;
+			AND r.id NOT IN (SELECT id FROM allp WHERE c = ${col})`;
 				})
 				.concat(
 					`SELECT p.c,p.id,p.revision,p.op,p.cause,p.erased,p.o,p.n FROM allp p
@@ -1190,7 +1190,7 @@ const bindingOf = (m: EngineManifest, at?: string) =>
 	});
 /**
  * The approving decision's `on_approved`, in bulk: every held row of the request's model asked again as it now stands
- * (`ctx.approving`), one invocation per verb, and what they answer planned as acts (carried by that model: straight to
+ * (`ctx.approving`), in the same bounded chunks as the original act, and their answers planned as acts (carried by that model: straight to
  * storage) all at once over one coalesced reader, for the decision's one statement. A held delete's rows still stand: its
  * callback is asked with each as it now is, and both its `with` and its `on_approved` join the decision that deletes
  * them. A refusal or a conflict leaves the request pending.
@@ -1216,57 +1216,65 @@ const approvedWrites = Effect.fn('Approvals.approvedWrites')(function* (
 	): Effect.fn.Return<readonly CarriedWrite[] | Refusal, EngineError> {
 		const ids = records.map((record) => record.id);
 		// a held delete's rows still stand: the decision deletes them, asking with each as it now is
-		const input = verb === 'delete'
+		const rows = verb === 'delete'
 			? (yield* wireRows(db, cat, a.model, ids, b)).flatMap((row) => row === null ? [] : [{ before: row, set: {}, after: null }])
 			: (yield* storedTrees(db, m, cat, a.model, ids, b, Object.keys(m.exposures[a.model]?.[verb]?.columns ?? {}))).flatMap((row) =>
 					row === null ? [] : [{ before: verb === 'create' ? null : row, set: verb === 'create' ? row : {}, after: row }]);
-		if (input.length === 0) return [];
-		const seed = `approval:${a.id}:${a.log.length}:${verb}`;
-		const invocation: Invocation = {
-			id: seed,
-			kind: verb,
-			target: a.model,
-			input,
-			ctx: {
-				actor: auth.actor,
-				policies: auth.policies,
-				admin: auth.admin,
-				now: b.now,
-				today: b.today,
-				tz: b.tz,
-				seed,
-				approving: true
-			},
-			budget: { crossings: LIMITS.crossings.write, readBytes: LIMITS.readBytes }
-		};
-		// the held rows are stored already: an `as_of: 'act'` root reads them as a plain read
-		const bridge = transformBridge(m, db, invocation);
-		const g = yield* guest.invoke(invocation, {
-			...bridge,
-			cross: (calls) =>
-				bridge.cross(calls.map((call) =>
-					call._tag === 'read' && call.read.kind === 'request'
-						? { ...call, read: { ...call.read, roots: call.read.roots.map((root) => { if (!('read' in root)) return root; const { prospective: _, ...plain } = root; return plain; }) } }
-						: call))
-		});
-		if (g.kind === 'refused')
-			return {
-				kind: 'refused',
-				code: 'refused',
-				message: g.message,
-				rule: `${a.model}.${verb}`,
-				...(g.field === undefined ? {} : { field: g.field })
+		// A held write can be much larger than a single callback read. Use the same
+		// per-invocation budget as preparation. No carried writes run until every chunk agrees.
+		const writes: CarriedWrite[] = [];
+		const prefix = `approval:${a.id}:${a.log.length}:${verb}`;
+		for (let offset = 0; offset < rows.length; offset += LIMITS.writeChunk) {
+			const input = rows.slice(offset, offset + LIMITS.writeChunk);
+			const seed = offset === 0 ? prefix : `${prefix}:${offset / LIMITS.writeChunk}`;
+			const invocation: Invocation = {
+				id: seed,
+				kind: verb,
+				target: a.model,
+				input,
+				ctx: {
+					actor: auth.actor,
+					policies: auth.policies,
+					admin: auth.admin,
+					now: b.now,
+					today: b.today,
+					tz: b.tz,
+					seed,
+					approving: true
+				},
+				budget: { crossings: LIMITS.crossings.write, readBytes: LIMITS.readBytes }
 			};
-		if (g.kind === 'failed') {
-			const failure = yield* guestFailure(g.error);
-			return failure.kind === 'refused'
-				? failure
-				: refused('internal', 'The approved write could not be asked again.');
+			// the held rows are stored already: an `as_of: 'act'` root reads them as a plain read
+			const bridge = transformBridge(m, db, invocation);
+			const g = yield* guest.invoke(invocation, {
+				...bridge,
+				cross: (calls) =>
+					bridge.cross(calls.map((call) =>
+						call._tag === 'read' && call.read.kind === 'request'
+							? { ...call, read: { ...call.read, roots: call.read.roots.map((root) => { if (!('read' in root)) return root; const { prospective: _, ...plain } = root; return plain; }) } }
+							: call))
+			});
+			if (g.kind === 'refused')
+				return {
+					kind: 'refused',
+					code: 'refused',
+					message: g.message,
+					rule: `${a.model}.${verb}`,
+					...(g.field === undefined ? {} : { field: g.field })
+				};
+			if (g.kind === 'failed') {
+				const failure = yield* guestFailure(g.error);
+				return failure.kind === 'refused'
+					? failure
+					: refused('internal', 'The approved write could not be asked again.');
+			}
+			const answer = answerOf(verb, g.output, input.length, m, a.model);
+			if (typeof answer === 'string') return yield* FuselageError.make('transform_shape', 'guest', answer);
+			// a held delete committed nothing when asked: what it carries `with` commits now, with the delete
+			if (verb === 'delete') writes.push(...answer.with);
+			writes.push(...answer.on_approved);
 		}
-		const answer = answerOf(verb, g.output, input.length, m, a.model);
-		if (typeof answer === 'string') return yield* FuselageError.make('transform_shape', 'guest', answer);
-		// a held delete committed nothing when asked: what it carries `with` commits now, with the delete
-		return verb === 'delete' ? [...answer.with, ...answer.on_approved] : answer.on_approved;
+		return writes;
 	});
 	const asked = yield* Effect.forEach(
 		held,

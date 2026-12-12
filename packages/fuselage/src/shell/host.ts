@@ -47,6 +47,8 @@ import {
 } from '../engine/services.ts';
 import { Syncs } from '../engine/sync/index.ts';
 import { mayUpdate } from '../engine/write/act.ts';
+import { workspaceBulletin } from '../engine/bulletin.ts';
+import { WorkspaceNotices } from '../engine/notifications/workspace.ts';
 import { TenantDb } from '../engine/db/tenant-db.ts';
 import { attachmentsFor } from '../engine/agent/attachments.ts';
 import { decodeOne } from '../engine/db/rows.ts';
@@ -494,6 +496,7 @@ const makeShell = Effect.gen(function* () {
 	const credentialNames: ReadonlySet<string> = new Set(Object.values(names));
 	const crypto = yield* SecureRandom.SecureRandom;
 	const newId = crypto.uuidV7();
+	const bulletin = workspaceBulletin(db, newId, yield* WorkspaceNotices);
 	const tours = new TourSessions();
 	const cookie = (name: string, value: string, maxAge: number | null) =>
 		`${name}=${encodeURIComponent(value)}; Path=${base_path(c.public_url) || '/'}; HttpOnly; ${cookie_site(secure)}${maxAge === null ? '' : `; Max-Age=${maxAge}`}`;
@@ -813,7 +816,7 @@ const makeShell = Effect.gen(function* () {
 			...(c.recovery === undefined ? {} : { recovery: c.recovery }),
 			...(c.billing === undefined ? {} : { billing: c.billing }),
 			...(c.organization === undefined ? {} : { organization: true as const }),
-			...(c.feedback === undefined ? {} : { feedback: true as const }),
+			feedback: true,
 			...(c.usage === undefined ? {} : { usage: true as const })
 		};
 	};
@@ -963,7 +966,7 @@ WHERE u.id = $1`,
 		const deliverablePhone =
 			memberRow?.phone != null && isDeliverablePhone(memberRow.phone) ? memberRow.phone : null;
 		ws = { ...ws, name: memberRow?.workspace_name ?? ws.name };
-		const box = s.inbox ? yield* inboxOf(auth, inboxRows, readNotice) : null;
+		const box = s.inbox ? yield* inboxOf(db, auth, inboxRows, readNotice) : null;
 		const runtimeEnvoys = envoys === undefined ? [] : yield* activeEnvoysOf(envoys);
 		const b: ShellBoot = {
 			...(yield* bootFor(m, ws, auth, c.studio !== undefined, visibility ? yield* memberNav(auth) : undefined)),
@@ -1887,23 +1890,20 @@ WHERE u.id = $1`,
 				yield* hostCall(() => organization.write(auth, branding));
 				return json({ value: null });
 			}
-			case 'GET /feedback': {
-				const feedback = c.feedback;
-				if (feedback === undefined)
-					return refused('unavailable', 'This host takes no feedback.', 503);
-				return json({ value: yield* hostCall(() => feedback.sent(auth)) });
-			}
+			case 'GET /feedback':
 			case 'POST /feedback': {
 				const feedback = c.feedback;
-				if (feedback === undefined)
-					return refused('unavailable', 'This host takes no feedback.', 503);
-				if (auth.preview !== undefined)
-					return refused('forbidden', 'A preview sends no feedback.', 403);
+				if (!s.inbox || auth.preview !== undefined || x.preview || c.live !== undefined || auth.actor.external || auth.agent || auth.kiosk || auth.render)
+					return refused('forbidden', 'Feedback is available to workspace staff only.', 403);
+				if (request.method === 'GET')
+					return json({ value: feedback ? yield* hostCall(() => feedback.sent(auth)) : yield* bulletin.sent(auth.actor.id) });
 				const b = yield* requestBody(request, FeedbackBody);
 				const files = yield* attachmentsFor(h.db, auth.actor.id, b.attachments ?? []);
 				if (b.text.trim() === '' && files.length === 0)
 					return yield* Effect.fail(invalid('Feedback needs text or an image.'));
-				yield* hostCall(() => feedback.send(auth, { text: b.text, files, route: b.route }));
+				const input = { text: b.text, files, route: b.route };
+				if (feedback) yield* hostCall(() => feedback.send(auth, input));
+				else yield* bulletin.create(auth.actor.id, auth.actor.email ?? auth.actor.id, 'feedback', input);
 				return json({ value: null });
 			}
 			case 'POST /usage': {
@@ -2103,6 +2103,18 @@ WHERE u.id = $1`,
 			}
 		}
 		const suffix = path.slice(SHELL.length);
+		if (suffix.startsWith('/bulletin/')) {
+			if (!s.inbox || x.preview || auth.preview !== undefined || auth.agent || auth.kiosk || auth.render)
+				return refused('forbidden', 'Bulletin is available to workspace staff only.', 403);
+			if (c.feedback && (yield* hostSurfaces(auth)).some((surface) => surface.segment === 'improvements' && surface.feedback))
+				return refused('forbidden', 'Use the managed Bulletin.', 403);
+			const body = request.method === 'GET' ? {} : yield* requestBody(request, Body);
+			const agents = c.ai === false ? undefined : Option.getOrUndefined(yield* Effect.serviceOption(Agents));
+			return json({ value: yield* bulletin.handle(
+				auth.actor.id, auth.actor.email ?? auth.actor.id, auth.admin, request.method,
+				suffix.slice('/bulletin/'.length), body, agents
+			) });
+		}
 		if (suffix === '/studio/ext' || suffix.startsWith('/studio/ext/')) {
 			const handleExt = c.studio?.handle?.bind(c.studio);
 			if (!s.studio || handleExt === undefined)

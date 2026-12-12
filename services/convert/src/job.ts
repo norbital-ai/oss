@@ -37,10 +37,10 @@ export const readTo =
 		});
 /** A process for each read, in a group of its own so its engines end with it; past `wallMs` the group is killed. */
 export const spawned =
-	(wallMs: number): Reads =>
+	(wallMs: number, execute: typeof runProcess = runProcess): Reads =>
 	(job) =>
 		// ponytail: the job, a password included, rides on the worker's argv, which only this container's user sees
-		runProcess(process.execPath, [WORKER, JSON.stringify(job)], {
+		execute(process.execPath, [WORKER, JSON.stringify(job)], {
 			detached: true,
 			timeoutMs: wallMs
 		}).pipe(

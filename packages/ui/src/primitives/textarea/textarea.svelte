@@ -23,7 +23,7 @@ field chrome; `disabled` keeps the box, muted.
 </script>
 
 {#if readonly ?? controls.readonly}
-	<CopyText id={restProps.id ?? undefined} {text} class={cn(className)}>
+	<CopyText tap_to_copy id={restProps.id ?? undefined} {text} class={cn(className)}>
 		{#if text === ''}<span class="text-muted-foreground">{t('none')}</span>{:else}{text}{/if}
 	</CopyText>
 {:else}
@@ -32,7 +32,7 @@ field chrome; `disabled` keeps the box, muted.
 		data-slot={dataSlot}
 		class={cn(
 			// one control high when empty (the control size), growing with its lines
-			'block field-sizing-content min-h-8 w-full rounded-control border border-border-control bg-surface-input px-2.5 py-1.5 text-xs transition-[color,box-shadow] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-ring-destructive aria-invalid:ring-inset',
+			'block field-sizing-content min-h-8 w-full rounded-control pointer-coarse:min-h-11 pointer-coarse:rounded-touch border border-border-control bg-surface-input px-2.5 py-1.5 text-xs transition-[color,box-shadow] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-ring-destructive aria-invalid:ring-inset',
 			className
 		)}
 		bind:value

@@ -20,6 +20,11 @@ export type ProcessOptions = {
 	readonly maxStderrChars?: number;
 };
 
+const spawnMessage = (binary: string, cause: unknown) =>
+	typeof cause === 'object' && cause !== null && 'code' in cause && cause.code === 'ENOENT'
+		? `Required program unavailable: ${binary}`
+		: cause instanceof Error ? cause.message : String(cause);
+
 const isMissingProcess = (cause: unknown): boolean =>
 	typeof cause === 'object' && cause !== null && 'code' in cause && cause.code === 'ESRCH';
 
@@ -108,7 +113,7 @@ export const runProcess = (
 				catch: (cause) =>
 					new ProcessFailed({
 						kind: 'spawn',
-						message: cause instanceof Error ? cause.message : String(cause),
+						message: spawnMessage(binary, cause),
 						code: null,
 						signal: null,
 						stderr: ''
@@ -140,7 +145,7 @@ export const runProcess = (
 							Effect.fail(
 								new ProcessFailed({
 									kind: 'spawn',
-									message: cause.message,
+									message: spawnMessage(binary, cause),
 									code: null,
 									signal: null,
 									stderr

@@ -5,7 +5,8 @@ import { expect, it } from '@effect/vitest';
 import { Layer, ManagedRuntime } from 'effect';
 import { mount_edge } from '@norbital-ai/ui/effect';
 import { page } from 'vitest/browser';
-import { mount, tick, unmount } from 'svelte';
+import { createRawSnippet, mount, tick, unmount } from 'svelte';
+import Scroll from '../../ui/src/layout/scroll.svelte';
 import Board from '../../ui/src/board/Board.svelte';
 import EventCalendar from '../../ui/src/event-calendar/event-calendar.svelte';
 import LogLines from '../../ui/src/logs/LogLines.svelte';
@@ -442,5 +443,29 @@ it('preserves EventCalendar scroll position and virtualizes 2,000 LogLines smoot
 		await unmount(logView);
 		await dispose();
 		logTarget.remove();
+	}
+});
+
+it('snaps horizontal card reels on phones and leaves continuous surfaces free', async () => {
+	const previous = { width: innerWidth, height: innerHeight };
+	const target = document.body.appendChild(document.createElement('div'));
+	const children = createRawSnippet(() => ({ render: () => '<span>Order</span>' }));
+	const props = { name: 'Orders', layout: 'inline', axis: 'x', children } as const;
+	const reel = mount(Scroll, { target, props });
+	const free = mount(Scroll, { target, props: { ...props, name: 'Plot', snap: false } });
+	try {
+		await page.viewport(390, 700);
+		const cards = page.getByRole('region', { name: 'Orders' }).element();
+		const plot = page.getByRole('region', { name: 'Plot' }).element();
+		expect(getComputedStyle(cards).scrollSnapType).toBe('x mandatory');
+		expect(getComputedStyle(required(cards.querySelector('span'))).scrollSnapStop).toBe('always');
+		expect(getComputedStyle(plot).scrollSnapType).toBe('none');
+		await page.viewport(1024, 700);
+		expect(getComputedStyle(cards).scrollSnapType).toBe('none');
+	} finally {
+		await unmount(free);
+		await unmount(reel);
+		target.remove();
+		await page.viewport(previous.width, previous.height);
 	}
 });

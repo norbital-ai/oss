@@ -9,7 +9,7 @@
 	import Button from '../primitives/button/button.svelte';
 	import Spinner from '../primitives/spinner/spinner.svelte';
 	import { provideControls, ui_text } from '../primitives/utils.js';
-	import type { Fields } from '../kinds/kind.js';
+	import { wideKind, type Fields } from '../kinds/kind.js';
 	import { draftKey, locked, type FormSpec, type Row } from './draft.js';
 	import Field from './field.svelte';
 	import Grid from '../layout/grid.svelte';
@@ -165,6 +165,10 @@
 	const exposure = $derived(
 		spec.target.of === 'model' ? ctx.ui.kinds.catalog?.[spec.target.model] : undefined
 	);
+	function isWide(name: string) {
+		const field = spec.fields.find((f) => f.name === name);
+		return field ? wideKind(field.kind) : Boolean(exposure?.redacted?.[name]?.wide);
+	}
 	const isRedacted = (f: string) =>
 		spec.target.of === 'model' &&
 		spec.target.mode !== 'create' &&
@@ -223,16 +227,16 @@
 		<div role="status" aria-busy="true"><Spinner /></div>
 	{:else}
 		<div
-			class="min-h-0 flex-1 overflow-auto pb-4 has-[>[data-form-content]>[data-layout=split][data-size=fill]]:pb-0"
+			class="min-h-0 flex-1 overflow-auto pb-2 md:pb-4 has-[>[data-form-content]>[data-layout=split][data-size=fill]]:pb-0"
 			data-form-body
 		>
 			<!-- a column the body's height bounds: open sections share it and scroll inside themselves -->
-			<div class="flex h-full min-h-0 flex-col gap-4" data-form-content>
+			<div class="flex h-full min-h-0 flex-col gap-1.5 md:gap-4" data-form-content>
 				{#if form.capabilities_state.status === 'not_found'}<Alert variant="secondary">{t('not_found')}</Alert>{/if}
 				{#if children}
 					{@render children(form)}
 				{:else if sections && sections.length > 0}
-					{#each groupSections(sections, visible) as g, i (g.section?.name ?? '')}
+					{#each groupSections(sections, visible, isWide) as g, i (g.section?.name ?? '')}
 						{@const s = g.section}
 						<Section
 							first={i === 0}
@@ -244,13 +248,18 @@
 							summary={typeof s?.summary === 'function' ? s.summary(form.row) : s?.summary}
 						>
 							<!-- short fields flow across the width; a structured or long one spans its row (Field) -->
-							<Grid minimum="compact"
-								>{#each g.names as name (name)}<Field {ctx} {name} editor={editors?.[name]} view={viewers?.[name]} />{/each}</Grid
+							<Grid
+								minimum="compact"
+								row_gap={s === undefined ? 'sm' : undefined}
+								data-form-overview={s === undefined || undefined}
+								data-generated-fields
+								class={s === undefined ? undefined : 'max-md:gap-y-2'}
+							>{#each g.names as name (name)}<Field {ctx} {name} editor={editors?.[name]} view={viewers?.[name]} />{/each}</Grid
 							>
 						</Section>
 					{/each}
 				{:else}
-					<Grid minimum="compact"
+					<Grid minimum="compact" data-generated-fields class="max-md:gap-y-2"
 						>{#each visible as name (name)}<Field {ctx} {name} editor={editors?.[name]} view={viewers?.[name]} />{/each}</Grid
 					>
 				{/if}

@@ -1,6 +1,7 @@
 // Ingest: the router, the one writer and its sanitiser, tables with merged and nested cells, and no OCR text.
 // Fixtures are small files written by python-docx, openpyxl, python-pptx and reportlab, and LibreOffice for the
 // odt, ods, odp, doc and xls copies of the same tables.
+import { parser } from './parsers.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs';
@@ -154,7 +155,7 @@ function holds(html: string, expected: (string | RegExp)[]) {
 	assert.ok(at >= 0, `missing ${expected.join(' ')} in\n${html}`);
 }
 
-test('tables keep merged cells and nested tables: docx, odt, html', async () => {
+parser('tables keep merged cells and nested tables: docx, odt, html', async () => {
 	const html = `<table><tr><th rowspan="2">Item</th><th colspan="2">Quantity</th></tr><tr><th>Ordered</th><th>Shipped</th></tr>
 <tr><td>Cable</td><td>10</td><td>8</td></tr></table><table><tr><td>Zone</td><td>Detail</td></tr>
 <tr><td>North</td><td><table><tr><td>n1</td><td>n2</td></tr></table></td></tr></table>`;
@@ -171,7 +172,7 @@ test('tables keep merged cells and nested tables: docx, odt, html', async () => 
 	}
 });
 
-test('slides keep merged cells, one section each: pptx, odp; sheets are data, not HTML', async () => {
+parser('slides keep merged cells, one section each: pptx, odp; sheets are data, not HTML', async () => {
 	for (const [name, mime, tag] of [
 		['tables.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'slide'],
 		['tables.odp', 'application/vnd.oasis.opendocument.presentation', 'slide']
@@ -203,7 +204,7 @@ test('txt is its text in <pre>, an image one <img> returned in images', async ()
 	assert.deepEqual(image.images, [{ name: 'image-1.png', mime: 'image/png', bytes: png.toString('base64') }]);
 });
 
-test('a scanned page is only its image: no text, no OCR', async () => {
+parser('a scanned page is only its image: no text, no OCR', async () => {
 	const scan = await run('scan.pdf', 'application/pdf', fixture('scan.pdf'));
 	assert.deepEqual(scan.html.split('\n'), ['<section data-page="1">', '<img src="image-1.png" alt="">', '</section>']);
 	assert.equal(scan.images[0]?.mime, 'image/png');
@@ -214,7 +215,7 @@ test('a scanned page is only its image: no text, no OCR', async () => {
 	assert.equal(ruled.meta.stats.pages, 1);
 });
 
-test('workbook ingest distinguishes hidden and visible rate sheets in both Excel formats', async () => {
+parser('workbook ingest distinguishes hidden and visible rate sheets in both Excel formats', async () => {
 	for (const [ext, mime] of [['xls', 'application/vnd.ms-excel'], ['xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']] as const) {
 		const name = `rates-visibility.${ext}`;
 		const result = await Effect.runPromise(ingest({ name, mime, bytes: fixture(name) }));
@@ -226,7 +227,7 @@ test('workbook ingest distinguishes hidden and visible rate sheets in both Excel
 	}
 });
 
-test('legacy doc and xls read natively', async () => {
+parser('legacy doc and xls read natively', async () => {
 	const doc = await run('tables.doc', 'application/msword', fixture('tables.doc'));
 	allowed(doc.html);
 	assert.match(doc.html, /Merged cells follow/);
@@ -377,7 +378,7 @@ test('a large archive is read from the disk: memory stays flat whatever its size
 }, 60_000);
 
 
-test('a locked xlsx or docx opens with its password', async () => {
+parser('a locked xlsx or docx opens with its password', async () => {
 	await opensLike('locked.xlsx', 'tables.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 	await opensLike('locked.docx', 'tables.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
 });
@@ -441,10 +442,7 @@ test('POST /v1/jobs takes an ingest too: 202, then the result as JSON', async ()
 	assert.deepEqual(result.kind === 'data' && result.json, { sheets: [{ name: 'a', columns: ['A', 'B'], rows: [['a', 'b']] }] });
 });
 
-const poppler = spawnSync('pdftotext', ['-v']).status === 0;
-const typst = spawnSync('typst', ['--version']).status === 0;
-const mutool = spawnSync('mutool', ['-v']).status !== null;
-test.skipIf(!poppler || !typst)('a long PDF read across page ranges keeps its pages in order', async () => {
+parser('a long PDF read across page ranges keeps its pages in order', async () => {
 	const dir = mkdtempSync(join(tmpdir(), 'long-pdf-')),
 		source = join(dir, 'long.typ'),
 		path = join(dir, 'long.pdf');
@@ -464,7 +462,7 @@ test.skipIf(!poppler || !typst)('a long PDF read across page ranges keeps its pa
 	assert.equal(pages.length, 130);
 	assert.ok(pages.every(([, page, sheet]) => page === sheet));
 });
-test.skipIf(!poppler || !typst)('a PDF keeps its accents, curly quotes and Greek', async () => {
+parser('a PDF keeps its accents, curly quotes and Greek', async () => {
 	const dir = mkdtempSync(join(tmpdir(), 'accents-pdf-')),
 		source = join(dir, 'accents.typ'),
 		path = join(dir, 'accents.pdf');
@@ -475,10 +473,10 @@ test.skipIf(!poppler || !typst)('a PDF keeps its accents, curly quotes and Greek
 	);
 	assert.ok(text.kind === 'document' && text.html.includes('Façade ‘quoted’ φ 5% — naïve 中文'), text.kind === 'document' ? text.html : '');
 });
-test.skipIf(!poppler || !mutool)('a locked PDF opens with its password', () =>
+parser('a locked PDF opens with its password', () =>
 	opensLike('locked.pdf', 'invoice.pdf', 'application/pdf')
 );
-test.skipIf(!poppler)('a PDF read from the disk: its text a page at a time, one page as a picture', async () => {
+parser('a PDF read from the disk: its text a page at a time, one page as a picture', async () => {
 	const path = fileURLToPath(new URL('./fixtures/ruled.pdf', import.meta.url)),
 		scan = fileURLToPath(new URL('./fixtures/scan.pdf', import.meta.url));
 	const read = ingester();

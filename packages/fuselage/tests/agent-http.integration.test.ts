@@ -12,6 +12,7 @@ import { Agents } from '../src/engine/services.ts';
 import { Ai } from '../src/engine/ports.ts';
 import type { AiEvent } from '@norbital-ai/host-api';
 import { type AiResponse, Port } from '@norbital-ai/host-api';
+import { ImprovementDetailResponse, CreateTicketResponseSchema, MemberTicketDetail } from '../src/protocol/bulletin.ts';
 import { ActReply, AgentRow, WireError } from '../src/protocol/schema.ts';
 import { ActRefused } from '../src/decl/errors.ts';
 import { act_failure } from '../src/decl/errors/act.ts';
@@ -210,6 +211,32 @@ const build = Effect.gen(function* () {
 const fileScope = Effect.runSync(Scope.make());
 afterAll(() => Effect.runPromise(Scope.close(fileScope, Exit.void)));
 const setup = Effect.runSync(Effect.cached(build.pipe(Scope.provide(fileScope))));
+
+it.live('delegates a standalone ticket and returns the private answer to the administrator', () =>
+	Effect.gen(function* () {
+		const { call } = yield* setup;
+		const root = '/__fuselage/shell/bulletin/';
+		const read = <A>(schema: Schema.Decoder<A>, response: Response) =>
+			Effect.promise(() => response.json()).pipe(
+				Effect.flatMap(Schema.decodeUnknownEffect(Schema.Struct({ value: schema }))),
+				Effect.map(({ value }) => value)
+			);
+		const ticket = yield* read(CreateTicketResponseSchema,
+			yield* call('ann', 'POST', root + 'tickets', { text: 'Help with quotes' }));
+		const path = root + 'improvements/' + ticket.id;
+		const assigned = yield* read(ImprovementDetailResponse, yield* call('adm', 'POST', path + '/assign', {}));
+		expect(assigned.thread.conversation).toBeTruthy();
+		// A system agent runs detached, beyond the HTTP response and the interactive queue.
+		const result = yield* call('adm', 'GET', path).pipe(
+			Effect.flatMap((response) => read(ImprovementDetailResponse, response)),
+			Effect.repeat({ until: (detail) => detail.thread.status !== 'working', times: 100 })
+		);
+		expect(result.thread.status).toBe('blocked');
+		expect(result.timeline.at(-1)?.entry).toMatchObject({ text: 'ok' });
+		const member = yield* read(MemberTicketDetail, yield* call('ann', 'GET', root + 'tickets/' + ticket.id));
+		expect(member.messages).toEqual([]);
+	})
+);
 
 describe('conversation controls over /__fuselage/act', () => {
 	it.live(
@@ -450,7 +477,7 @@ describe('conversation controls over /__fuselage/act', () => {
 								tag: 'reply',
 								receipts: [],
 								asked: true,
-								question: { question: 'Which account?', options: ['Singapore', 'Malaysia'] }
+								question: { question: 'Which account?', items: [{ prompt: 'Which account?', kind: 'single', options: ['Singapore', 'Malaysia'] }] }
 							}
 						},
 						{

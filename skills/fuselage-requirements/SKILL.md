@@ -34,4 +34,4 @@ The output is a plan a non-technical person can read, correct and sign, with imp
 
 ## Handoff
 
-A confirmed plan is the input to authoring: `fuselage-primer`; another skill only for what it leaves open. Keep feasibility verdicts attached so a scope change is re-classified, not re-argued.
+For UI, apply `product-ux` while planning. Trace one task on desktop and phone through success, recovery and return. Hand the confirmed flow and its acceptance checks to the author using `fuselage-primer`. Keep feasibility verdicts attached so a scope change is re-classified, not re-argued.

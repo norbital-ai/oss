@@ -18,23 +18,7 @@
 		t: (key: string) => string;
 	} = $props();
 
-	const items = $derived<readonly AgentQuestionItem[]>(
-		question.items && question.items.length > 0
-			? question.items
-			: [
-					{
-						prompt: question.question,
-						kind:
-							question.options.length > 0
-								? question.multiple === true
-									? 'multiple'
-									: 'single'
-								: 'text',
-						...(question.options.length > 0 ? { options: question.options } : {})
-					}
-				]
-	);
-
+	const items = $derived(question.items);
 	const showHeader = $derived(
 		question.question.trim() !== '' &&
 			(items.length > 1 || question.question.trim() !== items[0]?.prompt.trim())
@@ -69,7 +53,8 @@
 		const chosen = [...d.multiple];
 		const custom = d.otherChecked ? d.text.trim() : '';
 		if (custom !== '') chosen.push(custom);
-		return chosen.join(', ');
+		// The message protocol carries text. A JSON array keeps punctuation inside each choice.
+		return chosen.length === 0 || (d.otherChecked && custom === '') ? '' : JSON.stringify(chosen);
 	};
 
 	let submission = $state<
@@ -270,8 +255,8 @@
 				</ol>
 			{:else}
 				<p id="question-{id}" class="text-sm font-medium whitespace-pre-wrap wrap-anywhere">{question.question}</p>
-				{#if !response && question.options.length > 0}
-					<ol class="mt-2.5 list-decimal space-y-1 pl-5 text-xs text-muted-foreground">{#each question.options as option (option)}<li class="whitespace-pre-wrap wrap-anywhere">{option}</li>{/each}</ol>
+				{#if !response && items[0].options}
+					<ol class="mt-2.5 list-decimal space-y-1 pl-5 text-xs text-muted-foreground">{#each items[0].options as option (option)}<li class="whitespace-pre-wrap wrap-anywhere">{option}</li>{/each}</ol>
 				{/if}
 			{/if}
 		</Scroll>

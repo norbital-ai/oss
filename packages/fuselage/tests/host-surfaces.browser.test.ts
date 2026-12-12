@@ -70,16 +70,20 @@ afterEach(async () => {
 const shown = (at: string, boot: ShellBoot, next: readonly HostSurface[]) => {
 	history.replaceState(null, '', at);
 	const asked: string[] = [];
-	const inboxes: string[] = [];
+	const inboxes = new Set<string>();
+	let notices: readonly NoticeRow[] = [];
 	let stream: EventSourceLike | null = null,
 		v = 0;
 	const push = (frame: Frame) =>
 		stream?.onmessage?.(new MessageEvent('message', { data: JSON.stringify(frame) }));
-	/** The inbox's live answer, to every view of it. */
+	// A late subscription receives the current inbox. Registering an unrelated
+	// view must never clear an unread count that has already arrived.
+	const answer = (view: string) =>
+		push({ t: 'answer', view, v, value: { rows: [...notices], unread: notices.length } });
 	const inbox = (rows: readonly NoticeRow[]) => {
+		notices = rows;
 		v++;
-		for (const view of inboxes)
-			push({ t: 'answer', view, v, value: { rows: [...rows], unread: rows.length } });
+		for (const view of inboxes) answer(view);
 	};
 	const target = document.createElement('div');
 	document.body.replaceChildren(target);
@@ -95,11 +99,17 @@ const shown = (at: string, boot: ShellBoot, next: readonly HostSurface[]) => {
 				});
 			}
 			if (url.pathname !== PATHS.live) return Response.json({ value: null });
-			const { add = [] } = Schema.decodeUnknownSync(Schema.fromJsonString(LiveBody))(
+			const { add = [], drop = [] } = Schema.decodeUnknownSync(Schema.fromJsonString(LiveBody))(
 				await new Response(init?.body).text()
 			);
-			for (const { view, read } of add) if (read.m === 'inbox') inboxes.push(view);
-			queueMicrotask(() => inbox([]));
+			for (const view of drop) inboxes.delete(view);
+			for (const { view, read } of add) {
+				if (read.m !== 'inbox') continue;
+				inboxes.add(view);
+				queueMicrotask(() => {
+					if (inboxes.has(view)) answer(view);
+				});
+			}
 			return Response.json({ errors: [] });
 		},
 		open_stream: () => {
@@ -167,7 +177,7 @@ const notice = (id: string): NoticeRow => ({
 it('reads it again as a notice arrives, once for a burst', async () => {
 	const { asked, inbox, inboxes } = shown('/fixes', bootOf([fixes(1)]), [fixes(2)]);
 	await expect.poll(pills).toEqual(['1']);
-	await expect.poll(() => inboxes.length).toBeGreaterThan(0);
+	await expect.poll(() => inboxes.size).toBeGreaterThan(0);
 	await expect
 		.poll(() => document.querySelector('[data-testid="notification-bell"]'))
 		.not.toBeNull();
@@ -184,7 +194,7 @@ it('a person who sees no host surface has no count and asks for none', async () 
 	await page.getByRole('button', { name: 'More', exact: true }).click();
 	await page.getByRole('link', { name: /Command center/ }).click();
 	await expect.element(page.getByRole('heading', { name: 'Command center' })).toBeVisible();
-	await expect.poll(() => inboxes.length).toBeGreaterThan(0);
+	await expect.poll(() => inboxes.size).toBeGreaterThan(0);
 	const before = asked.length;
 	inbox([notice('a')]);
 	await expect.poll(() => asked.length).toBeGreaterThan(before);
@@ -194,7 +204,7 @@ it('a person who sees no host surface has no count and asks for none', async () 
 
 it('never overlaps the unread notification badge when the active More button is next to it', async () => {
 	const { inbox, inboxes } = shown('/settings/organization', bootOf([fixes(2)]), [fixes(2)]);
-	await expect.poll(() => inboxes.length).toBeGreaterThan(0);
+	await expect.poll(() => inboxes.size).toBeGreaterThan(0);
 	inbox(Array.from({ length: 16 }, (_, i) => notice(`n${i}`)));
 	await expect.element(page.getByTestId('notification-unread-badge')).toHaveTextContent('16');
 	const bell = document.querySelector<HTMLElement>('[data-testid="notification-bell"]');

@@ -16,23 +16,56 @@ import { PermissionScopeSchema, RecordPermissionsSchema } from './record-contrac
 import { MessageValues } from '../decl/errors/refusal.ts';
 import { IntegrationScope } from '../decl/runtime/integration.ts';
 
-/** One structured question item: single-choice (MCQ), multi-choice (MRQ), or free-text input. */
-export const AgentQuestionItem = Schema.Struct({
-	prompt: Schema.String,
-	kind: Schema.Literals(['single', 'multiple', 'text']),
-	options: Schema.optionalKey(Schema.Array(Schema.String)),
-	allow_other: Schema.optionalKey(Schema.Boolean),
+const QuestionText = Schema.String.check(Schema.isPattern(/\S/));
+const ChoiceList = Schema.NonEmptyArray(QuestionText).check(Schema.isUnique());
+const questionFields = {
+	prompt: QuestionText,
 	placeholder: Schema.optionalKey(Schema.String)
-});
+};
+export const AgentQuestionItem = Schema.Union([
+	Schema.Struct({
+		...questionFields,
+		kind: Schema.Literal('text'),
+		options: Schema.optionalKey(Schema.Never),
+		allow_other: Schema.optionalKey(Schema.Never)
+	}),
+	Schema.Struct({
+		...questionFields,
+		kind: Schema.Literals(['single', 'multiple']),
+		options: ChoiceList,
+		allow_other: Schema.optionalKey(Schema.Boolean)
+	})
+]);
 export type AgentQuestionItem = typeof AgentQuestionItem.Type;
-
-/** A question keeps its structured choices through storage, channel delivery and the shell. */
-export const AgentQuestion = Schema.Struct({
-	question: Schema.String,
-	options: Schema.Array(Schema.String),
+const Items = Schema.NonEmptyArray(AgentQuestionItem);
+const StructuredQuestion = Schema.Struct({ question: QuestionText, items: Items });
+/** Flat questions occur in stored conversations. Decode them once and always emit the structured form. */
+const StoredQuestion = Schema.Struct({
+	question: QuestionText,
+	options: Schema.optionalKey(Schema.Array(QuestionText).check(Schema.isUnique())),
 	multiple: Schema.optionalKey(Schema.Boolean),
-	items: Schema.optionalKey(Schema.Array(AgentQuestionItem))
-});
+	items: Schema.optionalKey(Items)
+}).check(Schema.makeFilter((q) =>
+	q.items !== undefined || (q.options !== undefined && (!q.multiple || q.options.length > 0))
+));
+export const AgentQuestion = StoredQuestion.pipe(
+	Schema.decodeTo(
+		StructuredQuestion,
+		SchemaTransformation.transform<typeof StructuredQuestion.Type, typeof StoredQuestion.Type>({
+			decode: ({ question, items, options, multiple }) => {
+				if (items) return { question, items };
+				const [first, ...rest] = options ?? [];
+				return {
+					question,
+					items: [first === undefined
+						? { prompt: question, kind: 'text' }
+						: { prompt: question, kind: multiple ? 'multiple' : 'single', options: [first, ...rest] }]
+				};
+			},
+			encode: (value) => value
+		})
+	)
+);
 export type AgentQuestion = typeof AgentQuestion.Type;
 
 const Member = Schema.Struct({

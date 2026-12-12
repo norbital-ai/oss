@@ -27,6 +27,8 @@ import {
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { Audit } from '../audit.ts';
+import { SecureRandom } from 'effect/crypto';
+import { workspaceBulletin } from '../bulletin.ts';
 import { WorkspaceNotices } from '../notifications/workspace.ts';
 import type { Authority } from '../contracts.ts';
 import { post as postMessage, stableId } from '../conversations/store.ts';
@@ -646,8 +648,12 @@ export const AgentsLive = Layer.effectContext(
 					Effect.mapError(Port.failure('mcp.configuration'))
 				)
 		};
+		const bulletin = host.nativeFeedback
+			? workspaceBulletin(db, (yield* SecureRandom.SecureRandom).uuidV7(), notices)
+			: undefined;
 		const api = yield* agents({
 			...host,
+			...(bulletin ? { host_tools: bulletin.withFeedback(host.host_tools) } : {}),
 			mcp,
 			...(typing === undefined ? {} : { typing }),
 			engine: {
@@ -668,6 +674,7 @@ export const AgentsLive = Layer.effectContext(
 				http,
 				credentials: sealed,
 				onAiSpend: notices.spending,
+				...(bulletin ? { bulletinEnded: bulletin.taskEnded } : {}),
 				...Option.match(bundler, { onNone: () => ({}), onSome: (b) => ({ bundler: b }) })
 			},
 			ai,

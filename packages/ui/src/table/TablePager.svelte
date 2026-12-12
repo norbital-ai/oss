@@ -59,10 +59,10 @@ A paged view's pager: the page size, previous and next, and "Page X of Y" (`page
 	});
 </script>
 
-<div class="flex items-center gap-1" data-pager>
+<div class="flex max-w-full min-w-0 items-center gap-1 text-xs max-md:gap-0" data-pager>
 	<Combobox
 		variant="ghost"
-		class="w-24"
+		class="w-24 shrink-0"
 		readonly={false}
 		aria-label={msg(text, 'table.pageSize')}
 		searchable={false}
@@ -78,7 +78,7 @@ A paged view's pager: the page size, previous and next, and "Page X of Y" (`page
 		disabled={!pager.has_previous}
 		onclick={() => pager.previous()}><Glyph name="left" /></Button
 	>
-	<span class="min-w-16 text-center tabular-nums" data-page
+	<span class="min-w-0 flex-1 text-center text-xs leading-tight tabular-nums wrap-anywhere" data-page
 		>{pager.pages === null
 			? msg(text, 'table.page', { page: pager.page })
 			: msg(text, 'table.pageOf', { page: pager.page, pages: pager.pages })}</span

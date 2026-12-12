@@ -304,7 +304,11 @@ it.live(
 						props: {
 							of: 'jobs',
 							id: 'j1',
-							sections: [{ name: 'core', title: 'Job', fields: ['title', 'nope'] }]
+							sections: [
+								{ name: 'core', title: 'Job', fields: ['title', 'notes', 'nope'] },
+								{ name: 'code', title: 'Code', fields: ['code', 'title'] },
+								{ name: 'meta', title: 'Meta', fields: ['meta'] }
+							]
 						}
 					}
 				});
@@ -321,6 +325,12 @@ it.live(
 					.sort(),
 				['code', 'kind', 'meta', 'notes', 'rates', 'remarks', 'tags', 'tier', 'title']
 			);
+			const overview = element<HTMLElement>(target, '[data-form-overview]');
+			assert.equal(overview.querySelectorAll('[data-field]').length, 6);
+			assert.equal(overview.querySelector<HTMLElement>('[data-field]')?.dataset.field, 'code');
+			assert.ok(section(target, 'meta').querySelector('[data-field=meta]'));
+			assert.equal(overview.querySelector('[data-field=title]'), null);
+			assert.equal(target.querySelector('[data-form-content] > :first-child [data-form-overview]'), overview);
 			assert.ok(warn.mock.calls.some(([message]) => /nope/.test(String(message))));
 		})
 );

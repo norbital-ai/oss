@@ -85,6 +85,7 @@ export function navigation_paths(
 	return [
 		'/',
 		'/inbox',
+		'/improvements',
 		...(personalConnections ? ['/connections'] : []),
 		...pages(nodes),
 		...(admin
@@ -179,7 +180,7 @@ export type ShellBoot = {
 	 * where "Change workspace" leads (the host's workspace picker). `organization`: the host lets an administrator edit the
 	 * name and logo (`ShellHostConfig.organization`). `live`: this is a preview environment; the live workspace's address. `recovery`:
 	 * where an administrator repairs the workspace when it will not open (the failure card links it). `billing`: the
-	 * host's billing page (Settings embeds it). `feedback`: the host takes feedback (the account menu offers the dialog);
+	 * host's billing page (Settings embeds it). `feedback`: the account menu offers workspace feedback;
 	 * `usage`: it takes page views (`ShellPorts.usage`).
 	 */
 	workspace: {
@@ -539,6 +540,7 @@ export type Route =
 	| { kind: 'inbox' }
 	| { kind: 'connections' }
 	| { kind: 'settings'; tab: SettingsTab }
+	| { kind: 'bulletin'; path: string }
 	| { kind: 'command_center'; tab?: CommandCenterTab }
 	| { kind: 'studio'; surface: string; path: string }
 	| { kind: 'sign_in'; next?: string }
@@ -573,7 +575,8 @@ const named = <T extends string>(tabs: readonly T[], value: string | undefined):
  */
 export function preview_route(r: Route, preview: boolean): Route {
 	return preview &&
-		(r.kind === 'studio' ||
+		(r.kind === 'bulletin' ||
+			r.kind === 'studio' ||
 			r.kind === 'command_center' ||
 			r.kind === 'settings' ||
 			r.kind === 'inbox' ||
@@ -627,6 +630,8 @@ export function route(
 		}
 		return { kind: 'not_found' };
 	}
+	if (seg[0] === 'improvements')
+		return seg.length <= 2 ? { kind: 'bulletin', path: seg[1] ?? '' } : { kind: 'not_found' };
 	const hostSurface = hostSurfaces?.find((s) => s.segment === seg[0]);
 	if (hostSurface !== undefined) {
 		return { kind: 'studio', surface: hostSurface.key, path: seg.slice(1).join('/') };

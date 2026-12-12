@@ -137,7 +137,8 @@ export type EngineHost =
 
 export function EngineLive(
 	manifest: EngineManifest,
-	liveOptions?: LiveHubOptions
+	liveOptions?: LiveHubOptions,
+	readLayer: typeof ReadsLive = ReadsLive
 ): Layer.Layer<EngineServices, EngineError, EngineHost> {
 	const values = Layer.effect(Manifest, Effect.as(boot_triggers(manifest), layered(manifest)));
 	const secrets = Secrets.layer(declared_secrets(manifest)).pipe(Layer.provideMerge(values));
@@ -197,7 +198,7 @@ export function EngineLive(
 	).pipe(Layer.provideMerge(values));
 	const wake = WakeLive.pipe(Layer.provideMerge(bottom));
 	const guest = GuestLive.pipe(Layer.provideMerge(wake));
-	const reads = ReadsLive.pipe(Layer.provideMerge(guest));
+	const reads = readLayer.pipe(Layer.provideMerge(guest));
 	const live = (liveOptions === undefined ? LiveHubLive : liveHub(liveOptions)).pipe(
 		Layer.provideMerge(reads)
 	);

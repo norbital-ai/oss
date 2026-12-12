@@ -412,6 +412,7 @@ const activate = Effect.fn('fuselage.hostApi.activate')(function* (ports: HostPo
 			Effect.flatMap(Effect.all([workspace_files(ROOT), skill_files(ROOT)]), ([workspace, skills]) => {
 				const agentConfig: AgentHostConfig = {
 					...ports.agent,
+					nativeFeedback: ports.shell.feedback === undefined && ports.shell.live === undefined,
 					codeModeLinter,
 					skill_files: skills,
 					...(workspace === undefined ? {} : { workspace })

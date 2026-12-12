@@ -5,7 +5,7 @@ import { expect } from 'vitest';
 import { it } from '@effect/vitest';
 import { OP_HEADERS } from '@norbital-ai/host-api/node';
 import { decode_projected_manifest } from '../../fuselage/src/engine/manifest.ts';
-import { pushSeed } from '../src/cli/seed.ts';
+import { operationsEndpoint, pushSeed } from '../src/cli/seed.ts';
 import type { Seeding } from '../src/compiler/artifact/seed.ts';
 
 const manifest = Result.getOrThrow(
@@ -25,7 +25,7 @@ const manifest = Result.getOrThrow(
 		agent: { skills: {} }
 	})
 );
-const target = { url: 'http://host.test', tenant: 'demo', secret: 'test-secret', scope: 'local' };
+const target = { url: 'http://host.test/custom/control', tenant: 'demo', secret: 'test-secret', scope: 'local' };
 const seeding = (hotline: string | null): Seeding => ({
 	tree: 'acme',
 	rows: { entities: [{ id: '0190f1e2-3c4d-7e8f-9a0b-1c2d3e4f5a6b', name: 'Acme', hotline }] },
@@ -37,7 +37,9 @@ const seeding = (hotline: string | null): Seeding => ({
 it.live('a seed that does not restore is refused before the host is called', () =>
 	Effect.gen(function* () {
 		const calls: (string | null)[] = [];
-		const fetched: typeof fetch = async (_input, init) => {
+		const fetched: typeof fetch = async (input, init) => {
+			expect(String(input)).toBe(target.url);
+			expect(init?.redirect).toBe('error');
 			calls.push(new Headers(init?.headers).get(OP_HEADERS.op));
 			return Response.json({ value: null });
 		};
@@ -103,4 +105,13 @@ it.live("a bank row's `{ asset }` file value restores as the file reference the 
 			target
 		);
 	}).pipe(Effect.scoped)
+);
+
+it.effect('a seed endpoint is explicit and a configured path keeps the signing host', () =>
+	Effect.gen(function* () {
+		expect(yield* operationsEndpoint(target.url)).toBe(target.url);
+		expect(yield* operationsEndpoint('http://host.test', '/custom/control')).toBe(target.url);
+		for (const path of [undefined, '//other.test/ops', 'https://other.test/ops'])
+			expect((yield* Effect.flip(operationsEndpoint('http://host.test', path))).message).toContain('invalid --target');
+	})
 );

@@ -1,8 +1,10 @@
 // XChat: X's real chat-xdk crypto on both sides of a conversation. The bot's adapter and a person each hold real keys, and
 // events are assembled the way X's server wraps what a client sends, so decryption and signature checks are real. The one
 // stub is Juicebox's client (its realms speak their own protocol, not `fetch`), through chat-xdk's own test seam.
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { createHmac } from 'node:crypto';
-import { describe, expect, it } from '@effect/vitest';
+import { afterAll, describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
 import { vi } from 'vitest';
 import { createChat, type SendPayload } from '@xdevplatform/chat-xdk';
@@ -47,6 +49,26 @@ const REALMS = JSON.stringify({
 	recover_threshold: 1,
 	pin_hashing_mode: 'Standard2019'
 });
+// The SDK uses node:http for feature reads, outside the adapter's fetch transport.
+// Bind the SDK's worker-local setting before creating either identity.
+const requests: string[] = [];
+const features = createServer((request, response) => {
+	requests.push(`${request.method} ${request.url?.split('?')[0]}`);
+	response.writeHead(200, { 'Content-Type': 'application/json' }).end('{"data":{}}');
+});
+const featureRead = once(features, 'request');
+features.listen(0, '127.0.0.1');
+await once(features, 'listening');
+const address = features.address();
+if (!address || typeof address === 'string') throw new Error('Expected a local feature endpoint');
+vi.stubEnv('CHAT_XDK_API_BASE_URL', `http://127.0.0.1:${address.port}`);
+afterAll(async () => {
+	vi.unstubAllEnvs();
+	const closed = once(features, 'close');
+	features.close();
+	await closed;
+});
+
 const peer = async (id: string, version: string) => {
 	const chat = await createChat({ juiceboxConfig: REALMS, getAuthToken: async () => '' });
 	const { publicKey } = chat.generateKeypairs();
@@ -57,6 +79,10 @@ const peer = async (id: string, version: string) => {
 const bot = await peer('100', '1700000000000');
 const secret = juicebox.secret;
 const human = await peer('200', '1700000000001');
+afterAll(() => {
+	bot.chat.free();
+	human.chat.free();
+});
 juicebox.secret = secret;
 const change = human.chat.prepareConversationKeyChange({
 	publicKeys: [bot, human].map((one, index) => ({
@@ -200,12 +226,18 @@ const activity = (
 			payload: { conversation_id: conversationId, sender_id: sender, encoded_event: encoded }
 		}
 	});
-const connect = () =>
+const connect = Effect.acquireRelease(
 	Effect.promise(() =>
 		xchat.connect(settings, { fetch, webhook_url: 'https://hook.test/', receive: async () => {} })
-	);
+	),
+	(connection) => Effect.promise(async () => connection.close?.())
+);
 
 describe('XChat', () => {
+	it('reads the SDK feature flags from this worker', async () => {
+		await featureRead;
+		expect([...new Set(requests)]).toEqual(['GET /2/chat/features']);
+	});
 	it.live('decrypts and stores a message a person sent, with exact fields', () =>
 		Effect.gen(function* () {
 			yield* platformApi(answering());
@@ -593,7 +625,7 @@ describe('XChat', () => {
 								})
 				)
 			);
-			const connection = yield* connect();
+			const connection = yield* connect;
 			const read = yield* Effect.promise(() =>
 				required(connection.history)(conversation, '2026-09-15T00:00:00.000Z')
 			);
@@ -604,7 +636,6 @@ describe('XChat', () => {
 				['33', 'newest'],
 				['32', 'earlier']
 			]);
-			yield* Effect.promise(async () => connection.close?.());
 		})
 	);
 	it.live('a window with an event that cannot be proved is not whole', () =>
@@ -618,7 +649,7 @@ describe('XChat', () => {
 					}
 				])
 			);
-			const connection = yield* connect();
+			const connection = yield* connect;
 			const read = yield* Effect.promise(() =>
 				required(connection.history)(conversation, '2026-09-15T00:00:00.000Z')
 			);

@@ -14,6 +14,7 @@ import { NativeReadRow, TestWorkspace } from '../../fuselage-cli/src/test/index.
 import { program } from '../../fuselage-cli/src/test/guest.ts';
 import { manifest as base } from './write-fixture.ts';
 import { label, label_expression } from '@norbital-ai/store/label';
+import { inbox } from '../src/shell/inbox/data.ts';
 import { inboxRequests, inboxSql } from '../src/engine/approvals/inbox.ts';
 import { one_act } from './support/act-one.ts';
 import { teams_sql } from './support/teams.ts';
@@ -257,6 +258,28 @@ const fixture = Effect.gen(function* () {
 			});
 		});
 	return { t, requester, manager, finance, act, decide, row, request, face, search, notices };
+});
+
+layer(workspace, { excludeTestServices: true })('approval pagination', (it) => {
+	it.effect('finds an older approval behind 2,000 inaccessible requests with the same timestamp', () =>
+		Effect.gen(function* () {
+			const f = yield* fixture;
+			const approvals = yield* Approvals;
+			const { outcome } = yield* f.act('create', [{ name: 'Fare', amount: 50, manager: managerId }]);
+			if (outcome.kind !== 'pending_approval') throw new Error(JSON.stringify(outcome));
+			// The insert order breaks ties. None of these requests belongs to the original requester.
+			yield* f.t.db.write({
+				text: `INSERT INTO fus_approvals (id,state,step,collection,record,action,requestor,requestor_user,route,records,at)
+					SELECT uuidv7(),state,step,collection,record,action,'member:' || $2::text,$2,route,records,at
+					FROM fus_approvals CROSS JOIN generate_series(1,2000) WHERE id=$1::uuid`,
+				params: [outcome.request_id, financeId]
+			});
+			const visible = yield* approvals.list({}, f.requester, (refs) => Effect.succeed(refs.map(() => false)));
+			expect(visible.map((row) => row.id)).toEqual([outcome.request_id]);
+			const box = yield* inbox(f.t.db, f.requester);
+			expect(box.requests.map((row) => row.id)).toEqual([outcome.request_id]);
+		})
+	);
 });
 
 layer(workspace, { excludeTestServices: true })('approval snapshots and saves', (it) => {

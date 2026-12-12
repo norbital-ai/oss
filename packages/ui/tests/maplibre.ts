@@ -1,4 +1,4 @@
-// MapLibre at its boundary (its CDN load): happy-dom has no WebGL. Projection is linear (10px a degree) so marks land
+// MapLibre at its loader boundary (module, styles and worker): happy-dom has no WebGL. Projection is linear (10px a degree) so marks land
 // predictably. One fake for every file: files share a worker's module cache, so a second fake of the same module would
 // leave its file reading state the map never wrote to.
 type Style = {
@@ -80,4 +80,5 @@ export class Map {
 	};
 }
 export class NavigationControl {}
-export const setWorkerUrl = () => {};
+
+export const load_maplibre = () => Promise.resolve({ Map, NavigationControl });

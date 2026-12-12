@@ -8,7 +8,7 @@ import { cdp, page, userEvent } from 'vitest/browser';
 import { mount, unmount } from 'svelte';
 import Agent from '../src/shell/agent/Agent.svelte';
 import { create_fuselage } from '../src/page/fuselage.ts';
-import { QBody, type AgentConversation, type AgentRow } from '../src/protocol/schema.ts';
+import { AgentQuestion, QBody, type AgentConversation, type AgentRow } from '../src/protocol/schema.ts';
 import { shell_api } from '../src/shell/runtime.ts';
 import { message_outbox } from '../src/shell/agent/outbox.svelte.ts';
 import './support/shell.css';
@@ -604,7 +604,7 @@ it('opens at the live tail, stays latched, and detaches until Latest is pressed'
 it('keeps a long question bounded with one readable region and a reachable answer action', async () => {
 	const options = Array.from({ length: 28 }, (_, index) => `Choice ${index + 1}: ${'A considered alternative. '.repeat(5)}`);
 	await withPanel({ rows: [{ id: 'question-1', seq: 1, role: 'assistant', text: null, state: null, tag: 'reply', asked: true,
-		question: { question: 'Which option would you like?', options } }] }, async (host, { target }) => {
+		question: Schema.decodeUnknownSync(AgentQuestion)({ question: 'Which option would you like?', options }) }] }, async (host, { target }) => {
 		const send = page.getByRole('button', { name: 'Send answer', exact: true });
 		await expect.element(send).toBeVisible();
 		const card = target.querySelector<HTMLElement>('[data-question="question-1"]');
@@ -646,11 +646,10 @@ it('renders multi-question MCQ, MRQ, and free-text forms and submits structured 
 					asked: true,
 					question: {
 						question: 'Invite details needed',
-						options: [],
 						items: [
 							{ prompt: 'Email for Rep A', kind: 'text', placeholder: 'rep@example.com' },
 							{ prompt: 'Which team?', kind: 'single', options: ['Sales', 'Operations'] },
-							{ prompt: 'Which regions?', kind: 'multiple', options: ['SG', 'MY', 'CN'] }
+							{ prompt: 'Which regions?', kind: 'multiple', options: ['SG, East', 'MY', 'CN'] }
 						]
 					}
 				}
@@ -670,7 +669,7 @@ it('renders multi-question MCQ, MRQ, and free-text forms and submits structured 
 				callable: 'sys_message.post',
 				input: {
 					question: 'question-multi',
-					text: '1. Email for Rep A\nrep.a@example.com\n\n2. Which team?\nSales\n\n3. Which regions?\nSG, MY',
+					text: '1. Email for Rep A\nrep.a@example.com\n\n2. Which team?\nSales\n\n3. Which regions?\n["SG, East","MY"]',
 					now: true
 				}
 			});

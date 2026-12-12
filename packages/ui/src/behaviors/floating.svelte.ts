@@ -119,6 +119,7 @@ export function create_floating(options: FloatingOptions) {
 	type FloatingLayout = {
 		readonly x: number;
 		readonly y: number;
+		readonly bottom: number;
 		readonly side: FloatingSide;
 		readonly anchorWidth: number;
 		readonly availableWidth: number;
@@ -244,6 +245,7 @@ export function create_floating(options: FloatingOptions) {
 		layout = {
 			x: nextX,
 			y: nextY,
+			bottom: vh - nextY - height,
 			side,
 			anchorWidth,
 			availableWidth,
@@ -347,7 +349,9 @@ export function create_floating(options: FloatingOptions) {
 				layout.availableHeight > 0
 					? `--available-width:${layout.availableWidth}px;--available-height:${layout.availableHeight}px;`
 					: '';
-			return `position:fixed;left:${layout.x}px;top:${layout.y}px;z-index:50;--anchor-width:${layout.anchorWidth}px;${avail}--floating-origin-x:${layout.originX};--floating-origin-y:${layout.originY};`;
+			// Above an anchor, let CSS hold the adjacent edge throughout a disclosure animation.
+			const vertical = layout.side === 'top' ? `bottom:${layout.bottom}px` : `top:${layout.y}px`;
+			return `position:fixed;left:${layout.x}px;${vertical};z-index:50;--anchor-width:${layout.anchorWidth}px;${avail}--floating-origin-x:${layout.originX};--floating-origin-y:${layout.originY};`;
 		},
 		/** Sets a programmatic element or virtual `{ x, y }` / `DOMRect` anchor. */
 		set_anchor(next: FloatingAnchor | null) {

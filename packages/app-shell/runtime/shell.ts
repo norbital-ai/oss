@@ -8,8 +8,16 @@ import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { LocalNotifications } from '@capacitor/local-notifications';
-import { Cause, Effect, Exit, FiberSet, Option, Schema } from 'effect';
-import { backgroundLocation, installLocation, installLocationTransport } from './location.ts';
+import { Cause, Effect, Exit, FiberSet, Schema } from 'effect';
+import {
+	LocationDriver,
+	nativeLocation,
+	backgroundLocation,
+	installLocation,
+	installLocationTransport
+} from './location.ts';
+import { native } from './native.ts';
+import { NotificationDriver, notifications } from './notifications.ts';
 import { NorbitalShell } from './plugin.ts';
 
 /** Written by `norbital-app generate` around this bundle. */
@@ -29,43 +37,9 @@ const Registration = Schema.Struct({
 	environment: Schema.Literals(['development', 'production']),
 	teamId: Schema.String
 });
-const Extra = Schema.Struct({ path: Schema.optionalKey(Schema.String) });
-
-class ShellFailure extends Schema.TaggedError<ShellFailure>()('NorbitalShell.Failure', {
-	code: Schema.optionalKey(Schema.String),
-	message: Schema.String
-}) {}
 class DeviceFailure extends Schema.TaggedError<DeviceFailure>()('NorbitalShell.DeviceFailure', {
 	cause: Schema.Defect()
 }) {}
-const NativeFailure = Schema.Struct({
-	code: Schema.optionalKey(Schema.String),
-	message: Schema.optionalKey(Schema.String)
-});
-const native = <A>(work: () => Promise<A>) =>
-	Effect.tryPromise({
-		try: work,
-		catch: (cause) => {
-			const decoded = Schema.decodeUnknownOption(NativeFailure)(cause);
-			return new ShellFailure({
-				...(Option.isSome(decoded) && decoded.value.code !== undefined
-					? { code: decoded.value.code }
-					: {}),
-				message:
-					Option.isSome(decoded) && decoded.value.message !== undefined && decoded.value.message !== ''
-						? decoded.value.message
-						: 'The native app could not complete this operation.'
-			});
-		}
-	});
-
-type Access = 'granted' | 'prompt' | 'denied';
-const accessOf = (display: string): Access =>
-	display === 'granted' ? 'granted' : display === 'denied' ? 'denied' : 'prompt';
-/** A stable 31-bit notification id for a notice id. */
-const numericId = (id: string) =>
-	[...id].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) | 0, 7) & 0x7fffffff;
-
 /** A pinned app's workspace origin, or an unpinned app's host and its subdomains (same scheme and port). */
 const home = (url: URL, host: URL, workspace: URL | undefined) =>
 	workspace === undefined
@@ -109,30 +83,25 @@ const install = Effect.gen(function* () {
 	const previous = Object.getOwnPropertyDescriptor(window, 'fuselage_device');
 
 	if (shell.location !== undefined) {
-		yield* installLocation(shell.location.background);
+		yield* installLocation(shell.location.background).pipe(
+			Effect.provideService(LocationDriver, nativeLocation())
+		);
 		yield* installLocationTransport;
 	}
 
-	// One native listener; a tap that arrives before the shell subscribes waits for the first subscriber.
-	const opened = new Set<(path: string) => void>();
-	let pending: string | undefined;
-	if (shell.notifications)
-		yield* Effect.acquireRelease(
-			native(() =>
-				LocalNotifications.addListener('localNotificationActionPerformed', ({ notification }) => {
-					const extra = Schema.decodeUnknownOption(Extra)(notification.extra);
-					const path = extra._tag === 'Some' ? extra.value.path : undefined;
-					if (path === undefined) return;
-					if (opened.size === 0) pending = path;
-					else for (const listener of opened) listener(path);
+	const notices = shell.notifications
+		? yield* notifications(() => location.origin).pipe(
+				Effect.provideService(NotificationDriver, {
+					status: () => LocalNotifications.checkPermissions(),
+					request: () => LocalNotifications.requestPermissions(),
+					schedule: (notice) => LocalNotifications.schedule({ notifications: [notice] }),
+					subscribe: (tap) =>
+						LocalNotifications.addListener('localNotificationActionPerformed', ({ notification }) =>
+							tap(notification.extra)
+						)
 				})
-			),
-			(listener) =>
-				native(() => listener.remove()).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
-		);
-	const permission = native(() => LocalNotifications.checkPermissions()).pipe(
-		Effect.map((value) => accessOf(value.display))
-	);
+			)
+		: undefined;
 
 	Object.defineProperty(window, 'fuselage_device', {
 		value: Object.freeze({
@@ -155,49 +124,14 @@ const install = Effect.gen(function* () {
 								: {})
 						})
 					}),
-			...(shell.notifications
+			...(notices !== undefined
 				? {
 						notifications: Object.freeze({
-							status: () => run(permission),
-							request: () =>
-								run(
-									native(() => LocalNotifications.requestPermissions()).pipe(
-										Effect.map((value) => accessOf(value.display))
-									)
-								),
+							status: () => run(notices.status),
+							request: () => run(notices.request),
 							open_settings: () => run(backgroundLocation.openSettings),
-							show: (notice: { id: string; title: string; body: string | null; path: string }) =>
-								run(
-									permission.pipe(
-										Effect.flatMap((access) =>
-											access !== 'granted'
-												? Effect.void
-												: native(() =>
-														LocalNotifications.schedule({
-															notifications: [
-																{
-																	id: numericId(notice.id),
-																	title: notice.title,
-																	body: notice.body ?? '',
-																	extra: { path: notice.path }
-																}
-															]
-														})
-													).pipe(Effect.asVoid)
-										)
-									)
-								),
-							on_open: (listener: (path: string) => void) => {
-								opened.add(listener);
-								if (pending !== undefined) {
-									const path = pending;
-									pending = undefined;
-									listener(path);
-								}
-								return () => {
-									opened.delete(listener);
-								};
-							}
+							show: (notice: Parameters<typeof notices.show>[0]) => run(notices.show(notice)),
+							on_open: notices.on_open
 						}),
 						...(platform === 'ios'
 							? {
@@ -223,7 +157,9 @@ const install = Effect.gen(function* () {
 									notices: Object.freeze({
 										start: (options: { url: string }) =>
 											run(
-												native(() => NorbitalShell.startNotices({ url: options.url })).pipe(Effect.asVoid)
+												native(() => NorbitalShell.startNotices({ url: options.url })).pipe(
+													Effect.asVoid
+												)
 											),
 										stop: () => run(native(() => NorbitalShell.stopNotices()).pipe(Effect.asVoid))
 									})

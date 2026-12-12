@@ -40,6 +40,7 @@ A related-record grid with explicit child operations, original revisions and par
 	import Icon from '@iconify/svelte';
 	import { fork } from '../effect/index.js';
 	import { onDestroy, untrack } from 'svelte';
+	import { useSectionHeading } from '../form/section.svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { text_to_cells, watch as changes } from '../behaviors/index.js';
 	import { toast } from '../toast/toast.svelte.js';
@@ -82,6 +83,9 @@ A related-record grid with explicit child operations, original revisions and par
 	const contract = $derived(owner?.spec.children?.[relation]);
 	const identity = $derived(contract ?? kinds.catalog?.[of]?.children?.[relation]);
 	const model = $derived(identity?.model ?? '');
+	const section = useSectionHeading();
+	const heading = $derived(label(fuselage, of, relation, model === '' ? undefined : label(fuselage, model)));
+	const repeated = $derived(section?.title?.trim().toLowerCase() === heading.trim().toLowerCase());
 	const exposure = $derived(kinds.catalog?.[model]);
 	const strategy = $derived(
 		{
@@ -542,7 +546,7 @@ A related-record grid with explicit child operations, original revisions and par
 		}
 	}
 	function handleGridPaste(e: ClipboardEvent) {
-		if (!editing) return;
+		if (!editing || owner?.pending || e.defaultPrevented) return;
 		const raw = e.clipboardData?.getData('text/plain') ?? '';
 		if (raw === '') return;
 		const matrix = text_to_cells(raw);
@@ -553,7 +557,10 @@ A related-record grid with explicit child operations, original revisions and par
 		const tbody = tr?.parentElement;
 		if (!td || !tr || !tbody) return;
 		const startRow = [...tbody.children].indexOf(tr);
-		const visibleCols = (columns ?? fields).map((c) => (typeof c === 'string' ? c : c.field));
+		// The user may have reordered or hidden columns since the form was authored.
+		const visibleCols = [...tr.querySelectorAll(':scope > td[data-column-cell]')].map(
+			(cell) => cell.getAttribute('data-column-cell') ?? ''
+		);
 		const startField = td.getAttribute('data-column-cell') ?? '';
 		const startCol = visibleCols.indexOf(startField);
 		if (startRow < 0 || startCol < 0) return;
@@ -578,7 +585,11 @@ A related-record grid with explicit child operations, original revisions and par
 				const fieldName = visibleCols[startCol + dc];
 				const cellRaw = srcRow[dc];
 				if (fieldName === undefined || cellRaw === undefined) continue;
-				if (entry.form.locked(fieldName)) continue;
+				const field = entry.form.spec.fields.find((f) => f.name === fieldName);
+				if (
+					!field || field.readonly || entry.form.pending ||
+					!entry.form.readable(fieldName) || entry.form.locked(fieldName)
+				) continue;
 				const parsed = parseChildPasteCell(fieldName, cellRaw);
 				if (parsed.ok) {
 					entry.form.set(fieldName, parsed.value);
@@ -589,31 +600,6 @@ A related-record grid with explicit child operations, original revisions and par
 		if (applied > 0) {
 			const extra = appended > 0 ? ` (+${appended} new row${appended === 1 ? '' : 's'})` : '';
 			toast.success(`Pasted ${applied} cell${applied === 1 ? '' : 's'}${extra}`);
-		}
-	}
-	function handleGridKeydown(e: KeyboardEvent) {
-		if (!editing) return;
-		if (e.key !== 'Enter' && e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-		const target = e.target instanceof HTMLInputElement ? e.target : null;
-		if (target === null || target.getAttribute('aria-expanded') === 'true') return;
-		const td = target.closest('tbody td[data-column-cell]');
-		const tr = td?.closest('tbody tr');
-		const tbody = tr?.parentElement;
-		if (!td || !tr || !tbody) return;
-		const fieldName = td.getAttribute('data-column-cell');
-		if (!fieldName) return;
-		const dir = e.key === 'ArrowUp' || (e.key === 'Enter' && e.shiftKey) ? -1 : 1;
-		const rowsEls = [...tbody.children];
-		const idx = rowsEls.indexOf(tr);
-		const nextTr = rowsEls[idx + dir];
-		const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(fieldName) : fieldName.replaceAll('"', '\\"');
-		const nextInput = nextTr?.querySelector<HTMLInputElement>(
-			`td[data-column-cell="${escaped}"] input:not([disabled])`
-		);
-		if (nextInput !== null && nextInput !== undefined) {
-			e.preventDefault();
-			nextInput.focus({ preventScroll: true });
-			nextInput.select();
 		}
 	}
 	function remove(key: string, action: 'delete' | 'unlink') {
@@ -839,13 +825,15 @@ A related-record grid with explicit child operations, original revisions and par
 
 {#snippet table()}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div class="min-w-0" onpaste={handleGridPaste} onkeydown={handleGridKeydown}>
+	<div class="min-w-0" onpaste={handleGridPaste}>
 		<Table {ctx}
 			of={displayed}
 			layout="grid"
 			fit_content
+			controlled
+			embedded
 			toolbar={false}
-			row_trailing={save === 'parent' ? removeControl : undefined}
+			row_trailing={editing && save === 'parent' ? removeControl : undefined}
 			columns={[
 				...(columns ?? fields).map((column) =>
 					typeof column === 'string'
@@ -871,15 +859,13 @@ A related-record grid with explicit child operations, original revisions and par
 	</div>
 {/snippet}
 
-<section class="grid min-w-0 gap-3" data-child-grid={relation} data-save-scope={save}>
-	<div class="flex min-h-7 flex-wrap items-center justify-between gap-2">
-		<h3 class="font-medium">
-			{label(fuselage, of, relation, model === '' ? undefined : label(fuselage, model))}
-		</h3>
-		<div class="flex items-center gap-1.5">
+<section class="grid min-w-0 gap-1 md:gap-2" data-child-grid={relation} data-save-scope={save}>
+	<div class="flex min-h-7 flex-wrap items-center justify-between gap-2 has-[>h3.sr-only+div:empty]:hidden">
+		<h3 class={repeated ? 'sr-only' : 'min-w-0 text-sm font-semibold wrap-anywhere'}>{heading}</h3>
+		<div class="ml-auto flex max-w-full flex-wrap items-center gap-1.5">
 			{#if editing && allowCreate && strategy.create !== undefined}<Button
-					variant="outline"
-					class="h-7 gap-1 px-2 text-xs"
+					variant="ghost"
+					class="h-7 gap-1 px-2 text-xs pointer-coarse:text-xs"
 					disabled={save === 'parent' && owner?.pending === true}
 					onclick={add}
 				>
@@ -941,6 +927,7 @@ A related-record grid with explicit child operations, original revisions and par
 					}}
 				/><Button
 					variant="outline"
+					class="shrink-0"
 					disabled={typeof link !== 'string' ||
 						linkBusy ||
 						owner?.pending === true ||

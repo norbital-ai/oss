@@ -122,7 +122,7 @@ matching row" and clear; with nothing selected, the range.
 		{#if on_toggle_mode}
 			<Button
 				variant="link"
-				class="text-muted-foreground hover:text-foreground h-auto gap-1 px-0 text-xs @md:hidden"
+				class="text-muted-foreground hover:text-foreground ml-auto h-auto gap-1 px-0 text-xs @md:hidden"
 				onclick={() => on_toggle_mode(true)}
 				data-select-mode
 			>
@@ -132,7 +132,7 @@ matching row" and clear; with nothing selected, the range.
 		{/if}
 		<Button
 			variant="link"
-			class="text-muted-foreground hover:text-foreground h-auto px-0 text-xs"
+			class={on_toggle_mode ? 'text-muted-foreground hover:text-foreground hidden h-auto px-0 text-xs @md:inline-flex' : 'text-muted-foreground hover:text-foreground h-auto px-0 text-xs'}
 			onclick={() => on_page(true)}
 			aria-label={msg(text, 'table.selectPage')}
 			data-select-page

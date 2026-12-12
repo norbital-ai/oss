@@ -376,7 +376,7 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 <span hidden {@attach lifetime}></span>
 {#if showEdit || showDelete}
 	<span class="bg-border h-3 w-px shrink-0" aria-hidden="true"></span>
-	<span class="inline-flex items-center gap-1.5" data-bulk-actions>
+	<span class="inline-flex max-w-full flex-wrap items-center gap-1.5" data-bulk-actions>
 		{#if showEdit}
 			{#if canUpdate}
 				<Popover.Root

@@ -58,13 +58,18 @@ const manifest: EngineManifest = {
 			grants: { items: { outputs: { default: {} }, create: { verdict: true } } }
 		},
 		reviewer: { description: 'Reviews', grants: { items: { outputs: { default: {} } } } }
-	},
+	}
 };
 const guest = program(`export default {
  policy:{requester:{grants:{items:{create:{verdict:function*(_rows,ctx){return ctx.approve({ steps: [{ name: 'Review', teams: ['Reviewers'] }] });}}}}}}
 };`);
 
-type Call = { kind: 'read' | 'write' | 'transaction'; statements: number; heads: string[]; sql: readonly Sql[] };
+type Call = {
+	kind: 'read' | 'write' | 'transaction';
+	statements: number;
+	heads: string[];
+	sql: readonly Sql[];
+};
 const fixture = Effect.gen(function* () {
 	const calls: Call[] = [];
 	const inner = Context.get(yield* Layer.build(TestDb.layer(manifest)), TenantDb);
@@ -72,12 +77,22 @@ const fixture = Effect.gen(function* () {
 	const counted = TenantDb.typed({
 		read: (statements) =>
 			Effect.suspend(() => {
-				calls.push({ kind: 'read', statements: statements.length, heads: statements.map((s) => head(s.text)), sql: statements });
+				calls.push({
+					kind: 'read',
+					statements: statements.length,
+					heads: statements.map((s) => head(s.text)),
+					sql: statements
+				});
 				return inner.read(statements);
 			}),
 		write: (statement, lock) =>
 			Effect.suspend(() => {
-				calls.push({ kind: 'write', statements: 1, heads: [head(statement.text)], sql: [statement] });
+				calls.push({
+					kind: 'write',
+					statements: 1,
+					heads: [head(statement.text)],
+					sql: [statement]
+				});
 				return inner.write(statement, lock);
 			}),
 		transaction: (batch) =>
@@ -128,7 +143,11 @@ let tag = 0;
 const items = (n: number) =>
 	Array.from({ length: n }, () => {
 		const i = tag++;
-		return { name: `item ${i}`, note: 'n', parts: [{ label: `part ${i}a` }, { label: `part ${i}b` }] };
+		return {
+			name: `item ${i}`,
+			note: 'n',
+			parts: [{ label: `part ${i}a` }, { label: `part ${i}b` }]
+		};
 	});
 type Measured = { trips: number; reads: number; writeStatements: number; ms: number; log: Call[] };
 const Target = Schema.Struct({ id: Schema.String, revision: Schema.Number });
@@ -172,9 +191,16 @@ it.live('update of N rows costs what one row costs', () =>
 				Effect.gen(function* () {
 					const rows = items(n);
 					yield* f.admin.act(acts({ 'items.create': rows }));
-					const targets = yield* ids(f.admin, rows.map((r) => r.name));
+					const targets = yield* ids(
+						f.admin,
+						rows.map((r) => r.name)
+					);
 					return yield* f.measure(
-						f.admin.act(acts({ 'items.update': targets.map((target) => ({ target, set: { note: 'changed' } })) }))
+						f.admin.act(
+							acts({
+								'items.update': targets.map((target) => ({ target, set: { note: 'changed' } }))
+							})
+						)
 					);
 				})
 			);
@@ -189,8 +215,13 @@ it.live('delete of N rows (cascading their children) costs what one row costs', 
 				Effect.gen(function* () {
 					const rows = items(n);
 					yield* f.admin.act(acts({ 'items.create': rows }));
-					const targets = yield* ids(f.admin, rows.map((r) => r.name));
-					return yield* f.measure(f.admin.act(acts({ 'items.delete': targets.map((target) => ({ target })) })));
+					const targets = yield* ids(
+						f.admin,
+						rows.map((r) => r.name)
+					);
+					return yield* f.measure(
+						f.admin.act(acts({ 'items.delete': targets.map((target) => ({ target })) }))
+					);
 				})
 			);
 		})
@@ -203,11 +234,19 @@ it.live('import of N rows (half new, half matched) costs what one row costs', ()
 			yield* both('import', (n) =>
 				Effect.gen(function* () {
 					// N=1 is one matched and one new row, so both runs take the same import paths
-					const existing = items(Math.max(1, Math.floor(n / 2))).map(({ name }) => ({ name, note: 'old' }));
+					const existing = items(Math.max(1, Math.floor(n / 2))).map(({ name }) => ({
+						name,
+						note: 'old'
+					}));
 					yield* f.admin.act(acts({ 'items.create': existing }));
-					const fresh = items(Math.max(1, n - existing.length)).map(({ name }) => ({ name, note: 'new' }));
+					const fresh = items(Math.max(1, n - existing.length)).map(({ name }) => ({
+						name,
+						note: 'new'
+					}));
 					const rows: Json[] = [...existing.map((r) => ({ ...r, note: 'imported' })), ...fresh];
-					return yield* f.measure(f.admin.act(acts({ 'items.import': { rows, on_conflict: 'update' } })));
+					return yield* f.measure(
+						f.admin.act(acts({ 'items.import': { rows, on_conflict: 'update' } }))
+					);
 				})
 			);
 		})
@@ -226,7 +265,10 @@ it.live('a write routed to approval of N rows costs what one row costs', () =>
 					// the checkpoint holds every created row, written by the same statements
 					const held = yield* f.t.db.value(Schema.Number, {
 						text: 'SELECT jsonb_array_length(records)::int FROM fus_approvals WHERE id::text = $1',
-						params: [Schema.decodeUnknownSync(Schema.Struct({ request_id: Schema.String }))(m.answer).request_id]
+						params: [
+							Schema.decodeUnknownSync(Schema.Struct({ request_id: Schema.String }))(m.answer)
+								.request_id
+						]
 					});
 					expect(held).toBeGreaterThanOrEqual(n);
 					return m;
@@ -238,7 +280,10 @@ it.live('a write routed to approval of N rows costs what one row costs', () =>
 const bytes = (text: string) => Buffer.byteLength(text);
 /** The SQL text of the commit's write statements: what must not grow with the rows it carries. */
 const text = (log: readonly Call[]) =>
-	log.filter((c) => c.kind !== 'read').flatMap((c) => c.sql).reduce((n, s) => n + bytes(s.text), 0);
+	log
+		.filter((c) => c.kind !== 'read')
+		.flatMap((c) => c.sql)
+		.reduce((n, s) => n + bytes(s.text), 0);
 it.live('a bulk create is one write statement whose SQL text does not grow with its rows', () =>
 	Effect.scoped(
 		Effect.gen(function* () {
@@ -251,6 +296,175 @@ it.live('a bulk create is one write statement whose SQL text does not grow with 
 			expect(many.writeStatements).toBe(1);
 			expect(many.trips).toBe(one.trips);
 			expect(text(many.log)).toBe(text(one.log));
+		})
+	)
+);
+
+const Snapshot = Schema.Array(
+	Schema.Struct({
+		id: Schema.String,
+		revision: Schema.Number,
+		name: Schema.String,
+		note: Schema.String,
+		parts: Schema.Array(Schema.Struct({ label: Schema.String }))
+	})
+);
+
+it.live(
+	'seeded import, nested create, edit, conflict and delete sequences preserve the whole group',
+	() =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { t, admin } = yield* fixture;
+				const expected = new Map<string, { note: string; parts: string[] }>();
+				const snapshot = Effect.gen(function* () {
+					const page = (yield* admin.wire_query({
+						items: { fields: ['name', 'note', 'revision'], parts: { fields: ['label'] } }
+					})).items;
+					if (!page || !('rows' in page)) throw new Error('No items page');
+					return Schema.decodeUnknownSync(Snapshot)(page.rows);
+				});
+				const history = t.db.value(Schema.Number, {
+					text: "SELECT count(*)::int FROM fus_history WHERE collection IN ('items','parts')",
+					params: []
+				});
+				let current = yield* snapshot;
+				for (const seed of [4201, 9202, 11003]) {
+					let state = seed;
+					for (let step = 0; step < 24; step++) {
+						state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+						const name = 'k' + (state % 7),
+							note = 'v' + state;
+						const item = current.find((row) => row.name === name);
+						const op = (state >>> 8) % 6;
+						const trace = JSON.stringify({ seed, step, name, note, op });
+						if (op === 0 || (item && op === 1)) {
+							const before = yield* history;
+							const fresh = { name: 'new' + state, note };
+							const result = yield* Effect.flip(
+								item && op === 1
+									? admin.act(
+											acts({
+												'items.create': [fresh],
+												'items.update': [
+													{ target: { id: item.id, revision: item.revision + 1 }, set: { note } }
+												]
+											})
+										)
+									: admin.act(acts({ 'items.create': [fresh, fresh] }))
+							);
+							expect(['ActRefused', 'ActConflict'], trace).toContain(result._tag);
+							expect(yield* history, trace).toBe(before);
+							expect(yield* snapshot, trace).toEqual(current);
+						} else if (op === 2 || op === 3) {
+							const mode = op === 2 ? 'keep' : 'update';
+							yield* admin.act(
+								acts({ 'items.import': { rows: [{ name, note }], on_conflict: mode } })
+							);
+							if (!item || mode === 'update')
+								expected.set(name, { note, parts: expected.get(name)?.parts ?? [] });
+						} else if (!item) {
+							const parts = Array.from(
+								{ length: (state >>> 15) % 4 },
+								(_, index) => note + '-' + index
+							);
+							yield* admin.act(
+								acts({ 'items.create': [{ name, note, parts: parts.map((label) => ({ label })) }] })
+							);
+							expected.set(name, { note, parts });
+						} else {
+							const target = { id: item.id, revision: item.revision };
+							if (op === 4) {
+								yield* admin.act(acts({ 'items.delete': [{ target }] }));
+								expected.delete(name);
+							} else {
+								yield* admin.act(acts({ 'items.update': [{ target, set: { note } }] }));
+								expected.set(name, { note, parts: expected.get(name)?.parts ?? [] });
+							}
+						}
+						current = yield* snapshot;
+						expect(current.length, trace).toBe(expected.size);
+						expect(
+							new Map(
+								current.map((row) => [
+									row.name,
+									{ note: row.note, parts: row.parts.map((p) => p.label).sort() }
+								])
+							),
+							trace
+						).toEqual(expected);
+					}
+				}
+			})
+		)
+);
+
+// Count the work for each supported batch. A large import cannot silently drop its last
+// partial batch, and a constant number of trips cannot hide an empty or partial write.
+it.live('flat writes scale with batches and leave one history entry per row per verb', () =>
+	Effect.scoped(
+		Effect.gen(function* () {
+			const { t, admin, measure } = yield* fixture;
+			const baseline = new Map<string, number>();
+			const targets = (note: string) =>
+				t.db.rows(Target, {
+					text: 'SELECT id::text, revision FROM items WHERE note=$1',
+					params: [note]
+				});
+			let total = 0;
+			for (const size of [1, 50, 999, 1_000, 1_001, 10_000]) {
+				const work = new Map<string, number>();
+				const check = (verb: string, measured: Measured) => {
+					expect(measured.writeStatements, verb).toBe(1);
+					if (size === 1) baseline.set(verb, measured.trips);
+					expect(measured.trips, verb).toBe(baseline.get(verb));
+					work.set(verb, (work.get(verb) ?? 0) + measured.trips);
+				};
+				for (let offset = 0; offset < size; offset += 1_000) {
+					const count = Math.min(size - offset, 1_000);
+					const batch = Array.from({ length: count }, (_, i) => ({
+						name: 'row-' + (total + i),
+						note: 'new'
+					}));
+					check('create', yield* measure(admin.act(acts({ 'items.create': batch }))));
+					const created = yield* targets('new');
+					expect(created).toHaveLength(count);
+					check(
+						'update',
+						yield* measure(
+							admin.act(
+								acts({
+									'items.update': created.map((target) => ({ target, set: { note: 'changed' } }))
+								})
+							)
+						)
+					);
+					const changed = yield* targets('changed');
+					expect(changed).toHaveLength(count);
+					check(
+						'delete',
+						yield* measure(
+							admin.act(
+								acts({
+									'items.delete': changed.map((target) => ({ target }))
+								})
+							)
+						)
+					);
+					total += count;
+				}
+				expect(
+					yield* t.db.value(Schema.Number, { text: 'SELECT count(*)::int FROM items', params: [] })
+				).toBe(0);
+				expect(
+					yield* t.db.value(Schema.Number, {
+						text: "SELECT count(*)::int FROM fus_history WHERE collection='items'",
+						params: []
+					})
+				).toBe(total * 3);
+				for (const [verb, trips] of baseline)
+					expect(work.get(verb), verb).toBe(Math.ceil(size / 1_000) * trips);
+			}
 		})
 	)
 );

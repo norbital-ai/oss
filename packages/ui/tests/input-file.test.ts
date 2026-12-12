@@ -160,3 +160,60 @@ it.live('unmount clears copy feedback and ignores a pending clipboard completion
 		assert.equal(vi.getTimerCount(), 0, 'a late clipboard result must not create another timer');
 	})
 );
+
+it.live('touch copies a plain value without a second control or swallowing a selection', () =>
+	browser(async () => {
+		const { coarsePointer } = await import('../src/primitives/utils.js');
+		vi.spyOn(coarsePointer, 'current', 'get').mockReturnValue(true);
+		const copied = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+		const { default: CopyText } = await import('../src/primitives/copy-text/copy-text.svelte');
+		const target = document.body.appendChild(document.createElement('div'));
+		const app = mount(CopyText, { target, props: { text: 'PO-205' } });
+		mounted.push(async () => {
+			window.getSelection()?.removeAllRanges();
+			await unmount(app);
+			target.remove();
+		});
+		flushSync();
+		const button = element<HTMLButtonElement>(target, '[data-copy-value]');
+		assert.equal(target.querySelectorAll('button').length, 1);
+		assert.equal(button.getAttribute('aria-label'), 'Copy PO-205');
+		window.getSelection()?.selectAllChildren(button);
+		button.dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true }));
+		assert.equal(copied.mock.calls.length, 0);
+		window.getSelection()?.removeAllRanges();
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		button.click();
+		await vi.advanceTimersByTimeAsync(0);
+		flushSync();
+		assert.deepEqual(copied.mock.calls, [['PO-205']]);
+		assert.equal(element(target, '[aria-live=polite]').textContent, 'Copied');
+	})
+);
+
+it.live('touch keeps a rich value link separate from the copy action', () =>
+	browser(async () => {
+		const { coarsePointer } = await import('../src/primitives/utils.js');
+		vi.spyOn(coarsePointer, 'current', 'get').mockReturnValue(true);
+		const copied = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+		const { createRawSnippet } = await import('svelte');
+		const { default: CopyText } = await import('../src/primitives/copy-text/copy-text.svelte');
+		const target = document.body.appendChild(document.createElement('div'));
+		const children = createRawSnippet(() => ({
+			render: () => '<a href="#order">Open order</a>'
+		}));
+		const app = mount(CopyText, { target, props: { text: 'PO-205', children } });
+		mounted.push(async () => {
+			await unmount(app);
+			target.remove();
+		});
+		flushSync();
+		const link = element<HTMLAnchorElement>(target, 'a');
+		assert.equal(link.closest('button'), null);
+		link.addEventListener('click', (event) => event.preventDefault());
+		link.click();
+		assert.equal(copied.mock.calls.length, 0);
+		element<HTMLButtonElement>(target, 'button[aria-label="Copy"]').click();
+		assert.deepEqual(copied.mock.calls, [['PO-205']]);
+	})
+);

@@ -31,3 +31,11 @@ it('no authoring skill carries a code sample', () => {
 	);
 	expect(fenced).toEqual([]);
 });
+
+it('workspace authors receive the same UI flow review used by the realm', () => {
+	const file = 'references/ui-standard.md';
+	expect(PLATFORM_SKILLS['product-ux']?.files).toContain(file);
+	expect(platformFile('product-ux', file)).toContain('Desktop and phone acceptance');
+	for (const name of ['product-ux', 'workspace-eval', 'engineering'])
+		expect(PLATFORM_SKILLS[name]?.text).toContain(file);
+});

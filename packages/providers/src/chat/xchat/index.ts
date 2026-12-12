@@ -157,13 +157,15 @@ export const xchat: ChatPlatform<'history'> = {
 					return token;
 				}
 			});
-			await chat.unlock(settings['pin'] ?? '').catch((error: unknown) => {
+			try {
+				await chat.unlock(settings['pin'] ?? '');
+				chat.setIdentity({ userId: me, signingKeyVersion: version });
+				return chat;
+			} catch (error) {
 				chat.free();
 				throw error;
-			});
-			return chat;
+			}
 		});
-		crypto.setIdentity({ userId: me, signingKeyVersion: version });
 
 		const signers = async (users: readonly string[]) =>
 			(

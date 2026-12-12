@@ -273,12 +273,14 @@ it.live('a phone card is its title and three fields; the row opens the rest', ()
 						tax: '0.72'
 					}
 				],
-				['name', 'reference', 'date', 'partner', 'sku', 'net', 'tax'],
+				['name', 'reference', { field: 'date', label: 'Delivery date', card_label: 'Due' }, 'partner', 'sku', 'net', 'tax'],
 				(row) => opened.push(row)
 			)
 		);
 		const card = element<HTMLElement>(target, '[data-table-list] [data-row-card]');
 		assert.ok(textOf(card).includes('Customer'));
+		assert.equal(element(card, '.sr-only + [aria-hidden="true"]').textContent, 'Due');
+		assert.ok(textOf(card).includes('Delivery date'));
 		assert.equal(textOf(card).includes('Resin A'), false);
 		assert.equal(card.querySelector('summary, a, button'), null);
 		card.click();

@@ -139,7 +139,7 @@
 			class={cn(
 				compact ? 'size-8 rounded-md' : 'size-11 rounded-md',
 				// a phone's one line gives the icon's room to the lane
-				compact && actions !== undefined && '@max-sm:hidden',
+				compact && '@max-md:hidden',
 				scrim ? 'bg-background text-foreground ring-1 ring-border' : 'bg-muted text-foreground'
 			)}
 		>
@@ -149,7 +149,7 @@
 	{#if compact}
 		{#if title}
 			<h1
-				class={cn('min-w-0 truncate text-sm font-medium', scrim ? 'text-white' : 'text-foreground')}
+				class={cn('min-w-0 truncate text-base font-semibold', scrim ? 'text-white' : 'text-foreground')}
 			>
 				{title}
 			</h1>
@@ -165,9 +165,10 @@
 				>
 					<Icon name="lucide:info" class="size-4" />
 				</Popover.Trigger>
-				<Popover.Content align="start" max_width={288} class="p-3 text-sm"
-					>{description}</Popover.Content
-				>
+				<Popover.Content align="start" max_width={288} class="p-3 text-sm wrap-anywhere">
+					{#if title}<p class="mb-1 font-semibold">{title}</p>{/if}
+					{description}
+				</Popover.Content>
 			</Popover.Root>
 		{/if}
 	{:else if title || description}
@@ -223,10 +224,10 @@
 		<Inline
 			gap="sm"
 			justify="between"
-			class={cn('relative min-h-11 py-0.5', leading === undefined && 'pl-4 @sm:pl-6')}
+			class={cn('relative min-h-11 gap-0 py-0.5 @md:gap-2', leading === undefined && 'pl-4 @sm:pl-6')}
 		>
 			{#if leading}<Inline gap="none" class={cn(onScrim)}>{@render leading()}</Inline>{/if}
-			<Inline gap="xs" size="fill" class="min-w-24">{@render identity()}</Inline>
+			<Inline gap="xs" size="fill" class="min-w-0">{@render identity()}</Inline>
 			{#if actions}
 				<Popover.Root bind:open={scopeOpen}>
 					<Popover.Trigger

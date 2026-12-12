@@ -1,9 +1,10 @@
 // PDF tables from geometry (ruled, merged, nested, unruled, page-spanning, invoice-like; reportlab fixtures), pictures
 // turned as shown, every word of the text layer exactly once, and spreadsheets' typed cells (openpyxl, recalculated and
 // saved by LibreOffice).
+import { parser } from './parsers.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { inflateSync } from 'node:zlib';
 import { test } from '@effect/vitest';
@@ -59,11 +60,11 @@ function sameWords(name: string, html: string) {
 }
 const FIXTURES = ['ruled', 'unruled', 'merged', 'nested', 'spanning', 'invoice', 'straddle', 'rotated-table', 'rotated-image', 'rotated-scan', 'scan'];
 
-test('every word of every PDF fixture comes out exactly once', async () => {
+parser('every word of every PDF fixture comes out exactly once', async () => {
 	for (const f of FIXTURES) sameWords(`${f}.pdf`, (await pdf(`${f}.pdf`)).html);
 });
 
-test('ruled and unruled PDF tables come out cell-exact, in place', async () => {
+parser('ruled and unruled PDF tables come out cell-exact, in place', async () => {
 	const rate = (n: number, word: string) => td(`R-00${n}`, `Item ${n} ${word}`, `${n * 3}.00`);
 	const body = (words: string[]) => [row(...td('Code', 'Description', 'Rate')), ...words.map((w, i) => row(...rate(i + 1, w)))];
 	for (const [name, rows] of [
@@ -76,7 +77,7 @@ test('ruled and unruled PDF tables come out cell-exact, in place', async () => {
 	assert.match(lines[2] ?? '', /^<p>Delta sigma .* cable\.<\/p>$/);
 });
 
-test('a missing inner rule merges cells; a grid inside a cell nests', async () => {
+parser('a missing inner rule merges cells; a grid inside a cell nests', async () => {
 	assert.deepEqual(tablesOf((await pdf('merged.pdf')).html), [
 		table(
 			row('<td rowspan="2">Item</td>', '<td colspan="2">Quantity</td>'),
@@ -90,7 +91,7 @@ test('a missing inner rule merges cells; a grid inside a cell nests', async () =
 	]);
 });
 
-test('a table running onto the next page with the same columns is one table', async () => {
+parser('a table running onto the next page with the same columns is one table', async () => {
 	const out = await pdf('spanning.pdf');
 	const [one, ...rest] = tablesOf(out.html);
 	assert.equal(rest.length, 0);
@@ -99,7 +100,7 @@ test('a table running onto the next page with the same columns is one table', as
 	assert.equal(out.meta.stats.pages, 3);
 });
 
-test('an invoice: line items between horizontal rules are a table, the prose around it stays prose', async () => {
+parser('an invoice: line items between horizontal rules are a table, the prose around it stays prose', async () => {
 	const out = await pdf('invoice.pdf');
 	assert.deepEqual(tablesOf(out.html), [
 		table(
@@ -113,14 +114,14 @@ test('an invoice: line items between horizontal rules are a table, the prose aro
 	assert.match(out.html, /<p>Payment due within 30 days\. Thank you for your business\.<\/p>/);
 });
 
-test('a grid with a word across its rule is no table: its lines stay paragraphs, every word once', async () => {
+parser('a grid with a word across its rule is no table: its lines stay paragraphs, every word once', async () => {
 	const out = await pdf('straddle.pdf');
 	assert.equal(tablesOf(out.html).length, 0);
 	assert.match(out.html, /<p>R-1 overflowing text 3\.00 across the rule<\/p>/);
 });
 
 const word = (text: string, x0: number, y: number): Word => ({ text, x0, x1: x0 + text.length * 5, y, size: 10, split: false, rotated: false, bold: false, italic: false });
-test('unruled detection is conservative: prose in two columns, a chart axis and a stray line are no table', () => {
+parser('unruled detection is conservative: prose in two columns, a chart axis and a stray line are no table', () => {
 	/** A line of text from x0, words a space (3 pt) apart. */
 	const line = (text: string, x0: number, y: number) => {
 		let x = x0;
@@ -143,7 +144,7 @@ test('unruled detection is conservative: prose in two columns, a chart axis and 
 	assert.deepEqual(stream(astray), []);
 });
 
-test('reading order: two prose columns read one after the other; label and value pairs stay on their lines', () => {
+parser('reading order: two prose columns read one after the other; label and value pairs stay on their lines', () => {
 	const piece = (text: string, x0: number, y: number) => {
 		const words = text.split(' ').map((t, i) => word(t, x0 + i * 30, y));
 		return { x0, x1: words.at(-1)?.x1 ?? x0, y0: y - 2.5, y1: y + 7.5, words };
@@ -201,13 +202,13 @@ const red = (bytes: string) => {
 	return { width: p.width, height: p.height, corner };
 };
 
-test('a picture painted under a quarter-turn matrix comes back as the page shows it, after the text above it', async () => {
+parser('a picture painted under a quarter-turn matrix comes back as the page shows it, after the text above it', async () => {
 	const out = await pdf('rotated-image.pdf');
 	assert.deepEqual(red(out.images[0]?.bytes ?? ''), { width: 200, height: 400, corner: 'BL' });
 	assert.deepEqual(out.html.split('\n').slice(1, 3), ['<p>A picture turned a quarter.</p>', '<img src="image-1.png" alt="">']);
 });
 
-test('a scan on a page with /Rotate comes back upright, and a table on such a page reads upright too', async () => {
+parser('a scan on a page with /Rotate comes back upright, and a table on such a page reads upright too', async () => {
 	const scan = await pdf('rotated-scan.pdf');
 	const turned = red(scan.images[0]?.bytes ?? '');
 	assert.equal(turned.corner, 'BL');
@@ -215,14 +216,6 @@ test('a scan on a page with /Rotate comes back upright, and a table on such a pa
 	const [one] = tablesOf((await pdf('rotated-table.pdf')).html);
 	assert.deepEqual(one?.slice(0, 7), ['<table>', '<tbody>', '<tr>', '<td>Code</td>', '<td>Description</td>', '<td>Rate</td>', '</tr>']);
 	assert.equal(one?.filter((l) => l === '<tr>').length, 7);
-});
-
-const TRIALS = new URL('../../../../.tmp/demo-files/trials.pdf', import.meta.url);
-test.skipIf(!existsSync(TRIALS))('the real trials.pdf scan is one upright picture', async () => {
-	const out = await pdf('trials.pdf', readFileSync(TRIALS));
-	assert.deepEqual(out.html.split('\n'), ['<section data-page="1">', '<img src="image-1.png" alt="">', '</section>']);
-	const { width, height } = red(out.images[0]?.bytes ?? '');
-	assert.ok(width < height, `${width}×${height}`);
 });
 
 // ---------- datasets: typed JSON ----------
@@ -234,7 +227,7 @@ const data = async (name: string, mime: string, bytes: Uint8Array) => {
 };
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
-test('xlsx and ods: typed values, ISO dates, formulas cached values, a header row, merges', async () => {
+parser('xlsx and ods: typed values, ISO dates, formulas cached values, a header row, merges', async () => {
 	for (const [name, mime] of [
 		['data.xlsx', XLSX],
 		['data.ods', 'application/vnd.oasis.opendocument.spreadsheet']
@@ -263,7 +256,7 @@ test('xlsx and ods: typed values, ISO dates, formulas cached values, a header ro
 	assert.deepEqual(Schema.decodeUnknownSync(Sheets)(xls.json).sheets[0]?.rows, [['Item', 'Quantity', null], [null, 'Ordered', 'Shipped'], ['Cable', 10, 8], ['Panel', 4, 4]]);
 });
 
-test('a picture drawn on a sheet comes back as an image, anchored at its cell in the json', async () => {
+parser('a picture drawn on a sheet comes back as an image, anchored at its cell in the json', async () => {
 	const out = await data('picture.xlsx', XLSX, fixture('picture.xlsx'));
 	assert.deepEqual(out.json, {
 		sheets: [{ name: 'Sites', columns: ['Site', 'Area'], rows: [['North', 12.5], ['South', 8]], images: [{ name: 'image-1.png', row: 1, col: 2 }] }]

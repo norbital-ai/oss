@@ -17,6 +17,7 @@ import { hears, WorkspaceNotices } from '../src/engine/notifications/workspace.t
 import { Transport, WebRead, type TransportMessage } from '../src/engine/ports.ts';
 import { Callables, HostIdentity, Runs } from '../src/engine/services.ts';
 import { NoticeLink } from '../src/protocol/schema.ts';
+import { bulletin_api } from '../src/shell/bulletin/api.ts';
 import { shell_api } from '../src/shell/runtime.ts';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
 import { KitInvalid, TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
@@ -175,7 +176,7 @@ const post = (j: Jar, path: string, body: unknown) =>
 		})
 	);
 /** The shell's client as a member signed in by a code. */
-const signedIn = (email: string) =>
+const clients = (email: string) =>
 	Effect.gen(function* () {
 		const j: Jar = new Map();
 		yield* post(j, '/__fuselage/session/code', { address: email });
@@ -193,8 +194,10 @@ const signedIn = (email: string) =>
 					new Request(input instanceof Request ? input : new URL(String(input), ORIGIN), init)
 				).pipe(Effect.provideContext(services))
 			);
-		return shell_api(fetch, { base: ORIGIN });
+		return { shell: shell_api(fetch, { base: ORIGIN }), bulletin: bulletin_api(ORIGIN, false, fetch) };
 	});
+
+const signedIn = (email: string) => clients(email).pipe(Effect.map((c) => c.shell));
 
 const Told = Schema.Struct({
 	email: Schema.String,
@@ -540,6 +543,41 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 			yield* t.run_due();
 			expect(yield* hearers('Another fix waits on you')).toEqual(ADMINS);
 			expect(addressees()).toEqual(['Sms:+6591234567']);
+		})
+	);
+	it.effect('a host without Studio supports private tickets, public replies and manual resolution', () =>
+		Effect.gen(function* () {
+			const rep = yield* clients('rep@acme.com');
+			const boss = yield* clients('boss@acme.com');
+			yield* rep.shell.feedback('Check totals', [], '/app/ops/home');
+			const [ticket] = (yield* rep.bulletin.tickets()).tickets;
+			if (!ticket) throw new Error('Missing feedback');
+			expect(ticket.text).toBe('Check totals');
+			expect((yield* boss.bulletin.tickets()).tickets).toEqual([]);
+			expect(yield* Effect.isFailure(boss.bulletin.ticket(ticket.id))).toBe(true);
+			expect(yield* Effect.isFailure(rep.bulletin.improvements())).toBe(true);
+			expect(yield* Effect.isFailure(rep.bulletin.assignImprovement(ticket.id))).toBe(true);
+			yield* boss.bulletin.commentImprovement(ticket.id, 'Internal');
+			yield* boss.bulletin.replyImprovement(ticket.id, 'Which report?');
+			const detail = yield* rep.bulletin.ticket(ticket.id);
+			expect(detail.messages.map((msg) => msg.text)).toEqual(['Which report?']);
+			expect(detail.ticket.status).toBe('answered');
+			yield* rep.bulletin.replyTicket(ticket.id, 'Monthly report');
+			const done = yield* boss.bulletin.doneImprovement(ticket.id);
+			expect(done?.thread).toMatchObject({ status: 'done', conversation: null });
+			expect((yield* rep.shell.feedback_sent())[0]?.status).toBe('done');
+			expect(yield* Effect.isFailure(rep.bulletin.replyTicket(ticket.id, 'Too late'))).toBe(true);
+			const request = yield* rep.bulletin.createTicket({ text: 'New request' });
+			expect((yield* boss.bulletin.improvement(request.id)).thread.status).toBe('open');
+			const t = yield* TestWorkspace;
+			yield* saveAgentSettings(t.db, {
+				monthly: null, member: null, policies: {}, models: [], system1: null, system2: null,
+				system: { ...SYSTEM_AGENTS, monthly: 0 }
+			});
+			expect(yield* Effect.isFailure(boss.bulletin.assignImprovement(request.id))).toBe(true);
+			const refused = yield* boss.bulletin.improvement(request.id);
+			expect(refused.thread).toMatchObject({ status: 'open', conversation: null });
+			expect(refused.timeline).toEqual([]);
 		})
 	);
 });

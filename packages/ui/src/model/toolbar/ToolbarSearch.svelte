@@ -54,6 +54,8 @@ A toolbar search trigger and popover with a bound text value or a custom indexed
 		children
 	}: ToolbarSearchProps = $props();
 	let box = $state<HTMLInputElement>();
+	// Return to the toolbar on keyboard dismissal, but leave an outside tap in control of focus.
+	let dismissedOutside = false;
 	const searching = $derived(active ?? value !== '');
 </script>
 
@@ -69,7 +71,7 @@ A toolbar search trigger and popover with a bound text value or a custom indexed
 				class={searching ? 'bg-accent' : ''}
 				hint={label}
 				aria-label={label}
-				data-search-toggle><Glyph name="search" class="size-3.5" /></Button
+				data-search-toggle><Glyph name="search" class="size-3.5 pointer-coarse:size-[18px]" /></Button
 			>
 		{/snippet}
 	</Popover.Trigger>
@@ -81,7 +83,12 @@ A toolbar search trigger and popover with a bound text value or a custom indexed
 			panel_class
 		)}
 		data-search-panel
+		on_interact_outside={() => { dismissedOutside = true; }}
+		on_close_auto_focus={(event) => {
+			if (dismissedOutside) event.preventDefault();
+		}}
 		on_open_auto_focus={(event) => {
+			dismissedOutside = false;
 			if (on_open_auto_focus !== undefined) on_open_auto_focus(event);
 			else {
 				event.preventDefault();

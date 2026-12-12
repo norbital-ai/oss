@@ -3,6 +3,7 @@
 // custom widgets with identical keyboard navigation, ARIA, overflow, resizing, dismissal,
 // focus management, shortcuts, selection, pagination, clipboard, floating, portals, dates,
 // direct manipulation, canvas gestures, and live announcements.
+export { create_lane_pager } from './lane-pager.svelte.js';
 export {
 	create_disclosure,
 	type Disclosure,

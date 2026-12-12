@@ -87,11 +87,12 @@
 	{...rest}
 	class={cn(
 		'grid min-w-0 content-start',
-		dense ? 'gap-0 py-0.5' : 'gap-1.5',
+		dense ? 'relative gap-0 py-0.5' : 'gap-0 md:gap-1.5',
 		className
 	)}
 	data-readonly={readonly || undefined}
 	data-invalid={field.invalid ? true : undefined}
+	data-dense-control={dense || undefined}
 	data-field-dirty={dirty || undefined}
 	role={readonly ? 'group' : undefined}
 	aria-labelledby={readonly ? `${id}-label` : undefined}
@@ -113,7 +114,7 @@
 	}}
 >
 	{#if showHeader}
-		<div class="flex min-w-0 items-center gap-1">
+		<div class={cn('flex min-w-0 items-center gap-1', dense && 'pointer-events-none absolute end-0 top-1 z-10')}>
 			<svelte:element
 				this={readonly ? 'span' : 'label'}
 				id={`${id}-label`}
@@ -153,7 +154,7 @@
 			{@render children()}
 		</div>
 	{:else if !wide}
-		<div class="flex min-h-8 min-w-0 items-center [&>*]:min-w-0 [&>*:not([role=checkbox]):not([role=switch])]:flex-1">
+		<div data-field-body class="flex min-h-8 min-w-0 items-center [&>*]:min-w-0 [&>*:not([role=checkbox]):not([role=switch])]:flex-1">
 			{@render children()}
 		</div>
 	{:else}
