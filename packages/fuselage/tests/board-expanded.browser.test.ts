@@ -205,8 +205,14 @@ it('pages by one lane on a phone, preserving the card scroll and a direct picker
 			}
 			await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 		};
+		// A new touch during momentum stops the vertical fling. Start the
+		// horizontal gesture only once Chromium has finished scrolling the list.
+		const settled = new Promise<void>((resolve) => {
+			list.addEventListener('scrollend', () => resolve(), { once: true });
+		});
 		await swipe(0, -180);
-		await expect.poll(() => list.scrollTop > 0).toBe(true);
+		await settled;
+		expect(list.scrollTop).toBeGreaterThan(0);
 		expect(snapped('waiting')).toBe(true);
 		await swipe(-260, 0);
 		await expect.poll(() => snapped('active')).toBe(true);
