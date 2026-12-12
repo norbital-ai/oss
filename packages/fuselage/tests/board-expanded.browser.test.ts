@@ -181,10 +181,13 @@ it('pages by one lane on a phone, preserving the card scroll and a direct picker
 		await expect.element(page.getByText('waiting job 0', { exact: true })).toBeVisible();
 		const port = required(target.querySelector<HTMLElement>('[data-lane-reel]'));
 		const active = () => required(port.querySelector<HTMLElement>('[data-lane]:not([inert])'));
-		const snapped = (key: string) => {
-			const lane = active();
-			return lane.dataset['lane'] === JSON.stringify(key) &&
-				Math.abs(port.getBoundingClientRect().left - lane.getBoundingClientRect().left) <= 1;
+		const snapped = async (key: string) => {
+			const lane = required(Array.from(port.querySelectorAll<HTMLElement>('[data-lane]'))
+				.find((el) => el.dataset['lane'] === JSON.stringify(key)) ?? null);
+			// Wait for the physical snap and the active lane independently.
+			await expect.poll(() => Math.abs(port.getBoundingClientRect().left -
+				lane.getBoundingClientRect().left)).toBeLessThanOrEqual(1);
+			await expect.poll(() => active().dataset['lane']).toBe(JSON.stringify(key));
 		};
 		expect(getComputedStyle(port).scrollSnapType).toBe('x mandatory');
 		expect(getComputedStyle(active()).scrollSnapStop).toBe('always');
@@ -198,9 +201,12 @@ it('pages by one lane on a phone, preserving the card scroll and a direct picker
 			const x = (frame?.left ?? 0) + (box.left + box.width / 2 - dx / 2) * scale;
 			const y = (frame?.top ?? 0) + (box.top + box.height / 2 - dy / 2) * scale;
 			await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-			for (let i = 1; i <= 6; i++) {
+			// Pace the gesture on compositor frames. Back-to-back CDP calls
+			// otherwise simulate a different fling speed on each runner.
+			for (let i = 1; i <= 12; i++) {
+				await new Promise(requestAnimationFrame);
 				await client.send('Input.dispatchTouchEvent', {
-					type: 'touchMove', touchPoints: [{ x: x + dx * scale * i / 6, y: y + dy * scale * i / 6 }]
+					type: 'touchMove', touchPoints: [{ x: x + dx * scale * i / 12, y: y + dy * scale * i / 12 }]
 				});
 			}
 			await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
@@ -213,18 +219,18 @@ it('pages by one lane on a phone, preserving the card scroll and a direct picker
 		await swipe(0, -180);
 		await settled;
 		expect(list.scrollTop).toBeGreaterThan(0);
-		expect(snapped('waiting')).toBe(true);
+		await snapped('waiting');
 		await swipe(-260, 0);
-		await expect.poll(() => snapped('active')).toBe(true);
+		await snapped('active');
 		await expect.element(page.getByRole('combobox', { name: /Active/ })).toBeVisible();
 		await swipe(260, 0);
-		await expect.poll(() => snapped('waiting')).toBe(true);
+		await snapped('waiting');
 		expect(list.scrollTop).toBeGreaterThan(0);
 		await page.getByRole('combobox', { name: /Waiting/ }).click();
 		await page.getByRole('option', { name: /Done/ }).click();
-		await expect.poll(() => snapped('done')).toBe(true);
+		await snapped('done');
 		await page.viewport(320, 680);
-		await expect.poll(() => snapped('done')).toBe(true);
+		await snapped('done');
 		await page.viewport(1200, 700);
 		await expect.poll(() => port.querySelectorAll('[inert]').length).toBe(0);
 		expect(getComputedStyle(port).display).toBe('grid');

@@ -69,8 +69,8 @@ jobs:
       - name: Check packed archives
         run: bun run publication:check
 
-  # The suite is sharded across twelve runners, each on every core it has. Each shard is a twelfth of the suite,
-  # has its own log, and must finish inside the test budget.
+  # Keep browser gestures independent of the database scale tests. The two
+  # project filters partition the suite and each shard has the same time budget.
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -78,6 +78,13 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        include:
+          - { browser: true, shard: '1/6' }
+          - { browser: true, shard: '2/6' }
+          - { browser: true, shard: '3/6' }
+          - { browser: true, shard: '4/6' }
+          - { browser: true, shard: '5/6' }
+          - { browser: true, shard: '6/6' }
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -112,6 +119,7 @@ jobs:
       # `--with-deps`: that runs `apt-get`, which stalled every job to its timeout when the runner
       # could not reach Ubuntu's mirrors; the hosted image already carries Chromium's system libraries.
       - name: Cache Playwright Chromium
+        if: matrix.browser
         id: playwright
         uses: actions/cache@v6
         with:
@@ -119,7 +127,7 @@ jobs:
           key: playwright-chromium-${{ runner.os }}-${{ hashFiles('bun.lock') }}
 
       - name: Install Playwright Chromium
-        if: steps.playwright.outputs.cache-hit != 'true'
+        if: matrix.browser && steps.playwright.outputs.cache-hit != 'true'
         run: bunx playwright install chromium
 
       # A fresh test runner has no package build outputs; fuselage's source imports sibling packages.
@@ -128,4 +136,10 @@ jobs:
 
       - name: Test shard ${{ matrix.shard }}
         timeout-minutes: 4
-        run: bun run test --shard=${{ matrix.shard }}/12
+        if: ${{ !matrix.browser }}
+        run: bun run test --project='!*browser*' --shard=${{ matrix.shard }}/12
+
+      - name: Browser tests ${{ matrix.shard }}
+        timeout-minutes: 4
+        if: matrix.browser
+        run: bun run test --project='*browser*' --shard=${{ matrix.shard }}
