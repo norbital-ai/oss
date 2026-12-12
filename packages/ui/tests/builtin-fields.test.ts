@@ -111,7 +111,10 @@ test('a sender or recipient handle reads per transport: a WhatsApp number JID as
 test('a workspace custom field renders through its renderer, and a host entry of a built-in name wins', async () => {
 	const customFields: NonNullable<KindsHost['custom_fields']> = {
 		sign: { shape: { kind: 'text' }, renderer: async () => ({ default: Renderer }) },
-		phone: { shape: { kind: 'text', format: 'phone' }, renderer: async () => ({ default: Renderer }) }
+		phone: {
+			shape: { kind: 'text', format: 'phone' },
+			renderer: async () => ({ default: Renderer })
+		}
 	};
 	const own = await show({
 		part: 'show',
@@ -133,8 +136,25 @@ test('a form edits built-ins with their own editors: money with its currency aff
 	assert.ok(fee?.querySelector('input[inputmode=decimal]'));
 	assert.ok(fee?.textContent?.includes('SGD'));
 	const mobile = t.querySelector('[data-field=mobile]');
-	assert.equal(mobile?.querySelector<HTMLInputElement>('input[type=tel]')?.value, '9123 4567');
-	assert.ok(mobile?.querySelector('[aria-label="Country code"]')?.textContent?.includes('+65'));
+	assert.ok(mobile);
+	assert.ok(mobile.classList.contains('col-span-full'));
+	const frame = mobile.querySelector('[data-phone-input][data-slot="input-group"]');
+	const input = frame?.querySelector<HTMLInputElement>('input[type=tel]');
+	assert.ok(input);
+	assert.equal(input.value, '9123 4567');
+	assert.equal(input.placeholder, 'Phone number');
+	assert.ok(frame?.querySelector('[aria-label="Country code +65"]'));
+	input.value = '+86 138 0013 8000';
+	input.dispatchEvent(new Event('input', { bubbles: true }));
+	input.dispatchEvent(new Event('blur'));
+	await tick();
+	assert.equal(input.value, '138 0013 8000');
+	assert.ok(frame?.querySelector('[aria-label="Country code +86"]'));
+	input.value = '12';
+	input.dispatchEvent(new Event('input', { bubbles: true }));
+	input.dispatchEvent(new Event('blur'));
+	await tick();
+	assert.equal(frame?.getAttribute('data-invalid'), 'true');
 });
 
 test('readonly Show renders nested native decimals as copyable values without inputs', async () => {

@@ -185,7 +185,8 @@ export function inferKind(v: Value): Kind {
 /** Whether a value of this kind needs a whole row: structures, maps, code and long-form text. */
 export const wideKind = (kind: Kind): boolean =>
 	['object', 'record', 'union', 'json', 'custom', 'point'].includes(kind.kind) ||
-	(kind.kind === 'text' && (kind.format === 'cel' || kind.format === 'markdown'));
+	(kind.kind === 'text' &&
+		(kind.format === 'cel' || kind.format === 'markdown' || field_name(kind) === 'phone'));
 
 /** Named fields of a row as one line by kind (a record's title, a subtitle): `Q-1 · Jan 2, 2026 · On hold`; empties left out. */
 export function fields_text(

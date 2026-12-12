@@ -144,6 +144,7 @@ export const UI_TEXT = {
 	addImage: 'Add image',
 	slashCommands: 'Type / for commands…',
 	countryCode: 'Country code',
+	phoneNumber: 'Phone number',
 	invalidPhone: 'Enter a valid phone number',
 	currency: 'Currency',
 	mobileNumber: 'Mobile number',
