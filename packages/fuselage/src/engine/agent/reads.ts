@@ -7,7 +7,7 @@ import { readSnapshot, ReadSnapshots } from '../query/snapshot.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import type { EngineManifest } from '../manifest.ts';
 import { inboxRequests, inboxSql } from '../approvals/inbox.ts';
-import { INBOX_LIMIT, noticeRow, StoredNotice } from '../notifications/rows.ts';
+import { INBOX_LIMIT, noticeProjector, StoredNotice } from '../notifications/rows.ts';
 import {
 	CONVERSATIONS,
 	conversationRow,
@@ -121,7 +121,7 @@ FROM sys_conversation WHERE id = $1`,
 				return yield* FuselageError.make('forbidden', 'admission', 'No inbox for this member.');
 			const [rows, count, open] = yield* db.read([
 				{
-					text: `SELECT to_jsonb(n) AS r FROM (SELECT id, source, title, body, link, at, read_at FROM sys_notification WHERE member = $1
+					text: `SELECT to_jsonb(n) AS r FROM (SELECT id, source, title, body, link, recipient->'i18n' AS i18n, at, read_at FROM sys_notification WHERE member = $1
     ORDER BY at DESC, id COLLATE "C" DESC LIMIT ${INBOX_LIMIT}) n ORDER BY n.at DESC, n.id COLLATE "C" DESC`,
 					params: [read.member]
 				},
@@ -148,7 +148,7 @@ FROM sys_conversation WHERE id = $1`,
 				snapshots.set(JSON.stringify(read), snapshot);
 			}
 			return {
-				rows: decoded.map(noticeRow),
+				rows: decoded.map(noticeProjector(manifest.messages)),
 				unread: state.unread,
 				...(read.requests ? { requests: inboxRequests(open?.rows ?? [], reader.authority) } : {})
 			};

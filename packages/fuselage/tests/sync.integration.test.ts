@@ -579,6 +579,31 @@ describe('durable model sync', () => {
 				})
 			)
 	);
+	it.live('advances an opted-in observation after a successful quiet read, independently of row changes', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const contacts = manifest.exposures.contacts;
+			const crm = contacts?.syncs?.crm;
+			if (!contacts || !crm) throw new Error('Missing contact sync');
+			const f = yield* setupFor({ ...manifest, exposures: { contacts: {
+				...contacts, syncs: { crm: { ...crm, report_observation: true } }
+			} } }, source);
+			const observed = () => f.t.db.value(Schema.NullOr(Schema.String), {
+				text: "SELECT status -> 'observed' ->> 'contacts.sync.crm' FROM sys_integration WHERE id = 'crm'",
+				params: []
+			});
+			expect(yield* observed()).toBeNull();
+			f.page({ rows: [], cursor: 'one', more: false });
+			yield* f.t.syncs.read('contacts.sync.crm');
+			const first = f.t.clock.now();
+			expect(yield* observed()).toBe(first);
+			f.t.clock.advance('1h');
+			expect(yield* observed()).toBe(first);
+			f.t.count.reset();
+			yield* f.t.syncs.read('contacts.sync.crm');
+			expect(f.t.count.writes).toBe(1);
+			expect(yield* observed()).toBe(f.t.clock.now());
+		}))
+	);
 	it.live(
 		'a page with no rows and an unchanged cursor commits nothing, and health still shows the read',
 		() =>
@@ -1269,7 +1294,7 @@ describe('durable model sync', () => {
 						read: function* () { return { rows: [], cursor: null, more: false }; },
 						write: function* (changes) {
 							return changes.map(({ row }) =>
-								row.name === 'Refused' ? { id: row.id, failed: { kind: 'invalid', message: 'Not this one' } }
+								row.name === 'Refused' ? { id: row.id, failed: { kind: 'invalid', message: 'Not this one', i18n: { key: 'sync.denied', values: { ref: 'R1' } } } }
 								: row.name === 'Waits' ? { id: row.id, failed: { kind: 'upstream', message: 'Not yet' } }
 								: { id: row.id, $id: 'remote-' + row.name });
 						}
@@ -1277,6 +1302,10 @@ describe('durable model sync', () => {
 				);
 				yield* f.act('create', [{ name: 'Refused' }, { name: 'Waits' }, { name: 'Stands' }]);
 				yield* f.handler('sync.deliver');
+				const [receipt] = yield* f.t.db.rows(Schema.Struct({ i18n: NoticeI18n }), {
+					text: "SELECT recipient->'i18n' AS i18n FROM sys_notification WHERE body = 'Not this one'", params: []
+				});
+				expect(receipt?.i18n.body).toEqual({ key: 'sync.denied', values: { ref: 'R1' } });
 				// a refused create leaves, as one sent alone does
 				expect((yield* f.rows()).map((row) => row.name).sort()).toEqual(['Stands', 'Waits']);
 				expect(

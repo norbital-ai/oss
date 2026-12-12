@@ -250,9 +250,16 @@ const decode = <A>(schema: Schema.Codec<A, unknown>, body: unknown) =>
 	Schema.decodeUnknownEffect(schema)(body).pipe(
 		Effect.mapError(() => new ProtocolFailed({ message: 'The host returned an invalid answer.' }))
 	);
+// Keep the wire fallback for unknown keys. The page has the viewer's catalogue, including workspace overrides.
+function pageRefusal(outcome: Extract<ActOutcome, { kind: 'refused' }>, messages: FuselageConfig['messages']) {
+	const key = outcome.key;
+	if (key === undefined || typeof messages?.[key] !== 'string') return new ActRefused(outcome);
+	return new ActRefused({ ...outcome, message: message_text(messages, key, outcome.values) });
+}
 /** A held write and one past the person-wait (`running`, followed through `runs`) are answers; the rest fail. */
 function settled(
-	outcome: ActOutcome
+	outcome: ActOutcome,
+	messages: FuselageConfig['messages']
 ): Effect.Effect<
 	Extract<ActOutcome, { kind: 'committed' | 'pending_approval' | 'running' }>,
 	ActRefused | ActConflict | ActUnknown
@@ -263,7 +270,7 @@ function settled(
 		case 'running':
 			return Effect.succeed(outcome);
 		case 'refused':
-			return Effect.fail(new ActRefused(outcome));
+			return Effect.fail(pageRefusal(outcome, messages));
 		case 'conflict':
 			return Effect.fail(new ActConflict({ records: outcome.records }));
 		case 'unknown':
@@ -1315,6 +1322,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 					Effect.succeed({ kind: 'unknown' as const, invocation: key })
 				)
 			);
+		const settleAction = (outcome: ActOutcome) => settled(outcome, config.messages);
 		/** A queue admission commits exactly the receipt of the runs this client allocated; anything else is a failure. */
 		const admit = (
 			body: Readonly<Record<string, Json>>,
@@ -1324,7 +1332,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 			path?: string
 		) =>
 			send(body, key, undefined, undefined, path).pipe(
-				Effect.flatMap(settled),
+				Effect.flatMap(settleAction),
 				Effect.flatMap((outcome) =>
 					outcome.kind === 'committed'
 						? Effect.map(
@@ -1342,7 +1350,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 			callable: string,
 			input: Json,
 			options: { observed?: Readonly<Record<string, number>> } = {}
-		) => send({ callable, input }, uuid(), options.observed).pipe(Effect.flatMap(settled));
+		) => send({ callable, input }, uuid(), options.observed).pipe(Effect.flatMap(settleAction));
 		const act = (inputs: Readonly<Record<string, Json>>, options: { key?: string } = {}) =>
 			Effect.gen(function* () {
 				const initiatingFiber = yield* Effect.fiberId;
@@ -1363,7 +1371,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 				return yield* Effect.gen(function* () {
 					yield* repaintAll;
 					const outcome = yield* send({ acts }, key, undefined, initiatingFiber).pipe(
-						Effect.flatMap(settled)
+						Effect.flatMap(settleAction)
 					);
 					return outcome.kind === 'committed'
 						? { ...outcome, output: yield* declared(() => act_output(acts), outcome.output) }
@@ -1616,7 +1624,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 						});
 					const outcome = Schema.decodeUnknownOption(ActReply)(response.body);
 					if (Option.isSome(outcome) && outcome.value.outcome.kind === 'refused')
-						return yield* new ActRefused(outcome.value.outcome);
+						return yield* pageRefusal(outcome.value.outcome, config.messages);
 					const code = refusal_of_status(response.status);
 					if (code !== null && Option.isSome(refusal))
 						return yield* new ActRefused({ code, message: refusal.value.error.message });

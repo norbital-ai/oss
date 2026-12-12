@@ -811,13 +811,14 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 								.run([inbox], { as: 'caller', authority: rep }, b())
 								.pipe(Effect.map(([answer]) => answer));
 						expect(w.held.get('inbox')).toEqual({ rows: [], unread: 0 });
+						const i18n = {title: {key: 'Your change was refused'}, body: {key: 'sync.refusal.missing',values:{record:'A-17'}}};
 						// the one writer hands its inserted rows to the lane, as every writer's statement does
 						const c = new Chain();
 						noticeInsert(
 							c,
 							'n',
 							[
-								{ id: 'n1', to: [{ user: me }], title: 'To you', attachments: [] },
+								{ id: 'n1', to: [{ user: me }], title: 'To you', body: 'A-17: No match.', i18n, attachments: [] },
 								{ id: 'n2', to: [{ team: 'nobody' }], title: 'Nobody', attachments: [] }
 							],
 							NOW,
@@ -834,11 +835,12 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 						expect(count.reads).toBe(0);
 						expect(w.frames.at(-2)).toMatchObject({
 							view: 'inbox',
-							arrivals: [{ id: `n1:${me}` }]
+							arrivals: [{ id: `n1:${me}`, i18n }]
 						});
 						expect(Schema.decodeUnknownSync(Rows)(w.held.get('inbox')).rows).toMatchObject([
-							{ id: `n1:${me}`, title: 'To you', read: false }
+							{ id: `n1:${me}`, title: 'To you', i18n, read: false }
 						]);
+						expect(Schema.decodeUnknownSync(Rows)(w.held.get('inbox')).rows[0]).not.toHaveProperty('recipient');
 						expect(w.held.get('inbox')).toEqual(yield* fresh());
 						expect(w.held.get('inbox')).toMatchObject({ unread: 1 });
 						// markRead publishes the member's changed rows: `read` flips without a reload

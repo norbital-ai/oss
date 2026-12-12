@@ -11,7 +11,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 	export type ComboboxOption<V extends string = string> = {
 		value: V;
 		label: string;
-		/** Fixed trailing information, kept visible while a long label truncates (e.g. an available balance). */
+		/** Fixed trailing information, kept visible beside a long label (e.g. an available balance). */
 		suffix?: string;
 		description?: string;
 		icon?: string;
@@ -86,7 +86,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 </script>
 
 <script lang="ts" generics="V extends string = string, M extends boolean = false">
-	import Icon from '@iconify/svelte';
+	import Icon from '../icon/icon-wrapper.svelte';
 	import { tick } from 'svelte';
 	import { CONTROL_ICON, CONTROL_SIZE, SELECT_TRIGGER } from '../../kinds/classes.js';
 	import CopyText from '../copy-text/copy-text.svelte';
@@ -322,7 +322,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 							'text-muted-foreground'
 					)}
 				>
-					{#if current?.icon}<Icon icon={current.icon} class={CONTROL_ICON} />{/if}
+					{#if current?.icon}<Icon name={current.icon} class={CONTROL_ICON} />{/if}
 					<span class="min-w-0 flex-1 truncate"
 						>{(props.multiple ? multiLabel || undefined : current?.label) ??
 							display ??
@@ -335,7 +335,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 						>{/if}
 					{@render badge?.()}
 				</span>
-				<Icon icon="lucide:chevrons-up-down" class={CONTROL_ICON} />
+				<Icon name="lucide:chevrons-up-down" class={CONTROL_ICON} />
 			{/if}
 		</Popover.Trigger>
 		<Popover.Content
@@ -425,12 +425,12 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 									<span class="flex-1 text-muted-foreground">{t('none')}</span>
 								{:else}
 									{#if lead}{@render lead(row)}{:else if row.icon}<Icon
-											icon={row.icon}
+											name={row.icon}
 											class="size-4 shrink-0 text-muted-foreground"
 										/>{/if}
 									<span class="min-w-0 flex-1">
-										<span class="block truncate">{row.label}</span>
-										{#if row.description}<span class="block truncate text-xs text-muted-foreground"
+										<span class="block whitespace-normal wrap-anywhere">{row.label}</span>
+										{#if row.description}<span class="block whitespace-normal wrap-anywhere text-xs text-muted-foreground"
 												>{row.description}</span
 											>{/if}
 									</span>
@@ -444,11 +444,11 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 												'flex size-4 shrink-0 items-center justify-center rounded border',
 												selected && 'border-primary bg-primary text-primary-foreground'
 											)}
-											>{#if selected}<Icon icon="lucide:check" class="size-3" />{/if}</span
+											>{#if selected}<Icon name="lucide:check" class="size-3" />{/if}</span
 										>{:else if selected || row.suffix}<span
 											class="flex size-3.5 shrink-0 items-center justify-center"
 											aria-hidden="true"
-											>{#if selected}<Icon icon="lucide:check" class="size-3.5" />{/if}</span
+											>{#if selected}<Icon name="lucide:check" class="size-3.5" />{/if}</span
 										>{/if}
 								{/if}
 							</button>

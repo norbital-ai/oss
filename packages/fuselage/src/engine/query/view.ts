@@ -16,7 +16,7 @@ import { instantOrder, storedField, storedOrder } from '../db/stored.ts';
 import { syncs_of } from '../sync/index.ts';
 import { approvable } from '../approvals/lock.ts';
 import { conversationRow, ConversationListRow, CONVERSATIONS, isStaff, listed, Message, transcriptRow } from '../agent/schema.ts';
-import { INBOX_LIMIT, noticeRow, StoredNotice } from '../notifications/rows.ts';
+import { INBOX_LIMIT, noticeProjector, StoredNotice } from '../notifications/rows.ts';
 import { RunImageRow, listedImage } from '../runs/rows.ts';
 
 export type ViewRow = { readonly [field: string]: Json };
@@ -180,6 +180,7 @@ export class ViewCompiler {
 					return value;
 				} }] };
 			case 'inbox': {
+				const noticeRow = noticeProjector(this.manifest.messages);
 				const project = (row: RowData) => Option.map(Schema.decodeUnknownOption(StoredNotice)(row), noticeRow);
 				return { ...page({ model: read.model,
 				matches: (row) => row['member'] === read.member,

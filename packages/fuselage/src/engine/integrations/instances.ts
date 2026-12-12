@@ -412,7 +412,11 @@ export const writeStatus = (instance: string, patch: { readonly [key: string]: J
 		const c = new Chain(),
 			at = new Date(yield* Clock.currentTimeMillis).toISOString(),
 			p = c.p(patch),
-			merged = `coalesce(i.status, '{}'::jsonb) || ${p}::jsonb`;
+			base = `coalesce(i.status, '{}'::jsonb) || ${p}::jsonb`;
+		// Concurrent feeds own separate entries. Merge under the row lock and remove only the reset feed.
+		const merged = Predicate.isObject(patch.observed) && Object.keys(patch.observed).length > 0
+			? `${base} || jsonb_build_object('observed', jsonb_strip_nulls(coalesce(i.status -> 'observed', '{}'::jsonb) || (${p}::jsonb -> 'observed')))`
+			: base;
 		const since = `CASE WHEN ${p}::jsonb -> 'state' IS NOT NULL AND i.status -> 'state' IS DISTINCT FROM ${p}::jsonb -> 'state' THEN jsonb_build_object('since', ${c.p(at)}::text) ELSE '{}'::jsonb END`;
 		capturePiece(c,
 			'status',

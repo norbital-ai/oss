@@ -258,6 +258,7 @@ export const VIEW_ZH = {
 	'ui.view.noFields': '无匹配字段',
 	'ui.record.pending': '审批中',
 	'ui.view.noMatch': '没有符合搜索或筛选的记录',
+	'ui.table.showAll': '显示全部',
 	'ui.table.noMatchHint': '请更改搜索条件或清除筛选。',
 	'ui.view.clearAll': '全部清除',
 	'ui.view.empty': '暂无内容',

@@ -172,6 +172,7 @@ const MESSAGES = {
 	'table.new': 'New',
 	'table.next': 'Next',
 	'table.noMatch': 'No {what} match this search or filter',
+	'table.showAll': 'Show all',
 	'table.noMatchHint': 'Try a different search, or clear the filters.',
 	'table.none': 'No rows',
 	'table.noneHint': 'Create the first one to get started.',

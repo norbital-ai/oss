@@ -23,7 +23,7 @@ record; it is not a `<button>`, so a row's own controls inside keep their tap.
 		/** The card's title line. */
 		title?: Snippet;
 		/** The fields after the title, in order, each with its label. */
-		fields: readonly { readonly field: string; readonly label: string }[];
+		fields: readonly { readonly field: string; readonly label: string; readonly card_label?: string | undefined }[];
 		/** A field's value. */
 		value: Snippet<[string]>;
 		/** A press anywhere on the card (a link or control inside handles its own). */
@@ -56,7 +56,9 @@ record; it is not a `<button>`, so a row's own controls inside keep their tap.
 				{#each opens ? fields.slice(0, 3) : fields as c, idx (c.field)}
 					{#if idx > 0}<span class="text-content-tertiary select-none" aria-hidden="true">·</span>{/if}
 					<span class="inline-flex max-w-full min-w-0 items-baseline gap-1 whitespace-nowrap"
-						><span class="sr-only">{c.label}</span><span class="min-w-0 truncate"
+						><span class="sr-only">{c.label}</span>
+						{#if c.card_label}<span class="shrink-0 font-medium" aria-hidden="true">{c.card_label}</span>{/if}
+						<span class="min-w-0 truncate"
 							>{@render value(c.field)}</span
 						></span
 					>

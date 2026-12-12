@@ -161,7 +161,7 @@ it('single selection answers a scalar and closes', async () => {
 	await unmount(view);
 });
 
-it('keeps option suffixes separate from truncating labels and in the selected trigger', async () => {
+it('wraps long option labels while keeping suffixes separate and visible on the trigger', async () => {
 	const target = document.body.appendChild(document.createElement('div'));
 	const view = mount(Combobox, {
 		target,
@@ -185,7 +185,7 @@ it('keeps option suffixes separate from truncating labels and in the selected tr
 	trigger.click();
 	await settle();
 	const row = option('annual');
-	expect(row.querySelector('.truncate')?.textContent).toBe(
+	expect(row.querySelector('.whitespace-normal')?.textContent).toBe(
 		'Annual leave with a long descriptive name'
 	);
 	expect(

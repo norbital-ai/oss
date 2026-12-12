@@ -9,6 +9,7 @@ import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
 import { storedField, storedImageSql } from '../db/stored.ts';
 import { msg as messagePiece } from '../conversations/store.ts';
 import { catalog_of } from '../access/pred.ts';
+import { LocalizedMessagePayload } from '../../protocol/schema.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { is_transient, type EngineError } from '../errors.ts';
 import { Chain, GATED, noticeInsert } from '../write/sql.ts';
@@ -151,7 +152,11 @@ const Ack = Schema.NullOr(
 		$id: Schema.optionalKey(Schema.String),
 		$version: Schema.optionalKey(Schema.String),
 		/** This change alone was refused, or waits: the batch's others stand. */
-		failed: Schema.optionalKey(Schema.Struct({ kind: Schema.Literals(FACILITY_KINDS), message: Schema.String }))
+		failed: Schema.optionalKey(Schema.Struct({
+			kind: Schema.Literals(FACILITY_KINDS),
+			message: Schema.String,
+			i18n: Schema.optionalKey(LocalizedMessagePayload)
+		}))
 	})
 );
 const BatchWriteResult = Schema.Union([Schema.Undefined, Schema.Null, Schema.Array(Ack)]);
@@ -164,6 +169,7 @@ type DeliverySettlement = { readonly row: Outbox } & (
 			readonly status: 'dead' | 'skipped';
 			readonly message: string;
 			readonly notify?: false;
+			readonly i18n?: LocalizedMessagePayload | undefined;
 			/** The other side answered no; otherwise the change never reached it. */
 			readonly refused?: true;
 	  }
@@ -287,7 +293,8 @@ export function makeDeliver(e: SyncEngine) {
 				body: result.status === 'acked' ? IDENTITY_CONFLICT : result.message, link: { model: r.model, id: r.record },
 				i18n: {
 					title: { key: title },
-					...(result.status === 'acked' ? { body: { key: IDENTITY_CONFLICT } } : {})
+					...(result.status === 'acked' ? { body: { key: IDENTITY_CONFLICT } }
+						: result.i18n ? { body: result.i18n } : {})
 				},
 				once: `sync:${r.id}`, attachments: []
 			}], now, `EXISTS (SELECT 1 FROM settled WHERE id = ${c.p(r.id)}::uuid
@@ -325,7 +332,7 @@ export function makeDeliver(e: SyncEngine) {
 	 * commit: every record back to its last acknowledged revision, or none. `false` when any was edited locally since, met
 	 * a newer remote checkpoint, lost its claim, or its instance left: then nothing is rolled back.
 	 */
-	const refuse = Effect.fn('Syncs.rollbackWrites')(function* (rows: readonly Outbox[], message: string) {
+	const refuse = Effect.fn('Syncs.rollbackWrites')(function* (rows: readonly Outbox[], message: string, i18n?: LocalizedMessagePayload) {
 		const first = rows[0];
 		const sync = first === undefined ? undefined : syncs_of(m).get(first.sync);
 		if (first === undefined || sync === undefined || !sync.write) return false;
@@ -413,7 +420,7 @@ export function makeDeliver(e: SyncEngine) {
 								title: REFUSED,
 								body: message,
 								link: { model: r.model, id: r.record },
-								i18n: { title: { key: REFUSED } },
+								i18n: { title: { key: REFUSED }, ...(i18n ? { body: i18n } : {}) },
 								once: `sync:${r.id}`,
 								attachments: []
 							}]
@@ -512,13 +519,14 @@ export function makeDeliver(e: SyncEngine) {
 		const failGroup = Effect.fn('Syncs.failWriteGroup')(function* (
 			rows: readonly Outbox[],
 			inst: Instance,
-			error: EngineError
+			error: EngineError,
+			i18n?: LocalizedMessagePayload
 		) {
 			const sql = inst.definition.driver === 'sqlserver';
 			if (is_transient(error)) {
 				const now = yield* Clock.currentTimeMillis;
 				for (const r of rows)
-					if (!sql && r.attempts >= ATTEMPTS) pending.set(r.id, { row: r, status: 'dead', message: error.message });
+					if (!sql && r.attempts >= ATTEMPTS) pending.set(r.id, { row: r, status: 'dead', i18n, message: error.message });
 					else {
 						const delay = retryDelay(sql ? 1 : r.attempts, BACKOFF, 3_600_000, 0.9 + Math.random() * 0.2);
 						pending.set(r.id, { row: r, status: 'queued',
@@ -529,18 +537,18 @@ export function makeDeliver(e: SyncEngine) {
 			// a database keeps what was written here for a person to mend; a record deleted here has no one left to mend it
 			const undone = rows.filter((r) => !r.preserve_local && (!sql || (r.op === 'delete' && r.acked_revision !== null)));
 			for (const r of rows)
-				if (!undone.includes(r)) pending.set(r.id, { row: r, status: 'dead', message: error.message, refused: true });
+				if (!undone.includes(r)) pending.set(r.id, { row: r, status: 'dead', i18n, message: error.message, refused: true });
 			if (undone.length === 0) return;
 			// Earlier acknowledgements must be committed before a refusal plans its rollback.
 			yield* flush;
 			yield* gate.withPermit(Effect.gen(function* () {
 				const current = undone.flatMap((r) => owned.get(r.id) ?? []);
 				// a claim lost since leaves the rest to dead letter: never a partial rollback
-				if (current.length === undone.length && (yield* refuse(current, error.message)))
+				if (current.length === undone.length && (yield* refuse(current, error.message, i18n)))
 					for (const r of current) owned.delete(r.id);
 				else
 					for (const r of current)
-						pending.set(r.id, { row: r, status: 'dead', message: error.message, refused: true });
+						pending.set(r.id, { row: r, status: 'dead', i18n, message: error.message, refused: true });
 			}));
 		});
 		const attemptBatch = Effect.fn('Syncs.writeBatch')(function* (group: readonly Outbox[]) {
@@ -649,14 +657,14 @@ export function makeDeliver(e: SyncEngine) {
 				Effect.result
 			);
 			if (result._tag === 'Success') {
-				const failed: { readonly row: Outbox; readonly error: EngineError }[] = [];
+				const failed: { readonly row: Outbox; readonly error: EngineError; readonly i18n: LocalizedMessagePayload | undefined }[] = [];
 				for (const [i, r] of readyRows.entries()) {
 					const ack = result.success[i] ?? null;
 					if (ack?.failed === undefined) pending.set(r.id, { row: r, status: 'acked', result: ack });
-					else failed.push({ row: r, error: FuselageError.make('guest_error', 'guest', ack.failed.message, ack.failed) });
+					else failed.push({ row: r, i18n: ack.failed.i18n, error: FuselageError.make('guest_error', 'guest', ack.failed.message, ack.failed) });
 				}
-				for (const { row, error } of failed)
-					yield* failGroup(yield* admitted([row], s.definition), inst, error);
+				for (const { row, error, i18n } of failed)
+					yield* failGroup(yield* admitted([row], s.definition), inst, error, i18n);
 				return;
 			}
 			yield* failGroup(yield* admitted(readyRows, s.definition), inst, result.failure);

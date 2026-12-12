@@ -100,6 +100,7 @@ import {
 } from '../engine/identity/session.ts';
 import { FUSELAGE, HEADERS, PATHS, SW, base_path, canonical_path, under } from '../protocol/wire.ts';
 import { inbox, inboxOf, inboxReads } from './inbox/data.ts';
+import { syncNoticeReader } from '../engine/notifications/rows.ts';
 import { instance_messages } from './integration/messages.ts';
 import { runList, visible_run_names } from '../engine/runs/rows.ts';
 import { outputFiles } from '../engine/runs/output-files.ts';
@@ -434,6 +435,7 @@ const makeShell = Effect.gen(function* () {
 		logs = yield* Logs,
 		audit = yield* Audit,
 		grants = yield* RenderGrants;
+	const readNotice = syncNoticeReader(m.messages);
 	const reads = yield* Reads;
 	/** What a request leaves behind without waiting for it. */
 	const background = yield* FiberSet.make();
@@ -961,7 +963,7 @@ WHERE u.id = $1`,
 		const deliverablePhone =
 			memberRow?.phone != null && isDeliverablePhone(memberRow.phone) ? memberRow.phone : null;
 		ws = { ...ws, name: memberRow?.workspace_name ?? ws.name };
-		const box = s.inbox ? yield* inboxOf(auth, inboxRows) : null;
+		const box = s.inbox ? yield* inboxOf(auth, inboxRows, readNotice) : null;
 		const runtimeEnvoys = envoys === undefined ? [] : yield* activeEnvoysOf(envoys);
 		const b: ShellBoot = {
 			...(yield* bootFor(m, ws, auth, c.studio !== undefined, visibility ? yield* memberNav(auth) : undefined)),
@@ -1711,7 +1713,7 @@ WHERE u.id = $1`,
 			}
 			case 'GET /inbox':
 				return s.inbox
-					? json({ value: yield* inbox(h.db, auth) })
+					? json({ value: yield* inbox(h.db, auth, readNotice) })
 					: refused('forbidden', 'No inbox for this member.', 403);
 			case 'GET /runs': {
 				// the Runs surface is staff's; a holder of an automation (external included) reads its runs through `fuselage.runs`

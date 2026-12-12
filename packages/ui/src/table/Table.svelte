@@ -49,6 +49,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		kind?: Kind;
 		/** The header text. Default: the field's catalogue label, else the humanized name. */
 		label?: string;
+		/** A visible short label or unit beside the value in a phone card. The full label remains accessible. */
+		card_label?: string;
 		/** A tooltip on the header. */
 		description?: string;
 		/** The initial width in pixels; the viewer may resize it, and the layout remembers their width. */
@@ -3175,6 +3177,14 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 			{notice.message}
 		</p>{/if}
 
+	{#snippet newRow()}
+		{#if canNew}
+			<Button onclick={() => typeof tb.new === 'function' ? tb.new() : open_record(model, 'new', contexts)}>
+				<Glyph name="plus" />{msg(text, 'table.new')}
+			</Button>
+		{/if}
+	{/snippet}
+
 	{#snippet content(rows: readonly ReadRow[])}
 		{#if rows.length === 0}
 			{#if empty}
@@ -3194,15 +3204,18 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 							})}
 							hint={msg(text, 'table.noMatchHint')}
 						>
-							<Button
-								variant="outline"
-								onclick={() => {
-									vs.clear();
-									qText = '';
-								}}
-							>
-								{msg(text, 'view.clearAll')}
-							</Button>
+							<div class="flex flex-wrap justify-center gap-2">
+								{@render newRow()}
+								<Button
+									variant="outline"
+									onclick={() => {
+										vs.clear();
+										qText = '';
+									}}
+								>
+									{msg(text, 'table.showAll')}
+								</Button>
+							</div>
 						</EmptyState>
 					{:else}
 						<EmptyState
@@ -3210,12 +3223,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 							title={msg(text, 'table.empty', { what })}
 							hint={canNew ? msg(text, 'table.noneHint') : msg(text, 'table.emptyHint')}
 						>
-							{#if canNew}<Button
-									onclick={() =>
-										typeof tb.new === 'function' ? tb.new() : open_record(model, 'new', contexts)}
-								>
-									<Glyph name="plus" />{msg(text, 'table.new')}
-								</Button>{/if}
+							{@render newRow()}
 						</EmptyState>
 					{/if}
 				</div>
@@ -4452,7 +4460,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 								<RowCard
 									{opens}
 									selected={isSelected}
-									fields={fields.map((c) => ({ field: c.field, label: colLabel(c) }))}
+									fields={fields.map((c) => ({ field: c.field, label: colLabel(c), card_label: c.card_label }))}
 									on_press={(e) => rowPress(e, row)}
 									on_open={() => open(row)}
 								>

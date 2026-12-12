@@ -1,3 +1,5 @@
+import { syncNoticeReader } from '../src/engine/notifications/rows.ts';
+import { renderNoticeForLocale } from '../src/engine/notifications/i18n.ts';
 import { describe, expect, it } from 'vitest';
 import { groupNotices, hasNoticeUrl, noticeAge, noticeSegments } from '../src/shell/notices.ts';
 import { notice_path, notice_target, notice_url } from '../src/protocol/wire.ts';
@@ -16,6 +18,21 @@ const notice = (id: string, fields: Partial<NoticeRow> = {}): NoticeRow => ({
 const order = { model: 'orders', id: '1' };
 
 describe('the bell’s lines', () => {
+	it('recovers only known old sync messages, preserving references and authored text', () => {
+		const messages = { 'sync.refusal.missing': '{record}: No match.' };
+		const read = syncNoticeReader(messages);
+		const old = notice('sync:1:member', { title: 'Your change was refused', body: 'A-17: No match.' });
+		const updated = read(old);
+		expect(renderNoticeForLocale({
+			workspace: { locale: 'en' }, messages,
+			locales: { zh: { 'sync.refusal.missing': '{record}：没有匹配项。' } }
+		}, 'zh-CN', updated, updated.i18n)).toEqual({ title: '您的修改被拒绝', body: 'A-17：没有匹配项。' });
+		expect(read(updated)).toBe(updated);
+		const ordinary = { ...old, id: 'app:2' };
+		expect(read(ordinary)).toBe(ordinary);
+		expect(read({ ...old, body: 'A-17: Unknown.' }).i18n?.body).toBeUndefined();
+		expect(read({ ...old, i18n: { body: { key: 'authored' } } }).i18n?.body?.key).toBe('authored');
+	});
 	it('keep the order they came in, each naming who speaks, the platform or the workspace’s apps', () => {
 		const groups = groupNotices([
 			notice('merged', { source: 'workspace', link: order }),

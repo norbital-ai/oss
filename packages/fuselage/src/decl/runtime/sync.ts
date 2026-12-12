@@ -5,7 +5,7 @@
 // the inbox, id map, version guard, outbox, retries, rate, rollback and health. Bodies are typed from the generated
 // names, so `S` (the sync's name) finds the sync's own data (`with`, `schema`, `context`) in them.
 import { attached, type Body, type GeneratorBody } from '../body.ts';
-import type { BodyReturn, Clock, Eff, Refuse, SnapshotQuery, WorkspaceQuery } from '../ctx.ts';
+import type { BodyReturn, Clock, Eff, LocalizedMessage, Refuse, SnapshotQuery, WorkspaceQuery } from '../ctx.ts';
 import type { ReadFailed } from '../errors/read.ts';
 import type { ConvertSource, FacilityFailure, Unavailable } from '@norbital-ai/host-api';
 import type { Checked, Exact, InputFields, InputOf, ValidInputs } from '../fields.ts';
@@ -254,11 +254,10 @@ export type RemoteReadInput<D = IntegrationName> = D extends unknown ? {
  * One page a remote `read` returns. Its rows and its cursor commit in one statement. `more` reads on in the same run;
  * `snapshot: 'begin'` … `'end'` brackets a full listing, after which the rows it did not see are deleted; `retained:
  * false` (the source lost its history) starts a fresh snapshot; `health` sets the sync's health (lag, retention risk).
- * A page with no rows and an unchanged cursor commits nothing, and its slot records no run, so a quiet source leaves
- * the database asleep (see `local_unchanged`). A read that confirms its rows unchanged writes nothing to say so: while
- * its instance is active and the sync is absent from `sys_integration.status.failing` (`{ '<model>.sync.<sync>':
- * since }`, written only when a sync starts or stops failing), what it last committed is current as of its latest
- * slot; once listed there, it is at most `since` old. Judge a snapshot's freshness by that, not a stamp on each row. Rows apply
+ * An unchanged empty page writes no business rows. Set `report_observation` if a consumer needs proof of freshness.
+ * The observation is the oldest completed read across the configured partitions, including successful empty reads.
+ * Until it exists, freshness is unknown. `status.failing` records when a failure began, independently of that time.
+ * A connected instance alone cannot prove a scheduled read ran. Rows apply
  * through the ordinary write path: a locked row refuses an incoming delete or an unexempted change, failing the page,
  * which retries like any failed read.
  */
@@ -287,11 +286,12 @@ export type SyncChange<M, D = IntegrationName> = {
 /**
  * Acknowledges a replica in a batched `sync.write`: keyed by `id` or positional; `null` skips a local-only edit. `failed`
  * says this change alone was refused (`kind: 'invalid'`) or is to be sent again (`'upstream'`): it is rolled back or
- * retried as if sent alone, and the batch's other changes stand.
+ * retried as if sent alone, and the batch's other changes stand. Supply `failed.i18n: msg(key, values)` for a
+ * translated inbox reason. Keep `message` readable for logs and for clients without the catalogue.
  */
 export type SyncWriteAck<M = string> =
 	| { readonly id: Id<M & string>; readonly $id?: string; readonly $version?: string }
-	| { readonly id: Id<M & string>; readonly failed: Pick<FacilityFailure, 'kind' | 'message'> }
+	| { readonly id: Id<M & string>; readonly failed: Pick<FacilityFailure, 'kind' | 'message'> & { readonly i18n?: LocalizedMessage } }
 	| { readonly id?: Id<M & string>; readonly $id: string; readonly $version?: string }
 	| null;
 /**
@@ -379,6 +379,11 @@ export type RemoteSync<M, S extends string = string, X = SyncData<M, S>, D = Def
 	 */
 	every?: Duration;
 	partitions?: string;
+	/**
+	 * Persist the last fully observed read in `sys_integration.status.observed['<model>.sync.<sync>']`.
+	 * A quiet successful poll costs one status update. The default leaves quiet reads write-free.
+	 */
+	report_observation?: boolean;
 	/** Outbound `write` batch size (`1..500`, default `100`). */
 	batch?: number;
 	read?: (input: RemoteReadInput<D>, ctx: SyncReadCtx<D>) => BodyReturn<RemoteReadResult<M>>;
@@ -397,6 +402,7 @@ interface SyncFor<X> {
 	context?: Inputs<X, 'context'>;
 	every?: Duration;
 	partitions?: string;
+	report_observation?: boolean;
 	batch?: number;
 	policies?: NonEmpty<PolicyName>;
 	read?: unknown;
@@ -410,6 +416,7 @@ export type SyncLiteral = {
 	context?: InputFields;
 	every?: string;
 	partitions?: string;
+	report_observation?: boolean;
 	batch?: number;
 	policies?: readonly string[];
 	read?: GeneratorBody;

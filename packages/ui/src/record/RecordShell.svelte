@@ -686,6 +686,9 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	const aroundName = getContext<((text: string | null) => void) | undefined>(NAME);
 	// a page-level record (no sheet around it) frames itself the way a sheet does: an eyebrow row, then the heading the
 	// framed shell claims beside the owner's toggles
+	// In a nested phone drawer, size containment on the whole create frame can suppress
+	// the footer's layout. Scope responsive form fields to the scrolling body instead.
+	const sheetCreate = $derived(mode === 'create' && aroundSheet !== undefined);
 	const page = framed && aroundSheet === undefined && toChrome === undefined;
 	let pageHead = $state<Snippet | null>(null);
 	let pageEyebrow = $state<string | null>(null);
@@ -1957,7 +1960,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 
 {#if framed}
 	<article
-		class="@container flex h-full min-h-0 min-w-0 flex-col gap-3 overflow-hidden"
+		class={['flex h-full min-h-0 min-w-0 flex-col gap-3 overflow-hidden', !sheetCreate && '@container']}
 		data-view="record"
 		use:contentMotion
 		data-model={of}
@@ -1986,7 +1989,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		<!-- Disable historical record actions while keeping approval decisions in the footer independent. -->
 		<fieldset
 			disabled={viewing !== null || shownPast !== null}
-			class="m-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto border-0 p-0"
+			class={['m-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto border-0 p-0', sheetCreate && '@container']}
 			data-record-main
 		>
 			{#if permissionError}<Alert variant="destructive" role="alert">{permissionError}</Alert>{/if}

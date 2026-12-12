@@ -1139,10 +1139,10 @@ function syncRules({ m, at }: RuleContext): void {
 			if (sync.with === 'file') {
 				if (sync.policies !== undefined)
 					bad('file', "a file's rows enter as the member importing; policies are a remote sync's");
-				if (sync.every !== undefined || sync.partitions !== undefined || sync.batch !== undefined)
+				if (sync.every !== undefined || sync.partitions !== undefined || sync.report_observation !== undefined || sync.batch !== undefined)
 					bad(
 						'file',
-						"a file sync runs on upload and export; every, partitions and batch are a remote sync's"
+						"a file sync runs on upload and export; every, partitions, report_observation and batch are remote options"
 					);
 				for (const p of sync.parser ?? [])
 					if (typeof p === 'string') {
@@ -1191,6 +1191,8 @@ function syncRules({ m, at }: RuleContext): void {
 						bad('every', `'${sync.every}' is below the minimum sync cadence ('5min')`);
 				}
 			}
+			if (sync.report_observation && !sync.read)
+				bad('report_observation', 'Only a sync with a read can report a successful observation.');
 			if (sync.partitions !== undefined && d.configuration?.[sync.partitions] === undefined)
 				bad('partitions', `'${sync.partitions}' is no configuration field of '${sync.with}'`);
 			if (

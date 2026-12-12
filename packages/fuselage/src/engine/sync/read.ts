@@ -50,7 +50,7 @@ const HealthSchema = Schema.Struct({
 	/** On `sys_sync` alone: the slots this read has failed in a row, and when the next one may read again. */
 	failures: Schema.optionalKey(Schema.Number),
 	retry_at: Schema.optionalKey(Schema.String),
-	/** When this read began failing: what it last read is at most this old (`sys_integration.status.failing`). */
+	/** When this read began failing, independent of its last successful observation (`sys_integration.status.failing`). */
 	since: Schema.optionalKey(Schema.String)
 });
 type Health = typeof HealthSchema.Type;
@@ -817,7 +817,7 @@ export function makeRead(e: SyncEngine) {
 			done = false;
 		const finished = () => {
 			localWrites.set(key, writes);
-			return { state, pages: wrote };
+			return { state, pages: wrote, complete: true };
 		};
 		/** The rest of this read goes on in a run of its own. */
 		const continued = () =>
@@ -825,7 +825,7 @@ export function makeRead(e: SyncEngine) {
 				enqueue_read(s.name, { instance: x.inst.id, partition }, {
 					cause: 'continue', key: JSON.stringify(['sync:continue', s.name, x.inst.id, partition, state.version])
 				}),
-				{ state, pages: wrote }
+				{ state, pages: wrote, complete: false }
 			);
 		for (;;) {
 			if (state.phase !== 'reconcile' && done) return finished();
@@ -900,12 +900,12 @@ export function makeRead(e: SyncEngine) {
 	});
 	const settle = Effect.fn('Syncs.settle')(function* (
 		inst: Instance,
-		healths: ReadonlyMap<string, Health | null>
+		healths: ReadonlyMap<string, Health | null>,
+		observed?: Readonly<Record<string, string | null>>
 	) {
 		const sorted = [...healths].sort(([a], [b]) => a.localeCompare(b));
 		const next = worst(sorted.map(([, h]) => h));
-		// each failing sync and when it began failing (its earliest partition): a page judges what it read by this,
-		// so a quiet read that confirms its rows needs to write nothing
+		// A failure begins with the first partition to fail. It does not advance the observation.
 		const failing: { [sync: string]: string } = {};
 		for (const [key, h] of sorted) {
 			const sync = key.slice(0, key.indexOf('\u0000'));
@@ -916,9 +916,13 @@ export function makeRead(e: SyncEngine) {
 				? inst.status['health']
 				: READY;
 		const before = Predicate.isObject(inst.status) ? (inst.status['failing'] ?? {}) : {};
-		if (canonical(prev) === canonical(next) && canonical(before) === canonical(failing)) return;
+		const changed = canonical(prev) !== canonical(next) || canonical(before) !== canonical(failing);
+		if (!changed && !observed) return;
 		// a notice on a health change is an ordinary automation on `sys_integration` updates
-		yield* e.status(inst.id, { health: next, failing });
+		yield* e.status(inst.id, {
+			...(changed ? {health: next, failing} : {}),
+			...(observed ? { observed } : {})
+		});
 	});
 	/** The partitions a sync reads of an instance: its configured ones, else the instance whole. */
 	const partitionsOf = (s: RemoteSync, inst: Instance): readonly string[] => {
@@ -1063,6 +1067,7 @@ export function makeRead(e: SyncEngine) {
 					.map((row): [string, StoredRow] => [row.partition, row])
 			);
 			let partition: string | undefined;
+			let observation: string | undefined;
 			yield* Effect.gen(function* () {
 				const work = session(
 					s,
@@ -1095,11 +1100,20 @@ export function makeRead(e: SyncEngine) {
 						continue;
 					const done = yield* partitionRun(work, partition, states.get(partition), digest);
 					pages += done.pages;
-					lastRead.set(readKey(s, inst.id, partition), {
+					if (done.complete && done.state.health?.state !== 'attention') lastRead.set(readKey(s, inst.id, partition), {
 						instance: inst.id,
 						at: yield* Clock.currentTimeMillis
 					});
 					healths.set(`${s.name}\u0000${partition}`, done.state.health);
+				}
+				if (s.entry.report_observation && partitions.length > 0) {
+					let oldest = Infinity;
+					for (const part of partitions) {
+						const read = lastRead.get(readKey(s, inst.id, part));
+						if (read === undefined) return;
+						oldest = Math.min(oldest, read.at);
+					}
+					observation = iso(oldest);
 				}
 			}).pipe(
 				Effect.catch((error) =>
@@ -1134,7 +1148,7 @@ export function makeRead(e: SyncEngine) {
 					})
 				)
 			);
-			yield* settle(inst, healths).pipe(
+			yield* settle(inst, healths, observation ? { [s.name]: observation } : undefined).pipe(
 				Effect.catch((error) => Effect.sync(() => failures.push(error)))
 			);
 		}
@@ -1243,7 +1257,7 @@ export function makeRead(e: SyncEngine) {
 			}
 		}
 		if (sync === undefined) {
-			yield* e.status(instance, { health: READY, failing: {} });
+			yield* e.status(instance, { health: READY, failing: {}, observed: {} });
 		} else {
 			const remaining = yield* db.rows(StoredState, {
 				text: `SELECT ${STORED_STATE} FROM sys_sync WHERE instance = $1`,
@@ -1251,7 +1265,8 @@ export function makeRead(e: SyncEngine) {
 			});
 			yield* settle(
 				inst,
-				new Map(remaining.map((r) => [`${r.sync}\u0000${r.partition}`, r.health]))
+				new Map(remaining.map((r) => [`${r.sync}\u0000${r.partition}`, r.health])),
+				{ [sync]: null }
 			);
 		}
 		for (const s of matching) {

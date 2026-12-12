@@ -522,7 +522,7 @@ describe('fuselage check', () => {
 		expect(
 			checkRules(m, { automations: [] }, (_r, n) => n).map((f) => `${f.code} ${f.message}`)
 		).toEqual([
-			"sync/file customers.ofx: a file sync runs on upload and export; every, partitions and batch are a remote sync's",
+			"sync/file customers.ofx: a file sync runs on upload and export; every, partitions, report_observation and batch are remote options",
 			"sync/parser customers.ofx: 'numbers' is no built-in parser (xlsx, csv, tsv, json, ics, txt)",
 			"sync/parser customers.ofx: a custom parser lists its file extensions ('.ofx')",
 			"sync/every customers.crm: 'often' is not a duration ('15min', '1h')",

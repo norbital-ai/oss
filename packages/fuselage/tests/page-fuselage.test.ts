@@ -44,7 +44,7 @@ const decimal = (value: unknown) => {
 };
 const all_jobs = { read: { m: 'query', a: [{ jobs: {} }] } } as const;
 
-const client = (answer: (url: string, body: unknown) => Response) =>
+const client = (answer: (url: string, body: unknown) => Response, messages?: Readonly<Record<string, string>>) =>
 	Effect.gen(function* () {
 		const sent: unknown[] = [];
 		const fetch: typeof globalThis.fetch = async (url, init) => {
@@ -63,6 +63,7 @@ const client = (answer: (url: string, body: unknown) => Response) =>
 			actor: null,
 			policies: [],
 			locale: 'en',
+			...(messages ? { messages } : {}),
 			base: 'https://workspace.test',
 			fetch,
 			uuid: () => 'k1'
@@ -420,6 +421,21 @@ describe('PDF preview', () => {
 });
 
 describe('acts, starts, uploads and the session', () => {
+	it.effect('render authored write refusals with the viewer catalogue and keep unknown fallbacks', () =>
+		Effect.gen(function* () {
+			const failure = {
+				kind: 'refused', code: 'refused', key: 'errors.stale', values: { record: 'A-17' },
+				message: 'A-17 changed.', field: 'price', row: 3
+			};
+			const localized = yield* client(outcome(failure), { 'errors.stale': '{record} 已更改。' });
+			const original = yield* client(outcome(failure), {});
+			const write = { 'jobs.create': [{}] };
+			expect(yield* Effect.flip(localized.fuselage.act(write))).toMatchObject({
+				_tag: 'ActRefused', key: failure.key, values: failure.values, field: 'price', row: 3, message: 'A-17 已更改。'
+			});
+			expect(yield* Effect.flip(original.fuselage.act(write))).toMatchObject({ message: failure.message });
+		})
+	);
 	it.effect('acts are lazy and their refusal carries the field', () =>
 		Effect.gen(function* () {
 			const { fuselage, sent } = yield* client(

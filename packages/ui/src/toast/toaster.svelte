@@ -1,6 +1,6 @@
 <!--
 @component
-The page's toasts, bottom right (bottom centre on a phone, above the safe area). Mount one, in the shell.
+The page's toasts, above a record sheet’s actions, otherwise at the bottom. Mount one, in the shell.
 -->
 <script lang="ts">
 	import Icon from '@iconify/svelte';
@@ -47,18 +47,16 @@ The page's toasts, bottom right (bottom centre on a phone, above the safe area).
 					TONE[item.tone]
 				)}
 			>
-				{#if icon}<Icon
-						{icon}
-						class="mt-0.5 size-4 shrink-0"
-						aria-hidden="true"
-					/>{/if}
+				{#if icon}<Icon {icon} class="mt-0.5 size-4 shrink-0" aria-hidden="true" />{/if}
 				<div class="min-w-0 flex-1">
 					<p class="max-h-32 overflow-y-auto font-medium break-words">{item.text}</p>
 					<!-- a report keeps its lines and scrolls inside the toast, never past it -->
 					{#if item.description}<p
 							class="text-muted-foreground mt-0.5 max-h-48 overflow-y-auto break-words whitespace-pre-line"
 							data-toast-description
-						>{item.description}</p>{/if}
+						>
+							{item.description}
+						</p>{/if}
 					{#if item.action}
 						<button
 							type="button"
@@ -86,6 +84,12 @@ The page's toasts, bottom right (bottom centre on a phone, above the safe area).
 </section>
 
 <style>
+	/* A save toast under the pointer can otherwise pause over the very next action. */
+	:global(body:has([data-sheet-top] [data-record-foot])) [data-toaster] {
+		top: max(0.5rem, env(safe-area-inset-top));
+		bottom: auto;
+		padding-bottom: 0;
+	}
 	.toast {
 		transform-origin: bottom center;
 		animation: toast-in var(--motion-base, 180ms) var(--ease-spring, cubic-bezier(0.22, 1, 0.36, 1));
