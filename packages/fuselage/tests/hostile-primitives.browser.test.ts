@@ -107,7 +107,7 @@ for (const [index, value] of HOSTILE.entries())
 	});
 
 for (const value of [HOSTILE[2], HOSTILE[3], HOSTILE[7]])
-	test(`a select's open list keeps long options on its lines (${JSON.stringify(value?.slice(0, 12))})`, async () => {
+	test(`a select wraps long labels and keeps the last choice reachable (${JSON.stringify(value?.slice(0, 12))})`, async () => {
 		const target = document.createElement('div');
 		document.body.replaceChildren(target);
 		const view = mount(Primitives, { target, props: { value: value ?? '', widths: [320] } });
@@ -121,8 +121,19 @@ for (const value of [HOSTILE[2], HOSTILE[3], HOSTILE[7]])
 			await expect.poll(() => list.querySelectorAll('[role=option]').length).toBe(3);
 			expect(misrendered(panel)).toEqual([]);
 			expect(box(panel).width).toBeLessThanOrEqual(window.innerWidth);
-			// a row is a label and a description, each one line
-			expect([...list.querySelectorAll('[role=option]')].map((row) => round(box(row).height)).filter((h) => h > 56)).toEqual([]);
+			// The distinguishing suffix must be visible without horizontal panning.
+			const options = list.querySelectorAll<HTMLElement>('[role=option]');
+			const long = options[1], last = options[2];
+			if (!long || !last) throw new Error('Missing select options');
+			expect(long.textContent).toContain(`${value} two`);
+			expect(box(long).height).toBeGreaterThan(box(last).height);
+			for (const option of options) {
+				expect(option.scrollWidth).toBeLessThanOrEqual(option.clientWidth + 1);
+				expect(option.scrollHeight).toBeLessThanOrEqual(option.clientHeight + 1);
+			}
+			last.scrollIntoView({ block: 'nearest' });
+			await expect.poll(() => box(last).bottom).toBeLessThanOrEqual(box(list).bottom + 1);
+			expect(box(last).top).toBeGreaterThanOrEqual(box(list).top - 1);
 		} finally {
 			await unmount(view);
 			target.remove();
