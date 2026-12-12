@@ -38,7 +38,7 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 		limit?: number;
 		/** The id on the control, for `<label for>`. */
 		id?: string;
-		/** Shows the chosen row's label as copyable text; an enclosing readonly form sets it. */
+		/** Shows the chosen row's label, linked when available; an enclosing readonly form sets it. */
 		readonly?: boolean;
 		/** Muted and inert; defaults to the enclosing `Form`/`Field` mode. */
 		disabled?: boolean;
@@ -49,11 +49,12 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 
 <script lang="ts" generics="const C extends ModelKey">
 	import Combobox from '../primitives/combobox/combobox.svelte';
-	import CopyText from '../primitives/copy-text/copy-text.svelte';
+	import { SELECT_VALUE, CONTROL_ICON } from './classes.js';
+	import Icon from '../primitives/icon/icon-wrapper.svelte';
 	import Glyph from '../primitives/icon/Glyph.svelte';
 	import Input from '../primitives/input/input.svelte';
 	import { label as title } from '@norbital-ai/store/label';
-	import { ui_text, use_controls } from '../primitives/utils.js';
+	import { cn, ui_text, use_controls } from '../primitives/utils.js';
 	import { Effect } from 'effect';
 	import { observe_once as queryState } from '../effect/index.js';
 	import { is_id } from '../form/form-state.svelte.js';
@@ -78,6 +79,7 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 		invalid = false
 	}: PickerProps<C> = $props();
 	const controls = use_controls();
+	const locked = $derived(readonly ?? controls.readonly);
 	const fuselage = $derived(optional_fuselage_of(ctx));
 	const host = $derived(ctx.ui.kinds);
 	const target = $derived(host.catalog?.[of]);
@@ -100,7 +102,7 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 	let query = $state('');
 	const options = queryState<Hit[], ReadError>(() => {
 		const read = host.query;
-		if (read === undefined) return null;
+		if (read === undefined || locked) return null;
 		const q = query;
 		const filter: Json | undefined = where ?? undefined;
 		return Effect.gen(function* () {
@@ -176,31 +178,42 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 	);
 </script>
 
-{#if readonly ?? controls.readonly}
-	<!-- The declared label or id fallback as a relationship badge/link; nothing while the label loads. -->
-	<CopyText tap_to_copy={!isLinked} {id} text={value === null ? '' : (current?.text ?? '')}>
-		{#if value === null}<span class="text-muted-foreground">{t('none')}</span
-			>{:else if current?.found === false}<span class="text-muted-foreground">{current.text}</span
-			>{:else if readonlyText !== ''}{#if isLinked}<button
-					type="button"
-					class="border-border/80 bg-muted/50 text-foreground hover:border-brand/40 hover:bg-brand-muted hover:text-brand-text focus-visible:ring-ring inline-flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-badge border px-2 py-0.5 text-left text-xs leading-4 font-medium align-middle transition-colors focus-visible:ring-2 focus-visible:outline-none"
-					data-ref="one"
-					data-ref-open={value}
-					onclick={(e) => {
-						e.stopPropagation();
-						open_record(of, value);
-					}}
-				>
-					<Glyph name={refGlyph} class="size-3 shrink-0 opacity-70" />
-					<span class="max-w-full truncate">{readonlyText}</span>
-				</button>{:else}<span
-					class="border-border/80 bg-muted/50 text-foreground inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-badge border px-2 py-0.5 text-xs leading-4 font-medium align-middle"
-					data-ref="one"
-				>
-					<Glyph name={refGlyph} class="size-3 shrink-0 opacity-70" />
-					<span class="max-w-full truncate">{readonlyText}</span>
-				</span>{/if}{/if}
-	</CopyText>
+<!-- A read-only relation opens its target when available. It never offers a second copy action. -->
+{#snippet selection()}
+	{#if of === 'sys_team'}
+		<Icon name="lucide:users" class={CONTROL_ICON} />
+	{:else}
+		<Glyph name={refGlyph} class={CONTROL_ICON} />
+	{/if}
+	<span class="truncate">{readonlyText}</span>
+{/snippet}
+{#if locked}
+	{#if isLinked && value !== null}
+		<button
+			{id}
+			type="button"
+			class={cn(SELECT_VALUE, 'cursor-pointer select-none hover:text-brand-text hover:underline underline-offset-2')}
+			data-selector-value
+			data-ref="one"
+			data-ref-open={value}
+			title={readonlyText}
+			onclick={(e) => {
+				e.stopPropagation();
+				open_record(of, value);
+			}}
+		>
+			{@render selection()}
+		</button>
+	{:else}
+		<span {id} class={SELECT_VALUE} data-selector-value
+			data-ref={readonlyText && current?.found !== false ? 'one' : undefined}>
+			{#if value === null || current?.found === false}
+				<span class="truncate text-muted-foreground">{current?.text || t('none')}</span>
+			{:else if readonlyText}
+				{@render selection()}
+			{/if}
+		</span>
+	{/if}
 {:else if host.query === undefined}
 	<!-- no client above: an id is typed -->
 	<Input

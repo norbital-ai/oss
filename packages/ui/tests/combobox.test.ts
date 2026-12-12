@@ -93,7 +93,10 @@ it('group headings keep filtered keyboard rows and the clear choice aligned', as
 	const view = mount(Combobox, {
 		target,
 		props: {
-			options: options.map((option) => ({ ...option, group: option.value === 'b' ? 'Support' : 'Sales' })),
+			options: options.map((option) => ({
+				...option,
+				group: option.value === 'b' ? 'Support' : 'Sales'
+			})),
 			value: 'a',
 			clearable: true,
 			searchable: true,
@@ -110,8 +113,14 @@ it('group headings keep filtered keyboard rows and the clear choice aligned', as
 	search.value = 'bob';
 	search.dispatchEvent(new Event('input', { bubbles: true }));
 	await settle();
-	expect([...document.querySelectorAll('[role=listbox] [role=presentation]')].map((row) => row.textContent?.trim())).toEqual(['Support']);
-	expect([...document.querySelectorAll('[role=option]')].map((row) => row.getAttribute('data-value'))).toEqual(['', 'b']);
+	expect(
+		[...document.querySelectorAll('[role=listbox] [role=presentation]')].map((row) =>
+			row.textContent?.trim()
+		)
+	).toEqual(['Support']);
+	expect(
+		[...document.querySelectorAll('[role=option]')].map((row) => row.getAttribute('data-value'))
+	).toEqual(['', 'b']);
 	search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
 	await settle();
 	search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
@@ -216,8 +225,12 @@ it('readonly has no trigger and disabled cannot open, single or multiple', async
 					});
 			flushSync();
 			const trigger = target.querySelector<HTMLButtonElement>('[role=combobox]');
-			if (restriction.readonly) expect(trigger).toBeNull();
-			else {
+			if (restriction.readonly) {
+				expect(trigger).toBeNull();
+				expect(target.querySelector('[data-selector-value]')).not.toBeNull();
+				expect(target.querySelector('button')).toBeNull();
+			} else {
+				expect(trigger?.hasAttribute('data-selector-trigger')).toBe(true);
 				expect(trigger?.disabled).toBe(true);
 				trigger?.click();
 				await tick();

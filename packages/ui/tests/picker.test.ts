@@ -129,8 +129,16 @@ test('readonly picker renders a relationship icon and opens the target record wh
 		props: {
 			fuselage,
 			catalog: {
-				sys_user: { label: ['name'], record_label: 'record.name', fields: { name: { kind: 'text' } } },
-				companies: { label: ['name'], record_label: 'record.name', fields: { name: { kind: 'text' } } }
+				sys_user: {
+					label: ['name'],
+					record_label: 'record.name',
+					fields: { name: { kind: 'text' } }
+				},
+				companies: {
+					label: ['name'],
+					record_label: 'record.name',
+					fields: { name: { kind: 'text' } }
+				}
 			},
 			query: () =>
 				Effect.succeed({
@@ -148,12 +156,51 @@ test('readonly picker renders a relationship icon and opens the target record wh
 			assert.ok(target.querySelector('[data-icon="user"]'));
 			assert.match(target.textContent ?? '', /Ada Tan/);
 		});
+		assert.equal(target.querySelectorAll('button').length, 1);
+		assert.ok(target.querySelector('[data-selector-value][data-ref-open="u1"]'));
 		element<HTMLButtonElement>(target, '[data-ref-open="u1"]').click();
 		assert.equal(new URL(location.href).searchParams.get('record'), 'sys_user/u1');
 	} finally {
 		history.replaceState(null, '', before);
 		await unmount(app);
 		await runtime.dispose();
+		target.remove();
+	}
+});
+
+test('a read-only team shows the selected label without a copy action or a search request', async () => {
+	const target = document.body.appendChild(document.createElement('div'));
+	let reads = 0;
+	const app = mount(Harness, {
+		target,
+		props: {
+			catalog: {
+				sys_team: {
+					label: ['name'],
+					record_label: 'record.name',
+					fields: { name: { kind: 'text' } }
+				}
+			},
+			query: () => {
+				reads++;
+				return Effect.succeed({
+					sys_team: { rows: [{ id: 't1', name: 'Operations' }], next: null }
+				});
+			},
+			part: 'picker',
+			view: Picker,
+			props: { of: 'sys_team', value: 't1', readonly: true, on_change: () => {} }
+		}
+	});
+	try {
+		await vi.waitFor(() => {
+			flushSync();
+			assert.match(target.querySelector('[data-selector-value]')?.textContent ?? '', /Operations/);
+		});
+		assert.equal(target.querySelector('button'), null);
+		assert.equal(reads, 1);
+	} finally {
+		await unmount(app);
 		target.remove();
 	}
 });

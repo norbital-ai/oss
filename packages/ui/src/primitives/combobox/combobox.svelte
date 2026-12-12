@@ -43,7 +43,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 		variant?: 'default' | 'ghost';
 		/** The trigger's id, for a `<label for>`; an enclosing `Field` supplies one. */
 		id?: string;
-		/** Shows the chosen label as copyable text, no trigger; an enclosing readonly form sets it. */
+		/** Shows the chosen label without a trigger or copy action; an enclosing readonly form sets it. */
 		readonly?: boolean;
 		/** The trigger stays, muted and inert; an enclosing disabled form sets it. */
 		disabled?: boolean;
@@ -88,8 +88,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 <script lang="ts" generics="V extends string = string, M extends boolean = false">
 	import Icon from '../icon/icon-wrapper.svelte';
 	import { tick } from 'svelte';
-	import { CONTROL_ICON, CONTROL_SIZE, SELECT_TRIGGER } from '../../kinds/classes.js';
-	import CopyText from '../copy-text/copy-text.svelte';
+	import { CONTROL_ICON, CONTROL_SIZE, SELECT_TRIGGER, SELECT_VALUE } from '../../kinds/classes.js';
 	import * as Popover from '../popover/index.js';
 	import {
 		claimFieldControl,
@@ -293,9 +292,9 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 	{@const label = isMultiple(props)
 		? selectionText
 		: (current?.label ?? display ?? (isSingle(props) ? (props.value ?? '') : ''))}
-	<CopyText tap_to_copy {id} text={label}>
-		{#if label === ''}<span class="text-muted-foreground">{t('none')}</span>{:else}{label}{/if}
-	</CopyText>
+	<span {id} data-selector-value class={cn(SELECT_VALUE, !label && 'text-muted-foreground', className)}>
+		<span class="truncate">{label || t('none')}</span>
+	</span>
 {:else}
 	<Popover.Root {open} on_open_change={toggle}>
 		<Popover.Trigger
@@ -303,6 +302,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 			{id}
 			{disabled}
 			role="combobox"
+			data-selector-trigger={variant !== 'ghost' || undefined}
 			aria-expanded={open}
 			aria-controls={open ? lb.id : undefined}
 			aria-activedescendant={!withSearch ? activeOptionId : undefined}
