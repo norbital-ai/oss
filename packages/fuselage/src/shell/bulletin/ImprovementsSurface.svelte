@@ -15,7 +15,7 @@
 		type BadgeVariant,
 		type UiContext
 	} from '@norbital-ai/ui';
-	import { AppHeader, Inline, Stack } from '@norbital-ai/ui/layout';
+	import { AppHeader, Bound, Inline, Stack } from '@norbital-ai/ui/layout';
 	import { MediaQuery } from 'svelte/reactivity';
 	import type { BulletinApi } from './api.ts';
 	import {
@@ -45,6 +45,7 @@
 	} = $props();
 
 	const narrow = new MediaQuery('max-width: 47.999rem');
+	const phone = $derived(narrow.current);
 	const boardCtx: UiContext = { ui: { kinds: {} } };
 
 	const openThreadId = $derived(path || null);
@@ -323,7 +324,7 @@
 {#snippet autoFixWidget()}
 	{#if board?.config && eventsUrl !== undefined}
 		{@const cfg = board.config}
-		<div class="flex flex-wrap items-center gap-2">
+		<div class="flex min-w-0 flex-wrap items-center gap-2 max-md:w-[100cqi] max-md:max-w-full max-md:justify-between max-md:gap-1">
 			<div
 				class="inline-flex h-8 items-center gap-0.5 rounded-md border border-border bg-muted/40 p-0.5 text-xs"
 				role="group"
@@ -332,7 +333,7 @@
 				{#each [['all', 'All'], ['ticket', 'Tickets'], ['system', 'System']] as const as [val, label] (val)}
 					<button
 						type="button"
-						class="inline-flex h-full items-center rounded-badge px-2.5 font-medium transition-colors {originFilter ===
+						class="inline-flex h-full items-center rounded-badge px-2.5 font-medium transition-colors max-md:px-1.5 {originFilter ===
 						val
 							? 'bg-background text-foreground shadow-xs'
 							: 'text-muted-foreground hover:text-foreground'}"
@@ -343,16 +344,17 @@
 				{/each}
 			</div>
 			<div
-				class="inline-flex h-8 flex-wrap items-center gap-2 rounded-md border border-border bg-card px-2.5 text-xs"
+				class="inline-flex min-h-8 max-w-full flex-wrap items-center gap-2 rounded-md border border-border bg-card px-2.5 text-xs max-md:gap-1 max-md:px-1"
 				data-autofix-widget
 			>
 				<button
 					type="button"
 					role="switch"
 					aria-checked={cfg.enabled}
+					aria-label={t('Auto-fix')}
 					disabled={busy}
 					onclick={toggleAutoFix}
-					class="inline-flex items-center gap-2 font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+					class="inline-flex items-center gap-2 font-medium text-foreground max-md:gap-1 outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
 				>
 					<span>{t('Auto-fix')}</span>
 					<span
@@ -366,34 +368,48 @@
 								: 'translate-x-0.5'}"
 						></span>
 					</span>
-					<span class="text-micro {cfg.enabled ? 'text-brand-text' : 'text-muted-foreground'}">
+					<span class="text-micro max-md:sr-only {cfg.enabled ? 'text-brand-text' : 'text-muted-foreground'}">
 						{cfg.enabled ? t('On') : t('Off')}
 					</span>
 				</button>
-				<span class="h-3.5 w-px bg-border" aria-hidden="true"></span>
-				<span class="text-meta tabular-nums">
-					{board.active_count}/{board.max_open}
-					{t('active')}
-				</span>
-				<span class="h-3.5 w-px bg-border" aria-hidden="true"></span>
-				<span class="text-meta tabular-nums">
-					${board.monthly_spent.toFixed(2)}{cfg.monthly_limit !== null
-						? ` / $${cfg.monthly_limit}`
-						: ''}
-					{t('mo')}
-				</span>
+				{#snippet usage()}
+					<span class="text-meta tabular-nums">
+						{board.active_count}/{board.max_open}
+						{t('active')}
+					</span>
+					<span class="h-3.5 w-px bg-border" aria-hidden="true"></span>
+					<span class="text-meta tabular-nums">
+						${board.monthly_spent.toFixed(2)}{cfg.monthly_limit !== null
+							? ` / $${cfg.monthly_limit}`
+							: ''}
+						{t('mo')}
+					</span>
+				{/snippet}
+				{#if !phone}
+					<span class="h-3.5 w-px bg-border" aria-hidden="true"></span>
+					{@render usage()}
+				{/if}
 				<Popover.Root bind:open={configOpen}>
 					<Popover.Trigger>
 						{#snippet child({ props })}
-							<Button {...props} variant="ghost" class="h-6 px-1.5 text-xs">
-								<Icon name="lucide:settings-2" class="size-3.5" />{t('Configure')}
+							<Button
+								{...props}
+								variant="ghost"
+								class="h-6 px-1.5 text-xs max-md:size-8 max-md:p-0"
+								aria-label={t('Configure')}
+							>
+								<Icon name="lucide:settings-2" class="size-3.5" />
+								<span class="max-md:sr-only">{t('Configure')}</span>
 							</Button>
 						{/snippet}
 					</Popover.Trigger>
-					<Popover.Content align="end" class="w-80 p-3">
+					<Popover.Content align="end" class="w-[min(20rem,calc(100vw-1rem))] p-3">
 						<form class="flex flex-col gap-3 text-xs" onsubmit={saveConfig}>
 							<div class="flex flex-col gap-0.5">
 								<h3 class="text-sm font-medium text-foreground">{t('Autonomous fixing')}</h3>
+								{#if phone}
+									<Inline gap="sm">{@render usage()}</Inline>
+								{/if}
 								<p class="text-meta">
 									{t(
 										'System agents pick up clustered issues and prepare verified changes for your review.'
@@ -461,7 +477,7 @@
 {/snippet}
 
 {#snippet boardTab()}
-	<div class="flex h-full min-h-0 flex-1 flex-col pb-4" data-improvement-board>
+	<Bound size="fill" inset data-improvement-board>
 		{#if boardState.status === 'loading'}
 			<TableSkeleton />
 		{:else if boardState.status === 'error'}
@@ -531,11 +547,11 @@
 				{/snippet}
 			</LocalBoard>
 		{/if}
-	</div>
+	</Bound>
 {/snippet}
 
 <Stack gap="none" size="fill" class="bg-background">
-	{#if !narrow.current}
+	{#if !phone}
 		<AppHeader
 			src={studioBanner}
 			icon="lucide:message-square-text"

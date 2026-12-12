@@ -21,7 +21,7 @@
 		Textarea,
 		type BadgeVariant
 	} from '@norbital-ai/ui';
-	import { AppHeader, Cluster, Inline, Stack } from '@norbital-ai/ui/layout';
+	import { AppHeader, Bound, Cluster, Inline, Stack } from '@norbital-ai/ui/layout';
 	import { MediaQuery } from 'svelte/reactivity';
 	import {
 		cardPath,
@@ -73,6 +73,7 @@
 	let createSubmit = $state<SubmitState>({ kind: 'idle' });
 
 	const narrow = new MediaQuery('max-width: 47.999rem');
+	const phone = $derived(narrow.current);
 	const openTicketId = $derived.by(() => {
 		const trimmed = path.replace(/^\/+|\/+$/g, '');
 		if (trimmed === '') return null;
@@ -231,7 +232,7 @@
 	class="h-full min-h-0 flex-1 bg-background text-foreground"
 	data-member-bulletin
 >
-	{#if !narrow.current}
+	{#if !phone}
 		<AppHeader
 			src={studioBanner}
 			icon="lucide:message-square-text"
@@ -241,7 +242,7 @@
 		/>
 	{/if}
 
-	<div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4 md:px-6">
+	<Bound size="fill" inset class="flex flex-col gap-4 overflow-y-auto">
 		<div class="flex w-full max-w-4xl flex-wrap items-center justify-between gap-3">
 			<div
 				class="inline-flex h-8 items-center gap-0.5 rounded-md border border-border bg-muted/40 p-0.5 text-xs"
@@ -338,7 +339,7 @@
 				{/each}
 			</ul>
 		{/if}
-	</div>
+	</Bound>
 </Stack>
 
 <Sheet

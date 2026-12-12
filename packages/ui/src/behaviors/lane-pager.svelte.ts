@@ -44,6 +44,13 @@ export function create_lane_pager(keys: () => readonly string[], initial?: () =>
 
 	return {
 		attach,
+		// Four readable lanes fit alongside the sidebar at a 1004px content width.
+		// Smaller desktop panes scroll locally. Phones use the full-width snap reel.
+		grid(columns: number | undefined) {
+			return paged || columns === undefined
+				? undefined
+				: `repeat(${columns}, minmax(min(100%, 14rem), 1fr))`;
+		},
 		get paged() { return paged; },
 		get active() { return active; },
 		choose(key: string) {

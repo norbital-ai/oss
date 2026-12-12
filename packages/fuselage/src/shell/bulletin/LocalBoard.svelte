@@ -137,10 +137,8 @@ A kanban board over a caller-supplied local row array, sharing the lane, empty-s
 				? 'h-full min-h-0 flex-1 gap-3 pb-2'
 				: columns === undefined
 				? 'flex h-full min-h-0 flex-1 snap-x gap-3 overflow-x-auto pb-2'
-				: 'grid h-full min-h-0 flex-1 auto-rows-fr gap-3 overflow-auto pr-1 pb-2'}
-			style={pager.paged || columns === undefined
-				? undefined
-				: `grid-template-columns: repeat(${columns}, minmax(min(100%, 19rem), 1fr))`}
+				: 'grid h-full min-h-0 flex-1 auto-rows-fr snap-x gap-3 overflow-auto pb-2'}
+			style:grid-template-columns={pager.grid(columns)}
 		>
 			{#each lanes as lane (JSON.stringify(lane.value))}
 				{@const laneKey = JSON.stringify(lane.value)}
@@ -150,7 +148,7 @@ A kanban board over a caller-supplied local row array, sharing the lane, empty-s
 					aria-label={lane.label}
 					class={[
 						'group/lane flex min-h-0 flex-col gap-2 rounded-control border border-border-lane bg-surface-lane p-[10px] transition-colors motion-reduce:transition-none',
-						pager.paged ? 'rounded-overlay pt-0' : columns === undefined ? 'w-72 shrink-0 snap-start' : 'min-w-0'
+						pager.paged ? 'rounded-overlay pt-0' : columns === undefined ? 'w-72 shrink-0 snap-start' : 'min-w-0 snap-start'
 					]}
 					data-lane={laneKey}
 					inert={pager.paged && pager.active !== laneKey}
@@ -272,7 +270,7 @@ A kanban board over a caller-supplied local row array, sharing the lane, empty-s
 {/snippet}
 
 <!-- mirrors Board.svelte: fills a bounded parent; each lane scrolls inside itself -->
-<section class="@container flex h-full min-h-72 min-w-0 flex-1 flex-col gap-2" data-view="board">
+<section class="@container flex h-full min-h-0 min-w-0 flex-1 flex-col gap-2" data-view="board">
 	{#if toolbar === false}
 		{@render boardBody(of)}
 	{:else}

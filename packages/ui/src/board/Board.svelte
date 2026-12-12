@@ -869,10 +869,8 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 							? 'min-h-0 flex-1 gap-3 pb-2'
 							: columns === undefined
 								? 'flex min-h-0 flex-1 snap-x gap-3 overflow-x-auto pb-2'
-								: 'grid min-h-0 flex-1 auto-rows-fr gap-3 overflow-auto pb-2'}
-						style={pager.paged || columns === undefined
-							? undefined
-							: `grid-template-columns: repeat(${columns}, minmax(min(100%, 16rem), 1fr))`}
+								: 'grid min-h-0 flex-1 auto-rows-fr snap-x gap-3 overflow-auto pb-2'}
+						style:grid-template-columns={pager.grid(columns)}
 						ondragover={edgeScroll}
 						ondragstart={dragStart}
 						ondragend={() => {
@@ -909,7 +907,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 										? ''
 										: columns === undefined
 											? 'w-72 max-w-sm grow shrink-0 snap-start'
-											: 'min-w-0'
+											: 'min-w-0 snap-start'
 								]}
 								data-lane={laneKey}
 								inert={pager.paged && pager.active !== laneKey}
