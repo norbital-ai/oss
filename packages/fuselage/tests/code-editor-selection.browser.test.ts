@@ -1,6 +1,5 @@
 /// <reference types="@vitest/browser-playwright" />
 import { expect, it } from '@effect/vitest';
-import { vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import CodeEditor from '../../ui/src/editors/code-editor.svelte';
 import './support/shell.css';
@@ -54,10 +53,16 @@ it.each([
 		});
 		try {
 			// CodeMirror loads with the first editor shown
-			const editor = await vi.waitFor(() => {
-				const mounted = target.querySelector<HTMLElement>('.cm-editor');
-				if (mounted === null) throw new Error('Code editor did not mount');
-				return mounted;
+			const editor = await new Promise<HTMLElement>((resolve) => {
+				const check = () => {
+					const mounted = target.querySelector<HTMLElement>('.cm-editor');
+					if (!mounted) return;
+					observer.disconnect();
+					resolve(mounted);
+				};
+				const observer = new MutationObserver(check);
+				observer.observe(target, { childList: true, subtree: true });
+				check();
 			});
 			await tick();
 			const content = editor.querySelector<HTMLElement>('.cm-content');

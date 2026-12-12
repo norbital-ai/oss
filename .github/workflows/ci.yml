@@ -142,4 +142,4 @@ jobs:
       - name: Browser tests ${{ matrix.shard }}
         timeout-minutes: 4
         if: matrix.browser
-        run: bun run test --project='*browser*' --shard=${{ matrix.shard }}
+        run: bun run test --project='*browser*' --no-file-parallelism --shard=${{ matrix.shard }}
