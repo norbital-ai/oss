@@ -10,7 +10,10 @@ import { notice_url } from '../../protocol/wire.ts';
 import { renderNoticeForLocale } from '../notifications/i18n.ts';
 import { retryOnly } from './queue.ts';
 
-const Input = Schema.Struct({ ids: Schema.Array(Schema.String) });
+const Input = Schema.Struct({
+	ids: Schema.Array(Schema.String),
+	settled: Schema.optionalKey(Schema.Struct({ sent: Schema.Int, failed: Schema.Int }))
+});
 const NoticeRow = Schema.Struct({
 	id: Schema.String,
 	title: Schema.String,
@@ -88,7 +91,7 @@ export const notice_mail = Effect.gen(function* () {
 					FuselageError.make('invalid_input', 'decode', 'a mail notice run needs notice ids')
 				)
 			);
-			if (body.ids.length === 0) return { sent: 0, failed: 0 };
+			if (body.ids.length === 0) return body.settled ?? { sent: 0, failed: 0 };
 			const [rows, workspaces] = yield* Effect.all([
 				db.rows(NoticeRow, {
 					text: `SELECT n.id, n.title, n.body, n.link, n.recipient->'i18n' AS i18n, u.email, u.preferences->>'locale' AS locale
@@ -101,8 +104,8 @@ ORDER BY u.id, n.id`,
 				db.rows(WorkspaceRow, { text: 'SELECT name FROM sys_workspace LIMIT 1', params: [] })
 			]);
 			const workspaceName = workspaces[0]?.name ?? '';
-			let sent = 0,
-				failed = 0,
+			let sent = body.settled?.sent ?? 0,
+				failed = body.settled?.failed ?? 0,
 				transient = 0;
 			let retry: FacilityFailure | undefined;
 			const owed: string[] = [];
@@ -155,7 +158,7 @@ ORDER BY u.id, n.id`,
 				}
 			}
 			if (retry !== undefined) {
-				yield* retryOnly(db, attempt.id, owed);
+				yield* retryOnly(db, attempt.id, owed, { sent, failed: failed - transient });
 				return yield* FuselageError.make(
 					retry.kind,
 					'facility',

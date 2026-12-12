@@ -25,8 +25,8 @@ export function catalog_of(m: EngineManifest): Catalog {
 	return cat;
 }
 /** A declared predicate (a grant, a route, a trigger's `where`), which `fuselage check` proved, as the IR. */
-export const toPred = (m: EngineManifest, model: string, w: Where): Effect.Effect<Pred, FuselageError> =>
-	where(catalog_of(m), model, w).pipe(Effect.mapError(from_store));
+export const toPred = (m: EngineManifest, model: string, w: Where, readGrant = false): Effect.Effect<Pred, FuselageError> =>
+	where(catalog_of(m), model, w, 0, 'where', 0, false, readGrant).pipe(Effect.mapError(from_store));
 /** A declared predicate as SQL over one row of `model` (`own_pred_sql`'s `row`, `twoValued`). */
 export const toOwnSql = (
 	m: EngineManifest,

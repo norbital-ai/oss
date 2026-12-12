@@ -51,10 +51,10 @@ const heldColumns =
 			: [];
 /** The invocation's actor variables (`{ var: 'actor.…' }`), fixed per invocation. */
 export const resolverOf =
-	(_bindings: Bindings, authority: Authority | null) =>
+	(bindings: Bindings, authority: Authority | null) =>
 	(o: Operand): Effect.Effect<Json, StoreError> =>
 		Effect.try({
-			try: () => operand(o, authority),
+			try: () => operand(o, authority, bindings),
 			catch: (e) =>
 				StoreError.of('invalid', 'decode', e instanceof FuselageError ? e.message : String(e))
 		});

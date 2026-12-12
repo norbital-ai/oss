@@ -101,6 +101,17 @@ export const salesRep = policy({
 		syncs: ['products.ledger']
 	}
 });
+// Date membership is checked on the workspace clock, only for declared read scopes.
+policy({
+	description: 'Open sites',
+	grants: {
+		sites: { outputs: { summary: { where: { open: { contains: { var: 'today' } } } } } },
+		customers: { read: { where: { sites: { some: { open: { contains: { var: 'today' } } } } } } }
+	}
+});
+// @ts-expect-error Write predicates still require materialized date bounds.
+// prettier-ignore
+policy({ description: 'x', grants: { sites: { update: { where: { open: { contains: { var: 'today' } } } } } } });
 // A visitor policy: the shape is ordinary; what a public policy may hold is the build's `access/visitor-grant`.
 export const applicant = policy({
 	description: 'Anyone may apply',

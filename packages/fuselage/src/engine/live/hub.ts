@@ -138,6 +138,7 @@ const isActorPrivate = (item: ReadIR): boolean => {
 const predHasAge = (p: Pred | undefined): boolean => {
 	if (p === undefined) return false;
 	if (p.t === 'age') return true;
+	if (p.t === 'period' && p.op === 'contains' && p.arg._tag === 'Var' && p.arg.text === 'today') return true;
 	if (p.t === 'and' || p.t === 'or') return p.of.some(predHasAge);
 	if (p.t === 'not') return predHasAge(p.of);
 	if (p.t === 'one' || p.t === 'many' || p.t === 'arm' || p.t === 'each') return predHasAge(p.pred);
@@ -220,6 +221,8 @@ const resolveVarValues = (
 ): { readonly ok: true; readonly values: { readonly [k: string]: Json } } | { readonly ok: false } => {
 	const values: { [k: string]: Json } = {};
 	for (const text of [...vars].sort()) {
+		// Dated scopes bypass the snapshot cache and share only within one read instant.
+		if (text === 'today') continue;
 		const res = operand_value({ _tag: 'Var', text }, authority);
 		if (Result.isFailure(res)) return { ok: false };
 		values[text] = res.success;

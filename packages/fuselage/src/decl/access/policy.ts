@@ -185,7 +185,8 @@ type ChildPath<Parent extends string, Path> = Path extends `${Parent}.${infer Re
 		: Path
 	: never;
 type Scope<C extends ModelName, O, P extends string> = {
-	where?: ModelWhere<PathModel<C, P>> & object;
+	/** A date period may use `contains: { var: 'today' }` to follow the workspace day on each read. */
+	where?: ModelWhere<PathModel<C, P>, 'read_grant'> & object;
 } & {
 	[
 		Child in ChildPath<P, ReadPath<C, O>> as Child extends `${P}.${infer Relation}`

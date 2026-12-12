@@ -50,11 +50,16 @@ export function midnight(date: string, tz: string): string {
 /** Resolve a tagged dynamic operand once against this invocation's caller authority. */
 export function operand(
 	o: Operand,
-	authority: Authority | null | undefined
+	authority: Authority | null | undefined,
+	bindings?: Bindings
 ): Json {
 	switch (o._tag) {
 		case 'Var': {
 			if (authority == null) throw invalid('a requestor variable needs a caller');
+			if (o.text === 'today') {
+				if (!bindings) throw invalid('a dated read grant needs the workspace clock');
+				return bindings.today;
+			}
 			const resolved = operand_value(o, authority);
 			if (Result.isFailure(resolved)) throw resolved.failure;
 			return resolved.success;
@@ -204,7 +209,7 @@ export function evaluate(env: EvalEnv, c: string, p: Pred, row: RowData): boolea
 					? p.arg.value
 					: p.arg._tag === 'Field'
 						? field(env, c, row, p.arg.field)
-						: operand(p.arg, env.authority);
+						: operand(p.arg, env.authority, env.bindings);
 			return cmp(comparison, p.op, field(env, c, row, p.field), rhs);
 		}
 		case 'like': {
@@ -251,7 +256,7 @@ export function evaluate(env: EvalEnv, c: string, p: Pred, row: RowData): boolea
 						? p.arg.value
 						: p.arg._tag === 'Field'
 							? field(env, c, row, p.arg.field)
-							: operand(p.arg, env.authority);
+							: operand(p.arg, env.authority, env.bindings);
 				if (arg === null) return false;
 				const value = comparable(arg), x = f.period_of === 'date' ? value : instantOrder(value);
 				if (typeof x !== 'string' && typeof x !== 'bigint') throw invalid('a period compares with a date or instant');

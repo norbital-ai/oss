@@ -422,6 +422,10 @@ describe('notifications from durable model effects', () => {
 				send: Effect.fn(function* (message) {
 					if (message._tag !== 'Mail') throw new Error('Expected inbox mail');
 					sent.push(message);
+					if (message.to === 'invalid@acme.io')
+						return yield* Effect.fail(
+							new FacilityFailure({ kind: 'invalid', message: 'Address rejected', status: 400 })
+						);
 					if (!recovered && message.to === 'transient@acme.io')
 						return yield* Effect.fail(
 							new FacilityFailure({ kind: 'rate_limited', message: 'Slow down', status: 429 })
@@ -431,13 +435,14 @@ describe('notifications from durable model effects', () => {
 			};
 			const placeholder = '0199a000-0000-7000-8000-000000000011';
 			const transient = '0199a000-0000-7000-8000-000000000012';
+			const invalid = '0199a000-0000-7000-8000-000000000013';
 			const f = yield* setup(
 				`function* (changes, ctx) {
  const row = changes[0].after;
  yield* ctx.notify([{
   title: 'Order ready',
   description: 'Check ' + row.title,
-  to: [{ user: '${recipient}' }, { user: '${placeholder}' }, { user: '${transient}' }],
+  to: [{ user: '${recipient}' }, { user: '${placeholder}' }, { user: '${transient}' }, { user: '${invalid}' }],
   link: { model: 'orders', id: row.id },
   via: ['email']
  }, { title: 'Inbox only', to: [{ user: '${recipient}' }] }]);
@@ -452,8 +457,9 @@ describe('notifications from durable model effects', () => {
 			yield* f.t.db.write({
 				text: `INSERT INTO sys_user(id,name,email,kind,team,admin,preferences) VALUES
 				($1,'Placeholder','mock@example.invalid','staff','reviewers',false,'{}'::jsonb),
-				($2,'Transient','transient@acme.io','staff','reviewers',false,'{}'::jsonb)`,
-				params: [placeholder, transient]
+				($2,'Transient','transient@acme.io','staff','reviewers',false,'{}'::jsonb),
+				($3,'Invalid','invalid@acme.io','staff','reviewers',false,'{}'::jsonb)`,
+				params: [placeholder, transient, invalid]
 			});
 			const outcome = (yield* f.writes.acts(one_act(f.request('email-order')))).outcome;
 			if (outcome.kind !== 'committed') throw new Error(JSON.stringify(outcome));
@@ -461,7 +467,7 @@ describe('notifications from durable model effects', () => {
 			if (orderId === undefined) throw new Error('Missing created order id');
 
 			yield* f.t.run_due();
-			expect(sent.map((m) => m.to)).toEqual(['reviewer@acme.io', 'transient@acme.io']);
+			expect(sent.map((m) => m.to)).toEqual(['reviewer@acme.io', 'transient@acme.io', 'invalid@acme.io']);
 			// the notice that named no 'email' stays in the inbox
 			expect(sent.every((m) => m.subject.includes('Order ready'))).toBe(true);
 			const delivered = sent[0];
@@ -484,8 +490,8 @@ describe('notifications from durable model effects', () => {
 			f.t.clock.advance('1min');
 			yield* f.t.run_due();
 			// the retry mails only the notice whose send failed: the one its provider accepted is never sent twice
-			expect(sent.map((m) => m.to)).toEqual(['reviewer@acme.io', 'transient@acme.io', 'transient@acme.io']);
-			expect(yield* runs()).toMatchObject([{ state: 'succeeded', attempts: 2, output: { sent: 1, failed: 0 } }]);
+			expect(sent.map((m) => m.to)).toEqual(['reviewer@acme.io', 'transient@acme.io', 'invalid@acme.io', 'transient@acme.io']);
+			expect(yield* runs()).toMatchObject([{ state: 'succeeded', attempts: 2, output: { sent: 2, failed: 1 } }]);
 		}))
 	);
 

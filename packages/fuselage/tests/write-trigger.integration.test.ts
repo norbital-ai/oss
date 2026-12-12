@@ -51,6 +51,13 @@ const manifest = Result.getOrThrow(
 				policies: ['provisioner'],
 				on: [{ model: 'sys_user', verbs: ['create'] }]
 			},
+			// At the depth limit the refusal check must also work with both kinds of listener.
+			burst: {
+				description: 'Groups changes to members',
+				policies: ['staff'],
+				on: [{ model: 'sys_user', verbs: ['update'] }],
+				batch: '0s'
+			},
 			echo: {
 				description: 'Rewrites the member it heard',
 				policies: ['staff'],
@@ -201,7 +208,7 @@ layer(workspace)('write triggers', (it) => {
 				run = heard.depth;
 			}
 			// the write that would run its listener past the chain depth is refused whole: no failed run stands in for it
-			expect(refused).toBeDefined();
+			expect(refused).toMatchObject({ message: expect.stringContaining('depth Effects chain') });
 			expect(yield* last()).toEqual([{ depth: LIMITS.writeDepth, state: 'queued', code: null }]);
 			expect(
 				yield* t.db.value(Schema.Number, { text: `SELECT count(*)::int FROM sys_run WHERE automation = 'echo'`, params: [] })

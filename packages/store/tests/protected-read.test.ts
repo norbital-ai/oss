@@ -26,6 +26,19 @@ const cat = catalog_of({
 });
 
 describe('read contract', () => {
+	it.effect('only a policy read may test whether a date period contains today', () =>
+		Effect.gen(function* () {
+			const scope = { period: { contains: { var: 'today' } } };
+			expect((yield* Effect.flip(where(cat,'document',scope))).code).toBe('invalid');
+			const grant = (w: unknown) => where(cat,'document',w,0,'where',0,false,true);
+			expect(yield* grant(scope)).toEqual({
+				t:'period',field:'period',op:'contains',arg:{_tag:'Var',text:'today'}
+			});
+			for (const text of ['now','today - days(7)'])
+				expect((yield* Effect.flip(grant({period:{contains:{var:text}}}))).code).toBe('invalid');
+			expect((yield* Effect.flip(grant({day:{eq:{var:'today'}}}))).code).toBe('invalid');
+		})
+	);
 	it.effect('takes materialized time and requestor variables, and rejects time variables', () =>
 		Effect.gen(function* () {
 			for (const { field, clock } of [

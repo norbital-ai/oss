@@ -102,13 +102,17 @@ export function enqueue(
 	);
 }
 /**
- * A delivery run (`{ ids }`) that failed part-way leaves its retry only `ids`, the sends that failed transiently: one its
- * provider accepted is never sent again.
+ * Retry only transient failures. Mail carries the outcomes already settled so the final counts cover the whole job.
  */
-export const retryOnly = (db: Pick<TenantDbShape, 'write'>, run: string, ids: readonly string[]) =>
+export const retryOnly = (
+	db: Pick<TenantDbShape, 'write'>,
+	run: string,
+	ids: readonly string[],
+	settled?: { readonly sent: number; readonly failed: number }
+) =>
 	db.write({
-		text: `UPDATE sys_run SET input = jsonb_build_object('ids', $2::jsonb) WHERE id = $1 AND state = 'running'`,
-		params: [run, JSON.stringify(ids)]
+		text: `UPDATE sys_run SET input = $2::jsonb WHERE id = $1 AND state = 'running'`,
+		params: [run, JSON.stringify({ ids, settled })]
 	});
 /** Drain keys belong only to waiting work: claiming the run releases its key for the next pass. */
 export const DRAIN_KEY_PREFIX = 'fuselage.drain:';
@@ -478,9 +482,10 @@ export function queue_writes(
 	END)${bySql} AS trigger
 	FROM ${source} x WHERE (${predicates}) HAVING count(*) > 0`;
 	});
-	const allSelects = [...plainSelects, ...batchedSelects];
 	if (depth > LIMITS.writeDepth) {
-		refuseDeep(c, allSelects.join(' UNION ALL '), when ?? 'true');
+		// Only batched listeners project a key. The depth guard needs only their existence.
+		const probes = [...plainSelects, ...batchedSelects].map((sql) => `SELECT 1 FROM (${sql}) queued`);
+		refuseDeep(c, probes.join(' UNION ALL '), when ?? 'true');
 		return;
 	}
 	if (plainSelects.length > 0)

@@ -14,7 +14,8 @@ import {
 	where,
 	type Pred
 } from '@norbital-ai/store';
-import { readOptions } from '../src/engine/query/reader.ts';
+import { toPred } from '../src/engine/access/pred.ts';
+import { bindingsAt, readOptions } from '../src/engine/query/reader.ts';
 import { exposure } from '../src/engine/access/exposure.ts';
 import { bindings, clerk, manifest, rep } from './query.fixture.ts';
 
@@ -30,6 +31,30 @@ const code = <E extends { readonly code: string }>(effect: Effect.Effect<unknown
 		Effect.catch((error) => Effect.succeed(error.code))
 	);
 const nest = (n: number): object => (n === 0 ? { qty: { eq: 1 } } : { not: nest(n - 1) });
+
+it.effect('a read grant follows the workspace day in SQL and live evaluation on an unchanged authority', () =>
+	Effect.gen(function* () {
+		const scope = { span: { contains: { var: 'today' } } };
+		const pred = yield* toPred(manifest,'orders',scope,true);
+		expect((yield* Effect.flip(toPred(manifest,'orders',scope))).code).toBe('invalid');
+		const authority = {...rep,models:{...rep.models,orders:{
+			...present(rep.models.orders),read:{default:{orders:[{policy:'rep',where:pred}]}}
+		}}};
+		const readOrder = yield* read(cat,'orders',{limit:1});
+		const row={id:'one',span:{from:'2026-09-25',to:'2026-09-25'}};
+		for (const [instant,day,visible] of [
+			['2026-09-24T15:59:59.999Z','2026-09-24',false],
+			['2026-09-24T16:00:00.000Z','2026-09-25',true],
+			['2026-09-25T15:59:59.999Z','2026-09-25',true],
+			['2026-09-25T16:00:00.000Z','2026-09-26',false]
+		] as const) {
+			const clock = bindingsAt(instant,bindings.tz);
+			expect(evaluate({cat,authority,bindings:clock},'orders',pred,row)).toBe(visible);
+			const options=readOptions({as:'caller',authority},clock);
+			expect((yield* compile(cat,readOrder,options)).sql.params).toContain(day);
+		}
+	})
+);
 
 describe('one invalid row per shape', () => {
 	const rows: [string, string, object][] = [

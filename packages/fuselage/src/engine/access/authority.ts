@@ -85,7 +85,7 @@ const readArms = Effect.fnUntraced(function* (
 		const scope = read.scopes?.[path];
 		out[path] = {
 			policy,
-			where: scope === undefined ? TRUE : yield* toPred(m, model, scope),
+			where: scope === undefined ? TRUE : yield* toPred(m, model, scope, true),
 			...(path === c && read.history === true ? { history: true } : {})
 		};
 	}

@@ -123,7 +123,7 @@ type PeriodArg<K, S> = K extends { of: 'date' }
 	? { from: End<K, S>; to: End<K, S> | null }
 	: { start: End<K, S>; end: End<K, S> | null };
 /** The operators of one column, chosen by its kind. */
-export type Ops<M, K, S = false> = K extends { kind: 'text' | 'enum'; many: true }
+export type Ops<M, K, S = false, Grant = false> = K extends { kind: 'text' | 'enum'; many: true }
 	? {
 			has?: Literal<K>;
 			eq?: readonly Literal<K>[];
@@ -133,7 +133,7 @@ export type Ops<M, K, S = false> = K extends { kind: 'text' | 'enum'; many: true
 	: K extends { kind: 'period' | 'point' | 'json' | 'file' | 'vector' | 'custom' }
 		? K extends { kind: 'period' }
 			? {
-					contains?: PeriodLit<K> | Dyn<{ kind: K extends { of: 'date' } ? 'date' : 'instant' }, S>;
+					contains?: (Grant extends true ? K extends { of: 'date' } ? { var: 'today' } : never : never) | PeriodLit<K> | Dyn<{ kind: K extends { of: 'date' } ? 'date' : 'instant' }, S>;
 					overlaps?: PeriodArg<K, S>;
 					contained_by?: PeriodArg<K, S>;
 					starts_within?: PeriodArg<K, S>;
@@ -165,7 +165,7 @@ type Visible<M, X, P, O> = X extends 'model'
 type Crossable<X, R, O> = X extends 'model' ? R : R & LayerRelation<X, O>;
 /** The exposure a hop through `R` lands in: the layer `X` declares at `'<X>.<R>'`, or none for a model predicate. */
 type Hop<X, R> = X extends 'model' ? 'model' : `${X & string}.${R & string}`;
-type Next<T, X, R, O> = X extends 'model' ? ModelWhere<T> : WhereOver<T, Hop<X, R>, O>;
+type Next<T, X, R, O> = X extends 'model' ? ModelWhere<T, O> : WhereOver<T, Hop<X, R>, O>;
 type RefWhere<M, R, X, O> =
 	OneTarget<M, R> extends infer T extends string
 		? [T] extends [TargetName]
@@ -225,7 +225,7 @@ type SyncWhere<M, X> = X extends M
 	: {};
 
 type WhereOver<M, X, O = 'default'> = {
-	[P in Visible<M, X, keyof Columns<M> & string, O>]?: Ops<M, Columns<M>[P]>;
+	[P in Visible<M, X, keyof Columns<M> & string, O>]?: Ops<M, Columns<M>[P], false, X extends 'model' ? O extends 'read_grant' ? true : false : false>;
 } & { [R in keyof OneRels<M> & string]?: OneRelWhere<M, R, X, O> } & {
 	// no `as` filter: it re-evaluated every relation's predicate on each read; a relation a caller cannot use is `never`
 	[R in Crossable<X, keyof ManyRels<M> & string, O>]?: ManyWhere<RelTarget<M, R>, X, R, O>;
@@ -255,9 +255,9 @@ export type LayerWhere<C, P, O = 'default'> = [PathModel<C, P>] extends [infer T
 		: never
 	: never;
 /** A predicate over a model with no exposure filter (an `id` input's picker filter). */
-export type ModelWhere<M> = [M] extends [infer D]
+export type ModelWhere<M, O = 'default'> = [M] extends [infer D]
 	? D extends TargetName
-		? WhereOver<D, 'model'>
+		? WhereOver<D, 'model', O>
 		: never
 	: never;
 /** An own-row predicate with static operands only (`check`, `unique.where`, `no_overlap.where`, a ref field's `where`).

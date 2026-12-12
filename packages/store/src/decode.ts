@@ -237,7 +237,8 @@ const fieldOp = Effect.fnUntraced(function* (
 	op: string,
 	v: unknown,
 	at: string,
-	depth: number
+	depth: number,
+	readGrant: boolean
 ) {
 	if (op === 'is_null' && (!f.many || f.pg !== 'jsonb')) {
 		const pred: Pred = { t: 'null', field: f.name, is: yield* boolean(v, at) };
@@ -260,7 +261,11 @@ const fieldOp = Effect.fnUntraced(function* (
 				t: 'period',
 				field: f.name,
 				op,
-				arg: yield* val(info, f, v, at, f.period_of)
+				// Only a declared read scope may use the workspace date. A caller's own filter
+				// still takes a materialized date, never a client-supplied clock.
+				arg: readGrant && f.period_of === 'date' && is_operand(v) && 'var' in v && v.var === 'today'
+					? tagged_operand(v)
+					: yield* val(info, f, v, at, f.period_of)
 			} satisfies Pred;
 		if (op === 'overlaps' || op === 'contained_by' || op === 'starts_within' || op === 'ends_within')
 			return {
@@ -519,10 +524,11 @@ const fieldOps = Effect.fnUntraced(function* (
 	f: FieldInfo,
 	ops: unknown,
 	path: string,
-	depth: number
+	depth: number,
+	readGrant = false
 ) {
 	const es = yield* nonEmpty(shorthand(f, ops), path, `'${f.name}' takes an operator object`);
-	return yield* Effect.forEach(es, ([op, v]) => fieldOp(info, f, op, v, `${path}.${op}`, depth));
+	return yield* Effect.forEach(es, ([op, v]) => fieldOp(info, f, op, v, `${path}.${op}`, depth, readGrant));
 });
 
 const AGG = ['sum', 'min', 'max', 'avg'] as const;
@@ -569,7 +575,8 @@ export const where: (
 	depth?: number,
 	path?: string,
 	hops?: number,
-	root?: boolean
+	root?: boolean,
+	readGrant?: boolean
 ) => Effect.Effect<Pred, StoreError> = Effect.fnUntraced(function* (
 	cat: Catalog,
 	m: string,
@@ -577,7 +584,8 @@ export const where: (
 	depth = 0,
 	path = 'where',
 	hops = 0,
-	root = false
+	root = false,
+	readGrant = false
 ) {
 	if (depth > WHERE_MAX_DEPTH)
 		return yield* invalid(`${path}: nested deeper than ${WHERE_MAX_DEPTH}`);
@@ -588,7 +596,7 @@ export const where: (
 	const sub = (x: unknown, p: string) =>
 		Predicate.isObject(x) && Object.keys(x).length === 0
 			? invalid(`${p}: an empty predicate (only a root or a quantifier body may be empty)`)
-			: where(cat, m, x, depth + 1, p, hops, root);
+			: where(cat, m, x, depth + 1, p, hops, root, readGrant);
 	for (const [key, v] of yield* entries(w, path)) {
 		const at = `${path}.${key}`;
 		if (key === 'and' || key === 'or')
@@ -653,7 +661,7 @@ export const where: (
 						rel: key,
 						target: rel.child,
 						q,
-						pred: yield* where(cat, rel.child, x, depth + 1, qa, hops + 1)
+						pred: yield* where(cat, rel.child, x, depth + 1, qa, hops + 1, false, readGrant)
 					});
 				else if (q === 'count')
 					for (const [op, n] of yield* nonEmpty(x, qa, 'takes eq, ne, lt, lte, gt, gte')) {
@@ -708,9 +716,9 @@ export const where: (
 				for (const [arm, x] of es) {
 					if (!rel.targets.includes(arm))
 						return yield* invalid(`${at}.${arm}: not an arm of '${key}'`);
-					of.push(...(yield* refOps(cat, info, key, arm, x, depth, `${at}.${arm}`, hops)));
+					of.push(...(yield* refOps(cat, info, key, arm, x, depth, `${at}.${arm}`, hops, readGrant)));
 				}
-			} else of.push(...(yield* refOps(cat, info, key, null, ops, depth, at, hops)));
+			} else of.push(...(yield* refOps(cat, info, key, null, ops, depth, at, hops, readGrant)));
 		} else {
 			const f = info.fields.get(key);
 			if (key.startsWith('$'))
@@ -727,7 +735,7 @@ export const where: (
 					`${at}: unknown field '${key}' on '${m}'${/\p{Cf}/u.test(key) ? ' (the name holds invisible characters)' : ''}; its fields: ${[...info.fields.keys()].join(', ')}`
 				);
 			}
-			of.push(...(yield* fieldOps(info, f, v, at, depth)));
+			of.push(...(yield* fieldOps(info, f, v, at, depth, readGrant)));
 		}
 	}
 	return of.length === 0 ? { t: 'const', value: true } : and(of);
@@ -740,7 +748,8 @@ const refOps = Effect.fnUntraced(function* (
 	v: unknown,
 	depth: number,
 	path: string,
-	hops: number
+	hops: number,
+	readGrant: boolean
 ) {
 	const target = arm ?? info.one.get(rel)?.targets[0] ?? '';
 	if (Predicate.isObject(v) && 'is' in v) {
@@ -752,7 +761,7 @@ const refOps = Effect.fnUntraced(function* (
 			t: 'one',
 			rel,
 			target,
-			pred: yield* where(cat, target, v.is, depth + 1, `${path}.is`, hops + 1)
+			pred: yield* where(cat, target, v.is, depth + 1, `${path}.is`, hops + 1, false, readGrant)
 		};
 		return [pred];
 	}
