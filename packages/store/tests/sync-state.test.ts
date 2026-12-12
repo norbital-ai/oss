@@ -14,6 +14,7 @@ const declaration = schema({
 			instance: { kind: 'text' },
 			record: { kind: 'text' },
 			status: { kind: 'text' },
+			error: { kind: 'json', optional: true },
 			seq: { kind: 'int' }
 		}
 	})
@@ -102,6 +103,9 @@ describe('`$sync` in a where', () => {
 						not: { number: { eq: 'refused' } }
 					})
 				).toEqual(['failed here', 'never sent']);
+				yield* script(pg, `UPDATE sys_outbox SET error='{"retired":{"by":"operator"}}'::jsonb WHERE status='skipped';`);
+				expect(yield* numbers({ $sync: { erp: { status: 'ok' } } })).toEqual(['delivered', 'recovered', 'refused']);
+				expect(yield* numbers({ $sync: { erp: { status: 'failed' } } })).toEqual(['failed here']);
 			})
 	);
 	it.effect(

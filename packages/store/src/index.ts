@@ -71,6 +71,7 @@ export {
 	query_hash,
 	rebind_params,
 	sync_state,
+	sync_visible,
 	where_sql,
 	type Compiled,
 	type CompileOptions,

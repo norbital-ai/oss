@@ -297,6 +297,16 @@ describe('durable model sync', () => {
 				['Refused', 'failed'],
 				['Unsent', null]
 			]);
+			// Retire an older failed peer, a sole failed peer and the most recent write on one recovered connection.
+			yield* f.t.db.write({
+				text: `UPDATE sys_outbox o SET status='skipped', error='{"retired":{"by":"operator"}}'::jsonb
+					FROM contacts c WHERE c.id::text=o.record AND
+					((c.name='Refused' AND o.instance='crm_peer') OR
+					 (c.name='Recovered' AND o.instance='crm' AND o.status='acked') OR c.name='Waiting')`, params: []
+			});
+			expect(yield* found({ $sync: { crm: { status: { eq: 'failed' } } } })).toEqual([['Recovered', 'failed']]);
+			expect(yield* found({ $sync: { crm: { status: { eq: 'ok' } } } })).toEqual([['Delivered', 'ok'], ['Refused', 'ok']]);
+			expect(yield* found({ $sync: { crm: { status: { is_null: true } } } })).toEqual([['Unsent', null],['Waiting', null]]);
 			const refused = yield* Effect.flip(admin.wire_query({ contacts: { where: { $sync: { mail: { status: { eq: 'ok' } } } } } }));
 			expect(refused.message).toContain("no write sync 'mail' (it has crm)");
 		}))

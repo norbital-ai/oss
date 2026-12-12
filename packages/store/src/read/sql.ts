@@ -647,6 +647,10 @@ const searchDoc = Effect.fnUntraced(function* (b: Build, c: ExposureInfo, a: str
 	return parts.length === 0 ? "''::tsvector" : `fus_search_document(${parts.join(" || ' ' || ")})`;
 });
 const OPS = { eq: '=', ne: 'IS DISTINCT FROM', lt: '<', lte: '<=', gt: '>', gte: '>=' } as const;
+// An operator retirement releases just that attempt. Other skips still signal a failure.
+// Apply this before choosing the newest attempt, so earlier unresolved writes remain visible.
+export const sync_visible = (status: string, error: string): string =>
+	`(${status} <> 'skipped' OR ${error} -> 'retired' IS NULL)`;
 /** SQL: the write-sync state (`SYNC_STATUS`) an outbox entry of status `s` gives its row. */
 export const sync_state = (s: string): string =>
 	`(CASE WHEN ${s} = 'acked' THEN 'ok' WHEN ${s} IN ('queued', 'sending') THEN 'pending' ELSE 'failed' END)`;
@@ -883,7 +887,7 @@ export const pred: (
 				const given = (state: SyncStatus) => {
 					const o = b.alias(),
 						newer = b.alias();
-					return `${id} IN (SELECT ${o}."record" FROM ${outbox} ${o} WHERE ${o}."sync" = ${sync} AND ${sync_state(`${o}."status"`)} = ${lit(state)} AND NOT EXISTS (SELECT 1 FROM ${outbox} ${newer} WHERE ${newer}."sync" = ${o}."sync" AND ${newer}."instance" = ${o}."instance" AND ${newer}."record" = ${o}."record" AND ${newer}."seq" > ${o}."seq"))`;
+					return `${id} IN (SELECT ${o}."record" FROM ${outbox} ${o} WHERE ${o}."sync" = ${sync} AND ${sync_visible(`${o}."status"`, `${o}."error"`)} AND ${sync_state(`${o}."status"`)} = ${lit(state)} AND NOT EXISTS (SELECT 1 FROM ${outbox} ${newer} WHERE ${newer}."sync" = ${o}."sync" AND ${newer}."instance" = ${o}."instance" AND ${newer}."record" = ${o}."record" AND ${newer}."seq" > ${o}."seq" AND ${sync_visible(`${newer}."status"`, `${newer}."error"`)}))`;
 				};
 				// a row's state is the first of SYNC_STATUS given: one of `status`, unless an earlier one outside it is given too
 				const states = p.status.map((state) =>

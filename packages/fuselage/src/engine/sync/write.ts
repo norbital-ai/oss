@@ -1,7 +1,7 @@
 import { FACILITY_KINDS } from '@norbital-ai/host-api';
 import { actor_id, actor_ref } from '../access/actor.ts';
 import { Cause, Clock, Effect, Exit, Schedule, Schema, Semaphore } from 'effect';
-import { canonical, q, sha256_hex, sync_state, SYNC_STATUS, SYSTEM_COLUMNS, type SyncStatus } from '@norbital-ai/store';
+import { canonical, q, sha256_hex, sync_state, sync_visible, SYNC_STATUS, SYSTEM_COLUMNS, type SyncStatus } from '@norbital-ai/store';
 import type { EngineActor, RowData } from '../contracts.ts';
 import type { EngineManifest } from '../manifest.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
@@ -793,7 +793,8 @@ export const syncState = Effect.fn('Syncs.state')(function* (
 	const rows = yield* db.rows(StateRow, {
 		text: `SELECT DISTINCT ON (sync, record) sync, record, status, error FROM (
 			SELECT DISTINCT ON (sync, record, instance) sync, record, instance, ${sync_state('status')} AS status, error, seq FROM sys_outbox
-			WHERE sync IN (SELECT jsonb_array_elements_text($1::jsonb)) AND record IN (SELECT jsonb_array_elements_text($2::jsonb))
+			WHERE ${sync_visible('status', 'error')}
+				AND sync IN (SELECT jsonb_array_elements_text($1::jsonb)) AND record IN (SELECT jsonb_array_elements_text($2::jsonb))
 			ORDER BY sync, record, instance, seq DESC
 		) latest ORDER BY sync, record, array_position(ARRAY[${SYNC_STATUS.map((s) => `'${s}'`).join(', ')}], status), seq DESC, instance`,
 		params: [JSON.stringify(names), JSON.stringify(ids)]

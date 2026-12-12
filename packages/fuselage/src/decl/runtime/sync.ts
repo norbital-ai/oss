@@ -341,7 +341,8 @@ export type SyncWriteAck<M = string> =
  *
  * A dead letter keeps the locally committed record (a `sqlserver` write retries transient failures while the connection
  * is active). Whoever may update the instance replays it (always the saved payload) or retires it: retiring marks only
- * that write skipped, keeps its payload and error, records who and when, and releases later writes of the record; it
+ * that write skipped, keeps its payload and error, records who and when, and releases later writes of the record.
+ * The row and its filters use the latest non-retired attempt per connection. Retirement
  * neither cancels an in-flight request nor undoes a remote commit, so settle the remote state first.
  * @example
  * // src/data/model/customers/+crm.sync.ts
