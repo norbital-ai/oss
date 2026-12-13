@@ -454,6 +454,18 @@ function changesOf(
 
 const isStudio = Schema.is(StudioRoleSchema);
 const isFileRef = Schema.is(FileRef);
+// A script can return a tool's file list directly. Require the complete CodeModeFile shape on every row.
+const scriptFiles = Schema.decodeUnknownOption(
+	Schema.Array(Schema.Struct({
+		id: Schema.NonEmptyString,
+		name: Schema.NonEmptyString,
+		mime: Schema.NonEmptyString,
+		size: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+	})),
+	{ onExcessProperty: 'error' }
+);
+const filesField = (value: unknown): readonly unknown[] | undefined =>
+	Predicate.isObject(value) && Array.isArray(value['files']) ? value['files'] : undefined;
 /** The runs one `act` write started (`run`) and queued (`runs`); a write of another shape started none. */
 const ranOf = Schema.decodeUnknownOption(
 	Schema.Struct({
@@ -464,15 +476,13 @@ const ranOf = Schema.decodeUnknownOption(
 	})
 );
 /**
- * What the panel reads of a step's result: its `error`, the `files` it stored or collected, the run a `wait` `settled`
+ * What the panel reads of a step's result: its `error`, the run a `wait` `settled`
  * (whose answer may be a file), an `act`'s write (`results` only in transcripts from the retired write list), a
  * `preview` URL and a held `approval`. A result of any other shape shows none of them.
  */
 const Outcome = Schema.Struct({
 	results: Schema.optionalKey(Schema.Array(Schema.Json)),
 	error: Schema.optionalKey(Schema.Json),
-	files: Schema.optionalKey(Schema.Array(Schema.Json)),
-	answer: Schema.optionalKey(Schema.Json),
 	settled: Schema.optionalKey(
 		Schema.NullOr(
 			Schema.Struct({
@@ -539,16 +549,14 @@ export function transcriptRow(r: MessageRow, staff: boolean, thread: boolean): A
 			stepOutcomeSource === undefined
 				? NO_OUTCOME
 				: Option.getOrElse(outcomeOf(stepOutcomeSource), () => NO_OUTCOME);
-	// a tool step offers the files it stored or collected: a document's or sandbox output's `files` (including inline
-	// `run_js` under `answer.files`), and the file a finished run answered (an export collected with `wait`), itself or
-	// under a key (`{ file }`)
+	// Script data can use names like preview or results for unrelated values. Project files independently.
 	const answer = outcome.settled?.result,
-		ran = Predicate.isObject(answer) ? [answer, ...Object.values(answer)] : [],
-		answerFiles =
-			Predicate.isObject(outcome.answer) && Array.isArray(outcome.answer['files'])
-				? outcome.answer['files']
-				: undefined,
-		offered: readonly unknown[] = outcome.files ?? answerFiles ?? ran,
+		list = step?.name === 'run_js' && Array.isArray(stepOutcomeSource)
+			? Option.getOrUndefined(scriptFiles(stepOutcomeSource))
+			: undefined,
+		offered = list ?? filesField(stepOutcomeSource) ??
+			filesField(Predicate.isObject(stepOutcomeSource) ? stepOutcomeSource['answer'] : undefined) ??
+			(Predicate.isObject(answer) ? [answer, ...Object.values(answer)] : []),
 		made = offered.filter(
 			(f): f is FileRef => isFileRef(f) && f.id !== undefined && f.mime !== undefined
 		),

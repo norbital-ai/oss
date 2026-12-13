@@ -397,7 +397,7 @@ export const runJsTool = (grant: {
 		...(grant.bundler === 'off' ? [] : ['Choose code or file.']),
 		'code: TypeScript. No imports, fences, disk or timers. await tools.<name>(input). Return value or final expression.',
 		'Read input.files[0].bytes.',
-		...(grant.files ? ['Export via return { files: [{ name, text }] } or { files: [{ name, base64 }] }.'] : []),
+		...(grant.files ? ['Raw files: return { files: [{ name, text }] } (or base64 for bytes).'] : []),
 		...(grant.bundler === 'module' && grant.files
 			? ['For imports return a .ts file with export default input => value. Run its id as file.']
 			: []),
@@ -451,7 +451,7 @@ export const documentTool = defineTool('document', {
 	caller: 'script',
 	policy: { audiences: PEOPLE },
 	description:
-		"Make a file from pandoc markdown (blank lines between blocks, pipe tables, images as data URIs) and offer it to the person; a file field takes its id. Raw HTML renders only in html and epub; wide tables overflow. In pptx each ## starts a slide.",
+		"Saves immediately, even if discarded. Only for requested Pandoc conversions. Markdown: separate blocks, pipe tables, data URI images. Raw HTML only in html/epub. Avoid wide tables. pptx: ## per slide. File fields take id.",
 	parameters: Schema.Struct({
 		to: Schema.Literals(CONVERT_TARGETS),
 		name: Schema.String,

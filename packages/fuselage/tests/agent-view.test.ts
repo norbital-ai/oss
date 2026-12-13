@@ -92,6 +92,41 @@ it.effect(
 		})
 );
 
+describe('script downloads', () => {
+	const ref = { id: 'id', name: 'draft.pdf', mime: 'application/pdf' };
+	const file = { ...ref, size: 123 };
+	const project = (result: Json, name = 'run_js') =>
+		Effect.gen(function* () {
+			const [message] = yield* rowsOf([{
+				r: {
+					id: 'step', conversation: 'c', seq: 1, role: 'tool',
+					content: { id: 'call', assistant: 'a1', name, result: JSON.stringify(result) },
+					text: null, state: null, mode: null, as: null, author: null, meta: null, supersedes: null, turn: 't'
+				}
+			}]);
+			if (!message) throw new Error('missing tool step');
+			return transcriptRow(message, true, false);
+		});
+
+	it.effect('shows an export alongside arbitrary script metadata without promoting a preview', () =>
+		Effect.gen(function* () {
+			const row = yield* project({ files: [file], preview: { header: ['title'], row: ['Draft'] } });
+			expect(row?.files).toEqual([ref]);
+			expect(row?.tool?.preview).toBeUndefined();
+			expect((yield* project({ files: [file], results: 1 }))?.files).toEqual([ref]);
+		})
+	);
+	it.effect('recognises a returned file list without treating general data rows as downloads', () =>
+		Effect.gen(function* () {
+			expect((yield* project([file]))?.files).toEqual([ref]);
+			expect((yield* project([file, { title: 'Draft' }]))?.files).toBeUndefined();
+			expect((yield* project([{ ...file, total: 3 }]))?.files).toBeUndefined();
+			expect((yield* project([ref]))?.files).toBeUndefined();
+			expect((yield* project([file], 'remote__read'))?.files).toBeUndefined();
+		})
+	);
+});
+
 describe('source edits on the panel', () => {
 	const edited = (
 		name: string,
