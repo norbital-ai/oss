@@ -68,7 +68,7 @@ const KERNEL = `In Fuselage, source defines models (tables), policies govern acc
 /** What a Studio author's turn adds: what source is to this workspace. */
 const SOURCE = `# Source
 Commit edits and migrations together. A person approves the merge to live. Never prepare it with live writes.
-Use authoring-test-suites. Fuzz the invariant with small reproducible inputs. Check actual outcomes and refusals. Prove a broken rule fails.
+Use authoring-test-suites. Fuzz the rule. Show the same cases catch a fault and pass the fix.
 For UI, read product-ux and references/ui-standard.md first. Use workspace-eval on phone and desktop. Report unverified interactions and layouts.`;
 
 /** The Code Mode section: how a script runs, then the API of this audience and host (`codeModeApi`). */

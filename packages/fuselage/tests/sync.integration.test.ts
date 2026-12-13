@@ -664,39 +664,38 @@ describe('durable model sync', () => {
 				})
 			)
 	);
-	it.live('keeps distinct HTTP writes in one sync batch separate after a lost acknowledgement', () =>
-		Effect.scoped(Effect.gen(function* () {
-			const f = yield* setupFor(manifest, source);
-			f.mode('timeout');
-			yield* f.act('create', [{ name: 'A' }, { name: 'B' }]);
-			yield* f.handler('sync.deliver');
-			expect(f.calls).toHaveLength(1);
-			expect(f.accepted.size).toBe(1);
-			// The second attempt recovers A, then loses the acknowledgement for B too.
-			f.mode('timeout');
-			f.t.clock.advance('2min');
-			yield* f.handler('sync.deliver');
-			expect(f.accepted.size).toBe(2);
-			f.t.clock.advance('6min');
-			yield* f.handler('sync.deliver');
-			yield* f.handler('sync.deliver');
-			const keys = f.calls.map((op) => op.headers?.['idempotency-key']);
-			expect(keys).toHaveLength(5);
-			expect(keys.slice(3)).toEqual(keys.slice(1, 3));
-			expect(keys[0]).toEqual(expect.any(String));
-			expect(keys[1]).toBe(keys[0]);
-			expect(keys[2]).toEqual(expect.any(String));
-			expect(keys[2]).not.toBe(keys[1]);
-			expect(f.accepted.size).toBe(2);
-			const acks = yield* f.t.db.rows(Schema.Struct({ name: Schema.String, remote_id: Schema.String }), {
-				text: `SELECT c.name,r.remote_id FROM contacts c JOIN sys_sync_row r ON r.record=c.id::text
-					WHERE r.acked_revision=c.revision ORDER BY c.name`, params: []
-			});
-			expect(acks).toEqual(f.calls.slice(3).map((op) => ({
-				name: op.body?.name, remote_id: f.accepted.get(String(op.headers?.['idempotency-key']))?.$id
-			})).sort((a, b) => String(a.name).localeCompare(String(b.name))));
-		}))
-	);
+	for (const count of [1, 2, 3]) {
+		it.live(`reconciles ${count} writes after losing each acknowledgement and replacing the worker`, () =>
+			Effect.scoped(Effect.gen(function* () {
+				const f = yield* setupFor(manifest, source);
+				const input = Array.from({ length: count }, (_, i) => ({ name: `record-${i}` }));
+				yield* f.act('create', input);
+				for (let i = 1; i <= count; i++) {
+					f.mode('timeout');
+					yield* f.handler('sync.deliver');
+					expect(f.accepted.size).toBe(i);
+					f.t.clock.advance('1h');
+				}
+				yield* replaceWorker(f, manifest, source);
+				yield* f.handler('sync.deliver');
+				const keys = f.calls.map((op) => op.headers?.['idempotency-key']);
+				const final = keys.slice(-count);
+				expect(new Set(final).size).toBe(count);
+				for (const key of final) expect(key).toEqual(expect.any(String));
+				expect(keys).toEqual([...input.flatMap((_, i) => final.slice(0, i + 1)), ...final]);
+				expect(f.accepted.size).toBe(count);
+				const acks = yield* f.t.db.rows(Schema.Struct({ name: Schema.String, remote_id: Schema.String }), {
+					text: `SELECT c.name,r.remote_id FROM contacts c JOIN sys_sync_row r ON r.record=c.id::text
+						WHERE r.acked_revision=c.revision ORDER BY c.name`, params: []
+				});
+				expect(acks.map((a) => a.name)).toEqual(input.map((a) => a.name));
+				for (const ack of acks) {
+					const first = f.calls.find((op) => op.body?.name === ack.name);
+					expect(ack.remote_id).toBe(f.accepted.get(String(first?.headers?.['idempotency-key']))?.$id);
+				}
+			}))
+		);
+	}
 	it.live('reassembles a split retry without adding unrelated writes or duplicating a remote record', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const f = yield* setupFor(manifest, source);

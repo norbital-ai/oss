@@ -269,258 +269,7 @@ const CONTRACT: { readonly [role: string]: { readonly [namespace: string]: reado
 		]
 	}
 };
-/** Each role's first file, appended to the primer so one read starts a build; the cards hold only the symbols' shapes. */
-const CONTRACT_HEAD: { readonly [role: string]: string } = {
-	automation: `An automation runs under its declared \`policies\`. They must read every model it reads or links to, \`sys_user\` included:
-
-\`\`\`ts
-// src/automation/+<name>.automation.ts
-import { automation, new_id, type CreateInput, type UpdateInput } from '@norbital-ai/fuselage';
-
-export default automation({
-	description: '<what it does>', // a message key when the workspace has more than one language
-	on: [{ cron: '0 2 * * *' }], // integrations own webhooks; row writes run their model's effect
-	policies: ['<policy>'],
-	run: function* (input, ctx) {
-		const { rows } = (yield* ctx.query({ <model>: { fields: ['id', 'revision', '<field>'] } })).<model>;
-		const id = new_id('<model>');
-		const creates: CreateInput<'<model>'>[] = [{ <field>: <value> }];
-		const updates: { target: (typeof rows)[number]; set: UpdateInput<'<model>'> }[] = rows.map((row) => ({
-			target: row, // pass the read row directly (carries branded id + revision)
-			set: { <field>: <value> }
-		}));
-		yield* ctx.act({
-			...(creates.length > 0 ? { '<model>.create': creates.map((c, i) => (i === 0 ? { id, ...c } : c)) } : {}),
-			...(updates.length > 0 ? { '<model>.update': updates } : {})
-		});
-	}
-});
-\`\`\`
-
-The default mode is a durable job (\`mode?: 'job'\`). \`mode: 'call'\` is a synchronous page RPC returning its typed \`output\` in the request. The agent starts an automation only after the person confirms each start; \`agent: 'never'\` keeps it from the agent. Jobs alone accept \`on\`, \`batch\`, \`retry\`, and \`concurrency\`.
-
-For data-derived deadlines (SLA breaches, overdue tasks, expiring documents, recurring anniversaries, stale heartbeats), never write a polling cron (\`*/5 * * * *\`). Declare time triggers directly in \`on\` (compiled to PostgreSQL triggers over \`fus_timer\` — zero DB wakes while idle, 1-second resolution unless \`grain\` is set):
-
-\`\`\`ts
-export default automation({
-	description: 'Watch open task deadlines and SLA breaches with zero polling.',
-	on: [
-		{
-			model: 'tasks',
-			at: 'due_on',
-			offset: ['-1d', '0d', '3d'],
-			time: '09:00',
-			zone: 'owner.time_zone',
-			where: { status: { eq: 'open' } }
-		},
-		{
-			model: 'tickets',
-			at: 'sla_due_at',
-			where: { status: { eq: 'open' } }
-		}
-	],
-	policies: ['ops'],
-	run: function* (_, ctx) {
-		if (ctx.trigger.kind !== 'system' || ctx.trigger.cause !== 'time') return;
-		const { model, records, field, at, offset } = ctx.trigger;
-		// ...act or notify on due rows...
-	}
-});
-\`\`\`
-
-Write triggers in \`on\` (\`{ model, verbs, changed?, where?, enters? }\`) can pair with top-level \`batch\` (fixed tumbling window; \`'0s'\` for immediate queue deduplication). Dynamic look-ahead schedules that cannot be expressed from a stored row column use \`yield* ctx.schedule(name, input, { at, key, conflict })\` and \`yield* ctx.unschedule(name, key)\` (both staged on the run and committed atomically on settle). Crons accept \`zone: '<IANA>' | { model, field }\` (for per-entity time zones).
-
-A model answers \`yield* ctx.ai.sys_2.infer({ mode: 'single', system: '<role>', prompt: '<task>', output: { kind: 'object', fields: { <field>: { kind: 'text' } } } })\` with the \`output\`'s value (text when absent); use \`mode: 'multi'\` for read-only \`tools\`, \`initial\` drafts, \`steps\`, or batched files.
-
-Runtime accounts are durable \`sys_integration\` rows, created in Settings or through \`sys_integration.create\`; source declares no connection slots, though built-in workspace integrations require opt-in via \`+workspace.ts\` \`connections\` to appear in Settings → Integrations → Connections (custom \`src/integration/*\` definitions appear automatically). \`yield* ctx.notify({ title: '<title>', to: [{ policy: '<policy>' }], via: [instance_id('<integration>', account)] })\` reaches each recipient in the app and on the selected account; with more than one language, its \`title\` and \`description\` are message keys, or \`msg('<key>', { … })\` from \`@norbital-ai/fuselage\` when the text has values. Built-in definitions (conversation channels and \`github\`) need no duplicate source declaration. Inbound conversation helpers from \`@norbital-ai/fuselage\` (\`parse_import_start\`, \`parse_classifier\`, \`handle_key\`, \`files_of\`, \`message_import_allows\`, \`message_import_where\`) handle \`sys_integration.import_start\`, \`classifier\`, handles, and \`sys_message.files\`.
-
-For a daily channel message, read the intended active workspace account (\`owner\` null; linked to envoys via \`sys_envoy_channel\`) and use \`yield* ctx.send(instance_id('whatsapp', account), { to: '<recipient handle or conversation id>', text: '<message>' })\` in the cron body. Import \`instance_id\` from \`@norbital-ai/fuselage\`. Refuse when the account is missing or ambiguous; never silently choose another account. Sends are durably queued, and the provider's acknowledgement and retry outcome appear on the message. Retries of an automation may repeat committed sends: do not promise exactly-once delivery. The recipient's later replies route through the matching \`sys_envoy_channel\` binding on that account and the same conversation, with delivered messages in context.
-
-Time is \`ctx.today\` (branded \`PlainDate\`), \`ctx.now\` (branded \`Instant\`), \`ctx.tz\` (\`IanaZone\`), and \`ctx.today_in(zone)\`. Construct or parse values with \`PlainDate.make\` / \`PlainDate.parse\` / \`PlainDate.unsafe\` and \`Instant.make\` / \`Instant.parse\` / \`Instant.unsafe\` / \`Instant.fromEpochMillis\`; do calendar-day math with \`PlainDate.addDays(date, days)\` / \`PlainDate.diffDays(a, b)\`, and other date/duration math with Effect's \`DateTime\` and \`Duration\` (\`PlainDate.unsafe(DateTime.formatIsoDateUtc(DateTime.add(DateTime.makeUnsafe(ctx.today), { months: 1 })))\`). Use \`sha256_hex\` from \`@norbital-ai/fuselage\` for synchronous SHA-256 digests of strings or byte buffers. A model's \`effect\` has the same clock properties.
-
-In a test, \`t.clock.set('<instant>')\` then \`const { failed } = yield* t.run_due()\` fires what is due at that instant; \`yield* t.walk({ from, days }, fn?)\` walks every scheduled wake across a range, and \`yield* t.quiet(automation?)\` asserts no wake is armed. Assert \`expect(failed).toEqual([])\` first: a run that failed says why there, and nothing else will.`,
-	model: `\`src/data/model/<name>/+model.ts\`. A model takes only the writes it declares (\`delete: {}\` must be declared here before any policy can grant \`delete\`):
-
-\`\`\`ts
-import { model } from '@norbital-ai/fuselage';
-
-export default model('<name>', {
-	description: '<what one record is>', // a message key when the workspace has more than one language
-	icon: 'lucide:<icon>',
-	record_label: 'record.<field>', // row's own text/computed field — never a ref FK
-	fields: {
-		<field>: { kind: 'text' },
-		<other>: { kind: 'ref', to: '<model>', inverse: '<field on it>', on_delete: 'restrict' }
-	},
-	outputs: { default: { fields: 'all' } },
-	// write trees mirror outputs: { fields: [...], <child_relation>: { fields: [...] } } (never nest create/update/delete inside a child relation)
-	create: { fields: ['<field>', '<other>'], <lines>: { fields: ['<child_field>'] } },
-	update: { fields: ['<field>', '<other>'], <lines>: { fields: ['<child_field>'] } },
-	delete: {}
-});
-\`\`\`
-
-\`seq\` patterns take one \`{0…}\` counter and only \`{yyyy}\`, \`{yy}\`, \`{mm}\`. \`decimal\`/\`money\` fields write and read as exact decimal strings (\`'10.00'\`), never JS numbers. A required field added to a model with rows needs a data step in its generated migration, filling them.`,
-	integration: `A definition lives at \`src/integration/<name>/+integration.ts\` and declares \`integration('<name>', { … })\` (\`<name>\` is its folder). Read the definition's exported types before authoring it. Built-in definitions (conversation channels and read-only \`github\` over \`http\`) already exist; list built-in workspace definitions in \`+workspace.ts\` \`connections\` to offer them under Settings → Integrations → Connections (custom \`src/integration/*\` definitions are listed automatically).
-
-Accounts, envoys and channel bindings are runtime records: \`sys_envoy\` holds the assistant's name, task and policies; \`sys_integration\` holds one account, its configuration, conversation \`listen\`/\`classifier\` settings and durable sealed pairing; \`sys_envoy_channel\` binds envoys to workspace conversation accounts many-to-many with per-binding \`scope\` and \`group_messages\` overrides. Create any number of workspace accounts with no owner (and personal accounts where \`scope\` allows and \`capabilities.personal_connections\` grants). Settings → Envoys manages envoys and their channel bindings; Settings → Integrations → Connections manages workspace accounts. Keep a supplied \`+integration.svelte\` companion.
-
-Administrators configure secrets, accounts, and envoys in native Settings (or pair connections via the \`connect\` tool), which collects credentials directly from the person. Never ask for a secret in chat or invent an envoy source file. Cron jobs send through a concrete paired workspace account with \`ctx.send\`; see the automation card.`,
-	access: `A policy is one file; a grant names only verbs its model declares (never grant \`delete\` unless the model declares \`delete: {}\`). State transitions use \`update: { moves: 'all' }\` or \`moves: { <state_field>: ['<from>-><to>'] }\`. Teams are \`sys_team\` rows an administrator edits (a name, an optional parent and the policies its members hold); source declares none and holds a team only as an id read from a row. Approval steps accept \`{ name, teams?, users?, required? }\`, \`{ name, policy, no_approver?, required? }\` (resolves holding teams internally), or parallel-AND \`{ name, all: [...] }\`; use \`teams_holding(ctx, '<policy>')\` from \`@norbital-ai/fuselage\` when a verdict needs to filter policy-holding teams. A policy file:
-
-\`\`\`ts
-// src/access_control/policy/+<policy>.policy.ts
-import { policy } from '@norbital-ai/fuselage';
-
-export default policy({
-	description: '<what holders may do>',
-	grants: { <model>: { outputs: { default: {} }, create: {}, update: { moves: 'all' } } }
-});
-\`\`\``,
-	page: `An app is its folder: \`+app.ts\` and one \`+<page>.page.svelte\` per page. Use message keys in \`+app.ts\` (\`title\`, \`description\`, \`pages.<page>.title\`) declared in \`src/i18n/+messages.ts\` (and \`+<lang>.messages.ts\` for extra languages). Always pass \`{ctx}\` to \`<Table>\`, \`<Board>\` and \`<RecordShell>\`:
-
-\`\`\`ts
-// src/app/<app>/+app.ts
-import { app } from '@norbital-ai/fuselage';
-
-export default app({
-	title: 'app.<app>.title',
-	description: 'app.<app>.description',
-	icon: 'lucide:<icon>',
-	pages: { <page>: { title: 'app.<app>.tab_<page>', icon: 'lucide:<icon>' } }
-});
-\`\`\`
-
-\`\`\`svelte
-<!-- src/app/<app>/+<page>.page.svelte -->
-<script lang="ts">
-	import { Table } from '@norbital-ai/ui';
-	let { ctx } = $props();
-</script>
-
-<Table {ctx} of="<model>" />
-\`\`\`
-
-Common UI props (host renders \`AppShell\` automatically — pages never import it):
-- \`<Table {ctx} of="<model>" where? order_by? columns? actions? toolbar? empty? on_open? fit_content? selection_matrix_aggregation? inline_edit? />\` — \`fit_content\` fits a short table's columns to their values. 2D cell-matrix drag/Shift selection and TSV copy are always enabled on every table (browse-first single click still opens records; \`inline_edit\` stays opt-in). Pass explicit \`selection_matrix_aggregation={{ <col>: sum_money('Total') }}\` (using built-in exact \`BigDecimal\` hooks \`sum_money\`, \`sum_quantity_by_unit\`, \`sum_number\` from \`@norbital-ai/ui\`, or a custom \`(cells, context) => ({ label, value })\` / list / \`null\`) to render discrete matrix aggregations in the pagination footer — there is no implicit column summation. \`actions\` takes \`RowAction<R>[]\` (\`{ label, confirm?, run(row) }\`, where \`run\` returns an \`Effect\` or \`void\`).
-- \`<Board {ctx} of="<model>" by="<state_field>" card={['<f1>', '<f2>']} lanes? where? order_by? toolbar? on_open? />\` — \`card\` is a tuple of ≤4 field names or a snippet \`[{ row }]\`.
-- \`<RecordShell {ctx} of="<model>" mode={view.mode} {...record === null ? {} : { id: record.id }}>\` wrapping \`<Form {ctx} of="<model>" ...>\` with \`<Section icon="lucide:<icon>" title="...">\`, \`<Field {ctx} name="..." />\`, and child \`<Table {ctx} of="<child>" where={{ <parent>: { eq: record.id } }} />\` (see the representation starter below).
-- \`<Button variant? size? onclick? disabled?>\`, \`<Badge>\`, \`<StateBadge>\`, \`<Tabs tabs={[{ name, title, body }]} bind:value />\`, \`<Sheet bind:open title="..." side? />\`, \`<Dialog.Root>\`, \`<Popover.Root>\`, \`<Tooltip>\`, \`<Combobox>\`, \`<Accordion.Root>\`, \`<EmptyState>\`, \`<PdfPreview bytes? url? title? filename? loading? error? height? />\`.
-- **Novel / custom interactive UIs:** wrap panels in \`<Surface tone="card|subtle|muted|lane" padding="sm|md" radius="control">\` with \`@norbital-ai/ui/layout\` (\`Stack\`, \`Inline\`, \`Grid\`, \`Cluster\`, \`Bound\`) and semantic tokens (\`surface-*\`, \`content-*\`, \`border-*\`, \`tone-*\`; zero \`dark:\` overrides or raw palette colors). **Never hand-roll UI behaviors** — compose custom interactive widgets from \`@norbital-ai/ui/behaviors\` (read \`skill { name: 'fuselage-contract', file: 'behaviors.md' }\` and \`authoring-tenant-workspace\` \`references/behaviors-and-composition.md\`).
-- Live page reads, files & navigation: \`const q = ctx.query({ <model>: { fields: [...], where?, order_by?, limit? } })\` — read \`q.current?.<model>.rows ?? []\`, \`q.loading\`, \`q.error\`; start automations with \`ctx.run('<automation>', input)\`; fetch authorized file bytes with \`ctx.file_bytes(file, { preview? })\`; download bytes with \`download_blob(bytes, { name, mime })\`; open or prefill records with \`open_record(model, id, { values?, on_created? })\` (read in custom representations via \`create_values()\` and \`on_created_callback()\`).`
-	,
-	behaviors: `**Never hand-roll UI behaviors in tenant pages.** Compose custom interactive widgets directly from \`@norbital-ai/ui/behaviors\` (the same Svelte-5 headless primitives powering \`@norbital-ai/ui\`) paired with \`<Surface>\`, \`@norbital-ai/ui/layout\`, and \`@norbital-ai/ui\` primitives. Never install external UI/utility libraries (\`bits-ui\`, \`runed\`) or hand-roll keyboard arrow/Escape loops, outside-click listeners, focus traps, drag/reorder/resize handles, sliders, menus, trees, grids, radio/switch/toggle/checkbox groups, token/trigger/dropzone/password/color inputs, inline edit, pagination, clipboard, stick-to-bottom, debounce timers, or raw \`localStorage\` reads/writes. For standard popovers, modals, drawers, and tooltips, prefer \`<Popover.Root>\`, \`<Dialog.Root>\`, \`<Sheet>\`, and \`<Tooltip>\` directly; for full-height split-pane workbenches, size the outer grid with \`h-full min-h-0 overflow-hidden\` (each pane \`min-h-0 overflow-y-auto\`) rather than guessing \`calc(100dvh - ...)\`. Read exact signatures anytime with \`skill { name: 'fuselage-contract', file: 'behaviors.md' }\`.
-
-- **Navigation, search, menus & trees:** \`create_tree\` (\`tree_from_paths\`, \`tree_checked_states\`, \`toggle_tree_checked\`), \`create_listbox\` (DOM or \`aria-activedescendant\` virtual focus), \`fuzzy_score\` / \`match_ranges\` / \`match_segments\`, \`create_async_options\`, \`create_menu\` (\`role="menu"\` + context menu), \`create_menubar\`, \`create_navigation_menu\`, \`create_hover_card\`, \`create_roving_focus\`, \`create_toolbar\`, \`create_typeahead\`, \`create_overflow\`, \`virtual_list\`, \`virtual_grid\`, \`create_pagination\` (\`page_range\`), \`create_carousel\`.
-- **Grids, selection, drag, motion & direct manipulation:** \`create_selection\`, \`create_grid_focus\`, \`create_cell_range\` (\`cells_to_text\`/\`text_to_cells\`), \`create_inline_edit\`, \`bind_drag\`, \`bind_drag_preview\`, \`create_auto_scroll\`, \`create_reorder\` (\`move_item\`), \`create_transfer\`, \`create_tree_reorder\`, \`create_resize\`, \`create_resize_box\`, \`create_panel_group\`, \`create_slider\` (range/vertical/RTL), \`create_drawer\` (\`rubber_band\`, \`create_velocity_tracker\`, \`nearest_snap_point\`, \`step_spring\`), plus spatial/canvas primitives (\`create_move\`, \`create_area\`, \`create_spans\`, \`create_lasso\`, \`create_viewport\`, \`create_connect\`, \`create_swipe_actions\`, \`bind_scroll_picker\`, \`create_timeline\`, \`create_waterfall\`, \`create_image_cropper\`).
-- **Overlays, focus, platform & accessibility:** \`create_floating\` (virtual cursor anchors + available bounds), \`create_dismiss\`, \`create_overlay_stack\`, \`create_focus_trap\` (\`modal\`, \`prevent_scroll\`), \`inert_outside\`, \`lock_scroll\`, \`create_focus_recovery\`, \`keep_focus\`, \`announce\`, \`create_hover_intent\` (\`bridge_between\`), \`create_presence\`, \`bind_findable\`, \`portal\`, \`create_disclosure\`, \`create_accordion\`, \`bind_viewport\`, \`bind_avoid_keyboard\`, \`create_pointer_kind\`, \`create_color_scheme\`, \`is_focus_from_keyboard\`, \`check_pattern\`, \`check_direction\`.
-- **Controls, inputs, color, shortcuts & micro-behaviors:** \`create_switch\`, \`create_radio_group\`, \`create_toggle_group\`, \`create_checkbox_group\`, \`create_number_input\`, \`create_rating\`, \`create_field\`, \`create_token_input\`, \`create_trigger_menu\`, \`create_file_dropzone\`, \`create_password_input\`, \`create_pin_input\`, \`create_date_field\`, \`create_time_field\`, \`create_calendar\`, \`create_color_picker\` (\`parse_color\`, \`format_color\`, \`contrast_ratio\`, \`mix_colors\`), \`create_shortcuts\` (chords like \`'g i'\`, \`matches_shortcut\`, \`aria_keyshortcuts\`, \`format_shortcut\`, \`register_shortcut_scope\`, \`active_shortcut_scopes\`), \`create_clipboard\`, \`create_stick_to_bottom\`, \`create_input_history\`, \`create_undo_stack\`, \`create_preview\`, \`settle_draft\`, \`bind_hold\`, \`bind_repeat\`, \`input_hints\`, \`nearest_in_direction\`, \`spatial_move\`.
-- **Reactive helpers:** \`watch\` / \`watch.pre\`, \`Debounced\`, \`use_debounce\`, \`PersistedState\`, \`create_cookie_storage\`.
-
-\`\`\`svelte
-<script lang="ts">
-	import { Badge, Button, Surface } from '@norbital-ai/ui';
-	import {
-		PersistedState,
-		create_inline_edit,
-		create_menu,
-		create_radio_group,
-		create_reorder,
-		create_resize,
-		create_selection,
-		create_shortcuts,
-		create_slider,
-		create_tree
-	} from '@norbital-ai/ui/behaviors';
-	import { Inline, Stack } from '@norbital-ai/ui/layout';
-</script>
-\`\`\``,
-	representation: `A model's custom record screen lives beside its model at \`src/data/model/<model>/+representation.svelte\`. The shell passes \`{ view, ctx }\` (\`RecordView<'<model>'>\` and \`PageContext\`) — **never** \`id\`. Derive \`record = view.mode === 'create' ? null : view.record\`, omit \`id\` when creating (passing \`id: undefined\` fails with \`ReadFailed\`), pass \`{ctx}\` to every \`<Field>\`, always give every \`<Section>\` an appropriate \`icon\`, and guard child \`<Table>\`s with \`{#if record}\`:
-
-\`\`\`svelte
-<!-- src/data/model/<model>/+representation.svelte -->
-<script lang="ts">
-	import type { PageContext } from '@norbital-ai/fuselage/page';
-	import { Field, Form, RecordShell, Section, Table, open_record, type RecordView } from '@norbital-ai/ui';
-	import { Grid } from '@norbital-ai/ui/layout';
-
-	let { view, ctx }: { view: RecordView<'<model>'>; ctx: PageContext } = $props();
-	const record = $derived(view.mode === 'create' ? null : view.record);
-</script>
-
-<RecordShell
-	{ctx}
-	of="<model>"
-	mode={view.mode}
-	{...record === null ? { values: view.mode === 'create' ? view.values : {} } : { id: record.id }}
->
-	<Form
-		{ctx}
-		of="<model>"
-		mode={view.mode === 'create' ? 'create' : 'update'}
-		{...record === null
-			? { values: view.mode === 'create' ? view.values : {} }
-			: { id: record.id, record }}
-		on_outcome={(outcome) => {
-			if (view.mode === 'create' && outcome.kind === 'committed' && outcome.records[0] !== undefined)
-				open_record('<model>', outcome.records[0].id);
-		}}
-	>
-		{#snippet children()}
-			<Section icon="lucide:file-text" first name="details" title={ctx.t('section.details')}>
-				<Grid minimum="compact">
-					<Field {ctx} name="<field>" />
-				</Grid>
-			</Section>
-			{#if record}
-				<Section icon="lucide:list" name="lines" title={ctx.t('section.lines')}>
-					<Table {ctx} of="<child>" where={{ <parent>: { eq: record.id } }} />
-				</Section>
-			{/if}
-		{/snippet}
-	</Form>
-</RecordShell>
-\`\`\``,
-	test: `Tests are \`tests/<name>.test.ts\`. Everything comes from the kit, and \`workspace_test\` runs them (Vitest does **not** type-check tests — always run \`workspace_diagnose {}\` after editing any test file before committing or merging).
-- \`caller.act(...)\` returns \`{ kind: 'committed', records: [{ model, id, revision }] }\` (or \`{ kind: 'pending_approval', request_id, records }\`), NOT a per-verb map.
-- Brand a record id for \`ref\` fields or \`target\` with \`Schema.decodeUnknownSync(id_of('<model>'))(record.id)\` from \`@norbital-ai/fuselage\`.
-- \`caller.query(...)\` returns \`Record<string, QueryPage | AggregateResult>\`; narrow each root inline with \`page !== undefined && 'rows' in page ? page.rows : []\` (never cast or write an unnarrowed \`rowsOf\` helper).
-- \`caller.run('<automation>', input, JobResult)\` starts an automation; call \`yield* t.run_due()\` to drain queued runs.
-
-\`\`\`ts
-import { Effect, Exit, Schema } from 'effect';
-import { id_of } from '@norbital-ai/fuselage';
-import { JobResult, TestWorkspace, expect, it } from '@norbital-ai/fuselage-cli/test';
-
-it.layer(TestWorkspace.layer({ root: new URL('..', import.meta.url).pathname }))('<model>', (it) => {
-	it.effect('<what it proves>', () =>
-		Effect.gen(function* () {
-			const t = yield* TestWorkspace;
-			const caller = yield* t.as(t.member(['<policy>'])); // or yield* t.as(t.admin)
-			const res = yield* caller.act({ '<model>.create': [{ <field>: <value> }] });
-			if (res.kind !== 'committed') throw new Error(res.kind);
-			const created = res.records.find((r) => r.model === '<model>');
-			if (created === undefined) throw new Error('Expected created record.');
-			const id = Schema.decodeUnknownSync(id_of('<model>'))(created.id);
-			const refused = yield* Effect.exit(caller.act({ '<model>.create': [{ <field>: <bad value> }] }));
-			expect(Exit.isFailure(refused)).toBe(true);
-			const page = (yield* caller.query({ <model>: { fields: ['<field>'] } }))['<model>'];
-			const rows = page !== undefined && 'rows' in page ? page.rows : [];
-			expect(rows.length).toBeGreaterThanOrEqual(1);
-			yield* caller.act({
-				'<model>.update': [{ target: { id, revision: created.revision }, set: { <field>: <value> } }]
-			});
-			yield* caller.run('<automation>', {}, JobResult);
-			yield* t.run_due();
-		})
-	);
-});
-\`\`\`
-
-A file shares one workspace: rows stay between its tests, so assert on your own rows.`
-};
 const CONTRACT_SKILL = 'fuselage-contract';
-const PRIMER_SKILL = 'fuselage-primer';
 const CARDED = new Set(Object.values(CONTRACT).flatMap((named) => Object.values(named).flat()));
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..'); // oss/packages
 const out = join(root, 'fuselage', 'build', 'docs');
@@ -1096,18 +845,10 @@ export const generateDocs = Effect.try({
 					.filter((p) => p !== 'SKILL.md')
 					.sort(byCode)
 			];
-			const files = paths.map((path) => {
-				const text = readFileSync(join(SKILLS, name, path), 'utf8');
-				return {
-					path,
-					text:
-						name === PRIMER_SKILL && path === 'SKILL.md'
-							? `${text.trimEnd()}\n\n## Starters\n\nEach role's first file. Its symbols field by field, for a field a starter does not show: \`skill { name: '${CONTRACT_SKILL}', file: '<role>.md' }\`, roles ${Object.keys(CONTRACT).join(', ')}.\n\n${Object.keys(CONTRACT)
-									.flatMap((role) => CONTRACT_HEAD[role] === undefined ? [] : [`### ${role}\n\n${CONTRACT_HEAD[role]}`])
-									.join('\n\n')}\n`
-							: text
-				};
-			});
+			const files = paths.map((path) => ({
+				path,
+				text: readFileSync(join(SKILLS, name, path), 'utf8')
+			}));
 			const description = (
 				/^---\n[\s\S]*?^description:\s*(?:>-?\n)?([\s\S]*?)\n(?:\S[^\n]*:|---)/m.exec(
 					files[0]?.text ?? ''
@@ -1197,6 +938,11 @@ export const generateDocs = Effect.try({
 				)
 				.join('\n\n')}\n`
 		}));
+		const starters = join(root, 'fuselage', 'scripts', 'starters');
+		const examples = readdirSync(starters).filter((file) => file.endsWith('.md')).sort().map((file) => ({
+			path: `starters/${file}`,
+			text: readFileSync(join(starters, file), 'utf8')
+		}));
 		const description = "Fuselage's authoring contract: one card per role, generated from its types.";
 		const contract: DocSkill = {
 			name: CONTRACT_SKILL,
@@ -1204,9 +950,10 @@ export const generateDocs = Effect.try({
 			files: [
 				{
 					path: 'SKILL.md',
-					text: `---\ndescription: ${description}\n---\n\n# Fuselage contract\n\nOne card per role, read with \`file\`: ${roles.map((r) => r.path).join(', ')}.\n`
+					text: `---\ndescription: ${description}\n---\n\n# Fuselage contract\n\nOne card per role, read with \`file\`: ${[...roles, ...examples].map((r) => r.path).join(', ')}.\n`
 				},
-				...roles
+				...roles,
+				...examples
 			]
 		};
 		writeFileSync(

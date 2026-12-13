@@ -344,6 +344,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 			min_width={variant === 'ghost' ? 256 : 192}
 			class="gap-1 p-1"
 			onkeydown={keydown}
+			on_escape_keydown={() => triggerEl?.focus({ preventScroll: true })}
 			on_open_auto_focus={(e: Event) => {
 				if (coarsePointer.current) e.preventDefault();
 			}}

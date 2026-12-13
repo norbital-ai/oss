@@ -1,0 +1,14 @@
+Grant only declared verbs. Read filters never limit writes. Scope each verb and related row. `where` checks the new row on create and the old row on update/delete. Restrict editable fields or check the new scope in a verdict. Any granting policy can allow a write. Test the same role across two scopes, including reassignment.
+
+```ts
+// src/access_control/policy/+<policy>.policy.ts
+import { policy } from '@norbital-ai/fuselage';
+
+const where = { <owner>: { eq: { var: 'actor.id' } } } as const;
+export default policy({
+	description: '<what holders may do>',
+	grants: { <model>: { outputs: { default: { where } }, create: { where }, update: { where, fields: ['<editable>'] } } }
+});
+```
+
+Limit transitions with `moves: { <state>: ['<from>-><to>'] }`. Approval steps can name users, teams, a policy with `no_approver`, or parallel `all`. Administrators assign policies to `sys_team` rows. Read team IDs at runtime.

@@ -215,13 +215,21 @@ it.effect('keeps implementation guidance and parameter documentation on the core
 			`## ${name}`
 		);
 	}
-	// one read starts a build: every role's starter is in the primer, and a card holds only the shapes
-	const primer = docs.skill('fuselage-primer')?.files.find((file) => file.path === 'SKILL.md')?.text ?? '';
-	for (const starter of ['export default model(', 'export default policy(', 'export default automation(', 'export default app(', 'TestWorkspace.layer('])
-		expect(primer, starter).toContain(starter);
-	expect(docs.skill('fuselage-contract')?.files.find((file) => file.path === 'model.md')?.text).not.toContain(
-		'export default model('
-	);
+	// Each example must be discoverable by role and the role must have a matching type card.
+	const primer = required(docs.skill('fuselage-primer'));
+	const entry = required(primer.files.find((file) => file.path === 'SKILL.md'));
+	expect(Buffer.byteLength(entry.text)).toBeLessThan(20 * 1024);
+	const cards = required(docs.skill('fuselage-contract')).files;
+	const examples = cards.filter((file) => file.path.startsWith('starters/'));
+	for (const { path, text } of examples) {
+		const role = path.slice('starters/'.length);
+		expect(cards.some((card) => card.path === role), role).toBe(true);
+		expect(text.trim().length, role).toBeGreaterThan(0);
+	}
+	for (const [role, declaration] of Object.entries({
+		model: 'export default model(', access: 'export default policy(', automation: 'export default automation(',
+		page: 'export default app(', test: 'TestWorkspace.layer('
+	})) expect(examples.find((f) => f.path === `starters/${role}.md`)?.text, role).toContain(declaration);
 	for (const name of ['workspace', 'automation', 'secrets']) {
 		const contract = docs.symbol('fuselage', name);
 		expect(
@@ -290,7 +298,7 @@ it.effect('documents native Effect service implementations needed by test layers
 it.effect('fuselage-contract holds a generated card per role, naming what a role is written with', () => Effect.gen(function* () {
 	const docs = yield* cached;
 	const contract = docs.skill('fuselage-contract');
-	expect(contract?.files.map((file) => file.path)).toEqual([
+	expect(contract?.files.map((file) => file.path).filter((path) => !path.startsWith('starters/'))).toEqual([
 		'SKILL.md',
 		'model.md',
 		'access.md',
@@ -356,7 +364,7 @@ it.effect('exposes the complete UI behaviors catalog and anti-hand-rolling rules
 	expect(PLATFORM_SKILLS['workspace-eval']?.text ?? '').toContain('hand-rolled UI behavior');
 
 	// Primer & authoring reference expose the complete catalog and never-hand-roll guidance
-	const primer = docs.skill('fuselage-primer')?.files.find((file) => file.path === 'SKILL.md')?.text ?? '';
+	const primer = docs.skill('fuselage-contract')?.files.find((file) => file.path === 'starters/behaviors.md')?.text ?? '';
 	expect(primer).toContain('Never hand-roll');
 	expect(primer).toContain('create_token_input');
 	expect(primer).toContain('create_panel_group');

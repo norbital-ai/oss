@@ -14,13 +14,11 @@ Use synthetic records and grants, a test clock and scripted providers. Restrict 
 
 ## Protocol
 
-1. State what changes, what stays true and a plausible implementation mistake.
-2. Pick the boundary: `references/coverage-rules.md`.
-3. Discover the kit: `keyof typeof import('@norbital-ai/fuselage-cli/test')`, then its types through `workspace_lang`. Do not read `node_modules` or copy a remembered harness.
-4. Fuzz the governing dimensions with a small deterministic generator or exhaustive boundary set. Vary one factor across the boundary and combine it with another. Include a normal case. Record the seed and smallest failing sequence.
-5. Compare outcomes and stored state after each operation. For access rules, vary owner or team while keeping the role fixed, then change access mid-flow. Check allowed effects and unchanged state on refusal. For retries, interrupt delivery and check exactly one effect.
-6. Reproduce the defect or temporarily break the rule on isolated source. Confirm the intended assertion fails. Restore the implementation, rerun the same suite via workspace_test or fuselage test and verify the tested revision.
-7. Fix a failure's cause; never raise a timeout or weaken an assertion to reach green.
+1. Name a plausible fault and the observation that would expose it. Choose the boundary in `references/coverage-rules.md`.
+2. Discover the kit via `keyof typeof import('@norbital-ai/fuselage-cli/test')` and `workspace_lang`.
+3. Fuzz a small reproducible set. Vary one factor across a boundary, then combine two. Keep the seed and shortest failure.
+4. Check persisted outcomes independently. Pair an allowed action with refusal through the same route. Change scope before and during a write, then read as each affected actor. Replay an interrupted effect and count it.
+5. Run unchanged tests against the original defect or one reversible fault in isolated source. Require the predicted assertion to fail. A setup error, skipped case or passing mutant proves nothing. Strengthen weak tests. Restore the correct source and run the same cases with workspace_test or fuselage test. Report the failing case and passing revision, or mark sensitivity unverified.
 
 ## Routing
 

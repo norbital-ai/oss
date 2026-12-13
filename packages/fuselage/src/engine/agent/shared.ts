@@ -255,7 +255,7 @@ export const FIXED = {
 	limit:
 		'I stopped here: the assistant reached its spending limit for this month. An administrator can raise it in Settings.',
 	unreported:
-		'The workspace restarted before this reported back, so whether it finished is unknown. Check before running it again.',
+		'Work was interrupted. Some changes may have gone through. Check what was saved before retrying.',
 	steps:
 		'I stopped here: this request took more steps than one turn allows. Tell me how to continue.',
 	overflow:

@@ -535,6 +535,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	Connectors: '连接器',
 	Conversation: '对话',
 	Source: '来源',
+	Chats: '对话',
 	Conversations: '对话',
 	'Copy this key now; it is not shown again:': '请立即复制此密钥，它不会再次显示：',
 	Decline: '拒绝',

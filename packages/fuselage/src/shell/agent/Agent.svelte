@@ -1407,11 +1407,11 @@
 			<Combobox
 				variant="ghost"
 				searchable
-				class="w-auto min-w-0 max-w-full gap-1.5 text-sm font-medium text-foreground"
+				class="w-auto min-w-0 max-w-full gap-1.5 text-sm font-medium text-foreground max-md:px-1"
 				{options}
 				value={conversation}
 				{...current === undefined ? {} : { display: nameOf(current) }}
-				placeholder={list.length === 0 ? t('No conversations yet') : t('New conversation')}
+				placeholder={narrow ? t('Chats') : t('Conversations')}
 				aria-label={t('Conversations')}
 				on_search={(q) => (query = q)}
 				on_open_change={(open) => {

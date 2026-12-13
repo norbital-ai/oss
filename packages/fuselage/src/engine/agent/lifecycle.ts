@@ -285,8 +285,8 @@ ON CONFLICT (once) DO NOTHING`
 					const row = yield* store.insert({
 						conversation,
 						role: 'assistant',
-						content: { text: FIXED.broke, toolCalls: [] },
-						text: FIXED.broke,
+						content: { text: FIXED.unreported, toolCalls: [] },
+						text: FIXED.unreported,
 						meta: { tag: 'failed', code: 'gaveUp' }
 					});
 					yield* reportUp(conversation, row).pipe(

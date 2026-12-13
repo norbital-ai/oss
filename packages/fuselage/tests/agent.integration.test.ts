@@ -3900,7 +3900,7 @@ describe('nothing started in the background ends silently', () => {
 						yield* t.run_due();
 						for (let i = 0; i < 20; i++) yield* tick;
 						expect(yield* failed).toMatchObject([
-							{ role: 'assistant', text: FIXED.broke, meta: { code: 'gaveUp' } }
+							{ role: 'assistant', text: FIXED.unreported, meta: { code: 'gaveUp' } }
 						]);
 						expect((yield* agent.conversation(c)).status).toBe('idle');
 					}).pipe(Effect.provide(fixture.context));

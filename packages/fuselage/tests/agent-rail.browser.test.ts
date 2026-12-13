@@ -307,6 +307,25 @@ const withComposer = async (
 	}
 };
 
+it('a new conversation keeps its picker legible and usable on a small screen', async () => {
+	await withComposer(true, async (target) => {
+		await page.viewport(320, 568);
+		await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+		const picker = page.getByRole('combobox', { name: 'Conversations', exact: true });
+		await expect.element(picker).toHaveTextContent('Chats');
+		await settleMotion(target);
+		const control = element<HTMLElement>(target, '[data-agent-head] [role="combobox"]');
+		for (const label of [control, ...control.querySelectorAll<HTMLElement>('span')]) {
+			if (label.textContent?.trim() === 'Chats' && label.clientWidth)
+				expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth + 1);
+		}
+		await picker.click();
+		await expect.poll(() => document.querySelector('[data-slot="popover-content"] input')).not.toBeNull();
+		await userEvent.keyboard('{Escape}');
+		await expect.element(picker).toHaveFocus();
+	});
+});
+
 it.each(['MacIntel', 'Win32'])(
 	'conversation footer cycles views and preserves search on %s',
 	async (platform) => {
