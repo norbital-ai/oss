@@ -1,4 +1,5 @@
 // The kit draws lucide icons; populate Iconify's cache so no file waits on (or leaves) a CDN request for them.
+import { afterAll } from '@effect/vitest';
 import { icons as lucide } from '@iconify-json/lucide/index.js';
 import { addCollection } from '@iconify/svelte/dist/functions';
 addCollection(lucide);
@@ -17,7 +18,11 @@ const DESKTOP: { readonly [query: string]: boolean } = {
 	'(any-pointer:coarse)': false,
 	'(any-pointer:fine)': true
 };
-const host = window.matchMedia.bind(window);
+// The browser project shares a page. Wrapping the last file's media queries doubles
+// the change relays at every setup, so a later touch switch can freeze Chromium.
+const original = window.matchMedia;
+const host = original.bind(window);
+const listeners = new AbortController();
 const touch = host('(pointer: coarse)');
 class Desktop extends EventTarget implements MediaQueryList {
 	onchange: MediaQueryList['onchange'] = null;
@@ -28,8 +33,8 @@ class Desktop extends EventTarget implements MediaQueryList {
 		this.real = real;
 		this.desktop = desktop;
 		const relay = () => this.dispatchEvent(new Event('change'));
-		real.addEventListener('change', relay);
-		touch.addEventListener('change', relay);
+		real.addEventListener('change', relay, { signal: listeners.signal });
+		touch.addEventListener('change', relay, { signal: listeners.signal });
 	}
 	get media() {
 		return this.real.media;
@@ -44,3 +49,7 @@ window.matchMedia = (query) => {
 	const desktop = DESKTOP[query.replace(/\s/g, '')];
 	return desktop === undefined ? host(query) : new Desktop(host(query), desktop);
 };
+afterAll(() => {
+	listeners.abort();
+	window.matchMedia = original;
+});
